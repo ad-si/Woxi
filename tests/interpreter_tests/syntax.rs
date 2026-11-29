@@ -6408,22 +6408,30 @@ mod unknown_function_no_args {
     assert_eq!(interpret("\\[ImaginaryJ]").unwrap(), "I");
   }
 
-  /// `\[SpanFromLeft]`, `\[SpanFromAbove]` and `\[SpanFromBoth]` are the
-  /// `Grid` span symbols typed as characters; they used to parse as an
-  /// invisible identifier, turning a merged cell into an empty one.
+  /// `\[SpanFromLeft]`, `\[SpanFromAbove]` and `\[SpanFromBoth]` are
+  /// symbols of their own (named by their private-use characters), not the
+  /// `SpanFromLeft` & co. symbols (`Grid` merges cells on them alike).
   #[test]
-  fn span_named_chars_are_the_span_symbols() {
+  fn span_named_chars_are_their_own_symbols() {
     assert_eq!(
       interpret(
         "{\\[SpanFromLeft], \\[SpanFromAbove], \\[SpanFromBoth]} === \
          {SpanFromLeft, SpanFromAbove, SpanFromBoth}"
       )
       .unwrap(),
-      "True"
+      "False"
     );
     assert_eq!(
       interpret("ToString[{a, \\[SpanFromLeft]}, InputForm]").unwrap(),
-      "{a, SpanFromLeft}"
+      "{a, \u{F3BA}}"
+    );
+    assert_eq!(
+      interpret(
+        "ToCharacterCode[ToString /@ {\\[SpanFromLeft], \\[SpanFromAbove], \
+         \\[SpanFromBoth]}]"
+      )
+      .unwrap(),
+      "{{62394}, {62395}, {62396}}"
     );
   }
 

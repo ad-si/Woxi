@@ -85401,10 +85401,33 @@ fn automatic_edge_in_a_frame_list_is_drawn() {
   }
 }
 
+/// A `Grid` merges cells on the span characters (`\[SpanFromLeft]`, its own
+/// symbol) as on the `SpanFromLeft` symbol, as wolframscript draws them.
 #[test]
+fn grid_merges_cells_on_span_characters() {
+  for (chr, name) in [
+    ("\\[SpanFromLeft]", "SpanFromLeft"),
+    ("\\[SpanFromBoth]", "SpanFromBoth"),
+  ] {
+    let grid = |span: &str| {
+      export_svg(&format!(
+        "Grid[{{{{\"abcdef\", {span}}}, {{1, 2}}}}, Frame -> All]"
+      ))
+    };
+    assert_eq!(grid(chr), grid(name));
+  }
+  let grid = |span: &str| {
+    export_svg(&format!(
+      "Grid[{{{{\"abcdef\", 1}}, {{{span}, 2}}}}, Frame -> All]"
+    ))
+  };
+  assert_eq!(grid("\\[SpanFromAbove]"), grid("SpanFromAbove"));
+}
+
 /// `Show` of a `Labeled` graphic follows wolframscript: alone it is
 /// returned as it is (further options appended as one list); with other
 /// pictures it becomes a primitive of the combined `Graphics`.
+#[test]
 fn show_of_a_labeled_graphic() {
   assert_eq!(
     interpret("Show[Labeled[Graphics[{Disk[]}], \"a\", Bottom]]").unwrap(),

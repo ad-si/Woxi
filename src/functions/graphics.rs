@@ -11047,15 +11047,11 @@ fn framed_label_picture(
         let mut out: Vec<(String, usize)> = Vec::new();
         for cell in cells {
           match cell {
-            Expr::Identifier(s)
-              if s == "SpanFromLeft" || s == "SpanFromBoth" =>
-            {
-              match out.last_mut() {
-                Some(last) => last.1 += 1,
-                None => out.push((String::new(), 1)),
-              }
-            }
-            Expr::Identifier(s) if s == "SpanFromAbove" => {
+            c if is_span_from_left(c) => match out.last_mut() {
+              Some(last) => last.1 += 1,
+              None => out.push((String::new(), 1)),
+            },
+            c if is_span_from_above(c) => {
               out.push((String::new(), 1));
             }
             other => out.push((svg_escape(&graphics_text_content(other)), 1)),
@@ -29692,8 +29688,8 @@ fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
   };
   let shaded = col_bg.iter().chain(&row_bg).any(Option::is_some);
   let min_cols = if ruled || shaded { 1 } else { 2 };
-  let is_left_span = |c: &Expr| matches!(c, Expr::Identifier(s) if s == "SpanFromLeft" || s == "SpanFromBoth");
-  let is_above_span = |c: &Expr| matches!(c, Expr::Identifier(s) if s == "SpanFromAbove" || s == "SpanFromBoth");
+  let is_left_span = is_span_from_left;
+  let is_above_span = is_span_from_above;
   let is_placeholder = |c: &Expr| is_left_span(c) || is_above_span(c);
   // A cell that stacks its own lines (a nested `Column`) has no single
   // line to align, so such a grid keeps the line-based layout.
@@ -35002,8 +34998,22 @@ pub struct GridStyle {
 
 /// Any of the `Grid` span continuation markers.
 fn is_span_marker(cell: &Expr) -> bool {
-  matches!(cell, Expr::Identifier(s)
-    if matches!(s.as_str(), "SpanFromLeft" | "SpanFromAbove" | "SpanFromBoth"))
+  span_marker(cell).is_some()
+}
+
+/// Which `Grid` span marker a cell is: `SpanFromLeft`, `SpanFromAbove` or
+/// `SpanFromBoth`, given by name or typed as its character
+/// (`\[SpanFromLeft]`, a symbol of its own that `Grid` reads the same way).
+pub(crate) fn span_marker(cell: &Expr) -> Option<&'static str> {
+  match cell {
+    Expr::Identifier(s) => match s.as_str() {
+      "SpanFromLeft" | "\u{F3BA}" => Some("SpanFromLeft"),
+      "SpanFromAbove" | "\u{F3BB}" => Some("SpanFromAbove"),
+      "SpanFromBoth" | "\u{F3BC}" => Some("SpanFromBoth"),
+      _ => None,
+    },
+    _ => None,
+  }
 }
 
 /// `SpanFromLeft` in a `Grid` cell means "the cell to my left continues into
@@ -35011,14 +35021,14 @@ fn is_span_marker(cell: &Expr) -> bool {
 /// across the merged span. `SpanFromBoth` continues a cell that spans both
 /// ways, so it is a left continuation too.
 fn is_span_from_left(cell: &Expr) -> bool {
-  matches!(cell, Expr::Identifier(s) if s == "SpanFromLeft" || s == "SpanFromBoth")
+  matches!(span_marker(cell), Some("SpanFromLeft" | "SpanFromBoth"))
 }
 
 /// `SpanFromAbove` means "the cell above me continues into this row" — the
 /// vertical counterpart of `SpanFromLeft`, with `SpanFromBoth` marking the
 /// inside of a block that is merged in both directions.
 fn is_span_from_above(cell: &Expr) -> bool {
-  matches!(cell, Expr::Identifier(s) if s == "SpanFromAbove" || s == "SpanFromBoth")
+  matches!(span_marker(cell), Some("SpanFromAbove" | "SpanFromBoth"))
 }
 
 /// A cell that only continues a merged one, in either direction: it holds no
@@ -35043,7 +35053,7 @@ fn span_width(row: &[Expr], j: usize) -> usize {
 fn extend_trailing_left_spans(rows: &mut [Vec<Expr>], num_cols: usize) {
   for row in rows.iter_mut() {
     if row.len() < num_cols
-      && matches!(row.last(), Some(Expr::Identifier(s)) if s == "SpanFromLeft")
+      && row.last().and_then(span_marker) == Some("SpanFromLeft")
     {
       row.resize(num_cols, Expr::Identifier("SpanFromLeft".to_string()));
     }
@@ -55045,11 +55055,8 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
       // all, so they are dropped rather than mistaken for display
       // elements — which would put a literal `SpanFromLeft` under the
       // widget, one per marker.
-      Expr::Identifier(s)
-        if matches!(
-          s.as_str(),
-          "SpanFromLeft" | "SpanFromAbove" | "SpanFromBoth" | "Null"
-        ) =>
+      c if is_span_marker(c)
+        || matches!(c, Expr::Identifier(s) if s == "Null") =>
       {
         continue;
       }

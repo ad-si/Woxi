@@ -3701,11 +3701,11 @@ fn named_char_to_code_op(name: &str) -> Option<&'static str> {
     | "Null"
     | "RawEscape"
     | "RawBackspace" => "",
-    // The `Grid` span markers are symbols, not decoration: dropping them
+    // The `Grid` span characters are symbols, not decoration: dropping them
     // would turn a merged cell into an empty one.
-    "SpanFromLeft" => "SpanFromLeft",
-    "SpanFromAbove" => "SpanFromAbove",
-    "SpanFromBoth" => "SpanFromBoth",
+    "SpanFromLeft" => "\\[SpanFromLeft]",
+    "SpanFromAbove" => "\\[SpanFromAbove]",
+    "SpanFromBoth" => "\\[SpanFromBoth]",
     // The FrontEnd's own newline (U+F3A3) separates statements in a typeset
     // cell; the reconstructed code needs a plain line break.
     "IndentingNewLine" => "\n",
@@ -10922,7 +10922,7 @@ Cell[BoxData[RowBox[{"arrowHead", "=", RowBox[{"{", RowBox[{"Line", "[", RowBox[
     let src = extract_cell_content(boxes);
     assert_eq!(
       src,
-      "Grid[{{t,SpanFromLeft},{a,SpanFromAbove},{b,SpanFromBoth}}]"
+      "Grid[{{t,\\[SpanFromLeft]},{a,\\[SpanFromAbove]},{b,\\[SpanFromBoth]}}]"
     );
   }
 

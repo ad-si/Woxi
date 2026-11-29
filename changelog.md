@@ -10,9 +10,9 @@
     {{i, j} -> align, …}}`, aligns the single items or blocks of items its
     rules name.
 - `\[SpanFromLeft]`, `\[SpanFromAbove]` and `\[SpanFromBoth]` are read as
-    the `Grid` span symbols, in source code and in the cells of a notebook,
-    instead of as an empty item, so a merged cell typed that way stays
-    merged.
+    symbols of their own (their private-use characters, as in Wolfram),
+    in source code and in the cells of a notebook, and `Grid` merges cells
+    on them like on `SpanFromLeft` & co. instead of showing an empty item.
 - An empty `Plot` (no numeric sample) spans `-1..1` on an automatic axis
     and `0..1` on an `All` axis, as wolframscript does.
 - A bare `Frame -> Automatic` draws the frame in a `Graphics` and a

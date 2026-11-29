@@ -9153,12 +9153,11 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
       // would typeset a text cell beside a picture as math rather than as
       // the grid's text.
       if name == "Grid"
-        && (layout_rows(name, args).iter().flatten().any(|c| {
-          matches!(c, Expr::Identifier(s) if matches!(
-            s.as_str(),
-            "SpanFromLeft" | "SpanFromAbove" | "SpanFromBoth"
-          ))
-        }) || args[1..].iter().any(|opt| {
+        && (layout_rows(name, args)
+          .iter()
+          .flatten()
+          .any(|c| crate::functions::graphics::span_marker(c).is_some())
+          || args[1..].iter().any(|opt| {
           matches!(opt, Expr::Rule { pattern, .. }
           if matches!(pattern.as_ref(), Expr::Identifier(k)
             if matches!(
@@ -9202,10 +9201,8 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
               //
               // A `Null` cell (an `If[cond, picture]` that came out false)
               // is empty in a notebook, not the word "Null".
-              None if matches!(c, Expr::Identifier(s) if matches!(
-                s.as_str(),
-                "SpanFromLeft" | "SpanFromAbove" | "SpanFromBoth" | "Null"
-              )) =>
+              None if crate::functions::graphics::span_marker(c).is_some()
+                || matches!(c, Expr::Identifier(s) if s == "Null") =>
               {
                 "<svg width=\"1\" height=\"1\" viewBox=\"0 0 1 1\" xmlns=\"http://www.w3.org/2000/svg\"></svg>".to_string()
               }
