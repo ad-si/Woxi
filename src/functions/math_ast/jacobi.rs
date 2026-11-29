@@ -68,6 +68,32 @@ fn jacobi_amplitude_agm(u: f64, m: f64) -> f64 {
   phi
 }
 
+/// The amplitude am(u, m) for a parameter m > 1, on wolframscript's branch.
+/// There sn(u|m) only swings between ±1/√m (and cn stays positive), so the
+/// principal angle arcsin(sn) is bounded; wolframscript takes it in
+/// [0, 2 Pi) and adds 2 Pi for every full real period 4 K(1/m)/√m of sn
+/// (am(7.5, 1.5) = 7.0175, not 0.7343). It is odd in u.
+fn jacobi_amplitude_above_one(u: f64, m: f64) -> f64 {
+  let k = m.sqrt();
+  // K(1/m) from the arithmetic-geometric mean of 1 and √(1 - 1/m).
+  let (mut a, mut b) = (1.0_f64, (1.0 - 1.0 / m).sqrt());
+  for _ in 0..60 {
+    if (a - b).abs() <= 1e-16 * a {
+      break;
+    }
+    (a, b) = (f64::midpoint(a, b), (a * b).sqrt());
+  }
+  let period = 4.0 * (std::f64::consts::PI / (2.0 * a)) / k;
+  let t = u.abs();
+  let (sn, cn, _) = jacobi_elliptic(t, m);
+  let mut angle = sn.atan2(cn);
+  if angle < 0.0 {
+    angle += std::f64::consts::TAU;
+  }
+  let am = angle + std::f64::consts::TAU * (t / period).floor();
+  if u < 0.0 { -am } else { am }
+}
+
 /// JacobiAmplitude[u, m] - amplitude for Jacobi elliptic functions
 /// am(u, m) = arcsin(sn(u, m)), inverse of EllipticF
 pub fn jacobi_amplitude_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -111,6 +137,9 @@ pub fn jacobi_amplitude_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // descent directly. From m = 1 on it is bounded and the angle is right.
     if m_f.abs() >= 1e-16 && m_f < 1.0 - 1e-16 {
       return Ok(Expr::Real(jacobi_amplitude_agm(u_f, m_f)));
+    }
+    if m_f > 1.0 + 1e-16 {
+      return Ok(Expr::Real(jacobi_amplitude_above_one(u_f, m_f)));
     }
     let (sn, cn, _) = jacobi_elliptic(u_f, m_f);
     return Ok(Expr::Real(sn.atan2(cn)));

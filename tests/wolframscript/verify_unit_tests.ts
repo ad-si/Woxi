@@ -819,6 +819,9 @@ const APPROX_MATCH = new Set([
 // neighbors in conformance_gaps.md — or where both engines iterate to a
 // root and stop in different places.
 const NEAR_MATCH = new Set([
+  // JacobiAmplitude above m = 1 goes through the reciprocal-parameter
+  // transform; its last digits differ from wolframscript's.
+  "Table[JacobiAmplitude[u, m], {m, {1.5, 4.}}, {u, {0.5, 3.5, 5.5, 7.5, -7.5}}]",
   // Guard-precision AGM rounds correctly; Wolfram's machine iteration is
   // a few ulps away (documented in conformance_gaps.md).
   "ArithmeticGeometricMean[1.8, 1.2]",

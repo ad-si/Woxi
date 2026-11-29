@@ -3695,16 +3695,43 @@ mod jacobi_amplitude {
     );
   }
 
-  // From m = 1 on the amplitude is bounded.
+  // At m = 1 the amplitude is bounded; above it the bounded principal angle
+  // is taken in [0, 2 Pi) and grows by 2 Pi every real period of sn, as in
+  // wolframscript.
   #[test]
-  fn bounded_from_m_one() {
+  fn bounded_at_m_one() {
     assert_eq!(
       interpret(
         "{Abs[JacobiAmplitude[7.5, 1.]] < Pi/2, Abs[JacobiAmplitude[7.5, 1.5]] < Pi/2}"
       )
       .unwrap(),
-      "{True, True}"
+      "{True, False}"
     );
+  }
+
+  #[test]
+  fn above_m_one_follows_wolfram_branch() {
+    let values = interpret(
+      "Table[JacobiAmplitude[u, m], {m, {1.5, 4.}}, {u, {0.5, 3.5, 5.5, 7.5, -7.5}}]",
+    )
+    .unwrap();
+    let expected = "{{0.47071978970469863, 6.098073802182924, 5.428248344159755, \
+      7.017467445229164, -7.017467445229164}, {0.4238993408385583, \
+      6.410279319845868, 12.177430393706127, 13.083590515536693, \
+      -13.083590515536693}}";
+    let nums = |s: &str| -> Vec<f64> {
+      s.split(|c: char| {
+        !(c.is_ascii_digit() || c == '.' || c == '-' || c == 'e')
+      })
+      .filter(|t| !t.is_empty())
+      .map(|t| t.parse().unwrap())
+      .collect()
+    };
+    let (got, want) = (nums(&values), nums(expected));
+    assert_eq!(got.len(), want.len(), "{values}");
+    for (g, w) in got.iter().zip(&want) {
+      assert!((g - w).abs() < 1e-12 * w.abs().max(1.0), "{values}");
+    }
   }
 
   #[test]

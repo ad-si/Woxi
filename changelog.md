@@ -20,6 +20,9 @@
 - The symbolic form of an `ArrayPlot` carries wolframscript's option
     block (`Frame -> Automatic`, `FrameLabel`, `FrameTicks`,
     `GridLinesStyle`, `Method`, …), sorted by name.
+- `JacobiAmplitude[u, m]` for a machine `m > 1` follows wolframscript's
+    branch: the principal angle in `[0, 2 Pi)` plus `2 Pi` per real period
+    of `sn` (`JacobiAmplitude[7.5, 1.5]` is `7.0175`, not `0.7343`).
 - `Show` with a `Labeled` among its pictures returns a lone `Labeled` as
     it is and otherwise combines it as a primitive of one `Graphics`, as
     wolframscript does, instead of wrapping the combined picture in the
