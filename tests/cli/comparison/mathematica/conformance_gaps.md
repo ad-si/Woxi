@@ -10018,7 +10018,11 @@ the latest World Bank year and so also differ from WL's curated values;
 WL properties without a World Bank counterpart (radio stations, airports,
 military, …) return `Missing["NotAvailable", prop]`. The shape and polygon properties come from Natural Earth's
 1:110m outlines, coarser than WL's and with their own nesting, so tests over
-their point structure (`SchematicCoordinates`, `{"Shape", …}`) differ;
+their point structure (`SchematicCoordinates`, `{"Shape", …}`) differ.
+`"SchematicPolygon"` is a bare `Polygon[{{lon, lat}, …}]` where WL's is
+`Polygon[GeoPosition[{{{lat, lon}, …}}]]` (so `Mean` of its `First` is a
+point in Woxi and stays unevaluated in WL), and territories too small for
+the 1:110m map (Gibraltar) have no outline in Woxi but one in WL;
 `"BorderingCountries"` is derived from shared outline vertices and misses
 borders too short for that scale. `"Flag"` is a 160 px wide `Image` of the
 public-domain Wikimedia Commons flag (via flagcdn.com, see
@@ -11620,7 +11624,12 @@ wolframscript 15.0. The affected unit tests are in `EXACT_EXPR_SKIP`, or in
 - **Other WL quirks**:
   - `FindShortestTour[…, DistanceFunction -> GeoDistance]` stays unevaluated.
   - `Det` of a matrix with entries like `1/(1 + Sqrt[2])` is returned
-    unsimplified.
+    unsimplified. The same holds for other non-polynomial constant
+    entries: `Det[{{1/Sqrt[1 + Sin[1]^2], Sin[1]/Sqrt[1 + Sin[1]^2]},
+    {-Sin[1]/Sqrt[1 + Sin[1]^2], 1/Sqrt[1 + Sin[1]^2]}}]` is
+    `(1 + Sin[1]^2)^(-1) + Sin[1]^2/(1 + Sin[1]^2)` in WL, where Woxi
+    simplifies it to `1`. (Woxi skips that simplification for a constant of
+    250 or more leaves.)
   - `NullSpace` does not see that `a/(1 - a) + a/(a - 1)` is zero.
   - `CoordinateTransform["Spherical" -> "Cartesian", list]` stays
     unevaluated.

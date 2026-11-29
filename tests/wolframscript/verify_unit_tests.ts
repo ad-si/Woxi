@@ -2729,6 +2729,11 @@ function main() {
     "CountryData[\"Italy\", \"FullName\"]",
     "CountryData[\"CzechRepublic\", \"FullName\"]",
     "CountryData[\"Italy\", \"Polygon\"] === CountryData[\"Italy\", \"SchematicPolygon\"]",
+    // WL's outline is Polygon[GeoPosition[{{{lat, lon}, …}}]] (Mean stays
+    // unevaluated on it) and exists for territories too small for Woxi's
+    // 1:110m outlines; Woxi's is a bare Polygon of {lon, lat} points.
+    "Round[Mean[First[CountryData[\"WesternSahara\", \"SchematicPolygon\"]]], 5]",
+    "CountryData[\"Gibraltar\", \"SchematicPolygon\"]",
 
     // The cases below are cataloged under "Unit-test conformance sweep
     // (misc cluster, 2026-11)" in conformance_gaps.md.
@@ -2993,6 +2998,10 @@ function main() {
     // Normal[GraphicsComplex] dropping Text coordinates.
     "{Head[First[#]], Last[#]} &[FindShortestTour[{{37.2, -93.3}, {42.1, -72.6}, {39.8, -89.6}, {40.7, -74.0}}, DistanceFunction -> GeoDistance]]",
     "Det[{{1/(1 + Sqrt[2]), 1}, {1, 1/(1 - Sqrt[2])}}]",
+    "Det[{{1/Sqrt[1 + Sin[1]^2], Sin[1]/Sqrt[1 + Sin[1]^2]}, {-Sin[1]/Sqrt[1 + Sin[1]^2], 1/Sqrt[1 + Sin[1]^2]}}]",
+    // A speed ratio of Woxi's own Det (no simplification pass for a large
+    // constant matrix); WL's Det is slower than 4x the plain products.
+    "rot[t_] := {{Cos[t], -Sin[t]}, {Sin[t], Cos[t]}}; pt[k_] := {Cos[2 Pi k/17], Sin[2 Pi k/17]}; dir[t_, a_, b_] := rot[t] . Normalize[pt[a] - pt[b]]; ms = Table[{rot[Pi/3] . dir[2 Pi/3, k, k + 1], dir[-Pi/3, k + 1, k]}, {k, 30}]; plain = First[AbsoluteTiming[Table[m[[1, 1]] m[[2, 2]] - m[[1, 2]] m[[2, 1]], {m, ms}]]]; time = First[AbsoluteTiming[dets = Det /@ ms]]; {time < 4 plain, AllTrue[dets, NumericQ], Max[Abs[N[dets] + Sqrt[3.]/2]] < 10^-12}",
     "Det[{{(1 - Sqrt[5])/4, 1/2, (-3 + Sqrt[5] - 8/(1 + Sqrt[5]))/4}, {1/2, 1/2 + 1/(1 + Sqrt[5]), 1/(1 + Sqrt[5])}, {(-1 - Sqrt[5])/4, (-1 + Sqrt[5])/4, 1/2}}]",
     "NullSpace[{{1, a}, {a/(1 - a) + a/(a - 1), 0}}]",
     "Rest /@ CoordinateTransform[\"Spherical\" -> \"Cartesian\", {{1, Pi/2, 0}, {2, 0, 0}}]",
