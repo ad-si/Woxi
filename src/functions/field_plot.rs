@@ -9979,15 +9979,36 @@ fn array_plot_ast_inset(
         .into(),
       ),
     ));
-  } else if !frame_hidden && (frame_forced || !mesh) {
-    // The frame is part of the plot: a symbolic form without it redraws a
-    // bare grid (`Show`, or a value read back from its InputForm).
-    let rule = |name: &str, value: &str| Expr::Rule {
-      pattern: Box::new(Expr::Identifier(name.to_string())),
-      replacement: Box::new(Expr::Identifier(value.to_string())),
+  } else {
+    // wolframscript's option block of a plot without tick labels. The
+    // `Frame` value records whether the border is drawn: `Automatic` (no
+    // mesh), `True` when forced, `False` when hidden or left to a mesh —
+    // so a value read back from its InputForm is drawn framed again.
+    let frame = if frame_hidden || (mesh && !frame_forced) {
+      "False"
+    } else if frame_forced {
+      "True"
+    } else {
+      "Automatic"
     };
-    structure_args.push(rule("Frame", "True"));
-    structure_args.push(rule("FrameTicks", "None"));
+    let src = format!(
+      "{{Frame -> {frame}, FrameLabel -> {{None, None}}, \
+       FrameTicks -> {{{{None, None}}, {{None, None}}}}, \
+       GridLinesStyle -> Directive[GrayLevel[0.5, 0.4]], \
+       Method -> {{\"GridLinesInFront\" -> True, \
+       \"DefaultBoundaryStyle\" -> Automatic, \
+       \"DefaultGraphicsInteraction\" -> {{\"Version\" -> 1.2, \
+       \"TrackMousePosition\" -> {{True, False}}, \"Effects\" -> \
+       {{\"Highlight\" -> {{\"ratio\" -> 2}}, \"HighlightPoint\" -> \
+       {{\"ratio\" -> 2}}, \"Droplines\" -> {{\"freeformCursorMode\" -> \
+       True, \"placement\" -> {{\"x\" -> \"All\", \"y\" -> \"None\"}}}}}}}}, \
+       \"DefaultPlotStyle\" -> Automatic}}}}"
+    );
+    if let Expr::List(ref opts) =
+      crate::functions::string_ast::parse_program_to_expr(&src)?
+    {
+      structure_args.extend(opts.iter().cloned());
+    }
   }
   // The epilog is drawn over the grid in the same coordinates as the
   // raster, so redrawing the symbolic form (`Pane`, `Show`) keeps it.
@@ -10033,6 +10054,17 @@ fn array_plot_ast_inset(
       structure_args.push(opt.clone());
     }
   }
+  // wolframscript lists the options of the symbolic form by name.
+  structure_args[1..].sort_by(|a, b| {
+    let name = |e: &Expr| match e {
+      Expr::Rule { pattern, .. } => match pattern.as_ref() {
+        Expr::Identifier(n) => n.clone(),
+        _ => String::new(),
+      },
+      _ => String::new(),
+    };
+    name(a).cmp(&name(b))
+  });
   let structure = call("Graphics", structure_args);
   // `PixelConstrained` sizes the picture to whole pixels per cell, so the
   // `ImageSize` box only bounds it and is not kept around the plot.

@@ -36417,40 +36417,52 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       ));
     }
 
-    /// The symbolic form of an `ArrayPlot` carries its frame, the padding
-    /// around the cells and the plot label, so a plot read back from its
-    /// InputForm is drawn framed again. Regression: only the raster and the
-    /// size survived, and the redrawn plot was a bare grid.
+    /// The symbolic form of an `ArrayPlot` carries wolframscript's option
+    /// block — the frame, the padding around the cells and the plot label
+    /// — so a plot read back from its InputForm is drawn framed again.
+    /// Regression: only the raster and the size survived, and the redrawn
+    /// plot was a bare grid.
     #[test]
     fn array_plot_input_form_keeps_frame_and_padding() {
       clear_state();
+      let method = "Method -> {\"GridLinesInFront\" -> True, \"DefaultBoundaryStyle\" -> Automatic, \"DefaultGraphicsInteraction\" -> {\"Version\" -> 1.2, \"TrackMousePosition\" -> {True, False}, \"Effects\" -> {\"Highlight\" -> {\"ratio\" -> 2}, \"HighlightPoint\" -> {\"ratio\" -> 2}, \"Droplines\" -> {\"freeformCursorMode\" -> True, \"placement\" -> {\"x\" -> \"All\", \"y\" -> \"None\"}}}}, \"DefaultPlotStyle\" -> Automatic}";
       assert_eq!(
         interpret(
           "ToString[InputForm[ArrayPlot[{{1, 1}, {1, 0}}, \
            PlotRangePadding -> 0, ImageSize -> 10]]]"
         )
         .unwrap(),
-        "Graphics[Raster[{{0, 1}, {0, 0}}, {{0, 0}, {2, 2}}, {0, 1}], \
-         Frame -> True, FrameTicks -> None, ImageSize -> 10, \
-         PlotRangePadding -> 0]"
+        format!(
+          "Graphics[Raster[{{{{0, 1}}, {{0, 0}}}}, {{{{0, 0}}, {{2, 2}}}}, \
+           {{0, 1}}], Frame -> Automatic, FrameLabel -> {{None, None}}, \
+           FrameTicks -> {{{{None, None}}, {{None, None}}}}, \
+           GridLinesStyle -> Directive[GrayLevel[0.5, 0.4]], ImageSize -> 10, \
+           {method}, PlotRangePadding -> 0]"
+        )
       );
-      // No frame is recorded where none is drawn.
+      // A hidden frame is recorded as `Frame -> False`.
       assert_eq!(
         interpret(
           "ToString[InputForm[ArrayPlot[{{1, 1}, {1, 0}}, Frame -> False, \
            PlotLabel -> \"a\"]]]"
         )
         .unwrap(),
-        "Graphics[Raster[{{0, 1}, {0, 0}}, {{0, 0}, {2, 2}}, {0, 1}], \
-         PlotLabel -> \"a\"]"
+        format!(
+          "Graphics[Raster[{{{{0, 1}}, {{0, 0}}}}, {{{{0, 0}}, {{2, 2}}}}, \
+           {{0, 1}}], Frame -> False, FrameLabel -> {{None, None}}, \
+           FrameTicks -> {{{{None, None}}, {{None, None}}}}, \
+           GridLinesStyle -> Directive[GrayLevel[0.5, 0.4]], \
+           {method}, PlotLabel -> \"a\"]"
+        )
       );
+      // A mesh outlines the grid, so the frame it replaces is `False`.
       assert_eq!(
         interpret(
-          "FreeQ[ToExpression[ToString[InputForm[ArrayPlot[{{1, 1}, {1, 0}}, \
-           Mesh -> True]]]], Frame]"
+          "Frame /. Cases[ToExpression[ToString[InputForm[ArrayPlot[\
+           {{1, 1}, {1, 0}}, Mesh -> True]]]], _Rule, {1}]"
         )
         .unwrap(),
-        "True"
+        "False"
       );
       // The redrawn plot has its frame line.
       let svg = interpret(
@@ -85358,9 +85370,8 @@ fn frame_label_pane_wraps_to_its_width() {
   assert!(whole.contains(">short label</text>"), "{whole}");
 }
 
-/// Inside a per-edge `Frame` list an `Automatic` edge is drawn like `True`
-/// (only the bare `Frame -> Automatic` leaves the frame off), in a
-/// `Graphics` and in a `Plot` alike.
+/// An `Automatic` frame, bare or as an edge of a per-edge `Frame` list, is
+/// drawn like `True`, in a `Graphics` and in a `Plot` alike.
 #[test]
 fn automatic_edge_in_a_frame_list_is_drawn() {
   for (body, plain) in [
@@ -85372,6 +85383,7 @@ fn automatic_edge_in_a_frame_list_is_drawn() {
   ] {
     let all = export_svg(&format!("{body}, Frame -> True]"));
     assert_ne!(all, export_svg(plain));
+    assert_eq!(export_svg(&format!("{body}, Frame -> Automatic]")), all);
     assert_eq!(
       export_svg(&format!(
         "{body}, Frame -> {{{{Automatic, Automatic}}, {{Automatic, Automatic}}}}]"
@@ -85387,10 +85399,6 @@ fn automatic_edge_in_a_frame_list_is_drawn() {
       ))
     );
   }
-  assert_eq!(
-    export_svg("Plot[x^2, {x, 0, 1}, Frame -> Automatic]"),
-    export_svg("Plot[x^2, {x, 0, 1}]")
-  );
 }
 
 /// `Show` of a `Labeled` graphic shows the graphic inside and keeps the

@@ -18090,14 +18090,14 @@ pub(crate) fn apply_frame_option(value: &Expr, opts: &mut PlotOptions) {
   opts.frame_edges = parse_frame_edges(value);
 }
 
-/// `Frame -> True | All` draws the boxed frame; anything else (`False`,
-/// `Automatic`, a per-edge list) leaves the plain axes.
-/// `Frame -> True | All`, or the per-edge forms `{l, r, b, t}` and
-/// `{{l, r}, {b, t}}`, the frame is drawn when any edge asks for it (which
-/// edges: [`parse_frame_edges`]).
+/// `Frame -> True | All | Automatic` draws the boxed frame (wolframscript
+/// draws a bare `Automatic` like `True`), `False` and `None` leave the
+/// plain axes; in the per-edge forms `{l, r, b, t}` and `{{l, r}, {b, t}}`
+/// the frame is drawn when any edge asks for it (which edges:
+/// [`parse_frame_edges`]).
 pub(crate) fn parse_frame_option(value: &Expr) -> bool {
   match value {
-    Expr::Identifier(v) => v == "True" || v == "All",
+    Expr::Identifier(_) => frame_edge_is_drawn(value),
     Expr::List(items) => items.iter().any(|item| match item {
       Expr::List(pair) => pair.iter().any(frame_edge_is_drawn),
       edge => frame_edge_is_drawn(edge),
@@ -18106,9 +18106,8 @@ pub(crate) fn parse_frame_option(value: &Expr) -> bool {
   }
 }
 
-/// Whether one edge of a per-edge `Frame` list (`{{l, r}, {b, t}}`) is
-/// drawn: `True`, `All`, and — unlike the bare `Frame -> Automatic` — also
-/// `Automatic`.
+/// Whether a `Frame` value, or one edge of a per-edge `Frame` list
+/// (`{{l, r}, {b, t}}`), is drawn: `True`, `All` and `Automatic`.
 pub(crate) fn frame_edge_is_drawn(edge: &Expr) -> bool {
   matches!(edge, Expr::Identifier(v) if v == "True" || v == "All" || v == "Automatic")
 }

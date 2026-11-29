@@ -1129,7 +1129,7 @@ mod wavelets {
         "FreeQ[Options[WaveletScalogram[DiscreteWaveletTransform[Table[Sin[k/3.], {k, 16}]], Frame -> False]], FrameTicks]"
       )
       .unwrap(),
-      "True"
+      "False"
     );
   }
 

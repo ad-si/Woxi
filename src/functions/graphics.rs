@@ -16043,10 +16043,8 @@ const DEFAULT_FRAME_TICKS: [EdgeTicks; 4] = [
 /// Parse `Frame -> True | All | {b, l, t, r} | {{l, r}, {b, t}}` into the
 /// four edges, in the order bottom, left, top, right.
 fn parse_frame_edges(value: &Expr) -> [bool; 4] {
-  let on =
-    |e: &Expr| matches!(e, Expr::Identifier(v) if v == "True" || v == "All");
-  // Inside a per-edge list an `Automatic` edge is drawn; only the bare
-  // `Frame -> Automatic` leaves the frame off.
+  // An `Automatic` frame or edge is drawn like `True`, as wolframscript
+  // draws it.
   let edge = |e: &Expr| crate::functions::plot::frame_edge_is_drawn(e);
   match value {
     Expr::List(items) if items.len() == 4 => [
@@ -16064,7 +16062,7 @@ fn parse_frame_edges(value: &Expr) -> [bool; 4] {
       let (b, t) = pair(&items[1]);
       [b, l, t, r]
     }
-    other => [on(other); 4],
+    other => [edge(other); 4],
   }
 }
 
