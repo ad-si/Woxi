@@ -85401,32 +85401,39 @@ fn automatic_edge_in_a_frame_list_is_drawn() {
   }
 }
 
-/// `Show` of a `Labeled` graphic shows the graphic inside and keeps the
-/// labels around the result.
 #[test]
-fn show_of_a_labeled_graphic_keeps_its_labels() {
+/// `Show` of a `Labeled` graphic follows wolframscript: alone it is
+/// returned as it is (further options appended as one list); with other
+/// pictures it becomes a primitive of the combined `Graphics`.
+fn show_of_a_labeled_graphic() {
   assert_eq!(
     interpret("Show[Labeled[Graphics[{Disk[]}], \"a\", Bottom]]").unwrap(),
     "Labeled[-Graphics-, a, Bottom]"
   );
   assert_eq!(
     interpret(
-      "Show[Labeled[Graphics[{Disk[]}], {\"a\", \"b\"}, {Bottom, Left}], \
-       Graphics[Circle[{1, 0}]], Frame -> True]"
+      "ToString[InputForm[Show[Labeled[Graphics[{Disk[]}], \"a\"], \
+       Frame -> True]]]"
     )
     .unwrap(),
-    "Labeled[-Graphics-, {a, b}, {Bottom, Left}]"
+    "Labeled[Graphics[{Disk[{0, 0}]}], \"a\", {Frame -> True}]"
   );
-  // The further graphics and options reach the graphic inside.
   assert_eq!(
-    export_svg(
-      "Show[Labeled[Graphics[{Disk[]}], \"a\", Bottom], \
-       Graphics[Circle[{1, 0}]], Frame -> True]"
-    ),
-    export_svg(
-      "Labeled[Show[Graphics[{Disk[]}], Graphics[Circle[{1, 0}]], \
-       Frame -> True], \"a\", Bottom]"
+    interpret(
+      "ToString[InputForm[Show[Labeled[Graphics[{Disk[]}], {\"a\", \"b\"}, \
+       {Bottom, Left}], Graphics[Circle[{1, 0}]], Frame -> True]]]"
     )
+    .unwrap(),
+    "Graphics[{Labeled[Graphics[{Disk[{0, 0}]}], {\"a\", \"b\"}, \
+     {Bottom, Left}], Circle[{1, 0}]}, {Frame -> True}]"
+  );
+  assert_eq!(
+    interpret(
+      "ToString[InputForm[Show[Graphics[Circle[]], \
+       Labeled[Graphics[{Disk[]}], \"a\"]]]]"
+    )
+    .unwrap(),
+    "Graphics[{Circle[{0, 0}], Labeled[Graphics[{Disk[{0, 0}]}], \"a\"]}, {}]"
   );
 }
 

@@ -33256,21 +33256,8 @@ pub fn show_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .push(evaluate_expr_to_expr(other).unwrap_or_else(|_| other.clone())),
     }
   }
-  // `Show` of a `Labeled` graphic shows the graphic inside and keeps its
-  // labels around the result: `Show[Labeled[g, lbl, pos], h, opts]` is
-  // `Labeled[Show[g, h, opts], lbl, pos]`.
-  if let Some(Expr::FunctionCall {
-    name,
-    args: labeled,
-  }) = evaluated.first()
-    && name == "Labeled"
-    && labeled.len() >= 2
-  {
-    let mut shown_args = vec![labeled[0].clone()];
-    shown_args.extend(evaluated[1..].iter().cloned());
-    let mut out = vec![show_ast(&shown_args)?];
-    out.extend(labeled[1..].iter().cloned());
-    return Ok(call("Labeled", out));
+  if let Some(shown) = show_with_labeled(&evaluated)? {
+    return Ok(shown);
   }
   let args: &[Expr] = &evaluated;
   // `Show` of a `Legended` graphic (a plot with `PlotLegends`) shows the
@@ -33314,6 +33301,67 @@ pub fn show_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::List(legends.into())
   };
   Ok(call("Legended", vec![shown, legend]))
+}
+
+/// `Show` with a `Labeled` among its pictures, as wolframscript does it: a
+/// lone `Labeled[…]` is returned as it is (with further options appended as
+/// one list), and otherwise every argument becomes a primitive of one
+/// `Graphics` — a `Graphics` argument by its content, anything else as
+/// itself — with the explicit options followed by those of the first
+/// picture. A `Labeled` is not a graphics primitive, so its labels are not
+/// drawn there. `None` when no argument is a `Labeled`.
+fn show_with_labeled(args: &[Expr]) -> Result<Option<Expr>, InterpreterError> {
+  let is_option =
+    |e: &Expr| matches!(e, Expr::Rule { .. } | Expr::RuleDelayed { .. });
+  let pictures: Vec<&Expr> = args
+    .iter()
+    .filter(|a| !is_option(a))
+    .flat_map(|a| match a {
+      Expr::List(items) => items.iter().collect::<Vec<_>>(),
+      other => vec![other],
+    })
+    .collect();
+  let is_labeled = |e: &Expr| matches!(e, Expr::FunctionCall { name, args } if name == "Labeled" && args.len() >= 2);
+  if !pictures.iter().any(|p| is_labeled(p)) {
+    return Ok(None);
+  }
+  let options: Vec<Expr> =
+    args.iter().filter(|a| is_option(a)).cloned().collect();
+  if let [only] = pictures.as_slice() {
+    let Expr::FunctionCall { name, args: parts } = only else {
+      unreachable!("a Labeled call")
+    };
+    let mut parts = parts.to_vec();
+    if !options.is_empty() {
+      parts.push(Expr::List(options.into()));
+    }
+    return Ok(Some(call(name, parts)));
+  }
+  let mut content = Vec::with_capacity(pictures.len());
+  let mut all_options = options;
+  for (i, picture) in pictures.iter().enumerate() {
+    match picture {
+      Expr::FunctionCall { name, args: parts }
+        if name == "Graphics" && !parts.is_empty() =>
+      {
+        content.push(parts[0].clone());
+        if i == 0 {
+          for opt in &parts[1..] {
+            match opt {
+              Expr::List(items) => all_options.extend(items.iter().cloned()),
+              other => all_options.push(other.clone()),
+            }
+          }
+        }
+      }
+      other => content.push((*other).clone()),
+    }
+  }
+  let graphics = call(
+    "Graphics",
+    vec![Expr::List(content.into()), Expr::List(all_options.into())],
+  );
+  Ok(Some(evaluate_expr_to_expr(&graphics)?))
 }
 
 /// A plot's legend entries, each paired with the index of the series it

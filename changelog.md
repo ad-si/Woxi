@@ -20,6 +20,10 @@
 - The symbolic form of an `ArrayPlot` carries wolframscript's option
     block (`Frame -> Automatic`, `FrameLabel`, `FrameTicks`,
     `GridLinesStyle`, `Method`, …), sorted by name.
+- `Show` with a `Labeled` among its pictures returns a lone `Labeled` as
+    it is and otherwise combines it as a primitive of one `Graphics`, as
+    wolframscript does, instead of wrapping the combined picture in the
+    labels.
 - `Det` of a large matrix of exact constants (rotated unit vectors built
     from `Cos[2 Pi k/17]`, say) returns the plain sum of products instead
     of running a simplification pass over it that took several times as
