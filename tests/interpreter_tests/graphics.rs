@@ -50542,11 +50542,11 @@ mod complex_plot_3d {
   fn sin_returns_graphics3d() {
     assert_eq!(
       interpret(
-        "{Head[#], First[#]} &[ComplexPlot3D[Sin[z], {z, -Pi - 2*I, Pi + 2*I}, \
+        "{Head[#], Head[First[#]]} &[ComplexPlot3D[Sin[z], {z, -Pi - 2*I, Pi + 2*I}, \
          PlotLegends -> Automatic]]"
       )
       .unwrap(),
-      "{Legended, -Graphics3D-}"
+      "{Legended, Graphics3D}"
     );
   }
 
@@ -50554,11 +50554,11 @@ mod complex_plot_3d {
   fn polynomial() {
     assert_eq!(
       interpret(
-        "{Head[#], First[#]} &[ComplexPlot3D[z^3, {z, -3 - 3*I, 3 + 3*I}, \
+        "{Head[#], Head[First[#]]} &[ComplexPlot3D[z^3, {z, -3 - 3*I, 3 + 3*I}, \
          PlotLegends -> Automatic]]"
       )
       .unwrap(),
-      "{Legended, -Graphics3D-}"
+      "{Legended, Graphics3D}"
     );
   }
 
@@ -50575,11 +50575,11 @@ mod complex_plot_3d {
     // Audit-style call: ComplexPlot3D over an arbitrary head.
     assert_eq!(
       interpret(
-        "{Head[#], First[#]} &[ComplexPlot3D[AiryAi[z], {z, -2 - 2*I, 2 + 2*I}, \
+        "{Head[#], Head[First[#]]} &[ComplexPlot3D[AiryAi[z], {z, -2 - 2*I, 2 + 2*I}, \
          PlotLegends -> Automatic]]"
       )
       .unwrap(),
-      "{Legended, -Graphics3D-}"
+      "{Legended, Graphics3D}"
     );
   }
 
