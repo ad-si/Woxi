@@ -819,6 +819,9 @@ const APPROX_MATCH = new Set([
 // neighbors in conformance_gaps.md — or where both engines iterate to a
 // root and stop in different places.
 const NEAR_MATCH = new Set([
+  // Woxi's maximizer is the exact 30 Sqrt[2]; wolframscript stops 5e-10
+  // short of it.
+  "NMaximize[{Log[Exp[-900/s^2]/s], s > 0}, s]",
   // JacobiAmplitude above m = 1 goes through the reciprocal-parameter
   // transform; its last digits differ from wolframscript's.
   "Table[JacobiAmplitude[u, m], {m, {1.5, 4.}}, {u, {0.5, 3.5, 5.5, 7.5, -7.5}}]",
