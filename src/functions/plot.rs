@@ -20238,16 +20238,23 @@ pub fn plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Nothing plottable (every function is `Null` — a Manipulate whose
   // checkboxes switch all curves off — or non-numeric): Wolfram still draws
   // the empty plot, with its axes and `PlotLabel`, over the requested
-  // `PlotRange` (unit height when none is given).
+  // `PlotRange` (`-1..1` when none is given).
   if !has_finite {
-    // An x range left to the sampled points has no point to span: it
-    // collapses onto 0, which is drawn as the unit range around it, like
-    // any other range without an extent.
+    // An automatic range has no point to span: it collapses onto 0, which
+    // is drawn as the unit range around it, like any other range without
+    // an extent. An `All` range over no points is `0..1`, and the default
+    // `Full` x range keeps the iterator domain.
     let x_display = plot_range_x.unwrap_or(match plot_range_x_from_points {
-      Some(_) => (-1.0, 1.0),
+      Some(true) => (-1.0, 1.0),
+      Some(false) => (0.0, 1.0),
       None => (x_min, x_max),
     });
-    let y_display = fill_range(plot_range_y, (0.0, 1.0)).unwrap_or((0.0, 1.0));
+    let y_empty = if plot_range_y_all {
+      (0.0, 1.0)
+    } else {
+      (-1.0, 1.0)
+    };
+    let y_display = fill_range(plot_range_y, y_empty).unwrap_or(y_empty);
     let svg = generate_svg_with_filling(&[], x_display, y_display, &plot_opts)?;
     // Keep the (empty) plot's source, so `Show` can tell it from an opaque
     // picture and merge it as the layer without curves that it is.

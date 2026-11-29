@@ -26407,8 +26407,9 @@ Graphics[{Text[\"hi\", {0.2, 0.2}]}]}, PlotRange -> {{-1, 1}, {-1, 1}}]",
 
     // Regression: a `PlotRange` naming only the y range leaves the x range
     // to the sampled points. A plot without any numeric sample has no point
-    // to span, so its x range collapses onto 0 and is drawn as -1..1 — not
-    // as the iterator domain, which only the default `Full` x range keeps.
+    // to span, so an automatic range collapses onto 0 and is drawn as -1..1
+    // — not as the iterator domain, which only the default `Full` x range
+    // keeps — while an `All` range over no points is 0..1.
     #[test]
     fn empty_plot_with_y_only_plot_range_spans_unit_x_range() {
       clear_state();
@@ -26424,12 +26425,27 @@ Graphics[{Text[\"hi\", {0.2, 0.2}]}]}, PlotRange -> {{-1, 1}, {-1, 1}}]",
           "PlotRange[Plot[undefinedF[x], {x, 3, 7}, PlotRange -> All]]"
         )
         .unwrap(),
-        "{{-1., 1.}, {0., 1.}}"
+        "{{0., 1.}, {0., 1.}}"
       );
-      // The default range and an explicit x range are kept as given.
+      assert_eq!(
+        interpret(
+          "PlotRange[Plot[undefinedF[x], {x, 3, 7}, PlotRange -> Automatic]]"
+        )
+        .unwrap(),
+        "{{-1., 1.}, {-1., 1.}}"
+      );
+      assert_eq!(
+        interpret(
+          "PlotRange[Plot[undefinedF[x], {x, 3, 7}, PlotRange -> {All, {1, 2}}]]"
+        )
+        .unwrap(),
+        "{{0., 1.}, {1., 2.}}"
+      );
+      // The default x range keeps the domain; the automatic y range has no
+      // extent and is drawn as -1..1.
       assert_eq!(
         interpret("PlotRange[Plot[undefinedF[x], {x, 0, 12}]]").unwrap(),
-        "{{0., 12.}, {0., 1.}}"
+        "{{0., 12.}, {-1., 1.}}"
       );
       assert_eq!(
         interpret(

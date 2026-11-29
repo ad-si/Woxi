@@ -13,6 +13,8 @@
     the `Grid` span symbols, in source code and in the cells of a notebook,
     instead of as an empty item, so a merged cell typed that way stays
     merged.
+- An empty `Plot` (no numeric sample) spans `-1..1` on an automatic axis
+    and `0..1` on an `All` axis, as wolframscript does.
 - `Det` of a large matrix of exact constants (rotated unit vectors built
     from `Cos[2 Pi k/17]`, say) returns the plain sum of products instead
     of running a simplification pass over it that took several times as
