@@ -2494,11 +2494,10 @@ pub fn try_quantity_plus(
   for arg in args {
     if is_quantity(arg).is_some() {
       quantity_args.push(arg);
-    } else if is_exact_zero(arg) {
+    } else if !is_exact_zero(arg) {
       // An exact 0 is the identity of Plus and is compatible with every
-      // unit: `Quantity[3, "Meters"] + 0` is `Quantity[3, "Meters"]`.
-      continue;
-    } else {
+      // unit, so it is dropped: `Quantity[3, "Meters"] + 0` is
+      // `Quantity[3, "Meters"]`.
       other_args.push(arg.clone());
     }
   }
