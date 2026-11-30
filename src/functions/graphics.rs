@@ -58899,8 +58899,17 @@ fn collect_row_joined_controls(
       let Some(Expr::List(rows)) = args.first() else {
         return;
       };
+      let grid_holds_control = contains_control_call(spec);
       for row in rows {
         match row {
+          // A row of captions only (column headings above a row of
+          // controls) is still one line of the grid: each caption after
+          // the first sits beside the one before it.
+          Expr::List(cells)
+            if grid_holds_control && !contains_control_call(row) =>
+          {
+            joined_grid_caption_row(cells, out);
+          }
           Expr::List(cells) => {
             joined_line_controls(cells, true, place_map, out, stacked);
           }
@@ -58929,6 +58938,37 @@ fn collect_row_joined_controls(
       collect_row_joined_controls(replacement, place_map, out, stacked);
     }
     _ => {}
+  }
+}
+
+/// File every caption cell but the first of a control-free `Grid` row
+/// (`{"size 2", "size 3", "size 4"}` heading a row of popups) as joining
+/// the line of the caption before it, so the row's headings stay side by
+/// side like the controls under them. Blank cells only pad the grid and
+/// become no heading (see `control_group_items`), so they are skipped.
+fn joined_grid_caption_row(cells: &[Expr], out: &mut Vec<String>) {
+  let mut seen_caption = false;
+  for cell in cells {
+    let cell = match cell {
+      Expr::FunctionCall { name, args }
+        if name == "Item" && !args.is_empty() =>
+      {
+        &args[0]
+      }
+      _ => cell,
+    };
+    let is_caption = match cell {
+      Expr::String(s) => !s.trim().is_empty(),
+      Expr::FunctionCall { name, .. } => name == "Style" || name == "Text",
+      _ => false,
+    };
+    if !is_caption {
+      continue;
+    }
+    if seen_caption {
+      record_joined_caption(&[cell], true, out);
+    }
+    seen_caption = true;
   }
 }
 
@@ -75554,6 +75594,42 @@ mod manipulate_button_enabled_tests {
       ]
     );
     assert_eq!(spec.column_stacked_controls, Vec::<String>::new());
+  }
+
+  /// The caption cells of a control-free `Grid` row (column headings above
+  /// a row of popups) share one line of the panel, like the controls below.
+  #[test]
+  fn grid_row_of_captions_heads_the_controls_on_one_line() {
+    let expr = crate::parse_to_expr(
+      "Manipulate[{a, b, c}, \
+       Column[{Grid[{{\"\", Style[\"amounts\", Bold], \"\"}, \
+       {\"first\", \"second\", Style[\"third\", Red]}, \
+       {Control[{{a, 1, \"\"}, Range[3], ControlType -> PopupMenu}], \
+       Control[{{b, 2, \"\"}, Range[3], ControlType -> PopupMenu}], \
+       Control[{{c, 3, \"\"}, Range[3], ControlType -> PopupMenu}]}}]}]]",
+    )
+    .expect("parse");
+    let spec = extract_manipulate_spec(&expr).expect("extract spec");
+    // A lone caption between blanks stays on its own line; the headings of
+    // a caption row after the first join it, as do the controls of a row.
+    assert_eq!(
+      spec.row_joined_controls,
+      vec![
+        heading_visibility_key("second"),
+        heading_visibility_key("third"),
+        "b".to_string(),
+        "c".to_string(),
+      ]
+    );
+
+    // A grid of text alone is no control panel and joins nothing.
+    let plain = crate::parse_to_expr(
+      "Manipulate[{a, Grid[{{\"first\", \"second\"}}]}, {a, 0, 1}, \
+       Grid[{{\"first\", \"second\"}}]]",
+    )
+    .expect("parse");
+    let spec = extract_manipulate_spec(&plain).expect("extract spec");
+    assert!(spec.row_joined_controls.is_empty());
   }
 
   /// A `Column[{Control[…], …}]` item of a `Row` is one block of the line:
