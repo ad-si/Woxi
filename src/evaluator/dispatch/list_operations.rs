@@ -8071,10 +8071,13 @@ pub fn dispatch_list_operations(
           .enumerate()
           .map(|(i, (k, _))| (i, key_of(k), k.clone()))
           .collect();
-        indexed.sort_by(|a, b| {
-          list_helpers_ast::canonical_cmp(&a.1, &b.1)
-            .then_with(|| list_helpers_ast::canonical_cmp(&a.2, &b.2))
-        });
+        crate::functions::list_helpers_ast::stable_sort_by(
+          &mut indexed,
+          |a, b| {
+            list_helpers_ast::canonical_cmp(&a.1, &b.1)
+              .then_with(|| list_helpers_ast::canonical_cmp(&a.2, &b.2))
+          },
+        );
         let sorted_pairs: Vec<(Expr, Expr)> =
           indexed.iter().map(|(i, _, _)| pairs[*i].clone()).collect();
         return Some(Ok(Expr::Association(sorted_pairs)));

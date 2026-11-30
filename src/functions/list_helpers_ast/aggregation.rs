@@ -999,7 +999,9 @@ pub fn take_largest_excluded_ast(
   }
 
   let mut sorted = filtered;
-  sorted.sort_by(|a, b| super::sorting::canonical_cmp(b, a));
+  crate::functions::list_helpers_ast::stable_sort_by(&mut sorted, |a, b| {
+    super::sorting::canonical_cmp(b, a)
+  });
   sorted.truncate(n as usize);
   Ok(Expr::List(sorted.into()))
 }
@@ -1029,7 +1031,10 @@ pub fn take_smallest_excluded_ast(
   }
 
   let mut sorted = filtered;
-  sorted.sort_by(super::sorting::canonical_cmp);
+  crate::functions::list_helpers_ast::stable_sort_by(
+    &mut sorted,
+    super::sorting::canonical_cmp,
+  );
   sorted.truncate(n as usize);
   Ok(Expr::List(sorted.into()))
 }
@@ -2387,7 +2392,7 @@ fn take_by_assoc(
     ))?;
     with_keys.push((key, (k.clone(), v.clone())));
   }
-  with_keys.sort_by(|a, b| {
+  crate::functions::list_helpers_ast::stable_sort_by(&mut with_keys, |a, b| {
     let ord = compare_exprs(&a.0, &b.0);
     // ord > 0 means a.key < b.key.
     let base = if ord > 0 {
@@ -2437,7 +2442,7 @@ pub fn take_largest_by_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   // Sort descending by key (largest first)
   // compare_exprs returns 1 if first < second in canonical order
-  with_keys.sort_by(|a, b| {
+  crate::functions::list_helpers_ast::stable_sort_by(&mut with_keys, |a, b| {
     let ord = compare_exprs(&a.0, &b.0);
     // ord > 0 means a.key < b.key, so b should come first (descending)
     if ord > 0 {
@@ -2487,7 +2492,7 @@ pub fn take_smallest_by_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   // Sort ascending by key (smallest first)
   // compare_exprs returns 1 if first < second in canonical order
-  with_keys.sort_by(|a, b| {
+  crate::functions::list_helpers_ast::stable_sort_by(&mut with_keys, |a, b| {
     let ord = compare_exprs(&a.0, &b.0);
     // ord > 0 means a.key < b.key, so a should come first (ascending)
     if ord > 0 {

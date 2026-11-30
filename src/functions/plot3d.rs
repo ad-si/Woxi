@@ -27863,7 +27863,7 @@ fn discrete_plot3d_options(
       && matches!(o, Expr::Rule { replacement, .. }
         if matches!(replacement.as_ref(), Expr::Identifier(v) if v == "False")))
   });
-  merged.sort_by(|a, b| {
+  crate::functions::list_helpers_ast::stable_sort_by(&mut merged, |a, b| {
     crate::functions::list_helpers_ast::sorting::canonical_cmp(
       &key(a).map_or(Expr::Integer(0), Expr::Identifier),
       &key(b).map_or(Expr::Integer(0), Expr::Identifier),

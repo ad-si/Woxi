@@ -1404,12 +1404,15 @@ pub fn dispatch_predicate_functions(
             // In canonical order of the left-hand sides, as Wolfram lists
             // its hashed literal definitions.
             let mut entries: Vec<_> = cache.values().collect();
-            entries.sort_by(|(a, _), (b, _)| {
-              crate::functions::list_helpers_ast::sorting::canonical_cmp(
-                &call(sym.as_str(), a.clone()),
-                &call(sym.as_str(), b.clone()),
-              )
-            });
+            crate::functions::list_helpers_ast::stable_sort_by(
+              &mut entries,
+              |(a, _), (b, _)| {
+                crate::functions::list_helpers_ast::sorting::canonical_cmp(
+                  &call(sym.as_str(), a.clone()),
+                  &call(sym.as_str(), b.clone()),
+                )
+              },
+            );
             entries
               .into_iter()
               .map(|(arg_exprs, value)| {

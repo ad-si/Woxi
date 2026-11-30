@@ -7928,7 +7928,10 @@ fn tf_times_order(boxes: &[Expr]) -> Vec<usize> {
           names.push(Expr::String(s.to_string()));
         }
       });
-      names.sort_by(canonical_cmp);
+      crate::functions::list_helpers_ast::stable_sort_by(
+        &mut names,
+        canonical_cmp,
+      );
       names.dedup_by(|a, b| canonical_cmp(a, b) == std::cmp::Ordering::Equal);
       let mut key: Vec<(bool, Expr)> = names
         .into_iter()
@@ -7960,7 +7963,9 @@ fn tf_times_order(boxes: &[Expr]) -> Vec<usize> {
     })
     .collect();
   let mut order: Vec<usize> = (0..boxes.len()).collect();
-  order.sort_by(|&i, &j| canonical_cmp(&keys[i], &keys[j]));
+  crate::functions::list_helpers_ast::stable_sort_by(&mut order, |&i, &j| {
+    canonical_cmp(&keys[i], &keys[j])
+  });
   order
 }
 
@@ -8002,7 +8007,10 @@ fn tf_plus_order(terms: &[(bool, Expr)]) -> Vec<usize> {
         }
       });
       let mut names: Vec<Expr> = names.into_iter().map(Expr::String).collect();
-      names.sort_by(canonical_cmp);
+      crate::functions::list_helpers_ast::stable_sort_by(
+        &mut names,
+        canonical_cmp,
+      );
       names.dedup_by(|a, b| canonical_cmp(a, b) == std::cmp::Ordering::Equal);
       let mut pairs: Vec<(bool, Expr)> = names
         .iter()
@@ -8020,7 +8028,10 @@ fn tf_plus_order(terms: &[(bool, Expr)]) -> Vec<usize> {
             padded.extend(codes);
             exps.push(int_list(padded));
           });
-          exps.sort_by(canonical_cmp);
+          crate::functions::list_helpers_ast::stable_sort_by(
+            &mut exps,
+            canonical_cmp,
+          );
           exps
             .dedup_by(|a, b| canonical_cmp(a, b) == std::cmp::Ordering::Equal);
           let exps = if exps.is_empty() {
@@ -8063,7 +8074,9 @@ fn tf_plus_order(terms: &[(bool, Expr)]) -> Vec<usize> {
     })
     .collect();
   let mut order: Vec<usize> = (0..n).collect();
-  order.sort_by(|&i, &j| canonical_cmp(&keys[i], &keys[j]));
+  crate::functions::list_helpers_ast::stable_sort_by(&mut order, |&i, &j| {
+    canonical_cmp(&keys[i], &keys[j])
+  });
   order
 }
 

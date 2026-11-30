@@ -2775,7 +2775,10 @@ fn auto_detect_solve_vars(eqns: &Expr) -> Option<Expr> {
   if !states_equations(eqns) {
     return None;
   }
-  vars.sort_by(crate::functions::list_helpers_ast::sorting::canonical_cmp);
+  crate::functions::list_helpers_ast::stable_sort_by(
+    &mut vars,
+    crate::functions::list_helpers_ast::sorting::canonical_cmp,
+  );
   match vars.len() {
     0 => None,
     1 => Some(vars.remove(0)),
@@ -8993,12 +8996,15 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
               other => other.clone(),
             }
           };
-          roots.sort_by(|a, b| {
-            crate::functions::list_helpers_ast::canonical_cmp(
-              &root_value(a),
-              &root_value(b),
-            )
-          });
+          crate::functions::list_helpers_ast::stable_sort_by(
+            &mut roots,
+            |a, b| {
+              crate::functions::list_helpers_ast::canonical_cmp(
+                &root_value(a),
+                &root_value(b),
+              )
+            },
+          );
           return Ok(Expr::List(roots.into()));
         }
       }

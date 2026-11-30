@@ -5805,12 +5805,15 @@ pub fn contract_vertices_in_graph(
     });
   }
   // Re-canonicalize the edge order by endpoints.
-  new_edges.sort_by(|e1, e2| match (edge_parts(e1), edge_parts(e2)) {
-    (Some((_, a1, b1)), Some((_, a2, b2))) => {
-      canonical_cmp(&a1, &a2).then_with(|| canonical_cmp(&b1, &b2))
-    }
-    _ => std::cmp::Ordering::Equal,
-  });
+  crate::functions::list_helpers_ast::stable_sort_by(
+    &mut new_edges,
+    |e1, e2| match (edge_parts(e1), edge_parts(e2)) {
+      (Some((_, a1, b1)), Some((_, a2, b2))) => {
+        canonical_cmp(&a1, &a2).then_with(|| canonical_cmp(&b1, &b2))
+      }
+      _ => std::cmp::Ordering::Equal,
+    },
+  );
   let mut result_args = vec![
     Expr::List(new_vertices.into()),
     Expr::List(new_edges.into()),

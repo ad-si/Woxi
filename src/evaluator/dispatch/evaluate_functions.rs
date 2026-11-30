@@ -2095,16 +2095,19 @@ fn evaluate_function_call_ast_inner(
   let args_after_sort;
   let args = if has_orderless {
     let mut sorted_args = args.to_vec();
-    sorted_args.sort_by(|a, b| {
-      let ord = list_helpers_ast::compare_exprs(a, b);
-      if ord > 0 {
-        std::cmp::Ordering::Less
-      } else if ord < 0 {
-        std::cmp::Ordering::Greater
-      } else {
-        std::cmp::Ordering::Equal
-      }
-    });
+    crate::functions::list_helpers_ast::stable_sort_by(
+      &mut sorted_args,
+      |a, b| {
+        let ord = list_helpers_ast::compare_exprs(a, b);
+        if ord > 0 {
+          std::cmp::Ordering::Less
+        } else if ord < 0 {
+          std::cmp::Ordering::Greater
+        } else {
+          std::cmp::Ordering::Equal
+        }
+      },
+    );
     args_after_sort = sorted_args;
     &args_after_sort[..]
   } else {
@@ -8625,7 +8628,10 @@ fn evaluate_function_call_ast_inner(
         }
       }
     }
-    vertices.sort_by(crate::functions::list_helpers_ast::canonical_cmp);
+    crate::functions::list_helpers_ast::stable_sort_by(
+      &mut vertices,
+      crate::functions::list_helpers_ast::canonical_cmp,
+    );
     let mut graph_args =
       vec![Expr::List(vertices.into()), Expr::List(edges.into())];
     graph_args.extend(options.iter().cloned());
