@@ -1502,6 +1502,10 @@ pub(crate) struct ChartLabel {
   /// `\n`-separated line of `text`; empty when the lines share the label's
   /// style.
   pub line_styles: Vec<LabelLineStyle>,
+  /// A label that holds a picture (an `Image` or `Graphics`, alone or
+  /// stacked with text in a `Column`, e.g. a flag over a country name) is
+  /// typeset as a whole: its SVG and natural width and height in points.
+  pub picture: Option<(String, f64, f64)>,
 }
 
 /// The `Style[line, size, color]` of one line of a stacked chart label.
@@ -2134,6 +2138,12 @@ fn applied_label(e: &Expr) -> Option<String> {
 
 /// Extract a chart label from an Expr, supporting Rotate[label, angle].
 fn expr_to_chart_label(e: &Expr) -> Option<ChartLabel> {
+  if let Some(picture) = chart_label_picture(e) {
+    return Some(ChartLabel {
+      picture: Some(picture),
+      ..ChartLabel::default()
+    });
+  }
   // Rotate["label", angle]
   if let Expr::FunctionCall { name, args } = e
     && name == "Rotate"
@@ -2154,6 +2164,7 @@ fn expr_to_chart_label(e: &Expr) -> Option<ChartLabel> {
       italic,
       color: label_color(&args[0]),
       line_styles: column_line_styles(&args[0]),
+      picture: None,
     });
   }
   // A sublist inside `ChartLabels` names a whole level of the chart (group
@@ -2173,6 +2184,33 @@ fn expr_to_chart_label(e: &Expr) -> Option<ChartLabel> {
     line_styles: column_line_styles(e),
     ..ChartLabel::default()
   })
+}
+
+/// A chart label that cannot be set as text because it holds a picture
+/// (`Image[…]`, `Graphics[…]`, or a `Column`/`Row` stacking one with text):
+/// the label typeset the way it is displayed on its own, with its natural
+/// size in points. `None` for a text label.
+fn chart_label_picture(e: &Expr) -> Option<(String, f64, f64)> {
+  fn holds_picture(e: &Expr) -> bool {
+    match e {
+      Expr::Image { .. } | Expr::Graphics { .. } => true,
+      Expr::FunctionCall { name, args } => {
+        matches!(name.as_str(), "Image" | "Graphics")
+          || args.iter().any(holds_picture)
+      }
+      Expr::List(items) => items.iter().any(holds_picture),
+      _ => false,
+    }
+  }
+  // A sublist names a whole level of labels, not one label.
+  if matches!(e, Expr::List(_)) || !holds_picture(e) {
+    return None;
+  }
+  // An `Image` comes as a standalone document; drop its XML declaration.
+  let svg = crate::evaluator::expr_to_svg(e);
+  let svg = svg[svg.find("<svg")?..].to_string();
+  let (w, h) = crate::functions::graphics::svg_natural_size(&svg)?;
+  (w > 0.0 && h > 0.0).then_some((svg, w, h))
 }
 
 /// The color the `Style[…]` wrappers around a label give it (looking
@@ -4342,7 +4380,9 @@ pub fn bar_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .map(|g| g.iter().map(|&v| numeric_value_expr(v)).collect())
         .collect()
     });
-  let bar_labels: Vec<String> = match &opts.labeling_function {
+  let (bar_labels, bar_label_rotations): (Vec<String>, Vec<f64>) = match &opts
+    .labeling_function
+  {
     Some(func) => exact_groups
       .iter()
       .enumerate()
@@ -4354,10 +4394,11 @@ pub fn bar_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           index: bi + 1,
           label: opts.chart_labels.get(k).map(|l| l.text.as_str()),
         };
-        apply_labeling_function(func, v, Some(meta)).unwrap_or_default()
+        labeling_function_result(func, v, Some(meta))
+          .map_or_default(|(text, _, rotation)| (text, rotation))
       })
-      .collect(),
-    None => Vec::new(),
+      .unzip(),
+    None => (Vec::new(), Vec::new()),
   };
   // Every label of one chart shares its `Placed` position; `Above` puts the
   // labels over the bars.
@@ -4399,6 +4440,7 @@ pub fn bar_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   let mut look = bar_chart_look(args);
+  look.bar_label_rotations = bar_label_rotations;
   if look.element_function.is_some() {
     look.element_values = extract_grouped(&args[0], |datum| {
       chart_datum_value(datum).map(|_| chart_datum_expr(datum).clone())
@@ -5606,7 +5648,10 @@ fn bar_chart_structure(
     );
     for (li, _, x_center) in anchors {
       let label = &opts.chart_labels[li];
-      labels.push(chart_label_text(label, x_center + 0.5));
+      // A picture label has no text to set as a `Text` primitive.
+      if label.picture.is_none() {
+        labels.push(chart_label_text(label, x_center + 0.5));
+      }
     }
     prims.push(Expr::List(labels.into()));
   }
@@ -5752,18 +5797,6 @@ fn chart_label_text(label: &ChartLabel, x: f64) -> Expr {
   }
 }
 
-/// Apply a `LabelingFunction` to a single bar value, returning the display
-/// string. Handles bare functions (`Round[#, 0.01] &`) and the `Placed[expr,
-/// position]` wrapper (the position only affects placement, which a bar
-/// chart fixes at the bar end, so only `expr` matters here).
-fn apply_labeling_function(
-  func: &Expr,
-  value: &Expr,
-  meta: Option<LabelMeta<'_>>,
-) -> Option<String> {
-  labeling_function_label(func, value, meta).map(|(text, _)| text)
-}
-
 /// Apply a `LabelingFunction` to a single value, returning the display string
 /// together with the placement named by a `Placed[expr, position]` result
 /// (`None` when the function returns a bare expression). The position is a
@@ -5783,6 +5816,17 @@ fn labeling_function_label(
   value: &Expr,
   meta: Option<LabelMeta<'_>>,
 ) -> Option<(String, Option<String>)> {
+  labeling_function_result(func, value, meta)
+    .map(|(text, placement, _)| (text, placement))
+}
+
+/// [`labeling_function_label`] together with the angle (radians,
+/// counterclockwise) a `Rotate[label, θ]` in the result turns the label by.
+fn labeling_function_result(
+  func: &Expr,
+  value: &Expr,
+  meta: Option<LabelMeta<'_>>,
+) -> Option<(String, Option<String>, f64)> {
   // A bare position (`LabelingFunction -> Above`) labels each element
   // with its value, set at that position.
   if let Expr::Identifier(pos) = func
@@ -5806,7 +5850,7 @@ fn labeling_function_label(
     let f = Expr::Function {
       body: Box::new(placed),
     };
-    return labeling_function_label(&f, value, meta);
+    return labeling_function_result(&f, value, meta);
   }
   let call = Expr::CurriedCall {
     func: Box::new(func.clone()),
@@ -5844,11 +5888,19 @@ fn labeling_function_label(
     other => (other, None),
   };
   // `Style[expr, …]` only chooses how the label is set, so its content is
-  // what gets labeled (and therefore number-formatted); a result of `Null`
-  // (`If[#1 != 0, …]` with a false condition) means "no label here".
+  // what gets labeled (and therefore number-formatted), and a
+  // `Rotate[expr, θ]` turns it; a result of `Null` (`If[#1 != 0, …]` with
+  // a false condition) means "no label here".
   let mut inner = inner;
+  let mut rotation = 0.0;
   while let Expr::FunctionCall { name, args } = inner {
     if name == "Style" && !args.is_empty() {
+      inner = &args[0];
+    } else if name == "Rotate" && args.len() >= 2 {
+      rotation += try_eval_to_f64(
+        &evaluate_expr_to_expr(&args[1]).unwrap_or_else(|_| args[1].clone()),
+      )
+      .unwrap_or(0.0);
       inner = &args[0];
     } else {
       break;
@@ -5871,7 +5923,7 @@ fn labeling_function_label(
     // `0.47000000000000003` must render as `0.47`, matching wolframscript.
     _ => crate::functions::string_ast::to_string_default_form(inner),
   };
-  Some((text, placement))
+  Some((text, placement, rotation))
 }
 
 /// Extract pie-chart rows. A flat list `{v1, v2, ...}` becomes a single

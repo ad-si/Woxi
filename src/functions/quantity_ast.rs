@@ -2494,6 +2494,10 @@ pub fn try_quantity_plus(
   for arg in args {
     if is_quantity(arg).is_some() {
       quantity_args.push(arg);
+    } else if is_exact_zero(arg) {
+      // An exact 0 is the identity of Plus and is compatible with every
+      // unit: `Quantity[3, "Meters"] + 0` is `Quantity[3, "Meters"]`.
+      continue;
     } else {
       other_args.push(arg.clone());
     }
@@ -2903,6 +2907,27 @@ pub fn try_quantity_power(
   Some(Ok(make_quantity(new_mag, new_unit)))
 }
 
+/// Order the operands of a comparison (`<`, `==`, …) when a Quantity is
+/// involved. Besides two compatible Quantities, an exact 0 is comparable
+/// with a Quantity of any unit, so `Quantity[3, "Meters"] > 0` is True and
+/// `0 == Quantity[2, "Seconds"]` is False.
+pub fn try_quantity_comparison(
+  left: &Expr,
+  right: &Expr,
+) -> Option<std::cmp::Ordering> {
+  let magnitude = |q: &Expr| {
+    let (mag, _) = is_quantity(q)?;
+    crate::functions::math_ast::try_eval_to_f64(mag)
+  };
+  if is_exact_zero(right) {
+    magnitude(left)?.partial_cmp(&0.0)
+  } else if is_exact_zero(left) {
+    0.0_f64.partial_cmp(&magnitude(right)?)
+  } else {
+    try_quantity_compare(left, right)
+  }
+}
+
 /// Compare two Quantity expressions. Returns Some(ordering) if comparable.
 pub fn try_quantity_compare(
   left: &Expr,
@@ -2941,6 +2966,12 @@ pub fn try_quantity_compare(
   let l = crate::functions::math_ast::try_eval_to_f64(mag_l)?;
   let r = crate::functions::math_ast::try_eval_to_f64(&converted_r)?;
   l.partial_cmp(&r)
+}
+
+/// Whether `e` is an exact (integer) zero, which Wolfram treats as
+/// compatible with every unit.
+fn is_exact_zero(e: &Expr) -> bool {
+  matches!(e, Expr::Integer(0))
 }
 
 /// Convert `mag` from `from_unit` to `to_unit` (assumed compatible), returning

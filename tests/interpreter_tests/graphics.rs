@@ -28781,6 +28781,65 @@ ParametricPlot[f[t], {t, 0, 1}]]",
   mod charts {
     use super::*;
 
+    /// A chart label holding a picture — a bare `Image`, or an `Image`
+    /// stacked over rotated text in a `Column` (a flag over a country
+    /// name) — is typeset as a whole under its bar, and the image grows to
+    /// make room for it.
+    #[test]
+    fn bar_chart_picture_labels() {
+      let svg = export_svg(
+        "img = Image[{{0, 1}, {1, 0}}]; BarChart[{1, 2}, ChartLabels -> \
+         {Column[{img, Rotate[Text[Style[\"abcdefgh\", 12]], 90 Degree]}, \
+         Alignment -> {Center, Top}], img}]",
+      );
+      // Each label is one picture, scaled from points to render units.
+      assert_eq!(svg.matches(") scale(10.000)\"><svg").count(), 2, "{svg}");
+      assert_eq!(svg.matches("<image").count(), 2, "{svg}");
+      assert!(svg.contains(">abcdefgh</text>"), "{svg}");
+      assert!(svg.contains("rotate(-90"), "{svg}");
+      assert!(!svg.contains("<?xml"), "{svg}");
+      let height = |svg: &str| -> f64 {
+        let h = svg.split("height=\"").nth(1).unwrap();
+        h[..h.find('"').unwrap()].parse().unwrap()
+      };
+      let plain = export_svg("BarChart[{1, 2}, ChartLabels -> {\"a\", \"b\"}]");
+      assert!(height(&svg) > height(&plain) + 40.0, "{svg}");
+    }
+
+    /// A `Rotate[label, θ]` in a `LabelingFunction` result tilts each
+    /// value label, and a tilted label over the tallest bar gets room at
+    /// the top of the image.
+    #[test]
+    fn bar_chart_rotated_value_labels() {
+      let svg = export_svg(
+        "BarChart[{1, 3}, LabelingFunction -> \
+         (Placed[Rotate[Row[{\"$\", #}], 45 Degree], Above] &)]",
+      );
+      for label in ["$1", "$3"] {
+        let text = svg
+          .split("<text")
+          .find(|t| t.contains(&format!(">{label}</text>")))
+          .unwrap_or_else(|| panic!("label {label}: {svg}"));
+        assert!(text.contains("transform=\"rotate(-45.0,"), "{text}");
+      }
+      let upright = export_svg(
+        "BarChart[{1, 3}, LabelingFunction -> (Placed[Row[{\"$\", #}], Above] &)]",
+      );
+      assert!(!upright.contains("rotate(-45.0"), "{upright}");
+      // The plotting area starts lower to leave the tilted label room.
+      let first_bar_top = |svg: &str| -> f64 {
+        svg
+          .split("<rect")
+          .filter_map(|r| {
+            let y = r.split(" y=\"").nth(1)?;
+            y[..y.find('"')?].parse::<f64>().ok()
+          })
+          .filter(|y| *y > 0.0)
+          .fold(f64::INFINITY, f64::min)
+      };
+      assert!(first_bar_top(&svg) > first_bar_top(&upright), "{svg}");
+    }
+
     /// `Style[label, Italic]` slants a chart label, upright or rotated, and
     /// combines with `Bold`; the slant used to be dropped.
     #[test]

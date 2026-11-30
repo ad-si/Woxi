@@ -217,6 +217,53 @@ fn quantity_add_with_number() {
   assert_eq!(result, "5 + Quantity[3, Meters]");
 }
 
+/// An exact 0 is the identity of Plus whatever the unit, so a running sum
+/// that starts from 0 keeps its Quantity.
+#[test]
+fn quantity_plus_exact_zero() {
+  assert_eq!(
+    interpret("Quantity[3, \"Meters\"] + 0").unwrap(),
+    "Quantity[3, Meters]"
+  );
+  assert_eq!(
+    interpret("0 + Quantity[2.5, \"USDollars\"/\"Years\"]").unwrap(),
+    "Quantity[2.5, USDollars/Years]"
+  );
+  assert_eq!(
+    interpret("Total[{0, Quantity[1, \"Meters\"], Quantity[2, \"Meters\"]}]")
+      .unwrap(),
+    "Quantity[3, Meters]"
+  );
+  assert_eq!(
+    interpret("x + 0 + Quantity[3, \"Meters\"]").unwrap(),
+    "x + Quantity[3, Meters]"
+  );
+}
+
+/// An exact 0 compares with a Quantity of any unit, e.g. when a missing
+/// value replaced by 0 is sorted among Quantities.
+#[test]
+fn quantity_compare_with_exact_zero() {
+  assert_eq!(interpret("Quantity[3, \"Meters\"] > 0").unwrap(), "True");
+  assert_eq!(interpret("Quantity[-3, \"Meters\"] > 0").unwrap(), "False");
+  assert_eq!(interpret("0 < Quantity[2, \"Seconds\"]").unwrap(), "True");
+  assert_eq!(interpret("0 >= Quantity[2, \"Seconds\"]").unwrap(), "False");
+  assert_eq!(interpret("Quantity[3, \"Meters\"] == 0").unwrap(), "False");
+  assert_eq!(interpret("Quantity[0, \"Meters\"] == 0").unwrap(), "True");
+  assert_eq!(
+    interpret(
+      "Sort[{Quantity[2., \"Meters\"], 0, Quantity[5., \"Meters\"]}, #1 > #2 &]"
+    )
+    .unwrap(),
+    "{Quantity[5., Meters], Quantity[2., Meters], 0}"
+  );
+  // A nonzero number still has no unit to compare with.
+  assert_eq!(
+    interpret("Quantity[3, \"Meters\"] > 1").unwrap(),
+    "Quantity[3, Meters] > 1"
+  );
+}
+
 // ─── Scalar multiplication ──────────────────────────────────────────────────
 
 #[test]
