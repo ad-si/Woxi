@@ -3631,6 +3631,38 @@ mod graphics {
       );
     }
 
+    /// `Antialiasing -> False` — as a `Style` option or a bare rule in a
+    /// primitive list — draws the primitives it governs with crisp edges,
+    /// scoped like any other directive; `Antialiasing -> True` restores
+    /// smoothing. Regression: the option was ignored, so a step function
+    /// drawn as aliased horizontal segments came out smoothed.
+    #[test]
+    fn antialiasing_false_draws_crisp_edges() {
+      let crisp = |expr: &str| export_svg(expr).matches("crispEdges").count();
+      assert_eq!(crisp("Graphics[{Line[{{0, 0}, {1, 1}}]}]"), 0);
+      assert_eq!(
+        crisp(
+          "Graphics[{Style[Line[{{0, 0}, {1, 0}}], Antialiasing -> False], \
+           Line[{{0, 1}, {1, 1}}]}]"
+        ),
+        1
+      );
+      assert_eq!(
+        crisp(
+          "Graphics[{{Antialiasing -> False, Disk[], Circle[{2, 0}]}, \
+           Circle[{4, 0}]}]"
+        ),
+        2
+      );
+      assert_eq!(
+        crisp(
+          "Graphics[{Antialiasing -> False, Disk[], \
+           Antialiasing -> True, Circle[{2, 0}]}]"
+        ),
+        1
+      );
+    }
+
     /// Without a `CapForm`, Wolfram ends a `Line` with a square cap, so a
     /// thick segment overshoots each end point by half its width — with or
     /// without other directives, and for every segment of a multi-line.
@@ -34606,6 +34638,50 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     }
 
     #[test]
+    fn vector_plot_lays_out_arrows_in_explicit_plot_range() {
+      clear_state();
+      // Regression: a spatial `PlotRange` narrower than the domain was
+      // only reported, while the arrows were still laid out over the whole
+      // domain and drawn far outside the window. As in Wolfram, the arrows
+      // fill the window exactly as if it were the domain.
+      let centers = |code: &str| {
+        interpret(&format!(
+          "Round[Cases[{code}[[1]], (Line | Arrow)[p_] :> Mean[p], \
+             Infinity], 10^-6]"
+        ))
+        .unwrap()
+      };
+      let windowed = centers(
+        "VectorPlot[{1, y}, {x, 0, 3}, {y, 30, 100}, VectorPoints -> 5, \
+           PlotRange -> {{0, 3}, {40, 80}}]",
+      );
+      assert_eq!(
+        windowed,
+        centers(
+          "VectorPlot[{1, y}, {x, 0, 3}, {y, 40, 80}, VectorPoints -> 5, \
+             PlotRange -> {{0, 3}, {40, 80}}]"
+        )
+      );
+      assert_eq!(
+        interpret(
+          "MinMax[Cases[VectorPlot[{1, y}, {x, 0, 3}, {y, 30, 100}, \
+             VectorPoints -> 5, PlotRange -> {Automatic, {40, 80}}][[1]], \
+             Arrow[p_] :> Mean[p][[2]], Infinity]]"
+        )
+        .unwrap(),
+        "{42.67949192431123, 77.32050807568876}"
+      );
+      // A window wider than the domain keeps the domain's layout.
+      assert_eq!(
+        centers(
+          "VectorPlot[{1, y}, {x, 0, 1}, {y, 0, 1}, VectorPoints -> 4, \
+             PlotRange -> {{-1, 2}, {-1, 2}}]"
+        ),
+        centers("VectorPlot[{1, y}, {x, 0, 1}, {y, 0, 1}, VectorPoints -> 4]")
+      );
+    }
+
+    #[test]
     fn vector_plot_zero_arrowheads_draw_segments() {
       // Regression: `VectorStyle -> Arrowheads[0]` still drew full arrows;
       // headless arrows are plain segments, as with "Segment".
@@ -36253,6 +36329,59 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert!(
         wide.starts_with("<svg width=\"144\" height=\"61\""),
         "{wide}"
+      );
+    }
+
+    #[test]
+    fn array_plot_automatic_size_caps_tall_pictures_at_432() {
+      // Regression: an automatically sized tall array was squeezed into a
+      // 360 x 360 square. Like any `Graphics`, it is drawn up to 1.2 × 360
+      // tall, narrowing to keep its shape.
+      let head = |code: &str| {
+        export_svg(code)
+          .lines()
+          .next()
+          .unwrap_or_default()
+          .to_string()
+      };
+      let tall = head("ArrayPlot[Table[Mod[i + j, 2], {i, 28}, {j, 8}]]");
+      assert!(
+        tall.starts_with("<svg width=\"136\" height=\"432\""),
+        "{tall}"
+      );
+      let explicit = head(
+        "ArrayPlot[Table[Mod[i + j, 2], {i, 28}, {j, 8}], \
+         ImageSize -> Automatic]",
+      );
+      assert!(
+        explicit.starts_with("<svg width=\"136\" height=\"432\""),
+        "{explicit}"
+      );
+      let stretched = head(
+        "ArrayPlot[Table[Mod[i + j, 2], {i, 8}, {j, 8}], AspectRatio -> 5]",
+      );
+      assert!(
+        stretched.starts_with("<svg width=\"86\" height=\"432\""),
+        "{stretched}"
+      );
+      // A square or wide array keeps the 360 width.
+      let square = head("ArrayPlot[Table[Mod[i + j, 2], {i, 8}, {j, 8}]]");
+      assert!(square.starts_with("<svg width=\"360\" "), "{square}");
+      let wide = head("ArrayPlot[Table[Mod[i + j, 2], {i, 8}, {j, 28}]]");
+      assert!(wide.starts_with("<svg width=\"360\" "), "{wide}");
+    }
+
+    #[test]
+    fn array_plot_tall_picture_in_row_is_a_quarter_of_432_tall() {
+      // In a `Row` the picture is drawn at a quarter of its standalone
+      // size: a tall array 108 pt high, not squeezed to the 90 pt width.
+      let svg = export_svg(
+        "Row[{ArrayPlot[Table[Mod[i + j, 2], {i, 28}, {j, 8}]], \
+         ArrayPlot[Table[Mod[i + j, 2], {i, 8}, {j, 8}]]}]",
+      );
+      assert!(
+        svg.contains("<svg x=\"0\" y=\"0\" width=\"34\" height=\"108\""),
+        "{svg}"
       );
     }
 

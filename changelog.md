@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- `Antialiasing -> False` in a `Graphics` (as a `Style` option or a
+    directive rule in a primitive list) draws the primitives it governs
+    with crisp, unsmoothed edges.
 - `Grid` reads `Alignment -> Decimal` (alone or for a column) as lining
     the numbers up on their decimal points, like the `"."` character
     alignment, and does so for numbers wrapped in a color `Style` too,
