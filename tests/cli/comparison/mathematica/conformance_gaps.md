@@ -4757,6 +4757,11 @@ cut-off vertex after the corner-cut faces (as `{cutFaces, {caps…}}`); the
 geometry is that of a truncation, but the order and nesting of those faces
 have not been checked against wolframscript.
 
+`PolyhedronOperations`Geodesate` lists each face's order-n triangles row by
+row from the face's first corner (a non-triangular face is first fanned into
+triangles to its centroid); the geometry is the projected tessellation, but
+the order of those triangles has not been checked against wolframscript.
+
 `Needs["PolyhedronOperations`"]` does put that context on `$ContextPath` (so a
 bare `Truncate` read afterwards is the package's), but for `Combinatorica`` and
 `HypothesisTesting`` `Needs` does not, so where
