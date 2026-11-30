@@ -427,6 +427,9 @@ struct DensityContourOptions {
   image_padding: [Option<f64>; 4],
   /// `Frame -> False` leaves out the box (and its ticks) around the plot.
   frame: bool,
+  /// `Axes -> True` (or `{x, y}`): whether a plain line marks the x axis
+  /// (`y = 0`) and the y axis (`x = 0`) across the frame.
+  axes: [bool; 2],
   /// `Epilog -> {…}`: graphics primitives drawn over the finished plot,
   /// in data coordinates.
   epilog: Vec<Expr>,
@@ -687,6 +690,7 @@ fn parse_density_contour_options(
   let mut frame_ticks = crate::functions::plot::FrameEdgeTicks::defaults();
   let mut image_padding = [None; 4];
   let mut frame = true;
+  let mut axes = [false; 2];
   let mut epilog: Vec<Expr> = Vec::new();
   let mut region_function: Option<Expr> = None;
   let mut color_function_expr: Option<Expr> = None;
@@ -836,6 +840,18 @@ fn parse_density_contour_options(
           frame = !matches!(&val, Expr::Identifier(v)
             if v == "False" || v == "None");
         }
+        // `Axes -> True` marks both axes, `{x, y}` each one separately.
+        "Axes" => {
+          let val = evaluate_expr_to_expr(replacement)
+            .unwrap_or_else(|_| replacement.clone());
+          let on = |e: &Expr| matches!(e, Expr::Identifier(v) if v == "True");
+          axes = match &val {
+            Expr::List(items) if items.len() == 2 => {
+              [on(&items[0]), on(&items[1])]
+            }
+            other => [on(other); 2],
+          };
+        }
         "FrameTicks" => {
           frame_ticks = crate::functions::plot::parse_frame_ticks(replacement);
         }
@@ -903,6 +919,7 @@ fn parse_density_contour_options(
     frame_ticks,
     image_padding,
     frame,
+    axes,
     epilog,
     prolog: parse_overlay_primitives(args, start, "Prolog"),
     plot_label: parse_field_plot_label(args, start),
@@ -1574,6 +1591,48 @@ fn push_field_frame(
     );
   }
   svg.push_str(&out);
+}
+
+/// The axes `Axes -> True` asks of a field plot: a plain line along `y = 0`
+/// and one along `x = 0`, without ticks, spanning the frame (padding
+/// included) and drawn in the frame's color, as Wolfram draws them when the
+/// plot also has a frame. An axis whose zero lies outside the frame is left
+/// out.
+fn push_field_origin_axes(
+  svg: &mut String,
+  area: &crate::functions::plot::PlotArea,
+  opts: &DensityContourOptions,
+) {
+  if !opts.axes.contains(&true) {
+    return;
+  }
+  let layout = field_frame_layout(
+    (area.x_min, area.x_max),
+    (area.y_min, area.y_max),
+    opts,
+  );
+  let sf = f64::from(RESOLUTION_SCALE);
+  let (_, gray, ..) = plot_theme();
+  let color = format!("#{:02X}{:02X}{:02X}", gray.0, gray.1, gray.2);
+  let (fx, fy, fw, fh) = layout.frame;
+  let (fx, fy, fw, fh) = (fx * sf, fy * sf, fw * sf, fh * sf);
+  let stroke = FRAME_STROKE * sf;
+  let within = |(lo, hi): (f64, f64)| lo < 0.0 && 0.0 < hi;
+  let mut line = |x1: f64, y1: f64, x2: f64, y2: f64| {
+    svg.push_str(&format!(
+      "<line x1=\"{x1:.1}\" y1=\"{y1:.1}\" x2=\"{x2:.1}\" y2=\"{y2:.1}\" stroke=\"{color}\" stroke-width=\"{stroke:.1}\"/>\n"
+    ));
+  };
+  if opts.axes[0] && within(layout.y_span) {
+    let (lo, hi) = layout.y_span;
+    let y = fy + fh - (0.0 - lo) / (hi - lo) * fh;
+    line(fx, y, fx + fw, y);
+  }
+  if opts.axes[1] && within(layout.x_span) {
+    let (lo, hi) = layout.x_span;
+    let x = fx + (0.0 - lo) / (hi - lo) * fw;
+    line(x, fy, x, fy + fh);
+  }
 }
 
 /// The plot area of a field plot's frame (for labels placed along it).
@@ -6553,6 +6612,8 @@ fn render_sampled_vector_plot(
   // their own `<defs>` (which the later splice would mistake for the
   // canvas').
   splice_field_plot_prolog(&mut svg, &area, &std::mem::take(&mut opts.prolog));
+  // The axes go under the arrows, which are drawn over them.
+  push_field_origin_axes(&mut svg, &area, &opts);
 
   let (vectors, arrow_len) =
     sample_vector_field(field_at, parse_vector_points(args, start), &area);
@@ -6852,6 +6913,8 @@ fn render_stream_plot(
   // their own `<defs>` (which the later splice would mistake for the
   // canvas').
   splice_field_plot_prolog(&mut svg, &area, &std::mem::take(&mut opts.prolog));
+  // The axes go under the streamlines, which are drawn over them.
+  push_field_origin_axes(&mut svg, &area, &opts);
 
   let primitives =
     stream_primitives(field_at, (x_min, x_max), (y_min, y_max), &args[start..]);

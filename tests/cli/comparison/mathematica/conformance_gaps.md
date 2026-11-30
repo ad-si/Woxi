@@ -11689,3 +11689,17 @@ the next), so the column is twice as tall as Woxi's, which keeps
 measure). Not verified against wolframscript or a desktop front end —
 none was available when this was found — so the widths at which the front
 end breaks the line are unknown.
+
+## `VectorScale` of a 2D `VectorPlot` is ignored
+
+```wolfram
+VectorPlot[{1, y - x}, {x, -3, 3}, {y, -3, 3},
+  VectorScale -> {0.025, Automatic, None}]
+```
+
+Woxi draws its default arrow length (`0.9 / max(n, 12)` of the longer side
+for `n` vector points) whatever `VectorScale` says. A published Demonstration
+snapshot shows such arrows at roughly 12 pt in a 345 pt wide frame, shorter
+than Woxi's, but whether `s` is a fraction of the frame, the data range or
+the whole image could not be settled from that picture alone, and no
+wolframscript was available to measure it.
