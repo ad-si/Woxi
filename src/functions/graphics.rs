@@ -74143,7 +74143,8 @@ mod manipulate_control_placement_tests {
     )
     .expect("parse");
     let spec = extract_manipulate_spec(&expr).expect("extract spec");
-    let names: Vec<&str> = spec.controls.iter().map(|c| c.name()).collect();
+    let names: Vec<&str> =
+      spec.controls.iter().map(ManipulateControl::name).collect();
     assert_eq!(names, vec!["a", "b", "c", "d", "e", "f"]);
     assert_eq!(spec.row_joined_controls, vec!["d"]);
     assert_eq!(spec.column_stacked_controls, vec!["b", "c", "e"]);
@@ -74167,7 +74168,7 @@ mod manipulate_control_placement_tests {
     )
     .expect("parse");
     let spec = extract_manipulate_spec(&expr).expect("extract spec");
-    assert!(spec.framed_control_groups.is_empty());
+    assert_eq!(spec.framed_control_groups, Vec::<Vec<String>>::new());
   }
 
   /// A single side, bare or as a one-element list, places the whole panel
