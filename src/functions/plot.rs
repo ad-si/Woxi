@@ -20326,6 +20326,10 @@ pub fn plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     None => (x_min, x_max),
   };
+  // So is a numeric `AxesOrigin` x: an origin left of the domain widens the
+  // range to reach it, so the x axis runs on past the vertical axis.
+  let (x_min, x_max) =
+    include_in_range((x_min, x_max), plot_opts.axes_origin.0);
 
   // WL 15 pads an automatic range by `PlotRangePadding -> {{Scaled[0.02],
   // …}, {Scaled[0.05], …}}`: that fraction of the padded span, i.e. 1/48

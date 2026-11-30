@@ -22586,6 +22586,45 @@ mod plot3d {
       assert!(!svg.contains(">0.5</text>"), "{svg}");
     }
 
+    /// A `Plot` whose `AxesOrigin` x lies outside the iterator domain
+    /// widens its x range to reach it, like the y range: the vertical axis
+    /// stands inside the picture, the horizontal one runs on past it by the
+    /// padding, and the `0.0` on the vertical axis gives way to it.
+    #[test]
+    fn plot_x_range_grows_to_hold_the_axes_origin() {
+      for (code, left) in [
+        ("Plot[Sin[x], {x, 0, 4 Pi}, AxesOrigin -> {-0.4, 0}]", true),
+        ("Plot[Sin[x], {x, -3, 2}, AxesOrigin -> {2.5, 0}]", false),
+      ] {
+        let svg = export_svg(code);
+        let (area_left, _, area_right, _) = plot_area(&svg);
+        let (x, _) = axes_crossing(&svg);
+        assert!(
+          area_left + 2.0 < x && x < area_right - 2.0,
+          "{code}: y axis at {x} outside {area_left}..{area_right}"
+        );
+        assert_eq!(
+          x < f64::midpoint(area_left, area_right),
+          left,
+          "{code}: y axis at {x}"
+        );
+        assert!(
+          !y_tick_labels(&svg).contains(&"0.0".to_string()),
+          "{code}: {svg}"
+        );
+      }
+      // The x tick at 0, off the crossing, keeps its label.
+      let svg =
+        export_svg("Plot[Sin[x], {x, 0, 4 Pi}, AxesOrigin -> {-0.4, 0}]");
+      assert!(x_tick_labels(&svg).contains(&"0".to_string()), "{svg}");
+      // An explicit x `PlotRange` still wins over the origin.
+      let svg = export_svg(
+        "Plot[Sin[x], {x, 0, 4 Pi}, AxesOrigin -> {-2, 0}, \
+         PlotRange -> {{0, 4 Pi}, {-1, 1}}]",
+      );
+      assert!(!x_tick_labels(&svg).contains(&"-2".to_string()), "{svg}");
+    }
+
     /// The tick label where the axes cross would collide with the other
     /// axis, so neither axis writes it.
     #[test]
