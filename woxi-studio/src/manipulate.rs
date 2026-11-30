@@ -5946,6 +5946,53 @@ mod tests {
     );
   }
 
+  /// A `Grid` that heads a row of popups with a row of column captions
+  /// keeps those captions side by side on one line, each above its popup,
+  /// rather than stacking every caption on a line of its own.
+  #[test]
+  fn grid_caption_row_heads_its_popups_on_one_line() {
+    let code = r#"Manipulate[
+      {a, b, c},
+      Column[{Grid[{
+        {"", Style["amounts", Bold], ""},
+        {"first", "second", "third"},
+        {Control[{{a, 1, ""}, Range[3], ControlType -> PopupMenu}],
+          Control[{{b, 2, ""}, Range[3], ControlType -> PopupMenu}],
+          Control[{{c, 3, ""}, Range[3], ControlType -> PopupMenu}]}}]}]
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    let rows: Vec<(String, bool)> = state
+      .controls
+      .iter()
+      .enumerate()
+      .map(|(i, c)| {
+        let key = match c {
+          ControlState::Heading { label, .. } => label.clone(),
+          other => other.name().to_string(),
+        };
+        (key, state.joins_previous_control(i))
+      })
+      .collect();
+    let expected = [
+      ("amounts", false),
+      ("first", false),
+      ("second", true),
+      ("third", true),
+      ("a", false),
+      ("b", true),
+      ("c", true),
+    ];
+    assert_eq!(
+      rows,
+      expected
+        .iter()
+        .map(|(k, j)| (k.to_string(), *j))
+        .collect::<Vec<_>>()
+    );
+  }
+
   /// A live coordinate readout (`Dynamic[N@{x, y, z}]`) in the control
   /// panel prints its list value inline, `{1., -1., 0.5}`, instead of
   /// stacking the numbers in a column.
