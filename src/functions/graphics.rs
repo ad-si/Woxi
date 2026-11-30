@@ -74117,7 +74117,7 @@ mod manipulate_control_placement_tests {
         "Row[{Button[\"reset\", pts = {1, 2, 3}]}]".to_string(),
       ]
     );
-    assert!(spec.display_placements.is_empty());
+    assert_eq!(spec.display_placements, Vec::new());
   }
 
   /// A custom control's own `ControlPlacement -> Bottom` is recorded for
