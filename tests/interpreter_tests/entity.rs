@@ -447,7 +447,7 @@ mod entity_store_tests {
       .unwrap(),
       "EntityInstance[Entity[Pet, cat1], Quantity[2, Kilograms]]"
     );
-    assert!(woxi::get_captured_warnings().is_empty());
+    assert_eq!(woxi::get_captured_warnings(), Vec::<String>::new());
   }
 
   /// An instance of an entity whose type has no data is missing the same
@@ -463,7 +463,7 @@ mod entity_store_tests {
       .unwrap(),
       "<|A -> Missing[UnknownType, NoSuchType], B -> Missing[UnknownType, NoSuchType]|>"
     );
-    assert!(woxi::get_captured_warnings().is_empty());
+    assert_eq!(woxi::get_captured_warnings(), Vec::<String>::new());
   }
 }
 
