@@ -462,6 +462,18 @@ struct DensityContourOptions {
   /// The `PlotRangePadding` between the frame and the data, as a fraction
   /// of the frame (`Scaled[0.02]` unless a plot sets its own default).
   range_padding: f64,
+  /// Per axis (x, y): whether the call fixed that axis with an explicit
+  /// numeric `PlotRange`, which `PlotRangePadding -> Automatic` leaves
+  /// unpadded (as it does in `Plot`).
+  unpadded_axes: (bool, bool),
+}
+
+impl DensityContourOptions {
+  /// The `PlotRangePadding` fraction of the x and of the y axis.
+  fn axis_padding(&self) -> (f64, f64) {
+    let pad = |unpadded: bool| if unpadded { 0.0 } else { self.range_padding };
+    (pad(self.unpadded_axes.0), pad(self.unpadded_axes.1))
+  }
 }
 
 /// How a density cell whose value lies outside an explicit `PlotRange` is
@@ -931,6 +943,7 @@ fn parse_density_contour_options(
     full_value_range,
     clipping,
     range_padding: FIELD_RANGE_PADDING,
+    unpadded_axes: (false, false),
   }
 }
 
@@ -1227,8 +1240,9 @@ struct FieldFrameLayout {
   edges: [FieldEdgeTicks; 4],
   /// The font size of the tick labels.
   tick_font: f64,
-  /// The `PlotRangePadding` fraction between the frame and the data.
-  padding: f64,
+  /// The `PlotRangePadding` fraction between the frame and the data, of
+  /// the x and of the y axis.
+  padding: (f64, f64),
 }
 
 impl FieldFrameLayout {
@@ -1236,7 +1250,7 @@ impl FieldFrameLayout {
   /// at render resolution.
   fn data_rect(&self, sf: f64) -> (f64, f64, f64, f64) {
     let (fx, fy, fw, fh) = self.frame;
-    let (px, py) = (fw * self.padding, fh * self.padding);
+    let (px, py) = (fw * self.padding.0, fh * self.padding.1);
     (
       (fx + px) * sf,
       (fy + py) * sf,
@@ -1289,12 +1303,13 @@ fn field_frame_layout(
   (y_min, y_max): (f64, f64),
   opts: &DensityContourOptions,
 ) -> FieldFrameLayout {
-  let pad = |lo: f64, hi: f64| {
-    let p = (hi - lo) * opts.range_padding / (1.0 - 2.0 * opts.range_padding);
+  let (x_pad, y_pad) = opts.axis_padding();
+  let pad = |lo: f64, hi: f64, frac: f64| {
+    let p = (hi - lo) * frac / (1.0 - 2.0 * frac);
     (lo - p, hi + p)
   };
-  let x_span = pad(x_min, x_max);
-  let y_span = pad(y_min, y_max);
+  let x_span = pad(x_min, x_max, x_pad);
+  let y_span = pad(y_min, y_max, y_pad);
   let font = field_label_font(opts);
   let scale = font / FRAME_TICK_FONT;
   let specs = if opts.frame {
@@ -1424,7 +1439,7 @@ fn field_frame_layout(
     y_span,
     edges: edges_for(fw, fh),
     tick_font: font,
-    padding: opts.range_padding,
+    padding: (x_pad, y_pad),
   }
 }
 
@@ -3751,7 +3766,7 @@ fn field_plot_structure(
   (x_min, x_max): (f64, f64),
   (y_min, y_max): (f64, f64),
   pin_range: bool,
-  padding: f64,
+  (x_pad, y_pad): (f64, f64),
 ) -> Expr {
   fn name_of(o: &Expr) -> Option<&str> {
     crate::functions::graphics::option_name_value(o).map(|(n, _)| n)
@@ -3822,13 +3837,19 @@ fn field_plot_structure(
     .iter()
     .any(|o| name_of(o) == Some("PlotRangePadding"))
   {
-    let side = || {
-      let s = call("Scaled", vec![Expr::Real(padding)]);
+    // An axis left unpadded (fixed by an explicit `PlotRange`) says so,
+    // so `Show` keeps its range flush with the axes too.
+    let side = |padding: f64| {
+      let s = if padding == 0.0 {
+        id_expr("None")
+      } else {
+        call("Scaled", vec![Expr::Real(padding)])
+      };
       Expr::List(vec![s.clone(), s].into())
     };
     structure_args.push(rule_expr(
       id_expr("PlotRangePadding"),
-      Expr::List(vec![side(), side()].into()),
+      Expr::List(vec![side(x_pad), side(y_pad)].into()),
     ));
   }
   structure_args.extend(explicit);
@@ -4027,7 +4048,7 @@ pub fn density_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     (x_min, x_max),
     (y_min, y_max),
     true,
-    FIELD_RANGE_PADDING,
+    (FIELD_RANGE_PADDING, FIELD_RANGE_PADDING),
   );
   let graphic = crate::plot_result_with_structure(svg, structure);
   // `PlotLegends -> Automatic` gives `Legended[plot, Placed[BarLegend[…],
@@ -4569,7 +4590,7 @@ pub fn contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     (x_min, x_max),
     (y_min, y_max),
     true,
-    FIELD_RANGE_PADDING,
+    (FIELD_RANGE_PADDING, FIELD_RANGE_PADDING),
   );
 
   // Use plotters for axes
@@ -6218,8 +6239,14 @@ fn parse_vector_arrow_style(args: &[Expr], start: usize) -> VectorArrowStyle {
     style.scaled_lengths = s == "Automatic";
   }
   if let Some(value) = option_rule(opts, "VectorStyle") {
+    // `{{style1}, {style2}, …}` styles each field on its own; a plot of
+    // one field takes the first, so `{{Black, Arrowheads[0]}}` is the
+    // same as `{Black, Arrowheads[0]}`.
     let directives: Vec<Expr> = match value {
-      Expr::List(items) => items.to_vec(),
+      Expr::List(items) => match items.first() {
+        Some(Expr::List(first)) => first.to_vec(),
+        _ => items.to_vec(),
+      },
       other => vec![other.clone()],
     };
     for d in &directives {
@@ -6541,47 +6568,55 @@ pub fn vector_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// `{{…}, {…}, z}`) among `args[start..]` keeps in view, axis by axis.
 /// An axis given as `All`, `Full`, `Automatic` (or not numerically), or
 /// whose window misses the domain, keeps its domain.
+///
+/// Also returns, per axis, whether the window was given explicitly, since
+/// such an axis is drawn without `PlotRangePadding`.
 fn explicit_plot_window(
   args: &[Expr],
   start: usize,
   x_range: (f64, f64),
   y_range: (f64, f64),
-) -> ((f64, f64), (f64, f64)) {
+) -> (((f64, f64), (f64, f64)), (bool, bool)) {
+  let unchanged = ((x_range, y_range), (false, false));
   let Some(spec) = option_rule(&args[start.min(args.len())..], "PlotRange")
     .map(|v| evaluate_expr_to_expr(v).unwrap_or_else(|_| v.clone()))
   else {
-    return (x_range, y_range);
+    return unchanged;
   };
   let Expr::List(axes) = &spec else {
-    return (x_range, y_range);
+    return unchanged;
   };
   if !(axes.len() == 2 || axes.len() == 3)
     || !axes[..2]
       .iter()
       .all(|a| matches!(a, Expr::List(_) | Expr::Identifier(_)))
   {
-    return (x_range, y_range);
+    return unchanged;
   }
-  let clip = |axis: &Expr, (lo, hi): (f64, f64)| -> (f64, f64) {
-    let Expr::List(b) = axis else { return (lo, hi) };
+  let clip = |axis: &Expr, (lo, hi): (f64, f64)| -> ((f64, f64), bool) {
+    let Expr::List(b) = axis else {
+      return ((lo, hi), false);
+    };
     let (Some(a), Some(c)) = (
       b.first().and_then(try_eval_to_f64),
       b.get(1).and_then(try_eval_to_f64),
     ) else {
-      return (lo, hi);
+      return ((lo, hi), false);
     };
     if b.len() != 2 {
-      return (lo, hi);
+      return ((lo, hi), false);
     }
     let (a, c) = (a.min(c), a.max(c));
     let (new_lo, new_hi) = (lo.max(a), hi.min(c));
     if new_hi > new_lo {
-      (new_lo, new_hi)
+      ((new_lo, new_hi), true)
     } else {
-      (lo, hi)
+      ((lo, hi), false)
     }
   };
-  (clip(&axes[0], x_range), clip(&axes[1], y_range))
+  let (x, x_fixed) = clip(&axes[0], x_range);
+  let (y, y_fixed) = clip(&axes[1], y_range);
+  ((x, y), (x_fixed, y_fixed))
 }
 
 /// The vector plot of the field `field_at` over the given ranges, sampled
@@ -6599,9 +6634,11 @@ fn render_sampled_vector_plot(
   let mut arrow_style = parse_vector_arrow_style(args, start);
   arrow_style.min_magnitude = min_magnitude;
   // An explicit spatial `PlotRange` narrower than the domain is the
-  // window the arrows are laid out over and drawn in, as in Wolfram.
-  let ((x_min, x_max), (y_min, y_max)) =
+  // window the arrows are laid out over and drawn in, as in Wolfram, and
+  // `PlotRangePadding -> Automatic` leaves such an axis unpadded.
+  let (((x_min, x_max), (y_min, y_max)), fixed_axes) =
     explicit_plot_window(args, start, (x_min, x_max), (y_min, y_max));
+  opts.unpadded_axes = fixed_axes;
 
   // Framed like DensityPlot, `Scaled[0.02]` padding on every side.
   let mut area = field_plot_axes((x_min, x_max), (y_min, y_max), &mut opts);
@@ -6640,17 +6677,57 @@ fn render_sampled_vector_plot(
   push_field_plot_overlays(&mut svg, &area, &opts);
 
   svg.push_str("</svg>");
-  Ok(crate::plot_result_with_structure(
+  arrow_plot_result(
     svg,
-    field_plot_structure(
-      primitives,
-      args,
-      (x_min, x_max),
-      (y_min, y_max),
-      true,
-      opts.range_padding,
-    ),
-  ))
+    primitives,
+    args,
+    start,
+    ((x_min, x_max), (y_min, y_max)),
+    &opts,
+  )
+}
+
+/// The result of a vector or stream plot: its picture `svg` with the
+/// `Graphics` structure of its `primitives`.
+///
+/// `Frame -> False, Axes -> True` draws axes crossing at the `AxesOrigin`
+/// instead of a frame, so such a plot is drawn from that structure the way
+/// `Graphics` draws axes.
+fn arrow_plot_result(
+  svg: String,
+  primitives: Vec<Expr>,
+  args: &[Expr],
+  start: usize,
+  (x_range, y_range): ((f64, f64), (f64, f64)),
+  opts: &DensityContourOptions,
+) -> Result<Expr, InterpreterError> {
+  let structure = field_plot_structure(
+    primitives,
+    args,
+    x_range,
+    y_range,
+    true,
+    opts.axis_padding(),
+  );
+  if !opts.frame
+    && axes_requested(&args[start.min(args.len())..])
+    && let Expr::FunctionCall { args: items, .. } = &structure
+  {
+    return crate::functions::graphics::graphics_ast(items);
+  }
+  Ok(crate::plot_result_with_structure(svg, structure))
+}
+
+/// Whether an `Axes` option among `opts` turns on at least one axis.
+fn axes_requested(opts: &[Expr]) -> bool {
+  let Some(value) = option_rule(opts, "Axes") else {
+    return false;
+  };
+  let is_true = |e: &Expr| matches!(e, Expr::Identifier(s) if s == "True");
+  match &evaluate_expr_to_expr(value).unwrap_or_else(|_| value.clone()) {
+    Expr::List(items) => items.iter().any(is_true),
+    other => is_true(other),
+  }
 }
 
 /// Reads a literal `{x, y}` point/vector pair, evaluating each coordinate.
@@ -6925,17 +7002,14 @@ fn render_stream_plot(
   push_field_plot_overlays(&mut svg, &area, &opts);
 
   svg.push_str("</svg>");
-  Ok(crate::plot_result_with_structure(
+  arrow_plot_result(
     svg,
-    field_plot_structure(
-      primitives,
-      args,
-      (x_min, x_max),
-      (y_min, y_max),
-      true,
-      opts.range_padding,
-    ),
-  ))
+    primitives,
+    args,
+    start,
+    ((x_min, x_max), (y_min, y_max)),
+    &opts,
+  )
 }
 
 /// The value of option `name` among a plot's arguments.
@@ -7316,7 +7390,7 @@ pub fn stream_density_plot_ast(
       (x_min, x_max),
       (y_min, y_max),
       true,
-      density_opts.range_padding,
+      density_opts.axis_padding(),
     ),
   ))
 }
@@ -7414,7 +7488,7 @@ pub fn vector_density_plot_ast(
       (x_min, x_max),
       (y_min, y_max),
       true,
-      density_opts.range_padding,
+      density_opts.axis_padding(),
     ),
   ))
 }
@@ -7976,7 +8050,7 @@ pub fn relief_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     data_range.0,
     data_range.1,
     true,
-    opts.range_padding,
+    opts.axis_padding(),
   );
   // Upscale by pixel repetition so a viewer's image smoothing cannot blur
   // the cell edges of a small matrix.
@@ -8739,7 +8813,7 @@ pub fn list_contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     (x_min, x_max),
     (y_min, y_max),
     false,
-    FIELD_RANGE_PADDING,
+    (FIELD_RANGE_PADDING, FIELD_RANGE_PADDING),
   );
   let graphic = crate::plot_result_with_structure(svg, structure);
   Ok(contour_legend(graphic, &opts, &levels, (v_min, v_max)))

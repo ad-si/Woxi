@@ -9886,7 +9886,10 @@ from a stated rule or needs missing machinery:
 - `VectorPlot`: `VectorScaling -> Automatic` lengths follow WL's
   `1/3 + 2/3 (√(1 + 80 s) - 1)/8`; `VectorSizes`, `VectorMarkers` and
   `VectorAspectRatio` are not implemented. The arrowhead shape is
-  Woxi's plain triangle, not WL's curved-back head.
+  Woxi's plain triangle, not WL's curved-back head. The legacy 2D
+  `VectorScale -> s` is ignored: WL then draws each vector at a length
+  proportional to its magnitude in data coordinates (far longer than the
+  default arrows), while Woxi keeps its uniform arrow length.
 - `TimelinePlot`: WL widens the date range so callout boxes fit; Woxi
   keeps the 6% padding. Overlapping callout boxes are not stacked into
   further rows.
