@@ -6373,7 +6373,10 @@ fn symbolic_rotation_eigenvalues(matrix: &[Vec<Expr>]) -> Option<Vec<Expr>> {
 }
 
 fn sort_with_canonical(mut items: Vec<Expr>) -> Vec<Expr> {
-  items.sort_by(crate::functions::list_helpers_ast::canonical_cmp);
+  crate::functions::list_helpers_ast::stable_sort_by(
+    &mut items,
+    crate::functions::list_helpers_ast::canonical_cmp,
+  );
   items
 }
 

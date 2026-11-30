@@ -80,6 +80,9 @@ struct EpilogStyle {
   bold: bool,
   italic: bool,
   font_size: Option<f64>,
+  /// Whether the overlay is clipped to the plotting rectangle, so a
+  /// `Line` running far past the frame can be cut down to it beforehand.
+  clipped: bool,
 }
 
 impl EpilogStyle {
@@ -104,6 +107,7 @@ impl EpilogStyle {
       bold: false,
       italic: false,
       font_size: None,
+      clipped: false,
     }
   }
 
@@ -230,6 +234,7 @@ pub(crate) fn render_overlay_svg(
   }
   let mut out = String::new();
   let mut style = EpilogStyle::new();
+  style.clipped = clip;
   for prim in prims {
     render_item(prim, &mut style, area, &mut out);
   }
@@ -445,6 +450,68 @@ fn clip_line_to_box(
     t1 = t1.min(a.max(b));
   }
   (t0 <= t1 && t0.is_finite() && t1.is_finite()).then_some((t0, t1))
+}
+
+/// The parts of the polyline `pts` inside the plot range widened by a
+/// tenth on every side, for an overlay clipped to the plotting rectangle.
+/// The clip path hides everything past the frame anyway, but a vertex far
+/// outside it (a marker line `{{L, 0}, {L, 10}}` over a plot whose range
+/// tops out at `0.2`) puts coordinates tens of thousands of pixels off the
+/// canvas into the SVG, and a renderer sizing its compositing layers from
+/// them can drop the plot's translucent fills along with the line. The
+/// margin keeps the cut ends and their round caps hidden under the clip.
+fn clip_polyline(pts: &[(f64, f64)], area: &PlotArea) -> Vec<Vec<(f64, f64)>> {
+  let (mx, my) = (
+    (area.x_max - area.x_min).abs() / 10.0,
+    (area.y_max - area.y_min).abs() / 10.0,
+  );
+  let bounds = (
+    area.x_min.min(area.x_max) - mx,
+    area.x_min.max(area.x_max) + mx,
+    area.y_min.min(area.y_max) - my,
+    area.y_min.max(area.y_max) + my,
+  );
+  let inside = |(x, y): (f64, f64)| {
+    x >= bounds.0 && x <= bounds.1 && y >= bounds.2 && y <= bounds.3
+  };
+  let mut runs: Vec<Vec<(f64, f64)>> = Vec::new();
+  let mut current: Vec<(f64, f64)> = Vec::new();
+  for seg in pts.windows(2) {
+    let (a, b) = (seg[0], seg[1]);
+    let d = (b.0 - a.0, b.1 - a.1);
+    let piece = if d == (0.0, 0.0) {
+      inside(a).then_some((a, b))
+    } else {
+      clip_line_to_box(a, d, bounds, false)
+        .map(|(t0, t1)| (t0.max(0.0), t1.min(1.0)))
+        .filter(|(t0, t1)| t0 <= t1)
+        .map(|(t0, t1)| {
+          let at = |t: f64| (a.0 + t * d.0, a.1 + t * d.1);
+          (
+            if t0 == 0.0 { a } else { at(t0) },
+            if t1 == 1.0 { b } else { at(t1) },
+          )
+        })
+    };
+    if let Some((start, end)) = piece {
+      if current.last() != Some(&start) {
+        if current.len() >= 2 {
+          runs.push(std::mem::take(&mut current));
+        }
+        current = vec![start];
+      }
+      current.push(end);
+    } else {
+      if current.len() >= 2 {
+        runs.push(std::mem::take(&mut current));
+      }
+      current.clear();
+    }
+  }
+  if current.len() >= 2 {
+    runs.push(current);
+  }
+  runs
 }
 
 fn polyline_points(pts: &[(f64, f64)], area: &PlotArea) -> String {
@@ -872,7 +939,16 @@ fn render_item(
         }
       }
       "Line" if !args.is_empty() => {
-        for pts in collect_point_lists(&args[0], area) {
+        let runs = collect_point_lists(&args[0], area);
+        let runs = if style.clipped {
+          runs
+            .iter()
+            .flat_map(|pts| clip_polyline(pts, area))
+            .collect()
+        } else {
+          runs
+        };
+        for pts in runs {
           out.push_str(&format!(
             "<polyline fill=\"none\" {} stroke-linecap=\"round\" \
              stroke-linejoin=\"round\" points=\"{}\"/>\n",

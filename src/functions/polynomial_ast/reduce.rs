@@ -138,7 +138,7 @@ fn reduce_ast_unquieted(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     let mut vars = Vec::new();
     constraint_variables(&args[0], &mut vars);
-    vars.sort_by(|a, b| {
+    crate::functions::list_helpers_ast::stable_sort_by(&mut vars, |a, b| {
       crate::functions::list_helpers_ast::sorting::canonical_cmp(
         &Expr::Identifier(a.clone()),
         &Expr::Identifier(b.clone()),
@@ -160,7 +160,7 @@ fn reduce_ast_unquieted(args: &[Expr]) -> Result<Expr, InterpreterError> {
     constraint_variables(&args[0], &mut all);
     let mut extra: Vec<String> =
       all.into_iter().filter(|v| !named.contains(v)).collect();
-    extra.sort_by(|a, b| {
+    crate::functions::list_helpers_ast::stable_sort_by(&mut extra, |a, b| {
       crate::functions::list_helpers_ast::sorting::canonical_cmp(
         &Expr::Identifier(a.clone()),
         &Expr::Identifier(b.clone()),
@@ -887,7 +887,7 @@ fn default_reduce_variables(expr: &Expr) -> Vec<String> {
   }
   let mut ordered = Vec::new();
   for mut group in groups {
-    group.sort_by(|a, b| {
+    crate::functions::list_helpers_ast::stable_sort_by(&mut group, |a, b| {
       crate::functions::list_helpers_ast::sorting::canonical_cmp(
         &Expr::Identifier(b.clone()),
         &Expr::Identifier(a.clone()),

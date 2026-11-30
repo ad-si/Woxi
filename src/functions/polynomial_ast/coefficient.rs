@@ -146,6 +146,15 @@ fn coefficient_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
       && matches!(&form_factors[0], Expr::Identifier(_));
     if !form_factors.is_empty() && !is_bare_symbol {
       if args.len() == 3 && !matches!(&args[2], Expr::Integer(1)) {
+        // A single non-symbol kernel (`Sqrt[5]`, `Sin[x]`, `f[y]`) is a
+        // variable like any symbol: `Coefficient[3 - 2 Sqrt[5], Sqrt[5],
+        // 0]` is 3.
+        if let ([kernel], Expr::Integer(_)) =
+          (form_factors.as_slice(), &args[2])
+          && !is_numeric_factor(kernel)
+        {
+          return coefficient_of_kernel(&args[0], kernel, &args[2]);
+        }
         return Ok(unevaluated("Coefficient", args));
       }
       return Ok(coefficient_of_general_form(&args[0], &form_factors));
@@ -202,6 +211,47 @@ fn coefficient_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     Ok(simplify(result))
   }
+}
+
+/// Whether a form factor is a plain number (`2` in `2 x`), which can't
+/// serve as a variable.
+fn is_numeric_factor(e: &Expr) -> bool {
+  matches!(
+    e,
+    Expr::Integer(_) | Expr::Real(_) | Expr::BigInteger(_) | Expr::BigFloat(..)
+  ) || matches!(e, Expr::FunctionCall { name, .. } if name == "Rational")
+}
+
+/// `Coefficient[expr, kernel, n]` for a non-symbol kernel (`Sqrt[5]`,
+/// `Sin[x]`): the expanded `expr` with the kernel standing in as a fresh
+/// variable, so the coefficient is read off exactly as for a symbol.
+fn coefficient_of_kernel(
+  expr: &Expr,
+  kernel: &Expr,
+  power: &Expr,
+) -> Result<Expr, InterpreterError> {
+  const FRESH: &str = "$__CoefficientKernel__";
+  let fresh = Expr::Identifier(FRESH.to_string());
+  if !expr_contains_identifier(
+    &super::solve::substitute_expr(expr, kernel, &fresh),
+    FRESH,
+  ) {
+    // A kernel the expression doesn't hold: all of it is the constant term.
+    return Ok(if matches!(power, Expr::Integer(0)) {
+      expr.clone()
+    } else {
+      Expr::Integer(0)
+    });
+  }
+  // Expanded with evaluation, so products of the kernel with itself
+  // collapse first (`Sqrt[5] Sqrt[5]` is 5, not a second power).
+  let expanded = crate::evaluator::evaluate_function_call_ast(
+    "Expand",
+    std::slice::from_ref(expr),
+  )?;
+  let abstracted = super::solve::substitute_expr(&expanded, kernel, &fresh);
+  let coeff = coefficient_inner(&[abstracted, fresh.clone(), power.clone()])?;
+  Ok(super::solve::substitute_expr(&coeff, &fresh, kernel))
 }
 
 /// Decompose a product-of-variable-powers monomial (e.g. `x^2 * y^3 * z`)

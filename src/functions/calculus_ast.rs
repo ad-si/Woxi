@@ -2774,7 +2774,9 @@ pub(crate) fn canonical_piecewise(
         .unwrap()
     });
   let (default_value, _) = pieces.remove(new_default);
-  pieces.sort_by(|a, b| canonical_cmp(&a.0, &b.0));
+  crate::functions::list_helpers_ast::stable_sort_by(&mut pieces, |a, b| {
+    canonical_cmp(&a.0, &b.0)
+  });
   let list: Vec<Expr> = pieces
     .into_iter()
     .map(|(v, r)| Expr::List(vec![v, r].into()))

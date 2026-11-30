@@ -820,8 +820,9 @@ fn together_leading_positive(expr: &Expr) -> Option<Expr> {
       2
     }
   };
-  vars
-    .sort_by(|a, b| group(a).cmp(&group(b)).then_with(|| canonical_cmp(a, b)));
+  crate::functions::list_helpers_ast::stable_sort_by(&mut vars, |a, b| {
+    group(a).cmp(&group(b)).then_with(|| canonical_cmp(a, b))
+  });
   let degrees = |ks: &[(Expr, i128)]| -> Vec<i128> {
     vars
       .iter()
