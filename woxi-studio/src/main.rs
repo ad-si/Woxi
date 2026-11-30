@@ -4957,8 +4957,16 @@ fn render_manipulate_widget<'a>(
       flush_control_line(&mut controls_col, &mut line);
       // The picture a control function draws for its own control stands on
       // that control's side of the output.
-      if state.control_pictures.contains(&d) {
-        let slot = placement_slot(state.placement_of(ctrl_idx));
+      // A custom control's widget given a side of its own
+      // (`ControlPlacement -> Bottom`) is drawn there.
+      let own_slot = if state.control_pictures.contains(&d) {
+        Some(placement_slot(state.placement_of(ctrl_idx)))
+      } else {
+        state
+          .has_display_placement(d)
+          .then(|| placement_slot(state.display_placement(d)))
+      };
+      if let Some(slot) = own_slot {
         switch_slot(&mut controls_col, &mut current_slot, slot);
         side_used[slot] = true;
       }
@@ -5906,9 +5914,13 @@ fn render_manipulate_widget<'a>(
       .filter(|(_, at)| *at >= visible_controls.len())
     {
       if let Some(tree) = state.display_trees.get(*d) {
+        let slot = placement_slot(state.display_placement(*d));
+        switch_slot(&mut controls_col, &mut current_slot, slot);
+        side_used[slot] = true;
         controls_col = controls_col.push(render_display_node(cell_idx, tree));
       }
     }
+    switch_slot(&mut controls_col, &mut current_slot, main_slot);
   }
 
   // A `Bookmarks` menu: a dropdown of named presets that jump the controls
