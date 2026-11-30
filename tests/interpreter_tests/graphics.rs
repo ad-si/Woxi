@@ -34669,7 +34669,10 @@ ParametricPlot[f[t], {t, 0, 1}]]",
              Arrow[p_] :> Mean[p][[2]], Infinity]]"
         )
         .unwrap(),
-        "{42.67949192431123, 77.32050807568876}"
+        // The explicit y window is left unpadded while the automatic x
+        // range keeps its `Scaled[0.02]`, so the data rectangle is taller
+        // than wide and the lattice runs along y.
+        "{44., 76.}"
       );
       // A window wider than the domain keeps the domain's layout.
       assert_eq!(
@@ -34694,6 +34697,88 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         )
         .unwrap(),
         "{18, 0}"
+      );
+    }
+
+    #[test]
+    fn vector_plot_per_field_style_list_applies_to_single_field() {
+      // Regression: a per-field `VectorStyle -> {{color, Arrowheads[0]}}`
+      // was not unwrapped for a single field, so its arrows kept heads.
+      assert_eq!(
+        interpret(
+          "g = VectorPlot[{1, y}, {x, 0, 1}, {y, 0, 1}, VectorPoints -> 4, \
+             VectorStyle -> {{Black, Arrowheads[0]}}]; \
+           {Length[Cases[g[[1]], _Line, Infinity]], \
+            Length[Cases[g[[1]], _Arrow, Infinity]]}"
+        )
+        .unwrap(),
+        "{18, 0}"
+      );
+    }
+
+    #[test]
+    fn vector_plot_explicit_plot_range_axes_are_unpadded() {
+      // Regression: an axis fixed by an explicit `PlotRange` was still
+      // padded by `Scaled[0.02]`, so `Show` dropped the `0` tick labels
+      // where the axes cross at the origin.
+      assert_eq!(
+        interpret(
+          "Options[VectorPlot[{1, y}, {x, 0, 10}, {y, 0, 10}, \
+             PlotRange -> {{0, 10}, {0, 10}}], PlotRangePadding]"
+        )
+        .unwrap(),
+        "{PlotRangePadding -> {{None, None}, {None, None}}}"
+      );
+      assert_eq!(
+        interpret(
+          "Options[VectorPlot[{1, y}, {x, 0, 10}, {y, 0, 10}, \
+             PlotRange -> {All, {0, 5}}], PlotRangePadding]"
+        )
+        .unwrap(),
+        "{PlotRangePadding -> {{Scaled[0.02], Scaled[0.02]}, {None, None}}}"
+      );
+      assert_eq!(
+        interpret(
+          "Options[VectorPlot[{1, y}, {x, 0, 10}, {y, 0, 10}], \
+             PlotRangePadding]"
+        )
+        .unwrap(),
+        "{PlotRangePadding -> {{Scaled[0.02], Scaled[0.02]}, \
+         {Scaled[0.02], Scaled[0.02]}}}"
+      );
+      let svg = interpret(
+        "ExportString[Show[VectorPlot[{1, y}, {x, 0, 10}, {y, 0, 10}, \
+           Frame -> False, Axes -> True, AxesOrigin -> {0, 0}, \
+           PlotRange -> {{0, 10}, {0, 10}}, \
+           Ticks -> {{0, 5, 10}, {0, 5, 10}}]], \"SVG\"]",
+      )
+      .unwrap();
+      assert_eq!(svg.matches(">0</text>").count(), 2, "{svg}");
+    }
+
+    #[test]
+    fn field_plots_without_frame_draw_requested_axes() {
+      // Regression: `Frame -> False, Axes -> True` drew neither a frame
+      // nor axes; the axes now cross at the origin as in `Graphics`.
+      for head in ["VectorPlot", "StreamPlot"] {
+        let svg = interpret(&format!(
+          "ExportString[{head}[{{1, y}}, {{x, 0, 10}}, {{y, 0, 10}}, \
+             Frame -> False, Axes -> True, AxesOrigin -> {{0, 0}}, \
+             PlotRange -> {{{{0, 10}}, {{0, 10}}}}, \
+             Ticks -> {{{{0, 5, 10}}, {{0, 5, 10}}}}], \"SVG\"]"
+        ))
+        .unwrap();
+        assert_eq!(svg.matches(">5</text>").count(), 2, "{head}: {svg}");
+      }
+      // The result is still the plot's own Graphics.
+      assert_eq!(
+        interpret(
+          "g = VectorPlot[{1, y}, {x, 0, 1}, {y, 0, 1}, VectorPoints -> 4, \
+             Frame -> False, Axes -> True]; \
+           {Length[Cases[g[[1]], _Arrow, Infinity]], Options[g, Axes]}"
+        )
+        .unwrap(),
+        "{18, {Axes -> True}}"
       );
     }
 
