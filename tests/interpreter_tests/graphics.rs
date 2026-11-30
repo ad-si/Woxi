@@ -42646,6 +42646,45 @@ mod show {
   }
 
   #[test]
+  fn show_draws_a_later_plots_filling_over_earlier_curves() {
+    // Each plot `Show` combines is a layer over the ones before it: the
+    // opaque filling of the second plot covers the first plot's curve,
+    // while the filling of the first lies beneath the second's curve.
+    clear_state();
+    let order = |svg: &str| -> Vec<&'static str> {
+      svg
+        .match_indices('<')
+        .filter_map(|(i, _)| {
+          let tag = &svg[i..];
+          if tag.starts_with("<polygon") && tag.contains("fill=\"#FFFFFF\"") {
+            Some("fill")
+          } else if tag.starts_with("<polyline") {
+            Some("curve")
+          } else {
+            None
+          }
+        })
+        .collect()
+    };
+    let svg = export_svg(
+      "Show[Plot[0.5, {x, -1, 1}], \
+       Plot[1 - x^2, {x, -1, 1}, Filling -> Axis, FillingStyle -> White]]",
+    );
+    assert_eq!(order(&svg), vec!["curve", "fill", "curve"]);
+    let svg = export_svg(
+      "Show[Plot[1 - x^2, {x, -1, 1}, Filling -> Axis, \
+       FillingStyle -> White], Plot[0.5, {x, -1, 1}]]",
+    );
+    assert_eq!(order(&svg), vec!["fill", "curve", "curve"]);
+    // A `Show` nested inside another keeps its own layers in order.
+    let svg = export_svg(
+      "Show[Show[Plot[0.5, {x, -1, 1}], Plot[0.2, {x, -1, 1}]], \
+       Plot[1 - x^2, {x, -1, 1}, Filling -> Axis, FillingStyle -> White]]",
+    );
+    assert_eq!(order(&svg), vec!["curve", "curve", "fill", "curve"]);
+  }
+
+  #[test]
   fn show_respects_explicit_axes_option() {
     // `Axes -> {Automatic, False}` passed to Show must survive the merge
     // (the mixed path used to overwrite it with Axes -> True) and hide the
@@ -64343,6 +64382,42 @@ mod plot_body_resolution {
     assert_has_curve("Plot[{{Sin[x]}, {Cos[x]}}, {x, 0, 6}]");
     assert_has_curve(
       "Plot[Evaluate[{-x^2 + 2 Pi C[1], Pi - x^2 + 2 Pi C[1]} /. C[1] -> Range[-2, 2]], {x, -3, 3}]",
+    );
+  }
+
+  #[test]
+  fn nested_list_of_curves_shares_a_style_per_element() {
+    // The curves of one element of the list share that element's style.
+    clear_state();
+    let strokes = |expr: &str| -> Vec<String> {
+      let svg = export_svg(expr);
+      svg
+        .split("<polyline")
+        .skip(1)
+        .filter_map(|tag| {
+          let start = tag.find("stroke=\"")? + 8;
+          let end = start + tag[start..].find('"')?;
+          Some(tag[start..end].to_string())
+        })
+        .collect()
+    };
+    assert_eq!(
+      strokes("Plot[{{1, 2}, {3, 4, 5}}, {x, 0, 1}, PlotStyle -> {Blue, Red}]"),
+      vec!["#0000FF", "#0000FF", "#FF0000", "#FF0000", "#FF0000"]
+    );
+    // Held `Table`s each yield one group, as do the default colors.
+    assert_eq!(
+      strokes(
+        "Plot[{Table[k, {k, 1, 3}], Table[k + 5, {k, 1, 2}], 9}, {x, 0, 1}]"
+      ),
+      vec![
+        "#3D99CC", "#3D99CC", "#3D99CC", "#F2A024", "#F2A024", "#74B336"
+      ]
+    );
+    // Without nesting every curve keeps its own style.
+    assert_eq!(
+      strokes("Plot[{1, 2, 3}, {x, 0, 1}, PlotStyle -> {Blue, Red}]"),
+      vec!["#0000FF", "#FF0000", "#0000FF"]
     );
   }
 

@@ -4914,6 +4914,7 @@ fn contour_plot_equations(
           mesh_full_points: Vec::new(),
           extra_fills: Vec::new(),
           own_y_range: None,
+          layer: 0,
           continues_previous: false,
           arrowheads: None,
           color_function: None,

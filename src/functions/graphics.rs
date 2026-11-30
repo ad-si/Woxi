@@ -34131,10 +34131,15 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let mut legends: Vec<(usize, String)> = Vec::new();
     let mut legend_positions = Vec::new();
     let mut legend_sources = 0;
+    // Each plot shown stacks above the ones before it; a plot that is
+    // itself a `Show` of several keeps its own layers in order.
+    let mut next_layer = 0;
     for ps in &plot_sources {
       if any_curves && ps.series.is_empty() {
         continue;
       }
+      let layer_offset = next_layer;
+      next_layer += ps.series.iter().map(|s| s.layer + 1).max().unwrap_or(1);
       // A curve-to-curve fill names its partner by index within its own
       // plot; in the merged list that plot's curves start further on.
       let offset = all_series.len();
@@ -34153,6 +34158,7 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let own_y_range = plot_source_clip_y_range(ps);
       all_series.extend(ps.series.iter().cloned().map(|mut s| {
         s.own_y_range.get_or_insert(own_y_range);
+        s.layer += layer_offset;
         shift(&mut s.filling);
         s.extra_fills.iter_mut().for_each(|f| shift(&mut f.filling));
         s
