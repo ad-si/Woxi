@@ -9226,6 +9226,131 @@ mod graph_data {
       "{True, False, False}"
     );
   }
+
+  // The Knowledgebase embeddings (values as stored in wolframscript's
+  // GraphData snapshots).
+  #[test]
+  fn barbell_family_with_its_embedding() {
+    assert_eq!(
+      interpret("GraphData[{\"Barbell\", 4}, \"EdgeIndices\"]").unwrap(),
+      "{{1, 2}, {1, 3}, {1, 4}, {2, 3}, {2, 4}, {3, 4}, {4, 8}, {5, 6}, \
+       {5, 7}, {5, 8}, {6, 7}, {6, 8}, {7, 8}}"
+    );
+    assert_eq!(
+      interpret("GraphData[{\"Barbell\", 4}, \"VertexCoordinates\"]").unwrap(),
+      "{{0., 1.}, {-1., 0.}, {0., -1.}, {1., 0.}, {3., 1.}, {4., 0.}, \
+       {3., -1.}, {2., 0.}}"
+    );
+    // Every member: two n-cliques plus one bridge of unit length.
+    assert_eq!(
+      interpret(
+        "Table[With[{c = GraphData[{\"Barbell\", n}, \"VertexCoordinates\"]}, \
+         {GraphData[{\"Barbell\", n}, \"EdgeCount\"] == n (n - 1) + 1, \
+          Round[EuclideanDistance[c[[n]], c[[2 n]]], 0.01]}], {n, 3, 6}]"
+      )
+      .unwrap(),
+      "{{True, 1.}, {True, 1.}, {True, 1.}, {True, 1.}}"
+    );
+    assert_eq!(
+      interpret("GraphData[{\"Barbell\", 5}, \"Name\"]").unwrap(),
+      "5\u{2010}barbell graph"
+    );
+  }
+
+  #[test]
+  fn circulant_family_with_its_embedding() {
+    assert_eq!(
+      interpret("GraphData[{\"Circulant\", {7, {1, 2}}}, \"EdgeIndices\"]")
+        .unwrap(),
+      "{{1, 2}, {1, 3}, {1, 6}, {1, 7}, {2, 3}, {2, 4}, {2, 7}, {3, 4}, \
+       {3, 5}, {4, 5}, {4, 6}, {5, 6}, {5, 7}, {6, 7}}"
+    );
+    assert_eq!(
+      interpret(
+        "GraphData[{\"Circulant\", {8, {1, 2, 4}}}, \"VertexCoordinates\"]"
+      )
+      .unwrap(),
+      "{{-0.383, -0.924}, {0.383, -0.924}, {0.924, -0.383}, {0.924, 0.383}, \
+       {0.383, 0.924}, {-0.383, 0.924}, {-0.924, 0.383}, {-0.924, -0.383}}"
+    );
+    assert_eq!(
+      interpret("VertexDegree[GraphData[{\"Circulant\", {9, {1, 2}}}]]")
+        .unwrap(),
+      "{4, 4, 4, 4, 4, 4, 4, 4, 4}"
+    );
+    // Jump 1 alone is the cycle.
+    assert_eq!(
+      interpret(
+        "ToString[GraphData[{\"Circulant\", {6, {1}}}, \"StandardName\"], \
+         InputForm]"
+      )
+      .unwrap(),
+      "{\"Cycle\", 6}"
+    );
+  }
+
+  #[test]
+  fn complete_and_bipartite_embeddings() {
+    assert_eq!(
+      interpret("GraphData[{\"Complete\", 5}, \"VertexCoordinates\"]").unwrap(),
+      "{{0., 1.}, {-0.951, 0.309}, {-0.588, -0.809}, {0.588, -0.809}, \
+       {0.951, 0.309}}"
+    );
+    assert_eq!(
+      interpret(
+        "GraphData[{\"CompleteBipartite\", {2, 4}}, \"VertexCoordinates\"]"
+      )
+      .unwrap(),
+      "{{1., -0.5}, {1., 0.5}, {2., -1.5}, {2., -0.5}, {2., 0.5}, {2., 1.5}}"
+    );
+    assert_eq!(
+      interpret(
+        "GraphData[{\"CompleteBipartite\", {3, 4}}, \"VertexCoordinates\"]"
+      )
+      .unwrap(),
+      "{{1., -1.}, {1., 0.}, {1., 1.}, {2., -1.5}, {2., -0.5}, {2., 0.5}, \
+       {2., 1.5}}"
+    );
+  }
+
+  #[test]
+  fn tabulated_and_named_graphs_with_embeddings() {
+    assert_eq!(
+      interpret(
+        "{GraphData[\"BislitCube\", \"EdgeCount\"], \
+          GraphData[\"BislitCube\", \"VertexCoordinates\"][[3]], \
+          GraphData[\"BislitCube\", \"Planar\"]}"
+      )
+      .unwrap(),
+      "{14, {-0.5, 1.5}, True}"
+    );
+    assert_eq!(
+      interpret(
+        "{GraphData[{\"Configuration\", {{9, 3}, 1}}, \"EdgeCount\"], \
+          VertexDegree[GraphData[{\"Configuration\", {{9, 3}, 1}}]], \
+          GraphData[{\"Configuration\", {{9, 3}, 1}}, \"VertexCoordinates\"][[4]]}"
+      )
+      .unwrap(),
+      "{18, {3, 3, 5, 3, 4, 5, 4, 4, 5}, {1., 0.}}"
+    );
+  }
+
+  // The embedding travels with the graph, so a vertex's coordinates can be
+  // read back with PropertyValue (as Demonstrations that place Locators on
+  // a named graph's vertices do).
+  #[test]
+  fn graph_carries_its_embedding() {
+    assert_eq!(
+      interpret(
+        "g = GraphData[{\"Barbell\", 4}]; \
+         {PropertyValue[{g, 6}, VertexCoordinates], \
+          (Chop /@ PropertyValue[{g, #}, VertexCoordinates]) & /@ \
+            VertexList[g] // Length}"
+      )
+      .unwrap(),
+      "{{4., 0.}, 8}"
+    );
+  }
 }
 
 mod graph_utilities_package {

@@ -59537,13 +59537,13 @@ mod manipulate {
       "locator must not be baked in: {}",
       spec.body_code
     );
-    // Locator positions bind as machine reals (dragging produces
-    // fractional coordinates).
+    // Untouched Locator positions bind as written, as Wolfram binds them
+    // until a point is dragged (dragging then makes them machine reals).
     let bindings = manipulate_initial_bindings(&spec);
     assert!(
       bindings
         .iter()
-        .any(|(n, v)| n == "p" && v == "{{-1., 0.}, {1., 0.}}"),
+        .any(|(n, v)| n == "p" && v == "{{-1, 0}, {1, 0}}"),
       "locator points must be in the binding set: {bindings:?}"
     );
   }

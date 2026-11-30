@@ -7291,6 +7291,23 @@ bundled set is a `notent` where WL answers. Only the ~760-entry property list
 is likewise abridged: `GraphData["Properties"]` returns the nine properties
 Woxi answers.
 
+Embeddings (`"VertexCoordinates"`, and the `VertexCoordinates` option of
+the returned `Graph`) are carried for `{"Barbell", n}`, `{"Circulant", {n,
+jumps}}`, `{"Complete", n}` with n ≥ 5, `{"CompleteBipartite", {m, k}}`,
+`"BislitCube"` and `{"Configuration", {{9, 3}, 1}}`. The others fall back to
+Woxi's own `GraphEmbedding` layout and the `Graph` carries no coordinates.
+Wolfram rounds its stored circular embeddings to three decimals by hand, not
+consistently (`{"Circulant", {7, {1, 2}}}` stores `{-0.433, -0.901}` and
+`{0.434, -0.901}` for mirror-image vertices), so Woxi's rounded points can
+differ from wolframscript's in the last digit.
+
+The "Is This Graph Planar?" Demonstration also cycles through `{"Cone", …}`,
+`{"Fan", …}`, `{"CompleteTripartite", …}`, `{"Cubic", {8, 3}}`,
+`{"Quartic", {9, k}}`, `{"QueensTour", …}`, `{"Lattice", …}`, `{"Turan",
+…}`, `{"Windmill", …}`, `{"BiggestLittlePolygon", 6}` and `"MoserSpindle"`,
+whose vertex labeling and embeddings are not known here, so those examples
+still answer `notent`.
+
 Classes and indexed entities are not bundled either: `GraphData["Connected",
 ;; 5]` (the first entries of a class), `GraphData[{6, 125}, "Graph",
 "Labeled"]` (the 125th 6-vertex graph) and the `"SpanningTrees"` property all
