@@ -38180,6 +38180,10 @@ fn grid_svg_styled_internal_reporting(
       grid_svg_styled_internal_reporting(args, group_gaps, parens, outer_style)
     });
   }
+  // The width of the enclosing pane, which `ItemSize -> Scaled[f]` columns
+  // take their fraction of.
+  let (scaled_basis, _scaled_basis_guard) =
+    crate::functions::container_layout::take_scaled_item_basis();
   // Extract rows from args[0]
   let data = evaluate_expr_to_expr(&args[0])?;
   let mut rows: Vec<Vec<Expr>> = match &data {
@@ -39099,7 +39103,30 @@ fn grid_svg_styled_internal_reporting(
   // The fixed size `ItemSize` gives position `pos` (0-based) of `n`: a
   // number for every position, or a per-position list; `Automatic`/`All`
   // leave it to the content.
+  // `Scaled[f]` makes the column, divider to divider, the fraction `f` of
+  // the enclosing pane's width; it is read here as the item-size units that
+  // give that width, so wrapping and fitting treat it like a fixed size.
+  // Outside a pane of known width the column keeps its content's width.
+  // The width, in points, a `Scaled[f]` entry gives position `pos`.
+  let scaled_width_at = |spec: &Option<Expr>, pos: usize, n: usize| {
+    let entry = match spec {
+      Some(Expr::List(items)) => grid_spec_entry_at(items, pos + 1, n),
+      other => other.as_ref(),
+    };
+    match entry {
+      Some(Expr::FunctionCall { name, args })
+        if name == "Scaled" && args.len() == 1 =>
+      {
+        Some(scaled_basis? * expr_to_f64(&args[0]).filter(|f| *f > 0.0)?)
+      }
+      _ => None,
+    }
+  };
   let item_size_at = |spec: &Option<Expr>, pos: usize, n: usize| {
+    if let Some(width) = scaled_width_at(spec, pos, n) {
+      let units = (width - col_pad(pos) / 2.0) / (ITEM_SIZE_EM * font_size);
+      return (units > 0.0).then_some(units);
+    }
     item_size_entry_at(spec.as_ref(), pos, n)
   };
   // Text wider than a fixed column wraps onto further lines. A string
@@ -39240,8 +39267,12 @@ fn grid_svg_styled_internal_reporting(
   // divider), `ItemSize` 4, 5 and 8 give 49.5, 60.5 and 93 px: a unit is
   // about 0.775 of the font size, plus half the cell's usual padding. A
   // picture wider than that widens the column instead of being cut off.
+  // A `Scaled` column is exactly its share of the pane, so the columns
+  // fill it however wide their contents are.
   for (j, width) in col_widths.iter_mut().enumerate() {
-    if let Some(w) = item_size_at(&item_size_w, j, num_cols) {
+    if let Some(w) = scaled_width_at(&item_size_w, j, num_cols) {
+      *width = w;
+    } else if let Some(w) = item_size_at(&item_size_w, j, num_cols) {
       *width =
         (w * ITEM_SIZE_EM * font_size + col_pad(j) / 2.0).max(rigid_widths[j]);
     }

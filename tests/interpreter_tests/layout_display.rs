@@ -1037,6 +1037,77 @@ mod layout_display {
     assert!(long.1 < short.1, "{aligned:?}");
   }
 
+  /// The x positions of the vertical divider lines of a grid's SVG.
+  fn vertical_divider_xs(svg: &str) -> Vec<f64> {
+    let mut xs: Vec<f64> = svg
+      .match_indices("<line ")
+      .filter_map(|(i, _)| {
+        let tag = &svg[i..i + svg[i..].find('>').unwrap()];
+        let attr = |name: &str| -> f64 {
+          let j = tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+          tag[j..j + tag[j..].find('"').unwrap()].parse().unwrap()
+        };
+        (attr("x1") == attr("x2")).then(|| attr("x1"))
+      })
+      .collect();
+    xs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    xs.dedup();
+    xs
+  }
+
+  /// Regression: `ItemSize -> Scaled[f]` was ignored and every column was
+  /// as wide as its content. In a pane of known width, each column is the
+  /// fraction `f` of that width, so the columns fill the pane.
+  #[test]
+  fn grid_scaled_item_size_takes_fraction_of_pane_width() {
+    let svg = svg_of(
+      "Pane[Grid[{{\"a\", \"b\", \"c\"}}, \
+       ItemSize -> {{Scaled[0.25], Scaled[0.25], Scaled[0.5]}}, \
+       Dividers -> All], ImageSize -> {400, 100}]",
+    );
+    assert_eq!(vertical_divider_xs(&svg), vec![0.0, 100.0, 200.0, 400.0]);
+    // A lone `Scaled` width applies to every column, also for a pane given
+    // a width alone.
+    let svg = svg_of(
+      "Pane[Grid[{{\"a\", \"b\", \"c\"}}, ItemSize -> Scaled[0.2], \
+       Dividers -> All], 300]",
+    );
+    assert_eq!(vertical_divider_xs(&svg), vec![0.0, 60.0, 120.0, 180.0]);
+  }
+
+  /// `Scaled` columns keep their share of the pane even when a picture in
+  /// them is wider, so the columns stay equal as their contents change.
+  #[test]
+  fn grid_scaled_item_size_does_not_grow_with_content() {
+    let svg = svg_of(
+      "Pane[Grid[{{Graphics[Disk[], ImageSize -> 140], \"x\"}}, \
+       ItemSize -> {{Scaled[0.25]}}, Dividers -> All], ImageSize -> {400, 200}]",
+    );
+    assert_eq!(vertical_divider_xs(&svg), vec![0.0, 100.0, 200.0]);
+  }
+
+  /// A grid nested in a cell of a `Scaled` grid does not measure its own
+  /// `Scaled` columns against the enclosing pane, and outside any pane of
+  /// known width a `Scaled` column is sized by its content.
+  #[test]
+  fn grid_scaled_item_size_without_pane_width_follows_content() {
+    let plain = svg_of("Grid[{{\"a\", \"b\"}}, Dividers -> All]");
+    let scaled = svg_of(
+      "Grid[{{\"a\", \"b\"}}, ItemSize -> Scaled[0.5], Dividers -> All]",
+    );
+    assert_eq!(vertical_divider_xs(&scaled), vertical_divider_xs(&plain));
+    let nested = svg_of(
+      "Pane[Grid[{{Grid[{{\"a\", \"b\"}}, ItemSize -> Scaled[0.5]], \"c\"}}, \
+       ItemSize -> Scaled[0.5]], 600]",
+    );
+    let inner = svg_of("Grid[{{\"a\", \"b\"}}, ItemSize -> Scaled[0.5]]");
+    let (inner_w, _) = woxi::functions::graphics::parse_svg_wh(&inner);
+    assert!(
+      nested.contains(&format!("width=\"{inner_w:.1}\"")),
+      "nested grid should keep its content width {inner_w}\n{nested}"
+    );
+  }
+
   /// Regression: text wrapped to a fixed `ItemSize` width lost its leading
   /// space and had runs of spaces collapsed to one.
   #[test]
