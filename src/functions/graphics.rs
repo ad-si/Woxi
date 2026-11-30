@@ -56146,6 +56146,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
   }
 
   apply_widget_label_style(&mut controls, &widget_label_style);
+  italicize_control_label_greek(&mut controls);
 
   // An `Animate` without an explicit `Animator`/`Trigger` spec takes the
   // rate its evaluated form moved into a plain control spec.
@@ -63233,6 +63234,73 @@ fn apply_widget_label_style(
       _ => {}
     }
   }
+}
+
+/// Set the lone lowercase Greek letters of every control caption and
+/// choice label in italics (see [`italicize_label_greek`]), as the front
+/// end draws a `"θ"` slider caption or a `"r = cos(5θ)"` choice.
+fn italicize_control_label_greek(controls: &mut [ManipulateControl]) {
+  for control in controls {
+    match control {
+      ManipulateControl::Discrete {
+        label_runs,
+        value_label_runs,
+        ..
+      } => {
+        italicize_label_greek(label_runs);
+        value_label_runs.iter_mut().for_each(italicize_label_greek);
+      }
+      ManipulateControl::Continuous { label_runs, .. }
+      | ManipulateControl::VectorSlider { label_runs, .. }
+      | ManipulateControl::Slider2D { label_runs, .. }
+      | ManipulateControl::Trigger { label_runs, .. }
+      | ManipulateControl::Color { label_runs, .. } => {
+        italicize_label_greek(label_runs);
+      }
+      _ => {}
+    }
+  }
+}
+
+/// Split each upright run of a control label so that a lowercase Greek
+/// letter (`π`, the constant, excepted) with no letter on either side — the
+/// `θ` of `"θ:"` or `"cos(5θ)"`, but neither letter of `"αβ"` — becomes an
+/// italic run of its own, sharing the rest of the run's style. Scripts and
+/// runs already slanted are left as they are.
+pub(crate) fn italicize_label_greek(runs: &mut Vec<LabelRun>) {
+  if !runs
+    .iter()
+    .any(|r| !r.italic && r.text.chars().any(is_lowercase_greek_letter))
+  {
+    return;
+  }
+  let mut out: Vec<LabelRun> = Vec::with_capacity(runs.len());
+  for run in runs.drain(..) {
+    if run.italic || run.subscript {
+      out.push(run);
+      continue;
+    }
+    let chars: Vec<char> = run.text.chars().collect();
+    let is_letter = |i: usize| chars.get(i).is_some_and(|c| c.is_alphabetic());
+    let mut pieces: Vec<(String, bool)> = Vec::new();
+    for (i, &c) in chars.iter().enumerate() {
+      let slanted = is_lowercase_greek_letter(c)
+        && !(i > 0 && is_letter(i - 1))
+        && !is_letter(i + 1);
+      match pieces.last_mut() {
+        Some((text, italic)) if *italic == slanted => text.push(c),
+        _ => pieces.push((c.to_string(), slanted)),
+      }
+    }
+    for (text, italic) in pieces {
+      out.push(LabelRun {
+        text,
+        italic,
+        ..run.clone()
+      });
+    }
+  }
+  *runs = out;
 }
 
 fn manipulate_label_runs_inner(expr: &Expr, italic: bool) -> Vec<LabelRun> {

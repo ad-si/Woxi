@@ -12722,6 +12722,53 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
     );
   }
 
+  /// A lowercase Greek letter standing apart from other letters in a
+  /// control caption (`"φ"`) or a choice label (`"x = sin(3φ)"`, `"φ:"`)
+  /// is set in italics, the way the front end draws it, while the rest of
+  /// the text — and a Greek letter inside a word (`"αβ"`) or the constant
+  /// `π` — stays upright.
+  #[test]
+  fn manipulate_label_greek_letters_are_italic() {
+    let code = r#"Manipulate[{u, w},
+      {{u, 1, "φ"}, 0, 2},
+      {{w, 1, "mode"}, {1 -> "x = sin(3φ)", 2 -> "αβ", 3 -> "2π"}}]"#;
+    let expr =
+      woxi::interpret_to_expr(code).expect("Manipulate should parse and hold");
+    let state = manipulate::ManipulateState::from_expr(&expr)
+      .expect("a slider and a setter bar should build a ManipulateState");
+    let spans = |runs: &[woxi::functions::graphics::LabelRun]| {
+      runs
+        .iter()
+        .map(|r| (r.text.clone(), r.italic))
+        .collect::<Vec<_>>()
+    };
+    let manipulate::ControlState::Continuous { label_runs, .. } =
+      &state.controls[0]
+    else {
+      panic!("expected a slider: {:?}", state.controls[0]);
+    };
+    assert_eq!(spans(label_runs), vec![("φ".to_string(), true)]);
+    let manipulate::ControlState::Discrete {
+      label_runs,
+      value_label_runs,
+      ..
+    } = &state.controls[1]
+    else {
+      panic!("expected a setter bar: {:?}", state.controls[1]);
+    };
+    assert_eq!(spans(label_runs), vec![("mode".to_string(), false)]);
+    assert_eq!(
+      spans(&value_label_runs[0]),
+      vec![
+        ("x = sin(3".to_string(), false),
+        ("φ".to_string(), true),
+        (")".to_string(), false),
+      ]
+    );
+    assert_eq!(spans(&value_label_runs[1]), vec![("αβ".to_string(), false)]);
+    assert_eq!(spans(&value_label_runs[2]), vec![("2π".to_string(), false)]);
+  }
+
   /// A lattice of masses coupled by `NDSolve`, with a discrete `view`
   /// control switching between `Plot` and `ListPlot3D` of the same
   /// solution, a `SeedRandom`+`Module` compound body, styled `Tiny`
