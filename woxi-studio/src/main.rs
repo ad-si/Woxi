@@ -38882,6 +38882,38 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`rate$$ = 4}, DynamicBox[\[Ellipsis]
 
   /// As part of a scheduled QA routine, Woxi Studio was tested against a
   /// randomly sampled Wolfram Demonstration notebook whose `Manipulate`
+  /// labeled each point of a list-valued `Locator` with its own picture via
+  /// `Appearance -> {g1, g2, …}`. Regression: the whole list was handed to
+  /// every marker, which then showed as the text `{-Graphics-, …}` instead
+  /// of the k-th picture. A point beyond the last picture keeps the default
+  /// marker. This is a self-authored, construct-equivalent example.
+  #[test]
+  fn locator_appearance_list_gives_each_point_its_own_picture() {
+    const DEFAULT_MARKER: &str = "rgba(180,180,180,0.35)";
+    let code = "Manipulate[\
+      Graphics[Line[pts], PlotRange -> 2], \
+      {{pts, {{-1, 0}, {0, 1}, {1, 0}}}, {-2, -2}, {2, 2}, Locator, \
+        Appearance -> Table[Graphics[{RGBColor[0.1, 0.2, 0.9], Disk[], \
+          White, Text[s, {0, 0}]}, ImageSize -> 20], {s, {\"P\", \"Q\"}}]}]";
+    let state = instantiate_stored_manipulate(code, "")
+      .expect("the Manipulate must build a widget");
+    assert!(state.error.is_none(), "{:?}", state.error);
+    let svg = state
+      .current_svg()
+      .expect("the picture renders")
+      .to_string();
+    assert!(!svg.contains("Graphics-"), "no list text: {svg}");
+    assert!(svg.contains(">P<"), "first point is labeled P: {svg}");
+    assert!(svg.contains(">Q<"), "second point is labeled Q: {svg}");
+    assert_eq!(
+      svg.matches(DEFAULT_MARKER).count(),
+      1,
+      "the third point keeps the default marker"
+    );
+  }
+
+  /// As part of a scheduled QA routine, Woxi Studio was tested against a
+  /// randomly sampled Wolfram Demonstration notebook whose `Manipulate`
   /// declared three `Appearance -> None` Locators and drew its own points at
   /// them. Regression: they were dropped as hidden state, leaving nothing to
   /// drag; a used invisible Locator must still become a 2D control. This is

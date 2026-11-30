@@ -56512,12 +56512,21 @@ pub fn locator_marker_body(
   let points = markers
     .iter()
     .map(|(var, appearance)| {
+      // `Appearance -> {g1, g2, …}` gives one picture per point, in the
+      // order the points are listed; a point beyond the last picture keeps
+      // the default marker.
       let locator = match appearance {
-        Some(app) => format!("Locator[#, {app}] &"),
-        None => "Locator".to_string(),
+        Some(app) => format!(
+          "With[{{woxiApp = {app}}}, If[ListQ[woxiApp], \
+           If[#2[[1]] <= Length[woxiApp], \
+           Locator[#1, woxiApp[[#2[[1]]]]], Locator[#1]], \
+           Locator[#1, woxiApp]]] &"
+        ),
+        None => "Locator[#1] &".to_string(),
       };
       format!(
-        "Map[{locator}, Cases[{{{var}}}, {{_?NumericQ, _?NumericQ}}, {{1, 2}}]]"
+        "MapIndexed[{locator}, \
+         Cases[{{{var}}}, {{_?NumericQ, _?NumericQ}}, {{1, 2}}]]"
       )
     })
     .collect::<Vec<_>>()
