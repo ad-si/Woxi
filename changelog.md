@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- Woxi Studio draws an `OpenerView[{label, controls}]` section of a
+    `Manipulate` control panel as a disclosure triangle beside its label
+    that opens and closes the section (closed at first unless the second
+    argument is `True`), showing its controls only while it is open,
+    instead of a plain text row with every control always on screen.
 - `Antialiasing -> False` in a `Graphics` (as a `Style` option or a
     directive rule in a primitive list) draws the primitives it governs
     with crisp, unsmoothed edges.

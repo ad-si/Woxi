@@ -27,6 +27,8 @@
 //! counts the buttons as they are drawn after the previous press); the
 //! variables (and, with `svg-out-dir`, the picture as
 //! `widget-<n>-press.svg`) are dumped after each press.
+//! Set `TOGGLE_OPENERS=1` to click every `OpenerView` section heading of
+//! the control panel once (opening the closed sections) before dumping.
 //! Set `PRESS_BUTTONS=1` to press every control-panel button in turn, or
 //! `PRESS_BUTTONS="Solve,Reset"` to press only the buttons with those labels;
 //! the variables are dumped after each press.
@@ -189,6 +191,21 @@ fn main() {
           .map(|(k, v)| (k.to_string(), v.to_string()))
           .collect();
         state.apply_saved_variables(&saved);
+      }
+      // `TOGGLE_OPENERS=1`: click every `OpenerView` section heading of the
+      // control panel once (opening the closed sections) before dumping.
+      if std::env::var("TOGGLE_OPENERS").is_ok() {
+        for i in 0..state.controls.len() {
+          if matches!(
+            &state.controls[i],
+            manipulate::ControlState::Heading {
+              opener: Some(_),
+              ..
+            }
+          ) {
+            state.toggle_opener(i);
+          }
+        }
       }
       widget_count += 1;
       println!("=== Interactive widget #{widget_count} ===");

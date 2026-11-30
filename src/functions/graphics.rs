@@ -42869,6 +42869,42 @@ fn with_hit_region(svg: String, action: &str) -> String {
 /// `Dynamic` state of its own is open (see [`opener_view_shown`]).
 const OPENER_VIEW_STATE_STEM: &str = "openerViewState$";
 
+/// Where the open state of an `OpenerView` labeled `label` lives, given its
+/// second argument `open`: the variable of a `Dynamic[var]` state (as
+/// InputForm code), else a hidden global named after the label, which stays
+/// the same across re-renders of the layout around it. Paired with whether
+/// the view starts open (`OpenerView[…, True]`); a view starts closed
+/// otherwise, as in the FrontEnd.
+pub(crate) fn opener_view_state(
+  label: &Expr,
+  open: Option<&Expr>,
+) -> (String, bool) {
+  match open {
+    Some(Expr::FunctionCall { name, args })
+      if name == "Dynamic" && !args.is_empty() =>
+    {
+      (crate::syntax::expr_to_source_form(&args[0]), false)
+    }
+    initial => (
+      format!(
+        "{OPENER_VIEW_STATE_STEM}{:x}",
+        stable_text_hash(&crate::syntax::expr_to_source_form(label))
+      ),
+      matches!(initial, Some(Expr::Identifier(s)) if s == "True"),
+    ),
+  }
+}
+
+/// The expression of the InputForm `code` of a state variable: the symbol
+/// itself for a plain name, else the parsed code (e.g. `state[[1]]`).
+fn id_or_code_expr(code: &str) -> Expr {
+  if code.chars().all(|c| c.is_alphanumeric() || c == '$') {
+    id_expr(code)
+  } else {
+    crate::syntax::string_to_expr(code).unwrap_or_else(|_| id_expr(code))
+  }
+}
+
 /// What an `OpenerView[{label, content}]`, `OpenerView[…, open]` or
 /// `OpenerView[…, Dynamic[open]]` nested in a layout shows: a disclosure
 /// triangle beside the label and, while it is open, the content below.
@@ -42884,31 +42920,10 @@ pub(crate) fn opener_view_shown(args: &[Expr]) -> Option<Expr> {
   let [label, content] = pair.as_slice() else {
     return None;
   };
-  let is_true = |e: &Expr| matches!(e, Expr::Identifier(s) if s == "True");
-  let state_of = |target: &Expr| match evaluate_expr_to_expr(target) {
-    Ok(Expr::Identifier(ref v)) if v == "True" || v == "False" => {
-      Some(v == "True")
-    }
-    _ => None,
-  };
-  let (target, open) = match args.get(1) {
-    Some(Expr::FunctionCall { name, args: dargs })
-      if name == "Dynamic" && !dargs.is_empty() =>
-    {
-      (
-        crate::syntax::expr_to_source_form(&dargs[0]),
-        state_of(&dargs[0]).unwrap_or(false),
-      )
-    }
-    initial => {
-      let target = format!(
-        "{OPENER_VIEW_STATE_STEM}{:x}",
-        stable_text_hash(&crate::syntax::expr_to_source_form(label))
-      );
-      let open = state_of(&id_expr(&target))
-        .unwrap_or_else(|| initial.is_some_and(is_true));
-      (target, open)
-    }
+  let (target, initially_open) = opener_view_state(label, args.get(1));
+  let open = match evaluate_expr_to_expr(&id_or_code_expr(&target)) {
+    Ok(Expr::Identifier(ref v)) if v == "True" || v == "False" => v == "True",
+    _ => initially_open,
   };
   let header = call(
     "Row",
@@ -52916,6 +52931,14 @@ pub enum ManipulateControl {
   Heading {
     label: String,
     label_runs: Vec<LabelRun>,
+    /// The label of an `OpenerView[{label, controls}]` section of the
+    /// control panel: the hidden state variable (InputForm code) that says
+    /// whether the section is open. The heading is then drawn as a
+    /// disclosure triangle beside the label, and clicking it flips the
+    /// variable; the section's controls are on screen only while it is
+    /// `True` (see `ManipulateSpec::control_visible`). `None` for a plain
+    /// text row.
+    opener: Option<String>,
   },
   /// A `Delimiter` argument: a horizontal separator row between control
   /// groups. Binds no variable.
@@ -54246,6 +54269,8 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     _ => BodyWrapper::Plain,
   };
   let mut animation_rate: Option<f64> = None;
+  // `(state variable, initial value)` of each `OpenerView` section heading.
+  let mut opener_states: Vec<(String, String)> = Vec::new();
   let (
     body_code,
     mut controls,
@@ -54858,7 +54883,26 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
         controls.push(ManipulateControl::Heading {
           label: flatten_label_runs(&label_runs),
           label_runs,
+          opener: None,
         });
+        continue;
+      }
+      // The label of an `OpenerView` section of the control panel (see
+      // `opener_section_marker`): a heading that opens and closes it.
+      Expr::FunctionCall { name, args }
+        if name == OPENER_SECTION_HEAD && args.len() == 3 =>
+      {
+        let label_runs = manipulate_label_runs(&args[0], false);
+        if let (Expr::String(target), Expr::Identifier(open)) =
+          (&args[1], &args[2])
+        {
+          opener_states.push((target.clone(), open.clone()));
+          controls.push(ManipulateControl::Heading {
+            label: flatten_label_runs(&label_runs),
+            label_runs,
+            opener: Some(target.clone()),
+          });
+        }
         continue;
       }
       // A custom control-layout template (`Row`/`Column`/`Grid` placing
@@ -54888,6 +54932,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
         controls.push(ManipulateControl::Heading {
           label: flatten_label_runs(&label_runs),
           label_runs,
+          opener: None,
         });
         continue;
       }
@@ -56020,6 +56065,15 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
   for (name, value) in &fixed {
     if !state.iter().any(|(n, _)| n == name) {
       state.push((name.clone(), value.clone()));
+    }
+  }
+  // The open state of each `OpenerView` section of the control panel is a
+  // live binding its heading flips — unless a control already binds it.
+  for (name, open) in opener_states {
+    if !state.iter().any(|(n, _)| *n == name)
+      && !controls.iter().any(|c| c.name() == name)
+    {
+      state.push((name, open));
     }
   }
 
@@ -59342,7 +59396,20 @@ fn control_group_items(spec: &Expr) -> Option<Vec<Expr>> {
   // A missing comma between two list items (`{Row[{…}] "", Grid[…]}`) parses
   // as an implicit product; the control panel still lists each factor on its
   // own, as the author laid them out.
-  let items_owned: Vec<Expr> = tabview_panes(&args[0])?
+  let mut panes = tabview_panes(&args[0])?;
+  // The label of an `OpenerView` section opens and closes it.
+  if name == "OpenerView" && panes.len() == 2 && contains_control(&panes[1]) {
+    let (target, open) = opener_view_state(&panes[0], args.get(1));
+    panes[0] = call(
+      OPENER_SECTION_HEAD,
+      vec![
+        panes[0].clone(),
+        Expr::String(target),
+        id_expr(if open { "True" } else { "False" }),
+      ],
+    );
+  }
+  let items_owned: Vec<Expr> = panes
     .into_iter()
     .flat_map(|item| {
       if contains_control(&item) {
@@ -59458,6 +59525,12 @@ fn control_group_items(spec: &Expr) -> Option<Vec<Expr>> {
   flush_caption(&mut caption, &mut out);
   Some(out)
 }
+
+/// Head of the item [`control_group_items`] puts in place of the label of an
+/// `OpenerView[{label, controls}]` section: `head[label, target, open]`,
+/// with `target` the section's open-state variable (a string of InputForm
+/// code) and `open` whether it starts open. It becomes a disclosure heading.
+const OPENER_SECTION_HEAD: &str = "Manipulate`OpenerSection";
 
 /// One nested item of a control layout, flattened into control rows.
 ///
@@ -60224,6 +60297,31 @@ fn collect_pane_visibility(
       vec![Expr::List(panes.into()), selector.clone()],
     );
     collect_pane_visibility(&as_selector, place_map, out, outer);
+    return;
+  }
+  // An `OpenerView[{label, controls}]` section shows its controls only
+  // while it is open. A `PaneSelector` inside it also needs the section
+  // open, so its panes' conditions are each joined with the opener's.
+  if name == "OpenerView"
+    && let Some(Expr::List(pair)) = args.first()
+    && let [label, content] = pair.as_slice()
+  {
+    let (target, _) = opener_view_state(label, args.get(1));
+    let open = format!("TrueQ[{target}]");
+    let own = match outer {
+      Some(o) => format!("({o}) && {open}"),
+      None => open,
+    };
+    let mut inner = Vec::new();
+    collect_pane_visibility(content, place_map, &mut inner, Some(&own));
+    for var in pane_control_variables(content, place_map) {
+      if !inner.iter().any(|(n, _)| *n == var) {
+        add_visibility_condition(out, var, &own);
+      }
+    }
+    for (var, cond) in inner {
+      add_visibility_condition(out, var, &cond);
+    }
     return;
   }
   if name != "PaneSelector" {
@@ -68353,7 +68451,9 @@ pub fn manipulate_spec_to_json(spec: &ManipulateSpec) -> String {
           background_json,
         ));
       }
-      ManipulateControl::Heading { label, label_runs } => {
+      ManipulateControl::Heading {
+        label, label_runs, ..
+      } => {
         ctrl_parts.push(format!(
           r#"{{"kind":"heading","label":"{}","labelRuns":{}}}"#,
           json_escape_manipulate(label),

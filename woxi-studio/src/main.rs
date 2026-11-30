@@ -470,6 +470,9 @@ enum Message {
   /// A `Button[…]` control row was pressed; run its action code.
   /// (cell_idx, ctrl_idx)
   ManipulateButtonPressed(usize, usize),
+  /// The heading of an `OpenerView` control section was clicked: open or
+  /// close it. `(cell index, control index)`.
+  ManipulateOpenerToggled(usize, usize),
   /// The cursor moved over a Manipulate picture holding a `ClickPane`
   /// (cell_idx, x, y in the picture's pixels).
   ManipulatePointerMoved(usize, f32, f32),
@@ -2357,6 +2360,15 @@ impl WoxiStudio {
           if let Some(audio) = state.emitted_sound.take() {
             self.play_emitted_sound(cell_idx, &audio);
           }
+        }
+        Task::none()
+      }
+
+      Message::ManipulateOpenerToggled(cell_idx, ctrl_idx) => {
+        if let Some(editor) = self.cell_editors.get_mut(cell_idx)
+          && let Some(state) = editor.manipulate_state.as_mut()
+        {
+          state.toggle_opener(ctrl_idx);
         }
         Task::none()
       }
@@ -5829,7 +5841,37 @@ fn render_manipulate_widget<'a>(
         joined_through = Some(idx);
         controls_col = controls_col.push(btn_row);
       }
-      manipulate::ControlState::Heading { label, label_runs } => {
+      manipulate::ControlState::Heading {
+        label,
+        label_runs,
+        opener: Some(target),
+      } => {
+        // The label of an `OpenerView` section: a disclosure triangle
+        // beside plain label text, which opens and closes the section.
+        let open = state.opener_is_open(target);
+        let mut spans: Vec<iced::widget::text::Span<Message>> =
+          vec![iced::widget::span(if open {
+            "\u{25BE} "
+          } else {
+            "\u{25B8} "
+          })];
+        let runs = label_run_spans(label_runs, Font::MONOSPACE);
+        if runs.is_empty() {
+          spans.push(iced::widget::span(label.clone()).font(Font::MONOSPACE));
+        } else {
+          spans.extend(runs);
+        }
+        let opener = button(rich_text(spans).size(12))
+          .padding(0)
+          .style(button::text)
+          .on_press(Message::ManipulateOpenerToggled(cell_idx, ctrl_idx));
+        controls_col = controls_col.push(opener).width(iced::Length::Shrink);
+      }
+      manipulate::ControlState::Heading {
+        label,
+        label_runs,
+        opener: None,
+      } => {
         // A static heading row (a string or `Style[…]` Manipulate argument,
         // e.g. "signal 1"). Rendered bold across the full row, plus any
         // italic/color the source `Style[…]` directive gave it (e.g. a

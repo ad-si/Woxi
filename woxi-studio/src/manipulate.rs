@@ -290,6 +290,11 @@ pub enum ControlState {
   Heading {
     label: String,
     label_runs: Vec<LabelRun>,
+    /// The open-state variable of an `OpenerView` section this heading
+    /// labels: the heading is then a disclosure triangle that flips it
+    /// (see [`ManipulateState::toggle_opener`] and
+    /// `ManipulateControl::Heading::opener`).
+    opener: Option<String>,
   },
   /// A `Delimiter` argument: a horizontal separator row. Binds no variable.
   Divider,
@@ -2532,6 +2537,36 @@ impl ManipulateState {
     }
   }
 
+  /// Whether the `OpenerView` section whose open state lives in `target`
+  /// is open.
+  pub fn opener_is_open(&self, target: &str) -> bool {
+    match self.state.iter().find(|(n, _)| n == target) {
+      Some((_, value)) => value == "True",
+      None => self
+        .controls
+        .iter()
+        .any(|c| c.name() == target && c.current_code() == "True"),
+    }
+  }
+
+  /// Open or close the `OpenerView` section labeled by the heading at
+  /// `ctrl_idx`, showing or hiding its controls.
+  pub fn toggle_opener(&mut self, ctrl_idx: usize) {
+    let Some(ControlState::Heading {
+      opener: Some(target),
+      ..
+    }) = self.controls.get(ctrl_idx)
+    else {
+      return;
+    };
+    let target = target.clone();
+    let open = self.opener_is_open(&target);
+    self.apply_button_action(&format!(
+      "{target} = {}",
+      if open { "False" } else { "True" }
+    ));
+  }
+
   pub fn apply_button_action(&mut self, action: &str) {
     woxi::clear_captured_sound();
     let updated = woxi::functions::graphics::apply_manipulate_button_action(
@@ -4381,12 +4416,15 @@ fn controls_from_spec(spec: &ManipulateSpec) -> Vec<ControlState> {
         joins_previous: *joins_previous,
         background: *background,
       },
-      ManipulateControl::Heading { label, label_runs } => {
-        ControlState::Heading {
-          label: label.clone(),
-          label_runs: label_runs.clone(),
-        }
-      }
+      ManipulateControl::Heading {
+        label,
+        label_runs,
+        opener,
+      } => ControlState::Heading {
+        label: label.clone(),
+        label_runs: label_runs.clone(),
+        opener: opener.clone(),
+      },
       ManipulateControl::Divider => ControlState::Divider,
       ManipulateControl::Color {
         name,
@@ -8767,6 +8805,76 @@ mod tests {
       state.controls
     );
     assert!(state.graphics_handle.is_some(), "the plot should render");
+  }
+
+  /// Checked a randomly-sampled Wolfram Demonstrations Project notebook
+  /// ("Center of Mass in a Canoe") whose secondary sliders and pickers sit
+  /// in an `OpenerView[{label, Column[{Row[{Control@…, Control@…}], …}]}]`
+  /// section below the main controls. Independently written: different
+  /// variables, labels and picture.
+  ///
+  /// Regression coverage for the section being flattened into a plain text
+  /// row with every control always on screen: the FrontEnd draws a closed
+  /// disclosure triangle beside the label and shows the controls only once
+  /// it is clicked open, and the hidden controls keep driving the body.
+  #[test]
+  fn opener_view_section_opens_and_closes_on_click() {
+    let code = r#"Manipulate[
+      Graphics[Disk[{x, 0}, w], PlotRange -> 5],
+      {{x, 0, "position"}, -3, 3},
+      OpenerView[{"more options",
+        Column[{
+          Row[{Control[{{w, 1, "radius"}, 0.5, 2}],
+               Control[{{c, Red, "color"}, {Red, Blue}}]}],
+          Control[{{n, 3, "count"}, 1, 9, 1}]}]}]
+    ]"#;
+    let expr =
+      woxi::interpret_to_expr(code).expect("Manipulate should parse and hold");
+    let mut state = ManipulateState::from_expr(&expr)
+      .expect("an OpenerView control section should build a ManipulateState");
+    assert_eq!(state.error, None, "{:?}", state.error);
+    let opener = state
+      .controls
+      .iter()
+      .position(|c| {
+        matches!(c, ControlState::Heading { label, opener: Some(_), .. }
+          if label == "more options")
+      })
+      .expect("the section label is an opener heading");
+    let shown = |state: &ManipulateState| -> Vec<String> {
+      state
+        .controls
+        .iter()
+        .enumerate()
+        .filter(|(i, c)| {
+          c.binds_variable()
+            && state.control_is_visible.get(*i).copied().unwrap_or(true)
+        })
+        .map(|(_, c)| c.name().to_string())
+        .collect()
+    };
+    let ControlState::Heading {
+      opener: Some(target),
+      ..
+    } = &state.controls[opener]
+    else {
+      unreachable!()
+    };
+    let target = target.clone();
+    // Closed at first: only the slider outside the section is on screen,
+    // but the hidden radius still sizes the disk.
+    assert!(!state.opener_is_open(&target));
+    assert_eq!(shown(&state), ["x"]);
+    assert!(state.graphics_handle.is_some(), "the picture should render");
+    state.toggle_opener(opener);
+    assert!(state.opener_is_open(&target));
+    assert_eq!(shown(&state), ["x", "w", "c", "n"]);
+    // Moving a control outside the section keeps it open.
+    state.apply_button_action("x = 1");
+    assert_eq!(shown(&state), ["x", "w", "c", "n"]);
+    state.toggle_opener(opener);
+    assert!(!state.opener_is_open(&target));
+    assert_eq!(shown(&state), ["x"]);
   }
 
   /// Checked a randomly-sampled Wolfram Demonstrations Project notebook
