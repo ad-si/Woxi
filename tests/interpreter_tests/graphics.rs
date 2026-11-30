@@ -34606,6 +34606,50 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     }
 
     #[test]
+    fn vector_plot_lays_out_arrows_in_explicit_plot_range() {
+      clear_state();
+      // Regression: a spatial `PlotRange` narrower than the domain was
+      // only reported, while the arrows were still laid out over the whole
+      // domain and drawn far outside the window. As in Wolfram, the arrows
+      // fill the window exactly as if it were the domain.
+      let centers = |code: &str| {
+        interpret(&format!(
+          "Round[Cases[{code}[[1]], (Line | Arrow)[p_] :> Mean[p], \
+             Infinity], 10^-6]"
+        ))
+        .unwrap()
+      };
+      let windowed = centers(
+        "VectorPlot[{1, y}, {x, 0, 3}, {y, 30, 100}, VectorPoints -> 5, \
+           PlotRange -> {{0, 3}, {40, 80}}]",
+      );
+      assert_eq!(
+        windowed,
+        centers(
+          "VectorPlot[{1, y}, {x, 0, 3}, {y, 40, 80}, VectorPoints -> 5, \
+             PlotRange -> {{0, 3}, {40, 80}}]"
+        )
+      );
+      assert_eq!(
+        interpret(
+          "MinMax[Cases[VectorPlot[{1, y}, {x, 0, 3}, {y, 30, 100}, \
+             VectorPoints -> 5, PlotRange -> {Automatic, {40, 80}}][[1]], \
+             Arrow[p_] :> Mean[p][[2]], Infinity]]"
+        )
+        .unwrap(),
+        "{42.67949192431123, 77.32050807568876}"
+      );
+      // A window wider than the domain keeps the domain's layout.
+      assert_eq!(
+        centers(
+          "VectorPlot[{1, y}, {x, 0, 1}, {y, 0, 1}, VectorPoints -> 4, \
+             PlotRange -> {{-1, 2}, {-1, 2}}]"
+        ),
+        centers("VectorPlot[{1, y}, {x, 0, 1}, {y, 0, 1}, VectorPoints -> 4]")
+      );
+    }
+
+    #[test]
     fn vector_plot_zero_arrowheads_draw_segments() {
       // Regression: `VectorStyle -> Arrowheads[0]` still drew full arrows;
       // headless arrows are plain segments, as with "Segment".

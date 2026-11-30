@@ -6476,6 +6476,54 @@ pub fn vector_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   )
 }
 
+/// The part of the domain `x_range` × `y_range` that an explicit spatial
+/// `PlotRange -> {{xmin, xmax}, {ymin, ymax}}` (or a three-axis
+/// `{{…}, {…}, z}`) among `args[start..]` keeps in view, axis by axis.
+/// An axis given as `All`, `Full`, `Automatic` (or not numerically), or
+/// whose window misses the domain, keeps its domain.
+fn explicit_plot_window(
+  args: &[Expr],
+  start: usize,
+  x_range: (f64, f64),
+  y_range: (f64, f64),
+) -> ((f64, f64), (f64, f64)) {
+  let Some(spec) = option_rule(&args[start.min(args.len())..], "PlotRange")
+    .map(|v| evaluate_expr_to_expr(v).unwrap_or_else(|_| v.clone()))
+  else {
+    return (x_range, y_range);
+  };
+  let Expr::List(axes) = &spec else {
+    return (x_range, y_range);
+  };
+  if !(axes.len() == 2 || axes.len() == 3)
+    || !axes[..2]
+      .iter()
+      .all(|a| matches!(a, Expr::List(_) | Expr::Identifier(_)))
+  {
+    return (x_range, y_range);
+  }
+  let clip = |axis: &Expr, (lo, hi): (f64, f64)| -> (f64, f64) {
+    let Expr::List(b) = axis else { return (lo, hi) };
+    let (Some(a), Some(c)) = (
+      b.first().and_then(try_eval_to_f64),
+      b.get(1).and_then(try_eval_to_f64),
+    ) else {
+      return (lo, hi);
+    };
+    if b.len() != 2 {
+      return (lo, hi);
+    }
+    let (a, c) = (a.min(c), a.max(c));
+    let (new_lo, new_hi) = (lo.max(a), hi.min(c));
+    if new_hi > new_lo {
+      (new_lo, new_hi)
+    } else {
+      (lo, hi)
+    }
+  };
+  (clip(&axes[0], x_range), clip(&axes[1], y_range))
+}
+
 /// The vector plot of the field `field_at` over the given ranges, sampled
 /// on `VectorPlot`'s grid, with the options among `args[start..]`.
 #[allow(clippy::unnecessary_wraps)]
@@ -6490,6 +6538,10 @@ fn render_sampled_vector_plot(
   let mut opts = parse_density_contour_options(args, start);
   let mut arrow_style = parse_vector_arrow_style(args, start);
   arrow_style.min_magnitude = min_magnitude;
+  // An explicit spatial `PlotRange` narrower than the domain is the
+  // window the arrows are laid out over and drawn in, as in Wolfram.
+  let ((x_min, x_max), (y_min, y_max)) =
+    explicit_plot_window(args, start, (x_min, x_max), (y_min, y_max));
 
   // Framed like DensityPlot, `Scaled[0.02]` padding on every side.
   let mut area = field_plot_axes((x_min, x_max), (y_min, y_max), &mut opts);
