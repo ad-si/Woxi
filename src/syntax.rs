@@ -323,6 +323,10 @@ pub struct PlotSeriesData {
   /// `Show[narrow, tall]` layered onto a wider graphic still draws all of
   /// `tall`'s curve, as Wolfram's unclipped `Line` does.
   pub own_y_range: Option<(f64, f64)>,
+  /// Which of the plots `Show` merged this series came from (0 for a
+  /// plot on its own). Each plot is a layer of its own: its fills cover the
+  /// curves of the plots shown before it, as Wolfram stacks the graphics.
+  pub layer: usize,
 }
 
 /// A plot's `ColorFunction` as one of its curves was drawn with it: the
@@ -481,6 +485,8 @@ fn private_use_glyph(c: char) -> Option<&'static str> {
     '\u{F761}' => "\u{226A}",              // LeftSkeleton: ≪
     '\u{F762}' => "\u{226B}",              // RightSkeleton: ≫
     '\u{F725}' => "\u{26A0}",              // WarningSign: ⚠
+    '\u{F721}' => "\u{1F628}",             // FreakedSmiley: 😨
+    '\u{F722}' => "\u{1F610}",             // NeutralSmiley: 😐
     '\u{F3DF}' => "\u{2641}",              // Earth: ♁
     '\u{F431}' => "=",                     // Equal
     '\u{F7D9}' => "=",                     // LongEqual

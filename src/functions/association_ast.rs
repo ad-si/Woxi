@@ -486,14 +486,22 @@ pub fn key_sort_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::Association(items) => {
       let mut sorted = items.clone();
       match args.get(1) {
-        Some(p) => sorted.sort_by(|a, b| {
-          crate::functions::list_helpers_ast::comparator_cmp(p, &a.0, &b.0)
-        }),
+        Some(p) => crate::functions::list_helpers_ast::stable_sort_by(
+          &mut sorted,
+          |a, b| {
+            crate::functions::list_helpers_ast::comparator_cmp(p, &a.0, &b.0)
+          },
+        ),
         // Keys in canonical order, as Sort orders them: numbers before
         // strings before symbols, letters case-insensitively.
-        None => sorted.sort_by(|a, b| {
-          crate::functions::list_helpers_ast::sorting::canonical_cmp(&a.0, &b.0)
-        }),
+        None => crate::functions::list_helpers_ast::stable_sort_by(
+          &mut sorted,
+          |a, b| {
+            crate::functions::list_helpers_ast::sorting::canonical_cmp(
+              &a.0, &b.0,
+            )
+          },
+        ),
       }
       Ok(Expr::Association(sorted))
     }

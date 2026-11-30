@@ -366,6 +366,47 @@ mod axes {
       "red tick marks as thick as the axis: {svg}"
     );
   }
+
+  /// A dashing directive in `AxesStyle` dashes a plot's axis lines (and
+  /// their tick marks, which take the axis's style) the way it dashes a
+  /// `Graphics`'s axes; the plot used to draw them solid.
+  #[test]
+  fn axes_style_dashing_dashes_axis_lines() {
+    for plot in [
+      "ListPlot[{{-1, -1}, {1, 1}}, AxesStyle -> Directive[Gray, Dashed]]",
+      "Plot[x, {x, -1, 1}, AxesStyle -> Dashed]",
+    ] {
+      let svg = svg_of(plot);
+      let axis_lines: Vec<&str> = svg
+        .split("<line ")
+        .skip(1)
+        .map(|l| &l[..l.find("/>").unwrap()])
+        .collect();
+      assert!(!axis_lines.is_empty(), "{plot}: {svg}");
+      assert!(
+        axis_lines
+          .iter()
+          .all(|l| l.contains("stroke-dasharray=\"40.0,40.0\"")),
+        "{plot}: every axis line dashed: {svg}"
+      );
+    }
+    // A relative `Dashing` scales with the plotting area, and `TicksStyle`
+    // without a dashing of its own keeps the axis's dashes on the marks.
+    let svg = svg_of(
+      "Plot[x, {x, -1, 1}, AxesStyle -> Dashing[{0.02, 0.01}], \
+       TicksStyle -> Red]",
+    );
+    assert!(svg.contains("stroke=\"rgb(255,0,0)\""), "{svg}");
+    assert!(
+      svg
+        .split("<line ")
+        .skip(1)
+        .all(|l| l[..l.find("/>").unwrap()].contains("stroke-dasharray")),
+      "{svg}"
+    );
+    // Solid axes carry no dash pattern.
+    assert!(!svg_of("Plot[x, {x, -1, 1}]").contains("stroke-dasharray"));
+  }
 }
 
 mod sampling {

@@ -948,7 +948,9 @@ pub fn classify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       classes.push(c.clone());
     }
   }
-  classes.sort_by(|a, b| compare_exprs(a, b).cmp(&0).reverse());
+  crate::functions::list_helpers_ast::stable_sort_by(&mut classes, |a, b| {
+    compare_exprs(a, b).cmp(&0).reverse()
+  });
   let y: Vec<usize> = pairs
     .iter()
     .map(|(_, c)| class_index(&classes, c).unwrap_or(0))

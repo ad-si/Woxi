@@ -39,7 +39,69 @@ enum GraphSpec {
   Antiprism(usize),
   /// The skeleton of a solid PolyhedronData knows, by its graph name.
   Skeleton(&'static str),
+  /// Two `n`-cliques joined by a bridge between their last vertices.
+  Barbell(usize),
+  /// `n` vertices on a cycle, each joined to the ones `jumps` steps away.
+  Circulant(usize, Vec<usize>),
+  /// An indexed member of a family Woxi has no rule for, held as a table
+  /// keyed by its spec's `InputForm`.
+  Tabulated(&'static str),
 }
+
+/// Indexed family members carried as tables: the spec's `InputForm`, the
+/// vertex count, the 1-based edge list and the Knowledgebase embedding.
+static TABULATED_GRAPHS: &[(&str, usize, &[(usize, usize)], &[(f64, f64)])] =
+  &[(
+    r#"{"Configuration", {{9, 3}, 1}}"#,
+    9,
+    &[
+      (1, 5),
+      (1, 8),
+      (1, 9),
+      (2, 5),
+      (2, 6),
+      (2, 7),
+      (3, 4),
+      (3, 5),
+      (3, 6),
+      (3, 8),
+      (3, 9),
+      (4, 7),
+      (4, 8),
+      (5, 9),
+      (6, 7),
+      (6, 8),
+      (6, 9),
+      (7, 9),
+    ],
+    &[
+      (0.0, 0.0),
+      (0.5, 0.8660254037844386),
+      (0.5, 0.20444086553483132),
+      (1.0, 0.0),
+      (0.19098300562505255, 0.33079226912480375),
+      (0.5729490168751576, 0.33079226912480375),
+      (0.6909830056250525, 0.535233134659635),
+      (0.6180339887498949, 0.0),
+      (0.42705098312484235, 0.33079226912480375),
+    ],
+  )];
+
+/// The Knowledgebase embeddings of named entities (`"VertexCoordinates"`
+/// and the `VertexCoordinates` option of `GraphData[name]`).
+static SPECIAL_COORDINATES: &[(&str, &[(f64, f64)])] = &[(
+  "BislitCube",
+  &[
+    (0.0, 1.0),
+    (0.0, 0.0),
+    (-0.5, 1.5),
+    (-0.5, 0.5),
+    (1.0, 1.0),
+    (1.0, 0.0),
+    (0.5, 1.5),
+    (0.5, 0.5),
+  ],
+)];
 
 include!("graph_data_skeletons.rs");
 
@@ -75,6 +137,27 @@ static SPECIAL_GRAPHS: &[(&str, &str, usize, &[(usize, usize)])] = &[
       (7, 8),
       (8, 9),
       (9, 10),
+    ],
+  ),
+  (
+    "BislitCube",
+    "bislit cube",
+    8,
+    &[
+      (1, 2),
+      (1, 3),
+      (1, 5),
+      (2, 4),
+      (2, 6),
+      (2, 8),
+      (3, 4),
+      (3, 5),
+      (3, 7),
+      (4, 8),
+      (5, 6),
+      (5, 7),
+      (6, 8),
+      (7, 8),
     ],
   ),
   (
@@ -272,6 +355,12 @@ fn canonical(spec: &GraphSpec) -> GraphSpec {
     GraphSpec::MoebiusLadder(3) => GraphSpec::CompleteBipartite(3, 3),
     GraphSpec::Prism(4) => GraphSpec::Special("CubicalGraph"),
     GraphSpec::Antiprism(3) => GraphSpec::Special("OctahedralGraph"),
+    GraphSpec::Circulant(n, ref jumps) if jumps.as_slice() == [1] => {
+      GraphSpec::Cycle(n)
+    }
+    GraphSpec::Circulant(n, ref jumps) if jumps.len() == n / 2 => {
+      canonical(&GraphSpec::Complete(n))
+    }
     ref other => other.clone(),
   }
 }
@@ -282,6 +371,15 @@ fn alias_spec(name: &str) -> Option<GraphSpec> {
     .iter()
     .find(|(n, ..)| *n == name)
     .map(|(_, _, spec)| spec.clone())
+}
+
+/// The `TABULATED_GRAPHS` key a spec list matches, if any.
+fn tabulated_key(arg: &Expr) -> Option<&'static str> {
+  let form = crate::syntax::expr_to_input_form(arg);
+  TABULATED_GRAPHS
+    .iter()
+    .find(|&&(key, ..)| key == form)
+    .map(|&(key, ..)| key)
 }
 
 /// Resolve a `GraphData` first argument to a spec, or `None` if it is not an
@@ -303,6 +401,9 @@ fn resolve(arg: &Expr) -> Option<GraphSpec> {
             .map(|&(n, ..)| GraphSpec::Skeleton(n))
         })
     }
+    Expr::List(_) if tabulated_key(arg).is_some() => {
+      tabulated_key(arg).map(GraphSpec::Tabulated)
+    }
     Expr::List(items) => match items.as_ref() {
       [Expr::String(family), Expr::Integer(n)] if *n >= 1 => {
         let n = *n as usize;
@@ -315,8 +416,27 @@ fn resolve(arg: &Expr) -> Option<GraphSpec> {
           "MoebiusLadder" if n >= 3 => Some(GraphSpec::MoebiusLadder(n)),
           "Prism" if n >= 3 => Some(GraphSpec::Prism(n)),
           "Antiprism" if n >= 3 => Some(GraphSpec::Antiprism(n)),
+          "Barbell" if n >= 2 => Some(GraphSpec::Barbell(n)),
           _ => None,
         }
+      }
+      [Expr::String(family), Expr::List(params)] if family == "Circulant" => {
+        let [Expr::Integer(n), Expr::List(jumps)] = params.as_ref() else {
+          return None;
+        };
+        let n = usize::try_from(*n).ok().filter(|&n| n >= 3)?;
+        let mut steps = jumps
+          .iter()
+          .map(|j| match j {
+            Expr::Integer(j) if *j >= 1 && (*j as usize) <= n / 2 => {
+              Some(*j as usize)
+            }
+            _ => None,
+          })
+          .collect::<Option<Vec<usize>>>()?;
+        steps.sort_unstable();
+        steps.dedup();
+        (!steps.is_empty()).then_some(GraphSpec::Circulant(n, steps))
       }
       [Expr::String(family), Expr::List(sizes)]
         if family == "CompleteBipartite" =>
@@ -416,6 +536,34 @@ fn vertices_and_edges(spec: &GraphSpec) -> (usize, Vec<(usize, usize)>) {
         SPECIAL_GRAPHS.iter().find(|&&(s, ..)| s == name).unwrap();
       (n, edges.to_vec())
     }
+    GraphSpec::Tabulated(key) => {
+      let &(_, n, edges, _) =
+        TABULATED_GRAPHS.iter().find(|&&(k, ..)| k == key).unwrap();
+      (n, edges.to_vec())
+    }
+    // Clique 1..n, clique n+1..2n, and the bridge between their last
+    // vertices.
+    GraphSpec::Barbell(n) => {
+      let mut edges = Vec::new();
+      for offset in [0, n] {
+        for i in 1..=n {
+          for j in (i + 1)..=n {
+            edges.push((offset + i, offset + j));
+          }
+        }
+      }
+      edges.push((n, 2 * n));
+      sorted(2 * n, edges)
+    }
+    GraphSpec::Circulant(n, ref jumps) => {
+      let mut edges = Vec::new();
+      for i in 0..n {
+        for &j in jumps {
+          edges.push((i + 1, (i + j) % n + 1));
+        }
+      }
+      sorted(n, edges)
+    }
     GraphSpec::Complete(n) => {
       let mut edges = Vec::new();
       for i in 1..=n {
@@ -495,24 +643,43 @@ fn spec_expr(spec: &GraphSpec) -> Expr {
       ]
       .into(),
     ),
+    GraphSpec::Barbell(n) => pair("Barbell", n),
+    GraphSpec::Circulant(n, ref jumps) => Expr::List(
+      vec![
+        str_expr("Circulant"),
+        Expr::List(
+          vec![
+            Expr::Integer(n as i128),
+            Expr::List(
+              jumps.iter().map(|&j| Expr::Integer(j as i128)).collect(),
+            ),
+          ]
+          .into(),
+        ),
+      ]
+      .into(),
+    ),
+    GraphSpec::Tabulated(key) => crate::syntax::string_to_expr(key)
+      .expect("tabulated GraphData keys are valid input"),
   }
 }
 
 /// `"Name"`: the human-readable description. Wolfram writes the size prefix
 /// with a `‐` (U+2010 HYPHEN), not an ASCII hyphen-minus.
-fn readable_name(spec: &GraphSpec) -> String {
+/// `None` for the members Woxi carries no description for.
+fn readable_name(spec: &GraphSpec) -> Option<String> {
   let canon = canonical(spec);
   if let GraphSpec::Special(name) = canon {
     let &(_, readable, ..) =
       SPECIAL_GRAPHS.iter().find(|&&(s, ..)| s == name).unwrap();
-    return readable.to_string();
+    return Some(readable.to_string());
   }
   if let Some((_, readable, _)) =
     ALIAS_GRAPHS.iter().find(|(_, _, s)| *s == canon)
   {
-    return (*readable).to_string();
+    return Some((*readable).to_string());
   }
-  match canon {
+  Some(match canon {
     GraphSpec::Complete(n) => format!("{n}\u{2010}complete graph"),
     GraphSpec::Cycle(n) => format!("{n}\u{2010}cycle graph"),
     GraphSpec::Path(n) => format!("{n}\u{2010}path graph"),
@@ -537,8 +704,10 @@ fn readable_name(spec: &GraphSpec) -> String {
       }
       out
     }
+    GraphSpec::Barbell(n) => format!("{n}\u{2010}barbell graph"),
+    GraphSpec::Circulant(..) | GraphSpec::Tabulated(_) => return None,
     GraphSpec::Special(_) => unreachable!("handled above"),
-  }
+  })
 }
 
 /// The `Graph[vertices, edges]` object for a spec, matching the
@@ -556,9 +725,88 @@ fn graph_expr(spec: &GraphSpec) -> Expr {
       )
     })
     .collect();
-  call(
-    "Graph",
-    vec![Expr::List(verts.into()), Expr::List(edges.into())],
+  let mut parts = vec![Expr::List(verts.into()), Expr::List(edges.into())];
+  if let Some(coords) = coordinates(spec) {
+    parts.push(Expr::Rule {
+      pattern: Box::new(Expr::Identifier("VertexCoordinates".into())),
+      replacement: Box::new(coordinates_expr(&coords)),
+    });
+  }
+  call("Graph", parts)
+}
+
+/// A point the way the Knowledgebase stores it: rounded to three decimals,
+/// with no negative zero.
+fn kb_point(x: f64, y: f64) -> (f64, f64) {
+  let round = |v: f64| (v * 1000.0).round() / 1000.0 + 0.0;
+  (round(x), round(y))
+}
+
+/// `n` points on the unit circle around `center`, the k-th (0-based) at
+/// `start + k * step` degrees.
+fn circle_points(
+  n: usize,
+  center: (f64, f64),
+  start: f64,
+  step: f64,
+) -> Vec<(f64, f64)> {
+  (0..n)
+    .map(|k| {
+      let angle = (start + k as f64 * step).to_radians();
+      kb_point(center.0 + angle.cos(), center.1 + angle.sin())
+    })
+    .collect()
+}
+
+/// The Knowledgebase embedding of a graph, for the specs whose layout Woxi
+/// carries; `None` leaves the graph to the generic layout.
+fn coordinates(spec: &GraphSpec) -> Option<Vec<(f64, f64)>> {
+  match canonical(spec) {
+    GraphSpec::Special(name) => SPECIAL_COORDINATES
+      .iter()
+      .find(|&&(s, _)| s == name)
+      .map(|&(_, coords)| coords.to_vec()),
+    GraphSpec::Tabulated(key) => TABULATED_GRAPHS
+      .iter()
+      .find(|&&(k, ..)| k == key)
+      .map(|&(.., coords)| coords.to_vec()),
+    // A regular polygon from the top, counterclockwise.
+    GraphSpec::Complete(n) if n >= 5 => {
+      Some(circle_points(n, (0.0, 0.0), 90.0, 360.0 / n as f64))
+    }
+    // A regular polygon with a flat bottom edge, counterclockwise from its
+    // lower-left corner.
+    GraphSpec::Circulant(n, _) => {
+      let step = 360.0 / n as f64;
+      Some(circle_points(n, (0.0, 0.0), -90.0 - step / 2.0, step))
+    }
+    // Each part is a column of unit-spaced points centered on the axis.
+    GraphSpec::CompleteBipartite(m, k) => {
+      let column = |x: f64, size: usize| {
+        (0..size)
+          .map(move |i| kb_point(x, i as f64 - (size as f64 - 1.0) / 2.0))
+      };
+      Some(column(1.0, m).chain(column(2.0, k)).collect())
+    }
+    // Two unit-circle cliques whose last vertices face each other across a
+    // unit-length bridge; the right one mirrors the left.
+    GraphSpec::Barbell(n) => {
+      let step = 360.0 / n as f64;
+      let start = -(n as f64 - 1.0) * step;
+      let mut points = circle_points(n, (0.0, 0.0), start, step);
+      points.extend(circle_points(n, (3.0, 0.0), 180.0 - start, -step));
+      Some(points)
+    }
+    _ => None,
+  }
+}
+
+fn coordinates_expr(coords: &[(f64, f64)]) -> Expr {
+  Expr::List(
+    coords
+      .iter()
+      .map(|&(x, y)| Expr::List(vec![Expr::Real(x), Expr::Real(y)].into()))
+      .collect(),
   )
 }
 
@@ -586,7 +834,10 @@ fn graph_property(
       &call1(prop, graph_expr(spec)),
     )),
     "Graph" => Some(Ok(graph_expr(spec))),
-    "Name" => Some(Ok(Expr::String(readable_name(spec)))),
+    "Name" => Some(Ok(readable_name(spec).map_or_else(
+      || call1("Missing", str_expr("NotAvailable")),
+      Expr::String,
+    ))),
     "StandardName" => Some(Ok(standard_name(spec))),
     "EdgeIndices" => {
       let (_, edges) = vertices_and_edges(spec);
@@ -605,7 +856,10 @@ fn graph_property(
     "Degrees" => Some(eval_on_graph(spec, "VertexDegree")),
     // Woxi's own layout and drawings of the graph (wolframscript's come
     // from its curated embeddings).
-    "VertexCoordinates" => Some(eval_on_graph(spec, "GraphEmbedding")),
+    "VertexCoordinates" => Some(match coordinates(spec) {
+      Some(coords) => Ok(coordinates_expr(&coords)),
+      None => eval_on_graph(spec, "GraphEmbedding"),
+    }),
     "Image" => Some(eval_on_graph(spec, "GraphPlot")),
     "Image3D" => Some(eval_on_graph(spec, "GraphPlot3D")),
     "DegreeSequence" => {

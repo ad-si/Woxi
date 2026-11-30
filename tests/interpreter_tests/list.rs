@@ -620,6 +620,21 @@ mod table_with_step {
 mod union_sorting {
   use super::*;
 
+  /// Sums of nested radicals that the canonical order does not yet rank
+  /// transitively used to abort Union and Sort with a "comparison function
+  /// does not correctly implement a total order" panic.
+  #[test]
+  fn union_and_sort_of_nested_radical_sums_do_not_panic() {
+    let setup = "y = Sqrt[(5 - Sqrt[5])/2]; z = Sqrt[(5 + Sqrt[5])/2]; \
+      t = {Sqrt[2/5], Sqrt[2/5] y, Sqrt[2/5] z, y/Sqrt[10], z/Sqrt[10]}; \
+      t = Join[t, -t]; s = Flatten[Outer[Plus, t, t]];";
+    assert_eq!(
+      interpret(&format!("{setup} {{Length[Union[s]], Length[Sort[s]]}}"))
+        .unwrap(),
+      "{51, 100}"
+    );
+  }
+
   #[test]
   fn union_sorts_elements() {
     assert_eq!(interpret("Union[{3, 1, 2}]").unwrap(), "{1, 2, 3}");

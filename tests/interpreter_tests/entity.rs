@@ -352,6 +352,119 @@ mod entity_store_tests {
       "7"
     );
   }
+
+  const PET_STORE: &str = r#"EntityRegister[EntityStore[{"Pet" -> <|"Entities" -> <|"cat1" -> <|"Name" -> "Mittens", "Age" -> 3|>, "dog1" -> <|"Name" -> "Rex", "Age" -> 5|>|>, "Properties" -> <|"Name" -> <||>, "Age" -> <||>|>|>}]]; "#;
+
+  #[test]
+  fn entity_value_property_association() {
+    clear_state();
+    assert_eq!(
+      interpret(&format!(
+        r#"{PET_STORE}EntityValue[Entity["Pet", "cat1"], {{"Name", "Age"}}, "PropertyAssociation"]"#
+      ))
+      .unwrap(),
+      "<|Name -> Mittens, Age -> 3|>"
+    );
+    assert_eq!(
+      interpret(
+        r#"EntityValue[{Entity["Pet", "cat1"], Entity["Pet", "dog1"]}, {"Age"}, "PropertyAssociation"]"#
+      )
+      .unwrap(),
+      "{<|Age -> 3|>, <|Age -> 5|>}"
+    );
+  }
+
+  #[test]
+  fn entity_value_entity_association() {
+    clear_state();
+    assert_eq!(
+      interpret(&format!(
+        r#"{PET_STORE}EntityValue[{{Entity["Pet", "cat1"], Entity["Pet", "dog1"]}}, "Age", "EntityAssociation"]"#
+      ))
+      .unwrap(),
+      "<|Entity[Pet, cat1] -> 3, Entity[Pet, dog1] -> 5|>"
+    );
+    assert_eq!(
+      interpret(
+        r#"EntityValue[{Entity["Pet", "cat1"], Entity["Pet", "dog1"]}, {"Name", "Age"}, "EntityAssociation"]"#
+      )
+      .unwrap(),
+      "<|Entity[Pet, cat1] -> {Mittens, 3}, Entity[Pet, dog1] -> {Rex, 5}|>"
+    );
+  }
+
+  #[test]
+  fn entity_value_nested_associations() {
+    clear_state();
+    assert_eq!(
+      interpret(&format!(
+        r#"{PET_STORE}EntityValue[{{Entity["Pet", "cat1"], Entity["Pet", "dog1"]}}, {{"Name"}}, "EntityPropertyAssociation"]"#
+      ))
+      .unwrap(),
+      "<|Entity[Pet, cat1] -> <|Name -> Mittens|>, Entity[Pet, dog1] -> <|Name -> Rex|>|>"
+    );
+    assert_eq!(
+      interpret(
+        r#"EntityValue[{Entity["Pet", "cat1"], Entity["Pet", "dog1"]}, {"Age"}, "PropertyEntityAssociation"]"#
+      )
+      .unwrap(),
+      "<|Age -> <|Entity[Pet, cat1] -> 3, Entity[Pet, dog1] -> 5|>|>"
+    );
+  }
+
+  #[test]
+  fn entity_value_multiple_entities_and_properties() {
+    clear_state();
+    assert_eq!(
+      interpret(&format!(
+        r#"{PET_STORE}EntityValue[{{Entity["Pet", "cat1"], Entity["Pet", "dog1"]}}, {{"Name", EntityProperty["Pet", "Age"]}}]"#
+      ))
+      .unwrap(),
+      "{{Mittens, 3}, {Rex, 5}}"
+    );
+  }
+
+  #[test]
+  fn entity_value_unknown_association_form_stays_unevaluated() {
+    clear_state();
+    assert_eq!(
+      interpret(&format!(
+        r#"{PET_STORE}EntityValue[Entity["Pet", "cat1"], "Age", "NoSuchForm"]"#
+      ))
+      .unwrap(),
+      "EntityValue[Entity[Pet, cat1], Age, NoSuchForm]"
+    );
+  }
+
+  /// `EntityInstance` is inert data, not an unimplemented function.
+  #[test]
+  fn entity_instance_is_inert() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        r#"EntityInstance[Entity["Pet", "cat1"], Quantity[2, "Kilograms"]]"#
+      )
+      .unwrap(),
+      "EntityInstance[Entity[Pet, cat1], Quantity[2, Kilograms]]"
+    );
+    assert_eq!(woxi::get_captured_warnings(), Vec::<String>::new());
+  }
+
+  /// An instance of an entity whose type has no data is missing the same
+  /// way the entity itself is, without reporting `EntityInstance` as an
+  /// unimplemented function.
+  #[test]
+  fn entity_value_of_instance_of_unknown_type() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        r#"EntityValue[EntityInstance[Entity["NoSuchType", "x"], Quantity[8, "Ounces"]], {"A", "B"}, "PropertyAssociation"]"#
+      )
+      .unwrap(),
+      "<|A -> Missing[UnknownType, NoSuchType], B -> Missing[UnknownType, NoSuchType]|>"
+    );
+    assert_eq!(woxi::get_captured_warnings(), Vec::<String>::new());
+  }
 }
 
 mod canonical_name_tests {
