@@ -4201,6 +4201,38 @@ mod interpreter_tests {
   }
 
   #[test]
+  fn test_row_item_rule_relation_or_list_with_a_quotient_stacks_it() {
+    // Regression: a `Row` item whose quotient sits inside a rule, a
+    // relation or a list (`a -> x/y`, `Subscript[u, 0] -> -1/Sqrt[3]`) was
+    // printed as one line of `a → x/y` text instead of a stacked fraction.
+    clear_state();
+    for code in [
+      "ExportString[Row[{a -> x/y, \" b\"}], \"SVG\"]",
+      "ExportString[Row[{a == 1/x, \" b\"}], \"SVG\"]",
+      "ExportString[Row[{{x/y, 2}, \" b\"}], \"SVG\"]",
+      "ExportString[Row[{Subscript[Style[\"U\", Italic], \"0\"] -> -1/Sqrt[3], Spacer[10], b}], \"SVG\"]",
+    ] {
+      let svg = interpret(code).unwrap();
+      assert!(
+        svg.contains("<line"),
+        "expected a fraction line: {code}\n{svg}"
+      );
+      assert!(
+        !svg.contains("/y<") && !svg.contains("/x<") && !svg.contains("/√"),
+        "fraction was flattened: {code}\n{svg}"
+      );
+    }
+    // Rules and lists without a quotient keep their plain text.
+    for code in [
+      "ExportString[Row[{a -> x, \" b\"}], \"SVG\"]",
+      "ExportString[Row[{{1, 2}, \" b\"}], \"SVG\"]",
+    ] {
+      let svg = interpret(code).unwrap();
+      assert!(!svg.contains("<line"), "unexpected fraction line: {svg}");
+    }
+  }
+
+  #[test]
   fn test_text_grid_result_sets_fractions_one_script_level_down() {
     // Regression: a `Text@Grid[…]` result (a Manipulate body showing a
     // table of fractions) drew its fractions at the full text size; Wolfram
