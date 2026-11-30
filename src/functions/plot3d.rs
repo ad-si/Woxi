@@ -12869,7 +12869,24 @@ fn collect_3d_primitives_styled(
                 other => prims.push(other),
               }
             }
-            for (_, (style, tris)) in surfaces {
+            // A closed surface wound inward as a whole (a sphere sampled
+            // by longitude first) is turned over, so its facets are lit as
+            // seen from outside; otherwise the facets along its rim were
+            // taken for the inner side showing past the silhouette and
+            // drawn dark. Its differently styled patches (`MeshShading`
+            // bands) are judged together.
+            let all: Vec<[Point3D; 3]> = surfaces
+              .values()
+              .flat_map(|(_, tris)| tris.iter().map(|&(a, b, c)| [a, b, c]))
+              .collect();
+            let turn_over =
+              crate::functions::smooth_shading::wound_inward(&all);
+            for (_, (style, mut tris)) in surfaces {
+              if turn_over {
+                for (_, b, c) in &mut tris {
+                  std::mem::swap(b, c);
+                }
+              }
               prims.push(Primitive3D::Surface3D {
                 tris,
                 style,

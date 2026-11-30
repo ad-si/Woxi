@@ -51873,6 +51873,57 @@ mod parametric_plot3d {
     assert!(column_count(&default) > 4);
   }
 
+  /// A closed `GraphicsComplex` surface wound inward (a sphere's quads
+  /// ordered by longitude first, as `ParametricPlot3D` samples one) is
+  /// lit like the same surface wound outward. It used to light a ring of
+  /// facets along its rim from behind, so `Show` of a plotted sphere drew
+  /// it with a dark, blocky border.
+  #[test]
+  fn inward_wound_complex_is_lit_like_an_outward_one() {
+    let dark_share = |order: &str| {
+      let svg = export_svg(&format!(
+        "n = 10; pts = Flatten[Table[N[{{Cos[t] Sin[p], Sin[t] Sin[p], \
+         Cos[p]}}], {{t, 0, 2 Pi, 2 Pi/n}}, {{p, 0, Pi, Pi/n}}], 1]; \
+         k[i_, j_] := i (n + 1) + j + 1; quads = Flatten[Table[{{k[i, j], \
+         k[i + 1, j], k[i + 1, j + 1], k[i, j + 1]}}, {{i, 0, n - 1}}, \
+         {{j, 0, n - 1}}], 1]; Graphics3D[{{EdgeForm[], White, \
+         GraphicsComplex[pts, Polygon[{order}]]}}, Boxed -> False, \
+         ViewPoint -> Front]"
+      ));
+      let mut colors: Vec<[u32; 3]> = Vec::new();
+      for part in svg.split("stop-color=\"#").skip(1) {
+        if let Some(hex) = part.get(..6)
+          && let Ok(v) = u32::from_str_radix(hex, 16)
+        {
+          colors.push([v >> 16, (v >> 8) & 0xff, v & 0xff]);
+        }
+      }
+      for part in svg.split("fill=\"rgb(").skip(1) {
+        let channels: Vec<u32> = part
+          .split(')')
+          .next()
+          .unwrap_or("")
+          .split(',')
+          .filter_map(|c| c.trim().parse().ok())
+          .collect();
+        if let [r, g, b] = channels[..] {
+          colors.push([r, g, b]);
+        }
+      }
+      let dark = colors
+        .iter()
+        .filter(|c| c.iter().sum::<u32>() < 300)
+        .count();
+      dark as f64 / colors.len().max(1) as f64
+    };
+    let inward = dark_share("quads");
+    let outward = dark_share("Reverse /@ quads");
+    assert!(
+      inward <= outward + 0.05,
+      "inward-wound sphere is darker: {inward} vs {outward}"
+    );
+  }
+
   /// `MeshFunctions -> {f}` (a singleton list) must color regions the same
   /// way the bare pure function `MeshFunctions -> f` does.
   #[test]
