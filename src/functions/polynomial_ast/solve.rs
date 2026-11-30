@@ -14532,7 +14532,7 @@ fn transcendental_root_ast(arg: &Expr) -> Result<Expr, InterpreterError> {
 /// The machine-number coefficients (index = degree) of the expanded
 /// polynomial `poly` in `var`, or `None` when one is not numeric or the
 /// leading one vanishes.
-fn inexact_poly_coeffs(poly: &Expr, var: &str) -> Option<Vec<f64>> {
+pub(crate) fn inexact_poly_coeffs(poly: &Expr, var: &str) -> Option<Vec<f64>> {
   let degree = match max_power_int(poly, var) {
     Some(d) if d >= 1 => d as usize,
     _ => return None,
