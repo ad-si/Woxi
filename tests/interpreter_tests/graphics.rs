@@ -69896,6 +69896,24 @@ mod static_dynamic_controls {
     assert!(polygons < 40_000, "{polygons} polygons");
   }
 
+  /// The curves of one `Tube` over a `GraphicsComplex` (how `GraphPlot3D`
+  /// draws its edges) count as a crowd of tubes, and a crowd of hundreds is
+  /// drawn with coarse caps and facets: a 526-edge graph made a 110 MB SVG.
+  #[test]
+  fn crowd_of_indexed_tubes_stays_small() {
+    let svg = export_svg(
+      "Graphics3D[GraphicsComplex[Table[{Cos[k], Sin[k], k/10.}, {k, 101}], \
+       Tube[Table[{k, k + 1}, {k, 100}], 0.01]]]",
+    );
+    let polygons = svg.matches("<polygon").count();
+    assert!(polygons < 25_000, "{polygons} polygons");
+    let lone = export_svg(
+      "Graphics3D[GraphicsComplex[{{0, 0, 0}, {1, 0, 0}}, \
+       Tube[{{1, 2}}, 0.02]]]",
+    );
+    assert!(lone.matches("<polygon").count() > 500);
+  }
+
   /// A lone tube still gets the full lengthwise subdivision.
   #[test]
   fn single_tube_keeps_fine_subdivision() {

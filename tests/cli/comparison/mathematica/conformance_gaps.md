@@ -7439,7 +7439,9 @@ internal hash order. Woxi keeps input order.
   placements are not reproduced. Small graphs with several cycles now use
   this layout too, including `HypercubeGraph[3]` and the reviewed six-vertex
   `GraphPlot`; they no longer fall back to a circle. `GraphPlot3D` also uses
-  its own deterministic force layout. Its native Wolfram cube orientation
+  its own deterministic force layout, scaled like the 2D spring layouts so
+  its edges are 1 long on average (the 3D scale itself is not verified
+  against wolframscript). Its native Wolfram cube orientation
   is independent of `SeedRandom`; both systems use the same default
   `ViewPoint -> {1.3, -2.4, 2}`.
 - **Disconnected graphs under a named embedding**: `"RadialEmbedding"`

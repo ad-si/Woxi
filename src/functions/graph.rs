@@ -13768,8 +13768,44 @@ pub(crate) fn graph_coordinates(
     .edge_references()
     .map(|e| (e.source().index(), e.target().index()))
     .collect();
-  let coords = force_layout_nd(vertices.len(), &edges, dim);
+  let mut coords = force_layout_nd(vertices.len(), &edges, dim);
+  scale_to_unit_edge_length(&mut coords, &edges);
   Ok(Some((vertices.to_vec(), edges, coords)))
+}
+
+/// Scales a layout about the origin so its edges are 1 long on average,
+/// the scale of Wolfram's spring embeddings (a `GraphPlot` of a 30-cycle
+/// has unit edges). Primitives of a fixed size drawn at the vertices — a
+/// legacy `VertexRenderingFunction -> (Sphere[#1, 0.1] &)` — then keep the
+/// proportions they have in Wolfram's picture however many vertices the
+/// graph has, instead of swelling into one blob as the layout is squeezed
+/// into a unit box. A graph without (non-loop) edges is left as it is.
+fn scale_to_unit_edge_length(
+  coords: &mut [Vec<f64>],
+  edges: &[(usize, usize)],
+) {
+  let lengths: Vec<f64> = edges
+    .iter()
+    .filter(|(a, b)| a != b)
+    .map(|&(a, b)| {
+      coords[a]
+        .iter()
+        .zip(&coords[b])
+        .map(|(p, q)| (p - q) * (p - q))
+        .sum::<f64>()
+        .sqrt()
+    })
+    .collect();
+  if lengths.is_empty() {
+    return;
+  }
+  let mean = lengths.iter().sum::<f64>() / lengths.len() as f64;
+  if !mean.is_finite() || mean <= 1e-12 {
+    return;
+  }
+  for x in coords.iter_mut().flat_map(|p| p.iter_mut()) {
+    *x /= mean;
+  }
 }
 
 /// Options of `GraphPlot3D` that steer the graph drawing rather than the
@@ -13829,6 +13865,15 @@ pub(crate) fn graph_plot3d_ast(
     Some(f) => Some(VertexRender::Func(f)),
     None => None,
   };
+  // `EdgeRenderingFunction -> f` (the legacy edge option) draws the edge
+  // from `u` to `v` as `f[{pu, pv}, {u, v}]` in place of its tube, and
+  // `None` leaves the edges out; `Automatic` keeps the tubes.
+  let edge_render = match option("EdgeRenderingFunction") {
+    Some(Expr::Identifier(ref s)) if s == "None" => Some(EdgeShape::Hidden),
+    Some(Expr::Identifier(ref s)) if s == "Automatic" => None,
+    Some(f) => Some(EdgeShape::Func(f)),
+    None => None,
+  };
   let point =
     |i: usize| Expr::List(coords[i].iter().map(|&x| Expr::Real(x)).collect());
   let mut pairs: Vec<(usize, usize)> = edges
@@ -13838,6 +13883,15 @@ pub(crate) fn graph_plot3d_ast(
     .collect();
   pairs.sort_unstable();
   pairs.dedup();
+  // The direction each drawn edge was first given in, which a rendering
+  // function sees through the order of its points and vertex names.
+  let oriented = |&(a, b): &(usize, usize)| {
+    edges
+      .iter()
+      .copied()
+      .find(|&e| e == (a, b) || e == (b, a))
+      .unwrap_or((a, b))
+  };
   let mean_length = if pairs.is_empty() {
     1.0
   } else {
@@ -13893,14 +13947,39 @@ pub(crate) fn graph_plot3d_ast(
     .filter(not_automatic)
     .or_else(|| option("PlotStyle").filter(not_automatic))
     .map_or_else(|| hue(0.2, 0.8), |s| call1("Directive", s));
-  let edge_group = Expr::List(
-    vec![
-      edge_directive,
-      call1("Arrowheads", Expr::Real(0.0)),
-      Expr::List(vec![call("Arrow", vec![tube, radius.clone()])].into()),
-    ]
-    .into(),
-  );
+  let edge_group = match &edge_render {
+    None => Some(Expr::List(
+      vec![
+        edge_directive,
+        call1("Arrowheads", Expr::Real(0.0)),
+        Expr::List(vec![call("Arrow", vec![tube, radius.clone()])].into()),
+      ]
+      .into(),
+    )),
+    Some(EdgeShape::Func(f)) => {
+      let mut group = vec![edge_directive];
+      group.extend(pairs.iter().map(|pair| {
+        let (a, b) = oriented(pair);
+        call(
+          "Apply",
+          vec![
+            f.clone(),
+            Expr::List(
+              vec![
+                Expr::List(vec![point(a), point(b)].into()),
+                Expr::List(
+                  vec![vertices[a].clone(), vertices[b].clone()].into(),
+                ),
+              ]
+              .into(),
+            ),
+          ],
+        )
+      }));
+      Some(Expr::List(group.into()))
+    }
+    Some(_) => None,
+  };
   let mut vertex_group = vec![call(
     "Directive",
     vec![call(
@@ -13926,7 +14005,7 @@ pub(crate) fn graph_plot3d_ast(
       }));
     }
   }
-  let mut groups = vec![edge_group];
+  let mut groups: Vec<Expr> = edge_group.into_iter().collect();
   if !vertex_group.is_empty() {
     groups.push(Expr::List(vertex_group.into()));
   }

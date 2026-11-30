@@ -12716,7 +12716,7 @@ fn collect_3d_primitives_styled(
               }
               None => (pts, radii, None),
             };
-            let budget = tube_subdivision_budget(SCENE_TUBE_COUNT.get());
+            let detail = tube_detail(SCENE_TUBE_COUNT.get());
             // At a sharp corner of a polyline Wolfram ends one rounded run
             // and starts the next, so the two overlap in a rounded elbow; a
             // gently bending (sampled) curve stays one mitred tube. A spline
@@ -12732,7 +12732,7 @@ fn collect_3d_primitives_styled(
                 &pts[from..=to],
                 &radii[from..=to],
                 style.caps,
-                budget,
+                detail,
               );
               if let Some(colors) = &colors {
                 for (color, band) in
@@ -15234,38 +15234,99 @@ thread_local! {
 /// …}]` counts each of its curves (343 of them in one Demonstration, which
 /// the lone-tube budget tessellated into gigabytes of polygons).
 fn count_tubes(expr: &Expr) -> usize {
+  count_tubes_in(expr, false)
+}
+
+/// `count_tubes`, where `indexed` says the primitives sit inside a
+/// `GraphicsComplex`, so a curve may be a list of vertex indices.
+/// Regression: `GraphPlot3D` of a 526-edge graph draws every edge as one
+/// curve of a single `Tube[{{1, 2}, {1, 3}, …}]` over a complex; counted
+/// as one tube, each edge got the lone-tube ring budget and the picture
+/// became a 110 MB SVG.
+fn count_tubes_in(expr: &Expr, indexed: bool) -> usize {
   match expr {
-    Expr::List(items) => items.iter().map(count_tubes).sum(),
+    Expr::List(items) => items.iter().map(|e| count_tubes_in(e, indexed)).sum(),
     Expr::FunctionCall { name, args } if name == "Tube" => {
+      let is_curve = |c: &Expr| match c {
+        // A curve of points.
+        Expr::List(pts) if pts.iter().all(|p| matches!(p, Expr::List(_))) => {
+          true
+        }
+        // A curve of (at least two) vertex indices.
+        Expr::List(ids) if indexed => {
+          ids.len() >= 2 && ids.iter().all(|i| matches!(i, Expr::Integer(_)))
+        }
+        _ => false,
+      };
       match args.first() {
-        // A list of curves, each a list of points.
-        Some(Expr::List(curves))
-          if curves.iter().all(|c| {
-            matches!(c, Expr::List(pts)
-              if pts.iter().all(|p| matches!(p, Expr::List(_))))
-          }) =>
-        {
+        // A list of curves.
+        Some(Expr::List(curves)) if curves.iter().all(is_curve) => {
           curves.len().max(1)
         }
         _ => 1,
       }
     }
-    Expr::FunctionCall { args, .. } => args.iter().map(count_tubes).sum(),
+    Expr::FunctionCall { name, args }
+      if name == "GraphicsComplex" && args.len() >= 2 =>
+    {
+      count_tubes_in(&args[1], true)
+    }
+    Expr::FunctionCall { args, .. } => {
+      args.iter().map(|e| count_tubes_in(e, indexed)).sum()
+    }
     _ => 0,
   }
 }
 
-/// Longitudinal subdivision budget for one `Tube` in a scene with
-/// `tube_count` of them. Regression: a maze Demonstration drew every wall
-/// as a hair-thin `Tube`; the lengthwise ring budget meant for a lone tube
-/// gave each one ~190 rings, tessellating the scene into nearly a million
-/// polygons. In a crowd each tube is only a few pixels wide, so the
-/// depth-sorting seams the budget guards against are imperceptible.
-fn tube_subdivision_budget(tube_count: usize) -> usize {
-  if tube_count <= 8 {
-    MAX_SIDE_SUBDIVISIONS
+/// How finely one `Tube` of a scene is tessellated.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct TubeDetail {
+  /// The most rings its sides are cut into along the whole curve.
+  rings: usize,
+  /// The rings of each rounded end cap.
+  cap_rings: usize,
+  /// The facets around the curve.
+  sides: usize,
+}
+
+/// Tubes up to which a scene draws each of them in full detail.
+const LONE_TUBE_COUNT: usize = 8;
+
+/// Total side rings shared by all `Tube`s of a crowded scene, as
+/// `TOTAL_CYLINDER_RING_BUDGET` is for `Cylinder`s.
+const TOTAL_TUBE_RING_BUDGET: usize = 1500;
+
+/// Tubes from which each one is drawn with the coarsest caps and facets.
+const TUBE_CROWD: usize = 64;
+
+/// The tessellation of one `Tube` in a scene with `tube_count` of them. In
+/// a crowd each tube is only a few pixels wide, so the depth-sorting seams
+/// the fine subdivision guards against, and the facets of its round ends,
+/// are imperceptible. Regressions: a maze Demonstration drew every wall as
+/// a hair-thin `Tube`; the lengthwise ring budget meant for a lone tube gave
+/// each one ~190 rings, tessellating the scene into nearly a million
+/// polygons. A `GraphPlot3D` of a 526-edge graph (one tube per edge) still
+/// drew each edge with two 6-ring, 24-facet hemispheres and 16 side rings,
+/// a 110 MB SVG that the Studio's renderer refused to draw.
+fn tube_detail(tube_count: usize) -> TubeDetail {
+  if tube_count <= LONE_TUBE_COUNT {
+    TubeDetail {
+      rings: MAX_SIDE_SUBDIVISIONS,
+      cap_rings: 6,
+      sides: 24,
+    }
+  } else if tube_count < TUBE_CROWD {
+    TubeDetail {
+      rings: 16,
+      cap_rings: 6,
+      sides: 24,
+    }
   } else {
-    16
+    TubeDetail {
+      rings: (TOTAL_TUBE_RING_BUDGET / tube_count).clamp(2, 16),
+      cap_rings: 2,
+      sides: 12,
+    }
   }
 }
 
@@ -15373,7 +15434,7 @@ fn tessellate_cylinder(
 
 /// Tessellate a tube of the given per-point radii around a polyline.
 ///
-/// Each vertex gets a ring of `TUBE_SIDES` points lying in the plane normal
+/// Each vertex gets a ring of `detail.sides` points lying in the plane normal
 /// to the curve there (the bisector of the two adjacent segments at an
 /// interior vertex), so consecutive segments share a ring and the surface
 /// stays closed through a bend.  The rings are kept aligned by transporting
@@ -15516,9 +15577,10 @@ fn tessellate_tube(
   points: &[Point3D],
   radii: &[f64],
   caps: TubeCaps,
-  max_subdivisions: usize,
+  detail: TubeDetail,
 ) -> Vec<(Point3D, Point3D, Point3D)> {
-  const TUBE_SIDES: usize = 24;
+  let tube_sides = detail.sides;
+  let max_subdivisions = detail.rings;
   if points.len() < 2 {
     return vec![];
   }
@@ -15644,10 +15706,10 @@ fn tessellate_tube(
                  binormal: (f64, f64, f64),
                  phase: f64|
    -> Vec<Point3D> {
-    (0..TUBE_SIDES)
+    (0..tube_sides)
       .map(|k| {
         let a =
-          2.0 * std::f64::consts::PI * k as f64 / TUBE_SIDES as f64 + phase;
+          2.0 * std::f64::consts::PI * k as f64 / tube_sides as f64 + phase;
         let (c, s) = (a.cos() * radius, a.sin() * radius);
         Point3D {
           x: center.x + c * normal.0 + s * binormal.0,
@@ -15728,7 +15790,9 @@ fn tessellate_tube(
       let steps = side_subdivision_steps(
         seg_len,
         r.max(r_next),
-        TUBE_SIDES / 8,
+        // The aspect is measured against a 24-facet circumference, so the
+        // ring count does not depend on how many facets are drawn.
+        3,
         max_steps,
       );
       for s in 1..steps {
@@ -15750,7 +15814,7 @@ fn tessellate_tube(
   // hemisphere of no height).
   if caps != TubeCaps::Open && !closed {
     let flat_caps = caps == TubeCaps::Flat;
-    let cap_rings: usize = if flat_caps { 1 } else { 6 };
+    let cap_rings: usize = if flat_caps { 1 } else { detail.cap_rings };
     let cap = |ring: &[Point3D], center: Point3D, out: (f64, f64, f64)| {
       (1..=cap_rings)
         .map(|j| {
@@ -15786,8 +15850,8 @@ fn tessellate_tube(
   let degenerate = |a: &Point3D, b: &Point3D| norm(sub(a, b)) < 1e-12;
   let mut tris = Vec::new();
   for i in 0..rings.len() - 1 {
-    for k in 0..TUBE_SIDES {
-      let k2 = (k + 1) % TUBE_SIDES;
+    for k in 0..tube_sides {
+      let k2 = (k + 1) % tube_sides;
       let (a, b) = (rings[i][k], rings[i][k2]);
       let (c, d) = (rings[i + 1][k2], rings[i + 1][k]);
       if !degenerate(&a, &b) {

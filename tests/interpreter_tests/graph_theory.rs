@@ -10065,6 +10065,64 @@ mod graph_coordinates_3d {
     );
   }
 
+  // The legacy `EdgeRenderingFunction -> f` draws the edge from `u` to `v`
+  // as `f[{pu, pv}, {u, v}]` in place of its tube (in the direction the
+  // edge was given), and `None` leaves the edges out.
+  #[test]
+  fn graph_plot_3d_edge_rendering_function() {
+    assert_eq!(
+      interpret(
+        "g = GraphPlot3D[{a -> b, c -> b}, EdgeRenderingFunction -> (e[#2] &)]; \
+         {Cases[g, _e, Infinity], Length[Cases[g, _Tube, Infinity]]}"
+      )
+      .unwrap(),
+      "{{e[{a, b}], e[{c, b}]}, 0}"
+    );
+    assert_eq!(
+      interpret(
+        "g = GraphPlot3D[{1 -> 2, 2 -> 3}, \
+         EdgeRenderingFunction -> (Cylinder[#1, 0.05] &), \
+         VertexRenderingFunction -> (Sphere[#1, 0.1] &)]; \
+         c = Cases[g, Cylinder[{p_, q_}, r_] :> {p, q, r}, Infinity]; \
+         s = Cases[g, Sphere[p_, r_] :> p, Infinity]; \
+         {Length[c], c[[All, 3]], c[[1, 1]] == s[[1]], c[[1, 2]] == s[[2]], \
+         c[[2, 1]] == s[[2]], c[[2, 2]] == s[[3]]}"
+      )
+      .unwrap(),
+      "{2, {0.05, 0.05}, True, True, True, True}"
+    );
+    assert_eq!(
+      interpret(
+        "g = GraphPlot3D[{1 -> 2, 2 -> 3}, EdgeRenderingFunction -> None]; \
+         {Length[Cases[g, _Tube, Infinity]], \
+         Length[Cases[g, _Sphere, Infinity]], Options[g]}"
+      )
+      .unwrap(),
+      "{0, 3, {Boxed -> False}}"
+    );
+  }
+
+  // Like a `GraphPlot`, a `GraphPlot3D` is laid out with edges 1 long on
+  // average, however many vertices the graph has, so a fixed-size vertex
+  // or edge drawing keeps its proportions.
+  #[test]
+  fn graph_plot_3d_has_unit_mean_edge_length() {
+    for n in [4, 30] {
+      assert_eq!(
+        interpret(&format!(
+          "e = Table[i -> Mod[i, {n}] + 1, {{i, {n}}}]; \
+           g = GraphPlot3D[e, VertexRenderingFunction -> (f[#1] &)]; \
+           p = Cases[g, f[q_] :> q, Infinity]; \
+           Round[Mean[EuclideanDistance[p[[#[[1]]]], p[[#[[2]]]]] & \
+           /@ List @@@ e], 0.001]"
+        ))
+        .unwrap(),
+        "1.",
+        "{n}-cycle"
+      );
+    }
+  }
+
   #[test]
   fn graph_plot_3d_is_graphics3d() {
     assert_eq!(
