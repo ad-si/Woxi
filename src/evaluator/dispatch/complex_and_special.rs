@@ -6898,12 +6898,12 @@ fn tf_power(base: &Expr, exp: &Expr) -> Expr {
       tf_string(")"),
     ]);
   }
-  // x^(1/2) → √x
+  // x^(1/2) → √x. Only the exact half: a machine-real exponent such as
+  // `x^0.5` stays a superscript, as Wolfram sets it.
   let is_half = matches!(exp, Expr::FunctionCall { name, args }
       if name == "Rational" && args.len() == 2
       && matches!(&args[0], Expr::Integer(1))
-      && matches!(&args[1], Expr::Integer(2)))
-    || matches!(exp, Expr::Real(f) if (*f - 0.5).abs() < f64::EPSILON);
+      && matches!(&args[1], Expr::Integer(2)));
   if is_half {
     return tf_box("SqrtBox", vec![tf(base)]);
   }
