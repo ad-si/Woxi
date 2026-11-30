@@ -13736,6 +13736,9 @@ fn evaluate_function_call_ast_inner(
         // written and only a renderer reads it (e.g. the `GeoBackground`
         // recorded in a saved GeoGraphics' options).
         | "GeoStyling"
+        // An amount of an entity (`EntityInstance[entity, Quantity[…]]`):
+        // inert data that EntityValue reads.
+        | "EntityInstance"
     )
   {
     let args_str = args

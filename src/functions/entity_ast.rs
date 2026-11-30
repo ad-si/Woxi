@@ -473,6 +473,69 @@ fn is_type_registered(type_name: &str) -> bool {
   })
 }
 
+/// The `(type, name)` an `Entity["type", name]` refers to. An
+/// `EntityInstance[entity, amount]` refers to the same entity, so it
+/// resolves through it.
+fn entity_type_and_name(entity: &Expr) -> Option<(String, String)> {
+  let Expr::FunctionCall { name, args } = entity else {
+    return None;
+  };
+  match name.as_str() {
+    "Entity" if args.len() == 2 => {
+      let part = |e: &Expr| match e {
+        Expr::String(s) => s.clone(),
+        _ => expr_to_string(e),
+      };
+      Some((part(&args[0]), part(&args[1])))
+    }
+    "EntityInstance" if !args.is_empty() => entity_type_and_name(&args[0]),
+    _ => None,
+  }
+}
+
+/// The name of a property given as `"name"` or `EntityProperty[type, "name"]`.
+fn entity_property_name(property: &Expr) -> Option<String> {
+  match property {
+    Expr::String(s) => Some(s.clone()),
+    Expr::FunctionCall { name, args }
+      if name == "EntityProperty" && args.len() >= 2 =>
+    {
+      Some(match &args[1] {
+        Expr::String(s) => s.clone(),
+        _ => expr_to_string(&args[1]),
+      })
+    }
+    _ => None,
+  }
+}
+
+/// The value of one property of one entity, or `None` when either is not
+/// in a form EntityValue reads.
+fn entity_property_value(
+  entity: &Expr,
+  property: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let Some((type_name, entity_name)) = entity_type_and_name(entity) else {
+    return Ok(None);
+  };
+  let Some(prop_name) = entity_property_name(property) else {
+    return Ok(None);
+  };
+  let is_instance = matches!(entity, Expr::FunctionCall { name, .. } if name == "EntityInstance");
+  let value = resolve_entity_lookup(&type_name, &entity_name, &prop_name)?;
+  // Only a missing type answers the same for an instance (an amount of the
+  // entity) as for the entity itself; a known value would have to be
+  // scaled to the amount, which the local data cannot do.
+  if is_instance
+    && !matches!(&value, Expr::FunctionCall { name, args }
+      if name == "Missing"
+        && matches!(args.first(), Some(Expr::String(s)) if s == "UnknownType"))
+  {
+    return Ok(None);
+  }
+  Ok(Some(value))
+}
+
 /// EntityValue[entity, property] and related forms.
 pub fn entity_value_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   match args.len() {
@@ -495,98 +558,133 @@ pub fn entity_value_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
       }
 
-      // EntityValue[Entity["type", "name"], "property"]
-      if let Expr::FunctionCall {
-        name,
-        args: entity_args,
-      } = entity
-        && name == "Entity"
-        && entity_args.len() == 2
-      {
-        let type_name = match &entity_args[0] {
-          Expr::String(s) => s.clone(),
-          _ => expr_to_string(&entity_args[0]),
-        };
-        let entity_name = match &entity_args[1] {
-          Expr::String(s) => s.clone(),
-          _ => expr_to_string(&entity_args[1]),
-        };
-
-        // Single property
-        if let Expr::String(prop_name) = property {
-          return resolve_entity_lookup(&type_name, &entity_name, prop_name);
-        }
-
-        // Multiple properties: EntityValue[entity, {"prop1", "prop2"}]
-        if let Expr::List(prop_list) = property {
-          let mut results = Vec::new();
-          for p in prop_list {
-            let prop_name = match p {
-              Expr::String(s) => s.clone(),
-              Expr::FunctionCall { name, args }
-                if name == "EntityProperty" && args.len() == 2 =>
-              {
-                match &args[1] {
-                  Expr::String(s) => s.clone(),
-                  _ => expr_to_string(&args[1]),
-                }
-              }
-              _ => expr_to_string(p),
-            };
-            let val =
-              resolve_entity_lookup(&type_name, &entity_name, &prop_name)?;
-            results.push(val);
-          }
-          return Ok(Expr::List(results.into()));
-        }
-
-        // EntityProperty form
-        if let Expr::FunctionCall {
-          name: pname,
-          args: pargs,
-        } = property
-          && pname == "EntityProperty"
-          && pargs.len() == 2
-        {
-          let prop_name = match &pargs[1] {
-            Expr::String(s) => s.clone(),
-            _ => expr_to_string(&pargs[1]),
-          };
-          return resolve_entity_lookup(&type_name, &entity_name, &prop_name);
-        }
-      }
-
-      // EntityValue[{entity1, entity2, ...}, property] — multiple entities
-      if let Expr::List(entities) = entity
-        && let Expr::String(prop_name) = property
-      {
-        let mut results = Vec::new();
-        for e in entities {
-          if let Expr::FunctionCall {
-            name,
-            args: entity_args,
-          } = e
-            && name == "Entity"
-            && entity_args.len() == 2
-          {
-            let type_name = match &entity_args[0] {
-              Expr::String(s) => s.clone(),
-              _ => expr_to_string(&entity_args[0]),
-            };
-            let entity_name = match &entity_args[1] {
-              Expr::String(s) => s.clone(),
-              _ => expr_to_string(&entity_args[1]),
-            };
-            let val =
-              resolve_entity_lookup(&type_name, &entity_name, prop_name)?;
-            results.push(val);
+      let entities: Vec<&Expr> = match entity {
+        Expr::List(items) => items.iter().collect(),
+        _ => vec![entity],
+      };
+      let properties: Vec<&Expr> = match property {
+        Expr::List(items) => items.iter().collect(),
+        _ => vec![property],
+      };
+      // Every entity × property pair must be readable, or the call stays
+      // as written.
+      let mut rows = Vec::with_capacity(entities.len());
+      for e in &entities {
+        let mut row = Vec::with_capacity(properties.len());
+        for p in &properties {
+          match entity_property_value(e, p)? {
+            Some(v) => row.push(v),
+            None => return Ok(unevaluated("EntityValue", args)),
           }
         }
-        return Ok(Expr::List(results.into()));
+        rows.push(row);
       }
-
-      // Fallback: return unevaluated
-      Ok(unevaluated("EntityValue", args))
+      let row_expr = |row: Vec<Expr>| {
+        if matches!(property, Expr::List(_)) {
+          Expr::List(row.into())
+        } else {
+          row.into_iter().next().unwrap()
+        }
+      };
+      if matches!(entity, Expr::List(_)) {
+        Ok(Expr::List(
+          rows.into_iter().map(row_expr).collect::<Vec<_>>().into(),
+        ))
+      } else {
+        Ok(row_expr(rows.into_iter().next().unwrap()))
+      }
+    }
+    // EntityValue[entities, properties, "PropertyAssociation" |
+    // "EntityAssociation" | "EntityPropertyAssociation" |
+    // "PropertyEntityAssociation"]
+    3 => {
+      let Expr::String(form) = &args[2] else {
+        return Ok(unevaluated("EntityValue", args));
+      };
+      let entities: Vec<Expr> = match &args[0] {
+        Expr::List(items) => items.to_vec(),
+        e => vec![e.clone()],
+      };
+      let properties: Vec<Expr> = match &args[1] {
+        Expr::List(items) => items.to_vec(),
+        p => vec![p.clone()],
+      };
+      let mut values = Vec::with_capacity(entities.len());
+      for e in &entities {
+        let mut row = Vec::with_capacity(properties.len());
+        for p in &properties {
+          match entity_property_value(e, p)? {
+            Some(v) => row.push(v),
+            None => return Ok(unevaluated("EntityValue", args)),
+          }
+        }
+        values.push(row);
+      }
+      let by_property = |row: &[Expr]| {
+        Expr::Association(
+          properties
+            .iter()
+            .cloned()
+            .zip(row.iter().cloned())
+            .collect(),
+        )
+      };
+      let by_entity = |j: usize| {
+        Expr::Association(
+          entities
+            .iter()
+            .cloned()
+            .zip(values.iter().map(|row| row[j].clone()))
+            .collect(),
+        )
+      };
+      let entity_list = matches!(&args[0], Expr::List(_));
+      let property_list = matches!(&args[1], Expr::List(_));
+      let result = match form.as_str() {
+        "PropertyAssociation" => {
+          if entity_list {
+            Expr::List(
+              values
+                .iter()
+                .map(|row| by_property(row))
+                .collect::<Vec<_>>()
+                .into(),
+            )
+          } else {
+            by_property(&values[0])
+          }
+        }
+        "EntityAssociation" => {
+          if property_list {
+            Expr::Association(
+              entities
+                .iter()
+                .cloned()
+                .zip(values.iter().map(|row| Expr::List(row.clone().into())))
+                .collect(),
+            )
+          } else {
+            by_entity(0)
+          }
+        }
+        "EntityPropertyAssociation" => Expr::Association(
+          entities
+            .iter()
+            .cloned()
+            .zip(values.iter().map(|row| by_property(row)))
+            .collect(),
+        ),
+        "PropertyEntityAssociation" => Expr::Association(
+          properties
+            .iter()
+            .cloned()
+            .enumerate()
+            .map(|(j, p)| (p, by_entity(j)))
+            .collect(),
+        ),
+        _ => return Ok(unevaluated("EntityValue", args)),
+      };
+      Ok(result)
     }
     _ => Ok(unevaluated("EntityValue", args)),
   }
