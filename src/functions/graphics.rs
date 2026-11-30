@@ -72546,8 +72546,10 @@ mod manipulate_dynamic_control_list_tests {
       )
       .map(|(values, labels, ..)| (values, labels))
     };
-    let evens: Vec<String> =
-      ["2", "4", "6", "8"].iter().map(|v| v.to_string()).collect();
+    let evens: Vec<String> = ["2", "4", "6", "8"]
+      .iter()
+      .map(std::string::ToString::to_string)
+      .collect();
     assert_eq!(choices("1"), Some((evens.clone(), evens.clone())));
     assert_eq!(
       choices("2"),
