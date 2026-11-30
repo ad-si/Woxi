@@ -53145,6 +53145,13 @@ pub struct ManipulateSpec {
   /// [`Self::panel_displays`] at its control's index and sits on that
   /// control's side of the output (`ControlPlacement -> Left`).
   pub control_pictures: Vec<usize>,
+  /// Per-control `ControlPlacement -> Top | Bottom | Left | Right` of a
+  /// display standing in for a control (see [`Self::panel_displays`]), as
+  /// `(index into displays, side)`: `{{u, init, "caption"}, builder&,
+  /// ControlPlacement -> Bottom}` draws the built widget below the output
+  /// while the other controls stay where [`Self::control_placement`] puts
+  /// them.
+  pub display_placements: Vec<(usize, ControlPlacement)>,
   /// Initialization code from `Initialization :> …`. Runs once before the
   /// first evaluation of the body so that helper definitions (e.g.
   /// `d[t_] := …`) are in scope. `None` when the Manipulate has no
@@ -54259,6 +54266,9 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
   let mut control_placements: Vec<(String, ControlPlacement)> = inner
     .as_ref()
     .map_or_default(|i| i.control_placements.clone());
+  let mut display_placements: Vec<(usize, ControlPlacement)> = inner
+    .as_ref()
+    .map_or_default(|i| i.display_placements.clone());
   let mut module_locals: Vec<String> = Vec::new();
   let body_wrapper = match &args[0] {
     Expr::FunctionCall { name, args }
@@ -55387,6 +55397,9 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
         if !state.iter().any(|(n, _)| *n == name) {
           state.push((name, value));
         }
+        if let Some(side) = per_control_placement(&spec) {
+          display_placements.push((displays.len(), side));
+        }
         panel_displays.push((displays.len(), controls.len()));
         displays.push(display);
       }
@@ -56103,6 +56116,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     displays,
     panel_displays,
     control_pictures,
+    display_placements,
     initialization,
     control_enabled,
     control_visible,
@@ -61963,6 +61977,7 @@ pub fn extract_list_animate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     displays: Vec::new(),
     panel_displays: Vec::new(),
     control_pictures: Vec::new(),
+    display_placements: Vec::new(),
     initialization: None,
     control_enabled: Vec::new(),
     control_visible: Vec::new(),
@@ -62055,6 +62070,7 @@ pub fn extract_slide_view_spec(expr: &Expr) -> Option<ManipulateSpec> {
     displays: Vec::new(),
     panel_displays: Vec::new(),
     control_pictures: Vec::new(),
+    display_placements: Vec::new(),
     initialization: None,
     control_enabled: Vec::new(),
     control_visible: Vec::new(),
@@ -62160,6 +62176,7 @@ pub fn extract_animator_spec(expr: &Expr) -> Option<ManipulateSpec> {
     displays: Vec::new(),
     panel_displays: Vec::new(),
     control_pictures: Vec::new(),
+    display_placements: Vec::new(),
     initialization: None,
     control_enabled: Vec::new(),
     control_visible: Vec::new(),
@@ -62435,6 +62452,7 @@ pub fn extract_locator_pane_spec(expr: &Expr) -> Option<ManipulateSpec> {
     displays: Vec::new(),
     panel_displays: Vec::new(),
     control_pictures: Vec::new(),
+    display_placements: Vec::new(),
     initialization: None,
     control_enabled: Vec::new(),
     control_visible: Vec::new(),
@@ -62509,6 +62527,7 @@ pub fn extract_click_pane_spec(expr: &Expr) -> Option<ManipulateSpec> {
     displays: Vec::new(),
     panel_displays: Vec::new(),
     control_pictures: Vec::new(),
+    display_placements: Vec::new(),
     initialization: None,
     control_enabled: Vec::new(),
     control_visible: Vec::new(),
@@ -62592,6 +62611,7 @@ pub fn extract_control_spec(expr: &Expr) -> Option<ManipulateSpec> {
     displays: Vec::new(),
     panel_displays: Vec::new(),
     control_pictures: Vec::new(),
+    display_placements: Vec::new(),
     initialization: None,
     control_enabled,
     control_visible: Vec::new(),
@@ -65278,6 +65298,30 @@ fn spec_variable_and_initial(spec: &Expr) -> Option<(String, String)> {
   }
 }
 
+/// The display element of a custom control (`{{u, init, "caption"},
+/// builder&}`) whose widget is a layout or a user-defined builder's result:
+/// Wolfram sets the spec's caption before the built widget, so a caption
+/// written in the spec leads the display the way it leads a `TogglerBar`
+/// bar's. A spec without one (or with an empty caption) shows the widget
+/// alone.
+fn captioned_custom_display(
+  items: &[Expr],
+  label: &str,
+  widget: String,
+) -> String {
+  let has_caption = matches!(
+    items.first(),
+    Some(Expr::List(head)) if head.len() >= 3
+  );
+  if !has_caption || label.trim().is_empty() {
+    return widget;
+  }
+  format!(
+    "Row[{{{}, \" \", {widget}}}]",
+    crate::syntax::expr_to_source_form(&Expr::String(label.to_string()))
+  )
+}
+
 fn parse_manipulate_control(
   spec: &Expr,
   siblings: &[String],
@@ -66423,7 +66467,11 @@ fn parse_manipulate_control(
     return Some(ParsedControl::StateWithDisplay {
       name,
       value,
-      display: crate::syntax::expr_to_source_form(built.as_ref().unwrap()),
+      display: captioned_custom_display(
+        items,
+        &label,
+        crate::syntax::expr_to_source_form(built.as_ref().unwrap()),
+      ),
     });
   }
   // Per-element custom control: `{{op, default, label}, Manipulator[
@@ -66489,7 +66537,11 @@ fn parse_manipulate_control(
     return Some(ParsedControl::StateWithDisplay {
       name,
       value,
-      display: crate::syntax::expr_to_source_form(built),
+      display: captioned_custom_display(
+        items,
+        &label,
+        crate::syntax::expr_to_source_form(built),
+      ),
     });
   }
 
@@ -74036,6 +74088,54 @@ mod manipulate_control_placement_tests {
       spec.control_placements,
       vec![("a".to_string(), ControlPlacement::Bottom)]
     );
+  }
+
+  /// A custom control whose builder draws a layout (`{{u, Null, "caption"},
+  /// Row[{Button[…], …}]&}`) or calls a user-defined builder keeps the
+  /// caption written in its spec in front of the built widget, the way
+  /// Wolfram sets it in the panel. A spec without a caption shows the
+  /// widget alone. Regression: the caption was dropped.
+  #[test]
+  fn custom_builder_display_keeps_the_spec_caption() {
+    crate::interpret("captionRowsSpec[v_] := Grid[{{v}}]; SetAttributes[captionRowsSpec, HoldAll]")
+      .expect("define the builder");
+    let expr = crate::parse_to_expr(
+      "Manipulate[Length[pts], \
+       {{pts, {1, 2, 3}}, ControlType -> None}, \
+       {{panel, Null, \"edit points\"}, Row[{Button[\"drop\", pts = Most[pts]]}] &}, \
+       {{w, 1, \"weights\"}, captionRowsSpec[pts] &}, \
+       {{bare, Null}, Row[{Button[\"reset\", pts = {1, 2, 3}]}] &}]",
+    )
+    .expect("parse");
+    let spec = extract_manipulate_spec(&expr).expect("extract spec");
+    assert_eq!(
+      spec.displays,
+      vec![
+        "Row[{\"edit points\", \" \", Row[{Button[\"drop\", pts = Most[pts]]}]}]"
+          .to_string(),
+        "Row[{\"weights\", \" \", captionRowsSpec[pts]}]".to_string(),
+        "Row[{Button[\"reset\", pts = {1, 2, 3}]}]".to_string(),
+      ]
+    );
+    assert!(spec.display_placements.is_empty());
+  }
+
+  /// A custom control's own `ControlPlacement -> Bottom` is recorded for
+  /// the display that draws its widget, leaving the other controls on the
+  /// widget-level side.
+  #[test]
+  fn custom_builder_display_records_its_own_placement() {
+    let expr = crate::parse_to_expr(
+      "Manipulate[n, {n, 1, 5}, \
+       {{panel, Null, \"actions\"}, Row[{Button[\"one\", n = 1]}] &, \
+         ControlPlacement -> Bottom}, \
+       {{other, Null}, Row[{Button[\"two\", n = 2]}] &}]",
+    )
+    .expect("parse");
+    let spec = extract_manipulate_spec(&expr).expect("extract spec");
+    assert_eq!(spec.control_placement, ControlPlacement::Top);
+    assert_eq!(spec.panel_displays, vec![(0, 1), (1, 1)]);
+    assert_eq!(spec.display_placements, vec![(0, ControlPlacement::Bottom)]);
   }
 
   /// Per-control sides are recorded per control, in either written form

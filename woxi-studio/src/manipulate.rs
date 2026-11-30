@@ -1542,6 +1542,10 @@ pub struct ManipulateState {
   /// Per-control `ControlPlacement -> side` overrides, as `(control name,
   /// side)` (see `ManipulateSpec::control_placements`).
   control_placements: Vec<(String, ControlPlacement)>,
+  /// Per-control `ControlPlacement -> side` of the displays standing in
+  /// for controls, as `(display index, side)` (see
+  /// `ManipulateSpec::display_placements`).
+  display_placements: Vec<(usize, ControlPlacement)>,
   /// The sides `ControlPlacement -> {pos1, pos2, …}` deals out to the
   /// successive panel items (see `ManipulateSpec::successive_placements`).
   successive_placements: Vec<ControlPlacement>,
@@ -1775,7 +1779,60 @@ impl ManipulateState {
           .map(|(_, side)| *side)
       })
       .or_else(|| self.dealt_placement(ctrl_idx))
+      .or_else(|| self.delimiter_placement(ctrl_idx))
       .unwrap_or(self.control_placement)
+  }
+
+  /// The side the panel display `display_idx` (a custom control's built
+  /// widget, see `panel_displays`) is drawn on: its own `ControlPlacement
+  /// -> side` when its spec gives one, else the widget-level side.
+  pub fn display_placement(&self, display_idx: usize) -> ControlPlacement {
+    self
+      .display_placements
+      .iter()
+      .find(|(d, _)| *d == display_idx)
+      .map_or(self.control_placement, |(_, side)| *side)
+  }
+
+  /// Whether the panel display `display_idx` has a `ControlPlacement` of
+  /// its own (see [`Self::display_placement`]).
+  pub fn has_display_placement(&self, display_idx: usize) -> bool {
+    self
+      .display_placements
+      .iter()
+      .any(|(d, _)| *d == display_idx)
+  }
+
+  /// A `Delimiter` closes the group of the panel item before it and so
+  /// stays on that item's side: below the output after a control moved
+  /// there with `ControlPlacement -> Bottom`, say. The item before it is
+  /// the last display standing just before the delimiter, else the
+  /// control before it. `None` when that item keeps the widget-level side.
+  fn delimiter_placement(&self, ctrl_idx: usize) -> Option<ControlPlacement> {
+    if !matches!(self.controls.get(ctrl_idx), Some(ControlState::Divider)) {
+      return None;
+    }
+    if let Some((d, _)) = self
+      .panel_displays
+      .iter()
+      .rev()
+      .find(|(_, at)| *at == ctrl_idx)
+    {
+      return self
+        .display_placements
+        .iter()
+        .find(|(pd, _)| pd == d)
+        .map(|(_, side)| *side);
+    }
+    let prev = self.controls.get(ctrl_idx.checked_sub(1)?)?;
+    if prev.name().is_empty() {
+      return None;
+    }
+    self
+      .control_placements
+      .iter()
+      .find(|(name, _)| name == prev.name())
+      .map(|(_, side)| *side)
   }
 
   /// The side `ControlPlacement -> {pos1, pos2, …}` gives the panel item at
@@ -2036,6 +2093,7 @@ impl ManipulateState {
       appearance_none: spec.appearance_none,
       control_placement: spec.control_placement,
       control_placements: spec.control_placements,
+      display_placements: spec.display_placements,
       successive_placements: spec.successive_placements,
       content_width: spec.content_width,
       content_height: spec.content_height,
@@ -8013,6 +8071,41 @@ mod tests {
     );
   }
 
+  /// A custom control moved below the output (`ControlPlacement ->
+  /// Bottom`) draws its widget there, and a `Delimiter` right after it
+  /// stays on that side with it, while the other controls keep the
+  /// widget-level side. Regression: both were drawn above the output.
+  #[test]
+  fn bottom_placed_custom_control_takes_its_delimiter_along() {
+    let code = r#"Manipulate[
+      Length[pts],
+      {{n, 1, "n"}, {1, 2}},
+      {{panel, Null, "points"}, 1,
+        Dynamic[Row[{Button["drop last", pts = Most[pts]]}] &],
+        ControlPlacement -> Bottom},
+      Delimiter,
+      {{pts, {1, 2, 3}}, ControlType -> None}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert_eq!(state.displays.len(), 1);
+    assert!(
+      state.displays[0].starts_with("Row[{\"points\", \" \", Row[{Button["),
+      "the caption leads the widget, got {:?}",
+      state.displays
+    );
+    assert!(state.has_display_placement(0));
+    assert_eq!(state.display_placement(0), ControlPlacement::Bottom);
+    let divider = state
+      .controls
+      .iter()
+      .position(|c| matches!(c, ControlState::Divider))
+      .expect("a Delimiter row");
+    assert_eq!(state.placement_of(divider), ControlPlacement::Bottom);
+    assert_eq!(state.placement_of(0), ControlPlacement::Top);
+  }
+
   /// A custom control whose builder is written after another value and
   /// whose `Dynamic` wrapper carries an option (`{{u, Null, lbl}, 1,
   /// Dynamic[Row[{Button[…], …}]&, SynchronousUpdating -> False]}`) still
@@ -8035,7 +8128,7 @@ mod tests {
       state
         .displays
         .iter()
-        .any(|d| d.starts_with("Row[{Button[\"drop last\"")),
+        .any(|d| d.contains("Row[{Button[\"drop last\"")),
       "the button row must become a display, got {:?}",
       state.displays
     );
@@ -8073,7 +8166,10 @@ mod tests {
       "extracting the spec must not print messages, got {new_messages:?}"
     );
     assert!(
-      spec.displays.iter().any(|d| d == "heldRowsStudio[v, d]"),
+      spec
+        .displays
+        .iter()
+        .any(|d| d.ends_with(" heldRowsStudio[v, d]}]")),
       "the builder call must stay a live display, got {:?}",
       spec.displays
     );
