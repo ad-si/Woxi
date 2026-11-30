@@ -1039,6 +1039,31 @@ fn adaptive_sample(
     let mut new_points: Vec<(f64, f64)> = Vec::new();
     let budget = max_total - points.len();
 
+    // Whether each sample is a visible corner of the polyline: how far it
+    // lies off the line through its two neighbors, relative to the rise
+    // between them. A sample beside a gap (non-finite neighbor) counts as a
+    // corner, so the curve's edge is located; the ends have no corner.
+    let bent: Vec<bool> = (0..points.len())
+      .map(|j| {
+        if j == 0 || j + 1 >= points.len() {
+          return false;
+        }
+        let (xa, ya) = points[j - 1];
+        let (xb, yb) = points[j];
+        let (xc, yc) = points[j + 1];
+        if !yb.is_finite() {
+          return false;
+        }
+        if !ya.is_finite() || !yc.is_finite() {
+          return true;
+        }
+        let y_interp = ya + (yc - ya) * (xb - xa) / (xc - xa);
+        let y_range = (yc - ya).abs().max(range_floor);
+        let bend = (yb - y_interp).abs();
+        bend / y_range > 0.05 && bend > visible_bend
+      })
+      .collect();
+
     for i in 0..points.len().saturating_sub(1) {
       if new_points.len() >= budget {
         break;
@@ -1066,40 +1091,17 @@ fn adaptive_sample(
         // Refine where the curve starts or stops existing to find the
         // boundary; a stretch with no values at all has nothing to find.
         y0.is_finite() || y1.is_finite()
-      } else if i + 2 < points.len() {
-        // Check curvature using three consecutive points
-        let (x2, y2) = points[i + 2];
-        if y2.is_finite() {
-          // Linear interpolation error: how much does the middle point
-          // deviate from the line connecting its neighbors?
-          let y_interp = y0 + (y2 - y0) * (x1 - x0) / (x2 - x0);
-          let y_range = (y2 - y0).abs().max(range_floor);
-          let bend = (y1 - y_interp).abs();
-          bend / y_range > 0.05 && bend > visible_bend
-        } else {
-          true
-        }
-      } else if i >= 1 {
-        // This is the rightmost interval in the current point list (no
-        // `i + 2` neighbor yet), which is structurally true of the last
-        // interval on every refinement pass — without this branch it would
-        // never be curvature-checked at all and a fast-oscillating tail
-        // (e.g. a high-frequency Sin) would stay a single straight segment
-        // no matter how many `MaxRecursion` passes ran. Mirror the
-        // look-ahead check using the point *before* x0 instead.
-        let (xm1, ym1) = points[i - 1];
-        if ym1.is_finite() {
-          let y_interp = ym1 + (y1 - ym1) * (x0 - xm1) / (x1 - xm1);
-          let y_range = (y1 - ym1).abs().max(range_floor);
-          let bend = (y0 - y_interp).abs();
-          bend / y_range > 0.05 && bend > visible_bend
-        } else {
-          true
-        }
-      } else {
+      } else if points.len() < 3 {
         // Fewer than 3 points in the whole domain: no neighbor on either
         // side to assess curvature against, so refine to be safe.
         true
+      } else {
+        // A visible bend at either end of the stretch splits it. Testing
+        // only the far end leaves the stretch just past a kink straight:
+        // where a logistic curve leaves its flat foot, the bend sits on the
+        // stretch's near end and the next sample (on the nearly straight
+        // flank) shows none, so the corner was never smoothed.
+        bent[i] || bent[i + 1]
       };
 
       if needs_refine {
