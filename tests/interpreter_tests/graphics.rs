@@ -72301,7 +72301,7 @@ mod chart_legend_row_and_group_labels {
     // … at the height of the middle of a column legend's entries.
     let (_, c1) = swatch_of(&column, "first");
     let (_, c2) = swatch_of(&column, "second");
-    assert!((y1 - (c1 + c2) / 2.0).abs() < 0.5, "{svg}");
+    assert!((y1 - c1.midpoint(c2)).abs() < 0.5, "{svg}");
     // The row is wider than the column it replaces.
     assert!(svg_width(&svg) > svg_width(&column), "{svg}");
   }
