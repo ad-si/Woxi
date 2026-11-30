@@ -136,8 +136,8 @@ impl Camera {
     Camera {
       azimuth: y.atan2(x),
       elevation: z.atan2(x.hypot(y)),
-      perspective: (!at_infinity && side > 0.0 && side.is_finite()).then(
-        || Perspective {
+      perspective: (!at_infinity && side > 0.0 && side.is_finite()).then_some(
+        Perspective {
           center: [0.0; 3],
           distance: distance * side,
         },
