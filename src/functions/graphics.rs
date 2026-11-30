@@ -36336,15 +36336,7 @@ fn standard_fraction_cell_svg(cell: &Expr, size: f64) -> Option<String> {
       _ => break,
     }
   }
-  let arithmetic = matches!(held, Expr::BinaryOp { .. } | Expr::UnaryOp { .. })
-    || matches!(held, Expr::FunctionCall { name, .. }
-      if matches!(name.as_str(), "Rational" | "Times" | "Plus" | "Power"))
-    // An inert call of a user-defined or undefined head (`f[3/8]`) is
-    // typeset like any StandardForm expression, its arguments stacked; a
-    // built-in head is left alone, as it may have a drawing of its own.
-    || matches!(held, Expr::FunctionCall { name, .. }
-      if !crate::evaluator::functions::is_builtin_symbol(name));
-  if !arithmetic {
+  if !typesets_as_standard_formula(held) {
     return None;
   }
   let boxes =
@@ -36362,6 +36354,70 @@ fn standard_fraction_cell_svg(cell: &Expr, size: f64) -> Option<String> {
     return None;
   }
   Some(layout_to_svg(&layout, theme().text_primary))
+}
+
+/// Whether a `Row` item is a formula StandardForm typesets as boxes: an
+/// arithmetic value (`x/y`, `-1/Sqrt[3]`), an inert call of a user-defined
+/// or undefined head (`f[3/8]`), or a rule, relation or list made of such
+/// formulas and atoms (`a -> x/y`, `a == 1/x`, `{1/2, 3}`) — the operands
+/// of those stack in place just as they do on their own. A built-in head
+/// is left alone, as it may have a drawing of its own.
+fn typesets_as_standard_formula(expr: &Expr) -> bool {
+  fn operand(e: &Expr) -> bool {
+    matches!(
+      e,
+      Expr::Integer(_)
+        | Expr::BigInteger(_)
+        | Expr::Real(_)
+        | Expr::BigFloat(..)
+        | Expr::Identifier(_)
+    ) || script_operand(e)
+      || typesets_as_standard_formula(e)
+  }
+  // A subscripted or superscripted symbol (`Subscript[Style["U", Italic],
+  // "0"]`) whose base and scripts are plain text or formulas.
+  fn script_operand(e: &Expr) -> bool {
+    fn part(e: &Expr) -> bool {
+      match e {
+        Expr::String(_) => true,
+        Expr::FunctionCall { name, args }
+          if is_style_wrapper(name) && !args.is_empty() =>
+        {
+          part(&args[0])
+        }
+        other => operand(other),
+      }
+    }
+    matches!(e, Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "Subscript" | "Superscript" | "Subsuperscript")
+        && args.len() >= 2
+        && args.iter().all(part))
+  }
+  match expr {
+    Expr::BinaryOp { .. } | Expr::UnaryOp { .. } => true,
+    Expr::FunctionCall { name, .. }
+      if matches!(name.as_str(), "Rational" | "Times" | "Plus" | "Power") =>
+    {
+      true
+    }
+    Expr::FunctionCall { name, args } if is_relation_head(name) => {
+      !args.is_empty() && args.iter().all(operand)
+    }
+    Expr::FunctionCall { name, .. } => {
+      !crate::evaluator::functions::is_builtin_symbol(name)
+    }
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } => operand(pattern) && operand(replacement),
+    Expr::Comparison { operands, .. } => operands.iter().all(operand),
+    Expr::List(items) => !items.is_empty() && items.iter().all(operand),
+    _ => false,
+  }
 }
 
 /// Replace the bare symbol tokens of a value's boxes that name a
