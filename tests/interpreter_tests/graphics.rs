@@ -58198,6 +58198,70 @@ mod manipulate {
     assert_eq!(eval("Pink"), Some((1.0, 0.5, 0.5)));
   }
 
+  /// An `OpenerView[{label, controls}]` section of a control panel becomes a
+  /// heading that carries the section's open-state variable, its controls
+  /// are on screen only while that variable is `True`, and the variable
+  /// starts as the second argument says (closed by default), the way the
+  /// FrontEnd draws a closed disclosure section. A `PaneSelector` inside the
+  /// section also needs it open.
+  #[test]
+  fn opener_view_control_section_is_collapsible() {
+    use woxi::functions::ManipulateControl;
+    let opener_of = |spec: &woxi::functions::ManipulateSpec| {
+      spec
+        .controls
+        .iter()
+        .find_map(|c| match c {
+          ManipulateControl::Heading {
+            label,
+            opener: Some(target),
+            ..
+          } => Some((label.clone(), target.clone())),
+          _ => None,
+        })
+        .expect("an opener heading")
+    };
+    let expr = interpret_to_expr(
+      "Manipulate[{p, q, r, s}, {{p, 1}, 0, 2}, \
+       OpenerView[{\"more settings\", Column[{\
+       Row[{Control[{{q, 2}, 0, 5}], Control[{{r, a}, {a, b}}]}], \
+       PaneSelector[{a -> Control[{{s, 0}, 0, 1}]}, r]}]}]]",
+    )
+    .unwrap();
+    let spec = extract_manipulate_spec(&expr).expect("well-formed manipulate");
+    let names: Vec<&str> =
+      spec.controls.iter().map(ManipulateControl::name).collect();
+    assert_eq!(names, vec!["p", "", "q", "r", "s"]);
+    let (label, target) = opener_of(&spec);
+    assert_eq!(label, "more settings");
+    let open = format!("TrueQ[{target}]");
+    assert_eq!(
+      spec.control_visible,
+      vec![
+        ("q".to_string(), open.clone()),
+        ("r".to_string(), open.clone()),
+        ("s".to_string(), format!("({open}) && ((r) === (a))")),
+      ]
+    );
+    // The section starts closed, and its state travels as a live binding.
+    assert!(spec.state.contains(&(target.clone(), "False".to_string())));
+
+    // `OpenerView[…, True]` starts open; its controls still follow it.
+    let expr = interpret_to_expr(
+      "Manipulate[t, OpenerView[{Style[\"extra\", Bold], \
+       Control[{{t, 1}, 0, 3}]}, True]]",
+    )
+    .unwrap();
+    let spec = extract_manipulate_spec(&expr).expect("well-formed manipulate");
+    let (label, target) = opener_of(&spec);
+    assert_eq!(label, "extra");
+    assert!(spec.state.contains(&(target.clone(), "True".to_string())));
+    assert_eq!(
+      spec.control_visible,
+      vec![("t".to_string(), format!("TrueQ[{target}]"))]
+    );
+  }
+
   /// Each `PaneSelector` pane's controls are collected into the one flat
   /// control panel, but they carry the condition under which their pane is
   /// on screen so a frontend can show one panel at a time. A variable used
@@ -58760,7 +58824,9 @@ mod manipulate {
     .unwrap();
     let spec = extract_manipulate_spec(&expr).unwrap();
     match &spec.controls[0] {
-      ManipulateControl::Heading { label, label_runs } => {
+      ManipulateControl::Heading {
+        label, label_runs, ..
+      } => {
         assert_eq!(label, "g(x)");
         // The italic runs of the formula survive into the rendered row.
         assert!(label_runs.iter().any(|r| r.italic && r.text == "g"));

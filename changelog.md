@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- Woxi Studio draws an `OpenerView[{label, controls}]` section of a
+    `Manipulate` control panel as a disclosure triangle beside its label
+    that opens and closes the section (closed at first unless the second
+    argument is `True`), showing its controls only while it is open,
+    instead of a plain text row with every control always on screen.
 - `Grid` reads `Alignment -> Decimal` (alone or for a column) as lining
     the numbers up on their decimal points, like the `"."` character
     alignment, and does so for numbers wrapped in a color `Style` too,
