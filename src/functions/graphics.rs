@@ -35956,8 +35956,18 @@ fn traditional_inline_box_cell_svg(cell: &Expr) -> Option<String> {
   // The `ScriptLevel` a style wrapper sets, which holds instead of the
   // one an item of a grid starts at.
   let mut script_level: Option<u32> = None;
+  // Whether an `Invisible[…]` sits among the wrappers: its content is laid
+  // out in the surrounding style, keeping that room, and painted nothing.
+  let mut hidden = false;
   loop {
     match content {
+      Expr::FunctionCall { name, args }
+        if name == "Invisible" && args.len() == 1 =>
+      {
+        hidden = true;
+        content = &args[0];
+        styled = None;
+      }
       Expr::FunctionCall { name, args }
         if name == "Text" && args.len() == 1 =>
       {
@@ -35983,6 +35993,8 @@ fn traditional_inline_box_cell_svg(cell: &Expr) -> Option<String> {
       Expr::FunctionCall { name, .. } if is_style_wrapper(name) => {
         styled = styled.or(Some(content));
         let style = extract_cell_style(content);
+        // `Style[Invisible[…], …]`: the style peels the wrapper.
+        hidden |= style.hidden;
         size = style.font_size.unwrap_or(size);
         // The innermost `FontFamily` wins, as it is nearest the text.
         if style.font_family.is_some() {
@@ -36010,14 +36022,19 @@ fn traditional_inline_box_cell_svg(cell: &Expr) -> Option<String> {
   }
   // `Style[…, FontFamily -> "Times"]` sets the typeset numerator,
   // denominator and scripts in that face too.
-  with_box_font_family(family.as_deref(), || match script_level {
+  let svg = with_box_font_family(family.as_deref(), || match script_level {
     Some(level) => with_box_script_level(level, size, || {
       traditional_inline_box_content_svg(content, styled, size)
     }),
     None => with_grid_item_script_level(size, || {
       traditional_inline_box_content_svg(content, styled, size)
     }),
-  })
+  })?;
+  if hidden {
+    hide_svg_content(&svg)
+  } else {
+    Some(svg)
+  }
 }
 
 /// The level a `ScriptLevel -> n` option of the style wrapper `styled`
@@ -36280,12 +36297,23 @@ fn standard_fraction_cell_svg(cell: &Expr, size: f64) -> Option<String> {
   // `Style[31/10, Bold, 20]` is still a stacked fraction, set in the
   // styled font: typeset the whole `StyleBox` so its size, weight, slant
   // and color reach the numerator and denominator.
+  // An `Invisible` among the wrappers (`Style[Invisible[a/b], 20]`) is
+  // typeset with them: its `ShowContents -> False` keeps the room.
   let mut held = held;
-  while let Expr::FunctionCall { name, args } = held
-    && is_style_wrapper(name)
-    && args.len() >= 2
-  {
-    held = &args[0];
+  loop {
+    match held {
+      Expr::FunctionCall { name, args }
+        if is_style_wrapper(name) && args.len() >= 2 =>
+      {
+        held = &args[0];
+      }
+      Expr::FunctionCall { name, args }
+        if name == "Invisible" && args.len() == 1 =>
+      {
+        held = &args[0];
+      }
+      _ => break,
+    }
   }
   let arithmetic = matches!(held, Expr::BinaryOp { .. } | Expr::UnaryOp { .. })
     || matches!(held, Expr::FunctionCall { name, .. }
