@@ -14422,6 +14422,39 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
     assert!(state.graphics_handle.is_some(), "re-render at the limit");
   }
 
+  /// A `LocatorAutoCreate` locator that starts with no points is a list
+  /// the user grows point by point, not a single point waiting to be
+  /// placed: adding twice binds two points, and removing them all binds
+  /// the empty list again.
+  #[test]
+  fn locator_auto_create_starts_from_an_empty_list() {
+    let expr = woxi::interpret_to_expr(
+      "Manipulate[Graphics[{Disk[#, 0.3] & /@ pts}, \
+       PlotRange -> {{0, 10}, {0, 10}}], \
+       {{pts, {}}, {0, 0}, {10, 10}, Locator, LocatorAutoCreate -> True, \
+       Appearance -> None}]",
+    )
+    .unwrap();
+    let mut state = manipulate::ManipulateState::from_expr(&expr).unwrap();
+    assert!(matches!(
+      &state.controls[0],
+      manipulate::ControlState::Locator {
+        auto_create: true,
+        single: false,
+        ..
+      }
+    ));
+    assert_eq!(state.controls[0].current_code(), "{}");
+    assert!(state.controls[0].add_locator_point());
+    assert!(state.controls[0].add_locator_point());
+    assert_eq!(state.controls[0].current_code(), "{{5., 5.}, {5., 5.}}");
+    state.reevaluate();
+    assert!(state.graphics_handle.is_some(), "re-render with two points");
+    assert!(state.controls[0].remove_locator_point(1));
+    assert!(state.controls[0].remove_locator_point(0));
+    assert_eq!(state.controls[0].current_code(), "{}");
+  }
+
   #[test]
   fn locator_manipulate_builds_a_draggable_widget() {
     // The "Center of Mass of a Polygon" Demonstration pattern: a Locator
