@@ -23112,6 +23112,34 @@ impl BoxLayout {
     // the spacing is thinner than a full monospace advance and matches the
     // Wolfram notebook's grouping (a mono thin-space glyph advances a full em,
     // which would look too wide).
+    // In a proportional face (a `Text[…]` label, `FontFamily -> f`), each
+    // group is set in that face too, a thin space (0.18 em) apart, like
+    // `group_digits_svg` spaces a graphics label's digits.
+    if s.contains('\u{2009}') && BOX_FONT_FAMILY.with(|f| f.borrow().is_some())
+    {
+      let groups: Vec<Self> = s
+        .split('\u{2009}')
+        .map(|seg| Self::text(seg, font_size))
+        .collect();
+      let gap = font_size * 0.18;
+      let height = groups.iter().map(|g| g.height).fold(0.0, f64::max);
+      let baseline = groups.iter().map(|g| g.baseline).fold(0.0, f64::max);
+      let mut x = 0.0_f64;
+      let mut elements = String::new();
+      for (i, g) in groups.iter().enumerate() {
+        if i > 0 {
+          x += gap;
+        }
+        elements.push_str(&g.translate(x, baseline - g.baseline));
+        x += g.width;
+      }
+      return Self {
+        width: x,
+        height,
+        baseline,
+        elements,
+      };
+    }
     if s.contains('\u{2009}') {
       let ascent = font_size * 0.8;
       let descent = font_size * 0.25;
@@ -23726,7 +23754,9 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
         .and_then(|rest| rest.strip_suffix('"'))
         .unwrap_or(s);
       if unquoted.len() == s.len() {
-        BoxLayout::text(unquoted, font_size)
+        // An unquoted box string is a token: a number token (the box of an
+        // integer, `"13643"`) groups its digits like an `Integer` does.
+        BoxLayout::text(&group_digits_str(unquoted), font_size)
       } else {
         with_box_upright_text(true, || BoxLayout::text(unquoted, font_size))
       }
@@ -30819,18 +30849,23 @@ fn stretchy_brace_script(
     return None;
   }
   let shape = horizontal_brace_shape(&args[0], over)?;
+  // The label is set at the same script size as the brace it hangs from,
+  // one level below the base, as the notebook sets it.
   Some(StretchyBrace {
     shape,
-    label: Some(layout_box_nested(&args[1], script_size * 0.7)),
+    label: Some(layout_box_nested(&args[1], script_size)),
     font_size: script_size,
   })
 }
 
 impl StretchyBrace {
   /// Stack the brace (and its label) over (`over`) or under `base`,
-  /// stretched to the base's width.
+  /// centered on it. A bare brace stretches to the base's width; a brace
+  /// carrying a label is the base of its own script box, so it stretches
+  /// to the label's width instead, as the notebook draws it.
   fn attach(self, base: &BoxLayout, over: bool) -> BoxLayout {
-    let w = base.width.max(self.font_size);
+    let span = self.label.as_ref().map_or(base.width, |l| l.width);
+    let w = span.max(self.font_size);
     let h = self.font_size * 0.45;
     let sw = (self.font_size * 0.07).max(0.6);
     let gap = self.font_size * 0.12;
@@ -30871,8 +30906,10 @@ impl StretchyBrace {
     );
     let label = self.label;
     let label_h = label.as_ref().map_or(0.0, |l| l.height);
-    let width = w.max(label.as_ref().map_or(0.0, |l| l.width));
-    // The base is centered under/over the wider of brace and label.
+    let width = w
+      .max(base.width)
+      .max(label.as_ref().map_or(0.0, |l| l.width));
+    // Base, brace and label are centered on the widest of them.
     let base_x = (width - base.width) / 2.0;
     let brace_x = (width - w) / 2.0;
     let label_x = |l: &BoxLayout| (width - l.width) / 2.0;

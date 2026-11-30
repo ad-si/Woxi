@@ -2117,6 +2117,110 @@ mod layout_display {
     assert!(flat_text(&svg).contains("00004"), "{svg}");
   }
 
+  /// The curly brace path (four quadratic segments) of an SVG and its
+  /// width, from its first to its last x coordinate.
+  fn brace_path_width(svg: &str) -> f64 {
+    let path = svg
+      .match_indices("<path d=\"M")
+      .map(|(i, _)| &svg[i..i + svg[i..].find("/>").unwrap()])
+      .find(|p| p.matches(" Q ").count() == 4)
+      .unwrap_or_else(|| panic!("no curly brace path: {svg}"));
+    let d = &path[9..path[9..].find('"').unwrap() + 9];
+    let nums: Vec<f64> = d
+      .split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))
+      .filter_map(|t| t.parse().ok())
+      .collect();
+    nums[nums.len() - 2] - nums[0]
+  }
+
+  /// A brace carrying a label (`Underscript[base, Underscript[\[UnderBrace],
+  /// n]]`) is the base of its own script box, so it stretches to the
+  /// label's width, centered on the base, as the notebook draws it — not
+  /// across the whole base. A bare brace still spans its base.
+  #[test]
+  fn labeled_brace_spans_its_label() {
+    let long = "\"abcdefghijklmnopqrstuvwxyz\"";
+    let labeled = brace_path_width(&svg_of(&format!(
+      "Style[Underscript[{long}, Underscript[\\[UnderBrace], 12]], 20]"
+    )));
+    let bare = brace_path_width(&svg_of(&format!(
+      "Style[Underscript[{long}, \\[UnderBrace]], 20]"
+    )));
+    assert!(labeled < bare / 3.0, "labeled {labeled}, bare {bare}");
+    // Overbraces behave the same way.
+    let over = brace_path_width(&svg_of(&format!(
+      "Style[Overscript[{long}, Overscript[\\[OverBrace], 12]], 20]"
+    )));
+    assert!((over - labeled).abs() < 0.5, "over {over}, under {labeled}");
+    // A label wider than its base widens the brace beyond the base.
+    let wide = brace_path_width(&svg_of(
+      "Style[Underscript[\"ab\", Underscript[\\[UnderBrace], \"a long label\"]], 20]",
+    ));
+    assert!(wide > 40.0, "{wide}");
+  }
+
+  /// A brace's label is set one script level below its base (0.7 of the
+  /// base's size), not two levels down.
+  #[test]
+  fn brace_label_is_at_script_size() {
+    for (code, size) in [
+      (
+        "Style[Underscript[\"0000\", Underscript[\\[UnderBrace], 4]], 20]",
+        "14.0",
+      ),
+      (
+        "Style[Overscript[\"0000\", Overscript[\\[OverBrace], 4]], 10]",
+        "7.0",
+      ),
+    ] {
+      let svg = svg_of(code);
+      let at = svg.find(">4</text>").expect("label drawn");
+      let open = svg[..at].rfind("<text").unwrap();
+      assert!(
+        svg[open..at].contains(&format!("font-size=\"{size}\"")),
+        "{code}: {}",
+        &svg[open..at]
+      );
+    }
+  }
+
+  /// The box of an integer of five or more digits in a typeset layout (the
+  /// leading digits and brace labels of a `Row` under a brace) groups its
+  /// digits in threes, like an integer in any other label.
+  #[test]
+  fn integer_tokens_in_brace_layout_group_digits() {
+    let svg = svg_of(
+      "Underscript[Row[{13643, \"\\[Ellipsis]\"}], Underscript[\\[UnderBrace], 5571716]]",
+    );
+    for group in [">13</text>", ">643</text>", ">5</text>", ">571</text>"] {
+      assert!(svg.contains(group), "{group}: {svg}");
+    }
+    // A quoted string of digits is literal text and stays ungrouped.
+    let svg =
+      svg_of("Underscript[\"13643\", Underscript[\\[UnderBrace], \"98765\"]]");
+    assert!(svg.contains(">13643</text>"), "{svg}");
+    assert!(svg.contains(">98765</text>"), "{svg}");
+  }
+
+  /// Regression: in a `Text[…]` label, which sets its items in the
+  /// proportional text face, a digit-grouped integer under a brace was
+  /// still drawn in the monospace face, unlike the text around it.
+  #[test]
+  fn grouped_integer_keeps_the_text_face() {
+    let svg = svg_of(
+      "Style[Text[Row[{\"n = \", Underscript[Row[{13643, \"a\"}], Underscript[\\[UnderBrace], 5571716]]}]], 20]",
+    );
+    for group in [">13</text>", ">643</text>", ">571</text>"] {
+      let at = svg.find(group).unwrap_or_else(|| panic!("{group}: {svg}"));
+      let open = svg[..at].rfind("<text").unwrap();
+      assert!(
+        !svg[open..at].contains("monospace"),
+        "{group} in monospace: {}",
+        &svg[open..at]
+      );
+    }
+  }
+
   /// A brace-labeled base in a `Row` sits on the row's text line: the
   /// base's digits share the vertical position of the plain text before
   /// it instead of the whole stack being centered on the line.
