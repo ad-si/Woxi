@@ -70867,6 +70867,78 @@ fn pane_shrink_to_fit_keeps_the_declared_box_size() {
 }
 
 #[test]
+fn pane_resize_to_fit_scales_small_content_up_to_the_box() {
+  // Regression: `ImageSizeAction -> "ResizeToFit"` was ignored, so content
+  // smaller than its `Pane` stayed at its own size instead of growing to
+  // fill the box (keeping its aspect ratio).
+  let svg = export_svg(
+    "Pane[Graphics[Disk[], ImageSize -> 50], {200, 100}, \
+     ImageSizeAction -> \"ResizeToFit\"]",
+  );
+  assert!(
+    svg
+      .starts_with("<svg width=\"200\" height=\"100\" viewBox=\"0 0 200 100\""),
+    "{svg}"
+  );
+  assert!(
+    svg.contains("<svg width=\"100.0\" height=\"100.0\""),
+    "{svg}"
+  );
+  assert!(!svg.contains("paneClip"), "{svg}");
+}
+
+#[test]
+fn pane_resize_to_fit_rewraps_text_at_the_scaled_width() {
+  // Regression: text in a `Pane[…, ImageSizeAction -> "ResizeToFit"]` kept
+  // its own font size, broken at the full box width. The FrontEnd scales
+  // it as a whole until the lines, broken at the width the box has at that
+  // scale, fill the box's height.
+  let svg = export_svg(
+    "Pane[Style[Text[Row[FromCharacterCode /@ Range[65, 90]]], 16], \
+     {200, 100}, ImageSizeAction -> \"ResizeToFit\"]",
+  );
+  assert!(
+    svg.starts_with("<svg width=\"200\" height=\"100\""),
+    "{svg}"
+  );
+  assert!(!svg.contains("paneClip"), "{svg}");
+  // Scaled up past the 16pt size, so the 26 letters take three lines.
+  assert_eq!(svg.matches("<text ").count(), 3, "{svg}");
+  let prefix = "<svg width=\"200.0\" height=\"";
+  let inner = svg.find(prefix).expect(&svg);
+  let height: f64 = svg[inner + prefix.len()..]
+    .split('"')
+    .next()
+    .and_then(|h| h.parse().ok())
+    .expect(&svg);
+  assert!(height > 80.0 && height <= 100.0, "{svg}");
+  // Text without `ResizeToFit` keeps its size and breaks at the box width.
+  let plain = export_svg(
+    "Pane[Style[Text[Row[FromCharacterCode /@ Range[65, 90]]], 16], \
+     {200, 100}]",
+  );
+  assert_eq!(plain.matches("<text ").count(), 2, "{plain}");
+}
+
+#[test]
+fn pane_breaks_wide_cjk_text_at_full_em_advances() {
+  // Regression: CJK ideographs were measured at the narrow fallback
+  // advance (about half an em), so a line of them ran far past the
+  // `Pane`'s right edge before it broke.
+  let svg = export_svg(
+    "Pane[Style[Text[Row[FromCharacterCode /@ Range[19968, 19987]]], 10], \
+     {100, 300}]",
+  );
+  let lines: Vec<&str> = svg
+    .split("<text ")
+    .skip(1)
+    .map(|t| t[t.find('>').unwrap() + 1..].split('<').next().unwrap())
+    .collect();
+  assert_eq!(lines.len(), 2, "{svg}");
+  assert!(lines.iter().all(|l| l.chars().count() <= 10), "{lines:?}");
+}
+
+#[test]
 fn pane_keeps_alignment_on_the_axis_that_still_fits() {
   // Regression: content taller than a fixed `Pane` lost its horizontal
   // `Center` alignment and was pinned to the left edge.
