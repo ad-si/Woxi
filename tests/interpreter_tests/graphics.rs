@@ -35921,6 +35921,39 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     }
 
     #[test]
+    fn array_plot_embeds_a_large_grid_as_one_image() {
+      // Regression: every cell of a large grid became its own `<rect>`, so
+      // a 291x580 cellular automaton evolution exported a 15 MB SVG of 169k
+      // rects that no renderer could draw interactively. Above 4096 cells
+      // the grid is one pixelated PNG with a pixel per cell.
+      let svg = export_svg(
+        "ArrayPlot[Table[Mod[i j, 3], {i, 100}, {j, 200}], \
+         PixelConstrained -> True, Frame -> False, \
+         ColorRules -> {0 -> White, 1 -> Black, 2 -> Red}]",
+      );
+      assert!(svg.starts_with("<svg width=\"200\" height=\"100\""));
+      assert_eq!(svg.matches("<image ").count(), 1, "{}", svg.len());
+      assert!(svg.contains(
+        "<image x=\"0.0\" y=\"0.0\" width=\"2000.0\" height=\"1000.0\""
+      ));
+      assert!(svg.contains("image-rendering:pixelated"));
+      // Only the background fill is a rect.
+      assert_eq!(svg.matches("<rect").count(), 1);
+      assert!(svg.len() < 100_000, "{}", svg.len());
+      // The frame and mesh are still drawn over the image.
+      let framed = export_svg(
+        "ArrayPlot[Table[Mod[i j, 3], {i, 100}, {j, 200}], Mesh -> True, \
+         MeshStyle -> Blue, Frame -> True, FrameStyle -> Green]",
+      );
+      let image_at = framed.find("<image ").unwrap();
+      assert!(framed.rfind("#0000FF").unwrap() > image_at);
+      assert!(framed.rfind("#00FF00").unwrap() > image_at);
+      // A small grid keeps its crisp per-cell rects.
+      let small = export_svg("ArrayPlot[Table[Mod[i j, 3], {i, 64}, {j, 64}]]");
+      assert!(!small.contains("<image "));
+    }
+
+    #[test]
     fn array_plot_pixel_constrained_symbolic_form_keeps_its_size() {
       // Regression: the symbolic form a layout or `Show` redraws carried
       // the requested `ImageSize -> 220`, so a redrawn 19x51 grid filled the

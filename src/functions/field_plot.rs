@@ -9084,6 +9084,57 @@ impl ArrayMeshSpec {
   }
 }
 
+/// Insert an `ArrayPlot`'s cell colors into its SVG `buf` as one PNG
+/// `<image>` covering `(x, y, width, height)`, right after the background
+/// fill (so the mesh and the frame are still drawn over it). A cell missing
+/// from a short row stays transparent, showing the background, as it does
+/// when the cells are drawn one by one.
+fn embed_array_plot_cells(
+  buf: &mut String,
+  cell_rgb: &[Vec<(u8, u8, u8)>],
+  n_cols: usize,
+  data_reversed: bool,
+  (x, y, width, height): (f64, f64, f64, f64),
+) {
+  use base64::Engine as _;
+  let n_rows = cell_rgb.len();
+  if n_rows == 0 || n_cols == 0 {
+    return;
+  }
+  let mut img = image::RgbaImage::new(n_cols as u32, n_rows as u32);
+  for (i, row) in cell_rgb.iter().enumerate() {
+    let vi = if data_reversed { n_rows - 1 - i } else { i };
+    for (j, &(r, g, b)) in row.iter().enumerate().take(n_cols) {
+      img.put_pixel(j as u32, vi as u32, image::Rgba([r, g, b, 255]));
+    }
+  }
+  let mut png = Vec::new();
+  if image::DynamicImage::ImageRgba8(img)
+    .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+    .is_err()
+  {
+    return;
+  }
+  let b64 = base64::engine::general_purpose::STANDARD.encode(&png);
+  let tag = format!(
+    "<image x=\"{x:.1}\" y=\"{y:.1}\" width=\"{width:.1}\" height=\"{height:.1}\" preserveAspectRatio=\"none\" href=\"data:image/png;base64,{b64}\"{}/>\n",
+    crate::functions::image_ast::IMAGE_RENDERING_ATTRS
+  );
+  // The background fill is the first element after the `<svg …>` tag.
+  let Some(svg_open) = buf.find('>') else {
+    return;
+  };
+  let pos = buf[svg_open..]
+    .find("/>")
+    .map_or(svg_open + 1, |p| svg_open + p + 2);
+  let pos = if buf[pos..].starts_with('\n') {
+    pos + 1
+  } else {
+    pos
+  };
+  buf.insert_str(pos, &tag);
+}
+
 pub fn array_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let args = &crate::functions::graphics::splice_option_lists(args)[..];
   // An explicit `ImageSize -> {w, h}` is the size of the whole picture,
@@ -9507,6 +9558,12 @@ fn array_plot_ast_inset(
     (bool, u128),
     Option<(u8, u8, u8)>,
   > = std::collections::HashMap::new();
+  // A grid of more cells than an SVG renderer can draw one by one goes into
+  // the picture as one pixelated PNG (one pixel per cell) instead, placed
+  // over the background in `cells_box` (x, y, width, height).
+  let embed_cells =
+    n_rows * n_cols > crate::functions::graphics::RASTER_IMAGE_MIN_CELLS;
+  let cells_box;
   let mut buf = String::new();
   {
     let root = SVGBackend::with_string(&mut buf, (render_width, render_height))
@@ -9519,6 +9576,7 @@ fn array_plot_ast_inset(
     let cell_h = render_height as f64 / total_rows;
     let off_x = pad_l * cell_w;
     let off_y = pad_t * cell_h;
+    cells_box = (off_x, off_y, n_cols as f64 * cell_w, n_rows as f64 * cell_h);
 
     for (i, row) in matrix.iter().enumerate() {
       let mut rgb_row = Vec::with_capacity(row.len());
@@ -9686,6 +9744,10 @@ fn array_plot_ast_inset(
         let x1 = (off_x + (j + 1) as f64 * cell_w).round() as i32;
         let y1 = (off_y + (vi + 1) as f64 * cell_h).round() as i32;
 
+        // A large grid is embedded as one image after the drawing.
+        if embed_cells {
+          continue;
+        }
         root
           .draw(&Rectangle::new(
             [(x0, y0), (x1, y1)],
@@ -9765,6 +9827,15 @@ fn array_plot_ast_inset(
     root.present().map_err(|e| {
       InterpreterError::EvaluationError(format!("ArrayPlot: {e}"))
     })?;
+  }
+  if embed_cells {
+    embed_array_plot_cells(
+      &mut buf,
+      &cell_rgb,
+      n_cols,
+      data_reversed,
+      cells_box,
+    );
   }
   // Abutting cells drawn with anti-aliased edges leave faint seams between
   // them; the grid is pixel-aligned, so render it without anti-aliasing.

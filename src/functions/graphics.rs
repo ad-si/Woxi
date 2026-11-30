@@ -19538,7 +19538,7 @@ fn render_primitive_smoothing_as_given(
       // rasters keep the exact rect fills (crisp pixel edges at any zoom).
       // A smooth raster is always embedded as an image, so the renderer
       // can blend its cells.
-      if *smooth || nrows * ncols > 4096 {
+      if *smooth || nrows * ncols > RASTER_IMAGE_MIN_CELLS {
         use base64::Engine;
         let mut img = image::RgbaImage::new(ncols as u32, nrows as u32);
         for (ri, row) in data.iter().enumerate() {
@@ -19630,6 +19630,12 @@ fn render_primitive_smoothing_as_given(
     }
   }
 }
+
+/// The number of cells above which a grid of colored cells (a `Raster`, an
+/// `ArrayPlot`) is embedded as one PNG `<image>` rather than drawn as one
+/// `<rect>` per cell: hundreds of thousands of rects make an SVG of many
+/// megabytes that renderers cannot draw interactively.
+pub(crate) const RASTER_IMAGE_MIN_CELLS: usize = 4096;
 
 // ── Options parsing ──────────────────────────────────────────────────────
 
