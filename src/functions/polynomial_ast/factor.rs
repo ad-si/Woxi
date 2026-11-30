@@ -627,9 +627,12 @@ fn quadratic_extension_factor_list(
         return Ok(None);
       }
       // In the canonical order Times puts them in (-I + x before I + x).
-      parts.sort_by(|(a, _, _), (b, _, _)| {
-        crate::functions::list_helpers_ast::canonical_cmp(a, b)
-      });
+      crate::functions::list_helpers_ast::stable_sort_by(
+        &mut parts,
+        |(a, _, _), (b, _, _)| {
+          crate::functions::list_helpers_ast::canonical_cmp(a, b)
+        },
+      );
       split = Some(parts);
       break;
     }
@@ -1930,12 +1933,15 @@ fn factored_expr_to_list(
   // Factor output's retained product order. FactorSquareFreeList preserves
   // the decomposition order supplied by its own factorization path.
   if canonical_order {
-    pairs.sort_by(|a, b| match (a, b) {
-      (Expr::List(a), Expr::List(b)) => {
-        crate::functions::list_helpers_ast::canonical_cmp(&a[0], &b[0])
-      }
-      _ => std::cmp::Ordering::Equal,
-    });
+    crate::functions::list_helpers_ast::stable_sort_by(
+      &mut pairs,
+      |a, b| match (a, b) {
+        (Expr::List(a), Expr::List(b)) => {
+          crate::functions::list_helpers_ast::canonical_cmp(&a[0], &b[0])
+        }
+        _ => std::cmp::Ordering::Equal,
+      },
+    );
   }
 
   // Numeric content comes first, split into numerator/denominator entries,
@@ -2488,7 +2494,7 @@ fn term_lex_exponents(term: &Expr) -> LexKey {
 fn lex_exponents_greater(a: &LexKey, b: &LexKey, priority: &[String]) -> bool {
   let mut vars: Vec<(&String, &Expr)> =
     a.iter().chain(b.iter()).map(|(k, (e, _))| (k, e)).collect();
-  vars.sort_by(|x, y| {
+  crate::functions::list_helpers_ast::stable_sort_by(&mut vars, |x, y| {
     crate::functions::list_helpers_ast::canonical_cmp(x.1, y.1)
       .then_with(|| x.0.cmp(y.0))
   });

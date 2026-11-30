@@ -2519,8 +2519,10 @@ pub fn try_quantity_plus(
       // Orderless — e.g. Quantity[3, Seconds] should precede
       // Quantity[6, Meters] because 3 < 6).
       let mut sorted_args = args.to_vec();
-      sorted_args
-        .sort_by(crate::functions::list_helpers_ast::sorting::canonical_cmp);
+      crate::functions::list_helpers_ast::stable_sort_by(
+        &mut sorted_args,
+        crate::functions::list_helpers_ast::sorting::canonical_cmp,
+      );
       return Some(Ok(plus(sorted_args)));
     }
   }

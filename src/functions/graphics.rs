@@ -53739,8 +53739,10 @@ pub fn animate_to_manipulate(args: &[Expr]) -> Option<Expr> {
       _ => spec,
     });
   }
-  widget_opts
-    .sort_by(crate::functions::list_helpers_ast::sorting::canonical_cmp);
+  crate::functions::list_helpers_ast::stable_sort_by(
+    &mut widget_opts,
+    crate::functions::list_helpers_ast::sorting::canonical_cmp,
+  );
   let rule = |k: &str, v: Expr| Expr::Rule {
     pattern: Box::new(id_expr(k)),
     replacement: Box::new(v),

@@ -321,6 +321,70 @@ fn plain_canonical_cmp(a: &Expr, b: &Expr) -> Option<std::cmp::Ordering> {
   })
 }
 
+/// Stable sort of `v` by `cmp`, the way `slice::sort_by` sorts, except that
+/// it never panics when `cmp` is not a total order.
+///
+/// The canonical order is a heuristic model of Wolfram's, and for some
+/// families of expressions (e.g. nested radical sums such as
+/// `Sqrt[(5 - Sqrt[5])/2]` against sums of its products) it is not yet
+/// transitive. `slice::sort_by` detects such inconsistencies and panics,
+/// which would abort the whole evaluation; this merge sort just yields
+/// some ordering instead. For a consistent `cmp` the result is identical
+/// to `slice::sort_by`'s, since a stable sort's output is unique.
+pub fn stable_sort_by<T, F>(v: &mut [T], mut cmp: F)
+where
+  F: FnMut(&T, &T) -> std::cmp::Ordering,
+{
+  let n = v.len();
+  if n < 2 {
+    return;
+  }
+  let mut src: Vec<usize> = (0..n).collect();
+  let mut dst: Vec<usize> = vec![0; n];
+  // Bottom-up merge sort of the indices. Taking from the right run only when
+  // it is strictly less keeps equal elements in their original order.
+  let mut width = 1;
+  while width < n {
+    let mut start = 0;
+    while start < n {
+      let mid = (start + width).min(n);
+      let end = (start + 2 * width).min(n);
+      let (mut l, mut r) = (start, mid);
+      for slot in &mut dst[start..end] {
+        let take_right = l >= mid
+          || (r < end
+            && cmp(&v[src[r]], &v[src[l]]) == std::cmp::Ordering::Less);
+        if take_right {
+          *slot = src[r];
+          r += 1;
+        } else {
+          *slot = src[l];
+          l += 1;
+        }
+      }
+      start = end;
+    }
+    std::mem::swap(&mut src, &mut dst);
+    width *= 2;
+  }
+  // Move the elements into place: position `k` receives the old `v[src[k]]`.
+  for i in 0..n {
+    if src[i] == usize::MAX {
+      continue;
+    }
+    let mut cur = i;
+    loop {
+      let from = src[cur];
+      src[cur] = usize::MAX;
+      if from == i {
+        break;
+      }
+      v.swap(cur, from);
+      cur = from;
+    }
+  }
+}
+
 pub fn canonical_cmp(a: &Expr, b: &Expr) -> std::cmp::Ordering {
   #[cfg(test)]
   let general_only = plain_order_tests::GENERAL_ONLY.get();
@@ -889,7 +953,9 @@ pub fn sort_by_with_ordering_ast(
       .map(|i| sort_key(func, key_of(i)))
       .collect::<Result<_, InterpreterError>>()?;
     let mut idx: Vec<usize> = (0..items.len()).collect();
-    idx.sort_by(|&a, &b| comparator_cmp(p, &keys[a], &keys[b]));
+    crate::functions::list_helpers_ast::stable_sort_by(&mut idx, |&a, &b| {
+      comparator_cmp(p, &keys[a], &keys[b])
+    });
     Ok(idx)
   };
   match list {
@@ -934,7 +1000,7 @@ pub fn sort_by_ast(list: &Expr, func: &Expr) -> Result<Expr, InterpreterError> {
         })
         .collect::<Result<_, InterpreterError>>()?;
 
-      keyed.sort_by(|a, b| {
+      crate::functions::list_helpers_ast::stable_sort_by(&mut keyed, |a, b| {
         let key_ord = canonical_cmp(&a.1, &b.1);
         if key_ord == std::cmp::Ordering::Equal {
           canonical_cmp(&a.0, &b.0)
@@ -956,7 +1022,7 @@ pub fn sort_by_ast(list: &Expr, func: &Expr) -> Result<Expr, InterpreterError> {
         })
         .collect::<Result<_, InterpreterError>>()?;
 
-      keyed.sort_by(|a, b| {
+      crate::functions::list_helpers_ast::stable_sort_by(&mut keyed, |a, b| {
         let key_ord = canonical_cmp(&a.1, &b.1);
         if key_ord == std::cmp::Ordering::Equal {
           canonical_cmp(&(a.0).1, &(b.0).1)
@@ -978,7 +1044,7 @@ pub fn sort_by_ast(list: &Expr, func: &Expr) -> Result<Expr, InterpreterError> {
         })
         .collect::<Result<_, InterpreterError>>()?;
 
-      keyed.sort_by(|a, b| {
+      crate::functions::list_helpers_ast::stable_sort_by(&mut keyed, |a, b| {
         let key_ord = canonical_cmp(&a.1, &b.1);
         if key_ord == std::cmp::Ordering::Equal {
           canonical_cmp(&a.0, &b.0)
@@ -1339,7 +1405,7 @@ pub fn ordering_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     };
     indexed = wl_ordering_sort(&indexed, &mut take_left)?;
   } else {
-    indexed.sort_by(|a, b| {
+    crate::functions::list_helpers_ast::stable_sort_by(&mut indexed, |a, b| {
       crate::functions::list_helpers_ast::canonical_cmp(a.1, b.1)
     });
   }
@@ -1428,7 +1494,9 @@ pub fn ordering_by_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Err(e);
     }
   } else {
-    keyed.sort_by(|a, b| by_key_cmp(&a.1, &b.1));
+    crate::functions::list_helpers_ast::stable_sort_by(&mut keyed, |a, b| {
+      by_key_cmp(&a.1, &b.1)
+    });
   }
 
   let result: Vec<Expr> = keyed
@@ -1488,13 +1556,16 @@ fn minimal_maximal_by_assoc(
   if let Some(n_val) = n {
     let mut indexed: Vec<(usize, &Expr)> =
       keyed.iter().enumerate().map(|(i, (_, c))| (i, c)).collect();
-    indexed.sort_by(|(_, a), (_, b)| {
-      if maximal {
-        by_key_cmp(b, a)
-      } else {
-        by_key_cmp(a, b)
-      }
-    });
+    crate::functions::list_helpers_ast::stable_sort_by(
+      &mut indexed,
+      |(_, a), (_, b)| {
+        if maximal {
+          by_key_cmp(b, a)
+        } else {
+          by_key_cmp(a, b)
+        }
+      },
+    );
     let take = (n_val.max(0) as usize).min(keyed.len());
     let result: Vec<(Expr, Expr)> = indexed
       .into_iter()
@@ -1562,7 +1633,10 @@ pub fn minimal_by_ast(
     // Sort by key ascending, take n elements
     let mut indexed: Vec<(usize, &Expr)> =
       keyed.iter().enumerate().map(|(i, (_, k))| (i, k)).collect();
-    indexed.sort_by(|(_, a), (_, b)| by_key_cmp(a, b));
+    crate::functions::list_helpers_ast::stable_sort_by(
+      &mut indexed,
+      |(_, a), (_, b)| by_key_cmp(a, b),
+    );
     let take = (n_val as usize).min(keyed.len());
     let result: Vec<Expr> = indexed
       .into_iter()
@@ -1626,7 +1700,10 @@ pub fn maximal_by_ast(
     // Sort by key descending, take n elements
     let mut indexed: Vec<(usize, &Expr)> =
       keyed.iter().enumerate().map(|(i, (_, k))| (i, k)).collect();
-    indexed.sort_by(|(_, a), (_, b)| by_key_cmp(b, a));
+    crate::functions::list_helpers_ast::stable_sort_by(
+      &mut indexed,
+      |(_, a), (_, b)| by_key_cmp(b, a),
+    );
     let take = (n_val as usize).min(keyed.len());
     let result: Vec<Expr> = indexed
       .into_iter()
@@ -1710,7 +1787,10 @@ pub fn lexicographic_sort_ast(list: &Expr) -> Result<Expr, InterpreterError> {
   match list {
     Expr::List(items) => {
       let mut sorted = items.clone();
-      sorted.sort_by(lexicographic_cmp);
+      crate::functions::list_helpers_ast::stable_sort_by(
+        &mut sorted,
+        lexicographic_cmp,
+      );
       Ok(Expr::List(sorted))
     }
     _ => sort_ast(list),
@@ -1749,19 +1829,28 @@ pub fn sort_ast(list: &Expr) -> Result<Expr, InterpreterError> {
     }
     Expr::List(items) => {
       let mut sorted = items.clone();
-      sorted.sort_by(canonical_cmp);
+      crate::functions::list_helpers_ast::stable_sort_by(
+        &mut sorted,
+        canonical_cmp,
+      );
       Ok(Expr::List(sorted))
     }
     Expr::Association(pairs) => {
       let mut sorted = pairs.clone();
-      sorted.sort_by(|a, b| canonical_cmp(&a.1, &b.1));
+      crate::functions::list_helpers_ast::stable_sort_by(
+        &mut sorted,
+        |a, b| canonical_cmp(&a.1, &b.1),
+      );
       Ok(Expr::Association(sorted))
     }
     // Rational/Complex are atoms — their internal args must not sort
     // (Sort[5/3] emits Sort::normal, it does not become 3/5).
     Expr::FunctionCall { name, args } if !is_atomic_arg(list) => {
       let mut sorted = args.clone();
-      sorted.sort_by(canonical_cmp);
+      crate::functions::list_helpers_ast::stable_sort_by(
+        &mut sorted,
+        canonical_cmp,
+      );
       Ok(Expr::FunctionCall {
         name: name.clone(),
         args: sorted,
@@ -3178,7 +3267,9 @@ fn times_factors_for_order(e: &Expr) -> Option<Vec<&Expr>> {
   // Arithmetic construction can retain denominator factors in a different
   // position from canonical Order. Compare the factors in canonical order
   // rather than letting that stored position change the product's order.
-  factors.sort_by(|a, b| canonical_cmp(a, b));
+  crate::functions::list_helpers_ast::stable_sort_by(&mut factors, |a, b| {
+    canonical_cmp(a, b)
+  });
   Some(factors)
 }
 
@@ -3288,5 +3379,51 @@ mod plain_order_tests {
         assert_eq!(fast, general, "{sa} against {sb}");
       }
     }
+  }
+}
+
+#[cfg(test)]
+mod stable_sort_by_tests {
+  use super::stable_sort_by;
+  use std::cmp::Ordering;
+
+  #[test]
+  fn matches_slice_sort_by_for_a_total_order() {
+    // Pairs sorted by their first component only, so the stability of the
+    // second component is checked too.
+    let mut state: u64 = 0x2545_f491_4f6c_dd1d;
+    let mut next = || {
+      state ^= state << 13;
+      state ^= state >> 7;
+      state ^= state << 17;
+      state
+    };
+    for len in [0, 1, 2, 3, 7, 16, 33, 100, 257] {
+      let v: Vec<(u64, usize)> = (0..len).map(|i| (next() % 10, i)).collect();
+      let mut expected = v.clone();
+      expected.sort_by(|a, b| a.0.cmp(&b.0));
+      let mut got = v;
+      stable_sort_by(&mut got, |a, b| a.0.cmp(&b.0));
+      assert_eq!(got, expected, "length {len}");
+    }
+  }
+
+  #[test]
+  fn tolerates_a_comparator_that_is_not_a_total_order() {
+    // Rock-paper-scissors: 0 < 1 < 2 < 0. `slice::sort_by` may panic on
+    // this; the merge sort must just return a permutation of the input.
+    let cmp = |a: &u8, b: &u8| match (a, b) {
+      _ if a == b => Ordering::Equal,
+      (0, 1) | (1, 2) | (2, 0) => Ordering::Less,
+      _ => Ordering::Greater,
+    };
+    let mut v: Vec<u8> =
+      (0..300).map(|i| ((i * 7 + i / 3) % 3) as u8).collect();
+    let mut counts = [0; 3];
+    v.iter().for_each(|&x| counts[x as usize] += 1);
+    stable_sort_by(&mut v, cmp);
+    let mut after = [0; 3];
+    v.iter().for_each(|&x| after[x as usize] += 1);
+    assert_eq!(counts, after);
   }
 }
