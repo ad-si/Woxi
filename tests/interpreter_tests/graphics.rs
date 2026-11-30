@@ -71655,19 +71655,57 @@ mod chart_legend_row_and_group_labels {
     tag[start..end].parse().unwrap()
   }
 
+  /// The `x`/`y` attributes of the swatch drawn just before `label`.
+  fn swatch_of(svg: &str, label: &str) -> (f64, f64) {
+    let end = svg.find(&format!(">{label}<")).expect(svg);
+    let rect = &svg[svg[..end].rfind("<rect").unwrap()..end];
+    let attr = |name: &str| -> f64 {
+      let start = rect.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+      let len = rect[start..].find('"').unwrap();
+      rect[start..start + len].parse().unwrap()
+    };
+    (attr("x"), attr("y"))
+  }
+
+  fn svg_width(svg: &str) -> f64 {
+    let start = svg.find(" width=\"").unwrap() + 8;
+    let len = svg[start..].find('"').unwrap();
+    svg[start..start + len].parse().unwrap()
+  }
+
   #[test]
-  fn row_legend_sits_below_the_plot_and_keeps_bars_wide() {
+  fn row_legend_sits_beside_the_plot_in_one_row() {
     let column = export_svg(&format!("{CHART}]"));
     let svg = export_svg(&format!("{CHART}, LegendAppearance -> \"Row\"]"));
-    // Neither legend narrows the plot: a column is set beside the image,
-    // which widens, a row below it.
+    // Neither legend narrows the plot: both are set beside the image,
+    // which widens to hold them.
     assert!(
       (first_bar_width(&svg) - first_bar_width(&column)).abs() < 1.0,
       "{svg}"
     );
+    assert!(svg_width(&svg) > 360.0, "{svg}");
+    let (x1, y1) = swatch_of(&svg, "first");
+    let (x2, y2) = swatch_of(&svg, "second");
+    // The entries share one line, the second right of the first …
+    assert!((y1 - y2).abs() < 0.01 && x2 > x1, "{svg}");
+    // … at the height of the middle of a column legend's entries.
+    let (_, c1) = swatch_of(&column, "first");
+    let (_, c2) = swatch_of(&column, "second");
+    assert!((y1 - (c1 + c2) / 2.0).abs() < 0.5, "{svg}");
+    // The row is wider than the column it replaces.
+    assert!(svg_width(&svg) > svg_width(&column), "{svg}");
+  }
+
+  #[test]
+  fn legend_placed_below_runs_along_the_bottom() {
+    let svg = export_svg(
+      "BarChart[{{1, 2}, {3, 4}, {5, 6}}, \
+       ChartLegends -> Placed[{\"first\", \"second\"}, Below]]",
+    );
     assert!(svg.starts_with("<svg width=\"360\""), "{svg}");
-    assert!(!column.starts_with("<svg width=\"360\""), "{column}");
-    assert!(svg.contains(">first<") && svg.contains(">second<"), "{svg}");
+    let (x1, y1) = swatch_of(&svg, "first");
+    let (x2, y2) = swatch_of(&svg, "second");
+    assert!((y1 - y2).abs() < 0.01 && x2 > x1, "{svg}");
   }
 }
 

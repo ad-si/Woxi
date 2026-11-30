@@ -10564,8 +10564,10 @@ pub(crate) enum LegendLayout {
   /// A column beside the plot (the default).
   #[default]
   Column,
-  /// A single row below the plot (`LegendAppearance -> "Row"`).
+  /// A single row beside the plot (`LegendAppearance -> "Row"`).
   Row,
+  /// A single row below the plot (`Placed[labels, Below]`).
+  RowBelow,
 }
 
 /// Where a vertical bar chart draws the labels produced by `LabelingFunction`.
@@ -11323,9 +11325,9 @@ pub(crate) fn generate_bar_svg(
   if has_value_labels && bar_label_placement == BarLabelPlacement::Below {
     bottom_extra += 30.0 * sf;
   }
-  // A `LegendAppearance -> "Row"` legend runs along the bottom edge.
+  // A legend `Placed` below the chart runs along the bottom edge.
   let row_legend =
-    legend_layout == LegendLayout::Row && !chart_legends.is_empty();
+    legend_layout == LegendLayout::RowBelow && !chart_legends.is_empty();
   if row_legend {
     bottom_extra += 30.0 * sf;
   }
@@ -12345,10 +12347,10 @@ pub(crate) fn generate_bar_svg(
       ));
     }
 
-    // `LegendAppearance -> "Row"`: the ChartLegends in a single row below
-    // the plot.
+    // `Placed[labels, Below]`: the ChartLegends in a single row below the
+    // plot.
     if row_legend {
-      let entry_gap = sf * 14.0;
+      let entry_gap = sf * CHART_LEGEND_ROW_GAP;
       let row_width = chart_legends
         .iter()
         .map(|l| chart_legend_entry_width(l) * sf)
@@ -12374,11 +12376,12 @@ pub(crate) fn generate_bar_svg(
   }
 
   if column_legend {
-    buf = crate::functions::chart::with_chart_legend_styled(
+    buf = crate::functions::chart::with_chart_legend_laid_out(
       buf,
       chart_legends,
       legend_color,
       label_bold,
+      legend_layout == LegendLayout::Row,
     );
   }
   Ok(buf)
@@ -12445,6 +12448,49 @@ pub(crate) fn chart_legend_column_svg(
       )
     })
     .collect()
+}
+
+/// The space between two entries of a legend laid out as a row, in points.
+const CHART_LEGEND_ROW_GAP: f64 = 14.0;
+
+/// The width a row of chart legend entries takes beside a chart, including
+/// the space before it and the margin after it, in points times `sf`.
+pub(crate) fn chart_legend_row_width(labels: &[String], sf: f64) -> f64 {
+  let entries = labels
+    .iter()
+    .map(|l| chart_legend_entry_width(l))
+    .sum::<f64>();
+  let gaps = CHART_LEGEND_ROW_GAP * labels.len().saturating_sub(1) as f64;
+  (CHART_LEGEND_LEFT + entries + gaps + CHART_LEGEND_RIGHT) * sf
+}
+
+/// A row of chart legend entries (entry `i` colored `color(i)`) set beside
+/// a chart image whose right edge is at `x`, its swatches vertically
+/// centered like those of [`chart_legend_column_svg`] on `center_y`.
+pub(crate) fn chart_legend_row_svg(
+  labels: &[String],
+  color: impl Fn(usize) -> (u8, u8, u8),
+  x: f64,
+  center_y: f64,
+  sf: f64,
+  bold: bool,
+) -> String {
+  let top = center_y - 1.25 * sf - CHART_LEGEND_SWATCH * sf / 2.0;
+  let (_, _, _, _, text_fill) = plot_theme();
+  let mut entry_x = x + CHART_LEGEND_LEFT * sf;
+  let mut out = String::new();
+  for (i, label) in labels.iter().enumerate() {
+    out.push_str(&chart_legend_entry_svg(
+      label,
+      color(i),
+      (entry_x, top),
+      sf,
+      text_fill,
+      bold,
+    ));
+    entry_x += (chart_legend_entry_width(label) + CHART_LEGEND_ROW_GAP) * sf;
+  }
+  out
 }
 
 /// One chart legend entry (`ChartLegends` / `PlotLegends`): a color swatch
