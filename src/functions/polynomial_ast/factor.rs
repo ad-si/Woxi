@@ -767,6 +767,12 @@ fn factor_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  // A univariate polynomial with machine-number coefficients factors
+  // numerically over the reals (see `factor_inexact_univariate`).
+  if let Some(factored) = factor_inexact_univariate(&args[0])? {
+    return Ok(factored);
+  }
+
   // Combine fractions in a Plus before factoring. Wolfram's `Factor` puts
   // sums of rational terms over a common denominator first (so e.g.
   // `Factor[1/x + 1/y] = (x + y)/(x*y)`); without this, we'd return the
@@ -5137,6 +5143,150 @@ pub fn extension_rational_operation(
     }
     _ => Ok(None),
   }
+}
+
+/// Whether `e` holds a machine-precision real anywhere.
+fn contains_machine_real(e: &Expr) -> bool {
+  match e {
+    Expr::Real(_) => true,
+    Expr::FunctionCall { args, .. } => args.iter().any(contains_machine_real),
+    Expr::BinaryOp { left, right, .. } => {
+      contains_machine_real(left) || contains_machine_real(right)
+    }
+    Expr::UnaryOp { operand, .. } => contains_machine_real(operand),
+    Expr::List(items) => items.iter().any(contains_machine_real),
+    _ => false,
+  }
+}
+
+/// Factor a univariate polynomial sum with inexact (machine-number)
+/// coefficients the way Wolfram does: numerically, into the leading
+/// coefficient (always a machine number), monic linear factors `r + x` for
+/// the real roots and monic quadratics `c + b x + x^2` for each pair of
+/// complex-conjugate roots, with repeated roots collected into powers:
+/// `Factor[2. x^2 + 3. x + 1.]` → `2.*(0.5 + x)*(1. + x)`.
+/// Returns `None` for anything else (exact, multivariate or non-polynomial
+/// input), leaving it to the exact factoring paths.
+fn factor_inexact_univariate(
+  expr: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let is_sum = matches!(expr, Expr::FunctionCall { name, .. } if name == "Plus")
+    || matches!(
+      expr,
+      Expr::BinaryOp {
+        op: BinaryOperator::Plus | BinaryOperator::Minus,
+        ..
+      }
+    );
+  if !is_sum || !contains_machine_real(expr) {
+    return Ok(None);
+  }
+  let Some(var) = super::simplify::find_single_variable(expr) else {
+    return Ok(None);
+  };
+  let expanded = super::expand_and_combine(expr);
+  let Some(coeffs) = super::solve::inexact_poly_coeffs(&expanded, &var) else {
+    return Ok(None);
+  };
+  let degree = coeffs.len() - 1;
+  let lc = coeffs[degree];
+  // Roots at zero contribute plain powers of the variable.
+  let zero_mult = coeffs.iter().take_while(|c| **c == 0.0).count();
+  let reduced = &coeffs[zero_mult..];
+  let roots = if reduced.len() > 1 {
+    super::solve::durand_kerner_roots(reduced)
+  } else {
+    vec![]
+  };
+  if roots.len() != reduced.len() - 1
+    || roots
+      .iter()
+      .any(|(re, im)| !re.is_finite() || !im.is_finite())
+  {
+    return Ok(None);
+  }
+
+  // Cluster numerically coincident roots into one root of higher
+  // multiplicity (a double root comes back as two nearby values).
+  let scale = roots
+    .iter()
+    .map(|(re, im)| re.hypot(*im))
+    .fold(1.0f64, f64::max);
+  let tol = 1e-6 * scale;
+  let mut clusters: Vec<((f64, f64), usize)> = Vec::new();
+  for &(re, im) in &roots {
+    if let Some(((cr, ci), n)) = clusters
+      .iter_mut()
+      .find(|((cr, ci), _)| (cr - re).hypot(ci - im) < tol)
+    {
+      *cr = (*cr * *n as f64 + re) / (*n as f64 + 1.0);
+      *ci = (*ci * *n as f64 + im) / (*n as f64 + 1.0);
+      *n += 1;
+    } else {
+      clusters.push(((re, im), 1));
+    }
+  }
+
+  let x = Expr::Identifier(var.clone());
+  let power = |base: Expr, n: usize| {
+    if n == 1 {
+      base
+    } else {
+      pow2(base, Expr::Integer(n as i128))
+    }
+  };
+  let chop = |v: f64| if v.abs() < 1e-12 * scale { 0.0 } else { v };
+  let mut factors = vec![Expr::Real(lc)];
+  if zero_mult > 0 {
+    factors.push(power(x.clone(), zero_mult));
+  }
+  let imag_tol = 1e-9 * scale;
+  let mut used = vec![false; clusters.len()];
+  for i in 0..clusters.len() {
+    if used[i] {
+      continue;
+    }
+    used[i] = true;
+    let ((re, im), n) = clusters[i];
+    if im.abs() <= imag_tol {
+      let sum = Expr::FunctionCall {
+        name: "Plus".to_string(),
+        args: vec![Expr::Real(chop(-re)), x.clone()].into(),
+      };
+      factors.push(power(sum, n));
+      continue;
+    }
+    // Pair with the conjugate root (skipping it later).
+    if let Some(j) = (i + 1..clusters.len()).find(|&j| {
+      !used[j] && {
+        let ((r2, i2), _) = clusters[j];
+        (r2 - re).hypot(i2 + im) < tol.max(imag_tol)
+      }
+    }) {
+      used[j] = true;
+    }
+    // An irreducible quadratic that is the whole (zero-free) polynomial
+    // keeps its coefficient ratios exactly rather than rebuilding them
+    // from rounded roots.
+    let (b, c) = if reduced.len() == 3 && n == 1 {
+      (chop(reduced[1] / reduced[2]), reduced[0] / reduced[2])
+    } else {
+      (chop(-2.0 * re), re * re + im * im)
+    };
+    let mut terms = vec![Expr::Real(c)];
+    if b != 0.0 {
+      terms.push(times(vec![Expr::Real(b), x.clone()]));
+    }
+    terms.push(pow2(x.clone(), Expr::Integer(2)));
+    let quad = Expr::FunctionCall {
+      name: "Plus".to_string(),
+      args: terms.into(),
+    };
+    factors.push(power(quad, n));
+  }
+  Ok(Some(crate::evaluator::evaluate_expr_to_expr(&times(
+    factors,
+  ))?))
 }
 
 #[cfg(test)]

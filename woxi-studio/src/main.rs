@@ -24390,6 +24390,41 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`NumTrials$$ = 10}, \"\\[Ellipsis]\"
     );
   }
 
+  /// A Manipulate over slider-held (machine-number) coefficients that labels
+  /// its plot with the `Factor`ed polynomial: the factorization must split
+  /// the inexact quadratic into its real linear factors, so the label shows
+  /// the product form.
+  #[test]
+  fn manipulate_labels_plot_with_factored_inexact_quadratic() {
+    let nb_src = r##"Notebook[{
+Cell[CellGroupData[{
+Cell[BoxData["Manipulate[Module[{g = Factor[p x^2 + q x + r]}, Plot[p x^2 + q x + r, {x, -3, 3}, PlotLabel -> If[Head[g] === Times, Row[{TraditionalForm[NumberForm[g, {2, 1}]]}], \"unfactored\"]]], {{p, 2.}, -4., 4.}, {{q, -2.}, -4., 4.}, {{r, -4.}, -4., 4.}]"], "Input"],
+Cell[BoxData["DynamicModuleBox[{$CellContext`p$$ = 2.}, \"\\[Ellipsis]\"]"], "Output"]
+}, Open]]
+}]"##;
+    let nb = woxi::notebook::parse_notebook(nb_src).unwrap();
+    let editors = WoxiStudio::editors_from_notebook(&nb);
+    let widget = editors
+      .iter()
+      .find_map(|e| e.manipulate_state.as_ref())
+      .expect("the Manipulate cell must instantiate on load");
+    assert!(widget.error.is_none(), "{:?}", widget.error);
+    let svg = woxi::interpret_with_stdout(&format!(
+      "p = 2.; q = -2.; r = -4.;\n{}",
+      widget.body
+    ))
+    .expect("the body must render")
+    .graphics
+    .expect("the body must produce a graphic");
+    // 2. x^2 - 2. x - 4. == 2. (x - 2.) (x + 1.)
+    assert!(
+      !svg.contains("unfactored"),
+      "the quadratic must factor: {svg}"
+    );
+    assert!(svg.contains("2.0"), "{svg}");
+    assert!(svg.contains("1.0"), "{svg}");
+  }
+
   /// End-to-end regression for "Dynamics of a Spring-Pendulum System". Four
   /// of its parameters are held by `{{x, v}, None}` controls, its motion
   /// comes from an `NDSolveValue` whose equations include an algebraic

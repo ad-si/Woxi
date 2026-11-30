@@ -2002,6 +2002,51 @@ mod simplify {
 mod factor {
   use super::*;
 
+  // A univariate polynomial with machine-number coefficients factors
+  // numerically: the leading coefficient times monic linear factors for
+  // the real roots and monic quadratics for complex-conjugate pairs.
+  #[test]
+  fn inexact_real_roots() {
+    assert_eq!(
+      interpret("Factor[2. x^2 + 3. x + 1.]").unwrap(),
+      "2.*(0.5 + x)*(1. + x)"
+    );
+    assert_eq!(
+      interpret("Factor[x^3 - 1. x]").unwrap(),
+      "1.*(-1. + x)*x*(1. + x)"
+    );
+    assert_eq!(interpret("Factor[2. y + 1.]").unwrap(), "2.*(0.5 + y)");
+  }
+
+  #[test]
+  fn inexact_complex_roots() {
+    assert_eq!(
+      interpret("Factor[-5. - 5. x - 5. x^2]").unwrap(),
+      "-5.*(1. + 1.*x + x^2)"
+    );
+    assert_eq!(
+      interpret("Factor[x^3 + x^2 + x + 1.]").unwrap(),
+      "1.*(1. + x)*(1. + x^2)"
+    );
+    assert_eq!(
+      interpret("Head[Factor[1.5 x^2 - 4.5 x + 3.]]").unwrap(),
+      "Times"
+    );
+  }
+
+  #[test]
+  fn inexact_repeated_root() {
+    assert_eq!(
+      interpret("Factor[x^2 + 2. x + 1.]").unwrap(),
+      "1.*(1. + x)^2"
+    );
+  }
+
+  #[test]
+  fn inexact_multivariate_stays_expanded() {
+    assert_eq!(interpret("Factor[x y + 1.]").unwrap(), "1. + x*y");
+  }
+
   #[test]
   fn quadratic() {
     assert_eq!(
