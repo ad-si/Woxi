@@ -19960,10 +19960,17 @@ pub fn plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // or a symbol assigned a list): all of its curves then share one style
   // instead of cycling through the palette or the `PlotStyle` list. Writing
   // `Evaluate[…]` around it is what gives each curve its own.
-  let body_is_one_function = !matches!(
-    peel_curve_wrappers(body, &mut CurveWrappers::default()),
-    Expr::List(_)
-  );
+  // A bare symbol is the exception: Wolfram looks up its value, so a symbol
+  // assigned a list (`fs = {f1, f2}; Plot[fs, …]`) counts as that list and
+  // its curves cycle through the palette or the `PlotStyle` list.
+  let body_is_one_function =
+    match peel_curve_wrappers(body, &mut CurveWrappers::default()) {
+      Expr::List(_) => false,
+      sym @ Expr::Identifier(name) if name != &var_name => {
+        !matches!(eval_body_var_symbolic(sym, &var_name), Expr::List(_))
+      }
+      _ => true,
+    };
 
   let resolved_storage;
   let body: &Expr = if expr_mentions_var(body, &var_name) {
