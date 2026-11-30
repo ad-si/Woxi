@@ -481,6 +481,8 @@ fn private_use_glyph(c: char) -> Option<&'static str> {
     '\u{F761}' => "\u{226A}",              // LeftSkeleton: ≪
     '\u{F762}' => "\u{226B}",              // RightSkeleton: ≫
     '\u{F725}' => "\u{26A0}",              // WarningSign: ⚠
+    '\u{F721}' => "\u{1F628}",             // FreakedSmiley: 😨
+    '\u{F722}' => "\u{1F610}",             // NeutralSmiley: 😐
     '\u{F3DF}' => "\u{2641}",              // Earth: ♁
     '\u{F431}' => "=",                     // Equal
     '\u{F7D9}' => "=",                     // LongEqual

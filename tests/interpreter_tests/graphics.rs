@@ -55484,6 +55484,24 @@ mod manipulate {
     }
   }
 
+  /// The smileys Wolfram keeps in its private use area draw as their
+  /// standard emoji look-alikes, so a label written with one is not a blank
+  /// box; the string itself keeps Wolfram's code point.
+  #[test]
+  fn private_use_smileys_draw_as_emoji() {
+    let svg = interpret(
+      "ExportString[Graphics[Text[\"a\\[FreakedSmiley]\\[NeutralSmiley]\"]], \
+       \"SVG\"]",
+    )
+    .unwrap();
+    assert!(svg.contains(">a\u{1F628}\u{1F610}</text>"), "{svg}");
+    assert_eq!(
+      interpret("ToCharacterCode[\"\\[FreakedSmiley]\\[NeutralSmiley]\"]")
+        .unwrap(),
+      "{63265, 63266}"
+    );
+  }
+
   /// A control's custom appearance function (`Button[label, action] &`, the
   /// way a Demonstration draws its own "advance" button) often wraps live
   /// content — a step counter — in its own `Dynamic[…]`. The label used to
