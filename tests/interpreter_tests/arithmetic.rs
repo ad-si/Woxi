@@ -8444,6 +8444,29 @@ mod cases {
     );
   }
 
+  /// Only the exact exponent `1/2` sets as a radical: a machine-real
+  /// exponent such as `0.5` stays a superscript (with a parenthesized sum
+  /// as its base), and `-0.5` keeps it in the denominator.
+  #[test]
+  fn traditional_form_real_half_exponent_stays_superscript() {
+    assert_case(
+      r#"ToBoxes[TraditionalForm[x^(1/2)]]"#,
+      r#"TagBox[FormBox[SqrtBox[x], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+    assert_case(
+      r#"ToBoxes[TraditionalForm[x^0.5]]"#,
+      r#"TagBox[FormBox[SuperscriptBox[x, 0.5`], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+    assert_case(
+      r#"ToBoxes[TraditionalForm[(a + b)^0.5]]"#,
+      r#"TagBox[FormBox[SuperscriptBox[RowBox[{(, RowBox[{a, +, b}], )}], 0.5`], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+    assert_case(
+      r#"ToBoxes[TraditionalForm[x^-0.5]]"#,
+      r#"TagBox[FormBox[FractionBox[1, SuperscriptBox[x, 0.5`]], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+  }
+
   /// `Subscript[p, x]^0` stacks both scripts on the base, and `SuperStar`/
   /// `SuperDagger` set their mark as an exponent.
   #[test]

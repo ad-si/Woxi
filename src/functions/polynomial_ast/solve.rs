@@ -2775,7 +2775,10 @@ fn auto_detect_solve_vars(eqns: &Expr) -> Option<Expr> {
   if !states_equations(eqns) {
     return None;
   }
-  vars.sort_by(crate::functions::list_helpers_ast::sorting::canonical_cmp);
+  crate::functions::list_helpers_ast::stable_sort_by(
+    &mut vars,
+    crate::functions::list_helpers_ast::sorting::canonical_cmp,
+  );
   match vars.len() {
     0 => None,
     1 => Some(vars.remove(0)),
@@ -8993,12 +8996,15 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
               other => other.clone(),
             }
           };
-          roots.sort_by(|a, b| {
-            crate::functions::list_helpers_ast::canonical_cmp(
-              &root_value(a),
-              &root_value(b),
-            )
-          });
+          crate::functions::list_helpers_ast::stable_sort_by(
+            &mut roots,
+            |a, b| {
+              crate::functions::list_helpers_ast::canonical_cmp(
+                &root_value(a),
+                &root_value(b),
+              )
+            },
+          );
           return Ok(Expr::List(roots.into()));
         }
       }
@@ -14532,7 +14538,7 @@ fn transcendental_root_ast(arg: &Expr) -> Result<Expr, InterpreterError> {
 /// The machine-number coefficients (index = degree) of the expanded
 /// polynomial `poly` in `var`, or `None` when one is not numeric or the
 /// leading one vanishes.
-fn inexact_poly_coeffs(poly: &Expr, var: &str) -> Option<Vec<f64>> {
+pub(crate) fn inexact_poly_coeffs(poly: &Expr, var: &str) -> Option<Vec<f64>> {
   let degree = match max_power_int(poly, var) {
     Some(d) if d >= 1 => d as usize,
     _ => return None,

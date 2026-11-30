@@ -427,6 +427,9 @@ struct DensityContourOptions {
   image_padding: [Option<f64>; 4],
   /// `Frame -> False` leaves out the box (and its ticks) around the plot.
   frame: bool,
+  /// `Axes -> True` (or `{x, y}`): whether a plain line marks the x axis
+  /// (`y = 0`) and the y axis (`x = 0`) across the frame.
+  axes: [bool; 2],
   /// `Epilog -> {…}`: graphics primitives drawn over the finished plot,
   /// in data coordinates.
   epilog: Vec<Expr>,
@@ -687,6 +690,7 @@ fn parse_density_contour_options(
   let mut frame_ticks = crate::functions::plot::FrameEdgeTicks::defaults();
   let mut image_padding = [None; 4];
   let mut frame = true;
+  let mut axes = [false; 2];
   let mut epilog: Vec<Expr> = Vec::new();
   let mut region_function: Option<Expr> = None;
   let mut color_function_expr: Option<Expr> = None;
@@ -836,6 +840,18 @@ fn parse_density_contour_options(
           frame = !matches!(&val, Expr::Identifier(v)
             if v == "False" || v == "None");
         }
+        // `Axes -> True` marks both axes, `{x, y}` each one separately.
+        "Axes" => {
+          let val = evaluate_expr_to_expr(replacement)
+            .unwrap_or_else(|_| replacement.clone());
+          let on = |e: &Expr| matches!(e, Expr::Identifier(v) if v == "True");
+          axes = match &val {
+            Expr::List(items) if items.len() == 2 => {
+              [on(&items[0]), on(&items[1])]
+            }
+            other => [on(other); 2],
+          };
+        }
         "FrameTicks" => {
           frame_ticks = crate::functions::plot::parse_frame_ticks(replacement);
         }
@@ -903,6 +919,7 @@ fn parse_density_contour_options(
     frame_ticks,
     image_padding,
     frame,
+    axes,
     epilog,
     prolog: parse_overlay_primitives(args, start, "Prolog"),
     plot_label: parse_field_plot_label(args, start),
@@ -1574,6 +1591,48 @@ fn push_field_frame(
     );
   }
   svg.push_str(&out);
+}
+
+/// The axes `Axes -> True` asks of a field plot: a plain line along `y = 0`
+/// and one along `x = 0`, without ticks, spanning the frame (padding
+/// included) and drawn in the frame's color, as Wolfram draws them when the
+/// plot also has a frame. An axis whose zero lies outside the frame is left
+/// out.
+fn push_field_origin_axes(
+  svg: &mut String,
+  area: &crate::functions::plot::PlotArea,
+  opts: &DensityContourOptions,
+) {
+  if !opts.axes.contains(&true) {
+    return;
+  }
+  let layout = field_frame_layout(
+    (area.x_min, area.x_max),
+    (area.y_min, area.y_max),
+    opts,
+  );
+  let sf = f64::from(RESOLUTION_SCALE);
+  let (_, gray, ..) = plot_theme();
+  let color = format!("#{:02X}{:02X}{:02X}", gray.0, gray.1, gray.2);
+  let (fx, fy, fw, fh) = layout.frame;
+  let (fx, fy, fw, fh) = (fx * sf, fy * sf, fw * sf, fh * sf);
+  let stroke = FRAME_STROKE * sf;
+  let within = |(lo, hi): (f64, f64)| lo < 0.0 && 0.0 < hi;
+  let mut line = |x1: f64, y1: f64, x2: f64, y2: f64| {
+    svg.push_str(&format!(
+      "<line x1=\"{x1:.1}\" y1=\"{y1:.1}\" x2=\"{x2:.1}\" y2=\"{y2:.1}\" stroke=\"{color}\" stroke-width=\"{stroke:.1}\"/>\n"
+    ));
+  };
+  if opts.axes[0] && within(layout.y_span) {
+    let (lo, hi) = layout.y_span;
+    let y = fy + fh - (0.0 - lo) / (hi - lo) * fh;
+    line(fx, y, fx + fw, y);
+  }
+  if opts.axes[1] && within(layout.x_span) {
+    let (lo, hi) = layout.x_span;
+    let x = fx + (0.0 - lo) / (hi - lo) * fw;
+    line(x, fy, x, fy + fh);
+  }
 }
 
 /// The plot area of a field plot's frame (for labels placed along it).
@@ -4914,6 +4973,7 @@ fn contour_plot_equations(
           mesh_full_points: Vec::new(),
           extra_fills: Vec::new(),
           own_y_range: None,
+          layer: 0,
           continues_previous: false,
           arrowheads: None,
           color_function: None,
@@ -6553,6 +6613,8 @@ fn render_sampled_vector_plot(
   // their own `<defs>` (which the later splice would mistake for the
   // canvas').
   splice_field_plot_prolog(&mut svg, &area, &std::mem::take(&mut opts.prolog));
+  // The axes go under the arrows, which are drawn over them.
+  push_field_origin_axes(&mut svg, &area, &opts);
 
   let (vectors, arrow_len) =
     sample_vector_field(field_at, parse_vector_points(args, start), &area);
@@ -6852,6 +6914,8 @@ fn render_stream_plot(
   // their own `<defs>` (which the later splice would mistake for the
   // canvas').
   splice_field_plot_prolog(&mut svg, &area, &std::mem::take(&mut opts.prolog));
+  // The axes go under the streamlines, which are drawn over them.
+  push_field_origin_axes(&mut svg, &area, &opts);
 
   let primitives =
     stream_primitives(field_at, (x_min, x_max), (y_min, y_max), &args[start..]);
@@ -9084,6 +9148,57 @@ impl ArrayMeshSpec {
   }
 }
 
+/// Insert an `ArrayPlot`'s cell colors into its SVG `buf` as one PNG
+/// `<image>` covering `(x, y, width, height)`, right after the background
+/// fill (so the mesh and the frame are still drawn over it). A cell missing
+/// from a short row stays transparent, showing the background, as it does
+/// when the cells are drawn one by one.
+fn embed_array_plot_cells(
+  buf: &mut String,
+  cell_rgb: &[Vec<(u8, u8, u8)>],
+  n_cols: usize,
+  data_reversed: bool,
+  (x, y, width, height): (f64, f64, f64, f64),
+) {
+  use base64::Engine as _;
+  let n_rows = cell_rgb.len();
+  if n_rows == 0 || n_cols == 0 {
+    return;
+  }
+  let mut img = image::RgbaImage::new(n_cols as u32, n_rows as u32);
+  for (i, row) in cell_rgb.iter().enumerate() {
+    let vi = if data_reversed { n_rows - 1 - i } else { i };
+    for (j, &(r, g, b)) in row.iter().enumerate().take(n_cols) {
+      img.put_pixel(j as u32, vi as u32, image::Rgba([r, g, b, 255]));
+    }
+  }
+  let mut png = Vec::new();
+  if image::DynamicImage::ImageRgba8(img)
+    .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+    .is_err()
+  {
+    return;
+  }
+  let b64 = base64::engine::general_purpose::STANDARD.encode(&png);
+  let tag = format!(
+    "<image x=\"{x:.1}\" y=\"{y:.1}\" width=\"{width:.1}\" height=\"{height:.1}\" preserveAspectRatio=\"none\" href=\"data:image/png;base64,{b64}\"{}/>\n",
+    crate::functions::image_ast::IMAGE_RENDERING_ATTRS
+  );
+  // The background fill is the first element after the `<svg …>` tag.
+  let Some(svg_open) = buf.find('>') else {
+    return;
+  };
+  let pos = buf[svg_open..]
+    .find("/>")
+    .map_or(svg_open + 1, |p| svg_open + p + 2);
+  let pos = if buf[pos..].starts_with('\n') {
+    pos + 1
+  } else {
+    pos
+  };
+  buf.insert_str(pos, &tag);
+}
+
 pub fn array_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let args = &crate::functions::graphics::splice_option_lists(args)[..];
   // An explicit `ImageSize -> {w, h}` is the size of the whole picture,
@@ -9507,6 +9622,12 @@ fn array_plot_ast_inset(
     (bool, u128),
     Option<(u8, u8, u8)>,
   > = std::collections::HashMap::new();
+  // A grid of more cells than an SVG renderer can draw one by one goes into
+  // the picture as one pixelated PNG (one pixel per cell) instead, placed
+  // over the background in `cells_box` (x, y, width, height).
+  let embed_cells =
+    n_rows * n_cols > crate::functions::graphics::RASTER_IMAGE_MIN_CELLS;
+  let cells_box;
   let mut buf = String::new();
   {
     let root = SVGBackend::with_string(&mut buf, (render_width, render_height))
@@ -9519,6 +9640,7 @@ fn array_plot_ast_inset(
     let cell_h = render_height as f64 / total_rows;
     let off_x = pad_l * cell_w;
     let off_y = pad_t * cell_h;
+    cells_box = (off_x, off_y, n_cols as f64 * cell_w, n_rows as f64 * cell_h);
 
     for (i, row) in matrix.iter().enumerate() {
       let mut rgb_row = Vec::with_capacity(row.len());
@@ -9686,6 +9808,10 @@ fn array_plot_ast_inset(
         let x1 = (off_x + (j + 1) as f64 * cell_w).round() as i32;
         let y1 = (off_y + (vi + 1) as f64 * cell_h).round() as i32;
 
+        // A large grid is embedded as one image after the drawing.
+        if embed_cells {
+          continue;
+        }
         root
           .draw(&Rectangle::new(
             [(x0, y0), (x1, y1)],
@@ -9765,6 +9891,15 @@ fn array_plot_ast_inset(
     root.present().map_err(|e| {
       InterpreterError::EvaluationError(format!("ArrayPlot: {e}"))
     })?;
+  }
+  if embed_cells {
+    embed_array_plot_cells(
+      &mut buf,
+      &cell_rgb,
+      n_cols,
+      data_reversed,
+      cells_box,
+    );
   }
   // Abutting cells drawn with anti-aliased edges leave faint seams between
   // them; the grid is pixel-aligned, so render it without anti-aliasing.

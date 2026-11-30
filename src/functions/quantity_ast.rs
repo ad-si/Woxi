@@ -2519,8 +2519,10 @@ pub fn try_quantity_plus(
       // Orderless — e.g. Quantity[3, Seconds] should precede
       // Quantity[6, Meters] because 3 < 6).
       let mut sorted_args = args.to_vec();
-      sorted_args
-        .sort_by(crate::functions::list_helpers_ast::sorting::canonical_cmp);
+      crate::functions::list_helpers_ast::stable_sort_by(
+        &mut sorted_args,
+        crate::functions::list_helpers_ast::sorting::canonical_cmp,
+      );
       return Some(Ok(plus(sorted_args)));
     }
   }
@@ -2941,6 +2943,47 @@ pub fn try_quantity_compare(
   let l = crate::functions::math_ast::try_eval_to_f64(mag_l)?;
   let r = crate::functions::math_ast::try_eval_to_f64(&converted_r)?;
   l.partial_cmp(&r)
+}
+
+/// Whether a unit carries a physical dimension (`"Meters"`, `"Days"`,
+/// `"Kilometers"/"Seconds"`), as opposed to a dimensionless one such as
+/// `"Percent"` or a unit Woxi cannot decompose.
+fn unit_has_dimension(unit: &Expr) -> bool {
+  temperature_scale(unit).is_some()
+    || decompose_unit_expr(unit)
+      .is_some_and(|info| info.dimensions.values().any(|&e| e != 0))
+}
+
+/// Decide `left == right` when at least one side is a `Quantity` whose
+/// dimension cannot match the other side: two quantities of incompatible
+/// units (`Quantity[3, "Meters"] == Quantity[3, "Seconds"]`), or a
+/// dimensioned quantity against a plain number (`Quantity[3, "Days"] == Pi`).
+/// Such operands are never equal, so the answer is `Some(false)`. Returns
+/// `None` when the comparison is not decided by dimensions alone, e.g. a
+/// symbolic operand or magnitude, or a zero magnitude, which is left
+/// undecided.
+pub fn quantity_dimensions_unequal(left: &Expr, right: &Expr) -> Option<bool> {
+  use crate::functions::math_ast::try_eval_to_f64;
+  let numeric_nonzero =
+    |mag: &Expr| try_eval_to_f64(mag).is_some_and(|v| v != 0.0);
+  match (is_quantity(left), is_quantity(right)) {
+    (Some((mag_l, unit_l)), Some((mag_r, unit_r))) => (numeric_nonzero(mag_l)
+      && numeric_nonzero(mag_r)
+      && !units_compatible(unit_l, unit_r))
+    .then_some(false),
+    (Some((mag, unit)), None) | (None, Some((mag, unit))) => {
+      let other = if is_quantity(left).is_some() {
+        right
+      } else {
+        left
+      };
+      (numeric_nonzero(mag)
+        && unit_has_dimension(unit)
+        && try_eval_to_f64(other).is_some())
+      .then_some(false)
+    }
+    (None, None) => None,
+  }
 }
 
 /// Convert `mag` from `from_unit` to `to_unit` (assumed compatible), returning

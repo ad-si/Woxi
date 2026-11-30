@@ -14662,12 +14662,17 @@ fn simplify_piecewise_values(pw: &Expr, sort: bool) -> Expr {
     }
   }
   if sort {
-    new_cases.sort_by(|a, b| match (a, b) {
-      (Expr::List(a), Expr::List(b)) => {
-        crate::functions::list_helpers_ast::sorting::canonical_cmp(&a[0], &b[0])
-      }
-      _ => std::cmp::Ordering::Equal,
-    });
+    crate::functions::list_helpers_ast::stable_sort_by(
+      &mut new_cases,
+      |a, b| match (a, b) {
+        (Expr::List(a), Expr::List(b)) => {
+          crate::functions::list_helpers_ast::sorting::canonical_cmp(
+            &a[0], &b[0],
+          )
+        }
+        _ => std::cmp::Ordering::Equal,
+      },
+    );
   }
   let mut new_args = vec![Expr::List(new_cases.into())];
   new_args.extend(args[1..].iter().map(simplify));

@@ -8451,6 +8451,22 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
         return expr_to_svg(&call("Pane", styled));
       }
       let pane_size = pane_fixed_size(args);
+      // A grid in a Pane of known width sizes its `ItemSize -> Scaled[f]`
+      // columns at that fraction of the pane's width.
+      if name == "Pane" {
+        let pane_w = match pane_size.as_ref() {
+          Some(size) => pane_size_component(&size[0]),
+          None => pane_width_only(args),
+        };
+        if let Some(w) = pane_w.filter(|w| *w > 0.0)
+          && crate::functions::container_layout::scaled_item_basis() != Some(w)
+        {
+          return crate::functions::container_layout::with_scaled_item_basis(
+            Some(w),
+            || expr_to_svg(expr),
+          );
+        }
+      }
       // A fixed `{width, height}` Pane is a layout box of its own: an
       // automatically sized picture in it is laid out against the box (and
       // shrunk to fit it), not at the reduced size of the list, `Grid` or
