@@ -406,6 +406,9 @@ struct StyleState {
   /// are drawn, with an optional miter limit for `JoinForm[{"Miter", n}]`.
   /// `None` keeps Woxi's existing round-join rendering.
   join_form: Option<(LineJoinKind, Option<f64>)>,
+  /// `Antialiasing -> False` in force: the primitives that follow are
+  /// drawn with crisp, pixel-snapped edges instead of smoothed ones.
+  aliased: bool,
 }
 
 /// `CapForm[…]` setting, read off a `Line`/`Arrow` style directive.
@@ -764,6 +767,7 @@ impl Default for StyleState {
       arrowhead_width: None,
       cap_form: None,
       join_form: None,
+      aliased: false,
     }
   }
 }
@@ -3194,6 +3198,20 @@ fn apply_directive(expr: &Expr, style: &mut StyleState) -> bool {
     Expr::Identifier(s) if s == "DotDashed" => {
       style.dashing =
         Some(vec![0.0, -SMALL_DASH_PX, -SMALL_DASH_PX, -SMALL_DASH_PX]);
+      true
+    }
+    // `Antialiasing -> False` (as a `Style` option or a bare rule in a
+    // primitive list) turns smoothing off for the primitives that follow;
+    // `Antialiasing -> True` turns it back on.
+    Expr::Rule {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(k) if k == "Antialiasing")
+      && matches!(replacement.as_ref(), Expr::Identifier(v)
+        if v == "True" || v == "False") =>
+    {
+      style.aliased =
+        matches!(replacement.as_ref(), Expr::Identifier(v) if v == "False");
       true
     }
     // A style given as an option rule inside a primitive list
@@ -17983,6 +18001,29 @@ fn emit_polygon_seam_run(
 }
 
 fn render_primitive(
+  prim: &Primitive,
+  prim_index: usize,
+  bb: &BBox,
+  svg_w: f64,
+  svg_h: f64,
+  out: &mut String,
+) {
+  // A primitive drawn under `Antialiasing -> False` keeps hard, pixel-snapped
+  // edges, which SVG spells as `shape-rendering="crispEdges"`.
+  if prim.style().is_some_and(|s| s.aliased) {
+    out.push_str("<g shape-rendering=\"crispEdges\">\n");
+    render_primitive_smoothing_as_given(
+      prim, prim_index, bb, svg_w, svg_h, out,
+    );
+    out.push_str("</g>\n");
+  } else {
+    render_primitive_smoothing_as_given(
+      prim, prim_index, bb, svg_w, svg_h, out,
+    );
+  }
+}
+
+fn render_primitive_smoothing_as_given(
   prim: &Primitive,
   prim_index: usize,
   bb: &BBox,

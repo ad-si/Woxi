@@ -3631,6 +3631,38 @@ mod graphics {
       );
     }
 
+    /// `Antialiasing -> False` — as a `Style` option or a bare rule in a
+    /// primitive list — draws the primitives it governs with crisp edges,
+    /// scoped like any other directive; `Antialiasing -> True` restores
+    /// smoothing. Regression: the option was ignored, so a step function
+    /// drawn as aliased horizontal segments came out smoothed.
+    #[test]
+    fn antialiasing_false_draws_crisp_edges() {
+      let crisp = |expr: &str| export_svg(expr).matches("crispEdges").count();
+      assert_eq!(crisp("Graphics[{Line[{{0, 0}, {1, 1}}]}]"), 0);
+      assert_eq!(
+        crisp(
+          "Graphics[{Style[Line[{{0, 0}, {1, 0}}], Antialiasing -> False], \
+           Line[{{0, 1}, {1, 1}}]}]"
+        ),
+        1
+      );
+      assert_eq!(
+        crisp(
+          "Graphics[{{Antialiasing -> False, Disk[], Circle[{2, 0}]}, \
+           Circle[{4, 0}]}]"
+        ),
+        2
+      );
+      assert_eq!(
+        crisp(
+          "Graphics[{Antialiasing -> False, Disk[], \
+           Antialiasing -> True, Circle[{2, 0}]}]"
+        ),
+        1
+      );
+    }
+
     /// Without a `CapForm`, Wolfram ends a `Line` with a square cap, so a
     /// thick segment overshoots each end point by half its width — with or
     /// without other directives, and for every segment of a multi-line.
