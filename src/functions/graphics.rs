@@ -52452,13 +52452,23 @@ pub fn locator_binding_code(
   points: &[(f64, f64)],
   derived: Option<&LocatorDerived>,
   single: bool,
+  exact: &[[bool; 2]],
 ) -> String {
+  let point = |i: usize, (x, y): (f64, f64)| {
+    point_binding_code(x, y, exact.get(i).copied().unwrap_or([false; 2]))
+  };
   let points_code = match (single, points.first()) {
-    (true, Some((x, y))) => {
-      format!("{{{}, {}}}", format_f64_real(*x), format_f64_real(*y))
-    }
+    (true, Some(&p)) => point(0, p),
     (true, None) => "{}".to_string(),
-    _ => format_point_list_input(points),
+    _ => format!(
+      "{{{}}}",
+      points
+        .iter()
+        .enumerate()
+        .map(|(i, &p)| point(i, p))
+        .collect::<Vec<_>>()
+        .join(", ")
+    ),
   };
   let Some(d) = derived else {
     return points_code;
@@ -52875,6 +52885,9 @@ pub enum ManipulateControl {
     /// rather than a list of points: a Locator whose starting value is `{}`
     /// that the body later fills in with a single position.
     single: bool,
+    /// Which coordinates of each point are still exact integers: Wolfram
+    /// binds `{{-10, 0}, …}` as written until a point is first dragged.
+    exact: Vec<[bool; 2]>,
   },
   /// A `ControlType -> Trigger` control: a play/pause button pair that
   /// sweeps its variable from `min` toward `max` in `step` increments
@@ -55546,6 +55559,8 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
           if let Some(ParsedControl::Visible {
             control: mut c,
             enabled: enabled2,
+            min_code: lo_code,
+            max_code: hi_code,
             ..
           }) = crate::with_scoped_globals(&initial_bindings, || {
             parse_manipulate_control(&Expr::List(promoted.clone().into()), &[])
@@ -55558,6 +55573,13 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
               args.first(),
               &initial_bindings,
             );
+            // Corners written in other variables (`{xMin, yMin}` that the
+            // body computes from what it draws) follow them.
+            if (lo_code.is_some() || hi_code.is_some())
+              && !dynamic_bounds.iter().any(|(n, ..)| *n == name)
+            {
+              dynamic_bounds.push((name.clone(), lo_code, hi_code, None));
+            }
             if let Some(cond) = enabled2 {
               control_enabled.push((c.name().to_string(), cond));
             }
@@ -55813,6 +55835,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
         label: var.clone(),
         derived: None,
         single: false,
+        exact: Vec::new(),
       });
       dynamic_locator_defaults.push((var.clone(), reset_code));
       locator_reset_vars.push(var);
@@ -65494,7 +65517,10 @@ fn parse_manipulate_control(
             && !matches!(it, Expr::Identifier(s) if s == "Locator")
         })
         .collect();
-      if corners.len() != 2 || corner_bounds.len() != 2 {
+      // The corners may not evaluate yet: `{{p, pts}, {xMin, yMin},
+      // {xMax, yMax}, Locator}` with hidden variables the body only sets on
+      // its first run still follows them once they are set.
+      if corners.len() != 2 {
         return None;
       }
       let (corner, wrapped) = manipulate_bound_expr_deep(corners[index]);
@@ -65571,6 +65597,7 @@ fn parse_manipulate_control(
           label,
           derived: Some(derived),
           single: false,
+          exact: Vec::new(),
         },
         enabled,
         min_code: None,
@@ -65630,10 +65657,16 @@ fn parse_manipulate_control(
           label,
           derived: None,
           single: false,
+          exact: match &evaluated {
+            Expr::List(items) => {
+              items.iter().map(exact_pair_components).collect()
+            }
+            _ => Vec::new(),
+          },
         },
         enabled,
-        min_code: None,
-        max_code: None,
+        min_code: min_corner_code,
+        max_code: max_corner_code,
         values_code: None,
         animate: None,
         tracking: tracking.clone(),
@@ -65657,6 +65690,7 @@ fn parse_manipulate_control(
           label,
           derived: None,
           single: true,
+          exact: Vec::new(),
         },
         enabled,
         min_code: None,
@@ -67424,10 +67458,11 @@ pub fn manipulate_initial_bindings(
         points,
         derived,
         single,
+        exact,
         ..
       } => Some((
         name.clone(),
-        locator_binding_code(name, points, derived.as_ref(), *single),
+        locator_binding_code(name, points, derived.as_ref(), *single, exact),
       )),
       ManipulateControl::Color { name, initial, .. } => {
         Some((name.clone(), initial.clone()))
@@ -67576,20 +67611,6 @@ fn rational_form(v: f64, max_den: i64, tol: f64) -> Option<String> {
     x = 1.0 / frac;
   }
   None
-}
-
-/// Format a list of 2D points as Wolfram input code, e.g.
-/// `{{2., 2.}, {8., 2.}, {8., 8.}}`. The binding value for a `Locator`
-/// control. Locator positions are machine reals (dragging produces
-/// fractional coordinates), so integral values keep a trailing dot.
-pub fn format_point_list_input(points: &[(f64, f64)]) -> String {
-  let parts: Vec<String> = points
-    .iter()
-    .map(|(x, y)| {
-      format!("{{{}, {}}}", format_f64_real(*x), format_f64_real(*y))
-    })
-    .collect();
-  format!("{{{}}}", parts.join(", "))
 }
 
 /// A machine-real `{x, y}` binding (`{-12., 11.}`) for a single draggable
@@ -72936,7 +72957,8 @@ mod manipulate_dynamic_control_list_tests {
             "lv",
             &[(0.5, 0.0), (0.75, 0.0)],
             Some(d),
-            false
+            false,
+            &[]
           ),
           "{0.5, 0.75}"
         );

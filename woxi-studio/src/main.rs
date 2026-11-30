@@ -2121,14 +2121,8 @@ impl WoxiStudio {
         if let Some(editor) = self.cell_editors.get_mut(cell_idx)
           && let Some(state) = editor.manipulate_state.as_mut()
           && let Some(control) = state.controls.get_mut(ctrl_idx)
-          && let manipulate::ControlState::Locator { points, .. } = control
-          && let Some(point) = points.get_mut(point_idx)
+          && control.move_locator_point(point_idx, axis, value)
         {
-          if axis == 0 {
-            point.0 = value;
-          } else {
-            point.1 = value;
-          }
           state.apply_tracking(ctrl_idx);
           if state.request_reeval(ctrl_idx) {
             return manipulate_reeval_task(cell_idx);
@@ -5651,6 +5645,7 @@ fn render_manipulate_widget<'a>(
         point_limits,
         derived: _,
         single: _,
+        exact: _,
       } => {
         // A list of draggable 2D points (e.g. polygon vertices): one X/Y
         // slider pair per point, plus add/remove buttons when the spec

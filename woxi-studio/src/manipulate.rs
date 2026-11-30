@@ -243,6 +243,9 @@ pub enum ControlState {
     /// The variable holds one point (or `{}` when none is placed), not a
     /// list of points.
     single: bool,
+    /// Which coordinates of each point are still exact integers: Wolfram
+    /// binds `{{-10, 0}, …}` as written until a point is first dragged.
+    exact: Vec<[bool; 2]>,
   },
   /// A `ControlType -> Trigger` control: a play/pause pair sweeping its
   /// variable from `min` toward `max` in `step` increments while the
@@ -413,6 +416,31 @@ impl ControlState {
     true
   }
 
+  /// Moves one coordinate (`axis` 0 or 1) of a Locator's point, which from
+  /// then on binds as a machine real. Returns whether the point exists.
+  pub fn move_locator_point(
+    &mut self,
+    point_idx: usize,
+    axis: u8,
+    value: f64,
+  ) -> bool {
+    let ControlState::Locator { points, exact, .. } = self else {
+      return false;
+    };
+    let Some(point) = points.get_mut(point_idx) else {
+      return false;
+    };
+    if axis == 0 {
+      point.0 = value;
+    } else {
+      point.1 = value;
+    }
+    if let Some(flags) = exact.get_mut(point_idx) {
+      flags[usize::from(axis.min(1))] = false;
+    }
+    true
+  }
+
   /// Removes the point at `point_idx` from a `LocatorAutoCreate` locator.
   /// Returns whether a point was removed: a list at the fewest points its
   /// limits allow stays as it is.
@@ -420,6 +448,7 @@ impl ControlState {
     let ControlState::Locator {
       points,
       point_limits,
+      exact,
       ..
     } = self
     else {
@@ -429,6 +458,9 @@ impl ControlState {
       return false;
     }
     points.remove(point_idx);
+    if point_idx < exact.len() {
+      exact.remove(point_idx);
+    }
     true
   }
 
@@ -522,12 +554,14 @@ impl ControlState {
         points,
         derived,
         single,
+        exact,
         ..
       } => woxi::functions::graphics::locator_binding_code(
         name,
         points,
         derived.as_ref(),
         *single,
+        exact,
       ),
       ControlState::Color { current, .. } => current.clone(),
       // Annotation and button rows bind no variable; never substituted.
@@ -683,6 +717,7 @@ impl ControlState {
       ControlState::Locator {
         points,
         single,
+        exact,
         x_min,
         x_max,
         y_min,
@@ -698,11 +733,17 @@ impl ControlState {
           && let Some(new_points) =
             items.iter().map(as_pair).collect::<Option<Vec<_>>>()
         {
-          *points = if *single {
-            new_points.into_iter().take(1).collect()
+          if *single {
+            *points = new_points.into_iter().take(1).collect();
           } else {
-            new_points
-          };
+            *points = new_points;
+            // A point list written from code is kept as written (`p =
+            // Table[{-10, 0}, {35}]` binds exact zeros) until dragged.
+            *exact = items
+              .iter()
+              .map(woxi::functions::graphics::exact_pair_components)
+              .collect();
+          }
         }
         // As for a 2D slider: a locator can sit anywhere in the picture, so
         // points written from code (a button, a restored value) outside the
@@ -3986,26 +4027,48 @@ impl ManipulateState {
   /// widens to keep it reachable.
   fn apply_dynamic_corners(&mut self, resolved: &[ResolvedCorner]) {
     for (name, lo, hi) in resolved {
-      let Some(ControlState::Slider2D {
-        x,
-        y,
-        x_min,
-        x_max,
-        y_min,
-        y_max,
-        ..
-      }) = self.controls.iter_mut().find(
-        |c| matches!(c, ControlState::Slider2D { name: n, .. } if n == name),
-      )
+      let Some((x_min, x_max, y_min, y_max, points)) =
+        self.controls.iter_mut().find_map(|c| match c {
+          ControlState::Slider2D {
+            name: n,
+            x,
+            y,
+            x_min,
+            x_max,
+            y_min,
+            y_max,
+            ..
+          } if n == name => Some((x_min, x_max, y_min, y_max, vec![(*x, *y)])),
+          // A multi-point Locator's points all keep their range the same
+          // way (`{{p, pts}, {xMin, yMin}, {xMax, yMax}, Locator}` whose
+          // corners the body computes from the graph it draws).
+          ControlState::Locator {
+            name: n,
+            derived: None,
+            points,
+            x_min,
+            x_max,
+            y_min,
+            y_max,
+            ..
+          } if n == name => Some((x_min, x_max, y_min, y_max, points.clone())),
+          _ => None,
+        })
       else {
         continue;
       };
       let (lo_x, lo_y) = lo.unwrap_or((*x_min, *y_min));
       let (hi_x, hi_y) = hi.unwrap_or((*x_max, *y_max));
-      *x_min = lo_x.min(hi_x).min(*x);
-      *x_max = lo_x.max(hi_x).max(*x);
-      *y_min = lo_y.min(hi_y).min(*y);
-      *y_max = lo_y.max(hi_y).max(*y);
+      *x_min = lo_x.min(hi_x);
+      *x_max = lo_x.max(hi_x);
+      *y_min = lo_y.min(hi_y);
+      *y_max = lo_y.max(hi_y);
+      for (x, y) in points {
+        *x_min = x_min.min(x);
+        *x_max = x_max.max(x);
+        *y_min = y_min.min(y);
+        *y_max = y_max.max(y);
+      }
     }
   }
 
@@ -4363,6 +4426,7 @@ fn controls_from_spec(spec: &ManipulateSpec) -> Vec<ControlState> {
         label,
         derived,
         single,
+        exact,
       } => ControlState::Locator {
         name: name.clone(),
         label: label.clone(),
@@ -4375,6 +4439,7 @@ fn controls_from_spec(spec: &ManipulateSpec) -> Vec<ControlState> {
         point_limits: *point_limits,
         derived: derived.clone(),
         single: *single,
+        exact: exact.clone(),
       },
       ManipulateControl::Trigger {
         name,
@@ -12394,6 +12459,82 @@ mod mapped_layout_tests {
     assert_eq!(state.controls[idx].current_code(), "{}");
     state.controls[idx].set_current_from_code("{-5, -5}");
     assert_eq!(state.controls[idx].current_code(), "{-5., -5.}");
+  }
+
+  /// A multi-point `Locator` whose corners are written in hidden variables
+  /// that only the body sets (from the points it places on its first run)
+  /// takes its range from those corners once they are set, not from the
+  /// bounding box of the starting points.
+  #[test]
+  fn multi_point_locator_follows_corners_the_body_computes() {
+    let code = r#"Manipulate[
+      If[p[[1]] === {-10, 0},
+        p[[1 ;; 3]] = {{0, 0}, {2, 0}, {1, 1}};
+        lo = Min[Flatten[p[[1 ;; 3]]]] - 3; hi = Max[Flatten[p[[1 ;; 3]]]] + 3];
+      Graphics[Line[p[[1 ;; 3]]], PlotRange -> {{lo, hi}, {lo, hi}}],
+      {{p, Table[{-10, 0}, {5}]}, {lo, lo}, {hi, hi}, Locator,
+        Appearance -> None},
+      {lo, None}, {hi, None}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state = ManipulateState::from_expr(&expr).expect("build widget");
+    state.reevaluate();
+    assert_eq!(state.error, None);
+    let range = state
+      .controls
+      .iter()
+      .find_map(|c| match c {
+        ControlState::Locator {
+          name,
+          x_min,
+          x_max,
+          y_min,
+          y_max,
+          ..
+        } if name == "p" => Some((*x_min, *x_max, *y_min, *y_max)),
+        _ => None,
+      })
+      .expect("p is a Locator control");
+    // The corners are (-3, -3) and (5, 5); the parked points at x = -10
+    // stay reachable.
+    assert_eq!(range, (-10.0, 5.0, -3.0, 5.0));
+    // The points stay exact until dragged, so the body's `=== {-10, 0}`
+    // test of a parked point keeps matching across re-evaluations.
+    let p = state.controls.iter().position(|c| c.name() == "p").unwrap();
+    assert_eq!(
+      state.controls[p].current_code(),
+      "{{0, 0}, {2, 0}, {1, 1}, {-10, 0}, {-10, 0}}"
+    );
+    assert!(state.controls[p].move_locator_point(0, 1, 0.5));
+    assert_eq!(
+      state.controls[p].current_code(),
+      "{{0, 0.5}, {2, 0}, {1, 1}, {-10, 0}, {-10, 0}}"
+    );
+  }
+
+  /// A button that parks a multi-point Locator's points back at an exact
+  /// sentinel (`p = Table[{-10, 0}, {n}]`) leaves them exact, so a body that
+  /// reloads its points when it sees the sentinel runs that reload.
+  #[test]
+  fn button_reset_of_locator_points_keeps_them_exact() {
+    let code = r#"Manipulate[
+      If[p[[1]] === {-10, 0}, k++; p[[1 ;; 2]] = {{k, 0}, {0, k}}];
+      Graphics[Point[p[[1 ;; 2]]], PlotRange -> 5],
+      {{p, Table[{-10, 0}, {3}]}, {-5, -5}, {5, 5}, Locator},
+      {{k, 0}, None},
+      Button["reload", p = Table[{-10, 0}, {3}]]]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state = ManipulateState::from_expr(&expr).expect("build widget");
+    assert_eq!(state.error, None);
+    let p = state.controls.iter().position(|c| c.name() == "p").unwrap();
+    assert_eq!(
+      state.controls[p].current_code(),
+      "{{1, 0}, {0, 1}, {-10, 0}}"
+    );
+    state.apply_button_action("p = Table[{-10, 0}, {3}]");
+    assert_eq!(
+      state.controls[p].current_code(),
+      "{{2, 0}, {0, 2}, {-10, 0}}"
+    );
   }
 
   /// A promoted invisible `Locator` keeps its exact initial point, as
