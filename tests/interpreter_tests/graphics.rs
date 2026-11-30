@@ -28774,6 +28774,33 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert!(!svg.contains(">0.5<") && !svg.contains(">-0.5<"));
     }
 
+    /// An explicit angular `PolarTicks` list puts the ticks and labels at
+    /// the given angles only: `{θ, label}` entries carry their own label,
+    /// a bare angle is labeled with itself.
+    #[test]
+    fn polar_plot_explicit_angular_ticks() {
+      let svg = export_svg(
+        "PolarPlot[1, {t, 0, 2 Pi}, PolarAxes -> True, \
+         PolarTicks -> {{{0, \"east\"}, {Pi, \"west\", 0.02}, 3}, None}]",
+      );
+      for label in [">east<", ">west<", ">3<"] {
+        assert!(svg.contains(label), "missing {label}: {svg}");
+      }
+      // None of the automatic multiples of π/12 is labeled.
+      assert!(!svg.contains("12<"), "{svg}");
+      assert_eq!(svg.matches("<text").count(), 3, "{svg}");
+    }
+
+    /// `PolarAxes -> Automatic` turns the polar axes on, like `True`.
+    #[test]
+    fn polar_plot_polar_axes_automatic_draws_the_axes() {
+      let svg = export_svg(
+        "PolarPlot[1, {t, 0, 2 Pi}, PolarAxes -> Automatic, \
+         PolarTicks -> {\"Degrees\", None}]",
+      );
+      assert!(svg.contains(">90°<") && svg.contains(">270°<"), "{svg}");
+    }
+
     #[test]
     fn polar_plot_polar_grid_lines_and_radial_ticks() {
       let svg = export_svg(
@@ -32533,6 +32560,58 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
+    /// `Axes -> True` on a framed vector or stream plot draws a plain line
+    /// through the origin for each axis whose zero lies in the plot range
+    /// (`{x, y}` picks them separately), underneath the arrows.
+    #[test]
+    fn vector_and_stream_plot_axes_draw_lines_through_the_origin() {
+      clear_state();
+      let lines = |code: &str| {
+        interpret(&format!(
+          "StringCount[ExportString[{code}, \"SVG\"], \"<line\"]"
+        ))
+        .unwrap()
+        .parse::<i64>()
+        .unwrap()
+      };
+      for (plot, range) in [
+        ("VectorPlot[{1, y - x}", "{x, -3, 3}, {y, -2, 2}"),
+        ("StreamPlot[{-y, x}", "{x, -2, 2}, {y, -1, 3}"),
+      ] {
+        let base = lines(&format!("{plot}, {range}]"));
+        assert_eq!(
+          lines(&format!("{plot}, {range}, Axes -> True]")) - base,
+          2,
+          "{plot}"
+        );
+        assert_eq!(
+          lines(&format!("{plot}, {range}, Axes -> {{True, False}}]")) - base,
+          1,
+          "{plot}"
+        );
+        assert_eq!(
+          lines(&format!("{plot}, {range}, Axes -> False]")) - base,
+          0,
+          "{plot}"
+        );
+      }
+      // Neither zero lies within {1, 2} x {1, 2}: no axis is drawn.
+      let away = "VectorPlot[{1, y - x}, {x, 1, 2}, {y, 1, 2}";
+      assert_eq!(
+        lines(&format!("{away}, Axes -> True]")),
+        lines(&format!("{away}]"))
+      );
+      // Without a frame the plot is drawn the way `Graphics` draws axes:
+      // the arrows first, the axis lines in front of them.
+      let svg = export_svg(
+        "VectorPlot[{1, y - x}, {x, -3, 3}, {y, -2, 2}, Axes -> True, \
+         Frame -> False]",
+      );
+      let first_line = svg.find("<line").unwrap();
+      let first_arrow = svg.find("<polygon").unwrap();
+      assert!(first_arrow < first_line, "{svg}");
+    }
+
     /// `MaxRecursion -> 0` evaluates only the initial `PlotPoints` grid,
     /// so a body that is costly per point (a numerical integral) stays
     /// fast; the 101 x 101 render grid is interpolated from it.
@@ -34788,7 +34867,10 @@ ParametricPlot[f[t], {t, 0, 1}]]",
              Arrow[p_] :> Mean[p][[2]], Infinity]]"
         )
         .unwrap(),
-        "{42.67949192431123, 77.32050807568876}"
+        // The explicit y window is left unpadded while the automatic x
+        // range keeps its `Scaled[0.02]`, so the data rectangle is taller
+        // than wide and the lattice runs along y.
+        "{44., 76.}"
       );
       // A window wider than the domain keeps the domain's layout.
       assert_eq!(
@@ -34813,6 +34895,88 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         )
         .unwrap(),
         "{18, 0}"
+      );
+    }
+
+    #[test]
+    fn vector_plot_per_field_style_list_applies_to_single_field() {
+      // Regression: a per-field `VectorStyle -> {{color, Arrowheads[0]}}`
+      // was not unwrapped for a single field, so its arrows kept heads.
+      assert_eq!(
+        interpret(
+          "g = VectorPlot[{1, y}, {x, 0, 1}, {y, 0, 1}, VectorPoints -> 4, \
+             VectorStyle -> {{Black, Arrowheads[0]}}]; \
+           {Length[Cases[g[[1]], _Line, Infinity]], \
+            Length[Cases[g[[1]], _Arrow, Infinity]]}"
+        )
+        .unwrap(),
+        "{18, 0}"
+      );
+    }
+
+    #[test]
+    fn vector_plot_explicit_plot_range_axes_are_unpadded() {
+      // Regression: an axis fixed by an explicit `PlotRange` was still
+      // padded by `Scaled[0.02]`, so `Show` dropped the `0` tick labels
+      // where the axes cross at the origin.
+      assert_eq!(
+        interpret(
+          "Options[VectorPlot[{1, y}, {x, 0, 10}, {y, 0, 10}, \
+             PlotRange -> {{0, 10}, {0, 10}}], PlotRangePadding]"
+        )
+        .unwrap(),
+        "{PlotRangePadding -> {{None, None}, {None, None}}}"
+      );
+      assert_eq!(
+        interpret(
+          "Options[VectorPlot[{1, y}, {x, 0, 10}, {y, 0, 10}, \
+             PlotRange -> {All, {0, 5}}], PlotRangePadding]"
+        )
+        .unwrap(),
+        "{PlotRangePadding -> {{Scaled[0.02], Scaled[0.02]}, {None, None}}}"
+      );
+      assert_eq!(
+        interpret(
+          "Options[VectorPlot[{1, y}, {x, 0, 10}, {y, 0, 10}], \
+             PlotRangePadding]"
+        )
+        .unwrap(),
+        "{PlotRangePadding -> {{Scaled[0.02], Scaled[0.02]}, \
+         {Scaled[0.02], Scaled[0.02]}}}"
+      );
+      let svg = interpret(
+        "ExportString[Show[VectorPlot[{1, y}, {x, 0, 10}, {y, 0, 10}, \
+           Frame -> False, Axes -> True, AxesOrigin -> {0, 0}, \
+           PlotRange -> {{0, 10}, {0, 10}}, \
+           Ticks -> {{0, 5, 10}, {0, 5, 10}}]], \"SVG\"]",
+      )
+      .unwrap();
+      assert_eq!(svg.matches(">0</text>").count(), 2, "{svg}");
+    }
+
+    #[test]
+    fn field_plots_without_frame_draw_requested_axes() {
+      // Regression: `Frame -> False, Axes -> True` drew neither a frame
+      // nor axes; the axes now cross at the origin as in `Graphics`.
+      for head in ["VectorPlot", "StreamPlot"] {
+        let svg = interpret(&format!(
+          "ExportString[{head}[{{1, y}}, {{x, 0, 10}}, {{y, 0, 10}}, \
+             Frame -> False, Axes -> True, AxesOrigin -> {{0, 0}}, \
+             PlotRange -> {{{{0, 10}}, {{0, 10}}}}, \
+             Ticks -> {{{{0, 5, 10}}, {{0, 5, 10}}}}], \"SVG\"]"
+        ))
+        .unwrap();
+        assert_eq!(svg.matches(">5</text>").count(), 2, "{head}: {svg}");
+      }
+      // The result is still the plot's own Graphics.
+      assert_eq!(
+        interpret(
+          "g = VectorPlot[{1, y}, {x, 0, 1}, {y, 0, 1}, VectorPoints -> 4, \
+             Frame -> False, Axes -> True]; \
+           {Length[Cases[g[[1]], _Arrow, Infinity]], Options[g, Axes]}"
+        )
+        .unwrap(),
+        "{18, {Axes -> True}}"
       );
     }
 
@@ -59073,6 +59237,46 @@ mod manipulate {
     assert!(spec.tracking.iter().all(|(n, _)| n != "step"));
   }
 
+  /// A custom builder's `Dynamic[v, setter]` runs as the control's tracking
+  /// function: `{start, during, end}` keeps the non-`Automatic` entries, a
+  /// lone function is taken as is, and a plain `Dynamic[v]` adds none.
+  #[test]
+  fn builder_dynamic_setter_becomes_tracking_function() {
+    let tracking_of = |control: &str| {
+      let expr = interpret_to_expr(&format!(
+        "Manipulate[{{u, w}}, {{{{w, 0}}, ControlType -> None}}, {control}]"
+      ))
+      .unwrap();
+      extract_manipulate_spec(&expr)
+        .expect("well-formed manipulate")
+        .tracking
+    };
+    assert_eq!(
+      tracking_of(
+        "{{u, 1}, 0, 9, 1, Manipulator[Dynamic[u, {Automatic, Automatic, \
+         (u = #; w = #) &}], #2] &}"
+      ),
+      vec![("u".to_string(), "(u = #1; w = #1) & ".to_string())]
+    );
+    assert_eq!(
+      tracking_of("{{u, 1}, Slider[Dynamic[u, (u = #; w = -#) &], {0, 9}] &}"),
+      vec![("u".to_string(), "(u = #1; w = -#1) & ".to_string())]
+    );
+    assert_eq!(
+      tracking_of(
+        "{{u, 1}, 0, 9, Manipulator[Dynamic[u, {(w = 1) &, (w = #) &}], #2] &}"
+      ),
+      vec![(
+        "u".to_string(),
+        "(((w = 1) & )[#]; ((w = #1) & )[#]) &".to_string()
+      )]
+    );
+    assert_eq!(
+      tracking_of("{{u, 1}, Slider[Dynamic[u], {0, 9}] &}"),
+      Vec::<(String, String)>::new()
+    );
+  }
+
   /// End to end: the tracking function captured above actually resets the
   /// companion control when run against the live bindings — the same
   /// runtime path (`apply_manipulate_button_action`) the frontends use to
@@ -72301,7 +72505,7 @@ mod chart_legend_row_and_group_labels {
     // … at the height of the middle of a column legend's entries.
     let (_, c1) = swatch_of(&column, "first");
     let (_, c2) = swatch_of(&column, "second");
-    assert!((y1 - (c1 + c2) / 2.0).abs() < 0.5, "{svg}");
+    assert!((y1 - c1.midpoint(c2)).abs() < 0.5, "{svg}");
     // The row is wider than the column it replaces.
     assert!(svg_width(&svg) > svg_width(&column), "{svg}");
   }

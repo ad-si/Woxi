@@ -1,6 +1,7 @@
 use super::*;
 
-/// The legacy `PolyhedronOperations` package's `Truncate` and `Stellate`,
+/// The legacy `PolyhedronOperations` package's `Truncate`, `OpenTruncate`,
+/// `Stellate` and `Geodesate`,
 /// implemented under their fully-qualified names since Woxi has no package
 /// system for `Needs["PolyhedronOperations`"]` to load into.
 mod polyhedron_operations_tests {
@@ -290,5 +291,117 @@ mod polyhedron_operations_tests {
          {1.5, 2., 0.}, {0.5, 2., 0.}, {0., 1.5, 0.}, {0., 0.5, 0.}}]}"
       );
     }
+  }
+
+  #[test]
+  fn open_truncate_corner_cuts_a_square() {
+    assert_eq!(
+      interpret(
+        "PolyhedronOperations`OpenTruncate[Polygon[{{0,0,0},{2,0,0},{2,2,0},{0,2,0}}], 1/4]"
+      )
+      .unwrap(),
+      "Polygon[{{0.5, 0., 0.}, {1.5, 0., 0.}, {2., 0.5, 0.}, {2., 1.5, 0.}, \
+       {1.5, 2., 0.}, {0.5, 2., 0.}, {0., 1.5, 0.}, {0., 0.5, 0.}}]"
+    );
+  }
+
+  /// Unlike `Truncate`, `OpenTruncate` leaves a closed solid's cut-off
+  /// corners open: a cube keeps its six (now octagonal) faces and nothing
+  /// else, for every ratio.
+  #[test]
+  fn open_truncate_leaves_the_corners_of_a_solid_open() {
+    for ratio in ["0", "0.1", "1/4", "0.5"] {
+      let code = format!(
+        "t = PolyhedronOperations`OpenTruncate[\
+           PolyhedronData[\"Cube\", \"Faces\"] // Normal, {ratio}]; \
+         Length /@ Cases[t, Polygon[p_] :> p, Infinity]"
+      );
+      assert_eq!(
+        interpret(&code).unwrap(),
+        "{8, 8, 8, 8, 8, 8}",
+        "ratio {ratio}"
+      );
+    }
+  }
+
+  #[test]
+  fn open_truncate_ratio_outside_zero_to_half_stays_unevaluated() {
+    assert_eq!(
+      interpret(
+        "PolyhedronOperations`OpenTruncate[Polygon[{{0,0,0},{1,0,0},{1,1,0}}], 0.6]"
+      )
+      .unwrap(),
+      "PolyhedronOperations`OpenTruncate[Polygon[{{0, 0, 0}, {1, 0, 0}, {1, 1, 0}}], 0.6]"
+    );
+  }
+
+  /// Order 1 projects each triangle's corners onto the unit sphere.
+  #[test]
+  fn geodesate_order_one_projects_onto_the_unit_sphere() {
+    assert_eq!(
+      interpret(
+        "PolyhedronOperations`Geodesate[Polygon[{{2,0,0},{0,3,0},{0,0,4}}], 1]"
+      )
+      .unwrap(),
+      "{Polygon[{{1., 0., 0.}, {0., 1., 0.}, {0., 0., 1.}}]}"
+    );
+  }
+
+  /// Order n splits every triangle into n² triangles whose corners all lie
+  /// on the sphere, for any center and radius.
+  #[test]
+  fn geodesate_tessellates_onto_a_given_sphere() {
+    for n in 1..=4 {
+      let code = format!(
+        "g = PolyhedronOperations`Geodesate[\
+           {{Polygon[{{{{3,1,1}},{{1,3,1}},{{1,1,3}}}}]}}, {n}, {{1,1,1}}, 2]; \
+         pts = Flatten[Cases[g, Polygon[p_] :> p, Infinity], 1]; \
+         {{Length[Cases[g, _Polygon, Infinity]], \
+           Max[Abs[Norm[# - {{1,1,1}}] - 2] & /@ pts] < 10^-12}}"
+      );
+      assert_eq!(
+        interpret(&code).unwrap(),
+        format!("{{{}, True}}", n * n),
+        "order {n}"
+      );
+    }
+  }
+
+  /// A face with more than three corners is fanned into triangles to its
+  /// centroid first, so a square at order 2 gives 4 × 4 triangles.
+  #[test]
+  fn geodesate_fans_a_polygon_into_triangles() {
+    assert_eq!(
+      interpret(
+        "Length[PolyhedronOperations`Geodesate[\
+           Polygon[{{1,-1,1},{1,1,1},{-1,1,1},{-1,-1,1}}], 2]]"
+      )
+      .unwrap(),
+      "16"
+    );
+  }
+
+  /// Rotated faces are resolved to coordinates before geodesating.
+  #[test]
+  fn geodesate_resolves_rotated_faces() {
+    assert_eq!(
+      interpret(
+        "PolyhedronOperations`Geodesate[\
+           Rotate[Polygon[{{1,0,0},{0,1,0},{0,0,1}}], Pi/2, {0,0,1}], 1] // Chop"
+      )
+      .unwrap(),
+      "{Polygon[{{0, 1., 0}, {-1., 0, 0}, {0, 0, 1.}}]}"
+    );
+  }
+
+  #[test]
+  fn geodesate_non_integer_order_stays_unevaluated() {
+    assert_eq!(
+      interpret(
+        "PolyhedronOperations`Geodesate[Polygon[{{1,0,0},{0,1,0},{0,0,1}}], 1.5]"
+      )
+      .unwrap(),
+      "PolyhedronOperations`Geodesate[Polygon[{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}], 1.5]"
+    );
   }
 }

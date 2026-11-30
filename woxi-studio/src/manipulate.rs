@@ -4727,6 +4727,43 @@ fn holds_typeset_layout(expr: &woxi::syntax::Expr) -> bool {
 #[cfg(test)]
 mod tests {
 
+  /// A custom builder binding its slider through `Dynamic[t, {Automatic,
+  /// Automatic, (t = #; r = #) &}]` keeps the hidden `r` in step with the
+  /// slider. Regression: the setter was dropped, so `r` (and everything the
+  /// body draws from it) stayed at its initial value however the slider
+  /// moved.
+  #[test]
+  fn custom_builder_dynamic_setter_updates_companion_variable() {
+    for builder in [
+      "Manipulator[Dynamic[t, {Automatic, Automatic, (t = #; r = #) &}], #2, ImageSize -> Tiny] &",
+      "Slider[Dynamic[t, (t = #; r = 2 #) &], {0, 10, 1}] &",
+    ] {
+      let code = format!(
+        "Manipulate[{{r, t}}, {{{{r, 1}}, 0, 10, 1, ControlType -> None}}, \
+         {{{{t, 1, \"\"}}, 0, 10, 1, {builder}}}]"
+      );
+      let expr = woxi::interpret_to_expr(&code).expect("parse Manipulate");
+      let mut state =
+        ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+      let idx = state
+        .controls
+        .iter()
+        .position(|c| c.name() == "t")
+        .expect("t slider");
+      assert!(state.slide_continuous(idx, 5.0));
+      state.apply_tracking(idx);
+      if state.request_reeval(idx) {
+        state.run_scheduled_reeval();
+      }
+      let expected = if builder.starts_with("Slider") {
+        "{10, 5}"
+      } else {
+        "{5, 5}"
+      };
+      assert_eq!(state.check_render().unwrap().result, expected, "{builder}");
+    }
+  }
+
   /// A control left out of `TrackedSymbols` does not re-run the body, but a
   /// `Dynamic[…]` inside the body that reads it still refreshes: picking an
   /// answer updates the feedback line while the (random) question drawn by
