@@ -4836,6 +4836,30 @@ fn flush_control_line<'a>(
   };
 }
 
+/// A framed group of the control panel being drawn (see
+/// `ManipulateState::framed_group_of`): its rows go into `controls_col`
+/// while `outer` holds the column the group was opened in. `in_item` tells
+/// whether the group opened inside one line item (a `Column` of controls
+/// stacked within a `Row`/`Grid` line) or in the panel column itself.
+struct OpenControlFrame<'a> {
+  group: usize,
+  outer: Column<'a, Message>,
+  in_item: bool,
+}
+
+/// Box the rows drawn since `frame` opened and put them back into the
+/// column it was opened in.
+fn close_control_frame<'a>(
+  controls_col: &mut Column<'a, Message>,
+  frame: &mut Option<OpenControlFrame<'a>>,
+) {
+  if let Some(open) = frame.take() {
+    let rows = std::mem::replace(controls_col, open.outer);
+    let boxed = container(rows).padding(6).style(container::bordered_box);
+    *controls_col = std::mem::replace(controls_col, Column::new()).push(boxed);
+  }
+}
+
 fn render_manipulate_widget<'a>(
   cell_idx: usize,
   state: &'a manipulate::ManipulateState,
@@ -4930,6 +4954,8 @@ fn render_manipulate_widget<'a>(
   // `controls_col` stands in for the current control's own column.
   let mut line: Vec<Element<'a, Message>> = Vec::new();
   let mut line_outer: Option<Column<'a, Message>> = None;
+  // The framed group whose rows are being drawn, if any.
+  let mut frame: Option<OpenControlFrame<'a>> = None;
   for (ctrl_idx, ctrl) in visible_controls.iter().enumerate() {
     // A control stacked below the one before it (a `Column` of controls
     // inside a `Row`, see `ManipulateState::stacks_under_previous_control`)
@@ -4944,6 +4970,15 @@ fn render_manipulate_widget<'a>(
         .unwrap_or(true)
       && placement_slot(state.placement_of(ctrl_idx)) == current_slot
       && panel_trees_at(ctrl_idx).next().is_none();
+    let group = state.framed_group_of(ctrl_idx);
+    // A group drawn inside a line item ends with that item, or where a
+    // control of another group stacks below it.
+    if frame
+      .as_ref()
+      .is_some_and(|f| f.in_item && (!stacks || Some(f.group) != group))
+    {
+      close_control_frame(&mut controls_col, &mut frame);
+    }
     if !stacks {
       close_line_item(&mut controls_col, &mut line_outer, &mut line);
     }
@@ -4991,8 +5026,36 @@ fn render_manipulate_widget<'a>(
       if !joins_line {
         flush_control_line(&mut controls_col, &mut line);
       }
+      // A group drawn in the panel column ends at a control outside it,
+      // one on another side, or one joining a line begun inside it.
+      if frame.as_ref().is_some_and(|f| {
+        !f.in_item
+          && (Some(f.group) != group || slot != current_slot || joins_line)
+      }) {
+        close_control_frame(&mut controls_col, &mut frame);
+      }
       switch_slot(&mut controls_col, &mut current_slot, slot);
       side_used[slot] = true;
+      // The controls stacked below this one share its line item, so a
+      // group starting here is boxed inside that item; otherwise the group
+      // spans whole panel lines.
+      let stacked_group = state.stacks_under_previous_control(ctrl_idx + 1);
+      if frame.is_none()
+        && !joins_line
+        && !stacked_group
+        && let Some(group) = group
+      {
+        frame = Some(OpenControlFrame {
+          group,
+          // Its lines may hold `Fill`-wide items (a dropdown), so the
+          // box takes the panel's width rather than shrinking them away.
+          outer: std::mem::replace(
+            &mut controls_col,
+            Column::new().spacing(6).width(Fill),
+          ),
+          in_item: false,
+        });
+      }
       // A slider given a width of its own (`ImageSize -> Tiny`) takes only
       // the room it needs on its line instead of an equal share of it.
       let item_width = if fixed_slider_width(state, ctrl_idx).is_some() {
@@ -5004,6 +5067,16 @@ fn render_manipulate_widget<'a>(
         &mut controls_col,
         Column::new().spacing(6).width(item_width),
       ));
+    }
+    if frame.is_none()
+      && line_outer.is_some()
+      && let Some(group) = group
+    {
+      frame = Some(OpenControlFrame {
+        group,
+        outer: std::mem::replace(&mut controls_col, Column::new().spacing(6)),
+        in_item: true,
+      });
     }
     let label_col_width = label_width_of(ctrl_idx, ctrl.name());
     // A control whose `Enabled` condition currently evaluates to `False` is
@@ -5902,8 +5975,12 @@ fn render_manipulate_widget<'a>(
       }
     }
   }
+  if frame.as_ref().is_some_and(|f| f.in_item) {
+    close_control_frame(&mut controls_col, &mut frame);
+  }
   close_line_item(&mut controls_col, &mut line_outer, &mut line);
   flush_control_line(&mut controls_col, &mut line);
+  close_control_frame(&mut controls_col, &mut frame);
   // The widget-level extras (bookmarks, play toggle) join the main panel.
   switch_slot(&mut controls_col, &mut current_slot, main_slot);
   // Bars declared after the last control close the panel.

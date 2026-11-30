@@ -53300,6 +53300,12 @@ pub struct ManipulateSpec {
   /// the line, with the row's other controls beside it rather than below.
   /// The first control of each such column does not appear here.
   pub column_stacked_controls: Vec<String>,
+  /// The controls of each framed group of the control panel, in panel
+  /// order: a `Column[{Control[…], …}, Frame -> True]` (or a `Grid` with
+  /// that option, or a `Framed[…]` layout) draws one box around the
+  /// controls it holds. A framed group nested in another framed group is
+  /// listed instead of the outer one.
+  pub framed_control_groups: Vec<Vec<String>>,
   /// `(control name, reset code)` for a `LocatorPane`/`Locator` variable
   /// promoted from a plain body-local `var = expr;` assignment (see
   /// `collect_body_locator_pane_vars`), where `expr` references another
@@ -54569,6 +54575,10 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
   // Names of the controls stacked below another control by a
   // `Column[{Control[…], Control[…]}]` item of such a row.
   let mut column_stacked_controls: Vec<String> = Vec::new();
+  // Sides given to whole layout arguments by `Item[layout, ControlPlacement
+  // -> side]` (see `item_layout_placement`), as `(control name, side)`.
+  let mut item_placements: Vec<(String, ControlPlacement)> = Vec::new();
+  let mut framed_control_groups: Vec<Vec<String>> = Vec::new();
   // An evaluated `Animate[…, AnimationRunning -> False]` carries the option
   // in its control specification (`{x, 0, 1, AnimationRunning -> False,
   // …}`), not among the Manipulate's own options.
@@ -54589,6 +54599,12 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     .filter(|spec| matches!(spec, Expr::List(_)))
     .find_map(control_spec_animation_rate);
   for spec in &args[1..] {
+    collect_framed_control_groups(spec, &place_map, &mut framed_control_groups);
+    if let Some((content, side)) = item_layout_placement(spec) {
+      for var in pane_control_variables(content, &place_map) {
+        item_placements.push((var, side));
+      }
+    }
     // `ExpressionCell[content, …]` is the front end's wrapper around a
     // control row saved with the notebook (Demonstrations store their
     // hand-built control panels this way); the content is the real row.
@@ -55392,7 +55408,12 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
           control_image_widths.retain(|(n, _)| n != c.name());
           control_image_widths.push((c.name().to_string(), width));
         }
-        if let Some(side) = per_control_placement(&spec) {
+        if let Some(side) = per_control_placement(&spec).or_else(|| {
+          item_placements
+            .iter()
+            .find(|(n, _)| n == c.name())
+            .map(|(_, side)| *side)
+        }) {
           control_placements.push((c.name().to_string(), side));
         }
         // A compiled widget dump lists every module variable as a hidden
@@ -56204,6 +56225,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     successive_placements,
     row_joined_controls,
     column_stacked_controls,
+    framed_control_groups,
     dynamic_locator_defaults,
     animation_var,
     animated,
@@ -59173,8 +59195,9 @@ fn record_joined_caption(
 /// The variables of a `Column[{…}, opts…]` (given by its arguments) whose
 /// items are all controls — `Control[spec]` or a `Place[n]` standing for
 /// declared ones — in the order they stack. `Spacer[…]` items and the
-/// `Null` a dangling comma leaves behind are skipped. `None` when the
-/// column holds anything else (a caption, a nested layout, …) or no
+/// `Null` a dangling comma leaves behind are skipped, and a nested
+/// `Column` of controls stacks its controls in place. `None` when the
+/// column holds anything else (a caption, another layout, …) or no
 /// control at all.
 fn column_control_variables(
   args: &[Expr],
@@ -59200,6 +59223,11 @@ fn column_control_variables(
         if name == "Control" && !c.is_empty() =>
       {
         vars.push(control_spec_variable(&c[0])?);
+      }
+      // A column of columns (each a framed group of controls) is still one
+      // stack of controls, the groups one below the other.
+      Expr::FunctionCall { name, args: c } if name == "Column" => {
+        vars.extend(column_control_variables(c, place_map)?);
       }
       Expr::FunctionCall { name, args: p } if is_place_head(name) => {
         let [Expr::Integer(n)] = p.as_slice() else {
@@ -61652,6 +61680,89 @@ fn place_slot_variables(specs: &[Expr]) -> Vec<Vec<String>> {
   slots
 }
 
+/// Whether a layout's options draw a frame around it (`Frame -> True` or
+/// `Frame -> All`).
+fn layout_option_frames(options: &[Expr]) -> bool {
+  options.iter().any(|opt| match opt {
+    Expr::Rule {
+      pattern,
+      replacement,
+    } => {
+      matches!(pattern.as_ref(), Expr::Identifier(s) if s == "Frame")
+        && matches!(replacement.as_ref(), Expr::Identifier(v) if v == "True" || v == "All")
+    }
+    _ => false,
+  })
+}
+
+/// Collect the framed groups of controls in a layout argument of a
+/// Manipulate (see `ManipulateSpec::framed_control_groups`).
+fn collect_framed_control_groups(
+  spec: &Expr,
+  place_map: &[Vec<String>],
+  out: &mut Vec<Vec<String>>,
+) {
+  let Expr::FunctionCall { name, args } = spec else {
+    if let Expr::List(items) = spec {
+      for item in items {
+        collect_framed_control_groups(item, place_map, out);
+      }
+    }
+    return;
+  };
+  // `Control[…]` is a control spec, not a layout.
+  if name == "Control" {
+    return;
+  }
+  let framed = match name.as_str() {
+    "Column" | "Grid" => args.len() > 1 && layout_option_frames(&args[1..]),
+    "Framed" => matches!(
+      args.first(),
+      Some(Expr::FunctionCall { name: inner, .. })
+        if matches!(inner.as_str(), "Column" | "Grid" | "Row")
+    ),
+    _ => false,
+  };
+  let before = out.len();
+  for a in args {
+    collect_framed_control_groups(a, place_map, out);
+  }
+  if framed && out.len() == before {
+    let vars = pane_control_variables(spec, place_map);
+    if !vars.is_empty() {
+      out.push(vars);
+    }
+  }
+}
+
+/// `Item[layout, …, ControlPlacement -> side]`: a layout argument of
+/// controls (a `Grid`/`Column` of `Control[…]`s) placed as a whole on one
+/// side of the output, while the other arguments keep the widget-level
+/// side. Returns the layout and its side.
+fn item_layout_placement(spec: &Expr) -> Option<(&Expr, ControlPlacement)> {
+  let Expr::FunctionCall { name, args } = spec else {
+    return None;
+  };
+  if name != "Item" || args.len() < 2 {
+    return None;
+  }
+  let side = args[1..].iter().find_map(|opt| match opt {
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(s) if s == "ControlPlacement") => {
+      bare_or_singleton_list_symbol(replacement)
+        .and_then(ControlPlacement::from_symbol)
+    }
+    _ => None,
+  })?;
+  Some((&args[0], side))
+}
+
 fn per_control_placement(spec: &Expr) -> Option<ControlPlacement> {
   let Expr::List(items) = spec else { return None };
   items.iter().skip(1).find_map(|item| match item {
@@ -62065,6 +62176,7 @@ pub fn extract_list_animate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     successive_placements: Vec::new(),
     row_joined_controls: Vec::new(),
     column_stacked_controls: Vec::new(),
+    framed_control_groups: Vec::new(),
     dynamic_locator_defaults: Vec::new(),
     animation_var: None,
     animation_rate: None,
@@ -62158,6 +62270,7 @@ pub fn extract_slide_view_spec(expr: &Expr) -> Option<ManipulateSpec> {
     successive_placements: Vec::new(),
     row_joined_controls: Vec::new(),
     column_stacked_controls: Vec::new(),
+    framed_control_groups: Vec::new(),
     dynamic_locator_defaults: Vec::new(),
     animation_var: None,
     animation_rate: None,
@@ -62264,6 +62377,7 @@ pub fn extract_animator_spec(expr: &Expr) -> Option<ManipulateSpec> {
     successive_placements: Vec::new(),
     row_joined_controls: Vec::new(),
     column_stacked_controls: Vec::new(),
+    framed_control_groups: Vec::new(),
     dynamic_locator_defaults: Vec::new(),
     animation_var: None,
     animation_rate: None,
@@ -62540,6 +62654,7 @@ pub fn extract_locator_pane_spec(expr: &Expr) -> Option<ManipulateSpec> {
     successive_placements: Vec::new(),
     row_joined_controls: Vec::new(),
     column_stacked_controls: Vec::new(),
+    framed_control_groups: Vec::new(),
     dynamic_locator_defaults: Vec::new(),
     animation_var: None,
     animation_rate: None,
@@ -62615,6 +62730,7 @@ pub fn extract_click_pane_spec(expr: &Expr) -> Option<ManipulateSpec> {
     successive_placements: Vec::new(),
     row_joined_controls: Vec::new(),
     column_stacked_controls: Vec::new(),
+    framed_control_groups: Vec::new(),
     dynamic_locator_defaults: Vec::new(),
     animation_var: None,
     animation_rate: None,
@@ -62699,6 +62815,7 @@ pub fn extract_control_spec(expr: &Expr) -> Option<ManipulateSpec> {
     successive_placements: Vec::new(),
     row_joined_controls: Vec::new(),
     column_stacked_controls: Vec::new(),
+    framed_control_groups: Vec::new(),
     dynamic_locator_defaults: Vec::new(),
     animation_var,
     animation_rate: animate.and_then(|_| control_spec_animation_rate(&args[0])),
@@ -74174,6 +74291,77 @@ mod manipulate_control_placement_tests {
         ControlPlacement::Right,
       ]
     );
+  }
+
+  /// `Item[layout, ControlPlacement -> side]` puts every control of the
+  /// layout on that side, while a control's own `ControlPlacement` still
+  /// wins and the other arguments keep the widget-level side.
+  #[test]
+  fn item_control_placement_places_its_layout_controls() {
+    let expr = crate::parse_to_expr(
+      "Manipulate[{a, b, c, d}, \
+       Item[Column[{Control[{a, 0, 1}], \
+         Control[{b, 0, 1, ControlPlacement -> Right}]}], \
+         ControlPlacement -> Left], \
+       Item[Grid[{{Control[{c, 0, 1}]}}], ControlPlacement -> Bottom], \
+       {d, 0, 1}]",
+    )
+    .expect("parse");
+    let spec = extract_manipulate_spec(&expr).expect("extract spec");
+    assert_eq!(spec.control_placement, ControlPlacement::Top);
+    assert_eq!(
+      spec.control_placements,
+      vec![
+        ("a".to_string(), ControlPlacement::Left),
+        ("b".to_string(), ControlPlacement::Right),
+        ("c".to_string(), ControlPlacement::Bottom),
+      ]
+    );
+  }
+
+  /// A `Grid` line whose cells are columns of framed columns of controls
+  /// lays each cell out as one stacked block, side by side with the next,
+  /// and records each `Frame -> True` column as a framed group.
+  #[test]
+  fn grid_of_nested_framed_columns_stacks_and_frames_controls() {
+    let expr = crate::parse_to_expr(
+      "Manipulate[{a, b, c, d, e, f}, \
+       Grid[{{\
+         Column[{Column[{Control[{a, 0, 1}], Control[{b, 0, 1}]}, \
+             Frame -> True], \
+           Column[{Control[{c, 0, 1}]}, Frame -> True]}], \
+         Column[{Column[{Control[{d, 0, 1}], Control[{e, 0, 1}]}, \
+           Frame -> True]}]}}], \
+       Framed[Column[{Control[{f, 0, 1}]}]]]",
+    )
+    .expect("parse");
+    let spec = extract_manipulate_spec(&expr).expect("extract spec");
+    let names: Vec<&str> =
+      spec.controls.iter().map(ManipulateControl::name).collect();
+    assert_eq!(names, vec!["a", "b", "c", "d", "e", "f"]);
+    assert_eq!(spec.row_joined_controls, vec!["d"]);
+    assert_eq!(spec.column_stacked_controls, vec!["b", "c", "e"]);
+    let groups: Vec<Vec<&str>> = spec
+      .framed_control_groups
+      .iter()
+      .map(|g| g.iter().map(String::as_str).collect())
+      .collect();
+    assert_eq!(
+      groups,
+      vec![vec!["a", "b"], vec!["c"], vec!["d", "e"], vec!["f"]]
+    );
+  }
+
+  /// A layout without a frame groups nothing.
+  #[test]
+  fn unframed_layout_records_no_framed_groups() {
+    let expr = crate::parse_to_expr(
+      "Manipulate[{a, b}, Column[{Control[{a, 0, 1}], Control[{b, 0, 1}]}], \
+       Grid[{{Column[{Control[{x, 0, 1}]}, Frame -> False]}}]]",
+    )
+    .expect("parse");
+    let spec = extract_manipulate_spec(&expr).expect("extract spec");
+    assert_eq!(spec.framed_control_groups, Vec::<Vec<String>>::new());
   }
 
   /// A single side, bare or as a one-element list, places the whole panel

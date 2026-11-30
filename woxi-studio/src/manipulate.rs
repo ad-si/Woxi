@@ -1603,6 +1603,9 @@ pub struct ManipulateState {
   /// one item of a panel line (see
   /// `ManipulateSpec::column_stacked_controls`).
   column_stacked_controls: Vec<String>,
+  /// The controls of each framed group of the panel (see
+  /// `ManipulateSpec::framed_control_groups`).
+  framed_control_groups: Vec<Vec<String>>,
   /// `TrackedSymbols :> {…}`: the variables whose change re-runs the body.
   /// A control bound to any other variable still moves, but the rendering
   /// waits for a tracked variable to change. `None` tracks everything.
@@ -1951,6 +1954,20 @@ impl ManipulateState {
         })
   }
 
+  /// The index of the framed group of the panel (a `Column[{Control[…],
+  /// …}, Frame -> True]`) that the control at `ctrl_idx` belongs to, if
+  /// any. The panel draws one box around each group's rows.
+  pub fn framed_group_of(&self, ctrl_idx: usize) -> Option<usize> {
+    let name = self.controls.get(ctrl_idx)?.name();
+    if name.is_empty() {
+      return None;
+    }
+    self
+      .framed_control_groups
+      .iter()
+      .position(|group| group.iter().any(|n| n == name))
+  }
+
   /// The label width, in characters, of each control that shares a line of
   /// the panel with others (see [`Self::joins_previous_control`]), parallel
   /// to `controls`; `None` for a control on a line of its own, whose label
@@ -2140,6 +2157,7 @@ impl ManipulateState {
       content_height: spec.content_height,
       row_joined_controls: spec.row_joined_controls,
       column_stacked_controls: spec.column_stacked_controls,
+      framed_control_groups: spec.framed_control_groups,
       tracked_symbols: spec.tracked_symbols,
       animation_var: spec.animation_var,
       animation_rate: spec.animation_rate,
@@ -14468,5 +14486,47 @@ mod slider_image_size_tests {
         ("h", None),
       ]
     );
+  }
+}
+
+#[cfg(test)]
+mod framed_group_tests {
+  use super::*;
+
+  /// The controls of each `Column[…, Frame -> True]` share a framed group
+  /// of the panel, which its rows are boxed by; a control outside any such
+  /// column belongs to none, and an `Item[…, ControlPlacement -> Left]`
+  /// moves the whole layout beside the output.
+  #[test]
+  fn framed_columns_group_their_controls() {
+    let expr = woxi::interpret_to_expr(
+      "Manipulate[{a, b, c, d},
+        Item[Grid[{{Column[{
+          Column[{Control[{a, 0, 1}], Control[{b, 0, 1}]}, Frame -> True],
+          Column[{Control[{c, 0, 1}]}, Frame -> True]}]}}],
+          ControlPlacement -> Left],
+        {d, 0, 1}]",
+    )
+    .expect("parse Manipulate expr");
+    let state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    let groups: Vec<Option<usize>> = (0..state.controls.len())
+      .map(|i| state.framed_group_of(i))
+      .collect();
+    assert_eq!(groups, vec![Some(0), Some(0), Some(1), None]);
+    let sides: Vec<ControlPlacement> = (0..state.controls.len())
+      .map(|i| state.placement_of(i))
+      .collect();
+    assert_eq!(
+      sides,
+      vec![
+        ControlPlacement::Left,
+        ControlPlacement::Left,
+        ControlPlacement::Left,
+        ControlPlacement::Top,
+      ]
+    );
+    assert!(state.stacks_under_previous_control(1));
+    assert!(state.stacks_under_previous_control(2));
   }
 }
