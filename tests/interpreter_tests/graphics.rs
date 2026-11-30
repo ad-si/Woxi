@@ -58773,7 +58773,10 @@ mod manipulate {
         "(((w = 1) & )[#]; ((w = #1) & )[#]) &".to_string()
       )]
     );
-    assert!(tracking_of("{{u, 1}, Slider[Dynamic[u], {0, 9}] &}").is_empty());
+    assert_eq!(
+      tracking_of("{{u, 1}, Slider[Dynamic[u], {0, 9}] &}"),
+      Vec::<(String, String)>::new()
+    );
   }
 
   /// End to end: the tracking function captured above actually resets the
