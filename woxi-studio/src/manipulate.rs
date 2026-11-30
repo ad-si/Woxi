@@ -9325,6 +9325,8 @@ mod tests {
         DisplayNode::Row(items) | DisplayNode::Column(items) => {
           items.iter().for_each(|n| togglers(n, out))
         }
+        // A bar's `Background` also paints the plate behind it.
+        DisplayNode::Backdrop { child, .. } => togglers(child, out),
         _ => {}
       }
     }
