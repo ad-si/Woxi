@@ -3051,6 +3051,62 @@ mod graphics {
       assert!(inset("{2, 2}").contains("translate(0.00,2.00)"));
     }
 
+    /// `Inset[Graphics[…], pos, {x, y}]` with no `size` embeds the picture
+    /// whole and puts its own point `{x, y}` on `pos` — here the bottom
+    /// middle of a rectangle standing on the origin of its coordinates. The
+    /// `opos` of a still-symbolic `Graphics[…]` used to be ignored, so the
+    /// picture was centered on `pos` instead.
+    #[test]
+    fn a_sizeless_graphics_inset_puts_its_numeric_object_anchor_on_pos() {
+      let svg = export_svg(
+        "Graphics[{Inset[Graphics[{Rectangle[{-0.3, 0}, {0.3, 1}]}, \
+         ImageSize -> 50], {1, 0}, {0, 0}]}, \
+         PlotRange -> {{-2, 2}, {-1, 1.5}}, ImageSize -> 300]",
+      );
+      // Padded to twice the rectangle's height (its foot is 2% above the
+      // bottom of its padded frame) and centered on the anchor, which is at
+      // y = 112.12 in the 300 × 187 picture: the foot lands there.
+      assert!(
+        svg.contains(
+          "<svg x=\"199.25\" y=\"31.70\" width=\"50.00\" height=\"160.85\""
+        ),
+        "{svg}"
+      );
+      assert!(svg.contains("translate(0.00,0.00)"), "{svg}");
+    }
+
+    /// `Rotate[Inset[g, pos], θ]` turns the embedded picture with the rest
+    /// of the drawing (as it tilts a `Text` label), about its anchor. The
+    /// picture used to keep its upright orientation.
+    #[test]
+    fn a_rotated_inset_turns_its_picture() {
+      let inset = |item: &str| {
+        export_svg(&format!(
+          "Graphics[{{{item}}}, PlotRange -> {{{{0, 2}}, {{0, 2}}}}, \
+           ImageSize -> 200]"
+        ))
+      };
+      let g = "Inset[Graphics[{Rectangle[{0, 0}, {1, 2}]}, ImageSize -> 40], \
+               {1, 1}]";
+      // Upright: 40 × 78, centered on the middle of the picture.
+      let upright = inset(g);
+      assert!(
+        upright.contains(
+          "<svg x=\"79.50\" y=\"60.50\" width=\"40.00\" height=\"78.00\""
+        ),
+        "{upright}"
+      );
+      // A quarter turn lays it on its side, still centered there.
+      let turned = inset(&format!("Rotate[{g}, 90 Degree]"));
+      assert!(
+        turned.contains(
+          "<svg x=\"60.50\" y=\"79.50\" width=\"78.00\" height=\"40.00\""
+        ),
+        "{turned}"
+      );
+      assert!(turned.contains("rotate(-90.0000)"), "{turned}");
+    }
+
     /// `Inset[obj]` is `Inset[obj, Center]` (and an `Automatic` position is
     /// `Center` too): the image is drawn in the middle of the picture. A
     /// missing position used to leave the image unanchored, so it fell back
