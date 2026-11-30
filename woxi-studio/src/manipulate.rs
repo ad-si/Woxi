@@ -1800,6 +1800,14 @@ impl ManipulateState {
     Some(self.successive_placements[turn % self.successive_placements.len()])
   }
 
+  /// Whether the panel display with index `display` (a live caption like
+  /// the `" of ", Dynamic[r]` of `Row[{Control[…], " of ", Dynamic[r]}]`)
+  /// stays on the line of the control drawn before it.
+  pub fn display_joins_previous_control(&self, display: usize) -> bool {
+    let key = woxi::functions::graphics::row_joined_display_key(display);
+    self.row_joined_controls.contains(&key)
+  }
+
   /// Whether the control at `ctrl_idx` shares a line of the control panel
   /// with the control before it, because one `Row[{Control[…],
   /// Control[…]}]` argument placed both side by side. The item before it
@@ -10469,6 +10477,46 @@ mod tests {
     assert_eq!(moves.as_deref(), Some("1"));
     let audio = state.emitted_sound.take().expect("the beep's tone");
     assert_eq!(audio.mime, "audio/wav");
+  }
+
+  /// A pick list whose choices follow a hidden variable the body sets, with
+  /// a live `" of ", Dynamic[r]` caption written after it in one `Row`: the
+  /// caption shows the current count on the pick list's line, and the
+  /// choices grow and shrink with it.
+  #[test]
+  fn live_caption_after_row_pick_list_follows_its_count() {
+    let code = r#"Manipulate[
+      r = If[big, 4, 2]; {r, pick},
+      {{big, False}, {False, True}},
+      Row[{Control[{{pick, 0, "pick"}, Range[0, r], ControlType -> PopupMenu}],
+        Style[" of ", 10], Dynamic[r]}],
+      {{r, 2}, ControlType -> None}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    assert!(state.error.is_none(), "render failed: {:?}", state.error);
+    let caption = state
+      .panel_displays
+      .iter()
+      .map(|(d, _)| *d)
+      .find(|d| state.displays[*d].contains("Dynamic[r]"))
+      .expect("the caption is a panel display");
+    assert!(
+      state.display_joins_previous_control(caption),
+      "the caption stays on the pick list's line"
+    );
+    let choices = |state: &ManipulateState| match state
+      .controls
+      .iter()
+      .find(|c| c.name() == "pick")
+    {
+      Some(ControlState::Discrete { values, .. }) => values.clone(),
+      other => panic!("expected the pick list, got {other:?}"),
+    };
+    assert_eq!(choices(&state), vec!["0", "1", "2"]);
+    state.apply_saved_variables(&[("big".to_string(), "True".to_string())]);
+    assert_eq!(choices(&state), vec!["0", "1", "2", "3", "4"]);
   }
 
   /// Live counters written between the control specs

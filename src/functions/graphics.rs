@@ -52999,6 +52999,41 @@ pub fn heading_visibility_key(label: &str) -> String {
   format!("\u{1}heading:{label}")
 }
 
+/// The `row_joined_controls` entry of the panel display with index
+/// `display`: a live caption written after a control in one `Row`
+/// (`Row[{Control[…], " of ", Dynamic[r]}]`), which stays on that control's
+/// line of the panel instead of starting a line of its own. The leading
+/// control character keeps it from ever colliding with a variable.
+pub fn row_joined_display_key(display: usize) -> String {
+  format!("\u{1}display:{display}")
+}
+
+/// Add the panel display `source`, drawn among the controls before the
+/// control with index `at`. A live caption `record_joined_caption` filed
+/// under its source code is filed under the display's index from now on.
+fn push_panel_display(
+  source: String,
+  at: usize,
+  displays: &mut Vec<String>,
+  panel_displays: &mut Vec<(usize, usize)>,
+  row_joined_controls: &mut [String],
+) {
+  let marker = joined_live_caption_marker(&source);
+  if let Some(entry) =
+    row_joined_controls.iter_mut().find(|key| **key == marker)
+  {
+    *entry = row_joined_display_key(displays.len());
+  }
+  panel_displays.push((displays.len(), at));
+  displays.push(source);
+}
+
+/// The placeholder `record_joined_caption` files a live caption under until
+/// the spec loop knows its display index: the display's source code.
+fn joined_live_caption_marker(source: &str) -> String {
+  format!("\u{1}live-caption:{source}")
+}
+
 /// Whether `key` is the `control_visible` key of a static text row.
 fn is_heading_visibility_key(key: &str) -> bool {
   key.starts_with("\u{1}heading:")
@@ -53223,7 +53258,8 @@ pub struct ManipulateSpec {
   /// control before them, because a `Row[{Control[…], Spacer[…],
   /// Control[…]}]` argument places both side by side (see
   /// `collect_row_joined_controls`). The first control of each such row
-  /// does not appear here.
+  /// does not appear here. A live caption display after a control on such
+  /// a line is listed under its `row_joined_display_key`.
   pub row_joined_controls: Vec<String>,
   /// Names of the controls that sit directly below the control before them
   /// inside one item of such a line, because the `Row` holds a
@@ -54919,8 +54955,13 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
           && !annotation_contains_dynamic(spec)
           && annotation_lays_out_a_graphic(spec) =>
       {
-        panel_displays.push((displays.len(), controls.len()));
-        displays.push(crate::syntax::expr_to_source_form(spec));
+        push_panel_display(
+          crate::syntax::expr_to_source_form(spec),
+          controls.len(),
+          &mut displays,
+          &mut panel_displays,
+          &mut row_joined_controls,
+        );
         continue;
       }
       Expr::FunctionCall { name, .. }
@@ -54954,8 +54995,13 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
           && (annotation_contains_dynamic(spec)
             || annotation_contains_action_menu(spec)) =>
       {
-        panel_displays.push((displays.len(), controls.len()));
-        displays.push(crate::syntax::expr_to_source_form(spec));
+        push_panel_display(
+          crate::syntax::expr_to_source_form(spec),
+          controls.len(),
+          &mut displays,
+          &mut panel_displays,
+          &mut row_joined_controls,
+        );
         continue;
       }
       // `Button[Dynamic[label], opts…]`: with an option where the action
@@ -55157,8 +55203,13 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     // after a `Delimiter` sits below the sliders in a `ControlPlacement ->
     // Left` panel, not above the output).
     if !matches!(spec, Expr::List(_)) {
-      panel_displays.push((displays.len(), controls.len()));
-      displays.push(crate::syntax::expr_to_source_form(spec));
+      push_panel_display(
+        crate::syntax::expr_to_source_form(spec),
+        controls.len(),
+        &mut displays,
+        &mut panel_displays,
+        &mut row_joined_controls,
+      );
       continue;
     }
     let (spec, rename) = rewrite_compound_control_var(spec);
@@ -56087,6 +56138,10 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
   }
 
   apply_widget_label_style(&mut controls, &widget_label_style);
+
+  // A live caption whose display never materialized holds no place.
+  let unresolved_caption = joined_live_caption_marker("");
+  row_joined_controls.retain(|key| !key.starts_with(&unresolved_caption));
 
   // An `Animate` without an explicit `Animator`/`Trigger` spec takes the
   // rate its evaluated form moved into a plain control spec.
@@ -59035,6 +59090,22 @@ fn joined_line_controls(
         after_control = true;
         caption.push(item);
       }
+      // A live readout (`Dynamic[r]`) reads as text on the line too.
+      Expr::FunctionCall { name, args: d }
+        if name == "Dynamic"
+          && !skip_non_controls
+          && !d.is_empty()
+          && !expr_contains_call(
+            &d[0],
+            &["Control", "Graphics", "Graphics3D"],
+          ) =>
+      {
+        if caption.is_empty() {
+          caption_joins = after_control;
+        }
+        after_control = true;
+        caption.push(item);
+      }
       other if skip_non_controls && !contains_control_call(other) => {}
       other => {
         // A picture or other non-text item starts a line of its own.
@@ -59059,13 +59130,30 @@ fn joined_line_controls(
 /// row-joined list when it follows a control on the same line: the text of
 /// `Row[{Control[…], "   ", Control[…]}]` sits between the two controls
 /// instead of starting a line of its own. A live caption is a panel
-/// display, not a heading, and is left alone.
+/// display, not a heading, and is filed for that display instead.
 fn record_joined_caption(
   caption: &[&Expr],
   joins: bool,
   out: &mut Vec<String>,
 ) {
-  if !joins || caption.is_empty() || is_live_panel_caption(caption) {
+  if !joins || caption.is_empty() {
+    return;
+  }
+  // A live caption after a control (`Row[{Control[…], " of ", Dynamic[r]}]`)
+  // becomes a panel display rather than a heading; it is filed under the
+  // source of the display `control_group_items` makes of it, which the spec
+  // loop swaps for the display's index (see `row_joined_display_key`).
+  if is_live_panel_caption(caption) {
+    let display = match caption {
+      [single] => (*single).clone(),
+      pieces => call1(
+        "Row",
+        Expr::List(pieces.iter().map(|e| (*e).clone()).collect()),
+      ),
+    };
+    out.push(joined_live_caption_marker(
+      &crate::syntax::expr_to_source_form(&display),
+    ));
     return;
   }
   let label_runs = match caption {
@@ -59137,8 +59225,9 @@ fn is_live_panel_caption(caption: &[&Expr]) -> bool {
   match caption {
     [] => false,
     [Expr::FunctionCall { name, .. }] => {
-      is_manipulate_annotation_head(name)
-        && annotation_contains_dynamic(caption[0])
+      name == "Dynamic"
+        || (is_manipulate_annotation_head(name)
+          && annotation_contains_dynamic(caption[0]))
     }
     [_] => false,
     pieces => pieces.iter().any(|p| annotation_contains_dynamic(p)),
@@ -74361,6 +74450,65 @@ mod manipulate_control_placement_tests {
     );
     assert_eq!(spec.panel_displays, vec![(0, 1)]);
     assert_eq!(spec.row_joined_controls, vec!["g", "h"]);
+  }
+
+  /// A live caption written after a control in one `Row` (`Row[{Control[…],
+  /// " of ", Dynamic[r]}]`) is a panel display that stays on the control's
+  /// line, filed under its `row_joined_display_key`; so is a bare
+  /// `Dynamic[…]` readout right after a control. A live caption leading a
+  /// `Row` or standing on its own starts a line as before.
+  #[test]
+  fn live_caption_after_row_control_joins_its_line() {
+    let expr = crate::parse_to_expr(
+      "Manipulate[{k, s, t}, \
+       Row[{Style[\"lead \"], Dynamic[k]}], \
+       Row[{Control[{{s, 0, \"s\"}, Range[0, k], ControlType -> PopupMenu}], \
+         Style[\" of \", 10], Dynamic[k]}], \
+       {{t, 1}, {1, 2}}, \
+       Row[{Control[{{u, 1}, {1, 2}}], Dynamic[t + u]}], \
+       {{k, 2}, ControlType -> None}]",
+    )
+    .expect("parse");
+    let spec = extract_manipulate_spec(&expr).expect("extract spec");
+    let names: Vec<&str> =
+      spec.controls.iter().map(ManipulateControl::name).collect();
+    assert_eq!(names, vec!["s", "t", "u"]);
+    assert_eq!(spec.displays.len(), 3, "{:?}", spec.displays);
+    assert_eq!(
+      spec.displays[1], "Row[{Style[\" of \", 10], Dynamic[k]}]",
+      "{:?}",
+      spec.displays
+    );
+    assert_eq!(spec.displays[2], "Dynamic[t + u]");
+    assert_eq!(spec.panel_displays, vec![(0, 0), (1, 1), (2, 3)]);
+    assert!(
+      !spec
+        .row_joined_controls
+        .contains(&row_joined_display_key(0)),
+      "a leading live caption starts its own line"
+    );
+    assert!(
+      spec
+        .row_joined_controls
+        .contains(&row_joined_display_key(1)),
+      "{:?}",
+      spec.row_joined_controls
+    );
+    assert!(
+      spec
+        .row_joined_controls
+        .contains(&row_joined_display_key(2)),
+      "{:?}",
+      spec.row_joined_controls
+    );
+    assert!(
+      !spec
+        .row_joined_controls
+        .iter()
+        .any(|k| k.starts_with(&joined_live_caption_marker(""))),
+      "no placeholder is left behind: {:?}",
+      spec.row_joined_controls
+    );
   }
 
   /// Text between two controls of one `Row` becomes a heading row that

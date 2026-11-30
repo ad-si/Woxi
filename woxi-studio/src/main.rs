@@ -4960,7 +4960,11 @@ fn render_manipulate_widget<'a>(
     // join that line (a live caption written in one `Row` with the control,
     // see `ManipulateState::joins_previous_control`).
     for (d, tree) in panel_trees_at(ctrl_idx) {
-      flush_control_line(&mut controls_col, &mut line);
+      // A live caption written after a control in one `Row` stays on that
+      // control's line (`solution [0] of 2`).
+      if line.is_empty() || !state.display_joins_previous_control(d) {
+        flush_control_line(&mut controls_col, &mut line);
+      }
       // The picture a control function draws for its own control stands on
       // that control's side of the output.
       if state.control_pictures.contains(&d) {
@@ -5900,6 +5904,23 @@ fn render_manipulate_widget<'a>(
     }
   }
   close_line_item(&mut controls_col, &mut line_outer, &mut line);
+  // A live caption after the last control, written in one `Row` with it,
+  // closes that control's line rather than the panel.
+  let mut joined_trailing: Vec<usize> = Vec::new();
+  if show_controls {
+    for (d, tree) in state
+      .panel_displays
+      .iter()
+      .filter(|(_, at)| *at >= visible_controls.len())
+      .filter_map(|(d, _)| Some((*d, state.display_trees.get(*d)?)))
+    {
+      if line.is_empty() || !state.display_joins_previous_control(d) {
+        break;
+      }
+      line.push(render_display_node(cell_idx, tree));
+      joined_trailing.push(d);
+    }
+  }
   flush_control_line(&mut controls_col, &mut line);
   // The widget-level extras (bookmarks, play toggle) join the main panel.
   switch_slot(&mut controls_col, &mut current_slot, main_slot);
@@ -5909,6 +5930,7 @@ fn render_manipulate_widget<'a>(
       .panel_displays
       .iter()
       .filter(|(_, at)| *at >= visible_controls.len())
+      .filter(|(d, _)| !joined_trailing.contains(d))
     {
       if let Some(tree) = state.display_trees.get(*d) {
         controls_col = controls_col.push(render_display_node(cell_idx, tree));
