@@ -3401,7 +3401,7 @@ mod stable_sort_by_tests {
     for len in [0, 1, 2, 3, 7, 16, 33, 100, 257] {
       let v: Vec<(u64, usize)> = (0..len).map(|i| (next() % 10, i)).collect();
       let mut expected = v.clone();
-      expected.sort_by(|a, b| a.0.cmp(&b.0));
+      expected.sort_by_key(|a| a.0);
       let mut got = v;
       stable_sort_by(&mut got, |a, b| a.0.cmp(&b.0));
       assert_eq!(got, expected, "length {len}");
@@ -3420,10 +3420,14 @@ mod stable_sort_by_tests {
     let mut v: Vec<u8> =
       (0..300).map(|i| ((i * 7 + i / 3) % 3) as u8).collect();
     let mut counts = [0; 3];
-    v.iter().for_each(|&x| counts[x as usize] += 1);
+    for &x in &v {
+      counts[x as usize] += 1;
+    }
     stable_sort_by(&mut v, cmp);
     let mut after = [0; 3];
-    v.iter().for_each(|&x| after[x as usize] += 1);
+    for &x in &v {
+      after[x as usize] += 1;
+    }
     assert_eq!(counts, after);
   }
 }
