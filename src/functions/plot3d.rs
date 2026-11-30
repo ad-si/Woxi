@@ -15216,12 +15216,31 @@ fn arrow3d_head_anchors(
     .collect()
 }
 
+/// How long on screen the cone-shaped head of a 3D line `Arrow` is: a
+/// cone `head_len` pixels long (seen side-on) whose axis projects to
+/// `projected` pixels. Seen at an angle φ to its axis, the cone's outline
+/// runs from the tip over the projected axis (`head_len · sin φ`) and on
+/// over the near half of its foreshortened base ellipse (the base radius
+/// times `cos φ`), so a head pointing at the viewer still shows its round
+/// base. Regression: a Demonstration of arrows slanting along the line of
+/// sight drew every head at its full side-on length, about 1.5 times as
+/// long as Wolfram's foreshortened cones.
+fn cone_head_screen_length(head_len: f64, projected: f64) -> f64 {
+  // The base radius of Wolfram's head, in head lengths (the half width of
+  // its 2D outline).
+  const BASE_RADIUS: f64 = 0.27;
+  let sin = (projected / head_len).clamp(0.0, 1.0);
+  let cos = (1.0 - sin * sin).sqrt();
+  head_len * (sin + BASE_RADIUS * cos)
+}
+
 /// The axis of the head of a line `Arrow` in 3D: from the back of the
 /// head to its tip (the arrow's last point), `len` long along the arrow's
-/// last segment. Wolfram draws that head as its flat 2D arrowhead turned
-/// to face the viewer (see `default_arrowhead_polygon`), as long on screen
-/// as `len` is across the line of sight, whatever the arrow's slant. Like
-/// Wolfram's, the head keeps its size on an arrow shorter than itself.
+/// last segment. Wolfram draws that head as a cone: its outline keeps the
+/// width of a head `len` long across the line of sight, but is
+/// foreshortened along an arrow slanting toward or away from the viewer
+/// (see `cone_head_screen_length`). Like Wolfram's, the head keeps its size
+/// on an arrow shorter than itself.
 /// `None` when the last segment has no length.
 fn arrow3d_head_axis(points: &[Point3D], len: f64) -> Option<[Point3D; 2]> {
   let n = points.len();
@@ -18805,8 +18824,8 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     /// its position along it. Translucent pieces of one polyline drawn in
     /// a row are joined back into a single stroke (see `emit_edge_run`).
     piece_of: Option<(usize, usize)>,
-    /// The head of a 3D line `Arrow` rather than a line piece: Wolfram's
-    /// flat 2D arrowhead filled in `color`, facing the viewer, along the
+    /// The head of a 3D line `Arrow` rather than a line piece: the outline
+    /// of Wolfram's cone-shaped arrowhead filled in `color`, along the
     /// `endpoints` (the back of the head to its tip; see
     /// [`arrow3d_head_axis`]). It takes the same draw order as a line
     /// piece, so an opaque surface in front of it hides it.
@@ -18952,7 +18971,7 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       };
       let width = style.thickness.unwrap_or(DEFAULT_LINE_3D_WIDTH);
       if let Primitive3D::Arrow3D { points, .. } = prim {
-        // Arrowhead: Wolfram's flat 2D head facing the viewer.
+        // Arrowhead: the outline of Wolfram's cone-shaped head.
         // `Arrowheads[s]` (default a twentieth) is its length as a
         // fraction of the diagonal of the scene's box.
         for (segment, size) in arrow3d_head_anchors(
@@ -19158,9 +19177,10 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         };
         if head_len.is_finite() && head_len > 0.0 {
           let pts: Vec<String> =
-            crate::functions::graphics::default_arrowhead_polygon(
+            crate::functions::graphics::stretched_arrowhead_polygon(
               (ex1, ey1),
               dir,
+              cone_head_screen_length(head_len, d),
               head_len,
             )
             .into_iter()
