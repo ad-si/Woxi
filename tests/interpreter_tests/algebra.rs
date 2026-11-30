@@ -232,6 +232,44 @@ mod exponent {
 mod coefficient {
   use super::*;
 
+  // A non-symbol kernel (`Sqrt[5]`, `Sin[x]`, `f[y]`) is a variable like
+  // any symbol for every power, not only the first: its constant term used
+  // to stay unevaluated, so `Coefficient[a + b Sqrt[5], Sqrt[5], 0]`
+  // never gave back `a`.
+  #[test]
+  fn kernel_forms_at_any_power() {
+    assert_eq!(
+      interpret(
+        "{Coefficient[3 - 2 Sqrt[5], Sqrt[5], 0], \
+         Coefficient[3 + 2 Sqrt[3] + 5 Sqrt[5], Sqrt[5], 0], \
+         Coefficient[2 Sqrt[5], Sqrt[5], 0], Coefficient[7, Sqrt[5], 0], \
+         Coefficient[7, Sqrt[5], 2], Coefficient[(1 + Sqrt[5])^2, Sqrt[5], 0], \
+         Coefficient[3 + 2 Sin[x] + y, Sin[x], 0], \
+         Coefficient[1 + Sin[x]^2, Sin[x], 2], \
+         Coefficient[(a + Sin[x])^2, Sin[x], 0], \
+         Coefficient[(1 + x)^2, Sin[x], 0], \
+         Coefficient[a f[y]^3 + b f[y] + c, f[y], 3]}"
+      )
+      .unwrap(),
+      "{3, 3 + 2*Sqrt[3], 0, 7, 0, 6, 3 + y, 1, a^2, (1 + x)^2, a}"
+    );
+  }
+
+  // The rational and irrational parts of an element of Q(Sqrt[5]) read off
+  // with `Coefficient`, then the quotient rationalized by the conjugate.
+  #[test]
+  fn quadratic_field_division_via_coefficients() {
+    assert_eq!(
+      interpret(
+        "re[z_] := Coefficient[z, Sqrt[5], 0]; im[z_] := Coefficient[z, Sqrt[5], 1]; \
+         quot[u_, v_] := Simplify[Expand[u (re[v] - im[v] Sqrt[5])]/(re[v]^2 - 5 im[v]^2)]; \
+         quot[1 + 4 Sqrt[5], 2 + Sqrt[5]]"
+      )
+      .unwrap(),
+      "18 - 7*Sqrt[5]"
+    );
+  }
+
   // A product of many factors that are no power of the variable used to
   // overflow the power count (a panic in checked builds).
   #[test]

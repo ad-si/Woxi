@@ -5919,6 +5919,36 @@ font-size=\"90%\">i</tspan>"
   }
 
   #[test]
+  fn test_styled_invisible_radical_grid_item_keeps_styled_footprint() {
+    // Regression: a typeset item (`Sqrt`) hidden by `Invisible` inside a
+    // `Style` dropped the style, so the invisible row was laid out at the
+    // default 14 pt instead of the room the visible item takes.
+    clear_state();
+    let size = |code: &str| {
+      let svg = interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap();
+      let head = &svg[..svg.find('>').unwrap()];
+      head
+        .split_whitespace()
+        .filter(|a| a.starts_with("width=") || a.starts_with("height="))
+        .collect::<Vec<_>>()
+        .join(" ")
+    };
+    let visible = size("Grid[{{Style[3 + 5 Sqrt[5], 30]}}]");
+    for code in [
+      "Grid[{{Style[Invisible[3 + 5 Sqrt[5]], 30]}}]",
+      "Grid[{{Invisible[Style[3 + 5 Sqrt[5], 30]]}}]",
+    ] {
+      assert_eq!(size(code), visible, "{code}");
+      let svg = interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap();
+      assert!(svg.contains("opacity=\"0\""), "{code} not hidden: {svg}");
+    }
+    assert_eq!(
+      size("Grid[{{Invisible[3 + 5 Sqrt[5]]}}]"),
+      size("Grid[{{3 + 5 Sqrt[5]}}]")
+    );
+  }
+
+  #[test]
   fn test_held_rational_power_base_is_parenthesized() {
     // Regression: a held `Rational` (`HoldForm[Evaluate[1/4]]`, unlike the
     // held quotient `HoldForm[1/4]`) lost its parentheses under an
