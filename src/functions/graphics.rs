@@ -75629,7 +75629,7 @@ mod manipulate_button_enabled_tests {
     )
     .expect("parse");
     let spec = extract_manipulate_spec(&plain).expect("extract spec");
-    assert!(spec.row_joined_controls.is_empty());
+    assert_eq!(spec.row_joined_controls, Vec::<String>::new());
   }
 
   /// A `Column[{Control[…], …}]` item of a `Row` is one block of the line:
