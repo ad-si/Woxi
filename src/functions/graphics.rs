@@ -515,12 +515,24 @@ const ARROWHEAD_SHAPE: [(f64, f64); 13] = [
 const ARROWHEAD_NOTCH: f64 = 0.90770;
 
 /// The screen polygon of Wolfram's default arrowhead: its tip at `tip`,
-/// pointing along the unit vector `dir`, `head_len` pixels long. A 3D
-/// line `Arrow` draws this same flat head, turned to face the viewer.
+/// pointing along the unit vector `dir`, `head_len` pixels long.
 pub(crate) fn default_arrowhead_polygon(
   tip: (f64, f64),
   dir: (f64, f64),
   head_len: f64,
+) -> Vec<(f64, f64)> {
+  stretched_arrowhead_polygon(tip, dir, head_len, head_len)
+}
+
+/// Wolfram's default arrowhead outline, `along` pixels long and `side`
+/// head lengths wide: the outline of a 3D line `Arrow`'s cone-shaped
+/// head, which keeps its width on screen but is foreshortened along an
+/// arrow slanting toward or away from the viewer.
+pub(crate) fn stretched_arrowhead_polygon(
+  tip: (f64, f64),
+  dir: (f64, f64),
+  along_len: f64,
+  side_len: f64,
 ) -> Vec<(f64, f64)> {
   let (hx, hy) = dir;
   // `(px, py)` is the screen normal to the right of the direction.
@@ -529,8 +541,8 @@ pub(crate) fn default_arrowhead_polygon(
     .chain(ARROWHEAD_SHAPE.iter().copied())
     .map(|(along, side)| {
       (
-        tip.0 + (hx * along + px * side) * head_len,
-        tip.1 + (hy * along + py * side) * head_len,
+        tip.0 + hx * along * along_len + px * side * side_len,
+        tip.1 + hy * along * along_len + py * side * side_len,
       )
     })
     .collect()

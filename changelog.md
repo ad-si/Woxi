@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- The head of a 3D line `Arrow` is drawn as the outline of a cone, as
+    Wolfram draws it: foreshortened on an arrow slanting toward or away
+    from the viewer (down to its round base when pointing straight at the
+    viewer) while keeping its width, instead of always at its full
+    side-on length.
 - Woxi Studio draws an `OpenerView[{label, controls}]` section of a
     `Manipulate` control panel as a disclosure triangle beside its label
     that opens and closes the section (closed at first unless the second

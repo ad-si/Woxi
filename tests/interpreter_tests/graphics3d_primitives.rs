@@ -2875,6 +2875,57 @@ mod arrows_and_box {
     assert!(head_area(&big) > 0.3 * head_area(&small));
   }
 
+  /// The screen points of the first filled arrowhead `<polygon>`.
+  fn head_points(svg: &str) -> Vec<(f64, f64)> {
+    head_polygons(svg)[0]
+      .split(' ')
+      .map(|xy| {
+        let mut it = xy.split(',').map(|v| v.parse::<f64>().unwrap());
+        (it.next().unwrap(), it.next().unwrap())
+      })
+      .collect()
+  }
+
+  // The head of a 3D line arrow is a cone, so it is foreshortened on an
+  // arrow slanting toward the viewer: it keeps its width but not its
+  // length. Regression: every head was drawn at its full side-on length,
+  // so arrows running along the line of sight had heads about 1.5 times
+  // as long as Wolfram's.
+  #[test]
+  fn arrow3d_head_is_foreshortened_along_the_line_of_sight() {
+    // The default view point is {1.3, -2.4, 2}. Every arrow ends at the
+    // same tip in the same box, so perspective enlarges each head alike.
+    let scene = |tail: &str| {
+      svg(&format!(
+        "Graphics3D[{{Arrow[{{{tail}, {{0.791, 0.429, 0}}}}], \
+         Point[{{{{-1.2, -1.2, -1.2}}, {{1.2, 1.2, 1.2}}}}]}}]"
+      ))
+    };
+    // Square to the line of sight, and 30° off it (pointing toward the
+    // viewer).
+    let side_on = head_points(&scene("{0, 0, 0}"));
+    let slanted = head_points(&scene("{0.097, 0.766, -0.46}"));
+    // The length from the tip to the notch at the middle of the back.
+    let len = |p: &[(f64, f64)]| (p[7].0 - p[0].0).hypot(p[7].1 - p[0].1);
+    // The width across the back: from one corner of the head to the other.
+    let width = |p: &[(f64, f64)]| {
+      let (a, b) = (p[1], p[p.len() - 1]);
+      (a.0 - b.0).hypot(a.1 - b.1)
+    };
+    // sin 30° of the length, plus cos 30° of the base radius.
+    let expected = 0.5 + 0.27 * 0.866;
+    let ratio = len(&slanted) / len(&side_on);
+    assert!((ratio - expected).abs() < 0.08, "{ratio}");
+    assert!(
+      (width(&slanted) / width(&side_on) - 1.0).abs() < 0.08,
+      "{side_on:?} {slanted:?}"
+    );
+    // Pointing straight at the viewer, the head still shows its base.
+    let head_on = head_points(&scene("{0.445, 1.067, -0.532}"));
+    let r = len(&head_on) / len(&side_on);
+    assert!(r > 0.2 && r < 0.4, "{r}");
+  }
+
   // A head keeps its size on an arrow shorter than the head itself (up to
   // the perspective of its slightly different place in the scene).
   #[test]
