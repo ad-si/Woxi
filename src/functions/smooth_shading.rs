@@ -295,6 +295,7 @@ pub(crate) fn corner_colors(
     }
     None => vertex_normals(tris),
   };
+  let outer = outer_side(tris, &faces);
   tris
     .iter()
     .zip(normals)
@@ -308,22 +309,24 @@ pub(crate) fn corner_colors(
       } else {
         1.0
       };
-      // A facet turned away from the eye whose surface turns toward it
-      // at one of its corners, or comes within the facet's own spread of
-      // normals of doing so, lies on the smooth surface's silhouette: what
+      // A facet showing the eye its inner side whose surface turns its
+      // outer side toward it at one of its corners, or comes within the
+      // facet's own spread of normals of doing so, lies on the smooth
+      // surface's silhouette: what
       // shows of it (a sliver past the facets in front) is the rim of the
       // outer side seen edge-on, not the inner side, which lit the rim of
       // a sphere cut open by a `PlotRange` in dark slivers. A facet seen
       // from behind well away from a silhouette (the inside of a bowl,
       // through its opening) keeps its inner side.
-      if side < 0.0 {
-        let aligned = n.map(|v| align_with_face(v, face));
+      if side != outer {
+        let outer_face = face.map(|c| c * outer);
+        let aligned = n.map(|v| align_with_face(v, outer_face));
         let spread = aligned
           .iter()
           .map(|&v| dot(cross(v, face), cross(v, face)).sqrt())
           .fold(0.0, f64::max);
         if (0..3).any(|c| dot(aligned[c], views[c]) > -spread) {
-          side = 1.0;
+          side = outer;
         }
       }
       [0, 1, 2].map(|c| {
@@ -331,6 +334,43 @@ pub(crate) fn corner_colors(
       })
     })
     .collect()
+}
+
+/// The side of the triangles (`1.0`: the one their normals `faces` point
+/// to, `-1.0`: the other) that is the outside of the surface they make.
+/// Normals usually point out, but a surface may be wound the other way
+/// (a sphere sampled with its parameters swapped): when the faces clearly
+/// point in toward the middle of the surface, the outside is their back.
+fn outer_side(tris: &[[Point3D; 3]], faces: &[Vec3]) -> f64 {
+  let count = (tris.len() * 3) as f64;
+  if count == 0.0 {
+    return 1.0;
+  }
+  let mean = tris.iter().flatten().fold([0.0; 3], |m, p| {
+    [m[0] + p.x / count, m[1] + p.y / count, m[2] + p.z / count]
+  });
+  let (mut toward_out, mut total) = (0.0, 0.0);
+  for (t, face) in tris.iter().zip(faces) {
+    let area = dot(
+      cross(sub(t[1], t[0]), sub(t[2], t[0])),
+      cross(sub(t[1], t[0]), sub(t[2], t[0])),
+    )
+    .sqrt();
+    let c = [
+      (t[0].x + t[1].x + t[2].x) / 3.0 - mean[0],
+      (t[0].y + t[1].y + t[2].y) / 3.0 - mean[1],
+      (t[0].z + t[1].z + t[2].z) / 3.0 - mean[2],
+    ];
+    toward_out += area * dot(c, *face);
+    total += area * dot(c, c).sqrt();
+  }
+  // Only a decided inward winding counts: an open sheet (a plot's
+  // surface) has its faces about square to the way out of its middle.
+  if total > 0.0 && toward_out < -0.5 * total {
+    -1.0
+  } else {
+    1.0
+  }
 }
 
 /// Exact normals of a cylinder (`cone == false`) or cone from `base` to
@@ -729,6 +769,57 @@ mod tests {
       (0, 0, 0)
     });
     assert!(lit.iter().all(|n| n[2] < 0.0), "{lit:?}");
+  }
+
+  /// A closed surface wound inward (its face normals pointing to its
+  /// middle, as a sphere sampled with its parameters the other way round)
+  /// shows the eye the back of its front facets. That is its outside, so
+  /// the facets around the rim are not taken for the silhouette's inner
+  /// slivers and flipped (which lit a ring of front facets in the dark).
+  #[test]
+  fn inward_wound_surfaces_keep_their_front_facets_lit_from_the_front() {
+    // A sphere sampled by longitude `t` and colatitude `p`, each cell
+    // wound `(t, p) → (t + dt, p) → (t + dt, p + dp)`, which points the
+    // face normals inward.
+    let n = 12;
+    let at = |i: usize, j: usize| {
+      let (t, p) = (
+        std::f64::consts::TAU * i as f64 / n as f64,
+        std::f64::consts::PI * j as f64 / n as f64,
+      );
+      Point3D {
+        x: t.cos() * p.sin(),
+        y: t.sin() * p.sin(),
+        z: p.cos(),
+      }
+    };
+    let mut tris = Vec::new();
+    for i in 0..n {
+      for j in 0..n {
+        let (a, b, c, d) =
+          (at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1));
+        if j > 0 {
+          tris.push([a, b, c]);
+        }
+        if j + 1 < n {
+          tris.push([a, c, d]);
+        }
+      }
+    }
+    let mut lit = Vec::new();
+    // The eye looks down from far up the z axis.
+    corner_colors(&tris, None, &|_| [0.0, 0.0, 1.0], |i, n, _| {
+      lit.push((i, n));
+      (0, 0, 0)
+    });
+    // Every facet of the upper half faces the eye; its corners are lit on
+    // the side their own (inward) normals point to, never turned over.
+    for (i, n) in lit {
+      let t = tris[i];
+      if t[0].z + t[1].z + t[2].z > 0.0 {
+        assert!(n[2] < 0.0, "facet {i}: {n:?}");
+      }
+    }
   }
 
   #[test]

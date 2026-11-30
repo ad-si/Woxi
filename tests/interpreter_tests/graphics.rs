@@ -51772,6 +51772,107 @@ mod parametric_plot3d {
     );
   }
 
+  /// A mesh break running through a sampling cell splits the cell along
+  /// the break instead of coloring it whole by its mean point, so the
+  /// shaded bands meet along the mesh line itself (whole cells left the
+  /// bands with jagged, cell-sized edges). The break at 0.3 lies inside
+  /// the first column of cells (samples at 0, 0.5 and 1): every red
+  /// polygon of the extracted complex ends at it and every blue one
+  /// starts there.
+  #[test]
+  fn mesh_shading_splits_cells_along_the_break() {
+    let setup = "g = First[ParametricPlot3D[{u, v, 0}, {u, 0, 1}, {v, 0, 1}, \
+       PlotPoints -> 3, MaxRecursion -> 0, MeshFunctions -> (#1 &), \
+       Mesh -> {{0.3}}, MeshStyle -> None, MeshShading -> {Red, Blue}]]; \
+       xs[c_] := g[[1, Flatten[Cases[g[[2]], {c, Polygon[i_]} :> i, \
+       Infinity]], 1]];";
+    assert_eq!(
+      interpret(&format!(
+        "{setup} {{Min[xs[RGBColor[1., 0., 0.]]], Max[xs[RGBColor[1., 0., 0.]]]}}"
+      ))
+      .unwrap(),
+      "{0., 0.3}"
+    );
+    assert_eq!(
+      interpret(&format!(
+        "{setup} {{Min[xs[RGBColor[0., 0., 1.]]], Max[xs[RGBColor[0., 0., 1.]]]}}"
+      ))
+      .unwrap(),
+      "{0.3, 1.}"
+    );
+  }
+
+  /// The rendered bands end at the break too: the drawn triangles of a
+  /// surface split at 0.3 have corners there, not only at the samples.
+  #[test]
+  fn mesh_shading_rendered_bands_end_at_the_break() {
+    let split = export_svg(
+      "ParametricPlot3D[{u, v, 0}, {u, 0, 1}, {v, 0, 1}, PlotPoints -> 3, \
+       MaxRecursion -> 0, MeshFunctions -> (#1 &), Mesh -> {{0.3}}, \
+       MeshStyle -> None, MeshShading -> {Red, Blue}]",
+    );
+    let whole = export_svg(
+      "ParametricPlot3D[{u, v, 0}, {u, 0, 1}, {v, 0, 1}, PlotPoints -> 3, \
+       MaxRecursion -> 0, MeshStyle -> None, PlotStyle -> Red]",
+    );
+    assert!(
+      split.matches("<polygon").count() > whole.matches("<polygon").count(),
+      "expected the cells the break runs through to be split"
+    );
+  }
+
+  /// Facets colored by `MeshShading` are lit like `PlotStyle` colors, so
+  /// the extracted complex carries no theme material (whose tinted lights
+  /// turned a white band yellow once the plot was shown with `Show`).
+  #[test]
+  fn mesh_shading_complex_has_no_theme_material() {
+    assert_eq!(
+      interpret(
+        "FreeQ[First[ParametricPlot3D[{u, v, 0}, {u, 0, 1}, {v, 0, 1}, \
+         PlotPoints -> 3, MaxRecursion -> 0, MeshFunctions -> (#1 &), \
+         Mesh -> {{0.3}}, MeshStyle -> None, \
+         MeshShading -> {White, Purple}]], Specularity]"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  /// `ViewPoint` turns the eye of the rendered surface: a plane square to
+  /// the line of sight from `Front` is seen face on, so its grid columns
+  /// land on as many distinct screen columns as there are samples.
+  #[test]
+  fn view_point_turns_the_rendered_surface() {
+    let column_count = |svg: &str| {
+      let mut xs: Vec<i64> = svg
+        .split("<polygon points=\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .flat_map(|pts| {
+          pts
+            .split(' ')
+            .filter_map(|p| p.split(',').next()?.parse::<f64>().ok())
+            .collect::<Vec<_>>()
+        })
+        .map(|x| x.round() as i64)
+        .collect();
+      xs.sort_unstable();
+      xs.dedup_by(|a, b| (*a - *b).abs() <= 1);
+      xs.len()
+    };
+    let front = export_svg(
+      "ParametricPlot3D[{u, 0, v}, {u, 0, 1}, {v, 0, 1}, PlotPoints -> 4, \
+       MaxRecursion -> 0, Mesh -> None, Axes -> False, Boxed -> False, \
+       ViewPoint -> Front]",
+    );
+    let default = export_svg(
+      "ParametricPlot3D[{u, 0, v}, {u, 0, 1}, {v, 0, 1}, PlotPoints -> 4, \
+       MaxRecursion -> 0, Mesh -> None, Axes -> False, Boxed -> False]",
+    );
+    assert_eq!(column_count(&front), 4);
+    assert!(column_count(&default) > 4);
+  }
+
   /// `MeshFunctions -> {f}` (a singleton list) must color regions the same
   /// way the bare pure function `MeshFunctions -> f` does.
   #[test]
