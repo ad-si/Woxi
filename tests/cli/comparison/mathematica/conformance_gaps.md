@@ -11362,6 +11362,16 @@ italics too. Whether the front end does the same for a lone Latin letter of
 a label string (the `a` of `"a plot"`) has not been verified against
 `wolframscript`, so Woxi keeps Latin letters in strings upright.
 
+### Greek letters of a `Text`-wrapped string in a notebook output
+
+Saved snapshots of a Manipulate showing `Text[Style[Row[{"θ:", val, …}],
+10]]` above its graphic draw the `θ` of the string in italics. Woxi
+italicizes such a lowercase Greek letter in control captions and choice
+labels (and lone ones in a `PlotLabel` string), but draws the strings of a
+`Text`/`Row` output (and of a graphics `Text` primitive) upright. Not
+verified against `wolframscript`; it is open which forms the front end
+italicizes Greek letters of a string in.
+
 ### A one-letter string subscripted in a graphics label is drawn upright
 
 A saved snapshot of `Graphics[{…, Inset[Style[Column[{Row[{Subscript["ζ",
