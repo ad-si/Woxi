@@ -32533,6 +32533,57 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
+    /// `Axes -> True` on a framed vector or stream plot draws a plain line
+    /// through the origin for each axis whose zero lies in the plot range
+    /// (`{x, y}` picks them separately), underneath the arrows.
+    #[test]
+    fn vector_and_stream_plot_axes_draw_lines_through_the_origin() {
+      clear_state();
+      let lines = |code: &str| {
+        interpret(&format!(
+          "StringCount[ExportString[{code}, \"SVG\"], \"<line\"]"
+        ))
+        .unwrap()
+        .parse::<i64>()
+        .unwrap()
+      };
+      for (plot, range) in [
+        ("VectorPlot[{1, y - x}", "{x, -3, 3}, {y, -2, 2}"),
+        ("StreamPlot[{-y, x}", "{x, -2, 2}, {y, -1, 3}"),
+      ] {
+        let base = lines(&format!("{plot}, {range}]"));
+        assert_eq!(
+          lines(&format!("{plot}, {range}, Axes -> True]")) - base,
+          2,
+          "{plot}"
+        );
+        assert_eq!(
+          lines(&format!("{plot}, {range}, Axes -> {{True, False}}]")) - base,
+          1,
+          "{plot}"
+        );
+        assert_eq!(
+          lines(&format!("{plot}, {range}, Axes -> False]")) - base,
+          0,
+          "{plot}"
+        );
+      }
+      // Neither zero lies within {1, 2} x {1, 2}: no axis is drawn.
+      let away = "VectorPlot[{1, y - x}, {x, 1, 2}, {y, 1, 2}";
+      assert_eq!(
+        lines(&format!("{away}, Axes -> True]")),
+        lines(&format!("{away}]"))
+      );
+      // The axis lines come before (under) the arrows.
+      let svg = export_svg(
+        "VectorPlot[{1, y - x}, {x, -3, 3}, {y, -2, 2}, Axes -> True, \
+         Frame -> False]",
+      );
+      let first_line = svg.find("<line").unwrap();
+      let first_arrow = svg.find("vectors").unwrap();
+      assert!(first_line < first_arrow, "{svg}");
+    }
+
     /// `MaxRecursion -> 0` evaluates only the initial `PlotPoints` grid,
     /// so a body that is costly per point (a numerical integral) stays
     /// fast; the 101 x 101 render grid is interpolated from it.
