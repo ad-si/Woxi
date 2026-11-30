@@ -36257,6 +36257,59 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     }
 
     #[test]
+    fn array_plot_automatic_size_caps_tall_pictures_at_432() {
+      // Regression: an automatically sized tall array was squeezed into a
+      // 360 x 360 square. Like any `Graphics`, it is drawn up to 1.2 × 360
+      // tall, narrowing to keep its shape.
+      let head = |code: &str| {
+        export_svg(code)
+          .lines()
+          .next()
+          .unwrap_or_default()
+          .to_string()
+      };
+      let tall = head("ArrayPlot[Table[Mod[i + j, 2], {i, 28}, {j, 8}]]");
+      assert!(
+        tall.starts_with("<svg width=\"136\" height=\"432\""),
+        "{tall}"
+      );
+      let explicit = head(
+        "ArrayPlot[Table[Mod[i + j, 2], {i, 28}, {j, 8}], \
+         ImageSize -> Automatic]",
+      );
+      assert!(
+        explicit.starts_with("<svg width=\"136\" height=\"432\""),
+        "{explicit}"
+      );
+      let stretched = head(
+        "ArrayPlot[Table[Mod[i + j, 2], {i, 8}, {j, 8}], AspectRatio -> 5]",
+      );
+      assert!(
+        stretched.starts_with("<svg width=\"86\" height=\"432\""),
+        "{stretched}"
+      );
+      // A square or wide array keeps the 360 width.
+      let square = head("ArrayPlot[Table[Mod[i + j, 2], {i, 8}, {j, 8}]]");
+      assert!(square.starts_with("<svg width=\"360\" "), "{square}");
+      let wide = head("ArrayPlot[Table[Mod[i + j, 2], {i, 8}, {j, 28}]]");
+      assert!(wide.starts_with("<svg width=\"360\" "), "{wide}");
+    }
+
+    #[test]
+    fn array_plot_tall_picture_in_row_is_a_quarter_of_432_tall() {
+      // In a `Row` the picture is drawn at a quarter of its standalone
+      // size: a tall array 108 pt high, not squeezed to the 90 pt width.
+      let svg = export_svg(
+        "Row[{ArrayPlot[Table[Mod[i + j, 2], {i, 28}, {j, 8}]], \
+         ArrayPlot[Table[Mod[i + j, 2], {i, 8}, {j, 8}]]}]",
+      );
+      assert!(
+        svg.contains("<svg x=\"0\" y=\"0\" width=\"34\" height=\"108\""),
+        "{svg}"
+      );
+    }
+
+    #[test]
     fn bare_grid_of_pictures_displays_like_exported_grid() {
       // Regression: a `Grid` of pictures without options was displayed
       // (notebook / Studio output) with `GraphicsGrid`'s spacing, a tenth
