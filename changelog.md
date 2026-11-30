@@ -7,6 +7,9 @@
     that opens and closes the section (closed at first unless the second
     argument is `True`), showing its controls only while it is open,
     instead of a plain text row with every control always on screen.
+- `Antialiasing -> False` in a `Graphics` (as a `Style` option or a
+    directive rule in a primitive list) draws the primitives it governs
+    with crisp, unsmoothed edges.
 - `Grid` reads `Alignment -> Decimal` (alone or for a column) as lining
     the numbers up on their decimal points, like the `"."` character
     alignment, and does so for numbers wrapped in a color `Style` too,
