@@ -9226,6 +9226,131 @@ mod graph_data {
       "{True, False, False}"
     );
   }
+
+  // The Knowledgebase embeddings (values as stored in wolframscript's
+  // GraphData snapshots).
+  #[test]
+  fn barbell_family_with_its_embedding() {
+    assert_eq!(
+      interpret("GraphData[{\"Barbell\", 4}, \"EdgeIndices\"]").unwrap(),
+      "{{1, 2}, {1, 3}, {1, 4}, {2, 3}, {2, 4}, {3, 4}, {4, 8}, {5, 6}, \
+       {5, 7}, {5, 8}, {6, 7}, {6, 8}, {7, 8}}"
+    );
+    assert_eq!(
+      interpret("GraphData[{\"Barbell\", 4}, \"VertexCoordinates\"]").unwrap(),
+      "{{0., 1.}, {-1., 0.}, {0., -1.}, {1., 0.}, {3., 1.}, {4., 0.}, \
+       {3., -1.}, {2., 0.}}"
+    );
+    // Every member: two n-cliques plus one bridge of unit length.
+    assert_eq!(
+      interpret(
+        "Table[With[{c = GraphData[{\"Barbell\", n}, \"VertexCoordinates\"]}, \
+         {GraphData[{\"Barbell\", n}, \"EdgeCount\"] == n (n - 1) + 1, \
+          Round[EuclideanDistance[c[[n]], c[[2 n]]], 0.01]}], {n, 3, 6}]"
+      )
+      .unwrap(),
+      "{{True, 1.}, {True, 1.}, {True, 1.}, {True, 1.}}"
+    );
+    assert_eq!(
+      interpret("GraphData[{\"Barbell\", 5}, \"Name\"]").unwrap(),
+      "5\u{2010}barbell graph"
+    );
+  }
+
+  #[test]
+  fn circulant_family_with_its_embedding() {
+    assert_eq!(
+      interpret("GraphData[{\"Circulant\", {7, {1, 2}}}, \"EdgeIndices\"]")
+        .unwrap(),
+      "{{1, 2}, {1, 3}, {1, 6}, {1, 7}, {2, 3}, {2, 4}, {2, 7}, {3, 4}, \
+       {3, 5}, {4, 5}, {4, 6}, {5, 6}, {5, 7}, {6, 7}}"
+    );
+    assert_eq!(
+      interpret(
+        "GraphData[{\"Circulant\", {8, {1, 2, 4}}}, \"VertexCoordinates\"]"
+      )
+      .unwrap(),
+      "{{-0.383, -0.924}, {0.383, -0.924}, {0.924, -0.383}, {0.924, 0.383}, \
+       {0.383, 0.924}, {-0.383, 0.924}, {-0.924, 0.383}, {-0.924, -0.383}}"
+    );
+    assert_eq!(
+      interpret("VertexDegree[GraphData[{\"Circulant\", {9, {1, 2}}}]]")
+        .unwrap(),
+      "{4, 4, 4, 4, 4, 4, 4, 4, 4}"
+    );
+    // Jump 1 alone is the cycle.
+    assert_eq!(
+      interpret(
+        "ToString[GraphData[{\"Circulant\", {6, {1}}}, \"StandardName\"], \
+         InputForm]"
+      )
+      .unwrap(),
+      "{\"Cycle\", 6}"
+    );
+  }
+
+  #[test]
+  fn complete_and_bipartite_embeddings() {
+    assert_eq!(
+      interpret("GraphData[{\"Complete\", 5}, \"VertexCoordinates\"]").unwrap(),
+      "{{0., 1.}, {-0.951, 0.309}, {-0.588, -0.809}, {0.588, -0.809}, \
+       {0.951, 0.309}}"
+    );
+    assert_eq!(
+      interpret(
+        "GraphData[{\"CompleteBipartite\", {2, 4}}, \"VertexCoordinates\"]"
+      )
+      .unwrap(),
+      "{{1., -0.5}, {1., 0.5}, {2., -1.5}, {2., -0.5}, {2., 0.5}, {2., 1.5}}"
+    );
+    assert_eq!(
+      interpret(
+        "GraphData[{\"CompleteBipartite\", {3, 4}}, \"VertexCoordinates\"]"
+      )
+      .unwrap(),
+      "{{1., -1.}, {1., 0.}, {1., 1.}, {2., -1.5}, {2., -0.5}, {2., 0.5}, \
+       {2., 1.5}}"
+    );
+  }
+
+  #[test]
+  fn tabulated_and_named_graphs_with_embeddings() {
+    assert_eq!(
+      interpret(
+        "{GraphData[\"BislitCube\", \"EdgeCount\"], \
+          GraphData[\"BislitCube\", \"VertexCoordinates\"][[3]], \
+          GraphData[\"BislitCube\", \"Planar\"]}"
+      )
+      .unwrap(),
+      "{14, {-0.5, 1.5}, True}"
+    );
+    assert_eq!(
+      interpret(
+        "{GraphData[{\"Configuration\", {{9, 3}, 1}}, \"EdgeCount\"], \
+          VertexDegree[GraphData[{\"Configuration\", {{9, 3}, 1}}]], \
+          GraphData[{\"Configuration\", {{9, 3}, 1}}, \"VertexCoordinates\"][[4]]}"
+      )
+      .unwrap(),
+      "{18, {3, 3, 5, 3, 4, 5, 4, 4, 5}, {1., 0.}}"
+    );
+  }
+
+  // The embedding travels with the graph, so a vertex's coordinates can be
+  // read back with PropertyValue (as Demonstrations that place Locators on
+  // a named graph's vertices do).
+  #[test]
+  fn graph_carries_its_embedding() {
+    assert_eq!(
+      interpret(
+        "g = GraphData[{\"Barbell\", 4}]; \
+         {PropertyValue[{g, 6}, VertexCoordinates], \
+          (Chop /@ PropertyValue[{g, #}, VertexCoordinates]) & /@ \
+            VertexList[g] // Length}"
+      )
+      .unwrap(),
+      "{{4., 0.}, 8}"
+    );
+  }
 }
 
 mod graph_utilities_package {
@@ -10063,6 +10188,64 @@ mod graph_coordinates_3d {
       .unwrap(),
       "2"
     );
+  }
+
+  // The legacy `EdgeRenderingFunction -> f` draws the edge from `u` to `v`
+  // as `f[{pu, pv}, {u, v}]` in place of its tube (in the direction the
+  // edge was given), and `None` leaves the edges out.
+  #[test]
+  fn graph_plot_3d_edge_rendering_function() {
+    assert_eq!(
+      interpret(
+        "g = GraphPlot3D[{a -> b, c -> b}, EdgeRenderingFunction -> (e[#2] &)]; \
+         {Cases[g, _e, Infinity], Length[Cases[g, _Tube, Infinity]]}"
+      )
+      .unwrap(),
+      "{{e[{a, b}], e[{c, b}]}, 0}"
+    );
+    assert_eq!(
+      interpret(
+        "g = GraphPlot3D[{1 -> 2, 2 -> 3}, \
+         EdgeRenderingFunction -> (Cylinder[#1, 0.05] &), \
+         VertexRenderingFunction -> (Sphere[#1, 0.1] &)]; \
+         c = Cases[g, Cylinder[{p_, q_}, r_] :> {p, q, r}, Infinity]; \
+         s = Cases[g, Sphere[p_, r_] :> p, Infinity]; \
+         {Length[c], c[[All, 3]], c[[1, 1]] == s[[1]], c[[1, 2]] == s[[2]], \
+         c[[2, 1]] == s[[2]], c[[2, 2]] == s[[3]]}"
+      )
+      .unwrap(),
+      "{2, {0.05, 0.05}, True, True, True, True}"
+    );
+    assert_eq!(
+      interpret(
+        "g = GraphPlot3D[{1 -> 2, 2 -> 3}, EdgeRenderingFunction -> None]; \
+         {Length[Cases[g, _Tube, Infinity]], \
+         Length[Cases[g, _Sphere, Infinity]], Options[g]}"
+      )
+      .unwrap(),
+      "{0, 3, {Boxed -> False}}"
+    );
+  }
+
+  // Like a `GraphPlot`, a `GraphPlot3D` is laid out with edges 1 long on
+  // average, however many vertices the graph has, so a fixed-size vertex
+  // or edge drawing keeps its proportions.
+  #[test]
+  fn graph_plot_3d_has_unit_mean_edge_length() {
+    for n in [4, 30] {
+      assert_eq!(
+        interpret(&format!(
+          "e = Table[i -> Mod[i, {n}] + 1, {{i, {n}}}]; \
+           g = GraphPlot3D[e, VertexRenderingFunction -> (f[#1] &)]; \
+           p = Cases[g, f[q_] :> q, Infinity]; \
+           Round[Mean[EuclideanDistance[p[[#[[1]]]], p[[#[[2]]]]] & \
+           /@ List @@@ e], 0.001]"
+        ))
+        .unwrap(),
+        "1.",
+        "{n}-cycle"
+      );
+    }
   }
 
   #[test]

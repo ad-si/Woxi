@@ -243,6 +243,9 @@ pub enum ControlState {
     /// The variable holds one point (or `{}` when none is placed), not a
     /// list of points.
     single: bool,
+    /// Which coordinates of each point are still exact integers: Wolfram
+    /// binds `{{-10, 0}, …}` as written until a point is first dragged.
+    exact: Vec<[bool; 2]>,
   },
   /// A `ControlType -> Trigger` control: a play/pause pair sweeping its
   /// variable from `min` toward `max` in `step` increments while the
@@ -413,6 +416,31 @@ impl ControlState {
     true
   }
 
+  /// Moves one coordinate (`axis` 0 or 1) of a Locator's point, which from
+  /// then on binds as a machine real. Returns whether the point exists.
+  pub fn move_locator_point(
+    &mut self,
+    point_idx: usize,
+    axis: u8,
+    value: f64,
+  ) -> bool {
+    let ControlState::Locator { points, exact, .. } = self else {
+      return false;
+    };
+    let Some(point) = points.get_mut(point_idx) else {
+      return false;
+    };
+    if axis == 0 {
+      point.0 = value;
+    } else {
+      point.1 = value;
+    }
+    if let Some(flags) = exact.get_mut(point_idx) {
+      flags[usize::from(axis.min(1))] = false;
+    }
+    true
+  }
+
   /// Removes the point at `point_idx` from a `LocatorAutoCreate` locator.
   /// Returns whether a point was removed: a list at the fewest points its
   /// limits allow stays as it is.
@@ -420,6 +448,7 @@ impl ControlState {
     let ControlState::Locator {
       points,
       point_limits,
+      exact,
       ..
     } = self
     else {
@@ -429,6 +458,9 @@ impl ControlState {
       return false;
     }
     points.remove(point_idx);
+    if point_idx < exact.len() {
+      exact.remove(point_idx);
+    }
     true
   }
 
@@ -522,12 +554,14 @@ impl ControlState {
         points,
         derived,
         single,
+        exact,
         ..
       } => woxi::functions::graphics::locator_binding_code(
         name,
         points,
         derived.as_ref(),
         *single,
+        exact,
       ),
       ControlState::Color { current, .. } => current.clone(),
       // Annotation and button rows bind no variable; never substituted.
@@ -683,6 +717,7 @@ impl ControlState {
       ControlState::Locator {
         points,
         single,
+        exact,
         x_min,
         x_max,
         y_min,
@@ -698,11 +733,17 @@ impl ControlState {
           && let Some(new_points) =
             items.iter().map(as_pair).collect::<Option<Vec<_>>>()
         {
-          *points = if *single {
-            new_points.into_iter().take(1).collect()
+          if *single {
+            *points = new_points.into_iter().take(1).collect();
           } else {
-            new_points
-          };
+            *points = new_points;
+            // A point list written from code is kept as written (`p =
+            // Table[{-10, 0}, {35}]` binds exact zeros) until dragged.
+            *exact = items
+              .iter()
+              .map(woxi::functions::graphics::exact_pair_components)
+              .collect();
+          }
         }
         // As for a 2D slider: a locator can sit anywhere in the picture, so
         // points written from code (a button, a restored value) outside the
@@ -1542,6 +1583,10 @@ pub struct ManipulateState {
   /// Per-control `ControlPlacement -> side` overrides, as `(control name,
   /// side)` (see `ManipulateSpec::control_placements`).
   control_placements: Vec<(String, ControlPlacement)>,
+  /// Per-control `ControlPlacement -> side` of the displays standing in
+  /// for controls, as `(display index, side)` (see
+  /// `ManipulateSpec::display_placements`).
+  display_placements: Vec<(usize, ControlPlacement)>,
   /// The sides `ControlPlacement -> {pos1, pos2, …}` deals out to the
   /// successive panel items (see `ManipulateSpec::successive_placements`).
   successive_placements: Vec<ControlPlacement>,
@@ -1558,6 +1603,9 @@ pub struct ManipulateState {
   /// one item of a panel line (see
   /// `ManipulateSpec::column_stacked_controls`).
   column_stacked_controls: Vec<String>,
+  /// The controls of each framed group of the panel (see
+  /// `ManipulateSpec::framed_control_groups`).
+  framed_control_groups: Vec<Vec<String>>,
   /// `TrackedSymbols :> {…}`: the variables whose change re-runs the body.
   /// A control bound to any other variable still moves, but the rendering
   /// waits for a tracked variable to change. `None` tracks everything.
@@ -1775,7 +1823,60 @@ impl ManipulateState {
           .map(|(_, side)| *side)
       })
       .or_else(|| self.dealt_placement(ctrl_idx))
+      .or_else(|| self.delimiter_placement(ctrl_idx))
       .unwrap_or(self.control_placement)
+  }
+
+  /// The side the panel display `display_idx` (a custom control's built
+  /// widget, see `panel_displays`) is drawn on: its own `ControlPlacement
+  /// -> side` when its spec gives one, else the widget-level side.
+  pub fn display_placement(&self, display_idx: usize) -> ControlPlacement {
+    self
+      .display_placements
+      .iter()
+      .find(|(d, _)| *d == display_idx)
+      .map_or(self.control_placement, |(_, side)| *side)
+  }
+
+  /// Whether the panel display `display_idx` has a `ControlPlacement` of
+  /// its own (see [`Self::display_placement`]).
+  pub fn has_display_placement(&self, display_idx: usize) -> bool {
+    self
+      .display_placements
+      .iter()
+      .any(|(d, _)| *d == display_idx)
+  }
+
+  /// A `Delimiter` closes the group of the panel item before it and so
+  /// stays on that item's side: below the output after a control moved
+  /// there with `ControlPlacement -> Bottom`, say. The item before it is
+  /// the last display standing just before the delimiter, else the
+  /// control before it. `None` when that item keeps the widget-level side.
+  fn delimiter_placement(&self, ctrl_idx: usize) -> Option<ControlPlacement> {
+    if !matches!(self.controls.get(ctrl_idx), Some(ControlState::Divider)) {
+      return None;
+    }
+    if let Some((d, _)) = self
+      .panel_displays
+      .iter()
+      .rev()
+      .find(|(_, at)| *at == ctrl_idx)
+    {
+      return self
+        .display_placements
+        .iter()
+        .find(|(pd, _)| pd == d)
+        .map(|(_, side)| *side);
+    }
+    let prev = self.controls.get(ctrl_idx.checked_sub(1)?)?;
+    if prev.name().is_empty() {
+      return None;
+    }
+    self
+      .control_placements
+      .iter()
+      .find(|(name, _)| name == prev.name())
+      .map(|(_, side)| *side)
   }
 
   /// The side `ControlPlacement -> {pos1, pos2, …}` gives the panel item at
@@ -1798,6 +1899,14 @@ impl ManipulateState {
     let owner = (0..=ctrl_idx).rev().find(|idx| takes_turn(*idx))?;
     let turn = (0..owner).filter(|idx| takes_turn(*idx)).count();
     Some(self.successive_placements[turn % self.successive_placements.len()])
+  }
+
+  /// Whether the panel display with index `display` (a live caption like
+  /// the `" of ", Dynamic[r]` of `Row[{Control[…], " of ", Dynamic[r]}]`)
+  /// stays on the line of the control drawn before it.
+  pub fn display_joins_previous_control(&self, display: usize) -> bool {
+    let key = woxi::functions::graphics::row_joined_display_key(display);
+    self.row_joined_controls.contains(&key)
   }
 
   /// Whether the control at `ctrl_idx` shares a line of the control panel
@@ -1851,6 +1960,20 @@ impl ManipulateState {
           !name.is_empty()
             && self.column_stacked_controls.iter().any(|n| n == name)
         })
+  }
+
+  /// The index of the framed group of the panel (a `Column[{Control[…],
+  /// …}, Frame -> True]`) that the control at `ctrl_idx` belongs to, if
+  /// any. The panel draws one box around each group's rows.
+  pub fn framed_group_of(&self, ctrl_idx: usize) -> Option<usize> {
+    let name = self.controls.get(ctrl_idx)?.name();
+    if name.is_empty() {
+      return None;
+    }
+    self
+      .framed_control_groups
+      .iter()
+      .position(|group| group.iter().any(|n| n == name))
   }
 
   /// The label width, in characters, of each control that shares a line of
@@ -2036,11 +2159,13 @@ impl ManipulateState {
       appearance_none: spec.appearance_none,
       control_placement: spec.control_placement,
       control_placements: spec.control_placements,
+      display_placements: spec.display_placements,
       successive_placements: spec.successive_placements,
       content_width: spec.content_width,
       content_height: spec.content_height,
       row_joined_controls: spec.row_joined_controls,
       column_stacked_controls: spec.column_stacked_controls,
+      framed_control_groups: spec.framed_control_groups,
       tracked_symbols: spec.tracked_symbols,
       animation_var: spec.animation_var,
       animation_rate: spec.animation_rate,
@@ -3986,26 +4111,48 @@ impl ManipulateState {
   /// widens to keep it reachable.
   fn apply_dynamic_corners(&mut self, resolved: &[ResolvedCorner]) {
     for (name, lo, hi) in resolved {
-      let Some(ControlState::Slider2D {
-        x,
-        y,
-        x_min,
-        x_max,
-        y_min,
-        y_max,
-        ..
-      }) = self.controls.iter_mut().find(
-        |c| matches!(c, ControlState::Slider2D { name: n, .. } if n == name),
-      )
+      let Some((x_min, x_max, y_min, y_max, points)) =
+        self.controls.iter_mut().find_map(|c| match c {
+          ControlState::Slider2D {
+            name: n,
+            x,
+            y,
+            x_min,
+            x_max,
+            y_min,
+            y_max,
+            ..
+          } if n == name => Some((x_min, x_max, y_min, y_max, vec![(*x, *y)])),
+          // A multi-point Locator's points all keep their range the same
+          // way (`{{p, pts}, {xMin, yMin}, {xMax, yMax}, Locator}` whose
+          // corners the body computes from the graph it draws).
+          ControlState::Locator {
+            name: n,
+            derived: None,
+            points,
+            x_min,
+            x_max,
+            y_min,
+            y_max,
+            ..
+          } if n == name => Some((x_min, x_max, y_min, y_max, points.clone())),
+          _ => None,
+        })
       else {
         continue;
       };
       let (lo_x, lo_y) = lo.unwrap_or((*x_min, *y_min));
       let (hi_x, hi_y) = hi.unwrap_or((*x_max, *y_max));
-      *x_min = lo_x.min(hi_x).min(*x);
-      *x_max = lo_x.max(hi_x).max(*x);
-      *y_min = lo_y.min(hi_y).min(*y);
-      *y_max = lo_y.max(hi_y).max(*y);
+      *x_min = lo_x.min(hi_x);
+      *x_max = lo_x.max(hi_x);
+      *y_min = lo_y.min(hi_y);
+      *y_max = lo_y.max(hi_y);
+      for (x, y) in points {
+        *x_min = x_min.min(x);
+        *x_max = x_max.max(x);
+        *y_min = y_min.min(y);
+        *y_max = y_max.max(y);
+      }
     }
   }
 
@@ -4363,6 +4510,7 @@ fn controls_from_spec(spec: &ManipulateSpec) -> Vec<ControlState> {
         label,
         derived,
         single,
+        exact,
       } => ControlState::Locator {
         name: name.clone(),
         label: label.clone(),
@@ -4375,6 +4523,7 @@ fn controls_from_spec(spec: &ManipulateSpec) -> Vec<ControlState> {
         point_limits: *point_limits,
         derived: derived.clone(),
         single: *single,
+        exact: exact.clone(),
       },
       ManipulateControl::Trigger {
         name,
@@ -5802,6 +5951,53 @@ mod tests {
         ("p", false),
         ("q", true)
       ]
+    );
+  }
+
+  /// A `Grid` that heads a row of popups with a row of column captions
+  /// keeps those captions side by side on one line, each above its popup,
+  /// rather than stacking every caption on a line of its own.
+  #[test]
+  fn grid_caption_row_heads_its_popups_on_one_line() {
+    let code = r#"Manipulate[
+      {a, b, c},
+      Column[{Grid[{
+        {"", Style["amounts", Bold], ""},
+        {"first", "second", "third"},
+        {Control[{{a, 1, ""}, Range[3], ControlType -> PopupMenu}],
+          Control[{{b, 2, ""}, Range[3], ControlType -> PopupMenu}],
+          Control[{{c, 3, ""}, Range[3], ControlType -> PopupMenu}]}}]}]
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    let rows: Vec<(String, bool)> = state
+      .controls
+      .iter()
+      .enumerate()
+      .map(|(i, c)| {
+        let key = match c {
+          ControlState::Heading { label, .. } => label.clone(),
+          other => other.name().to_string(),
+        };
+        (key, state.joins_previous_control(i))
+      })
+      .collect();
+    let expected = [
+      ("amounts", false),
+      ("first", false),
+      ("second", true),
+      ("third", true),
+      ("a", false),
+      ("b", true),
+      ("c", true),
+    ];
+    assert_eq!(
+      rows,
+      expected
+        .iter()
+        .map(|(k, j)| (k.to_string(), *j))
+        .collect::<Vec<_>>()
     );
   }
 
@@ -8013,6 +8209,41 @@ mod tests {
     );
   }
 
+  /// A custom control moved below the output (`ControlPlacement ->
+  /// Bottom`) draws its widget there, and a `Delimiter` right after it
+  /// stays on that side with it, while the other controls keep the
+  /// widget-level side. Regression: both were drawn above the output.
+  #[test]
+  fn bottom_placed_custom_control_takes_its_delimiter_along() {
+    let code = r#"Manipulate[
+      Length[pts],
+      {{n, 1, "n"}, {1, 2}},
+      {{panel, Null, "points"}, 1,
+        Dynamic[Row[{Button["drop last", pts = Most[pts]]}] &],
+        ControlPlacement -> Bottom},
+      Delimiter,
+      {{pts, {1, 2, 3}}, ControlType -> None}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert_eq!(state.displays.len(), 1);
+    assert!(
+      state.displays[0].starts_with("Row[{\"points\", \" \", Row[{Button["),
+      "the caption leads the widget, got {:?}",
+      state.displays
+    );
+    assert!(state.has_display_placement(0));
+    assert_eq!(state.display_placement(0), ControlPlacement::Bottom);
+    let divider = state
+      .controls
+      .iter()
+      .position(|c| matches!(c, ControlState::Divider))
+      .expect("a Delimiter row");
+    assert_eq!(state.placement_of(divider), ControlPlacement::Bottom);
+    assert_eq!(state.placement_of(0), ControlPlacement::Top);
+  }
+
   /// A custom control whose builder is written after another value and
   /// whose `Dynamic` wrapper carries an option (`{{u, Null, lbl}, 1,
   /// Dynamic[Row[{Button[…], …}]&, SynchronousUpdating -> False]}`) still
@@ -8035,7 +8266,7 @@ mod tests {
       state
         .displays
         .iter()
-        .any(|d| d.starts_with("Row[{Button[\"drop last\"")),
+        .any(|d| d.contains("Row[{Button[\"drop last\"")),
       "the button row must become a display, got {:?}",
       state.displays
     );
@@ -8073,7 +8304,10 @@ mod tests {
       "extracting the spec must not print messages, got {new_messages:?}"
     );
     assert!(
-      spec.displays.iter().any(|d| d == "heldRowsStudio[v, d]"),
+      spec
+        .displays
+        .iter()
+        .any(|d| d.ends_with(" heldRowsStudio[v, d]}]")),
       "the builder call must stay a live display, got {:?}",
       spec.displays
     );
@@ -10471,6 +10705,46 @@ mod tests {
     assert_eq!(audio.mime, "audio/wav");
   }
 
+  /// A pick list whose choices follow a hidden variable the body sets, with
+  /// a live `" of ", Dynamic[r]` caption written after it in one `Row`: the
+  /// caption shows the current count on the pick list's line, and the
+  /// choices grow and shrink with it.
+  #[test]
+  fn live_caption_after_row_pick_list_follows_its_count() {
+    let code = r#"Manipulate[
+      r = If[big, 4, 2]; {r, pick},
+      {{big, False}, {False, True}},
+      Row[{Control[{{pick, 0, "pick"}, Range[0, r], ControlType -> PopupMenu}],
+        Style[" of ", 10], Dynamic[r]}],
+      {{r, 2}, ControlType -> None}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    assert!(state.error.is_none(), "render failed: {:?}", state.error);
+    let caption = state
+      .panel_displays
+      .iter()
+      .map(|(d, _)| *d)
+      .find(|d| state.displays[*d].contains("Dynamic[r]"))
+      .expect("the caption is a panel display");
+    assert!(
+      state.display_joins_previous_control(caption),
+      "the caption stays on the pick list's line"
+    );
+    let choices = |state: &ManipulateState| match state
+      .controls
+      .iter()
+      .find(|c| c.name() == "pick")
+    {
+      Some(ControlState::Discrete { values, .. }) => values.clone(),
+      other => panic!("expected the pick list, got {other:?}"),
+    };
+    assert_eq!(choices(&state), vec!["0", "1", "2"]);
+    state.apply_saved_variables(&[("big".to_string(), "True".to_string())]);
+    assert_eq!(choices(&state), vec!["0", "1", "2", "3", "4"]);
+  }
+
   /// Live counters written between the control specs
   /// (`Row[{Style["left "], Dynamic[left]}]`) are panel rows at their
   /// declared place that follow the state a click changes, and a control
@@ -12396,6 +12670,82 @@ mod mapped_layout_tests {
     assert_eq!(state.controls[idx].current_code(), "{-5., -5.}");
   }
 
+  /// A multi-point `Locator` whose corners are written in hidden variables
+  /// that only the body sets (from the points it places on its first run)
+  /// takes its range from those corners once they are set, not from the
+  /// bounding box of the starting points.
+  #[test]
+  fn multi_point_locator_follows_corners_the_body_computes() {
+    let code = r#"Manipulate[
+      If[p[[1]] === {-10, 0},
+        p[[1 ;; 3]] = {{0, 0}, {2, 0}, {1, 1}};
+        lo = Min[Flatten[p[[1 ;; 3]]]] - 3; hi = Max[Flatten[p[[1 ;; 3]]]] + 3];
+      Graphics[Line[p[[1 ;; 3]]], PlotRange -> {{lo, hi}, {lo, hi}}],
+      {{p, Table[{-10, 0}, {5}]}, {lo, lo}, {hi, hi}, Locator,
+        Appearance -> None},
+      {lo, None}, {hi, None}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state = ManipulateState::from_expr(&expr).expect("build widget");
+    state.reevaluate();
+    assert_eq!(state.error, None);
+    let range = state
+      .controls
+      .iter()
+      .find_map(|c| match c {
+        ControlState::Locator {
+          name,
+          x_min,
+          x_max,
+          y_min,
+          y_max,
+          ..
+        } if name == "p" => Some((*x_min, *x_max, *y_min, *y_max)),
+        _ => None,
+      })
+      .expect("p is a Locator control");
+    // The corners are (-3, -3) and (5, 5); the parked points at x = -10
+    // stay reachable.
+    assert_eq!(range, (-10.0, 5.0, -3.0, 5.0));
+    // The points stay exact until dragged, so the body's `=== {-10, 0}`
+    // test of a parked point keeps matching across re-evaluations.
+    let p = state.controls.iter().position(|c| c.name() == "p").unwrap();
+    assert_eq!(
+      state.controls[p].current_code(),
+      "{{0, 0}, {2, 0}, {1, 1}, {-10, 0}, {-10, 0}}"
+    );
+    assert!(state.controls[p].move_locator_point(0, 1, 0.5));
+    assert_eq!(
+      state.controls[p].current_code(),
+      "{{0, 0.5}, {2, 0}, {1, 1}, {-10, 0}, {-10, 0}}"
+    );
+  }
+
+  /// A button that parks a multi-point Locator's points back at an exact
+  /// sentinel (`p = Table[{-10, 0}, {n}]`) leaves them exact, so a body that
+  /// reloads its points when it sees the sentinel runs that reload.
+  #[test]
+  fn button_reset_of_locator_points_keeps_them_exact() {
+    let code = r#"Manipulate[
+      If[p[[1]] === {-10, 0}, k++; p[[1 ;; 2]] = {{k, 0}, {0, k}}];
+      Graphics[Point[p[[1 ;; 2]]], PlotRange -> 5],
+      {{p, Table[{-10, 0}, {3}]}, {-5, -5}, {5, 5}, Locator},
+      {{k, 0}, None},
+      Button["reload", p = Table[{-10, 0}, {3}]]]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state = ManipulateState::from_expr(&expr).expect("build widget");
+    assert_eq!(state.error, None);
+    let p = state.controls.iter().position(|c| c.name() == "p").unwrap();
+    assert_eq!(
+      state.controls[p].current_code(),
+      "{{1, 0}, {0, 1}, {-10, 0}}"
+    );
+    state.apply_button_action("p = Table[{-10, 0}, {3}]");
+    assert_eq!(
+      state.controls[p].current_code(),
+      "{{2, 0}, {0, 2}, {-10, 0}}"
+    );
+  }
+
   /// A promoted invisible `Locator` keeps its exact initial point, as
   /// Wolfram does, until it is dragged; from then on it holds machine
   /// reals, so integral coordinates bind as `{-1., 2.}` and downstream
@@ -14231,5 +14581,47 @@ mod slider_image_size_tests {
         ("h", None),
       ]
     );
+  }
+}
+
+#[cfg(test)]
+mod framed_group_tests {
+  use super::*;
+
+  /// The controls of each `Column[…, Frame -> True]` share a framed group
+  /// of the panel, which its rows are boxed by; a control outside any such
+  /// column belongs to none, and an `Item[…, ControlPlacement -> Left]`
+  /// moves the whole layout beside the output.
+  #[test]
+  fn framed_columns_group_their_controls() {
+    let expr = woxi::interpret_to_expr(
+      "Manipulate[{a, b, c, d},
+        Item[Grid[{{Column[{
+          Column[{Control[{a, 0, 1}], Control[{b, 0, 1}]}, Frame -> True],
+          Column[{Control[{c, 0, 1}]}, Frame -> True]}]}}],
+          ControlPlacement -> Left],
+        {d, 0, 1}]",
+    )
+    .expect("parse Manipulate expr");
+    let state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    let groups: Vec<Option<usize>> = (0..state.controls.len())
+      .map(|i| state.framed_group_of(i))
+      .collect();
+    assert_eq!(groups, vec![Some(0), Some(0), Some(1), None]);
+    let sides: Vec<ControlPlacement> = (0..state.controls.len())
+      .map(|i| state.placement_of(i))
+      .collect();
+    assert_eq!(
+      sides,
+      vec![
+        ControlPlacement::Left,
+        ControlPlacement::Left,
+        ControlPlacement::Left,
+        ControlPlacement::Top,
+      ]
+    );
+    assert!(state.stacks_under_previous_control(1));
+    assert!(state.stacks_under_previous_control(2));
   }
 }

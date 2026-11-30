@@ -1924,6 +1924,9 @@ pub(crate) struct ExclusionMark {
   pub x: f64,
   pub y_left: f64,
   pub y_right: f64,
+  /// The index of the curve broken there, whose style an
+  /// `ExclusionsStyle -> Automatic` join is drawn in.
+  pub series: usize,
 }
 
 /// Parse an `ExclusionsStyle` value into the styles of the joining line and
@@ -1986,7 +1989,35 @@ fn render_exclusion_marks(
     if !(mark.x > x_min && mark.x < x_max) {
       continue;
     }
-    if let Some(style) = &opts.exclusions_style[0] {
+    if let Some(own_style) = &opts.exclusions_style[0] {
+      // `Automatic` continues the curve across the break in its own
+      // color, thickness, opacity and dashing.
+      let curve_style;
+      let style = if opts.exclusions_follow_curve {
+        curve_style = SeriesStyle {
+          color: Some({
+            let (r, g, b) = series_color(&opts.plot_style, mark.series);
+            WoxiColor::new(
+              f64::from(r) / 255.0,
+              f64::from(g) / 255.0,
+              f64::from(b) / 255.0,
+            )
+          }),
+          thickness: Some(
+            f64::from(series_thickness(
+              &opts.plot_style,
+              mark.series,
+              render_w,
+            )) / scale,
+          ),
+          opacity: Some(series_opacity(&opts.plot_style, mark.series)),
+          dashing: series_dashing(&opts.plot_style, mark.series),
+          ..own_style.clone()
+        };
+        &curve_style
+      } else {
+        own_style
+      };
       let finite = |v: f64| if v.is_nan() { None } else { Some(v) };
       if let (Some(a), Some(b)) = (finite(mark.y_left), finite(mark.y_right)) {
         let (lo, hi) = (a.min(b).max(clip_min), a.max(b).min(clip_max));
@@ -4244,6 +4275,9 @@ pub(crate) struct PlotOptions {
   /// replaces the global `filling`: series without a rule are not filled,
   /// and a series named by several rules gets every one of their fills.
   pub filling_rules: Vec<(usize, FillTarget, Option<FillStyle>)>,
+  /// The `Show` layer of each series (see `PlotSeriesData::layer`); empty
+  /// when every series belongs to one plot.
+  pub series_layers: Vec<usize>,
   /// `Filling -> True`: with several curves, each one is filled to the
   /// next and the last stays unfilled; a lone curve fills to the axis.
   /// Resolved into `filling_rules` by `resolve_successive_filling` once
@@ -4525,6 +4559,9 @@ pub(crate) struct PlotOptions {
   /// curve broken at an exclusion, and of the points marking those ends
   /// (`None`: not drawn).
   pub exclusions_style: [Option<SeriesStyle>; 2],
+  /// `ExclusionsStyle -> Automatic`: the joining line is drawn in the style
+  /// of the curve it bridges rather than a thin black one.
+  pub exclusions_follow_curve: bool,
   /// Where the curves are broken at an exclusion, for `ExclusionsStyle`.
   pub exclusion_marks: Vec<ExclusionMark>,
   /// `PlotMarkers -> …`: the glyph each series' points are drawn with,
@@ -4789,6 +4826,7 @@ impl Default for PlotOptions {
       full_width: false,
       filling: Filling::None,
       filling_rules: Vec::new(),
+      series_layers: Vec::new(),
       filling_successive: false,
       filling_style: None,
       mesh: Mesh::None,
@@ -4878,6 +4916,7 @@ impl Default for PlotOptions {
       clipping_style: [None, None],
       join_across_jumps: false,
       exclusions_style: [None, None],
+      exclusions_follow_curve: false,
       exclusion_marks: Vec::new(),
       plot_markers: Vec::new(),
       default_point_size: None,
@@ -7512,169 +7551,6 @@ fn generate_svg_with_options(
           }
         }
 
-        // Fills lie beneath every curve, whichever series they belong to:
-        // a `Filling -> {2 -> Bottom}` area must not paint over the lines
-        // of the series drawn before it.
-        if !opts.stacked {
-          for (series_idx, points) in all_points.iter().enumerate() {
-            if !resolve_series_joined(opts.joined_per_series.as_deref(), series_idx) {
-              continue;
-            }
-            let (r, g, b) = series_color(&opts.plot_style, series_idx);
-            for (target, fill_style) in series_fills(opts, series_idx) {
-            let paint = fill_paint(fill_style, (r, g, b));
-            match target {
-              FillTarget::Level(level) => {
-                // Fills stop at the plot range, not in its padding.
-                let (fill_min, fill_max) =
-                  opts.curve_clip_y.unwrap_or((y_min, y_max));
-                if let Some(ref_y) = level.reference_y(fill_min, fill_max) {
-                  let fill_segments = clip_segments_to_x_range(
-                    clamp_segments_to_y_range(points, fill_min, fill_max),
-                    x_min,
-                    x_max,
-                  );
-                  for segment in &fill_segments {
-                    if segment.len() < 2 {
-                      continue;
-                    }
-                    // With a `ColorFunction` and no explicit `FillingStyle`
-                    // (unset or `Automatic`), the fill takes the curve's
-                    // colors run by run at full strength (WL paints the
-                    // fill polygons with opaque `VertexColors`). Any given
-                    // `FillingStyle`, even a bare `Opacity[…]`, replaces
-                    // the color function with the plain series color.
-                    let tinted =
-                      curve_color_function(opts, series_idx, color_scale_ranges)
-                        .filter(|_| fill_style.is_none());
-                    let pieces: Vec<(plotters::style::RGBAColor, Vec<(f64, f64)>)> =
-                      match tinted {
-                        Some((cf, cf_scaling, cf_ranges)) if let Some(stops) = color_function_gradient_stops(
-                          segment,
-                          cf,
-                          cf_scaling,
-                          cf_ranges,
-                          opts.log_x,
-                        ) => {
-                          let sentinel =
-                            color_function_gradient_sentinel(cf_gradients.len());
-                          cf_gradients.push(ColorFunctionGradient { sentinel, stops });
-                          let (sr, sg, sb) = sentinel;
-                          vec![(RGBColor(sr, sg, sb).mix(1.0), segment.clone())]
-                        }
-                        Some((cf, cf_scaling, cf_ranges)) => {
-                          let runs = color_function_runs(
-                            segment,
-                            cf,
-                            cf_scaling,
-                            cf_ranges,
-                          );
-                          // Each opaque piece reaches one step into the
-                          // next, which paints over it: abutting pieces
-                          // would leave anti-aliasing seams between them.
-                          let overlaps: Vec<Option<(f64, f64)>> = runs
-                            .iter()
-                            .skip(1)
-                            .map(|(_, next)| next.get(1).copied())
-                            .chain(std::iter::once(None))
-                            .collect();
-                          runs
-                            .into_iter()
-                            .zip(overlaps)
-                            .map(|(((cr, cg, cb), mut run), extra)| {
-                              run.extend(extra);
-                              (RGBColor(cr, cg, cb).mix(1.0), run)
-                            })
-                            .collect()
-                        }
-                        None => vec![(paint, segment.clone())],
-                      };
-                    // `FillingStyle -> {below, above}`: split the area at
-                    // the reference level and paint each side in its color.
-                    let below_paint = fill_style
-                      .filter(|_| tinted.is_none())
-                      .and_then(|fs| fs.below_color.map(|c| (fs, c)))
-                      .map(|(fs, (br, bg, bb))| {
-                        RGBColor(br, bg, bb)
-                          .mix(fs.effective_opacity().unwrap_or(0.2))
-                      });
-                    if let Some(bp) = below_paint {
-                      let (xa, xb) = (segment[0].0, segment[segment.len() - 1].0);
-                      let level = [(xa.min(xb), ref_y), (xa.max(xb), ref_y)];
-                      for (is_above, piece) in
-                        fill_between_polygons_by_side(segment, &level)
-                      {
-                        chart
-                          .draw_series(std::iter::once(Polygon::new(
-                            piece,
-                            if is_above { paint } else { bp },
-                          )))
-                          .map_err(|e| {
-                            InterpreterError::EvaluationError(format!(
-                              "Plot: {e}"
-                            ))
-                          })?;
-                      }
-                      continue;
-                    }
-                    for (piece_paint, piece) in pieces {
-                      if piece.len() < 2 {
-                        continue;
-                      }
-                      chart
-                        .draw_series(AreaSeries::new(
-                          piece.into_iter(),
-                          ref_y,
-                          piece_paint,
-                        ))
-                        .map_err(|e| {
-                          InterpreterError::EvaluationError(format!(
-                            "Plot: {e}"
-                          ))
-                        })?;
-                    }
-                  }
-                }
-              }
-              // `Filling -> {i -> {j}}`: fill the region between this
-              // series and series j over the overlap of their x-domains.
-              FillTarget::Series(target_idx) => {
-                if target_idx != series_idx
-                  && let Some(target) = all_points.get(target_idx)
-                  && let Some(polygon) = fill_between_polygon(points, target)
-                {
-                  let below_paint = fill_style
-                    .and_then(|fs| fs.below_color.map(|c| (fs, c)))
-                    .map(|(fs, (br, bg, bb))| {
-                      RGBColor(br, bg, bb).mix(fs.effective_opacity().unwrap_or(0.2))
-                    });
-                  let pieces = match below_paint {
-                    Some(_) => fill_between_polygons_by_side(points, target),
-                    None => vec![(true, polygon)],
-                  };
-                  for (is_above, piece) in pieces {
-                    let piece_paint = match (is_above, below_paint) {
-                      (false, Some(bp)) => bp,
-                      _ => paint,
-                    };
-                    chart
-                      .draw_series(std::iter::once(Polygon::new(
-                        piece,
-                        piece_paint,
-                      )))
-                      .map_err(|e| {
-                        InterpreterError::EvaluationError(format!(
-                          "Plot: {e}"
-                        ))
-                      })?;
-                  }
-                }
-              }
-            }
-            }
-          }
-        }
-
         // The mesh values, from the range the mesh functions take over all
         // the drawn (clipped) curves.
         let mesh_levels = crate::functions::plot_mesh::mesh_levels(
@@ -7707,430 +7583,613 @@ fn generate_svg_with_options(
         // picture itself, which a letterboxed image does not fill.
         let curve_area_width =
           f64::from(render_width.saturating_sub(letterbox_width));
-        for (series_idx, points) in all_points.iter().enumerate() {
-          let (r, g, b) = series_color(&opts.plot_style, series_idx);
-          let color = RGBColor(r, g, b);
-          let stroke_w =
-            series_thickness(&opts.plot_style, series_idx, curve_area_width);
-          let dashing = series_dashing(&opts.plot_style, series_idx);
-          let (clip_min, clip_max) = opts.curve_clip_y.unwrap_or((y_min, y_max));
-          let segments = clip_segments_to_x_range(
-            clip_segments_to_y_range(
-              split_into_segments(points),
-              clip_min,
-              clip_max,
-              opts.join_across_jumps,
-            ),
-            x_min,
-            x_max,
-          );
-
-          // `ClippingStyle`: where the curve is cut off, a line along the
-          // edge of the plot range stands in for it.
-          if opts.clipping_style.iter().any(Option::is_some)
-            && resolve_series_joined(opts.joined_per_series.as_deref(), series_idx)
-          {
-            for segment in split_into_segments(points) {
-              for (top, from, to) in clipped_edge_runs(&segment, clip_min, clip_max) {
-                let Some(edge) = &opts.clipping_style[usize::from(top)] else {
-                  continue;
-                };
-                let (from, to) = (from.clamp(x_min, x_max), to.clamp(x_min, x_max));
-                if to <= from {
-                  continue;
-                }
-                let level = if top { clip_max } else { clip_min };
-                let (er, eg, eb) = edge
-                  .style
-                  .color
-                  .as_ref()
-                  .map(|c| {
-                    let ch = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-                    (ch(c.r), ch(c.g), ch(c.b))
-                  })
-                  .unwrap_or((r, g, b));
-                let width = edge
-                  .style
-                  .thickness
-                  .map(|t| (t * RESOLUTION_SCALE as f64).round() as u32)
-                  .unwrap_or(stroke_w);
-                // WL dots the line 2.5 pt on, 4.5 pt off with flat ends; the
-                // overlays have round caps, which add the line width to
-                // every dash.
-                let dashes = if edge.dotted {
-                  let w = width as f64 / RESOLUTION_SCALE as f64;
-                  let on = (2.5 - w).max(0.5);
-                  Some(vec![-on, -(7.0 - on)])
-                } else {
-                  edge.style.dashing.clone()
-                };
-                let opacity = edge
-                  .style
-                  .opacity
-                  .unwrap_or_else(|| series_opacity(&opts.plot_style, series_idx));
-                let line = vec![(from, level), (to, level)];
-                match dashes {
-                  Some(dashes) => defer_dashed!(chart, DashedOverlay {
-                    color: (er, eg, eb),
-                    opacity,
-                    stroke_w: width,
-                    dashes,
-                    points: line,
-                    continues: false,
-                  }),
-                  None => {
-                    chart
-                      .draw_series(LineSeries::new(
-                        line,
-                        RGBColor(er, eg, eb).mix(opacity).stroke_width(width),
-                      ))
-                      .map_err(|e| {
-                        InterpreterError::EvaluationError(format!("Plot: {e}"))
-                      })?;
-                  }
-                }
+        // Each plot `Show` merged is a layer of its own, drawn over the
+        // ones before it: a later plot's filling covers the curves of an
+        // earlier one, while within a plot the fills lie beneath every curve.
+        let series_layer =
+          |i: usize| opts.series_layers.get(i).copied().unwrap_or(0);
+        let mut layers: Vec<usize> =
+          (0..all_points.len()).map(series_layer).collect();
+        layers.sort_unstable();
+        layers.dedup();
+        if layers.is_empty() {
+          layers.push(0);
+        }
+        for layer in layers {
+          // Fills lie beneath every curve, whichever series they belong to:
+          // a `Filling -> {2 -> Bottom}` area must not paint over the lines
+          // of the series drawn before it.
+          if !opts.stacked {
+            for (series_idx, points) in all_points.iter().enumerate() {
+              if series_layer(series_idx) != layer {
+                continue;
               }
-            }
-          }
-
-          // Uncertainty bands lie underneath the curve and any filling.
-          // Like the bars, they are parallel to the original data points,
-          // which may differ from the drawn curve (InterpolationOrder).
-          if opts.interval_markers == IntervalMarkers::Bands
-            && let Some(bars) = opts.error_bars.get(series_idx)
-          {
-            let anchor = opts
-              .data_points
-              .get(series_idx)
-              .map(|v| v.as_slice())
-              .unwrap_or(points);
-            draw_interval_band(&mut chart, anchor, bars, color)?;
-          }
-
-          // `ListPlot[…, Joined -> {..., False, ...}]`: this series stays a
-          // scatter of points instead of a connected curve, while sibling
-          // series in the same chart still join.
-          let series_joined =
-            resolve_series_joined(opts.joined_per_series.as_deref(), series_idx);
-          // The mesh points (and `MeshShading` stretches) of the drawn,
-          // clipped curve: a curve leaving the plot range ends there.
-          let curve_mesh = mesh_levels.as_ref().filter(|_| series_joined).map(|levels| {
-            crate::functions::plot_mesh::curve_mesh(
-              &segments,
-              levels,
-              &opts.mesh_functions,
-              opts.mesh_shading.as_ref(),
-              opts.mesh_by_parameter,
-              opts.mesh_open_ends,
-              opts.mesh_parameters.get(series_idx).map_or(&[], |p| p.as_slice()),
-            )
-          });
-
-          if !series_joined {
-            // Capped error bars sit under the points of a scatter series.
-            if matches!(
-              opts.interval_markers,
-              IntervalMarkers::Fences | IntervalMarkers::Bars
-            ) && let Some(bars) = opts.error_bars.get(series_idx)
-            {
-              draw_error_bars(
-                &mut chart,
-                points,
-                bars,
-                opts.interval_markers_color.unwrap_or(color),
-                opts.interval_markers == IntervalMarkers::Fences,
-              )?;
-            }
-            let marker_size =
-              series_point_radius(opts, series_idx, render_width);
-            draw_scatter_series(
-              &mut chart,
-              all_points,
-              series_idx,
-              opts,
-              (r, g, b),
-              marker_size,
-              (x_min, x_max),
-              y_min,
-              y_max,
-            )?;
-          } else {
-            // Draw filled area before the line so the line renders on top.
-            // In stacked mode each band is bounded below by the previous
-            // cumulative curve (or the axis for the first series) and above by
-            // the current one; the bands are disjoint so an opaque polygon fill
-            // renders cleanly. Otherwise fill each segment down to the constant
-            // reference level given by the Filling option.
-            if opts.stacked {
-              let baseline: Vec<(f64, f64)> = if series_idx == 0 {
-                points.iter().map(|&(x, _)| (x, 0.0)).collect()
-              } else {
-                all_points[series_idx - 1].clone()
-              };
-              let mut polygon: Vec<(f64, f64)> = points.to_vec();
-              polygon.extend(baseline.iter().rev().copied());
-              if polygon.len() >= 3 {
-                // WL fills the bands at `Opacity[0.2]`, like any `Filling`.
-                chart
-                  .draw_series(std::iter::once(Polygon::new(
-                    polygon,
-                    RGBColor(r, g, b).mix(0.2),
-                  )))
-                  .map_err(|e| {
-                    InterpreterError::EvaluationError(format!("Plot: {e}"))
-                  })?;
+              if !resolve_series_joined(opts.joined_per_series.as_deref(), series_idx) {
+                continue;
               }
-            }
-
-            // `MeshShading` cuts the curve at its mesh points into
-            // stretches styled in turn; `Automatic` stretches keep the
-            // curve's own style (and `ColorFunction`).
-            let shaded_runs: Vec<(Option<&SeriesStyle>, &[Vec<(f64, f64)>])> =
-              match curve_mesh.as_ref().and_then(|m| m.pieces.as_ref()) {
-                Some(pieces) => pieces
-                  .iter()
-                  .map(|(shade, piece)| {
-                    let style = match shade {
-                      crate::functions::plot_mesh::MeshShade::Style(st) => Some(st.as_ref()),
-                      _ => None,
-                    };
-                    (style, std::slice::from_ref(piece))
-                  })
-                  .collect(),
-                None => vec![(None, segments.as_slice())],
-              };
-            let base_color = color;
-            let base_stroke_w = stroke_w;
-            let base_dashing = dashing.clone();
-            for &(shade, segments) in &shaded_runs {
-              let shade_color = shade.and_then(|st| st.color).map(color_to_rgb8);
-              let (r, g, b) = shade_color.unwrap_or((r, g, b));
-              let color = shade_color
-                .map(|(r, g, b)| RGBColor(r, g, b))
-                .unwrap_or(base_color);
-              let stroke_w = match shade {
-                Some(st) if st.thickness.is_some() => {
-                  series_thickness(
-                    std::slice::from_ref(st),
-                    0,
-                    curve_area_width,
-                  )
-                }
-                _ => base_stroke_w,
-              };
-              let dashing = shade
-                .and_then(|st| st.dashing.clone())
-                .or_else(|| base_dashing.clone());
-              let line_opacity = shade
-                .and_then(|st| st.opacity)
-                .unwrap_or_else(|| series_opacity(&opts.plot_style, series_idx));
-              let color_function =
-                curve_color_function(opts, series_idx, color_scale_ranges)
-                  .filter(|_| shade_color.is_none());
-              if let Some(ref dash_pattern) = dashing {
-                // Defer to a single <polyline stroke-dasharray> per segment,
-                // emitted after the plot is drawn.
-                // A later `ColorFunction` run of a curve picks up the dash
-                // pattern where the run before it left off.
-                let continues_run = shade.is_none()
-                  && opts
-                    .plot_style
-                    .get(series_idx)
-                    .is_some_and(|st| st.continues_previous);
-                for (seg_idx, segment) in segments.iter().enumerate() {
-                  if segment.len() >= 2 {
-                    defer_dashed!(chart, DashedOverlay {
-                      color: (r, g, b),
-                      opacity: line_opacity,
-                      stroke_w,
-                      dashes: dash_pattern.clone(),
-                      points: segment.clone(),
-                      continues: continues_run && seg_idx == 0,
-                    });
-                  }
-                }
-              } else if let Some((cf, cf_scaling, cf_ranges)) = color_function {
-                for segment in segments {
-                  if let Some(stops) = color_function_gradient_stops(
-                    segment,
-                    cf,
-                    cf_scaling,
-                    cf_ranges,
-                    opts.log_x,
-                  ) {
-                    let sentinel =
-                      color_function_gradient_sentinel(cf_gradients.len());
-                    cf_gradients.push(ColorFunctionGradient { sentinel, stops });
-                    let (sr, sg, sb) = sentinel;
-                    chart
-                      .draw_series(LineSeries::new(
-                        segment.iter().copied(),
-                        RGBColor(sr, sg, sb).stroke_width(stroke_w),
-                      ))
-                      .map_err(|e| {
-                        InterpreterError::EvaluationError(format!("Plot: {e}"))
-                      })?;
-                    continue;
-                  }
-                  // Each run reaches one step into the next, which is
-                  // then drawn over it: runs that merely met end to end
-                  // left a notch between their butt-capped strokes
-                  // wherever a thick curve bends.
-                  let mut runs =
-                    color_function_runs(segment, cf, cf_scaling, cf_ranges);
-                  for i in 1..runs.len() {
-                    if let Some(&next) = runs[i].1.get(1) {
-                      runs[i - 1].1.push(next);
+              let (r, g, b) = series_color(&opts.plot_style, series_idx);
+              for (target, fill_style) in series_fills(opts, series_idx) {
+              let paint = fill_paint(fill_style, (r, g, b));
+              match target {
+                FillTarget::Level(level) => {
+                  // Fills stop at the plot range, not in its padding.
+                  let (fill_min, fill_max) =
+                    opts.curve_clip_y.unwrap_or((y_min, y_max));
+                  if let Some(ref_y) = level.reference_y(fill_min, fill_max) {
+                    let fill_segments = clip_segments_to_x_range(
+                      clamp_segments_to_y_range(points, fill_min, fill_max),
+                      x_min,
+                      x_max,
+                    );
+                    for segment in &fill_segments {
+                      if segment.len() < 2 {
+                        continue;
+                      }
+                      // With a `ColorFunction` and no explicit `FillingStyle`
+                      // (unset or `Automatic`), the fill takes the curve's
+                      // colors run by run at full strength (WL paints the
+                      // fill polygons with opaque `VertexColors`). Any given
+                      // `FillingStyle`, even a bare `Opacity[…]`, replaces
+                      // the color function with the plain series color.
+                      let tinted =
+                        curve_color_function(opts, series_idx, color_scale_ranges)
+                          .filter(|_| fill_style.is_none());
+                      let pieces: Vec<(plotters::style::RGBAColor, Vec<(f64, f64)>)> =
+                        match tinted {
+                          Some((cf, cf_scaling, cf_ranges)) if let Some(stops) = color_function_gradient_stops(
+                            segment,
+                            cf,
+                            cf_scaling,
+                            cf_ranges,
+                            opts.log_x,
+                          ) => {
+                            let sentinel =
+                              color_function_gradient_sentinel(cf_gradients.len());
+                            cf_gradients.push(ColorFunctionGradient { sentinel, stops });
+                            let (sr, sg, sb) = sentinel;
+                            vec![(RGBColor(sr, sg, sb).mix(1.0), segment.clone())]
+                          }
+                          Some((cf, cf_scaling, cf_ranges)) => {
+                            let runs = color_function_runs(
+                              segment,
+                              cf,
+                              cf_scaling,
+                              cf_ranges,
+                            );
+                            // Each opaque piece reaches one step into the
+                            // next, which paints over it: abutting pieces
+                            // would leave anti-aliasing seams between them.
+                            let overlaps: Vec<Option<(f64, f64)>> = runs
+                              .iter()
+                              .skip(1)
+                              .map(|(_, next)| next.get(1).copied())
+                              .chain(std::iter::once(None))
+                              .collect();
+                            runs
+                              .into_iter()
+                              .zip(overlaps)
+                              .map(|(((cr, cg, cb), mut run), extra)| {
+                                run.extend(extra);
+                                (RGBColor(cr, cg, cb).mix(1.0), run)
+                              })
+                              .collect()
+                          }
+                          None => vec![(paint, segment.clone())],
+                        };
+                      // `FillingStyle -> {below, above}`: split the area at
+                      // the reference level and paint each side in its color.
+                      let below_paint = fill_style
+                        .filter(|_| tinted.is_none())
+                        .and_then(|fs| fs.below_color.map(|c| (fs, c)))
+                        .map(|(fs, (br, bg, bb))| {
+                          RGBColor(br, bg, bb)
+                            .mix(fs.effective_opacity().unwrap_or(0.2))
+                        });
+                      if let Some(bp) = below_paint {
+                        let (xa, xb) = (segment[0].0, segment[segment.len() - 1].0);
+                        let level = [(xa.min(xb), ref_y), (xa.max(xb), ref_y)];
+                        for (is_above, piece) in
+                          fill_between_polygons_by_side(segment, &level)
+                        {
+                          chart
+                            .draw_series(std::iter::once(Polygon::new(
+                              piece,
+                              if is_above { paint } else { bp },
+                            )))
+                            .map_err(|e| {
+                              InterpreterError::EvaluationError(format!(
+                                "Plot: {e}"
+                              ))
+                            })?;
+                        }
+                        continue;
+                      }
+                      for (piece_paint, piece) in pieces {
+                        if piece.len() < 2 {
+                          continue;
+                        }
+                        chart
+                          .draw_series(AreaSeries::new(
+                            piece.into_iter(),
+                            ref_y,
+                            piece_paint,
+                          ))
+                          .map_err(|e| {
+                            InterpreterError::EvaluationError(format!(
+                              "Plot: {e}"
+                            ))
+                          })?;
+                      }
                     }
                   }
-                  for (run_color, run) in runs {
-                    chart
-                      .draw_series(LineSeries::new(
-                        run,
-                        RGBColor(run_color.0, run_color.1, run_color.2)
-                          .stroke_width(stroke_w),
-                      ))
-                      .map_err(|e| {
-                        InterpreterError::EvaluationError(format!("Plot: {e}"))
-                      })?;
+                }
+                // `Filling -> {i -> {j}}`: fill the region between this
+                // series and series j over the overlap of their x-domains.
+                FillTarget::Series(target_idx) => {
+                  if target_idx != series_idx
+                    && let Some(target) = all_points.get(target_idx)
+                    && let Some(polygon) = fill_between_polygon(points, target)
+                  {
+                    let below_paint = fill_style
+                      .and_then(|fs| fs.below_color.map(|c| (fs, c)))
+                      .map(|(fs, (br, bg, bb))| {
+                        RGBColor(br, bg, bb).mix(fs.effective_opacity().unwrap_or(0.2))
+                      });
+                    let pieces = match below_paint {
+                      Some(_) => fill_between_polygons_by_side(points, target),
+                      None => vec![(true, polygon)],
+                    };
+                    for (is_above, piece) in pieces {
+                      let piece_paint = match (is_above, below_paint) {
+                        (false, Some(bp)) => bp,
+                        _ => paint,
+                      };
+                      chart
+                        .draw_series(std::iter::once(Polygon::new(
+                          piece,
+                          piece_paint,
+                        )))
+                        .map_err(|e| {
+                          InterpreterError::EvaluationError(format!(
+                            "Plot: {e}"
+                          ))
+                        })?;
+                    }
                   }
                 }
-              } else {
-                let line_style = color
-                  .mix(line_opacity)
-                  .stroke_width(stroke_w);
-                for segment in segments {
+              }
+              }
+            }
+          }
+
+          for (series_idx, points) in all_points.iter().enumerate() {
+            if series_layer(series_idx) != layer {
+              continue;
+            }
+            let (r, g, b) = series_color(&opts.plot_style, series_idx);
+            let color = RGBColor(r, g, b);
+            let stroke_w =
+              series_thickness(&opts.plot_style, series_idx, curve_area_width);
+            let dashing = series_dashing(&opts.plot_style, series_idx);
+            let (clip_min, clip_max) = opts.curve_clip_y.unwrap_or((y_min, y_max));
+            let segments = clip_segments_to_x_range(
+              clip_segments_to_y_range(
+                split_into_segments(points),
+                clip_min,
+                clip_max,
+                opts.join_across_jumps,
+              ),
+              x_min,
+              x_max,
+            );
+
+            // `ClippingStyle`: where the curve is cut off, a line along the
+            // edge of the plot range stands in for it.
+            if opts.clipping_style.iter().any(Option::is_some)
+              && resolve_series_joined(opts.joined_per_series.as_deref(), series_idx)
+            {
+              for segment in split_into_segments(points) {
+                for (top, from, to) in clipped_edge_runs(&segment, clip_min, clip_max) {
+                  let Some(edge) = &opts.clipping_style[usize::from(top)] else {
+                    continue;
+                  };
+                  let (from, to) = (from.clamp(x_min, x_max), to.clamp(x_min, x_max));
+                  if to <= from {
+                    continue;
+                  }
+                  let level = if top { clip_max } else { clip_min };
+                  let (er, eg, eb) = edge
+                    .style
+                    .color
+                    .as_ref()
+                    .map(|c| {
+                      let ch = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+                      (ch(c.r), ch(c.g), ch(c.b))
+                    })
+                    .unwrap_or((r, g, b));
+                  let width = edge
+                    .style
+                    .thickness
+                    .map(|t| (t * RESOLUTION_SCALE as f64).round() as u32)
+                    .unwrap_or(stroke_w);
+                  // WL dots the line 2.5 pt on, 4.5 pt off with flat ends; the
+                  // overlays have round caps, which add the line width to
+                  // every dash.
+                  let dashes = if edge.dotted {
+                    let w = width as f64 / RESOLUTION_SCALE as f64;
+                    let on = (2.5 - w).max(0.5);
+                    Some(vec![-on, -(7.0 - on)])
+                  } else {
+                    edge.style.dashing.clone()
+                  };
+                  let opacity = edge
+                    .style
+                    .opacity
+                    .unwrap_or_else(|| series_opacity(&opts.plot_style, series_idx));
+                  let line = vec![(from, level), (to, level)];
+                  match dashes {
+                    Some(dashes) => defer_dashed!(chart, DashedOverlay {
+                      color: (er, eg, eb),
+                      opacity,
+                      stroke_w: width,
+                      dashes,
+                      points: line,
+                      continues: false,
+                    }),
+                    None => {
+                      chart
+                        .draw_series(LineSeries::new(
+                          line,
+                          RGBColor(er, eg, eb).mix(opacity).stroke_width(width),
+                        ))
+                        .map_err(|e| {
+                          InterpreterError::EvaluationError(format!("Plot: {e}"))
+                        })?;
+                    }
+                  }
+                }
+              }
+            }
+
+            // Uncertainty bands lie underneath the curve and any filling.
+            // Like the bars, they are parallel to the original data points,
+            // which may differ from the drawn curve (InterpolationOrder).
+            if opts.interval_markers == IntervalMarkers::Bands
+              && let Some(bars) = opts.error_bars.get(series_idx)
+            {
+              let anchor = opts
+                .data_points
+                .get(series_idx)
+                .map(|v| v.as_slice())
+                .unwrap_or(points);
+              draw_interval_band(&mut chart, anchor, bars, color)?;
+            }
+
+            // `ListPlot[…, Joined -> {..., False, ...}]`: this series stays a
+            // scatter of points instead of a connected curve, while sibling
+            // series in the same chart still join.
+            let series_joined =
+              resolve_series_joined(opts.joined_per_series.as_deref(), series_idx);
+            // The mesh points (and `MeshShading` stretches) of the drawn,
+            // clipped curve: a curve leaving the plot range ends there.
+            let curve_mesh = mesh_levels.as_ref().filter(|_| series_joined).map(|levels| {
+              crate::functions::plot_mesh::curve_mesh(
+                &segments,
+                levels,
+                &opts.mesh_functions,
+                opts.mesh_shading.as_ref(),
+                opts.mesh_by_parameter,
+                opts.mesh_open_ends,
+                opts.mesh_parameters.get(series_idx).map_or(&[], |p| p.as_slice()),
+              )
+            });
+
+            if !series_joined {
+              // Capped error bars sit under the points of a scatter series.
+              if matches!(
+                opts.interval_markers,
+                IntervalMarkers::Fences | IntervalMarkers::Bars
+              ) && let Some(bars) = opts.error_bars.get(series_idx)
+              {
+                draw_error_bars(
+                  &mut chart,
+                  points,
+                  bars,
+                  opts.interval_markers_color.unwrap_or(color),
+                  opts.interval_markers == IntervalMarkers::Fences,
+                )?;
+              }
+              let marker_size =
+                series_point_radius(opts, series_idx, render_width);
+              draw_scatter_series(
+                &mut chart,
+                all_points,
+                series_idx,
+                opts,
+                (r, g, b),
+                marker_size,
+                (x_min, x_max),
+                y_min,
+                y_max,
+              )?;
+            } else {
+              // Draw filled area before the line so the line renders on top.
+              // In stacked mode each band is bounded below by the previous
+              // cumulative curve (or the axis for the first series) and above by
+              // the current one; the bands are disjoint so an opaque polygon fill
+              // renders cleanly. Otherwise fill each segment down to the constant
+              // reference level given by the Filling option.
+              if opts.stacked {
+                let baseline: Vec<(f64, f64)> = if series_idx == 0 {
+                  points.iter().map(|&(x, _)| (x, 0.0)).collect()
+                } else {
+                  all_points[series_idx - 1].clone()
+                };
+                let mut polygon: Vec<(f64, f64)> = points.to_vec();
+                polygon.extend(baseline.iter().rev().copied());
+                if polygon.len() >= 3 {
+                  // WL fills the bands at `Opacity[0.2]`, like any `Filling`.
                   chart
-                    .draw_series(LineSeries::new(segment.iter().copied(), line_style))
+                    .draw_series(std::iter::once(Polygon::new(
+                      polygon,
+                      RGBColor(r, g, b).mix(0.2),
+                    )))
                     .map_err(|e| {
                       InterpreterError::EvaluationError(format!("Plot: {e}"))
                     })?;
                 }
               }
-            }
-          }
 
-          // Error bars from Around data values, on top of the line. They
-          // are parallel to the original data points, which may differ from
-          // the drawn curve (InterpolationOrder).
-          if series_joined
-            && matches!(
-              opts.interval_markers,
-              IntervalMarkers::Fences | IntervalMarkers::Bars
-            )
-            && let Some(bars) = opts.error_bars.get(series_idx)
-          {
-            let anchor = opts
-              .data_points
-              .get(series_idx)
-              .map(|v| v.as_slice())
-              .unwrap_or(points);
-            draw_error_bars(
-              &mut chart,
-              anchor,
-              bars,
-              opts.interval_markers_color.unwrap_or(color),
-              opts.interval_markers == IntervalMarkers::Fences,
-            )?;
-          }
-
-          // Mesh points: every curve point for `Mesh -> All`, the regular
-          // points for `Mesh -> Full`, else where the mesh functions take
-          // their mesh values. They are drawn over every curve.
-          if series_joined && !opts.mesh.is_none() {
-            let in_view = |&(x, y): &(f64, f64)| {
-              marker_in_view(x, y, (x_min, x_max), (y_min, y_max))
-            };
-            let dots: Vec<crate::functions::plot_mesh::MeshDot> = match &opts.mesh {
-              Mesh::All | Mesh::Full => {
-                let src: &[(f64, f64)] = match opts.mesh {
-                  Mesh::Full => opts
-                    .mesh_full_points
-                    .get(series_idx)
-                    .or_else(|| opts.data_points.get(series_idx))
-                    .map(|v| v.as_slice())
-                    .unwrap_or(points),
-                  _ => points,
-                };
-                src
-                  .iter()
-                  .filter(|p| in_view(p))
-                  .map(|&pos| crate::functions::plot_mesh::MeshDot {
-                    pos,
-                    func: 0,
-                    style: None,
-                  })
-                  .collect()
-              }
-              _ => curve_mesh
-                .as_ref()
-                .map(|m| m.dots.iter().filter(|d| in_view(&d.pos)).cloned().collect())
-                .unwrap_or_default(),
-            };
-            let series_style = opts
-              .plot_style
-              .get(series_idx % opts.plot_style.len().max(1));
-            for dot in dots {
-              let mesh_style = opts
-                .mesh_styles
-                .get(dot.func % opts.mesh_styles.len().max(1))
-                .and_then(|s| s.as_ref());
-              let layers = [dot.style.as_ref(), mesh_style];
-              let pick = |f: &dyn Fn(&SeriesStyle) -> Option<f64>| {
-                layers.iter().flatten().find_map(|s| f(s))
-              };
-              // The curve's color (its `ColorFunction` color there),
-              // unless `MeshStyle` or the mesh value's style sets one.
-              let rgb = layers
-                .iter()
-                .flatten()
-                .find_map(|s| s.color)
-                .map(color_to_rgb8)
-                .or_else(|| {
-                  curve_color_function(opts, series_idx, color_scale_ranges)
-                    .and_then(|(cf, cf_scaling, cf_ranges)| {
-                      color_function_rgb(cf, cf_scaling, dot.pos, cf_ranges)
+              // `MeshShading` cuts the curve at its mesh points into
+              // stretches styled in turn; `Automatic` stretches keep the
+              // curve's own style (and `ColorFunction`).
+              let shaded_runs: Vec<(Option<&SeriesStyle>, &[Vec<(f64, f64)>])> =
+                match curve_mesh.as_ref().and_then(|m| m.pieces.as_ref()) {
+                  Some(pieces) => pieces
+                    .iter()
+                    .map(|(shade, piece)| {
+                      let style = match shade {
+                        crate::functions::plot_mesh::MeshShade::Style(st) => Some(st.as_ref()),
+                        _ => None,
+                      };
+                      (style, std::slice::from_ref(piece))
                     })
-                })
-                .unwrap_or((r, g, b));
-              let opacity = pick(&|s| s.opacity)
-                .unwrap_or_else(|| series_opacity(&opts.plot_style, series_idx));
-              // WL 15 draws a curve's mesh points 3 pt across, a list
-              // plot's at its automatic `PointSize`.
-              let size = pick(&|s| s.point_size)
-                .or(series_style.and_then(|s| s.point_size))
-                .or(opts.mesh_point_size)
-                .or(opts.default_point_size);
-              let radius = match size {
-                Some(f) if f > 0.0 => {
-                  (f * render_width as f64 * 0.5).round() as u32
+                    .collect(),
+                  None => vec![(None, segments.as_slice())],
+                };
+              let base_color = color;
+              let base_stroke_w = stroke_w;
+              let base_dashing = dashing.clone();
+              for &(shade, segments) in &shaded_runs {
+                let shade_color = shade.and_then(|st| st.color).map(color_to_rgb8);
+                let (r, g, b) = shade_color.unwrap_or((r, g, b));
+                let color = shade_color
+                  .map(|(r, g, b)| RGBColor(r, g, b))
+                  .unwrap_or(base_color);
+                let stroke_w = match shade {
+                  Some(st) if st.thickness.is_some() => {
+                    series_thickness(
+                      std::slice::from_ref(st),
+                      0,
+                      curve_area_width,
+                    )
+                  }
+                  _ => base_stroke_w,
+                };
+                let dashing = shade
+                  .and_then(|st| st.dashing.clone())
+                  .or_else(|| base_dashing.clone());
+                let line_opacity = shade
+                  .and_then(|st| st.opacity)
+                  .unwrap_or_else(|| series_opacity(&opts.plot_style, series_idx));
+                let color_function =
+                  curve_color_function(opts, series_idx, color_scale_ranges)
+                    .filter(|_| shade_color.is_none());
+                if let Some(ref dash_pattern) = dashing {
+                  // Defer to a single <polyline stroke-dasharray> per segment,
+                  // emitted after the plot is drawn.
+                  // A later `ColorFunction` run of a curve picks up the dash
+                  // pattern where the run before it left off.
+                  let continues_run = shade.is_none()
+                    && opts
+                      .plot_style
+                      .get(series_idx)
+                      .is_some_and(|st| st.continues_previous);
+                  for (seg_idx, segment) in segments.iter().enumerate() {
+                    if segment.len() >= 2 {
+                      defer_dashed!(chart, DashedOverlay {
+                        color: (r, g, b),
+                        opacity: line_opacity,
+                        stroke_w,
+                        dashes: dash_pattern.clone(),
+                        points: segment.clone(),
+                        continues: continues_run && seg_idx == 0,
+                      });
+                    }
+                  }
+                } else if let Some((cf, cf_scaling, cf_ranges)) = color_function {
+                  for segment in segments {
+                    if let Some(stops) = color_function_gradient_stops(
+                      segment,
+                      cf,
+                      cf_scaling,
+                      cf_ranges,
+                      opts.log_x,
+                    ) {
+                      let sentinel =
+                        color_function_gradient_sentinel(cf_gradients.len());
+                      cf_gradients.push(ColorFunctionGradient { sentinel, stops });
+                      let (sr, sg, sb) = sentinel;
+                      chart
+                        .draw_series(LineSeries::new(
+                          segment.iter().copied(),
+                          RGBColor(sr, sg, sb).stroke_width(stroke_w),
+                        ))
+                        .map_err(|e| {
+                          InterpreterError::EvaluationError(format!("Plot: {e}"))
+                        })?;
+                      continue;
+                    }
+                    // Each run reaches one step into the next, which is
+                    // then drawn over it: runs that merely met end to end
+                    // left a notch between their butt-capped strokes
+                    // wherever a thick curve bends.
+                    let mut runs =
+                      color_function_runs(segment, cf, cf_scaling, cf_ranges);
+                    for i in 1..runs.len() {
+                      if let Some(&next) = runs[i].1.get(1) {
+                        runs[i - 1].1.push(next);
+                      }
+                    }
+                    for (run_color, run) in runs {
+                      chart
+                        .draw_series(LineSeries::new(
+                          run,
+                          RGBColor(run_color.0, run_color.1, run_color.2)
+                            .stroke_width(stroke_w),
+                        ))
+                        .map_err(|e| {
+                          InterpreterError::EvaluationError(format!("Plot: {e}"))
+                        })?;
+                    }
+                  }
+                } else {
+                  let line_style = color
+                    .mix(line_opacity)
+                    .stroke_width(stroke_w);
+                  for segment in segments {
+                    chart
+                      .draw_series(LineSeries::new(segment.iter().copied(), line_style))
+                      .map_err(|e| {
+                        InterpreterError::EvaluationError(format!("Plot: {e}"))
+                      })?;
+                  }
                 }
-                Some(p) => (-p * 0.5 * RESOLUTION_SCALE as f64).round() as u32,
-                None => 15 * RESOLUTION_SCALE / 10,
-              };
-              pending_mesh_dots.push((dot.pos, radius, rgb, opacity));
+              }
             }
-          }
 
-          // `PlotMarkers` glyphs sit on the data points of a joined plot,
-          // over the line (a scatter series drew them as its points).
-          if series_joined
-            && let Some(marker) = series_marker(&opts.plot_markers, series_idx)
-          {
-            let marker_src: &[(f64, f64)] = opts
-              .data_points
-              .get(series_idx)
-              .map(|v| v.as_slice())
-              .unwrap_or(points);
-            let c = color.to_rgba();
-            let in_view: Vec<(f64, f64)> = marker_src
-              .iter()
-              .copied()
-              .filter(|&(x, y)| {
+            // Error bars from Around data values, on top of the line. They
+            // are parallel to the original data points, which may differ from
+            // the drawn curve (InterpolationOrder).
+            if series_joined
+              && matches!(
+                opts.interval_markers,
+                IntervalMarkers::Fences | IntervalMarkers::Bars
+              )
+              && let Some(bars) = opts.error_bars.get(series_idx)
+            {
+              let anchor = opts
+                .data_points
+                .get(series_idx)
+                .map(|v| v.as_slice())
+                .unwrap_or(points);
+              draw_error_bars(
+                &mut chart,
+                anchor,
+                bars,
+                opts.interval_markers_color.unwrap_or(color),
+                opts.interval_markers == IntervalMarkers::Fences,
+              )?;
+            }
+
+            // Mesh points: every curve point for `Mesh -> All`, the regular
+            // points for `Mesh -> Full`, else where the mesh functions take
+            // their mesh values. They are drawn over every curve.
+            if series_joined && !opts.mesh.is_none() {
+              let in_view = |&(x, y): &(f64, f64)| {
                 marker_in_view(x, y, (x_min, x_max), (y_min, y_max))
-              })
-              .collect();
-            draw_marker_glyphs(&mut chart, &in_view, marker, (c.0, c.1, c.2))?;
+              };
+              let dots: Vec<crate::functions::plot_mesh::MeshDot> = match &opts.mesh {
+                Mesh::All | Mesh::Full => {
+                  let src: &[(f64, f64)] = match opts.mesh {
+                    Mesh::Full => opts
+                      .mesh_full_points
+                      .get(series_idx)
+                      .or_else(|| opts.data_points.get(series_idx))
+                      .map(|v| v.as_slice())
+                      .unwrap_or(points),
+                    _ => points,
+                  };
+                  src
+                    .iter()
+                    .filter(|p| in_view(p))
+                    .map(|&pos| crate::functions::plot_mesh::MeshDot {
+                      pos,
+                      func: 0,
+                      style: None,
+                    })
+                    .collect()
+                }
+                _ => curve_mesh
+                  .as_ref()
+                  .map(|m| m.dots.iter().filter(|d| in_view(&d.pos)).cloned().collect())
+                  .unwrap_or_default(),
+              };
+              let series_style = opts
+                .plot_style
+                .get(series_idx % opts.plot_style.len().max(1));
+              for dot in dots {
+                let mesh_style = opts
+                  .mesh_styles
+                  .get(dot.func % opts.mesh_styles.len().max(1))
+                  .and_then(|s| s.as_ref());
+                let layers = [dot.style.as_ref(), mesh_style];
+                let pick = |f: &dyn Fn(&SeriesStyle) -> Option<f64>| {
+                  layers.iter().flatten().find_map(|s| f(s))
+                };
+                // The curve's color (its `ColorFunction` color there),
+                // unless `MeshStyle` or the mesh value's style sets one.
+                let rgb = layers
+                  .iter()
+                  .flatten()
+                  .find_map(|s| s.color)
+                  .map(color_to_rgb8)
+                  .or_else(|| {
+                    curve_color_function(opts, series_idx, color_scale_ranges)
+                      .and_then(|(cf, cf_scaling, cf_ranges)| {
+                        color_function_rgb(cf, cf_scaling, dot.pos, cf_ranges)
+                      })
+                  })
+                  .unwrap_or((r, g, b));
+                let opacity = pick(&|s| s.opacity)
+                  .unwrap_or_else(|| series_opacity(&opts.plot_style, series_idx));
+                // WL 15 draws a curve's mesh points 3 pt across, a list
+                // plot's at its automatic `PointSize`.
+                let size = pick(&|s| s.point_size)
+                  .or(series_style.and_then(|s| s.point_size))
+                  .or(opts.mesh_point_size)
+                  .or(opts.default_point_size);
+                let radius = match size {
+                  Some(f) if f > 0.0 => {
+                    (f * render_width as f64 * 0.5).round() as u32
+                  }
+                  Some(p) => (-p * 0.5 * RESOLUTION_SCALE as f64).round() as u32,
+                  None => 15 * RESOLUTION_SCALE / 10,
+                };
+                pending_mesh_dots.push((dot.pos, radius, rgb, opacity));
+              }
+            }
+
+            // `PlotMarkers` glyphs sit on the data points of a joined plot,
+            // over the line (a scatter series drew them as its points).
+            if series_joined
+              && let Some(marker) = series_marker(&opts.plot_markers, series_idx)
+            {
+              let marker_src: &[(f64, f64)] = opts
+                .data_points
+                .get(series_idx)
+                .map(|v| v.as_slice())
+                .unwrap_or(points);
+              let c = color.to_rgba();
+              let in_view: Vec<(f64, f64)> = marker_src
+                .iter()
+                .copied()
+                .filter(|&(x, y)| {
+                  marker_in_view(x, y, (x_min, x_max), (y_min, y_max))
+                })
+                .collect();
+              draw_marker_glyphs(&mut chart, &in_view, marker, (c.0, c.1, c.2))?;
+            }
           }
         }
 
@@ -9434,6 +9493,7 @@ pub(crate) fn build_plot_source(
         mesh_full_points: Vec::new(),
         extra_fills: Vec::new(),
         own_y_range: None,
+        layer: 0,
         continues_previous: plot_style
           .get(i % plot_style.len().max(1))
           .is_some_and(|s| s.continues_previous),
@@ -9516,6 +9576,47 @@ fn shared_style_for_one_function(styles: &[SeriesStyle]) -> Vec<SeriesStyle> {
     shared.color = Some(WoxiColor::new(r, g, b));
   }
   vec![shared]
+}
+
+/// The style of each curve when the curves come in groups (see
+/// [`plot_curve_groups`]): every curve of group `g` takes the `g`-th style
+/// of the `PlotStyle` cycle, and the `g`-th default color unless that
+/// style names a color.
+fn grouped_curve_styles(
+  styles: &[SeriesStyle],
+  groups: &[usize],
+) -> Vec<SeriesStyle> {
+  groups
+    .iter()
+    .map(|&g| {
+      let mut style = if styles.is_empty() {
+        SeriesStyle::default()
+      } else {
+        styles[g % styles.len()].clone()
+      };
+      if style.color.is_none() {
+        let (r, g, b) = PLOT_COLORS_RGB[g % PLOT_COLORS_RGB.len()];
+        style.color = Some(WoxiColor::new(r, g, b));
+      }
+      style
+    })
+    .collect()
+}
+
+/// The group of each curve [`flatten_plot_bodies`] collects from a curve
+/// list: the position of the top-level element it came from, so all the
+/// curves of a nested list `{f1, f2}` in `{{f1, f2}, g}` share group 0.
+fn plot_curve_groups(body: &Expr) -> Vec<usize> {
+  let Expr::List(items) = body else {
+    return Vec::new();
+  };
+  let mut groups = Vec::new();
+  for (g, item) in items.iter().enumerate() {
+    let mut curves = Vec::new();
+    flatten_plot_bodies(item, &mut curves);
+    groups.extend(std::iter::repeat_n(g, curves.len()));
+  }
+  groups
 }
 
 /// With a single series a `PlotStyle` list is one combined style, not a
@@ -10241,6 +10342,7 @@ pub(crate) fn render_merged_plot_source(
   // The first plot's `Filling` option is therefore not applied wholesale:
   // a line shown over filled points stays unfilled.
   opts.filling = Filling::None;
+  opts.series_layers = drawn.iter().map(|s| s.layer).collect();
   opts.filling_rules = drawn
     .iter()
     .enumerate()
@@ -10564,8 +10666,10 @@ pub(crate) enum LegendLayout {
   /// A column beside the plot (the default).
   #[default]
   Column,
-  /// A single row below the plot (`LegendAppearance -> "Row"`).
+  /// A single row beside the plot (`LegendAppearance -> "Row"`).
   Row,
+  /// A single row below the plot (`Placed[labels, Below]`).
+  RowBelow,
 }
 
 /// Where a vertical bar chart draws the labels produced by `LabelingFunction`.
@@ -11323,9 +11427,9 @@ pub(crate) fn generate_bar_svg(
   if has_value_labels && bar_label_placement == BarLabelPlacement::Below {
     bottom_extra += 30.0 * sf;
   }
-  // A `LegendAppearance -> "Row"` legend runs along the bottom edge.
+  // A legend `Placed` below the chart runs along the bottom edge.
   let row_legend =
-    legend_layout == LegendLayout::Row && !chart_legends.is_empty();
+    legend_layout == LegendLayout::RowBelow && !chart_legends.is_empty();
   if row_legend {
     bottom_extra += 30.0 * sf;
   }
@@ -12345,10 +12449,10 @@ pub(crate) fn generate_bar_svg(
       ));
     }
 
-    // `LegendAppearance -> "Row"`: the ChartLegends in a single row below
-    // the plot.
+    // `Placed[labels, Below]`: the ChartLegends in a single row below the
+    // plot.
     if row_legend {
-      let entry_gap = sf * 14.0;
+      let entry_gap = sf * CHART_LEGEND_ROW_GAP;
       let row_width = chart_legends
         .iter()
         .map(|l| chart_legend_entry_width(l) * sf)
@@ -12374,11 +12478,12 @@ pub(crate) fn generate_bar_svg(
   }
 
   if column_legend {
-    buf = crate::functions::chart::with_chart_legend_styled(
+    buf = crate::functions::chart::with_chart_legend_laid_out(
       buf,
       chart_legends,
       legend_color,
       label_bold,
+      legend_layout == LegendLayout::Row,
     );
   }
   Ok(buf)
@@ -12445,6 +12550,49 @@ pub(crate) fn chart_legend_column_svg(
       )
     })
     .collect()
+}
+
+/// The space between two entries of a legend laid out as a row, in points.
+const CHART_LEGEND_ROW_GAP: f64 = 14.0;
+
+/// The width a row of chart legend entries takes beside a chart, including
+/// the space before it and the margin after it, in points times `sf`.
+pub(crate) fn chart_legend_row_width(labels: &[String], sf: f64) -> f64 {
+  let entries = labels
+    .iter()
+    .map(|l| chart_legend_entry_width(l))
+    .sum::<f64>();
+  let gaps = CHART_LEGEND_ROW_GAP * labels.len().saturating_sub(1) as f64;
+  (CHART_LEGEND_LEFT + entries + gaps + CHART_LEGEND_RIGHT) * sf
+}
+
+/// A row of chart legend entries (entry `i` colored `color(i)`) set beside
+/// a chart image whose right edge is at `x`, its swatches vertically
+/// centered like those of [`chart_legend_column_svg`] on `center_y`.
+pub(crate) fn chart_legend_row_svg(
+  labels: &[String],
+  color: impl Fn(usize) -> (u8, u8, u8),
+  x: f64,
+  center_y: f64,
+  sf: f64,
+  bold: bool,
+) -> String {
+  let top = center_y - 1.25 * sf - CHART_LEGEND_SWATCH * sf / 2.0;
+  let (_, _, _, _, text_fill) = plot_theme();
+  let mut entry_x = x + CHART_LEGEND_LEFT * sf;
+  let mut out = String::new();
+  for (i, label) in labels.iter().enumerate() {
+    out.push_str(&chart_legend_entry_svg(
+      label,
+      color(i),
+      (entry_x, top),
+      sf,
+      text_fill,
+      bold,
+    ));
+    entry_x += (chart_legend_entry_width(label) + CHART_LEGEND_ROW_GAP) * sf;
+  }
+  out
 }
 
 /// One chart legend entry (`ChartLegends` / `PlotLegends`): a color swatch
@@ -13772,7 +13920,10 @@ fn inject_legend(
     "#000000"
   };
 
-  let font_size = sf * 14.0;
+  // `LabelStyle -> {FontSize -> n}` sizes the legend text along with the
+  // plot's other labels.
+  let font_size =
+    sf * opts.label_style.and_then(|s| s.font_size).unwrap_or(14.0);
   let line_height = opts
     .plot_legends
     .iter()
@@ -14331,6 +14482,7 @@ pub(crate) fn histogram_plot_source(
       mesh_full_points: Vec::new(),
       extra_fills: Vec::new(),
       own_y_range: None,
+      layer: 0,
       continues_previous: false,
       color_function: None,
       arrowheads: None,
@@ -18811,6 +18963,10 @@ pub(crate) fn apply_common_plot_option(
     }
     "ExclusionsStyle" => {
       plot_opts.exclusions_style = parse_exclusions_style(replacement);
+      plot_opts.exclusions_follow_curve = matches!(
+        evaluate_expr_to_expr(replacement).as_ref().unwrap_or(replacement),
+        Expr::Identifier(s) if s == "Automatic"
+      );
     }
     "PlotLabel" => {
       let val = evaluate_expr_to_expr(replacement)
@@ -20037,6 +20193,10 @@ pub fn plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // several expressions yields a list of lists.
   let mut raw_bodies: Vec<&Expr> = Vec::new();
   flatten_plot_bodies(body, &mut raw_bodies);
+  // The curves an element of the list yields form one group sharing a
+  // style: `Plot[{{f1, f2}, {g1, g2}}, …, PlotStyle -> {Blue, Red}]` draws
+  // `f1` and `f2` blue and `g1` and `g2` red.
+  let curve_groups = plot_curve_groups(body);
 
   // Peel each curve's presentation wrappers (Callout/Labeled/Legended/
   // Highlighted/Tooltip), keeping what they ask for, so the inner function
@@ -20198,6 +20358,7 @@ pub fn plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             x,
             y_left: at(x - eps),
             y_right: at(x + eps),
+            series: all_points.len(),
           }),
       );
     }
@@ -20224,6 +20385,11 @@ pub fn plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       collapse_style_for_single_series(&plot_opts.plot_style);
   } else if body_is_one_function {
     plot_opts.plot_style = shared_style_for_one_function(&plot_opts.plot_style);
+  } else if curve_groups.len() == all_points.len()
+    && curve_groups.windows(2).any(|w| w[0] == w[1])
+  {
+    plot_opts.plot_style =
+      grouped_curve_styles(&plot_opts.plot_style, &curve_groups);
   }
 
   // The automatic y range clips outliers off the drawn curves — unless
@@ -20326,6 +20492,10 @@ pub fn plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     None => (x_min, x_max),
   };
+  // So is a numeric `AxesOrigin` x: an origin left of the domain widens the
+  // range to reach it, so the x axis runs on past the vertical axis.
+  let (x_min, x_max) =
+    include_in_range((x_min, x_max), plot_opts.axes_origin.0);
 
   // WL 15 pads an automatic range by `PlotRangePadding -> {{Scaled[0.02],
   // …}, {Scaled[0.05], …}}`: that fraction of the padded span, i.e. 1/48
@@ -20470,7 +20640,7 @@ pub fn plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // far beyond one edge of the plot range to far beyond the other.
   if auto_exclusions && plot_opts.exclusions_style.iter().any(Option::is_some) {
     let (lo, hi) = plot_opts.curve_clip_y.unwrap_or((y_data_min, y_data_max));
-    for curve in &all_points {
+    for (series, curve) in all_points.iter().enumerate() {
       for pair in curve.windows(2) {
         let ((px, py), (x, y)) = (pair[0], pair[1]);
         if px.is_finite() && x.is_finite() && is_pole_jump(py, y, lo, hi) {
@@ -20478,6 +20648,7 @@ pub fn plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             x: f64::midpoint(px, x),
             y_left: py,
             y_right: y,
+            series,
           });
         }
       }

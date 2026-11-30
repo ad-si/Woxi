@@ -2407,7 +2407,10 @@ fn socket_options(uuid: &str, names: &[String]) -> Expr {
     }
     return Expr::List(Vec::new().into());
   }
-  rules.sort_by(crate::functions::list_helpers_ast::sorting::canonical_cmp);
+  crate::functions::list_helpers_ast::stable_sort_by(
+    &mut rules,
+    crate::functions::list_helpers_ast::sorting::canonical_cmp,
+  );
   Expr::List(rules.into())
 }
 

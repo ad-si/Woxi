@@ -1037,6 +1037,77 @@ mod layout_display {
     assert!(long.1 < short.1, "{aligned:?}");
   }
 
+  /// The x positions of the vertical divider lines of a grid's SVG.
+  fn vertical_divider_xs(svg: &str) -> Vec<f64> {
+    let mut xs: Vec<f64> = svg
+      .match_indices("<line ")
+      .filter_map(|(i, _)| {
+        let tag = &svg[i..i + svg[i..].find('>').unwrap()];
+        let attr = |name: &str| -> f64 {
+          let j = tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+          tag[j..j + tag[j..].find('"').unwrap()].parse().unwrap()
+        };
+        (attr("x1") == attr("x2")).then(|| attr("x1"))
+      })
+      .collect();
+    xs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    xs.dedup();
+    xs
+  }
+
+  /// Regression: `ItemSize -> Scaled[f]` was ignored and every column was
+  /// as wide as its content. In a pane of known width, each column is the
+  /// fraction `f` of that width, so the columns fill the pane.
+  #[test]
+  fn grid_scaled_item_size_takes_fraction_of_pane_width() {
+    let svg = svg_of(
+      "Pane[Grid[{{\"a\", \"b\", \"c\"}}, \
+       ItemSize -> {{Scaled[0.25], Scaled[0.25], Scaled[0.5]}}, \
+       Dividers -> All], ImageSize -> {400, 100}]",
+    );
+    assert_eq!(vertical_divider_xs(&svg), vec![0.0, 100.0, 200.0, 400.0]);
+    // A lone `Scaled` width applies to every column, also for a pane given
+    // a width alone.
+    let svg = svg_of(
+      "Pane[Grid[{{\"a\", \"b\", \"c\"}}, ItemSize -> Scaled[0.2], \
+       Dividers -> All], 300]",
+    );
+    assert_eq!(vertical_divider_xs(&svg), vec![0.0, 60.0, 120.0, 180.0]);
+  }
+
+  /// `Scaled` columns keep their share of the pane even when a picture in
+  /// them is wider, so the columns stay equal as their contents change.
+  #[test]
+  fn grid_scaled_item_size_does_not_grow_with_content() {
+    let svg = svg_of(
+      "Pane[Grid[{{Graphics[Disk[], ImageSize -> 140], \"x\"}}, \
+       ItemSize -> {{Scaled[0.25]}}, Dividers -> All], ImageSize -> {400, 200}]",
+    );
+    assert_eq!(vertical_divider_xs(&svg), vec![0.0, 100.0, 200.0]);
+  }
+
+  /// A grid nested in a cell of a `Scaled` grid does not measure its own
+  /// `Scaled` columns against the enclosing pane, and outside any pane of
+  /// known width a `Scaled` column is sized by its content.
+  #[test]
+  fn grid_scaled_item_size_without_pane_width_follows_content() {
+    let plain = svg_of("Grid[{{\"a\", \"b\"}}, Dividers -> All]");
+    let scaled = svg_of(
+      "Grid[{{\"a\", \"b\"}}, ItemSize -> Scaled[0.5], Dividers -> All]",
+    );
+    assert_eq!(vertical_divider_xs(&scaled), vertical_divider_xs(&plain));
+    let nested = svg_of(
+      "Pane[Grid[{{Grid[{{\"a\", \"b\"}}, ItemSize -> Scaled[0.5]], \"c\"}}, \
+       ItemSize -> Scaled[0.5]], 600]",
+    );
+    let inner = svg_of("Grid[{{\"a\", \"b\"}}, ItemSize -> Scaled[0.5]]");
+    let (inner_w, _) = woxi::functions::graphics::parse_svg_wh(&inner);
+    assert!(
+      nested.contains(&format!("width=\"{inner_w:.1}\"")),
+      "nested grid should keep its content width {inner_w}\n{nested}"
+    );
+  }
+
   /// Regression: text wrapped to a fixed `ItemSize` width lost its leading
   /// space and had runs of spaces collapsed to one.
   #[test]
@@ -2115,6 +2186,110 @@ mod layout_display {
     let svg =
       svg_of("Row[{Underscript[\"0000\", Underscript[\\[UnderBrace], 4]]}]");
     assert!(flat_text(&svg).contains("00004"), "{svg}");
+  }
+
+  /// The curly brace path (four quadratic segments) of an SVG and its
+  /// width, from its first to its last x coordinate.
+  fn brace_path_width(svg: &str) -> f64 {
+    let path = svg
+      .match_indices("<path d=\"M")
+      .map(|(i, _)| &svg[i..i + svg[i..].find("/>").unwrap()])
+      .find(|p| p.matches(" Q ").count() == 4)
+      .unwrap_or_else(|| panic!("no curly brace path: {svg}"));
+    let d = &path[9..path[9..].find('"').unwrap() + 9];
+    let nums: Vec<f64> = d
+      .split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))
+      .filter_map(|t| t.parse().ok())
+      .collect();
+    nums[nums.len() - 2] - nums[0]
+  }
+
+  /// A brace carrying a label (`Underscript[base, Underscript[\[UnderBrace],
+  /// n]]`) is the base of its own script box, so it stretches to the
+  /// label's width, centered on the base, as the notebook draws it — not
+  /// across the whole base. A bare brace still spans its base.
+  #[test]
+  fn labeled_brace_spans_its_label() {
+    let long = "\"abcdefghijklmnopqrstuvwxyz\"";
+    let labeled = brace_path_width(&svg_of(&format!(
+      "Style[Underscript[{long}, Underscript[\\[UnderBrace], 12]], 20]"
+    )));
+    let bare = brace_path_width(&svg_of(&format!(
+      "Style[Underscript[{long}, \\[UnderBrace]], 20]"
+    )));
+    assert!(labeled < bare / 3.0, "labeled {labeled}, bare {bare}");
+    // Overbraces behave the same way.
+    let over = brace_path_width(&svg_of(&format!(
+      "Style[Overscript[{long}, Overscript[\\[OverBrace], 12]], 20]"
+    )));
+    assert!((over - labeled).abs() < 0.5, "over {over}, under {labeled}");
+    // A label wider than its base widens the brace beyond the base.
+    let wide = brace_path_width(&svg_of(
+      "Style[Underscript[\"ab\", Underscript[\\[UnderBrace], \"a long label\"]], 20]",
+    ));
+    assert!(wide > 40.0, "{wide}");
+  }
+
+  /// A brace's label is set one script level below its base (0.7 of the
+  /// base's size), not two levels down.
+  #[test]
+  fn brace_label_is_at_script_size() {
+    for (code, size) in [
+      (
+        "Style[Underscript[\"0000\", Underscript[\\[UnderBrace], 4]], 20]",
+        "14.0",
+      ),
+      (
+        "Style[Overscript[\"0000\", Overscript[\\[OverBrace], 4]], 10]",
+        "7.0",
+      ),
+    ] {
+      let svg = svg_of(code);
+      let at = svg.find(">4</text>").expect("label drawn");
+      let open = svg[..at].rfind("<text").unwrap();
+      assert!(
+        svg[open..at].contains(&format!("font-size=\"{size}\"")),
+        "{code}: {}",
+        &svg[open..at]
+      );
+    }
+  }
+
+  /// The box of an integer of five or more digits in a typeset layout (the
+  /// leading digits and brace labels of a `Row` under a brace) groups its
+  /// digits in threes, like an integer in any other label.
+  #[test]
+  fn integer_tokens_in_brace_layout_group_digits() {
+    let svg = svg_of(
+      "Underscript[Row[{13643, \"\\[Ellipsis]\"}], Underscript[\\[UnderBrace], 5571716]]",
+    );
+    for group in [">13</text>", ">643</text>", ">5</text>", ">571</text>"] {
+      assert!(svg.contains(group), "{group}: {svg}");
+    }
+    // A quoted string of digits is literal text and stays ungrouped.
+    let svg =
+      svg_of("Underscript[\"13643\", Underscript[\\[UnderBrace], \"98765\"]]");
+    assert!(svg.contains(">13643</text>"), "{svg}");
+    assert!(svg.contains(">98765</text>"), "{svg}");
+  }
+
+  /// Regression: in a `Text[…]` label, which sets its items in the
+  /// proportional text face, a digit-grouped integer under a brace was
+  /// still drawn in the monospace face, unlike the text around it.
+  #[test]
+  fn grouped_integer_keeps_the_text_face() {
+    let svg = svg_of(
+      "Style[Text[Row[{\"n = \", Underscript[Row[{13643, \"a\"}], Underscript[\\[UnderBrace], 5571716]]}]], 20]",
+    );
+    for group in [">13</text>", ">643</text>", ">571</text>"] {
+      let at = svg.find(group).unwrap_or_else(|| panic!("{group}: {svg}"));
+      let open = svg[..at].rfind("<text").unwrap();
+      assert!(
+        !svg[open..at].contains("monospace"),
+        "{group} in monospace: {}",
+        &svg[open..at]
+      );
+    }
   }
 
   /// A brace-labeled base in a `Row` sits on the row's text line: the

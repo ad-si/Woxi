@@ -482,6 +482,50 @@ pub fn with_line_width_limit<R>(width: f64, f: impl FnOnce() -> R) -> R {
   result
 }
 
+thread_local! {
+  /// The width, in points, that a `Grid`'s `ItemSize -> Scaled[f]` column
+  /// takes its fraction of: the width of the enclosing `Pane`. `None`
+  /// outside such a box, where the column is sized by its content.
+  static SCALED_ITEM_BASIS: std::cell::Cell<Option<f64>> =
+    const { std::cell::Cell::new(None) };
+}
+
+/// The width a `Scaled` item size is currently measured against.
+pub fn scaled_item_basis() -> Option<f64> {
+  SCALED_ITEM_BASIS.with(std::cell::Cell::get)
+}
+
+/// Runs `f` with `Scaled` grid item sizes measured against `width` points
+/// (or against nothing, for `None`), restoring the previous basis after.
+pub fn with_scaled_item_basis<R>(
+  width: Option<f64>,
+  f: impl FnOnce() -> R,
+) -> R {
+  let width = width.filter(|w| w.is_finite() && *w > 0.0);
+  let _restore =
+    ScaledItemBasisGuard(SCALED_ITEM_BASIS.with(|b| b.replace(width)));
+  f()
+}
+
+/// Restores the `Scaled` item-size basis a [`take_scaled_item_basis`] call
+/// cleared once it goes out of scope.
+pub struct ScaledItemBasisGuard(Option<f64>);
+
+impl Drop for ScaledItemBasisGuard {
+  fn drop(&mut self) {
+    SCALED_ITEM_BASIS.with(|b| b.set(self.0));
+  }
+}
+
+/// The current `Scaled` item-size basis, cleared until the returned guard
+/// is dropped: a grid claims the enclosing pane's width for its own
+/// columns, so a grid nested in one of its cells does not measure against
+/// the pane as well.
+pub fn take_scaled_item_basis() -> (Option<f64>, ScaledItemBasisGuard) {
+  let basis = SCALED_ITEM_BASIS.with(|b| b.replace(None));
+  (basis, ScaledItemBasisGuard(basis))
+}
+
 /// The widest line a list of pictures may currently take.
 pub(crate) fn max_line_width() -> f64 {
   LINE_WIDTH_LIMIT
