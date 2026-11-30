@@ -6532,6 +6532,30 @@ mod graphics {
       );
     }
 
+    /// A number label in a picture is set in thin-space separated blocks of
+    /// three digits once its integer part has five or more digits, as the
+    /// front end typesets it — integers of any size, negative ones and
+    /// reals alike, also inside a `Row`. Shorter numbers stay plain.
+    #[test]
+    fn text_number_labels_group_long_digit_runs() {
+      let svg = export_svg(
+        "Graphics[{Text[1234567, {0, 0}], Text[1234, {0, 1}], \
+         Text[-98765, {1, 1}], Text[2^70, {1, 0}], \
+         Text[12345.5, {0.5, 0.5}], Text[Row[{\"n = \", 123456}], {0.2, 0.2}]}]",
+      );
+      let t = '\u{2009}';
+      for label in [
+        format!(">1{t}234{t}567</text>"),
+        ">1234</text>".to_string(),
+        format!(">-98{t}765</text>"),
+        format!(">1{t}180{t}591{t}620{t}717{t}411{t}303{t}424</text>"),
+        format!(">12{t}345.5</text>"),
+        format!(">n = 123{t}456</text>"),
+      ] {
+        assert!(svg.contains(&label), "missing {label:?} in {svg}");
+      }
+    }
+
     /// A product or power holding scripted symbols inside a `Text` is set on
     /// one line with the scripts shifted, not as the two-line OutputForm box
     /// that printed `Subscript[t, 1]` literally.

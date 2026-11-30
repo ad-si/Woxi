@@ -7995,6 +7995,15 @@ pub(crate) fn graphics_text_content(expr: &Expr) -> String {
         Ok(Expr::String(ref s)) => s.clone(),
         _ => expr_to_string(expr),
       };
+      // A number set as a label reads in thin-space separated blocks of
+      // three digits once its integer part has five or more digits
+      // (`4 663 393 488`), as the front end typesets it in a picture.
+      if matches!(
+        expr,
+        Expr::Integer(_) | Expr::BigInteger(_) | Expr::Real(_)
+      ) {
+        return group_digits_str(&text);
+      }
       typeset_constants_in_text(&text)
     }
   }
