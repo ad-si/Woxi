@@ -11297,6 +11297,43 @@ mod tests {
     assert_eq!(ok, "True", "path length {total}");
   }
 
+  /// A grid editor whose picture is a `Dynamic[EventHandler[Dynamic[…],
+  /// {"MouseClicked" :> …}]]` laid out in a `Column` inside a
+  /// `DynamicModule` (the module's local association holds the grid):
+  /// clicking a cell must run the action with `MousePosition["Graphics"]`
+  /// at the pointer, toggling that cell, and redraw the picture.
+  #[test]
+  fn event_handler_in_dynamic_module_column_toggles_cells() {
+    let code = r#"Manipulate[
+      DynamicModule[{cell = {1, 1}, info},
+        info = <|"m" -> Table[1, {h}, {w}]|>;
+        Column[{
+          Dynamic[EventHandler[
+            Dynamic[ArrayPlot[info["m"], Mesh -> True, ImageSize -> 200]],
+            {"MouseClicked" :> (
+              cell = With[{q = Ceiling /@ MousePosition["Graphics"]},
+                {h - Last[q] + 1, First[q]}];
+              info["m"] = ReplacePart[info["m"],
+                cell -> 1 - info["m"][[First[cell], Last[cell]]]])}]]}]],
+      {{w, 4}, Range[3, 6]},
+      {{h, 3}, Range[2, 5]}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    assert!(state.error.is_none(), "body failed: {:?}", state.error);
+    let region = state.mouse_region.clone().expect("a mouse region");
+    assert_eq!(region.frames.len(), 1, "the grid's drawing area");
+    let svg_before = state.current_svg().unwrap().to_string();
+    let (px, py) = pixel_of(&region, 1.5, 0.5);
+    state.mouse_moved(px, py);
+    state.mouse_down();
+    state.mouse_up();
+    assert!(state.error.is_none(), "click failed: {:?}", state.error);
+    let svg_after = state.current_svg().unwrap().to_string();
+    assert_ne!(svg_after, svg_before, "the clicked cell is redrawn");
+  }
+
   /// `Button[Graphics[…], action]` cells (the shape of a tic-tac-toe style
   /// Demonstration): every enabled cell must be a pressable region of the
   /// picture, pressing one runs that cell's own action on the widget state,

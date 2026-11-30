@@ -43573,10 +43573,25 @@ fn hex_encode(text: &str) -> String {
 /// The marker rectangle for a drawing area at `(left, top)` of size
 /// `w`×`h` showing the coordinate box `bb`, when markers are requested.
 fn plot_frame_marker(bb: &BBox, left: f64, top: f64, w: f64, h: f64) -> String {
+  plot_frame_marker_for_range(
+    (bb.x_min, bb.y_min, bb.x_max, bb.y_max),
+    (left, top, w, h),
+  )
+}
+
+/// The marker rectangle for a drawing area `(left, top, w, h)` (in the
+/// SVG's own coordinates) showing the graphics coordinates `(xmin, ymin,
+/// xmax, ymax)`, when markers are requested (see
+/// [`with_plot_frame_markers`]). Used by renderers that draw a plot
+/// without going through `Graphics` (e.g. `ArrayPlot`).
+pub(crate) fn plot_frame_marker_for_range(
+  (x_min, y_min, x_max, y_max): (f64, f64, f64, f64),
+  (left, top, w, h): (f64, f64, f64, f64),
+) -> String {
   if MARK_PLOT_FRAMES.with(std::cell::Cell::get) == 0 {
     return String::new();
   }
-  let range = format!("{} {} {} {}", bb.x_min, bb.y_min, bb.x_max, bb.y_max);
+  let range = format!("{x_min} {y_min} {x_max} {y_max}");
   format!(
     "<rect id=\"{PLOT_FRAME_ID_PREFIX}{}\" x=\"{left}\" y=\"{top}\" width=\"{w}\" height=\"{h}\" fill=\"#000\" fill-opacity=\"0\"/>\n",
     hex_encode(&range)
