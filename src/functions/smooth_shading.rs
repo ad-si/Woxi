@@ -333,6 +333,65 @@ pub(crate) fn corner_colors(
     .collect()
 }
 
+/// Whether the triangles make a closed surface wound inward: every face
+/// normal pointing in toward its middle rather than out (a sphere sampled
+/// by longitude first). Its facets are lit as seen from outside only once
+/// they are turned over. An open surface (a bowl) has no outside to tell
+/// this way and counts as wound outward.
+pub(crate) fn wound_inward(tris: &[[Point3D; 3]]) -> bool {
+  let count = (tris.len() * 3) as f64;
+  if count == 0.0 || !is_closed(tris) {
+    return false;
+  }
+  let mean = tris.iter().flatten().fold([0.0; 3], |m, p| {
+    [m[0] + p.x / count, m[1] + p.y / count, m[2] + p.z / count]
+  });
+  let (mut toward_out, mut total) = (0.0, 0.0);
+  for t in tris {
+    let normal = cross(sub(t[1], t[0]), sub(t[2], t[0]));
+    let c = [
+      (t[0].x + t[1].x + t[2].x) / 3.0 - mean[0],
+      (t[0].y + t[1].y + t[2].y) / 3.0 - mean[1],
+      (t[0].z + t[1].z + t[2].z) / 3.0 - mean[2],
+    ];
+    // `normal` is as long as twice the triangle's area.
+    toward_out += dot(c, normal);
+    total += dot(normal, normal).sqrt() * dot(c, c).sqrt();
+  }
+  // Only a decided inward winding counts.
+  total > 0.0 && toward_out < -0.5 * total
+}
+
+/// Whether the triangles close up: every edge of a triangle with an area
+/// is shared by exactly two of them. Corners are matched to a millionth of
+/// the surface's extent, so a seam where the sampling wraps around (the
+/// meridian of a sphere at `t = 0` and `t = 2 π`) still closes.
+fn is_closed(tris: &[[Point3D; 3]]) -> bool {
+  let extent = tris.iter().flatten().fold(0.0_f64, |m, p| {
+    m.max(p.x.abs()).max(p.y.abs()).max(p.z.abs())
+  });
+  if extent <= 0.0 || !extent.is_finite() {
+    return false;
+  }
+  let quantum = extent * 1e-6;
+  let key = |p: Point3D| [p.x, p.y, p.z].map(|c| (c / quantum).round() as i64);
+  let mut edges: std::collections::HashMap<([i64; 3], [i64; 3]), usize> =
+    std::collections::HashMap::new();
+  for t in tris {
+    let ks = t.map(key);
+    if ks[0] == ks[1] || ks[1] == ks[2] || ks[0] == ks[2] {
+      continue;
+    }
+    for e in 0..3 {
+      let (a, b) = (ks[e], ks[(e + 1) % 3]);
+      *edges
+        .entry(if a < b { (a, b) } else { (b, a) })
+        .or_default() += 1;
+    }
+  }
+  !edges.is_empty() && edges.values().all(|&n| n == 2)
+}
+
 /// Exact normals of a cylinder (`cone == false`) or cone from `base` to
 /// `tip` with base radius `radius`: radial on the side (tilted by the
 /// cone's slope), the face's own on the flat end caps.
@@ -729,6 +788,51 @@ mod tests {
       (0, 0, 0)
     });
     assert!(lit.iter().all(|n| n[2] < 0.0), "{lit:?}");
+  }
+
+  /// A sphere sampled by longitude `t` and colatitude `p`, each cell
+  /// wound `(t, p) → (t + dt, p) → (t + dt, p + dp)`, which points the
+  /// face normals inward; `flip` winds it the other way.
+  fn sampled_sphere(flip: bool) -> Vec<[Point3D; 3]> {
+    let n = 12;
+    let at = |i: usize, j: usize| {
+      let (t, p) = (
+        std::f64::consts::TAU * i as f64 / n as f64,
+        std::f64::consts::PI * j as f64 / n as f64,
+      );
+      Point3D {
+        x: t.cos() * p.sin(),
+        y: t.sin() * p.sin(),
+        z: p.cos(),
+      }
+    };
+    let mut tris = Vec::new();
+    for i in 0..n {
+      for j in 0..n {
+        let (a, b, c, d) =
+          (at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1));
+        // The cells at the poles keep their degenerate triangle, as the
+        // quads of a plot's sampling grid do.
+        for t in [[a, b, c], [a, c, d]] {
+          tris.push(if flip { [t[0], t[2], t[1]] } else { t });
+        }
+      }
+    }
+    tris
+  }
+
+  /// A closed surface whose faces all point to its middle is told apart
+  /// from one wound outward, its sampling seam and poles notwithstanding;
+  /// an open one (half the sphere, a bowl) never counts as wound inward.
+  #[test]
+  fn closed_surfaces_wound_inward_are_recognized() {
+    assert!(wound_inward(&sampled_sphere(false)));
+    assert!(!wound_inward(&sampled_sphere(true)));
+    let bowl: Vec<_> = sampled_sphere(false)
+      .into_iter()
+      .filter(|t| t.iter().all(|p| p.z <= 1e-9))
+      .collect();
+    assert!(!wound_inward(&bowl));
   }
 
   #[test]

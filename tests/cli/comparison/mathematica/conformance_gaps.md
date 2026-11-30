@@ -4757,6 +4757,11 @@ cut-off vertex after the corner-cut faces (as `{cutFaces, {caps…}}`); the
 geometry is that of a truncation, but the order and nesting of those faces
 have not been checked against wolframscript.
 
+`PolyhedronOperations`Geodesate` lists each face's order-n triangles row by
+row from the face's first corner (a non-triangular face is first fanned into
+triangles to its centroid); the geometry is the projected tessellation, but
+the order of those triangles has not been checked against wolframscript.
+
 `Needs["PolyhedronOperations`"]` does put that context on `$ContextPath` (so a
 bare `Truncate` read afterwards is the package's), but for `Combinatorica`` and
 `HypothesisTesting`` `Needs` does not, so where
@@ -7291,6 +7296,23 @@ bundled set is a `notent` where WL answers. Only the ~760-entry property list
 is likewise abridged: `GraphData["Properties"]` returns the nine properties
 Woxi answers.
 
+Embeddings (`"VertexCoordinates"`, and the `VertexCoordinates` option of
+the returned `Graph`) are carried for `{"Barbell", n}`, `{"Circulant", {n,
+jumps}}`, `{"Complete", n}` with n ≥ 5, `{"CompleteBipartite", {m, k}}`,
+`"BislitCube"` and `{"Configuration", {{9, 3}, 1}}`. The others fall back to
+Woxi's own `GraphEmbedding` layout and the `Graph` carries no coordinates.
+Wolfram rounds its stored circular embeddings to three decimals by hand, not
+consistently (`{"Circulant", {7, {1, 2}}}` stores `{-0.433, -0.901}` and
+`{0.434, -0.901}` for mirror-image vertices), so Woxi's rounded points can
+differ from wolframscript's in the last digit.
+
+The "Is This Graph Planar?" Demonstration also cycles through `{"Cone", …}`,
+`{"Fan", …}`, `{"CompleteTripartite", …}`, `{"Cubic", {8, 3}}`,
+`{"Quartic", {9, k}}`, `{"QueensTour", …}`, `{"Lattice", …}`, `{"Turan",
+…}`, `{"Windmill", …}`, `{"BiggestLittlePolygon", 6}` and `"MoserSpindle"`,
+whose vertex labeling and embeddings are not known here, so those examples
+still answer `notent`.
+
 Classes and indexed entities are not bundled either: `GraphData["Connected",
 ;; 5]` (the first entries of a class), `GraphData[{6, 125}, "Graph",
 "Labeled"]` (the 125th 6-vertex graph) and the `"SpanningTrees"` property all
@@ -7439,7 +7461,9 @@ internal hash order. Woxi keeps input order.
   placements are not reproduced. Small graphs with several cycles now use
   this layout too, including `HypercubeGraph[3]` and the reviewed six-vertex
   `GraphPlot`; they no longer fall back to a circle. `GraphPlot3D` also uses
-  its own deterministic force layout. Its native Wolfram cube orientation
+  its own deterministic force layout, scaled like the 2D spring layouts so
+  its edges are 1 long on average (the 3D scale itself is not verified
+  against wolframscript). Its native Wolfram cube orientation
   is independent of `SeedRandom`; both systems use the same default
   `ViewPoint -> {1.3, -2.4, 2}`.
 - **Disconnected graphs under a named embedding**: `"RadialEmbedding"`
@@ -9867,7 +9891,10 @@ from a stated rule or needs missing machinery:
 - `VectorPlot`: `VectorScaling -> Automatic` lengths follow WL's
   `1/3 + 2/3 (√(1 + 80 s) - 1)/8`; `VectorSizes`, `VectorMarkers` and
   `VectorAspectRatio` are not implemented. The arrowhead shape is
-  Woxi's plain triangle, not WL's curved-back head.
+  Woxi's plain triangle, not WL's curved-back head. The legacy 2D
+  `VectorScale -> s` is ignored: WL then draws each vector at a length
+  proportional to its magnitude in data coordinates (far longer than the
+  default arrows), while Woxi keeps its uniform arrow length.
 - `TimelinePlot`: WL widens the date range so callout boxes fit; Woxi
   keeps the 6% padding. Overlapping callout boxes are not stacked into
   further rows.
@@ -11362,6 +11389,16 @@ italics too. Whether the front end does the same for a lone Latin letter of
 a label string (the `a` of `"a plot"`) has not been verified against
 `wolframscript`, so Woxi keeps Latin letters in strings upright.
 
+### Greek letters of a `Text`-wrapped string in a notebook output
+
+Saved snapshots of a Manipulate showing `Text[Style[Row[{"θ:", val, …}],
+10]]` above its graphic draw the `θ` of the string in italics. Woxi
+italicizes such a lowercase Greek letter in control captions and choice
+labels (and lone ones in a `PlotLabel` string), but draws the strings of a
+`Text`/`Row` output (and of a graphics `Text` primitive) upright. Not
+verified against `wolframscript`; it is open which forms the front end
+italicizes Greek letters of a string in.
+
 ### A one-letter string subscripted in a graphics label is drawn upright
 
 A saved snapshot of `Graphics[{…, Inset[Style[Column[{Row[{Subscript["ζ",
@@ -11689,3 +11726,17 @@ the next), so the column is twice as tall as Woxi's, which keeps
 measure). Not verified against wolframscript or a desktop front end —
 none was available when this was found — so the widths at which the front
 end breaks the line are unknown.
+
+## `VectorScale` of a 2D `VectorPlot` is ignored
+
+```wolfram
+VectorPlot[{1, y - x}, {x, -3, 3}, {y, -3, 3},
+  VectorScale -> {0.025, Automatic, None}]
+```
+
+Woxi draws its default arrow length (`0.9 / max(n, 12)` of the longer side
+for `n` vector points) whatever `VectorScale` says. A published Demonstration
+snapshot shows such arrows at roughly 12 pt in a 345 pt wide frame, shorter
+than Woxi's, but whether `s` is a fraction of the frame, the data range or
+the whole image could not be settled from that picture alone, and no
+wolframscript was available to measure it.

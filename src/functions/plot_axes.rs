@@ -289,6 +289,23 @@ fn major_mark_reach(
     .map_or((major_len, 0.0), |(_, (i, o))| (i * w, o * w))
 }
 
+/// The ` stroke-dasharray=…` attribute of an axis styled with a dashing
+/// directive (`AxesStyle -> Dashed`), or the empty string for a solid one.
+/// Relative dash lengths are fractions of the plotting area's width `w`,
+/// as for the curves; `sf` is the render units per display pixel.
+fn axis_dash_attr(style: Option<&SeriesStyle>, w: f64, sf: f64) -> String {
+  style
+    .and_then(|s| s.dashing.as_ref())
+    .filter(|d| !d.is_empty())
+    .map_or_default(|d| {
+      let lens: Vec<String> = d
+        .iter()
+        .map(|&l| format!("{:.1}", crate::functions::plot::dash_len(l, w, sf)))
+        .collect();
+      format!(" stroke-dasharray=\"{}\"", lens.join(","))
+    })
+}
+
 /// The axis lines, tick marks and tick labels of an unframed plot.
 ///
 /// The x axis runs the full width of the plotting area at `origin.1` and
@@ -333,11 +350,19 @@ pub(crate) fn origin_axes_svg(a: &OriginAxes) -> String {
     let merged = a.ticks_style[i].as_ref().map(|t| SeriesStyle {
       color: t.color.or(axis.and_then(|s| s.color)),
       thickness: t.thickness.or(axis.and_then(|s| s.thickness)),
+      dashing: t
+        .dashing
+        .clone()
+        .or_else(|| axis.and_then(|s| s.dashing.clone())),
       ..t.clone()
     });
     let tick = merged.as_ref().or(axis);
-    let line = style_stroke(axis, a.axis_color, stroke, sf);
-    let mark = style_stroke(tick, a.axis_color, stroke, sf);
+    let with_dash = |style: Option<&SeriesStyle>| {
+      let (color, width) = style_stroke(style, a.axis_color, stroke, sf);
+      (color, width, axis_dash_attr(style, w, sf))
+    };
+    let line = with_dash(axis);
+    let mark = with_dash(tick);
     let fill = a.label_color.map_or_else(
       || style_stroke(tick, a.label_fill, stroke, sf).0,
       str::to_string,
@@ -345,11 +370,11 @@ pub(crate) fn origin_axes_svg(a: &OriginAxes) -> String {
     (line, mark, fill)
   };
   let line = |svg: &mut String,
-              (color, width): &(String, f64),
+              (color, width, dash): &(String, f64, String),
               (x1, y1, x2, y2): (f64, f64, f64, f64)| {
     svg.push_str(&format!(
       "<line x1=\"{x1:.1}\" y1=\"{y1:.1}\" x2=\"{x2:.1}\" y2=\"{y2:.1}\" \
-       stroke=\"{color}\" stroke-width=\"{width:.0}\"/>\n"
+       stroke=\"{color}\" stroke-width=\"{width:.0}\"{dash}/>\n"
     ));
   };
   // `AxesStyle -> Arrowheads[…]`: heads on the axis line, from its low

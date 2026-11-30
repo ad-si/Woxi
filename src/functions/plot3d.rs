@@ -122,6 +122,30 @@ impl Camera {
     }
   }
 
+  /// The eye of a box with the sides `2 ratios`, seen from `view_point`
+  /// (in units of the longest side), orthographically when that point
+  /// lies at infinity.
+  pub(crate) fn for_box_viewed_from(
+    ratios: [f64; 3],
+    view_point: [f64; 3],
+    at_infinity: bool,
+  ) -> Camera {
+    let side = 2.0 * ratios.iter().copied().fold(0.0_f64, f64::max);
+    let [x, y, z] = view_point;
+    let distance = (x * x + y * y + z * z).sqrt();
+    Camera {
+      azimuth: y.atan2(x),
+      elevation: z.atan2(x.hypot(y)),
+      perspective: (!at_infinity && side > 0.0 && side.is_finite()).then_some(
+        Perspective {
+          center: [0.0; 3],
+          distance: distance * side,
+        },
+      ),
+      ..Camera::default()
+    }
+  }
+
   /// The camera frame lights fixed to the view (`ImageScaled`) are placed
   /// in: the screen basis `project` draws with and the direction toward
   /// the viewer. The scene placement defaults to a box of side 2 about
@@ -946,10 +970,100 @@ fn line_draw_bounds(
           }
         }
       }
+      // The samples are a few pixels apart, so a narrow face in front
+      // (one triangle of a face split along its diagonal) can hide a
+      // stretch of the edge between two of them. Every face drawn after
+      // the owner that lies wholly in front of the edge and covers part
+      // of it on screen bounds where it may go.
+      if let Some(floor) = floor.filter(|_| !is_dot) {
+        let (pa, pb) = (project(seg[0], camera), project(seg[1], camera));
+        let (c0, r0) = cell(pa.0.min(pb.0), pa.1.min(pb.1));
+        let (c1, r1) = cell(pa.0.max(pb.0), pa.1.max(pb.1));
+        for r in r0..=r1 {
+          for c in c0..=c1 {
+            let near = &grid[r * cells + c];
+            let start = near.partition_point(|&k| k < floor);
+            for &k in &near[start..] {
+              if k >= first_front {
+                break;
+              }
+              if face_hides_edge(
+                &verts[k],
+                &tris[k].projected,
+                seg,
+                (pa, pb),
+                margin,
+                &toward_viewer,
+              ) {
+                first_front = k;
+                break;
+              }
+            }
+          }
+        }
+      }
       let slot = slot.max(end_slot.max(touch_slot).min(cap));
       (slot.max(ring_slot.min(center_front)), first_front)
     })
     .collect()
+}
+
+/// Whether the face `v` (projected to `projected`) hides part of the edge
+/// `seg` (projected to `screen`): it lies in front of both of its ends,
+/// and the edge runs more than `margin` inside the face on screen
+/// somewhere along its length, not just along its rim.
+fn face_hides_edge(
+  v: &[Point3D; 3],
+  projected: &[(f64, f64); 3],
+  seg: &[Point3D; 2],
+  screen: ((f64, f64), (f64, f64)),
+  margin: f64,
+  toward_viewer: &impl Fn(Point3D) -> [f64; 3],
+) -> bool {
+  let mut n = triangle_normal(v[0], v[1], v[2]);
+  if v_dot(n, toward_viewer(v[0])) < 0.0 {
+    n = [-n[0], -n[1], -n[2]];
+  }
+  let size = (0..3)
+    .map(|e| {
+      let (a, b) = (v[e], v[(e + 1) % 3]);
+      v_len([a.x - b.x, a.y - b.y, a.z - b.z])
+    })
+    .fold(0.0, f64::max);
+  let behind = |m: Point3D| {
+    v_dot(n, [m.x - v[0].x, m.y - v[0].y, m.z - v[0].z])
+      < -1e-2 * size.max(1e-300)
+  };
+  if !(behind(seg[0]) && behind(seg[1])) {
+    return false;
+  }
+  let t = projected;
+  let area = (t[1].0 - t[0].0) * (t[2].1 - t[0].1)
+    - (t[1].1 - t[0].1) * (t[2].0 - t[0].0);
+  if area == 0.0 || !area.is_finite() {
+    return false;
+  }
+  // Signed distance of a screen point inside edge `e` (positive inside).
+  let side = |e: usize, (x, y): (f64, f64)| {
+    let (a, b) = (t[e], t[(e + 1) % 3]);
+    let len = ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt();
+    area.signum() * ((b.0 - a.0) * (y - a.1) - (b.1 - a.1) * (x - a.0))
+      / len.max(1e-300)
+  };
+  // The stretch `lo..hi` of the edge more than `margin` inside every side.
+  let (mut lo, mut hi) = (0.0_f64, 1.0_f64);
+  for e in 0..3 {
+    let (s0, s1) = (side(e, screen.0) - margin, side(e, screen.1) - margin);
+    if s0 <= 0.0 && s1 <= 0.0 {
+      return false;
+    }
+    if s0 < 0.0 {
+      lo = lo.max(s0 / (s0 - s1));
+    } else if s1 < 0.0 {
+      hi = hi.min(s0 / (s0 - s1));
+    }
+  }
+  lo < hi
 }
 
 /// Whether the face `v` lies wholly in front of the point `p` on its
@@ -3273,17 +3387,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // longest side away (orthographically for a point at infinity).
   let camera = match view_point {
     (Some(vp), at_infinity) if vp.iter().any(|c| *c != 0.0) => {
-      let side = 2.0 * box_half.iter().copied().fold(0.0_f64, f64::max);
-      let distance = (vp[0] * vp[0] + vp[1] * vp[1] + vp[2] * vp[2]).sqrt();
-      Camera {
-        azimuth: vp[1].atan2(vp[0]),
-        elevation: vp[2].atan2(vp[0].hypot(vp[1])),
-        perspective: (!at_infinity).then_some(Perspective {
-          center: [0.0; 3],
-          distance: distance * side,
-        }),
-        ..Camera::default()
-      }
+      Camera::for_box_viewed_from(box_half, vp, at_infinity)
     }
     _ => Camera::default(),
   };
@@ -12702,7 +12806,7 @@ fn collect_3d_primitives_styled(
               }
               None => (pts, radii, None),
             };
-            let budget = tube_subdivision_budget(SCENE_TUBE_COUNT.get());
+            let detail = tube_detail(SCENE_TUBE_COUNT.get());
             // At a sharp corner of a polyline Wolfram ends one rounded run
             // and starts the next, so the two overlap in a rounded elbow; a
             // gently bending (sampled) curve stays one mitred tube. A spline
@@ -12718,7 +12822,7 @@ fn collect_3d_primitives_styled(
                 &pts[from..=to],
                 &radii[from..=to],
                 style.caps,
-                budget,
+                detail,
               );
               if let Some(colors) = &colors {
                 for (color, band) in
@@ -12855,7 +12959,24 @@ fn collect_3d_primitives_styled(
                 other => prims.push(other),
               }
             }
-            for (_, (style, tris)) in surfaces {
+            // A closed surface wound inward as a whole (a sphere sampled
+            // by longitude first) is turned over, so its facets are lit as
+            // seen from outside; otherwise the facets along its rim were
+            // taken for the inner side showing past the silhouette and
+            // drawn dark. Its differently styled patches (`MeshShading`
+            // bands) are judged together.
+            let all: Vec<[Point3D; 3]> = surfaces
+              .values()
+              .flat_map(|(_, tris)| tris.iter().map(|&(a, b, c)| [a, b, c]))
+              .collect();
+            let turn_over =
+              crate::functions::smooth_shading::wound_inward(&all);
+            for (_, (style, mut tris)) in surfaces {
+              if turn_over {
+                for (_, b, c) in &mut tris {
+                  std::mem::swap(b, c);
+                }
+              }
               prims.push(Primitive3D::Surface3D {
                 tris,
                 style,
@@ -15095,12 +15216,31 @@ fn arrow3d_head_anchors(
     .collect()
 }
 
+/// How long on screen the cone-shaped head of a 3D line `Arrow` is: a
+/// cone `head_len` pixels long (seen side-on) whose axis projects to
+/// `projected` pixels. Seen at an angle φ to its axis, the cone's outline
+/// runs from the tip over the projected axis (`head_len · sin φ`) and on
+/// over the near half of its foreshortened base ellipse (the base radius
+/// times `cos φ`), so a head pointing at the viewer still shows its round
+/// base. Regression: a Demonstration of arrows slanting along the line of
+/// sight drew every head at its full side-on length, about 1.5 times as
+/// long as Wolfram's foreshortened cones.
+fn cone_head_screen_length(head_len: f64, projected: f64) -> f64 {
+  // The base radius of Wolfram's head, in head lengths (the half width of
+  // its 2D outline).
+  const BASE_RADIUS: f64 = 0.27;
+  let sin = (projected / head_len).clamp(0.0, 1.0);
+  let cos = (1.0 - sin * sin).sqrt();
+  head_len * (sin + BASE_RADIUS * cos)
+}
+
 /// The axis of the head of a line `Arrow` in 3D: from the back of the
 /// head to its tip (the arrow's last point), `len` long along the arrow's
-/// last segment. Wolfram draws that head as its flat 2D arrowhead turned
-/// to face the viewer (see `default_arrowhead_polygon`), as long on screen
-/// as `len` is across the line of sight, whatever the arrow's slant. Like
-/// Wolfram's, the head keeps its size on an arrow shorter than itself.
+/// last segment. Wolfram draws that head as a cone: its outline keeps the
+/// width of a head `len` long across the line of sight, but is
+/// foreshortened along an arrow slanting toward or away from the viewer
+/// (see `cone_head_screen_length`). Like Wolfram's, the head keeps its size
+/// on an arrow shorter than itself.
 /// `None` when the last segment has no length.
 fn arrow3d_head_axis(points: &[Point3D], len: f64) -> Option<[Point3D; 2]> {
   let n = points.len();
@@ -15203,38 +15343,99 @@ thread_local! {
 /// …}]` counts each of its curves (343 of them in one Demonstration, which
 /// the lone-tube budget tessellated into gigabytes of polygons).
 fn count_tubes(expr: &Expr) -> usize {
+  count_tubes_in(expr, false)
+}
+
+/// `count_tubes`, where `indexed` says the primitives sit inside a
+/// `GraphicsComplex`, so a curve may be a list of vertex indices.
+/// Regression: `GraphPlot3D` of a 526-edge graph draws every edge as one
+/// curve of a single `Tube[{{1, 2}, {1, 3}, …}]` over a complex; counted
+/// as one tube, each edge got the lone-tube ring budget and the picture
+/// became a 110 MB SVG.
+fn count_tubes_in(expr: &Expr, indexed: bool) -> usize {
   match expr {
-    Expr::List(items) => items.iter().map(count_tubes).sum(),
+    Expr::List(items) => items.iter().map(|e| count_tubes_in(e, indexed)).sum(),
     Expr::FunctionCall { name, args } if name == "Tube" => {
+      let is_curve = |c: &Expr| match c {
+        // A curve of points.
+        Expr::List(pts) if pts.iter().all(|p| matches!(p, Expr::List(_))) => {
+          true
+        }
+        // A curve of (at least two) vertex indices.
+        Expr::List(ids) if indexed => {
+          ids.len() >= 2 && ids.iter().all(|i| matches!(i, Expr::Integer(_)))
+        }
+        _ => false,
+      };
       match args.first() {
-        // A list of curves, each a list of points.
-        Some(Expr::List(curves))
-          if curves.iter().all(|c| {
-            matches!(c, Expr::List(pts)
-              if pts.iter().all(|p| matches!(p, Expr::List(_))))
-          }) =>
-        {
+        // A list of curves.
+        Some(Expr::List(curves)) if curves.iter().all(is_curve) => {
           curves.len().max(1)
         }
         _ => 1,
       }
     }
-    Expr::FunctionCall { args, .. } => args.iter().map(count_tubes).sum(),
+    Expr::FunctionCall { name, args }
+      if name == "GraphicsComplex" && args.len() >= 2 =>
+    {
+      count_tubes_in(&args[1], true)
+    }
+    Expr::FunctionCall { args, .. } => {
+      args.iter().map(|e| count_tubes_in(e, indexed)).sum()
+    }
     _ => 0,
   }
 }
 
-/// Longitudinal subdivision budget for one `Tube` in a scene with
-/// `tube_count` of them. Regression: a maze Demonstration drew every wall
-/// as a hair-thin `Tube`; the lengthwise ring budget meant for a lone tube
-/// gave each one ~190 rings, tessellating the scene into nearly a million
-/// polygons. In a crowd each tube is only a few pixels wide, so the
-/// depth-sorting seams the budget guards against are imperceptible.
-fn tube_subdivision_budget(tube_count: usize) -> usize {
-  if tube_count <= 8 {
-    MAX_SIDE_SUBDIVISIONS
+/// How finely one `Tube` of a scene is tessellated.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct TubeDetail {
+  /// The most rings its sides are cut into along the whole curve.
+  rings: usize,
+  /// The rings of each rounded end cap.
+  cap_rings: usize,
+  /// The facets around the curve.
+  sides: usize,
+}
+
+/// Tubes up to which a scene draws each of them in full detail.
+const LONE_TUBE_COUNT: usize = 8;
+
+/// Total side rings shared by all `Tube`s of a crowded scene, as
+/// `TOTAL_CYLINDER_RING_BUDGET` is for `Cylinder`s.
+const TOTAL_TUBE_RING_BUDGET: usize = 1500;
+
+/// Tubes from which each one is drawn with the coarsest caps and facets.
+const TUBE_CROWD: usize = 64;
+
+/// The tessellation of one `Tube` in a scene with `tube_count` of them. In
+/// a crowd each tube is only a few pixels wide, so the depth-sorting seams
+/// the fine subdivision guards against, and the facets of its round ends,
+/// are imperceptible. Regressions: a maze Demonstration drew every wall as
+/// a hair-thin `Tube`; the lengthwise ring budget meant for a lone tube gave
+/// each one ~190 rings, tessellating the scene into nearly a million
+/// polygons. A `GraphPlot3D` of a 526-edge graph (one tube per edge) still
+/// drew each edge with two 6-ring, 24-facet hemispheres and 16 side rings,
+/// a 110 MB SVG that the Studio's renderer refused to draw.
+fn tube_detail(tube_count: usize) -> TubeDetail {
+  if tube_count <= LONE_TUBE_COUNT {
+    TubeDetail {
+      rings: MAX_SIDE_SUBDIVISIONS,
+      cap_rings: 6,
+      sides: 24,
+    }
+  } else if tube_count < TUBE_CROWD {
+    TubeDetail {
+      rings: 16,
+      cap_rings: 6,
+      sides: 24,
+    }
   } else {
-    16
+    TubeDetail {
+      rings: (TOTAL_TUBE_RING_BUDGET / tube_count).clamp(2, 16),
+      cap_rings: 2,
+      sides: 12,
+    }
   }
 }
 
@@ -15342,7 +15543,7 @@ fn tessellate_cylinder(
 
 /// Tessellate a tube of the given per-point radii around a polyline.
 ///
-/// Each vertex gets a ring of `TUBE_SIDES` points lying in the plane normal
+/// Each vertex gets a ring of `detail.sides` points lying in the plane normal
 /// to the curve there (the bisector of the two adjacent segments at an
 /// interior vertex), so consecutive segments share a ring and the surface
 /// stays closed through a bend.  The rings are kept aligned by transporting
@@ -15485,9 +15686,10 @@ fn tessellate_tube(
   points: &[Point3D],
   radii: &[f64],
   caps: TubeCaps,
-  max_subdivisions: usize,
+  detail: TubeDetail,
 ) -> Vec<(Point3D, Point3D, Point3D)> {
-  const TUBE_SIDES: usize = 24;
+  let tube_sides = detail.sides;
+  let max_subdivisions = detail.rings;
   if points.len() < 2 {
     return vec![];
   }
@@ -15613,10 +15815,10 @@ fn tessellate_tube(
                  binormal: (f64, f64, f64),
                  phase: f64|
    -> Vec<Point3D> {
-    (0..TUBE_SIDES)
+    (0..tube_sides)
       .map(|k| {
         let a =
-          2.0 * std::f64::consts::PI * k as f64 / TUBE_SIDES as f64 + phase;
+          2.0 * std::f64::consts::PI * k as f64 / tube_sides as f64 + phase;
         let (c, s) = (a.cos() * radius, a.sin() * radius);
         Point3D {
           x: center.x + c * normal.0 + s * binormal.0,
@@ -15697,7 +15899,9 @@ fn tessellate_tube(
       let steps = side_subdivision_steps(
         seg_len,
         r.max(r_next),
-        TUBE_SIDES / 8,
+        // The aspect is measured against a 24-facet circumference, so the
+        // ring count does not depend on how many facets are drawn.
+        3,
         max_steps,
       );
       for s in 1..steps {
@@ -15719,7 +15923,7 @@ fn tessellate_tube(
   // hemisphere of no height).
   if caps != TubeCaps::Open && !closed {
     let flat_caps = caps == TubeCaps::Flat;
-    let cap_rings: usize = if flat_caps { 1 } else { 6 };
+    let cap_rings: usize = if flat_caps { 1 } else { detail.cap_rings };
     let cap = |ring: &[Point3D], center: Point3D, out: (f64, f64, f64)| {
       (1..=cap_rings)
         .map(|j| {
@@ -15755,8 +15959,8 @@ fn tessellate_tube(
   let degenerate = |a: &Point3D, b: &Point3D| norm(sub(a, b)) < 1e-12;
   let mut tris = Vec::new();
   for i in 0..rings.len() - 1 {
-    for k in 0..TUBE_SIDES {
-      let k2 = (k + 1) % TUBE_SIDES;
+    for k in 0..tube_sides {
+      let k2 = (k + 1) % tube_sides;
       let (a, b) = (rings[i][k], rings[i][k2]);
       let (c, d) = (rings[i + 1][k2], rings[i + 1][k]);
       if !degenerate(&a, &b) {
@@ -18620,8 +18824,8 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     /// its position along it. Translucent pieces of one polyline drawn in
     /// a row are joined back into a single stroke (see `emit_edge_run`).
     piece_of: Option<(usize, usize)>,
-    /// The head of a 3D line `Arrow` rather than a line piece: Wolfram's
-    /// flat 2D arrowhead filled in `color`, facing the viewer, along the
+    /// The head of a 3D line `Arrow` rather than a line piece: the outline
+    /// of Wolfram's cone-shaped arrowhead filled in `color`, along the
     /// `endpoints` (the back of the head to its tip; see
     /// [`arrow3d_head_axis`]). It takes the same draw order as a line
     /// piece, so an opaque surface in front of it hides it.
@@ -18767,7 +18971,7 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       };
       let width = style.thickness.unwrap_or(DEFAULT_LINE_3D_WIDTH);
       if let Primitive3D::Arrow3D { points, .. } = prim {
-        // Arrowhead: Wolfram's flat 2D head facing the viewer.
+        // Arrowhead: the outline of Wolfram's cone-shaped head.
         // `Arrowheads[s]` (default a twentieth) is its length as a
         // fraction of the diagonal of the scene's box.
         for (segment, size) in arrow3d_head_anchors(
@@ -18973,9 +19177,10 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         };
         if head_len.is_finite() && head_len > 0.0 {
           let pts: Vec<String> =
-            crate::functions::graphics::default_arrowhead_polygon(
+            crate::functions::graphics::stretched_arrowhead_polygon(
               (ex1, ey1),
               dir,
+              cone_head_screen_length(head_len, d),
               head_len,
             )
             .into_iter()
@@ -27863,7 +28068,7 @@ fn discrete_plot3d_options(
       && matches!(o, Expr::Rule { replacement, .. }
         if matches!(replacement.as_ref(), Expr::Identifier(v) if v == "False")))
   });
-  merged.sort_by(|a, b| {
+  crate::functions::list_helpers_ast::stable_sort_by(&mut merged, |a, b| {
     crate::functions::list_helpers_ast::sorting::canonical_cmp(
       &key(a).map_or(Expr::Integer(0), Expr::Identifier),
       &key(b).map_or(Expr::Integer(0), Expr::Identifier),
@@ -28865,6 +29070,9 @@ struct RegionPiece {
   points: Vec<(f64, f64, f64)>,
   /// The parameters `(u, v)` of each outline point.
   params: Vec<(f64, f64)>,
+  /// The `MeshShading` region (counted from the lowest break up) the
+  /// piece lies in, when the piece is one band of a cell the mesh splits.
+  shade: Option<usize>,
 }
 
 /// Whether all four corners of the sampling cell `(i, j)` are present.
@@ -28956,6 +29164,7 @@ fn clip_parametric_cells(
             cell: (i, j),
             points,
             params,
+            shade: None,
           });
         }
         if let [a, b] = cut[..]
@@ -28967,6 +29176,140 @@ fn clip_parametric_cells(
     }
   }
   (pieces, cuts)
+}
+
+/// Splits the sampling cells of a parametric surface that a mesh break
+/// runs through into one piece per `MeshShading` band, the way Wolfram cuts
+/// a mesh-shaded surface along its mesh lines instead of coloring whole
+/// cells (which would leave the bands with jagged, cell-sized edges).
+/// The mesh function `value_at` is taken to vary linearly along each cell
+/// edge, so a break crosses an edge where the corner values bracket it;
+/// the crossing is placed on the surface at the interpolated parameters.
+/// `breaks` must be sorted. Returns the pieces (each tagged with its band)
+/// and the cells they replace.
+fn split_parametric_cells_at_breaks(
+  sampled: &[Vec<Option<(f64, f64, f64)>>],
+  column: &dyn Fn(usize) -> (f64, f64, f64),
+  surface_at: &dyn Fn(f64, f64) -> Option<(f64, f64, f64)>,
+  value_at: &dyn Fn((f64, f64, f64)) -> Option<f64>,
+  breaks: &[f64],
+) -> (Vec<RegionPiece>, std::collections::HashSet<(usize, usize)>) {
+  let mut pieces = Vec::new();
+  let mut split = std::collections::HashSet::new();
+  if breaks.is_empty() {
+    return (pieces, split);
+  }
+  let grid_u = sampled.len().saturating_sub(1);
+  let grid_v = sampled.first().map_or(0, |row| row.len().saturating_sub(1));
+  let band_of = |v: f64| breaks.iter().filter(|&&b| b <= v).count();
+  let param_of = |(a, b): (usize, usize)| {
+    let (u, v0, dv) = column(a);
+    (u, v0 + b as f64 * dv)
+  };
+  // The mesh function at every sample, evaluated once.
+  let values: Vec<Vec<Option<f64>>> = sampled
+    .iter()
+    .map(|row| row.iter().map(|p| p.and_then(value_at)).collect())
+    .collect();
+  // A crossing is shared by the two cells on either side of its edge;
+  // computing it from the edge's corners in a fixed order gives both cells
+  // the very same point.
+  let mut crossings: std::collections::HashMap<
+    ((usize, usize), (usize, usize), u64),
+    Option<((f64, f64, f64), (f64, f64))>,
+  > = std::collections::HashMap::new();
+  for i in 0..grid_u {
+    for j in 0..grid_v {
+      if !whole_cell(sampled, i, j) {
+        continue;
+      }
+      let corners = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)];
+      let Some(vals) = corners
+        .iter()
+        .map(|&(a, b)| values[a][b])
+        .collect::<Option<Vec<f64>>>()
+      else {
+        continue;
+      };
+      let bands: Vec<usize> = vals.iter().map(|&v| band_of(v)).collect();
+      let (lo_band, hi_band) = (
+        *bands.iter().min().expect("four corners"),
+        *bands.iter().max().expect("four corners"),
+      );
+      if lo_band == hi_band {
+        continue;
+      }
+      let mut cross = |p: usize, q: usize, level: f64| {
+        let (p, q) = if corners[p] <= corners[q] {
+          (p, q)
+        } else {
+          (q, p)
+        };
+        *crossings
+          .entry((corners[p], corners[q], level.to_bits()))
+          .or_insert_with(|| {
+            let t = (level - vals[p]) / (vals[q] - vals[p]);
+            let (pu, pv) = param_of(corners[p]);
+            let (qu, qv) = param_of(corners[q]);
+            let uv = (pu + t * (qu - pu), pv + t * (qv - pv));
+            surface_at(uv.0, uv.1).map(|s| (s, uv))
+          })
+      };
+      let mut cell_pieces = Vec::new();
+      let mut complete = true;
+      for band in lo_band..=hi_band {
+        let lo = band.checked_sub(1).map(|k| breaks[k]);
+        let hi = breaks.get(band).copied();
+        let mut points = Vec::new();
+        let mut params = Vec::new();
+        for p in 0..4 {
+          let q = (p + 1) % 4;
+          let (vp, vq) = (vals[p], vals[q]);
+          // The stretch of the edge `p → q` that lies in the band runs
+          // between the points below, in the order they are passed.
+          let mut along: Vec<(f64, Option<f64>)> = Vec::new();
+          if bands[p] == band {
+            along.push((0.0, None));
+          }
+          for level in [lo, hi].into_iter().flatten() {
+            if (vp - level) * (vq - level) < 0.0 {
+              along.push(((level - vp) / (vq - vp), Some(level)));
+            }
+          }
+          along.sort_by(|a, b| a.0.total_cmp(&b.0));
+          for (_, level) in along {
+            let point = match level {
+              None => sampled[corners[p].0][corners[p].1]
+                .map(|s| (s, param_of(corners[p]))),
+              Some(level) => cross(p, q, level),
+            };
+            match point {
+              Some((s, uv)) => {
+                points.push(s);
+                params.push(uv);
+              }
+              None => complete = false,
+            }
+          }
+        }
+        if points.len() >= 3 {
+          cell_pieces.push(RegionPiece {
+            cell: (i, j),
+            points,
+            params,
+            shade: Some(band),
+          });
+        }
+      }
+      // A crossing off the surface (not finite there) leaves the cell
+      // whole rather than with a hole.
+      if complete {
+        pieces.extend(cell_pieces);
+        split.insert((i, j));
+      }
+    }
+  }
+  (pieces, split)
 }
 
 /// The `BoundaryStyle` of a parametric surface (`ParametricPlot3D`,
@@ -29488,6 +29831,10 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // region, and the segments along which it cut them, per surface.
   let mut all_region_pieces: Vec<Vec<RegionPiece>> = Vec::new();
   let mut all_region_cuts: Vec<Vec<[(f64, f64, f64); 2]>> = Vec::new();
+  // The cells `MeshShading` splits into bands (drawn from their pieces in
+  // `all_region_pieces` instead), per surface.
+  let mut all_mesh_split_cells: Vec<std::collections::HashSet<(usize, usize)>> =
+    Vec::new();
   let region_allows = |region: &Expr, p: (f64, f64, f64), u: f64, v: f64| {
     let call = Expr::CurriedCall {
       func: Box::new(region.clone()),
@@ -29542,6 +29889,25 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       ),
       None => (Vec::new(), Vec::new()),
     };
+    // `MeshShading`: the cells a mesh break runs through are drawn as one
+    // piece per band, so the bands meet along the mesh lines themselves.
+    let mut pieces = pieces;
+    let split = match &mesh_function {
+      Some(mesh_fn) if mesh_shading_active => {
+        let mut breaks = mesh_breaks.clone();
+        breaks.sort_by(f64::total_cmp);
+        let (shaded, split) = split_parametric_cells_at_breaks(
+          &points,
+          &|i| (u_min + i as f64 * u_step, v_ranges[i].0, v_step_at(i)),
+          &|u, v| evaluate_parametric_at_uv(&fx, &fy, &fz, u, v),
+          &|(x, y, z)| eval_mesh_function(mesh_fn, x, y, z),
+          &breaks,
+        );
+        pieces.extend(shaded);
+        split
+      }
+      _ => std::collections::HashSet::new(),
+    };
     for &(x, y, z) in points
       .iter()
       .flatten()
@@ -29558,6 +29924,7 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     all_surface_points.push(points);
     all_region_pieces.push(pieces);
     all_region_cuts.push(cuts);
+    all_mesh_split_cells.push(split);
   }
 
   if !gx_min.is_finite() || !gy_min.is_finite() || !gz_min.is_finite() {
@@ -29616,7 +29983,27 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let box_ratios: [f64; 3] = box_ratios_explicit.unwrap_or([rx, ry, rz]);
   // The box is normalized to ±box_ratios, so the eye stands back by that.
-  let camera = Camera::for_box(box_ratios);
+  // A `ViewPoint` turns the eye about the box (and moves it to that
+  // distance, or to infinity for an orthographic view), as in `Plot3D`.
+  let view_point = args[3..].iter().rev().find_map(|opt| match opt {
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "ViewPoint") => {
+      Some(parse_view_point(replacement))
+    }
+    _ => None,
+  });
+  let camera = match view_point {
+    Some((Some(vp), at_infinity)) if vp.iter().any(|c| *c != 0.0) => {
+      Camera::for_box_viewed_from(box_ratios, vp, at_infinity)
+    }
+    _ => Camera::for_box(box_ratios),
+  };
   // The lights and the side of a facet that faces the eye are settled from
   // this camera too. The default one's eye, placed for a box of side 2,
   // stood inside a larger box: seen from there, much of a torus faced
@@ -29810,73 +30197,97 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         // default theme's color, specularity and lights), so the extracted
         // complex keeps it wherever it is drawn — a color directive placed
         // before it does not recolor it, as in wolframscript.
-        content.extend(surface_style_directives(
-          surface_idx,
-          plot_style_for_surface(&plot_styles, surface_idx),
-          surface_color_fn.is_some() || surface_color_scheme.is_some(),
-          &scene,
-        ));
+        // Facets colored by `MeshShading` are lit like `PlotStyle` colors
+        // (under the default lights, see `shade_facet`), so the theme's
+        // tinted lights must not reach them.
+        let mesh_shaded = mesh_shading_active
+          && plot_style_for_surface(&plot_styles, surface_idx).is_none()
+          && surface_color_fn.is_none()
+          && surface_color_scheme.is_none();
+        if !mesh_shaded {
+          content.extend(surface_style_directives(
+            surface_idx,
+            plot_style_for_surface(&plot_styles, surface_idx),
+            surface_color_fn.is_some() || surface_color_scheme.is_some(),
+            &scene,
+          ));
+        } else if let Some(lighting) = scene.lighting.as_ref() {
+          content.push(crate::helpers::rule_expr(
+            Expr::Identifier("Lighting".into()),
+            lighting.to_expr(),
+          ));
+        }
         // The face directive of the cell `(i, j)`'s polygons. Only an
         // explicit color (`PlotStyle`, `MeshShading`, `ColorFunction`) is
         // baked into a facet. Facets of the default look carry none, like
         // wolframscript's `ParametricPlot3D[…][[1]]`, so a color directive
         // placed before the extracted complex still applies.
-        let cell_face = |i: usize, j: usize| -> Option<Expr> {
-          let corners: Vec<(f64, f64, f64)> =
-            [sg[i][j], sg[i + 1][j], sg[i + 1][j + 1], sg[i][j + 1]]
-              .into_iter()
-              .flatten()
-              .collect();
-          let mesh_color = mesh_shading_active.then(|| {
-            let n = corners.len().max(1) as f64;
-            let avg = |f: fn(&(f64, f64, f64)) -> f64| {
-              corners.iter().map(f).sum::<f64>() / n
-            };
-            eval_mesh_function(
-              mesh_function.as_ref().expect("mesh_shading_active"),
-              avg(|p| p.0),
-              avg(|p| p.1),
-              avg(|p| p.2),
-            )
-            .and_then(|val| {
-              let region = mesh_breaks.iter().filter(|&&b| b <= val).count();
-              // More regions than colors: cycle, the same convention
-              // `PlotStyle`'s per-surface colors already use.
-              mesh_shading
-                .get(region % mesh_shading.len())
-                .copied()
+        // A piece of a cell split into `MeshShading` bands passes its
+        // `band`, which picks the color in place of the cell's mean point.
+        let cell_face =
+          |i: usize, j: usize, band: Option<usize>| -> Option<Expr> {
+            let corners: Vec<(f64, f64, f64)> =
+              [sg[i][j], sg[i + 1][j], sg[i + 1][j + 1], sg[i][j + 1]]
+                .into_iter()
                 .flatten()
+                .collect();
+            let mesh_color = mesh_shading_active.then(|| {
+              if let Some(band) = band {
+                return mesh_shading
+                  .get(band % mesh_shading.len())
+                  .copied()
+                  .flatten();
+              }
+              let n = corners.len().max(1) as f64;
+              let avg = |f: fn(&(f64, f64, f64)) -> f64| {
+                corners.iter().map(f).sum::<f64>() / n
+              };
+              eval_mesh_function(
+                mesh_function.as_ref().expect("mesh_shading_active"),
+                avg(|p| p.0),
+                avg(|p| p.1),
+                avg(|p| p.2),
+              )
+              .and_then(|val| {
+                let region = mesh_breaks.iter().filter(|&&b| b <= val).count();
+                // More regions than colors: cycle, the same convention
+                // `PlotStyle`'s per-surface colors already use.
+                mesh_shading
+                  .get(region % mesh_shading.len())
+                  .copied()
+                  .flatten()
+              })
+            });
+            let surface_style =
+              plot_style_for_surface(&plot_styles, surface_idx);
+            let front =
+              facet_colors[surface_idx][i][j].or_else(
+                || match surface_style {
+                  Some(style) => style.color,
+                  None => mesh_color.flatten(),
+                },
+              )?;
+            // A `PlotStyle -> FaceForm[front, back]` facet keeps both
+            // sides' colors, so its back stays `back` once extracted.
+            let back = facet_colors[surface_idx][i][j]
+              .is_none()
+              .then(|| surface_style.and_then(|s| s.back_color))
+              .flatten();
+            let rgb = |(r, g, b): (u8, u8, u8)| {
+              call(
+                "RGBColor",
+                vec![
+                  Expr::Real(r as f64 / 255.0),
+                  Expr::Real(g as f64 / 255.0),
+                  Expr::Real(b as f64 / 255.0),
+                ],
+              )
+            };
+            Some(match back {
+              Some(back) => call("FaceForm", vec![rgb(front), rgb(back)]),
+              None => rgb(front),
             })
-          });
-          let surface_style = plot_style_for_surface(&plot_styles, surface_idx);
-          let front =
-            facet_colors[surface_idx][i][j].or_else(
-              || match surface_style {
-                Some(style) => style.color,
-                None => mesh_color.flatten(),
-              },
-            )?;
-          // A `PlotStyle -> FaceForm[front, back]` facet keeps both
-          // sides' colors, so its back stays `back` once extracted.
-          let back = facet_colors[surface_idx][i][j]
-            .is_none()
-            .then(|| surface_style.and_then(|s| s.back_color))
-            .flatten();
-          let rgb = |(r, g, b): (u8, u8, u8)| {
-            call(
-              "RGBColor",
-              vec![
-                Expr::Real(r as f64 / 255.0),
-                Expr::Real(g as f64 / 255.0),
-                Expr::Real(b as f64 / 255.0),
-              ],
-            )
           };
-          Some(match back {
-            Some(back) => call("FaceForm", vec![rgb(front), rgb(back)]),
-            None => rgb(front),
-          })
-        };
         let indices = |ks: &[usize]| {
           Expr::List(
             ks.iter()
@@ -29891,6 +30302,9 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         };
         for i in 0..grid_u {
           for j in 0..grid_v {
+            if all_mesh_split_cells[surface_idx].contains(&(i, j)) {
+              continue;
+            }
             let (Some(a), Some(b), Some(c), Some(d)) = (
               index_of[i][j],
               index_of[i + 1][j],
@@ -29911,7 +30325,7 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             } else {
               call1("Polygon", indices(&[a, b, c, d]))
             };
-            push_polygon(polygon, cell_face(i, j));
+            push_polygon(polygon, cell_face(i, j, None));
           }
         }
         // The parts of the cells a `RegionFunction` cuts that lie inside
@@ -29949,7 +30363,7 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             call1("Polygon", indices(&ks))
           };
           let (i, j) = piece.cell;
-          push_polygon(polygon, cell_face(i, j));
+          push_polygon(polygon, cell_face(i, j, piece.shade));
         }
         if let Some((style_expr, _)) = &boundary_style {
           let mut segments: Vec<Expr> = parameter_domain_edges(grid_u, grid_v)
@@ -30192,12 +30606,20 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // default color with the region color its average `(x, y,
     // z)` falls in — only when there is no `PlotStyle` for this surface,
     // matching Phase 1's `content` coloring above.
+    // A piece of a cell split into bands passes its `band` instead.
     let mesh_facet_color = |a: (f64, f64, f64),
                             b: (f64, f64, f64),
-                            c: (f64, f64, f64)|
+                            c: (f64, f64, f64),
+                            band: Option<usize>|
      -> Option<(u8, u8, u8)> {
       if style.is_some() || !mesh_shading_active {
         return None;
+      }
+      if let Some(band) = band {
+        return mesh_shading
+          .get(band % mesh_shading.len())
+          .copied()
+          .flatten();
       }
       let avg_x = (a.0 + b.0 + c.0) / 3.0;
       let avg_y = (a.1 + b.1 + c.1) / 3.0;
@@ -30218,64 +30640,64 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     };
 
     // One triangle `(a, b, c)` of the cell `(i, j)`.
-    let mut push_triangle =
-      |a: (f64, f64, f64),
-       b: (f64, f64, f64),
-       c: (f64, f64, f64),
-       (i, j): (usize, usize)| {
-        let v0 = normalize(a);
-        let v1 = normalize(b);
-        let v2 = normalize(c);
-        // A `ColorFunction` color is lit like WL's, under neutral
-        // lights; a `MeshShading` color like a `PlotStyle` one.
-        let cf_style = facet_colors[surface_idx][i][j].map(|c| StyleState3D {
-          color: Some(c),
-          ..StyleState3D::default()
-        });
-        let shaded_style = mesh_facet_color(a, b, c).map(|c| {
-          let mut st = style.cloned().unwrap_or_default();
-          st.color = Some(c);
-          st
-        });
-        let normal = triangle_normal(v0, v1, v2);
-        let (color, opacity) = shade_facet(
-          SurfaceDefault::Theme(surface_idx),
-          cf_style.as_ref(),
-          shaded_style.as_ref().or(style),
-          normal,
-          tri_center(v0, v1, v2),
-          &scene,
-        );
-        facets.push(SmoothFacet {
-          index: all_triangles.len(),
-          world: [v0, v1, v2],
-          style: cf_style,
-          plot_style: shaded_style.or_else(|| style.cloned()),
-        });
-        all_worlds.push([v0, v1, v2]);
-        let center = Point3D {
-          x: (v0.x + v1.x + v2.x) / 3.0,
-          y: (v0.y + v1.y + v2.y) / 3.0,
-          z: (v0.z + v1.z + v2.z) / 3.0,
-        };
-        all_triangles.push(Triangle {
-          boundary: [true; 3],
-          edge_color: None,
-          edge_opacity: 1.0,
-          edge_width: None,
-          edge_dashing: None,
-          projected: [
-            project(v0, &camera),
-            project(v1, &camera),
-            project(v2, &camera),
-          ],
-          depth: depth(center, &camera),
-          color,
-          opacity,
-          texture: None,
-          vertex_colors: None,
-        });
+    let mut push_triangle = |a: (f64, f64, f64),
+                             b: (f64, f64, f64),
+                             c: (f64, f64, f64),
+                             (i, j): (usize, usize),
+                             band: Option<usize>| {
+      let v0 = normalize(a);
+      let v1 = normalize(b);
+      let v2 = normalize(c);
+      // A `ColorFunction` color is lit like WL's, under neutral
+      // lights; a `MeshShading` color like a `PlotStyle` one.
+      let cf_style = facet_colors[surface_idx][i][j].map(|c| StyleState3D {
+        color: Some(c),
+        ..StyleState3D::default()
+      });
+      let shaded_style = mesh_facet_color(a, b, c, band).map(|c| {
+        let mut st = style.cloned().unwrap_or_default();
+        st.color = Some(c);
+        st
+      });
+      let normal = triangle_normal(v0, v1, v2);
+      let (color, opacity) = shade_facet(
+        SurfaceDefault::Theme(surface_idx),
+        cf_style.as_ref(),
+        shaded_style.as_ref().or(style),
+        normal,
+        tri_center(v0, v1, v2),
+        &scene,
+      );
+      facets.push(SmoothFacet {
+        index: all_triangles.len(),
+        world: [v0, v1, v2],
+        style: cf_style,
+        plot_style: shaded_style.or_else(|| style.cloned()),
+      });
+      all_worlds.push([v0, v1, v2]);
+      let center = Point3D {
+        x: (v0.x + v1.x + v2.x) / 3.0,
+        y: (v0.y + v1.y + v2.y) / 3.0,
+        z: (v0.z + v1.z + v2.z) / 3.0,
       };
+      all_triangles.push(Triangle {
+        boundary: [true; 3],
+        edge_color: None,
+        edge_opacity: 1.0,
+        edge_width: None,
+        edge_dashing: None,
+        projected: [
+          project(v0, &camera),
+          project(v1, &camera),
+          project(v2, &camera),
+        ],
+        depth: depth(center, &camera),
+        color,
+        opacity,
+        texture: None,
+        vertex_colors: None,
+      });
+    };
 
     for i in 0..grid_u {
       for j in 0..grid_v {
@@ -30284,22 +30706,27 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         if region_fn.is_some() && !whole_cell(sg, i, j) {
           continue;
         }
+        // The cells split into `MeshShading` bands are drawn from their
+        // pieces below as well.
+        if all_mesh_split_cells[surface_idx].contains(&(i, j)) {
+          continue;
+        }
         let p00 = sg[i][j];
         let p10 = sg[i + 1][j];
         let p01 = sg[i][j + 1];
         let p11 = sg[i + 1][j + 1];
         if let (Some(a), Some(b), Some(c)) = (p00, p10, p01) {
-          push_triangle(a, b, c, (i, j));
+          push_triangle(a, b, c, (i, j), None);
         }
         if let (Some(a), Some(b), Some(c)) = (p11, p01, p10) {
-          push_triangle(a, b, c, (i, j));
+          push_triangle(a, b, c, (i, j), None);
         }
       }
     }
     for piece in &all_region_pieces[surface_idx] {
       let p = &piece.points;
       for k in 1..p.len() - 1 {
-        push_triangle(p[0], p[k], p[k + 1], piece.cell);
+        push_triangle(p[0], p[k], p[k + 1], piece.cell, piece.shade);
       }
     }
     // Like Wolfram's `VertexNormals`, a sample is lit with the normal of
@@ -30906,6 +31333,51 @@ mod painter_order_tests {
       texture: None,
       vertex_colors: None,
     }
+  }
+
+  /// A hidden outline edge is never drawn after a face in front of it,
+  /// even when that face is too narrow to cover any of the points the
+  /// edge is sampled at: the edge between two stacked cuboids showed as a
+  /// stub across one triangle of the upper cuboid's front face.
+  #[test]
+  fn hidden_edge_stays_under_a_narrow_face_in_front_of_it() {
+    // Looking straight down the z axis: screen position is (x, y), and a
+    // larger z is nearer.
+    let camera = Camera {
+      azimuth: 0.0,
+      elevation: std::f64::consts::FRAC_PI_2,
+      perspective: None,
+      ..Camera::default()
+    };
+    let p = |x: f64, y: f64, z: f64| Point3D { x, y, z };
+    let verts = vec![
+      // The face owning the edge from (0, 0, 0) to (10, 0, 0).
+      [p(0.0, 0.0, 0.0), p(10.0, 0.0, 0.0), p(5.0, -3.0, 0.0)],
+      // In front of the edge, crossing it only between x = 1.15 and
+      // x = 1.85, away from every sample point.
+      [p(0.8, -1.0, 1.0), p(2.2, -1.0, 1.0), p(1.5, 1.0, 1.0)],
+      // In the edge's own plane, drawn later: the edge goes after it.
+      [p(3.0, -1.0, 0.0), p(8.0, -1.0, 0.0), p(5.5, 1.0, 0.0)],
+    ];
+    let tris: Vec<Triangle> =
+      verts.iter().map(|v| flat_triangle(*v, &camera)).collect();
+    let seg = [p(0.0, 0.0, 0.0), p(10.0, 0.0, 0.0)];
+    let slots = outline_draw_slots(&verts, &tris, &[seg], &[0], &camera, 0.0);
+    let (slot, latest) = slots[0];
+    assert!(
+      slot <= 1,
+      "edge drawn after the face in front (slot {slot})"
+    );
+    assert_eq!(latest, 1);
+
+    // A face in front that only touches the edge along its rim does not
+    // hide it.
+    let mut verts = verts;
+    verts[1] = [p(0.8, 0.0, 1.0), p(2.2, 0.0, 1.0), p(1.5, 1.0, 1.0)];
+    let tris: Vec<Triangle> =
+      verts.iter().map(|v| flat_triangle(*v, &camera)).collect();
+    let slots = outline_draw_slots(&verts, &tris, &[seg], &[0], &camera, 0.0);
+    assert_eq!(slots[0], (3, usize::MAX));
   }
 
   /// An oversized scene orders only the pairs involving a large face: a

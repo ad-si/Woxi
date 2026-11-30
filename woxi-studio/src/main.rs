@@ -2121,14 +2121,8 @@ impl WoxiStudio {
         if let Some(editor) = self.cell_editors.get_mut(cell_idx)
           && let Some(state) = editor.manipulate_state.as_mut()
           && let Some(control) = state.controls.get_mut(ctrl_idx)
-          && let manipulate::ControlState::Locator { points, .. } = control
-          && let Some(point) = points.get_mut(point_idx)
+          && control.move_locator_point(point_idx, axis, value)
         {
-          if axis == 0 {
-            point.0 = value;
-          } else {
-            point.1 = value;
-          }
           state.apply_tracking(ctrl_idx);
           if state.request_reeval(ctrl_idx) {
             return manipulate_reeval_task(cell_idx);
@@ -4842,6 +4836,30 @@ fn flush_control_line<'a>(
   };
 }
 
+/// A framed group of the control panel being drawn (see
+/// `ManipulateState::framed_group_of`): its rows go into `controls_col`
+/// while `outer` holds the column the group was opened in. `in_item` tells
+/// whether the group opened inside one line item (a `Column` of controls
+/// stacked within a `Row`/`Grid` line) or in the panel column itself.
+struct OpenControlFrame<'a> {
+  group: usize,
+  outer: Column<'a, Message>,
+  in_item: bool,
+}
+
+/// Box the rows drawn since `frame` opened and put them back into the
+/// column it was opened in.
+fn close_control_frame<'a>(
+  controls_col: &mut Column<'a, Message>,
+  frame: &mut Option<OpenControlFrame<'a>>,
+) {
+  if let Some(open) = frame.take() {
+    let rows = std::mem::replace(controls_col, open.outer);
+    let boxed = container(rows).padding(6).style(container::bordered_box);
+    *controls_col = std::mem::replace(controls_col, Column::new()).push(boxed);
+  }
+}
+
 fn render_manipulate_widget<'a>(
   cell_idx: usize,
   state: &'a manipulate::ManipulateState,
@@ -4936,6 +4954,8 @@ fn render_manipulate_widget<'a>(
   // `controls_col` stands in for the current control's own column.
   let mut line: Vec<Element<'a, Message>> = Vec::new();
   let mut line_outer: Option<Column<'a, Message>> = None;
+  // The framed group whose rows are being drawn, if any.
+  let mut frame: Option<OpenControlFrame<'a>> = None;
   for (ctrl_idx, ctrl) in visible_controls.iter().enumerate() {
     // A control stacked below the one before it (a `Column` of controls
     // inside a `Row`, see `ManipulateState::stacks_under_previous_control`)
@@ -4950,6 +4970,15 @@ fn render_manipulate_widget<'a>(
         .unwrap_or(true)
       && placement_slot(state.placement_of(ctrl_idx)) == current_slot
       && panel_trees_at(ctrl_idx).next().is_none();
+    let group = state.framed_group_of(ctrl_idx);
+    // A group drawn inside a line item ends with that item, or where a
+    // control of another group stacks below it.
+    if frame
+      .as_ref()
+      .is_some_and(|f| f.in_item && (!stacks || Some(f.group) != group))
+    {
+      close_control_frame(&mut controls_col, &mut frame);
+    }
     if !stacks {
       close_line_item(&mut controls_col, &mut line_outer, &mut line);
     }
@@ -4960,11 +4989,23 @@ fn render_manipulate_widget<'a>(
     // join that line (a live caption written in one `Row` with the control,
     // see `ManipulateState::joins_previous_control`).
     for (d, tree) in panel_trees_at(ctrl_idx) {
-      flush_control_line(&mut controls_col, &mut line);
+      // A live caption written after a control in one `Row` stays on that
+      // control's line (`solution [0] of 2`).
+      if line.is_empty() || !state.display_joins_previous_control(d) {
+        flush_control_line(&mut controls_col, &mut line);
+      }
       // The picture a control function draws for its own control stands on
       // that control's side of the output.
-      if state.control_pictures.contains(&d) {
-        let slot = placement_slot(state.placement_of(ctrl_idx));
+      // A custom control's widget given a side of its own
+      // (`ControlPlacement -> Bottom`) is drawn there.
+      let own_slot = if state.control_pictures.contains(&d) {
+        Some(placement_slot(state.placement_of(ctrl_idx)))
+      } else {
+        state
+          .has_display_placement(d)
+          .then(|| placement_slot(state.display_placement(d)))
+      };
+      if let Some(slot) = own_slot {
         switch_slot(&mut controls_col, &mut current_slot, slot);
         side_used[slot] = true;
       }
@@ -4989,8 +5030,36 @@ fn render_manipulate_widget<'a>(
       if !joins_line {
         flush_control_line(&mut controls_col, &mut line);
       }
+      // A group drawn in the panel column ends at a control outside it,
+      // one on another side, or one joining a line begun inside it.
+      if frame.as_ref().is_some_and(|f| {
+        !f.in_item
+          && (Some(f.group) != group || slot != current_slot || joins_line)
+      }) {
+        close_control_frame(&mut controls_col, &mut frame);
+      }
       switch_slot(&mut controls_col, &mut current_slot, slot);
       side_used[slot] = true;
+      // The controls stacked below this one share its line item, so a
+      // group starting here is boxed inside that item; otherwise the group
+      // spans whole panel lines.
+      let stacked_group = state.stacks_under_previous_control(ctrl_idx + 1);
+      if frame.is_none()
+        && !joins_line
+        && !stacked_group
+        && let Some(group) = group
+      {
+        frame = Some(OpenControlFrame {
+          group,
+          // Its lines may hold `Fill`-wide items (a dropdown), so the
+          // box takes the panel's width rather than shrinking them away.
+          outer: std::mem::replace(
+            &mut controls_col,
+            Column::new().spacing(6).width(Fill),
+          ),
+          in_item: false,
+        });
+      }
       // A slider given a width of its own (`ImageSize -> Tiny`) takes only
       // the room it needs on its line instead of an equal share of it.
       let item_width = if fixed_slider_width(state, ctrl_idx).is_some() {
@@ -5002,6 +5071,16 @@ fn render_manipulate_widget<'a>(
         &mut controls_col,
         Column::new().spacing(6).width(item_width),
       ));
+    }
+    if frame.is_none()
+      && line_outer.is_some()
+      && let Some(group) = group
+    {
+      frame = Some(OpenControlFrame {
+        group,
+        outer: std::mem::replace(&mut controls_col, Column::new().spacing(6)),
+        in_item: true,
+      });
     }
     let label_col_width = label_width_of(ctrl_idx, ctrl.name());
     // A control whose `Enabled` condition currently evaluates to `False` is
@@ -5651,6 +5730,7 @@ fn render_manipulate_widget<'a>(
         point_limits,
         derived: _,
         single: _,
+        exact: _,
       } => {
         // A list of draggable 2D points (e.g. polygon vertices): one X/Y
         // slider pair per point, plus add/remove buttons when the spec
@@ -5899,8 +5979,29 @@ fn render_manipulate_widget<'a>(
       }
     }
   }
+  if frame.as_ref().is_some_and(|f| f.in_item) {
+    close_control_frame(&mut controls_col, &mut frame);
+  }
   close_line_item(&mut controls_col, &mut line_outer, &mut line);
+  // A live caption after the last control, written in one `Row` with it,
+  // closes that control's line rather than the panel.
+  let mut joined_trailing: Vec<usize> = Vec::new();
+  if show_controls {
+    for (d, tree) in state
+      .panel_displays
+      .iter()
+      .filter(|(_, at)| *at >= visible_controls.len())
+      .filter_map(|(d, _)| Some((*d, state.display_trees.get(*d)?)))
+    {
+      if line.is_empty() || !state.display_joins_previous_control(d) {
+        break;
+      }
+      line.push(render_display_node(cell_idx, tree));
+      joined_trailing.push(d);
+    }
+  }
   flush_control_line(&mut controls_col, &mut line);
+  close_control_frame(&mut controls_col, &mut frame);
   // The widget-level extras (bookmarks, play toggle) join the main panel.
   switch_slot(&mut controls_col, &mut current_slot, main_slot);
   // Bars declared after the last control close the panel.
@@ -5909,11 +6010,16 @@ fn render_manipulate_widget<'a>(
       .panel_displays
       .iter()
       .filter(|(_, at)| *at >= visible_controls.len())
+      .filter(|(d, _)| !joined_trailing.contains(d))
     {
       if let Some(tree) = state.display_trees.get(*d) {
+        let slot = placement_slot(state.display_placement(*d));
+        switch_slot(&mut controls_col, &mut current_slot, slot);
+        side_used[slot] = true;
         controls_col = controls_col.push(render_display_node(cell_idx, tree));
       }
     }
+    switch_slot(&mut controls_col, &mut current_slot, main_slot);
   }
 
   // A `Bookmarks` menu: a dropdown of named presets that jump the controls
@@ -12727,6 +12833,53 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
     );
   }
 
+  /// A lowercase Greek letter standing apart from other letters in a
+  /// control caption (`"φ"`) or a choice label (`"x = sin(3φ)"`, `"φ:"`)
+  /// is set in italics, the way the front end draws it, while the rest of
+  /// the text — and a Greek letter inside a word (`"αβ"`) or the constant
+  /// `π` — stays upright.
+  #[test]
+  fn manipulate_label_greek_letters_are_italic() {
+    let code = r#"Manipulate[{u, w},
+      {{u, 1, "φ"}, 0, 2},
+      {{w, 1, "mode"}, {1 -> "x = sin(3φ)", 2 -> "αβ", 3 -> "2π"}}]"#;
+    let expr =
+      woxi::interpret_to_expr(code).expect("Manipulate should parse and hold");
+    let state = manipulate::ManipulateState::from_expr(&expr)
+      .expect("a slider and a setter bar should build a ManipulateState");
+    let spans = |runs: &[woxi::functions::graphics::LabelRun]| {
+      runs
+        .iter()
+        .map(|r| (r.text.clone(), r.italic))
+        .collect::<Vec<_>>()
+    };
+    let manipulate::ControlState::Continuous { label_runs, .. } =
+      &state.controls[0]
+    else {
+      panic!("expected a slider: {:?}", state.controls[0]);
+    };
+    assert_eq!(spans(label_runs), vec![("φ".to_string(), true)]);
+    let manipulate::ControlState::Discrete {
+      label_runs,
+      value_label_runs,
+      ..
+    } = &state.controls[1]
+    else {
+      panic!("expected a setter bar: {:?}", state.controls[1]);
+    };
+    assert_eq!(spans(label_runs), vec![("mode".to_string(), false)]);
+    assert_eq!(
+      spans(&value_label_runs[0]),
+      vec![
+        ("x = sin(3".to_string(), false),
+        ("φ".to_string(), true),
+        (")".to_string(), false),
+      ]
+    );
+    assert_eq!(spans(&value_label_runs[1]), vec![("αβ".to_string(), false)]);
+    assert_eq!(spans(&value_label_runs[2]), vec![("2π".to_string(), false)]);
+  }
+
   /// A lattice of masses coupled by `NDSolve`, with a discrete `view`
   /// control switching between `Plot` and `ListPlot3D` of the same
   /// solution, a `SeedRandom`+`Module` compound body, styled `Tiny`
@@ -14267,6 +14420,39 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
     assert_eq!(count(&state), 2, "the lower limit keeps two points");
     state.reevaluate();
     assert!(state.graphics_handle.is_some(), "re-render at the limit");
+  }
+
+  /// A `LocatorAutoCreate` locator that starts with no points is a list
+  /// the user grows point by point, not a single point waiting to be
+  /// placed: adding twice binds two points, and removing them all binds
+  /// the empty list again.
+  #[test]
+  fn locator_auto_create_starts_from_an_empty_list() {
+    let expr = woxi::interpret_to_expr(
+      "Manipulate[Graphics[{Disk[#, 0.3] & /@ pts}, \
+       PlotRange -> {{0, 10}, {0, 10}}], \
+       {{pts, {}}, {0, 0}, {10, 10}, Locator, LocatorAutoCreate -> True, \
+       Appearance -> None}]",
+    )
+    .unwrap();
+    let mut state = manipulate::ManipulateState::from_expr(&expr).unwrap();
+    assert!(matches!(
+      &state.controls[0],
+      manipulate::ControlState::Locator {
+        auto_create: true,
+        single: false,
+        ..
+      }
+    ));
+    assert_eq!(state.controls[0].current_code(), "{}");
+    assert!(state.controls[0].add_locator_point());
+    assert!(state.controls[0].add_locator_point());
+    assert_eq!(state.controls[0].current_code(), "{{5., 5.}, {5., 5.}}");
+    state.reevaluate();
+    assert!(state.graphics_handle.is_some(), "re-render with two points");
+    assert!(state.controls[0].remove_locator_point(1));
+    assert!(state.controls[0].remove_locator_point(0));
+    assert_eq!(state.controls[0].current_code(), "{}");
   }
 
   #[test]
@@ -24388,6 +24574,41 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`NumTrials$$ = 10}, \"\\[Ellipsis]\"
       svg.contains("baseline-shift=\"sub\""),
       "the y label's subscript must typeset: {svg}"
     );
+  }
+
+  /// A Manipulate over slider-held (machine-number) coefficients that labels
+  /// its plot with the `Factor`ed polynomial: the factorization must split
+  /// the inexact quadratic into its real linear factors, so the label shows
+  /// the product form.
+  #[test]
+  fn manipulate_labels_plot_with_factored_inexact_quadratic() {
+    let nb_src = r##"Notebook[{
+Cell[CellGroupData[{
+Cell[BoxData["Manipulate[Module[{g = Factor[p x^2 + q x + r]}, Plot[p x^2 + q x + r, {x, -3, 3}, PlotLabel -> If[Head[g] === Times, Row[{TraditionalForm[NumberForm[g, {2, 1}]]}], \"unfactored\"]]], {{p, 2.}, -4., 4.}, {{q, -2.}, -4., 4.}, {{r, -4.}, -4., 4.}]"], "Input"],
+Cell[BoxData["DynamicModuleBox[{$CellContext`p$$ = 2.}, \"\\[Ellipsis]\"]"], "Output"]
+}, Open]]
+}]"##;
+    let nb = woxi::notebook::parse_notebook(nb_src).unwrap();
+    let editors = WoxiStudio::editors_from_notebook(&nb);
+    let widget = editors
+      .iter()
+      .find_map(|e| e.manipulate_state.as_ref())
+      .expect("the Manipulate cell must instantiate on load");
+    assert!(widget.error.is_none(), "{:?}", widget.error);
+    let svg = woxi::interpret_with_stdout(&format!(
+      "p = 2.; q = -2.; r = -4.;\n{}",
+      widget.body
+    ))
+    .expect("the body must render")
+    .graphics
+    .expect("the body must produce a graphic");
+    // 2. x^2 - 2. x - 4. == 2. (x - 2.) (x + 1.)
+    assert!(
+      !svg.contains("unfactored"),
+      "the quadratic must factor: {svg}"
+    );
+    assert!(svg.contains("2.0"), "{svg}");
+    assert!(svg.contains("1.0"), "{svg}");
   }
 
   /// End-to-end regression for "Dynamics of a Spring-Pendulum System". Four

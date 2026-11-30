@@ -4684,6 +4684,13 @@ fn evaluate_expr_to_expr_uncached(
               crate::functions::quantity_ast::try_quantity_compare(left, right)
             {
               ord == std::cmp::Ordering::Equal
+            } else if let Some(equal) =
+              crate::functions::quantity_ast::quantity_dimensions_unequal(
+                left, right,
+              )
+            {
+              // `Quantity[3, "Days"] == Pi`: dimensions that cannot match.
+              equal
             } else if crate::functions::boolean_ast::all_components_equal(
               left, right,
             ) {
@@ -4750,6 +4757,12 @@ fn evaluate_expr_to_expr_uncached(
               false
             } else if is_graph(left) && is_graph(right) {
               true
+            } else if let Some(equal) =
+              crate::functions::quantity_ast::quantity_dimensions_unequal(
+                left, right,
+              )
+            {
+              !equal
             } else if crate::functions::boolean_ast::all_components_equal(
               left, right,
             ) {

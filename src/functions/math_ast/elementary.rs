@@ -4464,7 +4464,10 @@ pub fn unit_step_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if remaining.is_empty() {
       return Ok(Expr::Integer(1));
     }
-    remaining.sort_by(crate::functions::list_helpers_ast::canonical_cmp);
+    crate::functions::list_helpers_ast::stable_sort_by(
+      &mut remaining,
+      crate::functions::list_helpers_ast::canonical_cmp,
+    );
     return Ok(call("UnitStep", remaining));
   }
 
@@ -4570,14 +4573,20 @@ pub fn heaviside_theta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // expression stays unevaluated with ALL original arguments sorted.
     if has_zero {
       let mut sorted_args = args.to_vec();
-      sorted_args.sort_by(crate::functions::list_helpers_ast::canonical_cmp);
+      crate::functions::list_helpers_ast::stable_sort_by(
+        &mut sorted_args,
+        crate::functions::list_helpers_ast::canonical_cmp,
+      );
       return Ok(call("HeavisideTheta", sorted_args));
     }
     if remaining.is_empty() {
       return Ok(Expr::Integer(1));
     }
     // Sort remaining args for canonical form
-    remaining.sort_by(crate::functions::list_helpers_ast::canonical_cmp);
+    crate::functions::list_helpers_ast::stable_sort_by(
+      &mut remaining,
+      crate::functions::list_helpers_ast::canonical_cmp,
+    );
     return Ok(call("HeavisideTheta", remaining));
   }
 
