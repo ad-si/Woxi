@@ -5,6 +5,7 @@
 #[allow(unused_imports)]
 use super::*;
 
+#[derive(Clone)]
 struct PolyhedronInfo {
   name: &'static str,
   vertex_count: i128,
@@ -661,6 +662,50 @@ static POLYHEDRA: &[PolyhedronInfo] = &[
 ];
 
 include!("polyhedron_data_generated.rs");
+
+/// Alternative orientations a solid can be requested in, as
+/// `PolyhedronData[{name, axis}, …]`: the base solid turned so that one of
+/// its `axis` symmetry axes (`"C3"`, …) is the z axis. Each entry lists the
+/// base solid, the axis label and the turned vertices, in the base solid's
+/// vertex order, so its faces, edges and metric properties carry over.
+static ORIENTATIONS: &[(&str, &str, &str)] = &[
+  // A vertex on the +z axis (the dodecahedron's 3-fold axes pass through
+  // opposite vertices), the rest in the base dodecahedron's order.
+  (
+    "Dodecahedron",
+    "C3",
+    r#"{{0, 0, (Sqrt[3] + Sqrt[15])/4}, {0, 0, (-Sqrt[3] - Sqrt[15])/4}, {(Sqrt[15] - Sqrt[3])/12, (-3 - Sqrt[5])/4, (Sqrt[3] + Sqrt[15])/12}, {(Sqrt[15] - Sqrt[3])/12, (3 + Sqrt[5])/4, (Sqrt[3] + Sqrt[15])/12}, {(Sqrt[3] + Sqrt[15])/12, (-1 - Sqrt[5])/4, (-5*Sqrt[3] - Sqrt[15])/12}, {(Sqrt[3] + Sqrt[15])/12, (1 + Sqrt[5])/4, (-5*Sqrt[3] - Sqrt[15])/12}, {(5*Sqrt[3] + Sqrt[15])/12, (-1 - Sqrt[5])/4, (Sqrt[3] + Sqrt[15])/12}, {(5*Sqrt[3] + Sqrt[15])/12, (1 + Sqrt[5])/4, (Sqrt[3] + Sqrt[15])/12}, {(-2*Sqrt[3] - Sqrt[15])/6, -1/2, (Sqrt[3] + Sqrt[15])/12}, {(-2*Sqrt[3] - Sqrt[15])/6, 1/2, (Sqrt[3] + Sqrt[15])/12}, {(2*Sqrt[3] + Sqrt[15])/6, -1/2, (-Sqrt[3] - Sqrt[15])/12}, {(2*Sqrt[3] + Sqrt[15])/6, 1/2, (-Sqrt[3] - Sqrt[15])/12}, {(-Sqrt[3] - Sqrt[15])/6, 0, (-5*Sqrt[3] - Sqrt[15])/12}, {(-Sqrt[3] - Sqrt[15])/12, (-1 - Sqrt[5])/4, (5*Sqrt[3] + Sqrt[15])/12}, {(-Sqrt[3] - Sqrt[15])/12, (1 + Sqrt[5])/4, (5*Sqrt[3] + Sqrt[15])/12}, {(Sqrt[3] + Sqrt[15])/6, 0, (5*Sqrt[3] + Sqrt[15])/12}, {(-5*Sqrt[3] - Sqrt[15])/12, (-1 - Sqrt[5])/4, (-Sqrt[3] - Sqrt[15])/12}, {(-5*Sqrt[3] - Sqrt[15])/12, (1 + Sqrt[5])/4, (-Sqrt[3] - Sqrt[15])/12}, {(Sqrt[3] - Sqrt[15])/12, (-3 - Sqrt[5])/4, (-Sqrt[3] - Sqrt[15])/12}, {(Sqrt[3] - Sqrt[15])/12, (3 + Sqrt[5])/4, (-Sqrt[3] - Sqrt[15])/12}}"#,
+  ),
+];
+
+/// The solid `base` turned so that its `axis` symmetry axis is the z axis
+/// (see `ORIENTATIONS`), sharing everything but the vertices with `base`.
+fn find_oriented(base: &str, axis: &str) -> Option<&'static PolyhedronInfo> {
+  static ORIENTED: std::sync::OnceLock<Vec<(&str, &str, PolyhedronInfo)>> =
+    std::sync::OnceLock::new();
+  ORIENTED
+    .get_or_init(|| {
+      ORIENTATIONS
+        .iter()
+        .filter_map(|&(name, label, vertices_src)| {
+          let info = find_polyhedron(name)?;
+          Some((
+            name,
+            label,
+            PolyhedronInfo {
+              vertices_src,
+              ..info.clone()
+            },
+          ))
+        })
+        .collect()
+    })
+    .iter()
+    .find(|(name, label, _)| {
+      *label == axis && find_polyhedron(base).is_some_and(|b| b.name == *name)
+    })
+    .map(|(_, _, info)| info)
+}
 
 /// Every built-in solid: the hand-written table, then the generated one.
 fn all_polyhedra() -> impl Iterator<Item = &'static PolyhedronInfo> {
@@ -1677,6 +1722,8 @@ pub fn polyhedron_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         ("Johnson", n) => find_polyhedron(&format!("J{n}")),
         _ => find_polyhedron(&format!("{{\"{kind}\", {n}}}")),
       },
+      // `{name, axis}`: the solid turned to put that symmetry axis on z.
+      [Expr::String(name), Expr::String(axis)] => find_oriented(name, axis),
       _ => return unevaluated(),
     },
     Some(Expr::String(name)) => find_polyhedron(name),
