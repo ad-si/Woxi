@@ -9402,6 +9402,12 @@ fn array_plot_ast_inset(
   // `w` x `w` square.
   if image_size_is_single_width(args, 1) {
     svg_height = u32::MAX;
+  } else if pixel_constrained.is_none() && image_size_is_automatic(args, 1) {
+    // An array plot is a `Graphics`, and the front end sizes it like one:
+    // a picture of automatic size taller than 1.2 times its width is drawn
+    // 1.2 × 360 tall (narrowing to keep its shape), not squeezed into a
+    // 360 × 360 square.
+    svg_height = (1.2 * f64::from(svg_width)).round() as u32;
   }
   let fixed_box =
     pixel_constrained.is_none() && explicit_image_size_box(args, 1).is_some();
@@ -10131,6 +10137,28 @@ fn array_plot_ast_inset(
 
 /// Whether the `ImageSize` option among `args[start..]` is a single width
 /// (a number or a named size), which fixes only the picture's width.
+/// Whether `args[start..]` leave the `ImageSize` automatic: no `ImageSize`
+/// option at all, or a first one set to `Automatic`.
+fn image_size_is_automatic(args: &[Expr], start: usize) -> bool {
+  args
+    .iter()
+    .skip(start)
+    .find_map(|opt| match opt {
+      Expr::Rule {
+        pattern,
+        replacement,
+      }
+      | Expr::RuleDelayed {
+        pattern,
+        replacement,
+      } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "ImageSize") => {
+        Some(matches!(replacement.as_ref(), Expr::Identifier(v) if v == "Automatic"))
+      }
+      _ => None,
+    })
+    .unwrap_or(true)
+}
+
 fn image_size_is_single_width(args: &[Expr], start: usize) -> bool {
   args.iter().skip(start).any(|opt| match opt {
     Expr::Rule {
