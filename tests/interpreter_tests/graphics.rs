@@ -75679,6 +75679,38 @@ mod plot_range_clipping_and_exclusions {
     );
   }
 
+  /// `ExclusionsStyle -> Automatic` bridges a jump in the curve's own
+  /// color and thickness (it was drawn as a thin black line).
+  #[test]
+  fn automatic_exclusions_style_joins_in_the_curve_style() {
+    let joins = |code: &str| -> Vec<String> {
+      export_svg(code)
+        .split("<line ")
+        .skip(1)
+        .filter(|el| el.contains("x1=\"") && el.contains("stroke-width"))
+        .map(|el| el.split_once("/>").unwrap().0.to_string())
+        .collect()
+    };
+    let auto = joins(
+      "Plot[{Sign[x], 2 + Sign[x]}, {x, -1, 1}, Axes -> False, \
+         PlotStyle -> {Automatic, AbsoluteThickness[4]}, ExclusionsStyle -> Automatic]",
+    );
+    assert!(
+      auto.iter().any(|l| l.contains("rgb(61,153,204)")
+        && l.contains("stroke-width=\"20.0\"")),
+      "{auto:?}"
+    );
+    assert!(
+      auto.iter().any(|l| l.contains("rgb(242,160,36)")
+        && l.contains("stroke-width=\"40.0\"")),
+      "{auto:?}"
+    );
+    // An explicit style still wins over the curve's.
+    let red =
+      joins("Plot[Sign[x], {x, -1, 1}, Axes -> False, ExclusionsStyle -> Red]");
+    assert!(red.iter().any(|l| l.contains("rgb(255,0,0)")), "{red:?}");
+  }
+
   #[test]
   fn exclusions_with_a_test_mark_only_matching_roots() {
     // The maxima of Sin in {0, 10} (π/2, 5π/2) as squares; the minimum at
@@ -85764,5 +85796,121 @@ mod text_column_of_nested_rows {
       export_svg("Text[Column[Table[Row[{i, Row[{1, 2}, \"\\n\"]}], {i, 4}]]]");
     let flat = export_svg("Text[Column[Table[Row[{i, Row[{1, 2}]}], {i, 4}]]]");
     assert!(height(&broken) > height(&flat), "{broken}\n{flat}");
+  }
+}
+
+mod clipped_epilog_lines {
+  use super::*;
+
+  /// The `x,y` vertex pairs of every polyline in the epilog group.
+  fn epilog_polylines(svg: &str) -> Vec<Vec<(f64, f64)>> {
+    let group = svg.split_once("epilogClip").expect("an epilog group").1;
+    group
+      .split("<polyline")
+      .skip(1)
+      .map(|p| {
+        let pts = p.split_once("points=\"").unwrap().1;
+        pts
+          .split_once('"')
+          .unwrap()
+          .0
+          .split_whitespace()
+          .map(|xy| {
+            let (x, y) = xy.split_once(',').unwrap();
+            (x.parse().unwrap(), y.parse().unwrap())
+          })
+          .collect()
+      })
+      .collect()
+  }
+
+  /// The height of the SVG's own coordinate system.
+  fn view_height(svg: &str) -> f64 {
+    let vb = svg.split_once("viewBox=\"").unwrap().1;
+    let vb = vb.split_once('"').unwrap().0;
+    vb.split_whitespace().nth(3).unwrap().parse().unwrap()
+  }
+
+  /// Regression: an Epilog marker line running far past the plot range
+  /// (`{{L, 0}, {L, 10}}` over a range topping out near `0.2`) was written
+  /// with its vertex tens of thousands of pixels off the canvas, and with
+  /// that coordinate in the picture the plot's translucent filling
+  /// vanished when the picture was nested in a grid.
+  #[test]
+  fn a_line_past_the_frame_is_cut_down_to_the_plot_range() {
+    let svg = export_svg(
+      "Plot[x/5, {x, 0, 1}, Epilog -> {Red, Line[{{0.5, 0}, {0.5, 10}}]}]",
+    );
+    let lines = epilog_polylines(&svg);
+    assert_eq!(lines.len(), 1, "{svg}");
+    let h = view_height(&svg);
+    for &(_, y) in &lines[0] {
+      assert!(y > -h && y < 2.0 * h, "vertex y = {y} far off the canvas");
+    }
+    // The visible part still spans the whole plot height.
+    let (top, bottom) = (
+      lines[0][0].1.max(lines[0][1].1),
+      lines[0][0].1.min(lines[0][1].1),
+    );
+    assert!(top - bottom > 0.5 * h, "{svg}");
+  }
+
+  /// A polyline leaving the plot range and coming back is drawn as the
+  /// two runs inside it.
+  #[test]
+  fn a_line_leaving_and_reentering_splits_into_runs() {
+    let svg = export_svg(
+      "Plot[x, {x, 0, 1}, Epilog -> Line[{{0.1, 0.5}, {0.3, 0.5}, {0.5, 100}, {0.7, 0.5}, {0.9, 0.5}}]]",
+    );
+    let lines = epilog_polylines(&svg);
+    assert_eq!(lines.len(), 2, "{svg}");
+    assert!(lines.iter().all(|l| l.len() == 3), "{lines:?}");
+  }
+
+  /// With `PlotRangeClipping -> False` the line is drawn in full.
+  #[test]
+  fn an_unclipped_epilog_keeps_its_far_vertices() {
+    let svg = export_svg(
+      "Plot[x, {x, 0, 1}, PlotRangeClipping -> False, Epilog -> Line[{{0.5, 0}, {0.5, 10}}]]",
+    );
+    let group = svg.split_once("<g><polyline").expect("an epilog group").1;
+    let pts = group.split_once("points=\"").unwrap().1;
+    let ys: Vec<f64> = pts
+      .split_once('"')
+      .unwrap()
+      .0
+      .split_whitespace()
+      .map(|xy| xy.split_once(',').unwrap().1.parse().unwrap())
+      .collect();
+    assert!(ys.iter().any(|&y| y < -view_height(&svg)), "{svg}");
+  }
+}
+
+mod legend_label_style {
+  use super::*;
+
+  /// The font size of the text element showing `label`.
+  fn font_size_of(svg: &str, label: &str) -> f64 {
+    let end = svg.find(&format!(">{label}</text>")).expect("the label");
+    let start = svg[..end].rfind("<text").unwrap();
+    let rest = svg[start..end].split_once("font-size=\"").unwrap().1;
+    rest.split_once('"').unwrap().0.parse().unwrap()
+  }
+
+  /// `LabelStyle -> {FontSize -> n}` sizes a plot legend's text too (it
+  /// stayed at the default size, so a legend below a small plot ran past
+  /// the plot's width).
+  #[test]
+  fn label_style_font_size_sizes_the_legend() {
+    let plain = export_svg(
+      "Plot[{x, 2 x}, {x, 0, 1}, PlotLegends -> Placed[LineLegend[{\"aa\", \"bb\"}], Below]]",
+    );
+    let small = export_svg(
+      "Plot[{x, 2 x}, {x, 0, 1}, LabelStyle -> {FontSize -> 10}, \
+         PlotLegends -> Placed[LineLegend[{\"aa\", \"bb\"}], Below]]",
+    );
+    assert_eq!(font_size_of(&plain, "aa"), 140.0);
+    assert_eq!(font_size_of(&small, "aa"), 100.0);
+    assert_eq!(font_size_of(&small, "bb"), 100.0);
   }
 }

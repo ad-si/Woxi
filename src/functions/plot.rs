@@ -1924,6 +1924,9 @@ pub(crate) struct ExclusionMark {
   pub x: f64,
   pub y_left: f64,
   pub y_right: f64,
+  /// The index of the curve broken there, whose style an
+  /// `ExclusionsStyle -> Automatic` join is drawn in.
+  pub series: usize,
 }
 
 /// Parse an `ExclusionsStyle` value into the styles of the joining line and
@@ -1986,7 +1989,35 @@ fn render_exclusion_marks(
     if !(mark.x > x_min && mark.x < x_max) {
       continue;
     }
-    if let Some(style) = &opts.exclusions_style[0] {
+    if let Some(own_style) = &opts.exclusions_style[0] {
+      // `Automatic` continues the curve across the break in its own
+      // color, thickness, opacity and dashing.
+      let curve_style;
+      let style = if opts.exclusions_follow_curve {
+        curve_style = SeriesStyle {
+          color: Some({
+            let (r, g, b) = series_color(&opts.plot_style, mark.series);
+            WoxiColor::new(
+              f64::from(r) / 255.0,
+              f64::from(g) / 255.0,
+              f64::from(b) / 255.0,
+            )
+          }),
+          thickness: Some(
+            f64::from(series_thickness(
+              &opts.plot_style,
+              mark.series,
+              render_w,
+            )) / scale,
+          ),
+          opacity: Some(series_opacity(&opts.plot_style, mark.series)),
+          dashing: series_dashing(&opts.plot_style, mark.series),
+          ..own_style.clone()
+        };
+        &curve_style
+      } else {
+        own_style
+      };
       let finite = |v: f64| if v.is_nan() { None } else { Some(v) };
       if let (Some(a), Some(b)) = (finite(mark.y_left), finite(mark.y_right)) {
         let (lo, hi) = (a.min(b).max(clip_min), a.max(b).min(clip_max));
@@ -4525,6 +4556,9 @@ pub(crate) struct PlotOptions {
   /// curve broken at an exclusion, and of the points marking those ends
   /// (`None`: not drawn).
   pub exclusions_style: [Option<SeriesStyle>; 2],
+  /// `ExclusionsStyle -> Automatic`: the joining line is drawn in the style
+  /// of the curve it bridges rather than a thin black one.
+  pub exclusions_follow_curve: bool,
   /// Where the curves are broken at an exclusion, for `ExclusionsStyle`.
   pub exclusion_marks: Vec<ExclusionMark>,
   /// `PlotMarkers -> …`: the glyph each series' points are drawn with,
@@ -4878,6 +4912,7 @@ impl Default for PlotOptions {
       clipping_style: [None, None],
       join_across_jumps: false,
       exclusions_style: [None, None],
+      exclusions_follow_curve: false,
       exclusion_marks: Vec::new(),
       plot_markers: Vec::new(),
       default_point_size: None,
@@ -13772,7 +13807,10 @@ fn inject_legend(
     "#000000"
   };
 
-  let font_size = sf * 14.0;
+  // `LabelStyle -> {FontSize -> n}` sizes the legend text along with the
+  // plot's other labels.
+  let font_size =
+    sf * opts.label_style.and_then(|s| s.font_size).unwrap_or(14.0);
   let line_height = opts
     .plot_legends
     .iter()
@@ -18811,6 +18849,10 @@ pub(crate) fn apply_common_plot_option(
     }
     "ExclusionsStyle" => {
       plot_opts.exclusions_style = parse_exclusions_style(replacement);
+      plot_opts.exclusions_follow_curve = matches!(
+        evaluate_expr_to_expr(replacement).as_ref().unwrap_or(replacement),
+        Expr::Identifier(s) if s == "Automatic"
+      );
     }
     "PlotLabel" => {
       let val = evaluate_expr_to_expr(replacement)
@@ -20198,6 +20240,7 @@ pub fn plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             x,
             y_left: at(x - eps),
             y_right: at(x + eps),
+            series: all_points.len(),
           }),
       );
     }
@@ -20470,7 +20513,7 @@ pub fn plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // far beyond one edge of the plot range to far beyond the other.
   if auto_exclusions && plot_opts.exclusions_style.iter().any(Option::is_some) {
     let (lo, hi) = plot_opts.curve_clip_y.unwrap_or((y_data_min, y_data_max));
-    for curve in &all_points {
+    for (series, curve) in all_points.iter().enumerate() {
       for pair in curve.windows(2) {
         let ((px, py), (x, y)) = (pair[0], pair[1]);
         if px.is_finite() && x.is_finite() && is_pole_jump(py, y, lo, hi) {
@@ -20478,6 +20521,7 @@ pub fn plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             x: f64::midpoint(px, x),
             y_left: py,
             y_right: y,
+            series,
           });
         }
       }
