@@ -55590,7 +55590,13 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
           }
           _ => value,
         };
-        state.push((name, value));
+        // A hidden variable listed twice (`{{v, a}, ControlType -> None}`
+        // repeated) is still a single variable, bound once: a second entry
+        // would hold the stale initial value and overwrite every update the
+        // body or a click makes to the first.
+        if !state.iter().any(|(n, _)| *n == name) {
+          state.push((name, value));
+        }
       }
       ParsedControl::StateWithControl {
         name,

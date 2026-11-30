@@ -9259,6 +9259,7 @@ mod tests {
         DisplayNode::Row(items) | DisplayNode::Column(items) => {
           items.iter().for_each(|n| togglers(n, out))
         }
+        DisplayNode::Backdrop { child, .. } => togglers(child, out),
         _ => {}
       }
     }
@@ -10114,6 +10115,67 @@ mod tests {
     click_at(&mut state, 1.0, 1.0);
     assert_eq!(var(&state, "marks"), "{{3, 2}, {1, 1}}");
     assert_eq!(red_disks(&state), 2, "the picture shows both marks");
+  }
+
+  /// A hidden variable listed twice among the controls is one variable: a
+  /// click that flips it must stick instead of being overwritten by the
+  /// second entry's initial value.
+  #[test]
+  fn repeated_hidden_variable_keeps_click_updates() {
+    let code = r#"Manipulate[
+      ClickPane[
+        Graphics[{If[first, Blue, Red], Rectangle[{0, 0}, {2, 2}]},
+          PlotRange -> {{0, 2}, {0, 2}}, ImageSize -> {100, 100}],
+        (turns = turns + 1; first = !first) &],
+      {{first, True}, ControlType -> None},
+      {{turns, 0}, ControlType -> None},
+      {{first, True}, ControlType -> None}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    assert!(state.error.is_none(), "body failed: {:?}", state.error);
+    assert_eq!(
+      state.state.iter().filter(|(n, _)| n == "first").count(),
+      1,
+      "state: {:?}",
+      state.state
+    );
+    let var = |state: &ManipulateState, name: &str| {
+      state
+        .state
+        .iter()
+        .find(|(n, _)| n == name)
+        .map(|(_, v)| v.clone())
+        .unwrap_or_default()
+    };
+    let click = |state: &mut ManipulateState| {
+      assert_eq!(state.click_regions.len(), 1, "one click region");
+      let region = state.click_regions[0].clone();
+      state.pointer = (
+        region.x + region.width * 0.5,
+        region.y + region.height * 0.5,
+      );
+      state.apply_pane_click();
+      assert!(state.error.is_none(), "click failed: {:?}", state.error);
+    };
+    let red = |state: &ManipulateState| {
+      state
+        .current_svg()
+        .unwrap_or_default()
+        .contains("fill=\"rgb(255,0,0)\"")
+    };
+    assert!(!red(&state));
+
+    click(&mut state);
+    assert_eq!(var(&state, "first"), "False");
+    assert_eq!(var(&state, "turns"), "1");
+    assert!(red(&state), "the picture follows the flipped variable");
+
+    click(&mut state);
+    assert_eq!(var(&state, "first"), "True");
+    assert_eq!(var(&state, "turns"), "2");
+    assert!(!red(&state));
   }
 
   /// A button or click action runs against a state variable that holds a
