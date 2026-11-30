@@ -1863,9 +1863,15 @@ pub(crate) fn inset_object_fraction(
   {
     return Some((f64::midpoint(ox, 1.0), (1.0 - oy) / 2.0));
   }
-  let Expr::Graphics { is_3d: false, .. } = object else {
-    return None;
-  };
+  // A rendered picture, or a `Graphics[…]` that is still symbolic — the
+  // usual shape when the object is a variable holding a drawing (a figure
+  // a Demonstration stands on a board with its feet at `{0, 0}`).
+  match object {
+    Expr::Graphics { is_3d: false, .. } => {}
+    Expr::FunctionCall { name, args }
+      if name == "Graphics" && !args.is_empty() => {}
+    _ => return None,
+  }
   let ((mut x0, mut x1), (mut y0, mut y1)) = absolute_plot_range(object)?;
   let explicit = graphics_options(object).is_some_and(|opts| {
     opts
@@ -9902,6 +9908,44 @@ fn pad_inset_to_anchor(
   (*w, *h) = (pw, ph);
 }
 
+/// Turns an embedded inset picture `w`×`h` points large by `angle` radians
+/// (counterclockwise) about its center. The picture then occupies the
+/// bounding box of the turned picture, still centered where it was, and an
+/// explicit `size` grows to that box in the same proportion.
+fn turn_inset_picture(
+  svg: &mut String,
+  w: &mut f64,
+  h: &mut f64,
+  size: &mut Option<(f64, f64)>,
+  angle: f64,
+) {
+  let (sin, cos) = (angle.sin().abs(), angle.cos().abs());
+  let (rw, rh) = (*w * cos + *h * sin, *w * sin + *h * cos);
+  *svg = format!(
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{rw:.2}\" \
+     height=\"{rh:.2}\" viewBox=\"0 0 {rw:.2} {rh:.2}\">\
+     <g transform=\"translate({:.2},{:.2}) rotate({:.4}) \
+     translate({:.2},{:.2})\">{svg}</g></svg>",
+    rw / 2.0,
+    rh / 2.0,
+    -angle.to_degrees(),
+    -*w / 2.0,
+    -*h / 2.0
+  );
+  *size = size.map(|(sw, sh)| {
+    // Resolve an `Automatic` side from the picture's own shape first.
+    let (sw, sh) = if sh.is_nan() {
+      (sw, sw * *h / *w)
+    } else if sw.is_nan() {
+      (sh * *w / *h, sh)
+    } else {
+      (sw, sh)
+    };
+    (sw * cos + sh * sin, sw * sin + sh * cos)
+  });
+  (*w, *h) = (rw, rh);
+}
+
 fn inset_primitives(
   args: &[Expr],
   errors: &mut Vec<String>,
@@ -9996,31 +10040,7 @@ fn inset_primitives(
         },
       ] = prims.as_mut_slice()
       {
-        let (sin, cos) = (angle.sin().abs(), angle.cos().abs());
-        let (rw, rh) = (*w * cos + *h * sin, *w * sin + *h * cos);
-        *svg = format!(
-          "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{rw:.2}\" \
-           height=\"{rh:.2}\" viewBox=\"0 0 {rw:.2} {rh:.2}\">\
-           <g transform=\"translate({:.2},{:.2}) rotate({:.4}) \
-           translate({:.2},{:.2})\">{svg}</g></svg>",
-          rw / 2.0,
-          rh / 2.0,
-          -angle.to_degrees(),
-          -*w / 2.0,
-          -*h / 2.0
-        );
-        *size = size.map(|(sw, sh)| {
-          // Resolve an `Automatic` side from the picture's own shape first.
-          let (sw, sh) = if sh.is_nan() {
-            (sw, sw * *h / *w)
-          } else if sw.is_nan() {
-            (sh * *w / *h, sh)
-          } else {
-            (sw, sh)
-          };
-          (sw * cos + sh * sin, sw * sin + sh * cos)
-        });
-        (*w, *h) = (rw, rh);
+        turn_inset_picture(svg, w, h, size, angle);
         if let Some((fx, fy)) = rotated_anchor
           .filter(|(fx, fy)| (fx - 0.5).abs() > 1e-9 || (fy - 0.5).abs() > 1e-9)
         {
@@ -13387,7 +13407,9 @@ fn rotate_primitive(
         style: style.clone(),
       }
     }
-    // An inset keeps its own orientation and size; only its anchor moves.
+    // An inset turns with the rest of the drawing, the way a `Text` label's
+    // baseline tilts: the picture is turned about its anchor (the point
+    // the embedded picture is centered on), and the anchor itself moves.
     Primitive::InsetGraphic {
       svg,
       x,
@@ -13402,16 +13424,23 @@ fn rotate_primitive(
       // A scaled anchor names a place in the finished frame, not a point in
       // the data, so a transform of the coordinates leaves it where it is.
       let (nx, ny) = if *scaled { (*x, *y) } else { rp(*x, *y) };
+      let (mut svg, mut w, mut h, mut size) = (svg.clone(), *w, *h, *size);
+      let mut source = source.clone();
+      if angle.rem_euclid(TAU) != 0.0 && w > 0.0 && h > 0.0 {
+        turn_inset_picture(&mut svg, &mut w, &mut h, &mut size, angle);
+        // Laying the plot out anew would drop the turn.
+        source = None;
+      }
       Primitive::InsetGraphic {
-        svg: svg.clone(),
+        svg,
         x: nx,
         y: ny,
-        w: *w,
-        h: *h,
+        w,
+        h,
         scaled: *scaled,
-        size: *size,
+        size,
         size_scaled: *size_scaled,
-        source: source.clone(),
+        source,
       }
     }
     Primitive::PointSingle { x, y, style } => {
