@@ -7975,6 +7975,72 @@ mod tests {
     );
   }
 
+  /// A custom control whose builder is written after another value and
+  /// whose `Dynamic` wrapper carries an option (`{{u, Null, lbl}, 1,
+  /// Dynamic[Row[{Button[…], …}]&, SynchronousUpdating -> False]}`) still
+  /// draws the builder's row of buttons. It used to be dropped entirely,
+  /// leaving only a bare `u = Null` binding.
+  #[test]
+  fn custom_builder_after_a_value_with_dynamic_options_is_displayed() {
+    let code = r#"Manipulate[
+      Length[pts],
+      {{pts, {1, 2, 3, 4, 5}}, ControlType -> None},
+      {{panel, Null, "points"}, 1,
+        Dynamic[Row[{Button["drop last", pts = Most[pts]],
+          Button["restore", pts = {1, 2, 3, 4, 5}]}] &,
+          SynchronousUpdating -> False]}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert!(
+      state
+        .displays
+        .iter()
+        .any(|d| d.starts_with("Row[{Button[\"drop last\"")),
+      "the button row must become a display, got {:?}",
+      state.displays
+    );
+  }
+
+  /// Building the widget must not call a `HoldAll` custom-control builder
+  /// on the bare control symbols: one that computes a `Range` from another
+  /// control's value used to print `Range::range` messages while the
+  /// notebook loaded, although Wolfram only ever calls it with the live
+  /// values.
+  #[test]
+  fn held_custom_builder_reading_other_controls_builds_silently() {
+    woxi::interpret(
+      "heldRowsStudio[v_, d_] := With[{r = Range[d + 1, Length[v] - d]}, \
+       Grid[({#, Slider[Dynamic@v[[#]], {0, 1}]} &) /@ r]]; \
+       SetAttributes[heldRowsStudio, HoldAll]",
+    )
+    .expect("define the builder");
+    let code = r#"Manipulate[
+      {d, v},
+      {{d, 1}, {1, 2}},
+      {{v, {0., 0.2, 0.5, 0.8, 1.}, "values"}, heldRowsStudio[v, d] &}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    // Read the spec directly: building the whole widget re-renders the
+    // body afterwards, which resets the message buffer.
+    let before = woxi::get_captured_messages_raw().len();
+    let spec = extract_manipulate_spec(&expr).expect("extract the spec");
+    let new_messages: Vec<String> = woxi::get_captured_messages_raw()
+      .into_iter()
+      .skip(before)
+      .collect();
+    assert!(
+      new_messages.is_empty(),
+      "extracting the spec must not print messages, got {new_messages:?}"
+    );
+    assert!(
+      spec.displays.iter().any(|d| d == "heldRowsStudio[v, d]"),
+      "the builder call must stay a live display, got {:?}",
+      spec.displays
+    );
+  }
+
   /// A `Setter` control styled `Background -> Dynamic[If[flag, color,
   /// None]]` paints its face only while `flag` holds, and a plain
   /// `Background -> color` always paints it. Here the body clears `ready`

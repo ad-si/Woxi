@@ -55739,10 +55739,20 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
   // A `Slider2D[Dynamic[var], range]` inside a display element (the 2D
   // color picker under a canvas) drives `var`, one of the Manipulate's
   // hidden state variables: give it a draggable stand-in row.
-  let slider2d_vars: Vec<_> = displays
+  // Each display is built from the controls' initial values, the way
+  // Wolfram first draws it: evaluated without them, a builder reading the
+  // other variables (`slider[knots, deg]` computing a `Range` from `deg`)
+  // would complain about the bare symbols.
+  let evaluated_displays: Vec<Expr> =
+    crate::with_scoped_globals(&initial_bindings, || {
+      displays
+        .iter()
+        .filter_map(|d| crate::interpret_to_expr(d).ok())
+        .collect()
+    });
+  let slider2d_vars: Vec<_> = evaluated_displays
     .iter()
-    .filter_map(|d| crate::interpret_to_expr(d).ok())
-    .flat_map(|e| collect_display_slider2d_vars(&e))
+    .flat_map(collect_display_slider2d_vars)
     .collect();
   for (var, ((x_min, y_min), (x_max, y_max))) in slider2d_vars {
     if controls.iter().any(|c| c.name() == var) {
@@ -55778,12 +55788,11 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
   // produces by evaluating a user-defined helper (e.g. a small "focus"
   // picture bound to a hidden point) drives `var` the same way: give the
   // hidden state variable a draggable stand-in row.
-  let display_pane_vars: Vec<_> = displays
+  let display_pane_vars: Vec<_> = evaluated_displays
     .iter()
-    .filter_map(|d| crate::interpret_to_expr(d).ok())
     .flat_map(|e| {
       crate::with_scoped_globals(&initial_bindings, || {
-        collect_display_locator_pane_vars(&e)
+        collect_display_locator_pane_vars(e)
       })
     })
     .collect();
@@ -56517,16 +56526,21 @@ fn custom_locator_pane_options(items: &[Expr]) -> Option<Vec<Expr>> {
           ),
         ],
       );
-      let built = crate::evaluator::evaluate_expr_to_expr(&applied).ok()?;
-      // `Dynamic[helper[##]] &` leaves the helper call held inside the
-      // `Dynamic`; the pane only appears once that call is evaluated.
-      let unwrapped = unwrap_dynamic_control(&built);
-      let built = if std::ptr::eq(unwrapped, &raw const built) {
-        built
-      } else {
-        crate::evaluator::evaluate_expr_to_expr(unwrapped).ok()?
-      };
-      find(&built, &var)
+      // A speculative probe made before any control variable is bound:
+      // a helper reading the others (`slider[knots, deg]` building a
+      // `Range` from `deg`) must not complain about the bare symbols.
+      crate::quietly(|| {
+        let built = crate::evaluator::evaluate_expr_to_expr(&applied).ok()?;
+        // `Dynamic[helper[##]] &` leaves the helper call held inside the
+        // `Dynamic`; the pane only appears once that call is evaluated.
+        let unwrapped = unwrap_dynamic_control(&built);
+        let built = if std::ptr::eq(unwrapped, &raw const built) {
+          built
+        } else {
+          crate::evaluator::evaluate_expr_to_expr(unwrapped).ok()?
+        };
+        find(&built, &var)
+      })
     })
   })
 }
@@ -66133,12 +66147,20 @@ fn parse_manipulate_control(
   // returns. The variable itself becomes live state so the action can
   // write into it.
   // The spec list arrives with a bare `&` function wrapped in `Dynamic`.
-  let custom_builder = match bounds.first() {
-    Some(Expr::Function { .. }) => bounds.first().copied(),
+  // The wrapping `Dynamic` may carry options of its own
+  // (`Dynamic[f&, SynchronousUpdating -> False]`), and Wolfram still takes
+  // the function as the builder when other values precede it
+  // (`{{u, Null, lbl}, 1, Dynamic[Row[{Button[…], …}]&]}`): the builder is
+  // the last bound, whatever comes before it.
+  let custom_builder = match bounds.last() {
+    Some(Expr::Function { .. }) => bounds.last().copied(),
     Some(Expr::FunctionCall { name: n, args: a })
       if n == "Dynamic"
-        && a.len() == 1
-        && matches!(&a[0], Expr::Function { .. }) =>
+        && !a.is_empty()
+        && matches!(&a[0], Expr::Function { .. })
+        && a[1..].iter().all(|o| {
+          matches!(o, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+        }) =>
     {
       Some(&a[0])
     }
@@ -66147,9 +66169,7 @@ fn parse_manipulate_control(
   // Substitute the slot rather than applying the function: `Button` holds
   // its action, and evaluating here would *run* the reset instead of
   // storing it.
-  let built = if bounds.len() == 1
-    && let Some(Expr::Function { body }) = custom_builder
-  {
+  let built = if let Some(Expr::Function { body }) = custom_builder {
     Some(crate::syntax::substitute_slots(
       body,
       &[call1("Dynamic", Expr::Identifier(name.clone()))],
@@ -66293,8 +66313,12 @@ fn parse_manipulate_control(
   // `togglerbar_node`), just promoted into a labeled row of its own so the
   // outer variable (`facets`, say) gets a slot in the control panel next to
   // whatever other views the Demonstration offers onto it.
+  // The probe runs before any control variable is bound, so a builder
+  // that reads them (`slider[knots, deg]` computing a `Range` from `deg`)
+  // may complain about the bare symbols; Wolfram only ever calls it with
+  // the live values, so those complaints must not surface.
   if let Some(built) = &built
-    && let Ok(evaluated) = evaluate_expr_to_expr(built)
+    && let Ok(evaluated) = crate::quietly(|| evaluate_expr_to_expr(built))
     && let Expr::FunctionCall { name: ev_name, .. } = &evaluated
     && (ev_name == "TogglerBar" || ev_name == "CheckboxBar")
   {
