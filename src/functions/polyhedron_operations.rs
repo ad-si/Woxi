@@ -1,10 +1,11 @@
-//! The legacy `PolyhedronOperations` package: ``Truncate`` and ``Stellate``.
+//! The legacy `PolyhedronOperations` package: ``Truncate``,
+//! ``OpenTruncate``, ``Stellate`` and ``Geodesate``.
 //!
 //! Woxi has no package system (see [`crate::evaluator::contexts`]), so these
-//! two functions are implemented directly under their fully-qualified names
+//! functions are implemented directly under their fully-qualified names
 //! — the way code that has run `Needs["PolyhedronOperations`"]` calls them.
 //!
-//! Both operate on a "graphics expression": an arbitrarily nested `List` of
+//! All operate on a "graphics expression": an arbitrarily nested `List` of
 //! `Polygon[…]` primitives, possibly wrapped in `Rotate`/`Translate` — a
 //! `Rotate[g, θ, axis]` outside an actual graphic stays a symbolic wrapper
 //! around `g` rather than eagerly recomputing `g`'s coordinates (see the
@@ -54,7 +55,7 @@ fn vec3_to_expr(v: Vec3) -> Expr {
 }
 
 /// `expr` as a point — a `List` of exactly three numeric entries.
-fn as_point(expr: &Expr) -> Option<Vec3> {
+pub(crate) fn as_point(expr: &Expr) -> Option<Vec3> {
   let Expr::List(items) = expr else {
     return None;
   };
@@ -397,6 +398,89 @@ pub(crate) fn truncate(expr: &Expr, ratio: f64) -> Expr {
   } else {
     Expr::List(vec![cut, Expr::List(caps.into())].into())
   }
+}
+
+/// `` PolyhedronOperations`OpenTruncate[expr, ratio] ``: corner-cut every
+/// face like [`truncate`], but leave the cut-off corners open instead of
+/// capping them with new faces.
+pub(crate) fn open_truncate(expr: &Expr, ratio: f64) -> Expr {
+  map_faces(&resolve_transforms(expr), &|pts| truncate_face(pts, ratio))
+}
+
+/// The triangles a face is geodesated from: a triangle as itself, any other
+/// polygon as the fan of triangles from each edge to its centroid.
+fn face_triangles(pts: &[Vec3]) -> Vec<[Vec3; 3]> {
+  let n = pts.len();
+  if n == 3 {
+    return vec![[pts[0], pts[1], pts[2]]];
+  }
+  let sum = pts.iter().fold([0.0; 3], |acc, &p| add(acc, p));
+  let centroid = scale(sum, 1.0 / n as f64);
+  (0..n)
+    .map(|i| [pts[i], pts[(i + 1) % n], centroid])
+    .collect()
+}
+
+/// Split each triangle of a face into the `order`² triangles of its regular
+/// tessellation and project every vertex radially onto the sphere of
+/// `radius` around `center`. The small triangles keep the orientation of
+/// the triangle they subdivide.
+fn geodesate_face(
+  pts: &[Vec3],
+  order: usize,
+  center: Vec3,
+  radius: f64,
+) -> Expr {
+  let project = |p: Vec3| {
+    let d = sub(p, center);
+    let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    if len == 0.0 {
+      p
+    } else {
+      add(center, scale(d, radius / len))
+    }
+  };
+  let mut out = Vec::new();
+  for [a, b, c] in face_triangles(pts) {
+    let k = order as f64;
+    // The lattice point `i` steps from `a` toward `b` and `j` toward `c`.
+    let at = |i: usize, j: usize| {
+      project(add(
+        a,
+        add(
+          scale(sub(b, a), i as f64 / k),
+          scale(sub(c, a), j as f64 / k),
+        ),
+      ))
+    };
+    for j in 0..order {
+      for i in 0..order - j {
+        out.push(polygon_expr(&[at(i, j), at(i + 1, j), at(i, j + 1)]));
+        if i + j + 2 <= order {
+          out.push(polygon_expr(&[
+            at(i + 1, j),
+            at(i + 1, j + 1),
+            at(i, j + 1),
+          ]));
+        }
+      }
+    }
+  }
+  Expr::List(out.into())
+}
+
+/// `` PolyhedronOperations`Geodesate[expr, order, center, radius] ``:
+/// replace each face by the projection of its order-`order` regular
+/// tessellation onto the sphere of `radius` around `center`.
+pub(crate) fn geodesate(
+  expr: &Expr,
+  order: usize,
+  center: Vec3,
+  radius: f64,
+) -> Expr {
+  map_faces(&resolve_transforms(expr), &|pts| {
+    geodesate_face(pts, order, center, radius)
+  })
 }
 
 /// `` PolyhedronOperations`Stellate[expr, ratio] ``.

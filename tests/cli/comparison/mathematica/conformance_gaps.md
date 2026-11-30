@@ -4757,6 +4757,11 @@ cut-off vertex after the corner-cut faces (as `{cutFaces, {caps…}}`); the
 geometry is that of a truncation, but the order and nesting of those faces
 have not been checked against wolframscript.
 
+`PolyhedronOperations`Geodesate` lists each face's order-n triangles row by
+row from the face's first corner (a non-triangular face is first fanned into
+triangles to its centroid); the geometry is the projected tessellation, but
+the order of those triangles has not been checked against wolframscript.
+
 `Needs["PolyhedronOperations`"]` does put that context on `$ContextPath` (so a
 bare `Truncate` read afterwards is the package's), but for `Combinatorica`` and
 `HypothesisTesting`` `Needs` does not, so where
@@ -9886,7 +9891,10 @@ from a stated rule or needs missing machinery:
 - `VectorPlot`: `VectorScaling -> Automatic` lengths follow WL's
   `1/3 + 2/3 (√(1 + 80 s) - 1)/8`; `VectorSizes`, `VectorMarkers` and
   `VectorAspectRatio` are not implemented. The arrowhead shape is
-  Woxi's plain triangle, not WL's curved-back head.
+  Woxi's plain triangle, not WL's curved-back head. The legacy 2D
+  `VectorScale -> s` is ignored: WL then draws each vector at a length
+  proportional to its magnitude in data coordinates (far longer than the
+  default arrows), while Woxi keeps its uniform arrow length.
 - `TimelinePlot`: WL widens the date range so callout boxes fit; Woxi
   keeps the 6% padding. Overlapping callout boxes are not stacked into
   further rows.
@@ -11718,3 +11726,17 @@ the next), so the column is twice as tall as Woxi's, which keeps
 measure). Not verified against wolframscript or a desktop front end —
 none was available when this was found — so the widths at which the front
 end breaks the line are unknown.
+
+## `VectorScale` of a 2D `VectorPlot` is ignored
+
+```wolfram
+VectorPlot[{1, y - x}, {x, -3, 3}, {y, -3, 3},
+  VectorScale -> {0.025, Automatic, None}]
+```
+
+Woxi draws its default arrow length (`0.9 / max(n, 12)` of the longer side
+for `n` vector points) whatever `VectorScale` says. A published Demonstration
+snapshot shows such arrows at roughly 12 pt in a 345 pt wide frame, shorter
+than Woxi's, but whether `s` is a fraction of the frame, the data range or
+the whole image could not be settled from that picture alone, and no
+wolframscript was available to measure it.
