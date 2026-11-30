@@ -2641,6 +2641,28 @@ pub fn polar_grid_lines_prolog(
   Some((vec![Expr::List(grid.into())], extent))
 }
 
+/// The angular ticks an explicit `PolarTicks` part names: each entry is an
+/// angle (labeled with its own value) or `{θ, label, …}` (any further
+/// length or style entries are not drawn differently). `None` for any other
+/// setting (`Automatic`, `"Degrees"`, …).
+fn explicit_angular_ticks(spec: &Expr) -> Option<Vec<(f64, Expr)>> {
+  let Expr::List(entries) = spec else {
+    return None;
+  };
+  entries
+    .iter()
+    .map(|entry| match entry {
+      Expr::List(parts) if parts.len() >= 2 => {
+        crate::functions::math_ast::try_eval_to_f64(&parts[0])
+          .map(|a| (a, parts[1].clone()))
+      }
+      Expr::List(_) => None,
+      angle => crate::functions::math_ast::try_eval_to_f64(angle)
+        .map(|a| (a, angle.clone())),
+    })
+    .collect()
+}
+
 /// What `PolarAxes`, `PolarTicks` and `PolarGridLines` ask a `PolarPlot` to
 /// draw: a circular angular axis with an optional radial axis, instead of the
 /// Cartesian axes. Both two-part options are `{angular, radial}`.
@@ -2650,6 +2672,9 @@ struct PolarAxesSpec {
   radial_grid: bool,
   degree_labels: bool,
   radial_labels: bool,
+  /// Explicit angular ticks (`PolarTicks -> {{θ1, label1}, …}` or
+  /// `{θ1, θ2, …}`) as angle and label; `None` for the automatic ones.
+  angular_ticks: Option<Vec<(f64, Expr)>>,
 }
 
 impl PolarAxesSpec {
@@ -2663,9 +2688,13 @@ impl PolarAxesSpec {
     };
     let is_true = |e: &Expr| matches!(e, Expr::Identifier(n) if n == "True");
     let is_off = |e: &Expr| matches!(e, Expr::Identifier(n) if n == "None" || n == "False");
+    // `Automatic` draws the axes just as `True` does.
+    let is_on = |e: &Expr| {
+      is_true(e) || matches!(e, Expr::Identifier(n) if n == "Automatic")
+    };
     let on = match &value_of("PolarAxes")? {
-      Expr::List(items) => items.iter().any(is_true),
-      other => is_true(other),
+      Expr::List(items) => items.iter().any(is_on),
+      other => is_on(other),
     };
     if !on {
       return None;
@@ -2691,6 +2720,7 @@ impl PolarAxesSpec {
         Expr::String(s) if s == "Degrees"
       ),
       radial_labels: !is_off(&ticks_radial),
+      angular_ticks: explicit_angular_ticks(&ticks_angular),
     })
   }
 
@@ -2763,18 +2793,41 @@ impl PolarAxesSpec {
     // The angular axis: the circle, its outward ticks and their labels.
     let mut axis =
       vec![call("Circle", vec![point(0.0, 0.0), Expr::Real(radius)])];
-    for k in 0..72 {
-      let a = PI / 36.0 * k as f64;
-      let len = if k % 3 == 0 { 0.006 } else { 0.004 } * width;
+    let label_at = |text: Expr, a: f64| {
+      let (c, s) = (a.cos(), a.sin());
+      call(
+        "Text",
+        vec![
+          call("Style", vec![text, Expr::Integer(10)]),
+          call(
+            "Offset",
+            vec![point(8.0 * c, 8.0 * s), point(radius * c, radius * s)],
+          ),
+          point(-c, -s),
+        ],
+      )
+    };
+    let ticks: Vec<(f64, f64)> = match &self.angular_ticks {
+      Some(given) => given.iter().map(|(a, _)| (*a, 0.006)).collect(),
+      None => (0..72)
+        .map(|k| (PI / 36.0 * k as f64, if k % 3 == 0 { 0.006 } else { 0.004 }))
+        .collect(),
+    };
+    for (a, len) in ticks {
+      let len = len * width;
       let (c, s) = (a.cos(), a.sin());
       axis.push(line(
         (radius * c, radius * s),
         ((radius + len) * c, (radius + len) * s),
       ));
     }
-    for k in 0..24_i128 {
+    if let Some(given) = &self.angular_ticks {
+      for (a, text) in given {
+        axis.push(label_at(text.clone(), *a));
+      }
+    }
+    for k in (0..24_i128).filter(|_| self.angular_ticks.is_none()) {
       let a = PI / 12.0 * k as f64;
-      let (c, s) = (a.cos(), a.sin());
       let text = if self.degree_labels {
         Expr::String(format!("{}°", 15 * k))
       } else {
@@ -2789,17 +2842,7 @@ impl PolarAxesSpec {
         crate::evaluator::evaluate_expr_to_expr(&fraction)
           .unwrap_or(Expr::Integer(0))
       };
-      axis.push(call(
-        "Text",
-        vec![
-          call("Style", vec![text, Expr::Integer(10)]),
-          call(
-            "Offset",
-            vec![point(8.0 * c, 8.0 * s), point(radius * c, radius * s)],
-          ),
-          point(-c, -s),
-        ],
-      ));
+      axis.push(label_at(text, a));
     }
     items.push(Expr::List(axis.into()));
 

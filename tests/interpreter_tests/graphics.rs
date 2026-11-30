@@ -28655,6 +28655,33 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert!(!svg.contains(">0.5<") && !svg.contains(">-0.5<"));
     }
 
+    /// An explicit angular `PolarTicks` list puts the ticks and labels at
+    /// the given angles only: `{θ, label}` entries carry their own label,
+    /// a bare angle is labeled with itself.
+    #[test]
+    fn polar_plot_explicit_angular_ticks() {
+      let svg = export_svg(
+        "PolarPlot[1, {t, 0, 2 Pi}, PolarAxes -> True, \
+         PolarTicks -> {{{0, \"east\"}, {Pi, \"west\", 0.02}, 3}, None}]",
+      );
+      for label in [">east<", ">west<", ">3<"] {
+        assert!(svg.contains(label), "missing {label}: {svg}");
+      }
+      // None of the automatic multiples of π/12 is labeled.
+      assert!(!svg.contains("12<"), "{svg}");
+      assert_eq!(svg.matches("<text").count(), 3, "{svg}");
+    }
+
+    /// `PolarAxes -> Automatic` turns the polar axes on, like `True`.
+    #[test]
+    fn polar_plot_polar_axes_automatic_draws_the_axes() {
+      let svg = export_svg(
+        "PolarPlot[1, {t, 0, 2 Pi}, PolarAxes -> Automatic, \
+         PolarTicks -> {\"Degrees\", None}]",
+      );
+      assert!(svg.contains(">90°<") && svg.contains(">270°<"), "{svg}");
+    }
+
     #[test]
     fn polar_plot_polar_grid_lines_and_radial_ticks() {
       let svg = export_svg(
@@ -58710,6 +58737,43 @@ mod manipulate {
     );
     // The `step` control carries no `TrackingFunction` of its own.
     assert!(spec.tracking.iter().all(|(n, _)| n != "step"));
+  }
+
+  /// A custom builder's `Dynamic[v, setter]` runs as the control's tracking
+  /// function: `{start, during, end}` keeps the non-`Automatic` entries, a
+  /// lone function is taken as is, and a plain `Dynamic[v]` adds none.
+  #[test]
+  fn builder_dynamic_setter_becomes_tracking_function() {
+    let tracking_of = |control: &str| {
+      let expr = interpret_to_expr(&format!(
+        "Manipulate[{{u, w}}, {{{{w, 0}}, ControlType -> None}}, {control}]"
+      ))
+      .unwrap();
+      extract_manipulate_spec(&expr)
+        .expect("well-formed manipulate")
+        .tracking
+    };
+    assert_eq!(
+      tracking_of(
+        "{{u, 1}, 0, 9, 1, Manipulator[Dynamic[u, {Automatic, Automatic, \
+         (u = #; w = #) &}], #2] &}"
+      ),
+      vec![("u".to_string(), "(u = #1; w = #1) & ".to_string())]
+    );
+    assert_eq!(
+      tracking_of("{{u, 1}, Slider[Dynamic[u, (u = #; w = -#) &], {0, 9}] &}"),
+      vec![("u".to_string(), "(u = #1; w = -#1) & ".to_string())]
+    );
+    assert_eq!(
+      tracking_of(
+        "{{u, 1}, 0, 9, Manipulator[Dynamic[u, {(w = 1) &, (w = #) &}], #2] &}"
+      ),
+      vec![(
+        "u".to_string(),
+        "(((w = 1) & )[#]; ((w = #1) & )[#]) &".to_string()
+      )]
+    );
+    assert!(tracking_of("{{u, 1}, Slider[Dynamic[u], {0, 9}] &}").is_empty());
   }
 
   /// End to end: the tracking function captured above actually resets the

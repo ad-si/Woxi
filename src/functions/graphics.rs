@@ -58710,6 +58710,61 @@ fn indexes_past_first(e: &Expr, name: &str) -> bool {
   })
 }
 
+/// The setter code of a `Dynamic[var, setter]` that a custom control builder
+/// (`… &` or `Dynamic[… &, opts…]`) binds its widget to, as a one-argument
+/// function of the new value: `Dynamic[var, f]` runs `f` and
+/// `Dynamic[var, {fstart, f, fend}]` (or `{f, fend}`) runs `f` while the
+/// control moves and `fend` when it is released, an `Automatic` or `None`
+/// entry leaving only the plain assignment. Each is a function of the new
+/// value, so both run with it in turn. `None` when the builder binds
+/// `var` plainly.
+fn builder_dynamic_setter(builder: &Expr, var: &str) -> Option<String> {
+  let body = match builder {
+    Expr::Function { body } => body.as_ref(),
+    Expr::FunctionCall { name, args }
+      if name == "Dynamic"
+        && let Some(Expr::Function { body }) = args.first() =>
+    {
+      body.as_ref()
+    }
+    _ => return None,
+  };
+  fn find<'a>(e: &'a Expr, var: &str) -> Option<&'a Expr> {
+    if let Expr::FunctionCall { name, args } = e
+      && name == "Dynamic"
+      && let [Expr::Identifier(v), setter] = args.as_slice()
+      && v == var
+    {
+      return Some(setter);
+    }
+    crate::syntax::expr_children(e)
+      .into_iter()
+      .find_map(|child| find(child, var))
+  }
+  let setter = find(body, var)?;
+  let is_default = |f: &Expr| matches!(f, Expr::Identifier(s) if s == "Automatic" || s == "None");
+  let functions: Vec<&Expr> = match setter {
+    Expr::List(fs) if (2..=3).contains(&fs.len()) => fs[fs.len() - 2..]
+      .iter()
+      .filter(|f| !is_default(f))
+      .collect(),
+    Expr::List(_) => return None,
+    f if is_default(f) => Vec::new(),
+    f => vec![f],
+  };
+  match functions.as_slice() {
+    [] => None,
+    [f] => Some(crate::syntax::expr_to_source_form(f)),
+    fs => Some(format!(
+      "({}) &",
+      fs.iter()
+        .map(|f| format!("({})[#]", crate::syntax::expr_to_source_form(f)))
+        .collect::<Vec<_>>()
+        .join("; ")
+    )),
+  }
+}
+
 /// Whether `e` anywhere calls `head` (`head[…]`).
 fn calls_head(e: &Expr, head: &str) -> bool {
   matches!(e, Expr::FunctionCall { name, .. } if name == head)
@@ -65354,6 +65409,20 @@ fn parse_manipulate_control(
     }
     _ => None,
   });
+  // A custom builder's widget may bind the variable through
+  // `Dynamic[v, setter]` (`Manipulator[Dynamic[v, {Automatic, Automatic,
+  // (v = #; w = #) &}], #2] &`), whose setter keeps companion variables in
+  // step with the control. It runs whenever the control moves, the same as
+  // a `TrackingFunction`.
+  let tracking = match (
+    tracking,
+    items
+      .last()
+      .and_then(|builder| builder_dynamic_setter(builder, &name)),
+  ) {
+    (Some(own), Some(setter)) => Some(format!("(({own})[#]; ({setter})[#]) &")),
+    (own, setter) => own.or(setter),
+  };
 
   // `Locator` controls (`{{p, init}, pmin, pmax, Locator}`, as a bare
   // marker or `ControlType -> Locator`) and hidden `ControlType -> None`
@@ -66347,7 +66416,8 @@ fn parse_manipulate_control(
       &built_args[0],
       Expr::FunctionCall { name: d, args: da }
         if d == "Dynamic"
-          && matches!(da.as_slice(), [Expr::Identifier(v)] if *v == name)
+          && matches!(da.as_slice(), [Expr::Identifier(v), ..] if *v == name)
+          && da.len() <= 2
     )
     && let Expr::List(range) = &built_args[1]
     && (2..=3).contains(&range.len())
@@ -66355,6 +66425,16 @@ fn parse_manipulate_control(
     let mut restated = vec![items[0].clone()];
     restated.extend(range.iter().cloned());
     restated.extend(built_args[2..].iter().cloned());
+    // The builder's `Dynamic[v, setter]` (and the spec's own
+    // `TrackingFunction`) still run when the restated slider moves.
+    if let Some(code) = &tracking
+      && let Ok(f) = crate::syntax::string_to_expr(code)
+    {
+      restated.push(Expr::Rule {
+        pattern: Box::new(Expr::Identifier("TrackingFunction".to_string())),
+        replacement: Box::new(f),
+      });
+    }
     return parse_manipulate_control(&Expr::List(restated.into()), siblings);
   }
   if let Some(Expr::FunctionCall {
