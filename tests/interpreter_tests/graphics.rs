@@ -32601,10 +32601,10 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         lines(&format!("{away}, Axes -> True]")),
         lines(&format!("{away}]"))
       );
-      // The axis lines come before (under) the arrows.
+      // The axis lines come before (under) the arrows. (Without a frame
+      // the plot is drawn as a `Graphics` with ordinary axes instead.)
       let svg = export_svg(
-        "VectorPlot[{1, y - x}, {x, -3, 3}, {y, -2, 2}, Axes -> True, \
-         Frame -> False]",
+        "VectorPlot[{1, y - x}, {x, -3, 3}, {y, -2, 2}, Axes -> True]",
       );
       let first_line = svg.find("<line").unwrap();
       let first_arrow = svg.find("vectors").unwrap();
