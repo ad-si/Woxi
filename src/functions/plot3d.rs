@@ -946,10 +946,100 @@ fn line_draw_bounds(
           }
         }
       }
+      // The samples are a few pixels apart, so a narrow face in front
+      // (one triangle of a face split along its diagonal) can hide a
+      // stretch of the edge between two of them. Every face drawn after
+      // the owner that lies wholly in front of the edge and covers part
+      // of it on screen bounds where it may go.
+      if let Some(floor) = floor.filter(|_| !is_dot) {
+        let (pa, pb) = (project(seg[0], camera), project(seg[1], camera));
+        let (c0, r0) = cell(pa.0.min(pb.0), pa.1.min(pb.1));
+        let (c1, r1) = cell(pa.0.max(pb.0), pa.1.max(pb.1));
+        for r in r0..=r1 {
+          for c in c0..=c1 {
+            let near = &grid[r * cells + c];
+            let start = near.partition_point(|&k| k < floor);
+            for &k in &near[start..] {
+              if k >= first_front {
+                break;
+              }
+              if face_hides_edge(
+                &verts[k],
+                &tris[k].projected,
+                seg,
+                (pa, pb),
+                margin,
+                &toward_viewer,
+              ) {
+                first_front = k;
+                break;
+              }
+            }
+          }
+        }
+      }
       let slot = slot.max(end_slot.max(touch_slot).min(cap));
       (slot.max(ring_slot.min(center_front)), first_front)
     })
     .collect()
+}
+
+/// Whether the face `v` (projected to `projected`) hides part of the edge
+/// `seg` (projected to `screen`): it lies in front of both of its ends,
+/// and the edge runs more than `margin` inside the face on screen
+/// somewhere along its length, not just along its rim.
+fn face_hides_edge(
+  v: &[Point3D; 3],
+  projected: &[(f64, f64); 3],
+  seg: &[Point3D; 2],
+  screen: ((f64, f64), (f64, f64)),
+  margin: f64,
+  toward_viewer: &impl Fn(Point3D) -> [f64; 3],
+) -> bool {
+  let mut n = triangle_normal(v[0], v[1], v[2]);
+  if v_dot(n, toward_viewer(v[0])) < 0.0 {
+    n = [-n[0], -n[1], -n[2]];
+  }
+  let size = (0..3)
+    .map(|e| {
+      let (a, b) = (v[e], v[(e + 1) % 3]);
+      v_len([a.x - b.x, a.y - b.y, a.z - b.z])
+    })
+    .fold(0.0, f64::max);
+  let behind = |m: Point3D| {
+    v_dot(n, [m.x - v[0].x, m.y - v[0].y, m.z - v[0].z])
+      < -1e-2 * size.max(1e-300)
+  };
+  if !(behind(seg[0]) && behind(seg[1])) {
+    return false;
+  }
+  let t = projected;
+  let area = (t[1].0 - t[0].0) * (t[2].1 - t[0].1)
+    - (t[1].1 - t[0].1) * (t[2].0 - t[0].0);
+  if area == 0.0 || !area.is_finite() {
+    return false;
+  }
+  // Signed distance of a screen point inside edge `e` (positive inside).
+  let side = |e: usize, (x, y): (f64, f64)| {
+    let (a, b) = (t[e], t[(e + 1) % 3]);
+    let len = ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt();
+    area.signum() * ((b.0 - a.0) * (y - a.1) - (b.1 - a.1) * (x - a.0))
+      / len.max(1e-300)
+  };
+  // The stretch `lo..hi` of the edge more than `margin` inside every side.
+  let (mut lo, mut hi) = (0.0_f64, 1.0_f64);
+  for e in 0..3 {
+    let (s0, s1) = (side(e, screen.0) - margin, side(e, screen.1) - margin);
+    if s0 <= 0.0 && s1 <= 0.0 {
+      return false;
+    }
+    if s0 < 0.0 {
+      lo = lo.max(s0 / (s0 - s1));
+    } else if s1 < 0.0 {
+      hi = hi.min(s0 / (s0 - s1));
+    }
+  }
+  lo < hi
 }
 
 /// Whether the face `v` lies wholly in front of the point `p` on its
@@ -30906,6 +30996,51 @@ mod painter_order_tests {
       texture: None,
       vertex_colors: None,
     }
+  }
+
+  /// A hidden outline edge is never drawn after a face in front of it,
+  /// even when that face is too narrow to cover any of the points the
+  /// edge is sampled at: the edge between two stacked cuboids showed as a
+  /// stub across one triangle of the upper cuboid's front face.
+  #[test]
+  fn hidden_edge_stays_under_a_narrow_face_in_front_of_it() {
+    // Looking straight down the z axis: screen position is (x, y), and a
+    // larger z is nearer.
+    let camera = Camera {
+      azimuth: 0.0,
+      elevation: std::f64::consts::FRAC_PI_2,
+      perspective: None,
+      ..Camera::default()
+    };
+    let p = |x: f64, y: f64, z: f64| Point3D { x, y, z };
+    let verts = vec![
+      // The face owning the edge from (0, 0, 0) to (10, 0, 0).
+      [p(0.0, 0.0, 0.0), p(10.0, 0.0, 0.0), p(5.0, -3.0, 0.0)],
+      // In front of the edge, crossing it only between x = 1.15 and
+      // x = 1.85, away from every sample point.
+      [p(0.8, -1.0, 1.0), p(2.2, -1.0, 1.0), p(1.5, 1.0, 1.0)],
+      // In the edge's own plane, drawn later: the edge goes after it.
+      [p(3.0, -1.0, 0.0), p(8.0, -1.0, 0.0), p(5.5, 1.0, 0.0)],
+    ];
+    let tris: Vec<Triangle> =
+      verts.iter().map(|v| flat_triangle(*v, &camera)).collect();
+    let seg = [p(0.0, 0.0, 0.0), p(10.0, 0.0, 0.0)];
+    let slots = outline_draw_slots(&verts, &tris, &[seg], &[0], &camera, 0.0);
+    let (slot, latest) = slots[0];
+    assert!(
+      slot <= 1,
+      "edge drawn after the face in front (slot {slot})"
+    );
+    assert_eq!(latest, 1);
+
+    // A face in front that only touches the edge along its rim does not
+    // hide it.
+    let mut verts = verts;
+    verts[1] = [p(0.8, 0.0, 1.0), p(2.2, 0.0, 1.0), p(1.5, 1.0, 1.0)];
+    let tris: Vec<Triangle> =
+      verts.iter().map(|v| flat_triangle(*v, &camera)).collect();
+    let slots = outline_draw_slots(&verts, &tris, &[seg], &[0], &camera, 0.0);
+    assert_eq!(slots[0], (3, usize::MAX));
   }
 
   /// An oversized scene orders only the pairs involving a large face: a
