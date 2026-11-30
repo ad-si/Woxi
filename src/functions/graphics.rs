@@ -54699,6 +54699,10 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
   // variable, in declaration order (see `variant_dynamic_bounds`).
   let mut variant_bounds: Vec<(String, Vec<(f64, f64, Option<f64>)>)> =
     Vec::new();
+  // The choice-list code of every discrete variant of a pane- or
+  // branch-governed variable, in declaration order (`None` for a variant
+  // whose choices are not a plain domain; see `variant_dynamic_values`).
+  let mut variant_values: Vec<(String, Vec<Option<String>>)> = Vec::new();
   for spec in &arg_items {
     if let Expr::Rule {
       pattern,
@@ -55276,6 +55280,19 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
           match variant_bounds.iter_mut().find(|(n, _)| n == name) {
             Some((_, all)) => all.push(bounds),
             None => variant_bounds.push((name.clone(), vec![bounds])),
+          }
+        }
+        if let ManipulateControl::Discrete { name, .. } = &c
+          && pane_governed_names.contains(name)
+        {
+          let domain = if values_code.is_some() {
+            None
+          } else {
+            discrete_spec_domain_code(&spec)
+          };
+          match variant_values.iter_mut().find(|(n, _)| n == name) {
+            Some((_, all)) => all.push(domain),
+            None => variant_values.push((name.clone(), vec![domain])),
           }
         }
         if pane_governed_names.contains(c.name())
@@ -55923,7 +55940,11 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
   // A variable whose slider differs per `If` branch or `PaneSelector` pane
   // got a single row above; let that row take the bounds of whichever
   // variant is on screen. Bounds the spec already made dynamic win.
-  if !variant_bounds.is_empty() {
+  // Likewise a variable whose choice list differs per variant (a SetterBar
+  // offering other side counts per symmetry mode) follows the choices of
+  // whichever variant is on screen. Choices the spec already made dynamic
+  // win.
+  if !variant_bounds.is_empty() || !variant_values.is_empty() {
     let conditions = branch_variant_conditions(&spliced_specs, &place_map);
     for (name, bounds) in &variant_bounds {
       if dynamic_bounds.iter().any(|(n, ..)| n == name) {
@@ -55933,6 +55954,16 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
         && let Some(bound) = variant_dynamic_bounds(name, bounds, conds)
       {
         dynamic_bounds.push(bound);
+      }
+    }
+    for (name, domains) in &variant_values {
+      if dynamic_values.iter().any(|(n, _)| n == name) {
+        continue;
+      }
+      if let Some((_, conds)) = conditions.iter().find(|(n, _)| n == name)
+        && let Some(code) = variant_dynamic_values(domains, conds)
+      {
+        dynamic_values.push((name.clone(), code));
       }
     }
   }
@@ -60777,6 +60808,69 @@ fn variant_dynamic_bounds(
     .then(|| which(&|b| Some(b.2.unwrap_or(0.0))))
     .flatten();
   Some((name.to_string(), min_code, max_code, step_code))
+}
+
+/// The choice-list code of the single row a variable's per-branch discrete
+/// variants collapse into (see `branch_variant_conditions`): a `Which` over
+/// the variants' conditions, so the row offers the choices of whichever
+/// variant Wolfram would be showing. `None` when the variants and
+/// conditions do not line up one to one, when a variant's choices are not a
+/// plain domain, or when every variant offers the same choices anyway.
+fn variant_dynamic_values(
+  domains: &[Option<String>],
+  conds: &[String],
+) -> Option<String> {
+  if domains.len() < 2
+    || domains.len() != conds.len()
+    || domains.iter().any(Option::is_none)
+    || domains.iter().all(|d| *d == domains[0])
+  {
+    return None;
+  }
+  let parts: Vec<String> = domains
+    .iter()
+    .zip(conds)
+    .map(|(d, c)| format!("{c}, {}", d.as_deref().unwrap_or_default()))
+    .collect();
+  Some(format!("Which[{}]", parts.join(", ")))
+}
+
+/// The source of the choice domain of a discrete control spec
+/// (`{{v, init, label}, domain, opts…}`, also wrapped in `Control[…]`):
+/// the second element when it is a list or an expression producing one
+/// (`Range[4, 20, 2]`), `None` for a numeric range, an option, or a
+/// `Dynamic` domain.
+fn discrete_spec_domain_code(spec: &Expr) -> Option<String> {
+  let spec = match spec {
+    Expr::FunctionCall { name, args }
+      if name == "Control" && args.len() == 1 =>
+    {
+      &args[0]
+    }
+    _ => spec,
+  };
+  let Expr::List(items) = spec else {
+    return None;
+  };
+  // Past the domain only options and bare control-type names follow; a
+  // third element of any other kind makes `{v, min, max, …}` a range.
+  if !items.iter().skip(2).all(|o| {
+    matches!(
+      o,
+      Expr::Rule { .. } | Expr::RuleDelayed { .. } | Expr::Identifier(_)
+    )
+  }) {
+    return None;
+  }
+  match items.get(1)? {
+    domain @ Expr::List(_) => Some(crate::syntax::expr_to_source_form(domain)),
+    domain @ Expr::FunctionCall { name, .. }
+      if !matches!(name.as_str(), "Dynamic" | "Rational" | "Complex") =>
+    {
+      Some(crate::syntax::expr_to_source_form(domain))
+    }
+    _ => None,
+  }
 }
 
 /// The control variables a `PaneSelector` pane declares: the variable of
@@ -72424,6 +72518,65 @@ mod manipulate_dynamic_control_list_tests {
       s.control_visible
         .iter()
         .any(|(n, c)| n == "x" && c.contains("mode"))
+    );
+  }
+
+  /// `Dynamic[Switch[mode, …]]` whose cases bind the same variable with
+  /// different choice lists collapses into one row that offers the choices
+  /// of whichever case is on screen, not those of the first case only.
+  #[test]
+  fn dynamic_switch_variants_with_other_choices_follow_the_selector() {
+    let s = spec(
+      "Manipulate[{mode, v}, {{mode, 1}, {1, 2, 3}}, \
+       Row[{\"v \", Dynamic@Switch[mode, \
+       1, Control[{{v, 2, \"\"}, Range[2, 8, 2], ControlType -> SetterBar}], \
+       2, Control[{{v, 3, \"\"}, {3 -> \"three\", 6 -> \"six\"}}], \
+       3, Control[{{v, 4, \"\"}, Range[2, 8, 2], SetterBar}]]}]]",
+    );
+    assert_eq!(s.controls.iter().filter(|c| c.name() == "v").count(), 1);
+    let (_, code) = s
+      .dynamic_values
+      .iter()
+      .find(|(n, _)| n == "v")
+      .expect("v follows the selected case's choices");
+    let choices = |mode: &str| {
+      crate::with_scoped_globals(
+        &[("mode".to_string(), mode.to_string())],
+        || manipulate_eval_values_code(code),
+      )
+      .map(|(values, labels, ..)| (values, labels))
+    };
+    let evens: Vec<String> =
+      ["2", "4", "6", "8"].iter().map(|v| v.to_string()).collect();
+    assert_eq!(choices("1"), Some((evens.clone(), evens.clone())));
+    assert_eq!(
+      choices("2"),
+      Some((
+        vec!["3".to_string(), "6".to_string()],
+        vec!["three".to_string(), "six".to_string()]
+      ))
+    );
+    assert_eq!(choices("3"), Some((evens.clone(), evens)));
+  }
+
+  /// Per-case variants with the same choices need no dynamic choice list,
+  /// and a numeric range (`{v, min, max, step}`) is never taken for a
+  /// choice list.
+  #[test]
+  fn dynamic_switch_variants_with_same_choices_stay_static() {
+    let s = spec(
+      "Manipulate[{mode, v}, {{mode, 1}, {1, 2}}, \
+       Row[{Dynamic@Switch[mode, \
+       1, Control[{{v, 2, \"\"}, {2, 4}}], \
+       2, Control[{{v, 4, \"\"}, {2, 4}}]]}]]",
+    );
+    assert!(s.dynamic_values.iter().all(|(n, _)| n != "v"));
+    assert_eq!(
+      discrete_spec_domain_code(
+        &crate::interpret_to_expr("{{v, 1}, Max[1, 2], 5, 1, SetterBar}")
+          .unwrap()
+      ),
+      None
     );
   }
 
