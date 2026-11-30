@@ -65633,7 +65633,9 @@ fn parse_manipulate_control(
     }
     // `{{p, {}}, lo, hi, Locator}`: nothing is placed yet. The body (or a
     // button) later stores one point in `p` and the user drags it, so this
-    // is a single-point Locator that starts out empty.
+    // is a single-point Locator that starts out empty. With
+    // `LocatorAutoCreate` it is instead an empty list of points the user
+    // adds to (and removes from) one by one.
     if matches!(&evaluated, Expr::List(v) if v.is_empty()) {
       let (x_min, x_max, y_min, y_max) = locator_range(&corner_bounds, &[]);
       return Some(ParsedControl::Visible {
@@ -65644,11 +65646,11 @@ fn parse_manipulate_control(
           x_max,
           y_min,
           y_max,
-          auto_create: false,
-          point_limits: UNBOUNDED_POINT_LIMITS,
+          auto_create,
+          point_limits,
           label,
           derived: None,
-          single: true,
+          single: !auto_create,
         },
         enabled,
         min_code: None,
