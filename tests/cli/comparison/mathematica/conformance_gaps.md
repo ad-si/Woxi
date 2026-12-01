@@ -6931,7 +6931,13 @@ Found comparing `Export[…, "SVG"]` of both engines:
   `{{d}, {r}}` 355 x 547 (Woxi 360 x 563); with `Spacings -> 0` they agree
   (`{{r, r}}` 600 x 156). The gap Wolfram leaves around a picture is
   neither a fixed number of points nor a fixed fraction of the cell (about
-  17 pt of a 360 cell, 18 of 300, 15 of 200, 11 of 120).
+  17 pt of a 360 cell, 18 of 300, 15 of 200, 11 of 120). A row of two
+  plots with `ImageSize -> {250, 250}` is about 500 wide in both engines,
+  but a stored front-end rendering draws each picture about 205 pt wide
+  where Woxi draws it 227 wide, so a `ListPlot` with `AxesOrigin -> {0, 0}`
+  there keeps its x-axis `0` label in Wolfram (its y axis runs under
+  2.6 pt below the crossing) and drops it in Woxi (2.63 pt). (Not
+  re-verified against wolframscript.)
 - A `TableHeadings` rule adds 1 pt to the gap it sits in only in Wolfram.
 - Table and typeset text is 14 pt in Woxi, 13 pt in Wolfram, so every
   table is about 8% larger (the row pitch, 1.33 em, and the column gaps
