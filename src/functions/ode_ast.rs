@@ -7437,11 +7437,26 @@ fn ndsolve_system(
       .get_or_init(|| {
         points
           .iter()
-          .map(|(x, s)| {
+          .enumerate()
+          .map(|(i, (x, s))| {
+            // A grid point kept twice (a switch of the right-hand side, see
+            // `integrate_leg`) carries the derivative of its own side: the
+            // first copy the one from before the switch, the second the
+            // one from after it.
+            let gap = |j: usize| (points[j].0 - *x).abs();
+            let x = if i + 1 < points.len() && points[i + 1].0 == *x {
+              let g = if i > 0 { gap(i - 1) } else { 0.0 };
+              *x - 1e-9 * g
+            } else if i > 0 && points[i - 1].0 == *x {
+              let g = if i + 1 < points.len() { gap(i + 1) } else { 0.0 };
+              *x + 1e-9 * g
+            } else {
+              *x
+            };
             solve_highest_derivatives_cached(
               &residuals,
               funcs.len(),
-              *x,
+              x,
               &s[..n_state],
               None,
             )
