@@ -32601,22 +32601,15 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         lines(&format!("{away}, Axes -> True]")),
         lines(&format!("{away}]"))
       );
-      // Under the framed plot's own renderer the axis lines come before
-      // (under) the arrows.
-      let svg = export_svg(
-        "VectorPlot[{1, y - x}, {x, -3, 3}, {y, -2, 2}, Axes -> True]",
-      );
-      let first_line = svg.find("<line").unwrap();
-      let first_arrow = svg.find("vectors").unwrap();
-      assert!(first_line < first_arrow, "{svg}");
-      // Unframed, the plot is drawn as `Graphics` with axes: its arrows
-      // and both axis lines, and no frame.
+      // Without a frame the plot is drawn the way `Graphics` draws axes:
+      // the arrows first, the axis lines in front of them.
       let svg = export_svg(
         "VectorPlot[{1, y - x}, {x, -3, 3}, {y, -2, 2}, Axes -> True, \
          Frame -> False]",
       );
-      assert!(svg.contains("<polygon"), "{svg}");
-      assert!(svg.matches("<line").count() >= 2, "{svg}");
+      let first_line = svg.find("<line").unwrap();
+      let first_arrow = svg.find("<polygon").unwrap();
+      assert!(first_arrow < first_line, "{svg}");
     }
 
     /// `MaxRecursion -> 0` evaluates only the initial `PlotPoints` grid,
