@@ -366,7 +366,11 @@ pub(crate) fn origin_axes_svg(a: &OriginAxes) -> String {
         .and_then(|s| s.opacity)
         .filter(|&o| o < 1.0)
         .map_or_else(String::new, |o| format!(" opacity=\"{o}\""));
-      (color, width, format!("{}{alpha}", axis_dash_attr(style, w, sf)))
+      (
+        color,
+        width,
+        format!("{}{alpha}", axis_dash_attr(style, w, sf)),
+      )
     };
     let line = with_dash(axis);
     let mark = with_dash(tick);

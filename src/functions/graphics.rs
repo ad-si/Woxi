@@ -15811,7 +15811,9 @@ impl AxisLineStyle {
       ),
       None => format!(
         "stroke=\"{theme_stroke}\" stroke-width=\"{width}\"{}{}",
-        self.opacity.map_or_else(String::new, |a| format!(" opacity=\"{a}\"")),
+        self
+          .opacity
+          .map_or_else(String::new, |a| format!(" opacity=\"{a}\"")),
         self.dash
       ),
     }

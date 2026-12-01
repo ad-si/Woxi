@@ -23082,7 +23082,8 @@ mod plot3d {
         let svg = export_svg(code);
         let lines: Vec<&str> =
           svg.lines().filter(|l| l.starts_with("<line")).collect();
-        let hidden = lines.iter().filter(|l| l.contains("opacity=\"0\"")).count();
+        let hidden =
+          lines.iter().filter(|l| l.contains("opacity=\"0\"")).count();
         assert_eq!(hidden, 2, "{code}\n{svg}");
         assert!(
           lines.iter().any(|l| !l.contains("opacity=")),
