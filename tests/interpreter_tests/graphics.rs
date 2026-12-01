@@ -71094,6 +71094,46 @@ fn pane_shrink_to_fit_keeps_the_declared_box_size() {
 }
 
 #[test]
+fn pane_resize_to_fit_scales_content_up_and_down_to_the_box() {
+  // Regression: `ImageSizeAction -> "ResizeToFit"` was ignored, so a small
+  // picture sat at its own size in a corner of the `Pane` (and a large one
+  // was cut off) instead of being scaled to just fit the box.
+  let grown = export_svg(
+    "Pane[Graphics[Disk[], ImageSize -> 20], {200, 100}, \
+     ImageSizeAction -> \"ResizeToFit\", Alignment -> Center]",
+  );
+  assert!(
+    grown
+      .starts_with("<svg width=\"200\" height=\"100\" viewBox=\"0 0 200 100\""),
+    "{grown}"
+  );
+  assert!(grown.contains("translate(50.0 0.0)"), "{grown}");
+  assert!(
+    grown.contains("width=\"100.0\" height=\"100.0\" viewBox=\"0 0 20 20\""),
+    "{grown}"
+  );
+  // Oversized content shrinks to the box rather than being clipped.
+  let shrunk = export_svg(
+    "Pane[Graphics[Disk[], ImageSize -> 400], {100, 50}, \
+     ImageSizeAction -> \"ResizeToFit\"]",
+  );
+  assert!(!shrunk.contains("paneClip"), "{shrunk}");
+  assert!(
+    shrunk.contains("width=\"50.0\" height=\"50.0\" viewBox=\"0 0 400 400\""),
+    "{shrunk}"
+  );
+  // A grid of pixel-constrained plots is scaled as one picture, keeping
+  // the plots' relative sizes.
+  let grid = export_svg(
+    "Pane[Grid[{{ArrayPlot[{{1, 0}, {0, 1}}, PixelConstrained -> 8], \
+     ArrayPlot[{{1}}, PixelConstrained -> 8]}}], {300, 300}, \
+     ImageSizeAction -> \"ResizeToFit\"]",
+  );
+  assert!(!grid.contains("paneClip"), "{grid}");
+  assert!(grid.contains("width=\"300.0\" height=\"160.0\""), "{grid}");
+}
+
+#[test]
 fn pane_keeps_alignment_on_the_axis_that_still_fits() {
   // Regression: content taller than a fixed `Pane` lost its horizontal
   // `Center` alignment and was pinned to the left edge.

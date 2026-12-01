@@ -8021,7 +8021,8 @@ pub(crate) fn pane_alignment(options: &[Expr]) -> Option<(f64, f64)> {
 
 /// What a `Pane` does with content larger than its box: `Scrollbars -> …`
 /// keeps it at its own size behind scrollbars, `ImageSizeAction ->
-/// "ShrinkToFit"` scales it down to fit, and otherwise it is clipped.
+/// "ShrinkToFit"` scales it down to fit, `"ResizeToFit"` scales it up or
+/// down to just fit, and otherwise it is clipped.
 pub(crate) fn pane_overflow(
   options: &[Expr],
 ) -> crate::functions::graphics::PaneOverflow {
@@ -8058,6 +8059,7 @@ pub(crate) fn pane_overflow(
   }
   match option("ImageSizeAction") {
     Some(Expr::String(s)) if s == "ShrinkToFit" => PaneOverflow::ShrinkToFit,
+    Some(Expr::String(s)) if s == "ResizeToFit" => PaneOverflow::ResizeToFit,
     _ => PaneOverflow::Clip,
   }
 }
