@@ -1201,6 +1201,22 @@ fn graph_render(
     .filter(|d| *d > 1e-12)
     .fold(f64::INFINITY, f64::min);
   let layout_extent = layout_max_extent(&positions);
+  // The mean length of the edges between distinct vertices, which bounds
+  // the size of a self-loop.
+  let mean_edge_length = {
+    let lengths: Vec<f64> = graph
+      .edge_references()
+      .filter(|e| e.source() != e.target())
+      .map(|e| {
+        let (p, q) =
+          (positions[e.source().index()], positions[e.target().index()]);
+        (p.0 - q.0).hypot(p.1 - q.1)
+      })
+      .filter(|d| *d > 1e-12)
+      .collect();
+    (!lengths.is_empty())
+      .then(|| lengths.iter().sum::<f64>() / lengths.len() as f64)
+  };
   let layout_center = {
     let (sx, sy) = positions
       .iter()
@@ -1337,8 +1353,12 @@ fn graph_render(
       // Self-loop: a circular arc that starts and ends exactly on the
       // vertex boundary, pointing away from the middle of the drawing (up
       // for a vertex at the middle). Wolfram's loops are a sizeable
-      // fraction of the drawing, whatever the size of the vertex marker.
-      let loop_r = (layout_extent * 0.1).max(vertex_radius * 1.4);
+      // fraction of a small drawing, whatever the size of the vertex
+      // marker, but stay a fraction of an edge in a large one.
+      let reference = mean_edge_length.map_or(layout_extent, |edge| {
+        layout_extent.min(SELF_LOOP_EDGE_RATIO / 0.1 * edge)
+      });
+      let loop_r = (reference * 0.1).max(vertex_radius * 1.4);
       let (mx, my) = layout_center;
       let away = if ((x1 - mx).powi(2) + (y1 - my).powi(2)).sqrt() > 1e-9 {
         (y1 - my).atan2(x1 - mx)
@@ -3209,6 +3229,9 @@ struct LayoutChoice {
   planar: bool,
   /// The other named embeddings (`"StarEmbedding"`, `"GridEmbedding"`, …).
   named: Option<NamedLayout>,
+  /// `"PackingLayout" -> method`: how the drawings of the components of a
+  /// disconnected graph are arranged next to each other.
+  packing: Option<PackingMethod>,
 }
 
 impl LayoutChoice {
@@ -3227,6 +3250,7 @@ impl LayoutChoice {
       }),
       _ => None,
     };
+    let packing = packing_suboption(value);
     let value = vertex_layout.unwrap_or(value);
     let (layered, layered_root) = match parse_layered_layout(value) {
       Some((dir, root)) => (Some(dir), root),
@@ -3249,6 +3273,7 @@ impl LayoutChoice {
       layered,
       layered_root,
       layer_size: layout_suboption(value, "LayerSizeFunction").cloned(),
+      packing,
     }
   }
 
@@ -3274,6 +3299,23 @@ impl LayoutChoice {
     index_map: &HashMap<String, NodeIndex>,
   ) -> Vec<(f64, f64)> {
     let n = graph.node_count();
+    if let Some(method) = self.packing
+      && !self.circular
+      && let components = weakly_connected_components(graph)
+      && components.len() > 1
+    {
+      let inner = Self {
+        packing: None,
+        ..self.clone()
+      };
+      return packed_component_layout(
+        graph,
+        index_map,
+        &components,
+        method,
+        |sub, map| inner.positions(sub, map),
+      );
+    }
     if let Some(dir) = self.layered {
       let root = self
         .layered_root
@@ -4483,6 +4525,372 @@ fn pack_component_columns(
   pts
 }
 
+/// The `"PackingLayout"` methods that arrange the components of a
+/// disconnected graph.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PackingMethod {
+  /// `"ClosestPacking"`: each component as close as possible to the ones
+  /// already placed, growing from the upper left.
+  Closest,
+  /// `"ClosestPackingCenter"`: like `Closest`, growing around the center.
+  ClosestCenter,
+  /// `"Layered"`: rows of components, filled from the top left.
+  Layered,
+  /// `"LayeredLeft"`: columns of components, filled from the left.
+  LayeredLeft,
+  /// `"LayeredTop"`: rows of components, each row centered under the top.
+  LayeredTop,
+  /// `"NestedGrid"`: the components in the cells of a square grid.
+  NestedGrid,
+}
+
+/// The `"PackingLayout" -> method` sub-option of a `GraphLayout` value
+/// (`{"PackingLayout" -> "Layered"}`, `{"SpringEmbedding", "PackingLayout"
+/// -> …}` or `{"VertexLayout" -> …, "PackingLayout" -> …}`). The method
+/// may itself be given with sub-options (`{"Layered", …}`).
+fn packing_suboption(value: &Expr) -> Option<PackingMethod> {
+  let Expr::List(items) = value else {
+    return None;
+  };
+  let method = items.iter().find_map(|o| {
+    crate::evaluator::dispatch::list_operations::as_rule(o).and_then(
+      |(k, v)| {
+        matches!(k, Expr::String(s) if s == "PackingLayout").then_some(v)
+      },
+    )
+  })?;
+  let name = match method {
+    Expr::String(s) => s.as_str(),
+    Expr::List(m) => match m.first() {
+      Some(Expr::String(s)) => s.as_str(),
+      _ => return None,
+    },
+    _ => return None,
+  };
+  Some(match name {
+    "ClosestPacking" => PackingMethod::Closest,
+    "ClosestPackingCenter" => PackingMethod::ClosestCenter,
+    "Layered" => PackingMethod::Layered,
+    "LayeredLeft" => PackingMethod::LayeredLeft,
+    "LayeredTop" => PackingMethod::LayeredTop,
+    "NestedGrid" => PackingMethod::NestedGrid,
+    _ => return None,
+  })
+}
+
+/// A disconnected graph drawn with a `"PackingLayout"`: `layout` embeds
+/// each of the `components` on its own (it gets the component as a graph
+/// with its own vertex index map), every drawing is scaled to edges one
+/// unit long on average, and the drawings are arranged by `method`, the
+/// components with the most vertices first.
+fn packed_component_layout(
+  graph: &DiGraph<usize, RenderEdgeData>,
+  index_map: &HashMap<String, NodeIndex>,
+  components: &[Vec<usize>],
+  method: PackingMethod,
+  layout: impl Fn(
+    &DiGraph<usize, RenderEdgeData>,
+    &HashMap<String, NodeIndex>,
+  ) -> Vec<(f64, f64)>,
+) -> Vec<(f64, f64)> {
+  let mut pts = vec![(0.0, 0.0); graph.node_count()];
+  for comp in components {
+    let part = component_subgraph(graph, comp);
+    let local: HashMap<usize, usize> =
+      comp.iter().enumerate().map(|(k, &v)| (v, k)).collect();
+    let part_map: HashMap<String, NodeIndex> = index_map
+      .iter()
+      .filter_map(|(key, idx)| {
+        local
+          .get(&idx.index())
+          .map(|&k| (key.clone(), NodeIndex::new(k)))
+      })
+      .collect();
+    let drawn = unit_mean_edge(layout(&part, &part_map), &part);
+    for (&v, p) in comp.iter().zip(drawn) {
+      pts[v] = p;
+    }
+  }
+  let mut order: Vec<&Vec<usize>> = components.iter().collect();
+  order.sort_by_key(|comp| std::cmp::Reverse(comp.len()));
+  let sorted: Vec<Vec<usize>> = order.into_iter().cloned().collect();
+  pack_components_by(&sorted, pts, method)
+}
+
+/// Arrange the drawings of `components` (their vertices at `pts`) by
+/// `method`, each inside its bounding box with a margin around it, the
+/// boxes touching but never overlapping. The first component's box has
+/// its upper left corner at the origin (its center, for
+/// `"ClosestPackingCenter"`).
+fn pack_components_by(
+  components: &[Vec<usize>],
+  mut pts: Vec<(f64, f64)>,
+  method: PackingMethod,
+) -> Vec<(f64, f64)> {
+  let k = components.len();
+  let bounds: Vec<(f64, f64, f64, f64)> = components
+    .iter()
+    .map(|comp| {
+      comp.iter().fold(
+        (
+          f64::INFINITY,
+          f64::NEG_INFINITY,
+          f64::INFINITY,
+          f64::NEG_INFINITY,
+        ),
+        |(xmin, xmax, ymin, ymax), &v| {
+          let (x, y) = pts[v];
+          (xmin.min(x), xmax.max(x), ymin.min(y), ymax.max(y))
+        },
+      )
+    })
+    .collect();
+  // Half an edge at least between neighbors, more between big drawings.
+  let padding = (bounds
+    .iter()
+    .map(|&(x0, x1, y0, y1)| x1 - x0 + y1 - y0)
+    .sum::<f64>()
+    / (8.0 * k as f64))
+    .max(0.5);
+  let sizes: Vec<(f64, f64)> = bounds
+    .iter()
+    .map(|&(x0, x1, y0, y1)| (x1 - x0 + 2.0 * padding, y1 - y0 + 2.0 * padding))
+    .collect();
+  // Upper left corner of each box, `y` growing downward.
+  let corners = match method {
+    PackingMethod::Layered => pack_rows(&sizes, false),
+    PackingMethod::LayeredTop => pack_rows(&sizes, true),
+    // Columns are rows with the axes swapped.
+    PackingMethod::LayeredLeft => {
+      let swapped: Vec<(f64, f64)> =
+        sizes.iter().map(|&(w, h)| (h, w)).collect();
+      pack_rows(&swapped, false)
+        .into_iter()
+        .map(|(x, y)| (y, x))
+        .collect()
+    }
+    PackingMethod::NestedGrid => pack_grid(&sizes),
+    PackingMethod::Closest | PackingMethod::ClosestCenter => {
+      pack_closest(&sizes, method == PackingMethod::ClosestCenter)
+    }
+  };
+  for (i, comp) in components.iter().enumerate() {
+    let (xmin, _, _, ymax) = bounds[i];
+    let (cx, cy) = corners[i];
+    for &v in comp {
+      pts[v] = (
+        cx + padding + pts[v].0 - xmin,
+        -cy - padding + pts[v].1 - ymax,
+      );
+    }
+  }
+  pts
+}
+
+/// Boxes of `sizes` in rows, left to right and rows top to bottom, with
+/// the row width that makes the block closest to a square. Each row is
+/// aligned on the left, or `centered` on the block's middle; the boxes of
+/// a row hang from its top.
+fn pack_rows(sizes: &[(f64, f64)], centered: bool) -> Vec<(f64, f64)> {
+  let fill = |limit: f64| {
+    let mut rows: Vec<Vec<usize>> = Vec::new();
+    let mut row_width = 0.0;
+    for (i, &(w, _)) in sizes.iter().enumerate() {
+      match rows.last_mut() {
+        Some(row) if row_width + w <= limit + 1e-9 => {
+          row.push(i);
+          row_width += w;
+        }
+        _ => {
+          rows.push(vec![i]);
+          row_width = w;
+        }
+      }
+    }
+    rows
+  };
+  let extent = |rows: &[Vec<usize>]| {
+    let width = rows
+      .iter()
+      .map(|r| r.iter().map(|&i| sizes[i].0).sum::<f64>())
+      .fold(0.0_f64, f64::max);
+    let height: f64 = rows
+      .iter()
+      .map(|r| r.iter().map(|&i| sizes[i].1).fold(0.0_f64, f64::max))
+      .sum();
+    (width, height)
+  };
+  let widest = sizes.iter().map(|s| s.0).fold(0.0_f64, f64::max);
+  let mut best = (f64::INFINITY, widest);
+  let mut run = 0.0;
+  for &(w, _) in sizes {
+    run += w;
+    if run + 1e-9 < widest {
+      continue;
+    }
+    let (width, height) = extent(&fill(run));
+    if width.max(height) < best.0 - 1e-9 {
+      best = (width.max(height), run);
+    }
+  }
+  let rows = fill(best.1);
+  let (block_width, _) = extent(&rows);
+  let mut corners = vec![(0.0, 0.0); sizes.len()];
+  let mut y = 0.0;
+  for row in &rows {
+    let row_width: f64 = row.iter().map(|&i| sizes[i].0).sum();
+    let mut x = if centered {
+      (block_width - row_width) / 2.0
+    } else {
+      0.0
+    };
+    for &i in row {
+      corners[i] = (x, y);
+      x += sizes[i].0;
+    }
+    y += row.iter().map(|&i| sizes[i].1).fold(0.0_f64, f64::max);
+  }
+  corners
+}
+
+/// Boxes of `sizes` in the cells of a grid of `⌈√k⌉` columns, filled row
+/// by row; a column is as wide as its widest box, a row as tall as its
+/// tallest, and each box is centered in its cell.
+fn pack_grid(sizes: &[(f64, f64)]) -> Vec<(f64, f64)> {
+  let k = sizes.len();
+  let cols = ((k as f64).sqrt().ceil() as usize).max(1);
+  let rows = k.div_ceil(cols);
+  let mut col_width = vec![0.0_f64; cols];
+  let mut row_height = vec![0.0_f64; rows];
+  for (i, &(w, h)) in sizes.iter().enumerate() {
+    col_width[i % cols] = col_width[i % cols].max(w);
+    row_height[i / cols] = row_height[i / cols].max(h);
+  }
+  let starts = |lengths: &[f64]| {
+    lengths
+      .iter()
+      .scan(0.0, |acc, &l| {
+        let start = *acc;
+        *acc += l;
+        Some(start)
+      })
+      .collect::<Vec<f64>>()
+  };
+  let (xs, ys) = (starts(&col_width), starts(&row_height));
+  sizes
+    .iter()
+    .enumerate()
+    .map(|(i, &(w, h))| {
+      let (c, r) = (i % cols, i / cols);
+      (
+        xs[c] + (col_width[c] - w) / 2.0,
+        ys[r] + (row_height[r] - h) / 2.0,
+      )
+    })
+    .collect()
+}
+
+/// The most components the closest packings place one by one against
+/// every box placed before; more fall back to rows (see [`pack_rows`]).
+const MAX_CLOSEST_PACKED_COMPONENTS: usize = 80;
+
+/// Boxes of `sizes` placed one after another, each touching an earlier
+/// one along a side (flush with one of its corners) without overlapping
+/// any. Packed from the upper left (`centered` false), a box goes where
+/// the block stays closest to a square, the highest and then leftmost
+/// such spot winning; packed around the `centered` first box, it goes
+/// where the block reaches least far from the center, the spot nearest
+/// to the center winning.
+fn pack_closest(sizes: &[(f64, f64)], centered: bool) -> Vec<(f64, f64)> {
+  if sizes.len() > MAX_CLOSEST_PACKED_COMPONENTS {
+    return pack_rows(sizes, centered);
+  }
+  const EPS: f64 = 1e-9;
+  let mut placed: Vec<(f64, f64, f64, f64)> = Vec::with_capacity(sizes.len());
+  let mut corners = Vec::with_capacity(sizes.len());
+  for &(w, h) in sizes {
+    let Some(&(x0, y0, x1, y1)) = placed.first() else {
+      let corner = if centered {
+        (-w / 2.0, -h / 2.0)
+      } else {
+        (0.0, 0.0)
+      };
+      placed.push((corner.0, corner.1, corner.0 + w, corner.1 + h));
+      corners.push(corner);
+      continue;
+    };
+    let mut block = (x0, y0, x1, y1);
+    for b in &placed[1..] {
+      block = (
+        block.0.min(b.0),
+        block.1.min(b.1),
+        block.2.max(b.2),
+        block.3.max(b.3),
+      );
+    }
+    let mut best: Option<((f64, f64, f64), (f64, f64))> = None;
+    for b in &placed {
+      let candidates = [
+        (b.2, b.1),
+        (b.2, b.3 - h),
+        (b.0 - w, b.1),
+        (b.0 - w, b.3 - h),
+        (b.0, b.3),
+        (b.2 - w, b.3),
+        (b.0, b.1 - h),
+        (b.2 - w, b.1 - h),
+      ];
+      for (x, y) in candidates {
+        if !centered && (x < -EPS || y < -EPS) {
+          continue;
+        }
+        let overlaps = placed.iter().any(|o| {
+          x < o.2 - EPS
+            && x + w > o.0 + EPS
+            && y < o.3 - EPS
+            && y + h > o.1 + EPS
+        });
+        if overlaps {
+          continue;
+        }
+        let grown = (
+          block.0.min(x),
+          block.1.min(y),
+          block.2.max(x + w),
+          block.3.max(y + h),
+        );
+        let score = if centered {
+          let reach = [grown.0, grown.1, grown.2, grown.3]
+            .iter()
+            .map(|c| c.abs())
+            .fold(0.0_f64, f64::max);
+          let (mx, my) = (x + w / 2.0, y + h / 2.0);
+          (reach, mx.hypot(my), 0.0)
+        } else {
+          ((grown.2 - grown.0).max(grown.3 - grown.1), y, x)
+        };
+        let better = match &best {
+          None => true,
+          Some((s, _)) => {
+            score.0 < s.0 - EPS
+              || ((score.0 - s.0).abs() <= EPS
+                && (score.1 < s.1 - EPS
+                  || ((score.1 - s.1).abs() <= EPS && score.2 < s.2 - EPS)))
+          }
+        };
+        if better {
+          best = Some((score, (x, y)));
+        }
+      }
+    }
+    // Some side of the block is always free, so a spot is always found.
+    let (x, y) = best.map_or((block.2, block.1), |(_, c)| c);
+    placed.push((x, y, x + w, y + h));
+    corners.push((x, y));
+  }
+  corners
+}
+
 /// Lay out a single component in a local [-1, 1]^2 coordinate system.
 /// Small components with at most one cycle use a circular layout; others use
 /// a Fruchterman-Reingold force-directed layout with deterministic
@@ -4913,6 +5321,12 @@ pub(crate) fn snap_coord(v: f64) -> f64 {
   }
   v
 }
+
+/// The largest radius of a self-loop drawn in a graph, as a fraction of
+/// the mean length of the graph's other edges. Wolfram's loops in a large
+/// graph are that small (a 100-vertex forest's loops are about a sixth of
+/// an edge across their radius).
+const SELF_LOOP_EDGE_RATIO: f64 = 0.18;
 
 /// Where an edge label sits: the fraction `t` along the edge and, for a
 /// `Placed[label, t]` or `Placed[label, {t, {ax, ay}}]` label, the point of
