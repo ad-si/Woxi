@@ -10512,7 +10512,15 @@ Found by the visual Graphics-Tests comparison; not fixed yet.
   either side, and keeps about 35 pt free below the frame although it has
   no ticks or label there. Woxi's frame hugs the bars (about 0.2 to 2.4)
   and fills the picture to its bottom edge, so a text centered on the last
-  bar is cut off at the edge.
+  bar is cut off at the edge. Four snapshots of the same chart at different
+  bar heights (`{0, 1}`, `{1, 0}`, two nonzero bars) and with one or two
+  texts all show the same frame from about -0.45, so Wolfram's extent is
+  fixed by the bar slots alone (as the invisible `Point` pair of a plain
+  `BarChart` does); Woxi's follows the texts, from about 0.55 when only the
+  text at 2. is drawn. The bars themselves (centered on 1 and 2, 2/3 wide)
+  and the frame's width on the page agree. The plain-chart rule (fewer than
+  five bars padded by 0.2 bar widths per missing bar) gives about 0.23
+  here, so `BarSpacing -> Large` pads by a rule that is not decoded.
 - `GraphicsRow` of pictures that each fix `ImageSize -> {w, h}`, with an
   `ImageSize` of its own, is laid out from a front end snapshot: the row is
   5% of its height taller than the pictures whatever `Spacings` says. The

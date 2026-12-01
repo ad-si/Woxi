@@ -5618,12 +5618,21 @@ fn bar_chart_structure(
       let bar_w = rect.x1 - rect.x0;
       let point =
         |x: f64, y: f64| Expr::List(vec![Expr::Real(x), Expr::Real(y)].into());
+      // Every bar keeps the chart's thin translucent outline, so a bar of
+      // height zero still shows as a line on the baseline.
       prims.push(Expr::FunctionCall {
-        name: "RGBColor".to_string(),
+        name: "Directive".to_string(),
         args: vec![
-          Expr::Real(r as f64 / 255.0),
-          Expr::Real(g as f64 / 255.0),
-          Expr::Real(b as f64 / 255.0),
+          default_bar_edge_form(rects.len()),
+          Expr::FunctionCall {
+            name: "RGBColor".to_string(),
+            args: vec![
+              Expr::Real(r as f64 / 255.0),
+              Expr::Real(g as f64 / 255.0),
+              Expr::Real(b as f64 / 255.0),
+            ]
+            .into(),
+          },
         ]
         .into(),
       });
@@ -9906,6 +9915,35 @@ fn word_glyph_boxes(word: &str, size: f64) -> Vec<GlyphBox> {
   boxes
 }
 
+/// The opacity of the default outline of a chart of `n` bars
+/// (`EdgeForm[Directive[Thickness[Small], Opacity[…]]]`).
+fn default_bar_edge_opacity(n: usize) -> f64 {
+  0.7 - 0.007 * n as f64
+}
+
+/// `EdgeForm[Directive[Thickness[Small], Opacity[…]]]`, the outline
+/// wolframscript gives the bars of a chart of `n` bars.
+fn default_bar_edge_form(n: usize) -> Expr {
+  Expr::FunctionCall {
+    name: "EdgeForm".to_string(),
+    args: vec![Expr::FunctionCall {
+      name: "Directive".to_string(),
+      args: vec![
+        Expr::FunctionCall {
+          name: "Thickness".to_string(),
+          args: vec![crate::helpers::id_expr("Small")].into(),
+        },
+        Expr::FunctionCall {
+          name: "Opacity".to_string(),
+          args: vec![Expr::Real(default_bar_edge_opacity(n))].into(),
+        },
+      ]
+      .into(),
+    }]
+    .into(),
+  }
+}
+
 fn plain_bar_left_edge(n: usize) -> f64 {
   1.0 - crate::functions::plot::auto_flat_bar_width(n) / 2.0
 }
@@ -9943,7 +9981,7 @@ fn plain_bar_chart_tree(data: &Expr) -> Option<Expr> {
   let xmin = left - 0.02 * span - pad;
   let xmax = last_right + pad;
   let axis_end = xmax + 0.02 * (last_right - xmin);
-  let opacity = src(0.7 - 0.007 * n as f64);
+  let opacity = src(default_bar_edge_opacity(n));
   let style = format!(
     "Directive[EdgeForm[Directive[Thickness[Small], Opacity[{opacity}]]], RGBColor[1., 0.835, 0.25]]"
   );
