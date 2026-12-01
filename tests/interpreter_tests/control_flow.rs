@@ -308,6 +308,34 @@ mod block_scoping {
 mod with_scoping {
   use super::*;
 
+  // Regression: a number put in for the subtracted or negated variable was
+  // read as a negative number literal, so `- 0` vanished from a held
+  // difference. `a - b` is `Plus[a, Times[-1, b]]` and stays so.
+  #[test]
+  fn number_substituted_after_a_minus_keeps_times_minus_one() {
+    clear_state();
+    assert_eq!(
+      interpret("With[{b = 2}, ToString[FullForm[Hold[a - b, -b]]]]").unwrap(),
+      "Hold[Plus[a, Times[-1, 2]], Times[-1, 2]]"
+    );
+    assert_eq!(
+      interpret("With[{a = -26, b = 0}, ToString[HoldForm[a - b]]]").unwrap(),
+      "-26 - 0"
+    );
+    assert_eq!(
+      interpret("With[{a = 1.3, b = -1.5}, ToString[HoldForm[a - b]]]")
+        .unwrap(),
+      "1.3 - -1.5"
+    );
+    // A number written after the minus sign is still a negative number.
+    assert_eq!(
+      interpret("With[{c = 1}, ToString[FullForm[Hold[a - 2, -3]]]]").unwrap(),
+      "Hold[Plus[a, -2], -3]"
+    );
+    // Evaluated, the difference is the same.
+    assert_eq!(interpret("With[{b = 2}, {a - b, -b}]").unwrap(), "{-2 + a, -2}");
+  }
+
   // A definition inside With whose pattern variable has the same name as
   // the With variable binds that pattern variable; the With value must not
   // leak into the right-hand side.

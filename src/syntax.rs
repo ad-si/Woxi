@@ -19523,6 +19523,17 @@ fn resolve_synthetic_list_tail(
   Some(call("Sequence", items.iter().skip(n).cloned().collect()))
 }
 
+/// Whether `expr` is a number atom: an integer, real or big integer.
+fn is_number_atom(expr: &Expr) -> bool {
+  matches!(
+    expr,
+    Expr::Integer(_)
+      | Expr::BigInteger(_)
+      | Expr::Real(_)
+      | Expr::BigFloat(..)
+  )
+}
+
 fn substitute_variables_impl(
   expr: &Expr,
   bindings: &[(&str, &Expr)],
@@ -19729,6 +19740,48 @@ fn substitute_variables_impl(
       Expr::FunctionCall {
         name: name.clone(),
         args: new_args.into(),
+      }
+    }
+    // `a - b` and `-b` stand for `Plus[a, Times[-1, b]]` and
+    // `Times[-1, b]`; only a number written after the minus sign is read as
+    // a negative number. A number put in for `b` therefore keeps its
+    // `Times[-1, …]`: `With[{b = 2}, Hold[a - b]]` holds
+    // `Plus[a, Times[-1, 2]]`, not `Plus[a, -2]`.
+    Expr::BinaryOp {
+      op: BinaryOperator::Minus,
+      left,
+      right,
+    } if !is_number_atom(right) => {
+      let new_right = substitute_variables_impl(right, bindings, template);
+      let new_left = substitute_variables_impl(left, bindings, template);
+      if is_number_atom(&new_right) {
+        binop(
+          BinaryOperator::Plus,
+          new_left,
+          Expr::FunctionCall {
+            name: "Times".to_string(),
+            args: vec![Expr::Integer(-1), new_right].into(),
+          },
+        )
+      } else {
+        binop(BinaryOperator::Minus, new_left, new_right)
+      }
+    }
+    Expr::UnaryOp {
+      op: UnaryOperator::Minus,
+      operand,
+    } if !is_number_atom(operand) => {
+      let new_operand = substitute_variables_impl(operand, bindings, template);
+      if is_number_atom(&new_operand) {
+        Expr::FunctionCall {
+          name: "Times".to_string(),
+          args: vec![Expr::Integer(-1), new_operand].into(),
+        }
+      } else {
+        Expr::UnaryOp {
+          op: UnaryOperator::Minus,
+          operand: Box::new(new_operand),
+        }
       }
     }
     Expr::BinaryOp { op, left, right } => binop(
