@@ -21453,6 +21453,9 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // `PlotLabel` moves along with it, staying just above the area instead
   // of at the top edge of the picture, as Wolfram centers both together.
   let mut title_shift = 0.0;
+  // The spare room on each side of a drawing letterboxed inside an
+  // `ImageSize -> {w, h}` box: it is not part of the graphic's own image.
+  let (mut letterbox_w, mut letterbox_h) = (0.0, 0.0);
   let (svg_w, svg_h) = {
     let w = (svg_w - margin_left - margin_right).max(1.0);
     match aspect_ratio {
@@ -21485,6 +21488,8 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         margin_bottom += slack_h;
         margin_top += slack_h;
         title_shift += slack_h;
+        letterbox_w += slack_w;
+        letterbox_h += slack_h;
         (pw.max(1.0), ph.max(1.0))
       }
       // `AspectRatio -> r` shapes the drawing area itself, not the whole
@@ -21515,6 +21520,8 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       margin_bottom += dy;
       margin_top += dy;
       title_shift += dy;
+      letterbox_w += dx;
+      letterbox_h += dy;
       (fitted_w, fitted_h)
     } else {
       (svg_w, svg_h)
@@ -21865,6 +21872,18 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .any(|p| matches!(p, Primitive::TextPrim { .. })));
   if clip_primitives {
     svg.push_str(&format!("<g clip-path=\"url(#{clip_id})\">\n"));
+  } else if letterbox_w > 0.5 || letterbox_h > 0.5 {
+    // Unclipped primitives still end at the edge of the graphic's own
+    // image: a drawing letterboxed inside an `ImageSize -> {w, h}` box
+    // does not spill into the spare room beside it.
+    let x0 = letterbox_w - margin_left;
+    let y0 = letterbox_h - margin_top;
+    let w = svg_w + margin_left + margin_right - 2.0 * letterbox_w;
+    let h = svg_h + margin_top + margin_bottom - 2.0 * letterbox_h;
+    let id = format!("letterboxClip_{w:.0}x{h:.0}_{x0:.0}_{y0:.0}");
+    svg.push_str(&format!(
+      "<clipPath id=\"{id}\"><rect x=\"{x0:.2}\" y=\"{y0:.2}\" width=\"{w:.2}\" height=\"{h:.2}\"/></clipPath>\n<g clip-path=\"url(#{id})\">\n"
+    ));
   } else {
     svg.push_str("<g>\n");
   }
