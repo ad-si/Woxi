@@ -16639,6 +16639,25 @@ mod typeset_boxes_regressions {
     );
   }
 
+  /// Regression: the `-1` of `Times[-1, x]` was set as a number of the
+  /// form, so a held difference in `NumberForm` read `a + -1 b`; it is the
+  /// minus sign, and a negative number added in a sum is subtracted.
+  #[test]
+  fn number_form_boxes_keep_the_minus_sign_of_a_difference() {
+    clear_state();
+    assert_eq!(
+      interpret("ToString[ToBoxes[HoldForm[NumberForm[Plus[1.3, Times[-1, -1.5]], {3, 1}]]], InputForm]").unwrap(),
+      r#"TagBox[TagBox[RowBox[{InterpretationBox[StyleBox["\"1.3\"", ShowStringCharacters -> False], 1.3, AutoDelete -> True], "-", InterpretationBox[StyleBox["\"-1.5\"", ShowStringCharacters -> False], -1.5, AutoDelete -> True]}], NumberForm[#1, {3, 1}] & ], HoldForm]"#
+    );
+    assert_eq!(
+      interpret(
+        "ToString[ToBoxes[HoldForm[NumberForm[Plus[a, -2.5], 3]]], InputForm]"
+      )
+      .unwrap(),
+      r#"TagBox[TagBox[RowBox[{"a", "-", InterpretationBox[StyleBox["\"2.5\"", ShowStringCharacters -> False], 2.5, AutoDelete -> True]}], NumberForm[#1, 3] & ], HoldForm]"#
+    );
+  }
+
   /// A number-display form around an expression sets each number in it;
   /// rationals and `PaddedForm` keep the same layers; an integer is not
   /// auto-deleted but uneditable.

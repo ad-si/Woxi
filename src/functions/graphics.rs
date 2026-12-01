@@ -38305,16 +38305,18 @@ fn grid_svg_with_message_policy(
 /// pixels, the way the front end wraps a row in a fixed-width column:
 /// `Row[{"C = ", MatrixForm[m]}]` puts the matrix under its label rather
 /// than across the next column. Each line takes as many items as fit (at
-/// least one). `None` when the cell is no such row or already fits.
-fn wrap_row_cell_to_width(cell: &Expr, max_w: f64) -> Option<Expr> {
-  let mut styles: Vec<Vec<Expr>> = Vec::new();
-  let mut row = cell;
-  while let Expr::FunctionCall { name, args } = row
-    && name == "Style"
-    && !args.is_empty()
-  {
-    styles.push(args[1..].to_vec());
-    row = &args[0];
+/// least one). With `split_words`, any row (under `Style` or `Text`
+/// wrappers) is broken this way, and its strings also between their
+/// words, as the front end flows a row of text and typeset items. `None`
+/// when the cell is no such row or already fits.
+fn wrap_row_cell_to_width(
+  cell: &Expr,
+  max_w: f64,
+  split_words: bool,
+) -> Option<Expr> {
+  let (row, layers) = column_item_layers(cell);
+  if !split_words && layers.iter().any(|(name, _)| *name == "Text") {
+    return None;
   }
   let Expr::FunctionCall { name, args } = row else {
     return None;
@@ -38322,17 +38324,55 @@ fn wrap_row_cell_to_width(cell: &Expr, max_w: f64) -> Option<Expr> {
   if name != "Row" || args.len() != 1 {
     return None;
   }
-  let Expr::List(items) = &args[0] else {
+  let Expr::List(row_items) = &args[0] else {
     return None;
   };
-  if items.len() < 2 || !crate::evaluator::lays_out_a_graphic(row) {
+  if !split_words
+    && (row_items.len() < 2 || !crate::evaluator::lays_out_a_graphic(row))
+  {
     return None;
   }
+  // Each word of a string, with the spaces after it, is a piece of its
+  // own; a string carrying inline linear syntax (`\!\(…\)`) is a typeset
+  // formula and stays whole.
+  let items: Vec<Expr> = if split_words {
+    row_items
+      .iter()
+      .flat_map(|item| match item {
+        Expr::String(text)
+          if !text.contains(crate::functions::string_ast::BOX_START) =>
+        {
+          text.split_inclusive(' ').map(str_expr).collect::<Vec<_>>()
+        }
+        other => vec![other.clone()],
+      })
+      .collect()
+  } else {
+    row_items.to_vec()
+  };
+  if items.len() < 2 {
+    return None;
+  }
+  // A line's pieces, adjacent words joined back into one string.
+  let line_items = |part: &[Expr]| -> Vec<Expr> {
+    let mut out: Vec<Expr> = Vec::new();
+    for item in part {
+      match (out.last_mut(), item) {
+        (Some(Expr::String(prev)), Expr::String(next)) if split_words => {
+          prev.push_str(next);
+        }
+        _ => out.push(item.clone()),
+      }
+    }
+    out
+  };
   // A line is measured as it is drawn: in the cell's style, as a picture
   // when an item of it is two-dimensional and as a row of text otherwise.
-  let directives: Vec<Expr> = styles.iter().flatten().cloned().collect();
+  let text_face = layers.iter().any(|(name, _)| *name == "Text");
+  let directives: Vec<Expr> =
+    layers.iter().flat_map(|(_, d)| d.iter().cloned()).collect();
   let width_of = |part: &[Expr]| -> Option<f64> {
-    let line = call1("Row", Expr::List(part.to_vec().into()));
+    let line = call1("Row", Expr::List(line_items(part).into()));
     let styled_line = call(
       "Style",
       std::iter::once(line)
@@ -38342,12 +38382,13 @@ fn wrap_row_cell_to_width(cell: &Expr, max_w: f64) -> Option<Expr> {
     if let Some((_, w, _)) = grid_cell_graphic(&styled_line) {
       return Some(w);
     }
-    let styled: Vec<Expr> = part
-      .iter()
+    let styled: Vec<Expr> = line_items(part)
+      .into_iter()
       .map(|item| {
+        let item = if text_face { call1("Text", item) } else { item };
         call(
           "Style",
-          std::iter::once(item.clone())
+          std::iter::once(item)
             .chain(directives.iter().cloned())
             .collect(),
         )
@@ -38356,38 +38397,57 @@ fn wrap_row_cell_to_width(cell: &Expr, max_w: f64) -> Option<Expr> {
     let svg = row_to_svg(&[Expr::List(styled.into())])?;
     parse_svg_dimensions(&svg).map(|d| d.nat_w)
   };
-  if width_of(items)? <= max_w {
+  if width_of(&items)? <= max_w {
     return None;
   }
   let mut lines: Vec<Expr> = Vec::new();
   let mut start = 0;
   while start < items.len() {
+    // Nor do the spaces it breaks at start the next line.
+    if split_words && start > 0 {
+      while start < items.len()
+        && matches!(&items[start], Expr::String(t) if t.trim().is_empty())
+      {
+        start += 1;
+      }
+      if start == items.len() {
+        break;
+      }
+    }
     let mut end = start + 1;
     while end < items.len()
       && width_of(&items[start..=end]).is_some_and(|lw| lw <= max_w)
     {
       end += 1;
     }
-    lines.push(call1("Row", Expr::List(items[start..end].to_vec().into())));
+    let mut line = line_items(&items[start..end]);
+    // The spaces a line breaks at are not drawn at its end.
+    if split_words
+      && let Some(Expr::String(last)) = line.last_mut()
+      && end < items.len()
+    {
+      let trimmed = last.trim_end().to_string();
+      *last = trimmed;
+    }
+    lines.push(call1("Row", Expr::List(line.into())));
     start = end;
   }
   if lines.len() < 2 {
     return None;
   }
-  let mut wrapped = call(
-    "Column",
-    vec![
-      Expr::List(lines.into()),
-      Expr::Identifier("Left".to_string()),
-    ],
-  );
-  for directives in styles.into_iter().rev() {
-    wrapped = call(
-      "Style",
-      std::iter::once(wrapped).chain(directives).collect(),
-    );
+  let mut column_args = vec![
+    Expr::List(lines.into()),
+    Expr::Identifier("Left".to_string()),
+  ];
+  // The lines continue one item of a fixed-width column, so they fill that
+  // width flush with its edge rather than inset like a nested column.
+  if split_words {
+    column_args.push(Expr::Rule {
+      pattern: Box::new(Expr::Identifier("ItemSize".to_string())),
+      replacement: Box::new(Expr::Real(max_w / column_item_font_size(&layers))),
+    });
   }
-  Some(wrapped)
+  Some(rewrap_column_item(call("Column", column_args), &layers))
 }
 
 fn grid_svg_styled_internal_reporting(
@@ -39378,7 +39438,7 @@ fn grid_svg_styled_internal_reporting(
           *cell = Expr::String(wrap_text_to_width(text, max_chars));
         } else if let Some(w) = span_w
           && let Some(wrapped) =
-            wrap_row_cell_to_width(cell, w * ITEM_SIZE_EM * font_size)
+            wrap_row_cell_to_width(cell, w * ITEM_SIZE_EM * font_size, false)
         {
           *cell = wrapped;
         }
@@ -47487,59 +47547,183 @@ fn decorate_layout_svg(svg: String, opts: &[Expr]) -> String {
   svg
 }
 
+/// The `Style` and one-argument `Text` wrappers around a `Column` item,
+/// outermost first, each with the directives it applies (none for `Text`),
+/// and the content under them.
+fn column_item_layers(item: &Expr) -> (&Expr, Vec<(&str, &[Expr])>) {
+  let mut layers: Vec<(&str, &[Expr])> = Vec::new();
+  let mut inner = item;
+  loop {
+    match inner {
+      Expr::FunctionCall { name, args }
+        if name == "Style" && !args.is_empty() =>
+      {
+        layers.push(("Style", &args[1..]));
+        inner = &args[0];
+      }
+      Expr::FunctionCall { name, args }
+        if name == "Text" && args.len() == 1 =>
+      {
+        layers.push(("Text", &[]));
+        inner = &args[0];
+      }
+      _ => return (inner, layers),
+    }
+  }
+}
+
+/// `content` put back under the wrappers [`column_item_layers`] took off.
+fn rewrap_column_item(content: Expr, layers: &[(&str, &[Expr])]) -> Expr {
+  layers
+    .iter()
+    .rev()
+    .fold(content, |acc, (name, directives)| {
+      call(
+        name,
+        std::iter::once(acc)
+          .chain(directives.iter().cloned())
+          .collect(),
+      )
+    })
+}
+
+/// The point size the wrappers of a `Column` item set its text in (14, the
+/// size of output text, when none sets one); an inner size wins.
+fn column_item_font_size(layers: &[(&str, &[Expr])]) -> f64 {
+  let mut size = 14.0;
+  for (_, directives) in layers {
+    for d in style_directives_in_application_order(directives) {
+      let next = match d {
+        Expr::Identifier(n) => named_font_size(n, size),
+        d if is_literal_number(d) => expr_to_f64(d),
+        d => option_kv(d)
+          .filter(|(k, _)| *k == "FontSize")
+          .and_then(|(_, v)| expr_to_f64(v)),
+      };
+      if let Some(next) = next.filter(|v| *v > 0.0) {
+        size = next;
+      }
+    }
+  }
+  size
+}
+
+/// Whether the wrappers of a `Column` item set its text in a proportional
+/// face: a `Text` wrapper, or a `FontFamily` that is no fixed-width face.
+fn column_item_proportional(layers: &[(&str, &[Expr])]) -> bool {
+  layers.iter().any(|(name, directives)| {
+    *name == "Text"
+      || directives.iter().filter_map(option_kv).any(|(k, v)| {
+        k == "FontFamily"
+          && matches!(v, Expr::String(f) if !is_monospace_font_family(f))
+      })
+  })
+}
+
 /// A `Column` whose `ItemSize` fixes its width breaks a text item that is
 /// wider than the column onto further lines at word boundaries, as a
-/// one-column `Grid` does; the lines stack as a nested column. The
+/// one-column `Grid` does; the lines stack as a nested column. A `Row`
+/// mixing text with typeset items breaks between its items and between
+/// the words of its strings. The width is in ems of the column's font, so
+/// a `Style` that sets every item larger (an enclosing `Style[Column[…],
+/// Large]` pushed onto the items) widens the column with it; the
+/// `ItemSize` returned is then restated in ems of 14 pt output text. The
 /// arguments with those items replaced, or `None` when none needed it.
 pub(crate) fn wrap_fixed_width_column_text(args: &[Expr]) -> Option<Vec<Expr>> {
   let Expr::List(items) = args.first()? else {
     return None;
   };
-  let width = args[1..]
+  let (item_size_pos, item_size) =
+    args[1..].iter().enumerate().find_map(|(i, a)| {
+      option_kv(a)
+        .filter(|(k, _)| *k == "ItemSize")
+        .map(|(_, v)| (i + 1, v))
+    })?;
+  let width = item_size_entry_at(Some(item_size_dims(item_size).0), 0, 1)?;
+  // The size every item shares is the column's own font size.
+  let sizes: Vec<f64> = items
     .iter()
-    .filter_map(option_kv)
-    .find(|(k, _)| *k == "ItemSize")
-    .and_then(|(_, v)| item_size_entry_at(Some(item_size_dims(v).0), 0, 1))?;
-  // The column sets its text in the monospace face at 14pt.
-  let max_chars =
-    ((width * 14.0) / (14.0 * MONO_ADVANCE)).floor().max(1.0) as usize;
+    .map(|item| column_item_font_size(&column_item_layers(item).1))
+    .collect();
+  let em = match sizes.split_first() {
+    Some((first, rest)) if rest.iter().all(|s| s == first) => *first,
+    _ => 14.0,
+  };
+  let max_px = width * em;
   let mut changed = false;
   let new_items: Vec<Expr> = items
     .iter()
-    .map(|item| match plain_text_item(item) {
-      // A `Text[…]` item is set in the proportional text face: its lines
-      // are measured glyph by glyph, and the re-flowed text stays a `Text`
-      // so it is drawn in that face.
-      Some(text) if is_text_display_item(item) => {
-        let max_px = width * 14.0;
-        let px = |s: &str| {
-          s.chars()
-            .map(crate::functions::plot_padding::char_width_em)
-            .sum::<f64>()
-            * 14.0
-        };
-        if text.split('\n').all(|line| px(line) <= max_px) {
-          return item.clone();
+    .zip(&sizes)
+    .map(|(item, &size)| {
+      let (inner, layers) = column_item_layers(item);
+      match plain_text_item(inner) {
+        // Inline linear syntax (`\!\(…\)`) is a typeset formula: its
+        // markup is far longer than what is shown, and breaking it at a
+        // space would split the box structure, so it is left whole.
+        Some(text)
+          if text.contains(crate::functions::string_ast::BOX_START) =>
+        {
+          item.clone()
         }
-        changed = true;
-        call1("Text", str_expr(&wrap_text_to_measure(&text, max_px, px)))
+        // Text set in the proportional text face is measured glyph by
+        // glyph, and the re-flowed text keeps its wrappers so it is drawn
+        // in that face.
+        Some(text) if column_item_proportional(&layers) => {
+          let px = |s: &str| {
+            s.chars()
+              .map(crate::functions::plot_padding::char_width_em)
+              .sum::<f64>()
+              * size
+          };
+          if text.split('\n').all(|line| px(line) <= max_px) {
+            return item.clone();
+          }
+          changed = true;
+          rewrap_column_item(
+            str_expr(&wrap_text_to_measure(&text, max_px, px)),
+            &layers,
+          )
+        }
+        Some(text) => {
+          let max_chars =
+            (max_px / (size * MONO_ADVANCE)).floor().max(1.0) as usize;
+          if text.chars().count() <= max_chars {
+            return item.clone();
+          }
+          changed = true;
+          let lines = wrap_text_to_width(&text, max_chars)
+            .split('\n')
+            .map(str_expr)
+            .collect::<Vec<_>>();
+          rewrap_column_item(call1("Column", Expr::List(lines.into())), &layers)
+        }
+        None => match wrap_row_cell_to_width(item, max_px, true) {
+          Some(wrapped) => {
+            changed = true;
+            wrapped
+          }
+          None => item.clone(),
+        },
       }
-      Some(text) if text.chars().count() > max_chars => {
-        changed = true;
-        let lines = wrap_text_to_width(&text, max_chars)
-          .split('\n')
-          .map(str_expr)
-          .collect::<Vec<_>>();
-        call1("Column", Expr::List(lines.into()))
-      }
-      _ => item.clone(),
     })
     .collect();
-  if !changed {
+  if !changed && em == 14.0 {
     return None;
   }
   let mut new_args = args.to_vec();
   new_args[0] = Expr::List(new_items.into());
+  if em != 14.0 {
+    let height = item_size_dims(item_size)
+      .1
+      .cloned()
+      .unwrap_or_else(|| Expr::Identifier("Automatic".to_string()));
+    new_args[item_size_pos] = Expr::Rule {
+      pattern: Box::new(Expr::Identifier("ItemSize".to_string())),
+      replacement: Box::new(Expr::List(
+        vec![Expr::Real(width * em / 14.0), height].into(),
+      )),
+    };
+  }
   Some(new_args)
 }
 
@@ -47708,7 +47892,14 @@ fn column_layout_svg(
   if args.is_empty() {
     return None;
   }
-  let wrapped = wrap_fixed_width_column_text(args);
+  // Items told apart as text or pictures were drawn by the caller, which
+  // already broke their text to the column's width (and restated its
+  // `ItemSize` in ems of 14 pt text, which must not be done twice).
+  let wrapped = if text_items.is_none() {
+    wrap_fixed_width_column_text(args)
+  } else {
+    None
+  };
   let args = wrapped.as_deref().unwrap_or(args);
 
   // Extract items from the first argument (must be a List)
