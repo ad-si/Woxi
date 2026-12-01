@@ -10341,7 +10341,44 @@ fn array_plot_ast_inset(
     }
     _ => buf,
   };
+  // A named `ImageSize` (`Tiny`, `Small`, …) bounds the height too: a
+  // picture taller than that (a tall array, or a square one whose
+  // `PlotLabel` strip adds to its height) shrinks as a whole to fit.
+  let buf = match named_image_size_max_height(args, 1) {
+    Some(max_h) if pixel_constrained.is_none() => match svg_root_size(&buf) {
+      Some((w, h)) if h > max_h + 0.5 => {
+        crate::functions::graphics::resize_svg_root(&buf, w * max_h / h, max_h)
+      }
+      _ => buf,
+    },
+    _ => buf,
+  };
   Ok(crate::graphics_result_with_structure(buf, structure))
+}
+
+/// The height bound of a named `ImageSize -> Tiny`/`Small`/`Medium`/`Large`
+/// among `args[start..]` (the first `ImageSize` being the one in effect).
+fn named_image_size_max_height(args: &[Expr], start: usize) -> Option<f64> {
+  args.iter().skip(start).find_map(|opt| match opt {
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "ImageSize") => {
+      let value = evaluate_expr_to_expr(replacement)
+        .unwrap_or_else(|_| (**replacement).clone());
+      Some(match &value {
+        Expr::Identifier(n) => {
+          crate::functions::graphics::named_image_size_max_height(n)
+        }
+        _ => None,
+      })
+    }
+    _ => None,
+  })?
 }
 
 /// Whether the `ImageSize` option among `args[start..]` is a single width

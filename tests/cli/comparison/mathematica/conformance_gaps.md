@@ -11740,3 +11740,18 @@ snapshot shows such arrows at roughly 12 pt in a 345 pt wide frame, shorter
 than Woxi's, but whether `s` is a fraction of the frame, the data range or
 the whole image could not be settled from that picture alone, and no
 wolframscript was available to measure it.
+
+## How a named `ImageSize` shrinks a captioned `ArrayPlot`
+
+```wolfram
+ArrayPlot[{{0, 1}, {2, 3}}, Frame -> False, ImageSize -> Tiny,
+  PlotLabel -> "start"]
+```
+
+A named size bounds the height as well as the width (`Tiny` fits in
+100 x 100, `Small` in 180 x 216), so Woxi scales the whole captioned picture
+down to 100 points high, its caption included (cells about 80 points wide).
+A published Demonstration snapshot shows the cells at about 84 points under
+a caption a little smaller than the 14-point default, so the front end seems
+to lay the caption out at a somewhat smaller size rather than scaling
+it with the cells. No wolframscript was available to measure the exact rule.
