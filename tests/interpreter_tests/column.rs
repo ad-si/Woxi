@@ -113,6 +113,39 @@ mod column_text_mode {
 mod column_visual_mode {
   use super::*;
 
+  /// Regression: a `Text[…]` item holding inline box notation (as `ToString`
+  /// of a subscript in `StandardForm` gives) was measured by its markup, so
+  /// the column came out several times wider than the formula it draws.
+  #[test]
+  fn text_item_with_inline_boxes_is_measured_by_its_glyphs() {
+    clear_state();
+    let width = |code: &str| -> f64 {
+      let svg = interpret_with_stdout(code).unwrap().graphics.unwrap();
+      let start = svg.find("width=\"").unwrap() + 7;
+      svg[start..].split('"').next().unwrap().parse().unwrap()
+    };
+    let boxed = width(
+      "Column[{\"ab\", Text[\"x\" <> \
+       ToString[Subscript[\"C\", \"2\"], StandardForm]]}]",
+    );
+    let plain = width("Column[{\"ab\", Text[\"xC2\"]}]");
+    assert!((boxed - plain).abs() < 10.0, "{boxed} vs {plain}");
+  }
+
+  /// Regression: the bare string box `ToString["M", StandardForm]` gives
+  /// was drawn with its escaped quotes (`\"M\"`) in a `Row`.
+  #[test]
+  fn row_draws_string_box_without_quotes() {
+    clear_state();
+    let svg =
+      interpret_with_stdout("Row[{ToString[\"M\", StandardForm], \"a\"}]")
+        .unwrap()
+        .graphics
+        .unwrap();
+    assert!(svg.contains(">M<"), "{svg}");
+    assert!(!svg.contains("&quot;"), "{svg}");
+  }
+
   fn export_svg(expr: &str) -> String {
     interpret(&format!("ExportString[{expr}, \"SVG\"]")).unwrap()
   }
