@@ -8731,11 +8731,15 @@ fn integrate_leg(
         let reached = part.last().map(|(px, _)| *px);
         let skip = usize::from(!out.is_empty());
         out.extend(part.into_iter().skip(skip));
-        // A leg that stopped short (a singularity) ends the solution.
-        if reached != Some(end) {
+        // A leg that stopped short (a singularity) ends the solution. One
+        // that ended a few ulps off its end (adaptive steps) ends on it.
+        let tol = range_tolerance(start_x, end, 1e-12);
+        if !reached.is_some_and(|r| (r - end).abs() <= tol) {
           return Ok(Some(out));
         }
-        state.clone_from(&out[out.len() - 1].1);
+        let last = out.len() - 1;
+        out[last].0 = end;
+        state.clone_from(&out[last].1);
         start_x = end;
       }
       return Ok(Some(out));
