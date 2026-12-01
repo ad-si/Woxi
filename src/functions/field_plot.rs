@@ -7091,7 +7091,7 @@ fn stream_boundary_primitives(
       std::mem::swap(&mut a, &mut b);
     }
     for _ in 0..12 {
-      let m = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+      let m = (f64::midpoint(a.0, b.0), f64::midpoint(a.1, b.1));
       if inside(m.0, m.1) { a = m } else { b = m }
     }
     a
@@ -7109,22 +7109,21 @@ fn stream_boundary_primitives(
   for chain in &refined {
     let mut run: Vec<(f64, f64)> = Vec::new();
     for w in chain.windows(2) {
-      match clip_segment(w[0], w[1], (x_min, x_max), (y_min, y_max)) {
-        Some((a, b)) => {
-          if run.last() != Some(&a) {
-            if run.len() >= 2 {
-              clipped.push(std::mem::take(&mut run));
-            }
-            run = vec![a];
-          }
-          run.push(b);
-        }
-        None => {
+      if let Some((a, b)) =
+        clip_segment(w[0], w[1], (x_min, x_max), (y_min, y_max))
+      {
+        if run.last() != Some(&a) {
           if run.len() >= 2 {
             clipped.push(std::mem::take(&mut run));
           }
-          run.clear();
+          run = vec![a];
         }
+        run.push(b);
+      } else {
+        if run.len() >= 2 {
+          clipped.push(std::mem::take(&mut run));
+        }
+        run.clear();
       }
     }
     if run.len() >= 2 {

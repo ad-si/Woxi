@@ -802,7 +802,7 @@ fn solve(
   let mut points: Vec<P> = mesh.nodes.clone();
   points.extend(edges.ends.iter().map(|&(a, b)| {
     let (pa, pb) = (mesh.nodes[a], mesh.nodes[b]);
-    ((pa.0 + pb.0) / 2.0, (pa.1 + pb.1) / 2.0)
+    (f64::midpoint(pa.0, pb.0), f64::midpoint(pa.1, pb.1))
   }));
   let quadratic = orders.contains(&2);
   let local = |t: usize| -> [usize; 6] {
@@ -977,7 +977,7 @@ fn interpolant(mesh: &TriMesh, order: usize, values: &[f64]) -> Expr {
   let mut nodes = mesh.nodes.clone();
   nodes.extend(edges.ends.iter().map(|&(a, b)| {
     let (pa, pb) = (mesh.nodes[a], mesh.nodes[b]);
-    ((pa.0 + pb.0) / 2.0, (pa.1 + pb.1) / 2.0)
+    (f64::midpoint(pa.0, pb.0), f64::midpoint(pa.1, pb.1))
   }));
   let cells: Vec<Vec<usize>> = triangles
     .iter()
