@@ -83983,6 +83983,46 @@ mod show_bar_chart_layout {
       "the category axis must not carry numeric ticks: {svg}"
     );
   }
+
+  /// Through `Show`, styled bars keep the chart's thin translucent outline,
+  /// so a bar of height zero still shows as a line on the baseline.
+  #[test]
+  fn show_keeps_the_bar_outline_of_a_zero_bar() {
+    let svg = export_svg(
+      "Show[BarChart[{0, 1}, BarSpacing -> Large, \
+       ChartStyle -> {Red, Blue}, Frame -> True], Graphics[{}]]",
+    );
+    let outline = "stroke=\"rgb(0,0,0)\" stroke-width=\"0.50\" \
+                   stroke-opacity=\"0.6859999999999999\"";
+    assert!(
+      svg
+        .split("<path")
+        .any(|p| p.contains(outline) && p.contains("fill=\"none\"")),
+      "the zero bar must be drawn as an outlined line: {svg}"
+    );
+    assert!(
+      svg
+        .split("<rect")
+        .any(|r| r.contains("fill=\"rgb(0,0,255)\"") && r.contains(outline)),
+      "the nonzero bar must keep its outline: {svg}"
+    );
+  }
+
+  /// The bars of a styled chart carry the default `EdgeForm` in the
+  /// `Graphics` the chart evaluates to.
+  #[test]
+  fn styled_bar_chart_graphics_carry_the_default_edge() {
+    assert_eq!(
+      interpret(
+        "Cases[BarChart[{1, 2, 3}, ChartStyle -> Red], \
+         Directive[e_EdgeForm, _] :> e, Infinity]"
+      )
+      .unwrap(),
+      "{EdgeForm[Directive[Thickness[Small], Opacity[0.6789999999999999]]], \
+       EdgeForm[Directive[Thickness[Small], Opacity[0.6789999999999999]]], \
+       EdgeForm[Directive[Thickness[Small], Opacity[0.6789999999999999]]]}"
+    );
+  }
 }
 
 mod text_grid_text_face {
