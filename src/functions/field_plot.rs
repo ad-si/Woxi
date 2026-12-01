@@ -6310,35 +6310,52 @@ fn parse_vector_points(args: &[Expr], start: usize) -> VectorPointsSpec {
 /// `width` × `height` pixels, as fractions `(u, v)` of the plot range, and
 /// the pixel length of an arrow.
 ///
-/// The points form a staggered (hexagonal) lattice along the longer side:
-/// rows of `n` points at the cell centers alternate with rows of `n - 1`
-/// at the cell edges, starting with a full row. With a count `n` the rows
-/// are `√3/2` cells apart and centered across the shorter side; with
-/// `{nx, ny}` the smaller count of rows spans the first to the last cell
-/// center. Every arrow is `0.9 / max(n, 12)` of the longer side.
+/// The points form a staggered (hexagonal) lattice along the longer side of
+/// the plot: rows of `n` points at the cell centers alternate with rows of
+/// `n - 1` at the cell edges, starting with a full row. The lattice is laid
+/// over the iterator domain, which spans `domain` = `((u0, u1), (v0, v1))`
+/// of the plot range (it is larger than the plot range when an explicit
+/// `PlotRange` narrows the view), and the points outside the plot range are
+/// left out. With a count `n` the `n` cells span the domain along the
+/// longer side and the rows are `√3/2` cells apart, centered across the
+/// domain's other side; with `{nx, ny}` the smaller count of rows spans
+/// the first to the last cell center. Every arrow is `0.9 / max(n, 12)` of
+/// the plot's longer side.
 fn vector_sample_points(
   spec: VectorPointsSpec,
   width: f64,
   height: f64,
+  domain: ((f64, f64), (f64, f64)),
 ) -> (Vec<(f64, f64)>, f64) {
-  let (along_x, n, rows): (bool, usize, Vec<f64>) = match spec {
+  let ((u0, u1), (v0, v1)) = domain;
+  let along_x = match spec {
+    // (A square frame rebuilt from a padded data rectangle may come out
+    // a rounding error off.)
+    VectorPointsSpec::Count(_) => width >= height * (1.0 - 1e-9),
+    VectorPointsSpec::Grid(nx, ny) => nx >= ny,
+  };
+  // The domain's extent along the lattice and across it, as fractions of
+  // the plot range and in pixels.
+  let ((a0, a1), (c0, c1)) = if along_x {
+    ((u0, u1), (v0, v1))
+  } else {
+    ((v0, v1), (u0, u1))
+  };
+  let (along_px, across_px) = if along_x {
+    (width * (u1 - u0), height * (v1 - v0))
+  } else {
+    (height * (v1 - v0), width * (u1 - u0))
+  };
+  let (n, rows): (usize, Vec<f64>) = match spec {
     VectorPointsSpec::Count(n) => {
       let n = n.max(1);
-      let along_x = width >= height;
-      let (long, short) = if along_x {
-        (width, height)
-      } else {
-        (height, width)
-      };
-      // Row spacing as a fraction of the shorter side.
-      let step = long / n as f64 * 3f64.sqrt() / 2.0 / short;
+      // Row spacing as a fraction of the domain's other side.
+      let step = along_px / n as f64 * 3f64.sqrt() / 2.0 / across_px;
       let count = ((1.0 / step) - 1e-9).ceil().max(1.0) as usize;
       let first = (1.0 - (count - 1) as f64 * step) / 2.0;
-      let rows = (0..count).map(|j| first + j as f64 * step).collect();
-      (along_x, n, rows)
+      (n, (0..count).map(|j| first + j as f64 * step).collect())
     }
     VectorPointsSpec::Grid(nx, ny) => {
-      let along_x = nx >= ny;
       let (n, m) = if along_x { (nx, ny) } else { (ny, nx) };
       let (n, m) = (n.max(1), m.max(1));
       let edge = 0.5 / n as f64;
@@ -6349,18 +6366,30 @@ fn vector_sample_points(
           .map(|j| edge + j as f64 * (1.0 - 2.0 * edge) / (m - 1) as f64)
           .collect()
       };
-      (along_x, n, rows)
+      (n, rows)
     }
   };
+  let in_view = |t: f64| (-1e-9..=1.0 + 1e-9).contains(&t);
   let mut points = Vec::new();
-  for (j, &v) in rows.iter().enumerate() {
+  for (j, &r) in rows.iter().enumerate() {
+    let across = c0 + r * (c1 - c0);
+    if !in_view(across) {
+      continue;
+    }
     let along: Vec<f64> = if j % 2 == 0 {
       (0..n).map(|i| (i as f64 + 0.5) / n as f64).collect()
     } else {
       (1..n).map(|i| i as f64 / n as f64).collect()
     };
-    for u in along {
-      points.push(if along_x { (u, v) } else { (v, u) });
+    for t in along {
+      let along = a0 + t * (a1 - a0);
+      if in_view(along) {
+        points.push(if along_x {
+          (along, across)
+        } else {
+          (across, along)
+        });
+      }
     }
   }
   let long = width.max(height);
@@ -6368,20 +6397,40 @@ fn vector_sample_points(
 }
 
 /// The field `field_at` sampled at Wolfram's vector points over the plot
-/// range (see [`vector_sample_points`]), as `(x, y, vx, vy, |v|)`, and the
-/// pixel length of an arrow.
+/// range `window` (see [`vector_sample_points`]), as `(x, y, vx, vy, |v|)`,
+/// and the pixel length of an arrow. The lattice is laid over the iterator
+/// domain `x_domain` × `y_domain` in the proportions of the frame, so an
+/// axis's `PlotRangePadding` (`padding`, as fractions of the frame) plays
+/// no part in it.
 fn sample_vector_field(
   field_at: &dyn Fn(f64, f64) -> Option<(f64, f64)>,
   spec: VectorPointsSpec,
   area: &crate::functions::plot::PlotArea,
+  (pad_x, pad_y): (f64, f64),
+  ((wx0, wx1), (wy0, wy1)): ((f64, f64), (f64, f64)),
+  (x_domain, y_domain): ((f64, f64), (f64, f64)),
 ) -> (Vec<(f64, f64, f64, f64, f64)>, f64) {
-  let (points, arrow_len) =
-    vector_sample_points(spec, area.plot_w, area.plot_h);
+  let fraction = |(lo, hi): (f64, f64), (r0, r1): (f64, f64)| {
+    ((lo - r0) / (r1 - r0), (hi - r0) / (r1 - r0))
+  };
+  let domain = (
+    fraction(x_domain, (wx0, wx1)),
+    fraction(y_domain, (wy0, wy1)),
+  );
+  let (frame_w, frame_h) = (
+    area.plot_w / (1.0 - 2.0 * pad_x),
+    area.plot_h / (1.0 - 2.0 * pad_y),
+  );
+  let (points, frame_arrow_len) =
+    vector_sample_points(spec, frame_w, frame_h, domain);
+  // The arrows keep their length relative to the data rectangle.
+  let arrow_len =
+    frame_arrow_len * area.plot_w.max(area.plot_h) / frame_w.max(frame_h);
   let vectors = points
     .into_iter()
     .filter_map(|(u, v)| {
-      let x = area.x_min + u * (area.x_max - area.x_min);
-      let y = area.y_min + v * (area.y_max - area.y_min);
+      let x = wx0 + u * (wx1 - wx0);
+      let y = wy0 + v * (wy1 - wy0);
       let (vx, vy) = field_at(x, y)?;
       let mag = vx.hypot(vy);
       mag.is_finite().then_some((x, y, vx, vy, mag))
@@ -6634,8 +6683,9 @@ fn render_sampled_vector_plot(
   let mut arrow_style = parse_vector_arrow_style(args, start);
   arrow_style.min_magnitude = min_magnitude;
   // An explicit spatial `PlotRange` narrower than the domain is the
-  // window the arrows are laid out over and drawn in, as in Wolfram, and
+  // window drawn (the lattice still spans the domain, as in Wolfram), and
   // `PlotRangePadding -> Automatic` leaves such an axis unpadded.
+  let domain = ((x_min, x_max), (y_min, y_max));
   let (((x_min, x_max), (y_min, y_max)), fixed_axes) =
     explicit_plot_window(args, start, (x_min, x_max), (y_min, y_max));
   opts.unpadded_axes = fixed_axes;
@@ -6653,8 +6703,14 @@ fn render_sampled_vector_plot(
   // The axes go under the arrows, which are drawn over them.
   push_field_origin_axes(&mut svg, &area, &opts);
 
-  let (vectors, arrow_len) =
-    sample_vector_field(field_at, parse_vector_points(args, start), &area);
+  let (vectors, arrow_len) = sample_vector_field(
+    field_at,
+    parse_vector_points(args, start),
+    &area,
+    opts.axis_padding(),
+    ((x_min, x_max), (y_min, y_max)),
+    domain,
+  );
   // Arrows in data coordinates, kept so `VectorPlot[…][[1]]` yields the
   // primitives a surrounding `Graphics[{…}]` can redraw.
   let mut primitives =
@@ -7471,6 +7527,9 @@ pub fn vector_density_plot_ast(
     &|x, y| evaluate_vector(body, &xvar, &yvar, x, y),
     parse_vector_points(args, 3),
     &area,
+    (0.0, 0.0),
+    ((area.x_min, area.x_max), (area.y_min, area.y_max)),
+    ((area.x_min, area.x_max), (area.y_min, area.y_max)),
   );
   let arrow_style = parse_vector_arrow_style(args, 3);
   let primitives =

@@ -34856,45 +34856,52 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       clear_state();
       // Regression: a spatial `PlotRange` narrower than the domain was
       // only reported, while the arrows were still laid out over the whole
-      // domain and drawn far outside the window. As in Wolfram, the arrows
-      // fill the window exactly as if it were the domain.
-      let centers = |code: &str| {
-        interpret(&format!(
-          "Round[Cases[{code}[[1]], (Line | Arrow)[p_] :> Mean[p], \
-             Infinity], 10^-6]"
-        ))
-        .unwrap()
-      };
-      let windowed = centers(
-        "VectorPlot[{1, y}, {x, 0, 3}, {y, 30, 100}, VectorPoints -> 5, \
-           PlotRange -> {{0, 3}, {40, 80}}]",
-      );
+      // domain at the domain's density and drawn far outside the window.
+      // As in Wolfram, the lattice still spans the domain, but it is as
+      // dense as the window's shape asks for, and only its points inside
+      // the window are drawn.
       assert_eq!(
-        windowed,
-        centers(
-          "VectorPlot[{1, y}, {x, 0, 3}, {y, 40, 80}, VectorPoints -> 5, \
-             PlotRange -> {{0, 3}, {40, 80}}]"
+        interpret(
+          "Round[10^6 MinMax[Cases[VectorPlot[{1, y}, {x, 0, 3}, \
+             {y, 30, 100}, VectorPoints -> 5, \
+             PlotRange -> {Automatic, {40, 80}}][[1]], \
+             Arrow[p_] :> Mean[p][[2]], Infinity]]]"
         )
+        .unwrap(),
+        "{44215390, 78856406}"
       );
       assert_eq!(
         interpret(
-          "MinMax[Cases[VectorPlot[{1, y}, {x, 0, 3}, {y, 30, 100}, \
-             VectorPoints -> 5, PlotRange -> {Automatic, {40, 80}}][[1]], \
-             Arrow[p_] :> Mean[p][[2]], Infinity]]"
+          "Round[10^4 Sort[Cases[VectorPlot[{1, y}, {x, 0, 3}, \
+             {y, 30, 100}, VectorPoints -> 5, \
+             PlotRange -> {{1, 2}, {40, 80}}][[1]], \
+             Arrow[p_] :> Mean[p], Infinity]]]"
         )
         .unwrap(),
-        // The explicit y window is left unpadded while the automatic x
-        // range keeps its `Scaled[0.02]`, so the data rectangle is taller
-        // than wide and the lattice runs along y.
-        "{44., 76.}"
+        "{{12000, 546077}, {15000, 753923}, {18000, 546077}}"
+      );
+      assert_eq!(
+        interpret(
+          "Round[10^4 Sort[Cases[VectorPlot[{1, 1}, {x, 0, 10}, \
+             {y, 0, 10}, VectorPoints -> 5, \
+             PlotRange -> {{0, 5}, Automatic}][[1]], \
+             Arrow[p_] :> Mean[p], Infinity]]]"
+        )
+        .unwrap(),
+        "{{10000, 15359}, {10000, 84641}, {20000, 50000}, {30000, 15359}, \
+         {30000, 84641}, {40000, 50000}, {50000, 15359}, {50000, 84641}}"
       );
       // A window wider than the domain keeps the domain's layout.
       assert_eq!(
-        centers(
-          "VectorPlot[{1, y}, {x, 0, 1}, {y, 0, 1}, VectorPoints -> 4, \
-             PlotRange -> {{-1, 2}, {-1, 2}}]"
-        ),
-        centers("VectorPlot[{1, y}, {x, 0, 1}, {y, 0, 1}, VectorPoints -> 4]")
+        interpret(
+          "c[g_] := Round[10^4 Sort[Cases[g[[1]], (Line | Arrow)[p_] :> \
+             Mean[p], Infinity]]]; \
+           c[VectorPlot[{1, y}, {x, 0, 1}, {y, 0, 1}, VectorPoints -> 4, \
+             PlotRange -> {{-1, 2}, {-1, 2}}]] == \
+           c[VectorPlot[{1, y}, {x, 0, 1}, {y, 0, 1}, VectorPoints -> 4]]"
+        )
+        .unwrap(),
+        "True"
       );
     }
 
