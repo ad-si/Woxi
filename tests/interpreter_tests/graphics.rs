@@ -22399,6 +22399,24 @@ mod plot3d {
       assert!(n > 12, "expected refined samples around the well, got {n}");
     }
 
+    /// A bend at a sample refines the stretches on both sides of it. Only
+    /// the stretch before it was split, so where a sigmoid leaves its flat
+    /// foot the stretch after the knee (whose far end lies on the straight
+    /// flank) stayed one long segment of the initial grid: a visible corner.
+    #[test]
+    fn plot_refines_both_sides_of_a_bend() {
+      let gap: f64 = interpret(
+        "xs = First[Cases[Plot[4/(1 + Exp[0.5 (8 - x)]), {x, 0, 200}, \
+         PlotRange -> {{0, 30}, {0, 5}}], Line[p_] :> p[[All, 1]], \
+         Infinity]]; Max[Differences[Select[xs, # < 16 &]]]",
+      )
+      .unwrap()
+      .parse()
+      .unwrap();
+      // The 50-point grid on {0, 200} is 4.08 apart.
+      assert!(gap < 2.0, "expected the knee refined, got a gap of {gap}");
+    }
+
     #[test]
     fn plot_points_default_50() {
       // WL's default is PlotPoints -> 50 (refined adaptively from there).
