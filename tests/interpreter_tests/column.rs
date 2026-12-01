@@ -1812,3 +1812,78 @@ mod typeset_row_items_in_text_face {
     );
   }
 }
+
+mod styled_matrix_cells {
+  use super::*;
+
+  /// The font sizes (`font-size="…"`) of the `<text>` runs in an SVG.
+  fn font_sizes(svg: &str) -> Vec<String> {
+    svg
+      .split("<text ")
+      .skip(1)
+      .filter_map(|t| {
+        let start = t.find("font-size=\"")? + "font-size=\"".len();
+        let end = start + t[start..].find('"')?;
+        Some(t[start..end].to_string())
+      })
+      .collect()
+  }
+
+  /// Regression: a `Style[MatrixForm[…], size]` cell of a `Grid` with more
+  /// than one cell lost its style, so the entries were drawn at the
+  /// default 14pt instead of the requested size (in visual mode, as in
+  /// Woxi Studio).
+  #[test]
+  fn styled_matrix_cell_keeps_its_font_size() {
+    for cell in [
+      "Style[MatrixForm[{{1, 2}, {3, 4}}], 11]",
+      "Text[Style[MatrixForm[{Grid[{{1, 2}, {3, 4}}]}], 11]]",
+      "Text[Style[NumberForm[MatrixForm[{{1.5, 2.25}}], {3, 2}], 11]]",
+      "Style[TableForm[{{1, 2}, {3, 4}}], 11]",
+    ] {
+      clear_state();
+      let svg =
+        interpret_with_stdout(&format!(r#"Grid[{{{{"label"}}, {{{cell}}}}}]"#))
+          .unwrap()
+          .graphics
+          .expect("the grid must be drawn");
+      let sizes = font_sizes(&svg);
+      assert_eq!(
+        sizes.iter().filter(|s| *s == "11").count(),
+        sizes.len() - 1,
+        "{cell}: {sizes:?}"
+      );
+    }
+  }
+
+  /// Regression: `Column[{Grid[…]}, Center]` laid out its items without
+  /// drawing them first, so the styles inside the grid's cells were lost
+  /// (unlike the same column without an alignment).
+  #[test]
+  fn aligned_column_keeps_styles_of_grid_cells() {
+    for align in ["Center", "Alignment -> Center", "Right"] {
+      clear_state();
+      let svg = interpret(&format!(
+        r#"ExportString[Column[{{Grid[{{{{Style[MatrixForm[{{Grid[{{{{1, 2}}}}]}}], 11]}}}}]}}, {align}], "SVG"]"#
+      ))
+      .unwrap();
+      assert_eq!(font_sizes(&svg), vec!["11", "11"], "{align}: {svg}");
+    }
+  }
+
+  /// The same in visual mode (Woxi Studio), with the column inside a
+  /// fixed-size `Pane`.
+  #[test]
+  fn styled_matrix_cell_in_pane_keeps_its_font_size_in_visual_mode() {
+    clear_state();
+    let result = interpret_with_stdout(
+      "Pane[Column[{Grid[{{Text[Style[\"head\", Bold, 14]]}, {}, \
+       {Text[Style[MatrixForm[{Grid[{{1, 2}, {3, 4}}, ItemSize -> {3, 1}]}], \
+       11]]}}]}, Alignment -> Center], {300, 200}, Alignment -> Center]",
+    )
+    .unwrap();
+    let svg = result.graphics.expect("the pane must be drawn");
+    let sizes = font_sizes(&svg);
+    assert_eq!(sizes.iter().filter(|s| *s == "11").count(), 4, "{sizes:?}");
+  }
+}

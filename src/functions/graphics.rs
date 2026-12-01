@@ -36651,10 +36651,14 @@ fn grid_cell_graphic(cell: &Expr) -> Option<(String, f64, f64)> {
     {
       // A styled `Grid` is drawn whole, the way it is at top level, so the
       // directives also reach its frame and dividers, not only its cells.
+      // So is a styled `MatrixForm`/`TableForm` (also under a number
+      // format): peeling the style off would draw its entries at the
+      // default size.
       if args.len() >= 2
-        && matches!(&args[0], Expr::FunctionCall { name: n, args: a }
+        && (matches!(&args[0], Expr::FunctionCall { name: n, args: a }
           if (n == "Grid" || n == "TextGrid")
             && matches!(a.first(), Some(Expr::List(_))))
+          || crate::evaluator::is_table_form_layout(&args[0]))
       {
         let svg = crate::evaluator::expr_to_svg(cell);
         if svg.starts_with("<svg")

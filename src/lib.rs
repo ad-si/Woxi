@@ -6236,8 +6236,28 @@ pub(crate) fn column_svg_with_rendered_items(
         })
         .collect(),
     );
-    let new_items: Vec<syntax::Expr> =
-      items.iter().map(render_inline_display_wrapper).collect();
+    // A picture the pass leaves as it was is drawn at the reduced size of
+    // the container the column sits in (as the column's own layout does
+    // for items it draws itself): the column treats pre-drawn items as
+    // already sized.
+    let new_items: Vec<syntax::Expr> = items
+      .iter()
+      .map(|item| {
+        let rendered = render_inline_display_wrapper(item);
+        match (item, &rendered) {
+          (
+            syntax::Expr::Graphics { svg: before, .. },
+            syntax::Expr::Graphics { svg: after, .. },
+          ) if before == after => {
+            match functions::container_layout::resized_graphic_svg(item) {
+              Some(svg) => graphics_result(svg),
+              None => rendered,
+            }
+          }
+          _ => rendered,
+        }
+      })
+      .collect();
     new_args[0] = syntax::Expr::List(new_items.into());
   }
   functions::graphics::column_to_svg_with_text_items(
