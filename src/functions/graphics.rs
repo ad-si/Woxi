@@ -54621,7 +54621,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     let control_names: Vec<String> =
       args[1..].iter().filter_map(control_spec_variable).collect();
     if !dynamic_module_state.is_empty() {
-      let control_names = laid_out_control_variables(&args[1..]);
+      let control_names = visible_control_variables(&args[1..]);
       unwrapped = guard_module_setup(
         unwrapped,
         &control_names,
@@ -58713,8 +58713,10 @@ const MODULE_SETUP_KEY: &str = "woxiModuleSetupKey$$";
 /// initializers re-run) only when the Manipulate body around it is
 /// re-evaluated, i.e. when a control read outside those `Dynamic`s
 /// changes. The rewrite keeps both: the setup statements and the local
-/// initializers run again only when the values of the controls they read
-/// differ from the ones they last ran for.
+/// initializers run again only when the values of the visible controls
+/// they read differ from the ones they last ran for. Hidden state
+/// variables are not part of that key: the module's own `Dynamic`s and
+/// actions write them, and doing so does not recreate the module.
 fn guard_module_setup(
   body: Expr,
   control_names: &[String],
@@ -61603,13 +61605,16 @@ fn pane_control_variables(
 
 /// The variable a control specification binds: `{u, …}` or `{{u, init, …},
 /// …}`. `None` for anything that is not a variable specification.
-/// The variables of the control specs among a Manipulate's `specs`,
-/// including those laid out inside a layout spec
-/// (`Row[{Control@{{w, 16}, …}, Spacer[10], …}]`).
-fn laid_out_control_variables(specs: &[Expr]) -> Vec<String> {
+/// The variables of the visible control specs among a Manipulate's
+/// `specs`, including those laid out inside a layout spec
+/// (`Row[{Control@{{w, 16}, …}, Spacer[10], …}]`). Hidden
+/// (`ControlType -> None`) state variables are left out.
+fn visible_control_variables(specs: &[Expr]) -> Vec<String> {
   fn walk(e: &Expr, out: &mut Vec<String>) {
     if let Some(var) = control_spec_variable(e) {
-      if !out.contains(&var) {
+      let hidden =
+        matches!(e, Expr::List(items) if spec_hides_control(items));
+      if !hidden && !out.contains(&var) {
         out.push(var);
       }
       return;
