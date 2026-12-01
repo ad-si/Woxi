@@ -4168,6 +4168,19 @@ wolframscript -code 'FinancialDerivative[{"American", "Put"}, {"StrikePrice" -> 
 
 ## Linear algebra
 
+### `NonlinearModelFit` with as many parameters as data points
+
+```wolfram
+fm = NonlinearModelFit[{{0.078, 2.5}, {0.176, 4.7}, {0.33, 7.2}},
+  {p (x^q + x^r), q < 1}, {{p, 13.}, {q, 0.5}, {r, 2.5}}, x];
+fm["RSquared"]
+```
+
+wolframscript emits `FittedModel::dof` ("The number of parameters 3 is not
+less than the number of data values 3") and leaves `RSquared` and
+`AdjustedRSquared` unevaluated as `FittedModel[…][…]`. Woxi computes them
+anyway and emits no message.
+
 ### `Inverse::luc` is never issued
 
 `Inverse[{{1., 1.}, {1., 1. + 1*^-15}}]` gives the same numbers as
