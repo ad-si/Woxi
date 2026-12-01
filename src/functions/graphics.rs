@@ -29934,7 +29934,7 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
   }
   if equal_widths {
     let widest = col_w.iter().copied().fold(0.0, f64::max);
-    col_w.iter_mut().for_each(|w| *w = widest);
+    col_w.fill(widest);
   }
   let pad = if ruled { gap / 2.0 } else { 0.0 };
   let width =
