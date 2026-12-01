@@ -1528,6 +1528,13 @@ pub struct ManipulateState {
   /// Audio produced by the last pressed button's action (`Button[…,
   /// EmitSound[…]]`), waiting for the host to play it.
   pub emitted_sound: Option<woxi::AudioOutput>,
+  /// Steps still to show of the last pressed button's action that paused
+  /// (see `woxi::functions::graphics::run_manipulate_button_action`): the
+  /// front shows each one when `pause_deadline` passes, the way Wolfram's
+  /// front end displays a queued button's `Pause`s as they happen.
+  pub pause_steps: std::collections::VecDeque<woxi::PauseFrame>,
+  /// When the next of `pause_steps` is due; `None` when none is pending.
+  pub pause_deadline: Option<std::time::Instant>,
   /// Audio the body itself evaluates to (`Manipulate[Sound[…], …]`), shown
   /// as a play button under the controls.
   pub body_sound: Option<woxi::AudioOutput>,
@@ -2151,6 +2158,8 @@ impl ManipulateState {
       typeset_handle: None,
       error: None,
       emitted_sound: None,
+      pause_steps: std::collections::VecDeque::new(),
+      pause_deadline: None,
       body_sound: None,
       animated: spec.animated,
       // Auto-play immediately (Wolfram's default AnimationRunning -> True)
@@ -2692,13 +2701,57 @@ impl ManipulateState {
     ));
   }
 
+  /// Run a button's action and show what it leaves behind. An action that
+  /// `Pause`s is not slept through: its steps are shown one after another
+  /// on the widget's timer (see `pause_steps`), each with the sound emitted
+  /// before it, so what the action displays while it waits is visible.
+  /// Pressing a button while such steps are pending drops them and runs the
+  /// new action from what is shown (a "stop" button ending a playing loop).
   pub fn apply_button_action(&mut self, action: &str) {
+    self.pause_steps.clear();
+    self.pause_deadline = None;
     woxi::clear_captured_sound();
-    let updated = woxi::functions::graphics::apply_manipulate_button_action(
+    let run = woxi::functions::graphics::run_manipulate_button_action(
       &self.bindings(),
       action,
     );
-    self.emitted_sound = woxi::get_captured_sound();
+    let sound = woxi::get_captured_sound();
+    if run.frames.is_empty() {
+      self.emitted_sound = sound;
+      self.apply_variable_updates(run.updated);
+      self.reevaluate();
+      return;
+    }
+    self.pause_steps = run.frames.into();
+    // What the action leaves when it finishes is its last step, shown once
+    // the final `Pause` is over.
+    self.pause_steps.push_back(woxi::PauseFrame {
+      state: run.updated,
+      sound,
+      duration: 0.0,
+    });
+    self.show_next_pause_step();
+  }
+
+  /// Show the next pending step of a paused button action and schedule the
+  /// one after it.
+  fn show_next_pause_step(&mut self) {
+    let Some(step) = self.pause_steps.pop_front() else {
+      self.pause_deadline = None;
+      return;
+    };
+    self.emitted_sound = step.sound;
+    self.apply_variable_updates(step.state);
+    self.reevaluate();
+    self.pause_deadline = (!self.pause_steps.is_empty()).then(|| {
+      std::time::Instant::now()
+        + std::time::Duration::from_secs_f64(step.duration)
+    });
+  }
+
+  /// Store `(name, value)` updates a button action reported into the
+  /// widget's state variables and controls.
+  fn apply_variable_updates(&mut self, updated: Vec<(String, String)>) {
     for (name, value) in updated {
       if let Some(slot) = self.state.iter_mut().find(|(n, _)| *n == name) {
         slot.1 = value;
@@ -2710,7 +2763,6 @@ impl ManipulateState {
         }
       }
     }
-    self.reevaluate();
   }
 
   /// The row whose initial value a variable shared by several rows starts
@@ -2799,17 +2851,7 @@ impl ManipulateState {
       &self.bindings(),
       &action,
     );
-    for (name, value) in updated {
-      if let Some(slot) = self.state.iter_mut().find(|(n, _)| *n == name) {
-        slot.1 = value;
-        continue;
-      }
-      for ctrl in &mut self.controls {
-        if ctrl.name() == name {
-          ctrl.set_current_from_code(&value);
-        }
-      }
-    }
+    self.apply_variable_updates(updated);
   }
 
   /// The full binding set (visible controls + mutable state) used to
@@ -3170,10 +3212,17 @@ impl ManipulateState {
       || self.picture_animation.is_some()
       || self.self_refreshing
       || self.timed_refresh.is_some()
+      || self.pause_deadline.is_some()
   }
 
   /// One timer step: advance the animation, or refresh a self-updating body.
   pub fn tick(&mut self) {
+    if self
+      .pause_deadline
+      .is_some_and(|due| std::time::Instant::now() >= due)
+    {
+      self.show_next_pause_step();
+    }
     if self.animated && self.playing {
       self.advance_animation();
     } else if self.picture_animation.is_some() {
@@ -5483,6 +5532,80 @@ mod tests {
       "wr[[1]] must render a picture, got text {:?}",
       state.text_output
     );
+  }
+
+  /// A button whose action reveals an answer, pauses, then clears it (an
+  /// interval-training quiz shape) must show the answer while the pause
+  /// runs instead of blocking the UI and only showing the cleared result,
+  /// and a `While[play, …; Pause[…]]` loop must play step by step until a
+  /// "stop" button ends it rather than hanging the Studio.
+  #[test]
+  fn button_action_pauses_show_each_step_on_the_timer() {
+    let code = r#"Manipulate[
+      Column[{answer}],
+      {{answer, ""}, ControlType -> None},
+      {{play, False}, ControlType -> None},
+      Button["reveal", EmitSound[Sound[SoundNote[0, 0.1]]]; answer = "fifth";
+        Pause[3]; answer = ""],
+      Button["loop", play = True; While[play, answer = answer <> "x"; Pause[1]]],
+      Button["stop", play = False]
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert_eq!(state.error, None);
+    let value = |state: &ManipulateState, name: &str| {
+      state
+        .state
+        .iter()
+        .find(|(n, _)| n == name)
+        .map(|(_, v)| v.clone())
+        .unwrap_or_default()
+    };
+    let action = |state: &ManipulateState, label: &str| {
+      state
+        .controls
+        .iter()
+        .find_map(|c| match c {
+          ControlState::Button {
+            label: l, action, ..
+          } if l == label => Some(action.clone()),
+          _ => None,
+        })
+        .expect("button")
+    };
+
+    // Pressing "reveal" returns at once, showing the answer (and handing
+    // over the note) while the pause runs on the widget's timer.
+    let started = std::time::Instant::now();
+    state.apply_button_action(&action(&state, "reveal"));
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    assert_eq!(value(&state, "answer"), "\"fifth\"");
+    assert!(state.emitted_sound.take().is_some());
+    assert!(state.wants_tick(), "the pending step needs the timer");
+    // Before the pause is over a tick changes nothing.
+    state.tick();
+    assert_eq!(value(&state, "answer"), "\"fifth\"");
+    // Once it is over, the answer is cleared and nothing is pending.
+    state.pause_deadline = Some(std::time::Instant::now());
+    state.tick();
+    assert_eq!(value(&state, "answer"), "\"\"");
+    assert_eq!(state.pause_deadline, None);
+    assert!(!state.wants_tick());
+
+    // A loop only "stop" can end plays step by step; pressing "stop" drops
+    // the remaining steps and keeps what is shown.
+    state.apply_button_action(&action(&state, "loop"));
+    assert_eq!(value(&state, "play"), "True");
+    assert_eq!(value(&state, "answer"), "\"x\"");
+    state.pause_deadline = Some(std::time::Instant::now());
+    state.tick();
+    assert_eq!(value(&state, "answer"), "\"xx\"");
+    state.apply_button_action(&action(&state, "stop"));
+    assert_eq!(value(&state, "play"), "False");
+    assert_eq!(value(&state, "answer"), "\"xx\"");
+    assert!(state.pause_steps.is_empty());
+    assert!(!state.wants_tick());
   }
 
   /// A pad of note buttons generated with `Map` whose action is

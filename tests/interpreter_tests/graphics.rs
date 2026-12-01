@@ -86571,3 +86571,76 @@ mod legend_label_style {
     assert_eq!(font_size_of(&small, "bb"), 100.0);
   }
 }
+
+mod recorded_button_pauses {
+  use woxi::functions::graphics::run_manipulate_button_action;
+
+  fn bind(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+    pairs
+      .iter()
+      .map(|(n, v)| (n.to_string(), v.to_string()))
+      .collect()
+  }
+
+  /// A button action that shows a value, waits, then clears it is recorded
+  /// step by step instead of sleeping: each `Pause` becomes a timed step
+  /// holding the variables changed since the previous one, and the sound
+  /// emitted before a pause travels with that step.
+  #[test]
+  fn pauses_become_timed_steps_without_sleeping() {
+    let bindings = bind(&[("shown", "\"\""), ("k", "3")]);
+    let started = std::time::Instant::now();
+    let run = run_manipulate_button_action(
+      &bindings,
+      "EmitSound[Sound[SoundNote[k, 0.1]]]; shown = k^2; Pause[5]; \
+       shown = \"\"; Pause[1/2]",
+    );
+    assert!(
+      started.elapsed() < std::time::Duration::from_secs(3),
+      "recorded pauses must not block"
+    );
+    assert_eq!(run.frames.len(), 2);
+    assert_eq!(run.frames[0].state, bind(&[("shown", "9")]));
+    assert_eq!(run.frames[0].duration, 5.0);
+    assert!(run.frames[0].sound.is_some(), "the note plays in step one");
+    assert_eq!(run.frames[1].state, bind(&[("shown", "\"\"")]));
+    assert_eq!(run.frames[1].duration, 0.5);
+    assert!(run.frames[1].sound.is_none());
+    // Nothing changes after the last pause.
+    assert!(run.updated.is_empty());
+  }
+
+  /// An action without a `Pause` reports its final values as before.
+  #[test]
+  fn action_without_pause_has_no_steps() {
+    let run = run_manipulate_button_action(&bind(&[("n", "1")]), "n = n + 1");
+    assert!(run.frames.is_empty());
+    assert_eq!(run.updated, bind(&[("n", "2")]));
+  }
+
+  /// A loop only another button could stop (`While[play, …; Pause[…]]`) is
+  /// cut off after the recording budget instead of hanging, and finishes in
+  /// the state of its last recorded step.
+  #[test]
+  fn endless_pausing_loop_is_cut_off() {
+    let run = run_manipulate_button_action(
+      &bind(&[("play", "False"), ("count", "0")]),
+      "play = True; While[play, count++; Pause[1]]",
+    );
+    assert_eq!(run.frames.len(), woxi::MAX_RECORDED_PAUSES);
+    assert!(run.updated.is_empty());
+    assert_eq!(
+      run.frames[0].state,
+      bind(&[("play", "True"), ("count", "1")])
+    );
+    assert_eq!(run.frames[1].state, bind(&[("count", "2")]));
+  }
+
+  /// Outside a recorded button action `Pause` still sleeps.
+  #[test]
+  fn plain_pause_still_waits() {
+    let started = std::time::Instant::now();
+    assert!(woxi::interpret_to_expr("Pause[0.2]").is_ok());
+    assert!(started.elapsed() >= std::time::Duration::from_millis(200));
+  }
+}

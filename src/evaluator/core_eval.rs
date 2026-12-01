@@ -3480,7 +3480,13 @@ fn evaluate_expr_to_expr_uncached(
           match secs {
             Some(s) if s >= 0.0 => {
               if s > 0.0 {
-                pause_seconds(s)?;
+                // A front end recording the evaluation (a Woxi Studio button
+                // action) replays the pause on its own timer instead.
+                match crate::record_pause(s) {
+                  None => pause_seconds(s)?,
+                  Some(true) => {}
+                  Some(false) => return Err(InterpreterError::Abort),
+                }
               }
               // A pause is where a socket handler gets its turn: it runs on
               // this thread, so it can only fire where evaluation stops to
