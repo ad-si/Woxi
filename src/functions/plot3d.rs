@@ -17085,6 +17085,9 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     svg_height = ((svg_width as f64 * r).round() as u32).max(1);
   }
 
+  // The content as given, for the symbolic form below; the drawing sees it
+  // inside the `BaseStyle` directives.
+  let given_content = content.clone();
   let content = match base_style {
     Some(base) => {
       let directives = match base {
@@ -17384,7 +17387,7 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // index it (`Graphics3D[…][[1]]` → the content).
   let structure = call(
     "Graphics3D",
-    std::iter::once(content.clone())
+    std::iter::once(given_content)
       .chain(args[1..].iter().cloned())
       .collect::<Vec<_>>(),
   );
