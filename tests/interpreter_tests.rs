@@ -69,6 +69,47 @@ mod interpreter_tests {
   }
 
   #[test]
+  fn test_split_preserves_replace_all_continuation() {
+    // A line ending in `/.` or `//.` leaves the replacement rules for the
+    // next line, so the two lines are one statement.
+    assert_eq!(
+      split_into_statements("{{1, 2}, {3, 4}} /.\n{a_, b_} :> a\nf[3]"),
+      vec!["{{1, 2}, {3, 4}} /.\n{a_, b_} :> a", "f[3]"]
+    );
+    assert_eq!(
+      split_into_statements("x //.\n  x -> 1\ny"),
+      vec!["x //.\n  x -> 1", "y"]
+    );
+  }
+
+  #[test]
+  fn test_split_preserves_greater_continuation() {
+    // A trailing `>` (Greater, `<>`, `->`, `:>`, `>>`) continues the
+    // expression, but the `|>` closing an association ends it.
+    assert_eq!(
+      split_into_statements("a >\n  b\nc <>\n  d\n<|1 -> 2|>\ne"),
+      vec!["a >\n  b", "c <>\n  d", "<|1 -> 2|>", "e"]
+    );
+  }
+
+  #[test]
+  fn test_replace_all_continued_on_next_line() {
+    clear_state();
+    assert_eq!(
+      interpret("{{1, 2}, {3, 4}} /.\n{a_, b_} :> a").unwrap(),
+      "{1, 2}"
+    );
+    // Each statement of a cell evaluated the way a notebook evaluates it.
+    let outputs: Vec<String> = split_into_statements(
+      "{{5, 2, 3}, {6, 1, 4}} /.\n{a_Integer, b_, c_} :> (v[a] = b + c);\n{v[5], v[6]}",
+    )
+    .iter()
+    .map(|stmt| interpret(stmt).unwrap())
+    .collect();
+    assert_eq!(outputs.last().unwrap(), "{5, 5}");
+  }
+
+  #[test]
   fn test_split_semicolon_lines() {
     assert_eq!(
       split_into_statements("a = 5;\nb = 10;\na + b"),
