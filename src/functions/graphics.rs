@@ -15722,6 +15722,10 @@ struct AxisLineStyle {
   /// `Arrowheads[…]`: the heads drawn on the axis line, from its low end
   /// (position 0) to its high end (position 1).
   arrowheads: Option<Vec<ArrowHead>>,
+  /// An `Opacity[a]` given without a color: the theme's axis color drawn
+  /// with alpha `a` (`AxesStyle -> Opacity[0]` hides the line). With a
+  /// color the alpha is part of `color` instead.
+  opacity: Option<f64>,
 }
 
 impl Default for AxisLineStyle {
@@ -15731,6 +15735,7 @@ impl Default for AxisLineStyle {
       width: 0.5,
       dash: String::new(),
       arrowheads: None,
+      opacity: None,
     }
   }
 }
@@ -15745,11 +15750,13 @@ impl AxisLineStyle {
     };
     apply_directive(spec, &mut st);
     let color = (st.color != unset).then(|| st.effective_color());
+    let opacity = (color.is_none() && st.opacity < 1.0).then_some(st.opacity);
     Self {
       color,
       width: thickness_px(st.thickness, bb, svg_w),
       dash: dash_attr(st.dashing.as_ref(), bb, svg_w),
       arrowheads: st.arrowheads,
+      opacity,
     }
   }
 
@@ -15766,7 +15773,12 @@ impl AxisLineStyle {
       return String::new();
     };
     let (fill, extra) = self.color.map_or_else(
-      || (theme_stroke.to_string(), String::new()),
+      || {
+        let extra = self
+          .opacity
+          .map_or_else(String::new, |a| format!(" opacity=\"{a}\""));
+        (theme_stroke.to_string(), extra)
+      },
       |c| (c.to_svg_rgb(), c.opacity_attr()),
     );
     segment_arrowheads_svg(heads, from, to, svg_w, 1.0, &fill, &extra)
@@ -15814,7 +15826,10 @@ impl AxisLineStyle {
         self.dash
       ),
       None => format!(
-        "stroke=\"{theme_stroke}\" stroke-width=\"{width}\"{}",
+        "stroke=\"{theme_stroke}\" stroke-width=\"{width}\"{}{}",
+        self
+          .opacity
+          .map_or_else(String::new, |a| format!(" opacity=\"{a}\"")),
         self.dash
       ),
     }
