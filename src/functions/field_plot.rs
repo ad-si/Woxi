@@ -134,21 +134,67 @@ fn parse_field_plot_label(
     // A `Column[…]`/`Grid[…]` title stacks its items as separate lines,
     // the same way the generic `Graphics` label pass sets them.
     let lines = crate::functions::graphics::expr_to_svg_markup_lines(&inner);
+    let alignment =
+      crate::functions::chart::column_line_alignment(peel_label_style(&inner));
     Some(Some(FieldPlotLabel {
       lines,
       size,
       framed,
+      alignment,
     }))
   })?
 }
 
 /// A field plot's `PlotLabel`: its lines of SVG text markup, top to bottom,
 /// the font size of an outermost `Style`, if any, and whether a `Framed`
-/// boxes it.
+/// boxes it, and how its lines line up: a `Column` title sets them flush
+/// left (unless it asks otherwise), the block as a whole centered.
 struct FieldPlotLabel {
   lines: Vec<String>,
   size: Option<f64>,
   framed: bool,
+  alignment: crate::functions::graphics::ColumnAlignment,
+}
+
+impl FieldPlotLabel {
+  /// The `text-anchor` and `x` each line of the label is drawn at, for a
+  /// label centered on `cx` whose lines are set at `font_pt` points, with
+  /// `scale` drawing units per point.
+  fn line_anchor(
+    &self,
+    cx: f64,
+    font_pt: f64,
+    scale: f64,
+  ) -> (&'static str, f64) {
+    use crate::functions::graphics::ColumnAlignment;
+    if self.lines.len() < 2 || self.alignment == ColumnAlignment::Center {
+      return ("middle", cx);
+    }
+    let widest = self
+      .lines
+      .iter()
+      .map(|l| crate::functions::plot_padding::text_width(l, font_pt))
+      .fold(0.0, f64::max)
+      * scale;
+    (
+      self.alignment.text_anchor(),
+      self.alignment.anchor_x(cx, widest),
+    )
+  }
+}
+
+/// The content of a title wrapped in `Style[…]` (possibly nested), whose
+/// directives leave the layout of the lines alone.
+fn peel_label_style(value: &Expr) -> &Expr {
+  match value {
+    Expr::FunctionCall { name, args }
+      if crate::functions::graphics::is_style_wrapper(name)
+        && !args.is_empty() =>
+    {
+      peel_label_style(&args[0])
+    }
+    _ => value,
+  }
 }
 
 /// Framed's margin between a boxed title and its border, in points.
@@ -252,10 +298,11 @@ fn inject_field_plot_label(
       crate::functions::graphics::theme().framed_border,
     ));
   }
+  let (anchor, x) = label.line_anchor(cx, pt, sf);
   for (i, label) in lines.iter().enumerate() {
     let y = y_last - (first - i as f64) * line_h;
     svg.push_str(&format!(
-      "<text x=\"{cx:.1}\" y=\"{y:.1}\" text-anchor=\"middle\" \
+      "<text x=\"{x:.1}\" y=\"{y:.1}\" text-anchor=\"{anchor}\" \
        font-family=\"sans-serif\" font-size=\"{font:.0}\" fill=\"{fill}\">{label}</text>\n",
       fill = crate::functions::graphics::theme().plot_label_fill,
     ));
@@ -398,6 +445,10 @@ struct DensityContourOptions {
   contour_shading_colors: Vec<(u8, u8, u8)>,
   /// `Mesh -> n`: how many mesh lines each mesh function contributes.
   mesh: Option<usize>,
+  /// `Mesh -> {m1, m2, …}`: the lines of each mesh function in turn, a
+  /// count of evenly spaced lines or the explicit levels. Empty when `Mesh`
+  /// is a single count shared by every mesh function.
+  mesh_per_function: Vec<MeshLines>,
   /// `MeshFunctions -> {f1, …}`: the functions whose level curves the
   /// mesh lines are. Empty means the coordinates themselves.
   mesh_functions: Vec<Expr>,
@@ -416,6 +467,9 @@ struct DensityContourOptions {
   boundary_style: Option<crate::functions::plot::SeriesStyle>,
   /// `FrameLabel -> {bottom, left}`: the labels along the frame edges.
   frame_labels: crate::functions::plot::FrameLabels,
+  /// `RotateLabel -> False` sets the left and right frame labels upright
+  /// instead of turned to read along their edge.
+  rotate_label: bool,
   /// `FrameTicks`: what the bottom, left, top and right frame edges draw
   /// (automatic marks, labeled marks, an explicit tick list or nothing).
   frame_ticks: [crate::functions::plot::FrameEdgeTicks; 4],
@@ -689,12 +743,14 @@ fn parse_density_contour_options(
   let mut contour_shading = true;
   let mut contour_shading_colors = Vec::new();
   let mut mesh: Option<usize> = None;
+  let mut mesh_per_function: Vec<MeshLines> = Vec::new();
   let mut mesh_functions: Vec<Expr> = Vec::new();
   let mut mesh_style = None;
   let mut contour_style = None;
   let mut contour_styles = Vec::new();
   let mut boundary_style = None;
   let mut frame_labels = crate::functions::plot::FrameLabels::default();
+  let mut rotate_label = true;
   // `[LabelStyle, BaseStyle]`, combined once every option is read so the
   // `LabelStyle` wins whichever comes first.
   let mut label_style_sources: [Option<crate::functions::plot::LabelStyleSpec>;
@@ -798,6 +854,18 @@ fn parse_density_contour_options(
           Expr::Identifier(v) if v == "All" || v == "Automatic" => {
             mesh = Some(10);
           }
+          // `Mesh -> {5, 23}` gives the first mesh function five lines and
+          // the second 23; `Mesh -> {{0.2, 0.5}}` gives the levels.
+          Expr::List(items) => {
+            let specs: Option<Vec<MeshLines>> =
+              items.iter().map(MeshLines::parse).collect();
+            if let Some(specs) = specs
+              && specs.iter().any(MeshLines::draws_any)
+            {
+              mesh = Some(1);
+              mesh_per_function = specs;
+            }
+          }
           _ => {}
         },
         // `MeshFunctions -> {f1, f2, …}`: the mesh lines are level curves
@@ -836,6 +904,12 @@ fn parse_density_contour_options(
             Some(labels) => crate::functions::plot::parse_frame_label(&labels),
             None => crate::functions::plot::parse_frame_label(replacement),
           };
+        }
+        "RotateLabel" => {
+          rotate_label = crate::functions::plot::parse_rotate_label(
+            &evaluate_expr_to_expr(replacement)
+              .unwrap_or_else(|_| replacement.clone()),
+          );
         }
         "LabelStyle" => {
           label_style_sources[0] =
@@ -918,12 +992,14 @@ fn parse_density_contour_options(
     contour_shading,
     contour_shading_colors,
     mesh,
+    mesh_per_function,
     mesh_functions,
     mesh_style,
     contour_style,
     contour_styles,
     boundary_style,
     frame_labels,
+    rotate_label,
     label_style: crate::functions::plot::LabelStyleSpec::layered(
       label_style_sources[1],
       label_style_sources[0],
@@ -1101,18 +1177,28 @@ const FRAME_X_LABEL_ROOM: f64 = 15.171875;
 const FRAME_X_LABEL_BASELINE: f64 = 12.05;
 /// Room a `FrameLabel` adds outside its edge: the gap to the tick labels
 /// plus the height of its lines, at its own `Style[…, size]` if it has one
-/// (WL 15: 17.17 points for a one-line label at the default size).
-fn frame_label_room(label: &str, font: f64) -> f64 {
+/// (WL 15: 17.17 points for a one-line label at the default size). An
+/// `upright` label on a side edge (`RotateLabel -> False`) reaches out by
+/// its width instead, and a stacked-fraction picture by its own size.
+fn frame_label_room(label: &str, font: f64, upright: bool) -> f64 {
   use crate::functions::plot_padding::{
-    FRAME_LABEL_GAP, LABEL_FONT, block_height, markup_font_size,
+    FRAME_LABEL_GAP, LABEL_FONT, block_height, label_width, markup_font_size,
   };
   if label.is_empty() {
     return 0.0;
   }
   let size = markup_font_size(label).unwrap_or(font);
   // The gap grows with the label font (`LabelStyle`) like the text does.
-  FRAME_LABEL_GAP * font / LABEL_FONT
-    + block_height(label.split('\n').count(), size)
+  let gap = FRAME_LABEL_GAP * font / LABEL_FONT;
+  if let Some((w, h)) =
+    crate::functions::graphics::axes_label_picture_size(label)
+  {
+    return gap + if upright { w } else { h };
+  }
+  if upright {
+    return gap + label_width(label, size);
+  }
+  gap + block_height(label.split('\n').count(), size)
 }
 /// Lengths of the major and minor frame tick marks.
 const FRAME_MAJOR_TICK: f64 = 4.0;
@@ -1354,10 +1440,11 @@ fn field_frame_layout(
   } else {
     1.5
   };
-  left += frame_label_room(&labels.left, font);
-  bottom += frame_label_room(&labels.bottom, font);
-  top += frame_label_room(&labels.top, font);
-  right += frame_label_room(&labels.right, font);
+  let upright = !opts.rotate_label;
+  left += frame_label_room(&labels.markup(1), font, upright);
+  bottom += frame_label_room(&labels.markup(0), font, false);
+  top += frame_label_room(&labels.markup(2), font, false);
+  right += frame_label_room(&labels.markup(3), font, upright);
   // An explicit `ImagePadding` side replaces the automatic one.
   let [pl, pr, pb, pt] = opts.image_padding;
   left = pl.unwrap_or(left);
@@ -2091,11 +2178,7 @@ fn push_frame_labels(
   opts: &DensityContourOptions,
 ) {
   let frame_labels = &opts.frame_labels;
-  if frame_labels.bottom.is_empty()
-    && frame_labels.left.is_empty()
-    && frame_labels.top.is_empty()
-    && frame_labels.right.is_empty()
-  {
+  if (0..4).all(|edge| frame_labels.markup(edge).is_empty()) {
     return;
   }
   let layout = field_frame_layout(
@@ -2105,11 +2188,16 @@ fn push_frame_labels(
   );
   let (.., label_fill, _) = plot_theme();
   let mut plot_opts = crate::functions::plot::PlotOptions::default();
-  let non_empty = |s: &String| (!s.is_empty()).then(|| s.clone());
-  plot_opts.frame_label_bottom = non_empty(&frame_labels.bottom);
-  plot_opts.frame_label_left = non_empty(&frame_labels.left);
-  plot_opts.frame_label_top = non_empty(&frame_labels.top);
-  plot_opts.frame_label_right = non_empty(&frame_labels.right);
+  // A stacked-fraction label is drawn as its picture.
+  let non_empty = |edge: usize| {
+    let markup = frame_labels.markup(edge);
+    (!markup.is_empty()).then_some(markup)
+  };
+  plot_opts.frame_label_bottom = non_empty(0);
+  plot_opts.frame_label_left = non_empty(1);
+  plot_opts.frame_label_top = non_empty(2);
+  plot_opts.frame_label_right = non_empty(3);
+  plot_opts.rotate_label = opts.rotate_label;
   plot_opts.label_style = opts.label_style;
   svg.push_str(&crate::functions::plot::plot_labels_svg(
     &plot_opts,
@@ -3168,6 +3256,40 @@ fn chain_segments_scaled(
 
 /// Draw contour lines for the given levels as thin dark polylines.
 #[allow(clippy::too_many_arguments)]
+/// The lines one mesh function contributes under `Mesh -> {…}`.
+#[derive(Debug, Clone)]
+enum MeshLines {
+  /// `n` evenly spaced lines between the function's extreme values.
+  Count(usize),
+  /// Lines at the listed values.
+  Levels(Vec<f64>),
+}
+
+impl MeshLines {
+  fn parse(e: &Expr) -> Option<Self> {
+    match e {
+      Expr::Integer(n) if *n >= 0 => Some(Self::Count(*n as usize)),
+      Expr::Identifier(v) if v == "None" => Some(Self::Count(0)),
+      Expr::Identifier(v) if v == "All" || v == "Automatic" => {
+        Some(Self::Count(10))
+      }
+      Expr::List(levels) => levels
+        .iter()
+        .map(crate::functions::graphics::expr_to_f64)
+        .collect::<Option<Vec<f64>>>()
+        .map(Self::Levels),
+      _ => None,
+    }
+  }
+
+  fn draws_any(&self) -> bool {
+    match self {
+      Self::Count(n) => *n > 0,
+      Self::Levels(levels) => !levels.is_empty(),
+    }
+  }
+}
+
 /// One mesh function's samples over the plot grid, with the levels its
 /// mesh lines are drawn at.
 struct MeshGrid {
@@ -3269,7 +3391,7 @@ fn sample_mesh_grid(
   x_max: f64,
   y_min: f64,
   y_max: f64,
-  count: usize,
+  lines: &MeshLines,
   region_mask: Option<RegionMask>,
 ) -> Option<MeshGrid> {
   let n = FIELD_GRID + 1;
@@ -3309,12 +3431,17 @@ fn sample_mesh_grid(
       }
     }
   }
-  if !v_min.is_finite() || !v_max.is_finite() || v_max <= v_min {
-    return None;
-  }
-  // `Mesh -> n` draws n lines *between* the edges of the value range.
-  let step = (v_max - v_min) / (count as f64 + 1.0);
-  let levels = (1..=count).map(|k| v_min + k as f64 * step).collect();
+  let levels = match lines {
+    MeshLines::Levels(levels) => levels.clone(),
+    MeshLines::Count(count) => {
+      if !v_min.is_finite() || !v_max.is_finite() || v_max <= v_min {
+        return None;
+      }
+      // `Mesh -> n` draws n lines *between* the edges of the value range.
+      let step = (v_max - v_min) / (*count as f64 + 1.0);
+      (1..=*count).map(|k| v_min + k as f64 * step).collect()
+    }
+  };
   Some(MeshGrid { grid, levels })
 }
 
@@ -3332,6 +3459,12 @@ fn sample_mesh_grids(
   let Some(count) = opts.mesh.filter(|&c| c > 0) else {
     return Vec::new();
   };
+  // Without a list, every mesh function draws the same count of lines; with
+  // `Mesh -> {m1, m2, …}` the i-th function draws `mi` (none past the list).
+  let lines_of = |i: usize| match opts.mesh_per_function.as_slice() {
+    [] => Some(MeshLines::Count(count)),
+    specs => specs.get(i).filter(|s| s.draws_any()).cloned(),
+  };
   let functions: Vec<Expr> = if opts.mesh_functions.is_empty() {
     vec![
       Expr::Identifier(xvar.to_string()),
@@ -3342,7 +3475,8 @@ fn sample_mesh_grids(
   };
   functions
     .iter()
-    .filter_map(|f| {
+    .enumerate()
+    .filter_map(|(i, f)| {
       sample_mesh_grid(
         f,
         xvar,
@@ -3351,7 +3485,7 @@ fn sample_mesh_grids(
         x_max,
         y_min,
         y_max,
-        count,
+        &lines_of(i)?,
         Some(region_mask),
       )
     })
@@ -3841,7 +3975,7 @@ fn field_plot_structure(
     // so `Show` keeps its range flush with the axes too.
     let side = |padding: f64| {
       let s = if padding == 0.0 {
-        id_expr("None")
+        Expr::Integer(0)
       } else {
         call("Scaled", vec![Expr::Real(padding)])
       };
@@ -6188,6 +6322,10 @@ struct VectorArrowStyle {
   color: Option<(u8, u8, u8)>,
   /// `VectorStyle -> "Segment"`: plain segments without arrowheads.
   segments: bool,
+  /// An `Arrowheads[…]` directive in `VectorStyle`: put on every arrow in
+  /// place of the length-proportional default (`Arrowheads[0]` keeps the
+  /// `Arrow`s, just headless).
+  arrowheads: Option<Expr>,
   /// `VectorScaling -> Automatic`: the arrow length grows with the
   /// magnitude instead of being the same for every vector.
   scaled_lengths: bool,
@@ -6217,6 +6355,7 @@ fn parse_vector_arrow_style(args: &[Expr], start: usize) -> VectorArrowStyle {
     scaling: true,
     color: None,
     segments: false,
+    arrowheads: None,
     scaled_lengths: false,
     min_magnitude: f64::EPSILON,
   };
@@ -6252,16 +6391,9 @@ fn parse_vector_arrow_style(args: &[Expr], start: usize) -> VectorArrowStyle {
     for d in &directives {
       if matches!(d, Expr::String(s) if s == "Segment") {
         style.segments = true;
-      } else if let Expr::FunctionCall { name, args } = d
-        && name == "Arrowheads"
-        && args.len() == 1
+      } else if matches!(d, Expr::FunctionCall { name, .. } if name == "Arrowheads")
       {
-        // `Arrowheads[0]` (or `Arrowheads[{}]`) draws headless arrows, the
-        // same plain segments as `"Segment"`.
-        style.segments |= match &args[0] {
-          Expr::List(items) => items.is_empty(),
-          size => try_eval_to_f64(size).is_some_and(|s| s == 0.0),
-        };
+        style.arrowheads = Some(d.clone());
       } else if let Some(c) = crate::functions::graphics::parse_color(d) {
         style.color = Some((
           (c.r.clamp(0.0, 1.0) * 255.0).round() as u8,
@@ -6546,15 +6678,20 @@ fn vector_arrow_primitives(
     primitives.push(if style.segments {
       Expr::List(vec![color, call1("Line", ends)].into())
     } else {
-      let head = Expr::List(
-        vec![Expr::List(
-          vec![Expr::Real(len / 2.0 / area.plot_w), Expr::Real(1.0)].into(),
-        )]
-        .into(),
-      );
+      let arrowheads = style.arrowheads.clone().unwrap_or_else(|| {
+        call1(
+          "Arrowheads",
+          Expr::List(
+            vec![Expr::List(
+              vec![Expr::Real(len / 2.0 / area.plot_w), Expr::Real(1.0)].into(),
+            )]
+            .into(),
+          ),
+        )
+      });
       Expr::List(
         vec![
-          call1("Arrowheads", head),
+          arrowheads,
           Expr::List(vec![color, call1("Arrow", ends)].into()),
         ]
         .into(),
@@ -7050,8 +7187,19 @@ fn render_stream_plot(
   // The axes go under the streamlines, which are drawn over them.
   push_field_origin_axes(&mut svg, &area, &opts);
 
-  let primitives =
+  let mut primitives =
     stream_primitives(field_at, (x_min, x_max), (y_min, y_max), &args[start..]);
+  if opts.boundary_style.is_some()
+    && let Some(style) = option_rule(&args[start..], "BoundaryStyle")
+  {
+    primitives.extend(stream_boundary_primitives(
+      style,
+      field_at,
+      (x_min, x_max),
+      (y_min, y_max),
+      option_rule(&args[start..], "RegionFunction"),
+    ));
+  }
   push_field_primitives_svg(&mut svg, &primitives, &area, "streams");
 
   push_field_frame(&mut svg, &area, &opts);
@@ -7066,6 +7214,184 @@ fn render_stream_plot(
     ((x_min, x_max), (y_min, y_max)),
     &opts,
   )
+}
+
+/// A stream plot's `BoundaryStyle` outline, as primitives in data
+/// coordinates: the edge of the part of the plot range where the field is
+/// defined and the `RegionFunction` holds (the region of a
+/// `StreamPlot[…, Element[{x, y}, region]]`), traced as the level curve
+/// between the sample nodes inside it and those outside. The samples reach
+/// one ring of nodes beyond the plot range, so a region ending at the edge
+/// of the range (that of a `StreamPlot[…, Element[{x, y}, region]]`) is
+/// closed along that edge, while one going on past it is not cut there.
+fn stream_boundary_primitives(
+  style: &Expr,
+  field_at: &dyn Fn(f64, f64) -> Option<(f64, f64)>,
+  (x_min, x_max): (f64, f64),
+  (y_min, y_max): (f64, f64),
+  region: Option<&Expr>,
+) -> Vec<Expr> {
+  const CELLS: usize = 80;
+  let (dx, dy) = (
+    (x_max - x_min) / CELLS as f64,
+    (y_max - y_min) / CELLS as f64,
+  );
+  let inside = |x: f64, y: f64| {
+    region.is_none_or(|r| {
+      matches!(
+        evaluate_expr_to_expr(&Expr::CurriedCall {
+          func: Box::new(r.clone()),
+          args: vec![Expr::Real(x), Expr::Real(y)],
+        }),
+        Ok(Expr::Identifier(ref s)) if s == "True"
+      )
+    }) && field_at(x, y).is_some()
+  };
+  let mut grid = vec![vec![0.0; CELLS + 3]; CELLS + 3];
+  for (i, column) in grid.iter_mut().enumerate() {
+    let x = x_min + (i as f64 - 1.0) * dx;
+    for (j, node) in column.iter_mut().enumerate() {
+      if inside(x, y_min + (j as f64 - 1.0) * dy) {
+        *node = 1.0;
+      }
+    }
+  }
+  // Marching squares lays rows out downward from its origin; a negative
+  // row height with the origin at the top row turns that into data
+  // coordinates.
+  let segments = marching_squares_segments(
+    &grid,
+    0.5,
+    x_min - dx,
+    y_min + (CELLS + 1) as f64 * dy,
+    dx,
+    -dy,
+  );
+  // Each vertex sits halfway along the grid edge between a node inside and
+  // one outside; bisection moves it onto the region's edge.
+  let refine = |(x, y): (f64, f64)| -> (f64, f64) {
+    let on_column =
+      (((x - x_min) / dx).round() * dx + x_min - x).abs() < dx * 1e-6;
+    let (mut a, mut b) = if on_column {
+      ((x, y - dy / 2.0), (x, y + dy / 2.0))
+    } else {
+      ((x - dx / 2.0, y), (x + dx / 2.0, y))
+    };
+    if inside(a.0, a.1) == inside(b.0, b.1) {
+      return (x, y);
+    }
+    if !inside(a.0, a.1) {
+      std::mem::swap(&mut a, &mut b);
+    }
+    for _ in 0..12 {
+      let m = (f64::midpoint(a.0, b.0), f64::midpoint(a.1, b.1));
+      if inside(m.0, m.1) { a = m } else { b = m }
+    }
+    a
+  };
+  // Endpoints match at a thousandth of a cell.
+  let key_scale = 1000.0 / dx.abs().min(dy.abs()).max(f64::MIN_POSITIVE);
+  let refined: Vec<Vec<(f64, f64)>> =
+    chain_segments_scaled(&segments, key_scale)
+      .into_iter()
+      .map(|chain| chain.into_iter().map(refine).collect())
+      .collect();
+  // The samples beyond the plot range only decide where the outline runs
+  // inside it: clip it to the range.
+  let mut clipped: Vec<Vec<(f64, f64)>> = Vec::new();
+  for chain in &refined {
+    let mut run: Vec<(f64, f64)> = Vec::new();
+    for w in chain.windows(2) {
+      if let Some((a, b)) =
+        clip_segment(w[0], w[1], (x_min, x_max), (y_min, y_max))
+      {
+        if run.last() != Some(&a) {
+          if run.len() >= 2 {
+            clipped.push(std::mem::take(&mut run));
+          }
+          run = vec![a];
+        }
+        run.push(b);
+      } else {
+        if run.len() >= 2 {
+          clipped.push(std::mem::take(&mut run));
+        }
+        run.clear();
+      }
+    }
+    if run.len() >= 2 {
+      clipped.push(run);
+    }
+  }
+  let lines: Vec<Expr> = clipped
+    .into_iter()
+    .map(|chain| {
+      call(
+        "Line",
+        vec![Expr::List(
+          chain
+            .iter()
+            .map(|&(x, y)| {
+              Expr::List(vec![Expr::Real(x), Expr::Real(y)].into())
+            })
+            .collect(),
+        )],
+      )
+    })
+    .collect();
+  if lines.is_empty() {
+    return Vec::new();
+  }
+  // A list of directives styles the lines that follow it in the group.
+  let mut group = match style {
+    Expr::List(items) => items.to_vec(),
+    other => vec![other.clone()],
+  };
+  group.extend(lines);
+  vec![Expr::List(group.into())]
+}
+
+/// The part of segment `a b` inside the box (Liang–Barsky), or `None`.
+fn clip_segment(
+  a: (f64, f64),
+  b: (f64, f64),
+  (x0, x1): (f64, f64),
+  (y0, y1): (f64, f64),
+) -> Option<((f64, f64), (f64, f64))> {
+  let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+  let (mut t0, mut t1) = (0.0f64, 1.0f64);
+  for (p, q) in [
+    (-dx, a.0 - x0),
+    (dx, x1 - a.0),
+    (-dy, a.1 - y0),
+    (dy, y1 - a.1),
+  ] {
+    if p == 0.0 {
+      if q < 0.0 {
+        return None;
+      }
+    } else {
+      let r = q / p;
+      if p < 0.0 {
+        t0 = t0.max(r);
+      } else {
+        t1 = t1.min(r);
+      }
+    }
+  }
+  if t0 > t1 {
+    return None;
+  }
+  let at = |t: f64| {
+    if t == 0.0 {
+      a
+    } else if t == 1.0 {
+      b
+    } else {
+      (a.0 + t * dx, a.1 + t * dy)
+    }
+  };
+  Some((at(t0), at(t1)))
 }
 
 /// The value of option `name` among a plot's arguments.
@@ -10065,6 +10391,19 @@ fn array_plot_ast_inset(
     buf.push_str("</svg>");
   }
 
+  // A live widget (Woxi Studio) maps a pointer over the grid to graphics
+  // coordinates (`MousePosition["Graphics"]` in an `EventHandler`): record
+  // the drawing area with the coordinates at its edges, where a cell at
+  // 1-indexed (row, col) spans `{col - 1, col} x {n_rows - row,
+  // n_rows - row + 1}`, as for the `Epilog` above.
+  if let Some(pos) = buf.rfind("</svg>") {
+    let marker = crate::functions::graphics::plot_frame_marker_for_range(
+      (-pad_l, -pad_b, n_cols as f64 + pad_r, n_rows as f64 + pad_t),
+      (0.0, 0.0, render_width as f64, render_height as f64),
+    );
+    buf.insert_str(pos, &marker);
+  }
+
   rewrite_svg_header(
     &mut buf,
     svg_width,
@@ -10400,7 +10739,44 @@ fn array_plot_ast_inset(
     }
     _ => buf,
   };
+  // A named `ImageSize` (`Tiny`, `Small`, …) bounds the height too: a
+  // picture taller than that (a tall array, or a square one whose
+  // `PlotLabel` strip adds to its height) shrinks as a whole to fit.
+  let buf = match named_image_size_max_height(args, 1) {
+    Some(max_h) if pixel_constrained.is_none() => match svg_root_size(&buf) {
+      Some((w, h)) if h > max_h + 0.5 => {
+        crate::functions::graphics::resize_svg_root(&buf, w * max_h / h, max_h)
+      }
+      _ => buf,
+    },
+    _ => buf,
+  };
   Ok(crate::graphics_result_with_structure(buf, structure))
+}
+
+/// The height bound of a named `ImageSize -> Tiny`/`Small`/`Medium`/`Large`
+/// among `args[start..]` (the first `ImageSize` being the one in effect).
+fn named_image_size_max_height(args: &[Expr], start: usize) -> Option<f64> {
+  args.iter().skip(start).find_map(|opt| match opt {
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "ImageSize") => {
+      let value = evaluate_expr_to_expr(replacement)
+        .unwrap_or_else(|_| (**replacement).clone());
+      Some(match &value {
+        Expr::Identifier(n) => {
+          crate::functions::graphics::named_image_size_max_height(n)
+        }
+        _ => None,
+      })
+    }
+    _ => None,
+  })?
 }
 
 /// Whether the `ImageSize` option among `args[start..]` is a single width
@@ -10989,12 +11365,12 @@ fn with_plot_label_above(svg: &str, label: &FieldPlotLabel) -> String {
     svg.trim(),
   );
   let top = (gutter - extra) / 2.0;
-  for (i, label) in lines.iter().enumerate() {
+  let (anchor, x) = label.line_anchor(w / 2.0, font, 1.0);
+  for (i, line) in lines.iter().enumerate() {
     out.push_str(&format!(
-      "<text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\" \
+      "<text x=\"{x:.1}\" y=\"{:.1}\" text-anchor=\"{anchor}\" \
        dominant-baseline=\"central\" font-family=\"sans-serif\" \
-       font-size=\"{font}\" fill=\"{fill}\" xml:space=\"preserve\">{label}</text>\n",
-      w / 2.0,
+       font-size=\"{font}\" fill=\"{fill}\" xml:space=\"preserve\">{line}</text>\n",
       top + i as f64 * line_h,
     ));
   }

@@ -14,6 +14,7 @@ mod complex_pde;
 mod cse;
 mod curve;
 mod dde;
+mod fem_stationary;
 mod param_family;
 mod pde_mol;
 mod pde_mol2d;
@@ -1888,6 +1889,14 @@ fn ndsolve_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if n_pos != 3 {
     return Ok(unevaluated("NDSolve", args));
   }
+  // `NDSolve[eqns, u, Element[{x, y}, region]]`: a stationary PDE system
+  // on a planar region, by finite elements.
+  if matches!(&args[2], Expr::FunctionCall { name, .. } if name == "Element") {
+    return Ok(
+      fem_stationary::ndsolve_fem_stationary(args, &args[n_pos..])?
+        .unwrap_or_else(|| unevaluated("NDSolve", args)),
+    );
+  }
   if let Some(rewritten) = componentwise_system(args) {
     let solved = ndsolve_ast_inner(&rewritten)?;
     return Ok(group_component_rules(&solved, &args[1]));
@@ -2119,7 +2128,8 @@ fn ndsolve_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let _error_goals = ErrorGoalsScope::new(goals);
   // A system of algebraic equations plus unit-speed conditions on the
   // derivatives is an implicit curve rather than an initial value problem.
-  let solved = match ndsolve_system(&positional, event.as_ref()) {
+  let starting = shooting_starting_conditions(opts);
+  let solved = match ndsolve_system(&positional, event.as_ref(), &starting) {
     Ok(None) if event.is_none() => {
       match curve::ndsolve_implicit_curve(&positional) {
         // A complex-valued system is solved as the real system of its parts.
@@ -4815,6 +4825,52 @@ fn restore_indexed_vars(expr: &Expr, renames: &[IndexedRename]) -> Expr {
 /// logical event fires where it turns True. Without an `EventAction` the
 /// integration stops at the event, like the method's default
 /// `Throw[Null, "StopIntegration"]`.
+/// The equations of `Method -> {"Shooting", "StartingInitialConditions" ->
+/// {…}}`: the state a boundary value problem's shooting starts from, in
+/// place of all zeros.
+fn shooting_starting_conditions(opts: &[Expr]) -> Vec<Expr> {
+  let is_named = |e: &Expr, n: &str| matches!(e, Expr::String(s) | Expr::Identifier(s) if s == n);
+  for opt in opts {
+    let (Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    }) = opt
+    else {
+      continue;
+    };
+    if !is_named(pattern, "Method") {
+      continue;
+    }
+    let Expr::List(items) = replacement.as_ref() else {
+      continue;
+    };
+    if !items.first().is_some_and(|i| is_named(i, "Shooting")) {
+      continue;
+    }
+    for item in &items[1..] {
+      if let Expr::Rule {
+        pattern,
+        replacement,
+      }
+      | Expr::RuleDelayed {
+        pattern,
+        replacement,
+      } = item
+        && is_named(pattern, "StartingInitialConditions")
+      {
+        let mut eqs = Vec::new();
+        flatten_eq_list(replacement, &mut eqs);
+        return eqs;
+      }
+    }
+  }
+  Vec::new()
+}
+
 fn parse_event_locator_option(opts: &[Expr]) -> Option<RawStateEvent> {
   for opt in opts {
     let (Expr::Rule {
@@ -6288,6 +6344,7 @@ fn reduce_index(
 fn ndsolve_system(
   args: &[Expr],
   event: Option<&RawStateEvent>,
+  starting: &[Expr],
 ) -> Result<Option<Expr>, InterpreterError> {
   // Domain {x, xmin, xmax}, or the shorthand {x, xmax} that integrates
   // from the initial conditions' x-value out to xmax — the x_min side is
@@ -7287,6 +7344,21 @@ fn ndsolve_system(
       for (x_val, residual) in &general_conds {
         conds.push((*x_val, BvpCondition::Residual(residual.clone())));
       }
+      // The shooting method's starting initial conditions, as `(point,
+      // state index, value)`.
+      let mut start_guess: Vec<(f64, usize, f64)> = Vec::new();
+      for eq in starting {
+        let parsed = funcs.iter().find_map(|f| {
+          parse_numeric_initial_condition(eq, &f.name).and_then(
+            |(order, x_val, val)| {
+              state_index(&f.name, order).map(|idx| (x_val, idx, val))
+            },
+          )
+        });
+        if let Some(guess) = parsed {
+          start_guess.push(guess);
+        }
+      }
       let Some(points) = solve_bvp_shooting(
         &residuals,
         &funcs,
@@ -7297,6 +7369,7 @@ fn ndsolve_system(
         &placeholders,
         n_steps,
         x_name,
+        &start_guess,
       )?
       else {
         return Ok(None);
@@ -7832,6 +7905,7 @@ fn solve_bvp_shooting(
   placeholders: &[(String, usize)],
   n_steps: usize,
   x_name: &str,
+  start_guess: &[(f64, usize, f64)],
 ) -> Result<Option<Vec<(f64, Vec<f64>)>>, InterpreterError> {
   let same = |a: f64, b: f64| (a - b).abs() <= 1e-9 * (1.0 + a.abs());
   let fixed_at = |p: f64| {
@@ -7840,12 +7914,19 @@ fn solve_bvp_shooting(
       .filter(|(x, c)| same(*x, p) && matches!(c, BvpCondition::Fixed(..)))
       .count()
   };
-  // The start points: most fixed components first, then the leftmost. A
+  // The start points: the point of stated starting initial conditions
+  // first, then most fixed components, then the leftmost. A
   // shot that blows up from one (a costate equation integrated away from
   // its own end condition, `λ' == -(1 - λ)^2/4` on [0, 300]) is tried from
   // the next.
   let mut starts: Vec<f64> = conds.iter().map(|(x, _)| *x).collect();
-  starts.sort_by(|a, b| fixed_at(*b).cmp(&fixed_at(*a)).then(a.total_cmp(b)));
+  let guessed_at = |p: f64| start_guess.iter().any(|(x, _, _)| same(*x, p));
+  starts.sort_by(|a, b| {
+    guessed_at(*b)
+      .cmp(&guessed_at(*a))
+      .then(fixed_at(*b).cmp(&fixed_at(*a)))
+      .then(a.total_cmp(b))
+  });
   starts.dedup_by(|a, b| same(*a, *b));
   let attempt = |x0: f64| {
     solve_bvp_shooting_from(
@@ -7859,6 +7940,7 @@ fn solve_bvp_shooting(
       n_steps,
       x_name,
       x0,
+      start_guess,
     )
   };
   if starts.len() <= 1 {
@@ -7896,6 +7978,7 @@ fn solve_bvp_shooting_from(
   n_steps: usize,
   x_name: &str,
   x0: f64,
+  start_guess: &[(f64, usize, f64)],
 ) -> Result<Option<Vec<(f64, Vec<f64>)>>, InterpreterError> {
   let same = |a: f64, b: f64| (a - b).abs() <= 1e-9 * (1.0 + a.abs());
   let mut probe_state = vec![0.0; n_state];
@@ -8036,11 +8119,21 @@ fn solve_bvp_shooting_from(
   };
 
   let k = unknowns.len();
-  let mut guess = vec![0.0; k];
+  // Unknown components start at zero unless the shooting method was given
+  // starting initial conditions for them at this point.
+  let mut guess: Vec<f64> = unknowns
+    .iter()
+    .map(|i| {
+      start_guess
+        .iter()
+        .find(|(x, idx, _)| idx == i && same(*x, x0))
+        .map_or(0.0, |(_, _, v)| *v)
+    })
+    .collect();
+  let Some(mut path) = shoot(&with_guess(&guess))? else {
+    return Ok(None);
+  };
   for _ in 0..60 {
-    let Some(path) = shoot(&with_guess(&guess))? else {
-      return Ok(None);
-    };
     let Some(miss) = misses(&path) else {
       return Ok(None);
     };
@@ -8071,9 +8164,38 @@ fn solve_bvp_shooting_from(
     let Some(step) = solve_dense_linear(jac, miss) else {
       return Ok(None);
     };
-    for (g, d) in guess.iter_mut().zip(step) {
-      *g -= d;
+    // A full Newton step can overshoot into initial values whose solution
+    // blows up before reaching the far conditions (a sensitive problem
+    // like `h'' == h (1 + h'^2)^(3/2)`): halve it until the shot lands.
+    let mut factor = 1.0;
+    let mut landed = None;
+    for _ in 0..30 {
+      let trial: Vec<f64> = guess
+        .iter()
+        .zip(&step)
+        .map(|(g, d)| g - factor * d)
+        .collect();
+      // Quietly: a trial that blows up reports NDSolve::ndsz, which only
+      // stands when no step length lands.
+      let snapshot = crate::snapshot_warnings();
+      crate::push_quiet();
+      let shot = shoot(&with_guess(&trial));
+      crate::pop_quiet();
+      crate::restore_warnings(snapshot);
+      if let Some(trial_path) = shot? {
+        landed = Some((trial, trial_path));
+        break;
+      }
+      factor /= 2.0;
     }
+    let Some((next_guess, next_path)) = landed else {
+      let full: Vec<f64> =
+        guess.iter().zip(&step).map(|(g, d)| g - d).collect();
+      shoot(&with_guess(&full))?;
+      return Ok(None);
+    };
+    guess = next_guess;
+    path = next_path;
   }
   Ok(None)
 }

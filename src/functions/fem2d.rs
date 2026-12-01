@@ -147,6 +147,99 @@ pub fn region_rings(region: &Expr) -> Option<Vec<Ring>> {
     ("ImplicitRegion", [condition, Expr::List(vars)]) if vars.len() == 2 => {
       linear_implicit_polygon(condition, &vars[0], &vars[1]).map(|r| vec![r])
     }
+    ("BooleanRegion", [Expr::Function { body }, Expr::List(regions)]) => {
+      let mut rings = boolean_formula_rings(body, regions)?;
+      // Outer boundaries (counter-clockwise) ahead of the holes.
+      rings.sort_by(|a, b| {
+        crate::functions::polygon_boolean::signed_area(b)
+          .total_cmp(&crate::functions::polygon_boolean::signed_area(a))
+      });
+      (!rings.is_empty()).then_some(rings)
+    }
+    _ => None,
+  }
+}
+
+/// The oriented boundary rings of the region a `BooleanRegion` formula
+/// (`#1 && !#2`, `#1 || #2`, `Xor[#1, #2]`) combines its planar `regions`
+/// into.
+fn boolean_formula_rings(
+  formula: &Expr,
+  regions: &[Expr],
+) -> Option<Vec<Ring>> {
+  use crate::functions::polygon_boolean::{Op, boolean, orient};
+  use crate::syntax::{BinaryOperator, UnaryOperator};
+  let negated = |e: &Expr| -> Option<Expr> {
+    match e {
+      Expr::FunctionCall { name, args } if name == "Not" && args.len() == 1 => {
+        Some(args[0].clone())
+      }
+      Expr::UnaryOp {
+        op: UnaryOperator::Not,
+        operand,
+      } => Some((**operand).clone()),
+      _ => None,
+    }
+  };
+  let (head, operands): (&str, Vec<Expr>) = match formula {
+    Expr::Slot(i) => {
+      return region_rings(regions.get(i.checked_sub(1)?)?).map(|r| orient(&r));
+    }
+    Expr::FunctionCall { name, args } => (name.as_str(), args.to_vec()),
+    Expr::BinaryOp {
+      op: BinaryOperator::And,
+      left,
+      right,
+    } => ("And", vec![(**left).clone(), (**right).clone()]),
+    Expr::BinaryOp {
+      op: BinaryOperator::Or,
+      left,
+      right,
+    } => ("Or", vec![(**left).clone(), (**right).clone()]),
+    _ => return None,
+  };
+  if operands.is_empty() {
+    return None;
+  }
+  match head {
+    "And" => {
+      // The positive operands intersect; the negated ones are cut away.
+      let (negative, positive): (Vec<Expr>, Vec<Expr>) = {
+        let mut neg = Vec::new();
+        let mut pos = Vec::new();
+        for o in &operands {
+          match negated(o) {
+            Some(inner) => neg.push(inner),
+            None => pos.push(o.clone()),
+          }
+        }
+        (neg, pos)
+      };
+      let mut acc = boolean_formula_rings(positive.first()?, regions)?;
+      for o in &positive[1..] {
+        acc =
+          boolean(&acc, &boolean_formula_rings(o, regions)?, Op::Intersection);
+      }
+      for o in &negative {
+        acc =
+          boolean(&acc, &boolean_formula_rings(o, regions)?, Op::Difference);
+      }
+      Some(acc)
+    }
+    "Or" => {
+      let mut acc = boolean_formula_rings(&operands[0], regions)?;
+      for o in &operands[1..] {
+        acc = boolean(&acc, &boolean_formula_rings(o, regions)?, Op::Union);
+      }
+      Some(acc)
+    }
+    "Xor" if operands.len() == 2 => {
+      let a = boolean_formula_rings(&operands[0], regions)?;
+      let b = boolean_formula_rings(&operands[1], regions)?;
+      let mut rings = boolean(&a, &b, Op::Difference);
+      rings.extend(boolean(&b, &a, Op::Difference));
+      Some(rings)
+    }
     _ => None,
   }
 }
@@ -293,18 +386,6 @@ fn inside(rings: &[Ring], p: P) -> bool {
   crossings % 2 == 1
 }
 
-fn ring_area(ring: &Ring) -> f64 {
-  let n = ring.len();
-  (0..n)
-    .map(|i| {
-      let (a, b) = (ring[i], ring[(i + 1) % n]);
-      a.0 * b.1 - b.0 * a.1
-    })
-    .sum::<f64>()
-    .abs()
-    / 2.0
-}
-
 fn dist_to_segment(p: P, a: P, b: P) -> f64 {
   let (dx, dy) = (b.0 - a.0, b.1 - a.1);
   let len2 = dx * dx + dy * dy;
@@ -386,8 +467,10 @@ pub struct TriMesh {
 
 /// A mesh of about `target` nodes for the region bounded by `rings`.
 pub fn mesh_from_rings(rings: &[Ring], target: usize) -> Option<TriMesh> {
-  let area =
-    ring_area(rings.first()?) - rings[1..].iter().map(ring_area).sum::<f64>();
+  let area: f64 = crate::functions::polygon_boolean::orient(rings)
+    .iter()
+    .map(|r| crate::functions::polygon_boolean::signed_area(r))
+    .sum();
   if area <= 0.0 {
     return None;
   }
@@ -582,6 +665,22 @@ pub fn discretize_region_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Some(mesh) => Ok(mesh_expr(&mesh)),
     None => Ok(original()),
   }
+}
+
+/// Nodes in the mesh of a planar PDE solved without `"MaxCellMeasure"`.
+const PDE_NODES: usize = 600;
+
+/// The mesh a planar PDE is solved on: a triangle `MeshRegion` as it is,
+/// any other planar region meshed with edges about `h` long (or finely
+/// enough by default).
+pub fn pde_mesh(region: &Expr, h: Option<f64>) -> Option<TriMesh> {
+  mesh_from_mesh_region(region).or_else(|| {
+    let rings = region_rings(region)?;
+    match h {
+      Some(h) => mesh_from_rings_h(&rings, h),
+      None => mesh_from_rings(&rings, PDE_NODES),
+    }
+  })
 }
 
 /// The mesh for a region argument: a triangle `MeshRegion` as it is, any
@@ -1098,14 +1197,27 @@ fn read_problem(
 }
 
 /// The piecewise-linear `InterpolatingFunction` through nodal `values`.
-fn interpolating_function(mesh: &TriMesh, values: &[f64]) -> Expr {
+pub fn interpolating_function(mesh: &TriMesh, values: &[f64]) -> Expr {
+  let cells: Vec<Vec<usize>> =
+    mesh.triangles.iter().map(|t| t.to_vec()).collect();
+  mesh_interpolating_function(&mesh.nodes, &cells, values)
+}
+
+/// The `InterpolatingFunction` through `values` at `nodes` over triangular
+/// `cells`: three corners (linear), or the corners followed by the
+/// midpoints of edges 01, 12 and 20 (quadratic).
+pub fn mesh_interpolating_function(
+  nodes: &[P],
+  cells: &[Vec<usize>],
+  values: &[f64],
+) -> Expr {
   let (mut x0, mut y0, mut x1, mut y1) = (
     f64::INFINITY,
     f64::INFINITY,
     f64::NEG_INFINITY,
     f64::NEG_INFINITY,
   );
-  for &(x, y) in &mesh.nodes {
+  for &(x, y) in nodes {
     x0 = x0.min(x);
     y0 = y0.min(y);
     x1 = x1.max(x);
@@ -1115,8 +1227,7 @@ fn interpolating_function(mesh: &TriMesh, values: &[f64]) -> Expr {
     vec![
       Expr::String(TAG.to_string()),
       Expr::List(
-        mesh
-          .nodes
+        nodes
           .iter()
           .zip(values)
           .map(|(p, v)| {
@@ -1128,8 +1239,7 @@ fn interpolating_function(mesh: &TriMesh, values: &[f64]) -> Expr {
           .into(),
       ),
       Expr::List(
-        mesh
-          .triangles
+        cells
           .iter()
           .map(|t| {
             Expr::List(
@@ -1222,6 +1332,186 @@ pub fn is_mesh_interpolation(func_args: &[Expr]) -> bool {
       if matches!(data.first(), Some(Expr::String(t)) if t == TAG))
 }
 
+/// The nodes and triangles of a mesh interpolant read into numbers, with a
+/// grid of buckets over its bounding box listing the triangles that reach
+/// into each bucket.
+struct Locator {
+  nodes: Vec<(f64, f64, f64)>,
+  /// The corners of each triangle, then (for a quadratic interpolant) the
+  /// midpoints of its edges 01, 12 and 20.
+  triangles: Vec<Vec<usize>>,
+  origin: P,
+  cell: P,
+  columns: usize,
+  rows: usize,
+  buckets: Vec<Vec<usize>>,
+}
+
+impl Locator {
+  fn new(nodes: &[Expr], triangles: &[Expr]) -> Option<Self> {
+    let nodes: Vec<(f64, f64, f64)> = nodes
+      .iter()
+      .map(|n| match n {
+        Expr::List(v) if v.len() == 3 => Some((
+          try_eval_to_f64(&v[0])?,
+          try_eval_to_f64(&v[1])?,
+          try_eval_to_f64(&v[2])?,
+        )),
+        _ => None,
+      })
+      .collect::<Option<_>>()?;
+    let triangles: Vec<Vec<usize>> = triangles
+      .iter()
+      .map(|t| match t {
+        Expr::List(idx) if idx.len() == 3 || idx.len() == 6 => idx
+          .iter()
+          .map(|i| match i {
+            Expr::Integer(i) if *i >= 1 && (*i as usize) <= nodes.len() => {
+              Some(*i as usize - 1)
+            }
+            _ => None,
+          })
+          .collect::<Option<Vec<usize>>>(),
+        _ => None,
+      })
+      .collect::<Option<_>>()?;
+    let (mut x0, mut y0, mut x1, mut y1) = (
+      f64::INFINITY,
+      f64::INFINITY,
+      f64::NEG_INFINITY,
+      f64::NEG_INFINITY,
+    );
+    for &(x, y, _) in &nodes {
+      x0 = x0.min(x);
+      y0 = y0.min(y);
+      x1 = x1.max(x);
+      y1 = y1.max(y);
+    }
+    if !(x1 >= x0 && y1 >= y0) {
+      return None;
+    }
+    let side = (triangles.len() as f64).sqrt().ceil().max(1.0) as usize;
+    let (columns, rows) = (side, side);
+    let cell = (
+      ((x1 - x0) / columns as f64).max(f64::MIN_POSITIVE),
+      ((y1 - y0) / rows as f64).max(f64::MIN_POSITIVE),
+    );
+    let mut locator = Locator {
+      nodes,
+      triangles,
+      origin: (x0, y0),
+      cell,
+      columns,
+      rows,
+      buckets: vec![Vec::new(); columns * rows],
+    };
+    for (k, t) in locator.triangles.iter().enumerate() {
+      let xs = [t[0], t[1], t[2]].map(|v| locator.nodes[v].0);
+      let ys = [t[0], t[1], t[2]].map(|v| locator.nodes[v].1);
+      let lo = locator.bucket_of((
+        xs.iter().copied().fold(f64::INFINITY, f64::min),
+        ys.iter().copied().fold(f64::INFINITY, f64::min),
+      ));
+      let hi = locator.bucket_of((
+        xs.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+        ys.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+      ));
+      for r in lo.1..=hi.1 {
+        for c in lo.0..=hi.0 {
+          locator.buckets[r * columns + c].push(k);
+        }
+      }
+    }
+    Some(locator)
+  }
+
+  /// The bucket (column, row) holding `p`, clamped to the grid.
+  fn bucket_of(&self, p: P) -> (usize, usize) {
+    let index = |v: f64, o: f64, h: f64, n: usize| {
+      (((v - o) / h).floor().max(0.0) as usize).min(n - 1)
+    };
+    (
+      index(p.0, self.origin.0, self.cell.0, self.columns),
+      index(p.1, self.origin.1, self.cell.1, self.rows),
+    )
+  }
+
+  /// The linear interpolant at `p`, or `None` outside the mesh.
+  fn value(&self, p: P) -> Option<f64> {
+    const SLACK: f64 = 1e-9;
+    let (x, y) = p;
+    let (c, r) = self.bucket_of(p);
+    for &k in &self.buckets[r * self.columns + c] {
+      let t = &self.triangles[k];
+      let [a, b, cc] = [t[0], t[1], t[2]].map(|v| self.nodes[v]);
+      let det = (b.1 - cc.1) * (a.0 - cc.0) + (cc.0 - b.0) * (a.1 - cc.1);
+      if det == 0.0 {
+        continue;
+      }
+      let l1 = ((b.1 - cc.1) * (x - cc.0) + (cc.0 - b.0) * (y - cc.1)) / det;
+      let l2 = ((cc.1 - a.1) * (x - cc.0) + (a.0 - cc.0) * (y - cc.1)) / det;
+      let l3 = 1.0 - l1 - l2;
+      if l1 >= -SLACK && l2 >= -SLACK && l3 >= -SLACK {
+        if t.len() == 6 {
+          // The quadratic Lagrange shape functions.
+          let value = |v: usize| self.nodes[t[v]].2;
+          return Some(
+            l1 * (2.0 * l1 - 1.0) * a.2
+              + l2 * (2.0 * l2 - 1.0) * b.2
+              + l3 * (2.0 * l3 - 1.0) * cc.2
+              + 4.0
+                * (l1 * l2 * value(3)
+                  + l2 * l3 * value(4)
+                  + l3 * l1 * value(5)),
+          );
+        }
+        return Some(l1 * a.2 + l2 * b.2 + l3 * cc.2);
+      }
+    }
+    None
+  }
+}
+
+thread_local! {
+  /// The locators of the mesh interpolants evaluated last, each beside a
+  /// clone of the shared node list it was read from (the clone keeps that
+  /// storage alive, so its identity cannot be taken over by another list).
+  static LOCATORS: std::cell::RefCell<
+    Vec<(crate::ExprList, std::rc::Rc<Locator>)>,
+  > = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// How many mesh interpolants keep their locators.
+const LOCATOR_CACHE: usize = 8;
+
+/// The locator of a mesh interpolant's node and triangle lists, reused
+/// while the node list is the same shared storage.
+fn locator(
+  nodes: &crate::ExprList,
+  triangles: &[Expr],
+) -> Option<std::rc::Rc<Locator>> {
+  if !nodes.is_shared() {
+    return Locator::new(nodes, triangles).map(std::rc::Rc::new);
+  }
+  if let Some(hit) = LOCATORS.with(|c| {
+    c.borrow()
+      .iter()
+      .find(|(key, _)| key.same_shared_storage(nodes))
+      .map(|(_, l)| l.clone())
+  }) {
+    return Some(hit);
+  }
+  let built = std::rc::Rc::new(Locator::new(nodes, triangles)?);
+  LOCATORS.with(|c| {
+    let mut c = c.borrow_mut();
+    if c.len() >= LOCATOR_CACHE {
+      c.remove(0);
+    }
+    c.push((nodes.clone(), built.clone()));
+  });
+  Some(built)
+}
+
 /// `InterpolatingFunction[domain, mesh data][x, y]`: the linear
 /// interpolant in the triangle holding the point, or the call unevaluated
 /// for symbolic arguments or points outside the mesh.
@@ -1239,38 +1529,10 @@ pub fn evaluate_mesh_interpolation(func_args: &[Expr], args: &[Expr]) -> Expr {
   let [_, Expr::List(nodes), Expr::List(triangles)] = data.as_slice() else {
     return held();
   };
-  let node = |i: usize| -> Option<(f64, f64, f64)> {
-    match nodes.get(i)? {
-      Expr::List(v) if v.len() == 3 => Some((
-        try_eval_to_f64(&v[0])?,
-        try_eval_to_f64(&v[1])?,
-        try_eval_to_f64(&v[2])?,
-      )),
-      _ => None,
-    }
-  };
-  const SLACK: f64 = 1e-9;
-  for t in triangles {
-    let Expr::List(idx) = t else { continue };
-    let corner = |k: usize| match idx.get(k) {
-      Some(Expr::Integer(i)) if *i >= 1 => node(*i as usize - 1),
-      _ => None,
-    };
-    let (Some(a), Some(b), Some(c)) = (corner(0), corner(1), corner(2)) else {
-      continue;
-    };
-    let det = (b.1 - c.1) * (a.0 - c.0) + (c.0 - b.0) * (a.1 - c.1);
-    if det == 0.0 {
-      continue;
-    }
-    let l1 = ((b.1 - c.1) * (x - c.0) + (c.0 - b.0) * (y - c.1)) / det;
-    let l2 = ((c.1 - a.1) * (x - c.0) + (a.0 - c.0) * (y - c.1)) / det;
-    let l3 = 1.0 - l1 - l2;
-    if l1 >= -SLACK && l2 >= -SLACK && l3 >= -SLACK {
-      return Expr::Real(l1 * a.2 + l2 * b.2 + l3 * c.2);
-    }
+  match locator(nodes, triangles).and_then(|l| l.value((x, y))) {
+    Some(v) => Expr::Real(v),
+    None => held(),
   }
-  held()
 }
 
 // ─── Plotting over a region ─────────────────────────────────────────────
@@ -1283,13 +1545,21 @@ pub fn region_domain_args(args: &[Expr]) -> Option<Vec<Expr>> {
   // The plotters hold their arguments, so a symbol standing for the region
   // is evaluated here.
   let region = &ev(region).ok()?;
-  let has_region_function = args[2..].iter().any(|a| {
-    matches!(a, Expr::Rule { pattern, .. }
-      if matches!(&**pattern, Expr::Identifier(n) if n == "RegionFunction"))
+  // A `RegionFunction` of the plot's own further confines it to the
+  // points it accepts.
+  let own_region_function = args[2..].iter().find_map(|a| match a {
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } if matches!(&**pattern, Expr::Identifier(n) if n == "RegionFunction") => {
+      Some((**replacement).clone())
+    }
+    _ => None,
   });
-  if has_region_function {
-    return None;
-  }
   let points: Vec<P> = match region_rings(region) {
     Some(rings) => rings.into_iter().flatten().collect(),
     None => mesh_from_mesh_region(region)?.nodes,
@@ -1309,22 +1579,33 @@ pub fn region_domain_args(args: &[Expr]) -> Option<Vec<Expr>> {
   let range = |v: &str, lo: f64, hi: f64| {
     Expr::List(vec![id(v), Expr::Real(lo), Expr::Real(hi)].into())
   };
+  // `RegionMember[region, {#1, #2}] &` (and `&& f[##]` for a
+  // `RegionFunction` of the plot's own, so `f` still gets every argument
+  // the plot passes): a pure function, whatever number of arguments the
+  // plot calls it with.
   let member = call(
     "RegionMember",
     vec![
       region.clone(),
-      Expr::List(vec![id("Woxi`PlotX"), id("Woxi`PlotY")].into()),
+      Expr::List(vec![Expr::Slot(1), Expr::Slot(2)].into()),
     ],
   );
-  let region_function = call(
-    "Function",
-    vec![
-      Expr::List(
-        vec![id("Woxi`PlotX"), id("Woxi`PlotY"), id("Woxi`PlotZ")].into(),
-      ),
-      member,
-    ],
-  );
+  let body = match own_region_function {
+    Some(f) => call(
+      "And",
+      vec![
+        member,
+        Expr::CurriedCall {
+          func: Box::new(f),
+          args: vec![Expr::SlotSequence(1)],
+        },
+      ],
+    ),
+    None => member,
+  };
+  let region_function = Expr::Function {
+    body: Box::new(body),
+  };
   // A body that reaches the variables through a held symbol or a `Part` of
   // a list of eigenfunctions is resolved once instead of at every sample.
   let body = crate::functions::plot::resolve_indirect_plot_body(
@@ -1333,7 +1614,10 @@ pub fn region_domain_args(args: &[Expr]) -> Option<Vec<Expr>> {
   )
   .unwrap_or_else(|| args[0].clone());
   let mut out = vec![body, range(&x, x0, x1), range(&y, y0, y1)];
-  out.extend(args[2..].iter().cloned());
+  out.extend(args[2..].iter().filter(|a| {
+    !matches!(a, Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. }
+      if matches!(&**pattern, Expr::Identifier(n) if n == "RegionFunction"))
+  }).cloned());
   out.push(Expr::Rule {
     pattern: Box::new(id("RegionFunction")),
     replacement: Box::new(region_function),

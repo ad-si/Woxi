@@ -7670,6 +7670,46 @@ mod event_handler_mouse_markers {
     assert_eq!(frames, vec![(0.0, 0.0, 4.0, 2.0)]);
   }
 
+  /// An `ArrayPlot` (drawn by its own renderer, not via `Graphics`) inside
+  /// an `EventHandler` records its drawing area too, in the coordinates of
+  /// its cells — column `j` spans `{j - 1, j}` and row `i` of `n` spans
+  /// `{n - i, n - i + 1}` — widened by its default padding.
+  #[test]
+  fn array_plot_records_its_plot_frame() {
+    let frames_of = |code: &str| -> Vec<(f64, f64, f64, f64)> {
+      let svg = interpret_with_stdout(code).unwrap().graphics.unwrap();
+      marker_ids(&svg, PLOT_FRAME_ID_PREFIX)
+        .into_iter()
+        .filter_map(plot_frame_from_id)
+        .collect()
+    };
+    let unpadded = frames_of(
+      "EventHandler[Dynamic[ArrayPlot[Table[Mod[i + j, 2], {i, 3}, {j, 5}], \
+       Mesh -> True, PlotRangePadding -> None]], \
+       {\"MouseClicked\" :> (p = MousePosition[\"Graphics\"])}]",
+    );
+    assert_eq!(unpadded, vec![(0.0, 0.0, 5.0, 3.0)]);
+
+    // The default padding is 1/48 (horizontally) and 1/50 (vertically) of
+    // the larger dimension.
+    let padded = frames_of(
+      "EventHandler[ArrayPlot[{{0, 1, 0, 1}, {1, 0, 1, 0}}], \
+       {\"MouseDown\" :> (p = MousePosition[\"Graphics\"])}]",
+    );
+    assert_eq!(padded.len(), 1);
+    let (x0, y0, x1, y1) = padded[0];
+    let close = |a: f64, b: f64| (a - b).abs() < 1e-9;
+    assert!(close(x0, -4.0 / 48.0) && close(x1, 4.0 + 4.0 / 48.0));
+    assert!(close(y0, -4.0 / 50.0) && close(y1, 2.0 + 4.0 / 50.0));
+
+    // Outside an `EventHandler` an array plot carries no marker.
+    let svg = interpret_with_stdout("ArrayPlot[{{0, 1}, {1, 0}}]")
+      .unwrap()
+      .graphics
+      .unwrap();
+    assert!(!svg.contains(PLOT_FRAME_ID_PREFIX));
+  }
+
   /// Without mouse events, or outside an `EventHandler`, a picture carries
   /// no markers.
   #[test]

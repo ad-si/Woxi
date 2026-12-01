@@ -1430,7 +1430,13 @@ pub fn dispatch_plotting(
     "ListStreamPlot" if !args.is_empty() => Some(quiet_plot(|| {
       crate::functions::field_plot::list_stream_plot_ast(args)
     })),
-    "StreamPlot" if args.len() >= 3 => Some(quiet_plot(|| {
+    "StreamPlot" if args.len() >= 2 => Some(quiet_plot(|| {
+      // `StreamPlot[field, Element[{x, y}, region], …]`.
+      let domain = crate::functions::fem2d::region_domain_args(args);
+      let args = domain.as_deref().unwrap_or(args);
+      if args.len() < 3 {
+        return Ok(unevaluated(name, args));
+      }
       crate::functions::field_plot::stream_plot_ast(args)
     })),
     "StreamDensityPlot" if args.len() >= 3 => Some(quiet_plot(|| {

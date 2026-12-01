@@ -6931,7 +6931,22 @@ Found comparing `Export[…, "SVG"]` of both engines:
   `{{d}, {r}}` 355 x 547 (Woxi 360 x 563); with `Spacings -> 0` they agree
   (`{{r, r}}` 600 x 156). The gap Wolfram leaves around a picture is
   neither a fixed number of points nor a fixed fraction of the cell (about
-  17 pt of a 360 cell, 18 of 300, 15 of 200, 11 of 120).
+  17 pt of a 360 cell, 18 of 300, 15 of 200, 11 of 120). A row of two
+  plots with `ImageSize -> {250, 250}` is about 500 wide in both engines,
+  but a stored front-end rendering draws each picture about 205 pt wide
+  where Woxi draws it 227 wide, so a `ListPlot` with `AxesOrigin -> {0, 0}`
+  there keeps its x-axis `0` label in Wolfram (its y axis runs under
+  2.6 pt below the crossing) and drops it in Woxi (2.63 pt). (Not
+  re-verified against wolframscript.)
+- A `GraphicsGrid` of plots with `Frame -> True` and
+  `ImageSize -> {550, 350}` (a spanning plot over a row of two) is framed
+  481 x 343 by Wolfram, its cells a little shorter than Woxi's 524 x 350,
+  and Wolfram keeps some room between each plot's label and the frame
+  where Woxi's cells touch it. A long `PlotLabel` of the plot fitted into
+  a spanning cell spills over the plot's own width in Wolfram (it has the
+  cell's width to itself), where Woxi shrinks it to the plot's width.
+  (Measured off a stored front-end rendering of the notebook, not
+  re-verified against wolframscript.)
 - A `TableHeadings` rule adds 1 pt to the gap it sits in only in Wolfram.
 - Table and typeset text is 14 pt in Woxi, 13 pt in Wolfram, so every
   table is about 8% larger (the row pitch, 1.33 em, and the column gaps
@@ -8747,6 +8762,13 @@ traversal/shortest path, and the `Level`/`Edge` flags of
 `BreadthFirstTraversal` (left unevaluated) may differ. Likewise the vertex
 order, face order and orientation of `PolyhedronData[{"Prism", n}, …]` are a
 guess; `"InsphereRadius"`/`"Midradius"` report `Missing["NotApplicable"]`.
+
+The coordinates of `PolyhedronData[{"Dodecahedron", "C3"}, …]` were recovered
+from the numeric values a Demonstration saved with its definitions, so the
+values match but the printed exact forms (`(Sqrt[3] + Sqrt[15])/4`, …) are a
+guess. Its `"Name"`, `"StandardName"` and other non-geometric properties are
+those of the plain `"Dodecahedron"`, and orientations of other solids are not
+known.
 
 
 ## `Mean` of a `TruncatedDistribution` over a discrete base
@@ -11816,3 +11838,18 @@ snapshot shows such arrows at roughly 12 pt in a 345 pt wide frame, shorter
 than Woxi's, but whether `s` is a fraction of the frame, the data range or
 the whole image could not be settled from that picture alone, and no
 wolframscript was available to measure it.
+
+## How a named `ImageSize` shrinks a captioned `ArrayPlot`
+
+```wolfram
+ArrayPlot[{{0, 1}, {2, 3}}, Frame -> False, ImageSize -> Tiny,
+  PlotLabel -> "start"]
+```
+
+A named size bounds the height as well as the width (`Tiny` fits in
+100 x 100, `Small` in 180 x 216), so Woxi scales the whole captioned picture
+down to 100 points high, its caption included (cells about 80 points wide).
+A published Demonstration snapshot shows the cells at about 84 points under
+a caption a little smaller than the 14-point default, so the front end seems
+to lay the caption out at a somewhat smaller size rather than scaling
+it with the cells. No wolframscript was available to measure the exact rule.

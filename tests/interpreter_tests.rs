@@ -4201,6 +4201,55 @@ mod interpreter_tests {
   }
 
   #[test]
+  fn test_doubly_styled_row_with_a_formula_stacks_it() {
+    // Regression: a styled `Row` holding a radical or a quotient, set
+    // inside another `Style` (directly, or as an item of a styled `Row`),
+    // was flattened into one line of text — the radical drawn as `√` with
+    // a broken overline decoration, the quotient as `x/y`.
+    clear_state();
+    for code in [
+      "ExportString[Style[Row[{\"x\", Style[Row[{\"b = \", Sqrt[u^2 - v^2]}], Red]}], Gray], \"SVG\"]",
+      "ExportString[Style[Row[{\"x\", Style[Row[{\"b = \", u/v}], Red]}], 14], \"SVG\"]",
+      "ExportString[Style[Style[Row[{\"b = \", Sqrt[u + v]}], Red], Gray], \"SVG\"]",
+      "ExportString[Style[Style[Row[{\"b = \", u/v}], Red], Gray], \"SVG\"]",
+      "ExportString[Text@Style[Column[{\"e\", Row[{Style[Row[{\"c = \", 1.}], Gray], \", \", Style[Row[{Style[\"b\", Italic, 16], \" = \", Sqrt[Style[\"a\", Italic, 16]^2 - Style[\"c\", Italic, 16]^2]}], Gray]}]}, Alignment -> Center], Gray, 14], \"SVG\"]",
+    ] {
+      let svg = interpret(code).unwrap();
+      assert!(
+        !svg.contains("text-decoration=\"overline\"") && !svg.contains(">u/v<"),
+        "formula was flattened into text: {code}\n{svg}"
+      );
+      assert!(
+        svg.contains("<path") || svg.contains("<line"),
+        "expected a radical or fraction rule: {code}\n{svg}"
+      );
+    }
+    // A doubly styled row of plain text stays one line of text.
+    let svg = interpret(
+      "ExportString[Style[Style[Row[{\"b\", \"c\"}], Red], Gray], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(!svg.contains("<path") && !svg.contains("<line"), "{svg}");
+  }
+
+  #[test]
+  fn test_styled_formula_rules_take_the_font_color() {
+    // Regression: a colored `Style` around a fraction or radical colored
+    // its glyphs but left the fraction bar and the radical sign black.
+    clear_state();
+    for code in [
+      "ExportString[Row[{\"x\", Style[u/v, Red]}], \"SVG\"]",
+      "ExportString[Style[Row[{\"x\", Sqrt[u + v]}], Red], \"SVG\"]",
+    ] {
+      let svg = interpret(code).unwrap();
+      assert!(
+        svg.contains("<g fill=\"rgb(255,0,0)\" color=\"rgb(255,0,0)\">"),
+        "rules not set in the font color: {code}\n{svg}"
+      );
+    }
+  }
+
+  #[test]
   fn test_row_item_rule_relation_or_list_with_a_quotient_stacks_it() {
     // Regression: a `Row` item whose quotient sits inside a rule, a
     // relation or a list (`a -> x/y`, `Subscript[u, 0] -> -1/Sqrt[3]`) was
@@ -6391,6 +6440,139 @@ font-size=\"90%\">i</tspan>"
     let (big, below) = (boxes[0], boxes[1]);
     assert!(big.2 > 2.0 * below.2 && big.3 > 2.0 * below.3, "{svg}");
     assert!(below.1 >= big.1 + big.3, "{svg}");
+  }
+
+  /// The cells of a `GraphicsGrid` SVG: `(x, y, width, height, viewBox
+  /// width)` of each nested picture.
+  fn graphics_grid_cells_with_view(svg: &str) -> Vec<[f64; 5]> {
+    svg
+      .lines()
+      .filter(|l| l.starts_with("<svg x=\""))
+      .map(|cell| {
+        let grab = |attr: &str| -> &str {
+          let key = format!(" {attr}=\"");
+          let start = cell.find(&key).expect("attr present") + key.len();
+          let end = cell[start..].find('"').unwrap() + start;
+          &cell[start..end]
+        };
+        let num = |attr: &str| grab(attr).parse::<f64>().unwrap();
+        let view_w = grab("viewBox")
+          .split_whitespace()
+          .nth(2)
+          .unwrap()
+          .parse::<f64>()
+          .unwrap();
+        [num("x"), num("y"), num("width"), num("height"), view_w]
+      })
+      .collect()
+  }
+
+  const SPANNED_PLOT_GRID: &str = "ExportString[GraphicsGrid[{\
+     {Plot[x, {x, 0, 1}, PlotLabel -> Style[\"top\", 16]], SpanFromLeft}, \
+     {Plot[x, {x, 0, 1}, PlotLabel -> \"a\"], Plot[x^2, {x, 0, 1}, PlotLabel -> \"b\"]}}, \
+     Frame -> True, Dividers -> {False, All}, ImageSize -> {550, 350}], \"SVG\"]";
+
+  #[test]
+  fn test_graphics_grid_column_span_fits_one_cell_height() {
+    // A `GraphicsGrid`'s cells are all one size: a plot spanning two
+    // columns is fitted into the height of one cell, at its own
+    // proportions, instead of making its row about twice as tall as the
+    // others.
+    clear_state();
+    let svg = interpret(SPANNED_PLOT_GRID).unwrap();
+    let cells = graphics_grid_cells_with_view(&svg);
+    assert_eq!(cells.len(), 3, "{svg}");
+    let (top, left, right) = (cells[0], cells[1], cells[2]);
+    assert!((top[3] - left[3]).abs() <= 1.0, "{svg}");
+    assert!(top[2] < 1.5 * left[2], "{svg}");
+    // The fitted plot is centered over the two columns.
+    let mid = (left[0] + right[0] + right[2]) / 2.0;
+    assert!((top[0] + top[2] / 2.0 - mid).abs() <= 2.0, "{svg}");
+  }
+
+  #[test]
+  fn test_graphics_grid_cells_drawn_at_shown_size() {
+    // A cell the layout shrinks to fit is drawn again at the size it is
+    // shown at (plots are drawn at ten units per point), so its labels and
+    // ticks keep their point sizes instead of shrinking with the picture.
+    clear_state();
+    let svg = interpret(SPANNED_PLOT_GRID).unwrap();
+    for cell in graphics_grid_cells_with_view(&svg) {
+      let scale = cell[2] * 10.0 / cell[4];
+      assert!((scale - 1.0).abs() < 0.06, "{cell:?}\n{svg}");
+    }
+  }
+
+  /// The black lines of a layout's frame and dividers, as
+  /// `(x1, y1, x2, y2)`.
+  fn layout_frame_lines(svg: &str) -> Vec<[f64; 4]> {
+    svg
+      .lines()
+      .filter(|l| l.starts_with("<line ") && l.contains("rgb(0,0,0)"))
+      .map(|l| {
+        let grab = |attr: &str| -> f64 {
+          let key = format!(" {attr}=\"");
+          let start = l.find(&key).unwrap() + key.len();
+          let end = l[start..].find('"').unwrap() + start;
+          l[start..end].parse().unwrap()
+        };
+        [grab("x1"), grab("y1"), grab("x2"), grab("y2")]
+      })
+      .collect()
+  }
+
+  #[test]
+  fn test_graphics_grid_frame_outlines_cells_with_row_dividers() {
+    // `Frame -> True` outlines the cells, not the empty room an
+    // `ImageSize -> {w, h}` leaves beside them, and `Dividers -> {False,
+    // All}` rules a line between the rows.
+    clear_state();
+    let svg = interpret(SPANNED_PLOT_GRID).unwrap();
+    let cells = graphics_grid_cells_with_view(&svg);
+    let lines = layout_frame_lines(&svg);
+    let left_edge = cells[1][0];
+    let right_edge = cells[2][0] + cells[2][2];
+    let verticals: Vec<_> = lines.iter().filter(|l| l[0] == l[2]).collect();
+    assert_eq!(verticals.len(), 2, "{svg}");
+    assert!((verticals[0][0] - left_edge).abs() <= 2.0, "{svg}");
+    assert!((verticals[1][0] - right_edge).abs() <= 2.0, "{svg}");
+    let between = cells[1][1];
+    assert!(
+      lines
+        .iter()
+        .any(|l| l[1] == l[3] && (l[1] - between).abs() <= 1.0),
+      "{svg}"
+    );
+  }
+
+  #[test]
+  fn test_graphics_grid_column_dividers_skip_spanning_cell() {
+    // A divider between two columns is broken where one cell spans both.
+    clear_state();
+    let svg = interpret(
+      "d = Graphics[Disk[]]; \
+       ExportString[GraphicsGrid[{{d, SpanFromLeft}, {d, d}}, \
+         Dividers -> {All, None}, ImageSize -> 300], \"SVG\"]",
+    )
+    .unwrap();
+    let cells = graphics_grid_cells_with_view(&svg);
+    let lines = layout_frame_lines(&svg);
+    let verticals: Vec<_> = lines.iter().filter(|l| l[0] == l[2]).collect();
+    assert_eq!(verticals.len(), 3, "{svg}");
+    let middle = verticals
+      .iter()
+      .find(|l| {
+        l[0] > cells[1][0] + 1.0 && l[0] < cells[2][0] + cells[2][2] - 1.0
+      })
+      .expect("a divider between the columns");
+    // It only runs down the second row, from the gap below the top cell.
+    let top_bottom = cells[0][1] + cells[0][3];
+    assert!(middle[1].min(middle[3]) >= top_bottom - 1.0, "{svg}");
+    assert!(middle[1].min(middle[3]) <= cells[1][1] + 1.0, "{svg}");
+    assert!(
+      !lines.iter().any(|l| l[1] == l[3]),
+      "no row dividers: {svg}"
+    );
   }
 
   #[test]
