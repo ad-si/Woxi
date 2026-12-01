@@ -5905,6 +5905,24 @@ checked with wolframscript):
 - Woxi pads a frameless plot by about 2 px on each side, so the two halves
   leave a thin white seam where the snapshot's halves touch.
 
+### `Contours -> f`: value range and end levels
+
+Seen in the TrajectoryOfATestMassInARochePotential Demonstration
+(a `ContourPlot` of the log of a two-mass potential whose `Contours`
+function splits `{min, max}` into ten equal steps), compared with
+the notebook's stored snapshot (made with Mathematica 14.1, not yet checked
+with wolframscript):
+
+- The snapshot's levels run from about `-0.198` to `0.3268`; Woxi calls the
+  function with `{-0.2254, 0.3277}`, the automatic range of its own fixed
+  grid, so its lowest level sits a little closer to the poles.
+- The snapshot draws the level at `max` too, as a small island around the
+  maximum the adaptive sampling found above the starting grid's. Woxi's
+  maximum is that of the grid it contours, so a level there encloses
+  nothing and only levels strictly inside the range are drawn.
+- The snapshot's bands run from dark blue up to light yellow; Woxi uses its
+  default contour gradient (magenta to yellow) for both.
+
 ### Plot parts nest differently
 
 wolframscript wraps curves in `GraphicsComplex` / `Annotation` where Woxi emits
@@ -6931,7 +6949,22 @@ Found comparing `Export[…, "SVG"]` of both engines:
   `{{d}, {r}}` 355 x 547 (Woxi 360 x 563); with `Spacings -> 0` they agree
   (`{{r, r}}` 600 x 156). The gap Wolfram leaves around a picture is
   neither a fixed number of points nor a fixed fraction of the cell (about
-  17 pt of a 360 cell, 18 of 300, 15 of 200, 11 of 120).
+  17 pt of a 360 cell, 18 of 300, 15 of 200, 11 of 120). A row of two
+  plots with `ImageSize -> {250, 250}` is about 500 wide in both engines,
+  but a stored front-end rendering draws each picture about 205 pt wide
+  where Woxi draws it 227 wide, so a `ListPlot` with `AxesOrigin -> {0, 0}`
+  there keeps its x-axis `0` label in Wolfram (its y axis runs under
+  2.6 pt below the crossing) and drops it in Woxi (2.63 pt). (Not
+  re-verified against wolframscript.)
+- A `GraphicsGrid` of plots with `Frame -> True` and
+  `ImageSize -> {550, 350}` (a spanning plot over a row of two) is framed
+  481 x 343 by Wolfram, its cells a little shorter than Woxi's 524 x 350,
+  and Wolfram keeps some room between each plot's label and the frame
+  where Woxi's cells touch it. A long `PlotLabel` of the plot fitted into
+  a spanning cell spills over the plot's own width in Wolfram (it has the
+  cell's width to itself), where Woxi shrinks it to the plot's width.
+  (Measured off a stored front-end rendering of the notebook, not
+  re-verified against wolframscript.)
 - A `TableHeadings` rule adds 1 pt to the gap it sits in only in Wolfram.
 - Table and typeset text is 14 pt in Woxi, 13 pt in Wolfram, so every
   table is about 8% larger (the row pitch, 1.33 em, and the column gaps
@@ -8748,6 +8781,13 @@ traversal/shortest path, and the `Level`/`Edge` flags of
 order, face order and orientation of `PolyhedronData[{"Prism", n}, …]` are a
 guess; `"InsphereRadius"`/`"Midradius"` report `Missing["NotApplicable"]`.
 
+The coordinates of `PolyhedronData[{"Dodecahedron", "C3"}, …]` were recovered
+from the numeric values a Demonstration saved with its definitions, so the
+values match but the printed exact forms (`(Sqrt[3] + Sqrt[15])/4`, …) are a
+guess. Its `"Name"`, `"StandardName"` and other non-geometric properties are
+those of the plain `"Dodecahedron"`, and orientations of other solids are not
+known.
+
 
 ## `Mean` of a `TruncatedDistribution` over a discrete base
 
@@ -9984,6 +10024,10 @@ from a stated rule or needs missing machinery:
   `GrayLevel[0.4]` (the shared frame renderer of the list plots).
 - `DensityPlot`'s `BarLegend` does not label the ends of its range (WL
   shows `0` and `1.0` for `Exp[-(x^2 + y^2)]`).
+- An upright discrete `BarLegend` with many contours is capped at about
+  285 pt and labels every few contours (enough room for a label 1.25× the
+  font size); both are fitted to a rendered 30-contour `ContourPlot`
+  legend, not decoded from WL's layout rules.
 - `ComplexContourPlot` draws its curves in the WL 14 palette at 2 pt; WL
   uses the older palette at 1 pt.
 
@@ -10472,7 +10516,15 @@ Found by the visual Graphics-Tests comparison; not fixed yet.
   either side, and keeps about 35 pt free below the frame although it has
   no ticks or label there. Woxi's frame hugs the bars (about 0.2 to 2.4)
   and fills the picture to its bottom edge, so a text centered on the last
-  bar is cut off at the edge.
+  bar is cut off at the edge. Four snapshots of the same chart at different
+  bar heights (`{0, 1}`, `{1, 0}`, two nonzero bars) and with one or two
+  texts all show the same frame from about -0.45, so Wolfram's extent is
+  fixed by the bar slots alone (as the invisible `Point` pair of a plain
+  `BarChart` does); Woxi's follows the texts, from about 0.55 when only the
+  text at 2. is drawn. The bars themselves (centered on 1 and 2, 2/3 wide)
+  and the frame's width on the page agree. The plain-chart rule (fewer than
+  five bars padded by 0.2 bar widths per missing bar) gives about 0.23
+  here, so `BarSpacing -> Large` pads by a rule that is not decoded.
 - `GraphicsRow` of pictures that each fix `ImageSize -> {w, h}`, with an
   `ImageSize` of its own, is laid out from a front end snapshot: the row is
   5% of its height taller than the pictures whatever `Spacings` says. The
@@ -11816,3 +11868,18 @@ snapshot shows such arrows at roughly 12 pt in a 345 pt wide frame, shorter
 than Woxi's, but whether `s` is a fraction of the frame, the data range or
 the whole image could not be settled from that picture alone, and no
 wolframscript was available to measure it.
+
+## How a named `ImageSize` shrinks a captioned `ArrayPlot`
+
+```wolfram
+ArrayPlot[{{0, 1}, {2, 3}}, Frame -> False, ImageSize -> Tiny,
+  PlotLabel -> "start"]
+```
+
+A named size bounds the height as well as the width (`Tiny` fits in
+100 x 100, `Small` in 180 x 216), so Woxi scales the whole captioned picture
+down to 100 points high, its caption included (cells about 80 points wide).
+A published Demonstration snapshot shows the cells at about 84 points under
+a caption a little smaller than the 14-point default, so the front end seems
+to lay the caption out at a somewhat smaller size rather than scaling
+it with the cells. No wolframscript was available to measure the exact rule.

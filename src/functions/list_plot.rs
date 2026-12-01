@@ -1039,8 +1039,8 @@ fn apply_multiaxis(
           (lo.min(p.y - p.dy.0), hi.max(p.y + p.dy.1))
         });
       let extent =
-        list_axis_extent(lo, hi, lo, ListAxis::Y, false, false, false);
-      pad_list_axis(extent, ListAxis::Y, false)
+        list_axis_extent(lo, hi, lo, None, ListAxis::Y, false, false, false);
+      pad_list_axis(extent, ListAxis::Y, false, None)
     })
     .collect();
   // The axis of each side drawn on the frame edge is the one next to the
@@ -1676,7 +1676,9 @@ fn parse_plot_options(args: &[Expr]) -> ParsedOptions {
         "PlotLabel" => {
           let val = evaluate_expr_to_expr(replacement)
             .unwrap_or_else(|_| replacement.clone());
-          if let Some(sl) = crate::functions::chart::parse_styled_label(&val) {
+          if let Some(sl) =
+            crate::functions::chart::parse_plot_title_label(&val)
+          {
             opts.plot_label = Some(sl);
           }
         }
@@ -2111,11 +2113,15 @@ enum ListAxis {
 /// `min..max` already covers a numeric `AxesOrigin`; `data_min` is the low
 /// end of the data alone. The lowering sets the axis off from the data, so
 /// it is measured from `data_min` and goes no farther than an origin that
-/// already lies below it.
+/// already lies below it. An explicit `origin` above `data_min` is where the
+/// axis crosses instead: the range then spans just the data and the origin,
+/// reaching out to 0 neither way and not lowered below the data.
+#[allow(clippy::too_many_arguments)]
 fn list_axis_extent(
   min: f64,
   max: f64,
   data_min: f64,
+  origin: Option<f64>,
   axis: ListAxis,
   from_zero: bool,
   no_zero: bool,
@@ -2145,6 +2151,9 @@ fn list_axis_extent(
   } else {
     (min, max)
   };
+  if min < max && origin.is_some_and(|o| o > data_min) {
+    return (min, max);
+  }
   if min == max {
     return match min {
       0.0 => (-1.0, 1.0),
@@ -2172,16 +2181,22 @@ fn list_axis_extent(
 
 /// Pad an automatic list-plot range by its `PlotRangePadding`: `Scaled[0.02]`
 /// on both ends of the x axis; on the y axis `Scaled[0.02]` at an end that is
-/// 0 and `Scaled[0.05]` elsewhere. `Scaled[s]` is that fraction of the
-/// *padded* span, so `{0, 3}` pads to `{-1/16, 3 + 1/16}`.
+/// 0 or an explicit `origin` the range tops out at, and `Scaled[0.05]`
+/// elsewhere. `Scaled[s]` is that fraction of the *padded* span, so
+/// `{0, 3}` pads to `{-1/16, 3 + 1/16}`.
 fn pad_list_axis(
   (lo, hi): (f64, f64),
   axis: ListAxis,
   no_zero: bool,
+  origin: Option<f64>,
 ) -> (f64, f64) {
   let span = hi - lo;
   let side = |v: f64| {
-    if axis == ListAxis::X || v == 0.0 || (no_zero && v == lo) {
+    if axis == ListAxis::X
+      || v == 0.0
+      || (no_zero && v == lo)
+      || (v == hi && origin == Some(hi))
+    {
       0.02
     } else {
       0.05
@@ -2241,14 +2256,23 @@ fn list_plot_ranges(
       x_min,
       x_max,
       x_data_min,
+      opts.axes_origin.0,
       ListAxis::X,
       implicit_x && !nx,
       nx,
       request.keep_outliers.0,
     )
   };
-  let y =
-    list_axis_extent(y_min, y_max, y_data_min, ListAxis::Y, false, ny, false);
+  let y = list_axis_extent(
+    y_min,
+    y_max,
+    y_data_min,
+    opts.axes_origin.1,
+    ListAxis::Y,
+    false,
+    ny,
+    false,
+  );
   if !explicit_x {
     opts.axes_origin_low.0 = Some(x.0);
   }
@@ -2258,12 +2282,16 @@ fn list_plot_ranges(
   opts.grid_interior = (!explicit_x && !explicit_y).then_some((x, y));
   let (x, y_padded) = match &request.padding {
     Some(spec) => (
-      spec.x.pad_over(x, pad_list_axis(x, ListAxis::X, nx)),
-      spec.y.pad_over(y, pad_list_axis(y, ListAxis::Y, ny)),
+      spec
+        .x
+        .pad_over(x, pad_list_axis(x, ListAxis::X, nx, opts.axes_origin.0)),
+      spec
+        .y
+        .pad_over(y, pad_list_axis(y, ListAxis::Y, ny, opts.axes_origin.1)),
     ),
     None => (
-      pad_list_axis(x, ListAxis::X, nx),
-      pad_list_axis(y, ListAxis::Y, ny),
+      pad_list_axis(x, ListAxis::X, nx, opts.axes_origin.0),
+      pad_list_axis(y, ListAxis::Y, ny, opts.axes_origin.1),
     ),
   };
   // The range does not reach out to a filling's level: `Filling -> Axis`
@@ -4177,14 +4205,19 @@ fn audio_channels(expr: &Expr) -> Option<Vec<Vec<(f64, f64)>>> {
       Some(out)
     }
     Expr::FunctionCall { name, .. } if name == "Sound" || name == "Play" => {
-      let (samples, rate) = crate::functions::sound::sound_to_samples(expr)?;
-      Some(vec![
-        samples
+      let (channels, rate) = crate::functions::sound::sound_to_channels(expr)?;
+      Some(
+        channels
           .iter()
-          .enumerate()
-          .map(|(i, &y)| (i as f64 / rate as f64, y))
+          .map(|samples| {
+            samples
+              .iter()
+              .enumerate()
+              .map(|(i, &y)| (i as f64 / rate as f64, y))
+              .collect()
+          })
           .collect(),
-      ])
+      )
     }
     _ => None,
   }

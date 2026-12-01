@@ -1528,6 +1528,13 @@ pub struct ManipulateState {
   /// Audio produced by the last pressed button's action (`Button[…,
   /// EmitSound[…]]`), waiting for the host to play it.
   pub emitted_sound: Option<woxi::AudioOutput>,
+  /// Steps still to show of the last pressed button's action that paused
+  /// (see `woxi::functions::graphics::run_manipulate_button_action`): the
+  /// front shows each one when `pause_deadline` passes, the way Wolfram's
+  /// front end displays a queued button's `Pause`s as they happen.
+  pub pause_steps: std::collections::VecDeque<woxi::PauseFrame>,
+  /// When the next of `pause_steps` is due; `None` when none is pending.
+  pub pause_deadline: Option<std::time::Instant>,
   /// Audio the body itself evaluates to (`Manipulate[Sound[…], …]`), shown
   /// as a play button under the controls.
   pub body_sound: Option<woxi::AudioOutput>,
@@ -1691,8 +1698,9 @@ pub struct ManipulateState {
   /// `Setter` painted `Background -> Dynamic[If[ready, LightGreen, None]]`
   /// turns plain once `ready` is cleared). Parallel to `controls`.
   pub control_face: Vec<Option<(f64, f64, f64)>>,
-  /// The slider width (px) each control's `ImageSize` option asks for,
-  /// parallel to `controls`; `None` lets the slider fill its line. See
+  /// The slider width (px) each control's `ImageSize` option asks for
+  /// (for a `VerticalSlider`, its track length), parallel to `controls`;
+  /// `None` lets a horizontal slider fill its line. See
   /// `woxi::functions::graphics::ManipulateSpec::control_image_widths`.
   pub control_width: Vec<Option<f32>>,
   /// Per-control visibility condition (InputForm code), parallel to
@@ -2151,6 +2159,8 @@ impl ManipulateState {
       typeset_handle: None,
       error: None,
       emitted_sound: None,
+      pause_steps: std::collections::VecDeque::new(),
+      pause_deadline: None,
       body_sound: None,
       animated: spec.animated,
       // Auto-play immediately (Wolfram's default AnimationRunning -> True)
@@ -2692,13 +2702,57 @@ impl ManipulateState {
     ));
   }
 
+  /// Run a button's action and show what it leaves behind. An action that
+  /// `Pause`s is not slept through: its steps are shown one after another
+  /// on the widget's timer (see `pause_steps`), each with the sound emitted
+  /// before it, so what the action displays while it waits is visible.
+  /// Pressing a button while such steps are pending drops them and runs the
+  /// new action from what is shown (a "stop" button ending a playing loop).
   pub fn apply_button_action(&mut self, action: &str) {
+    self.pause_steps.clear();
+    self.pause_deadline = None;
     woxi::clear_captured_sound();
-    let updated = woxi::functions::graphics::apply_manipulate_button_action(
+    let run = woxi::functions::graphics::run_manipulate_button_action(
       &self.bindings(),
       action,
     );
-    self.emitted_sound = woxi::get_captured_sound();
+    let sound = woxi::get_captured_sound();
+    if run.frames.is_empty() {
+      self.emitted_sound = sound;
+      self.apply_variable_updates(run.updated);
+      self.reevaluate();
+      return;
+    }
+    self.pause_steps = run.frames.into();
+    // What the action leaves when it finishes is its last step, shown once
+    // the final `Pause` is over.
+    self.pause_steps.push_back(woxi::PauseFrame {
+      state: run.updated,
+      sound,
+      duration: 0.0,
+    });
+    self.show_next_pause_step();
+  }
+
+  /// Show the next pending step of a paused button action and schedule the
+  /// one after it.
+  fn show_next_pause_step(&mut self) {
+    let Some(step) = self.pause_steps.pop_front() else {
+      self.pause_deadline = None;
+      return;
+    };
+    self.emitted_sound = step.sound;
+    self.apply_variable_updates(step.state);
+    self.reevaluate();
+    self.pause_deadline = (!self.pause_steps.is_empty()).then(|| {
+      std::time::Instant::now()
+        + std::time::Duration::from_secs_f64(step.duration)
+    });
+  }
+
+  /// Store `(name, value)` updates a button action reported into the
+  /// widget's state variables and controls.
+  fn apply_variable_updates(&mut self, updated: Vec<(String, String)>) {
     for (name, value) in updated {
       if let Some(slot) = self.state.iter_mut().find(|(n, _)| *n == name) {
         slot.1 = value;
@@ -2710,7 +2764,6 @@ impl ManipulateState {
         }
       }
     }
-    self.reevaluate();
   }
 
   /// The row whose initial value a variable shared by several rows starts
@@ -2799,17 +2852,7 @@ impl ManipulateState {
       &self.bindings(),
       &action,
     );
-    for (name, value) in updated {
-      if let Some(slot) = self.state.iter_mut().find(|(n, _)| *n == name) {
-        slot.1 = value;
-        continue;
-      }
-      for ctrl in &mut self.controls {
-        if ctrl.name() == name {
-          ctrl.set_current_from_code(&value);
-        }
-      }
-    }
+    self.apply_variable_updates(updated);
   }
 
   /// The full binding set (visible controls + mutable state) used to
@@ -3170,10 +3213,17 @@ impl ManipulateState {
       || self.picture_animation.is_some()
       || self.self_refreshing
       || self.timed_refresh.is_some()
+      || self.pause_deadline.is_some()
   }
 
   /// One timer step: advance the animation, or refresh a self-updating body.
   pub fn tick(&mut self) {
+    if self
+      .pause_deadline
+      .is_some_and(|due| std::time::Instant::now() >= due)
+    {
+      self.show_next_pause_step();
+    }
     if self.animated && self.playing {
       self.advance_animation();
     } else if self.picture_animation.is_some() {
@@ -5485,6 +5535,80 @@ mod tests {
     );
   }
 
+  /// A button whose action reveals an answer, pauses, then clears it (an
+  /// interval-training quiz shape) must show the answer while the pause
+  /// runs instead of blocking the UI and only showing the cleared result,
+  /// and a `While[play, …; Pause[…]]` loop must play step by step until a
+  /// "stop" button ends it rather than hanging the Studio.
+  #[test]
+  fn button_action_pauses_show_each_step_on_the_timer() {
+    let code = r#"Manipulate[
+      Column[{answer}],
+      {{answer, ""}, ControlType -> None},
+      {{play, False}, ControlType -> None},
+      Button["reveal", EmitSound[Sound[SoundNote[0, 0.1]]]; answer = "fifth";
+        Pause[3]; answer = ""],
+      Button["loop", play = True; While[play, answer = answer <> "x"; Pause[1]]],
+      Button["stop", play = False]
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert_eq!(state.error, None);
+    let value = |state: &ManipulateState, name: &str| {
+      state
+        .state
+        .iter()
+        .find(|(n, _)| n == name)
+        .map(|(_, v)| v.clone())
+        .unwrap_or_default()
+    };
+    let action = |state: &ManipulateState, label: &str| {
+      state
+        .controls
+        .iter()
+        .find_map(|c| match c {
+          ControlState::Button {
+            label: l, action, ..
+          } if l == label => Some(action.clone()),
+          _ => None,
+        })
+        .expect("button")
+    };
+
+    // Pressing "reveal" returns at once, showing the answer (and handing
+    // over the note) while the pause runs on the widget's timer.
+    let started = std::time::Instant::now();
+    state.apply_button_action(&action(&state, "reveal"));
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    assert_eq!(value(&state, "answer"), "\"fifth\"");
+    assert!(state.emitted_sound.take().is_some());
+    assert!(state.wants_tick(), "the pending step needs the timer");
+    // Before the pause is over a tick changes nothing.
+    state.tick();
+    assert_eq!(value(&state, "answer"), "\"fifth\"");
+    // Once it is over, the answer is cleared and nothing is pending.
+    state.pause_deadline = Some(std::time::Instant::now());
+    state.tick();
+    assert_eq!(value(&state, "answer"), "\"\"");
+    assert_eq!(state.pause_deadline, None);
+    assert!(!state.wants_tick());
+
+    // A loop only "stop" can end plays step by step; pressing "stop" drops
+    // the remaining steps and keeps what is shown.
+    state.apply_button_action(&action(&state, "loop"));
+    assert_eq!(value(&state, "play"), "True");
+    assert_eq!(value(&state, "answer"), "\"x\"");
+    state.pause_deadline = Some(std::time::Instant::now());
+    state.tick();
+    assert_eq!(value(&state, "answer"), "\"xx\"");
+    state.apply_button_action(&action(&state, "stop"));
+    assert_eq!(value(&state, "play"), "False");
+    assert_eq!(value(&state, "answer"), "\"xx\"");
+    assert_eq!(state.pause_steps.len(), 0);
+    assert!(!state.wants_tick());
+  }
+
   /// A pad of note buttons generated with `Map` whose action is
   /// `EmitSound[Sound[SoundNote[…]]]` (a "name that pitch" quiz shape):
   /// pressing one must hand its synthesized audio to the host instead of
@@ -5572,6 +5696,46 @@ mod tests {
     .expect("valid base64");
     // 3 notes × 0.25s at 8000 Hz, 16-bit mono.
     assert_eq!(bytes.len(), 44 + 3 * 2000 * 2);
+  }
+
+  /// A "play" button inside a `DynamicModule` body that emits
+  /// `Play[{left, right}, …]` built from the module's locals (a binaural
+  /// beat: a slightly different tone in each ear) hands the host a
+  /// two-channel WAV. Regression: the channel list was sampled as one
+  /// mono signal, so both ears heard the same thing.
+  #[test]
+  fn button_emitting_two_function_play_exposes_stereo_audio() {
+    let code = r#"Manipulate[DynamicModule[{wl, wr},
+      wl = 2 Pi f; wr = 2 Pi (f + df);
+      Column[{
+        Button["listen", If[split,
+          EmitSound[Play[{Sin[wl t], Sin[wr t]}, {t, 0, 1/2}]],
+          EmitSound[Play[Sin[wl t] + Sin[wr t], {t, 0, 1/2}]]]],
+        Plot[{Sin[wl t], Sin[wr t]}, {t, 0, 1/df}]}]],
+      {{f, 200}, 20, 1000}, {{df, 8}, 1, 20}, {{split, True}, {True, False}}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert_eq!(state.error, None, "build must not report an error");
+    let wav_channels = |state: &mut ManipulateState| {
+      let action = state.button_regions[0].action.clone();
+      state.apply_button_action(&action);
+      let audio = state
+        .emitted_sound
+        .take()
+        .expect("button should emit audio");
+      let bytes = base64::Engine::decode(
+        &base64::engine::general_purpose::STANDARD,
+        &audio.base64,
+      )
+      .expect("valid base64");
+      (u16::from_le_bytes([bytes[22], bytes[23]]), bytes.len())
+    };
+    // 0.5 s at 8000 Hz, 16-bit, one channel per ear.
+    assert_eq!(wav_channels(&mut state), (2, 44 + 4000 * 2 * 2));
+    // With the stereo checkbox off, the summed tone is mono.
+    assert!(state.select_discrete_index(2, 1));
+    assert_eq!(wav_channels(&mut state), (1, 44 + 4000 * 2));
   }
 
   /// A body that evaluates to a `Sound` (optionally wrapped in `Magnify`)
@@ -7266,6 +7430,41 @@ mod tests {
     assert!(
       !state.control_is_enabled[loc],
       "Enabled -> !frozen must disable the locator"
+    );
+  }
+
+  /// A hidden point dragged by a `LocatorPane` in the body follows the
+  /// pane's own `Enabled` option: while it is `False` (another view of the
+  /// Demonstration is shown) the point cannot be moved. Regression check
+  /// from a scheduled QA run against a randomly sampled Demonstration;
+  /// this is a self-authored, construct-equivalent example.
+  #[test]
+  fn body_locator_pane_enabled_option_gates_its_point() {
+    let code = r#"Manipulate[
+      LocatorPane[Dynamic[p],
+        Dynamic[Graphics[{Point[p]}, PlotRange -> {{0, 1}, {0, 1}}]],
+        {{0, 0}, {1, 1}}, Enabled -> If[view == 1, True, False]],
+      {{view, 1, ""}, {1 -> "pick", 2 -> "result"}},
+      {{p, {0.2, 0.3}}, {0, 0}, {1, 1}, None}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert!(state.error.is_none(), "{:?}", state.error);
+    let p = state
+      .controls
+      .iter()
+      .position(
+        |c| matches!(c, ControlState::Slider2D { name, .. } if name == "p"),
+      )
+      .expect("the dragged point becomes a 2D control");
+    assert!(state.control_is_enabled[p], "view 1 lets the point move");
+
+    state.apply_button_action("view = 2");
+    assert!(state.error.is_none(), "{:?}", state.error);
+    assert!(
+      !state.control_is_enabled[p],
+      "Enabled -> False on the pane must freeze the point"
     );
   }
 
@@ -11297,6 +11496,73 @@ mod tests {
     assert_eq!(ok, "True", "path length {total}");
   }
 
+  /// A grid editor whose picture is a `Dynamic[EventHandler[Dynamic[…],
+  /// {"MouseClicked" :> …}]]` laid out in a `Column` inside a
+  /// `DynamicModule` whose body sets up its (uninitialized) local
+  /// association first: clicking a cell of the `ArrayPlot` must run the
+  /// action with `MousePosition["Graphics"]` at the pointer, toggling that
+  /// cell. The toggle must survive the redraw and a change of a control
+  /// read only inside the `Dynamic`, while a control the setup reads
+  /// (even one laid out in a `Row` of `Control`s) rebuilds the module,
+  /// starting the grid over.
+  #[test]
+  fn event_handler_in_dynamic_module_column_toggles_cells() {
+    let code = r#"Manipulate[
+      DynamicModule[{cell = {1, 1}, info},
+        info = <|"m" -> Table[1, {h}, {w}]|>;
+        Column[{
+          Dynamic[EventHandler[
+            Dynamic[ArrayPlot[info["m"], Mesh -> mesh, ImageSize -> 200]],
+            {"MouseClicked" :> (
+              cell = With[{q = Ceiling /@ MousePosition["Graphics"]},
+                {h - Last[q] + 1, First[q]}];
+              info["m"] = ReplacePart[info["m"],
+                cell -> 1 - info["m"][[First[cell], Last[cell]]]])}]]}]],
+      Row[{Control@{{w, 4}, Range[3, 6]}, Spacer[10],
+        Control@{{h, 3}, Range[2, 5]}}],
+      {{mesh, True}, {True, False}}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    assert!(state.error.is_none(), "body failed: {:?}", state.error);
+    let region = state.mouse_region.clone().expect("a mouse region");
+    assert_eq!(region.frames.len(), 1, "the grid's drawing area");
+    let grid = |state: &ManipulateState| {
+      let info = state
+        .state
+        .iter()
+        .find(|(n, _)| n == "info")
+        .map(|(_, v)| v.clone())
+        .expect("the module's local is widget state");
+      woxi::interpret(&format!("{info}[\"m\"]")).unwrap()
+    };
+    assert_eq!(grid(&state), "{{1, 1, 1, 1}, {1, 1, 1, 1}, {1, 1, 1, 1}}");
+    let svg_before = state.current_svg().unwrap().to_string();
+
+    // Click the second cell of the bottom row.
+    let (px, py) = pixel_of(&region, 1.5, 0.5);
+    state.mouse_moved(px, py);
+    state.mouse_down();
+    state.mouse_up();
+    assert!(state.error.is_none(), "click failed: {:?}", state.error);
+    assert_eq!(grid(&state), "{{1, 1, 1, 1}, {1, 1, 1, 1}, {1, 0, 1, 1}}");
+    assert_ne!(state.current_svg().unwrap(), svg_before, "redrawn");
+
+    // A control read only inside the `Dynamic` keeps the grid.
+    assert!(state.select_discrete(2, "False"));
+    state.reevaluate();
+    assert_eq!(grid(&state), "{{1, 1, 1, 1}, {1, 1, 1, 1}, {1, 0, 1, 1}}");
+
+    // A control the setup reads (laid out in a `Row`) rebuilds the module.
+    assert!(state.select_discrete(0, "5"));
+    state.reevaluate();
+    assert_eq!(
+      grid(&state),
+      "{{1, 1, 1, 1, 1}, {1, 1, 1, 1, 1}, {1, 1, 1, 1, 1}}"
+    );
+  }
+
   /// `Button[Graphics[…], action]` cells (the shape of a tic-tac-toe style
   /// Demonstration): every enabled cell must be a pressable region of the
   /// picture, pressing one runs that cell's own action on the widget state,
@@ -14579,6 +14845,38 @@ mod slider_image_size_tests {
         ("n", Some(120.0)),
         ("m", Some(90.0)),
         ("p", None),
+      ]
+    );
+  }
+
+  /// A `VerticalSlider`'s `ImageSize` sets the length of its track: the
+  /// height of a `{w, h}` pair (a horizontal slider takes the width), or a
+  /// named or scalar size as is; without one there is no fixed length.
+  #[test]
+  fn vertical_slider_image_size_sets_the_track_length() {
+    let state = build(
+      r#"Manipulate[{u, v, w, x},
+        {{u, 3, "pair"}, 1, 9, 1, ControlType -> VerticalSlider,
+          ImageSize -> {20, 150}},
+        {{v, 3, "named"}, 1, 9, 1, ControlType -> VerticalSlider,
+          ImageSize -> Small},
+        {{w, 3, "plain"}, 1, 9, 1, ControlType -> VerticalSlider},
+        {{x, 3, "flat"}, 1, 9, 1, ImageSize -> {150, 20}}]"#,
+    );
+    assert_eq!(state.error, None, "build must not report an error");
+    let widths: Vec<(&str, Option<f32>)> = state
+      .controls
+      .iter()
+      .zip(&state.control_width)
+      .map(|(c, w)| (c.name(), *w))
+      .collect();
+    assert_eq!(
+      widths,
+      vec![
+        ("u", Some(150.0)),
+        ("v", Some(100.0)),
+        ("w", None),
+        ("x", Some(150.0)),
       ]
     );
   }

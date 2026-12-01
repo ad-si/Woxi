@@ -26,13 +26,18 @@ use crate::functions::plot::evaluate_at_point;
 /// `SampleRate` wolframscript uses for `Play` (8000 samples per second).
 const SAMPLE_RATE: u32 = 8000;
 
+/// Sampled audio: one amplitude list per channel (all of equal length; a
+/// single list for mono, left then right for stereo).
+pub type Channels = Vec<Vec<f64>>;
+
 /// Collect every playable segment reachable inside a `Sound` expression into
-/// concrete amplitude samples plus a sample rate, recursing through nested
-/// lists (so `Sound[{Play[…], Play[…]}]` yields both segments in order).
-/// Recognizes `Play[f, {t, tmin, tmax}, opts…]` (synthesized, honoring
-/// `SampleRate -> r`) and `SampledSoundList[{samples…}, rate]` (produced by
+/// concrete per-channel amplitude samples plus a sample rate, recursing
+/// through nested lists (so `Sound[{Play[…], Play[…]}]` yields both segments
+/// in order). Recognizes `Play[f, {t, tmin, tmax}, opts…]` (synthesized,
+/// honoring `SampleRate -> r`; `Play[{f1, f2, …}, …]` gives one channel per
+/// function) and `SampledSoundList[{samples…}, rate]` (produced by
 /// `ListPlay`).
-fn collect_segments(expr: &Expr, out: &mut Vec<(Vec<f64>, u32)>) {
+fn collect_segments(expr: &Expr, out: &mut Vec<(Channels, u32)>) {
   match expr {
     Expr::FunctionCall { name, .. } if name == "Play" => {
       if let Some(seg) = sample_play(expr) {
@@ -40,13 +45,13 @@ fn collect_segments(expr: &Expr, out: &mut Vec<(Vec<f64>, u32)>) {
       }
     }
     Expr::FunctionCall { name, args } if name == "SampledSoundList" => {
-      if let Some(seg) = sample_sampled_sound_list(args) {
-        out.push(seg);
+      if let Some((samples, rate)) = sample_sampled_sound_list(args) {
+        out.push((vec![samples], rate));
       }
     }
     Expr::FunctionCall { name, args } if name == "SampledSoundFunction" => {
-      if let Some(seg) = sample_sampled_sound_function(args) {
-        out.push(seg);
+      if let Some((samples, rate)) = sample_sampled_sound_function(args) {
+        out.push((vec![samples], rate));
       }
     }
     Expr::FunctionCall { args, .. } => {
@@ -432,10 +437,12 @@ fn sample_sampled_sound_function(args: &[Expr]) -> Option<(Vec<f64>, u32)> {
 
 /// Sample a single `Play[f, {t, tmin, tmax}, opts…]` segment into amplitude
 /// values clipped to [-1, 1], together with the rate it was sampled at.
+/// `Play[{f1, f2, …}, …]` samples one channel per function (left first, as
+/// in Wolfram, so `Play[{f, g}, …]` is a stereo sound).
 /// A `SampleRate -> r` option overrides the 8000 Hz default. Returns `None`
 /// when the iterator is malformed or the amplitude cannot be evaluated to a
 /// number anywhere on the interval.
-fn sample_play(play: &Expr) -> Option<(Vec<f64>, u32)> {
+fn sample_play(play: &Expr) -> Option<(Channels, u32)> {
   let Expr::FunctionCall { name, args } = play else {
     return None;
   };
@@ -463,12 +470,34 @@ fn sample_play(play: &Expr) -> Option<(Vec<f64>, u32)> {
     return None;
   }
 
-  let body = &args[0];
   let count = ((tmax - tmin) * rate as f64).round() as usize;
   if count == 0 {
     return None;
   }
+  let bodies = match &args[0] {
+    Expr::List(items) if !items.is_empty() => items.iter().collect(),
+    body => vec![body],
+  };
+  let mut channels = Vec::with_capacity(bodies.len());
+  let mut any_finite = false;
+  for body in bodies {
+    let (samples, finite) = sample_channel(body, var, tmin, rate, count);
+    any_finite |= finite;
+    channels.push(samples);
+  }
+  any_finite.then_some((channels, rate))
+}
 
+/// Sample one channel's amplitude `body` (a function of `var`) at `count`
+/// points spaced `1/rate` apart after `tmin`, and whether any sample was a
+/// finite number.
+fn sample_channel(
+  body: &Expr,
+  var: &str,
+  tmin: f64,
+  rate: u32,
+  count: usize,
+) -> (Vec<f64>, bool) {
   let mut samples = Vec::with_capacity(count);
   let mut any_finite = false;
   for i in 0..count {
@@ -485,14 +514,16 @@ fn sample_play(play: &Expr) -> Option<(Vec<f64>, u32)> {
     // wolframscript clips amplitudes to [-1, 1] before quantizing.
     samples.push(amp.clamp(-1.0, 1.0));
   }
-  any_finite.then_some((samples, rate))
+  (samples, any_finite)
 }
 
 /// Sample every `Play` segment inside a `Sound` (or bare `Play`) expression
 /// into amplitude values clipped to [-1, 1], concatenated in order. Returns
-/// the samples together with the sample rate in Hz, or `None` when the
-/// expression contains no samplable `Play` segment.
-pub fn sound_to_samples(sound_expr: &Expr) -> Option<(Vec<f64>, u32)> {
+/// the per-channel samples together with the sample rate in Hz, or `None`
+/// when the expression contains no samplable `Play` segment. When the
+/// segments have different channel counts, the narrower ones are spread
+/// over all channels (a mono segment in a stereo sound plays on both sides).
+pub fn sound_to_channels(sound_expr: &Expr) -> Option<(Channels, u32)> {
   // `Sound[primitives, dur]` / `Sound[primitives, {tmin, tmax}]` rescales
   // the time of its primitives so that together they fill that span.
   let (primitives, span) = match sound_expr {
@@ -512,7 +543,7 @@ pub fn sound_to_samples(sound_expr: &Expr) -> Option<(Vec<f64>, u32)> {
     // the notes (see below).
     let segments_len: f64 = segments
       .iter()
-      .map(|(s, r)| s.len() as f64 / f64::from(*r))
+      .map(|(s, r)| frame_count(s) as f64 / f64::from(*r))
       .sum();
     let notes_len = notes
       .iter()
@@ -524,7 +555,9 @@ pub fn sound_to_samples(sound_expr: &Expr) -> Option<(Vec<f64>, u32)> {
       // Sampled data is played faster or slower; notes keep their pitch
       // and only have their onsets and lengths scaled.
       for (seg, _) in &mut segments {
-        *seg = stretch_samples(seg, factor);
+        for channel in seg {
+          *channel = stretch_samples(channel, factor);
+        }
       }
       for note in &mut notes {
         note.start *= factor;
@@ -533,8 +566,8 @@ pub fn sound_to_samples(sound_expr: &Expr) -> Option<(Vec<f64>, u32)> {
       leading_silence = tmin;
     }
   }
-  if let Some(seg) = synthesize_notes(&notes) {
-    segments.push(seg);
+  if let Some((samples, rate)) = synthesize_notes(&notes) {
+    segments.push((vec![samples], rate));
   }
   if segments.is_empty() {
     return None;
@@ -542,12 +575,44 @@ pub fn sound_to_samples(sound_expr: &Expr) -> Option<(Vec<f64>, u32)> {
   // Play the whole sound at the first segment's sample rate, resampling any
   // segment recorded at another rate so it keeps its duration and pitch.
   let rate = segments[0].1;
-  let mut samples =
-    vec![0.0; (leading_silence * f64::from(rate)).round() as usize];
+  let width = segments.iter().map(|(s, _)| s.len()).max().unwrap_or(1);
+  let mut channels =
+    vec![
+      vec![0.0; (leading_silence * f64::from(rate)).round() as usize];
+      width
+    ];
   for (seg, seg_rate) in &segments {
-    samples.extend_from_slice(&resample_linear(seg, *seg_rate, rate));
+    let resampled: Channels = seg
+      .iter()
+      .map(|c| resample_linear(c, *seg_rate, rate))
+      .collect();
+    append_channels(&mut channels, &resampled);
   }
-  (!samples.is_empty()).then_some((samples, rate))
+  (frame_count(&channels) > 0).then_some((channels, rate))
+}
+
+/// The number of sample frames (time steps) in `channels`.
+pub(crate) fn frame_count(channels: &[Vec<f64>]) -> usize {
+  channels.first().map_or(0, Vec::len)
+}
+
+/// Append `tail` after `channels`, widening whichever has fewer channels by
+/// repeating its channels in turn (a mono part plays on every side).
+pub(crate) fn append_channels(channels: &mut Channels, tail: &[Vec<f64>]) {
+  if tail.is_empty() {
+    return;
+  }
+  if channels.is_empty() {
+    channels.push(Vec::new());
+  }
+  let original = channels.len();
+  for i in original..tail.len() {
+    let copy = channels[i % original].clone();
+    channels.push(copy);
+  }
+  for (i, channel) in channels.iter_mut().enumerate() {
+    channel.extend_from_slice(&tail[i % tail.len()]);
+  }
 }
 
 /// The `{tmin, tmax}` span of a `Sound` time specification: a positive
@@ -623,8 +688,10 @@ const SOUND_BOX_COLUMNS: usize = 60;
 ///
 /// Returns `None` for expressions that hold no samplable sound.
 pub fn sound_svg(expr: &Expr) -> Option<String> {
-  let (samples, _) = sound_to_samples(expr)?;
-  if samples.is_empty() {
+  let (channels, _) = sound_to_channels(expr)?;
+  // The waveform of every channel drawn on top of each other.
+  let frames = frame_count(&channels);
+  if frames == 0 {
     return None;
   }
   let theme = crate::functions::graphics::theme();
@@ -674,14 +741,14 @@ pub fn sound_svg(expr: &Expr) -> Option<String> {
     "<line x1=\"{wave_left:.1}\" y1=\"{mid_y:.1}\" x2=\"{wave_right:.1}\" y2=\"{mid_y:.1}\" stroke=\"{}\" stroke-width=\"0.5\"/>\n",
     theme.framed_border,
   ));
-  let columns = SOUND_BOX_COLUMNS.min(samples.len());
+  let columns = SOUND_BOX_COLUMNS.min(frames);
   let col_width = (wave_right - wave_left) / columns as f64;
   for c in 0..columns {
-    let start = c * samples.len() / columns;
-    let end = ((c + 1) * samples.len() / columns).max(start + 1);
-    let bucket = &samples[start..end.min(samples.len())];
-    let lo = bucket.iter().copied().fold(f64::INFINITY, f64::min);
-    let hi = bucket.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let start = c * frames / columns;
+    let end = ((c + 1) * frames / columns).max(start + 1).min(frames);
+    let bucket = channels.iter().flat_map(|ch| &ch[start..end]);
+    let lo = bucket.clone().copied().fold(f64::INFINITY, f64::min);
+    let hi = bucket.copied().fold(f64::NEG_INFINITY, f64::max);
     if !lo.is_finite() || !hi.is_finite() {
       continue;
     }
@@ -749,6 +816,19 @@ pub(crate) fn samples_to_mono_wav(samples: &[f64], rate: u32) -> Vec<u8> {
   encode_wav(&pcm, 1, rate)
 }
 
+/// Quantize per-channel [-1, 1] amplitude samples to 16-bit PCM and encode
+/// them as an interleaved WAV byte stream with one channel per list.
+pub(crate) fn channels_to_wav(channels: &[Vec<f64>], rate: u32) -> Vec<u8> {
+  let frames = frame_count(channels);
+  let mut pcm = Vec::with_capacity(frames * channels.len());
+  for i in 0..frames {
+    for channel in channels {
+      pcm.push(quantize_i16(channel[i]));
+    }
+  }
+  encode_wav(&pcm, channels.len().max(1) as u16, rate)
+}
+
 /// The alert tone `Beep[]` sounds: a short 880 Hz sine burst (with a brief
 /// fade in and out so it does not click), as a base64-encoded WAV.
 pub fn beep_wav_base64() -> String {
@@ -773,21 +853,22 @@ pub fn beep_wav_base64() -> String {
 pub fn sound_to_wav_base64(sound_expr: &Expr) -> Option<String> {
   // Concatenate the segments in order (matching how Sound plays a list of
   // sounds sequentially).
-  let (samples, rate) = sound_to_samples(sound_expr)?;
-  let wav = samples_to_mono_wav(&samples, rate);
+  let (channels, rate) = sound_to_channels(sound_expr)?;
+  let wav = channels_to_wav(&channels, rate);
   Some(base64::engine::general_purpose::STANDARD.encode(&wav))
 }
 
 /// Render a playable expression into WAV bytes for `Export[…, "WAV"]`:
-/// `Sound`/`Play` synthesis is sampled and encoded (16-bit mono PCM at the
-/// sound's `SampleRate`, 8000 Hz by default, matching wolframscript);
+/// `Sound`/`Play` synthesis is sampled and encoded (16-bit PCM, one channel
+/// per `Play` function, at the sound's `SampleRate`, 8000 Hz by default,
+/// matching wolframscript);
 /// `Audio` objects whose bytes are
 /// already WAV (built from sample data, or backed by a .wav file) pass
 /// them through. Returns `None` for expressions that cannot be turned
 /// into WAV without an audio transcoder (e.g. a flac-backed `Audio`).
 pub fn expr_to_wav_bytes(expr: &Expr) -> Option<Vec<u8>> {
-  if let Some((samples, rate)) = sound_to_samples(expr) {
-    return Some(samples_to_mono_wav(&samples, rate));
+  if let Some((channels, rate)) = sound_to_channels(expr) {
+    return Some(channels_to_wav(&channels, rate));
   }
   let direct = audio_to_output(expr)
     .filter(|a| a.mime == "audio/wav" && !a.base64.is_empty())
@@ -801,18 +882,8 @@ pub fn expr_to_wav_bytes(expr: &Expr) -> Option<Vec<u8>> {
   }
   // Sample data stored as a `NumericArray` or as integers.
   let audio = crate::functions::audio_ast::parse_audio(expr)?;
-  let frames = audio.channels.first()?.len();
-  let mut pcm = Vec::with_capacity(frames * audio.channels.len());
-  for i in 0..frames {
-    for ch in &audio.channels {
-      pcm.push(quantize_i16(ch[i]));
-    }
-  }
-  Some(encode_wav(
-    &pcm,
-    audio.channels.len() as u16,
-    audio.rate.round() as u32,
-  ))
+  audio.channels.first()?;
+  Some(channels_to_wav(&audio.channels, audio.rate.round() as u32))
 }
 
 /// Default sample rate wolframscript assumes for `Audio[{samples…}]` built

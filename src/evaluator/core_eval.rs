@@ -784,6 +784,24 @@ fn evaluate_args_with_hold(
       result.push(process_held(arg)?);
     }
     Ok(maybe_splice(result))
+  } else if name == "EventHandler"
+    && args.len() >= 2
+    && crate::is_visual_mode()
+    && !crate::functions::graphics::live_mouse_events(&args[1..]).is_empty()
+  {
+    // A plot rendered as it is evaluated (`ArrayPlot`, …) is drawn here,
+    // before the display pass that records the drawing areas of an
+    // `EventHandler`'s graphics; draw it with its drawing area recorded
+    // already, so a live widget can map mouse presses over it to
+    // `MousePosition["Graphics"]`.
+    let content = crate::functions::graphics::with_plot_frame_markers(|| {
+      evaluate_argument(&args[0])
+    })?;
+    let mut result = vec![content];
+    for arg in &args[1..] {
+      result.push(evaluate_argument(arg)?);
+    }
+    Ok(result)
   } else {
     args.iter().map(evaluate_argument).collect::<Result<_, _>>()
   }
@@ -3480,7 +3498,13 @@ fn evaluate_expr_to_expr_uncached(
           match secs {
             Some(s) if s >= 0.0 => {
               if s > 0.0 {
-                pause_seconds(s)?;
+                // A front end recording the evaluation (a Woxi Studio button
+                // action) replays the pause on its own timer instead.
+                match crate::record_pause(s) {
+                  None => pause_seconds(s)?,
+                  Some(true) => {}
+                  Some(false) => return Err(InterpreterError::Abort),
+                }
               }
               // A pause is where a socket handler gets its turn: it runs on
               // this thread, so it can only fire where evaluation stops to
@@ -4681,7 +4705,9 @@ fn evaluate_expr_to_expr_uncached(
               // Two graphs are equal only when they are the same graph.
               false
             } else if let Some(ord) =
-              crate::functions::quantity_ast::try_quantity_compare(left, right)
+              crate::functions::quantity_ast::try_quantity_comparison(
+                left, right,
+              )
             {
               ord == std::cmp::Ordering::Equal
             } else if let Some(equal) =
@@ -4802,7 +4828,9 @@ fn evaluate_expr_to_expr_uncached(
                 |l: f64, r: f64| machine_tolerant_equal(left, right, l, r);
               l < r && !tol_eq(l, r)
             } else if let Some(ord) =
-              crate::functions::quantity_ast::try_quantity_compare(left, right)
+              crate::functions::quantity_ast::try_quantity_comparison(
+                left, right,
+              )
             {
               ord == std::cmp::Ordering::Less
             } else {
@@ -4825,7 +4853,9 @@ fn evaluate_expr_to_expr_uncached(
                 |l: f64, r: f64| machine_tolerant_equal(left, right, l, r);
               l <= r || tol_eq(l, r)
             } else if let Some(ord) =
-              crate::functions::quantity_ast::try_quantity_compare(left, right)
+              crate::functions::quantity_ast::try_quantity_comparison(
+                left, right,
+              )
             {
               ord != std::cmp::Ordering::Greater
             } else {
@@ -4847,7 +4877,9 @@ fn evaluate_expr_to_expr_uncached(
                 |l: f64, r: f64| machine_tolerant_equal(left, right, l, r);
               l > r && !tol_eq(l, r)
             } else if let Some(ord) =
-              crate::functions::quantity_ast::try_quantity_compare(left, right)
+              crate::functions::quantity_ast::try_quantity_comparison(
+                left, right,
+              )
             {
               ord == std::cmp::Ordering::Greater
             } else {
@@ -4869,7 +4901,9 @@ fn evaluate_expr_to_expr_uncached(
                 |l: f64, r: f64| machine_tolerant_equal(left, right, l, r);
               l >= r || tol_eq(l, r)
             } else if let Some(ord) =
-              crate::functions::quantity_ast::try_quantity_compare(left, right)
+              crate::functions::quantity_ast::try_quantity_comparison(
+                left, right,
+              )
             {
               ord != std::cmp::Ordering::Less
             } else {

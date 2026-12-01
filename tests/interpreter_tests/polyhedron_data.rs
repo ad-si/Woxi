@@ -1961,4 +1961,73 @@ mod polyhedron_data_tests {
        {2, 8, 11}, {5, 8, 2}}"
     );
   }
+
+  // `{name, "C3"}` turns the solid so a 3-fold axis is the z axis while
+  // keeping the base solid's vertex order and faces: a dodecahedron vertex
+  // lands on +z, and the turn preserves every vertex-to-vertex distance.
+  #[test]
+  fn polyhedron_data_dodecahedron_c3_orientation() {
+    assert_eq!(
+      interpret(
+        r#"PolyhedronData[{"Dodecahedron", "C3"}, "VertexCoordinates"][[1]]"#
+      )
+      .unwrap(),
+      "{0, 0, (Sqrt[3] + Sqrt[15])/4}"
+    );
+    assert_eq!(
+      interpret(
+        r#"v = N[PolyhedronData[{"Dodecahedron", "C3"}, "VertexCoordinates"]];
+           w = N[PolyhedronData["Dodecahedron", "VertexCoordinates"]];
+           {Length[v], Chop[Max[Abs[v . Transpose[v] - w . Transpose[w]]]],
+            Chop[Max[Abs[Total[v]]]], Union[Round[v[[All, 3]], 0.001]]}"#
+      )
+      .unwrap(),
+      "{20, 0, 0, {-1.401, -1.044, -0.467, 0.467, 1.044, 1.401}}"
+    );
+    assert_eq!(
+      interpret(
+        r#"PolyhedronData[{"Dodecahedron", "C3"}, "FaceIndices"] ===
+             PolyhedronData["Dodecahedron", "FaceIndices"]"#
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  // The "Faces" complex of an oriented solid is built from its own turned
+  // vertices, with unit edges, and its metric properties are the base's.
+  #[test]
+  fn polyhedron_data_oriented_faces_and_metrics() {
+    assert_eq!(
+      interpret(
+        r#"gc = PolyhedronData[{"Dodecahedron", "C3"}, "Faces"];
+           {Head[gc], Dimensions[gc[[1]]], Length[gc[[2, 1]]],
+            Union[Round[Flatten[Map[
+              Norm[gc[[1, #[[1]]]] - gc[[1, #[[2]]]]] &,
+              Partition[#, 2, 1, 1] & /@ gc[[2, 1]], {2}]], 10.^-6]],
+            gc[[1, 1]]}"#
+      )
+      .unwrap(),
+      "{GraphicsComplex, {20, 3}, 12, {1.}, {0, 0, (Sqrt[3] + Sqrt[15])/4}}"
+    );
+    assert_eq!(
+      interpret(
+        r#"Table[PolyhedronData[{"Dodecahedron", "C3"}, p] ===
+             PolyhedronData["Dodecahedron", p],
+           {p, {"Volume", "Circumradius", "EdgeCount", "EdgeIndices"}}]"#
+      )
+      .unwrap(),
+      "{True, True, True, True}"
+    );
+  }
+
+  // An axis the solid has no stored orientation for stays unevaluated.
+  #[test]
+  fn polyhedron_data_unknown_orientation_unevaluated() {
+    assert_eq!(
+      interpret(r#"PolyhedronData[{"Dodecahedron", "C7"}, "VertexCount"]"#)
+        .unwrap(),
+      "PolyhedronData[{Dodecahedron, C7}, VertexCount]"
+    );
+  }
 }

@@ -146,7 +146,7 @@ pub(super) fn ndsolve_complex_split(
     Expr::List(new_unknowns.into()),
     args[2].clone(),
   ];
-  let Some(Expr::List(ref solutions)) = ndsolve_system(&split_args, None)?
+  let Some(Expr::List(ref solutions)) = ndsolve_system(&split_args, None, &[])?
   else {
     return Ok(None);
   };

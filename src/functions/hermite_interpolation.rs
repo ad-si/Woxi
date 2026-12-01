@@ -302,6 +302,56 @@ pub fn evaluate(
   Ok(piece_value(piece, &x, derivative).map(Field::into_expr))
 }
 
+/// [`evaluate`] at a machine `x` inside the data, for rows already sorted
+/// by a machine coordinate (as [`build`] and `NDSolve` store them): the
+/// interval is found by bisection and only the rows around it are read, so
+/// sampling a long `NDSolve` solution does not copy its whole table for
+/// every point. `None` when the data does not have that form or `x` lies
+/// outside it, leaving the general path to handle (and warn about) it.
+pub fn evaluate_sorted_machine(
+  data: &[Expr],
+  order: usize,
+  derivative: usize,
+  x: f64,
+) -> Option<f64> {
+  let coord = |item: &Expr| -> Option<f64> {
+    let Expr::List(parts) = item else {
+      return None;
+    };
+    match parts.first()? {
+      Expr::List(c) => match c.as_slice() {
+        [Expr::Real(v)] => Some(*v),
+        _ => None,
+      },
+      _ => None,
+    }
+  };
+  let n = data.len();
+  if n < 2 || !x.is_finite() {
+    return None;
+  }
+  let (first, last) = (coord(&data[0])?, coord(&data[n - 1])?);
+  if !(first..=last).contains(&x) {
+    return None;
+  }
+  // The first interval [i, i + 1] with x <= x_{i+1}, as in `stencil`.
+  let idx = data[1..]
+    .partition_point(|item| coord(item).is_some_and(|c| c < x))
+    .min(n - 2);
+  // Each row adds at least one condition, so the stencil never reaches
+  // further than `order + 1` rows to either side.
+  let lo = idx.saturating_sub(order + 1);
+  let hi = (idx + order + 3).min(n);
+  let window = &data[lo..hi];
+  let xs: Vec<f64> = window.iter().map(coord).collect::<Option<_>>()?;
+  if xs.windows(2).any(|w| w[0] > w[1]) {
+    return None;
+  }
+  let rows = parse_rows(window)?;
+  let piece = &rows[stencil(&rows, &xs, x, order)];
+  piece_value(piece, &x, derivative)
+}
+
 /// `"Domain"`, `"Grid"`, `"ValuesOnGrid"`, `"Coordinates"` and
 /// `"InterpolationOrder"`.
 pub fn property(rows: &[Row], order: usize, prop: &str) -> Option<Expr> {
