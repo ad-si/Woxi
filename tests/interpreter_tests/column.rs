@@ -1790,6 +1790,32 @@ mod typeset_row_items_in_text_face {
     }
   }
 
+  /// A one-line text `Row` under a form wrapper (`TraditionalForm[Row[…]]`)
+  /// is the same line of text as the bare `Row`, so a column mixing both
+  /// stacks them all at one pitch instead of setting the wrapped rows apart
+  /// like pictures.
+  #[test]
+  fn form_wrapped_text_rows_stack_like_bare_rows() {
+    clear_state();
+    for form in ["TraditionalForm", "StandardForm"] {
+      for wrap in ["", "Text@"] {
+        let wrapped = interpret(&format!(
+          r#"ExportString[{wrap}Style[Column[{{{form}[Row[{{"(", "a", " + ", "b", ")"}}]], {form}[Row[{{"c", " = ", 3}}]], Row[{{"d", " + ", "e"}}]}}], 24], "SVG"]"#
+        ))
+        .unwrap();
+        let bare = interpret(&format!(
+          r#"ExportString[{wrap}Style[Column[{{Row[{{"(", "a", " + ", "b", ")"}}], Row[{{"c", " = ", 3}}], Row[{{"d", " + ", "e"}}]}}], 24], "SVG"]"#
+        ))
+        .unwrap();
+        assert_eq!(
+          root_height(&wrapped),
+          root_height(&bare),
+          "{form} {wrap}: {wrapped}"
+        );
+      }
+    }
+  }
+
   /// The x positions of the `<text>` elements holding exactly `label`,
   /// with the offsets of the nested `<svg>` boxes they sit in added up.
   fn text_left_edges(svg: &str, label: &str) -> Vec<f64> {
