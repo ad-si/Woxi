@@ -17498,6 +17498,25 @@ pub(crate) fn frame_edge_paints(
   gray: RGBColor,
   label_gray: RGBColor,
 ) -> [FrameEdgePaint; 4] {
+  frame_edge_paints_for(
+    &opts.frame_styles,
+    &opts.frame_ticks_styles,
+    opts.label_style.and_then(|s| s.color),
+    gray,
+    label_gray,
+  )
+}
+
+/// [`frame_edge_paints`] from the per-edge `FrameStyle` and
+/// `FrameTicksStyle` and the `LabelStyle` color alone, for plots (density
+/// and contour plots) that keep their options apart from `PlotOptions`.
+pub(crate) fn frame_edge_paints_for(
+  frame_styles: &[Option<SeriesStyle>; 4],
+  frame_ticks_styles: &[Option<SeriesStyle>; 4],
+  label_color: Option<WoxiColor>,
+  gray: RGBColor,
+  label_gray: RGBColor,
+) -> [FrameEdgePaint; 4] {
   let rgb = |c: WoxiColor| {
     let (r, g, b) = color_to_rgb8(c);
     RGBColor(r, g, b)
@@ -17507,8 +17526,8 @@ pub(crate) fn frame_edge_paints(
   // (as the field plots' frames already are).
   let default_width = RESOLUTION_SCALE / 2;
   std::array::from_fn(|edge| {
-    let frame = opts.frame_styles[edge].as_ref();
-    let ticks = opts.frame_ticks_styles[edge].as_ref();
+    let frame = frame_styles[edge].as_ref();
+    let ticks = frame_ticks_styles[edge].as_ref();
     let frame_color = frame.and_then(|s| s.color);
     let tick_color = ticks.and_then(|s| s.color).or(frame_color);
     let line_width =
@@ -17521,9 +17540,7 @@ pub(crate) fn frame_edge_paints(
         .and_then(|s| s.thickness)
         .or(frame.and_then(|s| s.thickness))
         .map_or(default_width, width) as f64,
-      label: tick_color
-        .or(opts.label_style.and_then(|s| s.color))
-        .map_or(label_gray, rgb),
+      label: tick_color.or(label_color).map_or(label_gray, rgb),
     }
   })
 }

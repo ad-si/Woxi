@@ -494,6 +494,12 @@ struct DensityContourOptions {
   /// `LabelStyle -> 16` / `LabelStyle -> {Red, 12}`: the style of the tick
   /// and frame labels.
   label_style: Option<crate::functions::plot::LabelStyleSpec>,
+  /// `FrameStyle` per frame edge (bottom, left, top, right): the style of
+  /// the edge, its tick marks and its tick labels.
+  frame_styles: [Option<crate::functions::plot::SeriesStyle>; 4],
+  /// `FrameTicksStyle` per frame edge (bottom, left, top, right): the
+  /// style of its tick marks and tick labels, over the `FrameStyle`.
+  frame_ticks_styles: [Option<crate::functions::plot::SeriesStyle>; 4],
   /// `ImagePadding`: the (left, right, bottom, top) sides given
   /// explicitly, in points; `None` sides stay automatic.
   image_padding: [Option<f64>; 4],
@@ -777,6 +783,10 @@ fn parse_density_contour_options(
   let mut label_style_sources: [Option<crate::functions::plot::LabelStyleSpec>;
     2] = [None, None];
   let mut frame_ticks = crate::functions::plot::FrameEdgeTicks::defaults();
+  let mut frame_styles: [Option<crate::functions::plot::SeriesStyle>; 4] =
+    Default::default();
+  let mut frame_ticks_styles: [Option<crate::functions::plot::SeriesStyle>; 4] =
+    Default::default();
   let mut image_padding = [None; 4];
   let mut frame = true;
   let mut axes = [false; 2];
@@ -944,6 +954,14 @@ fn parse_density_contour_options(
           label_style_sources[1] =
             crate::functions::plot::LabelStyleSpec::parse(replacement);
         }
+        "FrameStyle" => {
+          frame_styles =
+            crate::functions::plot::parse_frame_edge_styles(replacement);
+        }
+        "FrameTicksStyle" => {
+          frame_ticks_styles =
+            crate::functions::plot::parse_frame_edge_styles(replacement);
+        }
         // `Frame -> None` draws no frame, like `Frame -> False`.
         "Frame" => {
           let val = evaluate_expr_to_expr(replacement)
@@ -1036,6 +1054,8 @@ fn parse_density_contour_options(
       label_style_sources[0],
     ),
     frame_ticks,
+    frame_styles,
+    frame_ticks_styles,
     image_padding,
     frame,
     axes,
@@ -1633,18 +1653,53 @@ fn push_field_frame(
   );
   let sf = f64::from(RESOLUTION_SCALE);
   let (_, gray, _, label_fill, _) = plot_theme();
-  let label_fill = opts.label_style.and_then(|s| s.color).map_or_else(
-    || label_fill.to_string(),
-    super::graphics::Color::to_svg_rgb,
+  let label_gray = crate::functions::plot::theme_label_rgb();
+  // Each edge in its own `FrameStyle` / `FrameTicksStyle`, as in `Plot`;
+  // without either, the theme's gray line and darker labels.
+  let paints = crate::functions::plot::frame_edge_paints_for(
+    &opts.frame_styles,
+    &opts.frame_ticks_styles,
+    opts.label_style.and_then(|s| s.color),
+    RGBColor(gray.0, gray.1, gray.2),
+    label_gray,
   );
-  let color = format!("#{:02X}{:02X}{:02X}", gray.0, gray.1, gray.2);
+  let hex = |c: RGBColor| format!("#{:02X}{:02X}{:02X}", c.0, c.1, c.2);
+  let label_fills: [String; 4] = std::array::from_fn(|edge| {
+    let styled = opts.frame_ticks_styles[edge]
+      .as_ref()
+      .and_then(|s| s.color)
+      .or(opts.frame_styles[edge].as_ref().and_then(|s| s.color));
+    if styled.is_some() {
+      hex(paints[edge].label)
+    } else {
+      opts.label_style.and_then(|s| s.color).map_or_else(
+        || label_fill.to_string(),
+        super::graphics::Color::to_svg_rgb,
+      )
+    }
+  });
+  let opacity_attr = |edge: usize| {
+    opts.frame_styles[edge]
+      .as_ref()
+      .and_then(|s| s.opacity)
+      .map_or(String::new(), |a| format!(" stroke-opacity=\"{a}\""))
+  };
   let (fx, fy, fw, fh) = layout.frame;
   let (fx, fy, fw, fh) = (fx * sf, fy * sf, fw * sf, fh * sf);
-  let stroke = FRAME_STROKE * sf;
   let mut out = String::new();
-  let mut line = |x1: f64, y1: f64, x2: f64, y2: f64| {
+  let mut line = |edge: usize,
+                  mark: bool,
+                  (x1, y1): (f64, f64),
+                  (x2, y2): (f64, f64)| {
+    let paint = &paints[edge];
+    let (color, stroke) = if mark {
+      (hex(paint.mark), paint.mark_width)
+    } else {
+      (hex(paint.line), f64::from(paint.line_width))
+    };
+    let opacity = opacity_attr(edge);
     out.push_str(&format!(
-      "<line x1=\"{x1:.1}\" y1=\"{y1:.1}\" x2=\"{x2:.1}\" y2=\"{y2:.1}\" stroke=\"{color}\" stroke-width=\"{stroke:.1}\"/>\n"
+      "<line x1=\"{x1:.1}\" y1=\"{y1:.1}\" x2=\"{x2:.1}\" y2=\"{y2:.1}\" stroke=\"{color}\" stroke-width=\"{stroke:.1}\"{opacity}/>\n"
     ));
   };
   let xf = |v: f64| {
@@ -1655,20 +1710,34 @@ fn push_field_frame(
   };
   let [bottom, left, top, right] = &layout.edges;
   for &(v, len) in &bottom.marks {
-    line(xf(v), fy + fh, xf(v), fy + fh - len * sf);
+    line(0, true, (xf(v), fy + fh), (xf(v), fy + fh - len * sf));
   }
   for &(v, len) in &top.marks {
-    line(xf(v), fy, xf(v), fy + len * sf);
+    line(2, true, (xf(v), fy), (xf(v), fy + len * sf));
   }
   for &(v, len) in &left.marks {
-    line(fx, yf(v), fx + len * sf, yf(v));
+    line(1, true, (fx, yf(v)), (fx + len * sf, yf(v)));
   }
   for &(v, len) in &right.marks {
-    line(fx + fw, yf(v), fx + fw - len * sf, yf(v));
+    line(3, true, (fx + fw, yf(v)), (fx + fw - len * sf, yf(v)));
   }
-  out.push_str(&format!(
-    "<rect x=\"{fx:.1}\" y=\"{fy:.1}\" width=\"{fw:.1}\" height=\"{fh:.1}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"{stroke:.1}\"/>\n"
-  ));
+  let unstyled = opts.frame_styles.iter().all(|s| {
+    s.as_ref().is_none_or(|s| {
+      s.color.is_none() && s.thickness.is_none() && s.opacity.is_none()
+    })
+  });
+  if unstyled {
+    let color = hex(paints[0].line);
+    let stroke = FRAME_STROKE * sf;
+    out.push_str(&format!(
+      "<rect x=\"{fx:.1}\" y=\"{fy:.1}\" width=\"{fw:.1}\" height=\"{fh:.1}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"{stroke:.1}\"/>\n"
+    ));
+  } else {
+    line(0, false, (fx, fy + fh), (fx + fw, fy + fh));
+    line(1, false, (fx, fy), (fx, fy + fh));
+    line(2, false, (fx, fy), (fx + fw, fy));
+    line(3, false, (fx + fw, fy), (fx + fw, fy + fh));
+  }
   let font = layout.tick_font * sf;
   let scale = layout.tick_font / FRAME_TICK_FONT;
   let gap = FRAME_TICK_LABEL_GAP * sf;
@@ -1681,7 +1750,8 @@ fn push_field_frame(
     Some(s) if s.italic => " font-style=\"italic\"",
     _ => "",
   };
-  let mut text = |x: f64, y: f64, anchor: &str, label: &str| {
+  let mut text = |edge: usize, x: f64, y: f64, anchor: &str, label: &str| {
+    let label_fill = &label_fills[edge];
     // The sizes a label sets itself (`Style[8, 14]`) are in points.
     let label = crate::functions::plot::sized_tick_label(label, sf);
     out.push_str(&format!(
@@ -1695,6 +1765,7 @@ fn push_field_frame(
   };
   for (v, label) in &bottom.labels {
     text(
+      0,
       xf(*v),
       fy + fh + FRAME_X_LABEL_BASELINE * own_scale(label) * sf,
       "middle",
@@ -1703,6 +1774,7 @@ fn push_field_frame(
   }
   for (v, label) in &top.labels {
     text(
+      2,
       xf(*v),
       fy - (FRAME_X_LABEL_ROOM - FRAME_X_LABEL_BASELINE) * scale * sf,
       "middle",
@@ -1714,10 +1786,11 @@ fn push_field_frame(
       .map_or(font, |pt| pt * sf)
   };
   for (v, label) in &left.labels {
-    text(fx - gap, yf(*v) + 0.35 * own_font(label), "end", label);
+    text(1, fx - gap, yf(*v) + 0.35 * own_font(label), "end", label);
   }
   for (v, label) in &right.labels {
     text(
+      3,
       fx + fw + gap,
       yf(*v) + 0.35 * own_font(label),
       "start",
