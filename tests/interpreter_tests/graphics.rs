@@ -34907,17 +34907,18 @@ ParametricPlot[f[t], {t, 0, 1}]]",
 
     #[test]
     fn vector_plot_zero_arrowheads_draw_segments() {
-      // Regression: `VectorStyle -> Arrowheads[0]` still drew full arrows;
-      // headless arrows are plain segments, as with "Segment".
+      // Regression: `VectorStyle -> Arrowheads[0]` still drew full arrows.
+      // Wolfram keeps the `Arrow`s and gives each `Arrowheads[0]`.
       assert_eq!(
         interpret(
           "g = VectorPlot[{1, y}, {x, 0, 1}, {y, 0, 1}, VectorPoints -> 4, \
              VectorStyle -> Arrowheads[0]]; \
            {Length[Cases[g[[1]], _Line, Infinity]], \
-            Length[Cases[g[[1]], _Arrow, Infinity]]}"
+            Length[Cases[g[[1]], _Arrow, Infinity]], \
+            Union[Cases[g[[1]], _Arrowheads, Infinity]]}"
         )
         .unwrap(),
-        "{18, 0}"
+        "{0, 18, {Arrowheads[0]}}"
       );
     }
 
@@ -34925,15 +34926,17 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     fn vector_plot_per_field_style_list_applies_to_single_field() {
       // Regression: a per-field `VectorStyle -> {{color, Arrowheads[0]}}`
       // was not unwrapped for a single field, so its arrows kept heads.
+      // Wolfram keeps the `Arrow`s, each under `Arrowheads[0]`.
       assert_eq!(
         interpret(
           "g = VectorPlot[{1, y}, {x, 0, 1}, {y, 0, 1}, VectorPoints -> 4, \
              VectorStyle -> {{Black, Arrowheads[0]}}]; \
            {Length[Cases[g[[1]], _Line, Infinity]], \
-            Length[Cases[g[[1]], _Arrow, Infinity]]}"
+            Length[Cases[g[[1]], _Arrow, Infinity]], \
+            Union[Cases[g[[1]], _Arrowheads, Infinity]]}"
         )
         .unwrap(),
-        "{18, 0}"
+        "{0, 18, {Arrowheads[0]}}"
       );
     }
 
@@ -34948,7 +34951,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
              PlotRange -> {{0, 10}, {0, 10}}], PlotRangePadding]"
         )
         .unwrap(),
-        "{PlotRangePadding -> {{None, None}, {None, None}}}"
+        "{PlotRangePadding -> {{0, 0}, {0, 0}}}"
       );
       assert_eq!(
         interpret(
@@ -34956,7 +34959,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
              PlotRange -> {All, {0, 5}}], PlotRangePadding]"
         )
         .unwrap(),
-        "{PlotRangePadding -> {{Scaled[0.02], Scaled[0.02]}, {None, None}}}"
+        "{PlotRangePadding -> {{Scaled[0.02], Scaled[0.02]}, {0, 0}}}"
       );
       assert_eq!(
         interpret(

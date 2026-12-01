@@ -3841,7 +3841,7 @@ fn field_plot_structure(
     // so `Show` keeps its range flush with the axes too.
     let side = |padding: f64| {
       let s = if padding == 0.0 {
-        id_expr("None")
+        Expr::Integer(0)
       } else {
         call("Scaled", vec![Expr::Real(padding)])
       };
@@ -6188,6 +6188,10 @@ struct VectorArrowStyle {
   color: Option<(u8, u8, u8)>,
   /// `VectorStyle -> "Segment"`: plain segments without arrowheads.
   segments: bool,
+  /// An `Arrowheads[…]` directive in `VectorStyle`: put on every arrow in
+  /// place of the length-proportional default (`Arrowheads[0]` keeps the
+  /// `Arrow`s, just headless).
+  arrowheads: Option<Expr>,
   /// `VectorScaling -> Automatic`: the arrow length grows with the
   /// magnitude instead of being the same for every vector.
   scaled_lengths: bool,
@@ -6217,6 +6221,7 @@ fn parse_vector_arrow_style(args: &[Expr], start: usize) -> VectorArrowStyle {
     scaling: true,
     color: None,
     segments: false,
+    arrowheads: None,
     scaled_lengths: false,
     min_magnitude: f64::EPSILON,
   };
@@ -6252,16 +6257,9 @@ fn parse_vector_arrow_style(args: &[Expr], start: usize) -> VectorArrowStyle {
     for d in &directives {
       if matches!(d, Expr::String(s) if s == "Segment") {
         style.segments = true;
-      } else if let Expr::FunctionCall { name, args } = d
-        && name == "Arrowheads"
-        && args.len() == 1
+      } else if matches!(d, Expr::FunctionCall { name, .. } if name == "Arrowheads")
       {
-        // `Arrowheads[0]` (or `Arrowheads[{}]`) draws headless arrows, the
-        // same plain segments as `"Segment"`.
-        style.segments |= match &args[0] {
-          Expr::List(items) => items.is_empty(),
-          size => try_eval_to_f64(size).is_some_and(|s| s == 0.0),
-        };
+        style.arrowheads = Some(d.clone());
       } else if let Some(c) = crate::functions::graphics::parse_color(d) {
         style.color = Some((
           (c.r.clamp(0.0, 1.0) * 255.0).round() as u8,
@@ -6546,15 +6544,20 @@ fn vector_arrow_primitives(
     primitives.push(if style.segments {
       Expr::List(vec![color, call1("Line", ends)].into())
     } else {
-      let head = Expr::List(
-        vec![Expr::List(
-          vec![Expr::Real(len / 2.0 / area.plot_w), Expr::Real(1.0)].into(),
-        )]
-        .into(),
-      );
+      let arrowheads = style.arrowheads.clone().unwrap_or_else(|| {
+        call1(
+          "Arrowheads",
+          Expr::List(
+            vec![Expr::List(
+              vec![Expr::Real(len / 2.0 / area.plot_w), Expr::Real(1.0)].into(),
+            )]
+            .into(),
+          ),
+        )
+      });
       Expr::List(
         vec![
-          call1("Arrowheads", head),
+          arrowheads,
           Expr::List(vec![color, call1("Arrow", ends)].into()),
         ]
         .into(),
