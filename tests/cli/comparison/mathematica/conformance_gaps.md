@@ -1319,9 +1319,10 @@ ascending in some samples and descending in others (`NSolve[x == 1 + ss && y
 consistent key. Code that picks a solution by position (`… [[2]]`) can see a
 different root.
 
-One case is handled: when equations pin every unknown but one to a number
-(`circle && y == 0` for `{x, y}`), Woxi lists the solutions ascending by the
-free unknown, like the roots of one polynomial. This rule is inferred from
+One case is handled: when equations pin every unknown but one to an exact
+number (`circle && y == 0` for `{x, y}`), Woxi lists the solutions ascending
+by the free unknown, like the roots of one polynomial. A pin to a machine
+real (`y == -0.809`) keeps the descending order of a general system. This rule is inferred from
 the stored outputs of a Demonstration (three snapshots, each listing the
 left intersection of a circle with the x axis first). It has **not been
 verified** with wolframscript.

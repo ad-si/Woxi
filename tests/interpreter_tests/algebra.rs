@@ -11476,7 +11476,7 @@ mod nsolve {
     );
   }
 
-  // Unknowns pinned to numbers (`y == 0`) leave a univariate problem, whose
+  // Unknowns pinned to exact numbers (`y == 0`) leave a univariate problem, whose
   // solutions wolframscript lists ascending by the one remaining unknown —
   // not descending as for a general system. Regression: the two
   // intersections of a circle with the horizontal axis came out swapped.
@@ -11496,7 +11496,7 @@ mod nsolve {
     );
     // Pinned first, with the free unknown listed last.
     assert_eq!(
-      interpret("Sign[y /. NSolve[{x == 0.5, x^2 + y^2 == 1.}, {x, y}]]")
+      interpret("Sign[y /. NSolve[{x == 1/2, x^2 + y^2 == 1.}, {x, y}]]")
         .unwrap(),
       "{-1, 1}"
     );

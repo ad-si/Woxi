@@ -532,7 +532,7 @@ pub fn nsolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   Ok(order_by_single_unpinned_variable(args, solved))
 }
 
-/// A system whose equations pin all unknowns but one to numbers
+/// A system whose equations pin all unknowns but one to exact numbers
 /// (`circle && y == 0` for `{x, y}`) is a univariate problem once those
 /// constants are substituted, and wolframscript lists its solutions the way
 /// it lists the roots of one polynomial: ascending by the remaining
@@ -563,8 +563,12 @@ fn order_by_single_unpinned_variable(args: &[Expr], solved: Expr) -> Expr {
     Expr::FunctionCall { name, args } if name == "And" => args.iter().collect(),
     other => vec![other],
   };
+  // Only an exact pin reduces the system: `y == -0.809` (a machine real)
+  // keeps the descending order of a general system.
   let is_number = |e: &Expr| {
-    try_eval_to_f64(e).is_some() || try_extract_complex_float(e).is_some()
+    !crate::functions::math_ast::contains_inexact_real(e)
+      && (try_eval_to_f64(e).is_some()
+        || try_extract_complex_float(e).is_some())
   };
   let mut pinned: Vec<&str> = Vec::new();
   for eq in &equations {
