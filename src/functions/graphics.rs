@@ -52864,7 +52864,9 @@ pub fn control_spec_animation_direction(
 pub fn control_spec_animation_rate_variable(spec: &Expr) -> Option<String> {
   let rate = control_spec_option(spec, "AnimationRate")?;
   let rate = match rate {
-    Expr::FunctionCall { name, args } if name == "Dynamic" && args.len() == 1 => {
+    Expr::FunctionCall { name, args }
+      if name == "Dynamic" && args.len() == 1 =>
+    {
       &args[0]
     }
     other => other,

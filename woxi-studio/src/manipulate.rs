@@ -2225,7 +2225,9 @@ impl ManipulateState {
       && let Some(name) = state.animation_var.clone()
     {
       for c in &mut state.controls {
-        if let ControlState::Trigger { name: n, backward, .. } = c
+        if let ControlState::Trigger {
+          name: n, backward, ..
+        } = c
           && *n == name
         {
           *backward = true;
@@ -3283,9 +3285,9 @@ impl ManipulateState {
       .and_then(|var| {
         let (_, code) = self.bindings().into_iter().find(|(n, _)| n == var)?;
         code.trim().parse::<f64>().ok().or_else(|| {
-          woxi::interpret_to_expr(&code).ok().and_then(|e| {
-            woxi::functions::math_ast::try_eval_to_f64(&e)
-          })
+          woxi::interpret_to_expr(&code)
+            .ok()
+            .and_then(|e| woxi::functions::math_ast::try_eval_to_f64(&e))
         })
       })
       .filter(|r| r.is_finite() && *r > 0.0)
