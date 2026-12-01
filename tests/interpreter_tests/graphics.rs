@@ -8621,9 +8621,11 @@ mod graphics {
     /// Regression: an explicit range whose ends coincide (`{0, 0}`, e.g.
     /// from a computed `{-max, max}` with `max == 0`) left the picture
     /// without axes and with the marks pushed to its edge. The Wolfram
-    /// Language shows one unit on either side of that value.
+    /// Language shows one unit on either side of 0, and widens `{c, c}` by
+    /// `|c|` on either side, i.e. to `{0, 2 c}` (FrontEnd-saved rasters of
+    /// `ListPlot[..., PlotRange -> {n, n}]` show the y axis from 0 to `2 n`).
     #[test]
-    fn plot_range_degenerate_bounds_widen_by_one() {
+    fn plot_range_degenerate_bounds_widen() {
       for (degenerate, widened) in [
         (
           "ListPlot[{{1, 0}, {2, 0}}, PlotRange -> {{0, 5}, {0, 0}}]",
@@ -8631,11 +8633,23 @@ mod graphics {
         ),
         (
           "ListPlot[{{1, 2}, {2, 2}}, PlotRange -> {{3, 3}, {0, 4}}]",
-          "ListPlot[{{1, 2}, {2, 2}}, PlotRange -> {{2, 4}, {0, 4}}]",
+          "ListPlot[{{1, 2}, {2, 2}}, PlotRange -> {{0, 6}, {0, 4}}]",
         ),
         (
           "Plot[x, {x, 0, 5}, PlotRange -> {2.5, 2.5}]",
-          "Plot[x, {x, 0, 5}, PlotRange -> {1.5, 3.5}]",
+          "Plot[x, {x, 0, 5}, PlotRange -> {0, 5}]",
+        ),
+        (
+          "ListPlot[{{1, -3}, {4, -9}}, PlotRange -> {-4, -4}]",
+          "ListPlot[{{1, -3}, {4, -9}}, PlotRange -> {-8, 0}]",
+        ),
+        (
+          "ListPlot[Table[{k, k^2}, {k, 20}], PlotRange -> {15, 15}]",
+          "ListPlot[Table[{k, k^2}, {k, 20}], PlotRange -> {0, 30}]",
+        ),
+        (
+          "Graphics[Point[{1, 1}], Axes -> True, PlotRange -> {{0, 5}, {2, 2}}]",
+          "Graphics[Point[{1, 1}], Axes -> True, PlotRange -> {{0, 5}, {0, 4}}]",
         ),
         (
           "Graphics[Point[{1, 0}], Axes -> True, PlotRange -> {{0, 5}, {0, 0}}]",
