@@ -901,17 +901,6 @@ fn line_draw_bounds(
             continue;
           }
           let inset = depth_inside(&tris[k].projected, pm);
-          // A face beside an outline edge cannot hide it there, yet its
-          // fill is widened by a hairline (see
-          // `widen_across_internal_cuts`) that would nibble at the edge's
-          // line if the face were drawn later: the next facets around
-          // the rim of a small cylinder, each a fraction of a pixel wide.
-          if !ring && floor.is_some() && inset < 0.0 && inset >= -halo {
-            touch_slot = touch_slot.max(k + 1);
-          }
-          if inset < -margin {
-            continue;
-          }
           let v = &verts[k];
           let mut n = triangle_normal(v[0], v[1], v[2]);
           let view = toward_viewer(v[0]);
@@ -925,6 +914,29 @@ fn line_draw_bounds(
             })
             .fold(0.0, f64::max);
           let d = v_dot(n, [m.x - v[0].x, m.y - v[0].y, m.z - v[0].z]);
+          // Whether the face lies clearly in front of the sample.
+          let in_front = d < -1e-2 * size.max(1e-300);
+          // A face beside an outline edge cannot hide it there, yet its
+          // fill is widened by a hairline (see
+          // `widen_across_internal_cuts`) that would nibble at the edge's
+          // line if the face were drawn later: the next facets around
+          // the rim of a small cylinder, each a fraction of a pixel wide.
+          // A face farther in front of the edge than its own size is no
+          // neighbor of it but part of a separate solid that hides it:
+          // lifting the edge past it would paint the hidden edge over a
+          // thin solid in front, its sample falling on the seam between
+          // two of the solid's facets (a polygon's far edge behind a pole).
+          if !ring
+            && floor.is_some()
+            && inset < 0.0
+            && inset >= -halo
+            && d >= -size
+          {
+            touch_slot = touch_slot.max(k + 1);
+          }
+          if inset < -margin {
+            continue;
+          }
           // A dot (a `Point`, whose piece has coinciding ends) on the
           // rim of a face that lies wholly in front of it, such as the
           // corner of a solid turned away from the viewer, is hidden by
@@ -947,13 +959,7 @@ fn line_draw_bounds(
             }
             continue;
           }
-          if d >= -1e-2 * size.max(1e-300) {
-            if at_end {
-              end_slot = end_slot.max(k + 1);
-            } else {
-              slot = slot.max(k + 1);
-            }
-          } else {
+          if in_front {
             if is_dot && inset >= 0.0 {
               center_front = center_front.min(k);
             }
@@ -967,6 +973,10 @@ fn line_draw_bounds(
               // screen.
               first_front = first_front.min(k);
             }
+          } else if at_end {
+            end_slot = end_slot.max(k + 1);
+          } else {
+            slot = slot.max(k + 1);
           }
         }
       }
@@ -2741,6 +2751,70 @@ fn clip_surface_triangle(
   })
 }
 
+/// How many times a sampled surface triangle that a region's edge (or the
+/// edge of where the function is defined) crosses is split in four before
+/// it is clipped there.
+const REGION_EDGE_RECURSION: usize = 2;
+
+/// The parts of the sampled surface triangle `tri` (with the corners
+/// `ins` marks as inside, some but not all of them) that the region
+/// keeps, appended to `pieces`, and the pieces of the region's edge across
+/// it, appended to `cuts`. Up to `depth` times the triangle is first split
+/// at its edge midpoints, sampling the surface there (`surface_at`), and
+/// only the sub-triangles the edge still crosses are refined further, so
+/// the cut follows the edge closely where the surface changes quickly.
+fn refine_clipped_triangle(
+  tri: [[f64; 3]; 3],
+  ins: [bool; 3],
+  depth: usize,
+  surface_at: &dyn Fn(f64, f64) -> Option<[f64; 3]>,
+  inside: &dyn Fn(&[f64; 3]) -> bool,
+  pieces: &mut Vec<[[f64; 3]; 3]>,
+  cuts: &mut Vec<[[f64; 3]; 2]>,
+) {
+  if depth == 0 {
+    let (poly, cut) = clip_surface_triangle(tri, ins, surface_at, inside);
+    if cut.len() == 2 {
+      cuts.push([cut[0], cut[1]]);
+    }
+    pieces.extend(fan_triangles(&poly));
+    return;
+  }
+  let midpoint = |a: usize, b: usize| -> ([f64; 3], bool) {
+    let (x, y) = (
+      f64::midpoint(tri[a][0], tri[b][0]),
+      f64::midpoint(tri[a][1], tri[b][1]),
+    );
+    match surface_at(x, y) {
+      Some(p) => (p, inside(&p)),
+      None => ([x, y, f64::NAN], false),
+    }
+  };
+  let (m01, i01) = midpoint(0, 1);
+  let (m12, i12) = midpoint(1, 2);
+  let (m20, i20) = midpoint(2, 0);
+  for (sub, sub_ins) in [
+    ([tri[0], m01, m20], [ins[0], i01, i20]),
+    ([m01, tri[1], m12], [i01, ins[1], i12]),
+    ([m20, m12, tri[2]], [i20, i12, ins[2]]),
+    ([m01, m12, m20], [i01, i12, i20]),
+  ] {
+    if sub_ins.iter().all(|b| *b) {
+      pieces.push(sub);
+    } else if sub_ins.iter().any(|b| *b) {
+      refine_clipped_triangle(
+        sub,
+        sub_ins,
+        depth - 1,
+        surface_at,
+        inside,
+        pieces,
+        cuts,
+      );
+    }
+  }
+}
+
 /// The point where the segment from `lo` (inside a region) to `hi`
 /// (outside) leaves the region, found by bisecting along the surface
 /// (`surface_at`) in its first two coordinates.
@@ -3743,26 +3817,33 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
                     grid[a][b],
                   ]
                 });
-                let (poly, _) =
-                  clip_surface_triangle(tri, ins, &surface_at, &inside);
-                if poly.len() < 3 {
-                  continue;
+                let mut pieces = Vec::new();
+                refine_clipped_triangle(
+                  tri,
+                  ins,
+                  REGION_EDGE_RECURSION,
+                  &surface_at,
+                  &inside,
+                  &mut pieces,
+                  &mut Vec::new(),
+                );
+                for piece in pieces {
+                  let indices: Vec<Expr> = piece
+                    .iter()
+                    .map(|p| {
+                      point_exprs.push(Expr::List(
+                        vec![
+                          Expr::Real(p[0]),
+                          Expr::Real(p[1]),
+                          Expr::Real(p[2].clamp(z_lo, z_hi)),
+                        ]
+                        .into(),
+                      ));
+                      Expr::Integer(point_exprs.len() as i128)
+                    })
+                    .collect();
+                  clipped.push(call1("Polygon", Expr::List(indices.into())));
                 }
-                let indices: Vec<Expr> = poly
-                  .iter()
-                  .map(|p| {
-                    point_exprs.push(Expr::List(
-                      vec![
-                        Expr::Real(p[0]),
-                        Expr::Real(p[1]),
-                        Expr::Real(p[2].clamp(z_lo, z_hi)),
-                      ]
-                      .into(),
-                    ));
-                    Expr::Integer(point_exprs.len() as i128)
-                  })
-                  .collect();
-                clipped.push(call1("Polygon", Expr::List(indices.into())));
               }
             }
           }
@@ -4105,17 +4186,28 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           let pieces: Vec<[[f64; 3]; 3]> = if whole {
             vec![tri]
           } else if ins.iter().any(|b| *b) {
-            // Cut along the region's edge.
-            let (poly, cut) =
-              clip_surface_triangle(tri, ins, &surface_at, &inside);
+            // Cut along the region's edge, refining the cells it crosses
+            // first so a surface that turns steep there (like a square
+            // root near where its radicand vanishes) keeps a smooth rim.
+            let mut pieces = Vec::new();
+            let mut cuts = Vec::new();
+            refine_clipped_triangle(
+              tri,
+              ins,
+              REGION_EDGE_RECURSION,
+              &surface_at,
+              &inside,
+              &mut pieces,
+              &mut cuts,
+            );
             // No outline where the edge lies in a part cut off by the
             // vertical range (around a pole, say).
-            if cut.len() == 2
-              && cut.iter().any(|p| (cut_lo..=cut_hi).contains(&p[2]))
-            {
-              boundary_segments.push([cut[0], cut[1]]);
+            for cut in cuts {
+              if cut.iter().any(|p| (cut_lo..=cut_hi).contains(&p[2])) {
+                boundary_segments.push(cut);
+              }
             }
-            fan_triangles(&poly)
+            pieces
           } else {
             Vec::new()
           };
@@ -9545,6 +9637,21 @@ fn apply_3d_directive(expr: &Expr, style: &mut StyleState3D) -> bool {
     if color.a < 1.0 {
       style.set_plain_opacity(color.a);
     }
+    return true;
+  }
+
+  // `FontSize -> n` (or `FontWeight -> Bold` / `FontSlant -> Italic`) in a
+  // primitive list sets the size (face) of the `Text` labels that follow
+  // it, as the same rule does in 2D `Graphics`.
+  if let Some(size) = font_size_rule(expr) {
+    style.font_size = Some(size);
+    return true;
+  }
+  if matches!(expr, Expr::Rule { .. })
+    && let Some((bold, italic)) = font_face_directive(expr)
+  {
+    style.font_face.0 |= bold;
+    style.font_face.1 |= italic;
     return true;
   }
 
@@ -31381,6 +31488,47 @@ mod painter_order_tests {
       verts.iter().map(|v| flat_triangle(*v, &camera)).collect();
     let slots = outline_draw_slots(&verts, &tris, &[seg], &[0], &camera, 0.0);
     assert_eq!(slots[0], (3, usize::MAX));
+  }
+
+  /// A hidden outline edge running along the seam between two faces in
+  /// front of it (the narrow facets of a pole standing in front of a
+  /// polygon's far edge) stays under them, though neither face covers any
+  /// sample of the edge on screen: the edge was drawn as a stub across the
+  /// pole. A face beside the edge that lies behind it (or near it, like
+  /// the next facets around a cylinder's rim) still lifts it, so the
+  /// face's widened fill does not nibble at the edge's line.
+  #[test]
+  fn hidden_edge_stays_under_faces_meeting_in_front_of_it() {
+    // Looking straight down the z axis: screen position is (x, y), and a
+    // larger z is nearer.
+    let camera = Camera {
+      azimuth: 0.0,
+      elevation: std::f64::consts::FRAC_PI_2,
+      perspective: None,
+      ..Camera::default()
+    };
+    let p = |x: f64, y: f64, z: f64| Point3D { x, y, z };
+    let beside = |z: f64| {
+      vec![
+        // The face owning the edge from (0, 0, 0) to (10, 0, 0).
+        [p(0.0, 0.0, 0.0), p(10.0, 0.0, 0.0), p(5.0, -3.0, 0.0)],
+        // Just above and just below the edge on screen, at depth `z`,
+        // leaving a sliver of the edge uncovered between them.
+        [p(-1.0, 0.02, z), p(11.0, 0.02, z), p(5.0, 3.0, z)],
+        [p(-1.0, -0.02, z), p(11.0, -0.02, z), p(5.0, -3.0, z)],
+      ]
+    };
+    let seg = [p(0.0, 0.0, 0.0), p(10.0, 0.0, 0.0)];
+    let slots_at = |z: f64| {
+      let verts = beside(z);
+      let tris: Vec<Triangle> =
+        verts.iter().map(|v| flat_triangle(*v, &camera)).collect();
+      outline_draw_slots(&verts, &tris, &[seg], &[0], &camera, 0.1)[0].0
+    };
+    // Far in front, as a pole stands in front of the edge it hides.
+    assert_eq!(slots_at(30.0), 1, "edge lifted over the faces in front");
+    assert_eq!(slots_at(-1.0), 3, "edge left under the faces behind");
+    assert_eq!(slots_at(1.0), 3, "edge left under the faces next to it");
   }
 
   /// An oversized scene orders only the pairs involving a large face: a

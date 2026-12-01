@@ -8472,6 +8472,65 @@ mod solve_system_rejects_invalid_candidates {
 mod nsolve_drops_extraneous_radical_solutions {
   use super::*;
 
+  // A sum with terms that are no integer power of the unknown (`y^2 Sqrt[1
+  // + y^2]`) was read as a cubic whose terms were dropped; its vanishing
+  // leading coefficient gave three ComplexInfinity "roots", and NSolve then
+  // reported none. The squared equation's imaginary candidates do not hold.
+  #[test]
+  fn radical_equation_with_an_irrational_constant() {
+    clear_state();
+    // Sorted and rounded: wolframscript lists the positive root first here
+    // and differs in the last digits (see conformance_gaps.md).
+    assert_eq!(
+      interpret(
+        "Round[10^12 Sort[y /. NSolve[y^2 + 1/Sqrt[2] == 1/Sqrt[1 + y^2], y]]]"
+      )
+      .unwrap(),
+      "{-451861504730, 451861504730}"
+    );
+    assert_eq!(
+      interpret(
+        "s = y /. NSolve[y^2/32 + 1/Sqrt[1 + Cot[Pi/4]^2] == \
+         1/Sqrt[1 + (y/12)^2], y]; \
+         {Length[s], Max[Abs[s^2/32 + 1/Sqrt[2] - 1/Sqrt[1 + (s/12)^2]]] \
+         < 10^-12}"
+      )
+      .unwrap(),
+      "{2, True}"
+    );
+  }
+
+  /// A polynomial with surd coefficients and no closed-form roots is
+  /// solved with numericized coefficients, complex roots included (the
+  /// bracketing search used to report only the real ones).
+  #[test]
+  fn polynomial_with_surd_coefficients_keeps_complex_roots() {
+    clear_state();
+    assert_eq!(
+      interpret("Round[10^6 (y /. NSolve[y^6 + Sqrt[2] y^4 - 1 == 0, y])]")
+        .unwrap(),
+      "{-830339, -276125 - 1062112*I, -276125 + 1062112*I, \
+       276125 - 1062112*I, 276125 + 1062112*I, 830339}"
+    );
+    assert_eq!(
+      interpret("Length[NSolve[y^6 + Sqrt[2] y^4 - 1 == 0, y, Reals]]")
+        .unwrap(),
+      "2"
+    );
+  }
+
+  #[test]
+  fn solve_reports_no_infinite_roots_for_a_radical_sum() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "FreeQ[Solve[y^2 + Sqrt[2] == 1/Sqrt[1 + y^2], y], ComplexInfinity]"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
   // The Malfatti circles of a triangle: squaring the radicals away gave an
   // answer whose `Sqrt` terms have the wrong sign. NSolve checks its numeric
   // solutions against the equations as written and searches numerically
@@ -11473,6 +11532,37 @@ mod nsolve {
       )
       .unwrap(),
       "{{0, 0}, {0, 0}}"
+    );
+  }
+
+  // Unknowns pinned to exact numbers (`y == 0`) leave a univariate problem, whose
+  // solutions wolframscript lists ascending by the one remaining unknown —
+  // not descending as for a general system. Regression: the two
+  // intersections of a circle with the horizontal axis came out swapped.
+  #[test]
+  fn pinned_unknowns_list_solutions_ascending_by_the_free_one() {
+    assert_eq!(
+      interpret("NSolve[(x - 1)^2 + (y - 1)^2 == 2 && y == 0, {x, y}]")
+        .unwrap(),
+      "{{x -> 0., y -> 0.}, {x -> 2., y -> 0.}}"
+    );
+    assert_eq!(
+      interpret(
+        "x /. NSolve[(x - 1.02)^2 + (y - 0.7)^2 == 0.56 && y == 0, {x, y}]"
+      )
+      .unwrap(),
+      "{0.7554248688935408, 1.2845751311064593}"
+    );
+    // Pinned first, with the free unknown listed last.
+    assert_eq!(
+      interpret("Sign[y /. NSolve[{x == 1/2, x^2 + y^2 == 1.}, {x, y}]]")
+        .unwrap(),
+      "{-1, 1}"
+    );
+    // A complex pair ascends by imaginary part.
+    assert_eq!(
+      interpret("y /. NSolve[{x == 2, x^2 + y^2 == -1.}, {x, y}]").unwrap(),
+      "{0. - 2.23606797749979*I, 0. + 2.23606797749979*I}"
     );
   }
 

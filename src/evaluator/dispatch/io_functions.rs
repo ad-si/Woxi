@@ -1246,10 +1246,10 @@ pub fn dispatch_io_functions(
     // returns Null, as in Wolfram. Several `EmitSound`s in one evaluation
     // play one after another.
     "EmitSound" if args.len() == 1 => {
-      if let Some((samples, rate)) =
-        crate::functions::sound::sound_to_samples(&args[0])
+      if let Some((channels, rate)) =
+        crate::functions::sound::sound_to_channels(&args[0])
       {
-        crate::capture_emitted_sound(samples, rate);
+        crate::capture_emitted_sound(channels, rate);
       }
       return Some(Ok(null_expr()));
     }
@@ -6359,6 +6359,20 @@ fn locator_marker(
   }
 }
 
+/// How opaque the locators of a disabled `LocatorPane` are drawn.
+const DISABLED_LOCATOR_OPACITY: f64 = 0.3;
+
+/// A locator marker as drawn on its pane: as is when the pane is enabled,
+/// faded when its `Enabled` option is `False` (it cannot be dragged).
+fn faded_unless_enabled(marker: Expr, enabled: bool) -> Expr {
+  if enabled {
+    return marker;
+  }
+  Expr::List(
+    vec![call("Opacity", vec![num(DISABLED_LOCATOR_OPACITY)]), marker].into(),
+  )
+}
+
 /// Whether a locator `Appearance` is a label rather than a picture: a
 /// string or number, or a `Style` / `Row` / `Framed` built from such labels.
 fn is_textual_appearance(g: &Expr) -> bool {
@@ -6457,6 +6471,9 @@ fn locator_pane_graphic(args: &[Expr]) -> Option<Expr> {
     }
     _ => None,
   });
+  // A pane whose `Enabled` option is `False` cannot be dragged, and Wolfram
+  // draws its locators faded to show it.
+  let enabled = crate::functions::graphics::display_option_enabled(&args[2..]);
   let (body_prims, body_opts) = match &body {
     // The options may come as one list (`Graphics[prims, {opts…}]`, the
     // form `Show[Graphics[…]]` returns); they are read one by one.
@@ -6485,6 +6502,7 @@ fn locator_pane_graphic(args: &[Expr]) -> Option<Expr> {
         &body,
         &points,
         appearance.as_ref(),
+        enabled,
       );
     }
   };
@@ -6523,7 +6541,7 @@ fn locator_pane_graphic(args: &[Expr]) -> Option<Expr> {
   let mut prims = vec![body_prims];
   for (i, point) in points.iter().enumerate() {
     if let Some(marker) = locator_marker(appearance.as_ref(), i, point, units) {
-      prims.push(marker);
+      prims.push(faded_unless_enabled(marker, enabled));
     }
   }
   let mut graphics_args = vec![Expr::List(prims.into())];
@@ -6822,6 +6840,7 @@ fn locator_pane_graphic_via_epilog(
   body: &Expr,
   points: &[Expr],
   appearance: Option<&Expr>,
+  enabled: bool,
 ) -> Option<Expr> {
   if !lays_out_a_graphic(body) {
     return None;
@@ -6831,6 +6850,7 @@ fn locator_pane_graphic_via_epilog(
     .iter()
     .enumerate()
     .filter_map(|(i, p)| locator_marker(appearance, i, p, units))
+    .map(|m| faded_unless_enabled(m, enabled))
     .collect();
   if markers.is_empty() {
     return Some(body.clone());
@@ -8021,8 +8041,8 @@ pub(crate) fn pane_alignment(options: &[Expr]) -> Option<(f64, f64)> {
 
 /// What a `Pane` does with content larger than its box: `Scrollbars -> …`
 /// keeps it at its own size behind scrollbars, `ImageSizeAction ->
-/// "ShrinkToFit"` scales it down to fit, `"ResizeToFit"` scales it up or
-/// down to just fit, and otherwise it is clipped.
+/// "ShrinkToFit"` scales it down to fit, `ImageSizeAction -> "ResizeToFit"`
+/// scales it up or down to fit, and otherwise it is clipped.
 pub(crate) fn pane_overflow(
   options: &[Expr],
 ) -> crate::functions::graphics::PaneOverflow {
@@ -8062,6 +8082,54 @@ pub(crate) fn pane_overflow(
     Some(Expr::String(s)) if s == "ResizeToFit" => PaneOverflow::ResizeToFit,
     _ => PaneOverflow::Clip,
   }
+}
+
+/// The width at which the text of a `Pane[text, {w, h}, ImageSizeAction ->
+/// "ResizeToFit"]` breaks into lines. The FrontEnd scales the text as a
+/// whole to fit the box, and the lines are broken at the width the box has
+/// at that scale, so the largest scale is sought at which the text, broken
+/// to `w / scale`, is still no taller than `h` once scaled. `None` for any other
+/// Pane, or content that does not break into lines.
+fn resize_to_fit_wrap_width(args: &[Expr], w: f64, h: f64) -> Option<f64> {
+  if pane_overflow(&args[1..])
+    != crate::functions::graphics::PaneOverflow::ResizeToFit
+    || w <= 0.0
+    || h <= 0.0
+  {
+    return None;
+  }
+  // Text that needs no break at a width is laid out as it is.
+  wrap_pane_text(&args[0], w / 64.0, 14.0)?;
+  let fits = |scale: f64| -> Option<bool> {
+    let svg = match wrap_pane_text(&args[0], w / scale, 14.0) {
+      Some(lines) => expr_to_svg(&lines),
+      None => expr_to_svg(&args[0]),
+    };
+    if !svg.starts_with("<svg") {
+      return None;
+    }
+    // The lines are as wide as the wrap width (give or take the text's
+    // own margins, which the final scaling to the box absorbs), so the
+    // height of the broken text decides whether the scale fits.
+    let (_, nh) = crate::functions::graphics::parse_svg_wh(&svg);
+    Some(nh * scale <= h + 0.5)
+  };
+  let (mut lo, mut hi) = (1.0 / 64.0, 64.0);
+  if !fits(lo)? {
+    return None;
+  }
+  if fits(hi)? {
+    return Some(w / hi);
+  }
+  for _ in 0..24 {
+    let mid = (lo * hi).sqrt();
+    if fits(mid)? {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  Some(w / lo)
 }
 
 /// The `{width, height}` of a `Pane[content, {w, h}]` or
@@ -8484,6 +8552,11 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
       }
       let wrapped = match (name.as_str(), pane_size.as_ref()) {
         ("Pane", Some(size)) => pane_size_component(&size[0])
+          .map(|w| {
+            pane_size_component(&size[1])
+              .and_then(|h| resize_to_fit_wrap_width(args, w, h))
+              .unwrap_or(w)
+          })
           .and_then(|w| wrap_pane_text(&args[0], w, 14.0))
           .map(|lines| {
             align_pane_lines(&args[0], lines, pane_alignment(&args[1..]))
@@ -9141,7 +9214,7 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
             matches!(it, Expr::FunctionCall { name, args }
               if name == "Button" && args.len() >= 2)
           })))
-        && let Some(svg) = crate::functions::graphics::column_to_svg(args)
+        && let Some(svg) = crate::column_svg_with_rendered_items(args)
       {
         return svg;
       }

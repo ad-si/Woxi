@@ -14,6 +14,7 @@ mod complex_pde;
 mod cse;
 mod curve;
 mod dde;
+mod fem_stationary;
 mod param_family;
 mod pde_mol;
 mod pde_mol2d;
@@ -1888,6 +1889,14 @@ fn ndsolve_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if n_pos != 3 {
     return Ok(unevaluated("NDSolve", args));
   }
+  // `NDSolve[eqns, u, Element[{x, y}, region]]`: a stationary PDE system
+  // on a planar region, by finite elements.
+  if matches!(&args[2], Expr::FunctionCall { name, .. } if name == "Element") {
+    return Ok(
+      fem_stationary::ndsolve_fem_stationary(args, &args[n_pos..])?
+        .unwrap_or_else(|| unevaluated("NDSolve", args)),
+    );
+  }
   if let Some(rewritten) = componentwise_system(args) {
     let solved = ndsolve_ast_inner(&rewritten)?;
     return Ok(group_component_rules(&solved, &args[1]));
@@ -2119,7 +2128,8 @@ fn ndsolve_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let _error_goals = ErrorGoalsScope::new(goals);
   // A system of algebraic equations plus unit-speed conditions on the
   // derivatives is an implicit curve rather than an initial value problem.
-  let solved = match ndsolve_system(&positional, event.as_ref()) {
+  let starting = shooting_starting_conditions(opts);
+  let solved = match ndsolve_system(&positional, event.as_ref(), &starting) {
     Ok(None) if event.is_none() => {
       match curve::ndsolve_implicit_curve(&positional) {
         // A complex-valued system is solved as the real system of its parts.
@@ -2509,10 +2519,7 @@ fn ndsolve_vector_unknowns(
         let mut t = None;
         let mut ys = Vec::with_capacity(columns.len());
         for col in &columns {
-          let Expr::List(pair) = &col[r] else {
-            return Ok(Some(unevaluated("NDSolve", args)));
-          };
-          let [x, y] = pair.as_slice() else {
+          let Some((x, y)) = interpolation_sample(&col[r]) else {
             return Ok(Some(unevaluated("NDSolve", args)));
           };
           t.get_or_insert_with(|| x.clone());
@@ -3453,14 +3460,11 @@ fn solve_parameter_ode_group(
       let mut ts = Vec::with_capacity(points.len());
       let mut vals = Vec::with_capacity(points.len());
       for p in points {
-        let Expr::List(pair) = p else {
+        let Some((t, v)) = interpolation_sample(p) else {
           return Ok(None);
         };
-        if pair.len() != 2 {
-          return Ok(None);
-        }
-        ts.push(expr_to_f64(&pair[0])?);
-        vals.push(expr_to_f64(&pair[1])?);
+        ts.push(expr_to_f64(t)?);
+        vals.push(expr_to_f64(v)?);
       }
       let p_coords = [p_dom.min, p_dom.max];
       let real_list =
@@ -4815,6 +4819,52 @@ fn restore_indexed_vars(expr: &Expr, renames: &[IndexedRename]) -> Expr {
 /// logical event fires where it turns True. Without an `EventAction` the
 /// integration stops at the event, like the method's default
 /// `Throw[Null, "StopIntegration"]`.
+/// The equations of `Method -> {"Shooting", "StartingInitialConditions" ->
+/// {…}}`: the state a boundary value problem's shooting starts from, in
+/// place of all zeros.
+fn shooting_starting_conditions(opts: &[Expr]) -> Vec<Expr> {
+  let is_named = |e: &Expr, n: &str| matches!(e, Expr::String(s) | Expr::Identifier(s) if s == n);
+  for opt in opts {
+    let (Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    }) = opt
+    else {
+      continue;
+    };
+    if !is_named(pattern, "Method") {
+      continue;
+    }
+    let Expr::List(items) = replacement.as_ref() else {
+      continue;
+    };
+    if !items.first().is_some_and(|i| is_named(i, "Shooting")) {
+      continue;
+    }
+    for item in &items[1..] {
+      if let Expr::Rule {
+        pattern,
+        replacement,
+      }
+      | Expr::RuleDelayed {
+        pattern,
+        replacement,
+      } = item
+        && is_named(pattern, "StartingInitialConditions")
+      {
+        let mut eqs = Vec::new();
+        flatten_eq_list(replacement, &mut eqs);
+        return eqs;
+      }
+    }
+  }
+  Vec::new()
+}
+
 fn parse_event_locator_option(opts: &[Expr]) -> Option<RawStateEvent> {
   for opt in opts {
     let (Expr::Rule {
@@ -5988,6 +6038,20 @@ fn range_tolerance(lo: f64, hi: f64, rel: f64) -> f64 {
   (hi - lo).abs() * rel + 4.0 * f64::EPSILON * lo.abs().max(hi.abs())
 }
 
+/// The coordinate and value of one row of a one-dimensional
+/// `InterpolatingFunction` table: a `{t, f}` pair or a `{{t}, f, f', …}`
+/// Hermite row, as `NDSolve` stores its solutions.
+pub(crate) fn interpolation_sample(row: &Expr) -> Option<(&Expr, &Expr)> {
+  let Expr::List(parts) = row else {
+    return None;
+  };
+  match parts.as_slice() {
+    [Expr::List(coord), f, ..] if coord.len() == 1 => Some((&coord[0], f)),
+    [t, f] => Some((t, f)),
+    _ => None,
+  }
+}
+
 /// Restrict integrated solution samples (ascending in x) to `[lo, hi]`.
 ///
 /// A bound that falls between two grid points becomes a sample of its own,
@@ -6288,6 +6352,7 @@ fn reduce_index(
 fn ndsolve_system(
   args: &[Expr],
   event: Option<&RawStateEvent>,
+  starting: &[Expr],
 ) -> Result<Option<Expr>, InterpreterError> {
   // Domain {x, xmin, xmax}, or the shorthand {x, xmax} that integrates
   // from the initial conditions' x-value out to xmax — the x_min side is
@@ -7009,6 +7074,20 @@ fn ndsolve_system(
       });
     });
   }
+  let _switch_guard =
+    TimeSwitchGuard(TIME_SWITCHES.with(|s| s.borrow().clone()));
+  {
+    let (lo, hi) = (x_min.min(x0), x_max_resolved.max(x0));
+    let mut switches: Vec<f64> = residual_exprs
+      .iter()
+      .flat_map(|e| time_switching_points(e, x_name, &var_names[1..]))
+      .filter(|x| x.is_finite() && *x >= lo && *x <= hi)
+      .collect();
+    switches.sort_by(f64::total_cmp);
+    switches.dedup_by(|a, b| (*a - *b).abs() <= range_tolerance(lo, hi, 1e-12));
+    switches.truncate(MAX_TIME_SWITCHES);
+    TIME_SWITCHES.with(|s| *s.borrow_mut() = switches);
+  }
   let time_events: Vec<TimeEvent> = raw_time_events
     .into_iter()
     .map(|ev| TimeEvent {
@@ -7287,6 +7366,21 @@ fn ndsolve_system(
       for (x_val, residual) in &general_conds {
         conds.push((*x_val, BvpCondition::Residual(residual.clone())));
       }
+      // The shooting method's starting initial conditions, as `(point,
+      // state index, value)`.
+      let mut start_guess: Vec<(f64, usize, f64)> = Vec::new();
+      for eq in starting {
+        let parsed = funcs.iter().find_map(|f| {
+          parse_numeric_initial_condition(eq, &f.name).and_then(
+            |(order, x_val, val)| {
+              state_index(&f.name, order).map(|idx| (x_val, idx, val))
+            },
+          )
+        });
+        if let Some(guess) = parsed {
+          start_guess.push(guess);
+        }
+      }
       let Some(points) = solve_bvp_shooting(
         &residuals,
         &funcs,
@@ -7297,6 +7391,7 @@ fn ndsolve_system(
         &placeholders,
         n_steps,
         x_name,
+        &start_guess,
       )?
       else {
         return Ok(None);
@@ -7342,11 +7437,30 @@ fn ndsolve_system(
       .get_or_init(|| {
         points
           .iter()
-          .map(|(x, s)| {
+          .enumerate()
+          .map(|(i, (x, s))| {
+            // A grid point kept twice (a switch of the right-hand side, see
+            // `integrate_leg`) carries the derivative of its own side: the
+            // first copy the one from before the switch, the second the
+            // one from after it.
+            let gap = |j: usize| (points[j].0 - *x).abs();
+            let x = if i + 1 < points.len() && points[i + 1].0 == *x {
+              let g = if i > 0 { gap(i - 1) } else { 0.0 };
+              *x - 1e-9 * g
+            } else if i > 0 && points[i - 1].0 == *x {
+              let g = if i + 1 < points.len() {
+                gap(i + 1)
+              } else {
+                0.0
+              };
+              *x + 1e-9 * g
+            } else {
+              *x
+            };
             solve_highest_derivatives_cached(
               &residuals,
               funcs.len(),
-              *x,
+              x,
               &s[..n_state],
               None,
             )
@@ -7374,6 +7488,39 @@ fn ndsolve_system(
       }
       highest(i).map_or(f64::NAN, |h| h[fi])
     };
+    // The derivatives kept with `f` at each point: `f'` from the state of
+    // a function of order two or more and `f''` from its state or the
+    // solve for the highest derivatives; `f'` from that solve for one of
+    // order one; none for an algebraic one. A derivative the solve does not
+    // give everywhere is left out.
+    let from_highest =
+      |i: usize| highest(i).map(|h| h[fi]).filter(|v| v.is_finite());
+    let derivs: Option<Vec<Vec<f64>>> = match f.order {
+      0 => None,
+      1 => points
+        .iter()
+        .enumerate()
+        .map(|(i, _)| from_highest(i).map(|d| vec![d]))
+        .collect(),
+      order => {
+        let first = |s: &[f64]| s[state_offset[fi] + 1];
+        let with_second: Option<Vec<Vec<f64>>> = points
+          .iter()
+          .enumerate()
+          .map(|(i, (_, s))| {
+            let second = if order >= 3 {
+              Some(s[state_offset[fi] + 2])
+            } else {
+              from_highest(i)
+            };
+            second.map(|d2| vec![first(s), d2])
+          })
+          .collect();
+        with_second.or_else(|| {
+          Some(points.iter().map(|(_, s)| vec![first(s)]).collect())
+        })
+      }
+    };
     // A zero-length domain `{t, t0, t0}` keeps the derivatives at its one
     // point (`{{t0}, f, f', …}`), so `f'[t0]` reads the equation's own
     // slope there rather than a difference quotient over nothing.
@@ -7391,6 +7538,25 @@ fn ndsolve_system(
         row.push(Expr::Real(highest[fi]));
       }
       Expr::List(vec![Expr::List(row.into())].into())
+    } else if let Some(derivs) = &derivs {
+      // As in wolframscript, the solution keeps derivatives at every step
+      // (`{{t}, f, f', …}` Hermite rows): `f'` at a step is then the value
+      // the integrator carried, not a difference quotient of nearby values,
+      // and the pieces between steps are Hermite interpolants.
+      Expr::List(
+        points
+          .iter()
+          .enumerate()
+          .map(|(i, (x, s))| {
+            let mut row = vec![
+              Expr::List(vec![Expr::Real(*x)].into()),
+              Expr::Real(value_at(i, s)),
+            ];
+            row.extend(derivs[i].iter().map(|d| Expr::Real(*d)));
+            Expr::List(row.into())
+          })
+          .collect(),
+      )
     } else {
       Expr::List(
         points
@@ -7832,6 +7998,7 @@ fn solve_bvp_shooting(
   placeholders: &[(String, usize)],
   n_steps: usize,
   x_name: &str,
+  start_guess: &[(f64, usize, f64)],
 ) -> Result<Option<Vec<(f64, Vec<f64>)>>, InterpreterError> {
   let same = |a: f64, b: f64| (a - b).abs() <= 1e-9 * (1.0 + a.abs());
   let fixed_at = |p: f64| {
@@ -7840,12 +8007,19 @@ fn solve_bvp_shooting(
       .filter(|(x, c)| same(*x, p) && matches!(c, BvpCondition::Fixed(..)))
       .count()
   };
-  // The start points: most fixed components first, then the leftmost. A
+  // The start points: the point of stated starting initial conditions
+  // first, then most fixed components, then the leftmost. A
   // shot that blows up from one (a costate equation integrated away from
   // its own end condition, `λ' == -(1 - λ)^2/4` on [0, 300]) is tried from
   // the next.
   let mut starts: Vec<f64> = conds.iter().map(|(x, _)| *x).collect();
-  starts.sort_by(|a, b| fixed_at(*b).cmp(&fixed_at(*a)).then(a.total_cmp(b)));
+  let guessed_at = |p: f64| start_guess.iter().any(|(x, _, _)| same(*x, p));
+  starts.sort_by(|a, b| {
+    guessed_at(*b)
+      .cmp(&guessed_at(*a))
+      .then(fixed_at(*b).cmp(&fixed_at(*a)))
+      .then(a.total_cmp(b))
+  });
   starts.dedup_by(|a, b| same(*a, *b));
   let attempt = |x0: f64| {
     solve_bvp_shooting_from(
@@ -7859,6 +8033,7 @@ fn solve_bvp_shooting(
       n_steps,
       x_name,
       x0,
+      start_guess,
     )
   };
   if starts.len() <= 1 {
@@ -7896,6 +8071,7 @@ fn solve_bvp_shooting_from(
   n_steps: usize,
   x_name: &str,
   x0: f64,
+  start_guess: &[(f64, usize, f64)],
 ) -> Result<Option<Vec<(f64, Vec<f64>)>>, InterpreterError> {
   let same = |a: f64, b: f64| (a - b).abs() <= 1e-9 * (1.0 + a.abs());
   let mut probe_state = vec![0.0; n_state];
@@ -8036,11 +8212,21 @@ fn solve_bvp_shooting_from(
   };
 
   let k = unknowns.len();
-  let mut guess = vec![0.0; k];
+  // Unknown components start at zero unless the shooting method was given
+  // starting initial conditions for them at this point.
+  let mut guess: Vec<f64> = unknowns
+    .iter()
+    .map(|i| {
+      start_guess
+        .iter()
+        .find(|(x, idx, _)| idx == i && same(*x, x0))
+        .map_or(0.0, |(_, _, v)| *v)
+    })
+    .collect();
+  let Some(mut path) = shoot(&with_guess(&guess))? else {
+    return Ok(None);
+  };
   for _ in 0..60 {
-    let Some(path) = shoot(&with_guess(&guess))? else {
-      return Ok(None);
-    };
     let Some(miss) = misses(&path) else {
       return Ok(None);
     };
@@ -8071,9 +8257,38 @@ fn solve_bvp_shooting_from(
     let Some(step) = solve_dense_linear(jac, miss) else {
       return Ok(None);
     };
-    for (g, d) in guess.iter_mut().zip(step) {
-      *g -= d;
+    // A full Newton step can overshoot into initial values whose solution
+    // blows up before reaching the far conditions (a sensitive problem
+    // like `h'' == h (1 + h'^2)^(3/2)`): halve it until the shot lands.
+    let mut factor = 1.0;
+    let mut landed = None;
+    for _ in 0..30 {
+      let trial: Vec<f64> = guess
+        .iter()
+        .zip(&step)
+        .map(|(g, d)| g - factor * d)
+        .collect();
+      // Quietly: a trial that blows up reports NDSolve::ndsz, which only
+      // stands when no step length lands.
+      let snapshot = crate::snapshot_warnings();
+      crate::push_quiet();
+      let shot = shoot(&with_guess(&trial));
+      crate::pop_quiet();
+      crate::restore_warnings(snapshot);
+      if let Some(trial_path) = shot? {
+        landed = Some((trial, trial_path));
+        break;
+      }
+      factor /= 2.0;
     }
+    let Some((next_guess, next_path)) = landed else {
+      let full: Vec<f64> =
+        guess.iter().zip(&step).map(|(g, d)| g - d).collect();
+      shoot(&with_guess(&full))?;
+      return Ok(None);
+    };
+    guess = next_guess;
+    path = next_path;
   }
   Ok(None)
 }
@@ -8673,14 +8888,34 @@ fn integrate_leg(
 ) -> Result<Option<Vec<(f64, Vec<f64>)>>, InterpreterError> {
   // A delay equation's leg is cut at the breakpoints where its solution's
   // derivatives jump, so that no RK4 step straddles one.
-  if dde_active() && time_events.is_empty() && state_events.events.is_empty() {
-    let breaks = dde_breaks_between(x_from, x_to);
+  // Likewise a right-hand side that switches at fixed values of `x` (a
+  // `Piecewise` pulse) is integrated piece by piece between them.
+  let breaks = if !time_events.is_empty() {
+    Vec::new()
+  } else if dde_active() && state_events.events.is_empty() {
+    let mut b = dde_breaks_between(x_from, x_to);
+    b.extend(time_switches_between(x_from, x_to));
+    b.sort_by(|p, q| {
+      if x_from < x_to {
+        p.total_cmp(q)
+      } else {
+        q.total_cmp(p)
+      }
+    });
+    b.dedup();
+    b
+  } else {
+    time_switches_between(x_from, x_to)
+  };
+  {
     if !breaks.is_empty() {
       let mut out: Vec<(f64, Vec<f64>)> = Vec::new();
+      let switches = time_switches_between(x_from, x_to);
       let mut start_x = x_from;
       let mut state = init_state;
       for end in breaks.into_iter().chain(std::iter::once(x_to)) {
-        let Some(part) = integrate_leg(
+        let piece = PieceGuard::enter(start_x, end);
+        let part = integrate_leg(
           residuals,
           funcs,
           state_offset,
@@ -8692,18 +8927,27 @@ fn integrate_leg(
           state_events,
           x_name,
           cached_m,
-        )?
-        else {
+        );
+        drop(piece);
+        let Some(part) = part? else {
           return Ok(if out.is_empty() { None } else { Some(out) });
         };
         let reached = part.last().map(|(px, _)| *px);
-        let skip = usize::from(!out.is_empty());
+        // A switch of the right-hand side stays in the grid twice, as the
+        // end of one piece and the start of the next, which keeps the
+        // interpolation of either piece from reaching across it (see
+        // `piece_lagrange_window`); a delay equation's breakpoint does not.
+        let skip = usize::from(!out.is_empty() && !switches.contains(&start_x));
         out.extend(part.into_iter().skip(skip));
-        // A leg that stopped short (a singularity) ends the solution.
-        if reached != Some(end) {
+        // A leg that stopped short (a singularity) ends the solution. One
+        // that ended a few ulps off its end (adaptive steps) ends on it.
+        let tol = range_tolerance(start_x, end, 1e-12);
+        if !reached.is_some_and(|r| (r - end).abs() <= tol) {
           return Ok(Some(out));
         }
-        state.clone_from(&out[out.len() - 1].1);
+        let last = out.len() - 1;
+        out[last].0 = end;
+        state.clone_from(&out[last].1);
         start_x = end;
       }
       return Ok(Some(out));
@@ -9708,6 +9952,7 @@ fn solve_highest_derivatives_cached(
   state: &[f64],
   cached_m: Option<&MassLu>,
 ) -> Option<Vec<f64>> {
+  let x = inside_piece(x);
   let n = n_funcs;
   let c = residual_constant_term(residuals, n, x, state)?;
   if let Some(lu) = cached_m {
@@ -10305,6 +10550,193 @@ fn dde_active() -> bool {
 }
 
 /// Clears the delay history when the solve ends, however it ends.
+/// The values of the independent variable `x_name` where a condition in
+/// `expr` that depends on it alone switches: a `Piecewise`, `If` or `Boole`
+/// condition `t < a`, `a <= t <= b`, … or the argument of a `UnitStep`,
+/// `HeavisideTheta` or `Sign`. The right-hand side jumps there, so the
+/// integration has to end a step on each of them: an adaptive step grown
+/// over a quiet stretch would otherwise leap over a short pulse
+/// (`Piecewise[{{1, 50 <= t <= 51}}]` on `{t, 0, 800}`) without ever
+/// sampling it. Only switching points of conditions linear in `x_name` and
+/// free of the unknowns (`state_names`) are found.
+fn time_switching_points(
+  expr: &Expr,
+  x_name: &str,
+  state_names: &[String],
+) -> Vec<f64> {
+  fn mentions_any(e: &Expr, names: &[String]) -> bool {
+    match e {
+      Expr::Identifier(s) => names.iter().any(|n| n == s),
+      _ => expr_children(e).into_iter().any(|c| mentions_any(c, names)),
+    }
+  }
+  // The root of `d(x)`, an expression linear in `x` that mentions nothing
+  // else unknown.
+  let root_of = |d: &Expr| -> Option<f64> {
+    if !mentions_symbol(d, x_name) || mentions_any(d, state_names) {
+      return None;
+    }
+    let at = |x: f64| {
+      nval_to_f64(&crate::functions::plot::substitute_var(
+        d,
+        x_name,
+        &Expr::Real(x),
+      ))
+      .filter(|v| v.is_finite())
+    };
+    let (d0, d1, d2) = (at(0.0)?, at(1.0)?, at(2.0)?);
+    let slope = d1 - d0;
+    let scale = d0.abs().max(d1.abs()).max(d2.abs()).max(1.0);
+    if slope.abs() <= 1e-12 * scale || ((d2 - d1) - slope).abs() > 1e-9 * scale
+    {
+      return None;
+    }
+    Some(-d0 / slope)
+  };
+  let mut out = Vec::new();
+  fn walk(
+    e: &Expr,
+    root_of: &dyn Fn(&Expr) -> Option<f64>,
+    out: &mut Vec<f64>,
+  ) {
+    match e {
+      Expr::Comparison {
+        operands,
+        operators,
+      } => {
+        for (pair, op) in operands.windows(2).zip(operators) {
+          if matches!(
+            op,
+            ComparisonOp::Less
+              | ComparisonOp::LessEqual
+              | ComparisonOp::Greater
+              | ComparisonOp::GreaterEqual
+          ) && let Some(r) = root_of(&Expr::FunctionCall {
+            name: "Subtract".to_string(),
+            args: vec![pair[0].clone(), pair[1].clone()].into(),
+          }) {
+            out.push(r);
+          }
+        }
+      }
+      Expr::FunctionCall { name, args }
+        if matches!(
+          name.as_str(),
+          "Less" | "LessEqual" | "Greater" | "GreaterEqual"
+        ) =>
+      {
+        for pair in args.windows(2) {
+          if let Some(r) = root_of(&Expr::FunctionCall {
+            name: "Subtract".to_string(),
+            args: vec![pair[0].clone(), pair[1].clone()].into(),
+          }) {
+            out.push(r);
+          }
+        }
+      }
+      Expr::FunctionCall { name, args }
+        if matches!(name.as_str(), "UnitStep" | "HeavisideTheta" | "Sign")
+          && args.len() == 1 =>
+      {
+        if let Some(r) = root_of(&args[0]) {
+          out.push(r);
+        }
+      }
+      _ => {}
+    }
+    for c in expr_children(e) {
+      walk(c, root_of, out);
+    }
+  }
+  walk(expr, &root_of, &mut out);
+  out
+}
+
+thread_local! {
+  /// The piece of a leg between two switching points of the right-hand
+  /// side (or a delay equation's breakpoints) being integrated, if any.
+  static PIECE: Cell<Option<(f64, f64)>> = const { Cell::new(None) };
+}
+
+/// Integrates within a piece `[a, b]` (see [`inside_piece`]) until dropped,
+/// then restores the enclosing one.
+struct PieceGuard(Option<(f64, f64)>);
+impl PieceGuard {
+  fn enter(a: f64, b: f64) -> Self {
+    let (lo, hi) = if a < b { (a, b) } else { (b, a) };
+    PieceGuard(PIECE.with(|p| p.replace(Some((lo, hi)))))
+  }
+}
+impl Drop for PieceGuard {
+  fn drop(&mut self) {
+    PIECE.with(|p| p.set(self.0));
+  }
+}
+
+/// `x` moved just inside the piece being integrated when it lies on (or a
+/// few ulps past) one of its ends: the right-hand side jumps there, and a
+/// step that ends on a switch (or starts on it) takes its value from within
+/// the piece — the one-sided limit — rather than from the other side,
+/// which a closed condition (`50 <= t <= 51`) would otherwise give it.
+fn inside_piece(x: f64) -> f64 {
+  match PIECE.with(Cell::get) {
+    Some((lo, hi)) if hi > lo => {
+      let nudge =
+        1e-9 * (hi - lo) + 16.0 * f64::EPSILON * lo.abs().max(hi.abs());
+      if hi - lo <= 2.0 * nudge {
+        x
+      } else if x < lo + nudge {
+        lo + nudge
+      } else if x > hi - nudge {
+        hi - nudge
+      } else {
+        x
+      }
+    }
+    _ => x,
+  }
+}
+
+/// At most this many switching points of the right-hand side are tracked.
+const MAX_TIME_SWITCHES: usize = 256;
+
+thread_local! {
+  /// Where the right-hand side of the system being integrated switches
+  /// (see [`time_switching_points`]), ascending.
+  static TIME_SWITCHES: std::cell::RefCell<Vec<f64>> =
+    const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Restores the enclosing integration's [`TIME_SWITCHES`] (none outside
+/// of one) when the integration that set its own ends.
+struct TimeSwitchGuard(Vec<f64>);
+impl Drop for TimeSwitchGuard {
+  fn drop(&mut self) {
+    let outer = std::mem::take(&mut self.0);
+    TIME_SWITCHES.with(|s| *s.borrow_mut() = outer);
+  }
+}
+
+/// The switching points of the right-hand side strictly between `a` and
+/// `b` (in either direction), in the order the integration from `a` meets
+/// them.
+fn time_switches_between(a: f64, b: f64) -> Vec<f64> {
+  TIME_SWITCHES.with(|s| {
+    let (lo, hi) = if a < b { (a, b) } else { (b, a) };
+    let tol = range_tolerance(lo, hi, 1e-12);
+    let mut v: Vec<f64> = s
+      .borrow()
+      .iter()
+      .copied()
+      .filter(|x| *x > lo + tol && *x < hi - tol)
+      .collect();
+    if a > b {
+      v.reverse();
+    }
+    v
+  })
+}
+
 struct DdeGuard;
 impl Drop for DdeGuard {
   fn drop(&mut self) {
@@ -16185,7 +16617,9 @@ fn evaluate_grid_interpolating_function(
       Expr::Integer(k) => Some(*k as f64),
       Expr::Real(f) => Some(*f),
       _ if is_exact_number(e) => interp_value_to_f64(e).ok(),
-      _ => None,
+      // Other real numeric quantities (`Pi/3`, `Sqrt[2]`) are read as
+      // machine numbers, as the one-dimensional form does.
+      _ => crate::functions::math_ast::try_eval_to_f64(e),
     })
     .collect()
   else {
@@ -17467,6 +17901,20 @@ fn evaluate_interpolating_function_values(
     });
   }
 
+  // Values with derivatives: `{{x}, f, f', …}` rows, read straight from
+  // the table at a machine point inside it.
+  if let Expr::List(items) = data
+    && let Expr::Real(x) = &call_args[0]
+    && let Some(v) =
+      crate::functions::hermite_interpolation::evaluate_sorted_machine(
+        items,
+        order,
+        derivative_order,
+        *x,
+      )
+  {
+    return Ok(Expr::Real(v));
+  }
   // Values with derivatives: `{{x}, f, f', …}` rows.
   if let Expr::List(items) = data
     && let Some(rows) =
@@ -17616,7 +18064,7 @@ fn evaluate_interpolating_function_values(
   } else {
     order.min(n - 1)
   };
-  let (start, end) = lagrange_window(n, idx, eff_order);
+  let (start, end) = piece_lagrange_window(data_points, n, idx, eff_order);
 
   // `f'` differentiates the local polynomial piece, so the derivative is
   // exact wherever the interpolation itself is. Exact data and an exact
@@ -17742,6 +18190,40 @@ fn find_interval(
 /// The (order+1)-point stencil for the interval starting at `idx`, as centered
 /// as possible on it; it must contain both interval endpoints or the local
 /// polynomial would extrapolate and miss the next grid value.
+/// [`lagrange_window`] for `{x, y}` data that may repeat an abscissa: a
+/// repeated grid point (where NDSolve's solution has a kink or a jump —
+/// a switch of a `Piecewise` right-hand side) ends one piece and starts
+/// the next, and the stencil stays within the interval's own piece rather
+/// than reaching across the switch, whose far side would make the
+/// polynomial overshoot.
+fn piece_lagrange_window(
+  data_points: &[Expr],
+  n: usize,
+  idx: usize,
+  order: usize,
+) -> (usize, usize) {
+  let x_at = |i: usize| extract_point(&data_points[i]).ok().map(|p| p.0);
+  let repeated = |i: usize| match (x_at(i), x_at(i + 1)) {
+    (Some(a), Some(b)) => same_abscissa(a, b),
+    _ => false,
+  };
+  let radius = order + 1;
+  let mut lo = idx;
+  while lo > 0 && idx - lo < radius && !repeated(lo - 1) {
+    lo -= 1;
+  }
+  let mut hi = (idx + 1).min(n - 1);
+  while hi + 1 < n && hi - idx < radius && !repeated(hi) {
+    hi += 1;
+  }
+  let len = hi - lo + 1;
+  if len >= n || len < 2 {
+    return lagrange_window(n, idx, order);
+  }
+  let (s, e) = lagrange_window(len, idx - lo, order.min(len - 1));
+  (lo + s, lo + e)
+}
+
 fn lagrange_window(n: usize, idx: usize, order: usize) -> (usize, usize) {
   let needed = order + 1;
   let start = idx
@@ -17901,7 +18383,7 @@ fn lagrange_interpolate(
   idx: usize,
   order: usize,
 ) -> Result<f64, InterpreterError> {
-  let (start, end) = lagrange_window(n, idx, order);
+  let (start, end) = piece_lagrange_window(data_points, n, idx, order);
 
   let mut xs = Vec::with_capacity(end - start);
   let mut ys = Vec::with_capacity(end - start);

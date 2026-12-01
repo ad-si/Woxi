@@ -287,7 +287,9 @@ fn from_unordered_pairs(args: &[Expr]) -> Option<Expr> {
       _ => return None,
     }
   }
-  let n = edges.iter().map(|&(_, b)| b).max().unwrap_or(0);
+  // Like Combinatorica, an empty pair list still gives one (isolated)
+  // vertex rather than a graph without vertices.
+  let n = edges.iter().map(|&(_, b)| b).max().unwrap_or(1);
   Some(circular_graph(n, edges, false))
 }
 
@@ -307,7 +309,8 @@ fn from_ordered_pairs(args: &[Expr]) -> Option<Expr> {
       _ => return None,
     }
   }
-  let n = edges.iter().map(|&(a, b)| a.max(b)).max().unwrap_or(0);
+  // An empty pair list gives one vertex, as for `FromUnorderedPairs`.
+  let n = edges.iter().map(|&(a, b)| a.max(b)).max().unwrap_or(1);
   Some(circular_graph(n, edges, true))
 }
 
@@ -1583,11 +1586,25 @@ fn pt(x: f64, y: f64) -> Expr {
   Expr::List(vec![Expr::Real(x), Expr::Real(y)].into())
 }
 
+/// The size of a Combinatorica vertex style (`Disk[s]`, `Box[s]`): a
+/// positive number, or one of the named sizes. `Large` is the side of a
+/// `Box[Large]` vertex measured in a Wolfram rendering; `Normal` is the
+/// default vertex size and `Small` half of it.
+fn vertex_size(s: &Expr) -> Option<f64> {
+  match s {
+    Expr::Identifier(n) if n == "Small" => Some(0.03),
+    Expr::Identifier(n) if n == "Normal" => Some(0.06),
+    Expr::Identifier(n) if n == "Large" => Some(0.07),
+    _ => crate::functions::math_ast::try_eval_to_f64(s).filter(|v| *v > 0.0),
+  }
+}
+
 /// `ShowGraph[g, opts]` / `ShowLabeledGraph[g, opts]`: the graph drawn as
 /// `Graphics`: edges as lines, vertices as disks, and (for the labeled
-/// form) the vertex numbers. Per-edge `EdgeColor`, per-vertex `VertexColor`
-/// and the graph's `EdgeStyle`, `VertexStyle` and `VertexNumberPosition`
-/// options are honored; the remaining options go to `Graphics`.
+/// form) the vertex numbers. Per-edge and graph-wide `EdgeColor`,
+/// per-vertex and graph-wide `VertexColor` and the graph's `EdgeStyle`,
+/// `VertexStyle` and `VertexNumberPosition` options are honored; the
+/// remaining options go to `Graphics`.
 fn show_graph(args: &[Expr], labeled: bool) -> Option<Expr> {
   let (graph, extra) = args.split_first()?;
   let Expr::FunctionCall { name, args: gargs } = graph else {
@@ -1681,6 +1698,7 @@ fn show_graph(args: &[Expr], labeled: bool) -> Option<Expr> {
     }
     _ => prims.push(crate::helpers::call("Thickness", vec![Expr::Real(0.005)])),
   }
+  let edge_color = option(gopts, "EdgeColor");
   for edge in edges {
     let Expr::List(parts) = edge else { return None };
     let Some(Expr::List(pair)) = parts.first() else {
@@ -1697,22 +1715,34 @@ fn show_graph(args: &[Expr], labeled: bool) -> Option<Expr> {
       if directed { "Arrow" } else { "Line" },
       vec![Expr::List(vec![pt(ux, uy), pt(vx, vy)].into())],
     );
-    match option(&parts[1..], "EdgeColor") {
+    // An edge's own color wins over the graph-wide `EdgeColor`.
+    match option(&parts[1..], "EdgeColor").or(edge_color) {
       Some(color) => prims.push(Expr::List(vec![color.clone(), line].into())),
       None => prims.push(line),
     }
   }
 
-  let radius = match option(gopts, "VertexStyle") {
-    Some(Expr::FunctionCall { name, args }) if name == "Disk" => {
-      match args.as_slice() {
-        // The size is the disk's diameter as a fraction of the drawing's
-        // width.
-        [r] => crate::functions::math_ast::try_eval_to_f64(r)? * width / 2.0,
-        _ => 0.03 * width,
+  // `VertexStyle -> Disk[s]` draws each vertex as a disk whose diameter is
+  // the fraction `s` of the drawing's width (like `PointSize`);
+  // `VertexStyle -> Box[s]` draws it as a square of side `s` in the
+  // normalized drawing's own coordinates. `s` is a number or one of the
+  // named sizes `Small`, `Normal` and `Large`.
+  let (square, radius) = match option(gopts, "VertexStyle") {
+    Some(Expr::FunctionCall { name, args })
+      if name == "Disk" || name == "Box" =>
+    {
+      let size = match args.as_slice() {
+        [s] => vertex_size(s)?,
+        [] => vertex_size(&Expr::Identifier("Normal".to_string()))?,
+        _ => return None,
+      };
+      if name == "Box" {
+        (true, size / 2.0)
+      } else {
+        (false, size * width / 2.0)
       }
     }
-    _ => 0.03 * width,
+    _ => (false, 0.03 * width),
   };
   let centered = option(gopts, "VertexNumberPosition")
     .is_some_and(|p| matches!(p, Expr::Identifier(c) if c == "Center"));
@@ -1729,7 +1759,14 @@ fn show_graph(args: &[Expr], labeled: bool) -> Option<Expr> {
   };
   for (i, (v, &(x, y))) in vertices.iter().zip(&coords).enumerate() {
     let Expr::List(parts) = v else { return None };
-    let disk = crate::helpers::call("Disk", vec![pt(x, y), Expr::Real(radius)]);
+    let disk = if square {
+      crate::helpers::call(
+        "Rectangle",
+        vec![pt(x - radius, y - radius), pt(x + radius, y + radius)],
+      )
+    } else {
+      crate::helpers::call("Disk", vec![pt(x, y), Expr::Real(radius)])
+    };
     let own_color = option(&parts[1..], "VertexColor").or_else(|| {
       (!vertex_colors.is_empty())
         .then(|| &vertex_colors[i % vertex_colors.len()])

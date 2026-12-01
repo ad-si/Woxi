@@ -1448,8 +1448,12 @@ pub fn gamma_regularized_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Integer(0));
   }
 
-  // GammaRegularized[a, 0] = 1
-  if is_expr_zero(z_expr) && is_positive_numeric(a_expr) {
+  // GammaRegularized[a, 0] = 1 for any positive numeric a, including an
+  // exact constant expression such as E^3 or Sqrt[2].
+  if is_expr_zero(z_expr)
+    && (is_positive_numeric(a_expr)
+      || try_eval_to_f64(a_expr).is_some_and(|a| a > 0.0))
+  {
     return Ok(Expr::Integer(1));
   }
 
@@ -1458,9 +1462,11 @@ pub fn gamma_regularized_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Integer(0));
   }
 
-  // Numeric evaluation
-  let a_val = expr_to_f64(a_expr);
-  let z_val = expr_to_f64(z_expr);
+  // Numeric evaluation. A machine-real argument makes the whole call
+  // numeric even when the other one is an exact constant expression
+  // (GammaRegularized[E^3, 24.1]), so resolve both through the evaluator.
+  let a_val = expr_to_f64(a_expr).or_else(|| try_eval_to_f64(a_expr));
+  let z_val = expr_to_f64(z_expr).or_else(|| try_eval_to_f64(z_expr));
   let has_real =
     matches!(a_expr, Expr::Real(_)) || matches!(z_expr, Expr::Real(_));
 

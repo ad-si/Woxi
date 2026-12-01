@@ -172,6 +172,15 @@ impl ExprList {
     matches!(self.inner, Inner::Shared(_))
   }
 
+  /// Whether both lists are clones of one shared list (the same storage),
+  /// so data derived from one holds for the other.
+  pub fn same_shared_storage(&self, other: &ExprList) -> bool {
+    match (&self.inner, &other.inner) {
+      (Inner::Shared(a), Inner::Shared(b)) => Arc::ptr_eq(a, b),
+      _ => false,
+    }
+  }
+
   /// Whether `pred` holds for every element, memoized on a shared or
   /// tree-backed list until its next mutation. A tree is walked in place,
   /// never materialized as a slice (each kept `AppendTo` version would

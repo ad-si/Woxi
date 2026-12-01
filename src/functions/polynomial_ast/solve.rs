@@ -276,6 +276,38 @@ fn is_precision_spec(expr: &Expr) -> bool {
   }
 }
 
+/// Whether `expr` holds a power of a radical, a non-integer power with a
+/// numerator other than ±1 (`(x^2 + y^2)^(3/2)`), of something that is not
+/// a number.
+fn has_radical_power(expr: &Expr) -> bool {
+  let compound = |base: &Expr, exponent: &Expr| {
+    !crate::functions::predicate_ast::is_numeric_q(base)
+      && match exponent {
+        Expr::FunctionCall { name, args }
+          if name == "Rational" && args.len() == 2 =>
+        {
+          matches!(&args[0], Expr::Integer(n) if n.abs() > 1)
+        }
+        _ => false,
+      }
+  };
+  match expr {
+    Expr::BinaryOp {
+      op: BinaryOperator::Power,
+      left,
+      right,
+    } if compound(left, right) => true,
+    Expr::FunctionCall { name, args }
+      if name == "Power" && args.len() == 2 && compound(&args[0], &args[1]) =>
+    {
+      true
+    }
+    _ => crate::syntax::expr_children(expr)
+      .into_iter()
+      .any(has_radical_power),
+  }
+}
+
 /// Whether `expr` holds a square root or any other non-integer power. The
 /// exact elimination of such equations is slow and squares radicals into
 /// spurious roots, so inexact radical systems skip it.
@@ -520,15 +552,114 @@ fn solve_interpolating_function(head: &str, args: &[Expr]) -> Option<Expr> {
 
 pub fn nsolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let solved = nsolve_ast_unpolished(args)?;
-  match (&solved, args.first()) {
+  let solved = match (&solved, args.first()) {
     (Expr::List(_), Some(eqns @ Expr::List(eqs)))
       if eqs.len() >= 2
         && crate::functions::math_ast::contains_inexact_real(eqns) =>
     {
-      Ok(realize_rounded_double_roots(eqns, solved))
+      realize_rounded_double_roots(eqns, solved)
     }
-    _ => Ok(solved),
+    _ => solved,
+  };
+  Ok(order_by_single_unpinned_variable(args, solved))
+}
+
+/// A system whose equations pin all unknowns but one to exact numbers
+/// (`circle && y == 0` for `{x, y}`) is a univariate problem once those
+/// constants are substituted, and wolframscript lists its solutions the way
+/// it lists the roots of one polynomial: ascending by the remaining
+/// unknown (real part, then imaginary part). Without this, the descending
+/// order of general multi-variable systems swapped the two intersections of
+/// a circle with the horizontal axis.
+fn order_by_single_unpinned_variable(args: &[Expr], solved: Expr) -> Expr {
+  let (Some(eqns), Some(Expr::List(vars)), Expr::List(sols)) =
+    (args.first(), args.get(1), &solved)
+  else {
+    return solved;
+  };
+  if vars.len() < 2 || sols.len() < 2 {
+    return solved;
   }
+  let var_names: Vec<&str> = vars
+    .iter()
+    .filter_map(|v| match v {
+      Expr::Identifier(name) => Some(name.as_str()),
+      _ => None,
+    })
+    .collect();
+  if var_names.len() != vars.len() {
+    return solved;
+  }
+  let equations: Vec<&Expr> = match eqns {
+    Expr::List(items) => items.iter().collect(),
+    Expr::FunctionCall { name, args } if name == "And" => args.iter().collect(),
+    other => vec![other],
+  };
+  // Only an exact pin reduces the system: `y == -0.809` (a machine real)
+  // keeps the descending order of a general system.
+  let is_number = |e: &Expr| {
+    !crate::functions::math_ast::contains_inexact_real(e)
+      && (try_eval_to_f64(e).is_some()
+        || try_extract_complex_float(e).is_some())
+  };
+  let mut pinned: Vec<&str> = Vec::new();
+  for eq in &equations {
+    let Some((
+      lhs,
+      rhs,
+      crate::functions::polynomial_ast::reduce::CompOp::Equal,
+    )) = crate::functions::polynomial_ast::reduce::extract_comparison(eq)
+    else {
+      continue;
+    };
+    let pinned_var = match (&lhs, &rhs) {
+      (Expr::Identifier(v), c) | (c, Expr::Identifier(v)) if is_number(c) => {
+        v.as_str()
+      }
+      _ => continue,
+    };
+    if let Some(name) = var_names.iter().find(|n| **n == pinned_var)
+      && !pinned.contains(name)
+    {
+      pinned.push(name);
+    }
+  }
+  let free: Vec<&str> = var_names
+    .iter()
+    .copied()
+    .filter(|v| !pinned.contains(v))
+    .collect();
+  let [free_var] = free.as_slice() else {
+    return solved;
+  };
+  let key = |sol: &Expr| -> Option<(f64, f64)> {
+    let Expr::List(rules) = sol else {
+      return None;
+    };
+    rules.iter().find_map(|r| match r {
+      Expr::Rule {
+        pattern,
+        replacement,
+      } if matches!(pattern.as_ref(), Expr::Identifier(v) if v == free_var) => {
+        try_eval_to_f64(replacement)
+          .map(|re| (re, 0.0))
+          .or_else(|| try_extract_complex_float(replacement))
+      }
+      _ => None,
+    })
+  };
+  let Some(keys) = sols.iter().map(key).collect::<Option<Vec<_>>>() else {
+    return solved;
+  };
+  let mut keyed: Vec<((f64, f64), Expr)> =
+    keys.into_iter().zip(sols.iter().cloned()).collect();
+  keyed.sort_by(|(a, _), (b, _)| {
+    a.0
+      .partial_cmp(&b.0)
+      .unwrap_or(std::cmp::Ordering::Equal)
+      .then(a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+  });
+  Expr::List(keyed.into_iter().map(|(_, s)| s).collect())
 }
 
 /// A system with machine coefficients whose solution touches a curve (a
@@ -814,6 +945,24 @@ fn nsolve_ast_unpolished(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // (A system whose elimination failed comes back as `ToRules[Reduce[...]]`.)
   if matches!(&symbolic, Expr::FunctionCall { name, .. } if name == "Solve" || name == "ToRules")
   {
+    // A univariate polynomial whose exact irrational coefficients
+    // (`y^6 + Sqrt[2] y^4 - 1`) have no closed-form roots is solved with
+    // its coefficients numericized, so the complex roots are found too —
+    // the bracketing searches below only see real ones.
+    if let Some(numeric) = numericized_univariate_polynomial(args) {
+      return nsolve_ast(&numeric);
+    }
+    // A square system in powers of radicals, which the exact elimination
+    // is not given (see `has_radical_power`), is solved numerically as a
+    // whole, its solutions descending by the radicals' values.
+    if let (Expr::List(eqs), Expr::List(vars)) = (&args[0], &args[1])
+      && vars.len() >= 2
+      && eqs.len() == vars.len()
+      && eqs.iter().any(has_radical_power)
+      && let Some(found) = try_nsolve_numeric_system(args)
+    {
+      return Ok(sort_radical_system_solutions(&args[0], found));
+    }
     if let Some(result) = try_nsolve_bracketed(args) {
       return Ok(result);
     }
@@ -893,6 +1042,48 @@ fn nsolve_ast_unpolished(args: &[Expr]) -> Result<Expr, InterpreterError> {
     numerized
   };
   Ok(sort_nsolve_solutions(filtered))
+}
+
+/// `args` with its single equation numericized, when that equation is an
+/// exact polynomial in the single unknown with numeric (but not all
+/// rational) coefficients.
+fn numericized_univariate_polynomial(args: &[Expr]) -> Option<Vec<Expr>> {
+  let var @ Expr::Identifier(_) = args.get(1)? else {
+    return None;
+  };
+  if crate::functions::math_ast::contains_inexact_real(&args[0]) {
+    return None;
+  }
+  let (lhs, rhs, CompOp::Equal) =
+    crate::functions::polynomial_ast::reduce::extract_comparison(&args[0])?
+  else {
+    return None;
+  };
+  let poly = minus2(lhs, rhs);
+  let is_polynomial = crate::evaluator::evaluate_function_call_ast(
+    "PolynomialQ",
+    &[poly.clone(), var.clone()],
+  )
+  .is_ok_and(|q| matches!(q, Expr::Identifier(ref t) if t == "True"));
+  let Expr::Identifier(name) = var else {
+    return None;
+  };
+  if !is_polynomial || max_power_int(&expand_and_combine(&poly), name)? < 1 {
+    return None;
+  }
+  // Every coefficient has to be a number: a parameter (`a y^2 + Sqrt[2]`)
+  // leaves the equation to the symbolic solvers.
+  numeric_complex_coefficients(&poly, name)?;
+  let numeric = crate::quietly(|| {
+    crate::evaluator::evaluate_function_call_ast("N", &args[..1])
+  })
+  .ok()?;
+  if !crate::functions::math_ast::contains_inexact_real(&numeric) {
+    return None;
+  }
+  let mut new_args = args.to_vec();
+  new_args[0] = numeric;
+  Some(new_args)
 }
 
 /// Whether the numeric solution `{v -> value, …}` clearly fails one of the
@@ -7676,6 +7867,17 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
         return Ok(unevaluated("Solve", args));
       }
+      // An inexact system in powers of radicals of the unknowns is NSolve's
+      // to solve numerically: the exact elimination squares them into huge
+      // machine-number polynomials whose factoring does not finish.
+      if in_nsolve()
+        && eqs.iter().any(has_radical_power)
+        && eqs
+          .iter()
+          .any(crate::functions::math_ast::contains_inexact_real)
+      {
+        return Ok(unevaluated("Solve", args));
+      }
       // Fall back to Reduce's multi-variable elimination for nonlinear systems
       let constraints: Vec<Expr> = eqs.clone();
       let reduce_result =
@@ -8255,8 +8457,15 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   // A coefficient that still holds the variable (`x 2^x` read as degree 1
-  // with coefficient 2^x) means this is no polynomial in it.
-  if coeffs.iter().any(|c| !is_constant_wrt(c, var)) {
+  // with coefficient 2^x) means this is no polynomial in it. Neither is a
+  // sum with a term that is no integer power of it at all (`y^2 Sqrt[1 +
+  // y^2]`): leaving that term out of every coefficient solved some other
+  // polynomial — one whose vanishing leading coefficient gave
+  // ComplexInfinity "roots".
+  let unmatched_term = terms.iter().any(|term| {
+    (0..=degree).all(|d| extract_coefficient_of_power(term, var, d).is_none())
+  });
+  if unmatched_term || coeffs.iter().any(|c| !is_constant_wrt(c, var)) {
     if let Some(result) = try_solve_factoring_powers(&expanded, var, args) {
       return result;
     }

@@ -535,6 +535,49 @@ mod arc_length {
     );
   }
 
+  // Machine-real bounds or coefficients ask for a numeric length, also for
+  // curves without a closed-form arc length.
+  #[test]
+  fn parametric_inexact_bounds_are_numeric() {
+    assert_eq!(
+      interpret("ArcLength[{Cos[t], Sin[t]}, {t, 0., 2.}]").unwrap(),
+      "2."
+    );
+    let v: f64 = interpret("ArcLength[{0.5 Cos[t], Sin[t]}, {t, 0, Pi}]")
+      .unwrap()
+      .parse()
+      .unwrap();
+    assert!((v - 2.4221120551).abs() < 1e-8, "{v}");
+    let v: f64 = interpret("ArcLength[t^2, {t, 0, 1.}]")
+      .unwrap()
+      .parse()
+      .unwrap();
+    assert!((v - 1.4789428575).abs() < 1e-8, "{v}");
+  }
+
+  // A regular polygon's boundary in polar form (a piecewise speed with kinks
+  // at the vertices) has no closed form; two turns around the unit-circumradius
+  // hexagon and triangle are 12 and 6 Sqrt[3].
+  #[test]
+  fn parametric_polygon_boundary_numeric() {
+    for (n, expected) in [(6, 12.0), (3, 6.0 * 3f64.sqrt())] {
+      let code = format!(
+        "ArcLength[Cos[Pi/{n}] Sec[2. ArcTan[Cot[{n} th/2]]/{n}] \
+         {{Cos[th], Sin[th]}}, {{th, 0., 4 Pi}}]"
+      );
+      let v: f64 = interpret(&code).unwrap().parse().unwrap();
+      assert!((v - expected).abs() < 1e-4, "n = {n}: {v}");
+    }
+  }
+
+  #[test]
+  fn parametric_exact_without_closed_form_stays_unevaluated() {
+    assert_eq!(
+      interpret("ArcLength[{t, Sin[t^3]}, {t, 0, 1}]").unwrap(),
+      "ArcLength[{t, Sin[t^3]}, {t, 0, 1}]"
+    );
+  }
+
   // Unbounded 1-D regions have infinite arc length.
   #[test]
   fn unbounded_regions_are_infinite() {

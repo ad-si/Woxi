@@ -1463,15 +1463,26 @@ pub fn struve_h_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::Real(result));
   }
 
-  // A machine complex argument (and a real order): the power series.
+  // A machine complex argument (and a real order): the power series, or
+  // the real evaluation on the positive real axis (a complex number with
+  // a zero imaginary part, like `0.5 + 0. I`), where it stays accurate
+  // for large arguments too.
   if let Some(nu) = struve_arg_to_f64(n_expr).or(n_val)
     && crate::syntax::contains_inexact(z_expr)
     && let Some(z) =
       crate::functions::list_helpers_ast::sorting::expr_to_complex_parts(z_expr)
-    && z.1 != 0.0
-    && let Some((re, im)) = struve_h_complex(nu, z)
+    && let Some((re, im)) = if z.1 == 0.0 && z.0 > 0.0 {
+      Some((struve_h(nu, z.0), 0.0)).filter(|(re, _)| re.is_finite())
+    } else {
+      struve_h_complex(nu, z)
+    }
   {
-    return Ok(crate::functions::math_ast::build_complex_float_expr(re, im));
+    // A complex argument gives a complex result, `+ 0.*I` included.
+    return Ok(
+      crate::functions::math_ast::numeric_utils::build_complex_float_expr_keep_real(
+        re, im,
+      ),
+    );
   }
 
   // Return unevaluated
