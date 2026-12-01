@@ -3852,15 +3852,20 @@ fn symbolic_power(e: &Expr) -> Option<(&Expr, &Expr)> {
   expr_to_f64(exp).is_none().then_some((base, exp))
 }
 
-/// Two variable names in the order a sum lists them: by character, except
-/// that the formal letters (`\[FormalX]`, private use U+F800–U+F8FF) come
-/// before every other character, as in `Sort`.
+/// Two variable names in the order a sum lists them: by character ignoring
+/// case, a lowercase letter before its uppercase form on a tie (`-n + N`,
+/// `a + Sin`, as in `Sort`), except that the formal letters (`\[FormalX]`,
+/// private use U+F800–U+F8FF) come before every other character.
 fn plus_var_name_cmp(a: &str, b: &str) -> std::cmp::Ordering {
   let key = |c: char| match c {
     '\u{F800}'..='\u{F8FF}' => c as u32 - 0xF800,
-    other => other as u32 + 0x100,
+    other => other.to_lowercase().next().unwrap_or(other) as u32 + 0x100,
   };
-  a.chars().map(key).cmp(b.chars().map(key))
+  a.chars().map(key).cmp(b.chars().map(key)).then_with(|| {
+    a.chars()
+      .map(char::is_uppercase)
+      .cmp(b.chars().map(char::is_uppercase))
+  })
 }
 
 /// The order of two Plus terms that are, past numeric coefficients and sum

@@ -69,3 +69,16 @@ $ wo '{2, 4, 6} / 2'
 $ wo '{1, 2, 3} ^ 2'
 {1, 4, 9}
 ```
+
+Terms are ordered by name, ignoring case and placing a lowercase letter
+before its uppercase form, whether or not the symbol is built in:
+
+```scrut
+$ wo 'N - n'
+-n + N
+```
+
+```scrut
+$ wo 'Sin + a'
+a + Sin
+```
