@@ -10723,6 +10723,54 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
     assert!(!label.contains("Cot["), "got {label:?}");
   }
 
+  /// A live equation readout `Dynamic@Row[{Style[#, 14] &@TraditionalForm[
+  /// y == k x + c]}]` in a control column typesets the equation the way the
+  /// notebook shows it (`y = 2 x + 1`, highest power first, spaced binary
+  /// operators), not as the OutputForm source `y == 1 + 2 x`, and follows
+  /// the hidden coefficients a button rewrites.
+  #[test]
+  fn manipulate_dynamic_traditionalform_equation_readout() {
+    let code = r#"Manipulate[
+      Graphics[Line[{{-5, k (-5) + c}, {5, k 5 + c}}], PlotRange -> 10],
+      {{k, 2}, ControlType -> None}, {{c, 1}, ControlType -> None},
+      Column[{
+        Button["flip", k = -3; c = -2],
+        Dynamic@Row[{Style[#, 14] &@TraditionalForm[y == k x + c]}]}],
+      ControlPlacement -> Left]"#;
+    let expr =
+      woxi::interpret_to_expr(code).expect("Manipulate should parse and hold");
+    let mut state = manipulate::ManipulateState::from_expr(&expr)
+      .expect("the button column should build a ManipulateState");
+    fn texts(node: &woxi::functions::graphics::DisplayNode, out: &mut String) {
+      use woxi::functions::graphics::DisplayNode;
+      match node {
+        DisplayNode::Row(items) | DisplayNode::Column(items) => {
+          items.iter().for_each(|n| texts(n, out))
+        }
+        DisplayNode::Text { runs } => {
+          runs.iter().for_each(|r| out.push_str(&r.text))
+        }
+        _ => {}
+      }
+    }
+    let readout = |state: &manipulate::ManipulateState| {
+      let mut out = String::new();
+      state.display_trees.iter().for_each(|n| texts(n, &mut out));
+      out.replace('\u{2009}', " ")
+    };
+    assert_eq!(readout(&state), "y = 2 x + 1");
+    let flip = state
+      .controls
+      .iter()
+      .find_map(|c| match c {
+        manipulate::ControlState::Button { action, .. } => Some(action.clone()),
+        _ => None,
+      })
+      .expect("the flip button");
+    state.apply_button_action(&flip);
+    assert_eq!(readout(&state), "y = -3 x - 2");
+  }
+
   /// A Manipulate whose body picks between two `Compile[…]`d
   /// angle-to-3D-point functions with `Switch` on a `SetterBar`-controlled
   /// mode, and — in the "combined" mode — plots both curves at once via

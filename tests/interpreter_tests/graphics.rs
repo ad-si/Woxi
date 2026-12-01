@@ -57169,6 +57169,55 @@ mod manipulate {
     ));
   }
 
+  /// A styled `TraditionalForm` equation or inequality in a display reads
+  /// in conventional notation: `=` for `==`, `≤` for `<=`, raised numeric
+  /// exponents, and a space around each binary operator.
+  #[test]
+  fn traditionalform_relation_display_typesets_equation() {
+    use woxi::functions::graphics::{DisplayNode, build_manipulate_display};
+    fn text(node: &DisplayNode) -> String {
+      match node {
+        DisplayNode::Row(items) | DisplayNode::Column(items) => {
+          items.iter().map(text).collect()
+        }
+        DisplayNode::Text { runs } => runs
+          .iter()
+          .map(|r| r.text.replace('\u{2009}', " "))
+          .collect(),
+        other => panic!("expected text, got {other:?}"),
+      }
+    }
+    let bindings = vec![
+      ("m".to_string(), "-4".to_string()),
+      ("b".to_string(), "3".to_string()),
+    ];
+    let cases = [
+      (
+        "Dynamic@Row[{Style[TraditionalForm[y == m x + b], 14]}]",
+        "y = 3 - 4 x",
+      ),
+      (
+        "Dynamic@Row[{Style[TraditionalForm[y == m x^2 + b], 12]}]",
+        "y = 3 - 4 x\u{b2}",
+      ),
+      (
+        "Dynamic@Row[{Style[TraditionalForm[m x^2 + b], 12]}]",
+        "3 - 4 x\u{b2}",
+      ),
+      (
+        "Dynamic@Row[{Style[TraditionalForm[y <= b x - 1], 12]}]",
+        "y \u{2264} 3 x - 1",
+      ),
+    ];
+    for (code, expected) in cases {
+      assert_eq!(
+        text(&build_manipulate_display(code, &bindings)),
+        expected,
+        "{code}"
+      );
+    }
+  }
+
   /// An in-body `SetterBar[Dynamic[v], …, Enabled -> False]` draws every
   /// button disabled, and one without the option stays enabled.
   #[test]

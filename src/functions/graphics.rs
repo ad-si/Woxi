@@ -64989,6 +64989,66 @@ pub(crate) fn italicize_label_greek(runs: &mut Vec<LabelRun>) {
   *runs = out;
 }
 
+/// Whether `expr` is a plain arithmetic expression or a call of a
+/// mathematical function, which `TraditionalForm` typesets in conventional
+/// notation inside a caption.
+fn is_traditional_math(expr: &Expr) -> bool {
+  match expr {
+    Expr::FunctionCall { name, .. } => {
+      crate::functions::predicate_ast::is_numeric_function(name)
+        || !crate::evaluator::functions::is_builtin_symbol(name)
+    }
+    Expr::BinaryOp { op, .. } => matches!(
+      op,
+      crate::syntax::BinaryOperator::Times
+        | crate::syntax::BinaryOperator::Plus
+        | crate::syntax::BinaryOperator::Minus
+        | crate::syntax::BinaryOperator::Divide
+        | crate::syntax::BinaryOperator::Power
+    ),
+    _ => false,
+  }
+}
+
+/// Whether `expr` is an equation or inequality (`y == 2 x + 1`,
+/// `a < b <= c`) between plain mathematical operands, which
+/// `TraditionalForm` typesets as `y = 2 x + 1` rather than its OutputForm
+/// source `y == 1 + 2 x`.
+fn is_traditional_relation(expr: &Expr) -> bool {
+  use crate::syntax::ComparisonOp;
+  let operand_ok = |e: &Expr| {
+    matches!(
+      e,
+      Expr::Identifier(_)
+        | Expr::Constant(_)
+        | Expr::Integer(_)
+        | Expr::BigInteger(_)
+        | Expr::Real(_)
+        | Expr::BigFloat(..)
+    ) || is_traditional_math(e)
+  };
+  match expr {
+    Expr::Comparison {
+      operands,
+      operators,
+    } => {
+      operators
+        .iter()
+        .all(|op| !matches!(op, ComparisonOp::SameQ | ComparisonOp::UnsameQ))
+        && operands.len() >= 2
+        && operands.iter().all(operand_ok)
+    }
+    Expr::FunctionCall { name, args } => {
+      matches!(
+        name.as_str(),
+        "Equal" | "Unequal" | "Less" | "LessEqual" | "Greater" | "GreaterEqual"
+      ) && args.len() >= 2
+        && args.iter().all(operand_ok)
+    }
+    _ => false,
+  }
+}
+
 fn manipulate_label_runs_inner(expr: &Expr, italic: bool) -> Vec<LabelRun> {
   let output_run = |italic: bool| {
     let text =
@@ -65280,21 +65340,8 @@ fn manipulate_label_runs_inner(expr: &Expr, italic: bool) -> Vec<LabelRun> {
       // `g(x, y)`, `sin²(x)` — not as its OutputForm source `Cot[α]`.
       "TraditionalForm"
         if args.len() == 1
-          && match &args[0] {
-            Expr::FunctionCall { name, .. } => {
-              crate::functions::predicate_ast::is_numeric_function(name)
-                || !crate::evaluator::functions::is_builtin_symbol(name)
-            }
-            Expr::BinaryOp { op, .. } => matches!(
-              op,
-              crate::syntax::BinaryOperator::Times
-                | crate::syntax::BinaryOperator::Plus
-                | crate::syntax::BinaryOperator::Minus
-                | crate::syntax::BinaryOperator::Divide
-                | crate::syntax::BinaryOperator::Power
-            ),
-            _ => false,
-          }
+          && (is_traditional_math(&args[0])
+            || is_traditional_relation(&args[0]))
           && !contains_presentation_head(&args[0]) =>
       {
         let boxes = crate::evaluator::dispatch::complex_and_special::
@@ -65303,19 +65350,31 @@ fn manipulate_label_runs_inner(expr: &Expr, italic: bool) -> Vec<LabelRun> {
         // numeric script as script characters; boxes one line of text
         // cannot show (a fraction, a letter subscript) keep the general
         // path's reading of the call.
-        let is_arithmetic = matches!(
-          &args[0],
-          Expr::FunctionCall { name, .. }
-            if matches!(name.as_str(), "Times" | "Plus")
-        ) || matches!(
-          &args[0],
-          Expr::BinaryOp { op, .. }
-            if !matches!(op, crate::syntax::BinaryOperator::Power)
-        );
+        let is_arithmetic = is_traditional_relation(&args[0])
+          || matches!(
+            &args[0],
+            Expr::FunctionCall { name, .. }
+              if matches!(name.as_str(), "Times" | "Plus")
+          )
+          || matches!(
+            &args[0],
+            Expr::BinaryOp { op, .. }
+              if !matches!(op, crate::syntax::BinaryOperator::Power)
+          );
         if !is_arithmetic {
           let Some(mut runs) = traditional_box_runs(&boxes) else {
             return manipulate_label_runs(&args[0], italic);
           };
+          for run in &mut runs {
+            run.italic |= italic;
+          }
+          return runs;
+        }
+        // A sum or relation one line of text can show (`y = 3 - 4 x²`)
+        // is set like the call above: spaced operators, italic letters and
+        // raised numeric scripts. Only one holding a fraction falls back to
+        // its linear `a/b` reading.
+        if let Some(mut runs) = traditional_box_runs(&boxes) {
           for run in &mut runs {
             run.italic |= italic;
           }
