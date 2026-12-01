@@ -10024,6 +10024,10 @@ from a stated rule or needs missing machinery:
   `GrayLevel[0.4]` (the shared frame renderer of the list plots).
 - `DensityPlot`'s `BarLegend` does not label the ends of its range (WL
   shows `0` and `1.0` for `Exp[-(x^2 + y^2)]`).
+- An upright discrete `BarLegend` with many contours is capped at about
+  285 pt and labels every few contours (enough room for a label 1.25× the
+  font size); both are fitted to a rendered 30-contour `ContourPlot`
+  legend, not decoded from WL's layout rules.
 - `ComplexContourPlot` draws its curves in the WL 14 palette at 2 pt; WL
   uses the older palette at 1 pt.
 

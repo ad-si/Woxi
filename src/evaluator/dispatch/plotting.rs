@@ -336,6 +336,18 @@ fn with_bar_legend(
     }
     _ => return None,
   };
+  // `BarLegend[Automatic | All, …]` takes the colors and value range of a
+  // density or contour plot, which draws that color bar itself.
+  if matches!(name, "DensityPlot" | "ContourPlot")
+    && let Expr::FunctionCall {
+      args: legend_args, ..
+    } = &legend
+    && legend_args
+      .first()
+      .is_some_and(crate::functions::field_plot::is_automatic_bar_spec)
+  {
+    return None;
+  }
   if let Expr::FunctionCall {
     args: legend_args, ..
   } = &mut legend
