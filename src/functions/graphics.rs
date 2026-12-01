@@ -64064,6 +64064,23 @@ fn manipulate_label_runs_inner(expr: &Expr, italic: bool) -> Vec<LabelRun> {
     {
       vec![]
     }
+    // A pure function applied to its arguments — a static caption written
+    // `Row[{"h", Style[#, Plain] &@" = ", …}]` — shows what the
+    // application evaluates to (`Style[" = ", Plain]`), not the function
+    // and its arguments.
+    Expr::CurriedCall { func, .. }
+      if matches!(
+        func.as_ref(),
+        Expr::Function { .. } | Expr::NamedFunction { .. }
+      ) =>
+    {
+      match evaluate_expr_to_expr(expr) {
+        Ok(applied) if !matches!(&applied, Expr::CurriedCall { .. }) => {
+          manipulate_label_runs(&applied, italic)
+        }
+        _ => output_run(italic),
+      }
+    }
     // `f[x]` with a compound head — `Subscript[π, q, a][x]` reads
     // `π₍q,a₎(x)`: the head typeset as usual, the arguments in parentheses.
     Expr::CurriedCall { func, args } => {
