@@ -5295,6 +5295,62 @@ mod graphics {
   }
 
   mod text_styles {
+    /// `Style[label, SingleLetterItalics -> False]` keeps the one-letter
+    /// symbols of a plot label upright — including those in the box code a
+    /// string embeds — where the label's `TraditionalForm` would otherwise
+    /// set them in italics.
+    #[test]
+    fn single_letter_italics_false_keeps_labels_upright() {
+      let unit = "c (\\[Mu]g/\\!\\(\\*SuperscriptBox[\\(m\\), \\(3\\)]\\))";
+      let superscript =
+        "<tspan baseline-shift=\"super\" font-size=\"70%\">3</tspan>";
+      let upright = format!("c (μg/m{superscript})");
+      let italic =
+        format!("c (μg/<tspan font-style=\"italic\">m</tspan>{superscript})");
+
+      let styled = export_svg(&format!(
+        "Plot[x, {{x, 0, 1}}, AxesLabel -> {{\"t\", \
+         Style[\"{unit}\", SingleLetterItalics -> False]}}]"
+      ));
+      assert!(styled.contains(&upright), "{styled}");
+
+      // Without the option the box code is set in italics as before.
+      let plain = export_svg(&format!(
+        "Plot[x, {{x, 0, 1}}, AxesLabel -> {{\"t\", \"{unit}\"}}]"
+      ));
+      assert!(plain.contains(&italic), "{plain}");
+
+      let title = export_svg(&format!(
+        "Plot[x, {{x, 0, 1}}, PlotLabel -> \
+         Style[\"{unit}\", Red, SingleLetterItalics -> False]]"
+      ));
+      assert!(
+        title.contains(&format!("fill=\"rgb(255,0,0)\">{upright}</text>")),
+        "{title}"
+      );
+
+      let expr_title = export_svg(
+        "Plot[x, {x, 0, 1}, PlotLabel -> \
+         Style[x^2, SingleLetterItalics -> False]]",
+      );
+      assert!(
+        expr_title.contains(
+          ">x<tspan baseline-shift=\"super\" font-size=\"70%\">2</tspan></text>"
+        ),
+        "{expr_title}"
+      );
+
+      let frame = export_svg(
+        "Plot[x, {x, 0, 1}, Frame -> True, \
+         FrameLabel -> {Style[x, SingleLetterItalics -> False], y}]",
+      );
+      assert!(frame.contains("fill=\"#404040\">x</text>"), "{frame}");
+      assert!(
+        frame.contains("<tspan font-style=\"italic\">y</tspan>"),
+        "{frame}"
+      );
+    }
+
     /// A `Labeled` plot title stacks its label above (`Top`) or below (the
     /// default) the content instead of printing the raw `Labeled[…]` call.
     #[test]

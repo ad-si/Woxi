@@ -24863,7 +24863,11 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
             layout_content()
           }
         };
-        let content = if upright {
+        let content = if disables_single_letter_italics(&args[1..]) {
+          without_single_letter_italics(|| {
+            with_box_upright_text(true, layout_weighted)
+          })
+        } else if upright {
           with_box_upright_text(true, layout_weighted)
         } else {
           layout_weighted()
@@ -27430,7 +27434,13 @@ pub fn expr_to_svg_markup(expr: &Expr) -> String {
         // tspan carrying the color, slant, weight and size the
         // directives ask for (a label reads `Style["P", Blue, Italic]`).
         "Style" if !args.is_empty() => {
-          let content = expr_to_svg_markup(&args[0]);
+          // `SingleLetterItalics -> False` keeps the one-letter symbols of
+          // the content upright, even where it is set traditionally.
+          let content = if disables_single_letter_italics(&args[1..]) {
+            without_single_letter_italics(|| expr_to_svg_markup(&args[0]))
+          } else {
+            expr_to_svg_markup(&args[0])
+          };
           // `Text[…]` sets its content in the graphic's own text style, so
           // the weight and slant it would inherit are reset: Wolfram draws
           // `Style[Text["a"], Bold]` plain, while the color and size still
@@ -28644,6 +28654,85 @@ thread_local! {
 }
 
 thread_local! {
+  /// Typesetting the content of a `StyleBox[…, SingleLetterItalics ->
+  /// False]`: a single-letter symbol stays upright even where the form
+  /// (`TraditionalForm`, a plot label) would otherwise set it in italics.
+  static SINGLE_LETTER_ITALICS_OFF: std::cell::Cell<bool> =
+    const { std::cell::Cell::new(false) };
+}
+
+/// Whether a `Style`/`StyleBox`'s directives hold `SingleLetterItalics ->
+/// False`.
+fn disables_single_letter_italics(directives: &[Expr]) -> bool {
+  directives.iter().any(|opt| {
+    let (key, val) = match opt {
+      Expr::Rule {
+        pattern,
+        replacement,
+      } => (pattern.as_ref(), replacement.as_ref()),
+      Expr::FunctionCall { name, args }
+        if name == "Rule" && args.len() == 2 =>
+      {
+        (&args[0], &args[1])
+      }
+      _ => return false,
+    };
+    matches!(key, Expr::Identifier(k) if k == "SingleLetterItalics")
+      && matches!(val, Expr::Identifier(v) if v == "False")
+  })
+}
+
+/// `Style[content, directives…]` holding `SingleLetterItalics -> False`,
+/// with that directive dropped (just `content` when it was the only one).
+/// `None` for any other expression.
+pub(crate) fn strip_single_letter_italics_off(e: &Expr) -> Option<Expr> {
+  let Expr::FunctionCall { name, args } = e else {
+    return None;
+  };
+  if name != "Style"
+    || args.is_empty()
+    || !disables_single_letter_italics(&args[1..])
+  {
+    return None;
+  }
+  let rest: Vec<Expr> = args[1..]
+    .iter()
+    .filter(|d| !disables_single_letter_italics(std::slice::from_ref(d)))
+    .cloned()
+    .collect();
+  if rest.is_empty() {
+    return Some(args[0].clone());
+  }
+  let mut new_args = vec![args[0].clone()];
+  new_args.extend(rest);
+  Some(Expr::FunctionCall {
+    name: name.clone(),
+    args: new_args.into(),
+  })
+}
+
+/// Run `f` with single-letter italics switched off for everything it
+/// typesets (the content of a `StyleBox[…, SingleLetterItalics -> False]`),
+/// including box code nested in strings, restoring the previous state
+/// afterwards.
+pub(crate) fn without_single_letter_italics<R>(f: impl FnOnce() -> R) -> R {
+  struct Restore(bool, bool, bool);
+  impl Drop for Restore {
+    fn drop(&mut self) {
+      SINGLE_LETTER_ITALICS_OFF.with(|c| c.set(self.0));
+      SINGLE_LETTER_ITALICS.with(|c| c.set(self.1));
+      LABEL_GREEK_ITALICS.with(|c| c.set(self.2));
+    }
+  }
+  let _restore = Restore(
+    SINGLE_LETTER_ITALICS_OFF.with(|c| c.replace(true)),
+    SINGLE_LETTER_ITALICS.with(|c| c.replace(false)),
+    LABEL_GREEK_ITALICS.with(|c| c.replace(false)),
+  );
+  f()
+}
+
+thread_local! {
   /// Typesetting the text of a graphic's label (`PlotLabel`), which the
   /// front end sets in `TraditionalForm`: a lowercase Greek letter standing
   /// alone as a word of a string (`"Outside μ ± ϵ"`) is drawn in italics,
@@ -28661,7 +28750,8 @@ pub(crate) fn with_label_greek_italics<R>(f: impl FnOnce() -> R) -> R {
       LABEL_GREEK_ITALICS.with(|c| c.set(self.0));
     }
   }
-  let _restore = Restore(LABEL_GREEK_ITALICS.with(|c| c.replace(true)));
+  let on = !SINGLE_LETTER_ITALICS_OFF.with(std::cell::Cell::get);
+  let _restore = Restore(LABEL_GREEK_ITALICS.with(|c| c.replace(on)));
   f()
 }
 
@@ -28728,7 +28818,8 @@ fn with_single_letter_italics<R>(f: impl FnOnce() -> R) -> R {
       SINGLE_LETTER_ITALICS.with(|c| c.set(self.0));
     }
   }
-  let _restore = Restore(SINGLE_LETTER_ITALICS.with(|c| c.replace(true)));
+  let on = !SINGLE_LETTER_ITALICS_OFF.with(std::cell::Cell::get);
+  let _restore = Restore(SINGLE_LETTER_ITALICS.with(|c| c.replace(on)));
   f()
 }
 
@@ -28994,7 +29085,11 @@ pub fn boxes_to_svg(expr: &Expr) -> String {
       // this one plain SVG markup, but both must recognize the same
       // directive shapes).
       "StyleBox" if !args.is_empty() => {
-        let content = boxes_to_svg(&args[0]);
+        let content = if disables_single_letter_italics(&args[1..]) {
+          without_single_letter_italics(|| boxes_to_svg(&args[0]))
+        } else {
+          boxes_to_svg(&args[0])
+        };
         let mut font_size_attr = String::new();
         let mut color_attr = String::new();
         let mut weight_attr = "";
@@ -31010,7 +31105,9 @@ fn traditionalize_styled_label(e: &Expr) -> Expr {
 fn contains_visible_style(e: &Expr) -> bool {
   match e {
     Expr::FunctionCall { name, args } if name == "Style" => {
-      (args.len() >= 2 && !style_directives_to_svg_attrs(&args[1..]).is_empty())
+      (args.len() >= 2
+        && (!style_directives_to_svg_attrs(&args[1..]).is_empty()
+          || disables_single_letter_italics(&args[1..])))
         || args.first().is_some_and(contains_visible_style)
     }
     Expr::FunctionCall { name, args } if name == "Row" => match args.first() {
