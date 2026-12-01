@@ -7187,8 +7187,19 @@ fn render_stream_plot(
   // The axes go under the streamlines, which are drawn over them.
   push_field_origin_axes(&mut svg, &area, &opts);
 
-  let primitives =
+  let mut primitives =
     stream_primitives(field_at, (x_min, x_max), (y_min, y_max), &args[start..]);
+  if opts.boundary_style.is_some()
+    && let Some(style) = option_rule(&args[start..], "BoundaryStyle")
+  {
+    primitives.extend(stream_boundary_primitives(
+      style,
+      field_at,
+      (x_min, x_max),
+      (y_min, y_max),
+      option_rule(&args[start..], "RegionFunction"),
+    ));
+  }
   push_field_primitives_svg(&mut svg, &primitives, &area, "streams");
 
   push_field_frame(&mut svg, &area, &opts);
@@ -7203,6 +7214,184 @@ fn render_stream_plot(
     ((x_min, x_max), (y_min, y_max)),
     &opts,
   )
+}
+
+/// A stream plot's `BoundaryStyle` outline, as primitives in data
+/// coordinates: the edge of the part of the plot range where the field is
+/// defined and the `RegionFunction` holds (the region of a
+/// `StreamPlot[…, Element[{x, y}, region]]`), traced as the level curve
+/// between the sample nodes inside it and those outside. The samples reach
+/// one ring of nodes beyond the plot range, so a region ending at the edge
+/// of the range (that of a `StreamPlot[…, Element[{x, y}, region]]`) is
+/// closed along that edge, while one going on past it is not cut there.
+fn stream_boundary_primitives(
+  style: &Expr,
+  field_at: &dyn Fn(f64, f64) -> Option<(f64, f64)>,
+  (x_min, x_max): (f64, f64),
+  (y_min, y_max): (f64, f64),
+  region: Option<&Expr>,
+) -> Vec<Expr> {
+  const CELLS: usize = 80;
+  let (dx, dy) = (
+    (x_max - x_min) / CELLS as f64,
+    (y_max - y_min) / CELLS as f64,
+  );
+  let inside = |x: f64, y: f64| {
+    region.is_none_or(|r| {
+      matches!(
+        evaluate_expr_to_expr(&Expr::CurriedCall {
+          func: Box::new(r.clone()),
+          args: vec![Expr::Real(x), Expr::Real(y)],
+        }),
+        Ok(Expr::Identifier(ref s)) if s == "True"
+      )
+    }) && field_at(x, y).is_some()
+  };
+  let mut grid = vec![vec![0.0; CELLS + 3]; CELLS + 3];
+  for (i, column) in grid.iter_mut().enumerate() {
+    let x = x_min + (i as f64 - 1.0) * dx;
+    for (j, node) in column.iter_mut().enumerate() {
+      if inside(x, y_min + (j as f64 - 1.0) * dy) {
+        *node = 1.0;
+      }
+    }
+  }
+  // Marching squares lays rows out downward from its origin; a negative
+  // row height with the origin at the top row turns that into data
+  // coordinates.
+  let segments = marching_squares_segments(
+    &grid,
+    0.5,
+    x_min - dx,
+    y_min + (CELLS + 1) as f64 * dy,
+    dx,
+    -dy,
+  );
+  // Each vertex sits halfway along the grid edge between a node inside and
+  // one outside; bisection moves it onto the region's edge.
+  let refine = |(x, y): (f64, f64)| -> (f64, f64) {
+    let on_column =
+      (((x - x_min) / dx).round() * dx + x_min - x).abs() < dx * 1e-6;
+    let (mut a, mut b) = if on_column {
+      ((x, y - dy / 2.0), (x, y + dy / 2.0))
+    } else {
+      ((x - dx / 2.0, y), (x + dx / 2.0, y))
+    };
+    if inside(a.0, a.1) == inside(b.0, b.1) {
+      return (x, y);
+    }
+    if !inside(a.0, a.1) {
+      std::mem::swap(&mut a, &mut b);
+    }
+    for _ in 0..12 {
+      let m = (f64::midpoint(a.0, b.0), f64::midpoint(a.1, b.1));
+      if inside(m.0, m.1) { a = m } else { b = m }
+    }
+    a
+  };
+  // Endpoints match at a thousandth of a cell.
+  let key_scale = 1000.0 / dx.abs().min(dy.abs()).max(f64::MIN_POSITIVE);
+  let refined: Vec<Vec<(f64, f64)>> =
+    chain_segments_scaled(&segments, key_scale)
+      .into_iter()
+      .map(|chain| chain.into_iter().map(refine).collect())
+      .collect();
+  // The samples beyond the plot range only decide where the outline runs
+  // inside it: clip it to the range.
+  let mut clipped: Vec<Vec<(f64, f64)>> = Vec::new();
+  for chain in &refined {
+    let mut run: Vec<(f64, f64)> = Vec::new();
+    for w in chain.windows(2) {
+      if let Some((a, b)) =
+        clip_segment(w[0], w[1], (x_min, x_max), (y_min, y_max))
+      {
+        if run.last() != Some(&a) {
+          if run.len() >= 2 {
+            clipped.push(std::mem::take(&mut run));
+          }
+          run = vec![a];
+        }
+        run.push(b);
+      } else {
+        if run.len() >= 2 {
+          clipped.push(std::mem::take(&mut run));
+        }
+        run.clear();
+      }
+    }
+    if run.len() >= 2 {
+      clipped.push(run);
+    }
+  }
+  let lines: Vec<Expr> = clipped
+    .into_iter()
+    .map(|chain| {
+      call(
+        "Line",
+        vec![Expr::List(
+          chain
+            .iter()
+            .map(|&(x, y)| {
+              Expr::List(vec![Expr::Real(x), Expr::Real(y)].into())
+            })
+            .collect(),
+        )],
+      )
+    })
+    .collect();
+  if lines.is_empty() {
+    return Vec::new();
+  }
+  // A list of directives styles the lines that follow it in the group.
+  let mut group = match style {
+    Expr::List(items) => items.to_vec(),
+    other => vec![other.clone()],
+  };
+  group.extend(lines);
+  vec![Expr::List(group.into())]
+}
+
+/// The part of segment `a b` inside the box (Liang–Barsky), or `None`.
+fn clip_segment(
+  a: (f64, f64),
+  b: (f64, f64),
+  (x0, x1): (f64, f64),
+  (y0, y1): (f64, f64),
+) -> Option<((f64, f64), (f64, f64))> {
+  let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+  let (mut t0, mut t1) = (0.0f64, 1.0f64);
+  for (p, q) in [
+    (-dx, a.0 - x0),
+    (dx, x1 - a.0),
+    (-dy, a.1 - y0),
+    (dy, y1 - a.1),
+  ] {
+    if p == 0.0 {
+      if q < 0.0 {
+        return None;
+      }
+    } else {
+      let r = q / p;
+      if p < 0.0 {
+        t0 = t0.max(r);
+      } else {
+        t1 = t1.min(r);
+      }
+    }
+  }
+  if t0 > t1 {
+    return None;
+  }
+  let at = |t: f64| {
+    if t == 0.0 {
+      a
+    } else if t == 1.0 {
+      b
+    } else {
+      (a.0 + t * dx, a.1 + t * dy)
+    }
+  };
+  Some((at(t0), at(t1)))
 }
 
 /// The value of option `name` among a plot's arguments.

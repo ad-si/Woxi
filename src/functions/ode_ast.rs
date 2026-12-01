@@ -14,6 +14,7 @@ mod complex_pde;
 mod cse;
 mod curve;
 mod dde;
+mod fem_stationary;
 mod param_family;
 mod pde_mol;
 mod pde_mol2d;
@@ -1887,6 +1888,14 @@ fn ndsolve_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if n_pos != 3 {
     return Ok(unevaluated("NDSolve", args));
+  }
+  // `NDSolve[eqns, u, Element[{x, y}, region]]`: a stationary PDE system
+  // on a planar region, by finite elements.
+  if matches!(&args[2], Expr::FunctionCall { name, .. } if name == "Element") {
+    return Ok(
+      fem_stationary::ndsolve_fem_stationary(args, &args[n_pos..])?
+        .unwrap_or_else(|| unevaluated("NDSolve", args)),
+    );
   }
   if let Some(rewritten) = componentwise_system(args) {
     let solved = ndsolve_ast_inner(&rewritten)?;

@@ -263,6 +263,16 @@ impl Band {
     }
   }
 
+  /// Zero every entry of row `i`.
+  pub(super) fn clear_row(&mut self, i: usize) {
+    let lo = i.saturating_sub(self.kl);
+    let hi = (i + self.ku).min(self.n - 1);
+    for j in lo..=hi {
+      let k = self.at(i, j);
+      self.a[k] = 0.0;
+    }
+  }
+
   pub(super) fn add(&mut self, i: usize, j: usize, v: f64) {
     let k = self.at(i, j);
     self.a[k] += v;

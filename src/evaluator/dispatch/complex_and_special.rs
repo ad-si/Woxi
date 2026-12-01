@@ -10652,8 +10652,8 @@ fn activate_expr(expr: &Expr, filter: Option<&Vec<String>>) -> Expr {
       op: *op,
       operand: Box::new(activate_expr(operand, filter)),
     },
-    // Atoms: return as-is
-    _ => expr.clone(),
+    // Every other compound (`a == b`, rules, …): recurse into its parts.
+    _ => crate::syntax::map_children(expr, &|c| activate_expr(c, filter)),
   }
 }
 

@@ -32733,6 +32733,43 @@ ParametricPlot[f[t], {t, 0, 1}]]",
   mod field_plots {
     use super::*;
 
+    /// `StreamPlot[field, Element[{x, y}, region]]` confines the
+    /// streamlines to the region, and `BoundaryStyle` outlines it.
+    #[test]
+    fn stream_plot_over_region_with_boundary_style() {
+      clear_state();
+      let out = interpret(
+        "p = StreamPlot[{-y, x}, Element[{x, y}, Disk[]], \
+         BoundaryStyle -> Red]; \
+         outline = Flatten[Cases[p, {RGBColor[1, 0, 0], l__Line} :> \
+         Cases[{l}, Line[q_] :> q], Infinity], 2]; \
+         {Head[p], Max[Norm /@ Flatten[Cases[p, Arrow[a_, ___] :> a, \
+         Infinity], 1]] <= 1, Length[outline] > 100, \
+         Max[Abs[Norm /@ outline - 1]] < 10^-4}",
+      )
+      .unwrap();
+      assert_eq!(out, "{Graphics, True, True, True}");
+    }
+
+    /// A stream plot's `BoundaryStyle` outlines where its `RegionFunction`
+    /// cuts the field, but not the edges of the plot range the region
+    /// goes on past; a list of directives styles the outline.
+    #[test]
+    fn stream_plot_boundary_style_of_region_function() {
+      clear_state();
+      let out = interpret(
+        "p = StreamPlot[{-y, x}, {x, -1, 1}, {y, 0, 1}, \
+         RegionFunction -> Function[{x, y}, x^2 + y^2 < 1], \
+         BoundaryStyle -> {Red, Thick}]; \
+         outline = Flatten[Cases[p, {RGBColor[1, 0, 0], Thickness[Large], \
+         l__Line} :> Cases[{l}, Line[q_] :> q], Infinity], 2]; \
+         {Length[outline] > 50, Min[outline[[All, 2]]] >= 0, \
+         Max[Abs[Norm /@ outline - 1]] < 10^-4}",
+      )
+      .unwrap();
+      assert_eq!(out, "{True, True, True}");
+    }
+
     /// Vector and stream plots keep their frame, `FrameLabel` and square
     /// aspect ratio when `Show` merges them with other graphics, as the
     /// standalone plot draws them.
