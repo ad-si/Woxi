@@ -41772,6 +41772,7 @@ enum FrameSetting {
 }
 
 /// Parsed layout options for GraphicsRow/Column/Grid.
+#[derive(Clone)]
 struct LayoutOptions {
   h_spacing: SpacingSpec,
   v_spacing: SpacingSpec,
@@ -41808,6 +41809,9 @@ struct LayoutOptions {
   /// The share of an explicit `ImageSize` width the cells and their gaps
   /// span (1 unless the layout keeps a margin beside them).
   width_share: f64,
+  /// `Dividers -> {columns, rows}` of a `GraphicsGrid`: the column and row
+  /// specs of the lines drawn between (and around) its cells.
+  dividers: Option<(Expr, Expr)>,
 }
 
 /// How a layout treats an explicit `ImageSize -> {w, h}`.
@@ -41827,6 +41831,25 @@ fn parse_graphics_layout_options(args: &[Expr]) -> LayoutOptions {
   opts.h_spacing = opts.h_spacing.for_graphics_layout();
   opts.v_spacing = opts.v_spacing.for_graphics_layout();
   opts.image_size_fit = ImageSizeFit::Exact;
+  // `Dividers -> spec` rules both directions alike; `{columns, rows}` each
+  // on its own.
+  for arg in args {
+    if let Expr::Rule {
+      pattern,
+      replacement,
+    } = arg
+      && matches!(pattern.as_ref(), Expr::Identifier(k) if k == "Dividers")
+    {
+      let spec = evaluate_expr_to_expr(replacement)
+        .unwrap_or_else(|_| replacement.as_ref().clone());
+      opts.dividers = Some(match &spec {
+        Expr::List(pair) if pair.len() == 2 => {
+          (pair[0].clone(), pair[1].clone())
+        }
+        other => (other.clone(), other.clone()),
+      });
+    }
+  }
   opts
 }
 
@@ -41984,6 +42007,14 @@ struct GridLayout {
   /// `Frame -> All` divider runs down the middle of that gap.
   col_x: Vec<f64>,
   h_gap: f64,
+  /// The rectangle `{x0, y0, x1, y1}` the cells and their gaps fill, which
+  /// the frame and the outer dividers outline. It is smaller than the
+  /// whole picture when an `ImageSize -> {w, h}` leaves room around them.
+  frame_rect: [f64; 4],
+  /// For each grid position, the `(row, column)` of the cell that covers
+  /// it: a span marker belongs to the cell it continues. A divider between
+  /// two positions of one cell is not drawn.
+  owners: Vec<Vec<(usize, usize)>>,
 }
 
 /// Compute a natural-dimension grid layout for a 2-D array of SVG cells.
@@ -42014,17 +42045,7 @@ fn compute_grid_layout(
       opts_owned = LayoutOptions {
         h_spacing: SpacingSpec::Points(0.0),
         v_spacing: SpacingSpec::Points(0.0),
-        target_width: opts.target_width,
-        target_height: opts.target_height,
-        frame: opts.frame,
-        spacings_explicit: opts.spacings_explicit,
-        background: opts.background,
-        aspect_full: opts.aspect_full,
-        outer_margin: opts.outer_margin,
-        row_align: opts.row_align.clone(),
-        frame_color: opts.frame_color,
-        image_size_fit: opts.image_size_fit,
-        width_share: opts.width_share,
+        ..opts.clone()
       };
       &opts_owned
     } else {
@@ -42086,16 +42107,56 @@ fn compute_grid_layout(
         .collect()
     })
     .collect();
+  // `GraphicsGrid` cells are all one size: a picture spanning columns
+  // (`{{plot, SpanFromLeft}, {a, b}}`) is fitted into the height of one
+  // cell, at its own proportions, rather than making its row taller. The
+  // cell height is the tallest picture that fills a single cell.
+  let spans_columns = |i: usize, j: usize| {
+    extra_cols[i].get(j).is_some_and(|k| *k > 0)
+      && extra_rows[i].get(j).is_some_and(|k| *k == 0)
+  };
+  let span_cap_nat: Option<f64> = if opts.outer_margin {
+    parsed_rows
+      .iter()
+      .enumerate()
+      .flat_map(|(i, row)| {
+        let (placeholders, extra_cols, extra_rows) =
+          (&placeholders, &extra_cols, &extra_rows);
+        row.iter().enumerate().filter_map(move |(j, c)| {
+          (placeholders[i][j].is_none()
+            && extra_cols[i][j] == 0
+            && extra_rows[i][j] == 0)
+            .then_some(c.3)
+        })
+      })
+      .reduce(f64::max)
+      .filter(|_| {
+        (0..parsed_rows.len())
+          .any(|i| (0..parsed_rows[i].len()).any(|j| spans_columns(i, j)))
+      })
+  } else {
+    None
+  };
+  // The height cell `(i, j)` takes in its row, in units where the single
+  // cell height is `cap_unit * span_cap_nat`.
+  let fitted_height = |i: usize, j: usize, h: f64, cap_unit: f64| -> f64 {
+    match span_cap_nat {
+      Some(cap) if spans_columns(i, j) => h.min(cap * cap_unit),
+      _ => h,
+    }
+  };
+
   // The height a row's own cells give it. A cell that continues into the
   // rows below is fitted to them afterwards instead of sizing its first
   // row, unless that row holds nothing else: then it shares its height
   // evenly among the rows it covers.
-  let row_height_of = |i: usize, heights: &[f64]| -> f64 {
+  let row_height_of = |i: usize, heights: &[f64], cap_unit: f64| -> f64 {
     let own = heights
       .iter()
+      .enumerate()
       .zip(&extra_rows[i])
       .filter(|(_, k)| **k == 0)
-      .map(|(h, _)| *h)
+      .map(|((j, h), _)| fitted_height(i, j, *h, cap_unit))
       .fold(0.0_f64, f64::max);
     let only_placeholders = placeholders[i]
       .iter()
@@ -42143,7 +42204,7 @@ fn compute_grid_layout(
         .map(|((_, _, nw, _), _)| *nw)
         .sum();
       let heights: Vec<f64> = row.iter().map(|(_, _, _, nh)| *nh).collect();
-      (w, row_height_of(i, &heights))
+      (w, row_height_of(i, &heights, 1.0))
     })
     .collect();
   let max_cols = parsed_rows
@@ -42315,7 +42376,7 @@ fn compute_grid_layout(
         return 0.0;
       }
       let heights: Vec<f64> = cell_dims.iter().map(|(_, h)| *h).collect();
-      row_height_of(i, &heights).max(10.0)
+      row_height_of(i, &heights, scale).max(10.0)
     })
     .collect();
   let v_gap = if opts.outer_margin {
@@ -42366,6 +42427,9 @@ fn compute_grid_layout(
       let (cw, ch) = if down > 0 && *ch > 0.0 {
         let fit = (covered_h / ch).min((span_w + h_gap) / cw);
         (cw * fit, ch * fit)
+      } else if *ch > 0.0 && fitted_height(i, j, *ch, scale) < *ch {
+        let fit = fitted_height(i, j, *ch, scale) / ch;
+        (cw * fit, ch * fit)
       } else {
         (*cw, *ch)
       };
@@ -42406,6 +42470,7 @@ fn compute_grid_layout(
       * v_gap
     + 2.0 * top_pad;
   let mut total_width = total_width;
+  let mut frame_rect = [0.0, 0.0, total_width, total_height];
   // `GraphicsGrid[…, ImageSize -> {w, h}]` is exactly that big, the cells
   // centered in it.
   if opts.image_size_fit == ImageSizeFit::Exact
@@ -42420,9 +42485,29 @@ fn compute_grid_layout(
     for x in &mut col_x {
       *x += dx;
     }
-    top_pad += ((th - total_height) / 2.0).max(0.0);
+    let dy = ((th - total_height) / 2.0).max(0.0);
+    top_pad += dy;
+    frame_rect = [dx, dy, dx + total_width, dy + total_height];
     total_width = total_width.max(tw);
     total_height = total_height.max(th);
+  }
+
+  // Which cell covers each grid position: a `SpanFromLeft` marker belongs
+  // to the cell on its left, a `SpanFromAbove` one to the cell above.
+  let mut owners: Vec<Vec<(usize, usize)>> = Vec::with_capacity(rows.len());
+  for (i, flags) in placeholders.iter().enumerate() {
+    let mut row_owners = Vec::with_capacity(flags.len());
+    for (j, flag) in flags.iter().enumerate() {
+      let owner = match flag {
+        Some(CellPlaceholder::Left) if j > 0 => row_owners[j - 1],
+        Some(CellPlaceholder::Above) if i > 0 => {
+          owners[i - 1].get(j).copied().unwrap_or((i, j))
+        }
+        _ => (i, j),
+      };
+      row_owners.push(owner);
+    }
+    owners.push(row_owners);
   }
 
   Some(GridLayout {
@@ -42433,6 +42518,8 @@ fn compute_grid_layout(
     top_pad,
     col_x,
     h_gap,
+    frame_rect,
+    owners,
   })
 }
 
@@ -42494,13 +42581,43 @@ fn combine_svgs_grid(
     y += row.row_h + layout.v_gap;
   }
 
+  // The frame outlines the cells (`Frame -> All` and its one-direction
+  // forms rule between them too); `Dividers` adds the lines it names.
+  let (n_cols, n_rows) = (layout.col_x.len(), layout.rows.len());
+  let mut col_lines = vec![false; n_cols + 1];
+  let mut row_lines = vec![false; n_rows + 1];
   if opts.frame != FrameSetting::None {
+    let all_cols =
+      matches!(opts.frame, FrameSetting::All | FrameSetting::Columns);
+    let all_rows = matches!(opts.frame, FrameSetting::All | FrameSetting::Rows);
+    for (k, on) in col_lines.iter_mut().enumerate() {
+      *on = all_cols || k == 0 || k == n_cols;
+    }
+    for (p, on) in row_lines.iter_mut().enumerate() {
+      *on = all_rows || p == 0 || p == n_rows;
+    }
+  }
+  if let Some((cols, rows)) = &opts.dividers {
+    for (on, d) in col_lines
+      .iter_mut()
+      .zip(divider_positions(cols, n_cols + 1))
+    {
+      *on |= d;
+    }
+    for (on, d) in row_lines
+      .iter_mut()
+      .zip(divider_positions(rows, n_rows + 1))
+    {
+      *on |= d;
+    }
+  }
+  if col_lines.iter().chain(&row_lines).any(|on| *on) {
     draw_frame_lines(
       &mut svg,
       &layout,
       &row_y_starts,
-      matches!(opts.frame, FrameSetting::All | FrameSetting::Rows),
-      matches!(opts.frame, FrameSetting::All | FrameSetting::Columns),
+      &col_lines,
+      &row_lines,
       opts.frame_color.as_ref(),
     );
   }
@@ -42509,19 +42626,21 @@ fn combine_svgs_grid(
   Some(svg)
 }
 
-/// Draw frame lines for a GraphicsRow/Column/Grid: the outer rectangle
-/// (Frame -> True), plus the lines between rows (`rows`) and between
-/// columns (`columns`) — both for Frame -> All.
+/// Draw the frame and divider lines of a GraphicsRow/Column/Grid.
+/// `col_lines` says for each of the `columns + 1` vertical line positions
+/// (the left edge first) whether a line is drawn there, `row_lines` the
+/// same for the horizontal ones. The edges outline the cells
+/// (`GridLayout::frame_rect`); an inner line runs down the middle of the
+/// gap between two columns or rows, broken where one cell spans across it.
 fn draw_frame_lines(
   out: &mut String,
   layout: &GridLayout,
   row_y_starts: &[f64],
-  rows: bool,
-  columns: bool,
+  col_lines: &[bool],
+  row_lines: &[bool],
   color: Option<&Color>,
 ) {
-  let total_w = layout.total_width;
-  let total_h = layout.total_height;
+  let [x0, y0, x1, y1] = layout.frame_rect;
   let stroke =
     color.map_or_else(|| "rgb(0,0,0)".to_string(), |c| c.to_svg_rgb());
   let sw = 1.0_f64;
@@ -42533,27 +42652,77 @@ fn draw_frame_lines(
     ));
   };
 
-  // Outer border
-  line(out, 0.0, 0.0, total_w, 0.0);
-  line(out, 0.0, total_h, total_w, total_h);
-  line(out, 0.0, 0.0, 0.0, total_h);
-  line(out, total_w, 0.0, total_w, total_h);
+  let n_cols = layout.col_x.len();
+  let n_rows = layout.rows.len();
+  // Where vertical line `k` and horizontal line `p` run.
+  let col_edge = |k: usize| -> f64 {
+    if k == 0 {
+      x0
+    } else if k >= n_cols {
+      x1
+    } else {
+      layout.col_x[k] - layout.h_gap / 2.0
+    }
+  };
+  let row_edge = |p: usize| -> f64 {
+    if p == 0 {
+      y0
+    } else if p >= n_rows {
+      y1
+    } else {
+      row_y_starts[p] - layout.v_gap / 2.0
+    }
+  };
+  let owner = |i: usize, j: usize| layout.owners.get(i)?.get(j).copied();
+  // Whether the line between positions `a` and `b` crosses one cell.
+  let inside = |a: Option<(usize, usize)>, b: Option<(usize, usize)>| matches!((a, b), (Some(a), Some(b)) if a == b);
+  // Draw the runs of consecutive drawn segments `0..n` as single lines.
+  let runs = |out: &mut String,
+              n: usize,
+              drawn: &dyn Fn(usize) -> bool,
+              emit: &dyn Fn(&mut String, usize, usize)| {
+    let mut start: Option<usize> = None;
+    for seg in 0..=n {
+      let on = seg < n && drawn(seg);
+      match (on, start) {
+        (true, None) => start = Some(seg),
+        (false, Some(first)) => {
+          emit(out, first, seg);
+          start = None;
+        }
+        _ => {}
+      }
+    }
+  };
 
-  // Inner row dividers: in the middle of the gap above each row after
-  // the first.
-  for (i, row) in layout.rows.iter().enumerate().filter(|_| rows) {
-    if i == 0 || row.row_h <= 0.0 {
+  for (k, _) in col_lines.iter().enumerate().filter(|(_, on)| **on) {
+    let x = col_edge(k);
+    let inner = k > 0 && k < n_cols;
+    runs(
+      out,
+      n_rows,
+      &|i| !(inner && inside(owner(i, k - 1), owner(i, k))),
+      &|out, a, b| {
+        let (top, bottom) = (row_edge(a), row_edge(b));
+        line(out, x, top, x, bottom);
+      },
+    );
+  }
+  for (p, _) in row_lines.iter().enumerate().filter(|(_, on)| **on) {
+    // A line between rows sits above the next row that has any height.
+    if p > 0 && p < n_rows && layout.rows[p].row_h <= 0.0 {
       continue;
     }
-    let y = row_y_starts[i] - layout.v_gap / 2.0;
-    line(out, 0.0, y, total_w, y);
-  }
-
-  // Inner column dividers: in the middle of the gap before each column
-  // after the first.
-  for x in layout.col_x.iter().skip(1).filter(|_| columns) {
-    let x = x - layout.h_gap / 2.0;
-    line(out, x, 0.0, x, total_h);
+    let y = row_edge(p);
+    let inner = p > 0 && p < n_rows;
+    runs(
+      out,
+      n_cols,
+      &|j| !(inner && inside(owner(p - 1, j), owner(p, j))),
+      &|out, a, b| {
+        line(out, col_edge(a), y, col_edge(b), y);
+      },
+    );
   }
 }
 
@@ -42573,6 +42742,7 @@ fn default_layout_options() -> LayoutOptions {
     frame_color: None,
     image_size_fit: ImageSizeFit::Within,
     width_share: 1.0,
+    dividers: None,
   }
 }
 
@@ -43892,14 +44062,31 @@ fn render_items_at_size(
 ) -> Vec<String> {
   // A cell followed by `SpanFromLeft` markers is laid out across the
   // columns they occupy, so it is rendered that many cells wide.
-  let spans: Vec<i128> = (0..items.len())
+  let widths: Vec<i128> = (0..items.len())
     .map(|i| {
-      1 + items[i + 1..]
-        .iter()
-        .take_while(|c| is_span_from_left(c))
-        .count() as i128
+      if CellPlaceholder::of_cell(&items[i]).is_some() {
+        return per_cell_w;
+      }
+      let span = 1
+        + items[i + 1..]
+          .iter()
+          .take_while(|c| is_span_from_left(c))
+          .count() as i128;
+      per_cell_w * span
     })
     .collect();
+  render_items_at_widths(items, &widths, per_cell_h, golden_cells)
+}
+
+/// Like `render_items_at_size`, with the width each item is drawn at
+/// (`widths[i]` for `items[i]`, a span marker's being the width it
+/// stands for).
+fn render_items_at_widths(
+  items: &[Expr],
+  widths: &[i128],
+  per_cell_h: Option<i128>,
+  golden_cells: bool,
+) -> Vec<String> {
   items
     .iter()
     .enumerate()
@@ -43913,7 +44100,7 @@ fn render_items_at_size(
         // A near-zero height keeps this cell from inflating its row: the
         // placeholder holds no content of its own, so the row's height
         // should follow whatever real content sits beside it.
-        return Some(placeholder.svg(per_cell_w));
+        return Some(placeholder.svg(widths[item_idx]));
       }
       // An inline call (`GraphicsGrid[{{Plot[…], Plot[…]}}]`) gets its
       // `ImageSize` injected before it ever evaluates. A bare variable
@@ -43935,10 +44122,7 @@ fn render_items_at_size(
       ) = (per_cell_h, &target)
       {
         let resized = crate::syntax::PlotSource {
-          image_size: (
-            (per_cell_w * spans[item_idx]).max(1) as u32,
-            h.max(1) as u32,
-          ),
+          image_size: (widths[item_idx].max(1) as u32, h.max(1) as u32),
           ..source.as_ref().clone()
         };
         return crate::functions::plot::render_merged_plot_source(&resized)
@@ -43982,14 +44166,10 @@ fn render_items_at_size(
         _ => target,
       };
       let rewritten = match per_cell_h {
-        Some(h) => {
-          with_fixed_image_size(&target, per_cell_w * spans[item_idx], h)
+        Some(h) => with_fixed_image_size(&target, widths[item_idx], h),
+        None => {
+          with_cell_image_size_shaped(&target, widths[item_idx], golden_cells)
         }
-        None => with_cell_image_size_shaped(
-          &target,
-          per_cell_w * spans[item_idx],
-          golden_cells,
-        ),
       };
       let evaluated = evaluate_expr_to_expr(&rewritten).ok()?;
       let mut svg = layout_cell_svg(&evaluated);
@@ -44000,7 +44180,7 @@ fn render_items_at_size(
       // keeps its font size and is broken into lines at the cell width,
       // the way the FrontEnd line-breaks an inset, rather than shrinking
       // the whole layout to fit one very long line.
-      let cell_w = (per_cell_w * spans[item_idx]) as f64;
+      let cell_w = widths[item_idx] as f64;
       if !matches!(evaluated, Expr::Graphics { .. })
         && parse_svg_wh(&svg).0 > cell_w + 0.5
         && let Some(flowed) =
@@ -44753,6 +44933,15 @@ pub fn graphics_grid_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     opts.target_width = Some(w * 700.0 / layout.total_height);
     rows = render_rows(&opts);
   }
+  // A picture the layout shrinks to fit (an `ImageSize -> {w, h}`
+  // too short for the cells, a plot spanning columns fitted into one cell's
+  // height) is drawn again at the size it is shown at, so its labels and
+  // tick marks keep their point sizes instead of being scaled with it.
+  if !opts.aspect_full
+    && let Some(resized) = redraw_at_layout_size(outer_items, &rows, &opts)
+  {
+    rows = resized;
+  }
 
   // Check if we have any SVGs at all
   if rows.iter().all(std::vec::Vec::is_empty) {
@@ -44770,6 +44959,58 @@ pub fn graphics_grid_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>".to_string(),
     )),
   }
+}
+
+/// The cells of a `GraphicsGrid` drawn again at the widths its layout
+/// shows them at, or `None` when no cell is shown smaller than drawn (or the
+/// rendered cells cannot be matched up with the items).
+fn redraw_at_layout_size(
+  outer_items: &[Expr],
+  rows: &[Vec<String>],
+  opts: &LayoutOptions,
+) -> Option<Vec<Vec<String>>> {
+  let layout = compute_grid_layout(rows, opts)?;
+  let row_items = |item: &Expr| -> Vec<Expr> {
+    match item {
+      Expr::List(cells) => cells.to_vec(),
+      other => vec![other.clone()],
+    }
+  };
+  let mut widths: Vec<Vec<i128>> = Vec::with_capacity(rows.len());
+  let mut changed = false;
+  for ((item, svgs), row) in outer_items.iter().zip(rows).zip(&layout.rows) {
+    let items = row_items(item);
+    if items.len() != svgs.len() || svgs.len() != row.cells.len() {
+      return None;
+    }
+    let mut row_widths = Vec::with_capacity(items.len());
+    for ((cell, svg), laid) in items.iter().zip(svgs).zip(&row.cells) {
+      let shown = (laid.w.round() as i128).max(1);
+      let (drawn, _) = parse_svg_wh(svg);
+      if CellPlaceholder::of_cell(cell).is_none()
+        && drawn > 0.0
+        && laid.w < 0.98 * drawn
+      {
+        changed = true;
+      }
+      row_widths.push(shown);
+    }
+    widths.push(row_widths);
+  }
+  if !changed || outer_items.len() != rows.len() {
+    return None;
+  }
+  let resized: Vec<Vec<String>> = outer_items
+    .iter()
+    .zip(&widths)
+    .map(|(item, w)| render_items_at_widths(&row_items(item), w, None, false))
+    .collect();
+  // Keep the first drawing if a cell drops out of the second.
+  resized
+    .iter()
+    .zip(rows)
+    .all(|(new, old)| new.len() == old.len())
+    .then_some(resized)
 }
 
 /// PlotGrid[{{p1, p2}, {p3, p4}}, opts...]

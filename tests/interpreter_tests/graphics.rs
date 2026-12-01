@@ -69482,30 +69482,42 @@ fn graphics3d_draws_platonic_solids_at_wolfram_vertices() {
 }
 
 #[test]
-fn graphics_grid_span_from_left_widens_the_preceding_cell() {
-  // `SpanFromLeft` makes the cell to its left cover both columns, so the
-  // lower panel is laid out as wide as the whole row above it.
-  fn cell_widths(code: &str) -> Vec<f64> {
+fn graphics_grid_span_from_left_centers_the_preceding_cell() {
+  // `SpanFromLeft` makes the cell to its left cover both columns. The
+  // cells of a `GraphicsGrid` are all one size, so the plot is fitted into
+  // the height of one cell (as Wolfram draws it) and centered across the
+  // two columns, rather than doubling the height of its row.
+  fn cell_boxes(code: &str) -> Vec<[f64; 4]> {
     let svg = interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap();
     svg
       .split("<svg x=\"")
       .skip(1)
       .map(|part| {
-        let w = part.split("width=\"").nth(1).unwrap();
-        w.split('"').next().unwrap().parse().unwrap()
+        let grab = |key: &str| -> f64 {
+          let v = part.split(key).nth(1).unwrap();
+          v.split('"').next().unwrap().parse().unwrap()
+        };
+        [
+          part.split('"').next().unwrap().parse().unwrap(),
+          grab("y=\""),
+          grab("width=\""),
+          grab("height=\""),
+        ]
       })
       .collect()
   }
-  let spanned = cell_widths(
+  let spanned = cell_boxes(
     "GraphicsGrid[{{Plot[Sin[x], {x, 0, 2}], Plot[Cos[x], {x, 0, 2}]}, \
      {Plot[x, {x, 0, 2}], SpanFromLeft}}, ImageSize -> 320]",
   );
-  let plain = cell_widths(
-    "GraphicsGrid[{{Plot[Sin[x], {x, 0, 2}], Plot[Cos[x], {x, 0, 2}]}}, \
-     ImageSize -> 320]",
+  assert_eq!(spanned.len(), 3, "{spanned:?}");
+  let (left, right, bottom) = (spanned[0], spanned[1], spanned[2]);
+  assert!((bottom[3] - left[3]).abs() <= 1.0, "{spanned:?}");
+  let mid = (left[0] + right[0] + right[2]) / 2.0;
+  assert!(
+    (bottom[0] + bottom[2] / 2.0 - mid).abs() <= 2.0,
+    "{spanned:?}"
   );
-  let (top, bottom) = (plain[0], spanned[2]);
-  assert!(bottom > 1.8 * top, "spanned cell {bottom} vs plain {top}");
   // The grid is no wider than it was without the spanned row.
   let total = |code: &str| {
     let svg = interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap();
