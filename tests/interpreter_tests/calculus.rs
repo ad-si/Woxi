@@ -30043,3 +30043,170 @@ mod ndsolve_state_data {
     );
   }
 }
+
+/// Stationary linear PDE systems on planar regions, solved by finite
+/// elements: `NDSolve[{eqns, DirichletCondition[…]…}, unknowns,
+/// Element[{x, y}, region]]`.
+mod ndsolve_finite_element_region {
+  use super::*;
+
+  fn values(code: &str) -> Vec<f64> {
+    clear_state();
+    let out = interpret(code).unwrap();
+    out
+      .trim()
+      .trim_start_matches('{')
+      .trim_end_matches('}')
+      .split(',')
+      .map(|p| {
+        p.trim()
+          .replace("*^", "e")
+          .parse()
+          .unwrap_or_else(|_| panic!("not a number in {out}"))
+      })
+      .collect()
+  }
+
+  fn assert_near(got: f64, expected: f64, tol: f64, what: &str) {
+    assert!(
+      (got - expected).abs() <= tol,
+      "{what}: got {got}, expected {expected} (±{tol})"
+    );
+  }
+
+  /// `-Δu == 1` on the unit disk with `u == 0` on its edge has the
+  /// solution `(1 - r²)/4`.
+  #[test]
+  fn poisson_on_disk() {
+    let v = values(
+      "f = NDSolveValue[{-Laplacian[u[x, y], {x, y}] == 1, \
+       DirichletCondition[u[x, y] == 0, True]}, u, \
+       Element[{x, y}, Disk[]]]; {f[0, 0], f[0.5, 0], f[0.3, -0.4]}",
+    );
+    assert_near(v[0], 0.25, 2e-3, "center");
+    assert_near(v[1], 0.1875, 2e-3, "r = 1/2");
+    assert_near(v[2], 0.1875, 2e-3, "r = 1/2");
+  }
+
+  /// Quadratic elements (the default order) reproduce a quadratic
+  /// harmonic function exactly; linear ones only reproduce a linear one.
+  #[test]
+  fn interpolation_orders() {
+    let v = values(
+      "f = NDSolveValue[{Laplacian[u[x, y], {x, y}] == 0, \
+       DirichletCondition[u[x, y] == x^2 - y^2, True]}, u, \
+       Element[{x, y}, Rectangle[{0, 0}, {2, 1}]]]; {f[1.3, 0.2], f[0.7, 0.9]}",
+    );
+    assert_near(v[0], 1.3f64.powi(2) - 0.04, 1e-9, "quadratic at (1.3, 0.2)");
+    assert_near(v[1], 0.49 - 0.81, 1e-9, "quadratic at (0.7, 0.9)");
+    let v = values(
+      "f = NDSolveValue[{Laplacian[u[x, y], {x, y}] == 0, \
+       DirichletCondition[u[x, y] == 2 x - y, True]}, u, \
+       Element[{x, y}, Rectangle[{0, 0}, {2, 1}]], \
+       Method -> {\"FiniteElement\", \"InterpolationOrder\" -> {u -> 1}}]; \
+       {f[1.3, 0.2], f[0.7, 0.9]}",
+    );
+    assert_near(v[0], 2.4, 1e-9, "linear at (1.3, 0.2)");
+    assert_near(v[1], 0.5, 1e-9, "linear at (0.7, 0.9)");
+  }
+
+  /// A coefficient that varies over the region, in the expanded form
+  /// `(1 + x) u_xx + u_x + …`: with `u` fixed on the sides `x == 0` and
+  /// `x == 1` and the zero natural flux on the others, the solution is the
+  /// one-dimensional `Log[1 + x]/Log[2]`.
+  #[test]
+  fn variable_coefficient_and_natural_flux() {
+    let v = values(
+      "f = NDSolveValue[{D[(1 + x) D[u[x, y], x], x] + \
+       D[(1 + x) D[u[x, y], y], y] == 0, \
+       DirichletCondition[u[x, y] == 0, x == 0], \
+       DirichletCondition[u[x, y] == 1, x == 1]}, u, \
+       Element[{x, y}, Rectangle[]], \
+       Method -> {\"FiniteElement\", \"MeshOptions\" -> \
+       {\"MaxCellMeasure\" -> 0.005}}]; {f[0.5, 0.3], f[0.25, 0.9]}",
+    );
+    assert_near(v[0], 1.5f64.ln() / 2f64.ln(), 1e-3, "at x = 1/2");
+    assert_near(v[1], 1.25f64.ln() / 2f64.ln(), 1e-3, "at x = 1/4");
+  }
+
+  /// A reaction term and a source varying over the region:
+  /// `u - Δu == 3 Sin[x] Sin[y]` is solved by `Sin[x] Sin[y]`.
+  #[test]
+  fn reaction_term_with_source() {
+    let v = values(
+      "f = NDSolveValue[{u[x, y] - Laplacian[u[x, y], {x, y}] == \
+       3 Sin[x] Sin[y], DirichletCondition[u[x, y] == Sin[x] Sin[y], \
+       True]}, u, Element[{x, y}, Rectangle[{0, 0}, {2, 2}]]]; \
+       {f[1, 1], f[0.4, 1.7]}",
+    );
+    assert_near(v[0], 1f64.sin().powi(2), 1e-3, "at (1, 1)");
+    assert_near(v[1], 0.4f64.sin() * 1.7f64.sin(), 1e-3, "at (0.4, 1.7)");
+  }
+
+  /// A region given as a `RegionDifference` (a `BooleanRegion`), with
+  /// Dirichlet conditions on its two curved edges: the potential between
+  /// circles of radius 1/2 and 1 is `Log[r]/Log[1/2]`.
+  #[test]
+  fn region_difference_with_curved_boundaries() {
+    let v = values(
+      "f = NDSolveValue[{Laplacian[u[x, y], {x, y}] == 0, \
+       DirichletCondition[u[x, y] == 0, x^2 + y^2 == 1], \
+       DirichletCondition[u[x, y] == 1, x^2 + y^2 == 1/4]}, u, \
+       Element[{x, y}, RegionDifference[Disk[], Disk[{0, 0}, 1/2]]]]; \
+       {f[0.75, 0], f[0, -0.6], f[0.5, 0.5]}",
+    );
+    let exact = |r: f64| r.ln() / 0.5f64.ln();
+    assert_near(v[0], exact(0.75), 5e-3, "r = 0.75");
+    assert_near(v[1], exact(0.6), 5e-3, "r = 0.6");
+    assert_near(v[2], exact(0.5f64.hypot(0.5)), 5e-3, "r = 0.707");
+  }
+
+  /// The Stokes flow in a lid-driven square cavity, in the inactive
+  /// operator notation, with Taylor–Hood elements: a single vortex turning
+  /// against the lid, symmetric about the vertical center line.
+  #[test]
+  fn stokes_lid_driven_cavity() {
+    let v = values(
+      "ops = {Inactive[Div][-Inactive[Grad][u[x, y], {x, y}], {x, y}] + \
+       D[p[x, y], x], Inactive[Div][-Inactive[Grad][v[x, y], {x, y}], \
+       {x, y}] + D[p[x, y], y], D[u[x, y], x] + D[v[x, y], y]}; \
+       bcs = {DirichletCondition[{u[x, y] == 0, v[x, y] == 0}, y < 1], \
+       DirichletCondition[{u[x, y] == 1, v[x, y] == 0}, y == 1], \
+       DirichletCondition[p[x, y] == 0, x == 0 && y == 0]}; \
+       {uf, vf, pf} = NDSolveValue[{ops == {0, 0, 0}, bcs}, {u, v, p}, \
+       Element[{x, y}, Rectangle[]], Method -> {\"FiniteElement\", \
+       \"InterpolationOrder\" -> {u -> 2, v -> 2, p -> 1}}]; \
+       {uf[0.5, 0.5], vf[0.5, 0.5], vf[0.2, 0.6], vf[0.8, 0.6], \
+       uf[0.5, 0.99]}",
+    );
+    assert_near(v[0], -0.2, 0.02, "u at the center");
+    assert_near(v[1], 0.0, 5e-3, "v at the center");
+    assert!(v[2] > 0.1, "upward flow on the left: {}", v[2]);
+    assert_near(v[3], -v[2], 5e-3, "mirrored downward flow on the right");
+    assert!(v[4] > 0.8, "dragged along under the lid: {}", v[4]);
+  }
+
+  /// Unknowns given applied to the variables give rules for the applied
+  /// forms, as for any other `NDSolve`.
+  #[test]
+  fn applied_unknowns() {
+    let v = values(
+      "sol = NDSolve[{-Laplacian[w[s, t], {s, t}] == 1, \
+       DirichletCondition[w[s, t] == 0, True]}, w[s, t], \
+       Element[{s, t}, Disk[]]]; {w[s, t] /. First[sol] /. {s -> 0, t -> 0}}",
+    );
+    assert_near(v[0], 0.25, 2e-3, "center");
+  }
+
+  /// A problem outside that class (nonlinear here) stays unevaluated.
+  #[test]
+  fn nonlinear_stays_unevaluated() {
+    clear_state();
+    let out = interpret(
+      "Head[NDSolveValue[{-Laplacian[u[x, y], {x, y}] + u[x, y]^2 == 1, \
+       DirichletCondition[u[x, y] == 0, True]}, u, Element[{x, y}, Disk[]]]]",
+    )
+    .unwrap();
+    assert_eq!(out, "NDSolveValue");
+  }
+}
