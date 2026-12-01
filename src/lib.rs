@@ -6028,9 +6028,14 @@ fn render_visual_display_pipeline_impl(expr: &syntax::Expr) -> syntax::Expr {
     .unwrap_or(expr);
   // A grid wider than that box squeezes its automatically sized pictures
   // (a plot's legend) to fit, instead of pushing the other columns out.
-  // Behind scrollbars the content keeps its own size instead.
+  // Behind scrollbars the content keeps its own size instead, and under
+  // `ImageSizeAction -> "ResizeToFit"` the whole grid is scaled as one.
   let squeeze_box = pane_box.filter(|(_, _, _, overflow)| {
-    !matches!(overflow, functions::graphics::PaneOverflow::Scroll { .. })
+    !matches!(
+      overflow,
+      functions::graphics::PaneOverflow::Scroll { .. }
+        | functions::graphics::PaneOverflow::ResizeToFit
+    )
   });
   let expr = squeeze_box
     .and_then(|(w, _, _, _)| {

@@ -52866,10 +52866,14 @@ pub(crate) fn clip_svg_to_pane_box(
   {
     return scrolling;
   }
-  // `ImageSizeAction -> "ResizeToFit"` scales the content, up as well as
-  // down, until it just fits the box (keeping its aspect ratio), and places
-  // it there by the alignment.
-  if overflow == PaneOverflow::ResizeToFit && natural_w > 0.0 && natural_h > 0.0
+  // `ImageSizeAction -> "ResizeToFit"` scales the content, small or large,
+  // until it just fits the box (keeping its aspect ratio): a tiny picture
+  // grows to fill `Pane[…, {400, 450}]` instead of sitting in a corner.
+  if overflow == PaneOverflow::ResizeToFit
+    && natural_w > 0.0
+    && natural_h > 0.0
+    && width > 0.0
+    && height > 0.0
   {
     let scale = (width / natural_w).min(height / natural_h);
     let (scaled_w, scaled_h) = (
