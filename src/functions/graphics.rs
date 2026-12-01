@@ -47504,8 +47504,15 @@ pub(crate) fn one_line_text_row(expr: &Expr) -> Option<bool> {
   }
   let mut core = expr;
   let mut text_face = false;
+  // A form wrapper (`TraditionalForm[Row[{…}]]`) typesets the same line of
+  // text, with the same leading, as the bare `Row`.
   while let Expr::FunctionCall { name, args } = core
-    && (is_style_wrapper(name) || (name == "Text" && args.len() == 1))
+    && (is_style_wrapper(name)
+      || (args.len() == 1
+        && matches!(
+          name.as_str(),
+          "Text" | "TraditionalForm" | "StandardForm"
+        )))
     && let Some(first) = args.first()
   {
     text_face |= name == "Text";
