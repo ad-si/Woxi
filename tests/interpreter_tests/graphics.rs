@@ -55131,6 +55131,54 @@ mod manipulate {
     }
   }
 
+  // A hidden `{{p, init}, None}` variable with no corner bounds, driven by
+  // a body `Locator[Dynamic[p, cb]]`, is dragged over the whole picture
+  // the body draws (its explicit `PlotRange`, else the range the drawn
+  // primitives span), like a bare `{{p, init}, Locator}` control. Before,
+  // its 2D control only spanned a ±1 box around the starting point, so
+  // most of the picture was out of reach.
+  #[test]
+  fn spec_body_locator_without_bounds_spans_the_picture() {
+    let range = |code: &str| {
+      let expr = interpret_to_expr(code).unwrap();
+      let spec =
+        extract_manipulate_spec(&expr).expect("well-formed Manipulate");
+      match &spec.controls[0] {
+        ManipulateControl::Slider2D {
+          name,
+          x_min,
+          x_max,
+          y_min,
+          y_max,
+          write_callback,
+          ..
+        } => {
+          assert_eq!(name, "p");
+          assert!(write_callback.is_some(), "the setter is kept");
+          (*x_min, *x_max, *y_min, *y_max)
+        }
+        other => panic!("expected a draggable 2D control, got {other:?}"),
+      }
+    };
+    assert_eq!(
+      range(
+        "Manipulate[Graphics[{Disk[p, 0.5], \
+         Locator[Dynamic[p, (p = Clip[#, {0, 8}]) &]]}, \
+         PlotRange -> {{-10, 10}, {-6, 6}}], {{p, {0, 3}}, None}]"
+      ),
+      (-10.0, 10.0, -6.0, 6.0)
+    );
+    let (x0, x1, y0, y1) = range(
+      "Manipulate[Graphics[{Rectangle[{-7, -4}, {7, 4}], \
+       Locator[Dynamic[p, (p = Clip[#, {0, 3}]) &]]}], {{p, {1, 2}}, None}]",
+    );
+    assert!(
+      x0 <= -7.0 && x1 >= 7.0 && y0 <= -4.0 && y1 >= 4.0,
+      "{:?}",
+      (x0, x1, y0, y1)
+    );
+  }
+
   // The same bare-`None` shorthand, but driven by a whole-picture
   // `LocatorPane[Dynamic[…], …]` (the "toggle between plotted methods"
   // Demonstration pattern) rather than a bare `Locator[…]` primitive

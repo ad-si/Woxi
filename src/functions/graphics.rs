@@ -55798,6 +55798,15 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
           }) = crate::with_scoped_globals(&initial_bindings, || {
             parse_manipulate_control(&promoted, &sibling_names)
           }) {
+            // Without corner bounds (from the spec or a pane), the body's
+            // `Locator` is dragged over the whole picture the body draws,
+            // not just a small box around its starting point.
+            bound_bare_locator_to_picture(
+              &mut c,
+              &promoted,
+              args.first(),
+              &initial_bindings,
+            );
             // Pane corners written in terms of other controls (`{n - 1,
             // m - 1}` with sliders `n` and `m`) follow those controls.
             if (lo_code.is_some() || hi_code.is_some())
