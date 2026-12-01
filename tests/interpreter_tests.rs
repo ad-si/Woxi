@@ -3383,8 +3383,10 @@ mod interpreter_tests {
   fn wav_channels_and_pcm(bytes: &[u8]) -> (u16, Vec<i16>) {
     let channels = u16::from_le_bytes([bytes[22], bytes[23]]);
     let pcm = bytes[44..]
-      .chunks_exact(2)
-      .map(|b| i16::from_le_bytes([b[0], b[1]]))
+      .as_chunks::<2>()
+      .0
+      .iter()
+      .map(|b| i16::from_le_bytes(*b))
       .collect();
     (channels, pcm)
   }
@@ -3404,7 +3406,7 @@ mod interpreter_tests {
       u32::from_le_bytes([bytes[28], bytes[29], bytes[30], bytes[31]]),
       8000 * 4
     );
-    for (i, frame) in pcm.chunks_exact(2).enumerate() {
+    for (i, frame) in pcm.as_chunks::<2>().0.iter().enumerate() {
       let t = (i + 1) as f64 / 8000.0;
       let left = (1000.0 * t).sin();
       let right = (1300.0 * t + 1.0).sin();
@@ -3428,7 +3430,7 @@ mod interpreter_tests {
     assert_eq!(channels, 2);
     assert_eq!(pcm.len(), (4000 + 2000) * 2);
     let mono_part = &pcm[4000 * 2..];
-    assert!(mono_part.chunks_exact(2).all(|f| f[0] == f[1]));
+    assert!(mono_part.as_chunks::<2>().0.iter().all(|f| f[0] == f[1]));
     assert!(mono_part.iter().any(|&s| s != 0));
   }
 
@@ -3442,8 +3444,20 @@ mod interpreter_tests {
     let (channels, pcm) = wav_channels_and_pcm(&bytes);
     assert_eq!(channels, 2);
     assert_eq!(pcm.len(), (2000 + 4000) * 2);
-    assert!(pcm[..2000 * 2].chunks_exact(2).all(|f| f[0] == f[1]));
-    assert!(pcm[2000 * 2..].chunks_exact(2).any(|f| f[0] != f[1]));
+    assert!(
+      pcm[..2000 * 2]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .all(|f| f[0] == f[1])
+    );
+    assert!(
+      pcm[2000 * 2..]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .any(|f| f[0] != f[1])
+    );
   }
 
   /// Decode the `sound` channel of a visual-mode evaluation to WAV bytes.
