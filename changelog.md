@@ -2,6 +2,13 @@
 
 # Unreleased
 
+- `ArcLength[curve, {t, a, b}]` with a machine-real bound or coefficient
+    integrates the curve's speed numerically, so curves without a closed
+    form arc length (such as a polygon's boundary in polar form) get a
+    number instead of staying unevaluated.
+- A multivariate `InterpolatingFunction` evaluates at exact numeric
+    arguments that are not rational, such as `f[Pi/3, 6]`, as the
+    one-dimensional form does, instead of staying unevaluated.
 - The head of a 3D line `Arrow` is drawn as the outline of a cone, as
     Wolfram draws it: foreshortened on an arrow slanting toward or away
     from the viewer (down to its round base when pointing straight at the

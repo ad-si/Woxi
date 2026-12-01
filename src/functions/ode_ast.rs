@@ -16185,7 +16185,9 @@ fn evaluate_grid_interpolating_function(
       Expr::Integer(k) => Some(*k as f64),
       Expr::Real(f) => Some(*f),
       _ if is_exact_number(e) => interp_value_to_f64(e).ok(),
-      _ => None,
+      // Other real numeric quantities (`Pi/3`, `Sqrt[2]`) are read as
+      // machine numbers, as the one-dimensional form does.
+      _ => crate::functions::math_ast::try_eval_to_f64(e),
     })
     .collect()
   else {

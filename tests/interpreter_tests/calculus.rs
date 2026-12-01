@@ -10919,6 +10919,32 @@ mod ndsolve {
     );
   }
 
+  /// A multivariate grid interpolant reads an exact numeric argument that is
+  /// not rational (`Pi/2`, `Sqrt[2]`) as a machine number instead of staying
+  /// unevaluated, like the one-dimensional form; a symbol keeps it symbolic.
+  #[test]
+  fn interpolation_2d_at_exact_irrational_point() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "g = Interpolation[Flatten[Table[{{x, y}, x^2 + y}, \
+         {x, 0, 3}, {y, 0, 3}], 1]]; {g[Pi/2, 2], g[{Pi/2, 2}], \
+         g[N[Pi/2], 2], g[3/2, 2]}"
+      )
+      .unwrap(),
+      "{4.4674011002723395, 4.4674011002723395, 4.4674011002723395, 17/4}"
+    );
+    assert_eq!(
+      interpret(
+        "Head[g[a, 1]] === InterpolatingFunction[{{0, 3}, {0, 3}}, \
+         {{0, 1, 2, 3}, {1, 2, 3, 4}, {4, 5, 6, 7}, {9, 10, 11, 12}}, {3, 3}, \
+         {{0, 1, 2, 3}, {0, 1, 2, 3}}]"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
   /// A flat `{x, y, z}` list with complex `z` is a complex-valued 2-D grid:
   /// the real and imaginary parts interpolate independently, and the partial
   /// derivatives `Derivative[a, b][f]` act on the local polynomial exactly.

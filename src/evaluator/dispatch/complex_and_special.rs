@@ -17214,15 +17214,35 @@ fn compute_arc_length_curve(
     operands: vec![spec[1].clone(), t.clone(), spec[2].clone()],
     operators: vec![ComparisonOp::LessEqual, ComparisonOp::LessEqual],
   };
+  // Inexact input (a machine-real bound or coefficient) asks for a numeric
+  // answer: integrate the speed numerically between numeric bounds instead
+  // of searching for a closed form first.
+  let numeric_bounds = spec[1..]
+    .iter()
+    .all(|e| crate::functions::math_ast::try_eval_to_f64(e).is_some());
+  if numeric_bounds
+    && (crate::syntax::contains_inexact(curve)
+      || crate::syntax::contains_inexact(iter))
+  {
+    let speed = evaluate_expr_to_expr(&make_sqrt(sum_of_squares.clone()))?;
+    if let Ok(value) = crate::evaluator::evaluate_function_call_ast(
+      "NIntegrate",
+      &[speed, iter.clone()],
+    ) && !matches!(&value, Expr::FunctionCall { name, .. } if name == "NIntegrate")
+    {
+      return Ok(value);
+    }
+  }
   let integrand = call("Simplify", vec![make_sqrt(sum_of_squares), range]);
   let integral = call("Integrate", vec![integrand, iter.clone()]);
   let result = evaluate_expr_to_expr(&integral)?;
-  // If Integrate could not resolve it, keep ArcLength unevaluated rather than
-  // leaking an Integrate[...] expression.
-  if matches!(&result, Expr::FunctionCall { name, .. } if name == "Integrate") {
-    return unevaluated();
+  if !matches!(&result, Expr::FunctionCall { name, .. } if name == "Integrate")
+  {
+    return Ok(result);
   }
-  Ok(result)
+  // Otherwise keep ArcLength unevaluated rather than leaking an
+  // Integrate[...] expression.
+  unevaluated()
 }
 
 /// The measure of the region a map `{x1[t1, …, tk], …, xn[…]}` (n ≥ k)
