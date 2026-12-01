@@ -87493,6 +87493,35 @@ mod legend_label_style {
   }
 }
 
+#[test]
+fn letterboxed_graphics_with_axes_clip_at_their_own_image_edge() {
+  // Regression: a picture with axes (`PlotRangeClipping -> False`) whose
+  // explicit range is letterboxed inside a square `ImageSize -> {w, h}`
+  // drew its out-of-range primitives into the spare room above and below
+  // the graphic instead of ending at the edge of the graphic's own image.
+  let svg = export_svg(
+    "Graphics[{Line[{{0, 0}, {5, 40}}]}, Axes -> True, \
+     PlotRange -> {{-20, 50}, {-20, 30}}, ImageSize -> {350, 350}]",
+  );
+  let start = svg.find("<clipPath id=\"letterboxClip_").expect("no clip");
+  let def = &svg[start..svg[start..].find("</clipPath>").unwrap() + start];
+  let attr = |name: &str| -> f64 {
+    let key = format!("{name}=\"");
+    let i = def.find(&key).unwrap() + key.len();
+    def[i..i + def[i..].find('"').unwrap()].parse().unwrap()
+  };
+  // The full width, but only the graphic's own (shorter) height.
+  assert!((attr("width") - 350.0).abs() < 0.5, "{def}");
+  assert!(attr("height") > 200.0 && attr("height") < 300.0, "{def}");
+  assert!(svg.contains("clip-path=\"url(#letterboxClip_"), "{svg}");
+  // A picture filling its image is left unclipped.
+  let filled = export_svg(
+    "Graphics[{Line[{{0, 0}, {5, 40}}]}, Axes -> True, \
+     PlotRange -> {{-20, 30}, {-20, 30}}]",
+  );
+  assert!(!filled.contains("letterboxClip_"), "{filled}");
+}
+
 mod contours_function_and_full_plot_range {
   use super::*;
 
