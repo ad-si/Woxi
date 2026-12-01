@@ -2592,6 +2592,7 @@ pub(crate) fn axes_label_svg(
     axes,
     font_size,
     label_fill,
+    "",
     None,
   )
 }
@@ -2605,6 +2606,8 @@ pub(crate) fn axes_label_svg_at(
   (show_x_axis, show_y_axis): (bool, bool),
   font_size: f64,
   label_fill: &str,
+  // The ` font-weight` / ` font-style` attributes `LabelStyle` sets.
+  weight: &str,
   canvas: Option<(f64, f64)>,
 ) -> String {
   let Some((x_label, y_label)) = axes_label else {
@@ -2660,7 +2663,7 @@ pub(crate) fn axes_label_svg_at(
     svg.push_str(&format!(
       "<text x=\"{label_x:.1}\" y=\"{first_baseline:.1}\" \
        text-anchor=\"start\" font-family=\"sans-serif\" \
-       font-size=\"{label_font:.0}\" fill=\"{label_fill}\">{}</text>\n",
+       font-size=\"{label_font:.0}\"{weight} fill=\"{label_fill}\">{}</text>\n",
       join_label_lines(&lines, label_x, pitch)
     ));
   }
@@ -2689,7 +2692,7 @@ pub(crate) fn axes_label_svg_at(
     svg.push_str(&format!(
       "<text x=\"{lx:.1}\" y=\"{first_baseline:.1}\" \
        text-anchor=\"middle\" font-family=\"sans-serif\" \
-       font-size=\"{font_size:.0}\" fill=\"{label_fill}\">{}</text>\n",
+       font-size=\"{font_size:.0}\"{weight} fill=\"{label_fill}\">{}</text>\n",
       join_label_lines(&lines, lx, pitch)
     ));
   }
@@ -5845,6 +5848,7 @@ pub(crate) fn plot_labels_svg(
         opts.axes,
         font_size,
         fill.as_deref().unwrap_or(label_fill),
+        &label_weight,
         Some((canvas_width, sf)),
       ));
     }
@@ -5856,6 +5860,7 @@ pub(crate) fn plot_labels_svg(
       opts.axes,
       font_size,
       label_fill,
+      &label_weight,
       Some((canvas_width, sf)),
     ));
   }
@@ -5977,7 +5982,7 @@ pub(crate) fn plot_labels_svg(
       .as_ref()
       .map_or_else(|| title_default_fill.to_string(), |c| c.to_svg_rgb());
     let mut style_attrs = String::new();
-    if sl.bold {
+    if sl.bold || opts.label_style.is_some_and(|s| s.bold) {
       style_attrs.push_str(" font-weight=\"bold\"");
     }
     if sl.italic || opts.label_style.is_some_and(|s| s.italic) {
@@ -8579,6 +8584,7 @@ fn generate_svg_with_options(
       label_color: label_style_fill.as_deref(),
       tick_font: plot_padding::plot_tick_font(opts),
       mark_lens: [&opts.tick_mark_lens[0], &opts.tick_mark_lens[1]],
+      bold: opts.label_style.is_some_and(|s| s.bold),
     });
     if let Some(pos) = buf.rfind("</svg>") {
       buf.insert_str(pos, &axes_svg);
@@ -12095,6 +12101,7 @@ pub(crate) fn generate_bar_svg(
         label_color: tick_style_fill.as_deref(),
         tick_font: tick_font_pt,
         mark_lens: [&[], &[]],
+        bold: look.label_style.is_some_and(|st| st.bold),
       },
     );
     let axis_y = plot_y0 + plot_h - y_scale.frac(origin.1) * plot_h;
@@ -15123,6 +15130,7 @@ pub(crate) fn generate_histogram_svg(
         label_color: None,
         tick_font: crate::functions::plot_axes::AXIS_TICK_FONT,
         mark_lens: [&[], &[]],
+        bold: false,
       },
     );
     if let Some(pos) = buf.rfind("</svg>") {

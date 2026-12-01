@@ -268,6 +268,8 @@ pub(crate) struct OriginAxes<'a> {
   /// coordinates) with how far the mark reaches into and out of the plot,
   /// in fractions of the plot width. `{0, 0}` leaves the tick unmarked.
   pub mark_lens: [&'a [TickMarkLen]; 2],
+  /// `LabelStyle -> Bold`: the tick labels are set in the bold face.
+  pub bold: bool,
 }
 
 /// A tick position with the length its mark reaches into and out of the
@@ -340,6 +342,7 @@ pub(crate) fn origin_axes_svg(a: &OriginAxes) -> String {
   }
   let tick_font = a.tick_font;
   let font = tick_font * sf;
+  let weight = if a.bold { " font-weight=\"bold\"" } else { "" };
   // A hairline, like Wolfram's (a tenth of the curve's width in its SVG
   // export), so the axes recede behind the data.
   let stroke = AXIS_STROKE * sf;
@@ -454,7 +457,7 @@ pub(crate) fn origin_axes_svg(a: &OriginAxes) -> String {
         // the first, and blanks padding a label keep their width.
         svg.push_str(&format!(
           "<text x=\"{x:.1}\" y=\"{:.1}\" text-anchor=\"middle\" \
-           font-family=\"sans-serif\" font-size=\"{font:.0}\" \
+           font-family=\"sans-serif\" font-size=\"{font:.0}\"{weight} \
            fill=\"{fill}\"{}>{}</text>\n",
           axis_y + (TICK_LABEL_GAP + ascent(own_pt)) * sf,
           crate::functions::plot::preserve_blanks_attr(&label),
@@ -513,7 +516,7 @@ pub(crate) fn origin_axes_svg(a: &OriginAxes) -> String {
         let label_x = axis_x - TICK_LABEL_GAP * sf;
         svg.push_str(&format!(
           "<text x=\"{label_x:.1}\" y=\"{:.1}\" text-anchor=\"end\" \
-           font-family=\"sans-serif\" font-size=\"{font:.0}\" \
+           font-family=\"sans-serif\" font-size=\"{font:.0}\"{weight} \
            fill=\"{fill}\"{}>{}</text>\n",
           y + (ascent(own_pt) - line_height(own_pt) / 2.0) * sf,
           crate::functions::plot::preserve_blanks_attr(&label),
