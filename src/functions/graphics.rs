@@ -15201,6 +15201,25 @@ fn emit_vertex_color_triangles(
   svg_w: f64,
   svg_h: f64,
 ) {
+  // A translucent polygon whose alpha is the same at every corner is drawn
+  // as opaque facets (outlined against seams) under one group opacity.
+  // Translucent facets each composite on their own: the anti-aliased
+  // edges between neighbors show the background through as a light mesh,
+  // and outlining them would darken where they overlap.
+  let used = || triangles.iter().flatten().map(|&i| all_colors[i].a);
+  if let Some(first) = used().next() {
+    let alpha = first * opacity;
+    if alpha < 1.0 - 1e-9 && used().all(|a| (a - first).abs() <= 1e-9) {
+      let opaque: Vec<Color> =
+        all_colors.iter().map(|c| Color { a: 1.0, ..*c }).collect();
+      out.push_str(&format!("<g opacity=\"{alpha}\">\n"));
+      emit_vertex_color_triangles(
+        out, all_pts, &opaque, triangles, 1.0, bb, svg_w, svg_h,
+      );
+      out.push_str("</g>\n");
+      return;
+    }
+  }
   let screen =
     |(x, y): (f64, f64)| (coord_x(x, bb, svg_w), coord_y(y, bb, svg_h));
   let at = |tri_p: &[(f64, f64); 3], tri_c: &[Color; 3], u: f64, v: f64| {

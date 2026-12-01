@@ -5206,10 +5206,53 @@ mod graphics {
              {-1, 1}}, VertexColors -> {Red, Green, Blue, Black}]}]",
           );
           assert!(
-            svg.contains("fill-opacity=\"0.3\""),
-            "expected every gradient facet at 30% opacity, got: {svg}"
+            svg.contains("<g opacity=\"0.3\">"),
+            "expected the gradient facets under 30% opacity, got: {svg}"
           );
           assert!(!svg.contains("fill-opacity=\"1\""));
+        }
+
+        /// A translucent `VertexColors` polygon composites as one shape:
+        /// its facets are opaque and outlined under a single group
+        /// opacity, so no light seams show between them and overlapping
+        /// facet outlines do not darken into a visible mesh.
+        #[test]
+        fn translucent_gradient_fill_has_no_facet_seams() {
+          for opacity in ["0.65", "0.2"] {
+            let svg = export_svg(&format!(
+              "Graphics[{{Opacity[{opacity}], Polygon[{{{{0, 0}}, \
+               {{1, 0}}, {{1, 1}}, {{0, 1}}}}, VertexColors -> \
+               Table[ColorData[\"DarkRainbow\"][k/4], {{k, 4}}]]}}]"
+            ));
+            let open = format!("<g opacity=\"{opacity}\">");
+            let start = svg.find(&open).unwrap_or_else(|| {
+              panic!("expected one group at {opacity}, got: {svg}")
+            });
+            let end = start + svg[start..].find("</g>").unwrap();
+            let group = &svg[start..end];
+            assert!(group.matches("<polygon").count() > 4, "{group}");
+            assert!(!group.contains("fill-opacity"), "{group}");
+            assert!(
+              group
+                .lines()
+                .filter(|l| l.starts_with("<polygon"))
+                .all(|l| l.contains("stroke=\"")),
+              "every facet should be outlined in its own paint: {group}"
+            );
+          }
+        }
+
+        /// Corners of differing alpha still fold their own alpha into
+        /// each facet rather than one shared group opacity.
+        #[test]
+        fn varying_corner_alpha_stays_per_facet() {
+          let svg = export_svg(
+            "Graphics[{Polygon[{{0, 0}, {1, 0}, {1, 1}}, VertexColors -> \
+             {RGBColor[1, 0, 0, 0.2], RGBColor[0, 1, 0, 0.9], \
+             RGBColor[0, 0, 1, 0.5]}]}]",
+          );
+          assert!(!svg.contains("<g opacity="), "{svg}");
+          assert!(svg.contains("fill-opacity=\""), "{svg}");
         }
 
         /// `Polygon[outer -> holes, VertexColors -> …]` — colors keyed to
