@@ -20205,10 +20205,21 @@ pub fn plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // or a symbol assigned a list): all of its curves then share one style
   // instead of cycling through the palette or the `PlotStyle` list. Writing
   // `Evaluate[…]` around it is what gives each curve its own.
-  let body_is_one_function = !matches!(
-    peel_curve_wrappers(body, &mut CurveWrappers::default()),
-    Expr::List(_)
-  );
+  // A bare symbol is the exception: Wolfram looks up its value, so a symbol
+  // assigned a list (`fs = {f1, f2}; Plot[fs, …]`) counts as that list and
+  // its curves cycle through the palette or the `PlotStyle` list. The
+  // looked-up list is flattened first: a symbol holding nested lists deals
+  // its styles out one per curve rather than one per element.
+  let (body_is_one_function, body_is_list_symbol) =
+    match peel_curve_wrappers(body, &mut CurveWrappers::default()) {
+      Expr::List(_) => (false, false),
+      sym @ Expr::Identifier(name) if name != &var_name => {
+        let is_list =
+          matches!(eval_body_var_symbolic(sym, &var_name), Expr::List(_));
+        (!is_list, is_list)
+      }
+      _ => (true, false),
+    };
 
   let resolved_storage;
   let body: &Expr = if expr_mentions_var(body, &var_name) {
@@ -20285,7 +20296,11 @@ pub fn plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // The curves an element of the list yields form one group sharing a
   // style: `Plot[{{f1, f2}, {g1, g2}}, …, PlotStyle -> {Blue, Red}]` draws
   // `f1` and `f2` blue and `g1` and `g2` red.
-  let curve_groups = plot_curve_groups(body);
+  let curve_groups = if body_is_list_symbol {
+    (0..raw_bodies.len()).collect()
+  } else {
+    plot_curve_groups(body)
+  };
 
   // Peel each curve's presentation wrappers (Callout/Labeled/Legended/
   // Highlighted/Tooltip), keeping what they ask for, so the inner function

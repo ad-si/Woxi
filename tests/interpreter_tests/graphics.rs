@@ -17558,13 +17558,31 @@ mod plot3d {
       assert!(!is_red(&listed[0]), "{listed:?}");
     }
 
-    /// A symbol assigned a list is a single held function as well.
+    /// A bare symbol assigned a list counts as that list: its curves cycle
+    /// through the palette like a list written out in place.
     #[test]
-    fn plot_list_valued_symbol_uses_one_color() {
+    fn plot_list_valued_symbol_cycles_colors() {
       let strokes =
         curve_strokes(&export_svg("fs = {x, x^2, x^3}; Plot[fs, {x, 0, 1}]"));
-      assert_eq!(strokes.len(), 3);
-      assert!(strokes.iter().all(|c| *c == strokes[0]), "{strokes:?}");
+      let listed = curve_strokes(&export_svg("Plot[{x, x^2, x^3}, {x, 0, 1}]"));
+      assert_eq!(strokes, listed);
+      assert_ne!(strokes[0], strokes[1]);
+      assert_ne!(strokes[1], strokes[2]);
+    }
+
+    /// A list-valued symbol whose entries are themselves lists deals a
+    /// `PlotStyle` list out one entry per flattened curve.
+    #[test]
+    fn plot_nested_list_valued_symbol_deals_plot_style() {
+      let strokes = curve_strokes(&export_svg(
+        "fs = {{x, x + 1}, {x + 2, x + 3}, x + 4}; \
+         Plot[fs, {x, 0, 1}, PlotStyle -> {Red, Red, Blue, Blue, Green}]",
+      ));
+      assert_eq!(strokes.len(), 5);
+      assert!(is_red(&strokes[0]) && is_red(&strokes[1]), "{strokes:?}");
+      assert!(!is_red(&strokes[2]), "{strokes:?}");
+      assert_eq!(strokes[2], strokes[3]);
+      assert_ne!(strokes[4], strokes[2]);
     }
 
     /// A graphic's text is set in `TraditionalForm`, so the one-letter
