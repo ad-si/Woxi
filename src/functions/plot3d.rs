@@ -2751,6 +2751,70 @@ fn clip_surface_triangle(
   })
 }
 
+/// How many times a sampled surface triangle that a region's edge (or the
+/// edge of where the function is defined) crosses is split in four before
+/// it is clipped there.
+const REGION_EDGE_RECURSION: usize = 2;
+
+/// The parts of the sampled surface triangle `tri` (with the corners
+/// `ins` marks as inside, some but not all of them) that the region
+/// keeps, appended to `pieces`, and the pieces of the region's edge across
+/// it, appended to `cuts`. Up to `depth` times the triangle is first split
+/// at its edge midpoints, sampling the surface there (`surface_at`), and
+/// only the sub-triangles the edge still crosses are refined further, so
+/// the cut follows the edge closely where the surface changes quickly.
+fn refine_clipped_triangle(
+  tri: [[f64; 3]; 3],
+  ins: [bool; 3],
+  depth: usize,
+  surface_at: &dyn Fn(f64, f64) -> Option<[f64; 3]>,
+  inside: &dyn Fn(&[f64; 3]) -> bool,
+  pieces: &mut Vec<[[f64; 3]; 3]>,
+  cuts: &mut Vec<[[f64; 3]; 2]>,
+) {
+  if depth == 0 {
+    let (poly, cut) = clip_surface_triangle(tri, ins, surface_at, inside);
+    if cut.len() == 2 {
+      cuts.push([cut[0], cut[1]]);
+    }
+    pieces.extend(fan_triangles(&poly));
+    return;
+  }
+  let midpoint = |a: usize, b: usize| -> ([f64; 3], bool) {
+    let (x, y) = (
+      f64::midpoint(tri[a][0], tri[b][0]),
+      f64::midpoint(tri[a][1], tri[b][1]),
+    );
+    match surface_at(x, y) {
+      Some(p) => (p, inside(&p)),
+      None => ([x, y, f64::NAN], false),
+    }
+  };
+  let (m01, i01) = midpoint(0, 1);
+  let (m12, i12) = midpoint(1, 2);
+  let (m20, i20) = midpoint(2, 0);
+  for (sub, sub_ins) in [
+    ([tri[0], m01, m20], [ins[0], i01, i20]),
+    ([m01, tri[1], m12], [i01, ins[1], i12]),
+    ([m20, m12, tri[2]], [i20, i12, ins[2]]),
+    ([m01, m12, m20], [i01, i12, i20]),
+  ] {
+    if sub_ins.iter().all(|b| *b) {
+      pieces.push(sub);
+    } else if sub_ins.iter().any(|b| *b) {
+      refine_clipped_triangle(
+        sub,
+        sub_ins,
+        depth - 1,
+        surface_at,
+        inside,
+        pieces,
+        cuts,
+      );
+    }
+  }
+}
+
 /// The point where the segment from `lo` (inside a region) to `hi`
 /// (outside) leaves the region, found by bisecting along the surface
 /// (`surface_at`) in its first two coordinates.
@@ -3753,26 +3817,33 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
                     grid[a][b],
                   ]
                 });
-                let (poly, _) =
-                  clip_surface_triangle(tri, ins, &surface_at, &inside);
-                if poly.len() < 3 {
-                  continue;
+                let mut pieces = Vec::new();
+                refine_clipped_triangle(
+                  tri,
+                  ins,
+                  REGION_EDGE_RECURSION,
+                  &surface_at,
+                  &inside,
+                  &mut pieces,
+                  &mut Vec::new(),
+                );
+                for piece in pieces {
+                  let indices: Vec<Expr> = piece
+                    .iter()
+                    .map(|p| {
+                      point_exprs.push(Expr::List(
+                        vec![
+                          Expr::Real(p[0]),
+                          Expr::Real(p[1]),
+                          Expr::Real(p[2].clamp(z_lo, z_hi)),
+                        ]
+                        .into(),
+                      ));
+                      Expr::Integer(point_exprs.len() as i128)
+                    })
+                    .collect();
+                  clipped.push(call1("Polygon", Expr::List(indices.into())));
                 }
-                let indices: Vec<Expr> = poly
-                  .iter()
-                  .map(|p| {
-                    point_exprs.push(Expr::List(
-                      vec![
-                        Expr::Real(p[0]),
-                        Expr::Real(p[1]),
-                        Expr::Real(p[2].clamp(z_lo, z_hi)),
-                      ]
-                      .into(),
-                    ));
-                    Expr::Integer(point_exprs.len() as i128)
-                  })
-                  .collect();
-                clipped.push(call1("Polygon", Expr::List(indices.into())));
               }
             }
           }
@@ -4115,17 +4186,28 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           let pieces: Vec<[[f64; 3]; 3]> = if whole {
             vec![tri]
           } else if ins.iter().any(|b| *b) {
-            // Cut along the region's edge.
-            let (poly, cut) =
-              clip_surface_triangle(tri, ins, &surface_at, &inside);
+            // Cut along the region's edge, refining the cells it crosses
+            // first so a surface that turns steep there (like a square
+            // root near where its radicand vanishes) keeps a smooth rim.
+            let mut pieces = Vec::new();
+            let mut cuts = Vec::new();
+            refine_clipped_triangle(
+              tri,
+              ins,
+              REGION_EDGE_RECURSION,
+              &surface_at,
+              &inside,
+              &mut pieces,
+              &mut cuts,
+            );
             // No outline where the edge lies in a part cut off by the
             // vertical range (around a pole, say).
-            if cut.len() == 2
-              && cut.iter().any(|p| (cut_lo..=cut_hi).contains(&p[2]))
-            {
-              boundary_segments.push([cut[0], cut[1]]);
+            for cut in cuts {
+              if cut.iter().any(|p| (cut_lo..=cut_hi).contains(&p[2])) {
+                boundary_segments.push(cut);
+              }
             }
-            fan_triangles(&poly)
+            pieces
           } else {
             Vec::new()
           };
