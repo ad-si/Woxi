@@ -5408,6 +5408,11 @@ mod image_advanced {
       interpret("ColorConvert[CMYKColor[0, 1, 1, 0], \"HSB\"]").unwrap(),
       "Hue[0., 1., 1.]"
     );
+    // Without the black channel, `CMYKColor[c, m, y]` has k = 0.
+    assert_eq!(
+      interpret("ColorConvert[CMYKColor[0, 0, 0.15], \"RGB\"]").unwrap(),
+      "RGBColor[1., 1., 0.85]"
+    );
   }
 
   #[test]

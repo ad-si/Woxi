@@ -1704,6 +1704,20 @@ mod outlines {
     }
   }
 
+  // A three-channel `CMYKColor[c, m, y]` (no black channel) is a valid
+  // glow color too: it lights the sphere evenly instead of being ignored.
+  #[test]
+  fn glow_takes_a_three_channel_cmyk_color() {
+    let plain = svg("Graphics3D[{Yellow, Sphere[]}, Boxed -> False]");
+    let glowing = svg(
+      "Graphics3D[{Yellow, Glow[CMYKColor[0, 0, 0.15]], Sphere[]}, \
+       Boxed -> False]",
+    );
+    let lit = |s: &str| s.matches("fill=\"rgb(255,255,217)\"").count();
+    assert_eq!(lit(&plain), 0, "{plain}");
+    assert!(lit(&glowing) > 100, "{glowing}");
+  }
+
   // Two faces crossing along a line through a corner of each are cut
   // there to be depth-sorted. The cut is not part of either outline, so no
   // dark line is drawn along it (here the vertical line x = 189.7).
