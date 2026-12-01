@@ -4385,6 +4385,30 @@ mod surface_outlines_and_meshes {
     assert!(line_ends(&s, "rgb(0,0,255)").len() > 20, "{s}");
   }
 
+  // A sampling cell that the edge of the real domain crosses is split
+  // before it is cut there, so the pieces along the rim are finer than
+  // the grid (a step of 4/50 here). With whole cells cut, a surface that
+  // turns vertical at its rim (a square root whose radicand vanishes)
+  // got a sawtooth silhouette, while Wolfram's rim stays smooth.
+  #[test]
+  fn plot3d_refines_the_cells_at_the_edge_of_the_real_domain() {
+    assert_eq!(
+      interpret(
+        "g = Plot3D[Sqrt[1 - x^2 - y^2], {x, -2, 2}, {y, -2, 2}, \
+         Mesh -> None]; \
+         {p, polys} = First[Cases[g, GraphicsComplex[pts_, prims_, ___] :> \
+           {pts, Cases[prims, Polygon[i_] :> i, Infinity]}, Infinity]]; \
+         polys = Join @@ (If[VectorQ[#, IntegerQ], {#}, #] & /@ polys); \
+         xy[i_] := Most[p[[i]]]; \
+         rim = Select[polys, AnyTrue[#, Norm[xy[#]] > 0.999 &] &]; \
+         side[q_] := Max[Norm /@ (xy /@ q - xy /@ RotateLeft[q])]; \
+         {Length[rim] > 500, Max[side /@ rim] < 0.08}"
+      )
+      .unwrap(),
+      "{True, True}"
+    );
+  }
+
   // A `RegionFunction` and the function's own domain cut the same surface.
   #[test]
   fn plot3d_region_function_and_real_domain_both_cut_the_surface() {

@@ -2452,14 +2452,18 @@ pub(crate) fn displayed_color(expr: &Expr) -> Option<Color> {
   }
 }
 
-/// Generate a single 16×16 SVG swatch for a color.
+/// Generate a single 16×16 SVG swatch for a color. Like Wolfram's color
+/// swatch, it is framed in the color darkened to two thirds, so a light
+/// color (`White`) still shows against a light background.
 pub(crate) fn color_swatch_svg(color: &Color) -> String {
   format!(
     "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" \
      viewBox=\"0 0 16 16\">\
-     <rect width=\"16\" height=\"16\" rx=\"2\" fill=\"{}\"{}/>\
+     <rect x=\"0.5\" y=\"0.5\" width=\"15\" height=\"15\" rx=\"2\" \
+     fill=\"{}\" stroke=\"{}\" stroke-width=\"1\"{}/>\
      </svg>",
     color.to_svg_rgb(),
+    color.darker(1.0 / 3.0).to_svg_rgb(),
     color.opacity_attr(),
   )
 }
@@ -10319,6 +10323,14 @@ fn inset_primitives(
         crate::evaluator::expr_to_svg(&inset_display_in_graphics_font(call));
       (rendered.starts_with("<svg")).then_some(&rendered)
     }
+    // A color directive shows as the swatch a notebook typesets for it
+    // (e.g. a Manipulate `Locator` with `Appearance -> White`), not as
+    // the source text of the color.
+    color if displayed_color(color).is_some() => {
+      rendered =
+        displayed_color(color).map_or_default(|c| color_swatch_svg(&c));
+      Some(&rendered)
+    }
     _ => None,
   };
   // `Inset[obj]` with no position sits at the origin, like `Automatic`. A
@@ -10830,6 +10842,11 @@ pub(crate) fn stacked_label_picture(
   font_family: &str,
   color: &str,
 ) -> Option<(String, f64, f64)> {
+  // A string carrying inline `\!\(\*…\)` boxes is running text with math
+  // set in it, which Wolfram typesets one script level down (see
+  // [`BOX_INLINE_TEXT_MATH`]): its outermost fraction is drawn at the
+  // reduced size of a nested one, with the rule tight between the lines.
+  let inline_text = matches!(content, Expr::String(_));
   let boxes = match content {
     Expr::String(s)
       if has_stacked_inline_box(s)
@@ -10872,8 +10889,13 @@ pub(crate) fn stacked_label_picture(
   } else {
     font_family
   };
-  let layout =
-    with_box_font_family(Some(family), || layout_box(&boxes, font_size));
+  let lay =
+    || with_box_font_family(Some(family), || layout_box(&boxes, font_size));
+  let layout = if inline_text {
+    with_inline_text_math(lay)
+  } else {
+    lay()
+  };
   (layout.width > 0.0 && layout.height > 0.0).then(|| {
     (
       layout_to_svg(&layout, color),
@@ -15941,6 +15963,9 @@ fn render_axes(
   label_fill: Option<Color>,
   tick_font: f64,
   label_font: f64,
+  // The ` font-weight` / ` font-style` attributes `LabelStyle` sets on the
+  // tick labels and the axes labels.
+  weight: &str,
 ) {
   let t = theme();
   let axis_stroke = t.axis_stroke;
@@ -16050,7 +16075,7 @@ fn render_axes(
         continue;
       }
       svg.push_str(&format!(
-        "<text x=\"{x:.2}\" y=\"{:.2}\" fill=\"{tick_label_fill}\" font-size=\"{tick_font}\" font-family=\"sans-serif\" text-anchor=\"middle\">{label}</text>\n",
+        "<text x=\"{x:.2}\" y=\"{:.2}\" fill=\"{tick_label_fill}\" font-size=\"{tick_font}\" font-family=\"sans-serif\"{weight} text-anchor=\"middle\">{label}</text>\n",
         axis_y_px + TICK_LABEL_GAP + ascent(tick_font),
       ));
     }
@@ -16127,7 +16152,7 @@ fn render_axes(
         continue;
       }
       svg.push_str(&format!(
-        "<text x=\"{:.2}\" y=\"{:.2}\" fill=\"{tick_label_fill}\" font-size=\"{tick_font}\" font-family=\"sans-serif\" text-anchor=\"end\">{label}</text>\n",
+        "<text x=\"{:.2}\" y=\"{:.2}\" fill=\"{tick_label_fill}\" font-size=\"{tick_font}\" font-family=\"sans-serif\"{weight} text-anchor=\"end\">{label}</text>\n",
         axis_x_px - TICK_LABEL_GAP,
         y + center_to_baseline(tick_font),
       ));
@@ -16158,7 +16183,7 @@ fn render_axes(
         let lines = text_label_lines(x_label);
         let pitch = line_pitch(label_font);
         svg.push_str(&format!(
-          "<text x=\"{x:.2}\" y=\"{:.2}\" fill=\"{x_label_fill}\" font-size=\"{label_font}\" font-family=\"sans-serif\" text-anchor=\"start\">{}</text>\n",
+          "<text x=\"{x:.2}\" y=\"{:.2}\" fill=\"{x_label_fill}\" font-size=\"{label_font}\" font-family=\"sans-serif\"{weight} text-anchor=\"start\">{}</text>\n",
           axis_y_px + center_to_baseline(label_font)
             - (lines.len() - 1) as f64 * pitch / 2.0,
           crate::functions::plot::join_label_lines(&lines, x, pitch),
@@ -16177,7 +16202,7 @@ fn render_axes(
         let lines = text_label_lines(y_label);
         let pitch = line_pitch(label_font);
         svg.push_str(&format!(
-          "<text x=\"{axis_x_px:.2}\" y=\"{:.2}\" fill=\"{y_label_fill}\" font-size=\"{label_font}\" font-family=\"sans-serif\" text-anchor=\"middle\">{}</text>\n",
+          "<text x=\"{axis_x_px:.2}\" y=\"{:.2}\" fill=\"{y_label_fill}\" font-size=\"{label_font}\" font-family=\"sans-serif\"{weight} text-anchor=\"middle\">{}</text>\n",
           -AXES_LABEL_GAP_Y
             - descent(label_font)
             - (lines.len() - 1) as f64 * pitch,
@@ -16252,6 +16277,82 @@ fn is_edge_pair(e: &Expr) -> bool {
       !matches!(x, Expr::Integer(_) | Expr::Real(_) | Expr::String(_))
     }),
     _ => false,
+  }
+}
+
+/// Whether a tick or grid-line spec is a function to be applied to the plot
+/// range (`f`, `Function[…]`, `(…)&`) rather than a setting such as
+/// `Automatic` or an explicit list of positions.
+fn is_range_function(e: &Expr) -> bool {
+  match e {
+    Expr::Identifier(s) => !matches!(
+      s.as_str(),
+      "None" | "Automatic" | "All" | "Full" | "True" | "False" | "Null"
+    ),
+    Expr::Function { .. } | Expr::NamedFunction { .. } => true,
+    Expr::FunctionCall { name, .. } => name == "Function",
+    _ => false,
+  }
+}
+
+/// `spec[min, max]` for a tick or grid-line function, when it gives a list
+/// of positions; any other spec (or a function that gives no list) is kept.
+fn apply_range_function(spec: &Expr, (min, max): (f64, f64)) -> Expr {
+  if !is_range_function(spec) {
+    return spec.clone();
+  }
+  let call = Expr::CurriedCall {
+    func: Box::new(spec.clone()),
+    args: vec![Expr::Real(min), Expr::Real(max)],
+  };
+  match crate::evaluator::evaluate_expr_to_expr(&call) {
+    Ok(list @ Expr::List(_)) => list,
+    _ => spec.clone(),
+  }
+}
+
+/// A `FrameTicks` value with every edge given as a function replaced by the
+/// tick list it gives over that edge's range: `x` for the bottom and top
+/// edges, `y` for the left and right ones.
+fn resolve_frame_tick_functions(
+  spec: &Expr,
+  x: (f64, f64),
+  y: (f64, f64),
+) -> Expr {
+  let Expr::List(items) = spec else {
+    return spec.clone();
+  };
+  if !items.iter().any(|e| {
+    is_range_function(e)
+      || matches!(e, Expr::List(p) if p.iter().any(is_range_function))
+  }) {
+    return spec.clone();
+  }
+  let apply = apply_range_function;
+  match items.len() {
+    4 => Expr::List(
+      vec![
+        apply(&items[0], x),
+        apply(&items[1], y),
+        apply(&items[2], x),
+        apply(&items[3], y),
+      ]
+      .into(),
+    ),
+    2 if items.iter().all(is_edge_pair) => {
+      let (Expr::List(lr), Expr::List(bt)) = (&items[0], &items[1]) else {
+        return spec.clone();
+      };
+      Expr::List(
+        vec![
+          Expr::List(vec![apply(&lr[0], y), apply(&lr[1], y)].into()),
+          Expr::List(vec![apply(&bt[0], x), apply(&bt[1], x)].into()),
+        ]
+        .into(),
+      )
+    }
+    2 => Expr::List(vec![apply(&items[0], x), apply(&items[1], y)].into()),
+    _ => spec.clone(),
   }
 }
 
@@ -20442,6 +20543,10 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut frame_tick_lists: [Option<Vec<(f64, String)>>; 4] =
     [None, None, None, None];
   let mut stored_frame_ticks = None;
+  // `GridLines -> {xspec, yspec}` / `Ticks -> {xspec, yspec}` when a side
+  // is a function of the plot range, resolved once the range is settled.
+  let mut grid_function_specs: Option<(Expr, Expr)> = None;
+  let mut tick_function_specs: Option<(Expr, Option<Expr>)> = None;
   let mut grid_x = GridSpec::None;
   let mut grid_y = GridSpec::None;
   // `GridLinesStyle`, as the default style of the (x, y) grid lines.
@@ -20620,6 +20725,10 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             if let Some(y) = items.get(1) {
               ticks_y = parse_tick_spec(y);
             }
+            if items.iter().any(is_range_function) {
+              tick_function_specs =
+                Some((items[0].clone(), items.get(1).cloned()));
+            }
           }
           _ => {}
         },
@@ -20709,6 +20818,9 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           Expr::List(items) if items.len() == 2 => {
             grid_x = parse_grid_spec(&items[0]);
             grid_y = parse_grid_spec(&items[1]);
+            if items.iter().any(is_range_function) {
+              grid_function_specs = Some((items[0].clone(), items[1].clone()));
+            }
           }
           _ => {}
         },
@@ -21429,9 +21541,25 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       *mode = EdgeTicks::None;
     }
   }
+  // Tick and grid-line functions are applied to the settled plot range.
+  let x_range = (bb.x_min, bb.x_max);
+  let y_range = (bb.y_min, bb.y_max);
+  if let Some((xs, ys)) = &grid_function_specs {
+    grid_x = parse_grid_spec(&apply_range_function(xs, x_range));
+    grid_y = parse_grid_spec(&apply_range_function(ys, y_range));
+  }
+  if let Some((xs, ys)) = &tick_function_specs
+    && !frame
+  {
+    ticks_x = parse_tick_spec(&apply_range_function(xs, x_range));
+    if let Some(ys) = ys {
+      ticks_y = parse_tick_spec(&apply_range_function(ys, y_range));
+    }
+  }
   if let Some(spec) = &stored_frame_ticks {
+    let spec = resolve_frame_tick_functions(spec, x_range, y_range);
     let resolved = crate::functions::plot_scaling::resolve_charting_frame_ticks(
-      spec,
+      &spec,
       (bb.x_min, bb.x_max),
       (bb.y_min, bb.y_max),
     );
@@ -22116,6 +22244,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     label_color,
     tick_font,
     axes_label_font,
+    &label_font.attrs(),
   );
 
   if frame {
@@ -22530,6 +22659,17 @@ pub(crate) const SANS_ADVANCE: f64 = 0.55;
 /// the face's average advance.
 fn text_display_width(content: &Expr, size: f64) -> f64 {
   match content {
+    // Inline box notation (`"x\!\(\*SubscriptBox[…]\)"`) draws far fewer
+    // glyphs than its markup holds: measure the text it typesets to.
+    Expr::String(s)
+      if !s.contains('\n')
+        && s.contains(crate::functions::string_ast::BOX_START) =>
+    {
+      let cs: Vec<char> = normalize_box_markers(s).chars().collect();
+      let drawn: String =
+        parse_box_units(&cs).iter().map(box_expr_to_plain).collect();
+      text_display_width(&Expr::String(drawn), size)
+    }
     Expr::String(s) if !s.contains('\n') => {
       s.chars()
         .map(crate::functions::plot_padding::char_width_em)
@@ -24738,7 +24878,11 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
             layout_content()
           }
         };
-        let content = if upright {
+        let content = if disables_single_letter_italics(&args[1..]) {
+          without_single_letter_italics(|| {
+            with_box_upright_text(true, layout_weighted)
+          })
+        } else if upright {
           with_box_upright_text(true, layout_weighted)
         } else {
           layout_weighted()
@@ -27305,7 +27449,13 @@ pub fn expr_to_svg_markup(expr: &Expr) -> String {
         // tspan carrying the color, slant, weight and size the
         // directives ask for (a label reads `Style["P", Blue, Italic]`).
         "Style" if !args.is_empty() => {
-          let content = expr_to_svg_markup(&args[0]);
+          // `SingleLetterItalics -> False` keeps the one-letter symbols of
+          // the content upright, even where it is set traditionally.
+          let content = if disables_single_letter_italics(&args[1..]) {
+            without_single_letter_italics(|| expr_to_svg_markup(&args[0]))
+          } else {
+            expr_to_svg_markup(&args[0])
+          };
           // `Text[…]` sets its content in the graphic's own text style, so
           // the weight and slant it would inherit are reset: Wolfram draws
           // `Style[Text["a"], Bold]` plain, while the color and size still
@@ -28519,6 +28669,85 @@ thread_local! {
 }
 
 thread_local! {
+  /// Typesetting the content of a `StyleBox[…, SingleLetterItalics ->
+  /// False]`: a single-letter symbol stays upright even where the form
+  /// (`TraditionalForm`, a plot label) would otherwise set it in italics.
+  static SINGLE_LETTER_ITALICS_OFF: std::cell::Cell<bool> =
+    const { std::cell::Cell::new(false) };
+}
+
+/// Whether a `Style`/`StyleBox`'s directives hold `SingleLetterItalics ->
+/// False`.
+fn disables_single_letter_italics(directives: &[Expr]) -> bool {
+  directives.iter().any(|opt| {
+    let (key, val) = match opt {
+      Expr::Rule {
+        pattern,
+        replacement,
+      } => (pattern.as_ref(), replacement.as_ref()),
+      Expr::FunctionCall { name, args }
+        if name == "Rule" && args.len() == 2 =>
+      {
+        (&args[0], &args[1])
+      }
+      _ => return false,
+    };
+    matches!(key, Expr::Identifier(k) if k == "SingleLetterItalics")
+      && matches!(val, Expr::Identifier(v) if v == "False")
+  })
+}
+
+/// `Style[content, directives…]` holding `SingleLetterItalics -> False`,
+/// with that directive dropped (just `content` when it was the only one).
+/// `None` for any other expression.
+pub(crate) fn strip_single_letter_italics_off(e: &Expr) -> Option<Expr> {
+  let Expr::FunctionCall { name, args } = e else {
+    return None;
+  };
+  if name != "Style"
+    || args.is_empty()
+    || !disables_single_letter_italics(&args[1..])
+  {
+    return None;
+  }
+  let rest: Vec<Expr> = args[1..]
+    .iter()
+    .filter(|d| !disables_single_letter_italics(std::slice::from_ref(d)))
+    .cloned()
+    .collect();
+  if rest.is_empty() {
+    return Some(args[0].clone());
+  }
+  let mut new_args = vec![args[0].clone()];
+  new_args.extend(rest);
+  Some(Expr::FunctionCall {
+    name: name.clone(),
+    args: new_args.into(),
+  })
+}
+
+/// Run `f` with single-letter italics switched off for everything it
+/// typesets (the content of a `StyleBox[…, SingleLetterItalics -> False]`),
+/// including box code nested in strings, restoring the previous state
+/// afterwards.
+pub(crate) fn without_single_letter_italics<R>(f: impl FnOnce() -> R) -> R {
+  struct Restore(bool, bool, bool);
+  impl Drop for Restore {
+    fn drop(&mut self) {
+      SINGLE_LETTER_ITALICS_OFF.with(|c| c.set(self.0));
+      SINGLE_LETTER_ITALICS.with(|c| c.set(self.1));
+      LABEL_GREEK_ITALICS.with(|c| c.set(self.2));
+    }
+  }
+  let _restore = Restore(
+    SINGLE_LETTER_ITALICS_OFF.with(|c| c.replace(true)),
+    SINGLE_LETTER_ITALICS.with(|c| c.replace(false)),
+    LABEL_GREEK_ITALICS.with(|c| c.replace(false)),
+  );
+  f()
+}
+
+thread_local! {
   /// Typesetting the text of a graphic's label (`PlotLabel`), which the
   /// front end sets in `TraditionalForm`: a lowercase Greek letter standing
   /// alone as a word of a string (`"Outside μ ± ϵ"`) is drawn in italics,
@@ -28536,7 +28765,8 @@ pub(crate) fn with_label_greek_italics<R>(f: impl FnOnce() -> R) -> R {
       LABEL_GREEK_ITALICS.with(|c| c.set(self.0));
     }
   }
-  let _restore = Restore(LABEL_GREEK_ITALICS.with(|c| c.replace(true)));
+  let on = !SINGLE_LETTER_ITALICS_OFF.with(std::cell::Cell::get);
+  let _restore = Restore(LABEL_GREEK_ITALICS.with(|c| c.replace(on)));
   f()
 }
 
@@ -28603,7 +28833,8 @@ fn with_single_letter_italics<R>(f: impl FnOnce() -> R) -> R {
       SINGLE_LETTER_ITALICS.with(|c| c.set(self.0));
     }
   }
-  let _restore = Restore(SINGLE_LETTER_ITALICS.with(|c| c.replace(true)));
+  let on = !SINGLE_LETTER_ITALICS_OFF.with(std::cell::Cell::get);
+  let _restore = Restore(SINGLE_LETTER_ITALICS.with(|c| c.replace(on)));
   f()
 }
 
@@ -28869,7 +29100,11 @@ pub fn boxes_to_svg(expr: &Expr) -> String {
       // this one plain SVG markup, but both must recognize the same
       // directive shapes).
       "StyleBox" if !args.is_empty() => {
-        let content = boxes_to_svg(&args[0]);
+        let content = if disables_single_letter_italics(&args[1..]) {
+          without_single_letter_italics(|| boxes_to_svg(&args[0]))
+        } else {
+          boxes_to_svg(&args[0])
+        };
         let mut font_size_attr = String::new();
         let mut color_attr = String::new();
         let mut weight_attr = "";
@@ -29112,6 +29347,16 @@ fn parse_explicit_box(cs: &[char], pos: usize) -> (Expr, usize) {
   let mut i = pos;
   while i < cs.len() && cs[i].is_whitespace() {
     i += 1;
+  }
+  // A bare string box (`\*"\"M\""`, what `ToString["M", StandardForm]`
+  // gives) is read like a string argument of a named box.
+  if cs.get(i) == Some(&'"') {
+    let mut j = i + 1;
+    while j < cs.len() && cs[j] != '"' {
+      j += if cs[j] == '\\' { 2 } else { 1 };
+    }
+    let end = (j + 1).min(cs.len());
+    return (parse_box_to_expr(&cs[i..end]), end);
   }
   let name_start = i;
   while i < cs.len() && (cs[i].is_alphanumeric() || cs[i] == '$') {
@@ -29718,6 +29963,42 @@ fn plot_label_picture_svg_impl(expr: &Expr) -> Option<(String, f64, f64)> {
     .or_else(|| plot_label_structured_svg(expr))
     .or_else(|| plot_label_inline_frame_svg(expr))
     .or_else(|| plot_label_column_row_svg(expr))
+    .or_else(|| plot_label_inline_picture_svg(expr))
+}
+
+/// A `PlotLabel` running text around inline pictures — a `Row` that leads
+/// with a small `Graphics` color swatch (`Row[{Graphics[{Red, Disk[]},
+/// ImageSize -> 10], " a = ", 1.5}]`), or a `Column` stacking such rows —
+/// typeset whole as a picture in the graphic's text face, the way Wolfram
+/// draws it, so each swatch sits inline beside its text instead of the
+/// line coming out blank.
+fn plot_label_inline_picture_svg(expr: &Expr) -> Option<(String, f64, f64)> {
+  fn holds_picture(e: &Expr) -> bool {
+    match e {
+      Expr::Graphics { .. } | Expr::Image { .. } => true,
+      Expr::List(items) => items.iter().any(holds_picture),
+      Expr::FunctionCall { name, args } => {
+        name == "Graphics"
+          || name == "Graphics3D"
+          || args.iter().any(holds_picture)
+      }
+      _ => false,
+    }
+  }
+  let Expr::FunctionCall { name, args } = peel_style_wrapper(expr) else {
+    return None;
+  };
+  if !matches!(name.as_str(), "Row" | "Column")
+    || !args.first().is_some_and(holds_picture)
+  {
+    return None;
+  }
+  let svg = crate::evaluator::expr_to_svg(&in_text_face(expr));
+  if !svg.starts_with("<svg") {
+    return None;
+  }
+  let (w, h) = svg_natural_size(&svg)?;
+  (w > 0.0 && h > 0.0).then_some((svg, w, h))
 }
 
 /// A `PlotLabel` that is a `Row` setting `Column`s side by side —
@@ -30849,7 +31130,9 @@ fn traditionalize_styled_label(e: &Expr) -> Expr {
 fn contains_visible_style(e: &Expr) -> bool {
   match e {
     Expr::FunctionCall { name, args } if name == "Style" => {
-      (args.len() >= 2 && !style_directives_to_svg_attrs(&args[1..]).is_empty())
+      (args.len() >= 2
+        && (!style_directives_to_svg_attrs(&args[1..]).is_empty()
+          || disables_single_letter_italics(&args[1..])))
         || args.first().is_some_and(contains_visible_style)
     }
     Expr::FunctionCall { name, args } if name == "Row" => match args.first() {
@@ -52583,10 +52866,14 @@ pub(crate) fn clip_svg_to_pane_box(
   {
     return scrolling;
   }
-  // `ImageSizeAction -> "ResizeToFit"` scales the content, up as well as
-  // down, until it just fits the box (keeping its aspect ratio), and places
-  // it there by the alignment.
-  if overflow == PaneOverflow::ResizeToFit && natural_w > 0.0 && natural_h > 0.0
+  // `ImageSizeAction -> "ResizeToFit"` scales the content, small or large,
+  // until it just fits the box (keeping its aspect ratio): a tiny picture
+  // grows to fill `Pane[…, {400, 450}]` instead of sitting in a corner.
+  if overflow == PaneOverflow::ResizeToFit
+    && natural_w > 0.0
+    && natural_h > 0.0
+    && width > 0.0
+    && height > 0.0
   {
     let scale = (width / natural_w).min(height / natural_h);
     let (scaled_w, scaled_h) = (
@@ -53418,6 +53705,20 @@ fn process_manipulate_var_spec(items: &[Expr], siblings: &[String]) -> Expr {
     other => other.clone(),
   });
   for item in &items[1..] {
+    // `Evaluate[expr]` forces its argument through Manipulate's hold: the
+    // echo carries the evaluated value (`Evaluate[Dynamic[f[j]]]` echoes as
+    // the still-held `Dynamic[f[j]]`), which then gets the same treatment
+    // as if it had been written directly.
+    let evaluated_item;
+    let item = match item {
+      Expr::FunctionCall { name, args }
+        if name == "Evaluate" && args.len() == 1 =>
+      {
+        evaluated_item = quiet_eval(&args[0]);
+        &evaluated_item
+      }
+      _ => item,
+    };
     let mentions_sibling = |e: &Expr| {
       siblings
         .iter()
@@ -53910,6 +54211,41 @@ fn control_spec_has_play_pause_button(items: &[Expr]) -> bool {
 /// per second its variable moves while playing. `None` when the spec has
 /// no positive finite numeric rate.
 pub fn control_spec_animation_rate(spec: &Expr) -> Option<f64> {
+  crate::functions::math_ast::try_eval_to_f64(control_spec_option(
+    spec,
+    "AnimationRate",
+  )?)
+  .filter(|r| r.is_finite() && *r > 0.0)
+}
+
+/// The direction an animated control sweeps in (`AnimationDirection`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AnimationDirection {
+  /// From the start to the end, then over again from the start.
+  #[default]
+  Forward,
+  /// From the end to the start, then over again from the end.
+  Backward,
+  /// To the end and back to the start, bouncing between the two.
+  ForwardBackward,
+  /// To the start and back to the end, bouncing between the two.
+  BackwardForward,
+}
+
+impl AnimationDirection {
+  /// Whether the sweep starts out running from the end to the start.
+  pub fn starts_backward(self) -> bool {
+    matches!(self, Self::Backward | Self::BackwardForward)
+  }
+
+  /// Whether the sweep turns around at either end instead of starting over.
+  pub fn bounces(self) -> bool {
+    matches!(self, Self::ForwardBackward | Self::BackwardForward)
+  }
+}
+
+/// The value of the option `option` in a control spec's trailing rules.
+fn control_spec_option<'a>(spec: &'a Expr, option: &str) -> Option<&'a Expr> {
   let Expr::List(items) = spec else { return None };
   items.iter().find_map(|it| match it {
     Expr::Rule {
@@ -53919,12 +54255,52 @@ pub fn control_spec_animation_rate(spec: &Expr) -> Option<f64> {
     | Expr::RuleDelayed {
       pattern,
       replacement,
-    } if matches!(pattern.as_ref(), Expr::Identifier(s) if s == "AnimationRate") => {
-      crate::functions::math_ast::try_eval_to_f64(replacement)
-        .filter(|r| r.is_finite() && *r > 0.0)
+    } if matches!(pattern.as_ref(), Expr::Identifier(s) if s == option) => {
+      Some(replacement.as_ref())
     }
     _ => None,
   })
+}
+
+/// The `AnimationDirection` of an animated control spec, `None` when the
+/// spec sets none (or an unknown one).
+pub fn control_spec_animation_direction(
+  spec: &Expr,
+) -> Option<AnimationDirection> {
+  match control_spec_option(spec, "AnimationDirection")? {
+    Expr::Identifier(s) => match s.as_str() {
+      "Forward" => Some(AnimationDirection::Forward),
+      "Backward" => Some(AnimationDirection::Backward),
+      "ForwardBackward" => Some(AnimationDirection::ForwardBackward),
+      "BackwardForward" => Some(AnimationDirection::BackwardForward),
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
+/// The variable an animated control spec's `AnimationRate -> v` (or
+/// `AnimationRate -> Dynamic[v]`) reads its rate from, so the rate follows
+/// another control. `None` for a numeric (or absent) rate.
+pub fn control_spec_animation_rate_variable(spec: &Expr) -> Option<String> {
+  let rate = control_spec_option(spec, "AnimationRate")?;
+  let rate = match rate {
+    Expr::FunctionCall { name, args }
+      if name == "Dynamic" && args.len() == 1 =>
+    {
+      &args[0]
+    }
+    other => other,
+  };
+  match rate {
+    Expr::Identifier(s)
+      if crate::functions::math_ast::try_eval_to_f64(rate).is_none()
+        && !matches!(s.as_str(), "Automatic" | "Infinity") =>
+    {
+      Some(s.clone())
+    }
+    _ => None,
+  }
 }
 
 /// The `AnimationRepetitions` value of a Trigger spec; `None` for
@@ -54122,6 +54498,12 @@ pub enum ManipulateControl {
     /// the second. Without it only a bare `{True, False}` domain is a
     /// checkbox and `{1, 0}` would become a two-button SetterBar.
     checkbox: bool,
+    /// The font size (in points) the control's `BaseStyle -> {FontSize ->
+    /// n}` (or a bare `BaseStyle -> n`) sets for its choice labels: the
+    /// buttons of a SetterBar, the entries of a PopupMenu. `None` keeps the
+    /// frontend's default control font. A size a label's own `Style[…, n]`
+    /// gives still wins for that label.
+    font_size: Option<f64>,
   },
   /// A 2D control (`ControlType -> Slider2D`, or a 2D range spec
   /// `{u, {xmin, ymin}, {xmax, ymax}}`). Binds its variable to a 2-vector
@@ -54664,6 +55046,13 @@ pub struct ManipulateSpec {
   /// per second its variable moves while playing. `None` steps it by its
   /// own step size on every animation tick.
   pub animation_rate: Option<f64>,
+  /// `AnimationRate -> v` (or `Dynamic[v]`) naming another control's
+  /// variable: the animation runs at that variable's current value, so a
+  /// "speed" SetterBar paces the sweep. A value that is not a positive
+  /// number falls back to `animation_rate` (or a step per tick).
+  pub animation_rate_variable: Option<String>,
+  /// `AnimationDirection` of the control driving `animation_var`.
+  pub animation_direction: AnimationDirection,
   /// Whether an animated widget starts playing. Wolfram's default is
   /// `AnimationRunning -> True`; `AnimationRunning -> False` builds the
   /// widget paused until the user presses play.
@@ -55680,6 +56069,8 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     _ => BodyWrapper::Plain,
   };
   let mut animation_rate: Option<f64> = None;
+  let mut animation_rate_variable: Option<String> = None;
+  let mut animation_direction = AnimationDirection::Forward;
   // `(state variable, initial value)` of each `OpenerView` section heading.
   let mut opener_states: Vec<(String, String)> = Vec::new();
   let (
@@ -55701,6 +56092,8 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     animated = true;
     animation_running = inner.animation_running;
     animation_rate = inner.animation_rate;
+    animation_rate_variable = inner.animation_rate_variable;
+    animation_direction = inner.animation_direction;
     (
       inner.body_code,
       inner.controls,
@@ -55934,6 +56327,15 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     .iter()
     .filter(|spec| matches!(spec, Expr::List(_)))
     .find_map(control_spec_animation_rate);
+  let spec_animation_rate_variable = args[1..]
+    .iter()
+    .filter(|spec| matches!(spec, Expr::List(_)))
+    .find_map(control_spec_animation_rate_variable);
+  let spec_animation_direction = args[1..]
+    .iter()
+    .filter(|spec| matches!(spec, Expr::List(_)))
+    .find_map(control_spec_animation_direction)
+    .unwrap_or_default();
   for spec in &args[1..] {
     collect_framed_control_groups(spec, &place_map, &mut framed_control_groups);
     if let Some((content, side)) = item_layout_placement(spec) {
@@ -56694,6 +57096,9 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
           animation_running = running;
           animation_var = Some(c.name().to_string());
           animation_rate = control_spec_animation_rate(&spec);
+          animation_rate_variable = control_spec_animation_rate_variable(&spec);
+          animation_direction =
+            control_spec_animation_direction(&spec).unwrap_or_default();
         }
         // A second spec for an already-bound variable merges into the
         // earlier row — contributing only the enabled semantics captured
@@ -57616,6 +58021,14 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
   if animated && animation_var.is_none() && animation_rate.is_none() {
     animation_rate = spec_animation_rate;
   }
+  if animated && animation_var.is_none() {
+    if animation_rate_variable.is_none() {
+      animation_rate_variable = spec_animation_rate_variable;
+    }
+    if animation_direction == AnimationDirection::Forward {
+      animation_direction = spec_animation_direction;
+    }
+  }
 
   Some(ManipulateSpec {
     module_locals,
@@ -57644,6 +58057,8 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     animation_var,
     animated,
     animation_rate,
+    animation_rate_variable,
+    animation_direction,
     animation_running,
     appearance_none,
     tracked_symbols,
@@ -63951,6 +64366,8 @@ pub fn extract_list_animate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     dynamic_locator_defaults: Vec::new(),
     animation_var: None,
     animation_rate: None,
+    animation_rate_variable: None,
+    animation_direction: AnimationDirection::Forward,
     animated: true,
     animation_running: true,
     appearance_none: false,
@@ -64018,6 +64435,7 @@ pub fn extract_slide_view_spec(expr: &Expr) -> Option<ManipulateSpec> {
     vertical: false,
     bar_grid: None,
     checkbox: false,
+    font_size: None,
   };
   Some(ManipulateSpec {
     module_locals: Vec::new(),
@@ -64045,6 +64463,8 @@ pub fn extract_slide_view_spec(expr: &Expr) -> Option<ManipulateSpec> {
     dynamic_locator_defaults: Vec::new(),
     animation_var: None,
     animation_rate: None,
+    animation_rate_variable: None,
+    animation_direction: AnimationDirection::Forward,
     animated: false,
     animation_running: false,
     appearance_none: false,
@@ -64152,6 +64572,8 @@ pub fn extract_animator_spec(expr: &Expr) -> Option<ManipulateSpec> {
     dynamic_locator_defaults: Vec::new(),
     animation_var: None,
     animation_rate: None,
+    animation_rate_variable: None,
+    animation_direction: AnimationDirection::Forward,
     animated: true,
     animation_running: true,
     appearance_none: false,
@@ -64429,6 +64851,8 @@ pub fn extract_locator_pane_spec(expr: &Expr) -> Option<ManipulateSpec> {
     dynamic_locator_defaults: Vec::new(),
     animation_var: None,
     animation_rate: None,
+    animation_rate_variable: None,
+    animation_direction: AnimationDirection::Forward,
     animated: false,
     animation_running: true,
     appearance_none: false,
@@ -64505,6 +64929,8 @@ pub fn extract_click_pane_spec(expr: &Expr) -> Option<ManipulateSpec> {
     dynamic_locator_defaults: Vec::new(),
     animation_var: None,
     animation_rate: None,
+    animation_rate_variable: None,
+    animation_direction: AnimationDirection::Forward,
     animated: false,
     animation_running: true,
     appearance_none: false,
@@ -64590,6 +65016,13 @@ pub fn extract_control_spec(expr: &Expr) -> Option<ManipulateSpec> {
     dynamic_locator_defaults: Vec::new(),
     animation_var,
     animation_rate: animate.and_then(|_| control_spec_animation_rate(&args[0])),
+    animation_rate_variable: animate
+      .and_then(|_| control_spec_animation_rate_variable(&args[0])),
+    animation_direction: if animate.is_some() {
+      control_spec_animation_direction(&args[0]).unwrap_or_default()
+    } else {
+      AnimationDirection::Forward
+    },
     animated: animate.is_some(),
     animation_running: animate.unwrap_or(true),
     appearance_none: false,
@@ -66422,10 +66855,10 @@ fn is_parenthesized_group(text: &str) -> bool {
   depth == 0
 }
 
-/// Label runs for a `SuperscriptBox` / `SubscriptBox` whose script is
-/// written inside parentheses (`SuperscriptBox["E", RowBox[{"(", "0",
-/// ")"}]]`): the same runs as the script with its parentheses kept as
-/// text. None for any other box.
+/// Label runs for a `SuperscriptBox` / `SubscriptBox` whose script or base
+/// is written inside parentheses (`SuperscriptBox["E", RowBox[{"(", "0",
+/// ")"}]]`, a chemical group `SubscriptBox["(OH)", "2"]`): the same runs as
+/// the box with those parentheses kept as text. None for any other box.
 fn parenthesized_script_box_runs(
   segment: &str,
   italic: bool,
@@ -66448,6 +66881,24 @@ fn parenthesized_script_box_runs(
   };
   let script = crate::notebook::render_boxes_text(script_source);
   let script = script.trim();
+  let base_text = crate::notebook::render_boxes_text(base_source);
+  let base_text = base_text.trim();
+  if is_parenthesized_group(base_text) {
+    // The parentheses belong to the drawn base (`M(OH)₂`), which read back
+    // as source would only group it and lose them.
+    let script = if is_parenthesized_group(script) {
+      Expr::String(script.to_string())
+    } else {
+      crate::notebook::box_source_to_expression(script_source)
+        .map(|code| quote_box_constant_names(&code))
+        .and_then(|code| crate::parse_to_expr(&code).ok())
+        .unwrap_or_else(|| Expr::String(script.to_string()))
+    };
+    return Some(manipulate_label_runs(
+      &call(head, vec![Expr::String(base_text.to_string()), script]),
+      italic,
+    ));
+  }
   if !is_parenthesized_group(script) {
     return None;
   }
@@ -68469,6 +68920,7 @@ fn parse_manipulate_control(
           vertical: appearance_vertical,
           bar_grid: appearance_bar_grid(items, n_choices),
           checkbox: forced_checkbox,
+          font_size: control_base_font_size(items),
         },
         enabled,
         min_code: None,
@@ -70515,6 +70967,7 @@ pub fn manipulate_spec_to_json(spec: &ManipulateSpec) -> String {
         vertical,
         bar_grid: _,
         checkbox,
+        font_size: _,
       } => {
         let value_parts: Vec<String> = values
           .iter()
@@ -72882,11 +73335,6 @@ fn extract_button_background(items: &[Expr]) -> Option<(f64, f64, f64)> {
   })
 }
 
-/// The code of a control spec's `Background -> color` option, for
-/// [`ManipulateSpec::control_backgrounds`]. `Dynamic[expr]` unwraps to the
-/// live expression (re-evaluated by the frontend on every change, so a
-/// `Setter` can light up only while it is enabled); a plain color is kept
-/// as-is. `None` and `Automatic` ask for the default look and yield `None`.
 /// Restate a `ControlType -> ListPicker` spec (`{{u, {u1}}, {u1, u2, …},
 /// ListPicker}`) as the bar it behaves like. A `ListPicker` binds its
 /// variable to the *list* of the picked choices and draws them as a column
@@ -73016,6 +73464,34 @@ fn restate_list_picker(items: &[Expr], bounds: &[&Expr]) -> Option<Expr> {
   Some(bar(picks, "SetterBar"))
 }
 
+/// The font size a control spec's `BaseStyle -> dirs` option sets for the
+/// control's choice labels (`{{f, …}, choices, BaseStyle -> {FontSize ->
+/// 9}}`), read from its directives the way `Style` reads them.
+fn control_base_font_size(items: &[Expr]) -> Option<f64> {
+  items.iter().skip(1).find_map(|it| match it {
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(s) if s == "BaseStyle") =>
+    {
+      match replacement.as_ref() {
+        Expr::List(dirs) => style_directive_font_size(dirs.iter()),
+        single => style_directive_font_size(std::iter::once(single)),
+      }
+    }
+    _ => None,
+  })
+}
+
+/// The code of a control spec's `Background -> color` option, for
+/// [`ManipulateSpec::control_backgrounds`]. `Dynamic[expr]` unwraps to the
+/// live expression (re-evaluated by the frontend on every change, so a
+/// `Setter` can light up only while it is enabled); a plain color is kept
+/// as-is. `None` and `Automatic` ask for the default look and yield `None`.
 fn control_background_code(items: &[Expr]) -> Option<String> {
   items.iter().find_map(|it| match it {
     Expr::Rule {
@@ -78033,6 +78509,40 @@ mod manipulate_traditional_form_choice_svg_tests {
       json.contains(r#""italic":true"#),
       "the italic flag itself must survive into the JSON: {json}"
     );
+  }
+
+  /// A control's `BaseStyle` sets the font size of its choice labels: a
+  /// `FontSize -> n` rule, a bare number, or a named size, in a list of
+  /// directives or alone. Without one the frontend keeps its default.
+  #[test]
+  fn discrete_control_base_style_sets_choice_font_size() {
+    for (opt, expected) in [
+      (", BaseStyle -> {FontSize -> 9}", Some(9.0)),
+      (", BaseStyle -> {Bold, 14}", Some(14.0)),
+      (", BaseStyle -> 11", Some(11.0)),
+      (
+        ", ControlType -> PopupMenu, BaseStyle -> {FontSize -> 10}",
+        Some(10.0),
+      ),
+      (", BaseStyle -> {Red}", None),
+      ("", None),
+    ] {
+      let code =
+        format!("Manipulate[k, {{{{k, 2, \"places\"}}, Range[2, 6]{opt}}}]");
+      let expr = crate::parse_to_expr(&code).expect("parse");
+      let spec = extract_manipulate_spec(&expr).expect("extract spec");
+      match &spec.controls[..] {
+        [
+          ManipulateControl::Discrete {
+            values, font_size, ..
+          },
+        ] => {
+          assert_eq!(values.len(), 5, "{code}");
+          assert_eq!(*font_size, expected, "{code}");
+        }
+        other => panic!("expected one discrete control, got {other:?}"),
+      }
+    }
   }
 
   /// An explicit `Checkbox` control type over a two-choice, non-boolean

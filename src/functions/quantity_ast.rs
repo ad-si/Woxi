@@ -2908,32 +2908,26 @@ pub fn try_quantity_power(
   Some(Ok(make_quantity(new_mag, new_unit)))
 }
 
-/// Order the operands of a comparison (`<`, `==`, …) when a Quantity is
-/// involved. Besides two compatible Quantities, an exact 0 is comparable
-/// with a Quantity of any unit, so `Quantity[3, "Meters"] > 0` is True and
-/// `0 == Quantity[2, "Seconds"]` is False.
-pub fn try_quantity_comparison(
-  left: &Expr,
-  right: &Expr,
-) -> Option<std::cmp::Ordering> {
-  let magnitude = |q: &Expr| {
-    let (mag, _) = is_quantity(q)?;
-    crate::functions::math_ast::try_eval_to_f64(mag)
-  };
-  if is_exact_zero(right) {
-    magnitude(left)?.partial_cmp(&0.0)
-  } else if is_exact_zero(left) {
-    0.0_f64.partial_cmp(&magnitude(right)?)
-  } else {
-    try_quantity_compare(left, right)
-  }
-}
-
 /// Compare two Quantity expressions. Returns Some(ordering) if comparable.
 pub fn try_quantity_compare(
   left: &Expr,
   right: &Expr,
 ) -> Option<std::cmp::Ordering> {
+  // A dimensionless quantity (`Quantity[1, "Percent"]`) is the pure number
+  // it stands for, so it compares with a plain number.
+  match (is_quantity(left), is_quantity(right)) {
+    (Some(_), None) => {
+      let l = dimensionless_quantity_value(left)?;
+      let r = crate::functions::math_ast::try_eval_to_f64(right)?;
+      return l.partial_cmp(&r);
+    }
+    (None, Some(_)) => {
+      let l = crate::functions::math_ast::try_eval_to_f64(left)?;
+      let r = dimensionless_quantity_value(right)?;
+      return l.partial_cmp(&r);
+    }
+    _ => {}
+  }
   let (mag_l, unit_l) = is_quantity(left)?;
   let (mag_r, unit_r) = is_quantity(right)?;
 
@@ -2969,6 +2963,22 @@ pub fn try_quantity_compare(
   l.partial_cmp(&r)
 }
 
+/// The numeric value of a dimensionless quantity: `Quantity[1, "Percent"]`
+/// is `0.01`. `None` for a dimensioned unit or a symbolic magnitude.
+fn dimensionless_quantity_value(q: &Expr) -> Option<f64> {
+  let (mag, unit) = is_quantity(q)?;
+  let info = decompose_unit_expr(unit)?;
+  if info.dimensions.values().any(|&e| e != 0) {
+    return None;
+  }
+  let one = Expr::Integer(1);
+  let factor = multiply_magnitude_by_si(&one, &info.si).ok()?;
+  Some(
+    crate::functions::math_ast::try_eval_to_f64(mag)?
+      * crate::functions::math_ast::try_eval_to_f64(&factor)?,
+  )
+}
+
 /// Whether `e` is an exact (integer) zero, which Wolfram treats as
 /// compatible with every unit.
 fn is_exact_zero(e: &Expr) -> bool {
@@ -2984,35 +2994,94 @@ fn unit_has_dimension(unit: &Expr) -> bool {
       .is_some_and(|info| info.dimensions.values().any(|&e| e != 0))
 }
 
-/// Decide `left == right` when at least one side is a `Quantity` whose
-/// dimension cannot match the other side: two quantities of incompatible
-/// units (`Quantity[3, "Meters"] == Quantity[3, "Seconds"]`), or a
-/// dimensioned quantity against a plain number (`Quantity[3, "Days"] == Pi`).
-/// Such operands are never equal, so the answer is `Some(false)`. Returns
-/// `None` when the comparison is not decided by dimensions alone, e.g. a
-/// symbolic operand or magnitude, or a zero magnitude, which is left
-/// undecided.
-pub fn quantity_dimensions_unequal(left: &Expr, right: &Expr) -> Option<bool> {
+/// Why `left == right` is no valid comparison when one side is a
+/// `Quantity` whose dimension cannot match the other side.
+pub enum QuantityMismatch {
+  /// A dimensioned quantity against a nonzero number
+  /// (`Quantity[3, "Days"] == Pi`): `Equal::nord2`.
+  Number,
+  /// A dimensioned quantity against an exact or inexact zero, which
+  /// wolframscript leaves undecided without a message.
+  Zero,
+  /// Two quantities of incompatible units
+  /// (`Quantity[3, "Meters"] == Quantity[3, "Seconds"]`): `Equal::nordq`.
+  IncompatibleUnits,
+}
+
+/// Classify an `Equal`/`Unequal` operand pair that wolframscript leaves
+/// unevaluated because the dimensions cannot match; `None` when that is
+/// not the case (compatible units, a symbolic operand, no Quantity).
+pub fn quantity_comparison_mismatch(
+  left: &Expr,
+  right: &Expr,
+) -> Option<QuantityMismatch> {
   use crate::functions::math_ast::try_eval_to_f64;
-  let numeric_nonzero =
-    |mag: &Expr| try_eval_to_f64(mag).is_some_and(|v| v != 0.0);
+  let numeric = |mag: &Expr| try_eval_to_f64(mag).is_some();
   match (is_quantity(left), is_quantity(right)) {
-    (Some((mag_l, unit_l)), Some((mag_r, unit_r))) => (numeric_nonzero(mag_l)
-      && numeric_nonzero(mag_r)
-      && !units_compatible(unit_l, unit_r))
-    .then_some(false),
+    (Some((mag_l, unit_l)), Some((mag_r, unit_r))) => {
+      (numeric(mag_l) && numeric(mag_r) && !units_compatible(unit_l, unit_r))
+        .then_some(QuantityMismatch::IncompatibleUnits)
+    }
     (Some((mag, unit)), None) | (None, Some((mag, unit))) => {
       let other = if is_quantity(left).is_some() {
         right
       } else {
         left
       };
-      (numeric_nonzero(mag)
-        && unit_has_dimension(unit)
-        && try_eval_to_f64(other).is_some())
-      .then_some(false)
+      if !numeric(mag) || !unit_has_dimension(unit) {
+        return None;
+      }
+      let value = try_eval_to_f64(other)?;
+      Some(if value == 0.0 {
+        QuantityMismatch::Zero
+      } else {
+        QuantityMismatch::Number
+      })
     }
     (None, None) => None,
+  }
+}
+
+/// Emit wolframscript's message for a [`QuantityMismatch`] (always under
+/// `Equal`, also for `Unequal`).
+pub fn emit_quantity_mismatch_message(
+  mismatch: &QuantityMismatch,
+  left: &Expr,
+  right: &Expr,
+) {
+  let text = |e: &Expr| {
+    crate::evaluator::evaluate_function_call_ast(
+      "ToString",
+      std::slice::from_ref(e),
+    )
+    .ok()
+    .and_then(|s| match &s {
+      Expr::String(s) => Some(s.clone()),
+      _ => None,
+    })
+    .unwrap_or_else(|| crate::syntax::expr_to_string(e))
+  };
+  match mismatch {
+    QuantityMismatch::Number => {
+      crate::emit_message_with("Equal::nord2", || {
+        format!(
+          "Equal::nord2: Comparison of {} and {} is invalid.",
+          text(left),
+          text(right)
+        )
+      });
+    }
+    QuantityMismatch::IncompatibleUnits => {
+      crate::emit_message_with("Equal::nordq", || {
+        format!(
+          "Equal::nordq: Invalid comparison of quantities {} and {} with \
+           incompatible units.",
+          text(left),
+          text(right)
+        )
+      });
+    }
+    QuantityMismatch::Zero => {}
   }
 }
 

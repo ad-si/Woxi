@@ -1972,7 +1972,7 @@ mod polyhedron_data_tests {
         r#"PolyhedronData[{"Dodecahedron", "C3"}, "VertexCoordinates"][[1]]"#
       )
       .unwrap(),
-      "{0, 0, (Sqrt[3] + Sqrt[15])/4}"
+      "{0, 0, Sqrt[9/8 + (3*Sqrt[5])/8]}"
     );
     assert_eq!(
       interpret(
@@ -2008,7 +2008,7 @@ mod polyhedron_data_tests {
             gc[[1, 1]]}"#
       )
       .unwrap(),
-      "{GraphicsComplex, {20, 3}, 12, {1.}, {0, 0, (Sqrt[3] + Sqrt[15])/4}}"
+      "{GraphicsComplex, {20, 3}, 12, {1.}, {0, 0, Sqrt[9/8 + (3*Sqrt[5])/8]}}"
     );
     assert_eq!(
       interpret(

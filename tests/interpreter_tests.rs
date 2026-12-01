@@ -69,6 +69,47 @@ mod interpreter_tests {
   }
 
   #[test]
+  fn test_split_preserves_replace_all_continuation() {
+    // A line ending in `/.` or `//.` leaves the replacement rules for the
+    // next line, so the two lines are one statement.
+    assert_eq!(
+      split_into_statements("{{1, 2}, {3, 4}} /.\n{a_, b_} :> a\nf[3]"),
+      vec!["{{1, 2}, {3, 4}} /.\n{a_, b_} :> a", "f[3]"]
+    );
+    assert_eq!(
+      split_into_statements("x //.\n  x -> 1\ny"),
+      vec!["x //.\n  x -> 1", "y"]
+    );
+  }
+
+  #[test]
+  fn test_split_preserves_greater_continuation() {
+    // A trailing `>` (Greater, `<>`, `->`, `:>`, `>>`) continues the
+    // expression, but the `|>` closing an association ends it.
+    assert_eq!(
+      split_into_statements("a >\n  b\nc <>\n  d\n<|1 -> 2|>\ne"),
+      vec!["a >\n  b", "c <>\n  d", "<|1 -> 2|>", "e"]
+    );
+  }
+
+  #[test]
+  fn test_replace_all_continued_on_next_line() {
+    clear_state();
+    assert_eq!(
+      interpret("{{1, 2}, {3, 4}} /.\n{a_, b_} :> a").unwrap(),
+      "{1, 2}"
+    );
+    // Each statement of a cell evaluated the way a notebook evaluates it.
+    let outputs: Vec<String> = split_into_statements(
+      "{{5, 2, 3}, {6, 1, 4}} /.\n{a_Integer, b_, c_} :> (v[a] = b + c);\n{v[5], v[6]}",
+    )
+    .iter()
+    .map(|stmt| interpret(stmt).unwrap())
+    .collect();
+    assert_eq!(outputs.last().unwrap(), "{5, 5}");
+  }
+
+  #[test]
   fn test_split_semicolon_lines() {
     assert_eq!(
       split_into_statements("a = 5;\nb = 10;\na + b"),
@@ -712,6 +753,42 @@ mod interpreter_tests {
     );
   }
 
+  /// A `Panel` whose content holds a picture somewhere inside (a graphic,
+  /// a plot, a `Dynamic@Show[…]` under an `EventHandler`, nested in a
+  /// layout) is drawn as the panel's gray box around that content in
+  /// visual mode, as a notebook shows it. A panel of plain text or a
+  /// plain table stays text, and the CLI keeps the symbolic echo.
+  #[test]
+  fn test_panel_around_a_picture_is_drawn_in_visual_mode() {
+    clear_state();
+    for code in [
+      "Panel[Graphics[Circle[]]]",
+      "Panel[Column[{\"heading\", Graphics[Disk[]]}]]",
+      "Panel[Plot[x, {x, 0, 1}], ImageSize -> 300]",
+      "Panel[Column[{Style[\"t\", Bold], Grid[{{EventHandler[Dynamic@Show[\
+       Graphics[Point[{{0, 0}}]], Frame -> True], \"MouseDown\" :> 1], \
+       Spacer[5], Graphics[Circle[]]}}]}]]",
+    ] {
+      let r = interpret_with_stdout(code).unwrap();
+      let svg = r
+        .graphics
+        .unwrap_or_else(|| panic!("{code} must be drawn, got {}", r.result));
+      // The panel's light gray background box.
+      assert!(svg.contains("rgb(245,245,245)"), "{code}: {svg}");
+    }
+    for code in [
+      "Panel[Column[{\"a\", \"b\"}]]",
+      "Panel[Grid[{{1, 2}, {3, 4}}]]",
+    ] {
+      let r = interpret_with_stdout(code).unwrap();
+      assert!(r.graphics.is_none(), "{code} must stay text");
+    }
+    assert_eq!(
+      interpret("Panel[Graphics[Circle[]]]").unwrap(),
+      "Panel[-Graphics-]"
+    );
+  }
+
   /// The `x`/`y` of the first nested `<svg>` (the content) of a box.
   fn framed_content_origin(svg: &str) -> (f64, f64) {
     let inner = &svg[svg[1..].find("<svg").expect("nested content") + 1..];
@@ -1127,6 +1204,49 @@ mod interpreter_tests {
       interpret("Manipulate[x, {n, 1, 5}, {x, Dynamic[n], 10}]").unwrap(),
       "Manipulate[x, {n, 1, 5}, {x, Dynamic[n], 10}]"
     );
+  }
+
+  /// Regression: an `Evaluate[…]` choice list in a control spec was wrapped
+  /// in `Dynamic[Evaluate[…]]`, so the control was never recognized and its
+  /// variable became a hidden state value. Manipulate evaluates it, leaving
+  /// a held `Dynamic[…]` live list that follows the sibling control.
+  #[test]
+  fn test_manipulate_evaluate_choice_list() {
+    clear_state();
+    interpret("choices[x_] := Table[v -> ToString[{x, v}], {v, 1, 3}]")
+      .unwrap();
+    assert_eq!(
+      interpret(
+        "Manipulate[k, {j, {1, 2}}, {{k, 1, \"\"}, \
+         Evaluate[Dynamic[choices[j]]], ControlType -> SetterBar}]"
+      )
+      .unwrap(),
+      "Manipulate[k, {j, {1, 2}}, {{k, 1, }, Dynamic[choices[j]], \
+       ControlType -> SetterBar}]"
+    );
+    assert_eq!(
+      interpret("Manipulate[x, {x, Evaluate[Range[3]]}]").unwrap(),
+      "Manipulate[x, {x, {1, 2, 3}}]"
+    );
+    let expr = woxi::interpret_to_expr(
+      "Manipulate[k, {j, {1, 2}}, {{k, 1, \"\"}, \
+       Evaluate[Dynamic[choices[j]]], ControlType -> SetterBar}]",
+    )
+    .unwrap();
+    let spec = woxi::functions::graphics::extract_manipulate_spec(&expr)
+      .expect("a Manipulate spec");
+    let names: Vec<&str> = spec
+      .controls
+      .iter()
+      .map(woxi::functions::graphics::ManipulateControl::name)
+      .collect();
+    assert_eq!(names, vec!["j", "k"]);
+    assert!(
+      spec.state.iter().all(|(name, _)| name != "k"),
+      "{:?}",
+      spec.state
+    );
+    interpret("Clear[choices]").unwrap();
   }
 
   #[test]
@@ -5738,6 +5858,34 @@ font-size=\"90%\">i</tspan>"
       after.len() == before,
       "unexpected messages: {:?}",
       &after[before..]
+    );
+  }
+
+  /// Regression: a parenthesized base of an inline `SubscriptBox` (a
+  /// chemical group, `M(OH)₂`) lost its parentheses in a label, since read
+  /// back as source they only grouped the base.
+  #[test]
+  fn test_caption_keeps_parenthesized_subscript_base() {
+    clear_state();
+    let texts = |code: &str| -> Vec<String> {
+      woxi::functions::graphics::manipulate_eval_caption(code)
+        .unwrap()
+        .0
+        .iter()
+        .map(|r| r.text.clone())
+        .collect()
+    };
+    assert_eq!(
+      texts("\"M\" <> ToString[Subscript[\"(OH)\", \"2\"], StandardForm]"),
+      vec!["M", "(OH)", "\u{2082}"]
+    );
+    assert_eq!(
+      texts("\"M\" <> ToString[Subscript[\"(SO4)\", \"3\"], StandardForm]"),
+      vec!["M", "(SO4)", "\u{2083}"]
+    );
+    assert_eq!(
+      texts("\"M\" <> ToString[Subscript[\"(OH)\", \"\"], StandardForm]"),
+      vec!["M", "(OH)"]
     );
   }
 

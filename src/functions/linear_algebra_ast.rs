@@ -12901,12 +12901,13 @@ pub fn nonlinear_model_fit_ast(
             .zip(&predicted)
             .map(|(y, y_hat)| y - y_hat)
             .collect();
-          // A nonlinear model has no intercept to center on, so Wolfram
-          // measures the fit against the uncorrected total sum of squares
-          // Σ y² (the "Uncorrected Total" row of the ANOVA table), whose
-          // n degrees of freedom enter the adjustment:
+          // Wolfram measures the fit against the corrected total sum of
+          // squares Σ (y - ȳ)² (the "Corrected Total" row of the ANOVA
+          // table), whatever the model, but takes n — not n - 1 — degrees
+          // of freedom for it in the adjustment:
           // R² = 1 - SSE/SST, adj = 1 - (1 - R²) n/(n - p).
-          let ss_tot: f64 = y_vals.iter().map(|y| y.powi(2)).sum();
+          let mean_y = y_vals.iter().sum::<f64>() / n as f64;
+          let ss_tot: f64 = y_vals.iter().map(|y| (y - mean_y).powi(2)).sum();
           let ss_res: f64 = residuals.iter().map(|r| r.powi(2)).sum();
           let r_squared = if ss_tot.abs() < 1e-30 {
             1.0

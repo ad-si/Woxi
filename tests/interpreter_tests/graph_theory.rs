@@ -12169,3 +12169,164 @@ mod graph_base_style {
     assert!(svg.contains("<g font-weight=\"bold\">"), "{svg}");
   }
 }
+
+/// `GraphLayout -> {"PackingLayout" -> method}` arranges the components
+/// of a disconnected graph: each one is drawn on its own with edges one
+/// unit long on average, the largest first, and the drawings never
+/// overlap.
+mod packing_layout {
+  use super::*;
+
+  const EDGES: &str =
+    "{1 -> 2, 2 -> 3, 3 -> 4, 5 -> 6, 6 -> 7, 8 -> 9, 10 -> 10}";
+
+  fn embedding(method: &str) -> String {
+    interpret(&format!(
+      "GraphEmbedding[Graph[{EDGES}, GraphLayout -> {{\"PackingLayout\" -> \"{method}\"}}]]"
+    ))
+    .unwrap()
+  }
+
+  #[test]
+  fn rows_from_the_top_left() {
+    assert_eq!(
+      embedding("Layered"),
+      "{{0.5, -0.5}, {1.5, -0.5}, {2.5, -0.5}, {3.5, -0.5}, {0.5, -1.5}, \
+       {1.5, -1.5}, {2.5, -1.5}, {1.5, -2.5}, {0.5, -2.5}, {2.5, -2.5}}"
+    );
+  }
+
+  /// `"LayeredTop"` centers each row under the widest one.
+  #[test]
+  fn centered_rows() {
+    assert_eq!(
+      embedding("LayeredTop"),
+      "{{0.5, -0.5}, {1.5, -0.5}, {2.5, -0.5}, {3.5, -0.5}, {1., -1.5}, \
+       {2., -1.5}, {3., -1.5}, {2., -2.5}, {1., -2.5}, {3., -2.5}}"
+    );
+  }
+
+  #[test]
+  fn columns_from_the_left() {
+    assert_eq!(
+      embedding("LayeredLeft"),
+      "{{0.5, -0.5}, {1.5, -0.5}, {2.5, -0.5}, {3.5, -0.5}, {0.5, -1.5}, \
+       {1.5, -1.5}, {2.5, -1.5}, {1.5, -2.5}, {0.5, -2.5}, {0.5, -3.5}}"
+    );
+  }
+
+  /// `"NestedGrid"` puts the components in the cells of a 2 × 2 grid.
+  #[test]
+  fn grid_cells() {
+    assert_eq!(
+      embedding("NestedGrid"),
+      "{{0.5, -0.5}, {1.5, -0.5}, {2.5, -0.5}, {3.5, -0.5}, {4.5, -0.5}, \
+       {5.5, -0.5}, {6.5, -0.5}, {2.5, -1.5}, {1.5, -1.5}, {5.5, -1.5}}"
+    );
+  }
+
+  /// `"ClosestPackingCenter"` grows around the largest component, which
+  /// is centered on the origin.
+  #[test]
+  fn closest_packing_around_the_center() {
+    assert_eq!(
+      embedding("ClosestPackingCenter"),
+      "{{-1.5, 0.}, {-0.5, 0.}, {0.5, 0.}, {1.5, 0.}, {-1.5, -1.}, \
+       {-0.5, -1.}, {0.5, -1.}, {-0.5, 1.}, {-1.5, 1.}, {0.5, 1.}}"
+    );
+  }
+
+  /// Whatever the method, every vertex keeps at least one unit from the
+  /// vertices of the other components, and the components keep their own
+  /// shape (edges one unit long).
+  #[test]
+  fn components_never_overlap() {
+    for method in [
+      "ClosestPacking",
+      "ClosestPackingCenter",
+      "Layered",
+      "LayeredLeft",
+      "LayeredTop",
+      "NestedGrid",
+    ] {
+      let code = format!(
+        "g = Graph[Table[k -> Mod[k^2, 31], {{k, 0, 30}}], \
+         GraphLayout -> {{\"PackingLayout\" -> \"{method}\"}}]; \
+         pos = AssociationThread[VertexList[g], GraphEmbedding[g]]; \
+         comps = ConnectedComponents[UndirectedGraph[g]]; \
+         {{Min[Flatten[Table[If[i < j, Outer[EuclideanDistance[pos[#1], \
+         pos[#2]] &, comps[[i]], comps[[j]]], {{}}], {{i, Length[comps]}}, \
+         {{j, Length[comps]}}]]] >= 1, \
+         Mean[Select[EuclideanDistance[pos[#[[1]]], pos[#[[2]]]] & /@ \
+         EdgeList[g], # > 0 &]] > 0.5}}"
+      );
+      assert_eq!(interpret(&code).unwrap(), "{True, True}", "{method}");
+    }
+  }
+
+  /// The methods differ from each other and from the automatic layout.
+  #[test]
+  fn methods_differ() {
+    let all: std::collections::HashSet<String> = [
+      "Layered",
+      "LayeredLeft",
+      "LayeredTop",
+      "NestedGrid",
+      "ClosestPackingCenter",
+    ]
+    .iter()
+    .map(|m| embedding(m))
+    .chain([interpret(&format!("GraphEmbedding[Graph[{EDGES}]]")).unwrap()])
+    .collect();
+    assert_eq!(all.len(), 6);
+  }
+
+  /// The packing also applies next to a named vertex layout: the spring
+  /// embedded components still come in rows, the largest on top.
+  #[test]
+  fn alongside_a_vertex_layout() {
+    assert_eq!(
+      interpret(&format!(
+        "GraphEmbedding[Graph[{EDGES}, GraphLayout -> {{\"VertexLayout\" -> \
+         \"SpringElectricalEmbedding\", \"PackingLayout\" -> \"Layered\"}}]][[All, 2]]"
+      ))
+      .unwrap(),
+      "{-0.5, -0.5, -0.5, -0.5, -1.5, -1.5, -1.5, -2.5, -2.5, -2.5}"
+    );
+  }
+}
+
+/// A self-loop in a large graph stays a fraction of an edge instead of a
+/// tenth of the whole drawing (which made it span several edges).
+#[test]
+fn self_loops_stay_small_in_large_graphs() {
+  let svg = interpret(
+    "ExportString[Graph[Append[Table[UndirectedEdge[k, k + 1], {k, 40}], \
+     UndirectedEdge[1, 1]]], \"SVG\"]",
+  )
+  .unwrap();
+  let polylines: Vec<Vec<(f64, f64)>> = svg
+    .split("<polyline points=\"")
+    .skip(1)
+    .map(|rest| {
+      rest[..rest.find('"').unwrap()]
+        .split_whitespace()
+        .map(|p| {
+          let (x, y) = p.split_once(',').unwrap();
+          (x.parse().unwrap(), y.parse().unwrap())
+        })
+        .collect()
+    })
+    .collect();
+  let lp = polylines.iter().find(|p| p.len() > 2).expect("loop drawn");
+  let span = |f: fn(&(f64, f64)) -> f64| {
+    lp.iter().map(f).fold(f64::NEG_INFINITY, f64::max)
+      - lp.iter().map(f).fold(f64::INFINITY, f64::min)
+  };
+  // Consecutive edges of the path start one edge length apart.
+  let edges: Vec<&Vec<(f64, f64)>> =
+    polylines.iter().filter(|p| p.len() == 2).collect();
+  let step = (edges[1][0].0 - edges[0][0].0).abs();
+  assert!(step > 0.0, "{svg}");
+  assert!(span(|p| p.0).max(span(|p| p.1)) < 0.5 * step, "{svg}");
+}

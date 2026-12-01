@@ -174,6 +174,9 @@ pub enum ControlState {
     /// binds the first choice when unchecked and the second when checked
     /// (see `ManipulateControl::Discrete::checkbox`).
     checkbox: bool,
+    /// The font size of the choice labels from the control's `BaseStyle`
+    /// (see `ManipulateControl::Discrete::font_size`).
+    font_size: Option<f64>,
   },
   /// A 2D slider binding its variable to a `{x, y}` pair.
   Slider2D {
@@ -1624,6 +1627,16 @@ pub struct ManipulateState {
   /// `AnimationRate -> r` of the animated control: units per second its
   /// variable moves while playing. `None` advances it one step per tick.
   animation_rate: Option<f64>,
+  /// The control variable `AnimationRate -> v` reads its rate from (see
+  /// `ManipulateSpec::animation_rate_variable`). Its current value, when a
+  /// positive number, takes precedence over `animation_rate`.
+  animation_rate_variable: Option<String>,
+  /// `AnimationDirection` of the animated control.
+  animation_direction: woxi::functions::graphics::AnimationDirection,
+  /// A bouncing (`ForwardBackward`) animation of a plain continuous control
+  /// is currently running from its end back to its start. (A Trigger row
+  /// tracks this in its own `backward` flag.)
+  animation_backward: bool,
   /// Per-control `TrackingFunction -> f` callback (InputForm code), as
   /// `(control name, function code)`. Run against the control's new value
   /// whenever the user moves it (see [`apply_tracking`]), so a Demonstration
@@ -2179,6 +2192,9 @@ impl ManipulateState {
       tracked_symbols: spec.tracked_symbols,
       animation_var: spec.animation_var,
       animation_rate: spec.animation_rate,
+      animation_rate_variable: spec.animation_rate_variable,
+      animation_direction: spec.animation_direction,
+      animation_backward: spec.animation_direction.starts_backward(),
       module_locals: spec.module_locals,
       self_refreshing: false,
       dynamic_feedback_vars,
@@ -2216,6 +2232,21 @@ impl ManipulateState {
       ),
       body_value: None,
     };
+    // `AnimationDirection -> Backward`/`BackwardForward` sets the animated
+    // Trigger row off against its sweep, as its direction button would.
+    if state.animation_direction.starts_backward()
+      && let Some(name) = state.animation_var.clone()
+    {
+      for c in &mut state.controls {
+        if let ControlState::Trigger {
+          name: n, backward, ..
+        } = c
+          && *n == name
+        {
+          *backward = true;
+        }
+      }
+    }
     // Run the `Initialization :> …` code ONCE, before the first render.
     // Re-running it on every re-evaluation would reset any state the body
     // mutates (e.g. the U/V concentration fields of a simulation stepping
@@ -3297,6 +3328,25 @@ impl ManipulateState {
     self.playing = !self.playing;
   }
 
+  /// The units per second the animation moves at: the current value of
+  /// the control `AnimationRate -> v` names when that is a positive number,
+  /// else the spec's numeric `AnimationRate`. `None` steps once per tick.
+  fn current_animation_rate(&self) -> Option<f64> {
+    self
+      .animation_rate_variable
+      .as_ref()
+      .and_then(|var| {
+        let (_, code) = self.bindings().into_iter().find(|(n, _)| n == var)?;
+        code.trim().parse::<f64>().ok().or_else(|| {
+          woxi::interpret_to_expr(&code)
+            .ok()
+            .and_then(|e| woxi::functions::math_ast::try_eval_to_f64(&e))
+        })
+      })
+      .filter(|r| r.is_finite() && *r > 0.0)
+      .or(self.animation_rate)
+  }
+
   /// Advance the animated control by one step, wrapping back to the start
   /// once it passes the end, then re-render. Called from the app's
   /// animation-tick subscription while `playing` is set. The target is the
@@ -3349,8 +3399,9 @@ impl ManipulateState {
     // An `AnimationRate` moves the variable that many units per second, so
     // one tick covers `rate × tick length`; otherwise a tick is one step.
     let rate_increment = self
-      .animation_rate
+      .current_animation_rate()
       .map(|rate| rate * ANIM_INTERVAL_MS as f64 / 1000.0);
+    let direction = self.animation_direction;
     // A Trigger's `AnimationRepetitions` may name another control.
     let limit = self.trigger_repetition_limit(idx);
     let mut finished = false;
@@ -3362,14 +3413,40 @@ impl ManipulateState {
         current,
         ..
       } => {
-        let mut v = *current + rate_increment.unwrap_or(*step);
-        // Loop back to the start once we step past the end (small epsilon
-        // so floating-point drift doesn't skip the final frame). An
-        // infinite end (`{time, 0, Infinity, 1}`) never wraps.
-        if max.is_finite() && v > *max + *step * 1e-6 {
-          v = *min;
+        let increment = rate_increment.unwrap_or(*step);
+        let eps = *step * 1e-6;
+        if direction.bounces() {
+          // Run to one end, stop on it, and turn around from there.
+          let back = &mut self.animation_backward;
+          let mut v = if *back {
+            *current - increment
+          } else {
+            *current + increment
+          };
+          if !*back && max.is_finite() && v >= *max - eps {
+            v = *max;
+            *back = true;
+          } else if *back && min.is_finite() && v <= *min + eps {
+            v = *min;
+            *back = false;
+          }
+          *current = v;
+        } else if direction.starts_backward() {
+          let mut v = *current - increment;
+          if min.is_finite() && v < *min - eps {
+            v = if max.is_finite() { *max } else { *min };
+          }
+          *current = v;
+        } else {
+          let mut v = *current + increment;
+          // Loop back to the start once we step past the end (small
+          // epsilon so floating-point drift doesn't skip the final frame).
+          // An infinite end (`{time, 0, Infinity, 1}`) never wraps.
+          if max.is_finite() && v > *max + eps {
+            v = *min;
+          }
+          *current = v;
         }
-        *current = v;
       }
       ControlState::Trigger {
         min,
@@ -3389,7 +3466,23 @@ impl ManipulateState {
           (*min, *max, 1.0)
         };
         let mut v = *current + sign * rate_increment.unwrap_or(*step);
-        if end.is_finite() && sign * (v - end) > *step * 1e-6 {
+        if direction.bounces()
+          && end.is_finite()
+          && sign * (v - end) >= -*step * 1e-6
+        {
+          // `ForwardBackward`/`BackwardForward`: stop on the end and turn
+          // around. Returning to where the animation set out completes
+          // one round trip.
+          v = end;
+          let homeward = *backward != direction.starts_backward();
+          *backward = !*backward;
+          if homeward {
+            *completed += 1;
+            if limit.is_some_and(|n| *completed >= n) {
+              finished = true;
+            }
+          }
+        } else if end.is_finite() && sign * (v - end) > *step * 1e-6 {
           *completed += 1;
           if limit.is_some_and(|n| *completed >= n) {
             // The last requested sweep is done: rest on the final frame.
@@ -4450,6 +4543,7 @@ fn controls_from_spec(spec: &ManipulateSpec) -> Vec<ControlState> {
         vertical,
         bar_grid,
         checkbox,
+        font_size,
       } => ControlState::Discrete {
         name: name.clone(),
         label: label.clone(),
@@ -4470,6 +4564,7 @@ fn controls_from_spec(spec: &ManipulateSpec) -> Vec<ControlState> {
         vertical: *vertical,
         bar_grid: *bar_grid,
         checkbox: *checkbox,
+        font_size: *font_size,
       },
       ManipulateControl::Slider2D {
         name,
@@ -7203,6 +7298,31 @@ mod tests {
     )]);
     assert_eq!(state.error, None);
     assert!(state.graphics_handle.is_some(), "saved picture is shown");
+  }
+
+  /// As part of a scheduled QA routine, Woxi Studio was tested against a
+  /// randomly sampled Wolfram Demonstration notebook whose Manipulate puts a
+  /// `Locator` control over its picture with a plain color as the marker
+  /// (`Appearance -> color`). Regression check: the point is marked with the
+  /// color's swatch, not the color's source text. This is a self-authored,
+  /// construct-equivalent example.
+  #[test]
+  fn locator_control_with_a_color_appearance_marks_the_plot_with_a_swatch() {
+    let code = r#"Manipulate[
+      Graphics[{Orange, Disk[{0, 0}, 2]}, PlotRange -> 4],
+      {{s, 1}, 0, 3},
+      {{q, {1.5, -1}}, {-4, -4}, {4, 4}, Locator, Appearance -> Cyan}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert_eq!(state.error, None);
+    let svg = state.current_svg().expect("the picture is drawn");
+    assert!(
+      svg.contains("fill=\"rgb(0,255,255)\" stroke=\"rgb(0,170,170)\""),
+      "the color's swatch marks the point: {svg}"
+    );
+    assert!(!svg.contains("RGBColor"), "no color source text: {svg}");
   }
 
   /// As part of a scheduled QA routine, Woxi Studio was tested against a
@@ -11367,6 +11487,81 @@ mod tests {
     state.controls[0].set_current_from_code("{3, 2}");
     state.reevaluate();
     assert_eq!(var(&state, "pos"), "{3, 2}");
+  }
+
+  /// A body that is one `Panel` around the whole layout — a heading, a
+  /// `Grid` holding a clickable `EventHandler[Dynamic@Show[…], …]` plot
+  /// next to a second plot with its own `SetterBar` — must draw as a
+  /// picture inside the panel's box. Regression: a `Panel` around anything
+  /// but `Text` stayed the symbolic `Panel[…]` call, so the widget showed
+  /// the body's source text and could not be clicked.
+  #[test]
+  fn panel_around_clickable_plots_draws_and_takes_clicks() {
+    let code = r#"Manipulate[
+      DynamicModule[{lo = 0.05},
+        Panel[Column[{
+          Style["Add points by clicking", Bold],
+          Grid[{{
+            Column[{
+              Button["clear", pts = {}; fit = {}],
+              EventHandler[
+                Dynamic@Show[Graphics[{Red, Point[pts]}],
+                  PlotRange -> {{0, 2}, {0, 2}}, Frame -> True,
+                  ImageSize -> {200, 200}],
+                "MouseDown" :> (AppendTo[pts, MousePosition["Graphics"]];
+                  If[Length[pts] >= 2,
+                    fit = model /. FindFit[pts, model, {a, b}, {x}]])]}],
+            Column[{
+              Row[{"scale: ", SetterBar[Dynamic[kind],
+                {Plot -> "linear", LogPlot -> "log"}]}],
+              Dynamic@kind[If[fit === {}, x, fit], {x, lo, 2},
+                PlotRange -> {{0, 2}, {lo, 2}}, ImageSize -> {200, 200}]}]
+          }}]}]]],
+      {{model, a x + b}, {a x + b, b x^a}},
+      {{pts, {}}, ControlType -> None},
+      {{fit, {}}, ControlType -> None},
+      {{kind, Plot}, ControlType -> None}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    assert!(state.error.is_none(), "body failed: {:?}", state.error);
+    assert!(
+      state.graphics_handle.is_some(),
+      "the panel must draw as a picture, got text {:?}",
+      state.text_output
+    );
+    assert!(
+      state.controls.iter().any(|c| c.name() == "kind"),
+      "the body's SetterBar must lift into the control panel"
+    );
+    let region = state
+      .mouse_region
+      .clone()
+      .expect("the clickable plot inside the panel needs a mouse region");
+    let var = |state: &ManipulateState, name: &str| {
+      state
+        .state
+        .iter()
+        .find(|(n, _)| n == name)
+        .map(|(_, v)| v.clone())
+        .unwrap_or_default()
+    };
+    let svg_before = state.current_svg().unwrap().to_string();
+    for (gx, gy) in [(0.5, 0.5), (1.5, 1.5)] {
+      state.pointer = pixel_of(&region, gx, gy);
+      state.mouse_down();
+      state.mouse_up();
+    }
+    assert!(state.error.is_none(), "clicks failed: {:?}", state.error);
+    let pts = var(&state, "pts");
+    assert_eq!(pts.matches('{').count(), 3, "two points placed: {pts}");
+    assert!(
+      var(&state, "fit").contains('x'),
+      "two points fit the model: {}",
+      var(&state, "fit")
+    );
+    assert_ne!(state.current_svg().unwrap(), svg_before, "redrawn");
   }
 
   /// A click toggles a recorder whose `Dynamic` body polls

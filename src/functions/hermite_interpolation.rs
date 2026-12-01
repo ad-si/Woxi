@@ -195,9 +195,14 @@ fn stencil(
   let conds = |lo: usize, hi: usize| -> usize {
     rows[lo..=hi].iter().map(|r| r.values.len()).sum()
   };
+  // A repeated abscissa (where an NDSolve solution has a kink, at a
+  // switch of a `Piecewise` right-hand side) ends one piece and starts the
+  // next: the stencil does not grow across it.
+  let can_left = |lo: usize| lo > 0 && xs[lo - 1] != xs[lo];
+  let can_right = |hi: usize| hi + 1 < n && xs[hi + 1] != xs[hi];
   let mut right_next = true;
-  while conds(lo, hi) < order + 1 && (lo > 0 || hi + 1 < n) {
-    if (right_next && hi + 1 < n) || lo == 0 {
+  while conds(lo, hi) < order + 1 && (can_left(lo) || can_right(hi)) {
+    if (right_next && can_right(hi)) || !can_left(lo) {
       hi += 1;
     } else {
       lo -= 1;

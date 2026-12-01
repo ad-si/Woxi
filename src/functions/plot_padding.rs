@@ -135,6 +135,7 @@ pub(crate) fn char_width_em(c: char) -> f64 {
     ' '..='~' => ARIAL_ASCII[c as usize - 0x20] as f64 / 2048.0,
     '\u{2212}' => 1196.0 / 2048.0,
     '\u{00D7}' => 1196.0 / 2048.0,
+    '\u{00B7}' => 683.0 / 2048.0,
     // Narrow combining marks and zero-width characters.
     '\u{200B}'..='\u{200D}' | '\u{2061}'..='\u{2063}' => 0.0,
     // The thin space between digit blocks (`10 000`).
@@ -188,6 +189,8 @@ pub(crate) fn atkinson_width_em(c: char) -> f64 {
     // far slimmer than the generic fallback advance.
     '\u{2032}' => 0.219,
     '\u{2033}' | '\u{2034}' => 0.417,
+    // The middle dot of a unit product (`km·s`) is a narrow centered point.
+    '\u{00B7}' => 0.240,
     _ => char_width_em(c),
   }
 }
@@ -195,15 +198,40 @@ pub(crate) fn atkinson_width_em(c: char) -> f64 {
 /// The visible text of SVG label markup: tags dropped, entities decoded
 /// to one character each.
 fn visible_chars(markup: &str) -> Vec<char> {
+  sized_visible_chars(markup)
+    .into_iter()
+    .map(|(c, _)| c)
+    .collect()
+}
+
+/// The visible text of SVG label markup, each character paired with the
+/// fraction of the label's font size it is set at: a run inside a
+/// `<tspan font-size="70%">` (a superscript or subscript) is drawn at 70%
+/// of the size around it, so it advances the line by only that much.
+fn sized_visible_chars(markup: &str) -> Vec<(char, f64)> {
   let mut out = Vec::new();
+  // The scale of every open `<tspan>`, the innermost last.
+  let mut scales: Vec<f64> = Vec::new();
   let mut chars = markup.chars().peekable();
   while let Some(c) = chars.next() {
+    let scale = scales.last().copied().unwrap_or(1.0);
     match c {
       '<' => {
+        let mut tag = String::new();
         for d in chars.by_ref() {
           if d == '>' {
             break;
           }
+          tag.push(d);
+        }
+        if tag.starts_with("/tspan") {
+          scales.pop();
+        } else if tag.starts_with("tspan") && !tag.ends_with('/') {
+          let percent = tag
+            .split_once("font-size=\"")
+            .and_then(|(_, rest)| rest.split_once("%\""))
+            .and_then(|(value, _)| value.trim().parse::<f64>().ok());
+          scales.push(percent.map_or(scale, |p| scale * p / 100.0));
         }
       }
       '&' => {
@@ -214,7 +242,7 @@ fn visible_chars(markup: &str) -> Vec<char> {
           }
           entity.push(d);
         }
-        out.push(match entity.as_str() {
+        let decoded = match entity.as_str() {
           "amp" => '&',
           "lt" => '<',
           "gt" => '>',
@@ -228,9 +256,10 @@ fn visible_chars(markup: &str) -> Vec<char> {
             .or_else(|| e.strip_prefix('#').and_then(|d| d.parse().ok()))
             .and_then(char::from_u32)
             .unwrap_or('?'),
-        });
+        };
+        out.push((decoded, scale));
       }
-      _ => out.push(c),
+      _ => out.push((c, scale)),
     }
   }
   out
@@ -462,9 +491,14 @@ pub(crate) fn tick_label_width(markup: &str, size: f64) -> f64 {
 /// end of its advance, as `(lead, width)` at `size`, `lead` being the blank
 /// before the first glyph's ink.
 pub(crate) fn exported_text_extent(markup: &str, size: f64) -> (f64, f64) {
-  let chars = visible_chars(markup);
-  let lead = chars.first().map_or(0.0, |&c| atkinson_lsb_em(c));
-  let width = chars.iter().copied().map(atkinson_width_em).sum::<f64>();
+  let chars = sized_visible_chars(markup);
+  let lead = chars
+    .first()
+    .map_or(0.0, |&(c, scale)| atkinson_lsb_em(c) * scale);
+  let width = chars
+    .iter()
+    .map(|&(c, scale)| atkinson_width_em(c) * scale)
+    .sum::<f64>();
   (lead * size, width * size)
 }
 
@@ -1344,6 +1378,29 @@ mod tests {
     // same.
     assert!((tick_label_width("10\u{2009}000", 10.0) - 29.199).abs() < 1e-3);
     assert!((text_width("time", 10.0) - 18.892).abs() < 1e-3);
+  }
+
+  #[test]
+  fn exported_text_extent_scales_sized_tspans() {
+    let base = exported_text_extent("km", 10.0).1;
+    let scripted = exported_text_extent(
+      "km<tspan baseline-shift=\"super\" font-size=\"70%\">-1</tspan>",
+      10.0,
+    )
+    .1;
+    let script = exported_text_extent("-1", 10.0).1;
+    assert!((scripted - (base + 0.7 * script)).abs() < 1e-9);
+    // Nested sizes compound; a plain `<tspan>` keeps its parent's size.
+    let nested = exported_text_extent(
+      "<tspan font-size=\"50%\">a<tspan>b<tspan font-size=\"50%\">c</tspan></tspan></tspan>",
+      10.0,
+    )
+    .1;
+    let a = exported_text_extent("a", 10.0).1;
+    let b = exported_text_extent("b", 10.0).1;
+    let c = exported_text_extent("c", 10.0).1;
+    assert!((nested - (0.5 * a + 0.5 * b + 0.25 * c)).abs() < 1e-9);
+    assert!((atkinson_width_em('\u{00B7}') - 0.240).abs() < 1e-9);
   }
 
   #[test]

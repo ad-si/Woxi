@@ -1319,6 +1319,42 @@ ascending in some samples and descending in others (`NSolve[x == 1 + ss && y
 consistent key. Code that picks a solution by position (`… [[2]]`) can see a
 different root.
 
+One case is handled: when equations pin every unknown but one to an exact
+number (`circle && y == 0` for `{x, y}`), Woxi lists the solutions ascending
+by the free unknown, like the roots of one polynomial. A pin to a machine
+real (`y == -0.809`) keeps the descending order of a general system. This rule is inferred from
+the stored outputs of a Demonstration (three snapshots, each listing the
+left intersection of a circle with the x axis first). It has **not been
+verified** with wolframscript.
+
+### `NSolve` of a univariate radical equation with an irrational constant
+
+```sh
+wolframscript -code 'y /. NSolve[y^2 + 1/Sqrt[2] == 1/Sqrt[1 + y^2], y]'
+# {0.45186150472996484, -0.4518615047299654}
+woxi eval 'y /. NSolve[y^2 + 1/Sqrt[2] == 1/Sqrt[1 + y^2], y]'
+# {-0.4518615047299651, 0.4518615047299651}
+```
+
+**Not reproducible** from the output alone. With a rational constant
+(`y^2 + 1/2 == 1/Sqrt[1 + y^2]`) both engines list the roots ascending and
+agree to the last digit; the irrational constant sends wolframscript down a
+numeric path whose roots are not symmetric in their last digits and come
+positive first.
+
+### `NSolve` of a polynomial with a parameter
+
+```sh
+wolframscript -code 'NSolve[a y^6 + Sqrt[2] y^4 - 1 == 0, y]'
+# six solutions in closed form through the cubic formula in y^2
+woxi eval 'NSolve[a y^6 + Sqrt[2] y^4 - 1 == 0, y]'
+# NSolve[-1 + Sqrt[2]*y^4 + a*y^6 == 0, y]
+```
+
+Woxi solves only polynomials whose coefficients are all numbers
+numerically; wolframscript also solves a symbolic-coefficient polynomial
+by radicals and numericizes the constants in them.
+
 ### `Rationalize[x, 0]` and `ContinuedFraction[x]` of a machine real stop one convergent off
 
 ```sh
@@ -4139,6 +4175,19 @@ wolframscript -code 'FinancialDerivative[{"American", "Put"}, {"StrikePrice" -> 
 
 
 ## Linear algebra
+
+### `NonlinearModelFit` with as many parameters as data points
+
+```wolfram
+fm = NonlinearModelFit[{{0.078, 2.5}, {0.176, 4.7}, {0.33, 7.2}},
+  {p (x^q + x^r), q < 1}, {{p, 13.}, {q, 0.5}, {r, 2.5}}, x];
+fm["RSquared"]
+```
+
+wolframscript emits `FittedModel::dof` ("The number of parameters 3 is not
+less than the number of data values 3") and leaves `RSquared` and
+`AdjustedRSquared` unevaluated as `FittedModel[…][…]`. Woxi computes them
+anyway and emits no message.
 
 ### `Inverse::luc` is never issued
 
@@ -7021,6 +7070,19 @@ depth, label strip) is measured from WL's default 360 pt and 432 pt
 pictures rather than derived from its `PlotRangePadding`/`ImagePadding`.
 
 
+### A stream plot's `BoundaryStyle` along the plot-range edge
+
+```wolfram
+StreamPlot[{-y, x}, {x, -1, 1}, {y, 0, 1},
+  RegionFunction -> Function[{x, y}, x^2 + y^2 < 1], BoundaryStyle -> Red]
+```
+
+Woxi outlines only where the `RegionFunction` cuts the field (the arc).
+wolframscript also outlines the bottom edge of the region, and draws it at
+`y ≈ -0.034`, inside the plot-range padding below `y = 0`, because its
+outline follows the boundary of its padded sampling mesh. Its arc points
+lie on the circle only to about `5e-5` for the same reason.
+
 ## Images
 
 ### `Image3D` has no volume rendering
@@ -7683,6 +7745,18 @@ internal hash order. Woxi keeps input order.
   vertex label right of the rightmost vertex stays inside the image; Woxi
   sizes the plot range from the vertices alone, so a long label there is
   cut off at the image border.
+- **`"PackingLayout"` placement**: the methods (`"ClosestPacking"`,
+  `"ClosestPackingCenter"`, `"Layered"`, `"LayeredLeft"`, `"LayeredTop"`,
+  `"NestedGrid"`) arrange the components largest first in rows, columns,
+  a grid or a greedy closest packing. A Demonstration snapshot confirms
+  `"Layered"` (rows from the top left, largest first); the exact spacing
+  and the other methods' placements have not been measured against
+  wolframscript.
+- **A tree with a self-loop whose edges all lead to one sink**: WL hangs it
+  from the sink, the sink at the bottom and the sources on top (seen in a
+  Demonstration snapshot of such a forest); Woxi draws it as an unrooted tree from its center, the center
+  on top. WL also points a self-loop away from its vertex's neighbors;
+  Woxi points it away from the middle of the whole drawing.
 
 
 ## Knot data
@@ -8307,6 +8381,22 @@ where wolframscript gives `----0+--0++0`. The divergence is inside `btadd`'s
 `StringReplace` over alternative patterns — a pattern-matching or accumulator
 bug, not the (already fixed) `#0@` self-reference.
 
+### `CountryData` GDP of small territories
+
+```sh
+wolframscript -code 'CountryData["Anguilla", {"GDP", 2008}]'
+# Quantity[3.5472669296296287*^8, "USDollars"/"Years"]
+woxi eval 'CountryData["Anguilla", {"GDP", 2008}]'
+# Missing["NotAvailable"]
+```
+
+Woxi's yearly statistics come from the World Bank
+(`scripts/gen_country_data.py`), which has no GDP series for Anguilla,
+the British Virgin Islands, the Cook Islands, Kosovo, Montserrat,
+North Korea, Sint Maarten, Taiwan and the West Bank; wolframscript has
+figures for them from other sources. (Somalia is the reverse: a World Bank
+figure, none in wolframscript.)
+
 ## Sockets
 
 The TCP socket functions (`SocketOpen`, `SocketConnect`, `SocketListen`,
@@ -8781,10 +8871,8 @@ traversal/shortest path, and the `Level`/`Edge` flags of
 order, face order and orientation of `PolyhedronData[{"Prism", n}, …]` are a
 guess; `"InsphereRadius"`/`"Midradius"` report `Missing["NotApplicable"]`.
 
-The coordinates of `PolyhedronData[{"Dodecahedron", "C3"}, …]` were recovered
-from the numeric values a Demonstration saved with its definitions, so the
-values match but the printed exact forms (`(Sqrt[3] + Sqrt[15])/4`, …) are a
-guess. Its `"Name"`, `"StandardName"` and other non-geometric properties are
+The coordinates of `PolyhedronData[{"Dodecahedron", "C3"}, …]` are
+wolframscript's own exact forms (verified). Its `"Name"`, `"StandardName"` and other non-geometric properties are
 those of the plain `"Dodecahedron"`, and orientations of other solids are not
 known.
 
@@ -8859,6 +8947,19 @@ wider than the pane (arrows 330 points long). The FrontEnd shrinks those
 pictures to fit the pane. `fit_grid_to_pane_width` only squeezes pictures that
 are direct `Grid` cells or nested `Grid` columns, not pictures inside a `Row`
 cell.
+
+## `NDSolve` of a nonlinear stationary PDE on a region
+
+```wolfram
+NDSolveValue[{-Laplacian[u[x, y], {x, y}] + u[x, y]^2 == 1,
+  DirichletCondition[u[x, y] == 0, True]}, u, Element[{x, y}, Disk[]]]
+```
+
+wolframscript solves it by nonlinear finite elements and returns an
+`InterpolatingFunction`. Woxi's finite element solver
+(`src/functions/ode_ast/fem_stationary.rs`) handles only linear
+stationary systems and leaves a nonlinear one unevaluated; it needs a
+Newton iteration around the linear assembly.
 
 ## `NDSolve` of complex periodic PDEs
 
@@ -11883,3 +11984,20 @@ A published Demonstration snapshot shows the cells at about 84 points under
 a caption a little smaller than the 14-point default, so the front end seems
 to lay the caption out at a somewhat smaller size rather than scaling
 it with the cells. No wolframscript was available to measure the exact rule.
+
+## Combinatorica `ShowGraph` vertex sizes (unverified)
+
+```wolfram
+Needs["Combinatorica`"];
+ShowGraph[GridGraph[3, 3], VertexStyle -> Box[Large]]
+```
+
+A published Demonstration snapshot shows `Box[Large]` vertices as squares
+0.07 wide in the normalized (unit-square) drawing, which Woxi follows. The
+other named sizes are guesses: `Normal` keeps Woxi's earlier default (a disk
+0.06 of the drawing's width across) and `Small` is half of it. In the same
+snapshot a one-vertex graph drawn in a 50 x 35 image shows its `Box[Large]`
+square about a third of the image high, larger than both the 0.07 square
+(Woxi's) and a width-relative size would give, so the plot range Combinatorica
+picks for a single vertex probably differs. No wolframscript was available to
+measure these.

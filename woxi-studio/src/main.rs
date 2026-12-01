@@ -4364,6 +4364,22 @@ fn label_run_spans<'a, L>(
     .collect()
 }
 
+/// The spans of a Manipulate choice label (a SetterBar button, a radio
+/// choice): [`label_run_spans`], with the size a label's own `Style[…, n]`
+/// gives a run kept over the control's choice size.
+fn choice_run_spans<'a, L>(
+  runs: &[woxi::functions::graphics::LabelRun],
+) -> Vec<text::Span<'a, L>> {
+  label_run_spans(runs, Font::MONOSPACE)
+    .into_iter()
+    .zip(runs)
+    .map(|(span, run)| match run.size {
+      Some(size) if !run.subscript => span.size(size as f32),
+      _ => span,
+    })
+    .collect()
+}
+
 fn manipulate_label_widget<'a>(
   runs: &[woxi::functions::graphics::LabelRun],
   label: &str,
@@ -5221,7 +5237,11 @@ fn render_manipulate_widget<'a>(
         vertical: is_vertical,
         bar_grid,
         checkbox: forced_checkbox,
+        font_size,
       } => {
+        // The choice labels' size: the control's `BaseStyle` font size, or
+        // the panel's 12 px.
+        let choice_size = font_size.map_or(12.0, |size| size as f32);
         // A shared variable can have several disjoint SetterBar rows (see
         // `ControlState::Discrete::overflow`'s doc comment); while the true
         // value is one none of *this* row's own choices represent, no
@@ -5343,7 +5363,7 @@ fn render_manipulate_widget<'a>(
                 radio(choice_label.clone(), i, selected, on_click)
                   .size(14)
                   .spacing(4)
-                  .text_size(12)
+                  .text_size(choice_size)
                   .into()
               }
               (Some(icon), _) => {
@@ -5360,8 +5380,7 @@ fn render_manipulate_widget<'a>(
               .into(),
               (None, Some(runs)) => row![
                 radio("", i, selected, on_click).size(14).spacing(0),
-                rich_text(label_run_spans::<Message>(runs, Font::MONOSPACE))
-                  .size(12),
+                rich_text(choice_run_spans::<Message>(runs)).size(choice_size),
               ]
               .spacing(4)
               .align_y(Center)
@@ -5456,10 +5475,10 @@ fn render_manipulate_widget<'a>(
                 None => match value_label_runs.get(i) {
                   Some(runs) if !runs.is_empty() => {
                     let spans: Vec<text::Span<Message>> =
-                      label_run_spans(runs, Font::MONOSPACE);
-                    rich_text(spans).size(12).into()
+                      choice_run_spans(runs);
+                    rich_text(spans).size(choice_size).into()
                   }
-                  _ => text(choice_label.clone()).size(12).into(),
+                  _ => text(choice_label.clone()).size(choice_size).into(),
                 },
               };
             let mut btn = button(btn_content).padding([3, 10]).style(
@@ -5533,9 +5552,12 @@ fn render_manipulate_widget<'a>(
               Message::Noop
             }
           };
-          pick_list(value_labels.clone(), selected, on_select)
-            .width(iced::Length::Shrink)
-            .into()
+          let mut menu = pick_list(value_labels.clone(), selected, on_select)
+            .width(iced::Length::Shrink);
+          if let Some(size) = font_size {
+            menu = menu.text_size(*size as f32);
+          }
+          menu.into()
         };
         let control_row =
           row![label_widget, control].align_y(Center).spacing(8);
@@ -10669,6 +10691,51 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
     );
   }
 
+  /// A control's `BaseStyle -> {FontSize -> n}` reaches the built
+  /// `ControlState::Discrete`, so the view sets its SetterBar buttons and
+  /// PopupMenu entries at that size. Regression: the option was dropped and
+  /// the choices showed at the panel's default size.
+  #[test]
+  fn manipulate_discrete_control_keeps_base_style_font_size() {
+    let expr = woxi::interpret_to_expr(
+      r#"Manipulate[{f, n}, {{f, 1, "curve"}, {1 -> "first", 2 -> "second"}, BaseStyle -> {FontSize -> 9}}, {n, Range[3], ControlType -> PopupMenu, BaseStyle -> 15}, {m, {a, b}}]"#,
+    )
+    .expect("parse Manipulate expr");
+    let state =
+      manipulate::ManipulateState::from_expr(&expr).expect("build widget");
+    let sizes: Vec<Option<f64>> = state
+      .controls
+      .iter()
+      .filter_map(|c| match c {
+        manipulate::ControlState::Discrete { font_size, .. } => {
+          Some(*font_size)
+        }
+        _ => None,
+      })
+      .collect();
+    assert_eq!(sizes, [Some(9.0), Some(15.0), None]);
+  }
+
+  /// A choice label's own `Style[…, n]` size is kept on its button text.
+  #[test]
+  fn choice_run_spans_honor_style_font_size() {
+    let runs = vec![
+      woxi::functions::graphics::LabelRun {
+        text: "big".to_string(),
+        size: Some(20.0),
+        ..Default::default()
+      },
+      woxi::functions::graphics::LabelRun {
+        text: "plain".to_string(),
+        ..Default::default()
+      },
+    ];
+    let spans: Vec<text::Span<'_, ()>> = choice_run_spans(&runs);
+    assert_eq!(spans.len(), 2);
+    assert_eq!(spans[0].size, Some(iced::Pixels(20.0)));
+    assert_eq!(spans[1].size, None);
+  }
+
   /// A Manipulate's bare `Style["…", color]` argument (Wolfram's
   /// `ThisIsNotAControl`, a decorative label sitting between controls) must
   /// keep its color once extracted into a `Heading` control's `label_runs`,
@@ -14866,6 +14933,107 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
       last = now;
     }
     assert!(wrapped, "the rate-paced sweep must loop back to the start");
+  }
+
+  /// The current value of the animated (Trigger or continuous) control.
+  fn animated_value(s: &manipulate::ManipulateState, name: &str) -> f64 {
+    s.controls
+      .iter()
+      .find_map(|c| match c {
+        manipulate::ControlState::Continuous {
+          name: n, current, ..
+        }
+        | manipulate::ControlState::Trigger {
+          name: n, current, ..
+        } if n == name => Some(*current),
+        _ => None,
+      })
+      .expect("animated control")
+  }
+
+  /// `AnimationRate -> v` (or `Dynamic[v]`, as a stored notebook output
+  /// writes it) paces the animation at the current value of the control
+  /// bound to `v`, so a speed SetterBar changes how fast it plays. While
+  /// that value is not a positive number the animator steps as usual.
+  #[test]
+  fn animation_rate_follows_the_control_it_names() {
+    let tick = manipulate::ANIM_INTERVAL_MS as f64 / 1000.0;
+    for rate in ["speed", "Dynamic[speed]"] {
+      let expr = woxi::interpret_to_expr(&format!(
+        "Manipulate[x, {{x, 0, 10, Animator, AnimationRunning -> False, \
+         AnimationRate -> {rate}}}, {{{{speed, {{}}, \"speed\"}}, \
+         {{1 -> \"slow\", 3 -> \"fast\"}}, ControlType -> SetterBar}}]"
+      ))
+      .unwrap();
+      let mut state = manipulate::ManipulateState::from_expr(&expr).unwrap();
+      // No speed picked yet: one default step (a hundredth of the range).
+      state.advance_animation();
+      assert!((animated_value(&state, "x") - 0.1).abs() < 1e-12, "{rate}");
+
+      let speed = state
+        .controls
+        .iter()
+        .position(|c| c.name() == "speed")
+        .unwrap();
+      assert!(state.select_discrete_index(speed, 1));
+      state.advance_animation();
+      assert!(
+        (animated_value(&state, "x") - (0.1 + 3.0 * tick)).abs() < 1e-12,
+        "{rate}"
+      );
+      assert!(state.select_discrete_index(speed, 0));
+      state.advance_animation();
+      assert!(
+        (animated_value(&state, "x") - (0.1 + 4.0 * tick)).abs() < 1e-12,
+        "{rate}"
+      );
+    }
+  }
+
+  /// `AnimationDirection -> ForwardBackward` bounces the sweep between its
+  /// ends instead of starting over, for an `Animator` control as well as an
+  /// `Animate`; `Backward` runs from the end down, wrapping to the end.
+  #[test]
+  fn animation_direction_bounces_or_reverses_the_sweep() {
+    let run = |code: &str, name: &str, ticks: usize| {
+      let expr = woxi::interpret_to_expr(code).unwrap();
+      let mut state = manipulate::ManipulateState::from_expr(&expr).unwrap();
+      (0..ticks)
+        .map(|_| {
+          state.advance_animation();
+          animated_value(&state, name)
+        })
+        .collect::<Vec<_>>()
+    };
+    let close = |got: &[f64], want: &[f64]| {
+      got.len() == want.len()
+        && got.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-9)
+    };
+
+    let got = run(
+      "Manipulate[x, {x, 0, 1, 0.25, Animator, \
+       AnimationDirection -> ForwardBackward}]",
+      "x",
+      10,
+    );
+    // It turns around on reaching either end.
+    let want = [0.25, 0.5, 0.75, 1.0, 0.75, 0.5, 0.25, 0.0, 0.25, 0.5];
+    assert!(close(&got, &want), "{got:?}");
+
+    let got = run(
+      "Animate[x, {x, 0, 1, 0.25}, AnimationDirection -> ForwardBackward]",
+      "x",
+      10,
+    );
+    assert!(close(&got, &want), "{got:?}");
+
+    let got = run(
+      "Manipulate[x, {{x, 1}, 0, 1, 0.25, Animator, \
+       AnimationDirection -> Backward}]",
+      "x",
+      5,
+    );
+    assert!(close(&got, &[0.75, 0.5, 0.25, 0.0, 1.0]), "{got:?}");
   }
 
   /// A phase-portrait Demonstration — sliders for a nonlinear oscillator's

@@ -26431,6 +26431,70 @@ mod combinatorica_show_graph {
   }
 
   #[test]
+  fn show_graph_box_vertices_and_named_sizes() {
+    // `VertexStyle -> Box[s]` draws every vertex as a square of side `s`
+    // centered on it, `Large` being 0.07; a named `Disk` size is a
+    // fraction of the drawing's width like a numeric one.
+    assert_eq!(
+      interpret(
+        "Needs[\"Combinatorica`\"]; \
+         {Cases[ShowGraph[Cycle[4], VertexStyle -> Box[Large]], \
+            Rectangle[a_, b_] :> b - a, Infinity], \
+          Count[ShowGraph[Cycle[4], VertexStyle -> Box[0.1]], _Disk, \
+            Infinity], \
+          Union[Cases[ShowGraph[Cycle[4], VertexStyle -> Disk[Large]], \
+            Disk[_, r_] :> r, Infinity]]} /. r_Real :> Round[r, 0.0001]"
+      )
+      .unwrap(),
+      "{{{0.07, 0.07}, {0.07, 0.07}, {0.07, 0.07}, {0.07, 0.07}}, 0, \
+{0.0385}}"
+    );
+    // `Disk[Normal]` is the default vertex size.
+    assert_eq!(
+      interpret(
+        "Needs[\"Combinatorica`\"]; \
+         ShowGraph[Cycle[5], VertexStyle -> Disk[Normal]] === ShowGraph[Cycle[5]]"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  #[test]
+  fn graph_from_an_empty_pair_list_has_one_vertex() {
+    // Combinatorica builds an empty pair list into a single isolated
+    // vertex, so it is isomorphic to the one-vertex graph.
+    assert_eq!(
+      interpret(
+        "Needs[\"Combinatorica`\"]; \
+         {FromUnorderedPairs[{}], V[FromOrderedPairs[{}]], \
+          IsomorphicQ[FromUnorderedPairs[{}], First[ListGraphs[1, 0]]]}"
+      )
+      .unwrap(),
+      "{Graph[{}, {{{1., 0}}}], 1, True}"
+    );
+  }
+
+  #[test]
+  fn show_graph_graph_wide_edge_color() {
+    // A graph-wide `EdgeColor` paints every edge, but an edge's own color
+    // wins; the graph-wide `VertexColor` still colors the Box vertices.
+    assert_eq!(
+      interpret(
+        "Needs[\"Combinatorica`\"]; \
+         g = Combinatorica`Graph[{{{1, 2}, EdgeColor -> Blue}, {{2, 3}}}, \
+           {{{0, 0}}, {{1, 0}}, {{1, 1}}}]; \
+         s = ShowGraph[g, EdgeColor -> Red, VertexColor -> Green, \
+           VertexStyle -> Box[Small]]; \
+         {Cases[s, {c_, _Line} :> c, Infinity], \
+          Union[Cases[s, {c_, _Rectangle} :> c, Infinity]]}"
+      )
+      .unwrap(),
+      "{{RGBColor[0, 0, 1], RGBColor[1, 0, 0]}, {RGBColor[0, 1, 0]}}"
+    );
+  }
+
+  #[test]
   fn show_graph_sizes_follow_the_drawing_width() {
     // The tall Hasse diagram of the subsets of a 2-set is drawn 0.5 wide:
     // each axis of the normalized drawing is padded by 0.05, edges get the

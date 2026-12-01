@@ -2526,3 +2526,72 @@ fn evaluated_body_with_cancelling_complex_factors_is_drawn() {
   // A value that really is complex is still left out.
   assert!(!starts_below("Evaluate[Sqrt[t - 3] + Sin[t]]", "2.99"));
 }
+
+/// A bold `LabelStyle` sets every label of an unframed picture in the bold
+/// face: the tick labels along the axes, the axes labels and the title.
+mod bold_label_style {
+  use super::*;
+
+  /// The opening `<text …>` tag of the element whose content is `label`.
+  fn text_tag<'a>(svg: &'a str, label: &str) -> &'a str {
+    let pos = svg
+      .find(&format!(">{label}</text>"))
+      .unwrap_or_else(|| panic!("no label {label} in {svg}"));
+    &svg[svg[..pos].rfind("<text").expect("text tag")..pos]
+  }
+
+  fn assert_all_bold(svg: &str, labels: &[&str]) {
+    for label in labels {
+      let tag = text_tag(svg, label);
+      assert!(tag.contains("font-weight=\"bold\""), "{label}: {tag}");
+    }
+  }
+
+  #[test]
+  fn plot_labels_and_ticks() {
+    let labels = ["1.0", "0.5", "xlab", "ylab", "title"];
+    let plot = |style: &str| {
+      svg_of(&format!(
+        "Plot[x, {{x, -1, 1}}, PlotLabel -> \"title\", \
+         AxesLabel -> {{\"xlab\", \"ylab\"}}{style}]"
+      ))
+    };
+    let plain = plot("");
+    assert!(!plain.contains("font-weight=\"bold\""), "{plain}");
+    for style in [
+      ", LabelStyle -> Bold",
+      ", LabelStyle -> Directive[Bold, Brown]",
+      ", LabelStyle -> {Bold, 12}",
+    ] {
+      assert_all_bold(&plot(style), &labels);
+    }
+    // The color still reaches the labels alongside the weight.
+    let brown = plot(", LabelStyle -> Directive[Bold, Brown]");
+    assert!(text_tag(&brown, "xlab").contains("fill=\"rgb(153,102,51)\""));
+  }
+
+  #[test]
+  fn graphics_axes_labels_and_ticks() {
+    let svg = svg_of(
+      "Graphics[Line[{{0, 0}, {1, 1}}], Axes -> True, \
+       AxesLabel -> {\"xlab\", \"ylab\"}, LabelStyle -> Bold]",
+    );
+    assert_all_bold(&svg, &["1.0", "xlab", "ylab"]);
+    let plain = svg_of(
+      "Graphics[Line[{{0, 0}, {1, 1}}], Axes -> True, \
+       AxesLabel -> {\"xlab\", \"ylab\"}]",
+    );
+    assert!(!plain.contains("font-weight=\"bold\""), "{plain}");
+  }
+
+  /// Inside a `GraphicsRow` each plot keeps its own bold labels.
+  #[test]
+  fn graphics_row_of_plots() {
+    let svg = svg_of(
+      "GraphicsRow[{Plot[x, {x, -1, 1}, PlotLabel -> \"left\", \
+       LabelStyle -> Bold], Plot[-x, {x, -1, 1}, PlotLabel -> \"right\", \
+       LabelStyle -> Bold]}]",
+    );
+    assert_all_bold(&svg, &["left", "right", "1.0"]);
+  }
+}

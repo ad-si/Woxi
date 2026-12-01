@@ -2592,6 +2592,7 @@ pub(crate) fn axes_label_svg(
     axes,
     font_size,
     label_fill,
+    "",
     None,
   )
 }
@@ -2605,6 +2606,8 @@ pub(crate) fn axes_label_svg_at(
   (show_x_axis, show_y_axis): (bool, bool),
   font_size: f64,
   label_fill: &str,
+  // The ` font-weight` / ` font-style` attributes `LabelStyle` sets.
+  weight: &str,
   canvas: Option<(f64, f64)>,
 ) -> String {
   let Some((x_label, y_label)) = axes_label else {
@@ -2660,7 +2663,7 @@ pub(crate) fn axes_label_svg_at(
     svg.push_str(&format!(
       "<text x=\"{label_x:.1}\" y=\"{first_baseline:.1}\" \
        text-anchor=\"start\" font-family=\"sans-serif\" \
-       font-size=\"{label_font:.0}\" fill=\"{label_fill}\">{}</text>\n",
+       font-size=\"{label_font:.0}\"{weight} fill=\"{label_fill}\">{}</text>\n",
       join_label_lines(&lines, label_x, pitch)
     ));
   }
@@ -2689,7 +2692,7 @@ pub(crate) fn axes_label_svg_at(
     svg.push_str(&format!(
       "<text x=\"{lx:.1}\" y=\"{first_baseline:.1}\" \
        text-anchor=\"middle\" font-family=\"sans-serif\" \
-       font-size=\"{font_size:.0}\" fill=\"{label_fill}\">{}</text>\n",
+       font-size=\"{font_size:.0}\"{weight} fill=\"{label_fill}\">{}</text>\n",
       join_label_lines(&lines, lx, pitch)
     ));
   }
@@ -5845,6 +5848,7 @@ pub(crate) fn plot_labels_svg(
         opts.axes,
         font_size,
         fill.as_deref().unwrap_or(label_fill),
+        &label_weight,
         Some((canvas_width, sf)),
       ));
     }
@@ -5856,6 +5860,7 @@ pub(crate) fn plot_labels_svg(
       opts.axes,
       font_size,
       label_fill,
+      &label_weight,
       Some((canvas_width, sf)),
     ));
   }
@@ -5977,7 +5982,7 @@ pub(crate) fn plot_labels_svg(
       .as_ref()
       .map_or_else(|| title_default_fill.to_string(), |c| c.to_svg_rgb());
     let mut style_attrs = String::new();
-    if sl.bold {
+    if sl.bold || opts.label_style.is_some_and(|s| s.bold) {
       style_attrs.push_str(" font-weight=\"bold\"");
     }
     if sl.italic || opts.label_style.is_some_and(|s| s.italic) {
@@ -8579,6 +8584,7 @@ fn generate_svg_with_options(
       label_color: label_style_fill.as_deref(),
       tick_font: plot_padding::plot_tick_font(opts),
       mark_lens: [&opts.tick_mark_lens[0], &opts.tick_mark_lens[1]],
+      bold: opts.label_style.is_some_and(|s| s.bold),
     });
     if let Some(pos) = buf.rfind("</svg>") {
       buf.insert_str(pos, &axes_svg);
@@ -9629,10 +9635,16 @@ fn grouped_curve_styles(
 /// The group of each curve [`flatten_plot_bodies`] collects from a curve
 /// list: the position of the top-level element it came from, so all the
 /// curves of a nested list `{f1, f2}` in `{{f1, f2}, g}` share group 0.
+/// A list whose only element is itself a list (`{{f1, f2, f3}}`, what
+/// `{x[t], y[t], z[t]} /. NDSolve[…]` gives) is no grouping: its curves are
+/// styled one by one, like those of `{f1, f2, f3}`.
 fn plot_curve_groups(body: &Expr) -> Vec<usize> {
   let Expr::List(items) = body else {
     return Vec::new();
   };
+  if let [inner @ Expr::List(_)] = items.as_slice() {
+    return plot_curve_groups(inner);
+  }
   let mut groups = Vec::new();
   for (g, item) in items.iter().enumerate() {
     let mut curves = Vec::new();
@@ -12095,6 +12107,7 @@ pub(crate) fn generate_bar_svg(
         label_color: tick_style_fill.as_deref(),
         tick_font: tick_font_pt,
         mark_lens: [&[], &[]],
+        bold: look.label_style.is_some_and(|st| st.bold),
       },
     );
     let axis_y = plot_y0 + plot_h - y_scale.frac(origin.1) * plot_h;
@@ -13936,6 +13949,19 @@ fn legend_swatch_svg(
     .copied()
     .flatten()
     .unwrap_or_else(|| series_color(&opts.plot_style, si));
+  // The swatch carries the series' `Opacity` (an explicit `LineLegend`
+  // style its own), as the Wolfram FrontEnd draws it: a curve styled
+  // `Opacity[0]` leaves only its label in the legend.
+  let alpha = match opts.legend_line_styles.get(entry).cloned().flatten() {
+    Some(style) => style.opacity.unwrap_or(1.0),
+    None => series_opacity(&opts.plot_style, si),
+  }
+  .clamp(0.0, 1.0);
+  let opacity_attr = if alpha < 1.0 {
+    format!(" opacity=\"{alpha}\"")
+  } else {
+    String::new()
+  };
   let as_points = match opts.legend_marker_kind {
     LegendMarkerKind::Swatch => {
       // A filled square, its right edge where a line swatch would end.
@@ -13943,7 +13969,7 @@ fn legend_swatch_svg(
       return format!(
         "<rect x=\"{:.1}\" y=\"{:.1}\" width=\"{side:.1}\" \
          height=\"{side:.1}\" fill=\"rgb({r},{g},{b})\" \
-         stroke=\"rgb({},{},{})\" stroke-width=\"{:.1}\"/>\n",
+         stroke=\"rgb({},{},{})\" stroke-width=\"{:.1}\"{opacity_attr}/>\n",
         x + swatch_len - side,
         y - side / 2.0,
         (r as f64 * 0.67) as u8,
@@ -13960,7 +13986,8 @@ fn legend_swatch_svg(
   };
   if as_points {
     return format!(
-      "<circle cx=\"{:.1}\" cy=\"{y:.1}\" r=\"{:.1}\" fill=\"rgb({r},{g},{b})\"/>\n",
+      "<circle cx=\"{:.1}\" cy=\"{y:.1}\" r=\"{:.1}\" \
+       fill=\"rgb({r},{g},{b})\"{opacity_attr}/>\n",
       x + swatch_len / 2.0,
       sf * 2.5,
     );
@@ -13992,7 +14019,7 @@ fn legend_swatch_svg(
   }
   format!(
     "<line x1=\"{x:.1}\" y1=\"{y:.1}\" x2=\"{:.1}\" y2=\"{y:.1}\" \
-     stroke=\"rgb({r},{g},{b})\" stroke-width=\"{}\"{dash_attr}/>\n",
+     stroke=\"rgb({r},{g},{b})\" stroke-width=\"{}\"{dash_attr}{opacity_attr}/>\n",
     x + swatch_len,
     sw as u32,
   )
@@ -15123,6 +15150,7 @@ pub(crate) fn generate_histogram_svg(
         label_color: None,
         tick_font: crate::functions::plot_axes::AXIS_TICK_FONT,
         mark_lens: [&[], &[]],
+        bold: false,
       },
     );
     if let Some(pos) = buf.rfind("</svg>") {
@@ -17470,6 +17498,25 @@ pub(crate) fn frame_edge_paints(
   gray: RGBColor,
   label_gray: RGBColor,
 ) -> [FrameEdgePaint; 4] {
+  frame_edge_paints_for(
+    &opts.frame_styles,
+    &opts.frame_ticks_styles,
+    opts.label_style.and_then(|s| s.color),
+    gray,
+    label_gray,
+  )
+}
+
+/// [`frame_edge_paints`] from the per-edge `FrameStyle` and
+/// `FrameTicksStyle` and the `LabelStyle` color alone, for plots (density
+/// and contour plots) that keep their options apart from `PlotOptions`.
+pub(crate) fn frame_edge_paints_for(
+  frame_styles: &[Option<SeriesStyle>; 4],
+  frame_ticks_styles: &[Option<SeriesStyle>; 4],
+  label_color: Option<WoxiColor>,
+  gray: RGBColor,
+  label_gray: RGBColor,
+) -> [FrameEdgePaint; 4] {
   let rgb = |c: WoxiColor| {
     let (r, g, b) = color_to_rgb8(c);
     RGBColor(r, g, b)
@@ -17479,8 +17526,8 @@ pub(crate) fn frame_edge_paints(
   // (as the field plots' frames already are).
   let default_width = RESOLUTION_SCALE / 2;
   std::array::from_fn(|edge| {
-    let frame = opts.frame_styles[edge].as_ref();
-    let ticks = opts.frame_ticks_styles[edge].as_ref();
+    let frame = frame_styles[edge].as_ref();
+    let ticks = frame_ticks_styles[edge].as_ref();
     let frame_color = frame.and_then(|s| s.color);
     let tick_color = ticks.and_then(|s| s.color).or(frame_color);
     let line_width =
@@ -17493,9 +17540,7 @@ pub(crate) fn frame_edge_paints(
         .and_then(|s| s.thickness)
         .or(frame.and_then(|s| s.thickness))
         .map_or(default_width, width) as f64,
-      label: tick_color
-        .or(opts.label_style.and_then(|s| s.color))
-        .map_or(label_gray, rgb),
+      label: tick_color.or(label_color).map_or(label_gray, rgb),
     }
   })
 }

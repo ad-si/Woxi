@@ -6028,9 +6028,14 @@ fn render_visual_display_pipeline_impl(expr: &syntax::Expr) -> syntax::Expr {
     .unwrap_or(expr);
   // A grid wider than that box squeezes its automatically sized pictures
   // (a plot's legend) to fit, instead of pushing the other columns out.
-  // Behind scrollbars the content keeps its own size instead.
+  // Behind scrollbars the content keeps its own size instead, and under
+  // `ImageSizeAction -> "ResizeToFit"` the whole grid is scaled as one.
   let squeeze_box = pane_box.filter(|(_, _, _, overflow)| {
-    !matches!(overflow, functions::graphics::PaneOverflow::Scroll { .. })
+    !matches!(
+      overflow,
+      functions::graphics::PaneOverflow::Scroll { .. }
+        | functions::graphics::PaneOverflow::ResizeToFit
+    )
   });
   let expr = squeeze_box
     .and_then(|(w, _, _, _)| {
@@ -6562,6 +6567,16 @@ fn panel_of_text_is_box(args: &[syntax::Expr]) -> bool {
   })
 }
 
+/// Whether a `Panel`'s content draws a picture somewhere inside it — a
+/// graphic, a plot or a drawn control (`Panel[Column[{text, Grid[{{
+/// EventHandler[Dynamic@Show[…], …], …}}]}]]`, the shape of a
+/// Demonstration's whole Manipulate body). The panel is then drawn as its
+/// gray box around that content; a panel of plain text or a plain table
+/// stays selectable text.
+fn panel_holds_picture(args: &[syntax::Expr]) -> bool {
+  args.first().is_some_and(holds_layout_graphic)
+}
+
 /// In visual (notebook) display mode, `Panel[content, Style[caption, …],
 /// opts…]` displays as a gray box holding the styled caption above the
 /// content — the shape of a Demonstration's `Manipulate` body that lists
@@ -6729,7 +6744,8 @@ fn render_framed_if_needed(expr: syntax::Expr) -> syntax::Expr {
   match &expr {
     syntax::Expr::FunctionCall { name, args }
       if (name == "Framed" && !args.is_empty())
-        || (name == "Panel" && panel_of_text_is_box(args)) =>
+        || (name == "Panel"
+          && (panel_of_text_is_box(args) || panel_holds_picture(args))) =>
     {
       let svg = if name == "Panel" {
         functions::graphics::panel_to_svg(args)
@@ -8266,6 +8282,64 @@ fn push_code_tail(tail: &mut String, ch: char) {
   }
 }
 
+/// Does a top-level line leave its expression open, so the next line
+/// continues it instead of starting a new statement? `last` and `prev` are
+/// the line's last two code characters and `code_tail` its
+/// whitespace-squeezed tail. Shared by `insert_statement_separators` and
+/// `split_into_statements` so both agree on every continuation.
+fn line_continues_expression(
+  last: Option<char>,
+  prev: Option<char>,
+  code_tail: &str,
+) -> bool {
+  // `:=` (SetDelayed), `/:` (TagSet) and `/;` (Condition).
+  let ends_with_set_delayed = last == Some('=') && prev == Some(':');
+  let ends_with_tag_set = last == Some(':') && prev == Some('/');
+  let ends_with_condition = last == Some(';') && prev == Some('/');
+  // A trailing binary operator. `>` alone is Greater; `<>`, `->`, `:>`,
+  // `>>` and `>>>` all end in `>` too, so any trailing `>` continues,
+  // except the `|>` that closes an association.
+  let ends_with_operator = matches!(
+    last,
+    Some('+' | '-' | '*' | '/' | '^' | '@' | '~' | ',' | '=' | '<' | '|')
+  ) || (last == Some('>') && prev != Some('|'))
+    || (last == Some('&') && prev == Some('&')) // &&
+    || (last == Some('.') && prev == Some('/')); // /. or //.
+  // `!` at end of line is ambiguous: postfix Factorial (`5!`) or prefix
+  // Not (`:= ! palindromeQ@...`). Treat it as a continuation when the
+  // preceding code char is one that can't be a value (operators or
+  // openers), since only then is the `!` necessarily prefix Not.
+  let ends_with_prefix_not = last == Some('!')
+    && matches!(
+      prev,
+      Some(
+        '='
+          | '&'
+          | '|'
+          | ','
+          | ';'
+          | '{'
+          | '('
+          | '['
+          | '+'
+          | '-'
+          | '*'
+          | '/'
+          | '^'
+          | '@'
+          | '~'
+          | '<'
+          | '>'
+      )
+    );
+  ends_with_set_delayed
+    || ends_with_tag_set
+    || ends_with_condition
+    || ends_with_operator
+    || ends_with_prefix_not
+    || syntax::ends_with_continuing_named_operator(code_tail.trim_end())
+}
+
 /// Insert semicolons at top-level newline boundaries so the parser treats
 /// each logical line as a separate statement.  Newlines inside brackets,
 /// parentheses or braces are left alone (they're part of a multiline expression).
@@ -8409,58 +8483,17 @@ pub fn insert_statement_separators(input: &str) -> String {
     }
 
     if ch == '\n' && depth == 0 {
-      // Only add `;` if the current line had actual code (not just comments/whitespace)
-      // and doesn't already end with `;` or `:=` or `/:` (TagSet continuation)
-      // or an operator character (indicating the expression continues on the next line)
-      let ends_with_set_delayed =
-        last_code_char == Some('=') && prev_code_char == Some(':');
-      let ends_with_tag_set =
-        last_code_char == Some(':') && prev_code_char == Some('/');
-      // Line ending with an operator means the expression continues on the next line.
-      // `>` alone is the Greater operator; `<>` is StringJoin; `->`, `:>`, `>>`, `>>>`
-      // all end in `>`. Treating any trailing `>` as a continuation covers all forms.
-      let ends_with_operator = matches!(
-        last_code_char,
-        Some('+' | '-' | '*' | '/' | '^' | '@' | '~' | ',' | '=' | '<' | '>' | '|')
-      ) || (last_code_char == Some('&')
-        && prev_code_char == Some('&')) // &&
-        || (last_code_char == Some('.')
-        && prev_code_char == Some('/')); // /. or //.
-      // `!` at end of line is ambiguous: postfix Factorial (`5!`) or prefix
-      // Not (`:= ! palindromeQ@...`). Treat it as a continuation when the
-      // preceding code char is one that can't be a value (operators or
-      // openers), since only then is the `!` necessarily prefix Not.
-      let ends_with_prefix_not = last_code_char == Some('!')
-        && matches!(
-          prev_code_char,
-          Some(
-            '='
-              | '&'
-              | '|'
-              | ','
-              | ';'
-              | '{'
-              | '('
-              | '['
-              | '+'
-              | '-'
-              | '*'
-              | '/'
-              | '^'
-              | '@'
-              | '~'
-              | '<'
-              | '>'
-          )
-        );
+      // Only add `;` if the current line had actual code (not just
+      // comments/whitespace), doesn't already end with `;` and doesn't leave
+      // its expression open for the next line.
       let needs_semi = line_has_code
         && (last_code_char != Some(';')
           || ends_with_span_separator(&code_tail))
-        && !ends_with_set_delayed
-        && !ends_with_tag_set
-        && !ends_with_operator
-        && !ends_with_prefix_not
-        && !syntax::ends_with_continuing_named_operator(code_tail.trim_end());
+        && !line_continues_expression(
+          last_code_char,
+          prev_code_char,
+          &code_tail,
+        );
 
       if needs_semi {
         // Defer the semicolon — record position before the newline
@@ -8637,53 +8670,12 @@ pub fn split_into_statements(input: &str) -> Vec<String> {
     }
 
     if ch == '\n' && depth == 0 {
-      let ends_with_set_delayed =
-        last_code_char == Some('=') && prev_code_char == Some(':');
-      let ends_with_tag_set =
-        last_code_char == Some(':') && prev_code_char == Some('/');
-      // /; (Condition) at end of line means the expression continues
-      let ends_with_condition =
-        last_code_char == Some(';') && prev_code_char == Some('/');
-      // Line ending with an operator means the expression continues
-      let ends_with_operator = matches!(
-        last_code_char,
-        Some('+' | '-' | '*' | '/' | '^' | '@' | '~' | ',' | '=' | '<' | '|')
-      ) || (last_code_char == Some('>')
-        && matches!(prev_code_char, Some('-' | ':' | '>')))
-        || (last_code_char == Some('&') && prev_code_char == Some('&'));
-      // Trailing `!` is prefix Not (and thus a continuation) when the
-      // previous code char is an operator/opener rather than a value.
-      let ends_with_prefix_not = last_code_char == Some('!')
-        && matches!(
-          prev_code_char,
-          Some(
-            '='
-              | '&'
-              | '|'
-              | ','
-              | ';'
-              | '{'
-              | '('
-              | '['
-              | '+'
-              | '-'
-              | '*'
-              | '/'
-              | '^'
-              | '@'
-              | '~'
-              | '<'
-              | '>'
-          )
-        );
-
       let should_split = line_has_code
-        && !ends_with_set_delayed
-        && !ends_with_tag_set
-        && !ends_with_condition
-        && !ends_with_operator
-        && !ends_with_prefix_not
-        && !syntax::ends_with_continuing_named_operator(code_tail.trim_end());
+        && !line_continues_expression(
+          last_code_char,
+          prev_code_char,
+          &code_tail,
+        );
 
       if should_split {
         let stmt = current.trim().to_string();
