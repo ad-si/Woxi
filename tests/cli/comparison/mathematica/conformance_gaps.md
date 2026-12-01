@@ -7683,6 +7683,18 @@ internal hash order. Woxi keeps input order.
   vertex label right of the rightmost vertex stays inside the image; Woxi
   sizes the plot range from the vertices alone, so a long label there is
   cut off at the image border.
+- **`"PackingLayout"` placement**: the methods (`"ClosestPacking"`,
+  `"ClosestPackingCenter"`, `"Layered"`, `"LayeredLeft"`, `"LayeredTop"`,
+  `"NestedGrid"`) arrange the components largest first in rows, columns,
+  a grid or a greedy closest packing. A Demonstration snapshot confirms
+  `"Layered"` (rows from the top left, largest first); the exact spacing
+  and the other methods' placements have not been measured against
+  wolframscript.
+- **A tree with a self-loop whose edges all lead to one sink**: WL hangs it
+  from the sink, the sink at the bottom and the sources on top (seen in a
+  Demonstration snapshot of such a forest); Woxi draws it as an unrooted tree from its center, the center
+  on top. WL also points a self-loop away from its vertex's neighbors;
+  Woxi points it away from the middle of the whole drawing.
 
 
 ## Knot data
