@@ -784,6 +784,24 @@ fn evaluate_args_with_hold(
       result.push(process_held(arg)?);
     }
     Ok(maybe_splice(result))
+  } else if name == "EventHandler"
+    && args.len() >= 2
+    && crate::is_visual_mode()
+    && !crate::functions::graphics::live_mouse_events(&args[1..]).is_empty()
+  {
+    // A plot rendered as it is evaluated (`ArrayPlot`, …) is drawn here,
+    // before the display pass that records the drawing areas of an
+    // `EventHandler`'s graphics; draw it with its drawing area recorded
+    // already, so a live widget can map mouse presses over it to
+    // `MousePosition["Graphics"]`.
+    let content = crate::functions::graphics::with_plot_frame_markers(|| {
+      evaluate_argument(&args[0])
+    })?;
+    let mut result = vec![content];
+    for arg in &args[1..] {
+      result.push(evaluate_argument(arg)?);
+    }
+    Ok(result)
   } else {
     args.iter().map(evaluate_argument).collect::<Result<_, _>>()
   }

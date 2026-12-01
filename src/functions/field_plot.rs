@@ -10068,6 +10068,19 @@ fn array_plot_ast_inset(
     buf.push_str("</svg>");
   }
 
+  // A live widget (Woxi Studio) maps a pointer over the grid to graphics
+  // coordinates (`MousePosition["Graphics"]` in an `EventHandler`): record
+  // the drawing area with the coordinates at its edges, where a cell at
+  // 1-indexed (row, col) spans `{col - 1, col} x {n_rows - row,
+  // n_rows - row + 1}`, as for the `Epilog` above.
+  if let Some(pos) = buf.rfind("</svg>") {
+    let marker = crate::functions::graphics::plot_frame_marker_for_range(
+      (-pad_l, -pad_b, n_cols as f64 + pad_r, n_rows as f64 + pad_t),
+      (0.0, 0.0, render_width as f64, render_height as f64),
+    );
+    buf.insert_str(pos, &marker);
+  }
+
   rewrite_svg_header(
     &mut buf,
     svg_width,
