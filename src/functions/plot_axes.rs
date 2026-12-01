@@ -354,12 +354,19 @@ pub(crate) fn origin_axes_svg(a: &OriginAxes) -> String {
         .dashing
         .clone()
         .or_else(|| axis.and_then(|s| s.dashing.clone())),
+      opacity: t.opacity.or(axis.and_then(|s| s.opacity)),
       ..t.clone()
     });
     let tick = merged.as_ref().or(axis);
+    // The dash attribute also carries an `Opacity[a]` (`AxesStyle ->
+    // Opacity[0]` hides the line).
     let with_dash = |style: Option<&SeriesStyle>| {
       let (color, width) = style_stroke(style, a.axis_color, stroke, sf);
-      (color, width, axis_dash_attr(style, w, sf))
+      let alpha = style
+        .and_then(|s| s.opacity)
+        .filter(|&o| o < 1.0)
+        .map_or_else(String::new, |o| format!(" opacity=\"{o}\""));
+      (color, width, format!("{}{alpha}", axis_dash_attr(style, w, sf)))
     };
     let line = with_dash(axis);
     let mark = with_dash(tick);

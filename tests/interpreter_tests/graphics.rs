@@ -23065,6 +23065,37 @@ mod plot3d {
       assert!(svg.contains("stroke=\"rgb(0,0,255)\""), "{svg}");
     }
 
+    /// An `AxesStyle` of only `Opacity[0]` (no color) hides the axis lines
+    /// while a `TicksStyle` with full opacity keeps the tick marks, both in
+    /// a `Graphics` (or `Show`) and in a `Plot`.
+    #[test]
+    fn axes_style_opacity_without_color_hides_axis_lines() {
+      for code in [
+        "Graphics[Circle[], Axes -> True, AxesStyle -> Opacity[0], \
+         TicksStyle -> Directive[Black, Opacity[1]]]",
+        "Show[ParametricPlot[{Cos[u], Sin[u]}, {u, 0, 2 Pi}, \
+         AxesStyle -> {Opacity[0], Opacity[0]}, \
+         TicksStyle -> Directive[Black, Opacity[1]]]]",
+        "Plot[Sin[x], {x, 0, 3}, AxesStyle -> Opacity[0], \
+         TicksStyle -> Directive[Black, Opacity[1]]]",
+      ] {
+        let svg = export_svg(code);
+        let lines: Vec<&str> =
+          svg.lines().filter(|l| l.starts_with("<line")).collect();
+        let hidden = lines.iter().filter(|l| l.contains("opacity=\"0\"")).count();
+        assert_eq!(hidden, 2, "{code}\n{svg}");
+        assert!(
+          lines.iter().any(|l| !l.contains("opacity=")),
+          "tick marks stay visible: {code}\n{svg}"
+        );
+      }
+      // A half-transparent axis keeps that alpha on its theme color.
+      let svg = export_svg(
+        "Graphics[Circle[], Axes -> True, AxesStyle -> Opacity[0.5]]",
+      );
+      assert!(svg.contains("opacity=\"0.5\""), "{svg}");
+    }
+
     /// The font sizes of a plot's `<text>` elements, in order.
     fn text_font_sizes(svg: &str) -> Vec<String> {
       svg
