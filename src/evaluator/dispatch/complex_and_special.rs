@@ -4829,6 +4829,17 @@ pub fn expr_to_box_form(expr: &Expr) -> Expr {
     }
     return expr_to_box_form(&args[0]);
   }
+  // `MatrixForm[m]` of a matrix or vector typesets as the parenthesized
+  // grid also where it sits inside a larger formula (`MatrixForm[m]/Sqrt[2]`
+  // stacks the grid over `√2`), not as the literal `MatrixForm[…]` call.
+  if let Expr::FunctionCall { name, args } = expr
+    && name == "MatrixForm"
+    && args.len() == 1
+    && let Expr::List(items) = &args[0]
+    && let Some(rows) = tf_matrixform_rows(items)
+  {
+    return matrixform_template_box(&rows, &expr_to_box_form);
+  }
   if let Expr::FunctionCall { name, args } = expr
     && name == "TransformationFunction"
     && let Some(boxed) = transformation_function_boxes(args, expr_to_box_form)
@@ -8458,12 +8469,57 @@ fn tf_matrixform_rows(items: &[Expr]) -> Option<Vec<Expr>> {
   }
 }
 
+/// wolframscript's `MatrixForm` box template: the parenthesized grid with
+/// its spacing options and word joiners inside the parentheses, tagged with
+/// the function that reads it back. `cell_box` boxes each matrix entry.
+fn matrixform_template_box(
+  rows: &[Expr],
+  cell_box: &dyn Fn(&Expr) -> Expr,
+) -> Expr {
+  let options: Vec<Expr> = [
+    ("RowSpacings", Expr::Integer(1)),
+    ("ColumnSpacings", Expr::Integer(1)),
+    ("RowAlignments", id_expr("Baseline")),
+    ("ColumnAlignments", id_expr("Center")),
+  ]
+  .into_iter()
+  .map(|(option, value)| rule_expr(id_expr(option), value))
+  .collect();
+  let grid = matrixform_grid_with(rows, &options, cell_box);
+  let joiner = tf_string("\u{2060}");
+  let bracketed = tf_row(vec![
+    tf_string("("),
+    joiner.clone(),
+    grid,
+    joiner,
+    tf_string(")"),
+  ]);
+  let e = id_expr("BoxForm`e$");
+  tf_box(
+    "TagBox",
+    vec![
+      bracketed,
+      call("Function", vec![e.clone(), call1("MatrixForm", e)]),
+    ],
+  )
+}
+
 /// The `GridBox` of a `MatrixForm`. Unlike a plain matrix, a cell that is
 /// itself a list is laid out as a nested parenthesized grid rather than
 /// spelled with braces: the cells of a 3D array such as
 /// `MatrixForm[{{{a, b}, {c, d}}}]` are column vectors `(a b)ᵀ (c d)ᵀ`.
 /// `options` are appended to every grid, the nested ones included.
 fn tf_matrixform_grid(rows: &[Expr], options: &[Expr]) -> Expr {
+  matrixform_grid_with(rows, options, &tf)
+}
+
+/// [`tf_matrixform_grid`] with each non-list cell boxed by `cell_box`
+/// (`tf` for TraditionalForm, `expr_to_box_form` for StandardForm).
+fn matrixform_grid_with(
+  rows: &[Expr],
+  options: &[Expr],
+  cell_box: &dyn Fn(&Expr) -> Expr,
+) -> Expr {
   let cell = |e: &Expr| match e {
     Expr::List(items) => match tf_matrixform_rows(items) {
       Some(inner) => {
@@ -8472,16 +8528,16 @@ fn tf_matrixform_grid(rows: &[Expr], options: &[Expr]) -> Expr {
         if !options.is_empty() {
           parts.push(joiner.clone());
         }
-        parts.push(tf_matrixform_grid(&inner, options));
+        parts.push(matrixform_grid_with(&inner, options, cell_box));
         if !options.is_empty() {
           parts.push(joiner);
         }
         parts.push(tf_string(")"));
         tf_row(parts)
       }
-      None => tf(e),
+      None => cell_box(e),
     },
-    _ => tf(e),
+    _ => cell_box(e),
   };
   let grid_rows: Vec<Expr> = rows
     .iter()
@@ -9658,32 +9714,7 @@ fn tf_call(name: &str, args: &[Expr]) -> Expr {
       if let Expr::List(items) = dense.as_ref().unwrap_or(&args[0])
         && let Some(rows) = tf_matrixform_rows(items)
       {
-        let options: Vec<Expr> = [
-          ("RowSpacings", Expr::Integer(1)),
-          ("ColumnSpacings", Expr::Integer(1)),
-          ("RowAlignments", id_expr("Baseline")),
-          ("ColumnAlignments", id_expr("Center")),
-        ]
-        .into_iter()
-        .map(|(option, value)| rule_expr(id_expr(option), value))
-        .collect();
-        let grid = tf_matrixform_grid(&rows, &options);
-        let joiner = tf_string("\u{2060}");
-        let bracketed = tf_row(vec![
-          tf_string("("),
-          joiner.clone(),
-          grid,
-          joiner,
-          tf_string(")"),
-        ]);
-        let e = id_expr("BoxForm`e$");
-        tf_box(
-          "TagBox",
-          vec![
-            bracketed,
-            call("Function", vec![e.clone(), call1("MatrixForm", e)]),
-          ],
-        )
+        matrixform_template_box(&rows, &tf)
       } else {
         tf(&args[0])
       }
