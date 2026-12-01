@@ -56063,6 +56063,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
           // range, which overrides the hidden spec's corner bounds (the
           // spec has no widget, so its bounds never constrain anything).
           let pane_corners = body_locator_pane_corners(&args[0], &name);
+          let has_pane_corners = pane_corners.is_some();
           let promoted: Vec<Expr> = match pane_corners {
             Some((lo, hi)) => std::iter::once(items[0].clone())
               .chain([lo, hi])
@@ -56100,6 +56101,29 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
           }) = crate::with_scoped_globals(&initial_bindings, || {
             parse_manipulate_control(&promoted, &sibling_names)
           }) {
+            // Without corner bounds (from the spec or a pane), the body's
+            // `Locator` is dragged over the whole picture the body draws,
+            // not just a small box around its starting point. A hidden
+            // `{{var, init}, None}` echoes as `{{var, init}, 0, ControlType
+            // -> None}`; that `0` is a placeholder domain, not a bound.
+            let domain: Vec<&Expr> = items[1..]
+              .iter()
+              .filter(|it| {
+                !is_control_type_marker(it)
+                  && !matches!(it, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+              })
+              .collect();
+            if !has_pane_corners
+              && (domain.is_empty()
+                || matches!(domain.as_slice(), [Expr::Integer(0)]))
+            {
+              bound_bare_locator_to_picture(
+                &mut c,
+                &Expr::List(vec![items[0].clone(), id_expr("Locator")].into()),
+                args.first(),
+                &initial_bindings,
+              );
+            }
             // Pane corners written in terms of other controls (`{n - 1,
             // m - 1}` with sliders `n` and `m`) follow those controls.
             if (lo_code.is_some() || hi_code.is_some())
