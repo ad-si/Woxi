@@ -10686,6 +10686,10 @@ pub(crate) enum BarLabelPlacement {
 // These flags mirror independent Wolfram options, not mutually exclusive states.
 #[allow(clippy::struct_excessive_bools)]
 pub(crate) struct BarChartLook {
+  /// The angle (radians, counterclockwise) a `Rotate` in each
+  /// `LabelingFunction` result turns that value label by, in drawing
+  /// order.
+  pub bar_label_rotations: Vec<f64>,
   /// `Axes -> False` hides the axis lines.
   pub axes: bool,
   /// `AxesStyle`: the color and stroke width (render units) of the axes
@@ -10794,6 +10798,7 @@ fn pictorial_bar_svg(svg: &str, base: (f64, f64), end: (f64, f64)) -> String {
 impl Default for BarChartLook {
   fn default() -> Self {
     Self {
+      bar_label_rotations: Vec::new(),
       labels_per_bar: false,
       axes: true,
       axes_color: None,
@@ -11097,6 +11102,10 @@ const BAR_SIDE_MARGIN: f64 = 2.0;
 /// two groups, slightly longer than its bars' ticks.
 const FRAME_GROUP_TICK_LEN: f64 = 2.73;
 
+/// The gap, in points, between the axis (or a bar's end) and a picture
+/// chart label.
+const CHART_PICTURE_LABEL_GAP: f64 = 4.0;
+
 /// The lines of a chart label as (text, font size in points, fill): one per
 /// `\n`-separated line, a stacked (`Column`) label's lines each with its own
 /// `Style`.
@@ -11393,7 +11402,23 @@ pub(crate) fn generate_bar_svg(
     (if has_plot_label {
       14.0 * title_k * sf
     } else if has_value_labels {
-      4.0 * sf
+      // A tilted label over the tallest bar rises by its vertical extent.
+      let tilted_rise = if bar_label_placement == BarLabelPlacement::Above {
+        bar_labels
+          .iter()
+          .zip(&look.bar_label_rotations)
+          .map(|(text, theta)| {
+            let len =
+              crate::functions::graphics::box_string_visible_len(text) as f64;
+            // Beyond the one line an upright label takes.
+            (len * 0.6 * theta.sin().abs() + theta.cos().abs() - 1.0).max(0.0)
+              * label_font_pt
+          })
+          .fold(0.0, f64::max)
+      } else {
+        0.0
+      };
+      (4.0 + tilted_rise) * sf
     } else if look.value_axis_negated {
       // Room for the half of the `0` label that rises above the top axis.
       4.0 * sf
@@ -11420,11 +11445,18 @@ pub(crate) fn generate_bar_svg(
     // reach a quarter em further, past the 7.5 pt the ticks' margin
     // holds; 10 pt labels take 10 pt more (50 pt rotated).
     let f = chart_label_font_pt;
-    bottom_extra += if has_rotated_labels {
-      5.0 * f * sf
+    let text_room = if has_rotated_labels {
+      5.0 * f
     } else {
-      (1.75 * f - 7.5).max(f) * sf
+      (1.75 * f - 7.5).max(f)
     };
+    // A picture label hangs from just below the axis by its own height.
+    let picture_room = chart_labels
+      .iter()
+      .filter_map(|l| l.picture.as_ref())
+      .map(|(_, _, h)| CHART_PICTURE_LABEL_GAP + h - 7.5 + 0.25 * f)
+      .fold(0.0, f64::max);
+    bottom_extra += text_room.max(picture_room) * sf;
   }
   if has_value_labels && bar_label_placement == BarLabelPlacement::Below {
     bottom_extra += 30.0 * sf;
@@ -12199,6 +12231,23 @@ pub(crate) fn generate_bar_svg(
       );
       for (li, gi, x_center) in anchors {
         let label = &chart_labels[li];
+        if let Some((picture, w, h)) = &label.picture {
+          // A picture label is centered on its bar: hanging below the axis,
+          // standing on the bar's end, or centered within the bar.
+          let cx = map_x_val(x_center);
+          let bar_top = map_y_val(group_top(gi));
+          let (w, h) = (w * sf, h * sf);
+          let top = match chart_label_position {
+            LabelPosition::Below => axis_y + CHART_PICTURE_LABEL_GAP * sf,
+            LabelPosition::Above => bar_top - CHART_PICTURE_LABEL_GAP * sf - h,
+            LabelPosition::Center => f64::midpoint(bar_top, axis_y) - h / 2.0,
+          };
+          labels_svg.push_str(&format!(
+            "<g transform=\"translate({:.1},{top:.1}) scale({sf:.3})\">{picture}</g>\n",
+            cx - w / 2.0,
+          ));
+          continue;
+        }
         let font_size = label.font_size.map_or(font_size, |f| f * sf);
         let lines = chart_label_lines(label, font_size / sf);
         let weight = format!(
@@ -12333,7 +12382,17 @@ pub(crate) fn generate_bar_svg(
         .max()
         .unwrap_or(1)
         .max(1);
-      let fit_font = (spacing_px * 0.9 / (max_len as f64 * 0.6))
+      // A rotated label is only as wide as its tilted extent: its length
+      // along cos θ plus its height along sin θ.
+      let rotation = |flat: usize| {
+        look.bar_label_rotations.get(flat).copied().unwrap_or(0.0)
+      };
+      let tilt = (0..rects.len())
+        .map(rotation)
+        .fold(0.0_f64, |m, t| if t.abs() > m.abs() { t } else { m });
+      let footprint =
+        max_len as f64 * 0.6 * tilt.cos().abs() + tilt.sin().abs();
+      let fit_font = (spacing_px * 0.9 / footprint)
         .min(font_size)
         .max(font_size * 0.35);
       for (flat, rect) in rects.iter().enumerate() {
@@ -12342,6 +12401,34 @@ pub(crate) fn generate_bar_svg(
           continue;
         }
         let cx = map_x_val(f64::midpoint(rect.x0, rect.x1));
+        let theta = rotation(flat);
+        if theta.abs() > 1e-9 {
+          // A tilted label is centered on its bar, with its bounding box
+          // just clearing the bar's end (or the axis, below the bar).
+          let half_w = crate::functions::graphics::box_string_visible_len(&text)
+            as f64
+            * 0.6
+            * fit_font
+            / 2.0;
+          let half_h = fit_font / 2.0;
+          let reach = half_w * theta.sin().abs() + half_h * theta.cos().abs();
+          let cy = if bar_label_placement == BarLabelPlacement::Above {
+            plot_y0 + (y_max - rect.y0.max(rect.y1)) / (y_max - y_min) * plot_h
+              - fit_font * 0.3
+              - reach
+          } else {
+            axis_y + fit_font * 0.3 + reach
+          };
+          let svg_deg = -theta.to_degrees();
+          labels_svg.push_str(&format!(
+            "<text x=\"{cx:.1}\" y=\"{cy:.1}\" text-anchor=\"middle\" \
+             dominant-baseline=\"central\" font-family=\"sans-serif\" \
+             font-size=\"{fit_font:.0}\" fill=\"{label_fill}\" \
+             transform=\"rotate({svg_deg:.1},{cx:.1},{cy:.1})\">{}</text>\n",
+            crate::functions::graphics::box_string_to_svg(&text)
+          ));
+          continue;
+        }
         // `Placed[…, Above]` puts the label over the bar's end instead.
         let ly = if bar_label_placement == BarLabelPlacement::Above {
           plot_y0 + (y_max - rect.y0.max(rect.y1)) / (y_max - y_min) * plot_h
