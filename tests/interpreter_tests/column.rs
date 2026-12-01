@@ -456,6 +456,46 @@ mod column_visual_mode {
     assert!(svg.contains("sans-serif"), "{svg}");
   }
 
+  /// `Item[…]` only sets a grid cell's size, alignment and background, so
+  /// a `Text` inside or around it (`Text[Item[Style[Column[…], 12], opts]]`,
+  /// `Item[Text[…], opts]`) still sets the column in the text face, with
+  /// its line pitch. The `Item` used to hide the `Text`, so the lines took
+  /// the taller padded rows of typeset output, and a readout column in a
+  /// fixed-size `Pane` lost its last lines to the pane's clip.
+  #[test]
+  fn grid_cell_text_through_item_uses_text_face() {
+    let height = |code: &str| -> f64 {
+      clear_state();
+      let svg = interpret_with_stdout(code).unwrap().graphics.unwrap();
+      svg
+        .split("height=\"")
+        .nth(1)
+        .and_then(|s| s.split('"').next())
+        .and_then(|s| s.parse().ok())
+        .unwrap()
+    };
+    let column = "Style[Column[{\"\", Column[{\"p\", \"\", Row[{\"q\", \
+                  Subscript[\"r\", s]}], \"t\"}]}], 12]";
+    let plain = height(&format!("Grid[{{{{Text[{column}]}}}}]"));
+    for code in [
+      format!("Grid[{{{{Text[Item[{column}, Alignment -> Left]]}}}}]"),
+      format!("Grid[{{{{Item[Text[{column}], Alignment -> Left]}}}}]"),
+      format!(
+        "Grid[{{{{\"a\", Text[Item[{column}, ItemSize -> 15, \
+         Alignment -> Left]]}}}}, Alignment -> Top]"
+      ),
+    ] {
+      clear_state();
+      let svg = interpret_with_stdout(&code).unwrap().graphics.unwrap();
+      assert!(!svg.contains("monospace"), "{code}: {svg}");
+      assert!(
+        (height(&code) - plain).abs() < 1.0,
+        "{code}: {} vs {plain}",
+        height(&code)
+      );
+    }
+  }
+
   /// A `Style` wrapping a layout is inherited by everything inside it, so
   /// `Style[Column[{…}], 65, Hue[…]]` — the shape of a Demonstration's
   /// `Manipulate` body — is a large, colored column. It used to fall back

@@ -46160,6 +46160,13 @@ fn resolve_display_item(expr: &Expr) -> Expr {
 /// is still set in the proportional text face rather than the monospace
 /// one of a bare string.
 fn resolve_display_item_face(expr: &Expr) -> (Expr, bool) {
+  // An `Item[…]` only sets its cell's size, alignment and background,
+  // which the enclosing grid reads before resolving the item, so a `Text`
+  // inside or around it (`Text[Item[Style[Column[…], 12], opts]]`,
+  // `Item[Text[…], opts]`) still sets the content in the text face.
+  if let Some(text) = text_through_items(expr) {
+    return resolve_display_item_face(&text);
+  }
   let merged = merged_nested_styles(expr);
   let expr = &merged;
   let (resolved, shows_text) = resolve_display_item_content(expr);
@@ -46195,6 +46202,38 @@ fn resolve_display_item_face(expr: &Expr) -> (Expr, bool) {
     return (in_face, shows_text);
   }
   (resolved, shows_text)
+}
+
+/// `Text[content]` for an item that is a one-argument `Text[…]` with
+/// `Item[…]` wrappers around or directly inside it: `Item[Text[c], opts]`
+/// and `Text[Item[c, opts]]` both show `c` in the text face. `None` when
+/// there is no `Item` to look through, or no `Text` under it.
+fn text_through_items(expr: &Expr) -> Option<Expr> {
+  let is_item = |e: &Expr| matches!(e, Expr::FunctionCall { name, args } if name == "Item" && !args.is_empty());
+  let mut current = expr;
+  let mut peeled = false;
+  while is_item(current) {
+    let Expr::FunctionCall { args, .. } = current else {
+      unreachable!("is_item matched a call")
+    };
+    current = &args[0];
+    peeled = true;
+  }
+  let Expr::FunctionCall { name, args } = current else {
+    return None;
+  };
+  if name != "Text" || args.len() != 1 {
+    return None;
+  }
+  let mut content = &args[0];
+  while is_item(content) {
+    let Expr::FunctionCall { args, .. } = content else {
+      unreachable!("is_item matched a call")
+    };
+    content = &args[0];
+    peeled = true;
+  }
+  peeled.then(|| call1("Text", content.clone()))
 }
 
 /// `Style[Style[TraditionalForm[x], inner…], outer…]` (also under `Text`)
