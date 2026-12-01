@@ -11476,6 +11476,37 @@ mod nsolve {
     );
   }
 
+  // Unknowns pinned to numbers (`y == 0`) leave a univariate problem, whose
+  // solutions wolframscript lists ascending by the one remaining unknown —
+  // not descending as for a general system. Regression: the two
+  // intersections of a circle with the horizontal axis came out swapped.
+  #[test]
+  fn pinned_unknowns_list_solutions_ascending_by_the_free_one() {
+    assert_eq!(
+      interpret("NSolve[(x - 1)^2 + (y - 1)^2 == 2 && y == 0, {x, y}]")
+        .unwrap(),
+      "{{x -> 0., y -> 0.}, {x -> 2., y -> 0.}}"
+    );
+    assert_eq!(
+      interpret(
+        "x /. NSolve[(x - 1.02)^2 + (y - 0.7)^2 == 0.56 && y == 0, {x, y}]"
+      )
+      .unwrap(),
+      "{0.7554248688935408, 1.2845751311064593}"
+    );
+    // Pinned first, with the free unknown listed last.
+    assert_eq!(
+      interpret("Sign[y /. NSolve[{x == 0.5, x^2 + y^2 == 1.}, {x, y}]]")
+        .unwrap(),
+      "{-1, 1}"
+    );
+    // A complex pair ascends by imaginary part.
+    assert_eq!(
+      interpret("y /. NSolve[{x == 2, x^2 + y^2 == -1.}, {x, y}]").unwrap(),
+      "{0. - 2.23606797749979*I, 0. + 2.23606797749979*I}"
+    );
+  }
+
   // A genuinely complex pair is kept, however small its imaginary parts.
   #[test]
   fn tiny_genuine_imaginary_parts_are_kept() {
