@@ -11782,6 +11782,60 @@ mod plot3d {
       assert!(wide.contains("charge (C per mol)"), "{wide}");
     }
 
+    /// A width alone (`Pane[table, w]`) also wraps the text of a table
+    /// wider than the pane, both in an export and in the picture a
+    /// notebook shows. The wrapped lines are flush left inside their cell
+    /// (no line starts left of the frame) and the box is `w` wide.
+    #[test]
+    fn width_only_pane_wraps_text_of_table_wider_than_pane() {
+      clear_state();
+      let text = "a long sentence of plain words that will certainly not \
+                  fit on a single line of the narrow pane around it";
+      for content in [
+        format!("Text[Grid[{{{{\"{text}\"}}, {{\"x\"}}}}, Frame -> All]]"),
+        format!("Grid[{{{{\"{text}\"}}, {{\"x\"}}}}, Frame -> All]"),
+      ] {
+        let code = format!("Pane[{content}, 300]");
+        let exported = export_svg(&code);
+        let shown = woxi::interpret_with_stdout(&code)
+          .unwrap()
+          .graphics
+          .expect("a pane around a table renders as a graphic");
+        for svg in [&exported, &shown] {
+          let w: f64 = svg
+            .split(" width=\"")
+            .nth(1)
+            .and_then(|t| t.split('"').next())
+            .and_then(|t| t.parse().ok())
+            .unwrap();
+          assert!(w <= 301.0, "{code}: {w} wide: {svg}");
+          assert!(!svg.contains(text), "{code}: text not wrapped: {svg}");
+          assert!(svg.contains("around it"), "{code}: {svg}");
+          for x in svg.split("<tspan x=\"").skip(1) {
+            let x: f64 = x[..x.find('"').unwrap()].parse().unwrap();
+            assert!(x >= 0.0, "{code}: line starts at {x}: {svg}");
+          }
+        }
+      }
+    }
+
+    /// A `Column` cell of a `Text[Grid[…]]` (left-aligned lines in a
+    /// centered block) is placed by the width of its lines in the
+    /// proportional text face, the width its column was sized to, so its
+    /// lines start inside the cell rather than left of the frame.
+    #[test]
+    fn text_grid_column_cell_stays_inside_its_cell() {
+      clear_state();
+      let svg = export_svg(
+        "Text[Grid[{{Column[{\"a first line of text that is rather long \
+         indeed\", \"and a second line\"}]}}, Frame -> All]]",
+      );
+      for x in svg.split("<tspan x=\"").skip(1) {
+        let x: f64 = x[..x.find('"').unwrap()].parse().unwrap();
+        assert!(x >= 0.0, "line starts at {x}: {svg}");
+      }
+    }
+
     /// A `ColorFunction` whose value is not a color (its body names the
     /// plot variable, which the function's own parameters do not bind)
     /// leaves the curve in its default palette color, at every sample,

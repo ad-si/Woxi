@@ -6898,13 +6898,29 @@ pub(crate) fn grid_wrapped_to_pane_width(
   source: &Expr,
   overflow: f64,
 ) -> Option<Expr> {
+  grid_wrapped_to_pane_width_in(source, overflow, false)
+}
+
+/// [`grid_wrapped_to_pane_width`], `in_text` once a `Text[…]` wrapper was
+/// passed: its grid sizes text cells glyph by glyph in the proportional
+/// face, while a bare grid sizes them at the fixed advance of the label
+/// font, so the overflow is taken off the widest cell in that measure.
+fn grid_wrapped_to_pane_width_in(
+  source: &Expr,
+  overflow: f64,
+  in_text: bool,
+) -> Option<Expr> {
   let Expr::FunctionCall { name, args } = source else {
     return None;
   };
   if matches!(name.as_str(), "Pane" | "Text" | "Style" | "Item")
     && !args.is_empty()
   {
-    let inner = grid_wrapped_to_pane_width(&args[0], overflow)?;
+    let inner = grid_wrapped_to_pane_width_in(
+      &args[0],
+      overflow,
+      in_text || name == "Text",
+    )?;
     let mut rebuilt = vec![inner];
     rebuilt.extend(args[1..].iter().cloned());
     return Some(call(name, rebuilt));
@@ -6967,32 +6983,49 @@ pub(crate) fn grid_wrapped_to_pane_width(
       _ => None,
     }
   };
-  let cell_width = |cell: &Expr| -> Option<f64> {
-    match cell {
-      Expr::String(text)
-        if !text.contains(crate::functions::string_ast::BOX_START) =>
-      {
-        text.split('\n').map(&em).reduce(f64::max)
-      }
-      _ => Some(row_items(cell)?.iter().map(|i| em(&atom_text(i))).sum()),
+  // The width a text cell is set at in the proportional face, measured
+  // with `measure`.
+  let cell_width_by = |cell: &Expr, measure: &dyn Fn(&str) -> f64| match cell {
+    Expr::String(text)
+      if !text.contains(crate::functions::string_ast::BOX_START) =>
+    {
+      text.split('\n').map(measure).reduce(f64::max)
+    }
+    _ => Some(
+      row_items(cell)?
+        .iter()
+        .map(|i| measure(&atom_text(i)))
+        .sum(),
+    ),
+  };
+  let cell_width = |cell: &Expr| cell_width_by(cell, &em);
+  // The width the grid sizes the cell's column to: glyph by glyph in a
+  // `Text[…]` display, at the fixed advance of the label font otherwise.
+  let shown_width = |cell: &Expr| {
+    if in_text {
+      cell_width(cell)
+    } else {
+      cell_width_by(cell, &|s: &str| s.chars().count() as f64 * 8.4)
     }
   };
   // The column whose widest text cell is the widest of the table.
-  let mut widest: Option<(usize, f64)> = None;
+  let mut widest: Option<(usize, f64, f64)> = None;
   for row in rows {
     let Expr::List(cells) = row else {
       return None;
     };
     for (j, cell) in cells.iter().enumerate() {
-      if let Some(w) = cell_width(cell)
-        && widest.is_none_or(|(_, best)| w > best)
+      if let Some(shown) = shown_width(cell)
+        && widest.is_none_or(|(_, best, _)| shown > best)
+        && let Some(w) = cell_width(cell)
       {
-        widest = Some((j, w));
+        widest = Some((j, shown, w));
       }
     }
   }
-  let (column, width) = widest?;
-  let target = width - overflow;
+  let (column, shown, width) = widest?;
+  // The cell gives up `overflow` of its shown width, in proportion.
+  let target = width * (1.0 - overflow / shown);
   if target <= 0.0 {
     return None;
   }
@@ -7079,8 +7112,21 @@ pub(crate) fn grid_wrapped_to_pane_width(
       {
         let wrapped = match &*cell {
           Expr::String(text) => {
+            // The lines of a soft-wrapped paragraph are flush left with
+            // each other, the block itself placed by the grid's alignment.
             let wrapped = wrap_text_to_points(text, target, font_size);
-            (wrapped != *text).then_some(Expr::String(wrapped))
+            (wrapped != *text).then(|| {
+              call1(
+                "Column",
+                Expr::List(
+                  wrapped
+                    .split('\n')
+                    .map(|line| Expr::String(line.to_string()))
+                    .collect::<Vec<_>>()
+                    .into(),
+                ),
+              )
+            })
           }
           other => row_items(other).and_then(|items| wrap_row(&items)),
         };
@@ -40492,9 +40538,12 @@ fn grid_svg_styled_internal_reporting(
         };
         let (anchor, cx) = match line_anchor {
           Some(side) if anchor == "middle" => {
-            let half =
-              estimate_display_width(cell) * char_width * cell_text_scale(cell)
-                / 2.0;
+            // Measured as the column was sized, so a `Text[…]` display's
+            // proportional face keeps the block inside its cell.
+            let half = text_display_cell_width(cell, default_style, font_size)
+              .unwrap_or_else(|| estimate_display_width(cell) * char_width)
+              * cell_text_scale(cell)
+              / 2.0;
             (
               side,
               if side == "start" {
