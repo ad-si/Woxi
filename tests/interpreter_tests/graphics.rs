@@ -81333,6 +81333,40 @@ mod display_form_fraction_boxes_in_layouts {
 mod overscript_bar_accent {
   use super::*;
 
+  /// A caret overscript (the estimator `σ̂`) is a hat chevron spanning the
+  /// base just above it, as the FrontEnd draws it — not a `^` glyph hung a
+  /// script line above the base.
+  #[test]
+  fn caret_overscript_draws_a_hat_over_the_base() {
+    for code in [
+      r#"Overscript[\[Rho], "^"]"#,
+      r#"TraditionalForm[Subscript[Overscript[\[Sigma], "^"], x]]"#,
+      r#"Text@TraditionalForm@Grid[{{Overscript[\[Sigma], "^"], 1}}]"#,
+      "Overscript[x y, \"\u{02C6}\"]",
+    ] {
+      clear_state();
+      let svg = export_svg(code);
+      let hats = svg.matches("stroke-linejoin=\"miter\"/>").count();
+      assert_eq!(hats, 1, "{code} must draw one hat chevron: {svg}");
+      assert!(
+        !svg.contains(">^</text>") && !svg.contains(">\u{02C6}</text>"),
+        "{code} must not draw the caret as a glyph: {svg}"
+      );
+    }
+  }
+
+  /// A styled hat takes the accent's own color and weight, like a bar.
+  #[test]
+  fn styled_caret_overscript_takes_its_color() {
+    clear_state();
+    let svg = export_svg(r#"Overscript[x, Style["^", Red, Bold]]"#);
+    assert!(
+      svg.contains("stroke=\"rgb(255,0,0)\"")
+        && svg.contains("stroke-linejoin=\"miter\"/>"),
+      "the hat must be drawn red: {svg}"
+    );
+  }
+
   /// A hyphen typed as an overscript (the antiquark `b̄` in a particle
   /// physics plot legend, `"b\!\(\*OverscriptBox[\(b\), \(-\)]\)"`) is a bar
   /// spanning the base, as the FrontEnd draws it — not a raised dash glyph.
