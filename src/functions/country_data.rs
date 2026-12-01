@@ -510,7 +510,7 @@ fn time_series(
     })
     .collect();
   if pairs.is_empty() {
-    return Ok(missing("NotAvailable", prop));
+    return Ok(not_available());
   }
   crate::evaluator::evaluate_expr_to_expr(&call(
     "TimeSeries",
@@ -539,13 +539,13 @@ fn record_property(
         r.land_area
       } {
         Some(a) => quantity_in(Expr::Real(a), "\"Kilometers\"^2")?,
-        None => missing("NotAvailable", property),
+        None => not_available(),
       }
     }
     "Population" | "GDP" | "GDPPerCapita" => {
       match series_of(r, property).as_deref().and_then(latest) {
         Some((_, v)) => statistic_quantity(property, v)?,
-        None => missing("NotAvailable", property),
+        None => not_available(),
       }
     }
     "Flag" => match flag_png(r.entity) {
@@ -559,7 +559,7 @@ fn record_property(
     _ => match indicator_unit(property) {
       Some(unit) => match indicator_value(r.entity, property) {
         Some(v) => indicator_quantity(unit, v)?,
-        None => missing("NotAvailable", property),
+        None => not_available(),
       },
       None => return Ok(None),
     },
@@ -867,6 +867,13 @@ fn missing(reason: &str, name: &str) -> Expr {
   call("Missing", vec![str_expr(reason), str_expr(name)])
 }
 
+/// A statistic the data knows but has no figure for in this country (or
+/// year): WL's bare `Missing["NotAvailable"]`, which is what code like
+/// `data /. Missing["NotAvailable"] -> 0` relies on.
+fn not_available() -> Expr {
+  call("Missing", vec![str_expr("NotAvailable")])
+}
+
 /// Look up a property of a country given by canonical name (or alias), for the
 /// `EntityValue[Entity["Country", name], property]` / `CountryData` paths.
 /// Returns `None` only when the country itself is unknown, so the caller can
@@ -1079,9 +1086,7 @@ pub fn country_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       };
       match series_of(r, prop).and_then(|s| at_year(&s, *year as i64)) {
         Some(v) => statistic_quantity(prop, v),
-        None if series_of(r, prop).is_some() => {
-          Ok(missing("NotAvailable", prop))
-        }
+        None if series_of(r, prop).is_some() => Ok(not_available()),
         None => Ok(unevaluated("CountryData", args)),
       }
     }

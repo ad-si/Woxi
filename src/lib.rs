@@ -454,7 +454,7 @@ thread_local! {
 // button that emits several sounds (e.g. the notes of a scale) plays them all
 // in order instead of only the last.
 thread_local! {
-    static EMITTED_SAMPLES: RefCell<Option<(Vec<f64>, u32)>> = const { RefCell::new(None) };
+    static EMITTED_SAMPLES: RefCell<Option<(functions::sound::Channels, u32)>> = const { RefCell::new(None) };
 }
 
 // Most-recent evaluated expression for `%` / `Out[]` shortcuts. Set by
@@ -1971,18 +1971,23 @@ pub fn clear_captured_sound() {
 
 /// Queue the samples of an `EmitSound` after the ones emitted earlier in the
 /// same evaluation and capture the combined audio.
-pub(crate) fn capture_emitted_sound(samples: Vec<f64>, rate: u32) {
+pub(crate) fn capture_emitted_sound(
+  channels: functions::sound::Channels,
+  rate: u32,
+) {
   use base64::Engine;
   let wav = EMITTED_SAMPLES.with(|buffer| {
     let mut buffer = buffer.borrow_mut();
     if let Some((queued, queued_rate)) = buffer.as_mut() {
-      let resampled =
-        functions::sound::resample_linear(&samples, rate, *queued_rate);
-      queued.extend_from_slice(&resampled);
-      functions::sound::samples_to_mono_wav(queued, *queued_rate)
+      let resampled: functions::sound::Channels = channels
+        .iter()
+        .map(|c| functions::sound::resample_linear(c, rate, *queued_rate))
+        .collect();
+      functions::sound::append_channels(queued, &resampled);
+      functions::sound::channels_to_wav(queued, *queued_rate)
     } else {
-      let wav = functions::sound::samples_to_mono_wav(&samples, rate);
-      *buffer = Some((samples, rate));
+      let wav = functions::sound::channels_to_wav(&channels, rate);
+      *buffer = Some((channels, rate));
       wav
     }
   });
@@ -2009,6 +2014,97 @@ fn capture_audio(audio: AudioOutput) {
 /// Gets the captured playable audio, if any.
 pub fn get_captured_sound() -> Option<AudioOutput> {
   CAPTURED_SOUND.with(|buffer| buffer.borrow().clone())
+}
+
+/// One timed step of an evaluation whose `Pause`s are recorded rather than
+/// slept (see `with_pause_recording`): what the watched variables held when
+/// the `Pause` was reached, the sound emitted since the previous step, and
+/// how long the `Pause` waits before the evaluation goes on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PauseFrame {
+  /// `(name, InputForm source)` of each watched variable that has a value.
+  pub state: Vec<(String, String)>,
+  /// Audio `EmitSound` produced since the previous step.
+  pub sound: Option<AudioOutput>,
+  /// The length of the `Pause`, in seconds.
+  pub duration: f64,
+}
+
+/// At most this many `Pause`s of one recorded evaluation are kept; the
+/// evaluation is aborted at the next one. A front end has to stop a loop
+/// such as `While[play, …; Pause[1]]` somewhere, as it cannot be interrupted
+/// while it is being recorded.
+pub const MAX_RECORDED_PAUSES: usize = 256;
+
+/// Recorded `Pause`s of one evaluation may wait this many seconds in total
+/// before the evaluation is aborted (see `MAX_RECORDED_PAUSES`).
+pub const MAX_RECORDED_PAUSE_SECONDS: f64 = 600.0;
+
+struct PauseRecorder {
+  names: Vec<String>,
+  frames: Vec<PauseFrame>,
+  elapsed: f64,
+  truncated: bool,
+}
+
+thread_local! {
+  static PAUSE_RECORDER: RefCell<Option<PauseRecorder>> =
+    const { RefCell::new(None) };
+}
+
+/// Run `f` with every positive `Pause` recorded as a `PauseFrame` instead of
+/// sleeping, watching the variables `names`. Returns `f`'s result, the
+/// frames in order, and whether the evaluation ran past the recording budget
+/// (`MAX_RECORDED_PAUSES`, `MAX_RECORDED_PAUSE_SECONDS`) and was aborted.
+pub fn with_pause_recording<T>(
+  names: &[String],
+  f: impl FnOnce() -> T,
+) -> (T, Vec<PauseFrame>, bool) {
+  let outer = PAUSE_RECORDER.with(|r| {
+    r.borrow_mut().replace(PauseRecorder {
+      names: names.to_vec(),
+      frames: Vec::new(),
+      elapsed: 0.0,
+      truncated: false,
+    })
+  });
+  let result = f();
+  let recorder =
+    PAUSE_RECORDER.with(|r| std::mem::replace(&mut *r.borrow_mut(), outer));
+  let recorder = recorder.expect("pause recorder installed above");
+  (result, recorder.frames, recorder.truncated)
+}
+
+/// Record a `Pause[secs]` when an evaluation is being recorded. `None` when
+/// nothing is recording (the caller sleeps as usual), `Some(true)` once the
+/// step is recorded, and `Some(false)` when the recording budget is spent
+/// and the evaluation must be aborted.
+pub(crate) fn record_pause(secs: f64) -> Option<bool> {
+  let names = PAUSE_RECORDER
+    .with(|r| r.borrow().as_ref().map(|r| (r.names.clone(), r.truncated)));
+  let (names, truncated) = names?;
+  if truncated {
+    return Some(false);
+  }
+  let state = functions::graphics::read_manipulate_state(&names);
+  let sound = get_captured_sound();
+  clear_captured_sound();
+  PAUSE_RECORDER.with(|r| {
+    let mut r = r.borrow_mut();
+    let r = r.as_mut()?;
+    r.frames.push(PauseFrame {
+      state,
+      sound,
+      duration: secs,
+    });
+    r.elapsed += secs;
+    if r.frames.len() >= MAX_RECORDED_PAUSES
+      || r.elapsed >= MAX_RECORDED_PAUSE_SECONDS
+    {
+      r.truncated = true;
+    }
+    Some(true)
+  })
 }
 
 /// Set a system variable (like $ScriptCommandLine) in the environment
@@ -6236,8 +6332,28 @@ pub(crate) fn column_svg_with_rendered_items(
         })
         .collect(),
     );
-    let new_items: Vec<syntax::Expr> =
-      items.iter().map(render_inline_display_wrapper).collect();
+    // A picture the pass leaves as it was is drawn at the reduced size of
+    // the container the column sits in (as the column's own layout does
+    // for items it draws itself): the column treats pre-drawn items as
+    // already sized.
+    let new_items: Vec<syntax::Expr> = items
+      .iter()
+      .map(|item| {
+        let rendered = render_inline_display_wrapper(item);
+        match (item, &rendered) {
+          (
+            syntax::Expr::Graphics { svg: before, .. },
+            syntax::Expr::Graphics { svg: after, .. },
+          ) if before == after => {
+            match functions::container_layout::resized_graphic_svg(item) {
+              Some(svg) => graphics_result(svg),
+              None => rendered,
+            }
+          }
+          _ => rendered,
+        }
+      })
+      .collect();
     new_args[0] = syntax::Expr::List(new_items.into());
   }
   functions::graphics::column_to_svg_with_text_items(
@@ -6446,6 +6562,16 @@ fn panel_of_text_is_box(args: &[syntax::Expr]) -> bool {
   })
 }
 
+/// Whether a `Panel`'s content draws a picture somewhere inside it — a
+/// graphic, a plot or a drawn control (`Panel[Column[{text, Grid[{{
+/// EventHandler[Dynamic@Show[…], …], …}}]}]]`, the shape of a
+/// Demonstration's whole Manipulate body). The panel is then drawn as its
+/// gray box around that content; a panel of plain text or a plain table
+/// stays selectable text.
+fn panel_holds_picture(args: &[syntax::Expr]) -> bool {
+  args.first().is_some_and(holds_layout_graphic)
+}
+
 /// In visual (notebook) display mode, `Panel[content, Style[caption, …],
 /// opts…]` displays as a gray box holding the styled caption above the
 /// content — the shape of a Demonstration's `Manipulate` body that lists
@@ -6613,7 +6739,8 @@ fn render_framed_if_needed(expr: syntax::Expr) -> syntax::Expr {
   match &expr {
     syntax::Expr::FunctionCall { name, args }
       if (name == "Framed" && !args.is_empty())
-        || (name == "Panel" && panel_of_text_is_box(args)) =>
+        || (name == "Panel"
+          && (panel_of_text_is_box(args) || panel_holds_picture(args))) =>
     {
       let svg = if name == "Panel" {
         functions::graphics::panel_to_svg(args)
@@ -8150,6 +8277,64 @@ fn push_code_tail(tail: &mut String, ch: char) {
   }
 }
 
+/// Does a top-level line leave its expression open, so the next line
+/// continues it instead of starting a new statement? `last` and `prev` are
+/// the line's last two code characters and `code_tail` its
+/// whitespace-squeezed tail. Shared by `insert_statement_separators` and
+/// `split_into_statements` so both agree on every continuation.
+fn line_continues_expression(
+  last: Option<char>,
+  prev: Option<char>,
+  code_tail: &str,
+) -> bool {
+  // `:=` (SetDelayed), `/:` (TagSet) and `/;` (Condition).
+  let ends_with_set_delayed = last == Some('=') && prev == Some(':');
+  let ends_with_tag_set = last == Some(':') && prev == Some('/');
+  let ends_with_condition = last == Some(';') && prev == Some('/');
+  // A trailing binary operator. `>` alone is Greater; `<>`, `->`, `:>`,
+  // `>>` and `>>>` all end in `>` too, so any trailing `>` continues,
+  // except the `|>` that closes an association.
+  let ends_with_operator = matches!(
+    last,
+    Some('+' | '-' | '*' | '/' | '^' | '@' | '~' | ',' | '=' | '<' | '|')
+  ) || (last == Some('>') && prev != Some('|'))
+    || (last == Some('&') && prev == Some('&')) // &&
+    || (last == Some('.') && prev == Some('/')); // /. or //.
+  // `!` at end of line is ambiguous: postfix Factorial (`5!`) or prefix
+  // Not (`:= ! palindromeQ@...`). Treat it as a continuation when the
+  // preceding code char is one that can't be a value (operators or
+  // openers), since only then is the `!` necessarily prefix Not.
+  let ends_with_prefix_not = last == Some('!')
+    && matches!(
+      prev,
+      Some(
+        '='
+          | '&'
+          | '|'
+          | ','
+          | ';'
+          | '{'
+          | '('
+          | '['
+          | '+'
+          | '-'
+          | '*'
+          | '/'
+          | '^'
+          | '@'
+          | '~'
+          | '<'
+          | '>'
+      )
+    );
+  ends_with_set_delayed
+    || ends_with_tag_set
+    || ends_with_condition
+    || ends_with_operator
+    || ends_with_prefix_not
+    || syntax::ends_with_continuing_named_operator(code_tail.trim_end())
+}
+
 /// Insert semicolons at top-level newline boundaries so the parser treats
 /// each logical line as a separate statement.  Newlines inside brackets,
 /// parentheses or braces are left alone (they're part of a multiline expression).
@@ -8293,58 +8478,17 @@ pub fn insert_statement_separators(input: &str) -> String {
     }
 
     if ch == '\n' && depth == 0 {
-      // Only add `;` if the current line had actual code (not just comments/whitespace)
-      // and doesn't already end with `;` or `:=` or `/:` (TagSet continuation)
-      // or an operator character (indicating the expression continues on the next line)
-      let ends_with_set_delayed =
-        last_code_char == Some('=') && prev_code_char == Some(':');
-      let ends_with_tag_set =
-        last_code_char == Some(':') && prev_code_char == Some('/');
-      // Line ending with an operator means the expression continues on the next line.
-      // `>` alone is the Greater operator; `<>` is StringJoin; `->`, `:>`, `>>`, `>>>`
-      // all end in `>`. Treating any trailing `>` as a continuation covers all forms.
-      let ends_with_operator = matches!(
-        last_code_char,
-        Some('+' | '-' | '*' | '/' | '^' | '@' | '~' | ',' | '=' | '<' | '>' | '|')
-      ) || (last_code_char == Some('&')
-        && prev_code_char == Some('&')) // &&
-        || (last_code_char == Some('.')
-        && prev_code_char == Some('/')); // /. or //.
-      // `!` at end of line is ambiguous: postfix Factorial (`5!`) or prefix
-      // Not (`:= ! palindromeQ@...`). Treat it as a continuation when the
-      // preceding code char is one that can't be a value (operators or
-      // openers), since only then is the `!` necessarily prefix Not.
-      let ends_with_prefix_not = last_code_char == Some('!')
-        && matches!(
-          prev_code_char,
-          Some(
-            '='
-              | '&'
-              | '|'
-              | ','
-              | ';'
-              | '{'
-              | '('
-              | '['
-              | '+'
-              | '-'
-              | '*'
-              | '/'
-              | '^'
-              | '@'
-              | '~'
-              | '<'
-              | '>'
-          )
-        );
+      // Only add `;` if the current line had actual code (not just
+      // comments/whitespace), doesn't already end with `;` and doesn't leave
+      // its expression open for the next line.
       let needs_semi = line_has_code
         && (last_code_char != Some(';')
           || ends_with_span_separator(&code_tail))
-        && !ends_with_set_delayed
-        && !ends_with_tag_set
-        && !ends_with_operator
-        && !ends_with_prefix_not
-        && !syntax::ends_with_continuing_named_operator(code_tail.trim_end());
+        && !line_continues_expression(
+          last_code_char,
+          prev_code_char,
+          &code_tail,
+        );
 
       if needs_semi {
         // Defer the semicolon — record position before the newline
@@ -8521,53 +8665,12 @@ pub fn split_into_statements(input: &str) -> Vec<String> {
     }
 
     if ch == '\n' && depth == 0 {
-      let ends_with_set_delayed =
-        last_code_char == Some('=') && prev_code_char == Some(':');
-      let ends_with_tag_set =
-        last_code_char == Some(':') && prev_code_char == Some('/');
-      // /; (Condition) at end of line means the expression continues
-      let ends_with_condition =
-        last_code_char == Some(';') && prev_code_char == Some('/');
-      // Line ending with an operator means the expression continues
-      let ends_with_operator = matches!(
-        last_code_char,
-        Some('+' | '-' | '*' | '/' | '^' | '@' | '~' | ',' | '=' | '<' | '|')
-      ) || (last_code_char == Some('>')
-        && matches!(prev_code_char, Some('-' | ':' | '>')))
-        || (last_code_char == Some('&') && prev_code_char == Some('&'));
-      // Trailing `!` is prefix Not (and thus a continuation) when the
-      // previous code char is an operator/opener rather than a value.
-      let ends_with_prefix_not = last_code_char == Some('!')
-        && matches!(
-          prev_code_char,
-          Some(
-            '='
-              | '&'
-              | '|'
-              | ','
-              | ';'
-              | '{'
-              | '('
-              | '['
-              | '+'
-              | '-'
-              | '*'
-              | '/'
-              | '^'
-              | '@'
-              | '~'
-              | '<'
-              | '>'
-          )
-        );
-
       let should_split = line_has_code
-        && !ends_with_set_delayed
-        && !ends_with_tag_set
-        && !ends_with_condition
-        && !ends_with_operator
-        && !ends_with_prefix_not
-        && !syntax::ends_with_continuing_named_operator(code_tail.trim_end());
+        && !line_continues_expression(
+          last_code_char,
+          prev_code_char,
+          &code_tail,
+        );
 
       if should_split {
         let stmt = current.trim().to_string();

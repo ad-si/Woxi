@@ -3020,6 +3020,23 @@ function main() {
     // "GraphPlot's legacy EdgeRenderingFunction arguments" in
     // conformance_gaps.md.
     "g = GraphPlot3D[{a -> b, c -> b}, EdgeRenderingFunction -> (e[#2] &)]; {Cases[g, _e, Infinity], Length[Cases[g, _Tube, Infinity]]}",
+    // Plot internals (2026-12-01 batch): wolframscript expands an automatic
+    // BarLegend into its full internal form (a Blend function, contour
+    // directives, LegendLayout, LegendMarkerSize, Charting` options).
+    "Last[ContourPlot[x, {x, 0, 4}, {y, 0, 1}, Contours -> 1, PlotLegends -> Placed[BarLegend[All, LegendLabel -> \"x\"], Below]]]",
+    // A symbolic-argument Interpolation prints WL's internal
+    // InterpolatingFunction state (spline data, packed flags).
+    "Interpolation[{1, 4, 9, 16}, y]",
+    // Woxi reads an NDSolve solution's derivatives off the equation at each
+    // step; wolframscript differentiates its interpolant, which is off by
+    // ~5e-6 (first order) and ~1e-7 (second derivative), so these accuracy
+    // assertions are Woxi-only.
+    "s = First[NDSolve[{y'[t] == Cos[t] y[t], y[0] == 1}, y, {t, 0, 40}]]; {y'[0] /. s, Abs[y'[20.3] - Cos[20.3] y[20.3] /. s] < 10^-7}",
+    "s = First[NDSolve[{x''[t] == -x[t], x[0] == 0, x'[0] == 1}, x, {t, 0, 1}]]; Abs[x''[0.5] + Sin[0.5] /. s] < 10^-12",
+    // Nonlinear stationary PDEs by finite elements are not implemented;
+    // wolframscript solves this one. See "NDSolve of a nonlinear stationary
+    // PDE on a region" in conformance_gaps.md.
+    "Head[NDSolveValue[{-Laplacian[u[x, y], {x, y}] + u[x, y]^2 == 1, DirichletCondition[u[x, y] == 0, True]}, u, Element[{x, y}, Disk[]]]]",
     // Plot internals (2026-11-25 batch): primitive layout,
     // GraphicsComplex/List wrappers, option lists, legend structures,
     // sampling counts and per-primitive styling differ from wolframscript's

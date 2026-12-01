@@ -895,7 +895,7 @@ mod country_data_tests {
         "CountryData[\"UnitedStatesMinorOutlyingIslands\", \"BirthRateFraction\"]"
       )
       .unwrap(),
-      "Missing[NotAvailable, BirthRateFraction]"
+      "Missing[NotAvailable]"
     );
     // Pairing two indicators over all countries, dropping missing data.
     assert_eq!(
@@ -952,6 +952,34 @@ mod country_data_tests {
       interpret("CountryData[\"UnitedStates\", {\"Population\", 2008}]")
         .unwrap(),
       "Quantity[304093966, People]"
+    );
+    // A statistic without a figure for that country and year is WL's bare
+    // `Missing["NotAvailable"]`, so a `Missing["NotAvailable"] -> 0` rule
+    // replaces it.
+    assert_eq!(
+      interpret("CountryData[\"Gibraltar\", {\"GDP\", 2008}]").unwrap(),
+      "Missing[NotAvailable]"
+    );
+    assert_eq!(
+      interpret(
+        "CountryData[\"Gibraltar\", {\"GDP\", 2008}] /. \
+         Missing[\"NotAvailable\"] -> 0"
+      )
+      .unwrap(),
+      "0"
+    );
+    // Ranking all countries with a figure by a yearly statistic. (Missing
+    // values replaced by 0 would not rank: a Quantity does not compare
+    // with 0.)
+    assert_eq!(
+      interpret(
+        "Take[First /@ Sort[Select[{#, CountryData[#, {\"GDP\", 2008}]} & \
+         /@ CountryData[\"Countries\"], !MissingQ[#[[2]]] &], \
+         #1[[2]] > #2[[2]] &], 3]"
+      )
+      .unwrap(),
+      "{Entity[Country, UnitedStates], Entity[Country, Japan], \
+       Entity[Country, China]}"
     );
     assert_eq!(
       interpret("Head[CountryData[\"Ghana\", {{\"GDP\"}, {1970, 1972}}]]")

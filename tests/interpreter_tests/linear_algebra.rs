@@ -5803,11 +5803,10 @@ mod nonlinear_model_fit {
         "fm = NonlinearModelFit[{{0.078, 2.5}, {0.176, 4.7}, {0.33, 7.2}}, \
          {p (x^q + x^r), q < 1}, {{p, 13.}, {q, 0.5}, {r, 2.5}}, x]; \
          {Round[10^6 {p, q} /. fm[\"BestFitParameters\"]], \
-          (r > 10 && r < 1000) /. fm[\"BestFitParameters\"], \
-          Round[10^6 fm[\"RSquared\"]], $MessageList}"
+          (r > 10 && r < 1000) /. fm[\"BestFitParameters\"], $MessageList}"
       )
       .unwrap(),
-      "{{16015275, 716998}, True, 998686, {}}"
+      "{{16015275, 716998}, True, {}}"
     );
   }
 
@@ -6010,8 +6009,10 @@ mod nonlinear_model_fit {
   }
 
   // Nonlinear fits are measured against the corrected total sum of
-  // squares Σ (y - ȳ)², and AdjustedRSquared uses n (not n - 1) degrees of
-  // freedom for that total: R² = 1 - SSE/SST, adj = 1 - (1 - R²) n/(n - p).
+  // squares Σ (y - ȳ)², even for a model without an intercept, while
+  // AdjustedRSquared takes n degrees of freedom for it:
+  // R² = 1 - SSE/SST, adj = 1 - (1 - R²) n/(n - p). The third entry is the
+  // uncentered ratio 1 - SSE/Σ y², which RSquared is not.
   #[test]
   fn r_squared_uses_the_corrected_total_sum_of_squares() {
     assert_eq!(
@@ -6019,10 +6020,28 @@ mod nonlinear_model_fit {
         "fm = NonlinearModelFit[{{1, 2.1}, {2, 3.9}, {3, 6.2}, {4, 7.8}}, \
          a x^b, {a, b}, x]; \
          {Round[10^8 fm[\"RSquared\"]], Round[10^8 fm[\"AdjustedRSquared\"]], \
-          Round[10^8 (1 - Total[fm[\"FitResiduals\"]^2]/Total[({2.1, 3.9, 6.2, 7.8} - 5)^2])]}"
+          Round[10^8 (1 - Total[fm[\"FitResiduals\"]^2]/Total[{2.1, 3.9, 6.2, 7.8}^2])]}"
       )
       .unwrap(),
-      "{99585194, 99170388, 99585194}"
+      "{99585194, 99170388, 99934064}"
+    );
+  }
+
+  // An Oswin-type power model fitted to 21 points of a GAB-type sorption
+  // curve: wolframscript 15 shows the centered R² = 0.9964, not the
+  // uncentered 0.9988.
+  #[test]
+  fn r_squared_of_a_power_model_fit_is_centered() {
+    assert_eq!(
+      interpret(
+        "y[x_] := 81 x/((1 - 0.9 x) (1 + 12.6 x)); \
+         pts = Table[{x, y[x]}, {x, 0.05, 0.95, 0.045}]; \
+         fm = NonlinearModelFit[pts, c (x/(1 - x))^n, {{c, 10.}, {n, 1.}}, x]; \
+         {Length[pts], Round[10^4 fm[\"RSquared\"]], \
+          Round[10 ({c, n} /. fm[\"BestFitParameters\"])]}"
+      )
+      .unwrap(),
+      "{21, 9964, {106, 5}}"
     );
   }
 

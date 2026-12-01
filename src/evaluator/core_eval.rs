@@ -784,6 +784,24 @@ fn evaluate_args_with_hold(
       result.push(process_held(arg)?);
     }
     Ok(maybe_splice(result))
+  } else if name == "EventHandler"
+    && args.len() >= 2
+    && crate::is_visual_mode()
+    && !crate::functions::graphics::live_mouse_events(&args[1..]).is_empty()
+  {
+    // A plot rendered as it is evaluated (`ArrayPlot`, …) is drawn here,
+    // before the display pass that records the drawing areas of an
+    // `EventHandler`'s graphics; draw it with its drawing area recorded
+    // already, so a live widget can map mouse presses over it to
+    // `MousePosition["Graphics"]`.
+    let content = crate::functions::graphics::with_plot_frame_markers(|| {
+      evaluate_argument(&args[0])
+    })?;
+    let mut result = vec![content];
+    for arg in &args[1..] {
+      result.push(evaluate_argument(arg)?);
+    }
+    Ok(result)
   } else {
     args.iter().map(evaluate_argument).collect::<Result<_, _>>()
   }
@@ -3480,7 +3498,13 @@ fn evaluate_expr_to_expr_uncached(
           match secs {
             Some(s) if s >= 0.0 => {
               if s > 0.0 {
-                pause_seconds(s)?;
+                // A front end recording the evaluation (a Woxi Studio button
+                // action) replays the pause on its own timer instead.
+                match crate::record_pause(s) {
+                  None => pause_seconds(s)?,
+                  Some(true) => {}
+                  Some(false) => return Err(InterpreterError::Abort),
+                }
               }
               // A pause is where a socket handler gets its turn: it runs on
               // this thread, so it can only fire where evaluation stops to
@@ -4684,13 +4708,20 @@ fn evaluate_expr_to_expr_uncached(
               crate::functions::quantity_ast::try_quantity_compare(left, right)
             {
               ord == std::cmp::Ordering::Equal
-            } else if let Some(equal) =
-              crate::functions::quantity_ast::quantity_dimensions_unequal(
+            } else if let Some(mismatch) =
+              crate::functions::quantity_ast::quantity_comparison_mismatch(
                 left, right,
               )
             {
-              // `Quantity[3, "Days"] == Pi`: dimensions that cannot match.
-              equal
+              // `Quantity[3, "Days"] == Pi`: dimensions that cannot match
+              // leave the comparison unevaluated, with a message.
+              crate::functions::quantity_ast::emit_quantity_mismatch_message(
+                &mismatch, left, right,
+              );
+              return Ok(Expr::Comparison {
+                operands: values,
+                operators: operators.clone(),
+              });
             } else if crate::functions::boolean_ast::all_components_equal(
               left, right,
             ) {
@@ -4757,12 +4788,24 @@ fn evaluate_expr_to_expr_uncached(
               false
             } else if is_graph(left) && is_graph(right) {
               true
-            } else if let Some(equal) =
-              crate::functions::quantity_ast::quantity_dimensions_unequal(
+            } else if let Some(ord) =
+              crate::functions::quantity_ast::try_quantity_compare(left, right)
+            {
+              ord != std::cmp::Ordering::Equal
+            } else if let Some(mismatch) =
+              crate::functions::quantity_ast::quantity_comparison_mismatch(
                 left, right,
               )
             {
-              !equal
+              // `Quantity[3, "Days"] != Pi`: dimensions that cannot match
+              // leave the comparison unevaluated, with a message.
+              crate::functions::quantity_ast::emit_quantity_mismatch_message(
+                &mismatch, left, right,
+              );
+              return Ok(Expr::Comparison {
+                operands: values,
+                operators: operators.clone(),
+              });
             } else if crate::functions::boolean_ast::all_components_equal(
               left, right,
             ) {

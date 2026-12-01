@@ -7,6 +7,13 @@ $ wo 'Head[Interpolation[{{0, 1}, {1, 4}, {2, 9}, {3, 16}}]]'
 InterpolatingFunction
 ```
 
+A second argument evaluates the interpolation at that point:
+
+```scrut
+$ wo 'Interpolation[{{0, 1}, {1, 3}, {2, 2}}, 1/2, InterpolationOrder -> 1]'
+2
+```
+
 An exact query point over exact data gives an exact value; machine data keeps
 giving machine values:
 

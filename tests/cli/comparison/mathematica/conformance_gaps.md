@@ -1327,6 +1327,34 @@ the stored outputs of a Demonstration (three snapshots, each listing the
 left intersection of a circle with the x axis first). It has **not been
 verified** with wolframscript.
 
+### `NSolve` of a univariate radical equation with an irrational constant
+
+```sh
+wolframscript -code 'y /. NSolve[y^2 + 1/Sqrt[2] == 1/Sqrt[1 + y^2], y]'
+# {0.45186150472996484, -0.4518615047299654}
+woxi eval 'y /. NSolve[y^2 + 1/Sqrt[2] == 1/Sqrt[1 + y^2], y]'
+# {-0.4518615047299651, 0.4518615047299651}
+```
+
+**Not reproducible** from the output alone. With a rational constant
+(`y^2 + 1/2 == 1/Sqrt[1 + y^2]`) both engines list the roots ascending and
+agree to the last digit; the irrational constant sends wolframscript down a
+numeric path whose roots are not symmetric in their last digits and come
+positive first.
+
+### `NSolve` of a polynomial with a parameter
+
+```sh
+wolframscript -code 'NSolve[a y^6 + Sqrt[2] y^4 - 1 == 0, y]'
+# six solutions in closed form through the cubic formula in y^2
+woxi eval 'NSolve[a y^6 + Sqrt[2] y^4 - 1 == 0, y]'
+# NSolve[-1 + Sqrt[2]*y^4 + a*y^6 == 0, y]
+```
+
+Woxi solves only polynomials whose coefficients are all numbers
+numerically; wolframscript also solves a symbolic-coefficient polynomial
+by radicals and numericizes the constants in them.
+
 ### `Rationalize[x, 0]` and `ContinuedFraction[x]` of a machine real stop one convergent off
 
 ```sh
@@ -4148,6 +4176,19 @@ wolframscript -code 'FinancialDerivative[{"American", "Put"}, {"StrikePrice" -> 
 
 ## Linear algebra
 
+### `NonlinearModelFit` with as many parameters as data points
+
+```wolfram
+fm = NonlinearModelFit[{{0.078, 2.5}, {0.176, 4.7}, {0.33, 7.2}},
+  {p (x^q + x^r), q < 1}, {{p, 13.}, {q, 0.5}, {r, 2.5}}, x];
+fm["RSquared"]
+```
+
+wolframscript emits `FittedModel::dof` ("The number of parameters 3 is not
+less than the number of data values 3") and leaves `RSquared` and
+`AdjustedRSquared` unevaluated as `FittedModel[…][…]`. Woxi computes them
+anyway and emits no message.
+
 ### `Inverse::luc` is never issued
 
 `Inverse[{{1., 1.}, {1., 1. + 1*^-15}}]` gives the same numbers as
@@ -5913,6 +5954,24 @@ checked with wolframscript):
 - Woxi pads a frameless plot by about 2 px on each side, so the two halves
   leave a thin white seam where the snapshot's halves touch.
 
+### `Contours -> f`: value range and end levels
+
+Seen in the TrajectoryOfATestMassInARochePotential Demonstration
+(a `ContourPlot` of the log of a two-mass potential whose `Contours`
+function splits `{min, max}` into ten equal steps), compared with
+the notebook's stored snapshot (made with Mathematica 14.1, not yet checked
+with wolframscript):
+
+- The snapshot's levels run from about `-0.198` to `0.3268`; Woxi calls the
+  function with `{-0.2254, 0.3277}`, the automatic range of its own fixed
+  grid, so its lowest level sits a little closer to the poles.
+- The snapshot draws the level at `max` too, as a small island around the
+  maximum the adaptive sampling found above the starting grid's. Woxi's
+  maximum is that of the grid it contours, so a level there encloses
+  nothing and only levels strictly inside the range are drawn.
+- The snapshot's bands run from dark blue up to light yellow; Woxi uses its
+  default contour gradient (magenta to yellow) for both.
+
 ### Plot parts nest differently
 
 wolframscript wraps curves in `GraphicsComplex` / `Annotation` where Woxi emits
@@ -6939,7 +6998,22 @@ Found comparing `Export[…, "SVG"]` of both engines:
   `{{d}, {r}}` 355 x 547 (Woxi 360 x 563); with `Spacings -> 0` they agree
   (`{{r, r}}` 600 x 156). The gap Wolfram leaves around a picture is
   neither a fixed number of points nor a fixed fraction of the cell (about
-  17 pt of a 360 cell, 18 of 300, 15 of 200, 11 of 120).
+  17 pt of a 360 cell, 18 of 300, 15 of 200, 11 of 120). A row of two
+  plots with `ImageSize -> {250, 250}` is about 500 wide in both engines,
+  but a stored front-end rendering draws each picture about 205 pt wide
+  where Woxi draws it 227 wide, so a `ListPlot` with `AxesOrigin -> {0, 0}`
+  there keeps its x-axis `0` label in Wolfram (its y axis runs under
+  2.6 pt below the crossing) and drops it in Woxi (2.63 pt). (Not
+  re-verified against wolframscript.)
+- A `GraphicsGrid` of plots with `Frame -> True` and
+  `ImageSize -> {550, 350}` (a spanning plot over a row of two) is framed
+  481 x 343 by Wolfram, its cells a little shorter than Woxi's 524 x 350,
+  and Wolfram keeps some room between each plot's label and the frame
+  where Woxi's cells touch it. A long `PlotLabel` of the plot fitted into
+  a spanning cell spills over the plot's own width in Wolfram (it has the
+  cell's width to itself), where Woxi shrinks it to the plot's width.
+  (Measured off a stored front-end rendering of the notebook, not
+  re-verified against wolframscript.)
 - A `TableHeadings` rule adds 1 pt to the gap it sits in only in Wolfram.
 - Table and typeset text is 14 pt in Woxi, 13 pt in Wolfram, so every
   table is about 8% larger (the row pitch, 1.33 em, and the column gaps
@@ -6995,6 +7069,19 @@ Equal dissimilarities between several pairs (`{6, 5, 1, 2}` → WL
 depth, label strip) is measured from WL's default 360 pt and 432 pt
 pictures rather than derived from its `PlotRangePadding`/`ImagePadding`.
 
+
+### A stream plot's `BoundaryStyle` along the plot-range edge
+
+```wolfram
+StreamPlot[{-y, x}, {x, -1, 1}, {y, 0, 1},
+  RegionFunction -> Function[{x, y}, x^2 + y^2 < 1], BoundaryStyle -> Red]
+```
+
+Woxi outlines only where the `RegionFunction` cuts the field (the arc).
+wolframscript also outlines the bottom edge of the region, and draws it at
+`y ≈ -0.034`, inside the plot-range padding below `y = 0`, because its
+outline follows the boundary of its padded sampling mesh. Its arc points
+lie on the circle only to about `5e-5` for the same reason.
 
 ## Images
 
@@ -7658,6 +7745,18 @@ internal hash order. Woxi keeps input order.
   vertex label right of the rightmost vertex stays inside the image; Woxi
   sizes the plot range from the vertices alone, so a long label there is
   cut off at the image border.
+- **`"PackingLayout"` placement**: the methods (`"ClosestPacking"`,
+  `"ClosestPackingCenter"`, `"Layered"`, `"LayeredLeft"`, `"LayeredTop"`,
+  `"NestedGrid"`) arrange the components largest first in rows, columns,
+  a grid or a greedy closest packing. A Demonstration snapshot confirms
+  `"Layered"` (rows from the top left, largest first); the exact spacing
+  and the other methods' placements have not been measured against
+  wolframscript.
+- **A tree with a self-loop whose edges all lead to one sink**: WL hangs it
+  from the sink, the sink at the bottom and the sources on top (seen in a
+  Demonstration snapshot of such a forest); Woxi draws it as an unrooted tree from its center, the center
+  on top. WL also points a self-loop away from its vertex's neighbors;
+  Woxi points it away from the middle of the whole drawing.
 
 
 ## Knot data
@@ -8282,6 +8381,22 @@ where wolframscript gives `----0+--0++0`. The divergence is inside `btadd`'s
 `StringReplace` over alternative patterns — a pattern-matching or accumulator
 bug, not the (already fixed) `#0@` self-reference.
 
+### `CountryData` GDP of small territories
+
+```sh
+wolframscript -code 'CountryData["Anguilla", {"GDP", 2008}]'
+# Quantity[3.5472669296296287*^8, "USDollars"/"Years"]
+woxi eval 'CountryData["Anguilla", {"GDP", 2008}]'
+# Missing["NotAvailable"]
+```
+
+Woxi's yearly statistics come from the World Bank
+(`scripts/gen_country_data.py`), which has no GDP series for Anguilla,
+the British Virgin Islands, the Cook Islands, Kosovo, Montserrat,
+North Korea, Sint Maarten, Taiwan and the West Bank; wolframscript has
+figures for them from other sources. (Somalia is the reverse: a World Bank
+figure, none in wolframscript.)
+
 ## Sockets
 
 The TCP socket functions (`SocketOpen`, `SocketConnect`, `SocketListen`,
@@ -8756,6 +8871,11 @@ traversal/shortest path, and the `Level`/`Edge` flags of
 order, face order and orientation of `PolyhedronData[{"Prism", n}, …]` are a
 guess; `"InsphereRadius"`/`"Midradius"` report `Missing["NotApplicable"]`.
 
+The coordinates of `PolyhedronData[{"Dodecahedron", "C3"}, …]` are
+wolframscript's own exact forms (verified). Its `"Name"`, `"StandardName"` and other non-geometric properties are
+those of the plain `"Dodecahedron"`, and orientations of other solids are not
+known.
+
 
 ## `Mean` of a `TruncatedDistribution` over a discrete base
 
@@ -8827,6 +8947,19 @@ wider than the pane (arrows 330 points long). The FrontEnd shrinks those
 pictures to fit the pane. `fit_grid_to_pane_width` only squeezes pictures that
 are direct `Grid` cells or nested `Grid` columns, not pictures inside a `Row`
 cell.
+
+## `NDSolve` of a nonlinear stationary PDE on a region
+
+```wolfram
+NDSolveValue[{-Laplacian[u[x, y], {x, y}] + u[x, y]^2 == 1,
+  DirichletCondition[u[x, y] == 0, True]}, u, Element[{x, y}, Disk[]]]
+```
+
+wolframscript solves it by nonlinear finite elements and returns an
+`InterpolatingFunction`. Woxi's finite element solver
+(`src/functions/ode_ast/fem_stationary.rs`) handles only linear
+stationary systems and leaves a nonlinear one unevaluated; it needs a
+Newton iteration around the linear assembly.
 
 ## `NDSolve` of complex periodic PDEs
 
@@ -9992,6 +10125,10 @@ from a stated rule or needs missing machinery:
   `GrayLevel[0.4]` (the shared frame renderer of the list plots).
 - `DensityPlot`'s `BarLegend` does not label the ends of its range (WL
   shows `0` and `1.0` for `Exp[-(x^2 + y^2)]`).
+- An upright discrete `BarLegend` with many contours is capped at about
+  285 pt and labels every few contours (enough room for a label 1.25× the
+  font size); both are fitted to a rendered 30-contour `ContourPlot`
+  legend, not decoded from WL's layout rules.
 - `ComplexContourPlot` draws its curves in the WL 14 palette at 2 pt; WL
   uses the older palette at 1 pt.
 
@@ -10480,7 +10617,15 @@ Found by the visual Graphics-Tests comparison; not fixed yet.
   either side, and keeps about 35 pt free below the frame although it has
   no ticks or label there. Woxi's frame hugs the bars (about 0.2 to 2.4)
   and fills the picture to its bottom edge, so a text centered on the last
-  bar is cut off at the edge.
+  bar is cut off at the edge. Four snapshots of the same chart at different
+  bar heights (`{0, 1}`, `{1, 0}`, two nonzero bars) and with one or two
+  texts all show the same frame from about -0.45, so Wolfram's extent is
+  fixed by the bar slots alone (as the invisible `Point` pair of a plain
+  `BarChart` does); Woxi's follows the texts, from about 0.55 when only the
+  text at 2. is drawn. The bars themselves (centered on 1 and 2, 2/3 wide)
+  and the frame's width on the page agree. The plain-chart rule (fewer than
+  five bars padded by 0.2 bar widths per missing bar) gives about 0.23
+  here, so `BarSpacing -> Large` pads by a rule that is not decoded.
 - `GraphicsRow` of pictures that each fix `ImageSize -> {w, h}`, with an
   `ImageSize` of its own, is laid out from a front end snapshot: the row is
   5% of its height taller than the pictures whatever `Spacings` says. The
@@ -11824,3 +11969,35 @@ snapshot shows such arrows at roughly 12 pt in a 345 pt wide frame, shorter
 than Woxi's, but whether `s` is a fraction of the frame, the data range or
 the whole image could not be settled from that picture alone, and no
 wolframscript was available to measure it.
+
+## How a named `ImageSize` shrinks a captioned `ArrayPlot`
+
+```wolfram
+ArrayPlot[{{0, 1}, {2, 3}}, Frame -> False, ImageSize -> Tiny,
+  PlotLabel -> "start"]
+```
+
+A named size bounds the height as well as the width (`Tiny` fits in
+100 x 100, `Small` in 180 x 216), so Woxi scales the whole captioned picture
+down to 100 points high, its caption included (cells about 80 points wide).
+A published Demonstration snapshot shows the cells at about 84 points under
+a caption a little smaller than the 14-point default, so the front end seems
+to lay the caption out at a somewhat smaller size rather than scaling
+it with the cells. No wolframscript was available to measure the exact rule.
+
+## Combinatorica `ShowGraph` vertex sizes (unverified)
+
+```wolfram
+Needs["Combinatorica`"];
+ShowGraph[GridGraph[3, 3], VertexStyle -> Box[Large]]
+```
+
+A published Demonstration snapshot shows `Box[Large]` vertices as squares
+0.07 wide in the normalized (unit-square) drawing, which Woxi follows. The
+other named sizes are guesses: `Normal` keeps Woxi's earlier default (a disk
+0.06 of the drawing's width across) and `Small` is half of it. In the same
+snapshot a one-vertex graph drawn in a 50 x 35 image shows its `Box[Large]`
+square about a third of the image high, larger than both the 0.07 square
+(Woxi's) and a width-relative size would give, so the plot range Combinatorica
+picks for a single vertex probably differs. No wolframscript was available to
+measure these.

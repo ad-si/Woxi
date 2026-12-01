@@ -93,6 +93,47 @@ mod legends {
     );
   }
 
+  /// A legend swatch carries its curve's `Opacity`: a curve hidden with
+  /// `Opacity[0]` leaves only its label in the legend, a translucent one a
+  /// translucent swatch, and an opaque one no opacity attribute at all.
+  #[test]
+  fn legend_swatches_carry_the_curve_opacity() {
+    let svg = svg_of(
+      r#"Plot[{x, 2 x, 3 x}, {x, 0, 1}, PlotStyle -> {Opacity[0], Automatic, Opacity[0.5]}, PlotLegends -> {"a", "b", "c"}]"#,
+    );
+    let swatches: Vec<&str> = svg
+      .match_indices("<line ")
+      .map(|(i, _)| &svg[i..i + svg[i..].find("/>").unwrap()])
+      .filter(|tag| !tag.contains("stroke-opacity") && tag.contains("x2"))
+      .collect();
+    let swatch_opacities: Vec<Option<&str>> = swatches
+      .iter()
+      .rev()
+      .take(3)
+      .rev()
+      .map(|tag| {
+        tag.find(" opacity=\"").map(|start| {
+          let rest = &tag[start + 10..];
+          &rest[..rest.find('"').unwrap()]
+        })
+      })
+      .collect();
+    assert_eq!(
+      swatch_opacities,
+      vec![Some("0"), None, Some("0.5")],
+      "{svg}"
+    );
+
+    // Point markers of a list plot's legend follow `Opacity` too.
+    let points = svg_of(
+      r#"ListPlot[{{1, 2}, {2, 3}}, PlotStyle -> Opacity[0.25], PlotLegends -> {"p"}]"#,
+    );
+    assert!(
+      points.contains("<circle") && points.contains(" opacity=\"0.25\""),
+      "{points}"
+    );
+  }
+
   /// `LineLegend[…, LegendLabel -> title]` titles the legend above its
   /// entries.
   #[test]
@@ -311,6 +352,37 @@ fn epilog_reversed_angle_range_is_the_ordered_one() {
       assert_eq!(reversed, ordered, "{head} from {a} to {b}");
     }
   }
+}
+
+/// A clipped `Epilog` `Rectangle` reaching far past the plot range (a
+/// shaded band written up to a height of `100` over a plot topping out at
+/// `1`) is cut down to the range widened by a tenth, the same as one drawn
+/// only that far. Its huge corners used to go into the SVG as is, and a
+/// renderer nesting the plot in another viewport dropped the whole overlay.
+/// A rectangle entirely outside that region draws nothing.
+#[test]
+fn epilog_rectangle_far_past_the_plot_range_is_cut_down() {
+  let far = epilog_shapes("Rectangle[{0, -1}, {0.5, 100}]");
+  let near = epilog_shapes("Rectangle[{0, -1}, {0.5, 1.2}]");
+  assert!(far.contains("<rect "), "{far}");
+  assert_eq!(far, near);
+  // Every side of a rectangle far bigger than the plot stays close to the
+  // canvas (about 3600 x 2250 SVG units here).
+  let wide = epilog_shapes("Rectangle[{-500, -500}, {500, 500}]");
+  let rect = wide.split_once("<rect x=").unwrap().1;
+  let rect = rect.split_once("<rect ").unwrap().1;
+  for attr in ["x", "y", "width", "height"] {
+    let value: f64 = rect
+      .split_once(&format!(" {attr}=\""))
+      .or_else(|| rect.split_once(&format!("{attr}=\"")))
+      .and_then(|(_, rest)| rest.split('"').next())
+      .and_then(|v| v.parse().ok())
+      .unwrap_or_else(|| panic!("no {attr} in {rect}"));
+    assert!(value.abs() < 5000.0, "{attr} = {value} in {rect}");
+  }
+  let outside = epilog_shapes("Rectangle[{2, 2}, {3, 3}]");
+  let drawn = outside.split_once("<g clip-path").unwrap().1;
+  assert!(!drawn.contains("<rect "), "{outside}");
 }
 
 /// An angle range of a full turn or more in an `Epilog` is the whole

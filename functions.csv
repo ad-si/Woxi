@@ -224,7 +224,7 @@ Total,"Sums the elements of a list down to a level spec — AllowedHeads -> All 
 ColorFunction,"Option specifying the color function for visualization",✅,none,2.0,152
 ContourPlot,"Creates a contour plot of a function",✅,pure,1.0,155
 RandomInteger,"Generate random integers — RandomInteger[n] draws from 0 through n so a negative n draws downwards",✅,contextual,6.0,156
-NDSolve,"Solves ordinary differential equations numerically (including vector-valued unknowns solved component-wise and delay equations with constant history and coupled systems compound unknowns and EventLocator events) and 1-D PDEs (unknowns given bare or applied to the domain variables) via the method of lines (piecewise diffusion coefficients in flux form keeping the flux continuous across a jump and removable singularities such as the axis of a radial Laplacian taken in the limit) (systems may mix parabolic groups with groups that only differentiate in the evolution variable) (a second variable that is never differentiated is a parameter sampled on a grid: an ODE family whose equations and initial conditions may depend on it): parabolic (single or coupled reaction-diffusion-convection systems) and hyperbolic (single second-order-in-time wave-type equations even with an implicit mixed space/time derivative on the right) with Dirichlet Neumann or (hyperbolic-only) periodic boundaries; and complex-valued first-order-in-time 1-D PDEs with periodic boundaries (e.g. nonlinear Schroedinger) via a Fourier pseudospectral discretization; and implicit curves given by algebraic equations plus a unit-speed condition on the derivatives traced by arclength continuation",✅,contextual,2.0,157
+NDSolve,"Solves ordinary differential equations numerically (including vector-valued unknowns solved component-wise and delay equations with constant history and coupled systems compound unknowns and EventLocator events) and 1-D PDEs (unknowns given bare or applied to the domain variables) via the method of lines (piecewise diffusion coefficients in flux form keeping the flux continuous across a jump and removable singularities such as the axis of a radial Laplacian taken in the limit) (systems may mix parabolic groups with groups that only differentiate in the evolution variable) (a second variable that is never differentiated is a parameter sampled on a grid: an ODE family whose equations and initial conditions may depend on it): parabolic (single or coupled reaction-diffusion-convection systems) and hyperbolic (single second-order-in-time wave-type equations even with an implicit mixed space/time derivative on the right) with Dirichlet Neumann or (hyperbolic-only) periodic boundaries; and complex-valued first-order-in-time 1-D PDEs with periodic boundaries (e.g. nonlinear Schroedinger) via a Fourier pseudospectral discretization; and implicit curves given by algebraic equations plus a unit-speed condition on the derivatives traced by arclength continuation; and stationary linear second-order PDE systems on a planar region (Element[{x, y}, region]) by finite elements with Lagrange elements of each unknown's InterpolationOrder (e.g. Taylor-Hood Stokes flow) and DirichletCondition boundaries",✅,contextual,2.0,157
 Integers,"Domain symbol representing the set of integers",✅,pure,4.0,158
 Large,"Named size symbol used as option value for ImageSize and Style",✅,pure,6.0,159
 Limit,"Computes the limit of an expression",✅,pure,1.0,160
@@ -466,7 +466,7 @@ WorkingPrecision,"Option for numerical precision",✅,pure,1.0,412
 Hypergeometric2F1,"Gauss hypergeometric function 2F1",✅,pure,1.0,413
 Complement,"Returns elements in first list or association not in the others",✅,pure,1.0,414
 Dashing,"Sets line dashing in graphics; Dashing[None] and Dashing[{}] go back to solid strokes",✅,pure,1.0,416
-StreamPlot,"Creates a streamline plot of a vector field",✅,pure,7.0,416
+StreamPlot,"Creates a streamline plot of a vector field (over ranges or a region Element[{x, y}, region]; BoundaryStyle outlines the region)",✅,pure,7.0,416
 Animate,"Animated version of an expression (stays symbolic in script mode)",✅,unevaluated,6.0,417
 Contours,"Option specifying contour levels in contour plots",✅,none,2.0,418
 ColorSpace,"Option for specifying the color space of images",✅,pure,7.0,419
@@ -894,7 +894,7 @@ ResourceData,"",🚫,,11.0,836
 Subdivide,"Divides a range into equal parts",✅,pure,10.1,837
 FindSequenceFunction,"Finds a formula for an integer sequence using polynomials exponentials and factorials",✅,pure,7.0,839
 ListDensityPlot,"Creates a density plot from a list of values or {x y z} triples",✅,pure,1.0,839
-Play,"Creates a sound object whose amplitude is given by a function of time",✅,None,2.0,840
+Play,"Creates a sound object whose amplitude is given by a function of time (a list of functions gives one channel each, e.g. stereo)",✅,None,2.0,840
 DiscretizeRegion,"Triangle MeshRegion of a planar region (Rectangle/Triangle/Polygon/RegularPolygon/Disk/Annulus/DiskSegment/Parallelepiped)",✅,pure,10.0,841
 ImageMargins,"Option for margins around an image",✅,none,3.0,842
 ContourLabels,"Option for labeling contour lines",✅,none,6.0,843
@@ -3682,7 +3682,7 @@ ContourDetect,"",,,8.0,3737
 Databins,"",🚫,,10.0,3737
 DependentVariables,"",,,5.0,3737
 DiagonalMatrixQ,"True if a (possibly rectangular) matrix has nonzeros only on the k-th diagonal",✅,pure,12.0,3737
-DirichletL,"Dirichlet L-function (Zeta and exact integer-s values)",✅,pure,7.0,3737
+DirichletL,"Dirichlet L-function (exact integer-s values, machine-precision numerics)",✅,pure,7.0,3737
 GeoImage,"",🚫,,11.2,3737
 HatchShading,"",,,12.1,3737
 LongLeftRightArrow,"Operator without built-in meaning displayed infix",✅,pure,3.0,3737
