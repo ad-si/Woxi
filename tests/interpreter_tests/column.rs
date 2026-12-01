@@ -1488,6 +1488,24 @@ mod text_display_face {
     let wide = width_of("Text@Grid[{{Row[{\"MMMM\", \"MMMM\"}]}}]");
     assert!(narrow * 2.0 < wide, "{narrow} vs {wide}");
   }
+
+  #[test]
+  fn text_row_measures_scripts_at_their_reduced_size() {
+    clear_state();
+    let width_of = |code: &str| {
+      svg_width(&interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap())
+    };
+    // A raised exponent is set at 70% of the text size, so the row is
+    // narrower than one spelling the same characters at full size — no
+    // blank left beside the scripted part.
+    let scripted = width_of("Text@Row[{\"v: \", (\" km\")^\"-123\"}]");
+    let flat = width_of("Text@Row[{\"v: \", \" km-123\"}]");
+    assert!(scripted + 5.0 < flat, "{scripted} vs {flat}");
+    // The middle dot of a unit product is a narrow point, not a letter.
+    let dotted = width_of("Text@Row[{\"v: \", \"k\\[CenterDot]s\"}]");
+    let lettered = width_of("Text@Row[{\"v: \", \"kos\"}]");
+    assert!(dotted + 3.0 < lettered, "{dotted} vs {lettered}");
+  }
 }
 
 mod column_item_style_and_size {
