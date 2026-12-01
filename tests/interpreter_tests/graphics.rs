@@ -85277,6 +85277,67 @@ mod row_image_size_box {
     }
   }
 
+  /// Beside spacers and other labels, each picture of labels is only as
+  /// wide as its text (and as tall as the row's box), so a row of
+  /// captions lines its words up after the spacers instead of squeezing
+  /// every label into an `h` × `h` square that cuts it off.
+  #[test]
+  fn pictures_of_labels_beside_other_items_take_their_text_width() {
+    clear_state();
+    let svg = export_svg(
+      "Row[{Spacer[80], Graphics[{Text[Style[\"first caption\", Bold, 12]]}], \
+       Spacer[30], Graphics[{Text[Style[\"second\", 12]]}]}, \
+       ImageSize -> {275, 25}]",
+    );
+    assert_eq!(root_size(&svg), ("275".to_string(), "25".to_string()));
+    let widths: Vec<f64> = svg
+      .match_indices("<svg x=")
+      .map(|(i, _)| {
+        let tag = &svg[i..i + svg[i..].find('>').unwrap()];
+        let w = tag.split("width=\"").nth(1).unwrap();
+        assert!(tag.contains("height=\"25.0\""), "{tag}");
+        w[..w.find('"').unwrap()].parse().unwrap()
+      })
+      .collect();
+    assert_eq!(widths.len(), 2, "{svg}");
+    // A dozen bold 12 pt characters set in roughly 70–90 points, a short
+    // word in a fraction of that.
+    assert!(widths[0] > 60.0 && widths[0] < 100.0, "{widths:?}");
+    assert!(
+      widths[1] > 25.0 && widths[1] < widths[0] * 0.7,
+      "{widths:?}"
+    );
+    assert!(svg.contains(">first caption</text>"), "{svg}");
+    assert!(svg.contains(">second</text>"), "{svg}");
+  }
+
+  /// A label written in inline box notation (as `ToString` of a typeset
+  /// form gives it) is measured by the characters it draws, not by the
+  /// length of its markup, so it does not crowd its neighbors out.
+  #[test]
+  fn a_box_notation_label_is_measured_by_what_it_draws() {
+    clear_state();
+    let svg = export_svg(
+      "Row[{Spacer[80], Graphics[{Text[Style[StringJoin[\"m = \", \
+       ToString[TraditionalForm[NumberForm[41.25, {7, 3}, \
+       NumberPadding -> {\" \", \"0\"}]]]], 12]]}], Spacer[30], \
+       Graphics[{Text[Style[\"other\", 12]]}]}, ImageSize -> {275, 25}]",
+    );
+    let first = svg.find("<svg x=\"80.0\"").expect("first label picture");
+    let tag = &svg[first..first + svg[first..].find('>').unwrap()];
+    let w: f64 = tag
+      .split("width=\"")
+      .nth(1)
+      .unwrap()
+      .split('"')
+      .next()
+      .unwrap()
+      .parse()
+      .unwrap();
+    assert!(w > 40.0 && w < 100.0, "{tag}");
+    assert!(svg.contains(">other</text>"), "{svg}");
+  }
+
   /// In a notebook `Column` such a row takes only the strip it names.
   #[test]
   fn a_sized_row_in_a_column_takes_only_its_strip() {

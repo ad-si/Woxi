@@ -48740,6 +48740,75 @@ fn graphics_content_is_text_only(content: &Expr) -> bool {
   walk(content, &mut texts) && texts > 0
 }
 
+/// The room a picture of labels alone leaves on either side of its widest
+/// label, in points.
+const TEXT_ONLY_PICTURE_MARGIN: f64 = 1.0;
+
+/// How wide the widest label of a text-only `Graphics` content (see
+/// [`graphics_content_is_text_only`]) sets, in points: each `Text` at the
+/// size and weight its `Style` wrappers give it, or at the picture's
+/// default label size.
+fn text_only_graphics_label_width(content: &Expr) -> f64 {
+  fn styled(args: &[Expr], size: f64, bold: bool) -> (f64, bool) {
+    let (b, _, _, fs) =
+      crate::functions::chart::parse_style_directive_args(&args[1..]);
+    (fs.unwrap_or(size), bold || b)
+  }
+  fn label_width(e: &Expr, size: f64, bold: bool) -> f64 {
+    match e {
+      Expr::FunctionCall { name, args }
+        if is_style_wrapper(name) && !args.is_empty() =>
+      {
+        let (size, bold) = styled(args, size, bold);
+        label_width(&args[0], size, bold)
+      }
+      other => {
+        let scale = if bold {
+          crate::functions::plot_padding::BOLD_WIDTH_SCALE
+        } else {
+          1.0
+        };
+        // Inline box notation (`\!\(\*FormBox[…]\)`, as `ToString` of a
+        // typeset form gives) is measured by the characters it draws.
+        let drawn = match other {
+          Expr::String(text)
+            if text.contains(crate::functions::string_ast::BOX_START)
+              || text.contains("\\!\\(") =>
+          {
+            let cs: Vec<char> = normalize_box_markers(text).chars().collect();
+            Expr::String(
+              parse_box_units(&cs).iter().map(box_expr_to_plain).collect(),
+            )
+          }
+          _ => other.clone(),
+        };
+        text_display_width(&drawn, size) * scale
+      }
+    }
+  }
+  fn walk(e: &Expr, size: f64, bold: bool) -> f64 {
+    match e {
+      Expr::List(items) => items
+        .iter()
+        .map(|i| walk(i, size, bold))
+        .fold(0.0, f64::max),
+      Expr::FunctionCall { name, args }
+        if name == "Text" && !args.is_empty() =>
+      {
+        label_width(&args[0], size, bold)
+      }
+      Expr::FunctionCall { name, args }
+        if is_style_wrapper(name) && !args.is_empty() =>
+      {
+        let (size, bold) = styled(args, size, bold);
+        walk(&args[0], size, bold)
+      }
+      _ => 0.0,
+    }
+  }
+  walk(content, GRAPHICS_TEXT_FONT_SIZE, false)
+}
+
 /// The arguments of a `Row[items, …, ImageSize -> {w, h}]` whose
 /// automatically sized pictures are redrawn to fit that `w` × `h` box, as
 /// a `Pane` of that size fits its picture, together with the box. A
@@ -48781,7 +48850,6 @@ fn row_pictures_fitted_to_box(args: &[Expr]) -> Option<(Vec<Expr>, f64, f64)> {
         _ => None,
       };
       let shapeless = pane_picture_is_auto_sized(item)
-        && items.len() == 1
         && picture_args.is_some_and(|pargs| {
           pargs.first().is_some_and(graphics_content_is_text_only)
             && !pargs
@@ -48792,10 +48860,21 @@ fn row_pictures_fitted_to_box(args: &[Expr]) -> Option<(Vec<Expr>, f64, f64)> {
         });
       let redrawn = if shapeless {
         picture_args.map(|pargs| {
+          // Alone in the row, the labels take the whole box; beside other
+          // items, each picture is only as wide as its labels set, the
+          // way a `Row` of captions lines its words up after spacers.
+          let picture_w = if items.len() == 1 {
+            width
+          } else {
+            (text_only_graphics_label_width(&pargs[0])
+              + 2.0 * TEXT_ONLY_PICTURE_MARGIN)
+              .ceil()
+              .min(width)
+          };
           let mut new_args = pargs.to_vec();
           new_args.push(rule_expr(
             id_expr("ImageSize"),
-            Expr::List(vec![Expr::Real(width), Expr::Real(height)].into()),
+            Expr::List(vec![Expr::Real(picture_w), Expr::Real(height)].into()),
           ));
           call("Graphics", new_args)
         })
