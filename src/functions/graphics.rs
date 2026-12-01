@@ -69300,6 +69300,77 @@ pub fn apply_manipulate_button_action(
   }
 }
 
+/// The outcome of a Manipulate button action run by
+/// `run_manipulate_button_action`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ButtonActionRun {
+  /// The variables the action left changed when it finished, as
+  /// `(name, InputForm source)`.
+  pub updated: Vec<(String, String)>,
+  /// One step per `Pause` the action reached, in order. Each step's `state`
+  /// holds only the variables that changed since the previous step (since
+  /// the bindings for the first one), so a front end replaying the steps
+  /// leaves alone a control the user moved meanwhile.
+  pub frames: Vec<crate::PauseFrame>,
+}
+
+/// Run a Manipulate button action the way a notebook front end runs a
+/// `Method -> "Queued"` button: every `Pause` in it is recorded as a timed
+/// step (with the variables shown at that point and the sound emitted since
+/// the previous step) instead of blocking, so the host can replay the steps
+/// on its own timer and show what the action displays while it waits — a
+/// quiz that reveals its answer for a few seconds and then clears it.
+///
+/// A loop that only a second button can end (`While[play, …; Pause[1]]`)
+/// is cut off once the recording budget is spent (see
+/// `crate::MAX_RECORDED_PAUSES`); its last recorded step is then the state
+/// it finishes in.
+pub fn run_manipulate_button_action(
+  bindings: &[(String, String)],
+  action: &str,
+) -> ButtonActionRun {
+  let names: Vec<String> = bindings.iter().map(|(n, _)| n.clone()).collect();
+  let (updated, frames, truncated) =
+    crate::with_pause_recording(&names, || {
+      apply_manipulate_button_action(bindings, action)
+    });
+  let mut previous: Vec<(String, String)> = bindings.to_vec();
+  let mut diffed = Vec::with_capacity(frames.len());
+  for mut frame in frames {
+    let full = std::mem::take(&mut frame.state);
+    frame.state = changed_values(&previous, &full);
+    previous = full;
+    diffed.push(frame);
+  }
+  // An aborted run reports nothing; it finishes where its last step was.
+  let updated = if diffed.is_empty() {
+    updated
+  } else if truncated {
+    Vec::new()
+  } else {
+    changed_values(&previous, &updated)
+  };
+  ButtonActionRun {
+    updated,
+    frames: diffed,
+  }
+}
+
+/// The entries of `current` whose value differs from (or is missing in)
+/// `previous`.
+fn changed_values(
+  previous: &[(String, String)],
+  current: &[(String, String)],
+) -> Vec<(String, String)> {
+  current
+    .iter()
+    .filter(|(name, value)| {
+      !previous.iter().any(|(n, v)| n == name && v == value)
+    })
+    .cloned()
+    .collect()
+}
+
 /// Read the current value of each named Manipulate variable, as InputForm.
 ///
 /// Called inside the scope the body was just evaluated in, so it reports

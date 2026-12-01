@@ -2237,12 +2237,21 @@ impl WoxiStudio {
         // freezes. Only a tick generated *after* the previous advance
         // finished advances the animation; backlogged ones are dropped.
         if animation_tick_is_fresh(tick_at, self.last_anim_advance) {
-          for editor in &mut self.cell_editors {
+          // A paused button action's step can bring the sound emitted
+          // before it; play it once the widgets are advanced.
+          let mut sounds = Vec::new();
+          for (cell_idx, editor) in self.cell_editors.iter_mut().enumerate() {
             if let Some(state) = editor.manipulate_state.as_mut()
               && state.wants_tick()
             {
               state.tick();
+              if let Some(audio) = state.emitted_sound.take() {
+                sounds.push((cell_idx, audio));
+              }
             }
+          }
+          for (cell_idx, audio) in sounds {
+            self.play_emitted_sound(cell_idx, &audio);
           }
           self.last_anim_advance = Some(std::time::Instant::now());
         }
