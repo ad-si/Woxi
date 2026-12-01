@@ -8933,12 +8933,27 @@ fn picture_slider_width(options: &[Expr], default: f64) -> f64 {
 /// Width in pixels a slider's `ImageSize` option asks for: a number, the
 /// width of a `{w, h}` pair, or a named size. `None` without a usable one.
 fn slider_image_width(options: &[Expr]) -> Option<f64> {
+  slider_image_length(options, ControlOrientation::Horizontal)
+}
+
+/// Length in pixels a slider's `ImageSize` option asks for along its
+/// track: a number, a named size, or of a `{w, h}` pair the width for a
+/// horizontal slider and the height for a `VerticalSlider`. `None` without
+/// a usable one.
+fn slider_image_length(
+  options: &[Expr],
+  orientation: ControlOrientation,
+) -> Option<f64> {
   let size = options.iter().find_map(|o| match option_kv(o) {
     Some(("ImageSize", value)) => evaluate_expr_to_expr(value).ok(),
     _ => None,
   });
+  let along = match orientation {
+    ControlOrientation::Horizontal => 0,
+    ControlOrientation::Vertical => 1,
+  };
   let width = match &size {
-    Some(Expr::List(dims)) if !dims.is_empty() => expr_to_f64(&dims[0]),
+    Some(Expr::List(dims)) if dims.len() > along => expr_to_f64(&dims[along]),
     Some(Expr::Identifier(name)) => match name.as_str() {
       "Tiny" => Some(50.0),
       "Small" => Some(100.0),
@@ -53872,6 +53887,15 @@ impl ManipulateControl {
     }
   }
 
+  /// The direction a slider control's track runs: vertical only for a
+  /// `ControlType -> VerticalSlider` continuous control.
+  pub fn orientation(&self) -> ControlOrientation {
+    match self {
+      Self::Continuous { orientation, .. } => *orientation,
+      _ => ControlOrientation::Horizontal,
+    }
+  }
+
   /// The key a `PaneSelector` pane's visibility condition is filed under in
   /// `ManipulateSpec::control_visible`: the bound variable name, or — for a
   /// static text row, which binds none — a key derived from its label so the
@@ -54136,8 +54160,9 @@ pub struct ManipulateSpec {
   /// Per-control slider widths in pixels, as `(control name, width)`:
   /// `{{w, 1, "width"}, 0, 2, ImageSize -> Tiny}` draws a short slider
   /// instead of one stretched over the panel, which is what lets a `Row`
-  /// of several such controls fit on one line. Only specs whose
-  /// `ImageSize` names a width appear (see [`slider_image_width`]).
+  /// of several such controls fit on one line. For a `VerticalSlider` the
+  /// entry is the track's length (its height). Only specs whose
+  /// `ImageSize` names a size appear (see [`slider_image_length`]).
   pub control_image_widths: Vec<(String, f64)>,
   /// Per-control `ControlPlacement -> Top | Bottom | Left | Right`, as
   /// `(control name, side)`: `{{n, 3, "sides"}, {3, 4, 5}, ControlPlacement
@@ -56308,7 +56333,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
         }
         if let Expr::List(items) = &spec
           && !c.name().is_empty()
-          && let Some(width) = slider_image_width(items)
+          && let Some(width) = slider_image_length(items, c.orientation())
         {
           control_image_widths.retain(|(n, _)| n != c.name());
           control_image_widths.push((c.name().to_string(), width));

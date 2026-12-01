@@ -1698,8 +1698,9 @@ pub struct ManipulateState {
   /// `Setter` painted `Background -> Dynamic[If[ready, LightGreen, None]]`
   /// turns plain once `ready` is cleared). Parallel to `controls`.
   pub control_face: Vec<Option<(f64, f64, f64)>>,
-  /// The slider width (px) each control's `ImageSize` option asks for,
-  /// parallel to `controls`; `None` lets the slider fill its line. See
+  /// The slider width (px) each control's `ImageSize` option asks for
+  /// (for a `VerticalSlider`, its track length), parallel to `controls`;
+  /// `None` lets a horizontal slider fill its line. See
   /// `woxi::functions::graphics::ManipulateSpec::control_image_widths`.
   pub control_width: Vec<Option<f32>>,
   /// Per-control visibility condition (InputForm code), parallel to
@@ -14769,6 +14770,38 @@ mod slider_image_size_tests {
         ("n", Some(120.0)),
         ("m", Some(90.0)),
         ("p", None),
+      ]
+    );
+  }
+
+  /// A `VerticalSlider`'s `ImageSize` sets the length of its track: the
+  /// height of a `{w, h}` pair (a horizontal slider takes the width), or a
+  /// named or scalar size as is; without one there is no fixed length.
+  #[test]
+  fn vertical_slider_image_size_sets_the_track_length() {
+    let state = build(
+      r#"Manipulate[{u, v, w, x},
+        {{u, 3, "pair"}, 1, 9, 1, ControlType -> VerticalSlider,
+          ImageSize -> {20, 150}},
+        {{v, 3, "named"}, 1, 9, 1, ControlType -> VerticalSlider,
+          ImageSize -> Small},
+        {{w, 3, "plain"}, 1, 9, 1, ControlType -> VerticalSlider},
+        {{x, 3, "flat"}, 1, 9, 1, ImageSize -> {150, 20}}]"#,
+    );
+    assert_eq!(state.error, None, "build must not report an error");
+    let widths: Vec<(&str, Option<f32>)> = state
+      .controls
+      .iter()
+      .zip(&state.control_width)
+      .map(|(c, w)| (c.name(), *w))
+      .collect();
+    assert_eq!(
+      widths,
+      vec![
+        ("u", Some(150.0)),
+        ("v", Some(100.0)),
+        ("w", None),
+        ("x", Some(150.0)),
       ]
     );
   }
