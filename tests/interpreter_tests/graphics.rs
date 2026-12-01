@@ -76415,6 +76415,70 @@ mod list_plot_wl15_ranges {
     }
   }
 
+  /// A `GridLines` side given as a function (a named one or a pure
+  /// function) is applied to the plot range's `min` and `max` and rules the
+  /// positions it gives. Regression: a function spec drew no lines at all.
+  #[test]
+  fn grid_line_functions_are_applied_to_the_plot_range() {
+    let svg = export_svg(
+      "gx[a_, b_] := Table[{i, Red}, {i, Ceiling[a], Floor[b]}]; \
+       Graphics[Disk[{2, 2}, 1], PlotRange -> {{0, 4}, {0, 4}}, \
+       GridLines -> {gx, Table[{i, Blue}, {i, Ceiling[#1], Floor[#2]}] &}]",
+    );
+    let attr = |l: &str, name: &str| {
+      l.split(&format!(" {name}=\""))
+        .nth(1)
+        .and_then(|t| t.split('"').next())
+        .map(str::to_string)
+    };
+    let colored = |color: &str| -> Vec<String> {
+      svg
+        .lines()
+        .filter(|l| l.starts_with("<line ") && l.contains(color))
+        .map(str::to_string)
+        .collect()
+    };
+    let red = colored("rgb(255,0,0)");
+    let blue = colored("rgb(0,0,255)");
+    assert_eq!(red.len(), 5, "x = 0 .. 4: {svg}");
+    assert!(red.iter().all(|l| attr(l, "x1") == attr(l, "x2")), "{svg}");
+    assert_eq!(blue.len(), 5, "y = 0 .. 4: {svg}");
+    assert!(blue.iter().all(|l| attr(l, "y1") == attr(l, "y2")), "{svg}");
+  }
+
+  /// A `FrameTicks` edge given as a function is applied to that edge's
+  /// range and labels the edge with the ticks it gives, rather than the
+  /// automatic ones.
+  #[test]
+  fn frame_tick_functions_are_applied_to_the_edge_range() {
+    let svg = export_svg(
+      "tk[a_, b_] := Table[{i + 0.5, \"L\" <> ToString[i]}, \
+       {i, Ceiling[a], Floor[b] - 1}]; \
+       Graphics[Disk[{2, 2}, 1], PlotRange -> {{0, 4}, {0, 4}}, \
+       Frame -> True, FrameTicks -> {{tk, None}, {None, None}}]",
+    );
+    for label in ["L0", "L1", "L2", "L3"] {
+      assert!(svg.contains(&format!(">{label}</text>")), "{label}: {svg}");
+    }
+    // No automatic numeric labels remain on the left edge.
+    assert!(!svg.contains(">0</text>"), "{svg}");
+    assert!(!svg.contains(">1</text>"), "{svg}");
+  }
+
+  /// A `Ticks` side given as a pure function labels that axis with the
+  /// ticks it gives over the axis range.
+  #[test]
+  fn tick_functions_are_applied_to_the_axis_range() {
+    let svg = export_svg(
+      "Graphics[Disk[{2, 2}, 1], PlotRange -> {{0, 4}, {0, 4}}, \
+       Axes -> True, Ticks -> {{1, 2}, \
+       Table[{i, \"T\" <> ToString[i]}, {i, Ceiling[#1], Floor[#2]}] &}]",
+    );
+    for label in ["T1", "T2", "T3", "T4"] {
+      assert!(svg.contains(&format!(">{label}</text>")), "{label}: {svg}");
+    }
+  }
+
   #[test]
   fn directive_entries_of_plot_style_are_per_dataset() {
     // A lone dataset takes the first Directive; bare directives combine.
