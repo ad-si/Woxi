@@ -793,6 +793,24 @@ mod arithmetic {
       );
     }
 
+    // System symbols (`N`, `D`, `Sin`, `Plot`) are ordered in a sum by name
+    // like any other symbol: case-insensitively, the lowercase letter first
+    // on a tie, as `Sort` orders them.
+    #[test]
+    fn system_symbols_order_by_name_in_a_sum() {
+      assert_eq!(interpret("N - n").unwrap(), "-n + N");
+      assert_eq!(interpret("D + d").unwrap(), "d + D");
+      assert_eq!(interpret("Sin + a").unwrap(), "a + Sin");
+      assert_eq!(interpret("Plus[z, Sin]").unwrap(), "Sin + z");
+      assert_eq!(interpret("Plot + a").unwrap(), "a + Plot");
+      assert_eq!(interpret("x + N + Pi").unwrap(), "N + Pi + x");
+      assert_eq!(interpret("k*(N - n)*n").unwrap(), "k*n*(-n + N)");
+      assert_eq!(
+        interpret("FullForm[N - n] // ToString").unwrap(),
+        "Plus[Times[-1, n], N]"
+      );
+    }
+
     // Same symbolic monomial with different numeric coefficients orders by
     // coefficient ascending — wolframscript-verified.
     #[test]
