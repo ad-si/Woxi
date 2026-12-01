@@ -8781,10 +8781,8 @@ traversal/shortest path, and the `Level`/`Edge` flags of
 order, face order and orientation of `PolyhedronData[{"Prism", n}, …]` are a
 guess; `"InsphereRadius"`/`"Midradius"` report `Missing["NotApplicable"]`.
 
-The coordinates of `PolyhedronData[{"Dodecahedron", "C3"}, …]` were recovered
-from the numeric values a Demonstration saved with its definitions, so the
-values match but the printed exact forms (`(Sqrt[3] + Sqrt[15])/4`, …) are a
-guess. Its `"Name"`, `"StandardName"` and other non-geometric properties are
+The coordinates of `PolyhedronData[{"Dodecahedron", "C3"}, …]` are
+wolframscript's own exact forms (verified). Its `"Name"`, `"StandardName"` and other non-geometric properties are
 those of the plain `"Dodecahedron"`, and orientations of other solids are not
 known.
 
