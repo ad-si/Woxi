@@ -19781,8 +19781,26 @@ pub(crate) fn resolve_indirect_plot_body(
     && after == vars.len()
     && !crate::syntax::expr_to_string(&evaluated)
       .eq(&crate::syntax::expr_to_string(body));
-  (after > before || changed_in_full).then_some(evaluated)
+  // The symbolic pass must not change what the held body computes: a body
+  // like `f @@ g[x, y]` with `g` returning `If[r <= 1, {…}, None]` turns
+  // into `f[r <= 1, {…}, None]` while the variables are symbolic, which is
+  // never numeric, whereas each sample of the held body evaluates the `If`
+  // first and applies `f` to the chosen branch.
+  let agrees = || {
+    INDIRECT_BODY_PROBES.iter().all(|probe| {
+      let point: Vec<(&str, f64)> =
+        vars.iter().copied().zip(probe.iter().copied()).collect();
+      symbolic_body_agrees_at(body, &evaluated, &point)
+    })
+  };
+  ((after > before || changed_in_full) && agrees()).then_some(evaluated)
 }
+
+/// Generic points (one coordinate per plot variable) at which
+/// [`resolve_indirect_plot_body`] checks that the symbolically evaluated
+/// body still computes what the held body does.
+const INDIRECT_BODY_PROBES: [[f64; 3]; 2] =
+  [[0.3127, 0.2219, 0.4373], [-0.5413, 0.1789, -0.2671]];
 
 /// Flatten a single function or a (possibly nested) list of functions into
 /// individual curve bodies. Wolfram flattens nested lists into individual

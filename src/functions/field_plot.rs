@@ -445,6 +445,10 @@ struct DensityContourOptions {
   contour_shading_colors: Vec<(u8, u8, u8)>,
   /// `Mesh -> n`: how many mesh lines each mesh function contributes.
   mesh: Option<usize>,
+  /// `Mesh -> {m1, m2, …}`: the lines of each mesh function in turn, a
+  /// count of evenly spaced lines or the explicit levels. Empty when `Mesh`
+  /// is a single count shared by every mesh function.
+  mesh_per_function: Vec<MeshLines>,
   /// `MeshFunctions -> {f1, …}`: the functions whose level curves the
   /// mesh lines are. Empty means the coordinates themselves.
   mesh_functions: Vec<Expr>,
@@ -739,6 +743,7 @@ fn parse_density_contour_options(
   let mut contour_shading = true;
   let mut contour_shading_colors = Vec::new();
   let mut mesh: Option<usize> = None;
+  let mut mesh_per_function: Vec<MeshLines> = Vec::new();
   let mut mesh_functions: Vec<Expr> = Vec::new();
   let mut mesh_style = None;
   let mut contour_style = None;
@@ -848,6 +853,18 @@ fn parse_density_contour_options(
           Expr::Identifier(v) if v == "None" || v == "False" => mesh = None,
           Expr::Identifier(v) if v == "All" || v == "Automatic" => {
             mesh = Some(10);
+          }
+          // `Mesh -> {5, 23}` gives the first mesh function five lines and
+          // the second 23; `Mesh -> {{0.2, 0.5}}` gives the levels.
+          Expr::List(items) => {
+            let specs: Option<Vec<MeshLines>> =
+              items.iter().map(MeshLines::parse).collect();
+            if let Some(specs) = specs
+              && specs.iter().any(MeshLines::draws_any)
+            {
+              mesh = Some(1);
+              mesh_per_function = specs;
+            }
           }
           _ => {}
         },
@@ -975,6 +992,7 @@ fn parse_density_contour_options(
     contour_shading,
     contour_shading_colors,
     mesh,
+    mesh_per_function,
     mesh_functions,
     mesh_style,
     contour_style,
@@ -3238,6 +3256,40 @@ fn chain_segments_scaled(
 
 /// Draw contour lines for the given levels as thin dark polylines.
 #[allow(clippy::too_many_arguments)]
+/// The lines one mesh function contributes under `Mesh -> {…}`.
+#[derive(Debug, Clone)]
+enum MeshLines {
+  /// `n` evenly spaced lines between the function's extreme values.
+  Count(usize),
+  /// Lines at the listed values.
+  Levels(Vec<f64>),
+}
+
+impl MeshLines {
+  fn parse(e: &Expr) -> Option<Self> {
+    match e {
+      Expr::Integer(n) if *n >= 0 => Some(Self::Count(*n as usize)),
+      Expr::Identifier(v) if v == "None" => Some(Self::Count(0)),
+      Expr::Identifier(v) if v == "All" || v == "Automatic" => {
+        Some(Self::Count(10))
+      }
+      Expr::List(levels) => levels
+        .iter()
+        .map(crate::functions::graphics::expr_to_f64)
+        .collect::<Option<Vec<f64>>>()
+        .map(Self::Levels),
+      _ => None,
+    }
+  }
+
+  fn draws_any(&self) -> bool {
+    match self {
+      Self::Count(n) => *n > 0,
+      Self::Levels(levels) => !levels.is_empty(),
+    }
+  }
+}
+
 /// One mesh function's samples over the plot grid, with the levels its
 /// mesh lines are drawn at.
 struct MeshGrid {
@@ -3339,7 +3391,7 @@ fn sample_mesh_grid(
   x_max: f64,
   y_min: f64,
   y_max: f64,
-  count: usize,
+  lines: &MeshLines,
   region_mask: Option<RegionMask>,
 ) -> Option<MeshGrid> {
   let n = FIELD_GRID + 1;
@@ -3379,12 +3431,17 @@ fn sample_mesh_grid(
       }
     }
   }
-  if !v_min.is_finite() || !v_max.is_finite() || v_max <= v_min {
-    return None;
-  }
-  // `Mesh -> n` draws n lines *between* the edges of the value range.
-  let step = (v_max - v_min) / (count as f64 + 1.0);
-  let levels = (1..=count).map(|k| v_min + k as f64 * step).collect();
+  let levels = match lines {
+    MeshLines::Levels(levels) => levels.clone(),
+    MeshLines::Count(count) => {
+      if !v_min.is_finite() || !v_max.is_finite() || v_max <= v_min {
+        return None;
+      }
+      // `Mesh -> n` draws n lines *between* the edges of the value range.
+      let step = (v_max - v_min) / (*count as f64 + 1.0);
+      (1..=*count).map(|k| v_min + k as f64 * step).collect()
+    }
+  };
   Some(MeshGrid { grid, levels })
 }
 
@@ -3402,6 +3459,12 @@ fn sample_mesh_grids(
   let Some(count) = opts.mesh.filter(|&c| c > 0) else {
     return Vec::new();
   };
+  // Without a list, every mesh function draws the same count of lines; with
+  // `Mesh -> {m1, m2, …}` the i-th function draws `mi` (none past the list).
+  let lines_of = |i: usize| match opts.mesh_per_function.as_slice() {
+    [] => Some(MeshLines::Count(count)),
+    specs => specs.get(i).filter(|s| s.draws_any()).cloned(),
+  };
   let functions: Vec<Expr> = if opts.mesh_functions.is_empty() {
     vec![
       Expr::Identifier(xvar.to_string()),
@@ -3412,7 +3475,8 @@ fn sample_mesh_grids(
   };
   functions
     .iter()
-    .filter_map(|f| {
+    .enumerate()
+    .filter_map(|(i, f)| {
       sample_mesh_grid(
         f,
         xvar,
@@ -3421,7 +3485,7 @@ fn sample_mesh_grids(
         x_max,
         y_min,
         y_max,
-        count,
+        &lines_of(i)?,
         Some(region_mask),
       )
     })

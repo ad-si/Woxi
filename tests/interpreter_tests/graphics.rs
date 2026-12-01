@@ -33436,6 +33436,29 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       ));
     }
 
+    /// A body that applies a function to a helper's `If` result (`h @@
+    /// polar[x, y]`, the helper returning a coordinate pair inside the unit
+    /// disk and `None` outside) is sampled as written: each sample picks
+    /// the `If` branch before `h` is applied. The symbolic pre-pass used to
+    /// replace the body by `h[r <= 1, {…}, None]`, which is never numeric,
+    /// leaving an empty plot.
+    #[test]
+    fn contour_plot_applies_function_to_conditional_helper_per_sample() {
+      for wrap in ["Identity", "N"] {
+        let svg = export_svg(&format!(
+          "polar[x_, y_] := With[{{r = Sqrt[x^2 + y^2]}}, \
+           If[r <= 1, {{ArcTan[x, y], r}}, None]]; \
+           h[a_, b_] := a + b; \
+           ContourPlot[{wrap}[h @@ polar[x, y]], {{x, -1, 1}}, {{y, -1, 1}}]"
+        ));
+        assert!(
+          svg.contains("<polyline") || svg.contains("<path"),
+          "expected contour lines for wrap {wrap:?}, got: {}",
+          &svg[..svg.len().min(200)]
+        );
+      }
+    }
+
     /// `ContourPlot[lhs == rhs, …]` draws the equation's implicit curve
     /// (the zero contour of `lhs - rhs`) instead of an empty plot.
     #[test]
@@ -38045,6 +38068,34 @@ ParametricPlot[f[t], {t, 0, 1}]]",
          ContourShading -> None, Contours -> 1, Mesh -> 4]",
       );
       assert_eq!(count(&default_mesh), count(&plain) + 8, "{default_mesh}");
+    }
+
+    /// `Mesh -> {m1, m2, …}` gives each mesh function its own lines: a
+    /// count of evenly spaced lines, or a list of explicit levels.
+    #[test]
+    fn contour_plot_mesh_list_sets_lines_per_mesh_function() {
+      let plain = export_svg(
+        "ContourPlot[x^2 + y^2, {x, -1, 1}, {y, -1, 1}, \
+         ContourShading -> None, Contours -> 1]",
+      );
+      let count = |svg: &str| svg.matches("<polyline points=\"").count();
+      let meshed = |mesh: &str| {
+        export_svg(&format!(
+          "ContourPlot[x^2 + y^2, {{x, -1, 1}}, {{y, -1, 1}}, \
+           ContourShading -> None, Contours -> 1, Mesh -> {mesh}, \
+           MeshFunctions -> {{10 #1 &, 10 #2 &}}]"
+        ))
+      };
+      for (mesh, lines) in [
+        ("{3, 5}", 8),
+        ("{0, 4}", 4),
+        ("{None, 2}", 2),
+        ("{{-5, 0, 5}, 2}", 5),
+        ("{{0}}", 1),
+      ] {
+        let svg = meshed(mesh);
+        assert_eq!(count(&svg), count(&plain) + lines, "{mesh}: {svg}");
+      }
     }
 
     /// A mesh function's third argument is the plotted value, so
