@@ -2068,6 +2068,39 @@ mod tests {
       );
     }
 
+    /// A `Graphics`/`Graphics3D` title whose `Row` (or a `Column` of such
+    /// rows) leads with a small inline color swatch draws the swatch and
+    /// its text as a nested picture, instead of an empty title line.
+    #[test]
+    fn graphics_plot_label_rows_with_inline_swatches() {
+      for head in ["Graphics[{Disk[]}", "Graphics3D[{Sphere[]}"] {
+        for label in [
+          r#"Row[{Graphics[{Red, Disk[]}, ImageSize -> 10], " a = ", 1.5}]"#,
+          r#"Column[{
+               Row[{Graphics[{Red, Disk[]}, ImageSize -> 10], " a = ", 1.5}],
+               Row[{Graphics[{Blue, Disk[]}, ImageSize -> 10], " b = ", 2}]}]"#,
+        ] {
+          let svg = woxi::interpret(&format!(
+            "ExportString[{head}, PlotLabel -> {label}], \"SVG\"]"
+          ))
+          .expect("interpret should succeed");
+          assert!(svg.contains("a = "), "{head} {label}: text missing");
+          assert!(
+            svg.contains("rgb(255,0,0)"),
+            "{head} {label}: red swatch missing"
+          );
+          if label.starts_with("Column") {
+            assert!(svg.contains("b = "), "{head}: second line missing");
+            assert!(
+              svg.contains("rgb(0,0,255)"),
+              "{head}: blue swatch missing"
+            );
+          }
+          assert!(!svg.contains("ImageSize"), "Graphics source leaked");
+        }
+      }
+    }
+
     /// `Show[plot, ListPlot[{{x, y}}]]` with `PlotRange -> All` on the plot
     /// spans the shown data: the lone marker point does not widen the range
     /// to its own 0..2x default.

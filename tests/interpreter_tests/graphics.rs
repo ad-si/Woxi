@@ -13956,8 +13956,8 @@ mod plot3d {
     }
 
     #[test]
-    fn plot_label_inline_swatch_graphic_is_a_colored_dot() {
-      for color in ["Red", "Blue"] {
+    fn plot_label_inline_swatch_graphic_is_drawn_inline() {
+      for (color, rgb) in [("Red", "rgb(255,0,0)"), ("Blue", "rgb(0,0,255)")] {
         let svg = export_svg(&format!(
           "Graphics3D[Sphere[], PlotLabel -> Row[{{Graphics[{{{color}, Disk[]}}, ImageSize -> 10], \" x\"}}]]"
         ));
@@ -13966,8 +13966,8 @@ mod plot3d {
           "inline swatch must not leak as source text:\n{svg}"
         );
         assert!(
-          svg.contains("\u{25CF}</tspan> x"),
-          "inline swatch should typeset as a dot:\n{svg}"
+          svg.contains(rgb) && svg.contains("> x<"),
+          "inline swatch should be drawn beside the text:\n{svg}"
         );
       }
     }
