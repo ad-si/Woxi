@@ -168,7 +168,7 @@ mod column_visual_mode {
       let svg = export_svg(&column);
       assert!(svg.starts_with("<svg width=\"140\""), "{column}: {svg}");
       let lines = svg_texts(&svg);
-      assert!(lines.len() >= 4, "{column}: {svg}");
+      assert!(lines.len() >= 3, "{column}: {svg}");
       // A line starts with no space left over from the break.
       assert!(lines.iter().all(|l| !l.starts_with(' ')), "{column}: {svg}");
       assert!(lines.iter().any(|l| l.contains("second value.")), "{svg}");

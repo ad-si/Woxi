@@ -47733,7 +47733,14 @@ fn column_layout_svg(
   if args.is_empty() {
     return None;
   }
-  let wrapped = wrap_fixed_width_column_text(args);
+  // Items told apart as text or pictures were drawn by the caller, which
+  // already broke their text to the column's width (and restated its
+  // `ItemSize` in ems of 14 pt text, which must not be done twice).
+  let wrapped = if text_items.is_none() {
+    wrap_fixed_width_column_text(args)
+  } else {
+    None
+  };
   let args = wrapped.as_deref().unwrap_or(args);
 
   // Extract items from the first argument (must be a List)
