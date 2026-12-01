@@ -515,12 +515,24 @@ const ARROWHEAD_SHAPE: [(f64, f64); 13] = [
 const ARROWHEAD_NOTCH: f64 = 0.90770;
 
 /// The screen polygon of Wolfram's default arrowhead: its tip at `tip`,
-/// pointing along the unit vector `dir`, `head_len` pixels long. A 3D
-/// line `Arrow` draws this same flat head, turned to face the viewer.
+/// pointing along the unit vector `dir`, `head_len` pixels long.
 pub(crate) fn default_arrowhead_polygon(
   tip: (f64, f64),
   dir: (f64, f64),
   head_len: f64,
+) -> Vec<(f64, f64)> {
+  stretched_arrowhead_polygon(tip, dir, head_len, head_len)
+}
+
+/// Wolfram's default arrowhead outline, `along` pixels long and `side`
+/// head lengths wide: the outline of a 3D line `Arrow`'s cone-shaped
+/// head, which keeps its width on screen but is foreshortened along an
+/// arrow slanting toward or away from the viewer.
+pub(crate) fn stretched_arrowhead_polygon(
+  tip: (f64, f64),
+  dir: (f64, f64),
+  along_len: f64,
+  side_len: f64,
 ) -> Vec<(f64, f64)> {
   let (hx, hy) = dir;
   // `(px, py)` is the screen normal to the right of the direction.
@@ -529,8 +541,8 @@ pub(crate) fn default_arrowhead_polygon(
     .chain(ARROWHEAD_SHAPE.iter().copied())
     .map(|(along, side)| {
       (
-        tip.0 + (hx * along + px * side) * head_len,
-        tip.1 + (hy * along + py * side) * head_len,
+        tip.0 + hx * along * along_len + px * side * side_len,
+        tip.1 + hy * along * along_len + py * side * side_len,
       )
     })
     .collect()
@@ -48728,6 +48740,75 @@ fn graphics_content_is_text_only(content: &Expr) -> bool {
   walk(content, &mut texts) && texts > 0
 }
 
+/// The room a picture of labels alone leaves on either side of its widest
+/// label, in points.
+const TEXT_ONLY_PICTURE_MARGIN: f64 = 1.0;
+
+/// How wide the widest label of a text-only `Graphics` content (see
+/// [`graphics_content_is_text_only`]) sets, in points: each `Text` at the
+/// size and weight its `Style` wrappers give it, or at the picture's
+/// default label size.
+fn text_only_graphics_label_width(content: &Expr) -> f64 {
+  fn styled(args: &[Expr], size: f64, bold: bool) -> (f64, bool) {
+    let (b, _, _, fs) =
+      crate::functions::chart::parse_style_directive_args(&args[1..]);
+    (fs.unwrap_or(size), bold || b)
+  }
+  fn label_width(e: &Expr, size: f64, bold: bool) -> f64 {
+    match e {
+      Expr::FunctionCall { name, args }
+        if is_style_wrapper(name) && !args.is_empty() =>
+      {
+        let (size, bold) = styled(args, size, bold);
+        label_width(&args[0], size, bold)
+      }
+      other => {
+        let scale = if bold {
+          crate::functions::plot_padding::BOLD_WIDTH_SCALE
+        } else {
+          1.0
+        };
+        // Inline box notation (`\!\(\*FormBox[…]\)`, as `ToString` of a
+        // typeset form gives) is measured by the characters it draws.
+        let drawn = match other {
+          Expr::String(text)
+            if text.contains(crate::functions::string_ast::BOX_START)
+              || text.contains("\\!\\(") =>
+          {
+            let cs: Vec<char> = normalize_box_markers(text).chars().collect();
+            Expr::String(
+              parse_box_units(&cs).iter().map(box_expr_to_plain).collect(),
+            )
+          }
+          _ => other.clone(),
+        };
+        text_display_width(&drawn, size) * scale
+      }
+    }
+  }
+  fn walk(e: &Expr, size: f64, bold: bool) -> f64 {
+    match e {
+      Expr::List(items) => items
+        .iter()
+        .map(|i| walk(i, size, bold))
+        .fold(0.0, f64::max),
+      Expr::FunctionCall { name, args }
+        if name == "Text" && !args.is_empty() =>
+      {
+        label_width(&args[0], size, bold)
+      }
+      Expr::FunctionCall { name, args }
+        if is_style_wrapper(name) && !args.is_empty() =>
+      {
+        let (size, bold) = styled(args, size, bold);
+        walk(&args[0], size, bold)
+      }
+      _ => 0.0,
+    }
+  }
+  walk(content, GRAPHICS_TEXT_FONT_SIZE, false)
+}
+
 /// The arguments of a `Row[items, …, ImageSize -> {w, h}]` whose
 /// automatically sized pictures are redrawn to fit that `w` × `h` box, as
 /// a `Pane` of that size fits its picture, together with the box. A
@@ -48769,7 +48850,6 @@ fn row_pictures_fitted_to_box(args: &[Expr]) -> Option<(Vec<Expr>, f64, f64)> {
         _ => None,
       };
       let shapeless = pane_picture_is_auto_sized(item)
-        && items.len() == 1
         && picture_args.is_some_and(|pargs| {
           pargs.first().is_some_and(graphics_content_is_text_only)
             && !pargs
@@ -48780,10 +48860,21 @@ fn row_pictures_fitted_to_box(args: &[Expr]) -> Option<(Vec<Expr>, f64, f64)> {
         });
       let redrawn = if shapeless {
         picture_args.map(|pargs| {
+          // Alone in the row, the labels take the whole box; beside other
+          // items, each picture is only as wide as its labels set, the
+          // way a `Row` of captions lines its words up after spacers.
+          let picture_w = if items.len() == 1 {
+            width
+          } else {
+            (text_only_graphics_label_width(&pargs[0])
+              + 2.0 * TEXT_ONLY_PICTURE_MARGIN)
+              .ceil()
+              .min(width)
+          };
           let mut new_args = pargs.to_vec();
           new_args.push(rule_expr(
             id_expr("ImageSize"),
-            Expr::List(vec![Expr::Real(width), Expr::Real(height)].into()),
+            Expr::List(vec![Expr::Real(picture_w), Expr::Real(height)].into()),
           ));
           call("Graphics", new_args)
         })
@@ -56862,12 +56953,21 @@ pub fn locator_marker_body(
   let points = markers
     .iter()
     .map(|(var, appearance)| {
+      // `Appearance -> {g1, g2, …}` gives one picture per point, in the
+      // order the points are listed; a point beyond the last picture keeps
+      // the default marker.
       let locator = match appearance {
-        Some(app) => format!("Locator[#, {app}] &"),
-        None => "Locator".to_string(),
+        Some(app) => format!(
+          "With[{{woxiApp = {app}}}, If[ListQ[woxiApp], \
+           If[#2[[1]] <= Length[woxiApp], \
+           Locator[#1, woxiApp[[#2[[1]]]]], Locator[#1]], \
+           Locator[#1, woxiApp]]] &"
+        ),
+        None => "Locator[#1] &".to_string(),
       };
       format!(
-        "Map[{locator}, Cases[{{{var}}}, {{_?NumericQ, _?NumericQ}}, {{1, 2}}]]"
+        "MapIndexed[{locator}, \
+         Cases[{{{var}}}, {{_?NumericQ, _?NumericQ}}, {{1, 2}}]]"
       )
     })
     .collect::<Vec<_>>()
@@ -59058,6 +59158,61 @@ fn indexes_past_first(e: &Expr, name: &str) -> bool {
       .collect();
     boundary && digits.parse::<u32>().is_ok_and(|k| k > 1)
   })
+}
+
+/// The setter code of a `Dynamic[var, setter]` that a custom control builder
+/// (`… &` or `Dynamic[… &, opts…]`) binds its widget to, as a one-argument
+/// function of the new value: `Dynamic[var, f]` runs `f` and
+/// `Dynamic[var, {fstart, f, fend}]` (or `{f, fend}`) runs `f` while the
+/// control moves and `fend` when it is released, an `Automatic` or `None`
+/// entry leaving only the plain assignment. Each is a function of the new
+/// value, so both run with it in turn. `None` when the builder binds
+/// `var` plainly.
+fn builder_dynamic_setter(builder: &Expr, var: &str) -> Option<String> {
+  let body = match builder {
+    Expr::Function { body } => body.as_ref(),
+    Expr::FunctionCall { name, args }
+      if name == "Dynamic"
+        && let Some(Expr::Function { body }) = args.first() =>
+    {
+      body.as_ref()
+    }
+    _ => return None,
+  };
+  fn find<'a>(e: &'a Expr, var: &str) -> Option<&'a Expr> {
+    if let Expr::FunctionCall { name, args } = e
+      && name == "Dynamic"
+      && let [Expr::Identifier(v), setter] = args.as_slice()
+      && v == var
+    {
+      return Some(setter);
+    }
+    crate::syntax::expr_children(e)
+      .into_iter()
+      .find_map(|child| find(child, var))
+  }
+  let setter = find(body, var)?;
+  let is_default = |f: &Expr| matches!(f, Expr::Identifier(s) if s == "Automatic" || s == "None");
+  let functions: Vec<&Expr> = match setter {
+    Expr::List(fs) if (2..=3).contains(&fs.len()) => fs[fs.len() - 2..]
+      .iter()
+      .filter(|f| !is_default(f))
+      .collect(),
+    Expr::List(_) => return None,
+    f if is_default(f) => Vec::new(),
+    f => vec![f],
+  };
+  match functions.as_slice() {
+    [] => None,
+    [f] => Some(crate::syntax::expr_to_source_form(f)),
+    fs => Some(format!(
+      "({}) &",
+      fs.iter()
+        .map(|f| format!("({})[#]", crate::syntax::expr_to_source_form(f)))
+        .collect::<Vec<_>>()
+        .join("; ")
+    )),
+  }
 }
 
 /// Whether `e` anywhere calls `head` (`head[…]`).
@@ -66033,6 +66188,20 @@ fn parse_manipulate_control(
     }
     _ => None,
   });
+  // A custom builder's widget may bind the variable through
+  // `Dynamic[v, setter]` (`Manipulator[Dynamic[v, {Automatic, Automatic,
+  // (v = #; w = #) &}], #2] &`), whose setter keeps companion variables in
+  // step with the control. It runs whenever the control moves, the same as
+  // a `TrackingFunction`.
+  let tracking = match (
+    tracking,
+    items
+      .last()
+      .and_then(|builder| builder_dynamic_setter(builder, &name)),
+  ) {
+    (Some(own), Some(setter)) => Some(format!("(({own})[#]; ({setter})[#]) &")),
+    (own, setter) => own.or(setter),
+  };
 
   // `Locator` controls (`{{p, init}, pmin, pmax, Locator}`, as a bare
   // marker or `ControlType -> Locator`) and hidden `ControlType -> None`
@@ -66322,7 +66491,9 @@ fn parse_manipulate_control(
     }
     // `{{p, {}}, lo, hi, Locator}`: nothing is placed yet. The body (or a
     // button) later stores one point in `p` and the user drags it, so this
-    // is a single-point Locator that starts out empty.
+    // is a single-point Locator that starts out empty. With
+    // `LocatorAutoCreate` it is instead an empty list of points the user
+    // adds to (and removes from) one by one.
     if matches!(&evaluated, Expr::List(v) if v.is_empty()) {
       let (x_min, x_max, y_min, y_max) = locator_range(&corner_bounds, &[]);
       return Some(ParsedControl::Visible {
@@ -66333,11 +66504,11 @@ fn parse_manipulate_control(
           x_max,
           y_min,
           y_max,
-          auto_create: false,
-          point_limits: UNBOUNDED_POINT_LIMITS,
+          auto_create,
+          point_limits,
           label,
           derived: None,
-          single: true,
+          single: !auto_create,
           exact: Vec::new(),
         },
         enabled,
@@ -67037,7 +67208,8 @@ fn parse_manipulate_control(
       &built_args[0],
       Expr::FunctionCall { name: d, args: da }
         if d == "Dynamic"
-          && matches!(da.as_slice(), [Expr::Identifier(v)] if *v == name)
+          && matches!(da.as_slice(), [Expr::Identifier(v), ..] if *v == name)
+          && da.len() <= 2
     )
     && let Expr::List(range) = &built_args[1]
     && (2..=3).contains(&range.len())
@@ -67045,6 +67217,16 @@ fn parse_manipulate_control(
     let mut restated = vec![items[0].clone()];
     restated.extend(range.iter().cloned());
     restated.extend(built_args[2..].iter().cloned());
+    // The builder's `Dynamic[v, setter]` (and the spec's own
+    // `TrackingFunction`) still run when the restated slider moves.
+    if let Some(code) = &tracking
+      && let Ok(f) = crate::syntax::string_to_expr(code)
+    {
+      restated.push(Expr::Rule {
+        pattern: Box::new(Expr::Identifier("TrackingFunction".to_string())),
+        replacement: Box::new(f),
+      });
+    }
     return parse_manipulate_control(&Expr::List(restated.into()), siblings);
   }
   if let Some(Expr::FunctionCall {

@@ -358,10 +358,11 @@ mod entity_store_tests {
   #[test]
   fn entity_value_property_association() {
     clear_state();
+    interpret(PET_STORE).unwrap();
     assert_eq!(
-      interpret(&format!(
-        r#"{PET_STORE}EntityValue[Entity["Pet", "cat1"], {{"Name", "Age"}}, "PropertyAssociation"]"#
-      ))
+      interpret(
+        r#"EntityValue[Entity["Pet", "cat1"], {"Name", "Age"}, "PropertyAssociation"]"#
+      )
       .unwrap(),
       "<|Name -> Mittens, Age -> 3|>"
     );
@@ -377,10 +378,11 @@ mod entity_store_tests {
   #[test]
   fn entity_value_entity_association() {
     clear_state();
+    interpret(PET_STORE).unwrap();
     assert_eq!(
-      interpret(&format!(
-        r#"{PET_STORE}EntityValue[{{Entity["Pet", "cat1"], Entity["Pet", "dog1"]}}, "Age", "EntityAssociation"]"#
-      ))
+      interpret(
+        r#"EntityValue[{Entity["Pet", "cat1"], Entity["Pet", "dog1"]}, "Age", "EntityAssociation"]"#
+      )
       .unwrap(),
       "<|Entity[Pet, cat1] -> 3, Entity[Pet, dog1] -> 5|>"
     );
@@ -396,10 +398,11 @@ mod entity_store_tests {
   #[test]
   fn entity_value_nested_associations() {
     clear_state();
+    interpret(PET_STORE).unwrap();
     assert_eq!(
-      interpret(&format!(
-        r#"{PET_STORE}EntityValue[{{Entity["Pet", "cat1"], Entity["Pet", "dog1"]}}, {{"Name"}}, "EntityPropertyAssociation"]"#
-      ))
+      interpret(
+        r#"EntityValue[{Entity["Pet", "cat1"], Entity["Pet", "dog1"]}, {"Name"}, "EntityPropertyAssociation"]"#
+      )
       .unwrap(),
       "<|Entity[Pet, cat1] -> <|Name -> Mittens|>, Entity[Pet, dog1] -> <|Name -> Rex|>|>"
     );
@@ -415,10 +418,11 @@ mod entity_store_tests {
   #[test]
   fn entity_value_multiple_entities_and_properties() {
     clear_state();
+    interpret(PET_STORE).unwrap();
     assert_eq!(
-      interpret(&format!(
-        r#"{PET_STORE}EntityValue[{{Entity["Pet", "cat1"], Entity["Pet", "dog1"]}}, {{"Name", EntityProperty["Pet", "Age"]}}]"#
-      ))
+      interpret(
+        r#"EntityValue[{Entity["Pet", "cat1"], Entity["Pet", "dog1"]}, {"Name", EntityProperty["Pet", "Age"]}]"#
+      )
       .unwrap(),
       "{{Mittens, 3}, {Rex, 5}}"
     );
@@ -427,11 +431,10 @@ mod entity_store_tests {
   #[test]
   fn entity_value_unknown_association_form_stays_unevaluated() {
     clear_state();
+    interpret(PET_STORE).unwrap();
     assert_eq!(
-      interpret(&format!(
-        r#"{PET_STORE}EntityValue[Entity["Pet", "cat1"], "Age", "NoSuchForm"]"#
-      ))
-      .unwrap(),
+      interpret(r#"EntityValue[Entity["Pet", "cat1"], "Age", "NoSuchForm"]"#)
+        .unwrap(),
       "EntityValue[Entity[Pet, cat1], Age, NoSuchForm]"
     );
   }
@@ -892,7 +895,7 @@ mod country_data_tests {
         "CountryData[\"UnitedStatesMinorOutlyingIslands\", \"BirthRateFraction\"]"
       )
       .unwrap(),
-      "Missing[NotAvailable, BirthRateFraction]"
+      "Missing[NotAvailable]"
     );
     // Pairing two indicators over all countries, dropping missing data.
     assert_eq!(
@@ -949,6 +952,32 @@ mod country_data_tests {
       interpret("CountryData[\"UnitedStates\", {\"Population\", 2008}]")
         .unwrap(),
       "Quantity[304093966, People]"
+    );
+    // A statistic without a figure for that country and year is WL's bare
+    // `Missing["NotAvailable"]`, so a `Missing["NotAvailable"] -> 0` rule
+    // replaces it.
+    assert_eq!(
+      interpret("CountryData[\"Anguilla\", {\"GDP\", 2008}]").unwrap(),
+      "Missing[NotAvailable]"
+    );
+    assert_eq!(
+      interpret(
+        "CountryData[\"Anguilla\", {\"GDP\", 2008}] /. \
+         Missing[\"NotAvailable\"] -> 0"
+      )
+      .unwrap(),
+      "0"
+    );
+    // Ranking all countries by a yearly statistic, missing values as 0.
+    assert_eq!(
+      interpret(
+        "Take[First /@ Sort[{#, CountryData[#, {\"GDP\", 2008}]} & /@ \
+         CountryData[\"Countries\"] /. Missing[\"NotAvailable\"] -> 0, \
+         #1[[2]] > #2[[2]] &], 3]"
+      )
+      .unwrap(),
+      "{Entity[Country, UnitedStates], Entity[Country, Japan], \
+       Entity[Country, China]}"
     );
     assert_eq!(
       interpret("Head[CountryData[\"Ghana\", {{\"GDP\"}, {1970, 1972}}]]")

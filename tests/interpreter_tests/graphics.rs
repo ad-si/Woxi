@@ -13327,6 +13327,22 @@ mod plot3d {
       insta::assert_snapshot!(export_svg("Graphics3D[Sphere[]]"));
     }
 
+    // Regression: a `BaseStyle` holding a rule used to leave the content
+    // wrapped in the `Style` the drawing applies.
+    #[test]
+    fn graphics3d_base_style_keeps_the_content() {
+      assert_eq!(
+        interpret(
+          "g = Graphics3D[Sphere[], \
+           BaseStyle -> {Graphics3DBoxOptions -> {}}, Boxed -> False]; \
+           List @@ g"
+        )
+        .unwrap(),
+        "{Sphere[{0, 0, 0}], BaseStyle -> {Graphics3DBoxOptions -> {}}, \
+         Boxed -> False}"
+      );
+    }
+
     // Regression: `BSplineCurve[…, SplineDegree -> k]` and `Tube[BSplineCurve[…,
     // SplineDegree -> k], r]` used to ignore SplineDegree and always render a
     // cubic (degree-3) spline, as spotted in the "Chain Mail" Demonstration,
@@ -22401,6 +22417,24 @@ mod plot3d {
       assert!(n > 12, "expected refined samples around the well, got {n}");
     }
 
+    /// A bend at a sample refines the stretches on both sides of it. Only
+    /// the stretch before it was split, so where a sigmoid leaves its flat
+    /// foot the stretch after the knee (whose far end lies on the straight
+    /// flank) stayed one long segment of the initial grid: a visible corner.
+    #[test]
+    fn plot_refines_both_sides_of_a_bend() {
+      let gap: f64 = interpret(
+        "xs = First[Cases[Plot[4/(1 + Exp[0.5 (8 - x)]), {x, 0, 200}, \
+         PlotRange -> {{0, 30}, {0, 5}}], Line[p_] :> p[[All, 1]], \
+         Infinity]]; Max[Differences[Select[xs, # < 16 &]]]",
+      )
+      .unwrap()
+      .parse()
+      .unwrap();
+      // The 50-point grid on {0, 200} is 4.08 apart.
+      assert!(gap < 2.0, "expected the knee refined, got a gap of {gap}");
+    }
+
     #[test]
     fn plot_points_default_50() {
       // WL's default is PlotPoints -> 50 (refined adaptively from there).
@@ -28792,6 +28826,33 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert!(!svg.contains(">0.5<") && !svg.contains(">-0.5<"));
     }
 
+    /// An explicit angular `PolarTicks` list puts the ticks and labels at
+    /// the given angles only: `{θ, label}` entries carry their own label,
+    /// a bare angle is labeled with itself.
+    #[test]
+    fn polar_plot_explicit_angular_ticks() {
+      let svg = export_svg(
+        "PolarPlot[1, {t, 0, 2 Pi}, PolarAxes -> True, \
+         PolarTicks -> {{{0, \"east\"}, {Pi, \"west\", 0.02}, 3}, None}]",
+      );
+      for label in [">east<", ">west<", ">3<"] {
+        assert!(svg.contains(label), "missing {label}: {svg}");
+      }
+      // None of the automatic multiples of π/12 is labeled.
+      assert!(!svg.contains("12<"), "{svg}");
+      assert_eq!(svg.matches("<text").count(), 3, "{svg}");
+    }
+
+    /// `PolarAxes -> Automatic` turns the polar axes on, like `True`.
+    #[test]
+    fn polar_plot_polar_axes_automatic_draws_the_axes() {
+      let svg = export_svg(
+        "PolarPlot[1, {t, 0, 2 Pi}, PolarAxes -> Automatic, \
+         PolarTicks -> {\"Degrees\", None}]",
+      );
+      assert!(svg.contains(">90°<") && svg.contains(">270°<"), "{svg}");
+    }
+
     #[test]
     fn polar_plot_polar_grid_lines_and_radial_ticks() {
       let svg = export_svg(
@@ -28917,6 +28978,65 @@ ParametricPlot[f[t], {t, 0, 1}]]",
 
   mod charts {
     use super::*;
+
+    /// A chart label holding a picture — a bare `Image`, or an `Image`
+    /// stacked over rotated text in a `Column` (a flag over a country
+    /// name) — is typeset as a whole under its bar, and the image grows to
+    /// make room for it.
+    #[test]
+    fn bar_chart_picture_labels() {
+      let svg = export_svg(
+        "img = Image[{{0, 1}, {1, 0}}]; BarChart[{1, 2}, ChartLabels -> \
+         {Column[{img, Rotate[Text[Style[\"abcdefgh\", 12]], 90 Degree]}, \
+         Alignment -> {Center, Top}], img}]",
+      );
+      // Each label is one picture, scaled from points to render units.
+      assert_eq!(svg.matches(") scale(10.000)\"><svg").count(), 2, "{svg}");
+      assert_eq!(svg.matches("<image").count(), 2, "{svg}");
+      assert!(svg.contains(">abcdefgh</text>"), "{svg}");
+      assert!(svg.contains("rotate(-90"), "{svg}");
+      assert!(!svg.contains("<?xml"), "{svg}");
+      let height = |svg: &str| -> f64 {
+        let h = svg.split("height=\"").nth(1).unwrap();
+        h[..h.find('"').unwrap()].parse().unwrap()
+      };
+      let plain = export_svg("BarChart[{1, 2}, ChartLabels -> {\"a\", \"b\"}]");
+      assert!(height(&svg) > height(&plain) + 40.0, "{svg}");
+    }
+
+    /// A `Rotate[label, θ]` in a `LabelingFunction` result tilts each
+    /// value label, and a tilted label over the tallest bar gets room at
+    /// the top of the image.
+    #[test]
+    fn bar_chart_rotated_value_labels() {
+      let svg = export_svg(
+        "BarChart[{1, 3}, LabelingFunction -> \
+         (Placed[Rotate[Row[{\"$\", #}], 45 Degree], Above] &)]",
+      );
+      for label in ["$1", "$3"] {
+        let text = svg
+          .split("<text")
+          .find(|t| t.contains(&format!(">{label}</text>")))
+          .unwrap_or_else(|| panic!("label {label}: {svg}"));
+        assert!(text.contains("transform=\"rotate(-45.0,"), "{text}");
+      }
+      let upright = export_svg(
+        "BarChart[{1, 3}, LabelingFunction -> (Placed[Row[{\"$\", #}], Above] &)]",
+      );
+      assert!(!upright.contains("rotate(-45.0"), "{upright}");
+      // The plotting area starts lower to leave the tilted label room.
+      let first_bar_top = |svg: &str| -> f64 {
+        svg
+          .split("<rect")
+          .filter_map(|r| {
+            let y = r.split(" y=\"").nth(1)?;
+            y[..y.find('"')?].parse::<f64>().ok()
+          })
+          .filter(|y| *y > 0.0)
+          .fold(f64::INFINITY, f64::min)
+      };
+      assert!(first_bar_top(&svg) > first_bar_top(&upright), "{svg}");
+    }
 
     /// `Style[label, Italic]` slants a chart label, upright or rotated, and
     /// combines with `Bold`; the slant used to be dropped.
@@ -32551,6 +32671,58 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
+    /// `Axes -> True` on a framed vector or stream plot draws a plain line
+    /// through the origin for each axis whose zero lies in the plot range
+    /// (`{x, y}` picks them separately), underneath the arrows.
+    #[test]
+    fn vector_and_stream_plot_axes_draw_lines_through_the_origin() {
+      clear_state();
+      let lines = |code: &str| {
+        interpret(&format!(
+          "StringCount[ExportString[{code}, \"SVG\"], \"<line\"]"
+        ))
+        .unwrap()
+        .parse::<i64>()
+        .unwrap()
+      };
+      for (plot, range) in [
+        ("VectorPlot[{1, y - x}", "{x, -3, 3}, {y, -2, 2}"),
+        ("StreamPlot[{-y, x}", "{x, -2, 2}, {y, -1, 3}"),
+      ] {
+        let base = lines(&format!("{plot}, {range}]"));
+        assert_eq!(
+          lines(&format!("{plot}, {range}, Axes -> True]")) - base,
+          2,
+          "{plot}"
+        );
+        assert_eq!(
+          lines(&format!("{plot}, {range}, Axes -> {{True, False}}]")) - base,
+          1,
+          "{plot}"
+        );
+        assert_eq!(
+          lines(&format!("{plot}, {range}, Axes -> False]")) - base,
+          0,
+          "{plot}"
+        );
+      }
+      // Neither zero lies within {1, 2} x {1, 2}: no axis is drawn.
+      let away = "VectorPlot[{1, y - x}, {x, 1, 2}, {y, 1, 2}";
+      assert_eq!(
+        lines(&format!("{away}, Axes -> True]")),
+        lines(&format!("{away}]"))
+      );
+      // Without a frame the plot is drawn the way `Graphics` draws axes:
+      // the arrows first, the axis lines in front of them.
+      let svg = export_svg(
+        "VectorPlot[{1, y - x}, {x, -3, 3}, {y, -2, 2}, Axes -> True, \
+         Frame -> False]",
+      );
+      let first_line = svg.find("<line").unwrap();
+      let first_arrow = svg.find("<polygon").unwrap();
+      assert!(first_arrow < first_line, "{svg}");
+    }
+
     /// `MaxRecursion -> 0` evaluates only the initial `PlotPoints` grid,
     /// so a body that is costly per point (a numerical integral) stays
     /// fast; the 101 x 101 render grid is interpolated from it.
@@ -34779,58 +34951,153 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       clear_state();
       // Regression: a spatial `PlotRange` narrower than the domain was
       // only reported, while the arrows were still laid out over the whole
-      // domain and drawn far outside the window. As in Wolfram, the arrows
-      // fill the window exactly as if it were the domain.
-      let centers = |code: &str| {
-        interpret(&format!(
-          "Round[Cases[{code}[[1]], (Line | Arrow)[p_] :> Mean[p], \
-             Infinity], 10^-6]"
-        ))
-        .unwrap()
-      };
-      let windowed = centers(
-        "VectorPlot[{1, y}, {x, 0, 3}, {y, 30, 100}, VectorPoints -> 5, \
-           PlotRange -> {{0, 3}, {40, 80}}]",
-      );
+      // domain at the domain's density and drawn far outside the window.
+      // As in Wolfram, the lattice still spans the domain, but it is as
+      // dense as the window's shape asks for, and only its points inside
+      // the window are drawn.
       assert_eq!(
-        windowed,
-        centers(
-          "VectorPlot[{1, y}, {x, 0, 3}, {y, 40, 80}, VectorPoints -> 5, \
-             PlotRange -> {{0, 3}, {40, 80}}]"
+        interpret(
+          "Round[10^6 MinMax[Cases[VectorPlot[{1, y}, {x, 0, 3}, \
+             {y, 30, 100}, VectorPoints -> 5, \
+             PlotRange -> {Automatic, {40, 80}}][[1]], \
+             Arrow[p_] :> Mean[p][[2]], Infinity]]]"
         )
+        .unwrap(),
+        "{44215390, 78856406}"
       );
       assert_eq!(
         interpret(
-          "MinMax[Cases[VectorPlot[{1, y}, {x, 0, 3}, {y, 30, 100}, \
-             VectorPoints -> 5, PlotRange -> {Automatic, {40, 80}}][[1]], \
-             Arrow[p_] :> Mean[p][[2]], Infinity]]"
+          "Round[10^4 Sort[Cases[VectorPlot[{1, y}, {x, 0, 3}, \
+             {y, 30, 100}, VectorPoints -> 5, \
+             PlotRange -> {{1, 2}, {40, 80}}][[1]], \
+             Arrow[p_] :> Mean[p], Infinity]]]"
         )
         .unwrap(),
-        "{42.67949192431123, 77.32050807568876}"
+        "{{12000, 546077}, {15000, 753923}, {18000, 546077}}"
+      );
+      assert_eq!(
+        interpret(
+          "Round[10^4 Sort[Cases[VectorPlot[{1, 1}, {x, 0, 10}, \
+             {y, 0, 10}, VectorPoints -> 5, \
+             PlotRange -> {{0, 5}, Automatic}][[1]], \
+             Arrow[p_] :> Mean[p], Infinity]]]"
+        )
+        .unwrap(),
+        "{{10000, 15359}, {10000, 84641}, {20000, 50000}, {30000, 15359}, \
+         {30000, 84641}, {40000, 50000}, {50000, 15359}, {50000, 84641}}"
       );
       // A window wider than the domain keeps the domain's layout.
       assert_eq!(
-        centers(
-          "VectorPlot[{1, y}, {x, 0, 1}, {y, 0, 1}, VectorPoints -> 4, \
-             PlotRange -> {{-1, 2}, {-1, 2}}]"
-        ),
-        centers("VectorPlot[{1, y}, {x, 0, 1}, {y, 0, 1}, VectorPoints -> 4]")
+        interpret(
+          "c[g_] := Round[10^4 Sort[Cases[g[[1]], (Line | Arrow)[p_] :> \
+             Mean[p], Infinity]]]; \
+           c[VectorPlot[{1, y}, {x, 0, 1}, {y, 0, 1}, VectorPoints -> 4, \
+             PlotRange -> {{-1, 2}, {-1, 2}}]] == \
+           c[VectorPlot[{1, y}, {x, 0, 1}, {y, 0, 1}, VectorPoints -> 4]]"
+        )
+        .unwrap(),
+        "True"
       );
     }
 
     #[test]
     fn vector_plot_zero_arrowheads_draw_segments() {
-      // Regression: `VectorStyle -> Arrowheads[0]` still drew full arrows;
-      // headless arrows are plain segments, as with "Segment".
+      // Regression: `VectorStyle -> Arrowheads[0]` still drew full arrows.
+      // Wolfram keeps the `Arrow`s and gives each `Arrowheads[0]`.
       assert_eq!(
         interpret(
           "g = VectorPlot[{1, y}, {x, 0, 1}, {y, 0, 1}, VectorPoints -> 4, \
              VectorStyle -> Arrowheads[0]]; \
            {Length[Cases[g[[1]], _Line, Infinity]], \
-            Length[Cases[g[[1]], _Arrow, Infinity]]}"
+            Length[Cases[g[[1]], _Arrow, Infinity]], \
+            Union[Cases[g[[1]], _Arrowheads, Infinity]]}"
         )
         .unwrap(),
-        "{18, 0}"
+        "{0, 18, {Arrowheads[0]}}"
+      );
+    }
+
+    #[test]
+    fn vector_plot_per_field_style_list_applies_to_single_field() {
+      // Regression: a per-field `VectorStyle -> {{color, Arrowheads[0]}}`
+      // was not unwrapped for a single field, so its arrows kept heads.
+      // Wolfram keeps the `Arrow`s, each under `Arrowheads[0]`.
+      assert_eq!(
+        interpret(
+          "g = VectorPlot[{1, y}, {x, 0, 1}, {y, 0, 1}, VectorPoints -> 4, \
+             VectorStyle -> {{Black, Arrowheads[0]}}]; \
+           {Length[Cases[g[[1]], _Line, Infinity]], \
+            Length[Cases[g[[1]], _Arrow, Infinity]], \
+            Union[Cases[g[[1]], _Arrowheads, Infinity]]}"
+        )
+        .unwrap(),
+        "{0, 18, {Arrowheads[0]}}"
+      );
+    }
+
+    #[test]
+    fn vector_plot_explicit_plot_range_axes_are_unpadded() {
+      // Regression: an axis fixed by an explicit `PlotRange` was still
+      // padded by `Scaled[0.02]`, so `Show` dropped the `0` tick labels
+      // where the axes cross at the origin.
+      assert_eq!(
+        interpret(
+          "Options[VectorPlot[{1, y}, {x, 0, 10}, {y, 0, 10}, \
+             PlotRange -> {{0, 10}, {0, 10}}], PlotRangePadding]"
+        )
+        .unwrap(),
+        "{PlotRangePadding -> {{0, 0}, {0, 0}}}"
+      );
+      assert_eq!(
+        interpret(
+          "Options[VectorPlot[{1, y}, {x, 0, 10}, {y, 0, 10}, \
+             PlotRange -> {All, {0, 5}}], PlotRangePadding]"
+        )
+        .unwrap(),
+        "{PlotRangePadding -> {{Scaled[0.02], Scaled[0.02]}, {0, 0}}}"
+      );
+      assert_eq!(
+        interpret(
+          "Options[VectorPlot[{1, y}, {x, 0, 10}, {y, 0, 10}], \
+             PlotRangePadding]"
+        )
+        .unwrap(),
+        "{PlotRangePadding -> {{Scaled[0.02], Scaled[0.02]}, \
+         {Scaled[0.02], Scaled[0.02]}}}"
+      );
+      let svg = interpret(
+        "ExportString[Show[VectorPlot[{1, y}, {x, 0, 10}, {y, 0, 10}, \
+           Frame -> False, Axes -> True, AxesOrigin -> {0, 0}, \
+           PlotRange -> {{0, 10}, {0, 10}}, \
+           Ticks -> {{0, 5, 10}, {0, 5, 10}}]], \"SVG\"]",
+      )
+      .unwrap();
+      assert_eq!(svg.matches(">0</text>").count(), 2, "{svg}");
+    }
+
+    #[test]
+    fn field_plots_without_frame_draw_requested_axes() {
+      // Regression: `Frame -> False, Axes -> True` drew neither a frame
+      // nor axes; the axes now cross at the origin as in `Graphics`.
+      for head in ["VectorPlot", "StreamPlot"] {
+        let svg = interpret(&format!(
+          "ExportString[{head}[{{1, y}}, {{x, 0, 10}}, {{y, 0, 10}}, \
+             Frame -> False, Axes -> True, AxesOrigin -> {{0, 0}}, \
+             PlotRange -> {{{{0, 10}}, {{0, 10}}}}, \
+             Ticks -> {{{{0, 5, 10}}, {{0, 5, 10}}}}], \"SVG\"]"
+        ))
+        .unwrap();
+        assert_eq!(svg.matches(">5</text>").count(), 2, "{head}: {svg}");
+      }
+      // The result is still the plot's own Graphics.
+      assert_eq!(
+        interpret(
+          "g = VectorPlot[{1, y}, {x, 0, 1}, {y, 0, 1}, VectorPoints -> 4, \
+             Frame -> False, Axes -> True]; \
+           {Length[Cases[g[[1]], _Arrow, Infinity]], Options[g, Axes]}"
+        )
+        .unwrap(),
+        "{18, {Axes -> True}}"
       );
     }
 
@@ -59091,6 +59358,46 @@ mod manipulate {
     assert!(spec.tracking.iter().all(|(n, _)| n != "step"));
   }
 
+  /// A custom builder's `Dynamic[v, setter]` runs as the control's tracking
+  /// function: `{start, during, end}` keeps the non-`Automatic` entries, a
+  /// lone function is taken as is, and a plain `Dynamic[v]` adds none.
+  #[test]
+  fn builder_dynamic_setter_becomes_tracking_function() {
+    let tracking_of = |control: &str| {
+      let expr = interpret_to_expr(&format!(
+        "Manipulate[{{u, w}}, {{{{w, 0}}, ControlType -> None}}, {control}]"
+      ))
+      .unwrap();
+      extract_manipulate_spec(&expr)
+        .expect("well-formed manipulate")
+        .tracking
+    };
+    assert_eq!(
+      tracking_of(
+        "{{u, 1}, 0, 9, 1, Manipulator[Dynamic[u, {Automatic, Automatic, \
+         (u = #; w = #) &}], #2] &}"
+      ),
+      vec![("u".to_string(), "(u = #1; w = #1) & ".to_string())]
+    );
+    assert_eq!(
+      tracking_of("{{u, 1}, Slider[Dynamic[u, (u = #; w = -#) &], {0, 9}] &}"),
+      vec![("u".to_string(), "(u = #1; w = -#1) & ".to_string())]
+    );
+    assert_eq!(
+      tracking_of(
+        "{{u, 1}, 0, 9, Manipulator[Dynamic[u, {(w = 1) &, (w = #) &}], #2] &}"
+      ),
+      vec![(
+        "u".to_string(),
+        "(((w = 1) & )[#]; ((w = #1) & )[#]) &".to_string()
+      )]
+    );
+    assert_eq!(
+      tracking_of("{{u, 1}, Slider[Dynamic[u], {0, 9}] &}"),
+      Vec::<(String, String)>::new()
+    );
+  }
+
   /// End to end: the tracking function captured above actually resets the
   /// companion control when run against the live bindings — the same
   /// runtime path (`apply_manipulate_button_action`) the frontends use to
@@ -72319,7 +72626,7 @@ mod chart_legend_row_and_group_labels {
     // … at the height of the middle of a column legend's entries.
     let (_, c1) = swatch_of(&column, "first");
     let (_, c2) = swatch_of(&column, "second");
-    assert!((y1 - f64::midpoint(c1, c2)).abs() < 0.5, "{svg}");
+    assert!((y1 - c1.midpoint(c2)).abs() < 0.5, "{svg}");
     // The row is wider than the column it replaces.
     assert!(svg_width(&svg) > svg_width(&column), "{svg}");
   }
@@ -84986,6 +85293,67 @@ mod row_image_size_box {
       assert!(svg.contains(&format!("viewBox=\"0 0 {w} {h}\"")), "{svg}");
       assert!(svg.contains(">some readout</text>"), "{svg}");
     }
+  }
+
+  /// Beside spacers and other labels, each picture of labels is only as
+  /// wide as its text (and as tall as the row's box), so a row of
+  /// captions lines its words up after the spacers instead of squeezing
+  /// every label into an `h` × `h` square that cuts it off.
+  #[test]
+  fn pictures_of_labels_beside_other_items_take_their_text_width() {
+    clear_state();
+    let svg = export_svg(
+      "Row[{Spacer[80], Graphics[{Text[Style[\"first caption\", Bold, 12]]}], \
+       Spacer[30], Graphics[{Text[Style[\"second\", 12]]}]}, \
+       ImageSize -> {275, 25}]",
+    );
+    assert_eq!(root_size(&svg), ("275".to_string(), "25".to_string()));
+    let widths: Vec<f64> = svg
+      .match_indices("<svg x=")
+      .map(|(i, _)| {
+        let tag = &svg[i..i + svg[i..].find('>').unwrap()];
+        let w = tag.split("width=\"").nth(1).unwrap();
+        assert!(tag.contains("height=\"25.0\""), "{tag}");
+        w[..w.find('"').unwrap()].parse().unwrap()
+      })
+      .collect();
+    assert_eq!(widths.len(), 2, "{svg}");
+    // A dozen bold 12 pt characters set in roughly 70–90 points, a short
+    // word in a fraction of that.
+    assert!(widths[0] > 60.0 && widths[0] < 100.0, "{widths:?}");
+    assert!(
+      widths[1] > 25.0 && widths[1] < widths[0] * 0.7,
+      "{widths:?}"
+    );
+    assert!(svg.contains(">first caption</text>"), "{svg}");
+    assert!(svg.contains(">second</text>"), "{svg}");
+  }
+
+  /// A label written in inline box notation (as `ToString` of a typeset
+  /// form gives it) is measured by the characters it draws, not by the
+  /// length of its markup, so it does not crowd its neighbors out.
+  #[test]
+  fn a_box_notation_label_is_measured_by_what_it_draws() {
+    clear_state();
+    let svg = export_svg(
+      "Row[{Spacer[80], Graphics[{Text[Style[StringJoin[\"m = \", \
+       ToString[TraditionalForm[NumberForm[41.25, {7, 3}, \
+       NumberPadding -> {\" \", \"0\"}]]]], 12]]}], Spacer[30], \
+       Graphics[{Text[Style[\"other\", 12]]}]}, ImageSize -> {275, 25}]",
+    );
+    let first = svg.find("<svg x=\"80.0\"").expect("first label picture");
+    let tag = &svg[first..first + svg[first..].find('>').unwrap()];
+    let w: f64 = tag
+      .split("width=\"")
+      .nth(1)
+      .unwrap()
+      .split('"')
+      .next()
+      .unwrap()
+      .parse()
+      .unwrap();
+    assert!(w > 40.0 && w < 100.0, "{tag}");
+    assert!(svg.contains(">other</text>"), "{svg}");
   }
 
   /// In a notebook `Column` such a row takes only the strip it names.
