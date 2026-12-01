@@ -31033,7 +31033,52 @@ fn stretchy_brace_script(
   over: bool,
   font_size: f64,
 ) -> Option<StretchyBrace> {
-  let script_size = font_size * 0.7;
+  stretchy_brace_at(script, over, font_size * 0.7)
+}
+
+/// [`stretchy_brace_script`] with the brace (and its label) set at
+/// `script_size`. A `StyleBox` around the script
+/// (`Style[Underscript[\[UnderBrace], n], 48]`) sets that size itself and
+/// styles the label the way it styles the rest of its contents.
+fn stretchy_brace_at(
+  script: &Expr,
+  over: bool,
+  script_size: f64,
+) -> Option<StretchyBrace> {
+  if let Expr::FunctionCall { name, args } = script
+    && name == "StyleBox"
+    && !args.is_empty()
+  {
+    let mut size = script_size;
+    for d in splice_directives(&args[1..]) {
+      let value = match option_kv(d) {
+        Some(("FontSize", v)) => v,
+        Some(_) => continue,
+        None => d,
+      };
+      if matches!(value, Expr::Integer(_) | Expr::Real(_))
+        && let Some(s) = expr_to_f64(value).filter(|s| *s > 0.0)
+      {
+        size = s;
+      }
+    }
+    let mut brace = stretchy_brace_at(&args[0], over, size)?;
+    if brace.label.is_some()
+      && let Expr::FunctionCall { args: inner, .. } = &args[0]
+      && let Some(label) = inner.get(1)
+    {
+      let mut styled = vec![label.clone()];
+      styled.extend(args[1..].iter().cloned());
+      brace.label = Some(layout_box_nested(
+        &Expr::FunctionCall {
+          name: "StyleBox".to_string(),
+          args: styled.into(),
+        },
+        size,
+      ));
+    }
+    return Some(brace);
+  }
   if let Some(shape) = horizontal_brace_shape(script, over) {
     return Some(StretchyBrace {
       shape,
