@@ -20484,7 +20484,6 @@ mod plot3d {
         ))
       };
       let it = |v: &str| format!("<tspan font-style=\"italic\">{v}</tspan>");
-      let sup2 = "<tspan baseline-shift=\"super\" font-size=\"70%\">2</tspan>";
       // A quotient is stacked like `Plot`'s, as a (turned) picture.
       for expr in ["a/c^2", "(a + b)/c", "Subscript[k, n] a/Pi"] {
         let svg = label(expr);
