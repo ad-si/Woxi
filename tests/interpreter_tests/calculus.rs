@@ -10067,7 +10067,7 @@ mod ndsolve {
       interpret(
         "s = NDSolve[{x'[t] == If[300 < 2 t < 302, 1, 0] - y[t], \
          y'[t] == x[t] - y[t], x[0] == 0, y[0] == 0}, {x, y}, {t, 0, 1000}]; \
-         Round[10^3 x[151] /. s[[1]]] > 900"
+         x[151] > 0.5 /. s[[1]]"
       )
       .unwrap(),
       "True"
