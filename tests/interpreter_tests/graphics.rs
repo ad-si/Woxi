@@ -3244,6 +3244,27 @@ mod graphics {
       );
     }
 
+    /// The same holds for a plot's `Epilog`: a 3D ball inset onto a
+    /// `Background -> Black` curve plot shows on the black, not inside a
+    /// white square of its own.
+    #[test]
+    fn a_three_dimensional_inset_in_a_plot_epilog_has_no_plate() {
+      let svg = export_svg(
+        "ParametricPlot[{t, t^2}, {t, 0, 1}, Background -> Black, \
+         Epilog -> Inset[Graphics3D[Sphere[{0, 0, 0}, 0.2], \
+         Boxed -> False, ImageSize -> {30, 30}], {0.5, 0.5}]]",
+      );
+      let nested = svg.split("<svg ").nth(2).expect("a nested picture");
+      assert!(
+        nested.contains("<polygon"),
+        "the inset scene is drawn: {nested}"
+      );
+      assert!(
+        !nested.contains("fill=\"rgb(255,255,255)\"/>"),
+        "no opaque plate behind the inset scene: {nested}"
+      );
+    }
+
     /// Either half of an anchor may be symbolic: a Demonstration pins its
     /// inset with `{0.8, Center}` — four-fifths along the x axis, halfway
     /// up the y one. An unresolved half used to drop the whole position and

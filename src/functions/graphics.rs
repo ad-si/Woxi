@@ -9165,7 +9165,7 @@ fn inset_size_is_scaled(args: &[Expr]) -> bool {
 /// scene opens with when it is the theme's default plate, so the scene can
 /// be inset into another picture without painting over it. A scene with an
 /// explicit non-default `Background` keeps its plate.
-fn strip_default_background_plate(svg: &str) -> String {
+pub(crate) fn strip_default_background_plate(svg: &str) -> String {
   let (default_bg, _, _, _, _) = crate::functions::plot::plot_theme();
   let plate = format!(
     " fill=\"rgb({},{},{})\"/>\n",

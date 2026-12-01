@@ -1621,6 +1621,13 @@ fn render_item(
             Expr::Graphics { is_3d: false, .. } => {
               crate::functions::graphics::strip_plot_background_plate(&svg)
             }
+            // A three-dimensional scene paints its own background plate;
+            // on the plot it would hide whatever the inset sits on (a
+            // ball inset onto a `Background -> Black` plot), so it is
+            // dropped, as for an inset in a plain `Graphics`.
+            Expr::Graphics { is_3d: true, .. } => {
+              crate::functions::graphics::strip_default_background_plate(&svg)
+            }
             _ => svg,
           }
         };
