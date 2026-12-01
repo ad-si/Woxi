@@ -4195,6 +4195,42 @@ mod arrow_setback_3d {
     assert!(!long.contains("<polygon"), "{long}");
   }
 
+  // Regression: an arrow lengthened only a little past an explicit
+  // `PlotRange` keeps its heads. Wolfram cuts a head by the box like any
+  // other geometry, so a head mostly inside the box is still drawn; Woxi
+  // dropped every head whose tip left the box.
+  #[test]
+  fn slightly_lengthened_arrow_keeps_its_heads() {
+    let scene = |spec: &str| {
+      svg(&format!(
+        "Graphics3D[{{Arrowheads[{{-0.04, 0.04}}], \
+         Arrow[{{{{-2, 0, 0}}, {{2, 0, 0}}}}{spec}], \
+         Arrow[{{{{-0.5, -2, -1}}, {{0.5, 2, -1}}}}{spec}]}}, \
+         PlotRange -> 2, ImageSize -> {{400, 400}}]"
+      ))
+    };
+    let plain = scene("");
+    assert_eq!(polygon_count(&plain), 4, "{plain}");
+    for spec in [", -0.04", ", {-0.1, -0.1}"] {
+      let long = scene(spec);
+      assert_eq!(polygon_count(&long), 4, "{spec}: {long}");
+    }
+  }
+
+  // The same holds for an arrow whose tip lies just past the box without
+  // any setback, while a head far outside the box is still cut away.
+  #[test]
+  fn head_is_kept_while_mostly_inside_the_box() {
+    let scene = |end: &str| {
+      svg(&format!(
+        "Graphics3D[Arrow[{{{{0, 0, 0}}, {{{end}, 0, 0}}}}], \
+         PlotRange -> 1, ImageSize -> {{400, 400}}]"
+      ))
+    };
+    assert_eq!(polygon_count(&scene("1.02")), 1);
+    assert_eq!(polygon_count(&scene("1.5")), 0);
+  }
+
   // The setback follows the arrow through a rotation.
   #[test]
   fn setback_survives_rotate() {
