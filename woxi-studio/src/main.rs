@@ -4364,6 +4364,22 @@ fn label_run_spans<'a, L>(
     .collect()
 }
 
+/// The spans of a Manipulate choice label (a SetterBar button, a radio
+/// choice): [`label_run_spans`], with the size a label's own `Style[…, n]`
+/// gives a run kept over the control's choice size.
+fn choice_run_spans<'a, L>(
+  runs: &[woxi::functions::graphics::LabelRun],
+) -> Vec<text::Span<'a, L>> {
+  label_run_spans(runs, Font::MONOSPACE)
+    .into_iter()
+    .zip(runs)
+    .map(|(span, run)| match run.size {
+      Some(size) if !run.subscript => span.size(size as f32),
+      _ => span,
+    })
+    .collect()
+}
+
 fn manipulate_label_widget<'a>(
   runs: &[woxi::functions::graphics::LabelRun],
   label: &str,
@@ -5221,7 +5237,11 @@ fn render_manipulate_widget<'a>(
         vertical: is_vertical,
         bar_grid,
         checkbox: forced_checkbox,
+        font_size,
       } => {
+        // The choice labels' size: the control's `BaseStyle` font size, or
+        // the panel's 12 px.
+        let choice_size = font_size.map_or(12.0, |size| size as f32);
         // A shared variable can have several disjoint SetterBar rows (see
         // `ControlState::Discrete::overflow`'s doc comment); while the true
         // value is one none of *this* row's own choices represent, no
@@ -5343,7 +5363,7 @@ fn render_manipulate_widget<'a>(
                 radio(choice_label.clone(), i, selected, on_click)
                   .size(14)
                   .spacing(4)
-                  .text_size(12)
+                  .text_size(choice_size)
                   .into()
               }
               (Some(icon), _) => {
@@ -5360,8 +5380,7 @@ fn render_manipulate_widget<'a>(
               .into(),
               (None, Some(runs)) => row![
                 radio("", i, selected, on_click).size(14).spacing(0),
-                rich_text(label_run_spans::<Message>(runs, Font::MONOSPACE))
-                  .size(12),
+                rich_text(choice_run_spans::<Message>(runs)).size(choice_size),
               ]
               .spacing(4)
               .align_y(Center)
@@ -5456,10 +5475,10 @@ fn render_manipulate_widget<'a>(
                 None => match value_label_runs.get(i) {
                   Some(runs) if !runs.is_empty() => {
                     let spans: Vec<text::Span<Message>> =
-                      label_run_spans(runs, Font::MONOSPACE);
-                    rich_text(spans).size(12).into()
+                      choice_run_spans(runs);
+                    rich_text(spans).size(choice_size).into()
                   }
-                  _ => text(choice_label.clone()).size(12).into(),
+                  _ => text(choice_label.clone()).size(choice_size).into(),
                 },
               };
             let mut btn = button(btn_content).padding([3, 10]).style(
@@ -5533,9 +5552,12 @@ fn render_manipulate_widget<'a>(
               Message::Noop
             }
           };
-          pick_list(value_labels.clone(), selected, on_select)
-            .width(iced::Length::Shrink)
-            .into()
+          let mut menu = pick_list(value_labels.clone(), selected, on_select)
+            .width(iced::Length::Shrink);
+          if let Some(size) = font_size {
+            menu = menu.text_size(*size as f32);
+          }
+          menu.into()
         };
         let control_row =
           row![label_widget, control].align_y(Center).spacing(8);
@@ -10667,6 +10689,51 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
       value_label_runs[1].iter().any(|r| r.color.is_some()),
       "Style[…, Brown] must survive into the built control"
     );
+  }
+
+  /// A control's `BaseStyle -> {FontSize -> n}` reaches the built
+  /// `ControlState::Discrete`, so the view sets its SetterBar buttons and
+  /// PopupMenu entries at that size. Regression: the option was dropped and
+  /// the choices showed at the panel's default size.
+  #[test]
+  fn manipulate_discrete_control_keeps_base_style_font_size() {
+    let expr = woxi::interpret_to_expr(
+      r#"Manipulate[{f, n}, {{f, 1, "curve"}, {1 -> "first", 2 -> "second"}, BaseStyle -> {FontSize -> 9}}, {n, Range[3], ControlType -> PopupMenu, BaseStyle -> 15}, {m, {a, b}}]"#,
+    )
+    .expect("parse Manipulate expr");
+    let state =
+      manipulate::ManipulateState::from_expr(&expr).expect("build widget");
+    let sizes: Vec<Option<f64>> = state
+      .controls
+      .iter()
+      .filter_map(|c| match c {
+        manipulate::ControlState::Discrete { font_size, .. } => {
+          Some(*font_size)
+        }
+        _ => None,
+      })
+      .collect();
+    assert_eq!(sizes, [Some(9.0), Some(15.0), None]);
+  }
+
+  /// A choice label's own `Style[…, n]` size is kept on its button text.
+  #[test]
+  fn choice_run_spans_honor_style_font_size() {
+    let runs = vec![
+      woxi::functions::graphics::LabelRun {
+        text: "big".to_string(),
+        size: Some(20.0),
+        ..Default::default()
+      },
+      woxi::functions::graphics::LabelRun {
+        text: "plain".to_string(),
+        ..Default::default()
+      },
+    ];
+    let spans: Vec<text::Span<'_, ()>> = choice_run_spans(&runs);
+    assert_eq!(spans.len(), 2);
+    assert_eq!(spans[0].size, Some(iced::Pixels(20.0)));
+    assert_eq!(spans[1].size, None);
   }
 
   /// A Manipulate's bare `Style["…", color]` argument (Wolfram's

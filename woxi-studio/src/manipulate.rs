@@ -174,6 +174,9 @@ pub enum ControlState {
     /// binds the first choice when unchecked and the second when checked
     /// (see `ManipulateControl::Discrete::checkbox`).
     checkbox: bool,
+    /// The font size of the choice labels from the control's `BaseStyle`
+    /// (see `ManipulateControl::Discrete::font_size`).
+    font_size: Option<f64>,
   },
   /// A 2D slider binding its variable to a `{x, y}` pair.
   Slider2D {
@@ -4450,6 +4453,7 @@ fn controls_from_spec(spec: &ManipulateSpec) -> Vec<ControlState> {
         vertical,
         bar_grid,
         checkbox,
+        font_size,
       } => ControlState::Discrete {
         name: name.clone(),
         label: label.clone(),
@@ -4470,6 +4474,7 @@ fn controls_from_spec(spec: &ManipulateSpec) -> Vec<ControlState> {
         vertical: *vertical,
         bar_grid: *bar_grid,
         checkbox: *checkbox,
+        font_size: *font_size,
       },
       ManipulateControl::Slider2D {
         name,

@@ -54122,6 +54122,12 @@ pub enum ManipulateControl {
     /// the second. Without it only a bare `{True, False}` domain is a
     /// checkbox and `{1, 0}` would become a two-button SetterBar.
     checkbox: bool,
+    /// The font size (in points) the control's `BaseStyle -> {FontSize ->
+    /// n}` (or a bare `BaseStyle -> n`) sets for its choice labels: the
+    /// buttons of a SetterBar, the entries of a PopupMenu. `None` keeps the
+    /// frontend's default control font. A size a label's own `Style[…, n]`
+    /// gives still wins for that label.
+    font_size: Option<f64>,
   },
   /// A 2D control (`ControlType -> Slider2D`, or a 2D range spec
   /// `{u, {xmin, ymin}, {xmax, ymax}}`). Binds its variable to a 2-vector
@@ -64017,6 +64023,7 @@ pub fn extract_slide_view_spec(expr: &Expr) -> Option<ManipulateSpec> {
     vertical: false,
     bar_grid: None,
     checkbox: false,
+    font_size: None,
   };
   Some(ManipulateSpec {
     module_locals: Vec::new(),
@@ -68460,6 +68467,7 @@ fn parse_manipulate_control(
           vertical: appearance_vertical,
           bar_grid: appearance_bar_grid(items, n_choices),
           checkbox: forced_checkbox,
+          font_size: control_base_font_size(items),
         },
         enabled,
         min_code: None,
@@ -70506,6 +70514,7 @@ pub fn manipulate_spec_to_json(spec: &ManipulateSpec) -> String {
         vertical,
         bar_grid: _,
         checkbox,
+        font_size: _,
       } => {
         let value_parts: Vec<String> = values
           .iter()
@@ -72878,6 +72887,29 @@ fn extract_button_background(items: &[Expr]) -> Option<(f64, f64, f64)> {
 /// live expression (re-evaluated by the frontend on every change, so a
 /// `Setter` can light up only while it is enabled); a plain color is kept
 /// as-is. `None` and `Automatic` ask for the default look and yield `None`.
+/// The font size a control spec's `BaseStyle -> dirs` option sets for the
+/// control's choice labels (`{{f, …}, choices, BaseStyle -> {FontSize ->
+/// 9}}`), read from its directives the way `Style` reads them.
+fn control_base_font_size(items: &[Expr]) -> Option<f64> {
+  items.iter().skip(1).find_map(|it| match it {
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(s) if s == "BaseStyle") =>
+    {
+      match replacement.as_ref() {
+        Expr::List(dirs) => style_directive_font_size(dirs.iter()),
+        single => style_directive_font_size(std::iter::once(single)),
+      }
+    }
+    _ => None,
+  })
+}
+
 fn control_background_code(items: &[Expr]) -> Option<String> {
   items.iter().find_map(|it| match it {
     Expr::Rule {
@@ -77895,6 +77927,40 @@ mod manipulate_traditional_form_choice_svg_tests {
       json.contains(r#""italic":true"#),
       "the italic flag itself must survive into the JSON: {json}"
     );
+  }
+
+  /// A control's `BaseStyle` sets the font size of its choice labels: a
+  /// `FontSize -> n` rule, a bare number, or a named size, in a list of
+  /// directives or alone. Without one the frontend keeps its default.
+  #[test]
+  fn discrete_control_base_style_sets_choice_font_size() {
+    for (opt, expected) in [
+      (", BaseStyle -> {FontSize -> 9}", Some(9.0)),
+      (", BaseStyle -> {Bold, 14}", Some(14.0)),
+      (", BaseStyle -> 11", Some(11.0)),
+      (
+        ", ControlType -> PopupMenu, BaseStyle -> {FontSize -> 10}",
+        Some(10.0),
+      ),
+      (", BaseStyle -> {Red}", None),
+      ("", None),
+    ] {
+      let code =
+        format!("Manipulate[k, {{{{k, 2, \"places\"}}, Range[2, 6]{opt}}}]");
+      let expr = crate::parse_to_expr(&code).expect("parse");
+      let spec = extract_manipulate_spec(&expr).expect("extract spec");
+      match &spec.controls[..] {
+        [
+          ManipulateControl::Discrete {
+            values, font_size, ..
+          },
+        ] => {
+          assert_eq!(values.len(), 5, "{code}");
+          assert_eq!(*font_size, expected, "{code}");
+        }
+        other => panic!("expected one discrete control, got {other:?}"),
+      }
+    }
   }
 
   /// An explicit `Checkbox` control type over a two-choice, non-boolean
