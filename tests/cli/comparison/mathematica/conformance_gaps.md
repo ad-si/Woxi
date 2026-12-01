@@ -6938,6 +6938,15 @@ Found comparing `Export[…, "SVG"]` of both engines:
   there keeps its x-axis `0` label in Wolfram (its y axis runs under
   2.6 pt below the crossing) and drops it in Woxi (2.63 pt). (Not
   re-verified against wolframscript.)
+- A `GraphicsGrid` of plots with `Frame -> True` and
+  `ImageSize -> {550, 350}` (a spanning plot over a row of two) is framed
+  481 x 343 by Wolfram, its cells a little shorter than Woxi's 524 x 350,
+  and Wolfram keeps some room between each plot's label and the frame
+  where Woxi's cells touch it. A long `PlotLabel` of the plot fitted into
+  a spanning cell spills over the plot's own width in Wolfram (it has the
+  cell's width to itself), where Woxi shrinks it to the plot's width.
+  (Measured off a stored front-end rendering of the notebook, not
+  re-verified against wolframscript.)
 - A `TableHeadings` rule adds 1 pt to the gap it sits in only in Wolfram.
 - Table and typeset text is 14 pt in Woxi, 13 pt in Wolfram, so every
   table is about 8% larger (the row pitch, 1.33 em, and the column gaps
