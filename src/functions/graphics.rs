@@ -29730,6 +29730,42 @@ fn plot_label_picture_svg_impl(expr: &Expr) -> Option<(String, f64, f64)> {
     .or_else(|| plot_label_structured_svg(expr))
     .or_else(|| plot_label_inline_frame_svg(expr))
     .or_else(|| plot_label_column_row_svg(expr))
+    .or_else(|| plot_label_inline_picture_svg(expr))
+}
+
+/// A `PlotLabel` running text around inline pictures — a `Row` that leads
+/// with a small `Graphics` color swatch (`Row[{Graphics[{Red, Disk[]},
+/// ImageSize -> 10], " a = ", 1.5}]`), or a `Column` stacking such rows —
+/// typeset whole as a picture in the graphic's text face, the way Wolfram
+/// draws it, so each swatch sits inline beside its text instead of the
+/// line coming out blank.
+fn plot_label_inline_picture_svg(expr: &Expr) -> Option<(String, f64, f64)> {
+  fn holds_picture(e: &Expr) -> bool {
+    match e {
+      Expr::Graphics { .. } | Expr::Image { .. } => true,
+      Expr::List(items) => items.iter().any(holds_picture),
+      Expr::FunctionCall { name, args } => {
+        name == "Graphics"
+          || name == "Graphics3D"
+          || args.iter().any(holds_picture)
+      }
+      _ => false,
+    }
+  }
+  let Expr::FunctionCall { name, args } = peel_style_wrapper(expr) else {
+    return None;
+  };
+  if !matches!(name.as_str(), "Row" | "Column")
+    || !args.first().is_some_and(holds_picture)
+  {
+    return None;
+  }
+  let svg = crate::evaluator::expr_to_svg(&in_text_face(expr));
+  if !svg.starts_with("<svg") {
+    return None;
+  }
+  let (w, h) = svg_natural_size(&svg)?;
+  (w > 0.0 && h > 0.0).then_some((svg, w, h))
 }
 
 /// A `PlotLabel` that is a `Row` setting `Column`s side by side —
