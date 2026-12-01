@@ -20449,13 +20449,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           }
           // A named size bounds a tall picture's height too.
           named_size_max_height = match replacement {
-            Expr::Identifier(n) => match n.as_str() {
-              "Tiny" => Some(100.0),
-              "Small" => Some(216.0),
-              "Medium" => Some(1.2 * f64::from(DEFAULT_WIDTH)),
-              "Large" => Some(720.0),
-              _ => None,
-            },
+            Expr::Identifier(n) => named_image_size_max_height(n),
             _ => None,
           };
         }
@@ -50777,10 +50771,23 @@ fn shrink_scalable_svg(
   ))
 }
 
+/// The tallest a picture of the named `ImageSize` (`Tiny`, `Small`, …) may
+/// be: a named size bounds the height as well as the width, so `Tiny` fits
+/// in 100 x 100 and `Small` in 180 x 216. `None` for any other name.
+pub(crate) fn named_image_size_max_height(name: &str) -> Option<f64> {
+  match name {
+    "Tiny" => Some(100.0),
+    "Small" => Some(216.0),
+    "Medium" => Some(1.2 * f64::from(DEFAULT_WIDTH)),
+    "Large" => Some(720.0),
+    _ => None,
+  }
+}
+
 /// `svg` scaled to `new_w`x`new_h`: the original drawing is nested, with its
 /// own `viewBox`, in a root of the new size, so readers that size a picture
 /// from its `viewBox` agree with the ones that read `width`/`height`.
-fn resize_svg_root(svg: &str, new_w: f64, new_h: f64) -> String {
+pub(crate) fn resize_svg_root(svg: &str, new_w: f64, new_h: f64) -> String {
   let (w, h) = parse_svg_wh(svg);
   let root_end = svg
     .find("<svg")

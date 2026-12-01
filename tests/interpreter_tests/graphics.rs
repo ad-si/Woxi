@@ -36655,6 +36655,49 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     }
 
     #[test]
+    fn array_plot_named_image_size_bounds_the_height() {
+      // Regression: a named `ImageSize` was only the picture's width, so a
+      // tall array (or a square one with a `PlotLabel` strip) ran past the
+      // named size's height. Like a `Graphics`, the whole picture shrinks
+      // to fit: `Tiny` in 100 x 100, `Small` in 180 x 216, …
+      let size_of = |code: &str| -> (f64, f64) {
+        let svg = export_svg(code);
+        let head = &svg[..svg.find('>').unwrap()];
+        let attr = |name: &str| -> f64 {
+          let a = head.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+          head[a..a + head[a..].find('"').unwrap()].parse().unwrap()
+        };
+        (attr("width"), attr("height"))
+      };
+      for (head, size, max_h) in [
+        ("ArrayPlot", "Tiny", 100.0),
+        ("ArrayPlot", "Small", 216.0),
+        ("MatrixPlot", "Tiny", 100.0),
+        ("ArrayPlot", "Large", 720.0),
+      ] {
+        // A column twice as tall as wide.
+        let (w, h) =
+          size_of(&format!("{head}[{{{{0}}, {{1}}}}, ImageSize -> {size}]"));
+        assert!((h - max_h).abs() < 0.6, "{head} {size}: {w} x {h}");
+        assert!(w < 0.6 * h, "{head} {size}: {w} x {h}");
+      }
+      // A square array with a caption fits label and cells in the box.
+      let (w, h) = size_of(
+        "ArrayPlot[{{0, 1}, {2, 3}}, Frame -> False, ImageSize -> Tiny, \
+         PlotLabel -> \"start\"]",
+      );
+      assert!((h - 100.0).abs() < 0.6 && w < 100.0, "{w} x {h}");
+      // Without the caption the square picture already fits.
+      assert_eq!(
+        size_of("ArrayPlot[{{0, 1}, {2, 3}}, ImageSize -> Tiny]"),
+        (100.0, 100.0)
+      );
+      // A numeric width still lets a tall array grow downward.
+      let (w, h) = size_of("ArrayPlot[{{0}, {1}}, ImageSize -> 100]");
+      assert!(w == 100.0 && h > 150.0, "{w} x {h}");
+    }
+
+    #[test]
     fn array_plot_plot_label_is_drawn_above() {
       let svg =
         export_svg("ArrayPlot[{{0, 1}, {1, 0}}, PlotLabel -> \"Caption\"]");
@@ -36957,11 +37000,14 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         tall.starts_with("<svg width=\"144\" height=\"230\""),
         "{tall}"
       );
+      // A named size bounds the height as well (`Small` fits in
+      // 180 x 216), as for any `Graphics`: the 180-wide picture is scaled
+      // down to 216 high.
       let named = export_svg(
         "ArrayPlot[Table[Mod[i + j, 2], {i, 41}, {j, 25}], ImageSize -> Small]",
       );
       assert!(
-        named.starts_with("<svg width=\"180\" height=\"287\""),
+        named.starts_with("<svg width=\"135.5\" height=\"216.0\""),
         "{named}"
       );
       // A wide array keeps the width too.
