@@ -28766,6 +28766,79 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert_eq!(cyclic.matches("fill=\"rgb(0,0,255)\"").count(), 1);
     }
 
+    /// The width of the `Grid` title picture nested in a graphic's SVG.
+    fn grid_label_width(svg: &str) -> f64 {
+      svg
+        .split("<svg ")
+        .skip(2)
+        .find_map(|label| {
+          label
+            .split("viewBox=\"0 0 ")
+            .nth(1)
+            .and_then(|v| v.split(' ').next())
+            .and_then(|v| v.parse().ok())
+        })
+        .unwrap_or_else(|| panic!("no label picture in:\n{svg}"))
+    }
+
+    /// A `Plot`'s framed `Grid` title is drawn as a ruled table, as in
+    /// `Graphics`, instead of running each row's cells into a line of text.
+    #[test]
+    fn plot_label_grid_frame_all_in_plot_draws_table() {
+      let svg = export_svg(
+        "Plot[x, {x, 0, 1}, PlotLabel -> Grid[{{\"Quantity\", \"Price\"}, \
+         {20, 210}}, Frame -> All]]",
+      );
+      assert!(!svg.contains("Quantity Price"), "cells joined in:\n{svg}");
+      assert!(svg.contains(">Quantity<"), "got: {svg}");
+      assert!(svg.contains(">210<"), "got: {svg}");
+      let rules = svg
+        .split("<line ")
+        .skip(1)
+        .filter(|l| l.contains("stroke=\"currentColor\""))
+        .count();
+      // 2 columns: 3 vertical rules; 2 rows: 3 horizontal rules.
+      assert_eq!(rules, 6, "got: {svg}");
+    }
+
+    /// `Spacings -> w` sets the gap between the columns of a `Grid` title
+    /// in ems, and `Spacings -> {w, h}` reads its horizontal part.
+    #[test]
+    fn plot_label_grid_spacings_widens_column_gaps() {
+      let width = |opts: &str| {
+        grid_label_width(&export_svg(&format!(
+          "Plot[x, {{x, 0, 1}}, PlotLabel -> Grid[{{{{\"a\", \"b\", \"c\"}}}}, \
+           Frame -> All{opts}]]"
+        )))
+      };
+      let plain = width("");
+      let wide = width(", Spacings -> 3");
+      // Four gap halves at the edges and two inner gaps grow by 2.2 ems.
+      assert!(wide > plain + 3.0 * 2.2 * 10.0, "{plain} vs {wide}");
+      assert!((width(", Spacings -> {3, 1}") - wide).abs() < 1e-6);
+    }
+
+    /// `ItemSize -> All` gives every column of a `Grid` title the width of
+    /// the widest one.
+    #[test]
+    fn plot_label_grid_item_size_all_equalizes_columns() {
+      let width = |opts: &str| {
+        grid_label_width(&export_svg(&format!(
+          "Graphics[Point[{{0, 0}}], PlotLabel -> \
+           Grid[{{{{\"a much longer cell\", \"b\", \"c\"}}}}, Frame -> All{opts}]]"
+        )))
+      };
+      let narrow = width("");
+      let equal = width(", ItemSize -> All");
+      let one = grid_label_width(&export_svg(
+        "Graphics[Point[{0, 0}], PlotLabel -> \
+         Grid[{{\"a much longer cell\"}}, Frame -> All]]",
+      ));
+      // Three columns, each as wide as the long cell, one gap per column.
+      assert!(equal > narrow + 50.0, "{narrow} vs {equal}");
+      assert!((equal - 3.0 * one).abs() < 0.1, "{one} vs {equal}");
+    }
+
     /// `ItemSize -> {{w, …}, …}` makes each column of a `Grid` title at
     /// least `w` ems wide.
     #[test]
@@ -34542,7 +34615,10 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       let svg = export_svg(
         "Plot[x, {x, 0, 1}, PlotLabel -> Text[Grid[{{\"left\", 2.5}}]]]",
       );
-      assert!(svg.contains("left 2.5"), "missing grid content in:\n{svg}");
+      assert!(
+        svg.contains(">left<") && svg.contains(">2.5<"),
+        "missing grid content in:\n{svg}"
+      );
       assert!(!svg.contains("Grid["), "leaked Grid head in:\n{svg}");
     }
 

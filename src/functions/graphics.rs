@@ -29844,8 +29844,9 @@ fn plot_label_layout_svg(expr: &Expr) -> Option<(String, f64, f64)> {
 /// the whole grid, or columns and rows (`{colspec, rowspec}`, each a color,
 /// a list of colors for the first columns or rows, or `{{c1, c2, …}}`
 /// cycled), and `ItemSize -> {{w1, w2, …}, …}` makes each column at least
-/// `w` ems wide.
-fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
+/// `w` ems wide (`ItemSize -> All` makes every column as wide as the
+/// widest). `Spacings -> w` (or `{w, h}`) sets the column gap to `w` ems.
+pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
   use crate::functions::plot_padding::{ascent, line_pitch, text_width};
   let expr = match expr {
     Expr::FunctionCall { name, args } if name == "Text" && args.len() == 1 => {
@@ -30023,9 +30024,21 @@ fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
         .collect()
     })
     .collect();
-  let gap = 0.8 * size;
+  // `Spacings -> w` (or `{w, h}`) sets the gap between columns in ems.
+  let spacing = match opt("Spacings") {
+    Some(Expr::List(items)) if !items.is_empty() => expr_to_f64(&items[0]),
+    Some(w) => expr_to_f64(w),
+    None => None,
+  };
+  let gap = spacing.filter(|w| *w >= 0.0).unwrap_or(0.8) * size;
+  // `ItemSize -> All` gives every column the width of the widest one.
+  let equal_widths = matches!(
+    opt("ItemSize"),
+    Some(Expr::Identifier(a)) if a == "All"
+  );
   // `ItemSize` widths (in ems) include the gap between columns.
   let mut col_w: Vec<f64> = match opt("ItemSize") {
+    Some(Expr::Identifier(_)) => vec![0.0; num_cols],
     Some(Expr::List(dims)) if !dims.is_empty() => {
       let widths: Vec<f64> = match &dims[0] {
         Expr::List(ws) => {
@@ -30066,6 +30079,10 @@ fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
         }
       }
     }
+  }
+  if equal_widths {
+    let widest = col_w.iter().copied().fold(0.0, f64::max);
+    col_w.fill(widest);
   }
   let pad = if ruled { gap / 2.0 } else { 0.0 };
   let width =

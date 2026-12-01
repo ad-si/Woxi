@@ -997,6 +997,24 @@ pub(crate) fn column_line_alignment(expr: &Expr) -> ColumnAlignment {
   }
 }
 
+/// Parse the `PlotLabel` of a renderer that draws picture titles (`Plot`,
+/// `ListPlot`): a `Grid` title of several columns, or one that is framed,
+/// ruled or shaded, is set as a table whose columns line up, the way
+/// `Graphics` draws it; any other title as `parse_styled_label` reads it.
+pub(crate) fn parse_plot_title_label(expr: &Expr) -> Option<StyledLabel> {
+  if let Some((svg, w, h)) =
+    crate::functions::graphics::plot_label_grid_svg(expr)
+  {
+    let text = crate::functions::graphics::expr_to_svg_markup_lines(expr)
+      .iter()
+      .map(|l| svg_markup_visible_text(l))
+      .collect::<Vec<_>>()
+      .join(" ");
+    return Some(picture_label(svg, w, h, &text));
+  }
+  parse_styled_label(expr)
+}
+
 /// Parse a plain string or `Style["text", Bold, Italic, color, size]` into a `StyledLabel`.
 pub(crate) fn parse_styled_label(expr: &Expr) -> Option<StyledLabel> {
   // A graphic's label is set in `TraditionalForm`, where a lowercase Greek

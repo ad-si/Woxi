@@ -1676,7 +1676,9 @@ fn parse_plot_options(args: &[Expr]) -> ParsedOptions {
         "PlotLabel" => {
           let val = evaluate_expr_to_expr(replacement)
             .unwrap_or_else(|_| replacement.clone());
-          if let Some(sl) = crate::functions::chart::parse_styled_label(&val) {
+          if let Some(sl) =
+            crate::functions::chart::parse_plot_title_label(&val)
+          {
             opts.plot_label = Some(sl);
           }
         }
