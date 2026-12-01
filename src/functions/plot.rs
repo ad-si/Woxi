@@ -17279,6 +17279,15 @@ pub(crate) fn parse_grid_lines_style(
 }
 
 pub(crate) fn parse_style_directives(value: &Expr) -> Option<SeriesStyle> {
+  parse_style_directives_with(value, false)
+}
+
+/// [`parse_style_directives`], optionally also keeping a style that sets
+/// only an `Opacity` (an axis's `Opacity[0]` hides its line).
+fn parse_style_directives_with(
+  value: &Expr,
+  keep_opacity: bool,
+) -> Option<SeriesStyle> {
   let val = evaluate_expr_to_expr(value).unwrap_or_else(|_| value.clone());
   if matches!(&val, Expr::Identifier(s) if s == "Automatic" || s == "None") {
     return None;
@@ -17295,7 +17304,8 @@ pub(crate) fn parse_style_directives(value: &Expr) -> Option<SeriesStyle> {
   (style.color.is_some()
     || style.thickness.is_some()
     || style.dashing.is_some()
-    || style.arrowheads.is_some())
+    || style.arrowheads.is_some()
+    || (keep_opacity && style.opacity.is_some()))
   .then_some(style)
 }
 
@@ -17360,11 +17370,11 @@ pub(crate) fn parse_axis_pair_styles(value: &Expr) -> [Option<SeriesStyle>; 2] {
   let val = evaluate_expr_to_expr(value).unwrap_or_else(|_| value.clone());
   match &val {
     Expr::List(items) if items.len() == 2 => [
-      parse_style_directives(&items[0]),
-      parse_style_directives(&items[1]),
+      parse_style_directives_with(&items[0], true),
+      parse_style_directives_with(&items[1], true),
     ],
     other => {
-      let style = parse_style_directives(other);
+      let style = parse_style_directives_with(other, true);
       [style.clone(), style]
     }
   }
