@@ -75322,6 +75322,50 @@ mod list_plot_wl15_ranges {
     );
   }
 
+  // Regression: an explicit origin above the low end of the data is where
+  // the axis crosses, so the range neither reaches out to 0 (y 3..8 would
+  // by the 1/2 rule) nor is lowered below the data; the end the origin
+  // tops the range out at is padded by `Scaled[0.02]`, the other by 0.05.
+  #[test]
+  fn axes_origin_above_the_data_minimum_spans_just_the_data() {
+    let data = "{{0, 3}, {4, 8}}";
+    for head in ["ListPlot", "ListLinePlot"] {
+      assert_eq!(
+        interpret(&format!(
+          "PlotRange[{head}[{data}, AxesOrigin -> {{0, 8}}, PlotRange -> All]]"
+        ))
+        .unwrap(),
+        "{{0., 4.}, {3., 8.}}"
+      );
+      let xs = 4.0 / (1.0 - 2.0 * 0.02);
+      let ys = 5.0 / (1.0 - 0.05 - 0.02);
+      same(
+        &format!("{head}[{data}, AxesOrigin -> {{0, 8}}]"),
+        &format!(
+          "{head}[{data}, PlotRange -> {{{{{}, {}}}, {{{}, {}}}}}, \
+           AxesOrigin -> {{0, 8}}]",
+          -0.02 * xs,
+          4.0 + 0.02 * xs,
+          3.0 - 0.05 * ys,
+          8.0 + 0.02 * ys,
+        ),
+      );
+    }
+    // An origin inside the data keeps the data's range, padded by 0.05.
+    assert_eq!(
+      interpret(&format!(
+        "PlotRange[ListPlot[{data}, AxesOrigin -> {{0, 5}}]]"
+      ))
+      .unwrap(),
+      "{{0., 4.}, {3., 8.}}"
+    );
+    same(
+      &format!("ListPlot[{data}, AxesOrigin -> {{0, 5}}]"),
+      &explicit("ListPlot", data, (0.0, 4.0), (3.0, 8.0))
+        .replace("AxesOrigin -> {0, 3}", "AxesOrigin -> {0, 5}"),
+    );
+  }
+
   // An origin inside the automatic set-off leaves the lowered range as it
   // is: x 3..6 is lowered by 3/48, y 5..7 by 2/18.
   #[test]
