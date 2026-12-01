@@ -9558,6 +9558,21 @@ fn apply_3d_directive(expr: &Expr, style: &mut StyleState3D) -> bool {
     return true;
   }
 
+  // `FontSize -> n` (or `FontWeight -> Bold` / `FontSlant -> Italic`) in a
+  // primitive list sets the size (face) of the `Text` labels that follow
+  // it, as the same rule does in 2D `Graphics`.
+  if let Some(size) = font_size_rule(expr) {
+    style.font_size = Some(size);
+    return true;
+  }
+  if matches!(expr, Expr::Rule { .. })
+    && let Some((bold, italic)) = font_face_directive(expr)
+  {
+    style.font_face.0 |= bold;
+    style.font_face.1 |= italic;
+    return true;
+  }
+
   // `Directive[…, Lighting -> spec]`: the lights the surfaces that follow
   // are shaded under (how a plot's default style carries its own lights).
   // `Automatic` hands them back to the scene.

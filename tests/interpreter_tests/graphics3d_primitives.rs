@@ -844,6 +844,23 @@ mod solids {
     assert!(s.contains("font-size=\"12.0\""), "got: {s}");
   }
 
+  /// A bare `FontSize -> n` (or `FontWeight -> Bold`) directive in the
+  /// primitive list styles the `Text` labels after it, scoped to its list.
+  #[test]
+  fn font_size_directive_in_primitive_list() {
+    let s = svg("Graphics3D[{FontSize -> 20, Text[\"X\", {0, 0, 0}]}]");
+    assert!(s.contains("font-size=\"20.0\""), "got: {s}");
+    assert!(!s.contains("font-size=\"12.0\""), "got: {s}");
+    let s = svg(
+      "Graphics3D[{{FontSize -> 20, Text[\"X\", {0, 0, 0}]}, \
+       Text[\"Y\", {1, 1, 1}]}]",
+    );
+    assert!(s.contains("font-size=\"20.0\""), "got: {s}");
+    assert!(s.contains("font-size=\"12.0\""), "got: {s}");
+    let s = svg("Graphics3D[{FontWeight -> Bold, Text[\"X\", {0, 0, 0}]}]");
+    assert!(s.contains("font-weight=\"bold\""), "got: {s}");
+  }
+
   /// `Style[Text[…], FontSize -> n]` sizes the label like `Style[…, n]`.
   #[test]
   fn styled_text_label_font_size_rule() {
