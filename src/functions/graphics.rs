@@ -56869,7 +56869,11 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
                 (*x_min, *x_max, *y_min, *y_max) = (x0, x1, y0, y1);
               }
             }
-            if let Some(cond) = enabled2 {
+            // The pane's own `Enabled` option gates the point when the
+            // hidden spec states none.
+            if let Some(cond) =
+              enabled2.or_else(|| body_locator_pane_enabled(&args[0], &name))
+            {
               control_enabled.push((c.name().to_string(), cond));
             }
             controls.push(c);
@@ -58353,6 +58357,45 @@ fn body_locator_pane_corners(body: &Expr, var: &str) -> Option<(Expr, Expr)> {
       }
       _ => None,
     })
+}
+
+/// The `Enabled -> cond` option of the body's `LocatorPane[Dynamic[var], …]`
+/// (InputForm code), so the control promoted for `var` follows it: a pane
+/// whose condition is `False` cannot be dragged (`Enabled -> mode == 1`
+/// freezes the point while another view is shown).
+fn body_locator_pane_enabled(body: &Expr, var: &str) -> Option<String> {
+  fn drives(arg: &Expr, var: &str) -> bool {
+    match arg {
+      Expr::FunctionCall { name, args } if name == "Dynamic" => {
+        match args.first() {
+          Some(Expr::Identifier(v)) => v == var,
+          Some(Expr::List(items)) => items
+            .iter()
+            .any(|it| matches!(it, Expr::Identifier(v) if v == var)),
+          _ => false,
+        }
+      }
+      _ => false,
+    }
+  }
+  match body {
+    Expr::FunctionCall { name, args }
+      if name == "LocatorPane" && args.len() >= 2 && drives(&args[0], var) =>
+    {
+      extract_enabled_condition(&args[2..])
+        .map(crate::syntax::expr_to_source_form)
+    }
+    Expr::FunctionCall { args, .. } => args
+      .iter()
+      .find_map(|it| body_locator_pane_enabled(it, var)),
+    Expr::List(items) => items
+      .iter()
+      .find_map(|it| body_locator_pane_enabled(it, var)),
+    Expr::CompoundExpr(items) => items
+      .iter()
+      .find_map(|it| body_locator_pane_enabled(it, var)),
+    _ => None,
+  }
 }
 
 /// The write-back function that snaps `var` to the `{dx, dy}` step of the
@@ -72815,7 +72858,7 @@ fn extract_enabled_condition(items: &[Expr]) -> Option<&Expr> {
 /// a `False` result (including a failed evaluation, or no option at all)
 /// keeps it enabled, matching `manipulate_condition_enabled`'s lenient
 /// default for top-level controls.
-fn display_option_enabled(options: &[Expr]) -> bool {
+pub(crate) fn display_option_enabled(options: &[Expr]) -> bool {
   extract_enabled_condition(options).is_none_or(|cond| {
     !matches!(
       crate::evaluator::evaluate_expr_to_expr(cond),

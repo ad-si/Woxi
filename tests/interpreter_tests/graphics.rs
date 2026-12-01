@@ -40164,6 +40164,35 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
+    // A `LocatorPane` whose `Enabled` option evaluates to `False` cannot be
+    // dragged, and its locators are drawn faded to show that — whether the
+    // body is a plain `Graphics` or a `Show` of a plot. An enabled pane
+    // draws them opaque.
+    #[test]
+    fn disabled_locator_pane_draws_faded_locators() {
+      for body in [
+        "Graphics[{Line[{{0, 0}, {1, 1}}]}, PlotRange -> {{0, 1}, {0, 1}}]",
+        "Show[Plot[x, {x, 0, 1}], Graphics[Point[{0.5, 0.5}]]]",
+      ] {
+        let faded = export_svg(&format!(
+          "mode = 2; LocatorPane[{{0.4, 0.6}}, {body}, {{{{0, 0}}, {{1, 1}}}}, \
+           Enabled -> If[mode == 1, True, False]]"
+        ));
+        assert!(
+          faded.contains("opacity=\"0.3\""),
+          "{body}: a disabled pane's locator must be faded: {faded}"
+        );
+        let opaque = export_svg(&format!(
+          "mode = 1; LocatorPane[{{0.4, 0.6}}, {body}, {{{{0, 0}}, {{1, 1}}}}, \
+           Enabled -> If[mode == 1, True, False]]"
+        ));
+        assert!(
+          !opaque.contains("opacity=\"0.3\""),
+          "{body}: an enabled pane's locator must be opaque: {opaque}"
+        );
+      }
+    }
+
     /// `(rx, ry)` of the first `<ellipse>` in an SVG.
     fn first_ellipse_radii(svg: &str) -> (f64, f64) {
       let tag = &svg[svg.find("<ellipse").expect("an ellipse")..];
