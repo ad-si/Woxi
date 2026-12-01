@@ -13327,6 +13327,22 @@ mod plot3d {
       insta::assert_snapshot!(export_svg("Graphics3D[Sphere[]]"));
     }
 
+    // Regression: a `BaseStyle` holding a rule used to leave the content
+    // wrapped in the `Style` the drawing applies.
+    #[test]
+    fn graphics3d_base_style_keeps_the_content() {
+      assert_eq!(
+        interpret(
+          "g = Graphics3D[Sphere[], \
+           BaseStyle -> {Graphics3DBoxOptions -> {}}, Boxed -> False]; \
+           List @@ g"
+        )
+        .unwrap(),
+        "{Sphere[{0, 0, 0}], BaseStyle -> {Graphics3DBoxOptions -> {}}, \
+         Boxed -> False}"
+      );
+    }
+
     // Regression: `BSplineCurve[…, SplineDegree -> k]` and `Tube[BSplineCurve[…,
     // SplineDegree -> k], r]` used to ignore SplineDegree and always render a
     // cubic (degree-3) spline, as spotted in the "Chain Mail" Demonstration,

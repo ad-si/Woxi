@@ -10226,7 +10226,11 @@ mod graph_coordinates_3d {
       )
       .unwrap(),
       "{{{a, 10, 1, {-1, -1}}, {b, 10, 2, {-1, -1}}, \
-       {c, 10, 3, {-1, -1}}}, 0, {Boxed -> False}}"
+       {c, 10, 3, {-1, -1}}}, 0, {BaseStyle -> {Graphics3DBoxOptions -> \
+       {Method -> {ShrinkWrap -> True}}}, Boxed -> False, \
+       FormatType -> TraditionalForm, \
+       Lighting -> {{Directional, GrayLevel[0.7], ImageScaled[{1, 1, 0}]}, \
+       {Point, GrayLevel[0.9], ImageScaled[{0, 0, 0}], {0, 0, 0.07}}}}}"
     );
     assert_eq!(
       interpret(
@@ -10279,7 +10283,35 @@ mod graph_coordinates_3d {
          Length[Cases[g, _Sphere, Infinity]], Options[g]}"
       )
       .unwrap(),
-      "{0, 3, {Boxed -> False}}"
+      "{0, 3, {BaseStyle -> {Graphics3DBoxOptions -> {Method -> \
+       {ShrinkWrap -> True}}}, Boxed -> False, FormatType -> TraditionalForm, \
+       Lighting -> {{Directional, GrayLevel[0.7], ImageScaled[{1, 1, 0}]}, \
+       {Point, GrayLevel[0.9], ImageScaled[{0, 0, 0}], {0, 0, 0.07}}}}}"
+    );
+  }
+
+  // The picture options come sorted by name, completed by wolframscript's
+  // defaults; `PlotStyle` and `BaseStyle` merge into one sorted style list.
+  #[test]
+  fn graph_plot_3d_picture_options() {
+    assert_eq!(
+      interpret(
+        "Options[GraphPlot3D[{1 -> 2}, ImageSize -> 300, Boxed -> True, \
+         Lighting -> \"Neutral\", PlotLabel -> \"t\"]]"
+      )
+      .unwrap(),
+      "{BaseStyle -> {Graphics3DBoxOptions -> {Method -> \
+       {ShrinkWrap -> True}}}, Boxed -> True, FormatType -> TraditionalForm, \
+       ImageSize -> 300, Lighting -> Neutral, PlotLabel -> t}"
+    );
+    assert_eq!(
+      interpret(
+        "Options[GraphPlot3D[{1 -> 2}, PlotStyle -> Gray, \
+         BaseStyle -> {Red, 12}], BaseStyle]"
+      )
+      .unwrap(),
+      "{BaseStyle -> {12, GrayLevel[0.5], RGBColor[1, 0, 0], \
+       Graphics3DBoxOptions -> {Method -> {ShrinkWrap -> True}}}}"
     );
   }
 
@@ -10336,7 +10368,11 @@ mod graph_coordinates_3d {
          {Cases[g[[1]], _GrayLevel | _Hue, Infinity], Rest[List @@ g]}"
       )
       .unwrap(),
-      "{{GrayLevel[0.5], Hue[0.6, 0.6, 1]}, {ImageSize -> 300, Boxed -> False}}"
+      "{{GrayLevel[0.5], Hue[0.6, 0.6, 1]}, {BaseStyle -> {GrayLevel[0.5], \
+       Graphics3DBoxOptions -> {Method -> {ShrinkWrap -> True}}}, \
+       Boxed -> False, FormatType -> TraditionalForm, ImageSize -> 300, \
+       Lighting -> {{Directional, GrayLevel[0.7], ImageScaled[{1, 1, 0}]}, \
+       {Point, GrayLevel[0.9], ImageScaled[{0, 0, 0}], {0, 0, 0.07}}}}}"
     );
   }
 

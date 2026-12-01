@@ -6596,6 +6596,32 @@ matches nothing and the whole call is abandoned without a message. Woxi accepts
 either key. Not reproduced: silently abandoning the plot looks like a defect,
 and the same call with an `UndirectedEdge` key conforms on both sides.
 
+### GraphPlot's legacy `EdgeRenderingFunction` arguments
+
+`GraphPlot`, `LayeredGraphPlot` and `GraphPlot3D` hand an
+`EdgeRenderingFunction` the arguments it had before `Graph` existed: the end
+points, the edge as a list `{u, v}` in the direction it was given, and (in
+2D) the edge's label, whose default drawing is then left out. That is what
+the Demonstrations using the option were written against. wolframscript 15
+passes the edge object instead, twice, and keeps drawing the label itself:
+
+```sh
+wolframscript -code 'Cases[GraphPlot3D[{a -> b, c -> b},
+  EdgeRenderingFunction -> (e[#2, #3] &)], _e, Infinity]'
+# {e[UndirectedEdge[a, b], UndirectedEdge[a, b]],
+#  e[UndirectedEdge[b, c], UndirectedEdge[b, c]]}
+woxi eval '…'
+# {e[{a, b}, #3], e[{c, b}, #3]}
+```
+
+A rule-list edge becomes an `UndirectedEdge` oriented by vertex order
+(`c -> b` is `UndirectedEdge[b, c]` when `b` comes first); a directed
+`Graph` and `DirectedEdges -> True` keep `DirectedEdge`.
+
+`GraphPlot3D` also returns its options as one list,
+`Graphics3D[GraphicsComplex[…], {BaseStyle -> …, …}]`; Woxi's `Graphics3D`
+splices that list into separate options (`Options[g]` agrees).
+
 ### `StreamPlot` streamline spacing is an approximation (not reproducible)
 
 Woxi places evenly spaced streamlines (Jobard–Lefer) about 1/22 of each axis'

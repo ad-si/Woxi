@@ -3014,6 +3014,12 @@ function main() {
     "TranslationTransform[{1, 2}][Line[{{0, 0}, {1, 1}}]]",
     "ImageData[ImageResize[Image[{{0., 1.}}], {4, 1}]]",
     "Normal[GraphicsComplex[{{0, 0}, {1, 2}, {3, 4}}, {Text[\"a\", 3], Text[2, 2, {-1, 0}]}]]",
+    // The legacy `EdgeRenderingFunction` gets the pre-`Graph` arguments the
+    // Demonstrations were written against (`{u, v}`, the edge's label);
+    // wolframscript 15 hands it `UndirectedEdge[u, v]` twice. See
+    // "GraphPlot's legacy EdgeRenderingFunction arguments" in
+    // conformance_gaps.md.
+    "g = GraphPlot3D[{a -> b, c -> b}, EdgeRenderingFunction -> (e[#2] &)]; {Cases[g, _e, Infinity], Length[Cases[g, _Tube, Infinity]]}",
     // Plot internals (2026-11-25 batch): primitive layout,
     // GraphicsComplex/List wrappers, option lists, legend structures,
     // sampling counts and per-primitive styling differ from wolframscript's
