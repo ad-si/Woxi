@@ -276,6 +276,38 @@ fn is_precision_spec(expr: &Expr) -> bool {
   }
 }
 
+/// Whether `expr` holds a power of a radical, a non-integer power with a
+/// numerator other than ±1 (`(x^2 + y^2)^(3/2)`), of something that is not
+/// a number.
+fn has_radical_power(expr: &Expr) -> bool {
+  let compound = |base: &Expr, exponent: &Expr| {
+    !crate::functions::predicate_ast::is_numeric_q(base)
+      && match exponent {
+        Expr::FunctionCall { name, args }
+          if name == "Rational" && args.len() == 2 =>
+        {
+          matches!(&args[0], Expr::Integer(n) if n.abs() > 1)
+        }
+        _ => false,
+      }
+  };
+  match expr {
+    Expr::BinaryOp {
+      op: BinaryOperator::Power,
+      left,
+      right,
+    } if compound(left, right) => true,
+    Expr::FunctionCall { name, args }
+      if name == "Power" && args.len() == 2 && compound(&args[0], &args[1]) =>
+    {
+      true
+    }
+    _ => crate::syntax::expr_children(expr)
+      .into_iter()
+      .any(has_radical_power),
+  }
+}
+
 /// Whether `expr` holds a square root or any other non-integer power. The
 /// exact elimination of such equations is slow and squares radicals into
 /// spurious roots, so inexact radical systems skip it.
@@ -814,6 +846,17 @@ fn nsolve_ast_unpolished(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // (A system whose elimination failed comes back as `ToRules[Reduce[...]]`.)
   if matches!(&symbolic, Expr::FunctionCall { name, .. } if name == "Solve" || name == "ToRules")
   {
+    // A square system in powers of radicals, which the exact elimination
+    // is not given (see `has_radical_power`), is solved numerically as a
+    // whole, its solutions descending by the radicals' values.
+    if let (Expr::List(eqs), Expr::List(vars)) = (&args[0], &args[1])
+      && vars.len() >= 2
+      && eqs.len() == vars.len()
+      && eqs.iter().any(has_radical_power)
+      && let Some(found) = try_nsolve_numeric_system(args)
+    {
+      return Ok(sort_radical_system_solutions(&args[0], found));
+    }
     if let Some(result) = try_nsolve_bracketed(args) {
       return Ok(result);
     }
@@ -7674,6 +7717,17 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
         if let Some(result) = solve_with_defined_unknown(eqs, &var_names)? {
           return Ok(result);
         }
+        return Ok(unevaluated("Solve", args));
+      }
+      // An inexact system in powers of radicals of the unknowns is NSolve's
+      // to solve numerically: the exact elimination squares them into huge
+      // machine-number polynomials whose factoring does not finish.
+      if in_nsolve()
+        && eqs.iter().any(has_radical_power)
+        && eqs
+          .iter()
+          .any(crate::functions::math_ast::contains_inexact_real)
+      {
         return Ok(unevaluated("Solve", args));
       }
       // Fall back to Reduce's multi-variable elimination for nonlinear systems
