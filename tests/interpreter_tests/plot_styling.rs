@@ -313,6 +313,25 @@ fn epilog_reversed_angle_range_is_the_ordered_one() {
   }
 }
 
+/// A clipped `Epilog` `Rectangle` reaching far past the plot range (a
+/// shaded band written up to a height of `100` over a plot topping out at
+/// `1`) is cut down to the range widened by a tenth, the same as one drawn
+/// only that far. Its huge corners used to go into the SVG as is, and a
+/// renderer nesting the plot in another viewport dropped the whole overlay.
+/// A rectangle entirely outside that region draws nothing.
+#[test]
+fn epilog_rectangle_far_past_the_plot_range_is_cut_down() {
+  let far = epilog_shapes("Rectangle[{0, -1}, {0.5, 100}]");
+  let near = epilog_shapes("Rectangle[{0, -1}, {0.5, 1.2}]");
+  assert!(far.contains("<rect "), "{far}");
+  assert_eq!(far, near);
+  let wide = epilog_shapes("Rectangle[{-50, -50}, {50, 50}]");
+  let fitted = epilog_shapes("Rectangle[{-1.2, -1.2}, {1.2, 1.2}]");
+  assert_eq!(wide, fitted);
+  let outside = epilog_shapes("Rectangle[{2, 2}, {3, 3}]");
+  assert!(!outside.contains("<rect "), "{outside}");
+}
+
 /// An angle range of a full turn or more in an `Epilog` is the whole
 /// `Disk` or `Circle`, not the wedge left after taking whole turns off.
 #[test]
