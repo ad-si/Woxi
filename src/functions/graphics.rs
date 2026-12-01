@@ -68486,6 +68486,25 @@ fn discrete_choice_label_svg(label: &Expr) -> Option<String> {
     {
       form_box_svg(&args[0])
     }
+    // `Style[TraditionalForm[expr], size, …]` (a typeset formula set at a
+    // chosen size or color) is the same typeset math with the style kept
+    // around it, not a text label showing the formula's InputForm.
+    Expr::FunctionCall { name, args }
+      if name == "Style"
+        && args.len() >= 2
+        && matches!(&args[0], Expr::FunctionCall { name, args }
+          if name == "TraditionalForm" && args.len() == 1) =>
+    {
+      let Expr::FunctionCall { args: inner, .. } = &args[0] else {
+        unreachable!()
+      };
+      let mut styled = args.clone();
+      styled[0] = inner[0].clone();
+      form_box_svg(&Expr::FunctionCall {
+        name: "Style".to_string(),
+        args: styled,
+      })
+    }
     // A `Pane[label, size, …]` wrapper (used to give typeset choices a
     // uniform size) shows whatever icon its content renders to.
     Expr::FunctionCall { name, args } if name == "Pane" && !args.is_empty() => {
@@ -76165,6 +76184,46 @@ mod manipulate_traditional_form_choice_svg_tests {
           svgs[1], svgs[2],
           "1/t and Sqrt[4 - t^2] must typeset differently"
         );
+      }
+      other => panic!("expected a discrete control, got {other:?}"),
+    }
+  }
+
+  /// A `TraditionalForm[…]` choice wrapped in `Style[…, size]` (a typeset
+  /// formula at a chosen size) renders as typeset math — `Abs` as bars,
+  /// `Log` as "log", calls with parentheses — instead of falling back to the
+  /// formula's InputForm as button text.
+  #[test]
+  fn styled_traditional_form_labels_render_as_svg_icons() {
+    let control = discrete_control(
+      "Manipulate[g, {{g, Identity}, \
+       {Identity -> Style[TraditionalForm[HoldForm[Abs[h[w]]]], 12], \
+        Sqrt -> Style[TraditionalForm[HoldForm[Log[Abs[h[w]]]]], 12, Red], \
+        Exp -> Style[\"plain\", 12]}}]",
+    );
+    match &control {
+      ManipulateControl::Discrete {
+        value_labels,
+        value_label_svgs,
+        ..
+      } => {
+        for i in 0..2 {
+          let svg = value_label_svgs[i].as_deref().unwrap_or_else(|| {
+            panic!("label {i} must render an icon: {value_label_svgs:?}")
+          });
+          assert!(svg.starts_with("<svg"), "not a rendered SVG: {svg}");
+          assert!(!svg.contains("Abs"), "Abs must typeset as bars: {svg}");
+          assert!(!svg.contains('['), "calls must use parentheses: {svg}");
+        }
+        let log_svg = value_label_svgs[1].as_deref().unwrap();
+        assert!(
+          log_svg.contains("log"),
+          "Log must typeset as log: {log_svg}"
+        );
+        assert!(!log_svg.contains("Log"), "{log_svg}");
+        assert!(value_label_svgs[2].is_none(), "{value_label_svgs:?}");
+        assert_eq!(value_labels[0], "Identity");
+        assert_eq!(value_labels[2], "plain");
       }
       other => panic!("expected a discrete control, got {other:?}"),
     }
