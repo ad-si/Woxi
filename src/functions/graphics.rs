@@ -39069,6 +39069,22 @@ fn grid_svg_styled_internal_reporting(
       }
     }
   }
+  // The cells set in the proportional text face by a `Text[…]` wrapper,
+  // noted before the wrapper comes off: a fixed `ItemSize` column wraps
+  // their prose by the widths of that face rather than a character count.
+  let mut text_face_cells: std::collections::HashSet<(usize, usize)> =
+    std::collections::HashSet::new();
+  for (i, row) in rows.iter().enumerate() {
+    for (j, cell) in row.iter().enumerate() {
+      if column_item_layers(cell)
+        .1
+        .iter()
+        .any(|(name, _)| *name == "Text")
+      {
+        text_face_cells.insert((i, j));
+      }
+    }
+  }
   for row in &mut rows {
     for cell in row.iter_mut() {
       *cell = labeled_cell_in_grid_family(cell, default_style);
@@ -39940,14 +39956,37 @@ fn grid_svg_styled_internal_reporting(
   // A cell merged across further columns (`SpanFromLeft`) wraps to the
   // width of the whole span; a span over a content-sized column is not
   // wrapped at all, since that column grows with its contents.
+  // Text in the proportional text face (a `Text[…]` cell, or a grid set
+  // in that face) is measured glyph by glyph, as it is drawn, and broken
+  // to the width the column gives its content, so no line runs past the
+  // column's dividers.
+  let text_face_grid =
+    default_style.text_face || TEXT_DISPLAY_GRID.with(std::cell::Cell::get);
+  let text_face_px = |s: &str| {
+    let markup = svg_escape(s);
+    crate::functions::plot_padding::text_width(&markup, font_size).max(
+      crate::functions::plot_padding::exported_text_extent(&markup, font_size)
+        .1,
+    )
+  };
   if item_size_w.is_some() {
-    for row in &mut rows {
+    for (i, row) in rows.iter_mut().enumerate() {
       for j in 0..row.len() {
         let span_w: Option<f64> = (j..j + span_width(row, j))
           .map(|k| item_size_at(&item_size_w, k, num_cols))
           .sum();
         let cell = &mut row[j];
         if let Some(w) = span_w
+          && let Expr::String(text) = &*cell
+          && !text.contains(crate::functions::string_ast::BOX_START)
+          && (text_face_grid || text_face_cells.contains(&(i, j)))
+        {
+          *cell = Expr::String(wrap_text_to_measure(
+            text,
+            w * ITEM_SIZE_EM * font_size,
+            text_face_px,
+          ));
+        } else if let Some(w) = span_w
           && let Expr::String(text) = &*cell
           && !text.contains(crate::functions::string_ast::BOX_START)
         {
