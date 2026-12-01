@@ -712,6 +712,42 @@ mod interpreter_tests {
     );
   }
 
+  /// A `Panel` whose content holds a picture somewhere inside (a graphic,
+  /// a plot, a `Dynamic@Show[…]` under an `EventHandler`, nested in a
+  /// layout) is drawn as the panel's gray box around that content in
+  /// visual mode, as a notebook shows it. A panel of plain text or a
+  /// plain table stays text, and the CLI keeps the symbolic echo.
+  #[test]
+  fn test_panel_around_a_picture_is_drawn_in_visual_mode() {
+    clear_state();
+    for code in [
+      "Panel[Graphics[Circle[]]]",
+      "Panel[Column[{\"heading\", Graphics[Disk[]]}]]",
+      "Panel[Plot[x, {x, 0, 1}], ImageSize -> 300]",
+      "Panel[Column[{Style[\"t\", Bold], Grid[{{EventHandler[Dynamic@Show[\
+       Graphics[Point[{{0, 0}}]], Frame -> True], \"MouseDown\" :> 1], \
+       Spacer[5], Graphics[Circle[]]}}]}]]",
+    ] {
+      let r = interpret_with_stdout(code).unwrap();
+      let svg = r
+        .graphics
+        .unwrap_or_else(|| panic!("{code} must be drawn, got {}", r.result));
+      // The panel's light gray background box.
+      assert!(svg.contains("rgb(245,245,245)"), "{code}: {svg}");
+    }
+    for code in [
+      "Panel[Column[{\"a\", \"b\"}]]",
+      "Panel[Grid[{{1, 2}, {3, 4}}]]",
+    ] {
+      let r = interpret_with_stdout(code).unwrap();
+      assert!(r.graphics.is_none(), "{code} must stay text");
+    }
+    assert_eq!(
+      interpret("Panel[Graphics[Circle[]]]").unwrap(),
+      "Panel[-Graphics-]"
+    );
+  }
+
   /// The `x`/`y` of the first nested `<svg>` (the content) of a box.
   fn framed_content_origin(svg: &str) -> (f64, f64) {
     let inner = &svg[svg[1..].find("<svg").expect("nested content") + 1..];

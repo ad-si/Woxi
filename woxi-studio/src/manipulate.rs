@@ -11489,6 +11489,81 @@ mod tests {
     assert_eq!(var(&state, "pos"), "{3, 2}");
   }
 
+  /// A body that is one `Panel` around the whole layout — a heading, a
+  /// `Grid` holding a clickable `EventHandler[Dynamic@Show[…], …]` plot
+  /// next to a second plot with its own `SetterBar` — must draw as a
+  /// picture inside the panel's box. Regression: a `Panel` around anything
+  /// but `Text` stayed the symbolic `Panel[…]` call, so the widget showed
+  /// the body's source text and could not be clicked.
+  #[test]
+  fn panel_around_clickable_plots_draws_and_takes_clicks() {
+    let code = r#"Manipulate[
+      DynamicModule[{lo = 0.05},
+        Panel[Column[{
+          Style["Add points by clicking", Bold],
+          Grid[{{
+            Column[{
+              Button["clear", pts = {}; fit = {}],
+              EventHandler[
+                Dynamic@Show[Graphics[{Red, Point[pts]}],
+                  PlotRange -> {{0, 2}, {0, 2}}, Frame -> True,
+                  ImageSize -> {200, 200}],
+                "MouseDown" :> (AppendTo[pts, MousePosition["Graphics"]];
+                  If[Length[pts] >= 2,
+                    fit = model /. FindFit[pts, model, {a, b}, {x}]])]}],
+            Column[{
+              Row[{"scale: ", SetterBar[Dynamic[kind],
+                {Plot -> "linear", LogPlot -> "log"}]}],
+              Dynamic@kind[If[fit === {}, x, fit], {x, lo, 2},
+                PlotRange -> {{0, 2}, {lo, 2}}, ImageSize -> {200, 200}]}]
+          }}]}]]],
+      {{model, a x + b}, {a x + b, b x^a}},
+      {{pts, {}}, ControlType -> None},
+      {{fit, {}}, ControlType -> None},
+      {{kind, Plot}, ControlType -> None}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    assert!(state.error.is_none(), "body failed: {:?}", state.error);
+    assert!(
+      state.graphics_handle.is_some(),
+      "the panel must draw as a picture, got text {:?}",
+      state.text_output
+    );
+    assert!(
+      state.controls.iter().any(|c| c.name() == "kind"),
+      "the body's SetterBar must lift into the control panel"
+    );
+    let region = state
+      .mouse_region
+      .clone()
+      .expect("the clickable plot inside the panel needs a mouse region");
+    let var = |state: &ManipulateState, name: &str| {
+      state
+        .state
+        .iter()
+        .find(|(n, _)| n == name)
+        .map(|(_, v)| v.clone())
+        .unwrap_or_default()
+    };
+    let svg_before = state.current_svg().unwrap().to_string();
+    for (gx, gy) in [(0.5, 0.5), (1.5, 1.5)] {
+      state.pointer = pixel_of(&region, gx, gy);
+      state.mouse_down();
+      state.mouse_up();
+    }
+    assert!(state.error.is_none(), "clicks failed: {:?}", state.error);
+    let pts = var(&state, "pts");
+    assert_eq!(pts.matches('{').count(), 3, "two points placed: {pts}");
+    assert!(
+      var(&state, "fit").contains('x'),
+      "two points fit the model: {}",
+      var(&state, "fit")
+    );
+    assert_ne!(state.current_svg().unwrap(), svg_before, "redrawn");
+  }
+
   /// A click toggles a recorder whose `Dynamic` body polls
   /// `MousePosition["Graphics"]` through `Refresh[…, UpdateInterval -> 0]`:
   /// while it records, the widget must keep re-evaluating on its timer

@@ -6562,6 +6562,16 @@ fn panel_of_text_is_box(args: &[syntax::Expr]) -> bool {
   })
 }
 
+/// Whether a `Panel`'s content draws a picture somewhere inside it — a
+/// graphic, a plot or a drawn control (`Panel[Column[{text, Grid[{{
+/// EventHandler[Dynamic@Show[…], …], …}}]}]]`, the shape of a
+/// Demonstration's whole Manipulate body). The panel is then drawn as its
+/// gray box around that content; a panel of plain text or a plain table
+/// stays selectable text.
+fn panel_holds_picture(args: &[syntax::Expr]) -> bool {
+  args.first().is_some_and(holds_layout_graphic)
+}
+
 /// In visual (notebook) display mode, `Panel[content, Style[caption, …],
 /// opts…]` displays as a gray box holding the styled caption above the
 /// content — the shape of a Demonstration's `Manipulate` body that lists
@@ -6729,7 +6739,8 @@ fn render_framed_if_needed(expr: syntax::Expr) -> syntax::Expr {
   match &expr {
     syntax::Expr::FunctionCall { name, args }
       if (name == "Framed" && !args.is_empty())
-        || (name == "Panel" && panel_of_text_is_box(args)) =>
+        || (name == "Panel"
+          && (panel_of_text_is_box(args) || panel_holds_picture(args))) =>
     {
       let svg = if name == "Panel" {
         functions::graphics::panel_to_svg(args)
