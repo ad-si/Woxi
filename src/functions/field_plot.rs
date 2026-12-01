@@ -1898,9 +1898,7 @@ pub(crate) fn bar_legend_svg(
   let (bar_w, default_len) = match &contours {
     Some(cs) if !horizontal => (
       12.14,
-      (20.24 * (cs.len() + 1) as f64)
-        .min(DISCRETE_BAR_LEGEND_MAX_LENGTH)
-        .max(20.24),
+      (20.24 * (cs.len() + 1) as f64).min(DISCRETE_BAR_LEGEND_MAX_LENGTH),
     ),
     Some(_) => (12.14, bar_length),
     None => (13.34, bar_length),
