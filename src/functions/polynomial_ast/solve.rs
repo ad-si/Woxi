@@ -8255,8 +8255,15 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   // A coefficient that still holds the variable (`x 2^x` read as degree 1
-  // with coefficient 2^x) means this is no polynomial in it.
-  if coeffs.iter().any(|c| !is_constant_wrt(c, var)) {
+  // with coefficient 2^x) means this is no polynomial in it. Neither is a
+  // sum with a term that is no integer power of it at all (`y^2 Sqrt[1 +
+  // y^2]`): leaving that term out of every coefficient solved some other
+  // polynomial — one whose vanishing leading coefficient gave
+  // ComplexInfinity "roots".
+  let unmatched_term = terms.iter().any(|term| {
+    (0..=degree).all(|d| extract_coefficient_of_power(term, var, d).is_none())
+  });
+  if unmatched_term || coeffs.iter().any(|c| !is_constant_wrt(c, var)) {
     if let Some(result) = try_solve_factoring_powers(&expanded, var, args) {
       return result;
     }
