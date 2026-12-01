@@ -58731,7 +58731,9 @@ fn guard_module_setup(
   if pre.is_empty()
     || state.iter().any(|(n, _)| n == MODULE_SETUP_KEY)
     || !expr_contains_call(last, &["Dynamic"])
-    || pre.iter().any(|stmt| expr_contains_call(stmt, &["Dynamic"]))
+    || pre
+      .iter()
+      .any(|stmt| expr_contains_call(stmt, &["Dynamic"]))
   {
     return body;
   }
@@ -58745,7 +58747,9 @@ fn guard_module_setup(
     })
     .collect();
   let reads = |name: &str| {
-    pre.iter().any(|stmt| crate::syntax::mentions_symbol(stmt, name))
+    pre
+      .iter()
+      .any(|stmt| crate::syntax::mentions_symbol(stmt, name))
       || initialized
         .iter()
         .any(|(_, init)| crate::syntax::mentions_symbol(init, name))
@@ -61612,8 +61616,7 @@ fn pane_control_variables(
 fn visible_control_variables(specs: &[Expr]) -> Vec<String> {
   fn walk(e: &Expr, out: &mut Vec<String>) {
     if let Some(var) = control_spec_variable(e) {
-      let hidden =
-        matches!(e, Expr::List(items) if spec_hides_control(items));
+      let hidden = matches!(e, Expr::List(items) if spec_hides_control(items));
       if !hidden && !out.contains(&var) {
         out.push(var);
       }
