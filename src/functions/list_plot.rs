@@ -4177,14 +4177,19 @@ fn audio_channels(expr: &Expr) -> Option<Vec<Vec<(f64, f64)>>> {
       Some(out)
     }
     Expr::FunctionCall { name, .. } if name == "Sound" || name == "Play" => {
-      let (samples, rate) = crate::functions::sound::sound_to_samples(expr)?;
-      Some(vec![
-        samples
+      let (channels, rate) = crate::functions::sound::sound_to_channels(expr)?;
+      Some(
+        channels
           .iter()
-          .enumerate()
-          .map(|(i, &y)| (i as f64 / rate as f64, y))
+          .map(|samples| {
+            samples
+              .iter()
+              .enumerate()
+              .map(|(i, &y)| (i as f64 / rate as f64, y))
+              .collect()
+          })
           .collect(),
-      ])
+      )
     }
     _ => None,
   }

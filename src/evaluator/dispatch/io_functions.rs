@@ -1246,10 +1246,10 @@ pub fn dispatch_io_functions(
     // returns Null, as in Wolfram. Several `EmitSound`s in one evaluation
     // play one after another.
     "EmitSound" if args.len() == 1 => {
-      if let Some((samples, rate)) =
-        crate::functions::sound::sound_to_samples(&args[0])
+      if let Some((channels, rate)) =
+        crate::functions::sound::sound_to_channels(&args[0])
       {
-        crate::capture_emitted_sound(samples, rate);
+        crate::capture_emitted_sound(channels, rate);
       }
       return Some(Ok(null_expr()));
     }
