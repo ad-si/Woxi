@@ -32921,6 +32921,50 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert_eq!(count("None"), 0);
     }
 
+    /// `FrameStyle -> {{left, right}, {bottom, top}}` paints each edge of
+    /// a `DensityPlot` frame in its own color (the frame was always gray).
+    #[test]
+    fn density_plot_frame_style_per_edge() {
+      clear_state();
+      let svg = interpret(
+        r#"ExportString[DensityPlot[x, {x, 0, 1}, {y, 0, 1},
+          FrameTicks -> None,
+          FrameStyle -> {{Red, Green}, {Blue, White}}], "SVG"]"#,
+      )
+      .unwrap();
+      for color in ["#FF0000", "#00FF00", "#0000FF", "#FFFFFF"] {
+        assert!(
+          svg.contains(&format!("stroke=\"{color}\"")),
+          "{color}: {svg}"
+        );
+      }
+      assert!(!svg.contains("stroke=\"#666666\""), "{svg}");
+      // A single style paints the whole frame, its ticks and tick labels.
+      let red = interpret(
+        r#"ExportString[ContourPlot[x y, {x, 0, 1}, {y, 0, 1},
+          FrameStyle -> Red], "SVG"]"#,
+      )
+      .unwrap();
+      assert!(red.contains("fill=\"#FF0000\">0.2<"), "{red}");
+      assert!(!red.contains("stroke=\"#666666\""), "{red}");
+    }
+
+    /// `FrameTicksStyle -> {lr, bt}` colors the bottom tick marks and
+    /// labels of a `DensityPlot` with `bt`, leaving the frame line alone.
+    #[test]
+    fn density_plot_frame_ticks_style_color() {
+      clear_state();
+      let svg = interpret(
+        r#"ExportString[DensityPlot[x, {x, 0, 1}, {y, 0, 1},
+          FrameTicks -> {{None, None}, {{{0.5, "half"}}, None}},
+          FrameTicksStyle -> {Thick, Black}], "SVG"]"#,
+      )
+      .unwrap();
+      assert!(svg.contains("fill=\"#000000\">half<"), "{svg}");
+      assert!(svg.contains("stroke=\"#000000\""), "{svg}");
+      assert!(svg.contains("stroke=\"#666666\""), "{svg}");
+    }
+
     /// `LabelStyle -> 16` sets the tick labels of a `DensityPlot` at 16
     /// points, and its `FrameLabel` too.
     #[test]
