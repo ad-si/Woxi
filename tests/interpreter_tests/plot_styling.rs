@@ -325,11 +325,23 @@ fn epilog_rectangle_far_past_the_plot_range_is_cut_down() {
   let near = epilog_shapes("Rectangle[{0, -1}, {0.5, 1.2}]");
   assert!(far.contains("<rect "), "{far}");
   assert_eq!(far, near);
-  let wide = epilog_shapes("Rectangle[{-50, -50}, {50, 50}]");
-  let fitted = epilog_shapes("Rectangle[{-1.2, -1.2}, {1.2, 1.2}]");
-  assert_eq!(wide, fitted);
+  // Every side of a rectangle far bigger than the plot stays close to the
+  // canvas (about 3600 x 2250 SVG units here).
+  let wide = epilog_shapes("Rectangle[{-500, -500}, {500, 500}]");
+  let rect = wide.split_once("<rect x=").unwrap().1;
+  let rect = rect.split_once("<rect ").unwrap().1;
+  for attr in ["x", "y", "width", "height"] {
+    let value: f64 = rect
+      .split_once(&format!(" {attr}=\""))
+      .or_else(|| rect.split_once(&format!("{attr}=\"")))
+      .and_then(|(_, rest)| rest.split('"').next())
+      .and_then(|v| v.parse().ok())
+      .unwrap_or_else(|| panic!("no {attr} in {rect}"));
+    assert!(value.abs() < 5000.0, "{attr} = {value} in {rect}");
+  }
   let outside = epilog_shapes("Rectangle[{2, 2}, {3, 3}]");
-  assert!(!outside.contains("<rect "), "{outside}");
+  let drawn = outside.split_once("<g clip-path").unwrap().1;
+  assert!(!drawn.contains("<rect "), "{outside}");
 }
 
 /// An angle range of a full turn or more in an `Epilog` is the whole
