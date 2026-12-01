@@ -13949,6 +13949,19 @@ fn legend_swatch_svg(
     .copied()
     .flatten()
     .unwrap_or_else(|| series_color(&opts.plot_style, si));
+  // The swatch carries the series' `Opacity` (an explicit `LineLegend`
+  // style its own), as the Wolfram FrontEnd draws it: a curve styled
+  // `Opacity[0]` leaves only its label in the legend.
+  let alpha = match opts.legend_line_styles.get(entry).cloned().flatten() {
+    Some(style) => style.opacity.unwrap_or(1.0),
+    None => series_opacity(&opts.plot_style, si),
+  }
+  .clamp(0.0, 1.0);
+  let opacity_attr = if alpha < 1.0 {
+    format!(" opacity=\"{alpha}\"")
+  } else {
+    String::new()
+  };
   let as_points = match opts.legend_marker_kind {
     LegendMarkerKind::Swatch => {
       // A filled square, its right edge where a line swatch would end.
@@ -13956,7 +13969,7 @@ fn legend_swatch_svg(
       return format!(
         "<rect x=\"{:.1}\" y=\"{:.1}\" width=\"{side:.1}\" \
          height=\"{side:.1}\" fill=\"rgb({r},{g},{b})\" \
-         stroke=\"rgb({},{},{})\" stroke-width=\"{:.1}\"/>\n",
+         stroke=\"rgb({},{},{})\" stroke-width=\"{:.1}\"{opacity_attr}/>\n",
         x + swatch_len - side,
         y - side / 2.0,
         (r as f64 * 0.67) as u8,
@@ -13973,7 +13986,8 @@ fn legend_swatch_svg(
   };
   if as_points {
     return format!(
-      "<circle cx=\"{:.1}\" cy=\"{y:.1}\" r=\"{:.1}\" fill=\"rgb({r},{g},{b})\"/>\n",
+      "<circle cx=\"{:.1}\" cy=\"{y:.1}\" r=\"{:.1}\" \
+       fill=\"rgb({r},{g},{b})\"{opacity_attr}/>\n",
       x + swatch_len / 2.0,
       sf * 2.5,
     );
@@ -14005,7 +14019,7 @@ fn legend_swatch_svg(
   }
   format!(
     "<line x1=\"{x:.1}\" y1=\"{y:.1}\" x2=\"{:.1}\" y2=\"{y:.1}\" \
-     stroke=\"rgb({r},{g},{b})\" stroke-width=\"{}\"{dash_attr}/>\n",
+     stroke=\"rgb({r},{g},{b})\" stroke-width=\"{}\"{dash_attr}{opacity_attr}/>\n",
     x + swatch_len,
     sw as u32,
   )
