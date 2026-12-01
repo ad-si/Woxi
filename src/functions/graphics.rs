@@ -65169,9 +65169,19 @@ fn quote_box_constant_names(code: &str) -> String {
       }
       let word: String = chars[start..i].iter().collect();
       let is_head = chars.get(i) == Some(&'[');
-      if !is_head
-        && word.starts_with(|ch: char| ch.is_ascii_alphabetic())
-        && typeset_constant_glyph(&word).is_some()
+      // A digit atom with a leading zero (the `00` of `SubscriptBox[ψ, 00]`)
+      // is typeset text: read back as a number it would collapse to `0`.
+      // Digits around a decimal point (`1.05`), a base (`8^^017`) or an
+      // exponent (`1*^05`) belong to a number literal.
+      let padded_digits = word.len() > 1
+        && word.starts_with('0')
+        && word.chars().all(|ch| ch.is_ascii_digit())
+        && (start == 0 || !matches!(chars[start - 1], '.' | '^'))
+        && !matches!(chars.get(i), Some('.' | '`' | '^'));
+      if padded_digits
+        || (!is_head
+          && word.starts_with(|ch: char| ch.is_ascii_alphabetic())
+          && typeset_constant_glyph(&word).is_some())
       {
         out.push('"');
         out.push_str(&word);
@@ -72693,6 +72703,26 @@ mod manipulate_label_tests {
       label_text(r#""\!\(\*SubscriptBox[\(\[ExponentialE]\), \(0\)]\)""#),
       "\u{2147}\u{2080}"
     );
+  }
+
+  #[test]
+  fn linear_syntax_box_digits_keep_leading_zeros() {
+    // A typeset script of digits draws every digit it holds: the `00` of
+    // `SubscriptBox[ψ, 00]` (a state label) must not collapse to the
+    // number `0`, whatever digits follow the leading zero.
+    let label_text = |source: &str| -> String {
+      let label = crate::parse_to_expr(source).unwrap();
+      runs(&label).iter().map(|r| r.text.as_str()).collect()
+    };
+    for (digits, expected) in [
+      ("00", "\u{2080}\u{2080}"),
+      ("01", "\u{2080}\u{2081}"),
+      ("007", "\u{2080}\u{2080}\u{2087}"),
+    ] {
+      let source =
+        format!(r#""\!\(\*SubscriptBox[\(\[Psi]\), \({digits}\)]\)""#);
+      assert_eq!(label_text(&source), format!("\u{03C8}{expected}"));
+    }
   }
 
   #[test]
