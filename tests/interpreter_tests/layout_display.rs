@@ -3209,3 +3209,121 @@ mod color_swatch_items {
     );
   }
 }
+
+mod pane_fitting_and_label_faces {
+  use super::*;
+
+  fn svg_of(expr: &str) -> String {
+    clear_state();
+    interpret(&format!("ExportString[{expr}, \"SVG\"]")).unwrap()
+  }
+
+  /// The `<text …>…</text>` elements of an SVG.
+  fn texts(svg: &str) -> Vec<&str> {
+    svg
+      .match_indices("<text")
+      .map(|(i, _)| &svg[i..i + svg[i..].find("</text>").unwrap()])
+      .collect()
+  }
+
+  /// The visible text of an SVG with whitespace dropped.
+  fn flat_text(svg: &str) -> String {
+    let body = svg.find("</defs>").map_or(svg, |i| &svg[i..]);
+    let mut out = String::new();
+    let mut in_tag = false;
+    for c in body.chars() {
+      match c {
+        '<' => in_tag = true,
+        '>' => in_tag = false,
+        c if !in_tag && !c.is_whitespace() => out.push(c),
+        _ => {}
+      }
+    }
+    out
+  }
+
+  /// Regression: a table in a `Column` that is wider than the fixed width
+  /// of the `Pane` around it ran past the pane's edge and was cut off. Its
+  /// widest columns now break their text at the spaces, all down to the
+  /// same width, so that the table fits, as the front end does.
+  #[test]
+  fn table_in_column_wraps_its_widest_columns_to_the_pane_width() {
+    let headers: Vec<String> = (1..=6)
+      .map(|k| format!("\"Heading number {k} with words\""))
+      .collect();
+    let grid = format!(
+      "Grid[{{{{\" \", {}}}, {{\"r\", 1, 2, 3, 4, 5, 6}}}}, Dividers -> All, \
+       BaseStyle -> {{FontFamily -> \"Times\", 10}}]",
+      headers.join(", ")
+    );
+    let natural = svg_of(&format!("Column[{{\"a\", {grid}}}]"));
+    let (natural_w, _) = woxi::functions::graphics::parse_svg_wh(&natural);
+    assert!(natural_w > 600.0, "test table too narrow: {natural_w}");
+    let svg = svg_of(&format!("Pane[Column[{{\"a\", {grid}}}], {{400, 200}}]"));
+    // Every heading takes more than one line; the short cells stay whole.
+    let lines: Vec<&str> = texts(&svg)
+      .into_iter()
+      .filter(|t| t.contains("Heading"))
+      .collect();
+    assert!(!lines.is_empty(), "{svg}");
+    for line in &lines {
+      assert!(!line.contains("with words"), "heading not wrapped: {line}");
+    }
+    // The wrapped table fits the pane: no text starts past its width.
+    for t in texts(&svg) {
+      if let Some(x) = t
+        .split("x=\"")
+        .nth(1)
+        .and_then(|r| r.split('"').next())
+        .and_then(|v| v.parse::<f64>().ok())
+      {
+        assert!(x < 400.0, "text placed outside the pane: {t}");
+      }
+    }
+    // A table that already fits keeps its cells on one line.
+    let fits =
+      svg_of(&format!("Pane[Column[{{\"a\", {grid}}}], {{900, 200}}]"));
+    assert!(
+      flat_text(&fits).contains("Headingnumber1withwords"),
+      "{fits}"
+    );
+  }
+
+  /// Regression: the `FontFamily` of a graphic's `BaseStyle` (or
+  /// `LabelStyle`) set its `Text` primitives but not its `PlotLabel` or
+  /// frame labels, which stayed in the default sans face.
+  #[test]
+  fn graphics_base_style_font_family_sets_plot_and_frame_labels() {
+    let svg = svg_of(
+      "Graphics[Disk[], PlotLabel -> Style[\"title\", FontWeight -> Plain], \
+       Frame -> True, FrameLabel -> {\"bottom\", \"left\"}, \
+       BaseStyle -> {FontFamily -> \"Times\", 10}]",
+    );
+    for label in ["title", "bottom", "left"] {
+      let text = texts(&svg)
+        .into_iter()
+        .find(|t| t.ends_with(&format!(">{label}")))
+        .unwrap_or_else(|| panic!("no {label} label: {svg}"));
+      assert!(text.contains("font-family=\"Times, serif\""), "{text}");
+    }
+    let svg = svg_of(
+      "Graphics[Disk[], PlotLabel -> \"title\", \
+       LabelStyle -> {FontFamily -> \"Courier\"}]",
+    );
+    let text = texts(&svg)
+      .into_iter()
+      .find(|t| t.ends_with(">title"))
+      .unwrap();
+    assert!(
+      text.contains("font-family=\"Courier, monospace\""),
+      "{text}"
+    );
+    // Without a family the title keeps the default sans face.
+    let svg = svg_of("Graphics[Disk[], PlotLabel -> \"title\"]");
+    let text = texts(&svg)
+      .into_iter()
+      .find(|t| t.ends_with(">title"))
+      .unwrap();
+    assert!(text.contains("sans-serif"), "{text}");
+  }
+}

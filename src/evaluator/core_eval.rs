@@ -4681,7 +4681,9 @@ fn evaluate_expr_to_expr_uncached(
               // Two graphs are equal only when they are the same graph.
               false
             } else if let Some(ord) =
-              crate::functions::quantity_ast::try_quantity_compare(left, right)
+              crate::functions::quantity_ast::try_quantity_comparison(
+                left, right,
+              )
             {
               ord == std::cmp::Ordering::Equal
             } else if let Some(equal) =
@@ -4802,7 +4804,9 @@ fn evaluate_expr_to_expr_uncached(
                 |l: f64, r: f64| machine_tolerant_equal(left, right, l, r);
               l < r && !tol_eq(l, r)
             } else if let Some(ord) =
-              crate::functions::quantity_ast::try_quantity_compare(left, right)
+              crate::functions::quantity_ast::try_quantity_comparison(
+                left, right,
+              )
             {
               ord == std::cmp::Ordering::Less
             } else {
@@ -4825,7 +4829,9 @@ fn evaluate_expr_to_expr_uncached(
                 |l: f64, r: f64| machine_tolerant_equal(left, right, l, r);
               l <= r || tol_eq(l, r)
             } else if let Some(ord) =
-              crate::functions::quantity_ast::try_quantity_compare(left, right)
+              crate::functions::quantity_ast::try_quantity_comparison(
+                left, right,
+              )
             {
               ord != std::cmp::Ordering::Greater
             } else {
@@ -4847,7 +4853,9 @@ fn evaluate_expr_to_expr_uncached(
                 |l: f64, r: f64| machine_tolerant_equal(left, right, l, r);
               l > r && !tol_eq(l, r)
             } else if let Some(ord) =
-              crate::functions::quantity_ast::try_quantity_compare(left, right)
+              crate::functions::quantity_ast::try_quantity_comparison(
+                left, right,
+              )
             {
               ord == std::cmp::Ordering::Greater
             } else {
@@ -4869,7 +4877,9 @@ fn evaluate_expr_to_expr_uncached(
                 |l: f64, r: f64| machine_tolerant_equal(left, right, l, r);
               l >= r || tol_eq(l, r)
             } else if let Some(ord) =
-              crate::functions::quantity_ast::try_quantity_compare(left, right)
+              crate::functions::quantity_ast::try_quantity_comparison(
+                left, right,
+              )
             {
               ord != std::cmp::Ordering::Less
             } else {

@@ -16260,11 +16260,13 @@ fn parse_frame_tick_lists(value: &Expr) -> [Option<Vec<(f64, String)>>; 4] {
 
 /// The font size, weight and slant a graphic's `BaseStyle` and then its
 /// `LabelStyle` (which wins on the size) give its frame labels and title.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 struct GraphicsLabelFont {
   size: Option<f64>,
   bold: bool,
   italic: bool,
+  /// The `FontFamily` the styles name, if any.
+  family: Option<String>,
 }
 
 impl GraphicsLabelFont {
@@ -16285,8 +16287,22 @@ impl GraphicsLabelFont {
       if size.is_some() {
         out.size = size;
       }
+      for item in &items {
+        if let Some(("FontFamily", Expr::String(family))) = option_kv(item) {
+          out.family = Some(family.clone());
+        }
+      }
     }
     out
+  }
+
+  /// The `font-family` attribute value: the styles' family, else the
+  /// default sans face.
+  fn family_attr(&self) -> String {
+    self
+      .family
+      .as_deref()
+      .map_or_else(|| "sans-serif".to_string(), svg_escape)
   }
 
   /// The `font-weight` / `font-style` attributes, each with a leading space.
@@ -21755,6 +21771,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .filter_map(|l| markup_max_font_size(l))
       .fold(title_size, f64::max);
     let title_attrs = label_font.attrs();
+    let title_family = label_font.family_attr();
     // The band at the top of the picture, above the padding.
     let title_top = match image_padding {
       Some([.., top]) => (margin_top - top - decorations.title).max(0.0),
@@ -21784,7 +21801,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     };
     svg.push_str(&format!(
       "<text x=\"{tx:.1}\" y=\"{:.2}\" text-anchor=\"{anchor}\" \
-       font-family=\"sans-serif\" font-size=\"{title_size}\"{title_attrs} \
+       font-family=\"{title_family}\" font-size=\"{title_size}\"{title_attrs} \
        fill=\"{}\" xml:space=\"preserve\">",
       title_top + ascent(glyph_size),
       label_color
@@ -22010,6 +22027,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some((bottom, left, top, right)) = &frame_label {
     let flf = frame_label_font;
     let fl_attrs = label_font.attrs();
+    let fl_family = label_font.family_attr();
     let pitch = line_pitch(flf);
     let room =
       |edge: usize| decorations.frame_tick_room(edge, 0.0) + FRAME_LABEL_GAP;
@@ -22027,7 +22045,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } else if !bottom.is_empty() {
       let x = svg_w / 2.0;
       svg.push_str(&format!(
-        "<text x=\"{x:.1}\" y=\"{:.1}\" fill=\"{}\" font-size=\"{flf}\"{fl_attrs} font-family=\"sans-serif\" text-anchor=\"middle\">{}</text>\n",
+        "<text x=\"{x:.1}\" y=\"{:.1}\" fill=\"{}\" font-size=\"{flf}\"{fl_attrs} font-family=\"{fl_family}\" text-anchor=\"middle\">{}</text>\n",
         svg_h + room(0) + ascent(flf),
         frame_label_fills[0],
         crate::functions::plot::join_label_lines(&text_label_lines(bottom), x, pitch),
@@ -22045,7 +22063,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let lines = text_label_lines(label);
       let y = svg_h / 2.0 - block_height(lines.len(), flf) / 2.0 + ascent(flf);
       format!(
-        "<text x=\"{x:.1}\" y=\"{y:.1}\" fill=\"{fill}\" font-size=\"{flf}\"{fl_attrs} font-family=\"sans-serif\" text-anchor=\"middle\">{}</text>\n",
+        "<text x=\"{x:.1}\" y=\"{y:.1}\" fill=\"{fill}\" font-size=\"{flf}\"{fl_attrs} font-family=\"{fl_family}\" text-anchor=\"middle\">{}</text>\n",
         crate::functions::plot::join_label_lines(&lines, x, pitch),
       )
     };
@@ -22078,7 +22096,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let lx = -(room(1) + block_height(lines.len(), flf)) + ascent(flf);
       let ly = svg_h / 2.0;
       svg.push_str(&format!(
-        "<text x=\"{lx:.1}\" y=\"{ly:.1}\" fill=\"{}\" font-size=\"{flf}\"{fl_attrs} font-family=\"sans-serif\" text-anchor=\"middle\" transform=\"rotate(-90,{lx:.1},{ly:.1})\">{}</text>\n",
+        "<text x=\"{lx:.1}\" y=\"{ly:.1}\" fill=\"{}\" font-size=\"{flf}\"{fl_attrs} font-family=\"{fl_family}\" text-anchor=\"middle\" transform=\"rotate(-90,{lx:.1},{ly:.1})\">{}</text>\n",
         frame_label_fills[1],
         crate::functions::plot::join_label_lines(&lines, lx, pitch),
       ));
@@ -22095,7 +22113,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let lines = text_label_lines(top);
       let x = svg_w / 2.0;
       svg.push_str(&format!(
-        "<text x=\"{x:.1}\" y=\"{:.1}\" fill=\"{}\" font-size=\"{flf}\"{fl_attrs} font-family=\"sans-serif\" text-anchor=\"middle\">{}</text>\n",
+        "<text x=\"{x:.1}\" y=\"{:.1}\" fill=\"{}\" font-size=\"{flf}\"{fl_attrs} font-family=\"{fl_family}\" text-anchor=\"middle\">{}</text>\n",
         -room(2) - descent(flf) - (lines.len() - 1) as f64 * pitch,
         frame_label_fills[2],
         crate::functions::plot::join_label_lines(&lines, x, pitch),
@@ -22120,7 +22138,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let rx = svg_w + room(3) + ascent(flf);
       let ry = svg_h / 2.0;
       svg.push_str(&format!(
-        "<text x=\"{rx:.1}\" y=\"{ry:.1}\" fill=\"{}\" font-size=\"{flf}\"{fl_attrs} font-family=\"sans-serif\" text-anchor=\"middle\" transform=\"rotate(-90,{rx:.1},{ry:.1})\">{}</text>\n",
+        "<text x=\"{rx:.1}\" y=\"{ry:.1}\" fill=\"{}\" font-size=\"{flf}\"{fl_attrs} font-family=\"{fl_family}\" text-anchor=\"middle\" transform=\"rotate(-90,{rx:.1},{ry:.1})\">{}</text>\n",
         frame_label_fills[3],
         crate::functions::plot::join_label_lines(&text_label_lines(right), rx, pitch),
       ));
@@ -48756,6 +48774,75 @@ fn graphics_content_is_text_only(content: &Expr) -> bool {
   walk(content, &mut texts) && texts > 0
 }
 
+/// The room a picture of labels alone leaves on either side of its widest
+/// label, in points.
+const TEXT_ONLY_PICTURE_MARGIN: f64 = 1.0;
+
+/// How wide the widest label of a text-only `Graphics` content (see
+/// [`graphics_content_is_text_only`]) sets, in points: each `Text` at the
+/// size and weight its `Style` wrappers give it, or at the picture's
+/// default label size.
+fn text_only_graphics_label_width(content: &Expr) -> f64 {
+  fn styled(args: &[Expr], size: f64, bold: bool) -> (f64, bool) {
+    let (b, _, _, fs) =
+      crate::functions::chart::parse_style_directive_args(&args[1..]);
+    (fs.unwrap_or(size), bold || b)
+  }
+  fn label_width(e: &Expr, size: f64, bold: bool) -> f64 {
+    match e {
+      Expr::FunctionCall { name, args }
+        if is_style_wrapper(name) && !args.is_empty() =>
+      {
+        let (size, bold) = styled(args, size, bold);
+        label_width(&args[0], size, bold)
+      }
+      other => {
+        let scale = if bold {
+          crate::functions::plot_padding::BOLD_WIDTH_SCALE
+        } else {
+          1.0
+        };
+        // Inline box notation (`\!\(\*FormBox[…]\)`, as `ToString` of a
+        // typeset form gives) is measured by the characters it draws.
+        let drawn = match other {
+          Expr::String(text)
+            if text.contains(crate::functions::string_ast::BOX_START)
+              || text.contains("\\!\\(") =>
+          {
+            let cs: Vec<char> = normalize_box_markers(text).chars().collect();
+            Expr::String(
+              parse_box_units(&cs).iter().map(box_expr_to_plain).collect(),
+            )
+          }
+          _ => other.clone(),
+        };
+        text_display_width(&drawn, size) * scale
+      }
+    }
+  }
+  fn walk(e: &Expr, size: f64, bold: bool) -> f64 {
+    match e {
+      Expr::List(items) => items
+        .iter()
+        .map(|i| walk(i, size, bold))
+        .fold(0.0, f64::max),
+      Expr::FunctionCall { name, args }
+        if name == "Text" && !args.is_empty() =>
+      {
+        label_width(&args[0], size, bold)
+      }
+      Expr::FunctionCall { name, args }
+        if is_style_wrapper(name) && !args.is_empty() =>
+      {
+        let (size, bold) = styled(args, size, bold);
+        walk(&args[0], size, bold)
+      }
+      _ => 0.0,
+    }
+  }
+  walk(content, GRAPHICS_TEXT_FONT_SIZE, false)
+}
+
 /// The arguments of a `Row[items, …, ImageSize -> {w, h}]` whose
 /// automatically sized pictures are redrawn to fit that `w` × `h` box, as
 /// a `Pane` of that size fits its picture, together with the box. A
@@ -48797,7 +48884,6 @@ fn row_pictures_fitted_to_box(args: &[Expr]) -> Option<(Vec<Expr>, f64, f64)> {
         _ => None,
       };
       let shapeless = pane_picture_is_auto_sized(item)
-        && items.len() == 1
         && picture_args.is_some_and(|pargs| {
           pargs.first().is_some_and(graphics_content_is_text_only)
             && !pargs
@@ -48808,10 +48894,21 @@ fn row_pictures_fitted_to_box(args: &[Expr]) -> Option<(Vec<Expr>, f64, f64)> {
         });
       let redrawn = if shapeless {
         picture_args.map(|pargs| {
+          // Alone in the row, the labels take the whole box; beside other
+          // items, each picture is only as wide as its labels set, the
+          // way a `Row` of captions lines its words up after spacers.
+          let picture_w = if items.len() == 1 {
+            width
+          } else {
+            (text_only_graphics_label_width(&pargs[0])
+              + 2.0 * TEXT_ONLY_PICTURE_MARGIN)
+              .ceil()
+              .min(width)
+          };
           let mut new_args = pargs.to_vec();
           new_args.push(rule_expr(
             id_expr("ImageSize"),
-            Expr::List(vec![Expr::Real(width), Expr::Real(height)].into()),
+            Expr::List(vec![Expr::Real(picture_w), Expr::Real(height)].into()),
           ));
           call("Graphics", new_args)
         })
@@ -50676,6 +50773,11 @@ fn wrap_wide_layout_text(
           if in_column(&styled) > width + 0.5
             && let Some(lines) =
               wrap_list_text(item, width, styles, traditional, &in_column)
+                .or_else(|| {
+                  grid_columns_fit_to_width(item, width, &|e: &Expr| {
+                    styled_width(e)
+                  })
+                })
           {
             changed = true;
             lines
@@ -50688,6 +50790,142 @@ fn wrap_wide_layout_text(
     }
     _ => None,
   }
+}
+
+/// The table `grid` (looked at through `Style`-like wrappers) that is wider
+/// than `width`, with the text of its widest columns broken at its spaces
+/// so that the table fits, the way the front end narrows a table to the
+/// width of the area it is set in: the widest columns give way first, all
+/// of them down to the same width, until the columns together fit. Each
+/// column is measured as the table draws it (with its options, such as a
+/// `BaseStyle` font), `measure` giving the width of a rendered expression.
+/// `None` when the content is no `Grid`, the grid fixes its own
+/// `ItemSize`, it already fits, or no text cell can give way.
+fn grid_columns_fit_to_width(
+  grid: &Expr,
+  width: f64,
+  measure: &dyn Fn(&Expr) -> f64,
+) -> Option<Expr> {
+  if let Expr::FunctionCall { name, args } = grid
+    && is_style_wrapper(name)
+    && !args.is_empty()
+  {
+    let inner = grid_columns_fit_to_width(&args[0], width, &|e: &Expr| {
+      let mut styled = vec![e.clone()];
+      styled.extend(args[1..].iter().cloned());
+      measure(&call(name, styled))
+    })?;
+    let mut rebuilt = vec![inner];
+    rebuilt.extend(args[1..].iter().cloned());
+    return Some(call(name, rebuilt));
+  }
+  let (opts, mut rows) = grid_rows_of(grid)?;
+  if opts
+    .iter()
+    .filter_map(option_kv)
+    .any(|(k, _)| k == "ItemSize")
+  {
+    return None;
+  }
+  let overflow = measure(grid) - width;
+  if overflow <= 0.5 {
+    return None;
+  }
+  let ncols = rows.iter().map(Vec::len).max().unwrap_or(0);
+  // A table of the given cells stacked in one column, set like this one.
+  let one_column = |cells: Vec<Expr>| {
+    rebuild_grid(opts, cells.into_iter().map(|c| vec![c]).collect())
+  };
+  let column_widths: Vec<f64> = (0..ncols)
+    .map(|j| {
+      measure(&one_column(
+        rows.iter().filter_map(|row| row.get(j).cloned()).collect(),
+      ))
+    })
+    .collect();
+  // The width the widest columns are cut down to: the columns wider than
+  // it together give up exactly the overflow.
+  let mut sorted = column_widths.clone();
+  sorted.sort_by(|a, b| b.total_cmp(a));
+  let mut cap = 0.0;
+  let mut excess_sum = 0.0;
+  for (k, w) in sorted.iter().enumerate() {
+    excess_sum += w;
+    let candidate = (excess_sum - overflow) / (k + 1) as f64;
+    let next = sorted.get(k + 1).copied().unwrap_or(0.0);
+    if candidate >= next {
+      cap = candidate;
+      break;
+    }
+  }
+  if cap <= 0.0 {
+    return None;
+  }
+  // A string broken at its spaces into lines that each fit the cap.
+  let wrap_string = |text: &str| -> String {
+    let fits = |line: &str| {
+      measure(&one_column(vec![Expr::String(line.to_string())])) <= cap + 0.5
+    };
+    text
+      .split('\n')
+      .map(|line| {
+        let mut lines: Vec<String> = Vec::new();
+        let mut current = String::new();
+        for word in line.split(' ') {
+          if current.is_empty() {
+            current.push_str(word);
+            continue;
+          }
+          let candidate = format!("{current} {word}");
+          if fits(&candidate) {
+            current = candidate;
+          } else {
+            lines.push(std::mem::replace(&mut current, word.to_string()));
+          }
+        }
+        lines.push(current);
+        lines.join("\n")
+      })
+      .collect::<Vec<_>>()
+      .join("\n")
+  };
+  let mut changed = false;
+  for row in &mut rows {
+    for (j, cell) in row.iter_mut().enumerate() {
+      if column_widths[j] <= cap + 0.5 {
+        continue;
+      }
+      let wrapped = match &*cell {
+        Expr::String(text)
+          if !text.contains(crate::functions::string_ast::BOX_START) =>
+        {
+          let wrapped = wrap_string(text);
+          (wrapped != *text).then_some(Expr::String(wrapped))
+        }
+        Expr::FunctionCall { name, args }
+          if name == "Style"
+            && matches!(args.first(), Some(Expr::String(t))
+              if !t.contains(crate::functions::string_ast::BOX_START)) =>
+        {
+          let Some(Expr::String(text)) = args.first() else {
+            continue;
+          };
+          let wrapped = wrap_string(text);
+          (wrapped != *text).then(|| {
+            let mut styled = vec![Expr::String(wrapped)];
+            styled.extend(args[1..].iter().cloned());
+            call("Style", styled)
+          })
+        }
+        _ => None,
+      };
+      if let Some(wrapped) = wrapped {
+        *cell = wrapped;
+        changed = true;
+      }
+    }
+  }
+  changed.then(|| rebuild_grid(opts, rows))
 }
 
 /// Re-flow the list shown by `expr` (looked at through `Labeled`, `Text`,
@@ -56890,12 +57128,21 @@ pub fn locator_marker_body(
   let points = markers
     .iter()
     .map(|(var, appearance)| {
+      // `Appearance -> {g1, g2, …}` gives one picture per point, in the
+      // order the points are listed; a point beyond the last picture keeps
+      // the default marker.
       let locator = match appearance {
-        Some(app) => format!("Locator[#, {app}] &"),
-        None => "Locator".to_string(),
+        Some(app) => format!(
+          "With[{{woxiApp = {app}}}, If[ListQ[woxiApp], \
+           If[#2[[1]] <= Length[woxiApp], \
+           Locator[#1, woxiApp[[#2[[1]]]]], Locator[#1]], \
+           Locator[#1, woxiApp]]] &"
+        ),
+        None => "Locator[#1] &".to_string(),
       };
       format!(
-        "Map[{locator}, Cases[{{{var}}}, {{_?NumericQ, _?NumericQ}}, {{1, 2}}]]"
+        "MapIndexed[{locator}, \
+         Cases[{{{var}}}, {{_?NumericQ, _?NumericQ}}, {{1, 2}}]]"
       )
     })
     .collect::<Vec<_>>()
