@@ -10162,6 +10162,35 @@ mod image_size_option {
       "ColorData[WebSafe, #123456]"
     );
   }
+
+  // `ColorData["Legacy"]["Yellow"]` (the curried form of a named-color
+  // scheme) colors polygons in Demonstrations. Regression: it stayed
+  // unevaluated, so the polygons were filled black.
+  #[test]
+  fn color_data_named_scheme_curried() {
+    clear_state();
+    assert_eq!(
+      interpret("ColorData[\"Legacy\"][\"Yellow\"]").unwrap(),
+      "RGBColor[1, 1, 0]"
+    );
+    for (scheme, name) in [
+      ("Legacy", "LightBlue"),
+      ("HTML", "Red"),
+      ("HTML", "SteelBlue"),
+      ("Crayola", "Red"),
+      ("GeologicAges", "Llandovery"),
+    ] {
+      assert_eq!(
+        interpret(&format!("ColorData[\"{scheme}\"][\"{name}\"]")).unwrap(),
+        interpret(&format!("ColorData[\"{scheme}\", \"{name}\"]")).unwrap(),
+        "{scheme} {name}"
+      );
+    }
+    assert_eq!(
+      interpret("Head[ColorData[\"HTML\"]]").unwrap(),
+      "ColorDataFunction"
+    );
+  }
 }
 
 mod rasterize_any_expression {
