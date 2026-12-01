@@ -354,9 +354,27 @@ pub(crate) enum ContourSpec {
   Automatic,
   /// Contours -> {Automatic, n}: at most n levels at "nice" round values
   AutomaticUpTo(usize),
+  /// Contours -> f: the levels `f[zmin, zmax]` gives for the value range
+  Function(Expr),
 }
 
 impl ContourSpec {
+  /// The spec of a `Contours -> f` function (`Function[…]`, `body &` or a
+  /// symbol with definitions): called with the value range for the levels.
+  pub(crate) fn function(value: &Expr) -> Option<Self> {
+    match value {
+      Expr::Function { .. } | Expr::NamedFunction { .. } => {
+        Some(ContourSpec::Function(value.clone()))
+      }
+      Expr::Identifier(name)
+        if crate::FUNC_DEFS.with(|m| m.borrow().contains_key(name)) =>
+      {
+        Some(ContourSpec::Function(value.clone()))
+      }
+      _ => None,
+    }
+  }
+
   /// The spec of a `Contours -> {Automatic, n}` list, which caps the
   /// number of automatically chosen levels instead of listing levels.
   pub(crate) fn automatic_up_to(items: &[Expr]) -> Option<Self> {
@@ -750,6 +768,9 @@ fn parse_density_contour_options(
           Expr::List(items)
             if let Some(spec) = ContourSpec::automatic_up_to(items) =>
           {
+            contours = spec;
+          }
+          other if let Some(spec) = ContourSpec::function(other) => {
             contours = spec;
           }
           Expr::List(items) => {
@@ -2481,6 +2502,28 @@ pub(crate) fn resolve_contour_levels(
         .filter(|v| *v > v_min + 1e-9 * step)
         .take(*n)
         .collect()
+    }
+    ContourSpec::Function(f) => {
+      let range = [Expr::Real(v_min), Expr::Real(v_max)];
+      let call = match f {
+        Expr::Identifier(name) => Expr::FunctionCall {
+          name: name.clone(),
+          args: range.to_vec().into(),
+        },
+        _ => Expr::CurriedCall {
+          func: Box::new(f.clone()),
+          args: range.to_vec(),
+        },
+      };
+      let levels = match &evaluate_expr_to_expr(&call) {
+        Ok(Expr::List(items)) => items
+          .iter()
+          .filter_map(try_eval_to_f64)
+          .filter(|v| v.is_finite())
+          .collect(),
+        _ => Vec::new(),
+      };
+      resolve_contour_levels(&ContourSpec::Levels(levels), v_min, v_max)
     }
     ContourSpec::Levels(levels) => {
       let mut ls: Vec<f64> = levels
@@ -4407,7 +4450,9 @@ pub fn contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         ContourSpec::Levels(levels) if !levels.is_empty() => Some(levels),
         ContourSpec::Levels(_) => return None,
         ContourSpec::Automatic => Some(&zero),
-        ContourSpec::Count(_) | ContourSpec::AutomaticUpTo(_) => None,
+        ContourSpec::Count(_)
+        | ContourSpec::AutomaticUpTo(_)
+        | ContourSpec::Function(_) => None,
       };
       let mut bodies = Vec::new();
       for (index, f) in funcs.iter().enumerate() {
