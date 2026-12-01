@@ -358,10 +358,11 @@ mod entity_store_tests {
   #[test]
   fn entity_value_property_association() {
     clear_state();
+    interpret(PET_STORE).unwrap();
     assert_eq!(
-      interpret(&format!(
-        r#"{PET_STORE}EntityValue[Entity["Pet", "cat1"], {{"Name", "Age"}}, "PropertyAssociation"]"#
-      ))
+      interpret(
+        r#"EntityValue[Entity["Pet", "cat1"], {"Name", "Age"}, "PropertyAssociation"]"#
+      )
       .unwrap(),
       "<|Name -> Mittens, Age -> 3|>"
     );
@@ -377,10 +378,11 @@ mod entity_store_tests {
   #[test]
   fn entity_value_entity_association() {
     clear_state();
+    interpret(PET_STORE).unwrap();
     assert_eq!(
-      interpret(&format!(
-        r#"{PET_STORE}EntityValue[{{Entity["Pet", "cat1"], Entity["Pet", "dog1"]}}, "Age", "EntityAssociation"]"#
-      ))
+      interpret(
+        r#"EntityValue[{Entity["Pet", "cat1"], Entity["Pet", "dog1"]}, "Age", "EntityAssociation"]"#
+      )
       .unwrap(),
       "<|Entity[Pet, cat1] -> 3, Entity[Pet, dog1] -> 5|>"
     );
@@ -396,10 +398,11 @@ mod entity_store_tests {
   #[test]
   fn entity_value_nested_associations() {
     clear_state();
+    interpret(PET_STORE).unwrap();
     assert_eq!(
-      interpret(&format!(
-        r#"{PET_STORE}EntityValue[{{Entity["Pet", "cat1"], Entity["Pet", "dog1"]}}, {{"Name"}}, "EntityPropertyAssociation"]"#
-      ))
+      interpret(
+        r#"EntityValue[{Entity["Pet", "cat1"], Entity["Pet", "dog1"]}, {"Name"}, "EntityPropertyAssociation"]"#
+      )
       .unwrap(),
       "<|Entity[Pet, cat1] -> <|Name -> Mittens|>, Entity[Pet, dog1] -> <|Name -> Rex|>|>"
     );
@@ -415,10 +418,11 @@ mod entity_store_tests {
   #[test]
   fn entity_value_multiple_entities_and_properties() {
     clear_state();
+    interpret(PET_STORE).unwrap();
     assert_eq!(
-      interpret(&format!(
-        r#"{PET_STORE}EntityValue[{{Entity["Pet", "cat1"], Entity["Pet", "dog1"]}}, {{"Name", EntityProperty["Pet", "Age"]}}]"#
-      ))
+      interpret(
+        r#"EntityValue[{Entity["Pet", "cat1"], Entity["Pet", "dog1"]}, {"Name", EntityProperty["Pet", "Age"]}]"#
+      )
       .unwrap(),
       "{{Mittens, 3}, {Rex, 5}}"
     );
@@ -427,11 +431,10 @@ mod entity_store_tests {
   #[test]
   fn entity_value_unknown_association_form_stays_unevaluated() {
     clear_state();
+    interpret(PET_STORE).unwrap();
     assert_eq!(
-      interpret(&format!(
-        r#"{PET_STORE}EntityValue[Entity["Pet", "cat1"], "Age", "NoSuchForm"]"#
-      ))
-      .unwrap(),
+      interpret(r#"EntityValue[Entity["Pet", "cat1"], "Age", "NoSuchForm"]"#)
+        .unwrap(),
       "EntityValue[Entity[Pet, cat1], Age, NoSuchForm]"
     );
   }

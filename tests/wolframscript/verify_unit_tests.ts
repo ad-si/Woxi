@@ -1430,6 +1430,11 @@ function main() {
   // while Wolfram's companion-matrix eigenvalues introduce machine-epsilon
   // artifacts (1.0000000000000002).
   const EXACT_EXPR_SKIP = new Set([
+    // wolframscript 15.0 recurses until `$RecursionLimit` on an unknown
+    // association form of a registered entity store's entity; Woxi leaves
+    // the call unevaluated. See "EntityValue with an unknown association
+    // form" in conformance_gaps.md.
+    'EntityValue[Entity["Pet", "cat1"], "Age", "NoSuchForm"]',
     // WL's integer-lag autocovariance of an ARMA-family process contradicts
     // its own symbolic closed form at that lag; Woxi gives the textbook
     // value. See "CovarianceFunction of a concrete ARMA(1, 1) past lag 1"

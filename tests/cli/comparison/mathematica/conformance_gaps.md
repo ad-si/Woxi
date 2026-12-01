@@ -5100,6 +5100,14 @@ value that is not worth reproducing, so Woxi's width check is silent).
 `Variance[Dataset[{1., 2., 3.}]]` is `1` against WL's `1.0000000000000002` —
 the float-noise class above.
 
+### `EntityValue` with an unknown association form
+
+With a store registered by `EntityRegister[EntityStore[…]]`,
+`EntityValue[Entity["Pet", "cat1"], "Age", "NoSuchForm"]` recurses in
+wolframscript 15 until `$RecursionLimit` (`TerminatedEvaluation[
+RecursionLimit]`). Woxi leaves the call unevaluated. Not reproduced: the
+recursion is a defect.
+
 
 ## Patterns, strings and parsing
 
