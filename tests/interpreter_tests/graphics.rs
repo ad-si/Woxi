@@ -54823,6 +54823,29 @@ mod manipulate {
     assert_eq!(bounds, Some((-30.0, 150.0, -45.0, 45.0)));
   }
 
+  // A pure function applied inside a static control-panel caption
+  // (`Style[#, Plain] &@" = "`) shows the result of the application, not
+  // the function and its arguments typeset as `#1 & ( = )`.
+  #[test]
+  fn pure_function_application_in_a_static_caption_is_applied() {
+    let expr = interpret_to_expr(
+      "Manipulate[x, {x, 0, 1}, \
+       Style[Row[{\"k\", Style[#, Plain] &@\" = \", \
+       (Style[#1 <> #2, Plain] &)[\"4\", \"2\"], Text@\" N/m\"}], Italic]]",
+    )
+    .unwrap();
+    let spec = extract_manipulate_spec(&expr).expect("well-formed Manipulate");
+    let labels: Vec<&str> = spec
+      .controls
+      .iter()
+      .filter_map(|c| match c {
+        ManipulateControl::Heading { label, .. } => Some(label.as_str()),
+        _ => None,
+      })
+      .collect();
+    assert_eq!(labels, vec!["k = 42 N/m"]);
+  }
+
   // Blank `""` cells only pad a control-panel `Grid` (the empty corners
   // around a cross of arrow buttons); they must not turn into empty
   // heading rows between the controls.
