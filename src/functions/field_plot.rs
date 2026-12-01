@@ -451,6 +451,9 @@ struct DensityContourOptions {
   /// `PlotLegends -> Automatic` (or `Placed[Automatic, pos]`): where the
   /// plot's color bar goes — `After` the plot unless placed elsewhere.
   bar_legend: Option<Expr>,
+  /// The options of a `PlotLegends -> BarLegend[Automatic, opts…]` (or
+  /// `BarLegend[All, …]`), passed on to the plot's color bar.
+  bar_legend_options: Vec<Expr>,
   /// `PlotRange -> {zmin, zmax}` (or the third part of a three-axis
   /// range): the values the colors span, instead of the sampled ones.
   value_range: Option<(f64, f64)>,
@@ -710,6 +713,7 @@ fn parse_density_contour_options(
   let mut contour_labels = false;
   let mut contour_level_exprs: Vec<(f64, Expr)> = Vec::new();
   let mut bar_legend: Option<Expr> = None;
+  let mut bar_legend_options: Vec<Expr> = Vec::new();
   let mut value_range: Option<(f64, f64)> = None;
   let mut full_value_range = false;
   let mut clipping = Clipping::Blank;
@@ -896,7 +900,13 @@ fn parse_density_contour_options(
           full_value_range = plot_value_range_is_all(replacement);
         }
         "ClippingStyle" => clipping = Clipping::parse(replacement),
-        "PlotLegends" => bar_legend = automatic_legend_position(replacement),
+        "PlotLegends" => {
+          (bar_legend, bar_legend_options) =
+            match automatic_bar_legend(replacement) {
+              Some((pos, options)) => (Some(pos), options),
+              None => (automatic_legend_position(replacement), Vec::new()),
+            }
+        }
         _ => {}
       }
     }
@@ -939,6 +949,7 @@ fn parse_density_contour_options(
     contour_labels,
     contour_level_exprs,
     bar_legend,
+    bar_legend_options,
     value_range,
     full_value_range,
     clipping,
@@ -1781,6 +1792,19 @@ fn push_contour_labels(
   }
 }
 
+/// Where a `BarLegend`'s `LegendLabel` sits relative to the bar.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LegendLabelSide {
+  Top,
+  Right,
+  Left,
+  Bottom,
+}
+
+/// The longest a vertical discrete `BarLegend` is drawn, in points, however
+/// many bands it has.
+const DISCRETE_BAR_LEGEND_MAX_LENGTH: f64 = 285.0;
+
 /// The bar length of a standalone continuous `BarLegend`, in points.
 pub(crate) const BAR_LEGEND_HEIGHT: f64 = 200.0;
 
@@ -1869,10 +1893,15 @@ pub(crate) fn bar_legend_svg(
     }
   };
   // Wolfram draws a vertical discrete legend's bands about 20 points
-  // each, on a slightly narrower bar; a horizontal one spans the length
-  // it is given.
+  // each, on a slightly narrower bar, but squeezes many bands into at most
+  // about 285 points; a horizontal one spans the length it is given.
   let (bar_w, default_len) = match &contours {
-    Some(cs) if !horizontal => (12.14, 20.24 * (cs.len() + 1) as f64),
+    Some(cs) if !horizontal => (
+      12.14,
+      (20.24 * (cs.len() + 1) as f64)
+        .min(DISCRETE_BAR_LEGEND_MAX_LENGTH)
+        .max(20.24),
+    ),
     Some(_) => (12.14, bar_length),
     None => (13.34, bar_length),
   };
@@ -1884,11 +1913,66 @@ pub(crate) fn bar_legend_svg(
   let label = option("LegendLabel").filter(
     |v| !matches!(&**v, Expr::Identifier(s) if s == "None" || s == "Automatic"),
   );
+  // `LegendLabel -> Placed[label, side]` sets the label beside the bar
+  // (`Right`, `Left`) or under it (`Bottom`) instead of above it, and a
+  // `Rotate[label, θ]` turns it, e.g. upright along a vertical bar.
+  let (label, label_side) = match label.as_deref() {
+    Some(Expr::FunctionCall { name, args })
+      if name == "Placed" && args.len() >= 2 =>
+    {
+      let side = match &args[1] {
+        Expr::Identifier(s) => match s.as_str() {
+          "Right" | "After" => LegendLabelSide::Right,
+          "Left" | "Before" => LegendLabelSide::Left,
+          "Bottom" | "Below" => LegendLabelSide::Bottom,
+          _ => LegendLabelSide::Top,
+        },
+        _ => LegendLabelSide::Top,
+      };
+      (Some(args[0].clone()), side)
+    }
+    Some(other) => (Some(other.clone()), LegendLabelSide::Top),
+    None => (None, LegendLabelSide::Top),
+  };
+  let (label, label_angle) = match &label {
+    Some(Expr::FunctionCall { name, args })
+      if name == "Rotate" && args.len() >= 2 =>
+    {
+      let angle = try_eval_to_f64(&args[1]).unwrap_or(0.0);
+      (Some(args[0].clone()), angle)
+    }
+    _ => (label, 0.0),
+  };
+  // A quarter turn (either way) stands the label upright.
+  let label_upright = (label_angle.abs() - std::f64::consts::FRAC_PI_2).abs()
+    < 1e-6
+    || (label_angle.abs() - 3.0 * std::f64::consts::FRAC_PI_2).abs() < 1e-6;
 
-  let (.., label_fill, _) = plot_theme();
+  // `LabelStyle` sets the color, size and weight of the tick labels and
+  // of the legend label.
+  let label_style = option("LabelStyle")
+    .and_then(|v| crate::functions::plot::LabelStyleSpec::parse(&v));
+  let (.., theme_fill, _) = plot_theme();
+  let label_fill = label_style.as_ref().and_then(|s| s.color).map_or_else(
+    || theme_fill.to_string(),
+    super::graphics::Color::to_svg_rgb,
+  );
+  let font_attrs = match &label_style {
+    Some(s) if s.bold && s.italic => {
+      " font-weight=\"bold\" font-style=\"italic\""
+    }
+    Some(s) if s.bold => " font-weight=\"bold\"",
+    Some(s) if s.italic => " font-style=\"italic\"",
+    _ => "",
+  };
   let tick_stroke = "rgb(102,102,102)";
-  let font = 12.0;
-  let label_room = if label.is_some() { font + 6.0 } else { 0.0 };
+  let font = label_style
+    .as_ref()
+    .and_then(|s| s.font_size)
+    .filter(|f| *f > 0.0)
+    .unwrap_or(12.0);
+  let label_on_top = label.is_some() && label_side == LegendLabelSide::Top;
+  let label_room = if label_on_top { font + 6.0 } else { 0.0 };
   let top = 10.6 + label_room;
   let span = hi - lo;
 
@@ -1949,9 +2033,17 @@ pub(crate) fn bar_legend_svg(
   let value_frac = |v: f64| ((v - lo) / span).clamp(0.0, 1.0);
   let label_chars = |l: &String| l.chars().count() as f64 * font * 0.6;
   let label_w = labels.iter().map(label_chars).fold(font * 0.6, f64::max);
-  let title_w = label.as_deref().map_or(0.0, |l| {
+  let label_len = label.as_ref().map_or(0.0, |l| {
     crate::functions::graphics::estimate_display_width(l) * font * 0.6
   });
+  // The legend label's extent across and along the bar's side: an
+  // upright label is one line wide.
+  let (side_label_w, side_label_h) = if label_upright {
+    (font * 1.2, label_len)
+  } else {
+    (label_len, font * 1.2)
+  };
+  let title_w = if label_on_top { label_len } else { 0.0 };
   // The bar runs from `left` (rightward or upward from the bottom).
   let left = if horizontal {
     labels
@@ -1972,6 +2064,27 @@ pub(crate) fn bar_legend_svg(
       top + bar_len + 12.0 + font / 2.0,
     )
   };
+  // A label set beside or under the bar widens or deepens the legend; one
+  // on its left also moves the bar right.
+  let side_gap = 6.0;
+  let (left, width, height) = match (&label, label_side) {
+    (Some(_), LegendLabelSide::Right) => (
+      left,
+      width + side_label_w + side_gap,
+      height.max(side_label_h),
+    ),
+    (Some(_), LegendLabelSide::Left) => (
+      left + side_label_w + side_gap,
+      width + side_label_w + side_gap,
+      height.max(side_label_h),
+    ),
+    (Some(_), LegendLabelSide::Bottom) => (
+      left,
+      width.max(left + side_label_w + 4.0),
+      height + side_label_h + 4.0,
+    ),
+    _ => (left, width, height),
+  };
   // The bar's rectangle from fraction `a` to `b` of its length.
   let bar_rect = |a: f64, b: f64| -> (f64, f64, f64, f64) {
     if horizontal {
@@ -1983,11 +2096,34 @@ pub(crate) fn bar_legend_svg(
   let mut svg = format!(
     "<svg width=\"{width:.0}\" height=\"{height:.0}\" viewBox=\"0 0 {width:.0} {height:.0}\" xmlns=\"http://www.w3.org/2000/svg\">\n"
   );
-  if let Some(l) = label.as_deref() {
+  if let Some(l) = label.as_ref() {
+    let markup = crate::functions::graphics::expr_to_svg_markup(l);
+    // The label's center, and its anchor when it is not turned.
+    let bar_mid = top + bar_len / 2.0;
+    let (cx, cy, anchor) = match label_side {
+      LegendLabelSide::Top => (left, 10.6 + font / 2.0, "start"),
+      LegendLabelSide::Right => {
+        (width - side_label_w / 2.0 - 2.0, bar_mid, "middle")
+      }
+      LegendLabelSide::Left => (side_label_w / 2.0 + 2.0, bar_mid, "middle"),
+      LegendLabelSide::Bottom => {
+        (left, height - side_label_h / 2.0 - 2.0, "start")
+      }
+    };
+    let (anchor, transform) = if label_angle == 0.0 {
+      (anchor, String::new())
+    } else {
+      // `Rotate` turns counterclockwise; SVG's rotation is clockwise.
+      (
+        "middle",
+        format!(
+          " transform=\"rotate({:.4} {cx:.1} {cy:.1})\"",
+          -label_angle.to_degrees()
+        ),
+      )
+    };
     svg.push_str(&format!(
-      "<text x=\"{left:.1}\" y=\"{:.1}\" font-family=\"sans-serif\" font-size=\"{font}\" fill=\"{label_fill}\" dominant-baseline=\"central\">{}</text>\n",
-      10.6 + font / 2.0,
-      crate::functions::graphics::expr_to_svg_markup(l)
+      "<text x=\"{cx:.1}\" y=\"{cy:.1}\" font-family=\"sans-serif\" font-size=\"{font}\" fill=\"{label_fill}\"{font_attrs} text-anchor=\"{anchor}\" dominant-baseline=\"central\"{transform}>{markup}</text>\n"
     ));
   }
   if contours.is_some() {
@@ -2062,9 +2198,22 @@ pub(crate) fn bar_legend_svg(
   for v in &minors {
     svg.push_str(&tick(value_frac(*v), 2.5));
   }
+  // Upright bands too narrow for a label at every contour get one at every
+  // `label_every`-th, the labeled ones centered along the bar.
+  let (label_every, label_offset) = match &contours {
+    Some(cs) if !cs.is_empty() && !horizontal => {
+      let spacing = bar_len / n_bands as f64;
+      let every = ((font * 1.25 / spacing - 1e-9).ceil() as usize).max(1);
+      (every, ((cs.len() - 1) % every) / 2)
+    }
+    _ => (1, 0),
+  };
   for (k, (v, text)) in majors.iter().zip(&labels).enumerate() {
     let f = major_frac(k, *v);
     svg.push_str(&tick(f, 4.0));
+    if k < label_offset || (k - label_offset) % label_every != 0 {
+      continue;
+    }
     let (x, y, anchor) = if horizontal {
       (
         left + bar_len * f,
@@ -2075,7 +2224,7 @@ pub(crate) fn bar_legend_svg(
       (left + bar_w + 7.0, top + bar_len * (1.0 - f), "")
     };
     svg.push_str(&format!(
-      "<text x=\"{x:.1}\" y=\"{y:.1}\" font-family=\"sans-serif\" font-size=\"{font}\" fill=\"{label_fill}\" dominant-baseline=\"central\"{anchor}>{text}</text>\n"
+      "<text x=\"{x:.1}\" y=\"{y:.1}\" font-family=\"sans-serif\" font-size=\"{font}\" fill=\"{label_fill}\"{font_attrs} dominant-baseline=\"central\"{anchor}>{text}</text>\n"
     ));
   }
   svg.push_str("</svg>\n");
@@ -4073,6 +4222,41 @@ pub(crate) fn automatic_legend_position(value: &Expr) -> Option<Expr> {
   }
 }
 
+/// A `PlotLegends -> BarLegend[Automatic, opts…]` (or `BarLegend[All, …]`,
+/// optionally `Placed[…, pos]`): the plot's own color bar, styled by
+/// `opts`. Gives the legend's position and its options.
+pub(crate) fn automatic_bar_legend(value: &Expr) -> Option<(Expr, Vec<Expr>)> {
+  let (legend, position) = match value {
+    Expr::FunctionCall { name, args }
+      if name == "Placed" && args.len() == 2 =>
+    {
+      (&args[0], args[1].clone())
+    }
+    other => (other, id_expr("After")),
+  };
+  let Expr::FunctionCall { name, args } = legend else {
+    return None;
+  };
+  if name != "BarLegend" || !args.first().is_some_and(is_automatic_bar_spec) {
+    return None;
+  }
+  let options = args[1..]
+    .iter()
+    .flat_map(|o| match o {
+      Expr::List(items) => items.to_vec(),
+      other => vec![other.clone()],
+    })
+    .filter(|o| matches!(o, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
+    .collect();
+  Some((position, options))
+}
+
+/// Whether a `BarLegend`'s color spec (`Automatic` or `All`) asks for the
+/// plot's own colors and value range.
+pub(crate) fn is_automatic_bar_spec(spec: &Expr) -> bool {
+  matches!(spec, Expr::Identifier(s) if s == "Automatic" || s == "All")
+}
+
 /// `x` without the rounding noise of its arithmetic (`0.30000000000000004`
 /// from `3 * 0.1`): rounded to 12 significant digits.
 fn snap_float_noise(x: f64) -> f64 {
@@ -4126,6 +4310,7 @@ fn with_bar_legend(
   if opts.color_function_expr.is_some() && opts.color_function_scaling {
     bar_args.push(rule_expr(id_expr("ColorFunctionScaling"), bool_expr(true)));
   }
+  bar_args.extend(opts.bar_legend_options.iter().cloned());
   let bar = call("BarLegend", bar_args);
   call(
     "Legended",

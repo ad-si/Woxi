@@ -32854,6 +32854,101 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert!(below.contains("text-anchor=\"middle\">1.0<"), "{below}");
     }
 
+    /// `PlotLegends -> BarLegend[All, opts…]` (or `BarLegend[Automatic,
+    /// …]`) is the plot's own color bar — its color function, value range
+    /// and contours — styled by `opts` (it used to be drawn as a gray 0..1
+    /// bar with the spec's options ignored).
+    #[test]
+    fn contour_plot_automatic_bar_legend_with_options() {
+      clear_state();
+      for spec in ["All", "Automatic"] {
+        assert_eq!(
+          interpret(&format!(
+            "Last[ContourPlot[x + y, {{x, 0, 1}}, {{y, 0, 1}}, \
+             Contours -> 3, ColorFunction -> \"Rainbow\", \
+             PlotLegends -> BarLegend[{spec}, LegendLabel -> \"sum\"]]]"
+          ))
+          .unwrap(),
+          "Placed[BarLegend[{Rainbow, {0., 2.}}, {0.5, 1., 1.5}, \
+           LegendLabel -> sum], After]"
+        );
+      }
+      assert_eq!(
+        interpret(
+          "Last[ContourPlot[x, {x, 0, 4}, {y, 0, 1}, Contours -> 1, \
+           PlotLegends -> Placed[BarLegend[All, LegendLabel -> \"x\"], \
+           Below]]]"
+        )
+        .unwrap(),
+        "Placed[BarLegend[{WL14DefaultDensityGradient, {0., 4.}}, {2.}, \
+         LegendLabel -> x], Below]"
+      );
+    }
+
+    /// A `BarLegend`'s `LabelStyle` styles its tick labels and its legend
+    /// label, and `LegendLabel -> Placed[Rotate[label, 90 Degree], Right]`
+    /// stands the label upright to the right of the tick labels instead
+    /// of printing the `Placed[…]` expression above the bar.
+    #[test]
+    fn bar_legend_label_style_and_placed_rotated_label() {
+      let svg = export_svg(
+        "BarLegend[{\"Rainbow\", {0, 10}}, {2, 4, 6, 8}, \
+         LegendLabel -> Placed[Rotate[\"energy\", 90 Degree], Right], \
+         LabelStyle -> {Bold, Gray, 16}]",
+      );
+      assert!(!svg.contains("Placed"), "{svg}");
+      let label_at = svg.find(">energy<").expect("legend label");
+      let label_tag = &svg[svg[..label_at].rfind("<text").unwrap()..label_at];
+      assert!(label_tag.contains("transform=\"rotate(-90"), "{label_tag}");
+      assert!(label_tag.contains("font-size=\"16\""), "{label_tag}");
+      assert!(label_tag.contains("font-weight=\"bold\""), "{label_tag}");
+      assert!(
+        label_tag.contains("fill=\"rgb(128,128,128)\""),
+        "{label_tag}"
+      );
+      let tick_at = svg.find(">8<").expect("tick label");
+      let tick_tag = &svg[svg[..tick_at].rfind("<text").unwrap()..tick_at];
+      assert!(tick_tag.contains("font-size=\"16\""), "{tick_tag}");
+      assert!(tick_tag.contains("font-weight=\"bold\""), "{tick_tag}");
+      // The upright label sits right of the tick labels.
+      let x_of = |tag: &str| -> f64 {
+        tag
+          .split(" x=\"")
+          .nth(1)
+          .and_then(|s| s.split('"').next())
+          .and_then(|s| s.parse().ok())
+          .unwrap()
+      };
+      assert!(x_of(label_tag) > x_of(tick_tag) + 16.0, "{svg}");
+    }
+
+    /// An upright discrete `BarLegend` with many contours keeps a bounded
+    /// length and labels only every few contours, centered along the bar,
+    /// so the labels don't overlap (it used to grow 20 points per band and
+    /// label every contour).
+    #[test]
+    fn discrete_bar_legend_with_many_contours_thins_labels() {
+      let contours = (1..=30)
+        .map(|k| k.to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+      let svg = export_svg(&format!(
+        "BarLegend[{{\"Rainbow\", {{0, 31}}}}, {{{contours}}}, \
+         LabelStyle -> 16]"
+      ));
+      let height: f64 = svg
+        .split("height=\"")
+        .nth(1)
+        .and_then(|s| s.split('"').next())
+        .and_then(|s| s.parse().ok())
+        .unwrap();
+      assert!(height < 330.0, "height {height}");
+      let labeled: Vec<u32> = (1..=30)
+        .filter(|k| svg.contains(&format!(">{k}<")))
+        .collect();
+      assert_eq!(labeled, vec![2, 5, 8, 11, 14, 17, 20, 23, 26, 29]);
+    }
+
     /// The legend a Wolfram contour plot carries — contours as
     /// `{level, style}` pairs, `LegendLayout -> "Row"` and the bar length
     /// as `LegendMarkerSize` — draws a flat discrete bar of that length
