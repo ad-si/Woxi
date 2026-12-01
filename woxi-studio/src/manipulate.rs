@@ -14959,4 +14959,103 @@ mod framed_group_tests {
     assert!(state.stacks_under_previous_control(1));
     assert!(state.stacks_under_previous_control(2));
   }
+
+  /// A single-selection `ListPicker` control binds its variable to the
+  /// one-element list of the picked row and draws the rows as a column.
+  /// Regression: the `ListPicker` spec was not recognized, so the variable
+  /// silently became hidden state with no control to change it.
+  #[test]
+  fn single_selection_list_picker_binds_a_one_element_list() {
+    let code = r#"Manipulate[
+      ToString[pick],
+      {{pick, {2}, "pick"}, {1 -> "one", 2 -> "two", 3 -> "three"},
+        ListPicker, Multiselection -> False, ImageSize -> 100}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    assert!(state.error.is_none(), "body failed: {:?}", state.error);
+    match &state.controls[0] {
+      ControlState::Discrete {
+        values,
+        value_labels,
+        current_index,
+        setter_bar,
+        vertical,
+        ..
+      } => {
+        assert_eq!(values, &["{1}", "{2}", "{3}"]);
+        assert_eq!(value_labels, &["one", "two", "three"]);
+        assert_eq!(*current_index, 1);
+        assert!(*setter_bar && *vertical);
+      }
+      other => panic!("expected a discrete control, got {other:?}"),
+    }
+    assert_eq!(state.text_output.as_deref(), Some("{2}"));
+    assert!(state.select_discrete(0, "three"));
+    state.reevaluate();
+    assert_eq!(state.text_output.as_deref(), Some("{3}"));
+  }
+
+  /// A `ListPicker` that allows several picks (the default) binds the list
+  /// of picked rows, drawn as a column of toggles.
+  #[test]
+  fn multiple_selection_list_picker_binds_the_picked_rows() {
+    let code = r#"Manipulate[
+      ToString[picks],
+      {{picks, {1, 3}}, {1, 2, 3}, ControlType -> ListPicker}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    assert!(state.error.is_none(), "body failed: {:?}", state.error);
+    assert_eq!(state.text_output.as_deref(), Some("{1, 3}"));
+    let mut togglers = 0;
+    fn count(node: &woxi::functions::graphics::DisplayNode, n: &mut usize) {
+      use woxi::functions::graphics::DisplayNode;
+      match node {
+        DisplayNode::Toggler { .. } => *n += 1,
+        DisplayNode::Row(cs) | DisplayNode::Column(cs) => {
+          cs.iter().for_each(|c| count(c, n))
+        }
+        _ => {}
+      }
+    }
+    state
+      .display_trees
+      .iter()
+      .for_each(|t| count(t, &mut togglers));
+    assert_eq!(togglers, 3);
+  }
+
+  /// A single-selection `ListPicker`'s `Background -> {{c1, c2, …}}` colors
+  /// its rows in turn, also when the colors come from another control's
+  /// variable.
+  #[test]
+  fn list_picker_rows_take_their_background_colors() {
+    let code = r#"Manipulate[
+      pick,
+      {{pick, {0}, "pick"}, {0 -> "a", 1 -> "b", 2 -> "c"}, ListPicker,
+        Multiselection -> False, Background -> {{None, Sequence @@ cols}}},
+      {{cols, {Red, Blue}}, ControlType -> None}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    assert!(state.error.is_none(), "body failed: {:?}", state.error);
+    let ControlState::Discrete {
+      value_label_runs, ..
+    } = &state.controls[0]
+    else {
+      panic!("expected a discrete control");
+    };
+    let backgrounds: Vec<Option<(f32, f32, f32)>> = value_label_runs
+      .iter()
+      .map(|runs| runs.first().and_then(|r| r.background))
+      .collect();
+    assert_eq!(
+      backgrounds,
+      vec![None, Some((1.0, 0.0, 0.0)), Some((0.0, 0.0, 1.0))]
+    );
+  }
 }
