@@ -2844,6 +2844,10 @@ fn apply_directive(expr: &Expr, style: &mut StyleState) -> bool {
   if let Some(color) = parse_color(expr) {
     style.color = color;
     style.color_set = true;
+    // A later plain color recolors faces too, overriding an earlier
+    // `FaceForm` color (`{FaceForm[Red], Blue, Disk[]}` is a blue disk).
+    // An opacity the `FaceForm` set stays in effect.
+    style.face_color = None;
     return true;
   }
 

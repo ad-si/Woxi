@@ -4049,6 +4049,37 @@ mod graphics {
       );
     }
 
+    /// A plain color directive after `FaceForm` overrides its face color,
+    /// while an opacity set inside the `FaceForm` stays in effect. A
+    /// Wolfram snapshot shows `{FaceForm[Directive[c, Opacity[.3]]],
+    /// GrayLevel[.2], Rectangle[…]}` as a translucent dark-gray rectangle.
+    #[test]
+    fn plain_color_after_face_form_overrides_face_color() {
+      let svg = export_svg(
+        "Graphics[{FaceForm[Directive[Red, Opacity[0.3]]], Rectangle[{0, 0}, {1, 1}], GrayLevel[0.2], Rectangle[{2, 0}, {3, 1}], FaceForm[Green], Disk[{5, 0}]}]",
+      );
+      let rects: Vec<&str> =
+        svg.lines().filter(|l| l.starts_with("<rect x")).collect();
+      assert!(
+        rects.iter().any(|r| r.contains("fill=\"rgb(255,0,0)\"")
+          && r.contains("fill-opacity=\"0.3\"")),
+        "first rectangle takes FaceForm's color: {svg}"
+      );
+      assert!(
+        rects.iter().any(|r| r.contains("fill=\"rgb(51,51,51)\"")
+          && r.contains("fill-opacity=\"0.3\"")),
+        "GrayLevel after FaceForm recolors the face, keeping its opacity: {svg}"
+      );
+      let disk = svg
+        .lines()
+        .find(|l| l.starts_with("<ellipse"))
+        .expect("a disk");
+      assert!(
+        disk.contains("fill=\"rgb(0,255,0)\""),
+        "a later FaceForm wins again: {disk}"
+      );
+    }
+
     /// `FaceForm` also governs `Polygon` and `Rectangle` fills, not just
     /// `Disk`.
     #[test]
