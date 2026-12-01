@@ -10037,6 +10037,43 @@ mod ndsolve {
     );
   }
 
+  // A short pulse of the right-hand side, switched on and off at fixed
+  // times by a `Piecewise` or `UnitStep`, is not stepped over on a long
+  // domain whose quiet start lets the adaptive steps grow far past the
+  // pulse's width (HeartElectrophysiology).
+  #[test]
+  fn short_time_pulse_is_not_stepped_over() {
+    // Exactly (1 - E^-0.01) E^-0.01 / 0.01 = 0.98511... at t = 52.
+    assert_eq!(
+      interpret(
+        "f[t_] := Piecewise[{{0, t < 50}, {1, 50 <= t <= 51}, {0, t > 51}}]; \
+         s = NDSolve[{x'[t] == f[t] - 0.01 x[t], x[0] == 0}, x, {t, 0, 800}]; \
+         Round[10^3 {x[49], x[52], x[800]} /. s[[1]]]"
+      )
+      .unwrap(),
+      "{0, 985, 1}"
+    );
+    assert_eq!(
+      interpret(
+        "s = NDSolve[{x'[t] == UnitStep[t - 50] - UnitStep[t - 51] - \
+         0.01 x[t], x[0] == 0}, x, {t, 0, 800}]; \
+         Round[10^3 x[52] /. s[[1]]]"
+      )
+      .unwrap(),
+      "985"
+    );
+    // A pulse in a system of equations, given as `If`.
+    assert_eq!(
+      interpret(
+        "s = NDSolve[{x'[t] == If[300 < 2 t < 302, 1, 0] - y[t], \
+         y'[t] == x[t] - y[t], x[0] == 0, y[0] == 0}, {x, y}, {t, 0, 1000}]; \
+         Round[10^3 x[151] /. s[[1]]] > 900"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
   // Unknowns that stand for lists of component functions, with equations
   // between such lists, solve componentwise and report one rule per list
   // (ActionPotentialPropagationAlongMyelinatedAxons).

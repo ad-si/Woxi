@@ -9606,10 +9606,16 @@ fn grouped_curve_styles(
 /// The group of each curve [`flatten_plot_bodies`] collects from a curve
 /// list: the position of the top-level element it came from, so all the
 /// curves of a nested list `{f1, f2}` in `{{f1, f2}, g}` share group 0.
+/// A list whose only element is itself a list (`{{f1, f2, f3}}`, what
+/// `{x[t], y[t], z[t]} /. NDSolve[…]` gives) is no grouping: its curves are
+/// styled one by one, like those of `{f1, f2, f3}`.
 fn plot_curve_groups(body: &Expr) -> Vec<usize> {
   let Expr::List(items) = body else {
     return Vec::new();
   };
+  if let [inner @ Expr::List(_)] = items.as_slice() {
+    return plot_curve_groups(inner);
+  }
   let mut groups = Vec::new();
   for (g, item) in items.iter().enumerate() {
     let mut curves = Vec::new();

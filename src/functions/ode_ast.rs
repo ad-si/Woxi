@@ -7009,6 +7009,20 @@ fn ndsolve_system(
       });
     });
   }
+  let _switch_guard =
+    TimeSwitchGuard(TIME_SWITCHES.with(|s| s.borrow().clone()));
+  {
+    let (lo, hi) = (x_min.min(x0), x_max_resolved.max(x0));
+    let mut switches: Vec<f64> = residual_exprs
+      .iter()
+      .flat_map(|e| time_switching_points(e, x_name, &var_names[1..]))
+      .filter(|x| x.is_finite() && *x >= lo && *x <= hi)
+      .collect();
+    switches.sort_by(f64::total_cmp);
+    switches.dedup_by(|a, b| (*a - *b).abs() <= range_tolerance(lo, hi, 1e-12));
+    switches.truncate(MAX_TIME_SWITCHES);
+    TIME_SWITCHES.with(|s| *s.borrow_mut() = switches);
+  }
   let time_events: Vec<TimeEvent> = raw_time_events
     .into_iter()
     .map(|ev| TimeEvent {
@@ -8673,8 +8687,26 @@ fn integrate_leg(
 ) -> Result<Option<Vec<(f64, Vec<f64>)>>, InterpreterError> {
   // A delay equation's leg is cut at the breakpoints where its solution's
   // derivatives jump, so that no RK4 step straddles one.
-  if dde_active() && time_events.is_empty() && state_events.events.is_empty() {
-    let breaks = dde_breaks_between(x_from, x_to);
+  // Likewise a right-hand side that switches at fixed values of `x` (a
+  // `Piecewise` pulse) is integrated piece by piece between them.
+  let breaks = if !time_events.is_empty() {
+    Vec::new()
+  } else if dde_active() && state_events.events.is_empty() {
+    let mut b = dde_breaks_between(x_from, x_to);
+    b.extend(time_switches_between(x_from, x_to));
+    b.sort_by(|p, q| {
+      if x_from < x_to {
+        p.total_cmp(q)
+      } else {
+        q.total_cmp(p)
+      }
+    });
+    b.dedup();
+    b
+  } else {
+    time_switches_between(x_from, x_to)
+  };
+  {
     if !breaks.is_empty() {
       let mut out: Vec<(f64, Vec<f64>)> = Vec::new();
       let mut start_x = x_from;
@@ -10305,6 +10337,145 @@ fn dde_active() -> bool {
 }
 
 /// Clears the delay history when the solve ends, however it ends.
+/// The values of the independent variable `x_name` where a condition in
+/// `expr` that depends on it alone switches: a `Piecewise`, `If` or `Boole`
+/// condition `t < a`, `a <= t <= b`, … or the argument of a `UnitStep`,
+/// `HeavisideTheta` or `Sign`. The right-hand side jumps there, so the
+/// integration has to end a step on each of them: an adaptive step grown
+/// over a quiet stretch would otherwise leap over a short pulse
+/// (`Piecewise[{{1, 50 <= t <= 51}}]` on `{t, 0, 800}`) without ever
+/// sampling it. Only switching points of conditions linear in `x_name` and
+/// free of the unknowns (`state_names`) are found.
+fn time_switching_points(
+  expr: &Expr,
+  x_name: &str,
+  state_names: &[String],
+) -> Vec<f64> {
+  fn mentions_any(e: &Expr, names: &[String]) -> bool {
+    match e {
+      Expr::Identifier(s) => names.iter().any(|n| n == s),
+      _ => expr_children(e).into_iter().any(|c| mentions_any(c, names)),
+    }
+  }
+  // The root of `d(x)`, an expression linear in `x` that mentions nothing
+  // else unknown.
+  let root_of = |d: &Expr| -> Option<f64> {
+    if !mentions_symbol(d, x_name) || mentions_any(d, state_names) {
+      return None;
+    }
+    let at = |x: f64| {
+      nval_to_f64(&crate::functions::plot::substitute_var(
+        d,
+        x_name,
+        &Expr::Real(x),
+      ))
+      .filter(|v| v.is_finite())
+    };
+    let (d0, d1, d2) = (at(0.0)?, at(1.0)?, at(2.0)?);
+    let slope = d1 - d0;
+    let scale = d0.abs().max(d1.abs()).max(d2.abs()).max(1.0);
+    if slope.abs() <= 1e-12 * scale
+      || ((d2 - d1) - slope).abs() > 1e-9 * scale
+    {
+      return None;
+    }
+    Some(-d0 / slope)
+  };
+  let mut out = Vec::new();
+  fn walk(e: &Expr, root_of: &dyn Fn(&Expr) -> Option<f64>, out: &mut Vec<f64>) {
+    match e {
+      Expr::Comparison {
+        operands,
+        operators,
+      } => {
+        for (pair, op) in operands.windows(2).zip(operators) {
+          if matches!(
+            op,
+            ComparisonOp::Less
+              | ComparisonOp::LessEqual
+              | ComparisonOp::Greater
+              | ComparisonOp::GreaterEqual
+          ) && let Some(r) = root_of(&Expr::FunctionCall {
+            name: "Subtract".to_string(),
+            args: vec![pair[0].clone(), pair[1].clone()].into(),
+          }) {
+            out.push(r);
+          }
+        }
+      }
+      Expr::FunctionCall { name, args }
+        if matches!(
+          name.as_str(),
+          "Less" | "LessEqual" | "Greater" | "GreaterEqual"
+        ) =>
+      {
+        for pair in args.windows(2) {
+          if let Some(r) = root_of(&Expr::FunctionCall {
+            name: "Subtract".to_string(),
+            args: vec![pair[0].clone(), pair[1].clone()].into(),
+          }) {
+            out.push(r);
+          }
+        }
+      }
+      Expr::FunctionCall { name, args }
+        if matches!(name.as_str(), "UnitStep" | "HeavisideTheta" | "Sign")
+          && args.len() == 1 =>
+      {
+        if let Some(r) = root_of(&args[0]) {
+          out.push(r);
+        }
+      }
+      _ => {}
+    }
+    for c in expr_children(e) {
+      walk(c, root_of, out);
+    }
+  }
+  walk(expr, &root_of, &mut out);
+  out
+}
+
+/// At most this many switching points of the right-hand side are tracked.
+const MAX_TIME_SWITCHES: usize = 256;
+
+thread_local! {
+  /// Where the right-hand side of the system being integrated switches
+  /// (see [`time_switching_points`]), ascending.
+  static TIME_SWITCHES: std::cell::RefCell<Vec<f64>> =
+    const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Restores the enclosing integration's [`TIME_SWITCHES`] (none outside
+/// of one) when the integration that set its own ends.
+struct TimeSwitchGuard(Vec<f64>);
+impl Drop for TimeSwitchGuard {
+  fn drop(&mut self) {
+    let outer = std::mem::take(&mut self.0);
+    TIME_SWITCHES.with(|s| *s.borrow_mut() = outer);
+  }
+}
+
+/// The switching points of the right-hand side strictly between `a` and
+/// `b` (in either direction), in the order the integration from `a` meets
+/// them.
+fn time_switches_between(a: f64, b: f64) -> Vec<f64> {
+  TIME_SWITCHES.with(|s| {
+    let (lo, hi) = if a < b { (a, b) } else { (b, a) };
+    let tol = range_tolerance(lo, hi, 1e-12);
+    let mut v: Vec<f64> = s
+      .borrow()
+      .iter()
+      .copied()
+      .filter(|x| *x > lo + tol && *x < hi - tol)
+      .collect();
+    if a > b {
+      v.reverse();
+    }
+    v
+  })
+}
+
 struct DdeGuard;
 impl Drop for DdeGuard {
   fn drop(&mut self) {

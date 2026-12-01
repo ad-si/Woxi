@@ -64786,6 +64786,41 @@ mod plot_body_resolution {
   }
 
   #[test]
+  fn sole_nested_list_of_curves_styles_each_curve() {
+    // `{x[t], y[t], z[t]} /. NDSolve[…]` gives `{{…, …, …}}`: a list whose
+    // only element is a list styles each of its curves on its own
+    // (HeartElectrophysiology).
+    clear_state();
+    let strokes = |expr: &str| -> Vec<String> {
+      let svg = export_svg(expr);
+      svg
+        .split("<polyline")
+        .skip(1)
+        .filter_map(|tag| {
+          let start = tag.find("stroke=\"")? + 8;
+          let end = start + tag[start..].find('"')?;
+          Some(tag[start..end].to_string())
+        })
+        .collect()
+    };
+    assert_eq!(
+      strokes("Plot[{{1, 2, 3}}, {x, 0, 1}]"),
+      vec!["#3D99CC", "#F2A024", "#74B336"]
+    );
+    assert_eq!(
+      strokes("Plot[{{{1, 2}}}, {x, 0, 1}, PlotStyle -> {Blue, Red}]"),
+      vec!["#0000FF", "#FF0000"]
+    );
+    assert_eq!(
+      strokes(
+        "s = {{a -> Function[t, 1], b -> Function[t, 2]}}; \
+         Plot[Evaluate[{a[t], b[t]} /. s], {t, 0, 1}]"
+      ),
+      vec!["#3D99CC", "#F2A024"]
+    );
+  }
+
+  #[test]
   fn imaginary_part_of_complex_sqrt() {
     // Depends on Sqrt of an inexact complex numericizing during sampling.
     assert_has_curve("Plot[Im[Sqrt[-1 + I (y + 1)]], {y, -2, 0}]");
