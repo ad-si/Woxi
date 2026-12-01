@@ -7448,7 +7448,11 @@ fn ndsolve_system(
               let g = if i > 0 { gap(i - 1) } else { 0.0 };
               *x - 1e-9 * g
             } else if i > 0 && points[i - 1].0 == *x {
-              let g = if i + 1 < points.len() { gap(i + 1) } else { 0.0 };
+              let g = if i + 1 < points.len() {
+                gap(i + 1)
+              } else {
+                0.0
+              };
               *x + 1e-9 * g
             } else {
               *x
