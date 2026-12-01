@@ -21498,7 +21498,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     None => axes,
   };
-  let decorations = graphics_decorations(
+  let mut decorations = graphics_decorations(
     &bb,
     drawn_axes,
     axes_origin,
@@ -21517,6 +21517,11 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     axes_label_font,
     tick_font,
   );
+  // A typeset `PlotLabel` picture takes its own height above the drawing,
+  // not that height rounded up to whole lines of the default title font.
+  if let Some((_, _, h)) = &plot_label_picture {
+    decorations.title = *h;
+  }
   // The shape of the drawing area: what the data (or `AspectRatio`) asks
   // for, unless `ImageSize -> {w, h}` fixed the height outright.
   let drawing_aspect = if aspect_ratio.is_none()
@@ -21540,8 +21545,11 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     match image_padding {
       // `ImagePadding` states the room around the drawing area outright, so
       // it replaces the automatic margins (Wolfram draws the tick labels
-      // inside that padding).
-      Some([left, right, bottom, top]) => (left, right, bottom, top),
+      // inside that padding). A `PlotLabel` sits above the top padding in
+      // a band of its own, so it never runs into the drawing area.
+      Some([left, right, bottom, top]) => {
+        (left, right, bottom, top + decorations.title)
+      }
       // A bare picture keeps one point on its right and bottom, unless a
       // `PlotLabel` sits above it.
       // Labels past the drawing take their own room (at least the bare
@@ -21838,9 +21846,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // PlotLabel: centered above the drawing area, in the reserved strip. It
   // arrives already typeset as SVG markup (sub/superscript tspans included).
-  if let (Some(lines), Some((picture, w, h))) =
-    (&plot_label, &plot_label_picture)
-  {
+  if let (Some(_), Some((picture, w, h))) = (&plot_label, &plot_label_picture) {
     let cx = margin_left + svg_w / 2.0;
     let title_top = match image_padding {
       Some([.., top]) => (margin_top - top - decorations.title).max(0.0),
@@ -21849,7 +21855,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // A picture wider than the graphic shrinks to fit, keeping its shape.
     let scale = ((total_width - 8.0) / w).clamp(0.0, 1.0);
     let (w, h) = (w * scale, h * scale);
-    let band = block_height(lines.len(), TITLE_FONT);
+    let band = decorations.title;
     let fill = label_color
       .map_or_else(|| theme().plot_label_fill.to_string(), Color::to_svg_rgb);
     svg.push_str(&format!(
@@ -23419,6 +23425,13 @@ impl BoxLayout {
       }
       None => s.chars().filter(|c| !zero_width(c)).count() as f64 * ch,
     };
+    // Bold glyphs of a proportional face run wider; a monospace face keeps
+    // its fixed advance.
+    let w = if family.is_some() && BOX_BOLD.with(std::cell::Cell::get) {
+      w * crate::functions::plot_padding::BOLD_WIDTH_SCALE
+    } else {
+      w
+    };
     let family_attr = svg_escape(family.as_deref().unwrap_or("monospace"));
     let escaped = svg_escape(s);
     // Single Latin letters are math variables — render them italic for a
@@ -23467,6 +23480,9 @@ thread_local! {
   /// grid's `BaseStyle`) sets its text atoms in; `None` keeps the
   /// monospace default.
   static BOX_FONT_FAMILY: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+  /// Set while typesetting the content of a bold `StyleBox`: text atoms in
+  /// a proportional face advance by the wider bold glyphs.
+  static BOX_BOLD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
   /// The font size of the box last laid out at script level 0.
   static BOX_ROOT_FONT_SIZE: std::cell::Cell<f64> = const { std::cell::Cell::new(14.0) };
   /// Set while typesetting an item of a `Column`/`Row`/`Grid`, which Wolfram
@@ -23527,6 +23543,18 @@ pub(crate) fn with_export_upright_letters<R>(
 /// [`EXPORT_UPRIGHT_LETTERS`]).
 pub(crate) fn export_upright_letters() -> bool {
   EXPORT_UPRIGHT_LETTERS.with(std::cell::Cell::get)
+}
+
+/// Run `f` with [`BOX_BOLD`] set to `bold`, restoring it after.
+fn with_box_bold<R>(bold: bool, f: impl FnOnce() -> R) -> R {
+  struct Restore(bool);
+  impl Drop for Restore {
+    fn drop(&mut self) {
+      BOX_BOLD.with(|c| c.set(self.0));
+    }
+  }
+  let _restore = Restore(BOX_BOLD.with(|c| c.replace(bold)));
+  f()
 }
 
 /// Run `f` with [`BOX_UPRIGHT_TEXT`] set to `upright`, restoring it after.
@@ -24604,6 +24632,9 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
         let mut opacity: Option<f64> = None;
         let mut font_family: Option<String> = None;
         let mut stacked_limits = BOX_STACKED_LIMITS.get();
+        // Whether the box sets a weight of its own, bold or plain; otherwise
+        // its text keeps the weight around it.
+        let mut weight_set = false;
         // Scan style options (Rule expressions) in args[1..]. A directive can
         // also be bare rather than a `Rule` — `Style[expr, Red]`/`StyleBox[b,
         // Red]` — the short form Wolfram itself expands to `FontColor->Red`
@@ -24631,6 +24662,7 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
             }
             Expr::Identifier(b) if b == "Bold" => {
               bold = true;
+              weight_set = true;
               continue;
             }
             Expr::Identifier(i) if i == "Italic" => {
@@ -24650,6 +24682,7 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
             match k.as_str() {
               "FontWeight" => {
                 bold = matches!(val, Expr::Identifier(w) if w == "Bold");
+                weight_set = true;
               }
               "FontSlant" => {
                 italic = matches!(val, Expr::Identifier(v) | Expr::String(v)
@@ -24698,14 +24731,21 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
           }),
           None => layout_box(&args[0], effective_font_size),
         };
+        let layout_weighted = || {
+          if weight_set {
+            with_box_bold(bold, layout_content)
+          } else {
+            layout_content()
+          }
+        };
         let content = if disables_single_letter_italics(&args[1..]) {
           without_single_letter_italics(|| {
-            with_box_upright_text(true, layout_content)
+            with_box_upright_text(true, layout_weighted)
           })
         } else if upright {
-          with_box_upright_text(true, layout_content)
+          with_box_upright_text(true, layout_weighted)
         } else {
-          layout_content()
+          layout_weighted()
         };
         BOX_STACKED_LIMITS.set(previous_stacked_limits);
         if !show_contents {
@@ -29741,6 +29781,32 @@ pub(crate) fn fit_title_font(lines: &[String], base: f64, width: f64) -> f64 {
 pub(crate) fn plot_label_picture_svg(
   expr: &Expr,
 ) -> Option<(String, f64, f64)> {
+  // A `Text[…]` label is running text: like a `Text` shown on its own, its
+  // math is set one script level down (an inline fraction at the reduced
+  // size of a nested one) and its single letters stay upright.
+  if is_text_wrapped_label(expr) {
+    return with_inline_text_math(|| {
+      with_box_upright_text(true, || plot_label_picture_svg_impl(expr))
+    });
+  }
+  plot_label_picture_svg_impl(expr)
+}
+
+/// Whether a label is a `Text[…]`, possibly inside a form wrapper
+/// (`TraditionalForm[Text[…]]`).
+fn is_text_wrapped_label(expr: &Expr) -> bool {
+  match expr {
+    Expr::FunctionCall { name, args } if args.len() == 1 => match name.as_str()
+    {
+      "Text" => true,
+      "TraditionalForm" | "StandardForm" => is_text_wrapped_label(&args[0]),
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
+fn plot_label_picture_svg_impl(expr: &Expr) -> Option<(String, f64, f64)> {
   plot_label_graphic_svg(expr)
     .or_else(|| plot_label_layout_svg(expr))
     .or_else(|| plot_label_grid_svg(expr))
