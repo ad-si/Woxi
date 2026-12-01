@@ -9,6 +9,14 @@
 - A multivariate `InterpolatingFunction` evaluates at exact numeric
     arguments that are not rational, such as `f[Pi/3, 6]`, as the
     one-dimensional form does, instead of staying unevaluated.
+- `GraphicsGrid` keeps its cells one size: a picture spanning columns
+    (`{{plot, SpanFromLeft}, {a, b}}`) is fitted into one cell's height and
+    centered across the columns instead of doubling its row's height. The
+    grid honors `Dividers` (lines broken where a cell spans across them),
+    `Frame -> True` outlines the cells rather than the room an
+    `ImageSize -> {w, h}` leaves around them, and a picture the layout
+    shrinks is drawn again at its shown size so its labels keep their
+    point sizes.
 - The head of a 3D line `Arrow` is drawn as the outline of a cone, as
     Wolfram draws it: foreshortened on an arrow slanting toward or away
     from the viewer (down to its round base when pointing straight at the

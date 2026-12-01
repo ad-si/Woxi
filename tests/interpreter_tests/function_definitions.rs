@@ -2165,6 +2165,27 @@ mod activate {
     );
   }
 
+  /// Regression: `Activate` reaches inactive heads inside equations and
+  /// rules too (it stopped at `==`, leaving an inactive PDE operator).
+  #[test]
+  fn inside_equations_and_rules() {
+    assert_eq!(
+      interpret("Activate[Inactive[Plus][1, 2] == x]").unwrap(),
+      "3 == x"
+    );
+    assert_eq!(
+      interpret("Activate[a -> Inactive[Times][2, 3]]").unwrap(),
+      "a -> 6"
+    );
+    assert_eq!(
+      interpret(
+        "Activate[Inactive[Div][-Inactive[Grad][u[x, y], {x, y}], {x, y}] == 1]"
+      )
+      .unwrap(),
+      "-Derivative[0, 2][u][x, y] - Derivative[2, 0][u][x, y] == 1"
+    );
+  }
+
   #[test]
   fn with_filter() {
     // Only activate Plus, not Times

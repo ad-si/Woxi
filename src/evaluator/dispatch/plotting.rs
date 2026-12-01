@@ -336,6 +336,18 @@ fn with_bar_legend(
     }
     _ => return None,
   };
+  // `BarLegend[Automatic | All, …]` takes the colors and value range of a
+  // density or contour plot, which draws that color bar itself.
+  if matches!(name, "DensityPlot" | "ContourPlot")
+    && let Expr::FunctionCall {
+      args: legend_args, ..
+    } = &legend
+    && legend_args
+      .first()
+      .is_some_and(crate::functions::field_plot::is_automatic_bar_spec)
+  {
+    return None;
+  }
   if let Expr::FunctionCall {
     args: legend_args, ..
   } = &mut legend
@@ -1430,7 +1442,13 @@ pub fn dispatch_plotting(
     "ListStreamPlot" if !args.is_empty() => Some(quiet_plot(|| {
       crate::functions::field_plot::list_stream_plot_ast(args)
     })),
-    "StreamPlot" if args.len() >= 3 => Some(quiet_plot(|| {
+    "StreamPlot" if args.len() >= 2 => Some(quiet_plot(|| {
+      // `StreamPlot[field, Element[{x, y}, region], …]`.
+      let domain = crate::functions::fem2d::region_domain_args(args);
+      let args = domain.as_deref().unwrap_or(args);
+      if args.len() < 3 {
+        return Ok(unevaluated(name, args));
+      }
       crate::functions::field_plot::stream_plot_ast(args)
     })),
     "StreamDensityPlot" if args.len() >= 3 => Some(quiet_plot(|| {

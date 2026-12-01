@@ -9962,6 +9962,45 @@ mod gamma_regularized {
     assert!((result - 0.5429261176713311).abs() < 1e-9, "got {result}");
   }
 
+  // An exact numeric constant expression as the parameter (E^3, Sqrt[2])
+  // behaves like any other positive number: a machine-real argument makes
+  // the call numeric, and z == 0 gives 1.
+  #[test]
+  fn exact_constant_parameter() {
+    assert_eq!(interpret("GammaRegularized[E^3, 0]").unwrap(), "1");
+    assert_eq!(interpret("GammaRegularized[Sqrt[2], 0]").unwrap(), "1");
+    for (exact, real) in [
+      (
+        "GammaRegularized[E^3, 24.1]",
+        "GammaRegularized[N[E^3], 24.1]",
+      ),
+      (
+        "GammaRegularized[Sqrt[2], 1.5]",
+        "GammaRegularized[N[Sqrt[2]], 1.5]",
+      ),
+      (
+        "GammaRegularized[Pi, 0, 2.5]",
+        "GammaRegularized[N[Pi], 0, 2.5]",
+      ),
+    ] {
+      let got: f64 = interpret(exact).unwrap().parse().unwrap();
+      let want: f64 = interpret(real).unwrap().parse().unwrap();
+      assert!((got - want).abs() < 1e-12, "{exact}: {got} vs {want}");
+    }
+    // The CDF of a gamma distribution with exact constant parameters at a
+    // machine-real point is a plain number.
+    let got: f64 = interpret("1 - CDF[GammaDistribution[E^3, E^-3], 1.2]")
+      .unwrap()
+      .parse()
+      .unwrap();
+    let want: f64 =
+      interpret("1 - CDF[GammaDistribution[N[E^3], N[E^-3]], 1.2]")
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!((got - want).abs() < 1e-12, "{got} vs {want}");
+  }
+
   #[test]
   fn three_arg_exact_stays_symbolic() {
     // All-exact arguments are left unevaluated (matching wolframscript).

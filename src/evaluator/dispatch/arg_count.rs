@@ -1437,7 +1437,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Standardize" => Some((1, 3)),
     "StreamDensityPlot" => Some((3, usize::MAX)),
     "VectorDensityPlot" => Some((3, usize::MAX)),
-    "StreamPlot" => Some((3, usize::MAX)),
+    "StreamPlot" => Some((2, usize::MAX)),
     "StreamPosition" => Some((1, 1)),
     "Streams" => Some((0, 1)),
     "StringCases" => Some((1, usize::MAX)),

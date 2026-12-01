@@ -8472,6 +8472,41 @@ mod solve_system_rejects_invalid_candidates {
 mod nsolve_drops_extraneous_radical_solutions {
   use super::*;
 
+  // A sum with terms that are no integer power of the unknown (`y^2 Sqrt[1
+  // + y^2]`) was read as a cubic whose terms were dropped; its vanishing
+  // leading coefficient gave three ComplexInfinity "roots", and NSolve then
+  // reported none. The squared equation's imaginary candidates do not hold.
+  #[test]
+  fn radical_equation_with_an_irrational_constant() {
+    clear_state();
+    assert_eq!(
+      interpret("y /. NSolve[y^2 + 1/Sqrt[2] == 1/Sqrt[1 + y^2], y]").unwrap(),
+      "{-0.4518615047299651, 0.4518615047299651}"
+    );
+    assert_eq!(
+      interpret(
+        "s = y /. NSolve[y^2/32 + 1/Sqrt[1 + Cot[Pi/4]^2] == \
+         1/Sqrt[1 + (y/12)^2], y]; \
+         {Length[s], Max[Abs[s^2/32 + 1/Sqrt[2] - 1/Sqrt[1 + (s/12)^2]]] \
+         < 10^-12}"
+      )
+      .unwrap(),
+      "{2, True}"
+    );
+  }
+
+  #[test]
+  fn solve_reports_no_infinite_roots_for_a_radical_sum() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "FreeQ[Solve[y^2 + Sqrt[2] == 1/Sqrt[1 + y^2], y], ComplexInfinity]"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
   // The Malfatti circles of a triangle: squaring the radicals away gave an
   // answer whose `Sqrt` terms have the wrong sign. NSolve checks its numeric
   // solutions against the equations as written and searches numerically

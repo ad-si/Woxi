@@ -1780,9 +1780,13 @@ pub fn dispatch_image_functions(
       }
       // ColorData["WebSafe"]: applying it to a hex code (`"#99CC00"`) gives
       // the web-safe color, via the two-argument form; likewise
-      // ColorData["Atoms"] applied to an element.
+      // ColorData["Atoms"] applied to an element and the named-color
+      // schemes applied to a color name (`ColorData["Legacy"]["Yellow"]`).
       if let Expr::String(scheme) = &args[0]
-        && matches!(scheme.as_str(), "WebSafe" | "Atoms")
+        && matches!(
+          scheme.as_str(),
+          "WebSafe" | "Atoms" | "HTML" | "Legacy" | "Crayola" | "GeologicAges"
+        )
       {
         let sample = Expr::Function {
           body: Box::new(call(

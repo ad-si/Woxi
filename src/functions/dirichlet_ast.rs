@@ -25,8 +25,14 @@ pub fn dirichlet_character_ast(
     Expr::Integer(k) if *k >= 1 => *k,
     _ => return Ok(unevaluated(args)),
   };
+  let inexact_s = crate::functions::math_ast::contains_float(&args[2]);
   let j = match &args[1] {
     Expr::Integer(j) => *j,
+    // N[DirichletL[k, j, s]] numericizes j (only k is NHoldFirst); an
+    // integral machine j still names a character on the numeric path.
+    Expr::Real(j) if inexact_s && j.fract() == 0.0 && j.abs() < 1e15 => {
+      *j as i128
+    }
     _ => return Ok(unevaluated(args)),
   };
   if j <= 0 {
@@ -329,6 +335,88 @@ fn total_rotation(factors: &[Factor], exps: &[i128], a: i128) -> (i128, i128) {
   rat_reduce(num, den)
 }
 
+/// The rotations r (chi_j(a) = e^(2 pi i r)) of the j-th character modulo
+/// k for a = 1..k, `None` where gcd(a, k) > 1.
+fn character_rotations(k: i128, j: i128) -> Vec<Option<(i128, i128)>> {
+  let factors = character_factors(k);
+  let mut exps = vec![0i128; factors.len()];
+  let mut rest = j - 1;
+  for (i, f) in factors.iter().enumerate().rev() {
+    exps[i] = rest % f.order;
+    rest /= f.order;
+  }
+  (1..=k)
+    .map(|a| {
+      if gcd_i128(a, k) <= 1 {
+        Some(total_rotation(&factors, &exps, a))
+      } else {
+        None
+      }
+    })
+    .collect()
+}
+
+/// e^(2 pi i num/den) as (re, im), exact for the fourth roots of unity.
+fn rotation_to_complex(num: i128, den: i128) -> (f64, f64) {
+  if 4 % den == 0 {
+    return match (num * (4 / den)).rem_euclid(4) {
+      0 => (1.0, 0.0),
+      1 => (0.0, 1.0),
+      2 => (-1.0, 0.0),
+      _ => (0.0, -1.0),
+    };
+  }
+  let angle = 2.0 * std::f64::consts::PI * num as f64 / den as f64;
+  (angle.cos(), angle.sin())
+}
+
+/// Machine-precision L(s, chi_j) for an inexact (complex) s, modulus k > 1:
+/// L(s, chi) = k^(-s) * Sum_a chi(a) HurwitzZeta(s, a/k). At s = 1 the
+/// Hurwitz terms have poles that cancel for non-principal characters,
+/// leaving L(1, chi) = -(1/k) Sum_a chi(a) PolyGamma(a/k).
+/// `None` at the pole of a principal character.
+fn dirichlet_l_numeric(k: i128, j: i128, s: (f64, f64)) -> Option<Expr> {
+  use crate::functions::math_ast::{digamma, hurwitz_zeta_complex};
+  let rotations = character_rotations(k, j);
+  let at_one = s == (1.0, 0.0);
+  if at_one && j == 1 {
+    return None;
+  }
+  let kf = k as f64;
+  let (mut re, mut im) = (0.0, 0.0);
+  for (idx, rot) in rotations.iter().enumerate() {
+    let Some(&(num, den)) = rot.as_ref() else {
+      continue;
+    };
+    let chi = rotation_to_complex(num, den);
+    let x = (idx as f64 + 1.0) / kf;
+    let term = if at_one {
+      (digamma(x), 0.0)
+    } else {
+      hurwitz_zeta_complex(s, (x, 0.0))?
+    };
+    re += chi.0 * term.0 - chi.1 * term.1;
+    im += chi.0 * term.1 + chi.1 * term.0;
+  }
+  let scale = if at_one {
+    (-1.0 / kf, 0.0)
+  } else {
+    // k^(-s) = e^(-s ln k)
+    let ln_k = kf.ln();
+    let mag = (-s.0 * ln_k).exp();
+    (mag * (-s.1 * ln_k).cos(), mag * (-s.1 * ln_k).sin())
+  };
+  let (re, im) = (re * scale.0 - im * scale.1, re * scale.1 + im * scale.0);
+  if !re.is_finite() || !im.is_finite() {
+    return None;
+  }
+  let real_character = rotations.iter().flatten().all(|&(_, den)| den <= 2);
+  if s.1 == 0.0 && real_character {
+    return Some(Expr::Real(re));
+  }
+  Some(crate::functions::math_ast::build_complex_float_expr_keep_real(re, im))
+}
+
 /// DirichletL[k, j, s] - Dirichlet L-function of the j-th character
 /// modulo k, in the cases wolframscript evaluates exactly:
 /// - k == 1: Zeta[s];
@@ -338,8 +426,11 @@ fn total_rotation(factors: &[Factor], exps: &[i128], a: i128) -> (i128, i128) {
 /// - odd real characters at s == 1 for k <= 4: the classic Pi forms
 ///   via the cotangent sum (higher conductors use Wolfram-internal
 ///   radical/log canonicalizations we do not reproduce).
-///   Principal characters (k > 1), s >= 2, non-integer s, and characters
-///   with higher-order values stay unevaluated.
+/// - inexact (real or complex) s: machine-precision values via Hurwitz
+///   zeta sums.
+///   Otherwise principal characters (k > 1), exact s >= 2, exact
+///   non-integer s, and characters with higher-order values stay
+///   unevaluated.
 pub fn dirichlet_l_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = |args: &[Expr]| unevaluated("DirichletL", args);
   if args.len() != 3 {
@@ -349,8 +440,14 @@ pub fn dirichlet_l_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::Integer(k) if *k >= 1 => *k,
     _ => return Ok(unevaluated(args)),
   };
+  let inexact_s = crate::functions::math_ast::contains_float(&args[2]);
   let j = match &args[1] {
     Expr::Integer(j) => *j,
+    // N[DirichletL[k, j, s]] numericizes j (only k is NHoldFirst); an
+    // integral machine j still names a character on the numeric path.
+    Expr::Real(j) if inexact_s && j.fract() == 0.0 && j.abs() < 1e15 => {
+      *j as i128
+    }
     _ => return Ok(unevaluated(args)),
   };
   if j <= 0 {
@@ -370,40 +467,34 @@ pub fn dirichlet_l_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
     return Ok(unevaluated(args));
   }
+  // k == 1 is Zeta[s], but only for integer or inexact s (symbolic s
+  // stays unevaluated)
+  if k == 1 && (inexact_s || matches!(args[2], Expr::Integer(_))) {
+    return crate::evaluator::evaluate_expr_to_expr(&call1(
+      "Zeta",
+      args[2].clone(),
+    ));
+  }
+  if inexact_s
+    && let Some(s) =
+      crate::functions::math_ast::try_extract_complex_float(&args[2])
+  {
+    return Ok(
+      dirichlet_l_numeric(k, j, s).unwrap_or_else(|| unevaluated(args)),
+    );
+  }
   let s = match &args[2] {
     Expr::Integer(s) => *s,
     _ => return Ok(unevaluated(args)),
   };
-
-  if k == 1 {
-    return crate::evaluator::evaluate_expr_to_expr(&call1(
-      "Zeta",
-      Expr::Integer(s),
-    ));
-  }
   if j == 1 {
     // Principal characters never evaluate (the s = 1 series diverges
     // and wolframscript keeps the rest symbolic as well)
     return Ok(unevaluated(args));
   }
 
-  let factors = character_factors(k);
-  let mut exps = vec![0i128; factors.len()];
-  let mut rest = j - 1;
-  for (i, f) in factors.iter().enumerate().rev() {
-    exps[i] = rest % f.order;
-    rest /= f.order;
-  }
   // chi(a) for a = 1..k as rotations; None where chi vanishes
-  let rotations: Vec<Option<(i128, i128)>> = (1..=k)
-    .map(|a| {
-      if gcd_i128(a, k) <= 1 {
-        Some(total_rotation(&factors, &exps, a))
-      } else {
-        None
-      }
-    })
-    .collect();
+  let rotations = character_rotations(k, j);
 
   if s == 1 {
     // Odd real character: L(1) = (Pi/(2k)) * sum chi(a) Cot[Pi a/k]
