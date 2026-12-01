@@ -24622,12 +24622,15 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
             content.width, content.height, bg.to_svg_rgb(), bg.opacity_attr(),
           ));
         }
+        // The color reaches the rules the content draws in `currentColor`
+        // too — a fraction bar, a radical's sign and vinculum — not only
+        // its glyphs, as Wolfram sets them all in the font color.
         if let Some(color) = font_color {
           elements.push_str(&format!(
-            "<g fill=\"{}\"{}>{}</g>",
-            color.to_svg_rgb(),
+            "<g fill=\"{rgb}\" color=\"{rgb}\"{}>{}</g>",
             color.opacity_attr(),
             content.elements,
+            rgb = color.to_svg_rgb(),
           ));
         } else {
           elements.push_str(&content.elements);
@@ -36483,6 +36486,28 @@ fn standard_fraction_cell_svg(cell: &Expr, size: f64) -> Option<String> {
   Some(layout_to_svg(&layout, theme().text_primary))
 }
 
+/// Whether a `Row[items, …]` (possibly styled) holds an item it typesets
+/// as a two-dimensional formula — a stacked fraction or a radical under
+/// its vinculum (`Row[{"b = ", Sqrt[a^2 - c^2]}]`) — directly or in a
+/// nested styled `Row`. Such a row must reach the row renderer as a
+/// layout; set inline as one run of text its formula would be flattened.
+fn row_holds_stacked_formula(row: &Expr) -> bool {
+  match row {
+    Expr::FunctionCall { name, args }
+      if is_style_wrapper(name) && !args.is_empty() =>
+    {
+      row_holds_stacked_formula(&args[0])
+    }
+    Expr::FunctionCall { name, args } if name == "Row" => {
+      matches!(args.first(), Some(Expr::List(items)) if items.iter().any(|item| {
+        standard_fraction_cell_svg(item, 14.0).is_some()
+          || row_holds_stacked_formula(item)
+      }))
+    }
+    _ => false,
+  }
+}
+
 /// Whether a `Row` item is a formula StandardForm typesets as boxes: an
 /// arithmetic value (`x/y`, `-1/Sqrt[3]`), an inert call of a user-defined
 /// or undefined head (`f[3/8]`), or a rule, relation or list made of such
@@ -46284,7 +46309,8 @@ pub(crate) fn style_pushed_into_layout(
       && (matches!(head.as_str(), "Column" | "Grid" | "TextGrid")
         || (head == "Row"
           && std::ptr::eq(strip_form_wrappers(content), content)
-          && extract_cell_style(e).font_size.is_some()))
+          && (extract_cell_style(e).font_size.is_some()
+            || row_holds_stacked_formula(content))))
     {
       return call(
         "Style",
@@ -47042,7 +47068,8 @@ fn nested_layout_svg(expr: &Expr) -> Option<String> {
         }
         // `Style[Style[Column[…], Blue], 12]`: the directives of both
         // wrappers apply to the vertical layout, the inner ones taking
-        // precedence.
+        // precedence. So they do to a `Row` holding a stacked fraction or
+        // a radical, which would otherwise be flattened into one text run.
         if name == "Style"
           && let Expr::FunctionCall {
             name: n,
@@ -47052,7 +47079,8 @@ fn nested_layout_svg(expr: &Expr) -> Option<String> {
           && let Some(first) = inner.first()
           && let content @ Expr::FunctionCall { name: c, .. } =
             strip_text_wrappers(first)
-          && matches!(c.as_str(), "Column" | "Grid" | "TextGrid")
+          && (matches!(c.as_str(), "Column" | "Grid" | "TextGrid")
+            || (c == "Row" && row_holds_stacked_formula(content)))
           && style_pushed_into_layout(content, &inner[1..]).is_some()
         {
           let merged = call(
