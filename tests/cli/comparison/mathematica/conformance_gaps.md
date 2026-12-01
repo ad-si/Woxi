@@ -1405,6 +1405,31 @@ reproduced. Woxi merges the copies into the `m`-fold root for every `m`.
 Expressions that only depend on the coefficients, such as the power sums of
 the roots, agree.
 
+### `Factor` of a machine-coefficient polynomial
+
+The structure and the leading coefficient's last-place noise match
+(`Factor[2. x^2 + 3. x + 1.]` is `2.0000000000000004*(0.5 + 1.*x)*(1. +
+1.*x)` on both sides), but two parts are not reproduced:
+
+- The roots themselves: Woxi polishes each to (nearly) the correctly
+  rounded value, wolframscript's come from its own eigenvalue routine and are
+  sometimes one unit in the last place off, which shows in the linear
+  factors' constants and the quadratics' coefficients
+  (`Factor[3. x^5 - 3.]` has `1.6180339887498951*x` against Woxi's
+  `1.618033988749895*x`).
+- The content of a multivariate polynomial. With no common monomial,
+  wolframscript only divides out the lexicographically leading coefficient,
+  as Woxi does (`Factor[x y + 1.]` is `1.*(1. + 1.*x*y)`). With one it pulls
+  out *some* of it, by a rule not yet decoded: `x y + 2. y` gives
+  `1.*(2. + 1.*x)*y`, but `x y^2 + 2. y^3` is left as `1.*(1.*x*y^2 +
+  2.*y^3)` and `x^2 y + 2. x y` gives `1.*x*(2.*y + 1.*x*y)`. Woxi leaves such
+  polynomials to its exact path (`2.*y + x*y`).
+
+wolframscript's `Solve` and `InverseFunction` also give their machine-number
+solutions in this factored form: `Solve[0.375 - x/2 == z, x]` is
+`{{x -> -2.*(-0.375 + 1.*z)}}`, `InverseFunction[(0.375 - #/2) &][z]` is
+`-2.*(-0.375 + 1.*z)`. Woxi returns the expanded `0.75 - 2*z`.
+
 ### Precision tags of inexact `Solve` roots
 
 `Solve[(x^2 - 1.)/(x - 1) == 2 x^2, x]` is `{{x -> -0.5`15.954589770191003},
