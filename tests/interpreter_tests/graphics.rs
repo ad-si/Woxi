@@ -56009,6 +56009,35 @@ mod manipulate {
     );
   }
 
+  /// `\[TripleDot]` (U+F758) is a private-use code point only Wolfram's
+  /// fonts draw. Used as the overscript of a dash in a chemistry label
+  /// (`CH\!\(\*OverscriptBox[\(\[LongDash]\), \(\[TripleDot]\)]\)CH`)
+  /// it came out as a missing-glyph box; it draws as an ellipsis, and so do
+  /// its geometric-shape neighbors, while the string keeps the code point.
+  #[test]
+  fn private_use_triple_dot_and_shapes_draw_as_standard_glyphs() {
+    let svg = interpret(
+      "ExportString[Graphics[Text[\"a\\[TripleDot]\\[DottedSquare]\\[GraySquare]\\[GrayCircle]\"]], \
+       \"SVG\"]",
+    )
+    .unwrap();
+    assert!(
+      svg.contains(">a\u{2026}\u{2B1A}\u{25A9}\u{25CD}</text>"),
+      "{svg}"
+    );
+    let svg = interpret(
+      "ExportString[Graphics[Text[\"CH\\!\\(\\*OverscriptBox[\\(\\[LongDash]\\), \
+       \\(\\[TripleDot]\\)]\\)CH\"]], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(!svg.contains('\u{F758}'), "{svg}");
+    assert!(svg.contains("\u{2026}"), "{svg}");
+    assert_eq!(
+      interpret("ToCharacterCode[\"\\[TripleDot]\"]").unwrap(),
+      "{63320}"
+    );
+  }
+
   /// A control's custom appearance function (`Button[label, action] &`, the
   /// way a Demonstration draws its own "advance" button) often wraps live
   /// content — a step counter — in its own `Dynamic[…]`. The label used to
