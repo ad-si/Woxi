@@ -93,6 +93,47 @@ mod legends {
     );
   }
 
+  /// A legend swatch carries its curve's `Opacity`: a curve hidden with
+  /// `Opacity[0]` leaves only its label in the legend, a translucent one a
+  /// translucent swatch, and an opaque one no opacity attribute at all.
+  #[test]
+  fn legend_swatches_carry_the_curve_opacity() {
+    let svg = svg_of(
+      r#"Plot[{x, 2 x, 3 x}, {x, 0, 1}, PlotStyle -> {Opacity[0], Automatic, Opacity[0.5]}, PlotLegends -> {"a", "b", "c"}]"#,
+    );
+    let swatches: Vec<&str> = svg
+      .match_indices("<line ")
+      .map(|(i, _)| &svg[i..i + svg[i..].find("/>").unwrap()])
+      .filter(|tag| !tag.contains("stroke-opacity") && tag.contains("x2"))
+      .collect();
+    let swatch_opacities: Vec<Option<&str>> = swatches
+      .iter()
+      .rev()
+      .take(3)
+      .rev()
+      .map(|tag| {
+        tag.find(" opacity=\"").map(|start| {
+          let rest = &tag[start + 10..];
+          &rest[..rest.find('"').unwrap()]
+        })
+      })
+      .collect();
+    assert_eq!(
+      swatch_opacities,
+      vec![Some("0"), None, Some("0.5")],
+      "{svg}"
+    );
+
+    // Point markers of a list plot's legend follow `Opacity` too.
+    let points = svg_of(
+      r#"ListPlot[{{1, 2}, {2, 3}}, PlotStyle -> Opacity[0.25], PlotLegends -> {"p"}]"#,
+    );
+    assert!(
+      points.contains("<circle") && points.contains(" opacity=\"0.25\""),
+      "{points}"
+    );
+  }
+
   /// `LineLegend[…, LegendLabel -> title]` titles the legend above its
   /// entries.
   #[test]
