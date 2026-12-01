@@ -14418,7 +14418,8 @@ fn coord_x(x: f64, bb: &BBox, svg_w: f64) -> f64 {
 /// Split a point primitive drawn under a clip rectangle (`clip_x`, `clip_y`
 /// in pixels) into the points to clip and those to draw whole: the ones
 /// whose center lies inside the rectangle while their disk crosses its
-/// edge. `None` when no point of `prim` does, so it is drawn as it is.
+/// edge. A marker icon centered inside the rectangle but reaching past it
+/// is drawn whole the same way. `None` when no point of `prim` does, so it is drawn as it is.
 fn split_edge_points(
   prim: &Primitive,
   bb: &BBox,
@@ -14429,6 +14430,21 @@ fn split_edge_points(
 ) -> Option<(Option<Primitive>, Primitive)> {
   // Slack for a center that lands on the edge only up to rounding.
   const EDGE_SLACK: f64 = 0.01;
+  // A marker icon (a `Locator`'s crosshair or appearance graphic) is a
+  // front-end overlay drawn at its own screen size: one whose point sits
+  // on the edge of the plot range shows whole, not cut in half.
+  if let Primitive::MarkerPrim { x, y, w, h, .. } = prim {
+    let (cx, cy) = (coord_x(*x, bb, svg_w), coord_y(*y, bb, svg_h));
+    let inside = cx >= clip_x.0 - EDGE_SLACK
+      && cx <= clip_x.1 + EDGE_SLACK
+      && cy >= clip_y.0 - EDGE_SLACK
+      && cy <= clip_y.1 + EDGE_SLACK;
+    let crosses = cx - w / 2.0 < clip_x.0
+      || cx + w / 2.0 > clip_x.1
+      || cy - h / 2.0 < clip_y.0
+      || cy + h / 2.0 > clip_y.1;
+    return (inside && crosses).then(|| (None, prim.clone()));
+  }
   let (points, style) = match prim {
     Primitive::PointSingle { x, y, style } => (vec![(*x, *y)], style),
     Primitive::PointMulti { points, style } => (points.clone(), style),

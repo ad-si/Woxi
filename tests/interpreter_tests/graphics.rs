@@ -412,6 +412,21 @@ mod graphics {
       assert_eq!(whole.matches("<circle").count(), 1, "{svg}");
     }
 
+    /// A `Locator` sitting on the edge of an explicit plot range shows its
+    /// whole marker, while one well inside and one centered past the range
+    /// stay in the clipped group.
+    #[test]
+    fn locator_on_the_plot_range_edge_is_drawn_whole() {
+      let svg = export_svg(
+        "Graphics[{Disk[{0, 0}, 1], Locator[{0.5, 1.5}], Locator[{0, 0}], \
+         Locator[{0, 1.7}]}, PlotRange -> {{-2, 2}, {-1.5, 1.5}}, \
+         ImageSize -> {300, 300}]",
+      );
+      let (clipped, whole) = clipped_and_whole(&svg);
+      assert_eq!(clipped.matches("<circle").count(), 2, "{svg}");
+      assert_eq!(whole.matches("<circle").count(), 1, "{svg}");
+    }
+
     /// Points well inside the range stay in the one clipped group.
     #[test]
     fn interior_points_leave_the_clipped_group_alone() {
