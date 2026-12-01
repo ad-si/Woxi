@@ -8712,7 +8712,8 @@ fn integrate_leg(
       let mut start_x = x_from;
       let mut state = init_state;
       for end in breaks.into_iter().chain(std::iter::once(x_to)) {
-        let Some(part) = integrate_leg(
+        let piece = PieceGuard::enter(start_x, end);
+        let part = integrate_leg(
           residuals,
           funcs,
           state_offset,
@@ -8724,7 +8725,9 @@ fn integrate_leg(
           state_events,
           x_name,
           cached_m,
-        )?
+        );
+        drop(piece);
+        let Some(part) = part?
         else {
           return Ok(if out.is_empty() { None } else { Some(out) });
         };
@@ -9744,6 +9747,7 @@ fn solve_highest_derivatives_cached(
   state: &[f64],
   cached_m: Option<&MassLu>,
 ) -> Option<Vec<f64>> {
+  let x = inside_piece(x);
   let n = n_funcs;
   let c = residual_constant_term(residuals, n, x, state)?;
   if let Some(lu) = cached_m {
@@ -10438,6 +10442,50 @@ fn time_switching_points(
   }
   walk(expr, &root_of, &mut out);
   out
+}
+
+thread_local! {
+  /// The piece of a leg between two switching points of the right-hand
+  /// side (or a delay equation's breakpoints) being integrated, if any.
+  static PIECE: Cell<Option<(f64, f64)>> = const { Cell::new(None) };
+}
+
+/// Integrates within a piece `[a, b]` (see [`inside_piece`]) until dropped,
+/// then restores the enclosing one.
+struct PieceGuard(Option<(f64, f64)>);
+impl PieceGuard {
+  fn enter(a: f64, b: f64) -> Self {
+    let (lo, hi) = if a < b { (a, b) } else { (b, a) };
+    PieceGuard(PIECE.with(|p| p.replace(Some((lo, hi)))))
+  }
+}
+impl Drop for PieceGuard {
+  fn drop(&mut self) {
+    PIECE.with(|p| p.set(self.0));
+  }
+}
+
+/// `x` moved just inside the piece being integrated when it lies on (or a
+/// few ulps past) one of its ends: the right-hand side jumps there, and a
+/// step that ends on a switch (or starts on it) takes its value from within
+/// the piece — the one-sided limit — rather than from the other side,
+/// which a closed condition (`50 <= t <= 51`) would otherwise give it.
+fn inside_piece(x: f64) -> f64 {
+  match PIECE.with(Cell::get) {
+    Some((lo, hi)) if hi > lo => {
+      let nudge = 1e-9 * (hi - lo) + 16.0 * f64::EPSILON * lo.abs().max(hi.abs());
+      if hi - lo <= 2.0 * nudge {
+        x
+      } else if x < lo + nudge {
+        lo + nudge
+      } else if x > hi - nudge {
+        hi - nudge
+      } else {
+        x
+      }
+    }
+    _ => x,
+  }
 }
 
 /// At most this many switching points of the right-hand side are tracked.
