@@ -54618,17 +54618,22 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
       &mut dynamic_module_state,
       &mut module_initializations,
     );
-    if dynamic_module_state.is_empty() {
-      let control_names: Vec<String> =
-        args[1..].iter().filter_map(control_spec_variable).collect();
-      if let Some(hoisted) = hoist_tail_dynamic_module(
-        &unwrapped,
+    let control_names: Vec<String> =
+      args[1..].iter().filter_map(control_spec_variable).collect();
+    if !dynamic_module_state.is_empty() {
+      let control_names = laid_out_control_variables(&args[1..]);
+      unwrapped = guard_module_setup(
+        unwrapped,
         &control_names,
         &mut dynamic_module_state,
-        &mut module_initializations,
-      ) {
-        unwrapped = hoisted;
-      }
+      );
+    } else if let Some(hoisted) = hoist_tail_dynamic_module(
+      &unwrapped,
+      &control_names,
+      &mut dynamic_module_state,
+      &mut module_initializations,
+    ) {
+      unwrapped = hoisted;
     }
     module_locals = dynamic_module_state
       .iter()
@@ -58674,7 +58679,12 @@ fn unwrap_dynamic_module_locals(
               }
               // A local the body calls (`PS1[T_] := …; PS1[Ta]`) is a
               // function: a `Null` value would shadow its definitions.
-              Expr::Identifier(var_name) if !calls_head(&args[1], var_name) => {
+              // One the body assigns as a whole (`info = <|…|>; info["m"]`)
+              // is a value all the same, only looked up by key.
+              Expr::Identifier(var_name)
+                if !calls_head(&args[1], var_name)
+                  || assigns_symbol(&args[1], var_name) =>
+              {
                 state.push((var_name.clone(), "Null".to_string()));
               }
               _ => {}
@@ -58686,6 +58696,80 @@ fn unwrap_dynamic_module_locals(
       _ => return cur.clone(),
     }
   }
+}
+
+/// Hidden state variable remembering the control values the setup code of
+/// a hoisted `DynamicModule` body last ran for (see [`guard_module_setup`]).
+const MODULE_SETUP_KEY: &str = "woxiModuleSetupKey$$";
+
+/// Guard the setup statements of a hoisted `DynamicModule` body
+/// (`info = <|…|>; Column[{Dynamic[…]}]`, the module's locals already moved
+/// into the widget's hidden `state`).
+///
+/// The front end evaluates a `DynamicModule`'s body once, when the module
+/// is created, and afterwards refreshes only the `Dynamic`s inside it, so a
+/// mouse action or button that writes a local is not undone by the setup
+/// assigning it again. The module is created anew (setup and local
+/// initializers re-run) only when the Manipulate body around it is
+/// re-evaluated, i.e. when a control read outside those `Dynamic`s
+/// changes. The rewrite keeps both: the setup statements and the local
+/// initializers run again only when the values of the controls they read
+/// differ from the ones they last ran for.
+fn guard_module_setup(
+  body: Expr,
+  control_names: &[String],
+  state: &mut Vec<(String, String)>,
+) -> Expr {
+  let Expr::CompoundExpr(items) = &body else {
+    return body;
+  };
+  let Some((last, pre)) = items.split_last() else {
+    return body;
+  };
+  if pre.is_empty()
+    || state.iter().any(|(n, _)| n == MODULE_SETUP_KEY)
+    || !expr_contains_call(last, &["Dynamic"])
+    || pre.iter().any(|stmt| expr_contains_call(stmt, &["Dynamic"]))
+  {
+    return body;
+  }
+  let initialized: Vec<(String, Expr)> = state
+    .iter()
+    .filter(|(_, init)| init != "Null")
+    .filter_map(|(name, init)| {
+      crate::syntax::string_to_expr(init)
+        .ok()
+        .map(|e| (name.clone(), e))
+    })
+    .collect();
+  let reads = |name: &str| {
+    pre.iter().any(|stmt| crate::syntax::mentions_symbol(stmt, name))
+      || initialized
+        .iter()
+        .any(|(_, init)| crate::syntax::mentions_symbol(init, name))
+  };
+  let key_vars: Vec<&str> = control_names
+    .iter()
+    .map(String::as_str)
+    .filter(|n| reads(n))
+    .collect();
+  let key = format!("{{{}}}", key_vars.join(", "));
+  let mut setup: Vec<String> = initialized
+    .iter()
+    .map(|(name, init)| {
+      format!("{name} = {}", crate::syntax::expr_to_source_form(init))
+    })
+    .collect();
+  setup.extend(pre.iter().map(crate::syntax::expr_to_source_form));
+  let guard_code = format!(
+    "If[{MODULE_SETUP_KEY} =!= {key}, {MODULE_SETUP_KEY} = {key}; {}]",
+    setup.join("; ")
+  );
+  let Ok(guard) = crate::syntax::string_to_expr(&guard_code) else {
+    return body;
+  };
+  state.push((MODULE_SETUP_KEY.to_string(), "Null".to_string()));
+  Expr::CompoundExpr(vec![guard, last.clone()])
 }
 
 /// Hidden state variable remembering the control values a tail
@@ -59142,6 +59226,18 @@ fn builder_dynamic_setter(builder: &Expr, var: &str) -> Option<String> {
   }
 }
 
+/// Whether `e` anywhere assigns the symbol `name` as a whole
+/// (`name = …`), as opposed to defining it as a function (`name[x_] := …`)
+/// or setting a part or key of it (`name["k"] = …`).
+fn assigns_symbol(e: &Expr, name: &str) -> bool {
+  matches!(e, Expr::FunctionCall { name: head, args }
+    if head == "Set"
+      && matches!(args.first(), Some(Expr::Identifier(n)) if n == name))
+    || crate::syntax::expr_children(e)
+      .into_iter()
+      .any(|child| assigns_symbol(child, name))
+}
+
 /// Whether `e` anywhere calls `head` (`head[…]`).
 fn calls_head(e: &Expr, head: &str) -> bool {
   matches!(e, Expr::FunctionCall { name, .. } if name == head)
@@ -59152,26 +59248,15 @@ fn calls_head(e: &Expr, head: &str) -> bool {
 
 fn expr_contains_call(e: &Expr, heads: &[&str]) -> bool {
   match e {
-    Expr::FunctionCall { name, args } => {
-      heads.contains(&name.as_str())
-        || args.iter().any(|a| expr_contains_call(a, heads))
-    }
-    Expr::List(items) => items.iter().any(|a| expr_contains_call(a, heads)),
-    Expr::Rule {
-      pattern,
-      replacement,
-    }
-    | Expr::RuleDelayed {
-      pattern,
-      replacement,
-    } => {
-      expr_contains_call(pattern, heads)
-        || expr_contains_call(replacement, heads)
-    }
-    Expr::Apply { func, list } => {
-      expr_contains_call(func, heads) || expr_contains_call(list, heads)
-    }
-    _ => false,
+    Expr::FunctionCall { name, .. } if heads.contains(&name.as_str()) => true,
+    // A pure function's body only runs once the function is applied.
+    Expr::Function { .. } | Expr::NamedFunction { .. } => false,
+    // Every other node (a statement sequence `setup; Column[{Dynamic[…]}]`,
+    // an operator form, a part extraction, …) holds a call when one of its
+    // children does.
+    _ => crate::syntax::expr_children(e)
+      .into_iter()
+      .any(|child| expr_contains_call(child, heads)),
   }
 }
 
@@ -61518,6 +61603,32 @@ fn pane_control_variables(
 
 /// The variable a control specification binds: `{u, …}` or `{{u, init, …},
 /// …}`. `None` for anything that is not a variable specification.
+/// The variables of the control specs among a Manipulate's `specs`,
+/// including those laid out inside a layout spec
+/// (`Row[{Control@{{w, 16}, …}, Spacer[10], …}]`).
+fn laid_out_control_variables(specs: &[Expr]) -> Vec<String> {
+  fn walk(e: &Expr, out: &mut Vec<String>) {
+    if let Some(var) = control_spec_variable(e) {
+      if !out.contains(&var) {
+        out.push(var);
+      }
+      return;
+    }
+    if matches!(e, Expr::FunctionCall { .. } | Expr::List(_))
+      || matches!(e, Expr::PrefixApply { .. })
+    {
+      for child in crate::syntax::expr_children(e) {
+        walk(child, out);
+      }
+    }
+  }
+  let mut out = Vec::new();
+  for spec in specs {
+    walk(spec, &mut out);
+  }
+  out
+}
+
 fn control_spec_variable(spec: &Expr) -> Option<String> {
   let Expr::List(items) = spec else {
     return None;

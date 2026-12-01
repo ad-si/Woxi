@@ -11299,9 +11299,13 @@ mod tests {
 
   /// A grid editor whose picture is a `Dynamic[EventHandler[Dynamic[…],
   /// {"MouseClicked" :> …}]]` laid out in a `Column` inside a
-  /// `DynamicModule` (the module's local association holds the grid):
-  /// clicking a cell must run the action with `MousePosition["Graphics"]`
-  /// at the pointer, toggling that cell, and redraw the picture.
+  /// `DynamicModule` whose body sets up its (uninitialized) local
+  /// association first: clicking a cell of the `ArrayPlot` must run the
+  /// action with `MousePosition["Graphics"]` at the pointer, toggling that
+  /// cell. The toggle must survive the redraw and a change of a control
+  /// read only inside the `Dynamic`, while a control the setup reads
+  /// (even one laid out in a `Row` of `Control`s) rebuilds the module,
+  /// starting the grid over.
   #[test]
   fn event_handler_in_dynamic_module_column_toggles_cells() {
     let code = r#"Manipulate[
@@ -11309,14 +11313,15 @@ mod tests {
         info = <|"m" -> Table[1, {h}, {w}]|>;
         Column[{
           Dynamic[EventHandler[
-            Dynamic[ArrayPlot[info["m"], Mesh -> True, ImageSize -> 200]],
+            Dynamic[ArrayPlot[info["m"], Mesh -> mesh, ImageSize -> 200]],
             {"MouseClicked" :> (
               cell = With[{q = Ceiling /@ MousePosition["Graphics"]},
                 {h - Last[q] + 1, First[q]}];
               info["m"] = ReplacePart[info["m"],
                 cell -> 1 - info["m"][[First[cell], Last[cell]]]])}]]}]],
-      {{w, 4}, Range[3, 6]},
-      {{h, 3}, Range[2, 5]}
+      Row[{Control@{{w, 4}, Range[3, 6]}, Spacer[10],
+        Control@{{h, 3}, Range[2, 5]}}],
+      {{mesh, True}, {True, False}}
     ]"#;
     let expr = woxi::interpret_to_expr(code).expect("should parse");
     let mut state =
@@ -11324,14 +11329,39 @@ mod tests {
     assert!(state.error.is_none(), "body failed: {:?}", state.error);
     let region = state.mouse_region.clone().expect("a mouse region");
     assert_eq!(region.frames.len(), 1, "the grid's drawing area");
+    let grid = |state: &ManipulateState| {
+      let info = state
+        .state
+        .iter()
+        .find(|(n, _)| n == "info")
+        .map(|(_, v)| v.clone())
+        .expect("the module's local is widget state");
+      woxi::interpret(&format!("{info}[\"m\"]")).unwrap()
+    };
+    assert_eq!(grid(&state), "{{1, 1, 1, 1}, {1, 1, 1, 1}, {1, 1, 1, 1}}");
     let svg_before = state.current_svg().unwrap().to_string();
+
+    // Click the second cell of the bottom row.
     let (px, py) = pixel_of(&region, 1.5, 0.5);
     state.mouse_moved(px, py);
     state.mouse_down();
     state.mouse_up();
     assert!(state.error.is_none(), "click failed: {:?}", state.error);
-    let svg_after = state.current_svg().unwrap().to_string();
-    assert_ne!(svg_after, svg_before, "the clicked cell is redrawn");
+    assert_eq!(grid(&state), "{{1, 1, 1, 1}, {1, 1, 1, 1}, {1, 0, 1, 1}}");
+    assert_ne!(state.current_svg().unwrap(), svg_before, "redrawn");
+
+    // A control read only inside the `Dynamic` keeps the grid.
+    assert!(state.select_discrete(2, "False"));
+    state.reevaluate();
+    assert_eq!(grid(&state), "{{1, 1, 1, 1}, {1, 1, 1, 1}, {1, 0, 1, 1}}");
+
+    // A control the setup reads (laid out in a `Row`) rebuilds the module.
+    assert!(state.select_discrete(0, "5"));
+    state.reevaluate();
+    assert_eq!(
+      grid(&state),
+      "{{1, 1, 1, 1, 1}, {1, 1, 1, 1, 1}, {1, 1, 1, 1, 1}}"
+    );
   }
 
   /// `Button[Graphics[…], action]` cells (the shape of a tic-tac-toe style
