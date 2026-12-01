@@ -14712,8 +14712,15 @@ fn clip_infinite_line_to_box(
   ))
 }
 
+/// The width a zero `Thickness` is drawn at, in pixels.
+const ZERO_THICKNESS_PX: f64 = 0.5;
+
 fn thickness_px(t: f64, bb: &BBox, svg_w: f64) -> f64 {
-  if t < 0.0 {
+  // Like the Wolfram renderer, a line never vanishes: `Thickness[0]` (e.g.
+  // a weight proportional to a probability that is zero) still draws a
+  // hairline rather than an invisible zero-width stroke. Thin but nonzero
+  // widths (the 0.2 px default edges) are kept as they are.
+  let px = if t < 0.0 {
     // Absolute thickness (stored as negative)
     -t
   } else {
@@ -14724,7 +14731,8 @@ fn thickness_px(t: f64, bb: &BBox, svg_w: f64) -> f64 {
     // range's taller side made a portrait picture's lines twice too heavy.
     let _ = bb;
     t * relative_width(svg_w)
-  }
+  };
+  if px == 0.0 { ZERO_THICKNESS_PX } else { px }
 }
 
 /// Approximate a smooth `VertexColors` gradient fill for an n-gon, possibly

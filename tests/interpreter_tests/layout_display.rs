@@ -3210,6 +3210,46 @@ mod color_swatch_items {
   }
 }
 
+mod matrix_form_inside_formula {
+  use super::*;
+
+  /// A `MatrixForm` inside a larger formula boxes as wolframscript's
+  /// MatrixForm template (a parenthesized `GridBox`), not as the literal
+  /// `MatrixForm[…]` call.
+  #[test]
+  fn nested_matrix_form_boxes_as_a_grid() {
+    clear_state();
+    assert_eq!(
+      interpret("ToBoxes[MatrixForm[{{1, 2}, {3, 4}}]/Sqrt[2]]").unwrap(),
+      "FractionBox[TagBox[RowBox[{(, \u{2060}, GridBox[{{1, 2}, {3, 4}}, \
+       RowSpacings -> 1, ColumnSpacings -> 1, RowAlignments -> Baseline, \
+       ColumnAlignments -> Center], \u{2060}, )}], \
+       Function[BoxForm`e$, MatrixForm[BoxForm`e$]]], SqrtBox[2]]"
+    );
+    // A vector is a column.
+    assert_eq!(
+      interpret("ToBoxes[x MatrixForm[{a, b}]]").unwrap(),
+      "RowBox[{x,  , TagBox[RowBox[{(, \u{2060}, GridBox[{{a}, {b}}, \
+       RowSpacings -> 1, ColumnSpacings -> 1, RowAlignments -> Baseline, \
+       ColumnAlignments -> Center], \u{2060}, )}], \
+       Function[BoxForm`e$, MatrixForm[BoxForm`e$]]]}]"
+    );
+  }
+
+  /// A grid item `MatrixForm[m]/Sqrt[2]` draws the matrix over `√2`
+  /// instead of spelling out `MatrixForm[{{1, 1}, {1, -1}}]`.
+  #[test]
+  fn grid_item_fraction_draws_the_matrix() {
+    clear_state();
+    let svg = interpret(
+      "ExportString[Grid[{{MatrixForm[{{1, 1}, {1, -1}}]/Sqrt[2]}}], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(!svg.contains("MatrixForm"), "{svg}");
+    assert!(!svg.contains("{1"), "{svg}");
+  }
+}
+
 mod pane_fitting_and_label_faces {
   use super::*;
 

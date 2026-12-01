@@ -87181,6 +87181,40 @@ mod legend_label_style {
   }
 }
 
+mod zero_thickness_hairline {
+  use super::*;
+
+  /// The `stroke-width` of the first `<polyline>` drawn in `svg`.
+  fn polyline_stroke_width(svg: &str) -> f64 {
+    let start = svg.find("<polyline").expect("a polyline");
+    let rest = &svg[start..];
+    let rest = rest.split_once("stroke-width=\"").unwrap().1;
+    rest.split_once('"').unwrap().0.parse().unwrap()
+  }
+
+  /// `Thickness[0]` and `AbsoluteThickness[0]` (e.g. a line weight
+  /// proportional to a probability that is zero) still draw the thinnest
+  /// visible line in a `Graphics`, not an invisible zero-width stroke.
+  #[test]
+  fn zero_thickness_draws_a_hairline() {
+    for spec in [
+      "Thickness[0]",
+      "Thickness[0.]",
+      "Thickness[p/50] /. p -> 0",
+      "AbsoluteThickness[0]",
+    ] {
+      let svg = export_svg(&format!(
+        "Graphics[{{Blue, {spec}, Line[{{{{0, 0}}, {{1, 1}}}}]}}]"
+      ));
+      let w = polyline_stroke_width(&svg);
+      assert!(w >= 0.5, "{spec}: {w}");
+    }
+    // A positive thickness keeps its width.
+    let svg = export_svg("Graphics[{Thickness[0.05], Line[{{0, 0}, {1, 1}}]}]");
+    assert!(polyline_stroke_width(&svg) > 5.0);
+  }
+}
+
 mod recorded_button_pauses {
   use woxi::functions::graphics::run_manipulate_button_action;
 
