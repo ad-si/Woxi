@@ -10870,6 +10870,29 @@ mod ndsolve {
     );
   }
 
+  /// `Interpolation[data, x]` interpolates `data` and evaluates the result
+  /// at `x`; trailing options still apply, and a symbolic `x` leaves the
+  /// `InterpolatingFunction` applied to it.
+  #[test]
+  fn interpolation_with_evaluation_point() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "{Interpolation[{1, 4, 9, 16}, 2.5], \
+         Interpolation[{{0, 1}, {1, 3}, {2, 2}}, 1/2, \
+         InterpolationOrder -> 1], \
+         Interpolation[{{0, 0}, {1, 1}, {2, 4}, {3, 9}}, 1.5] == \
+         Interpolation[{{0, 0}, {1, 1}, {2, 4}, {3, 9}}][1.5]}"
+      )
+      .unwrap(),
+      "{6.25, 2, True}"
+    );
+    assert_eq!(
+      interpret("Interpolation[{1, 4, 9, 16}, y]").unwrap(),
+      "InterpolatingFunction[{{1., 4.}}, <>][y]"
+    );
+  }
+
   /// `InterpolationOrder -> 0` gives a piecewise-constant step function:
   /// between two nodes it holds the value of the right node, at a node the
   /// node's own value (the first node takes the second's), and its
