@@ -7269,6 +7269,41 @@ mod tests {
     );
   }
 
+  /// A hidden point dragged by a `LocatorPane` in the body follows the
+  /// pane's own `Enabled` option: while it is `False` (another view of the
+  /// Demonstration is shown) the point cannot be moved. Regression check
+  /// from a scheduled QA run against a randomly sampled Demonstration;
+  /// this is a self-authored, construct-equivalent example.
+  #[test]
+  fn body_locator_pane_enabled_option_gates_its_point() {
+    let code = r#"Manipulate[
+      LocatorPane[Dynamic[p],
+        Dynamic[Graphics[{Point[p]}, PlotRange -> {{0, 1}, {0, 1}}]],
+        {{0, 0}, {1, 1}}, Enabled -> If[view == 1, True, False]],
+      {{view, 1, ""}, {1 -> "pick", 2 -> "result"}},
+      {{p, {0.2, 0.3}}, {0, 0}, {1, 1}, None}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert!(state.error.is_none(), "{:?}", state.error);
+    let p = state
+      .controls
+      .iter()
+      .position(
+        |c| matches!(c, ControlState::Slider2D { name, .. } if name == "p"),
+      )
+      .expect("the dragged point becomes a 2D control");
+    assert!(state.control_is_enabled[p], "view 1 lets the point move");
+
+    state.apply_button_action("view = 2");
+    assert!(state.error.is_none(), "{:?}", state.error);
+    assert!(
+      !state.control_is_enabled[p],
+      "Enabled -> False on the pane must freeze the point"
+    );
+  }
+
   /// A body that caches a rendered plot in hidden state (recomputing it only
   /// when a control changed) must still find the picture on the next frame:
   /// the state holds a `-Graphics-` placeholder that cannot be parsed back.
