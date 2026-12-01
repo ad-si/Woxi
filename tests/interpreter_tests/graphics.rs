@@ -28766,6 +28766,79 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert_eq!(cyclic.matches("fill=\"rgb(0,0,255)\"").count(), 1);
     }
 
+    /// The width of the `Grid` title picture nested in a graphic's SVG.
+    fn grid_label_width(svg: &str) -> f64 {
+      svg
+        .split("<svg ")
+        .skip(2)
+        .find_map(|label| {
+          label
+            .split("viewBox=\"0 0 ")
+            .nth(1)
+            .and_then(|v| v.split(' ').next())
+            .and_then(|v| v.parse().ok())
+        })
+        .unwrap_or_else(|| panic!("no label picture in:\n{svg}"))
+    }
+
+    /// A `Plot`'s framed `Grid` title is drawn as a ruled table, as in
+    /// `Graphics`, instead of running each row's cells into a line of text.
+    #[test]
+    fn plot_label_grid_frame_all_in_plot_draws_table() {
+      let svg = export_svg(
+        "Plot[x, {x, 0, 1}, PlotLabel -> Grid[{{\"Quantity\", \"Price\"}, \
+         {20, 210}}, Frame -> All]]",
+      );
+      assert!(!svg.contains("Quantity Price"), "cells joined in:\n{svg}");
+      assert!(svg.contains(">Quantity<"), "got: {svg}");
+      assert!(svg.contains(">210<"), "got: {svg}");
+      let rules = svg
+        .split("<line ")
+        .skip(1)
+        .filter(|l| l.contains("stroke=\"currentColor\""))
+        .count();
+      // 2 columns: 3 vertical rules; 2 rows: 3 horizontal rules.
+      assert_eq!(rules, 6, "got: {svg}");
+    }
+
+    /// `Spacings -> w` sets the gap between the columns of a `Grid` title
+    /// in ems, and `Spacings -> {w, h}` reads its horizontal part.
+    #[test]
+    fn plot_label_grid_spacings_widens_column_gaps() {
+      let width = |opts: &str| {
+        grid_label_width(&export_svg(&format!(
+          "Plot[x, {{x, 0, 1}}, PlotLabel -> Grid[{{{{\"a\", \"b\", \"c\"}}}}, \
+           Frame -> All{opts}]]"
+        )))
+      };
+      let plain = width("");
+      let wide = width(", Spacings -> 3");
+      // Four gap halves at the edges and two inner gaps grow by 2.2 ems.
+      assert!(wide > plain + 3.0 * 2.2 * 10.0, "{plain} vs {wide}");
+      assert!((width(", Spacings -> {3, 1}") - wide).abs() < 1e-6);
+    }
+
+    /// `ItemSize -> All` gives every column of a `Grid` title the width of
+    /// the widest one.
+    #[test]
+    fn plot_label_grid_item_size_all_equalizes_columns() {
+      let width = |opts: &str| {
+        grid_label_width(&export_svg(&format!(
+          "Graphics[Point[{{0, 0}}], PlotLabel -> \
+           Grid[{{{{\"a much longer cell\", \"b\", \"c\"}}}}, Frame -> All{opts}]]"
+        )))
+      };
+      let narrow = width("");
+      let equal = width(", ItemSize -> All");
+      let one = grid_label_width(&export_svg(
+        "Graphics[Point[{0, 0}], PlotLabel -> \
+         Grid[{{\"a much longer cell\"}}, Frame -> All]]",
+      ));
+      // Three columns, each as wide as the long cell, one gap per column.
+      assert!(equal > narrow + 50.0, "{narrow} vs {equal}");
+      assert!((equal - 3.0 * one).abs() < 0.1, "{one} vs {equal}");
+    }
+
     /// `ItemSize -> {{w, …}, …}` makes each column of a `Grid` title at
     /// least `w` ems wide.
     #[test]
@@ -33230,6 +33303,101 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert!(below.contains("text-anchor=\"middle\">1.0<"), "{below}");
     }
 
+    /// `PlotLegends -> BarLegend[All, opts…]` (or `BarLegend[Automatic,
+    /// …]`) is the plot's own color bar — its color function, value range
+    /// and contours — styled by `opts` (it used to be drawn as a gray 0..1
+    /// bar with the spec's options ignored).
+    #[test]
+    fn contour_plot_automatic_bar_legend_with_options() {
+      clear_state();
+      for spec in ["All", "Automatic"] {
+        assert_eq!(
+          interpret(&format!(
+            "Last[ContourPlot[x + y, {{x, 0, 1}}, {{y, 0, 1}}, \
+             Contours -> 3, ColorFunction -> \"Rainbow\", \
+             PlotLegends -> BarLegend[{spec}, LegendLabel -> \"sum\"]]]"
+          ))
+          .unwrap(),
+          "Placed[BarLegend[{Rainbow, {0., 2.}}, {0.5, 1., 1.5}, \
+           LegendLabel -> sum], After]"
+        );
+      }
+      assert_eq!(
+        interpret(
+          "Last[ContourPlot[x, {x, 0, 4}, {y, 0, 1}, Contours -> 1, \
+           PlotLegends -> Placed[BarLegend[All, LegendLabel -> \"x\"], \
+           Below]]]"
+        )
+        .unwrap(),
+        "Placed[BarLegend[{WL14DefaultDensityGradient, {0., 4.}}, {2.}, \
+         LegendLabel -> x], Below]"
+      );
+    }
+
+    /// A `BarLegend`'s `LabelStyle` styles its tick labels and its legend
+    /// label, and `LegendLabel -> Placed[Rotate[label, 90 Degree], Right]`
+    /// stands the label upright to the right of the tick labels instead
+    /// of printing the `Placed[…]` expression above the bar.
+    #[test]
+    fn bar_legend_label_style_and_placed_rotated_label() {
+      let svg = export_svg(
+        "BarLegend[{\"Rainbow\", {0, 10}}, {2, 4, 6, 8}, \
+         LegendLabel -> Placed[Rotate[\"energy\", 90 Degree], Right], \
+         LabelStyle -> {Bold, Gray, 16}]",
+      );
+      assert!(!svg.contains("Placed"), "{svg}");
+      let label_at = svg.find(">energy<").expect("legend label");
+      let label_tag = &svg[svg[..label_at].rfind("<text").unwrap()..label_at];
+      assert!(label_tag.contains("transform=\"rotate(-90"), "{label_tag}");
+      assert!(label_tag.contains("font-size=\"16\""), "{label_tag}");
+      assert!(label_tag.contains("font-weight=\"bold\""), "{label_tag}");
+      assert!(
+        label_tag.contains("fill=\"rgb(128,128,128)\""),
+        "{label_tag}"
+      );
+      let tick_at = svg.find(">8<").expect("tick label");
+      let tick_tag = &svg[svg[..tick_at].rfind("<text").unwrap()..tick_at];
+      assert!(tick_tag.contains("font-size=\"16\""), "{tick_tag}");
+      assert!(tick_tag.contains("font-weight=\"bold\""), "{tick_tag}");
+      // The upright label sits right of the tick labels.
+      let x_of = |tag: &str| -> f64 {
+        tag
+          .split(" x=\"")
+          .nth(1)
+          .and_then(|s| s.split('"').next())
+          .and_then(|s| s.parse().ok())
+          .unwrap()
+      };
+      assert!(x_of(label_tag) > x_of(tick_tag) + 16.0, "{svg}");
+    }
+
+    /// An upright discrete `BarLegend` with many contours keeps a bounded
+    /// length and labels only every few contours, centered along the bar,
+    /// so the labels don't overlap (it used to grow 20 points per band and
+    /// label every contour).
+    #[test]
+    fn discrete_bar_legend_with_many_contours_thins_labels() {
+      let contours = (1..=30)
+        .map(|k| k.to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+      let svg = export_svg(&format!(
+        "BarLegend[{{\"Rainbow\", {{0, 31}}}}, {{{contours}}}, \
+         LabelStyle -> 16]"
+      ));
+      let height: f64 = svg
+        .split("height=\"")
+        .nth(1)
+        .and_then(|s| s.split('"').next())
+        .and_then(|s| s.parse().ok())
+        .unwrap();
+      assert!(height < 330.0, "height {height}");
+      let labeled: Vec<u32> = (1..=30)
+        .filter(|k| svg.contains(&format!(">{k}<")))
+        .collect();
+      assert_eq!(labeled, vec![2, 5, 8, 11, 14, 17, 20, 23, 26, 29]);
+    }
+
     /// The legend a Wolfram contour plot carries — contours as
     /// `{level, style}` pairs, `LegendLayout -> "Row"` and the bar length
     /// as `LegendMarkerSize` — draws a flat discrete bar of that length
@@ -34447,7 +34615,10 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       let svg = export_svg(
         "Plot[x, {x, 0, 1}, PlotLabel -> Text[Grid[{{\"left\", 2.5}}]]]",
       );
-      assert!(svg.contains("left 2.5"), "missing grid content in:\n{svg}");
+      assert!(
+        svg.contains(">left<") && svg.contains(">2.5<"),
+        "missing grid content in:\n{svg}"
+      );
       assert!(!svg.contains("Grid["), "leaked Grid head in:\n{svg}");
     }
 
@@ -40162,6 +40333,35 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         svg.contains("<polyline") || svg.contains("<line"),
         "the body graphic must still be drawn: {svg}"
       );
+    }
+
+    // A `LocatorPane` whose `Enabled` option evaluates to `False` cannot be
+    // dragged, and its locators are drawn faded to show that — whether the
+    // body is a plain `Graphics` or a `Show` of a plot. An enabled pane
+    // draws them opaque.
+    #[test]
+    fn disabled_locator_pane_draws_faded_locators() {
+      for body in [
+        "Graphics[{Line[{{0, 0}, {1, 1}}]}, PlotRange -> {{0, 1}, {0, 1}}]",
+        "Show[Plot[x, {x, 0, 1}], Graphics[Point[{0.5, 0.5}]]]",
+      ] {
+        let faded = export_svg(&format!(
+          "mode = 2; LocatorPane[{{0.4, 0.6}}, {body}, {{{{0, 0}}, {{1, 1}}}}, \
+           Enabled -> If[mode == 1, True, False]]"
+        ));
+        assert!(
+          faded.contains("opacity=\"0.3\""),
+          "{body}: a disabled pane's locator must be faded: {faded}"
+        );
+        let opaque = export_svg(&format!(
+          "mode = 1; LocatorPane[{{0.4, 0.6}}, {body}, {{{{0, 0}}, {{1, 1}}}}, \
+           Enabled -> If[mode == 1, True, False]]"
+        ));
+        assert!(
+          !opaque.contains("opacity=\"0.3\""),
+          "{body}: an enabled pane's locator must be opaque: {opaque}"
+        );
+      }
     }
 
     /// `(rx, ry)` of the first `<ellipse>` in an SVG.
@@ -54823,6 +55023,29 @@ mod manipulate {
     assert_eq!(bounds, Some((-30.0, 150.0, -45.0, 45.0)));
   }
 
+  // A pure function applied inside a static control-panel caption
+  // (`Style[#, Plain] &@" = "`) shows the result of the application, not
+  // the function and its arguments typeset as `#1 & ( = )`.
+  #[test]
+  fn pure_function_application_in_a_static_caption_is_applied() {
+    let expr = interpret_to_expr(
+      "Manipulate[x, {x, 0, 1}, \
+       Style[Row[{\"k\", Style[#, Plain] &@\" = \", \
+       (Style[#1 <> #2, Plain] &)[\"4\", \"2\"], Text@\" N/m\"}], Italic]]",
+    )
+    .unwrap();
+    let spec = extract_manipulate_spec(&expr).expect("well-formed Manipulate");
+    let labels: Vec<&str> = spec
+      .controls
+      .iter()
+      .filter_map(|c| match c {
+        ManipulateControl::Heading { label, .. } => Some(label.as_str()),
+        _ => None,
+      })
+      .collect();
+    assert_eq!(labels, vec!["k = 42 N/m"]);
+  }
+
   // Blank `""` cells only pad a control-panel `Grid` (the empty corners
   // around a cross of arrow buttons); they must not turn into empty
   // heading rows between the controls.
@@ -57167,6 +57390,55 @@ mod manipulate {
       build_manipulate_display("{\"a\", \"b\"}", &[]),
       DisplayNode::Column(_)
     ));
+  }
+
+  /// A styled `TraditionalForm` equation or inequality in a display reads
+  /// in conventional notation: `=` for `==`, `≤` for `<=`, raised numeric
+  /// exponents, and a space around each binary operator.
+  #[test]
+  fn traditionalform_relation_display_typesets_equation() {
+    use woxi::functions::graphics::{DisplayNode, build_manipulate_display};
+    fn text(node: &DisplayNode) -> String {
+      match node {
+        DisplayNode::Row(items) | DisplayNode::Column(items) => {
+          items.iter().map(text).collect()
+        }
+        DisplayNode::Text { runs } => runs
+          .iter()
+          .map(|r| r.text.replace('\u{2009}', " "))
+          .collect(),
+        other => panic!("expected text, got {other:?}"),
+      }
+    }
+    let bindings = vec![
+      ("m".to_string(), "-4".to_string()),
+      ("b".to_string(), "3".to_string()),
+    ];
+    let cases = [
+      (
+        "Dynamic@Row[{Style[TraditionalForm[y == m x + b], 14]}]",
+        "y = 3 - 4 x",
+      ),
+      (
+        "Dynamic@Row[{Style[TraditionalForm[y == m x^2 + b], 12]}]",
+        "y = 3 - 4 x\u{b2}",
+      ),
+      (
+        "Dynamic@Row[{Style[TraditionalForm[m x^2 + b], 12]}]",
+        "3 - 4 x\u{b2}",
+      ),
+      (
+        "Dynamic@Row[{Style[TraditionalForm[y <= b x - 1], 12]}]",
+        "y \u{2264} 3 x - 1",
+      ),
+    ];
+    for (code, expected) in cases {
+      assert_eq!(
+        text(&build_manipulate_display(code, &bindings)),
+        expected,
+        "{code}"
+      );
+    }
   }
 
   /// An in-body `SetterBar[Dynamic[v], …, Enabled -> False]` draws every
@@ -84771,6 +85043,46 @@ mod show_bar_chart_layout {
       "the category axis must not carry numeric ticks: {svg}"
     );
   }
+
+  /// Through `Show`, styled bars keep the chart's thin translucent outline,
+  /// so a bar of height zero still shows as a line on the baseline.
+  #[test]
+  fn show_keeps_the_bar_outline_of_a_zero_bar() {
+    let svg = export_svg(
+      "Show[BarChart[{0, 1}, BarSpacing -> Large, \
+       ChartStyle -> {Red, Blue}, Frame -> True], Graphics[{}]]",
+    );
+    let outline = "stroke=\"rgb(0,0,0)\" stroke-width=\"0.50\" \
+                   stroke-opacity=\"0.6859999999999999\"";
+    assert!(
+      svg
+        .split("<path")
+        .any(|p| p.contains(outline) && p.contains("fill=\"none\"")),
+      "the zero bar must be drawn as an outlined line: {svg}"
+    );
+    assert!(
+      svg
+        .split("<rect")
+        .any(|r| r.contains("fill=\"rgb(0,0,255)\"") && r.contains(outline)),
+      "the nonzero bar must keep its outline: {svg}"
+    );
+  }
+
+  /// The bars of a styled chart carry the default `EdgeForm` in the
+  /// `Graphics` the chart evaluates to.
+  #[test]
+  fn styled_bar_chart_graphics_carry_the_default_edge() {
+    assert_eq!(
+      interpret(
+        "Cases[BarChart[{1, 2, 3}, ChartStyle -> Red], \
+         Directive[e_EdgeForm, _] :> e, Infinity]"
+      )
+      .unwrap(),
+      "{EdgeForm[Directive[Thickness[Small], Opacity[0.6789999999999999]]], \
+       EdgeForm[Directive[Thickness[Small], Opacity[0.6789999999999999]]], \
+       EdgeForm[Directive[Thickness[Small], Opacity[0.6789999999999999]]]}"
+    );
+  }
 }
 
 mod text_grid_text_face {
@@ -87630,6 +87942,95 @@ mod graphics_plot_label_layout {
        Bold]]",
     );
     assert!(inner_plain < bold, "{inner_plain} vs {bold}");
+  }
+}
+
+#[test]
+fn letterboxed_graphics_with_axes_clip_at_their_own_image_edge() {
+  // Regression: a picture with axes (`PlotRangeClipping -> False`) whose
+  // explicit range is letterboxed inside a square `ImageSize -> {w, h}`
+  // drew its out-of-range primitives into the spare room above and below
+  // the graphic instead of ending at the edge of the graphic's own image.
+  let svg = export_svg(
+    "Graphics[{Line[{{0, 0}, {5, 40}}]}, Axes -> True, \
+     PlotRange -> {{-20, 50}, {-20, 30}}, ImageSize -> {350, 350}]",
+  );
+  let start = svg.find("<clipPath id=\"letterboxClip_").expect("no clip");
+  let def = &svg[start..svg[start..].find("</clipPath>").unwrap() + start];
+  let attr = |name: &str| -> f64 {
+    let key = format!("{name}=\"");
+    let i = def.find(&key).unwrap() + key.len();
+    def[i..i + def[i..].find('"').unwrap()].parse().unwrap()
+  };
+  // The full width, but only the graphic's own (shorter) height.
+  assert!((attr("width") - 350.0).abs() < 0.5, "{def}");
+  assert!(attr("height") > 200.0 && attr("height") < 300.0, "{def}");
+  assert!(svg.contains("clip-path=\"url(#letterboxClip_"), "{svg}");
+  // A picture filling its image is left unclipped.
+  let filled = export_svg(
+    "Graphics[{Line[{{0, 0}, {5, 40}}]}, Axes -> True, \
+     PlotRange -> {{-20, 30}, {-20, 30}}]",
+  );
+  assert!(!filled.contains("letterboxClip_"), "{filled}");
+}
+
+mod contours_function_and_full_plot_range {
+  use super::*;
+
+  // `Contours -> f` asks `f[zmin, zmax]` for the levels; it used to be
+  // ignored, leaving the automatic levels.
+  #[test]
+  fn contours_function_gets_the_value_range() {
+    clear_state();
+    let from_function = export_svg(
+      "ContourPlot[x + y, {x, 0, 1}, {y, 0, 1}, \
+       Contours -> Function[{lo, hi}, {(lo + hi)/2}]]",
+    );
+    let explicit =
+      export_svg("ContourPlot[x + y, {x, 0, 1}, {y, 0, 1}, Contours -> {1.}]");
+    let automatic = export_svg("ContourPlot[x + y, {x, 0, 1}, {y, 0, 1}]");
+    assert_eq!(from_function, explicit);
+    assert_ne!(from_function, automatic);
+  }
+
+  #[test]
+  fn contours_function_range_of_levels() {
+    clear_state();
+    let from_function = export_svg(
+      "ContourPlot[x^2 - y, {x, -1, 1}, {y, -1, 1}, \
+       Contours -> (Range[#1, #2, (#2 - #1)/4.] &)]",
+    );
+    let explicit = export_svg(
+      "ContourPlot[x^2 - y, {x, -1, 1}, {y, -1, 1}, \
+       Contours -> {-0.25, 0.5, 1.25}]",
+    );
+    assert_eq!(from_function, explicit);
+  }
+
+  // `PlotRange -> Full` shows the whole curve: a steep start is not
+  // fenced off as an outlier of the automatic range.
+  #[test]
+  fn plot_range_full_keeps_a_steep_start() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "p = Plot[1 - Exp[-1000 t] + 0.01 Sin[50 t], {t, 0, 30}, \
+         PlotRange -> Full]; \
+         {lo, hi} = Last[PlotRange /. AbsoluteOptions[p, PlotRange]]; \
+         {lo < 0.01, hi > 1}"
+      )
+      .unwrap(),
+      "{True, True}"
+    );
+    assert_eq!(
+      interpret(
+        "p = Plot[1 - Exp[-1000 t] + 0.01 Sin[50 t], {t, 0, 30}, \
+         PlotRange -> {Full, Full}]; \
+         First[Last[PlotRange /. AbsoluteOptions[p, PlotRange]]] < 0.01"
+      )
+      .unwrap(),
+      "True"
+    );
   }
 }
 

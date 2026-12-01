@@ -1246,10 +1246,10 @@ pub fn dispatch_io_functions(
     // returns Null, as in Wolfram. Several `EmitSound`s in one evaluation
     // play one after another.
     "EmitSound" if args.len() == 1 => {
-      if let Some((samples, rate)) =
-        crate::functions::sound::sound_to_samples(&args[0])
+      if let Some((channels, rate)) =
+        crate::functions::sound::sound_to_channels(&args[0])
       {
-        crate::capture_emitted_sound(samples, rate);
+        crate::capture_emitted_sound(channels, rate);
       }
       return Some(Ok(null_expr()));
     }
@@ -6359,6 +6359,20 @@ fn locator_marker(
   }
 }
 
+/// How opaque the locators of a disabled `LocatorPane` are drawn.
+const DISABLED_LOCATOR_OPACITY: f64 = 0.3;
+
+/// A locator marker as drawn on its pane: as is when the pane is enabled,
+/// faded when its `Enabled` option is `False` (it cannot be dragged).
+fn faded_unless_enabled(marker: Expr, enabled: bool) -> Expr {
+  if enabled {
+    return marker;
+  }
+  Expr::List(
+    vec![call("Opacity", vec![num(DISABLED_LOCATOR_OPACITY)]), marker].into(),
+  )
+}
+
 /// Whether a locator `Appearance` is a label rather than a picture: a
 /// string or number, or a `Style` / `Row` / `Framed` built from such labels.
 fn is_textual_appearance(g: &Expr) -> bool {
@@ -6457,6 +6471,9 @@ fn locator_pane_graphic(args: &[Expr]) -> Option<Expr> {
     }
     _ => None,
   });
+  // A pane whose `Enabled` option is `False` cannot be dragged, and Wolfram
+  // draws its locators faded to show it.
+  let enabled = crate::functions::graphics::display_option_enabled(&args[2..]);
   let (body_prims, body_opts) = match &body {
     // The options may come as one list (`Graphics[prims, {opts…}]`, the
     // form `Show[Graphics[…]]` returns); they are read one by one.
@@ -6485,6 +6502,7 @@ fn locator_pane_graphic(args: &[Expr]) -> Option<Expr> {
         &body,
         &points,
         appearance.as_ref(),
+        enabled,
       );
     }
   };
@@ -6523,7 +6541,7 @@ fn locator_pane_graphic(args: &[Expr]) -> Option<Expr> {
   let mut prims = vec![body_prims];
   for (i, point) in points.iter().enumerate() {
     if let Some(marker) = locator_marker(appearance.as_ref(), i, point, units) {
-      prims.push(marker);
+      prims.push(faded_unless_enabled(marker, enabled));
     }
   }
   let mut graphics_args = vec![Expr::List(prims.into())];
@@ -6822,6 +6840,7 @@ fn locator_pane_graphic_via_epilog(
   body: &Expr,
   points: &[Expr],
   appearance: Option<&Expr>,
+  enabled: bool,
 ) -> Option<Expr> {
   if !lays_out_a_graphic(body) {
     return None;
@@ -6831,6 +6850,7 @@ fn locator_pane_graphic_via_epilog(
     .iter()
     .enumerate()
     .filter_map(|(i, p)| locator_marker(appearance, i, p, units))
+    .map(|m| faded_unless_enabled(m, enabled))
     .collect();
   if markers.is_empty() {
     return Some(body.clone());

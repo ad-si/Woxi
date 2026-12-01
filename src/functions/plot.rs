@@ -1681,8 +1681,20 @@ fn is_y_only_pair(items: &[Expr]) -> bool {
 
 /// True when a `PlotRange` value asks for the whole y extent: `All` itself, or
 /// `All` in the y slot of `{xrange, All}`.
+/// `PlotRange -> Full` (or `Full` in the y slot) shows the curve's whole
+/// extent too: the range is that of the function as plotted, so a steep
+/// start or a lone spike is not fenced off as an outlier.
 fn plot_range_requests_all_y(value: &Expr) -> bool {
-  plot_range_all_axes(value).1
+  let val = evaluate_expr_to_expr(value).unwrap_or_else(|_| value.clone());
+  let is_full = |e: &Expr| matches!(e, Expr::Identifier(s) if s == "Full");
+  let full_y = match &val {
+    e if is_full(e) => true,
+    Expr::List(items) if items.len() == 2 && !is_y_only_pair(items) => {
+      is_full(&items[1])
+    }
+    _ => false,
+  };
+  full_y || plot_range_all_axes(&val).1
 }
 
 /// Which axes a `PlotRange` value asks to show the whole extent of, outliers
@@ -19174,7 +19186,7 @@ pub(crate) fn apply_common_plot_option(
     "PlotLabel" => {
       let val = evaluate_expr_to_expr(replacement)
         .unwrap_or_else(|_| replacement.clone());
-      if let Some(sl) = crate::functions::chart::parse_styled_label(&val) {
+      if let Some(sl) = crate::functions::chart::parse_plot_title_label(&val) {
         plot_opts.plot_label = Some(sl);
       }
     }

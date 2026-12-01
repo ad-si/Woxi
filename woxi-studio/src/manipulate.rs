@@ -5698,6 +5698,46 @@ mod tests {
     assert_eq!(bytes.len(), 44 + 3 * 2000 * 2);
   }
 
+  /// A "play" button inside a `DynamicModule` body that emits
+  /// `Play[{left, right}, …]` built from the module's locals (a binaural
+  /// beat: a slightly different tone in each ear) hands the host a
+  /// two-channel WAV. Regression: the channel list was sampled as one
+  /// mono signal, so both ears heard the same thing.
+  #[test]
+  fn button_emitting_two_function_play_exposes_stereo_audio() {
+    let code = r#"Manipulate[DynamicModule[{wl, wr},
+      wl = 2 Pi f; wr = 2 Pi (f + df);
+      Column[{
+        Button["listen", If[split,
+          EmitSound[Play[{Sin[wl t], Sin[wr t]}, {t, 0, 1/2}]],
+          EmitSound[Play[Sin[wl t] + Sin[wr t], {t, 0, 1/2}]]]],
+        Plot[{Sin[wl t], Sin[wr t]}, {t, 0, 1/df}]}]],
+      {{f, 200}, 20, 1000}, {{df, 8}, 1, 20}, {{split, True}, {True, False}}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert_eq!(state.error, None, "build must not report an error");
+    let wav_channels = |state: &mut ManipulateState| {
+      let action = state.button_regions[0].action.clone();
+      state.apply_button_action(&action);
+      let audio = state
+        .emitted_sound
+        .take()
+        .expect("button should emit audio");
+      let bytes = base64::Engine::decode(
+        &base64::engine::general_purpose::STANDARD,
+        &audio.base64,
+      )
+      .expect("valid base64");
+      (u16::from_le_bytes([bytes[22], bytes[23]]), bytes.len())
+    };
+    // 0.5 s at 8000 Hz, 16-bit, one channel per ear.
+    assert_eq!(wav_channels(&mut state), (2, 44 + 4000 * 2 * 2));
+    // With the stereo checkbox off, the summed tone is mono.
+    assert!(state.select_discrete_index(2, 1));
+    assert_eq!(wav_channels(&mut state), (1, 44 + 4000 * 2));
+  }
+
   /// A body that evaluates to a `Sound` (optionally wrapped in `Magnify`)
   /// exposes playable audio that follows the controls, instead of a bare
   /// `-Sound-` placeholder.
@@ -7390,6 +7430,41 @@ mod tests {
     assert!(
       !state.control_is_enabled[loc],
       "Enabled -> !frozen must disable the locator"
+    );
+  }
+
+  /// A hidden point dragged by a `LocatorPane` in the body follows the
+  /// pane's own `Enabled` option: while it is `False` (another view of the
+  /// Demonstration is shown) the point cannot be moved. Regression check
+  /// from a scheduled QA run against a randomly sampled Demonstration;
+  /// this is a self-authored, construct-equivalent example.
+  #[test]
+  fn body_locator_pane_enabled_option_gates_its_point() {
+    let code = r#"Manipulate[
+      LocatorPane[Dynamic[p],
+        Dynamic[Graphics[{Point[p]}, PlotRange -> {{0, 1}, {0, 1}}]],
+        {{0, 0}, {1, 1}}, Enabled -> If[view == 1, True, False]],
+      {{view, 1, ""}, {1 -> "pick", 2 -> "result"}},
+      {{p, {0.2, 0.3}}, {0, 0}, {1, 1}, None}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert!(state.error.is_none(), "{:?}", state.error);
+    let p = state
+      .controls
+      .iter()
+      .position(
+        |c| matches!(c, ControlState::Slider2D { name, .. } if name == "p"),
+      )
+      .expect("the dragged point becomes a 2D control");
+    assert!(state.control_is_enabled[p], "view 1 lets the point move");
+
+    state.apply_button_action("view = 2");
+    assert!(state.error.is_none(), "{:?}", state.error);
+    assert!(
+      !state.control_is_enabled[p],
+      "Enabled -> False on the pane must freeze the point"
     );
   }
 

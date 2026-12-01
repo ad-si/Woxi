@@ -1676,7 +1676,9 @@ fn parse_plot_options(args: &[Expr]) -> ParsedOptions {
         "PlotLabel" => {
           let val = evaluate_expr_to_expr(replacement)
             .unwrap_or_else(|_| replacement.clone());
-          if let Some(sl) = crate::functions::chart::parse_styled_label(&val) {
+          if let Some(sl) =
+            crate::functions::chart::parse_plot_title_label(&val)
+          {
             opts.plot_label = Some(sl);
           }
         }
@@ -4203,14 +4205,19 @@ fn audio_channels(expr: &Expr) -> Option<Vec<Vec<(f64, f64)>>> {
       Some(out)
     }
     Expr::FunctionCall { name, .. } if name == "Sound" || name == "Play" => {
-      let (samples, rate) = crate::functions::sound::sound_to_samples(expr)?;
-      Some(vec![
-        samples
+      let (channels, rate) = crate::functions::sound::sound_to_channels(expr)?;
+      Some(
+        channels
           .iter()
-          .enumerate()
-          .map(|(i, &y)| (i as f64 / rate as f64, y))
+          .map(|samples| {
+            samples
+              .iter()
+              .enumerate()
+              .map(|(i, &y)| (i as f64 / rate as f64, y))
+              .collect()
+          })
           .collect(),
-      ])
+      )
     }
     _ => None,
   }

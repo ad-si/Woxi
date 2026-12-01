@@ -21585,6 +21585,9 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // `PlotLabel` moves along with it, staying just above the area instead
   // of at the top edge of the picture, as Wolfram centers both together.
   let mut title_shift = 0.0;
+  // The spare room on each side of a drawing letterboxed inside an
+  // `ImageSize -> {w, h}` box: it is not part of the graphic's own image.
+  let (mut letterbox_w, mut letterbox_h) = (0.0, 0.0);
   let (svg_w, svg_h) = {
     let w = (svg_w - margin_left - margin_right).max(1.0);
     match aspect_ratio {
@@ -21617,6 +21620,8 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         margin_bottom += slack_h;
         margin_top += slack_h;
         title_shift += slack_h;
+        letterbox_w += slack_w;
+        letterbox_h += slack_h;
         (pw.max(1.0), ph.max(1.0))
       }
       // `AspectRatio -> r` shapes the drawing area itself, not the whole
@@ -21647,6 +21652,8 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       margin_bottom += dy;
       margin_top += dy;
       title_shift += dy;
+      letterbox_w += dx;
+      letterbox_h += dy;
       (fitted_w, fitted_h)
     } else {
       (svg_w, svg_h)
@@ -21996,6 +22003,18 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .any(|p| matches!(p, Primitive::TextPrim { .. })));
   if clip_primitives {
     svg.push_str(&format!("<g clip-path=\"url(#{clip_id})\">\n"));
+  } else if letterbox_w > 0.5 || letterbox_h > 0.5 {
+    // Unclipped primitives still end at the edge of the graphic's own
+    // image: a drawing letterboxed inside an `ImageSize -> {w, h}` box
+    // does not spill into the spare room beside it.
+    let x0 = letterbox_w - margin_left;
+    let y0 = letterbox_h - margin_top;
+    let w = svg_w + margin_left + margin_right - 2.0 * letterbox_w;
+    let h = svg_h + margin_top + margin_bottom - 2.0 * letterbox_h;
+    let id = format!("letterboxClip_{w:.0}x{h:.0}_{x0:.0}_{y0:.0}");
+    svg.push_str(&format!(
+      "<clipPath id=\"{id}\"><rect x=\"{x0:.2}\" y=\"{y0:.2}\" width=\"{w:.2}\" height=\"{h:.2}\"/></clipPath>\n<g clip-path=\"url(#{id})\">\n"
+    ));
   } else {
     svg.push_str("<g>\n");
   }
@@ -29891,8 +29910,9 @@ fn plot_label_layout_svg(expr: &Expr) -> Option<(String, f64, f64)> {
 /// the whole grid, or columns and rows (`{colspec, rowspec}`, each a color,
 /// a list of colors for the first columns or rows, or `{{c1, c2, …}}`
 /// cycled), and `ItemSize -> {{w1, w2, …}, …}` makes each column at least
-/// `w` ems wide.
-fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
+/// `w` ems wide (`ItemSize -> All` makes every column as wide as the
+/// widest). `Spacings -> w` (or `{w, h}`) sets the column gap to `w` ems.
+pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
   use crate::functions::plot_padding::{ascent, line_pitch, text_width};
   let expr = match expr {
     Expr::FunctionCall { name, args } if name == "Text" && args.len() == 1 => {
@@ -30070,9 +30090,21 @@ fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
         .collect()
     })
     .collect();
-  let gap = 0.8 * size;
+  // `Spacings -> w` (or `{w, h}`) sets the gap between columns in ems.
+  let spacing = match opt("Spacings") {
+    Some(Expr::List(items)) if !items.is_empty() => expr_to_f64(&items[0]),
+    Some(w) => expr_to_f64(w),
+    None => None,
+  };
+  let gap = spacing.filter(|w| *w >= 0.0).unwrap_or(0.8) * size;
+  // `ItemSize -> All` gives every column the width of the widest one.
+  let equal_widths = matches!(
+    opt("ItemSize"),
+    Some(Expr::Identifier(a)) if a == "All"
+  );
   // `ItemSize` widths (in ems) include the gap between columns.
   let mut col_w: Vec<f64> = match opt("ItemSize") {
+    Some(Expr::Identifier(_)) => vec![0.0; num_cols],
     Some(Expr::List(dims)) if !dims.is_empty() => {
       let widths: Vec<f64> = match &dims[0] {
         Expr::List(ws) => {
@@ -30113,6 +30145,10 @@ fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
         }
       }
     }
+  }
+  if equal_widths {
+    let widest = col_w.iter().copied().fold(0.0, f64::max);
+    col_w.fill(widest);
   }
   let pad = if ruled { gap / 2.0 } else { 0.0 };
   let width =
@@ -31080,7 +31116,52 @@ fn stretchy_brace_script(
   over: bool,
   font_size: f64,
 ) -> Option<StretchyBrace> {
-  let script_size = font_size * 0.7;
+  stretchy_brace_at(script, over, font_size * 0.7)
+}
+
+/// [`stretchy_brace_script`] with the brace (and its label) set at
+/// `script_size`. A `StyleBox` around the script
+/// (`Style[Underscript[\[UnderBrace], n], 48]`) sets that size itself and
+/// styles the label the way it styles the rest of its contents.
+fn stretchy_brace_at(
+  script: &Expr,
+  over: bool,
+  script_size: f64,
+) -> Option<StretchyBrace> {
+  if let Expr::FunctionCall { name, args } = script
+    && name == "StyleBox"
+    && !args.is_empty()
+  {
+    let mut size = script_size;
+    for d in splice_directives(&args[1..]) {
+      let value = match option_kv(d) {
+        Some(("FontSize", v)) => v,
+        Some(_) => continue,
+        None => d,
+      };
+      if matches!(value, Expr::Integer(_) | Expr::Real(_))
+        && let Some(s) = expr_to_f64(value).filter(|s| *s > 0.0)
+      {
+        size = s;
+      }
+    }
+    let mut brace = stretchy_brace_at(&args[0], over, size)?;
+    if brace.label.is_some()
+      && let Expr::FunctionCall { args: inner, .. } = &args[0]
+      && let Some(label) = inner.get(1)
+    {
+      let mut styled = vec![label.clone()];
+      styled.extend(args[1..].iter().cloned());
+      brace.label = Some(layout_box_nested(
+        &Expr::FunctionCall {
+          name: "StyleBox".to_string(),
+          args: styled.into(),
+        },
+        size,
+      ));
+    }
+    return Some(brace);
+  }
   if let Some(shape) = horizontal_brace_shape(script, over) {
     return Some(StretchyBrace {
       shape,
@@ -46226,6 +46307,13 @@ fn resolve_display_item(expr: &Expr) -> Expr {
 /// is still set in the proportional text face rather than the monospace
 /// one of a bare string.
 fn resolve_display_item_face(expr: &Expr) -> (Expr, bool) {
+  // An `Item[…]` only sets its cell's size, alignment and background,
+  // which the enclosing grid reads before resolving the item, so a `Text`
+  // inside or around it (`Text[Item[Style[Column[…], 12], opts]]`,
+  // `Item[Text[…], opts]`) still sets the content in the text face.
+  if let Some(text) = text_through_items(expr) {
+    return resolve_display_item_face(&text);
+  }
   let merged = merged_nested_styles(expr);
   let expr = &merged;
   let (resolved, shows_text) = resolve_display_item_content(expr);
@@ -46261,6 +46349,38 @@ fn resolve_display_item_face(expr: &Expr) -> (Expr, bool) {
     return (in_face, shows_text);
   }
   (resolved, shows_text)
+}
+
+/// `Text[content]` for an item that is a one-argument `Text[…]` with
+/// `Item[…]` wrappers around or directly inside it: `Item[Text[c], opts]`
+/// and `Text[Item[c, opts]]` both show `c` in the text face. `None` when
+/// there is no `Item` to look through, or no `Text` under it.
+fn text_through_items(expr: &Expr) -> Option<Expr> {
+  let is_item = |e: &Expr| matches!(e, Expr::FunctionCall { name, args } if name == "Item" && !args.is_empty());
+  let mut current = expr;
+  let mut peeled = false;
+  while is_item(current) {
+    let Expr::FunctionCall { args, .. } = current else {
+      unreachable!("is_item matched a call")
+    };
+    current = &args[0];
+    peeled = true;
+  }
+  let Expr::FunctionCall { name, args } = current else {
+    return None;
+  };
+  if name != "Text" || args.len() != 1 {
+    return None;
+  }
+  let mut content = &args[0];
+  while is_item(content) {
+    let Expr::FunctionCall { args, .. } = content else {
+      unreachable!("is_item matched a call")
+    };
+    content = &args[0];
+    peeled = true;
+  }
+  peeled.then(|| call1("Text", content.clone()))
 }
 
 /// `Style[Style[TraditionalForm[x], inner…], outer…]` (also under `Text`)
@@ -48240,8 +48360,15 @@ pub(crate) fn one_line_text_row(expr: &Expr) -> Option<bool> {
   }
   let mut core = expr;
   let mut text_face = false;
+  // A form wrapper (`TraditionalForm[Row[{…}]]`) typesets the same line of
+  // text, with the same leading, as the bare `Row`.
   while let Expr::FunctionCall { name, args } = core
-    && (is_style_wrapper(name) || (name == "Text" && args.len() == 1))
+    && (is_style_wrapper(name)
+      || (args.len() == 1
+        && matches!(
+          name.as_str(),
+          "Text" | "TraditionalForm" | "StandardForm"
+        )))
     && let Some(first) = args.first()
   {
     text_face |= name == "Text";
@@ -56870,7 +56997,11 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
                 (*x_min, *x_max, *y_min, *y_max) = (x0, x1, y0, y1);
               }
             }
-            if let Some(cond) = enabled2 {
+            // The pane's own `Enabled` option gates the point when the
+            // hidden spec states none.
+            if let Some(cond) =
+              enabled2.or_else(|| body_locator_pane_enabled(&args[0], &name))
+            {
               control_enabled.push((c.name().to_string(), cond));
             }
             controls.push(c);
@@ -58354,6 +58485,45 @@ fn body_locator_pane_corners(body: &Expr, var: &str) -> Option<(Expr, Expr)> {
       }
       _ => None,
     })
+}
+
+/// The `Enabled -> cond` option of the body's `LocatorPane[Dynamic[var], …]`
+/// (InputForm code), so the control promoted for `var` follows it: a pane
+/// whose condition is `False` cannot be dragged (`Enabled -> mode == 1`
+/// freezes the point while another view is shown).
+fn body_locator_pane_enabled(body: &Expr, var: &str) -> Option<String> {
+  fn drives(arg: &Expr, var: &str) -> bool {
+    match arg {
+      Expr::FunctionCall { name, args } if name == "Dynamic" => {
+        match args.first() {
+          Some(Expr::Identifier(v)) => v == var,
+          Some(Expr::List(items)) => items
+            .iter()
+            .any(|it| matches!(it, Expr::Identifier(v) if v == var)),
+          _ => false,
+        }
+      }
+      _ => false,
+    }
+  }
+  match body {
+    Expr::FunctionCall { name, args }
+      if name == "LocatorPane" && args.len() >= 2 && drives(&args[0], var) =>
+    {
+      extract_enabled_condition(&args[2..])
+        .map(crate::syntax::expr_to_source_form)
+    }
+    Expr::FunctionCall { args, .. } => args
+      .iter()
+      .find_map(|it| body_locator_pane_enabled(it, var)),
+    Expr::List(items) => items
+      .iter()
+      .find_map(|it| body_locator_pane_enabled(it, var)),
+    Expr::CompoundExpr(items) => items
+      .iter()
+      .find_map(|it| body_locator_pane_enabled(it, var)),
+    _ => None,
+  }
 }
 
 /// The write-back function that snaps `var` to the `{dx, dy}` step of the
@@ -65055,6 +65225,66 @@ pub(crate) fn italicize_label_greek(runs: &mut Vec<LabelRun>) {
   *runs = out;
 }
 
+/// Whether `expr` is a plain arithmetic expression or a call of a
+/// mathematical function, which `TraditionalForm` typesets in conventional
+/// notation inside a caption.
+fn is_traditional_math(expr: &Expr) -> bool {
+  match expr {
+    Expr::FunctionCall { name, .. } => {
+      crate::functions::predicate_ast::is_numeric_function(name)
+        || !crate::evaluator::functions::is_builtin_symbol(name)
+    }
+    Expr::BinaryOp { op, .. } => matches!(
+      op,
+      crate::syntax::BinaryOperator::Times
+        | crate::syntax::BinaryOperator::Plus
+        | crate::syntax::BinaryOperator::Minus
+        | crate::syntax::BinaryOperator::Divide
+        | crate::syntax::BinaryOperator::Power
+    ),
+    _ => false,
+  }
+}
+
+/// Whether `expr` is an equation or inequality (`y == 2 x + 1`,
+/// `a < b <= c`) between plain mathematical operands, which
+/// `TraditionalForm` typesets as `y = 2 x + 1` rather than its OutputForm
+/// source `y == 1 + 2 x`.
+fn is_traditional_relation(expr: &Expr) -> bool {
+  use crate::syntax::ComparisonOp;
+  let operand_ok = |e: &Expr| {
+    matches!(
+      e,
+      Expr::Identifier(_)
+        | Expr::Constant(_)
+        | Expr::Integer(_)
+        | Expr::BigInteger(_)
+        | Expr::Real(_)
+        | Expr::BigFloat(..)
+    ) || is_traditional_math(e)
+  };
+  match expr {
+    Expr::Comparison {
+      operands,
+      operators,
+    } => {
+      operators
+        .iter()
+        .all(|op| !matches!(op, ComparisonOp::SameQ | ComparisonOp::UnsameQ))
+        && operands.len() >= 2
+        && operands.iter().all(operand_ok)
+    }
+    Expr::FunctionCall { name, args } => {
+      matches!(
+        name.as_str(),
+        "Equal" | "Unequal" | "Less" | "LessEqual" | "Greater" | "GreaterEqual"
+      ) && args.len() >= 2
+        && args.iter().all(operand_ok)
+    }
+    _ => false,
+  }
+}
+
 fn manipulate_label_runs_inner(expr: &Expr, italic: bool) -> Vec<LabelRun> {
   let output_run = |italic: bool| {
     let text =
@@ -65221,6 +65451,23 @@ fn manipulate_label_runs_inner(expr: &Expr, italic: bool) -> Vec<LabelRun> {
     {
       vec![]
     }
+    // A pure function applied to its arguments — a static caption written
+    // `Row[{"h", Style[#, Plain] &@" = ", …}]` — shows what the
+    // application evaluates to (`Style[" = ", Plain]`), not the function
+    // and its arguments.
+    Expr::CurriedCall { func, .. }
+      if matches!(
+        func.as_ref(),
+        Expr::Function { .. } | Expr::NamedFunction { .. }
+      ) =>
+    {
+      match evaluate_expr_to_expr(expr) {
+        Ok(applied) if !matches!(&applied, Expr::CurriedCall { .. }) => {
+          manipulate_label_runs(&applied, italic)
+        }
+        _ => output_run(italic),
+      }
+    }
     // `f[x]` with a compound head — `Subscript[π, q, a][x]` reads
     // `π₍q,a₎(x)`: the head typeset as usual, the arguments in parentheses.
     Expr::CurriedCall { func, args } => {
@@ -65346,21 +65593,8 @@ fn manipulate_label_runs_inner(expr: &Expr, italic: bool) -> Vec<LabelRun> {
       // `g(x, y)`, `sin²(x)` — not as its OutputForm source `Cot[α]`.
       "TraditionalForm"
         if args.len() == 1
-          && match &args[0] {
-            Expr::FunctionCall { name, .. } => {
-              crate::functions::predicate_ast::is_numeric_function(name)
-                || !crate::evaluator::functions::is_builtin_symbol(name)
-            }
-            Expr::BinaryOp { op, .. } => matches!(
-              op,
-              crate::syntax::BinaryOperator::Times
-                | crate::syntax::BinaryOperator::Plus
-                | crate::syntax::BinaryOperator::Minus
-                | crate::syntax::BinaryOperator::Divide
-                | crate::syntax::BinaryOperator::Power
-            ),
-            _ => false,
-          }
+          && (is_traditional_math(&args[0])
+            || is_traditional_relation(&args[0]))
           && !contains_presentation_head(&args[0]) =>
       {
         let boxes = crate::evaluator::dispatch::complex_and_special::
@@ -65369,19 +65603,31 @@ fn manipulate_label_runs_inner(expr: &Expr, italic: bool) -> Vec<LabelRun> {
         // numeric script as script characters; boxes one line of text
         // cannot show (a fraction, a letter subscript) keep the general
         // path's reading of the call.
-        let is_arithmetic = matches!(
-          &args[0],
-          Expr::FunctionCall { name, .. }
-            if matches!(name.as_str(), "Times" | "Plus")
-        ) || matches!(
-          &args[0],
-          Expr::BinaryOp { op, .. }
-            if !matches!(op, crate::syntax::BinaryOperator::Power)
-        );
+        let is_arithmetic = is_traditional_relation(&args[0])
+          || matches!(
+            &args[0],
+            Expr::FunctionCall { name, .. }
+              if matches!(name.as_str(), "Times" | "Plus")
+          )
+          || matches!(
+            &args[0],
+            Expr::BinaryOp { op, .. }
+              if !matches!(op, crate::syntax::BinaryOperator::Power)
+          );
         if !is_arithmetic {
           let Some(mut runs) = traditional_box_runs(&boxes) else {
             return manipulate_label_runs(&args[0], italic);
           };
+          for run in &mut runs {
+            run.italic |= italic;
+          }
+          return runs;
+        }
+        // A sum or relation one line of text can show (`y = 3 - 4 x²`)
+        // is set like the call above: spaced operators, italic letters and
+        // raised numeric scripts. Only one holding a fraction falls back to
+        // its linear `a/b` reading.
+        if let Some(mut runs) = traditional_box_runs(&boxes) {
           for run in &mut runs {
             run.italic |= italic;
           }
@@ -72740,7 +72986,7 @@ fn extract_enabled_condition(items: &[Expr]) -> Option<&Expr> {
 /// a `False` result (including a failed evaluation, or no option at all)
 /// keeps it enabled, matching `manipulate_condition_enabled`'s lenient
 /// default for top-level controls.
-fn display_option_enabled(options: &[Expr]) -> bool {
+pub(crate) fn display_option_enabled(options: &[Expr]) -> bool {
   extract_enabled_condition(options).is_none_or(|cond| {
     !matches!(
       crate::evaluator::evaluate_expr_to_expr(cond),

@@ -5905,6 +5905,24 @@ checked with wolframscript):
 - Woxi pads a frameless plot by about 2 px on each side, so the two halves
   leave a thin white seam where the snapshot's halves touch.
 
+### `Contours -> f`: value range and end levels
+
+Seen in the TrajectoryOfATestMassInARochePotential Demonstration
+(a `ContourPlot` of the log of a two-mass potential whose `Contours`
+function splits `{min, max}` into ten equal steps), compared with
+the notebook's stored snapshot (made with Mathematica 14.1, not yet checked
+with wolframscript):
+
+- The snapshot's levels run from about `-0.198` to `0.3268`; Woxi calls the
+  function with `{-0.2254, 0.3277}`, the automatic range of its own fixed
+  grid, so its lowest level sits a little closer to the poles.
+- The snapshot draws the level at `max` too, as a small island around the
+  maximum the adaptive sampling found above the starting grid's. Woxi's
+  maximum is that of the grid it contours, so a level there encloses
+  nothing and only levels strictly inside the range are drawn.
+- The snapshot's bands run from dark blue up to light yellow; Woxi uses its
+  default contour gradient (magenta to yellow) for both.
+
 ### Plot parts nest differently
 
 wolframscript wraps curves in `GraphicsComplex` / `Annotation` where Woxi emits
@@ -10006,6 +10024,10 @@ from a stated rule or needs missing machinery:
   `GrayLevel[0.4]` (the shared frame renderer of the list plots).
 - `DensityPlot`'s `BarLegend` does not label the ends of its range (WL
   shows `0` and `1.0` for `Exp[-(x^2 + y^2)]`).
+- An upright discrete `BarLegend` with many contours is capped at about
+  285 pt and labels every few contours (enough room for a label 1.25× the
+  font size); both are fitted to a rendered 30-contour `ContourPlot`
+  legend, not decoded from WL's layout rules.
 - `ComplexContourPlot` draws its curves in the WL 14 palette at 2 pt; WL
   uses the older palette at 1 pt.
 
@@ -10494,7 +10516,15 @@ Found by the visual Graphics-Tests comparison; not fixed yet.
   either side, and keeps about 35 pt free below the frame although it has
   no ticks or label there. Woxi's frame hugs the bars (about 0.2 to 2.4)
   and fills the picture to its bottom edge, so a text centered on the last
-  bar is cut off at the edge.
+  bar is cut off at the edge. Four snapshots of the same chart at different
+  bar heights (`{0, 1}`, `{1, 0}`, two nonzero bars) and with one or two
+  texts all show the same frame from about -0.45, so Wolfram's extent is
+  fixed by the bar slots alone (as the invisible `Point` pair of a plain
+  `BarChart` does); Woxi's follows the texts, from about 0.55 when only the
+  text at 2. is drawn. The bars themselves (centered on 1 and 2, 2/3 wide)
+  and the frame's width on the page agree. The plain-chart rule (fewer than
+  five bars padded by 0.2 bar widths per missing bar) gives about 0.23
+  here, so `BarSpacing -> Large` pads by a rule that is not decoded.
 - `GraphicsRow` of pictures that each fix `ImageSize -> {w, h}`, with an
   `ImageSize` of its own, is laid out from a front end snapshot: the row is
   5% of its height taller than the pictures whatever `Spacings` says. The

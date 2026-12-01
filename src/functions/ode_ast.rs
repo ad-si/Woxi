@@ -2519,10 +2519,7 @@ fn ndsolve_vector_unknowns(
         let mut t = None;
         let mut ys = Vec::with_capacity(columns.len());
         for col in &columns {
-          let Expr::List(pair) = &col[r] else {
-            return Ok(Some(unevaluated("NDSolve", args)));
-          };
-          let [x, y] = pair.as_slice() else {
+          let Some((x, y)) = interpolation_sample(&col[r]) else {
             return Ok(Some(unevaluated("NDSolve", args)));
           };
           t.get_or_insert_with(|| x.clone());
@@ -3463,14 +3460,11 @@ fn solve_parameter_ode_group(
       let mut ts = Vec::with_capacity(points.len());
       let mut vals = Vec::with_capacity(points.len());
       for p in points {
-        let Expr::List(pair) = p else {
+        let Some((t, v)) = interpolation_sample(p) else {
           return Ok(None);
         };
-        if pair.len() != 2 {
-          return Ok(None);
-        }
-        ts.push(expr_to_f64(&pair[0])?);
-        vals.push(expr_to_f64(&pair[1])?);
+        ts.push(expr_to_f64(t)?);
+        vals.push(expr_to_f64(v)?);
       }
       let p_coords = [p_dom.min, p_dom.max];
       let real_list =
@@ -6044,6 +6038,20 @@ fn range_tolerance(lo: f64, hi: f64, rel: f64) -> f64 {
   (hi - lo).abs() * rel + 4.0 * f64::EPSILON * lo.abs().max(hi.abs())
 }
 
+/// The coordinate and value of one row of a one-dimensional
+/// `InterpolatingFunction` table: a `{t, f}` pair or a `{{t}, f, f', …}`
+/// Hermite row, as `NDSolve` stores its solutions.
+pub(crate) fn interpolation_sample(row: &Expr) -> Option<(&Expr, &Expr)> {
+  let Expr::List(parts) = row else {
+    return None;
+  };
+  match parts.as_slice() {
+    [Expr::List(coord), f, ..] if coord.len() == 1 => Some((&coord[0], f)),
+    [t, f] => Some((t, f)),
+    _ => None,
+  }
+}
+
 /// Restrict integrated solution samples (ascending in x) to `[lo, hi]`.
 ///
 /// A bound that falls between two grid points becomes a sample of its own,
@@ -7447,6 +7455,39 @@ fn ndsolve_system(
       }
       highest(i).map_or(f64::NAN, |h| h[fi])
     };
+    // The derivatives kept with `f` at each point: `f'` from the state of
+    // a function of order two or more and `f''` from its state or the
+    // solve for the highest derivatives; `f'` from that solve for one of
+    // order one; none for an algebraic one. A derivative the solve does not
+    // give everywhere is left out.
+    let from_highest =
+      |i: usize| highest(i).map(|h| h[fi]).filter(|v| v.is_finite());
+    let derivs: Option<Vec<Vec<f64>>> = match f.order {
+      0 => None,
+      1 => points
+        .iter()
+        .enumerate()
+        .map(|(i, _)| from_highest(i).map(|d| vec![d]))
+        .collect(),
+      order => {
+        let first = |s: &[f64]| s[state_offset[fi] + 1];
+        let with_second: Option<Vec<Vec<f64>>> = points
+          .iter()
+          .enumerate()
+          .map(|(i, (_, s))| {
+            let second = if order >= 3 {
+              Some(s[state_offset[fi] + 2])
+            } else {
+              from_highest(i)
+            };
+            second.map(|d2| vec![first(s), d2])
+          })
+          .collect();
+        with_second.or_else(|| {
+          Some(points.iter().map(|(_, s)| vec![first(s)]).collect())
+        })
+      }
+    };
     // A zero-length domain `{t, t0, t0}` keeps the derivatives at its one
     // point (`{{t0}, f, f', …}`), so `f'[t0]` reads the equation's own
     // slope there rather than a difference quotient over nothing.
@@ -7464,6 +7505,25 @@ fn ndsolve_system(
         row.push(Expr::Real(highest[fi]));
       }
       Expr::List(vec![Expr::List(row.into())].into())
+    } else if let Some(derivs) = &derivs {
+      // As in wolframscript, the solution keeps derivatives at every step
+      // (`{{t}, f, f', …}` Hermite rows): `f'` at a step is then the value
+      // the integrator carried, not a difference quotient of nearby values,
+      // and the pieces between steps are Hermite interpolants.
+      Expr::List(
+        points
+          .iter()
+          .enumerate()
+          .map(|(i, (x, s))| {
+            let mut row = vec![
+              Expr::List(vec![Expr::Real(*x)].into()),
+              Expr::Real(value_at(i, s)),
+            ];
+            row.extend(derivs[i].iter().map(|d| Expr::Real(*d)));
+            Expr::List(row.into())
+          })
+          .collect(),
+      )
     } else {
       Expr::List(
         points
@@ -17589,6 +17649,20 @@ fn evaluate_interpolating_function_values(
     });
   }
 
+  // Values with derivatives: `{{x}, f, f', …}` rows, read straight from
+  // the table at a machine point inside it.
+  if let Expr::List(items) = data
+    && let Expr::Real(x) = &call_args[0]
+    && let Some(v) =
+      crate::functions::hermite_interpolation::evaluate_sorted_machine(
+        items,
+        order,
+        derivative_order,
+        *x,
+      )
+  {
+    return Ok(Expr::Real(v));
+  }
   // Values with derivatives: `{{x}, f, f', …}` rows.
   if let Expr::List(items) = data
     && let Some(rows) =

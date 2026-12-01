@@ -3379,6 +3379,87 @@ mod interpreter_tests {
     assert_eq!(bytes.len(), 44 + (4000 + 2000) * 2);
   }
 
+  /// The channel count and the interleaved 16-bit samples of a WAV.
+  fn wav_channels_and_pcm(bytes: &[u8]) -> (u16, Vec<i16>) {
+    let channels = u16::from_le_bytes([bytes[22], bytes[23]]);
+    let pcm = bytes[44..]
+      .as_chunks::<2>()
+      .0
+      .iter()
+      .map(|b| i16::from_le_bytes(*b))
+      .collect();
+    (channels, pcm)
+  }
+
+  #[test]
+  fn test_play_of_a_function_list_is_stereo() {
+    // Play[{f, g}, …] plays f on the left channel and g on the right.
+    let bytes =
+      sound_wav_bytes("Play[{Sin[1000 t], Sin[1300 t + 1]}, {t, 0, 0.5}]");
+    let (channels, pcm) = wav_channels_and_pcm(&bytes);
+    assert_eq!(channels, 2);
+    // 0.5 s at 8000 Hz, two 16-bit channels.
+    assert_eq!(pcm.len(), 4000 * 2);
+    // Block align and byte rate describe two channels.
+    assert_eq!(u16::from_le_bytes([bytes[32], bytes[33]]), 4);
+    assert_eq!(
+      u32::from_le_bytes([bytes[28], bytes[29], bytes[30], bytes[31]]),
+      8000 * 4
+    );
+    for (i, frame) in pcm.as_chunks::<2>().0.iter().enumerate() {
+      let t = (i + 1) as f64 / 8000.0;
+      let left = (1000.0 * t).sin();
+      let right = (1300.0 * t + 1.0).sin();
+      assert!((f64::from(frame[0]) / 32767.0 - left).abs() < 1e-3);
+      assert!((f64::from(frame[1]) / 32767.0 - right).abs() < 1e-3);
+    }
+    // Three functions give three channels.
+    let bytes = sound_wav_bytes("Play[{Sin[t], Cos[t], t/2}, {t, 0, 0.25}]");
+    let (channels, pcm) = wav_channels_and_pcm(&bytes);
+    assert_eq!(channels, 3);
+    assert_eq!(pcm.len(), 2000 * 3);
+  }
+
+  #[test]
+  fn test_mono_segment_after_stereo_one_plays_on_both_channels() {
+    let bytes = sound_wav_bytes(
+      "Sound[{Play[{Sin[1000 t], Sin[1100 t]}, {t, 0, 0.5}], \
+       Play[Sin[700 t], {t, 0, 0.25}]}]",
+    );
+    let (channels, pcm) = wav_channels_and_pcm(&bytes);
+    assert_eq!(channels, 2);
+    assert_eq!(pcm.len(), (4000 + 2000) * 2);
+    let mono_part = &pcm[4000 * 2..];
+    assert!(mono_part.as_chunks::<2>().0.iter().all(|f| f[0] == f[1]));
+    assert!(mono_part.iter().any(|&s| s != 0));
+  }
+
+  #[test]
+  fn test_queued_emit_sounds_widen_to_stereo() {
+    // A stereo EmitSound after a mono one: the mono part plays on both sides.
+    let bytes = sound_wav_bytes(
+      "EmitSound[Play[Sin[1000 t], {t, 0, 0.25}]]; \
+       EmitSound[Play[{Sin[1000 t], Sin[1200 t]}, {t, 0, 0.5}]]",
+    );
+    let (channels, pcm) = wav_channels_and_pcm(&bytes);
+    assert_eq!(channels, 2);
+    assert_eq!(pcm.len(), (2000 + 4000) * 2);
+    assert!(
+      pcm[..2000 * 2]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .all(|f| f[0] == f[1])
+    );
+    assert!(
+      pcm[2000 * 2..]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .any(|f| f[0] != f[1])
+    );
+  }
+
   /// Decode the `sound` channel of a visual-mode evaluation to WAV bytes.
   fn sound_wav_bytes(code: &str) -> Vec<u8> {
     clear_state();

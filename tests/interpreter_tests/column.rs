@@ -456,6 +456,46 @@ mod column_visual_mode {
     assert!(svg.contains("sans-serif"), "{svg}");
   }
 
+  /// `Item[…]` only sets a grid cell's size, alignment and background, so
+  /// a `Text` inside or around it (`Text[Item[Style[Column[…], 12], opts]]`,
+  /// `Item[Text[…], opts]`) still sets the column in the text face, with
+  /// its line pitch. The `Item` used to hide the `Text`, so the lines took
+  /// the taller padded rows of typeset output, and a readout column in a
+  /// fixed-size `Pane` lost its last lines to the pane's clip.
+  #[test]
+  fn grid_cell_text_through_item_uses_text_face() {
+    let height = |code: &str| -> f64 {
+      clear_state();
+      let svg = interpret_with_stdout(code).unwrap().graphics.unwrap();
+      svg
+        .split("height=\"")
+        .nth(1)
+        .and_then(|s| s.split('"').next())
+        .and_then(|s| s.parse().ok())
+        .unwrap()
+    };
+    let column = "Style[Column[{\"\", Column[{\"p\", \"\", Row[{\"q\", \
+                  Subscript[\"r\", s]}], \"t\"}]}], 12]";
+    let plain = height(&format!("Grid[{{{{Text[{column}]}}}}]"));
+    for code in [
+      format!("Grid[{{{{Text[Item[{column}, Alignment -> Left]]}}}}]"),
+      format!("Grid[{{{{Item[Text[{column}], Alignment -> Left]}}}}]"),
+      format!(
+        "Grid[{{{{\"a\", Text[Item[{column}, ItemSize -> 15, \
+         Alignment -> Left]]}}}}, Alignment -> Top]"
+      ),
+    ] {
+      clear_state();
+      let svg = interpret_with_stdout(&code).unwrap().graphics.unwrap();
+      assert!(!svg.contains("monospace"), "{code}: {svg}");
+      assert!(
+        (height(&code) - plain).abs() < 1.0,
+        "{code}: {} vs {plain}",
+        height(&code)
+      );
+    }
+  }
+
   /// A `Style` wrapping a layout is inherited by everything inside it, so
   /// `Style[Column[{…}], 65, Hue[…]]` — the shape of a Demonstration's
   /// `Manipulate` body — is a large, colored column. It used to fall back
@@ -1747,6 +1787,32 @@ mod typeset_row_items_in_text_face {
       ))
       .unwrap();
       assert_eq!(root_height(&rows), root_height(&lines), "{wrap}: {rows}");
+    }
+  }
+
+  /// A one-line text `Row` under a form wrapper (`TraditionalForm[Row[…]]`)
+  /// is the same line of text as the bare `Row`, so a column mixing both
+  /// stacks them all at one pitch instead of setting the wrapped rows apart
+  /// like pictures.
+  #[test]
+  fn form_wrapped_text_rows_stack_like_bare_rows() {
+    clear_state();
+    for form in ["TraditionalForm", "StandardForm"] {
+      for wrap in ["", "Text@"] {
+        let wrapped = interpret(&format!(
+          r#"ExportString[{wrap}Style[Column[{{{form}[Row[{{"(", "a", " + ", "b", ")"}}]], {form}[Row[{{"c", " = ", 3}}]], Row[{{"d", " + ", "e"}}]}}], 24], "SVG"]"#
+        ))
+        .unwrap();
+        let bare = interpret(&format!(
+          r#"ExportString[{wrap}Style[Column[{{Row[{{"(", "a", " + ", "b", ")"}}], Row[{{"c", " = ", 3}}], Row[{{"d", " + ", "e"}}]}}], 24], "SVG"]"#
+        ))
+        .unwrap();
+        assert_eq!(
+          root_height(&wrapped),
+          root_height(&bare),
+          "{form} {wrap}: {wrapped}"
+        );
+      }
     }
   }
 

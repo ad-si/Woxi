@@ -296,14 +296,11 @@ pub(super) fn ndsolve_parameter_family(
         let mut times = Vec::with_capacity(points.len());
         let mut values = Vec::with_capacity(points.len());
         for point in points {
-          let Expr::List(pair) = point else {
+          let Some((t, v)) = interpolation_sample(point) else {
             return Ok(None);
           };
-          if pair.len() != 2 {
-            return Ok(None);
-          }
-          times.push(expr_to_f64(&pair[0])?);
-          values.push(expr_to_f64(&pair[1])?);
+          times.push(expr_to_f64(t)?);
+          values.push(expr_to_f64(v)?);
         }
         if ts.is_empty() {
           ts = times;
