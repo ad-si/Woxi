@@ -32601,14 +32601,22 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         lines(&format!("{away}, Axes -> True]")),
         lines(&format!("{away}]"))
       );
-      // The axis lines come before (under) the arrows.
+      // Under the framed plot's own renderer the axis lines come before
+      // (under) the arrows.
       let svg = export_svg(
-        "VectorPlot[{1, y - x}, {x, -3, 3}, {y, -2, 2}, Axes -> True, \
-         Frame -> False]",
+        "VectorPlot[{1, y - x}, {x, -3, 3}, {y, -2, 2}, Axes -> True]",
       );
       let first_line = svg.find("<line").unwrap();
       let first_arrow = svg.find("vectors").unwrap();
       assert!(first_line < first_arrow, "{svg}");
+      // Unframed, the plot is drawn as `Graphics` with axes: its arrows
+      // and both axis lines, and no frame.
+      let svg = export_svg(
+        "VectorPlot[{1, y - x}, {x, -3, 3}, {y, -2, 2}, Axes -> True, \
+         Frame -> False]",
+      );
+      assert!(svg.contains("<polygon"), "{svg}");
+      assert!(svg.matches("<line").count() >= 2, "{svg}");
     }
 
     /// `MaxRecursion -> 0` evaluates only the initial `PlotPoints` grid,
@@ -74842,6 +74850,35 @@ mod wl_table_layout {
     let svg = export_svg(&format!("GraphicsGrid[{{{{{tall}, {tall}}}}}]"));
     // (wolframscript: 225 x 414.)
     assert!(svg.starts_with("<svg width=\"226\""), "{svg}");
+  }
+
+  #[test]
+  fn graphics_grid_row_of_sized_plots_keeps_their_width() {
+    // Plots given their own `ImageSize` make a row only as wide as they
+    // are on their own (as `Graphics[…]` cells do), not the full 600 a
+    // plot at its default size widens it to.
+    for (plot, width) in [
+      ("ListPlot[{1, 2, 3}, ImageSize -> 200]", "400"),
+      ("Plot[x, {x, 0, 1}, ImageSize -> {150, 150}]", "300"),
+      ("ArrayPlot[{{0, 1}, {1, 0}}, ImageSize -> Small]", "360"),
+    ] {
+      let svg = export_svg(&format!("GraphicsGrid[{{{{{plot}, {plot}}}}}]"));
+      assert!(
+        svg.starts_with(&format!("<svg width=\"{width}\"")),
+        "{plot}: {}",
+        &svg[..svg.len().min(200)]
+      );
+    }
+    // Without an `ImageSize` the row is still 600 wide.
+    let svg =
+      export_svg("GraphicsGrid[{{Plot[x, {x, 0, 1}], Plot[x, {x, 0, 1}]}}]");
+    assert!(svg.starts_with("<svg width=\"600\""), "{}", &svg[..200]);
+    // A larger total is still capped at 600.
+    let svg = export_svg(
+      "GraphicsGrid[{{Plot[x, {x, 0, 1}, ImageSize -> 400], \
+       Plot[x, {x, 0, 1}, ImageSize -> 400]}}]",
+    );
+    assert!(svg.starts_with("<svg width=\"600\""), "{}", &svg[..200]);
   }
 
   #[test]

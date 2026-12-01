@@ -44665,9 +44665,9 @@ pub fn graphics_grid_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // and keeps each picture's own proportions.
   let mut opts = opts;
   opts.outer_margin = true;
-  // With no `ImageSize`, a row of `Graphics[…]` is as wide as those
-  // pictures are on their own, and anything else (a plot) widens it to the
-  // full 600; no wider than 600 either way, and shrunk so the grid is at
+  // With no `ImageSize`, a row of `Graphics[…]` (or of plots given their
+  // own `ImageSize`) is as wide as those pictures are on their own, and
+  // anything else (a plot at its default size) widens it to the full 600; no wider than 600 either way, and shrunk so the grid is at
   // most 700 tall.
   let auto_size = opts.target_width.is_none() && !opts.aspect_full;
   if auto_size {
@@ -44692,7 +44692,18 @@ pub fn graphics_grid_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         } => inner.as_ref().clone(),
         other => other.clone(),
       };
-      if !matches!(&structure, Expr::FunctionCall { name, .. } if name == "Graphics")
+      // A plot asked for its own `ImageSize` keeps that width in the row,
+      // where one left at its default widens the row to the full 600.
+      let explicit_size = matches!(
+        &structure,
+        Expr::FunctionCall { args, .. } if args.iter().any(|a| matches!(
+          a,
+          Expr::Rule { pattern, .. }
+            if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "ImageSize")
+        ))
+      );
+      if !explicit_size
+        && !matches!(&structure, Expr::FunctionCall { name, .. } if name == "Graphics")
       {
         return None;
       }
