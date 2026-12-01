@@ -3265,13 +3265,52 @@ mod matrix_form_inside_formula {
        ColumnAlignments -> Center], \u{2060}, )}], \
        Function[BoxForm`e$, MatrixForm[BoxForm`e$]]], SqrtBox[2]]"
     );
-    // A vector is a column.
+    // A vector is a column: its grid carries the column options and is
+    // tagged `Column`.
     assert_eq!(
       interpret("ToBoxes[x MatrixForm[{a, b}]]").unwrap(),
-      "RowBox[{x,  , TagBox[RowBox[{(, \u{2060}, GridBox[{{a}, {b}}, \
-       RowSpacings -> 1, ColumnSpacings -> 1, RowAlignments -> Baseline, \
-       ColumnAlignments -> Center], \u{2060}, )}], \
+      "RowBox[{x,  , TagBox[RowBox[{(, \u{2060}, TagBox[GridBox[{{a}, {b}}, \
+       RowSpacings -> 1, ColumnAlignments -> Center, \
+       ColumnAlignments -> Left], Column], \u{2060}, )}], \
        Function[BoxForm`e$, MatrixForm[BoxForm`e$]]]}]"
+    );
+  }
+
+  /// The vector cells of a 3D array are nested columns; a one-column
+  /// matrix keeps the matrix options.
+  #[test]
+  fn nested_vector_cells_and_one_column_matrix() {
+    clear_state();
+    assert_eq!(
+      interpret("ToBoxes[MatrixForm[{{{a, b}, {c, d}}}]]").unwrap(),
+      "TagBox[RowBox[{(, \u{2060}, GridBox[{{RowBox[{(, \u{2060}, \
+       TagBox[GridBox[{{a}, {b}}, RowSpacings -> 1, ColumnAlignments -> \
+       Center, ColumnAlignments -> Left], Column], \u{2060}, )}], \
+       RowBox[{(, \u{2060}, TagBox[GridBox[{{c}, {d}}, RowSpacings -> 1, \
+       ColumnAlignments -> Center, ColumnAlignments -> Left], Column], \
+       \u{2060}, )}]}}, RowSpacings -> 1, ColumnSpacings -> 1, \
+       RowAlignments -> Baseline, ColumnAlignments -> Center], \u{2060}, )}], \
+       Function[BoxForm`e$, MatrixForm[BoxForm`e$]]]"
+    );
+    assert_eq!(
+      interpret("ToBoxes[MatrixForm[{{a}, {b}}]]").unwrap(),
+      "TagBox[RowBox[{(, \u{2060}, GridBox[{{a}, {b}}, RowSpacings -> 1, \
+       ColumnSpacings -> 1, RowAlignments -> Baseline, \
+       ColumnAlignments -> Center], \u{2060}, )}], \
+       Function[BoxForm`e$, MatrixForm[BoxForm`e$]]]"
+    );
+  }
+
+  /// A ragged list is a column whose list entries keep their braces.
+  #[test]
+  fn ragged_list_is_a_column() {
+    clear_state();
+    assert_eq!(
+      interpret("ToBoxes[MatrixForm[{a, {b, c}}]]").unwrap(),
+      "TagBox[RowBox[{(, \u{2060}, TagBox[GridBox[{{a}, \
+       {RowBox[{{, RowBox[{b, ,, c}], }}]}}, RowSpacings -> 1, \
+       ColumnAlignments -> Center, ColumnAlignments -> Left], Column], \
+       \u{2060}, )}], Function[BoxForm`e$, MatrixForm[BoxForm`e$]]]"
     );
   }
 

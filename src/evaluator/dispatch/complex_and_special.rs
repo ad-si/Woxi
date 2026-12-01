@@ -4872,9 +4872,9 @@ pub fn expr_to_box_form(expr: &Expr) -> Expr {
     && name == "MatrixForm"
     && args.len() == 1
     && let Expr::List(items) = &args[0]
-    && let Some(rows) = tf_matrixform_rows(items)
+    && let Some(layout) = tf_matrixform_rows(items)
   {
-    return matrixform_template_box(&rows, &expr_to_box_form);
+    return matrixform_template_box(&layout, &expr_to_box_form);
   }
   if let Expr::FunctionCall { name, args } = expr
     && name == "TransformationFunction"
@@ -8485,21 +8485,32 @@ fn tf_matrix_grid(rows: &[Expr]) -> Expr {
   tf_box("GridBox", vec![Expr::List(grid_rows.into())])
 }
 
-/// The rows `MatrixForm` lays out for `items`: a matrix keeps its rows, a
-/// flat list becomes a column vector (one element per row). `None` for an
-/// empty or ragged list, which has no grid layout.
-fn tf_matrixform_rows(items: &[Expr]) -> Option<Vec<Expr>> {
+/// How `MatrixForm` lays out a list: the grid rows, and whether they are
+/// the one-entry rows of a column (any list that is no matrix — a vector,
+/// or a ragged list whose list entries keep their braces) rather than the
+/// rows of a matrix.
+struct MatrixFormLayout {
+  rows: Vec<Expr>,
+  column: bool,
+}
+
+/// The [`MatrixFormLayout`] of `items`: a matrix keeps its rows, any other
+/// non-empty list becomes a column (one element per row). `None` for an
+/// empty list, which has no grid layout.
+fn tf_matrixform_rows(items: &[Expr]) -> Option<MatrixFormLayout> {
   if tf_is_matrix(items) {
-    Some(items.to_vec())
-  } else if !items.is_empty()
-    && items.iter().all(|item| !matches!(item, Expr::List(_)))
-  {
-    Some(
-      items
+    Some(MatrixFormLayout {
+      rows: items.to_vec(),
+      column: false,
+    })
+  } else if !items.is_empty() {
+    Some(MatrixFormLayout {
+      rows: items
         .iter()
         .map(|item| Expr::List(vec![item.clone()].into()))
         .collect(),
-    )
+      column: true,
+    })
   } else {
     None
   }
@@ -8509,19 +8520,10 @@ fn tf_matrixform_rows(items: &[Expr]) -> Option<Vec<Expr>> {
 /// its spacing options and word joiners inside the parentheses, tagged with
 /// the function that reads it back. `cell_box` boxes each matrix entry.
 fn matrixform_template_box(
-  rows: &[Expr],
+  layout: &MatrixFormLayout,
   cell_box: &dyn Fn(&Expr) -> Expr,
 ) -> Expr {
-  let options: Vec<Expr> = [
-    ("RowSpacings", Expr::Integer(1)),
-    ("ColumnSpacings", Expr::Integer(1)),
-    ("RowAlignments", id_expr("Baseline")),
-    ("ColumnAlignments", id_expr("Center")),
-  ]
-  .into_iter()
-  .map(|(option, value)| rule_expr(id_expr(option), value))
-  .collect();
-  let grid = matrixform_grid_with(rows, &options, cell_box);
+  let grid = matrixform_grid_with(layout, true, cell_box);
   let joiner = tf_string("\u{2060}");
   let bracketed = tf_row(vec![
     tf_string("("),
@@ -8544,28 +8546,53 @@ fn matrixform_template_box(
 /// itself a list is laid out as a nested parenthesized grid rather than
 /// spelled with braces: the cells of a 3D array such as
 /// `MatrixForm[{{{a, b}, {c, d}}}]` are column vectors `(a b)ᵀ (c d)ᵀ`.
-/// `options` are appended to every grid, the nested ones included.
-fn tf_matrixform_grid(rows: &[Expr], options: &[Expr]) -> Expr {
-  matrixform_grid_with(rows, options, &tf)
+fn tf_matrixform_grid(layout: &MatrixFormLayout) -> Expr {
+  matrixform_grid_with(layout, false, &tf)
+}
+
+/// The spacing options wolframscript writes into a `MatrixForm` grid in
+/// box text: a matrix's, or a column's (whose grid is then tagged
+/// `Column`).
+fn matrixform_grid_options(column: bool) -> Vec<Expr> {
+  let options: &[(&str, Expr)] = if column {
+    &[
+      ("RowSpacings", Expr::Integer(1)),
+      ("ColumnAlignments", id_expr("Center")),
+      ("ColumnAlignments", id_expr("Left")),
+    ]
+  } else {
+    &[
+      ("RowSpacings", Expr::Integer(1)),
+      ("ColumnSpacings", Expr::Integer(1)),
+      ("RowAlignments", id_expr("Baseline")),
+      ("ColumnAlignments", id_expr("Center")),
+    ]
+  };
+  options
+    .iter()
+    .map(|(option, value)| rule_expr(id_expr(option), value.clone()))
+    .collect()
 }
 
 /// [`tf_matrixform_grid`] with each non-list cell boxed by `cell_box`
 /// (`tf` for TraditionalForm, `expr_to_box_form` for StandardForm).
+/// `box_text` adds wolframscript's grid options and word joiners, the
+/// nested grids included; a column's list entries keep their braces.
 fn matrixform_grid_with(
-  rows: &[Expr],
-  options: &[Expr],
+  layout: &MatrixFormLayout,
+  box_text: bool,
   cell_box: &dyn Fn(&Expr) -> Expr,
 ) -> Expr {
   let cell = |e: &Expr| match e {
-    Expr::List(items) => match tf_matrixform_rows(items) {
+    Expr::List(items) if !layout.column => match tf_matrixform_rows(items) {
       Some(inner) => {
         let joiner = tf_string("\u{2060}");
         let mut parts = vec![tf_string("(")];
-        if !options.is_empty() {
+        if box_text {
           parts.push(joiner.clone());
         }
-        parts.push(matrixform_grid_with(&inner, options, cell_box));
-        if !options.is_empty() {
+        parts.push(matrixform_grid_with(&inner, box_text, cell_box));
+        if box_text {
           parts.push(joiner);
         }
         parts.push(tf_string(")"));
@@ -8575,7 +8602,8 @@ fn matrixform_grid_with(
     },
     _ => cell_box(e),
   };
-  let grid_rows: Vec<Expr> = rows
+  let grid_rows: Vec<Expr> = layout
+    .rows
     .iter()
     .map(|row| {
       if let Expr::List(cells) = row {
@@ -8586,8 +8614,15 @@ fn matrixform_grid_with(
     })
     .collect();
   let mut grid_args = vec![Expr::List(grid_rows.into())];
-  grid_args.extend(options.iter().cloned());
-  tf_box("GridBox", grid_args)
+  if box_text {
+    grid_args.extend(matrixform_grid_options(layout.column));
+  }
+  let grid = tf_box("GridBox", grid_args);
+  if box_text && layout.column {
+    tf_box("TagBox", vec![grid, id_expr("Column")])
+  } else {
+    grid
+  }
 }
 
 /// Generic `head(arg, …)` rendering (unknown functions). The head is shown
@@ -9748,9 +9783,9 @@ fn tf_call(name: &str, args: &[Expr]) -> Expr {
       let dense =
         crate::functions::list_helpers_ast::densify_sparse_array(&args[0]);
       if let Expr::List(items) = dense.as_ref().unwrap_or(&args[0])
-        && let Some(rows) = tf_matrixform_rows(items)
+        && let Some(layout) = tf_matrixform_rows(items)
       {
-        matrixform_template_box(&rows, &tf)
+        matrixform_template_box(&layout, &tf)
       } else {
         tf(&args[0])
       }
@@ -9764,11 +9799,11 @@ fn tf_call(name: &str, args: &[Expr]) -> Expr {
       let dense =
         crate::functions::list_helpers_ast::densify_sparse_array(&args[0]);
       if let Expr::List(items) = dense.as_ref().unwrap_or(&args[0])
-        && let Some(rows) = tf_matrixform_rows(items)
+        && let Some(layout) = tf_matrixform_rows(items)
       {
         tf_row(vec![
           tf_string("("),
-          tf_matrixform_grid(&rows, &[]),
+          tf_matrixform_grid(&layout),
           tf_string(")"),
         ])
       } else {
