@@ -49038,10 +49038,15 @@ fn column_layout_svg(
           } else {
             // Wrap the stretched button back in its styles, innermost
             // first, and draw it as the item was drawn.
-            let restyled =
-              styles.iter().rev().fold(call("Button", stretched.clone()), |b, s| {
-                call("Style", std::iter::once(b).chain(s.iter().cloned()).collect())
-              });
+            let restyled = styles.iter().rev().fold(
+              call("Button", stretched.clone()),
+              |b, s| {
+                call(
+                  "Style",
+                  std::iter::once(b).chain(s.iter().cloned()).collect(),
+                )
+              },
+            );
             nested_layout_svg(&restyled)
               .unwrap_or_else(|| button_cell_svg(&stretched))
           };
