@@ -86681,8 +86681,8 @@ mod graphics_plot_label_layout {
     );
     assert!(svg.starts_with("<svg width=\"400\" height=\"400\""));
     let ys = line_ys(&svg);
-    let top = ys.iter().cloned().fold(f64::MAX, f64::min);
-    let bottom = ys.iter().cloned().fold(f64::MIN, f64::max);
+    let top = ys.iter().copied().fold(f64::MAX, f64::min);
+    let bottom = ys.iter().copied().fold(f64::MIN, f64::max);
     // The 25 pt padding plus an 18 pt title's band lie above the drawing.
     assert!(top > 25.0 + 18.0, "drawing top {top} overlaps the title");
     assert!(bottom <= 375.0 + 1e-6, "drawing bottom {bottom}");
