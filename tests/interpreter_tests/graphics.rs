@@ -87756,6 +87756,195 @@ mod legend_label_style {
   }
 }
 
+mod graphics_plot_label_layout {
+  use super::*;
+
+  /// The `<svg …>` picture a `PlotLabel` is typeset as, with its `y` and
+  /// `height`.
+  fn label_picture(svg: &str) -> (f64, f64) {
+    let start = svg.find("<svg x=").expect("a label picture");
+    let tag = &svg[start..start + svg[start..].find('>').unwrap()];
+    let attr = |name: &str| -> f64 {
+      tag
+        .split_once(&format!(" {name}=\""))
+        .unwrap()
+        .1
+        .split_once('"')
+        .unwrap()
+        .0
+        .parse()
+        .unwrap()
+    };
+    (attr("y"), attr("height"))
+  }
+
+  /// The font size and whether it is italic, of the `<text>` showing
+  /// `text`.
+  fn text_style(svg: &str, text: &str) -> (f64, bool) {
+    let end = svg.find(&format!(">{text}</text>")).expect("the text");
+    let start = svg[..end].rfind("<text").unwrap();
+    let tag = &svg[start..end];
+    let size = tag
+      .split_once("font-size=\"")
+      .unwrap()
+      .1
+      .split_once('"')
+      .unwrap()
+      .0
+      .parse()
+      .unwrap();
+    (size, tag.contains("font-style=\"italic\""))
+  }
+
+  /// The y coordinates, in the image, of the first `<polyline>` (the
+  /// `Line`) in a `Graphics` picture, which sits in a group translated by
+  /// the margins.
+  fn line_ys(svg: &str) -> Vec<f64> {
+    let at = svg.find("<polyline").expect("a polyline");
+    let dy: f64 =
+      svg[..at]
+        .rfind("<g transform=\"translate(")
+        .map_or(0.0, |g| {
+          svg[g..]
+            .split_once("translate(")
+            .unwrap()
+            .1
+            .split_once(')')
+            .unwrap()
+            .0
+            .split_once(',')
+            .unwrap()
+            .1
+            .parse()
+            .unwrap()
+        });
+    svg[at..]
+      .split_once("points=\"")
+      .unwrap()
+      .1
+      .split_once('"')
+      .unwrap()
+      .0
+      .split_whitespace()
+      .map(|p| dy + p.split_once(',').unwrap().1.parse::<f64>().unwrap())
+      .collect()
+  }
+
+  /// Under an explicit `ImagePadding` a `PlotLabel` takes a band of its
+  /// own above the top padding: the drawing area shrinks (keeping its
+  /// shape) instead of the title running into it.
+  #[test]
+  fn plot_label_sits_above_explicit_image_padding() {
+    let svg = export_svg(
+      "Graphics[Line[{{0, 0}, {1, 1}}], Axes -> True, \
+       PlotLabel -> Style[\"title\", 18], ImagePadding -> 25, \
+       ImageSize -> {400, 400}]",
+    );
+    assert!(svg.starts_with("<svg width=\"400\" height=\"400\""));
+    let ys = line_ys(&svg);
+    let top = ys.iter().copied().fold(f64::MAX, f64::min);
+    let bottom = ys.iter().copied().fold(f64::MIN, f64::max);
+    // The 25 pt padding plus an 18 pt title's band lie above the drawing.
+    assert!(top > 25.0 + 18.0, "drawing top {top} overlaps the title");
+    assert!(bottom <= 375.0 + 1e-6, "drawing bottom {bottom}");
+  }
+
+  /// The same holds for a `Show` combining a plot that carries the label
+  /// with further `Graphics`.
+  #[test]
+  fn show_plot_label_sits_above_explicit_image_padding() {
+    let svg = export_svg(
+      "Show[{Plot[x, {x, 0, 1}, PlotLabel -> Style[\"title\", 18], \
+       AspectRatio -> Automatic], Graphics[Circle[]]}, \
+       ImagePadding -> 25, ImageSize -> {400, 400}]",
+    );
+    let plain = export_svg(
+      "Show[{Plot[x, {x, 0, 1}, AspectRatio -> Automatic], \
+       Graphics[Circle[]]}, ImagePadding -> 25, ImageSize -> {400, 400}]",
+    );
+    let top = |svg: &str| line_ys(svg).into_iter().fold(f64::MAX, f64::min);
+    assert!(
+      top(&svg) > top(&plain) + 18.0,
+      "labeled top {} vs unlabeled {}",
+      top(&svg),
+      top(&plain)
+    );
+  }
+
+  /// A typeset `PlotLabel` picture takes its own height above the
+  /// drawing, not that height rounded up to whole lines of the default
+  /// title font.
+  #[test]
+  fn plot_label_picture_band_is_its_height() {
+    let svg = export_svg(
+      "Graphics[Line[{{0, 0}, {1, 1}}], \
+       PlotLabel -> Style[Row[{\"area = \", 1 - Pi/4}], 20], \
+       PlotRangePadding -> None, ImagePadding -> 25, \
+       ImageSize -> {400, 400}]",
+    );
+    let (y, h) = label_picture(&svg);
+    let top = line_ys(&svg).into_iter().fold(f64::MAX, f64::min);
+    assert!(
+      (top - (y + h + 25.0)).abs() < 2.0,
+      "drawing top {top}, label {y} + {h}"
+    );
+  }
+
+  /// A `Text[…]` label is running text, like a `Text` shown on its own:
+  /// its fraction is set at the reduced size of a nested one and its
+  /// single letters stay upright.
+  #[test]
+  fn text_plot_label_sets_math_inline() {
+    let text = export_svg(
+      "Graphics[Line[{{0, 0}, {1, 1}}], PlotLabel -> \
+       TraditionalForm[Text[Style[Row[{\"area = \", a, 1 - Pi/4}], 20]]]]",
+    );
+    assert_eq!(text_style(&text, "π"), (15.0, false));
+    assert_eq!(text_style(&text, "a"), (20.0, false));
+    let math = export_svg(
+      "Graphics[Line[{{0, 0}, {1, 1}}], PlotLabel -> \
+       Style[Row[{\"area = \", a, 1 - Pi/4}], 20]]",
+    );
+    assert_eq!(text_style(&math, "π"), (20.0, false));
+    assert_eq!(text_style(&math, "a"), (20.0, true));
+  }
+
+  /// Bold text in a typeset label advances by the wider bold glyphs, so
+  /// the parts after it do not run into it.
+  #[test]
+  fn bold_label_text_is_measured_bold() {
+    let width = |code: &str| {
+      let svg = export_svg(code);
+      let start = svg.find("<svg x=").unwrap();
+      svg[start..]
+        .split_once(" width=\"")
+        .unwrap()
+        .1
+        .split_once('"')
+        .unwrap()
+        .0
+        .parse::<f64>()
+        .unwrap()
+    };
+    let plain = width(
+      "Graphics[Line[{{0, 0}, {1, 1}}], PlotLabel -> \
+       Style[Row[{\"a long caption = \", 1 - Pi/4}], 20]]",
+    );
+    let bold = width(
+      "Graphics[Line[{{0, 0}, {1, 1}}], PlotLabel -> \
+       Style[Row[{\"a long caption = \", 1 - Pi/4}], 20, Bold]]",
+    );
+    assert!(bold > plain + 5.0, "bold {bold} vs plain {plain}");
+    // An explicit plain weight inside bold text keeps the plain advance.
+    let inner_plain = width(
+      "Graphics[Line[{{0, 0}, {1, 1}}], PlotLabel -> Style[Row[{\
+       Style[\"a long caption = \", FontWeight -> Plain], 1 - Pi/4}], 20, \
+       Bold]]",
+    );
+    assert!(inner_plain < bold, "{inner_plain} vs {bold}");
+  }
+}
+
 #[test]
 fn letterboxed_graphics_with_axes_clip_at_their_own_image_edge() {
   // Regression: a picture with axes (`PlotRangeClipping -> False`) whose
