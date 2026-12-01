@@ -973,12 +973,10 @@ fn line_draw_bounds(
               // screen.
               first_front = first_front.min(k);
             }
+          } else if at_end {
+            end_slot = end_slot.max(k + 1);
           } else {
-            if at_end {
-              end_slot = end_slot.max(k + 1);
-            } else {
-              slot = slot.max(k + 1);
-            }
+            slot = slot.max(k + 1);
           }
         }
       }
