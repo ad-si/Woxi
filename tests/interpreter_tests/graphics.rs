@@ -13327,6 +13327,22 @@ mod plot3d {
       insta::assert_snapshot!(export_svg("Graphics3D[Sphere[]]"));
     }
 
+    // Regression: a `BaseStyle` holding a rule used to leave the content
+    // wrapped in the `Style` the drawing applies.
+    #[test]
+    fn graphics3d_base_style_keeps_the_content() {
+      assert_eq!(
+        interpret(
+          "g = Graphics3D[Sphere[], \
+           BaseStyle -> {Graphics3DBoxOptions -> {}}, Boxed -> False]; \
+           List @@ g"
+        )
+        .unwrap(),
+        "{Sphere[{0, 0, 0}], BaseStyle -> {Graphics3DBoxOptions -> {}}, \
+         Boxed -> False}"
+      );
+    }
+
     // Regression: `BSplineCurve[…, SplineDegree -> k]` and `Tube[BSplineCurve[…,
     // SplineDegree -> k], r]` used to ignore SplineDegree and always render a
     // cubic (degree-3) spline, as spotted in the "Chain Mail" Demonstration,
@@ -22383,6 +22399,24 @@ mod plot3d {
       assert!(n > 12, "expected refined samples around the well, got {n}");
     }
 
+    /// A bend at a sample refines the stretches on both sides of it. Only
+    /// the stretch before it was split, so where a sigmoid leaves its flat
+    /// foot the stretch after the knee (whose far end lies on the straight
+    /// flank) stayed one long segment of the initial grid: a visible corner.
+    #[test]
+    fn plot_refines_both_sides_of_a_bend() {
+      let gap: f64 = interpret(
+        "xs = First[Cases[Plot[4/(1 + Exp[0.5 (8 - x)]), {x, 0, 200}, \
+         PlotRange -> {{0, 30}, {0, 5}}], Line[p_] :> p[[All, 1]], \
+         Infinity]]; Max[Differences[Select[xs, # < 16 &]]]",
+      )
+      .unwrap()
+      .parse()
+      .unwrap();
+      // The 50-point grid on {0, 200} is 4.08 apart.
+      assert!(gap < 2.0, "expected the knee refined, got a gap of {gap}");
+    }
+
     #[test]
     fn plot_points_default_50() {
       // WL's default is PlotPoints -> 50 (refined adaptively from there).
@@ -28927,6 +28961,65 @@ ParametricPlot[f[t], {t, 0, 1}]]",
   mod charts {
     use super::*;
 
+    /// A chart label holding a picture — a bare `Image`, or an `Image`
+    /// stacked over rotated text in a `Column` (a flag over a country
+    /// name) — is typeset as a whole under its bar, and the image grows to
+    /// make room for it.
+    #[test]
+    fn bar_chart_picture_labels() {
+      let svg = export_svg(
+        "img = Image[{{0, 1}, {1, 0}}]; BarChart[{1, 2}, ChartLabels -> \
+         {Column[{img, Rotate[Text[Style[\"abcdefgh\", 12]], 90 Degree]}, \
+         Alignment -> {Center, Top}], img}]",
+      );
+      // Each label is one picture, scaled from points to render units.
+      assert_eq!(svg.matches(") scale(10.000)\"><svg").count(), 2, "{svg}");
+      assert_eq!(svg.matches("<image").count(), 2, "{svg}");
+      assert!(svg.contains(">abcdefgh</text>"), "{svg}");
+      assert!(svg.contains("rotate(-90"), "{svg}");
+      assert!(!svg.contains("<?xml"), "{svg}");
+      let height = |svg: &str| -> f64 {
+        let h = svg.split("height=\"").nth(1).unwrap();
+        h[..h.find('"').unwrap()].parse().unwrap()
+      };
+      let plain = export_svg("BarChart[{1, 2}, ChartLabels -> {\"a\", \"b\"}]");
+      assert!(height(&svg) > height(&plain) + 40.0, "{svg}");
+    }
+
+    /// A `Rotate[label, θ]` in a `LabelingFunction` result tilts each
+    /// value label, and a tilted label over the tallest bar gets room at
+    /// the top of the image.
+    #[test]
+    fn bar_chart_rotated_value_labels() {
+      let svg = export_svg(
+        "BarChart[{1, 3}, LabelingFunction -> \
+         (Placed[Rotate[Row[{\"$\", #}], 45 Degree], Above] &)]",
+      );
+      for label in ["$1", "$3"] {
+        let text = svg
+          .split("<text")
+          .find(|t| t.contains(&format!(">{label}</text>")))
+          .unwrap_or_else(|| panic!("label {label}: {svg}"));
+        assert!(text.contains("transform=\"rotate(-45.0,"), "{text}");
+      }
+      let upright = export_svg(
+        "BarChart[{1, 3}, LabelingFunction -> (Placed[Row[{\"$\", #}], Above] &)]",
+      );
+      assert!(!upright.contains("rotate(-45.0"), "{upright}");
+      // The plotting area starts lower to leave the tilted label room.
+      let first_bar_top = |svg: &str| -> f64 {
+        svg
+          .split("<rect")
+          .filter_map(|r| {
+            let y = r.split(" y=\"").nth(1)?;
+            y[..y.find('"')?].parse::<f64>().ok()
+          })
+          .filter(|y| *y > 0.0)
+          .fold(f64::INFINITY, f64::min)
+      };
+      assert!(first_bar_top(&svg) > first_bar_top(&upright), "{svg}");
+    }
+
     /// `Style[label, Italic]` slants a chart label, upright or rotated, and
     /// combines with `Bold`; the slant used to be dropped.
     #[test]
@@ -32601,14 +32694,15 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         lines(&format!("{away}, Axes -> True]")),
         lines(&format!("{away}]"))
       );
-      // The axis lines come before (under) the arrows. (Without a frame
-      // the plot is drawn as a `Graphics` with ordinary axes instead.)
+      // Without a frame the plot is drawn the way `Graphics` draws axes:
+      // the arrows first, the axis lines in front of them.
       let svg = export_svg(
-        "VectorPlot[{1, y - x}, {x, -3, 3}, {y, -2, 2}, Axes -> True]",
+        "VectorPlot[{1, y - x}, {x, -3, 3}, {y, -2, 2}, Axes -> True, \
+         Frame -> False]",
       );
       let first_line = svg.find("<line").unwrap();
-      let first_arrow = svg.find("vectors").unwrap();
-      assert!(first_line < first_arrow, "{svg}");
+      let first_arrow = svg.find("<polygon").unwrap();
+      assert!(first_arrow < first_line, "{svg}");
     }
 
     /// `MaxRecursion -> 0` evaluates only the initial `PlotPoints` grid,
@@ -34839,61 +34933,69 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       clear_state();
       // Regression: a spatial `PlotRange` narrower than the domain was
       // only reported, while the arrows were still laid out over the whole
-      // domain and drawn far outside the window. As in Wolfram, the arrows
-      // fill the window exactly as if it were the domain.
-      let centers = |code: &str| {
-        interpret(&format!(
-          "Round[Cases[{code}[[1]], (Line | Arrow)[p_] :> Mean[p], \
-             Infinity], 10^-6]"
-        ))
-        .unwrap()
-      };
-      let windowed = centers(
-        "VectorPlot[{1, y}, {x, 0, 3}, {y, 30, 100}, VectorPoints -> 5, \
-           PlotRange -> {{0, 3}, {40, 80}}]",
-      );
+      // domain at the domain's density and drawn far outside the window.
+      // As in Wolfram, the lattice still spans the domain, but it is as
+      // dense as the window's shape asks for, and only its points inside
+      // the window are drawn.
       assert_eq!(
-        windowed,
-        centers(
-          "VectorPlot[{1, y}, {x, 0, 3}, {y, 40, 80}, VectorPoints -> 5, \
-             PlotRange -> {{0, 3}, {40, 80}}]"
+        interpret(
+          "Round[10^6 MinMax[Cases[VectorPlot[{1, y}, {x, 0, 3}, \
+             {y, 30, 100}, VectorPoints -> 5, \
+             PlotRange -> {Automatic, {40, 80}}][[1]], \
+             Arrow[p_] :> Mean[p][[2]], Infinity]]]"
         )
+        .unwrap(),
+        "{44215390, 78856406}"
       );
       assert_eq!(
         interpret(
-          "MinMax[Cases[VectorPlot[{1, y}, {x, 0, 3}, {y, 30, 100}, \
-             VectorPoints -> 5, PlotRange -> {Automatic, {40, 80}}][[1]], \
-             Arrow[p_] :> Mean[p][[2]], Infinity]]"
+          "Round[10^4 Sort[Cases[VectorPlot[{1, y}, {x, 0, 3}, \
+             {y, 30, 100}, VectorPoints -> 5, \
+             PlotRange -> {{1, 2}, {40, 80}}][[1]], \
+             Arrow[p_] :> Mean[p], Infinity]]]"
         )
         .unwrap(),
-        // The explicit y window is left unpadded while the automatic x
-        // range keeps its `Scaled[0.02]`, so the data rectangle is taller
-        // than wide and the lattice runs along y.
-        "{44., 76.}"
+        "{{12000, 546077}, {15000, 753923}, {18000, 546077}}"
+      );
+      assert_eq!(
+        interpret(
+          "Round[10^4 Sort[Cases[VectorPlot[{1, 1}, {x, 0, 10}, \
+             {y, 0, 10}, VectorPoints -> 5, \
+             PlotRange -> {{0, 5}, Automatic}][[1]], \
+             Arrow[p_] :> Mean[p], Infinity]]]"
+        )
+        .unwrap(),
+        "{{10000, 15359}, {10000, 84641}, {20000, 50000}, {30000, 15359}, \
+         {30000, 84641}, {40000, 50000}, {50000, 15359}, {50000, 84641}}"
       );
       // A window wider than the domain keeps the domain's layout.
       assert_eq!(
-        centers(
-          "VectorPlot[{1, y}, {x, 0, 1}, {y, 0, 1}, VectorPoints -> 4, \
-             PlotRange -> {{-1, 2}, {-1, 2}}]"
-        ),
-        centers("VectorPlot[{1, y}, {x, 0, 1}, {y, 0, 1}, VectorPoints -> 4]")
+        interpret(
+          "c[g_] := Round[10^4 Sort[Cases[g[[1]], (Line | Arrow)[p_] :> \
+             Mean[p], Infinity]]]; \
+           c[VectorPlot[{1, y}, {x, 0, 1}, {y, 0, 1}, VectorPoints -> 4, \
+             PlotRange -> {{-1, 2}, {-1, 2}}]] == \
+           c[VectorPlot[{1, y}, {x, 0, 1}, {y, 0, 1}, VectorPoints -> 4]]"
+        )
+        .unwrap(),
+        "True"
       );
     }
 
     #[test]
     fn vector_plot_zero_arrowheads_draw_segments() {
-      // Regression: `VectorStyle -> Arrowheads[0]` still drew full arrows;
-      // headless arrows are plain segments, as with "Segment".
+      // Regression: `VectorStyle -> Arrowheads[0]` still drew full arrows.
+      // Wolfram keeps the `Arrow`s and gives each `Arrowheads[0]`.
       assert_eq!(
         interpret(
           "g = VectorPlot[{1, y}, {x, 0, 1}, {y, 0, 1}, VectorPoints -> 4, \
              VectorStyle -> Arrowheads[0]]; \
            {Length[Cases[g[[1]], _Line, Infinity]], \
-            Length[Cases[g[[1]], _Arrow, Infinity]]}"
+            Length[Cases[g[[1]], _Arrow, Infinity]], \
+            Union[Cases[g[[1]], _Arrowheads, Infinity]]}"
         )
         .unwrap(),
-        "{18, 0}"
+        "{0, 18, {Arrowheads[0]}}"
       );
     }
 
@@ -34901,15 +35003,17 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     fn vector_plot_per_field_style_list_applies_to_single_field() {
       // Regression: a per-field `VectorStyle -> {{color, Arrowheads[0]}}`
       // was not unwrapped for a single field, so its arrows kept heads.
+      // Wolfram keeps the `Arrow`s, each under `Arrowheads[0]`.
       assert_eq!(
         interpret(
           "g = VectorPlot[{1, y}, {x, 0, 1}, {y, 0, 1}, VectorPoints -> 4, \
              VectorStyle -> {{Black, Arrowheads[0]}}]; \
            {Length[Cases[g[[1]], _Line, Infinity]], \
-            Length[Cases[g[[1]], _Arrow, Infinity]]}"
+            Length[Cases[g[[1]], _Arrow, Infinity]], \
+            Union[Cases[g[[1]], _Arrowheads, Infinity]]}"
         )
         .unwrap(),
-        "{18, 0}"
+        "{0, 18, {Arrowheads[0]}}"
       );
     }
 
@@ -34924,7 +35028,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
              PlotRange -> {{0, 10}, {0, 10}}], PlotRangePadding]"
         )
         .unwrap(),
-        "{PlotRangePadding -> {{None, None}, {None, None}}}"
+        "{PlotRangePadding -> {{0, 0}, {0, 0}}}"
       );
       assert_eq!(
         interpret(
@@ -34932,7 +35036,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
              PlotRange -> {All, {0, 5}}], PlotRangePadding]"
         )
         .unwrap(),
-        "{PlotRangePadding -> {{Scaled[0.02], Scaled[0.02]}, {None, None}}}"
+        "{PlotRangePadding -> {{Scaled[0.02], Scaled[0.02]}, {0, 0}}}"
       );
       assert_eq!(
         interpret(
