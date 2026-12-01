@@ -36768,6 +36768,47 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     }
 
     #[test]
+    fn field_plot_column_plot_label_lines_are_flush_left() {
+      // Regression: each line of a `Column` title was centered on its own;
+      // a `Column` sets its items flush left (unless it asks otherwise),
+      // the block as a whole centered over the plot.
+      let anchor_of = |svg: &str, label: &str| -> (String, f64) {
+        let end = svg.find(&format!(">{label}</text>")).unwrap();
+        let tag = &svg[svg[..end].rfind("<text").unwrap()..end];
+        let attr = |name: &str| -> String {
+          let a = tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+          tag[a..a + tag[a..].find('"').unwrap()].to_string()
+        };
+        (attr("text-anchor"), attr("x").parse().unwrap())
+      };
+      for head in ["ArrayPlot[{{0, 1}, {1, 0}}", "MatrixPlot[{{0, 1}, {1, 0}}"]
+      {
+        let svg = export_svg(&format!(
+          "{head}, PlotLabel -> Column[{{\"ab\", Row[{{\"a longer line \", 3}}]}}]]"
+        ));
+        let (a1, x1) = anchor_of(&svg, "ab");
+        let (a2, x2) = anchor_of(&svg, "a longer line 3");
+        assert_eq!((a1.as_str(), a2.as_str()), ("start", "start"), "{svg}");
+        assert_eq!(x1, x2, "{svg}");
+        // The block is centered: its left edge is inside the picture.
+        assert!(x1 > 0.0, "{svg}");
+        // `Column[…, Center]` still centers each line.
+        let svg = export_svg(&format!(
+          "{head}, PlotLabel -> Column[{{\"ab\", \"a longer line\"}}, Center]]"
+        ));
+        assert_eq!(anchor_of(&svg, "ab").0, "middle", "{svg}");
+      }
+      let svg = export_svg(
+        "DensityPlot[x y, {x, 0, 1}, {y, 0, 1}, \
+         PlotLabel -> Column[{\"top\", \"a much longer bottom\"}]]",
+      );
+      let (a1, x1) = anchor_of(&svg, "top");
+      let (a2, x2) = anchor_of(&svg, "a much longer bottom");
+      assert_eq!((a1.as_str(), a2.as_str()), ("start", "start"), "{svg}");
+      assert_eq!(x1, x2, "{svg}");
+    }
+
+    #[test]
     fn array_plot_plot_label_keeps_runs_of_spaces() {
       // Regression: SVG collapses whitespace unless told otherwise, which
       // squashed labels that are spaced out with padding.

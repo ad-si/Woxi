@@ -134,21 +134,67 @@ fn parse_field_plot_label(
     // A `Column[…]`/`Grid[…]` title stacks its items as separate lines,
     // the same way the generic `Graphics` label pass sets them.
     let lines = crate::functions::graphics::expr_to_svg_markup_lines(&inner);
+    let alignment =
+      crate::functions::chart::column_line_alignment(peel_label_style(&inner));
     Some(Some(FieldPlotLabel {
       lines,
       size,
       framed,
+      alignment,
     }))
   })?
 }
 
 /// A field plot's `PlotLabel`: its lines of SVG text markup, top to bottom,
 /// the font size of an outermost `Style`, if any, and whether a `Framed`
-/// boxes it.
+/// boxes it, and how its lines line up: a `Column` title sets them flush
+/// left (unless it asks otherwise), the block as a whole centered.
 struct FieldPlotLabel {
   lines: Vec<String>,
   size: Option<f64>,
   framed: bool,
+  alignment: crate::functions::graphics::ColumnAlignment,
+}
+
+impl FieldPlotLabel {
+  /// The `text-anchor` and `x` each line of the label is drawn at, for a
+  /// label centered on `cx` whose lines are set at `font_pt` points, with
+  /// `scale` drawing units per point.
+  fn line_anchor(
+    &self,
+    cx: f64,
+    font_pt: f64,
+    scale: f64,
+  ) -> (&'static str, f64) {
+    use crate::functions::graphics::ColumnAlignment;
+    if self.lines.len() < 2 || self.alignment == ColumnAlignment::Center {
+      return ("middle", cx);
+    }
+    let widest = self
+      .lines
+      .iter()
+      .map(|l| crate::functions::plot_padding::text_width(l, font_pt))
+      .fold(0.0, f64::max)
+      * scale;
+    (
+      self.alignment.text_anchor(),
+      self.alignment.anchor_x(cx, widest),
+    )
+  }
+}
+
+/// The content of a title wrapped in `Style[…]` (possibly nested), whose
+/// directives leave the layout of the lines alone.
+fn peel_label_style(value: &Expr) -> &Expr {
+  match value {
+    Expr::FunctionCall { name, args }
+      if crate::functions::graphics::is_style_wrapper(name)
+        && !args.is_empty() =>
+    {
+      peel_label_style(&args[0])
+    }
+    _ => value,
+  }
 }
 
 /// Framed's margin between a boxed title and its border, in points.
@@ -252,10 +298,11 @@ fn inject_field_plot_label(
       crate::functions::graphics::theme().framed_border,
     ));
   }
+  let (anchor, x) = label.line_anchor(cx, pt, sf);
   for (i, label) in lines.iter().enumerate() {
     let y = y_last - (first - i as f64) * line_h;
     svg.push_str(&format!(
-      "<text x=\"{cx:.1}\" y=\"{y:.1}\" text-anchor=\"middle\" \
+      "<text x=\"{x:.1}\" y=\"{y:.1}\" text-anchor=\"{anchor}\" \
        font-family=\"sans-serif\" font-size=\"{font:.0}\" fill=\"{fill}\">{label}</text>\n",
       fill = crate::functions::graphics::theme().plot_label_fill,
     ));
@@ -11028,12 +11075,12 @@ fn with_plot_label_above(svg: &str, label: &FieldPlotLabel) -> String {
     svg.trim(),
   );
   let top = (gutter - extra) / 2.0;
-  for (i, label) in lines.iter().enumerate() {
+  let (anchor, x) = label.line_anchor(w / 2.0, font, 1.0);
+  for (i, line) in lines.iter().enumerate() {
     out.push_str(&format!(
-      "<text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\" \
+      "<text x=\"{x:.1}\" y=\"{:.1}\" text-anchor=\"{anchor}\" \
        dominant-baseline=\"central\" font-family=\"sans-serif\" \
-       font-size=\"{font}\" fill=\"{fill}\" xml:space=\"preserve\">{label}</text>\n",
-      w / 2.0,
+       font-size=\"{font}\" fill=\"{fill}\" xml:space=\"preserve\">{line}</text>\n",
       top + i as f64 * line_h,
     ));
   }
