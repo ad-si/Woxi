@@ -617,7 +617,7 @@ pub fn extract_part_ast(
 /// Part 3 of a one-dimensional `InterpolatingFunction` is its list of grid
 /// coordinates in the Wolfram Language's layout (`f[[3, 1]]` is the grid of
 /// sample points, the common idiom for the steps `NDSolve` took). Woxi keeps
-/// the samples as `InterpolatingFunction[domain, {{x, y}, …}, order]`, so
+/// the samples as `{x, y}` pairs or `{{x}, y, y'}` rows, so
 /// that part is read through the function's "Coordinates" property.
 fn interpolating_function_coordinates_part(
   expr: &Expr,

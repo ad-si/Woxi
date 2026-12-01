@@ -818,6 +818,21 @@ pub fn dispatch_calculus_functions(
         err => err,
       });
     }
+    // `Interpolation[data, x, opts…]` builds the interpolation of `data`
+    // and evaluates it at `x`.
+    "Interpolation" if args.len() >= 2 && !crate::syntax::is_rule_expr(&args[1]) => {
+      let mut fn_args = vec![args[0].clone()];
+      fn_args.extend(args[2..].iter().cloned());
+      let function =
+        match crate::functions::ode_ast::interpolation_ast(&fn_args, name) {
+          Ok(f) => f,
+          Err(e) => return Some(Err(e)),
+        };
+      return Some(evaluate_expr_to_expr(&Expr::CurriedCall {
+        func: Box::new(function),
+        args: vec![args[1].clone()],
+      }));
+    }
     "Interpolation" | "ListInterpolation" if !args.is_empty() => {
       return Some(crate::functions::ode_ast::interpolation_ast(args, name));
     }

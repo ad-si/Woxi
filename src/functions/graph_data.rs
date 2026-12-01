@@ -49,10 +49,12 @@ enum GraphSpec {
 }
 
 /// Indexed family members carried as tables: the spec's `InputForm`, the
-/// vertex count, the 1-based edge list and the Knowledgebase embedding.
-static TABULATED_GRAPHS: &[(&str, usize, &[(usize, usize)], &[(f64, f64)])] =
-  &[(
+/// readable name, the vertex count, the 1-based edge list and the
+/// Knowledgebase embedding (as `InputForm`).
+static TABULATED_GRAPHS: &[(&str, &str, usize, &[(usize, usize)], &str)] = &[
+  (
     r#"{"Configuration", {{9, 3}, 1}}"#,
+    "(9,3)\u{2010}configuration graph 1",
     9,
     &[
       (1, 5),
@@ -74,34 +76,187 @@ static TABULATED_GRAPHS: &[(&str, usize, &[(usize, usize)], &[(f64, f64)])] =
       (6, 9),
       (7, 9),
     ],
-    &[
-      (0.0, 0.0),
-      (0.5, 0.8660254037844386),
-      (0.5, 0.20444086553483132),
-      (1.0, 0.0),
-      (0.19098300562505255, 0.33079226912480375),
-      (0.5729490168751576, 0.33079226912480375),
-      (0.6909830056250525, 0.535233134659635),
-      (0.6180339887498949, 0.0),
-      (0.42705098312484235, 0.33079226912480375),
-    ],
-  )];
+    "{{0, 0}, {1/2, Sqrt[3]/2}, {1/2, (-2*Sqrt[3] + Sqrt[15])/2}, {1, 0}, \
+     {(3 - Sqrt[5])/4, (3*Sqrt[3] - Sqrt[15])/4}, \
+     {(3*(3 - Sqrt[5]))/4, (3*Sqrt[3] - Sqrt[15])/4}, \
+     {(5 - Sqrt[5])/4, (-Sqrt[3] + Sqrt[15])/4}, {(-1 + Sqrt[5])/2, 0}, \
+     {(-5 + 3*Sqrt[5])/4, (3*Sqrt[3] - Sqrt[15])/4}}",
+  ),
+  // The smallest barbell is numbered differently from the rest of the
+  // family: its cliques are {1, 3, 5} and {2, 4, 6}, bridged by 1-6.
+  (
+    r#"{"Barbell", 3}"#,
+    "3\u{2010}barbell graph",
+    6,
+    &[(1, 3), (1, 5), (1, 6), (2, 4), (2, 6), (3, 5), (4, 6)],
+    "{{-1/2, 0}, {2, -1/2*Sqrt[3]}, {-2, Sqrt[3]/2}, {2, Sqrt[3]/2}, \
+     {-2, -1/2*Sqrt[3]}, {1/2, 0}}",
+  ),
+];
 
-/// The Knowledgebase embeddings of named entities (`"VertexCoordinates"`
-/// and the `VertexCoordinates` option of `GraphData[name]`).
-static SPECIAL_COORDINATES: &[(&str, &[(f64, f64)])] = &[(
-  "BislitCube",
-  &[
-    (0.0, 1.0),
-    (0.0, 0.0),
-    (-0.5, 1.5),
-    (-0.5, 0.5),
-    (1.0, 1.0),
-    (1.0, 0.0),
-    (0.5, 1.5),
-    (0.5, 0.5),
-  ],
-)];
+/// The Knowledgebase embeddings (as `InputForm`) of named entities and of
+/// the family members whose stored form differs from their family's rule
+/// in `coordinates` (a different layout, or the same points written in
+/// other radicals), keyed by the canonical spec's `InputForm` (a name for
+/// a named entity).
+static KB_COORDINATES: &[(&str, &str)] = &[
+  (
+    "BislitCube",
+    "{{0, 1}, {0, 0}, {-1/2, 3/2}, {-1/2, 1/2}, {1, 1}, {1, 0}, {1/2, 3/2}, \
+     {1/2, 1/2}}",
+  ),
+  (r#"{"Complete", 1}"#, "{{0, 0}}"),
+  (
+    r#"{"Complete", 4}"#,
+    "{{-1/2*Sqrt[3], -1/2}, {Sqrt[3]/2, -1/2}, {0, 1}, {0, 0}}",
+  ),
+  (
+    r#"{"Complete", 5}"#,
+    "{{Sqrt[5/8 - Sqrt[5]/8], (-1 - Sqrt[5])/4}, \
+     {Sqrt[5/8 + Sqrt[5]/8], (-1 + Sqrt[5])/4}, {0, 1}, \
+     {-1/2*Sqrt[(5 + Sqrt[5])/2], (-1 + Sqrt[5])/4}, \
+     {-Sqrt[5/8 - Sqrt[5]/8], (-1 - Sqrt[5])/4}}",
+  ),
+  (
+    r#"{"Complete", 6}"#,
+    "{{-1/2, -1/2*Sqrt[3]}, {1/2, -1/2*Sqrt[3]}, {1, 0}, {1/2, Sqrt[3]/2}, \
+     {-1/2, Sqrt[3]/2}, {-1, 0}}",
+  ),
+  (
+    r#"{"Complete", 10}"#,
+    "{{(-1 + Sqrt[5])/4, -1/2*Sqrt[(5 + Sqrt[5])/2]}, \
+     {(1 + Sqrt[5])/4, Root[5 - 20*#1^2 + 16*#1^4 & , 2, 0]}, {1, 0}, \
+     {(1 + Sqrt[5])/4, Sqrt[5/8 - Sqrt[5]/8]}, \
+     {(-1 + Sqrt[5])/4, Sqrt[5/8 + Sqrt[5]/8]}, \
+     {(1 - Sqrt[5])/4, Sqrt[5/8 + Sqrt[5]/8]}, \
+     {(-1 - Sqrt[5])/4, Sqrt[5/8 - Sqrt[5]/8]}, {-1, 0}, \
+     {(-1 - Sqrt[5])/4, Root[5 - 20*#1^2 + 16*#1^4 & , 2, 0]}, \
+     {(1 - Sqrt[5])/4, -1/2*Sqrt[(5 + Sqrt[5])/2]}}",
+  ),
+  (
+    r#"{"Complete", 12}"#,
+    "{{Sqrt[2 - Sqrt[3]]/2, -1/2*Sqrt[2 + Sqrt[3]]}, \
+     {1/Sqrt[2], -(1/Sqrt[2])}, {Sqrt[2 + Sqrt[3]]/2, (Sqrt[2] - Sqrt[6])/4}, \
+     {Sqrt[2 + Sqrt[3]]/2, Sqrt[2 - Sqrt[3]]/2}, {1/Sqrt[2], 1/Sqrt[2]}, \
+     {Sqrt[2 - Sqrt[3]]/2, Sqrt[2 + Sqrt[3]]/2}, \
+     {(Sqrt[2] - Sqrt[6])/4, Sqrt[2 + Sqrt[3]]/2}, \
+     {-(1/Sqrt[2]), 1/Sqrt[2]}, {-1/2*Sqrt[2 + Sqrt[3]], Sqrt[2 - Sqrt[3]]/2}, \
+     {-1/2*Sqrt[2 + Sqrt[3]], (Sqrt[2] - Sqrt[6])/4}, \
+     {-(1/Sqrt[2]), -(1/Sqrt[2])}, \
+     {(Sqrt[2] - Sqrt[6])/4, -1/2*Sqrt[2 + Sqrt[3]]}}",
+  ),
+  (
+    r#"{"Barbell", 5}"#,
+    "{{(-7 + Sqrt[5])/4, Sqrt[5/8 + Sqrt[5]/8]}, \
+     {(-7 - Sqrt[5])/4, Sqrt[5/8 - Sqrt[5]/8]}, \
+     {(-7 - Sqrt[5])/4, Root[5 - 20*#1^2 + 16*#1^4 & , 2, 0]}, \
+     {(-7 + Sqrt[5])/4, -1/2*Sqrt[(5 + Sqrt[5])/2]}, {-1/2, 0}, \
+     {(7 - Sqrt[5])/4, -1/2*Sqrt[(5 + Sqrt[5])/2]}, \
+     {(7 + Sqrt[5])/4, Root[5 - 20*#1^2 + 16*#1^4 & , 2, 0]}, \
+     {(7 + Sqrt[5])/4, Sqrt[5/8 - Sqrt[5]/8]}, \
+     {(7 - Sqrt[5])/4, Sqrt[5/8 + Sqrt[5]/8]}, {1/2, 0}}",
+  ),
+  (
+    r#"{"Barbell", 10}"#,
+    "{{(-5 + Sqrt[5])/4, Sqrt[5/8 - Sqrt[5]/8]}, \
+     {(-7 + Sqrt[5])/4, Sqrt[5/8 + Sqrt[5]/8]}, \
+     {(-5 - Sqrt[5])/4, Sqrt[5/8 + Sqrt[5]/8]}, \
+     {(-7 - Sqrt[5])/4, Sqrt[5/8 - Sqrt[5]/8]}, {-5/2, 0}, \
+     {(-7 - Sqrt[5])/4, Root[5 - 20*#1^2 + 16*#1^4 & , 2, 0]}, \
+     {(-5 - Sqrt[5])/4, -1/2*Sqrt[(5 + Sqrt[5])/2]}, \
+     {(-7 + Sqrt[5])/4, -1/2*Sqrt[(5 + Sqrt[5])/2]}, \
+     {(-5 + Sqrt[5])/4, Root[5 - 20*#1^2 + 16*#1^4 & , 2, 0]}, {-1/2, 0}, \
+     {(5 - Sqrt[5])/4, Root[5 - 20*#1^2 + 16*#1^4 & , 2, 0]}, \
+     {(7 - Sqrt[5])/4, -1/2*Sqrt[(5 + Sqrt[5])/2]}, \
+     {(5 + Sqrt[5])/4, -1/2*Sqrt[(5 + Sqrt[5])/2]}, \
+     {(7 + Sqrt[5])/4, Root[5 - 20*#1^2 + 16*#1^4 & , 2, 0]}, {5/2, 0}, \
+     {(7 + Sqrt[5])/4, Sqrt[5/8 - Sqrt[5]/8]}, \
+     {(5 + Sqrt[5])/4, Sqrt[5/8 + Sqrt[5]/8]}, \
+     {(7 - Sqrt[5])/4, Sqrt[5/8 + Sqrt[5]/8]}, \
+     {(5 - Sqrt[5])/4, Sqrt[5/8 - Sqrt[5]/8]}, {1/2, 0}}",
+  ),
+  (
+    r#"{"Barbell", 12}"#,
+    "{{(-3 + Sqrt[3])/2, 1/2}, {-1, Sqrt[3]/2}, {-3/2, 1}, {-2, Sqrt[3]/2}, \
+     {(-3 - Sqrt[3])/2, 1/2}, {-5/2, 0}, {(-3 - Sqrt[3])/2, -1/2}, \
+     {-2, -1/2*Sqrt[3]}, {-3/2, -1}, {-1, -1/2*Sqrt[3]}, \
+     {(-3 + Sqrt[3])/2, -1/2}, {-1/2, 0}, {(3 - Sqrt[3])/2, -1/2}, \
+     {1, -1/2*Sqrt[3]}, {3/2, -1}, {2, -1/2*Sqrt[3]}, \
+     {(3 + Sqrt[3])/2, -1/2}, {5/2, 0}, {(3 + Sqrt[3])/2, 1/2}, \
+     {2, Sqrt[3]/2}, {3/2, 1}, {1, Sqrt[3]/2}, {(3 - Sqrt[3])/2, 1/2}, \
+     {1/2, 0}}",
+  ),
+  (
+    r#"{"CompleteBipartite", {2, 3}}"#,
+    "{{0, -1/2}, {0, 1/2}, {1, -1}, {1, 0}, {1, 1}}",
+  ),
+  (
+    r#"{"CompleteBipartite", {2, 4}}"#,
+    "{{0, -1/2}, {0, 1/2}, {1, -3/2}, {1, -1/2}, {1, 1/2}, {1, 3/2}}",
+  ),
+  (
+    r#"{"CompleteBipartite", {2, 5}}"#,
+    "{{0, -1/2}, {0, 1/2}, {1, -2}, {1, -1}, {1, 0}, {1, 1}, {1, 2}}",
+  ),
+  (
+    r#"{"CompleteBipartite", {3, 4}}"#,
+    "{{1., -1.}, {1., 0.}, {1., 1.}, {2., -1.5}, {2., -0.5}, {2., 0.5}, \
+     {2., 1.5}}",
+  ),
+  (
+    r#"{"CompleteBipartite", {4, 5}}"#,
+    "{{0, -3/2}, {0, -1/2}, {0, 1/2}, {0, 3/2}, {1, -2}, {1, -1}, {1, 0}, \
+     {1, 1}, {1, 2}}",
+  ),
+  (
+    r#"{"Circulant", {6, {1, 2}}}"#,
+    "{{Sqrt[3]/2, -1/2}, {0, 1}, {-1/2*Sqrt[3], -1/2}, {Sqrt[3]/8, 1/8}, \
+     {0, -1/4}, {-1/8*Sqrt[3], 1/8}}",
+  ),
+  (
+    r#"{"Circulant", {7, {1, 2}}}"#,
+    "{{Cos[Pi/14], -Sin[Pi/14]}, {Cos[(3*Pi)/14], Sin[(3*Pi)/14]}, {0, 1}, \
+     {-Cos[(3*Pi)/14], Sin[(3*Pi)/14]}, {-Cos[Pi/14], -Sin[Pi/14]}, \
+     {-Sin[Pi/7], -Cos[Pi/7]}, {Sin[Pi/7], -Cos[Pi/7]}}",
+  ),
+  (
+    r#"{"Circulant", {7, {1, 3}}}"#,
+    "{{Cos[Pi/14], -Sin[Pi/14]}, {Cos[(3*Pi)/14], Sin[(3*Pi)/14]}, {0, 1}, \
+     {-Cos[(3*Pi)/14], Sin[(3*Pi)/14]}, {-Cos[Pi/14], -Sin[Pi/14]}, \
+     {-Sin[Pi/7], -Cos[Pi/7]}, {Sin[Pi/7], -Cos[Pi/7]}}",
+  ),
+  (
+    r#"{"Circulant", {8, {1, 2, 4}}}"#,
+    "{{1, 0}, {1/Sqrt[2], 1/Sqrt[2]}, {0, 1}, {-(1/Sqrt[2]), 1/Sqrt[2]}, \
+     {-1, 0}, {-(1/Sqrt[2]), -(1/Sqrt[2])}, {0, -1}, \
+     {1/Sqrt[2], -(1/Sqrt[2])}}",
+  ),
+  (
+    r#"{"Circulant", {8, {1, 3}}}"#,
+    "{{1, -3/2}, {1, -1/2}, {1, 1/2}, {1, 3/2}, {2, -3/2}, {2, -1/2}, \
+     {2, 1/2}, {2, 3/2}}",
+  ),
+  (
+    r#"{"Circulant", {9, {1, 2}}}"#,
+    "{{Sin[Pi/9], -Cos[Pi/9]}, {-1/2*Sqrt[3], -1/2}, \
+     {-Sin[(2*Pi)/9], Cos[(2*Pi)/9]}, {Sin[(2*Pi)/9], Cos[(2*Pi)/9]}, \
+     {Sqrt[3]/2, -1/2}, {-Sin[Pi/9], -Cos[Pi/9]}, \
+     {-Cos[Pi/18], Sin[Pi/18]}, {0, 1}, {Cos[Pi/18], Sin[Pi/18]}}",
+  ),
+  (
+    r#"{"Circulant", {10, {1, 2}}}"#,
+    "{{-Sqrt[5/8 - Sqrt[5]/8], (-1 - Sqrt[5])/4}, \
+     {Sqrt[5/8 - Sqrt[5]/8], (-1 - Sqrt[5])/4}, \
+     {Sqrt[5/8 + Sqrt[5]/8], (-1 + Sqrt[5])/4}, {0, 1}, \
+     {-Sqrt[5/8 + Sqrt[5]/8], (-1 + Sqrt[5])/4}, {0, (-1 - Sqrt[5])/8}, \
+     {(Sqrt[5/8 + Sqrt[5]/8]*(1 + Sqrt[5]))/8, \
+      ((1 - Sqrt[5])*(1 + Sqrt[5]))/32}, \
+     {(Sqrt[5/8 - Sqrt[5]/8]*(1 + Sqrt[5]))/8, (1 + Sqrt[5])^2/32}, \
+     {-1/8*(Sqrt[5/8 - Sqrt[5]/8]*(1 + Sqrt[5])), (1 + Sqrt[5])^2/32}, \
+     {-1/8*(Sqrt[5/8 + Sqrt[5]/8]*(1 + Sqrt[5])), \
+      ((1 - Sqrt[5])*(1 + Sqrt[5]))/32}}",
+  ),
+];
 
 include!("graph_data_skeletons.rs");
 
@@ -416,7 +571,7 @@ fn resolve(arg: &Expr) -> Option<GraphSpec> {
           "MoebiusLadder" if n >= 3 => Some(GraphSpec::MoebiusLadder(n)),
           "Prism" if n >= 3 => Some(GraphSpec::Prism(n)),
           "Antiprism" if n >= 3 => Some(GraphSpec::Antiprism(n)),
-          "Barbell" if n >= 2 => Some(GraphSpec::Barbell(n)),
+          "Barbell" if n >= 4 => Some(GraphSpec::Barbell(n)),
           _ => None,
         }
       }
@@ -537,7 +692,7 @@ fn vertices_and_edges(spec: &GraphSpec) -> (usize, Vec<(usize, usize)>) {
       (n, edges.to_vec())
     }
     GraphSpec::Tabulated(key) => {
-      let &(_, n, edges, _) =
+      let &(_, _, n, edges, _) =
         TABULATED_GRAPHS.iter().find(|&&(k, ..)| k == key).unwrap();
       (n, edges.to_vec())
     }
@@ -705,7 +860,12 @@ fn readable_name(spec: &GraphSpec) -> Option<String> {
       out
     }
     GraphSpec::Barbell(n) => format!("{n}\u{2010}barbell graph"),
-    GraphSpec::Circulant(..) | GraphSpec::Tabulated(_) => return None,
+    GraphSpec::Tabulated(key) => {
+      let &(_, name, ..) =
+        TABULATED_GRAPHS.iter().find(|&&(k, ..)| k == key).unwrap();
+      name.to_string()
+    }
+    GraphSpec::Circulant(..) => return None,
     GraphSpec::Special(_) => unreachable!("handled above"),
   })
 }
@@ -729,85 +889,63 @@ fn graph_expr(spec: &GraphSpec) -> Expr {
   if let Some(coords) = coordinates(spec) {
     parts.push(Expr::Rule {
       pattern: Box::new(Expr::Identifier("VertexCoordinates".into())),
-      replacement: Box::new(coordinates_expr(&coords)),
+      replacement: Box::new(coords),
     });
   }
   call("Graph", parts)
 }
 
-/// A point the way the Knowledgebase stores it: rounded to three decimals,
-/// with no negative zero.
-fn kb_point(x: f64, y: f64) -> (f64, f64) {
-  let round = |v: f64| (v * 1000.0).round() / 1000.0 + 0.0;
-  (round(x), round(y))
-}
-
-/// `n` points on the unit circle around `center`, the k-th (0-based) at
-/// `start + k * step` degrees.
-fn circle_points(
-  n: usize,
-  center: (f64, f64),
-  start: f64,
-  step: f64,
-) -> Vec<(f64, f64)> {
-  (0..n)
-    .map(|k| {
-      let angle = (start + k as f64 * step).to_radians();
-      kb_point(center.0 + angle.cos(), center.1 + angle.sin())
-    })
-    .collect()
-}
-
 /// The Knowledgebase embedding of a graph, for the specs whose layout Woxi
-/// carries; `None` leaves the graph to the generic layout.
-fn coordinates(spec: &GraphSpec) -> Option<Vec<(f64, f64)>> {
-  match canonical(spec) {
-    GraphSpec::Special(name) => SPECIAL_COORDINATES
-      .iter()
-      .find(|&&(s, _)| s == name)
-      .map(|&(_, coords)| coords.to_vec()),
-    GraphSpec::Tabulated(key) => TABULATED_GRAPHS
-      .iter()
-      .find(|&&(k, ..)| k == key)
-      .map(|&(.., coords)| coords.to_vec()),
-    // A regular polygon from the top, counterclockwise.
-    GraphSpec::Complete(n) if n >= 5 => {
-      Some(circle_points(n, (0.0, 0.0), 90.0, 360.0 / n as f64))
-    }
+/// carries; `None` leaves the graph to the generic layout. The points are
+/// exact, as wolframscript's are: a tabulated entry where the stored form
+/// is not the family's rule, the rule otherwise.
+fn coordinates(spec: &GraphSpec) -> Option<Expr> {
+  let canon = canonical(spec);
+  let key = match &canon {
+    GraphSpec::Special(name) => (*name).to_string(),
+    other => crate::syntax::expr_to_input_form(&spec_expr(other)),
+  };
+  let stored = KB_COORDINATES
+    .iter()
+    .find(|&&(k, _)| k == key)
+    .map(|&(_, coords)| coords.to_string())
+    .or_else(|| match &canon {
+      GraphSpec::Tabulated(key) => TABULATED_GRAPHS
+        .iter()
+        .find(|&&(k, ..)| k == *key)
+        .map(|&(.., coords)| coords.to_string()),
+      _ => None,
+    });
+  let source = match (stored, canon) {
+    (Some(coords), _) => coords,
+    // A regular polygon, its middle vertex on top, counterclockwise.
+    (None, GraphSpec::Complete(n)) if n >= 5 => format!(
+      "Table[{{Cos[Pi/2 + (k - ({n} + 1)/2) 2 Pi/{n}], \
+       Sin[Pi/2 + (k - ({n} + 1)/2) 2 Pi/{n}]}}, {{k, {n}}}]"
+    ),
     // A regular polygon with a flat bottom edge, counterclockwise from its
     // lower-left corner.
-    GraphSpec::Circulant(n, _) => {
-      let step = 360.0 / n as f64;
-      Some(circle_points(n, (0.0, 0.0), -90.0 - step / 2.0, step))
-    }
+    (None, GraphSpec::Circulant(n, _)) => format!(
+      "Table[{{Cos[Pi (2 k - 1)/{n} - Pi/2], Sin[Pi (2 k - 1)/{n} - Pi/2]}}, \
+       {{k, 0, {n} - 1}}]"
+    ),
     // Each part is a column of unit-spaced points centered on the axis.
-    GraphSpec::CompleteBipartite(m, k) => {
-      let column = |x: f64, size: usize| {
-        (0..size)
-          .map(move |i| kb_point(x, i as f64 - (size as f64 - 1.0) / 2.0))
-      };
-      Some(column(1.0, m).chain(column(2.0, k)).collect())
-    }
-    // Two unit-circle cliques whose last vertices face each other across a
-    // unit-length bridge; the right one mirrors the left.
-    GraphSpec::Barbell(n) => {
-      let step = 360.0 / n as f64;
-      let start = -(n as f64 - 1.0) * step;
-      let mut points = circle_points(n, (0.0, 0.0), start, step);
-      points.extend(circle_points(n, (3.0, 0.0), 180.0 - start, -step));
-      Some(points)
-    }
-    _ => None,
-  }
-}
-
-fn coordinates_expr(coords: &[(f64, f64)]) -> Expr {
-  Expr::List(
-    coords
-      .iter()
-      .map(|&(x, y)| Expr::List(vec![Expr::Real(x), Expr::Real(y)].into()))
-      .collect(),
-  )
+    (None, GraphSpec::CompleteBipartite(m, k)) => format!(
+      "Join[Table[{{1, i - ({m} + 1)/2}}, {{i, {m}}}], \
+       Table[{{2, i - ({k} + 1)/2}}, {{i, {k}}}]]"
+    ),
+    // Two unit-circle cliques around (∓3/2, 0) whose last vertices face
+    // each other across a unit-length bridge.
+    (None, GraphSpec::Barbell(n)) => format!(
+      "Join[Table[{{-3/2 + Cos[2 Pi k/{n}], Sin[2 Pi k/{n}]}}, {{k, {n}}}], \
+       Table[{{3/2 + Cos[Pi + 2 Pi k/{n}], Sin[Pi + 2 Pi k/{n}]}}, \
+       {{k, {n}}}]]"
+    ),
+    _ => return None,
+  };
+  let parsed = crate::syntax::string_to_expr(&source)
+    .expect("GraphData embeddings are valid input");
+  crate::evaluator::evaluate_expr_to_expr(&parsed).ok()
 }
 
 /// The properties `GraphData[entity, property]` answers, sorted — the list
@@ -857,7 +995,7 @@ fn graph_property(
     // Woxi's own layout and drawings of the graph (wolframscript's come
     // from its curated embeddings).
     "VertexCoordinates" => Some(match coordinates(spec) {
-      Some(coords) => Ok(coordinates_expr(&coords)),
+      Some(coords) => Ok(coords),
       None => eval_on_graph(spec, "GraphEmbedding"),
     }),
     "Image" => Some(eval_on_graph(spec, "GraphPlot")),
@@ -962,10 +1100,7 @@ pub fn graph_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let Some(spec) = resolve(entity) else {
         crate::emit_message(&format!(
           "GraphData::notent: {} is not a known entity, class or tag for GraphData. Use GraphData[] for a list of entities.",
-          match entity {
-            Expr::String(s) => s.clone(),
-            other => crate::syntax::expr_to_input_form(other),
-          }
+          crate::syntax::expr_to_output(entity)
         ));
         return unevaluated_call();
       };

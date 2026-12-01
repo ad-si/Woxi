@@ -172,7 +172,7 @@ pub fn dispatch_polynomial_functions(
       }
     }
     "Factor" if args.len() == 1 || args.len() == 2 => {
-      return Some(crate::functions::polynomial_ast::factor_ast(args));
+      return Some(crate::functions::polynomial_ast::factor_builtin_ast(args));
     }
     "FactorSquareFree" if args.len() == 1 => {
       return Some(crate::functions::polynomial_ast::factor_square_free_ast(
