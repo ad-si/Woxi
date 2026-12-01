@@ -113,6 +113,68 @@ mod column_text_mode {
 mod column_visual_mode {
   use super::*;
 
+  fn export_svg(expr: &str) -> String {
+    interpret(&format!("ExportString[{expr}, \"SVG\"]")).unwrap()
+  }
+
+  fn svg_texts(svg: &str) -> Vec<String> {
+    svg
+      .split("</text>")
+      .filter_map(|chunk| chunk.rfind('>').map(|i| chunk[i + 1..].to_string()))
+      .filter(|t| !t.trim().is_empty())
+      .collect()
+  }
+
+  // Regression: a `Style` around a fixed-width `Column` (pushed onto its
+  // items) kept the column from wrapping its text, which ran past the
+  // column's edge and was clipped. The width is in ems of the column's
+  // font, so the larger text also widens the column.
+  #[test]
+  fn styled_fixed_width_column_wraps_its_text() {
+    clear_state();
+    let text = "\"one two three four five six seven eight nine ten\"";
+    let plain = export_svg(&format!("Column[{{{text}}}, ItemSize -> 10]"));
+    assert!(svg_texts(&plain).len() > 1, "{plain}");
+    for styled in [
+      format!("Style[Column[{{{text}}}, ItemSize -> 10], Large]"),
+      format!("Text[Style[Column[{{{text}}}, ItemSize -> 10], Large]]"),
+    ] {
+      let svg = export_svg(&styled);
+      assert!(svg.starts_with("<svg width=\"240\""), "{styled}: {svg}");
+      let lines = svg_texts(&svg);
+      assert!(lines.len() > 1, "{styled}: {svg}");
+      assert_eq!(
+        lines.iter().map(|l| l.trim()).collect::<Vec<_>>().join(" "),
+        "one two three four five six seven eight nine ten",
+        "{styled}"
+      );
+    }
+  }
+
+  // Regression: a `Row` mixing text with a typeset item, in a fixed-width
+  // `Column`, was drawn as one line far wider than the column; it breaks
+  // between its items and between the words of its strings.
+  #[test]
+  fn fixed_width_column_wraps_a_mixed_row() {
+    clear_state();
+    let row = "Row[{\"The first value is \", HoldForm[x^2], \
+               \" which is more than the second value.\"}]";
+    let one_line = export_svg(row);
+    assert!(one_line.starts_with("<svg width=\"5"), "{one_line}");
+    for column in [
+      format!("Column[{{{row}}}, ItemSize -> 10]"),
+      format!("Text[Column[{{{row}}}, ItemSize -> 10]]"),
+    ] {
+      let svg = export_svg(&column);
+      assert!(svg.starts_with("<svg width=\"140\""), "{column}: {svg}");
+      let lines = svg_texts(&svg);
+      assert!(lines.len() >= 3, "{column}: {svg}");
+      // A line starts with no space left over from the break.
+      assert!(lines.iter().all(|l| !l.starts_with(' ')), "{column}: {svg}");
+      assert!(lines.iter().any(|l| l.contains("second value.")), "{svg}");
+    }
+  }
+
   // `Column[{…, image}, Center, …]` positions its own items; a raster image
   // among them used to be typeset as text and so vanished from the picture.
   #[test]

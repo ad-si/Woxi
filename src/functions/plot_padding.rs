@@ -142,6 +142,19 @@ pub(crate) fn char_width_em(c: char) -> f64 {
     // Arrows are an em wide, the long ones (`⟶`, `⟹`, …) a third more.
     '\u{2190}'..='\u{21FF}' => 1.0,
     '\u{27F5}'..='\u{27FF}' => 1.34,
+    // East Asian wide characters (CJK ideographs, kana, Hangul syllables,
+    // full-width forms) take up a whole em square.
+    '\u{1100}'..='\u{115F}'
+    | '\u{2E80}'..='\u{303E}'
+    | '\u{3041}'..='\u{33FF}'
+    | '\u{3400}'..='\u{4DBF}'
+    | '\u{4E00}'..='\u{9FFF}'
+    | '\u{A000}'..='\u{A4CF}'
+    | '\u{AC00}'..='\u{D7A3}'
+    | '\u{F900}'..='\u{FAFF}'
+    | '\u{FE30}'..='\u{FE4F}'
+    | '\u{FF00}'..='\u{FF60}'
+    | '\u{FFE0}'..='\u{FFE6}' => 1.0,
     _ => 1139.0 / 2048.0,
   }
 }

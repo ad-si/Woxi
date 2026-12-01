@@ -2237,12 +2237,21 @@ impl WoxiStudio {
         // freezes. Only a tick generated *after* the previous advance
         // finished advances the animation; backlogged ones are dropped.
         if animation_tick_is_fresh(tick_at, self.last_anim_advance) {
-          for editor in &mut self.cell_editors {
+          // A paused button action's step can bring the sound emitted
+          // before it; play it once the widgets are advanced.
+          let mut sounds = Vec::new();
+          for (cell_idx, editor) in self.cell_editors.iter_mut().enumerate() {
             if let Some(state) = editor.manipulate_state.as_mut()
               && state.wants_tick()
             {
               state.tick();
+              if let Some(audio) = state.emitted_sound.take() {
+                sounds.push((cell_idx, audio));
+              }
             }
+          }
+          for (cell_idx, audio) in sounds {
+            self.play_emitted_sound(cell_idx, &audio);
           }
           self.last_anim_advance = Some(std::time::Instant::now());
         }
@@ -39099,6 +39108,38 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`rate$$ = 4}, DynamicBox[\[Ellipsis]
     assert_eq!(state.controls.len(), 2, "only the setter and the button");
     state.apply_button_action("seed = seed + 1");
     assert!(state.error.is_none(), "{:?}", state.error);
+  }
+
+  /// As part of a scheduled QA routine, Woxi Studio was tested against a
+  /// randomly sampled Wolfram Demonstration notebook whose `Manipulate`
+  /// labeled each point of a list-valued `Locator` with its own picture via
+  /// `Appearance -> {g1, g2, …}`. Regression: the whole list was handed to
+  /// every marker, which then showed as the text `{-Graphics-, …}` instead
+  /// of the k-th picture. A point beyond the last picture keeps the default
+  /// marker. This is a self-authored, construct-equivalent example.
+  #[test]
+  fn locator_appearance_list_gives_each_point_its_own_picture() {
+    const DEFAULT_MARKER: &str = "rgba(180,180,180,0.35)";
+    let code = "Manipulate[\
+      Graphics[Line[pts], PlotRange -> 2], \
+      {{pts, {{-1, 0}, {0, 1}, {1, 0}}}, {-2, -2}, {2, 2}, Locator, \
+        Appearance -> Table[Graphics[{RGBColor[0.1, 0.2, 0.9], Disk[], \
+          White, Text[s, {0, 0}]}, ImageSize -> 20], {s, {\"P\", \"Q\"}}]}]";
+    let state = instantiate_stored_manipulate(code, "")
+      .expect("the Manipulate must build a widget");
+    assert!(state.error.is_none(), "{:?}", state.error);
+    let svg = state
+      .current_svg()
+      .expect("the picture renders")
+      .to_string();
+    assert!(!svg.contains("Graphics-"), "no list text: {svg}");
+    assert!(svg.contains(">P<"), "first point is labeled P: {svg}");
+    assert!(svg.contains(">Q<"), "second point is labeled Q: {svg}");
+    assert_eq!(
+      svg.matches(DEFAULT_MARKER).count(),
+      1,
+      "the third point keeps the default marker"
+    );
   }
 
   /// As part of a scheduled QA routine, Woxi Studio was tested against a

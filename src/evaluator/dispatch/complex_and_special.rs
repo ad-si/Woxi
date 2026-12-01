@@ -4184,6 +4184,39 @@ fn symbolic_number_display_box(name: &str, args: &[Expr]) -> Option<Expr> {
       {
         number_box(e).map_or_else(|| e.clone(), |b| call1("RawBoxes", b))
       }
+      // The `-1` of `Times[-1, x]` is the minus sign of `-x`, not a
+      // number shown in the form: `NumberForm[a - b, …]` with `b` a number
+      // still reads `a - b`.
+      Expr::FunctionCall { name, args }
+        if name == "Times"
+          && args.len() >= 2
+          && matches!(args[0], Expr::Integer(-1)) =>
+      {
+        call(
+          name,
+          std::iter::once(Expr::Integer(-1))
+            .chain(args[1..].iter().map(|a| mark(a, number_box)))
+            .collect::<Vec<_>>(),
+        )
+      }
+      // A negative number added in a sum is subtracted: `x - 2.5`, its
+      // magnitude set in the form.
+      Expr::FunctionCall { name, args } if name == "Plus" => call(
+        name,
+        args
+          .iter()
+          .enumerate()
+          .map(|(i, a)| match a {
+            Expr::Integer(n) if i > 0 && *n < 0 => {
+              times_minus_one(mark(&Expr::Integer(-n), number_box))
+            }
+            Expr::Real(r) if i > 0 && *r < 0.0 => {
+              times_minus_one(mark(&Expr::Real(-r), number_box))
+            }
+            _ => mark(a, number_box),
+          })
+          .collect::<Vec<_>>(),
+      ),
       Expr::FunctionCall { name, args } => call(
         name,
         args.iter().map(|a| mark(a, number_box)).collect::<Vec<_>>(),
@@ -4197,6 +4230,9 @@ fn symbolic_number_display_box(name: &str, args: &[Expr]) -> Option<Expr> {
       ),
       other => other.clone(),
     }
+  }
+  fn times_minus_one(e: Expr) -> Expr {
+    call("Times", vec![Expr::Integer(-1), e])
   }
   let canonical = canonical_operator_call(&args[0]);
   Some(call(

@@ -10870,6 +10870,29 @@ mod ndsolve {
     );
   }
 
+  /// `Interpolation[data, x]` interpolates `data` and evaluates the result
+  /// at `x`; trailing options still apply, and a symbolic `x` leaves the
+  /// `InterpolatingFunction` applied to it.
+  #[test]
+  fn interpolation_with_evaluation_point() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "{Interpolation[{1, 4, 9, 16}, 2.5], \
+         Interpolation[{{0, 1}, {1, 3}, {2, 2}}, 1/2, \
+         InterpolationOrder -> 1], \
+         Interpolation[{{0, 0}, {1, 1}, {2, 4}, {3, 9}}, 1.5] == \
+         Interpolation[{{0, 0}, {1, 1}, {2, 4}, {3, 9}}][1.5]}"
+      )
+      .unwrap(),
+      "{6.25, 2, True}"
+    );
+    assert_eq!(
+      interpret("Interpolation[{1, 4, 9, 16}, y]").unwrap(),
+      "InterpolatingFunction[{{1., 4.}}, <>][y]"
+    );
+  }
+
   /// `InterpolationOrder -> 0` gives a piecewise-constant step function:
   /// between two nodes it holds the value of the right node, at a node the
   /// node's own value (the first node takes the second's), and its
@@ -11198,6 +11221,43 @@ mod ndsolve {
       (val - expected).abs() < 1e-4,
       "Expected {expected}, got {val}"
     );
+  }
+
+  // `Method -> {"Shooting", "StartingInitialConditions" -> …}` starts the
+  // shooting from the stated state rather than from zeros, from which this
+  // meniscus equation blows up. Its first integral ties the slope at the
+  // wall to the heights at both ends.
+  #[test]
+  fn ndsolve_shooting_starting_initial_conditions() {
+    clear_state();
+    let result = interpret_with_stdout(
+      "s = First[NDSolve[{h''[x] == h[x] (1 + h'[x]^2)^(3/2)/16, \
+       h'[0] == -1, h[12] == 0}, h, {x, 0, 12}, Method -> {\"Shooting\", \
+       \"StartingInitialConditions\" -> {h[0] == 2.94, h'[0] == -1}}]]; \
+       first = -1/Sqrt[1 + h'[#]^2] - h[#]^2/32 &; \
+       {Abs[h[12] /. s] < 10^-6, Abs[(first[0] - first[12]) /. s] < 10^-4, \
+       2.9 < (h[0] /. s) < 3.07}",
+    )
+    .unwrap();
+    assert_eq!(result.result, "{True, True, True}");
+    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+  }
+
+  // A Newton step from the default zero guess overshoots into initial
+  // values whose solution blows up before x = 12; the step is halved until
+  // the shot lands, quietly.
+  #[test]
+  fn ndsolve_shooting_damps_a_step_into_a_blow_up() {
+    clear_state();
+    let result = interpret_with_stdout(
+      "s = First[NDSolve[{h''[x] == h[x] (1 + h'[x]^2)^(3/2)/16, \
+       h'[0] == -1, h[12] == 0}, h, {x, 0, 12}]]; \
+       first = -1/Sqrt[1 + h'[#]^2] - h[#]^2/32 &; \
+       {Abs[h[12] /. s] < 10^-6, Abs[(first[0] - first[12]) /. s] < 10^-4}",
+    )
+    .unwrap();
+    assert_eq!(result.result, "{True, True}");
+    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
   }
 
   // A costate with its condition at the far end blows up when shot from
