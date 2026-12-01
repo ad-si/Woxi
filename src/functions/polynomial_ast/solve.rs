@@ -846,6 +846,13 @@ fn nsolve_ast_unpolished(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // (A system whose elimination failed comes back as `ToRules[Reduce[...]]`.)
   if matches!(&symbolic, Expr::FunctionCall { name, .. } if name == "Solve" || name == "ToRules")
   {
+    // A univariate polynomial whose exact irrational coefficients
+    // (`y^6 + Sqrt[2] y^4 - 1`) have no closed-form roots is solved with
+    // its coefficients numericized, so the complex roots are found too —
+    // the bracketing searches below only see real ones.
+    if let Some(numeric) = numericized_univariate_polynomial(args) {
+      return nsolve_ast(&numeric);
+    }
     // A square system in powers of radicals, which the exact elimination
     // is not given (see `has_radical_power`), is solved numerically as a
     // whole, its solutions descending by the radicals' values.
@@ -936,6 +943,48 @@ fn nsolve_ast_unpolished(args: &[Expr]) -> Result<Expr, InterpreterError> {
     numerized
   };
   Ok(sort_nsolve_solutions(filtered))
+}
+
+/// `args` with its single equation numericized, when that equation is an
+/// exact polynomial in the single unknown with numeric (but not all
+/// rational) coefficients.
+fn numericized_univariate_polynomial(args: &[Expr]) -> Option<Vec<Expr>> {
+  let var @ Expr::Identifier(_) = args.get(1)? else {
+    return None;
+  };
+  if crate::functions::math_ast::contains_inexact_real(&args[0]) {
+    return None;
+  }
+  let (lhs, rhs, CompOp::Equal) =
+    crate::functions::polynomial_ast::reduce::extract_comparison(&args[0])?
+  else {
+    return None;
+  };
+  let poly = minus2(lhs, rhs);
+  let is_polynomial = crate::evaluator::evaluate_function_call_ast(
+    "PolynomialQ",
+    &[poly.clone(), var.clone()],
+  )
+  .is_ok_and(|q| matches!(q, Expr::Identifier(ref t) if t == "True"));
+  let Expr::Identifier(name) = var else {
+    return None;
+  };
+  if !is_polynomial || max_power_int(&expand_and_combine(&poly), name)? < 1 {
+    return None;
+  }
+  // Every coefficient has to be a number: a parameter (`a y^2 + Sqrt[2]`)
+  // leaves the equation to the symbolic solvers.
+  numeric_complex_coefficients(&poly, name)?;
+  let numeric = crate::quietly(|| {
+    crate::evaluator::evaluate_function_call_ast("N", &args[..1])
+  })
+  .ok()?;
+  if !crate::functions::math_ast::contains_inexact_real(&numeric) {
+    return None;
+  }
+  let mut new_args = args.to_vec();
+  new_args[0] = numeric;
+  Some(new_args)
 }
 
 /// Whether the numeric solution `{v -> value, …}` clearly fails one of the

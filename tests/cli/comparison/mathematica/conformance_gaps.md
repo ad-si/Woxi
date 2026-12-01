@@ -1319,6 +1319,34 @@ ascending in some samples and descending in others (`NSolve[x == 1 + ss && y
 consistent key. Code that picks a solution by position (`… [[2]]`) can see a
 different root.
 
+### `NSolve` of a univariate radical equation with an irrational constant
+
+```sh
+wolframscript -code 'y /. NSolve[y^2 + 1/Sqrt[2] == 1/Sqrt[1 + y^2], y]'
+# {0.45186150472996484, -0.4518615047299654}
+woxi eval 'y /. NSolve[y^2 + 1/Sqrt[2] == 1/Sqrt[1 + y^2], y]'
+# {-0.4518615047299651, 0.4518615047299651}
+```
+
+**Not reproducible** from the output alone. With a rational constant
+(`y^2 + 1/2 == 1/Sqrt[1 + y^2]`) both engines list the roots ascending and
+agree to the last digit; the irrational constant sends wolframscript down a
+numeric path whose roots are not symmetric in their last digits and come
+positive first.
+
+### `NSolve` of a polynomial with a parameter
+
+```sh
+wolframscript -code 'NSolve[a y^6 + Sqrt[2] y^4 - 1 == 0, y]'
+# six solutions in closed form through the cubic formula in y^2
+woxi eval 'NSolve[a y^6 + Sqrt[2] y^4 - 1 == 0, y]'
+# NSolve[-1 + Sqrt[2]*y^4 + a*y^6 == 0, y]
+```
+
+Woxi solves only polynomials whose coefficients are all numbers
+numerically; wolframscript also solves a symbolic-coefficient polynomial
+by radicals and numericizes the constants in them.
+
 ### `Rationalize[x, 0]` and `ContinuedFraction[x]` of a machine real stop one convergent off
 
 ```sh
