@@ -87444,6 +87444,66 @@ mod legend_label_style {
   }
 }
 
+mod contours_function_and_full_plot_range {
+  use super::*;
+
+  // `Contours -> f` asks `f[zmin, zmax]` for the levels; it used to be
+  // ignored, leaving the automatic levels.
+  #[test]
+  fn contours_function_gets_the_value_range() {
+    clear_state();
+    let from_function = export_svg(
+      "ContourPlot[x + y, {x, 0, 1}, {y, 0, 1}, \
+       Contours -> Function[{lo, hi}, {(lo + hi)/2}]]",
+    );
+    let explicit =
+      export_svg("ContourPlot[x + y, {x, 0, 1}, {y, 0, 1}, Contours -> {1.}]");
+    let automatic = export_svg("ContourPlot[x + y, {x, 0, 1}, {y, 0, 1}]");
+    assert_eq!(from_function, explicit);
+    assert_ne!(from_function, automatic);
+  }
+
+  #[test]
+  fn contours_function_range_of_levels() {
+    clear_state();
+    let from_function = export_svg(
+      "ContourPlot[x^2 - y, {x, -1, 1}, {y, -1, 1}, \
+       Contours -> (Range[#1, #2, (#2 - #1)/4.] &)]",
+    );
+    let explicit = export_svg(
+      "ContourPlot[x^2 - y, {x, -1, 1}, {y, -1, 1}, \
+       Contours -> {-0.25, 0.5, 1.25}]",
+    );
+    assert_eq!(from_function, explicit);
+  }
+
+  // `PlotRange -> Full` shows the whole curve: a steep start is not
+  // fenced off as an outlier of the automatic range.
+  #[test]
+  fn plot_range_full_keeps_a_steep_start() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "p = Plot[1 - Exp[-1000 t] + 0.01 Sin[50 t], {t, 0, 30}, \
+         PlotRange -> Full]; \
+         {lo, hi} = Last[PlotRange /. AbsoluteOptions[p, PlotRange]]; \
+         {lo < 0.01, hi > 1}"
+      )
+      .unwrap(),
+      "{True, True}"
+    );
+    assert_eq!(
+      interpret(
+        "p = Plot[1 - Exp[-1000 t] + 0.01 Sin[50 t], {t, 0, 30}, \
+         PlotRange -> {Full, Full}]; \
+         First[Last[PlotRange /. AbsoluteOptions[p, PlotRange]]] < 0.01"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+}
+
 mod zero_thickness_hairline {
   use super::*;
 

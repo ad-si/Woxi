@@ -30104,6 +30104,114 @@ mod ndsolve_state_data {
   }
 }
 
+mod ndsolve_keeps_derivatives_at_its_steps {
+  use super::*;
+
+  // A rotating-frame orbit integrated over a long time on a coarse grid of
+  // steps: `x'[0]` used to come from differentiating the cubic through four
+  // neighboring values, off by about 2*10^-5 from the initial velocity, so
+  // an energy drift measured against it never started at zero.
+  #[test]
+  fn first_derivative_at_the_start_is_the_initial_slope() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "s = First[NDSolve[{x''[t] == 0.2 y'[t] + 0.01 x[t] - \
+         x[t]/(x[t]^2 + y[t]^2)^(3/2), y''[t] == -0.2 x'[t] + 0.01 y[t] - \
+         y[t]/(x[t]^2 + y[t]^2)^(3/2), x[0] == 1.5, x'[0] == 1, \
+         y[0] == 0, y'[0] == 0.3}, {x, y}, {t, 0, 30}]]; \
+         {x'[0], y'[0]} /. s"
+      )
+      .unwrap(),
+      "{1., 0.3}"
+    );
+  }
+
+  #[test]
+  fn first_order_solution_keeps_its_slope() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "s = First[NDSolve[{y'[t] == Cos[t] y[t], y[0] == 1}, y, \
+         {t, 0, 40}]]; {y'[0] /. s, Abs[y'[20.3] - Cos[20.3] y[20.3] /. s] \
+         < 10^-7}"
+      )
+      .unwrap(),
+      "{1., True}"
+    );
+  }
+
+  // The second derivative of a second-order solution reads the equation
+  // at each step too, instead of differentiating a cubic twice.
+  #[test]
+  fn second_derivative_between_steps() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "s = First[NDSolve[{x''[t] == -x[t], x[0] == 0, x'[0] == 1}, x, \
+         {t, 0, 1}]]; Abs[x''[0.5] + Sin[0.5] /. s] < 10^-12"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  // The energy of a conservative system does not ripple between the
+  // steps: the pieces between them are Hermite interpolants of the
+  // position, velocity and acceleration. Through four neighboring values
+  // the energy halfway between two steps was off by about 3*10^-5 from
+  // the mean of its values at them.
+  #[test]
+  fn energy_does_not_ripple_between_steps() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "s = First[NDSolve[{x''[t] == -x[t]/(x[t]^2 + y[t]^2)^(3/2), \
+         y''[t] == -y[t]/(x[t]^2 + y[t]^2)^(3/2), x[0] == 1, x'[0] == 0, \
+         y[0] == 0, y'[0] == 1.2}, {x, y}, {t, 0, 60}]]; \
+         en[t_] := (x'[t]^2 + y'[t]^2)/2 - 1/Sqrt[x[t]^2 + y[t]^2]; \
+         g = First[(x /. s)[\"Coordinates\"]]; \
+         Max[Table[Abs[en[(g[[i]] + g[[i + 1]])/2] - \
+         (en[g[[i]]] + en[g[[i + 1]]])/2] /. s, {i, Length[g] - 1}]] < \
+         5*10^-6"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  // A vector-valued unknown is still merged from its components.
+  #[test]
+  fn vector_unknown_values() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "s = First[NDSolve[{X''[t] == {0, -1}, X[0] == {0, 0}, \
+         X'[0] == {2, 0}}, X, {t, 0, 1}]]; \
+         Chop[(X /. s)[1.] - {2., -0.5}, 10^-8]"
+      )
+      .unwrap(),
+      "{0, 0}"
+    );
+  }
+
+  // A machine point inside Hermite data reads only the rows around it,
+  // and agrees with the exact evaluation.
+  #[test]
+  fn hermite_machine_point_matches_exact_value() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "f = Interpolation[{{{0}, 0, 1}, {{1}, 1, 0}, {{2}, 0, -1}, \
+         {{3}, -1, 0}}]; \
+         {Chop[f[1.5] - N[f[3/2]]], Chop[f'[2.25] - N[f'[9/4]]], f'[2.]}"
+      )
+      .unwrap(),
+      "{0, 0, -1.}"
+    );
+  }
+}
+
 /// Stationary linear PDE systems on planar regions, solved by finite
 /// elements: `NDSolve[{eqns, DirichletCondition[…]…}, unknowns,
 /// Element[{x, y}, region]]`.

@@ -5905,6 +5905,24 @@ checked with wolframscript):
 - Woxi pads a frameless plot by about 2 px on each side, so the two halves
   leave a thin white seam where the snapshot's halves touch.
 
+### `Contours -> f`: value range and end levels
+
+Seen in the TrajectoryOfATestMassInARochePotential Demonstration
+(a `ContourPlot` of the log of a two-mass potential whose `Contours`
+function splits `{min, max}` into ten equal steps), compared with
+the notebook's stored snapshot (made with Mathematica 14.1, not yet checked
+with wolframscript):
+
+- The snapshot's levels run from about `-0.198` to `0.3268`; Woxi calls the
+  function with `{-0.2254, 0.3277}`, the automatic range of its own fixed
+  grid, so its lowest level sits a little closer to the poles.
+- The snapshot draws the level at `max` too, as a small island around the
+  maximum the adaptive sampling found above the starting grid's. Woxi's
+  maximum is that of the grid it contours, so a level there encloses
+  nothing and only levels strictly inside the range are drawn.
+- The snapshot's bands run from dark blue up to light yellow; Woxi uses its
+  default contour gradient (magenta to yellow) for both.
+
 ### Plot parts nest differently
 
 wolframscript wraps curves in `GraphicsComplex` / `Annotation` where Woxi emits
