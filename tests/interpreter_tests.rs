@@ -4201,6 +4201,55 @@ mod interpreter_tests {
   }
 
   #[test]
+  fn test_doubly_styled_row_with_a_formula_stacks_it() {
+    // Regression: a styled `Row` holding a radical or a quotient, set
+    // inside another `Style` (directly, or as an item of a styled `Row`),
+    // was flattened into one line of text — the radical drawn as `√` with
+    // a broken overline decoration, the quotient as `x/y`.
+    clear_state();
+    for code in [
+      "ExportString[Style[Row[{\"x\", Style[Row[{\"b = \", Sqrt[u^2 - v^2]}], Red]}], Gray], \"SVG\"]",
+      "ExportString[Style[Row[{\"x\", Style[Row[{\"b = \", u/v}], Red]}], 14], \"SVG\"]",
+      "ExportString[Style[Style[Row[{\"b = \", Sqrt[u + v]}], Red], Gray], \"SVG\"]",
+      "ExportString[Style[Style[Row[{\"b = \", u/v}], Red], Gray], \"SVG\"]",
+      "ExportString[Text@Style[Column[{\"e\", Row[{Style[Row[{\"c = \", 1.}], Gray], \", \", Style[Row[{Style[\"b\", Italic, 16], \" = \", Sqrt[Style[\"a\", Italic, 16]^2 - Style[\"c\", Italic, 16]^2]}], Gray]}]}, Alignment -> Center], Gray, 14], \"SVG\"]",
+    ] {
+      let svg = interpret(code).unwrap();
+      assert!(
+        !svg.contains("text-decoration=\"overline\"") && !svg.contains(">u/v<"),
+        "formula was flattened into text: {code}\n{svg}"
+      );
+      assert!(
+        svg.contains("<path") || svg.contains("<line"),
+        "expected a radical or fraction rule: {code}\n{svg}"
+      );
+    }
+    // A doubly styled row of plain text stays one line of text.
+    let svg = interpret(
+      "ExportString[Style[Style[Row[{\"b\", \"c\"}], Red], Gray], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(!svg.contains("<path") && !svg.contains("<line"), "{svg}");
+  }
+
+  #[test]
+  fn test_styled_formula_rules_take_the_font_color() {
+    // Regression: a colored `Style` around a fraction or radical colored
+    // its glyphs but left the fraction bar and the radical sign black.
+    clear_state();
+    for code in [
+      "ExportString[Row[{\"x\", Style[u/v, Red]}], \"SVG\"]",
+      "ExportString[Style[Row[{\"x\", Sqrt[u + v]}], Red], \"SVG\"]",
+    ] {
+      let svg = interpret(code).unwrap();
+      assert!(
+        svg.contains("<g fill=\"rgb(255,0,0)\" color=\"rgb(255,0,0)\">"),
+        "rules not set in the font color: {code}\n{svg}"
+      );
+    }
+  }
+
+  #[test]
   fn test_row_item_rule_relation_or_list_with_a_quotient_stacks_it() {
     // Regression: a `Row` item whose quotient sits inside a rule, a
     // relation or a list (`a -> x/y`, `Subscript[u, 0] -> -1/Sqrt[3]`) was

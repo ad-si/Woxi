@@ -452,6 +452,22 @@ fn clip_line_to_box(
   (t0 <= t1 && t0.is_finite() && t1.is_finite()).then_some((t0, t1))
 }
 
+/// The plot range widened by a tenth on every side, as
+/// `(x_lo, x_hi, y_lo, y_hi)`: how far a clipped overlay's geometry may
+/// reach past the frame while its cut edges stay hidden under the clip.
+fn widened_bounds(area: &PlotArea) -> (f64, f64, f64, f64) {
+  let (mx, my) = (
+    (area.x_max - area.x_min).abs() / 10.0,
+    (area.y_max - area.y_min).abs() / 10.0,
+  );
+  (
+    area.x_min.min(area.x_max) - mx,
+    area.x_min.max(area.x_max) + mx,
+    area.y_min.min(area.y_max) - my,
+    area.y_min.max(area.y_max) + my,
+  )
+}
+
 /// The parts of the polyline `pts` inside the plot range widened by a
 /// tenth on every side, for an overlay clipped to the plotting rectangle.
 /// The clip path hides everything past the frame anyway, but a vertex far
@@ -461,16 +477,7 @@ fn clip_line_to_box(
 /// them can drop the plot's translucent fills along with the line. The
 /// margin keeps the cut ends and their round caps hidden under the clip.
 fn clip_polyline(pts: &[(f64, f64)], area: &PlotArea) -> Vec<Vec<(f64, f64)>> {
-  let (mx, my) = (
-    (area.x_max - area.x_min).abs() / 10.0,
-    (area.y_max - area.y_min).abs() / 10.0,
-  );
-  let bounds = (
-    area.x_min.min(area.x_max) - mx,
-    area.x_min.max(area.x_max) + mx,
-    area.y_min.min(area.y_max) - my,
-    area.y_min.max(area.y_max) + my,
-  );
+  let bounds = widened_bounds(area);
   let inside = |(x, y): (f64, f64)| {
     x >= bounds.0 && x <= bounds.1 && y >= bounds.2 && y <= bounds.3
   };
@@ -1074,8 +1081,24 @@ fn render_item(
         let (x0, y0) = args.first().and_then(corner).unwrap_or((0.0, 0.0));
         let (x1, y1) =
           args.get(1).and_then(corner).unwrap_or((x0 + 1.0, y0 + 1.0));
-        let (px0, px1) = (area.px(x0.min(x1)), area.px(x0.max(x1)));
-        let (py0, py1) = (area.py(y0.max(y1)), area.py(y0.min(y1)));
+        let (mut lo, mut hi) =
+          ((x0.min(x1), y0.min(y1)), (x0.max(x1), y0.max(y1)));
+        // Under the clip, cut the rectangle down to the plot range widened
+        // by a tenth (see `clip_polyline`): a shaded band written as
+        // `Rectangle[{a, 0}, {b, 100}]` over a plot topping out at `2`
+        // otherwise puts corners tens of thousands of pixels off the
+        // canvas, and a renderer nesting the plot inside another viewport
+        // drops the whole overlay group over them.
+        if style.clipped {
+          let (xl, xh, yl, yh) = widened_bounds(area);
+          if hi.0 < xl || lo.0 > xh || hi.1 < yl || lo.1 > yh {
+            return;
+          }
+          lo = (lo.0.max(xl), lo.1.max(yl));
+          hi = (hi.0.min(xh), hi.1.min(yh));
+        }
+        let (px0, px1) = (area.px(lo.0), area.px(hi.0));
+        let (py0, py1) = (area.py(hi.1), area.py(lo.1));
         out.push_str(&format!(
           "<rect x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"{:.1}\" {}/>\n",
           px0,

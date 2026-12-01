@@ -507,6 +507,21 @@ fn main() {
           for (n, v) in &st.state {
             println!("  {n} = {v}");
           }
+          // An action that paused shows its remaining steps on the timer;
+          // fast-forward through them, dumping the variables of each.
+          let mut step = 0;
+          while st.pause_deadline.is_some() {
+            step += 1;
+            st.pause_deadline = Some(std::time::Instant::now());
+            st.tick();
+            println!(
+              "  -- pause step {step} (sound={}):",
+              st.emitted_sound.take().is_some()
+            );
+            for (n, v) in &st.state {
+              println!("    {n} = {v}");
+            }
+          }
           if let Some(k) = std::env::var("REFRESH_TICKS")
             .ok()
             .and_then(|t| t.parse::<usize>().ok())

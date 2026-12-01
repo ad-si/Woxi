@@ -44,6 +44,19 @@ pub fn factor_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   canonical_factored_result(factor_ast_impl(args)?)
 }
 
+/// The `Factor[…]` a user calls. A machine-coefficient polynomial comes
+/// back the way Wolfram leaves it, every coefficient written out and not
+/// evaluated again (`2.*(0.5 + 1.*x)`); internal callers of `factor_ast`
+/// get the evaluated product instead.
+pub fn factor_builtin_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if args.len() == 1
+    && let Some(factored) = factor_inexact(&args[0], true)?
+  {
+    return Ok(factored);
+  }
+  factor_ast(args)
+}
+
 /// The final form of a Factor / FactorSquareFree result: an unfactored sum
 /// is put back in canonical order (its monomials may have been rebuilt with
 /// an algebraic coefficient after the variable, `1 + x*Sqrt[2]` for
@@ -768,9 +781,11 @@ fn factor_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   // A univariate polynomial with machine-number coefficients factors
-  // numerically over the reals (see `factor_inexact_univariate`).
-  if let Some(factored) = factor_inexact_univariate(&args[0])? {
-    return Ok(factored);
+  // numerically over the reals (see `factor_inexact`).
+  // (Internal callers only see the univariate split: the multivariate
+  // normalization `1.*(1. + 1.*x*y)` is not a factorization.)
+  if let Some(factored) = factor_inexact(&args[0], false)? {
+    return crate::evaluator::evaluate_expr_to_expr(&factored);
   }
 
   // Combine fractions in a Plus before factoring. Wolfram's `Factor` puts
@@ -5159,16 +5174,77 @@ fn contains_machine_real(e: &Expr) -> bool {
   }
 }
 
-/// Factor a univariate polynomial sum with inexact (machine-number)
-/// coefficients the way Wolfram does: numerically, into the leading
-/// coefficient (always a machine number), monic linear factors `r + x` for
-/// the real roots and monic quadratics `c + b x + x^2` for each pair of
-/// complex-conjugate roots, with repeated roots collected into powers:
-/// `Factor[2. x^2 + 3. x + 1.]` → `2.*(0.5 + x)*(1. + x)`.
-/// Returns `None` for anything else (exact, multivariate or non-polynomial
-/// input), leaving it to the exact factoring paths.
-fn factor_inexact_univariate(
+/// `Times[args…]` as a call, left unevaluated.
+fn held_times(args: Vec<Expr>) -> Expr {
+  Expr::FunctionCall {
+    name: "Times".to_string(),
+    args: args.into(),
+  }
+}
+
+/// A term of a numerically factored sum with its machine-number
+/// coefficient written out, the way Wolfram's inexact `Factor` leaves it:
+/// `x` → `1.*x`, `-x` → `-1.*x`, `2*x` → `2.*x`. Numbers stay as they are.
+fn explicit_machine_coefficient(term: &Expr) -> Expr {
+  match term {
+    Expr::Real(_) | Expr::Integer(_) => term.clone(),
+    Expr::UnaryOp {
+      op: crate::syntax::UnaryOperator::Minus,
+      operand,
+    } => match &explicit_machine_coefficient(operand) {
+      Expr::FunctionCall { name, args } if name == "Times" => {
+        let mut args = args.to_vec();
+        if let Expr::Real(c) = args[0] {
+          args[0] = Expr::Real(-c);
+        }
+        held_times(args)
+      }
+      other => held_times(vec![Expr::Real(-1.0), other.clone()]),
+    },
+    Expr::FunctionCall { name, args }
+      if name == "Times" && !args.is_empty() =>
+    {
+      let mut args = args.to_vec();
+      match &args[0] {
+        Expr::Real(_) => {}
+        Expr::Integer(n) => args[0] = Expr::Real(*n as f64),
+        _ => args.insert(0, Expr::Real(1.0)),
+      }
+      held_times(args)
+    }
+    other => held_times(vec![Expr::Real(1.0), other.clone()]),
+  }
+}
+
+/// `Plus[terms…]` in canonical order, each term with its machine-number
+/// coefficient written out (see `explicit_machine_coefficient`). The terms
+/// must have distinct monomials, so evaluating only sorts them.
+fn held_machine_sum(terms: Vec<Expr>) -> Result<Expr, InterpreterError> {
+  let sum = crate::evaluator::evaluate_expr_to_expr(&Expr::FunctionCall {
+    name: "Plus".to_string(),
+    args: terms.into(),
+  })?;
+  let terms = match &sum {
+    Expr::FunctionCall { name, args } if name == "Plus" => args.to_vec(),
+    other => vec![other.clone()],
+  };
+  Ok(Expr::FunctionCall {
+    name: "Plus".to_string(),
+    args: terms
+      .iter()
+      .map(explicit_machine_coefficient)
+      .collect::<Vec<_>>()
+      .into(),
+  })
+}
+
+/// Factor a polynomial sum with inexact (machine-number) coefficients the
+/// way Wolfram does. Returns `None` for anything else (exact or
+/// non-polynomial input, or a multivariate form not handled here), leaving
+/// it to the exact factoring paths.
+fn factor_inexact(
   expr: &Expr,
+  multivariate: bool,
 ) -> Result<Option<Expr>, InterpreterError> {
   let is_sum = matches!(expr, Expr::FunctionCall { name, .. } if name == "Plus")
     || matches!(
@@ -5181,11 +5257,260 @@ fn factor_inexact_univariate(
   if !is_sum || !contains_machine_real(expr) {
     return Ok(None);
   }
-  let Some(var) = super::simplify::find_single_variable(expr) else {
+  let mut vars = std::collections::HashSet::new();
+  super::simplify::collect_variables(expr, &mut vars);
+  let mut vars: Vec<String> = vars.into_iter().collect();
+  vars.sort_by(|a, b| {
+    let ord = crate::functions::list_helpers_ast::compare_exprs(
+      &Expr::Identifier(a.clone()),
+      &Expr::Identifier(b.clone()),
+    );
+    0.cmp(&ord)
+  });
+  let expanded = super::expand_and_combine(expr);
+  match vars.len() {
+    0 => Ok(None),
+    1 => factor_inexact_univariate(&expanded, &vars[0]),
+    _ if multivariate => factor_inexact_multivariate(&expanded, &vars),
+    _ => Ok(None),
+  }
+}
+
+/// The machine-number coefficient and the exponent of each of `vars` in a
+/// monomial term of an expanded polynomial.
+fn machine_monomial(term: &Expr, vars: &[String]) -> Option<(f64, Vec<i64>)> {
+  fn power_exp(
+    base: &Expr,
+    exp: &Expr,
+    vars: &[String],
+    exps: &mut [i64],
+  ) -> Option<()> {
+    let (Expr::Identifier(v), Expr::Integer(n)) = (base, exp) else {
+      return None;
+    };
+    if *n < 1 {
+      return None;
+    }
+    exps[vars.iter().position(|w| w == v)?] += *n as i64;
+    Some(())
+  }
+  fn walk(
+    e: &Expr,
+    vars: &[String],
+    coeff: &mut f64,
+    exps: &mut [i64],
+  ) -> Option<()> {
+    match e {
+      Expr::Identifier(name) => {
+        exps[vars.iter().position(|v| v == name)?] += 1;
+      }
+      Expr::FunctionCall { name, args }
+        if name == "Power" && args.len() == 2 =>
+      {
+        power_exp(&args[0], &args[1], vars, exps)?;
+      }
+      Expr::BinaryOp {
+        op: BinaryOperator::Power,
+        left,
+        right,
+      } => {
+        power_exp(left, right, vars, exps)?;
+      }
+      Expr::FunctionCall { name, args } if name == "Times" => {
+        for a in args {
+          walk(a, vars, coeff, exps)?;
+        }
+      }
+      Expr::BinaryOp {
+        op: BinaryOperator::Times,
+        left,
+        right,
+      } => {
+        walk(left, vars, coeff, exps)?;
+        walk(right, vars, coeff, exps)?;
+      }
+      Expr::UnaryOp {
+        op: crate::syntax::UnaryOperator::Minus,
+        operand,
+      } => {
+        *coeff = -*coeff;
+        walk(operand, vars, coeff, exps)?;
+      }
+      _ => {
+        *coeff *= crate::functions::math_ast::try_eval_to_f64(e)?;
+      }
+    }
+    Some(())
+  }
+  let mut coeff = 1.0;
+  let mut exps = vec![0i64; vars.len()];
+  walk(term, vars, &mut coeff, &mut exps)?;
+  Some((coeff, exps))
+}
+
+/// A multivariate polynomial with machine-number coefficients is not split
+/// any further: Wolfram pulls out the coefficient of its lexicographically
+/// leading monomial (variables in canonical order) and divides it into the
+/// others, writing every coefficient out: `Factor[x y + 2.]` →
+/// `1.*(2. + 1.*x*y)`, `Factor[3. x + 2. y^2]` →
+/// `3.*(1.*x + 0.6666666666666666*y^2)`.
+///
+/// A polynomial with a monomial content (`x y + 2. y`) is left to the exact
+/// paths: Wolfram pulls only some of that content out, by a rule not yet
+/// decoded (see conformance_gaps.md).
+fn factor_inexact_multivariate(
+  expanded: &Expr,
+  vars: &[String],
+) -> Result<Option<Expr>, InterpreterError> {
+  let terms = super::coefficient::collect_additive_terms(expanded);
+  let Some(monomials) = terms
+    .iter()
+    .map(|t| machine_monomial(t, vars))
+    .collect::<Option<Vec<_>>>()
+  else {
     return Ok(None);
   };
-  let expanded = super::expand_and_combine(expr);
-  let Some(coeffs) = super::solve::inexact_poly_coeffs(&expanded, &var) else {
+  if monomials.len() < 2
+    || monomials.iter().any(|(c, _)| *c == 0.0 || !c.is_finite())
+    || (0..vars.len()).any(|i| monomials.iter().all(|(_, e)| e[i] > 0))
+  {
+    return Ok(None);
+  }
+  let lc = monomials
+    .iter()
+    .max_by(|a, b| a.1.cmp(&b.1))
+    .map(|(c, _)| *c)
+    .unwrap();
+  let normalized = monomials
+    .iter()
+    .map(|(c, exps)| {
+      let mut factors = vec![Expr::Real(c / lc)];
+      for (v, &e) in vars.iter().zip(exps) {
+        match e {
+          0 => {}
+          1 => factors.push(Expr::Identifier(v.clone())),
+          _ => factors
+            .push(pow2(Expr::Identifier(v.clone()), Expr::Integer(e as i128))),
+        }
+      }
+      times(factors)
+    })
+    .collect();
+  Ok(Some(held_times(vec![
+    Expr::Real(lc),
+    held_machine_sum(normalized)?,
+  ])))
+}
+
+/// Refine a root of the polynomial `coeffs` (index = degree) by Newton's
+/// method, evaluating with compensated Horner so the result is (nearly)
+/// the correctly rounded root. Real roots only.
+fn polish_real_root(coeffs: &[f64], mut x: f64) -> f64 {
+  // Compensated Horner: p(x) and p'(x) with error-free transformations.
+  let eval = |x: f64| -> (f64, f64) {
+    let n = coeffs.len() - 1;
+    let (mut s, mut c) = (coeffs[n], 0.0f64);
+    let mut d = 0.0f64;
+    for k in (0..n).rev() {
+      d = d.mul_add(x, s + c);
+      let p = s * x;
+      let pe = s.mul_add(x, -p);
+      let t = p + coeffs[k];
+      let z = t - p;
+      let te = (p - (t - z)) + (coeffs[k] - z);
+      c = c.mul_add(x, pe + te);
+      s = t;
+    }
+    (s + c, d)
+  };
+  for _ in 0..8 {
+    let (p, dp) = eval(x);
+    if dp == 0.0 || !p.is_finite() {
+      break;
+    }
+    let next = x - p / dp;
+    if next == x || !next.is_finite() {
+      break;
+    }
+    x = next;
+  }
+  x
+}
+
+/// Refine a complex root `re + im i` of the polynomial `coeffs` (index =
+/// degree) by Newton's method in complex doubles.
+fn polish_complex_root(coeffs: &[f64], re: f64, im: f64) -> (f64, f64) {
+  let n = coeffs.len() - 1;
+  let eval = |zr: f64, zi: f64| -> ((f64, f64), (f64, f64)) {
+    let (mut pr, mut pi) = (coeffs[n], 0.0f64);
+    let (mut dr, mut di) = (0.0f64, 0.0f64);
+    for k in (0..n).rev() {
+      // d = d*z + p; p = p*z + c_k
+      let ndr = dr.mul_add(zr, (-di).mul_add(zi, pr));
+      let ndi = dr.mul_add(zi, di.mul_add(zr, pi));
+      dr = ndr;
+      di = ndi;
+      let npr = pr.mul_add(zr, (-pi).mul_add(zi, coeffs[k]));
+      let npi = pr.mul_add(zi, pi * zr);
+      pr = npr;
+      pi = npi;
+    }
+    ((pr, pi), (dr, di))
+  };
+  let (mut zr, mut zi) = (re, im);
+  for _ in 0..8 {
+    let ((pr, pi), (dr, di)) = eval(zr, zi);
+    let den = dr * dr + di * di;
+    if den == 0.0 {
+      break;
+    }
+    let (qr, qi) = ((pr * dr + pi * di) / den, (pi * dr - pr * di) / den);
+    let (nr, ni) = (zr - qr, zi - qi);
+    if !nr.is_finite() || !ni.is_finite() || (nr == zr && ni == zi) {
+      break;
+    }
+    zr = nr;
+    zi = ni;
+  }
+  (zr, zi)
+}
+
+/// The coefficients (index = degree) of the `m`-th derivative of `coeffs`.
+fn machine_poly_derivative(coeffs: &[f64], m: usize) -> Vec<f64> {
+  let mut c = coeffs.to_vec();
+  for _ in 0..m {
+    c = c
+      .iter()
+      .enumerate()
+      .skip(1)
+      .map(|(k, a)| a * k as f64)
+      .collect();
+  }
+  c
+}
+
+/// Factor a univariate polynomial with inexact (machine-number)
+/// coefficients the way Wolfram does: numerically, into the leading
+/// coefficient (always a machine number), monic linear factors
+/// `r + 1.*x` for the real roots and monic quadratics `c + b*x + 1.*x^2`
+/// for each pair of complex-conjugate roots, with repeated roots collected
+/// into powers and the coefficients written out:
+/// `Factor[2. x^2 + 3. x + 1.]` →
+/// `2.0000000000000004*(0.5 + 1.*x)*(1. + 1.*x)`.
+///
+/// Wolfram scales each root's factor by `c = |lc|^(1/n)` and multiplies
+/// the factors back up in the order of their roots' real parts, a factor
+/// of degree k (a complex pair, a repeated root, the power of the
+/// variable) contributing `c^k`; that is where the last-place noise of the
+/// leading coefficient comes from. The roots themselves can still differ
+/// from Wolfram's in the last place. The one exception is a lone
+/// irreducible quadratic, which keeps its coefficient and coefficient
+/// ratios exactly.
+fn factor_inexact_univariate(
+  expanded: &Expr,
+  var: &str,
+) -> Result<Option<Expr>, InterpreterError> {
+  let Some(coeffs) = super::solve::inexact_poly_coeffs(expanded, var) else {
     return Ok(None);
   };
   let degree = coeffs.len() - 1;
@@ -5227,20 +5552,27 @@ fn factor_inexact_univariate(
     }
   }
 
-  let x = Expr::Identifier(var.clone());
+  let x = Expr::Identifier(var.to_string());
   let power = |base: Expr, n: usize| {
     if n == 1 {
       base
     } else {
-      pow2(base, Expr::Integer(n as i128))
+      Expr::FunctionCall {
+        name: "Power".to_string(),
+        args: vec![base, Expr::Integer(n as i128)].into(),
+      }
     }
   };
   let chop = |v: f64| if v.abs() < 1e-12 * scale { 0.0 } else { v };
-  let mut factors = vec![Expr::Real(lc)];
-  if zero_mult > 0 {
-    factors.push(power(x.clone(), zero_mult));
-  }
   let imag_tol = 1e-9 * scale;
+  // (real part of the root, size of the root group, factor)
+  let mut groups: Vec<(f64, usize, Expr)> = Vec::new();
+  if zero_mult > 0 {
+    groups.push((0.0, zero_mult, power(x.clone(), zero_mult)));
+  }
+  // A lone irreducible quadratic keeps its coefficient ratios exactly.
+  let lone_quadratic = degree == 2 && zero_mult == 0;
+  let mut has_complex = false;
   let mut used = vec![false; clusters.len()];
   for i in 0..clusters.len() {
     if used[i] {
@@ -5248,12 +5580,15 @@ fn factor_inexact_univariate(
     }
     used[i] = true;
     let ((re, im), n) = clusters[i];
+    // A root of multiplicity n is a simple root of the (n-1)-th derivative.
+    let simple = machine_poly_derivative(reduced, n - 1);
     if im.abs() <= imag_tol {
-      let sum = Expr::FunctionCall {
-        name: "Plus".to_string(),
-        args: vec![Expr::Real(chop(-re)), x.clone()].into(),
-      };
-      factors.push(power(sum, n));
+      let re = polish_real_root(&simple, re);
+      let sum = held_machine_sum(vec![
+        Expr::Real(chop(-re)),
+        times(vec![Expr::Real(1.0), x.clone()]),
+      ])?;
+      groups.push((re, n, power(sum, n)));
       continue;
     }
     // Pair with the conjugate root (skipping it later).
@@ -5265,10 +5600,9 @@ fn factor_inexact_univariate(
     }) {
       used[j] = true;
     }
-    // An irreducible quadratic that is the whole (zero-free) polynomial
-    // keeps its coefficient ratios exactly rather than rebuilding them
-    // from rounded roots.
-    let (b, c) = if reduced.len() == 3 && n == 1 {
+    let (re, im) = polish_complex_root(&simple, re, im.abs());
+    has_complex = true;
+    let (b, c) = if lone_quadratic {
       (chop(reduced[1] / reduced[2]), reduced[0] / reduced[2])
     } else {
       (chop(-2.0 * re), re * re + im * im)
@@ -5277,16 +5611,42 @@ fn factor_inexact_univariate(
     if b != 0.0 {
       terms.push(times(vec![Expr::Real(b), x.clone()]));
     }
-    terms.push(pow2(x.clone(), Expr::Integer(2)));
-    let quad = Expr::FunctionCall {
-      name: "Plus".to_string(),
-      args: terms.into(),
-    };
-    factors.push(power(quad, n));
+    terms.push(times(vec![
+      Expr::Real(1.0),
+      pow2(x.clone(), Expr::Integer(2)),
+    ]));
+    groups.push((re, 2 * n, power(held_machine_sum(terms)?, n)));
   }
-  Ok(Some(crate::evaluator::evaluate_expr_to_expr(&times(
-    factors,
-  ))?))
+
+  let lead = if lone_quadratic && has_complex {
+    // … and its coefficient.
+    lc
+  } else {
+    groups.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let c = lc.abs().powf(1.0 / degree as f64);
+    // A group of k roots contributes c^k, raised by repeated squaring.
+    let power_by_squaring = |mut base: f64, mut k: usize| {
+      let mut out = 1.0f64;
+      while k > 0 {
+        if k & 1 == 1 {
+          out *= base;
+        }
+        k >>= 1;
+        if k > 0 {
+          base *= base;
+        }
+      }
+      out
+    };
+    let magnitude = groups.iter().fold(1.0f64, |acc, (_, size, _)| {
+      acc * power_by_squaring(c, *size)
+    });
+    lc.signum() * magnitude
+  };
+  let mut factors: Vec<Expr> = groups.into_iter().map(|(_, _, f)| f).collect();
+  crate::functions::math_ast::sort_symbolic_factors(&mut factors);
+  factors.insert(0, Expr::Real(lead));
+  Ok(Some(held_times(factors)))
 }
 
 #[cfg(test)]

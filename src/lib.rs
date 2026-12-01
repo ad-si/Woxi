@@ -2011,6 +2011,97 @@ pub fn get_captured_sound() -> Option<AudioOutput> {
   CAPTURED_SOUND.with(|buffer| buffer.borrow().clone())
 }
 
+/// One timed step of an evaluation whose `Pause`s are recorded rather than
+/// slept (see `with_pause_recording`): what the watched variables held when
+/// the `Pause` was reached, the sound emitted since the previous step, and
+/// how long the `Pause` waits before the evaluation goes on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PauseFrame {
+  /// `(name, InputForm source)` of each watched variable that has a value.
+  pub state: Vec<(String, String)>,
+  /// Audio `EmitSound` produced since the previous step.
+  pub sound: Option<AudioOutput>,
+  /// The length of the `Pause`, in seconds.
+  pub duration: f64,
+}
+
+/// At most this many `Pause`s of one recorded evaluation are kept; the
+/// evaluation is aborted at the next one. A front end has to stop a loop
+/// such as `While[play, …; Pause[1]]` somewhere, as it cannot be interrupted
+/// while it is being recorded.
+pub const MAX_RECORDED_PAUSES: usize = 256;
+
+/// Recorded `Pause`s of one evaluation may wait this many seconds in total
+/// before the evaluation is aborted (see `MAX_RECORDED_PAUSES`).
+pub const MAX_RECORDED_PAUSE_SECONDS: f64 = 600.0;
+
+struct PauseRecorder {
+  names: Vec<String>,
+  frames: Vec<PauseFrame>,
+  elapsed: f64,
+  truncated: bool,
+}
+
+thread_local! {
+  static PAUSE_RECORDER: RefCell<Option<PauseRecorder>> =
+    const { RefCell::new(None) };
+}
+
+/// Run `f` with every positive `Pause` recorded as a `PauseFrame` instead of
+/// sleeping, watching the variables `names`. Returns `f`'s result, the
+/// frames in order, and whether the evaluation ran past the recording budget
+/// (`MAX_RECORDED_PAUSES`, `MAX_RECORDED_PAUSE_SECONDS`) and was aborted.
+pub fn with_pause_recording<T>(
+  names: &[String],
+  f: impl FnOnce() -> T,
+) -> (T, Vec<PauseFrame>, bool) {
+  let outer = PAUSE_RECORDER.with(|r| {
+    r.borrow_mut().replace(PauseRecorder {
+      names: names.to_vec(),
+      frames: Vec::new(),
+      elapsed: 0.0,
+      truncated: false,
+    })
+  });
+  let result = f();
+  let recorder =
+    PAUSE_RECORDER.with(|r| std::mem::replace(&mut *r.borrow_mut(), outer));
+  let recorder = recorder.expect("pause recorder installed above");
+  (result, recorder.frames, recorder.truncated)
+}
+
+/// Record a `Pause[secs]` when an evaluation is being recorded. `None` when
+/// nothing is recording (the caller sleeps as usual), `Some(true)` once the
+/// step is recorded, and `Some(false)` when the recording budget is spent
+/// and the evaluation must be aborted.
+pub(crate) fn record_pause(secs: f64) -> Option<bool> {
+  let names = PAUSE_RECORDER
+    .with(|r| r.borrow().as_ref().map(|r| (r.names.clone(), r.truncated)));
+  let (names, truncated) = names?;
+  if truncated {
+    return Some(false);
+  }
+  let state = functions::graphics::read_manipulate_state(&names);
+  let sound = get_captured_sound();
+  clear_captured_sound();
+  PAUSE_RECORDER.with(|r| {
+    let mut r = r.borrow_mut();
+    let r = r.as_mut()?;
+    r.frames.push(PauseFrame {
+      state,
+      sound,
+      duration: secs,
+    });
+    r.elapsed += secs;
+    if r.frames.len() >= MAX_RECORDED_PAUSES
+      || r.elapsed >= MAX_RECORDED_PAUSE_SECONDS
+    {
+      r.truncated = true;
+    }
+    Some(true)
+  })
+}
+
 /// Set a system variable (like $ScriptCommandLine) in the environment
 /// The active `$RecursionLimit` as a depth: the user-assigned value when one
 /// is in scope (`Infinity` — or any value too large for `usize` — meaning

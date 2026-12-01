@@ -8021,7 +8021,8 @@ pub(crate) fn pane_alignment(options: &[Expr]) -> Option<(f64, f64)> {
 
 /// What a `Pane` does with content larger than its box: `Scrollbars -> …`
 /// keeps it at its own size behind scrollbars, `ImageSizeAction ->
-/// "ShrinkToFit"` scales it down to fit, and otherwise it is clipped.
+/// "ShrinkToFit"` scales it down to fit, `ImageSizeAction -> "ResizeToFit"`
+/// scales it up or down to fit, and otherwise it is clipped.
 pub(crate) fn pane_overflow(
   options: &[Expr],
 ) -> crate::functions::graphics::PaneOverflow {
@@ -8058,8 +8059,57 @@ pub(crate) fn pane_overflow(
   }
   match option("ImageSizeAction") {
     Some(Expr::String(s)) if s == "ShrinkToFit" => PaneOverflow::ShrinkToFit,
+    Some(Expr::String(s)) if s == "ResizeToFit" => PaneOverflow::ResizeToFit,
     _ => PaneOverflow::Clip,
   }
+}
+
+/// The width at which the text of a `Pane[text, {w, h}, ImageSizeAction ->
+/// "ResizeToFit"]` breaks into lines. The FrontEnd scales the text as a
+/// whole to fit the box, and the lines are broken at the width the box has
+/// at that scale, so the largest scale is sought at which the text, broken
+/// to `w / scale`, is still no taller than `h` once scaled. `None` for any other
+/// Pane, or content that does not break into lines.
+fn resize_to_fit_wrap_width(args: &[Expr], w: f64, h: f64) -> Option<f64> {
+  if pane_overflow(&args[1..])
+    != crate::functions::graphics::PaneOverflow::ResizeToFit
+    || w <= 0.0
+    || h <= 0.0
+  {
+    return None;
+  }
+  // Text that needs no break at a width is laid out as it is.
+  wrap_pane_text(&args[0], w / 64.0, 14.0)?;
+  let fits = |scale: f64| -> Option<bool> {
+    let svg = match wrap_pane_text(&args[0], w / scale, 14.0) {
+      Some(lines) => expr_to_svg(&lines),
+      None => expr_to_svg(&args[0]),
+    };
+    if !svg.starts_with("<svg") {
+      return None;
+    }
+    // The lines are as wide as the wrap width (give or take the text's
+    // own margins, which the final scaling to the box absorbs), so the
+    // height of the broken text decides whether the scale fits.
+    let (_, nh) = crate::functions::graphics::parse_svg_wh(&svg);
+    Some(nh * scale <= h + 0.5)
+  };
+  let (mut lo, mut hi) = (1.0 / 64.0, 64.0);
+  if !fits(lo)? {
+    return None;
+  }
+  if fits(hi)? {
+    return Some(w / hi);
+  }
+  for _ in 0..24 {
+    let mid = (lo * hi).sqrt();
+    if fits(mid)? {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  Some(w / lo)
 }
 
 /// The `{width, height}` of a `Pane[content, {w, h}]` or
@@ -8482,6 +8532,11 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
       }
       let wrapped = match (name.as_str(), pane_size.as_ref()) {
         ("Pane", Some(size)) => pane_size_component(&size[0])
+          .map(|w| {
+            pane_size_component(&size[1])
+              .and_then(|h| resize_to_fit_wrap_width(args, w, h))
+              .unwrap_or(w)
+          })
           .and_then(|w| wrap_pane_text(&args[0], w, 14.0))
           .map(|lines| {
             align_pane_lines(&args[0], lines, pane_alignment(&args[1..]))

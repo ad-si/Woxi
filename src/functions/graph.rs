@@ -14030,30 +14030,118 @@ pub(crate) fn graph_plot3d_ast(
       Expr::List(groups.into()),
     ],
   );
-  let mut args = vec![complex];
   // The graph-drawing options shape the picture above; the rest are
-  // `Graphics3D` options.
-  args.extend(
-    options
-      .iter()
-      .filter(|o| match o {
-        Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } => {
-          !matches!(pattern.as_ref(), Expr::Identifier(n) if GRAPH_PLOT_ONLY_OPTIONS.contains(&n.as_str()))
-        }
-        _ => true,
-      })
-      .cloned(),
-  );
-  // wolframscript draws the graph without its bounding box.
-  if !options.iter().any(|o| {
-    matches!(o, Expr::Rule { pattern, .. }
-      if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "Boxed"))
-  }) {
-    args.push(Expr::Rule {
-      pattern: Box::new(Expr::Identifier("Boxed".into())),
-      replacement: Box::new(Expr::Identifier("False".into())),
-    });
+  // `Graphics3D` options, which wolframscript hands over sorted by name and
+  // completed by its own defaults: no bounding box, a shrink-wrapped box
+  // style, traditional formatting and a gray directional-plus-point
+  // lighting.
+  let rule = |name: &str, value: Expr| Expr::Rule {
+    pattern: Box::new(Expr::Identifier(name.into())),
+    replacement: Box::new(value),
+  };
+  let mut picture_options: Vec<(String, Expr)> = Vec::new();
+  for o in options {
+    let (Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    }) = o
+    else {
+      continue;
+    };
+    let Expr::Identifier(n) = pattern.as_ref() else {
+      continue;
+    };
+    if GRAPH_PLOT_ONLY_OPTIONS.contains(&n.as_str()) {
+      continue;
+    }
+    picture_options.retain(|(m, _)| m != n);
+    picture_options.push((n.clone(), replacement.as_ref().clone()));
   }
+  // `PlotStyle` and `BaseStyle` merge with the box style into one
+  // canonically sorted `BaseStyle` list.
+  let as_items = |e: &Expr| match e {
+    Expr::List(items) => items.to_vec(),
+    other => vec![other.clone()],
+  };
+  let mut styles: Vec<Expr> = Vec::new();
+  if let Some(plot_style) = option("PlotStyle") {
+    styles.extend(as_items(&plot_style));
+  }
+  if let Some(pos) = picture_options.iter().position(|(n, _)| n == "BaseStyle")
+  {
+    styles.extend(as_items(&picture_options.remove(pos).1));
+  }
+  styles.push(
+    crate::syntax::string_to_expr(
+      "Graphics3DBoxOptions -> {Method -> {\"ShrinkWrap\" -> True}}",
+    )
+    .expect("valid input"),
+  );
+  let styles = crate::evaluator::evaluate_expr_to_expr(&call(
+    "Union",
+    vec![Expr::List(styles.into())],
+  ))?;
+  picture_options.push(("BaseStyle".to_string(), styles));
+  let gray = |level: f64| call1("GrayLevel", Expr::Real(level));
+  let image_scaled = |p: [i128; 3]| {
+    call1(
+      "ImageScaled",
+      Expr::List(p.iter().map(|&x| Expr::Integer(x)).collect()),
+    )
+  };
+  let defaults = [
+    ("Boxed", Expr::Identifier("False".into())),
+    ("FormatType", Expr::Identifier("TraditionalForm".into())),
+    (
+      "Lighting",
+      Expr::List(
+        vec![
+          Expr::List(
+            vec![str_expr("Directional"), gray(0.7), image_scaled([1, 1, 0])]
+              .into(),
+          ),
+          Expr::List(
+            vec![
+              str_expr("Point"),
+              gray(0.9),
+              image_scaled([0, 0, 0]),
+              Expr::List(
+                vec![Expr::Integer(0), Expr::Integer(0), Expr::Real(0.07)]
+                  .into(),
+              ),
+            ]
+            .into(),
+          ),
+        ]
+        .into(),
+      ),
+    ),
+  ];
+  for (name, value) in defaults {
+    if !picture_options.iter().any(|(n, _)| n == name) {
+      picture_options.push((name.to_string(), value));
+    }
+  }
+  picture_options.sort_by(|(a, _), (b, _)| {
+    let ord = crate::functions::list_helpers_ast::compare_exprs(
+      &Expr::Identifier(a.clone()),
+      &Expr::Identifier(b.clone()),
+    );
+    0.cmp(&ord)
+  });
+  let args = vec![
+    complex,
+    Expr::List(
+      picture_options
+        .into_iter()
+        .map(|(n, v)| rule(&n, v))
+        .collect(),
+    ),
+  ];
   Ok(Some(crate::evaluator::evaluate_expr_to_expr(&call(
     "Graphics3D",
     args,
