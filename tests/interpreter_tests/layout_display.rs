@@ -2255,6 +2255,45 @@ mod layout_display {
     }
   }
 
+  /// A brace script under its own styling (`Style[Underscript[\[UnderBrace],
+  /// n], size]`) is still drawn as a stretched brace rather than a bare
+  /// glyph, at the size the style sets, and its label takes that styling.
+  #[test]
+  fn styled_brace_script_stretches() {
+    for (code, glyph) in [
+      (
+        "Underscript[\"abcdef\", Style[Underscript[\\[UnderBrace], \"k\"], 30, Red]]",
+        "\u{FE38}",
+      ),
+      (
+        "Overscript[\"abcdef\", Style[Overscript[\\[OverBrace], \"k\"], 30, Red]]",
+        "\u{FE37}",
+      ),
+      (
+        "Underscript[\"abcdef\", Style[\\[UnderBrace], FontSize -> 30]]",
+        "\u{FE38}",
+      ),
+    ] {
+      let svg = svg_of(code);
+      assert!(!svg.contains(glyph), "{code}: glyph drawn: {svg}");
+      let width = brace_path_width(&svg);
+      assert!(width > 25.0, "{code}: brace width {width}");
+      if code.contains("\"k\"") {
+        let at = svg.find(">k</text>").expect("label drawn");
+        let open = svg[..at].rfind("<text").unwrap();
+        let tag = &svg[open..at];
+        assert!(tag.contains("font-size=\"30"), "{code}: {tag}");
+        // The label's color is set by the group wrapping its text.
+        let group = svg[..open].rfind("<g").unwrap();
+        assert!(
+          svg[group..open].contains("rgb(255,0,0)"),
+          "{code}: {}",
+          &svg[group..at]
+        );
+      }
+    }
+  }
+
   /// The box of an integer of five or more digits in a typeset layout (the
   /// leading digits and brace labels of a `Row` under a brace) groups its
   /// digits in threes, like an integer in any other label.
