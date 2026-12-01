@@ -33161,6 +33161,29 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       ));
     }
 
+    /// A body that applies a function to a helper's `If` result (`h @@
+    /// polar[x, y]`, the helper returning a coordinate pair inside the unit
+    /// disk and `None` outside) is sampled as written: each sample picks
+    /// the `If` branch before `h` is applied. The symbolic pre-pass used to
+    /// replace the body by `h[r <= 1, {…}, None]`, which is never numeric,
+    /// leaving an empty plot.
+    #[test]
+    fn contour_plot_applies_function_to_conditional_helper_per_sample() {
+      for wrap in ["", "N"] {
+        let svg = export_svg(&format!(
+          "polar[x_, y_] := With[{{r = Sqrt[x^2 + y^2]}}, \
+           If[r <= 1, {{ArcTan[x, y], r}}, None]]; \
+           h[a_, b_] := a + b; \
+           ContourPlot[{wrap}[h @@ polar[x, y]], {{x, -1, 1}}, {{y, -1, 1}}]"
+        ));
+        assert!(
+          svg.contains("<polyline") || svg.contains("<path"),
+          "expected contour lines for wrap {wrap:?}, got: {}",
+          &svg[..svg.len().min(200)]
+        );
+      }
+    }
+
     /// `ContourPlot[lhs == rhs, …]` draws the equation's implicit curve
     /// (the zero contour of `lhs - rhs`) instead of an empty plot.
     #[test]
