@@ -54279,10 +54279,12 @@ pub fn control_spec_animation_direction(
   }
 }
 
-/// The variable an animated control spec's `AnimationRate -> v` (or
-/// `AnimationRate -> Dynamic[v]`) reads its rate from, so the rate follows
-/// another control. `None` for a numeric (or absent) rate.
-pub fn control_spec_animation_rate_variable(spec: &Expr) -> Option<String> {
+/// The source code of an animated control spec's `AnimationRate` when it
+/// depends on other controls: a variable (`AnimationRate -> v`), an
+/// expression of them (`AnimationRate -> 1./duration`), or either wrapped in
+/// `Dynamic`. The rate is then re-evaluated against the controls' current
+/// values while the animation plays. `None` for a numeric (or absent) rate.
+pub fn control_spec_animation_rate_code(spec: &Expr) -> Option<String> {
   let rate = control_spec_option(spec, "AnimationRate")?;
   let rate = match rate {
     Expr::FunctionCall { name, args }
@@ -54292,15 +54294,12 @@ pub fn control_spec_animation_rate_variable(spec: &Expr) -> Option<String> {
     }
     other => other,
   };
-  match rate {
-    Expr::Identifier(s)
-      if crate::functions::math_ast::try_eval_to_f64(rate).is_none()
-        && !matches!(s.as_str(), "Automatic" | "Infinity") =>
-    {
-      Some(s.clone())
-    }
-    _ => None,
+  if crate::functions::math_ast::try_eval_to_f64(rate).is_some()
+    || matches!(rate, Expr::Identifier(s) if matches!(s.as_str(), "Automatic" | "Infinity"))
+  {
+    return None;
   }
+  Some(crate::syntax::expr_to_source_form(rate))
 }
 
 /// The `AnimationRepetitions` value of a Trigger spec; `None` for
@@ -55046,11 +55045,13 @@ pub struct ManipulateSpec {
   /// per second its variable moves while playing. `None` steps it by its
   /// own step size on every animation tick.
   pub animation_rate: Option<f64>,
-  /// `AnimationRate -> v` (or `Dynamic[v]`) naming another control's
-  /// variable: the animation runs at that variable's current value, so a
-  /// "speed" SetterBar paces the sweep. A value that is not a positive
+  /// Source code of an `AnimationRate` that depends on other controls —
+  /// a variable (`AnimationRate -> v`, or `Dynamic[v]`) or an expression of
+  /// them (`AnimationRate -> 1./duration`): the animation runs at its value
+  /// for the controls' current values, so a "speed" SetterBar or a
+  /// "duration" slider paces the sweep. A value that is not a positive
   /// number falls back to `animation_rate` (or a step per tick).
-  pub animation_rate_variable: Option<String>,
+  pub animation_rate_code: Option<String>,
   /// `AnimationDirection` of the control driving `animation_var`.
   pub animation_direction: AnimationDirection,
   /// Whether an animated widget starts playing. Wolfram's default is
@@ -56069,7 +56070,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     _ => BodyWrapper::Plain,
   };
   let mut animation_rate: Option<f64> = None;
-  let mut animation_rate_variable: Option<String> = None;
+  let mut animation_rate_code: Option<String> = None;
   let mut animation_direction = AnimationDirection::Forward;
   // `(state variable, initial value)` of each `OpenerView` section heading.
   let mut opener_states: Vec<(String, String)> = Vec::new();
@@ -56092,7 +56093,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     animated = true;
     animation_running = inner.animation_running;
     animation_rate = inner.animation_rate;
-    animation_rate_variable = inner.animation_rate_variable;
+    animation_rate_code = inner.animation_rate_code;
     animation_direction = inner.animation_direction;
     (
       inner.body_code,
@@ -56327,10 +56328,10 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     .iter()
     .filter(|spec| matches!(spec, Expr::List(_)))
     .find_map(control_spec_animation_rate);
-  let spec_animation_rate_variable = args[1..]
+  let spec_animation_rate_code = args[1..]
     .iter()
     .filter(|spec| matches!(spec, Expr::List(_)))
-    .find_map(control_spec_animation_rate_variable);
+    .find_map(control_spec_animation_rate_code);
   let spec_animation_direction = args[1..]
     .iter()
     .filter(|spec| matches!(spec, Expr::List(_)))
@@ -57096,7 +57097,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
           animation_running = running;
           animation_var = Some(c.name().to_string());
           animation_rate = control_spec_animation_rate(&spec);
-          animation_rate_variable = control_spec_animation_rate_variable(&spec);
+          animation_rate_code = control_spec_animation_rate_code(&spec);
           animation_direction =
             control_spec_animation_direction(&spec).unwrap_or_default();
         }
@@ -58022,8 +58023,8 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     animation_rate = spec_animation_rate;
   }
   if animated && animation_var.is_none() {
-    if animation_rate_variable.is_none() {
-      animation_rate_variable = spec_animation_rate_variable;
+    if animation_rate_code.is_none() {
+      animation_rate_code = spec_animation_rate_code;
     }
     if animation_direction == AnimationDirection::Forward {
       animation_direction = spec_animation_direction;
@@ -58057,7 +58058,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     animation_var,
     animated,
     animation_rate,
-    animation_rate_variable,
+    animation_rate_code,
     animation_direction,
     animation_running,
     appearance_none,
@@ -64365,7 +64366,7 @@ pub fn extract_list_animate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     dynamic_locator_defaults: Vec::new(),
     animation_var: None,
     animation_rate: None,
-    animation_rate_variable: None,
+    animation_rate_code: None,
     animation_direction: AnimationDirection::Forward,
     animated: true,
     animation_running: true,
@@ -64462,7 +64463,7 @@ pub fn extract_slide_view_spec(expr: &Expr) -> Option<ManipulateSpec> {
     dynamic_locator_defaults: Vec::new(),
     animation_var: None,
     animation_rate: None,
-    animation_rate_variable: None,
+    animation_rate_code: None,
     animation_direction: AnimationDirection::Forward,
     animated: false,
     animation_running: false,
@@ -64571,7 +64572,7 @@ pub fn extract_animator_spec(expr: &Expr) -> Option<ManipulateSpec> {
     dynamic_locator_defaults: Vec::new(),
     animation_var: None,
     animation_rate: None,
-    animation_rate_variable: None,
+    animation_rate_code: None,
     animation_direction: AnimationDirection::Forward,
     animated: true,
     animation_running: true,
@@ -64850,7 +64851,7 @@ pub fn extract_locator_pane_spec(expr: &Expr) -> Option<ManipulateSpec> {
     dynamic_locator_defaults: Vec::new(),
     animation_var: None,
     animation_rate: None,
-    animation_rate_variable: None,
+    animation_rate_code: None,
     animation_direction: AnimationDirection::Forward,
     animated: false,
     animation_running: true,
@@ -64928,7 +64929,7 @@ pub fn extract_click_pane_spec(expr: &Expr) -> Option<ManipulateSpec> {
     dynamic_locator_defaults: Vec::new(),
     animation_var: None,
     animation_rate: None,
-    animation_rate_variable: None,
+    animation_rate_code: None,
     animation_direction: AnimationDirection::Forward,
     animated: false,
     animation_running: true,
@@ -65015,8 +65016,8 @@ pub fn extract_control_spec(expr: &Expr) -> Option<ManipulateSpec> {
     dynamic_locator_defaults: Vec::new(),
     animation_var,
     animation_rate: animate.and_then(|_| control_spec_animation_rate(&args[0])),
-    animation_rate_variable: animate
-      .and_then(|_| control_spec_animation_rate_variable(&args[0])),
+    animation_rate_code: animate
+      .and_then(|_| control_spec_animation_rate_code(&args[0])),
     animation_direction: if animate.is_some() {
       control_spec_animation_direction(&args[0]).unwrap_or_default()
     } else {
@@ -76780,6 +76781,33 @@ mod manipulate_control_placement_tests {
     assert_eq!(rate("Animate[a, {a, 0, 5}, AnimationRate -> -1]"), None);
     assert_eq!(rate("Animate[a, {a, 0, 5}]"), None);
     assert_eq!(rate("Manipulate[a, {a, 0, 5, AnimationRate -> 2}]"), None);
+  }
+
+  /// An `AnimationRate` that reads other controls — a bare variable or an
+  /// expression of them, either optionally in `Dynamic` — is kept as code
+  /// to evaluate against the controls' current values; a numeric rate is
+  /// not.
+  #[test]
+  fn animation_rate_code_keeps_control_dependent_rates() {
+    let code = |code: &str| {
+      extract_manipulate_spec(&crate::parse_to_expr(code).expect("parse"))
+        .expect("extract spec")
+        .animation_rate_code
+    };
+    let trigger = |rate: &str| {
+      format!(
+        "Manipulate[t, {{{{d, 5.}}, 2., 16.}}, \
+         {{{{t, 0.}}, 0., 1., AnimationRate -> {rate}, ControlType -> Trigger}}]"
+      )
+    };
+    assert_eq!(code(&trigger("d")), Some("d".to_string()));
+    assert_eq!(code(&trigger("Dynamic[d]")), Some("d".to_string()));
+    let expr = code(&trigger("1./d")).expect("expression rate");
+    assert!(expr.contains('d') && expr.contains('1'), "{expr}");
+    assert_eq!(code(&trigger("Dynamic[1./d]")), Some(expr));
+    assert_eq!(code(&trigger("0.25")), None);
+    assert_eq!(code(&trigger("1/4")), None);
+    assert_eq!(code(&trigger("Automatic")), None);
   }
 
   /// A list of more than one side places successive controls rather than

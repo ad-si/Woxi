@@ -1627,10 +1627,11 @@ pub struct ManipulateState {
   /// `AnimationRate -> r` of the animated control: units per second its
   /// variable moves while playing. `None` advances it one step per tick.
   animation_rate: Option<f64>,
-  /// The control variable `AnimationRate -> v` reads its rate from (see
-  /// `ManipulateSpec::animation_rate_variable`). Its current value, when a
-  /// positive number, takes precedence over `animation_rate`.
-  animation_rate_variable: Option<String>,
+  /// Source code of an `AnimationRate` that reads other controls (`v`, or
+  /// `1./duration`; see `ManipulateSpec::animation_rate_code`). Its value
+  /// for the current control values, when a positive number, takes
+  /// precedence over `animation_rate`.
+  animation_rate_code: Option<String>,
   /// `AnimationDirection` of the animated control.
   animation_direction: woxi::functions::graphics::AnimationDirection,
   /// A bouncing (`ForwardBackward`) animation of a plain continuous control
@@ -2192,7 +2193,7 @@ impl ManipulateState {
       tracked_symbols: spec.tracked_symbols,
       animation_var: spec.animation_var,
       animation_rate: spec.animation_rate,
-      animation_rate_variable: spec.animation_rate_variable,
+      animation_rate_code: spec.animation_rate_code,
       animation_direction: spec.animation_direction,
       animation_backward: spec.animation_direction.starts_backward(),
       module_locals: spec.module_locals,
@@ -3328,20 +3329,30 @@ impl ManipulateState {
     self.playing = !self.playing;
   }
 
-  /// The units per second the animation moves at: the current value of
-  /// the control `AnimationRate -> v` names when that is a positive number,
-  /// else the spec's numeric `AnimationRate`. `None` steps once per tick.
+  /// The units per second the animation moves at: the value of an
+  /// `AnimationRate` that reads other controls (`AnimationRate -> v` or
+  /// `AnimationRate -> 1./duration`) for their current values when that is
+  /// a positive number, else the spec's numeric `AnimationRate`. `None`
+  /// steps once per tick.
   fn current_animation_rate(&self) -> Option<f64> {
     self
-      .animation_rate_variable
+      .animation_rate_code
       .as_ref()
-      .and_then(|var| {
-        let (_, code) = self.bindings().into_iter().find(|(n, _)| n == var)?;
-        code.trim().parse::<f64>().ok().or_else(|| {
-          woxi::interpret_to_expr(&code)
-            .ok()
-            .and_then(|e| woxi::functions::math_ast::try_eval_to_f64(&e))
-        })
+      .and_then(|code| {
+        let bindings = self.bindings();
+        let to_f64 = |c: &str| {
+          c.trim().parse::<f64>().ok().or_else(|| {
+            woxi::interpret_to_expr(c)
+              .ok()
+              .and_then(|e| woxi::functions::math_ast::try_eval_to_f64(&e))
+          })
+        };
+        // A bare control variable reads its value directly, without
+        // installing every binding as a global on each tick.
+        if let Some((_, value)) = bindings.iter().find(|(n, _)| n == code) {
+          return to_f64(value);
+        }
+        woxi::with_scoped_globals(&bindings, || to_f64(code))
       })
       .filter(|r| r.is_finite() && *r > 0.0)
       .or(self.animation_rate)
