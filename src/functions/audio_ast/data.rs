@@ -154,9 +154,9 @@ pub fn parse_audio(expr: &Expr) -> Option<AudioData> {
       decode_wav(&bytes)
     }
     Expr::FunctionCall { name, .. } if name == "Sound" || name == "Play" => {
-      let (samples, rate) = sound::sound_to_samples(expr)?;
+      let (channels, rate) = sound::sound_to_channels(expr)?;
       Some(AudioData {
-        channels: vec![samples],
+        channels,
         rate: rate as f64,
       })
     }
@@ -508,9 +508,10 @@ pub fn duration_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if all_notes {
         Some(seconds(Expr::Real(total)))
       } else {
-        crate::functions::sound::sound_to_samples(&args[0]).map(
-          |(samples, rate)| {
-            seconds(Expr::Real(samples.len() as f64 / rate as f64))
+        crate::functions::sound::sound_to_channels(&args[0]).map(
+          |(channels, rate)| {
+            let frames = crate::functions::sound::frame_count(&channels);
+            seconds(Expr::Real(frames as f64 / rate as f64))
           },
         )
       }
