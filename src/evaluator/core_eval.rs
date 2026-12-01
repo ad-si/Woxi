@@ -4705,18 +4705,23 @@ fn evaluate_expr_to_expr_uncached(
               // Two graphs are equal only when they are the same graph.
               false
             } else if let Some(ord) =
-              crate::functions::quantity_ast::try_quantity_comparison(
-                left, right,
-              )
+              crate::functions::quantity_ast::try_quantity_compare(left, right)
             {
               ord == std::cmp::Ordering::Equal
-            } else if let Some(equal) =
-              crate::functions::quantity_ast::quantity_dimensions_unequal(
+            } else if let Some(mismatch) =
+              crate::functions::quantity_ast::quantity_comparison_mismatch(
                 left, right,
               )
             {
-              // `Quantity[3, "Days"] == Pi`: dimensions that cannot match.
-              equal
+              // `Quantity[3, "Days"] == Pi`: dimensions that cannot match
+              // leave the comparison unevaluated, with a message.
+              crate::functions::quantity_ast::emit_quantity_mismatch_message(
+                &mismatch, left, right,
+              );
+              return Ok(Expr::Comparison {
+                operands: values,
+                operators: operators.clone(),
+              });
             } else if crate::functions::boolean_ast::all_components_equal(
               left, right,
             ) {
@@ -4783,12 +4788,24 @@ fn evaluate_expr_to_expr_uncached(
               false
             } else if is_graph(left) && is_graph(right) {
               true
-            } else if let Some(equal) =
-              crate::functions::quantity_ast::quantity_dimensions_unequal(
+            } else if let Some(ord) =
+              crate::functions::quantity_ast::try_quantity_compare(left, right)
+            {
+              ord != std::cmp::Ordering::Equal
+            } else if let Some(mismatch) =
+              crate::functions::quantity_ast::quantity_comparison_mismatch(
                 left, right,
               )
             {
-              !equal
+              // `Quantity[3, "Days"] != Pi`: dimensions that cannot match
+              // leave the comparison unevaluated, with a message.
+              crate::functions::quantity_ast::emit_quantity_mismatch_message(
+                &mismatch, left, right,
+              );
+              return Ok(Expr::Comparison {
+                operands: values,
+                operators: operators.clone(),
+              });
             } else if crate::functions::boolean_ast::all_components_equal(
               left, right,
             ) {
@@ -4828,9 +4845,7 @@ fn evaluate_expr_to_expr_uncached(
                 |l: f64, r: f64| machine_tolerant_equal(left, right, l, r);
               l < r && !tol_eq(l, r)
             } else if let Some(ord) =
-              crate::functions::quantity_ast::try_quantity_comparison(
-                left, right,
-              )
+              crate::functions::quantity_ast::try_quantity_compare(left, right)
             {
               ord == std::cmp::Ordering::Less
             } else {
@@ -4853,9 +4868,7 @@ fn evaluate_expr_to_expr_uncached(
                 |l: f64, r: f64| machine_tolerant_equal(left, right, l, r);
               l <= r || tol_eq(l, r)
             } else if let Some(ord) =
-              crate::functions::quantity_ast::try_quantity_comparison(
-                left, right,
-              )
+              crate::functions::quantity_ast::try_quantity_compare(left, right)
             {
               ord != std::cmp::Ordering::Greater
             } else {
@@ -4877,9 +4890,7 @@ fn evaluate_expr_to_expr_uncached(
                 |l: f64, r: f64| machine_tolerant_equal(left, right, l, r);
               l > r && !tol_eq(l, r)
             } else if let Some(ord) =
-              crate::functions::quantity_ast::try_quantity_comparison(
-                left, right,
-              )
+              crate::functions::quantity_ast::try_quantity_compare(left, right)
             {
               ord == std::cmp::Ordering::Greater
             } else {
@@ -4901,9 +4912,7 @@ fn evaluate_expr_to_expr_uncached(
                 |l: f64, r: f64| machine_tolerant_equal(left, right, l, r);
               l >= r || tol_eq(l, r)
             } else if let Some(ord) =
-              crate::functions::quantity_ast::try_quantity_comparison(
-                left, right,
-              )
+              crate::functions::quantity_ast::try_quantity_compare(left, right)
             {
               ord != std::cmp::Ordering::Less
             } else {

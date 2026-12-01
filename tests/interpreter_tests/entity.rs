@@ -957,22 +957,24 @@ mod country_data_tests {
     // `Missing["NotAvailable"]`, so a `Missing["NotAvailable"] -> 0` rule
     // replaces it.
     assert_eq!(
-      interpret("CountryData[\"Anguilla\", {\"GDP\", 2008}]").unwrap(),
+      interpret("CountryData[\"Gibraltar\", {\"GDP\", 2008}]").unwrap(),
       "Missing[NotAvailable]"
     );
     assert_eq!(
       interpret(
-        "CountryData[\"Anguilla\", {\"GDP\", 2008}] /. \
+        "CountryData[\"Gibraltar\", {\"GDP\", 2008}] /. \
          Missing[\"NotAvailable\"] -> 0"
       )
       .unwrap(),
       "0"
     );
-    // Ranking all countries by a yearly statistic, missing values as 0.
+    // Ranking all countries with a figure by a yearly statistic. (Missing
+    // values replaced by 0 would not rank: a Quantity does not compare
+    // with 0.)
     assert_eq!(
       interpret(
-        "Take[First /@ Sort[{#, CountryData[#, {\"GDP\", 2008}]} & /@ \
-         CountryData[\"Countries\"] /. Missing[\"NotAvailable\"] -> 0, \
+        "Take[First /@ Sort[Select[{#, CountryData[#, {\"GDP\", 2008}]} & \
+         /@ CountryData[\"Countries\"], !MissingQ[#[[2]]] &], \
          #1[[2]] > #2[[2]] &], 3]"
       )
       .unwrap(),

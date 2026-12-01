@@ -8348,6 +8348,22 @@ where wolframscript gives `----0+--0++0`. The divergence is inside `btadd`'s
 `StringReplace` over alternative patterns — a pattern-matching or accumulator
 bug, not the (already fixed) `#0@` self-reference.
 
+### `CountryData` GDP of small territories
+
+```sh
+wolframscript -code 'CountryData["Anguilla", {"GDP", 2008}]'
+# Quantity[3.5472669296296287*^8, "USDollars"/"Years"]
+woxi eval 'CountryData["Anguilla", {"GDP", 2008}]'
+# Missing["NotAvailable"]
+```
+
+Woxi's yearly statistics come from the World Bank
+(`scripts/gen_country_data.py`), which has no GDP series for Anguilla,
+the British Virgin Islands, the Cook Islands, Kosovo, Montserrat,
+North Korea, Sint Maarten, Taiwan and the West Bank; wolframscript has
+figures for them from other sources. (Somalia is the reverse: a World Bank
+figure, none in wolframscript.)
+
 ## Sockets
 
 The TCP socket functions (`SocketOpen`, `SocketConnect`, `SocketListen`,

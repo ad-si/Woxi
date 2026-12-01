@@ -240,27 +240,43 @@ fn quantity_plus_exact_zero() {
   );
 }
 
-/// An exact 0 compares with a Quantity of any unit, e.g. when a missing
-/// value replaced by 0 is sorted among Quantities.
+/// A dimensioned Quantity does not compare with a number, not even 0:
+/// wolframscript leaves the comparison unevaluated, so a sort by `>` keeps
+/// such a pair in place.
 #[test]
-fn quantity_compare_with_exact_zero() {
-  assert_eq!(interpret("Quantity[3, \"Meters\"] > 0").unwrap(), "True");
-  assert_eq!(interpret("Quantity[-3, \"Meters\"] > 0").unwrap(), "False");
-  assert_eq!(interpret("0 < Quantity[2, \"Seconds\"]").unwrap(), "True");
-  assert_eq!(interpret("0 >= Quantity[2, \"Seconds\"]").unwrap(), "False");
-  assert_eq!(interpret("Quantity[3, \"Meters\"] == 0").unwrap(), "False");
-  assert_eq!(interpret("Quantity[0, \"Meters\"] == 0").unwrap(), "True");
+fn quantity_does_not_compare_with_a_number() {
+  assert_eq!(
+    interpret("Quantity[3, \"Meters\"] > 0").unwrap(),
+    "Quantity[3, Meters] > 0"
+  );
+  assert_eq!(
+    interpret("0 < Quantity[2, \"Seconds\"]").unwrap(),
+    "0 < Quantity[2, Seconds]"
+  );
   assert_eq!(
     interpret(
       "Sort[{Quantity[2., \"Meters\"], 0, Quantity[5., \"Meters\"]}, #1 > #2 &]"
     )
     .unwrap(),
-    "{Quantity[5., Meters], Quantity[2., Meters], 0}"
+    "{Quantity[2., Meters], 0, Quantity[5., Meters]}"
   );
-  // A nonzero number still has no unit to compare with.
   assert_eq!(
     interpret("Quantity[3, \"Meters\"] > 1").unwrap(),
     "Quantity[3, Meters] > 1"
+  );
+}
+
+/// A dimensionless Quantity is the number it stands for.
+#[test]
+fn dimensionless_quantity_compares_with_a_number() {
+  assert_eq!(
+    interpret(
+      "{Quantity[1, \"Percent\"] < 1/2, Quantity[50, \"Percent\"] == 0.5, \
+       1/100 == Quantity[1, \"Percent\"], Quantity[1, \"Percent\"] > 0, \
+       Quantity[1, \"Percent\"] != 1/100}"
+    )
+    .unwrap(),
+    "{True, True, True, True, False}"
   );
 }
 
@@ -3460,29 +3476,60 @@ mod quantity_array {
 mod equal_incompatible_dimensions {
   use super::*;
 
+  // wolframscript leaves a comparison whose dimensions cannot match
+  // unevaluated: `Equal::nord2` against a nonzero number, no message
+  // against zero, `Equal::nordq` for incompatible units (also under `!=`).
   #[test]
-  fn dimensioned_quantity_never_equals_a_number() {
+  fn dimensioned_quantity_against_a_number_stays_unevaluated() {
     assert_eq!(
       interpret("Quantity[7620, \"Days\"] == Pi").unwrap(),
-      "False"
+      "Quantity[7620, Days] == Pi"
     );
-    assert_eq!(interpret("Quantity[3, \"Meters\"] == 3").unwrap(), "False");
+    assert_eq!(
+      interpret("Quantity[3, \"Meters\"] == 3").unwrap(),
+      "Quantity[3, Meters] == 3"
+    );
     assert_eq!(
       interpret("2.5 == Quantity[2.5, \"Seconds\"]").unwrap(),
-      "False"
+      "2.5 == Quantity[2.5, Seconds]"
     );
-    assert_eq!(interpret("Quantity[3, \"Meters\"] != 2").unwrap(), "True");
+    assert_eq!(
+      interpret("Quantity[3, \"Meters\"] != 2").unwrap(),
+      "Quantity[3, Meters] != 2"
+    );
+    assert_eq!(
+      interpret("Quantity[3, \"Meters\"] == 0").unwrap(),
+      "Quantity[3, Meters] == 0"
+    );
   }
 
   #[test]
-  fn incompatible_units_are_unequal() {
+  fn messages() {
+    let r = interpret_with_stdout(
+      "{Quantity[5, \"Days\"] == Pi, Quantity[3, \"Meters\"] == 0, \
+       Quantity[1, \"Meters\"] == Quantity[3, \"Seconds\"]}",
+    )
+    .unwrap();
+    assert_eq!(
+      r.warnings,
+      vec![
+        "Equal::nord2: Comparison of 5 days and Pi is invalid.".to_string(),
+        "Equal::nordq: Invalid comparison of quantities 1 meter and 3 \
+         seconds with incompatible units."
+          .to_string(),
+      ]
+    );
+  }
+
+  #[test]
+  fn incompatible_units_stay_unevaluated() {
     assert_eq!(
       interpret("Quantity[3, \"Meters\"] == Quantity[3, \"Seconds\"]").unwrap(),
-      "False"
+      "Quantity[3, Meters] == Quantity[3, Seconds]"
     );
     assert_eq!(
       interpret("Quantity[3, \"Meters\"] != Quantity[3, \"Seconds\"]").unwrap(),
-      "True"
+      "Quantity[3, Meters] != Quantity[3, Seconds]"
     );
     // Compatible units still convert before comparing.
     assert_eq!(
@@ -3490,13 +3537,18 @@ mod equal_incompatible_dimensions {
         .unwrap(),
       "True"
     );
+    assert_eq!(
+      interpret("Quantity[3, \"Meters\"] != Quantity[30, \"Centimeters\"]")
+        .unwrap(),
+      "True"
+    );
   }
 
   #[test]
-  fn decides_a_branch_on_the_comparison() {
+  fn an_if_on_the_comparison_stays_unevaluated() {
     assert_eq!(
       interpret("If[Quantity[5, \"Days\"] == Pi, 1, 2]").unwrap(),
-      "2"
+      "If[Quantity[5, Days] == Pi, 1, 2]"
     );
   }
 
