@@ -6005,6 +6005,27 @@ mod graphics {
       );
     }
 
+    /// `Inset[color, pos]` shows the color's swatch — a square of the
+    /// color framed in a darker shade — not the color's source text.
+    #[test]
+    fn inset_of_a_color_draws_its_swatch() {
+      for (color, fill, frame) in [
+        ("White", "rgb(255,255,255)", "rgb(170,170,170)"),
+        ("Red", "rgb(255,0,0)", "rgb(170,0,0)"),
+        ("Hue[2/3]", "rgb(0,0,255)", "rgb(0,0,170)"),
+        ("GrayLevel[0.3]", "rgb(77,77,77)", "rgb(51,51,51)"),
+      ] {
+        let svg = export_svg(&format!(
+          "Graphics[{{Disk[], Inset[{color}, {{0, 0}}]}}]"
+        ));
+        assert!(!svg.contains("<text"), "no source text for {color}: {svg}");
+        assert!(
+          svg.contains(&format!("fill=\"{fill}\" stroke=\"{frame}\"")),
+          "a framed swatch for {color}: {svg}"
+        );
+      }
+    }
+
     /// `Inset[graphic, pos, opos, size]` draws the picture inside this
     /// one — scaled into its box and moved to `pos` — instead of writing
     /// the object's text form. `{Automatic, dir}` turns it to face `dir`.

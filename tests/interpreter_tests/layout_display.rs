@@ -3028,7 +3028,7 @@ mod color_swatch_items {
       assert!(!svg.contains("RGBColor"), "{layout}: {svg}");
       let fills: Vec<&str> = rects(&svg)
         .into_iter()
-        .filter(|r| r.contains("width=\"16\""))
+        .filter(|r| r.contains("rx=\"2\" fill="))
         .collect();
       assert_eq!(fills.len(), 2, "{layout}: {svg}");
       assert!(
