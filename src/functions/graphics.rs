@@ -34961,18 +34961,36 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   graphics_args.extend(merged_options);
 
+  // A legend placed inside the plot (`Placed[…, {Left, Bottom}]`) is laid
+  // out against the plot's drawing area, which the picture records in a
+  // plot-frame marker drawn just for this.
+  let mark_frame = legend_source.is_some() && !is_3d;
+  let markers_requested = MARK_PLOT_FRAMES.with(std::cell::Cell::get) > 0;
   let mut primitives_result = if is_3d {
     crate::functions::plot3d::graphics3d_ast(&graphics_args)
+  } else if mark_frame {
+    with_plot_frame_markers(|| graphics_ast(&graphics_args))
   } else {
     graphics_ast(&graphics_args)
   }?;
   if let Some(source) = &legend_source
     && let Expr::Graphics { svg, .. } = &mut primitives_result
-    && let Some(legended) =
-      crate::functions::plot::inject_plot_source_legend(svg, source)
   {
-    *svg = legended;
-    crate::capture_graphics(svg);
+    let area = if mark_frame {
+      let area = last_plot_frame_rect(svg);
+      if !markers_requested {
+        *svg = strip_plot_frame_markers(svg);
+      }
+      area
+    } else {
+      None
+    };
+    if let Some(legended) =
+      crate::functions::plot::inject_plot_source_legend(svg, source, area)
+    {
+      *svg = legended;
+      crate::capture_graphics(svg);
+    }
   }
 
   if rendered_graphics.is_empty() {
@@ -43693,6 +43711,40 @@ fn first_plot_frame_of(
   let rect = (attr("x")?, attr("y")?, attr("width")?, attr("height")?);
   (rect.2 > 0.0 && rect.3 > 0.0)
     .then_some((rect, ((x_min, y_min), (x_max, y_max))))
+}
+
+/// The rectangle `(x, y, width, height)` of the outermost drawing area
+/// marked in `svg` (see [`plot_frame_marker`]), in its viewBox units. A
+/// picture writes its own marker after those of the graphics inset in it,
+/// so the last marker is the picture's.
+fn last_plot_frame_rect(svg: &str) -> Option<(f64, f64, f64, f64)> {
+  let start = svg.rfind(&format!("<rect id=\"{PLOT_FRAME_ID_PREFIX}"))?;
+  let tag = &svg[start..start + svg[start..].find("/>")?];
+  let attr = |name: &str| -> Option<f64> {
+    let key = format!(" {name}=\"");
+    let at = tag.find(&key)? + key.len();
+    tag[at..].split('"').next()?.parse().ok()
+  };
+  let rect = (attr("x")?, attr("y")?, attr("width")?, attr("height")?);
+  (rect.2 > 0.0 && rect.3 > 0.0).then_some(rect)
+}
+
+/// `svg` without the plot-frame marker rectangles drawn into it.
+fn strip_plot_frame_markers(svg: &str) -> String {
+  let open = format!("<rect id=\"{PLOT_FRAME_ID_PREFIX}");
+  let mut out = String::with_capacity(svg.len());
+  let mut rest = svg;
+  while let Some(start) = rest.find(&open) {
+    out.push_str(&rest[..start]);
+    let Some(end) = rest[start..].find("/>") else {
+      rest = &rest[start..];
+      break;
+    };
+    rest = &rest[start + end + 2..];
+    rest = rest.strip_prefix('\n').unwrap_or(rest);
+  }
+  out.push_str(rest);
+  out
 }
 
 /// A decoded [`PLOT_FRAME_ID_PREFIX`] id: `(xmin, ymin, xmax, ymax)`.

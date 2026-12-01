@@ -4364,6 +4364,13 @@ pub(crate) struct PlotOptions {
   /// The per-entry colors an explicit `XLegend[{styles}, {labels}]` gives,
   /// which replace the series colors (`None` = the series color).
   pub legend_colors: Vec<Option<(u8, u8, u8)>>,
+  /// The per-entry line styles of an explicit `LineLegend[{styles},
+  /// {labels}]`: their dashing and thickness replace the series' own
+  /// (`None` = draw the entry like its series).
+  pub legend_line_styles: Vec<Option<SeriesStyle>>,
+  /// The marker length `LegendMarkerSize -> w | {w, h}` asks for, in
+  /// printer's points.
+  pub legend_marker_width: Option<f64>,
   /// `PlotLegends -> Automatic`: the plot names its series itself.
   pub legend_automatic: bool,
   /// `PlotLegends -> "Placeholder"`: each entry is a numbered placeholder
@@ -4848,6 +4855,8 @@ impl Default for PlotOptions {
       legend_positions: Vec::new(),
       legend_marker_kind: LegendMarkerKind::default(),
       legend_colors: Vec::new(),
+      legend_line_styles: Vec::new(),
+      legend_marker_width: None,
       legend_automatic: false,
       legend_placeholders: false,
       legend_frame: false,
@@ -10195,12 +10204,15 @@ fn merged_plot_source_options(
 /// a picture of that plot shown with other graphics (`Show[plot,
 /// Graphics[…]]`), which is rendered as plain graphics and so drew no
 /// legend itself. The picture is brought to the plot renderer's viewBox
-/// scale first, so the legend is laid out exactly as on the plot alone.
+/// scale first, so the legend is laid out exactly as on the plot alone;
+/// `plot_area` is the picture's drawing region, which a legend placed
+/// inside the plot is aligned to.
 /// `None` when the plot has no explicit legend or `svg` has no plain
 /// `viewBox="0 0 w h"` root.
 pub(crate) fn inject_plot_source_legend(
   svg: &str,
   source: &crate::syntax::PlotSource,
+  plot_area: Option<(f64, f64, f64, f64)>,
 ) -> Option<String> {
   let (opts, ..) = merged_plot_source_options(source);
   if opts.plot_legends.is_empty() {
@@ -10234,9 +10246,15 @@ pub(crate) fn inject_plot_source_legend(
   buf.push_str(&svg[root_end + 1..close]);
   buf.push_str("</g></svg>");
   buf.push_str(&svg[close + "</svg>".len()..]);
-  // The picture's own drawing region is not known here; the whole scaled
-  // picture stands in for it (it only places a legend set inside it).
-  inject_legend(&mut buf, &opts, (0.0, 0.0, scaled_w, scaled_h));
+  // `plot_area` is the picture's drawing region (in its viewBox units);
+  // without one the whole picture stands in for it (it only places a
+  // legend set inside it).
+  let (kx, ky) = (scaled_w / w, scaled_h / h);
+  let area = plot_area
+    .map_or((0.0, 0.0, scaled_w, scaled_h), |(x, y, aw, ah)| {
+      (x * kx, y * ky, aw * kx, ah * ky)
+    });
+  inject_legend(&mut buf, &opts, area);
   Some(buf)
 }
 
@@ -13935,8 +13953,22 @@ fn legend_swatch_svg(
       sf * 2.5,
     );
   }
-  let thickness = series_thickness(&opts.plot_style, si, dash_scale);
-  let dashing = series_dashing(&opts.plot_style, si);
+  // An explicit `LineLegend` style draws the marker in its own dashing
+  // and thickness, whatever the series looks like (it may draw nothing).
+  let (thickness, dashing) =
+    match opts.legend_line_styles.get(entry).cloned().flatten() {
+      Some(style) => {
+        let own = [style];
+        (
+          series_thickness(&own, 0, dash_scale),
+          own[0].dashing.clone(),
+        )
+      }
+      None => (
+        series_thickness(&opts.plot_style, si, dash_scale),
+        series_dashing(&opts.plot_style, si),
+      ),
+    };
   let sw = (thickness as f64 / RESOLUTION_SCALE as f64 * sf).max(sf);
   let mut dash_attr = String::new();
   if let Some(ref pattern) = dashing {
@@ -13994,6 +14026,10 @@ fn inject_legend(
           .iter()
           .map(|i| opts.legend_colors.get(*i).copied().flatten())
           .collect();
+        group.legend_line_styles = entries
+          .iter()
+          .map(|i| opts.legend_line_styles.get(*i).cloned().flatten())
+          .collect();
         inject_legend(buf, &group, plot_area);
       }
       return;
@@ -14021,7 +14057,7 @@ fn inject_legend(
         .map(|(_, _, h)| h * font_size / 14.0 + sf * 4.0)
     })
     .fold(font_size * 1.6, f64::max);
-  let swatch_len = sf * 20.0;
+  let swatch_len = sf * opts.legend_marker_width.unwrap_or(20.0);
   let swatch_gap = sf * 6.0;
   let legend_padding = sf * 10.0;
 
@@ -18747,6 +18783,74 @@ pub(crate) fn parse_legend_markers(
   (kind, colors)
 }
 
+/// The line styles of an explicit `LineLegend[{styles}, {labels}]`
+/// (possibly `Placed`), one per entry: `Directive[Dashed, Black]` draws its
+/// marker dashed. Empty for any other legend.
+fn parse_legend_line_styles(value: &Expr) -> Vec<Option<SeriesStyle>> {
+  let val = evaluate_expr_to_expr(value).unwrap_or_else(|_| value.clone());
+  let val = match &val {
+    Expr::FunctionCall { name, args }
+      if name == "Placed" && !args.is_empty() =>
+    {
+      args[0].clone()
+    }
+    _ => val,
+  };
+  match &val {
+    Expr::FunctionCall { name, args } if name == "LineLegend" => {
+      match (args.first(), args.get(1)) {
+        (Some(Expr::List(styles)), Some(Expr::List(_))) => styles
+          .iter()
+          .map(|style| {
+            let parsed = parse_one_series_style(style);
+            (parsed.dashing.is_some()
+              || parsed.thickness.is_some()
+              || parsed.thickness_fraction.is_some())
+            .then_some(parsed)
+          })
+          .collect(),
+        _ => Vec::new(),
+      }
+    }
+    _ => Vec::new(),
+  }
+}
+
+/// The marker length a legend's `LegendMarkerSize -> w | {w, h}` option
+/// asks for (possibly inside `Placed`).
+fn legend_marker_width(value: &Expr) -> Option<f64> {
+  let val = evaluate_expr_to_expr(value).unwrap_or_else(|_| value.clone());
+  match &val {
+    Expr::FunctionCall { name, args }
+      if name == "Placed" && !args.is_empty() =>
+    {
+      legend_marker_width(&args[0])
+    }
+    Expr::FunctionCall { name, args }
+      if matches!(
+        name.as_str(),
+        "LineLegend" | "SwatchLegend" | "PointLegend"
+      ) =>
+    {
+      args.iter().find_map(|a| match a {
+        Expr::Rule {
+          pattern,
+          replacement,
+        } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "LegendMarkerSize") =>
+        {
+          let width = match replacement.as_ref() {
+            Expr::List(wh) => wh.first().and_then(try_eval_to_f64),
+            other => try_eval_to_f64(other),
+          }?;
+          (width.is_finite() && width > 0.0).then_some(width)
+        }
+        _ => None,
+      })
+    }
+    _ => None,
+  }
+}
+
 /// The color a legend style (`Red`, `Directive[Thick, Red]`, `{Red}`)
 /// draws its marker in.
 fn legend_style_color(style: &Expr) -> Option<(u8, u8, u8)> {
@@ -19215,6 +19319,8 @@ pub(crate) fn apply_common_plot_option(
       let (kind, colors) = parse_legend_markers(replacement);
       plot_opts.legend_marker_kind = kind;
       plot_opts.legend_colors = colors;
+      plot_opts.legend_line_styles = parse_legend_line_styles(replacement);
+      plot_opts.legend_marker_width = legend_marker_width(replacement);
       let (placeholders, automatic, frame) = legend_flags(replacement);
       plot_opts.legend_placeholders = placeholders;
       plot_opts.legend_automatic = automatic;
