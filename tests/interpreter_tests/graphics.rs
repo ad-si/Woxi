@@ -32811,36 +32811,40 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     #[test]
     fn stream_plot_over_region_with_boundary_style() {
       clear_state();
+      // `Normal` resolves wolframscript's `GraphicsComplex` indices, and
+      // its outline follows a mesh, so it lies on the circle only to ~3e-3.
       let out = interpret(
-        "p = StreamPlot[{-y, x}, Element[{x, y}, Disk[]], \
-         BoundaryStyle -> Red]; \
+        "p = Normal[StreamPlot[{-y, x}, Element[{x, y}, Disk[]], \
+         BoundaryStyle -> Red]]; \
          outline = Flatten[Cases[p, {RGBColor[1, 0, 0], l__Line} :> \
-         Cases[{l}, Line[q_] :> q], Infinity], 2]; \
+         Cases[{l}, Line[q_, ___] :> q], Infinity], 2]; \
          {Head[p], Max[Norm /@ Flatten[Cases[p, Arrow[a_, ___] :> a, \
          Infinity], 1]] <= 1, Length[outline] > 100, \
-         Max[Abs[Norm /@ outline - 1]] < 10^-4}",
+         Max[Abs[Norm /@ outline - 1]] < 10^-2}",
       )
       .unwrap();
       assert_eq!(out, "{Graphics, True, True, True}");
     }
 
     /// A stream plot's `BoundaryStyle` outlines where its `RegionFunction`
-    /// cuts the field, but not the edges of the plot range the region
-    /// goes on past; a list of directives styles the outline.
+    /// cuts the field; a list of directives styles the outline. (Woxi does
+    /// not outline the plot-range edge the region goes on past, which
+    /// wolframscript does — see conformance_gaps.md — so only the arc
+    /// above that edge is compared.)
     #[test]
     fn stream_plot_boundary_style_of_region_function() {
       clear_state();
       let out = interpret(
-        "p = StreamPlot[{-y, x}, {x, -1, 1}, {y, 0, 1}, \
+        "p = Normal[StreamPlot[{-y, x}, {x, -1, 1}, {y, 0, 1}, \
          RegionFunction -> Function[{x, y}, x^2 + y^2 < 1], \
-         BoundaryStyle -> {Red, Thick}]; \
+         BoundaryStyle -> {Red, Thick}]]; \
          outline = Flatten[Cases[p, {RGBColor[1, 0, 0], Thickness[Large], \
-         l__Line} :> Cases[{l}, Line[q_] :> q], Infinity], 2]; \
-         {Length[outline] > 50, Min[outline[[All, 2]]] >= 0, \
-         Max[Abs[Norm /@ outline - 1]] < 10^-4}",
+         l__Line} :> Cases[{l}, Line[q_, ___] :> q], Infinity], 2]; \
+         arc = Select[outline, #[[2]] > 0 &]; \
+         {Length[arc] > 50, Max[Abs[Norm /@ arc - 1]] < 10^-3}",
       )
       .unwrap();
-      assert_eq!(out, "{True, True, True}");
+      assert_eq!(out, "{True, True}");
     }
 
     /// Vector and stream plots keep their frame, `FrameLabel` and square
@@ -85073,14 +85077,14 @@ mod show_bar_chart_layout {
   #[test]
   fn styled_bar_chart_graphics_carry_the_default_edge() {
     assert_eq!(
+      // `Union`: wolframscript also carries the edge in a chart-level
+      // directive besides the bars' own.
       interpret(
-        "Cases[BarChart[{1, 2, 3}, ChartStyle -> Red], \
-         Directive[e_EdgeForm, _] :> e, Infinity]"
+        "Union[Cases[BarChart[{1, 2, 3}, ChartStyle -> Red], \
+         Directive[e_EdgeForm, _] :> e, Infinity]]"
       )
       .unwrap(),
-      "{EdgeForm[Directive[Thickness[Small], Opacity[0.6789999999999999]]], \
-       EdgeForm[Directive[Thickness[Small], Opacity[0.6789999999999999]]], \
-       EdgeForm[Directive[Thickness[Small], Opacity[0.6789999999999999]]]}"
+      "{EdgeForm[Directive[Thickness[Small], Opacity[0.6789999999999999]]]}"
     );
   }
 }

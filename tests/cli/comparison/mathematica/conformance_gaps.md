@@ -7062,6 +7062,19 @@ depth, label strip) is measured from WL's default 360 pt and 432 pt
 pictures rather than derived from its `PlotRangePadding`/`ImagePadding`.
 
 
+### A stream plot's `BoundaryStyle` along the plot-range edge
+
+```wolfram
+StreamPlot[{-y, x}, {x, -1, 1}, {y, 0, 1},
+  RegionFunction -> Function[{x, y}, x^2 + y^2 < 1], BoundaryStyle -> Red]
+```
+
+Woxi outlines only where the `RegionFunction` cuts the field (the arc).
+wolframscript also outlines the bottom edge of the region, and draws it at
+`y ≈ -0.034`, inside the plot-range padding below `y = 0`, because its
+outline follows the boundary of its padded sampling mesh. Its arc points
+lie on the circle only to about `5e-5` for the same reason.
+
 ## Images
 
 ### `Image3D` has no volume rendering
@@ -8914,6 +8927,19 @@ wider than the pane (arrows 330 points long). The FrontEnd shrinks those
 pictures to fit the pane. `fit_grid_to_pane_width` only squeezes pictures that
 are direct `Grid` cells or nested `Grid` columns, not pictures inside a `Row`
 cell.
+
+## `NDSolve` of a nonlinear stationary PDE on a region
+
+```wolfram
+NDSolveValue[{-Laplacian[u[x, y], {x, y}] + u[x, y]^2 == 1,
+  DirichletCondition[u[x, y] == 0, True]}, u, Element[{x, y}, Disk[]]]
+```
+
+wolframscript solves it by nonlinear finite elements and returns an
+`InterpolatingFunction`. Woxi's finite element solver
+(`src/functions/ode_ast/fem_stationary.rs`) handles only linear
+stationary systems and leaves a nonlinear one unevaluated; it needs a
+Newton iteration around the linear assembly.
 
 ## `NDSolve` of complex periodic PDEs
 
