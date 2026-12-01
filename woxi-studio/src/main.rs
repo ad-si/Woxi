@@ -4807,6 +4807,26 @@ fn fixed_slider_width(
   }
 }
 
+/// Track length (px) of a `ControlType -> VerticalSlider` control without
+/// an `ImageSize`: the FrontEnd's default (`Medium`) slider length, the
+/// same span its horizontal Manipulate sliders get.
+const DEFAULT_VERTICAL_SLIDER_LENGTH: f32 = 200.0;
+
+/// The track length (px) of a vertical slider control: the length its own
+/// `ImageSize` asks for (see `ManipulateState::control_width`), else
+/// [`DEFAULT_VERTICAL_SLIDER_LENGTH`].
+fn vertical_slider_length(
+  state: &manipulate::ManipulateState,
+  ctrl_idx: usize,
+) -> f32 {
+  state
+    .control_width
+    .get(ctrl_idx)
+    .copied()
+    .flatten()
+    .unwrap_or(DEFAULT_VERTICAL_SLIDER_LENGTH)
+}
+
 /// Finish the column the current control was drawn into (see the `line`
 /// bookkeeping in `render_manipulate_widget`): put the panel column back
 /// into `controls_col` and queue the control's column on the current line.
@@ -5155,7 +5175,7 @@ fn render_manipulate_widget<'a>(
               iced::widget::vertical_slider(min..=max, position, on_slide)
                 .step(step)
                 // Default `Fill` height collapses to 0 in this row's `Shrink` cross axis.
-                .height(120.0);
+                .height(vertical_slider_length(state, ctrl_idx));
             if !enabled {
               s = s.style(disabled_slider_style);
             }
@@ -20566,6 +20586,22 @@ p \\[LessEqual] \\!\\(\\*SubscriptBox[\\(p\\), \\(0\\)]\\)\"}]}, \
   /// `EventHandler` whose click action copies `slot` into persistent state —
   /// is a live slider: its module-local stays one stable state variable,
   /// and dragging it writes back and runs the handler's statements.
+  /// A `ControlType -> VerticalSlider` control without an `ImageSize` is
+  /// drawn at the FrontEnd's default slider length (200 px, the `Medium`
+  /// size its horizontal sliders get), not a short stub; an `ImageSize`
+  /// still sets its own length.
+  #[test]
+  fn vertical_slider_control_defaults_to_the_medium_length() {
+    let code = "Manipulate[{n, m}, \
+      {{n, 2, \"n\"}, 2, 10, 1, ControlType -> VerticalSlider}, \
+      {{m, 2, \"m\"}, 2, 10, 1, ControlType -> VerticalSlider, \
+        ImageSize -> Small}]";
+    let state = instantiate_stored_manipulate(code, "")
+      .expect("Manipulate with vertical sliders must build a widget");
+    assert_eq!(vertical_slider_length(&state, 0), 200.0);
+    assert_eq!(vertical_slider_length(&state, 1), 100.0);
+  }
+
   #[test]
   fn display_vertical_slider_is_a_live_vertical_slider() {
     use woxi::functions::graphics::DisplayNode;
