@@ -346,7 +346,10 @@ fn collect_set_subjects<'a>(
 /// order (which differs from Order for same-base powers and sums):
 /// Union[{Pi}, {1/Pi}] = {Pi^(-1), Pi} even though Order[Pi, 1/Pi] = -1.
 fn sort_canonical(items: &mut [Expr]) {
-  items.sort_by(super::sorting::canonical_cmp);
+  crate::functions::list_helpers_ast::stable_sort_by(
+    items,
+    super::sorting::canonical_cmp,
+  );
 }
 
 /// If every argument is an Association, return their `(key, value)` pair

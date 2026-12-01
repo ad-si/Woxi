@@ -1421,7 +1421,8 @@ pub(crate) struct ChartOptions {
   /// how to derive default labels from the input (e.g. Association keys)
   /// should populate `chart_legends` themselves when this is true.
   pub chart_legends_auto: bool,
-  /// `LegendAppearance`: a column beside the plot, or one row below it.
+  /// `LegendAppearance` / `Placed`: a column or a row beside the plot, or
+  /// one row below it.
   pub legend_layout: LegendLayout,
   pub plot_range_x: Option<(f64, f64)>,
   pub plot_range_y: Option<(f64, f64)>,
@@ -3926,7 +3927,7 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
               if matches!(&args[1..], [Expr::Identifier(p), ..]
                 if matches!(p.as_str(), "Below" | "Bottom" | "Above" | "Top"))
               {
-                opts.legend_layout = LegendLayout::Row;
+                opts.legend_layout = LegendLayout::RowBelow;
               }
               args[0].clone()
             }
@@ -7534,6 +7535,19 @@ pub(crate) fn with_chart_legend_styled(
   color: impl Fn(usize) -> (u8, u8, u8),
   bold: bool,
 ) -> String {
+  with_chart_legend_laid_out(svg, legends, color, bold, false)
+}
+
+/// [`with_chart_legend_styled`] with the entries set side by side in one
+/// row when `row` is set (`LegendAppearance -> "Row"`): WL still places
+/// such a legend beside the chart, vertically centered on it.
+pub(crate) fn with_chart_legend_laid_out(
+  svg: String,
+  legends: &[String],
+  color: impl Fn(usize) -> (u8, u8, u8),
+  bold: bool,
+  row: bool,
+) -> String {
   if legends.is_empty() {
     return svg;
   }
@@ -7577,10 +7591,13 @@ pub(crate) fn with_chart_legend_styled(
   } else {
     0.0
   };
-  let legend_width =
-    (crate::functions::plot::chart_legend_column_width(legends, 1.0)
-      + bold_room)
-      .round();
+  let legend_width = if row {
+    crate::functions::plot::chart_legend_row_width(legends, 1.0)
+      * if bold { 1.1 } else { 1.0 }
+  } else {
+    crate::functions::plot::chart_legend_column_width(legends, 1.0) + bold_room
+  }
+  .round();
   let new_w = w + legend_width * scale;
   let mut new_tag = format!(
     "{}viewBox=\"0 0 {new_w} {h}{}",
@@ -7603,14 +7620,25 @@ pub(crate) fn with_chart_legend_styled(
     bg.1,
     bg.2
   );
-  entries.push_str(&crate::functions::plot::chart_legend_column_svg(
-    legends,
-    color,
-    w,
-    h / 2.0,
-    scale,
-    bold,
-  ));
+  entries.push_str(&if row {
+    crate::functions::plot::chart_legend_row_svg(
+      legends,
+      color,
+      w,
+      h / 2.0,
+      scale,
+      bold,
+    )
+  } else {
+    crate::functions::plot::chart_legend_column_svg(
+      legends,
+      color,
+      w,
+      h / 2.0,
+      scale,
+      bold,
+    )
+  });
   let body = &svg[tag_end..];
   let close = body.rfind("</svg>").unwrap_or(body.len());
   format!("{new_tag}{}{entries}{}", &body[..close], &body[close..])

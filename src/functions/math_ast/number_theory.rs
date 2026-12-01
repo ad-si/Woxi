@@ -5151,8 +5151,10 @@ pub fn multinomial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Orderless: sort args canonically (numbers first, then symbolic by sort key).
   let mut sorted_args = args.to_vec();
-  sorted_args
-    .sort_by(crate::functions::list_helpers_ast::sorting::canonical_cmp);
+  crate::functions::list_helpers_ast::stable_sort_by(
+    &mut sorted_args,
+    crate::functions::list_helpers_ast::sorting::canonical_cmp,
+  );
   let args = sorted_args.as_slice();
 
   let unevaluated = || unevaluated("Multinomial", args);
@@ -6037,7 +6039,10 @@ fn bitwise_op(
   {
     return Expr::Integer(a);
   }
-  symbols.sort_by(crate::functions::list_helpers_ast::canonical_cmp);
+  crate::functions::list_helpers_ast::stable_sort_by(
+    &mut symbols,
+    crate::functions::list_helpers_ast::canonical_cmp,
+  );
   let mut reduced: Vec<Expr> = Vec::with_capacity(symbols.len());
   for sym in symbols {
     let same = reduced

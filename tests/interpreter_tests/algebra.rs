@@ -232,6 +232,44 @@ mod exponent {
 mod coefficient {
   use super::*;
 
+  // A non-symbol kernel (`Sqrt[5]`, `Sin[x]`, `f[y]`) is a variable like
+  // any symbol for every power, not only the first: its constant term used
+  // to stay unevaluated, so `Coefficient[a + b Sqrt[5], Sqrt[5], 0]`
+  // never gave back `a`.
+  #[test]
+  fn kernel_forms_at_any_power() {
+    assert_eq!(
+      interpret(
+        "{Coefficient[3 - 2 Sqrt[5], Sqrt[5], 0], \
+         Coefficient[3 + 2 Sqrt[3] + 5 Sqrt[5], Sqrt[5], 0], \
+         Coefficient[2 Sqrt[5], Sqrt[5], 0], Coefficient[7, Sqrt[5], 0], \
+         Coefficient[7, Sqrt[5], 2], Coefficient[(1 + Sqrt[5])^2, Sqrt[5], 0], \
+         Coefficient[3 + 2 Sin[x] + y, Sin[x], 0], \
+         Coefficient[1 + Sin[x]^2, Sin[x], 2], \
+         Coefficient[(a + Sin[x])^2, Sin[x], 0], \
+         Coefficient[(1 + x)^2, Sin[x], 0], \
+         Coefficient[a f[y]^3 + b f[y] + c, f[y], 3]}"
+      )
+      .unwrap(),
+      "{3, 3 + 2*Sqrt[3], 0, 7, 0, 6, 3 + y, 1, a^2, (1 + x)^2, a}"
+    );
+  }
+
+  // The rational and irrational parts of an element of Q(Sqrt[5]) read off
+  // with `Coefficient`, then the quotient rationalized by the conjugate.
+  #[test]
+  fn quadratic_field_division_via_coefficients() {
+    assert_eq!(
+      interpret(
+        "re[z_] := Coefficient[z, Sqrt[5], 0]; im[z_] := Coefficient[z, Sqrt[5], 1]; \
+         quot[u_, v_] := Simplify[Expand[u (re[v] - im[v] Sqrt[5])]/(re[v]^2 - 5 im[v]^2)]; \
+         quot[1 + 4 Sqrt[5], 2 + Sqrt[5]]"
+      )
+      .unwrap(),
+      "18 - 7*Sqrt[5]"
+    );
+  }
+
   // A product of many factors that are no power of the variable used to
   // overflow the power count (a panic in checked builds).
   #[test]
@@ -2001,6 +2039,119 @@ mod simplify {
 
 mod factor {
   use super::*;
+
+  // A univariate polynomial with machine-number coefficients factors
+  // numerically: the leading coefficient times monic linear factors for
+  // the real roots and monic quadratics for complex-conjugate pairs, every
+  // coefficient written out (`1.*x`, not `x`).
+  #[test]
+  fn inexact_real_roots() {
+    assert_eq!(
+      interpret("Factor[2. x^2 + 3. x + 1.]").unwrap(),
+      "2.0000000000000004*(0.5 + 1.*x)*(1. + 1.*x)"
+    );
+    assert_eq!(
+      interpret("Factor[x^3 - 1. x]").unwrap(),
+      "1.*x*(-1. + 1.*x)*(1. + 1.*x)"
+    );
+    assert_eq!(interpret("Factor[2. y + 1.]").unwrap(), "2.*(0.5 + 1.*y)");
+  }
+
+  // The leading coefficient is rebuilt from |lc|^(1/n) per root, a factor
+  // of degree k contributing its k-th power, in the order of the roots'
+  // real parts — hence its last-place noise.
+  #[test]
+  fn inexact_leading_coefficient_rounding() {
+    assert_eq!(
+      interpret("Factor[3. x^2 - 1.]").unwrap(),
+      "2.9999999999999996*(-0.5773502691896257 + 1.*x)*(0.5773502691896257 + 1.*x)"
+    );
+    assert_eq!(
+      interpret("Factor[4. x^2 - 1.]").unwrap(),
+      "4.*(-0.5 + 1.*x)*(0.5 + 1.*x)"
+    );
+    assert_eq!(
+      interpret("Factor[-2. x^2 + 2.]").unwrap(),
+      "-2.0000000000000004*(-1. + 1.*x)*(1. + 1.*x)"
+    );
+    assert_eq!(
+      interpret("Factor[3. x^5 - 3. x^4]").unwrap(),
+      "3.0000000000000004*x^4*(-1. + 1.*x)"
+    );
+    assert_eq!(
+      interpret("Factor[2. x^5 - 2. x^3]").unwrap(),
+      "2.000000000000001*x^3*(-1. + 1.*x)*(1. + 1.*x)"
+    );
+    assert_eq!(
+      interpret("Factor[7. x^4 - 7.]").unwrap(),
+      "6.999999999999998*(-1. + 1.*x)*(1. + 1.*x)*(1. + 1.*x^2)"
+    );
+    assert_eq!(
+      interpret("Factor[-9. x^3 - 6. x^2 - 2. x - 5.]").unwrap(),
+      "-9.*(1. + 1.*x)*(0.5555555555555556 - 0.3333333333333333*x + 1.*x^2)"
+    );
+  }
+
+  #[test]
+  fn inexact_complex_roots() {
+    assert_eq!(
+      interpret("Factor[-5. - 5. x - 5. x^2]").unwrap(),
+      "-5.*(1. + 1.*x + 1.*x^2)"
+    );
+    // A lone irreducible quadratic keeps its coefficient ratios exactly.
+    assert_eq!(
+      interpret("Factor[-9. - 7. x - 6. x^2]").unwrap(),
+      "-6.*(1.5 + 1.1666666666666667*x + 1.*x^2)"
+    );
+    assert_eq!(
+      interpret("Factor[x^3 + x^2 + x + 1.]").unwrap(),
+      "1.*(1. + 1.*x)*(1. + 1.*x^2)"
+    );
+    // Rebuilt from the roots once a root at zero is split off.
+    assert_eq!(
+      interpret("Factor[2. x^3 + 2. x^2 + 2. x]").unwrap(),
+      "2.*x*(0.9999999999999999 + 1.*x + 1.*x^2)"
+    );
+    assert_eq!(
+      interpret("Head[Factor[1.5 x^2 - 4.5 x + 3.]]").unwrap(),
+      "Times"
+    );
+  }
+
+  #[test]
+  fn inexact_repeated_root() {
+    assert_eq!(
+      interpret("Factor[x^2 + 2. x + 1.]").unwrap(),
+      "1.*(1. + 1.*x)^2"
+    );
+    assert_eq!(
+      interpret("Factor[3. x^3 - 9. x - 6.]").unwrap(),
+      "3.*(-2. + 1.*x)*(1. + 1.*x)^2"
+    );
+  }
+
+  // A multivariate one only has its lexicographically leading coefficient
+  // pulled out.
+  #[test]
+  fn inexact_multivariate() {
+    assert_eq!(interpret("Factor[x y + 1.]").unwrap(), "1.*(1. + 1.*x*y)");
+    assert_eq!(
+      interpret("Factor[2. x^2 + 3. y^3 + 1.]").unwrap(),
+      "2.*(0.5 + 1.*x^2 + 1.5*y^3)"
+    );
+    assert_eq!(
+      interpret("Factor[3. x + 2. y^2]").unwrap(),
+      "3.*(1.*x + 0.6666666666666666*y^2)"
+    );
+    assert_eq!(
+      interpret("Factor[x^2 - 1. y^2]").unwrap(),
+      "1.*(1.*x^2 - 1.*y^2)"
+    );
+    assert_eq!(
+      interpret("Factor[2. a + 3. b + 4. c]").unwrap(),
+      "2.*(1.*a + 1.5*b + 2.*c)"
+    );
+  }
 
   #[test]
   fn quadratic() {

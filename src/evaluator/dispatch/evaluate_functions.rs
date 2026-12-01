@@ -2095,16 +2095,19 @@ fn evaluate_function_call_ast_inner(
   let args_after_sort;
   let args = if has_orderless {
     let mut sorted_args = args.to_vec();
-    sorted_args.sort_by(|a, b| {
-      let ord = list_helpers_ast::compare_exprs(a, b);
-      if ord > 0 {
-        std::cmp::Ordering::Less
-      } else if ord < 0 {
-        std::cmp::Ordering::Greater
-      } else {
-        std::cmp::Ordering::Equal
-      }
-    });
+    crate::functions::list_helpers_ast::stable_sort_by(
+      &mut sorted_args,
+      |a, b| {
+        let ord = list_helpers_ast::compare_exprs(a, b);
+        if ord > 0 {
+          std::cmp::Ordering::Less
+        } else if ord < 0 {
+          std::cmp::Ordering::Greater
+        } else {
+          std::cmp::Ordering::Equal
+        }
+      },
+    );
     args_after_sort = sorted_args;
     &args_after_sort[..]
   } else {
@@ -2653,9 +2656,9 @@ fn evaluate_function_call_ast_inner(
     return crate::functions::knot_data::knot_data_ast(args);
   }
 
-  // The legacy `PolyhedronOperations` package: Truncate/Stellate a
-  // graphics expression's Polygon faces, corner-cutting or pyramiding
-  // each one to a ratio (`Needs["PolyhedronOperations`"]` has nothing to
+  // The legacy `PolyhedronOperations` package: Truncate/OpenTruncate/
+  // Stellate/Geodesate a graphics expression's Polygon faces,
+  // corner-cutting, pyramiding or subdividing each one (`Needs["PolyhedronOperations`"]` has nothing to
   // load — see `evaluator::contexts` — so the fully-qualified names work
   // unconditionally, as they do for every context Woxi recognizes).
   if name == "PolyhedronOperations`Truncate"
@@ -2674,6 +2677,46 @@ fn evaluate_function_call_ast_inner(
     return Ok(crate::functions::polyhedron_operations::truncate(
       &args[0], ratio,
     ));
+  }
+  if name == "PolyhedronOperations`OpenTruncate"
+    && (args.len() == 1 || args.len() == 2)
+  {
+    let ratio = match args.get(1) {
+      Some(r) => match crate::functions::math_ast::try_eval_to_f64(r) {
+        Some(v) => v,
+        None => return Ok(unevaluated(name, args)),
+      },
+      None => crate::functions::polyhedron_operations::DEFAULT_TRUNCATE_RATIO,
+    };
+    if !(0.0..=0.5).contains(&ratio) {
+      return Ok(unevaluated(name, args));
+    }
+    return Ok(crate::functions::polyhedron_operations::open_truncate(
+      &args[0], ratio,
+    ));
+  }
+  // `Geodesate[expr, n]` on the unit sphere around the origin, or
+  // `Geodesate[expr, n, center, radius]` on a given sphere.
+  if name == "PolyhedronOperations`Geodesate"
+    && (args.len() == 2 || args.len() == 4)
+  {
+    use crate::functions::polyhedron_operations as po;
+    let order = match &args[1] {
+      Expr::Integer(n) if *n >= 1 => *n as usize,
+      _ => return Ok(unevaluated(name, args)),
+    };
+    let (center, radius) = if args.len() == 4 {
+      match (
+        po::as_point(&args[2]),
+        crate::functions::math_ast::try_eval_to_f64(&args[3]),
+      ) {
+        (Some(c), Some(r)) => (c, r),
+        _ => return Ok(unevaluated(name, args)),
+      }
+    } else {
+      ([0.0; 3], 1.0)
+    };
+    return Ok(po::geodesate(&args[0], order, center, radius));
   }
   if name == "PolyhedronOperations`Stellate"
     && (args.len() == 1 || args.len() == 2)
@@ -8625,7 +8668,10 @@ fn evaluate_function_call_ast_inner(
         }
       }
     }
-    vertices.sort_by(crate::functions::list_helpers_ast::canonical_cmp);
+    crate::functions::list_helpers_ast::stable_sort_by(
+      &mut vertices,
+      crate::functions::list_helpers_ast::canonical_cmp,
+    );
     let mut graph_args =
       vec![Expr::List(vertices.into()), Expr::List(edges.into())];
     graph_args.extend(options.iter().cloned());
@@ -13730,6 +13776,9 @@ fn evaluate_function_call_ast_inner(
         // written and only a renderer reads it (e.g. the `GeoBackground`
         // recorded in a saved GeoGraphics' options).
         | "GeoStyling"
+        // An amount of an entity (`EntityInstance[entity, Quantity[…]]`):
+        // inert data that EntityValue reads.
+        | "EntityInstance"
     )
   {
     let args_str = args

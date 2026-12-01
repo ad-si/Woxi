@@ -5805,12 +5805,15 @@ pub fn contract_vertices_in_graph(
     });
   }
   // Re-canonicalize the edge order by endpoints.
-  new_edges.sort_by(|e1, e2| match (edge_parts(e1), edge_parts(e2)) {
-    (Some((_, a1, b1)), Some((_, a2, b2))) => {
-      canonical_cmp(&a1, &a2).then_with(|| canonical_cmp(&b1, &b2))
-    }
-    _ => std::cmp::Ordering::Equal,
-  });
+  crate::functions::list_helpers_ast::stable_sort_by(
+    &mut new_edges,
+    |e1, e2| match (edge_parts(e1), edge_parts(e2)) {
+      (Some((_, a1, b1)), Some((_, a2, b2))) => {
+        canonical_cmp(&a1, &a2).then_with(|| canonical_cmp(&b1, &b2))
+      }
+      _ => std::cmp::Ordering::Equal,
+    },
+  );
   let mut result_args = vec![
     Expr::List(new_vertices.into()),
     Expr::List(new_edges.into()),
@@ -13765,8 +13768,44 @@ pub(crate) fn graph_coordinates(
     .edge_references()
     .map(|e| (e.source().index(), e.target().index()))
     .collect();
-  let coords = force_layout_nd(vertices.len(), &edges, dim);
+  let mut coords = force_layout_nd(vertices.len(), &edges, dim);
+  scale_to_unit_edge_length(&mut coords, &edges);
   Ok(Some((vertices.to_vec(), edges, coords)))
+}
+
+/// Scales a layout about the origin so its edges are 1 long on average,
+/// the scale of Wolfram's spring embeddings (a `GraphPlot` of a 30-cycle
+/// has unit edges). Primitives of a fixed size drawn at the vertices — a
+/// legacy `VertexRenderingFunction -> (Sphere[#1, 0.1] &)` — then keep the
+/// proportions they have in Wolfram's picture however many vertices the
+/// graph has, instead of swelling into one blob as the layout is squeezed
+/// into a unit box. A graph without (non-loop) edges is left as it is.
+fn scale_to_unit_edge_length(
+  coords: &mut [Vec<f64>],
+  edges: &[(usize, usize)],
+) {
+  let lengths: Vec<f64> = edges
+    .iter()
+    .filter(|(a, b)| a != b)
+    .map(|&(a, b)| {
+      coords[a]
+        .iter()
+        .zip(&coords[b])
+        .map(|(p, q)| (p - q) * (p - q))
+        .sum::<f64>()
+        .sqrt()
+    })
+    .collect();
+  if lengths.is_empty() {
+    return;
+  }
+  let mean = lengths.iter().sum::<f64>() / lengths.len() as f64;
+  if !mean.is_finite() || mean <= 1e-12 {
+    return;
+  }
+  for x in coords.iter_mut().flat_map(|p| p.iter_mut()) {
+    *x /= mean;
+  }
 }
 
 /// Options of `GraphPlot3D` that steer the graph drawing rather than the
@@ -13826,6 +13865,15 @@ pub(crate) fn graph_plot3d_ast(
     Some(f) => Some(VertexRender::Func(f)),
     None => None,
   };
+  // `EdgeRenderingFunction -> f` (the legacy edge option) draws the edge
+  // from `u` to `v` as `f[{pu, pv}, {u, v}]` in place of its tube, and
+  // `None` leaves the edges out; `Automatic` keeps the tubes.
+  let edge_render = match option("EdgeRenderingFunction") {
+    Some(Expr::Identifier(ref s)) if s == "None" => Some(EdgeShape::Hidden),
+    Some(Expr::Identifier(ref s)) if s == "Automatic" => None,
+    Some(f) => Some(EdgeShape::Func(f)),
+    None => None,
+  };
   let point =
     |i: usize| Expr::List(coords[i].iter().map(|&x| Expr::Real(x)).collect());
   let mut pairs: Vec<(usize, usize)> = edges
@@ -13835,6 +13883,15 @@ pub(crate) fn graph_plot3d_ast(
     .collect();
   pairs.sort_unstable();
   pairs.dedup();
+  // The direction each drawn edge was first given in, which a rendering
+  // function sees through the order of its points and vertex names.
+  let oriented = |&(a, b): &(usize, usize)| {
+    edges
+      .iter()
+      .copied()
+      .find(|&e| e == (a, b) || e == (b, a))
+      .unwrap_or((a, b))
+  };
   let mean_length = if pairs.is_empty() {
     1.0
   } else {
@@ -13890,14 +13947,39 @@ pub(crate) fn graph_plot3d_ast(
     .filter(not_automatic)
     .or_else(|| option("PlotStyle").filter(not_automatic))
     .map_or_else(|| hue(0.2, 0.8), |s| call1("Directive", s));
-  let edge_group = Expr::List(
-    vec![
-      edge_directive,
-      call1("Arrowheads", Expr::Real(0.0)),
-      Expr::List(vec![call("Arrow", vec![tube, radius.clone()])].into()),
-    ]
-    .into(),
-  );
+  let edge_group = match &edge_render {
+    None => Some(Expr::List(
+      vec![
+        edge_directive,
+        call1("Arrowheads", Expr::Real(0.0)),
+        Expr::List(vec![call("Arrow", vec![tube, radius.clone()])].into()),
+      ]
+      .into(),
+    )),
+    Some(EdgeShape::Func(f)) => {
+      let mut group = vec![edge_directive];
+      group.extend(pairs.iter().map(|pair| {
+        let (a, b) = oriented(pair);
+        call(
+          "Apply",
+          vec![
+            f.clone(),
+            Expr::List(
+              vec![
+                Expr::List(vec![point(a), point(b)].into()),
+                Expr::List(
+                  vec![vertices[a].clone(), vertices[b].clone()].into(),
+                ),
+              ]
+              .into(),
+            ),
+          ],
+        )
+      }));
+      Some(Expr::List(group.into()))
+    }
+    Some(_) => None,
+  };
   let mut vertex_group = vec![call(
     "Directive",
     vec![call(
@@ -13923,7 +14005,7 @@ pub(crate) fn graph_plot3d_ast(
       }));
     }
   }
-  let mut groups = vec![edge_group];
+  let mut groups: Vec<Expr> = edge_group.into_iter().collect();
   if !vertex_group.is_empty() {
     groups.push(Expr::List(vertex_group.into()));
   }
@@ -13948,30 +14030,118 @@ pub(crate) fn graph_plot3d_ast(
       Expr::List(groups.into()),
     ],
   );
-  let mut args = vec![complex];
   // The graph-drawing options shape the picture above; the rest are
-  // `Graphics3D` options.
-  args.extend(
-    options
-      .iter()
-      .filter(|o| match o {
-        Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } => {
-          !matches!(pattern.as_ref(), Expr::Identifier(n) if GRAPH_PLOT_ONLY_OPTIONS.contains(&n.as_str()))
-        }
-        _ => true,
-      })
-      .cloned(),
-  );
-  // wolframscript draws the graph without its bounding box.
-  if !options.iter().any(|o| {
-    matches!(o, Expr::Rule { pattern, .. }
-      if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "Boxed"))
-  }) {
-    args.push(Expr::Rule {
-      pattern: Box::new(Expr::Identifier("Boxed".into())),
-      replacement: Box::new(Expr::Identifier("False".into())),
-    });
+  // `Graphics3D` options, which wolframscript hands over sorted by name and
+  // completed by its own defaults: no bounding box, a shrink-wrapped box
+  // style, traditional formatting and a gray directional-plus-point
+  // lighting.
+  let rule = |name: &str, value: Expr| Expr::Rule {
+    pattern: Box::new(Expr::Identifier(name.into())),
+    replacement: Box::new(value),
+  };
+  let mut picture_options: Vec<(String, Expr)> = Vec::new();
+  for o in options {
+    let (Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    }) = o
+    else {
+      continue;
+    };
+    let Expr::Identifier(n) = pattern.as_ref() else {
+      continue;
+    };
+    if GRAPH_PLOT_ONLY_OPTIONS.contains(&n.as_str()) {
+      continue;
+    }
+    picture_options.retain(|(m, _)| m != n);
+    picture_options.push((n.clone(), replacement.as_ref().clone()));
   }
+  // `PlotStyle` and `BaseStyle` merge with the box style into one
+  // canonically sorted `BaseStyle` list.
+  let as_items = |e: &Expr| match e {
+    Expr::List(items) => items.to_vec(),
+    other => vec![other.clone()],
+  };
+  let mut styles: Vec<Expr> = Vec::new();
+  if let Some(plot_style) = option("PlotStyle") {
+    styles.extend(as_items(&plot_style));
+  }
+  if let Some(pos) = picture_options.iter().position(|(n, _)| n == "BaseStyle")
+  {
+    styles.extend(as_items(&picture_options.remove(pos).1));
+  }
+  styles.push(
+    crate::syntax::string_to_expr(
+      "Graphics3DBoxOptions -> {Method -> {\"ShrinkWrap\" -> True}}",
+    )
+    .expect("valid input"),
+  );
+  let styles = crate::evaluator::evaluate_expr_to_expr(&call(
+    "Union",
+    vec![Expr::List(styles.into())],
+  ))?;
+  picture_options.push(("BaseStyle".to_string(), styles));
+  let gray = |level: f64| call1("GrayLevel", Expr::Real(level));
+  let image_scaled = |p: [i128; 3]| {
+    call1(
+      "ImageScaled",
+      Expr::List(p.iter().map(|&x| Expr::Integer(x)).collect()),
+    )
+  };
+  let defaults = [
+    ("Boxed", Expr::Identifier("False".into())),
+    ("FormatType", Expr::Identifier("TraditionalForm".into())),
+    (
+      "Lighting",
+      Expr::List(
+        vec![
+          Expr::List(
+            vec![str_expr("Directional"), gray(0.7), image_scaled([1, 1, 0])]
+              .into(),
+          ),
+          Expr::List(
+            vec![
+              str_expr("Point"),
+              gray(0.9),
+              image_scaled([0, 0, 0]),
+              Expr::List(
+                vec![Expr::Integer(0), Expr::Integer(0), Expr::Real(0.07)]
+                  .into(),
+              ),
+            ]
+            .into(),
+          ),
+        ]
+        .into(),
+      ),
+    ),
+  ];
+  for (name, value) in defaults {
+    if !picture_options.iter().any(|(n, _)| n == name) {
+      picture_options.push((name.to_string(), value));
+    }
+  }
+  picture_options.sort_by(|(a, _), (b, _)| {
+    let ord = crate::functions::list_helpers_ast::compare_exprs(
+      &Expr::Identifier(a.clone()),
+      &Expr::Identifier(b.clone()),
+    );
+    0.cmp(&ord)
+  });
+  let args = vec![
+    complex,
+    Expr::List(
+      picture_options
+        .into_iter()
+        .map(|(n, v)| rule(&n, v))
+        .collect(),
+    ),
+  ];
   Ok(Some(crate::evaluator::evaluate_expr_to_expr(&call(
     "Graphics3D",
     args,

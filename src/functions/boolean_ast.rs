@@ -227,7 +227,10 @@ fn reduce_xor_operands(args: &[Expr]) -> (Vec<Expr>, bool) {
   }
   // wolframscript reports the surviving operands in canonical order
   // (Xor[b, a] -> Xor[a, b]).
-  remaining.sort_by(crate::functions::list_helpers_ast::canonical_cmp);
+  crate::functions::list_helpers_ast::stable_sort_by(
+    &mut remaining,
+    crate::functions::list_helpers_ast::canonical_cmp,
+  );
   (remaining, true_count % 2 == 1)
 }
 
@@ -1596,7 +1599,7 @@ pub fn boolean_table_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // BooleanTable[bf] varies every variable of bf, in BooleanVariables order.
     let mut vars = Vec::new();
     collect_boolean_variable_exprs(body, &mut vars);
-    vars.sort_by(|a, b| {
+    crate::functions::list_helpers_ast::stable_sort_by(&mut vars, |a, b| {
       (-crate::functions::list_helpers_ast::compare_exprs(a, b)).cmp(&0)
     });
     vec![
@@ -1925,7 +1928,10 @@ fn simplify_sorted_dnf(expr: &Expr) -> Expr {
           }
         })
         .collect();
-      parts.sort_by(canonical_cmp);
+      crate::functions::list_helpers_ast::stable_sort_by(
+        &mut parts,
+        canonical_cmp,
+      );
       if parts.len() == 1 {
         parts.pop().unwrap()
       } else {
@@ -1936,7 +1942,10 @@ fn simplify_sorted_dnf(expr: &Expr) -> Expr {
       }
     })
     .collect();
-  conjunctions.sort_by(canonical_cmp);
+  crate::functions::list_helpers_ast::stable_sort_by(
+    &mut conjunctions,
+    canonical_cmp,
+  );
   if conjunctions.len() == 1 {
     conjunctions.pop().unwrap()
   } else {
@@ -4807,7 +4816,7 @@ fn boolean_value_under(
 fn boolean_variable_list(expr: &Expr) -> Vec<Expr> {
   let mut vars = Vec::new();
   collect_boolean_variable_exprs(expr, &mut vars);
-  vars.sort_by(|a, b| {
+  crate::functions::list_helpers_ast::stable_sort_by(&mut vars, |a, b| {
     (-crate::functions::list_helpers_ast::compare_exprs(a, b)).cmp(&0)
   });
   vars
@@ -5142,7 +5151,7 @@ pub fn majority_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   // Majority is Orderless: canonically sort the remaining arguments
   let mut sorted = args.to_vec();
-  sorted.sort_by(|a, b| {
+  crate::functions::list_helpers_ast::stable_sort_by(&mut sorted, |a, b| {
     (-crate::functions::list_helpers_ast::compare_exprs(a, b)).cmp(&0)
   });
   Ok(call("Majority", sorted))

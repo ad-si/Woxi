@@ -1405,6 +1405,31 @@ reproduced. Woxi merges the copies into the `m`-fold root for every `m`.
 Expressions that only depend on the coefficients, such as the power sums of
 the roots, agree.
 
+### `Factor` of a machine-coefficient polynomial
+
+The structure and the leading coefficient's last-place noise match
+(`Factor[2. x^2 + 3. x + 1.]` is `2.0000000000000004*(0.5 + 1.*x)*(1. +
+1.*x)` on both sides), but two parts are not reproduced:
+
+- The roots themselves: Woxi polishes each to (nearly) the correctly
+  rounded value, wolframscript's come from its own eigenvalue routine and are
+  sometimes one unit in the last place off, which shows in the linear
+  factors' constants and the quadratics' coefficients
+  (`Factor[3. x^5 - 3.]` has `1.6180339887498951*x` against Woxi's
+  `1.618033988749895*x`).
+- The content of a multivariate polynomial. With no common monomial,
+  wolframscript only divides out the lexicographically leading coefficient,
+  as Woxi does (`Factor[x y + 1.]` is `1.*(1. + 1.*x*y)`). With one it pulls
+  out *some* of it, by a rule not yet decoded: `x y + 2. y` gives
+  `1.*(2. + 1.*x)*y`, but `x y^2 + 2. y^3` is left as `1.*(1.*x*y^2 +
+  2.*y^3)` and `x^2 y + 2. x y` gives `1.*x*(2.*y + 1.*x*y)`. Woxi leaves such
+  polynomials to its exact path (`2.*y + x*y`).
+
+wolframscript's `Solve` and `InverseFunction` also give their machine-number
+solutions in this factored form: `Solve[0.375 - x/2 == z, x]` is
+`{{x -> -2.*(-0.375 + 1.*z)}}`, `InverseFunction[(0.375 - #/2) &][z]` is
+`-2.*(-0.375 + 1.*z)`. Woxi returns the expanded `0.75 - 2*z`.
+
 ### Precision tags of inexact `Solve` roots
 
 `Solve[(x^2 - 1.)/(x - 1) == 2 x^2, x]` is `{{x -> -0.5`15.954589770191003},
@@ -4757,6 +4782,11 @@ cut-off vertex after the corner-cut faces (as `{cutFaces, {caps…}}`); the
 geometry is that of a truncation, but the order and nesting of those faces
 have not been checked against wolframscript.
 
+`PolyhedronOperations`Geodesate` lists each face's order-n triangles row by
+row from the face's first corner (a non-triangular face is first fanned into
+triangles to its centroid); the geometry is the projected tessellation, but
+the order of those triangles has not been checked against wolframscript.
+
 `Needs["PolyhedronOperations`"]` does put that context on `$ContextPath` (so a
 bare `Truncate` read afterwards is the package's), but for `Combinatorica`` and
 `HypothesisTesting`` `Needs` does not, so where
@@ -5069,6 +5099,14 @@ value that is not worth reproducing, so Woxi's width check is silent).
 
 `Variance[Dataset[{1., 2., 3.}]]` is `1` against WL's `1.0000000000000002` —
 the float-noise class above.
+
+### `EntityValue` with an unknown association form
+
+With a store registered by `EntityRegister[EntityStore[…]]`,
+`EntityValue[Entity["Pet", "cat1"], "Age", "NoSuchForm"]` recurses in
+wolframscript 15 until `$RecursionLimit` (`TerminatedEvaluation[
+RecursionLimit]`). Woxi leaves the call unevaluated. Not reproduced: the
+recursion is a defect.
 
 
 ## Patterns, strings and parsing
@@ -6558,6 +6596,32 @@ matches nothing and the whole call is abandoned without a message. Woxi accepts
 either key. Not reproduced: silently abandoning the plot looks like a defect,
 and the same call with an `UndirectedEdge` key conforms on both sides.
 
+### GraphPlot's legacy `EdgeRenderingFunction` arguments
+
+`GraphPlot`, `LayeredGraphPlot` and `GraphPlot3D` hand an
+`EdgeRenderingFunction` the arguments it had before `Graph` existed: the end
+points, the edge as a list `{u, v}` in the direction it was given, and (in
+2D) the edge's label, whose default drawing is then left out. That is what
+the Demonstrations using the option were written against. wolframscript 15
+passes the edge object instead, twice, and keeps drawing the label itself:
+
+```sh
+wolframscript -code 'Cases[GraphPlot3D[{a -> b, c -> b},
+  EdgeRenderingFunction -> (e[#2, #3] &)], _e, Infinity]'
+# {e[UndirectedEdge[a, b], UndirectedEdge[a, b]],
+#  e[UndirectedEdge[b, c], UndirectedEdge[b, c]]}
+woxi eval '…'
+# {e[{a, b}, #3], e[{c, b}, #3]}
+```
+
+A rule-list edge becomes an `UndirectedEdge` oriented by vertex order
+(`c -> b` is `UndirectedEdge[b, c]` when `b` comes first); a directed
+`Graph` and `DirectedEdges -> True` keep `DirectedEdge`.
+
+`GraphPlot3D` also returns its options as one list,
+`Graphics3D[GraphicsComplex[…], {BaseStyle -> …, …}]`; Woxi's `Graphics3D`
+splices that list into separate options (`Options[g]` agrees).
+
 ### `StreamPlot` streamline spacing is an approximation (not reproducible)
 
 Woxi places evenly spaced streamlines (Jobard–Lefer) about 1/22 of each axis'
@@ -7291,6 +7355,40 @@ bundled set is a `notent` where WL answers. Only the ~760-entry property list
 is likewise abridged: `GraphData["Properties"]` returns the nine properties
 Woxi answers.
 
+Embeddings (`"VertexCoordinates"`, and the `VertexCoordinates` option of
+the returned `Graph`) are carried, exact as wolframscript 15 stores them, for
+`{"Barbell", n}`, `{"Circulant", {n, jumps}}`, `{"Complete", n}` with n = 1
+or n ≥ 4, `{"CompleteBipartite", {m, k}}`, `"BislitCube"` and
+`{"Configuration", {{9, 3}, 1}}`. The others (`{"Cycle", n}`, `{"Star", n}`,
+`{"Wheel", n}`, `{"Path", n}`, …) fall back to Woxi's own `GraphEmbedding`
+layout and the `Graph` carries no coordinates. The stored embeddings are
+curated per entity, so not every one is reproduced:
+
+- Barbells and complete graphs follow a rule (two unit circles around
+  `{∓3/2, 0}`; a regular polygon with its middle vertex on top), but
+  wolframscript writes some members in other radicals (`(-7 + Sqrt[5])/4`
+  rather than `-3/2 + (-1 + Sqrt[5])/4`, sometimes a `Root` object). Woxi
+  tabulates those forms for n = 5, 10, 12 (and the differently laid-out
+  `{"Complete", 6}`); `{"Barbell", 15}`, `{"Barbell", n}` and
+  `{"Complete", n}` from n = 20 on, and other such members give the same
+  points in another form.
+- Circulant layouts follow no single rule (`{8, {1, 3}}` is drawn as a
+  bipartite graph, `{6, {1, 2}}` and `{10, {1, 2}}` as nested polygons).
+  Woxi carries the ones the Demonstrations use and draws any other one as a
+  regular polygon with a flat bottom edge.
+- `{"CompleteBipartite", {m, k}}` is two columns at x = 1 and 2, except for
+  the tabulated `{2, 3}`, `{2, 4}`, `{2, 5}`, `{4, 5}` (x = 0 and 1) and
+  `{3, 4}` (machine numbers). Other members may be exceptions too.
+- `{"Barbell", 3}` is numbered apart from the family (cliques `{1, 3, 5}`
+  and `{2, 4, 6}`); Woxi carries it as a table.
+
+The "Is This Graph Planar?" Demonstration also cycles through `{"Cone", …}`,
+`{"Fan", …}`, `{"CompleteTripartite", …}`, `{"Cubic", {8, 3}}`,
+`{"Quartic", {9, k}}`, `{"QueensTour", …}`, `{"Lattice", …}`, `{"Turan",
+…}`, `{"Windmill", …}`, `{"BiggestLittlePolygon", 6}` and `"MoserSpindle"`,
+whose vertex labeling and embeddings are not known here, so those examples
+still answer `notent`.
+
 Classes and indexed entities are not bundled either: `GraphData["Connected",
 ;; 5]` (the first entries of a class), `GraphData[{6, 125}, "Graph",
 "Labeled"]` (the 125th 6-vertex graph) and the `"SpanningTrees"` property all
@@ -7439,7 +7537,9 @@ internal hash order. Woxi keeps input order.
   placements are not reproduced. Small graphs with several cycles now use
   this layout too, including `HypercubeGraph[3]` and the reviewed six-vertex
   `GraphPlot`; they no longer fall back to a circle. `GraphPlot3D` also uses
-  its own deterministic force layout. Its native Wolfram cube orientation
+  its own deterministic force layout, scaled like the 2D spring layouts so
+  its edges are 1 long on average (the 3D scale itself is not verified
+  against wolframscript). Its native Wolfram cube orientation
   is independent of `SeedRandom`; both systems use the same default
   `ViewPoint -> {1.3, -2.4, 2}`.
 - **Disconnected graphs under a named embedding**: `"RadialEmbedding"`
@@ -9867,7 +9967,10 @@ from a stated rule or needs missing machinery:
 - `VectorPlot`: `VectorScaling -> Automatic` lengths follow WL's
   `1/3 + 2/3 (√(1 + 80 s) - 1)/8`; `VectorSizes`, `VectorMarkers` and
   `VectorAspectRatio` are not implemented. The arrowhead shape is
-  Woxi's plain triangle, not WL's curved-back head.
+  Woxi's plain triangle, not WL's curved-back head. The legacy 2D
+  `VectorScale -> s` is ignored: WL then draws each vector at a length
+  proportional to its magnitude in data coordinates (far longer than the
+  default arrows), while Woxi keeps its uniform arrow length.
 - `TimelinePlot`: WL widens the date range so callout boxes fit; Woxi
   keeps the 6% padding. Overlapping callout boxes are not stacked into
   further rows.
@@ -11362,6 +11465,16 @@ italics too. Whether the front end does the same for a lone Latin letter of
 a label string (the `a` of `"a plot"`) has not been verified against
 `wolframscript`, so Woxi keeps Latin letters in strings upright.
 
+### Greek letters of a `Text`-wrapped string in a notebook output
+
+Saved snapshots of a Manipulate showing `Text[Style[Row[{"θ:", val, …}],
+10]]` above its graphic draw the `θ` of the string in italics. Woxi
+italicizes such a lowercase Greek letter in control captions and choice
+labels (and lone ones in a `PlotLabel` string), but draws the strings of a
+`Text`/`Row` output (and of a graphics `Text` primitive) upright. Not
+verified against `wolframscript`; it is open which forms the front end
+italicizes Greek letters of a string in.
+
 ### A one-letter string subscripted in a graphics label is drawn upright
 
 A saved snapshot of `Graphics[{…, Inset[Style[Column[{Row[{Subscript["ζ",
@@ -11689,3 +11802,17 @@ the next), so the column is twice as tall as Woxi's, which keeps
 measure). Not verified against wolframscript or a desktop front end —
 none was available when this was found — so the widths at which the front
 end breaks the line are unknown.
+
+## `VectorScale` of a 2D `VectorPlot` is ignored
+
+```wolfram
+VectorPlot[{1, y - x}, {x, -3, 3}, {y, -3, 3},
+  VectorScale -> {0.025, Automatic, None}]
+```
+
+Woxi draws its default arrow length (`0.9 / max(n, 12)` of the longer side
+for `n` vector points) whatever `VectorScale` says. A published Demonstration
+snapshot shows such arrows at roughly 12 pt in a 345 pt wide frame, shorter
+than Woxi's, but whether `s` is a fraction of the frame, the data range or
+the whole image could not be settled from that picture alone, and no
+wolframscript was available to measure it.

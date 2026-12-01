@@ -3456,3 +3456,59 @@ mod quantity_array {
     );
   }
 }
+
+mod equal_incompatible_dimensions {
+  use super::*;
+
+  #[test]
+  fn dimensioned_quantity_never_equals_a_number() {
+    assert_eq!(
+      interpret("Quantity[7620, \"Days\"] == Pi").unwrap(),
+      "False"
+    );
+    assert_eq!(interpret("Quantity[3, \"Meters\"] == 3").unwrap(), "False");
+    assert_eq!(
+      interpret("2.5 == Quantity[2.5, \"Seconds\"]").unwrap(),
+      "False"
+    );
+    assert_eq!(interpret("Quantity[3, \"Meters\"] != 2").unwrap(), "True");
+  }
+
+  #[test]
+  fn incompatible_units_are_unequal() {
+    assert_eq!(
+      interpret("Quantity[3, \"Meters\"] == Quantity[3, \"Seconds\"]").unwrap(),
+      "False"
+    );
+    assert_eq!(
+      interpret("Quantity[3, \"Meters\"] != Quantity[3, \"Seconds\"]").unwrap(),
+      "True"
+    );
+    // Compatible units still convert before comparing.
+    assert_eq!(
+      interpret("Quantity[3, \"Meters\"] == Quantity[300, \"Centimeters\"]")
+        .unwrap(),
+      "True"
+    );
+  }
+
+  #[test]
+  fn decides_a_branch_on_the_comparison() {
+    assert_eq!(
+      interpret("If[Quantity[5, \"Days\"] == Pi, 1, 2]").unwrap(),
+      "2"
+    );
+  }
+
+  #[test]
+  fn symbolic_operands_stay_unevaluated() {
+    assert_eq!(
+      interpret("Quantity[3, \"Meters\"] == x").unwrap(),
+      "Quantity[3, Meters] == x"
+    );
+    assert_eq!(
+      interpret("Quantity[a, \"Meters\"] == 2").unwrap(),
+      "Quantity[a, Meters] == 2"
+    );
+  }
+}

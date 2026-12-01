@@ -4082,7 +4082,10 @@ fn scaled_sum_vs_product_order(
     return None;
   };
   let mut sorted = product.clone();
-  sorted.sort_by(crate::functions::list_helpers_ast::sorting::canonical_cmp);
+  crate::functions::list_helpers_ast::stable_sort_by(
+    &mut sorted,
+    crate::functions::list_helpers_ast::sorting::canonical_cmp,
+  );
   // From the back: the sum's terms against the product's factors, the
   // first difference deciding (`C[2]*Sin[x]` before `(… + Sin[x])/4`).
   let ord = terms
@@ -11243,7 +11246,7 @@ fn zero_times_infinity(args: &[Expr]) -> Option<Expr> {
     .filter(|(i, _)| *i != zero && *i != infinity)
     .map(|(_, e)| *e)
     .collect();
-  others.sort_by(|a, b| {
+  crate::functions::list_helpers_ast::stable_sort_by(&mut others, |a, b| {
     crate::functions::list_helpers_ast::sorting::canonical_cmp(a, b)
   });
   let infinity_text = match factors[infinity] {
@@ -17756,7 +17759,7 @@ where
   // A list is not threaded against a NumericArray.
   if crate::evaluator::listable::has_numeric_array(args) {
     let mut sorted = args.to_vec();
-    sorted.sort_by(|a, b| {
+    crate::functions::list_helpers_ast::stable_sort_by(&mut sorted, |a, b| {
       crate::functions::list_helpers_ast::compare_exprs(b, a).cmp(&0)
     });
     return Ok(unevaluated(head, &sorted));
@@ -17766,7 +17769,7 @@ where
       head, args,
     ));
     let mut sorted = args.to_vec();
-    sorted.sort_by(|a, b| {
+    crate::functions::list_helpers_ast::stable_sort_by(&mut sorted, |a, b| {
       crate::functions::list_helpers_ast::compare_exprs(b, a).cmp(&0)
     });
     return Ok(unevaluated(head, &sorted));
@@ -18075,7 +18078,10 @@ fn extremum_ast(args: &[Expr], is_max: bool) -> Result<Expr, InterpreterError> {
     )
   };
   let canonical = |v: &mut Vec<Expr>| {
-    v.sort_by(crate::functions::list_helpers_ast::sorting::canonical_cmp);
+    crate::functions::list_helpers_ast::stable_sort_by(
+      v,
+      crate::functions::list_helpers_ast::sorting::canonical_cmp,
+    );
   };
 
   // A non-real number (I, 1 + I, I Sqrt[2], DirectedInfinity[I]) cannot be
@@ -18084,7 +18090,7 @@ fn extremum_ast(args: &[Expr], is_max: bool) -> Result<Expr, InterpreterError> {
   // canonical order for Min (wolframscript-verified).
   if items.len() >= 2 {
     let mut sorted: Vec<&Expr> = items.clone();
-    sorted.sort_by(|a, b| {
+    crate::functions::list_helpers_ast::stable_sort_by(&mut sorted, |a, b| {
       crate::functions::list_helpers_ast::sorting::canonical_cmp(a, b)
     });
     if !is_max {
