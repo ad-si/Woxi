@@ -53910,6 +53910,41 @@ fn control_spec_has_play_pause_button(items: &[Expr]) -> bool {
 /// per second its variable moves while playing. `None` when the spec has
 /// no positive finite numeric rate.
 pub fn control_spec_animation_rate(spec: &Expr) -> Option<f64> {
+  crate::functions::math_ast::try_eval_to_f64(control_spec_option(
+    spec,
+    "AnimationRate",
+  )?)
+  .filter(|r| r.is_finite() && *r > 0.0)
+}
+
+/// The direction an animated control sweeps in (`AnimationDirection`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AnimationDirection {
+  /// From the start to the end, then over again from the start.
+  #[default]
+  Forward,
+  /// From the end to the start, then over again from the end.
+  Backward,
+  /// To the end and back to the start, bouncing between the two.
+  ForwardBackward,
+  /// To the start and back to the end, bouncing between the two.
+  BackwardForward,
+}
+
+impl AnimationDirection {
+  /// Whether the sweep starts out running from the end to the start.
+  pub fn starts_backward(self) -> bool {
+    matches!(self, Self::Backward | Self::BackwardForward)
+  }
+
+  /// Whether the sweep turns around at either end instead of starting over.
+  pub fn bounces(self) -> bool {
+    matches!(self, Self::ForwardBackward | Self::BackwardForward)
+  }
+}
+
+/// The value of the option `option` in a control spec's trailing rules.
+fn control_spec_option<'a>(spec: &'a Expr, option: &str) -> Option<&'a Expr> {
   let Expr::List(items) = spec else { return None };
   items.iter().find_map(|it| match it {
     Expr::Rule {
@@ -53919,12 +53954,52 @@ pub fn control_spec_animation_rate(spec: &Expr) -> Option<f64> {
     | Expr::RuleDelayed {
       pattern,
       replacement,
-    } if matches!(pattern.as_ref(), Expr::Identifier(s) if s == "AnimationRate") => {
-      crate::functions::math_ast::try_eval_to_f64(replacement)
-        .filter(|r| r.is_finite() && *r > 0.0)
+    } if matches!(pattern.as_ref(), Expr::Identifier(s) if s == option) => {
+      Some(replacement.as_ref())
     }
     _ => None,
   })
+}
+
+/// The `AnimationDirection` of an animated control spec, `None` when the
+/// spec sets none (or an unknown one).
+pub fn control_spec_animation_direction(
+  spec: &Expr,
+) -> Option<AnimationDirection> {
+  match control_spec_option(spec, "AnimationDirection")? {
+    Expr::Identifier(s) => match s.as_str() {
+      "Forward" => Some(AnimationDirection::Forward),
+      "Backward" => Some(AnimationDirection::Backward),
+      "ForwardBackward" => Some(AnimationDirection::ForwardBackward),
+      "BackwardForward" => Some(AnimationDirection::BackwardForward),
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
+/// The variable an animated control spec's `AnimationRate -> v` (or
+/// `AnimationRate -> Dynamic[v]`) reads its rate from, so the rate follows
+/// another control. `None` for a numeric (or absent) rate.
+pub fn control_spec_animation_rate_variable(spec: &Expr) -> Option<String> {
+  let rate = control_spec_option(spec, "AnimationRate")?;
+  let rate = match rate {
+    Expr::FunctionCall { name, args }
+      if name == "Dynamic" && args.len() == 1 =>
+    {
+      &args[0]
+    }
+    other => other,
+  };
+  match rate {
+    Expr::Identifier(s)
+      if crate::functions::math_ast::try_eval_to_f64(rate).is_none()
+        && !matches!(s.as_str(), "Automatic" | "Infinity") =>
+    {
+      Some(s.clone())
+    }
+    _ => None,
+  }
 }
 
 /// The `AnimationRepetitions` value of a Trigger spec; `None` for
@@ -54664,6 +54739,13 @@ pub struct ManipulateSpec {
   /// per second its variable moves while playing. `None` steps it by its
   /// own step size on every animation tick.
   pub animation_rate: Option<f64>,
+  /// `AnimationRate -> v` (or `Dynamic[v]`) naming another control's
+  /// variable: the animation runs at that variable's current value, so a
+  /// "speed" SetterBar paces the sweep. A value that is not a positive
+  /// number falls back to `animation_rate` (or a step per tick).
+  pub animation_rate_variable: Option<String>,
+  /// `AnimationDirection` of the control driving `animation_var`.
+  pub animation_direction: AnimationDirection,
   /// Whether an animated widget starts playing. Wolfram's default is
   /// `AnimationRunning -> True`; `AnimationRunning -> False` builds the
   /// widget paused until the user presses play.
@@ -55680,6 +55762,8 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     _ => BodyWrapper::Plain,
   };
   let mut animation_rate: Option<f64> = None;
+  let mut animation_rate_variable: Option<String> = None;
+  let mut animation_direction = AnimationDirection::Forward;
   // `(state variable, initial value)` of each `OpenerView` section heading.
   let mut opener_states: Vec<(String, String)> = Vec::new();
   let (
@@ -55701,6 +55785,8 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     animated = true;
     animation_running = inner.animation_running;
     animation_rate = inner.animation_rate;
+    animation_rate_variable = inner.animation_rate_variable;
+    animation_direction = inner.animation_direction;
     (
       inner.body_code,
       inner.controls,
@@ -55934,6 +56020,15 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     .iter()
     .filter(|spec| matches!(spec, Expr::List(_)))
     .find_map(control_spec_animation_rate);
+  let spec_animation_rate_variable = args[1..]
+    .iter()
+    .filter(|spec| matches!(spec, Expr::List(_)))
+    .find_map(control_spec_animation_rate_variable);
+  let spec_animation_direction = args[1..]
+    .iter()
+    .filter(|spec| matches!(spec, Expr::List(_)))
+    .find_map(control_spec_animation_direction)
+    .unwrap_or_default();
   for spec in &args[1..] {
     collect_framed_control_groups(spec, &place_map, &mut framed_control_groups);
     if let Some((content, side)) = item_layout_placement(spec) {
@@ -56694,6 +56789,9 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
           animation_running = running;
           animation_var = Some(c.name().to_string());
           animation_rate = control_spec_animation_rate(&spec);
+          animation_rate_variable = control_spec_animation_rate_variable(&spec);
+          animation_direction =
+            control_spec_animation_direction(&spec).unwrap_or_default();
         }
         // A second spec for an already-bound variable merges into the
         // earlier row — contributing only the enabled semantics captured
@@ -57616,6 +57714,14 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
   if animated && animation_var.is_none() && animation_rate.is_none() {
     animation_rate = spec_animation_rate;
   }
+  if animated && animation_var.is_none() {
+    if animation_rate_variable.is_none() {
+      animation_rate_variable = spec_animation_rate_variable;
+    }
+    if animation_direction == AnimationDirection::Forward {
+      animation_direction = spec_animation_direction;
+    }
+  }
 
   Some(ManipulateSpec {
     module_locals,
@@ -57644,6 +57750,8 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     animation_var,
     animated,
     animation_rate,
+    animation_rate_variable,
+    animation_direction,
     animation_running,
     appearance_none,
     tracked_symbols,
@@ -63950,6 +64058,8 @@ pub fn extract_list_animate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     dynamic_locator_defaults: Vec::new(),
     animation_var: None,
     animation_rate: None,
+    animation_rate_variable: None,
+    animation_direction: AnimationDirection::Forward,
     animated: true,
     animation_running: true,
     appearance_none: false,
@@ -64044,6 +64154,8 @@ pub fn extract_slide_view_spec(expr: &Expr) -> Option<ManipulateSpec> {
     dynamic_locator_defaults: Vec::new(),
     animation_var: None,
     animation_rate: None,
+    animation_rate_variable: None,
+    animation_direction: AnimationDirection::Forward,
     animated: false,
     animation_running: false,
     appearance_none: false,
@@ -64151,6 +64263,8 @@ pub fn extract_animator_spec(expr: &Expr) -> Option<ManipulateSpec> {
     dynamic_locator_defaults: Vec::new(),
     animation_var: None,
     animation_rate: None,
+    animation_rate_variable: None,
+    animation_direction: AnimationDirection::Forward,
     animated: true,
     animation_running: true,
     appearance_none: false,
@@ -64428,6 +64542,8 @@ pub fn extract_locator_pane_spec(expr: &Expr) -> Option<ManipulateSpec> {
     dynamic_locator_defaults: Vec::new(),
     animation_var: None,
     animation_rate: None,
+    animation_rate_variable: None,
+    animation_direction: AnimationDirection::Forward,
     animated: false,
     animation_running: true,
     appearance_none: false,
@@ -64504,6 +64620,8 @@ pub fn extract_click_pane_spec(expr: &Expr) -> Option<ManipulateSpec> {
     dynamic_locator_defaults: Vec::new(),
     animation_var: None,
     animation_rate: None,
+    animation_rate_variable: None,
+    animation_direction: AnimationDirection::Forward,
     animated: false,
     animation_running: true,
     appearance_none: false,
@@ -64589,6 +64707,13 @@ pub fn extract_control_spec(expr: &Expr) -> Option<ManipulateSpec> {
     dynamic_locator_defaults: Vec::new(),
     animation_var,
     animation_rate: animate.and_then(|_| control_spec_animation_rate(&args[0])),
+    animation_rate_variable: animate
+      .and_then(|_| control_spec_animation_rate_variable(&args[0])),
+    animation_direction: if animate.is_some() {
+      control_spec_animation_direction(&args[0]).unwrap_or_default()
+    } else {
+      AnimationDirection::Forward
+    },
     animated: animate.is_some(),
     animation_running: animate.unwrap_or(true),
     appearance_none: false,

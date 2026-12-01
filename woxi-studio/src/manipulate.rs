@@ -1624,6 +1624,16 @@ pub struct ManipulateState {
   /// `AnimationRate -> r` of the animated control: units per second its
   /// variable moves while playing. `None` advances it one step per tick.
   animation_rate: Option<f64>,
+  /// The control variable `AnimationRate -> v` reads its rate from (see
+  /// `ManipulateSpec::animation_rate_variable`). Its current value, when a
+  /// positive number, takes precedence over `animation_rate`.
+  animation_rate_variable: Option<String>,
+  /// `AnimationDirection` of the animated control.
+  animation_direction: woxi::functions::graphics::AnimationDirection,
+  /// A bouncing (`ForwardBackward`) animation of a plain continuous control
+  /// is currently running from its end back to its start. (A Trigger row
+  /// tracks this in its own `backward` flag.)
+  animation_backward: bool,
   /// Per-control `TrackingFunction -> f` callback (InputForm code), as
   /// `(control name, function code)`. Run against the control's new value
   /// whenever the user moves it (see [`apply_tracking`]), so a Demonstration
@@ -2179,6 +2189,9 @@ impl ManipulateState {
       tracked_symbols: spec.tracked_symbols,
       animation_var: spec.animation_var,
       animation_rate: spec.animation_rate,
+      animation_rate_variable: spec.animation_rate_variable,
+      animation_direction: spec.animation_direction,
+      animation_backward: spec.animation_direction.starts_backward(),
       module_locals: spec.module_locals,
       self_refreshing: false,
       dynamic_feedback_vars,
@@ -2216,6 +2229,21 @@ impl ManipulateState {
       ),
       body_value: None,
     };
+    // `AnimationDirection -> Backward`/`BackwardForward` sets the animated
+    // Trigger row off against its sweep, as its direction button would.
+    if state.animation_direction.starts_backward()
+      && let Some(name) = state.animation_var.clone()
+    {
+      for c in &mut state.controls {
+        if let ControlState::Trigger {
+          name: n, backward, ..
+        } = c
+          && *n == name
+        {
+          *backward = true;
+        }
+      }
+    }
     // Run the `Initialization :> …` code ONCE, before the first render.
     // Re-running it on every re-evaluation would reset any state the body
     // mutates (e.g. the U/V concentration fields of a simulation stepping
@@ -3297,6 +3325,25 @@ impl ManipulateState {
     self.playing = !self.playing;
   }
 
+  /// The units per second the animation moves at: the current value of
+  /// the control `AnimationRate -> v` names when that is a positive number,
+  /// else the spec's numeric `AnimationRate`. `None` steps once per tick.
+  fn current_animation_rate(&self) -> Option<f64> {
+    self
+      .animation_rate_variable
+      .as_ref()
+      .and_then(|var| {
+        let (_, code) = self.bindings().into_iter().find(|(n, _)| n == var)?;
+        code.trim().parse::<f64>().ok().or_else(|| {
+          woxi::interpret_to_expr(&code)
+            .ok()
+            .and_then(|e| woxi::functions::math_ast::try_eval_to_f64(&e))
+        })
+      })
+      .filter(|r| r.is_finite() && *r > 0.0)
+      .or(self.animation_rate)
+  }
+
   /// Advance the animated control by one step, wrapping back to the start
   /// once it passes the end, then re-render. Called from the app's
   /// animation-tick subscription while `playing` is set. The target is the
@@ -3349,8 +3396,9 @@ impl ManipulateState {
     // An `AnimationRate` moves the variable that many units per second, so
     // one tick covers `rate × tick length`; otherwise a tick is one step.
     let rate_increment = self
-      .animation_rate
+      .current_animation_rate()
       .map(|rate| rate * ANIM_INTERVAL_MS as f64 / 1000.0);
+    let direction = self.animation_direction;
     // A Trigger's `AnimationRepetitions` may name another control.
     let limit = self.trigger_repetition_limit(idx);
     let mut finished = false;
@@ -3362,14 +3410,40 @@ impl ManipulateState {
         current,
         ..
       } => {
-        let mut v = *current + rate_increment.unwrap_or(*step);
-        // Loop back to the start once we step past the end (small epsilon
-        // so floating-point drift doesn't skip the final frame). An
-        // infinite end (`{time, 0, Infinity, 1}`) never wraps.
-        if max.is_finite() && v > *max + *step * 1e-6 {
-          v = *min;
+        let increment = rate_increment.unwrap_or(*step);
+        let eps = *step * 1e-6;
+        if direction.bounces() {
+          // Run to one end, stop on it, and turn around from there.
+          let back = &mut self.animation_backward;
+          let mut v = if *back {
+            *current - increment
+          } else {
+            *current + increment
+          };
+          if !*back && max.is_finite() && v >= *max - eps {
+            v = *max;
+            *back = true;
+          } else if *back && min.is_finite() && v <= *min + eps {
+            v = *min;
+            *back = false;
+          }
+          *current = v;
+        } else if direction.starts_backward() {
+          let mut v = *current - increment;
+          if min.is_finite() && v < *min - eps {
+            v = if max.is_finite() { *max } else { *min };
+          }
+          *current = v;
+        } else {
+          let mut v = *current + increment;
+          // Loop back to the start once we step past the end (small
+          // epsilon so floating-point drift doesn't skip the final frame).
+          // An infinite end (`{time, 0, Infinity, 1}`) never wraps.
+          if max.is_finite() && v > *max + eps {
+            v = *min;
+          }
+          *current = v;
         }
-        *current = v;
       }
       ControlState::Trigger {
         min,
@@ -3389,7 +3463,23 @@ impl ManipulateState {
           (*min, *max, 1.0)
         };
         let mut v = *current + sign * rate_increment.unwrap_or(*step);
-        if end.is_finite() && sign * (v - end) > *step * 1e-6 {
+        if direction.bounces()
+          && end.is_finite()
+          && sign * (v - end) >= -*step * 1e-6
+        {
+          // `ForwardBackward`/`BackwardForward`: stop on the end and turn
+          // around. Returning to where the animation set out completes
+          // one round trip.
+          v = end;
+          let homeward = *backward != direction.starts_backward();
+          *backward = !*backward;
+          if homeward {
+            *completed += 1;
+            if limit.is_some_and(|n| *completed >= n) {
+              finished = true;
+            }
+          }
+        } else if end.is_finite() && sign * (v - end) > *step * 1e-6 {
           *completed += 1;
           if limit.is_some_and(|n| *completed >= n) {
             // The last requested sweep is done: rest on the final frame.

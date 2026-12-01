@@ -14868,6 +14868,107 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
     assert!(wrapped, "the rate-paced sweep must loop back to the start");
   }
 
+  /// The current value of the animated (Trigger or continuous) control.
+  fn animated_value(s: &manipulate::ManipulateState, name: &str) -> f64 {
+    s.controls
+      .iter()
+      .find_map(|c| match c {
+        manipulate::ControlState::Continuous {
+          name: n, current, ..
+        }
+        | manipulate::ControlState::Trigger {
+          name: n, current, ..
+        } if n == name => Some(*current),
+        _ => None,
+      })
+      .expect("animated control")
+  }
+
+  /// `AnimationRate -> v` (or `Dynamic[v]`, as a stored notebook output
+  /// writes it) paces the animation at the current value of the control
+  /// bound to `v`, so a speed SetterBar changes how fast it plays. While
+  /// that value is not a positive number the animator steps as usual.
+  #[test]
+  fn animation_rate_follows_the_control_it_names() {
+    let tick = manipulate::ANIM_INTERVAL_MS as f64 / 1000.0;
+    for rate in ["speed", "Dynamic[speed]"] {
+      let expr = woxi::interpret_to_expr(&format!(
+        "Manipulate[x, {{x, 0, 10, Animator, AnimationRunning -> False, \
+         AnimationRate -> {rate}}}, {{{{speed, {{}}, \"speed\"}}, \
+         {{1 -> \"slow\", 3 -> \"fast\"}}, ControlType -> SetterBar}}]"
+      ))
+      .unwrap();
+      let mut state = manipulate::ManipulateState::from_expr(&expr).unwrap();
+      // No speed picked yet: one default step (a hundredth of the range).
+      state.advance_animation();
+      assert!((animated_value(&state, "x") - 0.1).abs() < 1e-12, "{rate}");
+
+      let speed = state
+        .controls
+        .iter()
+        .position(|c| c.name() == "speed")
+        .unwrap();
+      assert!(state.select_discrete_index(speed, 1));
+      state.advance_animation();
+      assert!(
+        (animated_value(&state, "x") - (0.1 + 3.0 * tick)).abs() < 1e-12,
+        "{rate}"
+      );
+      assert!(state.select_discrete_index(speed, 0));
+      state.advance_animation();
+      assert!(
+        (animated_value(&state, "x") - (0.1 + 4.0 * tick)).abs() < 1e-12,
+        "{rate}"
+      );
+    }
+  }
+
+  /// `AnimationDirection -> ForwardBackward` bounces the sweep between its
+  /// ends instead of starting over, for an `Animator` control as well as an
+  /// `Animate`; `Backward` runs from the end down, wrapping to the end.
+  #[test]
+  fn animation_direction_bounces_or_reverses_the_sweep() {
+    let run = |code: &str, name: &str, ticks: usize| {
+      let expr = woxi::interpret_to_expr(code).unwrap();
+      let mut state = manipulate::ManipulateState::from_expr(&expr).unwrap();
+      (0..ticks)
+        .map(|_| {
+          state.advance_animation();
+          animated_value(&state, name)
+        })
+        .collect::<Vec<_>>()
+    };
+    let close = |got: &[f64], want: &[f64]| {
+      got.len() == want.len()
+        && got.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-9)
+    };
+
+    let got = run(
+      "Manipulate[x, {x, 0, 1, 0.25, Animator, \
+       AnimationDirection -> ForwardBackward}]",
+      "x",
+      10,
+    );
+    // It turns around on reaching either end.
+    let want = [0.25, 0.5, 0.75, 1.0, 0.75, 0.5, 0.25, 0.0, 0.25, 0.5];
+    assert!(close(&got, &want), "{got:?}");
+
+    let got = run(
+      "Animate[x, {x, 0, 1, 0.25}, AnimationDirection -> ForwardBackward]",
+      "x",
+      10,
+    );
+    assert!(close(&got, &want), "{got:?}");
+
+    let got = run(
+      "Manipulate[x, {{x, 1}, 0, 1, 0.25, Animator, \
+       AnimationDirection -> Backward}]",
+      "x",
+      5,
+    );
+    assert!(close(&got, &[0.75, 0.5, 0.25, 0.0, 1.0]), "{got:?}");
+  }
+
   /// A phase-portrait Demonstration — sliders for a nonlinear oscillator's
   /// parameters driving a `Module` that solves several initial conditions
   /// with `NDSolve`, then overlays the vector field (`StreamPlot`) with the
