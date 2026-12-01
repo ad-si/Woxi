@@ -23264,6 +23264,78 @@ mod plot3d {
     }
 
     #[test]
+    fn show_of_plots_and_graphics_combines_every_plots_legend() {
+      // With plain graphics among the layers the curves are drawn as
+      // primitives, but every plot's legend entries still survive, each
+      // keyed by the color of its own curve, as in a `Show` of plots alone.
+      let svg = export_svg(
+        r#"Show[Plot[x, {x, 0, 1}, PlotLegends -> {"a"}],
+          Plot[2 x, {x, 0, 1}, PlotStyle -> Red, PlotLegends -> {"b"}],
+          Graphics[Point[{0.5, 0.5}]]]"#,
+      );
+      let a = svg.find(">a</text").expect("legend a");
+      let b = svg.find(">b</text").expect("legend b");
+      assert!(a < b, "{svg}");
+      let swatch_b = &svg[..b];
+      let swatch_b = &swatch_b[swatch_b.rfind("<line").unwrap()..];
+      assert!(swatch_b.contains("rgb(255,0,0)"), "{swatch_b}");
+    }
+
+    #[test]
+    fn show_stacks_a_legended_line_legend_below_the_plot_legend() {
+      // `Show[plot, Legended[g, LineLegend[…]]]` lists the line legend's
+      // entries in the plot's own legend column, below its entries, as
+      // Wolfram stacks the legends of the graphics it shows together,
+      // instead of setting the line legend in a second column beside it.
+      for extra in ["", ", Graphics[Point[{1.5, 1.5}]]"] {
+        let svg = export_svg(&format!(
+          r#"Show[ListLinePlot[{{{{1, 2}}, {{2, 1}}}}, PlotLegends -> {{"a", "b"}}],
+            Legended[Graphics[{{Red, Line[{{{{1, 1}}, {{2, 2}}}}]}}],
+              Placed[LineLegend[{{Directive[Thick, Red]}}, {{"c"}}], After]]{extra}]"#
+        ));
+        let text_x = |label: &str| {
+          let end = svg
+            .find(&format!(">{label}</text>"))
+            .unwrap_or_else(|| panic!("legend {label}: {svg}"));
+          let start = svg[..end].rfind("<text").unwrap();
+          let tag = &svg[start..end];
+          let x = &tag[tag.find("x=\"").unwrap() + 3..];
+          (x[..x.find('"').unwrap()].to_string(), start)
+        };
+        let (ax, a) = text_x("a");
+        let (bx, b) = text_x("b");
+        let (cx, c) = text_x("c");
+        assert!(a < b && b < c, "{extra}: {svg}");
+        assert_eq!(ax, bx, "{extra}: {svg}");
+        assert_eq!(bx, cx, "{extra}: {svg}");
+        // The line legend's swatch keeps the color its style names.
+        let swatch_c = &svg[..c];
+        let swatch_c = &swatch_c[swatch_c.rfind("<line").unwrap()..];
+        assert!(swatch_c.contains("rgb(255,0,0)"), "{swatch_c}");
+        // One picture: no separate legend picture beside the plot.
+        assert_eq!(svg.matches("<svg").count(), 1, "{extra}: {svg}");
+      }
+    }
+
+    #[test]
+    fn plot_legend_label_with_a_line_break_takes_two_lines() {
+      // A `"…\n…"` legend label is set as two lines, one below the other,
+      // also inside `Style`.
+      for label in [
+        r#""top line\nbottom line""#,
+        r#"Style["top line\nbottom line", 9]"#,
+      ] {
+        let svg = export_svg(&format!(
+          r#"ListLinePlot[{{{{1, 2}}, {{2, 1}}}}, PlotLegends -> {{{label}, "z"}}]"#
+        ));
+        let top = svg.find(">top line</text>").expect("top line");
+        let bottom = svg.find(">bottom line</text>").expect("bottom line");
+        assert!(top < bottom, "{label}: {svg}");
+        assert!(!svg.contains("top line bottom line"), "{label}: {svg}");
+      }
+    }
+
+    #[test]
     fn show_keeps_the_legend_of_a_later_plot() {
       // A legend on a later plot only still labels that plot's curve,
       // skipping the unlabeled curves before it.

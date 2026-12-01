@@ -33983,6 +33983,60 @@ pub fn show_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if legends.is_empty() {
     return show_graphics(args);
   }
+  // A plot that draws its own legend beside it comes first: the explicit
+  // line legends of the `Legended` graphics join that legend, stacked in
+  // its column, as Wolfram lists the legends of all the graphics shown.
+  let first_plot_legend_beside = unwrapped
+    .iter()
+    .flat_map(|arg| match arg {
+      Expr::List(items) => items.iter().collect::<Vec<_>>(),
+      other => vec![other],
+    })
+    .find(|arg| !matches!(arg, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
+    .is_some_and(|first| match first {
+      Expr::Graphics {
+        is_3d: false,
+        source: Some(ps),
+        ..
+      } => {
+        let entries = plot_source_legends(ps);
+        !entries.is_empty()
+          && plot_source_legend_positions(ps, entries.len())
+            .iter()
+            .all(|p| *p == crate::functions::plot::LegendPosition::Right)
+      }
+      _ => false,
+    });
+  let legend_sources: Option<Vec<crate::syntax::PlotSource>> =
+    if first_plot_legend_beside {
+      legends
+        .iter()
+        .map(crate::functions::plot::line_legend_plot_source)
+        .collect()
+    } else {
+      None
+    };
+  if let Some(sources) = legend_sources {
+    let mut merged: Vec<Expr> = unwrapped
+      .iter()
+      .filter(|a| !matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
+      .cloned()
+      .collect();
+    merged.extend(sources.into_iter().map(|source| Expr::Graphics {
+      svg: String::new(),
+      is_3d: false,
+      source: Some(Box::new(source)),
+      head: None,
+      structure: None,
+    }));
+    merged.extend(
+      unwrapped
+        .iter()
+        .filter(|a| matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
+        .cloned(),
+    );
+    return show_graphics(&merged);
+  }
   let shown = show_graphics(&unwrapped)?;
   let legend = if legends.len() == 1 {
     legends.pop().expect("one legend")
@@ -34071,6 +34125,42 @@ fn plot_source_legends(ps: &crate::syntax::PlotSource) -> Vec<(usize, String)> {
       _ => None,
     })
     .unwrap_or_default()
+}
+
+/// The legend entries of the plots `Show` merges, each keyed by the merged
+/// index of the series it labels (the plots' series concatenated in
+/// order), with the position each entry is drawn at: `Show` of two plots
+/// with `PlotLegends` shows both legends in one, as Wolfram does for the
+/// `Legended` plots. A legend of the `first` plot alone stays in its
+/// options (with its styling), so it gives no listed entries; entries from
+/// several plots, or from a later one, are listed.
+fn merged_plot_legends(
+  sources: &[&crate::syntax::PlotSource],
+  first: &crate::syntax::PlotSource,
+) -> (
+  Vec<(usize, String)>,
+  Vec<crate::functions::plot::LegendPosition>,
+) {
+  let mut legends: Vec<(usize, String)> = Vec::new();
+  let mut positions = Vec::new();
+  let mut legend_sources = 0;
+  let mut offset = 0;
+  for ps in sources {
+    let own_legends = plot_source_legends(ps);
+    if !own_legends.is_empty() {
+      legend_sources += 1;
+      positions.extend(plot_source_legend_positions(ps, own_legends.len()));
+      legends.extend(own_legends.into_iter().map(|(i, l)| (offset + i, l)));
+    }
+    offset += ps.series.len();
+  }
+  if legend_sources > 1
+    || (legend_sources == 1 && plot_source_legends(first).is_empty())
+  {
+    (legends, positions)
+  } else {
+    (Vec::new(), positions)
+  }
 }
 
 /// Where each of a plot's legend entries is drawn, parallel to
@@ -34771,12 +34861,13 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // A plot without any curve (every function `Null`) has no data to
     // contribute to the combined ranges — unless nothing else does either.
     let any_curves = plot_sources.iter().any(|ps| !ps.series.is_empty());
-    // Every plot keeps its legend entries, keyed by the merged index of
-    // the series each one labels: `Show` of two plots with `PlotLegends`
-    // shows both legends, as Wolfram does for the `Legended` plots.
-    let mut legends: Vec<(usize, String)> = Vec::new();
-    let mut legend_positions = Vec::new();
-    let mut legend_sources = 0;
+    let (legends, legend_positions) = merged_plot_legends(
+      &plot_sources
+        .iter()
+        .filter(|ps| !any_curves || !ps.series.is_empty())
+        .collect::<Vec<_>>(),
+      &plot_sources[0],
+    );
     // Each plot shown stacks above the ones before it; a plot that is
     // itself a `Show` of several keeps its own layers in order.
     let mut next_layer = 0;
@@ -34789,13 +34880,6 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // A curve-to-curve fill names its partner by index within its own
       // plot; in the merged list that plot's curves start further on.
       let offset = all_series.len();
-      let own_legends = plot_source_legends(ps);
-      if !own_legends.is_empty() {
-        legend_sources += 1;
-        legend_positions
-          .extend(plot_source_legend_positions(ps, own_legends.len()));
-        legends.extend(own_legends.into_iter().map(|(i, l)| (offset + i, l)));
-      }
       let shift = |f: &mut crate::syntax::SeriesFilling| {
         if let crate::syntax::SeriesFilling::Series(j) = f {
           *j += offset;
@@ -35000,16 +35084,7 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
       settles_all_range: plot_sources[0].settles_all_range,
       axes_layout: plot_sources[0].axes_layout,
       data_x_range,
-      // A legend of the first plot alone stays in its options (with its
-      // styling); entries from several plots, or a later one, are listed.
-      legends: if legend_sources > 1
-        || (legend_sources == 1
-          && plot_source_legends(&plot_sources[0]).is_empty())
-      {
-        legends
-      } else {
-        Vec::new()
-      },
+      legends,
       legend_positions,
       // The reported range is the first plot's too (or spans them all).
       plot_range: all_range.or_else(|| {
@@ -35053,7 +35128,23 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut legend_source: Option<crate::syntax::PlotSource> = None;
   if !plot_sources.is_empty() {
     if first_graphic_is_plot == Some(true) && !is_3d {
-      legend_source = Some(plot_sources[0].clone());
+      // Every plot shown keeps its legend entries, merged into the one
+      // legend as in a `Show` of plots alone; the entries are keyed by
+      // the plots' series concatenated in order.
+      let mut source = plot_sources[0].clone();
+      let (legends, positions) = merged_plot_legends(
+        &plot_sources.iter().collect::<Vec<_>>(),
+        &plot_sources[0],
+      );
+      if !legends.is_empty() {
+        source.series = plot_sources
+          .iter()
+          .flat_map(|ps| ps.series.clone())
+          .collect();
+        source.legends = legends;
+        source.legend_positions = positions;
+      }
+      legend_source = Some(source);
     }
     // A log axis of the leading plot puts the whole picture in `Log` space:
     // its curves are drawn at `Log` of their values, the other graphics'
