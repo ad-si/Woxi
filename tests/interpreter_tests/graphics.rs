@@ -22881,6 +22881,83 @@ mod plot3d {
     }
 
     #[test]
+    fn show_of_a_framed_plot_and_graphics_aligns_a_placed_legend_to_the_frame()
+    {
+      // `Placed[…, {Left, Bottom}]` aligns the legend inside the plot's
+      // frame, right of the frame labels and ticks in the left margin,
+      // also when plain graphics are shown with the plot.
+      let legend_x = |code: &str| {
+        let svg = export_svg(code);
+        assert!(!svg.contains("woxi-frame-"), "{svg}");
+        let marker = svg.find("stroke=\"rgb(255,0,0)\"").expect(&svg);
+        let start = svg[..marker].rfind("<line x1=\"").unwrap() + 10;
+        svg[start..start + svg[start..].find('"').unwrap()]
+          .parse::<f64>()
+          .unwrap()
+      };
+      let plot = r#"Plot[x, {x, 0, 1}, Frame -> True,
+          FrameLabel -> {"time (s)", "height (m)"}, LabelStyle -> 17,
+          PlotLegends -> Placed[LineLegend[{Red}, {"a"}], {Left, Bottom}]]"#;
+      let alone = legend_x(&format!("Show[{plot}]"));
+      let with_graphics = legend_x(&format!(
+        "Show[{plot}, Graphics[Text[\"t\", {{0.5, 0.5}}]]]"
+      ));
+      // Without the frame it would hug the picture's left edge.
+      assert!(alone > 400.0, "{alone}");
+      assert!(with_graphics > 400.0, "{with_graphics}");
+    }
+
+    #[test]
+    fn line_legend_markers_take_the_dashing_of_their_explicit_styles() {
+      // The legend's own styles decide how its markers are drawn, also
+      // for a curve that draws nothing, while a plain color keeps the
+      // marker solid.
+      let svg = export_svg(
+        r#"Plot[If[u > 0, x, x], {x, 0, 1},
+          PlotLegends -> LineLegend[{Directive[Dashed, Red],
+            Directive[Thickness[0.01], Blue], Green}, {"a", "b", "c"}]]"#,
+      );
+      let marker = |color: &str| {
+        let at = svg.find(&format!("stroke=\"{color}\"")).expect(&svg);
+        let start = svg[..at].rfind("<line").unwrap();
+        svg[start..start + svg[start..].find("/>").unwrap()].to_string()
+      };
+      assert!(marker("rgb(255,0,0)").contains("stroke-dasharray"), "{svg}");
+      let blue = marker("rgb(0,0,255)");
+      assert!(!blue.contains("stroke-dasharray"), "{blue}");
+      assert!(!blue.contains("stroke-width=\"20\""), "{blue}");
+      assert!(
+        !marker("rgb(0,255,0)").contains("stroke-dasharray"),
+        "{svg}"
+      );
+    }
+
+    #[test]
+    fn legend_marker_size_sets_the_line_marker_length() {
+      let marker_len = |legend: &str| {
+        let svg =
+          export_svg(&format!("Plot[x, {{x, 0, 1}}, PlotLegends -> {legend}]"));
+        let at = svg.find("stroke=\"rgb(255,0,0)\"").expect(&svg);
+        let start = svg[..at].rfind("<line").unwrap();
+        let tag = &svg[start..at];
+        let num = |key: &str| {
+          let s = tag.find(key).unwrap() + key.len();
+          tag[s..s + tag[s..].find('"').unwrap()]
+            .parse::<f64>()
+            .unwrap()
+        };
+        num("x2=\"") - num("x1=\"")
+      };
+      let default = marker_len(r#"LineLegend[{Red}, {"a"}]"#);
+      let wide =
+        marker_len(r#"LineLegend[{Red}, {"a"}, LegendMarkerSize -> {40, 10}]"#);
+      assert!((wide - 2.0 * default).abs() < 1.0, "{wide} {default}");
+      let bare =
+        marker_len(r#"LineLegend[{Red}, {"a"}, LegendMarkerSize -> 40]"#);
+      assert!((bare - wide).abs() < 1.0, "{bare} {wide}");
+    }
+
+    #[test]
     fn show_of_a_plot_with_graphics_keeps_its_legend() {
       // The merged picture keeps the first graphic's options, `PlotLegends`
       // included, also when the other layers are plain graphics.
