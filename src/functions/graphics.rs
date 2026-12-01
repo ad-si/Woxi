@@ -10842,6 +10842,11 @@ pub(crate) fn stacked_label_picture(
   font_family: &str,
   color: &str,
 ) -> Option<(String, f64, f64)> {
+  // A string carrying inline `\!\(\*…\)` boxes is running text with math
+  // set in it, which Wolfram typesets one script level down (see
+  // [`BOX_INLINE_TEXT_MATH`]): its outermost fraction is drawn at the
+  // reduced size of a nested one, with the rule tight between the lines.
+  let inline_text = matches!(content, Expr::String(_));
   let boxes = match content {
     Expr::String(s)
       if has_stacked_inline_box(s)
@@ -10884,8 +10889,13 @@ pub(crate) fn stacked_label_picture(
   } else {
     font_family
   };
-  let layout =
-    with_box_font_family(Some(family), || layout_box(&boxes, font_size));
+  let lay =
+    || with_box_font_family(Some(family), || layout_box(&boxes, font_size));
+  let layout = if inline_text {
+    with_inline_text_math(lay)
+  } else {
+    lay()
+  };
   (layout.width > 0.0 && layout.height > 0.0).then(|| {
     (
       layout_to_svg(&layout, color),

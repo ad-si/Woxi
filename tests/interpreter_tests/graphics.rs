@@ -6829,6 +6829,31 @@ mod graphics {
       assert!(!bare.contains("stroke=\"rgb(0,0,0)\"/>"), "{bare}");
     }
 
+    /// A `Text` string with an inline `\!\(\*FractionBox[…]\)` is running
+    /// text with math set in it, one script level down: its fraction is
+    /// drawn at 0.75 of the label's size, the rule tight between the lines,
+    /// so the label stays compact around its anchor.
+    #[test]
+    fn inline_fraction_in_a_text_string_is_set_a_script_level_down() {
+      for (num, den) in [("π", "a"), ("1", "2"), ("x", "y")] {
+        let svg = export_svg(&format!(
+          "Graphics[{{Text[Style[\"\\!\\(\\*FractionBox[\\({num}\\), \
+           \\({den}\\)]\\)\", 20], {{0, 0}}]}}]"
+        ));
+        assert!(svg.contains("font-size=\"15.0\""), "{num}/{den}: {svg}");
+        assert!(!svg.contains("font-size=\"20.0\""), "{num}/{den}: {svg}");
+        // The picture is far shorter than two 20 pt lines stacked.
+        let height: f64 = svg
+          .split("<svg x=")
+          .nth(1)
+          .and_then(|label| label.split("height=\"").nth(1))
+          .and_then(|h| h.split('"').next())
+          .and_then(|h| h.parse().ok())
+          .expect("nested label picture");
+        assert!(height < 40.0, "{num}/{den}: height {height}: {svg}");
+      }
+    }
+
     /// A merged cell of a grid label draws nothing of its own.
     #[test]
     fn framed_grid_label_hides_span_markers() {
