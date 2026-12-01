@@ -9194,7 +9194,7 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
             matches!(it, Expr::FunctionCall { name, args }
               if name == "Button" && args.len() >= 2)
           })))
-        && let Some(svg) = crate::functions::graphics::column_to_svg(args)
+        && let Some(svg) = crate::column_svg_with_rendered_items(args)
       {
         return svg;
       }
