@@ -903,6 +903,25 @@ mod graphics {
     }
 
     #[test]
+    fn parametric_plot_refinement_budget_scales_with_recursion_depth() {
+      // Here the curve bends inside nearly every interval of the initial
+      // grid, so smoothing it takes more than 8× the grid's samples (the old
+      // global cap, 4000). The budget must let every interval be bisected
+      // the full recursion depth, as `MaxRecursion` does in Wolfram, instead
+      // of leaving the second half of the curve polygonal.
+      assert_eq!(
+        interpret(
+          "l = First[Cases[ParametricPlot[{Sin[7 t], Cos[3 t]}, \
+             {t, 0, 100}], Line[l_] :> l, Infinity]]; d = Differences[l]; \
+           {Length[l] > 4000, \
+            Max[MapThread[VectorAngle, {Most[d], Rest[d]}]] < 0.27}"
+        )
+        .unwrap(),
+        "{True, True}"
+      );
+    }
+
+    #[test]
     fn parametric_plot_refines_bends_as_drawn_in_a_stretched_frame() {
       // The x range is 100× narrower than the y range, but `AspectRatio ->
       // 1` draws the curve in a square frame, so refinement must judge
