@@ -2452,14 +2452,18 @@ pub(crate) fn displayed_color(expr: &Expr) -> Option<Color> {
   }
 }
 
-/// Generate a single 16×16 SVG swatch for a color.
+/// Generate a single 16×16 SVG swatch for a color. Like Wolfram's color
+/// swatch, it is framed in the color darkened to two thirds, so a light
+/// color (`White`) still shows against a light background.
 pub(crate) fn color_swatch_svg(color: &Color) -> String {
   format!(
     "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" \
      viewBox=\"0 0 16 16\">\
-     <rect width=\"16\" height=\"16\" rx=\"2\" fill=\"{}\"{}/>\
+     <rect x=\"0.5\" y=\"0.5\" width=\"15\" height=\"15\" rx=\"2\" \
+     fill=\"{}\" stroke=\"{}\" stroke-width=\"1\"{}/>\
      </svg>",
     color.to_svg_rgb(),
+    color.darker(1.0 / 3.0).to_svg_rgb(),
     color.opacity_attr(),
   )
 }
@@ -10262,6 +10266,14 @@ fn inset_primitives(
       rendered =
         crate::evaluator::expr_to_svg(&inset_display_in_graphics_font(call));
       (rendered.starts_with("<svg")).then_some(&rendered)
+    }
+    // A color directive shows as the swatch a notebook typesets for it
+    // (e.g. a Manipulate `Locator` with `Appearance -> White`), not as
+    // the source text of the color.
+    color if displayed_color(color).is_some() => {
+      rendered =
+        displayed_color(color).map_or_default(|c| color_swatch_svg(&c));
+      Some(&rendered)
     }
     _ => None,
   };

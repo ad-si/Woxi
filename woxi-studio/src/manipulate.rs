@@ -7043,6 +7043,31 @@ mod tests {
 
   /// As part of a scheduled QA routine, Woxi Studio was tested against a
   /// randomly sampled Wolfram Demonstration notebook whose Manipulate puts a
+  /// `Locator` control over its picture with a plain color as the marker
+  /// (`Appearance -> color`). Regression check: the point is marked with the
+  /// color's swatch, not the color's source text. This is a self-authored,
+  /// construct-equivalent example.
+  #[test]
+  fn locator_control_with_a_color_appearance_marks_the_plot_with_a_swatch() {
+    let code = r#"Manipulate[
+      Graphics[{Orange, Disk[{0, 0}, 2]}, PlotRange -> 4],
+      {{s, 1}, 0, 3},
+      {{q, {1.5, -1}}, {-4, -4}, {4, 4}, Locator, Appearance -> Cyan}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert_eq!(state.error, None);
+    let svg = state.current_svg().expect("the picture is drawn");
+    assert!(
+      svg.contains("fill=\"rgb(0,255,255)\" stroke=\"rgb(0,170,170)\""),
+      "the color's swatch marks the point: {svg}"
+    );
+    assert!(!svg.contains("RGBColor"), "no color source text: {svg}");
+  }
+
+  /// As part of a scheduled QA routine, Woxi Studio was tested against a
+  /// randomly sampled Wolfram Demonstration notebook whose Manipulate puts a
   /// `Locator` control over a `ListPlot`, with the marker given as a styled
   /// glyph (`Appearance -> Style[glyph, color, Bold, size]`). Regression
   /// check: the glyph, not the default crosshair, marks the point on the
