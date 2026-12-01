@@ -33169,7 +33169,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     /// leaving an empty plot.
     #[test]
     fn contour_plot_applies_function_to_conditional_helper_per_sample() {
-      for wrap in ["", "N"] {
+      for wrap in ["Identity", "N"] {
         let svg = export_svg(&format!(
           "polar[x_, y_] := With[{{r = Sqrt[x^2 + y^2]}}, \
            If[r <= 1, {{ArcTan[x, y], r}}, None]]; \
