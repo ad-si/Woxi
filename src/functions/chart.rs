@@ -1481,6 +1481,9 @@ pub(crate) struct ChartOptions {
   /// `ChartLayout -> "Stacked"` / `"Percentile"` / `"Overlapped"` /
   /// `"Stepped"`: how the bars of each group share its slot.
   pub layout: crate::functions::plot::BarLayout,
+  /// `ChartLayout -> "Grid"` (3D charts only): each dataset is a row of
+  /// bars along x, its elements standing one behind another along y.
+  pub grid_layout: bool,
   /// `BarOrigin -> Top`: bars hang down from the top.
   pub bar_origin_top: bool,
   /// A logarithmic value (`x`) axis — a `Histogram`'s `{"Log", …}` bins,
@@ -3774,6 +3777,7 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
     ticks: true,
     frame_ticks: true,
     layout: crate::functions::plot::BarLayout::Grouped,
+    grid_layout: false,
     bar_origin_top: false,
     log_x: false,
     log_y: false,
@@ -4003,6 +4007,7 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
           if let Expr::String(s) | Expr::Identifier(s) = replacement {
             opts.layout = crate::functions::plot::BarLayout::from_name(s)
               .unwrap_or_default();
+            opts.grid_layout = s == "Grid";
           }
         }
         "Ticks" => match replacement {
@@ -6801,12 +6806,91 @@ fn pie_slice_label_svg(
 /// group's values into one column), colored by their place in the group —
 /// or, for a flat list, all in the first color unless `ChartStyle` names
 /// one per bar.
+/// `BarChart3D[{row1, row2, …}, ChartLayout -> "Grid"]`: the `k`-th value
+/// of row `i` is a bar centered at `{i, k}` on the floor (so the integer
+/// ticks of both floor axes name the rows and the positions in a row),
+/// each row in its own series color.
+fn bar_chart_3d_grid(
+  groups: &[Vec<f64>],
+  opts: &mut ChartOptions,
+  args: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  use crate::functions::chart3d::{
+    bar_chart3d_options, chart3d_base_over, chart3d_block, chart3d_color,
+  };
+  const HALF: f64 = 0.45;
+  apply_color_scheme(opts, groups.len());
+  let color = |i: usize| {
+    if opts.chart_style.is_empty() {
+      chart3d_color(i)
+    } else {
+      let c = &opts.chart_style[i % opts.chart_style.len()];
+      (c.r, c.g, c.b)
+    }
+  };
+  let rows = groups.len();
+  let cols = groups.iter().map(Vec::len).max().unwrap_or(1).max(1);
+  let mut bars = Vec::new();
+  let mut below_floor = false;
+  for (i, row) in groups.iter().enumerate() {
+    let x = (i + 1) as f64;
+    for (k, &v) in row.iter().enumerate() {
+      let y = (k + 1) as f64;
+      below_floor |= v < 0.0;
+      bars.push(chart3d_block(
+        [x - HALF, y - HALF, v.min(0.0)],
+        [x + HALF, y + HALF, v.max(0.0)],
+        color(i),
+      ));
+    }
+  }
+  let mut content = chart3d_base_over(
+    (1.0 - HALF, rows as f64 + HALF),
+    (1.0 - HALF, cols as f64 + HALF),
+    0.05,
+    below_floor,
+    color(0),
+  );
+  content.extend(bars);
+  let integer_ticks = |n: usize| {
+    Expr::List(
+      (1..=n as i128)
+        .map(|k| Expr::List(vec![Expr::Integer(k), Expr::Integer(k)].into()))
+        .collect::<Vec<_>>()
+        .into(),
+    )
+  };
+  let mut defaults =
+    bar_chart3d_options(&[], rows as f64, cols as f64, false, false);
+  for d in &mut defaults {
+    if let Expr::Rule { pattern, .. } = d
+      && matches!(pattern.as_ref(), Expr::Identifier(n) if n == "Ticks")
+    {
+      *d = Expr::Rule {
+        pattern: Box::new(Expr::Identifier("Ticks".to_string())),
+        replacement: Box::new(Expr::List(
+          vec![
+            integer_ticks(rows),
+            integer_ticks(cols),
+            Expr::Identifier("Automatic".to_string()),
+          ]
+          .into(),
+        )),
+      };
+    }
+  }
+  crate::functions::chart3d::render_chart3d(content, defaults, &args[1..])
+}
+
 fn bar_chart_3d_graphics(
   groups: &[Vec<f64>],
   flat: bool,
   opts: &mut ChartOptions,
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
+  if opts.grid_layout {
+    return bar_chart_3d_grid(groups, opts, args);
+  }
   use crate::functions::chart3d::{
     bar_chart3d_options, bar_positions, bar_ticks, chart3d_block, chart3d_color,
   };
