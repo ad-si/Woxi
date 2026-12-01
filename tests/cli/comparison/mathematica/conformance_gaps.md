@@ -11976,3 +11976,20 @@ A published Demonstration snapshot shows the cells at about 84 points under
 a caption a little smaller than the 14-point default, so the front end seems
 to lay the caption out at a somewhat smaller size rather than scaling
 it with the cells. No wolframscript was available to measure the exact rule.
+
+## Combinatorica `ShowGraph` vertex sizes (unverified)
+
+```wolfram
+Needs["Combinatorica`"];
+ShowGraph[GridGraph[3, 3], VertexStyle -> Box[Large]]
+```
+
+A published Demonstration snapshot shows `Box[Large]` vertices as squares
+0.07 wide in the normalized (unit-square) drawing, which Woxi follows. The
+other named sizes are guesses: `Normal` keeps Woxi's earlier default (a disk
+0.06 of the drawing's width across) and `Small` is half of it. In the same
+snapshot a one-vertex graph drawn in a 50 x 35 image shows its `Box[Large]`
+square about a third of the image high, larger than both the 0.07 square
+(Woxi's) and a width-relative size would give, so the plot range Combinatorica
+picks for a single vertex probably differs. No wolframscript was available to
+measure these.
