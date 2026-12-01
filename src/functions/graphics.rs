@@ -46321,7 +46321,6 @@ pub(crate) fn fraction_label_svg(expr: &Expr, size: f64) -> Option<String> {
         || matches!(
           name.as_str(),
           "Text"
-            | "Row"
             | "Column"
             | "Grid"
             | "Tooltip"

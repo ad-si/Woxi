@@ -20474,7 +20474,7 @@ mod plot3d {
 
     /// A `FrameLabel` that is a product, quotient or sum of symbols (a
     /// Demonstration labels an axis `Subscript[k, n] a/Pi`) is typeset as
-    /// that expression instead of being dropped.
+    /// that expression instead of being dropped; a quotient stacks.
     #[test]
     fn contour_plot_frame_label_typesets_compound_expressions() {
       let label = |expr: &str| {
@@ -20485,24 +20485,18 @@ mod plot3d {
       };
       let it = |v: &str| format!("<tspan font-style=\"italic\">{v}</tspan>");
       let sup2 = "<tspan baseline-shift=\"super\" font-size=\"70%\">2</tspan>";
-      assert!(label("a/c^2").contains(&format!(
-        ">{}/{}{sup2}</text>",
-        it("a"),
-        it("c")
-      )));
-      assert!(label("(a + b)/c").contains(&format!(
-        ">({}+{})/{}</text>",
-        it("a"),
-        it("b"),
-        it("c")
-      )));
+      // A quotient is stacked like `Plot`'s, as a (turned) picture.
+      for expr in ["a/c^2", "(a + b)/c", "Subscript[k, n] a/Pi"] {
+        let svg = label(expr);
+        assert_eq!(svg.matches("<svg xmlns").count(), 1, "{expr}: {svg}");
+        assert!(svg.contains(" rotate(-90)"), "{expr}: {svg}");
+      }
       assert!(label("2 a - b").contains(&format!(
         ">2\u{2009}{}-{}</text>",
         it("a"),
         it("b")
       )));
       assert!(label("Pi").contains(">\u{3c0}</text>"));
-      assert!(label("Subscript[k, n] a/Pi").contains("\u{3c0}</tspan></text>"));
     }
 
     /// The rotated left `FrameLabel` is anchored by its baseline, whose
@@ -20735,6 +20729,53 @@ mod plot3d {
       // A plain caption keeps its text rendering.
       let svg =
         export_svg("Plot[u, {u, 0, 1}, Frame -> True, FrameLabel -> {u, v}]");
+      assert!(!svg.contains("<svg xmlns"), "{svg}");
+    }
+
+    /// A `Row` caption holding a fraction next to a unit
+    /// (`Row[{HoldForm[a/b], "/sec"}]`) stacks the fraction like a bare one,
+    /// with the held factors in their written order, in a contour plot and
+    /// a `Graphics` frame alike. Regression: the row was flattened to inline
+    /// text that also reordered the held product (`α d/(d t)/sec`), and a
+    /// contour plot drew no caption as a picture and ignored `RotateLabel`.
+    #[test]
+    fn row_frame_label_with_a_fraction_is_stacked() {
+      let labels = "FrameLabel -> {Row[{HoldForm[(Style[\"d\", Italic] \
+                    \\[Alpha])/(Style[\"d\", Italic] t)], \"/sec\"}], \
+                    Row[{HoldForm[x/y], \" m\"}]}, RotateLabel -> False";
+      for code in [
+        format!(
+          "ContourPlot[x y, {{x, 0, 1}}, {{y, 0, 1}}, \
+           ContourShading -> False, {labels}]"
+        ),
+        format!(
+          "Graphics[Line[{{{{0, 0}}, {{1, 1}}}}], Frame -> True, {labels}]"
+        ),
+      ] {
+        let svg = export_svg(&code);
+        assert_eq!(svg.matches("<svg xmlns").count(), 2, "{code}: {svg}");
+        assert!(!svg.contains("/(d t)"), "{code}: {svg}");
+        assert!(!svg.contains("x/y"), "{code}: {svg}");
+        assert!(svg.contains("/sec"), "{code}: {svg}");
+        // `RotateLabel -> False` keeps the left caption upright.
+        assert!(!svg.contains("rotate(-90"), "{code}: {svg}");
+      }
+      // A contour plot turns its left caption by default.
+      let svg = export_svg(
+        "ContourPlot[x y, {x, 0, 1}, {y, 0, 1}, \
+         FrameLabel -> {\"bottom\", \"left\"}]",
+      );
+      assert!(svg.contains("rotate(-90"), "{svg}");
+      let svg = export_svg(
+        "ContourPlot[x y, {x, 0, 1}, {y, 0, 1}, \
+         FrameLabel -> {\"bottom\", \"left\"}, RotateLabel -> False]",
+      );
+      assert!(!svg.contains("rotate(-90"), "{svg}");
+      // A row without a fraction keeps its text rendering.
+      let svg = export_svg(
+        "Graphics[Line[{{0, 0}, {1, 1}}], Frame -> True, \
+         FrameLabel -> {Row[{x, \" m\"}], None}]",
+      );
       assert!(!svg.contains("<svg xmlns"), "{svg}");
     }
 

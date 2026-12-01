@@ -416,6 +416,9 @@ struct DensityContourOptions {
   boundary_style: Option<crate::functions::plot::SeriesStyle>,
   /// `FrameLabel -> {bottom, left}`: the labels along the frame edges.
   frame_labels: crate::functions::plot::FrameLabels,
+  /// `RotateLabel -> False` sets the left and right frame labels upright
+  /// instead of turned to read along their edge.
+  rotate_label: bool,
   /// `FrameTicks`: what the bottom, left, top and right frame edges draw
   /// (automatic marks, labeled marks, an explicit tick list or nothing).
   frame_ticks: [crate::functions::plot::FrameEdgeTicks; 4],
@@ -695,6 +698,7 @@ fn parse_density_contour_options(
   let mut contour_styles = Vec::new();
   let mut boundary_style = None;
   let mut frame_labels = crate::functions::plot::FrameLabels::default();
+  let mut rotate_label = true;
   // `[LabelStyle, BaseStyle]`, combined once every option is read so the
   // `LabelStyle` wins whichever comes first.
   let mut label_style_sources: [Option<crate::functions::plot::LabelStyleSpec>;
@@ -837,6 +841,12 @@ fn parse_density_contour_options(
             None => crate::functions::plot::parse_frame_label(replacement),
           };
         }
+        "RotateLabel" => {
+          rotate_label = crate::functions::plot::parse_rotate_label(
+            &evaluate_expr_to_expr(replacement)
+              .unwrap_or_else(|_| replacement.clone()),
+          );
+        }
         "LabelStyle" => {
           label_style_sources[0] =
             crate::functions::plot::LabelStyleSpec::parse(replacement);
@@ -924,6 +934,7 @@ fn parse_density_contour_options(
     contour_styles,
     boundary_style,
     frame_labels,
+    rotate_label,
     label_style: crate::functions::plot::LabelStyleSpec::layered(
       label_style_sources[1],
       label_style_sources[0],
@@ -1101,18 +1112,28 @@ const FRAME_X_LABEL_ROOM: f64 = 15.171875;
 const FRAME_X_LABEL_BASELINE: f64 = 12.05;
 /// Room a `FrameLabel` adds outside its edge: the gap to the tick labels
 /// plus the height of its lines, at its own `Style[…, size]` if it has one
-/// (WL 15: 17.17 points for a one-line label at the default size).
-fn frame_label_room(label: &str, font: f64) -> f64 {
+/// (WL 15: 17.17 points for a one-line label at the default size). An
+/// `upright` label on a side edge (`RotateLabel -> False`) reaches out by
+/// its width instead, and a stacked-fraction picture by its own size.
+fn frame_label_room(label: &str, font: f64, upright: bool) -> f64 {
   use crate::functions::plot_padding::{
-    FRAME_LABEL_GAP, LABEL_FONT, block_height, markup_font_size,
+    FRAME_LABEL_GAP, LABEL_FONT, block_height, label_width, markup_font_size,
   };
   if label.is_empty() {
     return 0.0;
   }
   let size = markup_font_size(label).unwrap_or(font);
   // The gap grows with the label font (`LabelStyle`) like the text does.
-  FRAME_LABEL_GAP * font / LABEL_FONT
-    + block_height(label.split('\n').count(), size)
+  let gap = FRAME_LABEL_GAP * font / LABEL_FONT;
+  if let Some((w, h)) =
+    crate::functions::graphics::axes_label_picture_size(label)
+  {
+    return gap + if upright { w } else { h };
+  }
+  if upright {
+    return gap + label_width(label, size);
+  }
+  gap + block_height(label.split('\n').count(), size)
 }
 /// Lengths of the major and minor frame tick marks.
 const FRAME_MAJOR_TICK: f64 = 4.0;
@@ -1354,10 +1375,11 @@ fn field_frame_layout(
   } else {
     1.5
   };
-  left += frame_label_room(&labels.left, font);
-  bottom += frame_label_room(&labels.bottom, font);
-  top += frame_label_room(&labels.top, font);
-  right += frame_label_room(&labels.right, font);
+  let upright = !opts.rotate_label;
+  left += frame_label_room(&labels.markup(1), font, upright);
+  bottom += frame_label_room(&labels.markup(0), font, false);
+  top += frame_label_room(&labels.markup(2), font, false);
+  right += frame_label_room(&labels.markup(3), font, upright);
   // An explicit `ImagePadding` side replaces the automatic one.
   let [pl, pr, pb, pt] = opts.image_padding;
   left = pl.unwrap_or(left);
@@ -2091,11 +2113,7 @@ fn push_frame_labels(
   opts: &DensityContourOptions,
 ) {
   let frame_labels = &opts.frame_labels;
-  if frame_labels.bottom.is_empty()
-    && frame_labels.left.is_empty()
-    && frame_labels.top.is_empty()
-    && frame_labels.right.is_empty()
-  {
+  if (0..4).all(|edge| frame_labels.markup(edge).is_empty()) {
     return;
   }
   let layout = field_frame_layout(
@@ -2105,11 +2123,16 @@ fn push_frame_labels(
   );
   let (.., label_fill, _) = plot_theme();
   let mut plot_opts = crate::functions::plot::PlotOptions::default();
-  let non_empty = |s: &String| (!s.is_empty()).then(|| s.clone());
-  plot_opts.frame_label_bottom = non_empty(&frame_labels.bottom);
-  plot_opts.frame_label_left = non_empty(&frame_labels.left);
-  plot_opts.frame_label_top = non_empty(&frame_labels.top);
-  plot_opts.frame_label_right = non_empty(&frame_labels.right);
+  // A stacked-fraction label is drawn as its picture.
+  let non_empty = |edge: usize| {
+    let markup = frame_labels.markup(edge);
+    (!markup.is_empty()).then_some(markup)
+  };
+  plot_opts.frame_label_bottom = non_empty(0);
+  plot_opts.frame_label_left = non_empty(1);
+  plot_opts.frame_label_top = non_empty(2);
+  plot_opts.frame_label_right = non_empty(3);
+  plot_opts.rotate_label = opts.rotate_label;
   plot_opts.label_style = opts.label_style;
   svg.push_str(&crate::functions::plot::plot_labels_svg(
     &plot_opts,
