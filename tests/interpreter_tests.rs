@@ -1158,7 +1158,11 @@ mod interpreter_tests {
     .unwrap();
     let spec = woxi::functions::graphics::extract_manipulate_spec(&expr)
       .expect("a Manipulate spec");
-    let names: Vec<&str> = spec.controls.iter().map(|c| c.name()).collect();
+    let names: Vec<&str> = spec
+      .controls
+      .iter()
+      .map(woxi::functions::graphics::ManipulateControl::name)
+      .collect();
     assert_eq!(names, vec!["j", "k"]);
     assert!(
       spec.state.iter().all(|(name, _)| name != "k"),
