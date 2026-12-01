@@ -987,7 +987,7 @@ fn picture_label(svg: String, w: f64, h: f64, text: &str) -> StyledLabel {
 /// How the lines of a stacked title line up: a `Column` sets them flush
 /// left unless its second argument (`Column[{…}, Center]`) or its
 /// `Alignment -> …` option says otherwise; anything else centers each line.
-fn column_line_alignment(expr: &Expr) -> ColumnAlignment {
+pub(crate) fn column_line_alignment(expr: &Expr) -> ColumnAlignment {
   match expr {
     Expr::FunctionCall { name, args } if name == "Column" => {
       crate::functions::graphics::column_alignment(args)
