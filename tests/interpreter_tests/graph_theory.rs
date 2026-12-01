@@ -9128,6 +9128,16 @@ mod graph_data {
       interpret("GraphData[\"CompleteGraphK4\", \"VertexCount\"]").unwrap(),
       "GraphData[CompleteGraphK4, VertexCount]"
     );
+    // The message names an unknown spec list in OutputForm.
+    clear_state();
+    interpret("GraphData[{\"Foo\", 2}, \"Name\"]").unwrap();
+    assert_eq!(
+      woxi::get_captured_warnings(),
+      vec![
+        "GraphData::notent: {Foo, 2} is not a known entity, class or tag for \
+         GraphData. Use GraphData[] for a list of entities."
+      ]
+    );
   }
 
   // Likewise `GraphData::notprop` for an unknown property — and a bare
@@ -9227,8 +9237,7 @@ mod graph_data {
     );
   }
 
-  // The Knowledgebase embeddings (values as stored in wolframscript's
-  // GraphData snapshots).
+  // The Knowledgebase embeddings, exact as wolframscript 15 stores them.
   #[test]
   fn barbell_family_with_its_embedding() {
     assert_eq!(
@@ -9238,10 +9247,11 @@ mod graph_data {
     );
     assert_eq!(
       interpret("GraphData[{\"Barbell\", 4}, \"VertexCoordinates\"]").unwrap(),
-      "{{0., 1.}, {-1., 0.}, {0., -1.}, {1., 0.}, {3., 1.}, {4., 0.}, \
-       {3., -1.}, {2., 0.}}"
+      "{{-3/2, 1}, {-5/2, 0}, {-3/2, -1}, {-1/2, 0}, {3/2, -1}, {5/2, 0}, \
+       {3/2, 1}, {1/2, 0}}"
     );
-    // Every member: two n-cliques plus one bridge of unit length.
+    // Every member from 4 on: two n-cliques plus one bridge of unit
+    // length. The 3-barbell is numbered differently (its bridge is 1-6).
     assert_eq!(
       interpret(
         "Table[With[{c = GraphData[{\"Barbell\", n}, \"VertexCoordinates\"]}, \
@@ -9249,7 +9259,7 @@ mod graph_data {
           Round[EuclideanDistance[c[[n]], c[[2 n]]], 0.01]}], {n, 3, 6}]"
       )
       .unwrap(),
-      "{{True, 1.}, {True, 1.}, {True, 1.}, {True, 1.}}"
+      "{{True, 2.65}, {True, 1.}, {True, 1.}, {True, 1.}}"
     );
     assert_eq!(
       interpret("GraphData[{\"Barbell\", 5}, \"Name\"]").unwrap(),
@@ -9270,8 +9280,9 @@ mod graph_data {
         "GraphData[{\"Circulant\", {8, {1, 2, 4}}}, \"VertexCoordinates\"]"
       )
       .unwrap(),
-      "{{-0.383, -0.924}, {0.383, -0.924}, {0.924, -0.383}, {0.924, 0.383}, \
-       {0.383, 0.924}, {-0.383, 0.924}, {-0.924, 0.383}, {-0.924, -0.383}}"
+      "{{1, 0}, {1/Sqrt[2], 1/Sqrt[2]}, {0, 1}, {-(1/Sqrt[2]), 1/Sqrt[2]}, \
+       {-1, 0}, {-(1/Sqrt[2]), -(1/Sqrt[2])}, {0, -1}, \
+       {1/Sqrt[2], -(1/Sqrt[2])}}"
     );
     assert_eq!(
       interpret("VertexDegree[GraphData[{\"Circulant\", {9, {1, 2}}}]]")
@@ -9293,15 +9304,17 @@ mod graph_data {
   fn complete_and_bipartite_embeddings() {
     assert_eq!(
       interpret("GraphData[{\"Complete\", 5}, \"VertexCoordinates\"]").unwrap(),
-      "{{0., 1.}, {-0.951, 0.309}, {-0.588, -0.809}, {0.588, -0.809}, \
-       {0.951, 0.309}}"
+      "{{Sqrt[5/8 - Sqrt[5]/8], (-1 - Sqrt[5])/4}, \
+       {Sqrt[5/8 + Sqrt[5]/8], (-1 + Sqrt[5])/4}, {0, 1}, \
+       {-1/2*Sqrt[(5 + Sqrt[5])/2], (-1 + Sqrt[5])/4}, \
+       {-Sqrt[5/8 - Sqrt[5]/8], (-1 - Sqrt[5])/4}}"
     );
     assert_eq!(
       interpret(
         "GraphData[{\"CompleteBipartite\", {2, 4}}, \"VertexCoordinates\"]"
       )
       .unwrap(),
-      "{{1., -0.5}, {1., 0.5}, {2., -1.5}, {2., -0.5}, {2., 0.5}, {2., 1.5}}"
+      "{{0, -1/2}, {0, 1/2}, {1, -3/2}, {1, -1/2}, {1, 1/2}, {1, 3/2}}"
     );
     assert_eq!(
       interpret(
@@ -9322,7 +9335,7 @@ mod graph_data {
           GraphData[\"BislitCube\", \"Planar\"]}"
       )
       .unwrap(),
-      "{14, {-0.5, 1.5}, True}"
+      "{14, {-1/2, 3/2}, True}"
     );
     assert_eq!(
       interpret(
@@ -9331,7 +9344,7 @@ mod graph_data {
           GraphData[{\"Configuration\", {{9, 3}, 1}}, \"VertexCoordinates\"][[4]]}"
       )
       .unwrap(),
-      "{18, {3, 3, 5, 3, 4, 5, 4, 4, 5}, {1., 0.}}"
+      "{18, {3, 3, 5, 3, 4, 5, 4, 4, 5}, {1, 0}}"
     );
   }
 
@@ -9348,7 +9361,50 @@ mod graph_data {
             VertexList[g] // Length}"
       )
       .unwrap(),
-      "{{4., 0.}, 8}"
+      "{{5/2, 0}, 8}"
+    );
+  }
+
+  // The family rules give the stored points in the same exact form.
+  #[test]
+  fn family_embeddings_are_exact() {
+    assert_eq!(
+      interpret("GraphData[{\"Barbell\", 7}, \"VertexCoordinates\"][[;; 3]]")
+        .unwrap(),
+      "{{-3/2 + Sin[(3*Pi)/14], Cos[(3*Pi)/14]}, \
+       {-3/2 - Sin[Pi/14], Cos[Pi/14]}, {-3/2 - Cos[Pi/7], Sin[Pi/7]}}"
+    );
+    assert_eq!(
+      interpret("GraphData[{\"Complete\", 8}, \"VertexCoordinates\"]").unwrap(),
+      "{{Sin[Pi/8], -Cos[Pi/8]}, {Cos[Pi/8], -Sin[Pi/8]}, \
+       {Cos[Pi/8], Sin[Pi/8]}, {Sin[Pi/8], Cos[Pi/8]}, \
+       {-Sin[Pi/8], Cos[Pi/8]}, {-Cos[Pi/8], Sin[Pi/8]}, \
+       {-Cos[Pi/8], -Sin[Pi/8]}, {-Sin[Pi/8], -Cos[Pi/8]}}"
+    );
+    assert_eq!(
+      interpret(
+        "GraphData[{\"CompleteBipartite\", {3, 5}}, \"VertexCoordinates\"]"
+      )
+      .unwrap(),
+      "{{1, -1}, {1, 0}, {1, 1}, {2, -2}, {2, -1}, {2, 0}, {2, 1}, {2, 2}}"
+    );
+  }
+
+  // The 3-barbell is numbered apart from the rest of the family, and there
+  // is no 2-barbell.
+  #[test]
+  fn three_barbell_numbering() {
+    assert_eq!(
+      interpret("GraphData[{\"Barbell\", 3}, \"EdgeIndices\"]").unwrap(),
+      "{{1, 3}, {1, 5}, {1, 6}, {2, 4}, {2, 6}, {3, 5}, {4, 6}}"
+    );
+    assert_eq!(
+      interpret("GraphData[{\"Barbell\", 3}, \"Name\"]").unwrap(),
+      "3\u{2010}barbell graph"
+    );
+    assert_eq!(
+      interpret("GraphData[{\"Barbell\", 2}, \"EdgeCount\"]").unwrap(),
+      "GraphData[{Barbell, 2}, EdgeCount]"
     );
   }
 }

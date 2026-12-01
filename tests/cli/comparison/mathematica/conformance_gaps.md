@@ -7330,14 +7330,31 @@ is likewise abridged: `GraphData["Properties"]` returns the nine properties
 Woxi answers.
 
 Embeddings (`"VertexCoordinates"`, and the `VertexCoordinates` option of
-the returned `Graph`) are carried for `{"Barbell", n}`, `{"Circulant", {n,
-jumps}}`, `{"Complete", n}` with n ≥ 5, `{"CompleteBipartite", {m, k}}`,
-`"BislitCube"` and `{"Configuration", {{9, 3}, 1}}`. The others fall back to
-Woxi's own `GraphEmbedding` layout and the `Graph` carries no coordinates.
-Wolfram rounds its stored circular embeddings to three decimals by hand, not
-consistently (`{"Circulant", {7, {1, 2}}}` stores `{-0.433, -0.901}` and
-`{0.434, -0.901}` for mirror-image vertices), so Woxi's rounded points can
-differ from wolframscript's in the last digit.
+the returned `Graph`) are carried, exact as wolframscript 15 stores them, for
+`{"Barbell", n}`, `{"Circulant", {n, jumps}}`, `{"Complete", n}` with n = 1
+or n ≥ 4, `{"CompleteBipartite", {m, k}}`, `"BislitCube"` and
+`{"Configuration", {{9, 3}, 1}}`. The others (`{"Cycle", n}`, `{"Star", n}`,
+`{"Wheel", n}`, `{"Path", n}`, …) fall back to Woxi's own `GraphEmbedding`
+layout and the `Graph` carries no coordinates. The stored embeddings are
+curated per entity, so not every one is reproduced:
+
+- Barbells and complete graphs follow a rule (two unit circles around
+  `{∓3/2, 0}`; a regular polygon with its middle vertex on top), but
+  wolframscript writes some members in other radicals (`(-7 + Sqrt[5])/4`
+  rather than `-3/2 + (-1 + Sqrt[5])/4`, sometimes a `Root` object). Woxi
+  tabulates those forms for n = 5, 10, 12 (and the differently laid-out
+  `{"Complete", 6}`); `{"Barbell", 15}`, `{"Barbell", n}` and
+  `{"Complete", n}` from n = 20 on, and other such members give the same
+  points in another form.
+- Circulant layouts follow no single rule (`{8, {1, 3}}` is drawn as a
+  bipartite graph, `{6, {1, 2}}` and `{10, {1, 2}}` as nested polygons).
+  Woxi carries the ones the Demonstrations use and draws any other one as a
+  regular polygon with a flat bottom edge.
+- `{"CompleteBipartite", {m, k}}` is two columns at x = 1 and 2, except for
+  the tabulated `{2, 3}`, `{2, 4}`, `{2, 5}`, `{4, 5}` (x = 0 and 1) and
+  `{3, 4}` (machine numbers). Other members may be exceptions too.
+- `{"Barbell", 3}` is numbered apart from the family (cliques `{1, 3, 5}`
+  and `{2, 4, 6}`); Woxi carries it as a table.
 
 The "Is This Graph Planar?" Demonstration also cycles through `{"Cone", …}`,
 `{"Fan", …}`, `{"CompleteTripartite", …}`, `{"Cubic", {8, 3}}`,
