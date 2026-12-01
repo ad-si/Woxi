@@ -16277,6 +16277,82 @@ fn is_edge_pair(e: &Expr) -> bool {
   }
 }
 
+/// Whether a tick or grid-line spec is a function to be applied to the plot
+/// range (`f`, `Function[…]`, `(…)&`) rather than a setting such as
+/// `Automatic` or an explicit list of positions.
+fn is_range_function(e: &Expr) -> bool {
+  match e {
+    Expr::Identifier(s) => !matches!(
+      s.as_str(),
+      "None" | "Automatic" | "All" | "Full" | "True" | "False" | "Null"
+    ),
+    Expr::Function { .. } | Expr::NamedFunction { .. } => true,
+    Expr::FunctionCall { name, .. } => name == "Function",
+    _ => false,
+  }
+}
+
+/// `spec[min, max]` for a tick or grid-line function, when it gives a list
+/// of positions; any other spec (or a function that gives no list) is kept.
+fn apply_range_function(spec: &Expr, (min, max): (f64, f64)) -> Expr {
+  if !is_range_function(spec) {
+    return spec.clone();
+  }
+  let call = Expr::CurriedCall {
+    func: Box::new(spec.clone()),
+    args: vec![Expr::Real(min), Expr::Real(max)],
+  };
+  match crate::evaluator::evaluate_expr_to_expr(&call) {
+    Ok(list @ Expr::List(_)) => list,
+    _ => spec.clone(),
+  }
+}
+
+/// A `FrameTicks` value with every edge given as a function replaced by the
+/// tick list it gives over that edge's range: `x` for the bottom and top
+/// edges, `y` for the left and right ones.
+fn resolve_frame_tick_functions(
+  spec: &Expr,
+  x: (f64, f64),
+  y: (f64, f64),
+) -> Expr {
+  let Expr::List(items) = spec else {
+    return spec.clone();
+  };
+  if !items.iter().any(|e| {
+    is_range_function(e)
+      || matches!(e, Expr::List(p) if p.iter().any(is_range_function))
+  }) {
+    return spec.clone();
+  }
+  let apply = apply_range_function;
+  match items.len() {
+    4 => Expr::List(
+      vec![
+        apply(&items[0], x),
+        apply(&items[1], y),
+        apply(&items[2], x),
+        apply(&items[3], y),
+      ]
+      .into(),
+    ),
+    2 if items.iter().all(is_edge_pair) => {
+      let (Expr::List(lr), Expr::List(bt)) = (&items[0], &items[1]) else {
+        return spec.clone();
+      };
+      Expr::List(
+        vec![
+          Expr::List(vec![apply(&lr[0], y), apply(&lr[1], y)].into()),
+          Expr::List(vec![apply(&bt[0], x), apply(&bt[1], x)].into()),
+        ]
+        .into(),
+      )
+    }
+    2 => Expr::List(vec![apply(&items[0], x), apply(&items[1], y)].into()),
+    _ => spec.clone(),
+  }
+}
+
 /// Parse `FrameTicks -> None | All | {b, l, t, r} | {{l, r}, {b, t}}`: per
 /// edge, `None`/`False` bares it, `Automatic` keeps Wolfram's default and
 /// anything else (`All`, `True`, explicit tick lists) labels it.
@@ -20464,6 +20540,10 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut frame_tick_lists: [Option<Vec<(f64, String)>>; 4] =
     [None, None, None, None];
   let mut stored_frame_ticks = None;
+  // `GridLines -> {xspec, yspec}` / `Ticks -> {xspec, yspec}` when a side
+  // is a function of the plot range, resolved once the range is settled.
+  let mut grid_function_specs: Option<(Expr, Expr)> = None;
+  let mut tick_function_specs: Option<(Expr, Option<Expr>)> = None;
   let mut grid_x = GridSpec::None;
   let mut grid_y = GridSpec::None;
   // `GridLinesStyle`, as the default style of the (x, y) grid lines.
@@ -20642,6 +20722,10 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             if let Some(y) = items.get(1) {
               ticks_y = parse_tick_spec(y);
             }
+            if items.iter().any(is_range_function) {
+              tick_function_specs =
+                Some((items[0].clone(), items.get(1).cloned()));
+            }
           }
           _ => {}
         },
@@ -20731,6 +20815,9 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           Expr::List(items) if items.len() == 2 => {
             grid_x = parse_grid_spec(&items[0]);
             grid_y = parse_grid_spec(&items[1]);
+            if items.iter().any(is_range_function) {
+              grid_function_specs = Some((items[0].clone(), items[1].clone()));
+            }
           }
           _ => {}
         },
@@ -21451,9 +21538,25 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       *mode = EdgeTicks::None;
     }
   }
+  // Tick and grid-line functions are applied to the settled plot range.
+  let x_range = (bb.x_min, bb.x_max);
+  let y_range = (bb.y_min, bb.y_max);
+  if let Some((xs, ys)) = &grid_function_specs {
+    grid_x = parse_grid_spec(&apply_range_function(xs, x_range));
+    grid_y = parse_grid_spec(&apply_range_function(ys, y_range));
+  }
+  if let Some((xs, ys)) = &tick_function_specs
+    && !frame
+  {
+    ticks_x = parse_tick_spec(&apply_range_function(xs, x_range));
+    if let Some(ys) = ys {
+      ticks_y = parse_tick_spec(&apply_range_function(ys, y_range));
+    }
+  }
   if let Some(spec) = &stored_frame_ticks {
+    let spec = resolve_frame_tick_functions(spec, x_range, y_range);
     let resolved = crate::functions::plot_scaling::resolve_charting_frame_ticks(
-      spec,
+      &spec,
       (bb.x_min, bb.x_max),
       (bb.y_min, bb.y_max),
     );
