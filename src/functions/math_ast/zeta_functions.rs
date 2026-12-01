@@ -1057,7 +1057,10 @@ fn hurwitz_zeta_em_complex(
 
 /// `Zeta[s, a]` for complex `s` and `a` with `Re(a) > 0` (where it agrees
 /// with `HurwitzZeta`). `None` at the pole `s = 1`.
-fn hurwitz_zeta_complex(s: (f64, f64), a: (f64, f64)) -> Option<(f64, f64)> {
+pub fn hurwitz_zeta_complex(
+  s: (f64, f64),
+  a: (f64, f64),
+) -> Option<(f64, f64)> {
   if a.0 <= 0.0 || (s.0 == 1.0 && s.1 == 0.0) {
     return None;
   }

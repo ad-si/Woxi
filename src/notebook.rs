@@ -1168,6 +1168,26 @@ fn extract_typeset_box(s: &str) -> Option<String> {
         .collect();
       return Some(format!("{name}[{}]", operands.join(", ")));
     }
+    // The typeset inactive vector operators: `TemplateBox[{f, vars,
+    // "Inactive"}, "InactiveGrad"]` is `Inactive[Grad][f, vars]` (the
+    // trailing display mode is not an operand), and so for `Div`, `Curl`
+    // and `Laplacian`.
+    if let Some(op) = name.strip_prefix("Inactive")
+      && matches!(op, "Grad" | "Div" | "Curl" | "Laplacian")
+    {
+      let mut operands: Vec<&str> = parts.iter().map(|p| p.trim()).collect();
+      if operands
+        .last()
+        .is_some_and(|p| p.trim_matches('"') == "Inactive")
+      {
+        operands.pop();
+      }
+      let operands: Vec<String> = operands
+        .iter()
+        .map(|p| format!("({})", extract_cell_content(p)))
+        .collect();
+      return Some(format!("Inactive[{op}][{}]", operands.join(", ")));
+    }
     // A Demonstration's cloud-compatible snapshot slideshow is stored as
     // `TemplateBox[{InterpretationBox[Null, EmbeddedHTML["<html…>"]], …},
     // "EmbeddedHTML"]`. Show the page's visible text rather than its markup.
@@ -7466,6 +7486,19 @@ Cell["Chapter 2", "Chapter"]
     assert_eq!(extract_cell_content(s), "Norm[(v)]");
     let s = r#"BoxData[TemplateBox[{"n", "k"}, "Binomial"]]"#;
     assert_eq!(extract_cell_content(s), "Binomial[(n), (k)]");
+  }
+
+  #[test]
+  fn test_extract_cell_content_inactive_vector_operators() {
+    // Regression: the typeset `Inactive[Grad][f, vars]` is
+    // `TemplateBox[{f, vars, "Inactive"}, "InactiveGrad"]`; it was read as
+    // its bare first argument, dropping the operator.
+    let s = r#"BoxData[TemplateBox[{RowBox[{"w", "[", RowBox[{"s", ",", "t"}], "]"}], RowBox[{"{", RowBox[{"s", ",", "t"}], "}"}], "Inactive"}, "InactiveGrad"]]"#;
+    assert_eq!(extract_cell_content(s), "Inactive[Grad][(w[s,t]), ({s,t})]");
+    let s = r#"BoxData[TemplateBox[{RowBox[{"k", " ", "q"}], RowBox[{"{", RowBox[{"s", ",", "t"}], "}"}], "Inactive"}, "InactiveDiv"]]"#;
+    assert_eq!(extract_cell_content(s), "Inactive[Div][(k q), ({s,t})]");
+    let s = r#"BoxData[TemplateBox[{"f", RowBox[{"{", RowBox[{"a", ",", "b"}], "}"}], "Inactive"}, "InactiveLaplacian"]]"#;
+    assert_eq!(extract_cell_content(s), "Inactive[Laplacian][(f), ({a,b})]");
   }
 
   #[test]

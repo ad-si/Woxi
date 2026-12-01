@@ -6347,6 +6347,42 @@ mod dirichlet_l {
   }
 
   #[test]
+  fn inexact_arguments_evaluate_numerically() {
+    // Real characters at real s give machine reals (Catalan's constant,
+    // Pi/4 at the s = 1 cancellation of the Hurwitz poles, Pi/(3 Sqrt[3]))
+    assert_case(r#"DirichletL[4, 2, 2.]"#, r#"0.9159655941772189"#);
+    assert_case(r#"DirichletL[4, 2, 1.]"#, r#"0.7853981633974483"#);
+    assert_case(r#"DirichletL[3, 2, 1.]"#, r#"0.6045997880780727"#);
+    assert_case(r#"DirichletL[1, 1, 2.]"#, r#"1.6449340668482264"#);
+    // Complex s on the critical line, for real and quartic characters
+    assert_case(
+      r#"DirichletL[4, 2, 0.5 + 3. I]"#,
+      r#"1.4685105834601209 + 0.1916989196845299*I"#,
+    );
+    assert_case(
+      r#"DirichletL[5, 2, 0.5]"#,
+      r#"0.7637478801172866 + 0.2169647675188619*I"#,
+    );
+    // N numericizes the character index but it still names a character
+    assert_case(
+      r#"N[DirichletL[4, 2, 1/2 + 3 I]]"#,
+      r#"1.4685105834601209 + 0.1916989196845299*I"#,
+    );
+    // Listable over the s argument
+    assert_case(
+      r#"DirichletL[7, 4, {0.5, 2.}]"#,
+      r#"{1.1465856669037053, 1.1519254705444912}"#,
+    );
+    // The first zero of L(s, chi_4) on the critical line
+    assert_case(
+      r#"Abs[DirichletL[4, 2, 0.5 + 6.020948904697597 I]] < 10^-12"#,
+      r#"True"#,
+    );
+    // A principal character's pole at s = 1 stays unevaluated
+    assert_case(r#"DirichletL[5, 1, 1.]"#, r#"DirichletL[5, 1, 1.]"#);
+  }
+
+  #[test]
   fn invalid_index_messages() {
     // DirichletL::invl / DirichletL::intp, mirroring DirichletCharacter
     assert_case(r#"DirichletL[5, 9, 1]"#, r#"DirichletL[5, 9, 1]"#);

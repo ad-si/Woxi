@@ -2042,29 +2042,75 @@ mod factor {
 
   // A univariate polynomial with machine-number coefficients factors
   // numerically: the leading coefficient times monic linear factors for
-  // the real roots and monic quadratics for complex-conjugate pairs.
+  // the real roots and monic quadratics for complex-conjugate pairs, every
+  // coefficient written out (`1.*x`, not `x`).
   #[test]
   fn inexact_real_roots() {
     assert_eq!(
       interpret("Factor[2. x^2 + 3. x + 1.]").unwrap(),
-      "2.*(0.5 + x)*(1. + x)"
+      "2.0000000000000004*(0.5 + 1.*x)*(1. + 1.*x)"
     );
     assert_eq!(
       interpret("Factor[x^3 - 1. x]").unwrap(),
-      "1.*(-1. + x)*x*(1. + x)"
+      "1.*x*(-1. + 1.*x)*(1. + 1.*x)"
     );
-    assert_eq!(interpret("Factor[2. y + 1.]").unwrap(), "2.*(0.5 + y)");
+    assert_eq!(interpret("Factor[2. y + 1.]").unwrap(), "2.*(0.5 + 1.*y)");
+  }
+
+  // The leading coefficient is rebuilt from |lc|^(1/n) per root, a factor
+  // of degree k contributing its k-th power, in the order of the roots'
+  // real parts — hence its last-place noise.
+  #[test]
+  fn inexact_leading_coefficient_rounding() {
+    assert_eq!(
+      interpret("Factor[3. x^2 - 1.]").unwrap(),
+      "2.9999999999999996*(-0.5773502691896257 + 1.*x)*(0.5773502691896257 + 1.*x)"
+    );
+    assert_eq!(
+      interpret("Factor[4. x^2 - 1.]").unwrap(),
+      "4.*(-0.5 + 1.*x)*(0.5 + 1.*x)"
+    );
+    assert_eq!(
+      interpret("Factor[-2. x^2 + 2.]").unwrap(),
+      "-2.0000000000000004*(-1. + 1.*x)*(1. + 1.*x)"
+    );
+    assert_eq!(
+      interpret("Factor[3. x^5 - 3. x^4]").unwrap(),
+      "3.0000000000000004*x^4*(-1. + 1.*x)"
+    );
+    assert_eq!(
+      interpret("Factor[2. x^5 - 2. x^3]").unwrap(),
+      "2.000000000000001*x^3*(-1. + 1.*x)*(1. + 1.*x)"
+    );
+    assert_eq!(
+      interpret("Factor[7. x^4 - 7.]").unwrap(),
+      "6.999999999999998*(-1. + 1.*x)*(1. + 1.*x)*(1. + 1.*x^2)"
+    );
+    assert_eq!(
+      interpret("Factor[-9. x^3 - 6. x^2 - 2. x - 5.]").unwrap(),
+      "-9.*(1. + 1.*x)*(0.5555555555555556 - 0.3333333333333333*x + 1.*x^2)"
+    );
   }
 
   #[test]
   fn inexact_complex_roots() {
     assert_eq!(
       interpret("Factor[-5. - 5. x - 5. x^2]").unwrap(),
-      "-5.*(1. + 1.*x + x^2)"
+      "-5.*(1. + 1.*x + 1.*x^2)"
+    );
+    // A lone irreducible quadratic keeps its coefficient ratios exactly.
+    assert_eq!(
+      interpret("Factor[-9. - 7. x - 6. x^2]").unwrap(),
+      "-6.*(1.5 + 1.1666666666666667*x + 1.*x^2)"
     );
     assert_eq!(
       interpret("Factor[x^3 + x^2 + x + 1.]").unwrap(),
-      "1.*(1. + x)*(1. + x^2)"
+      "1.*(1. + 1.*x)*(1. + 1.*x^2)"
+    );
+    // Rebuilt from the roots once a root at zero is split off.
+    assert_eq!(
+      interpret("Factor[2. x^3 + 2. x^2 + 2. x]").unwrap(),
+      "2.*x*(0.9999999999999999 + 1.*x + 1.*x^2)"
     );
     assert_eq!(
       interpret("Head[Factor[1.5 x^2 - 4.5 x + 3.]]").unwrap(),
@@ -2076,13 +2122,35 @@ mod factor {
   fn inexact_repeated_root() {
     assert_eq!(
       interpret("Factor[x^2 + 2. x + 1.]").unwrap(),
-      "1.*(1. + x)^2"
+      "1.*(1. + 1.*x)^2"
+    );
+    assert_eq!(
+      interpret("Factor[3. x^3 - 9. x - 6.]").unwrap(),
+      "3.*(-2. + 1.*x)*(1. + 1.*x)^2"
     );
   }
 
+  // A multivariate one only has its lexicographically leading coefficient
+  // pulled out.
   #[test]
-  fn inexact_multivariate_stays_expanded() {
-    assert_eq!(interpret("Factor[x y + 1.]").unwrap(), "1. + x*y");
+  fn inexact_multivariate() {
+    assert_eq!(interpret("Factor[x y + 1.]").unwrap(), "1.*(1. + 1.*x*y)");
+    assert_eq!(
+      interpret("Factor[2. x^2 + 3. y^3 + 1.]").unwrap(),
+      "2.*(0.5 + 1.*x^2 + 1.5*y^3)"
+    );
+    assert_eq!(
+      interpret("Factor[3. x + 2. y^2]").unwrap(),
+      "3.*(1.*x + 0.6666666666666666*y^2)"
+    );
+    assert_eq!(
+      interpret("Factor[x^2 - 1. y^2]").unwrap(),
+      "1.*(1.*x^2 - 1.*y^2)"
+    );
+    assert_eq!(
+      interpret("Factor[2. a + 3. b + 4. c]").unwrap(),
+      "2.*(1.*a + 1.5*b + 2.*c)"
+    );
   }
 
   #[test]
@@ -8403,6 +8471,41 @@ mod solve_system_rejects_invalid_candidates {
 
 mod nsolve_drops_extraneous_radical_solutions {
   use super::*;
+
+  // A sum with terms that are no integer power of the unknown (`y^2 Sqrt[1
+  // + y^2]`) was read as a cubic whose terms were dropped; its vanishing
+  // leading coefficient gave three ComplexInfinity "roots", and NSolve then
+  // reported none. The squared equation's imaginary candidates do not hold.
+  #[test]
+  fn radical_equation_with_an_irrational_constant() {
+    clear_state();
+    assert_eq!(
+      interpret("y /. NSolve[y^2 + 1/Sqrt[2] == 1/Sqrt[1 + y^2], y]").unwrap(),
+      "{-0.4518615047299651, 0.4518615047299651}"
+    );
+    assert_eq!(
+      interpret(
+        "s = y /. NSolve[y^2/32 + 1/Sqrt[1 + Cot[Pi/4]^2] == \
+         1/Sqrt[1 + (y/12)^2], y]; \
+         {Length[s], Max[Abs[s^2/32 + 1/Sqrt[2] - 1/Sqrt[1 + (s/12)^2]]] \
+         < 10^-12}"
+      )
+      .unwrap(),
+      "{2, True}"
+    );
+  }
+
+  #[test]
+  fn solve_reports_no_infinite_roots_for_a_radical_sum() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "FreeQ[Solve[y^2 + Sqrt[2] == 1/Sqrt[1 + y^2], y], ComplexInfinity]"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
 
   // The Malfatti circles of a triangle: squaring the radicals away gave an
   // answer whose `Sqrt` terms have the wrong sign. NSolve checks its numeric

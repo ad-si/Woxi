@@ -5483,11 +5483,15 @@ pub(crate) fn color_directive_to_rgb(
       };
       Some((r, g, b, alpha))
     }
-    "CMYKColor" if args.len() == 4 || args.len() == 5 => {
+    // `CMYKColor[c, m, y]` leaves out the black channel, which is then 0.
+    "CMYKColor" if (3..=5).contains(&args.len()) => {
       let c = to_f(&args[0])?;
       let m = to_f(&args[1])?;
       let y = to_f(&args[2])?;
-      let k = to_f(&args[3])?;
+      let k = match args.get(3) {
+        Some(k) => to_f(k)?,
+        None => 0.0,
+      };
       let r = (1.0 - c) * (1.0 - k);
       let g = (1.0 - m) * (1.0 - k);
       let b = (1.0 - y) * (1.0 - k);

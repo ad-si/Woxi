@@ -113,6 +113,68 @@ mod column_text_mode {
 mod column_visual_mode {
   use super::*;
 
+  fn export_svg(expr: &str) -> String {
+    interpret(&format!("ExportString[{expr}, \"SVG\"]")).unwrap()
+  }
+
+  fn svg_texts(svg: &str) -> Vec<String> {
+    svg
+      .split("</text>")
+      .filter_map(|chunk| chunk.rfind('>').map(|i| chunk[i + 1..].to_string()))
+      .filter(|t| !t.trim().is_empty())
+      .collect()
+  }
+
+  // Regression: a `Style` around a fixed-width `Column` (pushed onto its
+  // items) kept the column from wrapping its text, which ran past the
+  // column's edge and was clipped. The width is in ems of the column's
+  // font, so the larger text also widens the column.
+  #[test]
+  fn styled_fixed_width_column_wraps_its_text() {
+    clear_state();
+    let text = "\"one two three four five six seven eight nine ten\"";
+    let plain = export_svg(&format!("Column[{{{text}}}, ItemSize -> 10]"));
+    assert!(svg_texts(&plain).len() > 1, "{plain}");
+    for styled in [
+      format!("Style[Column[{{{text}}}, ItemSize -> 10], Large]"),
+      format!("Text[Style[Column[{{{text}}}, ItemSize -> 10], Large]]"),
+    ] {
+      let svg = export_svg(&styled);
+      assert!(svg.starts_with("<svg width=\"240\""), "{styled}: {svg}");
+      let lines = svg_texts(&svg);
+      assert!(lines.len() > 1, "{styled}: {svg}");
+      assert_eq!(
+        lines.iter().map(|l| l.trim()).collect::<Vec<_>>().join(" "),
+        "one two three four five six seven eight nine ten",
+        "{styled}"
+      );
+    }
+  }
+
+  // Regression: a `Row` mixing text with a typeset item, in a fixed-width
+  // `Column`, was drawn as one line far wider than the column; it breaks
+  // between its items and between the words of its strings.
+  #[test]
+  fn fixed_width_column_wraps_a_mixed_row() {
+    clear_state();
+    let row = "Row[{\"The first value is \", HoldForm[x^2], \
+               \" which is more than the second value.\"}]";
+    let one_line = export_svg(row);
+    assert!(one_line.starts_with("<svg width=\"5"), "{one_line}");
+    for column in [
+      format!("Column[{{{row}}}, ItemSize -> 10]"),
+      format!("Text[Column[{{{row}}}, ItemSize -> 10]]"),
+    ] {
+      let svg = export_svg(&column);
+      assert!(svg.starts_with("<svg width=\"140\""), "{column}: {svg}");
+      let lines = svg_texts(&svg);
+      assert!(lines.len() >= 3, "{column}: {svg}");
+      // A line starts with no space left over from the break.
+      assert!(lines.iter().all(|l| !l.starts_with(' ')), "{column}: {svg}");
+      assert!(lines.iter().any(|l| l.contains("second value.")), "{svg}");
+    }
+  }
+
   // `Column[{…, image}, Center, …]` positions its own items; a raster image
   // among them used to be typeset as text and so vanished from the picture.
   #[test]
@@ -1810,5 +1872,80 @@ mod typeset_row_items_in_text_face {
       height(format!("{row}, {row}")),
       2.0 * height(row.to_string()) + 6.0
     );
+  }
+}
+
+mod styled_matrix_cells {
+  use super::*;
+
+  /// The font sizes (`font-size="…"`) of the `<text>` runs in an SVG.
+  fn font_sizes(svg: &str) -> Vec<String> {
+    svg
+      .split("<text ")
+      .skip(1)
+      .filter_map(|t| {
+        let start = t.find("font-size=\"")? + "font-size=\"".len();
+        let end = start + t[start..].find('"')?;
+        Some(t[start..end].to_string())
+      })
+      .collect()
+  }
+
+  /// Regression: a `Style[MatrixForm[…], size]` cell of a `Grid` with more
+  /// than one cell lost its style, so the entries were drawn at the
+  /// default 14pt instead of the requested size (in visual mode, as in
+  /// Woxi Studio).
+  #[test]
+  fn styled_matrix_cell_keeps_its_font_size() {
+    for cell in [
+      "Style[MatrixForm[{{1, 2}, {3, 4}}], 11]",
+      "Text[Style[MatrixForm[{Grid[{{1, 2}, {3, 4}}]}], 11]]",
+      "Text[Style[NumberForm[MatrixForm[{{1.5, 2.25}}], {3, 2}], 11]]",
+      "Style[TableForm[{{1, 2}, {3, 4}}], 11]",
+    ] {
+      clear_state();
+      let svg =
+        interpret_with_stdout(&format!(r#"Grid[{{{{"label"}}, {{{cell}}}}}]"#))
+          .unwrap()
+          .graphics
+          .expect("the grid must be drawn");
+      let sizes = font_sizes(&svg);
+      assert_eq!(
+        sizes.iter().filter(|s| *s == "11").count(),
+        sizes.len() - 1,
+        "{cell}: {sizes:?}"
+      );
+    }
+  }
+
+  /// Regression: `Column[{Grid[…]}, Center]` laid out its items without
+  /// drawing them first, so the styles inside the grid's cells were lost
+  /// (unlike the same column without an alignment).
+  #[test]
+  fn aligned_column_keeps_styles_of_grid_cells() {
+    for align in ["Center", "Alignment -> Center", "Right"] {
+      clear_state();
+      let svg = interpret(&format!(
+        r#"ExportString[Column[{{Grid[{{{{Style[MatrixForm[{{Grid[{{{{1, 2}}}}]}}], 11]}}}}]}}, {align}], "SVG"]"#
+      ))
+      .unwrap();
+      assert_eq!(font_sizes(&svg), vec!["11", "11"], "{align}: {svg}");
+    }
+  }
+
+  /// The same in visual mode (Woxi Studio), with the column inside a
+  /// fixed-size `Pane`.
+  #[test]
+  fn styled_matrix_cell_in_pane_keeps_its_font_size_in_visual_mode() {
+    clear_state();
+    let result = interpret_with_stdout(
+      "Pane[Column[{Grid[{{Text[Style[\"head\", Bold, 14]]}, {}, \
+       {Text[Style[MatrixForm[{Grid[{{1, 2}, {3, 4}}, ItemSize -> {3, 1}]}], \
+       11]]}}]}, Alignment -> Center], {300, 200}, Alignment -> Center]",
+    )
+    .unwrap();
+    let svg = result.graphics.expect("the pane must be drawn");
+    let sizes = font_sizes(&svg);
+    assert_eq!(sizes.iter().filter(|s| *s == "11").count(), 4, "{sizes:?}");
   }
 }

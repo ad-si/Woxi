@@ -1039,6 +1039,31 @@ fn adaptive_sample(
     let mut new_points: Vec<(f64, f64)> = Vec::new();
     let budget = max_total - points.len();
 
+    // Whether each sample is a visible corner of the polyline: how far it
+    // lies off the line through its two neighbors, relative to the rise
+    // between them. A sample beside a gap (non-finite neighbor) counts as a
+    // corner, so the curve's edge is located; the ends have no corner.
+    let bent: Vec<bool> = (0..points.len())
+      .map(|j| {
+        if j == 0 || j + 1 >= points.len() {
+          return false;
+        }
+        let (xa, ya) = points[j - 1];
+        let (xb, yb) = points[j];
+        let (xc, yc) = points[j + 1];
+        if !yb.is_finite() {
+          return false;
+        }
+        if !ya.is_finite() || !yc.is_finite() {
+          return true;
+        }
+        let y_interp = ya + (yc - ya) * (xb - xa) / (xc - xa);
+        let y_range = (yc - ya).abs().max(range_floor);
+        let bend = (yb - y_interp).abs();
+        bend / y_range > 0.05 && bend > visible_bend
+      })
+      .collect();
+
     for i in 0..points.len().saturating_sub(1) {
       if new_points.len() >= budget {
         break;
@@ -1066,40 +1091,17 @@ fn adaptive_sample(
         // Refine where the curve starts or stops existing to find the
         // boundary; a stretch with no values at all has nothing to find.
         y0.is_finite() || y1.is_finite()
-      } else if i + 2 < points.len() {
-        // Check curvature using three consecutive points
-        let (x2, y2) = points[i + 2];
-        if y2.is_finite() {
-          // Linear interpolation error: how much does the middle point
-          // deviate from the line connecting its neighbors?
-          let y_interp = y0 + (y2 - y0) * (x1 - x0) / (x2 - x0);
-          let y_range = (y2 - y0).abs().max(range_floor);
-          let bend = (y1 - y_interp).abs();
-          bend / y_range > 0.05 && bend > visible_bend
-        } else {
-          true
-        }
-      } else if i >= 1 {
-        // This is the rightmost interval in the current point list (no
-        // `i + 2` neighbor yet), which is structurally true of the last
-        // interval on every refinement pass — without this branch it would
-        // never be curvature-checked at all and a fast-oscillating tail
-        // (e.g. a high-frequency Sin) would stay a single straight segment
-        // no matter how many `MaxRecursion` passes ran. Mirror the
-        // look-ahead check using the point *before* x0 instead.
-        let (xm1, ym1) = points[i - 1];
-        if ym1.is_finite() {
-          let y_interp = ym1 + (y1 - ym1) * (x0 - xm1) / (x1 - xm1);
-          let y_range = (y1 - ym1).abs().max(range_floor);
-          let bend = (y0 - y_interp).abs();
-          bend / y_range > 0.05 && bend > visible_bend
-        } else {
-          true
-        }
-      } else {
+      } else if points.len() < 3 {
         // Fewer than 3 points in the whole domain: no neighbor on either
         // side to assess curvature against, so refine to be safe.
         true
+      } else {
+        // A visible bend at either end of the stretch splits it. Testing
+        // only the far end leaves the stretch just past a kink straight:
+        // where a logistic curve leaves its flat foot, the bend sits on the
+        // stretch's near end and the next sample (on the nearly straight
+        // flank) shows none, so the corner was never smoothed.
+        bent[i] || bent[i + 1]
       };
 
       if needs_refine {
@@ -4374,6 +4376,13 @@ pub(crate) struct PlotOptions {
   /// The per-entry colors an explicit `XLegend[{styles}, {labels}]` gives,
   /// which replace the series colors (`None` = the series color).
   pub legend_colors: Vec<Option<(u8, u8, u8)>>,
+  /// The per-entry line styles of an explicit `LineLegend[{styles},
+  /// {labels}]`: their dashing and thickness replace the series' own
+  /// (`None` = draw the entry like its series).
+  pub legend_line_styles: Vec<Option<SeriesStyle>>,
+  /// The marker length `LegendMarkerSize -> w | {w, h}` asks for, in
+  /// printer's points.
+  pub legend_marker_width: Option<f64>,
   /// `PlotLegends -> Automatic`: the plot names its series itself.
   pub legend_automatic: bool,
   /// `PlotLegends -> "Placeholder"`: each entry is a numbered placeholder
@@ -4858,6 +4867,8 @@ impl Default for PlotOptions {
       legend_positions: Vec::new(),
       legend_marker_kind: LegendMarkerKind::default(),
       legend_colors: Vec::new(),
+      legend_line_styles: Vec::new(),
+      legend_marker_width: None,
       legend_automatic: false,
       legend_placeholders: false,
       legend_frame: false,
@@ -10205,12 +10216,15 @@ fn merged_plot_source_options(
 /// a picture of that plot shown with other graphics (`Show[plot,
 /// Graphics[…]]`), which is rendered as plain graphics and so drew no
 /// legend itself. The picture is brought to the plot renderer's viewBox
-/// scale first, so the legend is laid out exactly as on the plot alone.
+/// scale first, so the legend is laid out exactly as on the plot alone;
+/// `plot_area` is the picture's drawing region, which a legend placed
+/// inside the plot is aligned to.
 /// `None` when the plot has no explicit legend or `svg` has no plain
 /// `viewBox="0 0 w h"` root.
 pub(crate) fn inject_plot_source_legend(
   svg: &str,
   source: &crate::syntax::PlotSource,
+  plot_area: Option<(f64, f64, f64, f64)>,
 ) -> Option<String> {
   let (opts, ..) = merged_plot_source_options(source);
   if opts.plot_legends.is_empty() {
@@ -10244,9 +10258,15 @@ pub(crate) fn inject_plot_source_legend(
   buf.push_str(&svg[root_end + 1..close]);
   buf.push_str("</g></svg>");
   buf.push_str(&svg[close + "</svg>".len()..]);
-  // The picture's own drawing region is not known here; the whole scaled
-  // picture stands in for it (it only places a legend set inside it).
-  inject_legend(&mut buf, &opts, (0.0, 0.0, scaled_w, scaled_h));
+  // `plot_area` is the picture's drawing region (in its viewBox units);
+  // without one the whole picture stands in for it (it only places a
+  // legend set inside it).
+  let (kx, ky) = (scaled_w / w, scaled_h / h);
+  let area = plot_area
+    .map_or((0.0, 0.0, scaled_w, scaled_h), |(x, y, aw, ah)| {
+      (x * kx, y * ky, aw * kx, ah * ky)
+    });
+  inject_legend(&mut buf, &opts, area);
   Some(buf)
 }
 
@@ -10696,6 +10716,10 @@ pub(crate) enum BarLabelPlacement {
 // These flags mirror independent Wolfram options, not mutually exclusive states.
 #[allow(clippy::struct_excessive_bools)]
 pub(crate) struct BarChartLook {
+  /// The angle (radians, counterclockwise) a `Rotate` in each
+  /// `LabelingFunction` result turns that value label by, in drawing
+  /// order.
+  pub bar_label_rotations: Vec<f64>,
   /// `Axes -> False` hides the axis lines.
   pub axes: bool,
   /// `AxesStyle`: the color and stroke width (render units) of the axes
@@ -10804,6 +10828,7 @@ fn pictorial_bar_svg(svg: &str, base: (f64, f64), end: (f64, f64)) -> String {
 impl Default for BarChartLook {
   fn default() -> Self {
     Self {
+      bar_label_rotations: Vec::new(),
       labels_per_bar: false,
       axes: true,
       axes_color: None,
@@ -11107,6 +11132,10 @@ const BAR_SIDE_MARGIN: f64 = 2.0;
 /// two groups, slightly longer than its bars' ticks.
 const FRAME_GROUP_TICK_LEN: f64 = 2.73;
 
+/// The gap, in points, between the axis (or a bar's end) and a picture
+/// chart label.
+const CHART_PICTURE_LABEL_GAP: f64 = 4.0;
+
 /// The lines of a chart label as (text, font size in points, fill): one per
 /// `\n`-separated line, a stacked (`Column`) label's lines each with its own
 /// `Style`.
@@ -11403,7 +11432,23 @@ pub(crate) fn generate_bar_svg(
     (if has_plot_label {
       14.0 * title_k * sf
     } else if has_value_labels {
-      4.0 * sf
+      // A tilted label over the tallest bar rises by its vertical extent.
+      let tilted_rise = if bar_label_placement == BarLabelPlacement::Above {
+        bar_labels
+          .iter()
+          .zip(&look.bar_label_rotations)
+          .map(|(text, theta)| {
+            let len =
+              crate::functions::graphics::box_string_visible_len(text) as f64;
+            // Beyond the one line an upright label takes.
+            (len * 0.6 * theta.sin().abs() + theta.cos().abs() - 1.0).max(0.0)
+              * label_font_pt
+          })
+          .fold(0.0, f64::max)
+      } else {
+        0.0
+      };
+      (4.0 + tilted_rise) * sf
     } else if look.value_axis_negated {
       // Room for the half of the `0` label that rises above the top axis.
       4.0 * sf
@@ -11430,11 +11475,18 @@ pub(crate) fn generate_bar_svg(
     // reach a quarter em further, past the 7.5 pt the ticks' margin
     // holds; 10 pt labels take 10 pt more (50 pt rotated).
     let f = chart_label_font_pt;
-    bottom_extra += if has_rotated_labels {
-      5.0 * f * sf
+    let text_room = if has_rotated_labels {
+      5.0 * f
     } else {
-      (1.75 * f - 7.5).max(f) * sf
+      (1.75 * f - 7.5).max(f)
     };
+    // A picture label hangs from just below the axis by its own height.
+    let picture_room = chart_labels
+      .iter()
+      .filter_map(|l| l.picture.as_ref())
+      .map(|(_, _, h)| CHART_PICTURE_LABEL_GAP + h - 7.5 + 0.25 * f)
+      .fold(0.0, f64::max);
+    bottom_extra += text_room.max(picture_room) * sf;
   }
   if has_value_labels && bar_label_placement == BarLabelPlacement::Below {
     bottom_extra += 30.0 * sf;
@@ -12209,6 +12261,23 @@ pub(crate) fn generate_bar_svg(
       );
       for (li, gi, x_center) in anchors {
         let label = &chart_labels[li];
+        if let Some((picture, w, h)) = &label.picture {
+          // A picture label is centered on its bar: hanging below the axis,
+          // standing on the bar's end, or centered within the bar.
+          let cx = map_x_val(x_center);
+          let bar_top = map_y_val(group_top(gi));
+          let (w, h) = (w * sf, h * sf);
+          let top = match chart_label_position {
+            LabelPosition::Below => axis_y + CHART_PICTURE_LABEL_GAP * sf,
+            LabelPosition::Above => bar_top - CHART_PICTURE_LABEL_GAP * sf - h,
+            LabelPosition::Center => f64::midpoint(bar_top, axis_y) - h / 2.0,
+          };
+          labels_svg.push_str(&format!(
+            "<g transform=\"translate({:.1},{top:.1}) scale({sf:.3})\">{picture}</g>\n",
+            cx - w / 2.0,
+          ));
+          continue;
+        }
         let font_size = label.font_size.map_or(font_size, |f| f * sf);
         let lines = chart_label_lines(label, font_size / sf);
         let weight = format!(
@@ -12343,7 +12412,17 @@ pub(crate) fn generate_bar_svg(
         .max()
         .unwrap_or(1)
         .max(1);
-      let fit_font = (spacing_px * 0.9 / (max_len as f64 * 0.6))
+      // A rotated label is only as wide as its tilted extent: its length
+      // along cos θ plus its height along sin θ.
+      let rotation = |flat: usize| {
+        look.bar_label_rotations.get(flat).copied().unwrap_or(0.0)
+      };
+      let tilt = (0..rects.len())
+        .map(rotation)
+        .fold(0.0_f64, |m, t| if t.abs() > m.abs() { t } else { m });
+      let footprint =
+        max_len as f64 * 0.6 * tilt.cos().abs() + tilt.sin().abs();
+      let fit_font = (spacing_px * 0.9 / footprint)
         .min(font_size)
         .max(font_size * 0.35);
       for (flat, rect) in rects.iter().enumerate() {
@@ -12352,6 +12431,34 @@ pub(crate) fn generate_bar_svg(
           continue;
         }
         let cx = map_x_val(f64::midpoint(rect.x0, rect.x1));
+        let theta = rotation(flat);
+        if theta.abs() > 1e-9 {
+          // A tilted label is centered on its bar, with its bounding box
+          // just clearing the bar's end (or the axis, below the bar).
+          let half_w = crate::functions::graphics::box_string_visible_len(&text)
+            as f64
+            * 0.6
+            * fit_font
+            / 2.0;
+          let half_h = fit_font / 2.0;
+          let reach = half_w * theta.sin().abs() + half_h * theta.cos().abs();
+          let cy = if bar_label_placement == BarLabelPlacement::Above {
+            plot_y0 + (y_max - rect.y0.max(rect.y1)) / (y_max - y_min) * plot_h
+              - fit_font * 0.3
+              - reach
+          } else {
+            axis_y + fit_font * 0.3 + reach
+          };
+          let svg_deg = -theta.to_degrees();
+          labels_svg.push_str(&format!(
+            "<text x=\"{cx:.1}\" y=\"{cy:.1}\" text-anchor=\"middle\" \
+             dominant-baseline=\"central\" font-family=\"sans-serif\" \
+             font-size=\"{fit_font:.0}\" fill=\"{label_fill}\" \
+             transform=\"rotate({svg_deg:.1},{cx:.1},{cy:.1})\">{}</text>\n",
+            crate::functions::graphics::box_string_to_svg(&text)
+          ));
+          continue;
+        }
         // `Placed[…, Above]` puts the label over the bar's end instead.
         let ly = if bar_label_placement == BarLabelPlacement::Above {
           plot_y0 + (y_max - rect.y0.max(rect.y1)) / (y_max - y_min) * plot_h
@@ -13858,8 +13965,22 @@ fn legend_swatch_svg(
       sf * 2.5,
     );
   }
-  let thickness = series_thickness(&opts.plot_style, si, dash_scale);
-  let dashing = series_dashing(&opts.plot_style, si);
+  // An explicit `LineLegend` style draws the marker in its own dashing
+  // and thickness, whatever the series looks like (it may draw nothing).
+  let (thickness, dashing) =
+    match opts.legend_line_styles.get(entry).cloned().flatten() {
+      Some(style) => {
+        let own = [style];
+        (
+          series_thickness(&own, 0, dash_scale),
+          own[0].dashing.clone(),
+        )
+      }
+      None => (
+        series_thickness(&opts.plot_style, si, dash_scale),
+        series_dashing(&opts.plot_style, si),
+      ),
+    };
   let sw = (thickness as f64 / RESOLUTION_SCALE as f64 * sf).max(sf);
   let mut dash_attr = String::new();
   if let Some(ref pattern) = dashing {
@@ -13917,6 +14038,10 @@ fn inject_legend(
           .iter()
           .map(|i| opts.legend_colors.get(*i).copied().flatten())
           .collect();
+        group.legend_line_styles = entries
+          .iter()
+          .map(|i| opts.legend_line_styles.get(*i).cloned().flatten())
+          .collect();
         inject_legend(buf, &group, plot_area);
       }
       return;
@@ -13944,7 +14069,7 @@ fn inject_legend(
         .map(|(_, _, h)| h * font_size / 14.0 + sf * 4.0)
     })
     .fold(font_size * 1.6, f64::max);
-  let swatch_len = sf * 20.0;
+  let swatch_len = sf * opts.legend_marker_width.unwrap_or(20.0);
   let swatch_gap = sf * 6.0;
   let legend_padding = sf * 10.0;
 
@@ -17291,6 +17416,15 @@ pub(crate) fn parse_grid_lines_style(
 }
 
 pub(crate) fn parse_style_directives(value: &Expr) -> Option<SeriesStyle> {
+  parse_style_directives_with(value, false)
+}
+
+/// [`parse_style_directives`], optionally also keeping a style that sets
+/// only an `Opacity` (an axis's `Opacity[0]` hides its line).
+fn parse_style_directives_with(
+  value: &Expr,
+  keep_opacity: bool,
+) -> Option<SeriesStyle> {
   let val = evaluate_expr_to_expr(value).unwrap_or_else(|_| value.clone());
   if matches!(&val, Expr::Identifier(s) if s == "Automatic" || s == "None") {
     return None;
@@ -17307,7 +17441,8 @@ pub(crate) fn parse_style_directives(value: &Expr) -> Option<SeriesStyle> {
   (style.color.is_some()
     || style.thickness.is_some()
     || style.dashing.is_some()
-    || style.arrowheads.is_some())
+    || style.arrowheads.is_some()
+    || (keep_opacity && style.opacity.is_some()))
   .then_some(style)
 }
 
@@ -17372,11 +17507,11 @@ pub(crate) fn parse_axis_pair_styles(value: &Expr) -> [Option<SeriesStyle>; 2] {
   let val = evaluate_expr_to_expr(value).unwrap_or_else(|_| value.clone());
   match &val {
     Expr::List(items) if items.len() == 2 => [
-      parse_style_directives(&items[0]),
-      parse_style_directives(&items[1]),
+      parse_style_directives_with(&items[0], true),
+      parse_style_directives_with(&items[1], true),
     ],
     other => {
-      let style = parse_style_directives(other);
+      let style = parse_style_directives_with(other, true);
       [style.clone(), style]
     }
   }
@@ -18660,6 +18795,74 @@ pub(crate) fn parse_legend_markers(
   (kind, colors)
 }
 
+/// The line styles of an explicit `LineLegend[{styles}, {labels}]`
+/// (possibly `Placed`), one per entry: `Directive[Dashed, Black]` draws its
+/// marker dashed. Empty for any other legend.
+fn parse_legend_line_styles(value: &Expr) -> Vec<Option<SeriesStyle>> {
+  let val = evaluate_expr_to_expr(value).unwrap_or_else(|_| value.clone());
+  let val = match &val {
+    Expr::FunctionCall { name, args }
+      if name == "Placed" && !args.is_empty() =>
+    {
+      args[0].clone()
+    }
+    _ => val,
+  };
+  match &val {
+    Expr::FunctionCall { name, args } if name == "LineLegend" => {
+      match (args.first(), args.get(1)) {
+        (Some(Expr::List(styles)), Some(Expr::List(_))) => styles
+          .iter()
+          .map(|style| {
+            let parsed = parse_one_series_style(style);
+            (parsed.dashing.is_some()
+              || parsed.thickness.is_some()
+              || parsed.thickness_fraction.is_some())
+            .then_some(parsed)
+          })
+          .collect(),
+        _ => Vec::new(),
+      }
+    }
+    _ => Vec::new(),
+  }
+}
+
+/// The marker length a legend's `LegendMarkerSize -> w | {w, h}` option
+/// asks for (possibly inside `Placed`).
+fn legend_marker_width(value: &Expr) -> Option<f64> {
+  let val = evaluate_expr_to_expr(value).unwrap_or_else(|_| value.clone());
+  match &val {
+    Expr::FunctionCall { name, args }
+      if name == "Placed" && !args.is_empty() =>
+    {
+      legend_marker_width(&args[0])
+    }
+    Expr::FunctionCall { name, args }
+      if matches!(
+        name.as_str(),
+        "LineLegend" | "SwatchLegend" | "PointLegend"
+      ) =>
+    {
+      args.iter().find_map(|a| match a {
+        Expr::Rule {
+          pattern,
+          replacement,
+        } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "LegendMarkerSize") =>
+        {
+          let width = match replacement.as_ref() {
+            Expr::List(wh) => wh.first().and_then(try_eval_to_f64),
+            other => try_eval_to_f64(other),
+          }?;
+          (width.is_finite() && width > 0.0).then_some(width)
+        }
+        _ => None,
+      })
+    }
+    _ => None,
+  }
+}
+
 /// The color a legend style (`Red`, `Directive[Thick, Red]`, `{Red}`)
 /// draws its marker in.
 fn legend_style_color(style: &Expr) -> Option<(u8, u8, u8)> {
@@ -19128,6 +19331,8 @@ pub(crate) fn apply_common_plot_option(
       let (kind, colors) = parse_legend_markers(replacement);
       plot_opts.legend_marker_kind = kind;
       plot_opts.legend_colors = colors;
+      plot_opts.legend_line_styles = parse_legend_line_styles(replacement);
+      plot_opts.legend_marker_width = legend_marker_width(replacement);
       let (placeholders, automatic, frame) = legend_flags(replacement);
       plot_opts.legend_placeholders = placeholders;
       plot_opts.legend_automatic = automatic;
@@ -19588,8 +19793,26 @@ pub(crate) fn resolve_indirect_plot_body(
     && after == vars.len()
     && !crate::syntax::expr_to_string(&evaluated)
       .eq(&crate::syntax::expr_to_string(body));
-  (after > before || changed_in_full).then_some(evaluated)
+  // The symbolic pass must not change what the held body computes: a body
+  // like `f @@ g[x, y]` with `g` returning `If[r <= 1, {…}, None]` turns
+  // into `f[r <= 1, {…}, None]` while the variables are symbolic, which is
+  // never numeric, whereas each sample of the held body evaluates the `If`
+  // first and applies `f` to the chosen branch.
+  let agrees = || {
+    INDIRECT_BODY_PROBES.iter().all(|probe| {
+      let point: Vec<(&str, f64)> =
+        vars.iter().copied().zip(probe.iter().copied()).collect();
+      symbolic_body_agrees_at(body, &evaluated, &point)
+    })
+  };
+  ((after > before || changed_in_full) && agrees()).then_some(evaluated)
 }
+
+/// Generic points (one coordinate per plot variable) at which
+/// [`resolve_indirect_plot_body`] checks that the symbolically evaluated
+/// body still computes what the held body does.
+const INDIRECT_BODY_PROBES: [[f64; 3]; 2] =
+  [[0.3127, 0.2219, 0.4373], [-0.5413, 0.1789, -0.2671]];
 
 /// Flatten a single function or a (possibly nested) list of functions into
 /// individual curve bodies. Wolfram flattens nested lists into individual
@@ -20128,10 +20351,21 @@ pub fn plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // or a symbol assigned a list): all of its curves then share one style
   // instead of cycling through the palette or the `PlotStyle` list. Writing
   // `Evaluate[…]` around it is what gives each curve its own.
-  let body_is_one_function = !matches!(
-    peel_curve_wrappers(body, &mut CurveWrappers::default()),
-    Expr::List(_)
-  );
+  // A bare symbol is the exception: Wolfram looks up its value, so a symbol
+  // assigned a list (`fs = {f1, f2}; Plot[fs, …]`) counts as that list and
+  // its curves cycle through the palette or the `PlotStyle` list. The
+  // looked-up list is flattened first: a symbol holding nested lists deals
+  // its styles out one per curve rather than one per element.
+  let (body_is_one_function, body_is_list_symbol) =
+    match peel_curve_wrappers(body, &mut CurveWrappers::default()) {
+      Expr::List(_) => (false, false),
+      sym @ Expr::Identifier(name) if name != &var_name => {
+        let is_list =
+          matches!(eval_body_var_symbolic(sym, &var_name), Expr::List(_));
+        (!is_list, is_list)
+      }
+      _ => (true, false),
+    };
 
   let resolved_storage;
   let body: &Expr = if expr_mentions_var(body, &var_name) {
@@ -20208,7 +20442,11 @@ pub fn plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // The curves an element of the list yields form one group sharing a
   // style: `Plot[{{f1, f2}, {g1, g2}}, …, PlotStyle -> {Blue, Red}]` draws
   // `f1` and `f2` blue and `g1` and `g2` red.
-  let curve_groups = plot_curve_groups(body);
+  let curve_groups = if body_is_list_symbol {
+    (0..raw_bodies.len()).collect()
+  } else {
+    plot_curve_groups(body)
+  };
 
   // Peel each curve's presentation wrappers (Callout/Labeled/Legended/
   // Highlighted/Tooltip), keeping what they ask for, so the inner function
