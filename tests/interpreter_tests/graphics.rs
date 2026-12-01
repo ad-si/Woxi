@@ -37698,6 +37698,34 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert_eq!(count(&default_mesh), count(&plain) + 8, "{default_mesh}");
     }
 
+    /// `Mesh -> {m1, m2, …}` gives each mesh function its own lines: a
+    /// count of evenly spaced lines, or a list of explicit levels.
+    #[test]
+    fn contour_plot_mesh_list_sets_lines_per_mesh_function() {
+      let plain = export_svg(
+        "ContourPlot[x^2 + y^2, {x, -1, 1}, {y, -1, 1}, \
+         ContourShading -> None, Contours -> 1]",
+      );
+      let count = |svg: &str| svg.matches("<polyline points=\"").count();
+      let meshed = |mesh: &str| {
+        export_svg(&format!(
+          "ContourPlot[x^2 + y^2, {{x, -1, 1}}, {{y, -1, 1}}, \
+           ContourShading -> None, Contours -> 1, Mesh -> {mesh}, \
+           MeshFunctions -> {{10 #1 &, 10 #2 &}}]"
+        ))
+      };
+      for (mesh, lines) in [
+        ("{3, 5}", 8),
+        ("{0, 4}", 4),
+        ("{None, 2}", 2),
+        ("{{-5, 0, 5}, 2}", 5),
+        ("{{0}}", 1),
+      ] {
+        let svg = meshed(mesh);
+        assert_eq!(count(&svg), count(&plain) + lines, "{mesh}: {svg}");
+      }
+    }
+
     /// A mesh function's third argument is the plotted value, so
     /// `MeshFunctions -> {#3 &}` draws `Mesh -> n` further level curves of
     /// the function itself, evenly spaced over its values.
