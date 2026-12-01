@@ -19527,10 +19527,7 @@ fn resolve_synthetic_list_tail(
 fn is_number_atom(expr: &Expr) -> bool {
   matches!(
     expr,
-    Expr::Integer(_)
-      | Expr::BigInteger(_)
-      | Expr::Real(_)
-      | Expr::BigFloat(..)
+    Expr::Integer(_) | Expr::BigInteger(_) | Expr::Real(_) | Expr::BigFloat(..)
   )
 }
 

@@ -333,7 +333,10 @@ mod with_scoping {
       "Hold[Plus[a, -2], -3]"
     );
     // Evaluated, the difference is the same.
-    assert_eq!(interpret("With[{b = 2}, {a - b, -b}]").unwrap(), "{-2 + a, -2}");
+    assert_eq!(
+      interpret("With[{b = 2}, {a - b, -b}]").unwrap(),
+      "{-2 + a, -2}"
+    );
   }
 
   // A definition inside With whose pattern variable has the same name as

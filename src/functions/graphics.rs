@@ -38267,7 +38267,7 @@ fn wrap_row_cell_to_width(
     for item in part {
       match (out.last_mut(), item) {
         (Some(Expr::String(prev)), Expr::String(next)) if split_words => {
-          prev.push_str(next)
+          prev.push_str(next);
         }
         _ => out.push(item.clone()),
       }
@@ -38277,10 +38277,8 @@ fn wrap_row_cell_to_width(
   // A line is measured as it is drawn: in the cell's style, as a picture
   // when an item of it is two-dimensional and as a row of text otherwise.
   let text_face = layers.iter().any(|(name, _)| *name == "Text");
-  let directives: Vec<Expr> = layers
-    .iter()
-    .flat_map(|(_, d)| d.iter().cloned())
-    .collect();
+  let directives: Vec<Expr> =
+    layers.iter().flat_map(|(_, d)| d.iter().cloned()).collect();
   let width_of = |part: &[Expr]| -> Option<f64> {
     let line = call1("Row", Expr::List(line_items(part).into()));
     let styled_line = call(
@@ -38354,9 +38352,7 @@ fn wrap_row_cell_to_width(
   if split_words {
     column_args.push(Expr::Rule {
       pattern: Box::new(Expr::Identifier("ItemSize".to_string())),
-      replacement: Box::new(Expr::Real(
-        max_w / column_item_font_size(&layers),
-      )),
+      replacement: Box::new(Expr::Real(max_w / column_item_font_size(&layers))),
     });
   }
   Some(rewrap_column_item(call("Column", column_args), &layers))
@@ -47405,11 +47401,15 @@ fn column_item_layers(item: &Expr) -> (&Expr, Vec<(&str, &[Expr])>) {
   let mut inner = item;
   loop {
     match inner {
-      Expr::FunctionCall { name, args } if name == "Style" && !args.is_empty() => {
+      Expr::FunctionCall { name, args }
+        if name == "Style" && !args.is_empty() =>
+      {
         layers.push(("Style", &args[1..]));
         inner = &args[0];
       }
-      Expr::FunctionCall { name, args } if name == "Text" && args.len() == 1 => {
+      Expr::FunctionCall { name, args }
+        if name == "Text" && args.len() == 1 =>
+      {
         layers.push(("Text", &[]));
         inner = &args[0];
       }
@@ -47420,12 +47420,17 @@ fn column_item_layers(item: &Expr) -> (&Expr, Vec<(&str, &[Expr])>) {
 
 /// `content` put back under the wrappers [`column_item_layers`] took off.
 fn rewrap_column_item(content: Expr, layers: &[(&str, &[Expr])]) -> Expr {
-  layers.iter().rev().fold(content, |acc, (name, directives)| {
-    call(
-      name,
-      std::iter::once(acc).chain(directives.iter().cloned()).collect(),
-    )
-  })
+  layers
+    .iter()
+    .rev()
+    .fold(content, |acc, (name, directives)| {
+      call(
+        name,
+        std::iter::once(acc)
+          .chain(directives.iter().cloned())
+          .collect(),
+      )
+    })
 }
 
 /// The point size the wrappers of a `Column` item set its text in (14, the
@@ -47474,10 +47479,8 @@ pub(crate) fn wrap_fixed_width_column_text(args: &[Expr]) -> Option<Vec<Expr>> {
   let Expr::List(items) = args.first()? else {
     return None;
   };
-  let (item_size_pos, item_size) = args[1..]
-    .iter()
-    .enumerate()
-    .find_map(|(i, a)| {
+  let (item_size_pos, item_size) =
+    args[1..].iter().enumerate().find_map(|(i, a)| {
       option_kv(a)
         .filter(|(k, _)| *k == "ItemSize")
         .map(|(_, v)| (i + 1, v))
@@ -47503,7 +47506,9 @@ pub(crate) fn wrap_fixed_width_column_text(args: &[Expr]) -> Option<Vec<Expr>> {
         // Inline linear syntax (`\!\(…\)`) is a typeset formula: its
         // markup is far longer than what is shown, and breaking it at a
         // space would split the box structure, so it is left whole.
-        Some(text) if text.contains(crate::functions::string_ast::BOX_START) => {
+        Some(text)
+          if text.contains(crate::functions::string_ast::BOX_START) =>
+        {
           item.clone()
         }
         // Text set in the proportional text face is measured glyph by

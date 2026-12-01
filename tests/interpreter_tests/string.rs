@@ -16650,7 +16650,10 @@ mod typeset_boxes_regressions {
       r#"TagBox[TagBox[RowBox[{InterpretationBox[StyleBox["\"1.3\"", ShowStringCharacters -> False], 1.3, AutoDelete -> True], "-", InterpretationBox[StyleBox["\"-1.5\"", ShowStringCharacters -> False], -1.5, AutoDelete -> True]}], NumberForm[#1, {3, 1}] & ], HoldForm]"#
     );
     assert_eq!(
-      interpret("ToString[ToBoxes[HoldForm[NumberForm[Plus[a, -2.5], 3]]], InputForm]").unwrap(),
+      interpret(
+        "ToString[ToBoxes[HoldForm[NumberForm[Plus[a, -2.5], 3]]], InputForm]"
+      )
+      .unwrap(),
       r#"TagBox[TagBox[RowBox[{"a", "-", InterpretationBox[StyleBox["\"2.5\"", ShowStringCharacters -> False], 2.5, AutoDelete -> True]}], NumberForm[#1, 3] & ], HoldForm]"#
     );
   }
