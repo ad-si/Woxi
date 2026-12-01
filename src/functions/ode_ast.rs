@@ -8728,8 +8728,7 @@ fn integrate_leg(
           cached_m,
         );
         drop(piece);
-        let Some(part) = part?
-        else {
+        let Some(part) = part? else {
           return Ok(if out.is_empty() { None } else { Some(out) });
         };
         let reached = part.last().map(|(px, _)| *px);
@@ -10387,15 +10386,18 @@ fn time_switching_points(
     let (d0, d1, d2) = (at(0.0)?, at(1.0)?, at(2.0)?);
     let slope = d1 - d0;
     let scale = d0.abs().max(d1.abs()).max(d2.abs()).max(1.0);
-    if slope.abs() <= 1e-12 * scale
-      || ((d2 - d1) - slope).abs() > 1e-9 * scale
+    if slope.abs() <= 1e-12 * scale || ((d2 - d1) - slope).abs() > 1e-9 * scale
     {
       return None;
     }
     Some(-d0 / slope)
   };
   let mut out = Vec::new();
-  fn walk(e: &Expr, root_of: &dyn Fn(&Expr) -> Option<f64>, out: &mut Vec<f64>) {
+  fn walk(
+    e: &Expr,
+    root_of: &dyn Fn(&Expr) -> Option<f64>,
+    out: &mut Vec<f64>,
+  ) {
     match e {
       Expr::Comparison {
         operands,
@@ -10478,7 +10480,8 @@ impl Drop for PieceGuard {
 fn inside_piece(x: f64) -> f64 {
   match PIECE.with(Cell::get) {
     Some((lo, hi)) if hi > lo => {
-      let nudge = 1e-9 * (hi - lo) + 16.0 * f64::EPSILON * lo.abs().max(hi.abs());
+      let nudge =
+        1e-9 * (hi - lo) + 16.0 * f64::EPSILON * lo.abs().max(hi.abs());
       if hi - lo <= 2.0 * nudge {
         x
       } else if x < lo + nudge {
