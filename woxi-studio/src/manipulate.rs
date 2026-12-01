@@ -5604,7 +5604,7 @@ mod tests {
     state.apply_button_action(&action(&state, "stop"));
     assert_eq!(value(&state, "play"), "False");
     assert_eq!(value(&state, "answer"), "\"xx\"");
-    assert!(state.pause_steps.is_empty());
+    assert_eq!(state.pause_steps.len(), 0);
     assert!(!state.wants_tick());
   }
 

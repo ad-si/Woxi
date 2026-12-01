@@ -86607,14 +86607,14 @@ mod recorded_button_pauses {
     assert_eq!(run.frames[1].duration, 0.5);
     assert!(run.frames[1].sound.is_none());
     // Nothing changes after the last pause.
-    assert!(run.updated.is_empty());
+    assert_eq!(run.updated, Vec::new());
   }
 
   /// An action without a `Pause` reports its final values as before.
   #[test]
   fn action_without_pause_has_no_steps() {
     let run = run_manipulate_button_action(&bind(&[("n", "1")]), "n = n + 1");
-    assert!(run.frames.is_empty());
+    assert_eq!(run.frames, Vec::new());
     assert_eq!(run.updated, bind(&[("n", "2")]));
   }
 
@@ -86628,7 +86628,7 @@ mod recorded_button_pauses {
       "play = True; While[play, count++; Pause[1]]",
     );
     assert_eq!(run.frames.len(), woxi::MAX_RECORDED_PAUSES);
-    assert!(run.updated.is_empty());
+    assert_eq!(run.updated, Vec::new());
     assert_eq!(
       run.frames[0].state,
       bind(&[("play", "True"), ("count", "1")])
