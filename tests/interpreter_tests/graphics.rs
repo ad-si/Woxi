@@ -46966,29 +46966,80 @@ mod line_legend {
   }
 
   #[test]
-  fn line_legend_in_plot_label_renders_inline() {
+  fn line_legend_in_plot_label_draws_stacked_samples() {
     clear_state();
-    // A `PlotLabel`/`AxesLabel` is drawn as an SVG `<text>` element, which
-    // (unlike a `Grid`/`Row` cell) can only hold inline content like
-    // `tspan` — it can't embed the standalone legend's own nested `<svg>`
-    // line sample. A Demonstration pairing a plot with an inline legend
-    // via `PlotLabel -> Column[{…, LineLegend[…]}]` must still typeset the
-    // legend (colored glyph + label) instead of leaking the call's raw,
-    // width-overflowing arguments as literal text.
+    // A Demonstration pairing a plot with a legend via
+    // `PlotLabel -> Column[{…, LineLegend[…]}]` gets the legend drawn as
+    // Wolfram draws it: one entry per line, each with its full line sample
+    // in its own color, instead of the entries run together into one line
+    // of text with a dash glyph each.
     let svg = export_svg(
       "Graphics[{Red, Disk[]}, PlotLabel -> \
-       Column[{\"caption\", LineLegend[{Red, Blue}, {\"up\", \"down\"}]}]]",
+       Column[{\"caption\", LineLegend[{Red, Blue}, {\"up\", \"down\"}]}, \
+       Alignment -> Center]]",
     );
     assert!(
       !svg.contains("LineLegend[") && !svg.contains("RGBColor"),
       "Should typeset as a legend, not leak the raw call: {svg}"
     );
     assert!(svg.contains("caption"));
-    assert!(svg.contains("up") && svg.contains("down"));
+    assert!(svg.contains(">up<") && svg.contains(">down<"), "{svg}");
+    let samples: Vec<&str> = svg
+      .split("<line ")
+      .skip(1)
+      .filter(|l| {
+        l.contains("stroke=\"rgb(255,0,0)\"")
+          || l.contains("stroke=\"rgb(0,0,255)\"")
+      })
+      .collect();
+    assert_eq!(samples.len(), 2, "One line sample per entry: {svg}");
+    // The two labels stand on separate lines.
+    let label_y = |label: &str| -> f64 {
+      let i = svg.find(&format!(">{label}<")).unwrap();
+      let tag = &svg[svg[..i].rfind("<text ").unwrap()..i];
+      tag
+        .split(" y=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap()
+    };
+    assert!(label_y("down") > label_y("up") + 5.0, "{svg}");
+    // The labels take the title's color, not the default black.
+    let i = svg.find(">up<").unwrap();
+    let tag = &svg[svg[..i].rfind("<text ").unwrap()..i];
+    assert!(tag.contains("fill=\"currentColor\""), "{tag}");
+  }
+
+  #[test]
+  fn bare_line_legend_plot_label_draws_samples() {
+    clear_state();
+    let svg = export_svg(
+      "Graphics[Circle[], PlotLabel -> LineLegend[{Red, Blue}, {\"a\", \"b\"}]]",
+    );
+    assert!(!svg.contains("LineLegend["), "{svg}");
     assert!(
-      svg.contains("fill=\"rgb(255,0,0)\"")
-        && svg.contains("fill=\"rgb(0,0,255)\""),
-      "Each entry's glyph should carry its own legend color: {svg}"
+      svg.contains("stroke=\"rgb(255,0,0)\"")
+        && svg.contains("stroke=\"rgb(0,0,255)\""),
+      "{svg}"
+    );
+  }
+
+  #[test]
+  fn line_legend_in_plot_title_draws_samples() {
+    clear_state();
+    let svg = export_svg(
+      "Plot[x, {x, 0, 1}, PlotLabel -> \
+       Column[{\"t\", LineLegend[{Red, Green}, {\"a\", \"b\"}]}]]",
+    );
+    assert!(!svg.contains("LineLegend["), "{svg}");
+    assert!(
+      svg.contains("stroke=\"rgb(255,0,0)\"")
+        && svg.contains("stroke=\"rgb(0,255,0)\""),
+      "{svg}"
     );
   }
 }
