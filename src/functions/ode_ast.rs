@@ -8709,6 +8709,7 @@ fn integrate_leg(
   {
     if !breaks.is_empty() {
       let mut out: Vec<(f64, Vec<f64>)> = Vec::new();
+      let switches = time_switches_between(x_from, x_to);
       let mut start_x = x_from;
       let mut state = init_state;
       for end in breaks.into_iter().chain(std::iter::once(x_to)) {
@@ -8732,7 +8733,11 @@ fn integrate_leg(
           return Ok(if out.is_empty() { None } else { Some(out) });
         };
         let reached = part.last().map(|(px, _)| *px);
-        let skip = usize::from(!out.is_empty());
+        // A switch of the right-hand side stays in the grid twice, as the
+        // end of one piece and the start of the next, which keeps the
+        // interpolation of either piece from reaching across it (see
+        // `piece_lagrange_window`); a delay equation's breakpoint does not.
+        let skip = usize::from(!out.is_empty() && !switches.contains(&start_x));
         out.extend(part.into_iter().skip(skip));
         // A leg that stopped short (a singularity) ends the solution. One
         // that ended a few ulps off its end (adaptive steps) ends on it.
@@ -17839,7 +17844,7 @@ fn evaluate_interpolating_function_values(
   } else {
     order.min(n - 1)
   };
-  let (start, end) = lagrange_window(n, idx, eff_order);
+  let (start, end) = piece_lagrange_window(data_points, n, idx, eff_order);
 
   // `f'` differentiates the local polynomial piece, so the derivative is
   // exact wherever the interpolation itself is. Exact data and an exact
@@ -17965,6 +17970,40 @@ fn find_interval(
 /// The (order+1)-point stencil for the interval starting at `idx`, as centered
 /// as possible on it; it must contain both interval endpoints or the local
 /// polynomial would extrapolate and miss the next grid value.
+/// [`lagrange_window`] for `{x, y}` data that may repeat an abscissa: a
+/// repeated grid point (where NDSolve's solution has a kink or a jump —
+/// a switch of a `Piecewise` right-hand side) ends one piece and starts
+/// the next, and the stencil stays within the interval's own piece rather
+/// than reaching across the switch, whose far side would make the
+/// polynomial overshoot.
+fn piece_lagrange_window(
+  data_points: &[Expr],
+  n: usize,
+  idx: usize,
+  order: usize,
+) -> (usize, usize) {
+  let x_at = |i: usize| extract_point(&data_points[i]).ok().map(|p| p.0);
+  let repeated = |i: usize| match (x_at(i), x_at(i + 1)) {
+    (Some(a), Some(b)) => same_abscissa(a, b),
+    _ => false,
+  };
+  let radius = order + 1;
+  let mut lo = idx;
+  while lo > 0 && idx - lo < radius && !repeated(lo - 1) {
+    lo -= 1;
+  }
+  let mut hi = (idx + 1).min(n - 1);
+  while hi + 1 < n && hi - idx < radius && !repeated(hi) {
+    hi += 1;
+  }
+  let len = hi - lo + 1;
+  if len >= n || len < 2 {
+    return lagrange_window(n, idx, order);
+  }
+  let (s, e) = lagrange_window(len, idx - lo, order.min(len - 1));
+  (lo + s, lo + e)
+}
+
 fn lagrange_window(n: usize, idx: usize, order: usize) -> (usize, usize) {
   let needed = order + 1;
   let start = idx
@@ -18124,7 +18163,7 @@ fn lagrange_interpolate(
   idx: usize,
   order: usize,
 ) -> Result<f64, InterpreterError> {
-  let (start, end) = lagrange_window(n, idx, order);
+  let (start, end) = piece_lagrange_window(data_points, n, idx, order);
 
   let mut xs = Vec::with_capacity(end - start);
   let mut ys = Vec::with_capacity(end - start);

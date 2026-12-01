@@ -10072,6 +10072,20 @@ mod ndsolve {
       .unwrap(),
       "True"
     );
+    // The switch stays in the grid twice, and the interpolation of the
+    // quiet stretch before it does not reach across into the pulse: it
+    // stays 0 there instead of undershooting.
+    assert_eq!(
+      interpret(
+        "s = NDSolve[{x'[t] == UnitStep[t - 50] - UnitStep[t - 51] - \
+         0.01 x[t], x[0] == 0}, x, {t, 0, 800}]; \
+         g = Flatten[x[\"Grid\"] /. s[[1]]]; \
+         {Count[g, 50.], Count[g, 51.], \
+          Max[Abs[Table[x[t], {t, 45, 50, 0.01}] /. s[[1]]]]}"
+      )
+      .unwrap(),
+      "{2, 2, 0.}"
+    );
   }
 
   // Unknowns that stand for lists of component functions, with equations
