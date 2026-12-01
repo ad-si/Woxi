@@ -1043,6 +1043,15 @@ fn parse_styled_label_impl(expr: &Expr) -> Option<StyledLabel> {
       &crate::functions::graphics::dynamic_current_value(expr),
     );
   }
+  // `Style[label, SingleLetterItalics -> False]` sets the label as usual
+  // but keeps its one-letter symbols upright.
+  if let Some(inner) =
+    crate::functions::graphics::strip_single_letter_italics_off(expr)
+  {
+    return crate::functions::graphics::without_single_letter_italics(|| {
+      parse_styled_label(&inner)
+    });
+  }
   // `None` and `Null` (e.g. a one-armed `If[False, label]`) draw no label.
   if matches!(expr, Expr::Identifier(s) if s == "None" || s == "Null") {
     return None;
