@@ -51545,6 +51545,8 @@ pub(crate) enum PaneOverflow {
   Clip,
   /// `ImageSizeAction -> "ShrinkToFit"`: scale it down to the box.
   ShrinkToFit,
+  /// `ImageSizeAction -> "ResizeToFit"`: scale it up or down to the box.
+  ResizeToFit,
   /// `Scrollbars -> …`: keep it at its own size behind scrollbars.
   Scroll {
     horizontal: ScrollbarMode,
@@ -51731,6 +51733,21 @@ pub(crate) fn clip_svg_to_pane_box(
     )
   {
     return scrolling;
+  }
+  // `ImageSizeAction -> "ResizeToFit"` scales the content, up as well as
+  // down, until it just fits the box (keeping its aspect ratio), and places
+  // it there by the alignment.
+  if overflow == PaneOverflow::ResizeToFit && natural_w > 0.0 && natural_h > 0.0
+  {
+    let scale = (width / natural_w).min(height / natural_h);
+    let (scaled_w, scaled_h) = (
+      (natural_w * scale).min(width),
+      (natural_h * scale).min(height),
+    );
+    let scaled = resize_svg_root(svg, scaled_w, scaled_h);
+    return place_in_pane_box(
+      &scaled, scaled_w, scaled_h, width, height, align,
+    );
   }
   let shrink_to_fit = overflow == PaneOverflow::ShrinkToFit;
   if natural_w <= width && natural_h <= height {
