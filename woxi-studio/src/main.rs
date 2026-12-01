@@ -11709,6 +11709,64 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
     assert!(!shown(&state), "a second click closes it");
   }
 
+  /// `Checkbox[Dynamic[var], {off, on}]` cells in a body `Grid` (a panel of
+  /// captioned toggles beside the picture they filter) stay in their cells,
+  /// drawn as boxes, and a click on one flips its hidden variable and
+  /// re-renders the picture. Regression: they were lifted out of the grid
+  /// into the display list, leaving the captions without their boxes.
+  #[test]
+  fn checkboxes_in_a_body_grid_toggle_in_place() {
+    let code = r#"Manipulate[
+      Grid[{{
+        Panel[Grid[{
+          {"left?", Checkbox[Dynamic[pickL], {1, 2}]},
+          {"right?", Checkbox[Dynamic[pickR], {1, 2}]}}], "side"],
+        Graphics[{If[pickL == 2, Disk[{-1, 0}, 0.4], {}],
+          If[pickR == 2, Disk[{1, 0}, 0.4], {}], Circle[{0, 0}, 2]}]
+      }}],
+      {{pickL, 1}, {1, 2}, ControlType -> None},
+      {{pickR, 1}, {1, 2}, ControlType -> None}
+    ]"#;
+    let mut state = instantiate_stored_manipulate(code, "")
+      .expect("the Manipulate must build a widget");
+    assert!(state.error.is_none(), "render failed: {:?}", state.error);
+    assert!(
+      state.displays.is_empty(),
+      "grid checkboxes must stay in the body: {:?}",
+      state.displays
+    );
+    let tick = "<polyline points=\"5,9 8,12 13,6\"";
+    let svg = state.current_svg().expect("the body draws a picture");
+    assert!(!svg.contains("Checkbox"), "source text leaked: {svg}");
+    assert!(!svg.contains(tick));
+    assert_eq!(state.button_regions.len(), 2);
+    let value = |state: &manipulate::ManipulateState, name: &str| {
+      state
+        .state
+        .iter()
+        .find(|(n, _)| n == name)
+        .map(|(_, v)| v.clone())
+    };
+
+    let before =
+      svg.matches("<circle").count() + svg.matches("<ellipse").count();
+    let first = state.button_regions[0].action.clone();
+    state.apply_button_action(&first);
+    assert_eq!(value(&state, "pickL").as_deref(), Some("2"));
+    assert_eq!(value(&state, "pickR").as_deref(), Some("1"));
+    let svg = state.current_svg().expect("the body draws a picture");
+    assert_eq!(svg.matches(tick).count(), 1, "one box is ticked: {svg}");
+    let after =
+      svg.matches("<circle").count() + svg.matches("<ellipse").count();
+    assert!(after > before, "the left disk must appear: {svg}");
+
+    let first = state.button_regions[0].action.clone();
+    state.apply_button_action(&first);
+    assert_eq!(value(&state, "pickL").as_deref(), Some("1"));
+    let svg = state.current_svg().expect("the body draws a picture");
+    assert!(!svg.contains(tick));
+  }
+
   /// A `FlipView[{e1, e2, …}]` in a Manipulate body shows one element and
   /// flips to the next on a click, wrapping around, and stays on that
   /// element when a control re-renders the body. Regression: it was typeset

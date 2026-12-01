@@ -41705,6 +41705,59 @@ mod graphics_list {
     assert!(!interpret(code).unwrap().contains("dynContent"));
   }
 
+  // A `Checkbox` laid out in a `Grid`/`Row`/`Column` draws as a box (ticked
+  // while its value is the `on` value), not as its source text; a
+  // `Dynamic[lval]` one carries a hit region whose action flips `lval`
+  // between its `off` and `on` values.
+  #[test]
+  fn checkbox_in_a_layout_is_drawn_and_toggles() {
+    clear_state();
+    let tick = "<polyline points=\"5,9 8,12 13,6\"";
+    for layout in ["Grid[{{\"caption\", #}}]", "Row[{\"x\", #}]", "Column[{#}]"]
+    {
+      let svg = |cb: &str| {
+        let code =
+          format!("ExportString[{}, \"SVG\"]", layout.replace('#', cb));
+        let svg = interpret(&code).unwrap();
+        assert!(!svg.contains("Checkbox"), "source text leaked: {svg}");
+        svg
+      };
+      assert!(svg("Checkbox[True]").contains(tick));
+      assert!(!svg("Checkbox[False]").contains(tick));
+      assert!(svg("Checkbox[7, {3, 7}]").contains(tick));
+      assert!(!svg("Checkbox[3, {3, 7}]").contains("woxi-btn-"));
+    }
+
+    let code = "ExportString[Grid[{{\"pick?\", \
+                Checkbox[Dynamic[cbPick], {1, 2}]}}], \"SVG\"]";
+    let action = |svg: &str| {
+      let id = svg
+        .split("id=\"")
+        .filter_map(|rest| rest.split('"').next())
+        .find(|id| id.starts_with("woxi-btn-"))
+        .expect("the checkbox is pressable")
+        .to_string();
+      woxi::functions::graphics::button_action_from_hit_id(&id).unwrap()
+    };
+    interpret("cbPick = 1").unwrap();
+    let off = interpret(code).unwrap();
+    assert!(!off.contains(tick));
+    interpret(&action(&off)).unwrap();
+    assert_eq!(interpret("cbPick").unwrap(), "2");
+    let on = interpret(code).unwrap();
+    assert!(on.contains(tick), "{on}");
+    interpret(&action(&on)).unwrap();
+    assert_eq!(interpret("cbPick").unwrap(), "1");
+
+    // A disabled checkbox is drawn but not pressable.
+    let disabled = interpret(
+      "ExportString[Grid[{{Checkbox[Dynamic[cbPick], Enabled -> False]}}], \
+       \"SVG\"]",
+    )
+    .unwrap();
+    assert!(!disabled.contains("woxi-btn-"));
+  }
+
   // An `OpenerView` with no `Dynamic` state remembers a press across
   // re-renders, and starts out as its literal state says.
   #[test]

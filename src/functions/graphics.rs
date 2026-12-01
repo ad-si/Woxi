@@ -8734,6 +8734,47 @@ pub(crate) fn checkbox_svg(checked: bool, enabled: bool) -> String {
   svg
 }
 
+/// A `Checkbox[x]` / `Checkbox[x, {off, on}]` laid out as a cell of a
+/// `Grid`, `Row` or `Column`: a box, ticked while `x` (the current value of
+/// a `Dynamic[lval]`) is `on` (`True` by default). An enabled
+/// `Dynamic[lval]` checkbox also carries a hit region that flips `lval`
+/// between `off` and `on`, so a live widget can click it where the layout
+/// places it.
+pub(crate) fn checkbox_cell_svg(args: &[Expr]) -> String {
+  let (off, on, opts) = match args.get(1) {
+    Some(Expr::List(vs)) if vs.len() == 2 => {
+      (vs[0].clone(), vs[1].clone(), &args[2..])
+    }
+    _ => (
+      bool_expr(false),
+      bool_expr(true),
+      args.get(1..).unwrap_or_default(),
+    ),
+  };
+  let enabled = !opts.iter().filter_map(option_kv).any(|(k, v)| {
+    k == "Enabled" && matches!(v, Expr::Identifier(s) if s == "False")
+  });
+  let source = |e: &Expr| crate::syntax::expr_to_source_form(e);
+  let current = args.first().map(dynamic_current_value);
+  let checked = current.is_some_and(|c| source(&c) == source(&on));
+  let svg = checkbox_svg(checked, enabled);
+  match args.first() {
+    Some(Expr::FunctionCall { name, args: dargs })
+      if enabled && name == "Dynamic" && !dargs.is_empty() =>
+    {
+      let lval = source(&dargs[0]);
+      let action = format!(
+        "{lval} = If[{lval} === {}, {}, {}]",
+        source(&on),
+        source(&off),
+        source(&on)
+      );
+      with_hit_region(svg, &action)
+    }
+    _ => svg,
+  }
+}
+
 /// A static `ProgressIndicator[x]` / `ProgressIndicator[x, {min, max}]`: a
 /// rounded track with the fraction `(x - min)/(max - min)` filled, clamped to
 /// the range. `None` unless `x` and the range are numeric (`Indeterminate`
@@ -36778,6 +36819,13 @@ fn grid_cell_graphic(cell: &Expr) -> Option<(String, f64, f64)> {
     {
       crate::evaluator::expr_to_svg(cell)
     }
+    // A `Checkbox` cell (a column of "reds?"/"circles?" toggles laid out in
+    // a `Grid` beside their captions) draws as its box, clickable in place.
+    Expr::FunctionCall { name, args }
+      if name == "Checkbox" && !args.is_empty() =>
+    {
+      checkbox_cell_svg(args)
+    }
     // As above, a display wrapper that resolves to a picture is drawn
     // rather than printed as source.
     Expr::FunctionCall { .. } if crate::evaluator::lays_out_a_graphic(cell) => {
@@ -46909,6 +46957,9 @@ fn nested_layout_svg(expr: &Expr) -> Option<String> {
       // A static `CheckboxBar` shows its checkboxes and labels.
       "CheckboxBar" if checkbox_bar_choices(&args).is_some() => {
         return Some(crate::evaluator::expr_to_svg(expr));
+      }
+      "Checkbox" if !args.is_empty() => {
+        return Some(checkbox_cell_svg(&args));
       }
       // `TraditionalForm[expr]` is typeset in conventional notation —
       // `=` for `Equal`, `≤` for `LessEqual`, `sin(x)` for `Sin[x]`,
@@ -58347,10 +58398,12 @@ fn extract_body_togglerbars_in(
   in_grid: bool,
 ) -> Expr {
   match expr {
+    // A `Checkbox` in a grid cell stays in the body like a grid `Button`:
+    // the picture draws it in its cell with a hit region that toggles it.
     Expr::FunctionCall { name, args }
       if (name == "TogglerBar"
         || name == "CheckboxBar"
-        || name == "Checkbox")
+        || (name == "Checkbox" && !in_grid))
         && matches!(
           args.first(),
           Some(Expr::FunctionCall { name: dname, args: dargs })
