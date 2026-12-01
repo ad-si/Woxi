@@ -482,6 +482,11 @@ fn private_use_glyph(c: char) -> Option<&'static str> {
     '\u{F424}' => "\u{2270}",              // NotLessSlantEqual: ≰
     '\u{F429}' => "\u{2271}",              // NotGreaterSlantEqual: ≱
     '\u{F750}' => "\u{25CF}",              // FilledSmallCircle: ●
+    '\u{F751}' => "\u{2B1A}",              // DottedSquare: ⬚
+    '\u{F752}' => "\u{25A9}",              // GraySquare: ▩
+    '\u{F753}' => "\u{25CD}",              // GrayCircle: ◍
+    '\u{F754}' => " ",                     // LetterSpace
+    '\u{F758}' => "\u{2026}",              // TripleDot: …
     '\u{F761}' => "\u{226A}",              // LeftSkeleton: ≪
     '\u{F762}' => "\u{226B}",              // RightSkeleton: ≫
     '\u{F725}' => "\u{26A0}",              // WarningSign: ⚠
