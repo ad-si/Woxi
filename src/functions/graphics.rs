@@ -22655,6 +22655,17 @@ pub(crate) const SANS_ADVANCE: f64 = 0.55;
 /// the face's average advance.
 fn text_display_width(content: &Expr, size: f64) -> f64 {
   match content {
+    // Inline box notation (`"x\!\(\*SubscriptBox[…]\)"`) draws far fewer
+    // glyphs than its markup holds: measure the text it typesets to.
+    Expr::String(s)
+      if !s.contains('\n')
+        && s.contains(crate::functions::string_ast::BOX_START) =>
+    {
+      let cs: Vec<char> = normalize_box_markers(s).chars().collect();
+      let drawn: String =
+        parse_box_units(&cs).iter().map(box_expr_to_plain).collect();
+      text_display_width(&Expr::String(drawn), size)
+    }
     Expr::String(s) if !s.contains('\n') => {
       s.chars()
         .map(crate::functions::plot_padding::char_width_em)
@@ -29332,6 +29343,16 @@ fn parse_explicit_box(cs: &[char], pos: usize) -> (Expr, usize) {
   let mut i = pos;
   while i < cs.len() && cs[i].is_whitespace() {
     i += 1;
+  }
+  // A bare string box (`\*"\"M\""`, what `ToString["M", StandardForm]`
+  // gives) is read like a string argument of a named box.
+  if cs.get(i) == Some(&'"') {
+    let mut j = i + 1;
+    while j < cs.len() && cs[j] != '"' {
+      j += if cs[j] == '\\' { 2 } else { 1 };
+    }
+    let end = (j + 1).min(cs.len());
+    return (parse_box_to_expr(&cs[i..end]), end);
   }
   let name_start = i;
   while i < cs.len() && (cs[i].is_alphanumeric() || cs[i] == '$') {
@@ -53676,6 +53697,20 @@ fn process_manipulate_var_spec(items: &[Expr], siblings: &[String]) -> Expr {
     other => other.clone(),
   });
   for item in &items[1..] {
+    // `Evaluate[expr]` forces its argument through Manipulate's hold: the
+    // echo carries the evaluated value (`Evaluate[Dynamic[f[j]]]` echoes as
+    // the still-held `Dynamic[f[j]]`), which then gets the same treatment
+    // as if it had been written directly.
+    let evaluated_item;
+    let item = match item {
+      Expr::FunctionCall { name, args }
+        if name == "Evaluate" && args.len() == 1 =>
+      {
+        evaluated_item = quiet_eval(&args[0]);
+        &evaluated_item
+      }
+      _ => item,
+    };
     let mentions_sibling = |e: &Expr| {
       siblings
         .iter()
@@ -66811,10 +66846,10 @@ fn is_parenthesized_group(text: &str) -> bool {
   depth == 0
 }
 
-/// Label runs for a `SuperscriptBox` / `SubscriptBox` whose script is
-/// written inside parentheses (`SuperscriptBox["E", RowBox[{"(", "0",
-/// ")"}]]`): the same runs as the script with its parentheses kept as
-/// text. None for any other box.
+/// Label runs for a `SuperscriptBox` / `SubscriptBox` whose script or base
+/// is written inside parentheses (`SuperscriptBox["E", RowBox[{"(", "0",
+/// ")"}]]`, a chemical group `SubscriptBox["(OH)", "2"]`): the same runs as
+/// the box with those parentheses kept as text. None for any other box.
 fn parenthesized_script_box_runs(
   segment: &str,
   italic: bool,
@@ -66837,6 +66872,24 @@ fn parenthesized_script_box_runs(
   };
   let script = crate::notebook::render_boxes_text(script_source);
   let script = script.trim();
+  let base_text = crate::notebook::render_boxes_text(base_source);
+  let base_text = base_text.trim();
+  if is_parenthesized_group(base_text) {
+    // The parentheses belong to the drawn base (`M(OH)₂`), which read back
+    // as source would only group it and lose them.
+    let script = if is_parenthesized_group(script) {
+      Expr::String(script.to_string())
+    } else {
+      crate::notebook::box_source_to_expression(script_source)
+        .map(|code| quote_box_constant_names(&code))
+        .and_then(|code| crate::parse_to_expr(&code).ok())
+        .unwrap_or_else(|| Expr::String(script.to_string()))
+    };
+    return Some(manipulate_label_runs(
+      &call(head, vec![Expr::String(base_text.to_string()), script]),
+      italic,
+    ));
+  }
   if !is_parenthesized_group(script) {
     return None;
   }
