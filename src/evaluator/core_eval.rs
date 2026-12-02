@@ -1666,6 +1666,9 @@ pub(crate) fn mentions_only_protected_symbols(expr: &Expr) -> bool {
       Expr::BinaryOp { left, right, .. } => go(left, seen) && go(right, seen),
       Expr::UnaryOp { operand, .. } => go(operand, seen),
       Expr::Comparison { operands, .. } => operands.iter().all(|o| go(o, seen)),
+      // A pure function holds its body, so it evaluates to itself
+      // whatever values its symbols have.
+      Expr::Function { .. } | Expr::NamedFunction { .. } => true,
       _ => false,
     }
   }
@@ -1766,6 +1769,26 @@ fn identical_exprs(a: &Expr, b: &Expr) -> bool {
           identical_exprs(k1, k2) && identical_exprs(v1, v2)
         })
     }
+    // Pure functions and slots (as in the `Root[poly &, k]` entries of
+    // exact polyhedron coordinates): without them a stored list holding
+    // one is never found to be a fixed point and is rebuilt on every read.
+    (Expr::Slot(x), Expr::Slot(y))
+    | (Expr::SlotSequence(x), Expr::SlotSequence(y)) => x == y,
+    (Expr::Function { body: b1 }, Expr::Function { body: b2 }) => {
+      identical_exprs(b1, b2)
+    }
+    (
+      Expr::NamedFunction {
+        params: p1,
+        body: b1,
+        bracketed: k1,
+      },
+      Expr::NamedFunction {
+        params: p2,
+        body: b2,
+        bracketed: k2,
+      },
+    ) => p1 == p2 && k1 == k2 && identical_exprs(b1, b2),
     _ => false,
   }
 }

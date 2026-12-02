@@ -239,6 +239,58 @@ mod evaluation_reuse {
     }
   }
 
+  mod pure_functions {
+    use super::*;
+
+    // A pure function holds its body, so a stored list holding one is
+    // still a fixed point, yet a later value of a symbol its body or a
+    // sibling element mentions must still show through.
+    #[test]
+    fn a_later_own_value_reaches_a_list_holding_pure_functions() {
+      clear_state();
+      assert_eq!(
+        interpret(
+          "r = Table[{i, a, (# + a) &, Function[t, t a]}, {i, 20}]; r; \
+           a = 2; {r[[3, 2]], r[[3, 3]][1], r[[3, 4]][5], r[[3, 3]]}"
+        )
+        .unwrap(),
+        "{2, 3, 10, #1 + a & }"
+      );
+    }
+
+    #[test]
+    fn a_later_definition_reaches_a_list_holding_pure_functions() {
+      clear_state();
+      assert_eq!(
+        interpret(
+          "r = Table[{f[i], #^2 &}, {i, 20}]; r; f[3] = 7; \
+           {r[[3, 1]], r[[4, 1]], r[[3, 2]][4]}"
+        )
+        .unwrap(),
+        "{7, f[4], 16}"
+      );
+    }
+
+    // Exact polyhedron coordinates hold `Root[poly &, k]` entries. Reading
+    // them in a call made after a later definition evaluated the whole
+    // list again on every read, as its pure functions kept it from ever
+    // being recognized as evaluated (a 3D demonstration that perforates
+    // the faces of 12 such polyhedra took 47 s per frame).
+    #[test]
+    fn reading_a_list_holding_pure_functions_is_cheap() {
+      clear_state();
+      interpret(
+        "x = Table[{i, Root[#^5 - # - 1 &, 1], Function[t, t + i]}, {i, 20000}]; \
+         g[p_] := Length[p];",
+      )
+      .unwrap();
+      let start = std::time::Instant::now();
+      assert_eq!(interpret("Do[g[x], {300}]; g[x]").unwrap(), "20000");
+      let elapsed = start.elapsed();
+      assert!(elapsed.as_secs() < 5, "300 reads took {elapsed:?}");
+    }
+  }
+
   mod speed {
     use super::*;
 
