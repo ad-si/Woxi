@@ -24010,6 +24010,15 @@ fn with_box_bold<R>(bold: bool, f: impl FnOnce() -> R) -> R {
   f()
 }
 
+/// Lay out the boxes a string's inline `\!\(\*…\)` notation spells. A
+/// string is literal text, so the letters of its box code (`\(r\)`,
+/// `\(4 R\)`) stay upright, unless it is set in `TraditionalForm`'s
+/// single-letter italics.
+fn layout_string_boxes(boxes: &Expr, font_size: f64) -> BoxLayout {
+  let upright = !SINGLE_LETTER_ITALICS.with(std::cell::Cell::get);
+  with_box_upright_text(upright, || layout_box(boxes, font_size))
+}
+
 /// Run `f` with [`BOX_UPRIGHT_TEXT`] set to `upright`, restoring it after.
 fn with_box_upright_text<R>(upright: bool, f: impl FnOnce() -> R) -> R {
   struct Restore(bool);
@@ -24472,8 +24481,10 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
         .is_some() =>
     {
       let text = quoted_box_string_value(s);
-      if s.starts_with('"') && !SINGLE_LETTER_ITALICS.with(std::cell::Cell::get)
-      {
+      // A string is literal text, whether it reaches here as its quoted
+      // source or as a bare item (a `Row`'s part): outside
+      // `TraditionalForm` the letters of its box code stay upright.
+      if !SINGLE_LETTER_ITALICS.with(std::cell::Cell::get) {
         let boxes =
           inline_box_string_to_box_expr(&text).expect("checked by the guard");
         with_box_upright_text(true, || layout_box(&boxes, font_size))
@@ -30161,8 +30172,40 @@ fn parse_box_group(cs: &[char]) -> Expr {
     Some(text) if !text.is_empty() && !text.contains("\\!\\(") => {
       Expr::String(format!("\"{text}\""))
     }
-    _ => parse_box_to_expr(cs),
+    _ => parse_box_to_expr(&collapse_box_group_spaces(cs)),
   }
+}
+
+/// A `\(…\)` group's code with each run of bare spaces outside string
+/// literals cut to one: the front end reads the group as input, where the
+/// gap between two tokens (`\(4  R\)`) is a single space however many
+/// were typed. An escape (`\ `, `\(`) passes through untouched.
+fn collapse_box_group_spaces(cs: &[char]) -> Vec<char> {
+  let mut out: Vec<char> = Vec::with_capacity(cs.len());
+  let mut in_string = false;
+  let mut i = 0;
+  while i < cs.len() {
+    let c = cs[i];
+    if c == '\\' && i + 1 < cs.len() {
+      out.push(c);
+      out.push(cs[i + 1]);
+      i += 2;
+      continue;
+    }
+    if c == '"' {
+      in_string = !in_string;
+    } else if c == ' '
+      && !in_string
+      && out.last() == Some(&' ')
+      && !(out.len() >= 2 && out[out.len() - 2] == '\\')
+    {
+      i += 1;
+      continue;
+    }
+    out.push(c);
+    i += 1;
+  }
+  out
 }
 
 /// Parse box-notation content into a single box Expr (wrapping multiple units
@@ -37573,7 +37616,7 @@ fn traditional_inline_box_content_svg(
       return None;
     }
     let boxes = inline_box_string_to_box_expr(s)?;
-    let layout = layout_box(&boxes, size);
+    let layout = layout_string_boxes(&boxes, size);
     if layout.width <= 0.0 || layout.height <= 0.0 {
       return None;
     }
@@ -48417,7 +48460,11 @@ fn inline_box_svg_where(
     return None;
   }
   let boxes = crate::strip_number_precision_markers(&boxes);
-  let layout = layout_box(&boxes, size);
+  let layout = if matches!(content, Expr::String(_)) {
+    layout_string_boxes(&boxes, size)
+  } else {
+    layout_box(&boxes, size)
+  };
   if layout.width <= 0.0 || layout.height <= 0.0 {
     return None;
   }
