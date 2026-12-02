@@ -291,6 +291,45 @@ mod evaluation_reuse {
     }
   }
 
+  // A root of a numeric sum with a rational factor that has no perfect
+  // power to pull out stays merged (`Sqrt[(5 + Sqrt[5])/10]`). It was built
+  // as a `Sqrt[…]` call rather than the canonical power, so evaluating it
+  // again rebuilt it, and a stored list of such coordinates was never
+  // recognized as evaluated.
+  mod merged_radicals {
+    use super::*;
+
+    #[test]
+    fn a_merged_radical_is_unchanged_by_evaluating_it_again() {
+      clear_state();
+      assert_eq!(
+        interpret(
+          "r = {Sqrt[(5 + Sqrt[5])/10], Sqrt[2/(5 + Sqrt[5])], \
+           ((3 + Sqrt[17])/2)^(1/3), Sqrt[12 (1 + Sqrt[2])]}; \
+           {r, FullForm[r[[1]]] === FullForm[Evaluate[r[[1]]]], \
+           Head[r[[1]]], r[[1]]^2}"
+        )
+        .unwrap(),
+        "{{Sqrt[(5 + Sqrt[5])/10], Sqrt[2/(5 + Sqrt[5])], \
+         ((3 + Sqrt[17])/2)^(1/3), 2*Sqrt[3*(1 + Sqrt[2])]}, True, Power, \
+         (5 + Sqrt[5])/10}"
+      );
+    }
+
+    #[test]
+    fn reading_a_list_of_merged_radicals_is_cheap() {
+      clear_state();
+      interpret(
+        "x = Table[Sqrt[(i + Sqrt[5])/10], {i, 20000}]; g[p_] := Length[p];",
+      )
+      .unwrap();
+      let start = std::time::Instant::now();
+      assert_eq!(interpret("Do[g[x], {300}]; g[x]").unwrap(), "20000");
+      let elapsed = start.elapsed();
+      assert!(elapsed.as_secs() < 5, "300 reads took {elapsed:?}");
+    }
+  }
+
   mod speed {
     use super::*;
 
