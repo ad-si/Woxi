@@ -34945,16 +34945,19 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // -> {0, 0}, PlotRange -> All]` reaches out to the origin.
     let union_range = union_range.map(|(ux, uy)| {
       let option = |name: &str| {
-        merged_options.iter().find_map(|o| match option_name_value(o) {
-          Some((n, v)) if n == name => Some(v.into_owned()),
-          _ => None,
-        })
+        merged_options
+          .iter()
+          .find_map(|o| match option_name_value(o) {
+            Some((n, v)) if n == name => Some(v.into_owned()),
+            _ => None,
+          })
       };
       let axes = option("Axes")
         .and_then(|v| crate::functions::plot::parse_axes_option(&v))
         .unwrap_or((true, true));
-      let origin = option("AxesOrigin")
-        .map_or((None, None), |v| crate::functions::plot::parse_axes_origin(&v));
+      let origin = option("AxesOrigin").map_or((None, None), |v| {
+        crate::functions::plot::parse_axes_origin(&v)
+      });
       if !(axes.0 || axes.1) {
         return (ux, uy);
       }
