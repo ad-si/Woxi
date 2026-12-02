@@ -9173,6 +9173,16 @@ mod cases {
         "1 - x",
         r#"FormBox[RowBox[{"1", "-", "x"}], TraditionalForm]"#,
       ),
+      // Terms that tie on their variables go by the value of their
+      // numerals, not their text: t₈ before t₅₇ before t₂₃₉.
+      (
+        "6 Subscript[t, 8] + 2 Subscript[t, 57] + Subscript[t, 239]",
+        r#"FormBox[RowBox[{RowBox[{"6", " ", SubscriptBox["t", "8"]}], "+", RowBox[{"2", " ", SubscriptBox["t", "57"]}], "+", SubscriptBox["t", "239"]}], TraditionalForm]"#,
+      ),
+      (
+        "12 Subscript[t, 18] + 8 Subscript[t, 57] - 5 Subscript[t, 239]",
+        r#"FormBox[RowBox[{RowBox[{"12", " ", SubscriptBox["t", "18"]}], "+", RowBox[{"8", " ", SubscriptBox["t", "57"]}], "-", RowBox[{"5", " ", SubscriptBox["t", "239"]}]}], TraditionalForm]"#,
+      ),
       (
         "-1 - x",
         r#"FormBox[RowBox[{RowBox[{"-", RowBox[{"x"}]}], "-", "1"}], TraditionalForm]"#,
