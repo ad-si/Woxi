@@ -507,3 +507,64 @@ mod container_layout {
     assert!(wide > 160.0, "wide run: {wide}");
   }
 }
+
+mod linear_syntax_string_cells {
+  use super::*;
+
+  /// The `<text>` elements of an SVG as `(text, italic)` pairs.
+  fn text_runs(svg: &str) -> Vec<(String, bool)> {
+    svg
+      .split("<text")
+      .skip(1)
+      .filter_map(|chunk| {
+        let (attrs, rest) = chunk.split_once('>')?;
+        let text = rest.split("</text>").next()?.to_string();
+        Some((text, attrs.contains("font-style=\"italic\"")))
+      })
+      .collect()
+  }
+
+  fn shown(code: &str) -> String {
+    clear_state();
+    let result = woxi::interpret_with_stdout(code).unwrap();
+    result
+      .graphics
+      .or(result.output_svg)
+      .expect("the output is typeset")
+  }
+
+  /// A string is literal text: the letters of the fraction its inline
+  /// box notation spells stay upright in a displayed grid, row or column
+  /// cell, with or without `TraditionalForm@Text`, as the front end draws
+  /// them.
+  #[test]
+  fn letters_of_a_string_fraction_stay_upright() {
+    let fraction =
+      r#""a\!\(\*FractionBox[\(\*SuperscriptBox[\(r\), \(2\)]\), \(q\)]\)""#;
+    for code in [
+      format!("Grid[{{{{{fraction}}}}}]"),
+      format!("Grid[{{{{TraditionalForm@Text@{fraction}}}}}]"),
+      format!("Row[{{{fraction}}}]"),
+      format!("Column[{{{fraction}}}]"),
+    ] {
+      let svg = shown(&code);
+      let texts = text_runs(&svg);
+      for letter in ["a", "r", "q"] {
+        assert!(
+          texts.iter().any(|(t, it)| t == letter && !it),
+          "{code}: {letter} should be upright in {texts:?}"
+        );
+      }
+    }
+  }
+
+  /// A run of bare spaces in a `\(…\)` group is one gap between tokens:
+  /// `\(4  R\)` reads `4 R`.
+  #[test]
+  fn spaces_in_a_box_group_collapse_to_one() {
+    let svg = shown(r#"Grid[{{"\!\(\*FractionBox[\(a\), \(4  R\)]\)"}}]"#);
+    let texts = text_runs(&svg);
+    assert!(texts.iter().any(|(t, _)| t == "4 R"), "{texts:?}");
+    assert!(!texts.iter().any(|(t, _)| t.contains("  ")), "{texts:?}");
+  }
+}

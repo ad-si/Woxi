@@ -114,6 +114,9 @@ fn expand_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(expanded);
   }
   let polynomial = super::poly_expand::expand_polynomial(&args[0]);
+  // The fast path also gives up when a TimeConstrained / MemoryConstrained
+  // limit runs out; the evaluation then unwinds instead of starting over.
+  crate::evaluator::check_limits()?;
   let mut expanded = match polynomial {
     // Exact rational coefficients only: no radicals or numeric factors to fold.
     Some(polynomial) => polynomial,
@@ -1385,6 +1388,11 @@ fn expand_power(base: &Expr, n: i128) -> Expr {
   // the expression manageable; only the result is put in canonical order.
   let mut result = base.clone();
   for _ in 1..n {
+    // A resource limit that ran out leaves a partial result, which the
+    // aborting constrained call discards.
+    if crate::evaluator::check_limits().is_err() {
+      break;
+    }
     result = distribute_product(&result, base);
     let terms = collect_additive_terms(&result);
     result = combine_unordered(&terms);

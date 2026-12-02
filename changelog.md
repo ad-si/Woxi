@@ -2,6 +2,12 @@
 
 # Unreleased
 
+- `SectorChart` honors `ColorFunction` (a function of each sector's angle
+    and radius; a named gradient colors by angle), `PlotLabel` and
+    `ChartElementFunction -> "GlassSector"`. `PieChart` and `SectorChart`
+    shade `ChartElementDataFunction["GlassSector", "GradientDirection" ->
+    "Angular"]` across the sector. `Show[sectorChart, Graphics[…]]` draws
+    the primitives in the chart's own coordinates.
 - `ArcLength[curve, {t, a, b}]` with a machine-real bound or coefficient
     integrates the curve's speed numerically, so curves without a closed
     form arc length (such as a polygon's boundary in polar form) get a

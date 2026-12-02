@@ -4571,3 +4571,30 @@ mod operator_form_subject_count {
     assert_eq!(interpret("D[a'[], x]").unwrap(), "0");
   }
 }
+
+mod slots_in_shared_lists {
+  use super::*;
+
+  /// A long list in a function's body (shared once stored in a symbol)
+  /// still has its slots filled at every call; one without slots is kept
+  /// as it is.
+  #[test]
+  fn slots_inside_a_long_stored_list_are_filled() {
+    assert_eq!(
+      interpret(
+        "body = Append[Range[20], Slot[1]]; g = Function[Evaluate[body]]; \
+         {Last[g[x]], Last[g[y]], Length[g[z]]}"
+      )
+      .unwrap(),
+      "{x, y, 21}"
+    );
+    assert_eq!(
+      interpret(
+        "data = f[Range[20], {a -> Range[30]}]; h = Function[{Evaluate[data], #}]; \
+         {h[1] === {data, 1}, h[2][[2]]}"
+      )
+      .unwrap(),
+      "{True, 2}"
+    );
+  }
+}

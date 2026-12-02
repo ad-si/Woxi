@@ -3935,6 +3935,32 @@ pub fn dispatch_math_functions(
     "ParabolicCylinderD" if args.len() == 2 => {
       return Some(crate::functions::math_ast::parabolic_cylinder_d_ast(args));
     }
+    // An array of points (`{{x1, y1}, {x2, y2}, …}`) is converted along its
+    // last dimension: each point on its own.
+    "FromPolarCoordinates"
+    | "ToPolarCoordinates"
+    | "FromSphericalCoordinates"
+    | "ToSphericalCoordinates"
+      if args.len() == 1
+        && matches!(&args[0], Expr::List(items)
+          if !items.is_empty()
+            && items.iter().all(|p| matches!(p, Expr::List(_)))) =>
+    {
+      let Expr::List(points) = &args[0] else {
+        unreachable!()
+      };
+      let mut converted = Vec::with_capacity(points.len());
+      for point in points {
+        match crate::evaluator::evaluate_function_call_ast(
+          name,
+          std::slice::from_ref(point),
+        ) {
+          Ok(c) => converted.push(c),
+          Err(e) => return Some(Err(e)),
+        }
+      }
+      return Some(Ok(Expr::List(converted.into())));
+    }
     "FromPolarCoordinates" if args.len() == 1 => {
       // n-dim hyperspherical coordinates: input {r, t_1, ..., t_{n-1}}
       // gives n Cartesian components where
