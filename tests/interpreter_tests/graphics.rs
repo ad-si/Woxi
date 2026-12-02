@@ -21961,6 +21961,22 @@ mod plot3d {
       assert!(!svg.contains(">0.0000"), "{svg}");
     }
 
+    // Every decimal tick of a fine set carries as many decimals as the
+    // widest one: an axis reaching 0.000014 labels its 10^-5 tick
+    // `0.000010`, not `0.00001`. Regression: only the zero was padded.
+    #[test]
+    fn fine_tick_set_pads_every_decimal_label() {
+      let svg = export_svg(
+        "Plot[x, {x, 0, 0.000014}, Frame -> True, PlotRange -> {0, 0.000014}]",
+      );
+      let has_label = |label: &str| svg.lines().any(|l| l.trim() == label);
+      for label in ["0.000000", "8×10⁻⁶", "0.000010", "0.000012", "0.000014"]
+      {
+        assert!(has_label(label), "missing tick {label}: {svg}");
+      }
+      assert!(!has_label("0.00001"), "{svg}");
+    }
+
     // Enough decimals to tell neighboring ticks apart. Regression: a
     // 0.0002 step rendered every label as `0.0`.
     #[test]

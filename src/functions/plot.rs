@@ -2810,15 +2810,17 @@ pub(crate) fn format_tick_with_step(v: f64, step: f64) -> String {
 /// `5*10^-8` up to `2*10^-7` reads `5.0×10⁻⁸, 1.0×10⁻⁷, 1.5×10⁻⁷, 2.0×10⁻⁷`.
 pub(crate) fn format_axis_tick(v: f64, step: f64, lo: f64, hi: f64) -> String {
   let label = format_tick_with_step(v, step);
-  if label == "0"
-    && step.is_finite()
+  if step.is_finite()
     && step != 0.0
     && step.abs() < 1e-5
+    && !label.contains('\u{d7}')
     && let Some(decimals) = axis_decimal_label_decimals(step, lo, hi)
   {
-    // The zero of a fine set whose outer ticks read in decimal shares
-    // their decimals (`-0.00001, -5×10⁻⁶, 0.00000, 5×10⁻⁶, 0.00001`).
-    return format!("0.{}", "0".repeat(decimals));
+    // The zero and every decimal tick of a fine set whose outer ticks
+    // read in decimal share the most decimals any of them needs
+    // (`-0.00001, -5×10⁻⁶, 0.00000, 5×10⁻⁶, 0.00001`, and
+    // `0.000000, …, 8×10⁻⁶, 0.000010, 0.000012`).
+    return pad_decimal_label(&label, decimals);
   }
   let Some(decimals) = axis_scientific_decimals(step, lo, hi) else {
     return label;
@@ -2884,22 +2886,28 @@ fn format_small_decimal_tick(v: f64) -> String {
   }
 }
 
+/// Pad a decimal tick label (`0`, `0.00001`) with trailing zeros to
+/// `decimals` decimals (`0.000000`, `0.000010`).
+fn pad_decimal_label(label: &str, decimals: usize) -> String {
+  let have = label.split_once('.').map_or(0, |(_, frac)| frac.len());
+  if have >= decimals {
+    return label.to_string();
+  }
+  let mut out = label.to_string();
+  if have == 0 {
+    out.push('.');
+  }
+  out.extend(std::iter::repeat_n('0', decimals - have));
+  out
+}
+
 /// Pad the mantissa of a scientific tick label (`5×10⁻⁸`) to `decimals`
 /// decimals (`5.0×10⁻⁸`); any other label is returned as is.
 fn pad_scientific_mantissa(label: &str, decimals: usize) -> String {
   let Some((mantissa, rest)) = label.split_once('\u{d7}') else {
     return label.to_string();
   };
-  let have = mantissa.split_once('.').map_or(0, |(_, frac)| frac.len());
-  if have >= decimals {
-    return label.to_string();
-  }
-  let mut out = mantissa.to_string();
-  if have == 0 {
-    out.push('.');
-  }
-  out.extend(std::iter::repeat_n('0', decimals - have));
-  format!("{out}\u{d7}{rest}")
+  format!("{}\u{d7}{rest}", pad_decimal_label(mantissa, decimals))
 }
 
 /// How many decimals it takes to write `step` — the decimals every label of
