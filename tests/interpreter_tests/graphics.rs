@@ -71271,6 +71271,21 @@ fn grid_column_width_follows_displayed_text() {
     first_divider("Grid[{{StringForm[\"`` of ``\", 2, x], 1}}, Frame -> All]");
   let text = first_divider("Grid[{{\"2 of x\", 1}}, Frame -> All]");
   assert!((slots - text).abs() < 1.0, "{slots} vs {text}");
+  // An operator-only head is measured as the `a ↔ b` it is drawn as, not
+  // its `LeftRightArrow[a, b]` call source.
+  let infix =
+    first_divider("Grid[{{10 \\[LeftRightArrow] 1, 1}}, Frame -> All]");
+  let typed =
+    first_divider("Grid[{{\"10 \\[LeftRightArrow] 1\", 1}}, Frame -> All]");
+  assert!((infix - typed).abs() < 1.0, "{infix} vs {typed}");
+  let chain = first_divider("Grid[{{Equilibrium[x, y, z], 1}}, Frame -> All]");
+  let chain_typed = first_divider(
+    "Grid[{{\"x \\[Equilibrium] y \\[Equilibrium] z\", 1}}, Frame -> All]",
+  );
+  assert!(
+    (chain - chain_typed).abs() < 1.0,
+    "{chain} vs {chain_typed}"
+  );
 }
 
 /// The plain-text cells of a `Text@Grid` are drawn in a proportional face,

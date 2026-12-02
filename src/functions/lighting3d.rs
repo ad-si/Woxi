@@ -15,6 +15,13 @@
 //!   the origin of `p`'s own coordinate system, so `ImageScaled[{2, 0, 2}]`
 //!   is the direction `{1, 0, 1}` in the camera frame (x right, y up, z
 //!   toward the viewer) whatever the size of the picture.
+//! - That camera frame is centered on the eye and measured in lengths of
+//!   the scene's longest side (the `ViewPoint` unit), so a `"Point"` light
+//!   at `ImageScaled[{0, 0, 0}]` is a headlight. `GraphPlot3D`'s
+//!   `{"Point", GrayLevel[0.9], ImageScaled[{0, 0, 0}], {0, 0, 0.07}}`
+//!   then lights a face turned to the viewer by 0.9 / (0.07 · 3.38²) ≈ 1.1
+//!   from the default `ViewPoint` (3.38 away), as a Demonstration
+//!   snapshot shows; its attenuation counts distance in the same unit.
 //! - Arithmetic is on the sRGB channel values directly, no gamma.
 
 use crate::functions::graphics::parse_color;
@@ -29,8 +36,10 @@ pub(crate) type Rgb = [f64; 3];
 pub(crate) enum LightPoint {
   World([f64; 3]),
   /// `ImageScaled[{x, y, z}]`: x across the picture, y up it, z toward
-  /// the viewer; `{0.5, 0.5, 0.5}` is the middle of the scene.
+  /// the viewer, from the eye, in lengths of the scene's longest side.
   View([f64; 3]),
+  /// The middle of the scene, where a `"Spot"` light points by default.
+  Center,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -232,8 +241,9 @@ impl Lighting {
     };
     let point = |p: &LightPoint| {
       let (v, scaled) = match p {
-        LightPoint::World(v) => (v, false),
-        LightPoint::View(v) => (v, true),
+        LightPoint::World(v) => (*v, false),
+        LightPoint::View(v) => (*v, true),
+        LightPoint::Center => ([0.5; 3], true),
       };
       let list = Expr::List(
         v.iter()
@@ -387,7 +397,7 @@ fn parse_light(expr: &Expr) -> Option<Light> {
       let (from, to) = parse_light_pair(&items[2])?;
       let to = to.unwrap_or(match from {
         LightPoint::World(_) => LightPoint::World([0.0; 3]),
-        LightPoint::View(_) => LightPoint::View([0.0; 3]),
+        LightPoint::View(_) | LightPoint::Center => LightPoint::View([0.0; 3]),
       });
       Some(Light::Directional { color, from, to })
     }
@@ -431,7 +441,7 @@ fn parse_light(expr: &Expr) -> Option<Light> {
       Some(Light::Spot {
         color,
         at,
-        target: target.unwrap_or(LightPoint::View([0.5; 3])),
+        target: target.unwrap_or(LightPoint::Center),
         half_angle,
         exponent,
         attenuation,
@@ -463,6 +473,10 @@ pub(crate) struct ViewFrame {
   /// plane across the view direction. `None` for a camera at infinity.
   pub eye: Option<[f64; 3]>,
 }
+
+/// |{1.3, -2.4, 2}|, how many lengths of its longest side the default
+/// `ViewPoint` is from the middle of the scene.
+const DEFAULT_VIEW_DISTANCE: f64 = 3.383_784_863_137_726;
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
   a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
@@ -497,16 +511,41 @@ impl ViewFrame {
         v[2] * self.scale[2] + self.offset[2],
       ],
       LightPoint::View(v) => {
-        let o = [v[0] - 0.5, v[1] - 0.5, v[2] - 0.5];
-        let mut out = self.center;
+        let mut out = self.eye_or_default();
         for k in 0..3 {
           out[k] += self.size
-            * (o[0] * self.right[k]
-              + o[1] * self.up[k]
-              + o[2] * self.toward[k]);
+            * (v[0] * self.right[k]
+              + v[1] * self.up[k]
+              + v[2] * self.toward[k]);
         }
         out
       }
+      LightPoint::Center => self.center,
+    }
+  }
+
+  /// The eye, or for a camera at infinity the point where the default
+  /// `ViewPoint` would put it.
+  fn eye_or_default(&self) -> [f64; 3] {
+    self.eye.unwrap_or_else(|| {
+      let distance = DEFAULT_VIEW_DISTANCE * self.size;
+      [
+        self.center[0] + distance * self.toward[0],
+        self.center[1] + distance * self.toward[1],
+        self.center[2] + distance * self.toward[2],
+      ]
+    })
+  }
+
+  /// The distance between two placed points, in the unit `p` was given
+  /// in: the scene's longest side for an `ImageScaled` point.
+  fn distance_in_units_of(&self, p: LightPoint, d: [f64; 3]) -> f64 {
+    let len = dot(d, d).sqrt();
+    match p {
+      LightPoint::View(_) | LightPoint::Center if self.size > 0.0 => {
+        len / self.size
+      }
+      _ => len,
     }
   }
 }
@@ -588,9 +627,10 @@ pub(crate) fn shade(
         attenuation,
       } => {
         let d = sub(frame.place(*at), position);
-        if let (Some(l), Some(k)) =
-          (normalize(d), attenuate(attenuation, dot(d, d).sqrt()))
-        {
+        if let (Some(l), Some(k)) = (
+          normalize(d),
+          attenuate(attenuation, frame.distance_in_units_of(*at, d)),
+        ) {
           add(&mut out, *color, k, l);
         }
       }
@@ -612,7 +652,8 @@ pub(crate) fn shade(
         let cos_off = -dot(l, axis);
         let d = sub(src, position);
         if cos_off >= half_angle.cos()
-          && let Some(k) = attenuate(attenuation, dot(d, d).sqrt())
+          && let Some(k) =
+            attenuate(attenuation, frame.distance_in_units_of(*at, d))
         {
           add(&mut out, *color, k * cos_off.max(0.0).powf(*exponent), l);
         }
@@ -670,6 +711,62 @@ mod tests {
       shade(&white(), [0.0, 0.0, -1.0], [0.0; 3], &l, &frontal()),
       shade(&white(), [0.0, 0.0, 1.0], [0.0; 3], &l, &frontal())
     );
+  }
+
+  #[test]
+  fn image_scaled_point_light_is_a_headlight() {
+    // `ImageScaled[{0, 0, 0}]` is the eye, |{1.3, -2.4, 2}| = 3.38 scene
+    // sides away from a camera at infinity, and the attenuation counts in
+    // scene sides: 0.5 / (0.07 · 3.38²) = 0.624 on a face turned to it.
+    let l = Lighting {
+      name: None,
+      lights: vec![Light::Point {
+        color: gray(0.5),
+        at: LightPoint::View([0.0; 3]),
+        attenuation: [0.0, 0.0, 0.07],
+      }],
+    };
+    let mut frame = frontal();
+    let expected = (0.5_f64 / (0.07 * 3.383_784_863_137_726_f64.powi(2))
+      * 255.0)
+      .round() as u8;
+    for size in [1.0, 4.0] {
+      frame.size = size;
+      let c = shade(&white(), [0.0, 0.0, 1.0], [0.0; 3], &l, &frame);
+      assert_eq!(c, (expected, expected, expected), "size {size}");
+    }
+    // The light sits in front of the scene, so a face turned away from
+    // the viewer (lit two-sided) is lit the same.
+    let back = shade(&white(), [0.0, 0.0, -1.0], [0.0; 3], &l, &frame);
+    assert_eq!(back, (expected, expected, expected));
+    // A spot light points at the middle of the scene by default.
+    let spot = parse_light(
+      &crate::syntax::string_to_expr(
+        "{\"Spot\", White, ImageScaled[{0, 0, 0}], Pi/8}",
+      )
+      .unwrap(),
+    );
+    assert!(
+      matches!(
+        spot,
+        Some(Light::Spot {
+          target: LightPoint::Center,
+          ..
+        })
+      ),
+      "{spot:?}"
+    );
+    let spot_lit = shade(
+      &white(),
+      [0.0, 0.0, 1.0],
+      [0.0; 3],
+      &Lighting {
+        name: None,
+        lights: vec![spot.unwrap()],
+      },
+      &frame,
+    );
+    assert_eq!(spot_lit, (255, 255, 255));
   }
 
   #[test]
