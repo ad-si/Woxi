@@ -18527,10 +18527,22 @@ fn substitute_expr_with(
 }
 
 fn minimize_parse_objective(expr: &Expr) -> (Expr, Vec<Expr>) {
+  // The constraints may come as a list, nested to any depth
+  // (`{f, {c1, {c2, c3}}}`), standing for their conjunction.
+  fn flatten_lists(e: &Expr, out: &mut Vec<Expr>) {
+    match e {
+      Expr::List(items) => items.iter().for_each(|i| flatten_lists(i, out)),
+      _ => out.push(e.clone()),
+    }
+  }
   if let Expr::List(items) = expr
     && !items.is_empty()
   {
-    return (items[0].clone(), items[1..].to_vec());
+    let mut constraints = Vec::new();
+    items[1..]
+      .iter()
+      .for_each(|c| flatten_lists(c, &mut constraints));
+    return (items[0].clone(), constraints);
   }
   (expr.clone(), vec![])
 }

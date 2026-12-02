@@ -2734,6 +2734,7 @@ fn marker_legend_svg(args: &[Expr], round: bool) -> Option<String> {
     Some(single @ Expr::String(_)) => vec![single.clone()],
     _ => Vec::new(),
   };
+  let label_style = legend_label_style(&args[2..]);
   let mut entries: Vec<Expr> = Vec::new();
   for (k, (label, color_expr)) in labels.iter().zip(colors.iter()).enumerate() {
     // A plain color, or a directive such as a `RegionPlot` region's
@@ -2821,7 +2822,12 @@ fn marker_legend_svg(args: &[Expr], round: bool) -> Option<String> {
     entries.push(call(
       "Row",
       vec![Expr::List(
-        vec![swatch_item, str_expr(" "), label.clone()].into(),
+        vec![
+          swatch_item,
+          str_expr(" "),
+          styled_legend_label(label, &label_style),
+        ]
+        .into(),
       )],
     ));
   }
