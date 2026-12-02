@@ -1543,11 +1543,7 @@ pub fn dispatch_complex_and_special(
         && crate::functions::mesh_region::is_mesh_region(&args[0]) =>
     {
       return Some(Ok(
-        crate::functions::mesh_region::parse_mesh(&args[0])
-          .as_ref()
-          .and_then(|mesh| {
-            crate::functions::mesh_region::mesh_member(mesh, &args[1])
-          })
+        crate::functions::mesh_region::mesh_region_member(&args[0], &args[1])
           .unwrap_or_else(|| unevaluated(name, args)),
       ));
     }
