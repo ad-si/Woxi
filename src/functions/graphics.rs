@@ -58357,6 +58357,7 @@ fn is_control_type_name(s: &str) -> bool {
       | "IntervalSlider"
       | "Animator"
       | "Trigger"
+      | "ListPicker"
       | "Automatic"
   )
 }
@@ -68584,6 +68585,14 @@ fn parse_manipulate_control(
     None => bounds,
   };
 
+  // A `ListPicker` over a choice list is restated as the bar it behaves
+  // like (see `restate_list_picker`).
+  if control_type.as_deref() == Some("ListPicker")
+    && let Some(restated) = restate_list_picker(items, &bounds)
+  {
+    return parse_manipulate_control(&restated, siblings);
+  }
+
   // `{{v, {a, b, …}, label}, lo, hi, MultiSlider[##] &}`: an N-handle slider
   // binding `v` to a *list*. Woxi has no multi-handle widget, so the list
   // stays a live binding at its initial value rather than collapsing into
@@ -73536,11 +73545,135 @@ fn extract_button_background(items: &[Expr]) -> Option<(f64, f64, f64)> {
   })
 }
 
-/// The code of a control spec's `Background -> color` option, for
-/// [`ManipulateSpec::control_backgrounds`]. `Dynamic[expr]` unwraps to the
-/// live expression (re-evaluated by the frontend on every change, so a
-/// `Setter` can light up only while it is enabled); a plain color is kept
-/// as-is. `None` and `Automatic` ask for the default look and yield `None`.
+/// Restate a `ControlType -> ListPicker` spec (`{{u, {u1}}, {u1, u2, …},
+/// ListPicker}`) as the bar it behaves like. A `ListPicker` binds its
+/// variable to the *list* of the picked choices and draws them as a column
+/// of rows:
+///
+/// - With `Multiselection -> False` exactly one row is picked at a time, so
+///   it is a vertical `SetterBar` whose choices are the one-element lists
+///   `{u1}`, `{u2}`, … (each labeled like the original choice).
+/// - Otherwise (the default) any number of rows can be picked, which is a
+///   vertical `TogglerBar` binding the list of picked choices.
+///
+/// A row background `Background -> {{c1, c2, …}}` (cycled over the rows)
+/// colors each row's label; when it is held in a `Dynamic` (it names
+/// another control's variable) the choice list stays dynamic as well, so
+/// the colors follow that variable.
+fn restate_list_picker(items: &[Expr], bounds: &[&Expr]) -> Option<Expr> {
+  let [choices_spec] = bounds else {
+    return None;
+  };
+  let choices: Vec<Expr> = match unwrap_dynamic_choices(choices_spec) {
+    Expr::List(vs) => vs.to_vec(),
+    other => match &evaluate_expr_to_expr(other).ok()? {
+      Expr::List(vs) => vs.to_vec(),
+      _ => return None,
+    },
+  };
+  let option = |key: &str| {
+    items.iter().find_map(|it| match it {
+      Expr::Rule {
+        pattern,
+        replacement,
+      }
+      | Expr::RuleDelayed {
+        pattern,
+        replacement,
+      } if matches!(pattern.as_ref(), Expr::Identifier(s) if s == key) => {
+        Some(replacement.as_ref().clone())
+      }
+      _ => None,
+    })
+  };
+  let single = matches!(
+    option("Multiselection").map(|e| evaluate_expr_to_expr(&e).unwrap_or(e)),
+    Some(Expr::Identifier(ref s)) if s == "False"
+  );
+  // Options the restated bar keeps: everything but the ones that pick the
+  // widget or only make sense for a list box.
+  let kept_options = items[1..].iter().filter(|it| match it {
+    Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } => {
+      !matches!(
+        pattern.as_ref(),
+        Expr::Identifier(s)
+          if matches!(
+            s.as_str(),
+            "ControlType" | "Multiselection" | "Background" | "Appearance"
+          )
+      )
+    }
+    _ => false,
+  });
+  let bar = |choices: Expr, head: &str| {
+    let mut restated = vec![items[0].clone(), choices];
+    restated.push(rule_expr(id_expr("ControlType"), id_expr(head)));
+    restated.push(rule_expr(
+      id_expr("Appearance"),
+      Expr::String("Vertical".to_string()),
+    ));
+    restated.extend(kept_options.clone().cloned());
+    Expr::List(restated.into())
+  };
+  if !single {
+    return Some(bar(Expr::List(choices.into()), "TogglerBar"));
+  }
+  // The row colors of a `Background -> {{c1, c2, …}}` option, as the held
+  // list `{c1, c2, …}` (a single color or `None` leaves the rows plain).
+  let (row_colors, dynamic_colors) = match &option("Background") {
+    Some(Expr::FunctionCall { name, args })
+      if name == "Dynamic" && args.len() == 1 =>
+    {
+      (Some(args[0].clone()), true)
+    }
+    other => (other.clone(), false),
+  };
+  let row_colors = row_colors.and_then(|bg| match &bg {
+    Expr::List(outer) if outer.len() == 1 => match &outer[0] {
+      inner @ Expr::List(_) => Some(inner.clone()),
+      _ => None,
+    },
+    _ => None,
+  });
+  let mut row = 0usize;
+  let picks: Vec<Expr> = choices
+    .into_iter()
+    .map(|choice| {
+      if matches!(&choice, Expr::Identifier(s) if s == "Delimiter") {
+        return Some(choice);
+      }
+      let (value, label) = match discrete_choice_rule(&choice) {
+        Some((value, label)) => (value.clone(), label.clone()),
+        None => (choice.clone(), choice.clone()),
+      };
+      let label = match &row_colors {
+        Some(colors) => {
+          // Row `k` takes color `Mod[k - 1, n] + 1` of the cycled list.
+          let colors_code = crate::syntax::expr_to_source_form(colors);
+          let color = crate::syntax::string_to_expr(&format!(
+            "({colors_code})[[Mod[{row}, Length[{colors_code}]] + 1]]"
+          ))
+          .ok()?;
+          call(
+            "Style",
+            vec![label, rule_expr(id_expr("Background"), color)],
+          )
+        }
+        None => label,
+      };
+      row += 1;
+      Some(rule_expr(Expr::List(vec![value].into()), label))
+    })
+    .collect::<Option<Vec<Expr>>>()?;
+  let picks = Expr::List(picks.into());
+  let picks = if dynamic_colors && row_colors.is_some() {
+    call("Dynamic", vec![picks])
+  } else {
+    picks
+  };
+  Some(bar(picks, "SetterBar"))
+}
+
 /// The font size a control spec's `BaseStyle -> dirs` option sets for the
 /// control's choice labels (`{{f, …}, choices, BaseStyle -> {FontSize ->
 /// 9}}`), read from its directives the way `Style` reads them.
@@ -73564,6 +73697,11 @@ fn control_base_font_size(items: &[Expr]) -> Option<f64> {
   })
 }
 
+/// The code of a control spec's `Background -> color` option, for
+/// [`ManipulateSpec::control_backgrounds`]. `Dynamic[expr]` unwraps to the
+/// live expression (re-evaluated by the frontend on every change, so a
+/// `Setter` can light up only while it is enabled); a plain color is kept
+/// as-is. `None` and `Automatic` ask for the default look and yield `None`.
 fn control_background_code(items: &[Expr]) -> Option<String> {
   items.iter().find_map(|it| match it {
     Expr::Rule {
