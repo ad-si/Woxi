@@ -54831,6 +54831,45 @@ mod manipulate {
   // A bare arithmetic choice (`1/2`, `Pi/4`) is typeset the way the
   // FrontEnd shows the value — a stacked fraction — on its setter button,
   // while plain integers and strings stay text.
+  // A choice label written directly as boxes that stack
+  // (`DisplayForm[FractionBox[…]]`, `RawBoxes[SqrtBox[…]]`) is typeset as a
+  // picture rather than shown as the raw `FractionBox[…]` text, while a
+  // box label that lays out on one line stays text.
+  #[test]
+  fn display_form_box_choice_labels_are_typeset() {
+    let expr = interpret_to_expr(
+      r#"Manipulate[c, {c, {1 -> DisplayForm[FractionBox[Row[{"a ", Style["b", Italic]}], "c"]],
+        2 -> RawBoxes[SqrtBox["x"]],
+        3 -> DisplayForm[FractionBox[SubscriptBox["u", "ex"], "e"]],
+        4 -> DisplayForm[RowBox[{"p", "+", "q"}]]}}]"#,
+    )
+    .unwrap();
+    let spec = extract_manipulate_spec(&expr).expect("well-formed manipulate");
+    let ManipulateControl::Discrete {
+      value_labels,
+      value_label_svgs,
+      ..
+    } = &spec.controls[0]
+    else {
+      panic!("expected a discrete control, got {:?}", spec.controls[0]);
+    };
+    for i in 0..3 {
+      let svg = value_label_svgs[i].as_deref().unwrap_or_default();
+      assert!(svg.starts_with("<svg"), "choice {i}: {svg:?}");
+      assert!(!svg.contains("Box["), "choice {i} shows raw boxes: {svg}");
+      assert!(!value_labels[i].contains("Box["), "{:?}", value_labels[i]);
+    }
+    for i in [0, 2] {
+      let svg = value_label_svgs[i].as_deref().unwrap_or_default();
+      assert!(svg.contains("<line"), "fraction bar for choice {i}: {svg}");
+    }
+    assert!(
+      value_label_svgs[3].is_none(),
+      "a one-line box label stays text"
+    );
+    assert_eq!(value_labels[3], "p+q");
+  }
+
   #[test]
   fn bare_arithmetic_setter_choices_are_typeset_as_fractions() {
     let expr =
