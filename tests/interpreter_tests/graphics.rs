@@ -32918,6 +32918,42 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
+    /// `ChartLayout -> "Grid"` stands the `k`-th value of row `i` on the
+    /// floor cell centered at `{i, k}` instead of side by side in groups.
+    #[test]
+    fn bar_chart_3d_grid_layout_places_bars_on_a_grid() {
+      clear_state();
+      assert_eq!(
+        interpret(
+          "g = BarChart3D[{{1, 2, 3}, {4, 5, 6}}, ChartLayout -> \"Grid\"]; \
+           Cases[g, GraphicsComplex[p_, ___] :> {Mean[MinMax[p[[All, 1]]]], \
+             Mean[MinMax[p[[All, 2]]]], Max[p[[All, 3]]]}, Infinity]"
+        )
+        .unwrap(),
+        "{{1., 1., 1.}, {1., 2., 2.}, {1., 3., 3.}, \
+         {2., 1., 4.}, {2., 2., 5.}, {2., 3., 6.}}"
+      );
+    }
+
+    /// A grid's rows each take their own series color, and its floor axes
+    /// are ticked at the integer row and column positions.
+    #[test]
+    fn bar_chart_3d_grid_layout_colors_rows_and_ticks_cells() {
+      clear_state();
+      assert_eq!(
+        interpret(
+          "g = BarChart3D[{{1, 2}, {3, 4}, {5, 6}}, ChartLayout -> \"Grid\"]; \
+           {Cases[g, {EdgeForm[_], c_RGBColor, Style[_GraphicsComplex, ___]} \
+             :> c, Infinity], (Ticks /. Options[g])[[;; 2]]}"
+        )
+        .unwrap(),
+        "{{RGBColor[0.95, 0.7125, 0.], RGBColor[0.95, 0.7125, 0.], \
+         RGBColor[0., 0.595, 0.85], RGBColor[0., 0.595, 0.85], \
+         RGBColor[0.325, 0.65, 0.], RGBColor[0.325, 0.65, 0.]}, \
+         {{{1, 1}, {2, 2}, {3, 3}}, {{1, 1}, {2, 2}}}}"
+      );
+    }
+
     /// A flat list draws every bar in the first color; groups color by
     /// position, from the 3D charts' palette.
     #[test]
