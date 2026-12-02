@@ -4390,6 +4390,9 @@ pub(crate) struct PlotOptions {
   pub max_recursion: usize,
   /// Legend labels for each series (empty = no legend)
   pub plot_legends: Vec<String>,
+  /// The plain text of each series' `Tooltip` label (`None` = no tooltip),
+  /// shown by a live widget while the pointer rests on the curve.
+  pub curve_tooltips: Vec<Option<String>>,
   /// The series each `plot_legends` entry stands for, when that is not
   /// simply the entry's own index (`ListPlot[{a, Legended[b, "l"], c}]`
   /// has one entry, for the second series).
@@ -4892,6 +4895,7 @@ impl Default for PlotOptions {
       plot_points: NUM_SAMPLES,
       max_recursion: 6,
       plot_legends: Vec::new(),
+      curve_tooltips: Vec::new(),
       legend_series: Vec::new(),
       legend_position: LegendPosition::default(),
       legend_positions: Vec::new(),
@@ -5229,6 +5233,105 @@ pub(crate) fn dash_len(d: f64, reference: f64, px_per_unit: f64) -> f64 {
     d * reference
   };
   len.max(0.5)
+}
+
+/// Invisible hover areas along each curve that has a `Tooltip` label: the
+/// curve's on-screen line cut into short pieces, each a nearly transparent
+/// rectangle (padded around the line) in a group whose id carries the label
+/// (see [`crate::functions::graphics::TOOLTIP_HIT_ID_PREFIX`]). Short pieces
+/// keep the areas hugging the line, so the label shows only while the
+/// pointer is near the curve, not anywhere in its bounding box. Points
+/// outside the plotting area are not part of any piece.
+fn render_curve_tooltip_areas(
+  all_points: &[Vec<(f64, f64)>],
+  tooltips: &[Option<String>],
+  (plot_x0, plot_y0, plot_w, plot_h): (f64, f64, f64, f64),
+  (x_min, x_max): (f64, f64),
+  (y_min, y_max): (f64, f64),
+  (log_x, log_y): (bool, bool),
+) -> String {
+  use crate::functions::graphics::{TOOLTIP_HIT_ID_PREFIX, hex_encode};
+  let to_axis = |v: f64, log: bool| if log { v.ln() } else { v };
+  let (x_min, x_max) = (to_axis(x_min, log_x), to_axis(x_max, log_x));
+  let (y_min, y_max) = (to_axis(y_min, log_y), to_axis(y_max, log_y));
+  let (xr, yr) = (x_max - x_min, y_max - y_min);
+  if !xr.is_finite() || !yr.is_finite() || xr.abs() < 1e-12 || yr.abs() < 1e-12
+  {
+    return String::new();
+  }
+  let scale = RESOLUTION_SCALE as f64;
+  // A piece spans at most this many pixels either way; the area reaches
+  // this far past the line on every side.
+  let (max_extent, pad) = (8.0 * scale, 4.0 * scale);
+  let mut out = String::new();
+  for (points, tip) in all_points.iter().zip(tooltips) {
+    let Some(tip) = tip.as_deref().filter(|t| !t.is_empty()) else {
+      continue;
+    };
+    let open = format!("<g id=\"{TOOLTIP_HIT_ID_PREFIX}{}\">", hex_encode(tip));
+    let mut emit = |piece: &[(f64, f64)]| {
+      let (mut lo_x, mut lo_y, mut hi_x, mut hi_y) = (
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+      );
+      for &(x, y) in piece {
+        (lo_x, lo_y, hi_x, hi_y) =
+          (lo_x.min(x), lo_y.min(y), hi_x.max(x), hi_y.max(y));
+      }
+      out.push_str(&format!(
+        "{open}<rect x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"{:.1}\" \
+         fill=\"#000\" fill-opacity=\"0.001\"/></g>\n",
+        lo_x - pad,
+        lo_y - pad,
+        hi_x - lo_x + 2.0 * pad,
+        hi_y - lo_y + 2.0 * pad
+      ));
+    };
+    let mut piece: Vec<(f64, f64)> = Vec::new();
+    for &(x, y) in points {
+      let px = plot_x0 + (to_axis(x, log_x) - x_min) / xr * plot_w;
+      let py = plot_y0 + (y_max - to_axis(y, log_y)) / yr * plot_h;
+      let inside = px.is_finite()
+        && py.is_finite()
+        && (plot_x0..=plot_x0 + plot_w).contains(&px)
+        && (plot_y0..=plot_y0 + plot_h).contains(&py);
+      if !inside {
+        if !piece.is_empty() {
+          emit(&piece);
+          piece.clear();
+        }
+        continue;
+      }
+      // A long segment (a straight stretch sampled sparsely) is walked in
+      // steps, so no piece has to span more than one short stretch of it.
+      let steps = piece.last().map_or(1, |&(lx, ly)| {
+        ((px - lx).abs().max((py - ly).abs()) / (max_extent / 2.0)).ceil()
+          as usize
+      });
+      let from = piece.last().copied().unwrap_or((px, py));
+      for k in 1..=steps.max(1) {
+        let t = k as f64 / steps.max(1) as f64;
+        let (qx, qy) = (from.0 + (px - from.0) * t, from.1 + (py - from.1) * t);
+        // Start a new piece (sharing the last point with the previous one,
+        // so the areas stay connected) once the piece would grow too large.
+        if let Some(&(sx, sy)) = piece.first()
+          && ((qx - sx).abs() > max_extent || (qy - sy).abs() > max_extent)
+        {
+          let last = *piece.last().unwrap();
+          emit(&piece);
+          piece.clear();
+          piece.push(last);
+        }
+        piece.push((qx, qy));
+      }
+    }
+    if !piece.is_empty() {
+      emit(&piece);
+    }
+  }
+  out
 }
 
 /// Render collected dashed lines as single `<polyline stroke-dasharray>`
@@ -8378,6 +8481,32 @@ fn generate_svg_with_options(
     );
     for (k, series_svg) in rendered.iter().enumerate() {
       replace_dash_overlay_sentinel(&mut buf, k, series_svg);
+    }
+  }
+
+  // A `Tooltip`-wrapped curve gets invisible hover areas along its line,
+  // which a live widget (Woxi Studio) shows the label over.
+  if opts.curve_tooltips.iter().any(Option::is_some) {
+    let plot_x0 = margin_left as f64 + y_label_area as f64;
+    let plot_y0 = top_margin as f64;
+    let plot_w = render_width as f64
+      - margin_left as f64
+      - margin_right as f64
+      - y_label_area as f64;
+    let plot_h = render_height as f64
+      - top_margin as f64
+      - margin_bottom as f64
+      - x_label_area as f64;
+    let areas = render_curve_tooltip_areas(
+      all_points,
+      &opts.curve_tooltips,
+      (plot_x0, plot_y0, plot_w, plot_h),
+      (x_min, x_max),
+      (y_min, y_max),
+      (opts.log_x, opts.log_y),
+    );
+    if let Some(pos) = buf.rfind("</svg>") {
+      buf.insert_str(pos, &areas);
     }
   }
 
@@ -19187,6 +19316,9 @@ pub(crate) struct CurveWrappers {
   pub legend: Option<Expr>,
   /// `Highlighted[f, spec]`: how the curve is highlighted.
   pub highlight: Option<Expr>,
+  /// `Tooltip[f, label]`: the plain text of the label (`Tooltip[f]` shows
+  /// `f` itself).
+  pub tooltip: Option<String>,
 }
 
 /// Peel the presentation wrappers off a curve (or dataset), recording what
@@ -19200,7 +19332,13 @@ pub(crate) fn peel_curve_wrappers<'a>(
       break;
     }
     match name.as_str() {
-      "Tooltip" => {}
+      "Tooltip" => {
+        if w.tooltip.is_none() {
+          let label = args.get(1).unwrap_or(&args[0]);
+          w.tooltip =
+            Some(crate::functions::graphics::tooltip_label_text(label));
+        }
+      }
       "Highlighted" => {
         if let Some(spec) = args.get(1) {
           w.highlight.get_or_insert_with(|| spec.clone());
@@ -20653,6 +20791,7 @@ pub fn plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut label_entries: Vec<Option<PlotLabelEntry>> = Vec::new();
   let mut extra_specs = Vec::new();
   let mut legended: Vec<(usize, Expr)> = Vec::new();
+  let mut tooltips: Vec<Option<String>> = Vec::new();
   for (i, b) in raw_bodies.iter().enumerate() {
     let mut wrappers = CurveWrappers::default();
     bodies.push(peel_curve_wrappers(b, &mut wrappers));
@@ -20664,6 +20803,7 @@ pub fn plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if let Some(legend) = wrappers.legend {
       legended.push((i, legend));
     }
+    tooltips.push(wrappers.tooltip);
     plot_opts
       .placed_highlights
       .extend(wrappers.highlight.and_then(|spec| {
@@ -20675,6 +20815,16 @@ pub fn plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     .extend(whole_wrappers.highlight.and_then(|spec| {
       crate::functions::plot_highlight::parse_placed_highlight(&spec, None)
     }));
+  // `Tooltip[{f, g}, label]` around the whole list labels each curve that
+  // has no tooltip of its own.
+  if let Some(whole) = &whole_wrappers.tooltip {
+    for t in &mut tooltips {
+      t.get_or_insert_with(|| whole.clone());
+    }
+  }
+  if tooltips.iter().any(Option::is_some) {
+    plot_opts.curve_tooltips = tooltips;
+  }
   if plot_opts.plot_labels.is_empty() && plot_opts.curve_label_specs.is_empty()
   {
     apply_curve_label_entries(&mut plot_opts, &label_entries, None);

@@ -15064,6 +15064,37 @@ mod body_toggler_bar_tests {
 mod tooltip_region_tests {
   use super::*;
 
+  /// `Plot[{Tooltip[f, label], …}, …]` in a Manipulate: the tooltipped
+  /// curve gets hover regions carrying its label that hug the drawn line —
+  /// none of them covers the corner the curve stays away from — while an
+  /// untooltipped curve gets none. Regression: `Plot` dropped the label, so
+  /// hovering a curve showed nothing.
+  #[test]
+  fn tooltip_curves_of_a_plot_become_hover_regions_along_the_line() {
+    let code = r#"Manipulate[
+      Plot[{Tooltip[s x, "rising"], 1 - x}, {x, 0, 1},
+        PlotRange -> {0, 1}, ImageSize -> 300],
+      {{s, 1, "slope"}, 0.5, 1}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state = ManipulateState::from_expr(&expr).expect("should build");
+    state.reevaluate();
+    assert_eq!(state.error, None);
+    let regions = &state.tooltip_regions;
+    assert!(regions.len() > 5, "expected many regions, got {regions:?}");
+    assert!(regions.iter().all(|r| r.text == "rising"), "{regions:?}");
+    // Each region is a short stretch of the line, not its bounding box.
+    assert!(
+      regions.iter().all(|r| r.width < 30.0 && r.height < 30.0),
+      "{regions:?}"
+    );
+    // The diagonal starts at the lower left and ends at the upper right.
+    let first = &regions[0];
+    let last = &regions[regions.len() - 1];
+    assert!(first.y > last.y + 100.0, "{first:?} {last:?}");
+    assert!(first.x + 100.0 < last.x, "{first:?} {last:?}");
+  }
+
   /// `Tooltip[shape, label]` inside a Manipulate's picture: each wrapped
   /// shape — a `Text` included — becomes a hover region carrying the label,
   /// placed where the shape is drawn, and the regions follow the controls.
