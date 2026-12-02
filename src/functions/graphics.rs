@@ -24649,6 +24649,37 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
             elements,
           };
         }
+        // A hat accent (`^`) is a chevron set just above the base and
+        // spanning it, the way the FrontEnd draws σ̂ — not a caret glyph
+        // hung a script line above it.
+        if let Some((bold, color)) = hat_accent_style(&args[1]) {
+          let weight = if bold { 1.5 } else { 1.0 };
+          let sw = (font_size * 0.06).max(0.6) * weight;
+          let hat_h = font_size * 0.22;
+          let gap = font_size * 0.08;
+          let hat_w = (base.width * 0.8).max(font_size * 0.4);
+          let width = base.width.max(hat_w);
+          let x0 = (width - hat_w) / 2.0;
+          let top = sw / 2.0;
+          let bottom = top + hat_h;
+          let base_y = bottom + gap;
+          let stroke =
+            color.map_or_else(|| "currentColor".to_string(), Color::to_svg_rgb);
+          let elements = format!(
+            "<path d=\"M {x0:.2} {bottom:.2} L {:.2} {top:.2} L {:.2} \
+             {bottom:.2}\" fill=\"none\" stroke=\"{stroke}\" \
+             stroke-width=\"{sw:.2}\" stroke-linejoin=\"miter\"/>{}",
+            x0 + hat_w / 2.0,
+            x0 + hat_w,
+            base.translate((width - base.width) / 2.0, base_y)
+          );
+          return BoxLayout {
+            width,
+            height: base_y + base.height,
+            baseline: base_y + base.baseline,
+            elements,
+          };
+        }
         // A horizontal brace (`︷`, `⎴`, `︵`) over the base stretches to
         // span it, carrying any label of its own above it.
         if let Some(brace) = stretchy_brace_script(&args[1], true, font_size) {
@@ -31692,11 +31723,28 @@ fn is_bar_accent_box(script: &Expr) -> bool {
 /// becomes): `Some((bold, color))` with the weight and color the bar takes
 /// from that styling.
 fn bar_accent_style(script: &Expr) -> Option<(bool, Option<Color>)> {
+  drawn_accent_style(script, is_plain_bar_accent)
+}
+
+/// Whether `script` is a hat accent drawn as a chevron over its base (see
+/// [`is_plain_hat_accent`]), with the weight and color of any styling of
+/// its own, like [`bar_accent_style`].
+fn hat_accent_style(script: &Expr) -> Option<(bool, Option<Color>)> {
+  drawn_accent_style(script, is_plain_hat_accent)
+}
+
+/// The `(bold, color)` an accent string matching `is_plain` takes from the
+/// `Style`/`StyleBox` wrappers around it, or `None` when `script` is not
+/// such an accent.
+fn drawn_accent_style(
+  script: &Expr,
+  is_plain: fn(&Expr) -> bool,
+) -> Option<(bool, Option<Color>)> {
   match script {
     Expr::FunctionCall { name, args }
       if (is_style_wrapper(name) || name == "StyleBox") && !args.is_empty() =>
     {
-      let (mut bold, mut color) = bar_accent_style(&args[0])?;
+      let (mut bold, mut color) = drawn_accent_style(&args[0], is_plain)?;
       for directive in &args[1..] {
         match directive {
           Expr::Identifier(d) if d == "Bold" => bold = true,
@@ -31710,25 +31758,40 @@ fn bar_accent_style(script: &Expr) -> Option<(bool, Option<Color>)> {
       }
       Some((bold, color))
     }
-    other => is_plain_bar_accent(other).then_some((false, None)),
+    other => is_plain(other).then_some((false, None)),
   }
+}
+
+/// The text of an accent string, without the quotes a typeset string
+/// carries (`"\"^\""`) and surrounding blanks.
+fn plain_accent_text(script: &Expr) -> Option<&str> {
+  let Expr::String(s) = script else {
+    return None;
+  };
+  let s = s.trim();
+  Some(
+    s.strip_prefix('"')
+      .and_then(|t| t.strip_suffix('"'))
+      .unwrap_or(s)
+      .trim(),
+  )
 }
 
 /// Whether `script` is a string drawn as a bar over or under its base: an
 /// underscore, a hyphen or minus, or a macron.
 fn is_plain_bar_accent(script: &Expr) -> bool {
-  let Expr::String(s) = script else {
-    return false;
-  };
-  let s = s.trim();
-  let s = s
-    .strip_prefix('"')
-    .and_then(|t| t.strip_suffix('"'))
-    .unwrap_or(s)
-    .trim();
   matches!(
-    s,
-    "_" | "-" | "\u{2212}" | "\u{2013}" | "\u{00AF}" | "\u{203E}"
+    plain_accent_text(script),
+    Some("_" | "-" | "\u{2212}" | "\u{2013}" | "\u{00AF}" | "\u{203E}")
+  )
+}
+
+/// Whether `script` is a string drawn as a hat over its base: a caret or
+/// a circumflex (`OverscriptBox["σ", "^"]`, the estimator σ̂).
+fn is_plain_hat_accent(script: &Expr) -> bool {
+  matches!(
+    plain_accent_text(script),
+    Some("^" | "\u{02C6}" | "\u{0302}")
   )
 }
 
