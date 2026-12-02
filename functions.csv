@@ -2401,7 +2401,7 @@ FromSphericalCoordinates,"Converts spherical coordinates to Cartesian",✅,None,
 IntervalSlider,"Interval slider control (stays symbolic in script mode)",✅,unevaluated,10.0,2389
 PunctuationCharacter,"String pattern matching a single punctuation character",✅,pure,10.3,2389
 TransformedProcess,"stochastic process",🚫,None,10.0,2389
-CayleyGraph,"Directed graph of a group: an edge per generator multiplying each element",✅,pure,8.0,2394
+CayleyGraph,"Directed graph of a group: an edge per generator multiplying each element, colored by generator",✅,pure,8.0,2394
 CellFrameMargins,"notebook styling",🚫,None,3.0,2394
 ChromaticityPlot,"color visualization",🚫,None,10.0,2394
 GeoPositionXYZ,"geographic coordinates",🚫,None,7.0,2394
