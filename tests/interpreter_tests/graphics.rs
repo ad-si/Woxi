@@ -42175,7 +42175,10 @@ mod graphics_list {
         .expect("grid should render")
     };
     for (plot, size) in [
-      ("ParametricPlot[{Sin[K t], Sin[2 t]}, {t, 0, 2 Pi}, Axes -> False]", 200),
+      (
+        "ParametricPlot[{Sin[K t], Sin[2 t]}, {t, 0, 2 Pi}, Axes -> False]",
+        200,
+      ),
       ("ParametricPlot[{Cos[K t], Sin[t]}, {t, 0, 2 Pi}]", 500),
       ("ParametricPlot[{Sin[t], Sin[K t + 1]}, {t, 0, 2 Pi}]", 90),
     ] {
