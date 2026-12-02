@@ -318,7 +318,13 @@ fn map_at_depth_heads(
   max_level: i64,
 ) -> Result<Expr, InterpreterError> {
   let in_range = |d: i64| d >= min_level && d <= max_level;
-  let result = match map_decompose(expr) {
+  // Heads and parts below the deepest mapped level are left untouched.
+  let parts = if current_depth >= max_level {
+    None
+  } else {
+    map_decompose(expr)
+  };
+  let result = match parts {
     None => expr.clone(),
     Some((head, children)) => {
       let mapped: Vec<Expr> = children
@@ -571,6 +577,11 @@ fn map_at_depth(
     _ if crate::functions::predicate_ast::is_atomic_number(expr) => {
       expr.clone()
     }
+    // No part below the deepest mapped level can change, so the subtree is
+    // kept as is instead of being rebuilt node by node. Descending would
+    // walk the whole payload of large parts, e.g. the data arrays of every
+    // `InterpolatingFunction` in `Map[#[t] &, {{if1, if2}, …}, {2}]`.
+    _ if current_depth >= max_level => expr.clone(),
     // A held expression keeps what Map builds inside it unevaluated.
     _ if let Some((head, children)) = map_decompose(expr)
       && holds_parts(&head) =>
