@@ -7310,6 +7310,55 @@ mod redefinition_replaces_same_lhs {
       "{HoldPattern[k[y_]] :> 2 /; y > 0}"
     );
   }
+
+  // Guards are compared up to the names of the pattern variables, both
+  // those of the parameters and those inside structural patterns (#3397).
+  #[test]
+  fn renamed_guards_replace() {
+    assert_eq!(
+      interpret(
+        "Do[With[{i = i}, f[(a_. + b_. x_)^m_, x_Symbol] /; m == i && \
+         FreeQ[{a, b}, x] := i], {i, 3}]; \
+         f[(p_. + q_. y_)^n_, y_Symbol] /; n == 2 && FreeQ[{p, q}, y] := two; \
+         {Length[DownValues[f]], f[(1 + 2 z)^2, z], f[(1 + z)^3, z]}"
+      )
+      .unwrap(),
+      "{3, two, 3}"
+    );
+    assert_eq!(
+      interpret(
+        "g[{u_, v_}, v_] := 1; g[{s_, t_}, s_] := 2; g[{p_, q_}, q_] := 3; \
+         {Length[DownValues[g]], g[{1, 2}, 2], g[{1, 2}, 1]}"
+      )
+      .unwrap(),
+      "{2, 3, 2}"
+    );
+  }
+
+  #[test]
+  fn scoped_body_guards_compare_their_scopes() {
+    assert_eq!(
+      interpret(
+        "k[x_] := With[{c = 1}, x /; x > c]; \
+         k[y_] := With[{c = 1}, -y /; y > c]; \
+         k[z_] := With[{d = 1}, z /; z > d]; {Length[DownValues[k]], k[5]}"
+      )
+      .unwrap(),
+      "{2, -5}"
+    );
+  }
+
+  #[test]
+  fn many_guarded_rules_stay_distinct() {
+    assert_eq!(
+      interpret(
+        "Do[With[{i = i}, h[x_] /; x == i := i^2], {i, 300}]; \
+         {Length[DownValues[h]], h[17], h[300], h[301]}"
+      )
+      .unwrap(),
+      "{300, 289, 90000, h[301]}"
+    );
+  }
 }
 
 mod constants_as_bound_symbols {

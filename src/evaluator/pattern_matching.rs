@@ -3069,6 +3069,19 @@ fn association_to_rules(rules: &Expr) -> Expr {
 /// [`canonicalize_pattern`]), so the AST, Flat and string-based replacement
 /// paths below all see the same pattern — a `HoldPattern[…]` left in place
 /// would make the string path compare against the wrapper.
+/// Whether `canonicalize_rules` would change anything: it rewrites only the
+/// patterns, so a rule's replacement — often a large value such as an
+/// NDSolve solution — is never walked.
+fn rules_need_canonicalization(rules: &Expr) -> bool {
+  match rules {
+    Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } => {
+      needs_canonicalization(pattern)
+    }
+    Expr::List(items) => items.iter().any(rules_need_canonicalization),
+    _ => false,
+  }
+}
+
 fn canonicalize_rules(rules: &Expr) -> Expr {
   match rules {
     Expr::Rule {
@@ -3091,10 +3104,22 @@ fn is_interpolating_function(e: &Expr) -> bool {
 }
 
 fn contains_interpolating_function(e: &Expr) -> bool {
-  is_interpolating_function(e)
-    || crate::syntax::expr_children(e)
+  match e {
+    Expr::FunctionCall { name, args } => {
+      name == "InterpolatingFunction"
+        || args.iter().any(contains_interpolating_function)
+    }
+    // The bulk of a large evaluated expression (a table of numbers) is
+    // walked in place, without collecting each node's children first.
+    Expr::Integer(_)
+    | Expr::Real(_)
+    | Expr::String(_)
+    | Expr::Identifier(_) => false,
+    Expr::List(items) => items.iter().any(contains_interpolating_function),
+    _ => crate::syntax::expr_children(e)
       .into_iter()
-      .any(contains_interpolating_function)
+      .any(contains_interpolating_function),
+  }
 }
 
 /// Swap every `InterpolatingFunction[…]` in `e` for a placeholder symbol
@@ -3276,26 +3301,12 @@ pub fn apply_replace_all_ast(
   } else {
     rules
   };
-  // A held `a - b` is `Plus[a, Times[-1, b]]` (in a HoldPattern as well),
-  // so rules see that tree. An expression no rule changed comes back as
-  // written.
-  use crate::functions::expr_form::{
-    canonicalize_subtractions, contains_subtraction,
-  };
-  if contains_subtraction(expr) || contains_subtraction(rules) {
-    let canonical = canonicalize_subtractions(expr);
-    let rules = canonicalize_subtractions(rules);
-    let result = apply_replace_all_ast(&canonical, &rules)?;
-    return Ok(if expr_equal(&result, &canonical) {
-      expr.clone()
-    } else {
-      result
-    });
-  }
+  // The interpolations are shielded before anything else walks the
+  // expression and the rules, so the walks below skip their data.
   if !contains_interpolating_function(expr)
     && !contains_interpolating_function(rules)
   {
-    return apply_replace_all_ast_impl(expr, rules);
+    return apply_replace_all_canonical(expr, rules);
   }
   let held = RefCell::new(Vec::new());
   let shielded_expr = if rules_reach_interpolation_data(rules) {
@@ -3304,8 +3315,31 @@ pub fn apply_replace_all_ast(
     shield_interpolating_functions(expr, &held)
   };
   let shielded_rules = shield_rule_values(rules, &held);
-  let result = apply_replace_all_ast_impl(&shielded_expr, &shielded_rules)?;
+  let result = apply_replace_all_canonical(&shielded_expr, &shielded_rules)?;
   Ok(restore_interpolating_functions(&result, &held.borrow()))
+}
+
+/// `expr /. rules` once a held `a - b` is `Plus[a, Times[-1, b]]` (in a
+/// HoldPattern as well), so rules see that tree. An expression no rule
+/// changed comes back as written.
+fn apply_replace_all_canonical(
+  expr: &Expr,
+  rules: &Expr,
+) -> Result<Expr, InterpreterError> {
+  use crate::functions::expr_form::{
+    canonicalize_subtractions, contains_subtraction,
+  };
+  if contains_subtraction(expr) || contains_subtraction(rules) {
+    let canonical = canonicalize_subtractions(expr);
+    let rules = canonicalize_subtractions(rules);
+    let result = apply_replace_all_ast_impl(&canonical, &rules)?;
+    return Ok(if expr_equal(&result, &canonical) {
+      expr.clone()
+    } else {
+      result
+    });
+  }
+  apply_replace_all_ast_impl(expr, rules)
 }
 
 fn apply_replace_all_ast_impl(
@@ -3320,7 +3354,7 @@ fn apply_replace_all_ast_impl(
     rules
   };
   let canonical;
-  let rules = if needs_canonicalization(rules) {
+  let rules = if rules_need_canonicalization(rules) {
     canonical = canonicalize_rules(rules);
     &canonical
   } else {

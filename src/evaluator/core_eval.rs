@@ -2039,7 +2039,9 @@ fn evaluate_expr_to_expr_uncached(
     // happens each time the object is looked up or substituted.
     Expr::FunctionCall { name, args }
       if name == "InterpolatingFunction"
-        && (2..=4).contains(&args.len())
+        && ((2..=4).contains(&args.len())
+          || crate::functions::ode_ast::periodic_interpolation_base(args)
+            .is_some())
         && matches!(args[0], Expr::List(_)) =>
     {
       Ok(expr.clone())
@@ -3874,13 +3876,18 @@ fn evaluate_expr_to_expr_uncached(
               matches!(p, Expr::Integer(_) | Expr::Real(_) | Expr::String(_))
             })
           {
-            let applied = ENV.with(|e| match e.borrow().get(name) {
+            let applied = ENV.with(|e| {
+              match e.borrow().get(name) {
               Some(StoredValue::ExprVal(Expr::FunctionCall {
                 name: head,
                 args: func_args,
               }))
                 if head == "InterpolatingFunction"
-                  && (2..=4).contains(&func_args.len()) =>
+                  && ((2..=4).contains(&func_args.len())
+                    || crate::functions::ode_ast::periodic_interpolation_base(
+                      func_args,
+                    )
+                    .is_some()) =>
               {
                 Some(
                   crate::functions::ode_ast::evaluate_interpolating_function(
@@ -3889,6 +3896,7 @@ fn evaluate_expr_to_expr_uncached(
                 )
               }
               _ => None,
+            }
             });
             if let Some(result) = applied {
               return result;
