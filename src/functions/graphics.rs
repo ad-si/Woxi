@@ -70378,6 +70378,27 @@ fn discrete_choice_label_runs(expr: &Expr) -> Vec<LabelRun> {
   }
 }
 
+/// Whether a box tree holds a box that lays out on more than one line
+/// (a stacked fraction, a radical, or an over/under script).
+fn contains_stacked_box(boxes: &Expr) -> bool {
+  match boxes {
+    Expr::FunctionCall { name, args } => {
+      matches!(
+        name.as_str(),
+        "FractionBox"
+          | "SqrtBox"
+          | "RadicalBox"
+          | "OverscriptBox"
+          | "UnderscriptBox"
+          | "UnderoverscriptBox"
+          | "GridBox"
+      ) || args.iter().any(contains_stacked_box)
+    }
+    Expr::List(items) => items.iter().any(contains_stacked_box),
+    _ => false,
+  }
+}
+
 /// Heads that arrange or annotate *text*, so a label built from them is
 /// rendered by `manipulate_label_runs` rather than as a graphical icon.
 fn is_text_layout_head(name: &str) -> bool {
@@ -70650,6 +70671,21 @@ fn discrete_choice_label_svg(label: &Expr) -> Option<String> {
     // typeset as a picture with a real lowered script, the way Wolfram
     // draws it.
     _ if label_has_unmapped_subscript(label) => form_box_svg(label),
+    // A label written directly as boxes (`DisplayForm[FractionBox[…, …]]`,
+    // `RawBoxes[SqrtBox[…]]`) whose boxes stack — a fraction bar, a
+    // radical, an over/under script — cannot be written on one line of
+    // button text without losing that structure, so it is typeset as a
+    // picture the way the FrontEnd draws it.
+    Expr::FunctionCall { name, args }
+      if is_box_display_wrapper(name, args)
+        && contains_stacked_box(&box_display_content(name, args)) =>
+    {
+      let boxes = box_display_content(name, args);
+      let boxes = crate::strip_number_precision_markers(&boxes);
+      let layout = layout_box(&boxes, 14.0);
+      (layout.width > 0.0 && layout.height > 0.0)
+        .then(|| layout_to_svg_on_text_axis(&layout, 14.0))
+    }
     // Text layout heads never become icons: `Column[{"…", "…"}]` has no
     // graphical meaning, and evaluating it only yields the typeset echo of
     // its own source — which would put the label's InputForm on the button.
