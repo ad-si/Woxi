@@ -10825,7 +10825,12 @@ fn array_plot_ast_inset(
   if !data_reversed {
     raster_rows.reverse();
   }
-  let mut raster_args = vec![Expr::List(raster_rows.into()), rect];
+  // The raster can hold millions of cells. Shared storage makes the many
+  // copies of the finished graphic (display passes, `%`, `Part`) O(1)
+  // instead of deep copies of the whole matrix.
+  let mut raster_list: crate::expr_list::ExprList = raster_rows.into();
+  raster_list.share();
+  let mut raster_args = vec![Expr::List(raster_list), rect];
   if scalar_raster {
     raster_args.push(Expr::List(
       vec![

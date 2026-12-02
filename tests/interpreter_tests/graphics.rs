@@ -88429,3 +88429,78 @@ mod recorded_button_pauses {
     assert!(started.elapsed() >= std::time::Duration::from_millis(200));
   }
 }
+
+// As part of a scheduled QA routine, Woxi Studio was tested against a
+// randomly sampled Wolfram Demonstration notebook (a Manipulate tiling a
+// 2D cellular automaton into a large ArrayPlot). At its largest settings the
+// plot held a ~900 x 900 `Raster` of RGB triples, and every display pass of
+// the Studio deep-copied those millions of nodes, so each slider move took
+// seconds. The raster now lives in shared list storage, making copies of the
+// finished graphic O(1). This is a self-authored, construct-equivalent
+// example.
+mod array_plot_raster_is_shared {
+  use super::*;
+  use woxi::syntax::Expr;
+
+  /// The `Raster[…]` call inside a rendered graphic's symbolic structure.
+  fn find_raster(expr: &Expr) -> Option<&Expr> {
+    match expr {
+      Expr::FunctionCall { name, .. } if name == "Raster" => Some(expr),
+      Expr::FunctionCall { args, .. } | Expr::List(args) => {
+        args.iter().find_map(find_raster)
+      }
+      Expr::Graphics { structure, .. } => {
+        structure.as_deref().and_then(find_raster)
+      }
+      _ => None,
+    }
+  }
+
+  #[test]
+  fn color_rules_raster_rows_share_storage() {
+    clear_state();
+    let plot = woxi::interpret_to_expr(
+      "ArrayPlot[ArrayFlatten[Table[{{0, 1}, {1, 0}}, {3}, {3}]], \
+       ColorRules -> {0 -> Purple, 1 -> Red}, Frame -> False]",
+    )
+    .unwrap();
+    let Some(Expr::FunctionCall { args, .. }) = find_raster(&plot) else {
+      panic!("no Raster in {plot:?}");
+    };
+    let Expr::List(rows) = &args[0] else {
+      panic!("raster data is not a list: {:?}", args[0]);
+    };
+    assert_eq!(rows.len(), 6);
+    assert!(rows.is_shared(), "the raster rows are copied deeply");
+  }
+
+  #[test]
+  fn scalar_raster_rows_share_storage() {
+    clear_state();
+    let plot =
+      woxi::interpret_to_expr("ArrayPlot[{{0, 1, 2}, {2, 1, 0}}]").unwrap();
+    let Some(Expr::FunctionCall { args, .. }) = find_raster(&plot) else {
+      panic!("no Raster in {plot:?}");
+    };
+    let Expr::List(rows) = &args[0] else {
+      panic!("raster data is not a list: {:?}", args[0]);
+    };
+    assert!(rows.is_shared(), "the raster rows are copied deeply");
+  }
+
+  // Sharing is invisible to the language: the plot's content reads and
+  // updates like any list.
+  #[test]
+  fn shared_raster_still_reads_and_updates() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "g = First[ArrayPlot[{{0, 1}, {1, 0}}, \
+         ColorRules -> {0 -> White, 1 -> Black}]]; \
+         h = g; h[[1, 1, 1]] = {1, 0, 0}; {g[[1, 1, 1]], h[[1, 1, 1]]}"
+      )
+      .unwrap(),
+      "{{0., 0., 0.}, {1, 0, 0}}"
+    );
+  }
+}
