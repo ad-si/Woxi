@@ -739,6 +739,12 @@ fn join_outline_pieces(
 /// band it is widened by plus half the hairline it is stroked with.
 const OUTLINE_HALO_PX: f64 = 0.75;
 
+/// How many cells along each side the screen grid of `line_draw_bounds`
+/// has for a scene of `faces` triangles: about one face per cell.
+fn line_draw_grid_cells(faces: usize) -> usize {
+  ((faces as f64).sqrt() as usize).clamp(8, 512)
+}
+
 /// For each piece `segs[k]`: the slot `line_draw_slots` describes, and the
 /// index of the first triangle that covers the piece on screen and lies in
 /// front of it. That first face is only looked for when `owners` gives
@@ -758,8 +764,12 @@ fn line_draw_bounds(
     return vec![(0, usize::MAX); segs.len()];
   }
   // The screen grid that narrows down the faces near a point: finer for a
-  // crowded scene, so a cell does not hold thousands of faces.
-  let cells = ((tris.len() as f64).sqrt() as usize).clamp(64, 512);
+  // crowded scene, so a cell does not hold thousands of faces, and coarse
+  // for a small one. The grid only picks the candidates every test below
+  // still checks, so its resolution never changes the result — but a fine
+  // grid over a few hundred faces made each face fill, and each outline
+  // edge scan, hundreds of cells, a fifth of the time drawing one picture.
+  let cells = line_draw_grid_cells(tris.len());
   let toward_viewer = camera.toward_viewer_fn();
   let frame = camera.view_frame();
   let (mut lo, mut hi) = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
@@ -777,17 +787,26 @@ fn line_draw_bounds(
       (((y - lo.1) / h) as isize).clamp(0, cells as isize - 1) as usize,
     )
   };
+  // A face counts as covering a point within a hair (about a pixel) of
+  // it: the hairline every face is stroked with reaches that far, so a
+  // line along a face's edge (a mesh line on a surface) must still be
+  // drawn after it.
+  let margin = 0.002 * (hi.0 - lo.0).max(hi.1 - lo.1);
+  // Each face is filed under every cell its outline reaches, widened by
+  // the farthest any test below looks past it: the reach of its fill
+  // (`halo`) or the hair a covered point may lie outside it (`margin`).
+  let reach = halo.max(margin);
   let mut grid: Vec<Vec<usize>> = vec![Vec::new(); cells * cells];
   for (k, t) in tris.iter().enumerate() {
     let xs = t.projected.map(|p| p.0);
     let ys = t.projected.map(|p| p.1);
     let (c0, r0) = cell(
-      xs.iter().copied().fold(f64::MAX, f64::min) - halo,
-      ys.iter().copied().fold(f64::MAX, f64::min) - halo,
+      xs.iter().copied().fold(f64::MAX, f64::min) - reach,
+      ys.iter().copied().fold(f64::MAX, f64::min) - reach,
     );
     let (c1, r1) = cell(
-      xs.iter().copied().fold(f64::MIN, f64::max) + halo,
-      ys.iter().copied().fold(f64::MIN, f64::max) + halo,
+      xs.iter().copied().fold(f64::MIN, f64::max) + reach,
+      ys.iter().copied().fold(f64::MIN, f64::max) + reach,
     );
     for r in r0..=r1 {
       for c in c0..=c1 {
@@ -795,11 +814,6 @@ fn line_draw_bounds(
       }
     }
   }
-  // A face counts as covering a point within a hair (about a pixel) of
-  // it: the hairline every face is stroked with reaches that far, so a
-  // line along a face's edge (a mesh line on a surface) must still be
-  // drawn after it.
-  let margin = 0.002 * (hi.0 - lo.0).max(hi.1 - lo.1);
   // How far inside the triangle a point lies on screen (negative outside).
   let depth_inside = |t: &[(f64, f64); 3], (x, y): (f64, f64)| {
     let side = |a: (f64, f64), b: (f64, f64)| {
