@@ -4344,6 +4344,279 @@ mod directory_name {
       "a/"
     );
   }
+
+  fn dir(code: &str) -> String {
+    interpret(&format!("ToString[{code}, InputForm]")).unwrap()
+  }
+
+  // Regression for #3398: a backslash path (what `$InputFileName` holds on
+  // Windows) gave "", so packages locating themselves via
+  // `DirectoryName[$InputFileName]` (e.g. Rubi) never found their files.
+  #[test]
+  fn windows_backslash_path() {
+    assert_eq!(
+      dir(
+        r#"DirectoryName["C:\\Users\\me\\a.m", OperatingSystem -> "Windows"]"#
+      ),
+      r#""C:\\Users\\me\\""#
+    );
+    assert_eq!(
+      dir(
+        r#"DirectoryName["C:\\Users\\me\\a.m", 2, OperatingSystem -> "Windows"]"#
+      ),
+      r#""C:\\Users\\""#
+    );
+  }
+
+  #[test]
+  fn windows_normalizes_mixed_separators() {
+    for (path, expected) in [
+      (r#""C:/Users/me/a.m""#, r#""C:\\Users\\me\\""#),
+      (r#""C:\\Users/me\\a.m""#, r#""C:\\Users\\me\\""#),
+      (r#""a/b""#, r#""a\\""#),
+      (r#""a\\\\b\\c""#, r#""a\\b\\""#),
+    ] {
+      assert_eq!(
+        dir(&format!(
+          r#"DirectoryName[{path}, OperatingSystem -> "Windows"]"#
+        )),
+        expected,
+        "{path}"
+      );
+    }
+  }
+
+  #[test]
+  fn windows_option_as_list() {
+    assert_eq!(
+      dir(r#"DirectoryName["a/b", {OperatingSystem -> "Windows"}]"#),
+      r#""a\\""#
+    );
+  }
+
+  #[test]
+  fn windows_drive_roots() {
+    for (path, n, expected) in [
+      (r#""C:\\a""#, 1, r#""C:\\""#),
+      (r#""C:\\""#, 1, r#""""#),
+      (r#""C:""#, 1, r#""""#),
+      (r#""C:\\\\a""#, 1, r#""C:\\\\""#),
+      (r#""C:\\\\a\\b""#, 1, r#""C:\\a\\""#),
+      (r#""C:\\\\a\\b""#, 2, r#""C:\\\\""#),
+    ] {
+      assert_eq!(
+        dir(&format!(
+          r#"DirectoryName[{path}, {n}, OperatingSystem -> "Windows"]"#
+        )),
+        expected,
+        "{path}, {n}"
+      );
+    }
+  }
+
+  #[test]
+  fn windows_unc_root_is_kept() {
+    for (path, n, expected) in [
+      (r#""\\\\srv\\share\\a\\b""#, 1, r#""\\\\srv\\share\\a\\""#),
+      (r#""\\\\srv\\share\\a\\b""#, 2, r#""\\\\srv\\share\\""#),
+      (r#""\\\\srv\\share\\a""#, 2, r#""""#),
+      (r#""\\\\srv\\share""#, 1, r#""""#),
+      // Forward slashes or a third backslash do not make a UNC root.
+      (r#""\\\\srv/share/a""#, 1, r#""\\srv\\share\\""#),
+      (r#""\\\\\\a\\b""#, 2, r#""\\\\""#),
+    ] {
+      assert_eq!(
+        dir(&format!(
+          r#"DirectoryName[{path}, {n}, OperatingSystem -> "Windows"]"#
+        )),
+        expected,
+        "{path}, {n}"
+      );
+    }
+  }
+
+  #[test]
+  fn unix_keeps_backslashes() {
+    assert_eq!(
+      dir(r#"DirectoryName["C:\\Users\\me\\a.m", OperatingSystem -> "Unix"]"#),
+      r#""""#
+    );
+  }
+
+  #[test]
+  fn separator_runs() {
+    for (path, n, expected) in [
+      ("a//b/c", 1, "a/b/"),
+      ("//a/b//c", 1, "/a/b/"),
+      ("/a//b", 2, "/a/"),
+      ("a//b", 2, "a/"),
+      ("//a", 1, "//"),
+      ("///a", 1, "//"),
+      ("//a", 2, "/"),
+      ("//a/b", 2, "//"),
+      ("x//", 1, ""),
+      ("x///", 1, "x/"),
+      ("/x//", 1, "/"),
+      ("//", 1, ""),
+      ("///", 1, "/"),
+      ("/////", 1, "//"),
+    ] {
+      assert_eq!(
+        dir(&format!(
+          r#"DirectoryName["{path}", {n}, OperatingSystem -> "Unix"]"#
+        )),
+        format!("\"{expected}\""),
+        "{path}, {n}"
+      );
+    }
+  }
+
+  #[test]
+  fn file_wrapper() {
+    assert_eq!(dir(r#"DirectoryName[File["a/b/c"]]"#), r#""a/b/""#);
+  }
+
+  #[test]
+  fn non_string_path() {
+    let r = interpret_with_stdout("DirectoryName[x]").unwrap();
+    assert_eq!(r.result, "DirectoryName[x]");
+    assert_eq!(
+      r.warnings,
+      vec![
+        "DirectoryName::string: String expected at position 1 in DirectoryName[x]."
+      ]
+    );
+  }
+
+  #[test]
+  fn invalid_level() {
+    for level in ["0", "-1", "x", "1.5", "2^70"] {
+      let r =
+        interpret_with_stdout(&format!(r#"DirectoryName["a/b", {level}]"#))
+          .unwrap();
+      assert!(r.result.starts_with("DirectoryName[a/b, "), "{level}");
+      assert!(
+        r.warnings.iter().any(|w| w.starts_with(
+          "DirectoryName::intpm: Positive machine-sized integer expected at \
+           position 2 in DirectoryName[a/b, "
+        )),
+        "{level}: {:?}",
+        r.warnings
+      );
+    }
+  }
+
+  #[test]
+  fn unknown_operating_system_keeps_host_separator() {
+    let r = interpret_with_stdout(
+      r#"DirectoryName["a/b/c", OperatingSystem -> "Foo"]"#,
+    )
+    .unwrap();
+    assert_eq!(r.result, "a/b/");
+    assert_eq!(
+      r.warnings,
+      vec![
+        "DirectoryName::ostype: The value of the option OperatingSystem -> \
+         Foo must be one of \"MacOSX\", \"Windows\" or \"Unix\"."
+      ]
+    );
+  }
+
+  #[test]
+  fn unknown_option() {
+    let r = interpret_with_stdout(r#"DirectoryName["a/b", Foo -> 1]"#).unwrap();
+    assert_eq!(r.result, "DirectoryName[a/b, Foo -> 1]");
+    assert_eq!(
+      r.warnings,
+      vec![
+        "DirectoryName::optx: Unknown option Foo in DirectoryName[a/b, Foo -> 1]."
+      ]
+    );
+  }
+
+  #[test]
+  fn surplus_argument_is_nonopt() {
+    let r = interpret_with_stdout(r#"DirectoryName["a/b", 1, 2]"#).unwrap();
+    assert_eq!(r.result, "DirectoryName[a/b, 1, 2]");
+    assert_eq!(
+      r.warnings,
+      vec![
+        "DirectoryName::nonopt: Options expected (instead of 2) beyond \
+         position 2 in DirectoryName[a/b, 1, 2]. An option must be a rule or \
+         a list of rules."
+      ]
+    );
+  }
+}
+
+// A function that takes options reads a surplus argument as a malformed
+// option (`nonopt`), naming the last non-option argument and the number
+// of positional arguments it takes, as wolframscript does.
+mod surplus_argument_nonopt {
+  use super::*;
+
+  fn first_warning(code: &str) -> String {
+    interpret_with_stdout(code)
+      .unwrap()
+      .warnings
+      .first()
+      .cloned()
+      .unwrap_or_default()
+  }
+
+  #[test]
+  fn reports_position_and_culprit() {
+    for (code, expected) in [
+      (
+        "Dimensions[{1}, 1, 2]",
+        "Dimensions::nonopt: Options expected (instead of 2) beyond position \
+         2 in Dimensions[{1}, 1, 2].",
+      ),
+      (
+        "Total[{1}, 1, Method -> 1, 2]",
+        "Total::nonopt: Options expected (instead of 2) beyond position 2 \
+         in Total[{1}, 1, Method -> 1, 2].",
+      ),
+      (
+        r#"FileNameSplit["a", 1, 2]"#,
+        "FileNameSplit::nonopt: Options expected (instead of 2) beyond \
+         position 1 in FileNameSplit[a, 1, 2].",
+      ),
+      (
+        r#"FileNameTake["a", 1, 2]"#,
+        "FileNameTake::nonopt: Options expected (instead of 2) beyond \
+         position 2 in FileNameTake[a, 1, 2].",
+      ),
+      (
+        r#"FileNameDepth["a", 1]"#,
+        "FileNameDepth::nonopt: Options expected (instead of 1) beyond \
+         position 1 in FileNameDepth[a, 1].",
+      ),
+    ] {
+      assert!(
+        first_warning(code).starts_with(expected),
+        "{code}: {}",
+        first_warning(code)
+      );
+    }
+  }
+
+  #[test]
+  fn some_functions_count_arguments_first() {
+    assert!(first_warning("Replace[1, 2, 3, 4, 5]").starts_with(
+      "Replace::argb: Replace called with 5 arguments; between 1 and 4 \
+         arguments are expected."
+    ));
+  }
+
+  #[test]
+  fn options_still_accepted() {
+    assert_eq!(
+      interpret(r#"FileNameSplit["a\\b", OperatingSystem -> "Windows"]"#)
+        .unwrap(),
+      "{a, b}"
+    );
+  }
 }
 
 mod file_name_join {
