@@ -941,6 +941,36 @@ mod simplify {
   use super::*;
 
   #[test]
+  fn list_never_equals_a_numeric_scalar() {
+    for (code, expected) in [
+      ("Simplify[{1, 2} == 3]", "False"),
+      ("Simplify[3 == {1, 2}]", "False"),
+      ("Simplify[{1.5, 2} == Infinity]", "False"),
+      ("FullSimplify[{a, b} == -Infinity]", "False"),
+      ("Simplify[{1, 2} != Pi]", "True"),
+      ("Simplify[{a, b} == c]", "{a, b} == c"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn if_takes_the_branch_its_simplified_condition_decides() {
+    for (code, expected) in [
+      ("Simplify[If[{1, 2} == 3, a, b]]", "b"),
+      ("Simplify[If[{1, 2} != 3, a, b]]", "a"),
+      ("Simplify[If[{1, 2} == 3, a]]", "Null"),
+      (
+        "r = {2.5, 3}; FullSimplify[{If[r == Infinity, 1 == 0, x == r[[1]]]}]",
+        "{x == 2.5}",
+      ),
+      ("Simplify[If[c, a, b]]", "If[c, a, b]"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
   fn common_radicals_are_extracted_inside_quotients() {
     for (code, expected) in [
       (
