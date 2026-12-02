@@ -89086,6 +89086,93 @@ mod recorded_button_pauses {
   }
 }
 
+mod traditional_form_style_and_plus_minus {
+  use super::*;
+
+  /// `TraditionalForm[Style[s, size]]` sets `s` in TraditionalForm at the
+  /// style's size, just like `Style[TraditionalForm[s], size]`: a string
+  /// holding inline `\!\(\*SubscriptBox[…]\)` code draws its typeset boxes
+  /// instead of the literal box source.
+  #[test]
+  fn graphics_text_traditional_form_of_styled_box_string() {
+    for (label, base, sub) in [
+      (r#""\!\(\*SubscriptBox[\(\[Tau]\), \(max\)]\)""#, "τ", "max"),
+      (r#""\!\(\*SubscriptBox[\(\[Sigma]\), \(y\)]\)""#, "σ", "y"),
+    ] {
+      let svg = export_svg(&format!(
+        "Graphics[{{Text[TraditionalForm[Style[{label}, 12]], {{0, 0}}]}}]"
+      ));
+      assert!(!svg.contains("SubscriptBox"), "{label}: {svg}");
+      assert!(svg.contains("font-size=\"12\""), "{label}: {svg}");
+      assert!(
+        svg.contains(&format!("font-style=\"italic\">{base}</tspan>")),
+        "{label}: {svg}"
+      );
+      assert!(
+        svg.contains(&format!("font-size=\"75%\">{sub}</tspan>")),
+        "{label}: {svg}"
+      );
+    }
+  }
+
+  /// The form moves inside the style for any content, so the style's size
+  /// and color reach a typeset expression too.
+  #[test]
+  fn graphics_text_traditional_form_of_styled_expression() {
+    let pushed = export_svg(
+      "Graphics[{Text[TraditionalForm[Style[x + y, 12, Red]], {0, 0}]}]",
+    );
+    let direct = export_svg(
+      "Graphics[{Text[Style[TraditionalForm[x + y], 12, Red], {0, 0}]}]",
+    );
+    assert_eq!(pushed, direct);
+    assert!(pushed.contains("font-size=\"12\""), "{pushed}");
+    assert!(pushed.contains("fill=\"rgb(255,0,0)\""), "{pushed}");
+  }
+
+  /// A typeset `PlusMinus[a]` / `MinusPlus[a]` (a Grid cell) shows its sign
+  /// before the operand, `±a`, not the `PlusMinus[a]` source; a sum operand
+  /// is bracketed.
+  #[test]
+  fn grid_cell_prefix_plus_minus() {
+    for (cell, expected) in [
+      ("PlusMinus[3]", "±3"),
+      ("MinusPlus[x]", "∓x"),
+      ("PlusMinus[a + b]", "±(a + b)"),
+      (
+        r#"PlusMinus[AccountingForm[11.23, {4, 1}, NumberSigns -> {"", ""}, NumberPadding -> {"0", "0"}, SignPadding -> True]]"#,
+        "±011.2",
+      ),
+    ] {
+      let svg = export_svg(&format!("Grid[{{{{{cell}}}}}]"));
+      let text = svg_text_content(&svg);
+      assert_eq!(text.trim(), expected, "{cell}: {svg}");
+    }
+  }
+
+  /// A Manipulate caption that sets `TraditionalForm` matrices beside other
+  /// items (`Row[{Text[TraditionalForm[HoldForm[m]]], " = ",
+  /// Dynamic[TraditionalForm[n]]}]` under a `Style`) is typeset as a picture
+  /// of parenthesized grids, not flattened into `{{…}, {…}}` text runs.
+  #[test]
+  fn manipulate_caption_with_traditional_matrices_is_a_picture() {
+    use woxi::functions::graphics::{DisplayNode, build_manipulate_display};
+    let bindings = vec![("p".to_string(), "2.5".to_string())];
+    let node = build_manipulate_display(
+      "Style[Row[{Text[TraditionalForm[HoldForm[{{Subscript[a, x], b}, {c, d}}]]], \
+       \" = \", Dynamic[TraditionalForm[{{p, 1.}, {2., p}}]]}], 11]",
+      &bindings,
+    );
+    match node {
+      DisplayNode::Static { svg: Some(svg), .. } => {
+        assert!(!svg.contains("{{"), "{svg}");
+        assert!(svg.contains("2.5"), "the live value is shown: {svg}");
+      }
+      other => panic!("expected a typeset picture, got {other:?}"),
+    }
+  }
+}
+
 /// A plot label typesetting a negated product led by a sum negates the
 /// whole parenthesized product, as the front end draws it.
 #[test]
