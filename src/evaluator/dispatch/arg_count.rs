@@ -35,6 +35,8 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
   match name {
     "Abs" => Some((1, 1)),
     "AbortProtect" => Some((1, 1)),
+    "TimeConstrained" => Some((2, 3)),
+    "MemoryConstrained" => Some((2, 3)),
     "PreemptProtect" => Some((1, 1)),
     "AbsArg" => Some((1, 1)),
     "Accumulate" => Some((1, 1)),

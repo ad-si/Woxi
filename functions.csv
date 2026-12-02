@@ -1222,7 +1222,7 @@ CosIntegral,"Cosine integral Ci(z)",✅,pure,2.0,1178
 VertexRenderingFunction,"Option giving the function that draws each vertex of a graph plot",✅,none,6.0,1179
 GeoListPlot,"",🚫,,10.0,1180
 Volume,"Volume (3-dimensional measure) of a solid region",✅,pure,2.0,1180
-TimeConstrained,"Runs computation with time limit (no-op in Woxi)",✅,effectful,1.0,1182
+TimeConstrained,"Evaluates an expression with a time limit and aborts it when the limit runs out",✅,effectful,1.0,1182
 VectorStyle,"Option for the style of vectors in vector plots",✅,none,7.0,1182
 Monitor,"Evaluates an expression and returns it — the monitored display needs a front end so only FrontEndObject::notavail is reported",✅,effectful,6.0,1183
 ImagePad,"Pads an image on each side with a constant fill or edge extension",✅,pure,7.0,1184
@@ -2480,7 +2480,7 @@ SelectedCells,"",🚫,,10.0,2468
 CellID,"",🚫,,6.0,2469
 FormulaData,"",🚫,,10.0,2473
 GaugeLabels,"",🚫,,9.0,2473
-MemoryConstrained,"Symbol for memory-constrained evaluation",✅,pure,1.0,2473
+MemoryConstrained,"Evaluates an expression with a memory budget and aborts it when the budget is exceeded",✅,effectful,1.0,2473
 PrincipalComponents,"gives the principal component scores of a data matrix",✅,none,8.0,2473
 NMinValue,"Numerical minimum value of a function",✅,none,7.0,2475
 ScreenStyleEnvironment,"",🚫,,3.0,2475
@@ -6093,7 +6093,7 @@ TickLabels,"",,,12.3,
 TickLengths,"",,,12.3,
 TickPositions,"",,,12.3,
 TimeDistribution,"",,,14.1,
-TimeRemaining,"Returns the time remaining in a TimeConstrained evaluation",✅,contextual,12.1,
+TimeRemaining,"Returns the seconds left before the innermost TimeConstrained limit runs out",✅,contextual,12.1,
 TimeSeriesModel,"",🚫,,10.0,
 TimeSystem,"",,,13.0,
 TimeSystemConvert,"",,,13.0,

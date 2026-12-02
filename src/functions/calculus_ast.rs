@@ -3374,6 +3374,7 @@ fn elliptic_parameter_derivative(
 }
 
 fn differentiate(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
+  crate::evaluator::check_limits()?;
   match expr {
     // Constants
     Expr::Integer(_) | Expr::Real(_) | Expr::Constant(_) => {
@@ -6745,15 +6746,14 @@ fn try_integrate_tan_cot_power(
 }
 
 fn try_integrate_trig_power(base: &Expr, n: i128, var: &str) -> Option<Expr> {
+  use crate::functions::math_ast::binomial_coeff_big;
+  use num_bigint::BigInt;
   if n < 3 {
     return None;
   }
-  // Bail out for huge powers (e.g. Sin[x]^1000): the Chebyshev expansion
-  // would generate `n/2` binomial-coefficient products that overflow
-  // i128 long before we can build them. Without this guard `binomial`
-  // panics and any caller wrapped in TimeConstrained tears the kernel
-  // down. ~85 is the largest n where C(n, n/2) still fits in i128.
-  if n > 85 {
+  // The expansion has about n/2 terms; past this the result is too big to
+  // be of use (and the exponent would not fit the shifts below).
+  if n > 100_000 {
     return None;
   }
   let (name, arg) = match base {
@@ -6784,10 +6784,12 @@ fn try_integrate_trig_power(base: &Expr, n: i128, var: &str) -> Option<Expr> {
     };
     let terms: Vec<Expr> = (0..=m)
       .map(|k| {
-        let c = crate::functions::binomial_coeff(m, k)
-          * if k % 2 == 0 { 1 } else { -1 };
+        let c = binomial_coeff_big(m, k) * if k % 2 == 0 { 1 } else { -1 };
         times(vec![
-          crate::functions::math_ast::make_rational(c, 2 * k + 1),
+          crate::functions::math_ast::make_rational_expr(
+            &c,
+            &BigInt::from(2 * k + 1),
+          ),
           pow2(sine.clone(), Expr::Integer(2 * k + 1)),
         ])
       })
@@ -6814,18 +6816,19 @@ fn try_integrate_trig_power(base: &Expr, n: i128, var: &str) -> Option<Expr> {
 
   if !is_odd {
     // Constant term: C(n,m) / 2^n * x
-    let binom_mid = crate::functions::binomial_coeff(n, m);
-    let denom = 1i128 << n; // 2^n
-    let (const_num, const_den) = rat_reduce(binom_mid, denom);
-    let numer_term = if const_num == 1 {
+    let binom_mid = binomial_coeff_big(n, m);
+    let denom = BigInt::from(1) << n; // 2^n
+    let (const_num, const_den) =
+      crate::functions::math_ast::rat_reduce_bigint(&binom_mid, &denom);
+    let numer_term = if const_num == BigInt::from(1) {
       id_expr(var)
     } else {
-      times2(Expr::Integer(const_num), id_expr(var))
+      times2(bigint_to_expr(const_num), id_expr(var))
     };
-    let const_term = if const_den == 1 {
+    let const_term = if const_den == BigInt::from(1) {
       numer_term
     } else {
-      div2(numer_term, Expr::Integer(const_den))
+      div2(numer_term, bigint_to_expr(const_den))
     };
     terms.push(const_term);
   }
@@ -6837,7 +6840,7 @@ fn try_integrate_trig_power(base: &Expr, n: i128, var: &str) -> Option<Expr> {
   for k in 0..n - m {
     // n-m=m+1 for n odd, m for n even
     let freq = n - 2 * k; // always positive since k ≤ m and n=2m+1
-    let binom = crate::functions::binomial_coeff(n, k);
+    let binom = binomial_coeff_big(n, k);
 
     // Build the trig argument: freq * a * x
     let freq_arg = if matches!(&coeff, Expr::Integer(1)) {
@@ -6866,14 +6869,14 @@ fn try_integrate_trig_power(base: &Expr, n: i128, var: &str) -> Option<Expr> {
       call1(if is_sin && is_odd { "Cos" } else { "Sin" }, freq_arg);
 
     // Total coefficient: coeff_num / (freq * 4^m)
-    let power_2n = 1i128 << n; // 2^n
-    let denom = freq * power_2n; // freq * 2^n
-    let (num, den) = rat_reduce(coeff_num, denom);
+    let denom = BigInt::from(freq) << n; // freq * 2^n
+    let (num, den) =
+      crate::functions::math_ast::rat_reduce_bigint(&coeff_num, &denom);
 
     let term = if matches!(&coeff, Expr::Integer(1)) {
       make_fraction_term(num, den, integrated_trig)
     } else {
-      let den_expr = simplify(times2(Expr::Integer(den), coeff.clone()));
+      let den_expr = simplify(times2(bigint_to_expr(den), coeff.clone()));
       make_fraction_term_expr(num, den_expr, integrated_trig)
     };
     terms.push(term);
@@ -6889,36 +6892,47 @@ fn try_integrate_trig_power(base: &Expr, n: i128, var: &str) -> Option<Expr> {
 }
 
 /// Build a term: (num/den) * expr, simplified
-fn make_fraction_term(num: i128, den: i128, expr: Expr) -> Expr {
-  if den == 1 {
-    if num == 1 {
+fn make_fraction_term(
+  num: num_bigint::BigInt,
+  den: num_bigint::BigInt,
+  expr: Expr,
+) -> Expr {
+  use num_traits::{One, Signed};
+  let int = |n: num_bigint::BigInt| bigint_to_expr(n);
+  if den.is_one() {
+    if num.is_one() {
       expr
-    } else if num == -1 {
+    } else if (-&num).is_one() {
       neg1(expr)
     } else {
-      times2(Expr::Integer(num), expr)
+      times2(int(num), expr)
     }
-  } else if num == 1 {
-    div2(expr, Expr::Integer(den))
-  } else if num == -1 {
+  } else if num.is_one() {
+    div2(expr, int(den))
+  } else if (-&num).is_one() {
     // -(expr/den) so plus_ast displays as "- expr/den"
-    neg1(div2(expr, Expr::Integer(den)))
-  } else if num < 0 {
+    neg1(div2(expr, int(den)))
+  } else if num.is_negative() {
     // -(|num|*expr/den) so plus_ast displays as "- num*expr/den"
-    neg1(div2(times2(Expr::Integer(-num), expr), Expr::Integer(den)))
+    neg1(div2(times2(int(-num), expr), int(den)))
   } else {
-    div2(times2(Expr::Integer(num), expr), Expr::Integer(den))
+    div2(times2(int(num), expr), int(den))
   }
 }
 
 /// Build a term: (num/den_expr) * expr, simplified
-fn make_fraction_term_expr(num: i128, den_expr: Expr, expr: Expr) -> Expr {
-  let num_expr = if num == 1 {
+fn make_fraction_term_expr(
+  num: num_bigint::BigInt,
+  den_expr: Expr,
+  expr: Expr,
+) -> Expr {
+  use num_traits::One;
+  let num_expr = if num.is_one() {
     expr
-  } else if num == -1 {
+  } else if (-&num).is_one() {
     neg1(expr)
   } else {
-    times2(Expr::Integer(num), expr)
+    times2(bigint_to_expr(num), expr)
   };
   div2(num_expr, den_expr)
 }

@@ -516,51 +516,33 @@ pub fn dispatch_complex_and_special(
       return Some(Ok(args[0].clone()));
     }
 
-    // TimeConstrained[body, t] / TimeConstrained[body, t, fallback]
-    // Woxi cannot interrupt a running evaluation, but we can still
-    // detect an after-the-fact overshoot: evaluate the body, then
-    // compare the wall-clock duration to the requested limit. If the
-    // body overshot, return the supplied fallback (3-arg form) or the
-    // sentinel symbol `$Aborted`. Returning the sentinel rather than
-    // raising the global Abort signal keeps subsequent CompoundExpression
-    // elements alive — wolframscript continues evaluating after a
-    // single TimeConstrained timeout.
-    //
-    // Additional heuristic for `Integrate[…];` bodies that finish under
-    // the limit only because Woxi already gave up (the result expression
-    // contains an unevaluated `Integrate[…]` call): treat the give-up
-    // as a timeout so a chained `TimeConstrained[Integrate[…], t,
-    // fallback]` returns the supplied fallback. wolframscript reaches
-    // the fallback by actually exhausting the budget; we'd otherwise
-    // return whatever the `;`-discarded body left behind.
     // MemoryConstrained[body, b] / MemoryConstrained[body, b, fallback]
-    // Woxi cannot intercept allocations as they happen, so we evaluate
-    // the body (HoldFirst) and then compare the result's ByteCount to
-    // the requested budget. On overshoot, return $Aborted (2-arg form)
-    // or the supplied fallback.
+    // evaluates `body`, aborting it once it has allocated more than `b`
+    // bytes beyond what was in use when it started; the result is then
+    // $Aborted, or the evaluated fallback. Only `body` and `fallback` stay
+    // held: the budget is evaluated first.
     "MemoryConstrained" if args.len() == 2 || args.len() == 3 => {
-      let limit = match &args[1] {
-        Expr::Real(f) => Some(*f as i128),
-        Expr::Integer(n) => Some(*n),
+      let limit = match crate::evaluator::evaluate_expr_to_expr(&args[1]) {
+        Ok(v) => v,
+        Err(e) => return Some(Err(e)),
+      };
+      let budget = match &limit {
+        Expr::Integer(n) if *n > 0 => i64::try_from(*n).ok(),
+        e if is_positive_infinity(e) => Some(i64::MAX),
         _ => None,
       };
-      let result = crate::evaluator::evaluate_expr_to_expr(&args[0]);
-      let exceeded = match (&result, limit) {
-        (Ok(r), Some(limit)) => {
-          let bc = crate::functions::predicate_ast::byte_count_ast(
-            std::slice::from_ref(r),
-          );
-          matches!(bc, Ok(Expr::Integer(n)) if n > limit)
-        }
-        _ => false,
+      let Some(budget) = budget else {
+        crate::emit_message(&format!(
+          "MemoryConstrained::ipnfm: Positive machine-sized integer or \
+           Infinity expected at position 2 in {}.",
+          expr_to_output(&unevaluated("MemoryConstrained", args))
+        ));
+        return Some(Ok(unevaluated("MemoryConstrained", args)));
       };
-      if exceeded {
-        if args.len() == 3 {
-          return Some(crate::evaluator::evaluate_expr_to_expr(&args[2]));
-        }
-        return Some(Ok(id_expr("$Aborted")));
-      }
-      return Some(result);
+      let (result, fired) = crate::evaluator::with_memory_limit(budget, || {
+        crate::evaluator::evaluate_expr_to_expr(&args[0])
+      });
+      return Some(constrained_result(result, fired, args.get(2)));
     }
     // Monitor[expr, mon] evaluates `expr` and returns it; the monitored
     // display is a front-end affair. Without one, wolframscript says so; a
@@ -600,46 +582,43 @@ pub fn dispatch_complex_and_special(
       );
       return Some(Ok(id_expr("$Failed")));
     }
+    // TimeConstrained[body, t] / TimeConstrained[body, t, fallback]
+    // evaluates `body`, aborting it once `t` seconds have passed; the
+    // result is then $Aborted, or the evaluated fallback. Only `body` and
+    // `fallback` stay held: the time limit is evaluated first.
     "TimeConstrained" if args.len() == 2 || args.len() == 3 => {
-      let limit_secs = match &args[1] {
-        Expr::Real(f) => Some(*f),
-        Expr::Integer(n) => Some(*n as f64),
-        _ => None,
+      let limit = match crate::evaluator::evaluate_expr_to_expr(&args[1]) {
+        Ok(v) => v,
+        Err(e) => return Some(Err(e)),
       };
-      let start = web_time::Instant::now();
-      let (result, fired) =
-        crate::evaluator::with_time_limit(limit_secs, || {
-          crate::evaluator::evaluate_expr_to_expr(&args[0])
-        });
-      if fired {
-        // The limit interrupted a Pause. A CheckAbort that absorbed the
-        // abort (PropagateAborts -> False) lets the body finish normally.
-        if matches!(result, Err(InterpreterError::Abort))
-          && crate::evaluator::timeout_abort_active(true)
-        {
-          if args.len() == 3 {
-            return Some(crate::evaluator::evaluate_expr_to_expr(&args[2]));
-          }
-          return Some(Ok(id_expr("$Aborted")));
-        }
-        return Some(result);
+      let secs = if is_positive_infinity(&limit) {
+        Some(f64::INFINITY)
+      } else {
+        crate::functions::math_ast::try_eval_to_f64(&limit)
+          .filter(|t| !t.is_nan())
+      };
+      let Some(secs) = secs else {
+        crate::emit_message(&format!(
+          "TimeConstrained::timspc: {} is not a valid time specification.",
+          expr_to_output(&limit)
+        ));
+        return Some(Ok(unevaluated("TimeConstrained", args)));
+      };
+      if secs <= 0.0 {
+        // The time is up before the body starts.
+        return Some(constrained_result(
+          Err(InterpreterError::Abort),
+          true,
+          args.get(2),
+        ));
       }
-      let elapsed = start.elapsed().as_secs_f64();
-      let mut overshot = matches!(limit_secs, Some(limit) if elapsed > limit);
-      if !overshot && contains_unevaluated_integrate(&args[0]) {
-        // Body had an `Integrate[…]` that Woxi couldn't simplify.
-        // Treat as a timeout so case 4528's chained TimeConstrained
-        // hits its fallback instead of returning the body's discarded
-        // (`;`-stripped) value.
-        overshot = true;
+      if secs == f64::INFINITY {
+        return Some(crate::evaluator::evaluate_expr_to_expr(&args[0]));
       }
-      if overshot {
-        if args.len() == 3 {
-          return Some(crate::evaluator::evaluate_expr_to_expr(&args[2]));
-        }
-        return Some(Ok(id_expr("$Aborted")));
-      }
-      return Some(result);
+      let (result, fired) = crate::evaluator::with_time_limit(secs, || {
+        crate::evaluator::evaluate_expr_to_expr(&args[0])
+      });
+      return Some(constrained_result(result, fired, args.get(2)));
     }
     // Information[symbol] or Information[symbol, LongForm -> True]
     // `?symbol` parses as Information[Unevaluated[symbol], LongForm -> False]
@@ -20146,25 +20125,35 @@ fn expr_contains_imag(expr: &Expr) -> bool {
   }
 }
 
-/// `true` if `expr` contains an `Integrate[…]` call anywhere in its
-/// structure. Used by `TimeConstrained` to detect the case where an
-/// integration in the body short-circuits because Woxi gave up rather
-/// than because it succeeded — wolframscript would actually exhaust the
-/// time budget in that scenario, so we treat it as a timeout.
-fn contains_unevaluated_integrate(expr: &Expr) -> bool {
+/// The result of a `TimeConstrained` / `MemoryConstrained` call whose own
+/// limit `fired` (or not) during the evaluation that gave `result`: the
+/// limit's abort becomes `fallback` (evaluated) or `$Aborted`. A `CheckAbort`
+/// that absorbed the abort (`PropagateAborts -> False`) lets the body finish
+/// normally; any other abort, including one of an enclosing limit, unwinds.
+fn constrained_result(
+  result: Result<Expr, InterpreterError>,
+  fired: bool,
+  fallback: Option<&Expr>,
+) -> Result<Expr, InterpreterError> {
+  if !(fired && matches!(result, Err(InterpreterError::Abort))) {
+    return result;
+  }
+  crate::evaluator::finish_limit_abort();
+  match fallback {
+    Some(f) => crate::evaluator::evaluate_expr_to_expr(f),
+    None => Ok(id_expr("$Aborted")),
+  }
+}
+
+/// `Infinity`, also written `DirectedInfinity[1]`.
+fn is_positive_infinity(expr: &Expr) -> bool {
   match expr {
+    Expr::Identifier(name) => name == "Infinity",
     Expr::FunctionCall { name, args } => {
-      name == "Integrate" || args.iter().any(contains_unevaluated_integrate)
+      name == "DirectedInfinity"
+        && args.len() == 1
+        && matches!(args[0], Expr::Integer(1))
     }
-    Expr::CompoundExpr(items) => {
-      items.iter().any(contains_unevaluated_integrate)
-    }
-    Expr::List(items) => items.iter().any(contains_unevaluated_integrate),
-    Expr::BinaryOp { left, right, .. } => {
-      contains_unevaluated_integrate(left)
-        || contains_unevaluated_integrate(right)
-    }
-    Expr::UnaryOp { operand, .. } => contains_unevaluated_integrate(operand),
     _ => false,
   }
 }

@@ -2717,6 +2717,26 @@ sum (`1 + Tan[x]^2 + Cos[x]` gives `Sin[x] + Tan[x]`) — but not next to a
 polynomial term: `x + 1 + Tan[x]^2` gives `x + x^2/2 - ArcTan[Tan[x]] +
 Tan[x]` in both engines.
 
+### High powers of Sin and Cos: one common denominator or one per term
+
+```sh
+wolframscript -code 'Integrate[Sin[x]^60, x]'   # (9690712164777231700912800*x - … + …*Sin[120*x])/…
+woxi eval 'Integrate[Sin[x]^60, x]'             # (7391536347803839*x)/72057594037927936 - …
+
+wolframscript -code 'TrigReduce[Cos[x]^74]'     # c0 + c1*Cos[2*x] + … (each over its own denominator)
+woxi eval 'TrigReduce[Cos[x]^74]'               # (… + Cos[74*x])/9444732965739290427392
+```
+
+Both results are correct and differ only in how the coefficients share a
+denominator. From some power on, WL's `Integrate` of `Sin[a x]^n` or
+`Cos[a x]^n` puts the whole antiderivative over one common denominator. Up
+to that power, it gives each term its own denominator, as Woxi always does.
+WL switches from `n = 46` for even `n` and from `n = 55` for odd `n`.
+`TrigReduce` does the reverse. From total degree 74 on (`Cos[x]^74`,
+`Cos[x]^20 Sin[x]^54`), WL drops the common denominator that Woxi keeps.
+`Cos[x]^37 Sin[x]^37` keeps it, because it reduces to `Sin[2 x]^37`. Neither
+rule has been decoded.
+
 ### `Integrate[Log[Sin[x]], …]` is unimplemented
 
 ```sh
@@ -8396,6 +8416,23 @@ the British Virgin Islands, the Cook Islands, Kosovo, Montserrat,
 North Korea, Sint Maarten, Taiwan and the West Bank; wolframscript has
 figures for them from other sources. (Somalia is the reverse: a World Bank
 figure, none in wolframscript.)
+
+### `MemoryConstrained` counts Woxi's own, larger allocations
+
+```sh
+wolframscript -code 'MemoryConstrained[Range[10^5], 10^6] // Head'   # List
+woxi eval 'MemoryConstrained[Range[10^5], 10^6] // Head'             # Symbol ($Aborted)
+
+wolframscript -code 'MemoryConstrained[{1, 2}, 10]'                  # {1, 2}
+woxi eval 'MemoryConstrained[{1, 2}, 10]'                            # $Aborted
+```
+
+Woxi aborts once the bytes its thread has allocated since the call began
+exceed the budget. Wolfram stores `Range[10^5]` as an 800 kB packed
+array, but Woxi needs several times that for a list of 10^5 expressions.
+For budgets of a few bytes, Wolfram also does not count small allocations
+that Woxi does. A budget well above the size of the data gives the same
+result in both.
 
 ## Sockets
 

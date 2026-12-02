@@ -356,6 +356,28 @@ mod integrate_with_sum {
     );
   }
 
+  /// Powers whose binomial coefficients overflow machine integers used to be
+  /// left unevaluated.
+  #[test]
+  fn integrate_large_trig_powers() {
+    assert_eq!(
+      interpret("Integrate[Sin[x]^100, x][[1]]").unwrap(),
+      "(12611418068195524166851562157*x)/158456325028528675187087900672"
+    );
+    assert_eq!(
+      interpret("Integrate[Cos[x]^101, x][[-1]]").unwrap(),
+      "Sin[x]^101/101"
+    );
+    for f in ["Sin[x]^100", "Sin[3*x]^101", "Cos[x]^200"] {
+      assert_eq!(
+        interpret(&format!("TrigReduce[D[Integrate[{f}, x], x] - {f}]"))
+          .unwrap(),
+        "0",
+        "{f}"
+      );
+    }
+  }
+
   // ∫ sinh²(a x) dx = sinh(2 a x)/(4 a) - x/2;
   // ∫ cosh²(a x) dx = sinh(2 a x)/(4 a) + x/2.
   #[test]
@@ -20879,10 +20901,9 @@ mod cases {
       r#"Sin[x]"#,
     );
   }
-  // MemoryConstrained: returns the evaluated result if its ByteCount
-  // fits within the budget; otherwise $Aborted (2-arg form) or the
-  // supplied fallback (3-arg form). Body is HoldFirst, so it isn't
-  // evaluated before the size budget is checked.
+  // MemoryConstrained: returns the evaluated result if the evaluation
+  // stays within the budget; otherwise $Aborted (2-arg form) or the
+  // supplied fallback (3-arg form).
   #[test]
   fn memory_constrained_small_result() {
     assert_case(r#"MemoryConstrained[1 + 2, 1000]"#, r#"3"#);
@@ -29369,6 +29390,23 @@ fn trig_reduce_extracts_numeric_content_from_reduced_numerators() {
     ("TrigReduce[2*Sin[x]^3]", "(3*Sin[x] - Sin[3*x])/2"),
   ] {
     assert_eq!(interpret(code).unwrap(), expected, "{code}");
+  }
+}
+
+/// Regression: powers whose 2^n or binomial coefficients overflow machine
+/// integers panicked.
+#[test]
+fn trig_reduce_large_powers() {
+  assert_eq!(
+    interpret("Denominator[TrigReduce[Cos[x]^73]]").unwrap(),
+    "4722366482869645213696"
+  );
+  for f in ["Cos[x]^200", "Sin[x]^131", "Sinh[x]^130"] {
+    assert_eq!(
+      interpret(&format!("Expand[TrigToExp[TrigReduce[{f}] - {f}]]")).unwrap(),
+      "0",
+      "{f}"
+    );
   }
 }
 

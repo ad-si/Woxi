@@ -7483,10 +7483,17 @@ fn reduce_trig_power(base: &Expr, n: i128) -> Option<Expr> {
   // The hyperbolic forms mirror these with cosh/sinh, all cosh coefficients
   // positive; sinh^n carries a (-1)^k weight per term and a (-1)^(n/2) constant.
 
+  use num_bigint::BigInt;
+  use num_traits::{One, Signed};
+  // The coefficients are binomials over 2^n, far past machine integers for
+  // large n; past this the expansion is too long to be of use.
+  if !(0..=100_000).contains(&n) {
+    return None;
+  }
   let is_cos = matches!(trig_name, "Cos" | "Cosh");
   let hyperbolic = matches!(trig_name, "Sinh" | "Cosh");
   let nu = n as usize;
-  let denom = 1i128 << n; // 2^n
+  let denom = BigInt::one() << nu; // 2^n
 
   let make_int_times_arg = |coeff: i128, m: i128| -> Expr {
     if m == 1 {
@@ -7497,12 +7504,12 @@ fn reduce_trig_power(base: &Expr, n: i128) -> Option<Expr> {
   };
 
   // Collect (numerator_coeff, trig_expr_or_None_for_constant) pairs
-  let mut num_terms: Vec<(i128, Option<Expr>)> = Vec::new();
+  let mut num_terms: Vec<(BigInt, Option<Expr>)> = Vec::new();
 
   let half_n = nu / 2;
   let trig_fn = if nu.is_multiple_of(2) {
     // Even power. Constant term: C(n, n/2), negated for sinh^n when n/2 is odd.
-    let binom = crate::functions::binomial_coeff(n, half_n as i128);
+    let binom = binomial_coeff_big(n, half_n as i128);
     let const_sign = if !is_cos && hyperbolic && !half_n.is_multiple_of(2) {
       -1
     } else {
@@ -7517,7 +7524,7 @@ fn reduce_trig_power(base: &Expr, n: i128) -> Option<Expr> {
 
   for k in 0..nu - half_n {
     let m = n - 2 * k as i128;
-    let binom_val = crate::functions::binomial_coeff(n, k as i128);
+    let binom_val = binomial_coeff_big(n, k as i128);
     let coeff = 2 * binom_val;
     // cos/cosh terms are all positive; sin uses (-1)^(n/2 - k) while sinh uses
     // (-1)^k.
@@ -7536,28 +7543,31 @@ fn reduce_trig_power(base: &Expr, n: i128) -> Option<Expr> {
   }
 
   // Compute GCD of all numerator coefficients and denom to simplify the fraction
-  let mut g = denom;
-  for (c, _) in &num_terms {
-    g = gcd_i128(g, *c);
-  }
-  let reduced_denom = denom / g;
+  // The denominator is a power of two, so the GCD is the smallest power of
+  // two among the coefficients' factors.
+  let shift = num_terms
+    .iter()
+    .filter_map(|(c, _)| c.trailing_zeros())
+    .fold(nu as u64, u64::min);
+  let g = BigInt::one() << shift;
+  let reduced_denom = &denom / &g;
 
   // Build numerator terms with reduced coefficients
   let mut terms: Vec<Expr> = Vec::new();
   for (c, trig_opt) in num_terms {
-    let reduced_c = c / g;
+    let reduced_c = c / &g;
     match trig_opt {
       None => {
         // Constant term
-        terms.push(Expr::Integer(reduced_c));
+        terms.push(bigint_to_expr(reduced_c));
       }
       Some(trig_call) => {
-        if reduced_c == 1 {
+        if reduced_c.is_one() {
           terms.push(trig_call);
-        } else if reduced_c == -1 {
+        } else if reduced_c.is_negative() && (-&reduced_c).is_one() {
           terms.push(times2(Expr::Integer(-1), trig_call));
         } else {
-          terms.push(times2(Expr::Integer(reduced_c), trig_call));
+          terms.push(times2(bigint_to_expr(reduced_c), trig_call));
         }
       }
     }
@@ -7569,10 +7579,10 @@ fn reduce_trig_power(base: &Expr, n: i128) -> Option<Expr> {
     plus(terms)
   };
 
-  if reduced_denom == 1 {
+  if reduced_denom.is_one() {
     Some(numerator)
   } else {
-    Some(div2(numerator, Expr::Integer(reduced_denom)))
+    Some(div2(numerator, bigint_to_expr(reduced_denom)))
   }
 }
 

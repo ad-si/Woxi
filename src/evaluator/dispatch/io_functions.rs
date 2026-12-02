@@ -4864,6 +4864,8 @@ pub(crate) fn stream_description(id: usize) -> String {
       .get(&id)
       .map_or_else(String::new, |s| match &s.kind {
         StreamKind::Text(text) => format!("StringToStream[{text}]"),
+        // The other stream kinds exist only in the native build.
+        #[cfg(not(target_arch = "wasm32"))]
         _ => s.name.clone(),
       })
   })
@@ -5246,6 +5248,7 @@ fn url_build_from_parts(entries: &[(Expr, Expr)]) -> String {
 /// The `ByteOrdering` option of the binary I/O functions: `true` for big
 /// endian (`+1`), `false` for little endian (`-1`, `$ByteOrdering` here).
 /// `None` when an option is unknown or the setting invalid.
+#[cfg(not(target_arch = "wasm32"))]
 fn byte_ordering_option(opts: &[(String, Expr)]) -> Option<bool> {
   let mut big_endian = false;
   for (name, value) in opts {
@@ -5259,6 +5262,7 @@ fn byte_ordering_option(opts: &[(String, Expr)]) -> Option<bool> {
 }
 
 /// The number of bytes of an object of a binary type.
+#[cfg(not(target_arch = "wasm32"))]
 fn binary_type_size(ty: &str) -> Option<usize> {
   Some(match ty {
     "Byte" | "Character8" | "Integer8" | "UnsignedInteger8" => 1,
@@ -5272,6 +5276,7 @@ fn binary_type_size(ty: &str) -> Option<usize> {
 }
 
 /// The object of binary type `ty` that `bytes` (exactly its size) encode.
+#[cfg(not(target_arch = "wasm32"))]
 fn decode_binary(bytes: &[u8], ty: &str, big_endian: bool) -> Option<Expr> {
   let mut ordered = bytes.to_vec();
   if !big_endian {
@@ -5303,6 +5308,7 @@ fn decode_binary(bytes: &[u8], ty: &str, big_endian: bool) -> Option<Expr> {
 
 /// The bytes of `value` written as binary type `ty`, or `None` when the
 /// value does not fit the type.
+#[cfg(not(target_arch = "wasm32"))]
 fn encode_binary(value: &Expr, ty: &str, big_endian: bool) -> Option<Vec<u8>> {
   let size = binary_type_size(ty)?;
   let mut bytes: Vec<u8> = match (value, ty) {
@@ -5327,6 +5333,7 @@ fn encode_binary(value: &Expr, ty: &str, big_endian: bool) -> Option<Vec<u8>> {
 
 /// How `Find` and `FindList` match the text they search for against a
 /// record.
+#[cfg(not(target_arch = "wasm32"))]
 struct RecordSearch {
   /// `AnchoredSearch -> True`: the text must start the record.
   anchored: bool,
@@ -5338,6 +5345,7 @@ struct RecordSearch {
   read: crate::functions::string_ast::TextReadOptions,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl RecordSearch {
   /// The search options; `None` when one is unknown or invalid.
   fn parse(opts: &[(String, Expr)]) -> Option<Self> {
