@@ -52572,6 +52572,23 @@ fn fit_auto_sized_picture_to_box(
   }
   let scale = (width / natural_w).min(height / natural_h);
   let mut new_args = args.to_vec();
+  // A 3D scene drawn at an explicit `{w, h}` from an explicit `ViewPoint`
+  // or `PlotRange` is otherwise framed by its bounding sphere (see
+  // `automatic_sphere` in plot3d.rs), which would shrink the scene inside
+  // the redrawn picture. The redraw is the same picture made smaller, so
+  // it keeps the outline framing it had at its automatic size.
+  let has_option = |option: &str| {
+    args.iter().any(|a| {
+      matches!(a, Expr::Rule { pattern, .. }
+        if matches!(pattern.as_ref(), Expr::Identifier(n) if n == option))
+    })
+  };
+  if name == "Graphics3D" && !has_option("SphericalRegion") {
+    new_args.push(Expr::Rule {
+      pattern: Box::new(Expr::Identifier("SphericalRegion".to_string())),
+      replacement: Box::new(Expr::Identifier("False".to_string())),
+    });
+  }
   new_args.push(Expr::Rule {
     pattern: Box::new(Expr::Identifier("ImageSize".to_string())),
     replacement: Box::new(Expr::List(

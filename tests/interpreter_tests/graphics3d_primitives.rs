@@ -5173,4 +5173,29 @@ mod perspective_scenes {
     assert_eq!(label.matches("<svg").count(), 1);
     assert!(label.contains(">top<"));
   }
+
+  // An automatically sized 3D picture too tall for its Pane is redrawn
+  // smaller with the framing it had at its own size: a long unboxed slab
+  // seen from an explicit ViewPoint still spans the redrawn picture,
+  // rather than shrinking to fit its bounding sphere into the narrow box.
+  #[test]
+  fn pane_shrinks_a_3d_picture_without_reframing_it() {
+    let out = svg(
+      "Pane[Graphics3D[Cuboid[{0, 0, 0}, {1, 3, 0.2}], Boxed -> False, \
+       ViewPoint -> Above], {450, 350}]",
+    );
+    let ys: Vec<f64> = out
+      .split("points=\"")
+      .skip(1)
+      .flat_map(|rest| {
+        rest[..rest.find('"').unwrap()]
+          .split_whitespace()
+          .filter_map(|pt| pt.split(',').nth(1)?.parse().ok())
+          .collect::<Vec<f64>>()
+      })
+      .collect();
+    let span = ys.iter().cloned().fold(f64::MIN, f64::max)
+      - ys.iter().cloned().fold(f64::MAX, f64::min);
+    assert!(span > 300.0, "slab spans only {span} of 350 px: {out}");
+  }
 }
