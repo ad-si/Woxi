@@ -22905,7 +22905,21 @@ fn text_item_layout_svg(item: &Expr, resolved: &Expr) -> Option<String> {
   if !is_text_display_item(item) {
     return None;
   }
-  nested_layout_svg(&text_pushed_into_row(resolved)?)
+  // A text item whose content is a lone string (`Text["…"]`,
+  // `Text[Style["…", 12]]`) pushes into a one-item row holding that very
+  // item again (`Row[{Text[Style["…", 12]]}]`); laying that row out would
+  // land back here forever (a string with inline boxes lays out as its own
+  // picture), so the item keeps the picture it already has.
+  let pushed = text_pushed_into_row(resolved)?;
+  if let Expr::FunctionCall { name, args } = &pushed
+    && name == "Row"
+    && let Some(Expr::List(items)) = args.first()
+    && items.len() == 1
+    && crate::evaluator::pattern_matching::expr_equal(&items[0], item)
+  {
+    return None;
+  }
+  nested_layout_svg(&pushed)
 }
 
 /// If `s` is a single n-ary/large operator glyph (∑ ∏ ∫ …), return the font
@@ -39762,6 +39776,11 @@ fn grid_svg_styled_internal_reporting(
     let n_cols = rows.iter().map(Vec::len).max().unwrap_or(0);
     for (i, row) in rows.iter_mut().enumerate() {
       for (j, cell) in row.iter_mut().enumerate() {
+        // A span marker is no item of its own: styled, it would stop
+        // reading as a span and draw as the literal `SpanFromLeft`.
+        if is_span_marker(cell) {
+          continue;
+        }
         let directives =
           item_style_directives(specs, i + 1, j + 1, n_rows, n_cols);
         if !directives.is_empty() {
@@ -48946,6 +48965,13 @@ fn column_layout_svg(
             * char_width
             * advance
             * (fs / font_size)
+        };
+        // Bold glyphs set wider than the regular ones measured above; the
+        // column must hold them, or its box clips the line's ends.
+        let width = if style.font_weight == "bold" {
+          width * crate::functions::plot_padding::BOLD_WIDTH_SCALE
+        } else {
+          width
         };
         width + pad_x
       }
