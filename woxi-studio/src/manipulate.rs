@@ -1972,15 +1972,25 @@ impl ManipulateState {
   /// `Row[{Column[{Control[…], Control[…]}], Control[…]}]` argument stacks
   /// them in a column with the row's other controls beside it.
   pub fn stacks_under_previous_control(&self, ctrl_idx: usize) -> bool {
-    ctrl_idx > 0
-      && self
-        .controls
-        .get(ctrl_idx)
-        .map(|c| c.name())
-        .is_some_and(|name| {
-          !name.is_empty()
-            && self.column_stacked_controls.iter().any(|n| n == name)
-        })
+    if ctrl_idx == 0 {
+      return false;
+    }
+    // A caption written between the controls of such a column is a
+    // heading row stacked in it too.
+    if let Some(ControlState::Heading { label, .. }) =
+      self.controls.get(ctrl_idx)
+    {
+      let key = woxi::functions::graphics::heading_visibility_key(label);
+      return self.column_stacked_controls.contains(&key);
+    }
+    self
+      .controls
+      .get(ctrl_idx)
+      .map(|c| c.name())
+      .is_some_and(|name| {
+        !name.is_empty()
+          && self.column_stacked_controls.iter().any(|n| n == name)
+      })
   }
 
   /// The index of the framed group of the panel (a `Column[{Control[…],
@@ -5934,6 +5944,55 @@ mod tests {
       ("flag".into(), true, false),
       ("button again".into(), true, false),
       ("d".into(), false, false),
+    ];
+    assert_eq!(layout, expected);
+  }
+
+  /// Columns of a `Row` that mix captions with their controls (a `"speed"`
+  /// heading above a slider) stay side by side as blocks of one panel
+  /// line, each caption stacked in its column. Regression: a column holding
+  /// a caption was flattened, so every heading and control took a line of
+  /// its own.
+  #[test]
+  fn columns_with_captions_in_a_row_stack_side_by_side() {
+    let code = r#"Manipulate[
+      {p, q, r, s},
+      Row[{Spacer[10],
+        Column[{Control@{{p, 1, "p"}, 0, 2}, "", "speed",
+          Control@{{q, 1, ""}, 0, 2}}],
+        Spacer[10],
+        Column[{Style["size", Bold], Control@{{r, 1, "r"}, 0, 2}, Null}],
+        Spacer[10],
+        Column[{Control@{{s, False, "on"}, {True, False}}}]}]
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert_eq!(state.error, None, "build must not report an error");
+    let layout: Vec<(String, bool, bool)> = state
+      .controls
+      .iter()
+      .enumerate()
+      .map(|(i, c)| {
+        let key = match c {
+          ControlState::Heading { label, .. } => format!("heading {label}"),
+          other => other.name().to_string(),
+        };
+        (
+          key,
+          state.joins_previous_control(i),
+          state.stacks_under_previous_control(i),
+        )
+      })
+      .collect();
+    let expected: Vec<(String, bool, bool)> = vec![
+      ("p".into(), false, false),
+      ("heading ".into(), false, true),
+      ("heading speed".into(), false, true),
+      ("q".into(), false, true),
+      ("heading size".into(), true, false),
+      ("r".into(), false, true),
+      ("s".into(), true, false),
     ];
     assert_eq!(layout, expected);
   }

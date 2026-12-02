@@ -61164,9 +61164,9 @@ fn joined_line_controls(
         }
       }
       Expr::FunctionCall { name, .. } if name == "Spacer" => {}
-      // A column of controls is one block of the line: its first control
-      // joins the line like a lone control would, and the others stack
-      // below it inside that block.
+      // A column of controls (and the captions between them) is one block
+      // of the line: its first row joins the line like a lone control
+      // would, and the others stack below it inside that block.
       Expr::FunctionCall { name, args: c }
         if name == "Column"
           && let Some(vars) = column_control_variables(c, place_map) =>
@@ -61272,27 +61272,38 @@ fn record_joined_caption(
     ));
     return;
   }
-  let label_runs = match caption {
-    [single] => manipulate_label_runs(single, false),
-    pieces => manipulate_label_runs(
-      &call1(
-        "Row",
-        Expr::List(pieces.iter().map(|e| (*e).clone()).collect()),
-      ),
-      false,
-    ),
-  };
-  out.push(heading_visibility_key(&flatten_label_runs(&label_runs)));
+  out.push(match caption {
+    [single] => caption_heading_key(single),
+    pieces => caption_heading_key(&call1(
+      "Row",
+      Expr::List(pieces.iter().map(|e| (*e).clone()).collect()),
+    )),
+  });
 }
 
-/// The variables of a `Column[{…}, opts…]` (given by its arguments) whose
-/// items are all controls — `Control[spec]` or a `Place[n]` standing for
-/// declared ones — in the order they stack. `Spacer[…]` items and the
-/// `Null` a dangling comma leaves behind are skipped, and a nested
-/// `Column` of controls stacks its controls in place. `None` when the
-/// column holds anything else (a caption, another layout, …) or no
+/// The panel rows of a `Column[{…}, opts…]` (given by its arguments) of
+/// controls — `Control[spec]` or a `Place[n]` standing for declared ones —
+/// in the order they stack: each control as its variable, and each caption
+/// between them (a string or a control-free `Style[…]`/`Text[…]`, which the
+/// panel draws as a heading row) as its `heading_visibility_key`.
+/// `Spacer[…]` items and the `Null` a dangling comma leaves behind are
+/// skipped, and a nested `Column` of controls stacks its rows in place.
+/// `None` when the column holds anything else (another layout, …) or no
 /// control at all.
 fn column_control_variables(
+  args: &[Expr],
+  place_map: &[Vec<String>],
+) -> Option<Vec<String>> {
+  let keys = column_stack_keys(args, place_map)?;
+  keys
+    .iter()
+    .any(|key| !key.starts_with('\u{1}'))
+    .then_some(keys)
+}
+
+/// The rows `column_control_variables` stacks, captions included, whether
+/// or not the column holds a control.
+fn column_stack_keys(
   args: &[Expr],
   place_map: &[Vec<String>],
 ) -> Option<Vec<String>> {
@@ -61320,7 +61331,7 @@ fn column_control_variables(
       // A column of columns (each a framed group of controls) is still one
       // stack of controls, the groups one below the other.
       Expr::FunctionCall { name, args: c } if name == "Column" => {
-        vars.extend(column_control_variables(c, place_map)?);
+        vars.extend(column_stack_keys(c, place_map)?);
       }
       Expr::FunctionCall { name, args: p } if is_place_head(name) => {
         let [Expr::Integer(n)] = p.as_slice() else {
@@ -61332,10 +61343,26 @@ fn column_control_variables(
         }
         vars.extend(slot.iter().cloned());
       }
+      // A caption is a heading row of the stack.
+      Expr::String(_) => vars.push(caption_heading_key(item)),
+      Expr::FunctionCall { name, .. }
+        if (name == "Style" || name == "Text")
+          && !row_item_holds_control(item) =>
+      {
+        vars.push(caption_heading_key(item));
+      }
       _ => return None,
     }
   }
   (!vars.is_empty()).then_some(vars)
+}
+
+/// The `heading_visibility_key` of the heading row a caption piece
+/// becomes on the control panel.
+fn caption_heading_key(caption: &Expr) -> String {
+  heading_visibility_key(&flatten_label_runs(&manipulate_label_runs(
+    caption, false,
+  )))
 }
 
 /// Whether the caption pieces a `Row` places in front of a `Control[…]`
