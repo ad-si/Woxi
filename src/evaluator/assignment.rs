@@ -360,7 +360,7 @@ impl RenamedNames<'_> {
     }
   }
 
-  fn same_opt(&self, x: Option<&String>, y: Option<&String>) -> bool {
+  fn same_opt(&self, x: Option<&str>, y: Option<&str>) -> bool {
     match (x, y) {
       (Some(x), Some(y)) => self.same(x, y),
       (None, None) => true,
@@ -526,7 +526,9 @@ impl RenamedNames<'_> {
           blank_type: t2,
         },
       ) => {
-        t1 == t2 && self.same(n1, n2) && self.same_opt(h1.as_ref(), h2.as_ref())
+        t1 == t2
+          && self.same(n1, n2)
+          && self.same_opt(h1.as_deref(), h2.as_deref())
       }
       (
         E::PatternOptional {
@@ -541,7 +543,7 @@ impl RenamedNames<'_> {
         },
       ) => {
         self.same(n1, n2)
-          && self.same_opt(h1.as_ref(), h2.as_ref())
+          && self.same_opt(h1.as_deref(), h2.as_deref())
           && match (d1, d2) {
             (Some(d1), Some(d2)) => self.same_expr(d1, d2),
             (None, None) => true,
@@ -564,7 +566,7 @@ impl RenamedNames<'_> {
       ) => {
         t1 == t2
           && self.same(n1, n2)
-          && self.same_opt(h1.as_ref(), h2.as_ref())
+          && self.same_opt(h1.as_deref(), h2.as_deref())
           && self.same_expr(x1, x2)
       }
       // Images and rendered graphics hold no pattern variables.

@@ -5853,6 +5853,14 @@ in `DisplayForm[TagBox[…, Short[#1, 3] &]]`. That is typeset internals leaking
 into script mode; Woxi prints the expression and renders `["Message"]` cleanly.
 **Deliberately not reproduced** — test a `Failure`'s keys, not its printed form.
 
+### Some argument-count messages print under `General::`
+
+`ExpandAll[x, y, z]` prints `General::argt: ExpandAll called with 3
+arguments; …` in wolframscript, while `Perimeter[1, 2]` prints
+`Perimeter::argt` and `Sin[1, 2]` `Sin::argx`. Woxi always prints the
+function's own name as the tag. Which symbols fall back to `General` is not
+derivable from their output in bulk; `ExpandAll` is the one confirmed case.
+
 
 ### Compiled code reports no `CompiledFunction::cfn`
 
