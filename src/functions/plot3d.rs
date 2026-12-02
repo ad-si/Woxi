@@ -3524,10 +3524,14 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     grids.push(grid);
   }
 
+  // The `RegionFunction`, prepared once for all the points it tests.
+  let region_test = region_function
+    .as_ref()
+    .map(crate::functions::field_plot::RegionTest::new);
   // A `RegionFunction` leaves out the samples it rejects: the vertical
   // range is that of what remains, and the default mesh skips them too.
   let region_masks: Option<Vec<Vec<Vec<bool>>>> =
-    region_function.as_ref().map(|rf| {
+    region_test.as_ref().map(|rf| {
       grids
         .iter()
         .map(|grid| {
@@ -3537,8 +3541,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
                 .map(|j| {
                   let z = grid[i][j];
                   z.is_finite()
-                    && crate::functions::field_plot::region_allows(
-                      rf,
+                    && rf.allows(
                       x_min + i as f64 * x_step,
                       y_min + j as f64 * y_step,
                       z,
@@ -3806,9 +3809,9 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
               .map(|z| [x, y, z])
           };
           let inside = |p: &[f64; 3]| {
-            region_function.as_ref().is_none_or(|rf| {
-              crate::functions::field_plot::region_allows(rf, p[0], p[1], p[2])
-            })
+            region_test
+              .as_ref()
+              .is_none_or(|rf| rf.allows(p[0], p[1], p[2]))
           };
           let mut clipped: Vec<Expr> = Vec::new();
           for i in 0..grid_n {
@@ -4039,9 +4042,9 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .map(|z| [x, y, z])
     };
     let inside = |p: &[f64; 3]| {
-      region_function.as_ref().is_none_or(|rf| {
-        crate::functions::field_plot::region_allows(rf, p[0], p[1], p[2])
-      })
+      region_test
+        .as_ref()
+        .is_none_or(|rf| rf.allows(p[0], p[1], p[2]))
     };
     let vertex = |i: usize, j: usize| -> Option<[f64; 3]> {
       let z = grid[i][j];
@@ -4488,7 +4491,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // region's edge, where the surface was cut, instead of stopping at
       // the last sample inside it.
       if let (Some(masks), Some(rf), MeshMode::Default) =
-        (&region_masks, &region_function, mesh_mode)
+        (&region_masks, &region_test, mesh_mode)
       {
         let mask = &masks[surface_idx];
         let compiled = crate::functions::plot::PlotBody2::new(
@@ -4502,9 +4505,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             .filter(|z| z.is_finite())
             .map(|z| [x, y, z])
         };
-        let inside = |p: &[f64; 3]| {
-          crate::functions::field_plot::region_allows(rf, p[0], p[1], p[2])
-        };
+        let inside = |p: &[f64; 3]| rf.allows(p[0], p[1], p[2]);
         let raw = &grids[surface_idx];
         let point = |i: usize, j: usize| [grid_x(i), grid_y(j), raw[i][j]];
         let mut edges: Vec<((usize, usize), (usize, usize))> = Vec::new();
