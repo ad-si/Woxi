@@ -8834,6 +8834,30 @@ mod cases {
     );
   }
 
+  /// A minus in front of a product led by a sum negates the whole
+  /// parenthesized product, as in StandardForm: `-((x - 4) (x - 1)^2)`,
+  /// not `-(x - 4) (x - 1)^2`, which would read as a negated first factor.
+  #[test]
+  fn traditional_form_negates_a_product_led_by_a_sum_as_a_whole() {
+    assert_case(
+      r#"ToBoxes[TraditionalForm[Times[-1, x - 4, (x - 1)^2]]]"#,
+      r#"TagBox[FormBox[RowBox[{-, RowBox[{(, RowBox[{RowBox[{(, RowBox[{x, -, 4}], )}],  , SuperscriptBox[RowBox[{(, RowBox[{x, -, 1}], )}], 2]}], )}]}], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+    assert_case(
+      r#"s = -1; ToBoxes[TraditionalForm[s (x - 4) (x + 2)]]"#,
+      r#"TagBox[FormBox[RowBox[{-, RowBox[{(, RowBox[{RowBox[{(, RowBox[{x, -, 4}], )}],  , RowBox[{(, RowBox[{x, +, 2}], )}]}], )}]}], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+    // A product led by a power or a number keeps the minus on that factor.
+    assert_case(
+      r#"ToBoxes[TraditionalForm[-x^2 (x + 1)]]"#,
+      r#"TagBox[FormBox[RowBox[{RowBox[{-, SuperscriptBox[x, 2]}],  , RowBox[{(, RowBox[{x, +, 1}], )}]}], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+    assert_case(
+      r#"ToBoxes[TraditionalForm[Times[-3, x - 4, x + 2]]]"#,
+      r#"TagBox[FormBox[RowBox[{RowBox[{-, 3}],  , RowBox[{(, RowBox[{x, -, 4}], )}],  , RowBox[{(, RowBox[{x, +, 2}], )}]}], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+  }
+
   /// A negative rational sets its minus sign before the fraction bar in
   /// TraditionalForm, as in StandardForm, not in the numerator.
   /// `¬` parenthesizes an operand that binds looser than it — an `∨`, an

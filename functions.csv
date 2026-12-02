@@ -957,7 +957,7 @@ ListContourPlot,"Creates a contour plot from a list of values or {x y z} triples
 StringFreeQ,"Tests if a string is free of a pattern",✅,pure,5.1,903
 Log2,"Returns the base-2 logarithm of a number",✅,pure,7.0,904
 ProductLog,"Lambert W function; principal branch and the real branch k=-1 (two-argument form)",✅,pure,3.0,905
-KnotData,"Knots of the Rolfsen table by {n k} or standard name and torus knots by winding numbers {p q}: CrossingNumber / AlexanderBriggsList / AlexanderBriggsNotation / StandardName / Name; SpaceCurve / Image / ImageData for the trefoil and torus knots only",🚧,pure,6.0,906
+KnotData,"Knots of the Rolfsen table by {n k} or standard name, torus knots by winding numbers {p q} and pretzel knots by twist counts: CrossingNumber / AlexanderBriggsList / AlexanderBriggsNotation / StandardName / Name; SpaceCurve for the trefoil and torus knots; Image / ImageData / KnotDiagram also for pretzel knots; BraidWord / BraidImage / BraidDiagram for torus knots, two-column pretzels, 4_1 and 5_2",🚧,pure,6.0,906
 Invisible,"Displays as blank space with the same size as its content",✅,unevaluated,6.0,907
 StyleData,"Style definition cell content of a notebook stylesheet (stays symbolic)",✅,unevaluated,3.0,908
 NestWhile,"Applies a function repeatedly while a condition holds",✅,pure,4.0,909
@@ -1222,7 +1222,7 @@ CosIntegral,"Cosine integral Ci(z)",✅,pure,2.0,1178
 VertexRenderingFunction,"Option giving the function that draws each vertex of a graph plot",✅,none,6.0,1179
 GeoListPlot,"",🚫,,10.0,1180
 Volume,"Volume (3-dimensional measure) of a solid region",✅,pure,2.0,1180
-TimeConstrained,"Runs computation with time limit (no-op in Woxi)",✅,effectful,1.0,1182
+TimeConstrained,"Evaluates an expression with a time limit and aborts it when the limit runs out",✅,effectful,1.0,1182
 VectorStyle,"Option for the style of vectors in vector plots",✅,none,7.0,1182
 Monitor,"Evaluates an expression and returns it — the monitored display needs a front end so only FrontEndObject::notavail is reported",✅,effectful,6.0,1183
 ImagePad,"Pads an image on each side with a constant fill or edge extension",✅,pure,7.0,1184
@@ -2480,7 +2480,7 @@ SelectedCells,"",🚫,,10.0,2468
 CellID,"",🚫,,6.0,2469
 FormulaData,"",🚫,,10.0,2473
 GaugeLabels,"",🚫,,9.0,2473
-MemoryConstrained,"Symbol for memory-constrained evaluation",✅,pure,1.0,2473
+MemoryConstrained,"Evaluates an expression with a memory budget and aborts it when the budget is exceeded",✅,effectful,1.0,2473
 PrincipalComponents,"gives the principal component scores of a data matrix",✅,none,8.0,2473
 NMinValue,"Numerical minimum value of a function",✅,none,7.0,2475
 ScreenStyleEnvironment,"",🚫,,3.0,2475
@@ -6093,7 +6093,7 @@ TickLabels,"",,,12.3,
 TickLengths,"",,,12.3,
 TickPositions,"",,,12.3,
 TimeDistribution,"",,,14.1,
-TimeRemaining,"Returns the time remaining in a TimeConstrained evaluation",✅,contextual,12.1,
+TimeRemaining,"Returns the seconds left before the innermost TimeConstrained limit runs out",✅,contextual,12.1,
 TimeSeriesModel,"",🚫,,10.0,
 TimeSystem,"",,,13.0,
 TimeSystemConvert,"",,,13.0,

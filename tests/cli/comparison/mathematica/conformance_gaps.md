@@ -2066,6 +2066,15 @@ against the exact value with a tolerance, not against WL. Specific gaps:
   wolframscript does not converge either (it warns `::ncvb` and reports
   `100.0036`). **Not reproducible.**
 - `NIntegrate[1/Sqrt[x], {x, 0, 1}]` is off by 1.8e-5.
+- `NIntegrate::ncvb` reports Woxi's own numbers. Woxi reports the deepest
+  bisection it reached (WL always says `9`, its `MaxRecursion`), its own
+  worst point, its estimate and its error estimate. Woxi also converges in
+  some places where WL does not: `NIntegrate[Sin[x]/x, {x, 0, 10000}]`,
+  and `NIntegrate[1/(2 + Sin[x])/(1 + x^2), {x, 0, Infinity}]`, where WL
+  warns `::slwcon`/`::ncvb` and returns `0.697161` (the value is
+  `0.6974054228`). A divergent `NIntegrate[x Sin[x], {x, 0, Infinity}]`
+  gives `::deodiv` and an Abel mean, not WL's `::deorel`/`::deoncon`/`::ncvb`
+  and `5.19*^484`. **Not reproducible.**
 - `NProduct` on a slowly convergent infinite product is ~2e-6 off where WL is
   ~3e-11 (`NProduct[1 + 1/n^2, {n, 1, Infinity}]` → 3.676076175562187 against
   3.6760779100585657). Finite products are exact. `NSum` is *more* accurate
@@ -2716,6 +2725,26 @@ Found by the differential fuzzer (2026-11-12). WL recognizes `c + c Tan[u]^2`
 sum (`1 + Tan[x]^2 + Cos[x]` gives `Sin[x] + Tan[x]`) — but not next to a
 polynomial term: `x + 1 + Tan[x]^2` gives `x + x^2/2 - ArcTan[Tan[x]] +
 Tan[x]` in both engines.
+
+### High powers of Sin and Cos: one common denominator or one per term
+
+```sh
+wolframscript -code 'Integrate[Sin[x]^60, x]'   # (9690712164777231700912800*x - … + …*Sin[120*x])/…
+woxi eval 'Integrate[Sin[x]^60, x]'             # (7391536347803839*x)/72057594037927936 - …
+
+wolframscript -code 'TrigReduce[Cos[x]^74]'     # c0 + c1*Cos[2*x] + … (each over its own denominator)
+woxi eval 'TrigReduce[Cos[x]^74]'               # (… + Cos[74*x])/9444732965739290427392
+```
+
+Both results are correct and differ only in how the coefficients share a
+denominator. From some power on, WL's `Integrate` of `Sin[a x]^n` or
+`Cos[a x]^n` puts the whole antiderivative over one common denominator. Up
+to that power, it gives each term its own denominator, as Woxi always does.
+WL switches from `n = 46` for even `n` and from `n = 55` for odd `n`.
+`TrigReduce` does the reverse. From total degree 74 on (`Cos[x]^74`,
+`Cos[x]^20 Sin[x]^54`), WL drops the common denominator that Woxi keeps.
+`Cos[x]^37 Sin[x]^37` keeps it, because it reduces to `Sin[2 x]^37`. Neither
+rule has been decoded.
 
 ### `Integrate[Log[Sin[x]], …]` is unimplemented
 
@@ -5833,6 +5862,14 @@ in `DisplayForm[TagBox[…, Short[#1, 3] &]]`. That is typeset internals leaking
 into script mode; Woxi prints the expression and renders `["Message"]` cleanly.
 **Deliberately not reproduced** — test a `Failure`'s keys, not its printed form.
 
+### Some argument-count messages print under `General::`
+
+`ExpandAll[x, y, z]` prints `General::argt: ExpandAll called with 3
+arguments; …` in wolframscript, while `Perimeter[1, 2]` prints
+`Perimeter::argt` and `Sin[1, 2]` `Sin::argx`. Woxi always prints the
+function's own name as the tag. Which symbols fall back to `General` is not
+derivable from their output in bulk; `ExpandAll` is the one confirmed case.
+
 
 ### Compiled code reports no `CompiledFunction::cfn`
 
@@ -6155,7 +6192,15 @@ With the same scene both engines place every primitive identically, but:
   - `"Spot"` lights are implemented from the documentation's form (cone half
     angle, `cos^s` falloff, default target the scene center, `{c0, c1, c2}`
     attenuation) but were not measured against wolframscript; `"Point"`
-    lights are, without attenuation. A fifth element that is not a
+    lights are, without attenuation, at scene coordinates. A light at
+    `ImageScaled[{x, y, z}]` is placed in the camera frame with the eye as
+    its origin, in lengths of the scene's longest side, and attenuates over
+    distances in that unit: `GraphPlot3D`'s
+    `{"Point", GrayLevel[0.9], ImageScaled[{0, 0, 0}], {0, 0, 0.07}}` is then
+    a headlight of strength 0.9 / (0.07 · 3.38²) ≈ 1.1 from the default
+    `ViewPoint`, which matches a Demonstration snapshot's shading (a
+    cylinder of `Hue[0.6, 0.2, 0.8]` reads 1.09× its color where it faces
+    the viewer); this placement was not measured with wolframscript. A fifth element that is not a
     `{c0, c1, c2}` list leaves the spot unattenuated, which matches a
     Demonstration snapshot's spot brightness.
   - `MeshShading` colors are lit like a `PlotStyle` color; not measured.
@@ -6781,6 +6826,11 @@ accepted, but the picture is the same as without it.
   other than `"Business"`.
 - `PieChart`: `PlotTheme`, `ChartElementFunction` other than
   `"GlassSector"`; `SectorSpacing` only for the space between rings.
+- `PieChart` / `SectorChart` with `ChartElementDataFunction["GlassSector",
+  "GradientDirection" -> "Angular"]`: the shading is drawn as 80 flat-colored
+  steps (SVG has no conic gradient), and whether WL runs the profile from
+  the sector's clockwise or counterclockwise edge is unverified (Woxi runs
+  it in increasing SVG angle, i.e. clockwise on screen).
 
 ### Bar, pie and sector charts: remaining layout differences
 
@@ -7634,7 +7684,8 @@ internal hash order. Woxi keeps input order.
   `GraphPlot`; they no longer fall back to a circle. `GraphPlot3D` also uses
   its own deterministic force layout, scaled like the 2D spring layouts so
   its edges are 1 long on average (the 3D scale itself is not verified
-  against wolframscript). Its native Wolfram cube orientation
+  against wolframscript), and turned onto its principal axes (widest
+  spread along x), so a path runs across the picture as in WL's drawings. Its native Wolfram cube orientation
   is independent of `SeedRandom`; both systems use the same default
   `ViewPoint -> {1.3, -2.4, 2}`.
 - **Disconnected graphs under a named embedding**: `"RadialEmbedding"`
@@ -7777,6 +7828,14 @@ the torus-knot formula instead of wolframscript's interpolated curve:
 wolframscript -code 'KnotData["SolomonSeal", "SpaceCurve"][1.]'  # {2.16047, -1.44119, -0.497685}
 woxi eval 'KnotData["SolomonSeal", "SpaceCurve"][1.]'            # {-0.950339, 2.07653, -0.958924}
 ```
+
+Pretzel knots `{"PretzelKnot", {p1, p2, …}}` have no textbook curve, so
+Woxi builds its own: columns of half twists joined by arcs, which shares the
+pretzel's shape but none of wolframscript's coordinates. `"KnotDiagram"`
+projects Woxi's curve onto the plane (so it exists for the same knots as the
+curve), and `"BraidWord"`, `"BraidImage"` and `"BraidDiagram"` are known only
+for the torus knots, two-column pretzels, 4_1 and 5_2, with braid pictures
+drawn by Woxi rather than taken from curated data.
 
 `KnotData["Properties"]` lists only the properties above (wolframscript has
 68), and `KnotData[name]` draws the curve rather than wolframscript's
@@ -8396,6 +8455,23 @@ the British Virgin Islands, the Cook Islands, Kosovo, Montserrat,
 North Korea, Sint Maarten, Taiwan and the West Bank; wolframscript has
 figures for them from other sources. (Somalia is the reverse: a World Bank
 figure, none in wolframscript.)
+
+### `MemoryConstrained` counts Woxi's own, larger allocations
+
+```sh
+wolframscript -code 'MemoryConstrained[Range[10^5], 10^6] // Head'   # List
+woxi eval 'MemoryConstrained[Range[10^5], 10^6] // Head'             # Symbol ($Aborted)
+
+wolframscript -code 'MemoryConstrained[{1, 2}, 10]'                  # {1, 2}
+woxi eval 'MemoryConstrained[{1, 2}, 10]'                            # $Aborted
+```
+
+Woxi aborts once the bytes its thread has allocated since the call began
+exceed the budget. Wolfram stores `Range[10^5]` as an 800 kB packed
+array, but Woxi needs several times that for a list of 10^5 expressions.
+For budgets of a few bytes, Wolfram also does not count small allocations
+that Woxi does. A budget well above the size of the data gives the same
+result in both.
 
 ## Sockets
 
@@ -10128,7 +10204,9 @@ from a stated rule or needs missing machinery:
 - An upright discrete `BarLegend` with many contours is capped at about
   285 pt and labels every few contours (enough room for a label 1.25× the
   font size); both are fitted to a rendered 30-contour `ContourPlot`
-  legend, not decoded from WL's layout rules.
+  legend, not decoded from WL's layout rules. Beside a plot with an explicit
+  `ImageSize -> {w, h}` the bar spans 0.921 h, fitted to one rendered
+  400 pt `ContourPlot` legend (368.5 pt) rather than derived from WL's rules.
 - `ComplexContourPlot` draws its curves in the WL 14 palette at 2 pt; WL
   uses the older palette at 1 pt.
 
@@ -10533,17 +10611,50 @@ value that is not a polynomial is expanded in wolframscript
   (`E^(-1 - n)*(1 + n)^(1/2 + n)*Sqrt[2*Pi]`). `Log[n! 2^n]` comes out
   right up to the product `2^n*Sqrt[2*Pi]`, which wolframscript writes
   `2^(1/2 + n)*Sqrt[Pi]` (and `3^n Sqrt[6]` as `Sqrt[2]*3^(1/2 + n)`).
-- Indefinite integrals of `p(x) Sqrt[q(x)]` for a quadratic `q` stay
-  unevaluated. wolframscript's forms vary with the radicand:
-  `(x*Sqrt[1 + x^2] + ArcSinh[x])/2`, but
-  `(x*Sqrt[4 + x^2])/2 + 2*ArcTanh[x/Sqrt[4 + x^2]]`,
-  `(x*Sqrt[2 - 3*x^2])/2 + ArcTan[x/Sqrt[2/3 - x^2]]/Sqrt[3]`,
-  `((1 + x)*Sqrt[2 + 2*x + x^2])/2 - Log[-1 - x + Sqrt[2 + 2*x + x^2]]/2`
-  and `(Sqrt[1 + x^2]*(x + 2*x^3))/8 - ArcTanh[x/Sqrt[1 + x^2]]/8`; the
-  definite `Integrate[Sqrt[1 - x^2], {x, 0, 2}]` is
-  `((2*I)*Sqrt[3] + ArcSin[2])/2` there (Woxi leaves it unevaluated) and
-  `Integrate[Sqrt[1 + x^2], {x, 0, 1}]` is `(Sqrt[2] + ArcSinh[1])/2`
-  (Woxi `1/Sqrt[2] + ArcSinh[1]/2`).
+- Integrals through a quadratic radical `Sqrt[a + b x^2]` are reduced by
+  substitution (`t = x/Sqrt[q]` for the even part, `u = Sqrt[q]` for the
+  odd part) and come out right, but often not in wolframscript's form,
+  which varies with the radicand: `Integrate[Sqrt[1 + x^2], x]` is
+  `(x*Sqrt[1 + x^2])/2 + ArcTanh[x/Sqrt[1 + x^2]]/2` there, Woxi writes
+  the `ArcTanh` as `(Log[1 + x/Sqrt[1 + x^2]] - Log[1 - x/Sqrt[1 + x^2]])/4`;
+  `Integrate[Sqrt[1 - x^2], x]` is `(x*Sqrt[1 - x^2] + ArcSin[x])/2` there,
+  Woxi has `ArcTan[x/Sqrt[1 - x^2]]` for the `ArcSin`;
+  `Integrate[1/((x^2 + 4)*Sqrt[1 - x^2]), x]` is a pair of complex
+  `ArcTan`s there and `ArcTan[(Sqrt[5]*x)/(2*Sqrt[1 - x^2])]/(2*Sqrt[5])`
+  in Woxi; `Integrate[(1 + x)/((1 - x)^2*Sqrt[1 + x^2]), x]` is
+  `Sqrt[1 + x^2]/(1 - x)` there, `-(Sqrt[1 + x^2]/(-1 + x))` in Woxi; and
+  `Integrate[(1 + x)^2/(x^3*Sqrt[1 - x^2]), x]` writes its `ArcTanh` as
+  `-3/2 Log[x] + 3/2 Log[-1 + Sqrt[1 - x^2]]` there. A radicand with a
+  linear term (`Integrate[Sqrt[2 + 2*x + x^2], x]`, wolframscript
+  `((1 + x)*Sqrt[2 + 2*x + x^2])/2 - Log[-1 - x + Sqrt[2 + 2*x + x^2]]/2`)
+  stays unevaluated, as does a definite integral whose interval contains a
+  zero of the radicand (`Integrate[Sqrt[1 - x^2], {x, 0, 2}]` is
+  `((2*I)*Sqrt[3] + ArcSin[2])/2` there); the substituted primitives jump
+  there. `Integrate[Sqrt[1 + x^2], {x, 0, 1}]` is
+  `(Sqrt[2] + ArcSinh[1])/2` there (Woxi `1/Sqrt[2] + ArcSinh[1]/2`).
+  Still unevaluated from the Rubi test suite of #3395:
+  `x^3*ArcSin[x]/Sqrt[1 - x^4]` (needs `Sqrt[1 - x^4]/Sqrt[1 - x^2]`
+  simplified to `Sqrt[1 + x^2]` inside integration by parts),
+  `ArcSin[Sqrt[1 - x^2]]/Sqrt[1 - x^2]` (wolframscript
+  `-1/2*(Sqrt[x^2]*ArcSin[Sqrt[1 - x^2]]^2)/x`), the elliptic `EllipticPi`
+  case `Sqrt[2 + x^2]/(Sqrt[1 + x^2]*(a + b*x^2))` and the nested radical
+  `(2 - Sqrt[x^2 + 1])*x^2/(Sqrt[x^2 + 1]*((x^2 + 1)^(3/2) - x^3 + 1))`.
+- Rational integrals over a denominator with a repeated irreducible
+  factor (Hermite reduction) keep the rational part and the logarithmic
+  part as separate terms, where wolframscript sometimes takes a common
+  numeric denominator out of both: `Integrate[1/(1 + t^2)^2, t]` is
+  `(t/(1 + t^2) + ArcTan[t])/2` there and `t/(2*(1 + t^2)) + ArcTan[t]/2`
+  in Woxi; `Integrate[(1 + t^3)/(1 + t + t^2)^2, t]` is
+  `((12 + 24*t)/(1 + t + t^2) - 2*Sqrt[3]*ArcTan[(1 + 2*t)/Sqrt[3]] +
+  9*Log[1 + t + t^2])/18` there. wolframscript does not always group
+  (`Integrate[(1 - t^2)/(2 - t^2)^2, t]` is
+  `t/(4*(-2 + t^2)) + (3*ArcTanh[t/Sqrt[2]])/(4*Sqrt[2])` in both).
+- `Times` orders `x` after a radical of a power of `x`, and does not merge
+  `x^2` into `Sqrt[x^2]`: Woxi gives `Sqrt[x^2]*x` and `x^2*Sqrt[x^2]`
+  where wolframscript gives `x*Sqrt[x^2]` and `(x^2)^(3/2)` (likewise
+  `x*(x^2)^(1/3)`, `x*Sqrt[x^3]`), although `Order[x, Sqrt[x^2]]` is `1`
+  in both. `Integrate[Sqrt[x^2], x]` therefore prints
+  `(Sqrt[x^2]*x)/2` (wolframscript `(x*Sqrt[x^2])/2`).
 - `RotationMatrix[t, {a, 1, 0}]` with a symbolic component stays
   unevaluated (wolframscript's general formula carries `Conjugate` of every
   component).
@@ -12001,3 +12112,21 @@ square about a third of the image high, larger than both the 0.07 square
 (Woxi's) and a width-relative size would give, so the plot range Combinatorica
 picks for a single vertex probably differs. No wolframscript was available to
 measure these.
+
+## Lighting of a `RegionPlot3D` box face re-drawn from its `GraphicsComplex` (unverified)
+
+```wolfram
+r = RegionPlot3D[x^2 y^2 z < 0.6, {x, 0, 1}, {y, -1, 0}, {z, 0, 1},
+  Mesh -> None][[1]];
+Graphics3D[r, ViewPoint -> {6, -20, 4}]
+```
+
+A published Demonstration snapshot draws the face of the box at the lower
+`y` bound, turned toward the viewer, with the ambient light alone
+(`RGBColor[68, 35, 3]/255`), while the upper `z` and `x` faces get the
+directional lights as Woxi lights them. Under Woxi's lighting model no
+normal facing the viewer misses all four `ImageScaled` lights of the plot's
+own `Lighting`, so wolframscript's `VertexNormals` for that face probably
+point away from the viewer and are lit as given rather than turned round
+(Woxi turns each vertex normal to its triangle's side first). Woxi draws
+the face lit. No wolframscript was available to read the normals.
