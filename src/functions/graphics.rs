@@ -45162,6 +45162,34 @@ fn render_items_at_widths(
         return crate::functions::plot::render_merged_plot_source(&resized)
           .ok();
       }
+      // The same finished plot in a cell given only a width (a grid of
+      // `Table[ParametricPlot[…], …]` panels, evaluated before the layout
+      // sees them) is drawn again at that width with its own proportions,
+      // so its curves keep their absolute thickness instead of being
+      // scaled down with the whole picture.
+      if let (
+        None,
+        Expr::Graphics {
+          source: Some(source),
+          structure: None,
+          ..
+        },
+      ) = (per_cell_h, &target)
+        && source.image_size.0 > 0
+      {
+        let (w0, h0) = source.image_size;
+        let w = widths[item_idx].max(1) as u32;
+        let h = ((w as f64 * h0 as f64 / w0 as f64).round() as u32).max(1);
+        let resized = crate::syntax::PlotSource {
+          image_size: (w, h),
+          ..source.as_ref().clone()
+        };
+        if let Ok(svg) =
+          crate::functions::plot::render_merged_plot_source(&resized)
+        {
+          return Some(svg);
+        }
+      }
       // `Button[Graphics[…], action]` in a graphics grid (a board game's
       // clickable squares) shows the picture it wraps. The action is inert
       // in a static rendering, but the cell carries an invisible hit
