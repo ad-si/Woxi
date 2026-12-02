@@ -59311,6 +59311,57 @@ mod manipulate {
     );
   }
 
+  /// Without an `AnimationRate`, a finite Trigger sweeps its range over
+  /// its `DefaultDuration` (5 seconds by default) instead of jumping a
+  /// whole step per tick. An explicit step alone keeps per-tick stepping,
+  /// and an infinite sweep has no duration-derived rate.
+  #[test]
+  fn trigger_default_duration_sets_the_sweep_rate() {
+    let rate = |spec: &str| {
+      let expr =
+        woxi::interpret_to_expr(&format!("Manipulate[x, {spec}]")).unwrap();
+      let spec = extract_manipulate_spec(&expr).expect("well-formed");
+      let control_rate = spec.controls.iter().find_map(|c| match c {
+        ManipulateControl::Trigger { default_rate, .. } => Some(*default_rate),
+        _ => None,
+      });
+      (
+        control_rate.expect("a trigger control"),
+        spec.animation_rate,
+      )
+    };
+    // No step: the 0..12 range runs over the default 5 seconds.
+    assert_eq!(
+      rate("{{x, 0}, 0, 12, ControlType -> Trigger}"),
+      (Some(2.4), Some(2.4))
+    );
+    // A descending range moves at the same speed.
+    assert_eq!(
+      rate("{{x, 3}, 3, -7, ControlType -> Trigger}"),
+      (Some(2.0), Some(2.0))
+    );
+    // An explicit `DefaultDuration` applies even with a step.
+    assert_eq!(
+      rate("{{x, 0}, 0, 6, 0.1, ControlType -> Trigger, DefaultDuration -> 3}"),
+      (Some(2.0), Some(2.0))
+    );
+    // An explicit step alone keeps stepping once per tick.
+    assert_eq!(
+      rate("{{x, 0}, 0, 6, 0.5, ControlType -> Trigger}"),
+      (None, None)
+    );
+    // `AnimationRate` wins over the duration.
+    assert_eq!(
+      rate("{{x, 0}, 0, 12, ControlType -> Trigger, AnimationRate -> 1}"),
+      (Some(2.4), Some(1.0))
+    );
+    // An unbounded sweep has no duration to spread over.
+    assert_eq!(
+      rate("{{x, 0}, 0, Infinity, ControlType -> Trigger}"),
+      (None, None)
+    );
+  }
+
   /// A `PaneSelector[{value -> content, …}, selector]` shows one pane at a
   /// time in Wolfram; its panes hold controls just as a `TabView`'s tabs
   /// do, so they are found the same way. A variable declared in more than

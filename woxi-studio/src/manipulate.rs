@@ -12018,6 +12018,36 @@ mod tests {
     assert_eq!(bounds(&state), Some((0.0, 19.0, 1.0)));
   }
 
+  /// A stepless Trigger sweeps its range over Wolfram's default 5 second
+  /// `DefaultDuration`, moving a fraction of a unit per tick. Regression:
+  /// it fell back to a step of 1 per tick, so a `{t, 0, 12}` sweep jumped
+  /// whole units and finished in under a second.
+  #[test]
+  fn stepless_trigger_sweeps_over_default_duration() {
+    let expr = woxi::interpret_to_expr(
+      "Manipulate[t, {{t, 0, \"time\"}, 0, 12, ControlType -> Trigger}]",
+    )
+    .expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    let current = |s: &ManipulateState| match &s.controls[0] {
+      ControlState::Trigger { current, .. } => *current,
+      other => panic!("expected a Trigger, got {other:?}"),
+    };
+    state.toggle_play();
+    let ticks = 10;
+    for _ in 0..ticks {
+      state.advance_animation();
+    }
+    let expected =
+      12.0 / 5.0 * (ticks as u64 * ANIM_INTERVAL_MS) as f64 / 1000.0;
+    assert!(
+      (current(&state) - expected).abs() < 1e-9,
+      "t = {} after {ticks} ticks, expected {expected}",
+      current(&state)
+    );
+  }
+
   /// A Trigger whose step names another control's variable (a speed
   /// setter) advances by that control's value, and follows it when the
   /// setter changes. Regression: the step fell back to 1, so the animation
