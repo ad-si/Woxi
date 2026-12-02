@@ -245,6 +245,24 @@ mod column_visual_mode {
     }
   }
 
+  /// An alignment spec the front end has no reading for, such as
+  /// `Alignment[Center, Top]`, leaves the column's grid at the grid's own
+  /// default: the items are centered, not set flush left.
+  #[test]
+  fn column_unreadable_compound_alignment_centers_items() {
+    clear_state();
+    let code = |align: &str| {
+      format!("Column[{{\"a long line\", \"x\", Graphics[Circle[]]}}, {align}]")
+    };
+    let compound = interpret_with_stdout(&code("Alignment[Center, Top]"))
+      .unwrap()
+      .graphics;
+    clear_state();
+    let centered = interpret_with_stdout(&code("Center")).unwrap().graphics;
+    assert!(compound.is_some());
+    assert_eq!(compound, centered);
+  }
+
   /// Count the horizontal rules (`<line … y1 == y2 …>`) in an SVG.
   fn horizontal_lines(svg: &str) -> Vec<f64> {
     svg
