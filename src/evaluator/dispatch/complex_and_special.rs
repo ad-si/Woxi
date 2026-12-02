@@ -3300,6 +3300,81 @@ fn row_box(row: Vec<Expr>) -> Expr {
   call1("RowBox", Expr::List(row.into()))
 }
 
+/// An exponent that is a quotient is written inline in StandardForm, as
+/// wolframscript does: `x^(3/2)` boxes as `SuperscriptBox["x",
+/// RowBox[{"3", "/", "2"}]]` rather than a stacked `FractionBox`, and
+/// `x^(-a/b)` keeps its sign before the inline quotient. A numerator that
+/// is a sum, or a denominator that is a sum or a product, is parenthesized
+/// so the flat quotient reads as the stacked one did.
+fn inline_exponent_quotient(exp: Expr) -> Expr {
+  /// Whether `operand` of an inline `/` needs parentheses: a sum always;
+  /// a product only in the denominator, where `a/b c` would read as
+  /// `(a/b) c`.
+  fn needs_parens(operand: &Expr, denominator: bool) -> bool {
+    let Expr::FunctionCall { name, args } = operand else {
+      return false;
+    };
+    if name != "RowBox" {
+      return false;
+    }
+    let Some(Expr::List(items)) = args.first() else {
+      return false;
+    };
+    let token = |i: usize| match items.get(i) {
+      Some(Expr::String(s)) => Some(s.as_str()),
+      _ => None,
+    };
+    // Already bracketed (`(…)`) or a call (`f[…]`).
+    if token(0) == Some("(") || token(1) == Some("[") {
+      return false;
+    }
+    let has_token = |skip: usize, ops: &[&str]| {
+      items
+        .iter()
+        .skip(skip)
+        .any(|it| matches!(it, Expr::String(s) if ops.contains(&s.as_str())))
+    };
+    // A lone leading sign (`-a`) is not a sum, but it is a product
+    // (`-1 a`) in the denominator.
+    has_token(1, &["+", "-"]) || (denominator && has_token(0, &[" ", "*", "-"]))
+  }
+  match exp {
+    Expr::FunctionCall { ref name, ref args }
+      if name == "FractionBox" && args.len() == 2 =>
+    {
+      let num = if needs_parens(&args[0], false) {
+        paren_box(args[0].clone())
+      } else {
+        args[0].clone()
+      };
+      let den = if needs_parens(&args[1], true) {
+        paren_box(args[1].clone())
+      } else {
+        args[1].clone()
+      };
+      row_box(vec![num, str_expr("/"), den])
+    }
+    // `RowBox[{"-", FractionBox[a, b]}]` (the boxes of `-a/b`).
+    Expr::FunctionCall { ref name, ref args } if name == "RowBox" => {
+      match args.first() {
+        Some(Expr::List(items))
+          if items.len() == 2
+            && matches!(&items[0], Expr::String(s) if s == "-")
+            && matches!(&items[1], Expr::FunctionCall { name, .. }
+              if name == "FractionBox") =>
+        {
+          row_box(vec![
+            items[0].clone(),
+            inline_exponent_quotient(items[1].clone()),
+          ])
+        }
+        _ => exp,
+      }
+    }
+    _ => exp,
+  }
+}
+
 /// Wrap a box form in parentheses: RowBox[{"(", inner, ")"}].
 fn paren_box(inner: Expr) -> Expr {
   let row = vec![str_expr("("), inner, str_expr(")")];
@@ -5306,7 +5381,10 @@ pub fn expr_to_box_form(expr: &Expr) -> Expr {
       } else {
         boxed
       };
-      let script_box = vec![base_box, expr_to_box_form(&args[1])];
+      let script_box = vec![
+        base_box,
+        inline_exponent_quotient(expr_to_box_form(&args[1])),
+      ];
       call("SuperscriptBox", script_box)
     }
     // The transpose and Hermitian adjoint are postfix marks in StandardForm:
