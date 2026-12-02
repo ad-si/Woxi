@@ -27192,6 +27192,37 @@ Plot[{x^2 - 1, 1 - x^2}, {x, -1, 1}, Filling -> {1 -> {{2}, Blue}}]]",
       assert!(!has_half(&svg), "{svg}");
     }
 
+    // Regression: a plot inset into a box with both sides given stays
+    // inside that box. Laid out anew at the box's width, a plot with
+    // `ImageSize -> {350, 400}` and `AspectRatio -> 1.2` came out taller
+    // than the box and ran past the bottom of the enclosing picture,
+    // cutting off its tick labels (as in a legacy `ShowLegend`).
+    #[test]
+    fn inset_plot_relaid_at_box_width_stays_inside_box() {
+      let svg = export_svg(
+        "p = Show[ParametricPlot[{t, Sqrt[t]}, {t, 0, 700}, \
+         Frame -> {True, True, False, False}], AspectRatio -> 1.2, \
+         ImageSize -> {350, 400}]; \
+         Graphics[Inset[p, {0, 0}, Center, {1.75, 2}], \
+         PlotRange -> {{-0.875, 0.875}, {-1, 1.2}}, ImageSize -> 350]",
+      );
+      let attr = |tag: &str, name: &str| -> f64 {
+        let key = format!(" {name}=\"");
+        let start = tag.find(&key).expect(name) + key.len();
+        tag[start..start + tag[start..].find('"').unwrap()]
+          .parse()
+          .unwrap()
+      };
+      let outer = &svg[..svg.find('>').unwrap()];
+      let inner_at = svg.find("<svg x=").expect("embedded plot");
+      let inner = &svg[inner_at..inner_at + svg[inner_at..].find('>').unwrap()];
+      let bottom = attr(inner, "y") + attr(inner, "height");
+      assert!(
+        bottom <= attr(outer, "height") + 0.5,
+        "inset plot ends at {bottom}, past the picture: {outer} / {inner}"
+      );
+    }
+
     // Regression: `Show[Graphics[…], ParametricPlot[…]]` must keep the
     // parametric curve when merged with other graphics primitives. The plot
     // previously had no PlotSource, so Show treated it as opaque and dropped

@@ -18358,6 +18358,7 @@ fn render_primitive_smoothing_as_given(
       };
       // A side given as `Automatic` follows the other at the picture's own
       // aspect ratio.
+      let both_sides = !pw.is_nan() && !ph.is_nan();
       let (pw, ph) = if ph.is_nan() && *w > 0.0 {
         (pw, pw * *h / *w)
       } else if pw.is_nan() && *h > 0.0 {
@@ -18377,9 +18378,17 @@ fn render_primitive_smoothing_as_given(
         .as_ref()
         .filter(|_| size.is_some())
         .and_then(|g| plot_inset_at_width(g, pw));
-      let (svg, ph) = match &relaid {
-        Some((svg, rw, rh)) => (svg, pw * rh / rw),
-        None => (svg, ph),
+      // Laid out anew at that width, a plot in a box with both sides given
+      // can come out taller than its own size was (a plot of `ImageSize -> {350, 400}` and
+      // `AspectRatio -> 1.2` is taller at 349 wide): it is then scaled
+      // down to stay inside the box, rather than running out of it.
+      let (svg, pw, ph) = match &relaid {
+        Some((svg, rw, rh)) if both_sides => {
+          let (fw, fh) = fit_inset_box(pw, ph, Some((*rw, *rh)));
+          (svg, fw, fh)
+        }
+        Some((svg, rw, rh)) => (svg, pw, pw * rh / rw),
+        None => (svg, pw, ph),
       };
       out.push_str(&embed_svg_centered(
         svg,
