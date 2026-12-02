@@ -285,6 +285,26 @@ mod string_join_with_list {
     );
   }
 
+  /// A single list argument flattens at every depth too, like the
+  /// multi-argument form: `StringJoin[Table[{…}, …]]` of a table of string
+  /// lists is one string, not a product of the unjoined lists.
+  #[test]
+  fn string_join_single_nested_list_argument() {
+    assert_eq!(
+      interpret(r#"StringJoin[{{"a", "b"}, {"c"}}]"#).unwrap(),
+      "abc"
+    );
+    assert_eq!(
+      interpret(r#"StringJoin[{"a", {"b", {"c"}}}]"#).unwrap(),
+      "abc"
+    );
+    assert_eq!(interpret(r#"StringJoin[{{}, "x"}]"#).unwrap(), "x");
+    assert_eq!(
+      interpret(r#"StringJoin[Table[{"n", ToString[j]}, {j, 3}]]"#).unwrap(),
+      "n1n2n3"
+    );
+  }
+
   #[test]
   fn string_join_hello_world_with_nested_list_and_tail() {
     assert_eq!(

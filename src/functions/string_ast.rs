@@ -648,36 +648,15 @@ pub fn string_join_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(call("StringJoin", leaves));
   }
 
-  let mut joined = String::new();
-
-  // Check if single argument is a list
-  if args.len() == 1
-    && let Expr::List(items) = &args[0]
-  {
-    for item in items {
-      joined.push_str(&expr_to_str(item));
-    }
-    return Ok(Expr::String(joined));
-  }
-
-  // Multiple arguments - join them all, flattening any lists
-  fn collect_strings(
-    expr: &Expr,
-    out: &mut String,
-  ) -> Result<(), InterpreterError> {
-    match expr {
-      Expr::List(items) => {
-        for item in items {
-          collect_strings(item, out)?;
-        }
-      }
-      _ => out.push_str(&expr_to_str(expr)),
-    }
-    Ok(())
-  }
-  for arg in args {
-    collect_strings(arg, &mut joined)?;
-  }
+  // Every leaf is a string now: the flattened sequence is the result, at
+  // any list depth (`StringJoin[{{"a", "b"}, {"c"}}]` is "abc").
+  let joined: String = leaves
+    .iter()
+    .map(|leaf| match leaf {
+      Expr::String(s) => s.as_str(),
+      _ => unreachable!("non-string leaves were returned above"),
+    })
+    .collect();
   Ok(Expr::String(joined))
 }
 

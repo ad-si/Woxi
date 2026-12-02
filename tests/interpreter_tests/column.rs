@@ -1534,6 +1534,24 @@ mod text_display_face {
     );
   }
 
+  /// A multi-line string under `Text` in a fixed-size `Pane` keeps the
+  /// proportional text face on every line: the line break must not drop the
+  /// `Text` and fall back to the monospace face of a bare string.
+  #[test]
+  fn sized_pane_keeps_multi_line_text_proportional() {
+    for code in [
+      "Pane[Text[\"first line\\nsecond line\"], {460, 300}]",
+      "Pane[Text[Pane[\"first line\\nsecond line\"]], {460, 300}]",
+    ] {
+      clear_state();
+      let result = interpret_with_stdout(code).unwrap();
+      let svg = result.graphics.expect(code);
+      assert!(svg.contains(">first line</text>"), "{code}: {svg}");
+      assert!(svg.contains(">second line</text>"), "{code}: {svg}");
+      assert!(!svg.contains("monospace"), "{code}: {svg}");
+    }
+  }
+
   /// When a `Text[…]` line in a fixed-size `Pane` does need breaking, the
   /// lines are measured and drawn in the proportional text face.
   #[test]
