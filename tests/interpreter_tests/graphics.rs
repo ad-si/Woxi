@@ -5554,6 +5554,35 @@ mod graphics {
       assert!(nested.contains("font-style=\"italic\""), "{nested}");
     }
 
+    /// A directive list nested in `Directive` keeps every directive, not
+    /// just its color: the `Opacity` in `{Opacity[0.6], Red}` must apply.
+    #[test]
+    fn directive_list_inside_directive_keeps_opacity() {
+      for g in [
+        "Graphics[{Directive[{Opacity[0.6], Red}], Disk[]}]",
+        "Graphics[{Directive[Blue, Opacity[1.], {Opacity[0.6], Red}], Disk[]}]",
+        "Graphics[{Directive[{Red, Opacity[0.6]}], Disk[]}]",
+      ] {
+        let svg = export_svg(g);
+        assert!(svg.contains("fill=\"rgb(255,0,0)\""), "{g}: {svg}");
+        assert!(svg.contains("fill-opacity=\"0.6\""), "{g}: {svg}");
+      }
+    }
+
+    /// `RegionPlot` with a list `PlotStyle` mixing an opacity and a color
+    /// fills the region translucently in that color.
+    #[test]
+    fn region_plot_list_plot_style_with_opacity() {
+      let svg = export_svg(
+        "RegionPlot[x^2 + y^2 <= 1, {x, -1, 1}, {y, -1, 1}, \
+         PlotStyle -> {Opacity[0.6], Blue}, PlotPoints -> 5]",
+      );
+      assert!(
+        svg.contains("fill=\"rgb(0,0,255)\" fill-opacity=\"0.6\""),
+        "{svg}"
+      );
+    }
+
     /// A `Text` label built from a `Column` of held assignments (a
     /// Demonstration's equations beside a diagram) is typeset as one line
     /// per item, each reading as the equation — not as the literal
