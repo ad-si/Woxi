@@ -1261,6 +1261,9 @@ pub fn machine_tensor_call(
 }
 
 pub fn plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // Native CAS loops (Integrate, Expand) run on these primitives rather
+  // than through the evaluator, so they are resource-limit checkpoints too.
+  crate::evaluator::check_limits()?;
   if args.is_empty() {
     return Ok(Expr::Integer(0));
   }
@@ -1954,17 +1957,29 @@ pub fn plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // every level of a nested sum re-evaluates its terms, so paying them
     // unconditionally made re-evaluating a sum quadratic in its depth.
     let mut order: Vec<usize> = (0..sorted_symbolic.len()).collect();
+    // Sorting a huge sum can take seconds, so the comparisons are
+    // resource-limit checkpoints: once a limit runs out the rest of the
+    // sort is skipped and the evaluation unwinds.
+    let limit_reached = std::cell::Cell::new(false);
     let prev_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
     let sort_result =
       std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         with_plus_term_factor_memo(&sorted_symbolic, || {
           order.sort_by(|&i, &j| {
+            if limit_reached.get() || crate::evaluator::check_limits().is_err()
+            {
+              limit_reached.set(true);
+              return std::cmp::Ordering::Equal;
+            }
             compare_plus_terms(&sorted_symbolic[i], &sorted_symbolic[j])
           });
         });
       }));
     std::panic::set_hook(prev_hook);
+    if limit_reached.get() {
+      return Err(InterpreterError::Abort);
+    }
     if sort_result.is_err() {
       order = (0..sorted_symbolic.len()).collect();
       order.sort_by_cached_key(|&i| term_sort_key(&sorted_symbolic[i]));
@@ -11098,6 +11113,7 @@ fn absorb_coefficient_into_power(
 }
 
 pub fn times_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  crate::evaluator::check_limits()?;
   // Two machine-complex numbers (the elements of a complex matrix product)
   // multiply directly.
   if let [l, r] = args
@@ -14900,6 +14916,7 @@ fn bigfloat_imaginary_coefficient(e: &Expr) -> Option<&Expr> {
 }
 
 pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
+  crate::evaluator::check_limits()?;
   // A machine-complex power (`2^m` or `m^2` over a complex matrix) is taken
   // directly.
   if let Some(power) =

@@ -860,6 +860,10 @@ pub fn range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           "Range: result too large".into(),
         ));
       }
+      // A long range can exceed a MemoryConstrained budget on its way.
+      if results.len() % 4096 == 0 {
+        crate::evaluator::check_limits()?;
+      }
     }
 
     return Ok(Expr::List(results.into()));
@@ -963,6 +967,8 @@ pub fn range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           ));
         }
         let mut results = Vec::with_capacity(count as usize);
+        // Reserving the elements can already exceed a MemoryConstrained budget.
+        crate::evaluator::check_limits()?;
         for k in 0..count {
           let elem = if k == 0 {
             first_elem(&min_expr)?
@@ -996,6 +1002,8 @@ pub fn range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         ));
       }
       let mut results = Vec::with_capacity(count as usize);
+      // Reserving the elements can already exceed a MemoryConstrained budget.
+      crate::evaluator::check_limits()?;
       for k in 0..count {
         // Generate min_expr + k * step_expr symbolically
         let elem = if k == 0 {
@@ -1052,6 +1060,8 @@ pub fn range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let count = steps as usize + 1;
   let mut results = Vec::with_capacity(count);
+  // Reserving the elements can already exceed a MemoryConstrained budget.
+  crate::evaluator::check_limits()?;
   for k in 0..count {
     let mut val = (k as f64).mul_add(step, min);
     if (step > 0.0 && val > max) || (step < 0.0 && val < max) {

@@ -73,6 +73,33 @@ pub fn cos_integral_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 }
 
+/// `(Ci(x), Si(x))` for `0 < x <= 128` from `Ei(i x) = Ci(x) + i (Si(x) + π/2)`.
+/// The power series behind `Ei` has intermediate terms of size `e^x / √x`,
+/// so it is summed with that many guard bits; the shared core keeps the
+/// sine and cosine integrals from cancelling away their machine digits.
+fn ei_on_imaginary_axis(x: f64) -> Option<(f64, f64)> {
+  use astro_float::{BigFloat, RoundingMode};
+  let mut cc = crate::functions::math_ast::numerical::astro_consts().ok()?;
+  let bits = 128 + x.ceil() as usize;
+  let (re, im) = crate::functions::math_ast::numerical::complex_exp_integral_ei(
+    &BigFloat::from_i32(0, bits),
+    &crate::functions::math_ast::numerical::bigfloat_from_f64(x, bits),
+    bits,
+    RoundingMode::ToEven,
+    &mut cc,
+  );
+  let half_pi = cc.pi(bits, RoundingMode::ToEven).div(
+    &BigFloat::from_i32(2, bits),
+    bits,
+    RoundingMode::ToEven,
+  );
+  let si = im.sub(&half_pi, bits, RoundingMode::ToEven);
+  Some((
+    crate::functions::math_ast::bigfloat_to_f64_approx(&re)?,
+    crate::functions::math_ast::bigfloat_to_f64_approx(&si)?,
+  ))
+}
+
 /// Compute Ci(z) numerically for real z
 /// Ci(z) = γ + ln|z| + ∫₀ᶻ (cos(t)-1)/t dt
 /// = γ + ln|z| + Σ_{n=1}^∞ (-1)^n z^(2n) / (2n · (2n)!)
@@ -83,29 +110,10 @@ fn cos_integral_numeric(z: f64) -> f64 {
   if z.is_infinite() {
     return 0.0;
   }
-  if z.abs() <= 128.0 {
-    // Ci(x) = Re[Ei(i*x)]. Reuse the guarded complex series so its large
-    // intermediate terms do not cancel away the machine result.
-    use astro_float::{BigFloat, RoundingMode};
-    if let Ok(mut cc) = crate::functions::math_ast::numerical::astro_consts() {
-      let bits = 128 + z.abs().ceil() as usize;
-      let (re, _) =
-        crate::functions::math_ast::numerical::complex_exp_integral_ei(
-          &BigFloat::from_i32(0, bits),
-          &crate::functions::math_ast::numerical::bigfloat_from_f64(
-            z.abs(),
-            bits,
-          ),
-          bits,
-          RoundingMode::ToEven,
-          &mut cc,
-        );
-      if let Some(value) =
-        crate::functions::math_ast::bigfloat_to_f64_approx(&re)
-      {
-        return value;
-      }
-    }
+  if z.abs() <= 128.0
+    && let Some((ci, _)) = ei_on_imaginary_axis(z.abs())
+  {
+    return ci;
   }
   // Ci(z) ~ sin(z)/z * sum (-1)^n (2n)!/z^(2n)
   //          - cos(z)/z * sum (-1)^n (2n+1)!/z^(2n+1).
@@ -566,10 +574,22 @@ pub fn sin_integral_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 }
 
-/// Compute Si(z) numerically for real z
-/// Si(z) = Σ_{n=0}^∞ (-1)^n z^(2n+1) / ((2n+1) · (2n+1)!)
+/// Compute Si(z) numerically for real z. Si is odd; small arguments use
+/// its power series, moderate ones the guarded `Ei(i z)` core (the series'
+/// terms grow like `e^z` and cancel), large ones the asymptotic expansion
+/// `Si(z) = π/2 - f(z) cos z - g(z) sin z` with
+/// `f(z) ~ (1/z) Σ (-1)^n (2n)!/z^(2n)` and
+/// `g(z) ~ (1/z²) Σ (-1)^n (2n+1)!/z^(2n)`.
 fn sin_integral_numeric(z: f64) -> f64 {
-  if z.abs() < 40.0 {
+  if z.is_nan() {
+    return z;
+  }
+  let sign = if z < 0.0 { -1.0 } else { 1.0 };
+  let az = z.abs();
+  if az.is_infinite() {
+    return sign * std::f64::consts::FRAC_PI_2;
+  }
+  if az < 4.0 {
     let z2 = z * z;
     let mut sum = z;
     let mut term = z;
@@ -578,37 +598,38 @@ fn sin_integral_numeric(z: f64) -> f64 {
       let n2p1 = n2 + 1.0;
       term *= -z2 / (n2 * n2p1);
       sum += term / n2p1;
-      if (term / n2p1).abs() < 1e-16 * sum.abs().max(1e-300) {
+      if (term / n2p1).abs() < 1e-17 * sum.abs().max(1e-300) {
         break;
       }
     }
-    sum
-  } else {
-    // Asymptotic expansion for large |z|
-    // Si(z) ≈ π/2 - cos(z)/z * f(z) - sin(z)/z * g(z)
-    let sign = if z > 0.0 { 1.0 } else { -1.0 };
-    let az = z.abs();
-    let mut f = 0.0;
-    let mut g = 0.0;
-    let mut f_term = 1.0;
-    let mut g_term = 1.0 / az;
-    for n in 0..100 {
-      f += if n % 2 == 0 { f_term } else { -f_term };
-      g += if n % 2 == 0 { g_term } else { -g_term };
-      let n2 = (2 * n + 1) as f64;
-      let n2p = (2 * n + 2) as f64;
-      let old_f = f_term;
-      f_term *= n2 * n2p / (az * az);
-      g_term *= n2p * (n2p + 1.0) / (az * az);
-      if f_term.abs() < 1e-16 && g_term.abs() < 1e-16 {
-        break;
-      }
-      if f_term.abs() > old_f.abs() {
-        break;
-      }
-    }
-    sign * (std::f64::consts::FRAC_PI_2 - f / az * az.cos() - g * az.sin())
+    return sum;
   }
+  if az <= 128.0
+    && let Some((_, si)) = ei_on_imaginary_axis(az)
+  {
+    return sign * si;
+  }
+  let inv2 = 1.0 / (az * az);
+  let (mut f, mut g) = (1.0, 1.0);
+  let (mut f_term, mut g_term) = (1.0_f64, 1.0_f64);
+  for n in 1..1000 {
+    let k = (2 * n) as f64;
+    let next_f = -f_term * (k - 1.0) * k * inv2;
+    let next_g = -g_term * k * (k + 1.0) * inv2;
+    if next_f.abs() > f_term.abs() || next_g.abs() > g_term.abs() {
+      break;
+    }
+    f += next_f;
+    g += next_g;
+    f_term = next_f;
+    g_term = next_g;
+    if f_term.abs() <= f64::EPSILON * f.abs()
+      && g_term.abs() <= f64::EPSILON * g.abs()
+    {
+      break;
+    }
+  }
+  sign * (std::f64::consts::FRAC_PI_2 - f / az * az.cos() - g * inv2 * az.sin())
 }
 
 /// ExpIntegralE[n, z] - Generalized exponential integral E_n(z)

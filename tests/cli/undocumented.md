@@ -1,6 +1,6 @@
 # Dispatched functions still without scrut-tested docs
 
-Generated from `src/evaluator/dispatch/`. Total: **285**.
+Generated from `src/evaluator/dispatch/`. Total: **283**.
 
 These are functions that are reachable in Woxi's evaluator but don't yet have a `## \`Fn\``
 section with a working scrut example in `tests/cli/`. Most fall into categories that resist
@@ -45,7 +45,7 @@ syntactic forms (`UpSet`, `Span`), and special functions that stay symbolic for 
 - `TimeUsed` — Total CPU time (user+system) used by the current process in seconds
 - `UnixTime` — Returns the current Unix timestamp (seconds since 1970-01-01)
 
-## Evaluation control (8)
+## Evaluation control (7)
 
 - `BinomialDistribution` — Binomial probability distribution
 - `ByteArray` — Creates a byte array from a list of unsigned byte values or a Base64-encoded string
@@ -53,7 +53,6 @@ syntactic forms (`UpSet`, `Span`), and special functions that stay symbolic for 
 - `Out` — Gives the expression on the nth output line in an interactive session
 - `RegularExpression` — Represents a regular expression pattern for string matching
 - `Stack` — Return the current evaluation call stack as a list of function names
-- `TimeRemaining` — Returns the time remaining in a TimeConstrained evaluation
 - `Trace` — Returns a minimal evaluation trace as a two-element list
 
 ## I/O & Streams (32)
@@ -192,7 +191,7 @@ syntactic forms (`UpSet`, `Span`), and special functions that stay symbolic for 
 - `WinsorizedMean` — Mean after winsorizing extreme values
 - `WinsorizedVariance` — Variance after winsorizing extreme values
 
-## Math (special functions) (24)
+## Math (special functions) (23)
 
 - `Default` — Default value for optional arguments
 - `DiracDelta` — Dirac delta generalized function
@@ -215,7 +214,6 @@ syntactic forms (`UpSet`, `Span`), and special functions that stay symbolic for 
 - `SubsuperscriptBox` — Represents a box with both subscript and superscript for typesetting
 - `SuperscriptBox` — Low-level box construct for superscript display
 - `TagBox` — Low-level box construct that associates a tag with box content
-- `TimeConstrained` — Runs computation with time limit (no-op in Woxi)
 - `UnderoverscriptBox` — typesetting box for under-overscripts
 - `UnderscriptBox` — a low-level typesetting box representing an expression with an underscript
 
