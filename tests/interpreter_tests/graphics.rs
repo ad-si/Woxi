@@ -16977,6 +16977,44 @@ mod plot3d {
       assert!(wide.0 > 1.05 * pinned.0, "got {wide:?} vs {pinned:?}");
     }
 
+    /// A compact unboxed scene that carries an explicit `PlotRangePadding`
+    /// (as every `ParametricPlot3D` result does, and so a `Show` of such
+    /// plots under `PlotRange -> All`) keeps the fit to its box instead of
+    /// the sphere framing of hand-built compact scenes. A Demonstration's
+    /// `Show` of four unboxed parametric surfaces (a 10 × 10 × 15 box) at
+    /// `ImageSize -> {450, 450}` draws them about 0.89 of the frame tall,
+    /// where the sphere framing gave 0.65.
+    #[test]
+    fn a_padded_compact_unboxed_surface_is_not_sphere_framed() {
+      let scene = |opts: &str| {
+        drawn_extent(&format!(
+          "Show[ParametricPlot3D[{{Cos[u] Sin[v], Sin[u] Sin[v], 3/2 Cos[v]}}, \
+           {{u, 0, 2 Pi}}, {{v, 0, Pi}}, Mesh -> None], PlotRange -> All, \
+           Boxed -> False, Axes -> False, ImageSize -> {{300, 300}}{opts}]"
+        ))
+      };
+      let auto = scene("");
+      let sphere = scene(", SphericalRegion -> True");
+      assert!(
+        auto.1 > 1.1 * sphere.1,
+        "expected the surface larger than its sphere framing, got {auto:?} \
+         vs {sphere:?}"
+      );
+      // The same scene without the padding is still sphere-framed.
+      let unpadded = drawn_extent(
+        "Graphics3D[Sphere[{0, 0, 0}, {1, 1, 3/2}], Boxed -> False, \
+         ImageSize -> {300, 300}]",
+      );
+      let unpadded_sphere = drawn_extent(
+        "Graphics3D[Sphere[{0, 0, 0}, {1, 1, 3/2}], Boxed -> False, \
+         ImageSize -> {300, 300}, SphericalRegion -> True]",
+      );
+      assert_eq!(
+        (unpadded.0.round(), unpadded.1.round()),
+        (unpadded_sphere.0.round(), unpadded_sphere.1.round())
+      );
+    }
+
     /// An unboxed scene with depth in a picture of fixed width and height
     /// is framed by the box around its contents, not by the contents
     /// themselves: the box's far top and near bottom corners keep round
