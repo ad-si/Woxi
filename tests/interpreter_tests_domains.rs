@@ -33,6 +33,7 @@ mod interpreter_tests {
   mod knot_data;
   mod lattice_data;
   mod molecule;
+  mod movie_data;
   mod polyhedron_data;
   mod polyhedron_operations;
   mod property;

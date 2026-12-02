@@ -97,6 +97,7 @@ pub mod memory;
 pub mod mesh_region;
 pub mod molecule_ast;
 pub mod molecule_render;
+pub mod movie_data;
 pub mod music_ast;
 pub mod music_font;
 pub mod music_midi;

@@ -47775,6 +47775,19 @@ fn nested_layout_svg(expr: &Expr) -> Option<String> {
   {
     return Some(svg);
   }
+  // An entity with a display name is drawn as its icon (the name in a
+  // rounded frame), the way its boxes typeset, not as `Entity[…]` text.
+  if crate::functions::entity_ast::entity_label(expr).is_some() {
+    let boxes =
+      crate::evaluator::dispatch::complex_and_special::expr_to_box_form(expr);
+    let layout = layout_box(&boxes, 14.0);
+    let mut svg = layout_to_svg(&layout, theme().text_primary);
+    crate::functions::container_layout::set_baseline_attr(
+      &mut svg,
+      layout.baseline,
+    );
+    return Some(svg);
+  }
   if let Expr::FunctionCall { name, args } = expr {
     let args: Vec<Expr> = args.iter().cloned().collect();
     if args.is_empty() {

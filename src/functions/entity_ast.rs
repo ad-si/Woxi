@@ -73,11 +73,14 @@ pub fn entity_label(entity: &Expr) -> Option<(String, String)> {
   else {
     return None;
   };
-  ENTITY_LABELS
+  let stored = ENTITY_LABELS
     .lock()
     .ok()?
     .get(&(type_name.clone(), entity_name.clone()))
-    .cloned()
+    .cloned();
+  stored.or_else(|| {
+    crate::functions::movie_data::entity_label(type_name, entity_name)
+  })
 }
 
 /// Parse an EntityStore expression and return the internal representation.
@@ -723,6 +726,20 @@ fn resolve_entity_lookup(
       crate::functions::element_data::element_property(entity_name, property)
   {
     return Ok(val);
+  }
+  if !is_type_registered(type_name) {
+    let film_data = match type_name {
+      "Person" => {
+        crate::functions::movie_data::person_property(entity_name, property)
+      }
+      "Movie" => {
+        crate::functions::movie_data::movie_property(entity_name, property)
+      }
+      _ => None,
+    };
+    if let Some(val) = film_data {
+      return Ok(val);
+    }
   }
   match lookup_entity_property(type_name, entity_name, property) {
     Some(

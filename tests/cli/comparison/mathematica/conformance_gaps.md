@@ -10316,6 +10316,20 @@ only the bundled proteins annotated directly with its term. Only the
 `"Name"`, `"StandardName"`, `"Sequence"`, `"SequenceLength"` and GO class
 properties are available; the other properties WL lists are `Missing["NotAvailable"]`.
 
+### Person and Movie entities
+
+`Entity["Person", …]` and `Entity["Movie", …]` cover only the ~3600 actors
+linked from at least 40 Wikimedia sites and the films Wikidata lists them as
+cast members of (`resources/movie_data.tsv.gz`, CC0, see
+`scripts/gen_movie_data.py`). A person is found by the camel-cased name in
+front of WL's `::` hash suffix, which Woxi ignores; a film's entity name is
+its camel-cased title followed by `::` and its Wikidata item number in base
+36, not WL's own canonical name. `"MovieAppearances"` follows Wikidata's
+cast lists, so it can differ from WL's curated filmographies (WL also lists
+television and voice roles), and is ordered by release year. Only `"Name"`
+(and a film's `"Title"`) are available besides it; every other property,
+including a film's poster `"Image"`, is `Missing["NotAvailable"]`.
+
 ### Symbolic `MatrixPower` with irrational or complex eigenvalues
 
 `MatrixPower[m, n]` for a symbolic `n` is written as `s . J^n . s^-1` and
