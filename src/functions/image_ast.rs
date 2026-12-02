@@ -3219,6 +3219,7 @@ fn image_histogram_chart_options() -> crate::functions::chart::ChartOptions {
     ticks: true,
     frame_ticks: true,
     layout: crate::functions::plot::BarLayout::Grouped,
+    grid_layout: false,
     bar_origin_top: false,
     log_x: false,
     log_y: false,

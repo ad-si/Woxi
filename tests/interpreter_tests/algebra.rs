@@ -912,6 +912,23 @@ mod expand {
     );
   }
 
+  /// A symbolic mixed `Inequality[…]` chain is the same expression as the
+  /// parsed `a <= x < b`, while a uniform one is not `a < x < b`
+  /// (`Less[a, x, b]`).
+  #[test]
+  fn symbolic_inequality_equals_parsed_chain() {
+    assert_eq!(
+      interpret(
+        "{Inequality[0, LessEqual, x, Less, 30] === (0 <= x < 30), \
+          Inequality[a, Greater, b, GreaterEqual, c] === (a > b >= c), \
+          Inequality[0, Less, x, Less, y] === (0 < x < y), \
+          FullForm[Inequality[0, LessEqual, x, Less, 30]]}"
+      )
+      .unwrap(),
+      "{True, True, False, FullForm[Inequality[0, LessEqual, x, Less, 30]]}"
+    );
+  }
+
   #[test]
   fn inequality_numeric_evaluation() {
     assert_eq!(
@@ -6941,6 +6958,41 @@ Sign[Round[s[[All, 2]], 0.001]]}}"
   #[test]
   fn tautology() {
     assert_eq!(interpret("Solve[x == x, x]").unwrap(), "{{}}");
+  }
+
+  // An equation that only holds identically after simplification (a
+  // Pythagorean identity) constrains nothing either.
+  #[test]
+  fn trigonometric_identity() {
+    for code in [
+      "Solve[Cos[t]^2 + Sin[t]^2 == 1, t]",
+      "Solve[4 Cos[t]^2 + 4 Sin[t]^2 == 4, t, Reals]",
+      "Solve[(a Cos[t])^2 + (a Sin[t])^2 == a^2, t, Reals, WorkingPrecision -> 10]",
+      "Solve[(0. - 2.5 Cos[t])^2 + (0. - 2.5 Sin[t])^2 == 2.5^2, t, Reals]",
+    ] {
+      assert_eq!(interpret(code).unwrap(), "{{}}", "{code}");
+    }
+  }
+
+  // An equation whose sides differ by a nonzero constant after
+  // simplification has no solution.
+  #[test]
+  fn trigonometric_contradiction() {
+    for code in [
+      "Solve[Cos[t]^2 + Sin[t]^2 == 2, t]",
+      "Solve[Cos[t]^2 + Sin[t]^2 == Sqrt[2], t, Reals]",
+    ] {
+      assert_eq!(interpret(code).unwrap(), "{}", "{code}");
+    }
+  }
+
+  // An unsolved Solve keeps its WorkingPrecision option.
+  #[test]
+  fn unsolved_keeps_working_precision() {
+    assert_eq!(
+      interpret("Solve[3^x + 5^x == 8 x, x, WorkingPrecision -> 10]").unwrap(),
+      "Solve[3^x + 5^x == 8*x, x, WorkingPrecision -> 10]"
+    );
   }
 
   #[test]
@@ -28559,5 +28611,76 @@ mod reduce_sparse_real_roots {
     ] {
       assert_eq!(interpret(code).unwrap(), expected, "{code}");
     }
+  }
+}
+
+// An integer power of a sub-expression that Together combines into a
+// fraction is itself one fraction, so the enclosing sum finds its
+// denominator (wolframscript-verified).
+mod together_integer_power_of_fraction {
+  use super::*;
+
+  #[test]
+  fn power_of_nested_fraction_in_a_sum() {
+    assert_eq!(
+      interpret("Together[x/(-9 + (35*x^2)/(2 + 3*x^2))^2 + 1]").unwrap(),
+      "(324 + 4*x - 288*x^2 + 12*x^3 + 64*x^4 + 9*x^5)/(4*(-9 + 4*x^2)^2)"
+    );
+    assert_eq!(
+      interpret("Together[(1 + 1/x)^2 + 1]").unwrap(),
+      "(1 + 2*x + 2*x^2)/x^2"
+    );
+  }
+
+  #[test]
+  fn negative_power_of_nested_fraction() {
+    assert_eq!(
+      interpret("Together[1/(-9 + (35*x^2)/(2 + 3*x^2))^4]").unwrap(),
+      "(2 + 3*x^2)^4/(16*(-9 + 4*x^2)^4)"
+    );
+    assert_eq!(
+      interpret("Together[1/(1 + 1/x)^2]").unwrap(),
+      "x^2/(1 + x)^2"
+    );
+  }
+
+  #[test]
+  fn power_of_plain_fraction() {
+    assert_eq!(interpret("Together[(a/b)^3]").unwrap(), "a^3/b^3");
+  }
+}
+
+// Inverse (hyperbolic) trig functions of an imaginary argument reduce to
+// their counterparts, as wolframscript does.
+mod inverse_trig_imaginary_argument {
+  use super::*;
+
+  #[test]
+  fn odd_inverse_functions() {
+    assert_eq!(interpret("ArcSin[I x]").unwrap(), "I*ArcSinh[x]");
+    assert_eq!(interpret("ArcSin[-2 I x]").unwrap(), "-I*ArcSinh[2*x]");
+    assert_eq!(interpret("ArcSin[2 I]").unwrap(), "I*ArcSinh[2]");
+    assert_eq!(interpret("ArcTan[I x]").unwrap(), "I*ArcTanh[x]");
+    assert_eq!(interpret("ArcSinh[I x]").unwrap(), "I*ArcSin[x]");
+    assert_eq!(interpret("ArcTanh[I x]").unwrap(), "I*ArcTan[x]");
+    assert_eq!(
+      interpret("ArcSin[I Sqrt[2] x/3]").unwrap(),
+      "I*ArcSinh[(Sqrt[2]*x)/3]"
+    );
+  }
+
+  #[test]
+  fn reciprocal_inverse_functions() {
+    assert_eq!(interpret("ArcCot[I x]").unwrap(), "-I*ArcCoth[x]");
+    assert_eq!(interpret("ArcCsc[I x]").unwrap(), "-I*ArcCsch[x]");
+    assert_eq!(interpret("ArcCsch[I x]").unwrap(), "-I*ArcCsc[x]");
+    assert_eq!(interpret("ArcCoth[I x]").unwrap(), "-I*ArcCot[x]");
+  }
+
+  #[test]
+  fn mixed_arguments_stay() {
+    assert_eq!(interpret("ArcSin[(1 + I) x]").unwrap(), "ArcSin[(1 + I)*x]");
+    assert_eq!(interpret("ArcSin[1 + I x]").unwrap(), "ArcSin[1 + I*x]");
+    assert_eq!(interpret("ArcCos[I x]").unwrap(), "ArcCos[I*x]");
   }
 }
