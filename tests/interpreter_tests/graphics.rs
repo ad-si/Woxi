@@ -57713,6 +57713,76 @@ mod manipulate {
     }
   }
 
+  /// Layout-only wrappers around a control-area display (`Item`, `Pane`,
+  /// `Deploy`, `Labeled`) draw no frame, unlike `Panel` and `Framed`;
+  /// `Labeled` sets its label beside the content.
+  #[test]
+  fn spec_display_layout_wrappers_draw_no_frame() {
+    use woxi::functions::graphics::{DisplayNode, build_manipulate_display};
+    fn node_of(display: &str) -> DisplayNode {
+      let expr =
+        interpret_to_expr(&format!("Manipulate[x, {{x, 1, 2}}, {display}]"))
+          .unwrap();
+      let spec = extract_manipulate_spec(&expr).expect("manipulate");
+      assert_eq!(spec.displays.len(), 1, "{display}");
+      let bindings = manipulate_initial_bindings(&spec);
+      woxi::with_scoped_globals(&bindings, || {
+        build_manipulate_display(&spec.displays[0], &bindings)
+      })
+    }
+    fn text_of(node: &DisplayNode) -> String {
+      match node {
+        DisplayNode::Text { runs } => {
+          runs.iter().map(|r| r.text.as_str()).collect()
+        }
+        DisplayNode::Static { text, .. } => text.clone(),
+        other => panic!("expected text, got {other:?}"),
+      }
+    }
+    for display in [
+      "Item[Style[Dynamic[Row[{If[x == 1, \"one\", \"two\"]}]], Bold], \
+       ControlPlacement -> Bottom]",
+      "Pane[Style[\"one\", Bold]]",
+      "Deploy[Style[\"one\", Bold]]",
+      "Labeled[Style[\"one\", Bold]]",
+    ] {
+      let node = node_of(display);
+      assert_eq!(text_of(&node), "one", "{display}: {node:?}");
+    }
+    for display in [
+      "Panel[Style[\"one\", Bold]]",
+      "Framed[Style[\"one\", Bold]]",
+    ] {
+      match node_of(display) {
+        DisplayNode::Panel(child) => assert_eq!(text_of(&child), "one"),
+        other => panic!("{display}: expected a frame, got {other:?}"),
+      }
+    }
+    let sides = [
+      ("", true, false),
+      (", Bottom", true, false),
+      (", Top", true, true),
+      (", Left", false, true),
+      (", Right", false, false),
+    ];
+    for (side, vertical, label_first) in sides {
+      let display = format!("Labeled[Style[\"one\", Bold], \"lbl\"{side}]");
+      let node = node_of(&display);
+      let parts = match (&node, vertical) {
+        (DisplayNode::Column(parts), true)
+        | (DisplayNode::Row(parts), false) => parts,
+        _ => panic!("{display}: {node:?}"),
+      };
+      let texts: Vec<String> = parts.iter().map(text_of).collect();
+      let expected = if label_first {
+        ["lbl", "one"]
+      } else {
+        ["one", "lbl"]
+      };
+      assert_eq!(texts, expected, "{display}");
+    }
+  }
+
   /// A `Dynamic` caption shows machine reals at the notebook's 6
   /// significant figures and a `Root` object elided to its approximate
   /// value, as the front end typesets them, not their full InputForm.
