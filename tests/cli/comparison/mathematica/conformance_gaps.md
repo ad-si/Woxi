@@ -8675,6 +8675,15 @@ a `GraphicsComplex` over de-duplicated 2D points (the shape a Demonstration
 indexing `p[[1, #]] & /@ p[[2, 1]]` expects) — inferred from that usage, not
 checked directly.
 
+### `PolyhedronData` nets of Archimedean solids are laid out differently
+
+Wolfram ships a curated, compact `"NetFaces"` layout for each Archimedean
+solid (e.g. the icosidodecahedron's net is two rows of pentagons fringed by
+triangles; the truncated icosahedron's is a staircase of hexagon rows).
+Woxi has no such data for them and unfolds the solid along a breadth-first
+spanning tree of its face adjacency graph instead, which gives a valid net
+with the same faces but a different, star-shaped arrangement.
+
 ### `PolyhedronData` nets of the two dodecahedra are reconstructed, not verified
 
 `PolyhedronData["Dodecahedron", "NetFaces"]` and

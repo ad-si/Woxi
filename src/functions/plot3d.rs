@@ -12253,9 +12253,14 @@ fn collect_3d_primitives_styled(
         "Polygon" | "Triangle" if !args.is_empty() => {
           if let Some(pts) = parse_point3d_list(&args[0]) {
             let mut style = style.clone();
+            // One coordinate per vertex is needed; surplus trailing
+            // coordinates are ignored, as in 2D.
             style.texture_coords = parse_texture_coords3d(&args[1..])
-              .filter(|c| c.len() == pts.len())
-              .map(std::sync::Arc::new);
+              .filter(|c| c.len() >= pts.len())
+              .map(|mut c| {
+                c.truncate(pts.len());
+                std::sync::Arc::new(c)
+              });
             let palette = complex_vertex_colors(&args[1..]);
             if let Some((_, Some(alpha))) = &palette {
               style.opacity *= alpha;
