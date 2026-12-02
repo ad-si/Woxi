@@ -29254,7 +29254,9 @@ pub fn boxes_to_svg(expr: &Expr) -> String {
 /// escape-sequence form (`\!`, `\(`, `\*`, `\)`) so a single parser handles
 /// both representations.
 fn normalize_box_markers(s: &str) -> String {
-  use crate::functions::string_ast::{BOX_CLOSE, BOX_OPEN, BOX_SEP, BOX_START};
+  use crate::functions::string_ast::{
+    BOX_CLOSE, BOX_OPEN, BOX_OVER, BOX_SEP, BOX_START,
+  };
   let mut out = String::with_capacity(s.len());
   for c in s.chars() {
     match c {
@@ -29262,6 +29264,7 @@ fn normalize_box_markers(s: &str) -> String {
       _ if c == BOX_OPEN => out.push_str("\\("),
       _ if c == BOX_SEP => out.push_str("\\*"),
       _ if c == BOX_CLOSE => out.push_str("\\)"),
+      _ if c == BOX_OVER => out.push_str("\\&"),
       _ => out.push(c),
     }
   }
@@ -29584,10 +29587,11 @@ fn parse_box_units_tagged(cs: &[char]) -> Vec<(Expr, bool)> {
           continue;
         }
         // `base\^script` and `base\_script` set a superscript or a
-        // subscript on the token just before: the last word of the plain
-        // text, or the last unit when the text ends there. The script is
-        // the `\(…\)` group or the word that follows.
-        '^' | '_' => {
+        // subscript on the token just before, and `base\&script` and
+        // `base\%script` an overscript or an underscript: the last word of
+        // the plain text, or the last unit when the text ends there. The
+        // script is the `\(…\)` group or the word that follows.
+        '^' | '_' | '&' | '%' => {
           let tail_start = plain
             .char_indices()
             .rev()
@@ -29621,10 +29625,11 @@ fn parse_box_units_tagged(cs: &[char]) -> Vec<(Expr, bool)> {
               }
               (Expr::String(cs[i + 2..j].iter().collect()), j)
             };
-            let head = if cs[i + 1] == '^' {
-              "SuperscriptBox"
-            } else {
-              "SubscriptBox"
+            let head = match cs[i + 1] {
+              '^' => "SuperscriptBox",
+              '_' => "SubscriptBox",
+              '&' => "OverscriptBox",
+              _ => "UnderscriptBox",
             };
             res.push((call(head, vec![base, script]), true));
             i = next;

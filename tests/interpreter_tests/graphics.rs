@@ -2210,6 +2210,40 @@ mod graphics {
       assert!(!svg.contains("SubscriptBox"), "{svg}");
     }
 
+    /// Linear box syntax `\(base\)\&_` (an overscript, as
+    /// `IntegerString[n, "Roman"]` writes the vinculum of numbers from 5000
+    /// up) inside a styled `Grid` item draws the base with an overline
+    /// instead of showing the escape characters.
+    #[test]
+    fn grid_text_with_linear_overscript_draws_an_overline() {
+      let svg = export_svg(
+        "Grid[{{Style[IntegerString[645498, \"Roman\"], Red, 15]}}]",
+      );
+      assert!(
+        svg.contains(
+          "<tspan text-decoration=\"overline\">DCXLV</tspan>CDXCVIII</text>"
+        ),
+        "{svg}"
+      );
+      assert!(!svg.contains('\u{f7c7}'), "{svg}");
+      assert!(!svg.contains("_CD"), "{svg}");
+
+      let svg = export_svg(
+        "Grid[{{\"a\\!\\(\\(\\\"xy\\\"\\)\\&_\\)b\", \
+         \"c\\!\\(\\(\\\"z\\\"\\)\\%_\\)\"}}]",
+      );
+      assert!(
+        svg.contains("<tspan text-decoration=\"overline\">xy</tspan>b"),
+        "{svg}"
+      );
+      assert!(
+        svg.contains("c<tspan text-decoration=\"underline\">z</tspan>"),
+        "{svg}"
+      );
+      assert!(!svg.contains("\\&"), "{svg}");
+      assert!(!svg.contains("\\%"), "{svg}");
+    }
+
     /// A `Dynamic[...]` item in a plot's `Epilog` list draws its current
     /// value (here a label chosen by `If`) rather than being dropped.
     #[test]
