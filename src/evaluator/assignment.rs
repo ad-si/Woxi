@@ -525,7 +525,9 @@ impl RenamedNames<'_> {
           head: h2,
           blank_type: t2,
         },
-      ) => t1 == t2 && self.same(n1, n2) && self.same_opt(h1.as_ref(), h2.as_ref()),
+      ) => {
+        t1 == t2 && self.same(n1, n2) && self.same_opt(h1.as_ref(), h2.as_ref())
+      }
       (
         E::PatternOptional {
           name: n1,
