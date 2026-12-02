@@ -974,18 +974,24 @@ pub fn dispatch_plotting(
       Some(crate::functions::graphics::show_ast(args))
     }
     "GraphicsRow" if !args.is_empty() => {
-      Some(crate::functions::graphics::graphics_row_ast(args))
+      use crate::functions::graphics::{graphics_row_ast, layout_at_show_size};
+      Some(layout_at_show_size(args, graphics_row_ast))
     }
     "GraphicsColumn" if !args.is_empty() => {
-      Some(crate::functions::graphics::graphics_column_ast(args))
+      use crate::functions::graphics::{
+        graphics_column_ast, layout_at_show_size,
+      };
+      Some(layout_at_show_size(args, graphics_column_ast))
     }
     "GraphicsGrid" if !args.is_empty() => {
-      Some(crate::functions::graphics::graphics_grid_ast(args))
+      use crate::functions::graphics::{graphics_grid_ast, layout_at_show_size};
+      Some(layout_at_show_size(args, graphics_grid_ast))
     }
     // The pre-6 `GraphicsArray` is laid out by `GraphicsGrid`, which
     // superseded it.
     "GraphicsArray" if !args.is_empty() => {
-      Some(crate::functions::graphics::graphics_array_ast(args))
+      use crate::functions::graphics::{graphics_array_ast, layout_at_show_size};
+      Some(layout_at_show_size(args, graphics_array_ast))
     }
     // Overlay is a display wrapper, not a picture: `Head[Overlay[…]]` is
     // `Overlay`, and it echoes as `Overlay[{-Graphics-, …}]`. Returning

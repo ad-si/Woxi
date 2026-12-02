@@ -2595,3 +2595,80 @@ mod bold_label_style {
     assert_all_bold(&svg, &["left", "right", "1.0"]);
   }
 }
+
+/// `Show[layout, ImageSize -> s]` of a `GraphicsRow`, `GraphicsColumn` or
+/// `GraphicsGrid` lays the layout out again at `s`, as Wolfram does (its
+/// pictures are insets whose text keeps its point size), instead of
+/// scaling the finished picture with its tick labels.
+mod show_resizes_layout {
+  use super::*;
+
+  const PLOTS: &str = "{Plot[Sin[x], {x, 0, 3}, TicksStyle -> 20], \
+     Plot[Cos[x], {x, 0, 3}, TicksStyle -> 20]}";
+
+  #[test]
+  fn graphics_row_is_laid_out_at_the_show_size() {
+    let shown =
+      svg_of(&format!("Show[GraphicsRow[{PLOTS}], ImageSize -> {{575, 400}}]"));
+    let sized = svg_of(&format!("GraphicsRow[{PLOTS}, ImageSize -> {{575, 400}}]"));
+    assert_eq!(svg_size(&shown), (575.0, 400.0));
+    assert_eq!(shown, sized);
+  }
+
+  #[test]
+  fn graphics_column_and_grid_are_laid_out_at_the_show_size() {
+    for (layout, list) in [
+      ("GraphicsColumn", PLOTS.to_string()),
+      ("GraphicsGrid", format!("{{{PLOTS}}}")),
+    ] {
+      let shown =
+        svg_of(&format!("Show[{layout}[{list}], ImageSize -> 300]"));
+      let sized = svg_of(&format!("{layout}[{list}, ImageSize -> 300]"));
+      assert_eq!(shown, sized, "{layout}");
+    }
+  }
+
+  /// The layout may come out of a function, as the body of a `Manipulate`
+  /// picking one of several definitions does.
+  #[test]
+  fn layout_returned_by_a_function() {
+    clear_state();
+    interpret(&format!("row[a_] := GraphicsRow[{PLOTS}, Spacings -> a]"))
+      .unwrap();
+    let shown = svg_of("Show[row[0], ImageSize -> {500, 300}]");
+    let sized = svg_of(&format!(
+      "GraphicsRow[{PLOTS}, Spacings -> 0, ImageSize -> {{500, 300}}]"
+    ));
+    assert_eq!(shown, sized);
+  }
+
+  /// A layout with an `ImageSize` of its own, or one nested inside the
+  /// shown picture, is scaled with the picture as before.
+  #[test]
+  fn other_pictures_are_scaled_as_before() {
+    clear_state();
+    let own = format!("GraphicsRow[{PLOTS}, ImageSize -> 600]");
+    interpret(&format!("own = {own}")).unwrap();
+    assert_eq!(
+      svg_of(&format!("Show[{own}, ImageSize -> 300]")),
+      svg_of("Show[own, ImageSize -> 300]"),
+    );
+    let nested =
+      format!("Graphics[Inset[GraphicsRow[{PLOTS}]], ImageSize -> 400]");
+    interpret(&format!("nested = {nested}")).unwrap();
+    interpret(&format!("mk[] := {nested}")).unwrap();
+    assert_eq!(
+      svg_of("Show[mk[], ImageSize -> 300]"),
+      svg_of("Show[nested, ImageSize -> 300]"),
+    );
+  }
+
+  /// Options besides `ImageSize` take the usual path.
+  #[test]
+  fn other_show_options_keep_working() {
+    let svg = svg_of(&format!(
+      "Show[GraphicsRow[{PLOTS}], ImageSize -> 300, Background -> Red]"
+    ));
+    assert_eq!(svg_size(&svg).0, 300.0);
+  }
+}
