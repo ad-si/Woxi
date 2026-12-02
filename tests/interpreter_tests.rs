@@ -3394,10 +3394,71 @@ mod interpreter_tests {
   }
 
   #[test]
-  fn test_image3d_stack_renders_clipped_projection_in_visual_mode() {
-    // Visual hosts flatten a stacked Image3D; ClipRange picks the slices.
+  fn test_image3d_volume_rendering_honors_image_size() {
+    // A volume is drawn on a canvas of its ImageSize (360 points wide by
+    // default), not at one pixel per voxel.
     clear_state();
-    let setup = "a = Image[{{0, 0}, {0, 0}}]; b = Image[{{1, 1}, {1, 1}}]; ";
+    let sized = interpret_with_stdout(
+      "Image3D[ConstantArray[0., {3, 3, 3}], ImageSize -> {120, 80}]",
+    )
+    .unwrap()
+    .graphics
+    .expect("a volume should render");
+    assert!(sized.contains("width='120' height='80'"), "{sized}");
+    clear_state();
+    let default =
+      interpret_with_stdout("Image3D[ConstantArray[0., {3, 3, 3}]]")
+        .unwrap()
+        .graphics
+        .expect("a volume should render");
+    assert!(default.contains("width='360'"), "{default}");
+  }
+
+  #[test]
+  fn test_image3d_volume_rendering_shows_lit_voxels_in_color() {
+    // An RGB volume, black except for a red block in its middle: the
+    // perspective view is white outside the box, a gray haze where only
+    // black voxels are crossed, and red where the block is seen.
+    let data = woxi::syntax::Expr::FunctionCall {
+      name: "Image3D".to_string(),
+      args: vec![
+        woxi::interpret_to_expr(
+          "Table[If[Max[Abs[{i, j, k} - 5]] <= 1, {1., 0., 0.}, {0., 0., 0.}], \
+           {i, 9}, {j, 9}, {k, 9}]",
+        )
+        .unwrap(),
+        woxi::interpret_to_expr("ImageSize -> {100, 100}").unwrap(),
+      ]
+      .into(),
+    };
+    let (w, h, ch, px) =
+      woxi::functions::image_ast::image3d_rendering(&data).unwrap();
+    assert_eq!((w, h, ch), (100, 100, 3));
+    let at = |x: usize, y: usize| {
+      let i = (y * w as usize + x) * 3;
+      (px[i], px[i + 1], px[i + 2])
+    };
+    // A corner of the canvas lies outside the box.
+    assert_eq!(at(0, 0), (1.0, 1.0, 1.0));
+    // The center looks through the red block.
+    let (r, g, b) = at(50, 50);
+    assert!(r > g + 0.2 && (g - b).abs() < 1e-9, "{:?}", (r, g, b));
+    // Some pixel only crosses black voxels: a neutral gray.
+    assert!(
+      (0..100).any(|x| {
+        let (r, g, b) = at(x, 50);
+        r < 0.97 && (r - g).abs() < 1e-9 && (g - b).abs() < 1e-9
+      }),
+      "no hazy gray pixel"
+    );
+  }
+
+  #[test]
+  fn test_image3d_stack_renders_clipped_projection_in_visual_mode() {
+    // Visual hosts draw a stacked Image3D; ClipRange picks the slices.
+    clear_state();
+    let setup =
+      "a = Image[{{0, 0}, {0, 0}}]; b = Image[{{0.5, 0.5}, {0.5, 0.5}}]; ";
     let full =
       interpret_with_stdout(&format!("{setup}Image3D[{{a, b}}]")).unwrap();
     let clipped = interpret_with_stdout(&format!(

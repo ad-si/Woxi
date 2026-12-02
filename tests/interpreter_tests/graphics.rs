@@ -75498,6 +75498,38 @@ mod cayley_graph {
       "12"
     );
   }
+
+  // Each generator's edges are drawn in its own ColorData[97] color.
+  #[test]
+  fn edges_colored_by_generator() {
+    assert_eq!(
+      interpret(
+        "g = CayleyGraph[AbelianGroup[{2, 3}]]; \
+         Union[Last /@ (EdgeStyle /. Options[g, EdgeStyle])] == \
+         {ColorData[97][1], ColorData[97][2]}"
+      )
+      .unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret(
+        "g = CayleyGraph[AbelianGroup[{2, 3}]]; \
+         Count[EdgeStyle /. Options[g, EdgeStyle], \
+           _ -> ColorData[97][2]]"
+      )
+      .unwrap(),
+      "6"
+    );
+    // An explicit EdgeStyle wins.
+    assert_eq!(
+      interpret(
+        "FreeQ[Options[CayleyGraph[CyclicGroup[2], EdgeStyle -> Red], \
+           EdgeStyle], ColorData[97][1]]"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
 }
 
 mod paired_charts {

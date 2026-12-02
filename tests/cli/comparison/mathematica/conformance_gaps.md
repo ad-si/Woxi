@@ -7105,13 +7105,16 @@ lie on the circle only to about `5e-5` for the same reason.
 
 ## Images
 
-### `Image3D` has no volume rendering
+### `Image3D` volume rendering is an approximation
 
-Wolfram draws an `Image3D` as a translucent volume in a 3-D box. Woxi
-computes with it (`ImageAdd`, `ImageAdjust`, `Threshold`, `GaussianFilter`,
-`ImageTake`, …) but displays it as its `Image3D[…]` expression, so a
-notebook that shows one (TheLayoutOfTheCenterOfYerevanArmenia) prints the
-voxel array instead of a picture.
+Wolfram draws an `Image3D` as a translucent volume in a 3-D box. Woxi's
+visual hosts ray-cast the voxels in perspective from the default
+`ViewPoint` onto a canvas of the `ImageSize`, every voxel absorbing a
+faint gray haze and bright voxels glowing in their own color. The
+transfer function, the axis orientation of slices/rows/columns, the
+padding and the lighting are Woxi's own, so the picture resembles but
+does not match Wolfram's; options such as `ViewPoint`, `ColorFunction`
+and `Boxed` are ignored. The CLI still prints the `Image3D[…]` expression.
 
 ### `ImageEffect[img, {"Comics", {t1, t2}}]` and `ListDeconvolve` are unimplemented
 

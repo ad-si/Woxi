@@ -5597,7 +5597,7 @@ fn evaluate_function_call_ast_inner(
   // CayleyGraph[group, opts…] — vertex i is the i-th of GroupElements, with
   // an edge i -> j for each generator g where element j = element i · g
   // (PermutationProduct), generator by generator, as wolframscript lists
-  // them.
+  // them. The edges of each generator are drawn in a color of their own.
   if name == "CayleyGraph" && !args.is_empty() {
     let elements = evaluate_function_call_ast("GroupElements", &args[..1])?;
     let generators = evaluate_function_call_ast("GroupGenerators", &args[..1])?;
@@ -5611,9 +5611,13 @@ fn evaluate_function_call_ast_inner(
       .enumerate()
       .map(|(i, e)| (expr_to_string(e), i + 1))
       .collect();
+    let colors = (0..generators.len())
+      .map(crate::functions::finite_group_data::cayley_generator_color)
+      .collect::<Result<Vec<_>, _>>()?;
     let mut edges = Vec::with_capacity(elements.len() * generators.len());
+    let mut styles = Vec::with_capacity(edges.capacity());
     for (i, element) in elements.iter().enumerate() {
-      for generator in generators {
+      for (generator, color) in generators.iter().zip(&colors) {
         let product = evaluate_function_call_ast(
           "PermutationProduct",
           &[element.clone(), generator.clone()],
@@ -5621,10 +5625,15 @@ fn evaluate_function_call_ast_inner(
         let Some(&j) = index.get(&expr_to_string(&product)) else {
           return Ok(unevaluated(name, args));
         };
-        edges.push(call(
+        let edge = call(
           "DirectedEdge",
           vec![Expr::Integer(i as i128 + 1), Expr::Integer(j as i128)],
-        ));
+        );
+        styles.push(Expr::Rule {
+          pattern: Box::new(edge.clone()),
+          replacement: Box::new(color.clone()),
+        });
+        edges.push(edge);
       }
     }
     let vertices: Vec<Expr> = (1..=elements.len())
@@ -5633,6 +5642,17 @@ fn evaluate_function_call_ast_inner(
     let mut graph_args =
       vec![Expr::List(vertices.into()), Expr::List(edges.into())];
     graph_args.extend(args[1..].iter().cloned());
+    // An explicit EdgeStyle among the options wins over the coloring.
+    let has_edge_style = args[1..].iter().any(|a| {
+      matches!(a, Expr::Rule { pattern, .. }
+        if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "EdgeStyle"))
+    });
+    if !styles.is_empty() && !has_edge_style {
+      graph_args.push(Expr::Rule {
+        pattern: Box::new(Expr::Identifier("EdgeStyle".to_string())),
+        replacement: Box::new(Expr::List(styles.into())),
+      });
+    }
     return evaluate_function_call_ast("Graph", &graph_args);
   }
 

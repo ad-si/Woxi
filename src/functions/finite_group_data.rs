@@ -220,6 +220,19 @@ fn integer_list(values: impl Iterator<Item = usize>) -> Expr {
   )
 }
 
+/// The color of the edges of the `k`-th (0-based) generator of a Cayley
+/// graph: the `k + 1`-th color of the default `ColorData[97]` palette.
+pub(crate) fn cayley_generator_color(
+  k: usize,
+) -> Result<Expr, InterpreterError> {
+  crate::evaluator::evaluate_expr_to_expr(
+    &crate::functions::string_ast::parse_program_to_expr(&format!(
+      "ColorData[97][{}]",
+      k + 1
+    ))?,
+  )
+}
+
 /// The Cayley graph: one directed edge per element and generator, the
 /// edges of each generator in a color of their own.
 fn cayley_graph(group: &PointGroup) -> Result<Expr, InterpreterError> {
@@ -227,12 +240,7 @@ fn cayley_graph(group: &PointGroup) -> Result<Expr, InterpreterError> {
   let mut edges = Vec::new();
   let mut styles = Vec::new();
   for (k, &g) in generators.iter().enumerate() {
-    let color = crate::evaluator::evaluate_expr_to_expr(
-      &crate::functions::string_ast::parse_program_to_expr(&format!(
-        "ColorData[97][{}]",
-        k + 1
-      ))?,
-    )?;
+    let color = cayley_generator_color(k)?;
     for (i, row) in table.iter().enumerate() {
       let edge = Expr::FunctionCall {
         name: "DirectedEdge".to_string(),

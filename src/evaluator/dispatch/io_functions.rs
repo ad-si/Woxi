@@ -5858,7 +5858,7 @@ fn is_inline_graphic(expr: &Expr) -> bool {
   match expr {
     Expr::Graphics { .. } | Expr::Image { .. } => true,
     Expr::FunctionCall { name, .. } if name == "Image3D" => {
-      crate::functions::image_ast::image3d_stack_projection(expr).is_some()
+      crate::functions::image_ast::image3d_is_renderable(expr)
     }
     Expr::FunctionCall { name, args }
       if (name == "Legended" || name == "Pane" || name == "Mouseover")
@@ -8401,7 +8401,7 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
   if let Some(merged) = traditional_style_merged(expr) {
     return expr_to_svg(&merged);
   }
-  // A volume is drawn as its flat projection.
+  // A volume is drawn as its perspective volume rendering.
   if matches!(expr, Expr::FunctionCall { name, .. } if name == "Image3D")
     && let Some(image) =
       crate::functions::image_ast::image3d_projection_image(expr)
