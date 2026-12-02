@@ -1522,11 +1522,7 @@ pub fn dispatch_complex_and_special(
         && crate::functions::mesh_region::is_mesh_region(&args[0]) =>
     {
       return Some(Ok(
-        crate::functions::mesh_region::parse_mesh(&args[0])
-          .as_ref()
-          .and_then(|mesh| {
-            crate::functions::mesh_region::mesh_member(mesh, &args[1])
-          })
+        crate::functions::mesh_region::mesh_region_member(&args[0], &args[1])
           .unwrap_or_else(|| unevaluated(name, args)),
       ));
     }
@@ -7291,13 +7287,22 @@ fn tf_times(expr: &Expr) -> Expr {
   } = product;
   // A literal `1` factor is no factor at all: `a/b 1/c` sets as `a/(b c)`.
   numerators.retain(|f| !matches!(f, Expr::Integer(1)));
+  // A minus in front of a product led (in canonical order) by a sum
+  // negates the whole parenthesized product, as in StandardForm:
+  // `-(x - 4) (x - 1)^2` is set as `-((x - 4) (x - 1)²)`, since `-(x - 4)`
+  // alone would read as the negated first factor.
+  let negates_whole = negative
+    && denominators.is_empty()
+    && numerators.len() > 1
+    && tf_is_additive(&numerators[0]);
   let lead = tf_order_factors_tracking(&mut numerators);
   tf_order_factors(&mut denominators);
   // The minus of a product is written on the factor that leads it in
   // canonical order. When the letter order moves that factor back, it
   // takes its minus along in parentheses: `-x f[1]` is `f(1) (-x)`.
   let minus_at =
-    (negative && denominators.is_empty() && lead > 0).then_some(lead);
+    (negative && !negates_whole && denominators.is_empty() && lead > 0)
+      .then_some(lead);
   let row_of = |parts: &[Expr], minus_at: Option<usize>| -> Expr {
     // A lone factor is set as it is: `a/(b c)` has `b c` under the bar.
     if let [only] = parts {
@@ -7340,6 +7345,9 @@ fn tf_times(expr: &Expr) -> Expr {
   };
   if !negative || minus_at.is_some() {
     return body;
+  }
+  if negates_whole {
+    return tf_row(vec![tf_string("-"), tf_parens(body)]);
   }
   // The minus of a product of several factors goes on the first one:
   // `-2 x` is `RowBox[{RowBox[{"-", "2"}], " ", "x"}]`; a lone factor or a
@@ -9373,15 +9381,33 @@ fn tf_call(name: &str, args: &[Expr]) -> Expr {
     }
     // `Grid[{{a, b}, {c, d}}]` lays its items out in rows and columns, each
     // typeset in place (a string item contributes its text), instead of
-    // printing the call around a parenthesized matrix.
+    // printing the call around a parenthesized matrix. Options after the
+    // rows (`Grid[{…}, ItemSize -> {{8, 4}, Automatic}]`) style the grid
+    // rather than being printed: `ItemSize` becomes the box's
+    // `GridBoxItemSize`, which sets the columns' minimum widths.
     "Grid"
       if !TF_BOX_TEXT.get()
-        && args.len() == 1
-        && matches!(args.first(), Some(Expr::List(_))) =>
+        && matches!(args.first(), Some(Expr::List(_)))
+        && args[1..].iter().all(|o| {
+          matches!(o, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+        }) =>
     {
       let Some(Expr::List(rows)) = args.first() else {
         unreachable!("guarded by the match arm")
       };
+      let item_size = args[1..].iter().rev().find_map(|o| match o {
+        Expr::Rule {
+          pattern,
+          replacement,
+        }
+        | Expr::RuleDelayed {
+          pattern,
+          replacement,
+        } if matches!(pattern.as_ref(), Expr::Identifier(k) if k == "ItemSize") => {
+          Some(replacement.as_ref())
+        }
+        _ => None,
+      });
       let rows: Vec<Expr> = rows
         .iter()
         .map(|row| match row {
@@ -9391,7 +9417,33 @@ fn tf_call(name: &str, args: &[Expr]) -> Expr {
           other => Expr::List(vec![tf_display(other)].into()),
         })
         .collect();
-      tf_box("GridBox", vec![Expr::List(rows.into())])
+      let mut grid = vec![Expr::List(rows.into())];
+      if let Some(size) = item_size {
+        // A single size applies to every column and row (`{{s}}` cycles
+        // it); `{w, h}` gives the columns' and the rows' sizes, each a
+        // list of successive sizes or one size for all.
+        let all = |s: &Expr| match s {
+          Expr::List(_) => s.clone(),
+          other => {
+            Expr::List(vec![Expr::List(vec![other.clone()].into())].into())
+          }
+        };
+        let (cols, rows) = match size {
+          Expr::List(dims) if dims.len() == 2 => (all(&dims[0]), all(&dims[1])),
+          other => (all(other), all(other)),
+        };
+        let rule = |k: &str, v: Expr| Expr::Rule {
+          pattern: Box::new(str_expr(k)),
+          replacement: Box::new(v),
+        };
+        grid.push(Expr::Rule {
+          pattern: Box::new(Expr::Identifier("GridBoxItemSize".into())),
+          replacement: Box::new(Expr::List(
+            vec![rule("Columns", cols), rule("Rows", rows)].into(),
+          )),
+        });
+      }
+      tf_box("GridBox", grid)
     }
     // `Infix`, `Prefix` and `Postfix` lay out as in StandardForm, their
     // parts in TraditionalForm boxes.

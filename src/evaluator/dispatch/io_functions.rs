@@ -8800,13 +8800,26 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
       }
       // `Pane[text, w]` / `Pane[text, ImageSize -> w]`: a width alone sets
       // the box `w` wide with its text wrapped there, as tall as the lines
-      // it takes. A line that cannot break is cut off at the edge.
+      // it takes. A line that cannot break is cut off at the edge. A table
+      // wider than the pane wraps the text of its widest column to fit, as
+      // it does in a `{width, height}` pane.
       if name == "Pane"
         && pane_size.is_none()
         && let Some(w) = pane_width_only(args)
         && !lays_out_a_graphic(&args[0])
       {
-        let wrapped = wrap_pane_text(&args[0], w, 14.0);
+        let wrapped = wrap_pane_text(&args[0], w, 14.0).or_else(|| {
+          let natural =
+            crate::functions::graphics::parse_svg_wh(&expr_to_svg(&args[0])).0;
+          (natural > w + 0.5)
+            .then(|| {
+              crate::functions::graphics::grid_wrapped_to_pane_width(
+                &args[0],
+                natural - w,
+              )
+            })
+            .flatten()
+        });
         let inner_svg = expr_to_svg(wrapped.as_ref().unwrap_or(&args[0]));
         if inner_svg.starts_with("<svg") {
           let (_, h) = crate::functions::graphics::parse_svg_wh(&inner_svg);
