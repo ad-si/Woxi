@@ -132,7 +132,8 @@ pub(crate) fn theme_mark_stroke(label_fill: &str) -> &str {
 /// plot.
 fn is_finished_interpolating_function(name: &str, args: &[Expr]) -> bool {
   name == "InterpolatingFunction"
-    && (2..=4).contains(&args.len())
+    && ((2..=4).contains(&args.len())
+      || crate::functions::ode_ast::periodic_interpolation_base(args).is_some())
     && matches!(args[0], Expr::List(_))
 }
 

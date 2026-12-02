@@ -10875,6 +10875,57 @@ mod ndsolve {
     );
   }
 
+  /// `PeriodicInterpolation -> True` treats the data as one period: a point
+  /// outside it is wrapped into the period without `dmval`, and the pieces
+  /// next to either end take their neighbors from across the seam.
+  #[test]
+  fn periodic_interpolation_wraps_into_the_period() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "f = Interpolation[{{0, 1}, {1, 2}, {2, 0}, {3, 1}}, \
+         PeriodicInterpolation -> True]; \
+         {f[0.5], f[3.5], f[-2.5], f[1/2], f[-5/2], f[{0.5, 6.5}]}"
+      )
+      .unwrap(),
+      "{1.6875, 1.6875, 1.6875, 27/16, 27/16, {1.6875, 1.6875}}"
+    );
+    assert!(
+      !woxi::get_captured_messages_raw()
+        .iter()
+        .any(|m| m.contains("dmval"))
+    );
+    // The derivative is periodic as well, and the function still prints
+    // with its data hidden.
+    assert_eq!(
+      interpret("{f'[0.5] == f'[3.5] == f'[-5.5], f}").unwrap(),
+      "{True, InterpolatingFunction[{{0., 3.}}, <>]}"
+    );
+    // A list of values is a period over 1, 2, …, n, and a lower order
+    // works the same way.
+    assert_eq!(
+      interpret(
+        "g = Interpolation[{{0, 0}, {1, 1}, {2, -1}, {3, 0}}, \
+         PeriodicInterpolation -> True, InterpolationOrder -> 1]; \
+         {g[-0.5], g[3.5], Interpolation[{1, 2, 3, 1}, \
+         PeriodicInterpolation -> True][{1.5, 4.5, -1.5}]}"
+      )
+      .unwrap(),
+      "{-0.5, 0.5, {1.3125, 1.3125, 1.3125}}"
+    );
+    // A sampled sine interpolated periodically follows the sine beyond
+    // the sampled period.
+    assert_eq!(
+      interpret(
+        "h = Interpolation[Table[{t, Sin[t]}, {t, 0, 2 Pi, Pi/8}], \
+         PeriodicInterpolation -> True]; \
+         Abs[h[10.] - Sin[10.]] < 10^-3"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
   /// Nodes spaced far below 1 are still told apart: a query between two
   /// nodes is interpolated instead of snapping to the nearest node, at any
   /// interpolation order (the grid-point match used to have a fixed
