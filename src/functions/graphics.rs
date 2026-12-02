@@ -78715,8 +78715,8 @@ mod manipulate_button_enabled_tests {
   /// its controls after the first stack below it, and the row's next
   /// control (or the column's first one, after an earlier control) joins
   /// the line. The `Null` of a dangling comma and `Place[n]` items are
-  /// handled alike; a column holding anything but controls, or one that is
-  /// not in a `Row`, stacks nothing.
+  /// handled alike, and a caption heading a column stacks its controls
+  /// below it; a column that is not in a `Row` stacks nothing.
   #[test]
   fn column_of_controls_in_a_row_is_one_block_of_the_line() {
     let expr = crate::parse_to_expr(
@@ -78731,8 +78731,8 @@ mod manipulate_button_enabled_tests {
     )
     .expect("parse");
     let spec = extract_manipulate_spec(&expr).expect("extract spec");
-    assert_eq!(spec.row_joined_controls, vec!["d", "f"]);
-    assert_eq!(spec.column_stacked_controls, vec!["b", "c", "g"]);
+    assert_eq!(spec.row_joined_controls, vec!["d", "f", "i"]);
+    assert_eq!(spec.column_stacked_controls, vec!["b", "c", "g", "h"]);
 
     let placed = crate::parse_to_expr(
       "Manipulate[{p, q, r}, \
