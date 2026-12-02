@@ -11850,6 +11850,17 @@ off. The pitch is evidently not a fixed multiple of the font size; the
 rule behind it has not been worked out.
 
 
+### Box text widths in a serif `FontFamily`
+
+The box layout measures text set in Times (or any serif face, e.g. a
+grid's `BaseStyle -> {FontFamily -> Times}`) with Arial's advances scaled
+by 0.9. Times capitals run wider than that (`MX` is about 1.61 em in Times,
+1.35 em by the estimate), so a script placed after them
+(`\!\(\*SubscriptBox[\(MX\), \(8\)]\)` in a typeset fraction) overlaps the
+end of its base. A Times advance table (Liberation Serif is metric
+compatible) would fix it.
+
+
 ## Unit-test conformance batch (2026-11-25)
 
 These divergences surfaced in one `make test-conformance` run against

@@ -32148,6 +32148,32 @@ fn box_has_frame(expr: &Expr) -> bool {
   }
 }
 
+/// `boxes` with every string box whose inline `\!\(…\)` notation stacks
+/// material (see [`has_stacked_inline_box`]) replaced by the boxes that
+/// notation spells, so the box layout typesets it instead of writing its
+/// escape source (or its one-line reading) as text.
+fn expand_stacked_inline_box_strings(boxes: &Expr) -> Expr {
+  match boxes {
+    Expr::String(_) => match &unquote_box_string(boxes) {
+      Expr::String(s) if has_stacked_inline_box(s) => {
+        inline_box_string_to_box_expr(s).unwrap_or_else(|| boxes.clone())
+      }
+      _ => boxes.clone(),
+    },
+    Expr::FunctionCall { name, args } => Expr::FunctionCall {
+      name: name.clone(),
+      args: args.iter().map(expand_stacked_inline_box_strings).collect(),
+    },
+    Expr::List(items) => Expr::List(
+      items
+        .iter()
+        .map(expand_stacked_inline_box_strings)
+        .collect(),
+    ),
+    other => other.clone(),
+  }
+}
+
 pub fn box_has_fraction(expr: &Expr) -> bool {
   match expr {
     Expr::FunctionCall { name, .. } if name == "FractionBox" => true,
@@ -36844,6 +36870,10 @@ fn traditional_inline_box_content_svg(
       crate::evaluator::dispatch::complex_and_special::expr_to_box_form_traditional(
         content,
       );
+    // A string item holding inline `\!\(\*FractionBox[…]\)` notation
+    // (`Row[{"2 d + ", "\!\(\*FractionBox[…]\)"}]`) is drawn as its boxes,
+    // so its fraction stacks like a quotient item's would.
+    let boxes = expand_stacked_inline_box_strings(&boxes);
     if !box_has_fraction(&boxes) {
       return None;
     }
