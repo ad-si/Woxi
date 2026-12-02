@@ -33074,10 +33074,15 @@ pub fn plot_source_primitives(ps: &crate::syntax::PlotSource) -> Vec<Expr> {
       continue;
     }
     // A series merged in from another plot is cut at that plot's range.
-    let clip_y = sd
-      .own_y_range
-      .filter(|y| y.0.is_finite() && y.1.is_finite() && y.0 < y.1)
-      .unwrap_or(source_clip_y);
+    // A list plot's data is never cut: its `Line` joins every point, even
+    // those its automatic plot range leaves out.
+    let clip_y = if sd.is_data {
+      (f64::NEG_INFINITY, f64::INFINITY)
+    } else {
+      sd.own_y_range
+        .filter(|y| y.0.is_finite() && y.1.is_finite() && y.0 < y.1)
+        .unwrap_or(source_clip_y)
+    };
     // Filled region (Filling -> …) as a Polygon underneath the curve,
     // wrapped in its own list so the fill color/opacity directives
     // don't leak onto the line drawn after it. FillingStyle appearance

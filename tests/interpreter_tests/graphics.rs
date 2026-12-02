@@ -77067,6 +77067,16 @@ mod list_plot_wl15_ranges {
       .unwrap(),
       "{{11., 500.}}"
     );
+    // Layered over another graphic by `Show`, the line is still whole.
+    assert_eq!(
+      interpret(
+        "Cases[Show[Graphics[Circle[]], ListPlot[Table[{1/i, 1/i}, \
+         {i, 300}], Joined -> True]], Line[p_] :> {Length[p], First[p]}, \
+         Infinity]"
+      )
+      .unwrap(),
+      "{{300, {1., 1.}}}"
+    );
     // A missing value still breaks the line.
     assert_eq!(
       interpret(
