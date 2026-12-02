@@ -25094,7 +25094,7 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
             .collect();
           if equal_widths {
             let widest = col_widths.iter().copied().fold(0.0_f64, f64::max);
-            col_widths.iter_mut().for_each(|w| *w = widest);
+            col_widths.fill(widest);
           }
           // Row heights and baselines
           let row_metrics: Vec<(f64, f64)> = laid_out
