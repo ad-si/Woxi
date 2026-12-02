@@ -20732,7 +20732,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           }
           _ => {}
         },
-        // `AxesLabel -> {x, y}` (or a single label for the x axis).
+        // `AxesLabel -> {x, y}`, `{x}`, or a lone label for the y axis.
         "AxesLabel" => match replacement {
           Expr::List(items) if items.len() == 2 => {
             let label = |e: &Expr| match e {
@@ -20749,8 +20749,9 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
               item => Some((axes_label_markup(item), String::new())),
             };
           }
+          // A lone label names the y axis.
           other => {
-            axes_label = Some((axes_label_markup(other), String::new()));
+            axes_label = Some((String::new(), axes_label_markup(other)));
           }
         },
         // `FrameLabel -> {bottom, left}` / `{{left, right}, {bottom, top}}`
@@ -30769,6 +30770,23 @@ pub fn traditional_application_markup(expr: &Expr) -> Option<String> {
 
 /// [`styled_axis_label`] for an `AxesLabel` entry, which may also be a
 /// stacked-fraction picture (see [`fraction_label_svg`]).
+/// The `(x, y)` label markup of an evaluated `AxesLabel` value: `{x, y}`
+/// labels both axes, `{x}` the x axis only, and a lone non-list label the
+/// y axis (the value axis) of a 2D plot. `None` for `None`, `{}` and
+/// `Automatic`, which callers handle themselves.
+pub fn axes_label_pair(val: &Expr) -> Option<(String, String)> {
+  match val {
+    Expr::List(items) if !items.is_empty() => {
+      let x = axes_label_entry(&items[0]).unwrap_or_default();
+      let y = items.get(1).and_then(axes_label_entry).unwrap_or_default();
+      Some((x, y))
+    }
+    Expr::List(_) => None,
+    Expr::Identifier(s) if s == "None" || s == "Automatic" => None,
+    other => Some((String::new(), axes_label_entry(other)?)),
+  }
+}
+
 pub fn axes_label_entry(e: &Expr) -> Option<String> {
   axes_label_fraction_picture(e)
     .or_else(|| traditional_math_axis_label(e))
