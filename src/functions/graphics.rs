@@ -4140,7 +4140,12 @@ fn collect_primitives(
         "Arrow" if !args.is_empty() => {
           let before = prims.len();
           parse_arrow(args, style, prims);
-          if prims.len() == before && !is_empty_list(&args[0]) {
+          // A path of a single point (`Arrow[{{0, 0}}]`) is valid but too
+          // short to draw anything, like `Line[{{0, 0}}]`.
+          if prims.len() == before
+            && !is_empty_list(&args[0])
+            && expr_to_point_list(&args[0]).is_none()
+          {
             errors.push(format!("Coordinate {} should be a pair of numbers, or a list of pairs of numbers.", expr_to_string(&args[0])));
           }
         }
