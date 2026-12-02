@@ -3497,6 +3497,14 @@ fn negate_real_number(e: &Expr) -> Option<Expr> {
     }),
     Expr::Real(f) => Some(Expr::Real(-f)),
     Expr::BigInteger(n) => Some(Expr::BigInteger(-n.clone())),
+    // An arbitrary-precision real keeps its precision: `-1.6`20` → `1.6`20`.
+    Expr::BigFloat(digits, prec) => Some(Expr::BigFloat(
+      match digits.strip_prefix('-') {
+        Some(abs) => abs.to_string(),
+        None => format!("-{digits}"),
+      },
+      *prec,
+    )),
     Expr::FunctionCall { name, args }
       if name == "Rational" && args.len() == 2 =>
     {
@@ -3516,6 +3524,7 @@ fn positive_of_negative_number(e: &Expr) -> Option<Expr> {
     Expr::Integer(n) => *n < 0,
     Expr::Real(f) => *f < 0.0,
     Expr::BigInteger(n) => n.sign() == Sign::Minus,
+    Expr::BigFloat(digits, _) => digits.starts_with('-'),
     Expr::FunctionCall { name, args }
       if name == "Rational" && args.len() == 2 =>
     {
