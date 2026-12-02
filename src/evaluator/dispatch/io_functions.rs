@@ -6180,6 +6180,7 @@ pub(crate) fn lays_out_a_graphic(expr: &Expr) -> bool {
       args,
       crate::functions::field_plot::BAR_LEGEND_HEIGHT,
       false,
+      None,
     )
     .is_some()
   {
@@ -9571,8 +9572,16 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
           } else {
             size.map_or(225.0, |(_, h)| h * 0.625)
           };
+          // An upright bar beside a plot of an explicit image height is
+          // fitted to that height.
+          let plot_height = (!horizontal)
+            .then(|| explicit_image_height(&args[0]))
+            .flatten();
           crate::functions::field_plot::bar_legend_svg(
-            bar_args, length, horizontal,
+            bar_args,
+            length,
+            horizontal,
+            plot_height,
           )
         }
         // A swatch or line legend is typeset beside the graphics the same
@@ -9652,6 +9661,7 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
           args,
           crate::functions::field_plot::BAR_LEGEND_HEIGHT,
           false,
+          None,
         ) =>
     {
       svg
@@ -10733,4 +10743,40 @@ fn typesets_a_grid(expr: &Expr) -> bool {
     }
     _ => false,
   }
+}
+
+/// The height a `Graphics[…, ImageSize -> {w, h}]` asks for explicitly,
+/// if it gives a positive number for it.
+fn explicit_image_height(graphic: &Expr) -> Option<f64> {
+  // A rendered plot keeps the expression it was drawn from.
+  if let Expr::Graphics {
+    structure: Some(structure),
+    ..
+  } = graphic
+  {
+    return explicit_image_height(structure);
+  }
+  let Expr::FunctionCall { name, args } = graphic else {
+    return None;
+  };
+  if name != "Graphics" && name != "Graphics3D" {
+    return None;
+  }
+  // Options may also come grouped in a list (`Graphics[prims, {opts}]`).
+  let options = args.iter().skip(1).flat_map(|o| match o {
+    Expr::List(items) => items.iter().collect::<Vec<_>>(),
+    other => vec![other],
+  });
+  options.into_iter().find_map(|o| {
+    let (opt, value) = crate::functions::graphics::option_name_value(o)?;
+    if opt != "ImageSize" {
+      return None;
+    }
+    match &*value {
+      Expr::List(wh) if wh.len() == 2 => {
+        crate::functions::math_ast::try_eval_to_f64(&wh[1]).filter(|h| *h > 0.0)
+      }
+      _ => None,
+    }
+  })
 }
