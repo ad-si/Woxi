@@ -3598,7 +3598,77 @@ pub fn solve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let result = solve_ast_inner(args);
   crate::functions::polynomial_ast::reduce::REDUCE_PRESENTATION
     .with(|f| f.set(previous));
+  // Equations whose two sides are identically equal — such as
+  // `4 Cos[t]^2 + 4 Sin[t]^2 == 4` — constrain nothing, so every value of
+  // the unknowns solves them: the answer is the one empty substitution
+  // `{{}}`. An unsolved equation whose sides differ by a nonzero constant
+  // (`Cos[t]^2 + Sin[t]^2 == 2`) has no solution: `{}`. Only checked once
+  // the solvers have given up (or found no solution, for the identity),
+  // since the test simplifies each equation.
+  let unsolved =
+    matches!(&result, Ok(Expr::FunctionCall { name, .. }) if name == "Solve");
+  let none_found = matches!(&result, Ok(Expr::List(items)) if items.is_empty());
+  if (unsolved || none_found)
+    && let Some(system) = args.first()
+  {
+    match equations_truth(system) {
+      Some(true) => {
+        return Ok(Expr::List(vec![Expr::List(vec![].into())].into()));
+      }
+      Some(false) if unsolved => return Ok(Expr::List(vec![].into())),
+      _ => {}
+    }
+  }
   result
+}
+
+/// What `system` (one equation, a list of them or their conjunction) states
+/// once the sides of each equation are simplified: `Some(true)` when every
+/// equation is an identity, `Some(false)` when one of them equates
+/// expressions that differ by a nonzero constant, `None` otherwise.
+fn equations_truth(system: &Expr) -> Option<bool> {
+  let parts = match system {
+    Expr::List(items) => flatten_and_constraints(items),
+    _ => flatten_and_constraints(std::slice::from_ref(system)),
+  };
+  if parts.is_empty() {
+    return None;
+  }
+  let mut all_identities = true;
+  for part in &parts {
+    let Expr::Comparison {
+      operands,
+      operators,
+    } = part
+    else {
+      return None;
+    };
+    if operands.len() < 2
+      || !operators.iter().all(|o| matches!(o, ComparisonOp::Equal))
+    {
+      return None;
+    }
+    for w in operands.windows(2) {
+      let difference = Expr::FunctionCall {
+        name: "Subtract".into(),
+        args: vec![w[0].clone(), w[1].clone()].into(),
+      };
+      let Ok(difference) = crate::evaluator::evaluate_expr_to_expr(&difference)
+      else {
+        return None;
+      };
+      let simplified =
+        crate::functions::polynomial_ast::simplify::simplify_expr(&difference);
+      // A numeric constant: zero for an identity, anything else for a
+      // contradiction (`Sqrt[2] - 1` as much as `1`).
+      match crate::functions::math_ast::try_eval_to_f64(&simplified) {
+        Some(0.0) => {}
+        Some(x) if x.is_finite() => return Some(false),
+        _ => all_identities = false,
+      }
+    }
+  }
+  all_identities.then_some(true)
 }
 
 fn solve_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -18538,10 +18608,16 @@ fn minimize_parse_objective(expr: &Expr) -> (Expr, Vec<Expr>) {
   if let Expr::List(items) = expr
     && !items.is_empty()
   {
+    // A spelled-out `Inequality[0, Less, k, Less, 30]` bound reads like
+    // the chain `0 < k < 30` the constraint parsers understand.
     let mut constraints = Vec::new();
     items[1..]
       .iter()
       .for_each(|c| flatten_lists(c, &mut constraints));
+    let constraints = constraints
+      .iter()
+      .map(super::reduce::inequalities_to_comparisons)
+      .collect();
     return (items[0].clone(), constraints);
   }
   (expr.clone(), vec![])

@@ -1544,7 +1544,15 @@ pub fn region_domain_args(args: &[Expr]) -> Option<Vec<Expr>> {
   let (x, y, region) = element_domain(args.get(1)?)?;
   // The plotters hold their arguments, so a symbol standing for the region
   // is evaluated here.
-  let region = &ev(region).ok()?;
+  let mut region = ev(region).ok()?;
+  // Shared, so the `RegionMember` test the plot makes at each of its
+  // thousands of samples copies a pointer instead of the region, and finds
+  // the mesh it already read (see `mesh_region::mesh_region_member`).
+  crate::evaluator::share_large_lists(&mut region, 0);
+  if let Expr::FunctionCall { args, .. } = &mut region {
+    args.share();
+  }
+  let region = &region;
   // A `RegionFunction` of the plot's own further confines it to the
   // points it accepts.
   let own_region_function = args[2..].iter().find_map(|a| match a {

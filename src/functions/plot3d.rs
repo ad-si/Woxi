@@ -1060,6 +1060,19 @@ fn face_hides_edge(
     area.signum() * ((b.0 - a.0) * (y - a.1) - (b.1 - a.1) * (x - a.0))
       / len.max(1e-300)
   };
+  // A face seen at a grazing angle is drawn in triangles thinner on
+  // screen than `margin` (the cells of a box's top seen from the side), so
+  // none of them alone would count as hiding the edge running under them.
+  // The edge then has to run only a quarter of the triangle's inradius
+  // inside it, still clear of its rim.
+  let perimeter: f64 = (0..3)
+    .map(|e| {
+      let (a, b) = (t[e], t[(e + 1) % 3]);
+      ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt()
+    })
+    .sum();
+  let inradius = area.abs() / perimeter.max(1e-300);
+  let margin = margin.min(0.25 * inradius);
   // The stretch `lo..hi` of the edge more than `margin` inside every side.
   let (mut lo, mut hi) = (0.0_f64, 1.0_f64);
   for e in 0..3 {
@@ -8295,8 +8308,8 @@ fn clip_polyline_to_box(
 }
 
 /// The parts of a 3D `Arrow` inside the box an explicit `PlotRange` pins:
-/// its shaft is cut like a `Line`, and each head is kept only when its tip
-/// lies inside the box. A kept head becomes an arrow of its own along a
+/// its shaft is cut like a `Line`, and each head is kept only when most of
+/// it lies inside the box. A kept head becomes an arrow of its own along a
 /// vanishingly short stretch ending at the tip, so it is sized and aimed
 /// exactly as it was on the whole arrow.
 fn clip_arrow3d_to_box(
@@ -8328,7 +8341,24 @@ fn clip_arrow3d_to_box(
     let Some(([tail, tip], _)) = anchors.into_iter().next() else {
       continue;
     };
-    if !point_in_box(&tip, bounds) {
+    // Wolfram cuts a head by the box like any other geometry, so a head
+    // whose tip reaches only a little past the box is still drawn. Keep
+    // the head when most of it lies inside: its midpoint, half a head
+    // length (a fraction of the scene's diagonal, as for a solid head)
+    // back from the tip, is in the box.
+    let fraction = arrowhead_fractions(
+      Some(&vec![(size, absolute, pos)]),
+      Some(scene_image_width()),
+    )
+    .and_then(|f| f.first().map(|h| h.0.abs()))
+    .unwrap_or(0.0);
+    let half = 0.5 * fraction * diag;
+    let mid = Point3D {
+      x: tip.x + (tail.x - tip.x) * half,
+      y: tip.y + (tail.y - tip.y) * half,
+      z: tip.z + (tail.z - tip.z) * half,
+    };
+    if !point_in_box(&mid, bounds) {
       continue;
     }
     // `tail` lies one unit back from the tip; pull it in to a negligible
@@ -8403,8 +8433,8 @@ fn shift_polyline_start(pts: &[Point3D], s: f64) -> Option<Vec<Point3D>> {
 
 /// Apply each 3D arrow's setback (see [`Primitive3D::Arrow3D`]). A
 /// lengthened arrow that reaches out of `bounds` is cut off at the box,
-/// and like any primitive cut by the box it loses its heads there: it is
-/// drawn as the plain line that is left inside.
+/// and like any primitive cut by the box it loses the heads that end up
+/// (mostly) outside it.
 fn apply_arrow_setbacks_3d(
   prims: &mut Vec<Primitive3D>,
   bounds: &[(f64, f64); 3],
@@ -8449,10 +8479,7 @@ fn apply_arrow_setbacks_3d(
       });
       continue;
     }
-    let segments = clip_polyline_to_box(&shifted, bounds);
-    if !segments.is_empty() {
-      out.push(Primitive3D::Line3D { segments, style });
-    }
+    out.extend(clip_arrow3d_to_box(&shifted, &style, bounds));
   }
   *prims = out;
 }
@@ -9611,7 +9638,61 @@ enum Primitive3D {
     /// triangle shares) is drawn in its `EdgeForm`, as Wolfram outlines a
     /// `BSplineSurface`. Curved solids and tubes draw no rim.
     outlined: bool,
+    /// Surfaces sharing a group are one surface split by style (the
+    /// patches of a `ColorFunction`-colored plot): their corners are lit
+    /// with normals averaged across all of them, so the surface shades
+    /// smoothly over the patch borders.
+    group: Option<u32>,
   },
+}
+
+/// The corner normals of each grouped `Surface3D` (keyed by its address),
+/// averaged over all the surfaces of its group: the patches of one
+/// surface split by style shade as one smooth surface across their
+/// borders instead of each by its own facets there.
+fn surface_group_normals(
+  prims: &[Primitive3D],
+) -> std::collections::HashMap<*const Primitive3D, Vec<[[f64; 3]; 3]>> {
+  let mut groups: std::collections::HashMap<u32, Vec<&Primitive3D>> =
+    std::collections::HashMap::new();
+  for prim in prims {
+    if let Primitive3D::Surface3D {
+      group: Some(g),
+      smooth: true,
+      ..
+    } = prim
+    {
+      groups.entry(*g).or_default().push(prim);
+    }
+  }
+  let mut out = std::collections::HashMap::new();
+  for members in groups.into_values() {
+    let all: Vec<[Point3D; 3]> = members
+      .iter()
+      .flat_map(|p| match p {
+        Primitive3D::Surface3D { tris, .. } => {
+          tris.iter().map(|&(a, b, c)| [a, b, c]).collect()
+        }
+        _ => Vec::new(),
+      })
+      .collect();
+    let mut normals =
+      crate::functions::smooth_shading::vertex_normals(&all).into_iter();
+    for prim in members {
+      if let Primitive3D::Surface3D { tris, .. } = prim {
+        let own: Vec<_> = normals.by_ref().take(tris.len()).collect();
+        out.insert(std::ptr::from_ref(prim), own);
+      }
+    }
+  }
+  out
+}
+
+/// A fresh id for `Primitive3D::Surface3D::group`.
+fn next_surface_group() -> u32 {
+  static NEXT: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(0);
+  NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Try to apply a 3D style directive (color or Opacity). Returns true if consumed.
@@ -11133,19 +11214,38 @@ fn eval_view_direction(expr: &Expr) -> Option<[f64; 3]> {
 /// displayed box's longest side) the box is seen from, and whether that
 /// point lies at infinity (an orthographic view). Symbolic viewpoints
 /// stand for axis-aligned directions (Wolfram's `Above` is `{0, 0, ∞}`,
-/// etc.). `(None, false)` when the setting is not understood.
+/// etc.). A list of symbolic directions such as `{Left, Top}` names the
+/// corner between them: each direction sets its own coordinate, so
+/// `{Left, Top}` is `{-2, 0, 2}`. `(None, false)` when the setting is not
+/// understood.
 fn parse_view_point(value: &Expr) -> (Option<[f64; 3]>, bool) {
-  let symbolic: Option<[f64; 3]> = match value {
-    Expr::Identifier(s) => match s.as_str() {
-      "Above" | "Top" => Some([0.0, 0.0, 2.0]),
-      "Below" | "Bottom" => Some([0.0, 0.0, -2.0]),
-      "Front" => Some([0.0, -2.0, 0.0]),
-      "Back" => Some([0.0, 2.0, 0.0]),
-      "Left" => Some([-2.0, 0.0, 0.0]),
-      "Right" => Some([2.0, 0.0, 0.0]),
+  fn symbolic_direction(expr: &Expr) -> Option<[f64; 3]> {
+    match expr {
+      Expr::Identifier(s) => match s.as_str() {
+        "Above" | "Top" => Some([0.0, 0.0, 2.0]),
+        "Below" | "Bottom" => Some([0.0, 0.0, -2.0]),
+        "Front" => Some([0.0, -2.0, 0.0]),
+        "Back" => Some([0.0, 2.0, 0.0]),
+        "Left" => Some([-2.0, 0.0, 0.0]),
+        "Right" => Some([2.0, 0.0, 0.0]),
+        _ => None,
+      },
       _ => None,
-    },
-    _ => None,
+    }
+  }
+  let symbolic: Option<[f64; 3]> = match strip_dynamic(value) {
+    Expr::List(items) if !items.is_empty() => {
+      items.iter().try_fold([0.0; 3], |mut acc, item| {
+        let dir = symbolic_direction(item)?;
+        for (a, d) in acc.iter_mut().zip(dir) {
+          if d != 0.0 {
+            *a = d;
+          }
+        }
+        Some(acc)
+      })
+    }
+    other => symbolic_direction(other),
   };
   if symbolic.is_some() {
     return (symbolic, false);
@@ -11463,6 +11563,7 @@ fn transform_primitive3d(prim: &mut Primitive3D, xf: &Affine3) {
       // curved solids, whose facet cuts must stay invisible.
       smooth: !matches!(prim, Primitive3D::Cuboid { .. }),
       outlined: matches!(prim, Primitive3D::Surface3D { outlined: true, .. }),
+      group: None,
     };
     return;
   }
@@ -12725,6 +12826,7 @@ fn collect_3d_primitives_styled(
               style: style.clone(),
               smooth: true,
               outlined: false,
+              group: None,
             });
           }
         }
@@ -12944,6 +13046,7 @@ fn collect_3d_primitives_styled(
                     style: band_style,
                     smooth: true,
                     outlined: false,
+                    group: None,
                   });
                 }
               } else if !tris.is_empty() {
@@ -12952,6 +13055,7 @@ fn collect_3d_primitives_styled(
                   style: style.clone(),
                   smooth: true,
                   outlined: false,
+                  group: None,
                 });
               }
             }
@@ -12985,6 +13089,7 @@ fn collect_3d_primitives_styled(
             style: style.clone(),
             smooth: true,
             outlined: false,
+            group: None,
           });
         }
         // `BSplineCurve[{p1, …}, opts…]` draws the spline its control
@@ -13007,6 +13112,7 @@ fn collect_3d_primitives_styled(
               style: style.clone(),
               smooth: true,
               outlined: true,
+              group: None,
             });
           }
         }
@@ -13072,15 +13178,28 @@ fn collect_3d_primitives_styled(
             // taken for the inner side showing past the silhouette and
             // drawn dark. Its differently styled patches (`MeshShading`
             // bands) are judged together.
-            let all: Vec<[Point3D; 3]> = surfaces
+            // Its facets are first wound alike across shared edges: a
+            // surface sampled over more than one turn (the polar angle of
+            // a `SphericalPlot3D` over `0 .. 2 π`) comes back over itself
+            // wound the other way.
+            let mut all: Vec<[Point3D; 3]> = surfaces
               .values()
               .flat_map(|(_, tris)| tris.iter().map(|&(a, b, c)| [a, b, c]))
               .collect();
+            let flips = crate::functions::smooth_shading::coherent_flips(&all);
+            for (t, &flip) in all.iter_mut().zip(&flips) {
+              if flip {
+                t.swap(1, 2);
+              }
+            }
             let turn_over =
               crate::functions::smooth_shading::wound_inward(&all);
+            // Patches of one surface in different styles are lit together.
+            let group = (surfaces.len() > 1).then(next_surface_group);
+            let mut flips = flips.into_iter();
             for (_, (style, mut tris)) in surfaces {
-              if turn_over {
-                for (_, b, c) in &mut tris {
+              for (_, b, c) in &mut tris {
+                if flips.next().unwrap_or(false) != turn_over {
                   std::mem::swap(b, c);
                 }
               }
@@ -13089,6 +13208,7 @@ fn collect_3d_primitives_styled(
                 style,
                 smooth: true,
                 outlined: false,
+                group,
               });
             }
             *style = saved;
@@ -13754,6 +13874,7 @@ fn collect_raster3d(
           style: voxel_style,
           smooth: false,
           outlined: false,
+          group: None,
         });
       }
     }
@@ -13848,6 +13969,7 @@ fn collect_opaque_raster3d_faces(
             style: voxel_style,
             smooth: false,
             outlined: false,
+            group: None,
           });
         }
       }
@@ -16424,6 +16546,7 @@ fn perspective_warp(
             style: primitive_style(&prim).clone(),
             smooth: true,
             outlined: false,
+            group: None,
           });
         }
         if let Some(Primitive3D::Line3D { segments, style }) = rims {
@@ -16466,6 +16589,7 @@ fn perspective_warp(
         style,
         smooth,
         outlined,
+        group,
       } => {
         let tris: Vec<(Point3D, Point3D, Point3D)> = tris
           .iter()
@@ -16477,6 +16601,7 @@ fn perspective_warp(
             style,
             smooth,
             outlined,
+            group,
           });
         }
       }
@@ -16756,10 +16881,11 @@ const THIN_SHEET_MAX_SIDE_RATIO: f64 = 0.01;
 /// Longest-to-shortest side ratio up to which an invisible box counts as
 /// compact and is sphere-framed in a picture of fixed size (see its use in
 /// `graphics3d_ast`). Wolfram's snapshots put the limit between a
-/// 2 × 4 × 4 box (a plane crossed by an arrow, sphere-framed at
-/// `ImageSize -> {400, 400}`) and a 4 × 4 × 10 one (a tall building
-/// filling a 300 × 400 picture).
-const COMPACT_BOX_MAX_SIDE_RATIO: f64 = 2.25;
+/// 4 × 4 × 10.2 box (a tall unboxed building at `ImageSize -> {300, 400}`,
+/// drawn about 146 × 283 pt, as the sphere around it gives, not 207 × 400
+/// as the fit to its outline would) and a flat 12.6 × 12.6 × 2.85 one (a
+/// wide cylinder that fills its 150 × 150 picture).
+const COMPACT_BOX_MAX_SIDE_RATIO: f64 = 3.0;
 
 /// Longest-to-shortest side ratio up to which an invisible box pinned by
 /// an explicit `PlotRange` is sphere-framed under the default camera in a
@@ -17448,17 +17574,21 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         cut_rims.push(rims);
       }
       let style = primitive_style(prim).clone();
-      let (smooth, outlined) = match prim {
+      let (smooth, outlined, group) = match prim {
         Primitive3D::Surface3D {
-          smooth, outlined, ..
-        } => (*smooth, *outlined),
-        _ => (true, false),
+          smooth,
+          outlined,
+          group,
+          ..
+        } => (*smooth, *outlined, *group),
+        _ => (true, false, None),
       };
       *prim = Primitive3D::Surface3D {
         tris: clipped,
         style,
         smooth,
         outlined,
+        group,
       };
     }
     prims.retain(
@@ -17540,8 +17670,8 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // a pinned `PlotRange` switched between view points (`ViewPoint ->
   // Below`, a skew view) are drawn at the sphere-framed size, about 0.7×
   // the outline-fitted one. A Manipulate's scene with the default camera
-  // and no range (a tall elevator building at `ImageSize -> {300, 400}`)
-  // still fits its box outline to the frame. An explicit `AspectRatio -> r`
+  // and no range is framed as it is outside a frame (see
+  // `compact_sphere_framed`). An explicit `AspectRatio -> r`
   // instead asks for the projected box to be stretched to the picture's
   // shape: the FrontEnd's snapshots of such a frame show the contents
   // filling the whole picture, squashed or widened to it. A frame whose
@@ -17773,6 +17903,7 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   drop_covered_duplicate_solids(&mut prims);
   let hidden_faces = hidden_cuboid_faces(&prims);
   let occluders = solid_occluders(&prims);
+  let group_normals = surface_group_normals(&prims);
 
   for prim in &prims {
     // Per-triangle edge flags for a polygon with holes; the ordinary
@@ -17891,6 +18022,7 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           style,
           smooth,
           outlined,
+          ..
         } => {
           // A Raster3D voxel is a box, so only its own edges are outlined.
           if !*smooth {
@@ -18175,6 +18307,23 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           Primitive3D::Cone { p1, p2, radius, .. } => {
             Some(Box::new(round_solid_normal(*p1, *p2, *radius, true)))
           }
+          // One patch of a surface split by style: its corners take the
+          // normals averaged over the whole surface.
+          Primitive3D::Surface3D { .. } => group_normals
+            .get(&std::ptr::from_ref(prim))
+            .filter(|normals| normals.len() == tris.len())
+            .map(|normals| {
+              let normals = normals.clone();
+              let corners = tris.clone();
+              Box::new(move |i: usize, p: Point3D, face, _| {
+                let (a, b, c) = corners[i];
+                let k = [a, b, c]
+                  .iter()
+                  .position(|q| q.x == p.x && q.y == p.y && q.z == p.z);
+                k.map_or(face, |k| normals[i][k])
+              })
+                as Box<crate::functions::smooth_shading::ExactNormalFn>
+            }),
           _ => None,
         };
         // The corners are lit with every facet wound outward: which side
@@ -18355,8 +18504,9 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // five Platonic solids, each an unboxed `Graphics3D` at
   // `ImageSize -> {80, 80}`, draw a unit cube 0.82 × 0.89 of the frame
   // and a tetrahedron 0.61 × 0.53, off center, as the sphere around the
-  // contents gives (within 3 %), not filling the frame. An elongated box
-  // (a thin 3.4 × 3.4 × 39 cylinder, a tall 4 × 4 × 10 building) keeps
+  // contents gives (within 3 %), not filling the frame, and so is a tall
+  // 4 × 4 × 10 building at `ImageSize -> {300, 400}`. An elongated box
+  // (a thin 3.4 × 3.4 × 39 cylinder, a flat 12.6 × 12.6 × 2.85 one) keeps
   // the fit to its contents below, and so do flat contents, whose box is
   // only as thick as the range Wolfram makes up for it (a planar net of
   // dots at `ImageSize -> {350, 400}` reaches the picture's edges).
@@ -23244,6 +23394,7 @@ pub fn region_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         &ContourField::Data(grid),
         padded,
         Some(ContourBox::Explicit(ranges)),
+        Some(ranges),
         &opts,
         args,
       );
@@ -24354,6 +24505,7 @@ pub fn contour_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     },
     [(x_min, x_max), (y_min, y_max), (z_min, z_max)],
     None,
+    None,
     &args[4..],
     args,
   )
@@ -24434,6 +24586,7 @@ pub fn list_contour_plot3d_ast(
     &ContourField::Data(field),
     ranges,
     Some(plot_box),
+    None,
     opts,
     args,
   )
@@ -24641,6 +24794,40 @@ fn sample_region_field(
   }
 }
 
+/// Which part of a `RegionPlot3D` solid's boundary a triangle belongs to:
+/// `1 + 2·axis + side` for one lying flat on a face of the plot box
+/// `region_box` (`side` 0 at the lower bound, 1 at the upper), `0` for the
+/// curved surface of the region itself (and for every triangle when there
+/// is no box). The faces meet the curved surface at a sharp edge, so their
+/// normals must not be averaged together.
+fn surface_part(
+  tri: &[Point3D; 3],
+  region_box: Option<[(f64, f64); 3]>,
+) -> usize {
+  let Some(bounds) = region_box else {
+    return 0;
+  };
+  for (axis, &(lo, hi)) in bounds.iter().enumerate() {
+    let tol = 1e-5 * (hi - lo).abs().max(f64::MIN_POSITIVE);
+    let coord = |p: &Point3D| [p.x, p.y, p.z][axis];
+    for (side, plane) in [lo, hi].into_iter().enumerate() {
+      if tri.iter().all(|p| (coord(p) - plane).abs() <= tol) {
+        return 1 + 2 * axis + side;
+      }
+    }
+  }
+  0
+}
+
+/// The outward normal of the box face a `surface_part` lies on (`None`
+/// for the curved surface, part `0`).
+fn surface_part_normal(part: usize) -> Option<[f64; 3]> {
+  let face = part.checked_sub(1)?;
+  let mut n = [0.0; 3];
+  n[face / 2] = if face % 2 == 0 { -1.0 } else { 1.0 };
+  Some(n)
+}
+
 /// Where a 3D contour plot's scalar field comes from.
 enum ContourField {
   /// `ContourPlot3D`: one body per surface family, sampled on a grid over
@@ -24720,6 +24907,7 @@ fn contour3d_render(
   field_source: &ContourField,
   ranges: [(f64, f64); 3],
   plot_range: Option<ContourBox>,
+  region_box: Option<[(f64, f64); 3]>,
   opts: &[Expr],
   label_args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
@@ -24945,8 +25133,13 @@ fn contour3d_render(
   // (keyed by their exact coordinates), with accumulated face normals.
   let mut points: Vec<[f64; 3]> = Vec::new();
   let mut normals: Vec<[f64; 3]> = Vec::new();
-  let mut point_index: std::collections::HashMap<[u64; 3], usize> =
+  // A vertex is shared only between triangles of one `surface_part`: the
+  // faces of a region's box meet its curved boundary at a sharp edge.
+  let mut point_index: std::collections::HashMap<([u64; 3], usize), usize> =
     std::collections::HashMap::new();
+  // The part of a `RegionPlot3D` solid's boundary each of
+  // `world_triangles` belongs to (see `surface_part`).
+  let mut triangle_part: Vec<usize> = Vec::new();
   let mut content: Vec<Expr> = Vec::new();
   // Under a `ColorFunction`: the position in `content` of each level's
   // item, with its triangles and their indices into `world_triangles`.
@@ -25164,20 +25357,41 @@ fn contour3d_render(
                       }
                       None => vec![tri_raw],
                     };
-                    for tri_world in pieces {
+                    for mut tri_world in pieces {
+                      let part = surface_part(&tri_world, region_box);
+                      // A triangle on a face of the box is laid flat onto
+                      // it: the crossings there lie a hair outside, and a
+                      // sliver between two of them would stand on edge.
+                      if let (Some(face), Some(bounds)) =
+                        (part.checked_sub(1), region_box)
+                      {
+                        let (lo, hi) = bounds[face / 2];
+                        let plane = if face % 2 == 0 { lo } else { hi };
+                        for p in &mut tri_world {
+                          match face / 2 {
+                            0 => p.x = plane,
+                            1 => p.y = plane,
+                            _ => p.z = plane,
+                          }
+                        }
+                      }
                       world_triangles.push((tri_world, theme_idx));
                       triangle_body.push(surf_idx);
                       triangle_level.push(level);
+                      triangle_part.push(part);
 
                       // World-coordinate copy for `Show[]` to merge via GraphicsComplex.
-                      let wn = triangle_normal(
-                        tri_world[0],
-                        tri_world[1],
-                        tri_world[2],
-                      );
+                      let wn = surface_part_normal(part).unwrap_or_else(|| {
+                        triangle_normal(
+                          tri_world[0],
+                          tri_world[1],
+                          tri_world[2],
+                        )
+                      });
                       let mut tri = [0usize; 3];
                       for (slot, p) in tri.iter_mut().zip(&tri_world) {
-                        let key = [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()];
+                        let key =
+                          ([p.x.to_bits(), p.y.to_bits(), p.z.to_bits()], part);
                         let idx =
                           *point_index.entry(key).or_insert_with(|| {
                             points.push([p.x, p.y, p.z]);
@@ -25491,23 +25705,47 @@ fn contour3d_render(
   let exact: Option<crate::functions::smooth_shading::ExactNormal> =
     matches!(field_source, ContourField::Functions { .. })
       .then_some(&gradient_normal);
-  shade_smoothly_with(
-    &mut all_triangles,
-    &facets,
-    exact,
-    &scene.frame,
-    |facet, normal, at| {
-      shade_facet(
-        SurfaceDefault::Theme(world_triangles[facet.index].1),
-        facet.style.as_ref(),
-        facet.plot_style.as_ref(),
-        normal,
-        at,
-        &scene,
-      )
-      .0
-    },
-  );
+  // Each part of a region's boundary is smoothed on its own, so a face of
+  // the box keeps its flat shade right up to the curved surface it meets.
+  let part_count = triangle_part.iter().copied().max().map_or(1, |m| m + 1);
+  let mut parts: Vec<Vec<SmoothFacet>> =
+    (0..part_count).map(|_| Vec::new()).collect();
+  for facet in facets {
+    let part = triangle_part.get(facet.index).copied().unwrap_or(0);
+    parts[part].push(facet);
+  }
+  for (k, part) in parts.iter().enumerate() {
+    if part.is_empty() {
+      continue;
+    }
+    // A face of the box is lit with its own normal throughout: the slivers
+    // where it meets the curved surface have no direction of their own.
+    let face_normal = surface_part_normal(k);
+    let flat = move |_: usize, _: Point3D, _: [f64; 3], _: Point3D| {
+      face_normal.unwrap_or([0.0, 0.0, 1.0])
+    };
+    shade_smoothly_with(
+      &mut all_triangles,
+      part,
+      if face_normal.is_some() {
+        Some(&flat)
+      } else {
+        exact
+      },
+      &scene.frame,
+      |facet, normal, at| {
+        shade_facet(
+          SurfaceDefault::Theme(world_triangles[facet.index].1),
+          facet.style.as_ref(),
+          facet.plot_style.as_ref(),
+          normal,
+          at,
+          &scene,
+        )
+        .0
+      },
+    );
+  }
 
   all_triangles.sort_by(|a, b| {
     b.depth
@@ -31684,6 +31922,48 @@ mod painter_order_tests {
     );
   }
 
+  /// A face seen at a grazing angle is drawn in triangles thinner on
+  /// screen than the margin an edge must run inside a face by: such a
+  /// triangle in front still hides an edge crossing its middle (the far
+  /// edge of a box's top under a slab resting on it showed through), but
+  /// not one that only runs along its rim.
+  #[test]
+  fn thin_face_in_front_hides_an_edge_through_its_middle() {
+    let p = |x: f64, y: f64, z: f64| Point3D { x, y, z };
+    let toward = |_: Point3D| [0.0, 0.0, 1.0];
+    let face = [p(0.0, 0.0, 1.0), p(10.0, 0.1, 1.0), p(10.0, -0.1, 1.0)];
+    let projected = face.map(|v| (v.x, v.y));
+    let margin = 0.5;
+    let crossing = [p(5.0, -1.0, 0.0), p(5.0, 1.0, 0.0)];
+    assert!(face_hides_edge(
+      &face,
+      &projected,
+      &crossing,
+      ((5.0, -1.0), (5.0, 1.0)),
+      margin,
+      &toward,
+    ));
+    let along_rim = [p(0.0, 0.0, 0.0), p(10.0, 0.1, 0.0)];
+    assert!(!face_hides_edge(
+      &face,
+      &projected,
+      &along_rim,
+      ((0.0, 0.0), (10.0, 0.1)),
+      margin,
+      &toward,
+    ));
+    // An edge in front of the face is not hidden by it.
+    let in_front = [p(5.0, -1.0, 2.0), p(5.0, 1.0, 2.0)];
+    assert!(!face_hides_edge(
+      &face,
+      &projected,
+      &in_front,
+      ((5.0, -1.0), (5.0, 1.0)),
+      margin,
+      &toward,
+    ));
+  }
+
   #[test]
   fn outline_piece_count_grows_with_the_length_on_screen() {
     let camera = Camera::default();
@@ -32307,5 +32587,123 @@ mod cylinder_sides_tests {
       assert!((MIN_CYLINDER_SIDES..=CYLINDER_SIDES).contains(&sides));
       last = sides;
     }
+  }
+}
+
+#[cfg(test)]
+mod surface_patch_tests {
+  use super::*;
+
+  /// A bumpy closed surface (as `SphericalPlot3D` samples it with the
+  /// polar angle over `0 .. 2 π`) whose second half comes back wound the
+  /// other way, split into two differently colored patches.
+  fn mixed_winding_complex() -> String {
+    let (nt, np) = (16, 12);
+    let at = |i: usize, j: usize| {
+      let t = std::f64::consts::TAU * i as f64 / nt as f64;
+      let p = std::f64::consts::PI * j as f64 / np as f64;
+      let r = 1.0 + 0.2 * (4.0 * t).sin() * (2.0 * p).sin();
+      [r * t.sin() * p.cos(), r * t.sin() * p.sin(), r * t.cos()]
+    };
+    let index = |i: usize, j: usize| i * (np + 1) + j + 1;
+    let mut points = Vec::new();
+    for i in 0..=nt {
+      for j in 0..=np {
+        let [x, y, z] = at(i, j);
+        points.push(format!("{{{x:.12}, {y:.12}, {z:.12}}}"));
+      }
+    }
+    let (mut first, mut second) = (Vec::new(), Vec::new());
+    for i in 0..nt {
+      for j in 0..np {
+        let cell = format!(
+          "{{{}, {}, {}, {}}}",
+          index(i, j),
+          index(i + 1, j),
+          index(i + 1, j + 1),
+          index(i, j + 1)
+        );
+        if i < nt / 2 {
+          first.push(cell);
+        } else {
+          second.push(cell);
+        }
+      }
+    }
+    format!(
+      "GraphicsComplex[{{{}}}, {{EdgeForm[], {{RGBColor[1, 0, 0], \
+       Polygon[{{{}}}]}}, {{RGBColor[0, 0, 1], Polygon[{{{}}}]}}}}]",
+      points.join(", "),
+      first.join(", "),
+      second.join(", ")
+    )
+  }
+
+  fn collect(code: &str) -> Vec<Primitive3D> {
+    let expr = crate::syntax::string_to_expr(code).unwrap();
+    let expr = evaluate_expr_to_expr(&expr).unwrap();
+    let mut prims = Vec::new();
+    collect_3d_primitives(&expr, &mut StyleState3D::default(), &mut prims);
+    prims
+  }
+
+  /// The patches come out wound alike (outward, as a whole), so the
+  /// facets of the half sampled backward are not lit from behind.
+  #[test]
+  fn patches_of_a_surface_are_wound_coherently() {
+    let prims = collect(&mixed_winding_complex());
+    let all: Vec<[Point3D; 3]> = prims
+      .iter()
+      .flat_map(|p| match p {
+        Primitive3D::Surface3D { tris, .. } => {
+          tris.iter().map(|&(a, b, c)| [a, b, c]).collect()
+        }
+        _ => Vec::new(),
+      })
+      .collect();
+    assert!(!all.is_empty());
+    let flips = crate::functions::smooth_shading::coherent_flips(&all);
+    assert!(flips.iter().all(|f| !f), "patches are wound inconsistently");
+    assert!(!crate::functions::smooth_shading::wound_inward(&all));
+  }
+
+  /// Differently styled patches of one complex share a smoothing group,
+  /// so their corners are lit with normals averaged across the patch
+  /// borders; the normals at a corner on the border agree.
+  #[test]
+  fn patches_of_a_surface_share_corner_normals() {
+    let prims = collect(&mixed_winding_complex());
+    let groups: Vec<Option<u32>> = prims
+      .iter()
+      .filter_map(|p| match p {
+        Primitive3D::Surface3D { group, .. } => Some(*group),
+        _ => None,
+      })
+      .collect();
+    assert_eq!(groups.len(), 2);
+    assert!(groups[0].is_some() && groups[0] == groups[1]);
+    let normals = surface_group_normals(&prims);
+    assert_eq!(normals.len(), 2);
+    // The patches are lit as the one surface they make up: with the
+    // normals of all their triangles taken together.
+    let mut all = Vec::new();
+    let mut grouped = Vec::new();
+    for prim in &prims {
+      if let Primitive3D::Surface3D { tris, .. } = prim {
+        all.extend(tris.iter().map(|&(a, b, c)| [a, b, c]));
+        grouped.extend(normals[&std::ptr::from_ref(prim)].iter().copied());
+      }
+    }
+    let whole = crate::functions::smooth_shading::vertex_normals(&all);
+    assert_eq!(grouped, whole);
+    // Without the grouping, a patch's corners on its border would only
+    // see its own triangles.
+    let Primitive3D::Surface3D { tris, .. } = &prims[0] else {
+      unreachable!()
+    };
+    let alone = crate::functions::smooth_shading::vertex_normals(
+      &tris.iter().map(|&(a, b, c)| [a, b, c]).collect::<Vec<_>>(),
+    );
+    assert_ne!(alone, whole[..alone.len()]);
   }
 }

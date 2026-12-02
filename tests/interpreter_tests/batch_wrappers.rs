@@ -3827,6 +3827,34 @@ mod batch_unevaluated_wrappers_2 {
     );
   }
 
+  // A list of points is converted point by point (along the last
+  // dimension), even a list holding a single point.
+  #[test]
+  fn coordinate_conversions_of_point_lists() {
+    for (code, expected) in [
+      ("ToPolarCoordinates[{{1, 1}}]", "{{Sqrt[2], Pi/4}}"),
+      (
+        "ToPolarCoordinates[{{1, 1}, {0, 2}, {-3, 0}}]",
+        "{{Sqrt[2], Pi/4}, {2, Pi/2}, {3, Pi}}",
+      ),
+      (
+        "ToPolarCoordinates[{{{1, 1}}, {{0, 2}}}]",
+        "{{{Sqrt[2], Pi/4}}, {{2, Pi/2}}}",
+      ),
+      (
+        "FromPolarCoordinates[{{1, 0}, {2, Pi}}]",
+        "{{1, 0}, {-2, 0}}",
+      ),
+      (
+        "ToSphericalCoordinates[{{1, 0, 0}, {0, 3, 0}}]",
+        "{{1, Pi/2, 0}, {3, Pi/2, Pi/2}}",
+      ),
+      ("FromSphericalCoordinates[{{2, Pi/2, 0}}]", "{{2, 0, 0}}"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
   #[test]
   fn to_polar_coordinates_4d() {
     // 4-D hyperspherical: r, ArcCos[x/r], ArcCos[y/Sqrt[y²+z²+w²]],
