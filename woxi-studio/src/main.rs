@@ -7594,8 +7594,7 @@ fn instantiate_stored_manipulate(
         woxi::functions::graphics::saved_definitions_beyond_initialization(
           parsed, &stored,
         );
-      let already =
-        woxi::functions::graphics::symbols_already_defined(&saved);
+      let already = woxi::functions::graphics::symbols_already_defined(&saved);
       for (sym, def) in saved {
         if already.contains(&sym) {
           continue;

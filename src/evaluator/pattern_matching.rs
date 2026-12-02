@@ -1488,9 +1488,8 @@ fn replace_at_depth(
       // With Heads -> True, also apply replace to the head symbol. The head
       // of a function call lives at the same position level as the args
       // (pos_level + 1 relative to the enclosing expression).
-      let new_head = replaced_head(
-        name, rules, pos_level, min_level, max_level, heads_on,
-      )?;
+      let new_head =
+        replaced_head(name, rules, pos_level, min_level, max_level, heads_on)?;
       let mut mapped = Vec::with_capacity(args.len());
       let mut max_depth: i64 = 0;
       for item in args {
