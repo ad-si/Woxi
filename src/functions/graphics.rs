@@ -48000,6 +48000,22 @@ pub(crate) fn style_pushed_into_layout(
   let Expr::FunctionCall { name, args } = inner else {
     return None;
   };
+  // `Style[Style[content], directives…]`: a `Style` without directives of
+  // its own is transparent, so the outer directives style `content` as if
+  // the inner wrapper were not there (a legend `Framed[Style[Column[…]]]`
+  // would otherwise lose the font of the graphic it is inset into).
+  if name == "Style" && args.len() == 1 {
+    return Some(
+      style_pushed_into_layout(&args[0], directives).unwrap_or_else(|| {
+        call(
+          "Style",
+          std::iter::once(args[0].clone())
+            .chain(directives.iter().cloned())
+            .collect(),
+        )
+      }),
+    );
+  }
   // `Style[Framed[content, opts…], directives…]`: the frame keeps its box
   // and its options, and the directives style the content it frames.
   // Without this the styled frame was set as plain text and lost its box.

@@ -18591,6 +18591,53 @@ mod plot3d {
       );
     }
 
+    /// Regression: a `Style[…]` without directives around an inset legend
+    /// (`Inset[Framed[Style[Column[{Grid[{{swatch, label}}], …}]]], pos]`)
+    /// hid the column from the graphic's font, so its labels were set in
+    /// the notebook's monospace face with rows twice as tall. A bare
+    /// `Style` is transparent: the legend is the same as without it.
+    #[test]
+    fn plot_epilog_inset_legend_ignores_a_directiveless_style() {
+      let legend = |wrap: &str| {
+        format!(
+          "Plot[x, {{x, 0, 1}}, Epilog -> Inset[Framed[{wrap}[Column[{{\
+           Grid[{{{{Graphics[{{Red, Rectangle[]}}, ImageSize -> 6], \
+           Style[\"zzdemand\", 10]}}}}], \
+           Grid[{{{{Graphics[{{Blue, Rectangle[]}}, ImageSize -> 6], \
+           Style[\"zzsupply\", 10]}}}}]}}]], RoundingRadius -> 4], \
+           ImageScaled[{{0.8, 0.8}}]]]"
+        )
+      };
+      let label = |svg: &str, word: &str| -> String {
+        svg
+          .split("<text ")
+          .find(|t| t.contains(word))
+          .unwrap_or_else(|| panic!("missing {word}: {svg}"))
+          .split('>')
+          .next()
+          .unwrap()
+          .to_string()
+      };
+      let styled = export_svg(&legend("Style"));
+      let plain = export_svg(&legend("Identity"));
+      for word in ["zzdemand", "zzsupply"] {
+        let text = label(&styled, word);
+        assert!(!text.contains("monospace"), "graphics font: {text}");
+        assert_eq!(text, label(&plain, word));
+      }
+      let frame = |svg: &str| -> String {
+        svg
+          .split("<rect ")
+          .find(|r| r.contains("rx=\"4.0\""))
+          .expect("the legend's rounded frame")
+          .split("/>")
+          .next()
+          .unwrap()
+          .to_string()
+      };
+      assert_eq!(frame(&styled), frame(&plain), "same legend size");
+    }
+
     /// A table inset into a plot or a graphic is set in the graphic's 10pt
     /// font, not the notebook's 14pt one, so its `ItemSize` columns (in
     /// ems) take the room they do in the front end.
