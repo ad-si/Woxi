@@ -912,6 +912,23 @@ mod expand {
     );
   }
 
+  /// A symbolic mixed `Inequality[…]` chain is the same expression as the
+  /// parsed `a <= x < b`, while a uniform one is not `a < x < b`
+  /// (`Less[a, x, b]`).
+  #[test]
+  fn symbolic_inequality_equals_parsed_chain() {
+    assert_eq!(
+      interpret(
+        "{Inequality[0, LessEqual, x, Less, 30] === (0 <= x < 30), \
+          Inequality[a, Greater, b, GreaterEqual, c] === (a > b >= c), \
+          Inequality[0, Less, x, Less, y] === (0 < x < y), \
+          FullForm[Inequality[0, LessEqual, x, Less, 30]]}"
+      )
+      .unwrap(),
+      "{True, True, False, FullForm[Inequality[0, LessEqual, x, Less, 30]]}"
+    );
+  }
+
   #[test]
   fn inequality_numeric_evaluation() {
     assert_eq!(

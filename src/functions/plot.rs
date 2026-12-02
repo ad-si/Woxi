@@ -2243,6 +2243,19 @@ pub(crate) fn minor_tick_divisions(major: f64) -> usize {
   if (mantissa - 2.0).abs() < 1e-6 { 4 } else { 5 }
 }
 
+/// The number of labeled ticks a `span` wide axis gets at one every `step`
+/// (both ends included). A span that overflows to infinity (points near
+/// `$MaxMachineNumber` on both sides of zero) gets none instead of an
+/// out-of-range count.
+fn tick_label_count(span: f64, step: f64) -> usize {
+  let steps = (span / step).round();
+  if steps.is_finite() && (0.0..1e6).contains(&steps) {
+    steps as usize + 1
+  } else {
+    0
+  }
+}
+
 /// The minor tick spacing between automatic majors `major` apart.
 pub(crate) fn minor_tick_step(major: f64) -> f64 {
   major / minor_tick_divisions(major) as f64
@@ -3360,6 +3373,11 @@ pub(crate) fn frame_ticks_svg(l: &FrameTicksLayout) -> String {
     let eps = 1e-6;
     let first = (min / minor - eps).ceil() as i64;
     let last = (max / minor + eps).floor() as i64;
+    // A span near $MaxMachineNumber clamps to the i64 extremes; no
+    // sensible axis carries that many ticks.
+    if last.saturating_sub(first) > 10_000 {
+      return Vec::new();
+    }
     (first..=last)
       .map(|k| {
         (
@@ -7271,7 +7289,7 @@ fn generate_svg_with_options(
             // Let LogCoord decide tick placement; ~10 labels for log axes
             10
           } else {
-            ((x_max - x_min) / x_minor).round() as usize + 1
+            tick_label_count(x_max - x_min, x_minor)
           };
           y_labels_count = if !tick_axis_y
             || has_explicit_y_ticks
@@ -7281,7 +7299,7 @@ fn generate_svg_with_options(
           } else if log_y {
             10
           } else {
-            ((y_max - y_min) / y_minor).round() as usize + 1
+            tick_label_count(y_max - y_min, y_minor)
           };
           x_tick_size = if tick_axis_x { x_tick_mark } else { 0 };
           y_tick_size = if tick_axis_y { y_tick_mark } else { 0 };
