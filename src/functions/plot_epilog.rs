@@ -1593,8 +1593,10 @@ fn render_item(
         }
       }
       "Inset" if args.len() >= 2 && is_text_inset(&args[0]) => {
+        let object =
+          crate::functions::graphics::traditional_form_as_text_row(&args[0]);
         let text =
-          crate::functions::graphics::inset_text(&args[0], &args[1], args);
+          crate::functions::graphics::inset_text(&object, &args[1], args);
         render_item(&with_inset_background(text, args), style, area, out);
       }
       "Inset" if !args.is_empty() => {
@@ -1808,6 +1810,12 @@ fn is_left_aligned_column(label: &Expr) -> bool {
 fn is_text_inset(obj: &Expr) -> bool {
   match crate::functions::graphics::strip_style_wrappers(obj) {
     Expr::String(_) => true,
+    // A formula in `TraditionalForm` that sets on one line
+    // (`1 - sin(2. x) = r`) is a label in the plot's text font, as it is
+    // in a plain `Graphics`, not a picture of the notebook's boxes.
+    tf @ Expr::FunctionCall { name, .. } if name == "TraditionalForm" => {
+      crate::functions::graphics::is_one_line_traditional_form(tf)
+    }
     // A framed label or a column of labels (a boxed summary of several
     // computed values) is still text, typeset like `Text[Framed[…]]`.
     Expr::FunctionCall { name, args }
