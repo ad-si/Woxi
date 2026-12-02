@@ -33954,7 +33954,9 @@ pub fn layout_at_show_size(
 /// out of a function (`f[x_] := GraphicsRow[…]; Show[f[1], ImageSize ->
 /// 400]`): the layout is drawn at `s` (see `layout_at_show_size`). `None`
 /// for any other `Show`, before anything is evaluated.
-fn show_layout_at_size(args: &[Expr]) -> Result<Option<Expr>, InterpreterError> {
+fn show_layout_at_size(
+  args: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
   let [picture, options @ ..] = args else {
     return Ok(None);
   };

@@ -2608,9 +2608,11 @@ mod show_resizes_layout {
 
   #[test]
   fn graphics_row_is_laid_out_at_the_show_size() {
-    let shown =
-      svg_of(&format!("Show[GraphicsRow[{PLOTS}], ImageSize -> {{575, 400}}]"));
-    let sized = svg_of(&format!("GraphicsRow[{PLOTS}, ImageSize -> {{575, 400}}]"));
+    let shown = svg_of(&format!(
+      "Show[GraphicsRow[{PLOTS}], ImageSize -> {{575, 400}}]"
+    ));
+    let sized =
+      svg_of(&format!("GraphicsRow[{PLOTS}, ImageSize -> {{575, 400}}]"));
     assert_eq!(svg_size(&shown), (575.0, 400.0));
     assert_eq!(shown, sized);
   }
@@ -2621,8 +2623,7 @@ mod show_resizes_layout {
       ("GraphicsColumn", PLOTS.to_string()),
       ("GraphicsGrid", format!("{{{PLOTS}}}")),
     ] {
-      let shown =
-        svg_of(&format!("Show[{layout}[{list}], ImageSize -> 300]"));
+      let shown = svg_of(&format!("Show[{layout}[{list}], ImageSize -> 300]"));
       let sized = svg_of(&format!("{layout}[{list}, ImageSize -> 300]"));
       assert_eq!(shown, sized, "{layout}");
     }

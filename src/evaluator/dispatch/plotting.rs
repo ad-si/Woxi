@@ -984,13 +984,17 @@ pub fn dispatch_plotting(
       Some(layout_at_show_size(args, graphics_column_ast))
     }
     "GraphicsGrid" if !args.is_empty() => {
-      use crate::functions::graphics::{graphics_grid_ast, layout_at_show_size};
+      use crate::functions::graphics::{
+        graphics_grid_ast, layout_at_show_size,
+      };
       Some(layout_at_show_size(args, graphics_grid_ast))
     }
     // The pre-6 `GraphicsArray` is laid out by `GraphicsGrid`, which
     // superseded it.
     "GraphicsArray" if !args.is_empty() => {
-      use crate::functions::graphics::{graphics_array_ast, layout_at_show_size};
+      use crate::functions::graphics::{
+        graphics_array_ast, layout_at_show_size,
+      };
       Some(layout_at_show_size(args, graphics_array_ast))
     }
     // Overlay is a display wrapper, not a picture: `Head[Overlay[…]]` is
