@@ -7820,6 +7820,14 @@ wolframscript -code 'KnotData["SolomonSeal", "SpaceCurve"][1.]'  # {2.16047, -1.
 woxi eval 'KnotData["SolomonSeal", "SpaceCurve"][1.]'            # {-0.950339, 2.07653, -0.958924}
 ```
 
+Pretzel knots `{"PretzelKnot", {p1, p2, …}}` have no textbook curve, so
+Woxi builds its own: columns of half twists joined by arcs, which shares the
+pretzel's shape but none of wolframscript's coordinates. `"KnotDiagram"`
+projects Woxi's curve onto the plane (so it exists for the same knots as the
+curve), and `"BraidWord"`, `"BraidImage"` and `"BraidDiagram"` are known only
+for the torus knots, two-column pretzels, 4_1 and 5_2, with braid pictures
+drawn by Woxi rather than taken from curated data.
+
 `KnotData["Properties"]` lists only the properties above (wolframscript has
 68), and `KnotData[name]` draws the curve rather than wolframscript's
 pre-built tube mesh.
