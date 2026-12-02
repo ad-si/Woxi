@@ -28614,6 +28614,39 @@ mod reduce_sparse_real_roots {
   }
 }
 
+mod minimize_constraint_lists {
+  use super::*;
+
+  // The constraints of `{f, cons}` may be a list — nested to any depth —
+  // standing for their conjunction, as a portfolio optimization builds
+  // them (`{Total[w] == 1, (# >= 0 &) /@ w, w.m >= alpha}`).
+  #[test]
+  fn list_of_constraints() {
+    clear_state();
+    for (code, expected) in [
+      (
+        "NMinimize[{x^2 + y^2, {x + y == 1}}, {x, y}]",
+        "{0.5, {x -> 0.5, y -> 0.5}}",
+      ),
+      (
+        "NMinimize[{x^2 + y^2, {x + y == 1, {x >= 3/4, y >= 0}}}, {x, y}]",
+        "{0.625, {x -> 0.75, y -> 0.25}}",
+      ),
+      (
+        "Minimize[{x^2 + y^2, {x + y == 1}}, {x, y}]",
+        "{1/2, {x -> 1/2, y -> 1/2}}",
+      ),
+      (
+        "NMinimize[{w[1]^2 + w[2]^2, {w[1] + w[2] == 1, \
+         (# >= 0 &) /@ {w[1], w[2]}, w[1] >= 0.75}}, {w[1], w[2]}]",
+        "{0.625, {w[1] -> 0.75, w[2] -> 0.25}}",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
 // An integer power of a sub-expression that Together combines into a
 // fraction is itself one fraction, so the enclosing sum finds its
 // denominator (wolframscript-verified).

@@ -18597,12 +18597,24 @@ fn substitute_expr_with(
 }
 
 fn minimize_parse_objective(expr: &Expr) -> (Expr, Vec<Expr>) {
+  // The constraints may come as a list, nested to any depth
+  // (`{f, {c1, {c2, c3}}}`), standing for their conjunction.
+  fn flatten_lists(e: &Expr, out: &mut Vec<Expr>) {
+    match e {
+      Expr::List(items) => items.iter().for_each(|i| flatten_lists(i, out)),
+      _ => out.push(e.clone()),
+    }
+  }
   if let Expr::List(items) = expr
     && !items.is_empty()
   {
     // A spelled-out `Inequality[0, Less, k, Less, 30]` bound reads like
     // the chain `0 < k < 30` the constraint parsers understand.
-    let constraints = items[1..]
+    let mut constraints = Vec::new();
+    items[1..]
+      .iter()
+      .for_each(|c| flatten_lists(c, &mut constraints));
+    let constraints = constraints
       .iter()
       .map(super::reduce::inequalities_to_comparisons)
       .collect();

@@ -32102,6 +32102,70 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
+    /// A point wrapped in `Style`, `Callout`, `Labeled` or `Tooltip` is
+    /// still drawn: `Style` colors its bubble, `Callout`/`Labeled` set a
+    /// label centered on it.
+    #[test]
+    fn bubble_chart_wrapped_points() {
+      clear_state();
+      assert_eq!(
+        interpret(
+          "Cases[BubbleChart[{Callout[Style[{1, 5, 3}, Green], \"a\"], \
+           Tooltip[{4, 6, 9}, 0.5], Labeled[{2, 4, 1}, \"c\"]}], \
+           {Directive[_, c_], Disk[p_, _]} :> {p, c === Green}, Infinity]"
+        )
+        .unwrap(),
+        "{{{4., 6.}, False}, {{1., 5.}, True}, {{2., 4.}, False}}"
+      );
+      assert_eq!(
+        interpret(
+          "Cases[BubbleChart[{Callout[Style[{1, 5, 3}, Green], \"a\"], \
+           Tooltip[{4, 6, 9}, 0.5], Labeled[{2, 4, 1}, \"c\"]}], \
+           Text[l_, p_] :> {l, p}, Infinity]"
+        )
+        .unwrap(),
+        "{{a, {1., 5.}}, {c, {2., 4.}}}"
+      );
+    }
+
+    /// An explicit `PlotRange` has its `All` parts filled in from the
+    /// bubbles, and under an explicit `AspectRatio` the bubbles stay
+    /// circles: the vertical radius follows the horizontal one's share of
+    /// the plot width.
+    #[test]
+    fn bubble_chart_explicit_plot_range_and_aspect_ratio() {
+      clear_state();
+      assert_eq!(
+        interpret(
+          "Round[10^6 Cases[BubbleChart[{{1, 5, 3}, {4, 6, 9}}, \
+           PlotRange -> {{0, All}, All}], (PlotRange -> r_) :> r, \
+           Infinity]]"
+        )
+        .unwrap(),
+        "{{{0, 4300000}, {4942265, 6100000}}}"
+      );
+      // x range 4.3, y range 2 (from 4 to 6), aspect 1/2: a vertical
+      // radius of 0.3 * (2 / 4.3) / (1/2).
+      assert_eq!(
+        interpret(
+          "Round[10^6 Cases[BubbleChart[{{1, 5, 9}}, \
+           PlotRange -> {{0, 4.3}, {4, 6}}, AspectRatio -> 1/2], \
+           Disk[_, r_] :> r, Infinity]]"
+        )
+        .unwrap(),
+        "{{200000, 186047}}"
+      );
+      // Without bubbles the chart spans the unit range on both axes.
+      assert_eq!(
+        interpret(
+          "Cases[BubbleChart[{}, PlotRange -> {{0, All}, All}], \
+           (PlotRange -> r_) :> r, Infinity]"
+        )
+        .unwrap(),
+        "{{{-1., 1.}, {-1., 1.}}}"
+      );
+    }
+
     /// A `ChartStyle` list cycles over the points of a single dataset.
     #[test]
     fn bubble_chart_style_list_cycles_over_points() {
@@ -47891,6 +47955,31 @@ mod swatch_legend {
       "One filled square per entry: {svg}"
     );
     assert!(svg.contains('A') && svg.contains('B'));
+  }
+
+  /// The labels are set in the legend's proportional face, as in a
+  /// `LineLegend`, not in the monospace face of typeset output.
+  #[test]
+  fn swatch_legend_labels_use_proportional_font() {
+    clear_state();
+    for code in [
+      "SwatchLegend[{Red, Blue}, {\"long\", \"short\"}]",
+      "Legended[Graphics[Disk[]], Placed[SwatchLegend[{Red, Blue}, \
+       {\"long\", \"short\"}], Before]]",
+    ] {
+      let svg = export_svg(code);
+      for label in ["long", "short"] {
+        let tag_start = svg[..svg.find(&format!(">{label}<")).unwrap()]
+          .rfind("<text")
+          .unwrap();
+        let tag = &svg[tag_start..];
+        let tag = &tag[..tag.find('>').unwrap()];
+        assert!(
+          tag.contains("sans-serif") && !tag.contains("monospace"),
+          "{label} should be set in the proportional face: {tag}"
+        );
+      }
+    }
   }
 
   #[test]
