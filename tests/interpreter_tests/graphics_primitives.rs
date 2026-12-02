@@ -808,6 +808,61 @@ mod graphics_primitives {
     }
   }
 
+  /// A thick circle keeps its whole rim inside the picture, as Wolfram
+  /// draws it: the range grows until half the stroke fits past the curve
+  /// (a clock face drawn with `Thickness[0.08]` lost the outer half of its
+  /// rim at the image edge).
+  #[test]
+  fn thick_circle_margin_holds_half_its_stroke() {
+    for (thickness, size) in
+      [("Thickness[0.08]", 300.0), ("AbsoluteThickness[20]", 200.0)]
+    {
+      let svg = svg_of(&format!(
+        "Graphics[{{{thickness}, Circle[{{1, 2}}, 3]}}, ImageSize -> {size}]"
+      ));
+      let cx = attr_of(&svg, "ellipse", "cx");
+      let rx = attr_of(&svg, "ellipse", "rx");
+      let sw = attr_of(&svg, "ellipse", "stroke-width");
+      // The outer edge of the stroke touches the picture's edge.
+      assert!(close(cx - rx - sw / 2.0, 0.0, 1.0), "{thickness}: {svg}");
+      assert!(
+        close(cx + rx + sw / 2.0, size - 1.0, 1.0),
+        "{thickness}: {svg}"
+      );
+    }
+    // A thin circle keeps the default 2% padding round its extent.
+    let svg = svg_of("Graphics[Circle[], ImageSize -> 300]");
+    assert!(close(attr_of(&svg, "ellipse", "rx"), 143.5, 1.0), "{svg}");
+  }
+
+  /// `ImageMargins -> m` leaves blank room around the whole picture,
+  /// outside its `ImageSize`: a 100-point picture with margins of 8 takes
+  /// a 116-point box, its drawing set in by the margin.
+  #[test]
+  fn image_margins_surround_the_picture() {
+    let svg = svg_of("Graphics[Disk[], ImageSize -> 100, ImageMargins -> 8]");
+    assert!(
+      svg.starts_with("<svg width=\"116.0\" height=\"116.0\""),
+      "{svg}"
+    );
+    assert!(
+      svg.contains("<svg x=\"8.0\" y=\"8.0\" width=\"100\""),
+      "{svg}"
+    );
+    let svg = svg_of(
+      "Graphics[Disk[], ImageSize -> 100, \
+       ImageMargins -> {{1, 2}, {3, 4}}]",
+    );
+    assert!(
+      svg.starts_with("<svg width=\"103.0\" height=\"107.0\""),
+      "{svg}"
+    );
+    assert!(
+      svg.contains("<svg x=\"1.0\" y=\"4.0\" width=\"100\""),
+      "{svg}"
+    );
+  }
+
   /// With a head at position 0 the shaft runs on back through the head
   /// (by the first segment's length, as Wolfram draws it), so the line
   /// shows in the head's notch instead of starting at its tip.

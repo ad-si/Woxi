@@ -3958,10 +3958,13 @@ pub fn apply_curried_call(
             args: interp_args,
           } = native_interp.as_ref().unwrap_or(&args[0])
           && interp_name == "InterpolatingFunction"
-          && (2..=4).contains(&interp_args.len())
-          && !matches!(interp_args.get(2), Some(Expr::List(_)))
+          && crate::functions::ode_ast::is_native_1d_interpolation(interp_args)
         {
-          let mut new_args: Vec<Expr> = interp_args.to_vec();
+          // A periodic function keeps its trailing periodicity marker.
+          let periodic =
+            crate::functions::ode_ast::periodic_interpolation_base(interp_args);
+          let base = periodic.unwrap_or(interp_args);
+          let mut new_args: Vec<Expr> = base.to_vec();
           while new_args.len() < 3 {
             new_args.push(Expr::Integer(1));
           }
@@ -3974,6 +3977,9 @@ pub fn apply_curried_call(
             new_args[3] = Expr::Integer(total);
           } else {
             new_args.push(Expr::Integer(total));
+          }
+          if periodic.is_some() {
+            new_args.push(interp_args[4].clone());
           }
           return Ok(call("InterpolatingFunction", new_args));
         }

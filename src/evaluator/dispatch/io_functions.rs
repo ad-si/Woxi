@@ -572,6 +572,189 @@ pub(crate) fn file_name_separator(args: &[Expr]) -> char {
   std::path::MAIN_SEPARATOR
 }
 
+/// `DirectoryName[path]`, `DirectoryName[path, n]`, each optionally with
+/// `OperatingSystem -> os` (or a list of such rules). `path` is a string or
+/// `File[string]`. Every step trims trailing separators and cuts after the
+/// last remaining one, so the result keeps the path's own spelling — on
+/// Windows both `\` and `/` separate (see `path_separators`), which is what
+/// lets `DirectoryName[$InputFileName]` find a package's own directory there.
+fn directory_name(args: &[Expr]) -> Expr {
+  let call = || unevaluated("DirectoryName", args);
+  let display =
+    || crate::syntax::format_expr(&call(), crate::syntax::ExprForm::Output);
+
+  let split = args
+    .iter()
+    .position(|arg| {
+      matches!(arg, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+        || matches!(arg, Expr::List(items) if items.iter().all(|item|
+          matches!(item, Expr::Rule { .. } | Expr::RuleDelayed { .. })))
+    })
+    .unwrap_or(args.len());
+  let (positional, options) = args.split_at(split);
+
+  let mut sep = std::path::MAIN_SEPARATOR;
+  for option in options.iter().flat_map(|opt| match opt {
+    Expr::List(items) => items.as_slice(),
+    single => std::slice::from_ref(single),
+  }) {
+    let (Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    }) = option
+    else {
+      return call();
+    };
+    match pattern.as_ref() {
+      Expr::Identifier(n) | Expr::Constant(n) if n == "OperatingSystem" => {
+        match replacement.as_ref() {
+          Expr::String(os) if os == "Windows" => sep = '\\',
+          Expr::String(os) if os == "MacOSX" || os == "Unix" => sep = '/',
+          // An unknown system is reported and the host's separator kept.
+          _ => crate::emit_message(&format!(
+            "DirectoryName::ostype: The value of the option {} must be one \
+             of \"MacOSX\", \"Windows\" or \"Unix\".",
+            crate::syntax::format_expr(option, crate::syntax::ExprForm::Output)
+          )),
+        }
+      }
+      other => {
+        crate::emit_message(&format!(
+          "DirectoryName::optx: Unknown option {} in {}.",
+          crate::syntax::format_expr(other, crate::syntax::ExprForm::Output),
+          display()
+        ));
+        return call();
+      }
+    }
+  }
+
+  let path = match positional.first() {
+    Some(Expr::String(s)) => s.as_str(),
+    Some(Expr::FunctionCall { name, args: fa })
+      if name == "File" && matches!(fa.as_slice(), [Expr::String(_)]) =>
+    {
+      let [Expr::String(s)] = fa.as_slice() else {
+        return call();
+      };
+      s.as_str()
+    }
+    _ => {
+      crate::emit_message(&format!(
+        "DirectoryName::string: String expected at position 1 in {}.",
+        display()
+      ));
+      return call();
+    }
+  };
+  let levels = match positional.get(1) {
+    None => 1,
+    Some(Expr::Integer(n)) if *n >= 1 && *n <= i64::MAX as i128 => *n as usize,
+    Some(_) => {
+      crate::emit_message(&format!(
+        "DirectoryName::intpm: Positive machine-sized integer expected at \
+         position 2 in {}.",
+        display()
+      ));
+      return call();
+    }
+  };
+
+  Expr::String(directory_name_of(path, levels, sep))
+}
+
+/// The directory `levels` steps above `path`, spelled with `sep`, as
+/// wolframscript computes it (decoded from its results, quirks included):
+///
+/// 1. One trailing separator is dropped.
+/// 2. Each step cuts after the last separator that is not the final
+///    character, so `"x//"` has no directory while `"x///"` is `"x/"`.
+/// 3. A result made only of separators (after a Windows drive such as
+///    `C:`) keeps at most two of them — `"///a"` is `"//"` — and any other
+///    result has each run of separators collapsed to a single `sep`.
+///
+/// On Windows a UNC prefix `\\server\share` is a root of its own: it is
+/// kept verbatim and never removed, so `\\server\share\a` is
+/// `\\server\share\` and `\\server\share` itself has no directory.
+pub(crate) fn directory_name_of(
+  path: &str,
+  levels: usize,
+  sep: char,
+) -> String {
+  let separators = path_separators(sep);
+  let windows = sep == '\\';
+  if windows && let Some(root_len) = unc_root_len(path) {
+    let below = directory_name_of(&path[root_len..], levels, sep);
+    return if below.is_empty() {
+      below
+    } else {
+      format!("{}{below}", &path[..root_len])
+    };
+  }
+
+  let mut dir = path.strip_suffix(separators).unwrap_or(path);
+  for _ in 0..levels {
+    let Some((last, _)) = dir.char_indices().next_back() else {
+      break;
+    };
+    // Separators are ASCII, so the byte after `pos` starts a char.
+    dir = match dir[..last].rfind(separators) {
+      Some(pos) => &dir[..=pos],
+      None => "",
+    };
+  }
+  if dir.is_empty() {
+    return String::new();
+  }
+
+  let drive_len = if windows
+    && dir.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+    && dir.as_bytes().get(1) == Some(&b':')
+  {
+    2
+  } else {
+    0
+  };
+  let (drive, rest) = dir.split_at(drive_len);
+  let mut out = drive.to_string();
+  if rest.chars().all(|c| separators.contains(&c)) {
+    out.extend(std::iter::repeat_n(sep, rest.len().min(2)));
+    return out;
+  }
+  let mut in_run = false;
+  for c in rest.chars() {
+    if separators.contains(&c) {
+      if !in_run {
+        out.push(sep);
+      }
+      in_run = true;
+    } else {
+      out.push(c);
+      in_run = false;
+    }
+  }
+  out
+}
+
+/// The length of a Windows UNC root `\\server\share` at the start of
+/// `path`: exactly two backslashes, a server name, one backslash and a
+/// share name (forward slashes do not make a UNC root).
+fn unc_root_len(path: &str) -> Option<usize> {
+  let is_sep = |c: char| c == '\\' || c == '/';
+  let rest = path.strip_prefix("\\\\")?;
+  let server_len = rest.find(is_sep)?;
+  if server_len == 0 || !rest[server_len..].starts_with('\\') {
+    return None;
+  }
+  let share = &rest[server_len + 1..];
+  let share_len = share.find(is_sep).unwrap_or(share.len());
+  (share_len > 0).then_some(2 + server_len + 1 + share_len)
+}
+
 /// The positional arguments of a call — everything that is not an option
 /// rule. Used by the `FileName*` family and by `ReadString`.
 pub(crate) fn positional_args(args: &[Expr]) -> Vec<&Expr> {
@@ -2851,52 +3034,8 @@ pub fn dispatch_io_functions(
       }
       return Some(Ok(Expr::String(parent)));
     }
-    // DirectoryName["path"] or DirectoryName["path", n]
-    "DirectoryName" if args.len() == 1 || args.len() == 2 => {
-      let path_str = match &args[0] {
-        Expr::String(s) => s.clone(),
-        _ => {
-          return Some(Ok(unevaluated("DirectoryName", args)));
-        }
-      };
-      let n = if args.len() == 2 {
-        match &args[1] {
-          Expr::Integer(i) if *i >= 1 => *i as usize,
-          Expr::Integer(_) => {
-            crate::emit_message(
-              "DirectoryName::intpm: Positive machine-sized integer expected at position 2 in DirectoryName.",
-            );
-            return Some(Ok(unevaluated("DirectoryName", args)));
-          }
-          _ => {
-            return Some(Ok(unevaluated("DirectoryName", args)));
-          }
-        }
-      } else {
-        1
-      };
-
-      let mut result = path_str;
-      for _ in 0..n {
-        if result.is_empty() {
-          break;
-        }
-        // "/" has no parent
-        let trimmed = result.trim_end_matches('/');
-        if trimmed.is_empty() {
-          // input was "/" or "///" etc.
-          result = String::new();
-          break;
-        }
-        // Find the last separator
-        if let Some(pos) = trimmed.rfind('/') {
-          result = trimmed[..=pos].to_string();
-        } else {
-          result = String::new();
-          break;
-        }
-      }
-      return Some(Ok(Expr::String(result)));
+    "DirectoryName" if !args.is_empty() => {
+      return Some(Ok(directory_name(args)));
     }
     "ToFileName" if args.len() == 1 || args.len() == 2 => {
       let sep = std::path::MAIN_SEPARATOR.to_string();
@@ -6041,6 +6180,7 @@ pub(crate) fn lays_out_a_graphic(expr: &Expr) -> bool {
       args,
       crate::functions::field_plot::BAR_LEGEND_HEIGHT,
       false,
+      None,
     )
     .is_some()
   {
@@ -8661,13 +8801,26 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
       }
       // `Pane[text, w]` / `Pane[text, ImageSize -> w]`: a width alone sets
       // the box `w` wide with its text wrapped there, as tall as the lines
-      // it takes. A line that cannot break is cut off at the edge.
+      // it takes. A line that cannot break is cut off at the edge. A table
+      // wider than the pane wraps the text of its widest column to fit, as
+      // it does in a `{width, height}` pane.
       if name == "Pane"
         && pane_size.is_none()
         && let Some(w) = pane_width_only(args)
         && !lays_out_a_graphic(&args[0])
       {
-        let wrapped = wrap_pane_text(&args[0], w, 14.0);
+        let wrapped = wrap_pane_text(&args[0], w, 14.0).or_else(|| {
+          let natural =
+            crate::functions::graphics::parse_svg_wh(&expr_to_svg(&args[0])).0;
+          (natural > w + 0.5)
+            .then(|| {
+              crate::functions::graphics::grid_wrapped_to_pane_width(
+                &args[0],
+                natural - w,
+              )
+            })
+            .flatten()
+        });
         let inner_svg = expr_to_svg(wrapped.as_ref().unwrap_or(&args[0]));
         if inner_svg.starts_with("<svg") {
           let (_, h) = crate::functions::graphics::parse_svg_wh(&inner_svg);
@@ -9419,8 +9572,16 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
           } else {
             size.map_or(225.0, |(_, h)| h * 0.625)
           };
+          // An upright bar beside a plot of an explicit image height is
+          // fitted to that height.
+          let plot_height = (!horizontal)
+            .then(|| explicit_image_height(&args[0]))
+            .flatten();
           crate::functions::field_plot::bar_legend_svg(
-            bar_args, length, horizontal,
+            bar_args,
+            length,
+            horizontal,
+            plot_height,
           )
         }
         // A swatch or line legend is typeset beside the graphics the same
@@ -9500,6 +9661,7 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
           args,
           crate::functions::field_plot::BAR_LEGEND_HEIGHT,
           false,
+          None,
         ) =>
     {
       svg
@@ -9918,11 +10080,13 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
       }
     }
     // TraditionalForm[Column[…]] / TraditionalForm[Row[…]] (possibly under
-    // Style/Text) — the form applies to each item of the layout.
+    // Style/Text/Pane/Framed) — the form applies to each item of the layout.
     Expr::FunctionCall { name, args }
       if name == "TraditionalForm"
         && args.len() == 1
-        && crate::functions::graphics::is_traditional_layout(&args[0]) =>
+        && crate::functions::graphics::is_wrapped_traditional_layout(
+          &args[0],
+        ) =>
     {
       expr_to_svg(&crate::functions::graphics::traditionalize_layout_items(
         &args[0],
@@ -10581,4 +10745,40 @@ fn typesets_a_grid(expr: &Expr) -> bool {
     }
     _ => false,
   }
+}
+
+/// The height a `Graphics[…, ImageSize -> {w, h}]` asks for explicitly,
+/// if it gives a positive number for it.
+fn explicit_image_height(graphic: &Expr) -> Option<f64> {
+  // A rendered plot keeps the expression it was drawn from.
+  if let Expr::Graphics {
+    structure: Some(structure),
+    ..
+  } = graphic
+  {
+    return explicit_image_height(structure);
+  }
+  let Expr::FunctionCall { name, args } = graphic else {
+    return None;
+  };
+  if name != "Graphics" && name != "Graphics3D" {
+    return None;
+  }
+  // Options may also come grouped in a list (`Graphics[prims, {opts}]`).
+  let options = args.iter().skip(1).flat_map(|o| match o {
+    Expr::List(items) => items.iter().collect::<Vec<_>>(),
+    other => vec![other],
+  });
+  options.into_iter().find_map(|o| {
+    let (opt, value) = crate::functions::graphics::option_name_value(o)?;
+    if opt != "ImageSize" {
+      return None;
+    }
+    match &*value {
+      Expr::List(wh) if wh.len() == 2 => {
+        crate::functions::math_ast::try_eval_to_f64(&wh[1]).filter(|h| *h > 0.0)
+      }
+      _ => None,
+    }
+  })
 }

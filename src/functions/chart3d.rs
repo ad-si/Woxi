@@ -169,17 +169,31 @@ pub(crate) fn chart3d_base(
   below_floor: bool,
   c: (f64, f64, f64),
 ) -> Vec<Expr> {
+  chart3d_base_over((0.0, x_extent), (0.0, y_extent), 0.25, below_floor, c)
+}
+
+/// [`chart3d_base`] for blocks spanning `x` and `y` (each a `(lo, hi)`
+/// range): the slab reaches `0.05` of the x span past both x ends and
+/// `y_pad` of the y span past both y ends.
+pub(crate) fn chart3d_base_over(
+  x: (f64, f64),
+  y: (f64, f64),
+  y_pad: f64,
+  below_floor: bool,
+  c: (f64, f64, f64),
+) -> Vec<Expr> {
   let v3 = |p: [f64; 3]| list(p.iter().map(|&v| real(v)).collect());
   let z0 = if below_floor {
     real(-0.02)
   } else {
     Expr::Integer(0)
   };
+  let (dx, dy) = (x.1 - x.0, y.1 - y.0);
   let slab = call(
     "Cuboid",
     vec![
-      list(vec![real(-0.05 * x_extent), real(-0.25 * y_extent), z0]),
-      v3([1.05 * x_extent, 1.25 * y_extent, 0.024]),
+      list(vec![real(x.0 - 0.05 * dx), real(y.0 - y_pad * dy), z0]),
+      v3([x.1 + 0.05 * dx, y.1 + y_pad * dy, 0.024]),
     ],
   );
   vec![
@@ -298,8 +312,9 @@ pub(crate) fn chart3d_block(
 /// The options a chart passes on to the `Graphics3D` it draws: the ones a
 /// `Graphics3D` reads (`ImageSize`, `ViewPoint`, …), not the chart's own.
 fn passed_options(args: &[Expr]) -> Vec<Expr> {
-  const PASSED: [&str; 16] = [
+  const PASSED: [&str; 17] = [
     "ImageSize",
+    "LabelStyle",
     "ViewPoint",
     "ViewAngle",
     "ViewVertical",

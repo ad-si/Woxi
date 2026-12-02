@@ -362,6 +362,92 @@ pub(crate) fn wound_inward(tris: &[[Point3D; 3]]) -> bool {
   total > 0.0 && toward_out < -0.5 * total
 }
 
+/// Which triangles to turn over so that the triangles of each connected
+/// piece of the surface are wound alike: two triangles sharing an edge
+/// (and no third one sharing it) run along it in opposite directions.
+/// A surface sampled over more than one turn (`SphericalPlot3D` with the
+/// polar angle running over `0 .. 2 π`) comes back over itself wound the
+/// other way; left so, the corners of a bumpy one are lit from both sides
+/// in turn and its flanks come out in dark wedges. Each piece keeps the
+/// winding most of its area already has; corners are matched as in
+/// [`is_closed`].
+pub(crate) fn coherent_flips(tris: &[[Point3D; 3]]) -> Vec<bool> {
+  let mut flips = vec![false; tris.len()];
+  let extent = tris.iter().flatten().fold(0.0_f64, |m, p| {
+    m.max(p.x.abs()).max(p.y.abs()).max(p.z.abs())
+  });
+  if extent <= 0.0 || !extent.is_finite() {
+    return flips;
+  }
+  let quantum = extent * 1e-6;
+  let key = |p: Point3D| [p.x, p.y, p.z].map(|c| (c / quantum).round() as i64);
+  type Key = [i64; 3];
+  // Each undirected edge: the triangles along it and whether each runs
+  // from the smaller corner key to the larger one.
+  let mut edges: HashMap<(Key, Key), Vec<(usize, bool)>> = HashMap::new();
+  for (i, t) in tris.iter().enumerate() {
+    let ks = t.map(key);
+    if ks[0] == ks[1] || ks[1] == ks[2] || ks[0] == ks[2] {
+      continue;
+    }
+    for e in 0..3 {
+      let (a, b) = (ks[e], ks[(e + 1) % 3]);
+      let entry = edges.entry(if a < b { (a, b) } else { (b, a) });
+      entry.or_default().push((i, a < b));
+    }
+  }
+  let mut neighbors: Vec<Vec<(usize, bool, bool)>> =
+    vec![Vec::new(); tris.len()];
+  for list in edges.values() {
+    if let [(i, di), (j, dj)] = list[..]
+      && i != j
+    {
+      neighbors[i].push((j, di, dj));
+      neighbors[j].push((i, dj, di));
+    }
+  }
+  let area = |t: &[Point3D; 3]| {
+    let n = cross(sub(t[1], t[0]), sub(t[2], t[0]));
+    dot(n, n).sqrt()
+  };
+  let mut seen = vec![false; tris.len()];
+  for start in 0..tris.len() {
+    if seen[start] {
+      continue;
+    }
+    seen[start] = true;
+    let mut piece = vec![start];
+    let mut k = 0;
+    while k < piece.len() {
+      let i = piece[k];
+      k += 1;
+      for &(j, di, dj) in &neighbors[i] {
+        if seen[j] {
+          continue;
+        }
+        seen[j] = true;
+        // Triangle `i` runs along the edge in direction `di ^ flips[i]`;
+        // `j` must run the other way.
+        flips[j] = dj ^ !(di ^ flips[i]);
+        piece.push(j);
+      }
+    }
+    let (turned, kept) = piece.iter().fold((0.0, 0.0), |(t, k), &i| {
+      if flips[i] {
+        (t + area(&tris[i]), k)
+      } else {
+        (t, k + area(&tris[i]))
+      }
+    });
+    if turned > kept {
+      for &i in &piece {
+        flips[i] = !flips[i];
+      }
+    }
+  }
+  flips
+}
+
 /// Whether the triangles close up: every edge of a triangle with an area
 /// is shared by exactly two of them. Corners are matched to a millionth of
 /// the surface's extent, so a seam where the sampling wraps around (the
@@ -833,6 +919,33 @@ mod tests {
       .filter(|t| t.iter().all(|p| p.z <= 1e-9))
       .collect();
     assert!(!wound_inward(&bowl));
+  }
+
+  /// A sphere whose two halves are wound opposite ways (as sampling the
+  /// polar angle over `0 .. 2 π` leaves it) is made coherent, keeping the
+  /// winding of the larger part, after which it is recognized as wound
+  /// inward as a whole.
+  #[test]
+  fn mixed_windings_are_made_coherent() {
+    let mut tris = sampled_sphere(false);
+    let mut expected = vec![false; tris.len()];
+    for (t, e) in tris.iter_mut().zip(&mut expected) {
+      if t.iter().all(|p| p.y >= -1e-9) && t.iter().any(|p| p.y > 0.3) {
+        *t = [t[0], t[2], t[1]];
+        *e = true;
+      }
+    }
+    assert!(!wound_inward(&tris));
+    let flips = coherent_flips(&tris);
+    assert_eq!(flips, expected);
+    let fixed: Vec<_> = tris
+      .iter()
+      .zip(&flips)
+      .map(|(t, &f)| if f { [t[0], t[2], t[1]] } else { *t })
+      .collect();
+    assert!(wound_inward(&fixed));
+    // An already coherent surface is left as it is.
+    assert!(coherent_flips(&sampled_sphere(true)).iter().all(|f| !f));
   }
 
   #[test]
