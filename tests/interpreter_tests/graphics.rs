@@ -81746,6 +81746,90 @@ mod automatic_axes_edge_3d {
       cube(", AxesEdge -> {{-1, -1}, {1, 1}, {-1, -1}}")
     );
   }
+
+  /// The vertical axis line of a 3D plot: the one whose ends share an x.
+  fn vertical_axis(svg: &str) -> String {
+    svg
+      .lines()
+      .filter(|l| l.starts_with("<line") && l.contains("stroke-width=\"1\""))
+      .find(|l| {
+        let attr = |name: &str| {
+          let start = l.find(&format!("{name}=\"")).unwrap() + name.len() + 2;
+          let rest = &l[start..];
+          rest[..rest.find('"').unwrap()].parse::<f64>().unwrap()
+        };
+        (attr("x1") - attr("x2")).abs() < 20.0
+          && (attr("y1") - attr("y2")).abs() > 20.0
+      })
+      .unwrap_or_else(|| panic!("no vertical axis in {svg}"))
+      .to_string()
+  }
+
+  /// Regression: `Plot3D` (and the other surface plots) ignored
+  /// `AxesEdge`, always putting the z axis on the automatic edge.
+  #[test]
+  fn plot3d_honors_axes_edge() {
+    let plot = |edge: &str| {
+      export_svg(&format!(
+        "Plot3D[x y, {{x, 0, 1}}, {{y, 0, 1}}, Mesh -> None, \
+         PlotPoints -> 3, AxesEdge -> {{Automatic, Automatic, {edge}}}]"
+      ))
+    };
+    let low = vertical_axis(&plot("{-1, -1}"));
+    let high = vertical_axis(&plot("{1, 1}"));
+    assert_ne!(low, high);
+    // From the default view point the x-low, y-low corner is on the
+    // left of the picture, the x-high, y-high one on the right.
+    let x1 = |l: &str| {
+      let start = l.find("x1=\"").unwrap() + 4;
+      l[start..start + l[start..].find('"').unwrap()]
+        .parse::<f64>()
+        .unwrap()
+    };
+    assert!(x1(&low) < x1(&high), "{low} vs {high}");
+  }
+}
+
+/// `MeshStyle -> {s1, s2}` in `Plot3D` styles the mesh lines of the first
+/// and of the second mesh function (constant x and constant y) apart.
+mod plot3d_mesh_style_per_direction {
+  use super::*;
+
+  fn count(svg: &str, needle: &str) -> usize {
+    svg.matches(needle).count()
+  }
+
+  #[test]
+  fn each_direction_takes_its_own_style() {
+    let svg = export_svg(
+      "Plot3D[x y, {x, 0, 1}, {y, 0, 1}, Mesh -> {2, 3}, PlotPoints -> 5, \
+       MeshStyle -> {{Red, Thickness[0.003]}, {Green, Thickness[0.003]}}]",
+    );
+    assert!(count(&svg, "stroke=\"rgb(255,0,0)\"") > 0, "{svg}");
+    assert!(count(&svg, "stroke=\"rgb(0,255,0)\"") > 0, "{svg}");
+  }
+
+  #[test]
+  fn plain_colors_style_each_direction() {
+    // Plain colors in the list are per-direction styles, too.
+    let svg = export_svg(
+      "Plot3D[x y, {x, 0, 1}, {y, 0, 1}, Mesh -> {2, 3}, PlotPoints -> 5, \
+       MeshStyle -> {Red, Green}]",
+    );
+    assert!(count(&svg, "stroke=\"rgb(255,0,0)\"") > 0, "{svg}");
+    assert!(count(&svg, "stroke=\"rgb(0,255,0)\"") > 0, "{svg}");
+  }
+
+  #[test]
+  fn shown_surface_keeps_the_per_direction_styles() {
+    let out = interpret(
+      "Count[Plot3D[x y, {x, 0, 1}, {y, 0, 1}, Mesh -> {2, 3}, \
+       PlotPoints -> 5, MeshStyle -> {Red, Green}], \
+       {___, c_ /; c === Red || c === Green, Line[_]}, Infinity]",
+    )
+    .unwrap();
+    assert_eq!(out, "2");
+  }
 }
 
 mod styled_math_typesetting {
