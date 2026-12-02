@@ -27146,6 +27146,52 @@ Plot[{x^2 - 1, 1 - x^2}, {x, -1, 1}, Filling -> {1 -> {{2}, Blue}}]]",
       );
     }
 
+    // Regression: an explicit `AxesOrigin` given to `Show` together with
+    // `PlotRange -> All` widens the combined range to reach the origin, as
+    // it does for any graphic with an automatic range, instead of keeping
+    // the data's own extent (an efficient-frontier plot whose curves lie
+    // well away from the origin started its frame at the data).
+    #[test]
+    fn show_plot_range_all_reaches_explicit_axes_origin() {
+      // Tick labels, wherever their text sits in the `<text>` element.
+      let labels = |svg: &str| -> Vec<String> {
+        svg
+          .split("<text")
+          .skip(1)
+          .filter_map(|t| {
+            let t = &t[t.find('>')? + 1..];
+            Some(t[..t.find('<')?].trim().to_string())
+          })
+          .collect()
+      };
+      let has_half = |svg: &str| labels(svg).iter().any(|l| l == "0.5");
+      for plot in [
+        "ParametricPlot[{t, t + 1}, {t, 1, 2}, \
+         Frame -> {True, True, False, False}, PlotRange -> All]",
+        "Plot[t + 1, {t, 1, 2}]",
+        "ListPlot[{{1, 2}, {2, 3}}]",
+      ] {
+        let svg = export_svg(&format!(
+          "Show[{plot}, AxesOrigin -> {{0, 0}}, PlotRange -> All]"
+        ));
+        assert!(
+          has_half(&svg),
+          "Show of {plot} did not reach the AxesOrigin: {svg}"
+        );
+      }
+      // Without an `AxesOrigin` the range stays at the data.
+      let svg = export_svg(
+        "Show[ParametricPlot[{t, t + 1}, {t, 1, 2}], PlotRange -> All]",
+      );
+      assert!(!has_half(&svg), "{svg}");
+      // Nor does an origin widen a picture whose axes are off.
+      let svg = export_svg(
+        "Show[ParametricPlot[{t, t + 1}, {t, 1, 2}, Axes -> False, \
+         Frame -> True], AxesOrigin -> {0, 0}, PlotRange -> All]",
+      );
+      assert!(!has_half(&svg), "{svg}");
+    }
+
     // Regression: `Show[Graphics[…], ParametricPlot[…]]` must keep the
     // parametric curve when merged with other graphics primitives. The plot
     // previously had no PlotSource, so Show treated it as opaque and dropped
