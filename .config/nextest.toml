@@ -30,6 +30,15 @@ slow-timeout = { period = "120s", terminate-after = 1 }
 filter = 'test(inner_integrate_without_closed_form)'
 slow-timeout = { period = "60s", terminate-after = 1 }
 
+# `plot3d_over_an_eigenfunction_of_a_discretized_region` solves a finite
+# element eigenproblem with NDEigensystem on a discretized annulus and then
+# plots an eigenfunction over it: ~14s standalone in debug builds, so it timed
+# out at the default 20s on a CI runner under parallel load. Give it a wider
+# window.
+[[profile.default.overrides]]
+filter = 'test(plot3d_over_an_eigenfunction_of_a_discretized_region)'
+slow-timeout = { period = "60s", terminate-after = 1 }
+
 # `interface_exchange_manipulate_solves_a_coupled_pde_with_a_shared_flux_condition`
 # solves a coupled PDE system with NDSolve at every widget render: ~40s
 # standalone in debug builds, so it always exceeded the default 20s timeout.
