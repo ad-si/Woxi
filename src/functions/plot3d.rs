@@ -8295,8 +8295,8 @@ fn clip_polyline_to_box(
 }
 
 /// The parts of a 3D `Arrow` inside the box an explicit `PlotRange` pins:
-/// its shaft is cut like a `Line`, and each head is kept only when its tip
-/// lies inside the box. A kept head becomes an arrow of its own along a
+/// its shaft is cut like a `Line`, and each head is kept only when most of
+/// it lies inside the box. A kept head becomes an arrow of its own along a
 /// vanishingly short stretch ending at the tip, so it is sized and aimed
 /// exactly as it was on the whole arrow.
 fn clip_arrow3d_to_box(
@@ -8328,7 +8328,24 @@ fn clip_arrow3d_to_box(
     let Some(([tail, tip], _)) = anchors.into_iter().next() else {
       continue;
     };
-    if !point_in_box(&tip, bounds) {
+    // Wolfram cuts a head by the box like any other geometry, so a head
+    // whose tip reaches only a little past the box is still drawn. Keep
+    // the head when most of it lies inside: its midpoint, half a head
+    // length (a fraction of the scene's diagonal, as for a solid head)
+    // back from the tip, is in the box.
+    let fraction = arrowhead_fractions(
+      Some(&vec![(size, absolute, pos)]),
+      Some(scene_image_width()),
+    )
+    .and_then(|f| f.first().map(|h| h.0.abs()))
+    .unwrap_or(0.0);
+    let half = 0.5 * fraction * diag;
+    let mid = Point3D {
+      x: tip.x + (tail.x - tip.x) * half,
+      y: tip.y + (tail.y - tip.y) * half,
+      z: tip.z + (tail.z - tip.z) * half,
+    };
+    if !point_in_box(&mid, bounds) {
       continue;
     }
     // `tail` lies one unit back from the tip; pull it in to a negligible
@@ -8403,8 +8420,8 @@ fn shift_polyline_start(pts: &[Point3D], s: f64) -> Option<Vec<Point3D>> {
 
 /// Apply each 3D arrow's setback (see [`Primitive3D::Arrow3D`]). A
 /// lengthened arrow that reaches out of `bounds` is cut off at the box,
-/// and like any primitive cut by the box it loses its heads there: it is
-/// drawn as the plain line that is left inside.
+/// and like any primitive cut by the box it loses the heads that end up
+/// (mostly) outside it.
 fn apply_arrow_setbacks_3d(
   prims: &mut Vec<Primitive3D>,
   bounds: &[(f64, f64); 3],
@@ -8449,10 +8466,7 @@ fn apply_arrow_setbacks_3d(
       });
       continue;
     }
-    let segments = clip_polyline_to_box(&shifted, bounds);
-    if !segments.is_empty() {
-      out.push(Primitive3D::Line3D { segments, style });
-    }
+    out.extend(clip_arrow3d_to_box(&shifted, &style, bounds));
   }
   *prims = out;
 }
