@@ -1542,6 +1542,11 @@ pub fn dispatch_complex_and_special(
       if args.len() == 2
         && crate::functions::mesh_region::is_mesh_region(&args[0]) =>
     {
+      if let Some(member) =
+        crate::functions::mesh_region::cached_mesh_member(&args[0], &args[1])
+      {
+        return Some(Ok(member));
+      }
       return Some(Ok(
         crate::functions::mesh_region::parse_mesh(&args[0])
           .as_ref()

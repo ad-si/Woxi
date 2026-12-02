@@ -88502,3 +88502,38 @@ mod lone_axes_label_and_pane_text {
     assert_eq!(svg.matches("<text").count(), 1, "{svg}");
   }
 }
+
+mod mesh_region_member_cache {
+  use super::*;
+
+  /// Repeated `RegionMember` tests on mesh regions reuse the triangles read
+  /// before, but two meshes over the same coordinates with different cells
+  /// still answer for their own cells.
+  #[test]
+  fn meshes_sharing_coordinates_keep_their_own_cells() {
+    assert_eq!(
+      interpret(
+        "c = {{0., 0.}, {1., 0.}, {0., 1.}, {1., 1.}}; \
+         a = MeshRegion[c, {Triangle[{{1, 2, 3}}]}]; \
+         b = MeshRegion[c, {Triangle[{{2, 4, 3}}]}]; \
+         {RegionMember[a, {0.9, 0.9}], RegionMember[b, {0.9, 0.9}], \
+          RegionMember[a, {0.1, 0.1}], RegionMember[b, {0.1, 0.1}], \
+          RegionMember[a, {0.9, 0.9}]}"
+      )
+      .unwrap(),
+      "{False, True, True, False, False}"
+    );
+  }
+
+  #[test]
+  fn discretized_annulus_membership() {
+    assert_eq!(
+      interpret(
+        "o = DiscretizeRegion[Annulus[{0, 0}, {1/2, 1}]]; \
+         Table[RegionMember[o, p], {p, {{0., 0.}, {0.75, 0.}, {0., -0.75}, {1.2, 0.}}}]"
+      )
+      .unwrap(),
+      "{False, True, True, False}"
+    );
+  }
+}
