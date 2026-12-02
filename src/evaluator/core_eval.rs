@@ -1219,6 +1219,27 @@ fn evaluate_expr_to_expr_early_dispatch(
     {
       return Ok(Some(evaluate_expr_to_expr(&call(name, rewritten))?));
     }
+    "Sum" | "ParallelSum" | "Product" | "ParallelProduct"
+      if let Some((rewritten, fresh)) = name_count_only_iterators(args) =>
+    {
+      let result = evaluate_expr_to_expr(&call(name, rewritten))?;
+      // A sum that stays symbolic must not leak the internal iterator name.
+      let mut leaked = false;
+      for name in fresh {
+        leaked |= matches!(
+          crate::functions::predicate_ast::free_q_ast(&[
+            result.clone(),
+            Expr::Identifier(name),
+          ])?,
+          Expr::Identifier(ref b) if b == "False"
+        );
+      }
+      return Ok(Some(if leaked {
+        crate::helpers::unevaluated(name, args)
+      } else {
+        result
+      }));
+    }
     "Sum" | "ParallelSum" if args.len() >= 2 => {
       let prepared = prepare_iterating_function_args(args)?;
       return Ok(Some(crate::functions::list_helpers_ast::sum_ast(
@@ -1242,6 +1263,38 @@ fn evaluate_expr_to_expr_early_dispatch(
     _ => {}
   }
   Ok(None)
+}
+
+/// `Sum[expr, {n}]` and `Product[expr, {n}]` add or multiply `n` copies of
+/// `expr`, evaluating it afresh for each one (as `Table[expr, {n}]` does).
+/// Give each such count-only iterator its own fresh, unused variable so the
+/// regular `{i, n}` machinery handles it; returns the rewritten `args` and
+/// the fresh names, or `None` when no iterator is count-only.
+fn name_count_only_iterators(
+  args: &[Expr],
+) -> Option<(Vec<Expr>, Vec<String>)> {
+  // `{Method -> Automatic}` is a list of options, not a count.
+  let count_only = |it: &Expr| {
+    matches!(it, Expr::List(items) if items.len() == 1
+      && !is_valid_replace_rules(&items[0]))
+  };
+  if args.len() < 2 || !args[1..].iter().any(count_only) {
+    return None;
+  }
+  let mut fresh_names = Vec::new();
+  let mut rewritten = args.to_vec();
+  for spec in &mut rewritten[1..] {
+    if count_only(spec)
+      && let Expr::List(items) = spec
+    {
+      let fresh = crate::functions::scoping::unique_symbol("iterator");
+      *spec = Expr::List(
+        vec![Expr::Identifier(fresh.clone()), items[0].clone()].into(),
+      );
+      fresh_names.push(fresh);
+    }
+  }
+  Some((rewritten, fresh_names))
 }
 
 /// An iterator variable may be any compound expression, not just a symbol:

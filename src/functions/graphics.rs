@@ -10209,12 +10209,18 @@ fn inset_primitives(
       plate_free = strip_default_background_plate(svg);
       Some(&plate_free)
     }
+    // Folding needs `pos` as a point of this picture; a symbolic or
+    // `Scaled` position (`Center`, `{Left, Top}`) names a point of a range
+    // only known once every primitive is in, so such an inset is embedded
+    // whole, like a symbolic `Graphics[…]` below.
     Expr::Graphics {
       svg,
       structure: Some(_),
       is_3d: false,
       ..
-    } if embeds_whole => Some(svg),
+    } if embeds_whole || anchor.is_some_and(|(_, _, scaled)| scaled) => {
+      Some(svg)
+    }
     // The chart's own white plate would hide whatever it overlaps.
     Expr::Graphics {
       svg,

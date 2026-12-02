@@ -3145,6 +3145,40 @@ mod graphics {
       }
     }
 
+    /// A rendered plot (`ArrayPlot`, `ReliefPlot`) inset at a symbolic
+    /// position is centered on the middle of the plot range. Its primitives
+    /// used to be folded in with `Center` taken as the origin, which put
+    /// the inset at the bottom edge of the picture.
+    #[test]
+    fn a_plot_inset_at_center_is_centered_on_the_plot_range() {
+      for plot in [
+        "ArrayPlot[{{1, 0}, {0, 1}}]",
+        "ReliefPlot[{{1, 0}, {0, 1}}]",
+      ] {
+        let svg = export_svg(&format!(
+          "Graphics[{{Inset[{plot}, Center, Center, {{11, 11}}]}}, \
+           PlotRange -> {{{{-1/2, 1/2}}, {{0, 5}}}}, ImageSize -> {{300, 450}}]"
+        ));
+        let at = svg
+          .find("<svg x=")
+          .unwrap_or_else(|| panic!("{plot}: {svg}"));
+        let attr = |name: &str| -> f64 {
+          let rest = &svg[at..];
+          let start =
+            rest.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+          let end = start + rest[start..].find('"').unwrap();
+          rest[start..end].parse().unwrap()
+        };
+        // The middle of the 300 x 450 picture.
+        let (cx, cy) = (
+          attr("x") + attr("width") / 2.0,
+          attr("y") + attr("height") / 2.0,
+        );
+        assert!((cx - 149.5).abs() < 0.5, "{plot}: x center {cx}");
+        assert!((cy - 224.5).abs() < 0.5, "{plot}: y center {cy}");
+      }
+    }
+
     /// An image in a grid is shown at its own size — its `ImageSize`, else
     /// its pixel size — like the image on its own. The grid layout used to
     /// cap every image at 240 points across and stretch it to the column.
