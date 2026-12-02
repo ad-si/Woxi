@@ -6642,6 +6642,58 @@ fn complex_value_at(f: &Expr, var: &str, at: &Expr) -> Option<(f64, f64)> {
   (re.is_finite() && im.is_finite()).then_some((re, im))
 }
 
+/// Whether `f` is built from arithmetic and elementary functions of `var`
+/// and of symbols with numeric values only. Evaluating such a summand with
+/// `var` symbolic yields the same function of `var` as evaluating each term,
+/// whereas a predicate (`EvenQ[k]`, `k > 10` inside an opaque definition)
+/// may resolve against the symbolic index and pick the wrong branch.
+fn is_arithmetic_summand(f: &Expr, var: &str) -> bool {
+  match f {
+    Expr::Integer(_) | Expr::Real(_) | Expr::BigFloat(..) => true,
+    Expr::Constant(_) => true,
+    Expr::Identifier(n) if n == var || n == "I" => true,
+    Expr::Identifier(_) => crate::evaluator::evaluate_expr_to_expr(f)
+      .is_ok_and(|v| {
+        try_eval_to_f64(&v).is_some()
+          || crate::functions::list_helpers_ast::expr_to_complex_parts(&v)
+            .is_some()
+      }),
+    Expr::UnaryOp { operand, .. } => is_arithmetic_summand(operand, var),
+    Expr::BinaryOp { op, left, right } => {
+      use crate::syntax::BinaryOperator as B;
+      matches!(op, B::Plus | B::Minus | B::Times | B::Divide | B::Power)
+        && is_arithmetic_summand(left, var)
+        && is_arithmetic_summand(right, var)
+    }
+    Expr::FunctionCall { name, args } => {
+      matches!(
+        name.as_str(),
+        "Plus"
+          | "Times"
+          | "Power"
+          | "Subtract"
+          | "Divide"
+          | "Minus"
+          | "Rational"
+          | "Complex"
+          | "N"
+          | "Exp"
+          | "Log"
+          | "Sqrt"
+          | "Sin"
+          | "Cos"
+          | "Tan"
+          | "Sinh"
+          | "Cosh"
+          | "Tanh"
+          | "Conjugate"
+          | "Abs"
+      ) && args.iter().all(|a| is_arithmetic_summand(a, var))
+    }
+    _ => false,
+  }
+}
+
 /// The finite sum of the complex summand `f` over `var = min..=max`, with `f`
 /// compiled once to machine complex arithmetic instead of evaluated
 /// symbolically per term — the difference between interactive and sluggish
@@ -6660,7 +6712,7 @@ fn compiled_complex_sum(
 ) -> Option<(f64, f64)> {
   // Short ranges are cheaper to sum directly than to compile and verify.
   const MIN_TERMS: i64 = 8;
-  if max.checked_sub(min)? < MIN_TERMS {
+  if max.checked_sub(min)? < MIN_TERMS || !is_arithmetic_summand(f, var) {
     return None;
   }
   let symbolic = crate::functions::plot::eval_body_var_symbolic(f, var);
@@ -10725,9 +10777,22 @@ mod compiled_complex_sum_tests {
 
   #[test]
   fn declines_a_summand_that_only_resolves_per_term() {
-    let f = crate::syntax::string_to_expr("If[k > 10, 2, 1] Exp[I k]").unwrap();
+    // `EvenQ[k]` is False for a symbolic `k`, so evaluating the summand
+    // with the index symbolic would drop the even terms' branch.
+    let f =
+      crate::syntax::string_to_expr("If[EvenQ[k], 2, 1] Exp[I k]").unwrap();
     let probe = (1, complex_value_at(&f, "k", &Expr::Integer(1)).unwrap());
-    assert_eq!(compiled_complex_sum(&f, "k", 1, 20, probe), None);
+    assert_eq!(compiled_complex_sum(&f, "k", 1, 21, probe), None);
+  }
+
+  #[test]
+  fn accepts_symbols_with_numeric_values_only() {
+    let f = crate::syntax::string_to_expr("Exp[I k]").unwrap();
+    assert!(is_arithmetic_summand(&f, "k"));
+    let g = crate::syntax::string_to_expr("g[k] Exp[I k]").unwrap();
+    assert!(!is_arithmetic_summand(&g, "k"));
+    let h = crate::syntax::string_to_expr("undefinedSymbol Exp[I k]").unwrap();
+    assert!(!is_arithmetic_summand(&h, "k"));
   }
 
   #[test]

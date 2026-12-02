@@ -5893,6 +5893,21 @@ mod nsum {
     );
   }
 
+  // A summand whose branch depends on a predicate of the index must not be
+  // resolved once with the index symbolic (where EvenQ[k] is False).
+  #[test]
+  fn finite_complex_summand_parity_dependent() {
+    assert_eq!(
+      interpret(
+        "f[n_] := If[EvenQ[n], 2, 1]; \
+         Abs[NSum[f[k] Exp[I k], {k, 1, 21}] - \
+         N[Sum[f[k] Exp[I k], {k, 1, 21}]]] < 10^-12"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
   #[test]
   fn finite_complex_summand_iterator_with_global_value() {
     assert_eq!(
