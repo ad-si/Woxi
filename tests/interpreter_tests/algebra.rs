@@ -959,7 +959,7 @@ mod simplify {
     for (code, expected) in [
       ("Simplify[If[{1, 2} == 3, a, b]]", "b"),
       ("Simplify[If[{1, 2} != 3, a, b]]", "a"),
-      ("Simplify[If[{1, 2} == 3, a]]", "Null"),
+      ("Simplify[If[{1, 2} == 3, a]] === Null", "True"),
       (
         "r = {2.5, 3}; FullSimplify[{If[r == Infinity, 1 == 0, x == r[[1]]]}]",
         "{x == 2.5}",
