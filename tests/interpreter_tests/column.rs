@@ -208,6 +208,84 @@ mod column_visual_mode {
     }
   }
 
+  // Regression: a `Row` of styled text items (no picture among them) in a
+  // fixed-width `Grid` column ran far past the column's edge on one line;
+  // the front end breaks it onto further lines at the column width, and
+  // the other items of its grid row line up with its first line.
+  #[test]
+  fn fixed_width_grid_column_wraps_a_styled_text_row() {
+    clear_state();
+    let svg = export_svg(
+      "Grid[{{\"Name\", Row[Table[Style[Mod[k, 10], If[k < 10, Red, Blue]], \
+       {k, 1, 100}]]}}, ItemSize -> {{6, 30}}, Alignment -> Left]",
+    );
+    let attr = |tag: &str, name: &str| -> f64 {
+      let tail = tag.split(&format!(" {name}=\"")).nth(1).unwrap();
+      tail.split('"').next().unwrap().parse().unwrap()
+    };
+    let outer = svg.lines().next().unwrap();
+    // Two columns of 6 and 30 item-size units, not 100 digits wide.
+    assert!(attr(outer, "width") < 420.0, "{outer}");
+    // The digits are stacked as several lines, each within the column.
+    let lines: Vec<&str> = svg
+      .lines()
+      .filter(|l| l.starts_with("<svg x=\"0.0\""))
+      .collect();
+    assert!(lines.len() >= 3, "{svg}");
+    assert!(
+      lines
+        .iter()
+        .all(|l| attr(l, "width") <= 30.0 * 0.775 * 14.0)
+    );
+    assert_eq!(
+      svg_texts(&svg)
+        .iter()
+        .filter(|t| t.len() == 1)
+        .map(String::as_str)
+        .collect::<String>()
+        .len(),
+      100
+    );
+    // "Name" is centered on the first wrapped line, not the whole stack.
+    let label = svg.lines().find(|l| l.ends_with(">Name</text>")).unwrap();
+    let stack = svg.lines().find(|l| l.starts_with("<svg x=\"7")).unwrap();
+    let first = lines[0];
+    let first_center =
+      attr(stack, "y") + attr(first, "y") + attr(first, "height") / 2.0;
+    assert!(
+      (attr(label, "y") - first_center).abs() < 0.11,
+      "{label} vs {first_center}"
+    );
+  }
+
+  // A typeset formula beside a wrapped `Row` shares the baseline of its
+  // first line, as a text label does, rather than the middle of the stack.
+  #[test]
+  fn typeset_formula_lines_up_with_first_line_of_wrapped_row() {
+    clear_state();
+    let svg = export_svg(
+      "Grid[{{TraditionalForm[2 Subscript[t, 3] + Subscript[t, 7]], \
+       Row[Table[Style[Mod[k, 10], Blue], {k, 1, 100}]]}}, \
+       ItemSize -> {{8, 30}}, Alignment -> Left]",
+    );
+    let attr = |tag: &str, name: &str| -> f64 {
+      let tail = tag.split(&format!(" {name}=\"")).nth(1).unwrap();
+      tail.split('"').next().unwrap().parse().unwrap()
+    };
+    let nested: Vec<&str> =
+      svg.lines().filter(|l| l.starts_with("<svg x=")).collect();
+    // The formula, then the stack of wrapped lines and its first line.
+    let formula = nested[0];
+    let (stack, first) = (nested[1], nested[2]);
+    let formula_center = attr(formula, "y") + attr(formula, "height") / 2.0;
+    let first_center =
+      attr(stack, "y") + attr(first, "y") + attr(first, "height") / 2.0;
+    assert!(
+      (formula_center - first_center).abs() < 0.2,
+      "{formula_center} vs {first_center}: {svg}"
+    );
+  }
+
   // `Column[{…, image}, Center, …]` positions its own items; a raster image
   // among them used to be typeset as text and so vanished from the picture.
   #[test]

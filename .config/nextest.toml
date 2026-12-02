@@ -229,6 +229,15 @@ slow-timeout = { period = "120s", terminate-after = 1 }
 filter = 'test(solve_elimination_does_not_trip_check)'
 slow-timeout = { period = "60s", terminate-after = 1 }
 
+# `plot3d_over_an_eigenfunction_of_a_discretized_region` solves a
+# finite-element eigensystem on a discretized annulus and then samples one
+# of its interpolated eigenfunctions for a Plot3D: ~12s standalone, past the
+# default 20s timeout on a CI runner under full parallel load. Give it a
+# wider window.
+[[profile.default.overrides]]
+filter = 'test(plot3d_over_an_eigenfunction_of_a_discretized_region)'
+slow-timeout = { period = "60s", terminate-after = 1 }
+
 # The ExampleData image tests (`example_data::example_data_tests`) generate
 # and rasterize full-size images, which takes many seconds each and passes the
 # default 20s timeout on a CI runner under full parallel load. Give them a

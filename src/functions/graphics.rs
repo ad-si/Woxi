@@ -38214,9 +38214,43 @@ enum VAlign {
   Baseline,
 }
 
+/// `{{1, 1}, Baseline}`: the `BaselinePosition` that puts a `Column` on
+/// the baseline of its first item.
+fn first_line_baseline_spec() -> Expr {
+  Expr::List(
+    vec![
+      Expr::List(vec![Expr::Integer(1), Expr::Integer(1)].into()),
+      Expr::Identifier("Baseline".to_string()),
+    ]
+    .into(),
+  )
+}
+
+/// Whether `cell` (under `Style`/`Text` wrappers) is a `Column` that sits
+/// on the baseline of its first line (`BaselinePosition -> {{1, 1},
+/// Baseline}`), as a `Row` broken over several lines of a fixed-width
+/// column is.
+fn is_first_line_baseline_column(cell: &Expr) -> bool {
+  let (inner, _) = column_item_layers(cell);
+  let Expr::FunctionCall { name, args } = inner else {
+    return false;
+  };
+  name == "Column"
+    && args.iter().skip(1).any(|a| {
+      option_kv(a).is_some_and(|(k, v)| {
+        k == "BaselinePosition"
+          && crate::syntax::expr_to_string(v)
+            == crate::syntax::expr_to_string(&first_line_baseline_spec())
+      })
+    })
+}
+
 /// Whether a `Grid` item is text broken over several lines (a stacked
 /// fraction is laid out on its own and does not count).
 fn is_multiline_text_cell(cell: &Expr) -> bool {
+  if is_first_line_baseline_column(cell) {
+    return true;
+  }
   if grid_cell_graphic(cell).is_some() || has_fraction(cell) {
     return false;
   }
@@ -39576,6 +39610,13 @@ fn wrap_row_cell_to_width(
     Expr::List(lines.into()),
     Expr::Identifier("Left".to_string()),
   ];
+  // Like any text broken over several lines, the wrapped row sits on the
+  // baseline of its first line, so the other items of a `Grid` row line
+  // up with that line rather than with the middle of the stack.
+  column_args.push(Expr::Rule {
+    pattern: Box::new(Expr::Identifier("BaselinePosition".to_string())),
+    replacement: Box::new(first_line_baseline_spec()),
+  });
   // The lines continue one item of a fixed-width column, so they fill that
   // width flush with its edge rather than inset like a nested column.
   if split_words {
@@ -40614,7 +40655,7 @@ fn grid_svg_styled_internal_reporting(
           *cell = Expr::String(wrap_text_to_width(text, max_chars));
         } else if let Some(w) = span_w
           && let Some(wrapped) =
-            wrap_row_cell_to_width(cell, w * ITEM_SIZE_EM * font_size, false)
+            wrap_row_cell_to_width(cell, w * ITEM_SIZE_EM * font_size, true)
         {
           *cell = wrapped;
         }
@@ -40826,6 +40867,23 @@ fn grid_svg_styled_internal_reporting(
   let row_multiline: Vec<bool> = rows
     .iter()
     .map(|row| row.iter().any(is_multiline_text_cell))
+    .collect();
+  // In a row holding a `Row` broken over several lines, the first lines
+  // of its text items share the center of that row's first line, which
+  // (drawn as a picture) can be taller than a line of plain text.
+  let row_first_line_centers: Vec<Option<f64>> = rows
+    .iter()
+    .map(|row| {
+      row
+        .iter()
+        .filter(|cell| is_first_line_baseline_column(cell))
+        .filter_map(|cell| {
+          let (svg, _, _) = grid_cell_graphic(cell)?;
+          let first_line = &svg[svg[1..].find("<svg ")? + 1..];
+          parse_svg_dimensions(first_line).map(|d| d.nat_h / 2.0)
+        })
+        .reduce(f64::max)
+    })
     .collect();
   let row_anchors: Vec<Option<f64>> = rows
     .iter()
@@ -41210,9 +41268,12 @@ fn grid_svg_styled_internal_reporting(
       // multi-line text item: every text item then starts at the top, so
       // the first lines (and their baselines) coincide. Graphics keep
       // their own baseline handling (`row_anchors`).
+      let on_baseline = v_align == VAlign::Baseline;
       let v_align = match v_align {
         VAlign::Baseline
-          if row_multiline[i] && grid_cell_graphic(cell).is_none() =>
+          if row_multiline[i]
+            && (grid_cell_graphic(cell).is_none()
+              || is_first_line_baseline_column(cell)) =>
         {
           VAlign::Top
         }
@@ -41226,6 +41287,15 @@ fn grid_svg_styled_internal_reporting(
           VAlign::Center | VAlign::Baseline => None,
           VAlign::Top => Some(content_top + pad_y / 2.0),
           VAlign::Bottom => Some(content_bottom - pad_y / 2.0 - h),
+        }
+      };
+      // The center of the first line of a text item of line height `lh`
+      // set at the top `t`: level with the first line of a wrapped `Row`
+      // that shares its row.
+      let first_line_center = |t: f64, lh: f64| -> f64 {
+        match (v_align, row_first_line_centers[i]) {
+          (VAlign::Top, Some(c)) => t + c,
+          _ => t + lh / 2.0 - 1.0,
         }
       };
 
@@ -41247,7 +41317,13 @@ fn grid_svg_styled_internal_reporting(
           _ => (x_offset + (col_w - nat_w) / 2.0).round(),
         };
         let vis_h = cell_bottom - cell_top;
-        let gy = aligned_top(nat_h).unwrap_or_else(|| {
+        // A picture no taller than the first line of a wrapped `Row` in
+        // its row (a typeset formula) shares that line's baseline, so it
+        // is centered on it.
+        let first_line_top = row_first_line_centers[i]
+          .filter(|c| on_baseline && nat_h <= 2.0 * c)
+          .map(|c| content_top + pad_y / 2.0 + c - nat_h / 2.0);
+        let gy = aligned_top(nat_h).or(first_line_top).unwrap_or_else(|| {
           cell_top
             + row_anchors[i].map_or((vis_h - nat_h) / 2.0, |a| {
               a - graphic_content_anchor(cell, nat_h)
@@ -41456,7 +41532,7 @@ fn grid_svg_styled_internal_reporting(
           let block_h = lines.len() as f64 * lh;
           let top = aligned_top(block_h)
             .map_or(cy - (lines.len() as f64 - 1.0) / 2.0 * lh, |t| {
-              t + lh / 2.0 - 1.0
+              first_line_center(t, lh)
             });
           let mut body = String::new();
           for (k, line) in lines.iter().enumerate() {
@@ -41476,7 +41552,10 @@ fn grid_svg_styled_internal_reporting(
             &flatten_nested_shift_tspans(&markup),
             "central",
           );
-          (aligned_top(lh).map_or(cy, |t| t + lh / 2.0 - 1.0), markup)
+          (
+            aligned_top(lh).map_or(cy, |t| first_line_center(t, lh)),
+            markup,
+          )
         };
         // `Style[…, Background -> c]` paints a panel just behind the text
         // (not the whole cell, which `Item[…, Background -> c]` fills).

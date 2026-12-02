@@ -7675,7 +7675,9 @@ fn tf_sort_by_degree(terms: &mut [(bool, Expr)]) {
         && keyed[j].0.1.total_cmp(&keyed[i].0.1).is_eq()
     });
     if tied && !keyed[i].0.0 {
-      keyed[i].1 = Some(tf(&tf_without_numeric_coefficient(&keyed[i].2.1)));
+      keyed[i].1 = Some(tf_numerals_as_numbers(&tf(
+        &tf_without_numeric_coefficient(&keyed[i].2.1),
+      )));
     }
   }
   keyed.sort_by(|(ka, ba, _), (kb, bb, _)| {
@@ -7693,6 +7695,27 @@ fn tf_sort_by_degree(terms: &mut [(bool, Expr)]) {
   let negative = |(neg, t): &(bool, Expr)| *neg != negated_term(t).is_some();
   if terms.len() == 2 && negative(&terms[0]) && !negative(&terms[1]) {
     terms.swap(0, 1);
+  }
+}
+
+/// A box with each string of digits in it read as the integer it shows,
+/// so terms that tie on their power go by the value of a numeral in them
+/// rather than its text: `t₈ + t₅₇ + t₂₃₉`, not `t₂₃₉ + t₅₇ + t₈`.
+fn tf_numerals_as_numbers(b: &Expr) -> Expr {
+  match b {
+    Expr::String(s)
+      if !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit()) =>
+    {
+      s.parse::<i128>().map_or_else(|_| b.clone(), Expr::Integer)
+    }
+    Expr::FunctionCall { name, args } => Expr::FunctionCall {
+      name: name.clone(),
+      args: args.iter().map(tf_numerals_as_numbers).collect(),
+    },
+    Expr::List(items) => {
+      Expr::List(items.iter().map(tf_numerals_as_numbers).collect())
+    }
+    other => other.clone(),
   }
 }
 
