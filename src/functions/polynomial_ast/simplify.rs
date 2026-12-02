@@ -10485,42 +10485,8 @@ fn simplify_expr_inner(expr: &Expr) -> Expr {
       "ConditionalExpression" if args.len() == 2 => {
         simplify_conditional_expression(&args[0], &args[1])
       }
-      // `If[c, t, f]` takes its branch once `c` simplifies to True or
-      // False: `Simplify[If[{1, 2} == 3, a, b]]` is `b`. The chosen branch
-      // was held, so it is evaluated now.
-      "If" if (2..=4).contains(&args.len()) => {
-        let branch = match simplify_expr(&args[0]) {
-          Expr::Identifier(ref s) if s == "True" => Some(args[1].clone()),
-          Expr::Identifier(ref s) if s == "False" => {
-            Some(args.get(2).cloned().unwrap_or_else(null_expr))
-          }
-          _ => None,
-        };
-        match branch {
-          Some(b) => crate::evaluator::evaluate_expr_to_expr(&b)
-            .map(|v| simplify_expr(&v))
-            .unwrap_or_else(|_| expr.clone()),
-          None => expr.clone(),
-        }
-      }
       _ => expr.clone(),
     },
-
-    // A list never equals a single number (or an infinity):
-    // `Simplify[{1, 2} == 3]` is False and `Simplify[{1, 2} != 3]` True.
-    Expr::Comparison {
-      operands,
-      operators,
-    } if operands.len() == 2
-      && operators.len() == 1
-      && matches!(
-        operators[0],
-        ComparisonOp::Equal | ComparisonOp::NotEqual
-      )
-      && list_vs_numeric_scalar(&operands[0], &operands[1]) =>
-    {
-      bool_expr(matches!(operators[0], ComparisonOp::NotEqual))
-    }
 
     // Simplify equations: check if lhs - rhs expands to 0
     Expr::Comparison {
@@ -10560,30 +10526,6 @@ fn simplify_expr_inner(expr: &Expr) -> Expr {
 
     _ => simplify(expr.clone()),
   }
-}
-
-/// Whether one side of a comparison is a List and the other a single
-/// numeric quantity (a number, a numeric constant or an infinity), which can
-/// never be equal.
-fn list_vs_numeric_scalar(a: &Expr, b: &Expr) -> bool {
-  fn scalar(e: &Expr) -> bool {
-    if crate::functions::predicate_ast::is_numeric_q(e) {
-      return true;
-    }
-    match e {
-      Expr::Identifier(s) => {
-        matches!(s.as_str(), "Infinity" | "ComplexInfinity")
-      }
-      Expr::FunctionCall { name, args } => {
-        name == "DirectedInfinity" && args.len() <= 1
-      }
-      Expr::UnaryOp { operand, .. } => scalar(operand),
-      Expr::Constant(_) => true,
-      _ => false,
-    }
-  }
-  matches!((a, b), (Expr::List(_), s) | (s, Expr::List(_))
-    if !matches!(s, Expr::List(_)) && scalar(s))
 }
 
 /// Simplify ConditionalExpression[value, cond] under current $Assumptions.
