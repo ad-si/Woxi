@@ -2663,6 +2663,19 @@ mod show_resizes_layout {
     );
   }
 
+  /// A picture that is no layout (here a `Graph` a function returns) is
+  /// shown at the size as before, without being evaluated over and over.
+  #[test]
+  fn graph_returned_by_a_function() {
+    clear_state();
+    interpret("gr[] := Graph[{1 <-> 2, 2 <-> 3}]").unwrap();
+    interpret("g = gr[]").unwrap();
+    assert_eq!(
+      svg_of("Show[gr[], ImageSize -> 200]"),
+      svg_of("Show[g, ImageSize -> 200]"),
+    );
+  }
+
   /// Options besides `ImageSize` take the usual path.
   #[test]
   fn other_show_options_keep_working() {

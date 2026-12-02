@@ -34010,7 +34010,7 @@ fn show_layout_at_size(args: &[Expr]) -> Result<Option<Expr>, InterpreterError> 
     (_, Some(_)) => {
       let mut plain = vec![evaluate_expr_to_expr(picture)?];
       plain.extend(options.iter().cloned());
-      show_ast(&plain).map(Some)
+      show_evaluated(&plain).map(Some)
     }
     (_, None) => {
       // A symbol holding `Sequence[g1, g2]` splices its pictures in.
@@ -34021,7 +34021,7 @@ fn show_layout_at_size(args: &[Expr]) -> Result<Option<Expr>, InterpreterError> 
         _ => vec![value],
       };
       shown.extend(options.iter().cloned());
-      show_ast(&shown).map(Some)
+      show_evaluated(&shown).map(Some)
     }
   }
 }
@@ -34030,6 +34030,13 @@ pub fn show_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(shown) = show_layout_at_size(args)? {
     return Ok(shown);
   }
+  show_evaluated(args)
+}
+
+/// `Show` past `show_layout_at_size`: also for a picture that already went
+/// through it, which must not be handed back to it (a `Graph` value is
+/// neither a layout nor a picture value it skips, and would loop).
+fn show_evaluated(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Show's arguments reach it held, but Show is not HoldAll in Wolfram
   // Language: a list of graphics evaluates as a list first, so a `Nothing`
   // element (e.g. a variable set to `If[c, g, Nothing]`) is dropped.
