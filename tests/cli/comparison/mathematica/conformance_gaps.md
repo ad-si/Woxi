@@ -9190,16 +9190,6 @@ gives `0.6399999999999999`. Partial derivatives (`Derivative[1, 0, 0][f]`)
 can come out a few ULP away from WL's value, so a mixed derivative that WL
 returns as exactly `0.` can be about `1*^-16` in Woxi.
 
-### `Interpolation` ignores `PeriodicInterpolation -> True`
-
-wolframscript's periodic interpolation wraps the argument into the data's
-period and takes the cubic's neighbors across the seam:
-`Interpolation[{{0, 1}, {1, 2}, {2, 0}, {3, 1}}, PeriodicInterpolation -> True]`
-gives 1.6875 at 0.5 (the window {-1, 0, 1, 2} with the value at -1 taken from
-2) and the same at 3.5. Woxi interpolates the data as it stands (2.25 at 0.5)
-and extrapolates outside it with `InterpolatingFunction::dmval`, which is what
-stops ShapingARoadAndFindingTheCorrespondingWheel.
-
 ### Symbolic values: `Interpolation` and `Fit` write their results differently
 
 ```sh

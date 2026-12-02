@@ -11280,8 +11280,7 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
       // round-trip) recovers the same object instead of hitting `<>`,
       // which isn't valid input syntax.
       if name == "InterpolatingFunction"
-        && (2..=4).contains(&args.len())
-        && !matches!(args.get(2), Some(Expr::List(_)))
+        && crate::functions::ode_ast::is_native_1d_interpolation(args)
         && is_output
       {
         return format!("InterpolatingFunction[{}, <>]", fmt(&args[0]));
