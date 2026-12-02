@@ -4346,6 +4346,76 @@ mod directory_name {
   }
 }
 
+// A function that takes options reads a surplus argument as a malformed
+// option (`nonopt`), naming the last non-option argument and the number
+// of positional arguments it takes, as wolframscript does.
+mod surplus_argument_nonopt {
+  use super::*;
+
+  fn first_warning(code: &str) -> String {
+    interpret_with_stdout(code)
+      .unwrap()
+      .warnings
+      .first()
+      .cloned()
+      .unwrap_or_default()
+  }
+
+  #[test]
+  fn reports_position_and_culprit() {
+    for (code, expected) in [
+      (
+        "Dimensions[{1}, 1, 2]",
+        "Dimensions::nonopt: Options expected (instead of 2) beyond position \
+         2 in Dimensions[{1}, 1, 2].",
+      ),
+      (
+        "Total[{1}, 1, Method -> 1, 2]",
+        "Total::nonopt: Options expected (instead of 2) beyond position 2 \
+         in Total[{1}, 1, Method -> 1, 2].",
+      ),
+      (
+        r#"FileNameSplit["a", 1, 2]"#,
+        "FileNameSplit::nonopt: Options expected (instead of 2) beyond \
+         position 1 in FileNameSplit[a, 1, 2].",
+      ),
+      (
+        r#"FileNameTake["a", 1, 2]"#,
+        "FileNameTake::nonopt: Options expected (instead of 2) beyond \
+         position 2 in FileNameTake[a, 1, 2].",
+      ),
+      (
+        r#"FileNameDepth["a", 1]"#,
+        "FileNameDepth::nonopt: Options expected (instead of 1) beyond \
+         position 1 in FileNameDepth[a, 1].",
+      ),
+    ] {
+      assert!(
+        first_warning(code).starts_with(expected),
+        "{code}: {}",
+        first_warning(code)
+      );
+    }
+  }
+
+  #[test]
+  fn some_functions_count_arguments_first() {
+    assert!(first_warning("Replace[1, 2, 3, 4, 5]").starts_with(
+      "Replace::argb: Replace called with 5 arguments; between 1 and 4 \
+         arguments are expected."
+    ));
+  }
+
+  #[test]
+  fn options_still_accepted() {
+    assert_eq!(
+      interpret(r#"FileNameSplit["a\\b", OperatingSystem -> "Windows"]"#)
+        .unwrap(),
+      "{a, b}"
+    );
+  }
+}
+
 mod file_name_join {
   use super::*;
 
