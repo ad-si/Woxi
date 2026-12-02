@@ -6642,6 +6642,51 @@ fn complex_value_at(f: &Expr, var: &str, at: &Expr) -> Option<(f64, f64)> {
   (re.is_finite() && im.is_finite()).then_some((re, im))
 }
 
+/// The finite sum of the complex summand `f` over `var = min..=max`, with `f`
+/// compiled once to machine complex arithmetic instead of evaluated
+/// symbolically per term — the difference between interactive and sluggish
+/// for an `NSum` sampled thousands of times inside a plot. The summand is
+/// evaluated once with `var` symbolic (so the values of its other symbols
+/// are folded in), and the compiled form is checked against the term-wise
+/// evaluation at both ends and the middle of the range; `None` when it
+/// cannot be compiled or disagrees, leaving the caller to sum term by term.
+fn compiled_complex_sum(
+  f: &Expr,
+  var: &str,
+  min: i64,
+  max: i64,
+) -> Option<(f64, f64)> {
+  // Short ranges are cheaper to sum directly than to compile and verify.
+  const MIN_TERMS: i64 = 8;
+  if max.checked_sub(min)? < MIN_TERMS {
+    return None;
+  }
+  let symbolic = crate::functions::plot::eval_body_var_symbolic(f, var);
+  let node =
+    crate::functions::polynomial_ast::complex_numeric::compile_complex(
+      &symbolic,
+      &[var.to_string()],
+    )?;
+  for k in [min, min + (max - min) / 2, max] {
+    let (re, im) = complex_value_at(f, var, &Expr::Integer(k as i128))?;
+    let c = node.eval(&[k as f64]);
+    let tol = 1e-10 * re.hypot(im).max(1.0);
+    if !((c.re - re).abs() <= tol && (c.im - im).abs() <= tol) {
+      return None;
+    }
+  }
+  let mut sum = (0.0, 0.0);
+  for k in min..=max {
+    let c = node.eval(&[k as f64]);
+    if !(c.re.is_finite() && c.im.is_finite()) {
+      return None;
+    }
+    sum.0 += c.re;
+    sum.1 += c.im;
+  }
+  Some(sum)
+}
+
 /// `Sum[f, {var, min, Infinity}]` for a smooth, decaying, possibly complex
 /// summand by Euler–Maclaurin: the first terms summed directly, the tail as
 /// `∫_N^∞ f + f(N)/2 - Σ B_2k/(2k)! f^(2k-1)(N)`. Unlike extrapolation in
@@ -6863,6 +6908,11 @@ pub fn nsum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } else {
       let max_val = try_eval_to_f64(&items[2]).map(|v| v as i64);
       max_val.and_then(|max_val| {
+        if let Some(sum) =
+          compiled_complex_sum(body, &var_name, min_val, max_val)
+        {
+          return Some(sum);
+        }
         let mut terms = Vec::new();
         for i in min_val..=max_val {
           terms.push(complex_value_at(
@@ -10640,5 +10690,40 @@ mod fourier_result_tests {
         "{re} + {im} I"
       );
     }
+  }
+}
+
+#[cfg(test)]
+mod compiled_complex_sum_tests {
+  use super::*;
+
+  #[test]
+  fn compiles_a_complex_summand_and_matches_the_termwise_sum() {
+    let f =
+      crate::syntax::string_to_expr("0.5^(k - 1) Exp[N[I] (-2)^(k - 1) 1.3]")
+        .unwrap();
+    let (re, im) =
+      compiled_complex_sum(&f, "k", 1, 20).expect("summand compiles");
+    let mut expected = (0.0, 0.0);
+    for k in 1..=20 {
+      let (r, i) =
+        complex_value_at(&f, "k", &Expr::Integer(k as i128)).unwrap();
+      expected.0 += r;
+      expected.1 += i;
+    }
+    assert!((re - expected.0).abs() < 1e-12, "{re} vs {}", expected.0);
+    assert!((im - expected.1).abs() < 1e-12, "{im} vs {}", expected.1);
+  }
+
+  #[test]
+  fn declines_a_summand_that_only_resolves_per_term() {
+    let f = crate::syntax::string_to_expr("If[k > 10, 2, 1] Exp[I k]").unwrap();
+    assert_eq!(compiled_complex_sum(&f, "k", 1, 20), None);
+  }
+
+  #[test]
+  fn declines_short_ranges() {
+    let f = crate::syntax::string_to_expr("Exp[I k]").unwrap();
+    assert_eq!(compiled_complex_sum(&f, "k", 1, 3), None);
   }
 }

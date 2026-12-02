@@ -5854,6 +5854,57 @@ mod nsum {
     assert!((val - std::f64::consts::E).abs() < 1e-10);
   }
 
+  // A finite sum of complex terms (compiled to machine complex arithmetic
+  // once the range is long enough) agrees with Sum term for term.
+  #[test]
+  fn finite_complex_summand_matches_sum() {
+    assert_eq!(
+      interpret(
+        "t = 1.3; Abs[NSum[0.5^(k-1) Exp[I (-2)^(k-1) t], {k, 1, 20}] - \
+         Sum[0.5^(k-1) Exp[I (-2)^(k-1) t], {k, 1, 20}]] < 10^-12"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  #[test]
+  fn finite_complex_summand_with_symbolic_parameters() {
+    assert_eq!(
+      interpret(
+        "r = 0.4; a = -3; t = 4.52; \
+         Abs[NSum[r^(k-1) Exp[N[I] a^(k-1) t], {k, 1, 15}] - \
+         Sum[r^(k-1) Exp[N[I] a^(k-1) t], {k, 1, 15}]] < 10^-12"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  #[test]
+  fn finite_complex_summand_piecewise_in_index() {
+    assert_eq!(
+      interpret(
+        "Abs[NSum[If[k > 10, 2, 1] Exp[I k], {k, 1, 20}] - \
+         N[Sum[If[k > 10, 2, 1] Exp[I k], {k, 1, 20}]]] < 10^-12"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  #[test]
+  fn finite_complex_summand_iterator_with_global_value() {
+    assert_eq!(
+      interpret(
+        "k = 3; Abs[NSum[Exp[I k/10.], {k, 1, 20}] - \
+         Sum[Exp[I j/10.], {j, 1, 20}]] < 10^-12"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
   #[test]
   fn unevaluated_symbolic() {
     assert_eq!(
