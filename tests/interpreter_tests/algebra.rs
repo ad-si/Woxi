@@ -6943,6 +6943,41 @@ Sign[Round[s[[All, 2]], 0.001]]}}"
     assert_eq!(interpret("Solve[x == x, x]").unwrap(), "{{}}");
   }
 
+  // An equation that only holds identically after simplification (a
+  // Pythagorean identity) constrains nothing either.
+  #[test]
+  fn trigonometric_identity() {
+    for code in [
+      "Solve[Cos[t]^2 + Sin[t]^2 == 1, t]",
+      "Solve[4 Cos[t]^2 + 4 Sin[t]^2 == 4, t, Reals]",
+      "Solve[(a Cos[t])^2 + (a Sin[t])^2 == a^2, t, Reals, WorkingPrecision -> 10]",
+      "Solve[(0. - 2.5 Cos[t])^2 + (0. - 2.5 Sin[t])^2 == 2.5^2, t, Reals]",
+    ] {
+      assert_eq!(interpret(code).unwrap(), "{{}}", "{code}");
+    }
+  }
+
+  // An equation whose sides differ by a nonzero constant after
+  // simplification has no solution.
+  #[test]
+  fn trigonometric_contradiction() {
+    for code in [
+      "Solve[Cos[t]^2 + Sin[t]^2 == 2, t]",
+      "Solve[Cos[t]^2 + Sin[t]^2 == Sqrt[2], t, Reals]",
+    ] {
+      assert_eq!(interpret(code).unwrap(), "{}", "{code}");
+    }
+  }
+
+  // An unsolved Solve keeps its WorkingPrecision option.
+  #[test]
+  fn unsolved_keeps_working_precision() {
+    assert_eq!(
+      interpret("Solve[3^x + 5^x == 8 x, x, WorkingPrecision -> 10]").unwrap(),
+      "Solve[3^x + 5^x == 8*x, x, WorkingPrecision -> 10]"
+    );
+  }
+
   #[test]
   fn contradiction() {
     assert_eq!(interpret("Solve[2 == 3, x]").unwrap(), "{}");

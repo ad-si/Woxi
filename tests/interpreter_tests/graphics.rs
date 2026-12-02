@@ -1586,6 +1586,19 @@ mod graphics {
       ));
     }
 
+    // An arrow along a path of a single point is too short to draw, but
+    // it is no invalid coordinate (no error frame).
+    #[test]
+    fn arrow_with_single_point() {
+      for arrow in ["Arrow[{{0, 0}}]", "Arrow[{{1., 2.}}, 0.1]"] {
+        let svg =
+          export_svg(&format!("Graphics[{{{arrow}, Circle[{{1, 0}}, 1]}}]"));
+        assert!(!svg.contains("should be a pair of numbers"), "{svg}");
+      }
+      let svg = export_svg("Graphics[{Arrow[{0, 0}], Circle[]}]");
+      assert!(svg.contains("should be a pair of numbers"), "{svg}");
+    }
+
     #[test]
     fn arrow_along_bspline_curve() {
       let svg =
