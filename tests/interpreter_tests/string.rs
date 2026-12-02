@@ -16704,6 +16704,33 @@ mod typeset_boxes_regressions {
     );
   }
 
+  /// Regression: a list or matrix under a `NumberForm` with display options
+  /// (`ExponentFunction -> (Null &)`) was boxed as the literal call, so a
+  /// plot label showed `NumberForm[…, ExponentFunction → Null &]`. Each
+  /// element is set as the option-aware form sets that number alone.
+  #[test]
+  fn number_form_boxes_thread_display_options_over_lists() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "ToString[ToBoxes[NumberForm[{1.41421, 0.}, {4, 1}, ExponentFunction -> (Null &)]], InputForm]"
+      )
+      .unwrap(),
+      r#"TagBox[RowBox[{"{", RowBox[{InterpretationBox[StyleBox["\"1.4\"", ShowStringCharacters -> False], 1.41421, AutoDelete -> True], ",", InterpretationBox[StyleBox["\"0.0\"", ShowStringCharacters -> False], 0., AutoDelete -> True]}], "}"}], NumberForm[#1, {4, 1}, ExponentFunction -> (Null & )] & ]"#
+    );
+    // A matrix label in a picture shows its formatted entries.
+    let svg = interpret(
+      "ExportString[Graphics[{}, PlotLabel -> NumberForm[{{1.41421, 0.}, \
+       {0.414214, 1.}}, {4, 1}, ExponentFunction -> (Null &)]], \"SVG\"]",
+    )
+    .unwrap();
+    for entry in [">1.4<", ">0.0<", ">0.4<", ">1.0<"] {
+      assert!(svg.contains(entry), "{entry} missing: {svg}");
+    }
+    assert!(!svg.contains(">NumberForm<"), "{svg}");
+    assert!(!svg.contains("ExponentFunction"), "{svg}");
+  }
+
   /// Strings compare with their whitespace left out first, so a product of
   /// strings keeps `"complex" " roots"` in reading order.
   #[test]
