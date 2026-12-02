@@ -5919,9 +5919,14 @@ fn render_visual_display_pipeline(expr: &syntax::Expr) -> syntax::Expr {
       expr.clone()
     };
   }
+  // The passes below see the content with its `Text` wrapper stripped,
+  // so the text face it asks for is set around them: a table it holds
+  // (`Pane[Text[TableForm[…]], size]`) measures its cells in that face.
   if is_shown_as_text(expr) {
     functions::graphics::with_inline_text_math(|| {
-      render_visual_display_pipeline_impl(expr)
+      functions::graphics::with_text_display_grids(|| {
+        render_visual_display_pipeline_impl(expr)
+      })
     })
   } else {
     render_visual_display_pipeline_impl(expr)

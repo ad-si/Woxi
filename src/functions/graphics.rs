@@ -38623,6 +38623,29 @@ fn text_cell_runs(
       }
       Some(())
     }
+    // A list of plain-text items sets as one line, `{a, b, …}`: its braces
+    // and comma separators are glyphs of the same face as its items.
+    // Adjacent pieces of the same weight measure as one run, the way the
+    // same text written as a single string does.
+    Expr::List(items) => {
+      let mut inner = vec![("{".to_string(), bold)];
+      for (k, item) in items.iter().enumerate() {
+        if k > 0 {
+          inner.push((", ".to_string(), bold));
+        }
+        text_cell_runs(item, bold, &mut inner)?;
+      }
+      inner.push(("}".to_string(), bold));
+      let mut merged: Vec<(String, bool)> = Vec::new();
+      for (markup, b) in inner {
+        match merged.last_mut() {
+          Some((last, lb)) if *lb == b => last.push_str(&markup),
+          _ => merged.push((markup, b)),
+        }
+      }
+      runs.extend(merged);
+      Some(())
+    }
     _ => None,
   }
 }
