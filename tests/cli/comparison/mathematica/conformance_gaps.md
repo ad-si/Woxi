@@ -10128,7 +10128,9 @@ from a stated rule or needs missing machinery:
 - An upright discrete `BarLegend` with many contours is capped at about
   285 pt and labels every few contours (enough room for a label 1.25× the
   font size); both are fitted to a rendered 30-contour `ContourPlot`
-  legend, not decoded from WL's layout rules.
+  legend, not decoded from WL's layout rules. Beside a plot with an explicit
+  `ImageSize -> {w, h}` the bar spans 0.921 h, fitted to one rendered
+  400 pt `ContourPlot` legend (368.5 pt) rather than derived from WL's rules.
 - `ComplexContourPlot` draws its curves in the WL 14 palette at 2 pt; WL
   uses the older palette at 1 pt.
 

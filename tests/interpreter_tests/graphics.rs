@@ -33603,6 +33603,38 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert!(((y1 - y2) - (y2 - y9)).abs() < 0.2, "{y1} {y2} {y9}");
     }
 
+    /// A contour plot of an explicit image height (`ImageSize -> {w, h}`)
+    /// stretches its upright discrete legend over most of that height
+    /// (about 368 pt for 400 pt in Wolfram), not the fixed 20 points per
+    /// band a plot of automatic size gets (it used to stay 222 pt short).
+    #[test]
+    fn discrete_bar_legend_fits_explicit_plot_height() {
+      let bar_length = |size: &str| -> f64 {
+        let svg = export_svg(&format!(
+          "ContourPlot[x y, {{x, 0, 1}}, {{y, 0, 1}}, Contours -> 10, \
+           PlotPoints -> 5, PlotLegends -> Automatic{size}]"
+        ));
+        // The bar's outline spans all its bands.
+        let at = svg
+          .find("fill=\"none\" stroke=\"black\" stroke-opacity=\"0.3\"")
+          .unwrap();
+        let tag = &svg[svg[..at].rfind("<rect").unwrap()..at];
+        tag
+          .split("height=\"")
+          .nth(1)
+          .and_then(|s| s.split('"').next())
+          .and_then(|s| s.parse().ok())
+          .unwrap()
+      };
+      for (h, expected) in [(400.0, 368.4), (300.0, 276.3), (500.0, 460.5)] {
+        let len = bar_length(&format!(", ImageSize -> {{400, {h}}}"));
+        assert!((len - expected).abs() < 2.0, "height {h}: {len}");
+      }
+      // An automatic size keeps the 20-point bands.
+      let len = bar_length("");
+      assert!((len - 222.6).abs() < 2.0, "automatic: {len}");
+    }
+
     /// `PlotRange -> {zmin, zmax}` stretches the colors over exactly that
     /// range; a value beyond it is left blank by default and drawn per
     /// `ClippingStyle` otherwise (`Automatic`: the end color; a color:
