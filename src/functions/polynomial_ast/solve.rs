@@ -3662,7 +3662,7 @@ fn equations_truth(system: &Expr) -> Option<bool> {
       // A numeric constant: zero for an identity, anything else for a
       // contradiction (`Sqrt[2] - 1` as much as `1`).
       match crate::functions::math_ast::try_eval_to_f64(&simplified) {
-        Some(x) if x == 0.0 => {}
+        Some(0.0) => {}
         Some(x) if x.is_finite() => return Some(false),
         _ => all_identities = false,
       }
