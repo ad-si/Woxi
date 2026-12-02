@@ -26846,20 +26846,17 @@ pub fn expr_to_svg_markup(expr: &Expr) -> String {
       parts.join(", ")
     );
   }
-  // A unit-fraction power is a radical, not a superscript: `Sqrt[2]`
-  // (which is `2^(1/2)`) typesets as √2 under its vinculum, and a cube
-  // root carries its index in the hook.
+  // A square root is a radical, not a superscript: `Sqrt[2]` (which is
+  // `2^(1/2)`) typesets as √2 under its vinculum. StandardForm writes any
+  // other unit-fraction power (`2^(1/3)`) as a power with an inline
+  // `1/3` exponent.
   if let Some((base, exp)) = as_power(expr)
-    && let Some(index) = unit_fraction_root_index(exp)
+    && unit_fraction_root_index(exp) == Some(2)
   {
     let content = expr_to_svg_markup(base);
-    return if index == 2 {
-      format!("\u{221A}<tspan text-decoration=\"overline\">{content}</tspan>")
-    } else {
-      format!(
-        "<tspan baseline-shift=\"super\" font-size=\"70%\">{index}</tspan>\u{221A}<tspan text-decoration=\"overline\">{content}</tspan>"
-      )
-    };
+    return format!(
+      "\u{221A}<tspan text-decoration=\"overline\">{content}</tspan>"
+    );
   }
 
   // A negative power is a reciprocal fraction, not a superscripted negative

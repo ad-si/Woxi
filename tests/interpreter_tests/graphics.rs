@@ -46446,6 +46446,23 @@ mod graphics_grid {
     );
   }
 
+  /// A quotient exponent in a fraction's denominator is set inline at
+  /// script size (`2 v^(3/2)` reads `v³ᐟ²`), as Wolfram writes it, not as a
+  /// second stacked fraction with its own rule.
+  #[test]
+  fn quotient_exponent_in_denominator_is_inline() {
+    clear_state();
+    let svg = interpret("ExportString[a/Row[{2, v^(3/2)}], \"SVG\"]").unwrap();
+    // Only the outer fraction draws a rule.
+    assert_eq!(svg.matches("<line").count(), 1, "{svg}");
+    assert!(
+      svg.contains(
+        "font-size=\"9.8\" stroke=\"none\" xml:space=\"preserve\">/</text>"
+      ),
+      "{svg}"
+    );
+  }
+
   /// A cell typesets its content: a unit-fraction power is a radical (the
   /// title of a Demonstration reads √2, not 2^(1/2)), and a `BaseForm`
   /// real shows its digits in that base with the base subscripted.
@@ -46459,11 +46476,14 @@ mod graphics_grid {
     .unwrap();
     let svg = result.graphics.unwrap();
     // The square root uses a connected hook and vinculum. StandardForm
-    // writes a cube root as a power with a stacked 1/3 exponent.
+    // writes a cube root as a power with an inline 1/3 exponent, neither
+    // a radical nor a stacked fraction.
     assert!(svg.contains("stroke-linejoin=\"round\""), "{svg}");
     assert!(!svg.contains("text-decoration=\"overline\""), "{svg}");
     assert!(
-      svg.contains(">1</text>") && svg.contains(">3</text>"),
+      svg.contains(
+        "2<tspan baseline-shift=\"super\" font-size=\"70%\">1/3</tspan>"
+      ),
       "{svg}"
     );
     // The binary expansion, with the base as a subscript.

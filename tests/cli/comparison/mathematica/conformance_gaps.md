@@ -489,15 +489,9 @@ The TraditionalForm builder keeps a held `TagBox`; the StandardForm one does
 not. (`ToBoxes[Style[x, Red]]` is `StyleBox["x", RGBColor[1, 0, 0],
 StripOnInput -> False]` in both, as in wolframscript.)
 
-### StandardForm boxes: inline exponent fractions, `I`, logical operands of a sum
+### StandardForm boxes: `I`, logical operands of a sum
 
-```sh
-wolframscript -code 'InputForm[ToBoxes[x^(3/2)]]'   # SuperscriptBox[x, RowBox[{3, /, 2}]]
-woxi eval 'InputForm[ToBoxes[x^(3/2)]]'             # SuperscriptBox[x, FractionBox[3, 2]]
-```
-
-A quotient in an exponent (`x^(a/b)`, `E^(x/2)`) is written inline with `/`
-by WL and as a `FractionBox` by Woxi. The imaginary unit boxes as `"I"`
+The imaginary unit boxes as `"I"`
 rather than `\[ImaginaryI]` (`U+F74E`), and the odd shape WL gives an
 inexact complex coefficient's parts (a trailing `" "` token after the real
 part) is not reproduced. A logical operand of a sum is
