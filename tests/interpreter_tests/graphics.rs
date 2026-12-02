@@ -42160,6 +42160,39 @@ mod graphics_list {
     }
   }
 
+  /// Regression: plots built by `Table` arrive in a `GraphicsGrid` already
+  /// drawn at their default size, and were only scaled down to the cell,
+  /// so their `AbsoluteThickness` lines came out thinner than those of the
+  /// same plots written inline. They are now drawn again at the cell size,
+  /// exactly like the inline ones.
+  #[test]
+  fn graphics_grid_redraws_evaluated_plots_at_cell_size() {
+    clear_state();
+    let render = |code: &str| {
+      interpret_with_stdout(code)
+        .unwrap()
+        .graphics
+        .expect("grid should render")
+    };
+    for (plot, size) in [
+      ("ParametricPlot[{Sin[K t], Sin[2 t]}, {t, 0, 2 Pi}, Axes -> False]", 200),
+      ("ParametricPlot[{Cos[K t], Sin[t]}, {t, 0, 2 Pi}]", 500),
+      ("ParametricPlot[{Sin[t], Sin[K t + 1]}, {t, 0, 2 Pi}]", 90),
+    ] {
+      let inline_cells = (1..=2)
+        .map(|k| plot.replace('K', &k.to_string()))
+        .collect::<Vec<_>>()
+        .join(", ");
+      let inline = render(&format!(
+        "GraphicsGrid[{{{{{inline_cells}}}}}, ImageSize -> {size}]"
+      ));
+      let tabled = render(&format!(
+        "GraphicsGrid[Table[{plot}, {{1}}, {{K, 2}}], ImageSize -> {size}]"
+      ));
+      assert_eq!(inline, tabled, "Table-built grid differs for {plot}");
+    }
+  }
+
   /// Regression: a cell carrying its own numeric `ImageSize` kept that
   /// absolute size while its neighbors were fitted to the shared column
   /// width, so a padded `GraphicsGrid` showed one oversized picture among
