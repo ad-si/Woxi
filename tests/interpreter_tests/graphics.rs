@@ -28687,6 +28687,50 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       }
     }
 
+    /// The lines one item of a `Column` title breaks into (a `Row` holding
+    /// a `"\n"`) center on that item, while the items themselves line up
+    /// at the column's left edge.
+    #[test]
+    fn plot_label_column_item_lines_center_on_their_item() {
+      let svg = export_svg(
+        "ListPlot[{1, 2}, ImageSize -> 400, PlotLabel -> \
+         Column[{Row[{\"aaaaaaaaaaaa\", \"\\nb\"}], \"c\"}]]",
+      );
+      let line = svg
+        .lines()
+        .find(|l| l.contains("aaaaaaaaaaaa"))
+        .unwrap_or_else(|| panic!("no stacked title: {svg}"));
+      // The x the `<text>` element and each further line start at.
+      let xs: Vec<f64> = line
+        .split(" x=\"")
+        .skip(1)
+        .map(|r| r.split_once('"').unwrap().0.parse().unwrap())
+        .collect();
+      assert_eq!(xs.len(), 3, "{line}");
+      assert!(line.contains("text-anchor=\"start\""), "{line}");
+      // "b" sits centered under the long first line, "c" back at the edge.
+      assert!(xs[1] > xs[0] + 100.0, "{xs:?}");
+      assert_eq!(xs[2], xs[0], "{xs:?}");
+    }
+
+    /// `Underlined` (and `Struckthrough`) inside a `Row` title draws its
+    /// line under the styled part alone.
+    #[test]
+    fn plot_label_row_part_is_underlined() {
+      let svg = export_svg(
+        "ListPlot[{1, 2}, PlotLabel -> \
+         Row[{\"a\", Style[\"b\", Underlined], Style[\"c\", Struckthrough]}]]",
+      );
+      assert!(
+        svg.contains("text-decoration=\"underline\">b</tspan>"),
+        "{svg}"
+      );
+      assert!(
+        svg.contains("text-decoration=\"line-through\">c</tspan>"),
+        "{svg}"
+      );
+    }
+
     /// A `Grid` title of two or more columns lines its columns up instead
     /// of running each row's cells together into one line of text.
     #[test]

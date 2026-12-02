@@ -27476,7 +27476,15 @@ pub fn expr_to_svg_markup(expr: &Expr) -> String {
             decoration.apply(directive);
           }
           let content = decoration.markup(&content);
-          let attrs = style_directives_to_svg_attrs(&directives);
+          // `Underlined`/`Struckthrough` draw their line under (through)
+          // the styled part alone. Small caps are already drawn into the
+          // content itself.
+          let attrs = style_directives_to_svg_attrs(&directives)
+            + &TextDecoration {
+              small_caps: false,
+              ..decoration
+            }
+            .svg_attrs();
           if attrs.is_empty() {
             content
           } else {

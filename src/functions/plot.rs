@@ -6050,18 +6050,25 @@ pub(crate) fn plot_labels_svg(
       sl.line_alignment
     };
     let anchor = alignment.text_anchor();
+    let bold = if sl.bold {
+      plot_padding::BOLD_WIDTH_SCALE
+    } else {
+      1.0
+    };
     let tx = if alignment == crate::functions::graphics::ColumnAlignment::Center
     {
       cx
     } else {
-      let bold = if sl.bold {
-        plot_padding::BOLD_WIDTH_SCALE
-      } else {
-        1.0
-      };
       let w = sl.widest_line_width(fs / sf, 1.0) * sf * bold;
       alignment.anchor_x(cx, w)
     };
+    // The lines of one item of a `Column` center on that item.
+    let line_xs: Vec<f64> = sl
+      .line_group_shifts(alignment, fs / sf, sf * bold)
+      .iter()
+      .map(|shift| tx + shift)
+      .collect();
+    let tx = line_xs.first().copied().unwrap_or(tx);
     // A plain string with line breaks stacks its lines too.
     let body = if sl.markup.is_none()
       && sl.extra_line_count() == 0
@@ -6075,8 +6082,10 @@ pub(crate) fn plot_labels_svg(
         cx,
         title_pitch,
       )
-    } else {
+    } else if sl.line_groups.is_empty() {
       sl.svg_scaled_stacked(sf * fit, tx, title_pitch)
+    } else {
+      sl.svg_scaled_stacked_at(sf * fit, &line_xs, title_pitch)
     };
     if !sl.segments.is_empty() {
       // Center the line on the band the tallest picture claims.
