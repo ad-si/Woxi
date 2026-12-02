@@ -30538,3 +30538,256 @@ mod ndsolve_finite_element_region {
     assert_eq!(out, "NDSolveValue");
   }
 }
+
+// Integrals through quadratic radicals (#3395). Exact forms are
+// wolframscript-verified; where Woxi's closed form differs from
+// wolframscript's, the result is checked by differentiation.
+mod integrate_through_sqrt_quadratic {
+  use super::*;
+
+  /// `Integrate[f, x]` is evaluated and differentiates back to `f`.
+  fn assert_antiderivative(f: &str) {
+    let out = interpret(&format!(
+      "r = Integrate[{f}, x]; \
+       {{FreeQ[r, Integrate], Chop[N[(D[r, x] - ({f})) /. x -> 1/3]], \
+       Chop[N[(D[r, x] - ({f})) /. x -> 7/10]]}}"
+    ))
+    .unwrap();
+    assert_eq!(out, "{True, 0, 0}", "{f}");
+  }
+
+  #[test]
+  fn laurent_numerator() {
+    assert_eq!(
+      interpret("Integrate[1/(x^2*Sqrt[4 + x^2]), x]").unwrap(),
+      "-1/4*Sqrt[4 + x^2]/x"
+    );
+    assert_eq!(
+      interpret("Integrate[1/(x*Sqrt[3 + x^2]), x]").unwrap(),
+      "-(ArcTanh[Sqrt[3 + x^2]/Sqrt[3]]/Sqrt[3])"
+    );
+    assert_eq!(
+      interpret("Integrate[1/(x^6*Sqrt[x^2 + 2]), x]").unwrap(),
+      "(Sqrt[2 + x^2]*(-3 + 2*x^2 - 2*x^4))/(30*x^5)"
+    );
+    assert_eq!(
+      interpret("Integrate[1/(x^2*Sqrt[9 + 4*x^2]), x]").unwrap(),
+      "-1/9*Sqrt[9 + 4*x^2]/x"
+    );
+    assert_antiderivative("(1 + x)^2/(x^3*Sqrt[1 - x^2])");
+  }
+
+  #[test]
+  fn radical_over_monomial() {
+    assert_eq!(
+      interpret("Integrate[Sqrt[4 + x^2]/x^3, x]").unwrap(),
+      "-1/2*Sqrt[4 + x^2]/x^2 - ArcTanh[Sqrt[4 + x^2]/2]/4"
+    );
+    assert_eq!(
+      interpret("Integrate[Sqrt[1 + x^2]/x, x]").unwrap(),
+      "Sqrt[1 + x^2] - ArcTanh[Sqrt[1 + x^2]]"
+    );
+  }
+
+  #[test]
+  fn integration_by_parts_onto_a_radical() {
+    assert_eq!(
+      interpret("Integrate[ArcSin[x]/x^2, x]").unwrap(),
+      "-(ArcSin[x]/x) - ArcTanh[Sqrt[1 - x^2]]"
+    );
+    assert_eq!(
+      interpret("Integrate[ArcSin[x]/(x^2*Sqrt[1 - x^2]), x]").unwrap(),
+      "-((Sqrt[1 - x^2]*ArcSin[x])/x) + Log[x]"
+    );
+    for f in [
+      "Log[x]/(x^2*Sqrt[1 - x^2])",
+      "Log[x]/(x^2*Sqrt[1 + x^2])",
+      "ArcTan[x]/(x^2*Sqrt[1 - x^2])",
+      "ArcTan[x]/(x^2*Sqrt[1 + x^2])",
+      "ArcCos[x]/(x^4*Sqrt[1 - x^2])",
+    ] {
+      assert_antiderivative(f);
+    }
+  }
+
+  #[test]
+  fn odd_part_by_radical_substitution() {
+    assert_eq!(
+      interpret("Integrate[x/((3 - x^2)*Sqrt[5 - x^2]), x]").unwrap(),
+      "ArcTanh[Sqrt[5 - x^2]/Sqrt[2]]/Sqrt[2]"
+    );
+    assert_eq!(
+      interpret("Integrate[x/((5 - x^2)*Sqrt[3 - x^2]), x]").unwrap(),
+      "-(ArcTan[Sqrt[3 - x^2]/Sqrt[2]]/Sqrt[2])"
+    );
+  }
+
+  #[test]
+  fn even_part_by_quotient_substitution() {
+    assert_eq!(
+      interpret("Integrate[(x^2 + 5)/((1 + x^2)^2*Sqrt[1 - x^2]), x]").unwrap(),
+      "(x*Sqrt[1 - x^2])/(1 + x^2) + 2*Sqrt[2]*ArcTan[(Sqrt[2]*x)/Sqrt[1 - x^2]]"
+    );
+    for f in [
+      "1/((x^2 + 4)*Sqrt[1 - x^2])",
+      "1/((x^2 + 4)*Sqrt[4*x^2 + 1])",
+      "1/((x^4 - 1)*Sqrt[x^2 + 2])",
+      "1/((2 + x^2)^2*Sqrt[1 + x^2])",
+    ] {
+      assert_antiderivative(f);
+    }
+  }
+
+  #[test]
+  fn non_even_rational_factor() {
+    assert_antiderivative("(1 + x)/((1 - x)^2*Sqrt[1 + x^2])");
+    assert_antiderivative("(5 - x)/((3 + 2*x)^5*Sqrt[2 + 3*x^2])");
+  }
+
+  #[test]
+  fn transcendental_function_of_the_radical() {
+    assert_antiderivative("x*Log[1 + Sqrt[1 - x^2]]/Sqrt[1 - x^2]");
+  }
+
+  // Derivative-pattern rules keep their forms.
+  #[test]
+  fn power_derivative_forms_kept() {
+    assert_eq!(
+      interpret("Integrate[x Sqrt[1 - x^2], x]").unwrap(),
+      "-1/3*(1 - x^2)^(3/2)"
+    );
+  }
+
+  // A primitive built through Sqrt[q] is not used across a zero of q.
+  #[test]
+  fn definite_integral_across_a_branch_point_stays() {
+    assert_eq!(
+      interpret("Integrate[1/((x^2 + 4)*Sqrt[1 - x^2]), {x, 0, 2}]").unwrap(),
+      "Integrate[1/(Sqrt[1 - x^2]*(4 + x^2)), {x, 0, 2}]"
+    );
+  }
+
+  #[test]
+  fn definite_integral_inside_the_domain() {
+    assert_eq!(
+      interpret(
+        "Simplify[Integrate[1/(x^2*Sqrt[4 + x^2]), {x, 1, 2}] - \
+         (-Sqrt[2] + Sqrt[5])/4]"
+      )
+      .unwrap(),
+      "0"
+    );
+  }
+}
+
+// ∫ (c x^m)^r f(x) dx with the piecewise-constant (c x^m)^r/x^(m r) outside
+// (wolframscript-verified).
+mod integrate_monomial_radical {
+  use super::*;
+
+  #[test]
+  fn constant_factor_outside() {
+    assert_eq!(
+      interpret("Integrate[Sqrt[x^2]*Sin[x], x]").unwrap(),
+      "(Sqrt[x^2]*(-(x*Cos[x]) + Sin[x]))/x"
+    );
+    assert_eq!(
+      interpret("Integrate[(4*x^6)^(1/3)*x, x]").unwrap(),
+      "(x^2*(x^6)^(1/3))/(2*2^(1/3))"
+    );
+    assert_eq!(interpret("Integrate[Sqrt[x^2]/x, x]").unwrap(), "Sqrt[x^2]");
+  }
+
+  #[test]
+  fn symbolic_coefficient() {
+    assert_eq!(
+      interpret(
+        "r = Integrate[Sqrt[a*x^4]/Sqrt[1 + x^2], x]; \
+         Chop[N[(D[r, x] - Sqrt[a*x^4]/Sqrt[1 + x^2]) /. {x -> 1/3, a -> 2}]]"
+      )
+      .unwrap(),
+      "0"
+    );
+  }
+}
+
+// Products of two different quadratic radicals as elliptic integrals
+// (wolframscript-verified).
+mod integrate_elliptic_radical_pair {
+  use super::*;
+
+  #[test]
+  fn elliptic_f() {
+    assert_eq!(
+      interpret("Integrate[1/(Sqrt[1 - x^2]*Sqrt[2 + 2*x^2]), x]").unwrap(),
+      "EllipticF[ArcSin[x], -1]/Sqrt[2]"
+    );
+    assert_eq!(
+      interpret("Integrate[1/(Sqrt[-1 + x^2]*Sqrt[2 - 4*x^2]), x]").unwrap(),
+      "(Sqrt[1 - x^2]*EllipticF[ArcSin[Sqrt[2]*x], 1/2])/(2*Sqrt[-1 + x^2])"
+    );
+  }
+
+  #[test]
+  fn elliptic_e() {
+    assert_eq!(
+      interpret("Integrate[Sqrt[4 + x^2]/Sqrt[2 + 3*x^2], x]").unwrap(),
+      "((-2*I)*EllipticE[I*ArcSinh[Sqrt[3/2]*x], 1/6])/Sqrt[3]"
+    );
+    assert_eq!(
+      interpret("Integrate[Sqrt[-1 + 3*x^2]/Sqrt[2 - 3*x^2], x]").unwrap(),
+      "(Sqrt[-1 + 3*x^2]*EllipticE[ArcSin[Sqrt[3/2]*x], 2])/Sqrt[3 - 9*x^2]"
+    );
+  }
+
+  #[test]
+  fn x_squared_numerator() {
+    assert_eq!(
+      interpret("Integrate[x^2/(Sqrt[4 - x^2]*Sqrt[2 + 3*x^2]), x]").unwrap(),
+      "((2*I)*(EllipticE[I*ArcSinh[Sqrt[3/2]*x], -1/6] - \
+       EllipticF[I*ArcSinh[Sqrt[3/2]*x], -1/6]))/Sqrt[3]"
+    );
+  }
+}
+
+// Rational functions with repeated irreducible factors by Hermite reduction
+// (wolframscript-verified).
+mod integrate_rational_hermite {
+  use super::*;
+
+  #[test]
+  fn repeated_quadratic_factor() {
+    assert_eq!(
+      interpret("Integrate[(5 + 6*t^2)/(1 + 2*t^2)^2, t]").unwrap(),
+      "t/(1 + 2*t^2) + 2*Sqrt[2]*ArcTan[Sqrt[2]*t]"
+    );
+    assert_eq!(
+      interpret("Integrate[(1 - t^2)/(2 - t^2)^2, t]").unwrap(),
+      "t/(4*(-2 + t^2)) + (3*ArcTanh[t/Sqrt[2]])/(4*Sqrt[2])"
+    );
+    assert_eq!(
+      interpret("Integrate[1/(t^2 - 2)^2, t]").unwrap(),
+      "-1/4*t/(-2 + t^2) + ArcTanh[t/Sqrt[2]]/(4*Sqrt[2])"
+    );
+  }
+
+  #[test]
+  fn with_polynomial_part() {
+    assert_eq!(
+      interpret("Integrate[t^5/(t^2 + 1)^2, t]").unwrap(),
+      "t^2/2 - 1/(2*(1 + t^2)) - Log[1 + t^2]"
+    );
+  }
+
+  #[test]
+  fn higher_multiplicity() {
+    assert_eq!(
+      interpret(
+        "r = Integrate[1/(1 + t^2)^3, t]; {FreeQ[r, Integrate], \
+         Together[D[r, t] - 1/(1 + t^2)^3]}"
+      )
+      .unwrap(),
+      "{True, 0}"
+    );
+  }
+}

@@ -10533,30 +10533,50 @@ value that is not a polynomial is expanded in wolframscript
   (`E^(-1 - n)*(1 + n)^(1/2 + n)*Sqrt[2*Pi]`). `Log[n! 2^n]` comes out
   right up to the product `2^n*Sqrt[2*Pi]`, which wolframscript writes
   `2^(1/2 + n)*Sqrt[Pi]` (and `3^n Sqrt[6]` as `Sqrt[2]*3^(1/2 + n)`).
-- Indefinite integrals of `p(x) Sqrt[q(x)]` for a quadratic `q` stay
-  unevaluated. wolframscript's forms vary with the radicand:
-  `(x*Sqrt[1 + x^2] + ArcSinh[x])/2`, but
-  `(x*Sqrt[4 + x^2])/2 + 2*ArcTanh[x/Sqrt[4 + x^2]]`,
-  `(x*Sqrt[2 - 3*x^2])/2 + ArcTan[x/Sqrt[2/3 - x^2]]/Sqrt[3]`,
-  `((1 + x)*Sqrt[2 + 2*x + x^2])/2 - Log[-1 - x + Sqrt[2 + 2*x + x^2]]/2`
-  and `(Sqrt[1 + x^2]*(x + 2*x^3))/8 - ArcTanh[x/Sqrt[1 + x^2]]/8`; the
-  definite `Integrate[Sqrt[1 - x^2], {x, 0, 2}]` is
-  `((2*I)*Sqrt[3] + ArcSin[2])/2` there (Woxi leaves it unevaluated) and
-  `Integrate[Sqrt[1 + x^2], {x, 0, 1}]` is `(Sqrt[2] + ArcSinh[1])/2`
-  (Woxi `1/Sqrt[2] + ArcSinh[1]/2`).
-- Indefinite integrals of a non-polynomial rational function times
-  `1/Sqrt[a + b x^2]` stay unevaluated (they returned a wrong `0` before
-  #3395). wolframscript gives `-1/4*Sqrt[4 + x^2]/x` for
-  `Integrate[1/(x^2*Sqrt[4 + x^2]), x]`,
-  `-(ArcTanh[Sqrt[3 + x^2]/Sqrt[3]]/Sqrt[3])` for `1/(x*Sqrt[3 + x^2])`,
-  `-1/2*Sqrt[1 - x^2]/x^2 - ArcTanh[Sqrt[1 - x^2]]/2` for
-  `1/(x^3*Sqrt[1 - x^2])` and
-  `(Sqrt[2 + x^2]*(-3 + 2*x^2 - 2*x^4))/(30*x^5)` for `1/(x^6*Sqrt[2 + x^2])`.
-  The same holds for integration by parts that reduces to one of these
-  (`ArcSin[x]/x^2`, `Log[x]/(x^2*Sqrt[1 - x^2])`). For a polynomial
-  numerator Woxi writes `ArcSinh[x]` where wolframscript writes
-  `ArcTanh[x/Sqrt[1 + x^2]]`: `Integrate[x^2/Sqrt[1 + x^2], x]` is
-  `(x*Sqrt[1 + x^2])/2 - ArcTanh[x/Sqrt[1 + x^2]]/2` there.
+- Integrals through a quadratic radical `Sqrt[a + b x^2]` are reduced by
+  substitution (`t = x/Sqrt[q]` for the even part, `u = Sqrt[q]` for the
+  odd part) and come out right, but often not in wolframscript's form,
+  which varies with the radicand: `Integrate[Sqrt[1 + x^2], x]` is
+  `(x*Sqrt[1 + x^2])/2 + ArcTanh[x/Sqrt[1 + x^2]]/2` there, Woxi writes
+  the `ArcTanh` as `(Log[1 + x/Sqrt[1 + x^2]] - Log[1 - x/Sqrt[1 + x^2]])/4`;
+  `Integrate[Sqrt[1 - x^2], x]` is `(x*Sqrt[1 - x^2] + ArcSin[x])/2` there,
+  Woxi has `ArcTan[x/Sqrt[1 - x^2]]` for the `ArcSin`;
+  `Integrate[1/((x^2 + 4)*Sqrt[1 - x^2]), x]` is a pair of complex
+  `ArcTan`s there and `ArcTan[(Sqrt[5]*x)/(2*Sqrt[1 - x^2])]/(2*Sqrt[5])`
+  in Woxi; `Integrate[(1 + x)/((1 - x)^2*Sqrt[1 + x^2]), x]` is
+  `Sqrt[1 + x^2]/(1 - x)` there, `-(Sqrt[1 + x^2]/(-1 + x))` in Woxi; and
+  `Integrate[(1 + x)^2/(x^3*Sqrt[1 - x^2]), x]` writes its `ArcTanh` as
+  `-3/2 Log[x] + 3/2 Log[-1 + Sqrt[1 - x^2]]` there. A radicand with a
+  linear term (`Integrate[Sqrt[2 + 2*x + x^2], x]`, wolframscript
+  `((1 + x)*Sqrt[2 + 2*x + x^2])/2 - Log[-1 - x + Sqrt[2 + 2*x + x^2]]/2`)
+  stays unevaluated, as does a definite integral whose interval contains a
+  zero of the radicand (`Integrate[Sqrt[1 - x^2], {x, 0, 2}]` is
+  `((2*I)*Sqrt[3] + ArcSin[2])/2` there); the substituted primitives jump
+  there. `Integrate[Sqrt[1 + x^2], {x, 0, 1}]` is
+  `(Sqrt[2] + ArcSinh[1])/2` there (Woxi `1/Sqrt[2] + ArcSinh[1]/2`).
+  Still unevaluated from the Rubi test suite of #3395:
+  `x^3*ArcSin[x]/Sqrt[1 - x^4]` (needs `Sqrt[1 - x^4]/Sqrt[1 - x^2]`
+  simplified to `Sqrt[1 + x^2]` inside integration by parts),
+  `ArcSin[Sqrt[1 - x^2]]/Sqrt[1 - x^2]` (wolframscript
+  `-1/2*(Sqrt[x^2]*ArcSin[Sqrt[1 - x^2]]^2)/x`), the elliptic `EllipticPi`
+  case `Sqrt[2 + x^2]/(Sqrt[1 + x^2]*(a + b*x^2))` and the nested radical
+  `(2 - Sqrt[x^2 + 1])*x^2/(Sqrt[x^2 + 1]*((x^2 + 1)^(3/2) - x^3 + 1))`.
+- Rational integrals over a denominator with a repeated irreducible
+  factor (Hermite reduction) keep the rational part and the logarithmic
+  part as separate terms, where wolframscript sometimes takes a common
+  numeric denominator out of both: `Integrate[1/(1 + t^2)^2, t]` is
+  `(t/(1 + t^2) + ArcTan[t])/2` there and `t/(2*(1 + t^2)) + ArcTan[t]/2`
+  in Woxi; `Integrate[(1 + t^3)/(1 + t + t^2)^2, t]` is
+  `((12 + 24*t)/(1 + t + t^2) - 2*Sqrt[3]*ArcTan[(1 + 2*t)/Sqrt[3]] +
+  9*Log[1 + t + t^2])/18` there. wolframscript does not always group
+  (`Integrate[(1 - t^2)/(2 - t^2)^2, t]` is
+  `t/(4*(-2 + t^2)) + (3*ArcTanh[t/Sqrt[2]])/(4*Sqrt[2])` in both).
+- `Times` orders `x` after a radical of a power of `x`, and does not merge
+  `x^2` into `Sqrt[x^2]`: Woxi gives `Sqrt[x^2]*x` and `x^2*Sqrt[x^2]`
+  where wolframscript gives `x*Sqrt[x^2]` and `(x^2)^(3/2)` (likewise
+  `x*(x^2)^(1/3)`, `x*Sqrt[x^3]`), although `Order[x, Sqrt[x^2]]` is `1`
+  in both. `Integrate[Sqrt[x^2], x]` therefore prints
+  `(Sqrt[x^2]*x)/2` (wolframscript `(x*Sqrt[x^2])/2`).
 - `RotationMatrix[t, {a, 1, 0}]` with a symbolic component stays
   unevaluated (wolframscript's general formula carries `Conjugate` of every
   component).

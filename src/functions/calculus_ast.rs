@@ -879,7 +879,23 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
 
     // Fall back: compute indefinite integral and evaluate at bounds
-    if let Some(antideriv) = integrate(&args[0], &var_name) {
+    // An enclosing integral keeps the radicands noted so far, plus these.
+    let outer = BRANCH_RADICANDS.with(|r| std::mem::take(&mut *r.borrow_mut()));
+    let antideriv = integrate(&args[0], &var_name);
+    let radicands = BRANCH_RADICANDS.with(|r| {
+      let mut r = r.borrow_mut();
+      let inner = std::mem::replace(&mut *r, outer);
+      r.extend(inner.iter().cloned());
+      inner
+    });
+    if antideriv.is_some()
+      && radicands
+        .iter()
+        .any(|q| radicand_vanishes_inside(q, &var_name, lo, hi))
+    {
+      return Ok(unevaluated("Integrate", args));
+    }
+    if let Some(antideriv) = antideriv {
       let antideriv = simplify(antideriv);
       let antideriv = crate::evaluator::evaluate_expr_to_expr(&antideriv)
         .unwrap_or(antideriv);
@@ -7120,9 +7136,23 @@ fn try_integrate_poly_over_sqrt_quadratic(
       }
       _ => None,
     };
-    match neg_half_base {
-      Some(b) if radicand.is_none() && !is_constant_wrt(b, var) => {
+    // `Sqrt[q]` times a Laurent polynomial is that Laurent polynomial
+    // times `q`, over `Sqrt[q]`: `Sqrt[1 - x^2]/x^2` is
+    // `(1/x^2 - 1)/Sqrt[1 - x^2]`.
+    let half_base = crate::functions::math_ast::is_sqrt(f);
+    match (neg_half_base, half_base) {
+      (Some(b), _) if radicand.is_none() && !is_constant_wrt(b, var) => {
         radicand = Some(b.clone());
+      }
+      (_, Some(b))
+        if radicand.is_none()
+          && !is_constant_wrt(b, var)
+          && num_factors.iter().any(
+            |g| matches!(match_pure_power_of_var(g, var), Some(k) if k < 0),
+          ) =>
+      {
+        radicand = Some(b.clone());
+        rest_num.push(b.clone());
       }
       _ => rest_num.push((*f).clone()),
     }
@@ -7173,11 +7203,13 @@ fn try_integrate_poly_over_sqrt_quadratic(
   let numer =
     crate::evaluator::evaluate_expr_to_expr(&call("Expand", vec![numer]))
       .ok()?;
-  // Only a polynomial numerator reduces through the recurrence: a negative
-  // power such as the `1/x` of `1/(x Sqrt[3 + x^2])` has no coefficient
-  // list, and treating it as the empty polynomial would integrate to 0.
+  // Only a polynomial numerator reduces through the recurrence below: a
+  // negative power such as the `1/x` of `1/(x Sqrt[3 + x^2])` has no
+  // coefficient list, and treating it as the empty polynomial would
+  // integrate to 0. A Laurent polynomial splits into its negative powers,
+  // reduced by their own recurrence, and a polynomial part.
   if !crate::functions::polynomial_ast::is_polynomial(&numer, var) {
-    return None;
+    return laurent_over_sqrt_quadratic(&numer, &radicand, &a, &b, var);
   }
   let pc_expr =
     crate::functions::polynomial_ast::coefficient_list_ast(&[numer, x.clone()])
@@ -7218,6 +7250,120 @@ fn try_integrate_poly_over_sqrt_quadratic(
     .collect();
   let total = crate::evaluator::evaluate_expr_to_expr(&plus(terms)).ok()?;
   Some(total)
+}
+
+/// ∫ L(x)/Sqrt[a + b x^2] dx for a Laurent polynomial `L` with negative
+/// powers, `a > 0`. With `S = Sqrt[a + b x^2]` and `J_k = ∫ dx/(x^k S)`:
+///   J_1 = -ArcTanh[S/Sqrt[a]]/Sqrt[a],  J_2 = -S/(a x),
+///   J_k = -S/((k-1) a x^(k-1)) - (k-2) b/((k-1) a) J_(k-2).
+/// The algebraic terms are collected over one denominator, as wolframscript
+/// writes them: `(Sqrt[2 + x^2]*(-3 + 2*x^2 - 2*x^4))/(30*x^5)`. The
+/// polynomial part goes through [`try_integrate_poly_over_sqrt_quadratic`].
+fn laurent_over_sqrt_quadratic(
+  numer: &Expr,
+  radicand: &Expr,
+  a: &Expr,
+  b: &Expr,
+  var: &str,
+) -> Option<Expr> {
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+  let x = id_expr(var);
+  let Expr::Integer(min) = eval(call(
+    "Exponent",
+    vec![numer.clone(), x.clone(), id_expr("Min")],
+  ))?
+  else {
+    return None;
+  };
+  let m = -min;
+  if !(1..=64).contains(&m) {
+    return None;
+  }
+  let shifted = eval(call1(
+    "Expand",
+    times2(numer.clone(), pow2(x.clone(), Expr::Integer(m))),
+  ))?;
+  if !crate::functions::polynomial_ast::is_polynomial(&shifted, var) {
+    return None;
+  }
+  let pc_expr = crate::functions::polynomial_ast::coefficient_list_ast(&[
+    shifted,
+    x.clone(),
+  ])
+  .ok()?;
+  let Expr::List(pc) = &pc_expr else {
+    return None;
+  };
+  if pc.iter().any(|c| !is_constant_wrt(c, var)) {
+    return None;
+  }
+  let m = m as usize;
+  note_branch_radicand(radicand);
+  let sqrt_rad = make_sqrt(radicand.clone());
+
+  // J_k as (algebraic coefficient of S, coefficient of J_1).
+  let mut js: Vec<(Expr, Expr)> = vec![
+    (Expr::Integer(0), Expr::Integer(1)),
+    (
+      neg1(div2(Expr::Integer(1), times2(a.clone(), x.clone()))),
+      Expr::Integer(0),
+    ),
+  ];
+  for k in 3..=m as i128 {
+    let (alg, t) = js[(k - 3) as usize].clone();
+    let c = div2(
+      times2(Expr::Integer(k - 2), b.clone()),
+      times2(Expr::Integer(k - 1), a.clone()),
+    );
+    let lead = neg1(div2(
+      Expr::Integer(1),
+      times(vec![
+        Expr::Integer(k - 1),
+        a.clone(),
+        pow2(x.clone(), Expr::Integer(k - 1)),
+      ]),
+    ));
+    js.push((minus2(lead, times2(c.clone(), alg)), neg1(times2(c, t))));
+  }
+  let mut alg_terms = Vec::new();
+  let mut j1_terms = Vec::new();
+  for (i, coefficient) in pc.iter().enumerate().take(m) {
+    let (alg, t) = &js[m - i - 1];
+    alg_terms.push(times2(coefficient.clone(), alg.clone()));
+    j1_terms.push(times2(coefficient.clone(), t.clone()));
+  }
+  let alg = eval(call1("Together", plus(alg_terms)))?;
+  let j1_coefficient = eval(plus(j1_terms))?;
+  let mut result = vec![times2(sqrt_rad.clone(), alg)];
+  if !matches!(j1_coefficient, Expr::Integer(0)) {
+    let sqrt_a = make_sqrt(a.clone());
+    result.push(times2(
+      j1_coefficient,
+      neg1(div2(
+        call1("ArcTanh", div2(sqrt_rad.clone(), sqrt_a.clone())),
+        sqrt_a,
+      )),
+    ));
+  }
+  // The polynomial part (non-negative powers).
+  let poly: Vec<Expr> = pc
+    .iter()
+    .enumerate()
+    .skip(m)
+    .map(|(i, c)| {
+      times2(c.clone(), pow2(x.clone(), Expr::Integer((i - m) as i128)))
+    })
+    .collect();
+  if !poly.is_empty() {
+    let poly = eval(plus(poly))?;
+    if !matches!(poly, Expr::Integer(0)) {
+      result.push(try_integrate_poly_over_sqrt_quadratic(
+        &div2(poly, sqrt_rad),
+        var,
+      )?);
+    }
+  }
+  eval(plus(result))
 }
 
 /// Try to integrate (base)^(-1/2) for special forms:
@@ -8022,6 +8168,152 @@ fn try_integrate_rational(
   den_expr: &Expr,
   var: &str,
 ) -> Option<Expr> {
+  try_integrate_rational_by_factors(num_expr, den_expr, var)
+    .or_else(|| integrate_rational_hermite(num_expr, den_expr, var))
+}
+
+/// ∫ P/Q dx for a denominator with repeated factors the factor-based rules
+/// do not cover (`1/(1 + x^2)^2`), by Hermite–Ostrogradsky reduction:
+/// with `Q1 = gcd(Q, Q')` and `Q2 = Q/Q1`,
+///   ∫ P/Q dx = P1/Q1 + ∫ P2/Q2 dx,   deg P1 < deg Q1, deg P2 < deg Q2,
+/// where `P = P1' Q2 - P1 H + P2 Q1` with `H = Q1' Q2/Q1` fixes `P1` and
+/// `P2` as a linear system. `Q2` is square-free, so the remaining integral
+/// is left to the factor-based rules.
+fn integrate_rational_hermite(
+  num_expr: &Expr,
+  den_expr: &Expr,
+  var: &str,
+) -> Option<Expr> {
+  use crate::functions::polynomial_ast::is_polynomial;
+  let eval = |name: &str, args: Vec<Expr>| {
+    crate::evaluator::evaluate_function_call_ast(name, &args).ok()
+  };
+  let x = id_expr(var);
+  if !is_polynomial(num_expr, var) || !is_polynomial(den_expr, var) {
+    return None;
+  }
+  // Rational-number coefficients only.
+  let numeric_coefficients = |e: &Expr| {
+    matches!(
+      &eval("CoefficientList", vec![e.clone(), x.clone()]),
+      Some(Expr::List(c)) if c.iter().all(|c| matches!(c, Expr::Integer(_))
+        || matches!(c, Expr::FunctionCall { name, .. } if name == "Rational"))
+    )
+  };
+  if !numeric_coefficients(num_expr) || !numeric_coefficients(den_expr) {
+    return None;
+  }
+  let degree = |e: &Expr| match eval("Exponent", vec![e.clone(), x.clone()]) {
+    Some(Expr::Integer(n)) if n >= 0 => Some(n as usize),
+    _ => None,
+  };
+  let d = |e: &Expr| eval("D", vec![e.clone(), x.clone()]);
+  let den = eval("Expand", vec![den_expr.clone()])?;
+  let q1 = eval("PolynomialGCD", vec![den.clone(), d(&den)?])?;
+  let m = degree(&q1)?;
+  if m == 0 {
+    return None;
+  }
+  let quotient = eval(
+    "PolynomialQuotient",
+    vec![num_expr.clone(), den.clone(), x.clone()],
+  )?;
+  let rem = eval(
+    "PolynomialRemainder",
+    vec![num_expr.clone(), den.clone(), x.clone()],
+  )?;
+  let q2 = eval(
+    "PolynomialQuotient",
+    vec![den.clone(), q1.clone(), x.clone()],
+  )?;
+  let h = eval(
+    "PolynomialQuotient",
+    vec![times2(d(&q1)?, q2.clone()), q1.clone(), x.clone()],
+  )?;
+  let n = degree(&q2)?;
+  let unknown = |prefix: &str, i: usize| {
+    Expr::Identifier(format!("{var}$hermite{prefix}{i}"))
+  };
+  let poly = |prefix: &str, len: usize| {
+    plus(
+      (0..len)
+        .map(|i| {
+          times2(
+            unknown(prefix, i),
+            pow2(x.clone(), Expr::Integer(i as i128)),
+          )
+        })
+        .collect(),
+    )
+  };
+  let p1 = poly("c", m);
+  let p2 = poly("d", n);
+  let residual = minus2(
+    rem,
+    plus(vec![
+      times2(d(&p1)?, q2.clone()),
+      neg1(times2(p1.clone(), h)),
+      times2(p2.clone(), q1.clone()),
+    ]),
+  );
+  let coefficient_list = eval(
+    "CoefficientList",
+    vec![eval("Expand", vec![residual])?, x.clone()],
+  )?;
+  let Expr::List(coefficients) = &coefficient_list else {
+    return None;
+  };
+  let equations: Vec<Expr> = coefficients
+    .iter()
+    .map(|c| call("Equal", vec![c.clone(), Expr::Integer(0)]))
+    .collect();
+  let unknowns: Vec<Expr> = (0..m)
+    .map(|i| unknown("c", i))
+    .chain((0..n).map(|j| unknown("d", j)))
+    .collect();
+  let solved = eval(
+    "Solve",
+    vec![Expr::List(equations.into()), Expr::List(unknowns.into())],
+  )?;
+  let Expr::List(solutions) = &solved else {
+    return None;
+  };
+  let [solution] = solutions.as_slice() else {
+    return None;
+  };
+  let apply = |e: Expr| eval("ReplaceAll", vec![e, solution.clone()]);
+  // Factored, as wolframscript writes it: `(t*(5 + 3*t^2))/(8*(1 + t^2)^2)`.
+  let rational = eval("Factor", vec![apply(div2(p1, q1))?])?;
+  let rest = eval("Together", vec![apply(div2(p2, q2))?])?;
+  let prefix = format!("{var}$hermite");
+  let unresolved = |e: &Expr| {
+    let mut found = false;
+    rewrite_subexprs(e, &mut |sub| {
+      if matches!(sub, Expr::Identifier(name) if name.starts_with(&prefix)) {
+        found = true;
+      }
+      Some(None)
+    });
+    found
+  };
+  if unresolved(&rational) || unresolved(&rest) {
+    return None;
+  }
+  let mut parts = vec![rational];
+  if !matches!(quotient, Expr::Integer(0)) {
+    parts.push(integrate(&quotient, var)?);
+  }
+  if !matches!(rest, Expr::Integer(0)) {
+    parts.push(integrate(&rest, var)?);
+  }
+  crate::evaluator::evaluate_expr_to_expr(&plus(parts)).ok()
+}
+
+fn try_integrate_rational_by_factors(
+  num_expr: &Expr,
+  den_expr: &Expr,
+  var: &str,
+) -> Option<Expr> {
   use crate::functions::polynomial_ast::{
     coeffs_to_expr, expand_and_combine, extract_poly_coeffs,
   };
@@ -8757,6 +9049,57 @@ fn try_remove_factor(expr: &Expr, factor: &Expr) -> Option<Expr> {
     }
     _ => None,
   }
+}
+
+std::thread_local! {
+  // Radicands whose square root an antiderivative was built through by a
+  // substitution (`t = x/Sqrt[q]`, `u = Sqrt[q]`, elliptic, piecewise
+  // constant `(c x^m)^r/x^(m r)`). Such a primitive is only continuous
+  // where `q` keeps its sign, so a definite integral across a zero of `q`
+  // must not use it.
+  static BRANCH_RADICANDS: std::cell::RefCell<Vec<Expr>> =
+    const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Record that the antiderivative being built passes through `Sqrt[q]`.
+fn note_branch_radicand(q: &Expr) {
+  BRANCH_RADICANDS.with(|r| r.borrow_mut().push(q.clone()));
+}
+
+/// Whether the even radicand `q` (`a + b x^2` or `c x^m`) vanishes or
+/// changes sign strictly inside `(lo, hi)`: its sign at the ends and, when
+/// the interval contains it, at 0 (its only extremum) disagree, or it is 0
+/// at 0.
+fn radicand_vanishes_inside(q: &Expr, var: &str, lo: &Expr, hi: &Expr) -> bool {
+  let at = |v: f64| -> Option<f64> {
+    let point = crate::syntax::substitute_variable(q, var, &Expr::Real(v));
+    let value = crate::evaluator::evaluate_expr_to_expr(&point).ok()?;
+    crate::functions::math_ast::try_eval_to_f64(&value)
+  };
+  let bound = |e: &Expr| -> Option<f64> {
+    if is_infinity(e) {
+      Some(1e8)
+    } else if is_negative_infinity(e) {
+      Some(-1e8)
+    } else {
+      crate::functions::math_ast::try_eval_to_f64(e)
+    }
+  };
+  // Unknown bounds or values: no proof of continuity.
+  let (Some(l), Some(h)) = (bound(lo), bound(hi)) else {
+    return true;
+  };
+  let (l, h) = (l.min(h), l.max(h));
+  let mut values = vec![at(l), at(h)];
+  if l < 0.0 && 0.0 < h {
+    values.push(at(0.0));
+  }
+  let Some(values) = values.into_iter().collect::<Option<Vec<f64>>>() else {
+    return true;
+  };
+  let interior_zero = l < 0.0 && 0.0 < h && values[2] == 0.0;
+  interior_zero
+    || values.iter().any(|v| *v > 0.0) && values.iter().any(|v| *v < 0.0)
 }
 
 std::thread_local! {
@@ -9894,7 +10237,641 @@ fn try_integrate_reciprocal_quadratic(expr: &Expr, var: &str) -> Option<Expr> {
   crate::evaluator::evaluate_expr_to_expr(&result).ok()
 }
 
+/// The radicand `q = a + b x^2` (numeric `a`, `b != 0`, no linear term) of
+/// every half-integer power in `expr`, provided they all share it.
+fn sqrt_quadratic_radicand(
+  expr: &Expr,
+  var: &str,
+) -> Option<(Expr, Expr, Expr)> {
+  let mut radicand: Option<Expr> = None;
+  let mut ok = true;
+  rewrite_subexprs(expr, &mut |e| {
+    let power = match e {
+      Expr::FunctionCall { name, args }
+        if name == "Power" && args.len() == 2 =>
+      {
+        Some((&args[0], &args[1]))
+      }
+      Expr::BinaryOp {
+        op: BinaryOperator::Power,
+        left,
+        right,
+      } => Some((left.as_ref(), right.as_ref())),
+      _ => None,
+    };
+    if let Some((base, exponent)) = power
+      && let Expr::FunctionCall { name: r, args: ra } = exponent
+      && r == "Rational"
+      && matches!(ra.as_slice(), [_, Expr::Integer(2)])
+      && contains_var(base, var)
+    {
+      match &radicand {
+        Some(q) if !expr_str_eq(q, base) => ok = false,
+        _ => radicand = Some(base.clone()),
+      }
+      return Some(Some(e.clone()));
+    }
+    Some(None)
+  })?;
+  let q = radicand.filter(|_| ok)?;
+  let rc_expr = crate::functions::polynomial_ast::coefficient_list_ast(&[
+    q.clone(),
+    id_expr(var),
+  ])
+  .ok()?;
+  let Expr::List(rc) = &rc_expr else {
+    return None;
+  };
+  let is_number = |e: &Expr| {
+    matches!(e, Expr::Integer(_))
+      || matches!(e, Expr::FunctionCall { name, .. } if name == "Rational")
+  };
+  if rc.len() != 3
+    || !matches!(&rc[1], Expr::Integer(0))
+    || !is_number(&rc[0])
+    || !is_number(&rc[2])
+    || matches!(&rc[0], Expr::Integer(0))
+  {
+    return None;
+  }
+  Some((q, rc[0].clone(), rc[2].clone()))
+}
+
+/// ∫ k x^(2j) A^(e1) C^(e2) dx for two quadratic radicands
+/// `A = a + b x^2`, `C = c + d x^2` (numeric, no linear term), `j ∈ {0, 1}`
+/// and half-integer exponents ±1/2, in elliptic integrals. With `a, c > 0`
+/// and `x = Sin[θ]/Sqrt[-b/a]`:
+///   ∫ dx/(Sqrt[A] Sqrt[C]) = EllipticF[ArcSin[Sqrt[-b/a] x], m]/(Sqrt[-b] Sqrt[c]),
+///   ∫ Sqrt[C]/Sqrt[A] dx   = Sqrt[c] EllipticE[ArcSin[Sqrt[-b/a] x], m]/Sqrt[-b],
+/// `m = a d/(b c)`, and `x^2/(Sqrt[A] Sqrt[C]) = (Sqrt[C]/Sqrt[A] -
+/// c/(Sqrt[A] Sqrt[C]))/d`. A negative constant term is made positive by
+/// the piecewise-constant factor `Sqrt[A]/Sqrt[-A]`. When both radicals
+/// can play `A`, the one giving `|m| <= 1` is taken, then the one with
+/// `b < 0`, as wolframscript does.
+fn try_integrate_elliptic_radical_pair(expr: &Expr, var: &str) -> Option<Expr> {
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+  let x = id_expr(var);
+  let rational = |e: &Expr| -> Option<(i128, i128)> {
+    crate::functions::math_ast::expr_to_rational(e)
+  };
+  // Collect the radical factors and the rest.
+  let mut radicals: Vec<(Expr, i128)> = Vec::new(); // (radicand, 2*exponent)
+  let mut rest: Vec<Expr> = Vec::new();
+  for f in flatten_times_factors(expr) {
+    let power = match &f {
+      Expr::FunctionCall { name, args }
+        if name == "Power" && args.len() == 2 =>
+      {
+        Some((args[0].clone(), args[1].clone()))
+      }
+      Expr::BinaryOp {
+        op: BinaryOperator::Power,
+        left,
+        right,
+      } => Some((*left.clone(), *right.clone())),
+      _ => None,
+    };
+    if let Some((base, exponent)) = power
+      && contains_var(&base, var)
+      && let Some((p, 2)) = rational(&exponent)
+      && (p == 1 || p == -1)
+    {
+      radicals.push((base, p));
+    } else {
+      rest.push(f);
+    }
+  }
+  let [(q1, e1), (q2, e2)] = radicals.as_slice() else {
+    return None;
+  };
+  if expr_str_eq(q1, q2) {
+    return None;
+  }
+  let coefficients = |q: &Expr| -> Option<((i128, i128), (i128, i128))> {
+    let list = crate::functions::polynomial_ast::coefficient_list_ast(&[
+      q.clone(),
+      x.clone(),
+    ])
+    .ok()?;
+    let Expr::List(c) = &list else {
+      return None;
+    };
+    if c.len() != 3 || !matches!(&c[1], Expr::Integer(0)) {
+      return None;
+    }
+    let (a, b) = (rational(&c[0])?, rational(&c[2])?);
+    (a.0 != 0 && b.0 != 0).then_some((a, b))
+  };
+  let (c1, c2) = (coefficients(q1)?, coefficients(q2)?);
+  note_branch_radicand(q1);
+  note_branch_radicand(q2);
+  // The remaining factor: k or k x^2.
+  let rest = eval(times(rest))?;
+  let x2_coefficient =
+    eval(div2(rest.clone(), pow2(x.clone(), Expr::Integer(2))))?;
+  let (k, has_x2) = if !contains_var(&rest, var) {
+    (rest, false)
+  } else if !contains_var(&x2_coefficient, var) {
+    (x2_coefficient, true)
+  } else {
+    return None;
+  };
+  let num =
+    |r: (i128, i128)| crate::functions::math_ast::make_rational(r.0, r.1);
+  // Orient: `a_side` is the radical in the ArcSin argument.
+  let orientations: Vec<(
+    (Expr, (i128, i128), (i128, i128)),
+    (Expr, (i128, i128), (i128, i128)),
+  )> = match (*e1, *e2, has_x2) {
+    (-1, -1, _) => vec![
+      ((q1.clone(), c1.0, c1.1), (q2.clone(), c2.0, c2.1)),
+      ((q2.clone(), c2.0, c2.1), (q1.clone(), c1.0, c1.1)),
+    ],
+    (1, -1, false) => {
+      vec![((q2.clone(), c2.0, c2.1), (q1.clone(), c1.0, c1.1))]
+    }
+    (-1, 1, false) => {
+      vec![((q1.clone(), c1.0, c1.1), (q2.clone(), c2.0, c2.1))]
+    }
+    _ => return None,
+  };
+  let m_of = |(a, b): ((i128, i128), (i128, i128)),
+              (c, d): ((i128, i128), (i128, i128))| {
+    // a d/(b c), as a float for choosing the orientation.
+    let f = |r: (i128, i128)| r.0 as f64 / r.1 as f64;
+    (f(a).abs() * f(d)) / (f(b) * f(c).abs())
+  };
+  let ((qa, a, b), (qc, c, d)) =
+    orientations
+      .into_iter()
+      .min_by_key(|((_, a, b), (_, c, d))| {
+        let m = m_of((*a, *b), (*c, *d));
+        (m.abs() > 1.0, b.0 > 0)
+      })?;
+  // Make both constant terms positive: Sqrt[q] = Sqrt[q]/Sqrt[-q] Sqrt[-q].
+  let e_a = if expr_str_eq(&qa, q1) { *e1 } else { *e2 };
+  let e_c = if expr_str_eq(&qc, q1) { *e1 } else { *e2 };
+  let flipped_a = a.0 < 0;
+  let flipped_c = c.0 < 0;
+  let negate = |r: (i128, i128)| (-r.0, r.1);
+  let (a, b) = if flipped_a {
+    (negate(a), negate(b))
+  } else {
+    (a, b)
+  };
+  let (c, d) = if flipped_c {
+    (negate(c), negate(d))
+  } else {
+    (c, d)
+  };
+  let (a, b, c, d) = (num(a), num(b), num(c), num(d));
+  let phi = call1(
+    "ArcSin",
+    times2(make_sqrt(div2(neg1(b.clone()), a.clone())), x.clone()),
+  );
+  let m = div2(times2(a.clone(), d.clone()), times2(b.clone(), c.clone()));
+  let sqrt_neg_b = make_sqrt(neg1(b.clone()));
+  let ratio = |q: &Expr, exponent: i128| {
+    let r = div2(make_sqrt(q.clone()), make_sqrt(neg1(q.clone())));
+    if exponent > 0 {
+      r
+    } else {
+      pow2(r, Expr::Integer(-1))
+    }
+  };
+  let mut factor = k;
+  if flipped_a {
+    factor = times2(factor, ratio(&qa, e_a));
+  }
+  let elliptic_f = call("EllipticF", vec![phi.clone(), m.clone()]);
+  let elliptic_e = call("EllipticE", vec![phi, m]);
+  let primitive = match (e_a, e_c, has_x2) {
+    (-1, -1, false) => {
+      if flipped_c {
+        factor = times2(factor, ratio(&qc, e_c));
+      }
+      div2(elliptic_f, times2(sqrt_neg_b, make_sqrt(c)))
+    }
+    // (E - c F)/d with the shared prefactor Sqrt[c]/Sqrt[-b] taken out.
+    (-1, -1, true) => {
+      if flipped_c {
+        factor = times2(factor, ratio(&qc, e_c));
+      }
+      div2(
+        times2(make_sqrt(c), minus2(elliptic_e, elliptic_f)),
+        times2(d, sqrt_neg_b),
+      )
+    }
+    // A flipped numerator radical absorbs the 1/Sqrt[-b]:
+    // `Sqrt[-1 + 3*x^2]/Sqrt[3 - 9*x^2]`.
+    (-1, 1, false) => {
+      if flipped_c {
+        let merged = crate::evaluator::evaluate_function_call_ast(
+          "Expand",
+          &[times2(neg1(b.clone()), neg1(qc.clone()))],
+        )
+        .ok()?;
+        factor = times2(factor, div2(make_sqrt(qc.clone()), make_sqrt(merged)));
+        times2(make_sqrt(c), elliptic_e)
+      } else {
+        div2(times2(make_sqrt(c), elliptic_e), sqrt_neg_b)
+      }
+    }
+    _ => return None,
+  };
+  eval(times2(factor, primitive))
+}
+
+/// ∫ (c x^m)^r f(x) dx for a constant `c` and a non-integer `r`, with the
+/// piecewise-constant `(c x^m)^r/x^(m r)` taken out of the integral, the
+/// form wolframscript writes:
+/// `(Sqrt[a*x^4]*(x*Sqrt[1 + x^2] - ArcTanh[x/Sqrt[1 + x^2]]))/(2*x^2)`.
+fn try_integrate_monomial_radical(expr: &Expr, var: &str) -> Option<Expr> {
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+  let x = id_expr(var);
+  let factors = flatten_times_factors(expr);
+  let (index, base, r) = factors.iter().enumerate().find_map(|(i, f)| {
+    let (base, r) = match f {
+      Expr::FunctionCall { name, args } if name == "Power" && args.len() == 2 => {
+        (&args[0], &args[1])
+      }
+      Expr::BinaryOp {
+        op: BinaryOperator::Power,
+        left,
+        right,
+      } => (left.as_ref(), right.as_ref()),
+      _ => return None,
+    };
+    let fractional = matches!(r, Expr::FunctionCall { name, .. } if name == "Rational");
+    let is_times = matches!(base, Expr::FunctionCall { name, .. } if name == "Times")
+      || match_pure_power_of_var(base, var).is_some();
+    (fractional && is_times && contains_var(base, var))
+      .then(|| (i, base.clone(), r.clone()))
+  })?;
+  let Expr::Integer(m) = eval(call("Exponent", vec![base.clone(), x.clone()]))?
+  else {
+    return None;
+  };
+  let c = eval(div2(base.clone(), pow2(x.clone(), Expr::Integer(m))))?;
+  // A linear base (`(-p)^(3/2)`) is left to
+  // `try_integrate_monomial_times_negative_power`, which merges the powers.
+  if m.abs() < 2 || contains_var(&c, var) {
+    return None;
+  }
+  note_branch_radicand(&base);
+  let mr = eval(times2(Expr::Integer(m), r.clone()))?;
+  let constant_factor =
+    div2(factors[index].clone(), pow2(x.clone(), mr.clone()));
+  let mut rest: Vec<Expr> = factors
+    .iter()
+    .enumerate()
+    .filter(|(i, _)| *i != index)
+    .map(|(_, f)| f.clone())
+    .collect();
+  rest.push(pow2(x, mr));
+  let rest = eval(times(rest))?;
+  let primitive = integrate(&rest, var)?;
+  let primitive =
+    crate::evaluator::evaluate_expr_to_expr(&simplify(primitive)).ok()?;
+  eval(times2(constant_factor, primitive))
+}
+
+/// ∫ f dx with `u = Sqrt[q]`, `q = a + b x^2`, for an integrand `f` with
+/// `h = f Sqrt[q]/x` even in `x`: `x dx/Sqrt[q] = du/b` and
+/// `x^2 = (u^2 - a)/b`, so the integral is `∫ h(u)/b du`. Covers
+/// transcendental functions of the radical, e.g.
+/// `∫ x Log[1 + Sqrt[1 - x^2]]/Sqrt[1 - x^2] dx`. Purely algebraic
+/// integrands are left to [`try_integrate_rational_times_sqrt_quadratic`].
+fn try_integrate_sqrt_quadratic_u_substitution(
+  expr: &Expr,
+  var: &str,
+) -> Option<Expr> {
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+  let (q, a, b) = sqrt_quadratic_radicand(expr, var)?;
+  note_branch_radicand(&q);
+  let x = id_expr(var);
+  let sqrt_q = make_sqrt(q.clone());
+  let h = eval(div2(times2(expr.clone(), sqrt_q.clone()), x.clone()))?;
+  let mirrored = eval(crate::syntax::substitute_variable(
+    &h,
+    var,
+    &neg1(x.clone()),
+  ))?;
+  if !expr_str_eq(&h, &mirrored) {
+    return None;
+  }
+  let u_name = format!("{var}$u");
+  let u = id_expr(&u_name);
+  let in_u = replace_sqrt_powers(&h, &q, &u)?;
+  let x_of_u = make_sqrt(div2(
+    minus2(pow2(u.clone(), Expr::Integer(2)), a),
+    b.clone(),
+  ));
+  let integrand = eval(div2(
+    crate::syntax::substitute_variable(&in_u, var, &x_of_u),
+    b,
+  ))?;
+  // Only even powers of x may remain, which the substitution turns into
+  // polynomials in u: a leftover radical in u means h was not even.
+  if contains_var(&integrand, var)
+    || sqrt_quadratic_radicand(&integrand, &u_name).is_some()
+  {
+    return None;
+  }
+  let primitive = integrate(&integrand, &u_name)?;
+  let result = eval(crate::syntax::substitute_variable(
+    &primitive, &u_name, &sqrt_q,
+  ))?;
+  (!contains_var(&result, &u_name)).then_some(result)
+}
+
+/// `expr` with every power `q^(k/2)` (and `Sqrt[q]`) written `s^k`.
+fn replace_sqrt_powers(expr: &Expr, q: &Expr, s: &Expr) -> Option<Expr> {
+  rewrite_subexprs(expr, &mut |e| {
+    let power = match e {
+      Expr::FunctionCall { name, args }
+        if name == "Power" && args.len() == 2 =>
+      {
+        Some((&args[0], &args[1]))
+      }
+      Expr::BinaryOp {
+        op: BinaryOperator::Power,
+        left,
+        right,
+      } => Some((left.as_ref(), right.as_ref())),
+      _ => None,
+    };
+    if let Some((base, exponent)) = power
+      && expr_str_eq(base, q)
+      && let Expr::FunctionCall { name, args } = exponent
+      && name == "Rational"
+      && let [Expr::Integer(k), Expr::Integer(2)] = args.as_slice()
+    {
+      return Some(Some(pow2(s.clone(), Expr::Integer(*k))));
+    }
+    if let Expr::FunctionCall { name, args } = e
+      && name == "Sqrt"
+      && args.len() == 1
+      && expr_str_eq(&args[0], q)
+    {
+      return Some(Some(s.clone()));
+    }
+    Some(None)
+  })
+}
+
+/// `expr`, an algebraic expression in `var` and `Sqrt[q]` that is in fact a
+/// rational function of `var`, written as one: every `q^(k/2)` becomes `s^k`,
+/// and after `Together` the numerator and denominator are reduced modulo
+/// `s^2 - q`. `None` if `s` does not drop out.
+fn rational_part_over_sqrt(expr: &Expr, q: &Expr, var: &str) -> Option<Expr> {
+  let eval = |name: &str, args: Vec<Expr>| {
+    crate::evaluator::evaluate_function_call_ast(name, &args).ok()
+  };
+  let s_name = format!("{var}$s");
+  let s = id_expr(&s_name);
+  let replaced = replace_sqrt_powers(expr, q, &s)?;
+  let together = eval(
+    "Together",
+    vec![crate::evaluator::evaluate_expr_to_expr(&replaced).ok()?],
+  )?;
+  let modulus = minus2(pow2(s.clone(), Expr::Integer(2)), q.clone());
+  let reduce = |e: Expr| {
+    eval(
+      "PolynomialRemainder",
+      vec![eval("Expand", vec![e])?, modulus.clone(), s.clone()],
+    )
+  };
+  let numerator = reduce(eval("Numerator", vec![together.clone()])?)?;
+  let denominator = reduce(eval("Denominator", vec![together])?)?;
+  // (n0 + n1 s)/(d0 + d1 s) = (n0 + n1 s)(d0 - d1 s)/(d0^2 - d1^2 q).
+  let part = |e: &Expr, k: i128| {
+    eval("Coefficient", vec![e.clone(), s.clone(), Expr::Integer(k)])
+  };
+  let (n0, n1) = (part(&numerator, 0)?, part(&numerator, 1)?);
+  let (d0, d1) = (part(&denominator, 0)?, part(&denominator, 1)?);
+  let rationalized_numerator = eval(
+    "Expand",
+    vec![minus2(
+      times2(n0.clone(), d0.clone()),
+      times(vec![n1.clone(), d1.clone(), q.clone()]),
+    )],
+  )?;
+  let odd = eval(
+    "Expand",
+    vec![minus2(times2(n1, d0.clone()), times2(n0, d1.clone()))],
+  )?;
+  if !matches!(odd, Expr::Integer(0)) {
+    return None;
+  }
+  let rationalized_denominator = eval(
+    "Expand",
+    vec![minus2(
+      pow2(d0, Expr::Integer(2)),
+      times2(pow2(d1, Expr::Integer(2)), q.clone()),
+    )],
+  )?;
+  if contains_var(&rationalized_numerator, &s_name)
+    || contains_var(&rationalized_denominator, &s_name)
+  {
+    return None;
+  }
+  // `Cancel` keeps wolframscript's signs (`1/(1 - x)`), but its GCD gives
+  // up on large coefficients, where `Factor` still reduces the quotient.
+  let quotient = div2(rationalized_numerator, rationalized_denominator);
+  let canceled = eval("Cancel", vec![quotient.clone()])?;
+  let factored = eval("Factor", vec![quotient])?;
+  let size = |e: &Expr| match eval("LeafCount", vec![e.clone()]) {
+    Some(Expr::Integer(n)) => n,
+    _ => i128::MAX,
+  };
+  Some(if size(&factored) < size(&canceled) {
+    factored
+  } else {
+    canceled
+  })
+}
+
+/// ∫ R(x) q^(n/2) dx for a rational function `R` with rational coefficients
+/// and an odd `n`, where `q = a + b x^2`. Writing the integrand as
+/// `g(x)/Sqrt[q]` with `g` rational, `g = P/Q` is brought over the even
+/// denominator `Q(x) Q(-x)` and split into even and odd parts:
+///   ∫ E(x^2)/Sqrt[q] dx      — `t = x/Sqrt[q]`: `x^2 = a t^2/(1 - b t^2)`,
+///                               `dx/Sqrt[q] = dt/(1 - b t^2)`;
+///   ∫ x O(x^2)/Sqrt[q] dx    — `u = Sqrt[q]`: `x^2 = (u^2 - a)/b`,
+///                               `x dx/Sqrt[q] = du/b`.
+/// Both are rational integrals; their primitives are substituted back.
+fn try_integrate_rational_times_sqrt_quadratic(
+  expr: &Expr,
+  var: &str,
+) -> Option<Expr> {
+  use crate::functions::polynomial_ast::is_polynomial;
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).ok();
+  let (q, a, b) = sqrt_quadratic_radicand(expr, var)?;
+  note_branch_radicand(&q);
+  let x = id_expr(var);
+  let sqrt_q = make_sqrt(q.clone());
+  let g = eval(call1("Together", times2(expr.clone(), sqrt_q.clone())))?;
+  let p = eval(call1("Numerator", g.clone()))?;
+  let d = eval(call1("Denominator", g))?;
+  if !is_polynomial(&p, var)
+    || !is_polynomial(&d, var)
+    || !contains_var(&d, var) && !contains_var(&p, var)
+  {
+    return None;
+  }
+  let coefficients = |e: &Expr| -> Option<Vec<Expr>> {
+    let c_expr = crate::functions::polynomial_ast::coefficient_list_ast(&[
+      e.clone(),
+      x.clone(),
+    ])
+    .ok()?;
+    let Expr::List(c) = &c_expr else {
+      return None;
+    };
+    // Rational-number coefficients only, so the rational integrals below
+    // have exact integer-coefficient forms.
+    c.iter()
+      .all(|c| {
+        matches!(c, Expr::Integer(_))
+          || matches!(c, Expr::FunctionCall { name, .. } if name == "Rational")
+      })
+      .then(|| c.to_vec())
+  };
+  // Bring the denominator to an even polynomial.
+  let d_neg = eval(crate::syntax::substitute_variable(
+    &d,
+    var,
+    &neg1(x.clone()),
+  ))?;
+  let (num, den) = if expr_str_eq(
+    &eval(call1("Expand", d_neg.clone()))?,
+    &eval(call1("Expand", d.clone()))?,
+  ) {
+    (p, d)
+  } else {
+    (
+      eval(call1("Expand", times2(p, d_neg.clone())))?,
+      eval(call1("Expand", times2(d, d_neg)))?,
+    )
+  };
+  let num_c = coefficients(&num)?;
+  let den_c = coefficients(&den)?;
+  // y-polynomials (y = x^2) from the even / odd coefficient positions.
+  let y = Expr::Identifier(format!("{var}$y"));
+  let from_positions = |c: &[Expr], start: usize| -> Expr {
+    plus(
+      c.iter()
+        .enumerate()
+        .skip(start)
+        .step_by(2)
+        .map(|(i, ci)| {
+          times2(ci.clone(), pow2(y.clone(), Expr::Integer((i / 2) as i128)))
+        })
+        .collect(),
+    )
+  };
+  let even_num = eval(from_positions(&num_c, 0))?;
+  let odd_num = eval(from_positions(&num_c, 1))?;
+  let den_y = eval(from_positions(&den_c, 0))?;
+  let y_name = format!("{var}$y");
+  let mut parts = Vec::new();
+  if !matches!(even_num, Expr::Integer(0)) {
+    let t_name = format!("{var}$t");
+    let t = id_expr(&t_name);
+    let t2 = pow2(t.clone(), Expr::Integer(2));
+    let one_minus = minus2(Expr::Integer(1), times2(b.clone(), t2.clone()));
+    let y_of_t = div2(times2(a.clone(), t2), one_minus.clone());
+    let integrand = div2(div2(even_num, den_y.clone()), one_minus);
+    let integrand = eval(call1(
+      "Together",
+      crate::syntax::substitute_variable(&integrand, &y_name, &y_of_t),
+    ))?;
+    let primitive = integrate(&integrand, &t_name)?;
+    parts.push(crate::syntax::substitute_variable(
+      &primitive,
+      &t_name,
+      &div2(x.clone(), sqrt_q.clone()),
+    ));
+  }
+  if !matches!(odd_num, Expr::Integer(0)) {
+    let u_name = format!("{var}$u");
+    let u = id_expr(&u_name);
+    let y_of_u = div2(
+      minus2(pow2(u.clone(), Expr::Integer(2)), a.clone()),
+      b.clone(),
+    );
+    let integrand = div2(div2(odd_num, den_y), b.clone());
+    let integrand = eval(call1(
+      "Together",
+      crate::syntax::substitute_variable(&integrand, &y_name, &y_of_u),
+    ))?;
+    let primitive = integrate(&integrand, &u_name)?;
+    parts.push(crate::syntax::substitute_variable(
+      &primitive, &u_name, &sqrt_q,
+    ));
+  }
+  let result = eval(plus(parts))?;
+  if contains_var(&result, &format!("{var}$t"))
+    || contains_var(&result, &format!("{var}$u"))
+  {
+    return None;
+  }
+  // The algebraic terms are `Sqrt[q]` times a rational function; the
+  // back-substitution leaves that rational function nested, so it is
+  // collected over one denominator: `(x*Sqrt[1 - x^2])/(1 + x^2)`.
+  fn is_algebraic(e: &Expr) -> bool {
+    match e {
+      Expr::FunctionCall { name, args } => {
+        matches!(
+          name.as_str(),
+          "Plus" | "Times" | "Power" | "Rational" | "Sqrt"
+        ) && args.iter().all(is_algebraic)
+      }
+      Expr::BinaryOp { left, right, .. } => {
+        is_algebraic(left) && is_algebraic(right)
+      }
+      Expr::UnaryOp { operand, .. } => is_algebraic(operand),
+      Expr::Integer(_) | Expr::BigInteger(_) | Expr::Identifier(_) => true,
+      _ => false,
+    }
+  }
+  let (algebraic, transcendental): (Vec<Expr>, Vec<Expr>) =
+    crate::functions::polynomial_ast::collect_additive_terms(&eval(call1(
+      "Expand",
+      result.clone(),
+    ))?)
+    .into_iter()
+    .partition(|t| contains_var(t, var) && is_algebraic(t));
+  if algebraic.is_empty() {
+    return Some(result);
+  }
+  let Some(rational) =
+    rational_part_over_sqrt(&div2(plus(algebraic), sqrt_q.clone()), &q, var)
+  else {
+    return Some(result);
+  };
+  let mut terms = vec![times2(sqrt_q, rational)];
+  terms.extend(transcendental);
+  eval(plus(terms)).or(Some(result))
+}
+
 fn integrate(expr: &Expr, var: &str) -> Option<Expr> {
+  integrate_by_rules(expr, var)
+    .or_else(|| try_integrate_through_sqrt_quadratic(expr, var))
+}
+
+/// ∫ R(x) (a + b x^2)^(n/2) dx for a rational `R`, then
+/// ∫ x G(x^2, Sqrt[a + b x^2])/Sqrt[a + b x^2] dx for a transcendental `G`.
+fn try_integrate_through_sqrt_quadratic(
+  expr: &Expr,
+  var: &str,
+) -> Option<Expr> {
+  try_integrate_rational_times_sqrt_quadratic(expr, var)
+    .or_else(|| try_integrate_sqrt_quadratic_u_substitution(expr, var))
+}
+
+fn integrate_by_rules(expr: &Expr, var: &str) -> Option<Expr> {
   // `c/(a x + b)` with an integer content shared by c, a and b is cancelled
   // first, as Wolfram does: `2/(6 + 4 x)` integrates to `Log[3 + 2 x]/2`,
   // while `1/(6 + 4 x)` keeps `Log[6 + 4 x]/4`.
@@ -9963,6 +10940,17 @@ fn integrate(expr: &Expr, var: &str) -> Option<Expr> {
 
   // ∫ p(x)/Sqrt[a + b x^2] dx for polynomial p.
   if let Some(result) = try_integrate_poly_over_sqrt_quadratic(expr, var) {
+    return Some(result);
+  }
+
+  // ∫ (c x^m)^r f(x) dx = (c x^m)^r/x^(m r) ∫ x^(m r) f(x) dx: the factor
+  // in front is piecewise constant (`Sqrt[a x^4]/x^2`).
+  if let Some(result) = try_integrate_monomial_radical(expr, var) {
+    return Some(result);
+  }
+
+  // Products of two different quadratic radicals: EllipticF / EllipticE.
+  if let Some(result) = try_integrate_elliptic_radical_pair(expr, var) {
     return Some(result);
   }
 
@@ -11052,6 +12040,13 @@ fn integrate(expr: &Expr, var: &str) -> Option<Expr> {
                 };
                 times2(const_expr, usub_result)
               };
+              return Some(result);
+            }
+            // Substitutions through a quadratic radical, ahead of the
+            // integration by parts they would otherwise recurse into.
+            if let Some(result) =
+              try_integrate_through_sqrt_quadratic(expr, var)
+            {
               return Some(result);
             }
             // Fall through to integration by parts
