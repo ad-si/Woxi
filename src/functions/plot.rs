@@ -14147,7 +14147,24 @@ fn inject_legend(
         row_w += if row_w > 0.0 { entry_spacing + w } else { *w };
         rows.last_mut().unwrap().push(i);
       }
-      let legend_height = rows.len() as f64 * line_height + legend_padding;
+      // A row is as high as its tallest (most-lined) entry.
+      let row_heights: Vec<f64> = rows
+        .iter()
+        .map(|row| {
+          row
+            .iter()
+            .map(|&i| {
+              legend_entry_height(
+                opts,
+                &opts.plot_legends[i],
+                line_height,
+                font_size,
+              )
+            })
+            .fold(line_height, f64::max)
+        })
+        .collect();
+      let legend_height = row_heights.iter().sum::<f64>() + legend_padding;
 
       let new_vb_h = vb_h + legend_height;
 
@@ -14196,7 +14213,8 @@ fn inject_legend(
         let first_row_y = legend_y;
 
         for (row_idx, row) in rows.iter().enumerate() {
-          let legend_y = first_row_y + row_idx as f64 * line_height;
+          let legend_y =
+            first_row_y + row_heights[..row_idx].iter().sum::<f64>();
           // Center each legend row within the viewBox width
           let total_w: f64 = row.iter().map(|&i| entry_widths[i]).sum::<f64>()
             + entry_spacing * (row.len().max(1) - 1) as f64;
@@ -14298,8 +14316,15 @@ fn inject_legend(
       // Insert legend elements before </svg>
       if let Some(insert_pos) = buf.rfind("</svg>") {
         let mut legend_svg = String::new();
-        let n = opts.plot_legends.len();
-        let legend_total_h = (n as f64 + title_rows) * line_height;
+        // Each entry is one row high, plus a line pitch for every further
+        // line of its label.
+        let entry_heights: Vec<f64> = opts
+          .plot_legends
+          .iter()
+          .map(|label| legend_entry_height(opts, label, line_height, font_size))
+          .collect();
+        let legend_total_h =
+          title_rows * line_height + entry_heights.iter().sum::<f64>();
         let (legend_x, legend_y0) = match opts.legend_position {
           LegendPosition::Left => {
             (legend_padding * 0.5, (vb_h - legend_total_h) / 2.0)
@@ -14347,11 +14372,11 @@ fn inject_legend(
             crate::functions::graphics::box_string_to_svg_scaled(title, sf),
           ));
         }
+        let mut entry_top = legend_y0 + title_rows * line_height;
         for (i, label) in opts.plot_legends.iter().enumerate() {
           let si = opts.legend_series.get(i).copied().unwrap_or(i);
-          let y = legend_y0
-            + (i as f64 + title_rows) * line_height
-            + line_height * 0.5;
+          let y = entry_top + line_height * 0.5;
+          entry_top += entry_heights[i];
           legend_svg.push_str(&legend_swatch_svg(
             opts, i, si, legend_x, y, swatch_len, dash_scale,
           ));
@@ -14372,7 +14397,11 @@ fn legend_label_width(opts: &PlotOptions, label: &str, font_size: f64) -> f64 {
   if let Some((_, w, _)) = crate::functions::graphics::legend_picture(label) {
     return w * font_size / 14.0;
   }
-  let text = crate::functions::graphics::box_string_visible_len(label) as f64
+  let text = label
+    .split('\n')
+    .map(crate::functions::graphics::box_string_visible_len)
+    .max()
+    .unwrap_or(0) as f64
     * font_size
     * 0.55;
   if opts.legend_placeholders {
@@ -14380,6 +14409,34 @@ fn legend_label_width(opts: &PlotOptions, label: &str, font_size: f64) -> f64 {
   } else {
     text
   }
+}
+
+/// The distance between the baselines of a multi-line legend label's lines,
+/// as a multiple of the legend font size.
+const LEGEND_LINE_PITCH: f64 = 1.15;
+
+/// How many lines a legend entry's label spans: a label text holding
+/// newlines (`"rate\n(no limit)"`) is set one line under the other.
+fn legend_label_line_count(opts: &PlotOptions, label: &str) -> usize {
+  if opts.legend_placeholders
+    || crate::functions::graphics::legend_picture(label).is_some()
+  {
+    1
+  } else {
+    label.split('\n').count()
+  }
+}
+
+/// The height a legend entry takes up: one `line_height` row, plus a line
+/// pitch for each further line of its label.
+fn legend_entry_height(
+  opts: &PlotOptions,
+  label: &str,
+  line_height: f64,
+  font_size: f64,
+) -> f64 {
+  let extra = legend_label_line_count(opts, label) - 1;
+  line_height + extra as f64 * font_size * LEGEND_LINE_PITCH
 }
 
 /// A legend entry's label, starting at `x` and centered vertically on `y`:
@@ -14421,15 +14478,37 @@ fn legend_label_svg(
     );
   }
   // Legend entries are typeset in TraditionalForm.
-  let markup =
-    if label.starts_with(crate::functions::graphics::STYLED_LABEL_MARKER) {
+  let marker = crate::functions::graphics::STYLED_LABEL_MARKER;
+  let styled = label.starts_with(marker);
+  let line_markup = |line: &str| {
+    if styled {
       crate::functions::graphics::box_string_to_svg_scaled(
-        label,
+        line,
         RESOLUTION_SCALE as f64,
       )
     } else {
-      crate::functions::graphics::traditional_box_string_to_svg(label)
-    };
+      crate::functions::graphics::traditional_box_string_to_svg(line)
+    }
+  };
+  // Further lines of a label holding newlines go below the first one,
+  // which lines up with the entry's swatch. Each line is typeset on its
+  // own (a styled label's lines each keep the styling marker).
+  let markup = if legend_label_line_count(opts, label) > 1 {
+    let lines: Vec<String> = label
+      .trim_start_matches(marker)
+      .split('\n')
+      .map(|line| {
+        if styled {
+          line_markup(&format!("{marker}{line}"))
+        } else {
+          line_markup(line)
+        }
+      })
+      .collect();
+    join_label_lines(&lines, x, font_size * LEGEND_LINE_PITCH)
+  } else {
+    line_markup(label)
+  };
   format!(
     "<text x=\"{x:.1}\" y=\"{text_y:.1}\" \
      font-family=\"sans-serif\" font-size=\"{font_size:.0}\" \
