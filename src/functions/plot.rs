@@ -8127,25 +8127,39 @@ fn generate_svg_with_options(
               let in_view = |&(x, y): &(f64, f64)| {
                 marker_in_view(x, y, (x_min, x_max), (y_min, y_max))
               };
+              // Within the range the curve is clipped to, up to the
+              // floating-point noise the clipper tolerates as well.
+              let in_plot_range = |&(x, y): &(f64, f64)| {
+                let within = |v: f64, lo: f64, hi: f64| {
+                  let (lo, hi) = (lo.min(hi), lo.max(hi));
+                  let pad = (hi - lo) * 1e-9;
+                  v >= lo - pad && v <= hi + pad
+                };
+                within(x, x_min, x_max) && within(y, clip_min, clip_max)
+              };
+              let mesh_dot = |pos| crate::functions::plot_mesh::MeshDot {
+                pos,
+                func: 0,
+                style: None,
+              };
               let dots: Vec<crate::functions::plot_mesh::MeshDot> = match &opts.mesh {
-                Mesh::All | Mesh::Full => {
-                  let src: &[(f64, f64)] = match opts.mesh {
-                    Mesh::Full => opts
-                      .mesh_full_points
-                      .get(series_idx)
-                      .or_else(|| opts.data_points.get(series_idx))
-                      .map(|v| v.as_slice())
-                      .unwrap_or(points),
-                    _ => points,
-                  };
+                // Every point of the drawn curve: a curve leaving the plot
+                // range is marked where it is cut off at the edge, while
+                // the points beyond the range are not drawn at all (they
+                // would otherwise be pinned to the edge at their own x).
+                Mesh::All => segments.iter().flatten().copied().map(mesh_dot).collect(),
+                Mesh::Full => {
+                  let src: &[(f64, f64)] = opts
+                    .mesh_full_points
+                    .get(series_idx)
+                    .or_else(|| opts.data_points.get(series_idx))
+                    .map(|v| v.as_slice())
+                    .unwrap_or(points);
                   src
                     .iter()
-                    .filter(|p| in_view(p))
-                    .map(|&pos| crate::functions::plot_mesh::MeshDot {
-                      pos,
-                      func: 0,
-                      style: None,
-                    })
+                    .filter(|p| in_plot_range(p))
+                    .copied()
+                    .map(mesh_dot)
                     .collect()
                 }
                 _ => curve_mesh
