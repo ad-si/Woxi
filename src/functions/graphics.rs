@@ -16592,6 +16592,25 @@ fn markup_max_font_size(markup: &str) -> Option<f64> {
 /// the axes' tick labels — the same ticks [`render_frame`] and
 /// [`render_axes`] draw — the frame and axes labels, and the title band.
 #[allow(clippy::too_many_arguments)]
+/// The size of one `PlotLabel` line: its largest glyphs, at least the
+/// title font `base`.
+fn plot_label_line_size(line: &str, base: f64) -> f64 {
+  markup_max_font_size(line).map_or(base, |size| size.max(base))
+}
+
+/// Height of the band a (possibly multi-line) `PlotLabel` takes above the
+/// drawing. Each line takes the room of its own font size, so a larger
+/// heading line (`Column[{Style["legend", 16], "a", "b"}]`) does not make
+/// the smaller lines below it take the heading's room too.
+fn plot_label_block_height(lines: &[String], base: f64) -> f64 {
+  use crate::functions::plot_padding::{line_height, line_pitch};
+  let mut sizes = lines.iter().map(|l| plot_label_line_size(l, base));
+  match sizes.next() {
+    Some(first) => line_height(first) + sizes.map(line_pitch).sum::<f64>(),
+    None => 0.0,
+  }
+}
+
 fn graphics_decorations(
   bb: &BBox,
   axes: (bool, bool),
@@ -16601,8 +16620,7 @@ fn graphics_decorations(
   frame_label: Option<&(String, String, String, String)>,
   rotate_label: bool,
   axes_label: Option<&(String, String)>,
-  title_lines: usize,
-  title_font: f64,
+  title_height: f64,
   label_font: f64,
   axes_label_font: f64,
   tick_font: f64,
@@ -16673,7 +16691,7 @@ fn graphics_decorations(
     bb.y_min
   });
   let mut d = Decorations {
-    title: block_height(title_lines, title_font),
+    title: title_height,
     ..Default::default()
   };
   if let Some((modes, lists)) = frame {
@@ -21605,11 +21623,9 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     .unwrap_or(TICK_FONT);
   // The axes labels take the `AxesStyle` size, else the `LabelStyle` one.
   let axes_label_font = axes_font.or(label_font.size).unwrap_or(LABEL_FONT);
-  let title_font = plot_label
-    .iter()
-    .flatten()
-    .filter_map(|l| markup_max_font_size(l))
-    .fold(label_font.size.unwrap_or(TITLE_FONT), f64::max);
+  let title_height = plot_label.as_deref().map_or(0.0, |lines| {
+    plot_label_block_height(lines, label_font.size.unwrap_or(TITLE_FONT))
+  });
   // Under the frame of a plot an axis is drawn only where it runs strictly
   // inside the plot's unpadded range.
   let drawn_axes = match plot_interior.filter(|_| frame) {
@@ -21635,8 +21651,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     frame_label.as_ref(),
     rotate_label,
     axes_label.as_ref(),
-    plot_label.as_ref().map_or(0, Vec::len),
-    title_font,
+    title_height,
     if frame {
       frame_label_font
     } else {
@@ -21998,11 +22013,11 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // shrinks to fit instead of being clipped at both edges.
     let title_size =
       fit_title_font(lines, label_font.size.unwrap_or(TITLE_FONT), total_width);
-    // The baseline sits one ascent of the title's largest glyphs down.
+    // The first baseline sits one ascent of that line's largest glyphs
+    // down, and each further line one pitch of its own size below the last.
     let glyph_size = lines
-      .iter()
-      .filter_map(|l| markup_max_font_size(l))
-      .fold(title_size, f64::max);
+      .first()
+      .map_or(title_size, |l| plot_label_line_size(l, title_size));
     let title_attrs = label_font.attrs();
     let title_family = label_font.family_attr();
     // The band at the top of the picture, above the padding.
@@ -22046,7 +22061,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       } else {
         svg.push_str(&format!(
           "<tspan x=\"{tx:.1}\" dy=\"{:.2}\">{}</tspan>",
-          line_pitch(title_size),
+          line_pitch(plot_label_line_size(line, title_size)),
           tspan_line(line)
         ));
       }
@@ -79236,8 +79251,7 @@ mod review_layout_tests {
       None,
       true,
       None,
-      0,
-      TITLE_FONT,
+      0.0,
       LABEL_FONT,
       LABEL_FONT,
       TICK_FONT,

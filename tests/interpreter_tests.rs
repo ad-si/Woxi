@@ -6132,6 +6132,36 @@ font-size=\"90%\">i</tspan>"
   }
 
   #[test]
+  fn test_plot_label_larger_heading_line_does_not_enlarge_the_others() {
+    // A `Column` title with one larger line takes that line's extra room
+    // only, not the larger size for every line, so a drawing squeezed by
+    // its height keeps the rest of the picture.
+    let drawing_top = |label: &str| -> f64 {
+      clear_state();
+      let svg = interpret(&format!(
+        "ExportString[Graphics[Rectangle[], PlotLabel -> {label}, \
+         PlotRange -> {{{{-4, 4}}, {{-4, 4}}}}, ImageSize -> {{550, 420}}], \
+         \"SVG\"]"
+      ))
+      .unwrap();
+      let start = svg.find("<g transform=\"translate(").unwrap() + 22;
+      let end = start + svg[start..].find(')').unwrap();
+      let (_, y) = svg[start..end].split_once(',').unwrap();
+      y.parse().unwrap()
+    };
+    let plain = drawing_top("Column[{\"a\", \"b\", \"c\", \"d\"}]");
+    let heading =
+      drawing_top("Column[{Style[\"a\", 16], \"b\", \"c\", \"d\"}]");
+    // One line grows from 12 to 16 points: Arial's line height is
+    // 2288/2048 em, so the band grows by 4 * 2288/2048 points.
+    let growth = 4.0 * 2288.0 / 2048.0;
+    assert!(
+      (heading - plain - growth).abs() < 0.05,
+      "plain {plain}, heading {heading}"
+    );
+  }
+
+  #[test]
   fn test_framed_boxes_as_frame_box_with_options() {
     clear_state();
     assert_eq!(
