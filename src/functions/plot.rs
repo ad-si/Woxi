@@ -17605,13 +17605,16 @@ pub(crate) fn closed_range(range: Option<(f64, f64)>) -> Option<(f64, f64)> {
   range.filter(|(lo, hi)| !lo.is_nan() && !hi.is_nan())
 }
 
-/// An explicit `PlotRange` side whose two ends coincide (`{0, 0}`) spans
-/// nothing; the Wolfram Language shows one unit on either side of that
-/// value instead (verified against a FrontEnd-saved raster of a plot
-/// whose computed `{-max, max}` range collapsed to `{0, 0}`).
+/// An explicit `PlotRange` side whose two ends coincide (`{c, c}`) spans
+/// nothing; the Wolfram Language widens it by `|c|` on either side, so it
+/// runs from 0 to `2 c` (the same span a constant `Plot[c, ...]` gets), and
+/// by one unit on either side of 0 for `{0, 0}`. Verified against
+/// FrontEnd-saved rasters: a computed `{-max, max}` range that collapsed to
+/// `{0, 0}` shows -1 to 1, and `PlotRange -> {n, n}` shows 0 to `2 n`.
 pub(crate) fn widen_degenerate_range((lo, hi): (f64, f64)) -> (f64, f64) {
   if lo == hi && lo.is_finite() {
-    (lo - 1.0, hi + 1.0)
+    let half = if lo == 0.0 { 1.0 } else { lo.abs() };
+    (lo - half, hi + half)
   } else {
     (lo, hi)
   }
