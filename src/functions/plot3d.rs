@@ -9638,7 +9638,61 @@ enum Primitive3D {
     /// triangle shares) is drawn in its `EdgeForm`, as Wolfram outlines a
     /// `BSplineSurface`. Curved solids and tubes draw no rim.
     outlined: bool,
+    /// Surfaces sharing a group are one surface split by style (the
+    /// patches of a `ColorFunction`-colored plot): their corners are lit
+    /// with normals averaged across all of them, so the surface shades
+    /// smoothly over the patch borders.
+    group: Option<u32>,
   },
+}
+
+/// The corner normals of each grouped `Surface3D` (keyed by its address),
+/// averaged over all the surfaces of its group: the patches of one
+/// surface split by style shade as one smooth surface across their
+/// borders instead of each by its own facets there.
+fn surface_group_normals(
+  prims: &[Primitive3D],
+) -> std::collections::HashMap<*const Primitive3D, Vec<[[f64; 3]; 3]>> {
+  let mut groups: std::collections::HashMap<u32, Vec<&Primitive3D>> =
+    std::collections::HashMap::new();
+  for prim in prims {
+    if let Primitive3D::Surface3D {
+      group: Some(g),
+      smooth: true,
+      ..
+    } = prim
+    {
+      groups.entry(*g).or_default().push(prim);
+    }
+  }
+  let mut out = std::collections::HashMap::new();
+  for members in groups.into_values() {
+    let all: Vec<[Point3D; 3]> = members
+      .iter()
+      .flat_map(|p| match p {
+        Primitive3D::Surface3D { tris, .. } => {
+          tris.iter().map(|&(a, b, c)| [a, b, c]).collect()
+        }
+        _ => Vec::new(),
+      })
+      .collect();
+    let mut normals =
+      crate::functions::smooth_shading::vertex_normals(&all).into_iter();
+    for prim in members {
+      if let Primitive3D::Surface3D { tris, .. } = prim {
+        let own: Vec<_> = normals.by_ref().take(tris.len()).collect();
+        out.insert(std::ptr::from_ref(prim), own);
+      }
+    }
+  }
+  out
+}
+
+/// A fresh id for `Primitive3D::Surface3D::group`.
+fn next_surface_group() -> u32 {
+  static NEXT: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(0);
+  NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Try to apply a 3D style directive (color or Opacity). Returns true if consumed.
@@ -11509,6 +11563,7 @@ fn transform_primitive3d(prim: &mut Primitive3D, xf: &Affine3) {
       // curved solids, whose facet cuts must stay invisible.
       smooth: !matches!(prim, Primitive3D::Cuboid { .. }),
       outlined: matches!(prim, Primitive3D::Surface3D { outlined: true, .. }),
+      group: None,
     };
     return;
   }
@@ -12771,6 +12826,7 @@ fn collect_3d_primitives_styled(
               style: style.clone(),
               smooth: true,
               outlined: false,
+              group: None,
             });
           }
         }
@@ -12990,6 +13046,7 @@ fn collect_3d_primitives_styled(
                     style: band_style,
                     smooth: true,
                     outlined: false,
+                    group: None,
                   });
                 }
               } else if !tris.is_empty() {
@@ -12998,6 +13055,7 @@ fn collect_3d_primitives_styled(
                   style: style.clone(),
                   smooth: true,
                   outlined: false,
+                  group: None,
                 });
               }
             }
@@ -13031,6 +13089,7 @@ fn collect_3d_primitives_styled(
             style: style.clone(),
             smooth: true,
             outlined: false,
+            group: None,
           });
         }
         // `BSplineCurve[{p1, …}, opts…]` draws the spline its control
@@ -13053,6 +13112,7 @@ fn collect_3d_primitives_styled(
               style: style.clone(),
               smooth: true,
               outlined: true,
+              group: None,
             });
           }
         }
@@ -13118,15 +13178,28 @@ fn collect_3d_primitives_styled(
             // taken for the inner side showing past the silhouette and
             // drawn dark. Its differently styled patches (`MeshShading`
             // bands) are judged together.
-            let all: Vec<[Point3D; 3]> = surfaces
+            // Its facets are first wound alike across shared edges: a
+            // surface sampled over more than one turn (the polar angle of
+            // a `SphericalPlot3D` over `0 .. 2 π`) comes back over itself
+            // wound the other way.
+            let mut all: Vec<[Point3D; 3]> = surfaces
               .values()
               .flat_map(|(_, tris)| tris.iter().map(|&(a, b, c)| [a, b, c]))
               .collect();
+            let flips = crate::functions::smooth_shading::coherent_flips(&all);
+            for (t, &flip) in all.iter_mut().zip(&flips) {
+              if flip {
+                t.swap(1, 2);
+              }
+            }
             let turn_over =
               crate::functions::smooth_shading::wound_inward(&all);
+            // Patches of one surface in different styles are lit together.
+            let group = (surfaces.len() > 1).then(next_surface_group);
+            let mut flips = flips.into_iter();
             for (_, (style, mut tris)) in surfaces {
-              if turn_over {
-                for (_, b, c) in &mut tris {
+              for (_, b, c) in &mut tris {
+                if flips.next().unwrap_or(false) != turn_over {
                   std::mem::swap(b, c);
                 }
               }
@@ -13135,6 +13208,7 @@ fn collect_3d_primitives_styled(
                 style,
                 smooth: true,
                 outlined: false,
+                group,
               });
             }
             *style = saved;
@@ -13800,6 +13874,7 @@ fn collect_raster3d(
           style: voxel_style,
           smooth: false,
           outlined: false,
+          group: None,
         });
       }
     }
@@ -13894,6 +13969,7 @@ fn collect_opaque_raster3d_faces(
             style: voxel_style,
             smooth: false,
             outlined: false,
+            group: None,
           });
         }
       }
@@ -16470,6 +16546,7 @@ fn perspective_warp(
             style: primitive_style(&prim).clone(),
             smooth: true,
             outlined: false,
+            group: None,
           });
         }
         if let Some(Primitive3D::Line3D { segments, style }) = rims {
@@ -16512,6 +16589,7 @@ fn perspective_warp(
         style,
         smooth,
         outlined,
+        group,
       } => {
         let tris: Vec<(Point3D, Point3D, Point3D)> = tris
           .iter()
@@ -16523,6 +16601,7 @@ fn perspective_warp(
             style,
             smooth,
             outlined,
+            group,
           });
         }
       }
@@ -17494,17 +17573,21 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         cut_rims.push(rims);
       }
       let style = primitive_style(prim).clone();
-      let (smooth, outlined) = match prim {
+      let (smooth, outlined, group) = match prim {
         Primitive3D::Surface3D {
-          smooth, outlined, ..
-        } => (*smooth, *outlined),
-        _ => (true, false),
+          smooth,
+          outlined,
+          group,
+          ..
+        } => (*smooth, *outlined, *group),
+        _ => (true, false, None),
       };
       *prim = Primitive3D::Surface3D {
         tris: clipped,
         style,
         smooth,
         outlined,
+        group,
       };
     }
     prims.retain(
@@ -17819,6 +17902,7 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   drop_covered_duplicate_solids(&mut prims);
   let hidden_faces = hidden_cuboid_faces(&prims);
   let occluders = solid_occluders(&prims);
+  let group_normals = surface_group_normals(&prims);
 
   for prim in &prims {
     // Per-triangle edge flags for a polygon with holes; the ordinary
@@ -17937,6 +18021,7 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           style,
           smooth,
           outlined,
+          ..
         } => {
           // A Raster3D voxel is a box, so only its own edges are outlined.
           if !*smooth {
@@ -18221,6 +18306,23 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           Primitive3D::Cone { p1, p2, radius, .. } => {
             Some(Box::new(round_solid_normal(*p1, *p2, *radius, true)))
           }
+          // One patch of a surface split by style: its corners take the
+          // normals averaged over the whole surface.
+          Primitive3D::Surface3D { .. } => group_normals
+            .get(&std::ptr::from_ref(prim))
+            .filter(|normals| normals.len() == tris.len())
+            .map(|normals| {
+              let normals = normals.clone();
+              let corners = tris.clone();
+              Box::new(move |i: usize, p: Point3D, face, _| {
+                let (a, b, c) = corners[i];
+                let k = [a, b, c]
+                  .iter()
+                  .position(|q| q.x == p.x && q.y == p.y && q.z == p.z);
+                k.map_or(face, |k| normals[i][k])
+              })
+                as Box<crate::functions::smooth_shading::ExactNormalFn>
+            }),
           _ => None,
         };
         // The corners are lit with every facet wound outward: which side
@@ -32483,5 +32585,123 @@ mod cylinder_sides_tests {
       assert!((MIN_CYLINDER_SIDES..=CYLINDER_SIDES).contains(&sides));
       last = sides;
     }
+  }
+}
+
+#[cfg(test)]
+mod surface_patch_tests {
+  use super::*;
+
+  /// A bumpy closed surface (as `SphericalPlot3D` samples it with the
+  /// polar angle over `0 .. 2 π`) whose second half comes back wound the
+  /// other way, split into two differently colored patches.
+  fn mixed_winding_complex() -> String {
+    let (nt, np) = (16, 12);
+    let at = |i: usize, j: usize| {
+      let t = std::f64::consts::TAU * i as f64 / nt as f64;
+      let p = std::f64::consts::PI * j as f64 / np as f64;
+      let r = 1.0 + 0.2 * (4.0 * t).sin() * (2.0 * p).sin();
+      [r * t.sin() * p.cos(), r * t.sin() * p.sin(), r * t.cos()]
+    };
+    let index = |i: usize, j: usize| i * (np + 1) + j + 1;
+    let mut points = Vec::new();
+    for i in 0..=nt {
+      for j in 0..=np {
+        let [x, y, z] = at(i, j);
+        points.push(format!("{{{x:.12}, {y:.12}, {z:.12}}}"));
+      }
+    }
+    let (mut first, mut second) = (Vec::new(), Vec::new());
+    for i in 0..nt {
+      for j in 0..np {
+        let cell = format!(
+          "{{{}, {}, {}, {}}}",
+          index(i, j),
+          index(i + 1, j),
+          index(i + 1, j + 1),
+          index(i, j + 1)
+        );
+        if i < nt / 2 {
+          first.push(cell);
+        } else {
+          second.push(cell);
+        }
+      }
+    }
+    format!(
+      "GraphicsComplex[{{{}}}, {{EdgeForm[], {{RGBColor[1, 0, 0], \
+       Polygon[{{{}}}]}}, {{RGBColor[0, 0, 1], Polygon[{{{}}}]}}}}]",
+      points.join(", "),
+      first.join(", "),
+      second.join(", ")
+    )
+  }
+
+  fn collect(code: &str) -> Vec<Primitive3D> {
+    let expr = crate::syntax::string_to_expr(code).unwrap();
+    let expr = evaluate_expr_to_expr(&expr).unwrap();
+    let mut prims = Vec::new();
+    collect_3d_primitives(&expr, &mut StyleState3D::default(), &mut prims);
+    prims
+  }
+
+  /// The patches come out wound alike (outward, as a whole), so the
+  /// facets of the half sampled backward are not lit from behind.
+  #[test]
+  fn patches_of_a_surface_are_wound_coherently() {
+    let prims = collect(&mixed_winding_complex());
+    let all: Vec<[Point3D; 3]> = prims
+      .iter()
+      .flat_map(|p| match p {
+        Primitive3D::Surface3D { tris, .. } => {
+          tris.iter().map(|&(a, b, c)| [a, b, c]).collect()
+        }
+        _ => Vec::new(),
+      })
+      .collect();
+    assert!(!all.is_empty());
+    let flips = crate::functions::smooth_shading::coherent_flips(&all);
+    assert!(flips.iter().all(|f| !f), "patches are wound inconsistently");
+    assert!(!crate::functions::smooth_shading::wound_inward(&all));
+  }
+
+  /// Differently styled patches of one complex share a smoothing group,
+  /// so their corners are lit with normals averaged across the patch
+  /// borders; the normals at a corner on the border agree.
+  #[test]
+  fn patches_of_a_surface_share_corner_normals() {
+    let prims = collect(&mixed_winding_complex());
+    let groups: Vec<Option<u32>> = prims
+      .iter()
+      .filter_map(|p| match p {
+        Primitive3D::Surface3D { group, .. } => Some(*group),
+        _ => None,
+      })
+      .collect();
+    assert_eq!(groups.len(), 2);
+    assert!(groups[0].is_some() && groups[0] == groups[1]);
+    let normals = surface_group_normals(&prims);
+    assert_eq!(normals.len(), 2);
+    // The patches are lit as the one surface they make up: with the
+    // normals of all their triangles taken together.
+    let mut all = Vec::new();
+    let mut grouped = Vec::new();
+    for prim in &prims {
+      if let Primitive3D::Surface3D { tris, .. } = prim {
+        all.extend(tris.iter().map(|&(a, b, c)| [a, b, c]));
+        grouped.extend(normals[&std::ptr::from_ref(prim)].iter().copied());
+      }
+    }
+    let whole = crate::functions::smooth_shading::vertex_normals(&all);
+    assert_eq!(grouped, whole);
+    // Without the grouping, a patch's corners on its border would only
+    // see its own triangles.
+    let Primitive3D::Surface3D { tris, .. } = &prims[0] else {
+      unreachable!()
+    };
+    let alone = crate::functions::smooth_shading::vertex_normals(
+      &tris.iter().map(|&(a, b, c)| [a, b, c]).collect::<Vec<_>>(),
+    );
+    assert_ne!(alone, whole[..alone.len()]);
   }
 }
