@@ -49198,32 +49198,67 @@ fn column_layout_svg(
       col_width
     }
   };
+  // The `Style[…]` layers around a `Button` item (as a `Text[Column[…]]`
+  // pushes its text face onto every item) only restyle its label: the
+  // button under them stretches all the same.
+  fn styled_button(e: &Expr) -> Option<(&[Expr], Vec<&[Expr]>)> {
+    let mut styles = Vec::new();
+    let mut e = e;
+    loop {
+      match e {
+        Expr::FunctionCall { name, args }
+          if name == "Style" && !args.is_empty() =>
+        {
+          styles.push(&args[1..]);
+          e = &args[0];
+        }
+        Expr::FunctionCall { name, args } if name == "Button" => {
+          return Some((args.as_slice(), styles));
+        }
+        _ => return None,
+      }
+    }
+  }
   let cells: Vec<Cell> = cells
     .into_iter()
     .zip(items.iter())
     .enumerate()
-    .map(
-      |(i, (cell, item))| match (&cell, resolve_display_item(item)) {
-        (
-          Cell::Svg { width, .. },
-          Expr::FunctionCall { ref name, ref args },
-        ) if name == "Button"
-          && args.len() >= 2
-          && *width < stretched_width(i)
-          && button_image_size(args).is_none()
-          && !matches!(args[0], Expr::Image { .. })
-          && !matches!(
-            &args[0],
-            Expr::FunctionCall { name: inner, .. }
-              if inner == "Graphics" || inner == "Graphics3D"
-          ) =>
+    .map(|(i, (cell, item))| {
+      let resolved = resolve_display_item(item);
+      match (&cell, styled_button(&resolved)) {
+        (Cell::Svg { width, .. }, Some((args, styles)))
+          if args.len() >= 2
+            && *width < stretched_width(i)
+            && button_image_size(args).is_none()
+            && !matches!(args[0], Expr::Image { .. })
+            && !matches!(
+              &args[0],
+              Expr::FunctionCall { name: inner, .. }
+                if inner == "Graphics" || inner == "Graphics3D"
+            ) =>
         {
           let mut stretched = args.to_vec();
           stretched.push(Expr::Rule {
             pattern: Box::new(Expr::Identifier("ImageSize".to_string())),
             replacement: Box::new(Expr::Real(stretched_width(i))),
           });
-          let svg = button_cell_svg(&stretched);
+          let svg = if styles.is_empty() {
+            button_cell_svg(&stretched)
+          } else {
+            // Wrap the stretched button back in its styles, innermost
+            // first, and draw it as the item was drawn.
+            let restyled = styles.iter().rev().fold(
+              call("Button", stretched.clone()),
+              |b, s| {
+                call(
+                  "Style",
+                  std::iter::once(b).chain(s.iter().cloned()).collect(),
+                )
+              },
+            );
+            nested_layout_svg(&restyled)
+              .unwrap_or_else(|| button_cell_svg(&stretched))
+          };
           let (w, h) = parse_svg_wh(&svg);
           Cell::Svg {
             svg,
@@ -49234,8 +49269,8 @@ fn column_layout_svg(
           }
         }
         _ => cell,
-      },
-    )
+      }
+    })
     .collect();
 
   // Per-row heights
