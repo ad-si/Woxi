@@ -4986,6 +4986,38 @@ mod tests {
   /// then clear the flag — is run until it stops moving its control, as the
   /// front end re-evaluates a `Dynamic` whose tracked variable changed. The
   /// frame shows the settled state, and each rejected move is counted.
+  /// A setter bar of view points mixing numeric, single symbolic and
+  /// corner (`{Left, Top}`) choices draws a different picture for each
+  /// choice; corner choices used to fall back to the default view.
+  #[test]
+  fn view_point_setter_with_corner_choices_changes_the_picture() {
+    let code = r#"Manipulate[
+      Graphics3D[{EdgeForm[], Cuboid[{0, 0, 0}, {4, 1, 1}],
+        Cuboid[{4, 1, 0}, {3, 3, 1}]},
+        ViewPoint -> vp, Axes -> ax, Boxed -> bx],
+      {{vp, {3, -2, 1}, "view"}, {{3, -2, 1} -> "start", Above -> "up",
+        {Left, Top} -> "upper left", {Right, Top} -> "upper right"}},
+      {{ax, None, "axes"}, {None, True}, ControlType -> Checkbox},
+      {{bx, False, "box"}, {False, True}, ControlType -> Checkbox}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    let picture = |s: &ManipulateState| match s.check_render() {
+      Ok(r) => r.graphics.or(r.output_svg).expect("a picture"),
+      Err(e) => panic!("render failed: {e}"),
+    };
+    let mut seen = vec![picture(&state)];
+    for label in ["up", "upper left", "upper right"] {
+      assert!(state.select_discrete(0, label), "choice {label}");
+      if state.request_reeval(0) {
+        state.run_scheduled_reeval();
+      }
+      let drawn = picture(&state);
+      assert!(!seen.contains(&drawn), "{label} repeats an earlier view");
+      seen.push(drawn);
+    }
+  }
+
   #[test]
   fn body_rejecting_a_move_in_steps_runs_until_settled() {
     let code = r#"Manipulate[

@@ -11133,19 +11133,38 @@ fn eval_view_direction(expr: &Expr) -> Option<[f64; 3]> {
 /// displayed box's longest side) the box is seen from, and whether that
 /// point lies at infinity (an orthographic view). Symbolic viewpoints
 /// stand for axis-aligned directions (Wolfram's `Above` is `{0, 0, ∞}`,
-/// etc.). `(None, false)` when the setting is not understood.
+/// etc.). A list of symbolic directions such as `{Left, Top}` names the
+/// corner between them: each direction sets its own coordinate, so
+/// `{Left, Top}` is `{-2, 0, 2}`. `(None, false)` when the setting is not
+/// understood.
 fn parse_view_point(value: &Expr) -> (Option<[f64; 3]>, bool) {
-  let symbolic: Option<[f64; 3]> = match value {
-    Expr::Identifier(s) => match s.as_str() {
-      "Above" | "Top" => Some([0.0, 0.0, 2.0]),
-      "Below" | "Bottom" => Some([0.0, 0.0, -2.0]),
-      "Front" => Some([0.0, -2.0, 0.0]),
-      "Back" => Some([0.0, 2.0, 0.0]),
-      "Left" => Some([-2.0, 0.0, 0.0]),
-      "Right" => Some([2.0, 0.0, 0.0]),
+  fn symbolic_direction(expr: &Expr) -> Option<[f64; 3]> {
+    match expr {
+      Expr::Identifier(s) => match s.as_str() {
+        "Above" | "Top" => Some([0.0, 0.0, 2.0]),
+        "Below" | "Bottom" => Some([0.0, 0.0, -2.0]),
+        "Front" => Some([0.0, -2.0, 0.0]),
+        "Back" => Some([0.0, 2.0, 0.0]),
+        "Left" => Some([-2.0, 0.0, 0.0]),
+        "Right" => Some([2.0, 0.0, 0.0]),
+        _ => None,
+      },
       _ => None,
-    },
-    _ => None,
+    }
+  }
+  let symbolic: Option<[f64; 3]> = match strip_dynamic(value) {
+    Expr::List(items) if !items.is_empty() => {
+      items.iter().try_fold([0.0; 3], |mut acc, item| {
+        let dir = symbolic_direction(item)?;
+        for (a, d) in acc.iter_mut().zip(dir) {
+          if d != 0.0 {
+            *a = d;
+          }
+        }
+        Some(acc)
+      })
+    }
+    other => symbolic_direction(other),
   };
   if symbolic.is_some() {
     return (symbolic, false);

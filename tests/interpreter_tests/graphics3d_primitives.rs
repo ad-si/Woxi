@@ -1474,6 +1474,31 @@ mod plot_range_clipping {
     }
   }
 
+  // A list of symbolic view points names the corner between them: each
+  // direction sets its own coordinate (`{Left, Top}` is `{-2, 0, 2}`),
+  // instead of falling back to the default view point.
+  #[test]
+  fn symbolic_view_point_list_names_a_corner() {
+    let scene = |vp: &str| {
+      svg(&format!(
+        "Graphics3D[{{Cuboid[{{0, 0, 0}}, {{3, 1, 1}}], \
+         Cuboid[{{2, 1, 0}}, {{3, 4, 2}}]}}, ViewPoint -> {vp}]"
+      ))
+    };
+    for (symbolic, numeric) in [
+      ("{Left, Top}", "{-2, 0, 2}"),
+      ("{Right, Top}", "{2, 0, 2}"),
+      ("{Front, Below}", "{0, -2, -2}"),
+      ("{Top, Left, Front}", "{-2, -2, 2}"),
+      ("{Back, Right, Bottom}", "{2, 2, -2}"),
+    ] {
+      let drawn = scene(symbolic);
+      assert_eq!(drawn, scene(numeric), "{symbolic}");
+      assert_ne!(drawn, scene("{1.3, -2.4, 2}"), "{symbolic}");
+    }
+    assert_ne!(scene("{Left, Top}"), scene("{Right, Top}"));
+  }
+
   // `Style[…, Bold, Italic]` on a 3D label reaches the drawn text, as it
   // does in 2D graphics (the slant and weight were dropped).
   #[test]
