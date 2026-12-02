@@ -30659,7 +30659,11 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         svg.lines().filter(|l| l.starts_with("<path")).collect();
       assert_eq!(wedges.len(), 2);
       assert!(wedges[0].contains("fill=\"rgb(0,0,0)\""), "{}", wedges[0]);
-      assert!(wedges[1].contains("fill=\"rgb(255,255,0)\""), "{}", wedges[1]);
+      assert!(
+        wedges[1].contains("fill=\"rgb(255,255,0)\""),
+        "{}",
+        wedges[1]
+      );
     }
 
     /// A named gradient as `ColorFunction` colors the sectors by their
