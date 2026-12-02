@@ -3288,16 +3288,20 @@ pub(crate) fn named_style_appearance(
     "Subsubsection" => (19.0, Some((203, 72, 20))),
     "Text" => (15.0, None),
     "Label" => (9.0, None),
+    // The face of menus and control panels: a `Grid`'s readout set with
+    // `BaseStyle -> "Menu"` is smaller than output text.
+    "Menu" => (12.0, None),
     _ => return None,
   })
 }
 
 /// The font family a named style sets in Wolfram's default stylesheet:
-/// `"Label"` text (a Demonstration's captions and readouts) is set in a
-/// proportional sans-serif face, not the monospace of plain output text.
+/// `"Label"` text (a Demonstration's captions and readouts) and `"Menu"`
+/// text (the face of menus and panels) are set in a proportional sans-serif
+/// face, not the monospace of plain output text.
 fn named_style_font_family(name: &str) -> Option<&'static str> {
   match name {
-    "Label" => Some("sans-serif"),
+    "Label" | "Menu" => Some("sans-serif"),
     _ => None,
   }
 }

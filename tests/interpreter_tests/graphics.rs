@@ -45526,6 +45526,33 @@ mod graphics_grid {
     assert!(tag.contains("fill=\"rgb(202,81,25)\""), "{tag}");
   }
 
+  /// The `"Menu"` stylesheet style (the face of menus and control panels)
+  /// sets text at 12 points in a proportional face, whether it is written
+  /// on the item or as a layout's `BaseStyle`, nested panes included.
+  #[test]
+  fn menu_named_style_sets_small_sans_text() {
+    clear_state();
+    for code in [
+      "Grid[{{Style[\"steps\", \"Menu\"]}}]",
+      "Column[{Style[\"steps\", \"Menu\"], Style[\"more\", \"Menu\"]}]",
+      "Grid[{{\"steps\", \"more\"}}, BaseStyle -> \"Menu\"]",
+      "Grid[{{Pane[Column[{\"steps\", 3, \"\", \"more\"}, Center], \
+       {150, 300}]}}, BaseStyle -> \"Menu\"]",
+    ] {
+      clear_state();
+      let svg = interpret_with_stdout(code).unwrap().graphics.unwrap();
+      let tags: Vec<&str> = svg
+        .match_indices("<text")
+        .map(|(i, _)| &svg[i..i + svg[i..].find('>').unwrap()])
+        .collect();
+      assert!(!tags.is_empty(), "{code}: no text in {svg}");
+      for tag in tags {
+        assert!(tag.contains("font-size=\"12\""), "{code}: {tag}");
+        assert!(!tag.contains("monospace"), "{code}: {tag}");
+      }
+    }
+  }
+
   #[test]
   fn grid_style_bold_and_size() {
     clear_state();
