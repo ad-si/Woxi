@@ -5559,7 +5559,15 @@ mod graphics {
       let svg = export_svg(
         "Graphics[Text[HoldForm[Style[\"f(x)\", Italic] = p], {0, 0}]]",
       );
-      assert!(svg.contains(">f(x) = p</text>"), "{svg}");
+      // The `Style`'s slant reaches its string, and `p` is italic in the
+      // graphic's `TraditionalForm`.
+      assert!(
+        svg.contains(
+          "<tspan font-style=\"italic\">f(x)</tspan> = \
+           <tspan font-style=\"italic\">p</tspan></text>"
+        ),
+        "{svg}"
+      );
       assert!(!svg.contains("&quot;"), "{svg}");
     }
 
@@ -88427,5 +88435,49 @@ mod recorded_button_pauses {
     let started = std::time::Instant::now();
     assert!(woxi::interpret_to_expr("Pause[0.2]").is_ok());
     assert!(started.elapsed() >= std::time::Duration::from_millis(200));
+  }
+}
+
+mod traditional_form_formula_labels {
+  use super::*;
+
+  /// A `Style`d piece inside a `TraditionalForm` formula keeps the
+  /// formula's spaced operators and gets its own slant, color and weight.
+  #[test]
+  fn styled_piece_keeps_spacing_and_style() {
+    let svg = export_svg(
+      r#"Graphics[Text[TraditionalForm[1 - Sin[Style["x", Italic]]]]]"#,
+    );
+    assert!(
+      svg.contains("1 - sin(<tspan font-style=\"italic\">x</tspan>)"),
+      "{svg}"
+    );
+    let svg = export_svg(
+      r#"Graphics[Text[TraditionalForm[a == Style[y, Bold, Red]]]]"#,
+    );
+    assert!(svg.contains(" = <tspan"), "{svg}");
+    assert!(svg.contains("font-weight=\"bold\""), "{svg}");
+    assert!(svg.contains("fill=\"rgb(255,0,0)\""), "{svg}");
+  }
+
+  /// A framed `TraditionalForm` formula inset into a plot's `Epilog` is a
+  /// label in the plot's text font with spaced operators, as in a plain
+  /// `Graphics`, not a monospace picture of its boxes.
+  #[test]
+  fn framed_formula_inset_in_plot_epilog_is_text() {
+    for plot in ["Plot[x, {x, 0, 1}", "PolarPlot[1, {t, 0, 2 Pi}"] {
+      let svg = export_svg(&format!(
+        r#"{plot}, Epilog -> Inset[Framed[Style[TraditionalForm[1 - Sin[2. Style["x", Italic]] == Style["r", Italic]], 13], Background -> LightYellow], {{0.5, 0.5}}]]"#
+      ));
+      assert!(!svg.contains("monospace"), "{plot}: {svg}");
+      assert!(
+        svg.contains(
+          ">1 - sin(2.\u{2009}<tspan font-style=\"italic\">x</tspan>) = \
+           <tspan font-style=\"italic\">r</tspan></text>"
+        ),
+        "{plot}: {svg}"
+      );
+      assert!(svg.contains("fill=\"rgb(255,255,217)\""), "{plot}: {svg}");
+    }
   }
 }

@@ -17798,6 +17798,71 @@ fn traditional_text_runs(content: &Expr) -> Option<Vec<LabelRun>> {
   }
 }
 
+/// Whether `expr` is a `TraditionalForm[…]` formula that typesets on one
+/// line of text (`1 - sin(2. x) = r`), with no fraction, radical or other
+/// stacked material — so a plot's `Inset` can set it as a text label.
+pub(crate) fn is_one_line_traditional_form(expr: &Expr) -> bool {
+  matches!(expr, Expr::FunctionCall { name, args }
+    if name == "TraditionalForm" && args.len() == 1)
+    && traditional_text_runs(expr).is_some()
+}
+
+/// `expr` with a one-line `TraditionalForm[…]` formula inside its `Style`
+/// and `Framed` wrappers spelled as the `Row` of styled strings `Graphics`
+/// sets it as (`1 - sin(2. ` then an italic `x`, …), so a plot label shows
+/// the same spaced operators and italic letters. Anything else is returned
+/// unchanged.
+pub(crate) fn traditional_form_as_text_row(expr: &Expr) -> Expr {
+  match expr {
+    Expr::FunctionCall { name, args }
+      if (is_style_wrapper(name) || name == "Framed") && !args.is_empty() =>
+    {
+      let mut new_args = args.to_vec();
+      new_args[0] = traditional_form_as_text_row(&args[0]);
+      call(name, new_args)
+    }
+    _ if is_one_line_traditional_form(expr) => {
+      let Some(runs) = traditional_text_runs(expr) else {
+        return expr.clone();
+      };
+      let items = runs
+        .into_iter()
+        .filter(|r| !r.text.is_empty())
+        .map(|r| {
+          let mut dirs = Vec::new();
+          if r.italic {
+            dirs.push(Expr::Identifier("Italic".to_string()));
+          }
+          if r.bold {
+            dirs.push(Expr::Identifier("Bold".to_string()));
+          }
+          if let Some((red, green, blue)) = r.color {
+            dirs.push(call(
+              "RGBColor",
+              vec![
+                Expr::Real(f64::from(red)),
+                Expr::Real(f64::from(green)),
+                Expr::Real(f64::from(blue)),
+              ],
+            ));
+          }
+          if let Some(size) = r.size {
+            dirs.push(Expr::Real(size));
+          }
+          let text = Expr::String(r.text);
+          if dirs.is_empty() {
+            text
+          } else {
+            call("Style", std::iter::once(text).chain(dirs).collect())
+          }
+        })
+        .collect::<Vec<_>>();
+      call("Row", vec![Expr::List(items.into())])
+    }
+    _ => expr.clone(),
+  }
+}
+
 /// The runs a `TraditionalForm` box tree sets on one line: one-letter
 /// symbols in italics, a binary `+`/`-` and relations spaced, a comma
 /// followed by a space, scripts as Unicode script characters. `None` for
@@ -17836,6 +17901,15 @@ fn traditional_box_runs(boxes: &Expr) -> Option<Vec<LabelRun>> {
       if matches!(name.as_str(), "FormBox" | "TagBox") && !args.is_empty() =>
     {
       traditional_box_runs(&args[0])
+    }
+    // `StyleBox[boxes, dirs…]` (a `Style["x", Italic]` inside the formula)
+    // sets its boxes with the style's slant, weight, color and size.
+    Expr::FunctionCall { name, args }
+      if name == "StyleBox" && !args.is_empty() =>
+    {
+      let mut runs = traditional_box_runs(&args[0])?;
+      apply_label_style(&mut runs, &args[1..]);
+      Some(runs)
     }
     Expr::FunctionCall { name, args }
       if name == "RowBox" && args.len() == 1 =>
