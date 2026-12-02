@@ -30880,6 +30880,57 @@ mod ndsolve_finite_element_region {
   }
 }
 
+// Sampling one unknown of a large NDSolve system through `x[i][t] /. sol`
+// is the idiom a Demonstration repeats for every unknown, so the rules'
+// replacement values (the interpolations) are never walked.
+#[test]
+fn replace_all_samples_many_ndsolve_unknowns() {
+  assert_eq!(
+    interpret(
+      "sol = NDSolve[Flatten[Table[{x[i]'[t] == -i x[i][t], x[i][0] == 1}, \
+       {i, 1, 40}]], Table[x[i], {i, 40}], {t, 0, 1}]; \
+       Table[Round[10^4 First[x[i][t] /. sol] /. t -> 0.5], {i, 3}]"
+    )
+    .unwrap(),
+    "{6065, 3679, 2231}"
+  );
+}
+
+// Rules that substitute an interpolation still see a held `a - b` as
+// `Plus[a, Times[-1, b]]`, and still rewrite their patterns.
+#[test]
+fn replace_all_with_interpolation_rules_keeps_canonical_forms() {
+  for (input, expected) in [
+    (
+      "Hold[x - y] /. {y -> 2, f -> Interpolation[{1, 4, 9, 16}]}",
+      "Hold[x - 2]",
+    ),
+    (
+      "Hold[x - y] /. {-y -> q, f -> Interpolation[{1, 4, 9, 16}]}",
+      "Hold[x + q]",
+    ),
+    (
+      "Hold[x - y, f] /. {HoldPattern[y] -> 2, f -> g}",
+      "Hold[x - 2, g]",
+    ),
+    (
+      "{1, 2} /. {HoldPattern[2] -> 7, f -> Interpolation[{1, 4, 9, 16}]}",
+      "{1, 7}",
+    ),
+    (
+      "ToString[FullForm[z /. {f -> Interpolation[{1, 4, 9, 16}], \
+       z :> Hold[a - b]}]]",
+      "Hold[Plus[a, Times[-1, b]]]",
+    ),
+    (
+      "({f, 3} /. {f -> Interpolation[{1, 4, 9, 16}], 3 -> 5})[[1]][2.5]",
+      "6.25",
+    ),
+  ] {
+    assert_eq!(interpret(input).unwrap(), expected, "{input}");
+  }
+}
+
 // Integrals through quadratic radicals (#3395). Exact forms are
 // wolframscript-verified; where Woxi's closed form differs from
 // wolframscript's, the result is checked by differentiation.
