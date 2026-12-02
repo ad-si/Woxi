@@ -21,6 +21,15 @@ slow-timeout = { period = "60s", terminate-after = 1 }
 filter = 'test(interface_exchange_manipulate_solves_a_coupled_pde_with_a_shared_flux_condition)'
 slow-timeout = { period = "120s", terminate-after = 1 }
 
+# `plot3d_over_an_eigenfunction_of_a_discretized_region` meshes an annulus,
+# solves its Dirichlet eigensystem with `NDEigensystem` and samples an
+# eigenfunction for `Plot3D`: ~17s standalone in debug builds, so it times
+# out against the default 20s under parallel load on a CI runner. Give it a
+# wider window.
+[[profile.default.overrides]]
+filter = 'test(plot3d_over_an_eigenfunction_of_a_discretized_region)'
+slow-timeout = { period = "60s", terminate-after = 1 }
+
 # `inner_integrate_without_closed_form` nests an `NIntegrate` whose inner
 # integral has no closed form, so the outer integration re-runs the numeric
 # inner one at every sample: ~14s standalone in debug builds, close enough to
