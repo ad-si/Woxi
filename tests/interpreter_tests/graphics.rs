@@ -12752,6 +12752,40 @@ mod plot3d {
         assert!(svg.contains(">20<") && svg.contains(">-20<"));
       }
 
+      /// The automatic vertical range drops outlying heights: a profile
+      /// with a pole is cut off a little below its bulk instead of
+      /// stretching the box down to its deepest sample. `PlotRange -> All`
+      /// keeps every height, and a profile without outliers is untouched.
+      #[test]
+      fn automatic_plot_range_clips_height_outliers() {
+        let z_range = |code: &str| -> (f64, f64) {
+          let out = interpret(&format!(
+            "{{Min[#], Max[#]}} &[Last[PlotRange /. Options[{code}]]]"
+          ))
+          .unwrap();
+          let nums: Vec<f64> = out
+            .trim_matches(|c| c == '{' || c == '}')
+            .split(", ")
+            .map(|v| v.parse().unwrap())
+            .collect();
+          (nums[0], nums[1])
+        };
+        for (profile, sign) in [("-1/t", 1.0), ("1/t", -1.0)] {
+          let (lo, hi) =
+            z_range(&format!("RevolutionPlot3D[{profile}, {{t, 0, 4}}]"));
+          let (deep, shallow) = if sign > 0.0 { (lo, hi) } else { (-hi, -lo) };
+          assert!((-3.5..-2.5).contains(&deep), "{profile}: {lo}, {hi}");
+          assert!((shallow + 0.25).abs() < 1e-9, "{profile}: {lo}, {hi}");
+          let (lo, hi) = z_range(&format!(
+            "RevolutionPlot3D[{profile}, {{t, 0, 4}}, PlotRange -> All]"
+          ));
+          let deep = if sign > 0.0 { lo } else { -hi };
+          assert!(deep < -10.0, "{profile} with All: {lo}, {hi}");
+        }
+        let (lo, hi) = z_range("RevolutionPlot3D[t^2, {t, 0, 2}]");
+        assert!(lo.abs() < 1e-6 && (hi - 4.0).abs() < 1e-6, "{lo}, {hi}");
+      }
+
       #[test]
       fn scalar_function() {
         // Revolve (t, t^4 - t^2) → r=t, z=t^4-t^2

@@ -10686,6 +10686,11 @@ Found by the visual Graphics-Tests comparison; not fixed yet.
   space before each comma, uses non-stretchy braces and tighter boxes.
 - `Inset` of a nested `Graphics` with `Text`: the inner text does not scale
   with the inset.
+- `Inset[Graphics[{PointSize[0.1], Point[{1, 0}]}]]` with no size draws the
+  inset picture at the default 360-point width, so its point is about 1.7×
+  the diameter of the one in a wolframscript snapshot of the same picture
+  inside a 300-point-wide `PolarPlot`. WL's natural size for a sizeless
+  inset `Graphics` is not decoded.
 - `GraphicsGrid[{{g, plot}}]` where `g = Graphics[{Inset[photo, c], …},
   PlotRange -> {{1, 34}, {-32, 1}}, ImageSize -> 250]` and `photo` is a
   250 x 250 `Graphics[Raster[…], ImageSize -> 250]`: the notebook front end
@@ -10920,6 +10925,12 @@ a unit sphere's by 0.5, as in wolframscript. What still differs:
   `BoxRatios -> {2, 2, 1/GoldenRatio}` as wolframscript does, but keeps the
   x/y ratio 1 for a partial sweep (wolframscript: `{2, 1, …}` for
   `θ ∈ [0, π]`).
+- RevolutionPlot3D drops outlying heights from its automatic vertical range
+  with WL's quantile rule (as Plot3D does), but takes the quantiles over its
+  uniform sampling grid, so the cut-off height of a profile with a pole
+  (`-1/t` on `{t, 0, 4}`: about `-3.03`) differs slightly from
+  wolframscript's adaptively sampled one. Heights beyond the range are
+  flattened onto the box face instead of cut away.
 - DensityPlot3D's default `OpacityFunction` (mid values transparent) is
   not reproduced: the voxels stay near opaque.
 - DensityPlot3D (a `Raster3D`) draws its voxels as sharp-edged translucent
