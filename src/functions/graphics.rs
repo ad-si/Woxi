@@ -72512,13 +72512,32 @@ fn display_expr_to_node(
       "Text" if args.len() == 1 => {
         display_expr_to_node(&args[0], bindings, probes, ons)
       }
-      "Panel" | "Framed" | "Deploy" | "Item" | "Pane" | "Labeled"
-        if !args.is_empty() =>
-      {
-        DisplayNode::Panel(Box::new(display_expr_to_node(
-          &args[0], bindings, probes, ons,
-        )))
+      // `Labeled[expr, label]` sets the label beside the content (below it
+      // by default, or on the side a third `Top`/`Left`/`Right` argument
+      // names), with no frame around either.
+      "Labeled" if args.len() >= 2 => {
+        let content = display_expr_to_node(&args[0], bindings, probes, ons);
+        let label = display_expr_to_node(&args[1], bindings, probes, ons);
+        let side = match args.get(2) {
+          Some(Expr::Identifier(s)) => s.as_str(),
+          _ => "Bottom",
+        };
+        match side {
+          "Top" => DisplayNode::Column(vec![label, content]),
+          "Left" => DisplayNode::Row(vec![label, content]),
+          "Right" => DisplayNode::Row(vec![content, label]),
+          _ => DisplayNode::Column(vec![content, label]),
+        }
       }
+      // Wrappers that only lay out or protect their content (`Item`,
+      // `Pane`, `Deploy`, a label-less `Labeled`) draw no frame of their own: the content shows
+      // as if bare.
+      "Deploy" | "Item" | "Pane" | "Labeled" if !args.is_empty() => {
+        display_expr_to_node(&args[0], bindings, probes, ons)
+      }
+      "Panel" | "Framed" if !args.is_empty() => DisplayNode::Panel(Box::new(
+        display_expr_to_node(&args[0], bindings, probes, ons),
+      )),
       "Grid" | "GridBox" | "TableForm" if !args.is_empty() => match &args[0] {
         Expr::List(rows) => {
           let n_cols = rows
