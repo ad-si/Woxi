@@ -10669,7 +10669,7 @@ fn label_holds_traditional_matrix(expr: &Expr) -> bool {
       Expr::FunctionCall { name, args }
         if matches!(
           name.as_str(),
-          "NumberForm" | "ScientificForm" | "EngineeringForm"
+          "NumberForm" | "ScientificForm" | "EngineeringForm" | "HoldForm"
         ) =>
       {
         args.first().is_some_and(is_matrix)
@@ -10678,6 +10678,13 @@ fn label_holds_traditional_matrix(expr: &Expr) -> bool {
     }
   }
   match expr {
+    // `Text[TraditionalForm[…]]` and a `Dynamic` caption item show the
+    // typeset content they wrap.
+    Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "Text" | "Dynamic") && args.len() == 1 =>
+    {
+      label_holds_traditional_matrix(&args[0])
+    }
     Expr::FunctionCall { name, args }
       if name == "TraditionalForm" && args.len() == 1 =>
     {
@@ -11499,7 +11506,8 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
   // graph's `VertexLabels` often are) and a `Tooltip[content, tip]` (whose
   // tip a static picture cannot show) only wrap the content, so the
   // `Style` inside them still applies.
-  let mut content = framed_body;
+  let style_with_form = traditional_form_inside_style(framed_body);
+  let mut content = style_with_form.as_ref().unwrap_or(framed_body);
   let outer_frame = !std::ptr::eq(framed_body, first_arg);
   let mut inner_frame: Option<(Vec<Expr>, Color)> = None;
   let mut style_line_anchor: Option<&'static str> = None;
@@ -27556,6 +27564,16 @@ pub fn expr_to_svg_markup(expr: &Expr) -> String {
         {
           expr_to_svg_markup(&traditionalize_layout_items(&args[0]))
         }
+        // `TraditionalForm[Style["…", opts]]` styles a string that is set in
+        // `TraditionalForm`: the form moves inside the style, so a string
+        // carrying inline `\!\(\*…\)` box code (`"\!\(\*SubscriptBox[…]\)"`)
+        // typesets its boxes at the style's size rather than showing the
+        // box source as literal text.
+        "TraditionalForm"
+          if let Some(styled) = traditional_form_inside_style(expr) =>
+        {
+          expr_to_svg_markup(&styled)
+        }
         "TraditionalForm"
           if args.len() == 1 && !matches!(args[0], Expr::String(_)) =>
         {
@@ -27941,6 +27959,24 @@ pub fn expr_to_svg_markup(expr: &Expr) -> String {
             .join(&format!(" {op} "))
         }
 
+        // The prefix `±a` / `∓a` (`PlusMinus[a]`, `MinusPlus[a]`) is
+        // typeset with its sign character before the operand, bracketing
+        // an operand that binds no tighter than the sign: `±(a + b)`.
+        "PlusMinus" | "MinusPlus" if args.len() == 1 => {
+          let sign = if name == "PlusMinus" {
+            "\u{00B1}"
+          } else {
+            "\u{2213}"
+          };
+          let operand = expr_to_svg_markup(&args[0]);
+          if matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Plus")
+          {
+            format!("{sign}({operand})")
+          } else {
+            format!("{sign}{operand}")
+          }
+        }
+
         // General FunctionCall: name[arg1, arg2, ...]
         _ => {
           let parts: Vec<String> =
@@ -27969,6 +28005,34 @@ pub fn expr_to_svg_markup(expr: &Expr) -> String {
     // ── Everything else → fallback to expr_to_output ──
     _ => svg_escape(&expr_to_output(expr)),
   }
+}
+
+/// `TraditionalForm[Style[x, opts]]` styles content that is set in
+/// `TraditionalForm`, the same as `Style[TraditionalForm[x], opts]`: the
+/// form is moved inside the style, so the style's size and color reach the
+/// typeset content and a string carrying inline `\!\(\*…\)` box code
+/// (`"\!\(\*SubscriptBox[\(τ\), \(max\)]\)"`) typesets its boxes instead
+/// of showing the box source as literal text. `None` for anything else.
+fn traditional_form_inside_style(expr: &Expr) -> Option<Expr> {
+  let Expr::FunctionCall { name, args } = expr else {
+    return None;
+  };
+  if name != "TraditionalForm" || args.len() != 1 {
+    return None;
+  }
+  let Expr::FunctionCall {
+    name: style,
+    args: style_args,
+  } = &args[0]
+  else {
+    return None;
+  };
+  if !is_style_wrapper(style) || style_args.is_empty() {
+    return None;
+  }
+  let mut pushed = style_args.to_vec();
+  pushed[0] = call1("TraditionalForm", style_args[0].clone());
+  Some(call(style, pushed))
 }
 
 /// Whether a `Row` separator is a bare `","`. The front end typesets it
@@ -72308,6 +72372,15 @@ fn display_expr_to_node(
           None if is_graphics_value(&args[0]) => {
             static_leaf_node(expr, bindings)
           }
+          // A caption setting a `TraditionalForm` matrix beside other
+          // items (`Row[{TraditionalForm[HoldForm[{{a, b}, {c, d}}]], " = ",
+          // Dynamic[TraditionalForm[m]]}]`) shows each matrix as a
+          // parenthesized grid, so it is typeset as a picture instead of
+          // being flattened into a line of `{{…}, {…}}` text.
+          None if label_holds_traditional_matrix(&args[0]) => static_leaf_node(
+            &resolve_display_dynamics(expr, bindings),
+            bindings,
+          ),
           None => styled_text_node(expr, bindings),
         }
       }
