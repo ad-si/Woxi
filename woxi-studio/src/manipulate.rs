@@ -789,6 +789,181 @@ pub struct ButtonRegion {
   pub width: f32,
   pub height: f32,
   pub action: String,
+  /// The outlines of what the region draws, in the same pixel coordinates.
+  /// A press counts only inside one of them, so the shape of an
+  /// `EventHandler`-wrapped polygon (e.g. an L or a ring) is clickable
+  /// rather than its whole bounding box, which may cover other shapes.
+  /// Empty when the whole rectangle is pressable.
+  pub shapes: Vec<HitShape>,
+}
+
+/// One drawn element of a [`ButtonRegion`]: the closed (flattened) outlines
+/// of a filled path, or a plain rectangle for anything else (a stroked line,
+/// text, an image).
+#[derive(Debug, Clone, PartialEq)]
+pub enum HitShape {
+  Fill {
+    subpaths: Vec<Vec<(f32, f32)>>,
+    even_odd: bool,
+  },
+  Rect {
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+  },
+}
+
+impl HitShape {
+  fn contains(&self, px: f32, py: f32) -> bool {
+    match self {
+      HitShape::Rect {
+        x,
+        y,
+        width,
+        height,
+      } => px >= *x && px <= x + width && py >= *y && py <= y + height,
+      HitShape::Fill { subpaths, even_odd } => {
+        // Winding number over all subpaths; even-odd counts crossings.
+        let mut winding = 0i32;
+        let mut crossings = 0u32;
+        for poly in subpaths {
+          let n = poly.len();
+          for i in 0..n {
+            let (x0, y0) = poly[i];
+            let (x1, y1) = poly[(i + 1) % n];
+            if (y0 <= py) != (y1 <= py) {
+              let t = (py - y0) / (y1 - y0);
+              if px < x0 + t * (x1 - x0) {
+                crossings += 1;
+                winding += if y1 > y0 { 1 } else { -1 };
+              }
+            }
+          }
+        }
+        if *even_odd {
+          crossings % 2 == 1
+        } else {
+          winding != 0
+        }
+      }
+    }
+  }
+}
+
+impl ButtonRegion {
+  /// Whether a press at `(px, py)` (picture pixels) lands on the region.
+  pub fn contains(&self, px: f32, py: f32) -> bool {
+    let in_box = px >= self.x
+      && px <= self.x + self.width
+      && py >= self.y
+      && py <= self.y + self.height;
+    in_box
+      && (self.shapes.is_empty()
+        || self.shapes.iter().any(|s| s.contains(px, py)))
+  }
+}
+
+/// The region a press at `(px, py)` lands on: the topmost (last drawn) one
+/// whose shape holds the point.
+pub fn button_region_at(
+  regions: &[ButtonRegion],
+  px: f32,
+  py: f32,
+) -> Option<&ButtonRegion> {
+  regions.iter().rev().find(|r| r.contains(px, py))
+}
+
+/// The hit shapes of everything drawn under `node`, in absolute pixels.
+fn hit_shapes_of(node: &resvg::usvg::Node, out: &mut Vec<HitShape>) {
+  use resvg::usvg;
+  use resvg::usvg::tiny_skia_path::PathSegment;
+  let rect_of = |r: usvg::Rect| HitShape::Rect {
+    x: r.x(),
+    y: r.y(),
+    width: r.width(),
+    height: r.height(),
+  };
+  match node {
+    usvg::Node::Group(g) => {
+      for child in g.children() {
+        hit_shapes_of(child, out);
+      }
+    }
+    usvg::Node::Path(p) => {
+      let Some(fill) = p.fill() else {
+        out.push(rect_of(p.abs_bounding_box()));
+        return;
+      };
+      let ts = p.abs_transform();
+      let map = |pt: usvg::tiny_skia_path::Point| {
+        (
+          ts.sx * pt.x + ts.kx * pt.y + ts.tx,
+          ts.ky * pt.x + ts.sy * pt.y + ts.ty,
+        )
+      };
+      let mut subpaths: Vec<Vec<(f32, f32)>> = Vec::new();
+      let mut current: Vec<(f32, f32)> = Vec::new();
+      let mut last = usvg::tiny_skia_path::Point::zero();
+      // Curves are flattened into short chords.
+      const STEPS: usize = 8;
+      for seg in p.data().segments() {
+        match seg {
+          PathSegment::MoveTo(pt) => {
+            if current.len() > 2 {
+              subpaths.push(std::mem::take(&mut current));
+            }
+            current.clear();
+            current.push(map(pt));
+            last = pt;
+          }
+          PathSegment::LineTo(pt) => {
+            current.push(map(pt));
+            last = pt;
+          }
+          PathSegment::QuadTo(c, pt) => {
+            for k in 1..=STEPS {
+              let t = k as f32 / STEPS as f32;
+              let u = 1.0 - t;
+              let q = usvg::tiny_skia_path::Point::from_xy(
+                u * u * last.x + 2.0 * u * t * c.x + t * t * pt.x,
+                u * u * last.y + 2.0 * u * t * c.y + t * t * pt.y,
+              );
+              current.push(map(q));
+            }
+            last = pt;
+          }
+          PathSegment::CubicTo(c1, c2, pt) => {
+            for k in 1..=STEPS {
+              let t = k as f32 / STEPS as f32;
+              let u = 1.0 - t;
+              let (a, b, c, d) =
+                (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
+              let q = usvg::tiny_skia_path::Point::from_xy(
+                a * last.x + b * c1.x + c * c2.x + d * pt.x,
+                a * last.y + b * c1.y + c * c2.y + d * pt.y,
+              );
+              current.push(map(q));
+            }
+            last = pt;
+          }
+          PathSegment::Close => {}
+        }
+      }
+      if current.len() > 2 {
+        subpaths.push(current);
+      }
+      if subpaths.is_empty() {
+        out.push(rect_of(p.abs_bounding_box()));
+      } else {
+        out.push(HitShape::Fill {
+          subpaths,
+          even_odd: fill.rule() == usvg::FillRule::EvenOdd,
+        });
+      }
+    }
+    other => out.push(rect_of(other.abs_bounding_box())),
+  }
 }
 
 /// Find every pressable `Button` cell the renderer marked in `svg` (see
@@ -810,22 +985,26 @@ pub fn button_regions_of(svg: &str) -> Vec<ButtonRegion> {
     for node in group.children() {
       match node {
         usvg::Node::Group(g) => {
-          // An `EventHandler`-wrapped shape: the group's own box is the
+          // An `EventHandler`-wrapped shape: what the group draws is the
           // clickable area.
           if let Some(action) = button_action_from_hit_id(g.id()) {
             let r = g.abs_bounding_box();
+            let mut shapes = Vec::new();
+            hit_shapes_of(node, &mut shapes);
             out.push(ButtonRegion {
               x: r.x(),
               y: r.y(),
               width: r.width(),
               height: r.height(),
               action,
+              shapes,
             });
           } else {
             walk(g, out)
           }
         }
         usvg::Node::Path(p) => {
+          // A `Button` cell's invisible hit rectangle.
           if let Some(action) = button_action_from_hit_id(p.id()) {
             let r = p.abs_bounding_box();
             out.push(ButtonRegion {
@@ -834,6 +1013,7 @@ pub fn button_regions_of(svg: &str) -> Vec<ButtonRegion> {
               width: r.width(),
               height: r.height(),
               action,
+              shapes: Vec::new(),
             });
           }
         }
@@ -2450,6 +2630,20 @@ impl ManipulateState {
   /// Run a `Button[…]` control's action: global side effects persist, and
   /// writes to bound control variables (e.g. `time = 0`) move the
   /// corresponding widgets. Re-renders afterwards.
+  /// Press the `Button` cell or `EventHandler` shape drawn inside the
+  /// picture under the last pointer position (the topmost one whose shape
+  /// holds it), running its action. Returns whether one was pressed.
+  pub fn press_picture_button(&mut self) -> bool {
+    let (px, py) = self.pointer;
+    let Some(action) =
+      button_region_at(&self.button_regions, px, py).map(|r| r.action.clone())
+    else {
+      return false;
+    };
+    self.apply_button_action(&action);
+    true
+  }
+
   /// Run the handler of the picture's `ClickPane` for a click at the last
   /// pointer position, when that position lies inside the pane.
   pub fn apply_pane_click(&mut self) {
@@ -11896,6 +12090,71 @@ mod tests {
       grid(&state),
       "{{1, 1, 1, 1, 1}, {1, 1, 1, 1, 1}, {1, 1, 1, 1, 1}}"
     );
+  }
+
+  /// Clickable `EventHandler` shapes are pressed by their outline, not
+  /// their bounding box: a U-shaped region drawn over a square that sits in
+  /// its gap must leave the square pressable, and a press in the empty part
+  /// of a triangle's box presses nothing.
+  #[test]
+  fn event_handler_shapes_are_pressed_by_their_outline() {
+    let code = r#"Manipulate[
+      Graphics[{
+        EventHandler[Dynamic[{c[[1]], Rectangle[{1, 1.5}, {2, 2.5}]}],
+          {"MouseClicked" :> (c[[1]] = Red)}],
+        EventHandler[Dynamic[{c[[2]], Polygon[{{0, 0}, {3, 0}, {3, 3},
+            {2, 3}, {2, 1}, {1, 1}, {1, 3}, {0, 3}}]}],
+          {"MouseClicked" :> (c[[2]] = Red)}],
+        EventHandler[Dynamic[{c[[3]], Polygon[{{4, 0}, {6, 0}, {4, 3}}]}],
+          {"MouseClicked" :> (c[[3]] = Red)}]},
+        ImageSize -> 300],
+      {{c, Table[White, {3}]}, ControlType -> None}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    assert!(state.error.is_none(), "body failed: {:?}", state.error);
+    assert_eq!(state.button_regions.len(), 3, "one region per shape");
+    // The U's box spans graphics {0, 0}–{3, 3}; map through it.
+    let u = state
+      .button_regions
+      .iter()
+      .find(|r| r.action.contains("c[[2]]"))
+      .expect("the U's region")
+      .clone();
+    let at = |gx: f32, gy: f32| {
+      (u.x + gx / 3.0 * u.width, u.y + (3.0 - gy) / 3.0 * u.height)
+    };
+    let colors = |state: &ManipulateState| {
+      let c = state
+        .state
+        .iter()
+        .find(|(n, _)| n == "c")
+        .map(|(_, v)| v.clone())
+        .unwrap();
+      woxi::interpret(&format!("{c} /. {{White -> 0, Red -> 1}}")).unwrap()
+    };
+
+    // Inside the square, which lies inside the U's box.
+    let (px, py) = at(1.5, 2.0);
+    state.mouse_moved(px, py);
+    assert!(state.press_picture_button(), "the square is pressed");
+    assert_eq!(colors(&state), "{1, 0, 0}");
+
+    // On the U's arm.
+    let (px, py) = at(0.5, 2.5);
+    state.mouse_moved(px, py);
+    assert!(state.press_picture_button(), "the U is pressed");
+    assert_eq!(colors(&state), "{1, 1, 0}");
+
+    // In the triangle's box but outside the triangle.
+    let (px, py) = at(5.5, 2.5);
+    state.mouse_moved(px, py);
+    assert!(!state.press_picture_button(), "nothing is pressed");
+    let (px, py) = at(4.5, 0.5);
+    state.mouse_moved(px, py);
+    assert!(state.press_picture_button(), "the triangle is pressed");
+    assert_eq!(colors(&state), "{1, 1, 1}");
   }
 
   /// `Button[Graphics[…], action]` cells (the shape of a tic-tac-toe style

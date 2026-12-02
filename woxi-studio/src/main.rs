@@ -2322,9 +2322,11 @@ impl WoxiStudio {
           .get_mut(cell_idx)
           .and_then(|e| e.manipulate_state.as_mut())
         {
-          state.apply_pane_click();
-          state.slider_press();
-          state.mouse_down();
+          if !state.press_picture_button() {
+            state.apply_pane_click();
+            state.slider_press();
+            state.mouse_down();
+          }
           // A `ClickPane` handler may `Beep[]` or `EmitSound[…]`.
           if let Some(audio) = state.emitted_sound.take() {
             self.play_emitted_sound(cell_idx, &audio);
@@ -6144,30 +6146,11 @@ fn render_manipulate_widget<'a>(
     {
       svg_widget.into()
     } else {
-      // Pressable `Button` cells drawn inside the picture: overlay a
-      // transparent clickable area on each, running its held action.
+      // Pressable `Button` cells and `EventHandler` shapes drawn inside
+      // the picture are pressed through the pointer (see
+      // `ManipulatePaneClicked`), so a press lands on the shape under it
+      // rather than on whichever overlapping bounding box is on top.
       let mut layers: Vec<Element<'_, Message>> = vec![svg_widget.into()];
-      for region in &state.button_regions {
-        layers.push(
-          container(
-            button(space::Space::new())
-              .width(region.width)
-              .height(region.height)
-              .style(|_, _| button::Style::default())
-              .on_press(Message::ManipulateDisplayAction(
-                cell_idx,
-                region.action.clone(),
-              )),
-          )
-          .padding(iced::Padding {
-            top: region.y,
-            left: region.x,
-            right: 0.0,
-            bottom: 0.0,
-          })
-          .into(),
-        );
-      }
       // The play button of an `Animator` drawn inside the picture: a real
       // button over it starts and pauses the sweep, showing which.
       for region in &state.play_regions {
@@ -6231,6 +6214,7 @@ fn render_manipulate_widget<'a>(
     // `EventHandler` gets the pointer's presses, drags and releases.
     let picture: Element<'_, Message> = if state.click_regions.is_empty()
       && state.slider_regions.is_empty()
+      && state.button_regions.is_empty()
       && state.mouse_region.is_none()
     {
       picture
