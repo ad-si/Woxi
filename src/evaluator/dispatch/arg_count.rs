@@ -35,6 +35,8 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
   match name {
     "Abs" => Some((1, 1)),
     "AbortProtect" => Some((1, 1)),
+    "TimeConstrained" => Some((2, 3)),
+    "MemoryConstrained" => Some((2, 3)),
     "PreemptProtect" => Some((1, 1)),
     "AbsArg" => Some((1, 1)),
     "Accumulate" => Some((1, 1)),
@@ -532,13 +534,13 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "FactorTerms" => Some((1, 2)),
     "FactorTermsList" => Some((1, 2)),
     "Fibonacci" => Some((1, 2)),
-    "FileNameDepth" => Some((1, 2)),
-    "FileNameDrop" => Some((1, 3)),
+    "FileNameDepth" => Some((1, 1)),
+    "FileNameDrop" => Some((1, 2)),
     "FileNameJoin" => Some((1, 2)),
     "FileNames" => Some((0, 3)),
-    "FileNameSplit" => Some((1, 2)),
+    "FileNameSplit" => Some((1, 1)),
     "FileSize" => Some((1, 1)),
-    "FileNameTake" => Some((1, 3)),
+    "FileNameTake" => Some((1, 2)),
     "FilterRules" => Some((2, 2)),
     "Find" => Some((2, 2)),
     "FindArgMax" => Some((2, 2)),
@@ -1738,6 +1740,36 @@ static FUNCTIONS_WITH_OPTIONS: std::sync::LazyLock<
     .collect()
 });
 
+/// Functions that take options yet answer a surplus argument with their
+/// argument-count message (`argt`, `argx`, …) rather than `nonopt`
+/// (found by calling every option-taking function in the table above with
+/// one argument too many in wolframscript).
+const COUNT_BEFORE_OPTIONS: &[&str] = &[
+  "ArcLength",
+  "Area",
+  "ComplexExpand",
+  "DayRange",
+  "DiskMatrix",
+  "Eliminate",
+  "ExpandAll",
+  "FindDivisions",
+  "FindShortestCurve",
+  "GroebnerBasis",
+  "LeapYearQ",
+  "NearestTo",
+  "Perimeter",
+  "ReadLine",
+  "RegionCentroid",
+  "RegionDimension",
+  "RegionDistance",
+  "RegionMeasure",
+  "RegionWithin",
+  "Replace",
+  "ShortestCurveDistance",
+  "SolveAlways",
+  "Volume",
+];
+
 /// Whether the built-in `name` takes options at all.
 pub fn takes_options(name: &str) -> bool {
   FUNCTIONS_WITH_OPTIONS.contains(name)
@@ -1802,6 +1834,27 @@ pub fn check_arg_count(
 
   if n >= min && (max == usize::MAX || n <= max) {
     return None; // arg count is valid
+  }
+
+  // Too many arguments to a function that takes options: wolframscript
+  // reads the surplus as a malformed option and names the last argument
+  // that is not one — `Total[{1}, 1, 2]` is `Total::nonopt`, not
+  // `Total::argt`. A few functions check their count first instead.
+  if n > max
+    && FUNCTIONS_WITH_OPTIONS.contains(name)
+    && !COUNT_BEFORE_OPTIONS.contains(&name)
+    && let Some(culprit) = args.iter().rev().find(|a| !is_option_arg(a))
+  {
+    crate::emit_message(&format!(
+      "{name}::nonopt: Options expected (instead of {}) beyond position \
+       {max} in {}. An option must be a rule or a list of rules.",
+      crate::syntax::format_expr(culprit, crate::syntax::ExprForm::Output),
+      crate::syntax::format_expr(
+        &unevaluated(name, args),
+        crate::syntax::ExprForm::Output
+      ),
+    ));
+    return Some(Ok(unevaluated(name, args)));
   }
 
   // Format the error message following Wolfram Language conventions:

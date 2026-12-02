@@ -1098,6 +1098,7 @@
     - [`LaplaceDistribution`](functions/LaplaceDistribution.md)
     - [`LogNormalDistribution`](functions/LogNormalDistribution.md)
     - [`LogisticDistribution`](functions/LogisticDistribution.md)
+    - [`MemoryConstrained`](functions/MemoryConstrained.md)
     - [`MultinomialDistribution`](functions/MultinomialDistribution.md)
     - [`MultivariatePoissonDistribution`](functions/MultivariatePoissonDistribution.md)
     - [`Names`](functions/Names.md)

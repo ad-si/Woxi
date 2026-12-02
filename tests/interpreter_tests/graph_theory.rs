@@ -10336,6 +10336,112 @@ mod graph_coordinates_3d {
     }
   }
 
+  // A square matrix is the graph's adjacency matrix, as for `GraphPlot`:
+  // a symmetric one draws undirected edges, a nonsymmetric one directed
+  // edges.
+  #[test]
+  fn graph_plot_3d_of_an_adjacency_matrix() {
+    assert_eq!(
+      interpret(
+        "g = GraphPlot3D[{{0, 1, 1}, {1, 0, 0}, {1, 0, 0}}]; \
+         {Cases[g, Tube[e_] :> e, Infinity], \
+         Length[Cases[g, _Sphere, Infinity]]}"
+      )
+      .unwrap(),
+      "{{{{1, 2}, {1, 3}}}, 3}"
+    );
+    assert_eq!(
+      interpret(
+        "g = GraphPlot3D[{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}, \
+         EdgeShapeFunction -> (e[#2] &)]; \
+         ToString[Cases[g, _e, Infinity], InputForm]"
+      )
+      .unwrap(),
+      "{e[DirectedEdge[2, 1]], e[DirectedEdge[3, 2]]}"
+    );
+  }
+
+  // The modern shape options: `VertexShapeFunction -> f` draws vertex `v`
+  // at `p` as `f[p, v, {d, d, d}]` and `EdgeShapeFunction -> f` the edge as
+  // `f[{pu, pv}, edge]` — a rule of an edge list as an `UndirectedEdge` in
+  // vertex order — in place of the spheres and tubes; `None` drops them.
+  // `VertexLabels -> Automatic` labels the vertices. None of them is left
+  // on the `Graphics3D`.
+  #[test]
+  fn graph_plot_3d_shape_functions_and_vertex_labels() {
+    assert_eq!(
+      interpret(
+        "g = GraphPlot3D[{a -> b, c -> b}, EdgeShapeFunction -> (e[#2] &), \
+         VertexShapeFunction -> (v[#2, Length[#3]] &)]; \
+         {ToString[Cases[g, _e, Infinity], InputForm], Cases[g, _v, Infinity], \
+         Length[Cases[g, _Tube | _Sphere, Infinity]], \
+         Options[g, {VertexShapeFunction, EdgeShapeFunction}]}"
+      )
+      .unwrap(),
+      "{{e[UndirectedEdge[a, b]], e[UndirectedEdge[b, c]]}, \
+       {v[a, 3], v[b, 3], v[c, 3]}, 0, {}}"
+    );
+    assert_eq!(
+      interpret(
+        "g = GraphPlot3D[{a -> b, c -> b}, DirectedEdges -> True, \
+         EdgeShapeFunction -> (e[#2] &)]; \
+         ToString[Cases[g, _e, Infinity], InputForm]"
+      )
+      .unwrap(),
+      "{e[DirectedEdge[a, b]], e[DirectedEdge[c, b]]}"
+    );
+    // The default sphere's diameter, 1/20 of the (unit) mean edge length.
+    assert_eq!(
+      interpret(
+        "g = GraphPlot3D[{1 -> 2, 2 -> 3}, \
+         VertexShapeFunction -> (v[#2, #3] &)]; \
+         Cases[g, v[n_, {d_, d_, d_}] :> {n, Round[d, 0.001]}, Infinity]"
+      )
+      .unwrap(),
+      "{{1, 0.05}, {2, 0.05}, {3, 0.05}}"
+    );
+    // A drawing function sees each endpoint where the vertex is drawn.
+    assert_eq!(
+      interpret(
+        "g = GraphPlot3D[{1 -> 2, 2 -> 3}, \
+         EdgeShapeFunction -> (Cylinder[#1, 0.05] &), \
+         VertexShapeFunction -> (Sphere[#1, 0.1] &)]; \
+         c = Cases[g, Cylinder[{p_, q_}, r_] :> {p, q}, Infinity]; \
+         s = Cases[g, Sphere[p_, r_] :> p, Infinity]; \
+         c == {s[[{1, 2}]], s[[{2, 3}]]}"
+      )
+      .unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret(
+        "g = GraphPlot3D[{1 -> 2, 2 -> 3}, VertexLabels -> Automatic, \
+         VertexShapeFunction -> None, EdgeShapeFunction -> None]; \
+         {Cases[g, Text[Style[l_, _], _, _] :> l, Infinity], \
+         Length[Cases[g, _Sphere | _Tube, Infinity]], Options[g, VertexLabels]}"
+      )
+      .unwrap(),
+      "{{1, 2, 3}, 0, {}}"
+    );
+  }
+
+  // The layout is turned so its widest spread runs along x (then y, then
+  // z): a path stretches across the picture from the default view, first
+  // vertex on the left.
+  #[test]
+  fn graph_plot_3d_lays_a_path_along_x() {
+    assert_eq!(
+      interpret(
+        "p = Cases[GraphPlot3D[Table[i -> i + 1, {i, 9}], \
+         VertexRenderingFunction -> (f[#1] &)], f[q_] :> q, Infinity]; \
+         s = Max[#] - Min[#] & /@ Transpose[p]; \
+         {s[[1]] > s[[2]] >= s[[3]], p[[1, 1]] < 0 < p[[-1, 1]]}"
+      )
+      .unwrap(),
+      "{True, True}"
+    );
+  }
+
   #[test]
   fn graph_plot_3d_is_graphics3d() {
     assert_eq!(

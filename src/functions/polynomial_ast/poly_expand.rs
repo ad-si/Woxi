@@ -44,7 +44,7 @@ pub(super) fn expand_polynomial(expr: &Expr) -> Option<Expr> {
   gens.sort_by(|a, b| wolfram_string_order(a, b).cmp(&0).reverse());
   let p = to_poly(expr, gens.len(), &|e| symbol_index(e, &gens))?;
   let gens: Vec<Expr> = gens.into_iter().map(Expr::Identifier).collect();
-  Some(poly_to_canonical_expr(&p, &gens))
+  poly_to_canonical_expr(&p, &gens)
 }
 
 /// `expand_polynomial` that also takes calls with a plain symbol head —
@@ -508,10 +508,7 @@ fn to_poly<'e>(
     Expr::FunctionCall { name, args } => match name.as_str() {
       "Plus" => sum(&mut args.iter()),
       "Times" => product(&mut args.iter()),
-      "Power" => Some(pow(
-        &to_poly(&args[0], nv, gens)?,
-        power_exponent(&args[1])?,
-      )),
+      "Power" => pow(&to_poly(&args[0], nv, gens)?, power_exponent(&args[1])?),
       _ => None,
     },
     Expr::BinaryOp { op, left, right } => match op {
@@ -528,7 +525,7 @@ fn to_poly<'e>(
         product(&mut [left, right].into_iter().map(|b| &**b))
       }
       BinaryOperator::Power => {
-        Some(pow(&to_poly(left, nv, gens)?, power_exponent(right)?))
+        pow(&to_poly(left, nv, gens)?, power_exponent(right)?)
       }
       BinaryOperator::Divide => Some(
         to_poly(left, nv, gens)?
@@ -546,15 +543,24 @@ fn to_poly<'e>(
 
 /// `p^n` by repeated multiplication with the (usually short) base, which for
 /// sparse multivariate bases is cheaper than squaring the growing result.
-fn pow(p: &Poly, n: u32) -> Poly {
+fn pow(p: &Poly, n: u32) -> Option<Poly> {
   if let Some(r) = multinomial_pow(p, n) {
     return r;
   }
   let mut acc = Poly::one(p.nv);
   for _ in 0..n {
+    if limit_reached() {
+      return None;
+    }
     acc = acc.mul(p);
   }
-  acc
+  Some(acc)
+}
+
+/// Whether an enclosing `TimeConstrained` / `MemoryConstrained` limit has
+/// run out; the fast path then gives up, and the evaluation unwinds.
+fn limit_reached() -> bool {
+  crate::evaluator::check_limits().is_err()
 }
 
 /// `p^n` by the multinomial theorem: one term per composition
@@ -564,7 +570,8 @@ fn pow(p: &Poly, n: u32) -> Poly {
 /// there are only C(n + k - 1, k - 1) compositions; when terms collide
 /// heavily (`(1 + x + … + x^20)^50`) the compositions far outnumber the
 /// result, so that case — more than `MAX_COMPOSITIONS` — returns None.
-fn multinomial_pow(p: &Poly, n: u32) -> Option<Poly> {
+/// `Some(None)` when a resource limit ran out during the expansion.
+fn multinomial_pow(p: &Poly, n: u32) -> Option<Option<Poly>> {
   const MAX_COMPOSITIONS: f64 = 2.0e6;
   let k = p.t.len();
   if k < 2 || n < 2 {
@@ -598,6 +605,7 @@ fn multinomial_pow(p: &Poly, n: u32) -> Option<Poly> {
     num_pows: &'a [Vec<BigInt>],
     den_pows: &'a [Vec<BigInt>],
     out: Poly,
+    aborted: bool,
   }
   impl Walk<'_> {
     fn go(
@@ -611,7 +619,14 @@ fn multinomial_pow(p: &Poly, n: u32) -> Option<Poly> {
       let add = |mono: &Mono, m: &Mono, e: u32| -> Mono {
         mono.iter().zip(m).map(|(a, b)| a + b * e).collect()
       };
+      if self.aborted {
+        return;
+      }
       if i + 1 == self.terms.len() {
+        if limit_reached() {
+          self.aborted = true;
+          return;
+        }
         // The last term takes the remaining exponent (multinomial factor 1).
         let num = num * &self.num_pows[i][rest as usize];
         let den = den * &self.den_pows[i][rest as usize];
@@ -642,13 +657,15 @@ fn multinomial_pow(p: &Poly, n: u32) -> Option<Poly> {
     num_pows: &num_pows,
     den_pows: &den_pows,
     out: Poly::zero(p.nv),
+    aborted: false,
   };
   walk.go(0, n, &BigInt::one(), &BigInt::one(), &vec![0; p.nv]);
-  Some(walk.out)
+  Some((!walk.aborted).then_some(walk.out))
 }
 
-/// Build the canonical expanded form of `p` over the generators.
-fn poly_to_canonical_expr(p: &Poly, gens: &[Expr]) -> Expr {
+/// Build the canonical expanded form of `p` over the generators; None when
+/// a resource limit runs out meanwhile.
+fn poly_to_canonical_expr(p: &Poly, gens: &[Expr]) -> Option<Expr> {
   let mut monos: Vec<(&Mono, &Q)> = p.t.iter().collect();
   // Ascending from the last generator to the first; the zero vector (the
   // constant term) sorts first.
@@ -656,6 +673,9 @@ fn poly_to_canonical_expr(p: &Poly, gens: &[Expr]) -> Expr {
   let mut terms: Vec<Expr> = monos
     .into_iter()
     .map(|(m, c)| {
+      if limit_reached() {
+        return None;
+      }
       let factors: Vec<Expr> = m
         .iter()
         .zip(gens)
@@ -669,7 +689,7 @@ fn poly_to_canonical_expr(p: &Poly, gens: &[Expr]) -> Expr {
           }
         })
         .collect();
-      if factors.is_empty() {
+      Some(if factors.is_empty() {
         q_to_expr(c)
       } else if c.d.is_one() && c.n.is_one() {
         build_product(factors)
@@ -677,14 +697,14 @@ fn poly_to_canonical_expr(p: &Poly, gens: &[Expr]) -> Expr {
         negate_term(&build_product(factors))
       } else {
         multiply_exprs(&q_to_expr(c), &build_product(factors))
-      }
+      })
     })
-    .collect();
-  match terms.len() {
+    .collect::<Option<_>>()?;
+  Some(match terms.len() {
     0 => Expr::Integer(0),
     1 => terms.pop().unwrap(),
     _ => plus(terms),
-  }
+  })
 }
 
 #[cfg(test)]

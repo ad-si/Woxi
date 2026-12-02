@@ -10282,6 +10282,97 @@ pub(crate) fn inject_plot_source_legend(
   Some(buf)
 }
 
+/// A legend-only plot source for an explicit `LineLegend[{styles},
+/// {labels}]` (bare or `Placed` beside the picture, `After` / `Right`),
+/// which `Show` merges like the legend of one more plot: its entries join
+/// the plots' own legend, stacked in the same column below theirs, the way
+/// Wolfram lists the legends of the `Legended` graphics it shows together
+/// (`Show[plot, Legended[g, LineLegend[…]]]`). Each entry keys a series
+/// with no points, drawn nowhere, that carries the entry's style: its
+/// color, thickness and dashing. `None` for any other legend.
+pub(crate) fn line_legend_plot_source(
+  legend: &Expr,
+) -> Option<crate::syntax::PlotSource> {
+  let line_legend = match legend {
+    Expr::FunctionCall { name, args }
+      if name == "Placed"
+        && args.len() >= 2
+        && matches!(&args[1], Expr::Identifier(p)
+          if p == "After" || p == "Right") =>
+    {
+      &args[0]
+    }
+    other => other,
+  };
+  let Expr::FunctionCall { name, args } = line_legend else {
+    return None;
+  };
+  if name != "LineLegend" {
+    return None;
+  }
+  let (Some(Expr::List(styles)), Some(Expr::List(labels))) =
+    (args.first(), args.get(1))
+  else {
+    return None;
+  };
+  if styles.is_empty() || styles.len() != labels.len() {
+    return None;
+  }
+  let series = styles
+    .iter()
+    .enumerate()
+    .map(|(i, style)| {
+      let parsed = parse_one_series_style(style);
+      crate::syntax::PlotSeriesData {
+        points: Vec::new(),
+        color: legend_style_color(style)
+          .unwrap_or(PLOT_COLORS[i % PLOT_COLORS.len()]),
+        color_expr: None,
+        is_scatter: false,
+        filling: crate::syntax::SeriesFilling::None,
+        fill_color: None,
+        fill_opacity: None,
+        marker: None,
+        thickness: parsed.thickness,
+        thickness_fraction: parsed.thickness_fraction,
+        point_size: None,
+        point_size_expr: None,
+        dashing: parsed.dashing,
+        opacity: parsed.opacity,
+        labels: Vec::new(),
+        mesh_full_points: Vec::new(),
+        extra_fills: Vec::new(),
+        own_y_range: None,
+        layer: 0,
+        continues_previous: false,
+        color_function: None,
+        arrowheads: None,
+      }
+    })
+    .collect();
+  // The ranges are NaN, so they drop out of the union `Show` takes of the
+  // plots' ranges.
+  Some(crate::syntax::PlotSource {
+    series,
+    x_range: (f64::NAN, f64::NAN),
+    y_range: (f64::NAN, f64::NAN),
+    image_size: (0, 0),
+    options: vec![Expr::Rule {
+      pattern: Box::new(Expr::Identifier("PlotLegends".into())),
+      replacement: Box::new(line_legend.clone()),
+    }],
+    log_x: false,
+    log_y: false,
+    plot_range: None,
+    data_x_range: None,
+    settles_all_range: false,
+    aspect_ratio: None,
+    legends: Vec::new(),
+    legend_positions: Vec::new(),
+    axes_layout: crate::syntax::AxesLayout::default(),
+  })
+}
+
 /// Render a merged `PlotSource` (from `Show`).
 ///
 /// `Show` keeps the options of the graphics it was given, so the merged
@@ -17367,8 +17458,6 @@ pub(crate) fn parse_axes_origin(value: &Expr) -> (Option<f64>, Option<f64>) {
   }
 }
 
-/// Widen an automatic data range so it contains an explicit `AxesOrigin`
-/// coordinate, as Wolfram does; `None` (an automatic origin) leaves it alone.
 /// How close to 0, as a fraction of its span, the automatic y range (and
 /// an automatic x range) of a function plot may stop and still be extended
 /// to 0: `Plot[a + x, {x, 0, 1}]`
@@ -17392,6 +17481,8 @@ pub(crate) fn reach_to_zero((min, max): (f64, f64)) -> (f64, f64) {
   }
 }
 
+/// Widen an automatic data range so it contains an explicit `AxesOrigin`
+/// coordinate, as Wolfram does; `None` (an automatic origin) leaves it alone.
 pub(crate) fn include_in_range(
   (min, max): (f64, f64),
   origin: Option<f64>,
@@ -17605,13 +17696,16 @@ pub(crate) fn closed_range(range: Option<(f64, f64)>) -> Option<(f64, f64)> {
   range.filter(|(lo, hi)| !lo.is_nan() && !hi.is_nan())
 }
 
-/// An explicit `PlotRange` side whose two ends coincide (`{0, 0}`) spans
-/// nothing; the Wolfram Language shows one unit on either side of that
-/// value instead (verified against a FrontEnd-saved raster of a plot
-/// whose computed `{-max, max}` range collapsed to `{0, 0}`).
+/// An explicit `PlotRange` side whose two ends coincide (`{c, c}`) spans
+/// nothing; the Wolfram Language widens it by `|c|` on either side, so it
+/// runs from 0 to `2 c` (the same span a constant `Plot[c, ...]` gets), and
+/// by one unit on either side of 0 for `{0, 0}`. Verified against
+/// FrontEnd-saved rasters: a computed `{-max, max}` range that collapsed to
+/// `{0, 0}` shows -1 to 1, and `PlotRange -> {n, n}` shows 0 to `2 n`.
 pub(crate) fn widen_degenerate_range((lo, hi): (f64, f64)) -> (f64, f64) {
   if lo == hi && lo.is_finite() {
-    (lo - 1.0, hi + 1.0)
+    let half = if lo == 0.0 { 1.0 } else { lo.abs() };
+    (lo - half, hi + half)
   } else {
     (lo, hi)
   }
@@ -18682,6 +18776,7 @@ pub(crate) fn parse_plot_legends(
             crate::functions::graphics::traditional_legend_label(&args[0])
           }
           _ => {
+            let item = multiline_label_as_column(&item).unwrap_or(item);
             match crate::functions::graphics::structured_legend_label_svg(&item)
             {
               Some(svg) => format!(
@@ -18711,6 +18806,37 @@ pub(crate) fn parse_plot_legends(
       parse_plot_legends(&Expr::List(vec![val.clone()].into()))
     }
     _ => (Vec::new(), false, false, LegendPosition::Right),
+  }
+}
+
+/// A legend label that is a string with line breaks (`"rate of\nincrease"`),
+/// possibly inside `Style[…]`, as the `Column` of its lines: Wolfram sets
+/// each line of the string below the previous one, left-aligned, and the
+/// entry grows to fit them. `None` for any other label.
+fn multiline_label_as_column(label: &Expr) -> Option<Expr> {
+  match label {
+    Expr::String(s) if s.contains('\n') => Some(Expr::FunctionCall {
+      name: "Column".into(),
+      args: vec![Expr::List(
+        s.split('\n')
+          .map(|line| Expr::String(line.to_string()))
+          .collect::<Vec<_>>()
+          .into(),
+      )]
+      .into(),
+    }),
+    Expr::FunctionCall { name, args }
+      if name == "Style" && !args.is_empty() =>
+    {
+      let inner = multiline_label_as_column(&args[0])?;
+      let mut styled: Vec<Expr> = args.iter().cloned().collect();
+      styled[0] = inner;
+      Some(Expr::FunctionCall {
+        name: "Style".into(),
+        args: styled.into(),
+      })
+    }
+    _ => None,
   }
 }
 

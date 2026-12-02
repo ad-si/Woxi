@@ -211,8 +211,8 @@ mod legends {
       r#"ListPlot[{{{1, 2}}, {{2, 3}}}, PlotLegends -> {Row[{Style["x", Italic], "(k)"}], "\!\(\*OverscriptBox[\(x\), \(^\)]\)(k)"}]"#,
     );
     assert!(
-      svg.contains(">^</text>"),
-      "the hat is not typeset over the letter: {svg}"
+      svg.contains("stroke-linejoin=\"miter\"/>") && !svg.contains(">^</text>"),
+      "the hat is not drawn over the letter: {svg}"
     );
     assert!(
       !svg.contains("monospace"),
