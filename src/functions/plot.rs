@@ -16708,12 +16708,15 @@ where
       .map_or(RESOLUTION_SCALE, |t| {
         (t * RESOLUTION_SCALE as f64).round().max(1.0) as u32
       });
+    // An explicit style replaces the default `Opacity[0.3]` outright: one
+    // of only a thickness or dashing draws the stems in the opaque series
+    // color.
     let stem_style = match fill_style {
-      // A style of only a thickness or dashing keeps the default paint.
-      Some(fs) if fs.color.is_some() || fs.opacity.is_some() => {
-        fill_paint(Some(fs), (r, g, b))
+      Some(fs) => {
+        let (fr, fg, fb) = fs.color.unwrap_or((r, g, b));
+        RGBColor(fr, fg, fb).mix(fs.opacity.unwrap_or(1.0))
       }
-      _ => RGBColor(r, g, b).mix(0.3),
+      None => RGBColor(r, g, b).mix(0.3),
     }
     .stroke_width(stem_width);
     // A two-color `{below, above}` style paints the stems of points under

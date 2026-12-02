@@ -25104,7 +25104,8 @@ mod plot3d {
     }
 
     /// A thickness in the `FillingStyle` widens a list plot's filling
-    /// stems; alone it keeps their default translucent series color.
+    /// stems; alone it replaces the default `Opacity[0.3]`, drawing them in
+    /// the opaque series color.
     #[test]
     fn list_plot_filling_stems_take_filling_style_thickness() {
       let stems = |style: &str| -> Vec<String> {
@@ -25127,9 +25128,9 @@ mod plot3d {
         (
           "AbsoluteThickness[3]",
           "30",
-          "opacity=\"0.3\" stroke=\"#3D99CC\"",
+          "opacity=\"1\" stroke=\"#3D99CC\"",
         ),
-        ("Thick", "20", "opacity=\"0.3\" stroke=\"#3D99CC\""),
+        ("Thick", "20", "opacity=\"1\" stroke=\"#3D99CC\""),
       ] {
         let lines = stems(style);
         assert_eq!(lines.len(), 3, "{style}: {lines:?}");
