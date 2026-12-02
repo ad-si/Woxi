@@ -3414,6 +3414,48 @@ mod smooth_shading {
 mod edge_form_3d {
   use super::*;
 
+  // The default outline darkens the face it is drawn over, so it is never
+  // lighter than an opaque face: a black (or other very dark) face keeps
+  // an outline in its own color (no gray rim around a black part against
+  // a black `Background`), and any lighter face keeps the usual dark
+  // gray.
+  #[test]
+  fn default_outline_is_never_lighter_than_its_face() {
+    let triangle = "Polygon[{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}]";
+    let ambient = "Lighting -> {{\"Ambient\", White}}";
+    for (color, fill, edge) in [
+      ("Black", "rgb(0,0,0)", "rgb(0,0,0)"),
+      ("RGBColor[0.1, 0.05, 0.2]", "rgb(26,13,51)", "rgb(26,13,51)"),
+      ("RGBColor[0.1, 0.1, 0.6]", "rgb(26,26,153)", "rgb(64,64,64)"),
+      ("White", "rgb(255,255,255)", "rgb(64,64,64)"),
+    ] {
+      let s = svg(&format!(
+        "Graphics3D[{{{color}, {triangle}}}, Boxed -> False, {ambient}]"
+      ));
+      let face: Vec<&str> =
+        s.lines().filter(|l| l.starts_with("<polygon")).collect();
+      assert_eq!(face.len(), 1, "{s}");
+      assert!(face[0].contains(&format!("fill=\"{fill}\"")), "{s}");
+      assert!(face[0].contains(&format!("stroke=\"{edge}\"")), "{s}");
+    }
+  }
+
+  // A black part of a model on a black `Background` stays invisible, as
+  // its outline is black too; an explicit `EdgeForm` color still wins,
+  // and a transparent face keeps the default gray wireframe.
+  #[test]
+  fn black_faces_keep_explicit_and_transparent_outlines() {
+    let s =
+      svg("Graphics3D[{Black, Cuboid[]}, Boxed -> False, Background -> Black]");
+    assert!(!s.contains("rgb(64,64,64)"), "{s}");
+    let red =
+      svg("Graphics3D[{Black, EdgeForm[Red], Cuboid[]}, Boxed -> False]");
+    assert!(red.contains("stroke=\"rgb(255,0,0)\""), "{red}");
+    let clear =
+      svg("Graphics3D[{Black, Opacity[0], Cuboid[]}, Boxed -> False]");
+    assert!(clear.contains("stroke=\"rgb(64,64,64)\""), "{clear}");
+  }
+
   // `EdgeForm[Dashed]` adds dashing to the edge style already in force.
   #[test]
   fn dashed_edges_keep_the_earlier_edge_color() {

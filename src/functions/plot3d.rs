@@ -9291,6 +9291,35 @@ const TEXT3D_LINE_PITCH_EM: f64 = 1.2;
 /// The outline color of a face under the default `EdgeForm`.
 const DEFAULT_EDGE_RGB: (u8, u8, u8) = (64, 64, 64);
 
+/// The color a triangle's outline is stroked in. `EdgeForm[color]` wins;
+/// otherwise the default outline is a dark hairline that darkens the face
+/// it is drawn over, so it is never lighter than an opaque face: on a face
+/// darker than the default gray (a `Black` part of a model) the outline
+/// takes the face's own color and does not trace a light rim around it
+/// against a dark `Background`. A translucent face keeps the default gray,
+/// which is what draws the wireframe of an `Opacity[0]` box.
+fn outline_rgb(tri: &Triangle) -> (u8, u8, u8) {
+  if let Some(color) = tri.edge_color {
+    return color;
+  }
+  if tri.opacity < 1.0 || tri.texture.is_some() {
+    return DEFAULT_EDGE_RGB;
+  }
+  // The lightest color the face takes anywhere: a smoothly shaded face
+  // only darkens its outline where all of it is dark.
+  let face = tri.vertex_colors.map_or(tri.color, |cs| {
+    cs.iter().fold((0, 0, 0), |(r, g, b), &(cr, cg, cb)| {
+      (r.max(cr), g.max(cg), b.max(cb))
+    })
+  });
+  let (dr, dg, db) = DEFAULT_EDGE_RGB;
+  if face.0 < dr && face.1 < dg && face.2 < db {
+    face
+  } else {
+    DEFAULT_EDGE_RGB
+  }
+}
+
 /// The absolute width a thickness symbol names in 3D (`Thick`,
 /// `Thickness[Large]`, …): the same widths as in 2D graphics.
 fn named_line_thickness(name: &str) -> Option<f64> {
@@ -19727,7 +19756,7 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           tri.opacity,
           &mut texture_ids,
         ) {
-          let (er, eg, eb) = tri.edge_color.unwrap_or(DEFAULT_EDGE_RGB);
+          let (er, eg, eb) = outline_rgb(tri);
           let edge_stroke = format!("rgb({er},{eg},{eb})");
           let edge_width = tri.edge_width.unwrap_or(1.0);
           let edge_alpha = edge_opacity_attr(tri.edge_opacity);
@@ -19756,12 +19785,12 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       } else {
         String::new()
       };
-      // The outline color: the default dark gray unless `EdgeForm[color]`
-      // named one. `Opacity` tints the face only — the outline is drawn by
+      // The outline color: the default dark gray (never lighter than an
+      // opaque face) unless `EdgeForm[color]` named one. `Opacity` tints the face only — the outline is drawn by
       // the default `EdgeForm`, which stays opaque — so the outline of a
       // transparent face still shows. That is what makes
       // `{Opacity[0], Cuboid[…]}` a wireframe box.
-      let (er, eg, eb) = tri.edge_color.unwrap_or(DEFAULT_EDGE_RGB);
+      let (er, eg, eb) = outline_rgb(tri);
       let edge_stroke = format!("rgb({er},{eg},{eb})");
       let edge_width = tri.edge_width.unwrap_or(1.0);
       let edge_alpha = edge_opacity_attr(tri.edge_opacity);
