@@ -10544,6 +10544,19 @@ value that is not a polynomial is expanded in wolframscript
   `((2*I)*Sqrt[3] + ArcSin[2])/2` there (Woxi leaves it unevaluated) and
   `Integrate[Sqrt[1 + x^2], {x, 0, 1}]` is `(Sqrt[2] + ArcSinh[1])/2`
   (Woxi `1/Sqrt[2] + ArcSinh[1]/2`).
+- Indefinite integrals of a non-polynomial rational function times
+  `1/Sqrt[a + b x^2]` stay unevaluated (they returned a wrong `0` before
+  #3395). wolframscript gives `-1/4*Sqrt[4 + x^2]/x` for
+  `Integrate[1/(x^2*Sqrt[4 + x^2]), x]`,
+  `-(ArcTanh[Sqrt[3 + x^2]/Sqrt[3]]/Sqrt[3])` for `1/(x*Sqrt[3 + x^2])`,
+  `-1/2*Sqrt[1 - x^2]/x^2 - ArcTanh[Sqrt[1 - x^2]]/2` for
+  `1/(x^3*Sqrt[1 - x^2])` and
+  `(Sqrt[2 + x^2]*(-3 + 2*x^2 - 2*x^4))/(30*x^5)` for `1/(x^6*Sqrt[2 + x^2])`.
+  The same holds for integration by parts that reduces to one of these
+  (`ArcSin[x]/x^2`, `Log[x]/(x^2*Sqrt[1 - x^2])`). For a polynomial
+  numerator Woxi writes `ArcSinh[x]` where wolframscript writes
+  `ArcTanh[x/Sqrt[1 + x^2]]`: `Integrate[x^2/Sqrt[1 + x^2], x]` is
+  `(x*Sqrt[1 + x^2])/2 - ArcTanh[x/Sqrt[1 + x^2]]/2` there.
 - `RotationMatrix[t, {a, 1, 0}]` with a symbolic component stays
   unevaluated (wolframscript's general formula carries `Conjugate` of every
   component).

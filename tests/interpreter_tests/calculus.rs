@@ -8843,6 +8843,89 @@ mod integrate_rational {
       "ArcTan[x] + Log[1 + x^2]/2"
     );
   }
+
+  // Regression (#3395): a linear factor left over after the integer roots
+  // are divided out (non-integer rational root) lost its logarithm.
+  #[test]
+  fn leftover_linear_factor_keeps_its_log() {
+    assert_eq!(
+      interpret("Integrate[1/(x*(1 + x)*(3 + 2*x)), x]").unwrap(),
+      "Log[x]/3 - Log[1 + x] + (2*Log[3 + 2*x])/3"
+    );
+    assert_eq!(
+      interpret("Integrate[1/(x^2*(1 + x)*(3 + 2*x)), x]").unwrap(),
+      "-1/3*1/x - (5*Log[x])/9 + Log[1 + x] - (4*Log[3 + 2*x])/9"
+    );
+    assert_eq!(
+      interpret("Integrate[1/((x + 1)*(x + 2)*(2*x + 3)*(x^2 + 1)), x]")
+        .unwrap(),
+      "(-3*ArcTan[x])/130 + Log[1 + x]/2 + Log[2 + x]/5 - \
+       (8*Log[3 + 2*x])/13 - (11*Log[1 + x^2])/260"
+    );
+  }
+
+  // The leftover linear factor's logarithm is written positive at x = 0.
+  #[test]
+  fn leftover_linear_factor_log_positive_at_zero() {
+    assert_eq!(
+      interpret("Integrate[(-1 + 2*x + x^2)/(-2*x + 3*x^2 + 2*x^3), x]")
+        .unwrap(),
+      "Log[1 - 2*x]/10 + Log[x]/2 - Log[2 + x]/10"
+    );
+    assert_eq!(
+      interpret("Integrate[1/((x - 1)*(2*x - 1)*x), x]").unwrap(),
+      "-2*Log[1 - 2*x] + Log[1 - x] + Log[x]"
+    );
+  }
+}
+
+// Regression (#3395): a rational function times 1/Sqrt[a + b x^2] whose
+// rational part is not a polynomial was integrated to 0.
+mod integrate_rational_over_sqrt_quadratic {
+  use super::*;
+
+  #[test]
+  fn non_polynomial_factor_is_not_zero() {
+    for f in [
+      "1/(x^2*Sqrt[4 + x^2])",
+      "1/(x*Sqrt[3 + x^2])",
+      "1/((x^2 + 4)*Sqrt[1 - x^2])",
+      "x/((3 - x^2)*Sqrt[5 - x^2])",
+      "1/(Sqrt[1 - x^2]*Sqrt[2 + 2*x^2])",
+      "Log[x]/(x^2*Sqrt[1 - x^2])",
+      "ArcSin[x]/x^2",
+    ] {
+      let out = interpret(&format!("Integrate[{f}, x]")).unwrap();
+      assert_ne!(out, "0", "{f}");
+      // Whatever is returned must differentiate back to the integrand.
+      let check = interpret(&format!(
+        "r = Integrate[{f}, x]; Chop[N[(D[r, x] - ({f})) /. x -> 1/3]]"
+      ))
+      .unwrap();
+      assert_eq!(check, "0", "{f} gave {out}");
+    }
+  }
+
+  #[test]
+  fn definite_integral_is_not_zero() {
+    assert_ne!(
+      interpret("Integrate[1/(x^2*Sqrt[4 + x^2]), {x, 1, 2}]").unwrap(),
+      "0"
+    );
+  }
+
+  // The polynomial-numerator case still integrates in closed form.
+  #[test]
+  fn polynomial_numerator() {
+    assert_eq!(
+      interpret(
+        "r = Integrate[x^2/Sqrt[1 + x^2], x]; \
+         {FreeQ[r, Integrate], Simplify[D[r, x] - x^2/Sqrt[1 + x^2]]}"
+      )
+      .unwrap(),
+      "{True, 0}"
+    );
+  }
 }
 
 // Integral of 1/(p x^2 + q) for constant p, q (numeric or symbolic):

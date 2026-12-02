@@ -883,6 +883,9 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let antideriv = simplify(antideriv);
       let antideriv = crate::evaluator::evaluate_expr_to_expr(&antideriv)
         .unwrap_or(antideriv);
+      if antiderivative_is_contradicted(&args[0], &antideriv, &var_name) {
+        return Ok(unevaluated("Integrate", args));
+      }
       // F(hi) - F(lo)
       // When a boundary is ±Infinity, use Limit instead of direct substitution
       // to correctly handle indeterminate forms like 0 * Infinity.
@@ -1077,13 +1080,96 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .unwrap_or(simplified);
       let evaluated = factor_exponential_antiderivative(&evaluated, &var_name)
         .unwrap_or(evaluated);
-      Ok(
-        factor_logarithmic_antiderivative(&evaluated, &var_name)
-          .unwrap_or(evaluated),
-      )
+      let primitive = factor_logarithmic_antiderivative(&evaluated, &var_name)
+        .unwrap_or(evaluated);
+      if antiderivative_is_contradicted(&args[0], &primitive, &var_name) {
+        return Ok(unevaluated("Integrate", args));
+      }
+      Ok(primitive)
     }
     None => Ok(unevaluated("Integrate", args)),
   }
+}
+
+/// Whether a numeric spot check proves `primitive` is not an antiderivative
+/// of `integrand`: `D[primitive, var] - integrand` is clearly non-zero at
+/// every sample point where both sides evaluate to finite numbers, with
+/// `var` and every other free (lower-case) symbol set to fixed non-special
+/// values. A point where either side is not a finite number (a pole, an
+/// unknown function, a held `Integrate`) proves nothing, so an inconclusive
+/// check keeps the result. It guards against a rule that silently returns a
+/// wrong closed form — a `0`, or a partial-fraction sum missing a term —
+/// which `Integrate` must leave unevaluated instead.
+fn antiderivative_is_contradicted(
+  integrand: &Expr,
+  primitive: &Expr,
+  var: &str,
+) -> bool {
+  let mut symbols: Vec<String> = Vec::new();
+  for e in [integrand, primitive] {
+    rewrite_subexprs(e, &mut |sub| {
+      if let Expr::Identifier(name) = sub
+        && name != var
+        && name.chars().next().is_some_and(char::is_lowercase)
+        && !symbols.contains(name)
+      {
+        symbols.push(name.clone());
+      }
+      Some(None)
+    });
+  }
+  let Ok(derivative) = crate::quietly(|| {
+    crate::evaluator::evaluate_expr_to_expr(&call(
+      "D",
+      vec![primitive.clone(), id_expr(var)],
+    ))
+  }) else {
+    return false;
+  };
+  let residual = minus2(derivative, integrand.clone());
+  // Non-special sample values, distinct per symbol and per point.
+  let points: [&[f64]; 2] = [
+    &[0.3719, 0.6143, 1.2387, 0.8521, 1.4733],
+    &[0.8263, 1.3177, 0.5491, 1.1069, 0.7357],
+  ];
+  let mut decided = 0;
+  for values in points {
+    let bindings: Vec<(&str, f64)> = std::iter::once(var)
+      .chain(symbols.iter().map(String::as_str))
+      .enumerate()
+      .map(|(i, name)| (name, values[i % values.len()] + i as f64 / 7.0))
+      .collect();
+    let bind = |e: &Expr| {
+      rewrite_subexprs(e, &mut |sub| match sub {
+        Expr::Identifier(name) => Some(
+          bindings
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, v)| Expr::Real(*v)),
+        ),
+        _ => Some(None),
+      })
+    };
+    let magnitude = |e: Expr| -> Option<f64> {
+      let value = crate::quietly(|| {
+        crate::evaluator::evaluate_expr_to_expr(&call1("Abs", call1("N", e)))
+      })
+      .ok()?;
+      crate::functions::math_ast::try_eval_to_f64(&value)
+        .filter(|v| v.is_finite())
+    };
+    let (Some(r), Some(f)) = (
+      bind(&residual).and_then(magnitude),
+      bind(integrand).and_then(magnitude),
+    ) else {
+      continue;
+    };
+    if r <= 1e-6 * (1.0 + f) {
+      return false;
+    }
+    decided += 1;
+  }
+  decided > 0
 }
 
 /// `c*(t1 + t2 + …)` with every factor but the sum free of `var` and the
@@ -7087,6 +7173,12 @@ fn try_integrate_poly_over_sqrt_quadratic(
   let numer =
     crate::evaluator::evaluate_expr_to_expr(&call("Expand", vec![numer]))
       .ok()?;
+  // Only a polynomial numerator reduces through the recurrence: a negative
+  // power such as the `1/x` of `1/(x Sqrt[3 + x^2])` has no coefficient
+  // list, and treating it as the empty polynomial would integrate to 0.
+  if !crate::functions::polynomial_ast::is_polynomial(&numer, var) {
+    return None;
+  }
   let pc_expr =
     crate::functions::polynomial_ast::coefficient_list_ast(&[numer, x.clone()])
       .ok()?;
@@ -8308,6 +8400,37 @@ fn try_integrate_rational_impl(
   // Must have at least one root or a quadratic remaining to do something useful
   if roots.is_empty() && remaining_deg < 2 {
     return None;
+  }
+
+  // A leftover linear factor has a non-integer rational root (`3 + 2 x` in
+  // `x (1 + x) (3 + 2 x)`), which the integer-root residues below do not
+  // cover: its logarithm would be dropped. Integrate Apart's partial
+  // fractions term by term instead.
+  if remaining_deg == 1 {
+    let result =
+      integrate_via_partial_fractions(&proper_num, &den_coeffs, var)?;
+    // Each linear logarithm is written positive at x = 0, the convention
+    // of the integer-root residues below: Wolfram gives `Log[1 - 2 x]/10`
+    // for the `1/(5 (-1 + 2 x))` piece of a larger partial fraction.
+    let result = rewrite_subexprs(&result, &mut |e| {
+      if let Expr::FunctionCall { name, args } = e
+        && name == "Log"
+        && let [arg] = args.as_slice()
+        && let Some(c) = extract_poly_coeffs(&expand_and_combine(arg), var)
+        && let [c0, c1] = c.as_slice()
+        && *c0 < 0
+      {
+        let flipped =
+          coeffs_to_expr(&[c0.checked_neg()?, c1.checked_neg()?], var);
+        return Some(Some(call1("Log", flipped)));
+      }
+      Some(None)
+    })?;
+    let result = crate::evaluator::evaluate_expr_to_expr(&result).ok()?;
+    return Some(match quotient_integral {
+      Some(qi) => plus2(qi, result),
+      None => result,
+    });
   }
 
   // Sort roots for consistent output (descending, so linear factors appear in ascending order)
@@ -25246,4 +25369,49 @@ fn rational_function_series(f: &Expr, var: &str, order: i128) -> Option<Expr> {
       Expr::Integer(1),
     ],
   ))
+}
+
+#[cfg(test)]
+mod antiderivative_check_tests {
+  use super::antiderivative_is_contradicted;
+
+  fn parse(s: &str) -> crate::syntax::Expr {
+    crate::evaluator::evaluate_expr_to_expr(
+      &crate::syntax::string_to_expr(s).unwrap(),
+    )
+    .unwrap()
+  }
+
+  fn contradicted(f: &str, primitive: &str) -> bool {
+    antiderivative_is_contradicted(&parse(f), &parse(primitive), "x")
+  }
+
+  #[test]
+  fn rejects_wrong_primitives() {
+    assert!(contradicted("1/(x^2*Sqrt[4 + x^2])", "0"));
+    assert!(contradicted(
+      "1/(x*(1 + x)*(3 + 2*x))",
+      "Log[x]/3 - Log[1 + x]"
+    ));
+    // Free parameters are sampled too.
+    assert!(contradicted("1/(x^2*Sqrt[a + b*x^2])", "0"));
+  }
+
+  #[test]
+  fn accepts_correct_primitives() {
+    assert!(!contradicted(
+      "1/(x^2*Sqrt[4 + x^2])",
+      "-Sqrt[4 + x^2]/(4*x)"
+    ));
+    assert!(!contradicted("1/(x^2 + a)", "ArcTan[x/Sqrt[a]]/Sqrt[a]"));
+    // Complex values off the real domain still agree.
+    assert!(!contradicted("1/Sqrt[1 - x^2]", "ArcSin[x]"));
+    assert!(!contradicted("Log[x - 3]", "(x - 3)*Log[x - 3] - x"));
+  }
+
+  #[test]
+  fn inconclusive_checks_keep_the_result() {
+    // An unknown function cannot be evaluated numerically.
+    assert!(!contradicted("f[x]", "g[x]"));
+  }
 }
