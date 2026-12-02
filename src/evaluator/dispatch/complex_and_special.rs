@@ -9381,15 +9381,33 @@ fn tf_call(name: &str, args: &[Expr]) -> Expr {
     }
     // `Grid[{{a, b}, {c, d}}]` lays its items out in rows and columns, each
     // typeset in place (a string item contributes its text), instead of
-    // printing the call around a parenthesized matrix.
+    // printing the call around a parenthesized matrix. Options after the
+    // rows (`Grid[{…}, ItemSize -> {{8, 4}, Automatic}]`) style the grid
+    // rather than being printed: `ItemSize` becomes the box's
+    // `GridBoxItemSize`, which sets the columns' minimum widths.
     "Grid"
       if !TF_BOX_TEXT.get()
-        && args.len() == 1
-        && matches!(args.first(), Some(Expr::List(_))) =>
+        && matches!(args.first(), Some(Expr::List(_)))
+        && args[1..].iter().all(|o| {
+          matches!(o, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+        }) =>
     {
       let Some(Expr::List(rows)) = args.first() else {
         unreachable!("guarded by the match arm")
       };
+      let item_size = args[1..].iter().rev().find_map(|o| match o {
+        Expr::Rule {
+          pattern,
+          replacement,
+        }
+        | Expr::RuleDelayed {
+          pattern,
+          replacement,
+        } if matches!(pattern.as_ref(), Expr::Identifier(k) if k == "ItemSize") => {
+          Some(replacement.as_ref())
+        }
+        _ => None,
+      });
       let rows: Vec<Expr> = rows
         .iter()
         .map(|row| match row {
@@ -9399,7 +9417,33 @@ fn tf_call(name: &str, args: &[Expr]) -> Expr {
           other => Expr::List(vec![tf_display(other)].into()),
         })
         .collect();
-      tf_box("GridBox", vec![Expr::List(rows.into())])
+      let mut grid = vec![Expr::List(rows.into())];
+      if let Some(size) = item_size {
+        // A single size applies to every column and row (`{{s}}` cycles
+        // it); `{w, h}` gives the columns' and the rows' sizes, each a
+        // list of successive sizes or one size for all.
+        let all = |s: &Expr| match s {
+          Expr::List(_) => s.clone(),
+          other => {
+            Expr::List(vec![Expr::List(vec![other.clone()].into())].into())
+          }
+        };
+        let (cols, rows) = match size {
+          Expr::List(dims) if dims.len() == 2 => (all(&dims[0]), all(&dims[1])),
+          other => (all(other), all(other)),
+        };
+        let rule = |k: &str, v: Expr| Expr::Rule {
+          pattern: Box::new(str_expr(k)),
+          replacement: Box::new(v),
+        };
+        grid.push(Expr::Rule {
+          pattern: Box::new(Expr::Identifier("GridBoxItemSize".into())),
+          replacement: Box::new(Expr::List(
+            vec![rule("Columns", cols), rule("Rows", rows)].into(),
+          )),
+        });
+      }
+      tf_box("GridBox", grid)
     }
     // `Infix`, `Prefix` and `Postfix` lay out as in StandardForm, their
     // parts in TraditionalForm boxes.
