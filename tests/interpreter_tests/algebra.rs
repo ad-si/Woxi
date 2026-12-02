@@ -28597,3 +28597,38 @@ mod together_integer_power_of_fraction {
     assert_eq!(interpret("Together[(a/b)^3]").unwrap(), "a^3/b^3");
   }
 }
+
+// Inverse (hyperbolic) trig functions of an imaginary argument reduce to
+// their counterparts, as wolframscript does.
+mod inverse_trig_imaginary_argument {
+  use super::*;
+
+  #[test]
+  fn odd_inverse_functions() {
+    assert_eq!(interpret("ArcSin[I x]").unwrap(), "I*ArcSinh[x]");
+    assert_eq!(interpret("ArcSin[-2 I x]").unwrap(), "-I*ArcSinh[2*x]");
+    assert_eq!(interpret("ArcSin[2 I]").unwrap(), "I*ArcSinh[2]");
+    assert_eq!(interpret("ArcTan[I x]").unwrap(), "I*ArcTanh[x]");
+    assert_eq!(interpret("ArcSinh[I x]").unwrap(), "I*ArcSin[x]");
+    assert_eq!(interpret("ArcTanh[I x]").unwrap(), "I*ArcTan[x]");
+    assert_eq!(
+      interpret("ArcSin[I Sqrt[2] x/3]").unwrap(),
+      "I*ArcSinh[(Sqrt[2]*x)/3]"
+    );
+  }
+
+  #[test]
+  fn reciprocal_inverse_functions() {
+    assert_eq!(interpret("ArcCot[I x]").unwrap(), "-I*ArcCoth[x]");
+    assert_eq!(interpret("ArcCsc[I x]").unwrap(), "-I*ArcCsch[x]");
+    assert_eq!(interpret("ArcCsch[I x]").unwrap(), "-I*ArcCsc[x]");
+    assert_eq!(interpret("ArcCoth[I x]").unwrap(), "-I*ArcCot[x]");
+  }
+
+  #[test]
+  fn mixed_arguments_stay() {
+    assert_eq!(interpret("ArcSin[(1 + I) x]").unwrap(), "ArcSin[(1 + I)*x]");
+    assert_eq!(interpret("ArcSin[1 + I x]").unwrap(), "ArcSin[1 + I*x]");
+    assert_eq!(interpret("ArcCos[I x]").unwrap(), "ArcCos[I*x]");
+  }
+}

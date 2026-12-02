@@ -1539,6 +1539,80 @@ fn imaginary_arg_reduction(
   Some(crate::evaluator::evaluate_expr_to_expr(&result))
 }
 
+/// An inverse (hyperbolic) trig function of an imaginary argument `I*z`
+/// reduced to its counterpart, as wolframscript does:
+///   ArcSin[I z] = I ArcSinh[z], ArcTan[I z] = I ArcTanh[z],
+///   ArcCot[I z] = -I ArcCoth[z], ArcCsc[I z] = -I ArcCsch[z],
+/// and the hyperbolic duals (ArcSinh[I z] = I ArcSin[z], …). `z` is any
+/// expression free of the imaginary unit: `ArcSin[(2*I)*x]` is
+/// `I*ArcSinh[2*x]`, while `ArcSin[(1 + I)*x]` and `ArcSin[1 + I*x]` stay.
+fn imaginary_inverse_reduction(
+  func: &str,
+  arg: &Expr,
+) -> Option<Result<Expr, InterpreterError>> {
+  fn has_imaginary(e: &Expr) -> bool {
+    match e {
+      Expr::Identifier(name) | Expr::Constant(name) => name == "I",
+      Expr::FunctionCall { name, args } => {
+        name == "Complex" || args.iter().any(has_imaginary)
+      }
+      Expr::BinaryOp { left, right, .. } => {
+        has_imaginary(left) || has_imaginary(right)
+      }
+      Expr::UnaryOp { operand, .. } => has_imaginary(operand),
+      Expr::List(items) => items.iter().any(has_imaginary),
+      _ => false,
+    }
+  }
+  let (target, factor): (&str, i128) = match func {
+    "ArcSin" => ("ArcSinh", 1),
+    "ArcTan" => ("ArcTanh", 1),
+    "ArcCot" => ("ArcCoth", -1),
+    "ArcCsc" => ("ArcCsch", -1),
+    "ArcSinh" => ("ArcSin", 1),
+    "ArcTanh" => ("ArcTan", 1),
+    "ArcCoth" => ("ArcCot", -1),
+    "ArcCsch" => ("ArcCsc", -1),
+    _ => return None,
+  };
+  // Exact arguments only; a machine or arbitrary-precision number takes
+  // the numeric path.
+  fn has_inexact(e: &Expr) -> bool {
+    match e {
+      Expr::Real(_) | Expr::BigFloat(..) => true,
+      Expr::FunctionCall { args, .. } | Expr::List(args) => {
+        args.iter().any(has_inexact)
+      }
+      Expr::BinaryOp { left, right, .. } => {
+        has_inexact(left) || has_inexact(right)
+      }
+      Expr::UnaryOp { operand, .. } => has_inexact(operand),
+      _ => false,
+    }
+  }
+  if !has_imaginary(arg) || has_inexact(arg) {
+    return None;
+  }
+  let z = crate::evaluator::evaluate_expr_to_expr(&times(vec![
+    Expr::Integer(-1),
+    id_expr("I"),
+    arg.clone(),
+  ]))
+  .ok()?;
+  if has_imaginary(&z) {
+    return None;
+  }
+  let inner = match crate::evaluator::evaluate_function_call_ast(target, &[z]) {
+    Ok(v) => v,
+    Err(e) => return Some(Err(e)),
+  };
+  Some(crate::evaluator::evaluate_expr_to_expr(&times(vec![
+    Expr::Integer(factor),
+    id_expr("I"),
+    inner,
+  ])))
+}
+
 /// Sin, Cos, Tan - Trigonometric functions (fully symbolic)
 /// Only evaluate to float for Real arguments. For integer/symbolic args,
 /// `Sqrt[1 +- x^2]` with the inner `1 +- x^2` evaluated so that a compound
@@ -3877,6 +3951,9 @@ pub fn arcsin_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "ArcSin expects exactly 1 argument".into(),
     ));
   }
+  if let Some(r) = imaginary_inverse_reduction("ArcSin", &args[0]) {
+    return r;
+  }
   // `ArcSin[Sin[u]]` and friends reduce into the principal range.
   if let Some(folded) = fold_inverse_of_forward("ArcSin", &args[0]) {
     return Ok(folded);
@@ -4170,6 +4247,9 @@ pub fn arctan_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Err(InterpreterError::EvaluationError(
       "ArcTan expects exactly 1 argument".into(),
     ));
+  }
+  if let Some(r) = imaginary_inverse_reduction("ArcTan", &args[0]) {
+    return r;
   }
   if let Some(folded) = fold_inverse_of_forward("ArcTan", &args[0]) {
     return Ok(folded);
@@ -5105,6 +5185,9 @@ pub fn arcsinh_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "ArcSinh expects 1 argument".into(),
     ));
   }
+  if let Some(r) = imaginary_inverse_reduction("ArcSinh", &args[0]) {
+    return r;
+  }
   if let Some(folded) = fold_inverse_of_hyperbolic("ArcSinh", &args[0]) {
     return Ok(folded);
   }
@@ -5233,6 +5316,9 @@ pub fn arctanh_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "ArcTanh expects 1 argument".into(),
     ));
   }
+  if let Some(r) = imaginary_inverse_reduction("ArcTanh", &args[0]) {
+    return r;
+  }
   if let Some(folded) = fold_inverse_of_hyperbolic("ArcTanh", &args[0]) {
     return Ok(folded);
   }
@@ -5322,6 +5408,9 @@ pub fn arccoth_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Err(InterpreterError::EvaluationError(
       "ArcCoth expects 1 argument".into(),
     ));
+  }
+  if let Some(r) = imaginary_inverse_reduction("ArcCoth", &args[0]) {
+    return r;
   }
   if let Some(r) = inexact_complex_via_reciprocal("ArcTanh", &args[0]) {
     return r;
@@ -5453,6 +5542,9 @@ pub fn arccot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "ArcCot expects 1 argument".into(),
     ));
   }
+  if let Some(r) = imaginary_inverse_reduction("ArcCot", &args[0]) {
+    return r;
+  }
   if let Some(r) = inexact_complex_via_reciprocal("ArcTan", &args[0]) {
     return r;
   }
@@ -5503,6 +5595,9 @@ pub fn arccsc_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Err(InterpreterError::EvaluationError(
       "ArcCsc expects 1 argument".into(),
     ));
+  }
+  if let Some(r) = imaginary_inverse_reduction("ArcCsc", &args[0]) {
+    return r;
   }
   if let Some(folded) = fold_inverse_of_forward("ArcCsc", &args[0]) {
     return Ok(folded);
@@ -5616,6 +5711,9 @@ pub fn arccsch_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Err(InterpreterError::EvaluationError(
       "ArcCsch expects 1 argument".into(),
     ));
+  }
+  if let Some(r) = imaginary_inverse_reduction("ArcCsch", &args[0]) {
+    return r;
   }
   if let Some(r) = inexact_complex_via_reciprocal("ArcSinh", &args[0]) {
     return r;
