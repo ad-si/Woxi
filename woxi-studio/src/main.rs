@@ -7582,7 +7582,7 @@ fn instantiate_stored_manipulate(
   {
     if !has_own_initialization {
       manipulate::trace_evaluation(&init);
-      let _ = woxi::interpret(&init);
+      woxi::functions::graphics::run_saved_initialization_keeping_session_definitions(&init);
     } else if let Some(parsed) = parsed_source.as_ref()
       && woxi::functions::graphics::manipulate_saves_definitions(parsed)
       && let Ok(stored) = woxi::parse_to_expr(&init)
@@ -7590,24 +7590,12 @@ fn instantiate_stored_manipulate(
       // A symbol the notebook's own cells already define keeps those
       // definitions: the stored copy can hold stale ones from the author's
       // session that would be added beside them.
-      let defined = |sym: &str| {
-        woxi::interpret(&format!(
-          "Length[DownValues[{sym}]] + Length[OwnValues[{sym}]] +            Length[SubValues[{sym}]] + Length[UpValues[{sym}]] > 0"
-        ))
-        .is_ok_and(|r| r == "True")
-      };
       let saved =
         woxi::functions::graphics::saved_definitions_beyond_initialization(
           parsed, &stored,
         );
-      // Decided up front: a symbol's first saved rule must not make its
-      // second one look like an existing definition.
-      let mut already: Vec<String> = Vec::new();
-      for (sym, _) in &saved {
-        if !already.contains(sym) && defined(sym) {
-          already.push(sym.clone());
-        }
-      }
+      let already =
+        woxi::functions::graphics::symbols_already_defined(&saved);
       for (sym, def) in saved {
         if already.contains(&sym) {
           continue;
@@ -11148,6 +11136,42 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
       .expect("instantiate_stored_manipulate should build a widget");
     assert_eq!(state.error, None);
     assert_eq!(state.text_output.as_deref(), Some("3"));
+  }
+
+  /// A `SaveDefinitions -> True` widget's saved Initialization must not
+  /// replace a helper the notebook's own (already replayed) cells define:
+  /// the saved copy can be damaged — here a pure-function slot `#` was
+  /// saved as a string, so every condition it builds stays unevaluated and
+  /// a `Select` over them keeps nothing. Other saved definitions (a symbol
+  /// only the saved copy defines) must still run.
+  #[test]
+  fn saved_initialization_keeps_definitions_from_notebook_cells() {
+    let _ = woxi::interpret(
+      "keptCond[v_, p_] := Table[(#.v[[i]] <= p), {i, Length[v]}]",
+    );
+    let code = "Manipulate[Length[Select[keptPts, \
+      Evaluate[Replace[keptCond[{{1, 0}}, s], List -> And, 1, \
+      Heads -> True]] &]], {s, 0, 2, 1}, SaveDefinitions -> True]";
+    let stored = "DynamicModuleBox[{$CellContext`s$$ = 0}, \
+      DynamicBox[Manipulate`ManipulateBoxes[1, StandardForm, \
+      \"Variables\" :> {$CellContext`s$$ = 0}, \
+      \"Body\" :> 0, \
+      \"Specifications\" :> {{$CellContext`s$$, 0, 2, 1}}, \
+      \"Options\" :> {}, \"DefaultOptions\" :> {}]],\n\
+      Initialization:>({$CellContext`keptCond[Pattern[$CellContext`v, \
+      Blank[]], Pattern[$CellContext`p, Blank[]]] := Table[LessEqual[\
+      Dot[\"ManipulateGroup\", Part[$CellContext`v, $CellContext`i]], \
+      $CellContext`p], {$CellContext`i, Length[$CellContext`v]}], \
+      $CellContext`keptPts = {{-1, 0}, {0, 0}, {1, 0}, {2, 0}}}; \
+      Typeset`initDone$$ = True)]";
+    let state = instantiate_stored_manipulate(code, stored)
+      .expect("instantiate_stored_manipulate should build a widget");
+    assert_eq!(state.error, None);
+    assert_eq!(
+      state.text_output.as_deref(),
+      Some("2"),
+      "the notebook's own keptCond must be used, with the saved keptPts"
+    );
   }
 
   /// A Manipulate whose setter choices come from a notebook variable that
