@@ -2739,13 +2739,15 @@ mod logical_expand {
       interpret("LogicalExpand[(a || b) && !a]").unwrap(),
       "b &&  !a"
     );
+    // An exact count rather than a TimeConstrained check: wolframscript
+    // needs ~17 s for this, so a time limit only tests the machine's load.
     assert_eq!(
       interpret(
-        "TimeConstrained[LeafCount[LogicalExpand[Not[Or @@ Table[And[x[i], \
-         y[i], !z[i], z[Mod[i + 1, 6]]], {i, 6}]]]] > 0, 10]"
+        "LeafCount[LogicalExpand[Not[Or @@ Table[And[x[i], y[i], !z[i], \
+         z[Mod[i + 1, 6]]], {i, 6}]]]]"
       )
       .unwrap(),
-      "True"
+      "51489"
     );
   }
 
