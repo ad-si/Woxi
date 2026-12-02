@@ -21436,7 +21436,7 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // already mapped back to the integration variable. They are reported
   // together, as one `NIntegrate::ncvb`, once the whole range is summed:
   // a fallback estimate must never pass for a converged result.
-  let shortfalls: std::cell::RefCell<Vec<GkOutcome>> = Default::default();
+  let shortfalls: std::cell::RefCell<Vec<GkOutcome>> = std::cell::RefCell::default();
   // A tail whose oscillation does not decay (`Sin[x]` on `{x, 0, ∞}`) has
   // only an averaged value.
   let bounded_divergent = std::cell::Cell::new(false);
