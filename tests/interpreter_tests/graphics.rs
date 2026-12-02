@@ -17198,9 +17198,26 @@ mod plot3d {
         "",
       );
       assert!((plane.0 - 323.0).abs() < 5.0, "got {plane:?}");
-      // A tall 4 × 4 × 10 building still fills its 300 × 400 picture.
-      let building = scene("Cuboid[{0, 0, 0}, {4, 4, 10}]", "{300, 400}", "");
-      assert!(building.1 > 380.0, "got {building:?}");
+      // A tall 4 × 4 × 10.2 building is sphere-framed too: Wolfram's
+      // snapshot draws it about 146 × 283 pt in its 300 × 400 picture,
+      // where the fit to its outline would make it 400 tall. That holds
+      // inside a `Manipulate` frame as well.
+      let building_prims = "Cuboid[{-2, -2, -0.1}, {2, 2, 10.1}]";
+      let building = scene(building_prims, "{300, 400}", "");
+      assert!(close(building, (146.0, 283.0), 0.05), "got {building:?}");
+      let building_sphere =
+        scene(building_prims, "{300, 400}", ", SphericalRegion -> True");
+      assert!(close(building, building_sphere, 1e-9), "got {building:?}");
+      let building_framed =
+        woxi::with_manipulate_frame(|| scene(building_prims, "{300, 400}", ""));
+      assert!(
+        close(building_framed, building_sphere, 1e-9),
+        "got {building_framed:?}"
+      );
+      // A flat cylinder (a 12.6 × 12.6 × 2.85 box) still fills its frame.
+      let flat =
+        scene("Cylinder[{{0, 0, 0}, {0, 0, 2.85}}, 6.3]", "{150, 150}", "");
+      assert!(flat.0.max(flat.1) > 140.0, "got {flat:?}");
       // A picture given only a width keeps the fit to the box outline.
       let wide = scene(tetrahedron, "80", "");
       let pinned = scene(tetrahedron, "{80, 80}", "");
@@ -83499,14 +83516,15 @@ fn pinned_3d_scene_in_a_displayed_column_fits_its_outline() {
   assert_eq!(alone(""), alone(", SphericalRegion -> True"));
 }
 
-/// Regression: a plain unboxed `Graphics3D` without a `PlotRange` or a
-/// `ViewPoint` at `ImageSize -> {w, h}` fits its box outline to the frame,
-/// also when drawn as a `Manipulate` frame (a tall building of stacked
-/// cuboids fills nearly the whole height of a 300 × 400 Demonstration
-/// snapshot of a `Manipulate`). Woxi framed it by the box's sphere, drawing
-/// it at only about 0.7× that size.
+/// Regression: a plain unboxed `Graphics3D` of a tall 4 × 4 × 10 box
+/// without a `PlotRange` or a `ViewPoint` at `ImageSize -> {300, 400}` is
+/// framed by the sphere around its box, also when drawn as a `Manipulate`
+/// frame: Wolfram's snapshots of a Demonstration's tall building of
+/// stacked cuboids at that size draw it only about 0.7× as tall as the
+/// picture. Woxi fitted its box outline to the frame, drawing it about
+/// 1.4× too large.
 #[test]
-fn unboxed_unranged_3d_scene_at_fixed_size_fits_its_outline() {
+fn unboxed_unranged_tall_3d_scene_at_fixed_size_is_sphere_framed() {
   let scene = |extra: &str| {
     export_svg(&format!(
       "Graphics3D[{{{{Opacity[0.2], Cuboid[{{-2, 2, 0}}, {{2, -2, 10}}]}}, \
@@ -83515,9 +83533,9 @@ fn unboxed_unranged_3d_scene_at_fixed_size_fits_its_outline() {
     ))
   };
   let automatic = scene("");
-  assert_eq!(automatic, scene(", SphericalRegion -> False"));
-  assert_ne!(automatic, scene(", SphericalRegion -> True"));
-  // The building spans most of the picture's height.
+  assert_eq!(automatic, scene(", SphericalRegion -> True"));
+  assert_ne!(automatic, scene(", SphericalRegion -> False"));
+  // The building spans about 0.7 of the picture's height.
   let ys: Vec<f64> = automatic
     .split("points=\"")
     .skip(1)
@@ -83532,8 +83550,8 @@ fn unboxed_unranged_3d_scene_at_fixed_size_fits_its_outline() {
   let span = ys.iter().copied().fold(f64::MIN, f64::max)
     - ys.iter().copied().fold(f64::MAX, f64::min);
   assert!(
-    span > 350.0,
-    "expected the scene to fill the height, got {span}"
+    (260.0..310.0).contains(&span),
+    "expected the scene about 0.7 of the height, got {span}"
   );
 
   // A `Manipulate` frame draws the same picture.
