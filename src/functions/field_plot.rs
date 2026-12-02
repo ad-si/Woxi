@@ -801,12 +801,21 @@ fn parse_density_contour_options(
   let mut value_range: Option<(f64, f64)> = None;
   let mut full_value_range = false;
   let mut clipping = Clipping::Blank;
+  // As in Wolfram, the first of several settings of an option is the one
+  // that applies (`BoundaryStyle -> Red, …, BoundaryStyle -> Black` is red).
+  let mut seen_options = std::collections::HashSet::new();
   for opt in &args[start..] {
+    // `RegionFunction :> (… &)` sets an option just like `->`.
     if let Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
       pattern,
       replacement,
     } = opt
       && let Expr::Identifier(name) = pattern.as_ref()
+      && seen_options.insert(name.as_str())
     {
       // An option's value may still be the symbol it was written with
       // (`Contours -> con` inside a Manipulate), so resolve it first.
