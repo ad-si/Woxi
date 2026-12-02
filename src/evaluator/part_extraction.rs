@@ -714,6 +714,15 @@ pub fn graphics_symbolic_form(expr: &Expr) -> Option<Expr> {
         // the pieces would draw chords across the gaps.
         let draws: Vec<Expr> = if s.is_scatter {
           vec![call1("Point", to_list(&s.points))]
+        } else if s.is_data {
+          // A list plot's line joins all of its data, outliers its
+          // automatic plot range leaves out included; only missing
+          // (non-numeric) points break it.
+          s.points
+            .split(|(x, y)| !x.is_finite() || !y.is_finite())
+            .filter(|run| !run.is_empty())
+            .map(|run| call1("Line", to_list(run)))
+            .collect()
         } else {
           // The plot's own y range clips the curve, as in Wolfram: the
           // pole of `First[Plot[1/x, {x, 0, 9}, PlotRange -> {0, 1.4}]]`

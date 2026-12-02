@@ -9523,6 +9523,7 @@ pub(crate) fn build_plot_source(
         extra_fills: Vec::new(),
         own_y_range: None,
         layer: 0,
+        is_data: false,
         continues_previous: plot_style
           .get(i % plot_style.len().max(1))
           .is_some_and(|s| s.continues_previous),
@@ -14647,6 +14648,7 @@ pub(crate) fn histogram_plot_source(
       extra_fills: Vec::new(),
       own_y_range: None,
       layer: 0,
+      is_data: false,
       continues_previous: false,
       color_function: None,
       arrowheads: None,

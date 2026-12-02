@@ -77046,6 +77046,38 @@ mod list_plot_wl15_ranges {
     );
   }
 
+  /// A joined list plot's `Line` holds all of its data, even the points
+  /// that its automatic `PlotRange` leaves out as outliers, so a `Show` of
+  /// it over another plot still draws the whole path.
+  #[test]
+  fn joined_list_plot_line_keeps_outlying_points() {
+    assert_eq!(
+      interpret(
+        "Cases[ListPlot[Table[{1/i, 1/i}, {i, 300}], Joined -> True], \
+         Line[p_] :> {Length[p], First[p]}, Infinity]"
+      )
+      .unwrap(),
+      "{{300, {1., 1.}}}"
+    );
+    assert_eq!(
+      interpret(
+        "Cases[ListLinePlot[{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 500}], \
+         Line[p_] :> Last[p], Infinity]"
+      )
+      .unwrap(),
+      "{{11., 500.}}"
+    );
+    // A missing value still breaks the line.
+    assert_eq!(
+      interpret(
+        "Cases[ListLinePlot[{1, 2, Missing[], 4, 5}], Line[p_] :> Length[p], \
+         Infinity]"
+      )
+      .unwrap(),
+      "{2, 2}"
+    );
+  }
+
   #[test]
   fn dots_scale_with_the_image_width() {
     let svg = export_svg("ListPlot[Range[10], ImageSize -> 720]");

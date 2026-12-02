@@ -5432,6 +5432,7 @@ fn contour_plot_equations(
           extra_fills: Vec::new(),
           own_y_range: None,
           layer: 0,
+          is_data: false,
           continues_previous: false,
           arrowheads: None,
           color_function: None,
