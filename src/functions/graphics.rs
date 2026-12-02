@@ -1192,6 +1192,18 @@ enum Primitive {
     hex: String,
   },
   TooltipGroupEnd,
+  /// Opens a `<g>` clipped to the rectangle with corners `(x0, y0)` and
+  /// `(x1, y1)` in data coordinates; the primitives up to the matching
+  /// [`Primitive::ClipGroupEnd`] are cut off at its edges. An inset
+  /// picture with an explicit `PlotRange` shows only what lies inside
+  /// that range, the way its own image would.
+  ClipGroupStart {
+    x0: f64,
+    y0: f64,
+    x1: f64,
+    y1: f64,
+  },
+  ClipGroupEnd,
   PointSingle {
     x: f64,
     y: f64,
@@ -1428,7 +1440,9 @@ impl Primitive {
       Self::ClickGroupStart { .. }
       | Self::ClickGroupEnd
       | Self::TooltipGroupStart { .. }
-      | Self::TooltipGroupEnd => None,
+      | Self::TooltipGroupEnd
+      | Self::ClipGroupStart { .. }
+      | Self::ClipGroupEnd => None,
       Self::RasterPrim { .. }
       | Self::MarkerPrim { .. }
       | Self::InsetGraphic { .. } => None,
@@ -1915,6 +1929,18 @@ fn inset_object_frame(object: &Expr) -> Option<((f64, f64), (f64, f64))> {
   }
   let ((x0, x1), (y0, y1)) = absolute_plot_range(object)?;
   (x1 > x0 && y1 > y0).then_some(((x0, x1), (y0, y1)))
+}
+
+/// Whether an inset picture draws axes or a frame, whose ticks and labels
+/// lie outside its plot range.
+fn inset_object_has_decorations(object: &Expr) -> bool {
+  graphics_options(peel_style_wrapper(object)).is_some_and(|opts| {
+    opts.iter().any(|o| {
+      matches!(option_name_value(o), Some((n, v))
+        if matches!(n, "Axes" | "Frame")
+          && !matches!(v.as_ref(), Expr::Identifier(b) if b == "False" || b == "None"))
+    })
+  })
 }
 
 /// A primitive's anchor in data coordinates, turning a scaled fraction into
@@ -10580,6 +10606,24 @@ fn inset_primitives(
     None => (cx, cy),
   };
 
+  // A picture with an explicit `PlotRange` shows only that range: what
+  // lies past it is cut off at the edge of the inset's box, as at the edge
+  // of the picture's own image. (Axes or a frame would put labels outside
+  // the range, so such a picture is left uncut.)
+  if inset_object_frame(&args[0]).is_some()
+    && !inset_object_has_decorations(&args[0])
+  {
+    inner.insert(
+      0,
+      Primitive::ClipGroupStart {
+        x0: fx0,
+        y0: fy0,
+        x1: fx1,
+        y1: fy1,
+      },
+    );
+    inner.push(Primitive::ClipGroupEnd);
+  }
   let placed = inner
     .iter()
     .map(|p| {
@@ -13133,7 +13177,9 @@ fn primitive_bbox(prim: &Primitive) -> BBox {
     Primitive::ClickGroupStart { .. }
     | Primitive::ClickGroupEnd
     | Primitive::TooltipGroupStart { .. }
-    | Primitive::TooltipGroupEnd => {}
+    | Primitive::TooltipGroupEnd
+    | Primitive::ClipGroupStart { .. }
+    | Primitive::ClipGroupEnd => {}
     Primitive::PointSingle { x, y, .. } => {
       bb.include_point(*x, *y);
     }
@@ -13472,7 +13518,20 @@ fn rotate_primitive(
     Primitive::ClickGroupStart { .. }
     | Primitive::ClickGroupEnd
     | Primitive::TooltipGroupStart { .. }
-    | Primitive::TooltipGroupEnd => prim.clone(),
+    | Primitive::TooltipGroupEnd
+    | Primitive::ClipGroupEnd => prim.clone(),
+    // A turned rectangle is clipped to the box around it.
+    Primitive::ClipGroupStart { x0, y0, x1, y1 } => {
+      let corners = [rp(*x0, *y0), rp(*x1, *y0), rp(*x0, *y1), rp(*x1, *y1)];
+      let xs = corners.map(|c| c.0);
+      let ys = corners.map(|c| c.1);
+      Primitive::ClipGroupStart {
+        x0: xs.into_iter().fold(f64::INFINITY, f64::min),
+        y0: ys.into_iter().fold(f64::INFINITY, f64::min),
+        x1: xs.into_iter().fold(f64::NEG_INFINITY, f64::max),
+        y1: ys.into_iter().fold(f64::NEG_INFINITY, f64::max),
+      }
+    }
     Primitive::ShiftedLine { segments, style } => Primitive::ShiftedLine {
       segments: segments
         .iter()
@@ -13821,7 +13880,18 @@ fn translate_primitive(prim: &Primitive, dx: f64, dy: f64) -> Primitive {
     Primitive::ClickGroupStart { .. }
     | Primitive::ClickGroupEnd
     | Primitive::TooltipGroupStart { .. }
-    | Primitive::TooltipGroupEnd => prim.clone(),
+    | Primitive::TooltipGroupEnd
+    | Primitive::ClipGroupEnd => prim.clone(),
+    Primitive::ClipGroupStart { x0, y0, x1, y1 } => {
+      let (ax, ay) = tp(*x0, *y0);
+      let (bx, by) = tp(*x1, *y1);
+      Primitive::ClipGroupStart {
+        x0: ax.min(bx),
+        y0: ay.min(by),
+        x1: ax.max(bx),
+        y1: ay.max(by),
+      }
+    }
     Primitive::ShiftedLine { segments, style } => Primitive::ShiftedLine {
       segments: segments
         .iter()
@@ -14097,7 +14167,18 @@ fn scale_primitive(
     Primitive::ClickGroupStart { .. }
     | Primitive::ClickGroupEnd
     | Primitive::TooltipGroupStart { .. }
-    | Primitive::TooltipGroupEnd => prim.clone(),
+    | Primitive::TooltipGroupEnd
+    | Primitive::ClipGroupEnd => prim.clone(),
+    Primitive::ClipGroupStart { x0, y0, x1, y1 } => {
+      let (ax, ay) = sp(*x0, *y0);
+      let (bx, by) = sp(*x1, *y1);
+      Primitive::ClipGroupStart {
+        x0: ax.min(bx),
+        y0: ay.min(by),
+        x1: ax.max(bx),
+        y1: ay.max(by),
+      }
+    }
     Primitive::ShiftedLine { segments, style } => Primitive::ShiftedLine {
       segments: segments
         .iter()
@@ -18319,7 +18400,25 @@ fn render_primitive_smoothing_as_given(
     Primitive::TooltipGroupStart { hex } => {
       out.push_str(&format!("<g id=\"{TOOLTIP_HIT_ID_PREFIX}{hex}\">\n"));
     }
-    Primitive::ClickGroupEnd | Primitive::TooltipGroupEnd => {
+    Primitive::ClipGroupStart { x0, y0, x1, y1 } => {
+      let (px0, px1) = (coord_x(*x0, bb, svg_w), coord_x(*x1, bb, svg_w));
+      let (py0, py1) = (coord_y(*y1, bb, svg_h), coord_y(*y0, bb, svg_h));
+      let id = format!(
+        "insetClip{prim_index}_{px0:.0}_{py0:.0}_{:.0}x{:.0}",
+        px1 - px0,
+        py1 - py0
+      );
+      out.push_str(&format!(
+        "<clipPath id=\"{id}\"><rect x=\"{px0:.2}\" y=\"{py0:.2}\" \
+         width=\"{:.2}\" height=\"{:.2}\"/></clipPath>\n\
+         <g clip-path=\"url(#{id})\">\n",
+        px1 - px0,
+        py1 - py0
+      ));
+    }
+    Primitive::ClickGroupEnd
+    | Primitive::TooltipGroupEnd
+    | Primitive::ClipGroupEnd => {
       out.push_str("</g>\n");
     }
     Primitive::ShiftedLine { segments, style } => {
@@ -20282,7 +20381,9 @@ fn primitives_to_box_elements(primitives: &[Primitive]) -> Vec<String> {
       Primitive::ClickGroupStart { .. }
       | Primitive::ClickGroupEnd
       | Primitive::TooltipGroupStart { .. }
-      | Primitive::TooltipGroupEnd => {}
+      | Primitive::TooltipGroupEnd
+      | Primitive::ClipGroupStart { .. }
+      | Primitive::ClipGroupEnd => {}
       Primitive::PointSingle { x, y, style } => {
         elements.extend(tracker.emit_style_changes(style));
         elements.push(gbox::point_box(*x, *y));
