@@ -18600,7 +18600,13 @@ fn minimize_parse_objective(expr: &Expr) -> (Expr, Vec<Expr>) {
   if let Expr::List(items) = expr
     && !items.is_empty()
   {
-    return (items[0].clone(), items[1..].to_vec());
+    // A spelled-out `Inequality[0, Less, k, Less, 30]` bound reads like
+    // the chain `0 < k < 30` the constraint parsers understand.
+    let constraints = items[1..]
+      .iter()
+      .map(super::reduce::inequalities_to_comparisons)
+      .collect();
+    return (items[0].clone(), constraints);
   }
   (expr.clone(), vec![])
 }

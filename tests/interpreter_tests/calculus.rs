@@ -14700,6 +14700,41 @@ mod nmaximize {
     );
   }
 
+  /// Bounds written as an explicit `Inequality[…]` (the FullForm of
+  /// `0 <= k < 30`, as a notebook's input form holds them) constrain the
+  /// search exactly like the parsed chain. Regression: the optimizers
+  /// ignored them and reported points at `$MaxMachineNumber`.
+  #[test]
+  fn explicit_inequality_bounds_constrain_the_search() {
+    let bounds = "Inequality[0, LessEqual, k, Less, 30], \
+                  Inequality[0, LessEqual, l, Less, 30]";
+    assert_eq!(
+      interpret(&format!("NMaximize[{{k, k + l == 7, {bounds}}}, {{k, l}}]"))
+        .unwrap(),
+      "{7., {k -> 7., l -> 0.}}"
+    );
+    assert_eq!(
+      interpret(&format!("NMinimize[{{k, k + l == 7, {bounds}}}, {{k, l}}]"))
+        .unwrap(),
+      "{0., {k -> 0., l -> 7.}}"
+    );
+    assert_eq!(
+      interpret(&format!("Maximize[{{k, k + l == 7, {bounds}}}, {{k, l}}]"))
+        .unwrap(),
+      "{7, {k -> 7, l -> 0}}"
+    );
+    // A uniform chain stays an `Inequality` head (it is not `0 < k < 30`),
+    // but bounds the search all the same.
+    assert_eq!(
+      interpret(
+        "NMaximize[{k, k + l == 7, Inequality[0, Less, k, Less, 30], \
+          Inequality[0, Less, l, Less, 30]}, {k, l}]"
+      )
+      .unwrap(),
+      "{7., {k -> 7., l -> 0.}}"
+    );
+  }
+
   /// A variable bounded on one side only (`s > 0`) is searched from the end
   /// of its half-line: a maximum near it is not lost between the samples of
   /// the whole default range, whichever side the bound is on.

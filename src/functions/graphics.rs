@@ -15955,7 +15955,7 @@ fn axis_minor_ticks(spec: &TickSpec, min: f64, max: f64) -> Vec<f64> {
   let minor = major / divisions as f64;
   let first = (min / minor - 1e-9).ceil() as i64;
   let last = (max / minor + 1e-9).floor() as i64;
-  if last - first > 10_000 {
+  if last.saturating_sub(first) > 10_000 {
     return Vec::new();
   }
   (first..=last)

@@ -1,5 +1,26 @@
 use super::*;
 
+mod huge_coordinates {
+  use super::*;
+
+  /// Coordinates near `$MaxMachineNumber` on both sides of zero make the
+  /// plot range's span overflow to infinity. Regression: the tick count
+  /// and tick loops overflowed their integers and panicked.
+  #[test]
+  fn plots_spanning_the_machine_range_do_not_panic() {
+    for input in [
+      "ListPlot[{{-1.7*^308, 1.7*^308}}]",
+      "ListPlot[{{-1.7*^308, 1.7*^308}}, Frame -> True]",
+      "Plot[x, {x, -1.7*^308, 1.7*^308}]",
+      "Plot[x, {x, 0, 1}, Frame -> True, \
+        PlotRange -> {{-1.7*^308, 1.7*^308}, All}]",
+    ] {
+      let svg = export_svg(input);
+      assert!(svg.contains("<svg"), "{input}: {svg}");
+    }
+  }
+}
+
 mod date_charts {
   use super::*;
 
