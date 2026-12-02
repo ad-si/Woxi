@@ -24288,7 +24288,7 @@ fn expr_to_f64(expr: &Expr) -> Result<f64, InterpreterError> {
 /// Returns {opt_value, {var -> val, ...}}.
 /// The value of option `key` among a call's trailing `opt -> value` /
 /// `opt :> value` arguments.
-fn find_option<'a>(opts: &'a [Expr], key: &str) -> Option<&'a Expr> {
+pub(crate) fn find_option<'a>(opts: &'a [Expr], key: &str) -> Option<&'a Expr> {
   opts.iter().find_map(|o| match o {
     Expr::Rule {
       pattern,
@@ -24329,7 +24329,11 @@ fn monitor_after_noopmon<'a>(
 /// Evaluate a `StepMonitor :> expr` option at one solver step: substitute
 /// each variable with its current numeric value and evaluate purely for
 /// side effect (e.g. `Sow[{x, y}]`), discarding the result.
-fn fire_step_monitor(monitor: Option<&Expr>, vars: &[String], x: &[f64]) {
+pub(crate) fn fire_step_monitor(
+  monitor: Option<&Expr>,
+  vars: &[String],
+  x: &[f64],
+) {
   let Some(monitor) = monitor else {
     return;
   };
