@@ -34563,7 +34563,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     fn contour_labels_keep_their_place_when_rerendered() {
       let grid = export_svg(
         "GraphicsGrid[{{ContourPlot[u^2 + w^2, {u, -1, 1}, {w, -1, 1}, \
-         Contours -> {0.25, 0.5}, ContourLabels -> Automatic]}}]",
+         Contours -> {0.25, 0.5}, ContourLabels -> True]}}]",
       );
       let xs: Vec<f64> = grid
         .split("<text")

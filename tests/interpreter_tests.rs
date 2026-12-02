@@ -2415,6 +2415,32 @@ mod interpreter_tests {
   }
 
   #[test]
+  fn test_contour_plot_automatic_contour_labels_draw_no_text() {
+    // `ContourLabels -> Automatic` (the default) only shows the levels as
+    // hover tooltips, so it draws exactly what the default plot draws;
+    // `All` writes visible labels like `True`.
+    clear_state();
+    let svg_of = |opts: &str| {
+      interpret_with_stdout(&format!(
+        "ContourPlot[x^2 - y, {{x, -1, 1}}, {{y, -1, 1}}{opts}]"
+      ))
+      .unwrap()
+      .graphics
+      .expect("ContourPlot should produce a graphics SVG")
+    };
+    let plain = svg_of("");
+    let automatic = svg_of(", ContourLabels -> Automatic");
+    assert_eq!(
+      automatic.matches("<text").count(),
+      plain.matches("<text").count(),
+      "{automatic}"
+    );
+    assert!(!automatic.contains("paint-order=\"stroke\""), "{automatic}");
+    let all = svg_of(", ContourLabels -> All");
+    assert!(all.contains("paint-order=\"stroke\""), "{all}");
+  }
+
+  #[test]
   fn test_show_keeps_contour_labels_of_contour_plot() {
     // The level labels of `ContourLabels -> True` are part of the plot, so
     // layering other graphics over it with `Show` must not lose them.
