@@ -5194,8 +5194,8 @@ mod perspective_scenes {
           .collect::<Vec<f64>>()
       })
       .collect();
-    let span = ys.iter().cloned().fold(f64::MIN, f64::max)
-      - ys.iter().cloned().fold(f64::MAX, f64::min);
+    let span = ys.iter().copied().fold(f64::MIN, f64::max)
+      - ys.iter().copied().fold(f64::MAX, f64::min);
     assert!(span > 300.0, "slab spans only {span} of 350 px: {out}");
   }
 }
