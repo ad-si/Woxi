@@ -28561,3 +28561,39 @@ mod reduce_sparse_real_roots {
     }
   }
 }
+
+// An integer power of a sub-expression that Together combines into a
+// fraction is itself one fraction, so the enclosing sum finds its
+// denominator (wolframscript-verified).
+mod together_integer_power_of_fraction {
+  use super::*;
+
+  #[test]
+  fn power_of_nested_fraction_in_a_sum() {
+    assert_eq!(
+      interpret("Together[x/(-9 + (35*x^2)/(2 + 3*x^2))^2 + 1]").unwrap(),
+      "(324 + 4*x - 288*x^2 + 12*x^3 + 64*x^4 + 9*x^5)/(4*(-9 + 4*x^2)^2)"
+    );
+    assert_eq!(
+      interpret("Together[(1 + 1/x)^2 + 1]").unwrap(),
+      "(1 + 2*x + 2*x^2)/x^2"
+    );
+  }
+
+  #[test]
+  fn negative_power_of_nested_fraction() {
+    assert_eq!(
+      interpret("Together[1/(-9 + (35*x^2)/(2 + 3*x^2))^4]").unwrap(),
+      "(2 + 3*x^2)^4/(16*(-9 + 4*x^2)^4)"
+    );
+    assert_eq!(
+      interpret("Together[1/(1 + 1/x)^2]").unwrap(),
+      "x^2/(1 + x)^2"
+    );
+  }
+
+  #[test]
+  fn power_of_plain_fraction() {
+    assert_eq!(interpret("Together[(a/b)^3]").unwrap(), "a^3/b^3");
+  }
+}
