@@ -9965,6 +9965,27 @@ fn text_offset_as_inset_args(args: &[Expr]) -> Vec<Expr> {
   out
 }
 
+/// The picture `svg` with blank `ImageMargins` `[left, right, bottom, top]`
+/// (in points) around it: the picture keeps its own size and sits inside a
+/// larger one, as Wolfram lays out a `Graphics[…, ImageSize -> 300,
+/// ImageMargins -> 8]` in a 316-point-wide box. Negative margins count as
+/// none.
+fn with_image_margins(svg: String, margins: [f64; 4]) -> String {
+  let [left, right, bottom, top] = margins.map(|m| m.max(0.0));
+  if left + right + bottom + top <= 0.0 {
+    return svg;
+  }
+  let Some(rest) = svg.strip_prefix("<svg") else {
+    return svg;
+  };
+  let (w, h) = parse_svg_wh(&svg);
+  let (ow, oh) = (w + left + right, h + bottom + top);
+  format!(
+    "<svg width=\"{ow:.1}\" height=\"{oh:.1}\" viewBox=\"0 0 {ow:.1} {oh:.1}\" \
+     xmlns=\"http://www.w3.org/2000/svg\">\n<svg x=\"{left:.1}\" y=\"{top:.1}\"{rest}\n</svg>"
+  )
+}
+
 /// Embedded inset pictures always center on their anchor. To put the point
 /// at fractions `(fx, fy)` (from the left, from the top) of the picture on
 /// the anchor instead, pad the picture to twice that point's distance to
@@ -12193,6 +12214,10 @@ pub(crate) fn column_alignment(args: &[Expr]) -> Option<ColumnAlignment> {
       }
       Expr::Identifier(s) if s == "Null" => ColumnAlignment::Right,
       Expr::List(parts) if !parts.is_empty() => of(&parts[0]),
+      // A compound spec the front end has no reading for (the
+      // `Alignment[Center, Top]` some notebooks write) leaves the column's
+      // grid at the grid's own default: its items centered.
+      Expr::FunctionCall { .. } => ColumnAlignment::Center,
       _ => ColumnAlignment::Left,
     }
   }
@@ -12209,7 +12234,13 @@ pub(crate) fn column_alignment(args: &[Expr]) -> Option<ColumnAlignment> {
   let positional = rest
     .first()
     .filter(|a| {
-      matches!(a, Expr::Identifier(_) | Expr::String(_) | Expr::List(_))
+      matches!(
+        a,
+        Expr::Identifier(_)
+          | Expr::String(_)
+          | Expr::List(_)
+          | Expr::FunctionCall { .. }
+      )
     })
     .map(of);
   option.or(positional)
@@ -20578,6 +20609,9 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // all four sides): the room reserved around the drawing area, replacing the
   // automatic margins that the frame and its tick labels would ask for.
   let mut image_padding: Option<[f64; 4]> = None;
+  // `ImageMargins -> m` (or `{{left, right}, {bottom, top}}`): blank room
+  // left around the whole picture, outside its `ImageSize`.
+  let mut image_margins: Option<[f64; 4]> = None;
   // `Prolog -> …` / `Epilog -> …`: extra primitives drawn under and over
   // the picture's own content. Neither takes part in the plot range, so
   // they are collected only once the range is settled.
@@ -20795,6 +20829,10 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
         "ImagePadding" => {
           image_padding =
+            crate::functions::plot::parse_image_padding(replacement);
+        }
+        "ImageMargins" => {
+          image_margins =
             crate::functions::plot::parse_image_padding(replacement);
         }
         "GridLines" => match replacement {
@@ -21280,6 +21318,31 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           grown.y_min = grown.y_min.min(y - r / ky);
           grown.y_max = grown.y_max.max(y + r / ky);
         }
+      }
+    }
+    // A thick circle (or arc) keeps its stroke whole the same way: the
+    // picture reaches half the stroke width past the curve's extent, so a
+    // clock face drawn with `{Thickness[0.08], Circle[]}` shows its whole
+    // rim instead of having the outer half cut off at the image edge.
+    for prim in &primitives {
+      let Primitive::CircleArc { style, .. } = prim else {
+        continue;
+      };
+      let r = thickness_px(style.thickness, &bb, svg_width as f64) / 2.0;
+      if !(r.is_finite() && r > 0.0) {
+        continue;
+      }
+      let extent = primitive_bbox(prim);
+      if extent.is_empty() {
+        continue;
+      }
+      if plot_range_x.is_none() {
+        grown.x_min = grown.x_min.min(extent.x_min - r / kx);
+        grown.x_max = grown.x_max.max(extent.x_max + r / kx);
+      }
+      if plot_range_y.is_none() {
+        grown.y_min = grown.y_min.min(extent.y_min - r / ky);
+        grown.y_max = grown.y_max.max(extent.y_max + r / ky);
       }
     }
     // A label laid out as its own picture (a framed one) takes its room
@@ -22403,6 +22466,9 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     svg_h,
   ));
   svg.push_str("</svg>");
+  if let Some(margins) = image_margins {
+    svg = with_image_margins(svg, margins);
+  }
 
   // Generate and store GraphicsBox expression for .nb export
   let box_elements = primitives_to_box_elements(&primitives);
