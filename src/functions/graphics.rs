@@ -56976,6 +56976,54 @@ fn place_numbered_controls(args: &[Expr]) -> Option<Vec<Expr>> {
   )
 }
 
+/// A control-panel item `With[vars, Button[label, action, opts…]]` (or
+/// `Item[With[…], opts…]`, or nested `With`s) rewritten as the button it
+/// stands for, `Button[label, With[vars, action], opts…]`, so the scoped
+/// locals keep their meaning when the button is pressed. `None` when the
+/// item is not a `With` around a button.
+fn scoped_control_button(spec: &Expr) -> Option<Expr> {
+  let Expr::FunctionCall { name, args } = spec else {
+    return None;
+  };
+  match name.as_str() {
+    "Item" if !args.is_empty() => scoped_control_button(&args[0]),
+    "With" if args.len() >= 2 => {
+      let (body, scopes) = args.split_last()?;
+      let body = match body {
+        Expr::FunctionCall { name, args: inner }
+          if name == "Item" && !inner.is_empty() =>
+        {
+          &inner[0]
+        }
+        _ => body,
+      };
+      let button = scoped_control_button(body).unwrap_or_else(|| body.clone());
+      let Expr::FunctionCall {
+        name: button_name,
+        args: button_args,
+      } = &button
+      else {
+        return None;
+      };
+      if button_name != "Button" || button_args.len() < 2 {
+        return None;
+      }
+      let mut new_args = button_args.to_vec();
+      let mut with_args = scopes.to_vec();
+      with_args.push(new_args[1].clone());
+      new_args[1] = Expr::FunctionCall {
+        name: "With".to_string(),
+        args: with_args.into(),
+      };
+      Some(Expr::FunctionCall {
+        name: "Button".to_string(),
+        args: new_args.into(),
+      })
+    }
+    _ => None,
+  }
+}
+
 pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
   let expr = peel_manipulate_wrapper(expr);
   if let Expr::FunctionCall { name, args } = expr
@@ -57664,6 +57712,11 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
       }
       continue;
     }
+    // `With[{h = …}, Button[label, action]]` (possibly inside `Item[…]`)
+    // only scopes the button's code: it is the button
+    // `Button[label, With[{h = …}, action]]`.
+    let scoped_button = scoped_control_button(spec);
+    let spec = scoped_button.as_ref().unwrap_or(spec);
     // `Item[Button[…], Alignment -> …]` only positions a button in the
     // panel; the button itself is the control.
     let spec = match spec {

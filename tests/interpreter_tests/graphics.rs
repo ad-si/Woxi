@@ -56544,6 +56544,42 @@ mod manipulate {
     );
   }
 
+  // `Item[With[{h = …}, Button[label, action]]]` in the control list is a
+  // pressable button whose action keeps the `With` scope, not a heading
+  // quoting the source. Nested `With`s and a bare `With` work the same way.
+  #[test]
+  fn spec_with_scoped_button_becomes_a_button() {
+    let expr = interpret_to_expr(
+      "Manipulate[v, \
+       Item[With[{h = v + 1}, Button[\"go\", If[h > 2, v = 0], \
+         ImageSize -> Small]]], \
+       With[{a = 1}, With[{b = a + 1}, Button[\"step\", v = v + b]]], \
+       {{v, 1}, ControlType -> None}]",
+    )
+    .unwrap();
+    let spec = extract_manipulate_spec(&expr).expect("well-formed Manipulate");
+    let buttons: Vec<(&str, &str)> = spec
+      .controls
+      .iter()
+      .filter_map(|c| match c {
+        ManipulateControl::Button { label, action, .. } => {
+          Some((label.as_str(), action.as_str()))
+        }
+        ManipulateControl::Heading { label, .. } => {
+          panic!("button frozen into a heading: {label}")
+        }
+        _ => None,
+      })
+      .collect();
+    assert_eq!(
+      buttons,
+      vec![
+        ("go", "With[{h = v + 1}, If[h > 2, v = 0]]"),
+        ("step", "With[{a = 1}, With[{b = a + 1}, v = v + b]]"),
+      ],
+    );
+  }
+
   // `Dynamic[ButtonBar[Which[n == 1, {…}, n == 2, {…}]]]` inside a control
   // `Row`: the buttons on offer follow another control. Every branch's
   // buttons join the panel once, each shown only while a branch offering it
