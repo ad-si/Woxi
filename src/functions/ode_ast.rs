@@ -16309,7 +16309,7 @@ fn evaluate_periodic_interpolation(
     return Ok(unevaluated_call());
   };
   let period = hi - lo;
-  if !(period > 0.0) {
+  if period.is_nan() || period <= 0.0 {
     return evaluate_interpolating_function(base, call_args);
   }
   let order = match &base[2] {
