@@ -16756,10 +16756,11 @@ const THIN_SHEET_MAX_SIDE_RATIO: f64 = 0.01;
 /// Longest-to-shortest side ratio up to which an invisible box counts as
 /// compact and is sphere-framed in a picture of fixed size (see its use in
 /// `graphics3d_ast`). Wolfram's snapshots put the limit between a
-/// 2 × 4 × 4 box (a plane crossed by an arrow, sphere-framed at
-/// `ImageSize -> {400, 400}`) and a 4 × 4 × 10 one (a tall building
-/// filling a 300 × 400 picture).
-const COMPACT_BOX_MAX_SIDE_RATIO: f64 = 2.25;
+/// 4 × 4 × 10.2 box (a tall unboxed building at `ImageSize -> {300, 400}`,
+/// drawn about 146 × 283 pt, as the sphere around it gives, not 207 × 400
+/// as the fit to its outline would) and a flat 12.6 × 12.6 × 2.85 one (a
+/// wide cylinder that fills its 150 × 150 picture).
+const COMPACT_BOX_MAX_SIDE_RATIO: f64 = 3.0;
 
 /// Longest-to-shortest side ratio up to which an invisible box pinned by
 /// an explicit `PlotRange` is sphere-framed under the default camera in a
@@ -17540,8 +17541,8 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // a pinned `PlotRange` switched between view points (`ViewPoint ->
   // Below`, a skew view) are drawn at the sphere-framed size, about 0.7×
   // the outline-fitted one. A Manipulate's scene with the default camera
-  // and no range (a tall elevator building at `ImageSize -> {300, 400}`)
-  // still fits its box outline to the frame. An explicit `AspectRatio -> r`
+  // and no range is framed as it is outside a frame (see
+  // `compact_sphere_framed`). An explicit `AspectRatio -> r`
   // instead asks for the projected box to be stretched to the picture's
   // shape: the FrontEnd's snapshots of such a frame show the contents
   // filling the whole picture, squashed or widened to it. A frame whose
@@ -18355,8 +18356,9 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // five Platonic solids, each an unboxed `Graphics3D` at
   // `ImageSize -> {80, 80}`, draw a unit cube 0.82 × 0.89 of the frame
   // and a tetrahedron 0.61 × 0.53, off center, as the sphere around the
-  // contents gives (within 3 %), not filling the frame. An elongated box
-  // (a thin 3.4 × 3.4 × 39 cylinder, a tall 4 × 4 × 10 building) keeps
+  // contents gives (within 3 %), not filling the frame, and so is a tall
+  // 4 × 4 × 10 building at `ImageSize -> {300, 400}`. An elongated box
+  // (a thin 3.4 × 3.4 × 39 cylinder, a flat 12.6 × 12.6 × 2.85 one) keeps
   // the fit to its contents below, and so do flat contents, whose box is
   // only as thick as the range Wolfram makes up for it (a planar net of
   // dots at `ImageSize -> {350, 400}` reaches the picture's edges).

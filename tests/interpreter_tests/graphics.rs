@@ -16968,9 +16968,26 @@ mod plot3d {
         "",
       );
       assert!((plane.0 - 323.0).abs() < 5.0, "got {plane:?}");
-      // A tall 4 × 4 × 10 building still fills its 300 × 400 picture.
-      let building = scene("Cuboid[{0, 0, 0}, {4, 4, 10}]", "{300, 400}", "");
-      assert!(building.1 > 380.0, "got {building:?}");
+      // A tall 4 × 4 × 10.2 building is sphere-framed too: Wolfram's
+      // snapshot draws it about 146 × 283 pt in its 300 × 400 picture,
+      // where the fit to its outline would make it 400 tall. That holds
+      // inside a `Manipulate` frame as well.
+      let building_prims = "Cuboid[{-2, -2, -0.1}, {2, 2, 10.1}]";
+      let building = scene(building_prims, "{300, 400}", "");
+      assert!(close(building, (146.0, 283.0), 0.05), "got {building:?}");
+      let building_sphere =
+        scene(building_prims, "{300, 400}", ", SphericalRegion -> True");
+      assert!(close(building, building_sphere, 1e-9), "got {building:?}");
+      let building_framed =
+        woxi::with_manipulate_frame(|| scene(building_prims, "{300, 400}", ""));
+      assert!(
+        close(building_framed, building_sphere, 1e-9),
+        "got {building_framed:?}"
+      );
+      // A flat cylinder (a 12.6 × 12.6 × 2.85 box) still fills its frame.
+      let flat =
+        scene("Cylinder[{{0, 0, 0}, {0, 0, 2.85}}, 6.3]", "{150, 150}", "");
+      assert!(flat.0.max(flat.1) > 140.0, "got {flat:?}");
       // A picture given only a width keeps the fit to the box outline.
       let wide = scene(tetrahedron, "80", "");
       let pinned = scene(tetrahedron, "{80, 80}", "");
