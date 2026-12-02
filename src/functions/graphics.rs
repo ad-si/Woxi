@@ -77875,8 +77875,9 @@ mod manipulate_traditional_form_choice_svg_tests {
     }
   }
 
-  /// A `Row` label pairing a picture with only padding spaces draws the
-  /// picture, while one pairing it with words keeps being labeled by them.
+  /// A `Row` label pairing a picture with padding spaces or with words
+  /// draws the picture (beside its words), never just the words: the
+  /// FrontEnd sets the whole row on the button.
   #[test]
   fn row_of_picture_and_padding_labels_render_as_svg_icons() {
     let control = discrete_control(
@@ -77892,12 +77893,15 @@ mod manipulate_traditional_form_choice_svg_tests {
         value_labels,
         ..
       } => {
-        for svg in &value_label_svgs[..2] {
-          let svg = svg.as_deref().expect("padded picture must be an icon");
+        for svg in value_label_svgs {
+          let svg = svg.as_deref().expect("a picture label must be an icon");
           assert!(svg.starts_with("<svg"), "not a rendered SVG: {svg}");
         }
-        assert!(value_label_svgs[2].is_none(), "{value_label_svgs:?}");
-        assert_eq!(value_labels[2].trim(), "disk");
+        assert!(
+          value_label_svgs[2].as_deref().unwrap().contains("disk"),
+          "the words are drawn beside the picture"
+        );
+        assert!(!value_labels[2].contains("Graphics"), "{value_labels:?}");
       }
       other => panic!("expected a discrete control, got {other:?}"),
     }
