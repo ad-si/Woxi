@@ -14161,13 +14161,21 @@ fn force_layout_nd(
 pub(crate) fn graph_coordinates(
   graph_input: &Expr,
   dim: usize,
-) -> Result<
-  Option<(Vec<Expr>, Vec<(usize, usize)>, Vec<Vec<f64>>)>,
-  InterpreterError,
-> {
+) -> Result<Option<GraphCoordinates>, InterpreterError> {
+  // A square matrix (`{{0, 1}, {1, 0}}`) is the graph's adjacency matrix,
+  // which `GraphPlot3D` takes directly, as `GraphPlot` does.
+  let matrix_graph = match graph_input {
+    Expr::List(rows)
+      if !rows.is_empty()
+        && rows.iter().all(|r| matches!(r, Expr::List(_))) =>
+    {
+      adjacency_matrix_to_graph(None, rows)
+    }
+    _ => None,
+  };
   let graph = crate::evaluator::evaluate_expr_to_expr(&call1(
     "Graph",
-    graph_input.clone(),
+    matrix_graph.unwrap_or_else(|| graph_input.clone()),
   ))?;
   let Expr::FunctionCall { name, args } = &graph else {
     return Ok(None);
@@ -14182,9 +14190,123 @@ pub(crate) fn graph_coordinates(
     .edge_references()
     .map(|e| (e.source().index(), e.target().index()))
     .collect();
+  // A rule `a -> b` of an edge list is an undirected edge to the plot,
+  // though `Graph` reads it as a `DirectedEdge`.
+  let rule_list = matches!(graph_input, Expr::List(items)
+    if items.iter().any(|e| matches!(e, Expr::Rule { .. })));
+  let directed = !rule_list
+    && raw_edges.iter().any(
+      |e| matches!(e, Expr::FunctionCall { name, .. } if name == "DirectedEdge"),
+    );
   let mut coords = force_layout_nd(vertices.len(), &edges, dim);
+  if dim == 3 {
+    align_principal_axes(&mut coords);
+  }
   scale_to_unit_edge_length(&mut coords, &edges);
-  Ok(Some((vertices.to_vec(), edges, coords)))
+  Ok(Some(GraphCoordinates {
+    vertices: vertices.to_vec(),
+    edges,
+    coords,
+    directed,
+  }))
+}
+
+/// A graph laid out by [`graph_coordinates`].
+pub(crate) struct GraphCoordinates {
+  /// The vertices, in `VertexList` order.
+  vertices: Vec<Expr>,
+  /// Each edge as a pair of indices into `vertices`.
+  edges: Vec<(usize, usize)>,
+  /// The position of each vertex.
+  coords: Vec<Vec<f64>>,
+  /// Whether the edges are `DirectedEdge`s (from a directed `Graph` or a
+  /// nonsymmetric adjacency matrix), not undirected.
+  directed: bool,
+}
+
+/// Turns a centered 3D layout so its widest spread lies along x, the next
+/// along y and the least along z (its principal axes). The spring
+/// embedding's own orientation is arbitrary; this way a long graph such as
+/// a path stretches across the picture from the default `ViewPoint`, as
+/// Wolfram draws it, instead of possibly standing upright. Each axis points
+/// the way the first vertex that is off it lies on its negative side, and
+/// the turn is a rotation (no mirroring).
+fn align_principal_axes(coords: &mut [Vec<f64>]) {
+  if coords.len() < 2 || coords.iter().any(|p| p.len() != 3) {
+    return;
+  }
+  let mut cov = [[0.0_f64; 3]; 3];
+  for p in coords.iter() {
+    for i in 0..3 {
+      for j in 0..3 {
+        cov[i][j] += p[i] * p[j];
+      }
+    }
+  }
+  let (values, vectors) = symmetric_eigen3(cov);
+  let mut order = [0usize, 1, 2];
+  order.sort_by(|&a, &b| values[b].total_cmp(&values[a]));
+  let mut axes: Vec<[f64; 3]> = order
+    .iter()
+    .map(|&k| [vectors[0][k], vectors[1][k], vectors[2][k]])
+    .collect();
+  let dot = |a: &[f64; 3], b: &[f64]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  for axis in axes.iter_mut().take(2) {
+    if let Some(p) = coords.iter().find(|p| dot(axis, p).abs() > 1e-9)
+      && dot(axis, p) > 0.0
+    {
+      *axis = axis.map(|x| -x);
+    }
+  }
+  // The third axis completes a right-handed frame.
+  let (a, b) = (axes[0], axes[1]);
+  axes[2] = [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0],
+  ];
+  for p in coords.iter_mut() {
+    let q = [dot(&axes[0], p), dot(&axes[1], p), dot(&axes[2], p)];
+    p.copy_from_slice(&q);
+  }
+}
+
+/// Eigenvalues and eigenvectors (the columns of the matrix) of a symmetric
+/// 3×3 matrix, by cyclic Jacobi rotations.
+fn symmetric_eigen3(mut a: [[f64; 3]; 3]) -> ([f64; 3], [[f64; 3]; 3]) {
+  let mut v = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+  for _ in 0..50 {
+    let off = a[0][1].abs() + a[0][2].abs() + a[1][2].abs();
+    if off < 1e-15 {
+      break;
+    }
+    for (p, q) in [(0, 1), (0, 2), (1, 2)] {
+      if a[p][q].abs() < 1e-300 {
+        continue;
+      }
+      let theta = (a[q][q] - a[p][p]) / (2.0 * a[p][q]);
+      let t = theta.signum() / (theta.abs() + (theta * theta + 1.0).sqrt());
+      let t = if theta == 0.0 { 1.0 } else { t };
+      let c = 1.0 / (t * t + 1.0).sqrt();
+      let s = t * c;
+      for k in 0..3 {
+        let (akp, akq) = (a[k][p], a[k][q]);
+        a[k][p] = c * akp - s * akq;
+        a[k][q] = s * akp + c * akq;
+      }
+      for k in 0..3 {
+        let (apk, aqk) = (a[p][k], a[q][k]);
+        a[p][k] = c * apk - s * aqk;
+        a[q][k] = s * apk + c * aqk;
+      }
+      for row in &mut v {
+        let (vp, vq) = (row[p], row[q]);
+        row[p] = c * vp - s * vq;
+        row[q] = s * vp + c * vq;
+      }
+    }
+  }
+  ([a[0][0], a[1][1], a[2][2]], v)
 }
 
 /// Scales a layout about the origin so its edges are 1 long on average,
@@ -14228,6 +14350,7 @@ const GRAPH_PLOT_ONLY_OPTIONS: &[&str] = &[
   "DirectedEdges",
   "EdgeLabeling",
   "EdgeRenderingFunction",
+  "EdgeShapeFunction",
   "Method",
   "MultiedgeStyle",
   "PackingMethod",
@@ -14235,7 +14358,9 @@ const GRAPH_PLOT_ONLY_OPTIONS: &[&str] = &[
   "SelfLoopStyle",
   "VertexCoordinateRules",
   "VertexLabeling",
+  "VertexLabels",
   "VertexRenderingFunction",
+  "VertexShapeFunction",
 ];
 
 /// `GraphPlot3D[edges]`: the graph drawn the way wolframscript draws it, a
@@ -14246,7 +14371,12 @@ pub(crate) fn graph_plot3d_ast(
   graph_input: &Expr,
   options: &[Expr],
 ) -> Result<Option<Expr>, InterpreterError> {
-  let Some((vertices, edges, coords)) = graph_coordinates(graph_input, 3)?
+  let Some(GraphCoordinates {
+    vertices,
+    edges,
+    coords,
+    directed,
+  }) = graph_coordinates(graph_input, 3)?
   else {
     return Ok(None);
   };
@@ -14265,11 +14395,29 @@ pub(crate) fn graph_plot3d_ast(
       _ => None,
     })
   };
-  // `VertexLabeling -> True` puts each vertex's name next to it.
+  // `VertexLabeling -> True` (or the modern `VertexLabels -> Automatic`
+  // or `"Name"`) puts each vertex's name next to it.
   let labeling = matches!(
     option("VertexLabeling"),
     Some(Expr::Identifier(ref s)) if s == "True"
-  );
+  ) || matches!(
+    option("VertexLabels"),
+    Some(Expr::Identifier(ref s)) if s == "Automatic"
+  ) || matches!(option("VertexLabels"), Some(Expr::String(ref s)) if s == "Name");
+  // The modern `VertexShapeFunction -> f` draws vertex `v` at `p` as
+  // `f[p, v, {d, d, d}]`, `d` the default sphere's diameter, and
+  // `EdgeShapeFunction -> f` the edge from `u` to `v` as
+  // `f[{pu, pv}, u -> v]` (`DirectedEdge` or `UndirectedEdge`); `None`
+  // leaves them out. The legacy rendering functions take precedence.
+  let shape_function = |name: &str| match option(name) {
+    Some(Expr::Identifier(ref s)) if s == "None" => Some(None),
+    Some(Expr::Identifier(ref s)) if s == "Automatic" => None,
+    // A named shape (`"Sphere"`, `"Tube"`) keeps the default drawing.
+    Some(Expr::String(_) | Expr::List(_)) | None => None,
+    Some(f) => Some(Some(f)),
+  };
+  let vertex_shape = shape_function("VertexShapeFunction");
+  let edge_shape = shape_function("EdgeShapeFunction");
   // `VertexRenderingFunction -> None` leaves the spheres out, a function
   // `f` draws vertex `v` at `p` as `f[p, v]`, and `Automatic` keeps the
   // default sphere.
@@ -14286,7 +14434,10 @@ pub(crate) fn graph_plot3d_ast(
     Some(Expr::Identifier(ref s)) if s == "None" => Some(EdgeShape::Hidden),
     Some(Expr::Identifier(ref s)) if s == "Automatic" => None,
     Some(f) => Some(EdgeShape::Func(f)),
-    None => None,
+    None => match &edge_shape {
+      Some(None) => Some(EdgeShape::Hidden),
+      _ => None,
+    },
   };
   let point =
     |i: usize| Expr::List(coords[i].iter().map(|&x| Expr::Real(x)).collect());
@@ -14361,8 +14512,41 @@ pub(crate) fn graph_plot3d_ast(
     .filter(not_automatic)
     .or_else(|| option("PlotStyle").filter(not_automatic))
     .map_or_else(|| hue(0.2, 0.8), |s| call1("Directive", s));
-  let edge_group = match &edge_render {
-    None => Some(Expr::List(
+  let edge_group = match (&edge_render, &edge_shape) {
+    // `EdgeShapeFunction -> f` sees the edge itself: a `DirectedEdge` the
+    // way it was given, an `UndirectedEdge` (which a rule `a -> b` of an
+    // edge list becomes) in vertex order, as `GraphPlot` passes it.
+    (None, Some(Some(f))) => {
+      let directed = directed
+        || matches!(
+          option("DirectedEdges"),
+          Some(Expr::Identifier(ref s)) if s == "True"
+        );
+      let head = if directed {
+        "DirectedEdge"
+      } else {
+        "UndirectedEdge"
+      };
+      let mut group = vec![edge_directive];
+      group.extend(pairs.iter().map(|pair| {
+        let (a, b) = if directed { oriented(pair) } else { *pair };
+        call(
+          "Apply",
+          vec![
+            f.clone(),
+            Expr::List(
+              vec![
+                Expr::List(vec![point(a), point(b)].into()),
+                call(head, vec![vertices[a].clone(), vertices[b].clone()]),
+              ]
+              .into(),
+            ),
+          ],
+        )
+      }));
+      Some(Expr::List(group.into()))
+    }
+    (None, _) => Some(Expr::List(
       vec![
         edge_directive,
         call1("Arrowheads", Expr::Real(0.0)),
@@ -14370,7 +14554,7 @@ pub(crate) fn graph_plot3d_ast(
       ]
       .into(),
     )),
-    Some(EdgeShape::Func(f)) => {
+    (Some(EdgeShape::Func(f)), _) => {
       let mut group = vec![edge_directive];
       group.extend(pairs.iter().map(|pair| {
         let (a, b) = oriented(pair);
@@ -14392,7 +14576,7 @@ pub(crate) fn graph_plot3d_ast(
       }));
       Some(Expr::List(group.into()))
     }
-    Some(_) => None,
+    (Some(_), _) => None,
   };
   let mut vertex_group = vec![call(
     "Directive",
@@ -14402,9 +14586,27 @@ pub(crate) fn graph_plot3d_ast(
     )],
   )];
   match &vertex_render {
-    None => vertex_group.extend(
-      (0..coords.len()).map(|i| call("Sphere", vec![int(i), radius.clone()])),
-    ),
+    None => match &vertex_shape {
+      Some(None) => vertex_group.clear(),
+      Some(Some(f)) => {
+        let diameter = Expr::Real(mean_length / 20.0);
+        let size = Expr::List(vec![diameter; 3].into());
+        vertex_group.extend((0..coords.len()).map(|i| {
+          call(
+            "Apply",
+            vec![
+              f.clone(),
+              Expr::List(
+                vec![point(i), vertices[i].clone(), size.clone()].into(),
+              ),
+            ],
+          )
+        }));
+      }
+      None => vertex_group.extend(
+        (0..coords.len()).map(|i| call("Sphere", vec![int(i), radius.clone()])),
+      ),
+    },
     Some(VertexRender::Hidden) => vertex_group.clear(),
     Some(VertexRender::Func(f)) => {
       vertex_group.extend((0..coords.len()).map(|i| {

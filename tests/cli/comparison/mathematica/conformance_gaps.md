@@ -6155,7 +6155,15 @@ With the same scene both engines place every primitive identically, but:
   - `"Spot"` lights are implemented from the documentation's form (cone half
     angle, `cos^s` falloff, default target the scene center, `{c0, c1, c2}`
     attenuation) but were not measured against wolframscript; `"Point"`
-    lights are, without attenuation. A fifth element that is not a
+    lights are, without attenuation, at scene coordinates. A light at
+    `ImageScaled[{x, y, z}]` is placed in the camera frame with the eye as
+    its origin, in lengths of the scene's longest side, and attenuates over
+    distances in that unit: `GraphPlot3D`'s
+    `{"Point", GrayLevel[0.9], ImageScaled[{0, 0, 0}], {0, 0, 0.07}}` is then
+    a headlight of strength 0.9 / (0.07 · 3.38²) ≈ 1.1 from the default
+    `ViewPoint`, which matches a Demonstration snapshot's shading (a
+    cylinder of `Hue[0.6, 0.2, 0.8]` reads 1.09× its color where it faces
+    the viewer); this placement was not measured with wolframscript. A fifth element that is not a
     `{c0, c1, c2}` list leaves the spot unattenuated, which matches a
     Demonstration snapshot's spot brightness.
   - `MeshShading` colors are lit like a `PlotStyle` color; not measured.
@@ -7634,7 +7642,8 @@ internal hash order. Woxi keeps input order.
   `GraphPlot`; they no longer fall back to a circle. `GraphPlot3D` also uses
   its own deterministic force layout, scaled like the 2D spring layouts so
   its edges are 1 long on average (the 3D scale itself is not verified
-  against wolframscript). Its native Wolfram cube orientation
+  against wolframscript), and turned onto its principal axes (widest
+  spread along x), so a path runs across the picture as in WL's drawings. Its native Wolfram cube orientation
   is independent of `SeedRandom`; both systems use the same default
   `ViewPoint -> {1.3, -2.4, 2}`.
 - **Disconnected graphs under a named embedding**: `"RadialEmbedding"`

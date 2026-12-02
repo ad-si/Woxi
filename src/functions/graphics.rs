@@ -28546,6 +28546,15 @@ pub fn estimate_display_width(expr: &Expr) -> f64 {
           .map(estimate_display_width)
           .sum()
       }
+      // An operator-only head (`LeftRightArrow`, `Equilibrium`, …) is drawn
+      // as `a ↔ b` (see `expr_to_svg_markup`): its operands joined by the
+      // spaced character, not the `Head[…]` call it is measured as below.
+      _ if args.len() >= 2
+        && crate::syntax::inert_infix_char(name).is_some() =>
+      {
+        let operands: f64 = args.iter().map(estimate_display_width).sum();
+        operands + (args.len() - 1) as f64 * 3.0
+      }
       _ => {
         let args_width: f64 = args.iter().map(estimate_display_width).sum();
         let seps = if args.len() > 1 {
