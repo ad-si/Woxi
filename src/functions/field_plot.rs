@@ -1986,6 +1986,11 @@ enum LegendLabelSide {
 /// many bands it has.
 const DISCRETE_BAR_LEGEND_MAX_LENGTH: f64 = 285.0;
 
+/// The share of a plot's explicit image height (`ImageSize -> {w, h}`) a
+/// vertical discrete `BarLegend` beside it spans (measured on a rendered
+/// 400 pt `ContourPlot` legend: about 368.5 pt).
+const DISCRETE_BAR_LEGEND_PLOT_FRACTION: f64 = 0.921;
+
 /// The bar length of a standalone continuous `BarLegend`, in points.
 pub(crate) const BAR_LEGEND_HEIGHT: f64 = 200.0;
 
@@ -2001,6 +2006,7 @@ pub(crate) fn bar_legend_svg(
   args: &[Expr],
   bar_length: f64,
   horizontal: bool,
+  plot_height: Option<f64>,
 ) -> Option<String> {
   let (colors, (lo, hi)) = match args.first()? {
     Expr::List(spec) if spec.len() == 2 => match &spec[1] {
@@ -2076,7 +2082,13 @@ pub(crate) fn bar_legend_svg(
   // Wolfram draws a vertical discrete legend's bands about 20 points
   // each, on a slightly narrower bar, but squeezes many bands into at most
   // about 285 points; a horizontal one spans the length it is given.
+  // Beside a plot of an explicit image height (`ImageSize -> {w, h}`) the
+  // bar is stretched over most of that height instead.
   let (bar_w, default_len) = match &contours {
+    Some(_) if !horizontal && plot_height.is_some() => (
+      12.14,
+      plot_height.unwrap_or_default() * DISCRETE_BAR_LEGEND_PLOT_FRACTION,
+    ),
     Some(cs) if !horizontal => (
       12.14,
       (20.24 * (cs.len() + 1) as f64).min(DISCRETE_BAR_LEGEND_MAX_LENGTH),

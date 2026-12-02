@@ -11197,6 +11197,57 @@ mod ndsolve {
     );
   }
 
+  /// `PeriodicInterpolation -> True` treats the data as one period: a point
+  /// outside it is wrapped into the period without `dmval`, and the pieces
+  /// next to either end take their neighbors from across the seam.
+  #[test]
+  fn periodic_interpolation_wraps_into_the_period() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "f = Interpolation[{{0, 1}, {1, 2}, {2, 0}, {3, 1}}, \
+         PeriodicInterpolation -> True]; \
+         {f[0.5], f[3.5], f[-2.5], f[1/2], f[-5/2], f[{0.5, 6.5}]}"
+      )
+      .unwrap(),
+      "{1.6875, 1.6875, 1.6875, 27/16, 27/16, {1.6875, 1.6875}}"
+    );
+    assert!(
+      !woxi::get_captured_messages_raw()
+        .iter()
+        .any(|m| m.contains("dmval"))
+    );
+    // The derivative is periodic as well, and the function still prints
+    // with its data hidden.
+    assert_eq!(
+      interpret("{f'[0.5] == f'[3.5] == f'[-5.5], f}").unwrap(),
+      "{True, InterpolatingFunction[{{0., 3.}}, <>]}"
+    );
+    // A list of values is a period over 1, 2, …, n, and a lower order
+    // works the same way.
+    assert_eq!(
+      interpret(
+        "g = Interpolation[{{0, 0}, {1, 1}, {2, -1}, {3, 0}}, \
+         PeriodicInterpolation -> True, InterpolationOrder -> 1]; \
+         {g[-0.5], g[3.5], Interpolation[{1, 2, 3, 1}, \
+         PeriodicInterpolation -> True][{1.5, 4.5, -1.5}]}"
+      )
+      .unwrap(),
+      "{-0.5, 0.5, {1.3125, 1.3125, 1.3125}}"
+    );
+    // A sampled sine interpolated periodically follows the sine beyond
+    // the sampled period.
+    assert_eq!(
+      interpret(
+        "h = Interpolation[Table[{t, Sin[t]}, {t, 0, 2 Pi, Pi/8}], \
+         PeriodicInterpolation -> True]; \
+         Abs[h[10.] - Sin[10.]] < 10^-3"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
   /// Nodes spaced far below 1 are still told apart: a query between two
   /// nodes is interpolated instead of snapping to the nearest node, at any
   /// interpolation order (the grid-point match used to have a fixed
@@ -14646,6 +14697,41 @@ mod nmaximize {
     assert_eq!(
       interpret("NMaximize[{Sin[x], 0 < x < 2*Pi}, x]").unwrap(),
       "{1., {x -> 1.5707963267948966}}"
+    );
+  }
+
+  /// Bounds written as an explicit `Inequality[…]` (the FullForm of
+  /// `0 <= k < 30`, as a notebook's input form holds them) constrain the
+  /// search exactly like the parsed chain. Regression: the optimizers
+  /// ignored them and reported points at `$MaxMachineNumber`.
+  #[test]
+  fn explicit_inequality_bounds_constrain_the_search() {
+    let bounds = "Inequality[0, LessEqual, k, Less, 30], \
+                  Inequality[0, LessEqual, l, Less, 30]";
+    assert_eq!(
+      interpret(&format!("NMaximize[{{k, k + l == 7, {bounds}}}, {{k, l}}]"))
+        .unwrap(),
+      "{7., {k -> 7., l -> 0.}}"
+    );
+    assert_eq!(
+      interpret(&format!("NMinimize[{{k, k + l == 7, {bounds}}}, {{k, l}}]"))
+        .unwrap(),
+      "{0., {k -> 0., l -> 7.}}"
+    );
+    assert_eq!(
+      interpret(&format!("Maximize[{{k, k + l == 7, {bounds}}}, {{k, l}}]"))
+        .unwrap(),
+      "{7, {k -> 7, l -> 0}}"
+    );
+    // A uniform chain stays an `Inequality` head (it is not `0 < k < 30`),
+    // but bounds the search all the same.
+    assert_eq!(
+      interpret(
+        "NMaximize[{k, k + l == 7, Inequality[0, Less, k, Less, 30], \
+          Inequality[0, Less, l, Less, 30]}, {k, l}]"
+      )
+      .unwrap(),
+      "{7., {k -> 7., l -> 0.}}"
     );
   }
 
@@ -30791,6 +30877,57 @@ mod ndsolve_finite_element_region {
     )
     .unwrap();
     assert_eq!(out, "NDSolveValue");
+  }
+}
+
+// Sampling one unknown of a large NDSolve system through `x[i][t] /. sol`
+// is the idiom a Demonstration repeats for every unknown, so the rules'
+// replacement values (the interpolations) are never walked.
+#[test]
+fn replace_all_samples_many_ndsolve_unknowns() {
+  assert_eq!(
+    interpret(
+      "sol = NDSolve[Flatten[Table[{x[i]'[t] == -i x[i][t], x[i][0] == 1}, \
+       {i, 1, 40}]], Table[x[i], {i, 40}], {t, 0, 1}]; \
+       Table[Round[10^4 First[x[i][t] /. sol] /. t -> 0.5], {i, 3}]"
+    )
+    .unwrap(),
+    "{6065, 3679, 2231}"
+  );
+}
+
+// Rules that substitute an interpolation still see a held `a - b` as
+// `Plus[a, Times[-1, b]]`, and still rewrite their patterns.
+#[test]
+fn replace_all_with_interpolation_rules_keeps_canonical_forms() {
+  for (input, expected) in [
+    (
+      "Hold[x - y] /. {y -> 2, f -> Interpolation[{1, 4, 9, 16}]}",
+      "Hold[x - 2]",
+    ),
+    (
+      "Hold[x - y] /. {-y -> q, f -> Interpolation[{1, 4, 9, 16}]}",
+      "Hold[x + q]",
+    ),
+    (
+      "Hold[x - y, f] /. {HoldPattern[y] -> 2, f -> g}",
+      "Hold[x - 2, g]",
+    ),
+    (
+      "{1, 2} /. {HoldPattern[2] -> 7, f -> Interpolation[{1, 4, 9, 16}]}",
+      "{1, 7}",
+    ),
+    (
+      "ToString[FullForm[z /. {f -> Interpolation[{1, 4, 9, 16}], \
+       z :> Hold[a - b]}]]",
+      "Hold[Plus[a, Times[-1, b]]]",
+    ),
+    (
+      "({f, 3} /. {f -> Interpolation[{1, 4, 9, 16}], 3 -> 5})[[1]][2.5]",
+      "6.25",
+    ),
+  ] {
+    assert_eq!(interpret(input).unwrap(), expected, "{input}");
   }
 }
 
