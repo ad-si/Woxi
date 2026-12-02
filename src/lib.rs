@@ -9537,7 +9537,8 @@ fn store_function_definition(
       blank_types.clone(),
       body_expr.clone(),
     );
-    entry.retain(|r| !evaluator::assignment::same_rule_lhs(r, &new_rule));
+    let same_lhs = evaluator::assignment::same_rule_lhs_matcher(&new_rule);
+    entry.retain(|r| !same_lhs(r));
     entry.clone()
   });
   // Add the new definition with parsed AST, conditions, defaults, and head constraints.
