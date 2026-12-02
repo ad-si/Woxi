@@ -5451,21 +5451,32 @@ fn grid_line_props(
 
 /// The attribute that keeps a run of blanks a label asks for
 /// (`Row[{a, "    ", b}]`), or blanks padding its text (`"  axis"`),
-/// instead of letting SVG collapse or drop them; empty when the markup has
-/// neither.
+/// instead of letting SVG collapse or drop them, or a blank at the edge of
+/// a styled part (`Row[{"a", Style[" b", Underlined]}]`), which renderers
+/// such as resvg drop at the `<tspan>` boundary; empty when the markup has
+/// none of these.
 pub(crate) fn preserve_blanks_attr(markup: &str) -> &'static str {
   // The visible text, without the `<tspan …>` tags that style it.
   let mut text = String::with_capacity(markup.len());
   let mut in_tag = false;
+  let mut blank_at_tag = false;
+  let mut prev = '>';
   for c in markup.chars() {
     match c {
-      '<' => in_tag = true,
+      '<' => {
+        blank_at_tag |= prev == ' ' && !text.is_empty();
+        in_tag = true;
+      }
       '>' => in_tag = false,
-      _ if !in_tag => text.push(c),
+      _ if !in_tag => {
+        blank_at_tag |= c == ' ' && prev == '>' && !text.is_empty();
+        text.push(c);
+      }
       _ => {}
     }
+    prev = c;
   }
-  if text.contains("  ") || text.trim() != text {
+  if text.contains("  ") || text.trim() != text || blank_at_tag {
     " xml:space=\"preserve\""
   } else {
     ""

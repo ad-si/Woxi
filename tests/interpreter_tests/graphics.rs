@@ -28729,6 +28729,16 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         svg.contains("text-decoration=\"line-through\">c</tspan>"),
         "{svg}"
       );
+      // A blank at the edge of the styled part is kept: it used to be
+      // dropped at the `<tspan>` boundary, running "a" into "b".
+      let spaced = export_svg(
+        "ListPlot[{1, 2}, PlotLabel -> Row[{\"a\", Style[\" b\", Underlined]}]]",
+      );
+      let title = spaced
+        .lines()
+        .find(|l| l.contains("> b</tspan>"))
+        .unwrap_or_else(|| panic!("{spaced}"));
+      assert!(title.contains("xml:space=\"preserve\""), "{title}");
     }
 
     /// A `Grid` title of two or more columns lines its columns up instead
