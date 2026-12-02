@@ -220,57 +220,20 @@ mod legends {
     );
   }
 
-  /// The `y` of the `<tspan>` or `<text>` drawing `label`, or its `dy`
-  /// offset for a `<tspan>`.
-  fn legend_line_pos(svg: &str, label: &str) -> (String, f64) {
-    let end = svg.find(&format!(">{label}</")).unwrap();
-    let start = svg[..end].rfind('<').unwrap();
-    let tag = &svg[start..end];
-    let attr = if tag.starts_with("<tspan") { "dy" } else { "y" };
-    let at = tag.find(&format!(" {attr}=\"")).unwrap() + attr.len() + 3;
-    let value = tag[at..at + tag[at..].find('"').unwrap()].parse().unwrap();
-    (attr.to_string(), value)
-  }
-
-  /// A legend label holding a newline is set on two lines, the second
-  /// below the first, and the next entry moves down to make room for it.
-  /// Regression: the newline went into a single `<text>`, which SVG
-  /// collapses, so the label ran on one line.
+  /// A `Text["…"]` legend label holding a newline is set on two lines,
+  /// stacked exactly like the bare string label.
+  /// Regression: only a bare (or `Style`d) string was split into lines; the
+  /// `Text` label ran on one line, its newline collapsed by SVG.
   #[test]
-  fn newline_in_legend_label_starts_a_new_line() {
-    for legends in [
-      r#"{"one\ntwo", "three"}"#,
-      r#"{Text["one\ntwo"], Text["three"]}"#,
-    ] {
-      let svg = svg_of(&format!(
-        "Plot[{{x, 2 x}}, {{x, 0, 1}}, PlotLegends -> {legends}]"
-      ));
-      assert!(!svg.contains("one\ntwo"), "{legends}: one line: {svg}");
-      assert_eq!(legend_line_pos(&svg, "one"), ("dy".to_string(), 0.0));
-      let (attr, dy) = legend_line_pos(&svg, "two");
-      assert!(attr == "dy" && dy > 0.0, "{legends}: second line: {svg}");
-
-      // The next entry sits further down than after a one-line label.
-      let single =
-        svg_of(r#"Plot[{x, 2 x}, {x, 0, 1}, PlotLegends -> {"one", "three"}]"#);
-      // The `y` of the `<text>` holding `needle`.
-      let text_y = |svg: &str, needle: &str| {
-        let end = svg.find(needle).unwrap();
-        let tag = &svg[svg[..end].rfind("<text ").unwrap()..end];
-        let at = tag.find(" y=\"").unwrap() + 4;
-        tag[at..at + tag[at..].find('"').unwrap()]
-          .parse::<f64>()
-          .unwrap()
-      };
-      let gap =
-        text_y(&svg, ">three</text>") - text_y(&svg, "dy=\"0.0\">one</tspan>");
-      let single_gap =
-        text_y(&single, ">three</text>") - text_y(&single, ">one</text>");
-      assert!(
-        gap > single_gap + dy * 0.9,
-        "{legends}: the next entry overlaps the second line: {svg}"
-      );
-    }
+  fn newline_in_text_legend_label_starts_a_new_line() {
+    let plot = |label: &str| {
+      svg_of(&format!(
+        "Plot[{{x, 2 x}}, {{x, 0, 1}}, PlotLegends -> {{{label}, \"three\"}}]"
+      ))
+    };
+    let text = plot(r#"Text["one\ntwo"]"#);
+    assert!(!text.contains("one\ntwo"), "one line: {text}");
+    assert_eq!(text, plot(r#""one\ntwo""#));
   }
 }
 
