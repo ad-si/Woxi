@@ -46463,6 +46463,28 @@ pub(crate) fn is_traditional_layout(expr: &Expr) -> bool {
   }
 }
 
+/// Whether `TraditionalForm[expr]` is a layout to typeset item by item,
+/// seeing also through the sizing and framing wrappers
+/// `traditionalize_layout_items` keeps (`Pane`, `Framed`, `Item`,
+/// `Invisible`): a `TraditionalForm[Pane[Column[…], size]]` lays out its
+/// column, rather than printing the whole as its source.
+pub(crate) fn is_wrapped_traditional_layout(expr: &Expr) -> bool {
+  match expr {
+    Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "Pane" | "Framed" | "Item" | "Invisible")
+        && !args.is_empty() =>
+    {
+      is_wrapped_traditional_layout(&args[0])
+    }
+    Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "Style" | "Text") && !args.is_empty() =>
+    {
+      is_wrapped_traditional_layout(&args[0])
+    }
+    _ => is_traditional_layout(expr),
+  }
+}
+
 pub(crate) fn traditionalize_layout_items(expr: &Expr) -> Expr {
   match expr {
     Expr::FunctionCall { name, args }
