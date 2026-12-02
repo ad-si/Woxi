@@ -34284,6 +34284,51 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert_eq!(result, "{True, True}", "result: {result}");
     }
 
+    /// `PlotRange -> All` fits the frame of an equation's plot to the
+    /// traced curves (they are all it draws), axis by axis, instead of
+    /// spanning the whole `{x, …}`/`{y, …}` domain.
+    #[test]
+    fn contour_plot_equation_plot_range_all_fits_curves() {
+      let domain =
+        export_svg("ContourPlot[x^2 + y^2 == 1, {x, -3, 3}, {y, -3, 3}]");
+      assert!(domain.contains(">3<"), "domain frame lost its ticks");
+      let fitted = export_svg(
+        "ContourPlot[x^2 + y^2 == 1, {x, -3, 3}, {y, -3, 3}, \
+         PlotRange -> All]",
+      );
+      assert!(!fitted.contains(">3<"), "frame still spans the domain");
+      assert!(fitted.contains(">0.5<"), "frame not fitted to the circle");
+      // Only the axis set to `All` is fitted.
+      let x_only = export_svg(
+        "ContourPlot[y == x^3, {x, -10, 10}, {y, -10, 10}, \
+         PlotRange -> {All, Full}]",
+      );
+      // The y axis keeps its `10` tick; the x axis (now about ±2.2) not.
+      assert_eq!(x_only.matches(">10<").count(), 1, "{x_only}");
+    }
+
+    /// Under a `ColorFunction`, an equation's curve takes the function's
+    /// color at the contour value 0 instead of the default palette color.
+    #[test]
+    fn contour_plot_equation_color_function_colors_curve() {
+      let rainbow = export_svg(
+        "ContourPlot[x^2 + y^2 == 1, {x, -2, 2}, {y, -2, 2}, \
+         ColorFunction -> \"Rainbow\"]",
+      );
+      assert!(rainbow.contains("stroke=\"#781C86\""), "{rainbow}");
+      let hue = export_svg(
+        "ContourPlot[y == x, {x, 0, 1}, {y, 0, 1}, \
+         ColorFunction -> (Hue[#] &)]",
+      );
+      assert!(hue.contains("stroke=\"#FF0000\""), "{hue}");
+      // `ContourStyle` still wins over it.
+      let styled = export_svg(
+        "ContourPlot[y == x, {x, 0, 1}, {y, 0, 1}, \
+         ColorFunction -> \"Rainbow\", ContourStyle -> Blue]",
+      );
+      assert!(!styled.contains("#781C86"), "{styled}");
+    }
+
     /// The equation form is `Graphics[prims, {opts}]` like wolframscript's,
     /// so `Graphics[g[[1]], g[[2]]]` rebuilds it (there was no part 2).
     #[test]

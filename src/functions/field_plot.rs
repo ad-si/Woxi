@@ -4087,6 +4087,47 @@ fn contour_graphics_complex(items: &[Expr]) -> Expr {
   )
 }
 
+/// The x and y parts of a field plot's `PlotRange` option (the last one
+/// given), each `Full` when the call sets none: `All`, `Full` and
+/// `Automatic` apply to both axes, `{xr, yr}` and `{xr, yr, zr}` give one
+/// per axis, a single number `r` is `{-r, r}` on both, and anything else
+/// (a value range `{zmin, zmax}`) leaves the axes `Automatic`.
+fn field_plot_axis_specs(args: &[Expr]) -> (Expr, Expr) {
+  let is_axis_spec = |e: &Expr| {
+    matches!(e, Expr::List(_))
+      || matches!(e, Expr::Identifier(n)
+        if n == "All" || n == "Full" || n == "Automatic")
+  };
+  let spec = args.iter().skip(3).rev().find_map(|a| {
+    crate::functions::graphics::option_name_value(a)
+      .filter(|(n, _)| *n == "PlotRange")
+      .map(|(_, v)| evaluate_expr_to_expr(&v).unwrap_or(v.into_owned()))
+  });
+  let full = || Expr::Identifier("Full".to_string());
+  let auto = || Expr::Identifier("Automatic".to_string());
+  match &spec {
+    None => (full(), full()),
+    Some(Expr::Identifier(n))
+      if n == "All" || n == "Full" || n == "Automatic" =>
+    {
+      (spec.clone().unwrap(), spec.clone().unwrap())
+    }
+    Some(Expr::List(l)) if l.len() == 3 => (l[0].clone(), l[1].clone()),
+    Some(Expr::List(l))
+      if l.len() == 2 && is_axis_spec(&l[0]) && is_axis_spec(&l[1]) =>
+    {
+      (l[0].clone(), l[1].clone())
+    }
+    // A single number `r` is the symmetric range `{-r, r}` on every axis.
+    Some(r) if try_eval_to_f64(r).is_some() => {
+      let r = try_eval_to_f64(r).unwrap();
+      let side = Expr::List(vec![Expr::Real(-r), Expr::Real(r)].into());
+      (side.clone(), side)
+    }
+    Some(_) => (auto(), auto()),
+  }
+}
+
 /// The `PlotRange` a field plot over `{x, …}`/`{y, …}` iterators reports
 /// for its x/y axes, axis by axis as Wolfram does: `Full` (the default, as
 /// `{Full, Full, Automatic}`) keeps the iterator bounds as written,
@@ -4111,39 +4152,7 @@ fn field_plot_domain_range(
     }
     _ => reals(lo, hi),
   };
-  let is_axis_spec = |e: &Expr| {
-    matches!(e, Expr::List(_))
-      || matches!(e, Expr::Identifier(n)
-        if n == "All" || n == "Full" || n == "Automatic")
-  };
-  let spec = args.iter().skip(3).rev().find_map(|a| {
-    crate::functions::graphics::option_name_value(a)
-      .filter(|(n, _)| *n == "PlotRange")
-      .map(|(_, v)| evaluate_expr_to_expr(&v).unwrap_or(v.into_owned()))
-  });
-  let full = || Expr::Identifier("Full".to_string());
-  let auto = || Expr::Identifier("Automatic".to_string());
-  let (xs, ys) = match &spec {
-    None => (full(), full()),
-    Some(Expr::Identifier(n))
-      if n == "All" || n == "Full" || n == "Automatic" =>
-    {
-      (spec.clone().unwrap(), spec.clone().unwrap())
-    }
-    Some(Expr::List(l)) if l.len() == 3 => (l[0].clone(), l[1].clone()),
-    Some(Expr::List(l))
-      if l.len() == 2 && is_axis_spec(&l[0]) && is_axis_spec(&l[1]) =>
-    {
-      (l[0].clone(), l[1].clone())
-    }
-    // A single number `r` is the symmetric range `{-r, r}` on every axis.
-    Some(r) if try_eval_to_f64(r).is_some() => {
-      let r = try_eval_to_f64(r).unwrap();
-      let side = Expr::List(vec![Expr::Real(-r), Expr::Real(r)].into());
-      (side.clone(), side)
-    }
-    Some(_) => (auto(), auto()),
-  };
+  let (xs, ys) = field_plot_axis_specs(args);
   let axis = |spec: &Expr, i: usize, lo: f64, hi: f64| match spec {
     Expr::Identifier(n) if n == "Full" => exact(i, lo, hi),
     Expr::Identifier(n) if n == "All" => spec.clone(),
@@ -5230,6 +5239,41 @@ fn contour_dash_attr(
   format!(" stroke-dasharray=\"{}\"", lens.join(","))
 }
 
+/// The x and y ranges the frame of an equation's `ContourPlot` spans: the
+/// domain, except on an axis whose `PlotRange` is `All`, which fits the
+/// traced curves `points` instead (only the curves are drawn, so they are
+/// "all" the plot holds). An axis the curves leave no extent on (`y == 1`
+/// along y) keeps the domain.
+fn equation_plot_frame_range(
+  args: &[Expr],
+  x_domain: (f64, f64),
+  y_domain: (f64, f64),
+  points: impl Iterator<Item = (f64, f64)>,
+) -> ((f64, f64), (f64, f64)) {
+  let (xs, ys) = field_plot_axis_specs(args);
+  let is_all = |e: &Expr| matches!(e, Expr::Identifier(n) if n == "All");
+  if !is_all(&xs) && !is_all(&ys) {
+    return (x_domain, y_domain);
+  }
+  let mut bounds = [(f64::INFINITY, f64::NEG_INFINITY); 2];
+  for (x, y) in points {
+    for (b, v) in bounds.iter_mut().zip([x, y]) {
+      *b = (b.0.min(v), b.1.max(v));
+    }
+  }
+  let fit = |all: bool, (lo, hi): (f64, f64), domain: (f64, f64)| {
+    if all && lo.is_finite() && hi.is_finite() && hi > lo {
+      (lo, hi)
+    } else {
+      domain
+    }
+  };
+  (
+    fit(is_all(&xs), bounds[0], x_domain),
+    fit(is_all(&ys), bounds[1], y_domain),
+  )
+}
+
 /// The equation form of ContourPlot: draw each body's zero contour as an
 /// implicit curve. No bands are shaded — Wolfram renders equation contours
 /// as bare curves on an unshaded background.
@@ -5246,58 +5290,12 @@ fn contour_plot_equations(
     crate::functions::plot::automatic_exclusions_enabled(&args[3..]);
 
   let n = FIELD_GRID + 1;
-  let mut area = field_plot_axes((x_min, x_max), (y_min, y_max), &mut opts);
 
-  // Taken out of `area` so the geometry stays available for the overlays
-  // appended once the plot's own content is drawn.
-  let mut svg = std::mem::take(&mut area.svg);
-  if let Some(pos) = svg.rfind("</svg>") {
-    svg.truncate(pos);
-  }
-
-  // Alongside the standalone SVG, collect every contour chain in *data*
-  // coordinates as a line series, so `Show[{ContourPlot[…], Graphics[…]}]`
-  // can merge the curve with other primitives.
-  let mut series: Vec<crate::syntax::PlotSeriesData> = Vec::new();
-  let mut series_per_body: Vec<std::ops::Range<usize>> = Vec::new();
-
+  // Each function's curves are traced first — as chains in a scaled
+  // 0‥1000 space (`u` from `x_min`, `v` down from `y_max`) — so that the
+  // frame can be fitted to them under `PlotRange -> All` before drawing.
+  let mut traced: Vec<(usize, Vec<Vec<(f64, f64)>>)> = Vec::new();
   for (body, style_index) in bodies {
-    let style = opts.style_for_contour(*style_index);
-    // An equation's curve is drawn like a `Plot` curve: the next palette
-    // color at `AbsoluteThickness[2]`, unless `ContourStyle` says otherwise.
-    let series_color = style.and_then(|s| s.color).map_or(
-      crate::functions::plot::PLOT_COLORS
-        [*style_index % crate::functions::plot::PLOT_COLORS.len()],
-      |c| {
-        (
-          (c.r.clamp(0.0, 1.0) * 255.0).round() as u8,
-          (c.g.clamp(0.0, 1.0) * 255.0).round() as u8,
-          (c.b.clamp(0.0, 1.0) * 255.0).round() as u8,
-        )
-      },
-    );
-    let contour_color = style.and_then(|s| s.color).map_or_else(
-      || {
-        format!(
-          "#{:02X}{:02X}{:02X}",
-          series_color.0, series_color.1, series_color.2
-        )
-      },
-      super::graphics::Color::to_svg_rgb,
-    );
-    let series_thickness = style.and_then(|s| s.thickness);
-    let contour_weight = series_thickness.unwrap_or(EQUATION_CURVE_WEIGHT)
-      * 1000.0
-      / opts.svg_width.max(1) as f64;
-    let dash = format!(
-      "{}{}",
-      style
-        .and_then(|s| s.opacity)
-        .filter(|o| *o < 1.0)
-        .map_or(String::new(), |o| format!(" stroke-opacity=\"{o}\"")),
-      contour_dash_attr(style, area.render_width, opts.svg_width)
-    );
-    let first_series = series.len();
     let mut grid = vec![vec![f64::NAN; n]; n];
     let mut any_finite = false;
     for (i, row) in grid.iter_mut().enumerate() {
@@ -5317,7 +5315,7 @@ fn contour_plot_equations(
       }
     }
     if !any_finite {
-      series_per_body.push(first_series..first_series);
+      traced.push((*style_index, Vec::new()));
       continue;
     }
     // Where the curve may run, sample finer (Wolfram refines adaptively,
@@ -5375,37 +5373,124 @@ fn contour_plot_equations(
       scaled_cell,
       poles.as_ref(),
     );
+    let chains = chain_segments(&segments)
+      .iter()
+      .map(|chain| simplify_chain(chain, EQUATION_CHAIN_TOLERANCE))
+      .filter(|chain| chain.len() >= 2)
+      .collect();
+    traced.push((*style_index, chains));
+  }
+  // The segments come in screen orientation (`v` grows downward from the
+  // top edge at `y_max`), so `v` maps back to `y` from `y_max`.
+  let to_data = |(u, v): (f64, f64)| {
+    (
+      x_min + u / 1000.0 * (x_max - x_min),
+      y_max - v / 1000.0 * (y_max - y_min),
+    )
+  };
+  let (x_range, y_range) = equation_plot_frame_range(
+    args,
+    (x_min, x_max),
+    (y_min, y_max),
+    traced
+      .iter()
+      .flat_map(|(_, chains)| chains.iter().flatten())
+      .map(|&p| to_data(p)),
+  );
+  let mut area = field_plot_axes(x_range, y_range, &mut opts);
+
+  // Taken out of `area` so the geometry stays available for the overlays
+  // appended once the plot's own content is drawn.
+  let mut svg = std::mem::take(&mut area.svg);
+  if let Some(pos) = svg.rfind("</svg>") {
+    svg.truncate(pos);
+  }
+  // Where a traced point lands in the picture: the scaled space spans the
+  // frame's data rectangle exactly when the frame shows the whole domain.
+  let whole_domain = x_range == (x_min, x_max) && y_range == (y_min, y_max);
+  let to_screen = |(u, v): (f64, f64)| {
+    let (fu, fv) = if whole_domain {
+      (u / 1000.0, v / 1000.0)
+    } else {
+      let (x, y) = to_data((u, v));
+      (
+        (x - x_range.0) / (x_range.1 - x_range.0),
+        (y_range.1 - y) / (y_range.1 - y_range.0),
+      )
+    };
+    (
+      area.plot_x0 + fu * area.plot_w,
+      area.plot_y0 + fv * area.plot_h,
+    )
+  };
+
+  // Alongside the standalone SVG, collect every contour chain in *data*
+  // coordinates as a line series, so `Show[{ContourPlot[…], Graphics[…]}]`
+  // can merge the curve with other primitives.
+  let mut series: Vec<crate::syntax::PlotSeriesData> = Vec::new();
+  let mut series_per_body: Vec<std::ops::Range<usize>> = Vec::new();
+
+  // Under a `ColorFunction` every curve takes its color at the contour
+  // value 0 (each is its function's zero contour, and the scaled range of
+  // that single level collapses onto 0 as well), as Wolfram draws them.
+  let cf_color =
+    (opts.color_function.is_some() || opts.color_function_expr.is_some()).then(
+      || scaled_color(0.0, 0.0, opts.color_function.as_deref(), opts.cf_expr()),
+    );
+  for (style_index, chains) in &traced {
+    let style = opts.style_for_contour(*style_index);
+    // An equation's curve is drawn like a `Plot` curve: the next palette
+    // color (or the `ColorFunction`'s) at `AbsoluteThickness[2]`, unless
+    // `ContourStyle` says otherwise.
+    let series_color = style.and_then(|s| s.color).map_or(
+      cf_color.unwrap_or(
+        crate::functions::plot::PLOT_COLORS
+          [*style_index % crate::functions::plot::PLOT_COLORS.len()],
+      ),
+      |c| {
+        (
+          (c.r.clamp(0.0, 1.0) * 255.0).round() as u8,
+          (c.g.clamp(0.0, 1.0) * 255.0).round() as u8,
+          (c.b.clamp(0.0, 1.0) * 255.0).round() as u8,
+        )
+      },
+    );
+    let contour_color = style.and_then(|s| s.color).map_or_else(
+      || {
+        format!(
+          "#{:02X}{:02X}{:02X}",
+          series_color.0, series_color.1, series_color.2
+        )
+      },
+      super::graphics::Color::to_svg_rgb,
+    );
+    let series_thickness = style.and_then(|s| s.thickness);
+    let contour_weight = series_thickness.unwrap_or(EQUATION_CURVE_WEIGHT)
+      * 1000.0
+      / opts.svg_width.max(1) as f64;
+    let dash = format!(
+      "{}{}",
+      style
+        .and_then(|s| s.opacity)
+        .filter(|o| *o < 1.0)
+        .map_or(String::new(), |o| format!(" stroke-opacity=\"{o}\"")),
+      contour_dash_attr(style, area.render_width, opts.svg_width)
+    );
+    let first_series = series.len();
     let stroke_w = area.render_width as f64 / 1000.0 * contour_weight;
-    for chain in chain_segments(&segments) {
-      let chain = simplify_chain(&chain, EQUATION_CHAIN_TOLERANCE);
-      if chain.len() < 2 {
-        continue;
-      }
+    for chain in chains {
       let screen: Vec<String> = chain
         .iter()
-        .map(|&(u, v)| {
-          format!(
-            "{:.1},{:.1}",
-            area.plot_x0 + u / 1000.0 * area.plot_w,
-            area.plot_y0 + v / 1000.0 * area.plot_h
-          )
+        .map(|&p| {
+          let (sx, sy) = to_screen(p);
+          format!("{sx:.1},{sy:.1}")
         })
         .collect();
       svg.push_str(&format!(
         "<polyline points=\"{}\" fill=\"none\" stroke=\"{contour_color}\" stroke-width=\"{stroke_w:.1}\"{dash} stroke-linecap=\"round\" stroke-linejoin=\"round\"/>\n",
         screen.join(" ")
       ));
-      // The segments come in screen orientation (`v` grows downward from
-      // the top edge at `y_max`), so `v` maps back to `y` from `y_max`.
-      let points: Vec<(f64, f64)> = chain
-        .iter()
-        .map(|&(u, v)| {
-          (
-            x_min + u / 1000.0 * (x_max - x_min),
-            y_max - v / 1000.0 * (y_max - y_min),
-          )
-        })
-        .collect();
+      let points: Vec<(f64, f64)> = chain.iter().map(|&p| to_data(p)).collect();
       if points.len() >= 2 {
         // The curve carries its `ContourStyle` into the series too, so a
         // `Show[{ContourPlot[…], …}]` re-render keeps the color, weight,
@@ -5472,12 +5557,22 @@ fn contour_plot_equations(
       continue;
     } else if directives.is_empty() && last_index != Some(*style_index) {
       // The default style, as WL spells it out.
+      let color = cf_color.map_or_else(
+        || crate::functions::plot::plot_color_expr(*style_index),
+        |(r, g, b)| {
+          call(
+            "RGBColor",
+            vec![
+              Expr::Real(f64::from(r) / 255.0),
+              Expr::Real(f64::from(g) / 255.0),
+              Expr::Real(f64::from(b) / 255.0),
+            ],
+          )
+        },
+      );
       structure_items.push(call(
         "Directive",
-        vec![
-          crate::functions::plot::plot_color_expr(*style_index),
-          call1("AbsoluteThickness", Expr::Integer(2)),
-        ],
+        vec![color, call1("AbsoluteThickness", Expr::Integer(2))],
       ));
     }
     last_index = Some(*style_index);
@@ -5549,8 +5644,8 @@ fn contour_plot_equations(
   );
   let source = crate::syntax::PlotSource {
     series,
-    x_range: (x_min, x_max),
-    y_range: (y_min, y_max),
+    x_range,
+    y_range,
     image_size: (opts.svg_width, opts.svg_height),
     options: source_options,
     log_x: false,
