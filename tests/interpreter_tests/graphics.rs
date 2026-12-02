@@ -57007,6 +57007,27 @@ mod manipulate {
     );
   }
 
+  /// `\[Wolf]`, `\[LightBulb]` and `\[NumberSign]` are private-use code
+  /// points only Wolfram's fonts draw. They draw as their standard
+  /// look-alikes, also when the character is a symbol (`Text[\[Wolf], …]`)
+  /// rather than a string, while the string keeps Wolfram's code points.
+  #[test]
+  fn private_use_pictographs_draw_as_standard_characters() {
+    let svg = interpret(
+      "ExportString[Graphics[{Text[\"\\[Wolf]\\[LightBulb]\\[NumberSign]\"], \
+       Style[Text[\\[Wolf], {1, 1}], 40]}], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(svg.contains(">\u{1F43A}\u{1F4A1}#</text>"), "{svg}");
+    assert!(svg.contains(">\u{1F43A}</text>"), "{svg}");
+    assert!(!svg.contains('\u{F720}'), "{svg}");
+    assert_eq!(
+      interpret("ToCharacterCode[\"\\[Wolf]\\[LightBulb]\\[NumberSign]\"]")
+        .unwrap(),
+      "{63264, 63267, 63268}"
+    );
+  }
+
   /// `\[TripleDot]` (U+F758) is a private-use code point only Wolfram's
   /// fonts draw. Used as the overscript of a dash in a chemistry label
   /// (`CH\!\(\*OverscriptBox[\(\[LongDash]\), \(\[TripleDot]\)]\)CH`)
