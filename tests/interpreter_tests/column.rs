@@ -1309,6 +1309,34 @@ mod stretched_button_items {
     assert!(x + plate_width(&svg) < canvas, "{svg}");
   }
 
+  // Regression: under `Text[…]` every item of the column is wrapped in the
+  // text face's `Style[…]`, which hid the `Button` from the stretch, so a
+  // short button stayed narrower than the long one stacked with it.
+  #[test]
+  fn buttons_in_a_text_column_share_its_width() {
+    clear_state();
+    let plates = |code: &str| -> Vec<f64> {
+      let svg = interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap();
+      svg
+        .match_indices("rx=\"4\"")
+        .map(|(at, _)| {
+          let rect = &svg[svg[..at].rfind("<rect").unwrap()..at];
+          let w = rect.split("width=\"").nth(1).unwrap();
+          w[..w.find('"').unwrap()].parse().unwrap()
+        })
+        .collect()
+    };
+    for code in [
+      r#"Text@Column[{Button["a much longer label", x = 1], Button["ok", x = 2]}]"#,
+      r#"Text@Grid[{{Column[{Button["a much longer label", x = 1], Button["ok", x = 2]}], "z"}}]"#,
+      r#"Style[Column[{Button["a much longer label", x = 1], Button["ok", x = 2]}], Bold]"#,
+    ] {
+      let widths = plates(code);
+      assert_eq!(widths.len(), 2, "{code}");
+      assert!((widths[0] - widths[1]).abs() < 1.0, "{code}: {widths:?}");
+    }
+  }
+
   // `Appearance -> "Pressed"` draws the flat gray plate; the option is
   // held with the button, so a condition deciding it is evaluated.
   #[test]

@@ -238,9 +238,14 @@ fn collect_curves<'a>(expr: &'a Expr, out: &mut Vec<CurveSrc<'a>>) -> bool {
 /// halves the flagged intervals, so six passes shrink a step by 64×.
 const MAX_REFINEMENT_DEPTH: usize = 6;
 
-/// Adaptive refinement adds samples up to this multiple of the initial
-/// grid's.
-const MAX_REFINED_SAMPLES_FACTOR: usize = 8;
+/// Adaptive refinement may add samples up to this multiple of the initial
+/// grid's: enough for every initial interval to be bisected the full
+/// [`MAX_REFINEMENT_DEPTH`] times. Like Wolfram's `MaxRecursion`, the
+/// depth bounds each interval rather than the curve as a whole, so a long
+/// orbit that winds many times (bending inside every grid interval) gets
+/// smoothed all along its length instead of running out of budget and
+/// staying polygonal.
+const MAX_REFINED_SAMPLES_FACTOR: usize = 1 << MAX_REFINEMENT_DEPTH;
 
 /// One sampled parameter value together with the coordinate pair of every
 /// curve there (`None` when the body did not evaluate to coordinates).
