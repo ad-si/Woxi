@@ -14974,6 +14974,47 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
     }
   }
 
+  /// `AnimationRate -> 1./duration` (or `Dynamic[1./duration]`, as a stored
+  /// notebook output writes it) paces a Trigger at the expression's value
+  /// for the controls' current values, so a "duration" slider sets how long
+  /// one run takes — instead of the Trigger jumping a whole step per tick.
+  #[test]
+  fn animation_rate_expression_follows_the_controls_it_reads() {
+    let tick = manipulate::ANIM_INTERVAL_MS as f64 / 1000.0;
+    for rate in ["1./dur", "Dynamic[1./dur]", "2/dur"] {
+      let factor = if rate == "2/dur" { 2.0 } else { 1.0 };
+      let expr = woxi::interpret_to_expr(&format!(
+        "Manipulate[t, {{{{dur, 5.}}, 2., 16.}}, \
+         {{{{t, 0.}}, 0., 1., AnimationRate -> {rate}, ControlType -> Trigger}}]"
+      ))
+      .unwrap();
+      let mut state = manipulate::ManipulateState::from_expr(&expr).unwrap();
+      state.toggle_play();
+      state.advance_animation();
+      let after_one = factor * tick / 5.0;
+      assert!(
+        (animated_value(&state, "t") - after_one).abs() < 1e-9,
+        "{rate}: {}",
+        animated_value(&state, "t")
+      );
+
+      // A shorter duration speeds the run up on the very next tick.
+      let dur = state
+        .controls
+        .iter()
+        .position(|c| c.name() == "dur")
+        .unwrap();
+      assert!(state.slide_continuous(dur, 2.0));
+      state.advance_animation();
+      assert!(
+        (animated_value(&state, "t") - (after_one + factor * tick / 2.0)).abs()
+          < 1e-9,
+        "{rate}: {}",
+        animated_value(&state, "t")
+      );
+    }
+  }
+
   /// `AnimationDirection -> ForwardBackward` bounces the sweep between its
   /// ends instead of starting over, for an `Animator` control as well as an
   /// `Animate`; `Backward` runs from the end down, wrapping to the end.

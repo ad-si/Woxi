@@ -1807,10 +1807,11 @@ pub struct ManipulateState {
   /// `AnimationRate -> r` of the animated control: units per second its
   /// variable moves while playing. `None` advances it one step per tick.
   animation_rate: Option<f64>,
-  /// The control variable `AnimationRate -> v` reads its rate from (see
-  /// `ManipulateSpec::animation_rate_variable`). Its current value, when a
-  /// positive number, takes precedence over `animation_rate`.
-  animation_rate_variable: Option<String>,
+  /// Source code of an `AnimationRate` that reads other controls (`v`, or
+  /// `1./duration`; see `ManipulateSpec::animation_rate_code`). Its value
+  /// for the current control values, when a positive number, takes
+  /// precedence over `animation_rate`.
+  animation_rate_code: Option<String>,
   /// `AnimationDirection` of the animated control.
   animation_direction: woxi::functions::graphics::AnimationDirection,
   /// A bouncing (`ForwardBackward`) animation of a plain continuous control
@@ -2152,15 +2153,25 @@ impl ManipulateState {
   /// `Row[{Column[{Control[…], Control[…]}], Control[…]}]` argument stacks
   /// them in a column with the row's other controls beside it.
   pub fn stacks_under_previous_control(&self, ctrl_idx: usize) -> bool {
-    ctrl_idx > 0
-      && self
-        .controls
-        .get(ctrl_idx)
-        .map(|c| c.name())
-        .is_some_and(|name| {
-          !name.is_empty()
-            && self.column_stacked_controls.iter().any(|n| n == name)
-        })
+    if ctrl_idx == 0 {
+      return false;
+    }
+    // A caption written between the controls of such a column is a
+    // heading row stacked in it too.
+    if let Some(ControlState::Heading { label, .. }) =
+      self.controls.get(ctrl_idx)
+    {
+      let key = woxi::functions::graphics::heading_visibility_key(label);
+      return self.column_stacked_controls.contains(&key);
+    }
+    self
+      .controls
+      .get(ctrl_idx)
+      .map(|c| c.name())
+      .is_some_and(|name| {
+        !name.is_empty()
+          && self.column_stacked_controls.iter().any(|n| n == name)
+      })
   }
 
   /// The index of the framed group of the panel (a `Column[{Control[…],
@@ -2372,7 +2383,7 @@ impl ManipulateState {
       tracked_symbols: spec.tracked_symbols,
       animation_var: spec.animation_var,
       animation_rate: spec.animation_rate,
-      animation_rate_variable: spec.animation_rate_variable,
+      animation_rate_code: spec.animation_rate_code,
       animation_direction: spec.animation_direction,
       animation_backward: spec.animation_direction.starts_backward(),
       module_locals: spec.module_locals,
@@ -3522,20 +3533,30 @@ impl ManipulateState {
     self.playing = !self.playing;
   }
 
-  /// The units per second the animation moves at: the current value of
-  /// the control `AnimationRate -> v` names when that is a positive number,
-  /// else the spec's numeric `AnimationRate`. `None` steps once per tick.
+  /// The units per second the animation moves at: the value of an
+  /// `AnimationRate` that reads other controls (`AnimationRate -> v` or
+  /// `AnimationRate -> 1./duration`) for their current values when that is
+  /// a positive number, else the spec's numeric `AnimationRate`. `None`
+  /// steps once per tick.
   fn current_animation_rate(&self) -> Option<f64> {
     self
-      .animation_rate_variable
+      .animation_rate_code
       .as_ref()
-      .and_then(|var| {
-        let (_, code) = self.bindings().into_iter().find(|(n, _)| n == var)?;
-        code.trim().parse::<f64>().ok().or_else(|| {
-          woxi::interpret_to_expr(&code)
-            .ok()
-            .and_then(|e| woxi::functions::math_ast::try_eval_to_f64(&e))
-        })
+      .and_then(|code| {
+        let bindings = self.bindings();
+        let to_f64 = |c: &str| {
+          c.trim().parse::<f64>().ok().or_else(|| {
+            woxi::interpret_to_expr(c)
+              .ok()
+              .and_then(|e| woxi::functions::math_ast::try_eval_to_f64(&e))
+          })
+        };
+        // A bare control variable reads its value directly, without
+        // installing every binding as a global on each tick.
+        if let Some((_, value)) = bindings.iter().find(|(n, _)| n == code) {
+          return to_f64(value);
+        }
+        woxi::with_scoped_globals(&bindings, || to_f64(code))
       })
       .filter(|r| r.is_finite() && *r > 0.0)
       .or(self.animation_rate)
@@ -5180,6 +5201,38 @@ mod tests {
   /// then clear the flag — is run until it stops moving its control, as the
   /// front end re-evaluates a `Dynamic` whose tracked variable changed. The
   /// frame shows the settled state, and each rejected move is counted.
+  /// A setter bar of view points mixing numeric, single symbolic and
+  /// corner (`{Left, Top}`) choices draws a different picture for each
+  /// choice; corner choices used to fall back to the default view.
+  #[test]
+  fn view_point_setter_with_corner_choices_changes_the_picture() {
+    let code = r#"Manipulate[
+      Graphics3D[{EdgeForm[], Cuboid[{0, 0, 0}, {4, 1, 1}],
+        Cuboid[{4, 1, 0}, {3, 3, 1}]},
+        ViewPoint -> vp, Axes -> ax, Boxed -> bx],
+      {{vp, {3, -2, 1}, "view"}, {{3, -2, 1} -> "start", Above -> "up",
+        {Left, Top} -> "upper left", {Right, Top} -> "upper right"}},
+      {{ax, None, "axes"}, {None, True}, ControlType -> Checkbox},
+      {{bx, False, "box"}, {False, True}, ControlType -> Checkbox}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    let picture = |s: &ManipulateState| match s.check_render() {
+      Ok(r) => r.graphics.or(r.output_svg).expect("a picture"),
+      Err(e) => panic!("render failed: {e}"),
+    };
+    let mut seen = vec![picture(&state)];
+    for label in ["up", "upper left", "upper right"] {
+      assert!(state.select_discrete(0, label), "choice {label}");
+      if state.request_reeval(0) {
+        state.run_scheduled_reeval();
+      }
+      let drawn = picture(&state);
+      assert!(!seen.contains(&drawn), "{label} repeats an earlier view");
+      seen.push(drawn);
+    }
+  }
+
   #[test]
   fn body_rejecting_a_move_in_steps_runs_until_settled() {
     let code = r#"Manipulate[
@@ -6128,6 +6181,55 @@ mod tests {
       ("flag".into(), true, false),
       ("button again".into(), true, false),
       ("d".into(), false, false),
+    ];
+    assert_eq!(layout, expected);
+  }
+
+  /// Columns of a `Row` that mix captions with their controls (a `"speed"`
+  /// heading above a slider) stay side by side as blocks of one panel
+  /// line, each caption stacked in its column. Regression: a column holding
+  /// a caption was flattened, so every heading and control took a line of
+  /// its own.
+  #[test]
+  fn columns_with_captions_in_a_row_stack_side_by_side() {
+    let code = r#"Manipulate[
+      {p, q, r, s},
+      Row[{Spacer[10],
+        Column[{Control@{{p, 1, "p"}, 0, 2}, "", "speed",
+          Control@{{q, 1, ""}, 0, 2}}],
+        Spacer[10],
+        Column[{Style["size", Bold], Control@{{r, 1, "r"}, 0, 2}, Null}],
+        Spacer[10],
+        Column[{Control@{{s, False, "on"}, {True, False}}}]}]
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert_eq!(state.error, None, "build must not report an error");
+    let layout: Vec<(String, bool, bool)> = state
+      .controls
+      .iter()
+      .enumerate()
+      .map(|(i, c)| {
+        let key = match c {
+          ControlState::Heading { label, .. } => format!("heading {label}"),
+          other => other.name().to_string(),
+        };
+        (
+          key,
+          state.joins_previous_control(i),
+          state.stacks_under_previous_control(i),
+        )
+      })
+      .collect();
+    let expected: Vec<(String, bool, bool)> = vec![
+      ("p".into(), false, false),
+      ("heading ".into(), false, true),
+      ("heading speed".into(), false, true),
+      ("q".into(), false, true),
+      ("heading size".into(), true, false),
+      ("r".into(), false, true),
+      ("s".into(), true, false),
     ];
     assert_eq!(layout, expected);
   }
@@ -8548,6 +8650,44 @@ mod tests {
       .label_svg("t")
       .expect("an icon for the worded caption");
     assert!(icon.width > 18.0, "width {}", icon.width);
+  }
+
+  /// A setter choice labeled with a picture stacked above its words
+  /// (`1 -> Column[{Rotate[Graphics[…], 90 Degree], "Right"}, Center]`)
+  /// draws the whole column, picture included, on its button — not the
+  /// words alone, nor the picture spelled out as `Rotate[-Graphics-, …]`.
+  #[test]
+  fn setter_choice_with_picture_and_words_renders_as_icon() {
+    let code = r#"Manipulate[a,
+      {{a, 0, ""}, {
+        0 -> Column[{Style["+", 30], "Plus"}, Center],
+        1 -> Column[{Rotate[Graphics[{Blue, Rectangle[{0, 0}, {2, 1}]},
+          ImageSize -> 40], 90 Degree], "Turn"}, Center],
+        2 -> Column[{Graphics[{Red, Disk[]}, ImageSize -> 30], "Dot"}]
+      }, Appearance -> "Vertical"}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    match &state.controls[0] {
+      ControlState::Discrete {
+        value_labels,
+        value_label_svgs,
+        ..
+      } => {
+        assert!(value_label_svgs[0].is_none(), "words stay text");
+        assert!(
+          value_label_svgs[1].is_some(),
+          "rotated picture: {value_labels:?}"
+        );
+        assert!(value_label_svgs[2].is_some(), "picture: {value_labels:?}");
+        assert!(
+          value_labels.iter().all(|l| !l.contains("-Graphics-")),
+          "{value_labels:?}"
+        );
+      }
+      other => panic!("expected a discrete control, got {other:?}"),
+    }
   }
 
   /// The words of a picture caption (`Labeled[plot, "two\nlines"]`, a
@@ -15412,5 +15552,104 @@ mod framed_group_tests {
     );
     assert!(state.stacks_under_previous_control(1));
     assert!(state.stacks_under_previous_control(2));
+  }
+
+  /// A single-selection `ListPicker` control binds its variable to the
+  /// one-element list of the picked row and draws the rows as a column.
+  /// Regression: the `ListPicker` spec was not recognized, so the variable
+  /// silently became hidden state with no control to change it.
+  #[test]
+  fn single_selection_list_picker_binds_a_one_element_list() {
+    let code = r#"Manipulate[
+      ToString[pick],
+      {{pick, {2}, "pick"}, {1 -> "one", 2 -> "two", 3 -> "three"},
+        ListPicker, Multiselection -> False, ImageSize -> 100}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    assert!(state.error.is_none(), "body failed: {:?}", state.error);
+    match &state.controls[0] {
+      ControlState::Discrete {
+        values,
+        value_labels,
+        current_index,
+        setter_bar,
+        vertical,
+        ..
+      } => {
+        assert_eq!(values, &["{1}", "{2}", "{3}"]);
+        assert_eq!(value_labels, &["one", "two", "three"]);
+        assert_eq!(*current_index, 1);
+        assert!(*setter_bar && *vertical);
+      }
+      other => panic!("expected a discrete control, got {other:?}"),
+    }
+    assert_eq!(state.text_output.as_deref(), Some("{2}"));
+    assert!(state.select_discrete(0, "three"));
+    state.reevaluate();
+    assert_eq!(state.text_output.as_deref(), Some("{3}"));
+  }
+
+  /// A `ListPicker` that allows several picks (the default) binds the list
+  /// of picked rows, drawn as a column of toggles.
+  #[test]
+  fn multiple_selection_list_picker_binds_the_picked_rows() {
+    let code = r#"Manipulate[
+      ToString[picks],
+      {{picks, {1, 3}}, {1, 2, 3}, ControlType -> ListPicker}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    assert!(state.error.is_none(), "body failed: {:?}", state.error);
+    assert_eq!(state.text_output.as_deref(), Some("{1, 3}"));
+    let mut togglers = 0;
+    fn count(node: &woxi::functions::graphics::DisplayNode, n: &mut usize) {
+      use woxi::functions::graphics::DisplayNode;
+      match node {
+        DisplayNode::Toggler { .. } => *n += 1,
+        DisplayNode::Row(cs) | DisplayNode::Column(cs) => {
+          cs.iter().for_each(|c| count(c, n))
+        }
+        _ => {}
+      }
+    }
+    state
+      .display_trees
+      .iter()
+      .for_each(|t| count(t, &mut togglers));
+    assert_eq!(togglers, 3);
+  }
+
+  /// A single-selection `ListPicker`'s `Background -> {{c1, c2, …}}` colors
+  /// its rows in turn, also when the colors come from another control's
+  /// variable.
+  #[test]
+  fn list_picker_rows_take_their_background_colors() {
+    let code = r#"Manipulate[
+      pick,
+      {{pick, {0}, "pick"}, {0 -> "a", 1 -> "b", 2 -> "c"}, ListPicker,
+        Multiselection -> False, Background -> {{None, Sequence @@ cols}}},
+      {{cols, {Red, Blue}}, ControlType -> None}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    assert!(state.error.is_none(), "body failed: {:?}", state.error);
+    let ControlState::Discrete {
+      value_label_runs, ..
+    } = &state.controls[0]
+    else {
+      panic!("expected a discrete control");
+    };
+    let backgrounds: Vec<Option<(f32, f32, f32)>> = value_label_runs
+      .iter()
+      .map(|runs| runs.first().and_then(|r| r.background))
+      .collect();
+    assert_eq!(
+      backgrounds,
+      vec![None, Some((1.0, 0.0, 0.0)), Some((0.0, 0.0, 1.0))]
+    );
   }
 }

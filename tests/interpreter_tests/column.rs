@@ -208,6 +208,84 @@ mod column_visual_mode {
     }
   }
 
+  // Regression: a `Row` of styled text items (no picture among them) in a
+  // fixed-width `Grid` column ran far past the column's edge on one line;
+  // the front end breaks it onto further lines at the column width, and
+  // the other items of its grid row line up with its first line.
+  #[test]
+  fn fixed_width_grid_column_wraps_a_styled_text_row() {
+    clear_state();
+    let svg = export_svg(
+      "Grid[{{\"Name\", Row[Table[Style[Mod[k, 10], If[k < 10, Red, Blue]], \
+       {k, 1, 100}]]}}, ItemSize -> {{6, 30}}, Alignment -> Left]",
+    );
+    let attr = |tag: &str, name: &str| -> f64 {
+      let tail = tag.split(&format!(" {name}=\"")).nth(1).unwrap();
+      tail.split('"').next().unwrap().parse().unwrap()
+    };
+    let outer = svg.lines().next().unwrap();
+    // Two columns of 6 and 30 item-size units, not 100 digits wide.
+    assert!(attr(outer, "width") < 420.0, "{outer}");
+    // The digits are stacked as several lines, each within the column.
+    let lines: Vec<&str> = svg
+      .lines()
+      .filter(|l| l.starts_with("<svg x=\"0.0\""))
+      .collect();
+    assert!(lines.len() >= 3, "{svg}");
+    assert!(
+      lines
+        .iter()
+        .all(|l| attr(l, "width") <= 30.0 * 0.775 * 14.0)
+    );
+    assert_eq!(
+      svg_texts(&svg)
+        .iter()
+        .filter(|t| t.len() == 1)
+        .map(String::as_str)
+        .collect::<String>()
+        .len(),
+      100
+    );
+    // "Name" is centered on the first wrapped line, not the whole stack.
+    let label = svg.lines().find(|l| l.ends_with(">Name</text>")).unwrap();
+    let stack = svg.lines().find(|l| l.starts_with("<svg x=\"7")).unwrap();
+    let first = lines[0];
+    let first_center =
+      attr(stack, "y") + attr(first, "y") + attr(first, "height") / 2.0;
+    assert!(
+      (attr(label, "y") - first_center).abs() < 0.11,
+      "{label} vs {first_center}"
+    );
+  }
+
+  // A typeset formula beside a wrapped `Row` shares the baseline of its
+  // first line, as a text label does, rather than the middle of the stack.
+  #[test]
+  fn typeset_formula_lines_up_with_first_line_of_wrapped_row() {
+    clear_state();
+    let svg = export_svg(
+      "Grid[{{TraditionalForm[2 Subscript[t, 3] + Subscript[t, 7]], \
+       Row[Table[Style[Mod[k, 10], Blue], {k, 1, 100}]]}}, \
+       ItemSize -> {{8, 30}}, Alignment -> Left]",
+    );
+    let attr = |tag: &str, name: &str| -> f64 {
+      let tail = tag.split(&format!(" {name}=\"")).nth(1).unwrap();
+      tail.split('"').next().unwrap().parse().unwrap()
+    };
+    let nested: Vec<&str> =
+      svg.lines().filter(|l| l.starts_with("<svg x=")).collect();
+    // The formula, then the stack of wrapped lines and its first line.
+    let formula = nested[0];
+    let (stack, first) = (nested[1], nested[2]);
+    let formula_center = attr(formula, "y") + attr(formula, "height") / 2.0;
+    let first_center =
+      attr(stack, "y") + attr(first, "y") + attr(first, "height") / 2.0;
+    assert!(
+      (formula_center - first_center).abs() < 0.2,
+      "{formula_center} vs {first_center}: {svg}"
+    );
+  }
+
   // `Column[{…, image}, Center, …]` positions its own items; a raster image
   // among them used to be typeset as text and so vanished from the picture.
   #[test]
@@ -243,6 +321,24 @@ mod column_visual_mode {
       assert!(by_string.is_some());
       assert_eq!(by_string, by_symbol, "{string}");
     }
+  }
+
+  /// An alignment spec the front end has no reading for, such as
+  /// `Alignment[Center, Top]`, leaves the column's grid at the grid's own
+  /// default: the items are centered, not set flush left.
+  #[test]
+  fn column_unreadable_compound_alignment_centers_items() {
+    clear_state();
+    let code = |align: &str| {
+      format!("Column[{{\"a long line\", \"x\", Graphics[Circle[]]}}, {align}]")
+    };
+    let compound = interpret_with_stdout(&code("Alignment[Center, Top]"))
+      .unwrap()
+      .graphics;
+    clear_state();
+    let centered = interpret_with_stdout(&code("Center")).unwrap().graphics;
+    assert!(compound.is_some());
+    assert_eq!(compound, centered);
   }
 
   /// Count the horizontal rules (`<line … y1 == y2 …>`) in an SVG.
@@ -1307,6 +1403,34 @@ mod stretched_button_items {
       .and_then(|v| v[..v.find('"').unwrap()].parse().ok())
       .unwrap();
     assert!(x + plate_width(&svg) < canvas, "{svg}");
+  }
+
+  // Regression: under `Text[…]` every item of the column is wrapped in the
+  // text face's `Style[…]`, which hid the `Button` from the stretch, so a
+  // short button stayed narrower than the long one stacked with it.
+  #[test]
+  fn buttons_in_a_text_column_share_its_width() {
+    clear_state();
+    let plates = |code: &str| -> Vec<f64> {
+      let svg = interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap();
+      svg
+        .match_indices("rx=\"4\"")
+        .map(|(at, _)| {
+          let rect = &svg[svg[..at].rfind("<rect").unwrap()..at];
+          let w = rect.split("width=\"").nth(1).unwrap();
+          w[..w.find('"').unwrap()].parse().unwrap()
+        })
+        .collect()
+    };
+    for code in [
+      r#"Text@Column[{Button["a much longer label", x = 1], Button["ok", x = 2]}]"#,
+      r#"Text@Grid[{{Column[{Button["a much longer label", x = 1], Button["ok", x = 2]}], "z"}}]"#,
+      r#"Style[Column[{Button["a much longer label", x = 1], Button["ok", x = 2]}], Bold]"#,
+    ] {
+      let widths = plates(code);
+      assert_eq!(widths.len(), 2, "{code}");
+      assert!((widths[0] - widths[1]).abs() < 1.0, "{code}: {widths:?}");
+    }
   }
 
   // `Appearance -> "Pressed"` draws the flat gray plate; the option is
