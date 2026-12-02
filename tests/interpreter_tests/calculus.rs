@@ -5774,6 +5774,32 @@ mod nintegrate {
     }
   }
 
+  // The oscillatory strategies and the symbolic preprocessors are valid
+  // `Method` names too ("ExtrapolatingOscillatory" raised
+  // NIntegrate::bdmtd, issue #3403).
+  #[test]
+  fn nintegrate_oscillatory_and_preprocessor_method_names() {
+    for method in [
+      "ExtrapolatingOscillatory",
+      "DoubleExponentialOscillatory",
+      "LevinRule",
+      "OscillatorySelection",
+      "SymbolicPiecewiseSubdivision",
+      "SymbolicPreprocessing",
+      "DuffyCoordinates",
+      "UnitCubeRescaling",
+      "EvenOddSubdivision",
+    ] {
+      assert_approx(
+        &format!(
+          "NIntegrate[Sin[x]/x, {{x, 0, Infinity}}, Method -> \"{method}\"]"
+        ),
+        std::f64::consts::FRAC_PI_2,
+        1e-9,
+      );
+    }
+  }
+
   // A list-valued integrand is integrated component-wise (previously it
   // collapsed to `0.`).
   #[test]
@@ -6274,6 +6300,197 @@ mod nintegrate {
       "Chop[NIntegrate[(2 z)/(z^2 - 1), {z, 2, 2 I, -2, -2 I, 2}]/(2 Pi I)]",
       2.0,
       1e-6,
+    );
+  }
+
+  /// `code` evaluates to a real within `tol` of `expected`, reporting no
+  /// message.
+  fn assert_quiet_approx(code: &str, expected: f64, tol: f64) {
+    let result = woxi::interpret_with_stdout(code).unwrap();
+    assert!(
+      result.warnings.is_empty(),
+      "{code} reported {:?}",
+      result.warnings
+    );
+    let val: f64 =
+      result
+        .result
+        .replace("*^", "e")
+        .parse()
+        .unwrap_or_else(|_| {
+          panic!("{code} should be a number, got: {}", result.result)
+        });
+    assert!(
+      (val - expected).abs() < tol,
+      "{code}: got {val}, expected {expected}"
+    );
+  }
+
+  // Oscillatory integrands on an infinite range are summed half-period by
+  // half-period and the series extrapolated. The tangent mapping they used
+  // to go through swings ever faster with growing amplitude near the
+  // mapped endpoint and came back as e.g. -8.9*^6 for `Sin[x]/x`, silently
+  // (issue #3403).
+  #[test]
+  fn oscillatory_infinite_range() {
+    let pi = std::f64::consts::PI;
+    assert_quiet_approx(
+      "NIntegrate[Sin[x]/x, {x, 0, Infinity}]",
+      pi / 2.0,
+      1e-9,
+    );
+    assert_quiet_approx(
+      "NIntegrate[Sin[x]/x, {x, -Infinity, Infinity}]",
+      pi,
+      1e-9,
+    );
+    assert_quiet_approx(
+      "NIntegrate[Sin[x]/x, {x, -Infinity, 0}]",
+      pi / 2.0,
+      1e-9,
+    );
+    assert_quiet_approx(
+      "NIntegrate[Sin[x]/x, {x, 1, Infinity}] + SinIntegral[1.]",
+      pi / 2.0,
+      1e-9,
+    );
+    assert_quiet_approx(
+      "NIntegrate[BesselJ[0, x], {x, 0, Infinity}]",
+      1.0,
+      1e-9,
+    );
+    assert_quiet_approx(
+      "NIntegrate[BesselJ[1, 2 x]/x, {x, 0, Infinity}]",
+      1.0,
+      1e-9,
+    );
+    // A polynomial phase: the half-periods shrink as the phase speeds up.
+    assert_quiet_approx(
+      "NIntegrate[Cos[x^2], {x, 0, Infinity}]",
+      (pi / 8.0).sqrt(),
+      1e-9,
+    );
+    assert_quiet_approx(
+      "NIntegrate[Sin[x^2], {x, -Infinity, Infinity}]",
+      (pi / 2.0).sqrt(),
+      1e-9,
+    );
+    // Non-alternating pieces (a squared oscillation) converge
+    // logarithmically; the Levin transformation extrapolates them.
+    assert_quiet_approx(
+      "NIntegrate[Sin[x]^2/x^2, {x, 0, Infinity}]",
+      pi / 2.0,
+      1e-9,
+    );
+    assert_quiet_approx(
+      "NIntegrate[(1 - Cos[x])/x^2, {x, 0, Infinity}]",
+      pi / 2.0,
+      1e-9,
+    );
+    assert_quiet_approx(
+      "NIntegrate[Sin[x]^3/x^3, {x, 0, Infinity}]",
+      3.0 * pi / 8.0,
+      1e-9,
+    );
+    assert_quiet_approx(
+      "NIntegrate[Cos[x]/(1 + x^2), {x, 0, Infinity}]",
+      pi / (2.0 * std::f64::consts::E),
+      1e-9,
+    );
+    // Commensurate frequencies share the lowest one; a phase offset and an
+    // integrable endpoint singularity are kept.
+    assert_quiet_approx(
+      "NIntegrate[Sin[x] Cos[x]/x, {x, 0, Infinity}]",
+      pi / 4.0,
+      1e-9,
+    );
+    assert_quiet_approx(
+      "NIntegrate[Sin[2 x + 1]/(x + 1), {x, 0, Infinity}] - \
+       (Cos[1] (Pi/2 - SinIntegral[2.]) + Sin[1] CosIntegral[2.])",
+      0.0,
+      1e-9,
+    );
+    assert_quiet_approx(
+      "NIntegrate[Sin[x]/Sqrt[x], {x, 0, Infinity}]",
+      (pi / 2.0).sqrt(),
+      1e-9,
+    );
+    // A periodic factor that is not symmetric: whole periods are summed.
+    assert_quiet_approx(
+      "NIntegrate[1/(2 + Sin[x])/(1 + x^2), {x, 0, Infinity}]",
+      0.697405422,
+      2e-9,
+    );
+    // An already-damped oscillation still comes out right.
+    assert_quiet_approx(
+      "NIntegrate[Sin[x] Exp[-x/10], {x, 0, Infinity}]",
+      100.0 / 101.0,
+      1e-9,
+    );
+  }
+
+  // `E^(I x)` oscillates with phase x; the complex integrand is split into
+  // its real and imaginary parts, each of which is summed the same way.
+  #[test]
+  fn oscillatory_complex_exponential() {
+    assert_eq!(
+      interpret(
+        "Chop[NIntegrate[Exp[I x]/(1 + x^2), {x, -Infinity, Infinity}] - Pi/E, \
+         10^-9]"
+      )
+      .unwrap(),
+      "0"
+    );
+  }
+
+  // An oscillation that does not decay has only an Abel mean; it is
+  // returned with the message wolframscript gives.
+  #[test]
+  fn bounded_divergent_oscillation() {
+    let result =
+      woxi::interpret_with_stdout("NIntegrate[Sin[x], {x, 0, Infinity}]")
+        .unwrap();
+    assert_eq!(result.result, "1.");
+    assert_eq!(
+      result.warnings,
+      vec![
+        "NIntegrate::deodiv: DoubleExponentialOscillatory returns a finite \
+         integral estimate, but the integral might be divergent."
+          .to_string()
+      ]
+    );
+  }
+
+  // When the quadrature runs out of evaluations before meeting its
+  // tolerance, the estimate is reported with NIntegrate::ncvb instead of
+  // being passed off as converged, so `Check` can catch it.
+  #[test]
+  fn unconverged_estimate_reports_ncvb() {
+    assert_eq!(
+      interpret(
+        "Check[NIntegrate[Sin[x]^2, {x, 0, Infinity}], failed, \
+         NIntegrate::ncvb]"
+      )
+      .unwrap(),
+      "failed"
+    );
+    assert_eq!(
+      interpret(
+        "Check[NIntegrate[Sin[x]/x, {x, 0, Infinity}], failed, \
+         NIntegrate::ncvb]"
+      )
+      .unwrap(),
+      "1.5707963267948966"
+    );
+  }
+
+  // A long finite range of an oscillatory integrand.
+  #[test]
+  fn long_finite_oscillatory_range() {
+    assert_quiet_approx(
+      "NIntegrate[Sin[x]/x, {x, 0, 1000}] - SinIntegral[1000.]",
+      0.0,
+      1e-12,
     );
   }
 }

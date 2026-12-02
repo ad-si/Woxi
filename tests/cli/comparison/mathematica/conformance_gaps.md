@@ -2066,6 +2066,15 @@ against the exact value with a tolerance, not against WL. Specific gaps:
   wolframscript does not converge either (it warns `::ncvb` and reports
   `100.0036`). **Not reproducible.**
 - `NIntegrate[1/Sqrt[x], {x, 0, 1}]` is off by 1.8e-5.
+- `NIntegrate::ncvb` reports Woxi's own numbers. Woxi reports the deepest
+  bisection it reached (WL always says `9`, its `MaxRecursion`), its own
+  worst point, its estimate and its error estimate. Woxi also converges in
+  some places where WL does not: `NIntegrate[Sin[x]/x, {x, 0, 10000}]`,
+  and `NIntegrate[1/(2 + Sin[x])/(1 + x^2), {x, 0, Infinity}]`, where WL
+  warns `::slwcon`/`::ncvb` and returns `0.697161` (the value is
+  `0.6974054228`). A divergent `NIntegrate[x Sin[x], {x, 0, Infinity}]`
+  gives `::deodiv` and an Abel mean, not WL's `::deorel`/`::deoncon`/`::ncvb`
+  and `5.19*^484`. **Not reproducible.**
 - `NProduct` on a slowly convergent infinite product is ~2e-6 off where WL is
   ~3e-11 (`NProduct[1 + 1/n^2, {n, 1, Infinity}]` → 3.676076175562187 against
   3.6760779100585657). Finite products are exact. `NSum` is *more* accurate
