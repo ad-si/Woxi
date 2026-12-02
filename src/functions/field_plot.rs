@@ -467,6 +467,10 @@ struct DensityContourOptions {
   /// count of evenly spaced lines or the explicit levels. Empty when `Mesh`
   /// is a single count shared by every mesh function.
   mesh_per_function: Vec<MeshLines>,
+  /// `Mesh -> All` / `Mesh -> Full`: what the list plots (`ListDensityPlot`,
+  /// `ListContourPlot`) of matrix data draw instead of evenly spaced lines,
+  /// the edges of their data triangulation or the lines through the data.
+  data_mesh: Option<DataMesh>,
   /// `MeshFunctions -> {f1, …}`: the functions whose level curves the
   /// mesh lines are. Empty means the coordinates themselves.
   mesh_functions: Vec<Expr>,
@@ -771,6 +775,7 @@ fn parse_density_contour_options(
   let mut contour_shading_colors = Vec::new();
   let mut mesh: Option<usize> = None;
   let mut mesh_per_function: Vec<MeshLines> = Vec::new();
+  let mut data_mesh: Option<DataMesh> = None;
   let mut mesh_functions: Vec<Expr> = Vec::new();
   let mut mesh_style = None;
   let mut contour_style = None;
@@ -888,6 +893,12 @@ fn parse_density_contour_options(
           Expr::Identifier(v) if v == "None" || v == "False" => mesh = None,
           Expr::Identifier(v) if v == "All" || v == "Automatic" => {
             mesh = Some(10);
+            if v == "All" {
+              data_mesh = Some(DataMesh::All);
+            }
+          }
+          Expr::Identifier(v) if v == "Full" => {
+            data_mesh = Some(DataMesh::Full);
           }
           // `Mesh -> {5, 23}` gives the first mesh function five lines and
           // the second 23; `Mesh -> {{0.2, 0.5}}` gives the levels.
@@ -1042,6 +1053,7 @@ fn parse_density_contour_options(
     contour_shading_colors,
     mesh,
     mesh_per_function,
+    data_mesh,
     mesh_functions,
     mesh_style,
     contour_style,
@@ -3550,6 +3562,62 @@ impl MeshLines {
       Self::Count(n) => *n > 0,
       Self::Levels(levels) => !levels.is_empty(),
     }
+  }
+}
+
+/// The mesh a list plot draws through its matrix data.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum DataMesh {
+  /// `Mesh -> All`: every edge of the triangles the values are interpolated
+  /// over, i.e. the lines through the data points plus each cell's diagonal
+  /// from its lower-left to its upper-right node.
+  All,
+  /// `Mesh -> Full`: the lines through the data points only.
+  Full,
+}
+
+/// Draw the [`DataMesh`] of a `cols` by `rows` node grid that spans the
+/// plot area, in the mesh style.
+fn push_data_mesh(
+  svg: &mut String,
+  kind: DataMesh,
+  (cols, rows): (usize, usize),
+  area: &crate::functions::plot::PlotArea,
+  opts: &DensityContourOptions,
+) {
+  if cols < 2 || rows < 2 {
+    return;
+  }
+  let (color, weight, attrs) = opts.mesh_stroke();
+  let stroke_w = area.render_width as f64 / 1000.0 * weight;
+  let x = |i: usize| area.plot_x0 + area.plot_w * i as f64 / (cols - 1) as f64;
+  // Row 0 is the bottom of the plot.
+  let y = |j: usize| {
+    area.plot_y0 + area.plot_h - area.plot_h * j as f64 / (rows - 1) as f64
+  };
+  let mut segments: Vec<((f64, f64), (f64, f64))> = Vec::new();
+  for i in 0..cols {
+    segments.push(((x(i), y(0)), (x(i), y(rows - 1))));
+  }
+  for j in 0..rows {
+    segments.push(((x(0), y(j)), (x(cols - 1), y(j))));
+  }
+  if kind == DataMesh::All {
+    // One diagonal line per cell diagonal of the triangulation, joined
+    // along each 45° run of cells.
+    for d in -(rows as i64 - 1)..(cols as i64 - 1) {
+      let i0 = d.max(0) as usize;
+      let j0 = (-d).max(0) as usize;
+      let len = (cols - 1 - i0).min(rows - 1 - j0);
+      if len > 0 {
+        segments.push(((x(i0), y(j0)), (x(i0 + len), y(j0 + len))));
+      }
+    }
+  }
+  for ((x1, y1), (x2, y2)) in segments {
+    svg.push_str(&format!(
+      "<line x1=\"{x1:.1}\" y1=\"{y1:.1}\" x2=\"{x2:.1}\" y2=\"{y2:.1}\" stroke=\"{color}\" stroke-width=\"{stroke_w:.1}\"{attrs}/>\n"
+    ));
   }
 }
 
@@ -8216,6 +8284,8 @@ pub fn list_density_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     svg.truncate(pos);
   }
 
+  // The data's own node grid, which `Mesh -> All` / `Full` draws through.
+  let data_dims = (grid.len(), grid[0].len());
   // Coarse data grids are upsampled in-process so the shading interpolates
   // smoothly between the data points instead of showing blocky pixels.
   // Every cell gets at least 8 pixels per side (within 256 to 512), so the
@@ -8244,9 +8314,37 @@ pub fn list_density_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     opts.color_function.as_deref(),
     opts.cf_expr(),
   );
-  let mask = resample_node_grid(&grid, FIELD_GRID + 1, FIELD_GRID + 1);
+  match opts.data_mesh {
+    Some(kind) if !is_triples_data(rows) => {
+      push_data_mesh(&mut svg, kind, data_dims, &area, &opts);
+    }
+    _ => push_list_sample_mesh(
+      &mut svg,
+      &grid,
+      ((x_min, x_max), (y_min, y_max)),
+      &area,
+      &opts,
+    ),
+  }
+  push_field_frame(&mut svg, &area, &opts);
+  push_field_plot_overlays(&mut svg, &area, &opts);
+
+  svg.push_str("</svg>");
+  Ok(crate::graphics_result(svg))
+}
+
+/// The `Mesh -> n` lines of a list plot, the level curves of its mesh
+/// functions over the data's extent, drawn where `grid` has values.
+fn push_list_sample_mesh(
+  svg: &mut String,
+  grid: &[Vec<f64>],
+  ((x_min, x_max), (y_min, y_max)): ((f64, f64), (f64, f64)),
+  area: &crate::functions::plot::PlotArea,
+  opts: &DensityContourOptions,
+) {
+  let mask = resample_node_grid(grid, FIELD_GRID + 1, FIELD_GRID + 1);
   let mesh = sample_mesh_grids(
-    &opts,
+    opts,
     "x",
     "y",
     (x_min, x_max),
@@ -8257,12 +8355,7 @@ pub fn list_density_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       value_range: None,
     },
   );
-  push_mesh_grids(&mut svg, &mesh, &area, &opts);
-  push_field_frame(&mut svg, &area, &opts);
-  push_field_plot_overlays(&mut svg, &area, &opts);
-
-  svg.push_str("</svg>");
-  Ok(crate::graphics_result(svg))
+  push_mesh_grids(svg, &mesh, area, opts);
 }
 
 /// Whether the options hold `InterpolationOrder -> 0`.
@@ -9386,6 +9479,8 @@ pub fn list_contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
 
+  // The data's own node grid, which `Mesh -> All` / `Full` draws through.
+  let data_dims = (grid.len(), grid[0].len());
   // Matrix data is interpolated linearly over a triangulation of its
   // nodes rather than bilinearly over each cell.
   let grid = if nearest || is_triples_data(rows) {
@@ -9476,6 +9571,18 @@ pub fn list_contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     cell_h,
     &opts,
   );
+  match opts.data_mesh {
+    Some(kind) if !is_triples_data(rows) => {
+      push_data_mesh(&mut svg, kind, data_dims, &area, &opts);
+    }
+    _ => push_list_sample_mesh(
+      &mut svg,
+      &grid,
+      ((x_min, x_max), (y_min, y_max)),
+      &area,
+      &opts,
+    ),
+  }
   push_field_frame(&mut svg, &area, &opts);
   push_field_plot_overlays(&mut svg, &area, &opts);
   if opts.contour_labels {
