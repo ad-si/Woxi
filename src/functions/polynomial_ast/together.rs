@@ -1732,12 +1732,8 @@ fn together_expr_preprocess(expr: &Expr) -> Expr {
     } => {
       let base = together_expr(left);
       let exp = together_expr_preprocess(right);
-      // If exp is -1 and base is a fraction p/q, return q/p
-      if matches!(&exp, Expr::Integer(-1)) {
-        let (b_num, b_den) = extract_num_den(&base);
-        if !matches!(&b_den, Expr::Integer(1)) {
-          return make_fraction(b_den, b_num);
-        }
+      if let Some(fraction) = integer_power_of_fraction(&base, &exp) {
+        return fraction;
       }
       split_radical_content(&base, &exp).unwrap_or_else(|| pow2(base, exp))
     }
@@ -1746,11 +1742,8 @@ fn together_expr_preprocess(expr: &Expr) -> Expr {
     Expr::FunctionCall { name, args } if name == "Power" && args.len() == 2 => {
       let base = together_expr(&args[0]);
       let exp = together_expr_preprocess(&args[1]);
-      if matches!(&exp, Expr::Integer(-1)) {
-        let (b_num, b_den) = extract_num_den(&base);
-        if !matches!(&b_den, Expr::Integer(1)) {
-          return make_fraction(b_den, b_num);
-        }
+      if let Some(fraction) = integer_power_of_fraction(&base, &exp) {
+        return fraction;
       }
       split_radical_content(&base, &exp).unwrap_or_else(|| pow(base, exp))
     }
@@ -1800,6 +1793,27 @@ fn together_expr_preprocess(expr: &Expr) -> Expr {
     // Other function calls — do not descend (e.g. Sin[...], f[x]); leave as-is.
     _ => expr.clone(),
   }
+}
+
+/// `(p/q)^n` for an integer `n` and a base Together combined into the
+/// fraction `p/q`, as the single fraction `p^n/q^n` (`q^|n|/p^|n|` for a
+/// negative `n`), so that the surrounding sum sees its denominator:
+/// `Together[x/(-9 + (35*x^2)/(2 + 3*x^2))^2 + 1]` is one fraction.
+fn integer_power_of_fraction(base: &Expr, exp: &Expr) -> Option<Expr> {
+  let Expr::Integer(n) = exp else {
+    return None;
+  };
+  let (b_num, b_den) = extract_num_den(base);
+  if matches!(&b_den, Expr::Integer(1)) || *n == 0 {
+    return None;
+  }
+  let power =
+    |e: Expr, k: i128| if k == 1 { e } else { pow(e, Expr::Integer(k)) };
+  Some(if *n > 0 {
+    make_fraction(power(b_num, *n), power(b_den, *n))
+  } else {
+    make_fraction(power(b_den, -n), power(b_num, -n))
+  })
 }
 
 /// A fractional power of a base whose numeric content Together hoisted

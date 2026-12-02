@@ -5691,3 +5691,259 @@ mod nested_prefix_not {
     );
   }
 }
+
+/// `TimeConstrained` and `MemoryConstrained` stop a running computation
+/// (issue #3396): the limits are checked while the body evaluates, not only
+/// inside `Pause` or after the body has finished.
+mod resource_limits {
+  use super::super::case_helpers::assert_case;
+  use super::*;
+
+  /// Interpret `code`, asserting it took less than `secs` seconds.
+  fn interpret_within(code: &str, secs: f64) -> String {
+    clear_state();
+    let start = std::time::Instant::now();
+    let result = interpret(code).unwrap();
+    let elapsed = start.elapsed().as_secs_f64();
+    assert!(elapsed < secs, "{code} took {elapsed} s");
+    result
+  }
+
+  #[test]
+  fn time_limit_interrupts_an_evaluator_loop() {
+    assert_eq!(
+      interpret_within("TimeConstrained[Do[i, {i, 10^9}], 0.2, \"late\"]", 5.0),
+      "late"
+    );
+    assert_eq!(
+      interpret_within("TimeConstrained[While[True], 0.2]", 5.0),
+      "$Aborted"
+    );
+  }
+
+  #[test]
+  fn time_limit_interrupts_native_polynomial_expansion() {
+    assert_eq!(
+      interpret_within(
+        "TimeConstrained[Expand[(a + b + c + d + e + f + g)^30]; 1, 0.3, \
+         \"late\"]",
+        10.0
+      ),
+      "late"
+    );
+  }
+
+  #[test]
+  fn time_limit_after_a_pause_still_fires() {
+    assert_eq!(
+      interpret_within(
+        "TimeConstrained[Pause[0.1]; Do[i, {i, 10^9}], 0.3, \"late\"]",
+        5.0
+      ),
+      "late"
+    );
+  }
+
+  #[test]
+  fn time_limit_is_evaluated() {
+    assert_eq!(
+      interpret_within("TimeConstrained[Pause[3]; 1, 2/10, \"late\"]", 2.0),
+      "late"
+    );
+    assert_eq!(
+      interpret_within("t = 0.2; TimeConstrained[Pause[3]; 1, t]", 2.0),
+      "$Aborted"
+    );
+  }
+
+  #[test]
+  fn infinite_time_limit_is_no_limit() {
+    assert_case("TimeConstrained[1 + 1, Infinity]", "2");
+  }
+
+  #[test]
+  fn expired_time_limit_skips_the_body() {
+    clear_state();
+    let r = interpret_with_stdout("TimeConstrained[Print[1]; 2, 0]").unwrap();
+    assert_eq!(r.result, "$Aborted");
+    assert_eq!(r.stdout, "");
+    assert_case("TimeConstrained[1, -1, \"fb\"]", "fb");
+  }
+
+  #[test]
+  fn invalid_time_specification() {
+    clear_state();
+    let r = interpret_with_stdout("TimeConstrained[1, a + a]").unwrap();
+    assert_eq!(r.result, "TimeConstrained[1, a + a]");
+    assert!(
+      r.warnings[0].contains(
+        "TimeConstrained::timspc: 2*a is not a valid time specification."
+      ),
+      "{:?}",
+      r.warnings
+    );
+  }
+
+  #[test]
+  fn wrong_argument_counts() {
+    clear_state();
+    let r = interpret_with_stdout("TimeConstrained[1, 2, 3, 4]").unwrap();
+    assert_eq!(r.result, "TimeConstrained[1, 2, 3, 4]");
+    assert!(r.warnings[0].contains(
+      "TimeConstrained::argt: TimeConstrained called with 4 arguments; 2 or \
+       3 arguments are expected."
+    ));
+    clear_state();
+    let r = interpret_with_stdout("MemoryConstrained[1]").unwrap();
+    assert_eq!(r.result, "MemoryConstrained[1]");
+    assert!(r.warnings[0].contains(
+      "MemoryConstrained::argtu: MemoryConstrained called with 1 argument; 2 \
+       or 3 arguments are expected."
+    ));
+  }
+
+  #[test]
+  fn nested_time_limits_fire_their_own_fallback() {
+    assert_eq!(
+      interpret_within(
+        "TimeConstrained[TimeConstrained[Do[i, {i, 10^9}], 10, \"in\"], 0.2, \
+         \"out\"]",
+        5.0
+      ),
+      "out"
+    );
+    assert_eq!(
+      interpret_within(
+        "TimeConstrained[TimeConstrained[Do[i, {i, 10^9}], 0.2, \"in\"], 10, \
+         \"out\"]",
+        5.0
+      ),
+      "in"
+    );
+  }
+
+  #[test]
+  fn time_limit_abort_is_handled_by_its_owner() {
+    // An enclosing CheckAbort sees no abort: TimeConstrained caught it.
+    assert_eq!(
+      interpret_within(
+        "CheckAbort[TimeConstrained[Do[i, {i, 10^9}], 0.2], \"caught\"]",
+        5.0
+      ),
+      "$Aborted"
+    );
+    // A CheckAbort inside does not catch the time limit's abort.
+    assert_eq!(
+      interpret_within(
+        "TimeConstrained[CheckAbort[Do[i, {i, 10^9}], \"inner\"], 0.2]",
+        5.0
+      ),
+      "$Aborted"
+    );
+    // ... unless it is told not to propagate it.
+    assert_eq!(
+      interpret_within(
+        "TimeConstrained[CheckAbort[Do[i, {i, 10^9}], \"inner\", \
+         PropagateAborts -> False]; 5, 0.2]",
+        5.0
+      ),
+      "5"
+    );
+  }
+
+  #[test]
+  fn evaluation_continues_normally_after_a_timeout() {
+    assert_eq!(
+      interpret_within(
+        "{TimeConstrained[Do[i, {i, 10^9}], 0.1], Total[Range[10]], \
+         Expand[(a + b)^2]}",
+        5.0
+      ),
+      "{$Aborted, 55, a^2 + 2*a*b + b^2}"
+    );
+  }
+
+  /// Regression: any body containing `Integrate` used to count as timed out.
+  #[test]
+  fn integrate_within_the_limit_is_not_a_timeout() {
+    assert_case("TimeConstrained[Integrate[x, x], 5]", "x^2/2");
+  }
+
+  #[test]
+  fn time_remaining() {
+    assert_case("TimeRemaining[]", "Infinity");
+    assert_case(
+      "TimeConstrained[With[{t = TimeRemaining[]}, 4 < t <= 5], 5]",
+      "True",
+    );
+    assert_case(
+      "TimeConstrained[TimeConstrained[TimeRemaining[] <= 2, 10], 2]",
+      "True",
+    );
+  }
+
+  #[test]
+  fn memory_limit_stops_a_growing_computation() {
+    clear_state();
+    assert_eq!(
+      interpret_within(
+        "MemoryConstrained[Total[Range[3*10^7]], 10^7, \"over\"]",
+        5.0
+      ),
+      "over"
+    );
+    // The budget is checked before the list is filled in.
+    assert_eq!(interpret("MaxMemoryUsed[] < 2*10^9").unwrap(), "True");
+    assert_eq!(
+      interpret_within(
+        "f[n_] := f[n] = Range[n]; MemoryConstrained[Do[f[n], {n, 10^5}], \
+         10^7, \"over\"]",
+        5.0
+      ),
+      "over"
+    );
+  }
+
+  #[test]
+  fn memory_limit_is_evaluated() {
+    assert_case("MemoryConstrained[Range[10^4], 10^3, \"over\"]", "over");
+    assert_case("MemoryConstrained[Length[Range[10]], 10^6]", "10");
+    assert_case("MemoryConstrained[1 + 2, Infinity]", "3");
+  }
+
+  /// Memory freed again during the evaluation does not count.
+  #[test]
+  fn memory_limit_counts_memory_in_use() {
+    assert_case(
+      "MemoryConstrained[Do[Range[100], {10^4}], 10^5, \"over\"]",
+      "Null",
+    );
+  }
+
+  #[test]
+  fn memory_limit_abort_is_not_caught_by_check_abort() {
+    assert_case(
+      "MemoryConstrained[CheckAbort[Range[10^7], \"inner\"], 10^6]",
+      "$Aborted",
+    );
+  }
+
+  #[test]
+  fn invalid_memory_specification() {
+    for spec in ["a + a", "0", "-5", "1.5", "2^70"] {
+      clear_state();
+      let code = format!("MemoryConstrained[1, {spec}]");
+      let r = interpret_with_stdout(&code).unwrap();
+      // The call stays as written, with its budget unevaluated.
+      assert_eq!(r.result, code);
+      assert!(
+        r.warnings[0].contains(
+          "MemoryConstrained::ipnfm: Positive machine-sized integer or \
+           Infinity expected at position 2 in MemoryConstrained[1, "
+        ),
+        "{spec}: {:?}",
+        r.warnings
+      );
+    }
+  }
+}
