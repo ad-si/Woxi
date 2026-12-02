@@ -6648,13 +6648,15 @@ fn complex_value_at(f: &Expr, var: &str, at: &Expr) -> Option<(f64, f64)> {
 /// for an `NSum` sampled thousands of times inside a plot. The summand is
 /// evaluated once with `var` symbolic (so the values of its other symbols
 /// are folded in), and the compiled form is checked against the term-wise
-/// evaluation at both ends and the middle of the range; `None` when it
-/// cannot be compiled or disagrees, leaving the caller to sum term by term.
+/// evaluation at `probe` (an index already evaluated by the caller, with its
+/// value) and at the last index; `None` when it cannot be compiled or
+/// disagrees, leaving the caller to sum term by term.
 fn compiled_complex_sum(
   f: &Expr,
   var: &str,
   min: i64,
   max: i64,
+  probe: (i64, (f64, f64)),
 ) -> Option<(f64, f64)> {
   // Short ranges are cheaper to sum directly than to compile and verify.
   const MIN_TERMS: i64 = 8;
@@ -6667,8 +6669,8 @@ fn compiled_complex_sum(
       &symbolic,
       &[var.to_string()],
     )?;
-  for k in [min, min + (max - min) / 2, max] {
-    let (re, im) = complex_value_at(f, var, &Expr::Integer(k as i128))?;
+  let last = (max, complex_value_at(f, var, &Expr::Integer(max as i128))?);
+  for (k, (re, im)) in [probe, last] {
     let c = node.eval(&[k as f64]);
     let tol = 1e-10 * re.hypot(im).max(1.0);
     if !((c.re - re).abs() <= tol && (c.im - im).abs() <= tol) {
@@ -6883,6 +6885,22 @@ pub fn nsum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   // A complex summand (`Log[x]/x^(2 + 2 I)`) is summed as its real and
   // imaginary parts; the summation below works with real terms.
+  let first_complex_term = || {
+    (min_val..min_val + 3).find_map(|i| {
+      let sub = substitute_variable(body, &var_name, &Expr::Integer(i as i128));
+      let v = crate::evaluator::evaluate_expr_to_expr(&Expr::FunctionCall {
+        name: "N".to_string(),
+        args: vec![sub].into(),
+      })
+      .ok()?;
+      if try_eval_to_f64(&v).is_some() {
+        return None;
+      }
+      crate::functions::list_helpers_ast::expr_to_complex_parts(&v)
+        .filter(|&(_, im)| im != 0.0)
+        .map(|parts| (i, parts))
+    })
+  };
   if inner_ranges.is_empty()
     && !crate::functions::math_ast::numeric_utils::expr_contains_head(
       body, "Re",
@@ -6890,18 +6908,7 @@ pub fn nsum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && !crate::functions::math_ast::numeric_utils::expr_contains_head(
       body, "Im",
     )
-    && (min_val..min_val + 3).any(|i| {
-      let sub = substitute_variable(body, &var_name, &Expr::Integer(i as i128));
-      matches!(
-        crate::evaluator::evaluate_expr_to_expr(&Expr::FunctionCall {
-          name: "N".to_string(),
-          args: vec![sub].into(),
-        }),
-        Ok(v) if try_eval_to_f64(&v).is_none()
-          && crate::functions::list_helpers_ast::expr_to_complex_parts(&v)
-            .is_some_and(|(_, im)| im != 0.0)
-      )
-    })
+    && let Some(probe) = first_complex_term()
   {
     let sum = if is_infinite_upper(&items[2]) {
       nsum_euler_maclaurin(body, &var_name, min_val)
@@ -6909,7 +6916,7 @@ pub fn nsum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let max_val = try_eval_to_f64(&items[2]).map(|v| v as i64);
       max_val.and_then(|max_val| {
         if let Some(sum) =
-          compiled_complex_sum(body, &var_name, min_val, max_val)
+          compiled_complex_sum(body, &var_name, min_val, max_val, probe)
         {
           return Some(sum);
         }
@@ -10702,8 +10709,9 @@ mod compiled_complex_sum_tests {
     let f =
       crate::syntax::string_to_expr("0.5^(k - 1) Exp[N[I] (-2)^(k - 1) 1.3]")
         .unwrap();
+    let probe = (1, complex_value_at(&f, "k", &Expr::Integer(1)).unwrap());
     let (re, im) =
-      compiled_complex_sum(&f, "k", 1, 20).expect("summand compiles");
+      compiled_complex_sum(&f, "k", 1, 20, probe).expect("summand compiles");
     let mut expected = (0.0, 0.0);
     for k in 1..=20 {
       let (r, i) =
@@ -10718,12 +10726,14 @@ mod compiled_complex_sum_tests {
   #[test]
   fn declines_a_summand_that_only_resolves_per_term() {
     let f = crate::syntax::string_to_expr("If[k > 10, 2, 1] Exp[I k]").unwrap();
-    assert_eq!(compiled_complex_sum(&f, "k", 1, 20), None);
+    let probe = (1, complex_value_at(&f, "k", &Expr::Integer(1)).unwrap());
+    assert_eq!(compiled_complex_sum(&f, "k", 1, 20, probe), None);
   }
 
   #[test]
   fn declines_short_ranges() {
     let f = crate::syntax::string_to_expr("Exp[I k]").unwrap();
-    assert_eq!(compiled_complex_sum(&f, "k", 1, 3), None);
+    let probe = (1, complex_value_at(&f, "k", &Expr::Integer(1)).unwrap());
+    assert_eq!(compiled_complex_sum(&f, "k", 1, 3, probe), None);
   }
 }
