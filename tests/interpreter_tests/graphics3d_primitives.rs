@@ -3429,6 +3429,52 @@ mod edge_form_3d {
     assert!(dashed.iter().all(|l| l.contains("stroke=\"rgb(255,0,0)\"")));
   }
 
+  // Dashed 3D lines get flat dash ends, as dashed 2D strokes do: round
+  // caps would lengthen every dash by the line's thickness and close up
+  // the gaps of a thick dashed curve. Solid opaque lines keep round caps.
+  #[test]
+  fn dashed_lines_have_butt_caps() {
+    for (style, cap) in [
+      ("Thick, Dashed", "butt"),
+      ("Dashing[{0.02, 0.03}]", "butt"),
+      ("Thick", "round"),
+    ] {
+      for prim in [
+        "Line[{{0, 0, 0}, {2, 1, 1}}]",
+        "Line[Table[{Cos[t], Sin[t], 0}, {t, 0, 2 Pi, Pi/12}]]",
+      ] {
+        let s = svg(&format!(
+          "Graphics3D[{{Red, {style}, {prim}}}, Boxed -> False]"
+        ));
+        let strokes: Vec<&str> = s
+          .lines()
+          .filter(|l| {
+            (l.starts_with("<line ") || l.starts_with("<polyline "))
+              && l.contains("stroke=\"rgb(255,0,0)\"")
+          })
+          .collect();
+        assert!(!strokes.is_empty(), "{s}");
+        let want = format!("stroke-linecap=\"{cap}\"");
+        assert!(strokes.iter().all(|l| l.contains(&want)), "{style}: {s}");
+      }
+    }
+    // A dashed ParametricPlot3D curve as well.
+    let s = svg(
+      "ParametricPlot3D[{Cos[r], Sin[r], 0}, {r, 0, 2 Pi}, \
+       PlotStyle -> {Thick, Red, Dashed}]",
+    );
+    let dashed: Vec<&str> = s
+      .lines()
+      .filter(|l| l.contains("stroke-dasharray"))
+      .collect();
+    assert!(!dashed.is_empty(), "{s}");
+    assert!(
+      dashed
+        .iter()
+        .all(|l| !l.contains("stroke-linecap=\"round\""))
+    );
+  }
+
   // `FaceForm[None]` leaves the faces unfilled: only the outlines that
   // `EdgeForm` asks for are drawn.
   #[test]

@@ -10052,6 +10052,21 @@ fn parse_3d_dashing(arg: &Expr, absolute: bool) -> Option<Option<Vec<f64>>> {
   }
 }
 
+/// The `stroke-linecap` of a 3D line, which is drawn as many short
+/// depth-sorted pieces. Round caps join the pieces of an opaque line into
+/// one smooth stroke. Translucent pieces keep butt caps: overlapping round
+/// caps would darken every joint, so the line would read as dotted. A
+/// dashed line keeps butt caps too, as dashed 2D strokes do: round caps
+/// lengthen every dash by the line's thickness and close up its gaps, so
+/// a thick `Dashed` curve reads as nearly solid.
+fn line_piece_cap(opacity: f64, dashing: Option<&Vec<f64>>) -> &'static str {
+  if opacity < 1.0 || dashing.is_some() {
+    "butt"
+  } else {
+    "round"
+  }
+}
+
 /// The `stroke-linecap` of one stroked outline edge of a face. A curved
 /// outline (the rim of a `Cylinder` or `Cone`, a tessellated disk) is drawn
 /// as many short straight segments; with SVG's default butt caps every
@@ -19463,10 +19478,7 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       let dash_attr =
         dash3d_attr(edge.dashing.as_ref(), svg_width as f64, edge.dash_offset);
-      // A line is drawn as many short depth-sorted pieces. Round caps on
-      // translucent pieces overlap where they meet and darken there, so
-      // the line reads as dotted; butt caps join the pieces seamlessly.
-      let cap = if edge.opacity < 1.0 { "butt" } else { "round" };
+      let cap = line_piece_cap(edge.opacity, edge.dashing.as_ref());
       svg.push_str(&format!(
         "<line x1=\"{:.1}\" y1=\"{:.1}\" x2=\"{:.1}\" y2=\"{:.1}\" stroke=\"{}\" stroke-width=\"{:.1}\" stroke-linecap=\"{}\"{}{}/>\n",
         ex0, ey0, ex1, ey1, edge.color, edge.width, cap, opacity_attr, dash_attr
@@ -19530,12 +19542,11 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             svg_width as f64,
             first.dash_offset,
           );
-          // Translucent lines keep the butt caps of their pieces (see
-          // `emit_edge`); opaque ones the round caps.
-          let (cap, opacity_attr) = if first.opacity < 1.0 {
-            ("butt", format!(" opacity=\"{}\"", first.opacity))
+          let cap = line_piece_cap(first.opacity, first.dashing.as_ref());
+          let opacity_attr = if first.opacity < 1.0 {
+            format!(" opacity=\"{}\"", first.opacity)
           } else {
-            ("round", String::new())
+            String::new()
           };
           svg.push_str(&format!(
             "<polyline points=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{:.1}\" stroke-linecap=\"{cap}\" stroke-linejoin=\"round\"{opacity_attr}{}/>\n",
