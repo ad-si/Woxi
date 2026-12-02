@@ -30004,6 +30004,7 @@ fn is_text_wrapped_label(expr: &Expr) -> bool {
 
 fn plot_label_picture_svg_impl(expr: &Expr) -> Option<(String, f64, f64)> {
   plot_label_graphic_svg(expr)
+    .or_else(|| plot_label_legend_svg(expr))
     .or_else(|| plot_label_layout_svg(expr))
     .or_else(|| plot_label_grid_svg(expr))
     .or_else(|| plot_label_structured_svg(expr))
@@ -30043,6 +30044,74 @@ fn plot_label_inline_picture_svg(expr: &Expr) -> Option<(String, f64, f64)> {
   if !svg.starts_with("<svg") {
     return None;
   }
+  let (w, h) = svg_natural_size(&svg)?;
+  (w > 0.0 && h > 0.0).then_some((svg, w, h))
+}
+
+/// Whether `expr` is a `LineLegend`, `SwatchLegend` or `PointLegend` with
+/// its styles and labels.
+fn is_legend_call(expr: &Expr) -> bool {
+  matches!(expr, Expr::FunctionCall { name, args }
+    if matches!(name.as_str(), "LineLegend" | "SwatchLegend" | "PointLegend")
+      && args.len() >= 2
+      && matches!(&args[0], Expr::List(l) if !l.is_empty())
+      && matches!(&args[1], Expr::List(l) if !l.is_empty()))
+}
+
+/// A `PlotLabel` that is a legend (`LineLegend[{Blue, Red}, {"a", "b"}]`),
+/// or a `Column` stacking a legend under a line of title text: drawn as a
+/// picture the way Wolfram draws it, one legend entry per line with its
+/// full line sample, swatch or point, instead of running the entries
+/// together into one line of text with a dash glyph for each sample.
+///
+/// The text items are set in the title's proportional face and size, and
+/// everything that is drawn in the default (black) text color takes the
+/// title's color instead, like the rest of the label.
+pub(crate) fn plot_label_legend_svg(expr: &Expr) -> Option<(String, f64, f64)> {
+  let body = peel_style_wrapper(expr);
+  let picture = if is_legend_call(body) {
+    body.clone()
+  } else {
+    let Expr::FunctionCall { name, args } = body else {
+      return None;
+    };
+    let Some(Expr::List(items)) = args.first() else {
+      return None;
+    };
+    if name != "Column" || !items.iter().any(is_legend_call) {
+      return None;
+    }
+    let in_title_face = |item: &Expr| {
+      if is_legend_call(item) {
+        return item.clone();
+      }
+      call(
+        "Style",
+        vec![
+          item.clone(),
+          Expr::Rule {
+            pattern: Box::new(Expr::Identifier("FontFamily".to_string())),
+            replacement: Box::new(str_expr("sans-serif")),
+          },
+          Expr::Rule {
+            pattern: Box::new(Expr::Identifier("FontSize".to_string())),
+            replacement: Box::new(Expr::Real(
+              crate::functions::plot_padding::TITLE_FONT,
+            )),
+          },
+        ],
+      )
+    };
+    let mut column_args: Vec<Expr> =
+      vec![Expr::List(items.iter().map(in_title_face).collect())];
+    column_args.extend(args[1..].iter().cloned());
+    call("Column", column_args)
+  };
+  let svg = crate::evaluator::expr_to_svg(&picture);
+  if !svg.starts_with("<svg") {
+    return None;
+  }
+  let svg = svg.replace("fill=\"black\"", "fill=\"currentColor\"");
   let (w, h) = svg_natural_size(&svg)?;
   (w > 0.0 && h > 0.0).then_some((svg, w, h))
 }

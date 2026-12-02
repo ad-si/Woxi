@@ -999,11 +999,13 @@ pub(crate) fn column_line_alignment(expr: &Expr) -> ColumnAlignment {
 
 /// Parse the `PlotLabel` of a renderer that draws picture titles (`Plot`,
 /// `ListPlot`): a `Grid` title of several columns, or one that is framed,
-/// ruled or shaded, is set as a table whose columns line up, the way
+/// ruled or shaded, is set as a table whose columns line up, and a legend
+/// (or a `Column` stacking one) is drawn as its entries, the way
 /// `Graphics` draws it; any other title as `parse_styled_label` reads it.
 pub(crate) fn parse_plot_title_label(expr: &Expr) -> Option<StyledLabel> {
   if let Some((svg, w, h)) =
     crate::functions::graphics::plot_label_grid_svg(expr)
+      .or_else(|| crate::functions::graphics::plot_label_legend_svg(expr))
   {
     let text = crate::functions::graphics::expr_to_svg_markup_lines(expr)
       .iter()
