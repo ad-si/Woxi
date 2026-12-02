@@ -23882,6 +23882,78 @@ fn template_box_items(e: &Expr) -> Option<&[Expr]> {
 /// `"ColumnsIndexed"`/`"RowsIndexed"` rules `{k -> True, …}` (a negative
 /// `k` counts from the far edge, `-1` being the last one), or every
 /// interior divider for `"Columns"`/`"Rows" -> {{True}}` or `-> True`.
+/// The value a grid box column/row spec gives item `index` (0-based): a
+/// spec lists successive values, and a list nested in it
+/// (`{{w}}`, `{a, {w}}`) repeats cyclically for the items after those
+/// listed before it.
+fn grid_spec_item(spec: &Expr, index: usize) -> Option<&Expr> {
+  let Expr::List(items) = spec else {
+    return Some(spec);
+  };
+  let cycle = items.iter().position(|i| matches!(i, Expr::List(_)));
+  let plain = cycle.unwrap_or(items.len());
+  if index < plain {
+    return items.get(index);
+  }
+  let Expr::List(repeat) = &items[cycle?] else {
+    return None;
+  };
+  if repeat.is_empty() {
+    return None;
+  }
+  repeat.get((index - plain) % repeat.len())
+}
+
+/// The minimum width of each of `n_cols` columns that a grid box's
+/// `GridBoxItemSize -> {"Columns" -> spec, …}` sets, in ems of
+/// `font_size` (a width includes the `gap` between columns, as
+/// `Grid`'s `ItemSize` does); `0` where the spec sets none (`Automatic`).
+/// `All` makes every column as wide as the widest.
+fn grid_box_column_min_widths(
+  options: &[Expr],
+  n_cols: usize,
+  font_size: f64,
+  gap: f64,
+) -> (Vec<f64>, bool) {
+  let mut widths = vec![0.0; n_cols];
+  let spec = options.iter().find_map(|o| match o {
+    Expr::Rule {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(k) if k == "GridBoxItemSize") => {
+      match replacement.as_ref() {
+        Expr::List(rules) => rules.iter().find_map(|r| match r {
+          Expr::Rule {
+            pattern,
+            replacement,
+          } if matches!(pattern.as_ref(), Expr::String(k) if k == "Columns") => {
+            Some(replacement.as_ref())
+          }
+          _ => None,
+        }),
+        _ => None,
+      }
+    }
+    _ => None,
+  });
+  let Some(spec) = spec else {
+    return (widths, false);
+  };
+  let mut equal = false;
+  for (c, w) in widths.iter_mut().enumerate() {
+    match grid_spec_item(spec, c) {
+      Some(Expr::Identifier(a)) if a == "All" => equal = true,
+      Some(v) => {
+        if let Some(ems) = expr_to_f64(v) {
+          *w = (ems * font_size - gap).max(0.0);
+        }
+      }
+      None => {}
+    }
+  }
+  (widths, equal)
+}
+
 fn grid_box_dividers(
   options: &[Expr],
   n_cols: usize,
@@ -25007,15 +25079,23 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
           let n_cols =
             laid_out.iter().map(std::vec::Vec::len).max().unwrap_or(0);
           // Column widths
-          let col_widths: Vec<f64> = (0..n_cols)
+          // `GridBoxItemSize` (a `Grid`'s `ItemSize`) widens a column
+          // to at least its given width.
+          let (min_widths, equal_widths) =
+            grid_box_column_min_widths(&args[1..], n_cols, font_size, gap_x);
+          let mut col_widths: Vec<f64> = (0..n_cols)
             .map(|c| {
               laid_out
                 .iter()
                 .filter_map(|r| r.get(c))
                 .map(|l| l.width)
-                .fold(0.0_f64, f64::max)
+                .fold(min_widths[c], f64::max)
             })
             .collect();
+          if equal_widths {
+            let widest = col_widths.iter().copied().fold(0.0_f64, f64::max);
+            col_widths.iter_mut().for_each(|w| *w = widest);
+          }
           // Row heights and baselines
           let row_metrics: Vec<(f64, f64)> = laid_out
             .iter()

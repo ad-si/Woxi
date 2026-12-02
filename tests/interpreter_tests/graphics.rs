@@ -71598,6 +71598,51 @@ mod static_dynamic_controls {
     }
   }
 
+  /// A framed `Grid` title with options (`ItemSize`) is typeset as a grid,
+  /// in 2-D and 3-D graphics alike, instead of printing `Grid[(…), …]`,
+  /// and its columns are at least as wide as `ItemSize` says (in ems,
+  /// gap included), whether listed, cycled or made equal with `All`.
+  #[test]
+  fn framed_grid_plot_label_with_item_size_is_a_grid() {
+    let cell_offsets = |label: &str, head: &str| -> Vec<f64> {
+      let svg = export_svg(&format!("{head}, PlotLabel -> {label}]"));
+      assert!(!svg.contains(">Grid<"), "{label}: {svg}");
+      assert!(!svg.contains(">ItemSize<"), "{label}: {svg}");
+      assert!(svg.contains(">abc<") && svg.contains(">1<"), "{svg}");
+      svg
+        .match_indices("translate(")
+        .skip(1)
+        .take(2)
+        .map(|(i, _)| {
+          let rest = &svg[i + 10..];
+          rest[..rest.find(',').unwrap()].parse().unwrap()
+        })
+        .collect()
+    };
+    for head in ["Graphics[Disk[]", "Graphics3D[Sphere[]"] {
+      let plain = cell_offsets("Framed[Grid[{{\"abc\", 1}}]]", head);
+      // A 12pt title: an 8 em first column is 96 - 9.6 wide, its text
+      // centered in it, so the second column starts 96 to the right.
+      let wide = cell_offsets(
+        "Style[Framed[Grid[{{\"abc\", 1}}, ItemSize -> {{8, 4}, Automatic}]], \
+         Background -> Yellow]",
+        head,
+      );
+      assert!(wide[0] > plain[0] + 20.0, "{head}: {plain:?} {wide:?}");
+      assert!(wide[1] > 96.0 && wide[1] < 115.0, "{head}: {wide:?}");
+      let cycled = cell_offsets(
+        "Framed[Grid[{{\"abc\", 1}}, ItemSize -> {{{6}}, Automatic}]]",
+        head,
+      );
+      // Both columns are 6 em wide: the second starts at 72 and centers
+      // its narrow text in 62.4.
+      assert!(cycled[1] > 95.0 && cycled[1] < 105.0, "{head}: {cycled:?}");
+      let scalar =
+        cell_offsets("Framed[Grid[{{\"abc\", 1}}, ItemSize -> 6]]", head);
+      assert_eq!(scalar, cycled, "{head}");
+    }
+  }
+
   /// The box of a framed title takes `Framed`'s own `Background` and
   /// `FrameStyle`, or the `Background` and color of a `Style` around it,
   /// with `Framed`'s square corners.
