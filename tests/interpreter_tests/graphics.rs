@@ -2794,6 +2794,42 @@ mod graphics {
       );
     }
 
+    /// An inset picture with an explicit `PlotRange` shows only that range:
+    /// what its primitives draw past it is cut off at the edge of the
+    /// inset's box, as at the edge of the picture's own image. A tiling of
+    /// insets each cropped from a larger drawing used to have every tile
+    /// spill over its neighbors.
+    #[test]
+    fn an_inset_with_a_plot_range_is_clipped_to_its_box() {
+      let svg = export_svg(
+        "Graphics[{Inset[Graphics[{Line[{{-2, -2}, {2, 2}}]}, \
+         PlotRange -> 1], {0, 0}, {0, 0}, {1, 1}]}, \
+         PlotRange -> {{-1, 1}, {-1, 1}}]",
+      );
+      assert!(
+        svg.contains(
+          "<rect x=\"89.75\" y=\"89.75\" width=\"179.50\" height=\"179.50\"/>\
+           </clipPath>"
+        ),
+        "clipped to the middle half of the picture: {svg}"
+      );
+      // The clip wraps the inset's line.
+      let clip = svg.find("insetClip").expect("an inset clip");
+      assert!(svg[clip..].contains("<polyline"), "{svg}");
+      // Without an explicit range nothing lies past the primitives, and a
+      // frame's labels lie outside the range, so neither is cut.
+      for inner in [
+        "Graphics[{Line[{{-2, -2}, {2, 2}}]}]",
+        "Graphics[{Line[{{-2, -2}, {2, 2}}]}, PlotRange -> 1, Frame -> True]",
+      ] {
+        let svg = export_svg(&format!(
+          "Graphics[{{Inset[{inner}, {{0, 0}}, {{0, 0}}, {{1, 1}}]}}, \
+           PlotRange -> {{{{-1, 1}}, {{-1, 1}}}}]"
+        ));
+        assert!(!svg.contains("insetClip"), "{inner}: {svg}");
+      }
+    }
+
     /// The same holds for an inset in a plot's `Epilog`: the box's sides
     /// are measured in the plot's x and y units, and the picture fits it
     /// at its own aspect ratio instead of taking the box's width alone.
