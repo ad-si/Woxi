@@ -57768,10 +57768,10 @@ mod manipulate {
     for (side, vertical, label_first) in sides {
       let display = format!("Labeled[Style[\"one\", Bold], \"lbl\"{side}]");
       let node = node_of(&display);
-      let parts = match (&node, vertical) {
-        (DisplayNode::Column(parts), true)
-        | (DisplayNode::Row(parts), false) => parts,
-        _ => panic!("{display}: {node:?}"),
+      let ((DisplayNode::Column(parts), true)
+      | (DisplayNode::Row(parts), false)) = (&node, vertical)
+      else {
+        panic!("{display}: {node:?}");
       };
       let texts: Vec<String> = parts.iter().map(text_of).collect();
       let expected = if label_first {
