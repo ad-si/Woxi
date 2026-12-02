@@ -69978,6 +69978,11 @@ fn discrete_choice_label_svg(label: &Expr) -> Option<String> {
     // Nor can a layout setting a matrix among its words (`Row[{"mapped by
     // ", MatrixForm[m]}]`) be written as one line of text: it is typeset
     // as a picture with the matrix in its parentheses.
+    //
+    // Nor one setting a picture among its words (`Column[{Rotate[Graphics[…],
+    // 90 Degree], "Right"}, Center]`): the button shows the picture with
+    // its words, and reducing it to text would spell the picture out as
+    // `Rotate[-Graphics-, …]`.
     Expr::FunctionCall { name, .. } if is_text_layout_head(name) => {
       if label_typesets_matrix(label) {
         Some(crate::evaluator::expr_to_svg(label))
@@ -69985,6 +69990,7 @@ fn discrete_choice_label_svg(label: &Expr) -> Option<String> {
       } else if flatten_label_runs(&manipulate_label_runs(label, false))
         .trim()
         .is_empty()
+        || crate::evaluator::lays_out_a_graphic(label)
       {
         control_caption_svg(label)
       } else {

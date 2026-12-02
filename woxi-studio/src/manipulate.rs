@@ -8356,6 +8356,44 @@ mod tests {
     assert!(icon.width > 18.0, "width {}", icon.width);
   }
 
+  /// A setter choice labeled with a picture stacked above its words
+  /// (`1 -> Column[{Rotate[Graphics[…], 90 Degree], "Right"}, Center]`)
+  /// draws the whole column, picture included, on its button — not the
+  /// words alone, nor the picture spelled out as `Rotate[-Graphics-, …]`.
+  #[test]
+  fn setter_choice_with_picture_and_words_renders_as_icon() {
+    let code = r#"Manipulate[a,
+      {{a, 0, ""}, {
+        0 -> Column[{Style["+", 30], "Plus"}, Center],
+        1 -> Column[{Rotate[Graphics[{Blue, Rectangle[{0, 0}, {2, 1}]},
+          ImageSize -> 40], 90 Degree], "Turn"}, Center],
+        2 -> Column[{Graphics[{Red, Disk[]}, ImageSize -> 30], "Dot"}]
+      }, Appearance -> "Vertical"}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    match &state.controls[0] {
+      ControlState::Discrete {
+        value_labels,
+        value_label_svgs,
+        ..
+      } => {
+        assert!(value_label_svgs[0].is_none(), "words stay text");
+        assert!(
+          value_label_svgs[1].is_some(),
+          "rotated picture: {value_labels:?}"
+        );
+        assert!(value_label_svgs[2].is_some(), "picture: {value_labels:?}");
+        assert!(
+          value_labels.iter().all(|l| !l.contains("-Graphics-")),
+          "{value_labels:?}"
+        );
+      }
+      other => panic!("expected a discrete control, got {other:?}"),
+    }
+  }
+
   /// The words of a picture caption (`Labeled[plot, "two\nlines"]`, a
   /// `Pane["…", w]` under a picture) are set in the panel's proportional
   /// face like every other control label, a string of several lines stacked
