@@ -10080,11 +10080,13 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
       }
     }
     // TraditionalForm[Column[…]] / TraditionalForm[Row[…]] (possibly under
-    // Style/Text) — the form applies to each item of the layout.
+    // Style/Text/Pane/Framed) — the form applies to each item of the layout.
     Expr::FunctionCall { name, args }
       if name == "TraditionalForm"
         && args.len() == 1
-        && crate::functions::graphics::is_traditional_layout(&args[0]) =>
+        && crate::functions::graphics::is_wrapped_traditional_layout(
+          &args[0],
+        ) =>
     {
       expr_to_svg(&crate::functions::graphics::traditionalize_layout_items(
         &args[0],

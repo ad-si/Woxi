@@ -42401,6 +42401,45 @@ mod pane_wrapper_display {
     assert!(!svg.contains(">Row<"), "Row must be laid out, not printed");
   }
 
+  // `TraditionalForm` of a layout inside a sizing or framing wrapper
+  // (`Pane`, `Framed`, `Item`, `Invisible`) still lays the layout out and
+  // typesets its items, rather than printing the whole as its source.
+  // Regression: `Text@TraditionalForm@Pane[Column[…], {w, h}]` drew one
+  // line of `Pane[Column[{…}]]` text.
+  #[test]
+  fn traditionalform_of_wrapped_layout_lays_it_out() {
+    for (code, size) in [
+      (
+        "Text@TraditionalForm@Pane[Column[{\"Solve\", \
+           Column[{k x + y == k, x - y == 2}], \"\", \
+           Invisible[MatrixForm[{{k, 1}, {1, -1}}]]}], {250, 500}]",
+        Some("width=\"250\" height=\"500\""),
+      ),
+      ("TraditionalForm[Pane[Column[{\"a\", x^2 == 1}]]]", None),
+      ("TraditionalForm[Framed[Row[{\"b\", y != 3}]]]", None),
+    ] {
+      clear_state();
+      let svg =
+        interpret_with_stdout(&format!("ExportString[{code}, \"SVG\"]"))
+          .unwrap()
+          .result;
+      assert!(svg.starts_with("<svg"), "{code} should render: {svg}");
+      if let Some(size) = size {
+        assert!(svg.contains(size), "{code} keeps the pane size: {svg}");
+      }
+      for literal in [">Pane<", ">Column<", ">Row<", ">Framed<", "=="] {
+        assert!(
+          !svg.contains(literal),
+          "{code} must be laid out, found `{literal}`"
+        );
+      }
+      assert!(
+        svg.contains(">=<") || svg.contains(">≠<"),
+        "{code} typesets its relation traditionally"
+      );
+    }
+  }
+
   // A term whose leading number is negative carries its sign on the
   // operator: `a - 130 x^3`, never `a + -130 x^3`.
   #[test]
