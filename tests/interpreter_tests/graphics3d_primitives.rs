@@ -2661,6 +2661,39 @@ mod level_surfaces {
     assert!(h / w > 1.0, "{w} x {h}");
   }
 
+  // The faces of the box meet the region's curved surface at a sharp
+  // edge: a face keeps its own flat normal right up to that edge instead
+  // of sharing averaged normals with the curved surface (which lit the
+  // face's cells next to the edge like the curve, in a staircase).
+  #[test]
+  fn region_plot3d_box_faces_keep_their_own_normals() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "r = RegionPlot3D[x + z < 1, {x, 0, 1}, {y, 0, 1}, {z, 0, 1}, \
+         Mesh -> None][[1]]; pts = r[[1]]; \
+         ns = VertexNormals /. Rest[Rest[List @@ r]]; \
+         front = Flatten[Position[pts[[All, 2]], 0.]]; \
+         {Length[front] > 0, \
+         Union[Round[Abs[ns[[front]]], 0.01]] === \
+         {{0., 0., 1.}, {0., 1., 0.}, {0.71, 0., 0.71}, {1., 0., 0.}}}"
+      )
+      .unwrap(),
+      "{True, True}"
+    );
+    // A point where a face meets the curved surface is listed once for
+    // each, so the two do not share a normal.
+    assert_eq!(
+      interpret(
+        "pts = RegionPlot3D[x^2 y^2 z < 0.6, {x, 0, 1}, {y, -1, 0}, \
+         {z, 0, 1}, Mesh -> None][[1, 1]]; \
+         Length[pts] > Length[Union[pts]]"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
   #[test]
   fn region_plot3d_keeps_its_axes_labels() {
     let s = svg(

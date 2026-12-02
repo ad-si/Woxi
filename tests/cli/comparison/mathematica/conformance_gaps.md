@@ -12088,3 +12088,21 @@ square about a third of the image high, larger than both the 0.07 square
 (Woxi's) and a width-relative size would give, so the plot range Combinatorica
 picks for a single vertex probably differs. No wolframscript was available to
 measure these.
+
+## Lighting of a `RegionPlot3D` box face re-drawn from its `GraphicsComplex` (unverified)
+
+```wolfram
+r = RegionPlot3D[x^2 y^2 z < 0.6, {x, 0, 1}, {y, -1, 0}, {z, 0, 1},
+  Mesh -> None][[1]];
+Graphics3D[r, ViewPoint -> {6, -20, 4}]
+```
+
+A published Demonstration snapshot draws the face of the box at the lower
+`y` bound, turned toward the viewer, with the ambient light alone
+(`RGBColor[68, 35, 3]/255`), while the upper `z` and `x` faces get the
+directional lights as Woxi lights them. Under Woxi's lighting model no
+normal facing the viewer misses all four `ImageScaled` lights of the plot's
+own `Lighting`, so wolframscript's `VertexNormals` for that face probably
+point away from the viewer and are lit as given rather than turned round
+(Woxi turns each vertex normal to its triangle's side first). Woxi draws
+the face lit. No wolframscript was available to read the normals.

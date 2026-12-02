@@ -1060,6 +1060,19 @@ fn face_hides_edge(
     area.signum() * ((b.0 - a.0) * (y - a.1) - (b.1 - a.1) * (x - a.0))
       / len.max(1e-300)
   };
+  // A face seen at a grazing angle is drawn in triangles thinner on
+  // screen than `margin` (the cells of a box's top seen from the side), so
+  // none of them alone would count as hiding the edge running under them.
+  // The edge then has to run only a quarter of the triangle's inradius
+  // inside it, still clear of its rim.
+  let perimeter: f64 = (0..3)
+    .map(|e| {
+      let (a, b) = (t[e], t[(e + 1) % 3]);
+      ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt()
+    })
+    .sum();
+  let inradius = area.abs() / perimeter.max(1e-300);
+  let margin = margin.min(0.25 * inradius);
   // The stretch `lo..hi` of the edge more than `margin` inside every side.
   let (mut lo, mut hi) = (0.0_f64, 1.0_f64);
   for e in 0..3 {
@@ -23277,6 +23290,7 @@ pub fn region_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         &ContourField::Data(grid),
         padded,
         Some(ContourBox::Explicit(ranges)),
+        Some(ranges),
         &opts,
         args,
       );
@@ -24387,6 +24401,7 @@ pub fn contour_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     },
     [(x_min, x_max), (y_min, y_max), (z_min, z_max)],
     None,
+    None,
     &args[4..],
     args,
   )
@@ -24467,6 +24482,7 @@ pub fn list_contour_plot3d_ast(
     &ContourField::Data(field),
     ranges,
     Some(plot_box),
+    None,
     opts,
     args,
   )
@@ -24674,6 +24690,40 @@ fn sample_region_field(
   }
 }
 
+/// Which part of a `RegionPlot3D` solid's boundary a triangle belongs to:
+/// `1 + 2·axis + side` for one lying flat on a face of the plot box
+/// `region_box` (`side` 0 at the lower bound, 1 at the upper), `0` for the
+/// curved surface of the region itself (and for every triangle when there
+/// is no box). The faces meet the curved surface at a sharp edge, so their
+/// normals must not be averaged together.
+fn surface_part(
+  tri: &[Point3D; 3],
+  region_box: Option<[(f64, f64); 3]>,
+) -> usize {
+  let Some(bounds) = region_box else {
+    return 0;
+  };
+  for (axis, &(lo, hi)) in bounds.iter().enumerate() {
+    let tol = 1e-5 * (hi - lo).abs().max(f64::MIN_POSITIVE);
+    let coord = |p: &Point3D| [p.x, p.y, p.z][axis];
+    for (side, plane) in [lo, hi].into_iter().enumerate() {
+      if tri.iter().all(|p| (coord(p) - plane).abs() <= tol) {
+        return 1 + 2 * axis + side;
+      }
+    }
+  }
+  0
+}
+
+/// The outward normal of the box face a `surface_part` lies on (`None`
+/// for the curved surface, part `0`).
+fn surface_part_normal(part: usize) -> Option<[f64; 3]> {
+  let face = part.checked_sub(1)?;
+  let mut n = [0.0; 3];
+  n[face / 2] = if face % 2 == 0 { -1.0 } else { 1.0 };
+  Some(n)
+}
+
 /// Where a 3D contour plot's scalar field comes from.
 enum ContourField {
   /// `ContourPlot3D`: one body per surface family, sampled on a grid over
@@ -24753,6 +24803,7 @@ fn contour3d_render(
   field_source: &ContourField,
   ranges: [(f64, f64); 3],
   plot_range: Option<ContourBox>,
+  region_box: Option<[(f64, f64); 3]>,
   opts: &[Expr],
   label_args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
@@ -24978,8 +25029,13 @@ fn contour3d_render(
   // (keyed by their exact coordinates), with accumulated face normals.
   let mut points: Vec<[f64; 3]> = Vec::new();
   let mut normals: Vec<[f64; 3]> = Vec::new();
-  let mut point_index: std::collections::HashMap<[u64; 3], usize> =
+  // A vertex is shared only between triangles of one `surface_part`: the
+  // faces of a region's box meet its curved boundary at a sharp edge.
+  let mut point_index: std::collections::HashMap<([u64; 3], usize), usize> =
     std::collections::HashMap::new();
+  // The part of a `RegionPlot3D` solid's boundary each of
+  // `world_triangles` belongs to (see `surface_part`).
+  let mut triangle_part: Vec<usize> = Vec::new();
   let mut content: Vec<Expr> = Vec::new();
   // Under a `ColorFunction`: the position in `content` of each level's
   // item, with its triangles and their indices into `world_triangles`.
@@ -25197,20 +25253,41 @@ fn contour3d_render(
                       }
                       None => vec![tri_raw],
                     };
-                    for tri_world in pieces {
+                    for mut tri_world in pieces {
+                      let part = surface_part(&tri_world, region_box);
+                      // A triangle on a face of the box is laid flat onto
+                      // it: the crossings there lie a hair outside, and a
+                      // sliver between two of them would stand on edge.
+                      if let (Some(face), Some(bounds)) =
+                        (part.checked_sub(1), region_box)
+                      {
+                        let (lo, hi) = bounds[face / 2];
+                        let plane = if face % 2 == 0 { lo } else { hi };
+                        for p in &mut tri_world {
+                          match face / 2 {
+                            0 => p.x = plane,
+                            1 => p.y = plane,
+                            _ => p.z = plane,
+                          }
+                        }
+                      }
                       world_triangles.push((tri_world, theme_idx));
                       triangle_body.push(surf_idx);
                       triangle_level.push(level);
+                      triangle_part.push(part);
 
                       // World-coordinate copy for `Show[]` to merge via GraphicsComplex.
-                      let wn = triangle_normal(
-                        tri_world[0],
-                        tri_world[1],
-                        tri_world[2],
-                      );
+                      let wn = surface_part_normal(part).unwrap_or_else(|| {
+                        triangle_normal(
+                          tri_world[0],
+                          tri_world[1],
+                          tri_world[2],
+                        )
+                      });
                       let mut tri = [0usize; 3];
                       for (slot, p) in tri.iter_mut().zip(&tri_world) {
-                        let key = [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()];
+                        let key =
+                          ([p.x.to_bits(), p.y.to_bits(), p.z.to_bits()], part);
                         let idx =
                           *point_index.entry(key).or_insert_with(|| {
                             points.push([p.x, p.y, p.z]);
@@ -25524,23 +25601,47 @@ fn contour3d_render(
   let exact: Option<crate::functions::smooth_shading::ExactNormal> =
     matches!(field_source, ContourField::Functions { .. })
       .then_some(&gradient_normal);
-  shade_smoothly_with(
-    &mut all_triangles,
-    &facets,
-    exact,
-    &scene.frame,
-    |facet, normal, at| {
-      shade_facet(
-        SurfaceDefault::Theme(world_triangles[facet.index].1),
-        facet.style.as_ref(),
-        facet.plot_style.as_ref(),
-        normal,
-        at,
-        &scene,
-      )
-      .0
-    },
-  );
+  // Each part of a region's boundary is smoothed on its own, so a face of
+  // the box keeps its flat shade right up to the curved surface it meets.
+  let part_count = triangle_part.iter().copied().max().map_or(1, |m| m + 1);
+  let mut parts: Vec<Vec<SmoothFacet>> =
+    (0..part_count).map(|_| Vec::new()).collect();
+  for facet in facets {
+    let part = triangle_part.get(facet.index).copied().unwrap_or(0);
+    parts[part].push(facet);
+  }
+  for (k, part) in parts.iter().enumerate() {
+    if part.is_empty() {
+      continue;
+    }
+    // A face of the box is lit with its own normal throughout: the slivers
+    // where it meets the curved surface have no direction of their own.
+    let face_normal = surface_part_normal(k);
+    let flat = move |_: usize, _: Point3D, _: [f64; 3], _: Point3D| {
+      face_normal.unwrap_or([0.0, 0.0, 1.0])
+    };
+    shade_smoothly_with(
+      &mut all_triangles,
+      part,
+      if face_normal.is_some() {
+        Some(&flat)
+      } else {
+        exact
+      },
+      &scene.frame,
+      |facet, normal, at| {
+        shade_facet(
+          SurfaceDefault::Theme(world_triangles[facet.index].1),
+          facet.style.as_ref(),
+          facet.plot_style.as_ref(),
+          normal,
+          at,
+          &scene,
+        )
+        .0
+      },
+    );
+  }
 
   all_triangles.sort_by(|a, b| {
     b.depth
@@ -31715,6 +31816,48 @@ mod painter_order_tests {
       join_outline_pieces(&[(5, FREE), (3, 5), (7, FREE)]),
       vec![(0, 2, 5), (2, 3, 7)]
     );
+  }
+
+  /// A face seen at a grazing angle is drawn in triangles thinner on
+  /// screen than the margin an edge must run inside a face by: such a
+  /// triangle in front still hides an edge crossing its middle (the far
+  /// edge of a box's top under a slab resting on it showed through), but
+  /// not one that only runs along its rim.
+  #[test]
+  fn thin_face_in_front_hides_an_edge_through_its_middle() {
+    let p = |x: f64, y: f64, z: f64| Point3D { x, y, z };
+    let toward = |_: Point3D| [0.0, 0.0, 1.0];
+    let face = [p(0.0, 0.0, 1.0), p(10.0, 0.1, 1.0), p(10.0, -0.1, 1.0)];
+    let projected = face.map(|v| (v.x, v.y));
+    let margin = 0.5;
+    let crossing = [p(5.0, -1.0, 0.0), p(5.0, 1.0, 0.0)];
+    assert!(face_hides_edge(
+      &face,
+      &projected,
+      &crossing,
+      ((5.0, -1.0), (5.0, 1.0)),
+      margin,
+      &toward,
+    ));
+    let along_rim = [p(0.0, 0.0, 0.0), p(10.0, 0.1, 0.0)];
+    assert!(!face_hides_edge(
+      &face,
+      &projected,
+      &along_rim,
+      ((0.0, 0.0), (10.0, 0.1)),
+      margin,
+      &toward,
+    ));
+    // An edge in front of the face is not hidden by it.
+    let in_front = [p(5.0, -1.0, 2.0), p(5.0, 1.0, 2.0)];
+    assert!(!face_hides_edge(
+      &face,
+      &projected,
+      &in_front,
+      ((5.0, -1.0), (5.0, 1.0)),
+      margin,
+      &toward,
+    ));
   }
 
   #[test]
