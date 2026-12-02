@@ -17458,8 +17458,6 @@ pub(crate) fn parse_axes_origin(value: &Expr) -> (Option<f64>, Option<f64>) {
   }
 }
 
-/// Widen an automatic data range so it contains an explicit `AxesOrigin`
-/// coordinate, as Wolfram does; `None` (an automatic origin) leaves it alone.
 /// How close to 0, as a fraction of its span, the automatic y range (and
 /// an automatic x range) of a function plot may stop and still be extended
 /// to 0: `Plot[a + x, {x, 0, 1}]`
@@ -17483,6 +17481,8 @@ pub(crate) fn reach_to_zero((min, max): (f64, f64)) -> (f64, f64) {
   }
 }
 
+/// Widen an automatic data range so it contains an explicit `AxesOrigin`
+/// coordinate, as Wolfram does; `None` (an automatic origin) leaves it alone.
 pub(crate) fn include_in_range(
   (min, max): (f64, f64),
   origin: Option<f64>,

@@ -18408,6 +18408,7 @@ fn render_primitive_smoothing_as_given(
       };
       // A side given as `Automatic` follows the other at the picture's own
       // aspect ratio.
+      let both_sides = !pw.is_nan() && !ph.is_nan();
       let (pw, ph) = if ph.is_nan() && *w > 0.0 {
         (pw, pw * *h / *w)
       } else if pw.is_nan() && *h > 0.0 {
@@ -18427,9 +18428,17 @@ fn render_primitive_smoothing_as_given(
         .as_ref()
         .filter(|_| size.is_some())
         .and_then(|g| plot_inset_at_width(g, pw));
-      let (svg, ph) = match &relaid {
-        Some((svg, rw, rh)) => (svg, pw * rh / rw),
-        None => (svg, ph),
+      // Laid out anew at that width, a plot in a box with both sides given
+      // can come out taller than its own size was (a plot of `ImageSize -> {350, 400}` and
+      // `AspectRatio -> 1.2` is taller at 349 wide): it is then scaled
+      // down to stay inside the box, rather than running out of it.
+      let (svg, pw, ph) = match &relaid {
+        Some((svg, rw, rh)) if both_sides => {
+          let (fw, fh) = fit_inset_box(pw, ph, Some((*rw, *rh)));
+          (svg, fw, fh)
+        }
+        Some((svg, rw, rh)) => (svg, pw, pw * rh / rw),
+        None => (svg, pw, ph),
       };
       out.push_str(&embed_svg_centered(
         svg,
@@ -35215,6 +35224,40 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } else {
       None
     };
+    // An explicit `AxesOrigin` of drawn axes is part of a range shown in
+    // full, as for any graphic with an automatic range: `Show[p, AxesOrigin
+    // -> {0, 0}, PlotRange -> All]` reaches out to the origin.
+    let union_range = union_range.map(|(ux, uy)| {
+      let option = |name: &str| {
+        merged_options
+          .iter()
+          .find_map(|o| match option_name_value(o) {
+            Some((n, v)) if n == name => Some(v.into_owned()),
+            _ => None,
+          })
+      };
+      let axes = option("Axes")
+        .and_then(|v| crate::functions::plot::parse_axes_option(&v))
+        .unwrap_or((true, true));
+      let origin = option("AxesOrigin").map_or((None, None), |v| {
+        crate::functions::plot::parse_axes_origin(&v)
+      });
+      if !(axes.0 || axes.1) {
+        return (ux, uy);
+      }
+      (
+        if x_all {
+          crate::functions::plot::include_in_range(ux, origin.0)
+        } else {
+          ux
+        },
+        if y_all {
+          crate::functions::plot::include_in_range(uy, origin.1)
+        } else {
+          uy
+        },
+      )
+    });
     // An axis shown in full takes the union; the other keeps the first
     // plot's range.
     let all_range = union_range.and_then(|(ux, uy)| {
