@@ -2406,6 +2406,59 @@ mod replace_at_all_levels {
       "z[x[y]]"
     );
   }
+
+  // With Heads -> True, the `List` head of a list is a part one level
+  // below the list, just like the head of any other expression.
+  #[test]
+  fn replace_heads_true_replaces_list_head() {
+    assert_eq!(
+      interpret("Replace[{a, b}, List -> f, 1, Heads -> True]").unwrap(),
+      "f[a, b]"
+    );
+    assert_eq!(
+      interpret("Replace[{a, b}, {List -> And}, 1, Heads -> True]").unwrap(),
+      "a && b"
+    );
+    assert_eq!(
+      interpret("Replace[{a, {b}}, List -> f, All, Heads -> True]").unwrap(),
+      "f[a, f[b]]"
+    );
+    assert_eq!(
+      interpret("Replace[{a, {b}}, List -> f, {2}, Heads -> True]").unwrap(),
+      "{a, f[b]}"
+    );
+    assert_eq!(
+      interpret("Replace[{a, b}, List -> f, 1]").unwrap(),
+      "{a, b}"
+    );
+    assert_eq!(
+      interpret("Replace[{a, b}, List -> g[1], 1, Heads -> True]").unwrap(),
+      "g[1][a, b]"
+    );
+  }
+
+  // Joining a list of conditions into one `And` (a common idiom for
+  // building a Select predicate) must actually combine them.
+  #[test]
+  fn replace_list_head_builds_select_predicate() {
+    assert_eq!(
+      interpret(
+        "c = Replace[{True, #[[1]] > 0, #[[2]] <= 1}, List -> And, 1, \
+         Heads -> True]; Select[{{1, 1}, {-1, 0}, {2, 3}}, Evaluate[c] &]"
+      )
+      .unwrap(),
+      "{{1, 1}}"
+    );
+  }
+
+  // Heads of operator forms (e.g. `Plus` in `a + b`) are replaceable too.
+  #[test]
+  fn replace_heads_true_replaces_operator_head() {
+    assert_eq!(
+      interpret("Replace[a + b, Plus -> Times, 1, Heads -> True]").unwrap(),
+      "a*b"
+    );
+  }
 }
 
 // Minimal ReplaceList implementation — returns `{result}` when the first

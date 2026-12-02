@@ -1405,6 +1405,41 @@ pub fn apply_replace_with_level_ast(
   Ok(result)
 }
 
+/// With `Heads -> True`, the head of an expression at `pos_level` is a part
+/// at `pos_level + 1`. Returns the head the rules replace it with, or `None`
+/// when heads are off, the level is outside the range, or no rule applies.
+fn replaced_head(
+  head: &str,
+  rules: &Expr,
+  pos_level: i64,
+  min_level: i64,
+  max_level: i64,
+  heads_on: bool,
+) -> Result<Option<Expr>, InterpreterError> {
+  let head_level = pos_level + 1;
+  if !heads_on || head_level < min_level || head_level > max_level {
+    return Ok(None);
+  }
+  let head_expr = Expr::Identifier(head.to_string());
+  let replaced = apply_replace_ast(&head_expr, rules)?;
+  Ok((!expr_equal(&replaced, &head_expr)).then_some(replaced))
+}
+
+/// Build `head[args]` for an arbitrary (possibly non-symbol) head.
+fn call_with_head(head: Expr, args: Vec<Expr>) -> Expr {
+  match &head {
+    Expr::Identifier(name) if name == "List" => Expr::List(args.into()),
+    Expr::Identifier(name) => Expr::FunctionCall {
+      name: name.clone(),
+      args: args.into(),
+    },
+    _ => Expr::CurriedCall {
+      func: Box::new(head),
+      args,
+    },
+  }
+}
+
 /// Recursively apply Replace rules at the specified levels (bottom-up, like
 /// Mathematica). Returns the rewritten expression along with its Mathematica
 /// `Depth` (1 for atoms, 1 + max(child Depth) otherwise) so that negative
@@ -1440,27 +1475,22 @@ fn replace_at_depth(
         max_depth = max_depth.max(d);
         mapped.push(e);
       }
-      (Expr::List(mapped.into()), max_depth)
+      // With Heads -> True, a list's `List` head is a part one level down.
+      let rebuilt = match replaced_head(
+        "List", rules, pos_level, min_level, max_level, heads_on,
+      )? {
+        Some(head) => call_with_head(head, mapped),
+        None => Expr::List(mapped.into()),
+      };
+      (rebuilt, max_depth)
     }
     Expr::FunctionCall { name, args } => {
       // With Heads -> True, also apply replace to the head symbol. The head
       // of a function call lives at the same position level as the args
       // (pos_level + 1 relative to the enclosing expression).
-      let head_level = pos_level + 1;
-      let new_name = if heads_on {
-        let head_expr = Expr::Identifier(name.clone());
-        if head_level >= min_level && head_level <= max_level {
-          let replaced = apply_replace_ast(&head_expr, rules)?;
-          match &replaced {
-            Expr::Identifier(s) | Expr::Constant(s) => s.clone(),
-            _ => name.clone(),
-          }
-        } else {
-          name.clone()
-        }
-      } else {
-        name.clone()
-      };
+      let new_head = replaced_head(
+        name, rules, pos_level, min_level, max_level, heads_on,
+      )?;
       let mut mapped = Vec::with_capacity(args.len());
       let mut max_depth: i64 = 0;
       for item in args {
@@ -1475,13 +1505,14 @@ fn replace_at_depth(
         max_depth = max_depth.max(d);
         mapped.push(e);
       }
-      (
-        Expr::FunctionCall {
-          name: new_name,
+      let rebuilt = match new_head {
+        Some(head) => call_with_head(head, mapped),
+        None => Expr::FunctionCall {
+          name: name.clone(),
           args: mapped.into(),
         },
-        max_depth,
-      )
+      };
+      (rebuilt, max_depth)
     }
     // The values of an association are its level-1 parts.
     Expr::Association(pairs) => {
@@ -1546,7 +1577,12 @@ fn replace_at_depth(
           changed |= !expr_equal(&e, item);
           mapped.push(e);
         }
-        if changed {
+        let new_head = replaced_head(
+          &head, rules, pos_level, min_level, max_level, heads_on,
+        )?;
+        if let Some(new_head) = new_head {
+          (call_with_head(new_head, mapped), max_depth)
+        } else if changed {
           let rebuilt = match expr {
             // A comparison chain keeps its variant: its operands are the
             // parts of `Equal[a, b]`, or every other part of a mixed
