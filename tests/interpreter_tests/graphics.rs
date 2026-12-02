@@ -89040,3 +89040,21 @@ mod recorded_button_pauses {
     assert!(started.elapsed() >= std::time::Duration::from_millis(200));
   }
 }
+
+/// A plot label typesetting a negated product led by a sum negates the
+/// whole parenthesized product, as the front end draws it.
+#[test]
+fn plot_label_negates_a_product_led_by_a_sum_as_a_whole() {
+  let svg = export_svg(
+    "s = -1; Plot[s (x - 4) (x - 1)^2, {x, -5, 5}, \
+     PlotLabel -> Row[{\"y = \", TraditionalForm[s (x - 4) (x - 1)^2]}]]",
+  );
+  let x = "<tspan font-style=\"italic\">x</tspan>";
+  assert!(svg.contains(&format!("y = -(({x}-4)")), "{svg}");
+  assert!(
+    svg.contains(&format!(
+      "{x}-1)<tspan baseline-shift=\"super\" font-size=\"70%\">2</tspan>)<"
+    )),
+    "{svg}"
+  );
+}

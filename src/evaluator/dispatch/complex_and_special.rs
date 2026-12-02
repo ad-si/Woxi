@@ -7287,13 +7287,22 @@ fn tf_times(expr: &Expr) -> Expr {
   } = product;
   // A literal `1` factor is no factor at all: `a/b 1/c` sets as `a/(b c)`.
   numerators.retain(|f| !matches!(f, Expr::Integer(1)));
+  // A minus in front of a product led (in canonical order) by a sum
+  // negates the whole parenthesized product, as in StandardForm:
+  // `-(x - 4) (x - 1)^2` is set as `-((x - 4) (x - 1)²)`, since `-(x - 4)`
+  // alone would read as the negated first factor.
+  let negates_whole = negative
+    && denominators.is_empty()
+    && numerators.len() > 1
+    && tf_is_additive(&numerators[0]);
   let lead = tf_order_factors_tracking(&mut numerators);
   tf_order_factors(&mut denominators);
   // The minus of a product is written on the factor that leads it in
   // canonical order. When the letter order moves that factor back, it
   // takes its minus along in parentheses: `-x f[1]` is `f(1) (-x)`.
   let minus_at =
-    (negative && denominators.is_empty() && lead > 0).then_some(lead);
+    (negative && !negates_whole && denominators.is_empty() && lead > 0)
+      .then_some(lead);
   let row_of = |parts: &[Expr], minus_at: Option<usize>| -> Expr {
     // A lone factor is set as it is: `a/(b c)` has `b c` under the bar.
     if let [only] = parts {
@@ -7336,6 +7345,9 @@ fn tf_times(expr: &Expr) -> Expr {
   };
   if !negative || minus_at.is_some() {
     return body;
+  }
+  if negates_whole {
+    return tf_row(vec![tf_string("-"), tf_parens(body)]);
   }
   // The minus of a product of several factors goes on the first one:
   // `-2 x` is `RowBox[{RowBox[{"-", "2"}], " ", "x"}]`; a lone factor or a
