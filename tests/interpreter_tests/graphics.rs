@@ -30647,6 +30647,104 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert!(wedges[1].contains("rgb(0,170,242)"));
     }
 
+    /// `ColorFunction -> f` colors each `SectorChart` sector by
+    /// `f[angle, radius]`, both rescaled to 0..1 over the sectors.
+    #[test]
+    fn sector_chart_two_argument_color_function() {
+      let svg = export_svg(
+        "SectorChart[{{1, 1}, {3, 2}}, \
+         ColorFunction -> Function[{a, r}, RGBColor[a, r, 0]]]",
+      );
+      let wedges: Vec<&str> =
+        svg.lines().filter(|l| l.starts_with("<path")).collect();
+      assert_eq!(wedges.len(), 2);
+      assert!(wedges[0].contains("fill=\"rgb(0,0,0)\""), "{}", wedges[0]);
+      assert!(wedges[1].contains("fill=\"rgb(255,255,0)\""), "{}", wedges[1]);
+    }
+
+    /// A named gradient as `ColorFunction` colors the sectors by their
+    /// angle: sectors of equal angle share a color whatever their radius.
+    #[test]
+    fn sector_chart_named_color_function_by_angle() {
+      let svg = export_svg(
+        "SectorChart[{{1, 1}, {2, 1}, {1, 5}}, ColorFunction -> \"LightTerrain\"]",
+      );
+      let fills: Vec<&str> = svg
+        .lines()
+        .filter(|l| l.starts_with("<path"))
+        .filter_map(|l| l.split("fill=\"").nth(1)?.split('"').next())
+        .collect();
+      assert_eq!(fills.len(), 3);
+      assert_eq!(fills[0], fills[2]);
+      assert_ne!(fills[0], fills[1]);
+      assert!(!svg.contains("rgb(255,213,64)"), "default palette used");
+    }
+
+    /// `PlotLabel` sits in headroom above the sector chart, which keeps
+    /// its size.
+    #[test]
+    fn sector_chart_plot_label() {
+      let svg =
+        export_svg("SectorChart[{{1, 2}, {2, 3}}, PlotLabel -> \"speed\"]");
+      assert!(svg.contains("width=\"360\" height=\"390\""), "{svg}");
+      assert!(svg.contains(">speed</text>"), "{svg}");
+      assert!(svg.contains("A163.64,163.64"), "{svg}");
+    }
+
+    /// `ChartElementFunction -> "GlassSector"` shades a sector radially
+    /// with a gradient; `ChartElementDataFunction["GlassSector",
+    /// "GradientDirection" -> "Angular"]` shades it across its angle, in
+    /// steps beneath the unfilled sector outline.
+    #[test]
+    fn sector_chart_glass_sector_directions() {
+      let radial = export_svg(
+        "SectorChart[{{1, 2}, {2, 3}}, ChartElementFunction -> \"GlassSector\"]",
+      );
+      assert_eq!(radial.matches("<radialGradient").count(), 2, "{radial}");
+      let angular = export_svg(
+        "SectorChart[{{1, 2}, {2, 3}}, ChartElementFunction -> \
+         ChartElementDataFunction[\"GlassSector\", \
+         \"GradientDirection\" -> \"Angular\"]]",
+      );
+      assert!(!angular.contains("<radialGradient"), "{angular}");
+      assert_eq!(angular.matches("fill=\"none\" stroke=\"black\"").count(), 2);
+      let steps: Vec<&str> = angular
+        .lines()
+        .filter(|l| l.starts_with("<path") && !l.contains("fill=\"none\""))
+        .collect();
+      assert!(steps.len() >= 40, "{}", steps.len());
+      // The shading varies across the sector.
+      let first = steps[0].split("fill=\"").nth(1).unwrap();
+      let middle = steps[steps.len() / 4].split("fill=\"").nth(1).unwrap();
+      assert_ne!(&first[..7], &middle[..7]);
+    }
+
+    /// The angular `"GlassSector"` shading applies to `PieChart` slices too.
+    #[test]
+    fn pie_chart_angular_glass_sector() {
+      let svg = export_svg(
+        "PieChart[{1, 2}, ChartElementFunction -> \
+         ChartElementDataFunction[\"GlassSector\", \
+         \"GradientDirection\" -> \"Angular\"]]",
+      );
+      assert!(!svg.contains("<radialGradient"), "{svg}");
+      assert_eq!(svg.matches("fill=\"none\" stroke=\"black\"").count(), 2);
+    }
+
+    /// `Show[sectorChart, Graphics[…]]` draws the primitives in the chart's
+    /// coordinates, where a sector of radius r reaches r from the origin.
+    #[test]
+    fn show_sector_chart_with_primitives_in_chart_coordinates() {
+      let svg = export_svg(
+        "Show[SectorChart[{{1, 2}, {1, 2}}], Graphics[{Disk[{0, 0}, 1]}]]",
+      );
+      assert!(svg.contains("A163.64,163.64"), "{svg}");
+      assert!(
+        svg.contains("cx=\"180.00\" cy=\"180.00\" rx=\"81.82\" ry=\"81.82\""),
+        "{svg}"
+      );
+    }
+
     #[test]
     fn inset_labeled_graphic_keeps_caption() {
       let svg = export_svg(

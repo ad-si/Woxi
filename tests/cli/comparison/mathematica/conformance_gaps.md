@@ -6781,6 +6781,11 @@ accepted, but the picture is the same as without it.
   other than `"Business"`.
 - `PieChart`: `PlotTheme`, `ChartElementFunction` other than
   `"GlassSector"`; `SectorSpacing` only for the space between rings.
+- `PieChart` / `SectorChart` with `ChartElementDataFunction["GlassSector",
+  "GradientDirection" -> "Angular"]`: the shading is drawn as 80 flat-colored
+  steps (SVG has no conic gradient), and whether WL runs the profile from
+  the sector's clockwise or counterclockwise edge is unverified (Woxi runs
+  it in increasing SVG angle, i.e. clockwise on screen).
 
 ### Bar, pie and sector charts: remaining layout differences
 
