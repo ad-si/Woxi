@@ -82566,14 +82566,15 @@ fn pinned_3d_scene_in_a_displayed_column_fits_its_outline() {
   assert_eq!(alone(""), alone(", SphericalRegion -> True"));
 }
 
-/// Regression: a plain unboxed `Graphics3D` without a `PlotRange` or a
-/// `ViewPoint` at `ImageSize -> {w, h}` fits its box outline to the frame,
-/// also when drawn as a `Manipulate` frame (a tall building of stacked
-/// cuboids fills nearly the whole height of a 300 × 400 Demonstration
-/// snapshot of a `Manipulate`). Woxi framed it by the box's sphere, drawing
-/// it at only about 0.7× that size.
+/// Regression: a plain unboxed `Graphics3D` of a tall 4 × 4 × 10 box
+/// without a `PlotRange` or a `ViewPoint` at `ImageSize -> {300, 400}` is
+/// framed by the sphere around its box, also when drawn as a `Manipulate`
+/// frame: Wolfram's snapshots of a Demonstration's tall building of
+/// stacked cuboids at that size draw it only about 0.7× as tall as the
+/// picture. Woxi fitted its box outline to the frame, drawing it about
+/// 1.4× too large.
 #[test]
-fn unboxed_unranged_3d_scene_at_fixed_size_fits_its_outline() {
+fn unboxed_unranged_tall_3d_scene_at_fixed_size_is_sphere_framed() {
   let scene = |extra: &str| {
     export_svg(&format!(
       "Graphics3D[{{{{Opacity[0.2], Cuboid[{{-2, 2, 0}}, {{2, -2, 10}}]}}, \
@@ -82582,9 +82583,9 @@ fn unboxed_unranged_3d_scene_at_fixed_size_fits_its_outline() {
     ))
   };
   let automatic = scene("");
-  assert_eq!(automatic, scene(", SphericalRegion -> False"));
-  assert_ne!(automatic, scene(", SphericalRegion -> True"));
-  // The building spans most of the picture's height.
+  assert_eq!(automatic, scene(", SphericalRegion -> True"));
+  assert_ne!(automatic, scene(", SphericalRegion -> False"));
+  // The building spans about 0.7 of the picture's height.
   let ys: Vec<f64> = automatic
     .split("points=\"")
     .skip(1)
@@ -82599,8 +82600,8 @@ fn unboxed_unranged_3d_scene_at_fixed_size_fits_its_outline() {
   let span = ys.iter().copied().fold(f64::MIN, f64::max)
     - ys.iter().copied().fold(f64::MAX, f64::min);
   assert!(
-    span > 350.0,
-    "expected the scene to fill the height, got {span}"
+    (260.0..310.0).contains(&span),
+    "expected the scene about 0.7 of the height, got {span}"
   );
 
   // A `Manipulate` frame draws the same picture.
