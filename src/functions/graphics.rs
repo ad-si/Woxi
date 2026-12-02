@@ -34014,11 +34014,11 @@ fn show_layout_at_size(args: &[Expr]) -> Result<Option<Expr>, InterpreterError> 
     }
     (_, None) => {
       // A symbol holding `Sequence[g1, g2]` splices its pictures in.
-      let mut shown = match value {
+      let mut shown = match &value {
         Expr::FunctionCall { name, args } if name == "Sequence" => {
           args.to_vec()
         }
-        other => vec![other],
+        _ => vec![value],
       };
       shown.extend(options.iter().cloned());
       show_ast(&shown).map(Some)
