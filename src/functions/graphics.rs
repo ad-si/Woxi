@@ -3205,15 +3205,21 @@ fn apply_directive(expr: &Expr, style: &mut StyleState) -> bool {
           })
           .collect();
         let args = &flat[..];
+        // `FaceForm[Opacity[a, color]]` sets the fill color as well as its
+        // opacity.
+        let mut opacity_color = None;
         for a in args {
           if let Expr::FunctionCall { name, args: oa } = a
             && name == "Opacity"
             && let Some(o) = oa.first().and_then(expr_to_f64)
           {
             style.face_opacity = Some(o.clamp(0.0, 1.0));
+            if let Some(c) = oa.get(1).and_then(parse_color) {
+              opacity_color = Some(c);
+            }
           }
         }
-        if let Some(c) = args.iter().find_map(parse_color) {
+        if let Some(c) = args.iter().find_map(parse_color).or(opacity_color) {
           style.face_color = Some(c);
         } else if args.iter().any(
           |a| matches!(a, Expr::FunctionCall { name, .. } if name == "Opacity"),
