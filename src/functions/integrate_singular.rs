@@ -149,14 +149,25 @@ fn real_zeros(g: &Expr, var: &str, map: &RangeMap) -> Option<Vec<f64>> {
     .map(|i| i as f64 / SAMPLES as f64)
     .filter(|t| map.at(*t).is_finite())
     .collect();
-  let vals: Vec<Option<f64>> =
-    ts.iter().map(|t| real_at(g, var, map.at(*t))).collect();
+  // Machine-float evaluation when the expression compiles, which keeps the
+  // scan cheap inside a repeated (multi-dimensional) `NIntegrate`.
+  let compiled = crate::functions::polynomial_ast::solve::compile_numeric(
+    g,
+    &[var.to_string()],
+  );
+  let real = |x: f64| -> Option<f64> {
+    match &compiled {
+      Some(node) => Some(node.eval(&[x])).filter(|v| v.is_finite()),
+      None => real_at(g, var, x),
+    }
+  };
+  let vals: Vec<Option<f64>> = ts.iter().map(|t| real(map.at(*t))).collect();
   // An expression that is nowhere numeric (another free symbol) has no
   // zeros that can be located.
   if vals.iter().all(Option::is_none) {
     return Some(Vec::new());
   }
-  let gt = |t: f64| real_at(g, var, map.at(t));
+  let gt = |t: f64| real(map.at(t));
   let tiny = |v: f64| v.abs() < 1e-9;
   let mut zeros = Vec::new();
   for i in 0..ts.len() {
@@ -631,15 +642,24 @@ pub fn interior_poles(f: &Expr, var: &str, l: f64, h: f64) -> Vec<f64> {
     return Vec::new();
   }
   let map = RangeMap { l, h };
+  let compiled = crate::functions::polynomial_ast::solve::compile_numeric(
+    f,
+    &[var.to_string()],
+  );
+  let magnitude = |x: f64| -> Option<f64> {
+    match &compiled {
+      Some(node) => Some(node.eval(&[x]).abs()).filter(|v| !v.is_nan()),
+      None => value_at(f, var, x).map(|(re, im)| re.hypot(im)),
+    }
+  };
   let mut poles: Vec<f64> = Vec::new();
   for g in &candidates {
     for x in real_zeros(g, var, &map).unwrap_or_default() {
       let scale = 1.0 + x.abs();
       let inside = x > l + 1e-12 * scale && x < h - 1e-12 * scale;
-      let blows_up = [-1.0, 1.0].iter().any(|s| {
-        value_at(f, var, x + s * 1e-9 * scale)
-          .is_none_or(|(re, im)| re.hypot(im) > 1e6)
-      });
+      let blows_up = [-1.0, 1.0]
+        .iter()
+        .any(|s| magnitude(x + s * 1e-9 * scale).is_none_or(|m| m > 1e6));
       if inside
         && blows_up
         && !poles.iter().any(|p| (p - x).abs() <= 1e-9 * scale)

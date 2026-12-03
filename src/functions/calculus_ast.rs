@@ -21511,6 +21511,12 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // classification, it does not count as a quadrature point or fire the
   // evaluation monitor.
   let probe = |x: f64| -> Option<f64> {
+    if let Some(node) = &compiled {
+      let v = node.eval(&[x]);
+      if v.is_finite() {
+        return Some(v);
+      }
+    }
     let expression =
       crate::syntax::substitute_variable(integrand, &var_name, &Expr::Real(x));
     crate::with_messages_dropped(&["Power::infy", "Infinity::indet"], || {
