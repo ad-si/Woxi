@@ -315,6 +315,10 @@ pub(crate) struct TriangleTexture {
   /// colors are multiplied by it, so the scene lighting shades a textured
   /// face just as it shades a plain one.
   pub shade: (u8, u8, u8),
+  /// The `perspective_factor` at each corner. Corners at different depths
+  /// stretch the texture non-linearly over the screen, so the triangle is
+  /// then drawn as smaller pieces, each placed by its own affine map.
+  pub perspective: [f64; 3],
 }
 
 /// Largest scene `painter_order` refines: candidate pairs come from a sweep
@@ -2622,19 +2626,33 @@ pub(crate) fn project(p: Point3D, cam: &Camera) -> (f64, f64) {
   // Foreshortening about the point the camera looks at: a point nearer the
   // eye than that point's plane is spread out from it, a farther one drawn
   // in toward it.
-  let c = Point3D {
+  let (cx, cy) = project_orthographic(eye_center(&eye), cam);
+  let f = perspective_factor(p, cam);
+  (cx + (sx - cx) * f, cy + (sy - cy) * f)
+}
+
+fn eye_center(eye: &Perspective) -> Point3D {
+  Point3D {
     x: eye.center[0],
     y: eye.center[1],
     z: eye.center[2],
+  }
+}
+
+/// How much `project` enlarges the scene around `p`: the eye's distance
+/// to the point it looks at over its distance to `p`'s plane (`1` for an
+/// orthographic camera). It is the reciprocal of the depth a perspective
+/// divides by, so values interpolate linearly across the screen.
+pub(crate) fn perspective_factor(p: Point3D, cam: &Camera) -> f64 {
+  let Some(eye) = cam.perspective else {
+    return 1.0;
   };
-  let (cx, cy) = project_orthographic(c, cam);
-  let toward = -(depth(p, cam) - depth(c, cam));
+  let toward = -(depth(p, cam) - depth(eye_center(&eye), cam));
   let gap = eye.distance - toward;
   if gap <= eye.distance * 1e-6 {
-    return (sx, sy);
+    return 1.0;
   }
-  let f = eye.distance / gap;
-  (cx + (sx - cx) * f, cy + (sy - cy) * f)
+  eye.distance / gap
 }
 
 fn project_orthographic(p: Point3D, cam: &Camera) -> (f64, f64) {
@@ -10763,12 +10781,130 @@ fn fan_texture(
     image: image.clone(),
     uv,
     shade: (255, 255, 255),
+    perspective: [1.0; 3],
   })
 }
 
 /// Emit a triangle filled with its texture: the image clipped to the
 /// triangle and placed by the affine map from texture space to the screen.
 fn emit_textured_triangle(
+  svg: &mut String,
+  tex: &TriangleTexture,
+  corners: [(f64, f64); 3],
+  opacity: f64,
+  ids: &mut Vec<(*const image::RgbImage, String)>,
+) -> bool {
+  let pieces = perspective_pieces(tex, corners);
+  if pieces.len() == 1 {
+    return emit_affine_textured_triangle(svg, tex, corners, opacity, ids);
+  }
+  // The pieces are painted opaque, overlapping a little so no seam shows
+  // between them; a translucent triangle then fades them together, as one
+  // group clipped to its exact outline.
+  let translucent = opacity < 1.0;
+  if translucent {
+    let clip = format!("texp{}", svg.len());
+    svg.push_str(&format!(
+      "<clipPath id=\"{clip}\"><polygon points=\"{:.1},{:.1} {:.1},{:.1} {:.1},{:.1}\"/></clipPath>\n<g clip-path=\"url(#{clip})\" opacity=\"{opacity}\">\n",
+      corners[0].0,
+      corners[0].1,
+      corners[1].0,
+      corners[1].1,
+      corners[2].0,
+      corners[2].1
+    ));
+  }
+  let mut drawn = true;
+  for (piece_corners, uv) in pieces {
+    let piece = TriangleTexture {
+      uv,
+      perspective: [1.0; 3],
+      ..tex.clone()
+    };
+    drawn &=
+      emit_affine_textured_triangle(svg, &piece, piece_corners, 1.0, ids);
+  }
+  if translucent {
+    svg.push_str("</g>\n");
+  }
+  drawn
+}
+
+/// Largest screen distance (in pixels) the texture of a perspective view
+/// may stray from its exact place in the pieces `perspective_pieces` cuts.
+const TEXTURE_PERSPECTIVE_TOLERANCE: f64 = 0.25;
+
+/// The triangle `corners` cut into a grid of smaller triangles, each with
+/// the perspective-correct texture coordinates of its corners: across a
+/// triangle whose corners are at different depths the texture follows
+/// the depth, not the screen, so one affine map would bend the image
+/// along the shared edge of two triangles of a face. A triangle at one
+/// depth (or in an orthographic view) stays whole.
+fn perspective_pieces(
+  tex: &TriangleTexture,
+  corners: [(f64, f64); 3],
+) -> Vec<([(f64, f64); 3], [(f64, f64); 3])> {
+  let w = tex.perspective;
+  let (lo, hi) = w
+    .iter()
+    .fold((f64::INFINITY, 0.0_f64), |(a, b), &v| (a.min(v), b.max(v)));
+  let size = (0..3)
+    .map(|k| {
+      let (a, b) = (corners[k], corners[(k + 1) % 3]);
+      (a.0 - b.0).hypot(a.1 - b.1)
+    })
+    .fold(0.0_f64, f64::max);
+  // The affine map of a side of length `L` whose ends differ in depth by
+  // the ratio `r` is off by about `L (r - 1) / 4` at its middle, and
+  // cutting it into `n` pieces divides that by about `n²`.
+  let n = if lo > 0.0 && lo.is_finite() && hi.is_finite() && size.is_finite() {
+    let error = size * (hi / lo - 1.0) / 4.0;
+    ((error / TEXTURE_PERSPECTIVE_TOLERANCE).sqrt().ceil() as usize)
+      .clamp(1, 16)
+  } else {
+    1
+  };
+  if n == 1 {
+    return vec![(corners, tex.uv)];
+  }
+  // The point at barycentric weights `(i, j, n - i - j) / n` on screen,
+  // with its texture coordinate interpolated in the perspective-divided
+  // space where it is linear.
+  let at = |i: usize, j: usize| {
+    let b = [i as f64, j as f64, (n - i - j) as f64].map(|v| v / n as f64);
+    let point = (
+      b[0] * corners[0].0 + b[1] * corners[1].0 + b[2] * corners[2].0,
+      b[0] * corners[0].1 + b[1] * corners[1].1 + b[2] * corners[2].1,
+    );
+    let weights = [b[0] * w[0], b[1] * w[1], b[2] * w[2]];
+    let total: f64 = weights.iter().sum();
+    let uv = (0..3).fold((0.0, 0.0), |(u, v), k| {
+      (
+        u + weights[k] * tex.uv[k].0 / total,
+        v + weights[k] * tex.uv[k].1 / total,
+      )
+    });
+    (point, uv)
+  };
+  let mut pieces = Vec::with_capacity(n * n);
+  let mut push = |a: ((f64, f64), (f64, f64)),
+                  b: ((f64, f64), (f64, f64)),
+                  c: ((f64, f64), (f64, f64))| {
+    pieces.push(([a.0, b.0, c.0], [a.1, b.1, c.1]));
+  };
+  for i in 0..n {
+    for j in 0..n - i {
+      push(at(i, j), at(i + 1, j), at(i, j + 1));
+      if i + j + 1 < n {
+        push(at(i + 1, j), at(i + 1, j + 1), at(i, j + 1));
+      }
+    }
+  }
+  pieces
+}
+
+/// Emit a triangle filled with its texture placed by one affine map.
+fn emit_affine_textured_triangle(
   svg: &mut String,
   tex: &TriangleTexture,
   corners: [(f64, f64); 3],
@@ -18483,6 +18619,8 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
               &scene,
             )
             .0;
+            t.perspective =
+              [v0, v1, v2].map(|v| perspective_factor(v, &camera));
             t
           },
         ),
@@ -31275,6 +31413,44 @@ mod area_geometry_debug_tests {
       (area - 2.0f64.sqrt()).abs() < 1e-9,
       "got {area}, poly={poly:?}"
     );
+  }
+}
+
+#[cfg(test)]
+mod perspective_texture_tests {
+  use super::*;
+
+  fn texture(perspective: [f64; 3]) -> TriangleTexture {
+    TriangleTexture {
+      image: std::sync::Arc::new(image::RgbImage::new(2, 2)),
+      uv: [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)],
+      shade: (255, 255, 255),
+      perspective,
+    }
+  }
+
+  const CORNERS: [(f64, f64); 3] = [(0.0, 0.0), (300.0, 0.0), (0.0, 300.0)];
+
+  #[test]
+  fn triangle_at_one_depth_stays_whole() {
+    let pieces = perspective_pieces(&texture([1.5; 3]), CORNERS);
+    assert_eq!(pieces, vec![(CORNERS, texture([1.0; 3]).uv)]);
+  }
+
+  // The screen midpoint of a side whose first corner is drawn twice as
+  // large (so is half as deep) shows the texture a third of the way along
+  // the side, not half of it.
+  #[test]
+  fn texture_coordinates_follow_the_depth() {
+    let pieces = perspective_pieces(&texture([2.0, 1.0, 1.0]), CORNERS);
+    assert!(pieces.len() > 2, "{}", pieces.len());
+    let (u, v) = pieces
+      .iter()
+      .flat_map(|(corners, uv)| corners.iter().zip(uv))
+      .find(|(c, _)| (c.0 - 150.0).abs() < 1e-9 && c.1.abs() < 1e-9)
+      .map(|(_, uv)| *uv)
+      .expect("a piece corner at the middle of the first side");
+    assert!((u - 1.0 / 3.0).abs() < 1e-12 && v.abs() < 1e-12, "{u} {v}");
   }
 }
 
