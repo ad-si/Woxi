@@ -6313,7 +6313,7 @@ mod nintegrate {
 
   /// `code` evaluates to a real within `tol` of `expected`, reporting no
   /// message.
-  fn assert_quiet_approx(code: &str, expected: f64, tol: f64) {
+  pub(super) fn assert_quiet_approx(code: &str, expected: f64, tol: f64) {
     let result = woxi::interpret_with_stdout(code).unwrap();
     assert!(
       result.warnings.is_empty(),
@@ -27428,6 +27428,46 @@ mod ndsolve_stiff_system {
     );
   }
 
+  // An algebraic unknown that multiplies a derivative (`y[t] q'[t]`) makes
+  // the residuals non-affine in the unknowns solved for at each step, and
+  // at `q' == 0` the linear system for them is singular. Exact solution:
+  // y = 1 + 2 t/3, q = y^(-3/2).
+  #[test]
+  fn dae_with_algebraic_unknown_times_derivative() {
+    assert_eq!(
+      interpret(
+        "s = NDSolve[{y[t] q'[t] + q[t] == 0, \
+         y[t] (q'[t] + 3 q[t]) == 2 (1 + t) q[t], q[0] == 1}, \
+         {q, y}, {t, 0, 3}]; \
+         Max[Abs[({q[3], y[3], q[3/2], y[3/2]} /. First[s]) - \
+         {3^(-3/2), 3, 2^(-3/2), 2}]] < 10^-6"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  // A cross-flow permeation balance: the permeate fraction `y` solves a
+  // quadratic with a second root above 1, and the Newton solve follows the
+  // branch the given `y[0]` starts on. Reference values from an independent
+  // RK4 integration of the reduced ODE.
+  #[test]
+  fn dae_nonaffine_follows_initial_branch() {
+    assert_eq!(
+      interpret(
+        "s = NDSolve[{y[a] q'[a] == D[q[a] x[a], a], \
+         -y[a] q'[a] == 5 x[a] - y[a], \
+         -(1 - y[a]) q'[a] == (5 (1 - x[a]) - (1 - y[a]))/4, \
+         x[0] == 0.3, y[0] == 0.5535, q[0] == 10}, {x, y, q}, {a, 0, 1}]; \
+         Max[Abs[({x[0], y[0], x[1], y[1], q[1]} /. First[s]) - \
+         {0.3, 0.5535366874428483, 0.2556102083813546, \
+         0.49380165410556864, 8.350938930071806}]] < 10^-6"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
   // Fewer nonlinear constraints than unknowns they mention: each is paired
   // with an unknown it holds nonlinearly (the bubble point with the still
   // temperature `T`), and the energy balance, affine in `V` and `D1` once
@@ -31210,5 +31250,187 @@ mod integrate_rational_hermite {
       .unwrap(),
       "{True, 0}"
     );
+  }
+}
+
+// A definite integral whose antiderivative has a pole or a jump inside the
+// range is not `F(b) - F(a)`. Regression for issue #3462.
+mod integrate_interior_singularity {
+  use super::*;
+
+  // The antiderivative `-ArcCot[Sinh[x]]` of `1/Cosh[x]` jumps by `Pi` at 0.
+  #[test]
+  fn antiderivative_jump_is_added() {
+    assert_eq!(
+      interpret("Integrate[1/Cosh[x], {x, -1, 1}]").unwrap(),
+      "Pi - 2*ArcCot[Sinh[1]]"
+    );
+    assert_eq!(
+      interpret("Integrate[1/Cosh[x], {x, -Infinity, Infinity}]").unwrap(),
+      "Pi"
+    );
+    assert_eq!(
+      interpret("Integrate[1/Cosh[x], {x, 0, Infinity}]").unwrap(),
+      "Pi/2"
+    );
+    // The jump at an end point of the range counts too.
+    assert_eq!(
+      interpret("Integrate[1/Cosh[x], {x, -1, 0}]").unwrap(),
+      "(Pi - 2*ArcCot[Sinh[1]])/2"
+    );
+    // A reversed range gives the negated value.
+    assert_eq!(
+      interpret("Integrate[1/Cosh[x], {x, 1, -1}]").unwrap(),
+      "-Pi + 2*ArcCot[Sinh[1]]"
+    );
+    assert_eq!(
+      interpret(
+        "Abs[N[Integrate[1/Cosh[x], {x, -1, 1}] - 2 ArcTan[Sinh[1]]]] < 10^-12"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  #[test]
+  fn pole_inside_range_diverges() {
+    for (integrand, range) in [
+      ("1/x^2", "{x, -1, 1}"),
+      ("1/x^2", "{x, -1, 2}"),
+      ("1/x^4", "{x, -1, 2}"),
+      ("1/Cos[x]^2", "{x, 0, 2}"),
+      ("1/x^3", "{x, -1, 1}"),
+      ("1/x", "{x, -1, 1}"),
+      ("1/x", "{x, -1, 2}"),
+      ("1/(x^2 - 1)", "{x, 0, 3}"),
+      ("Tan[x]", "{x, 0, 2}"),
+      ("1/Sin[x]", "{x, 1, 4}"),
+      ("1/x", "{x, 0, 1}"),
+      ("1/x", "{x, 1, Infinity}"),
+    ] {
+      let code = format!("Integrate[{integrand}, {range}]");
+      clear_state();
+      let result = interpret(&code).unwrap();
+      assert!(result.starts_with("Integrate["), "{code} gave {result}");
+      let msgs = woxi::get_captured_messages_raw();
+      assert!(
+        msgs
+          .iter()
+          .any(|m| m.starts_with("Integrate::idiv: Integral of ")),
+        "expected Integrate::idiv for {code}, got {msgs:?}"
+      );
+    }
+    clear_state();
+    assert_eq!(
+      interpret("Integrate[1/x^2, {x, -1, 2}]").unwrap(),
+      "Integrate[x^(-2), {x, -1, 2}]"
+    );
+    assert_eq!(
+      woxi::get_captured_messages_raw(),
+      vec![
+        "Integrate::idiv: Integral of x^(-2) does not converge on {-1, 2}."
+          .to_string()
+      ]
+    );
+  }
+
+  // Integrable singularities and continuous antiderivatives are unchanged.
+  #[test]
+  fn symbolic_parameter_is_not_examined() {
+    assert_eq!(
+      interpret("Integrate[(1 + a z^2)/Sqrt[1 - z^2], {z, 0, 1}]").unwrap(),
+      "Pi/2 + (a*Pi)/4"
+    );
+  }
+
+  #[test]
+  fn convergent_integrals_are_kept() {
+    assert_eq!(interpret("Integrate[1/Sqrt[x], {x, 0, 1}]").unwrap(), "2");
+    assert_eq!(
+      interpret("Integrate[Sin[x]/x, {x, -1, 1}]").unwrap(),
+      "2*SinIntegral[1]"
+    );
+    assert_eq!(
+      interpret("Integrate[Tan[x], {x, 0, 1}]").unwrap(),
+      "-Log[Cos[1]]"
+    );
+    assert_eq!(
+      interpret("Integrate[1/(1 + x^2), {x, -Infinity, Infinity}]").unwrap(),
+      "Pi"
+    );
+  }
+}
+
+// NIntegrate reports a divergent integral instead of returning a cut-off
+// value silently. Regression for issue #3463.
+mod nintegrate_divergence {
+  use super::nintegrate::assert_quiet_approx;
+  use super::*;
+
+  #[test]
+  fn divergent_infinite_range_reports_ncvb() {
+    for code in [
+      "NIntegrate[x, {x, 0, Infinity}]",
+      "NIntegrate[1/x, {x, 1, Infinity}]",
+      "NIntegrate[x, {x, -Infinity, Infinity}]",
+      "NIntegrate[1/Sqrt[x + 1], {x, 1, Infinity}]",
+      "NIntegrate[1/x, {x, -Infinity, -1}]",
+    ] {
+      assert_eq!(
+        interpret(&format!("Check[{code}, failed, NIntegrate::ncvb]")).unwrap(),
+        "failed",
+        "{code}"
+      );
+    }
+  }
+
+  #[test]
+  fn pole_inside_range_reports_ncvb() {
+    for code in [
+      "NIntegrate[1/x, {x, -1, 1}]",
+      "NIntegrate[1/x^3, {x, -1, 1}]",
+      "NIntegrate[1/x^2, {x, -1, 2}]",
+      "NIntegrate[1/x^3, {x, 0, 1}]",
+      "NIntegrate[Tan[x], {x, 0, 2}]",
+      "NIntegrate[Tan[x], {x, 0, Pi/2}]",
+    ] {
+      assert_eq!(
+        interpret(&format!("Check[{code}, failed, NIntegrate::ncvb]")).unwrap(),
+        "failed",
+        "{code}"
+      );
+    }
+  }
+
+  #[test]
+  fn convergent_integrals_stay_quiet() {
+    for (code, expected) in [
+      ("NIntegrate[1/x^2, {x, 1, Infinity}]", 1.0),
+      (
+        "NIntegrate[Exp[-x^2], {x, -Infinity, Infinity}]",
+        1.772453850905516,
+      ),
+      ("NIntegrate[1/Sqrt[x], {x, 0, 1}]", 2.0),
+      ("NIntegrate[Log[x], {x, 0, 1}]", -1.0),
+      ("NIntegrate[Sin[x]/x, {x, -1, 1}]", 1.892166140734366),
+      ("NIntegrate[1/Sqrt[Abs[x]], {x, -1, 1}]", 4.0),
+    ] {
+      assert_quiet_approx(code, expected, 1e-8);
+    }
+  }
+}
+
+// An antiderivative with no value at a finite bound (`x Log[x]` at 0 is
+// `0 (-Infinity)`) takes its one-sided limit from inside the range.
+mod integrate_bound_limit {
+  use super::*;
+
+  #[test]
+  fn log_integral_from_zero() {
+    clear_state();
+    assert_eq!(interpret("Integrate[Log[x], {x, 0, 1}]").unwrap(), "-1");
+    assert_eq!(woxi::get_captured_messages_raw(), Vec::<String>::new());
+    assert_eq!(interpret("Integrate[x Log[x], {x, 0, 1}]").unwrap(), "-1/4");
+    assert_eq!(interpret("Integrate[Log[x], {x, 1, 0}]").unwrap(), "1");
   }
 }

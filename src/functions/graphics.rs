@@ -12718,7 +12718,24 @@ fn sample_composite_bezier(
   pts: &[(f64, f64)],
   degree: usize,
 ) -> Vec<(f64, f64)> {
-  let mut out = vec![pts[0]];
+  let arrays: Vec<[f64; 2]> = pts.iter().map(|&(x, y)| [x, y]).collect();
+  sample_composite_bezier_n(&arrays, degree)
+    .into_iter()
+    .map(|[x, y]| (x, y))
+    .collect()
+}
+
+/// [`sample_composite_bezier`] for control points of any dimension
+/// (`Graphics3D`'s `BezierCurve` samples its curve in space).
+pub(crate) fn sample_composite_bezier_n<const N: usize>(
+  pts: &[[f64; N]],
+  degree: usize,
+) -> Vec<[f64; N]> {
+  let Some(&first) = pts.first() else {
+    return Vec::new();
+  };
+  let degree = degree.max(1);
+  let mut out = vec![first];
   let mut start = 0;
   while start + 1 < pts.len() {
     let seg = &pts[start..(start + degree + 1).min(pts.len())];
@@ -12729,10 +12746,9 @@ fn sample_composite_bezier(
       let mut work = seg.to_vec();
       for level in 1..seg.len() {
         for i in 0..seg.len() - level {
-          work[i] = (
-            work[i].0 + t * (work[i + 1].0 - work[i].0),
-            work[i].1 + t * (work[i + 1].1 - work[i].1),
-          );
+          for d in 0..N {
+            work[i][d] += t * (work[i + 1][d] - work[i][d]);
+          }
         }
       }
       out.push(work[0]);
@@ -12742,19 +12758,36 @@ fn sample_composite_bezier(
   out
 }
 
+/// The control-point lists of `BezierCurve[curve]` or of the multi-curve
+/// form `BezierCurve[{curve1, curve2, …}]`, which draws each curve on its
+/// own. `parse` reads one curve's point list.
+pub(crate) fn bezier_curve_lists<P>(
+  arg: &Expr,
+  parse: impl Fn(&Expr) -> Option<Vec<P>>,
+) -> Vec<Vec<P>> {
+  if let Some(pts) = parse(arg) {
+    return vec![pts];
+  }
+  match arg {
+    Expr::List(curves) => curves.iter().filter_map(&parse).collect(),
+    _ => Vec::new(),
+  }
+}
+
 fn parse_bezier(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
-  if let Some(pts) = expr_to_point_list(&args[0])
-    && pts.len() >= 2
-  {
-    // `SplineDegree -> d` other than the cubic default: drawn sampled.
-    let degree = spline_degree_from_args(&args[1..], usize::MAX);
+  // `SplineDegree -> d` other than the cubic default: drawn sampled.
+  let degree = spline_degree_from_args(&args[1..], usize::MAX);
+  for pts in bezier_curve_lists(&args[0], expr_to_point_list) {
+    if pts.len() < 2 {
+      continue;
+    }
     if degree != 3 {
       prims.push(Primitive::Line {
         segments: vec![sample_composite_bezier(&pts, degree)],
         vertex_colors: None,
         style: style.clone(),
       });
-      return;
+      continue;
     }
     prims.push(Primitive::BezierCurvePrim {
       points: pts,
@@ -41377,6 +41410,10 @@ fn grid_svg_styled_internal_reporting(
   // axis, whatever the size of the text.
   let mut spacing_points_h: Option<f64> = None;
   let mut spacing_points_v: Option<f64> = None;
+  // `Spacings -> Scaled[f]`: the gap as the fraction `f` of the enclosing
+  // pane's width, the basis `ItemSize -> Scaled[f]` columns use too.
+  let mut spacing_scaled_h: Option<f64> = None;
+  let mut spacing_scaled_v: Option<f64> = None;
   // `Spacings -> {{i -> s, …}, …}` sets the gap at individual column
   // positions: position `i` is the gap to the left of column `i`, and
   // position `ncols + 1` the margin after the last column. Positions left
@@ -41394,6 +41431,11 @@ fn grid_svg_styled_internal_reporting(
   // asked for, per direction.
   let mut dividers_col_border = false; // left/right edges from `All`
   let mut dividers_row_border = false; // top/bottom edges from `All`
+  // `Dividers -> {False, …}` (or `None`) turns every line of that axis off,
+  // and `Dividers` settings override `Frame`: with `Frame -> True` the
+  // grid then keeps only the frame edges of the other axis.
+  let mut dividers_col_off = false; // no vertical lines, frame edges included
+  let mut dividers_row_off = false; // no horizontal lines, frame edges included
   // Per-position divider specs: Some(color) = draw with color, None = don't draw
   // These use the same repeating-list pattern as backgrounds
   let mut col_dividers: Vec<Option<DividerLine>> = Vec::new(); // vertical lines (ncols+1 positions)
@@ -41546,6 +41588,18 @@ fn grid_svg_styled_internal_reporting(
                   } else {
                     dividers_row = true;
                     dividers_row_border = true;
+                  }
+                }
+                // An explicit `False`/`None` for one axis of `Dividers`
+                // (not of the `Frame -> {xspec, yspec}` form that shares this
+                // parser) rules no line of that axis at all.
+                Expr::Identifier(v)
+                  if name == "Dividers" && (v == "False" || v == "None") =>
+                {
+                  if idx == 0 {
+                    dividers_col_off = true;
+                  } else {
+                    dividers_row_off = true;
                   }
                 }
                 // `Center` rules the boundaries between cells only, so it
@@ -41867,11 +41921,23 @@ fn grid_svg_styled_internal_reporting(
             }
             _ => None,
           };
+          let scaled_fraction = |spec: &Expr| match spec {
+            Expr::FunctionCall { name, args }
+              if name == "Scaled" && args.len() == 1 =>
+            {
+              expr_to_f64(&args[0])
+            }
+            _ => None,
+          };
           // Spacings -> {h, v} or Spacings -> n
           match replacement.as_ref() {
             offset if offset_points(offset).is_some() => {
               spacing_points_h = offset_points(offset);
               spacing_points_v = offset_points(offset);
+            }
+            scaled if scaled_fraction(scaled).is_some() => {
+              spacing_scaled_h = scaled_fraction(scaled);
+              spacing_scaled_v = scaled_fraction(scaled);
             }
             Expr::Integer(n) => {
               spacings_h = Some(*n as f64);
@@ -41890,14 +41956,20 @@ fn grid_svg_styled_internal_reporting(
                   Expr::List(_) => {
                     col_spacings = parse_position_spacings(&items[0]);
                   }
-                  other => spacing_points_h = offset_points(other),
+                  other => {
+                    spacing_points_h = offset_points(other);
+                    spacing_scaled_h = scaled_fraction(other);
+                  }
                 }
               }
               if items.len() >= 2 {
                 match &items[1] {
                   Expr::Integer(n) => spacings_v = Some(*n as f64),
                   Expr::Real(f) => spacings_v = Some(*f),
-                  other => spacing_points_v = offset_points(other),
+                  other => {
+                    spacing_points_v = offset_points(other);
+                    spacing_scaled_v = scaled_fraction(other);
+                  }
                 }
               }
             }
@@ -42051,19 +42123,28 @@ fn grid_svg_styled_internal_reporting(
       - (font_size + pad_y))
       .max(0.0)
   });
+  // A `Scaled[f]` gap takes its fraction of the enclosing pane's width, or
+  // of the default picture width outside a pane of known width.
+  let scaled_gap =
+    |f: f64| f.max(0.0) * scaled_basis.unwrap_or(DEFAULT_WIDTH as f64);
   let pad_x: f64 = match (table_pad_x, spacings_h) {
     (Some(px), _) => px, // TableSpacing → pixels directly
     (None, Some(h)) => h * char_width, // Spacings h in ems → pixel padding
-    (None, None) => match spacing_points_h {
-      Some(points) => points.max(0.0), // Spacings -> Offset[d]: as given
-      None => 12.0 * size_scale,       // default horizontal padding per cell
+    (None, None) => match (spacing_points_h, spacing_scaled_h) {
+      (Some(points), _) => points.max(0.0), // Spacings -> Offset[d]: as given
+      (None, Some(f)) => scaled_gap(f),
+      (None, None) => 12.0 * size_scale, // default horizontal padding per cell
     },
   };
   let row_gap: f64 = match (table_row_gap, spacings_v) {
     (Some(g), _) => g, // TableSpacing → pixels directly
     (None, Some(v)) => v * font_size, // Spacings v in ems → pixel gap
     // Spacings -> Offset[d]: as given; by default no extra row gap.
-    (None, None) => spacing_points_v.map_or(0.0, |points| points.max(0.0)),
+    (None, None) => match (spacing_points_v, spacing_scaled_v) {
+      (Some(points), _) => points.max(0.0),
+      (None, Some(f)) => scaled_gap(f),
+      (None, None) => 0.0,
+    },
   };
   let group_gap: f64 = 6.0; // extra spacing between groups
   let base_row_height = font_size + pad_y;
@@ -42627,10 +42708,11 @@ fn grid_svg_styled_internal_reporting(
   let draw_outer = frame_all || frame_outer;
   // `Dividers -> All` closes the grid on that axis: the top/bottom (or
   // left/right) edge is ruled as well as the boundaries between cells.
-  let draw_outer_h = draw_outer || dividers_row_border;
-  let draw_outer_v = draw_outer || dividers_col_border;
-  let draw_inner_h = frame_all || dividers_row;
-  let draw_inner_v = frame_all || dividers_col;
+  // An axis whose `Dividers` are `False` drops the frame's lines there too.
+  let draw_outer_h = (draw_outer && !dividers_row_off) || dividers_row_border;
+  let draw_outer_v = (draw_outer && !dividers_col_off) || dividers_col_border;
+  let draw_inner_h = (frame_all && !dividers_row_off) || dividers_row;
+  let draw_inner_v = (frame_all && !dividers_col_off) || dividers_col;
   let has_row_div = !row_dividers.is_empty();
   let has_col_div = !col_dividers.is_empty();
 
@@ -51083,6 +51165,23 @@ pub(crate) fn one_line_text_row(expr: &Expr) -> Option<bool> {
       {
         args.iter().all(is_text_atom)
       }
+      // A number shown in a display form (`NumberForm[x, 3]`,
+      // `ScientificForm[x]`) is a number set on the line, its exponent
+      // raised like a script.
+      Expr::FunctionCall { name, args }
+        if matches!(
+          name.as_str(),
+          "NumberForm"
+            | "ScientificForm"
+            | "EngineeringForm"
+            | "AccountingForm"
+            | "PaddedForm"
+            | "PercentForm"
+            | "DecimalForm"
+        ) && !args.is_empty() =>
+      {
+        is_text_atom(&args[0])
+      }
       // A list of text atoms is written out in braces on the same line.
       Expr::List(items) => items.iter().all(is_text_atom),
       // A `Row` of text atoms set among the others (`Row[{n, " = ",
@@ -53795,9 +53894,6 @@ fn framed_box_to_svg(
     );
     (svg, layout.width, layout.height)
   };
-  let (area_w, area_h) =
-    pane_content_size(content).unwrap_or((content_w, content_h));
-  let (align_x, align_y) = pane_content_alignment(content);
   // `ImageSize -> w` (or `{w, h}`) sets the outer size of the box, margins
   // included. Content is never wrapped or clipped here, so a size smaller
   // than the content leaves the box at the content's own size.
@@ -53809,6 +53905,39 @@ fn framed_box_to_svg(
       Expr::List(p) if p.len() == 2 => (expr_to_f64(&p[0]), expr_to_f64(&p[1])),
       other => (expr_to_f64(other), None),
     });
+  // A 2D picture of automatic size takes the room a box of fixed size leaves
+  // inside its margins, keeping its shape: it shrinks to fit, and one drawn
+  // smaller as a layout cell grows back up to the default picture width.
+  let is_2d_picture = match content {
+    Expr::Graphics { is_3d, .. } => !is_3d,
+    Expr::FunctionCall { name, .. } => name == "Graphics",
+    _ => false,
+  };
+  let (content_w, content_h) = match size_w {
+    Some(box_w)
+      if is_2d_picture
+        && content_w > 0.0
+        && content_h > 0.0
+        && !graphics_options(content).is_some_and(|options| {
+          options
+            .iter()
+            .filter_map(option_kv)
+            .any(|(k, _)| k == "ImageSize")
+        }) =>
+    {
+      let room_w = (box_w - left - right).max(1.0);
+      let room_h =
+        size_h.map_or(f64::INFINITY, |h| (h - top - bottom).max(1.0));
+      let fit_w = room_w
+        .min(room_h * content_w / content_h)
+        .min(content_w.max(DEFAULT_WIDTH as f64));
+      (fit_w, fit_w * content_h / content_w)
+    }
+    _ => (content_w, content_h),
+  };
+  let (area_w, area_h) =
+    pane_content_size(content).unwrap_or((content_w, content_h));
+  let (align_x, align_y) = pane_content_alignment(content);
   let total_w = (area_w + left + right).ceil().max(size_w.unwrap_or(0.0));
   let total_h = (area_h + bottom + top).ceil().max(size_h.unwrap_or(0.0));
   let (child_svg, content_w, content_h) = if pane_content_size(content)
@@ -82964,6 +83093,43 @@ mod stacked_label_script_tests {
     );
     let lone = format!("x{} y{}", sub("1"), sup("2"));
     assert_eq!(stack_adjacent_marked_scripts(&lone), lone);
+  }
+}
+
+#[cfg(test)]
+mod composite_bezier_tests {
+  use super::sample_composite_bezier_n;
+
+  /// The sampled curve starts and ends at the end control points, and a
+  /// cubic's midpoint is the Bernstein-weighted mean of its controls, in
+  /// any dimension.
+  #[test]
+  fn samples_a_cubic_in_3d() {
+    let pts = [
+      [0.0, 0.0, 0.0],
+      [1.0, 3.0, 1.0],
+      [2.0, -3.0, 2.0],
+      [3.0, 0.0, 6.0],
+    ];
+    let out = sample_composite_bezier_n(&pts, 3);
+    assert_eq!(out.first(), Some(&pts[0]));
+    assert_eq!(out.last(), Some(&pts[3]));
+    let mid = out[out.len() / 2];
+    let expect = [1.5, 0.0, (3.0 * 1.0 + 3.0 * 2.0 + 6.0) / 8.0];
+    for d in 0..3 {
+      assert!((mid[d] - expect[d]).abs() < 1e-12, "{mid:?}");
+    }
+  }
+
+  /// A composite curve joins its pieces at the shared control points, and
+  /// a trailing pair of points is a straight segment.
+  #[test]
+  fn joins_composite_segments() {
+    let pts = [[0.0], [1.0], [2.0], [3.0], [4.0]];
+    let out = sample_composite_bezier_n(&pts, 3);
+    assert_eq!(out.len(), 1 + 48 + 1);
+    assert!(out.contains(&[3.0]));
+    assert_eq!(out.last(), Some(&[4.0]));
   }
 }
 
