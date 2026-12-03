@@ -2243,6 +2243,31 @@ mod interpreter_tests {
     );
   }
 
+  /// `ToString` formats a `StringForm` nested anywhere in the expression
+  /// (a list element, a call argument), as OutputForm displays it, not
+  /// only one at the top level.
+  #[test]
+  fn to_string_fills_nested_string_forms() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "ToString[{{1, 2, 3}, {4, 5, 6}} /. {x_, y_, z_Integer} :> \
+         StringForm[\"(``, ``, ``)\", x, y, z]]"
+      )
+      .unwrap(),
+      "{(1, 2, 3), (4, 5, 6)}"
+    );
+    assert_eq!(
+      interpret("ToString[f[StringForm[\"a``\", 3], x]]").unwrap(),
+      "f[a3, x]"
+    );
+    assert_eq!(
+      interpret("ToString[{StringForm[\"<``>\", StringForm[\"``!\", b]]}]")
+        .unwrap(),
+      "{<b!>}"
+    );
+  }
+
   #[test]
   fn test_plot3d_framed_plotlabel_typesets_content() {
     // Regression: Plot3D[…, PlotLabel -> Style[Framed[TraditionalForm[expr]],

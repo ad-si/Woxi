@@ -7045,9 +7045,17 @@ fn grid_wrapped_to_pane_width_in(
   };
   let cell_width = |cell: &Expr| cell_width_by(cell, &em);
   // The width the grid sizes the cell's column to: glyph by glyph in a
-  // `Text[…]` display, at the fixed advance of the label font otherwise.
+  // `Text[…]` display or in a serif face the cell or the grid's
+  // `BaseStyle` names, at the fixed advance of the label font otherwise.
+  let base_style = grid_base_style(&args[1..], &GridStyle::default());
   let shown_width = |cell: &Expr| {
-    if in_text {
+    if let Some(w) = proportional_family_cell_width(
+      cell,
+      &base_style,
+      base_style.font_size.unwrap_or(font_size),
+    ) {
+      Some(w)
+    } else if in_text {
       cell_width(cell)
     } else {
       cell_width_by(cell, &|s: &str| s.chars().count() as f64 * 8.4)
@@ -39388,6 +39396,57 @@ fn text_display_cell_width(
   )
 }
 
+/// The width of a plain-text grid cell set in a proportional face its own
+/// `FontFamily -> "…"` (or the grid's) names, e.g. `Style["label",
+/// FontFamily -> "Times"]`: such text is drawn in that face, so its column
+/// is sized glyph by glyph in it, not at the fixed advance of output text
+/// (which would leave a serif label's column far wider than its text).
+/// `None` for a cell without such a family, a monospace or the default sans
+/// family, or content other than plain text.
+fn proportional_family_cell_width(
+  cell: &Expr,
+  default_style: &GridStyle,
+  font_size: f64,
+) -> Option<f64> {
+  let family = extract_cell_style(cell)
+    .font_family
+    .or_else(|| default_style.font_family.clone())?;
+  // The default sans face keeps the output-text measure.
+  if is_monospace_font_family(&family) || is_embedded_sans_family(&family) {
+    return None;
+  }
+  let mut runs = Vec::new();
+  let bold = default_style.font_weight == Some("bold");
+  match extract_cell_style(cell).content {
+    // A string broken into lines (as a cell wrapped to fit a pane) is as
+    // wide as its widest line.
+    content @ Expr::String(s) if s.contains('\n') && !s.contains("\\!") => {
+      let markup = expr_to_svg_markup(content);
+      if markup.contains('<') {
+        return None;
+      }
+      let bold = bold || extract_cell_style(cell).font_weight == "bold";
+      runs.push((markup, bold));
+    }
+    _ => text_cell_runs(cell, bold, &mut runs)?,
+  }
+  Some(
+    runs
+      .iter()
+      .map(|(markup, bold)| {
+        let width =
+          crate::functions::plot_padding::text_width(markup, font_size)
+            * proportional_family_scale(&family);
+        if *bold {
+          width * crate::functions::plot_padding::BOLD_WIDTH_SCALE
+        } else {
+          width
+        }
+      })
+      .sum(),
+  )
+}
+
 /// The one-line runs of plain text (each run's markup and whether it is
 /// bold) a grid cell of a `Text[…]` display sets: a string or a number,
 /// possibly under `Style`/`NumberForm`, or a `Row` of such items (with an
@@ -40871,6 +40930,9 @@ fn grid_svg_styled_internal_reporting(
           char_width
         };
         text_display_cell_width(cell, default_style, font_size)
+          .or_else(|| {
+            proportional_family_cell_width(cell, default_style, font_size)
+          })
           .unwrap_or_else(|| estimate_display_width(cell) * advance)
           * cell_text_scale(cell)
           + col_pad(j)
