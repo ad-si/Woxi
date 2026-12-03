@@ -674,7 +674,7 @@ pub fn bode_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .collect(),
     ));
   }
-  let panel = |data: Vec<Expr>| -> Result<Expr, InterpreterError> {
+  let panel = |data: Vec<Expr>, k: usize| -> Result<Expr, InterpreterError> {
     let mut plot_args = vec![
       Expr::List(data.into()),
       rule("Joined", id("True")),
@@ -686,17 +686,48 @@ pub fn bode_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       ),
       rule("PlotRange", id("All")),
     ];
-    plot_args.extend(passed_options(&options));
+    plot_args.extend(
+      passed_options(&options)
+        .iter()
+        .map(|o| bode_panel_option(o, k)),
+    );
     ev(&call("ListLogLinearPlot", plot_args))
   };
   let grid = Expr::List(
     vec![
-      Expr::List(vec![panel(magnitude)?].into()),
-      Expr::List(vec![panel(phase)?].into()),
+      Expr::List(vec![panel(magnitude, 0)?].into()),
+      Expr::List(vec![panel(phase, 1)?].into()),
     ]
     .into(),
   );
   ev(&call("Grid", vec![grid]))
+}
+
+/// The option `opt` as the `k`-th Bode panel (0 the magnitude, 1 the
+/// phase) sees it: a value given as `{magnitude spec, phase spec}` is split
+/// between the two panels, any other value applies to both.
+fn bode_panel_option(opt: &Expr, k: usize) -> Expr {
+  let (Some(name), Expr::Rule { replacement, .. }) = (rule_name(opt), opt)
+  else {
+    return opt.clone();
+  };
+  let Expr::List(items) = replacement.as_ref() else {
+    return opt.clone();
+  };
+  let pair_of_lists =
+    items.len() == 2 && items.iter().all(|i| matches!(i, Expr::List(_)));
+  let split = match name {
+    // A single panel's value is never a list of two lists here.
+    "ImageSize" | "FrameLabel" | "PlotStyle" | "AxesLabel" => pair_of_lists,
+    // Nor is it ever a list for a plot label.
+    "PlotLabel" => items.len() == 2,
+    _ => false,
+  };
+  if split {
+    rule(name, items[k].clone())
+  } else {
+    opt.clone()
+  }
 }
 
 /// `NicholsPlot[model]`: the magnitude in decibels against the phase in
@@ -781,7 +812,53 @@ pub fn nyquist_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     rule("Axes", id("True")),
     rule("AspectRatio", id("Automatic")),
   ];
-  plot_args.extend(passed_options(&options));
+  let mut passed = passed_options(&options);
+  // Each system's mirror image continues its curve, so both halves take
+  // that system's style rather than consecutive styles of their own.
+  let user_style = passed
+    .iter()
+    .position(|o| rule_name(o) == Some("PlotStyle"));
+  let style_value = user_style.and_then(|i| match &passed[i] {
+    Expr::Rule { replacement, .. } => Some(replacement.as_ref().clone()),
+    _ => None,
+  });
+  let styles: Option<Vec<Expr>> = match &style_value {
+    // A single directive already applies to every curve.
+    Some(v) if !matches!(v, Expr::List(_)) => None,
+    Some(Expr::List(items)) if items.is_empty() => None,
+    Some(Expr::List(items)) if series.len() == 1 => {
+      // A lone system combines bare directives, or takes the first of a
+      // list of whole styles.
+      let whole = |e: &Expr| {
+        matches!(e, Expr::List(_))
+          || matches!(e, Expr::FunctionCall { name, .. } if name == "Directive")
+      };
+      Some(vec![if items.iter().any(whole) {
+        items[0].clone()
+      } else {
+        call("Directive", items.to_vec())
+      }])
+    }
+    Some(Expr::List(items)) => Some(
+      (0..series.len())
+        .map(|i| items[i % items.len()].clone())
+        .collect(),
+    ),
+    _ => Some(
+      (0..series.len())
+        .map(crate::functions::plot::plot_color_expr)
+        .collect(),
+    ),
+  };
+  if let Some(styles) = styles {
+    let doubled =
+      Expr::List(styles.iter().flat_map(|s| [s.clone(), s.clone()]).collect());
+    match user_style {
+      Some(i) => passed[i] = rule("PlotStyle", doubled),
+      None => passed.push(rule("PlotStyle", doubled)),
+    }
+  }
+  plot_args.extend(passed);
   ev(&call("ListLinePlot", plot_args))
 }
 
