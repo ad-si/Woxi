@@ -6914,6 +6914,21 @@ mod group_stabilizer_and_table {
       interpret("GroupMultiplicationTable[CyclicGroup[1]]").unwrap(),
       "{{1}}"
     );
+    // An abelian group's table follows its GroupElements order: in
+    // Z2 x Z3 the 3-cycle generator is element 2 and the swap element 4.
+    assert_eq!(
+      interpret("GroupMultiplicationTable[AbelianGroup[{2, 3}]]").unwrap(),
+      "{{1, 2, 3, 4, 5, 6}, {2, 3, 1, 5, 6, 4}, {3, 1, 2, 6, 4, 5}, \
+       {4, 5, 6, 1, 2, 3}, {5, 6, 4, 2, 3, 1}, {6, 4, 5, 3, 1, 2}}"
+    );
+    assert_eq!(
+      interpret(
+        "t = GroupMultiplicationTable[AbelianGroup[{4, 3, 3}]]; \
+         {Dimensions[t], t == Transpose[t], Sort /@ t == ConstantArray[Range[36], 36]}"
+      )
+      .unwrap(),
+      "{{36, 36}, True, True}"
+    );
     assert_eq!(
       interpret("GroupMultiplicationTable[x]").unwrap(),
       "GroupMultiplicationTable[x]"

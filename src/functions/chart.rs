@@ -343,6 +343,12 @@ pub(crate) struct StyledLabel {
   /// `Alignment` is `Left`) sets them, or each centered on its own, as a
   /// `Grid` does.
   pub line_alignment: ColumnAlignment,
+  /// For a `Column` title whose items break into several lines (a `Row`
+  /// holding a `"\n"`), the number of lines each item spans, in order:
+  /// the items line up at the column's edge while the lines of one item
+  /// are centered on that item's widest line. Empty when every item is a
+  /// single line.
+  pub line_groups: Vec<usize>,
 }
 
 /// The box `Framed[…]` draws around a title or one line of it.
@@ -540,6 +546,19 @@ impl StyledLabel {
     scale_markup_lengths(&self.svg(), scale)
   }
 
+  /// Every line of the label as markup, its absolute lengths multiplied by
+  /// `scale` (see [`scale_markup_lengths`]).
+  pub(crate) fn scaled_lines(&self, scale: f64) -> Vec<String> {
+    std::iter::once(self.svg_scaled(scale))
+      .chain(
+        self
+          .extra_lines
+          .iter()
+          .map(|line| scale_markup_lengths(line, scale)),
+      )
+      .collect()
+  }
+
   /// The same, with each further line of a stacked label placed below the
   /// first — centered on `cx` (the anchor the enclosing `<text>` uses) and
   /// `line_height` render units apart.
@@ -573,6 +592,65 @@ impl StyledLabel {
       ));
     }
     out
+  }
+
+  /// The same as [`Self::svg_scaled_stacked`], with every further line
+  /// starting at its own `xs[i + 1]` (`xs[0]` is the first line's, which
+  /// the enclosing `<text>` element places).
+  pub(crate) fn svg_scaled_stacked_at(
+    &self,
+    scale: f64,
+    xs: &[f64],
+    line_height: f64,
+  ) -> String {
+    let mut out = self.svg_scaled(scale);
+    for (i, line) in self.extra_lines.iter().enumerate() {
+      let x = xs.get(i + 1).or(xs.first()).copied().unwrap_or(0.0);
+      out.push_str(&format!(
+        "<tspan x=\"{x:.1}\" dy=\"{line_height:.1}\">{}</tspan>",
+        crate::functions::graphics::tspan_line(&scale_markup_lengths(
+          line, scale
+        ))
+      ));
+    }
+    out
+  }
+
+  /// The horizontal shift of each line that centers it on the widest line
+  /// of its `line_groups` item, for lines lined up at the `alignment` edge
+  /// (each line measured at `base` like [`Self::widest_line_width`], times
+  /// `width_scale`). All zero without groups or for centered lines.
+  pub(crate) fn line_group_shifts(
+    &self,
+    alignment: ColumnAlignment,
+    base: f64,
+    width_scale: f64,
+  ) -> Vec<f64> {
+    let count = 1 + self.extra_lines.len();
+    let sign = match alignment {
+      ColumnAlignment::Left => 1.0,
+      ColumnAlignment::Right => -1.0,
+      _ => 0.0,
+    };
+    if self.line_groups.iter().sum::<usize>() != count || sign == 0.0 {
+      return vec![0.0; count];
+    }
+    let widths: Vec<f64> = std::iter::once(self.svg())
+      .chain(self.extra_lines.iter().cloned())
+      .zip(self.line_font_sizes(base, 1.0))
+      .map(|(line, size)| {
+        crate::functions::plot_padding::text_width(&line, size) * width_scale
+      })
+      .collect();
+    let mut shifts = Vec::with_capacity(count);
+    let mut start = 0;
+    for &g in &self.line_groups {
+      let group = &widths[start..start + g];
+      let widest = group.iter().copied().fold(0.0, f64::max);
+      shifts.extend(group.iter().map(|w| sign * (widest - w) / 2.0));
+      start += g;
+    }
+    shifts
   }
 
   /// The font size (in render units) each line of this label is drawn
@@ -981,6 +1059,7 @@ fn picture_label(svg: String, w: f64, h: f64, text: &str) -> StyledLabel {
     line_frames: Vec::new(),
     segments,
     line_alignment: ColumnAlignment::Center,
+    line_groups: Vec::new(),
   }
 }
 
@@ -1138,6 +1217,32 @@ fn parse_styled_label_impl(expr: &Expr) -> Option<StyledLabel> {
       },
       _ => Vec::new(),
     };
+    // How many lines each item of a `Column` spans, when one of them
+    // breaks into several (see `StyledLabel::line_groups`).
+    let line_groups = match expr {
+      Expr::FunctionCall { name, args } if name == "Column" => match &args[0] {
+        Expr::List(items) => {
+          let groups: Vec<usize> = items
+            .iter()
+            .map(|item| {
+              crate::functions::graphics::expr_to_svg_markup_lines(
+                &traditional_sums(item),
+              )
+              .len()
+            })
+            .collect();
+          if groups.iter().sum::<usize>() == lines.len()
+            && groups.iter().any(|&g| g > 1)
+          {
+            groups
+          } else {
+            Vec::new()
+          }
+        }
+        _ => Vec::new(),
+      },
+      _ => Vec::new(),
+    };
     let text = lines
       .iter()
       .map(|l| svg_markup_visible_text(l))
@@ -1155,6 +1260,7 @@ fn parse_styled_label_impl(expr: &Expr) -> Option<StyledLabel> {
       line_frames,
       segments: Vec::new(),
       line_alignment: column_line_alignment(expr),
+      line_groups,
     });
   }
   if let Expr::FunctionCall { name, args } = expr
@@ -1221,6 +1327,7 @@ fn parse_styled_label_impl(expr: &Expr) -> Option<StyledLabel> {
         line_frames: Vec::new(),
         segments: Vec::new(),
         line_alignment: ColumnAlignment::Center,
+        line_groups: Vec::new(),
       });
     }
   }
@@ -1247,6 +1354,7 @@ fn parse_styled_label_impl(expr: &Expr) -> Option<StyledLabel> {
         line_frames: Vec::new(),
         segments: Vec::new(),
         line_alignment: ColumnAlignment::Center,
+        line_groups: Vec::new(),
       })
     }
     Expr::String(s) => Some(StyledLabel {
@@ -1261,6 +1369,7 @@ fn parse_styled_label_impl(expr: &Expr) -> Option<StyledLabel> {
       line_frames: Vec::new(),
       segments: Vec::new(),
       line_alignment: ColumnAlignment::Center,
+      line_groups: Vec::new(),
     }),
     // `Null` typesets as nothing — a label variable left unset, or an
     // option default of `Null`, must not print the word "Null".
@@ -1280,6 +1389,7 @@ fn parse_styled_label_impl(expr: &Expr) -> Option<StyledLabel> {
       line_frames: Vec::new(),
       segments: Vec::new(),
       line_alignment: ColumnAlignment::Center,
+      line_groups: Vec::new(),
     }),
     Expr::FunctionCall { name, args }
       if name == "Style" && !args.is_empty() =>
@@ -1339,6 +1449,7 @@ fn parse_styled_label_impl(expr: &Expr) -> Option<StyledLabel> {
         line_frames: Vec::new(),
         segments,
         line_alignment: ColumnAlignment::Center,
+        line_groups: Vec::new(),
       })
     }
     // Any other expression (`Row[{"a: ", val}]`, a number, …) labels the
@@ -1382,6 +1493,7 @@ fn parse_styled_label_impl(expr: &Expr) -> Option<StyledLabel> {
           line_frames: Vec::new(),
           segments,
           line_alignment: ColumnAlignment::Center,
+          line_groups: Vec::new(),
         })
       }
     }
@@ -4017,6 +4129,8 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
             crate::functions::plot::parse_axes_origin(replacement);
         }
         "PlotRange" => {
+          let replacement =
+            &crate::functions::plot::series_plot_range_spec(replacement);
           let (rx, ry) =
             crate::functions::plot::parse_series_plot_range(replacement);
           opts.plot_range_x = crate::functions::plot::closed_range(rx);

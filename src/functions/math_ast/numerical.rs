@@ -6642,6 +6642,105 @@ fn complex_value_at(f: &Expr, var: &str, at: &Expr) -> Option<(f64, f64)> {
   (re.is_finite() && im.is_finite()).then_some((re, im))
 }
 
+/// Whether `f` is built from arithmetic and elementary functions of `var`
+/// and of symbols with numeric values only. Evaluating such a summand with
+/// `var` symbolic yields the same function of `var` as evaluating each term,
+/// whereas a predicate (`EvenQ[k]`, `k > 10` inside an opaque definition)
+/// may resolve against the symbolic index and pick the wrong branch.
+fn is_arithmetic_summand(f: &Expr, var: &str) -> bool {
+  match f {
+    Expr::Integer(_) | Expr::Real(_) | Expr::BigFloat(..) => true,
+    Expr::Constant(_) => true,
+    Expr::Identifier(n) if n == var || n == "I" => true,
+    Expr::Identifier(_) => crate::evaluator::evaluate_expr_to_expr(f)
+      .is_ok_and(|v| {
+        try_eval_to_f64(&v).is_some()
+          || crate::functions::list_helpers_ast::expr_to_complex_parts(&v)
+            .is_some()
+      }),
+    Expr::UnaryOp { operand, .. } => is_arithmetic_summand(operand, var),
+    Expr::BinaryOp { op, left, right } => {
+      use crate::syntax::BinaryOperator as B;
+      matches!(op, B::Plus | B::Minus | B::Times | B::Divide | B::Power)
+        && is_arithmetic_summand(left, var)
+        && is_arithmetic_summand(right, var)
+    }
+    Expr::FunctionCall { name, args } => {
+      matches!(
+        name.as_str(),
+        "Plus"
+          | "Times"
+          | "Power"
+          | "Subtract"
+          | "Divide"
+          | "Minus"
+          | "Rational"
+          | "Complex"
+          | "N"
+          | "Exp"
+          | "Log"
+          | "Sqrt"
+          | "Sin"
+          | "Cos"
+          | "Tan"
+          | "Sinh"
+          | "Cosh"
+          | "Tanh"
+          | "Conjugate"
+          | "Abs"
+      ) && args.iter().all(|a| is_arithmetic_summand(a, var))
+    }
+    _ => false,
+  }
+}
+
+/// The finite sum of the complex summand `f` over `var = min..=max`, with `f`
+/// compiled once to machine complex arithmetic instead of evaluated
+/// symbolically per term — the difference between interactive and sluggish
+/// for an `NSum` sampled thousands of times inside a plot. The summand is
+/// evaluated once with `var` symbolic (so the values of its other symbols
+/// are folded in), and the compiled form is checked against the term-wise
+/// evaluation at `probe` (an index already evaluated by the caller, with its
+/// value) and at the last index; `None` when it cannot be compiled or
+/// disagrees, leaving the caller to sum term by term.
+fn compiled_complex_sum(
+  f: &Expr,
+  var: &str,
+  min: i64,
+  max: i64,
+  probe: (i64, (f64, f64)),
+) -> Option<(f64, f64)> {
+  // Short ranges are cheaper to sum directly than to compile and verify.
+  const MIN_TERMS: i64 = 8;
+  if max.checked_sub(min)? < MIN_TERMS || !is_arithmetic_summand(f, var) {
+    return None;
+  }
+  let symbolic = crate::functions::plot::eval_body_var_symbolic(f, var);
+  let node =
+    crate::functions::polynomial_ast::complex_numeric::compile_complex(
+      &symbolic,
+      &[var.to_string()],
+    )?;
+  let last = (max, complex_value_at(f, var, &Expr::Integer(max as i128))?);
+  for (k, (re, im)) in [probe, last] {
+    let c = node.eval(&[k as f64]);
+    let tol = 1e-10 * re.hypot(im).max(1.0);
+    if !((c.re - re).abs() <= tol && (c.im - im).abs() <= tol) {
+      return None;
+    }
+  }
+  let mut sum = (0.0, 0.0);
+  for k in min..=max {
+    let c = node.eval(&[k as f64]);
+    if !(c.re.is_finite() && c.im.is_finite()) {
+      return None;
+    }
+    sum.0 += c.re;
+    sum.1 += c.im;
+  }
+  Some(sum)
+}
+
 /// `Sum[f, {var, min, Infinity}]` for a smooth, decaying, possibly complex
 /// summand by Euler–Maclaurin: the first terms summed directly, the tail as
 /// `∫_N^∞ f + f(N)/2 - Σ B_2k/(2k)! f^(2k-1)(N)`. Unlike extrapolation in
@@ -6838,6 +6937,22 @@ pub fn nsum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   // A complex summand (`Log[x]/x^(2 + 2 I)`) is summed as its real and
   // imaginary parts; the summation below works with real terms.
+  let first_complex_term = || {
+    (min_val..min_val + 3).find_map(|i| {
+      let sub = substitute_variable(body, &var_name, &Expr::Integer(i as i128));
+      let v = crate::evaluator::evaluate_expr_to_expr(&Expr::FunctionCall {
+        name: "N".to_string(),
+        args: vec![sub].into(),
+      })
+      .ok()?;
+      if try_eval_to_f64(&v).is_some() {
+        return None;
+      }
+      crate::functions::list_helpers_ast::expr_to_complex_parts(&v)
+        .filter(|&(_, im)| im != 0.0)
+        .map(|parts| (i, parts))
+    })
+  };
   if inner_ranges.is_empty()
     && !crate::functions::math_ast::numeric_utils::expr_contains_head(
       body, "Re",
@@ -6845,24 +6960,18 @@ pub fn nsum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && !crate::functions::math_ast::numeric_utils::expr_contains_head(
       body, "Im",
     )
-    && (min_val..min_val + 3).any(|i| {
-      let sub = substitute_variable(body, &var_name, &Expr::Integer(i as i128));
-      matches!(
-        crate::evaluator::evaluate_expr_to_expr(&Expr::FunctionCall {
-          name: "N".to_string(),
-          args: vec![sub].into(),
-        }),
-        Ok(v) if try_eval_to_f64(&v).is_none()
-          && crate::functions::list_helpers_ast::expr_to_complex_parts(&v)
-            .is_some_and(|(_, im)| im != 0.0)
-      )
-    })
+    && let Some(probe) = first_complex_term()
   {
     let sum = if is_infinite_upper(&items[2]) {
       nsum_euler_maclaurin(body, &var_name, min_val)
     } else {
       let max_val = try_eval_to_f64(&items[2]).map(|v| v as i64);
       max_val.and_then(|max_val| {
+        if let Some(sum) =
+          compiled_complex_sum(body, &var_name, min_val, max_val, probe)
+        {
+          return Some(sum);
+        }
         let mut terms = Vec::new();
         for i in min_val..=max_val {
           terms.push(complex_value_at(
@@ -10640,5 +10749,56 @@ mod fourier_result_tests {
         "{re} + {im} I"
       );
     }
+  }
+}
+
+#[cfg(test)]
+mod compiled_complex_sum_tests {
+  use super::*;
+
+  #[test]
+  fn compiles_a_complex_summand_and_matches_the_termwise_sum() {
+    let f =
+      crate::syntax::string_to_expr("0.5^(k - 1) Exp[N[I] (-2)^(k - 1) 1.3]")
+        .unwrap();
+    let probe = (1, complex_value_at(&f, "k", &Expr::Integer(1)).unwrap());
+    let (re, im) =
+      compiled_complex_sum(&f, "k", 1, 20, probe).expect("summand compiles");
+    let mut expected = (0.0, 0.0);
+    for k in 1..=20 {
+      let (r, i) =
+        complex_value_at(&f, "k", &Expr::Integer(k as i128)).unwrap();
+      expected.0 += r;
+      expected.1 += i;
+    }
+    assert!((re - expected.0).abs() < 1e-12, "{re} vs {}", expected.0);
+    assert!((im - expected.1).abs() < 1e-12, "{im} vs {}", expected.1);
+  }
+
+  #[test]
+  fn declines_a_summand_that_only_resolves_per_term() {
+    // `EvenQ[k]` is False for a symbolic `k`, so evaluating the summand
+    // with the index symbolic would drop the even terms' branch.
+    let f =
+      crate::syntax::string_to_expr("If[EvenQ[k], 2, 1] Exp[I k]").unwrap();
+    let probe = (1, complex_value_at(&f, "k", &Expr::Integer(1)).unwrap());
+    assert_eq!(compiled_complex_sum(&f, "k", 1, 21, probe), None);
+  }
+
+  #[test]
+  fn accepts_symbols_with_numeric_values_only() {
+    let f = crate::syntax::string_to_expr("Exp[I k]").unwrap();
+    assert!(is_arithmetic_summand(&f, "k"));
+    let g = crate::syntax::string_to_expr("g[k] Exp[I k]").unwrap();
+    assert!(!is_arithmetic_summand(&g, "k"));
+    let h = crate::syntax::string_to_expr("undefinedSymbol Exp[I k]").unwrap();
+    assert!(!is_arithmetic_summand(&h, "k"));
+  }
+
+  #[test]
+  fn declines_short_ranges() {
+    let f = crate::syntax::string_to_expr("Exp[I k]").unwrap();
+    let probe = (1, complex_value_at(&f, "k", &Expr::Integer(1)).unwrap());
+    assert_eq!(compiled_complex_sum(&f, "k", 1, 3, probe), None);
   }
 }
