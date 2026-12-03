@@ -44036,6 +44036,94 @@ mod traditional_form_style_box {
 mod show {
   use super::*;
 
+  /// The `<circle …>` marks of an exported picture, as `(fill, radius)`.
+  fn circle_marks(svg: &str) -> Vec<(String, String)> {
+    svg
+      .split("<circle ")
+      .skip(1)
+      .map(|c| {
+        let attr = |name: &str| {
+          c.split(&format!(" {name}=\""))
+            .nth(1)
+            .and_then(|r| r.split('"').next())
+            .unwrap_or_default()
+            .to_string()
+        };
+        (attr("fill"), attr("r"))
+      })
+      .collect()
+  }
+
+  /// A plot's mesh points belong to its own graphic: a later plot's
+  /// `Mesh` survives `Show`, in its `MeshStyle`, instead of being dropped
+  /// with that plot's other options.
+  #[test]
+  fn later_plot_keeps_its_mesh_points() {
+    clear_state();
+    let svg = export_svg(
+      "Show[ListPlot[{{0, 1}, {1, 1.5}}, Joined -> True], \
+       Plot[0.8, {u, 0, 1}, Mesh -> {{0.3}}, \
+       MeshStyle -> {Directive[PointSize[Large], Red], Blue}]]",
+    );
+    assert_eq!(
+      circle_marks(&svg),
+      vec![("#FF0000".to_string(), "35".to_string())],
+      "{svg}"
+    );
+  }
+
+  /// The first plot's `Mesh` marks only that plot's curves, not the ones
+  /// of the plots shown with it.
+  #[test]
+  fn first_plot_mesh_does_not_mark_other_curves() {
+    clear_state();
+    let svg = export_svg(
+      "Show[Plot[x, {x, 0, 1}, Mesh -> {{0.5}}, MeshStyle -> Red], \
+       Plot[2 x, {x, 0, 1}]]",
+    );
+    assert_eq!(circle_marks(&svg).len(), 1, "{svg}");
+    // Every plot keeps its own, also through a nested `Show`.
+    let nested = export_svg(
+      "Show[Show[Plot[x, {x, 0, 1}, Mesh -> 2], Plot[2 x, {x, 0, 1}]], \
+       Plot[3 x, {x, 0, 1}, Mesh -> {{0.5}}]]",
+    );
+    assert_eq!(circle_marks(&nested).len(), 3, "{nested}");
+  }
+
+  /// A plot shown with plain graphics primitives keeps its mesh points,
+  /// which are `Point` primitives of the plot (in `Log` space on a log
+  /// axis, like the curve).
+  #[test]
+  fn mesh_points_are_point_primitives_of_the_plot() {
+    clear_state();
+    let svg = export_svg(
+      "Show[Plot[x, {x, 0, 1}, Mesh -> {{0.5}}, MeshStyle -> Red], \
+       Graphics[Circle[{0.5, 0.5}, 0.1]]]",
+    );
+    assert!(
+      circle_marks(&svg)
+        .iter()
+        .any(|(fill, _)| fill == "rgb(255,0,0)"),
+      "{svg}"
+    );
+    assert_eq!(
+      interpret(
+        "Reap[Plot[x, {x, 0, 1}, Mesh -> {{0.5}}] /. \
+         p_Point :> (Sow[p]; p)][[2]]"
+      )
+      .unwrap(),
+      "{{Point[{{0.5, 0.5}}]}}"
+    );
+    assert_eq!(
+      interpret(
+        "Reap[LogPlot[x, {x, 1, 10}, Mesh -> {{5}}] /. \
+         Point[q_] :> (Sow[Round[q, 0.001]]; Point[q])][[2]]"
+      )
+      .unwrap(),
+      "{{{{5., 1.609}}}}"
+    );
+  }
+
   /// A `Plot` with a pole, layered onto a field plot by `Show`, is clipped
   /// to the plot's own trimmed y range: the pole's huge samples must not
   /// stretch the merged picture (it came out millions of pixels tall).

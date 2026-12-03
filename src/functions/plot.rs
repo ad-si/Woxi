@@ -4694,6 +4694,12 @@ pub(crate) struct PlotOptions {
   /// The automatic `PointSize` of the mesh points when it differs from
   /// `default_point_size` (`ListLinePlot`); `None` falls back to that.
   pub mesh_point_size: Option<f64>,
+  /// Mesh points to draw as they are, kept from the plots a `Show` merged
+  /// (see [`crate::syntax::PlotSource::mesh_marks`]).
+  pub mesh_marks: Vec<crate::syntax::MeshMark>,
+  /// Whether `mesh_marks` are the only mesh points: the `Mesh` option no
+  /// longer marks the curves (it may still shade them by `MeshShading`).
+  pub mesh_baked: bool,
 }
 
 /// A `FrameLabel` entry that renders as a picture (`Grid[…]`/`TableForm[…]`)
@@ -4995,6 +5001,8 @@ impl Default for PlotOptions {
       mesh_parameters: Vec::new(),
       mesh_open_ends: false,
       mesh_point_size: None,
+      mesh_marks: Vec::new(),
+      mesh_baked: false,
       axes_origin: (None, None),
       axes_origin_low: (None, None),
       keep_y_label_on_x_axis: false,
@@ -7632,7 +7640,7 @@ fn generate_svg_with_options(
           &opts.mesh_parameters,
         );
         // (position, radius, color, opacity) of every curve's mesh points.
-        let mut pending_mesh_dots: Vec<((f64, f64), u32, (u8, u8, u8), f64)> =
+        let mut pending_mesh_dots: Vec<crate::syntax::MeshMark> =
           Vec::new();
         // A relative `Thickness[…]` is a fraction of the width of the
         // picture itself, which a letterboxed image does not fill.
@@ -8150,7 +8158,7 @@ fn generate_svg_with_options(
             // Mesh points: every curve point for `Mesh -> All`, the regular
             // points for `Mesh -> Full`, else where the mesh functions take
             // their mesh values. They are drawn over every curve.
-            if series_joined && !opts.mesh.is_none() {
+            if series_joined && !opts.mesh.is_none() && !opts.mesh_baked {
               let in_view = |&(x, y): &(f64, f64)| {
                 marker_in_view(x, y, (x_min, x_max), (y_min, y_max))
               };
@@ -8214,14 +8222,12 @@ fn generate_svg_with_options(
                   .or(series_style.and_then(|s| s.point_size))
                   .or(opts.mesh_point_size)
                   .or(opts.default_point_size);
-                let radius = match size {
-                  Some(f) if f > 0.0 => {
-                    (f * render_width as f64 * 0.5).round() as u32
-                  }
-                  Some(p) => (-p * 0.5 * RESOLUTION_SCALE as f64).round() as u32,
-                  None => 15 * RESOLUTION_SCALE / 10,
-                };
-                pending_mesh_dots.push((dot.pos, radius, rgb, opacity));
+                pending_mesh_dots.push(crate::syntax::MeshMark {
+                  pos: dot.pos,
+                  size,
+                  color: rgb,
+                  opacity,
+                });
               }
             }
 
@@ -8248,11 +8254,23 @@ fn generate_svg_with_options(
           }
         }
 
+        // The mesh points the plots merged by `Show` drew themselves.
+        pending_mesh_dots.extend(opts.mesh_marks.iter().filter(|m| {
+          marker_in_view(m.pos.0, m.pos.1, (x_min, x_max), (y_min, y_max))
+        }));
+        record_mesh_marks(&pending_mesh_dots);
         // The mesh points of every curve lie over all the curves, as in
         // Wolfram's graphics (one point group after the lines).
         chart
-          .draw_series(pending_mesh_dots.iter().map(|&(pos, radius, (r, g, b), a)| {
-            Circle::new(pos, radius, RGBColor(r, g, b).mix(a).filled())
+          .draw_series(pending_mesh_dots.iter().map(|m| {
+            // WL 15 draws a curve's mesh points 3 pt across by default.
+            let radius = match m.size {
+              Some(f) if f > 0.0 => (f * render_width as f64 * 0.5).round() as u32,
+              Some(p) => (-p * 0.5 * RESOLUTION_SCALE as f64).round() as u32,
+              None => 15 * RESOLUTION_SCALE / 10,
+            };
+            let (r, g, b) = m.color;
+            Circle::new(m.pos, radius, RGBColor(r, g, b).mix(m.opacity).filled())
           }))
           .map_err(|e| InterpreterError::EvaluationError(format!("Plot: {e}")))?;
 
@@ -9576,6 +9594,8 @@ pub(crate) fn build_plot_source(
     legends: Vec::new(),
     legend_positions: Vec::new(),
     axes_layout: crate::syntax::AxesLayout::Plot,
+    mesh_marks: Vec::new(),
+    mesh_baked: false,
   }
 }
 
@@ -10397,7 +10417,52 @@ pub(crate) fn line_legend_plot_source(
     legends: Vec::new(),
     legend_positions: Vec::new(),
     axes_layout: crate::syntax::AxesLayout::default(),
+    mesh_marks: Vec::new(),
+    mesh_baked: false,
   })
+}
+
+thread_local! {
+  /// The mesh points of the latest curve rendering, collected while
+  /// [`plot_source_mesh_marks`] asks for them.
+  static MESH_MARK_SINK: std::cell::RefCell<Option<Vec<crate::syntax::MeshMark>>> =
+    const { std::cell::RefCell::new(None) };
+}
+
+fn record_mesh_marks(marks: &[crate::syntax::MeshMark]) {
+  MESH_MARK_SINK.with(|sink| {
+    if let Some(sink) = sink.borrow_mut().as_mut() {
+      sink.clear();
+      sink.extend_from_slice(marks);
+    }
+  });
+}
+
+/// The mesh points a plot draws, in data coordinates — the `Point`
+/// primitives its Wolfram graphic carries — found by rendering it once.
+/// A `Show` result already keeps them.
+pub(crate) fn plot_source_mesh_marks(
+  source: &crate::syntax::PlotSource,
+) -> Vec<crate::syntax::MeshMark> {
+  if source.mesh_baked {
+    return source.mesh_marks.clone();
+  }
+  let has_mesh = source.options.iter().any(|o| {
+    matches!(
+      crate::functions::graphics::option_name_value(o),
+      Some(("Mesh", _))
+    )
+  });
+  if !has_mesh {
+    return Vec::new();
+  }
+  let previous = MESH_MARK_SINK.with(|sink| sink.replace(Some(Vec::new())));
+  let rendered = render_merged_plot_source(source);
+  let marks = MESH_MARK_SINK.with(|sink| sink.replace(previous));
+  if rendered.is_err() {
+    return Vec::new();
+  }
+  marks.unwrap_or_default()
 }
 
 /// Render a merged `PlotSource` (from `Show`).
@@ -10490,6 +10555,10 @@ pub(crate) fn render_merged_plot_source(
 
   if drawn.iter().any(|s| !s.labels.is_empty()) {
     opts.point_labels = drawn.iter().map(|s| s.labels.clone()).collect();
+  }
+  if source.mesh_baked {
+    opts.mesh_baked = true;
+    opts.mesh_marks.clone_from(&source.mesh_marks);
   }
   // `Mesh -> Full` marks each curve's initial sampling grid, not its
   // refined points.
@@ -14791,6 +14860,8 @@ pub(crate) fn histogram_plot_source(
     legends: Vec::new(),
     legend_positions: Vec::new(),
     axes_layout: crate::syntax::AxesLayout::Chart,
+    mesh_marks: Vec::new(),
+    mesh_baked: false,
   })
 }
 

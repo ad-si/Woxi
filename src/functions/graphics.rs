@@ -33722,6 +33722,21 @@ pub fn plot_source_primitives(ps: &crate::syntax::PlotSource) -> Vec<Expr> {
       if log_y { y.exp() } else { y },
     )
   };
+  // The mesh points are kept in data space; a log axis draws them at
+  // their `Log`, like the curve.
+  let mesh_marks: Vec<crate::syntax::MeshMark> =
+    crate::functions::plot::plot_source_mesh_marks(ps)
+      .into_iter()
+      .map(|mut m| {
+        if log_x {
+          m.pos.0 = m.pos.0.ln();
+        }
+        if log_y {
+          m.pos.1 = m.pos.1.ln();
+        }
+        m
+      })
+      .collect();
   let ps = log_scaled_plot_source(ps);
   let ps = ps.as_ref();
   // The curves are cut at the plot's own range, not at the padded one it
@@ -34047,7 +34062,56 @@ pub fn plot_source_primitives(ps: &crate::syntax::PlotSource) -> Vec<Expr> {
     }
   }
   fill_layer.extend(series_prims);
+  fill_layer.extend(mesh_mark_primitives(&mesh_marks));
   fill_layer
+}
+
+/// A plot's mesh points as the `Point` primitives Wolfram's plot output
+/// carries after its curves, one styled group per run of points drawn
+/// alike.
+fn mesh_mark_primitives(marks: &[crate::syntax::MeshMark]) -> Vec<Expr> {
+  let mut groups: Vec<(&crate::syntax::MeshMark, Vec<Expr>)> = Vec::new();
+  for mark in marks {
+    let point =
+      Expr::List(vec![Expr::Real(mark.pos.0), Expr::Real(mark.pos.1)].into());
+    match groups.last_mut() {
+      Some((first, points))
+        if first.size == mark.size
+          && first.color == mark.color
+          && first.opacity == mark.opacity =>
+      {
+        points.push(point);
+      }
+      _ => groups.push((mark, vec![point])),
+    }
+  }
+  groups
+    .into_iter()
+    .map(|(mark, points)| {
+      let (r, g, b) = mark.color;
+      let size = match mark.size {
+        Some(f) if f > 0.0 => call1("PointSize", Expr::Real(f)),
+        Some(p) => call1("AbsolutePointSize", Expr::Real(-p)),
+        None => call1("AbsolutePointSize", Expr::Real(3.0)),
+      };
+      Expr::List(
+        vec![
+          call(
+            "RGBColor",
+            vec![
+              Expr::Real(f64::from(r) / 255.0),
+              Expr::Real(f64::from(g) / 255.0),
+              Expr::Real(f64::from(b) / 255.0),
+            ],
+          ),
+          call1("Opacity", Expr::Real(mark.opacity)),
+          size,
+          call1("Point", Expr::List(points.into())),
+        ]
+        .into(),
+      )
+    })
+    .collect()
 }
 
 /// The area between the curve `seg` and the level `ref_y`, as polygons
@@ -35784,6 +35848,13 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
       aspect_ratio: plot_sources[0].aspect_ratio,
       settles_all_range: plot_sources[0].settles_all_range,
       axes_layout: plot_sources[0].axes_layout,
+      // Each plot keeps the mesh points it drew on its own curves; the
+      // first plot's `Mesh` option does not mark the others'.
+      mesh_marks: plot_sources
+        .iter()
+        .flat_map(crate::functions::plot::plot_source_mesh_marks)
+        .collect(),
+      mesh_baked: true,
       data_x_range,
       legends,
       legend_positions,

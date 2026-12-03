@@ -198,6 +198,26 @@ pub struct PlotSource {
   pub settles_all_range: bool,
   /// How the axes are laid out by default.
   pub axes_layout: AxesLayout,
+  /// The mesh points the shown plots drew, kept by `Show`: in Wolfram a
+  /// plot's mesh points are `Point` primitives of its own graphic, so a
+  /// merged picture keeps each plot's points on its own curves instead of
+  /// meshing every curve by the first plot's `Mesh` option.
+  pub mesh_marks: Vec<MeshMark>,
+  /// Whether `mesh_marks` already holds the mesh points (a `Show` result):
+  /// the renderer then draws those rather than computing new ones from the
+  /// `Mesh` option among `options`.
+  pub mesh_baked: bool,
+}
+
+/// One mesh point a plot drew, in data coordinates.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MeshMark {
+  pub pos: (f64, f64),
+  /// Its `PointSize`: a positive fraction of the picture's width, or the
+  /// negated diameter in printer's points; `None` for the 3 pt default.
+  pub size: Option<f64>,
+  pub color: (u8, u8, u8),
+  pub opacity: f64,
 }
 
 /// The default layout of a plot's axes.
