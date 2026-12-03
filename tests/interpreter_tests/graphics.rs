@@ -4612,6 +4612,25 @@ mod graphics {
       assert!(svg.contains("baseline-shift=\"sub\""), "{svg}");
     }
 
+    /// Regression: a graphics label holding a square root printed the
+    /// source `Sqrt[x]` (or `2 Sqrt[5]`, `Sqrt["20"]`) as literal text,
+    /// where a notebook typesets the radical sign over its radicand.
+    #[test]
+    fn graphics_text_square_root_is_typeset_as_a_radical() {
+      for (code, radicand) in [
+        ("Graphics[Text[Sqrt[x], {0, 0}]]", ">x</text>"),
+        ("Graphics[Text[Sqrt[20], {0, 0}]]", ">5</text>"),
+        ("Graphics[Text[Sqrt[\"20\"], {0, 0}]]", ">20</text>"),
+        ("Graphics[Text[ToString[7]^(1/2), {0, 0}]]", ">7</text>"),
+        ("Graphics[Text[1 + Sqrt[y], {0, 0}]]", ">y</text>"),
+      ] {
+        let svg = export_svg(code);
+        assert!(!svg.contains("Sqrt["), "{code}: {svg}");
+        assert!(svg.contains(radicand), "{code}: {svg}");
+        assert!(!svg.contains("&quot;"), "{code}: {svg}");
+      }
+    }
+
     /// A nested `Style[…, size]` part of a label inside a `Style` of
     /// another size is drawn at its own size.
     #[test]

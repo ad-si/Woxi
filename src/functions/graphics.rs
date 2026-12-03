@@ -37444,7 +37444,7 @@ pub(crate) fn label_typesets_fraction(expr: &Expr) -> bool {
         | crate::syntax::BinaryOperator::Divide
         | crate::syntax::BinaryOperator::Power,
       ..
-    } => box_has_fraction(
+    } => box_has_stacked_math(
       &crate::evaluator::dispatch::complex_and_special::expr_to_box_form(expr),
     ),
     Expr::UnaryOp {
@@ -37534,14 +37534,34 @@ fn is_relation_head(name: &str) -> bool {
 }
 
 /// Whether an arithmetic expression (`Times`, `Power` or `Plus`, strings
-/// among its operands included) has a `FractionBox` in its box form, i.e.
-/// is laid out as a built-up fraction rather than as a line of text.
+/// among its operands included) has a `FractionBox` or a radical in its box
+/// form, i.e. is laid out as built-up math rather than as a line of text.
 fn typesets_fraction_box(expr: &Expr) -> bool {
   matches!(expr, Expr::FunctionCall { name, .. }
     if matches!(name.as_str(), "Times" | "Power" | "Plus"))
-    && box_has_fraction(
+    && box_has_stacked_math(
       &crate::evaluator::dispatch::complex_and_special::expr_to_box_form(expr),
     )
+}
+
+/// Whether a box tree stacks material vertically the way a line of text
+/// cannot: a built-up fraction, or a radical (`SqrtBox`, `RadicalBox`)
+/// with its vinculum over the radicand. `Sqrt[x]` typesets as `√x` under
+/// its bar, never as the text `Sqrt[x]`.
+fn box_has_stacked_math(boxes: &Expr) -> bool {
+  fn has_radical(e: &Expr) -> bool {
+    match e {
+      Expr::FunctionCall { name, .. }
+        if name == "SqrtBox" || name == "RadicalBox" =>
+      {
+        true
+      }
+      Expr::FunctionCall { args, .. } => args.iter().any(has_radical),
+      Expr::List(items) => items.iter().any(has_radical),
+      _ => false,
+    }
+  }
+  box_has_fraction(boxes) || has_radical(boxes)
 }
 
 /// Whether a label holds inline box notation that hangs limits on a large
