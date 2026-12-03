@@ -856,21 +856,83 @@ impl Drop for WorkingPrecisionGuard {
 }
 
 pub(crate) fn evaluate_at_point(body: &Expr, var: &str, x: f64) -> Option<f64> {
-  if let Some(p) = PLOT_WORKING_PRECISION.with(std::cell::Cell::get) {
-    let point = evaluate_expr_to_expr(&call(
-      "SetPrecision",
-      vec![Expr::Real(x), Expr::Real(p)],
-    ))
-    .ok()?;
-    let value =
-      evaluate_expr_to_expr(&substitute_var(body, var, &point)).ok()?;
-    return try_eval_to_f64_lenient(&value);
+  if let Some(value) = evaluate_at_working_precision(body, var, x) {
+    return value;
   }
   if let Some(c) = compiled_body(body, &[var.to_string()])
     && let Some(sample) = c.sample(&[x])
   {
     return sample;
   }
+  evaluate_at_point_symbolically(body, var, x)
+}
+
+/// `Some(value)` when the plot samples at a `WorkingPrecision`, where each
+/// sample enters the body as an arbitrary-precision number; `None` when it
+/// samples with machine numbers.
+fn evaluate_at_working_precision(
+  body: &Expr,
+  var: &str,
+  x: f64,
+) -> Option<Option<f64>> {
+  let p = PLOT_WORKING_PRECISION.with(std::cell::Cell::get)?;
+  let value = evaluate_expr_to_expr(&call(
+    "SetPrecision",
+    vec![Expr::Real(x), Expr::Real(p)],
+  ))
+  .ok()
+  .and_then(|point| {
+    evaluate_expr_to_expr(&substitute_var(body, var, &point)).ok()
+  });
+  Some(value.as_ref().and_then(try_eval_to_f64_lenient))
+}
+
+/// Samples one plot body at many points, like repeated calls to
+/// [`evaluate_at_point`], but looks the compiled form of the body up only
+/// once. The lookup compares the whole body against the cached ones, which
+/// costs far more than a compiled evaluation, so a curve drawn from hundreds
+/// of samples (and a plot of hundreds of such curves) spends its time there
+/// otherwise.
+pub(crate) struct PointSampler<'a> {
+  body: &'a Expr,
+  var: &'a str,
+  compiled: Option<std::rc::Rc<crate::functions::ode_ast::CompiledReal>>,
+}
+
+impl<'a> PointSampler<'a> {
+  pub(crate) fn new(body: &'a Expr, var: &'a str) -> Self {
+    let machine = PLOT_WORKING_PRECISION.with(std::cell::Cell::get).is_none();
+    let compiled = machine
+      .then(|| compiled_body(body, &[var.to_string()]))
+      .flatten();
+    Self {
+      body,
+      var,
+      compiled,
+    }
+  }
+
+  /// The body's value at `x`, as [`evaluate_at_point`] gives it.
+  pub(crate) fn at(&self, x: f64) -> Option<f64> {
+    if let Some(value) = evaluate_at_working_precision(self.body, self.var, x) {
+      return value;
+    }
+    if let Some(c) = &self.compiled
+      && let Some(sample) = c.sample(&[x])
+    {
+      return sample;
+    }
+    evaluate_at_point_symbolically(self.body, self.var, x)
+  }
+}
+
+/// [`evaluate_at_point`] for a body the compiler could not handle (or whose
+/// compiled form gave no verdict at `x`).
+fn evaluate_at_point_symbolically(
+  body: &Expr,
+  var: &str,
+  x: f64,
+) -> Option<f64> {
   let substituted = substitute_var(body, var, &Expr::Real(x));
   let result = evaluate_expr_to_expr(&substituted).ok()?;
   if let Some(v) = try_eval_to_f64_lenient(&result) {
@@ -953,12 +1015,21 @@ fn adaptive_sample(
   // Evaluate one sample, firing the `EvaluationMonitor :> expr` hook (with
   // the plot variable bound to x) first, e.g. so `Sow[{x, f[x]}]` records
   // the sampled points.
+  // A monitor may reassign symbols the body reads, so each sample then
+  // looks the compiled body up afresh.
+  let sampler = monitor
+    .is_none()
+    .then(|| PointSampler::new(func_body, var_name));
   let sample = |x: f64| -> f64 {
     if let Some(m) = monitor {
       let sub = crate::syntax::substitute_variable(m, var_name, &Expr::Real(x));
       let _ = crate::evaluator::evaluate_expr_to_expr(&sub);
     }
-    evaluate_at_point(func_body, var_name, x).unwrap_or(f64::NAN)
+    match &sampler {
+      Some(s) => s.at(x),
+      None => evaluate_at_point(func_body, var_name, x),
+    }
+    .unwrap_or(f64::NAN)
   };
 
   // Initial uniform sampling
@@ -1565,6 +1636,7 @@ fn jump_points(points: &[(f64, f64)], body: &Expr, var: &str) -> Vec<f64> {
   let span = finite.iter().copied().fold(f64::NEG_INFINITY, f64::max)
     - finite.iter().copied().fold(f64::INFINITY, f64::min);
   let tolerance = 1e-6 * span.abs().max(1.0);
+  let sampler = PointSampler::new(body, var);
   let mut jumps: Vec<f64> = Vec::new();
   for pair in points.windows(2) {
     let ((mut a, mut ya), (mut b, mut yb)) = (pair[0], pair[1]);
@@ -1576,8 +1648,7 @@ fn jump_points(points: &[(f64, f64)], body: &Expr, var: &str) -> Vec<f64> {
       if m <= a || m >= b {
         break;
       }
-      let Some(ym) = evaluate_at_point(body, var, m).filter(|v| v.is_finite())
-      else {
+      let Some(ym) = sampler.at(m).filter(|v| v.is_finite()) else {
         break;
       };
       if (yb - ya).abs() <= tolerance {
@@ -1620,8 +1691,7 @@ fn jump_points(points: &[(f64, f64)], body: &Expr, var: &str) -> Vec<f64> {
       continue;
     }
     let delta = 1e-9 * c.abs().max(1.0);
-    let side =
-      |x: f64| evaluate_at_point(body, var, x).filter(|v| v.is_finite());
+    let side = |x: f64| sampler.at(x).filter(|v| v.is_finite());
     if let (Some(left), Some(right)) = (side(c - delta), side(c + delta))
       && (right - left).abs() > tolerance
     {
@@ -2215,6 +2285,31 @@ pub(crate) fn nice_step(range: f64, target_labels: usize) -> f64 {
 /// image size). So 0..7.5 steps by 1, 0..8 by 2 and 0..16 by 5.
 pub(crate) fn axis_tick_step(range: f64) -> f64 {
   tick_step_below(range, 8.0)
+}
+
+/// An automatic axis range `(min, max)` whose end stops a rounding error
+/// short of a major tick, stretched to take that tick in. A sampled curve
+/// ends a hair inside its domain (`Plot[f, {x, 1, 500}]` runs out at
+/// 499.99998…), and Wolfram still marks and labels the tick at 500 when no
+/// `PlotRangePadding` carries the range past it. The stretch is a millionth
+/// of the span at most, far below a pixel. Log and date axes, whose ticks
+/// lie elsewhere, are left alone (`skip`).
+pub(crate) fn reach_edge_tick(
+  (min, max): (f64, f64),
+  skip: bool,
+) -> (f64, f64) {
+  let span = max - min;
+  if skip || !(span.is_finite() && span > 0.0) {
+    return (min, max);
+  }
+  let step = axis_tick_step(span);
+  let tol = span * 1e-6;
+  let snap = |v: f64, outward: f64| {
+    let tick = (v / step).round() * step;
+    let gap = (tick - v) * outward;
+    if gap > 0.0 && gap < tol { tick } else { v }
+  };
+  (snap(min, -1.0), snap(max, 1.0))
 }
 
 /// The smallest of 1, 2 and 5 × 10^k that cuts `range` into fewer than
@@ -4390,6 +4485,9 @@ pub(crate) struct PlotOptions {
   pub max_recursion: usize,
   /// Legend labels for each series (empty = no legend)
   pub plot_legends: Vec<String>,
+  /// The plain text of each series' `Tooltip` label (`None` = no tooltip),
+  /// shown by a live widget while the pointer rests on the curve.
+  pub curve_tooltips: Vec<Option<String>>,
   /// The series each `plot_legends` entry stands for, when that is not
   /// simply the entry's own index (`ListPlot[{a, Legended[b, "l"], c}]`
   /// has one entry, for the second series).
@@ -4694,6 +4792,12 @@ pub(crate) struct PlotOptions {
   /// The automatic `PointSize` of the mesh points when it differs from
   /// `default_point_size` (`ListLinePlot`); `None` falls back to that.
   pub mesh_point_size: Option<f64>,
+  /// Mesh points to draw as they are, kept from the plots a `Show` merged
+  /// (see [`crate::syntax::PlotSource::mesh_marks`]).
+  pub mesh_marks: Vec<crate::syntax::MeshMark>,
+  /// Whether `mesh_marks` are the only mesh points: the `Mesh` option no
+  /// longer marks the curves (it may still shade them by `MeshShading`).
+  pub mesh_baked: bool,
 }
 
 /// A `FrameLabel` entry that renders as a picture (`Grid[…]`/`TableForm[…]`)
@@ -4892,6 +4996,7 @@ impl Default for PlotOptions {
       plot_points: NUM_SAMPLES,
       max_recursion: 6,
       plot_legends: Vec::new(),
+      curve_tooltips: Vec::new(),
       legend_series: Vec::new(),
       legend_position: LegendPosition::default(),
       legend_positions: Vec::new(),
@@ -4995,6 +5100,8 @@ impl Default for PlotOptions {
       mesh_parameters: Vec::new(),
       mesh_open_ends: false,
       mesh_point_size: None,
+      mesh_marks: Vec::new(),
+      mesh_baked: false,
       axes_origin: (None, None),
       axes_origin_low: (None, None),
       keep_y_label_on_x_axis: false,
@@ -5229,6 +5336,105 @@ pub(crate) fn dash_len(d: f64, reference: f64, px_per_unit: f64) -> f64 {
     d * reference
   };
   len.max(0.5)
+}
+
+/// Invisible hover areas along each curve that has a `Tooltip` label: the
+/// curve's on-screen line cut into short pieces, each a nearly transparent
+/// rectangle (padded around the line) in a group whose id carries the label
+/// (see [`crate::functions::graphics::TOOLTIP_HIT_ID_PREFIX`]). Short pieces
+/// keep the areas hugging the line, so the label shows only while the
+/// pointer is near the curve, not anywhere in its bounding box. Points
+/// outside the plotting area are not part of any piece.
+fn render_curve_tooltip_areas(
+  all_points: &[Vec<(f64, f64)>],
+  tooltips: &[Option<String>],
+  (plot_x0, plot_y0, plot_w, plot_h): (f64, f64, f64, f64),
+  (x_min, x_max): (f64, f64),
+  (y_min, y_max): (f64, f64),
+  (log_x, log_y): (bool, bool),
+) -> String {
+  use crate::functions::graphics::{TOOLTIP_HIT_ID_PREFIX, hex_encode};
+  let to_axis = |v: f64, log: bool| if log { v.ln() } else { v };
+  let (x_min, x_max) = (to_axis(x_min, log_x), to_axis(x_max, log_x));
+  let (y_min, y_max) = (to_axis(y_min, log_y), to_axis(y_max, log_y));
+  let (xr, yr) = (x_max - x_min, y_max - y_min);
+  if !xr.is_finite() || !yr.is_finite() || xr.abs() < 1e-12 || yr.abs() < 1e-12
+  {
+    return String::new();
+  }
+  let scale = RESOLUTION_SCALE as f64;
+  // A piece spans at most this many pixels either way; the area reaches
+  // this far past the line on every side.
+  let (max_extent, pad) = (8.0 * scale, 4.0 * scale);
+  let mut out = String::new();
+  for (points, tip) in all_points.iter().zip(tooltips) {
+    let Some(tip) = tip.as_deref().filter(|t| !t.is_empty()) else {
+      continue;
+    };
+    let open = format!("<g id=\"{TOOLTIP_HIT_ID_PREFIX}{}\">", hex_encode(tip));
+    let mut emit = |piece: &[(f64, f64)]| {
+      let (mut lo_x, mut lo_y, mut hi_x, mut hi_y) = (
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+      );
+      for &(x, y) in piece {
+        (lo_x, lo_y, hi_x, hi_y) =
+          (lo_x.min(x), lo_y.min(y), hi_x.max(x), hi_y.max(y));
+      }
+      out.push_str(&format!(
+        "{open}<rect x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"{:.1}\" \
+         fill=\"#000\" fill-opacity=\"0.001\"/></g>\n",
+        lo_x - pad,
+        lo_y - pad,
+        hi_x - lo_x + 2.0 * pad,
+        hi_y - lo_y + 2.0 * pad
+      ));
+    };
+    let mut piece: Vec<(f64, f64)> = Vec::new();
+    for &(x, y) in points {
+      let px = plot_x0 + (to_axis(x, log_x) - x_min) / xr * plot_w;
+      let py = plot_y0 + (y_max - to_axis(y, log_y)) / yr * plot_h;
+      let inside = px.is_finite()
+        && py.is_finite()
+        && (plot_x0..=plot_x0 + plot_w).contains(&px)
+        && (plot_y0..=plot_y0 + plot_h).contains(&py);
+      if !inside {
+        if !piece.is_empty() {
+          emit(&piece);
+          piece.clear();
+        }
+        continue;
+      }
+      // A long segment (a straight stretch sampled sparsely) is walked in
+      // steps, so no piece has to span more than one short stretch of it.
+      let steps = piece.last().map_or(1, |&(lx, ly)| {
+        ((px - lx).abs().max((py - ly).abs()) / (max_extent / 2.0)).ceil()
+          as usize
+      });
+      let from = piece.last().copied().unwrap_or((px, py));
+      for k in 1..=steps.max(1) {
+        let t = k as f64 / steps.max(1) as f64;
+        let (qx, qy) = (from.0 + (px - from.0) * t, from.1 + (py - from.1) * t);
+        // Start a new piece (sharing the last point with the previous one,
+        // so the areas stay connected) once the piece would grow too large.
+        if let Some(&(sx, sy)) = piece.first()
+          && ((qx - sx).abs() > max_extent || (qy - sy).abs() > max_extent)
+        {
+          let last = *piece.last().unwrap();
+          emit(&piece);
+          piece.clear();
+          piece.push(last);
+        }
+        piece.push((qx, qy));
+      }
+    }
+    if !piece.is_empty() {
+      emit(&piece);
+    }
+  }
+  out
 }
 
 /// Render collected dashed lines as single `<polyline stroke-dasharray>`
@@ -6755,6 +6961,13 @@ fn with_frame_tick_functions(
     }
     Expr::List(items) if items.len() == 4 => Expr::List(items.iter().enumerate().map(|(i, e)| resolve(e, if i % 2 == 0 { x } else { y })).collect()),
     Expr::List(items) if items.len() == 2 => Expr::List(vec![resolve(&items[0], x), resolve(&items[1], y)].into()),
+    // A lone tick function gives each axis its own list; a lone symbol
+    // (`True`, `All`, …) stays as it is, since `{s, s}` can mean more.
+    Expr::Identifier(s)
+      if matches!(s.as_str(), "None" | "False" | "True" | "Automatic" | "All") =>
+    {
+      spec.clone()
+    }
     other => Expr::List(vec![resolve(other, x), resolve(other, y)].into()),
   };
   let mut out = opts.clone();
@@ -6833,6 +7046,8 @@ fn generate_svg_with_options(
   opts: &PlotOptions,
 ) -> Result<String, InterpreterError> {
   let opts = &*without_unframed_frame_labels(opts);
+  let x_range = reach_edge_tick(x_range, opts.log_x || opts.date_axis);
+  let y_range = reach_edge_tick(y_range, opts.log_y);
   if let Some(caps) = opts.image_size_value.as_ref().and_then(image_size_caps) {
     return generate_svg_up_to(all_points, x_range, y_range, opts, caps);
   }
@@ -7652,7 +7867,7 @@ fn generate_svg_with_options(
           &opts.mesh_parameters,
         );
         // (position, radius, color, opacity) of every curve's mesh points.
-        let mut pending_mesh_dots: Vec<((f64, f64), u32, (u8, u8, u8), f64)> =
+        let mut pending_mesh_dots: Vec<crate::syntax::MeshMark> =
           Vec::new();
         // A relative `Thickness[…]` is a fraction of the width of the
         // picture itself, which a letterboxed image does not fill.
@@ -8170,7 +8385,7 @@ fn generate_svg_with_options(
             // Mesh points: every curve point for `Mesh -> All`, the regular
             // points for `Mesh -> Full`, else where the mesh functions take
             // their mesh values. They are drawn over every curve.
-            if series_joined && !opts.mesh.is_none() {
+            if series_joined && !opts.mesh.is_none() && !opts.mesh_baked {
               let in_view = |&(x, y): &(f64, f64)| {
                 marker_in_view(x, y, (x_min, x_max), (y_min, y_max))
               };
@@ -8248,14 +8463,12 @@ fn generate_svg_with_options(
                   .or(series_style.and_then(|s| s.point_size))
                   .or(opts.mesh_point_size)
                   .or(opts.default_point_size);
-                let radius = match size {
-                  Some(f) if f > 0.0 => {
-                    (f * render_width as f64 * 0.5).round() as u32
-                  }
-                  Some(p) => (-p * 0.5 * RESOLUTION_SCALE as f64).round() as u32,
-                  None => 15 * RESOLUTION_SCALE / 10,
-                };
-                pending_mesh_dots.push((dot.pos, radius, rgb, opacity));
+                pending_mesh_dots.push(crate::syntax::MeshMark {
+                  pos: dot.pos,
+                  size,
+                  color: rgb,
+                  opacity,
+                });
               }
             }
 
@@ -8282,11 +8495,23 @@ fn generate_svg_with_options(
           }
         }
 
+        // The mesh points the plots merged by `Show` drew themselves.
+        pending_mesh_dots.extend(opts.mesh_marks.iter().filter(|m| {
+          marker_in_view(m.pos.0, m.pos.1, (x_min, x_max), (y_min, y_max))
+        }));
+        record_mesh_marks(&pending_mesh_dots);
         // The mesh points of every curve lie over all the curves, as in
         // Wolfram's graphics (one point group after the lines).
         chart
-          .draw_series(pending_mesh_dots.iter().map(|&(pos, radius, (r, g, b), a)| {
-            Circle::new(pos, radius, RGBColor(r, g, b).mix(a).filled())
+          .draw_series(pending_mesh_dots.iter().map(|m| {
+            // WL 15 draws a curve's mesh points 3 pt across by default.
+            let radius = match m.size {
+              Some(f) if f > 0.0 => (f * render_width as f64 * 0.5).round() as u32,
+              Some(p) => (-p * 0.5 * RESOLUTION_SCALE as f64).round() as u32,
+              None => 15 * RESOLUTION_SCALE / 10,
+            };
+            let (r, g, b) = m.color;
+            Circle::new(m.pos, radius, RGBColor(r, g, b).mix(m.opacity).filled())
           }))
           .map_err(|e| InterpreterError::EvaluationError(format!("Plot: {e}")))?;
 
@@ -8412,6 +8637,32 @@ fn generate_svg_with_options(
     );
     for (k, series_svg) in rendered.iter().enumerate() {
       replace_dash_overlay_sentinel(&mut buf, k, series_svg);
+    }
+  }
+
+  // A `Tooltip`-wrapped curve gets invisible hover areas along its line,
+  // which a live widget (Woxi Studio) shows the label over.
+  if opts.curve_tooltips.iter().any(Option::is_some) {
+    let plot_x0 = margin_left as f64 + y_label_area as f64;
+    let plot_y0 = top_margin as f64;
+    let plot_w = render_width as f64
+      - margin_left as f64
+      - margin_right as f64
+      - y_label_area as f64;
+    let plot_h = render_height as f64
+      - top_margin as f64
+      - margin_bottom as f64
+      - x_label_area as f64;
+    let areas = render_curve_tooltip_areas(
+      all_points,
+      &opts.curve_tooltips,
+      (plot_x0, plot_y0, plot_w, plot_h),
+      (x_min, x_max),
+      (y_min, y_max),
+      (opts.log_x, opts.log_y),
+    );
+    if let Some(pos) = buf.rfind("</svg>") {
+      buf.insert_str(pos, &areas);
     }
   }
 
@@ -9611,6 +9862,8 @@ pub(crate) fn build_plot_source(
     legends: Vec::new(),
     legend_positions: Vec::new(),
     axes_layout: crate::syntax::AxesLayout::Plot,
+    mesh_marks: Vec::new(),
+    mesh_baked: false,
   }
 }
 
@@ -9767,9 +10020,22 @@ pub(crate) fn collapse_style_for_single_series(
 pub(crate) fn color_function_rgb(
   cf: &Expr,
   scaling: (bool, bool),
+  point: (f64, f64),
+  ranges: (f64, f64, f64, f64),
+) -> Option<(u8, u8, u8)> {
+  let c = color_function_color(cf, scaling, point, ranges)?;
+  let ch = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+  Some((ch(c.r), ch(c.g), ch(c.b)))
+}
+
+/// The color `ColorFunction -> cf` assigns at `(x, y)` at full precision
+/// (with its opacity as alpha); see [`color_function_rgb`].
+pub(crate) fn color_function_color(
+  cf: &Expr,
+  scaling: (bool, bool),
   (x, y): (f64, f64),
   (x_min, x_max, y_min, y_max): (f64, f64, f64, f64),
-) -> Option<(u8, u8, u8)> {
+) -> Option<crate::functions::graphics::Color> {
   let scale = |v: f64, lo: f64, hi: f64| {
     if hi > lo { (v - lo) / (hi - lo) } else { 0.0 }
   };
@@ -9788,8 +10054,12 @@ pub(crate) fn color_function_rgb(
     } else {
       scale(x, x_min, x_max)
     };
-    return Some(crate::functions::field_plot::apply_named_color_function(
-      &name, t,
+    let (r, g, b) =
+      crate::functions::field_plot::apply_named_color_function(&name, t);
+    return Some(crate::functions::graphics::Color::new(
+      f64::from(r) / 255.0,
+      f64::from(g) / 255.0,
+      f64::from(b) / 255.0,
     ));
   }
   let mut args = vec![Expr::Real(ax)];
@@ -9810,11 +10080,9 @@ pub(crate) fn color_function_rgb(
     func: Box::new(cf.clone()),
     args,
   };
-  let c = evaluate_expr_to_expr(&call).ok().and_then(|r| {
-    crate::functions::graphics::parse_color_function_result(&r)
-  })?;
-  let ch = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-  Some((ch(c.r), ch(c.g), ch(c.b)))
+  evaluate_expr_to_expr(&call)
+    .ok()
+    .and_then(|r| crate::functions::graphics::parse_color_function_result(&r))
 }
 
 /// Per-point colors for a scatter series drawn with `ColorFunction -> f` in
@@ -10433,7 +10701,52 @@ pub(crate) fn line_legend_plot_source(
     legends: Vec::new(),
     legend_positions: Vec::new(),
     axes_layout: crate::syntax::AxesLayout::default(),
+    mesh_marks: Vec::new(),
+    mesh_baked: false,
   })
+}
+
+thread_local! {
+  /// The mesh points of the latest curve rendering, collected while
+  /// [`plot_source_mesh_marks`] asks for them.
+  static MESH_MARK_SINK: std::cell::RefCell<Option<Vec<crate::syntax::MeshMark>>> =
+    const { std::cell::RefCell::new(None) };
+}
+
+fn record_mesh_marks(marks: &[crate::syntax::MeshMark]) {
+  MESH_MARK_SINK.with(|sink| {
+    if let Some(sink) = sink.borrow_mut().as_mut() {
+      sink.clear();
+      sink.extend_from_slice(marks);
+    }
+  });
+}
+
+/// The mesh points a plot draws, in data coordinates — the `Point`
+/// primitives its Wolfram graphic carries — found by rendering it once.
+/// A `Show` result already keeps them.
+pub(crate) fn plot_source_mesh_marks(
+  source: &crate::syntax::PlotSource,
+) -> Vec<crate::syntax::MeshMark> {
+  if source.mesh_baked {
+    return source.mesh_marks.clone();
+  }
+  let has_mesh = source.options.iter().any(|o| {
+    matches!(
+      crate::functions::graphics::option_name_value(o),
+      Some(("Mesh", _))
+    )
+  });
+  if !has_mesh {
+    return Vec::new();
+  }
+  let previous = MESH_MARK_SINK.with(|sink| sink.replace(Some(Vec::new())));
+  let rendered = render_merged_plot_source(source);
+  let marks = MESH_MARK_SINK.with(|sink| sink.replace(previous));
+  if rendered.is_err() {
+    return Vec::new();
+  }
+  marks.unwrap_or_default()
 }
 
 /// Render a merged `PlotSource` (from `Show`).
@@ -10526,6 +10839,10 @@ pub(crate) fn render_merged_plot_source(
 
   if drawn.iter().any(|s| !s.labels.is_empty()) {
     opts.point_labels = drawn.iter().map(|s| s.labels.clone()).collect();
+  }
+  if source.mesh_baked {
+    opts.mesh_baked = true;
+    opts.mesh_marks.clone_from(&source.mesh_marks);
   }
   // `Mesh -> Full` marks each curve's initial sampling grid, not its
   // refined points.
@@ -14828,6 +15145,8 @@ pub(crate) fn histogram_plot_source(
     legends: Vec::new(),
     legend_positions: Vec::new(),
     axes_layout: crate::syntax::AxesLayout::Chart,
+    mesh_marks: Vec::new(),
+    mesh_baked: false,
   })
 }
 
@@ -15497,8 +15816,9 @@ impl FrameEdgeTicks {
 /// as `None | All | Automatic`, `{{l, r}, {b, t}}`, `{b, l, t, r}` or
 /// `{xspec, yspec}` — the last gives the bottom and top edge `xspec` and
 /// the left and right one `yspec`. `Automatic` labels the bottom and left
-/// edge and only marks the top and right one; `True` labels the bottom and
-/// left edge and draws nothing on the top and right one; `All` labels any
+/// edge and only marks the top and right one; a lone `True` labels the
+/// bottom and left edge and draws nothing on the top and right one, while
+/// `True` as an `xspec` / `yspec` also marks the far edge; `All` labels any
 /// edge.
 pub(crate) fn parse_frame_ticks(value: &Expr) -> [FrameEdgeTicks; 4] {
   let one = |e: &Expr, labeled: bool| match e {
@@ -15544,11 +15864,16 @@ pub(crate) fn parse_frame_ticks(value: &Expr) -> [FrameEdgeTicks; 4] {
         _ => FrameEdgeTicks::defaults(),
       }
     }
-    // `{xspec, yspec}`: an explicit list labels its own edge only.
+    // `{xspec, yspec}`: an explicit list labels its own edge only, and
+    // `True` labels the near edge and repeats its marks on the far one
+    // (`{True, False}` marks the top edge as well as the bottom one).
     Expr::List(items) if items.len() == 2 => {
-      let far = |e: &Expr| match one(e, false) {
-        FrameEdgeTicks::Explicit(_) => FrameEdgeTicks::Marks,
-        other => other,
+      let far = |e: &Expr| match e {
+        Expr::Identifier(v) if v == "True" => FrameEdgeTicks::Marks,
+        _ => match one(e, false) {
+          FrameEdgeTicks::Explicit(_) => FrameEdgeTicks::Marks,
+          other => other,
+        },
       };
       [
         one(&items[0], true),
@@ -18877,11 +19202,16 @@ pub(crate) fn parse_plot_legends(
 }
 
 /// A legend label that is a string with line breaks (`"rate of\nincrease"`),
-/// possibly inside `Style[…]`, as the `Column` of its lines: Wolfram sets
-/// each line of the string below the previous one, left-aligned, and the
-/// entry grows to fit them. `None` for any other label.
+/// possibly inside `Style[…]` or `Text[…]`, as the `Column` of its lines:
+/// Wolfram sets each line of the string below the previous one,
+/// left-aligned, and the entry grows to fit them. `None` for any other
+/// label.
 fn multiline_label_as_column(label: &Expr) -> Option<Expr> {
   match label {
+    // `Text["…"]` displays its text as the bare string would.
+    Expr::FunctionCall { name, args } if name == "Text" && args.len() == 1 => {
+      multiline_label_as_column(&args[0])
+    }
     Expr::String(s) if s.contains('\n') => Some(Expr::FunctionCall {
       name: "Column".into(),
       args: vec![Expr::List(
@@ -19227,6 +19557,9 @@ pub(crate) struct CurveWrappers {
   pub legend: Option<Expr>,
   /// `Highlighted[f, spec]`: how the curve is highlighted.
   pub highlight: Option<Expr>,
+  /// `Tooltip[f, label]`: the plain text of the label (`Tooltip[f]` shows
+  /// `f` itself).
+  pub tooltip: Option<String>,
 }
 
 /// Peel the presentation wrappers off a curve (or dataset), recording what
@@ -19240,7 +19573,13 @@ pub(crate) fn peel_curve_wrappers<'a>(
       break;
     }
     match name.as_str() {
-      "Tooltip" => {}
+      "Tooltip" => {
+        if w.tooltip.is_none() {
+          let label = args.get(1).unwrap_or(&args[0]);
+          w.tooltip =
+            Some(crate::functions::graphics::tooltip_label_text(label));
+        }
+      }
       "Highlighted" => {
         if let Some(spec) = args.get(1) {
           w.highlight.get_or_insert_with(|| spec.clone());
@@ -20684,6 +21023,7 @@ pub fn plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut label_entries: Vec<Option<PlotLabelEntry>> = Vec::new();
   let mut extra_specs = Vec::new();
   let mut legended: Vec<(usize, Expr)> = Vec::new();
+  let mut tooltips: Vec<Option<String>> = Vec::new();
   for (i, b) in raw_bodies.iter().enumerate() {
     let mut wrappers = CurveWrappers::default();
     bodies.push(peel_curve_wrappers(b, &mut wrappers));
@@ -20695,6 +21035,7 @@ pub fn plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if let Some(legend) = wrappers.legend {
       legended.push((i, legend));
     }
+    tooltips.push(wrappers.tooltip);
     plot_opts
       .placed_highlights
       .extend(wrappers.highlight.and_then(|spec| {
@@ -20706,6 +21047,16 @@ pub fn plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     .extend(whole_wrappers.highlight.and_then(|spec| {
       crate::functions::plot_highlight::parse_placed_highlight(&spec, None)
     }));
+  // `Tooltip[{f, g}, label]` around the whole list labels each curve that
+  // has no tooltip of its own.
+  if let Some(whole) = &whole_wrappers.tooltip {
+    for t in &mut tooltips {
+      t.get_or_insert_with(|| whole.clone());
+    }
+  }
+  if tooltips.iter().any(Option::is_some) {
+    plot_opts.curve_tooltips = tooltips;
+  }
   if plot_opts.plot_labels.is_empty() && plot_opts.curve_label_specs.is_empty()
   {
     apply_curve_label_entries(&mut plot_opts, &label_entries, None);

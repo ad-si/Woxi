@@ -415,6 +415,8 @@ enum Message {
   ManipulateDiscreteIndexChanged(usize, usize, usize),
   /// (cell_idx, ctrl_idx, axis 0=x/1=y, value)
   ManipulateSlider2DChanged(usize, usize, u8, f64),
+  /// A 2D control's slider was released, ending its drag. (cell_idx)
+  ManipulateSlider2DReleased(usize),
   /// (cell_idx, ctrl_idx, endpoint 0=low/1=high, value)
   ManipulateIntervalChanged(usize, usize, u8, f64),
   /// A vector control's component (cell, control, component, value).
@@ -2062,6 +2064,16 @@ impl WoxiStudio {
           if state.request_reeval(ctrl_idx) {
             return manipulate_reeval_task(cell_idx);
           }
+        }
+        Task::none()
+      }
+
+      Message::ManipulateSlider2DReleased(cell_idx) => {
+        // Runs a `Dynamic[var, {…, fend}]` end function, if any.
+        if let Some(editor) = self.cell_editors.get_mut(cell_idx)
+          && let Some(state) = editor.manipulate_state.as_mut()
+        {
+          state.slider2d_release();
         }
         Task::none()
       }
@@ -5590,6 +5602,7 @@ fn render_manipulate_widget<'a>(
             Message::Noop
           }
         })
+        .on_release(Message::ManipulateSlider2DReleased(cell_idx))
         .step(x_step)
         .width(Fill);
         let mut y_slider = slider(*y_min..=*y_max, *y, move |v| {
@@ -5599,6 +5612,7 @@ fn render_manipulate_widget<'a>(
             Message::Noop
           }
         })
+        .on_release(Message::ManipulateSlider2DReleased(cell_idx))
         .step(y_step)
         .width(Fill);
         if !enabled {
@@ -7566,7 +7580,7 @@ fn instantiate_stored_manipulate(
   {
     if !has_own_initialization {
       manipulate::trace_evaluation(&init);
-      let _ = woxi::interpret(&init);
+      woxi::functions::graphics::run_saved_initialization_keeping_session_definitions(&init);
     } else if let Some(parsed) = parsed_source.as_ref()
       && woxi::functions::graphics::manipulate_saves_definitions(parsed)
       && let Ok(stored) = woxi::parse_to_expr(&init)
@@ -7574,24 +7588,11 @@ fn instantiate_stored_manipulate(
       // A symbol the notebook's own cells already define keeps those
       // definitions: the stored copy can hold stale ones from the author's
       // session that would be added beside them.
-      let defined = |sym: &str| {
-        woxi::interpret(&format!(
-          "Length[DownValues[{sym}]] + Length[OwnValues[{sym}]] +            Length[SubValues[{sym}]] + Length[UpValues[{sym}]] > 0"
-        ))
-        .is_ok_and(|r| r == "True")
-      };
       let saved =
         woxi::functions::graphics::saved_definitions_beyond_initialization(
           parsed, &stored,
         );
-      // Decided up front: a symbol's first saved rule must not make its
-      // second one look like an existing definition.
-      let mut already: Vec<String> = Vec::new();
-      for (sym, _) in &saved {
-        if !already.contains(sym) && defined(sym) {
-          already.push(sym.clone());
-        }
-      }
+      let already = woxi::functions::graphics::symbols_already_defined(&saved);
       for (sym, def) in saved {
         if already.contains(&sym) {
           continue;
@@ -11132,6 +11133,42 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
       .expect("instantiate_stored_manipulate should build a widget");
     assert_eq!(state.error, None);
     assert_eq!(state.text_output.as_deref(), Some("3"));
+  }
+
+  /// A `SaveDefinitions -> True` widget's saved Initialization must not
+  /// replace a helper the notebook's own (already replayed) cells define:
+  /// the saved copy can be damaged — here a pure-function slot `#` was
+  /// saved as a string, so every condition it builds stays unevaluated and
+  /// a `Select` over them keeps nothing. Other saved definitions (a symbol
+  /// only the saved copy defines) must still run.
+  #[test]
+  fn saved_initialization_keeps_definitions_from_notebook_cells() {
+    let _ = woxi::interpret(
+      "keptCond[v_, p_] := Table[(#.v[[i]] <= p), {i, Length[v]}]",
+    );
+    let code = "Manipulate[Length[Select[keptPts, \
+      Evaluate[Replace[keptCond[{{1, 0}}, s], List -> And, 1, \
+      Heads -> True]] &]], {s, 0, 2, 1}, SaveDefinitions -> True]";
+    let stored = "DynamicModuleBox[{$CellContext`s$$ = 0}, \
+      DynamicBox[Manipulate`ManipulateBoxes[1, StandardForm, \
+      \"Variables\" :> {$CellContext`s$$ = 0}, \
+      \"Body\" :> 0, \
+      \"Specifications\" :> {{$CellContext`s$$, 0, 2, 1}}, \
+      \"Options\" :> {}, \"DefaultOptions\" :> {}]],\n\
+      Initialization:>({$CellContext`keptCond[Pattern[$CellContext`v, \
+      Blank[]], Pattern[$CellContext`p, Blank[]]] := Table[LessEqual[\
+      Dot[\"ManipulateGroup\", Part[$CellContext`v, $CellContext`i]], \
+      $CellContext`p], {$CellContext`i, Length[$CellContext`v]}], \
+      $CellContext`keptPts = {{-1, 0}, {0, 0}, {1, 0}, {2, 0}}}; \
+      Typeset`initDone$$ = True)]";
+    let state = instantiate_stored_manipulate(code, stored)
+      .expect("instantiate_stored_manipulate should build a widget");
+    assert_eq!(state.error, None);
+    assert_eq!(
+      state.text_output.as_deref(),
+      Some("2"),
+      "the notebook's own keptCond must be used, with the saved keptPts"
+    );
   }
 
   /// A Manipulate whose setter choices come from a notebook variable that
@@ -14919,6 +14956,38 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
     assert!(wrapped, "the rate-paced sweep must loop back to the start");
   }
 
+  /// A Trigger without a step sweeps continuously across its range in
+  /// `DefaultDuration` seconds (5 by default), not one unit per tick. Regression: a `{{phi, 0, "run"}, 0, 2 Pi, Trigger}` rotation
+  /// jumped a whole radian every tick.
+  #[test]
+  fn stepless_trigger_sweeps_continuously() {
+    let tick = manipulate::ANIM_INTERVAL_MS as f64 / 1000.0;
+    let run = |code: &str, ticks: usize| {
+      let expr = woxi::interpret_to_expr(code).unwrap();
+      let mut state = manipulate::ManipulateState::from_expr(&expr).unwrap();
+      for _ in 0..ticks {
+        state.advance_animation();
+      }
+      animated_value(&state, "phi")
+    };
+    let stepless = "Manipulate[Sin[phi], {{phi, 0, \"run\"}, 0, 2 Pi, Trigger, \
+       AnimationRepetitions -> Infinity}]";
+    let rate = 2.0 * std::f64::consts::PI / 5.0;
+    assert!((run(stepless, 1) - rate * tick).abs() < 1e-12);
+    assert!((run(stepless, 3) - 3.0 * rate * tick).abs() < 1e-12);
+    // `DefaultDuration -> d` covers the whole range in `d` seconds.
+    let timed = "Manipulate[phi, {{phi, 0}, 0, 8, Trigger, \
+                 DefaultDuration -> 2}]";
+    assert!((run(timed, 2) - 2.0 * 4.0 * tick).abs() < 1e-12);
+    // An explicit `AnimationRate` still wins.
+    let rated = "Manipulate[phi, {{phi, 0}, 0, 8, Trigger, \
+                 AnimationRate -> 0.5}]";
+    assert!((run(rated, 2) - 2.0 * 0.5 * tick).abs() < 1e-12);
+    // An explicit step keeps stepping by it each tick.
+    let stepped = "Manipulate[phi, {{phi, 0}, 0, 8, 0.25, Trigger}]";
+    assert!((run(stepped, 2) - 0.5).abs() < 1e-12);
+  }
+
   /// The current value of the animated (Trigger or continuous) control.
   fn animated_value(s: &manipulate::ManipulateState, name: &str) -> f64 {
     s.controls
@@ -17782,6 +17851,57 @@ Cell[BoxData[
   /// choices in 3D (its list was resolved once, at build time), and the
   /// twenty-entry color list became a dropdown because nothing carried
   /// the `ControlType -> Slider` request through to the widget.
+  /// A list domain with a Manipulator-only `Appearance` (`"Labeled"` or
+  /// `"Open"`) and no `ControlType` is drawn by Wolfram as a stepping
+  /// slider with its value readout, not as the SetterBar or PopupMenu the
+  /// choice count would otherwise pick. Regression: such a control (here a
+  /// range that depends on two other controls) became a dropdown.
+  #[test]
+  fn labeled_appearance_turns_a_choice_list_into_a_slider() {
+    let code = "Manipulate[{m, n, k, w}, \
+      Row[{Control[{{m, 4, \"m\"}, Range[2, 9]}], \
+        Control[{{n, 3, \"n\"}, Range[2, 6]}], \
+        Control[{{k, m n - 1, \"k\"}, Range[1, m n], \
+          Appearance -> \"Labeled\"}]}], \
+      {{w, 2}, {1, 2, 3}, Appearance -> {\"Open\"}}]";
+    let state = instantiate_stored_manipulate(code, "")
+      .expect("the Manipulate must build a widget");
+    assert!(state.error.is_none(), "body: {:?}", state.error);
+    let discrete = |idx: usize| match &state.controls[idx] {
+      manipulate::ControlState::Discrete {
+        name,
+        values,
+        current_index,
+        slider,
+        popup,
+        ..
+      } => (
+        name.clone(),
+        values.len(),
+        values[*current_index].clone(),
+        *slider,
+        *popup,
+      ),
+      other => panic!("expected a discrete control, got {other:?}"),
+    };
+    let sliders: Vec<_> = (0..state.controls.len())
+      .filter_map(|i| match &state.controls[i] {
+        manipulate::ControlState::Discrete { .. } => Some(discrete(i)),
+        _ => None,
+      })
+      .collect();
+    assert_eq!(
+      sliders,
+      vec![
+        ("m".to_string(), 8, "4".to_string(), false, false),
+        ("n".to_string(), 5, "3".to_string(), false, false),
+        ("k".to_string(), 12, "11".to_string(), true, false),
+        ("w".to_string(), 3, "2".to_string(), true, false),
+      ],
+      "only the Labeled/Open lists become sliders"
+    );
+  }
+
   #[test]
   fn nested_disks_manipulate_follows_its_dependent_controls() {
     woxi::interpret(
@@ -39974,5 +40094,78 @@ Cell[BoxData["2"], "Output"]
       ]
     );
     assert_eq!(notebook::slide_ranges(&styles), [0..2, 2..5]);
+  }
+}
+#[cfg(test)]
+mod locator_drag_stage_tests {
+  use super::*;
+
+  fn point_of(state: &manipulate::ManipulateState, var: &str) -> (f64, f64) {
+    state
+      .controls
+      .iter()
+      .find_map(|c| match c {
+        manipulate::ControlState::Slider2D { name, x, y, .. }
+          if name == var =>
+        {
+          Some((*x, *y))
+        }
+        _ => None,
+      })
+      .unwrap_or_else(|| panic!("no 2D control for {var}"))
+  }
+
+  fn variable(state: &manipulate::ManipulateState, var: &str) -> String {
+    state
+      .state
+      .iter()
+      .find(|(n, _)| n == var)
+      .map(|(_, v)| v.clone())
+      .unwrap_or_else(|| panic!("no state variable {var}"))
+  }
+
+  /// A body `Locator[Dynamic[p, {fstart, f, fend}]]` runs `fstart` once as
+  /// a drag begins, `f` on every move, and `fend` once on release; every
+  /// variable `fend` writes is kept (here it records the drop and sends
+  /// the point back home).
+  #[test]
+  fn locator_dynamic_start_and_end_functions_run_once_per_drag() {
+    let code = r#"Manipulate[
+      Graphics[{Point[{0, 0}],
+        Locator[Dynamic[p, {(starts++) &, (p = #) &,
+          (p = {1, 1}; AppendTo[drops, Round[First[#]]]) &}]]},
+        PlotRange -> {{0, 10}, {0, 10}}],
+      {{p, {1, 1}}, ControlType -> None},
+      {{drops, {}}, ControlType -> None},
+      {{starts, 0}, ControlType -> None}
+    ]"#;
+    let expr =
+      woxi::interpret_to_expr(code).expect("Manipulate should parse and hold");
+    let mut state = manipulate::ManipulateState::from_expr(&expr)
+      .expect("a Locator Manipulate should build a ManipulateState");
+    assert_eq!(state.error, None);
+    let idx = state
+      .controls
+      .iter()
+      .position(|c| c.name() == "p")
+      .expect("p is promoted to a 2D control");
+
+    state.slider2d_change(idx, 0, 6.0);
+    state.slider2d_change(idx, 1, 4.0);
+    assert_eq!(point_of(&state, "p"), (6.0, 4.0));
+    assert_eq!(variable(&state, "starts"), "1");
+    assert_eq!(variable(&state, "drops"), "{}");
+
+    assert!(state.slider2d_release());
+    assert_eq!(point_of(&state, "p"), (1.0, 1.0));
+    assert_eq!(variable(&state, "drops"), "{6}");
+
+    // A second drag starts (and ends) afresh.
+    state.slider2d_change(idx, 0, 3.0);
+    assert!(state.slider2d_release());
+    assert_eq!(variable(&state, "starts"), "2");
+    assert_eq!(variable(&state, "drops"), "{6, 3}");
+    // Releasing with no drag in progress does nothing.
+    assert!(!state.slider2d_release());
   }
 }

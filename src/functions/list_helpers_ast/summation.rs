@@ -157,29 +157,18 @@ pub fn angle_path_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       points.push(Expr::List(vec![Expr::Real(x), Expr::Real(y)].into()));
     }
   } else {
-    // Symbolic mode: keep exact Cos/Sin
-    let mut cum_terms_x: Vec<Expr> = Vec::new();
-    let mut cum_terms_y: Vec<Expr> = Vec::new();
+    // Symbolic mode: keep exact Cos/Sin. The position is a running sum
+    // advanced by one step at a time, so a long path costs a linear number
+    // of `Plus` evaluations rather than re-summing every earlier step.
     let mut cum_angle = start_angle.clone().unwrap_or(Expr::Integer(0));
 
-    let (start_x, start_y) = if let Some(Expr::List(pair)) = &start_pos {
-      if pair.len() == 2 {
+    let (mut px, mut py) = match &start_pos {
+      Some(Expr::List(pair)) if pair.len() == 2 => {
         (pair[0].clone(), pair[1].clone())
-      } else {
-        (Expr::Integer(0), Expr::Integer(0))
       }
-    } else {
-      (Expr::Integer(0), Expr::Integer(0))
+      _ => (Expr::Integer(0), Expr::Integer(0)),
     };
-    let start_x_expr = start_x.clone();
-    let start_y_expr = start_y.clone();
-    points.push(Expr::List(vec![start_x.clone(), start_y.clone()].into()));
-    if !matches!(start_x, Expr::Integer(0)) {
-      cum_terms_x.push(start_x_expr);
-    }
-    if !matches!(start_y, Expr::Integer(0)) {
-      cum_terms_y.push(start_y_expr);
-    }
+    points.push(Expr::List(vec![px.clone(), py.clone()].into()));
 
     for item in items {
       let (step, theta) = if is_pair_form {
@@ -223,21 +212,12 @@ pub fn angle_path_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         &[step, sin_val],
       )?;
 
-      cum_terms_x.push(cos_term);
-      cum_terms_y.push(sin_term);
+      px =
+        crate::evaluator::evaluate_function_call_ast("Plus", &[px, cos_term])?;
+      py =
+        crate::evaluator::evaluate_function_call_ast("Plus", &[py, sin_term])?;
 
-      let px = if cum_terms_x.len() == 1 {
-        cum_terms_x[0].clone()
-      } else {
-        crate::evaluator::evaluate_function_call_ast("Plus", &cum_terms_x)?
-      };
-      let py = if cum_terms_y.len() == 1 {
-        cum_terms_y[0].clone()
-      } else {
-        crate::evaluator::evaluate_function_call_ast("Plus", &cum_terms_y)?
-      };
-
-      points.push(Expr::List(vec![px, py].into()));
+      points.push(Expr::List(vec![px.clone(), py.clone()].into()));
     }
   }
 

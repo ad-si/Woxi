@@ -569,6 +569,33 @@ mod graphics_primitives {
   }
 
   #[test]
+  fn lines_plot_theme_draws_only_mesh_edges() {
+    // `PlotTheme -> "Lines"` leaves the faces unfilled and strokes the
+    // edges in Hue[0.6, 0.3, 0.95].
+    let svg = svg_of(
+      "VoronoiMesh[{{0.1, 0.2}, {0.4, 0.8}, {0.7, 0.3}, {0.5, 0.5}}, \
+       PlotTheme -> \"Lines\"]",
+    );
+    assert!(svg.contains("stroke=\"rgb(170,199,242)\""), "{svg}");
+    assert!(!svg.contains("fill=\"rgb(160,213,234)\""), "{svg}");
+    assert!(svg.contains("fill-opacity=\"0\""), "{svg}");
+    // The same theme carries over when the mesh is combined with `Show`.
+    let shown = svg_of(
+      "Show[DelaunayMesh[{{0., 0.}, {1., 0.}, {0., 1.}, {1., 1.2}}, \
+       PlotTheme -> \"Lines\"], Graphics[Point[{0.5, 0.5}]]]",
+    );
+    assert!(shown.contains("stroke=\"rgb(170,199,242)\""), "{shown}");
+    assert!(!shown.contains("fill=\"rgb(160,213,234)\""), "{shown}");
+    // An explicit `MeshCellStyle` still overrides the theme's defaults.
+    let styled = svg_of(
+      "MeshRegion[{{0, 0}, {1, 0}, {0, 1}}, Polygon[{1, 2, 3}], \
+       PlotTheme -> \"Lines\", MeshCellStyle -> {2 -> Red}]",
+    );
+    assert!(styled.contains("fill=\"rgb(255,0,0)\""), "{styled}");
+    assert!(styled.contains("stroke=\"rgb(170,199,242)\""), "{styled}");
+  }
+
+  #[test]
   fn voronoi_cells_stay_inside_their_bounds() {
     // The cell of the interior site {0.4, 0.8} has a corner past y = 1.
     let corners = interpret(

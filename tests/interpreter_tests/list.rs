@@ -13006,6 +13006,40 @@ mod join_non_list {
   }
 
   #[test]
+  fn map_level_spec_keeps_deeper_parts() {
+    assert_eq!(
+      interpret("Map[f, {{g[h[a], k[b^2]], c}, x^2}, {2}]").unwrap(),
+      "{{f[g[h[a], k[b^2]]], f[c]}, f[x]^f[2]}"
+    );
+    assert_eq!(
+      interpret("Map[f, {{g[h[a]], b}, c}, 2]").unwrap(),
+      "{f[{f[g[h[a]]], f[b]}], f[c]}"
+    );
+    assert_eq!(
+      interpret("Map[f, {g[h[a]]}, {1, 2}, Heads -> True]").unwrap(),
+      "f[List][f[f[g][f[h[a]]]]]"
+    );
+  }
+
+  /// Regression: a level-limited Map used to rebuild every part below the
+  /// deepest mapped level, so mapping at level 2 over large parts (such as
+  /// the `InterpolatingFunction`s from `NDSolve`, or long lists) walked
+  /// their whole payload and made e.g. `ParametricPlot[Evaluate[Map[#[t] &,
+  /// trajectories, {2}]], …]` take minutes.
+  #[test]
+  fn map_level_spec_skips_parts_below_max_level() {
+    assert_eq!(
+      interpret(
+        "big = {{Range[10^6], g[Range[10^6]]}}; \
+         {First[Timing[Do[Map[f, big, {2}], {20}]]] < 1, \
+          Map[Length, big, {2}]}"
+      )
+      .unwrap(),
+      "{True, {{1000000, 1}}}"
+    );
+  }
+
+  #[test]
   fn map_heads_true() {
     assert_eq!(
       interpret("Map[f, a + b + c, Heads->True]").unwrap(),
@@ -14313,6 +14347,32 @@ mod angle_path {
       )
       .unwrap(),
       "{{1, 1}, {0, 1}, {0, -1}, {1, -1}, {1, 1}}"
+    );
+  }
+
+  #[test]
+  fn long_exact_path_stays_exact() {
+    // A long exact path (e.g. a turtle-graphics curve built from
+    // {1, 0} steps and ±Pi/2 turns) must keep exact coordinates and be
+    // accumulated in linear time, not by re-summing every earlier step.
+    assert_eq!(
+      interpret(
+        "Last[AnglePath[Flatten[Table[{{1, 0}, {0, Pi/2}, {1, 0}, {0, -Pi/2}}, {5000}], 1]]]"
+      )
+      .unwrap(),
+      "{5000, 5000}"
+    );
+    assert_eq!(
+      interpret("Last[AnglePath[Pi/2 Table[(-1)^n, {n, 0, 5000}]]]").unwrap(),
+      "{2500, 2501}"
+    );
+  }
+
+  #[test]
+  fn exact_step_angle_pairs() {
+    assert_eq!(
+      interpret("AnglePath[{{1, 0}, {0, Pi/2}, {1, 0}, {2, Pi/3}}]").unwrap(),
+      "{{0, 0}, {1, 0}, {1, 0}, {1, 1}, {1 - Sqrt[3], 2}}"
     );
   }
 

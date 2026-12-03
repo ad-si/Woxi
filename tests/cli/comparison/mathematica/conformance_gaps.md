@@ -6274,6 +6274,13 @@ all draw it 0.90–0.91× as large as the bare sphere circle fills the picture,
 so Woxi widens the sphere-framed view by 1.1 there. Whether that margin is
 proportional or a fixed band of about 18 px (as an automatic padding would
 be) can't be told from snapshots of one size; unverified with wolframscript.
+As for `Graphics3D`, a `Manipulate` frame sphere-frames a surface plot by
+default only when its picture has a fixed width and height
+(`ImageSize -> {w, h}`); a plot given no height keeps the fit to its
+projected box. A Demonstration's snapshot of an unboxed `ParametricPlot3D`
+of three linked rings at the default size, pinned to a 32 × 32 × 16
+`PlotRange` and seen from `ViewPoint -> {0, 0, 1}`, draws them across about
+71 % of the picture (outline fit: 69 %, sphere framing: 38 %).
 
 A `Manipulate` frame's *default* sphere framing of a surface with an
 automatic range (`PlotRange -> All` included) uses the sphere that just
@@ -6469,6 +6476,19 @@ The two sphere-framed scenes are built from `Polygon`s (and an `Arrow`).
 The outline-fitted ones are `Cylinder`s and `Cuboid`s. It is not known
 whether that difference matters. None of these cases has been checked with
 wolframscript.
+
+A compact unboxed scene with an explicit `PlotRangePadding` is no longer
+sphere-framed. Every `ParametricPlot3D` result carries one, and so does a
+`Show` of such plots under `PlotRange -> All`. A Demonstration's `Show` of
+four unboxed, half-transparent parametric surfaces at
+`ImageSize -> {450, 450}` shows this. In one snapshot the surfaces fill a
+10 × 10 × 15.4 box and are drawn 248 × 401 px. In another they fill an
+18 × 26 × 24.4 box and are drawn 387 × 387 px. The sphere framing gave
+178 × 294 and 229 × 230. Woxi now fits the box (206 × 341 and
+285 × 287), which is still 0.74–0.85 of the snapshots. The fit to the
+contents gives 271 × 447 and 445 × 446, which is 1.11–1.15 of them. No
+rule found so far draws both snapshots at their size. Neither has been
+checked with wolframscript.
 
 ### `PointSize` in `Graphics3D` draws larger than Wolfram
 
@@ -6709,6 +6729,17 @@ a `Sound`, which reports the same `Head` and renders the same playable widget,
 but prints as the short form. Test with `Head`, `AudioSampleRate` or
 `AudioLength`, never against the printed form.
 
+### `Play` level scaling and the sound box spectrogram
+
+`Play[f, …]` with an amplitude peaking above 1 is scaled down by its peak so
+it just fits (a notebook's sound box shows such a sum of sines unclipped);
+an amplitude within [-1, 1] is played as is, which matches wolframscript's
+WAV export. Whether WL's `PlayRange -> Automatic` also leaves outliers out
+for `Play`, as it does for `ListPlay`, is not verified. The sound box's
+spectrogram (a log 20 Hz – 10 kHz axis, 40 dB of range, about 1/32 s
+windows) was matched against a notebook's rendering by eye; the exact
+window and color scale the front end uses are internal.
+
 ### `GraphPlot` accepts a `DirectedEdge`-keyed edge shape rule
 
 ```sh
@@ -6725,6 +6756,21 @@ only an `UndirectedEdge`-keyed rule matches a part of it; a `DirectedEdge` key
 matches nothing and the whole call is abandoned without a message. Woxi accepts
 either key. Not reproduced: silently abandoning the plot looks like a defect,
 and the same call with an `UndirectedEdge` key conforms on both sides.
+
+### Spring-electrical graph layouts differ in orientation and detail
+
+```sh
+woxi eval 'GraphEmbedding[AdjacencyGraph[{{0,0,0,1,1,1},{0,0,0,0,1,1},
+  {0,0,0,0,0,1},{1,0,0,0,0,0},{1,1,0,0,0,1},{1,1,1,0,1,0}}]]'
+```
+
+Woxi's own spring embedding draws the same shape as Wolfram's for small
+graphs, but not always the same way around: the graph above comes out
+mirrored left to right compared to Wolfram's drawing of it. `GraphEmbedding`
+also reports the spring layout scaled into `[-1, 1]`, while Wolfram reports
+edges about 1 long with the lowest coordinates at 0. A `Graph` drawn with an
+explicit `PlotRange` already uses Wolfram's units, so the window shows the
+same region of the drawing.
 
 ### GraphPlot's legacy `EdgeRenderingFunction` arguments
 
