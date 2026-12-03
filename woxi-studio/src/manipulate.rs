@@ -1680,6 +1680,10 @@ pub struct ManipulateState {
   /// The slider track the pointer was pressed on and not yet released,
   /// with the value last written from it.
   slider_drag: Option<(SliderRegion, f64)>,
+  /// The 2D control (a promoted `Locator`) being dragged and not yet
+  /// released, so its `Dynamic` start function runs once per drag and its
+  /// end function runs on release.
+  slider2d_held: Option<usize>,
   /// The picture `Animator` that is playing, if any.
   pub picture_animation: Option<PictureAnimation>,
   /// Whether the body has been drawn as a picture yet; the first drawing
@@ -2351,6 +2355,7 @@ impl ManipulateState {
       slider_regions: Vec::new(),
       play_regions: Vec::new(),
       slider_drag: None,
+      slider2d_held: None,
       picture_animation: None,
       picture_drawn: false,
       display_pane_action: None,
@@ -3192,6 +3197,20 @@ impl ManipulateState {
       let candidate = if axis == 0 { (value, *y) } else { (*x, value) };
       (candidate, write_callback.clone(), name.clone())
     };
+    // `Dynamic[var, {fstart, f, fend}]` names a function per drag stage:
+    // the move function `f` handles this change, `fstart` runs once as the
+    // drag begins (see `slider2d_release` for `fend`).
+    let stages = callback
+      .as_deref()
+      .map(woxi::functions::graphics::split_dynamic_callbacks)
+      .unwrap_or_default();
+    if self.slider2d_held != Some(ctrl_idx) {
+      self.slider2d_held = Some(ctrl_idx);
+      if let Some(start) = &stages.start {
+        self.run_drag_stage(start, candidate);
+      }
+    }
+    let callback = stages.drag;
     // A plain drag yields a machine-real point. A write-back callback
     // stores whatever it likes instead (`Clip[Round[#], …]` stores an
     // integer pair), and the variable keeps exactly that value.
@@ -3229,6 +3248,45 @@ impl ManipulateState {
       *y = accepted.1;
       *e = exact;
     }
+  }
+
+  /// End the drag of the 2D control (a promoted `Locator`) being held: run
+  /// its `Dynamic` end function, if it names one, on the point the drag
+  /// ended at, keeping every variable it writes (a Demonstration's end
+  /// function both appends to a list and snaps the point back home).
+  /// Returns whether an end function ran, re-rendering the widget.
+  pub fn slider2d_release(&mut self) -> bool {
+    let Some(ctrl_idx) = self.slider2d_held.take() else {
+      return false;
+    };
+    let Some(ControlState::Slider2D {
+      x,
+      y,
+      write_callback: Some(callback),
+      ..
+    }) = self.controls.get(ctrl_idx)
+    else {
+      return false;
+    };
+    let point = (*x, *y);
+    let Some(end) =
+      woxi::functions::graphics::split_dynamic_callbacks(callback).end
+    else {
+      return false;
+    };
+    self.run_drag_stage(&end, point);
+    true
+  }
+
+  /// Run a `Dynamic` drag-stage function on `point` like a button action,
+  /// so every variable it assigns is kept.
+  fn run_drag_stage(&mut self, function: &str, point: (f64, f64)) {
+    let action = format!(
+      "({function})[{{{}, {}}}]",
+      format_f64(point.0),
+      format_f64(point.1)
+    );
+    self.apply_button_action(&action);
   }
 
   /// Move a ColorSlider/ColorSetter handle to a new hue `position`

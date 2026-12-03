@@ -61883,6 +61883,59 @@ fn extract_body_togglerbars_in(
   }
 }
 
+/// The functions a `Dynamic[var, cb]` write-back names for the stages of a
+/// drag. A single `f` runs on every move; `{f, fend}` also runs `fend` once
+/// when the drag ends, and `{fstart, f, fend}` additionally runs `fstart`
+/// once when it begins.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DynamicCallbacks {
+  /// Run once (on the value the drag starts at) when a drag begins.
+  pub start: Option<String>,
+  /// Run on every move; `None` means plain assignment of the moved value.
+  pub drag: Option<String>,
+  /// Run once (on the value the drag ends at) when a drag ends.
+  pub end: Option<String>,
+}
+
+/// Split a `Dynamic` write-back callback into its per-stage functions (see
+/// `DynamicCallbacks`). A `None` entry runs nothing at its stage, so a
+/// `None` move function leaves the variable where it is, while
+/// `Automatic` assigns the moved value as a bare `Dynamic[var]` would.
+pub fn split_dynamic_callbacks(callback: &str) -> DynamicCallbacks {
+  let single = || DynamicCallbacks {
+    drag: Some(callback.to_string()),
+    ..DynamicCallbacks::default()
+  };
+  let Ok(parsed) = crate::parse_to_expr(callback) else {
+    return single();
+  };
+  let Expr::List(items) = &parsed else {
+    return single();
+  };
+  let stage = |e: &Expr| match e {
+    Expr::Identifier(s) if s == "None" || s == "Automatic" => None,
+    other => Some(crate::syntax::expr_to_source_form(other)),
+  };
+  let drag = |e: &Expr| match e {
+    Expr::Identifier(s) if s == "Automatic" => None,
+    Expr::Identifier(s) if s == "None" => Some("Null &".to_string()),
+    other => Some(crate::syntax::expr_to_source_form(other)),
+  };
+  match &items[..] {
+    [f, fend] => DynamicCallbacks {
+      start: None,
+      drag: drag(f),
+      end: stage(fend),
+    },
+    [fstart, f, fend] => DynamicCallbacks {
+      start: stage(fstart),
+      drag: drag(f),
+      end: stage(fend),
+    },
+    _ => single(),
+  }
+}
+
 /// Apply a control's write-back callback to a candidate value: evaluates
 /// `(cb)[value]` under the current bindings (the callback usually assigns
 /// the control variable itself, possibly transformed or rejected), then
@@ -66442,6 +66495,10 @@ fn bound_bare_locator_to_picture(
   if !bare_locator_spec(spec) {
     return;
   }
+  // A body showing several pictures (a `Grid` of `Graphics`) drags the
+  // point over the picture its `Locator` is drawn in, not the first one.
+  let body = body
+    .map(|body| graphic_holding_locator(body, control.name()).unwrap_or(body));
   let Some(((x0, y0), (x1, y1))) = body.and_then(|body| {
     find_plot_range(body).or_else(|| drawn_plot_range(body, initial_bindings))
   }) else {
@@ -66465,6 +66522,46 @@ fn bound_bare_locator_to_picture(
       (*x_min, *x_max, *y_min, *y_max) = (x0, x1, y0, y1);
     }
     _ => {}
+  }
+}
+
+/// The innermost `Graphics[…]` inside `expr` that draws a `Locator` bound
+/// to `var` (`Locator[var]` or `Locator[Dynamic[var, …]]`), if any.
+fn graphic_holding_locator<'a>(expr: &'a Expr, var: &str) -> Option<&'a Expr> {
+  fn children(expr: &Expr) -> &[Expr] {
+    match expr {
+      Expr::FunctionCall { args, .. } => args,
+      Expr::List(items) => &items[..],
+      Expr::CompoundExpr(items) => &items[..],
+      _ => &[],
+    }
+  }
+  fn binds(expr: &Expr, var: &str) -> bool {
+    if let Expr::FunctionCall { name, args } = expr
+      && name == "Locator"
+    {
+      let target = match args.first() {
+        Some(Expr::FunctionCall { name, args: dargs }) if name == "Dynamic" => {
+          dargs.first()
+        }
+        other => other,
+      };
+      if matches!(target, Some(Expr::Identifier(v)) if v == var) {
+        return true;
+      }
+    }
+    children(expr).iter().any(|c| binds(c, var))
+  }
+  if !binds(expr, var) {
+    return None;
+  }
+  let inner = children(expr)
+    .iter()
+    .find_map(|c| graphic_holding_locator(c, var));
+  match (inner, expr) {
+    (Some(g), _) => Some(g),
+    (None, Expr::FunctionCall { name, .. }) if name == "Graphics" => Some(expr),
+    _ => None,
   }
 }
 
@@ -77552,6 +77649,53 @@ mod manipulate_dynamic_control_list_tests {
       }
       other => panic!("expected a Slider2D control, got {other:?}"),
     }
+  }
+
+  /// A hidden point dragged by a `Locator` drawn in the second picture of
+  /// a body `Grid` moves over that picture's range, not the first one's.
+  #[test]
+  fn body_locator_in_a_later_grid_picture_takes_that_pictures_range() {
+    let s = spec(
+      "Manipulate[Grid[{{Graphics[Point[{1, 1}], PlotRange -> {{0, 2}, \
+       {0, 2}}], Graphics[{Locator[Dynamic[q]]}, PlotRange -> {{-5, 30}, \
+       {10, 20}}]}}], {{q, {3, 12}}, ControlType -> None}]",
+    );
+    match s.controls.iter().find(|c| c.name() == "q") {
+      Some(ManipulateControl::Slider2D {
+        x_min,
+        x_max,
+        y_min,
+        y_max,
+        ..
+      }) => {
+        assert_eq!((*x_min, *x_max, *y_min, *y_max), (-5.0, 30.0, 10.0, 20.0));
+      }
+      other => panic!("expected a Slider2D control, got {other:?}"),
+    }
+  }
+
+  /// `Dynamic[v, {fstart, f, fend}]` and `Dynamic[v, {f, fend}]` name one
+  /// function per drag stage; `None` runs nothing at its stage and
+  /// `Automatic` moves by plain assignment.
+  #[test]
+  fn dynamic_callbacks_split_into_drag_stages() {
+    let three = split_dynamic_callbacks("{(a = #) &, (v = #) &, (b = #) &}");
+    assert_eq!(three.start.as_deref(), Some("(a = #1) & "));
+    assert_eq!(three.drag.as_deref(), Some("(v = #1) & "));
+    assert_eq!(three.end.as_deref(), Some("(b = #1) & "));
+
+    let two = split_dynamic_callbacks("{Automatic, (b = #) &}");
+    assert_eq!(two.start, None);
+    assert_eq!(two.drag, None);
+    assert_eq!(two.end.as_deref(), Some("(b = #1) & "));
+
+    let none_move = split_dynamic_callbacks("{None, None, (b = #) &}");
+    assert_eq!(none_move.start, None);
+    assert_eq!(none_move.drag.as_deref(), Some("Null &"));
+
+    let single = split_dynamic_callbacks("(v = Round[#]) &");
+    assert_eq!(single.drag.as_deref(), Some("(v = Round[#]) &"));
+    assert_eq!((single.start, single.end), (None, None));
   }
 
   /// `LocatorAutoCreate -> {min, max}` bounds how many points the list may
