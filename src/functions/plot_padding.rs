@@ -1459,6 +1459,22 @@ mod tests {
   }
 
   #[test]
+  fn greek_letters_have_their_own_widths() {
+    // Arial's widths, not the generic 1139/2048 em fallback.
+    assert!((char_width_em('ω') - 1599.0 / 2048.0).abs() < 1e-9);
+    assert!((char_width_em('ι') - 455.0 / 2048.0).abs() < 1e-9);
+    assert!((char_width_em('Ω') - 1531.0 / 2048.0).abs() < 1e-9);
+    assert!((char_width_em('π') - 1413.0 / 2048.0).abs() < 1e-9);
+    // The unassigned code point between `Ρ` and `Σ` keeps the fallback.
+    assert!((char_width_em('\u{03A2}') - 1139.0 / 2048.0).abs() < 1e-9);
+    // The letters Atkinson Hyperlegible Next carries use its own widths;
+    // the others fall back to Arial's.
+    assert!((atkinson_width_em('π') - 0.586).abs() < 1e-9);
+    assert!((atkinson_width_em('Δ') - 0.626).abs() < 1e-9);
+    assert!((atkinson_width_em('ω') - 1599.0 / 2048.0).abs() < 1e-9);
+  }
+
+  #[test]
   fn exported_text_extent_scales_sized_tspans() {
     let base = exported_text_extent("km", 10.0).1;
     let scripted = exported_text_extent(
