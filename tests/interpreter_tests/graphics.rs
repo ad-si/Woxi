@@ -735,6 +735,45 @@ mod graphics {
     }
 
     #[test]
+    fn show_pads_explicit_range_by_parametric_plot_padding() {
+      // A parametric curve is padded by `Scaled[0.05]` on every side, and
+      // `Show` with an explicit `PlotRange` keeps that padding.
+      clear_state();
+      assert_eq!(
+        interpret(
+          "PlotRangePadding /. Options[Show[ParametricPlot[{3 t, t^2}, \
+           {t, -1, 2}], PlotRange -> {{-60, 60}, {-80, 0}}]] /. \
+           Scaled[s_] :> Scaled[Round[s, 0.0001]]"
+        )
+        .unwrap(),
+        "{{Scaled[0.05], Scaled[0.05]}, {Scaled[0.05], Scaled[0.05]}}"
+      );
+      // Drawn at 500 x 300, the horizontal range -60..60 spans the middle
+      // 90% of the picture: a line along y = -40 from x = -60 to 60 starts
+      // 5% in from the left edge.
+      let svg = export_svg(
+        "Show[ParametricPlot[{t, -t}, {t, 0, 1}, Axes -> False], \
+         Graphics[Line[{{-60, -40}, {60, -40}}]], \
+         PlotRange -> {{-60, 60}, {-80, 0}}, AspectRatio -> 3/5, \
+         ImageSize -> 500]",
+      );
+      let points = |p: &str| -> Option<String> {
+        let start = p.find("points=\"")? + 8;
+        Some(p[start..start + p[start..].find('"')?].to_string())
+      };
+      let line = svg
+        .split("<polyline")
+        .filter_map(points)
+        .find(|pts| pts.split(' ').count() == 2)
+        .expect("the horizontal line");
+      let first_x: f64 = line.split(',').next().unwrap().parse().unwrap();
+      assert!(
+        (first_x / 500.0 - 0.05).abs() < 0.01,
+        "line starts at {first_x} of 500"
+      );
+    }
+
+    #[test]
     fn parametric_plot_curve_slots_resolved_per_sample() {
       // Each curve is written `{{fx, fy} /. FindRoot[…]}`: it only becomes a
       // coordinate pair once the parameter is numeric, so every slot must be
@@ -70601,9 +70640,9 @@ mod grid_text_in_graphics {
     // A symmetric range gives a square drawing area, however lopsided the
     // curve is: the plot's `PlotRangePadding` is kept under the explicit
     // range, so the tick labels at its ends need no padding.
-    // (wolframscript: 300 x 300 and 300 x 88; see conformance_gaps.md.)
+    // (wolframscript: 300 x 300 and 300 x 88.)
     assert_eq!(size("10"), (300, 300));
-    assert_eq!(size("{{-1, 3}, {0, 1}}"), (300, 90));
+    assert_eq!(size("{{-1, 3}, {0, 1}}"), (300, 88));
   }
 
   #[test]
