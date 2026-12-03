@@ -47,6 +47,18 @@ pub(crate) const MIN_POINT_RADIUS: f64 = 0.5;
 
 /// A named point size. `Small`/`Medium`/… name absolute sizes, like the
 /// named dash lengths do.
+/// The fraction `s` of a `Scaled[s]` size.
+pub(crate) fn scaled_fraction(expr: &Expr) -> Option<f64> {
+  match expr {
+    Expr::FunctionCall { name, args }
+      if name == "Scaled" && args.len() == 1 =>
+    {
+      expr_to_f64(&args[0])
+    }
+    _ => None,
+  }
+}
+
 pub(crate) fn symbolic_point_size(expr: &Expr) -> Option<f64> {
   let Expr::Identifier(s) = expr else {
     return None;
@@ -369,6 +381,9 @@ struct StyleState {
   halo: Option<Halo>, // Haloing[...] contrasting outline behind primitives
   drop_shadow: Option<DropShadow>, // DropShadowing[...] shadow behind primitives
   font_size: f64,
+  /// Width in pixels of the picture being drawn, which `FontSize ->
+  /// Scaled[s]` takes the fraction `s` of.
+  image_width: f64,
   font_weight: String,
   font_style: String,
   font_family: String, // empty string means SVG default
@@ -766,6 +781,7 @@ impl Default for StyleState {
       halo: None,
       drop_shadow: None,
       font_size: GRAPHICS_TEXT_FONT_SIZE,
+      image_width: DEFAULT_WIDTH as f64,
       font_weight: "normal".to_string(),
       font_style: "normal".to_string(),
       font_family: String::new(),
@@ -2975,9 +2991,13 @@ fn apply_directive(expr: &Expr, style: &mut StyleState) -> bool {
         true
       }
       "PointSize" if args.len() == 1 => {
+        // `PointSize[Scaled[d]]` is the same fraction of the picture's
+        // width that a bare `PointSize[d]` is.
         if let Some(s) = symbolic_point_size(&args[0]) {
           style.point_size = s;
-        } else if let Some(s) = expr_to_f64(&args[0]) {
+        } else if let Some(s) =
+          expr_to_f64(&args[0]).or_else(|| scaled_fraction(&args[0]))
+        {
           style.point_size = s;
         }
         true
@@ -3788,6 +3808,11 @@ fn apply_text_style_rule(
     "FontSize" => {
       if let Some(sz) = expr_to_f64(replacement) {
         style.font_size = sz;
+        return true;
+      }
+      // `FontSize -> Scaled[s]` is the fraction `s` of the picture's width.
+      if let Some(s) = scaled_fraction(replacement) {
+        style.font_size = s * style.image_width;
         return true;
       }
       // `FontSize -> Large` names its size instead of giving a number.
@@ -21220,7 +21245,10 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // are in force before any of the drawing's own. They act like a `Style`
   // wrapped round the whole drawing, so text directives (`BaseStyle -> 16`,
   // `FontSize -> 16`, `Bold`) reach its `Text` labels too.
-  let mut style = StyleState::default();
+  let mut style = StyleState {
+    image_width: svg_width as f64,
+    ..StyleState::default()
+  };
   for base in [&default_base_style, &base_style].into_iter().flatten() {
     for directive in
       style_directives_in_application_order(std::slice::from_ref(base))

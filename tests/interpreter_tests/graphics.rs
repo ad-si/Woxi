@@ -1236,6 +1236,23 @@ mod graphics {
       assert!(svg.contains("r=\"3.00\""), "{svg}");
     }
 
+    /// `PointSize[Scaled[d]]` is the same fraction of the graphic's width
+    /// as a bare `PointSize[d]`.
+    #[test]
+    fn point_size_scaled_matches_plain_fraction() {
+      for size in ["ImageSize -> 200", "ImageSize -> 450"] {
+        let draw = |d: &str| {
+          export_svg(&format!(
+            "Graphics[{{PointSize[{d}], Point[{{0, 0}}]}}, \
+             PlotRange -> {{{{0, 1}}, {{0, 1}}}}, {size}]"
+          ))
+        };
+        let scaled = draw("Scaled[0.06]");
+        assert_eq!(scaled, draw("0.06"), "{size}");
+        assert_ne!(scaled, draw("0.03"), "{size}");
+      }
+    }
+
     #[test]
     fn point_multi_vertex_colors() {
       let svg = export_svg(
@@ -5528,6 +5545,19 @@ mod graphics {
   }
 
   mod text_styles {
+    /// `FontSize -> Scaled[s]` sets a `Text` label at the fraction `s` of
+    /// the picture's width.
+    #[test]
+    fn font_size_scaled_is_fraction_of_image_width() {
+      for (width, size) in [(200, "20"), (450, "45")] {
+        let svg = export_svg(&format!(
+          "Graphics[Text[Style[\"Q\", FontSize -> Scaled[0.1]], {{0, 0}}], \
+           ImageSize -> {width}]"
+        ));
+        assert!(svg.contains(&format!("font-size=\"{size}\"")), "{svg}");
+      }
+    }
+
     /// `Style[label, SingleLetterItalics -> False]` keeps the one-letter
     /// symbols of a plot label upright — including those in the box code a
     /// string embeds — where the label's `TraditionalForm` would otherwise
