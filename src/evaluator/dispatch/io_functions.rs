@@ -5997,7 +5997,7 @@ fn is_inline_graphic(expr: &Expr) -> bool {
   match expr {
     Expr::Graphics { .. } | Expr::Image { .. } => true,
     Expr::FunctionCall { name, .. } if name == "Image3D" => {
-      crate::functions::image_ast::image3d_stack_projection(expr).is_some()
+      crate::functions::image_ast::image3d_is_renderable(expr)
     }
     Expr::FunctionCall { name, args }
       if (name == "Legended" || name == "Pane" || name == "Mouseover")
@@ -7439,40 +7439,78 @@ fn drawn_width(expr: &Expr) -> Option<f64> {
   (w > 0.0).then_some(w)
 }
 
-/// About how many characters a linear-syntax box shows: its text with the
-/// escapes, box heads, brackets, separators and quotes left out.
+/// About how many characters a linear-syntax box shows (see
+/// [`linear_syntax_shown_text`]).
 fn linear_syntax_shown_len(source: &str) -> usize {
+  linear_syntax_shown_text(source).chars().count().max(1)
+}
+
+/// The characters a linear-syntax box shows: the text of its quoted
+/// strings, and the bare text of its `\(…\)` groups, with the escapes, box
+/// heads, brackets, separators and the form a `FormBox` names
+/// (`TraditionalForm`) left out. A named character (`\[Alpha]`) shows as
+/// one glyph.
+fn linear_syntax_shown_text(source: &str) -> String {
   let chars: Vec<char> = source.chars().collect();
-  let mut n = 0;
+  let mut shown = String::new();
+  let mut quoted = false;
   let mut i = 0;
   while i < chars.len() {
     let c = chars[i];
-    if c == '\\' {
-      i += 2;
-      continue;
-    }
     // The private-use markers a string holds its escapes as.
     if ('\u{F700}'..='\u{F8FF}').contains(&c) {
       i += 1;
       continue;
     }
+    if c == '\\' {
+      match chars.get(i + 1) {
+        // `\[Name]` is one character.
+        Some('[') => {
+          let close = chars[i..].iter().position(|&ch| ch == ']');
+          shown.push('\u{25A1}');
+          i += close.map_or(2, |k| k + 1);
+        }
+        // An escaped quote or backslash inside a string shows itself.
+        Some(&e) if quoted && matches!(e, '"' | '\\') => {
+          shown.push(e);
+          i += 2;
+        }
+        // Box escapes (`\(`, `\*`, `\^`, …) show nothing.
+        _ => i += 2,
+      }
+      continue;
+    }
+    if c == '"' {
+      quoted = !quoted;
+      i += 1;
+      continue;
+    }
+    if quoted {
+      shown.push(c);
+      i += 1;
+      continue;
+    }
     if c.is_ascii_alphabetic() {
-      // A box head (`SubscriptBox[`) shows nothing.
+      // A box head (`SubscriptBox[`) or the form of a `FormBox` shows
+      // nothing.
       let start = i;
       while i < chars.len() && chars[i].is_ascii_alphanumeric() {
         i += 1;
       }
-      if chars.get(i) != Some(&'[') {
-        n += i - start;
+      let word: String = chars[start..i].iter().collect();
+      if chars.get(i) != Some(&'[')
+        && !matches!(word.as_str(), "TraditionalForm" | "StandardForm")
+      {
+        shown.push_str(&word);
       }
       continue;
     }
-    if !matches!(c, '[' | ']' | ',' | '"' | ' ') {
-      n += 1;
+    if !matches!(c, '[' | ']' | ',' | ' ' | '{' | '}') {
+      shown.push(c);
     }
     i += 1;
   }
-  n.max(1)
+  shown
 }
 
 /// A numeric `Pane` size component (`Expr::Integer`/`Expr::Real`). `None`
@@ -7854,6 +7892,19 @@ fn wrap_pane_text_at(
           u.width = px;
           continue;
         }
+        // An inline box (`\!\(…\)`) under `Text[…]` is as wide as the
+        // glyphs it shows in the proportional text face.
+        if proportional
+          && atoms[u.idx].is_none()
+          && u.text.chars().count() != u.cols
+        {
+          u.width = linear_syntax_shown_text(&u.text)
+            .chars()
+            .map(crate::functions::plot_padding::char_width_em)
+            .sum::<f64>()
+            * line_size;
+          continue;
+        }
         if proportional
           && atoms[u.idx].is_none()
           && u.text.chars().count() == u.cols
@@ -8055,13 +8106,41 @@ fn lines_as_flowed_row(lines: &Expr) -> Option<Expr> {
 /// each is drawn in the proportional text face it was measured in.
 fn text_display_lines(lines: &Expr) -> Expr {
   match lines {
-    // A styled `Row` of hard-broken lines (see `lines_as_flowed_row`) is
-    // one text: the `Text` goes around the style, where a `Text` display
-    // of a styled row is drawn in the text face.
+    // A `Style` around a `Column` of lines is pushed onto each line, so
+    // every line stays `Text[Style[line, …]]` as the source wrote it: a
+    // weight or slant set outside a `Text` is reset by it, so
+    // `Style[Column[{Text[…]}], Bold]` would draw the lines plain.
     Expr::FunctionCall { name, args }
       if name == "Style"
-        && matches!(args.first(), Some(Expr::FunctionCall { name, .. })
-          if name == "Row") =>
+        && args.len() >= 2
+        && matches!(args.first(), Some(Expr::FunctionCall { name, args: c })
+          if name == "Column" && matches!(c.first(), Some(Expr::List(_)))) =>
+    {
+      let Expr::FunctionCall { args: col, .. } = &args[0] else {
+        unreachable!()
+      };
+      let Expr::List(items) = &col[0] else {
+        unreachable!()
+      };
+      let styled: Vec<Expr> = items
+        .iter()
+        .map(|item| {
+          let mut style_args = vec![item.clone()];
+          style_args.extend(args[1..].iter().cloned());
+          text_display_lines(&call("Style", style_args))
+        })
+        .collect();
+      let mut col_args = vec![Expr::List(styled.into())];
+      col_args.extend(col[1..].iter().cloned());
+      call("Column", col_args)
+    }
+    // A styled line (a `Row` of hard-broken lines, see
+    // `lines_as_flowed_row`, or one piece of text) is one text: the `Text`
+    // goes around the style, so its weight and slant reach the text.
+    Expr::FunctionCall { name, args }
+      if name == "Style"
+        && !matches!(args.first(), Some(Expr::FunctionCall { name, .. })
+          if matches!(name.as_str(), "Column" | "TraditionalForm" | "Style")) =>
     {
       call1("Text", lines.clone())
     }
@@ -8541,7 +8620,7 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
   if let Some(merged) = traditional_style_merged(expr) {
     return expr_to_svg(&merged);
   }
-  // A volume is drawn as its flat projection.
+  // A volume is drawn as its perspective volume rendering.
   if matches!(expr, Expr::FunctionCall { name, .. } if name == "Image3D")
     && let Some(image) =
       crate::functions::image_ast::image3d_projection_image(expr)

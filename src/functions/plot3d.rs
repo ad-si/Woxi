@@ -2134,6 +2134,49 @@ fn mesh_segment(p0: Point3D, p1: Point3D, camera: &Camera) -> MeshLine {
   }
 }
 
+/// The parts of `lines` (in the normalized box) inside `bounds`: a segment
+/// crossing a face is cut there, one wholly outside is dropped. A cut
+/// segment keeps its stroke and the depth pull it was given.
+fn clip_mesh_lines_to_box(
+  lines: Vec<MeshLine>,
+  bounds: &[(f64, f64); 3],
+  camera: &Camera,
+) -> Vec<MeshLine> {
+  let mid = |a: Point3D, b: Point3D| Point3D {
+    x: f64::midpoint(a.x, b.x),
+    y: f64::midpoint(a.y, b.y),
+    z: f64::midpoint(a.z, b.z),
+  };
+  lines
+    .into_iter()
+    .filter_map(|line| {
+      let [a, b] = line.endpoints;
+      if point_in_box(&a, bounds) && point_in_box(&b, bounds) {
+        return Some(line);
+      }
+      let v = [b.x - a.x, b.y - a.y, b.z - a.z];
+      let (lo, hi) = clip_line_to_box([a.x, a.y, a.z], v, bounds, 0.0)?;
+      let hi = hi.min(1.0);
+      if lo >= hi {
+        return None;
+      }
+      let at = |t: f64| Point3D {
+        x: a.x + t * v[0],
+        y: a.y + t * v[1],
+        z: a.z + t * v[2],
+      };
+      let (p0, p1) = (at(lo), at(hi));
+      let pull = depth(mid(a, b), camera) - line.depth;
+      Some(MeshLine {
+        endpoints: [p0, p1],
+        projected: [project(p0, camera), project(p1, camera)],
+        depth: depth(mid(p0, p1), camera) - pull,
+        ..line
+      })
+    })
+    .collect()
+}
+
 /// A [`mesh_segment`] stroked as `style` gives it (its color, opacity and
 /// thickness), falling back to `default` for what it leaves out.
 /// The width a surface's `BoundaryStyle` outline is drawn at unless the
@@ -3280,6 +3323,10 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut mesh_functions: Option<Vec<Expr>> = None;
   let mut mesh_style: Option<StyleState3D> = None;
   let mut mesh_style_expr: Option<Expr> = None;
+  // `MeshStyle -> {s1, s2}`: the lines of the first and of the second mesh
+  // function (constant x and constant y by default) each in their own
+  // style, cycled over the mesh functions. Empty without such a list.
+  let mut mesh_family_styles: Vec<(Expr, StyleState3D)> = Vec::new();
   let mut mesh_shading: Option<Expr> = None;
   let mut region_function: Option<Expr> = None;
   // `Filling -> Bottom | Top | Axis | z`: the height the surface is filled
@@ -3343,6 +3390,19 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         Expr::Identifier(name) if name == "MeshStyle" => {
           mesh_style = parse_plot_style_3d(replacement, 1).into_iter().next();
           mesh_style_expr = evaluate_expr_to_expr(replacement).ok();
+          let families = plot_style_items(replacement, 2);
+          mesh_family_styles = if families.len() > 1 {
+            families
+              .into_iter()
+              .map(|item| {
+                let mut style = StyleState3D::default();
+                apply_3d_directive(&item, &mut style);
+                (item, style)
+              })
+              .collect()
+          } else {
+            Vec::new()
+          };
         }
         Expr::Identifier(name) if name == "MeshShading" => {
           mesh_shading = evaluate_expr_to_expr(replacement).ok();
@@ -3520,10 +3580,14 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     grids.push(grid);
   }
 
+  // The `RegionFunction`, prepared once for all the points it tests.
+  let region_test = region_function
+    .as_ref()
+    .map(crate::functions::field_plot::RegionTest::new);
   // A `RegionFunction` leaves out the samples it rejects: the vertical
   // range is that of what remains, and the default mesh skips them too.
   let region_masks: Option<Vec<Vec<Vec<bool>>>> =
-    region_function.as_ref().map(|rf| {
+    region_test.as_ref().map(|rf| {
       grids
         .iter()
         .map(|grid| {
@@ -3533,8 +3597,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
                 .map(|j| {
                   let z = grid[i][j];
                   z.is_finite()
-                    && crate::functions::field_plot::region_allows(
-                      rf,
+                    && rf.allows(
                       x_min + i as f64 * x_step,
                       y_min + j as f64 * y_step,
                       z,
@@ -3802,9 +3865,9 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
               .map(|z| [x, y, z])
           };
           let inside = |p: &[f64; 3]| {
-            region_function.as_ref().is_none_or(|rf| {
-              crate::functions::field_plot::region_allows(rf, p[0], p[1], p[2])
-            })
+            region_test
+              .as_ref()
+              .is_none_or(|rf| rf.allows(p[0], p[1], p[2]))
           };
           let mut clipped: Vec<Expr> = Vec::new();
           for i in 0..grid_n {
@@ -4018,8 +4081,10 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // The pieces of the domain's outer edge the surface runs along.
   let mut edge_segments: Vec<[[f64; 3]; 2]> = Vec::new();
   // Each contour segment remembers the style of the level it belongs to,
-  // an index into `level_styles` (`None` for an unstyled level).
-  let mut contour_segments: Vec<([[f64; 3]; 2], Option<usize>)> = Vec::new();
+  // an index into `level_styles` (`None` for an unstyled level), and the
+  // index of its mesh function.
+  let mut contour_segments: Vec<([[f64; 3]; 2], Option<usize>, usize)> =
+    Vec::new();
   let mut level_styles: Vec<Expr> = Vec::new();
 
   for (surface_idx, grid) in grids.iter().enumerate() {
@@ -4033,9 +4098,9 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .map(|z| [x, y, z])
     };
     let inside = |p: &[f64; 3]| {
-      region_function.as_ref().is_none_or(|rf| {
-        crate::functions::field_plot::region_allows(rf, p[0], p[1], p[2])
-      })
+      region_test
+        .as_ref()
+        .is_none_or(|rf| rf.allows(p[0], p[1], p[2]))
     };
     let vertex = |i: usize, j: usize| -> Option<[f64; 3]> {
       let z = grid[i][j];
@@ -4311,7 +4376,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
                     + (ends[0][1] - ends[1][1]).powi(2))
                   .sqrt();
                   if len > 0.0 {
-                    contour_segments.push(([ends[0], ends[1]], level_style));
+                    contour_segments.push(([ends[0], ends[1]], level_style, k));
                   }
                 }
               }
@@ -4482,7 +4547,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // region's edge, where the surface was cut, instead of stopping at
       // the last sample inside it.
       if let (Some(masks), Some(rf), MeshMode::Default) =
-        (&region_masks, &region_function, mesh_mode)
+        (&region_masks, &region_test, mesh_mode)
       {
         let mask = &masks[surface_idx];
         let compiled = crate::functions::plot::PlotBody2::new(
@@ -4496,9 +4561,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             .filter(|z| z.is_finite())
             .map(|z| [x, y, z])
         };
-        let inside = |p: &[f64; 3]| {
-          crate::functions::field_plot::region_allows(rf, p[0], p[1], p[2])
-        };
+        let inside = |p: &[f64; 3]| rf.allows(p[0], p[1], p[2]);
         let raw = &grids[surface_idx];
         let point = |i: usize, j: usize| [grid_x(i), grid_y(j), raw[i][j]];
         let mut edges: Vec<((usize, usize), (usize, usize))> = Vec::new();
@@ -4528,23 +4591,34 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       all_mesh_lines.extend(lines);
     }
   }
-  // A level's own style is laid over `MeshStyle`.
-  let level_render_styles: Vec<StyleState3D> = level_styles
-    .iter()
-    .map(|st| {
-      let mut style = mesh_style.clone().unwrap_or_default();
-      apply_3d_directive(st, &mut style);
+  // The `MeshStyle` of mesh function `k`: its own entry of a
+  // per-function list, else the one style given for all of them.
+  let family_style = |k: usize| -> Option<&StyleState3D> {
+    if mesh_family_styles.is_empty() {
+      mesh_style.as_ref()
+    } else {
+      Some(&mesh_family_styles[k % mesh_family_styles.len()].1)
+    }
+  };
+  let family_expr = |k: usize| -> Option<Expr> {
+    if mesh_family_styles.is_empty() {
+      mesh_style_expr.clone()
+    } else {
+      Some(mesh_family_styles[k % mesh_family_styles.len()].0.clone())
+    }
+  };
+  for ([a, b], level_style, k) in &contour_segments {
+    // A level's own style is laid over the function's `MeshStyle`.
+    let level_render_style = level_style.map(|l| {
+      let mut style = family_style(*k).cloned().unwrap_or_default();
+      apply_3d_directive(&level_styles[l], &mut style);
       style
-    })
-    .collect();
-  for ([a, b], level_style) in &contour_segments {
+    });
     all_mesh_lines.push(styled_mesh_segment(
       to_box(*a),
       to_box(*b),
       &camera,
-      level_style
-        .map(|k| &level_render_styles[k])
-        .or(mesh_style.as_ref()),
+      level_render_style.as_ref().or(family_style(*k)),
       ("#000000a0", 0.5),
     ));
   }
@@ -4557,17 +4631,31 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let point = |p: &[f64; 3]| {
       Expr::List(p.iter().map(|&c| Expr::Real(c)).collect::<Vec<_>>().into())
     };
-    let mut groups: Vec<(Option<usize>, Vec<Expr>)> = Vec::new();
-    for ([a, b], level_style) in &contour_segments {
+    // Segments grouped by their level's style and, under a per-function
+    // `MeshStyle`, by their mesh function.
+    let family_key = |k: usize| {
+      if mesh_family_styles.is_empty() {
+        0
+      } else {
+        k % mesh_family_styles.len()
+      }
+    };
+    let mut groups: Vec<(Option<usize>, usize, Vec<Expr>)> = Vec::new();
+    for ([a, b], level_style, k) in &contour_segments {
       let segment = Expr::List(vec![point(a), point(b)].into());
-      match groups.iter_mut().find(|(k, _)| k == level_style) {
-        Some((_, segments)) => segments.push(segment),
-        None => groups.push((*level_style, vec![segment])),
+      let family = family_key(*k);
+      match groups
+        .iter_mut()
+        .find(|(l, f, _)| l == level_style && *f == family)
+      {
+        Some((_, _, segments)) => segments.push(segment),
+        None => groups.push((*level_style, family, vec![segment])),
       }
     }
     let mesh: Vec<Expr> = groups
       .into_iter()
-      .map(|(level_style, segments)| {
+      .map(|(level_style, family, segments)| {
+        let mesh_style_expr = family_expr(family);
         // The render's default: translucent black, unless `MeshStyle` or
         // the level's own style replaces it.
         let mut group = vec![call1("AbsoluteThickness", Expr::Real(0.5))];
@@ -4578,7 +4666,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             vec![Expr::Real(0.0), Expr::Real(0.0), Expr::Real(0.0)],
           ));
         }
-        group.extend(mesh_style_expr.clone());
+        group.extend(mesh_style_expr);
         group.extend(level_style.map(|k| level_styles[k].clone()));
         group.push(call1("Line", Expr::List(segments.into())));
         Expr::List(group.into())
@@ -4897,6 +4985,19 @@ fn generate_svg(
       _ => None,
     })
     .unwrap_or([None, None, None]);
+  // `AxesEdge` picks the box edge of each axis, as in `Graphics3D`.
+  let axes_edge = options.iter().rev().find_map(|option| match option {
+    Expr::Rule {
+      pattern,
+      replacement,
+    } if matches!(&**pattern, Expr::Identifier(name) if name == "AxesEdge") => {
+      parse_axes_edge(
+        &evaluate_expr_to_expr(replacement)
+          .unwrap_or_else(|_| (**replacement).clone()),
+      )
+    }
+    _ => None,
+  });
   let look = AxesLook::from_options(options);
   // The frame is fitted to the axes exactly as they are drawn below — the
   // same ticks and label size — so wide or large tick labels stay inside.
@@ -4915,7 +5016,7 @@ fn generate_svg(
         axes_labels,
         &ticks,
         None,
-        None,
+        axes_edge.as_ref(),
         &look,
       )
     })
@@ -5328,7 +5429,7 @@ fn generate_svg(
       axes_labels,
       &ticks,
       None,
-      None,
+      axes_edge.as_ref(),
       &look,
     );
   }
@@ -12369,9 +12470,14 @@ fn collect_3d_primitives_styled(
         "Polygon" | "Triangle" if !args.is_empty() => {
           if let Some(pts) = parse_point3d_list(&args[0]) {
             let mut style = style.clone();
+            // One coordinate per vertex is needed; surplus trailing
+            // coordinates are ignored, as in 2D.
             style.texture_coords = parse_texture_coords3d(&args[1..])
-              .filter(|c| c.len() == pts.len())
-              .map(std::sync::Arc::new);
+              .filter(|c| c.len() >= pts.len())
+              .map(|mut c| {
+                c.truncate(pts.len());
+                std::sync::Arc::new(c)
+              });
             let palette = complex_vertex_colors(&args[1..]);
             if let Some((_, Some(alpha))) = &palette {
               style.opacity *= alpha;
@@ -22418,6 +22524,8 @@ pub fn revolution_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // The horizontal extents a full `PlotRange -> {{x…}, {y…}, {z…}}` pins.
   let mut x_clip: Option<(f64, f64)> = None;
   let mut y_clip: Option<(f64, f64)> = None;
+  // `PlotRange -> All` keeps the outlying heights the automatic range drops.
+  let mut keep_z_outliers = false;
   let mut box_ratios_explicit: Option<[f64; 3]> = None;
   let mut plot_style: Option<Expr> = None;
   let mut axis: [f64; 3] = [0.0, 0.0, 1.0];
@@ -22466,6 +22574,7 @@ pub fn revolution_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           }
         }
         Expr::Identifier(name) if name == "PlotRange" => {
+          keep_z_outliers = plot_range_keeps_z_outliers(replacement);
           // A single number `s` is the cube `[-s, s]` on every axis.
           if let Some(s) = try_eval_to_f64(&evaluate_expr_to_expr(replacement)?)
             && s > 0.0
@@ -22676,6 +22785,18 @@ pub fn revolution_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "RevolutionPlot3D: function produced no finite values in the given range"
         .into(),
     ));
+  }
+
+  // The automatic vertical range drops outlying heights, as WL's does: a
+  // profile with a pole (`-1/t` at `t = 0`) is cut off instead of
+  // stretching the box down to its deepest sample.
+  if z_clip.is_none() && !keep_z_outliers {
+    let heights = grids.iter().flatten().flatten().flatten().map(|p| p.z);
+    if let Some(range) =
+      crate::functions::plot::list_value_extent(heights, false)
+    {
+      (global_z_min, global_z_max) = range;
+    }
   }
 
   let (z_lo, z_hi) = z_clip.unwrap_or((global_z_min, global_z_max));
@@ -31033,64 +31154,93 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .flatten()
     };
 
-    // One triangle `(a, b, c)` of the cell `(i, j)`.
+    // One triangle `(a, b, c)` of the cell `(i, j)`. An explicit
+    // `PlotRange` cuts it at the faces of the box it pins, leaving the
+    // surface open there, as `Graphics3D` clips its polygons.
     let mut push_triangle = |a: (f64, f64, f64),
                              b: (f64, f64, f64),
                              c: (f64, f64, f64),
                              (i, j): (usize, usize),
                              band: Option<usize>| {
-      let v0 = normalize(a);
-      let v1 = normalize(b);
-      let v2 = normalize(c);
-      // A `ColorFunction` color is lit like WL's, under neutral
-      // lights; a `MeshShading` color like a `PlotStyle` one.
-      let cf_style = facet_colors[surface_idx][i][j].map(|c| StyleState3D {
-        color: Some(c),
-        ..StyleState3D::default()
-      });
-      let shaded_style = mesh_facet_color(a, b, c, band).map(|c| {
-        let mut st = style.cloned().unwrap_or_default();
-        st.color = Some(c);
-        st
-      });
-      let normal = triangle_normal(v0, v1, v2);
-      let (color, opacity) = shade_facet(
-        SurfaceDefault::Theme(surface_idx),
-        cf_style.as_ref(),
-        shaded_style.as_ref().or(style),
-        normal,
-        tri_center(v0, v1, v2),
-        &scene,
-      );
-      facets.push(SmoothFacet {
-        index: all_triangles.len(),
-        world: [v0, v1, v2],
-        style: cf_style,
-        plot_style: shaded_style.or_else(|| style.cloned()),
-      });
-      all_worlds.push([v0, v1, v2]);
-      let center = Point3D {
-        x: (v0.x + v1.x + v2.x) / 3.0,
-        y: (v0.y + v1.y + v2.y) / 3.0,
-        z: (v0.z + v1.z + v2.z) / 3.0,
+      let inside = |p: &(f64, f64, f64)| match &plot_range {
+        Some(bounds) => point_in_box(
+          &Point3D {
+            x: p.0,
+            y: p.1,
+            z: p.2,
+          },
+          bounds,
+        ),
+        None => true,
       };
-      all_triangles.push(Triangle {
-        boundary: [true; 3],
-        edge_color: None,
-        edge_opacity: 1.0,
-        edge_width: None,
-        edge_dashing: None,
-        projected: [
-          project(v0, &camera),
-          project(v1, &camera),
-          project(v2, &camera),
-        ],
-        depth: depth(center, &camera),
-        color,
-        opacity,
-        texture: None,
-        vertex_colors: None,
-      });
+      let pieces: Vec<[(f64, f64, f64); 3]> = match &plot_range {
+        Some(bounds) if ![a, b, c].iter().all(inside) => {
+          let pt = |p: (f64, f64, f64)| Point3D {
+            x: p.0,
+            y: p.1,
+            z: p.2,
+          };
+          clip_triangles_to_box(&[(pt(a), pt(b), pt(c))], bounds)
+            .into_iter()
+            .map(|(p, q, r)| [p, q, r].map(|v| (v.x, v.y, v.z)))
+            .collect()
+        }
+        _ => vec![[a, b, c]],
+      };
+      for [a, b, c] in pieces {
+        let v0 = normalize(a);
+        let v1 = normalize(b);
+        let v2 = normalize(c);
+        // A `ColorFunction` color is lit like WL's, under neutral
+        // lights; a `MeshShading` color like a `PlotStyle` one.
+        let cf_style = facet_colors[surface_idx][i][j].map(|c| StyleState3D {
+          color: Some(c),
+          ..StyleState3D::default()
+        });
+        let shaded_style = mesh_facet_color(a, b, c, band).map(|c| {
+          let mut st = style.cloned().unwrap_or_default();
+          st.color = Some(c);
+          st
+        });
+        let normal = triangle_normal(v0, v1, v2);
+        let (color, opacity) = shade_facet(
+          SurfaceDefault::Theme(surface_idx),
+          cf_style.as_ref(),
+          shaded_style.as_ref().or(style),
+          normal,
+          tri_center(v0, v1, v2),
+          &scene,
+        );
+        facets.push(SmoothFacet {
+          index: all_triangles.len(),
+          world: [v0, v1, v2],
+          style: cf_style,
+          plot_style: shaded_style.or_else(|| style.cloned()),
+        });
+        all_worlds.push([v0, v1, v2]);
+        let center = Point3D {
+          x: (v0.x + v1.x + v2.x) / 3.0,
+          y: (v0.y + v1.y + v2.y) / 3.0,
+          z: (v0.z + v1.z + v2.z) / 3.0,
+        };
+        all_triangles.push(Triangle {
+          boundary: [true; 3],
+          edge_color: None,
+          edge_opacity: 1.0,
+          edge_width: None,
+          edge_dashing: None,
+          projected: [
+            project(v0, &camera),
+            project(v1, &camera),
+            project(v2, &camera),
+          ],
+          depth: depth(center, &camera),
+          color,
+          opacity,
+          texture: None,
+          vertex_colors: None,
+        });
+      }
     };
 
     for i in 0..grid_u {
@@ -31155,7 +31305,9 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     );
   }
 
-  if all_triangles.is_empty() {
+  // A surface an explicit `PlotRange` cuts away entirely still leaves its
+  // box and axes, as an empty `Graphics3D` with that range does.
+  if all_triangles.is_empty() && plot_range.is_none() {
     return Err(InterpreterError::EvaluationError(
       "ParametricPlot3D: parametric function produced no finite values".into(),
     ));
@@ -31228,6 +31380,22 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         ));
       }
     }
+  }
+
+  // The mesh and the outline stop at the faces of the box an explicit
+  // `PlotRange` pins, where the surface itself is cut open.
+  if let Some(bounds) = plot_range {
+    let to_box =
+      |v: f64, lo: f64, r: f64, half: f64| ((v - lo) / r) * 2.0 * half - half;
+    let mins = [gx_min, gy_min, gz_min];
+    let spans = [rx, ry, rz];
+    let normalized: [(f64, f64); 3] = std::array::from_fn(|k| {
+      (
+        to_box(bounds[k].0, mins[k], spans[k], box_ratios[k]),
+        to_box(bounds[k].1, mins[k], spans[k], box_ratios[k]),
+      )
+    });
+    mesh_lines = clip_mesh_lines_to_box(mesh_lines, &normalized, &camera);
   }
 
   // A surface passing through itself (a Klein bottle) has facets that no

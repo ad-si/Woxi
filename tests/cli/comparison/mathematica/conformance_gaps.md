@@ -5571,6 +5571,15 @@ evaluate) come back unevaluated in both, but wolframscript also prints
 symbol (`EdgeList[x]`) is silent in both. Woxi has no `::graph` message for
 any graph function.
 
+### `CayleyGraph` edge colors past the second generator (unverified)
+
+`CayleyGraph` colors each generator's edges: the first in `ColorData[97]`'s
+blue, the second in olive green (`RGBColor[0.513, 0.625, 0.115]`), both taken
+from a wolframscript rendering of two-generator groups (drawn at the default
+edge opacity of 0.7). Woxi gives a third and later generator the remaining
+`ColorData[97]` colors (orange, red, purple, …); those were not compared with
+wolframscript, and neither was the exact `EdgeStyle` value of the graph.
+
 ### `RealDigits` in a non-integer base stays unevaluated
 
 `RealDigits[1/7, 2.5]` lists 39 digits of the greedy expansion in base 2.5 in
@@ -6909,6 +6918,9 @@ point positions, counts, colors and radii, except for:
   being split.
 - `ListPlot[…, Joined -> True, Mesh -> Full]` draws each data point twice in
   Wolfram (16 points for 8 data), once in Woxi. The picture is the same.
+- A `Mesh -> All` point where a curve is cut off at the plot range's edge is
+  clipped to the plot area in Wolfram, so only its inner half shows. Woxi
+  draws the whole dot.
 - A list plot's dot `PointSize` is a fraction of the plot area's width in
   Wolfram (about 340 pt of a 360 pt image, depending on the tick labels).
   Woxi uses the image width, so dots, and list-plot mesh points with them,
@@ -7144,13 +7156,16 @@ lie on the circle only to about `5e-5` for the same reason.
 
 ## Images
 
-### `Image3D` has no volume rendering
+### `Image3D` volume rendering is an approximation
 
-Wolfram draws an `Image3D` as a translucent volume in a 3-D box. Woxi
-computes with it (`ImageAdd`, `ImageAdjust`, `Threshold`, `GaussianFilter`,
-`ImageTake`, …) but displays it as its `Image3D[…]` expression, so a
-notebook that shows one (TheLayoutOfTheCenterOfYerevanArmenia) prints the
-voxel array instead of a picture.
+Wolfram draws an `Image3D` as a translucent volume in a 3-D box. Woxi's
+visual hosts ray-cast the voxels in perspective from the default
+`ViewPoint` onto a canvas of the `ImageSize`, every voxel absorbing a
+faint gray haze and bright voxels glowing in their own color. The
+transfer function, the axis orientation of slices/rows/columns, the
+padding and the lighting are Woxi's own, so the picture resembles but
+does not match Wolfram's; options such as `ViewPoint`, `ColorFunction`
+and `Boxed` are ignored. The CLI still prints the `Image3D[…]` expression.
 
 ### `ImageEffect[img, {"Comics", {t1, t2}}]` and `ListDeconvolve` are unimplemented
 
@@ -8759,6 +8774,15 @@ equidistant); the rhombic icosahedron's `Inradius` is too. `"NetFaces"` returns
 a `GraphicsComplex` over de-duplicated 2D points (the shape a Demonstration
 indexing `p[[1, #]] & /@ p[[2, 1]]` expects) — inferred from that usage, not
 checked directly.
+
+### `PolyhedronData` nets of Archimedean solids are laid out differently
+
+Wolfram ships a curated, compact `"NetFaces"` layout for each Archimedean
+solid (e.g. the icosidodecahedron's net is two rows of pentagons fringed by
+triangles; the truncated icosahedron's is a staircase of hexagon rows).
+Woxi has no such data for them and unfolds the solid along a breadth-first
+spanning tree of its face adjacency graph instead, which gives a valid net
+with the same faces but a different, star-shaped arrangement.
 
 ### `PolyhedronData` nets of the two dodecahedra are reconstructed, not verified
 
@@ -10763,6 +10787,11 @@ Found by the visual Graphics-Tests comparison; not fixed yet.
   space before each comma, uses non-stretchy braces and tighter boxes.
 - `Inset` of a nested `Graphics` with `Text`: the inner text does not scale
   with the inset.
+- `Inset[Graphics[{PointSize[0.1], Point[{1, 0}]}]]` with no size draws the
+  inset picture at the default 360-point width, so its point is about 1.7×
+  the diameter of the one in a wolframscript snapshot of the same picture
+  inside a 300-point-wide `PolarPlot`. WL's natural size for a sizeless
+  inset `Graphics` is not decoded.
 - `GraphicsGrid[{{g, plot}}]` where `g = Graphics[{Inset[photo, c], …},
   PlotRange -> {{1, 34}, {-32, 1}}, ImageSize -> 250]` and `photo` is a
   250 x 250 `Graphics[Raster[…], ImageSize -> 250]`: the notebook front end
@@ -10997,6 +11026,12 @@ a unit sphere's by 0.5, as in wolframscript. What still differs:
   `BoxRatios -> {2, 2, 1/GoldenRatio}` as wolframscript does, but keeps the
   x/y ratio 1 for a partial sweep (wolframscript: `{2, 1, …}` for
   `θ ∈ [0, π]`).
+- RevolutionPlot3D drops outlying heights from its automatic vertical range
+  with WL's quantile rule (as Plot3D does), but takes the quantiles over its
+  uniform sampling grid, so the cut-off height of a profile with a pole
+  (`-1/t` on `{t, 0, 4}`: about `-3.03`) differs slightly from
+  wolframscript's adaptively sampled one. Heights beyond the range are
+  flattened onto the box face instead of cut away.
 - DensityPlot3D's default `OpacityFunction` (mid values transparent) is
   not reproduced: the voxels stay near opaque.
 - DensityPlot3D (a `Raster3D`) draws its voxels as sharp-edged translucent
@@ -12122,6 +12157,20 @@ square about a third of the image high, larger than both the 0.07 square
 (Woxi's) and a width-relative size would give, so the plot range Combinatorica
 picks for a single vertex probably differs. No wolframscript was available to
 measure these.
+
+## `Mesh -> All` on scattered list-plot data (unverified)
+
+```wolfram
+ListDensityPlot[{{0, 0, 1}, {1, 0, 2}, {0.3, 0.8, 3}, {1, 1, 4}}, Mesh -> All]
+```
+
+For matrix data, `ListDensityPlot` and `ListContourPlot` draw `Mesh -> All`
+as the edges of the interpolation triangles (every data row and column plus
+each cell's lower-left to upper-right diagonal) and `Mesh -> Full` as the
+lines through the data only. For `{x, y, z}` triples that do not lie on a
+grid, WL draws the edges of their Delaunay triangulation; Woxi still draws
+ten evenly spaced lines per axis there. No wolframscript was available to
+check the exact line styling.
 
 ## Lighting of a `RegionPlot3D` box face re-drawn from its `GraphicsComplex` (unverified)
 

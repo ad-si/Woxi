@@ -3547,6 +3547,14 @@ fn negate_real_number(e: &Expr) -> Option<Expr> {
     }),
     Expr::Real(f) => Some(Expr::Real(-f)),
     Expr::BigInteger(n) => Some(Expr::BigInteger(-n.clone())),
+    // An arbitrary-precision real keeps its precision: `-1.6`20` → `1.6`20`.
+    Expr::BigFloat(digits, prec) => Some(Expr::BigFloat(
+      match digits.strip_prefix('-') {
+        Some(abs) => abs.to_string(),
+        None => format!("-{digits}"),
+      },
+      *prec,
+    )),
     Expr::FunctionCall { name, args }
       if name == "Rational" && args.len() == 2 =>
     {
@@ -3566,6 +3574,7 @@ fn positive_of_negative_number(e: &Expr) -> Option<Expr> {
     Expr::Integer(n) => *n < 0,
     Expr::Real(f) => *f < 0.0,
     Expr::BigInteger(n) => n.sign() == Sign::Minus,
+    Expr::BigFloat(digits, _) => digits.starts_with('-'),
     Expr::FunctionCall { name, args }
       if name == "Rational" && args.len() == 2 =>
     {
@@ -4138,7 +4147,26 @@ fn number_display_form_box(name: &str, args: &[Expr]) -> Option<Expr> {
     ));
   }
   if let Expr::List(items) = first {
-    let inner_boxes = number_display_list_boxes(items, &parts_for)?;
+    // Each element is set the way the form sets that number on its own,
+    // display options (`ExponentFunction`, `NumberPadding`, …) included.
+    let elem_box = |v: &Expr| -> Option<Expr> {
+      if let Some((mantissa, exp)) = parts_for(v) {
+        return Some(number_display_inner_box(
+          scientific_value_box(&mantissa, exp),
+          v,
+        ));
+      }
+      let mut probe = vec![v.clone()];
+      probe.extend(args[1..].iter().cloned());
+      match &option_number_form_box(name, &probe)? {
+        Expr::FunctionCall {
+          name: tag,
+          args: inner,
+        } if tag == "TagBox" && !inner.is_empty() => Some(inner[0].clone()),
+        _ => None,
+      }
+    };
+    let inner_boxes = number_display_list_boxes(items, &elem_box)?;
     return Some(wrap_list_number_display_box(inner_boxes, name, &args[1..]));
   }
   // An exact rational is left as it is by the number-display forms
@@ -4299,21 +4327,15 @@ fn symbolic_number_display_box(name: &str, args: &[Expr]) -> Option<Expr> {
 /// through the number form like a flat list does.
 fn number_display_list_boxes(
   items: &[Expr],
-  parts_for: &dyn Fn(&Expr) -> Option<(String, Option<i64>)>,
+  elem_box: &dyn Fn(&Expr) -> Option<Expr>,
 ) -> Option<Vec<Expr>> {
   items
     .iter()
     .map(|v| {
       if let Expr::List(sub) = v {
-        return Some(braced_row_box(number_display_list_boxes(
-          sub, parts_for,
-        )?));
+        return Some(braced_row_box(number_display_list_boxes(sub, elem_box)?));
       }
-      let (mantissa, exp) = parts_for(v)?;
-      Some(number_display_inner_box(
-        scientific_value_box(&mantissa, exp),
-        v,
-      ))
+      elem_box(v)
     })
     .collect()
 }

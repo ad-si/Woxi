@@ -47,6 +47,18 @@ pub(crate) const MIN_POINT_RADIUS: f64 = 0.5;
 
 /// A named point size. `Small`/`Medium`/… name absolute sizes, like the
 /// named dash lengths do.
+/// The fraction `s` of a `Scaled[s]` size.
+pub(crate) fn scaled_fraction(expr: &Expr) -> Option<f64> {
+  match expr {
+    Expr::FunctionCall { name, args }
+      if name == "Scaled" && args.len() == 1 =>
+    {
+      expr_to_f64(&args[0])
+    }
+    _ => None,
+  }
+}
+
 pub(crate) fn symbolic_point_size(expr: &Expr) -> Option<f64> {
   let Expr::Identifier(s) = expr else {
     return None;
@@ -369,6 +381,9 @@ struct StyleState {
   halo: Option<Halo>, // Haloing[...] contrasting outline behind primitives
   drop_shadow: Option<DropShadow>, // DropShadowing[...] shadow behind primitives
   font_size: f64,
+  /// Width in pixels of the picture being drawn, which `FontSize ->
+  /// Scaled[s]` takes the fraction `s` of.
+  image_width: f64,
   font_weight: String,
   font_style: String,
   font_family: String, // empty string means SVG default
@@ -766,6 +781,7 @@ impl Default for StyleState {
       halo: None,
       drop_shadow: None,
       font_size: GRAPHICS_TEXT_FONT_SIZE,
+      image_width: DEFAULT_WIDTH as f64,
       font_weight: "normal".to_string(),
       font_style: "normal".to_string(),
       font_family: String::new(),
@@ -2975,9 +2991,13 @@ fn apply_directive(expr: &Expr, style: &mut StyleState) -> bool {
         true
       }
       "PointSize" if args.len() == 1 => {
+        // `PointSize[Scaled[d]]` is the same fraction of the picture's
+        // width that a bare `PointSize[d]` is.
         if let Some(s) = symbolic_point_size(&args[0]) {
           style.point_size = s;
-        } else if let Some(s) = expr_to_f64(&args[0]) {
+        } else if let Some(s) =
+          expr_to_f64(&args[0]).or_else(|| scaled_fraction(&args[0]))
+        {
           style.point_size = s;
         }
         true
@@ -3788,6 +3808,11 @@ fn apply_text_style_rule(
     "FontSize" => {
       if let Some(sz) = expr_to_f64(replacement) {
         style.font_size = sz;
+        return true;
+      }
+      // `FontSize -> Scaled[s]` is the fraction `s` of the picture's width.
+      if let Some(s) = scaled_fraction(replacement) {
+        style.font_size = s * style.image_width;
         return true;
       }
       // `FontSize -> Large` names its size instead of giving a number.
@@ -16812,6 +16837,25 @@ fn markup_max_font_size(markup: &str) -> Option<f64> {
 /// the axes' tick labels — the same ticks [`render_frame`] and
 /// [`render_axes`] draw — the frame and axes labels, and the title band.
 #[allow(clippy::too_many_arguments)]
+/// The size of one `PlotLabel` line: its largest glyphs, at least the
+/// title font `base`.
+fn plot_label_line_size(line: &str, base: f64) -> f64 {
+  markup_max_font_size(line).map_or(base, |size| size.max(base))
+}
+
+/// Height of the band a (possibly multi-line) `PlotLabel` takes above the
+/// drawing. Each line takes the room of its own font size, so a larger
+/// heading line (`Column[{Style["legend", 16], "a", "b"}]`) does not make
+/// the smaller lines below it take the heading's room too.
+fn plot_label_block_height(lines: &[String], base: f64) -> f64 {
+  use crate::functions::plot_padding::{line_height, line_pitch};
+  let mut sizes = lines.iter().map(|l| plot_label_line_size(l, base));
+  match sizes.next() {
+    Some(first) => line_height(first) + sizes.map(line_pitch).sum::<f64>(),
+    None => 0.0,
+  }
+}
+
 fn graphics_decorations(
   bb: &BBox,
   axes: (bool, bool),
@@ -16821,8 +16865,7 @@ fn graphics_decorations(
   frame_label: Option<&(String, String, String, String)>,
   rotate_label: bool,
   axes_label: Option<&(String, String)>,
-  title_lines: usize,
-  title_font: f64,
+  title_height: f64,
   label_font: f64,
   axes_label_font: f64,
   tick_font: f64,
@@ -16893,7 +16936,7 @@ fn graphics_decorations(
     bb.y_min
   });
   let mut d = Decorations {
-    title: block_height(title_lines, title_font),
+    title: title_height,
     ..Default::default()
   };
   if let Some((modes, lists)) = frame {
@@ -21058,7 +21101,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           }
           _ => {}
         },
-        // `AxesLabel -> {x, y}` (or a single label for the x axis).
+        // `AxesLabel -> {x, y}`, `{x}`, or a lone label for the y axis.
         "AxesLabel" => match replacement {
           Expr::List(items) if items.len() == 2 => {
             let label = |e: &Expr| match e {
@@ -21075,8 +21118,9 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
               item => Some((axes_label_markup(item), String::new())),
             };
           }
+          // A lone label names the y axis.
           other => {
-            axes_label = Some((axes_label_markup(other), String::new()));
+            axes_label = Some((String::new(), axes_label_markup(other)));
           }
         },
         // `FrameLabel -> {bottom, left}` / `{{left, right}, {bottom, top}}`
@@ -21234,7 +21278,10 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // are in force before any of the drawing's own. They act like a `Style`
   // wrapped round the whole drawing, so text directives (`BaseStyle -> 16`,
   // `FontSize -> 16`, `Bold`) reach its `Text` labels too.
-  let mut style = StyleState::default();
+  let mut style = StyleState {
+    image_width: svg_width as f64,
+    ..StyleState::default()
+  };
   for base in [&default_base_style, &base_style].into_iter().flatten() {
     for directive in
       style_directives_in_application_order(std::slice::from_ref(base))
@@ -21960,11 +22007,9 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     .unwrap_or(TICK_FONT);
   // The axes labels take the `AxesStyle` size, else the `LabelStyle` one.
   let axes_label_font = axes_font.or(label_font.size).unwrap_or(LABEL_FONT);
-  let title_font = plot_label
-    .iter()
-    .flatten()
-    .filter_map(|l| markup_max_font_size(l))
-    .fold(label_font.size.unwrap_or(TITLE_FONT), f64::max);
+  let title_height = plot_label.as_deref().map_or(0.0, |lines| {
+    plot_label_block_height(lines, label_font.size.unwrap_or(TITLE_FONT))
+  });
   // Under the frame of a plot an axis is drawn only where it runs strictly
   // inside the plot's unpadded range.
   let drawn_axes = match plot_interior.filter(|_| frame) {
@@ -21990,8 +22035,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     frame_label.as_ref(),
     rotate_label,
     axes_label.as_ref(),
-    plot_label.as_ref().map_or(0, Vec::len),
-    title_font,
+    title_height,
     if frame {
       frame_label_font
     } else {
@@ -22353,11 +22397,11 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // shrinks to fit instead of being clipped at both edges.
     let title_size =
       fit_title_font(lines, label_font.size.unwrap_or(TITLE_FONT), total_width);
-    // The baseline sits one ascent of the title's largest glyphs down.
+    // The first baseline sits one ascent of that line's largest glyphs
+    // down, and each further line one pitch of its own size below the last.
     let glyph_size = lines
-      .iter()
-      .filter_map(|l| markup_max_font_size(l))
-      .fold(title_size, f64::max);
+      .first()
+      .map_or(title_size, |l| plot_label_line_size(l, title_size));
     let title_attrs = label_font.attrs();
     let title_family = label_font.family_attr();
     // The band at the top of the picture, above the padding.
@@ -22401,7 +22445,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       } else {
         svg.push_str(&format!(
           "<tspan x=\"{tx:.1}\" dy=\"{:.2}\">{}</tspan>",
-          line_pitch(title_size),
+          line_pitch(plot_label_line_size(line, title_size)),
           tspan_line(line)
         ));
       }
@@ -27953,7 +27997,15 @@ pub fn expr_to_svg_markup(expr: &Expr) -> String {
             decoration.apply(directive);
           }
           let content = decoration.markup(&content);
-          let attrs = style_directives_to_svg_attrs(&directives);
+          // `Underlined`/`Struckthrough` draw their line under (through)
+          // the styled part alone. Small caps are already drawn into the
+          // content itself.
+          let attrs = style_directives_to_svg_attrs(&directives)
+            + &TextDecoration {
+              small_caps: false,
+              ..decoration
+            }
+            .svg_attrs();
           if attrs.is_empty() {
             content
           } else {
@@ -31417,6 +31469,23 @@ pub fn traditional_application_markup(expr: &Expr) -> Option<String> {
 
 /// [`styled_axis_label`] for an `AxesLabel` entry, which may also be a
 /// stacked-fraction picture (see [`fraction_label_svg`]).
+/// The `(x, y)` label markup of an evaluated `AxesLabel` value: `{x, y}`
+/// labels both axes, `{x}` the x axis only, and a lone non-list label the
+/// y axis (the value axis) of a 2D plot. `None` for `None`, `{}` and
+/// `Automatic`, which callers handle themselves.
+pub fn axes_label_pair(val: &Expr) -> Option<(String, String)> {
+  match val {
+    Expr::List(items) if !items.is_empty() => {
+      let x = axes_label_entry(&items[0]).unwrap_or_default();
+      let y = items.get(1).and_then(axes_label_entry).unwrap_or_default();
+      Some((x, y))
+    }
+    Expr::List(_) => None,
+    Expr::Identifier(s) if s == "None" || s == "Automatic" => None,
+    other => Some((String::new(), axes_label_entry(other)?)),
+  }
+}
+
 pub fn axes_label_entry(e: &Expr) -> Option<String> {
   axes_label_fraction_picture(e)
     .or_else(|| traditional_math_axis_label(e))
@@ -33780,10 +33849,15 @@ pub fn plot_source_primitives(ps: &crate::syntax::PlotSource) -> Vec<Expr> {
       continue;
     }
     // A series merged in from another plot is cut at that plot's range.
-    let clip_y = sd
-      .own_y_range
-      .filter(|y| y.0.is_finite() && y.1.is_finite() && y.0 < y.1)
-      .unwrap_or(source_clip_y);
+    // A list plot's data is never cut: its `Line` joins every point, even
+    // those its automatic plot range leaves out.
+    let clip_y = if sd.is_data {
+      (f64::NEG_INFINITY, f64::INFINITY)
+    } else {
+      sd.own_y_range
+        .filter(|y| y.0.is_finite() && y.1.is_finite() && y.0 < y.1)
+        .unwrap_or(source_clip_y)
+    };
     // Filled region (Filling -> …) as a Polygon underneath the curve,
     // wrapped in its own list so the fill color/opacity directives
     // don't leak onto the line drawn after it. FillingStyle appearance
@@ -37439,7 +37513,7 @@ pub(crate) fn label_typesets_fraction(expr: &Expr) -> bool {
         | crate::syntax::BinaryOperator::Divide
         | crate::syntax::BinaryOperator::Power,
       ..
-    } => box_has_fraction(
+    } => box_has_stacked_math(
       &crate::evaluator::dispatch::complex_and_special::expr_to_box_form(expr),
     ),
     Expr::UnaryOp {
@@ -37529,14 +37603,34 @@ fn is_relation_head(name: &str) -> bool {
 }
 
 /// Whether an arithmetic expression (`Times`, `Power` or `Plus`, strings
-/// among its operands included) has a `FractionBox` in its box form, i.e.
-/// is laid out as a built-up fraction rather than as a line of text.
+/// among its operands included) has a `FractionBox` or a radical in its box
+/// form, i.e. is laid out as built-up math rather than as a line of text.
 fn typesets_fraction_box(expr: &Expr) -> bool {
   matches!(expr, Expr::FunctionCall { name, .. }
     if matches!(name.as_str(), "Times" | "Power" | "Plus"))
-    && box_has_fraction(
+    && box_has_stacked_math(
       &crate::evaluator::dispatch::complex_and_special::expr_to_box_form(expr),
     )
+}
+
+/// Whether a box tree stacks material vertically the way a line of text
+/// cannot: a built-up fraction, or a radical (`SqrtBox`, `RadicalBox`)
+/// with its vinculum over the radicand. `Sqrt[x]` typesets as `√x` under
+/// its bar, never as the text `Sqrt[x]`.
+fn box_has_stacked_math(boxes: &Expr) -> bool {
+  fn has_radical(e: &Expr) -> bool {
+    match e {
+      Expr::FunctionCall { name, .. }
+        if name == "SqrtBox" || name == "RadicalBox" =>
+      {
+        true
+      }
+      Expr::FunctionCall { args, .. } => args.iter().any(has_radical),
+      Expr::List(items) => items.iter().any(has_radical),
+      _ => false,
+    }
+  }
+  box_has_fraction(boxes) || has_radical(boxes)
 }
 
 /// Whether a label holds inline box notation that hangs limits on a large
@@ -39623,6 +39717,29 @@ fn text_cell_runs(
         }
         text_cell_runs(item, bold, runs)?;
       }
+      Some(())
+    }
+    // A list of plain-text items sets as one line, `{a, b, …}`: its braces
+    // and comma separators are glyphs of the same face as its items.
+    // Adjacent pieces of the same weight measure as one run, the way the
+    // same text written as a single string does.
+    Expr::List(items) => {
+      let mut inner = vec![("{".to_string(), bold)];
+      for (k, item) in items.iter().enumerate() {
+        if k > 0 {
+          inner.push((", ".to_string(), bold));
+        }
+        text_cell_runs(item, bold, &mut inner)?;
+      }
+      inner.push(("}".to_string(), bold));
+      let mut merged: Vec<(String, bool)> = Vec::new();
+      for (markup, b) in inner {
+        match merged.last_mut() {
+          Some((last, lb)) if *lb == b => last.push_str(&markup),
+          _ => merged.push((markup, b)),
+        }
+      }
+      runs.extend(merged);
       Some(())
     }
     _ => None,
@@ -55814,6 +55931,12 @@ pub enum ManipulateControl {
     /// The buttons `AppearanceElements` asks for, in order (empty for the
     /// default look).
     elements: Vec<TriggerElement>,
+    /// The units per second the sweep moves at when the spec sets no
+    /// `AnimationRate`: Wolfram runs a Trigger from `min` to `max` over its
+    /// `DefaultDuration` (5 seconds unless set). `None` steps once per
+    /// tick — a sweep with an explicit step and no `DefaultDuration`, or
+    /// one with an infinite end.
+    default_rate: Option<f64>,
     label: String,
     label_runs: Vec<LabelRun>,
   },
@@ -58344,7 +58467,10 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
           animated = true;
           animation_running = running;
           animation_var = Some(c.name().to_string());
-          animation_rate = control_spec_animation_rate(&spec);
+          animation_rate = control_spec_animation_rate(&spec).or(match &c {
+            ManipulateControl::Trigger { default_rate, .. } => *default_rate,
+            _ => None,
+          });
           animation_rate_code = control_spec_animation_rate_code(&spec);
           animation_direction =
             control_spec_animation_direction(&spec).unwrap_or_default();
@@ -69747,8 +69873,30 @@ fn parse_manipulate_control(
       .get(2)
       .and_then(|e| eval_manipulate_bound(e))
       .map(|(v, _)| v)
-      .filter(|v| v.is_finite() && *v != 0.0)
-      .unwrap_or(1.0);
+      .filter(|v| v.is_finite() && *v != 0.0);
+    // Without an `AnimationRate`, Wolfram sweeps a finite Trigger over its
+    // `DefaultDuration` (5 seconds by default), so a stepless Trigger
+    // moves smoothly rather than a whole unit per tick. An explicit step
+    // keeps stepping once per tick unless a duration is given too.
+    let default_duration = items.iter().find_map(|it| match it {
+      Expr::Rule {
+        pattern,
+        replacement,
+      }
+      | Expr::RuleDelayed {
+        pattern,
+        replacement,
+      } if matches!(pattern.as_ref(), Expr::Identifier(s) if s == "DefaultDuration") => {
+        crate::functions::math_ast::try_eval_to_f64(replacement)
+          .filter(|d| d.is_finite() && *d > 0.0)
+      }
+      _ => None,
+    });
+    let default_rate = default_duration
+      .or(step.is_none().then_some(5.0))
+      .filter(|_| min.is_finite() && max.is_finite() && min != max)
+      .map(|duration| (max - min).abs() / duration);
+    let step = step.unwrap_or(1.0);
     let initial = explicit_initial
       .as_ref()
       .and_then(crate::functions::math_ast::try_eval_to_f64)
@@ -69798,6 +69946,7 @@ fn parse_manipulate_control(
         running,
         repetitions,
         elements: trigger_appearance_elements(items),
+        default_rate,
         label,
         label_runs,
       },
@@ -72483,6 +72632,7 @@ pub fn manipulate_spec_to_json(spec: &ManipulateSpec) -> String {
         running,
         repetitions,
         elements: _,
+        default_rate: _,
         label,
         label_runs,
       } => {
@@ -80751,8 +80901,7 @@ mod review_layout_tests {
       None,
       true,
       None,
-      0,
-      TITLE_FONT,
+      0.0,
       LABEL_FONT,
       LABEL_FONT,
       TICK_FONT,
