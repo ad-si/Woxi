@@ -91335,6 +91335,95 @@ fn plot_label_negates_a_product_led_by_a_sum_as_a_whole() {
   );
 }
 
+/// How often a plot's SVG sets `label` as a whole text: on a line of its
+/// own (as the chart mesh writes its labels) or inline in its `<text>`.
+fn tick_label_count(svg: &str, label: &str) -> usize {
+  svg.lines().filter(|l| l.trim() == label).count()
+    + svg.matches(&format!(">{label}</text>")).count()
+}
+
+/// A curve sampled over `{x, 1, 500}` ends a rounding error short of 500;
+/// with no `PlotRangePadding` carrying the x range past it, the tick at
+/// 500 is still marked and labeled, framed or not.
+#[test]
+fn unpadded_plot_labels_the_tick_at_its_domain_end() {
+  let framed = export_svg(
+    "Plot[x/50000, {x, 1, 500}, Frame -> True, PlotRange -> {0, 0.01}, \
+     PlotRangePadding -> {None, Scaled[0.035]}]",
+  );
+  assert_eq!(tick_label_count(&framed, "500"), 1, "{framed}");
+  let axes = export_svg(
+    "Plot[x/50000, {x, 1, 500}, PlotRange -> {0, 0.01}, \
+     PlotRangePadding -> {None, Scaled[0.035]}]",
+  );
+  assert_eq!(tick_label_count(&axes, "500"), 1, "{axes}");
+}
+
+/// `Column[…, Alignment -> "="]` stands the `=`s of its lines under one
+/// another: each line is split before its first `=`, the part before set
+/// flush right and the rest flush left against one shared x.
+mod column_aligned_on_a_character {
+  use super::*;
+
+  /// The `x` of every `text-anchor="end"` and `"start"` line part.
+  fn part_xs(svg: &str, anchor: &str) -> Vec<String> {
+    let marker = format!("text-anchor=\"{anchor}\" xml:space=\"preserve\"");
+    svg
+      .split("<tspan x=\"")
+      .skip(1)
+      .filter(|t| t.contains(&marker) && t.find(&marker) < t.find('>'))
+      .map(|t| t.split('"').next().unwrap().to_string())
+      .collect()
+  }
+
+  fn assert_aligned(svg: &str, lines: usize) {
+    let ends = part_xs(svg, "end");
+    let starts = part_xs(svg, "start");
+    assert_eq!(ends.len(), lines, "{svg}");
+    assert!(!starts.is_empty(), "{svg}");
+    assert!(
+      ends.iter().chain(&starts).all(|x| *x == ends[0]),
+      "every part meets at one column: {svg}"
+    );
+  }
+
+  #[test]
+  fn in_a_graphics_text() {
+    let svg = export_svg(
+      "Graphics[Text[Column[{Row[{\"ab = \", 1}], \"c < d = 22\", \
+       \"none\"}, Alignment -> \"=\"], {0, 0}]]",
+    );
+    assert_aligned(&svg, 3);
+    assert!(svg.contains(">ab </tspan>"), "{svg}");
+    assert!(svg.contains(">= 1</tspan>"), "{svg}");
+    // An escaped `<` before the `=` stays in the left part.
+    assert!(svg.contains(">c &lt; d </tspan>"), "{svg}");
+    // A line without an `=` ends at the column.
+    assert!(svg.contains(">none</tspan>"), "{svg}");
+  }
+
+  #[test]
+  fn in_a_plot_epilog() {
+    let svg = export_svg(
+      "Plot[x, {x, 0, 1}, Epilog -> Text[Style[Column[{\"short = 2\", \
+       Row[{\"longer \", Style[\"x\", Italic], \" = \", 101}]}, \
+       Alignment -> \"=\"], 16], Scaled[{0.5, 0.8}]]]",
+    );
+    assert_aligned(&svg, 2);
+    assert!(svg.contains(">short </tspan>"), "{svg}");
+    assert!(svg.contains(">= 101</tspan>"), "{svg}");
+  }
+
+  #[test]
+  fn other_alignments_keep_whole_lines() {
+    let svg = export_svg(
+      "Graphics[Text[Column[{\"a = 1\", \"bb = 2\"}, Alignment -> Left], \
+       {0, 0}]]",
+    );
+    assert!(part_xs(&svg, "end").is_empty(), "{svg}");
+  }
+}
+
 /// Regression: an unboxed `Graphics3D` pinned to a cube-shaped `PlotRange`
 /// at `ImageSize -> {450, 400}` and seen from the distant
 /// `ViewPoint -> {0, -5, 5}` (7.07 box sides away) fits the outline of its

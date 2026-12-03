@@ -546,6 +546,19 @@ impl StyledLabel {
     scale_markup_lengths(&self.svg(), scale)
   }
 
+  /// Every line of the label as markup, its absolute lengths multiplied by
+  /// `scale` (see [`scale_markup_lengths`]).
+  pub(crate) fn scaled_lines(&self, scale: f64) -> Vec<String> {
+    std::iter::once(self.svg_scaled(scale))
+      .chain(
+        self
+          .extra_lines
+          .iter()
+          .map(|line| scale_markup_lengths(line, scale)),
+      )
+      .collect()
+  }
+
   /// The same, with each further line of a stacked label placed below the
   /// first — centered on `cx` (the anchor the enclosing `<text>` uses) and
   /// `line_height` render units apart.
