@@ -622,10 +622,49 @@ mod graphics {
         "ExportString[Graphics3D[{Texture[Image[{{{1, 0, 0}, {0, 1, 0}}, \
          {{0, 0, 1}, {1, 1, 0}}}]], Polygon[{{0, 0, 0}, {2, 0, 0}, {2, 2, 0}, \
          {1, 0.5, 0}, {0, 2, 0}}, VertexTextureCoordinates -> {{0, 0}, {1, 0}, \
-         {1, 1}, {0.5, 0.25}, {0, 1}}]}], \"SVG\"]",
+         {1, 1}, {0.5, 0.25}, {0, 1}}]}, ViewProjection -> \"Orthographic\"], \
+         \"SVG\"]",
       )
       .unwrap();
       assert_eq!(svg.matches("<use ").count(), 3, "{svg}");
+    }
+
+    // Under perspective the texture of a face that recedes from the viewer
+    // follows the depth: its triangles are drawn as smaller pieces, so the
+    // image does not bend along the diagonal shared by the two triangles of
+    // a quadrilateral. A face seen head-on, or any face in an orthographic
+    // view, maps affinely and stays whole.
+    #[test]
+    fn textured_polygon3d_follows_the_perspective() {
+      let placements = |options: &str| {
+        let svg = interpret(&format!(
+          "ExportString[Graphics3D[{{Texture[Image[{{{{{{1, 0, 0}}, {{0, 1, 0}}}}, \
+           {{{{0, 0, 1}}, {{1, 1, 0}}}}}}]], Polygon[{{{{0, 0, 0}}, {{1, 0, 0}}, \
+           {{1, 1, 0}}, {{0, 1, 0}}}}, VertexTextureCoordinates -> {{{{0, 0}}, \
+           {{1, 0}}, {{1, 1}}, {{0, 1}}}}]}}{options}], \"SVG\"]"
+        ))
+        .unwrap();
+        svg.matches("<use ").count()
+      };
+      assert!(placements("") > 2);
+      assert!(placements(", ViewPoint -> {1, -1, 1}") > 2);
+      assert_eq!(placements(", ViewProjection -> \"Orthographic\""), 2);
+      assert_eq!(placements(", ViewPoint -> {0, 0, 3}"), 2);
+    }
+
+    // The pieces of a translucent face are faded together, as one group,
+    // so their overlaps do not darken into seams.
+    #[test]
+    fn translucent_textured_polygon3d_fades_its_pieces_together() {
+      let svg = interpret(
+        "ExportString[Graphics3D[{Opacity[0.3], Texture[Image[{{{1, 0, 0}, \
+         {0, 1, 0}}, {{0, 0, 1}, {1, 1, 0}}}]], Polygon[{{0, 0, 0}, {1, 0, 0}, \
+         {1, 1, 0}, {0, 1, 0}}, VertexTextureCoordinates -> {{0, 0}, {1, 0}, \
+         {1, 1}, {0, 1}}]}], \"SVG\"]",
+      )
+      .unwrap();
+      assert_eq!(svg.matches(" opacity=\"0.3\"").count(), 2, "{svg}");
+      assert!(svg.matches("<use ").count() > 2, "{svg}");
     }
 
     // More texture coordinates than corners: the surplus trailing ones are
@@ -10737,7 +10776,8 @@ mod plot3d {
     let svg = export_svg(
       "Graphics3D[{Texture[Image[{{{1, 0, 0}, {0, 0, 1}}}]], \
        Polygon[{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}, \
-       VertexTextureCoordinates -> {{1.5, 0.2}, {2.5, 0.2}, {1.5, 0.8}}]}]",
+       VertexTextureCoordinates -> {{1.5, 0.2}, {2.5, 0.2}, {1.5, 0.8}}]}, \
+       ViewProjection -> \"Orthographic\"]",
     );
     assert_eq!(svg.matches("<use ").count(), 2, "{svg}");
     assert!(svg.contains("translate("), "{svg}");
@@ -16132,7 +16172,8 @@ mod plot3d {
           "Graphics3D[{{{directives}Texture[Image[{{{{{{1, 0, 0}}, \
            {{0, 0, 1}}}}}}]], Polygon[{{{{0, 0, 0}}, {{1, 0, 0}}, \
            {{1, 1, 0}}, {{0, 1, 0}}}}, VertexTextureCoordinates -> \
-           {{{{0, 0}}, {{1, 0}}, {{1, 1}}, {{0, 1}}}}]}}, Boxed -> False]"
+           {{{{0, 0}}, {{1, 0}}, {{1, 1}}, {{0, 1}}}}]}}, Boxed -> False, \
+           ViewProjection -> \"Orthographic\"]"
         ))
       };
       let translucent = face("Opacity[0.3], ");
@@ -72748,7 +72789,8 @@ mod empty_plot {
     let svg = export_svg(
       "Graphics3D[{Texture[Image[{{{1, 0, 0}, {0, 1, 0}}, {{0, 0, 1}, {1, 1, 0}}}]], \
        Polygon[{{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}}, \
-       VertexTextureCoordinates -> {{0, 0}, {1, 0}, {1, 1}, {0, 1}}]}]",
+       VertexTextureCoordinates -> {{0, 0}, {1, 0}, {1, 1}, {0, 1}}]}, \
+       ViewProjection -> \"Orthographic\"]",
     );
     assert_eq!(svg.matches("<image").count(), 1, "image once: {svg}");
     assert_eq!(svg.matches("<use").count(), 2, "one per triangle: {svg}");
