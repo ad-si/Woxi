@@ -43697,6 +43697,89 @@ mod matrix_form {
     assert_eq!(svg.matches("<line ").count(), 2, "{svg}");
   }
 
+  /// The older `GridBox` options: `GridFrame -> True` outlines the grid
+  /// (four edges), `ColumnLines -> True` rules every interior column gap
+  /// and `RowLines -> {False, True}` the gaps after the listed rows, its
+  /// last entry repeating.
+  #[test]
+  fn grid_box_frame_and_legacy_lines() {
+    clear_state();
+    let lines = |opts: &str| {
+      interpret(&format!(
+        "ExportString[DisplayForm[GridBox[{{{{\"a\", \"b\", \"c\"}}, \
+         {{\"d\", \"e\", \"f\"}}, {{\"g\", \"h\", \"i\"}}, \
+         {{\"j\", \"k\", \"l\"}}}}, {opts}]], \"SVG\"]"
+      ))
+      .unwrap()
+      .matches("<line ")
+      .count()
+    };
+    assert_eq!(lines("GridFrame -> True"), 4);
+    assert_eq!(lines("ColumnLines -> True"), 2);
+    assert_eq!(lines("RowLines -> True"), 3);
+    // Gaps 1|2 off, 2|3 on, 3|4 on (the last entry repeats).
+    assert_eq!(lines("RowLines -> {False, True}"), 2);
+    assert_eq!(
+      lines(
+        "GridFrame -> True, ColumnLines -> True, RowLines -> {False, True}"
+      ),
+      8
+    );
+  }
+
+  /// `ColumnWidths -> {w}` fixes a grid box column's width, wrapping the
+  /// text of its cells (under `Text`/`Style` wrappers) onto several lines.
+  #[test]
+  fn grid_box_column_widths_wrap_text() {
+    clear_state();
+    let height = |opts: &str| {
+      let svg = interpret(&format!(
+        "ExportString[DisplayForm[GridBox[{{{{Text[\"one two three four \
+         five six seven eight nine ten eleven twelve\"]}}}}{opts}]], \"SVG\"]"
+      ))
+      .unwrap();
+      let h = svg.split("height=\"").nth(1).unwrap();
+      h[..h.find('"').unwrap()].parse::<f64>().unwrap()
+    };
+    let natural = height("");
+    let wrapped = height(", ColumnWidths -> {8}");
+    assert!(wrapped > 3.0 * natural, "{natural} vs {wrapped}");
+  }
+
+  /// `Text[x]` inside `DisplayForm` displays as `x`, not as the literal
+  /// `Text[…]` call around its boxes.
+  #[test]
+  fn display_form_shows_text_content() {
+    clear_state();
+    assert_eq!(
+      interpret("ToBoxes[DisplayForm[Text[GridBox[{{Text[\"a\"]}}]]]]")
+        .unwrap(),
+      "TagBox[GridBox[{{a}}], DisplayForm]"
+    );
+  }
+
+  /// `Style[DisplayForm[boxes], …]` (how a `GraphicsRow` sets a box grid in
+  /// its text face) styles the boxes instead of flattening them into one
+  /// line of text: the grid keeps its frame and takes the color.
+  #[test]
+  fn styled_display_form_keeps_boxes() {
+    clear_state();
+    let svg = interpret(
+      "ExportString[Style[DisplayForm[GridBox[{{\"a\"}, {\"b\"}}, \
+       GridFrame -> True]], Red], \"SVG\"]",
+    )
+    .unwrap();
+    assert_eq!(svg.matches("<line ").count(), 4, "{svg}");
+    assert!(svg.contains("rgb(255,0,0)"), "{svg}");
+    let row = interpret(
+      "ExportString[GraphicsRow[{Pane[DisplayForm[Text[GridBox[{{\"a\"}, \
+       {\"b\"}}, GridFrame -> True]]], {100, 100}]}], \"SVG\"]",
+    )
+    .unwrap();
+    assert_eq!(row.matches("<line ").count(), 4, "{row}");
+    assert!(!row.contains("Text["), "{row}");
+  }
+
   #[test]
   fn matrix_form_visual_2d() {
     clear_state();

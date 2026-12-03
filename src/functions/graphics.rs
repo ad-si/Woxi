@@ -6494,7 +6494,7 @@ fn point_along_path(pts: &[(f64, f64)], t: f64) -> (f64, f64) {
 /// Whether `name[args]` is `RawBoxes[boxes]` or `DisplayForm[boxes]` around a
 /// box tree (a `…Box[…]` call or a box string), as opposed to a
 /// `DisplayForm` of an ordinary expression.
-fn is_box_display_wrapper(name: &str, args: &[Expr]) -> bool {
+pub(crate) fn is_box_display_wrapper(name: &str, args: &[Expr]) -> bool {
   if args.len() != 1 {
     return false;
   }
@@ -23673,6 +23673,26 @@ impl BoxLayout {
     // widest line setting the box width, and report the vertical center
     // line's baseline so the block registers reasonably against
     // single-line siblings in the same row.
+    // In a face of its own (`StyleBox[…, FontFamily -> f]`, a `Text[…]`
+    // grid) each line is set in that face, like a one-line string.
+    if s.contains('\n') && BOX_FONT_FAMILY.with(|f| f.borrow().is_some()) {
+      let lines: Vec<Self> =
+        s.split('\n').map(|l| Self::text(l, font_size)).collect();
+      let mut elements = String::new();
+      let (mut y, mut width) = (0.0_f64, 0.0_f64);
+      for line in &lines {
+        elements.push_str(&line.translate(0.0, y));
+        y += line.height.max(height);
+        width = width.max(line.width);
+      }
+      let mid = (lines.len() - 1) as f64 / 2.0;
+      return Self {
+        width,
+        height: y,
+        baseline: ascent + mid * height,
+        elements,
+      };
+    }
     if s.contains('\n') {
       let lines: Vec<&str> = s.split('\n').collect();
       let longest = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
@@ -24282,6 +24302,125 @@ fn grid_box_column_min_widths(
   (widths, equal)
 }
 
+/// The dividers the older `GridBox` options rule: `GridFrame -> True`
+/// frames the grid (dividers `1` and `n + 1` of both directions), and
+/// `ColumnLines`/`RowLines` rule the gaps between columns/rows: `True`
+/// rules them all, a list `{v12, v23, …}` the gap after each column/row in
+/// turn, its last entry repeating for any further gaps.
+fn legacy_grid_box_lines(
+  options: &[Expr],
+  n_cols: usize,
+  n_rows: usize,
+  cols: &mut Vec<usize>,
+  rows: &mut Vec<usize>,
+) {
+  let is_on = |e: &Expr| match e {
+    Expr::Identifier(t) => t == "True",
+    other => expr_to_f64(other).is_some_and(|v| v > 0.0),
+  };
+  for o in options {
+    let Expr::Rule {
+      pattern,
+      replacement,
+    } = o
+    else {
+      continue;
+    };
+    let Expr::Identifier(key) = pattern.as_ref() else {
+      continue;
+    };
+    let (target, count) = match key.as_str() {
+      "GridFrame" => {
+        if is_on(replacement) {
+          cols.extend([1, n_cols + 1]);
+          rows.extend([1, n_rows + 1]);
+        }
+        continue;
+      }
+      "ColumnLines" => (&mut *cols, n_cols),
+      "RowLines" => (&mut *rows, n_rows),
+      _ => continue,
+    };
+    for gap in 0..count.saturating_sub(1) {
+      let on = match replacement.as_ref() {
+        Expr::List(items) => {
+          items.get(gap).or_else(|| items.last()).is_some_and(&is_on)
+        }
+        other => is_on(other),
+      };
+      if on {
+        target.push(gap + 2);
+      }
+    }
+  }
+}
+
+/// The fixed width in points of each of `n_cols` columns that the older
+/// `GridBox` option `ColumnWidths` gives in ems of `font_size` (the
+/// front end's item-size em, as `Grid`'s `ItemSize`): a single
+/// width sets every column, a list `{w1, w2, …}` the columns in turn, its
+/// last entry repeating; `None` where a column keeps its natural width.
+fn legacy_grid_box_column_widths(
+  options: &[Expr],
+  n_cols: usize,
+  font_size: f64,
+) -> Vec<Option<f64>> {
+  let spec = options.iter().find_map(|o| match o {
+    Expr::Rule {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(k) if k == "ColumnWidths") => {
+      Some(replacement.as_ref())
+    }
+    _ => None,
+  });
+  (0..n_cols)
+    .map(|c| {
+      let item = match spec? {
+        Expr::List(items) => items.get(c).or_else(|| items.last())?,
+        other => other,
+      };
+      expr_to_f64(item)
+        .filter(|ems| *ems > 0.0)
+        .map(|ems| ems * ITEM_SIZE_EM * font_size)
+    })
+    .collect()
+}
+
+/// `cell` with the text of a string in it (under `Text`, `Style` and
+/// `StyleBox` wrappers) broken at its spaces onto lines no wider than
+/// `width` points when set at `font_size` in the current box face, the way
+/// a fixed-width grid column wraps it.
+fn wrap_grid_box_cell(cell: &Expr, width: f64, font_size: f64) -> Expr {
+  match cell {
+    Expr::String(s) => {
+      let (open, body, close) =
+        match s.strip_prefix('"').and_then(|rest| rest.strip_suffix('"')) {
+          Some(inner) if s.len() >= 2 => ("\"", inner, "\""),
+          _ => ("", s.as_str(), ""),
+        };
+      Expr::String(format!(
+        "{open}{}{close}",
+        wrap_text_to_measure(body, width, |line| {
+          BoxLayout::text(line, font_size).width
+        })
+      ))
+    }
+    Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "Text" | "Style" | "StyleBox")
+        && !args.is_empty() =>
+    {
+      let mut args = args.clone();
+      args[0] = wrap_grid_box_cell(&args[0], width, font_size);
+      Expr::FunctionCall {
+        name: name.clone(),
+        args,
+      }
+    }
+    other => other.clone(),
+  }
+}
+
 fn grid_box_dividers(
   options: &[Expr],
   n_cols: usize,
@@ -24289,6 +24428,7 @@ fn grid_box_dividers(
 ) -> (Vec<usize>, Vec<usize>) {
   let mut cols = Vec::new();
   let mut rows = Vec::new();
+  legacy_grid_box_lines(options, n_cols, n_rows, &mut cols, &mut rows);
   let Some(spec) = options.iter().find_map(|o| match o {
     Expr::Rule {
       pattern,
@@ -25417,28 +25557,47 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
             args[1..].iter().any(|o| {
               matches!(o, Expr::Rule { pattern, replacement }
                 if matches!(pattern.as_ref(), Expr::Identifier(k) if k == "ColumnAlignments")
-                  && matches!(replacement.as_ref(), Expr::List(a)
-                    if matches!(a.first(), Some(Expr::Identifier(l)) if l == side)))
+                  && match replacement.as_ref() {
+                    Expr::List(a) => matches!(a.first(), Some(Expr::Identifier(l)) if l == side),
+                    Expr::Identifier(l) => l == side,
+                    _ => false,
+                  })
             })
           };
           let left_aligned = aligned("Left");
           let right_aligned = aligned("Right");
+          let n_cols = rows
+            .iter()
+            .map(|r| match r {
+              Expr::List(cells) => cells.len(),
+              _ => 1,
+            })
+            .max()
+            .unwrap_or(0);
+          // `ColumnWidths -> {w}` fixes a column's width, its text
+          // wrapping to it.
+          let fixed_widths =
+            legacy_grid_box_column_widths(&args[1..], n_cols, font_size);
+          let lay_cell = |ci: usize, c: &Expr| match fixed_widths[ci] {
+            Some(w) => {
+              layout_box_nested(&wrap_grid_box_cell(c, w, font_size), font_size)
+            }
+            None => layout_box_nested(c, font_size),
+          };
           let laid_out: Vec<Vec<BoxLayout>> = rows
             .iter()
             .map(|row| {
               if let Expr::List(cells) = row {
                 cells
                   .iter()
-                  .map(|c| layout_box_nested(c, font_size))
+                  .enumerate()
+                  .map(|(ci, c)| lay_cell(ci, c))
                   .collect()
               } else {
-                vec![layout_box_nested(row, font_size)]
+                vec![lay_cell(0, row)]
               }
             })
             .collect();
-
-          let n_cols =
-            laid_out.iter().map(std::vec::Vec::len).max().unwrap_or(0);
           // Column widths
           // `GridBoxItemSize` (a `Grid`'s `ItemSize`) widens a column
           // to at least its given width.
@@ -25450,7 +25609,10 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
                 .iter()
                 .filter_map(|r| r.get(c))
                 .map(|l| l.width)
-                .fold(min_widths[c], f64::max)
+                .fold(
+                  min_widths[c].max(fixed_widths[c].unwrap_or(0.0)),
+                  f64::max,
+                )
             })
             .collect();
           if equal_widths {
@@ -25497,38 +25659,84 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
             y += row_h + gap_y;
           }
           // `GridBoxDividers -> {"ColumnsIndexed" -> {-2 -> True}, …}`
-          // rules a line through the gap at each listed divider.
+          // rules a line through the gap at each listed divider; one at an
+          // edge (`GridFrame -> True`) rules the grid's outline, half a gap
+          // away from its cells.
+          let n_rows = row_metrics.len();
           let (col_dividers, row_dividers) =
-            grid_box_dividers(&args[1..], n_cols, row_metrics.len());
+            grid_box_dividers(&args[1..], n_cols, n_rows);
           let stroke = (font_size * 0.05).max(0.6);
-          let mut x = 0.0;
+          let pad_l = if col_dividers.contains(&1) {
+            gap_x / 2.0
+          } else {
+            0.0
+          };
+          let pad_r = if col_dividers.contains(&(n_cols + 1)) {
+            gap_x / 2.0
+          } else {
+            0.0
+          };
+          let pad_t = if row_dividers.contains(&1) {
+            gap_y / 2.0
+          } else {
+            0.0
+          };
+          let pad_b = if row_dividers.contains(&(n_rows + 1)) {
+            gap_y / 2.0
+          } else {
+            0.0
+          };
+          let full_w = pad_l + total_w + pad_r;
+          let full_h = pad_t + total_h + pad_b;
+          if pad_l > 0.0 || pad_t > 0.0 {
+            elements = format!(
+              "<g transform=\"translate({pad_l:.2},{pad_t:.2})\">{elements}</g>"
+            );
+          }
+          let vline = |elements: &mut String, lx: f64| {
+            elements.push_str(&format!(
+              "<line x1=\"{lx:.2}\" y1=\"0\" x2=\"{lx:.2}\" \
+               y2=\"{full_h:.2}\" stroke=\"currentColor\" \
+               stroke-width=\"{stroke:.2}\"/>"
+            ));
+          };
+          let hline = |elements: &mut String, ly: f64| {
+            elements.push_str(&format!(
+              "<line x1=\"0\" y1=\"{ly:.2}\" x2=\"{full_w:.2}\" \
+               y2=\"{ly:.2}\" stroke=\"currentColor\" \
+               stroke-width=\"{stroke:.2}\"/>"
+            ));
+          };
+          if pad_l > 0.0 {
+            vline(&mut elements, 0.0);
+          }
+          if pad_r > 0.0 {
+            vline(&mut elements, full_w);
+          }
+          if pad_t > 0.0 {
+            hline(&mut elements, 0.0);
+          }
+          if pad_b > 0.0 {
+            hline(&mut elements, full_h);
+          }
+          let mut x = pad_l;
           for (ci, w) in col_widths.iter().enumerate() {
             if ci > 0 && col_dividers.contains(&(ci + 1)) {
-              let lx = x - gap_x / 2.0;
-              elements.push_str(&format!(
-                "<line x1=\"{lx:.2}\" y1=\"0\" x2=\"{lx:.2}\" \
-                 y2=\"{total_h:.2}\" stroke=\"currentColor\" \
-                 stroke-width=\"{stroke:.2}\"/>"
-              ));
+              vline(&mut elements, x - gap_x / 2.0);
             }
             x += w + gap_x;
           }
-          let mut y = 0.0;
+          let mut y = pad_t;
           for (ri, (_, h)) in row_metrics.iter().enumerate() {
             if ri > 0 && row_dividers.contains(&(ri + 1)) {
-              let ly = y - gap_y / 2.0;
-              elements.push_str(&format!(
-                "<line x1=\"0\" y1=\"{ly:.2}\" x2=\"{total_w:.2}\" \
-                 y2=\"{ly:.2}\" stroke=\"currentColor\" \
-                 stroke-width=\"{stroke:.2}\"/>"
-              ));
+              hline(&mut elements, y - gap_y / 2.0);
             }
             y += h + gap_y;
           }
-          let first_bl = total_h / 2.0 + 0.26 * font_size;
+          let first_bl = pad_t + total_h / 2.0 + 0.26 * font_size;
           BoxLayout {
-            width: total_w,
-            height: total_h,
+            width: full_w,
+            height: full_h,
             baseline: first_bl,
             elements,
           }

@@ -4699,6 +4699,17 @@ pub fn display_form_boxes_in(expr: &Expr, traditional: bool) -> Expr {
       other => display_form_boxes_in(other, traditional),
     }
   }
+  // `Text[x]` displays as `x` in plain text: a string inside it stays the
+  // bare text it is, without quotes.
+  if let Expr::FunctionCall { name, args } = expr
+    && name == "Text"
+    && args.len() == 1
+  {
+    return match &args[0] {
+      Expr::String(_) => args[0].clone(),
+      other => display_form_boxes_in(other, traditional),
+    };
+  }
   let typeset = |e: &Expr| {
     if traditional {
       tf(e)
