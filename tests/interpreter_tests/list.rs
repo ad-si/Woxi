@@ -14317,6 +14317,32 @@ mod angle_path {
   }
 
   #[test]
+  fn long_exact_path_stays_exact() {
+    // A long exact path (e.g. a turtle-graphics curve built from
+    // {1, 0} steps and ±Pi/2 turns) must keep exact coordinates and be
+    // accumulated in linear time, not by re-summing every earlier step.
+    assert_eq!(
+      interpret(
+        "Last[AnglePath[Flatten[Table[{{1, 0}, {0, Pi/2}, {1, 0}, {0, -Pi/2}}, {5000}], 1]]]"
+      )
+      .unwrap(),
+      "{5000, 5000}"
+    );
+    assert_eq!(
+      interpret("Last[AnglePath[Pi/2 Table[(-1)^n, {n, 0, 5000}]]]").unwrap(),
+      "{2500, 2501}"
+    );
+  }
+
+  #[test]
+  fn exact_step_angle_pairs() {
+    assert_eq!(
+      interpret("AnglePath[{{1, 0}, {0, Pi/2}, {1, 0}, {2, Pi/3}}]").unwrap(),
+      "{{0, 0}, {1, 0}, {1, 0}, {1, 1}, {1 - Sqrt[3], 2}}"
+    );
+  }
+
+  #[test]
   fn step_angle_pairs() {
     let result =
       interpret("AnglePath[{{1, 0.5}, {2, -0.3}, {0.5, 0.1}}]").unwrap();
