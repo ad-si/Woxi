@@ -6292,6 +6292,18 @@ box to the requested range, but the surface's facets are drawn whole and
 stick out of it. Wolfram cuts the surface at the box faces. The curve form
 does clip its lines.
 
+### A `ParametricPlot3D` curve's automatic range keeps its outlying arcs
+
+A space curve that spirals into a point (a Lorenz trajectory with
+σ = 72.8, ρ = 28, β = 8/3 from `{10, 10, 10}` over `{t, 0, 10}`) gets an
+automatic range from Wolfram that frames only the tight spiral around the
+fixed point (about x, y ∈ [6.7, 9.6], z ∈ [24.5, 29.3] in a Demonstration
+snapshot). The long first arcs are cut off at the box faces. Woxi records and
+draws the curve's whole extent (x ∈ [1.5, 20.6], z ∈ [10, 41.7]). The 2D
+quantile rule of `Plot` (17.5 % / 82.5 % quantiles, 2.5 spans) applied to
+Woxi's 740 samples per axis gives z ∈ [25.7, 28.4], narrower than Wolfram's.
+So the rule for 3D curves (or the samples it is applied to) is not yet known.
+
 ### `SphericalRegion -> True` draws about 6 % larger than Wolfram
 
 Woxi frames the picture by the sphere around the (2 %-padded) bounding box

@@ -5722,7 +5722,7 @@ pub fn eigenvalues_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .iter()
       .flatten()
       .all(crate::functions::predicate_ast::is_numeric_q)
-    && let Some(roots) = split_symbolic_2x2_eigenvalues(&matrix)?
+    && let Some(roots) = split_symbolic_eigenvalues(&matrix)?
   {
     return Ok(Expr::List(sort_with_canonical(roots).into()));
   }
@@ -5981,6 +5981,20 @@ pub fn eigenvalues_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::List(all.into()));
   }
 
+  // A symbolic n×n (n ≥ 3) matrix whose characteristic polynomial splits
+  // into linear factors over the entries' field: its roots, in canonical
+  // order (`{0, 0, a^2 + b^2 + c^2}` for the rank-one Gram matrix of
+  // `{a, b, c}`).
+  if n >= 3
+    && !matrix
+      .iter()
+      .flatten()
+      .all(crate::functions::predicate_ast::is_numeric_q)
+    && let Some(roots) = split_symbolic_eigenvalues(&matrix)?
+  {
+    return Ok(Expr::List(sort_with_canonical(roots).into()));
+  }
+
   if let Some(values) = symbolic_3x3_eigenvalues(&matrix)? {
     return Ok(Expr::List(values.into()));
   }
@@ -5990,9 +6004,9 @@ pub fn eigenvalues_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   Ok(unevaluated("Eigenvalues", args))
 }
 
-/// The eigenvalues of a symbolic 2×2 matrix when its characteristic
+/// The eigenvalues of a symbolic square matrix when its characteristic
 /// polynomial factors into linear pieces; `None` otherwise.
-fn split_symbolic_2x2_eigenvalues(
+fn split_symbolic_eigenvalues(
   matrix: &[Vec<Expr>],
 ) -> Result<Option<Vec<Expr>>, InterpreterError> {
   let var = "\u{2620}eig\u{2620}";
@@ -6047,7 +6061,7 @@ fn split_symbolic_2x2_eigenvalues(
       roots.push(root.clone());
     }
   }
-  Ok((roots.len() == 2).then_some(roots))
+  Ok((roots.len() == matrix.len()).then_some(roots))
 }
 
 /// A symbolic 3×3 matrix as `scale * rest` with `scale` the polynomial

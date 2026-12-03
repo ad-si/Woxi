@@ -5711,6 +5711,47 @@ mod expand_threading {
     assert_eq!(interpret("Norm[{{3, 0}, {0, 4}}]").unwrap(), "4");
   }
 
+  // A single-row or single-column matrix: its rank-one Gram matrix gives the
+  // spectral norm as a scalar, also once numbers are substituted later.
+  #[test]
+  fn norm_matrix_single_row_or_column() {
+    assert_eq!(
+      interpret("Norm[{{a, b, c}}]").unwrap(),
+      "Sqrt[Max[0, a^2 + b^2 + c^2]]"
+    );
+    assert_eq!(
+      interpret("Norm[{{a, b, c}}] /. {a -> 1, b -> 2, c -> 2}").unwrap(),
+      "3"
+    );
+    assert_eq!(interpret("Norm[{{x}, {y}}]").unwrap(), "Sqrt[x^2 + y^2]");
+    assert_eq!(interpret("Norm[{{1, 2, 2}}]").unwrap(), "3");
+    assert_eq!(interpret("Norm[{{2}, {3}, {6}}]").unwrap(), "7");
+  }
+
+  // A machine matrix takes its largest singular value; the eigenvalues of
+  // its rank-deficient Gram matrix carry complex round-off that Max cannot
+  // compare (it used to stay as Sqrt[Max[{… + … I, …}]]).
+  #[test]
+  fn norm_machine_matrix_is_largest_singular_value() {
+    assert_eq!(
+      interpret(
+        "Norm[{{-2.8580302530167856*^-7, -4.889001473662447*^-7, \
+         -2.749290768377932*^-7}}]"
+      )
+      .unwrap(),
+      "6.295178477670104*^-7"
+    );
+    assert_eq!(interpret("Norm[{{1.5, 2., 6.}}]").unwrap(), "6.5");
+    assert_eq!(
+      interpret(
+        "Norm[{{-2.8580302530167856*^-7, -4.889001473662447*^-7, \
+         -2.749290768377932*^-7}, {0., 0., 0.}, {0., 0., 0.}}]"
+      )
+      .unwrap(),
+      "6.295178477670105*^-7"
+    );
+  }
+
   #[test]
   fn norm_matrix_one_is_max_column_sum() {
     assert_eq!(interpret("Norm[{{1, 2}, {3, 4}}, 1]").unwrap(), "6");

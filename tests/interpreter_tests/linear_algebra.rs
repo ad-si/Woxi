@@ -2317,6 +2317,31 @@ mod eigenvalues {
     );
   }
 
+  // A symbolic n×n matrix (n ≥ 3) whose characteristic polynomial splits
+  // into linear factors: its roots, not an unevaluated Eigenvalues.
+  #[test]
+  fn eigenvalues_symbolic_3x3_split() {
+    assert_eq!(
+      interpret(
+        "Eigenvalues[{{a^2, a*b, a*c}, {a*b, b^2, b*c}, {a*c, b*c, c^2}}]"
+      )
+      .unwrap(),
+      "{0, 0, a^2 + b^2 + c^2}"
+    );
+    assert_eq!(
+      interpret("Eigenvalues[{{a, b, b}, {b, a, b}, {b, b, a}}]").unwrap(),
+      "{a - b, a - b, a + 2*b}"
+    );
+    assert_eq!(
+      interpret(
+        "Eigenvalues[{{x^2, x*y, 0, 0}, {x*y, y^2, 0, 0}, \
+         {0, 0, 1, 0}, {0, 0, 0, 1}}]"
+      )
+      .unwrap(),
+      "{0, 1, 1, x^2 + y^2}"
+    );
+  }
+
   #[test]
   fn eigenvalues_symbolic_triangular() {
     assert_eq!(
