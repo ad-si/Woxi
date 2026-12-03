@@ -69714,6 +69714,22 @@ fn parse_manipulate_control(
         Some((a, b)) => (a, b),
         None => (x_min, y_min),
       };
+    // Dragging a 2D slider yields machine reals (`{3.5, 18.}`), as with a
+    // vector control; only the initial point binds as written, so its exact
+    // coordinates (or those of the minimum corner it defaults to) stay
+    // exact until the point is first moved.
+    let exact_initial = match explicit_initial.as_ref() {
+      Some(init) if list2_f64(init).is_some() => {
+        let evaluated = crate::evaluator::evaluate_expr_to_expr(init)
+          .unwrap_or_else(|_| init.clone());
+        exact_pair_components(&evaluated)
+      }
+      _ if is_2d_range => exact_pair_components(bounds[0]),
+      _ => {
+        let exact = !manipulate_bound_is_inexact(bounds[0]);
+        [exact, exact]
+      }
+    };
     // A third bound is the step (`{{u, …}, {3, 2}, {1000, 1000}, {1, 1}}`):
     // a dragged point snaps to the grid it spans from the minimum corner,
     // so a unit step binds an integer pair, as in Wolfram.
@@ -69735,8 +69751,8 @@ fn parse_manipulate_control(
         label,
         label_runs: label_runs.clone(),
         write_callback,
-        real: false,
-        exact_initial: [false; 2],
+        real: true,
+        exact_initial,
       },
       enabled,
       min_code: None,
