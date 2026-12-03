@@ -24987,6 +24987,55 @@ mod plot3d {
       assert_eq!(svg.matches("<circle").count(), 3);
     }
 
+    // A joined curve leaving the plot range: `Mesh -> All` marks the points
+    // of the drawn curve, so the last dot sits where the line is cut off at
+    // the edge, not at the out-of-range point pinned to the edge at its own
+    // x. `Mesh -> Full` leaves that data point out.
+    #[test]
+    fn list_plot_mesh_points_of_clipped_curve() {
+      let code = |mesh: &str| {
+        format!(
+          "ListPlot[{{{{0, 0}}, {{1, 1}}, {{2, 3}}}}, Joined -> True, \
+           Mesh -> {mesh}, PlotRange -> {{{{0, 2}}, {{0, 2}}}}]"
+        )
+      };
+      let circles = |svg: &str| -> Vec<(f64, f64)> {
+        svg
+          .split("<circle")
+          .skip(1)
+          .map(|c| {
+            let attr = |name: &str| -> f64 {
+              let start =
+                c.find(&format!("{name}=\"")).unwrap() + name.len() + 2;
+              c[start..].split('"').next().unwrap().parse().unwrap()
+            };
+            (attr("cx"), attr("cy"))
+          })
+          .collect()
+      };
+      let svg = export_svg(&code("All"));
+      let line = series_polyline_points(&svg);
+      assert_eq!(line.len(), 3);
+      let dots = circles(&svg);
+      assert_eq!(dots.len(), 3, "{svg}");
+      // Each dot is a vertex of the drawn line, the last one its cut-off
+      // end halfway between x = 1 and x = 2.
+      for (dot, vertex) in dots.iter().zip(&line) {
+        assert!(
+          (dot.0 - vertex.0).abs() <= 1.0 && (dot.1 - vertex.1).abs() <= 1.0,
+          "dot {dot:?} off the curve vertex {vertex:?}"
+        );
+      }
+      let unit = dots[1].0 - dots[0].0;
+      assert!(
+        (dots[2].0 - dots[1].0 - unit / 2.0).abs() <= 2.0,
+        "the last dot should sit at x = 1.5: {dots:?}"
+      );
+
+      let svg = export_svg(&code("Full"));
+      assert_eq!(circles(&svg).len(), 2, "{svg}");
+    }
+
     // Step interpolation follows explicit (unevenly spaced) x coordinates.
     #[test]
     fn list_plot_interpolation_order_zero_xy_pairs() {

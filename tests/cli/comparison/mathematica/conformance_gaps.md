@@ -6918,6 +6918,9 @@ point positions, counts, colors and radii, except for:
   being split.
 - `ListPlot[…, Joined -> True, Mesh -> Full]` draws each data point twice in
   Wolfram (16 points for 8 data), once in Woxi. The picture is the same.
+- A `Mesh -> All` point where a curve is cut off at the plot range's edge is
+  clipped to the plot area in Wolfram, so only its inner half shows. Woxi
+  draws the whole dot.
 - A list plot's dot `PointSize` is a fraction of the plot area's width in
   Wolfram (about 340 pt of a 360 pt image, depending on the tick labels).
   Woxi uses the image width, so dots, and list-plot mesh points with them,
