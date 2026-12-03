@@ -467,6 +467,10 @@ struct DensityContourOptions {
   /// count of evenly spaced lines or the explicit levels. Empty when `Mesh`
   /// is a single count shared by every mesh function.
   mesh_per_function: Vec<MeshLines>,
+  /// `Mesh -> All` / `Mesh -> Full`: what the list plots (`ListDensityPlot`,
+  /// `ListContourPlot`) of matrix data draw instead of evenly spaced lines,
+  /// the edges of their data triangulation or the lines through the data.
+  data_mesh: Option<DataMesh>,
   /// `MeshFunctions -> {f1, …}`: the functions whose level curves the
   /// mesh lines are. Empty means the coordinates themselves.
   mesh_functions: Vec<Expr>,
@@ -520,8 +524,8 @@ struct DensityContourOptions {
   /// plotted value `z`) is `True`; other cells are left blank, matching
   /// `Plot3D`/`ContourPlot3D`'s `RegionFunction`.
   region_function: Option<Expr>,
-  /// `ContourLabels -> True` (or a function): label each contour line with
-  /// its level.
+  /// `ContourLabels -> True` (or `All`, or a function): label each contour
+  /// line with its level. `Automatic` only gives hover tooltips.
   contour_labels: bool,
   /// The explicit `Contours -> {…}` levels as written, so a label of an
   /// exact level stays exact.
@@ -771,6 +775,7 @@ fn parse_density_contour_options(
   let mut contour_shading_colors = Vec::new();
   let mut mesh: Option<usize> = None;
   let mut mesh_per_function: Vec<MeshLines> = Vec::new();
+  let mut data_mesh: Option<DataMesh> = None;
   let mut mesh_functions: Vec<Expr> = Vec::new();
   let mut mesh_style = None;
   let mut contour_style = None;
@@ -801,12 +806,21 @@ fn parse_density_contour_options(
   let mut value_range: Option<(f64, f64)> = None;
   let mut full_value_range = false;
   let mut clipping = Clipping::Blank;
+  // As in Wolfram, the first of several settings of an option is the one
+  // that applies (`BoundaryStyle -> Red, …, BoundaryStyle -> Black` is red).
+  let mut seen_options = std::collections::HashSet::new();
   for opt in &args[start..] {
+    // `RegionFunction :> (… &)` sets an option just like `->`.
     if let Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
       pattern,
       replacement,
     } = opt
       && let Expr::Identifier(name) = pattern.as_ref()
+      && seen_options.insert(name.as_str())
     {
       // An option's value may still be the symbol it was written with
       // (`Contours -> con` inside a Manipulate), so resolve it first.
@@ -888,6 +902,12 @@ fn parse_density_contour_options(
           Expr::Identifier(v) if v == "None" || v == "False" => mesh = None,
           Expr::Identifier(v) if v == "All" || v == "Automatic" => {
             mesh = Some(10);
+            if v == "All" {
+              data_mesh = Some(DataMesh::All);
+            }
+          }
+          Expr::Identifier(v) if v == "Full" => {
+            data_mesh = Some(DataMesh::Full);
           }
           // `Mesh -> {5, 23}` gives the first mesh function five lines and
           // the second 23; `Mesh -> {{0.2, 0.5}}` gives the levels.
@@ -1005,8 +1025,10 @@ fn parse_density_contour_options(
           region_function = Some(replacement.clone());
         }
         "ContourLabels" => {
+          // `Automatic` (the default) only shows a contour's value as a
+          // hover tooltip, so like `None`/`False` it writes no labels.
           contour_labels = !matches!(replacement, Expr::Identifier(v)
-            if v == "False" || v == "None");
+            if v == "False" || v == "None" || v == "Automatic");
         }
         "PlotRange" => {
           value_range = plot_value_range(replacement);
@@ -1042,6 +1064,7 @@ fn parse_density_contour_options(
     contour_shading_colors,
     mesh,
     mesh_per_function,
+    data_mesh,
     mesh_functions,
     mesh_style,
     contour_style,
@@ -1072,6 +1095,100 @@ fn parse_density_contour_options(
     clipping,
     range_padding: FIELD_RANGE_PADDING,
     unpadded_axes: (false, false),
+  }
+}
+
+/// A `RegionFunction` made ready for testing many sample points. The
+/// `RegionMember[mesh, {#1, #2}] &` a plot over `Element[{x, y}, mesh]`
+/// gets (see `fem2d::region_domain_args`) tests the mesh's triangles
+/// directly, instead of re-reading the whole mesh through the evaluator at
+/// every point; any other region function is evaluated as it is.
+pub(crate) struct RegionTest<'a> {
+  function: &'a Expr,
+  /// The triangles of the mesh the function asks membership of.
+  triangles: Option<Vec<[(f64, f64); 3]>>,
+  /// What the function asks besides the membership (`m && rest`).
+  rest: Option<Expr>,
+}
+
+impl<'a> RegionTest<'a> {
+  pub(crate) fn new(function: &'a Expr) -> Self {
+    let generic = RegionTest {
+      function,
+      triangles: None,
+      rest: None,
+    };
+    let Expr::Function { body } = function else {
+      return generic;
+    };
+    // `member && rest…`, however the conjunction is nested.
+    fn conjuncts<'e>(e: &'e Expr, out: &mut Vec<&'e Expr>) {
+      match e {
+        Expr::FunctionCall { name, args } if name == "And" => {
+          args.iter().for_each(|a| conjuncts(a, out));
+        }
+        Expr::BinaryOp {
+          op: crate::syntax::BinaryOperator::And,
+          left,
+          right,
+        } => {
+          conjuncts(left, out);
+          conjuncts(right, out);
+        }
+        other => out.push(other),
+      }
+    }
+    let mut parts = Vec::new();
+    conjuncts(body, &mut parts);
+    let member = parts[0];
+    let rest = match &parts[1..] {
+      [] => None,
+      [single] => Some((*single).clone()),
+      more => Some(Expr::FunctionCall {
+        name: "And".to_string(),
+        args: more.iter().map(|e| (*e).clone()).collect::<Vec<_>>().into(),
+      }),
+    };
+    let Expr::FunctionCall { name, args } = member else {
+      return generic;
+    };
+    if name != "RegionMember"
+      || args.len() != 2
+      || !matches!(&args[1], Expr::List(p)
+        if matches!(p.as_slice(), [Expr::Slot(1), Expr::Slot(2)]))
+    {
+      return generic;
+    }
+    // The region may be named by a symbol (`RegionMember[mesh, {#1, #2}]`).
+    let region =
+      evaluate_expr_to_expr(&args[0]).unwrap_or_else(|_| args[0].clone());
+    let triangles = crate::functions::mesh_region::parse_mesh(&region)
+      .as_ref()
+      .and_then(crate::functions::mesh_region::mesh_triangles);
+    match triangles {
+      Some(triangles) => RegionTest {
+        function,
+        triangles: Some(triangles),
+        rest: rest.map(|body| Expr::Function {
+          body: Box::new(body),
+        }),
+      },
+      None => generic,
+    }
+  }
+
+  /// Whether the region function accepts the point `(x, y, z)`.
+  pub(crate) fn allows(&self, x: f64, y: f64, z: f64) -> bool {
+    match &self.triangles {
+      Some(triangles) => {
+        crate::functions::mesh_region::triangles_contain(triangles, x, y)
+          && self
+            .rest
+            .as_ref()
+            .is_none_or(|rest| region_allows(rest, x, y, z))
+      }
+      None => region_allows(self.function, x, y, z),
+    }
   }
 }
 
@@ -3459,22 +3576,25 @@ fn marching_squares_segments_excluding(
 fn chain_segments(
   segments: &[((f64, f64), (f64, f64))],
 ) -> Vec<Vec<(f64, f64)>> {
-  chain_segments_scaled(segments, 16.0)
+  chain_segments_scaled(segments, (16.0, 16.0))
 }
 
-/// Like `chain_segments`, but with an explicit endpoint-matching resolution:
-/// two endpoints snap together when equal at `1 / key_scale` granularity.
-/// Screen-pixel callers use 16.0; data-coordinate callers must scale by the
-/// plot range so the tolerance stays proportionally as fine.
+/// Like `chain_segments`, but with an explicit endpoint-matching resolution
+/// per axis: two endpoints snap together when equal at `1 / key_scale.0`
+/// granularity in x and `1 / key_scale.1` in y. Screen-pixel callers use
+/// 16.0; data-coordinate callers must scale each axis by its own range so
+/// the tolerance stays proportionally as fine (see `range_key_scale`) — one
+/// shared scale would lump every point of a narrow axis (`y` in
+/// `{0.0001, 0.002}` beside `x` in `{370, 930}`) into one bucket.
 fn chain_segments_scaled(
   segments: &[((f64, f64), (f64, f64))],
-  key_scale: f64,
+  key_scale: (f64, f64),
 ) -> Vec<Vec<(f64, f64)>> {
   use std::collections::HashMap;
   let key = |p: (f64, f64)| -> (i64, i64) {
     (
-      (p.0 * key_scale).round() as i64,
-      (p.1 * key_scale).round() as i64,
+      (p.0 * key_scale.0).round() as i64,
+      (p.1 * key_scale.1).round() as i64,
     )
   };
   // Zero-length segments occur when the contour passes exactly through a
@@ -3529,6 +3649,18 @@ fn chain_segments_scaled(
   chains
 }
 
+/// The endpoint-matching resolution of `chain_segments_scaled` for chains in
+/// data coordinates: `steps` buckets across each axis's range (an empty
+/// range falls back to the screen-pixel resolution).
+fn range_key_scale(
+  (x_min, x_max): (f64, f64),
+  (y_min, y_max): (f64, f64),
+  steps: f64,
+) -> (f64, f64) {
+  let axis = |span: f64| if span > 0.0 { steps / span } else { 16.0 };
+  (axis((x_max - x_min).abs()), axis((y_max - y_min).abs()))
+}
+
 /// Draw contour lines for the given levels as thin dark polylines.
 #[allow(clippy::too_many_arguments)]
 /// The lines one mesh function contributes under `Mesh -> {…}`.
@@ -3562,6 +3694,62 @@ impl MeshLines {
       Self::Count(n) => *n > 0,
       Self::Levels(levels) => !levels.is_empty(),
     }
+  }
+}
+
+/// The mesh a list plot draws through its matrix data.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum DataMesh {
+  /// `Mesh -> All`: every edge of the triangles the values are interpolated
+  /// over, i.e. the lines through the data points plus each cell's diagonal
+  /// from its lower-left to its upper-right node.
+  All,
+  /// `Mesh -> Full`: the lines through the data points only.
+  Full,
+}
+
+/// Draw the [`DataMesh`] of a `cols` by `rows` node grid that spans the
+/// plot area, in the mesh style.
+fn push_data_mesh(
+  svg: &mut String,
+  kind: DataMesh,
+  (cols, rows): (usize, usize),
+  area: &crate::functions::plot::PlotArea,
+  opts: &DensityContourOptions,
+) {
+  if cols < 2 || rows < 2 {
+    return;
+  }
+  let (color, weight, attrs) = opts.mesh_stroke();
+  let stroke_w = area.render_width as f64 / 1000.0 * weight;
+  let x = |i: usize| area.plot_x0 + area.plot_w * i as f64 / (cols - 1) as f64;
+  // Row 0 is the bottom of the plot.
+  let y = |j: usize| {
+    area.plot_y0 + area.plot_h - area.plot_h * j as f64 / (rows - 1) as f64
+  };
+  let mut segments: Vec<((f64, f64), (f64, f64))> = Vec::new();
+  for i in 0..cols {
+    segments.push(((x(i), y(0)), (x(i), y(rows - 1))));
+  }
+  for j in 0..rows {
+    segments.push(((x(0), y(j)), (x(cols - 1), y(j))));
+  }
+  if kind == DataMesh::All {
+    // One diagonal line per cell diagonal of the triangulation, joined
+    // along each 45° run of cells.
+    for d in -(rows as i64 - 1)..(cols as i64 - 1) {
+      let i0 = d.max(0) as usize;
+      let j0 = (-d).max(0) as usize;
+      let len = (cols - 1 - i0).min(rows - 1 - j0);
+      if len > 0 {
+        segments.push(((x(i0), y(j0)), (x(i0 + len), y(j0 + len))));
+      }
+    }
+  }
+  for ((x1, y1), (x2, y2)) in segments {
+    svg.push_str(&format!(
+      "<line x1=\"{x1:.1}\" y1=\"{y1:.1}\" x2=\"{x2:.1}\" y2=\"{y2:.1}\" stroke=\"{color}\" stroke-width=\"{stroke_w:.1}\"{attrs}/>\n"
+    ));
   }
 }
 
@@ -3804,8 +3992,7 @@ fn mesh_structure_items(
   (x_min, x_max): (f64, f64),
   (y_min, y_max): (f64, f64),
 ) -> Option<Expr> {
-  let span = (x_max - x_min).abs().max((y_max - y_min).abs());
-  let key_scale = if span > 0.0 { 4096.0 / span } else { 16.0 };
+  let key_scale = range_key_scale((x_min, x_max), (y_min, y_max), 4096.0);
   let step_x = (x_max - x_min) / FIELD_GRID as f64;
   let step_y = (y_max - y_min) / FIELD_GRID as f64;
   let mut mesh_items: Vec<Expr> = vec![
@@ -3986,10 +4173,9 @@ fn contour_structure_items(
   }
   let step_x = (x_max - x_min) / (cols - 1) as f64;
   let step_y = (y_max - y_min) / (rows - 1) as f64;
-  // Endpoint snapping must stay proportional to the range (the pixel
-  // callers use 16.0 on a ~400px canvas).
-  let span = (x_max - x_min).abs().max((y_max - y_min).abs());
-  let key_scale = if span > 0.0 { 4096.0 / span } else { 16.0 };
+  // Endpoint snapping must stay proportional to each axis's range (the
+  // pixel callers use 16.0 on a ~400px canvas).
+  let key_scale = range_key_scale((x_min, x_max), (y_min, y_max), 4096.0);
   for &level in levels {
     // `plot_y0 = y_max` with a negated cell height turns the screen-space
     // (top-down) y mapping into the plain data-space one.
@@ -4099,6 +4285,47 @@ fn contour_graphics_complex(items: &[Expr]) -> Expr {
   )
 }
 
+/// The x and y parts of a field plot's `PlotRange` option (the last one
+/// given), each `Full` when the call sets none: `All`, `Full` and
+/// `Automatic` apply to both axes, `{xr, yr}` and `{xr, yr, zr}` give one
+/// per axis, a single number `r` is `{-r, r}` on both, and anything else
+/// (a value range `{zmin, zmax}`) leaves the axes `Automatic`.
+fn field_plot_axis_specs(args: &[Expr]) -> (Expr, Expr) {
+  let is_axis_spec = |e: &Expr| {
+    matches!(e, Expr::List(_))
+      || matches!(e, Expr::Identifier(n)
+        if n == "All" || n == "Full" || n == "Automatic")
+  };
+  let spec = args.iter().skip(3).rev().find_map(|a| {
+    crate::functions::graphics::option_name_value(a)
+      .filter(|(n, _)| *n == "PlotRange")
+      .map(|(_, v)| evaluate_expr_to_expr(&v).unwrap_or(v.into_owned()))
+  });
+  let full = || Expr::Identifier("Full".to_string());
+  let auto = || Expr::Identifier("Automatic".to_string());
+  match &spec {
+    None => (full(), full()),
+    Some(Expr::Identifier(n))
+      if n == "All" || n == "Full" || n == "Automatic" =>
+    {
+      (spec.clone().unwrap(), spec.clone().unwrap())
+    }
+    Some(Expr::List(l)) if l.len() == 3 => (l[0].clone(), l[1].clone()),
+    Some(Expr::List(l))
+      if l.len() == 2 && is_axis_spec(&l[0]) && is_axis_spec(&l[1]) =>
+    {
+      (l[0].clone(), l[1].clone())
+    }
+    // A single number `r` is the symmetric range `{-r, r}` on every axis.
+    Some(r) if try_eval_to_f64(r).is_some() => {
+      let r = try_eval_to_f64(r).unwrap();
+      let side = Expr::List(vec![Expr::Real(-r), Expr::Real(r)].into());
+      (side.clone(), side)
+    }
+    Some(_) => (auto(), auto()),
+  }
+}
+
 /// The `PlotRange` a field plot over `{x, …}`/`{y, …}` iterators reports
 /// for its x/y axes, axis by axis as Wolfram does: `Full` (the default, as
 /// `{Full, Full, Automatic}`) keeps the iterator bounds as written,
@@ -4123,39 +4350,7 @@ fn field_plot_domain_range(
     }
     _ => reals(lo, hi),
   };
-  let is_axis_spec = |e: &Expr| {
-    matches!(e, Expr::List(_))
-      || matches!(e, Expr::Identifier(n)
-        if n == "All" || n == "Full" || n == "Automatic")
-  };
-  let spec = args.iter().skip(3).rev().find_map(|a| {
-    crate::functions::graphics::option_name_value(a)
-      .filter(|(n, _)| *n == "PlotRange")
-      .map(|(_, v)| evaluate_expr_to_expr(&v).unwrap_or(v.into_owned()))
-  });
-  let full = || Expr::Identifier("Full".to_string());
-  let auto = || Expr::Identifier("Automatic".to_string());
-  let (xs, ys) = match &spec {
-    None => (full(), full()),
-    Some(Expr::Identifier(n))
-      if n == "All" || n == "Full" || n == "Automatic" =>
-    {
-      (spec.clone().unwrap(), spec.clone().unwrap())
-    }
-    Some(Expr::List(l)) if l.len() == 3 => (l[0].clone(), l[1].clone()),
-    Some(Expr::List(l))
-      if l.len() == 2 && is_axis_spec(&l[0]) && is_axis_spec(&l[1]) =>
-    {
-      (l[0].clone(), l[1].clone())
-    }
-    // A single number `r` is the symmetric range `{-r, r}` on every axis.
-    Some(r) if try_eval_to_f64(r).is_some() => {
-      let r = try_eval_to_f64(r).unwrap();
-      let side = Expr::List(vec![Expr::Real(-r), Expr::Real(r)].into());
-      (side.clone(), side)
-    }
-    Some(_) => (auto(), auto()),
-  };
+  let (xs, ys) = field_plot_axis_specs(args);
   let axis = |spec: &Expr, i: usize, lo: f64, hi: f64| match spec {
     Expr::Identifier(n) if n == "Full" => exact(i, lo, hi),
     Expr::Identifier(n) if n == "All" => spec.clone(),
@@ -4324,11 +4519,42 @@ pub fn density_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut grid = vec![vec![f64::NAN; FIELD_GRID]; FIELD_GRID];
   let mut samples = Vec::with_capacity(FIELD_GRID * FIELD_GRID);
 
+  // Without refinement (`MaxRecursion -> 0`, or `PerformanceGoal ->
+  // "Speed"` with explicit `PlotPoints`) only the initial `PlotPoints` grid
+  // is evaluated and its values are interpolated across each cell, as
+  // Wolfram blends the vertex colors of its unrefined mesh: detail finer
+  // than that grid is smoothed away rather than resolved.
+  let coarse = if opts.region_function.is_none() {
+    initial_grid_without_recursion(args, 3).map(|m| {
+      let mut coarse_grid = vec![vec![f64::NAN; m]; m];
+      for (i, column) in coarse_grid.iter_mut().enumerate() {
+        let x = x_min + i as f64 / (m - 1) as f64 * (x_max - x_min);
+        for (j, cell) in column.iter_mut().enumerate() {
+          let y = y_min + j as f64 / (m - 1) as f64 * (y_max - y_min);
+          if let Some(v) = evaluate_at_xy(body, &xvar, &yvar, x, y)
+            && v.is_finite()
+          {
+            *cell = v;
+          }
+        }
+      }
+      coarse_grid
+    })
+  } else {
+    None
+  };
+
   for i in 0..FIELD_GRID {
-    let x = x_min + (i as f64 + 0.5) / FIELD_GRID as f64 * (x_max - x_min);
+    let fx = (i as f64 + 0.5) / FIELD_GRID as f64;
+    let x = x_min + fx * (x_max - x_min);
     for j in 0..FIELD_GRID {
-      let y = y_min + (j as f64 + 0.5) / FIELD_GRID as f64 * (y_max - y_min);
-      if let Some(v) = evaluate_at_xy(body, &xvar, &yvar, x, y)
+      let fy = (j as f64 + 0.5) / FIELD_GRID as f64;
+      let y = y_min + fy * (y_max - y_min);
+      let value = match &coarse {
+        Some(coarse_grid) => Some(bilinear_grid_value(coarse_grid, fx, fy)),
+        None => evaluate_at_xy(body, &xvar, &yvar, x, y),
+      };
+      if let Some(v) = value
         && v.is_finite()
         && opts
           .region_function
@@ -4725,8 +4951,11 @@ pub fn with_evaluated_options(
 }
 
 /// The number of samples per axis of the initial grid when the options
-/// among `args[start..]` set `MaxRecursion -> 0`: the explicit
-/// `PlotPoints -> n` (or the first of `{nx, ny}`, at least 2), else 15. `None` when the plot refines.
+/// among `args[start..]` ask for no refinement beyond it: `MaxRecursion ->
+/// 0` samples the explicit `PlotPoints -> n` (or the first of `{nx, ny}`,
+/// at least 2), else 15; `PerformanceGoal -> "Speed"` without an explicit
+/// `MaxRecursion` skips refinement when `PlotPoints` is given. `None` when
+/// the plot refines.
 fn initial_grid_without_recursion(
   args: &[Expr],
   start: usize,
@@ -4747,14 +4976,21 @@ fn initial_grid_without_recursion(
       _ => None,
     })
   };
-  if !matches!(option("MaxRecursion")?, Expr::Integer(0)) {
-    return None;
-  }
   // A `{nx, ny}` pair samples the grid at its first count.
   let points = match option("PlotPoints") {
     Some(Expr::List(ref ks)) => ks.first().cloned(),
     other => other,
   };
+  match option("MaxRecursion") {
+    Some(Expr::Integer(0)) => {}
+    None
+      if matches!(&points, Some(Expr::Integer(_)))
+        && matches!(
+          option("PerformanceGoal"),
+          Some(Expr::String(ref g)) if g == "Speed"
+        ) => {}
+    _ => return None,
+  }
   match points {
     Some(Expr::Integer(k)) if k >= 2 => usize::try_from(k.min(400)).ok(),
     _ => Some(15),
@@ -5242,6 +5478,41 @@ fn contour_dash_attr(
   format!(" stroke-dasharray=\"{}\"", lens.join(","))
 }
 
+/// The x and y ranges the frame of an equation's `ContourPlot` spans: the
+/// domain, except on an axis whose `PlotRange` is `All`, which fits the
+/// traced curves `points` instead (only the curves are drawn, so they are
+/// "all" the plot holds). An axis the curves leave no extent on (`y == 1`
+/// along y) keeps the domain.
+fn equation_plot_frame_range(
+  args: &[Expr],
+  x_domain: (f64, f64),
+  y_domain: (f64, f64),
+  points: impl Iterator<Item = (f64, f64)>,
+) -> ((f64, f64), (f64, f64)) {
+  let (xs, ys) = field_plot_axis_specs(args);
+  let is_all = |e: &Expr| matches!(e, Expr::Identifier(n) if n == "All");
+  if !is_all(&xs) && !is_all(&ys) {
+    return (x_domain, y_domain);
+  }
+  let mut bounds = [(f64::INFINITY, f64::NEG_INFINITY); 2];
+  for (x, y) in points {
+    for (b, v) in bounds.iter_mut().zip([x, y]) {
+      *b = (b.0.min(v), b.1.max(v));
+    }
+  }
+  let fit = |all: bool, (lo, hi): (f64, f64), domain: (f64, f64)| {
+    if all && lo.is_finite() && hi.is_finite() && hi > lo {
+      (lo, hi)
+    } else {
+      domain
+    }
+  };
+  (
+    fit(is_all(&xs), bounds[0], x_domain),
+    fit(is_all(&ys), bounds[1], y_domain),
+  )
+}
+
 /// The equation form of ContourPlot: draw each body's zero contour as an
 /// implicit curve. No bands are shaded — Wolfram renders equation contours
 /// as bare curves on an unshaded background.
@@ -5258,58 +5529,12 @@ fn contour_plot_equations(
     crate::functions::plot::automatic_exclusions_enabled(&args[3..]);
 
   let n = FIELD_GRID + 1;
-  let mut area = field_plot_axes((x_min, x_max), (y_min, y_max), &mut opts);
 
-  // Taken out of `area` so the geometry stays available for the overlays
-  // appended once the plot's own content is drawn.
-  let mut svg = std::mem::take(&mut area.svg);
-  if let Some(pos) = svg.rfind("</svg>") {
-    svg.truncate(pos);
-  }
-
-  // Alongside the standalone SVG, collect every contour chain in *data*
-  // coordinates as a line series, so `Show[{ContourPlot[…], Graphics[…]}]`
-  // can merge the curve with other primitives.
-  let mut series: Vec<crate::syntax::PlotSeriesData> = Vec::new();
-  let mut series_per_body: Vec<std::ops::Range<usize>> = Vec::new();
-
+  // Each function's curves are traced first — as chains in a scaled
+  // 0‥1000 space (`u` from `x_min`, `v` down from `y_max`) — so that the
+  // frame can be fitted to them under `PlotRange -> All` before drawing.
+  let mut traced: Vec<(usize, Vec<Vec<(f64, f64)>>)> = Vec::new();
   for (body, style_index) in bodies {
-    let style = opts.style_for_contour(*style_index);
-    // An equation's curve is drawn like a `Plot` curve: the next palette
-    // color at `AbsoluteThickness[2]`, unless `ContourStyle` says otherwise.
-    let series_color = style.and_then(|s| s.color).map_or(
-      crate::functions::plot::PLOT_COLORS
-        [*style_index % crate::functions::plot::PLOT_COLORS.len()],
-      |c| {
-        (
-          (c.r.clamp(0.0, 1.0) * 255.0).round() as u8,
-          (c.g.clamp(0.0, 1.0) * 255.0).round() as u8,
-          (c.b.clamp(0.0, 1.0) * 255.0).round() as u8,
-        )
-      },
-    );
-    let contour_color = style.and_then(|s| s.color).map_or_else(
-      || {
-        format!(
-          "#{:02X}{:02X}{:02X}",
-          series_color.0, series_color.1, series_color.2
-        )
-      },
-      super::graphics::Color::to_svg_rgb,
-    );
-    let series_thickness = style.and_then(|s| s.thickness);
-    let contour_weight = series_thickness.unwrap_or(EQUATION_CURVE_WEIGHT)
-      * 1000.0
-      / opts.svg_width.max(1) as f64;
-    let dash = format!(
-      "{}{}",
-      style
-        .and_then(|s| s.opacity)
-        .filter(|o| *o < 1.0)
-        .map_or(String::new(), |o| format!(" stroke-opacity=\"{o}\"")),
-      contour_dash_attr(style, area.render_width, opts.svg_width)
-    );
-    let first_series = series.len();
     let mut grid = vec![vec![f64::NAN; n]; n];
     let mut any_finite = false;
     for (i, row) in grid.iter_mut().enumerate() {
@@ -5329,7 +5554,7 @@ fn contour_plot_equations(
       }
     }
     if !any_finite {
-      series_per_body.push(first_series..first_series);
+      traced.push((*style_index, Vec::new()));
       continue;
     }
     // Where the curve may run, sample finer (Wolfram refines adaptively,
@@ -5387,37 +5612,124 @@ fn contour_plot_equations(
       scaled_cell,
       poles.as_ref(),
     );
+    let chains = chain_segments(&segments)
+      .iter()
+      .map(|chain| simplify_chain(chain, EQUATION_CHAIN_TOLERANCE))
+      .filter(|chain| chain.len() >= 2)
+      .collect();
+    traced.push((*style_index, chains));
+  }
+  // The segments come in screen orientation (`v` grows downward from the
+  // top edge at `y_max`), so `v` maps back to `y` from `y_max`.
+  let to_data = |(u, v): (f64, f64)| {
+    (
+      x_min + u / 1000.0 * (x_max - x_min),
+      y_max - v / 1000.0 * (y_max - y_min),
+    )
+  };
+  let (x_range, y_range) = equation_plot_frame_range(
+    args,
+    (x_min, x_max),
+    (y_min, y_max),
+    traced
+      .iter()
+      .flat_map(|(_, chains)| chains.iter().flatten())
+      .map(|&p| to_data(p)),
+  );
+  let mut area = field_plot_axes(x_range, y_range, &mut opts);
+
+  // Taken out of `area` so the geometry stays available for the overlays
+  // appended once the plot's own content is drawn.
+  let mut svg = std::mem::take(&mut area.svg);
+  if let Some(pos) = svg.rfind("</svg>") {
+    svg.truncate(pos);
+  }
+  // Where a traced point lands in the picture: the scaled space spans the
+  // frame's data rectangle exactly when the frame shows the whole domain.
+  let whole_domain = x_range == (x_min, x_max) && y_range == (y_min, y_max);
+  let to_screen = |(u, v): (f64, f64)| {
+    let (fu, fv) = if whole_domain {
+      (u / 1000.0, v / 1000.0)
+    } else {
+      let (x, y) = to_data((u, v));
+      (
+        (x - x_range.0) / (x_range.1 - x_range.0),
+        (y_range.1 - y) / (y_range.1 - y_range.0),
+      )
+    };
+    (
+      area.plot_x0 + fu * area.plot_w,
+      area.plot_y0 + fv * area.plot_h,
+    )
+  };
+
+  // Alongside the standalone SVG, collect every contour chain in *data*
+  // coordinates as a line series, so `Show[{ContourPlot[…], Graphics[…]}]`
+  // can merge the curve with other primitives.
+  let mut series: Vec<crate::syntax::PlotSeriesData> = Vec::new();
+  let mut series_per_body: Vec<std::ops::Range<usize>> = Vec::new();
+
+  // Under a `ColorFunction` every curve takes its color at the contour
+  // value 0 (each is its function's zero contour, and the scaled range of
+  // that single level collapses onto 0 as well), as Wolfram draws them.
+  let cf_color =
+    (opts.color_function.is_some() || opts.color_function_expr.is_some()).then(
+      || scaled_color(0.0, 0.0, opts.color_function.as_deref(), opts.cf_expr()),
+    );
+  for (style_index, chains) in &traced {
+    let style = opts.style_for_contour(*style_index);
+    // An equation's curve is drawn like a `Plot` curve: the next palette
+    // color (or the `ColorFunction`'s) at `AbsoluteThickness[2]`, unless
+    // `ContourStyle` says otherwise.
+    let series_color = style.and_then(|s| s.color).map_or(
+      cf_color.unwrap_or(
+        crate::functions::plot::PLOT_COLORS
+          [*style_index % crate::functions::plot::PLOT_COLORS.len()],
+      ),
+      |c| {
+        (
+          (c.r.clamp(0.0, 1.0) * 255.0).round() as u8,
+          (c.g.clamp(0.0, 1.0) * 255.0).round() as u8,
+          (c.b.clamp(0.0, 1.0) * 255.0).round() as u8,
+        )
+      },
+    );
+    let contour_color = style.and_then(|s| s.color).map_or_else(
+      || {
+        format!(
+          "#{:02X}{:02X}{:02X}",
+          series_color.0, series_color.1, series_color.2
+        )
+      },
+      super::graphics::Color::to_svg_rgb,
+    );
+    let series_thickness = style.and_then(|s| s.thickness);
+    let contour_weight = series_thickness.unwrap_or(EQUATION_CURVE_WEIGHT)
+      * 1000.0
+      / opts.svg_width.max(1) as f64;
+    let dash = format!(
+      "{}{}",
+      style
+        .and_then(|s| s.opacity)
+        .filter(|o| *o < 1.0)
+        .map_or(String::new(), |o| format!(" stroke-opacity=\"{o}\"")),
+      contour_dash_attr(style, area.render_width, opts.svg_width)
+    );
+    let first_series = series.len();
     let stroke_w = area.render_width as f64 / 1000.0 * contour_weight;
-    for chain in chain_segments(&segments) {
-      let chain = simplify_chain(&chain, EQUATION_CHAIN_TOLERANCE);
-      if chain.len() < 2 {
-        continue;
-      }
+    for chain in chains {
       let screen: Vec<String> = chain
         .iter()
-        .map(|&(u, v)| {
-          format!(
-            "{:.1},{:.1}",
-            area.plot_x0 + u / 1000.0 * area.plot_w,
-            area.plot_y0 + v / 1000.0 * area.plot_h
-          )
+        .map(|&p| {
+          let (sx, sy) = to_screen(p);
+          format!("{sx:.1},{sy:.1}")
         })
         .collect();
       svg.push_str(&format!(
         "<polyline points=\"{}\" fill=\"none\" stroke=\"{contour_color}\" stroke-width=\"{stroke_w:.1}\"{dash} stroke-linecap=\"round\" stroke-linejoin=\"round\"/>\n",
         screen.join(" ")
       ));
-      // The segments come in screen orientation (`v` grows downward from
-      // the top edge at `y_max`), so `v` maps back to `y` from `y_max`.
-      let points: Vec<(f64, f64)> = chain
-        .iter()
-        .map(|&(u, v)| {
-          (
-            x_min + u / 1000.0 * (x_max - x_min),
-            y_max - v / 1000.0 * (y_max - y_min),
-          )
-        })
-        .collect();
+      let points: Vec<(f64, f64)> = chain.iter().map(|&p| to_data(p)).collect();
       if points.len() >= 2 {
         // The curve carries its `ContourStyle` into the series too, so a
         // `Show[{ContourPlot[…], …}]` re-render keeps the color, weight,
@@ -5442,6 +5754,7 @@ fn contour_plot_equations(
           extra_fills: Vec::new(),
           own_y_range: None,
           layer: 0,
+          is_data: false,
           continues_previous: false,
           arrowheads: None,
           color_function: None,
@@ -5484,12 +5797,22 @@ fn contour_plot_equations(
       continue;
     } else if directives.is_empty() && last_index != Some(*style_index) {
       // The default style, as WL spells it out.
+      let color = cf_color.map_or_else(
+        || crate::functions::plot::plot_color_expr(*style_index),
+        |(r, g, b)| {
+          call(
+            "RGBColor",
+            vec![
+              Expr::Real(f64::from(r) / 255.0),
+              Expr::Real(f64::from(g) / 255.0),
+              Expr::Real(f64::from(b) / 255.0),
+            ],
+          )
+        },
+      );
       structure_items.push(call(
         "Directive",
-        vec![
-          crate::functions::plot::plot_color_expr(*style_index),
-          call1("AbsoluteThickness", Expr::Integer(2)),
-        ],
+        vec![color, call1("AbsoluteThickness", Expr::Integer(2))],
       ));
     }
     last_index = Some(*style_index);
@@ -5561,8 +5884,8 @@ fn contour_plot_equations(
   );
   let source = crate::syntax::PlotSource {
     series,
-    x_range: (x_min, x_max),
-    y_range: (y_min, y_max),
+    x_range,
+    y_range,
     image_size: (opts.svg_width, opts.svg_height),
     options: source_options,
     log_x: false,
@@ -6376,7 +6699,7 @@ fn region_plot_loops(
   }
 
   let span = (x_max - x_min).abs().max((y_max - y_min).abs());
-  let key_scale = if span > 0.0 { 1e9 / span } else { 1e9 };
+  let key_scale = range_key_scale((x_min, x_max), (y_min, y_max), 1e9);
   chain_segments_scaled(&segments, key_scale)
     .into_iter()
     .filter_map(|mut chain| {
@@ -7603,7 +7926,10 @@ fn stream_boundary_primitives(
     a
   };
   // Endpoints match at a thousandth of a cell.
-  let key_scale = 1000.0 / dx.abs().min(dy.abs()).max(f64::MIN_POSITIVE);
+  let key_scale = (
+    1000.0 / dx.abs().max(f64::MIN_POSITIVE),
+    1000.0 / dy.abs().max(f64::MIN_POSITIVE),
+  );
   let refined: Vec<Vec<(f64, f64)>> =
     chain_segments_scaled(&segments, key_scale)
       .into_iter()
@@ -8228,6 +8554,8 @@ pub fn list_density_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     svg.truncate(pos);
   }
 
+  // The data's own node grid, which `Mesh -> All` / `Full` draws through.
+  let data_dims = (grid.len(), grid[0].len());
   // Coarse data grids are upsampled in-process so the shading interpolates
   // smoothly between the data points instead of showing blocky pixels.
   // Every cell gets at least 8 pixels per side (within 256 to 512), so the
@@ -8256,9 +8584,37 @@ pub fn list_density_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     opts.color_function.as_deref(),
     opts.cf_expr(),
   );
-  let mask = resample_node_grid(&grid, FIELD_GRID + 1, FIELD_GRID + 1);
+  match opts.data_mesh {
+    Some(kind) if !is_triples_data(rows) => {
+      push_data_mesh(&mut svg, kind, data_dims, &area, &opts);
+    }
+    _ => push_list_sample_mesh(
+      &mut svg,
+      &grid,
+      ((x_min, x_max), (y_min, y_max)),
+      &area,
+      &opts,
+    ),
+  }
+  push_field_frame(&mut svg, &area, &opts);
+  push_field_plot_overlays(&mut svg, &area, &opts);
+
+  svg.push_str("</svg>");
+  Ok(crate::graphics_result(svg))
+}
+
+/// The `Mesh -> n` lines of a list plot, the level curves of its mesh
+/// functions over the data's extent, drawn where `grid` has values.
+fn push_list_sample_mesh(
+  svg: &mut String,
+  grid: &[Vec<f64>],
+  ((x_min, x_max), (y_min, y_max)): ((f64, f64), (f64, f64)),
+  area: &crate::functions::plot::PlotArea,
+  opts: &DensityContourOptions,
+) {
+  let mask = resample_node_grid(grid, FIELD_GRID + 1, FIELD_GRID + 1);
   let mesh = sample_mesh_grids(
-    &opts,
+    opts,
     "x",
     "y",
     (x_min, x_max),
@@ -8269,12 +8625,7 @@ pub fn list_density_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       value_range: None,
     },
   );
-  push_mesh_grids(&mut svg, &mesh, &area, &opts);
-  push_field_frame(&mut svg, &area, &opts);
-  push_field_plot_overlays(&mut svg, &area, &opts);
-
-  svg.push_str("</svg>");
-  Ok(crate::graphics_result(svg))
+  push_mesh_grids(svg, &mesh, area, opts);
 }
 
 /// Whether the options hold `InterpolationOrder -> 0`.
@@ -9398,6 +9749,8 @@ pub fn list_contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
 
+  // The data's own node grid, which `Mesh -> All` / `Full` draws through.
+  let data_dims = (grid.len(), grid[0].len());
   // Matrix data is interpolated linearly over a triangulation of its
   // nodes rather than bilinearly over each cell.
   let grid = if nearest || is_triples_data(rows) {
@@ -9488,6 +9841,18 @@ pub fn list_contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     cell_h,
     &opts,
   );
+  match opts.data_mesh {
+    Some(kind) if !is_triples_data(rows) => {
+      push_data_mesh(&mut svg, kind, data_dims, &area, &opts);
+    }
+    _ => push_list_sample_mesh(
+      &mut svg,
+      &grid,
+      ((x_min, x_max), (y_min, y_max)),
+      &area,
+      &opts,
+    ),
+  }
   push_field_frame(&mut svg, &area, &opts);
   push_field_plot_overlays(&mut svg, &area, &opts);
   if opts.contour_labels {
@@ -10837,7 +11202,12 @@ fn array_plot_ast_inset(
   if !data_reversed {
     raster_rows.reverse();
   }
-  let mut raster_args = vec![Expr::List(raster_rows.into()), rect];
+  // The raster can hold millions of cells. Shared storage makes the many
+  // copies of the finished graphic (display passes, `%`, `Part`) O(1)
+  // instead of deep copies of the whole matrix.
+  let mut raster_list: crate::expr_list::ExprList = raster_rows.into();
+  raster_list.share();
+  let mut raster_args = vec![Expr::List(raster_list), rect];
   if scalar_raster {
     raster_args.push(Expr::List(
       vec![

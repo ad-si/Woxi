@@ -2179,6 +2179,59 @@ mod ticks {
       .collect()
   }
 
+  /// A sphere far larger than the `PlotRange` box shows only the patch of
+  /// its surface inside the box — for one touching the origin, the plane
+  /// through it. Regression: the whole sphere was tessellated with facets
+  /// millions of units across, so the box cut a slanted chord that lay
+  /// well off the surface.
+  #[test]
+  fn huge_sphere_clipped_by_the_plot_range_stays_on_its_surface() {
+    let extent = |s: &str| {
+      let pts: Vec<(f64, f64)> =
+        polygon_points(s).into_iter().flatten().collect();
+      assert!(!pts.is_empty(), "{s}");
+      let fold = |f: fn(&(f64, f64)) -> f64, min: bool| {
+        pts.iter().map(f).fold(
+          if min { f64::MAX } else { f64::MIN },
+          if min { f64::min } else { f64::max },
+        )
+      };
+      [
+        fold(|p| p.0, true),
+        fold(|p| p.0, false),
+        fold(|p| p.1, true),
+        fold(|p| p.1, false),
+      ]
+    };
+    let opts = "PlotRange -> {{-1, 1}, {-1, 1}, {-1, 1}}, Boxed -> False, Lighting -> None";
+    let planes = [
+      (
+        "{-10^8, 0, 0}",
+        "{{0, -1, -1}, {0, 1, -1}, {0, 1, 1}, {0, -1, 1}}",
+      ),
+      (
+        "{0, 10^7, 0}",
+        "{{-1, 0, -1}, {1, 0, -1}, {1, 0, 1}, {-1, 0, 1}}",
+      ),
+      (
+        "{0, 0, -10^9}",
+        "{{-1, -1, 0}, {1, -1, 0}, {1, 1, 0}, {-1, 1, 0}}",
+      ),
+    ];
+    for (center, square) in planes {
+      let sphere = svg(&format!(
+        "Graphics3D[{{EdgeForm[], Sphere[{center}, Norm[{center}]]}}, {opts}]"
+      ));
+      let plane = svg(&format!(
+        "Graphics3D[{{EdgeForm[], Polygon[{square}]}}, {opts}]"
+      ));
+      let (got, want) = (extent(&sphere), extent(&plane));
+      for (g, w) in got.iter().zip(&want) {
+        assert!((g - w).abs() < 2.0, "{center}: {got:?} vs {want:?}");
+      }
+    }
+  }
+
   // The facets of a smooth solid drawn without edges have only internal
   // cuts. Their fills met edge to edge, so at a low resolution the
   // anti-aliased cuts let what lies behind show through as a lattice of
@@ -3413,6 +3466,48 @@ mod smooth_shading {
 
 mod edge_form_3d {
   use super::*;
+
+  // The default outline darkens the face it is drawn over, so it is never
+  // lighter than an opaque face: a black (or other very dark) face keeps
+  // an outline in its own color (no gray rim around a black part against
+  // a black `Background`), and any lighter face keeps the usual dark
+  // gray.
+  #[test]
+  fn default_outline_is_never_lighter_than_its_face() {
+    let triangle = "Polygon[{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}]";
+    let ambient = "Lighting -> {{\"Ambient\", White}}";
+    for (color, fill, edge) in [
+      ("Black", "rgb(0,0,0)", "rgb(0,0,0)"),
+      ("RGBColor[0.1, 0.05, 0.2]", "rgb(26,13,51)", "rgb(26,13,51)"),
+      ("RGBColor[0.1, 0.1, 0.6]", "rgb(26,26,153)", "rgb(64,64,64)"),
+      ("White", "rgb(255,255,255)", "rgb(64,64,64)"),
+    ] {
+      let s = svg(&format!(
+        "Graphics3D[{{{color}, {triangle}}}, Boxed -> False, {ambient}]"
+      ));
+      let face: Vec<&str> =
+        s.lines().filter(|l| l.starts_with("<polygon")).collect();
+      assert_eq!(face.len(), 1, "{s}");
+      assert!(face[0].contains(&format!("fill=\"{fill}\"")), "{s}");
+      assert!(face[0].contains(&format!("stroke=\"{edge}\"")), "{s}");
+    }
+  }
+
+  // A black part of a model on a black `Background` stays invisible, as
+  // its outline is black too; an explicit `EdgeForm` color still wins,
+  // and a transparent face keeps the default gray wireframe.
+  #[test]
+  fn black_faces_keep_explicit_and_transparent_outlines() {
+    let s =
+      svg("Graphics3D[{Black, Cuboid[]}, Boxed -> False, Background -> Black]");
+    assert!(!s.contains("rgb(64,64,64)"), "{s}");
+    let red =
+      svg("Graphics3D[{Black, EdgeForm[Red], Cuboid[]}, Boxed -> False]");
+    assert!(red.contains("stroke=\"rgb(255,0,0)\""), "{red}");
+    let clear =
+      svg("Graphics3D[{Black, Opacity[0], Cuboid[]}, Boxed -> False]");
+    assert!(clear.contains("stroke=\"rgb(64,64,64)\""), "{clear}");
+  }
 
   // `EdgeForm[Dashed]` adds dashing to the edge style already in force.
   #[test]

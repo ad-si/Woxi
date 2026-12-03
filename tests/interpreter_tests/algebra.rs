@@ -8275,6 +8275,42 @@ mod solve_one_argument_unknowns {
   }
 }
 
+// A nonlinear system with arbitrary machine coefficients takes the exact
+// route right away: its inexact elimination grew huge machine-number
+// intermediates and did not finish.
+mod solve_inexact_nonlinear_system_exactly {
+  use super::*;
+
+  #[test]
+  fn rational_vapor_liquid_balance() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "Quiet[Solve[u a == w q && (1 - u) b == (1 - w) q && l + v == 2 && \
+         l (u/7.6 + (1 - u)/6.154) + v c/q == 500 && u l + w v == 2 /. \
+         {a -> 0.31234, b -> 0.1, c -> 25.6}, {u, w, q, l, v}]]"
+      )
+      .unwrap(),
+      "{{u -> 0.48196742025887407, w -> 0.7439803712628227, \
+       q -> 0.20234096201776933, l -> -1.9542517097433016, \
+       v -> 3.9542517097433016}, {u -> 1., w -> 1., q -> 0.31234, \
+       l -> -4.106983837025372, v -> 6.106983837025372}}"
+    );
+  }
+
+  #[test]
+  fn polynomial_system_reports_ratnz_once() {
+    clear_state();
+    let result = interpret(
+      "Solve[{x y == 0.31234, x + y^2 == 1.71828}, {x, y}] // Length",
+    )
+    .unwrap();
+    assert_eq!(result, "3");
+    let messages = woxi::get_captured_messages_raw();
+    assert_eq!(messages.iter().filter(|m| m.contains("ratnz")).count(), 1);
+  }
+}
+
 mod solve_ratnz_only_for_polynomial_systems {
   use super::*;
 

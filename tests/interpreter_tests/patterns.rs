@@ -2406,6 +2406,59 @@ mod replace_at_all_levels {
       "z[x[y]]"
     );
   }
+
+  // With Heads -> True, the `List` head of a list is a part one level
+  // below the list, just like the head of any other expression.
+  #[test]
+  fn replace_heads_true_replaces_list_head() {
+    assert_eq!(
+      interpret("Replace[{a, b}, List -> f, 1, Heads -> True]").unwrap(),
+      "f[a, b]"
+    );
+    assert_eq!(
+      interpret("Replace[{a, b}, {List -> And}, 1, Heads -> True]").unwrap(),
+      "a && b"
+    );
+    assert_eq!(
+      interpret("Replace[{a, {b}}, List -> f, All, Heads -> True]").unwrap(),
+      "f[a, f[b]]"
+    );
+    assert_eq!(
+      interpret("Replace[{a, {b}}, List -> f, {2}, Heads -> True]").unwrap(),
+      "{a, f[b]}"
+    );
+    assert_eq!(
+      interpret("Replace[{a, b}, List -> f, 1]").unwrap(),
+      "{a, b}"
+    );
+    assert_eq!(
+      interpret("Replace[{a, b}, List -> g[1], 1, Heads -> True]").unwrap(),
+      "g[1][a, b]"
+    );
+  }
+
+  // Joining a list of conditions into one `And` (a common idiom for
+  // building a Select predicate) must actually combine them.
+  #[test]
+  fn replace_list_head_builds_select_predicate() {
+    assert_eq!(
+      interpret(
+        "c = Replace[{True, #[[1]] > 0, #[[2]] <= 1}, List -> And, 1, \
+         Heads -> True]; Select[{{1, 1}, {-1, 0}, {2, 3}}, Evaluate[c] &]"
+      )
+      .unwrap(),
+      "{{1, 1}}"
+    );
+  }
+
+  // Heads of operator forms (e.g. `Plus` in `a + b`) are replaceable too.
+  #[test]
+  fn replace_heads_true_replaces_operator_head() {
+    assert_eq!(
+      interpret("Replace[a + b, Plus -> Times, 1, Heads -> True]").unwrap(),
+      "a*b"
+    );
+  }
 }
 
 // Minimal ReplaceList implementation — returns `{result}` when the first
@@ -7581,6 +7634,30 @@ mod list_pattern_sequences_in_definitions {
       interpret("lpsE[{Longest[a___], b___}] := Hold[a, b]; lpsE[{x, y, z}]")
         .unwrap(),
       "Hold[x, y, z]"
+    );
+  }
+
+  // Every failed match used to scan the whole pattern for repeated
+  // `Longest`/`Shortest` sequences, allocating at each node, so searching a
+  // list for a literal pair (a breadth-first search over a list of graph
+  // edges) spent most of its time there. A pattern without such sequences
+  // must skip that scan, and one with them must still backtrack (see below).
+  #[test]
+  fn literal_pair_search_skips_ordered_sequence_scan() {
+    let started = std::time::Instant::now();
+    assert_eq!(
+      interpret(
+        "edges = Table[{i, i + 1}, {i, 300}]; \
+         {Count[Table[MemberQ[edges, {k, k + 1}], {k, 0, 6000}], True], \
+          MemberQ[edges, {2, 1}], MemberQ[{{x, y}, {y, x}}, {y, x}]}"
+      )
+      .unwrap(),
+      "{300, False, True}"
+    );
+    assert!(
+      started.elapsed() < std::time::Duration::from_secs(5),
+      "6000 searches of a 300-element list took {:?}",
+      started.elapsed()
     );
   }
 

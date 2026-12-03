@@ -327,6 +327,11 @@ pub struct PlotSeriesData {
   /// plot on its own). Each plot is a layer of its own: its fills cover the
   /// curves of the plots shown before it, as Wolfram stacks the graphics.
   pub layer: usize,
+  /// The points are given data (`ListPlot`, `ListLinePlot`), not samples
+  /// of a function: the plot's `Line` keeps every one of them, as
+  /// Wolfram's does, rather than being cut at the automatic plot range
+  /// (which may leave out outlying points).
+  pub is_data: bool,
 }
 
 /// A plot's `ColorFunction` as one of its curves was drawn with it: the
@@ -492,6 +497,9 @@ fn private_use_glyph(c: char) -> Option<&'static str> {
     '\u{F725}' => "\u{26A0}",              // WarningSign: ⚠
     '\u{F721}' => "\u{1F628}",             // FreakedSmiley: 😨
     '\u{F722}' => "\u{1F610}",             // NeutralSmiley: 😐
+    '\u{F720}' => "\u{1F43A}",             // Wolf: 🐺
+    '\u{F723}' => "\u{1F4A1}",             // LightBulb: 💡
+    '\u{F724}' => "#",                     // NumberSign: #
     '\u{F3DF}' => "\u{2641}",              // Earth: ♁
     '\u{F431}' => "=",                     // Equal
     '\u{F7D9}' => "=",                     // LongEqual
@@ -1720,6 +1728,50 @@ pub(crate) fn expr_children(expr: &Expr) -> Vec<&Expr> {
     } => vec![default],
     Expr::PatternTest { test, .. } => vec![test],
     _ => Vec::new(),
+  }
+}
+
+/// Whether `pred` holds for any of [`expr_children`]'s children, without
+/// collecting them first: a traversal that visits every node of a pattern on
+/// each match attempt would otherwise allocate once per node.
+pub(crate) fn any_child(
+  expr: &Expr,
+  mut pred: impl FnMut(&Expr) -> bool,
+) -> bool {
+  match expr {
+    Expr::List(items) => items.iter().any(pred),
+    Expr::CompoundExpr(items) => items.iter().any(pred),
+    Expr::FunctionCall { args, .. } => args.iter().any(pred),
+    Expr::Comparison { operands, .. } => operands.iter().any(pred),
+    Expr::CurriedCall { func, args } => pred(func) || args.iter().any(pred),
+    Expr::UnaryOp { operand, .. } => pred(operand),
+    Expr::Function { body } | Expr::NamedFunction { body, .. } => pred(body),
+    Expr::PatternOptional {
+      default: Some(default),
+      ..
+    } => pred(default),
+    Expr::PatternTest { test, .. } => pred(test),
+    Expr::Association(pairs) => pairs.iter().any(|(k, v)| pred(k) || pred(v)),
+    Expr::BinaryOp {
+      left: a, right: b, ..
+    }
+    | Expr::Rule {
+      pattern: a,
+      replacement: b,
+    }
+    | Expr::RuleDelayed {
+      pattern: a,
+      replacement: b,
+    }
+    | Expr::ReplaceAll { expr: a, rules: b }
+    | Expr::ReplaceRepeated { expr: a, rules: b }
+    | Expr::Map { func: a, list: b }
+    | Expr::Apply { func: a, list: b }
+    | Expr::MapApply { func: a, list: b }
+    | Expr::PrefixApply { func: a, arg: b }
+    | Expr::Postfix { expr: a, func: b }
+    | Expr::Part { expr: a, index: b } => pred(a) || pred(b),
+    _ => false,
   }
 }
 
