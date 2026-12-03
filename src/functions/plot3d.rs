@@ -18631,6 +18631,12 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // the fit to its contents below, and so do flat contents, whose box is
   // only as thick as the range Wolfram makes up for it (a planar net of
   // dots at `ImageSize -> {350, 400}` reaches the picture's edges).
+  // An explicit `PlotRangePadding` (which every `ParametricPlot3D` result
+  // carries, and so a `Show` of them under `PlotRange -> All`) keeps the
+  // fit to the box as well: a Demonstration's `Show` of four unboxed
+  // parametric surfaces (a 10 × 10 × 15 box) at `ImageSize -> {450, 450}`
+  // draws them about 0.89 of the frame tall, where this sphere framing
+  // gave 0.65 (the box fit gives 0.76; see `conformance_gaps.md`).
   let view_box_shortest_side =
     (x3_max - x3_min).min(y3_max - y3_min).min(z3_max - z3_min);
   let compact_sphere_framed = !spherical_region
@@ -18644,6 +18650,7 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       && view_angle.is_none()
       && plot_range.is_none()
       && partial_range.is_none()
+      && range_padding.is_none()
       && !primitives_extent(&prims).into_iter().any(range_is_flat)
       && view_box_shortest_side > 0.0
       && view_box_side <= COMPACT_BOX_MAX_SIDE_RATIO * view_box_shortest_side);
