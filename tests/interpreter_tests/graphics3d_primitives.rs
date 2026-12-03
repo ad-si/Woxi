@@ -2076,6 +2076,29 @@ mod ticks {
     );
   }
 
+  // Regression: exact fractional tick positions were labeled with their
+  // decimal values ("0.333333"); like on a 2-D axis they are set in
+  // TraditionalForm, numerator stacked over denominator.
+  #[test]
+  fn fractional_tick_positions_are_stacked_fractions() {
+    let s = svg(
+      "Graphics3D[Cuboid[{0, 0, 0}, {1, 1, 1}], Axes -> True, \
+       Ticks -> {{0, 1/6, 1/3}, {{2/5, 2/5}}, {0, -1/2 + 1, 1}}]",
+    );
+    assert!(!s.contains("0.333333") && !s.contains("0.166667"), "{s}");
+    assert!(
+      !s.contains(">0.4</text>") && !s.contains(">0.5</text>"),
+      "{s}"
+    );
+    // One typeset picture per fraction: 1/6, 1/3, 2/5 and 1/2.
+    assert_eq!(s.matches(") scale(").count(), 4, "{s}");
+    for digit in [">6</text>", ">3</text>", ">5</text>", ">2</text>"] {
+      assert!(s.contains(digit), "missing {digit}: {s}");
+    }
+    // Integer and decimal positions keep their plain labels.
+    assert!(s.contains(">0</text>") && s.contains(">1</text>"), "{s}");
+  }
+
   // A hidden edge that only meets a visible face at that face's corner
   // stays under the face: no stub of it is painted over the face.
   #[test]

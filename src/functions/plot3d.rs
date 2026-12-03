@@ -5722,6 +5722,16 @@ fn parse_axes_edge(value: &Expr) -> Option<AxesEdges> {
   Some(out)
 }
 
+/// The drawn width of a 3-D tick label at `font` points: a typeset picture
+/// (a stacked fraction) is as wide as the picture scaled to the tick font,
+/// a text label about as wide as its characters.
+fn tick_label_width_3d(label: &str, font: i32) -> f64 {
+  crate::functions::graphics::axes_label_picture_size(label).map_or_else(
+    || markup_char_count(label) as f64 * f64::from(font) * 0.45,
+    |(w, _)| w * f64::from(font) / crate::functions::plot_padding::TICK_FONT,
+  )
+}
+
 fn parse_ticks_3d(value: &Expr) -> [Option<TickList3D>; 3] {
   let mut out: [Option<TickList3D>; 3] = [None, None, None];
   // `Ticks -> False` draws no ticks, like `None`.
@@ -5740,14 +5750,26 @@ fn parse_ticks_3d(value: &Expr) -> [Option<TickList3D>; 3] {
           .filter_map(|item| match item {
             Expr::List(pair) => {
               let at = pair.first().and_then(try_eval_to_f64)?;
-              // `{x, ""}` is a tick mark without a label.
+              // `{x, ""}` is a tick mark without a label. A quotient
+              // label (`{1/3, 1/3}`) is set in TraditionalForm, its
+              // numerator stacked over its denominator.
               let label = match pair.get(1) {
                 Some(Expr::String(s)) if s.is_empty() => Some(String::new()),
-                other => other.and_then(|l| axis_label_markup(l, None)),
+                Some(l) => crate::functions::graphics::fraction_label_svg(
+                  l,
+                  crate::functions::plot_padding::TICK_FONT,
+                )
+                .or_else(|| axis_label_markup(l, None)),
+                None => None,
               };
               Some((at, label))
             }
-            other => try_eval_to_f64(other).map(|at| (at, None)),
+            // A bare position is labeled with the position expression as
+            // written — `1/3` as a stacked fraction, `Pi/2` as π over 2 —
+            // just as on a 2-D axis.
+            other => try_eval_to_f64(other).map(|at| {
+              (at, Some(crate::functions::plot::bare_tick_label(other, at)))
+            }),
           })
           .collect(),
       ),
@@ -6304,12 +6326,10 @@ fn draw_axes_on_box_with_ticks(
         // their near end, see the tick labels below), measured at the
         // tick labels' own font size; below a horizontal one it is their
         // offset plus the line height.
-        let tick_chars = axis_ticks(ai, val_min, val_max)
+        let tick_w = axis_ticks(ai, val_min, val_max)
           .iter()
-          .map(|(_, label)| markup_char_count(label))
-          .max()
-          .unwrap_or(1) as f64;
-        let tick_w = tick_chars * f64::from(tick_font_size) * 0.45;
+          .map(|(_, label)| tick_label_width_3d(label, tick_font_size))
+          .fold(f64::from(tick_font_size) * 0.45, f64::max);
         let half_h = font_size as f64 * 0.5;
         // A label string holding newlines (`"rate\n(units)"`) is set as
         // a block of lines centered on its anchor.
@@ -6472,9 +6492,52 @@ fn draw_axes_on_box_with_ticks(
         } else {
           ("middle", TICK_LABEL_OFFSET)
         };
+        let (lx, ly) = (tx + ux * reach, ty + uy * reach);
+        // A typeset label (a stacked fraction) is a picture placed with
+        // the same anchoring as the text labels. Above or below the axis
+        // it is moved out by however much taller than a line of text it
+        // is, so its near edge keeps the text labels' clearance.
+        let ax = match anchor {
+          "end" => 1.0,
+          "start" => 0.0,
+          _ => 0.5,
+        };
+        let picture_shift = if anchor == "middle" {
+          crate::functions::graphics::axes_label_picture_size(&label).map_or(
+            0.0,
+            |(_, h)| {
+              let font = f64::from(tick_font_size);
+              (h * font / crate::functions::plot_padding::TICK_FONT - font)
+                .max(0.0)
+                / 2.0
+            },
+          )
+        } else {
+          0.0
+        };
+        let (lx, ly) = (lx + ux * picture_shift, ly + uy * picture_shift);
+        if let Some(picture) = crate::functions::plot::tick_label_picture_svg(
+          &label,
+          (lx, ly),
+          (ax, 0.5),
+          f64::from(tick_font_size),
+          tick_color,
+        ) {
+          svg.push_str(&picture);
+          if let Some((w, h)) =
+            crate::functions::graphics::axes_label_picture_size(&label)
+          {
+            let k = f64::from(tick_font_size)
+              / crate::functions::plot_padding::TICK_FONT;
+            let (w, h) = (w * k, h * k);
+            extent.add(lx - ax * w, ly - h / 2.0);
+            extent.add(lx + (1.0 - ax) * w, ly + h / 2.0);
+          }
+          continue;
+        }
         svg.push_str(&format!(
                     "<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"{}\" fill=\"{}\" text-anchor=\"{}\" dominant-baseline=\"middle\"{}>{}</text>\n",
-                    tx + ux * reach, ty + uy * reach, tick_font_size, tick_color, anchor,
+                    lx, ly, tick_font_size, tick_color, anchor,
                     font_face_attrs(look.tick_faces[ai]), label
                 ));
         extent.add_text(
