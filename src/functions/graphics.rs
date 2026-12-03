@@ -34572,7 +34572,140 @@ fn with_default_graphics_options(expr: &Expr, defaults: &[Expr]) -> Expr {
   }
 }
 
+thread_local! {
+  /// The `ImageSize` a `Show[picture, ImageSize -> s]` is about to give
+  /// the picture it is evaluating. The first `GraphicsRow`,
+  /// `GraphicsColumn` or `GraphicsGrid` laid out while it is pending takes
+  /// it (see `layout_at_show_size`).
+  static SHOW_LAYOUT_SIZE: std::cell::RefCell<Option<Expr>> =
+    const { std::cell::RefCell::new(None) };
+  /// The SVG the layout that took `SHOW_LAYOUT_SIZE` drew, so `Show` can
+  /// tell whether the picture it got is that layout itself.
+  static SHOW_LAYOUT_SVG: std::cell::RefCell<Option<String>> =
+    const { std::cell::RefCell::new(None) };
+}
+
+/// Lay out a `GraphicsRow`, `GraphicsColumn` or `GraphicsGrid` through
+/// `lay_out`, at the `ImageSize` a surrounding `Show` gives it when it sets
+/// none of its own.
+///
+/// Wolfram draws the pictures of such a layout as insets whose text keeps
+/// its point size, so `Show[GraphicsRow[…], ImageSize -> s]` lays the row
+/// out again at `s` instead of scaling the finished picture: a 20 point
+/// tick label stays 20 points however small the row is shown.
+pub fn layout_at_show_size(
+  args: &[Expr],
+  lay_out: impl FnOnce(&[Expr]) -> Result<Expr, InterpreterError>,
+) -> Result<Expr, InterpreterError> {
+  let Some(size) = SHOW_LAYOUT_SIZE.with(|s| s.borrow_mut().take()) else {
+    return lay_out(args);
+  };
+  let has_own_size = args.iter().skip(1).any(|a| {
+    matches!(a, Expr::Rule { pattern, .. }
+      if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "ImageSize"))
+  });
+  if has_own_size {
+    return lay_out(args);
+  }
+  let mut sized = args.to_vec();
+  sized.push(rule_expr(id_expr("ImageSize"), size));
+  let result = lay_out(&sized)?;
+  if let Expr::Graphics { svg, .. } = &result {
+    SHOW_LAYOUT_SVG.with(|s| *s.borrow_mut() = Some(svg.clone()));
+  }
+  Ok(result)
+}
+
+/// `Show[picture, ImageSize -> s]` of a picture that is a graphics layout
+/// (`GraphicsRow`, `GraphicsColumn`, `GraphicsGrid`), also when it comes
+/// out of a function (`f[x_] := GraphicsRow[…]; Show[f[1], ImageSize ->
+/// 400]`): the layout is drawn at `s` (see `layout_at_show_size`). `None`
+/// for any other `Show`, before anything is evaluated.
+fn show_layout_at_size(
+  args: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  let [picture, options @ ..] = args else {
+    return Ok(None);
+  };
+  let is_picture_value = match picture {
+    Expr::List(_)
+    | Expr::Rule { .. }
+    | Expr::RuleDelayed { .. }
+    | Expr::Graphics { .. }
+    | Expr::Image { .. } => true,
+    Expr::FunctionCall { name, .. } => {
+      name == "Graphics" || name == "Graphics3D"
+    }
+    _ => false,
+  };
+  if options.is_empty() || is_picture_value {
+    return Ok(None);
+  }
+  // Only a bare `ImageSize` (the first one is in effect): other options
+  // change the picture in ways a re-laid-out layout does not know about.
+  let mut size: Option<&Expr> = None;
+  for option in options {
+    match option {
+      Expr::Rule {
+        pattern,
+        replacement,
+      } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "ImageSize") =>
+      {
+        size.get_or_insert(replacement.as_ref());
+      }
+      _ => return Ok(None),
+    }
+  }
+  let Some(size) = size else {
+    return Ok(None);
+  };
+  let size = evaluate_expr_to_expr(size)?;
+  if !matches!(size, Expr::List(_) | Expr::Integer(_) | Expr::Real(_)) {
+    return Ok(None);
+  }
+  let previous = SHOW_LAYOUT_SIZE.with(|s| s.borrow_mut().replace(size));
+  SHOW_LAYOUT_SVG.with(|s| s.borrow_mut().take());
+  let value = evaluate_expr_to_expr(picture);
+  SHOW_LAYOUT_SIZE.with(|s| *s.borrow_mut() = previous);
+  let drawn = SHOW_LAYOUT_SVG.with(|s| s.borrow_mut().take());
+  let value = value?;
+  match (&value, drawn) {
+    // The picture is the layout drawn at the requested size.
+    (Expr::Graphics { svg, .. }, Some(drawn)) if *svg == drawn => {
+      Ok(Some(value))
+    }
+    // A layout nested deeper in the picture took the size meant for the
+    // picture as a whole: draw the picture again without it.
+    (_, Some(_)) => {
+      let mut plain = vec![evaluate_expr_to_expr(picture)?];
+      plain.extend(options.iter().cloned());
+      show_evaluated(&plain).map(Some)
+    }
+    (_, None) => {
+      // A symbol holding `Sequence[g1, g2]` splices its pictures in.
+      let mut shown = match &value {
+        Expr::FunctionCall { name, args } if name == "Sequence" => {
+          args.to_vec()
+        }
+        _ => vec![value],
+      };
+      shown.extend(options.iter().cloned());
+      show_evaluated(&shown).map(Some)
+    }
+  }
+}
+
 pub fn show_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let Some(shown) = show_layout_at_size(args)? {
+    return Ok(shown);
+  }
+  show_evaluated(args)
+}
+
+/// `Show` past `show_layout_at_size`: also for a picture that already went
+/// through it, which must not be handed back to it (a `Graph` value is
+/// neither a layout nor a picture value it skips, and would loop).
+fn show_evaluated(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Show's arguments reach it held, but Show is not HoldAll in Wolfram
   // Language: a list of graphics evaluates as a list first, so a `Nothing`
   // element (e.g. a variable set to `If[c, g, Nothing]`) is dropped.
