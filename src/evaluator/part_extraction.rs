@@ -740,10 +740,53 @@ pub fn graphics_symbolic_form(expr: &Expr) -> Option<Expr> {
             })
             .filter(|piece| !piece.is_empty())
             .collect();
+          // A `ColorFunction` curve keeps its coloring as one color per
+          // vertex, as in Wolfram: `First[Plot[…, ColorFunction -> f]]`
+          // is a `Line[pts, VertexColors -> {…}]`.
+          let line = |pts: &[(f64, f64)]| match &s.color_function {
+            Some(cf) => {
+              let colors: Option<Vec<Expr>> = pts
+                .iter()
+                .filter(|(x, y)| x.is_finite() && y.is_finite())
+                .map(|&p| {
+                  crate::functions::plot::color_function_color(
+                    &cf.function,
+                    cf.scaling,
+                    p,
+                    cf.ranges,
+                  )
+                  .map(|c| {
+                    let mut channels =
+                      vec![Expr::Real(c.r), Expr::Real(c.g), Expr::Real(c.b)];
+                    if c.a < 1.0 {
+                      channels.push(Expr::Real(c.a));
+                    }
+                    call("RGBColor", channels)
+                  })
+                })
+                .collect();
+              match colors {
+                Some(colors) => call(
+                  "Line",
+                  vec![
+                    to_list(pts),
+                    Expr::Rule {
+                      pattern: Box::new(Expr::Identifier(
+                        "VertexColors".to_string(),
+                      )),
+                      replacement: Box::new(Expr::List(colors.into())),
+                    },
+                  ],
+                ),
+                None => call1("Line", to_list(pts)),
+              }
+            }
+            None => call1("Line", to_list(pts)),
+          };
           if pieces.is_empty() {
-            vec![call1("Line", to_list(&s.points))]
+            vec![line(&s.points)]
           } else {
-            pieces.iter().map(|r| call1("Line", to_list(r))).collect()
+            pieces.iter().map(|r| line(r)).collect()
           }
         };
         let mut style = vec![crate::functions::plot::series_color_expr(s)];
