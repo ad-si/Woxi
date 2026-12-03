@@ -2179,6 +2179,59 @@ mod ticks {
       .collect()
   }
 
+  /// A sphere far larger than the `PlotRange` box shows only the patch of
+  /// its surface inside the box — for one touching the origin, the plane
+  /// through it. Regression: the whole sphere was tessellated with facets
+  /// millions of units across, so the box cut a slanted chord that lay
+  /// well off the surface.
+  #[test]
+  fn huge_sphere_clipped_by_the_plot_range_stays_on_its_surface() {
+    let extent = |s: &str| {
+      let pts: Vec<(f64, f64)> =
+        polygon_points(s).into_iter().flatten().collect();
+      assert!(!pts.is_empty(), "{s}");
+      let fold = |f: fn(&(f64, f64)) -> f64, min: bool| {
+        pts.iter().map(f).fold(
+          if min { f64::MAX } else { f64::MIN },
+          if min { f64::min } else { f64::max },
+        )
+      };
+      [
+        fold(|p| p.0, true),
+        fold(|p| p.0, false),
+        fold(|p| p.1, true),
+        fold(|p| p.1, false),
+      ]
+    };
+    let opts = "PlotRange -> {{-1, 1}, {-1, 1}, {-1, 1}}, Boxed -> False, Lighting -> None";
+    let planes = [
+      (
+        "{-10^8, 0, 0}",
+        "{{0, -1, -1}, {0, 1, -1}, {0, 1, 1}, {0, -1, 1}}",
+      ),
+      (
+        "{0, 10^7, 0}",
+        "{{-1, 0, -1}, {1, 0, -1}, {1, 0, 1}, {-1, 0, 1}}",
+      ),
+      (
+        "{0, 0, -10^9}",
+        "{{-1, -1, 0}, {1, -1, 0}, {1, 1, 0}, {-1, 1, 0}}",
+      ),
+    ];
+    for (center, square) in planes {
+      let sphere = svg(&format!(
+        "Graphics3D[{{EdgeForm[], Sphere[{center}, Norm[{center}]]}}, {opts}]"
+      ));
+      let plane = svg(&format!(
+        "Graphics3D[{{EdgeForm[], Polygon[{square}]}}, {opts}]"
+      ));
+      let (got, want) = (extent(&sphere), extent(&plane));
+      for (g, w) in got.iter().zip(&want) {
+        assert!((g - w).abs() < 2.0, "{center}: {got:?} vs {want:?}");
+      }
+    }
+  }
+
   // The facets of a smooth solid drawn without edges have only internal
   // cuts. Their fills met edge to edge, so at a low resolution the
   // anti-aliased cuts let what lies behind show through as a lattice of
