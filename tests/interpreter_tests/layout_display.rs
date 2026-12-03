@@ -1116,6 +1116,33 @@ mod layout_display {
     assert!(svg.contains("> of  a <"), "{svg}");
   }
 
+  /// Regression: a `Row` cell in a fixed `ItemSize` column of a grid with
+  /// `BaseStyle -> {FontFamily -> …, FontSize -> …}` was measured in the
+  /// monospace face at 14 pt, so a row that fits in the grid's face was
+  /// broken onto two lines, and the wrapped lines were drawn in monospace.
+  #[test]
+  fn grid_item_size_measures_row_cells_in_grid_base_style() {
+    let row = "Row[{Style[\"x\", Italic], \" \", Style[\"y\", Italic], \
+               \" + \", Style[\"y\", Italic], \" \", Style[\"z\", Italic], \
+               \" + \", Style[\"z\", Italic], \" \", Style[\"x\", Italic], \
+               \" + \", Style[\"w\", Italic], \" \", Style[\"v\", Italic]}]";
+    let fits = svg_of(&format!(
+      "Grid[{{{{{row}, 1}}}}, ItemSize -> 15, \
+       BaseStyle -> {{FontFamily -> \"Times\", FontSize -> 16}}]"
+    ));
+    assert!(!fits.contains("monospace"), "{fits}");
+    // Not broken: the whole row is a single text line.
+    assert_eq!(fits.matches("<text").count(), 2, "{fits}");
+    // A column too narrow for it still wraps, in the grid's face and size.
+    let wraps = svg_of(&format!(
+      "Grid[{{{{{row}, 1}}}}, ItemSize -> 5, \
+       BaseStyle -> {{FontFamily -> \"Times\", FontSize -> 16}}]"
+    ));
+    assert!(wraps.matches("<text").count() > 2, "{wraps}");
+    assert!(!wraps.contains("monospace"), "{wraps}");
+    assert!(wraps.contains("font-size=\"16\""), "{wraps}");
+  }
+
   /// Regression: a `Text[…]` cell in a fixed `ItemSize` column was broken
   /// by a character count (two characters per unit), but it is drawn in
   /// the proportional text face, so its lines ran past the column's

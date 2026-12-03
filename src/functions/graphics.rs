@@ -40080,6 +40080,24 @@ fn grid_style_directives(style: &GridStyle) -> Vec<Expr> {
   directives
 }
 
+/// A `Row[…]` grid cell (possibly under `Style`/`Text` wrappers) set in the
+/// grid's face, size, weight, slant and color, as the grid draws it, so a
+/// fixed-width column measures and breaks the row in that style and its
+/// wrapped lines keep it (rather than falling back to the monospace face
+/// at the base size of a free-standing row).
+fn row_cell_in_grid_style(cell: &Expr, style: &GridStyle) -> Expr {
+  if !matches!(column_item_layers(cell).0, Expr::FunctionCall { name, .. } if name == "Row")
+  {
+    return cell.clone();
+  }
+  let mut args = vec![
+    cell.clone(),
+    rule_expr(id_expr("FontFamily"), Expr::String(grid_text_family(style))),
+  ];
+  args.extend(grid_style_directives(style));
+  call("Style", args)
+}
+
 /// A grid cell that is drawn as a stacked fraction, wrapped in the grid's
 /// base style (`Style[Grid[…], 16]`, `BaseStyle -> …`) so the fraction is
 /// typeset at that size, weight, slant and color instead of the default
@@ -41967,8 +41985,11 @@ fn grid_svg_styled_internal_reporting(
           let max_chars = (w * 2.0).round().max(1.0) as usize;
           *cell = Expr::String(wrap_text_to_width(text, max_chars));
         } else if let Some(w) = span_w
-          && let Some(wrapped) =
-            wrap_row_cell_to_width(cell, w * ITEM_SIZE_EM * font_size, true)
+          && let Some(wrapped) = wrap_row_cell_to_width(
+            &row_cell_in_grid_style(cell, default_style),
+            w * ITEM_SIZE_EM * font_size,
+            true,
+          )
         {
           *cell = wrapped;
         }
