@@ -800,6 +800,7 @@ fn line_draw_bounds(
   // line along a face's edge (a mesh line on a surface) must still be
   // drawn after it.
   let margin = 0.002 * (hi.0 - lo.0).max(hi.1 - lo.1);
+  let scene_extent = scene_extent(verts);
   // How far inside the triangle a point lies on screen (negative outside).
   let depth_inside = |t: &[(f64, f64); 3], (x, y): (f64, f64)| {
     let side = |a: (f64, f64), b: (f64, f64)| {
@@ -915,7 +916,7 @@ fn line_draw_bounds(
             .fold(0.0, f64::max);
           let d = v_dot(n, [m.x - v[0].x, m.y - v[0].y, m.z - v[0].z]);
           // Whether the face lies clearly in front of the sample.
-          let in_front = d < -1e-2 * size.max(1e-300);
+          let in_front = d < -in_front_tolerance(size, scene_extent);
           // A face beside an outline edge cannot hide it there, yet its
           // fill is widened by a hairline (see
           // `widen_across_internal_cuts`) that would nibble at the edge's
@@ -1003,6 +1004,7 @@ fn line_draw_bounds(
                 seg,
                 (pa, pb),
                 margin,
+                scene_extent,
                 &toward_viewer,
               ) {
                 first_front = k;
@@ -1018,6 +1020,36 @@ fn line_draw_bounds(
     .collect()
 }
 
+/// The diagonal of the bounding box of the faces `verts`.
+fn scene_extent(verts: &[[Point3D; 3]]) -> f64 {
+  let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
+  for p in verts.iter().flatten() {
+    for (i, c) in [p.x, p.y, p.z].into_iter().enumerate() {
+      lo[i] = lo[i].min(c);
+      hi[i] = hi[i].max(c);
+    }
+  }
+  let extent = v_len([hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]]);
+  if extent.is_finite() { extent } else { 0.0 }
+}
+
+/// How far a face of longest edge `size` must lie in front of a point of a
+/// line to count as clearly in front of it. A line on a curved surface lies
+/// a little off the planes of the facets it runs across, by a small
+/// fraction of their size. A large flat face is no such facet, so the
+/// tolerance is capped by a small fraction of the whole scene: a separate
+/// solid just behind a big polygon (a roller under a table top) must still
+/// count as behind it, or the outlines of its hidden caps are drawn over
+/// the polygon.
+fn in_front_tolerance(size: f64, scene_extent: f64) -> f64 {
+  let tol = 1e-2 * size.max(1e-300);
+  if scene_extent > 0.0 {
+    tol.min(1e-3 * scene_extent)
+  } else {
+    tol
+  }
+}
+
 /// Whether the face `v` (projected to `projected`) hides part of the edge
 /// `seg` (projected to `screen`): it lies in front of both of its ends,
 /// and the edge runs more than `margin` inside the face on screen
@@ -1028,6 +1060,7 @@ fn face_hides_edge(
   seg: &[Point3D; 2],
   screen: ((f64, f64), (f64, f64)),
   margin: f64,
+  scene_extent: f64,
   toward_viewer: &impl Fn(Point3D) -> [f64; 3],
 ) -> bool {
   let mut n = triangle_normal(v[0], v[1], v[2]);
@@ -1042,7 +1075,7 @@ fn face_hides_edge(
     .fold(0.0, f64::max);
   let behind = |m: Point3D| {
     v_dot(n, [m.x - v[0].x, m.y - v[0].y, m.z - v[0].z])
-      < -1e-2 * size.max(1e-300)
+      < -in_front_tolerance(size, scene_extent)
   };
   if !(behind(seg[0]) && behind(seg[1])) {
     return false;
@@ -31933,6 +31966,22 @@ mod painter_order_tests {
     );
   }
 
+  /// A facet's tolerance for counting as in front of a line follows its
+  /// size, but a face large next to the whole scene is capped by the
+  /// scene's extent: a solid just behind a wide polygon is behind it.
+  #[test]
+  fn in_front_tolerance_is_capped_by_the_scene() {
+    let p = |x: f64, y: f64, z: f64| Point3D { x, y, z };
+    let verts = [[p(0.0, 0.0, 0.0), p(3.0, 0.0, 0.0), p(3.0, 4.0, 0.0)]];
+    assert!((scene_extent(&verts) - 5.0).abs() < 1e-12);
+    // A small facet keeps 1% of its size.
+    assert!((in_front_tolerance(0.1, 5.0) - 1e-3).abs() < 1e-15);
+    // A face as large as the scene is capped at 0.1% of it.
+    assert!((in_front_tolerance(5.0, 5.0) - 5e-3).abs() < 1e-15);
+    // Without a scene extent the size alone decides.
+    assert!((in_front_tolerance(5.0, 0.0) - 5e-2).abs() < 1e-15);
+  }
+
   /// A face seen at a grazing angle is drawn in triangles thinner on
   /// screen than the margin an edge must run inside a face by: such a
   /// triangle in front still hides an edge crossing its middle (the far
@@ -31952,6 +32001,7 @@ mod painter_order_tests {
       &crossing,
       ((5.0, -1.0), (5.0, 1.0)),
       margin,
+      0.0,
       &toward,
     ));
     let along_rim = [p(0.0, 0.0, 0.0), p(10.0, 0.1, 0.0)];
@@ -31961,6 +32011,7 @@ mod painter_order_tests {
       &along_rim,
       ((0.0, 0.0), (10.0, 0.1)),
       margin,
+      0.0,
       &toward,
     ));
     // An edge in front of the face is not hidden by it.
@@ -31971,6 +32022,7 @@ mod painter_order_tests {
       &in_front,
       ((5.0, -1.0), (5.0, 1.0)),
       margin,
+      0.0,
       &toward,
     ));
   }
