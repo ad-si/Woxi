@@ -3650,7 +3650,11 @@ fn string_pattern_to_regex_inner(
       if name == "RegularExpression" && args.len() == 1 =>
     {
       if let Expr::String(re_str) = &args[0] {
-        re_str.clone()
+        // The converted pattern runs under `(?s)` so that blanks span
+        // newlines, but a PCRE `.` never matches a newline: scope the flag
+        // off for the user's regex (`RegularExpression["<.+>"]` stays on
+        // one line).
+        format!("(?-s:{re_str})")
       } else {
         return None;
       }
