@@ -865,11 +865,11 @@ fn note_sound_svg(expr: &Expr) -> Option<String> {
     footer_mid - 4.0,
   ));
   svg.push_str(&format!(
-    "<text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"end\" font-family=\"sans-serif\" font-size=\"10\" fill=\"{}\">{}</text>\n",
+    "<text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"end\" font-family=\"sans-serif\" font-size=\"10\" fill=\"{}\">{} s</text>\n",
     w - 8.0,
     footer_mid + 3.5,
     theme.text_muted,
-    format!("{} s", format_seconds(total)),
+    format_seconds(total),
   ));
   svg.push_str("</svg>");
   Some(svg)
