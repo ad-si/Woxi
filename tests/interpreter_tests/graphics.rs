@@ -628,6 +628,32 @@ mod graphics {
       assert_eq!(svg.matches("<use ").count(), 3, "{svg}");
     }
 
+    // More texture coordinates than corners: the surplus trailing ones are
+    // ignored (as in 2D) rather than dropping the texture altogether.
+    #[test]
+    fn textured_polygon3d_ignores_surplus_texture_coordinates() {
+      let svg = interpret(
+        "ExportString[Graphics3D[{Texture[Image[{{{1, 0, 0}, {0, 1, 0}}, \
+         {{0, 0, 1}, {1, 1, 0}}}]], Polygon[{{0, 0, 0}, {1, 0, 0}, {1, 1, 0}}, \
+         VertexTextureCoordinates -> {{0, 0}, {1, 0}, {1, 1}, {0, 1}, \
+         {0.5, 0.5}}]}], \"SVG\"]",
+      )
+      .unwrap();
+      assert!(svg.contains("<image"), "{svg}");
+    }
+
+    // Too few texture coordinates leave the polygon untextured.
+    #[test]
+    fn textured_polygon3d_with_too_few_coordinates_is_plain() {
+      let svg = interpret(
+        "ExportString[Graphics3D[{Texture[Image[{{{1, 0, 0}, {0, 1, 0}}, \
+         {{0, 0, 1}, {1, 1, 0}}}]], Polygon[{{0, 0, 0}, {1, 0, 0}, {1, 1, 0}}, \
+         VertexTextureCoordinates -> {{0, 0}, {1, 0}}]}], \"SVG\"]",
+      )
+      .unwrap();
+      assert!(!svg.contains("<image"), "{svg}");
+    }
+
     #[test]
     fn graphics3d_with_texture_directive() {
       assert_eq!(
