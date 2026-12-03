@@ -629,7 +629,7 @@ mod row_visual_mode {
       ))
       .unwrap();
       let before = svg
-        .split_once(&format!(">) cos({letter} <"))
+        .split_once(&format!(">) cos({letter}"))
         .map(|(head, _)| head)
         .expect("run before the letter");
       let start: f64 = before
