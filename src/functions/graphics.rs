@@ -36122,14 +36122,12 @@ fn merged_plot_labels(
   Some(Expr::List(entries.into()))
 }
 
-/// The `PlotRangePadding` a plot drew itself with, as `{{Scaled[l],
-/// Scaled[r]}, {Scaled[b], Scaled[t]}}`: the margins between its data
-/// extent and its displayed range, each as a fraction of the displayed
-/// span. `None` when the plot reports no data extent or shows less than
-/// all of it.
-fn plot_source_range_padding(ps: &crate::syntax::PlotSource) -> Option<Expr> {
-  // A plot that does not report its data extent is measured from the
-  // points of its series.
+/// The extent `{{xmin, xmax}, {ymin, ymax}}` of a plot's data, before its
+/// `PlotRangePadding`. A plot that does not report it is measured from the
+/// points of its series.
+fn plot_source_data_extent(
+  ps: &crate::syntax::PlotSource,
+) -> Option<((f64, f64), (f64, f64))> {
   let (data_x, data_y) = ps.plot_range.or_else(|| {
     let extent = |pick: fn(&(f64, f64)) -> f64| {
       let values = || {
@@ -36143,7 +36141,60 @@ fn plot_source_range_padding(ps: &crate::syntax::PlotSource) -> Option<Expr> {
     };
     Some((extent(|p| p.0)?, extent(|p| p.1)?))
   })?;
-  let data_x = ps.data_x_range.unwrap_or(data_x);
+  Some((ps.data_x_range.unwrap_or(data_x), data_y))
+}
+
+/// Where the axes of a plot cross by default (`AxesOrigin -> Automatic`),
+/// when that is not at the origin: an axis whose range holds no 0 sits at
+/// the low end of the data (the lowest point of an all-positive curve,
+/// inside the padding) or, for an all-negative range, at its padded high
+/// end — as the plot drew them itself. A range the plot's own `PlotRange`
+/// pins keeps the axis at its padded low end. `None` when the axes cross
+/// at the origin, where any graphic puts them.
+fn plot_source_axes_crossing(
+  ps: &crate::syntax::PlotSource,
+) -> Option<(f64, f64)> {
+  if ps.log_x || ps.log_y || ps.axes_layout != crate::syntax::AxesLayout::Plot {
+    return None;
+  }
+  let (data_x, data_y) = plot_source_data_extent(ps)?;
+  let (pin_x, pin_y) = ps
+    .options
+    .iter()
+    .find_map(|o| match option_name_value(o) {
+      Some(("PlotRange", v)) => Some(plot_range_pinned_axes(&v)),
+      _ => None,
+    })
+    .unwrap_or((false, false));
+  let crossing = |(lo, hi): (f64, f64), data_lo: f64, pinned: bool| {
+    if lo <= 0.0 && 0.0 <= hi {
+      0.0
+    } else if lo > 0.0 {
+      if pinned || !data_lo.is_finite() {
+        lo
+      } else {
+        data_lo.clamp(lo, hi)
+      }
+    } else {
+      hi
+    }
+  };
+  let off_origin = |(lo, hi): (f64, f64)| !(lo <= 0.0 && 0.0 <= hi);
+  (off_origin(ps.x_range) || off_origin(ps.y_range)).then(|| {
+    (
+      crossing(ps.x_range, data_x.0, pin_x),
+      crossing(ps.y_range, data_y.0, pin_y),
+    )
+  })
+}
+
+/// The `PlotRangePadding` a plot drew itself with, as `{{Scaled[l],
+/// Scaled[r]}, {Scaled[b], Scaled[t]}}`: the margins between its data
+/// extent and its displayed range, each as a fraction of the displayed
+/// span. `None` when the plot reports no data extent or shows less than
+/// all of it.
+fn plot_source_range_padding(ps: &crate::syntax::PlotSource) -> Option<Expr> {
+  let (data_x, data_y) = plot_source_data_extent(ps)?;
   let side = |(dlo, dhi): (f64, f64), (rlo, rhi): (f64, f64)| {
     let span = rhi - rlo;
     let (below, above) = ((dlo - rlo) / span, (rhi - dhi) / span);
@@ -37227,6 +37278,18 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
           **replacement =
             Expr::List(vec![x_extent, replacement.as_ref().clone()].into());
         }
+      }
+      // Shown in the range the leading plot settled on, the axes cross where
+      // that plot crossed them, not at the padded low end of the range.
+      if !show_sets_plot_range
+        && !has_option(&merged_options, "AxesOrigin")
+        && let Some(ps) = plot_sources.first()
+        && let Some(origin) = plot_source_axes_crossing(ps)
+      {
+        merged_options.push(rule_expr(
+          id_expr("AxesOrigin"),
+          Expr::List(vec![Expr::Real(origin.0), Expr::Real(origin.1)].into()),
+        ));
       }
       // The leading plot's axes stay on. In a framed plot they are drawn as
       // plain lines through the origin (the frame carries the ticks), just
