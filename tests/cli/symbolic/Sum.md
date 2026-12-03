@@ -22,6 +22,13 @@ $ wo 'Sum[(-1)^n x^(2n+1)/Factorial[2n+1], {n, 0, Infinity}]'
 Sin[x]
 ```
 
+An iterator with only a count, `{n}`, adds `n` copies of the summand:
+
+```scrut
+$ wo 'Sum[x, {3}]'
+3*x
+```
+
 A trailing option is not an iterator, so it leaves the sum alone:
 
 ```scrut

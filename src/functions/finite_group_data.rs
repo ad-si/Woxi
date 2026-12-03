@@ -224,33 +224,67 @@ fn integer_list(values: impl Iterator<Item = usize>) -> Expr {
 /// edges of each generator in a color of their own.
 fn cayley_graph(group: &PointGroup) -> Result<Expr, InterpreterError> {
   let (table, generators) = group_table(group);
-  let mut edges = Vec::new();
-  let mut styles = Vec::new();
-  for (k, &g) in generators.iter().enumerate() {
-    let color = crate::evaluator::evaluate_expr_to_expr(
-      &crate::functions::string_ast::parse_program_to_expr(&format!(
-        "ColorData[97][{}]",
-        k + 1
-      ))?,
-    )?;
-    for (i, row) in table.iter().enumerate() {
+  let products: Vec<Vec<usize>> = generators
+    .iter()
+    .map(|&g| table.iter().map(|row| row[g] + 1).collect())
+    .collect();
+  build_cayley_graph(table.len(), &products, &[])
+}
+
+/// The color of the Cayley-graph edges of the `k`-th generator (0-based):
+/// the first two match wolframscript's renderings (the first color of
+/// `ColorData[97]`, then an olive green); further generators take the
+/// remaining `ColorData[97]` colors, skipping its green (the third),
+/// which is too close to the olive.
+fn cayley_generator_color(k: usize) -> Result<Expr, InterpreterError> {
+  let code = match k {
+    0 => "ColorData[97][1]".to_string(),
+    1 => "RGBColor[0.513, 0.625, 0.115]".to_string(),
+    2 => "ColorData[97][2]".to_string(),
+    _ => format!("ColorData[97][{}]", k + 1),
+  };
+  crate::evaluator::evaluate_expr_to_expr(
+    &crate::functions::string_ast::parse_program_to_expr(&code)?,
+  )
+}
+
+/// The Cayley graph of a group with `order` elements, numbered 1..order.
+/// `products[k][i - 1]` is the number of element i multiplied by
+/// generator k. Vertex i gets an edge to `products[k][i - 1]` for each
+/// generator k, listed element by element, and every edge is colored by
+/// its generator. `options` are appended to the `Graph`, an explicit
+/// `EdgeStyle` among them replacing the generator colors.
+pub fn build_cayley_graph(
+  order: usize,
+  products: &[Vec<usize>],
+  options: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  let mut edges = Vec::with_capacity(order * products.len());
+  let mut styles = Vec::with_capacity(order * products.len());
+  let colors = (0..products.len())
+    .map(cayley_generator_color)
+    .collect::<Result<Vec<_>, _>>()?;
+  for i in 0..order {
+    for (k, row) in products.iter().enumerate() {
       let edge = Expr::FunctionCall {
         name: "DirectedEdge".to_string(),
-        args: vec![
-          Expr::Integer(i as i128 + 1),
-          Expr::Integer(row[g] as i128 + 1),
-        ]
-        .into(),
+        args: vec![Expr::Integer(i as i128 + 1), Expr::Integer(row[i] as i128)]
+          .into(),
       };
       styles.push(Expr::Rule {
         pattern: Box::new(edge.clone()),
-        replacement: Box::new(color.clone()),
+        replacement: Box::new(colors[k].clone()),
       });
       edges.push(edge);
     }
   }
-  let mut args = vec![integer_list(1..=table.len()), Expr::List(edges.into())];
-  if !styles.is_empty() {
+  let mut args = vec![integer_list(1..=order), Expr::List(edges.into())];
+  let has_edge_style = options.iter().any(|o| {
+    matches!(o, Expr::Rule { pattern, .. }
+      if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "EdgeStyle"))
+  });
+  args.extend(options.iter().cloned());
+  if !styles.is_empty() && !has_edge_style {
     args.push(Expr::Rule {
       pattern: Box::new(Expr::Identifier("EdgeStyle".to_string())),
       replacement: Box::new(Expr::List(styles.into())),

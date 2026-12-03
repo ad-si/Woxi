@@ -130,6 +130,28 @@ const ATKINSON_ASCII: [u16; 95] = [
   460, 344, 237, 344, 555,
 ];
 
+/// Advance widths of the printable ASCII characters in Times (Roman), the
+/// face `FontFamily -> "Times"` names (and its metric-compatible stand-ins,
+/// Times New Roman and Liberation Serif), in 1/1000 em.
+const TIMES_ASCII: [u16; 95] = [
+  250, 333, 408, 500, 500, 833, 778, 180, 333, 333, 500, 564, 250, 333, 250,
+  278, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 278, 278, 564, 564,
+  564, 444, 921, 722, 667, 667, 722, 611, 556, 722, 722, 333, 389, 722, 611,
+  889, 722, 722, 556, 722, 667, 556, 611, 722, 722, 944, 722, 722, 611, 333,
+  278, 333, 469, 500, 333, 444, 500, 444, 500, 444, 333, 500, 500, 278, 278,
+  500, 278, 778, 500, 500, 500, 500, 333, 389, 278, 500, 500, 722, 500, 500,
+  444, 480, 200, 480, 541,
+];
+
+/// Width of `c` in Times, in em. Outside ASCII, the Arial advance scaled to
+/// the tighter set of a serif face.
+pub(crate) fn times_width_em(c: char) -> f64 {
+  match c {
+    ' '..='~' => TIMES_ASCII[c as usize - 0x20] as f64 / 1000.0,
+    _ => char_width_em(c) * 0.9,
+  }
+}
+
 pub(crate) fn char_width_em(c: char) -> f64 {
   match c {
     ' '..='~' => ARIAL_ASCII[c as usize - 0x20] as f64 / 2048.0,
@@ -143,6 +165,10 @@ pub(crate) fn char_width_em(c: char) -> f64 {
     // Arrows are an em wide, the long ones (`⟶`, `⟹`, …) a third more.
     '\u{2190}'..='\u{21FF}' => 1.0,
     '\u{27F5}'..='\u{27FF}' => 1.34,
+    // The circled and squared operators (`⊕`, `⊗`, `⊙`, `⊞`) are drawn a
+    // round sign wider than a letter (0.8 em in the math faces that carry
+    // them), so the blanks around ` ⊕ ` keep it clear of its neighbors.
+    '\u{2295}'..='\u{22A1}' => 0.8,
     // East Asian wide characters (CJK ideographs, kana, Hangul syllables,
     // full-width forms) take up a whole em square.
     '\u{1100}'..='\u{115F}'
@@ -177,6 +203,16 @@ fn atkinson_lsb_em(c: char) -> f64 {
     '\u{2212}' | '\u{00D7}' => 0.055,
     _ => 0.0,
   }
+}
+
+/// Whether the embedded Atkinson Hyperlegible Next face draws `c` itself
+/// (the characters [`atkinson_width_em`] has a measured advance for); any
+/// other character falls back to a system font.
+pub(crate) fn atkinson_has_glyph(c: char) -> bool {
+  matches!(
+    c,
+    ' '..='~' | '\u{2212}' | '\u{00D7}' | '\u{2032}'..='\u{2034}' | '\u{00B7}'
+  )
 }
 
 /// Width of `c` in the face the exported SVG actually draws with.
