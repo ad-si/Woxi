@@ -6685,6 +6685,17 @@ a `Sound`, which reports the same `Head` and renders the same playable widget,
 but prints as the short form. Test with `Head`, `AudioSampleRate` or
 `AudioLength`, never against the printed form.
 
+### `Play` level scaling and the sound box spectrogram
+
+`Play[f, …]` with an amplitude peaking above 1 is scaled down by its peak so
+it just fits (a notebook's sound box shows such a sum of sines unclipped);
+an amplitude within [-1, 1] is played as is, which matches wolframscript's
+WAV export. Whether WL's `PlayRange -> Automatic` also leaves outliers out
+for `Play`, as it does for `ListPlay`, is not verified. The sound box's
+spectrogram (a log 20 Hz – 10 kHz axis, 40 dB of range, about 1/32 s
+windows) was matched against a notebook's rendering by eye; the exact
+window and color scale the front end uses are internal.
+
 ### `GraphPlot` accepts a `DirectedEdge`-keyed edge shape rule
 
 ```sh
