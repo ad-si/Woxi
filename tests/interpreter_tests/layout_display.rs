@@ -3431,7 +3431,10 @@ mod pane_fitting_and_label_faces {
       .collect();
     assert!(!lines.is_empty(), "{svg}");
     for line in &lines {
-      assert!(!line.contains("with words"), "heading not wrapped: {line}");
+      assert!(
+        line.matches("<tspan").count() > 1,
+        "heading not wrapped: {line}"
+      );
     }
     // The wrapped table fits the pane: no text starts past its width.
     for t in texts(&svg) {

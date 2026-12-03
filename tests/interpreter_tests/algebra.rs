@@ -1833,6 +1833,53 @@ mod simplify {
     );
   }
 
+  /// The fold also reaches products inside sums, lists and function
+  /// arguments, keeping the result only when it is smaller.
+  #[test]
+  fn double_angle_product_nested() {
+    assert_eq!(
+      interpret("Simplify[2 Pi/7 - 2 Cos[Pi/7] Sin[Pi/7]]").unwrap(),
+      "(2*Pi)/7 - Cos[(3*Pi)/14]"
+    );
+    assert_eq!(
+      interpret("Simplify[{2 Sin[x] Cos[x], y}]").unwrap(),
+      "{Sin[2*x], y}"
+    );
+    assert_eq!(
+      interpret("Simplify[f[2 Sin[x] Cos[x]] + 1]").unwrap(),
+      "1 + f[Sin[2*x]]"
+    );
+    assert_eq!(
+      interpret("Simplify[a + Sin[x] Cos[x]]").unwrap(),
+      "a + Cos[x]*Sin[x]"
+    );
+  }
+
+  /// FullSimplify is at least as strong as Simplify on double angles.
+  #[test]
+  fn full_simplify_double_angle_product() {
+    assert_eq!(
+      interpret("FullSimplify[2 Sin[x] Cos[x]]").unwrap(),
+      "Sin[2*x]"
+    );
+    assert_eq!(
+      interpret("FullSimplify[2 Sin[2 Pi/11] Cos[2 Pi/11]]").unwrap(),
+      "Cos[(3*Pi)/22]"
+    );
+    assert_eq!(
+      interpret("FullSimplify[{2 Sin[x] Cos[x], y}]").unwrap(),
+      "{Sin[2*x], y}"
+    );
+    assert_eq!(
+      interpret(
+        "Expand[FullSimplify[7 (2 Pi/7 - 2 Cos[Pi/7] Sin[Pi/7] \
+         + 2 Cos[3 Pi/14] Sin[3 Pi/14])]]"
+      )
+      .unwrap(),
+      "2*Pi + 7*Cos[Pi/14] - 7*Cos[(3*Pi)/14]"
+    );
+  }
+
   #[test]
   fn pythagorean_with_coefficient() {
     assert_eq!(interpret("Simplify[2*Sin[x]^2 + 2*Cos[x]^2]").unwrap(), "2");
@@ -8275,6 +8322,42 @@ mod solve_one_argument_unknowns {
   }
 }
 
+// A nonlinear system with arbitrary machine coefficients takes the exact
+// route right away: its inexact elimination grew huge machine-number
+// intermediates and did not finish.
+mod solve_inexact_nonlinear_system_exactly {
+  use super::*;
+
+  #[test]
+  fn rational_vapor_liquid_balance() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "Quiet[Solve[u a == w q && (1 - u) b == (1 - w) q && l + v == 2 && \
+         l (u/7.6 + (1 - u)/6.154) + v c/q == 500 && u l + w v == 2 /. \
+         {a -> 0.31234, b -> 0.1, c -> 25.6}, {u, w, q, l, v}]]"
+      )
+      .unwrap(),
+      "{{u -> 0.48196742025887407, w -> 0.7439803712628227, \
+       q -> 0.20234096201776933, l -> -1.9542517097433016, \
+       v -> 3.9542517097433016}, {u -> 1., w -> 1., q -> 0.31234, \
+       l -> -4.106983837025372, v -> 6.106983837025372}}"
+    );
+  }
+
+  #[test]
+  fn polynomial_system_reports_ratnz_once() {
+    clear_state();
+    let result = interpret(
+      "Solve[{x y == 0.31234, x + y^2 == 1.71828}, {x, y}] // Length",
+    )
+    .unwrap();
+    assert_eq!(result, "3");
+    let messages = woxi::get_captured_messages_raw();
+    assert_eq!(messages.iter().filter(|m| m.contains("ratnz")).count(), 1);
+  }
+}
+
 mod solve_ratnz_only_for_polynomial_systems {
   use super::*;
 
@@ -8517,6 +8600,67 @@ mod solve_system_rejects_invalid_candidates {
       )
       .unwrap(),
       "{True, False}"
+    );
+  }
+}
+
+mod machine_radical_equations {
+  use super::*;
+
+  // A machine-number equation with a radical term next to a square of the
+  // unknown was taken for a quadratic, dropping the radical term.
+  #[test]
+  fn radical_term_is_not_dropped_as_a_quadratic() {
+    clear_state();
+    assert_eq!(
+      interpret("Solve[r^2 - 12 Sqrt[2. + r^2] == 3, r]").unwrap(),
+      "{{r -> -12.322235627076532}, {r -> 12.322235627076532}}"
+    );
+    assert_eq!(
+      interpret("Solve[r - 12 Sqrt[1. + r^2] == 3, r]").unwrap(),
+      "{}"
+    );
+  }
+
+  // Squaring a sum of two radicals with machine coefficients cancels the
+  // squares of the unknown only up to round-off; the residue raised the
+  // degree and lost every real root.
+  #[test]
+  fn two_radicals_with_machine_coefficients() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "s = r /. NSolve[Sqrt[(-1.5 + 0.48 r)^2 + (-7. + 0.88 r)^2] + \
+         Sqrt[(-3. + 0.48 r)^2 + (0.88 r)^2] == 9.84, r]; \
+         {Length[s], Max[Abs[Sqrt[(-1.5 + 0.48 s)^2 + (-7. + 0.88 s)^2] + \
+         Sqrt[(-3. + 0.48 s)^2 + (0.88 s)^2] - 9.84]] < 10^-9}"
+      )
+      .unwrap(),
+      "{2, True}"
+    );
+  }
+
+  // wolframscript lists the real roots of a machine-number radical
+  // equation descending, so `First` of the positive ones is the larger.
+  #[test]
+  fn roots_of_a_machine_radical_equation_descend() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "Round[10^6 (r /. NSolve[Sqrt[(0.5 r - 1)^2 + 4] + Sqrt[r^2 + 1] \
+         == 6, r])]"
+      )
+      .unwrap(),
+      "{3694930, -2726456}"
+    );
+    assert_eq!(
+      interpret(
+        "Round[10^6 First[Select[r /. NSolve[Sqrt[(-1.5 + 0.48 r)^2 + \
+         (-7. + 0.88 r)^2] + Sqrt[(-3. + 0.48 r)^2 + (0.88 r)^2] == 9.84, \
+         r], Positive]]] > 10^6"
+      )
+      .unwrap(),
+      "True"
     );
   }
 }
@@ -11589,14 +11733,15 @@ mod nsolve {
 
   // Unknowns pinned to exact numbers (`y == 0`) leave a univariate problem, whose
   // solutions wolframscript lists ascending by the one remaining unknown —
-  // not descending as for a general system. Regression: the two
-  // intersections of a circle with the horizontal axis came out swapped.
+  // not descending as for a general system — with the pinned unknowns'
+  // rules first. Regression: the two intersections of a circle with the
+  // horizontal axis came out swapped.
   #[test]
   fn pinned_unknowns_list_solutions_ascending_by_the_free_one() {
     assert_eq!(
       interpret("NSolve[(x - 1)^2 + (y - 1)^2 == 2 && y == 0, {x, y}]")
         .unwrap(),
-      "{{x -> 0., y -> 0.}, {x -> 2., y -> 0.}}"
+      "{{y -> 0., x -> 0.}, {y -> 0., x -> 2.}}"
     );
     assert_eq!(
       interpret(

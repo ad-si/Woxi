@@ -5494,9 +5494,13 @@ pub fn simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           return simplify_ast(std::slice::from_ref(item))
             .unwrap_or_else(|_| item.clone());
         }
-        match crate::functions::piecewise_combine::fold_piecewise(item) {
-          Ok(Some(folded)) => simplify_piecewise_values(&folded, true),
-          _ => simplify_expr_with_together(item),
+        if let Ok(Some(folded)) =
+          crate::functions::piecewise_combine::fold_piecewise(item)
+        {
+          simplify_piecewise_values(&folded, true)
+        } else {
+          let simplified = simplify_expr_with_together(item);
+          try_double_angles(&simplified).unwrap_or(simplified)
         }
       })
       .collect();
@@ -5516,7 +5520,16 @@ pub fn simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return Ok(simplify_piecewise_values(&args[0], false));
   }
-  let simplified = simplify_expr_with_together(&args[0]);
+  let mut simplified = simplify_expr_with_together(&args[0]);
+  // Folding double angles first can expose a simpler form than folding the
+  // pipeline's (possibly refactored) result afterwards:
+  // `2 Pi/7 - 2 Cos[Pi/7] Sin[Pi/7]` -> `2 Pi/7 - Cos[3 Pi/14]`.
+  if let Some(prefolded) = try_double_angles(&args[0]) {
+    let alt = simplify_expr_with_together(&prefolded);
+    if leaf_count(&alt) < leaf_count(&simplified) {
+      simplified = alt;
+    }
+  }
   let assumed = apply_active_assumptions(&simplified);
   // Retry with the opaque parts abstracted, and keep it only when it comes
   // back genuinely simpler than both the direct attempt and the input —
@@ -5537,7 +5550,7 @@ pub fn simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // like `2 Log[2]` -> `Log[4]` or summed like `Log[2]+Log[3]` -> `Log[6]`) into
   // a single Log when that reduces its digit-aware complexity measure.
   let assumed = try_merge_logs(&assumed).unwrap_or(assumed);
-  let assumed = try_double_angle_product(&assumed).unwrap_or(assumed);
+  let assumed = try_double_angles(&assumed).unwrap_or(assumed);
   let assumed = try_radical_square_content(&assumed).unwrap_or(assumed);
   // Idempotence for And/Or of repeated predicates that BooleanMinimize leaves
   // opaque: Simplify[a > 2 && a > 2] -> a > 2, Simplify[a == 1 || a == 1] ->
@@ -5599,6 +5612,55 @@ fn try_double_angle_product(expr: &Expr) -> Option<Expr> {
   let candidate =
     crate::evaluator::evaluate_expr_to_expr(&build_times_product(factors))
       .ok()?;
+  (leaf_count(&candidate) < leaf_count(expr)).then_some(candidate)
+}
+
+/// Apply `try_double_angle_product` to every product inside `expr`, not just
+/// a top-level one: `a - 2 Cos[x] Sin[x]` → `a - Sin[2 x]`, and
+/// `2 Pi/7 - 2 Cos[Pi/7] Sin[Pi/7]` → `2 Pi/7 - Cos[3 Pi/14]`. The result is
+/// kept only when it has fewer leaves than the input.
+fn try_double_angles(expr: &Expr) -> Option<Expr> {
+  fn fold(e: &Expr, changed: &mut bool) -> Expr {
+    let rebuilt = match e {
+      Expr::FunctionCall { name, args }
+        if !matches!(
+          name.as_str(),
+          "Hold" | "HoldForm" | "HoldComplete" | "HoldPattern" | "Unevaluated"
+        ) =>
+      {
+        Expr::FunctionCall {
+          name: name.clone(),
+          args: args.iter().map(|a| fold(a, changed)).collect(),
+        }
+      }
+      Expr::BinaryOp { op, left, right } => Expr::BinaryOp {
+        op: *op,
+        left: Box::new(fold(left, changed)),
+        right: Box::new(fold(right, changed)),
+      },
+      Expr::UnaryOp { op, operand } => Expr::UnaryOp {
+        op: *op,
+        operand: Box::new(fold(operand, changed)),
+      },
+      Expr::List(items) => {
+        Expr::List(items.iter().map(|a| fold(a, changed)).collect())
+      }
+      other => other.clone(),
+    };
+    match try_double_angle_product(&rebuilt) {
+      Some(folded) => {
+        *changed = true;
+        folded
+      }
+      None => rebuilt,
+    }
+  }
+  let mut changed = false;
+  let folded = fold(expr, &mut changed);
+  if !changed {
+    return None;
+  }
+  let candidate = crate::evaluator::evaluate_expr_to_expr(&folded).ok()?;
   (leaf_count(&candidate) < leaf_count(expr)).then_some(candidate)
 }
 
@@ -8055,7 +8117,10 @@ fn full_simplify_expr_with_together(expr: &Expr) -> Expr {
     let _ = best_c;
   }
 
-  simplify_call_arguments(&best, &full_simplify_expr_with_together)
+  let best = simplify_call_arguments(&best, &full_simplify_expr_with_together);
+  // FullSimplify tries at least everything Simplify does, including the
+  // double-angle fold `2 Cos[x] Sin[x]` → `Sin[2 x]`.
+  try_double_angles(&best).unwrap_or(best)
 }
 
 /// Simplify and FullSimplify reach inside function calls: every compound

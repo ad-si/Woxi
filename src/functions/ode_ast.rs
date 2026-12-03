@@ -12584,6 +12584,49 @@ fn compile_numeric_real(expr: &Expr, var_names: &[String]) -> Option<NExpr> {
           Box::new(comp(&args[0])?),
           Box::new(comp(&args[1])?),
         )),
+        // Machine Bessel functions of a real order and argument, the same
+        // routines the evaluator uses for a real argument (a complex
+        // value, e.g. at a negative argument, comes out as NaN and is
+        // left out of a plot either way).
+        "BesselJ" | "BesselY" | "BesselI" | "BesselK" if args.len() == 2 => {
+          use crate::functions::math_ast::bessel;
+          let f: fn(f64, f64) -> f64 = match name.as_str() {
+            "BesselJ" => bessel::bessel_j,
+            "BesselY" => bessel::bessel_y,
+            "BesselI" => bessel::bessel_i,
+            _ => bessel::bessel_k,
+          };
+          Some(NExpr::Fn2(
+            f,
+            Box::new(comp(&args[0])?),
+            Box::new(comp(&args[1])?),
+          ))
+        }
+        // An exact zero `BesselJZero[n, k]` is a constant of the body:
+        // computed once at compile time, not at every sample.
+        "BesselJZero" | "BesselYZero"
+          if args.len() == 2
+            && matches!(&args[1], Expr::Integer(k) if *k >= 1) =>
+        {
+          let n = crate::functions::math_ast::try_eval_to_f64(&args[0]);
+          match (n, &args[1]) {
+            (Some(n), Expr::Integer(k)) => {
+              let v = if name == "BesselJZero" {
+                crate::functions::math_ast::bessel::bessel_j_zero(
+                  n,
+                  *k as usize,
+                )
+              } else {
+                crate::functions::math_ast::bessel::bessel_y_zero(
+                  n,
+                  *k as usize,
+                )
+              };
+              Some(NExpr::Const(v))
+            }
+            _ => Some(compile_external_leaf(expr, var_names)),
+          }
+        }
         "Mod" if args.len() == 2 => Some(NExpr::Fn2(
           f64::rem_euclid,
           Box::new(comp(&args[0])?),
@@ -16870,6 +16913,86 @@ fn evaluate_grid_interpolating_function(
       }
     })
     .collect();
+  // Exact coordinates and values at an exact real query point that is not
+  // rational (`Pi/2`, `Sqrt[2]`): wolframscript evaluates the local
+  // polynomial symbolically in Newton's nested form, with the nodes of each
+  // axis taken nearest first. `g[Pi/2, 2]` for the samples of `x^2 + y` is
+  // `6 + (-2 + Pi/2)*(2 + Pi/2)`.
+  if derivative.iter().all(|&d| d == 0)
+    && !query.iter().all(is_exact_number)
+    && query.iter().all(|q| {
+      !crate::functions::math_ast::contains_inexact_real(q)
+        && crate::functions::predicate_ast::is_numeric_q(q)
+    })
+    && coord_exprs.iter().all(|c| c.iter().all(is_exact_number))
+  {
+    fn newton(
+      k: usize,
+      index: &mut Vec<usize>,
+      ctx: &(
+        &[(usize, usize)],
+        &[Vec<f64>],
+        &[f64],
+        &[Expr],
+        &[&[Expr]],
+        &dyn Fn(&[usize]) -> Result<Expr, InterpreterError>,
+      ),
+    ) -> Result<Option<Expr>, InterpreterError> {
+      let (windows, axes, x, query, coords, cell) = ctx;
+      if k == windows.len() {
+        let value = cell(index)?;
+        let exact = !crate::functions::math_ast::contains_inexact_real(&value)
+          && crate::functions::predicate_ast::is_numeric_q(&value);
+        return Ok(exact.then_some(value));
+      }
+      let (start, end) = windows[k];
+      let mut nodes: Vec<usize> = (start..end).collect();
+      nodes.sort_by(|&a, &b| {
+        (axes[k][a] - x[k])
+          .abs()
+          .partial_cmp(&(axes[k][b] - x[k]).abs())
+          .unwrap_or(std::cmp::Ordering::Equal)
+      });
+      let mut c = Vec::with_capacity(nodes.len());
+      for &i in &nodes {
+        index[k] = i;
+        let Some(v) = newton(k + 1, index, ctx)? else {
+          return Ok(None);
+        };
+        c.push(v);
+      }
+      let xs: Vec<Expr> = nodes.iter().map(|&i| coords[k][i].clone()).collect();
+      let m = xs.len();
+      for j in 1..m {
+        for i in (j..m).rev() {
+          c[i] = crate::evaluator::evaluate_expr_to_expr(&div2(
+            minus2(c[i].clone(), c[i - 1].clone()),
+            minus2(xs[i].clone(), xs[i - j].clone()),
+          ))?;
+        }
+      }
+      let mut r = c[m - 1].clone();
+      for i in (0..m - 1).rev() {
+        r = plus2(
+          c[i].clone(),
+          times2(minus2(query[k].clone(), xs[i].clone()), r),
+        );
+      }
+      crate::evaluator::evaluate_expr_to_expr(&r).map(Some)
+    }
+    let read = |index: &[usize]| cell(index).cloned();
+    let ctx: (
+      &[(usize, usize)],
+      &[Vec<f64>],
+      &[f64],
+      &[Expr],
+      &[&[Expr]],
+      &dyn Fn(&[usize]) -> Result<Expr, InterpreterError>,
+    ) = (&windows, &axes, &x, &query, &coord_exprs, &read);
+    if let Some(value) = newton(0, &mut vec![0; n], &ctx)? {
+      return Ok(value);
+    }
+  }
   // Exact coordinates, values and query point: the tensor-product Lagrange
   // interpolant in exact arithmetic (`ListInterpolation[{{1, 2}, {3, 4}}][
   // 3/2, 3/2]` is 5/2).
@@ -21098,6 +21221,39 @@ mod tests {
     assert_eq!(eval("Abs[x + I y]"), 5.0);
     assert_eq!(eval("Arg[x + I y]"), 4f64.atan2(3.0));
     assert_eq!(eval("Im[Conjugate[x + I y]]"), -4.0);
+  }
+
+  /// Bessel functions compile to machine arithmetic and an exact zero
+  /// `BesselJZero[n, k]` to a constant, so a plot body using them is not
+  /// sent through the evaluator (which found the zero afresh) per sample.
+  #[test]
+  fn compiles_bessel_functions_and_their_zeros() {
+    use crate::functions::math_ast::bessel;
+    let vars = ["x".to_string(), "y".to_string()];
+    let compiled = |src: &str| {
+      let e = crate::syntax::string_to_expr(src).unwrap();
+      let c = CompiledReal::new(&e, &vars).unwrap();
+      assert!(
+        !c.0.any_node(&|e| matches!(e, NExpr::External { .. })),
+        "{src}"
+      );
+      c
+    };
+    let at = [0.3, 0.4];
+    let r = 0.5;
+    let zero = bessel::bessel_j_zero(3.0, 2);
+    assert_eq!(
+      compiled("BesselJ[3, BesselJZero[3, 2] Sqrt[x^2 + y^2]]").eval(&at),
+      bessel::bessel_j(3.0, zero * r)
+    );
+    assert_eq!(
+      compiled("BesselYZero[1, 2] + BesselY[1, x]").eval(&at),
+      bessel::bessel_y_zero(1.0, 2) + bessel::bessel_y(1.0, 0.3)
+    );
+    assert_eq!(
+      compiled("BesselI[2, x] BesselK[x + 1, y]").eval(&at),
+      bessel::bessel_i(2.0, 0.3) * bessel::bessel_k(1.3, 0.4)
+    );
   }
 
   /// A complex value chosen by a real condition (`If`, `Piecewise`)

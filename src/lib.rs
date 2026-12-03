@@ -4861,8 +4861,8 @@ fn render_date_object_if_needed(expr: syntax::Expr) -> syntax::Expr {
   expr
 }
 
-/// The picture a notebook shows for an `Image` (or, in visual mode, a
-/// stacked `Image3D`'s flat projection): a base64 PNG wrapped in an SVG.
+/// The picture a notebook shows for an `Image` (or, in visual mode, the
+/// volume rendering of an `Image3D`): a base64 PNG wrapped in an SVG.
 /// `None` for anything else.
 fn image_display_svg(expr: &syntax::Expr) -> Option<String> {
   if let syntax::Expr::Image {
@@ -4892,10 +4892,10 @@ fn image_display_svg(expr: &syntax::Expr) -> Option<String> {
     image_display_svg(&image)
   } else if VISUAL_MODE.with(|v| *v.borrow())
     && let Some((width, height, channels, data)) =
-      functions::image_ast::image3d_stack_projection(expr)
+      functions::image_ast::image3d_rendering(expr)
   {
-    // A stacked Image3D has no volume renderer; visual hosts show the flat
-    // projection of the (clipped) stack instead of the bare expression.
+    // Visual hosts draw a volume as a perspective view of its (clipped)
+    // voxels instead of the bare expression.
     Some(functions::image_ast::image_to_html_img(
       width, height, channels, &data, None,
     ))
@@ -5931,9 +5931,14 @@ fn render_visual_display_pipeline(expr: &syntax::Expr) -> syntax::Expr {
       expr.clone()
     };
   }
+  // The passes below see the content with its `Text` wrapper stripped,
+  // so the text face it asks for is set around them: a table it holds
+  // (`Pane[Text[TableForm[…]], size]`) measures its cells in that face.
   if is_shown_as_text(expr) {
     functions::graphics::with_inline_text_math(|| {
-      render_visual_display_pipeline_impl(expr)
+      functions::graphics::with_text_display_grids(|| {
+        render_visual_display_pipeline_impl(expr)
+      })
     })
   } else {
     render_visual_display_pipeline_impl(expr)
@@ -5967,6 +5972,7 @@ fn render_visual_display_pipeline_impl(expr: &syntax::Expr) -> syntax::Expr {
   // cut off there, not drawn past it into a stray sliver of raw markup
   // underneath (a Demonstration's fixed-size Pane rendered in Woxi
   // Studio).
+  let original = expr;
   let pane_box = pane_fixed_size(expr);
   // A `Pane[content, w]` that sets a width alone wraps its text at `w`
   // (its height follows the lines the text takes).
@@ -6016,11 +6022,27 @@ fn render_visual_display_pipeline_impl(expr: &syntax::Expr) -> syntax::Expr {
   // can break into lines.
   let expr = functions::graphics::list_with_grids_as_row(&expr).unwrap_or(expr);
   // Prose built from a `Row` of strings re-flows to the box width rather
-  // than running off its right edge.
+  // than running off its right edge. A string the peeled wrappers showed
+  // as `Text` re-flows under that `Text`, so its lines are measured and set
+  // in the proportional text face rather than the monospace face of a
+  // bare string.
+  let shown_as_text = is_shown_as_text(original)
+    && match &expr {
+      syntax::Expr::String(_) => true,
+      syntax::Expr::FunctionCall { name, args } => {
+        name == "Style" && matches!(args.first(), Some(syntax::Expr::String(_)))
+      }
+      _ => false,
+    };
   let expr = pane_width
     .and_then(|w| {
+      let flowed = if shown_as_text {
+        helpers::call1("Text", expr.clone())
+      } else {
+        expr.clone()
+      };
       let lines =
-        evaluator::dispatch::io_functions::wrap_pane_text(&expr, w, 14.0)?;
+        evaluator::dispatch::io_functions::wrap_pane_text(&flowed, w, 14.0)?;
       Some(match pane_box {
         Some((_, _, align, _)) => {
           evaluator::dispatch::io_functions::align_pane_lines(
@@ -6357,6 +6379,17 @@ pub(crate) fn column_svg_with_rendered_items(
     functions::graphics::base_style_pushed_args("Column", args)
   {
     return column_svg_with_rendered_items(&styled);
+  }
+  // A `Column` is a container of its own: its automatically sized
+  // pictures are drawn at the reduced size of a list, also when the
+  // column is the whole displayed result (a notebook output or a
+  // `Manipulate` pane) rather than nested in another layout.
+  let multiplier = functions::container_layout::LIST_MULTIPLIER;
+  if functions::container_layout::image_size_multiplier() != multiplier {
+    return functions::container_layout::with_image_size_multiplier(
+      multiplier,
+      || column_svg_with_rendered_items(args),
+    );
   }
   // Text too wide for a fixed-width column is broken into lines before
   // the items are pre-rendered (which would freeze it as one long line).

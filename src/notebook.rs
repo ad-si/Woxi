@@ -1304,26 +1304,7 @@ fn extract_typeset_box(s: &str) -> Option<String> {
       index += 1;
       index <= positional || !is_option_arg(a)
     });
-    // A bare string operand (`FractionBox["x", X
-    // symbol name, so it reads as code: the private-use letter keeps its
-    // code point instead of becoming the Unicode glyph a prose cell draws.
-    let conv = |a: &str| {
-      let a = a.trim();
-      if a.len() >= 2
-        && a.starts_with('"')
-        && a.ends_with('"')
-        && !a[1..a.len() - 1].contains("\\\"")
-      {
-        unescape_code_string(&a[1..a.len() - 1])
-      } else if a.len() >= 2 && a.starts_with("\"\\\"") && a.ends_with('"') {
-        // A string literal (`"\"…\""`) — possibly an inline cell such as
-        // `"\"\<\!\(\*StyleBox[\"t\", …]\)\>\""` — keeps its inner
-        // quotes escaped, so it still reads back as one string.
-        box_part_source(a)
-      } else {
-        extract_cell_content(a)
-      }
-    };
+    let conv = box_operand_source;
     // The `⎧` brace a `Piecewise` is typeset with is a `GridBox` holding the
     // `\[Piecewise]` character beside a `GridBox` of value/condition rows —
     // reading it as a plain nested list would hand a plot a list where it
@@ -1985,6 +1966,28 @@ fn integral_limits(s: &str) -> Option<Option<(String, String)>> {
   is_integral_sign(s).then_some(None)
 }
 
+/// The source of one operand of a layout box. A bare string operand
+/// (`FractionBox["x", "y"]`, `RowBox[{"\[DifferentialD]", "\[ScriptX]"}]`)
+/// is a symbol name, so it reads as code: the private-use letter keeps its
+/// code point instead of becoming the Unicode glyph a prose cell draws.
+fn box_operand_source(a: &str) -> String {
+  let a = a.trim();
+  if a.len() >= 2
+    && a.starts_with('"')
+    && a.ends_with('"')
+    && !a[1..a.len() - 1].contains("\\\"")
+  {
+    unescape_code_string(&a[1..a.len() - 1])
+  } else if a.len() >= 2 && a.starts_with("\"\\\"") && a.ends_with('"') {
+    // A string literal (`"\"…\""`) — possibly an inline cell such as
+    // `"\"\<\!\(\*StyleBox[\"t\", …]\)\>\""` — keeps its inner
+    // quotes escaped, so it still reads back as one string.
+    box_part_source(a)
+  } else {
+    extract_cell_content(a)
+  }
+}
+
 /// The variable of a `RowBox[{"\[DifferentialD]", x}]` — the typeset `ⅆx`
 /// that closes an integral body and names its integration variable. The
 /// FrontEnd sometimes inserts an explicit space box between the glyph and
@@ -2005,7 +2008,7 @@ fn differential_variable(s: &str) -> Option<String> {
   }
   let head = args[0].trim().trim_matches('"').trim();
   (head == r"\[DifferentialD]" || head == "\u{2146}" || head == "\u{F74C}")
-    .then(|| extract_cell_content(args[1]))
+    .then(|| box_operand_source(args[1]))
 }
 
 /// `Integrate[…]` for an integral sign with limits `limits` followed by the
@@ -7595,6 +7598,25 @@ Cell["Chapter 2", "Chapter"]
     let out = extract_cell_content(s);
     assert_eq!(out.matches('\u{F773}').count(), 2, "{out:?}");
     assert!(!out.contains('\u{1D49F}'), "{out:?}");
+  }
+
+  /// The variable of an integral's `ⅆ` is a symbol name too, so
+  /// `\[ScriptX]` keeps its private-use code point (U+F6C9) and integrates
+  /// over the same symbol the integrand is written in, not over the
+  /// Unicode glyph U+1D4CD.
+  #[test]
+  fn integral_differential_variable_keeps_private_use_code_point() {
+    let s = r#"BoxData[RowBox[{"\[Integral]", RowBox[{RowBox[{"\[ScriptX]", " ", "\[ScriptY]"}], RowBox[{"\[DifferentialD]", "\[ScriptX]"}]}]}]]"#;
+    let out = extract_cell_content(s);
+    assert_eq!(out.matches('\u{F6C9}').count(), 2, "{out:?}");
+    assert!(!out.contains('\u{1D4CD}'), "{out:?}");
+    assert_eq!(
+      crate::interpret(&format!("InputForm[{out}]")).unwrap(),
+      crate::interpret(
+        "InputForm[Integrate[\\[ScriptX] \\[ScriptY], \\[ScriptX]]]"
+      )
+      .unwrap()
+    );
   }
 
   /// A subscript can also be a bare display glyph rather than a real index

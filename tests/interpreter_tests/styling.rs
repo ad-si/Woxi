@@ -1520,8 +1520,13 @@ mod traditional_form_of_a_string {
     .unwrap();
     assert!(!svg.contains("FormBox"), "box source leaked: {svg}");
     assert!(!svg.contains("&quot;"), "string drawn quoted: {svg}");
+    // The subscripts are set as scripts: inline on one line, or, with the
+    // fraction stacked, as smaller boxes of their own.
     assert!(
-      svg.contains("baseline-shift=\"sub\""),
+      svg.contains("baseline-shift=\"sub\"")
+        || (svg.contains(
+          "font-size=\"9.8\" stroke=\"none\" xml:space=\"preserve\">s<"
+        ) && svg.contains("<line")),
       "no subscript: {svg}"
     );
   }
@@ -1739,6 +1744,27 @@ mod traditional_form_notation {
       assert!(svg.contains("<path"), "{code}: {svg}");
       assert!(!svg.contains("Function["), "{code}: {svg}");
       assert!(!svg.contains("Piecewise"), "{code}: {svg}");
+    }
+  }
+
+  // A named font size in a `StyleBox` (`Style[x, Large]`, also shown
+  // through `TraditionalForm`) sets the text at that size; it used to be
+  // ignored by the box layout, keeping the text at the default size.
+  #[test]
+  fn style_box_named_font_sizes_set_the_text_size() {
+    for (code, size) in [
+      ("RawBoxes[StyleBox[\"ab\", Large]]", "24.0"),
+      ("RawBoxes[StyleBox[\"ab\", FontSize -> Large]]", "24.0"),
+      ("RawBoxes[StyleBox[\"ab\", Small]]", "9.0"),
+      ("RawBoxes[StyleBox[\"ab\", Larger]]", "17.5"),
+      ("TraditionalForm[Style[\"ab\", Red, Large]]", "24.0"),
+      ("Framed[TraditionalForm[Style[\"ab\", Tiny]]]", "6.0"),
+    ] {
+      let svg = interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap();
+      assert!(
+        svg.contains(&format!("font-size=\"{size}\"")),
+        "{code}: {svg}"
+      );
     }
   }
 }

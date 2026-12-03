@@ -989,6 +989,44 @@ mod column_visual_mode {
   }
 
   #[test]
+  fn displayed_column_draws_automatic_pictures_at_list_size() {
+    // A `Column` shown as the whole result (a notebook output or a
+    // `Manipulate` pane) is a container like any other: its automatically
+    // sized pictures are drawn at half their 360-point standalone width,
+    // the same as `ExportString[Column[…], "SVG"]` draws them. That holds
+    // for a picture combined by `Show` with its own options too.
+    let widths = |code: &str| -> Vec<String> {
+      clear_state();
+      let svg = interpret_with_stdout(code).unwrap().graphics.unwrap();
+      svg
+        .match_indices("<svg ")
+        .map(|(i, _)| {
+          let tag = &svg[i..svg[i..].find('>').map_or(svg.len(), |e| i + e)];
+          let w = tag.find("width=\"").unwrap() + 7;
+          tag[w..w + tag[w..].find('"').unwrap()].to_string()
+        })
+        .collect()
+    };
+    assert_eq!(
+      widths("Column[{Graphics[Disk[]], Graphics[Circle[]]}]"),
+      ["180", "180.0", "180.0"]
+    );
+    assert_eq!(
+      widths(
+        "Column[{Show[Graphics[Line[{{0, 0}, {2, 1}}]], \
+         AspectRatio -> Automatic, PlotRange -> {{0, 2}, {0, 1}}], \
+         Graphics[Disk[]]}]"
+      ),
+      ["180", "180.0", "180.0"]
+    );
+    // An explicit `ImageSize` is kept.
+    assert_eq!(
+      widths("Column[{Graphics[Disk[], ImageSize -> 300], Graphics[Disk[]]}]"),
+      ["300", "300.0", "180.0"]
+    );
+  }
+
+  #[test]
   fn column_spacing_with_center_alignment() {
     clear_state();
     let result =
@@ -1658,6 +1696,24 @@ mod text_display_face {
     );
   }
 
+  /// A multi-line string under `Text` in a fixed-size `Pane` keeps the
+  /// proportional text face on every line: the line break must not drop the
+  /// `Text` and fall back to the monospace face of a bare string.
+  #[test]
+  fn sized_pane_keeps_multi_line_text_proportional() {
+    for code in [
+      "Pane[Text[\"first line\\nsecond line\"], {460, 300}]",
+      "Pane[Text[Pane[\"first line\\nsecond line\"]], {460, 300}]",
+    ] {
+      clear_state();
+      let result = interpret_with_stdout(code).unwrap();
+      let svg = result.graphics.expect(code);
+      assert!(svg.contains(">first line</text>"), "{code}: {svg}");
+      assert!(svg.contains(">second line</text>"), "{code}: {svg}");
+      assert!(!svg.contains("monospace"), "{code}: {svg}");
+    }
+  }
+
   /// When a `Text[…]` line in a fixed-size `Pane` does need breaking, the
   /// lines are measured and drawn in the proportional text face.
   #[test]
@@ -1746,6 +1802,66 @@ mod text_display_face {
     let narrow = width_of("Text@Grid[{{Row[{\"iiii\", \"iiii\"}]}}]");
     let wide = width_of("Text@Grid[{{Row[{\"MMMM\", \"MMMM\"}]}}]");
     assert!(narrow * 2.0 < wide, "{narrow} vs {wide}");
+  }
+
+  /// A `Text@Grid` cell holding a list of plain items (`{"abut", "tuba"}`)
+  /// sets as the one line `{abut, tuba}` in the text face: it is exactly as
+  /// wide as that line written as a string, not at the monospace advance.
+  #[test]
+  fn text_grid_list_cells_use_proportional_widths() {
+    clear_state();
+    let width_of = |code: &str| {
+      svg_width(&interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap())
+    };
+    for (list, string) in [
+      ("{\"abut\", \"tuba\"}", "\"{abut, tuba}\""),
+      ("{1, {2, 3}}", "\"{1, {2, 3}}\""),
+      ("{}", "\"{}\""),
+    ] {
+      let plain = width_of(&format!("Grid[{{{{{list}, {list}}}}}]"));
+      let text = width_of(&format!("Text[Grid[{{{{{list}, {list}}}}}]]"));
+      let as_string =
+        width_of(&format!("Text[Grid[{{{{{string}, {string}}}}}]]"));
+      assert_eq!(text, as_string, "{list}");
+      if list != "{}" {
+        assert!(text < plain * 0.9, "{list}: {plain} vs {text}");
+      }
+    }
+    // Inside a `TableForm` the text face reaches the nested grids too.
+    let nested = width_of("Text[TableForm[{Grid[{{{\"abut\", \"tuba\"}}}]}]]");
+    let nested_string =
+      width_of("Text[TableForm[{Grid[{{\"{abut, tuba}\"}}]}]]");
+    assert_eq!(nested, nested_string);
+  }
+
+  /// Displayed in a notebook (a Manipulate body), `Text[TableForm[…]]` —
+  /// also inside a fixed-size `Pane` — sets its table in the text face as
+  /// its export does, instead of losing the face with the `Text` wrapper
+  /// and laying the table out at the wider monospace advance.
+  #[test]
+  fn displayed_text_tableform_uses_proportional_widths() {
+    let table = "TableForm[{Grid[{{{\"abut\", \"tuba\"}, {\"agar\", \
+                 \"raga\"}}}]}, TableHeadings -> {{\"2 two-word pairs\"}, \
+                 None}]";
+    clear_state();
+    let exported = svg_width(
+      &interpret(&format!("ExportString[Text[{table}], \"SVG\"]")).unwrap(),
+    );
+    let monospace = svg_width(
+      &interpret(&format!("ExportString[{table}, \"SVG\"]")).unwrap(),
+    );
+    assert!(exported < monospace * 0.85, "{exported} vs {monospace}");
+    let shown = |code: &str| {
+      clear_state();
+      interpret_with_stdout(code).unwrap().graphics.unwrap()
+    };
+    assert_eq!(svg_width(&shown(&format!("Text[{table}]"))), exported);
+    // The pane's box holds the table at that same width.
+    let pane = shown(&format!("Pane[Text[{table}], {{550, 305}}]"));
+    assert!(
+      pane.contains(&format!("<svg width=\"{exported}\"")),
+      "{exported}: {pane}"
+    );
   }
 
   #[test]
