@@ -67761,6 +67761,43 @@ mod tube_and_cap_form {
     );
   }
 
+  /// `CapForm["Butt"]` flattens only the two ends of a bent polyline tube:
+  /// its sharp corners still get rounded elbows, just as with the default
+  /// round caps, so the two tubes differ by the end caps alone. (It used to
+  /// sweep the whole polyline as one mitred tube instead.)
+  #[test]
+  fn butt_capped_polyline_tube_keeps_rounded_elbows() {
+    clear_state();
+    let polygons = |cap: &str, pts: &str| {
+      export_svg(&format!(
+        "Graphics3D[{{Opacity[0.5], {cap} Tube[{pts}, 0.25]}}]"
+      ))
+      .matches("<polygon")
+      .count() as i64
+    };
+    let ends =
+      |pts: &str| polygons("", pts) - polygons("CapForm[\"Butt\"],", pts);
+    let straight = "{{1, 0, 0}, {1, 0, -5}}";
+    let bent = "{{1, 0, 0}, {1, 0, -5}, {5, 0, -5}, {5, 0, -2}}";
+    assert!(ends(straight) > 0, "round ends must differ from flat ones");
+    // A mitred sweep would leave the round tube's four elbow hemispheres
+    // in the difference, several times the two end caps; only a few
+    // degenerate facets differ.
+    let (bent_ends, straight_ends) = (ends(bent), ends(straight));
+    assert!(
+      (bent_ends - straight_ends).abs() * 4 < straight_ends,
+      "bent: {bent_ends}, straight: {straight_ends}"
+    );
+    // The elbows still draw more than a mitred sweep would.
+    assert!(
+      polygons("CapForm[\"Butt\"],", bent)
+        > polygons(
+          "CapForm[\"Butt\"],",
+          &format!("BSplineCurve[{bent}, SplineDegree -> 1]")
+        )
+    );
+  }
+
   /// A closed spline has no ends, so its tube gets no caps at all, not
   /// even at the seam where the curve returns to its start.
   #[test]

@@ -13036,16 +13036,27 @@ fn collect_3d_primitives_styled(
             // gently bending (sampled) curve stays one mitred tube. A spline
             // is always swept as one tube, so even the sharp corners of a
             // `SplineDegree -> 1` `BSplineCurve` are mitred, not rounded.
-            let runs = if style.caps == TubeCaps::Round && !from_spline {
+            // `CapForm["Butt"]` flattens only the tube's two ends: its
+            // elbows stay rounded, so the runs between them meet in a
+            // rounded join.
+            let runs = if style.caps != TubeCaps::Open && !from_spline {
               tube_runs(&pts)
             } else {
               vec![(0, pts.len().saturating_sub(1))]
             };
+            let last = pts.len().saturating_sub(1);
             for (from, to) in runs {
+              let end_cap = |at: usize| {
+                if at == 0 || at == last {
+                  style.caps
+                } else {
+                  TubeCaps::Round
+                }
+              };
               let tris = tessellate_tube(
                 &pts[from..=to],
                 &radii[from..=to],
-                style.caps,
+                (end_cap(from), end_cap(to)),
                 detail,
               );
               if let Some(colors) = &colors {
@@ -15785,15 +15796,6 @@ fn tessellate_cylinder(
   tris
 }
 
-/// Tessellate a tube of the given per-point radii around a polyline.
-///
-/// Each vertex gets a ring of `detail.sides` points lying in the plane normal
-/// to the curve there (the bisector of the two adjacent segments at an
-/// interior vertex), so consecutive segments share a ring and the surface
-/// stays closed through a bend.  The rings are kept aligned by transporting
-/// one reference normal along the curve rather than recomputing it per
-/// segment, which would twist the tube.  With caps other than `TubeCaps::Open`, hemispheres or disks close
-/// both ends — Wolfram's default; `CapForm[None]` drops them.
 /// Cosine of the turn above which a tube's polyline is split into
 /// separately capped runs.
 const TUBE_CORNER_COS: f64 = 0.85;
@@ -15926,10 +15928,21 @@ fn tube_color_bands(
     .collect()
 }
 
+/// Tessellate a tube of the given per-point radii around a polyline.
+///
+/// Each vertex gets a ring of `detail.sides` points lying in the plane normal
+/// to the curve there (the bisector of the two adjacent segments at an
+/// interior vertex), so consecutive segments share a ring and the surface
+/// stays closed through a bend.  The rings are kept aligned by transporting
+/// one reference normal along the curve rather than recomputing it per
+/// segment, which would twist the tube.  The start and end of the tube are
+/// closed as the two given `TubeCaps` say: with a hemisphere (Wolfram's
+/// default), a flat disk (`CapForm["Butt"]`) or not at all
+/// (`CapForm[None]`).
 fn tessellate_tube(
   points: &[Point3D],
   radii: &[f64],
-  caps: TubeCaps,
+  (start_caps, end_caps): (TubeCaps, TubeCaps),
   detail: TubeDetail,
 ) -> Vec<(Point3D, Point3D, Point3D)> {
   let tube_sides = detail.sides;
@@ -16133,10 +16146,13 @@ fn tessellate_tube(
 
     // Subdivide the straight run to the next vertex so no single
     // tessellated face spans an outsized fraction of the tube's length
-    // (see `side_subdivision_steps`). The normal/binormal frame doesn't
-    // need to change along a straight run, so the interpolated rings just
-    // reuse this vertex's frame; only the center and radius move.
+    // (see `side_subdivision_steps`). The interpolated rings lie square
+    // to the segment: the vertex's own (mitre-plane) frame is turned onto
+    // the segment's direction, as a ring tilted into the mitre plane would
+    // cut the tube obliquely and pinch it along the whole run.
     if i + 1 < keep.len() {
+      let normal = transport(normal, t, dirs[i]);
+      let binormal = cross(dirs[i], normal);
       let idx_next = keep[i + 1];
       let seg_len = norm(sub(&points[idx_next], &points[idx]));
       let r_next = radii.get(idx_next).copied().unwrap_or(0.0);
@@ -16165,10 +16181,17 @@ fn tessellate_tube(
   // Wolfram rounds a capped tube's ends: a hemisphere closes each one.
   // `CapForm["Butt"]` cuts them off flat instead, with a disk (a
   // hemisphere of no height).
-  if caps != TubeCaps::Open && !closed {
-    let flat_caps = caps == TubeCaps::Flat;
-    let cap_rings: usize = if flat_caps { 1 } else { detail.cap_rings };
-    let cap = |ring: &[Point3D], center: Point3D, out: (f64, f64, f64)| {
+  if !closed {
+    let cap = |ring: &[Point3D],
+               center: Point3D,
+               out: (f64, f64, f64),
+               caps: TubeCaps| {
+      let flat_caps = caps == TubeCaps::Flat;
+      let cap_rings: usize = match caps {
+        TubeCaps::Open => 0,
+        TubeCaps::Flat => 1,
+        TubeCaps::Round => detail.cap_rings,
+      };
       (1..=cap_rings)
         .map(|j| {
           let theta = std::f64::consts::FRAC_PI_2 * j as f64 / cap_rings as f64;
@@ -16189,11 +16212,17 @@ fn tessellate_tube(
         .collect::<Vec<_>>()
     };
     let (t0, t1) = (tangents[0], tangents[tangents.len() - 1]);
-    let start = cap(&rings[0], points[keep[0]], (-t0.0, -t0.1, -t0.2));
+    let start = cap(
+      &rings[0],
+      points[keep[0]],
+      (-t0.0, -t0.1, -t0.2),
+      start_caps,
+    );
     let end = cap(
       &rings[rings.len() - 1],
       points[keep[keep.len() - 1]],
       (t1.0, t1.1, t1.2),
+      end_caps,
     );
     let mut all: Vec<Vec<Point3D>> = start.into_iter().rev().collect();
     all.append(&mut rings);
@@ -32716,5 +32745,65 @@ mod surface_patch_tests {
       &tris.iter().map(|&(a, b, c)| [a, b, c]).collect::<Vec<_>>(),
     );
     assert_ne!(alone, whole[..alone.len()]);
+  }
+}
+
+#[cfg(test)]
+mod tube_tessellation_tests {
+  use super::*;
+
+  /// The distance from `p` to the nearest point of the polyline `pts`.
+  fn distance_to_polyline(p: Point3D, pts: &[Point3D]) -> f64 {
+    pts
+      .windows(2)
+      .map(|w| {
+        let d = [w[1].x - w[0].x, w[1].y - w[0].y, w[1].z - w[0].z];
+        let rel = [p.x - w[0].x, p.y - w[0].y, p.z - w[0].z];
+        let t = (v_dot(rel, d) / v_dot(d, d)).clamp(0.0, 1.0);
+        v_len([rel[0] - t * d[0], rel[1] - t * d[1], rel[2] - t * d[2]])
+      })
+      .fold(f64::INFINITY, f64::min)
+  }
+
+  /// Every vertex of an open tube swept through sharp bends keeps the
+  /// tube's radius from the curve: the rings along a straight run used to
+  /// stay tilted into the mitre plane of the bend before it, pinching the
+  /// whole run to `r cos(θ/2)`.
+  #[test]
+  fn swept_tube_keeps_its_radius_along_runs_after_a_bend() {
+    let p = |x: f64, y: f64, z: f64| Point3D { x, y, z };
+    let r = 0.25;
+    for pts in [
+      vec![p(0., 0., 0.), p(4., 0., 0.), p(4., 4., 0.)],
+      vec![
+        p(1., 0., 0.),
+        p(1., 0., -5.),
+        p(5., 0., -5.),
+        p(5., 0., -2.),
+      ],
+      vec![p(0., 0., 0.), p(2., 0., 0.), p(3., 1., 0.), p(3., 1., 3.)],
+    ] {
+      let radii = vec![r; pts.len()];
+      let detail = TubeDetail {
+        rings: 60,
+        cap_rings: 6,
+        sides: 24,
+      };
+      let tris =
+        tessellate_tube(&pts, &radii, (TubeCaps::Open, TubeCaps::Open), detail);
+      assert!(!tris.is_empty());
+      for (a, b, c) in tris {
+        for q in [a, b, c] {
+          let d = distance_to_polyline(q, &pts);
+          assert!(
+            d > r * 0.999,
+            "vertex ({}, {}, {}) only {d} from the curve",
+            q.x,
+            q.y,
+            q.z
+          );
+        }
+      }
+    }
   }
 }
