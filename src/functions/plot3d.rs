@@ -2134,6 +2134,49 @@ fn mesh_segment(p0: Point3D, p1: Point3D, camera: &Camera) -> MeshLine {
   }
 }
 
+/// The parts of `lines` (in the normalized box) inside `bounds`: a segment
+/// crossing a face is cut there, one wholly outside is dropped. A cut
+/// segment keeps its stroke and the depth pull it was given.
+fn clip_mesh_lines_to_box(
+  lines: Vec<MeshLine>,
+  bounds: &[(f64, f64); 3],
+  camera: &Camera,
+) -> Vec<MeshLine> {
+  let mid = |a: Point3D, b: Point3D| Point3D {
+    x: f64::midpoint(a.x, b.x),
+    y: f64::midpoint(a.y, b.y),
+    z: f64::midpoint(a.z, b.z),
+  };
+  lines
+    .into_iter()
+    .filter_map(|line| {
+      let [a, b] = line.endpoints;
+      if point_in_box(&a, bounds) && point_in_box(&b, bounds) {
+        return Some(line);
+      }
+      let v = [b.x - a.x, b.y - a.y, b.z - a.z];
+      let (lo, hi) = clip_line_to_box([a.x, a.y, a.z], v, bounds, 0.0)?;
+      let hi = hi.min(1.0);
+      if lo >= hi {
+        return None;
+      }
+      let at = |t: f64| Point3D {
+        x: a.x + t * v[0],
+        y: a.y + t * v[1],
+        z: a.z + t * v[2],
+      };
+      let (p0, p1) = (at(lo), at(hi));
+      let pull = depth(mid(a, b), camera) - line.depth;
+      Some(MeshLine {
+        endpoints: [p0, p1],
+        projected: [project(p0, camera), project(p1, camera)],
+        depth: depth(mid(p0, p1), camera) - pull,
+        ..line
+      })
+    })
+    .collect()
+}
+
 /// A [`mesh_segment`] stroked as `style` gives it (its color, opacity and
 /// thickness), falling back to `default` for what it leaves out.
 /// The width a surface's `BoundaryStyle` outline is drawn at unless the
@@ -31076,64 +31119,93 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .flatten()
     };
 
-    // One triangle `(a, b, c)` of the cell `(i, j)`.
+    // One triangle `(a, b, c)` of the cell `(i, j)`. An explicit
+    // `PlotRange` cuts it at the faces of the box it pins, leaving the
+    // surface open there, as `Graphics3D` clips its polygons.
     let mut push_triangle = |a: (f64, f64, f64),
                              b: (f64, f64, f64),
                              c: (f64, f64, f64),
                              (i, j): (usize, usize),
                              band: Option<usize>| {
-      let v0 = normalize(a);
-      let v1 = normalize(b);
-      let v2 = normalize(c);
-      // A `ColorFunction` color is lit like WL's, under neutral
-      // lights; a `MeshShading` color like a `PlotStyle` one.
-      let cf_style = facet_colors[surface_idx][i][j].map(|c| StyleState3D {
-        color: Some(c),
-        ..StyleState3D::default()
-      });
-      let shaded_style = mesh_facet_color(a, b, c, band).map(|c| {
-        let mut st = style.cloned().unwrap_or_default();
-        st.color = Some(c);
-        st
-      });
-      let normal = triangle_normal(v0, v1, v2);
-      let (color, opacity) = shade_facet(
-        SurfaceDefault::Theme(surface_idx),
-        cf_style.as_ref(),
-        shaded_style.as_ref().or(style),
-        normal,
-        tri_center(v0, v1, v2),
-        &scene,
-      );
-      facets.push(SmoothFacet {
-        index: all_triangles.len(),
-        world: [v0, v1, v2],
-        style: cf_style,
-        plot_style: shaded_style.or_else(|| style.cloned()),
-      });
-      all_worlds.push([v0, v1, v2]);
-      let center = Point3D {
-        x: (v0.x + v1.x + v2.x) / 3.0,
-        y: (v0.y + v1.y + v2.y) / 3.0,
-        z: (v0.z + v1.z + v2.z) / 3.0,
+      let inside = |p: &(f64, f64, f64)| match &plot_range {
+        Some(bounds) => point_in_box(
+          &Point3D {
+            x: p.0,
+            y: p.1,
+            z: p.2,
+          },
+          bounds,
+        ),
+        None => true,
       };
-      all_triangles.push(Triangle {
-        boundary: [true; 3],
-        edge_color: None,
-        edge_opacity: 1.0,
-        edge_width: None,
-        edge_dashing: None,
-        projected: [
-          project(v0, &camera),
-          project(v1, &camera),
-          project(v2, &camera),
-        ],
-        depth: depth(center, &camera),
-        color,
-        opacity,
-        texture: None,
-        vertex_colors: None,
-      });
+      let pieces: Vec<[(f64, f64, f64); 3]> = match &plot_range {
+        Some(bounds) if ![a, b, c].iter().all(inside) => {
+          let pt = |p: (f64, f64, f64)| Point3D {
+            x: p.0,
+            y: p.1,
+            z: p.2,
+          };
+          clip_triangles_to_box(&[(pt(a), pt(b), pt(c))], bounds)
+            .into_iter()
+            .map(|(p, q, r)| [p, q, r].map(|v| (v.x, v.y, v.z)))
+            .collect()
+        }
+        _ => vec![[a, b, c]],
+      };
+      for [a, b, c] in pieces {
+        let v0 = normalize(a);
+        let v1 = normalize(b);
+        let v2 = normalize(c);
+        // A `ColorFunction` color is lit like WL's, under neutral
+        // lights; a `MeshShading` color like a `PlotStyle` one.
+        let cf_style = facet_colors[surface_idx][i][j].map(|c| StyleState3D {
+          color: Some(c),
+          ..StyleState3D::default()
+        });
+        let shaded_style = mesh_facet_color(a, b, c, band).map(|c| {
+          let mut st = style.cloned().unwrap_or_default();
+          st.color = Some(c);
+          st
+        });
+        let normal = triangle_normal(v0, v1, v2);
+        let (color, opacity) = shade_facet(
+          SurfaceDefault::Theme(surface_idx),
+          cf_style.as_ref(),
+          shaded_style.as_ref().or(style),
+          normal,
+          tri_center(v0, v1, v2),
+          &scene,
+        );
+        facets.push(SmoothFacet {
+          index: all_triangles.len(),
+          world: [v0, v1, v2],
+          style: cf_style,
+          plot_style: shaded_style.or_else(|| style.cloned()),
+        });
+        all_worlds.push([v0, v1, v2]);
+        let center = Point3D {
+          x: (v0.x + v1.x + v2.x) / 3.0,
+          y: (v0.y + v1.y + v2.y) / 3.0,
+          z: (v0.z + v1.z + v2.z) / 3.0,
+        };
+        all_triangles.push(Triangle {
+          boundary: [true; 3],
+          edge_color: None,
+          edge_opacity: 1.0,
+          edge_width: None,
+          edge_dashing: None,
+          projected: [
+            project(v0, &camera),
+            project(v1, &camera),
+            project(v2, &camera),
+          ],
+          depth: depth(center, &camera),
+          color,
+          opacity,
+          texture: None,
+          vertex_colors: None,
+        });
+      }
     };
 
     for i in 0..grid_u {
@@ -31198,7 +31270,9 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     );
   }
 
-  if all_triangles.is_empty() {
+  // A surface an explicit `PlotRange` cuts away entirely still leaves its
+  // box and axes, as an empty `Graphics3D` with that range does.
+  if all_triangles.is_empty() && plot_range.is_none() {
     return Err(InterpreterError::EvaluationError(
       "ParametricPlot3D: parametric function produced no finite values".into(),
     ));
@@ -31271,6 +31345,22 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         ));
       }
     }
+  }
+
+  // The mesh and the outline stop at the faces of the box an explicit
+  // `PlotRange` pins, where the surface itself is cut open.
+  if let Some(bounds) = plot_range {
+    let to_box =
+      |v: f64, lo: f64, r: f64, half: f64| ((v - lo) / r) * 2.0 * half - half;
+    let mins = [gx_min, gy_min, gz_min];
+    let spans = [rx, ry, rz];
+    let normalized: [(f64, f64); 3] = std::array::from_fn(|k| {
+      (
+        to_box(bounds[k].0, mins[k], spans[k], box_ratios[k]),
+        to_box(bounds[k].1, mins[k], spans[k], box_ratios[k]),
+      )
+    });
+    mesh_lines = clip_mesh_lines_to_box(mesh_lines, &normalized, &camera);
   }
 
   // A surface passing through itself (a Klein bottle) has facets that no

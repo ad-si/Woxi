@@ -10075,6 +10075,75 @@ mod plot3d {
     assert!(rect < square, "{rect} !< {square}");
   }
 
+  /// An explicit `PlotRange` smaller than a parametric surface cuts the
+  /// surface, its mesh and its outline at the faces of the box, as
+  /// `Graphics3D` clips its polygons: a plane twice the size of the range
+  /// covers exactly the area one that just fills the range does.
+  #[test]
+  fn parametric_plot3d_surface_clips_to_plot_range() {
+    clear_state();
+    let svg = |extent: &str| {
+      interpret(&format!(
+        "ExportString[ParametricPlot3D[{{s, t, 0}}, {{s, 0, {extent}}}, \
+         {{t, 0, {extent}}}, PlotRange -> {{{{0, 1}}, {{0, 1}}, {{-1, 1}}}}, \
+         Axes -> False, Boxed -> False, PlotPoints -> 5, MaxRecursion -> 0, \
+         Mesh -> 2], \"SVG\"]"
+      ))
+      .unwrap()
+    };
+    // The bounding box of the points of every `tag` element.
+    let extent = |svg: &str, tag: &str| -> [f64; 4] {
+      let mut coords: Vec<(f64, f64)> = Vec::new();
+      for element in svg.split(&format!("<{tag} ")).skip(1) {
+        let element = element.split('>').next().unwrap();
+        let attr = |name: &str| -> Option<f64> {
+          element
+            .split(&format!(" {name}=\""))
+            .nth(1)
+            .or_else(|| element.strip_prefix(&format!("{name}=\"")))
+            .and_then(|v| v.split('"').next())
+            .and_then(|v| v.parse().ok())
+        };
+        if tag == "polygon" {
+          let points = element.split("points=\"").nth(1).unwrap();
+          for pair in points.split('"').next().unwrap().split_whitespace() {
+            let (x, y) = pair.split_once(',').unwrap();
+            coords.push((x.parse().unwrap(), y.parse().unwrap()));
+          }
+        } else {
+          coords.push((attr("x1").unwrap(), attr("y1").unwrap()));
+          coords.push((attr("x2").unwrap(), attr("y2").unwrap()));
+        }
+      }
+      assert!(!coords.is_empty(), "no <{tag}> in {svg}");
+      let xs = coords.iter().map(|c| c.0);
+      let ys = coords.iter().map(|c| c.1);
+      [
+        xs.clone().fold(f64::INFINITY, f64::min),
+        xs.fold(f64::NEG_INFINITY, f64::max),
+        ys.clone().fold(f64::INFINITY, f64::min),
+        ys.fold(f64::NEG_INFINITY, f64::max),
+      ]
+    };
+    let (inside, oversized) = (svg("1"), svg("2"));
+    let want = extent(&inside, "polygon");
+    let got = extent(&oversized, "polygon");
+    for (w, g) in want.iter().zip(&got) {
+      assert!((w - g).abs() < 1.0, "{got:?} != {want:?}\n{oversized}");
+    }
+    // The mesh lines stay on the part of the surface that is left (their
+    // ends at the cut lie on its edge).
+    let [x0, x1, y0, y1] = extent(&oversized, "line");
+    assert!(
+      x0 >= want[0] - 1.0
+        && x1 <= want[1] + 1.0
+        && y0 >= want[2] - 1.0
+        && y1 <= want[3] + 1.0,
+      "lines {:?} outside {want:?}\n{oversized}",
+      [x0, x1, y0, y1]
+    );
+  }
+
   /// Counts `needle` in the SVG of a flat `ParametricPlot3D` patch drawn
   /// with `opts`.
   fn count_in_flat_patch(needle: &str, opts: &str) -> usize {
