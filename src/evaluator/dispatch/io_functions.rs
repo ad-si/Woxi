@@ -6180,6 +6180,7 @@ pub(crate) fn lays_out_a_graphic(expr: &Expr) -> bool {
       args,
       crate::functions::field_plot::BAR_LEGEND_HEIGHT,
       false,
+      None,
     )
     .is_some()
   {
@@ -8800,13 +8801,26 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
       }
       // `Pane[text, w]` / `Pane[text, ImageSize -> w]`: a width alone sets
       // the box `w` wide with its text wrapped there, as tall as the lines
-      // it takes. A line that cannot break is cut off at the edge.
+      // it takes. A line that cannot break is cut off at the edge. A table
+      // wider than the pane wraps the text of its widest column to fit, as
+      // it does in a `{width, height}` pane.
       if name == "Pane"
         && pane_size.is_none()
         && let Some(w) = pane_width_only(args)
         && !lays_out_a_graphic(&args[0])
       {
-        let wrapped = wrap_pane_text(&args[0], w, 14.0);
+        let wrapped = wrap_pane_text(&args[0], w, 14.0).or_else(|| {
+          let natural =
+            crate::functions::graphics::parse_svg_wh(&expr_to_svg(&args[0])).0;
+          (natural > w + 0.5)
+            .then(|| {
+              crate::functions::graphics::grid_wrapped_to_pane_width(
+                &args[0],
+                natural - w,
+              )
+            })
+            .flatten()
+        });
         let inner_svg = expr_to_svg(wrapped.as_ref().unwrap_or(&args[0]));
         if inner_svg.starts_with("<svg") {
           let (_, h) = crate::functions::graphics::parse_svg_wh(&inner_svg);
@@ -9558,8 +9572,16 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
           } else {
             size.map_or(225.0, |(_, h)| h * 0.625)
           };
+          // An upright bar beside a plot of an explicit image height is
+          // fitted to that height.
+          let plot_height = (!horizontal)
+            .then(|| explicit_image_height(&args[0]))
+            .flatten();
           crate::functions::field_plot::bar_legend_svg(
-            bar_args, length, horizontal,
+            bar_args,
+            length,
+            horizontal,
+            plot_height,
           )
         }
         // A swatch or line legend is typeset beside the graphics the same
@@ -9639,6 +9661,7 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
           args,
           crate::functions::field_plot::BAR_LEGEND_HEIGHT,
           false,
+          None,
         ) =>
     {
       svg
@@ -10057,11 +10080,13 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
       }
     }
     // TraditionalForm[Column[…]] / TraditionalForm[Row[…]] (possibly under
-    // Style/Text) — the form applies to each item of the layout.
+    // Style/Text/Pane/Framed) — the form applies to each item of the layout.
     Expr::FunctionCall { name, args }
       if name == "TraditionalForm"
         && args.len() == 1
-        && crate::functions::graphics::is_traditional_layout(&args[0]) =>
+        && crate::functions::graphics::is_wrapped_traditional_layout(
+          &args[0],
+        ) =>
     {
       expr_to_svg(&crate::functions::graphics::traditionalize_layout_items(
         &args[0],
@@ -10720,4 +10745,40 @@ fn typesets_a_grid(expr: &Expr) -> bool {
     }
     _ => false,
   }
+}
+
+/// The height a `Graphics[…, ImageSize -> {w, h}]` asks for explicitly,
+/// if it gives a positive number for it.
+fn explicit_image_height(graphic: &Expr) -> Option<f64> {
+  // A rendered plot keeps the expression it was drawn from.
+  if let Expr::Graphics {
+    structure: Some(structure),
+    ..
+  } = graphic
+  {
+    return explicit_image_height(structure);
+  }
+  let Expr::FunctionCall { name, args } = graphic else {
+    return None;
+  };
+  if name != "Graphics" && name != "Graphics3D" {
+    return None;
+  }
+  // Options may also come grouped in a list (`Graphics[prims, {opts}]`).
+  let options = args.iter().skip(1).flat_map(|o| match o {
+    Expr::List(items) => items.iter().collect::<Vec<_>>(),
+    other => vec![other],
+  });
+  options.into_iter().find_map(|o| {
+    let (opt, value) = crate::functions::graphics::option_name_value(o)?;
+    if opt != "ImageSize" {
+      return None;
+    }
+    match &*value {
+      Expr::List(wh) if wh.len() == 2 => {
+        crate::functions::math_ast::try_eval_to_f64(&wh[1]).filter(|h| *h > 0.0)
+      }
+      _ => None,
+    }
+  })
 }

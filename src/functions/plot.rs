@@ -132,7 +132,8 @@ pub(crate) fn theme_mark_stroke(label_fill: &str) -> &str {
 /// plot.
 fn is_finished_interpolating_function(name: &str, args: &[Expr]) -> bool {
   name == "InterpolatingFunction"
-    && (2..=4).contains(&args.len())
+    && ((2..=4).contains(&args.len())
+      || crate::functions::ode_ast::periodic_interpolation_base(args).is_some())
     && matches!(args[0], Expr::List(_))
 }
 
@@ -2243,6 +2244,19 @@ pub(crate) fn minor_tick_divisions(major: f64) -> usize {
   if (mantissa - 2.0).abs() < 1e-6 { 4 } else { 5 }
 }
 
+/// The number of labeled ticks a `span` wide axis gets at one every `step`
+/// (both ends included). A span that overflows to infinity (points near
+/// `$MaxMachineNumber` on both sides of zero) gets none instead of an
+/// out-of-range count.
+fn tick_label_count(span: f64, step: f64) -> usize {
+  let steps = (span / step).round();
+  if steps.is_finite() && (0.0..1e6).contains(&steps) {
+    steps as usize + 1
+  } else {
+    0
+  }
+}
+
 /// The minor tick spacing between automatic majors `major` apart.
 pub(crate) fn minor_tick_step(major: f64) -> f64 {
   major / minor_tick_divisions(major) as f64
@@ -2810,15 +2824,17 @@ pub(crate) fn format_tick_with_step(v: f64, step: f64) -> String {
 /// `5*10^-8` up to `2*10^-7` reads `5.0×10⁻⁸, 1.0×10⁻⁷, 1.5×10⁻⁷, 2.0×10⁻⁷`.
 pub(crate) fn format_axis_tick(v: f64, step: f64, lo: f64, hi: f64) -> String {
   let label = format_tick_with_step(v, step);
-  if label == "0"
-    && step.is_finite()
+  if step.is_finite()
     && step != 0.0
     && step.abs() < 1e-5
+    && !label.contains('\u{d7}')
     && let Some(decimals) = axis_decimal_label_decimals(step, lo, hi)
   {
-    // The zero of a fine set whose outer ticks read in decimal shares
-    // their decimals (`-0.00001, -5×10⁻⁶, 0.00000, 5×10⁻⁶, 0.00001`).
-    return format!("0.{}", "0".repeat(decimals));
+    // The zero and every decimal tick of a fine set whose outer ticks
+    // read in decimal share the most decimals any of them needs
+    // (`-0.00001, -5×10⁻⁶, 0.00000, 5×10⁻⁶, 0.00001`, and
+    // `0.000000, …, 8×10⁻⁶, 0.000010, 0.000012`).
+    return pad_decimal_label(&label, decimals);
   }
   let Some(decimals) = axis_scientific_decimals(step, lo, hi) else {
     return label;
@@ -2884,22 +2900,28 @@ fn format_small_decimal_tick(v: f64) -> String {
   }
 }
 
+/// Pad a decimal tick label (`0`, `0.00001`) with trailing zeros to
+/// `decimals` decimals (`0.000000`, `0.000010`).
+fn pad_decimal_label(label: &str, decimals: usize) -> String {
+  let have = label.split_once('.').map_or(0, |(_, frac)| frac.len());
+  if have >= decimals {
+    return label.to_string();
+  }
+  let mut out = label.to_string();
+  if have == 0 {
+    out.push('.');
+  }
+  out.extend(std::iter::repeat_n('0', decimals - have));
+  out
+}
+
 /// Pad the mantissa of a scientific tick label (`5×10⁻⁸`) to `decimals`
 /// decimals (`5.0×10⁻⁸`); any other label is returned as is.
 fn pad_scientific_mantissa(label: &str, decimals: usize) -> String {
   let Some((mantissa, rest)) = label.split_once('\u{d7}') else {
     return label.to_string();
   };
-  let have = mantissa.split_once('.').map_or(0, |(_, frac)| frac.len());
-  if have >= decimals {
-    return label.to_string();
-  }
-  let mut out = mantissa.to_string();
-  if have == 0 {
-    out.push('.');
-  }
-  out.extend(std::iter::repeat_n('0', decimals - have));
-  format!("{out}\u{d7}{rest}")
+  format!("{}\u{d7}{rest}", pad_decimal_label(mantissa, decimals))
 }
 
 /// How many decimals it takes to write `step` — the decimals every label of
@@ -3360,6 +3382,11 @@ pub(crate) fn frame_ticks_svg(l: &FrameTicksLayout) -> String {
     let eps = 1e-6;
     let first = (min / minor - eps).ceil() as i64;
     let last = (max / minor + eps).floor() as i64;
+    // A span near $MaxMachineNumber clamps to the i64 extremes; no
+    // sensible axis carries that many ticks.
+    if last.saturating_sub(first) > 10_000 {
+      return Vec::new();
+    }
     (first..=last)
       .map(|k| {
         (
@@ -7271,7 +7298,7 @@ fn generate_svg_with_options(
             // Let LogCoord decide tick placement; ~10 labels for log axes
             10
           } else {
-            ((x_max - x_min) / x_minor).round() as usize + 1
+            tick_label_count(x_max - x_min, x_minor)
           };
           y_labels_count = if !tick_axis_y
             || has_explicit_y_ticks
@@ -7281,7 +7308,7 @@ fn generate_svg_with_options(
           } else if log_y {
             10
           } else {
-            ((y_max - y_min) / y_minor).round() as usize + 1
+            tick_label_count(y_max - y_min, y_minor)
           };
           x_tick_size = if tick_axis_x { x_tick_mark } else { 0 };
           y_tick_size = if tick_axis_y { y_tick_mark } else { 0 };
@@ -10280,6 +10307,97 @@ pub(crate) fn inject_plot_source_legend(
     });
   inject_legend(&mut buf, &opts, area);
   Some(buf)
+}
+
+/// A legend-only plot source for an explicit `LineLegend[{styles},
+/// {labels}]` (bare or `Placed` beside the picture, `After` / `Right`),
+/// which `Show` merges like the legend of one more plot: its entries join
+/// the plots' own legend, stacked in the same column below theirs, the way
+/// Wolfram lists the legends of the `Legended` graphics it shows together
+/// (`Show[plot, Legended[g, LineLegend[…]]]`). Each entry keys a series
+/// with no points, drawn nowhere, that carries the entry's style: its
+/// color, thickness and dashing. `None` for any other legend.
+pub(crate) fn line_legend_plot_source(
+  legend: &Expr,
+) -> Option<crate::syntax::PlotSource> {
+  let line_legend = match legend {
+    Expr::FunctionCall { name, args }
+      if name == "Placed"
+        && args.len() >= 2
+        && matches!(&args[1], Expr::Identifier(p)
+          if p == "After" || p == "Right") =>
+    {
+      &args[0]
+    }
+    other => other,
+  };
+  let Expr::FunctionCall { name, args } = line_legend else {
+    return None;
+  };
+  if name != "LineLegend" {
+    return None;
+  }
+  let (Some(Expr::List(styles)), Some(Expr::List(labels))) =
+    (args.first(), args.get(1))
+  else {
+    return None;
+  };
+  if styles.is_empty() || styles.len() != labels.len() {
+    return None;
+  }
+  let series = styles
+    .iter()
+    .enumerate()
+    .map(|(i, style)| {
+      let parsed = parse_one_series_style(style);
+      crate::syntax::PlotSeriesData {
+        points: Vec::new(),
+        color: legend_style_color(style)
+          .unwrap_or(PLOT_COLORS[i % PLOT_COLORS.len()]),
+        color_expr: None,
+        is_scatter: false,
+        filling: crate::syntax::SeriesFilling::None,
+        fill_color: None,
+        fill_opacity: None,
+        marker: None,
+        thickness: parsed.thickness,
+        thickness_fraction: parsed.thickness_fraction,
+        point_size: None,
+        point_size_expr: None,
+        dashing: parsed.dashing,
+        opacity: parsed.opacity,
+        labels: Vec::new(),
+        mesh_full_points: Vec::new(),
+        extra_fills: Vec::new(),
+        own_y_range: None,
+        layer: 0,
+        continues_previous: false,
+        color_function: None,
+        arrowheads: None,
+      }
+    })
+    .collect();
+  // The ranges are NaN, so they drop out of the union `Show` takes of the
+  // plots' ranges.
+  Some(crate::syntax::PlotSource {
+    series,
+    x_range: (f64::NAN, f64::NAN),
+    y_range: (f64::NAN, f64::NAN),
+    image_size: (0, 0),
+    options: vec![Expr::Rule {
+      pattern: Box::new(Expr::Identifier("PlotLegends".into())),
+      replacement: Box::new(line_legend.clone()),
+    }],
+    log_x: false,
+    log_y: false,
+    plot_range: None,
+    data_x_range: None,
+    settles_all_range: false,
+    aspect_ratio: None,
+    legends: Vec::new(),
+    legend_positions: Vec::new(),
+    axes_layout: crate::syntax::AxesLayout::default(),
+  })
 }
 
 /// Render a merged `PlotSource` (from `Show`).
@@ -17367,8 +17485,6 @@ pub(crate) fn parse_axes_origin(value: &Expr) -> (Option<f64>, Option<f64>) {
   }
 }
 
-/// Widen an automatic data range so it contains an explicit `AxesOrigin`
-/// coordinate, as Wolfram does; `None` (an automatic origin) leaves it alone.
 /// How close to 0, as a fraction of its span, the automatic y range (and
 /// an automatic x range) of a function plot may stop and still be extended
 /// to 0: `Plot[a + x, {x, 0, 1}]`
@@ -17392,6 +17508,8 @@ pub(crate) fn reach_to_zero((min, max): (f64, f64)) -> (f64, f64) {
   }
 }
 
+/// Widen an automatic data range so it contains an explicit `AxesOrigin`
+/// coordinate, as Wolfram does; `None` (an automatic origin) leaves it alone.
 pub(crate) fn include_in_range(
   (min, max): (f64, f64),
   origin: Option<f64>,
@@ -17605,13 +17723,16 @@ pub(crate) fn closed_range(range: Option<(f64, f64)>) -> Option<(f64, f64)> {
   range.filter(|(lo, hi)| !lo.is_nan() && !hi.is_nan())
 }
 
-/// An explicit `PlotRange` side whose two ends coincide (`{0, 0}`) spans
-/// nothing; the Wolfram Language shows one unit on either side of that
-/// value instead (verified against a FrontEnd-saved raster of a plot
-/// whose computed `{-max, max}` range collapsed to `{0, 0}`).
+/// An explicit `PlotRange` side whose two ends coincide (`{c, c}`) spans
+/// nothing; the Wolfram Language widens it by `|c|` on either side, so it
+/// runs from 0 to `2 c` (the same span a constant `Plot[c, ...]` gets), and
+/// by one unit on either side of 0 for `{0, 0}`. Verified against
+/// FrontEnd-saved rasters: a computed `{-max, max}` range that collapsed to
+/// `{0, 0}` shows -1 to 1, and `PlotRange -> {n, n}` shows 0 to `2 n`.
 pub(crate) fn widen_degenerate_range((lo, hi): (f64, f64)) -> (f64, f64) {
   if lo == hi && lo.is_finite() {
-    (lo - 1.0, hi + 1.0)
+    let half = if lo == 0.0 { 1.0 } else { lo.abs() };
+    (lo - half, hi + half)
   } else {
     (lo, hi)
   }
@@ -18682,6 +18803,7 @@ pub(crate) fn parse_plot_legends(
             crate::functions::graphics::traditional_legend_label(&args[0])
           }
           _ => {
+            let item = multiline_label_as_column(&item).unwrap_or(item);
             match crate::functions::graphics::structured_legend_label_svg(&item)
             {
               Some(svg) => format!(
@@ -18711,6 +18833,37 @@ pub(crate) fn parse_plot_legends(
       parse_plot_legends(&Expr::List(vec![val.clone()].into()))
     }
     _ => (Vec::new(), false, false, LegendPosition::Right),
+  }
+}
+
+/// A legend label that is a string with line breaks (`"rate of\nincrease"`),
+/// possibly inside `Style[…]`, as the `Column` of its lines: Wolfram sets
+/// each line of the string below the previous one, left-aligned, and the
+/// entry grows to fit them. `None` for any other label.
+fn multiline_label_as_column(label: &Expr) -> Option<Expr> {
+  match label {
+    Expr::String(s) if s.contains('\n') => Some(Expr::FunctionCall {
+      name: "Column".into(),
+      args: vec![Expr::List(
+        s.split('\n')
+          .map(|line| Expr::String(line.to_string()))
+          .collect::<Vec<_>>()
+          .into(),
+      )]
+      .into(),
+    }),
+    Expr::FunctionCall { name, args }
+      if name == "Style" && !args.is_empty() =>
+    {
+      let inner = multiline_label_as_column(&args[0])?;
+      let mut styled: Vec<Expr> = args.iter().cloned().collect();
+      styled[0] = inner;
+      Some(Expr::FunctionCall {
+        name: "Style".into(),
+        args: styled.into(),
+      })
+    }
+    _ => None,
   }
 }
 

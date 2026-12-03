@@ -489,15 +489,9 @@ The TraditionalForm builder keeps a held `TagBox`; the StandardForm one does
 not. (`ToBoxes[Style[x, Red]]` is `StyleBox["x", RGBColor[1, 0, 0],
 StripOnInput -> False]` in both, as in wolframscript.)
 
-### StandardForm boxes: inline exponent fractions, `I`, logical operands of a sum
+### StandardForm boxes: `I`, logical operands of a sum
 
-```sh
-wolframscript -code 'InputForm[ToBoxes[x^(3/2)]]'   # SuperscriptBox[x, RowBox[{3, /, 2}]]
-woxi eval 'InputForm[ToBoxes[x^(3/2)]]'             # SuperscriptBox[x, FractionBox[3, 2]]
-```
-
-A quotient in an exponent (`x^(a/b)`, `E^(x/2)`) is written inline with `/`
-by WL and as a `FractionBox` by Woxi. The imaginary unit boxes as `"I"`
+The imaginary unit boxes as `"I"`
 rather than `\[ImaginaryI]` (`U+F74E`), and the odd shape WL gives an
 inexact complex coefficient's parts (a trailing `" "` token after the real
 part) is not reproduced. A logical operand of a sum is
@@ -2066,6 +2060,15 @@ against the exact value with a tolerance, not against WL. Specific gaps:
   wolframscript does not converge either (it warns `::ncvb` and reports
   `100.0036`). **Not reproducible.**
 - `NIntegrate[1/Sqrt[x], {x, 0, 1}]` is off by 1.8e-5.
+- `NIntegrate::ncvb` reports Woxi's own numbers. Woxi reports the deepest
+  bisection it reached (WL always says `9`, its `MaxRecursion`), its own
+  worst point, its estimate and its error estimate. Woxi also converges in
+  some places where WL does not: `NIntegrate[Sin[x]/x, {x, 0, 10000}]`,
+  and `NIntegrate[1/(2 + Sin[x])/(1 + x^2), {x, 0, Infinity}]`, where WL
+  warns `::slwcon`/`::ncvb` and returns `0.697161` (the value is
+  `0.6974054228`). A divergent `NIntegrate[x Sin[x], {x, 0, Infinity}]`
+  gives `::deodiv` and an Abel mean, not WL's `::deorel`/`::deoncon`/`::ncvb`
+  and `5.19*^484`. **Not reproducible.**
 - `NProduct` on a slowly convergent infinite product is ~2e-6 off where WL is
   ~3e-11 (`NProduct[1 + 1/n^2, {n, 1, Infinity}]` → 3.676076175562187 against
   3.6760779100585657). Finite products are exact. `NSum` is *more* accurate
@@ -6183,7 +6186,15 @@ With the same scene both engines place every primitive identically, but:
   - `"Spot"` lights are implemented from the documentation's form (cone half
     angle, `cos^s` falloff, default target the scene center, `{c0, c1, c2}`
     attenuation) but were not measured against wolframscript; `"Point"`
-    lights are, without attenuation. A fifth element that is not a
+    lights are, without attenuation, at scene coordinates. A light at
+    `ImageScaled[{x, y, z}]` is placed in the camera frame with the eye as
+    its origin, in lengths of the scene's longest side, and attenuates over
+    distances in that unit: `GraphPlot3D`'s
+    `{"Point", GrayLevel[0.9], ImageScaled[{0, 0, 0}], {0, 0, 0.07}}` is then
+    a headlight of strength 0.9 / (0.07 · 3.38²) ≈ 1.1 from the default
+    `ViewPoint`, which matches a Demonstration snapshot's shading (a
+    cylinder of `Hue[0.6, 0.2, 0.8]` reads 1.09× its color where it faces
+    the viewer); this placement was not measured with wolframscript. A fifth element that is not a
     `{c0, c1, c2}` list leaves the spot unattenuated, which matches a
     Demonstration snapshot's spot brightness.
   - `MeshShading` colors are lit like a `PlotStyle` color; not measured.
@@ -6809,6 +6820,11 @@ accepted, but the picture is the same as without it.
   other than `"Business"`.
 - `PieChart`: `PlotTheme`, `ChartElementFunction` other than
   `"GlassSector"`; `SectorSpacing` only for the space between rings.
+- `PieChart` / `SectorChart` with `ChartElementDataFunction["GlassSector",
+  "GradientDirection" -> "Angular"]`: the shading is drawn as 80 flat-colored
+  steps (SVG has no conic gradient), and whether WL runs the profile from
+  the sector's clockwise or counterclockwise edge is unverified (Woxi runs
+  it in increasing SVG angle, i.e. clockwise on screen).
 
 ### Bar, pie and sector charts: remaining layout differences
 
@@ -7662,7 +7678,8 @@ internal hash order. Woxi keeps input order.
   `GraphPlot`; they no longer fall back to a circle. `GraphPlot3D` also uses
   its own deterministic force layout, scaled like the 2D spring layouts so
   its edges are 1 long on average (the 3D scale itself is not verified
-  against wolframscript). Its native Wolfram cube orientation
+  against wolframscript), and turned onto its principal axes (widest
+  spread along x), so a path runs across the picture as in WL's drawings. Its native Wolfram cube orientation
   is independent of `SeedRandom`; both systems use the same default
   `ViewPoint -> {1.3, -2.4, 2}`.
 - **Disconnected graphs under a named embedding**: `"RadialEmbedding"`
@@ -7805,6 +7822,14 @@ the torus-knot formula instead of wolframscript's interpolated curve:
 wolframscript -code 'KnotData["SolomonSeal", "SpaceCurve"][1.]'  # {2.16047, -1.44119, -0.497685}
 woxi eval 'KnotData["SolomonSeal", "SpaceCurve"][1.]'            # {-0.950339, 2.07653, -0.958924}
 ```
+
+Pretzel knots `{"PretzelKnot", {p1, p2, …}}` have no textbook curve, so
+Woxi builds its own: columns of half twists joined by arcs, which shares the
+pretzel's shape but none of wolframscript's coordinates. `"KnotDiagram"`
+projects Woxi's curve onto the plane (so it exists for the same knots as the
+curve), and `"BraidWord"`, `"BraidImage"` and `"BraidDiagram"` are known only
+for the torus knots, two-column pretzels, 4_1 and 5_2, with braid pictures
+drawn by Woxi rather than taken from curated data.
 
 `KnotData["Properties"]` lists only the properties above (wolframscript has
 68), and `KnotData[name]` draws the curve rather than wolframscript's
@@ -9159,16 +9184,6 @@ gives `0.6399999999999999`. Partial derivatives (`Derivative[1, 0, 0][f]`)
 can come out a few ULP away from WL's value, so a mixed derivative that WL
 returns as exactly `0.` can be about `1*^-16` in Woxi.
 
-### `Interpolation` ignores `PeriodicInterpolation -> True`
-
-wolframscript's periodic interpolation wraps the argument into the data's
-period and takes the cubic's neighbors across the seam:
-`Interpolation[{{0, 1}, {1, 2}, {2, 0}, {3, 1}}, PeriodicInterpolation -> True]`
-gives 1.6875 at 0.5 (the window {-1, 0, 1, 2} with the value at -1 taken from
-2) and the same at 3.5. Woxi interpolates the data as it stands (2.25 at 0.5)
-and extrapolates outside it with `InterpolatingFunction::dmval`, which is what
-stops ShapingARoadAndFindingTheCorrespondingWheel.
-
 ### Symbolic values: `Interpolation` and `Fit` write their results differently
 
 ```sh
@@ -10173,7 +10188,9 @@ from a stated rule or needs missing machinery:
 - An upright discrete `BarLegend` with many contours is capped at about
   285 pt and labels every few contours (enough room for a label 1.25× the
   font size); both are fitted to a rendered 30-contour `ContourPlot`
-  legend, not decoded from WL's layout rules.
+  legend, not decoded from WL's layout rules. Beside a plot with an explicit
+  `ImageSize -> {w, h}` the bar spans 0.921 h, fitted to one rendered
+  400 pt `ContourPlot` legend (368.5 pt) rather than derived from WL's rules.
 - `ComplexContourPlot` draws its curves in the WL 14 palette at 2 pt; WL
   uses the older palette at 1 pt.
 
@@ -11928,6 +11945,17 @@ off. The pitch is evidently not a fixed multiple of the font size; the
 rule behind it has not been worked out.
 
 
+### Box text widths in a serif `FontFamily`
+
+The box layout measures text set in Times (or any serif face, e.g. a
+grid's `BaseStyle -> {FontFamily -> Times}`) with Arial's advances scaled
+by 0.9. Times capitals run wider than that (`MX` is about 1.61 em in Times,
+1.35 em by the estimate), so a script placed after them
+(`\!\(\*SubscriptBox[\(MX\), \(8\)]\)` in a typeset fraction) overlaps the
+end of its base. A Times advance table (Liberation Serif is metric
+compatible) would fix it.
+
+
 ## Unit-test conformance batch (2026-11-25)
 
 These divergences surfaced in one `make test-conformance` run against
@@ -12093,3 +12121,21 @@ lines through the data only. For `{x, y, z}` triples that do not lie on a
 grid, WL draws the edges of their Delaunay triangulation; Woxi still draws
 ten evenly spaced lines per axis there. No wolframscript was available to
 check the exact line styling.
+
+## Lighting of a `RegionPlot3D` box face re-drawn from its `GraphicsComplex` (unverified)
+
+```wolfram
+r = RegionPlot3D[x^2 y^2 z < 0.6, {x, 0, 1}, {y, -1, 0}, {z, 0, 1},
+  Mesh -> None][[1]];
+Graphics3D[r, ViewPoint -> {6, -20, 4}]
+```
+
+A published Demonstration snapshot draws the face of the box at the lower
+`y` bound, turned toward the viewer, with the ambient light alone
+(`RGBColor[68, 35, 3]/255`), while the upper `z` and `x` faces get the
+directional lights as Woxi lights them. Under Woxi's lighting model no
+normal facing the viewer misses all four `ImageScaled` lights of the plot's
+own `Lighting`, so wolframscript's `VertexNormals` for that face probably
+point away from the viewer and are lit as given rather than turned round
+(Woxi turns each vertex normal to its triangle's side first). Woxi draws
+the face lit. No wolframscript was available to read the normals.
