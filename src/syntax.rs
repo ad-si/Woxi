@@ -159,7 +159,6 @@ pub enum Expr {
 /// merge multiple plots and re-render them together via plotters.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone)]
-#[allow(clippy::struct_excessive_bools)]
 pub struct PlotSource {
   pub series: Vec<PlotSeriesData>,
   pub x_range: (f64, f64),
