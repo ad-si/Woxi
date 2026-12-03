@@ -3459,22 +3459,43 @@ fn marching_squares_segments_excluding(
 fn chain_segments(
   segments: &[((f64, f64), (f64, f64))],
 ) -> Vec<Vec<(f64, f64)>> {
-  chain_segments_scaled(segments, 16.0)
+  chain_segments_scaled(segments, (16.0, 16.0))
 }
 
-/// Like `chain_segments`, but with an explicit endpoint-matching resolution:
-/// two endpoints snap together when equal at `1 / key_scale` granularity.
-/// Screen-pixel callers use 16.0; data-coordinate callers must scale by the
-/// plot range so the tolerance stays proportionally as fine.
+/// The endpoint-matching scales `(x, y)` for chaining segments in data
+/// coordinates: each axis resolves `resolution` steps across its own range,
+/// so an axis spanning 0.001 next to one spanning 1000 is matched just as
+/// finely. A degenerate range falls back to `fallback`.
+fn range_key_scale(
+  (x_min, x_max): (f64, f64),
+  (y_min, y_max): (f64, f64),
+  resolution: f64,
+  fallback: f64,
+) -> (f64, f64) {
+  let axis = |span: f64| {
+    if span > 0.0 && span.is_finite() {
+      resolution / span
+    } else {
+      fallback
+    }
+  };
+  (axis((x_max - x_min).abs()), axis((y_max - y_min).abs()))
+}
+
+/// Like `chain_segments`, but with an explicit endpoint-matching resolution
+/// per axis: two endpoints snap together when equal at `1 / key_scale.0`
+/// granularity in x and `1 / key_scale.1` in y. Screen-pixel callers use
+/// 16.0; data-coordinate callers must scale each axis by its own plot range
+/// (`range_key_scale`) so the tolerance stays proportionally as fine.
 fn chain_segments_scaled(
   segments: &[((f64, f64), (f64, f64))],
-  key_scale: f64,
+  key_scale: (f64, f64),
 ) -> Vec<Vec<(f64, f64)>> {
   use std::collections::HashMap;
   let key = |p: (f64, f64)| -> (i64, i64) {
     (
-      (p.0 * key_scale).round() as i64,
-      (p.1 * key_scale).round() as i64,
+      (p.0 * key_scale.0).round() as i64,
+      (p.1 * key_scale.1).round() as i64,
     )
   };
   // Zero-length segments occur when the contour passes exactly through a
@@ -3804,8 +3825,7 @@ fn mesh_structure_items(
   (x_min, x_max): (f64, f64),
   (y_min, y_max): (f64, f64),
 ) -> Option<Expr> {
-  let span = (x_max - x_min).abs().max((y_max - y_min).abs());
-  let key_scale = if span > 0.0 { 4096.0 / span } else { 16.0 };
+  let key_scale = range_key_scale((x_min, x_max), (y_min, y_max), 4096.0, 16.0);
   let step_x = (x_max - x_min) / FIELD_GRID as f64;
   let step_y = (y_max - y_min) / FIELD_GRID as f64;
   let mut mesh_items: Vec<Expr> = vec![
@@ -3986,10 +4006,9 @@ fn contour_structure_items(
   }
   let step_x = (x_max - x_min) / (cols - 1) as f64;
   let step_y = (y_max - y_min) / (rows - 1) as f64;
-  // Endpoint snapping must stay proportional to the range (the pixel
-  // callers use 16.0 on a ~400px canvas).
-  let span = (x_max - x_min).abs().max((y_max - y_min).abs());
-  let key_scale = if span > 0.0 { 4096.0 / span } else { 16.0 };
+  // Endpoint snapping must stay proportional to each axis's range (the
+  // pixel callers use 16.0 on a ~400px canvas).
+  let key_scale = range_key_scale((x_min, x_max), (y_min, y_max), 4096.0, 16.0);
   for &level in levels {
     // `plot_y0 = y_max` with a negated cell height turns the screen-space
     // (top-down) y mapping into the plain data-space one.
@@ -6376,7 +6395,7 @@ fn region_plot_loops(
   }
 
   let span = (x_max - x_min).abs().max((y_max - y_min).abs());
-  let key_scale = if span > 0.0 { 1e9 / span } else { 1e9 };
+  let key_scale = range_key_scale((x_min, x_max), (y_min, y_max), 1e9, 1e9);
   chain_segments_scaled(&segments, key_scale)
     .into_iter()
     .filter_map(|mut chain| {
@@ -7603,7 +7622,10 @@ fn stream_boundary_primitives(
     a
   };
   // Endpoints match at a thousandth of a cell.
-  let key_scale = 1000.0 / dx.abs().min(dy.abs()).max(f64::MIN_POSITIVE);
+  let key_scale = (
+    1000.0 / dx.abs().max(f64::MIN_POSITIVE),
+    1000.0 / dy.abs().max(f64::MIN_POSITIVE),
+  );
   let refined: Vec<Vec<(f64, f64)>> =
     chain_segments_scaled(&segments, key_scale)
       .into_iter()

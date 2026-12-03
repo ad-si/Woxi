@@ -89635,3 +89635,30 @@ fn plot_label_negates_a_product_led_by_a_sum_as_a_whole() {
     "{svg}"
   );
 }
+
+mod contour_lines_with_unequal_axis_ranges {
+  use super::*;
+
+  // The contour segments are chained into lines by matching their
+  // endpoints at a resolution proportional to each axis's own range. With
+  // one resolution taken from the larger range, every y of a plot over
+  // `{y, -0.001, 0.001}` next to `{x, -1, 1}` fell into the same bucket and
+  // unrelated segments were joined, so lines (and anything drawn from the
+  // plot's GraphicsComplex, as in a `Show`) zigzagged across the plot.
+  #[test]
+  fn lines_have_no_jumps() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "cp = ContourPlot[x^2 + (y/0.001)^2, {x, -1, 1}, {y, -0.001, 0.001}, \
+         Contours -> 3, ContourShading -> False]; \
+         gc = First[Cases[cp, _GraphicsComplex, Infinity]]; \
+         lines = Cases[gc[[2]], Line[l_] :> l, Infinity]; \
+         {Length[lines], \
+          Max[Max[Abs[Differences[gc[[1, #]]][[All, 2]]]] & /@ lines] < 0.0001}"
+      )
+      .unwrap(),
+      "{6, True}"
+    );
+  }
+}

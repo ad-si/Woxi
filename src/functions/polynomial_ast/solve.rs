@@ -24417,7 +24417,11 @@ fn monitor_after_noopmon<'a>(
 /// Evaluate a `StepMonitor :> expr` option at one solver step: substitute
 /// each variable with its current numeric value and evaluate purely for
 /// side effect (e.g. `Sow[{x, y}]`), discarding the result.
-fn fire_step_monitor(monitor: Option<&Expr>, vars: &[String], x: &[f64]) {
+pub(crate) fn fire_step_monitor(
+  monitor: Option<&Expr>,
+  vars: &[String],
+  x: &[f64],
+) {
   let Some(monitor) = monitor else {
     return;
   };
