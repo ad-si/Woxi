@@ -13107,6 +13107,41 @@ fn collect_3d_primitives_styled(
             group: None,
           });
         }
+        // `BezierCurve[{p1, …}, opts…]` (or a list of such point lists)
+        // draws the composite Bezier curve of its control points, cubic
+        // unless `SplineDegree` says otherwise.
+        "BezierCurve" if !args.is_empty() => {
+          let degree = crate::functions::graphics::spline_degree_from_args(
+            &args[1..],
+            usize::MAX,
+          );
+          let pts_expr =
+            evaluate_expr_to_expr(&args[0]).unwrap_or_else(|_| args[0].clone());
+          let segments: Vec<Vec<Point3D>> =
+            crate::functions::graphics::bezier_curve_lists(
+              &pts_expr,
+              parse_point3d_list,
+            )
+            .into_iter()
+            .filter(|pts| pts.len() >= 2)
+            .map(|pts| {
+              let arrays: Vec<[f64; 3]> =
+                pts.iter().map(|p| [p.x, p.y, p.z]).collect();
+              crate::functions::graphics::sample_composite_bezier_n(
+                &arrays, degree,
+              )
+              .into_iter()
+              .map(|[x, y, z]| Point3D { x, y, z })
+              .collect()
+            })
+            .collect();
+          if !segments.is_empty() {
+            prims.push(Primitive3D::Line3D {
+              segments,
+              style: style.clone(),
+            });
+          }
+        }
         // `BSplineCurve[{p1, …}, opts…]` draws the spline its control
         // points define. (`Tube[BSplineCurve[…], r]` thickens the same
         // curve — see the `Tube` arm above.)

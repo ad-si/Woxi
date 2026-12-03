@@ -1872,6 +1872,37 @@ mod graphics {
       assert!(svg.contains("fill=\"none\""), "{svg}");
     }
 
+    /// `BezierCurve[{curve1, curve2, …}]` draws every curve of the list
+    /// (it used to draw nothing).
+    #[test]
+    fn bezier_curve_list_draws_each_curve() {
+      let svg = export_svg(
+        "Graphics[{BezierCurve[{{{0, 0}, {1, 1}, {2, 0}}, \
+         {{0, 1}, {1, 2}, {2, 1}}, {{0, 2}, {1, 3}, {2, 2}, {3, 3}}}]}]",
+      );
+      assert_eq!(svg.matches("<path").count(), 3, "{svg}");
+    }
+
+    /// `Graphics3D` draws a `BezierCurve` (it was silently dropped), both
+    /// for one point list and for a list of point lists.
+    #[test]
+    fn bezier_curve_in_graphics3d() {
+      let single = export_svg(
+        "Graphics3D[{Red, BezierCurve[{{0, 0, 0}, {1, 1, 0}, {2, 0, 1}, \
+         {3, 1, 1}}]}, Boxed -> False]",
+      );
+      assert!(single.contains("stroke=\"rgb(255,0,0)\""), "{single}");
+      let multi = export_svg(
+        "Graphics3D[{Red, BezierCurve[{Table[{Cos[t], Sin[t], 0}, \
+         {t, 0, 2 Pi, 0.2}], Table[{2 Cos[t], 2 Sin[t], 1}, \
+         {t, 0, 2 Pi, 0.2}]}]}, Boxed -> False]",
+      );
+      assert!(multi.contains("stroke=\"rgb(255,0,0)\""), "{multi}");
+      let empty =
+        export_svg("Graphics3D[{Red, Point[{0, 0, 0}]}, Boxed -> False]");
+      assert!(!empty.contains("stroke=\"rgb(255,0,0)\""), "{empty}");
+    }
+
     #[test]
     fn bspline_curve() {
       insta::assert_snapshot!(export_svg(
