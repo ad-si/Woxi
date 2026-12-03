@@ -2102,6 +2102,21 @@ intermediate points) can differ from WL's `"QuasiNewton"` or
 `"ConjugateGradient"` runs. Quadratics, which WL also solves in one step,
 agree.
 
+### `FindFit` iterates and step counts per `Method`
+
+`FindFit` honors `Method -> "LevenbergMarquardt"`, `"Newton"`,
+`"QuasiNewton"`, `"ConjugateGradient"` and `"Gradient"`, `MaxIterations` and
+`StepMonitor`, and converges to the same fit, but the intermediate points
+and the number of steps are Woxi's own. Its Levenberg-Marquardt damps with a
+multiple of the identity, so on badly scaled parameters (one near `500`, one
+near `0.001`) its first steps are much shorter than WL's, which are close to
+full Gauss-Newton steps. Its `"Gradient"` is steepest descent scaled by the
+diagonal of the Gauss-Newton Hessian, with a backtracking line search refined
+by a quadratic fit; it zig-zags along such a valley for tens of steps where
+WL's converges in a handful.
+**Not reproducible**: WL's step-length and scaling rules cannot be recovered
+from its output.
+
 ### `Erf`'s last ULP, and the far tail of a correlated normal CDF
 
 `Erf[0.7071067811865475]` is `0.6826894921370859` in WL (correctly rounded)

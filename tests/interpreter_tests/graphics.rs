@@ -8028,6 +8028,28 @@ mod graphics {
       assert_ne!(dependent, full);
     }
 
+    // Contour chains snap their endpoints at a resolution proportional to
+    // each axis's own range: a narrow y range beside a wide x range must not
+    // lump distinct points together, which would join unrelated segments
+    // into zig-zagging lines that `Show[plot, …]` then draws.
+    #[test]
+    fn contour_plot_chains_stay_contiguous_on_anisotropic_ranges() {
+      assert_eq!(
+        interpret(
+          "cp = ContourPlot[(x - 600)^2/10^4 + ((y - 1/1000)/(3/10000))^2, \
+           {x, 370, 930}, {y, 1/10000, 2/1000}, Contours -> 10, \
+           ContourShading -> False]; \
+           gc = First[Cases[cp, _GraphicsComplex, Infinity]]; \
+           lines = Cases[gc[[2]], Line[l_] :> l, Infinity]; \
+           {Length[lines] > 5, AllTrue[lines, DuplicateFreeQ[Rest[#]] &], \
+            Max[Table[Max[Abs[Differences[gc[[1, l]]]] . \
+              {{1/560, 0}, {0, 1/0.0019}}], {l, lines}]] < 0.05}"
+        )
+        .unwrap(),
+        "{True, True, True}"
+      );
+    }
+
     #[test]
     fn plot_range() {
       insta::assert_snapshot!(export_svg(
