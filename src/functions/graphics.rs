@@ -41422,6 +41422,11 @@ fn grid_svg_styled_internal_reporting(
   // asked for, per direction.
   let mut dividers_col_border = false; // left/right edges from `All`
   let mut dividers_row_border = false; // top/bottom edges from `All`
+  // `Dividers -> {False, …}` (or `None`) turns every line of that axis off,
+  // and `Dividers` settings override `Frame`: with `Frame -> True` the
+  // grid then keeps only the frame edges of the other axis.
+  let mut dividers_col_off = false; // no vertical lines, frame edges included
+  let mut dividers_row_off = false; // no horizontal lines, frame edges included
   // Per-position divider specs: Some(color) = draw with color, None = don't draw
   // These use the same repeating-list pattern as backgrounds
   let mut col_dividers: Vec<Option<DividerLine>> = Vec::new(); // vertical lines (ncols+1 positions)
@@ -41574,6 +41579,18 @@ fn grid_svg_styled_internal_reporting(
                   } else {
                     dividers_row = true;
                     dividers_row_border = true;
+                  }
+                }
+                // An explicit `False`/`None` for one axis of `Dividers`
+                // (not of the `Frame -> {xspec, yspec}` form that shares this
+                // parser) rules no line of that axis at all.
+                Expr::Identifier(v)
+                  if name == "Dividers" && (v == "False" || v == "None") =>
+                {
+                  if idx == 0 {
+                    dividers_col_off = true;
+                  } else {
+                    dividers_row_off = true;
                   }
                 }
                 // `Center` rules the boundaries between cells only, so it
@@ -42655,10 +42672,11 @@ fn grid_svg_styled_internal_reporting(
   let draw_outer = frame_all || frame_outer;
   // `Dividers -> All` closes the grid on that axis: the top/bottom (or
   // left/right) edge is ruled as well as the boundaries between cells.
-  let draw_outer_h = draw_outer || dividers_row_border;
-  let draw_outer_v = draw_outer || dividers_col_border;
-  let draw_inner_h = frame_all || dividers_row;
-  let draw_inner_v = frame_all || dividers_col;
+  // An axis whose `Dividers` are `False` drops the frame's lines there too.
+  let draw_outer_h = (draw_outer && !dividers_row_off) || dividers_row_border;
+  let draw_outer_v = (draw_outer && !dividers_col_off) || dividers_col_border;
+  let draw_inner_h = (frame_all && !dividers_row_off) || dividers_row;
+  let draw_inner_v = (frame_all && !dividers_col_off) || dividers_col;
   let has_row_div = !row_dividers.is_empty();
   let has_col_div = !col_dividers.is_empty();
 
