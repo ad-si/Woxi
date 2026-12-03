@@ -49189,6 +49189,62 @@ mod grid_rasterize {
     assert!(result.graphics.is_some());
   }
 
+  /// A picture of automatic size in a `Panel` (or `Framed`) of fixed
+  /// `ImageSize` fits the room the box leaves inside its margins, keeping
+  /// its shape, and the box keeps its given size. One drawn small as a grid
+  /// cell grows back to fill that room.
+  #[test]
+  fn automatic_size_picture_fits_a_fixed_size_panel() {
+    clear_state();
+    let outer = |svg: &str| -> (String, String) {
+      let attr = |name: &str| {
+        let key = format!(" {name}=\"");
+        let start = svg.find(&key).unwrap() + key.len();
+        svg[start..start + svg[start..].find('"').unwrap()].to_string()
+      };
+      (attr("width"), attr("height"))
+    };
+    let svg = |code: &str| {
+      woxi::interpret_with_stdout(code)
+        .unwrap()
+        .graphics
+        .expect("graphics output")
+    };
+    // A disk is limited by the height: 218 - 2 * 6 margins.
+    let disk = svg("Panel[Graphics[Disk[]], ImageSize -> {350, 218}]");
+    assert_eq!(outer(&disk), ("350".to_string(), "218".to_string()));
+    assert!(
+      disk.contains("width=\"206.00\" height=\"206.00\""),
+      "{disk}"
+    );
+    let framed = svg("Framed[Graphics[Disk[]], ImageSize -> {350, 218}]");
+    assert_eq!(outer(&framed), ("350".to_string(), "218".to_string()));
+    // A wide row of dots, next to another cell of a grid, is limited by the
+    // width: 350 - 2 * 6 margins.
+    let row = svg(
+      "Grid[{{Graphics[Disk[], ImageSize -> 100], \
+       Panel[Graphics[Table[Disk[{i, 0}, 0.47], {i, 18}]], \
+       Alignment -> Center, ImageSize -> {350, 218}]}}]",
+    );
+    assert!(row.contains("width=\"338.00\""), "{row}");
+    // `Alignment -> Center` centers it both ways in the box.
+    let y = {
+      let tail = &row[row.find("width=\"338.00\"").unwrap() - 30..];
+      let start = tail.find("y=\"").unwrap() + 3;
+      tail[start..start + tail[start..].find('"').unwrap()]
+        .parse::<f64>()
+        .unwrap()
+    };
+    assert!(y > 80.0 && y < 100.0, "{y}: {row}");
+    // A picture with its own `ImageSize` keeps it.
+    let sized =
+      svg("Panel[Graphics[Disk[], ImageSize -> 100], ImageSize -> {350, 218}]");
+    assert!(
+      sized.contains("width=\"100.00\" height=\"100.00\""),
+      "{sized}"
+    );
+  }
+
   #[test]
   fn panel_around_styled_text_draws_a_filled_box() {
     // Regression: `Panel[Text[Style[Row[{…}], 24]]]` (the formula display of
@@ -76840,6 +76896,42 @@ mod more_named_color_schemes {
       "{{Atoms, Crayola, GeologicAges, HTML, Legacy, WebSafe}, \
        RGBColor[0.9372549019607843, 0.8705882352941177, 0.803921568627451], \
        RGBColor[0.4, 0.2, 0.], RGBColor[0.596078, 0.345098, 0.658824], {134, 216, 70}}"
+    );
+  }
+
+  /// Every named scheme lists its color names ("Range", wrapped in a list)
+  /// and the matching colors ("ColorList") in the same table order.
+  #[test]
+  fn range_and_color_list_of_every_named_scheme() {
+    assert_eq!(
+      interpret(
+        "Table[{s, Length[First[ColorData[s, \"Range\"]]], \
+         Length[ColorData[s, \"ColorList\"]]}, {s, ColorData[\"Named\"]}]"
+      )
+      .unwrap(),
+      "{{Atoms, 118, 118}, {Crayola, 134, 134}, {GeologicAges, 70, 70}, \
+       {HTML, 140, 140}, {Legacy, 193, 193}, {WebSafe, 216, 216}}"
+    );
+    // The k-th color of "ColorList" is the color named by the k-th entry
+    // of "Range".
+    assert_eq!(
+      interpret(
+        "And @@ Table[ColorData[s, \"ColorList\"] === \
+         (ColorData[s, #] & /@ First[ColorData[s, \"Range\"]]), \
+         {s, ColorData[\"Named\"]}]"
+      )
+      .unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret(
+        "{First[ColorData[\"HTML\", \"Range\"]][[30]], ColorData[\"HTML\", \"ColorList\"][[30]], \
+         First[ColorData[\"Crayola\", \"Range\"]][[94]], ColorData[\"Atoms\", \"ColorList\"][[7]], \
+         ColorData[\"Legacy\", \"ColorList\"][[106]], First[ColorData[\"WebSafe\", \"Range\"]][[198]]}"
+      )
+      .unwrap(),
+      "{DarkOrange, RGBColor[1., 0.5490196078431373, 0], Razzmatazz, \
+       RGBColor[0.291989, 0.437977, 0.888609], RGBColor[1, 0, 1], #009900}"
     );
   }
 }

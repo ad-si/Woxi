@@ -3267,6 +3267,37 @@ mod color_swatch_items {
     assert!(wt < wd - 10.0, "{wt} vs {wd}");
   }
 
+  /// `Spacings -> Scaled[f]` gaps are a fraction of the enclosing width, so
+  /// `Scaled[0]` packs the cells as tightly as `Spacings -> 0` does,
+  /// on either axis it is given for.
+  #[test]
+  fn grid_scaled_spacings_are_fractions_of_the_width() {
+    let size = |code: &str| -> (f64, f64) {
+      let svg = svg_of(code);
+      let attr = |name: &str| -> f64 {
+        let key = format!(" {name}=\"");
+        let start = svg.find(&key).unwrap() + key.len();
+        svg[start..start + svg[start..].find('"').unwrap()]
+          .parse()
+          .unwrap()
+      };
+      (attr("width"), attr("height"))
+    };
+    let grid = |options: &str| {
+      size(&format!(
+        "Grid[{{{{11, 22}}, {{33, 44}}, {{55, 66}}}}{options}]"
+      ))
+    };
+    let tight = grid(", Spacings -> {0, 0}");
+    assert_eq!(grid(", Spacings -> Scaled[0]"), tight);
+    assert_eq!(grid(", Spacings -> {Scaled[0], Scaled[0]}"), tight);
+    let (w, h) = grid(", Spacings -> {Scaled[0], 1}");
+    assert!((w - tight.0).abs() < 1e-9 && h > tight.1, "{w}x{h}");
+    // A positive fraction widens the grid beyond its tight width.
+    let (ws, _) = grid(", Spacings -> {Scaled[0.05], 0}");
+    assert!(ws > tight.0 + 10.0, "{ws} vs {}", tight.0);
+  }
+
   /// In a notebook a table inside a fixed-size `Pane` is drawn like a bare
   /// `Grid`, in the pane's whole box — not printed as its source.
   #[test]

@@ -40021,6 +40021,10 @@ fn grid_svg_styled_internal_reporting(
   // axis, whatever the size of the text.
   let mut spacing_points_h: Option<f64> = None;
   let mut spacing_points_v: Option<f64> = None;
+  // `Spacings -> Scaled[f]`: the gap as the fraction `f` of the enclosing
+  // pane's width, the basis `ItemSize -> Scaled[f]` columns use too.
+  let mut spacing_scaled_h: Option<f64> = None;
+  let mut spacing_scaled_v: Option<f64> = None;
   // `Spacings -> {{i -> s, …}, …}` sets the gap at individual column
   // positions: position `i` is the gap to the left of column `i`, and
   // position `ncols + 1` the margin after the last column. Positions left
@@ -40511,11 +40515,23 @@ fn grid_svg_styled_internal_reporting(
             }
             _ => None,
           };
+          let scaled_fraction = |spec: &Expr| match spec {
+            Expr::FunctionCall { name, args }
+              if name == "Scaled" && args.len() == 1 =>
+            {
+              expr_to_f64(&args[0])
+            }
+            _ => None,
+          };
           // Spacings -> {h, v} or Spacings -> n
           match replacement.as_ref() {
             offset if offset_points(offset).is_some() => {
               spacing_points_h = offset_points(offset);
               spacing_points_v = offset_points(offset);
+            }
+            scaled if scaled_fraction(scaled).is_some() => {
+              spacing_scaled_h = scaled_fraction(scaled);
+              spacing_scaled_v = scaled_fraction(scaled);
             }
             Expr::Integer(n) => {
               spacings_h = Some(*n as f64);
@@ -40534,14 +40550,20 @@ fn grid_svg_styled_internal_reporting(
                   Expr::List(_) => {
                     col_spacings = parse_position_spacings(&items[0]);
                   }
-                  other => spacing_points_h = offset_points(other),
+                  other => {
+                    spacing_points_h = offset_points(other);
+                    spacing_scaled_h = scaled_fraction(other);
+                  }
                 }
               }
               if items.len() >= 2 {
                 match &items[1] {
                   Expr::Integer(n) => spacings_v = Some(*n as f64),
                   Expr::Real(f) => spacings_v = Some(*f),
-                  other => spacing_points_v = offset_points(other),
+                  other => {
+                    spacing_points_v = offset_points(other);
+                    spacing_scaled_v = scaled_fraction(other);
+                  }
                 }
               }
             }
@@ -40690,19 +40712,28 @@ fn grid_svg_styled_internal_reporting(
       - (font_size + pad_y))
       .max(0.0)
   });
+  // A `Scaled[f]` gap takes its fraction of the enclosing pane's width, or
+  // of the default picture width outside a pane of known width.
+  let scaled_gap =
+    |f: f64| f.max(0.0) * scaled_basis.unwrap_or(DEFAULT_WIDTH as f64);
   let pad_x: f64 = match (table_pad_x, spacings_h) {
     (Some(px), _) => px, // TableSpacing → pixels directly
     (None, Some(h)) => h * char_width, // Spacings h in ems → pixel padding
-    (None, None) => match spacing_points_h {
-      Some(points) => points.max(0.0), // Spacings -> Offset[d]: as given
-      None => 12.0 * size_scale,       // default horizontal padding per cell
+    (None, None) => match (spacing_points_h, spacing_scaled_h) {
+      (Some(points), _) => points.max(0.0), // Spacings -> Offset[d]: as given
+      (None, Some(f)) => scaled_gap(f),
+      (None, None) => 12.0 * size_scale, // default horizontal padding per cell
     },
   };
   let row_gap: f64 = match (table_row_gap, spacings_v) {
     (Some(g), _) => g, // TableSpacing → pixels directly
     (None, Some(v)) => v * font_size, // Spacings v in ems → pixel gap
     // Spacings -> Offset[d]: as given; by default no extra row gap.
-    (None, None) => spacing_points_v.map_or(0.0, |points| points.max(0.0)),
+    (None, None) => match (spacing_points_v, spacing_scaled_v) {
+      (Some(points), _) => points.max(0.0),
+      (None, Some(f)) => scaled_gap(f),
+      (None, None) => 0.0,
+    },
   };
   let group_gap: f64 = 6.0; // extra spacing between groups
   let base_row_height = font_size + pad_y;
@@ -50817,6 +50848,8 @@ fn frame_content_alignment(opts: &[Expr]) -> (Option<f64>, Option<f64>) {
     Some(Expr::List(pair)) if pair.len() == 2 => {
       (h_of(&pair[0]), v_of(&pair[1]))
     }
+    // `Center` alone centers the content both ways.
+    Some(Expr::Identifier(c)) if c == "Center" => (Some(0.5), Some(0.5)),
     Some(single) => (h_of(single), None),
     None => (None, None),
   }
@@ -52296,9 +52329,6 @@ fn framed_box_to_svg(
     );
     (svg, layout.width, layout.height)
   };
-  let (area_w, area_h) =
-    pane_content_size(content).unwrap_or((content_w, content_h));
-  let (align_x, align_y) = pane_content_alignment(content);
   // `ImageSize -> w` (or `{w, h}`) sets the outer size of the box, margins
   // included. Content is never wrapped or clipped here, so a size smaller
   // than the content leaves the box at the content's own size.
@@ -52310,6 +52340,39 @@ fn framed_box_to_svg(
       Expr::List(p) if p.len() == 2 => (expr_to_f64(&p[0]), expr_to_f64(&p[1])),
       other => (expr_to_f64(other), None),
     });
+  // A 2D picture of automatic size takes the room a box of fixed size leaves
+  // inside its margins, keeping its shape: it shrinks to fit, and one drawn
+  // smaller as a layout cell grows back up to the default picture width.
+  let is_2d_picture = match content {
+    Expr::Graphics { is_3d, .. } => !is_3d,
+    Expr::FunctionCall { name, .. } => name == "Graphics",
+    _ => false,
+  };
+  let (content_w, content_h) = match size_w {
+    Some(box_w)
+      if is_2d_picture
+        && content_w > 0.0
+        && content_h > 0.0
+        && !graphics_options(content).is_some_and(|options| {
+          options
+            .iter()
+            .filter_map(option_kv)
+            .any(|(k, _)| k == "ImageSize")
+        }) =>
+    {
+      let room_w = (box_w - left - right).max(1.0);
+      let room_h =
+        size_h.map_or(f64::INFINITY, |h| (h - top - bottom).max(1.0));
+      let fit_w = room_w
+        .min(room_h * content_w / content_h)
+        .min(content_w.max(DEFAULT_WIDTH as f64));
+      (fit_w, fit_w * content_h / content_w)
+    }
+    _ => (content_w, content_h),
+  };
+  let (area_w, area_h) =
+    pane_content_size(content).unwrap_or((content_w, content_h));
+  let (align_x, align_y) = pane_content_alignment(content);
   let total_w = (area_w + left + right).ceil().max(size_w.unwrap_or(0.0));
   let total_h = (area_h + bottom + top).ceil().max(size_h.unwrap_or(0.0));
   let (child_svg, content_w, content_h) = if pane_content_size(content)
