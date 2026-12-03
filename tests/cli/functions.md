@@ -94,5 +94,6 @@ icon: lucide/square-function
 ## Additional Functions
 
 - [`BinomialDistribution`](functions/BinomialDistribution.md)
+- [`MemoryConstrained`](functions/MemoryConstrained.md)
 - [`TimeConstrained`](functions/TimeConstrained.md)
 - [`TimeRemaining`](functions/TimeRemaining.md)

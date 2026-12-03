@@ -337,6 +337,35 @@ pub fn dispatch_predicate_functions(
           }
         }
       }
+      // A mixed chain that stays symbolic is the same expression as the
+      // parsed `a <= x < b` (both are `Inequality[a, LessEqual, x, Less,
+      // b]`), so it takes the parser's `Comparison` form and every consumer
+      // sees one representation. A uniform chain is not: WL keeps
+      // `Inequality[a, Less, x, Less, b]` apart from `a < x < b`
+      // (`Less[a, x, b]`).
+      if args.len() >= 5 {
+        let mut operands: Vec<Expr> = Vec::new();
+        let mut operators: Vec<ComparisonOp> = Vec::new();
+        let all_comparisons = args.iter().enumerate().all(|(idx, arg)| {
+          if idx % 2 == 0 {
+            operands.push(arg.clone());
+            true
+          } else if let Expr::Identifier(op_name) = arg
+            && let Some(op) = comparison_op(op_name)
+          {
+            operators.push(op);
+            true
+          } else {
+            false
+          }
+        });
+        if all_comparisons && operators.windows(2).any(|w| w[0] != w[1]) {
+          return Some(Ok(Expr::Comparison {
+            operands,
+            operators,
+          }));
+        }
+      }
     }
     "NumberQ" if args.len() == 1 => {
       return Some(crate::functions::predicate_ast::number_q_ast(args));

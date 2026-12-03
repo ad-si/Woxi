@@ -180,7 +180,8 @@ impl AxisTicks {
     let mut ticks = Self::default();
     let first = (min / minor - 1e-9).ceil() as i64;
     let last = (max / minor + 1e-9).floor() as i64;
-    if last - first > 10_000 {
+    // Saturating: bounds near $MaxMachineNumber clamp to the i64 extremes.
+    if last.saturating_sub(first) > 10_000 {
       return ticks;
     }
     for i in first..=last {

@@ -7461,6 +7461,40 @@ mod to_boxes {
   }
 
   #[test]
+  fn quotient_exponent_is_written_inline() {
+    for (expr, boxes) in [
+      ("x^(3/2)", r#"SuperscriptBox["x", RowBox[{"3", "/", "2"}]]"#),
+      ("x^(a/b)", r#"SuperscriptBox["x", RowBox[{"a", "/", "b"}]]"#),
+      (
+        "x^(-a/b)",
+        r#"SuperscriptBox["x", RowBox[{"-", RowBox[{"a", "/", "b"}]}]]"#,
+      ),
+      (
+        "x^(-3/2)",
+        r#"FractionBox["1", SuperscriptBox["x", RowBox[{"3", "/", "2"}]]]"#,
+      ),
+      (
+        "x^((a + b)/c)",
+        r#"SuperscriptBox["x", RowBox[{RowBox[{"(", RowBox[{"a", "+", "b"}], ")"}], "/", "c"}]]"#,
+      ),
+      (
+        "x^(a/(b c))",
+        r#"SuperscriptBox["x", RowBox[{"a", "/", RowBox[{"(", RowBox[{"b", " ", "c"}], ")"}]}]]"#,
+      ),
+      (
+        "x^(a b/c)",
+        r#"SuperscriptBox["x", RowBox[{RowBox[{"a", " ", "b"}], "/", "c"}]]"#,
+      ),
+    ] {
+      assert_eq!(
+        interpret(&format!("ToString[ToBoxes[{expr}], InputForm]")).unwrap(),
+        boxes,
+        "{expr}"
+      );
+    }
+  }
+
+  #[test]
   fn sqrt() {
     assert_eq!(interpret("ToBoxes[Sqrt[x]]").unwrap(), "SqrtBox[x]");
   }

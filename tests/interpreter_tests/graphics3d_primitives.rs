@@ -1474,6 +1474,31 @@ mod plot_range_clipping {
     }
   }
 
+  // A list of symbolic view points names the corner between them: each
+  // direction sets its own coordinate (`{Left, Top}` is `{-2, 0, 2}`),
+  // instead of falling back to the default view point.
+  #[test]
+  fn symbolic_view_point_list_names_a_corner() {
+    let scene = |vp: &str| {
+      svg(&format!(
+        "Graphics3D[{{Cuboid[{{0, 0, 0}}, {{3, 1, 1}}], \
+         Cuboid[{{2, 1, 0}}, {{3, 4, 2}}]}}, ViewPoint -> {vp}]"
+      ))
+    };
+    for (symbolic, numeric) in [
+      ("{Left, Top}", "{-2, 0, 2}"),
+      ("{Right, Top}", "{2, 0, 2}"),
+      ("{Front, Below}", "{0, -2, -2}"),
+      ("{Top, Left, Front}", "{-2, -2, 2}"),
+      ("{Back, Right, Bottom}", "{2, 2, -2}"),
+    ] {
+      let drawn = scene(symbolic);
+      assert_eq!(drawn, scene(numeric), "{symbolic}");
+      assert_ne!(drawn, scene("{1.3, -2.4, 2}"), "{symbolic}");
+    }
+    assert_ne!(scene("{Left, Top}"), scene("{Right, Top}"));
+  }
+
   // `Style[…, Bold, Italic]` on a 3D label reaches the drawn text, as it
   // does in 2D graphics (the slant and weight were dropped).
   #[test]
@@ -2636,6 +2661,39 @@ mod level_surfaces {
     assert!(h / w > 1.0, "{w} x {h}");
   }
 
+  // The faces of the box meet the region's curved surface at a sharp
+  // edge: a face keeps its own flat normal right up to that edge instead
+  // of sharing averaged normals with the curved surface (which lit the
+  // face's cells next to the edge like the curve, in a staircase).
+  #[test]
+  fn region_plot3d_box_faces_keep_their_own_normals() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "r = RegionPlot3D[x + z < 1, {x, 0, 1}, {y, 0, 1}, {z, 0, 1}, \
+         Mesh -> None][[1]]; pts = r[[1]]; \
+         ns = VertexNormals /. Rest[Rest[List @@ r]]; \
+         front = Flatten[Position[pts[[All, 2]], 0.]]; \
+         {Length[front] > 0, \
+         Union[Round[Abs[ns[[front]]], 0.01]] === \
+         {{0., 0., 1.}, {0., 1., 0.}, {0.71, 0., 0.71}, {1., 0., 0.}}}"
+      )
+      .unwrap(),
+      "{True, True}"
+    );
+    // A point where a face meets the curved surface is listed once for
+    // each, so the two do not share a normal.
+    assert_eq!(
+      interpret(
+        "pts = RegionPlot3D[x^2 y^2 z < 0.6, {x, 0, 1}, {y, -1, 0}, \
+         {z, 0, 1}, Mesh -> None][[1, 1]]; \
+         Length[pts] > Length[Union[pts]]"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
   #[test]
   fn region_plot3d_keeps_its_axes_labels() {
     let s = svg(
@@ -3369,6 +3427,52 @@ mod edge_form_3d {
       .collect();
     assert!(dashed.len() >= 9, "{s}");
     assert!(dashed.iter().all(|l| l.contains("stroke=\"rgb(255,0,0)\"")));
+  }
+
+  // Dashed 3D lines get flat dash ends, as dashed 2D strokes do: round
+  // caps would lengthen every dash by the line's thickness and close up
+  // the gaps of a thick dashed curve. Solid opaque lines keep round caps.
+  #[test]
+  fn dashed_lines_have_butt_caps() {
+    for (style, cap) in [
+      ("Thick, Dashed", "butt"),
+      ("Dashing[{0.02, 0.03}]", "butt"),
+      ("Thick", "round"),
+    ] {
+      for prim in [
+        "Line[{{0, 0, 0}, {2, 1, 1}}]",
+        "Line[Table[{Cos[t], Sin[t], 0}, {t, 0, 2 Pi, Pi/12}]]",
+      ] {
+        let s = svg(&format!(
+          "Graphics3D[{{Red, {style}, {prim}}}, Boxed -> False]"
+        ));
+        let strokes: Vec<&str> = s
+          .lines()
+          .filter(|l| {
+            (l.starts_with("<line ") || l.starts_with("<polyline "))
+              && l.contains("stroke=\"rgb(255,0,0)\"")
+          })
+          .collect();
+        assert!(!strokes.is_empty(), "{s}");
+        let want = format!("stroke-linecap=\"{cap}\"");
+        assert!(strokes.iter().all(|l| l.contains(&want)), "{style}: {s}");
+      }
+    }
+    // A dashed ParametricPlot3D curve as well.
+    let s = svg(
+      "ParametricPlot3D[{Cos[r], Sin[r], 0}, {r, 0, 2 Pi}, \
+       PlotStyle -> {Thick, Red, Dashed}]",
+    );
+    let dashed: Vec<&str> = s
+      .lines()
+      .filter(|l| l.contains("stroke-dasharray"))
+      .collect();
+    assert!(!dashed.is_empty(), "{s}");
+    assert!(
+      dashed
+        .iter()
+        .all(|l| !l.contains("stroke-linecap=\"round\""))
+    );
   }
 
   // `FaceForm[None]` leaves the faces unfilled: only the outlines that
@@ -4193,6 +4297,42 @@ mod arrow_setback_3d {
     assert!((lo - plain_lo).abs() < 2.0 && (hi - plain_hi).abs() < 2.0);
     assert!(plain.contains("<polygon"), "{plain}");
     assert!(!long.contains("<polygon"), "{long}");
+  }
+
+  // Regression: an arrow lengthened only a little past an explicit
+  // `PlotRange` keeps its heads. Wolfram cuts a head by the box like any
+  // other geometry, so a head mostly inside the box is still drawn; Woxi
+  // dropped every head whose tip left the box.
+  #[test]
+  fn slightly_lengthened_arrow_keeps_its_heads() {
+    let scene = |spec: &str| {
+      svg(&format!(
+        "Graphics3D[{{Arrowheads[{{-0.04, 0.04}}], \
+         Arrow[{{{{-2, 0, 0}}, {{2, 0, 0}}}}{spec}], \
+         Arrow[{{{{-0.5, -2, -1}}, {{0.5, 2, -1}}}}{spec}]}}, \
+         PlotRange -> 2, ImageSize -> {{400, 400}}]"
+      ))
+    };
+    let plain = scene("");
+    assert_eq!(polygon_count(&plain), 4, "{plain}");
+    for spec in [", -0.04", ", {-0.1, -0.1}"] {
+      let long = scene(spec);
+      assert_eq!(polygon_count(&long), 4, "{spec}: {long}");
+    }
+  }
+
+  // The same holds for an arrow whose tip lies just past the box without
+  // any setback, while a head far outside the box is still cut away.
+  #[test]
+  fn head_is_kept_while_mostly_inside_the_box() {
+    let scene = |end: &str| {
+      svg(&format!(
+        "Graphics3D[Arrow[{{{{0, 0, 0}}, {{{end}, 0, 0}}}}], \
+         PlotRange -> 1, ImageSize -> {{400, 400}}]"
+      ))
+    };
+    assert_eq!(polygon_count(&scene("1.02")), 1);
+    assert_eq!(polygon_count(&scene("1.5")), 0);
   }
 
   // The setback follows the arrow through a rotation.
@@ -5172,5 +5312,30 @@ mod perspective_scenes {
     let label = svg("Graphics3D[{Sphere[], Inset[\"top\", {0, 0, 2}]}]");
     assert_eq!(label.matches("<svg").count(), 1);
     assert!(label.contains(">top<"));
+  }
+
+  // An automatically sized 3D picture too tall for its Pane is redrawn
+  // smaller with the framing it had at its own size: a long unboxed slab
+  // seen from an explicit ViewPoint still spans the redrawn picture,
+  // rather than shrinking to fit its bounding sphere into the narrow box.
+  #[test]
+  fn pane_shrinks_a_3d_picture_without_reframing_it() {
+    let out = svg(
+      "Pane[Graphics3D[Cuboid[{0, 0, 0}, {1, 3, 0.2}], Boxed -> False, \
+       ViewPoint -> Above], {450, 350}]",
+    );
+    let ys: Vec<f64> = out
+      .split("points=\"")
+      .skip(1)
+      .flat_map(|rest| {
+        rest[..rest.find('"').unwrap()]
+          .split_whitespace()
+          .filter_map(|pt| pt.split(',').nth(1)?.parse().ok())
+          .collect::<Vec<f64>>()
+      })
+      .collect();
+    let span = ys.iter().copied().fold(f64::MIN, f64::max)
+      - ys.iter().copied().fold(f64::MAX, f64::min);
+    assert!(span > 300.0, "slab spans only {span} of 350 px: {out}");
   }
 }

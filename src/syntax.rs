@@ -11280,8 +11280,7 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
       // round-trip) recovers the same object instead of hitting `<>`,
       // which isn't valid input syntax.
       if name == "InterpolatingFunction"
-        && (2..=4).contains(&args.len())
-        && !matches!(args.get(2), Some(Expr::List(_)))
+        && crate::functions::ode_ast::is_native_1d_interpolation(args)
         && is_output
       {
         return format!("InterpolatingFunction[{}, <>]", fmt(&args[0]));
@@ -18394,6 +18393,39 @@ pub fn substitute_slot_zero_with_self(expr: &Expr, self_fn: &Expr) -> Expr {
   }
 }
 
+/// Whether `expr` certainly has no slot that [`substitute_slots`] would
+/// fill: atoms, calls and lists of such, rules, and nested functions (whose
+/// slots are their own). Conservatively `false` for any other shape.
+fn holds_no_slots(expr: &Expr) -> bool {
+  match expr {
+    Expr::Integer(_)
+    | Expr::BigInteger(_)
+    | Expr::Real(_)
+    | Expr::BigFloat(_, _)
+    | Expr::String(_)
+    | Expr::Identifier(_)
+    | Expr::Function { .. } => true,
+    Expr::List(items) => {
+      crate::evaluator::is_shared_inert_list(items)
+        || items.iter().all(holds_no_slots)
+    }
+    Expr::FunctionCall { name, args } => {
+      name != "Slot"
+        && name != "SlotSequence"
+        && args.iter().all(holds_no_slots)
+    }
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } => holds_no_slots(pattern) && holds_no_slots(replacement),
+    _ => false,
+  }
+}
+
 fn substitute_slots_impl(expr: &Expr, values: &[Expr]) -> Expr {
   match expr {
     Expr::Slot(n) => {
@@ -18420,6 +18452,18 @@ fn substitute_slots_impl(expr: &Expr, values: &[Expr]) -> Expr {
     // Shared inert data (a large numeric array) holds no slots: its O(1)
     // clone stands for itself.
     Expr::List(items) if crate::evaluator::is_shared_inert_list(items) => {
+      expr.clone()
+    }
+    // So does any other shared list or argument list without a slot in
+    // it (a mesh region a plot's `RegionFunction` tests every sample
+    // against): rebuilding it would copy it, and lose the evaluation stamp
+    // and derived data its shared storage carries.
+    Expr::List(items) if items.is_shared() && holds_no_slots(expr) => {
+      expr.clone()
+    }
+    Expr::FunctionCall { args, .. }
+      if args.is_shared() && holds_no_slots(expr) =>
+    {
       expr.clone()
     }
     Expr::List(items) => {
