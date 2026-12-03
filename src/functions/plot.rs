@@ -5478,21 +5478,32 @@ fn grid_line_props(
 
 /// The attribute that keeps a run of blanks a label asks for
 /// (`Row[{a, "    ", b}]`), or blanks padding its text (`"  axis"`),
-/// instead of letting SVG collapse or drop them; empty when the markup has
-/// neither.
+/// instead of letting SVG collapse or drop them, or a blank at the edge of
+/// a styled part (`Row[{"a", Style[" b", Underlined]}]`), which renderers
+/// such as resvg drop at the `<tspan>` boundary; empty when the markup has
+/// none of these.
 pub(crate) fn preserve_blanks_attr(markup: &str) -> &'static str {
   // The visible text, without the `<tspan …>` tags that style it.
   let mut text = String::with_capacity(markup.len());
   let mut in_tag = false;
+  let mut blank_at_tag = false;
+  let mut prev = '>';
   for c in markup.chars() {
     match c {
-      '<' => in_tag = true,
+      '<' => {
+        blank_at_tag |= prev == ' ' && !text.is_empty();
+        in_tag = true;
+      }
       '>' => in_tag = false,
-      _ if !in_tag => text.push(c),
+      _ if !in_tag => {
+        blank_at_tag |= c == ' ' && prev == '>' && !text.is_empty();
+        text.push(c);
+      }
       _ => {}
     }
+    prev = c;
   }
-  if text.contains("  ") || text.trim() != text {
+  if text.contains("  ") || text.trim() != text || blank_at_tag {
     " xml:space=\"preserve\""
   } else {
     ""
@@ -6077,18 +6088,25 @@ pub(crate) fn plot_labels_svg(
       sl.line_alignment
     };
     let anchor = alignment.text_anchor();
+    let bold = if sl.bold {
+      plot_padding::BOLD_WIDTH_SCALE
+    } else {
+      1.0
+    };
     let tx = if alignment == crate::functions::graphics::ColumnAlignment::Center
     {
       cx
     } else {
-      let bold = if sl.bold {
-        plot_padding::BOLD_WIDTH_SCALE
-      } else {
-        1.0
-      };
       let w = sl.widest_line_width(fs / sf, 1.0) * sf * bold;
       alignment.anchor_x(cx, w)
     };
+    // The lines of one item of a `Column` center on that item.
+    let line_xs: Vec<f64> = sl
+      .line_group_shifts(alignment, fs / sf, sf * bold)
+      .iter()
+      .map(|shift| tx + shift)
+      .collect();
+    let tx = line_xs.first().copied().unwrap_or(tx);
     // A plain string with line breaks stacks its lines too.
     let body = if sl.markup.is_none()
       && sl.extra_line_count() == 0
@@ -6102,8 +6120,10 @@ pub(crate) fn plot_labels_svg(
         cx,
         title_pitch,
       )
-    } else {
+    } else if sl.line_groups.is_empty() {
       sl.svg_scaled_stacked(sf * fit, tx, title_pitch)
+    } else {
+      sl.svg_scaled_stacked_at(sf * fit, &line_xs, title_pitch)
     };
     if !sl.segments.is_empty() {
       // Center the line on the band the tallest picture claims.
@@ -16829,12 +16849,15 @@ where
       .map_or(RESOLUTION_SCALE, |t| {
         (t * RESOLUTION_SCALE as f64).round().max(1.0) as u32
       });
+    // An explicit style replaces the default `Opacity[0.3]` outright: one
+    // of only a thickness or dashing draws the stems in the opaque series
+    // color.
     let stem_style = match fill_style {
-      // A style of only a thickness or dashing keeps the default paint.
-      Some(fs) if fs.color.is_some() || fs.opacity.is_some() => {
-        fill_paint(Some(fs), (r, g, b))
+      Some(fs) => {
+        let (fr, fg, fb) = fs.color.unwrap_or((r, g, b));
+        RGBColor(fr, fg, fb).mix(fs.opacity.unwrap_or(1.0))
       }
-      _ => RGBColor(r, g, b).mix(0.3),
+      None => RGBColor(r, g, b).mix(0.3),
     }
     .stroke_width(stem_width);
     // A two-color `{below, above}` style paints the stems of points under

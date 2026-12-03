@@ -25604,7 +25604,8 @@ mod plot3d {
     }
 
     /// A thickness in the `FillingStyle` widens a list plot's filling
-    /// stems; alone it keeps their default translucent series color.
+    /// stems; alone it replaces the default `Opacity[0.3]`, drawing them in
+    /// the opaque series color.
     #[test]
     fn list_plot_filling_stems_take_filling_style_thickness() {
       let stems = |style: &str| -> Vec<String> {
@@ -25627,9 +25628,9 @@ mod plot3d {
         (
           "AbsoluteThickness[3]",
           "30",
-          "opacity=\"0.3\" stroke=\"#3D99CC\"",
+          "opacity=\"1\" stroke=\"#3D99CC\"",
         ),
-        ("Thick", "20", "opacity=\"0.3\" stroke=\"#3D99CC\""),
+        ("Thick", "20", "opacity=\"1\" stroke=\"#3D99CC\""),
       ] {
         let lines = stems(style);
         assert_eq!(lines.len(), 3, "{style}: {lines:?}");
@@ -29261,6 +29262,60 @@ ParametricPlot[f[t], {t, 0, 1}]]",
           );
         }
       }
+    }
+
+    /// The lines one item of a `Column` title breaks into (a `Row` holding
+    /// a `"\n"`) center on that item, while the items themselves line up
+    /// at the column's left edge.
+    #[test]
+    fn plot_label_column_item_lines_center_on_their_item() {
+      let svg = export_svg(
+        "ListPlot[{1, 2}, ImageSize -> 400, PlotLabel -> \
+         Column[{Row[{\"aaaaaaaaaaaa\", \"\\nb\"}], \"c\"}]]",
+      );
+      let line = svg
+        .lines()
+        .find(|l| l.contains("aaaaaaaaaaaa"))
+        .unwrap_or_else(|| panic!("no stacked title: {svg}"));
+      // The x the `<text>` element and each further line start at.
+      let xs: Vec<f64> = line
+        .split(" x=\"")
+        .skip(1)
+        .map(|r| r.split_once('"').unwrap().0.parse().unwrap())
+        .collect();
+      assert_eq!(xs.len(), 3, "{line}");
+      assert!(line.contains("text-anchor=\"start\""), "{line}");
+      // "b" sits centered under the long first line, "c" back at the edge.
+      assert!(xs[1] > xs[0] + 100.0, "{xs:?}");
+      assert_eq!(xs[2], xs[0], "{xs:?}");
+    }
+
+    /// `Underlined` (and `Struckthrough`) inside a `Row` title draws its
+    /// line under the styled part alone.
+    #[test]
+    fn plot_label_row_part_is_underlined() {
+      let svg = export_svg(
+        "ListPlot[{1, 2}, PlotLabel -> \
+         Row[{\"a\", Style[\"b\", Underlined], Style[\"c\", Struckthrough]}]]",
+      );
+      assert!(
+        svg.contains("text-decoration=\"underline\">b</tspan>"),
+        "{svg}"
+      );
+      assert!(
+        svg.contains("text-decoration=\"line-through\">c</tspan>"),
+        "{svg}"
+      );
+      // A blank at the edge of the styled part is kept: it used to be
+      // dropped at the `<tspan>` boundary, running "a" into "b".
+      let spaced = export_svg(
+        "ListPlot[{1, 2}, PlotLabel -> Row[{\"a\", Style[\" b\", Underlined]}]]",
+      );
+      let title = spaced
+        .lines()
+        .find(|l| l.contains("> b</tspan>"))
+        .unwrap_or_else(|| panic!("{spaced}"));
+      assert!(title.contains("xml:space=\"preserve\""), "{title}");
     }
 
     /// A `Grid` title of two or more columns lines its columns up instead
