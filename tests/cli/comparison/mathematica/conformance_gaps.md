@@ -12155,6 +12155,20 @@ square about a third of the image high, larger than both the 0.07 square
 picks for a single vertex probably differs. No wolframscript was available to
 measure these.
 
+## `Mesh -> All` on scattered list-plot data (unverified)
+
+```wolfram
+ListDensityPlot[{{0, 0, 1}, {1, 0, 2}, {0.3, 0.8, 3}, {1, 1, 4}}, Mesh -> All]
+```
+
+For matrix data, `ListDensityPlot` and `ListContourPlot` draw `Mesh -> All`
+as the edges of the interpolation triangles (every data row and column plus
+each cell's lower-left to upper-right diagonal) and `Mesh -> Full` as the
+lines through the data only. For `{x, y, z}` triples that do not lie on a
+grid, WL draws the edges of their Delaunay triangulation; Woxi still draws
+ten evenly spaced lines per axis there. No wolframscript was available to
+check the exact line styling.
+
 ## Lighting of a `RegionPlot3D` box face re-drawn from its `GraphicsComplex` (unverified)
 
 ```wolfram

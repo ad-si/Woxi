@@ -39182,6 +39182,57 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       }
     }
 
+    /// `Mesh -> All` on a list plot of matrix data draws the edges of the
+    /// triangles its values are interpolated over (a line through every
+    /// row and column of data plus each cell's lower-left to upper-right
+    /// diagonal), and `Mesh -> Full` only the lines through the data,
+    /// instead of ten evenly spaced lines either way.
+    #[test]
+    fn list_plot_data_mesh_all_and_full() {
+      let lines = |code: &str| export_svg(code).matches("<line ").count();
+      for head in ["ListDensityPlot", "ListContourPlot"] {
+        // 3 columns by 2 rows: 3 + 2 lines through the data, 2 diagonals.
+        let data = "{{1, 2, 3}, {4, 5, 6}}";
+        let base = lines(&format!("{head}[{data}, Mesh -> None]"));
+        assert_eq!(lines(&format!("{head}[{data}, Mesh -> Full]")), base + 5);
+        assert_eq!(lines(&format!("{head}[{data}, Mesh -> All]")), base + 7);
+        // 4 columns by 3 rows: 4 + 3 lines and 4 diagonal runs.
+        let data = "Table[x y, {y, 3}, {x, 4}]";
+        let base = lines(&format!("{head}[{data}, Mesh -> None]"));
+        assert_eq!(lines(&format!("{head}[{data}, Mesh -> Full]")), base + 7);
+        assert_eq!(lines(&format!("{head}[{data}, Mesh -> All]")), base + 11);
+      }
+      // The diagonal of the one cell runs from its lower-left corner to its
+      // upper-right corner.
+      let svg = export_svg("ListDensityPlot[{{1, 2}, {3, 4}}, Mesh -> All]");
+      let diagonal = svg
+        .match_indices("<line ")
+        .map(|(i, _)| &svg[i..i + svg[i..].find("/>").unwrap()])
+        .map(|tag| {
+          ["x1", "y1", "x2", "y2"].map(|a| {
+            let s = tag.find(&format!(" {a}=\"")).unwrap() + a.len() + 3;
+            tag[s..s + tag[s..].find('"').unwrap()]
+              .parse::<f64>()
+              .unwrap()
+          })
+        })
+        .find(|[x1, y1, x2, y2]| x1 != x2 && y1 != y2)
+        .expect("a diagonal mesh line");
+      assert!(diagonal[2] > diagonal[0] && diagonal[3] < diagonal[1]);
+    }
+
+    /// Regression: `ListContourPlot` ignored its `Mesh` option.
+    #[test]
+    fn list_contour_plot_draws_mesh_lines() {
+      let polylines =
+        |code: &str| export_svg(code).matches("<polyline").count();
+      let data = "Table[x + y^2, {y, 5}, {x, 5}]";
+      assert!(
+        polylines(&format!("ListContourPlot[{data}, Mesh -> 3]"))
+          > polylines(&format!("ListContourPlot[{data}]"))
+      );
+    }
+
     #[test]
     fn list_density_plot_matrix() {
       insta::assert_snapshot!(export_svg(
