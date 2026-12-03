@@ -1027,15 +1027,10 @@ pub fn image3d_slices_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 }
 
-/// Flatten a stacked `Image3D[{img1, img2, …}]` into a 2D picture for hosts
-/// that can only show flat images: the mean of the slices inside `ClipRange`
-/// along the depth axis. `ClipRange -> {{x0, x1}, {y0, y1}, {z0, z1}}` is in
-/// voxel coordinates and `All` keeps an axis whole. Returns
-/// `(width, height, channels, data)`.
-/// The flat picture a visual host draws for an `Image3D` volume (see
-/// `image3d_stack_projection`), as an `Image`.
+/// The picture a visual host draws for an `Image3D` volume (see
+/// [`image3d_rendering`]), as an `Image`.
 pub fn image3d_projection_image(e: &Expr) -> Option<Expr> {
-  let (width, height, channels, data) = image3d_stack_projection(e)?;
+  let (width, height, channels, data) = image3d_rendering(e)?;
   Some(Expr::Image {
     color_space: None,
     display_size: None,
@@ -1047,40 +1042,62 @@ pub fn image3d_projection_image(e: &Expr) -> Option<Expr> {
   })
 }
 
-pub fn image3d_stack_projection(e: &Expr) -> Option<(u32, u32, u8, Vec<f64>)> {
-  let Expr::FunctionCall { name, args } = e else {
-    return None;
-  };
-  if name != "Image3D" || args.is_empty() {
-    return None;
-  }
-  // A volume given by its data projects like the stack of its slices.
-  if image_stack_info(e).is_none() {
-    let slices = image3d_slices(e)?;
-    let mut stack = vec![Expr::List(slices.into())];
-    stack.extend(
-      args[1..]
-        .iter()
-        .filter(|a| matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
-        .cloned(),
-    );
-    let stack = call("Image3D", stack);
-    image_stack_info(&stack)?;
-    return image3d_stack_projection(&stack);
-  }
-  let (dims, channels, _) = image_stack_info(e)?;
-  let Expr::List(slices) = &args[0] else {
-    return None;
-  };
-  let (w, h, d) = (dims[0] as usize, dims[1] as usize, dims[2] as usize);
-  let ch = channels;
+/// Whether [`image3d_rendering`] can draw `e`: a stack of equally sized
+/// images or a volume given by its rank-3/rank-4 data.
+pub fn image3d_is_renderable(e: &Expr) -> bool {
+  image_stack_info(e).is_some() || is_valid_image3d(e)
+}
 
-  let mut clip: [(f64, f64); 3] = [
-    (f64::NEG_INFINITY, f64::INFINITY),
-    (f64::NEG_INFINITY, f64::INFINITY),
-    (f64::NEG_INFINITY, f64::INFINITY),
-  ];
-  for opt in &args[1..] {
+/// The voxels of a volume as `(width, height, depth, rgba)`: one RGBA
+/// quadruple per voxel, slice by slice (front to back), row by row (top to
+/// bottom). Gray volumes repeat their one channel into RGB, and a volume
+/// without an alpha channel is fully opaque.
+fn image3d_voxels(e: &Expr) -> Option<(usize, usize, usize, Vec<[f32; 4]>)> {
+  let slices = image3d_slices(e)?;
+  let (w, h) = match slices.first()? {
+    Expr::Image { width, height, .. } => (*width as usize, *height as usize),
+    _ => return None,
+  };
+  let mut voxels = Vec::with_capacity(w * h * slices.len());
+  for slice in &slices {
+    let Expr::Image {
+      width,
+      height,
+      channels,
+      data,
+      color_space,
+      ..
+    } = slice
+    else {
+      return None;
+    };
+    if *width as usize != w || *height as usize != h {
+      return None;
+    }
+    let (ch, px) = rgb_pixels(color_space.as_deref(), *channels, data);
+    let ch = ch as usize;
+    if ch == 0 || px.len() < w * h * ch {
+      return None;
+    }
+    for p in px.chunks_exact(ch).take(w * h) {
+      let v = |i: usize| p[i].clamp(0.0, 1.0) as f32;
+      voxels.push(match ch {
+        1 => [v(0), v(0), v(0), 1.0],
+        2 => [v(0), v(0), v(0), v(1)],
+        3 => [v(0), v(1), v(2), 1.0],
+        _ => [v(0), v(1), v(2), v(3)],
+      });
+    }
+  }
+  Some((w, h, slices.len(), voxels))
+}
+
+/// `ClipRange -> {{x0, x1}, {y0, y1}, {z0, z1}}` among the options of an
+/// `Image3D`, in voxel coordinates (columns, rows, slices); `All` (or a
+/// missing range) keeps an axis whole.
+fn image3d_clip_range(opts: &[Expr]) -> [(f64, f64); 3] {
+  let mut clip = [(f64::NEG_INFINITY, f64::INFINITY); 3];
+  for opt in opts {
     let Expr::Rule {
       pattern,
       replacement,
@@ -1105,39 +1122,215 @@ pub fn image3d_stack_projection(e: &Expr) -> Option<(u32, u32, u8, Vec<f64>)> {
       }
     }
   }
-  // Voxel `i` (1-based) is inside when it lies within the closed range.
+  clip
+}
+
+/// The canvas an `Image3D` is drawn on: `ImageSize -> {w, h}` is the
+/// whole canvas, `ImageSize -> w` fixes its width (the height follows the
+/// picture's aspect ratio), and without one the width is the 360 points of
+/// a 3D graphic.
+fn image3d_canvas(opts: &[Expr], aspect: f64) -> (u32, u32) {
+  let number = |e: &Expr| match e {
+    Expr::Integer(n) if *n > 0 => Some(*n as f64),
+    Expr::Real(f) if *f > 0.0 => Some(*f),
+    _ => None,
+  };
+  let size = opts.iter().find_map(|opt| match opt {
+    Expr::Rule {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "ImageSize") => {
+      Some(replacement.as_ref())
+    }
+    _ => None,
+  });
+  let (w, h) = match size {
+    Some(Expr::List(dims)) if dims.len() == 2 => {
+      match (number(&dims[0]), number(&dims[1])) {
+        (Some(w), Some(h)) => (w, h),
+        (Some(w), None) => (w, w * aspect),
+        (None, Some(h)) => (h / aspect, h),
+        (None, None) => (360.0, 360.0 * aspect),
+      }
+    }
+    Some(Expr::List(dims)) if dims.len() == 1 => {
+      let w = number(&dims[0]).unwrap_or(360.0);
+      (w, w * aspect)
+    }
+    Some(other) => {
+      let w = number(other).unwrap_or(360.0);
+      (w, w * aspect)
+    }
+    None => (360.0, 360.0 * aspect),
+  };
+  // Keep the work of casting one ray per pixel bounded.
+  let clamp = |v: f64| v.round().clamp(1.0, 2000.0) as u32;
+  (clamp(w), clamp(h))
+}
+
+/// Draw an `Image3D` volume the way a notebook shows it: a perspective view
+/// of its box from the default `ViewPoint` `{1.3, -2.4, 2}`, the voxels
+/// composited front to back on a white background. Columns run along x,
+/// slices from front to back along y and rows from top to bottom along z,
+/// the box scaled so its longest side is 1. Every voxel absorbs a little
+/// light (an empty volume shows as a faint gray haze, thickest where the
+/// line of sight through it is longest) and a voxel absorbs more the
+/// brighter it is, so the lit parts of the volume stand out in their own
+/// color. Voxels outside the `ClipRange` are left out. Returns `(width,
+/// height, channels, data)` of an RGB raster.
+pub fn image3d_rendering(e: &Expr) -> Option<(u32, u32, u8, Vec<f64>)> {
+  let Expr::FunctionCall { name, args } = e else {
+    return None;
+  };
+  if name != "Image3D" || args.is_empty() {
+    return None;
+  }
+  let opts = &args[1..];
+  let (w, h, d, voxels) = image3d_voxels(e)?;
+  if w == 0 || h == 0 || d == 0 {
+    return None;
+  }
+  let clip = image3d_clip_range(opts);
+  // Voxel `i` (0-based) is inside when its 1-based index lies within the
+  // closed range.
   let inside = |axis: usize, i: usize| {
     let v = (i + 1) as f64;
     v >= clip[axis].0.floor().max(1.0) && v <= clip[axis].1.ceil()
   };
+  let n = w.max(h).max(d) as f64;
+  // Half extents of the box in world units (x: columns, y: slices,
+  // z: rows); the longest side is 1.
+  let half = [0.5 * w as f64 / n, 0.5 * d as f64 / n, 0.5 * h as f64 / n];
+  let voxel = 1.0 / n;
 
-  let mut acc = vec![0.0; w * h * ch];
-  let mut count = 0usize;
-  for (z, slice) in slices.iter().enumerate().take(d) {
-    if !inside(2, z) {
-      continue;
-    }
-    let Expr::Image { data, .. } = slice else {
-      return None;
-    };
-    count += 1;
-    for y in 0..h {
-      for x in 0..w {
-        if inside(0, x) && inside(1, y) {
-          for c in 0..ch {
-            let k = (y * w + x) * ch + c;
-            acc[k] += data.get(k).copied().unwrap_or(0.0);
+  type V3 = [f64; 3];
+  let sub = |a: V3, b: V3| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  let dot = |a: V3, b: V3| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  let cross = |a: V3, b: V3| {
+    [
+      a[1] * b[2] - a[2] * b[1],
+      a[2] * b[0] - a[0] * b[2],
+      a[0] * b[1] - a[1] * b[0],
+    ]
+  };
+  let unit = |a: V3| {
+    let l = dot(a, a).sqrt();
+    [a[0] / l, a[1] / l, a[2] / l]
+  };
+
+  // The eye sits at the ViewPoint in units of the longest side.
+  let eye = crate::functions::plot3d::Camera::DEFAULT_VIEW_POINT;
+  let forward = unit(sub([0.0; 3], eye));
+  let right = unit(cross(forward, [0.0, 0.0, 1.0]));
+  let up = cross(right, forward);
+
+  // Fit the projected box into the canvas.
+  let project = |p: V3| {
+    let q = sub(p, eye);
+    let z = dot(q, forward);
+    (dot(q, right) / z, dot(q, up) / z)
+  };
+  let (mut u0, mut u1, mut v0, mut v1) =
+    (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
+  for k in 0..8 {
+    let corner = [
+      if k & 1 == 0 { -half[0] } else { half[0] },
+      if k & 2 == 0 { -half[1] } else { half[1] },
+      if k & 4 == 0 { -half[2] } else { half[2] },
+    ];
+    let (u, v) = project(corner);
+    u0 = u0.min(u);
+    u1 = u1.max(u);
+    v0 = v0.min(v);
+    v1 = v1.max(v);
+  }
+  let (span_u, span_v) = (u1 - u0, v1 - v0);
+  if !(span_u > 0.0 && span_v > 0.0) {
+    return None;
+  }
+  let (cw, ch) = image3d_canvas(opts, span_v / span_u);
+  // A small margin around the box, as a 3D graphic pads its contents.
+  let margin = 0.04;
+  let scale = ((cw as f64) / (span_u * (1.0 + 2.0 * margin)))
+    .min((ch as f64) / (span_v * (1.0 + 2.0 * margin)));
+  let (cu, cv) = (f64::midpoint(u0, u1), f64::midpoint(v0, v1));
+
+  // Absorption per voxel length: a faint haze for every voxel plus more
+  // for bright ones.
+  let haze = 0.8 / n;
+  let glow = 1.5;
+  let step = 0.75 * voxel;
+  let step_in_voxels = step / voxel;
+  let index = |x: usize, y: usize, z: usize| (y * h + z) * w + x;
+
+  let mut out = Vec::with_capacity(cw as usize * ch as usize * 3);
+  for py in 0..ch {
+    for px in 0..cw {
+      let u = cu + (px as f64 + 0.5 - 0.5 * cw as f64) / scale;
+      let v = cv - (py as f64 + 0.5 - 0.5 * ch as f64) / scale;
+      let dir = unit([
+        forward[0] + u * right[0] + v * up[0],
+        forward[1] + u * right[1] + v * up[1],
+        forward[2] + u * right[2] + v * up[2],
+      ]);
+      // Where the ray enters and leaves the box (slab test).
+      let (mut t_in, mut t_out) = (0.0_f64, f64::MAX);
+      for a in 0..3 {
+        if dir[a].abs() < 1e-12 {
+          if eye[a].abs() > half[a] {
+            t_out = -1.0;
           }
+          continue;
         }
+        let t1 = (-half[a] - eye[a]) / dir[a];
+        let t2 = (half[a] - eye[a]) / dir[a];
+        t_in = t_in.max(t1.min(t2));
+        t_out = t_out.min(t1.max(t2));
+      }
+      let mut color = [0.0_f64; 3];
+      let mut alpha = 0.0_f64;
+      if t_out > t_in {
+        let mut t = t_in + 0.5 * step;
+        while t < t_out && alpha < 0.995 {
+          let p = [
+            eye[0] + t * dir[0],
+            eye[1] + t * dir[1],
+            eye[2] + t * dir[2],
+          ];
+          let x = ((p[0] + half[0]) / voxel).floor();
+          // Slices run from the front (-y) to the back.
+          let y = ((p[1] + half[1]) / voxel).floor();
+          // Rows run from the top (+z) down.
+          let z = ((half[2] - p[2]) / voxel).floor();
+          t += step;
+          if x < 0.0 || y < 0.0 || z < 0.0 {
+            continue;
+          }
+          let (x, y, z) = (x as usize, y as usize, z as usize);
+          if x >= w || y >= d || z >= h {
+            continue;
+          }
+          if !(inside(0, x) && inside(1, z) && inside(2, y)) {
+            continue;
+          }
+          let [r, g, b, a] = voxels[index(x, y, z)];
+          let bright = r.max(g).max(b) as f64;
+          let density = (haze + glow * bright) * a as f64;
+          let sample = 1.0 - (-density * step_in_voxels).exp();
+          let weight = (1.0 - alpha) * sample;
+          color[0] += weight * r as f64;
+          color[1] += weight * g as f64;
+          color[2] += weight * b as f64;
+          alpha += weight;
+        }
+      }
+      // The white background shows through what the volume lets pass.
+      for c in color {
+        out.push((c + (1.0 - alpha)).clamp(0.0, 1.0));
       }
     }
   }
-  if count > 0 {
-    for v in &mut acc {
-      *v /= count as f64;
-    }
-  }
-  Some((w as u32, h as u32, ch as u8, acc))
+  Some((cw, ch, 3, out))
 }
 
 /// Image3D[arg] is a valid Image when `arg` is a rank-3 or rank-4 nested
@@ -3219,6 +3412,7 @@ fn image_histogram_chart_options() -> crate::functions::chart::ChartOptions {
     ticks: true,
     frame_ticks: true,
     layout: crate::functions::plot::BarLayout::Grouped,
+    grid_layout: false,
     bar_origin_top: false,
     log_x: false,
     log_y: false,

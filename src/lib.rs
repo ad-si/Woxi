@@ -4158,6 +4158,18 @@ fn keep_fixed_pane_box(
   rendered: syntax::Expr,
 ) -> syntax::Expr {
   let Some((w, h, align, shrink)) = pane_fixed_size(source) else {
+    // `Pane[table, w]`: a width alone also wraps the text of the widest
+    // column of a table wider than the pane.
+    if let Some(w) = pane_width_alone(source)
+      && let syntax::Expr::Graphics { svg, .. } = &rendered
+      && let overflow = functions::graphics::parse_svg_wh(svg).0 - w
+      && overflow > 0.5
+      && let Some(narrower) =
+        functions::graphics::grid_wrapped_to_pane_width(source, overflow)
+    {
+      remove_captured_graphics(svg);
+      return render_grid_if_needed(narrower);
+    }
     return rendered;
   };
   let auto_sized = functions::graphics::pane_picture_is_auto_sized(&rendered);
@@ -4849,8 +4861,8 @@ fn render_date_object_if_needed(expr: syntax::Expr) -> syntax::Expr {
   expr
 }
 
-/// The picture a notebook shows for an `Image` (or, in visual mode, a
-/// stacked `Image3D`'s flat projection): a base64 PNG wrapped in an SVG.
+/// The picture a notebook shows for an `Image` (or, in visual mode, the
+/// volume rendering of an `Image3D`): a base64 PNG wrapped in an SVG.
 /// `None` for anything else.
 fn image_display_svg(expr: &syntax::Expr) -> Option<String> {
   if let syntax::Expr::Image {
@@ -4880,10 +4892,10 @@ fn image_display_svg(expr: &syntax::Expr) -> Option<String> {
     image_display_svg(&image)
   } else if VISUAL_MODE.with(|v| *v.borrow())
     && let Some((width, height, channels, data)) =
-      functions::image_ast::image3d_stack_projection(expr)
+      functions::image_ast::image3d_rendering(expr)
   {
-    // A stacked Image3D has no volume renderer; visual hosts show the flat
-    // projection of the (clipped) stack instead of the bare expression.
+    // Visual hosts draw a volume as a perspective view of its (clipped)
+    // voxels instead of the bare expression.
     Some(functions::image_ast::image_to_html_img(
       width, height, channels, &data, None,
     ))
@@ -5919,9 +5931,14 @@ fn render_visual_display_pipeline(expr: &syntax::Expr) -> syntax::Expr {
       expr.clone()
     };
   }
+  // The passes below see the content with its `Text` wrapper stripped,
+  // so the text face it asks for is set around them: a table it holds
+  // (`Pane[Text[TableForm[…]], size]`) measures its cells in that face.
   if is_shown_as_text(expr) {
     functions::graphics::with_inline_text_math(|| {
-      render_visual_display_pipeline_impl(expr)
+      functions::graphics::with_text_display_grids(|| {
+        render_visual_display_pipeline_impl(expr)
+      })
     })
   } else {
     render_visual_display_pipeline_impl(expr)
@@ -5955,6 +5972,7 @@ fn render_visual_display_pipeline_impl(expr: &syntax::Expr) -> syntax::Expr {
   // cut off there, not drawn past it into a stray sliver of raw markup
   // underneath (a Demonstration's fixed-size Pane rendered in Woxi
   // Studio).
+  let original = expr;
   let pane_box = pane_fixed_size(expr);
   // A `Pane[content, w]` that sets a width alone wraps its text at `w`
   // (its height follows the lines the text takes).
@@ -6004,11 +6022,27 @@ fn render_visual_display_pipeline_impl(expr: &syntax::Expr) -> syntax::Expr {
   // can break into lines.
   let expr = functions::graphics::list_with_grids_as_row(&expr).unwrap_or(expr);
   // Prose built from a `Row` of strings re-flows to the box width rather
-  // than running off its right edge.
+  // than running off its right edge. A string the peeled wrappers showed
+  // as `Text` re-flows under that `Text`, so its lines are measured and set
+  // in the proportional text face rather than the monospace face of a
+  // bare string.
+  let shown_as_text = is_shown_as_text(original)
+    && match &expr {
+      syntax::Expr::String(_) => true,
+      syntax::Expr::FunctionCall { name, args } => {
+        name == "Style" && matches!(args.first(), Some(syntax::Expr::String(_)))
+      }
+      _ => false,
+    };
   let expr = pane_width
     .and_then(|w| {
+      let flowed = if shown_as_text {
+        helpers::call1("Text", expr.clone())
+      } else {
+        expr.clone()
+      };
       let lines =
-        evaluator::dispatch::io_functions::wrap_pane_text(&expr, w, 14.0)?;
+        evaluator::dispatch::io_functions::wrap_pane_text(&flowed, w, 14.0)?;
       Some(match pane_box {
         Some((_, _, align, _)) => {
           evaluator::dispatch::io_functions::align_pane_lines(
@@ -6017,6 +6051,19 @@ fn render_visual_display_pipeline_impl(expr: &syntax::Expr) -> syntax::Expr {
         }
         None => lines,
       })
+    })
+    .unwrap_or(expr);
+  // A table wider than a width-only pane wraps the text of its widest
+  // column to fit (a fixed `{w, h}` box does so in `keep_fixed_pane_box`).
+  let expr = pane_width
+    .filter(|_| pane_box.is_none())
+    .and_then(|w| {
+      let overflow = measured_width(&expr) - w;
+      (overflow > 0.5)
+        .then(|| {
+          functions::graphics::grid_wrapped_to_pane_width(&expr, overflow)
+        })
+        .flatten()
     })
     .unwrap_or(expr);
   // A list in a grid or column wider than the box breaks into lines that
@@ -6187,6 +6234,29 @@ fn unwrap_tooltips(mut expr: syntax::Expr) -> syntax::Expr {
     expr = inner;
   }
   expr
+}
+
+/// The width a top-level `Pane[content, w]` sets alone (no height), looking
+/// through the same pass-through wrappers as [`pane_fixed_size`].
+fn pane_width_alone(expr: &syntax::Expr) -> Option<f64> {
+  let mut current = expr;
+  loop {
+    let syntax::Expr::FunctionCall { name, args } = current else {
+      return None;
+    };
+    match name.as_str() {
+      "Text" | "TraditionalForm" | "StandardForm" | "DisplayForm"
+      | "Deploy" | "Item"
+        if !args.is_empty() =>
+      {
+        current = &args[0];
+      }
+      "Pane" => {
+        return evaluator::dispatch::io_functions::pane_width_only(args);
+      }
+      _ => return None,
+    }
+  }
 }
 
 /// The `{width, height}` a top-level `Pane[content, {width, height}]`

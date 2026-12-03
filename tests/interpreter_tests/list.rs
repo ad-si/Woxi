@@ -14154,10 +14154,14 @@ mod parallel_select {
   fn too_many_arguments_stays_unevaluated() {
     let r = woxi::interpret_with_stdout("ParallelSelect[1, 2, 3, 4]").unwrap();
     assert_eq!(r.result, "ParallelSelect[1, 2, 3, 4]");
-    assert!(
-      r.warnings
-        .iter()
-        .any(|w| w.contains("ParallelSelect::argb"))
+    // A surplus argument to a function with options is a malformed option.
+    assert_eq!(
+      r.warnings,
+      vec![
+        "ParallelSelect::nonopt: Options expected (instead of 4) beyond \
+         position 3 in ParallelSelect[1, 2, 3, 4]. An option must be a rule \
+         or a list of rules."
+      ]
     );
   }
 

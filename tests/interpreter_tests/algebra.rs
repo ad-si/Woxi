@@ -912,6 +912,23 @@ mod expand {
     );
   }
 
+  /// A symbolic mixed `Inequality[…]` chain is the same expression as the
+  /// parsed `a <= x < b`, while a uniform one is not `a < x < b`
+  /// (`Less[a, x, b]`).
+  #[test]
+  fn symbolic_inequality_equals_parsed_chain() {
+    assert_eq!(
+      interpret(
+        "{Inequality[0, LessEqual, x, Less, 30] === (0 <= x < 30), \
+          Inequality[a, Greater, b, GreaterEqual, c] === (a > b >= c), \
+          Inequality[0, Less, x, Less, y] === (0 < x < y), \
+          FullForm[Inequality[0, LessEqual, x, Less, 30]]}"
+      )
+      .unwrap(),
+      "{True, True, False, FullForm[Inequality[0, LessEqual, x, Less, 30]]}"
+    );
+  }
+
   #[test]
   fn inequality_numeric_evaluation() {
     assert_eq!(
@@ -6941,6 +6958,41 @@ Sign[Round[s[[All, 2]], 0.001]]}}"
   #[test]
   fn tautology() {
     assert_eq!(interpret("Solve[x == x, x]").unwrap(), "{{}}");
+  }
+
+  // An equation that only holds identically after simplification (a
+  // Pythagorean identity) constrains nothing either.
+  #[test]
+  fn trigonometric_identity() {
+    for code in [
+      "Solve[Cos[t]^2 + Sin[t]^2 == 1, t]",
+      "Solve[4 Cos[t]^2 + 4 Sin[t]^2 == 4, t, Reals]",
+      "Solve[(a Cos[t])^2 + (a Sin[t])^2 == a^2, t, Reals, WorkingPrecision -> 10]",
+      "Solve[(0. - 2.5 Cos[t])^2 + (0. - 2.5 Sin[t])^2 == 2.5^2, t, Reals]",
+    ] {
+      assert_eq!(interpret(code).unwrap(), "{{}}", "{code}");
+    }
+  }
+
+  // An equation whose sides differ by a nonzero constant after
+  // simplification has no solution.
+  #[test]
+  fn trigonometric_contradiction() {
+    for code in [
+      "Solve[Cos[t]^2 + Sin[t]^2 == 2, t]",
+      "Solve[Cos[t]^2 + Sin[t]^2 == Sqrt[2], t, Reals]",
+    ] {
+      assert_eq!(interpret(code).unwrap(), "{}", "{code}");
+    }
+  }
+
+  // An unsolved Solve keeps its WorkingPrecision option.
+  #[test]
+  fn unsolved_keeps_working_precision() {
+    assert_eq!(
+      interpret("Solve[3^x + 5^x == 8 x, x, WorkingPrecision -> 10]").unwrap(),
+      "Solve[3^x + 5^x == 8*x, x, WorkingPrecision -> 10]"
+    );
   }
 
   #[test]
@@ -28556,6 +28608,39 @@ mod reduce_sparse_real_roots {
         "{{x -> 2., y -> m}}",
       ),
       ("Solve[m x^2 == 4 m, x]", "{{x -> -2}, {x -> 2}}"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+mod minimize_constraint_lists {
+  use super::*;
+
+  // The constraints of `{f, cons}` may be a list — nested to any depth —
+  // standing for their conjunction, as a portfolio optimization builds
+  // them (`{Total[w] == 1, (# >= 0 &) /@ w, w.m >= alpha}`).
+  #[test]
+  fn list_of_constraints() {
+    clear_state();
+    for (code, expected) in [
+      (
+        "NMinimize[{x^2 + y^2, {x + y == 1}}, {x, y}]",
+        "{0.5, {x -> 0.5, y -> 0.5}}",
+      ),
+      (
+        "NMinimize[{x^2 + y^2, {x + y == 1, {x >= 3/4, y >= 0}}}, {x, y}]",
+        "{0.625, {x -> 0.75, y -> 0.25}}",
+      ),
+      (
+        "Minimize[{x^2 + y^2, {x + y == 1}}, {x, y}]",
+        "{1/2, {x -> 1/2, y -> 1/2}}",
+      ),
+      (
+        "NMinimize[{w[1]^2 + w[2]^2, {w[1] + w[2] == 1, \
+         (# >= 0 &) /@ {w[1], w[2]}, w[1] >= 0.75}}, {w[1], w[2]}]",
+        "{0.625, {w[1] -> 0.75, w[2] -> 0.25}}",
+      ),
     ] {
       assert_eq!(interpret(code).unwrap(), expected, "{code}");
     }
