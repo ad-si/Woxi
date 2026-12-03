@@ -20458,6 +20458,35 @@ mod plot3d {
       assert!(height(&plain) > height(&ticked), "{plain}\n{ticked}");
     }
 
+    // Without refinement (`MaxRecursion -> 0`, or `PerformanceGoal ->
+    // "Speed"` given an explicit `PlotPoints`) a density plot evaluates
+    // only its initial `PlotPoints` grid and blends the colors between
+    // those samples; otherwise it samples the full render grid.
+    #[test]
+    fn density_plot_unrefined_samples_only_plot_points_grid() {
+      let count = |opts: &str| {
+        interpret(&format!(
+          "n = 0; f[x_?NumericQ, y_?NumericQ] := (n++; x y); \
+           DensityPlot[f[x, y], {{x, 0, 1}}, {{y, 0, 1}}, {opts}]; n"
+        ))
+        .unwrap()
+      };
+      assert_eq!(count("PlotPoints -> 5, PerformanceGoal -> \"Speed\""), "25");
+      assert_eq!(count("PlotPoints -> {7, 3}, MaxRecursion -> 0"), "49");
+      assert_eq!(count("MaxRecursion -> 0"), "225");
+      let refined: usize = count("PlotPoints -> 5").parse().unwrap();
+      assert!(refined > 25, "{refined}");
+      let refined: usize =
+        count("PerformanceGoal -> \"Speed\"").parse().unwrap();
+      assert!(refined > 225, "{refined}");
+      let refined: usize = count(
+        "PlotPoints -> 5, PerformanceGoal -> \"Speed\", MaxRecursion -> 2",
+      )
+      .parse()
+      .unwrap();
+      assert!(refined > 25, "{refined}");
+    }
+
     // `Frame -> False` on a density or contour plot leaves out the box and
     // its tick labels, so only the colored image remains.
     #[test]

@@ -4519,11 +4519,42 @@ pub fn density_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut grid = vec![vec![f64::NAN; FIELD_GRID]; FIELD_GRID];
   let mut samples = Vec::with_capacity(FIELD_GRID * FIELD_GRID);
 
+  // Without refinement (`MaxRecursion -> 0`, or `PerformanceGoal ->
+  // "Speed"` with explicit `PlotPoints`) only the initial `PlotPoints` grid
+  // is evaluated and its values are interpolated across each cell, as
+  // Wolfram blends the vertex colors of its unrefined mesh: detail finer
+  // than that grid is smoothed away rather than resolved.
+  let coarse = if opts.region_function.is_none() {
+    initial_grid_without_recursion(args, 3).map(|m| {
+      let mut coarse_grid = vec![vec![f64::NAN; m]; m];
+      for (i, column) in coarse_grid.iter_mut().enumerate() {
+        let x = x_min + i as f64 / (m - 1) as f64 * (x_max - x_min);
+        for (j, cell) in column.iter_mut().enumerate() {
+          let y = y_min + j as f64 / (m - 1) as f64 * (y_max - y_min);
+          if let Some(v) = evaluate_at_xy(body, &xvar, &yvar, x, y)
+            && v.is_finite()
+          {
+            *cell = v;
+          }
+        }
+      }
+      coarse_grid
+    })
+  } else {
+    None
+  };
+
   for i in 0..FIELD_GRID {
-    let x = x_min + (i as f64 + 0.5) / FIELD_GRID as f64 * (x_max - x_min);
+    let fx = (i as f64 + 0.5) / FIELD_GRID as f64;
+    let x = x_min + fx * (x_max - x_min);
     for j in 0..FIELD_GRID {
-      let y = y_min + (j as f64 + 0.5) / FIELD_GRID as f64 * (y_max - y_min);
-      if let Some(v) = evaluate_at_xy(body, &xvar, &yvar, x, y)
+      let fy = (j as f64 + 0.5) / FIELD_GRID as f64;
+      let y = y_min + fy * (y_max - y_min);
+      let value = match &coarse {
+        Some(coarse_grid) => Some(bilinear_grid_value(coarse_grid, fx, fy)),
+        None => evaluate_at_xy(body, &xvar, &yvar, x, y),
+      };
+      if let Some(v) = value
         && v.is_finite()
         && opts
           .region_function
@@ -4920,8 +4951,11 @@ pub fn with_evaluated_options(
 }
 
 /// The number of samples per axis of the initial grid when the options
-/// among `args[start..]` set `MaxRecursion -> 0`: the explicit
-/// `PlotPoints -> n` (or the first of `{nx, ny}`, at least 2), else 15. `None` when the plot refines.
+/// among `args[start..]` ask for no refinement beyond it: `MaxRecursion ->
+/// 0` samples the explicit `PlotPoints -> n` (or the first of `{nx, ny}`,
+/// at least 2), else 15; `PerformanceGoal -> "Speed"` without an explicit
+/// `MaxRecursion` skips refinement when `PlotPoints` is given. `None` when
+/// the plot refines.
 fn initial_grid_without_recursion(
   args: &[Expr],
   start: usize,
@@ -4942,14 +4976,21 @@ fn initial_grid_without_recursion(
       _ => None,
     })
   };
-  if !matches!(option("MaxRecursion")?, Expr::Integer(0)) {
-    return None;
-  }
   // A `{nx, ny}` pair samples the grid at its first count.
   let points = match option("PlotPoints") {
     Some(Expr::List(ref ks)) => ks.first().cloned(),
     other => other,
   };
+  match option("MaxRecursion") {
+    Some(Expr::Integer(0)) => {}
+    None
+      if matches!(&points, Some(Expr::Integer(_)))
+        && matches!(
+          option("PerformanceGoal"),
+          Some(Expr::String(ref g)) if g == "Speed"
+        ) => {}
+    _ => return None,
+  }
   match points {
     Some(Expr::Integer(k)) if k >= 2 => usize::try_from(k.min(400)).ok(),
     _ => Some(15),
