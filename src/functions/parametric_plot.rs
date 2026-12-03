@@ -3044,7 +3044,9 @@ pub(crate) fn source_options(args: &[Expr]) -> Vec<Expr> {
   options
 }
 
-/// Compute x/y ranges from point data with 4% padding.
+/// Compute x/y ranges from point data, padded by `Scaled[0.05]` on every
+/// side as Wolfram pads a parametric curve: each margin is 5% of the
+/// displayed span, so the data fills the middle 90% of it.
 fn compute_data_ranges(
   all_points: &[Vec<(f64, f64)>],
 ) -> ((f64, f64), (f64, f64)) {
@@ -3075,18 +3077,16 @@ fn compute_data_ranges(
     y_max = 1.0;
   }
 
-  let xr = x_max - x_min;
-  let yr = y_max - y_min;
-  let xp = if xr.abs() < f64::EPSILON {
-    1.0
-  } else {
-    xr * 0.04
+  // A margin of 5% of the padded span is 1/18 of the data span.
+  let margin = |span: f64| {
+    if span.abs() < f64::EPSILON {
+      1.0
+    } else {
+      span * 0.05 / 0.9
+    }
   };
-  let yp = if yr.abs() < f64::EPSILON {
-    1.0
-  } else {
-    yr * 0.04
-  };
+  let xp = margin(x_max - x_min);
+  let yp = margin(y_max - y_min);
 
   ((x_min - xp, x_max + xp), (y_min - yp, y_max + yp))
 }

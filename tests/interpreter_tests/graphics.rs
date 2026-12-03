@@ -833,6 +833,45 @@ mod graphics {
     }
 
     #[test]
+    fn show_pads_explicit_range_by_parametric_plot_padding() {
+      // A parametric curve is padded by `Scaled[0.05]` on every side, and
+      // `Show` with an explicit `PlotRange` keeps that padding.
+      clear_state();
+      assert_eq!(
+        interpret(
+          "PlotRangePadding /. Options[Show[ParametricPlot[{3 t, t^2}, \
+           {t, -1, 2}], PlotRange -> {{-60, 60}, {-80, 0}}]] /. \
+           Scaled[s_] :> Scaled[Round[s, 0.0001]]"
+        )
+        .unwrap(),
+        "{{Scaled[0.05], Scaled[0.05]}, {Scaled[0.05], Scaled[0.05]}}"
+      );
+      // Drawn at 500 x 300, the horizontal range -60..60 spans the middle
+      // 90% of the picture: a line along y = -40 from x = -60 to 60 starts
+      // 5% in from the left edge.
+      let svg = export_svg(
+        "Show[ParametricPlot[{t, -t}, {t, 0, 1}, Axes -> False], \
+         Graphics[Line[{{-60, -40}, {60, -40}}]], \
+         PlotRange -> {{-60, 60}, {-80, 0}}, AspectRatio -> 3/5, \
+         ImageSize -> 500]",
+      );
+      let points = |p: &str| -> Option<String> {
+        let start = p.find("points=\"")? + 8;
+        Some(p[start..start + p[start..].find('"')?].to_string())
+      };
+      let line = svg
+        .split("<polyline")
+        .filter_map(points)
+        .find(|pts| pts.split(' ').count() == 2)
+        .expect("the horizontal line");
+      let first_x: f64 = line.split(',').next().unwrap().parse().unwrap();
+      assert!(
+        (first_x / 500.0 - 0.05).abs() < 0.01,
+        "line starts at {first_x} of 500"
+      );
+    }
+
+    #[test]
     fn parametric_plot_curve_slots_resolved_per_sample() {
       // Each curve is written `{{fx, fy} /. FindRoot[…]}`: it only becomes a
       // coordinate pair once the parameter is numeric, so every slot must be
@@ -2000,6 +2039,37 @@ mod graphics {
       let svg =
         export_svg("Graphics[{BezierCurve[{{0, 0}, {0.5, 1}, {1, 0}}]}]");
       assert!(svg.contains("fill=\"none\""), "{svg}");
+    }
+
+    /// `BezierCurve[{curve1, curve2, …}]` draws every curve of the list
+    /// (it used to draw nothing).
+    #[test]
+    fn bezier_curve_list_draws_each_curve() {
+      let svg = export_svg(
+        "Graphics[{BezierCurve[{{{0, 0}, {1, 1}, {2, 0}}, \
+         {{0, 1}, {1, 2}, {2, 1}}, {{0, 2}, {1, 3}, {2, 2}, {3, 3}}}]}]",
+      );
+      assert_eq!(svg.matches("<path").count(), 3, "{svg}");
+    }
+
+    /// `Graphics3D` draws a `BezierCurve` (it was silently dropped), both
+    /// for one point list and for a list of point lists.
+    #[test]
+    fn bezier_curve_in_graphics3d() {
+      let single = export_svg(
+        "Graphics3D[{Red, BezierCurve[{{0, 0, 0}, {1, 1, 0}, {2, 0, 1}, \
+         {3, 1, 1}}]}, Boxed -> False]",
+      );
+      assert!(single.contains("stroke=\"rgb(255,0,0)\""), "{single}");
+      let multi = export_svg(
+        "Graphics3D[{Red, BezierCurve[{Table[{Cos[t], Sin[t], 0}, \
+         {t, 0, 2 Pi, 0.2}], Table[{2 Cos[t], 2 Sin[t], 1}, \
+         {t, 0, 2 Pi, 0.2}]}]}, Boxed -> False]",
+      );
+      assert!(multi.contains("stroke=\"rgb(255,0,0)\""), "{multi}");
+      let empty =
+        export_svg("Graphics3D[{Red, Point[{0, 0, 0}]}, Boxed -> False]");
+      assert!(!empty.contains("stroke=\"rgb(255,0,0)\""), "{empty}");
     }
 
     #[test]
@@ -49669,6 +49739,30 @@ mod grid_frame_and_background {
     assert_eq!(lines.len(), 3, "top, middle and bottom: {svg}");
   }
 
+  /// `Dividers` settings override `Frame`: an axis given `False` (or `None`)
+  /// rules no line, not even the frame's edges, so `Frame -> True` with
+  /// `Dividers -> {False, All}` keeps only the horizontal lines.
+  /// Regression: the frame's left and right edges were still drawn.
+  #[test]
+  fn dividers_false_axis_overrides_frame() {
+    let svg = export_svg(
+      r#"Grid[{{"a", "b"}, {"c", "d"}}, Dividers -> {False, All}, Frame -> True]"#,
+    );
+    let lines = grid_lines(&svg);
+    assert!(lines.iter().all(|l| l.1 == l.3), "no vertical rules: {svg}");
+    assert_eq!(lines.len(), 3, "top, middle and bottom: {svg}");
+
+    let svg = export_svg(
+      r#"Grid[{{"a", "b"}, {"c", "d"}}, Dividers -> {Center, None}, Frame -> True]"#,
+    );
+    let lines = grid_lines(&svg);
+    assert!(
+      lines.iter().all(|l| l.0 == l.2),
+      "no horizontal rules: {svg}"
+    );
+    assert_eq!(lines.len(), 3, "left, middle and right: {svg}");
+  }
+
   /// A single-row grid ruled with `All` is still a closed box — the top and
   /// bottom edges are the only horizontal positions it has.
   #[test]
@@ -50628,6 +50722,53 @@ mod grid_rasterize {
     )
     .unwrap();
     assert!(result.graphics.is_some());
+  }
+
+  /// A picture of automatic size in a `Panel` (or `Framed`) of fixed
+  /// `ImageSize` fits the room the box leaves inside its margins, keeping
+  /// its shape, and the box keeps its given size. One drawn small as a grid
+  /// cell grows back to fill that room.
+  #[test]
+  fn automatic_size_picture_fits_a_fixed_size_panel() {
+    clear_state();
+    let outer = |svg: &str| -> (String, String) {
+      let attr = |name: &str| {
+        let key = format!(" {name}=\"");
+        let start = svg.find(&key).unwrap() + key.len();
+        svg[start..start + svg[start..].find('"').unwrap()].to_string()
+      };
+      (attr("width"), attr("height"))
+    };
+    let svg = |code: &str| {
+      woxi::interpret_with_stdout(code)
+        .unwrap()
+        .graphics
+        .expect("graphics output")
+    };
+    // A disk is limited by the height: 218 - 2 * 6 margins.
+    let disk = svg("Panel[Graphics[Disk[]], ImageSize -> {350, 218}]");
+    assert_eq!(outer(&disk), ("350".to_string(), "218".to_string()));
+    assert!(
+      disk.contains("width=\"206.00\" height=\"206.00\""),
+      "{disk}"
+    );
+    let framed = svg("Framed[Graphics[Disk[]], ImageSize -> {350, 218}]");
+    assert_eq!(outer(&framed), ("350".to_string(), "218".to_string()));
+    // A wide row of dots, next to another cell of a grid, is limited by the
+    // width: 350 - 2 * 6 margins.
+    let row = svg(
+      "Grid[{{Graphics[Disk[], ImageSize -> 100], \
+       Panel[Graphics[Table[Disk[{i, 0}, 0.47], {i, 18}]], \
+       Alignment -> Center, ImageSize -> {350, 218}]}}]",
+    );
+    assert!(row.contains("width=\"338.00\""), "{row}");
+    // A picture with its own `ImageSize` keeps it.
+    let sized =
+      svg("Panel[Graphics[Disk[], ImageSize -> 100], ImageSize -> {350, 218}]");
+    assert!(
+      sized.contains("width=\"100.00\" height=\"100.00\""),
+      "{sized}"
+    );
   }
 
   #[test]
@@ -72183,9 +72324,9 @@ mod grid_text_in_graphics {
     // A symmetric range gives a square drawing area, however lopsided the
     // curve is: the plot's `PlotRangePadding` is kept under the explicit
     // range, so the tick labels at its ends need no padding.
-    // (wolframscript: 300 x 300 and 300 x 88; see conformance_gaps.md.)
+    // (wolframscript: 300 x 300 and 300 x 88.)
     assert_eq!(size("10"), (300, 300));
-    assert_eq!(size("{{-1, 3}, {0, 1}}"), (300, 90));
+    assert_eq!(size("{{-1, 3}, {0, 1}}"), (300, 88));
   }
 
   #[test]
@@ -78486,6 +78627,42 @@ mod more_named_color_schemes {
       "{{Atoms, Crayola, GeologicAges, HTML, Legacy, WebSafe}, \
        RGBColor[0.9372549019607843, 0.8705882352941177, 0.803921568627451], \
        RGBColor[0.4, 0.2, 0.], RGBColor[0.596078, 0.345098, 0.658824], {134, 216, 70}}"
+    );
+  }
+
+  /// Every named scheme lists its color names ("Range", wrapped in a list)
+  /// and the matching colors ("ColorList") in the same table order.
+  #[test]
+  fn range_and_color_list_of_every_named_scheme() {
+    assert_eq!(
+      interpret(
+        "Table[{s, Length[First[ColorData[s, \"Range\"]]], \
+         Length[ColorData[s, \"ColorList\"]]}, {s, ColorData[\"Named\"]}]"
+      )
+      .unwrap(),
+      "{{Atoms, 118, 118}, {Crayola, 134, 134}, {GeologicAges, 70, 70}, \
+       {HTML, 140, 140}, {Legacy, 193, 193}, {WebSafe, 216, 216}}"
+    );
+    // The k-th color of "ColorList" is the color named by the k-th entry
+    // of "Range".
+    assert_eq!(
+      interpret(
+        "And @@ Table[ColorData[s, \"ColorList\"] === \
+         (ColorData[s, #] & /@ First[ColorData[s, \"Range\"]]), \
+         {s, ColorData[\"Named\"]}]"
+      )
+      .unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret(
+        "{First[ColorData[\"HTML\", \"Range\"]][[30]], ColorData[\"HTML\", \"ColorList\"][[30]], \
+         First[ColorData[\"Crayola\", \"Range\"]][[94]], ColorData[\"Atoms\", \"ColorList\"][[7]], \
+         ColorData[\"Legacy\", \"ColorList\"][[106]], First[ColorData[\"WebSafe\", \"Range\"]][[198]]}"
+      )
+      .unwrap(),
+      "{DarkOrange, RGBColor[1., 0.5490196078431373, 0], Razzmatazz, \
+       RGBColor[0.291989, 0.437977, 0.888609], RGBColor[1, 0, 1], #009900}"
     );
   }
 }
