@@ -30996,7 +30996,7 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
       return "Center";
     }
     let align = args[1..].iter().find_map(|o| match option_kv(o) {
-      Some((k, v)) if k == "Alignment" => Some(v),
+      Some(("Alignment", v)) => Some(v),
       _ => None,
     });
     let h = match align {

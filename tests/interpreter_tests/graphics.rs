@@ -72633,7 +72633,10 @@ mod static_dynamic_controls {
       (y_of("top"), y_of("bottom"), y_of("a"), y_of("1"));
     assert!(bottom > top + 10.0, "{top} {bottom}");
     // `a` sits halfway between the two stacked lines beside it.
-    assert!((a - (top + bottom) / 2.0).abs() < 0.5, "{a} {top} {bottom}");
+    assert!(
+      (a - f64::midpoint(top, bottom)).abs() < 0.5,
+      "{a} {top} {bottom}"
+    );
     // The second row starts below the taller first one.
     assert!(one > bottom + 10.0, "{one} {bottom}");
     // The row dividers run along the grown first row.
