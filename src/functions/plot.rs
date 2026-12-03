@@ -2287,6 +2287,31 @@ pub(crate) fn axis_tick_step(range: f64) -> f64 {
   tick_step_below(range, 8.0)
 }
 
+/// An automatic axis range `(min, max)` whose end stops a rounding error
+/// short of a major tick, stretched to take that tick in. A sampled curve
+/// ends a hair inside its domain (`Plot[f, {x, 1, 500}]` runs out at
+/// 499.99998…), and Wolfram still marks and labels the tick at 500 when no
+/// `PlotRangePadding` carries the range past it. The stretch is a millionth
+/// of the span at most, far below a pixel. Log and date axes, whose ticks
+/// lie elsewhere, are left alone (`skip`).
+pub(crate) fn reach_edge_tick(
+  (min, max): (f64, f64),
+  skip: bool,
+) -> (f64, f64) {
+  let span = max - min;
+  if skip || !(span.is_finite() && span > 0.0) {
+    return (min, max);
+  }
+  let step = axis_tick_step(span);
+  let tol = span * 1e-6;
+  let snap = |v: f64, outward: f64| {
+    let tick = (v / step).round() * step;
+    let gap = (tick - v) * outward;
+    if gap > 0.0 && gap < tol { tick } else { v }
+  };
+  (snap(min, -1.0), snap(max, 1.0))
+}
+
 /// The smallest of 1, 2 and 5 × 10^k that cuts `range` into fewer than
 /// `max_intervals` intervals — the step rule shared by 2D axes (fewer than
 /// 8) and 3D box axes (fewer than 5).
@@ -4767,6 +4792,12 @@ pub(crate) struct PlotOptions {
   /// The automatic `PointSize` of the mesh points when it differs from
   /// `default_point_size` (`ListLinePlot`); `None` falls back to that.
   pub mesh_point_size: Option<f64>,
+  /// Mesh points to draw as they are, kept from the plots a `Show` merged
+  /// (see [`crate::syntax::PlotSource::mesh_marks`]).
+  pub mesh_marks: Vec<crate::syntax::MeshMark>,
+  /// Whether `mesh_marks` are the only mesh points: the `Mesh` option no
+  /// longer marks the curves (it may still shade them by `MeshShading`).
+  pub mesh_baked: bool,
 }
 
 /// A `FrameLabel` entry that renders as a picture (`Grid[…]`/`TableForm[…]`)
@@ -5069,6 +5100,8 @@ impl Default for PlotOptions {
       mesh_parameters: Vec::new(),
       mesh_open_ends: false,
       mesh_point_size: None,
+      mesh_marks: Vec::new(),
+      mesh_baked: false,
       axes_origin: (None, None),
       axes_origin_low: (None, None),
       keep_y_label_on_x_axis: false,
@@ -6928,6 +6961,13 @@ fn with_frame_tick_functions(
     }
     Expr::List(items) if items.len() == 4 => Expr::List(items.iter().enumerate().map(|(i, e)| resolve(e, if i % 2 == 0 { x } else { y })).collect()),
     Expr::List(items) if items.len() == 2 => Expr::List(vec![resolve(&items[0], x), resolve(&items[1], y)].into()),
+    // A lone tick function gives each axis its own list; a lone symbol
+    // (`True`, `All`, …) stays as it is, since `{s, s}` can mean more.
+    Expr::Identifier(s)
+      if matches!(s.as_str(), "None" | "False" | "True" | "Automatic" | "All") =>
+    {
+      spec.clone()
+    }
     other => Expr::List(vec![resolve(other, x), resolve(other, y)].into()),
   };
   let mut out = opts.clone();
@@ -7006,6 +7046,8 @@ fn generate_svg_with_options(
   opts: &PlotOptions,
 ) -> Result<String, InterpreterError> {
   let opts = &*without_unframed_frame_labels(opts);
+  let x_range = reach_edge_tick(x_range, opts.log_x || opts.date_axis);
+  let y_range = reach_edge_tick(y_range, opts.log_y);
   if let Some(caps) = opts.image_size_value.as_ref().and_then(image_size_caps) {
     return generate_svg_up_to(all_points, x_range, y_range, opts, caps);
   }
@@ -7825,7 +7867,7 @@ fn generate_svg_with_options(
           &opts.mesh_parameters,
         );
         // (position, radius, color, opacity) of every curve's mesh points.
-        let mut pending_mesh_dots: Vec<((f64, f64), u32, (u8, u8, u8), f64)> =
+        let mut pending_mesh_dots: Vec<crate::syntax::MeshMark> =
           Vec::new();
         // A relative `Thickness[…]` is a fraction of the width of the
         // picture itself, which a letterboxed image does not fill.
@@ -8343,7 +8385,7 @@ fn generate_svg_with_options(
             // Mesh points: every curve point for `Mesh -> All`, the regular
             // points for `Mesh -> Full`, else where the mesh functions take
             // their mesh values. They are drawn over every curve.
-            if series_joined && !opts.mesh.is_none() {
+            if series_joined && !opts.mesh.is_none() && !opts.mesh_baked {
               let in_view = |&(x, y): &(f64, f64)| {
                 marker_in_view(x, y, (x_min, x_max), (y_min, y_max))
               };
@@ -8421,14 +8463,12 @@ fn generate_svg_with_options(
                   .or(series_style.and_then(|s| s.point_size))
                   .or(opts.mesh_point_size)
                   .or(opts.default_point_size);
-                let radius = match size {
-                  Some(f) if f > 0.0 => {
-                    (f * render_width as f64 * 0.5).round() as u32
-                  }
-                  Some(p) => (-p * 0.5 * RESOLUTION_SCALE as f64).round() as u32,
-                  None => 15 * RESOLUTION_SCALE / 10,
-                };
-                pending_mesh_dots.push((dot.pos, radius, rgb, opacity));
+                pending_mesh_dots.push(crate::syntax::MeshMark {
+                  pos: dot.pos,
+                  size,
+                  color: rgb,
+                  opacity,
+                });
               }
             }
 
@@ -8455,11 +8495,23 @@ fn generate_svg_with_options(
           }
         }
 
+        // The mesh points the plots merged by `Show` drew themselves.
+        pending_mesh_dots.extend(opts.mesh_marks.iter().filter(|m| {
+          marker_in_view(m.pos.0, m.pos.1, (x_min, x_max), (y_min, y_max))
+        }));
+        record_mesh_marks(&pending_mesh_dots);
         // The mesh points of every curve lie over all the curves, as in
         // Wolfram's graphics (one point group after the lines).
         chart
-          .draw_series(pending_mesh_dots.iter().map(|&(pos, radius, (r, g, b), a)| {
-            Circle::new(pos, radius, RGBColor(r, g, b).mix(a).filled())
+          .draw_series(pending_mesh_dots.iter().map(|m| {
+            // WL 15 draws a curve's mesh points 3 pt across by default.
+            let radius = match m.size {
+              Some(f) if f > 0.0 => (f * render_width as f64 * 0.5).round() as u32,
+              Some(p) => (-p * 0.5 * RESOLUTION_SCALE as f64).round() as u32,
+              None => 15 * RESOLUTION_SCALE / 10,
+            };
+            let (r, g, b) = m.color;
+            Circle::new(m.pos, radius, RGBColor(r, g, b).mix(m.opacity).filled())
           }))
           .map_err(|e| InterpreterError::EvaluationError(format!("Plot: {e}")))?;
 
@@ -9810,6 +9862,8 @@ pub(crate) fn build_plot_source(
     legends: Vec::new(),
     legend_positions: Vec::new(),
     axes_layout: crate::syntax::AxesLayout::Plot,
+    mesh_marks: Vec::new(),
+    mesh_baked: false,
   }
 }
 
@@ -9966,9 +10020,22 @@ pub(crate) fn collapse_style_for_single_series(
 pub(crate) fn color_function_rgb(
   cf: &Expr,
   scaling: (bool, bool),
+  point: (f64, f64),
+  ranges: (f64, f64, f64, f64),
+) -> Option<(u8, u8, u8)> {
+  let c = color_function_color(cf, scaling, point, ranges)?;
+  let ch = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+  Some((ch(c.r), ch(c.g), ch(c.b)))
+}
+
+/// The color `ColorFunction -> cf` assigns at `(x, y)` at full precision
+/// (with its opacity as alpha); see [`color_function_rgb`].
+pub(crate) fn color_function_color(
+  cf: &Expr,
+  scaling: (bool, bool),
   (x, y): (f64, f64),
   (x_min, x_max, y_min, y_max): (f64, f64, f64, f64),
-) -> Option<(u8, u8, u8)> {
+) -> Option<crate::functions::graphics::Color> {
   let scale = |v: f64, lo: f64, hi: f64| {
     if hi > lo { (v - lo) / (hi - lo) } else { 0.0 }
   };
@@ -9987,8 +10054,12 @@ pub(crate) fn color_function_rgb(
     } else {
       scale(x, x_min, x_max)
     };
-    return Some(crate::functions::field_plot::apply_named_color_function(
-      &name, t,
+    let (r, g, b) =
+      crate::functions::field_plot::apply_named_color_function(&name, t);
+    return Some(crate::functions::graphics::Color::new(
+      f64::from(r) / 255.0,
+      f64::from(g) / 255.0,
+      f64::from(b) / 255.0,
     ));
   }
   let mut args = vec![Expr::Real(ax)];
@@ -10009,11 +10080,9 @@ pub(crate) fn color_function_rgb(
     func: Box::new(cf.clone()),
     args,
   };
-  let c = evaluate_expr_to_expr(&call).ok().and_then(|r| {
-    crate::functions::graphics::parse_color_function_result(&r)
-  })?;
-  let ch = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-  Some((ch(c.r), ch(c.g), ch(c.b)))
+  evaluate_expr_to_expr(&call)
+    .ok()
+    .and_then(|r| crate::functions::graphics::parse_color_function_result(&r))
 }
 
 /// Per-point colors for a scatter series drawn with `ColorFunction -> f` in
@@ -10632,7 +10701,52 @@ pub(crate) fn line_legend_plot_source(
     legends: Vec::new(),
     legend_positions: Vec::new(),
     axes_layout: crate::syntax::AxesLayout::default(),
+    mesh_marks: Vec::new(),
+    mesh_baked: false,
   })
+}
+
+thread_local! {
+  /// The mesh points of the latest curve rendering, collected while
+  /// [`plot_source_mesh_marks`] asks for them.
+  static MESH_MARK_SINK: std::cell::RefCell<Option<Vec<crate::syntax::MeshMark>>> =
+    const { std::cell::RefCell::new(None) };
+}
+
+fn record_mesh_marks(marks: &[crate::syntax::MeshMark]) {
+  MESH_MARK_SINK.with(|sink| {
+    if let Some(sink) = sink.borrow_mut().as_mut() {
+      sink.clear();
+      sink.extend_from_slice(marks);
+    }
+  });
+}
+
+/// The mesh points a plot draws, in data coordinates — the `Point`
+/// primitives its Wolfram graphic carries — found by rendering it once.
+/// A `Show` result already keeps them.
+pub(crate) fn plot_source_mesh_marks(
+  source: &crate::syntax::PlotSource,
+) -> Vec<crate::syntax::MeshMark> {
+  if source.mesh_baked {
+    return source.mesh_marks.clone();
+  }
+  let has_mesh = source.options.iter().any(|o| {
+    matches!(
+      crate::functions::graphics::option_name_value(o),
+      Some(("Mesh", _))
+    )
+  });
+  if !has_mesh {
+    return Vec::new();
+  }
+  let previous = MESH_MARK_SINK.with(|sink| sink.replace(Some(Vec::new())));
+  let rendered = render_merged_plot_source(source);
+  let marks = MESH_MARK_SINK.with(|sink| sink.replace(previous));
+  if rendered.is_err() {
+    return Vec::new();
+  }
+  marks.unwrap_or_default()
 }
 
 /// Render a merged `PlotSource` (from `Show`).
@@ -10725,6 +10839,10 @@ pub(crate) fn render_merged_plot_source(
 
   if drawn.iter().any(|s| !s.labels.is_empty()) {
     opts.point_labels = drawn.iter().map(|s| s.labels.clone()).collect();
+  }
+  if source.mesh_baked {
+    opts.mesh_baked = true;
+    opts.mesh_marks.clone_from(&source.mesh_marks);
   }
   // `Mesh -> Full` marks each curve's initial sampling grid, not its
   // refined points.
@@ -15027,6 +15145,8 @@ pub(crate) fn histogram_plot_source(
     legends: Vec::new(),
     legend_positions: Vec::new(),
     axes_layout: crate::syntax::AxesLayout::Chart,
+    mesh_marks: Vec::new(),
+    mesh_baked: false,
   })
 }
 
@@ -15696,8 +15816,9 @@ impl FrameEdgeTicks {
 /// as `None | All | Automatic`, `{{l, r}, {b, t}}`, `{b, l, t, r}` or
 /// `{xspec, yspec}` — the last gives the bottom and top edge `xspec` and
 /// the left and right one `yspec`. `Automatic` labels the bottom and left
-/// edge and only marks the top and right one; `True` labels the bottom and
-/// left edge and draws nothing on the top and right one; `All` labels any
+/// edge and only marks the top and right one; a lone `True` labels the
+/// bottom and left edge and draws nothing on the top and right one, while
+/// `True` as an `xspec` / `yspec` also marks the far edge; `All` labels any
 /// edge.
 pub(crate) fn parse_frame_ticks(value: &Expr) -> [FrameEdgeTicks; 4] {
   let one = |e: &Expr, labeled: bool| match e {
@@ -15743,11 +15864,16 @@ pub(crate) fn parse_frame_ticks(value: &Expr) -> [FrameEdgeTicks; 4] {
         _ => FrameEdgeTicks::defaults(),
       }
     }
-    // `{xspec, yspec}`: an explicit list labels its own edge only.
+    // `{xspec, yspec}`: an explicit list labels its own edge only, and
+    // `True` labels the near edge and repeats its marks on the far one
+    // (`{True, False}` marks the top edge as well as the bottom one).
     Expr::List(items) if items.len() == 2 => {
-      let far = |e: &Expr| match one(e, false) {
-        FrameEdgeTicks::Explicit(_) => FrameEdgeTicks::Marks,
-        other => other,
+      let far = |e: &Expr| match e {
+        Expr::Identifier(v) if v == "True" => FrameEdgeTicks::Marks,
+        _ => match one(e, false) {
+          FrameEdgeTicks::Explicit(_) => FrameEdgeTicks::Marks,
+          other => other,
+        },
       };
       [
         one(&items[0], true),
@@ -18068,6 +18194,18 @@ pub(crate) fn parse_plot_range(
   (None, None)
 }
 
+/// The evaluated `PlotRange` of a function/list plot with a one-element
+/// list `{spec}` unwrapped to `spec`: `PlotRange -> {{-30, 30}}` bounds the
+/// vertical axis exactly like `PlotRange -> {-30, 30}` (verified against
+/// the stored snapshots of a FrontEnd-rendered Laguerre polynomial plot).
+pub(crate) fn series_plot_range_spec(value: &Expr) -> Expr {
+  let val = evaluate_expr_to_expr(value).unwrap_or_else(|_| value.clone());
+  match &val {
+    Expr::List(items) if items.len() == 1 => items[0].clone(),
+    _ => val,
+  }
+}
+
 /// `PlotRange` for the function/list plots (`Plot`, `ListPlot`, charts, ...).
 /// Unlike graphics primitives, where a bare number `r` is a square window,
 /// the sampled x domain of a plot stays as is and `r` bounds only the
@@ -18075,6 +18213,7 @@ pub(crate) fn parse_plot_range(
 pub(crate) fn parse_series_plot_range(
   value: &Expr,
 ) -> (Option<(f64, f64)>, Option<(f64, f64)>) {
+  let value = &series_plot_range_spec(value);
   let (x, y) = parse_plot_range(value);
   let val = evaluate_expr_to_expr(value).unwrap_or_else(|_| value.clone());
   if try_eval_to_f64(&val).is_some_and(|r| r > 0.0) {
@@ -19695,6 +19834,7 @@ pub(crate) fn apply_common_plot_option(
       plot_opts.grid_lines_style = parse_grid_lines_style(replacement);
     }
     "PlotRange" => {
+      let replacement = &series_plot_range_spec(replacement);
       let (rx, ry) = parse_series_plot_range(replacement);
       overrides.x = rx;
       overrides.y = ry;

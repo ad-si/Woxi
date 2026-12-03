@@ -14956,6 +14956,38 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
     assert!(wrapped, "the rate-paced sweep must loop back to the start");
   }
 
+  /// A Trigger without a step sweeps continuously across its range in
+  /// `DefaultDuration` seconds (5 by default), not one unit per tick. Regression: a `{{phi, 0, "run"}, 0, 2 Pi, Trigger}` rotation
+  /// jumped a whole radian every tick.
+  #[test]
+  fn stepless_trigger_sweeps_continuously() {
+    let tick = manipulate::ANIM_INTERVAL_MS as f64 / 1000.0;
+    let run = |code: &str, ticks: usize| {
+      let expr = woxi::interpret_to_expr(code).unwrap();
+      let mut state = manipulate::ManipulateState::from_expr(&expr).unwrap();
+      for _ in 0..ticks {
+        state.advance_animation();
+      }
+      animated_value(&state, "phi")
+    };
+    let stepless = "Manipulate[Sin[phi], {{phi, 0, \"run\"}, 0, 2 Pi, Trigger, \
+       AnimationRepetitions -> Infinity}]";
+    let rate = 2.0 * std::f64::consts::PI / 5.0;
+    assert!((run(stepless, 1) - rate * tick).abs() < 1e-12);
+    assert!((run(stepless, 3) - 3.0 * rate * tick).abs() < 1e-12);
+    // `DefaultDuration -> d` covers the whole range in `d` seconds.
+    let timed = "Manipulate[phi, {{phi, 0}, 0, 8, Trigger, \
+                 DefaultDuration -> 2}]";
+    assert!((run(timed, 2) - 2.0 * 4.0 * tick).abs() < 1e-12);
+    // An explicit `AnimationRate` still wins.
+    let rated = "Manipulate[phi, {{phi, 0}, 0, 8, Trigger, \
+                 AnimationRate -> 0.5}]";
+    assert!((run(rated, 2) - 2.0 * 0.5 * tick).abs() < 1e-12);
+    // An explicit step keeps stepping by it each tick.
+    let stepped = "Manipulate[phi, {{phi, 0}, 0, 8, 0.25, Trigger}]";
+    assert!((run(stepped, 2) - 0.5).abs() < 1e-12);
+  }
+
   /// The current value of the animated (Trigger or continuous) control.
   fn animated_value(s: &manipulate::ManipulateState, name: &str) -> f64 {
     s.controls
@@ -17819,6 +17851,57 @@ Cell[BoxData[
   /// choices in 3D (its list was resolved once, at build time), and the
   /// twenty-entry color list became a dropdown because nothing carried
   /// the `ControlType -> Slider` request through to the widget.
+  /// A list domain with a Manipulator-only `Appearance` (`"Labeled"` or
+  /// `"Open"`) and no `ControlType` is drawn by Wolfram as a stepping
+  /// slider with its value readout, not as the SetterBar or PopupMenu the
+  /// choice count would otherwise pick. Regression: such a control (here a
+  /// range that depends on two other controls) became a dropdown.
+  #[test]
+  fn labeled_appearance_turns_a_choice_list_into_a_slider() {
+    let code = "Manipulate[{m, n, k, w}, \
+      Row[{Control[{{m, 4, \"m\"}, Range[2, 9]}], \
+        Control[{{n, 3, \"n\"}, Range[2, 6]}], \
+        Control[{{k, m n - 1, \"k\"}, Range[1, m n], \
+          Appearance -> \"Labeled\"}]}], \
+      {{w, 2}, {1, 2, 3}, Appearance -> {\"Open\"}}]";
+    let state = instantiate_stored_manipulate(code, "")
+      .expect("the Manipulate must build a widget");
+    assert!(state.error.is_none(), "body: {:?}", state.error);
+    let discrete = |idx: usize| match &state.controls[idx] {
+      manipulate::ControlState::Discrete {
+        name,
+        values,
+        current_index,
+        slider,
+        popup,
+        ..
+      } => (
+        name.clone(),
+        values.len(),
+        values[*current_index].clone(),
+        *slider,
+        *popup,
+      ),
+      other => panic!("expected a discrete control, got {other:?}"),
+    };
+    let sliders: Vec<_> = (0..state.controls.len())
+      .filter_map(|i| match &state.controls[i] {
+        manipulate::ControlState::Discrete { .. } => Some(discrete(i)),
+        _ => None,
+      })
+      .collect();
+    assert_eq!(
+      sliders,
+      vec![
+        ("m".to_string(), 8, "4".to_string(), false, false),
+        ("n".to_string(), 5, "3".to_string(), false, false),
+        ("k".to_string(), 12, "11".to_string(), true, false),
+        ("w".to_string(), 3, "2".to_string(), true, false),
+      ],
+      "only the Labeled/Open lists become sliders"
+    );
+  }
+
   #[test]
   fn nested_disks_manipulate_follows_its_dependent_controls() {
     woxi::interpret(

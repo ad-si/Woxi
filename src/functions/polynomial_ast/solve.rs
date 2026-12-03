@@ -1041,7 +1041,56 @@ fn nsolve_ast_unpolished(args: &[Expr]) -> Result<Expr, InterpreterError> {
   } else {
     numerized
   };
-  Ok(sort_nsolve_solutions(filtered))
+  Ok(sort_inexact_radical_roots(
+    args,
+    sort_nsolve_solutions(filtered),
+  ))
+}
+
+/// Order the real roots of a single machine-number equation in radicals of
+/// its one unknown descending, as wolframscript does: such an equation goes
+/// down its numeric polynomial-system path (the radicals become further
+/// unknowns), which lists the roots descending like any system (see
+/// [`sort_nsolve_solutions`]). With exact numbers the roots stay ascending.
+/// (Ground truth: the stored snapshots of a Demonstration that takes `First`
+/// of the positive roots and draws the larger one; and
+/// `NSolve[y^2 + 1/Sqrt[2] == 1/Sqrt[1 + y^2], y]`, which lists the positive
+/// root first.)
+fn sort_inexact_radical_roots(args: &[Expr], sorted: Expr) -> Expr {
+  let (Some(eq), Some(Expr::Identifier(var))) = (args.first(), args.get(1))
+  else {
+    return sorted;
+  };
+  if matches!(eq, Expr::List(_))
+    || !crate::functions::math_ast::contains_inexact_real(eq)
+    || radical_index_anywhere(eq, var).is_none()
+  {
+    return sorted;
+  }
+  let Expr::List(items) = &sorted else {
+    return sorted;
+  };
+  let all_real = items.iter().all(|item| {
+    matches!(item, Expr::List(rules) if matches!(rules.as_slice(),
+      [Expr::Rule { replacement, .. }] if matches!(replacement.as_ref(), Expr::Real(_))))
+  });
+  if !all_real {
+    return sorted;
+  }
+  Expr::List(items.iter().rev().cloned().collect())
+}
+
+/// Some square root (or other radical) of an expression in `var` inside
+/// `expr`, as its radicand.
+fn radical_index_anywhere(expr: &Expr, var: &str) -> Option<Expr> {
+  if let Some((p, _)) = as_half_power(expr)
+    && !is_constant_wrt(p, var)
+  {
+    return Some(p.clone());
+  }
+  crate::syntax::expr_children(expr)
+    .into_iter()
+    .find_map(|child| radical_index_anywhere(child, var))
 }
 
 /// `args` with its single equation numericized, when that equation is an
@@ -1716,14 +1765,15 @@ fn try_nsolve_quadratic(
   }
 
   // Extract f64 coefficients
+  // Every term has to be a numeric multiple of a power of the unknown: a
+  // term such as `Sqrt[1. + r^2]` matches no power and would otherwise be
+  // dropped silently, solving a different equation.
   let mut coeffs_f64 = [0.0f64; 3];
-  for d in 0..=2 {
-    for term in &terms {
-      if let Some(c) = extract_coefficient_of_power(term, &var, d as i128) {
-        let val = try_eval_to_f64(&simplify(c))?;
-        coeffs_f64[d] += val;
-      }
-    }
+  for term in &terms {
+    let (d, c) = (0..=2usize).find_map(|d| {
+      extract_coefficient_of_power(term, &var, d as i128).map(|c| (d, c))
+    })?;
+    coeffs_f64[d] += try_eval_to_f64(&simplify(c))?;
   }
 
   let make_rule = |val: Expr| -> Expr {
@@ -12995,8 +13045,10 @@ fn try_solve_radical_equation(
     ))
     .ok()
   };
-  let cleared =
-    expand_and_combine(&minus2(raise(&terms[isolated])?, raise(&rest)?));
+  let cleared = drop_machine_cancellation_terms(
+    expand_and_combine(&minus2(raise(&terms[isolated])?, raise(&rest)?)),
+    var,
+  );
   // Raising has to leave fewer roots behind than it found, or the equation
   // would come straight back here and never settle.
   let left_over = collect_additive_terms(&cleared)
@@ -13021,6 +13073,50 @@ fn try_solve_radical_equation(
     return None;
   }
   Some(keep_solutions_satisfying(Ok(solved), equation, var))
+}
+
+/// `expr` (an expanded sum) without the machine-number power terms of `var`
+/// that are nothing but round-off: raising a sum with machine coefficients
+/// to clear a radical cancels terms that should vanish exactly (two equal
+/// `r^2` coefficients), and the residue (`1.3*^-15 r^3`) raises the degree,
+/// adding a spurious huge root and losing the real ones. A power term whose
+/// machine coefficient is below `1e-12` of the largest one is dropped; exact
+/// coefficients and terms not of the form `c var^k` are always kept.
+fn drop_machine_cancellation_terms(expr: Expr, var: &str) -> Expr {
+  if !crate::functions::math_ast::contains_inexact_real(&expr) {
+    return expr;
+  }
+  let terms = collect_additive_terms(&expr);
+  let magnitudes: Vec<Option<f64>> = terms
+    .iter()
+    .map(|term| {
+      let (power, coeff) = term_var_power_and_coeff(term, var);
+      if power < 0 || !is_constant_wrt(&coeff, var) {
+        return None;
+      }
+      try_eval_to_f64(&coeff).map(f64::abs)
+    })
+    .collect();
+  let largest = magnitudes.iter().flatten().copied().fold(0.0, f64::max);
+  if largest == 0.0 || !largest.is_finite() {
+    return expr;
+  }
+  let kept: Vec<Expr> = terms
+    .iter()
+    .zip(&magnitudes)
+    .filter(|(term, magnitude)| {
+      !matches!(magnitude, Some(m) if *m < 1e-12 * largest
+        && crate::functions::math_ast::contains_inexact_real(term))
+    })
+    .map(|(term, _)| term.clone())
+    .collect();
+  if kept.len() == terms.len() {
+    return expr;
+  }
+  if kept.is_empty() {
+    return Expr::Integer(0);
+  }
+  expand_and_combine(&build_sum(kept))
 }
 
 /// `p^(n/2)` with odd `n`, in any of its spellings, as `(p, n)`.
