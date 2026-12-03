@@ -21507,6 +21507,18 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
   );
   // Endpoint classification does not itself sample the quadrature or fire its
   // monitor. All finite waypoints share one adaptive error queue.
+  // A sample for the divergence checks below. Like the endpoint
+  // classification, it does not count as a quadrature point or fire the
+  // evaluation monitor.
+  let probe = |x: f64| -> Option<f64> {
+    let expression =
+      crate::syntax::substitute_variable(integrand, &var_name, &Expr::Real(x));
+    crate::with_messages_dropped(&["Power::infy", "Infinity::indet"], || {
+      crate::evaluator::evaluate_expr_to_expr(&expression)
+    })
+    .ok()
+    .and_then(|value| crate::functions::math_ast::try_eval_to_f64(&value))
+  };
   let singular = |x: f64| {
     let expression =
       crate::syntax::substitute_variable(integrand, &var_name, &Expr::Real(x));
@@ -21556,9 +21568,10 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
         continue;
       }
       let sides = [(i > 0, -1.0), (i < last, 1.0)];
-      if sides.iter().any(|&(inside, side)| {
-        inside && endpoint_diverges(&eval_at, point, side)
-      }) {
+      if sides
+        .iter()
+        .any(|&(inside, side)| inside && endpoint_diverges(&probe, point, side))
+      {
         shortfalls.borrow_mut().push(GkOutcome {
           value: total,
           error: total.abs(),
@@ -21767,7 +21780,7 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
             (b_inf, hi, 1.0),
           ]
           .into_iter()
-          .find(|(inf, _, sign)| *inf && tail_diverges(&eval_at, *sign));
+          .find(|(inf, _, sign)| *inf && tail_diverges(&probe, *sign));
           match divergent_end {
             Some((_, t, _)) => accept(
               GkOutcome {
