@@ -55862,6 +55862,12 @@ pub enum ManipulateControl {
     /// The buttons `AppearanceElements` asks for, in order (empty for the
     /// default look).
     elements: Vec<TriggerElement>,
+    /// The units per second the sweep moves at when the spec sets no
+    /// `AnimationRate`: Wolfram runs a Trigger from `min` to `max` over its
+    /// `DefaultDuration` (5 seconds unless set). `None` steps once per
+    /// tick — a sweep with an explicit step and no `DefaultDuration`, or
+    /// one with an infinite end.
+    default_rate: Option<f64>,
     label: String,
     label_runs: Vec<LabelRun>,
   },
@@ -58392,7 +58398,10 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
           animated = true;
           animation_running = running;
           animation_var = Some(c.name().to_string());
-          animation_rate = control_spec_animation_rate(&spec);
+          animation_rate = control_spec_animation_rate(&spec).or(match &c {
+            ManipulateControl::Trigger { default_rate, .. } => *default_rate,
+            _ => None,
+          });
           animation_rate_code = control_spec_animation_rate_code(&spec);
           animation_direction =
             control_spec_animation_direction(&spec).unwrap_or_default();
@@ -69795,8 +69804,30 @@ fn parse_manipulate_control(
       .get(2)
       .and_then(|e| eval_manipulate_bound(e))
       .map(|(v, _)| v)
-      .filter(|v| v.is_finite() && *v != 0.0)
-      .unwrap_or(1.0);
+      .filter(|v| v.is_finite() && *v != 0.0);
+    // Without an `AnimationRate`, Wolfram sweeps a finite Trigger over its
+    // `DefaultDuration` (5 seconds by default), so a stepless Trigger
+    // moves smoothly rather than a whole unit per tick. An explicit step
+    // keeps stepping once per tick unless a duration is given too.
+    let default_duration = items.iter().find_map(|it| match it {
+      Expr::Rule {
+        pattern,
+        replacement,
+      }
+      | Expr::RuleDelayed {
+        pattern,
+        replacement,
+      } if matches!(pattern.as_ref(), Expr::Identifier(s) if s == "DefaultDuration") => {
+        crate::functions::math_ast::try_eval_to_f64(replacement)
+          .filter(|d| d.is_finite() && *d > 0.0)
+      }
+      _ => None,
+    });
+    let default_rate = default_duration
+      .or(step.is_none().then_some(5.0))
+      .filter(|_| min.is_finite() && max.is_finite() && min != max)
+      .map(|duration| (max - min).abs() / duration);
+    let step = step.unwrap_or(1.0);
     let initial = explicit_initial
       .as_ref()
       .and_then(crate::functions::math_ast::try_eval_to_f64)
@@ -69846,6 +69877,7 @@ fn parse_manipulate_control(
         running,
         repetitions,
         elements: trigger_appearance_elements(items),
+        default_rate,
         label,
         label_runs,
       },
@@ -72531,6 +72563,7 @@ pub fn manipulate_spec_to_json(spec: &ManipulateSpec) -> String {
         running,
         repetitions,
         elements: _,
+        default_rate: _,
         label,
         label_runs,
       } => {
