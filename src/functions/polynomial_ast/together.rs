@@ -1795,6 +1795,48 @@ fn together_expr_preprocess(expr: &Expr) -> Expr {
   }
 }
 
+/// Whether a summand of the sum `expr` is itself a sum, possibly negated
+/// or under a numeric coefficient (`-(1 + x) + (1 + x)`), as preprocessing
+/// leaves it when a fraction cancels down to a polynomial.
+fn has_nested_sum_term(expr: &Expr) -> bool {
+  let summands: Vec<&Expr> = match expr {
+    Expr::FunctionCall { name, args } if name == "Plus" => {
+      args.iter().collect()
+    }
+    Expr::BinaryOp {
+      op: BinaryOperator::Plus | BinaryOperator::Minus,
+      left,
+      right,
+    } => vec![left.as_ref(), right.as_ref()],
+    _ => return false,
+  };
+  let is_bare_sum = |e: &Expr| {
+    matches!(e, Expr::FunctionCall { name, .. } if name == "Plus")
+      || matches!(
+        e,
+        Expr::BinaryOp {
+          op: BinaryOperator::Plus | BinaryOperator::Minus,
+          ..
+        }
+      )
+  };
+  summands.into_iter().any(|t| {
+    if is_bare_sum(t) {
+      return true;
+    }
+    if let Expr::UnaryOp { operand, .. } = t {
+      return is_bare_sum(operand);
+    }
+    let factors = flatten_times_args(std::slice::from_ref(t));
+    factors.len() == 2
+      && factors.iter().any(|f| {
+        matches!(f, Expr::Integer(_))
+          || matches!(f, Expr::FunctionCall { name, .. } if name == "Rational")
+      })
+      && factors.iter().any(is_bare_sum)
+  })
+}
+
 /// `(p/q)^n` for an integer `n` and a base Together combined into the
 /// fraction `p/q`, as the single fraction `p^n/q^n` (`q^|n|/p^|n|` for a
 /// negative `n`), so that the surrounding sum sees its denominator:
@@ -1861,18 +1903,28 @@ fn merge_numeric_factors(factors: &[Expr]) -> Expr {
     matches!(e, Expr::Integer(_) | Expr::Real(_))
       || matches!(e, Expr::FunctionCall { name, .. } if name == "Rational")
   };
+  // A lone factor is the product itself: `Times[1 + x]` would be a
+  // one-argument product that the surrounding sum never combines with
+  // `-(1 + x)` (`Together[(2 + 2 x)/2 - (1 + x)]` must be 0).
+  let product_of = |mut factors: Vec<Expr>| {
+    if factors.len() == 1 {
+      factors.remove(0)
+    } else {
+      times(factors)
+    }
+  };
   let (numbers, rest): (Vec<Expr>, Vec<Expr>) =
     flat.into_iter().partition(is_number);
   if numbers.len() < 2 {
-    return times(numbers.into_iter().chain(rest).collect());
+    return product_of(numbers.into_iter().chain(rest).collect());
   }
   let product =
     crate::evaluator::evaluate_expr_to_expr(&times(numbers.clone()))
       .unwrap_or_else(|_| times(numbers));
   if matches!(&product, Expr::Integer(1)) && !rest.is_empty() {
-    return times(rest);
+    return product_of(rest);
   }
-  times(std::iter::once(product).chain(rest).collect())
+  product_of(std::iter::once(product).chain(rest).collect())
 }
 
 /// Build a Divide expression, collapsing trivial cases.
@@ -2363,6 +2415,16 @@ pub fn together_expr(expr: &Expr) -> Expr {
     // content out of a plain sum: Together[2 - 4x - 4x^2] →
     // -2*(-1 + 2x + 2x^2), Together[2 Sin[x] + 4 Sin[y]] →
     // 2*(Sin[x] + 2*Sin[y]).
+    //
+    // A summand that canceled down to a bare sum (`(2 + 2 x)/2` is
+    // `1 + x`) leaves the sum nested; it flattens and its terms combine
+    // like any other: Together[(-2 - 2 x)/2 + (2 + 2 x)/2] is 0.
+    if has_nested_sum_term(&expr_rec)
+      && let Ok(flat) = crate::evaluator::evaluate_expr_to_expr(&expr_rec)
+    {
+      let flat_terms = collect_additive_terms(&flat);
+      return super::factor::factor_terms_numeric(&flat, &flat_terms);
+    }
     return super::factor::factor_terms_numeric(&expr_rec, &terms);
   }
 
