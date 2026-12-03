@@ -17738,8 +17738,23 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         && shortest > 0.0
         && longest > PINNED_BOX_MAX_SIDE_RATIO * shortest
     });
-  let explicitly_framed = (plot_range.is_some() && !elongated_pinned_range)
-    || (explicit_view_point && !elongated_automatic_range);
+  // An unboxed scene seen from an explicit, finite but distant
+  // `ViewPoint` (see `DISTANT_VIEW_POINT`), from where the view is nearly a
+  // parallel projection, keeps the outline fit even when its range is
+  // pinned and it sits in a `Manipulate` frame: Wolfram's snapshot of a
+  // Demonstration's unboxed radiation pattern pinned to a 5.2 × 5.2 × 5.2
+  // `PlotRange` at `ImageSize -> {450, 400}`, seen from
+  // `ViewPoint -> {0, -5, 5}` (7.07 away), draws the pinned cube's outline
+  // 400 px tall, as the outline fit does (sphere framing would draw it
+  // about 325 px tall).
+  let distant_unboxed_view = explicit_view_point
+    && !view_point_at_infinity
+    && !show_box
+    && view_distance.is_finite()
+    && view_distance >= DISTANT_VIEW_POINT;
+  let explicitly_framed = !distant_unboxed_view
+    && ((plot_range.is_some() && !elongated_pinned_range)
+      || (explicit_view_point && !elongated_automatic_range));
   let automatic_sphere = !spherical_region
     && !spherical_region_off
     && !OUTLINE_FIT_CELL.get()

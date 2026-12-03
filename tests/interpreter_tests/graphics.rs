@@ -89635,3 +89635,58 @@ fn plot_label_negates_a_product_led_by_a_sum_as_a_whole() {
     "{svg}"
   );
 }
+
+/// Regression: an unboxed `Graphics3D` pinned to a cube-shaped `PlotRange`
+/// at `ImageSize -> {450, 400}` and seen from the distant
+/// `ViewPoint -> {0, -5, 5}` (7.07 box sides away) fits the outline of its
+/// box to the picture, also inside a `Manipulate` frame: Wolfram's snapshot
+/// of a Demonstration's radiation pattern drawn this way spans the whole
+/// 400 px height with the pinned cube. Woxi framed it by the sphere around
+/// the box, drawing it only about 0.8× as large.
+#[test]
+fn unboxed_pinned_scene_from_a_distant_view_point_fits_its_outline() {
+  let svg = |view_point: &str, extra: &str| {
+    woxi::interpret(&format!(
+      "ExportString[Graphics3D[{{Sphere[{{0, 0, 0}}, 1], \
+       Line[{{{{-2, 0, 0}}, {{2, 0, 0}}}}]}}, \
+       PlotRange -> {{{{-2.6, 2.6}}, {{-2.6, 2.6}}, {{-2.6, 2.6}}}}, \
+       ViewPoint -> {view_point}, ImageSize -> {{450, 400}}{extra}], \"SVG\"]"
+    ))
+    .unwrap()
+  };
+  for framed in [false, true] {
+    let draw = |view_point: &str, extra: &str| {
+      if framed {
+        woxi::with_manipulate_frame(|| svg(view_point, extra))
+      } else {
+        svg(view_point, extra)
+      }
+    };
+    let distant = "{0, -5, 5}";
+    let automatic = draw(distant, ", Boxed -> False");
+    assert_eq!(
+      automatic,
+      draw(distant, ", Boxed -> False, SphericalRegion -> False"),
+      "framed: {framed}"
+    );
+    assert_ne!(
+      automatic,
+      draw(distant, ", Boxed -> False, SphericalRegion -> True"),
+      "framed: {framed}"
+    );
+    // A nearby camera keeps the sphere framing of a pinned unboxed scene.
+    let near = "{1.3, -2.4, 2}";
+    assert_eq!(
+      draw(near, ", Boxed -> False"),
+      draw(near, ", Boxed -> False, SphericalRegion -> True"),
+      "framed: {framed}"
+    );
+  }
+  // A boxed scene in a `Manipulate` frame stays sphere-framed, so its
+  // scale holds as the view turns.
+  let boxed = woxi::with_manipulate_frame(|| svg("{0, -5, 5}", ""));
+  let boxed_sphere = woxi::with_manipulate_frame(|| {
+    svg("{0, -5, 5}", ", SphericalRegion -> True")
+  });
+  assert_eq!(boxed, boxed_sphere);
+}
