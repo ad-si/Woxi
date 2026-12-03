@@ -89635,3 +89635,64 @@ fn plot_label_negates_a_product_led_by_a_sum_as_a_whole() {
     "{svg}"
   );
 }
+
+/// A formula under `NumberForm` in a graphic's `Text` is typeset in
+/// TraditionalForm, the graphic's `FormatType`: its terms in descending
+/// order and the numbers as the form writes them.
+#[test]
+fn graphics_text_number_formatted_formula_in_traditional_order() {
+  let svg =
+    export_svg("Graphics[Text[NumberForm[1.5 + 2.25 x, {10, 3}], {0, 0}]]");
+  assert!(
+    svg
+      .contains("2.250\u{2009}<tspan font-style=\"italic\">x</tspan> + 1.500<"),
+    "{svg}"
+  );
+  let svg =
+    export_svg("Graphics[Text[NumberForm[-7.25 + 3.5 y, {10, 2}], {0, 0}]]");
+  assert!(
+    svg.contains("3.50\u{2009}<tspan font-style=\"italic\">y</tspan> - 7.25<"),
+    "{svg}"
+  );
+}
+
+/// A formula with a styled symbol in a graphic's `Text` is typeset in
+/// TraditionalForm too, the styled symbol keeping its style.
+#[test]
+fn graphics_text_formula_with_styled_symbol_in_traditional_order() {
+  let svg =
+    export_svg("Graphics[Text[1.5 + 2.25 Style[\"x\", Italic], {0, 0}]]");
+  assert!(
+    svg.contains("2.25\u{2009}<tspan font-style=\"italic\">x</tspan> + 1.5<"),
+    "{svg}"
+  );
+}
+
+/// Among the options given to `Show` the first setting of a name is the one
+/// in force, also for a graphic held in a variable or a plot.
+#[test]
+fn show_keeps_the_first_of_repeated_options() {
+  assert_eq!(
+    interpret(
+      "g = Graphics3D[Point[{0, 0, 0}]]; \
+       Options[Show[g, Boxed -> True, Axes -> True, Boxed -> False], Boxed]"
+    )
+    .unwrap(),
+    "{Boxed -> True}"
+  );
+  assert_eq!(
+    interpret(
+      "g = Graphics3D[Point[{0, 0, 0}]]; \
+       Options[Show[g, Boxed -> False, Boxed -> True], Boxed]"
+    )
+    .unwrap(),
+    "{Boxed -> False}"
+  );
+  assert_eq!(
+    interpret(
+      "Options[Show[Plot[x, {x, 0, 1}], Frame -> True, Frame -> False], Frame]"
+    )
+    .unwrap(),
+    "{Frame -> True}"
+  );
+}

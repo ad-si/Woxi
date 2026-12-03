@@ -17975,7 +17975,68 @@ fn traditional_text_runs(content: &Expr) -> Option<Vec<LabelRun>> {
       &crate::evaluator::dispatch::complex_and_special::
         expr_to_box_form_traditional(content),
     ),
+    // A formula under a number-display form (`NumberForm[1.5 + 2.25 x,
+    // {10, 3}]`), or one with styled symbols in it (`1.5 + 2.25 Style["x",
+    // Italic]`), is typeset in TraditionalForm all the same: its terms in
+    // TraditionalForm's order (`2.250 x + 1.500`), the numbers as the form
+    // writes them.
+    _ if is_styled_or_number_formatted_formula(content) => {
+      traditional_box_runs(
+        &crate::evaluator::dispatch::complex_and_special::
+          expr_to_box_form_traditional(content),
+      )
+    }
     _ => None,
+  }
+}
+
+/// Whether `expr` is a formula (a `Plus`, `Times` or `Power`) that a
+/// graphic's TraditionalForm typesets although it is no plain mathematical
+/// label: one under a number-display form (`NumberForm[a + b x, n]`), or one
+/// whose symbols carry a `Style` (`a + b Style["x", Italic]`).
+fn is_styled_or_number_formatted_formula(expr: &Expr) -> bool {
+  fn formula_part(e: &Expr) -> bool {
+    match e {
+      Expr::Integer(_)
+      | Expr::BigInteger(_)
+      | Expr::Real(_)
+      | Expr::Identifier(_)
+      | Expr::String(_) => true,
+      Expr::FunctionCall { name, args } if name == "Style" => {
+        !args.is_empty() && formula_part(&args[0])
+      }
+      _ => is_formula(e) || is_traditional_math_label(e),
+    }
+  }
+  fn is_formula(e: &Expr) -> bool {
+    match e {
+      Expr::FunctionCall { name, args }
+        if matches!(name.as_str(), "Plus" | "Times" | "Power")
+          && args.len() >= 2 =>
+      {
+        args.iter().all(formula_part)
+      }
+      _ => false,
+    }
+  }
+  fn has_style(e: &Expr) -> bool {
+    matches!(e, Expr::FunctionCall { name, args }
+      if name == "Style" || args.iter().any(has_style))
+  }
+  match expr {
+    Expr::FunctionCall { name, args }
+      if matches!(
+        name.as_str(),
+        "NumberForm"
+          | "ScientificForm"
+          | "EngineeringForm"
+          | "AccountingForm"
+          | "PaddedForm"
+      ) && !args.is_empty() =>
+    {
+      is_formula(&args[0])
+    }
+    _ => is_formula(expr) && has_style(expr),
   }
 }
 
@@ -18079,8 +18140,13 @@ fn traditional_box_runs(boxes: &Expr) -> Option<Vec<LabelRun>> {
       })
     }
     Expr::FunctionCall { name, args }
-      if matches!(name.as_str(), "FormBox" | "TagBox") && !args.is_empty() =>
+      if matches!(
+        name.as_str(),
+        "FormBox" | "TagBox" | "InterpretationBox"
+      ) && !args.is_empty() =>
     {
+      // An `InterpretationBox[display, value]` (a number under
+      // `NumberForm`) shows its display boxes.
       traditional_box_runs(&args[0])
     }
     // `StyleBox[boxes, dirs…]` (a `Style["x", Italic]` inside the formula)
@@ -35125,6 +35191,8 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut only_graphic: Option<Expr> = None;
   let mut graphic_count = 0usize;
   let mut has_own_options = false;
+  // The names of the options given to `Show` itself, in order.
+  let mut own_option_names: Vec<String> = Vec::new();
 
   // `Show[{g1, g2, …}, opts…]` — flatten a leading List argument into
   // multiple graphics args (Wolfram convention; not Listable but accepts
@@ -35401,6 +35469,17 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       Expr::Rule { .. } | Expr::RuleDelayed { .. } => {
         has_own_options = true;
+        // Among the options given to `Show` itself the *first* setting of
+        // a name is the one in force, as for the options of a graphic
+        // (`Show[g, Boxed -> True, Boxed -> False]` keeps the box), so a
+        // repeated name is skipped instead of replacing the earlier one.
+        let name = option_name_value(expr_ref).map(|(n, _)| n.to_string());
+        if let Some(name) = name {
+          if own_option_names.contains(&name) {
+            continue;
+          }
+          own_option_names.push(name);
+        }
         if matches!(option_name_value(expr_ref), Some(("PlotRange", _))) {
           own_plot_range = Some(expr_ref.clone());
         }
