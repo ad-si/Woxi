@@ -19,6 +19,10 @@
 //! picture's mouse `EventHandler` at those graphics coordinates in turn; the
 //! variables (and, with `svg-out-dir`, the picture as
 //! `widget-<n>-mouse-<k>.svg`) are dumped after each press.
+//! Set `DRAG="p=1.5,2.5;q=9.5,2.5"` to drag the 2D control (e.g. a
+//! promoted `Locator`) bound to `p` to that point and release it, then `q`;
+//! the variables (and, with `svg-out-dir`, the picture as
+//! `widget-<n>-drag-<k>.svg`) are dumped after each release.
 //! Set `TICKS=40` to press play and advance the animation that many ticks;
 //! the control values (and, with `svg-out-dir`, the picture as
 //! `widget-<n>-ticks.svg`) are dumped afterwards.
@@ -389,6 +393,9 @@ fn main() {
       if let Ok(presses) = std::env::var("MOUSE") {
         press_mouse(&mut state, &presses, widget_count, svg_out_dir.as_deref());
       }
+      if let Ok(drags) = std::env::var("DRAG") {
+        drag_locators(&mut state, &drags, widget_count, svg_out_dir.as_deref());
+      }
       if let Some(ticks) = std::env::var("TICKS")
         .ok()
         .and_then(|t| t.parse::<usize>().ok())
@@ -603,6 +610,52 @@ fn click_pane(
 /// Press and release the pointer over the picture's mouse `EventHandler` at
 /// each `;`-separated `x,y` graphics coordinate of `presses`, dumping the
 /// variables after every press.
+/// Drag each `name=x,y` 2D control to its point and release it.
+fn drag_locators(
+  state: &mut manipulate::ManipulateState,
+  drags: &str,
+  widget: usize,
+  svg_out_dir: Option<&std::path::Path>,
+) {
+  for (k, drag) in drags.split(';').enumerate() {
+    let Some((name, point)) = drag.split_once('=') else {
+      continue;
+    };
+    let coords: Vec<f64> = point
+      .split(',')
+      .filter_map(|c| c.trim().parse::<f64>().ok())
+      .collect();
+    let Some(idx) = state.controls.iter().position(|c| {
+      c.name() == name.trim()
+        && matches!(c, manipulate::ControlState::Slider2D { .. })
+    }) else {
+      println!("drag {name}: no such 2D control");
+      continue;
+    };
+    if let [x, y] = coords[..] {
+      state.slider2d_change(idx, 0, x);
+      state.slider2d_change(idx, 1, y);
+    }
+    let ended = state.slider2d_release();
+    state.reevaluate();
+    println!("after drag {drag} (end function ran: {ended}):");
+    for (n, v) in &state.state {
+      println!("  {n} = {v}");
+    }
+    for c in &state.controls {
+      if c.name() == name.trim() {
+        println!("  {} = {}", c.name(), c.current_code());
+      }
+    }
+    if let (Some(dir), Some(svg)) = (svg_out_dir, state.current_svg()) {
+      std::fs::create_dir_all(dir).expect("create svg out dir");
+      let out = dir.join(format!("widget-{widget}-drag-{}.svg", k + 1));
+      std::fs::write(&out, svg).expect("write svg");
+      println!("wrote {}", out.display());
+    }
+  }
+}
+
 fn press_mouse(
   state: &mut manipulate::ManipulateState,
   presses: &str,

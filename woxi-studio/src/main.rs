@@ -415,6 +415,8 @@ enum Message {
   ManipulateDiscreteIndexChanged(usize, usize, usize),
   /// (cell_idx, ctrl_idx, axis 0=x/1=y, value)
   ManipulateSlider2DChanged(usize, usize, u8, f64),
+  /// A 2D control's slider was released, ending its drag. (cell_idx)
+  ManipulateSlider2DReleased(usize),
   /// (cell_idx, ctrl_idx, endpoint 0=low/1=high, value)
   ManipulateIntervalChanged(usize, usize, u8, f64),
   /// A vector control's component (cell, control, component, value).
@@ -2062,6 +2064,16 @@ impl WoxiStudio {
           if state.request_reeval(ctrl_idx) {
             return manipulate_reeval_task(cell_idx);
           }
+        }
+        Task::none()
+      }
+
+      Message::ManipulateSlider2DReleased(cell_idx) => {
+        // Runs a `Dynamic[var, {…, fend}]` end function, if any.
+        if let Some(editor) = self.cell_editors.get_mut(cell_idx)
+          && let Some(state) = editor.manipulate_state.as_mut()
+        {
+          state.slider2d_release();
         }
         Task::none()
       }
@@ -5590,6 +5602,7 @@ fn render_manipulate_widget<'a>(
             Message::Noop
           }
         })
+        .on_release(Message::ManipulateSlider2DReleased(cell_idx))
         .step(x_step)
         .width(Fill);
         let mut y_slider = slider(*y_min..=*y_max, *y, move |v| {
@@ -5599,6 +5612,7 @@ fn render_manipulate_widget<'a>(
             Message::Noop
           }
         })
+        .on_release(Message::ManipulateSlider2DReleased(cell_idx))
         .step(y_step)
         .width(Fill);
         if !enabled {
@@ -39974,5 +39988,78 @@ Cell[BoxData["2"], "Output"]
       ]
     );
     assert_eq!(notebook::slide_ranges(&styles), [0..2, 2..5]);
+  }
+}
+#[cfg(test)]
+mod locator_drag_stage_tests {
+  use super::*;
+
+  fn point_of(state: &manipulate::ManipulateState, var: &str) -> (f64, f64) {
+    state
+      .controls
+      .iter()
+      .find_map(|c| match c {
+        manipulate::ControlState::Slider2D { name, x, y, .. }
+          if name == var =>
+        {
+          Some((*x, *y))
+        }
+        _ => None,
+      })
+      .unwrap_or_else(|| panic!("no 2D control for {var}"))
+  }
+
+  fn variable(state: &manipulate::ManipulateState, var: &str) -> String {
+    state
+      .state
+      .iter()
+      .find(|(n, _)| n == var)
+      .map(|(_, v)| v.clone())
+      .unwrap_or_else(|| panic!("no state variable {var}"))
+  }
+
+  /// A body `Locator[Dynamic[p, {fstart, f, fend}]]` runs `fstart` once as
+  /// a drag begins, `f` on every move, and `fend` once on release; every
+  /// variable `fend` writes is kept (here it records the drop and sends
+  /// the point back home).
+  #[test]
+  fn locator_dynamic_start_and_end_functions_run_once_per_drag() {
+    let code = r#"Manipulate[
+      Graphics[{Point[{0, 0}],
+        Locator[Dynamic[p, {(starts++) &, (p = #) &,
+          (p = {1, 1}; AppendTo[drops, Round[First[#]]]) &}]]},
+        PlotRange -> {{0, 10}, {0, 10}}],
+      {{p, {1, 1}}, ControlType -> None},
+      {{drops, {}}, ControlType -> None},
+      {{starts, 0}, ControlType -> None}
+    ]"#;
+    let expr =
+      woxi::interpret_to_expr(code).expect("Manipulate should parse and hold");
+    let mut state = manipulate::ManipulateState::from_expr(&expr)
+      .expect("a Locator Manipulate should build a ManipulateState");
+    assert_eq!(state.error, None);
+    let idx = state
+      .controls
+      .iter()
+      .position(|c| c.name() == "p")
+      .expect("p is promoted to a 2D control");
+
+    state.slider2d_change(idx, 0, 6.0);
+    state.slider2d_change(idx, 1, 4.0);
+    assert_eq!(point_of(&state, "p"), (6.0, 4.0));
+    assert_eq!(variable(&state, "starts"), "1");
+    assert_eq!(variable(&state, "drops"), "{}");
+
+    assert!(state.slider2d_release());
+    assert_eq!(point_of(&state, "p"), (1.0, 1.0));
+    assert_eq!(variable(&state, "drops"), "{6}");
+
+    // A second drag starts (and ends) afresh.
+    state.slider2d_change(idx, 0, 3.0);
+    assert!(state.slider2d_release());
+    assert_eq!(variable(&state, "starts"), "2");
+    assert_eq!(variable(&state, "drops"), "{6, 3}");
+    // Releasing with no drag in progress does nothing.
+    assert!(!state.slider2d_release());
   }
 }
