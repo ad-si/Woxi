@@ -26,6 +26,12 @@
 //!   color); a `ChartStyle` list cycles over the points of a single dataset
 //!   or over the datasets of several;
 //! - `ChartLabels` sit centered on their bubbles.
+//! - a point may be wrapped: `Style[{x, y, z}, color]` colors its bubble,
+//!   `Callout[…, label]` and `Labeled[…, label]` set a label centered on it
+//!   and `Tooltip[…, tip]` / `Annotation[…]` leave the bubble as it is;
+//! - the bubbles stay circles on screen under an explicit `AspectRatio` or
+//!   `PlotRange`: the horizontal radius keeps its share of the plot width
+//!   and the vertical one follows it.
 
 use crate::InterpreterError;
 use crate::evaluator::evaluate_expr_to_expr;
@@ -56,13 +62,48 @@ fn pair(a: f64, b: f64) -> Expr {
 }
 
 /// One parsed bubble: its coordinates, size and flat input position (the
-/// index `ChartLabels` are matched against).
-#[derive(Clone, Copy)]
+/// index `ChartLabels` are matched against), with the color and label its
+/// wrappers give it.
+#[derive(Clone)]
 struct Bubble {
   x: f64,
   y: f64,
   z: f64,
   pos: usize,
+  color: Option<Expr>,
+  label: Option<Expr>,
+}
+
+/// Peel the wrappers off one data point: the bare `{x, y, z}`, the color of
+/// its (outermost) `Style` and the label of its (outermost) `Callout` or
+/// `Labeled`. `Tooltip` and `Annotation` add nothing a static chart shows.
+fn unwrap_point(item: &Expr) -> (&Expr, Option<Expr>, Option<Expr>) {
+  let mut cur = item;
+  let mut color = None;
+  let mut label = None;
+  while let Expr::FunctionCall { name, args } = cur
+    && !args.is_empty()
+  {
+    match name.as_str() {
+      "Style" => {
+        if color.is_none() {
+          color = args[1..]
+            .iter()
+            .find(|d| crate::functions::graphics::parse_color(d).is_some())
+            .cloned();
+        }
+      }
+      "Callout" | "Labeled" => {
+        if label.is_none() {
+          label = args.get(1).cloned();
+        }
+      }
+      "Tooltip" | "Annotation" => {}
+      _ => break,
+    }
+    cur = &args[0];
+  }
+  (cur, color, label)
 }
 
 fn parse_triple(item: &Expr) -> Option<(f64, f64, f64)> {
@@ -86,8 +127,16 @@ fn parse_set(items: &[Expr], cursor: &mut usize) -> Vec<Bubble> {
   for item in items {
     let pos = *cursor;
     *cursor += 1;
-    if let Some((x, y, z)) = parse_triple(item) {
-      out.push(Bubble { x, y, z, pos });
+    let (point, color, label) = unwrap_point(item);
+    if let Some((x, y, z)) = parse_triple(point) {
+      out.push(Bubble {
+        x,
+        y,
+        z,
+        pos,
+        color,
+        label,
+      });
     }
   }
   out
@@ -188,6 +237,73 @@ fn radius_fraction(
         r_min + (r_max - r_min) * (z.sqrt() - lo) / (hi - lo)
       }
     }
+  }
+}
+
+/// Whether `opt` is a `name -> value` (or `:>`) rule.
+fn is_option(opt: &Expr, name: &str) -> bool {
+  matches!(
+    opt,
+    Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. }
+      if matches!(pattern.as_ref(), Expr::Identifier(n) if n == name)
+  )
+}
+
+/// The value of the `name` option among `opts`.
+fn option_value<'a>(opts: &'a [Expr], name: &str) -> Option<&'a Expr> {
+  opts.iter().find_map(|o| match o {
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == name) => {
+      Some(replacement.as_ref())
+    }
+    _ => None,
+  })
+}
+
+/// An explicit `PlotRange` spec — `All`/`Automatic`, `{ymin, ymax}` or
+/// `{{xmin, xmax}, {ymin, ymax}}`, any part of which may be `All` or
+/// `Automatic` — with its open parts taken from the bubbles' own bounds.
+/// `None` for a form it does not cover.
+fn resolve_plot_range(
+  spec: &Expr,
+  x_bounds: (f64, f64),
+  y_bounds: (f64, f64),
+) -> Option<((f64, f64), (f64, f64))> {
+  let is_open = |e: &Expr| matches!(e, Expr::Identifier(s) if s == "All" || s == "Automatic");
+  let value = |e: &Expr, fallback: f64| -> Option<f64> {
+    if is_open(e) {
+      Some(fallback)
+    } else {
+      try_eval_to_f64(&evaluate_expr_to_expr(e).unwrap_or_else(|_| e.clone()))
+    }
+  };
+  let axis = |e: &Expr, bounds: (f64, f64)| -> Option<(f64, f64)> {
+    match e {
+      _ if is_open(e) => Some(bounds),
+      Expr::List(lim) if lim.len() == 2 => {
+        Some((value(&lim[0], bounds.0)?, value(&lim[1], bounds.1)?))
+      }
+      _ => None,
+    }
+  };
+  match spec {
+    _ if is_open(spec) => Some((x_bounds, y_bounds)),
+    Expr::List(parts)
+      if parts.len() == 2
+        && parts
+          .iter()
+          .all(|p| is_open(p) || matches!(p, Expr::List(_))) =>
+    {
+      Some((axis(&parts[0], x_bounds)?, axis(&parts[1], y_bounds)?))
+    }
+    Expr::List(_) => Some((x_bounds, axis(spec, y_bounds)?)),
+    _ => None,
   }
 }
 
@@ -320,7 +436,9 @@ pub fn bubble_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let drawn: Vec<(usize, usize, Bubble)> = sets
     .iter()
     .enumerate()
-    .flat_map(|(s, set)| set.iter().enumerate().map(move |(i, b)| (s, i, *b)))
+    .flat_map(|(s, set)| {
+      set.iter().enumerate().map(move |(i, b)| (s, i, b.clone()))
+    })
     .filter(|(_, _, b)| {
       b.x.is_finite() && b.y.is_finite() && b.z.is_finite() && b.z > 0.0
     })
@@ -333,21 +451,59 @@ pub fn bubble_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let mut order: Vec<usize> = (0..drawn.len()).collect();
   order.sort_by(|&a, &b| drawn[b].2.z.total_cmp(&drawn[a].2.z));
-  let mut bubbles = Vec::with_capacity(drawn.len());
+  // Each bubble's radii, largest bubble first.
+  let radii: Vec<(f64, f64)> = order
+    .iter()
+    .map(|&k| {
+      let f = radius_fraction(drawn[k].2.z, z_range, sizes);
+      (f * span_x, f * span_y)
+    })
+    .collect();
   let mut x_bounds = (f64::INFINITY, f64::NEG_INFINITY);
   let mut y_bounds = (f64::INFINITY, f64::NEG_INFINITY);
-  for &k in &order {
-    let (s, i, b) = drawn[k];
-    let f = radius_fraction(b.z, z_range, sizes);
-    let (rx, ry) = (f * span_x, f * span_y);
+  for (&k, &(rx, ry)) in order.iter().zip(&radii) {
+    let b = &drawn[k].2;
     x_bounds = (x_bounds.0.min(b.x - rx), x_bounds.1.max(b.x + rx));
     y_bounds = (y_bounds.0.min(b.y - ry), y_bounds.1.max(b.y + ry));
+  }
+
+  // The plot range: the bubbles' own, with an explicit `PlotRange`'s
+  // `All`/`Automatic` parts filled in from it. A chart with no bubbles
+  // shows the unit range `{{-1, 1}, {-1, 1}}` whatever its `PlotRange`.
+  let user_range = option_value(&args[1..], "PlotRange");
+  let plot_range = if !x_bounds.0.is_finite() || !y_bounds.0.is_finite() {
+    Some(((-1.0, 1.0), (-1.0, 1.0)))
+  } else {
+    match user_range {
+      None => Some((x_bounds, y_bounds)),
+      Some(spec) => resolve_plot_range(spec, x_bounds, y_bounds),
+    }
+  };
+  // The bubbles are circles on screen: under an explicit `AspectRatio` or
+  // `PlotRange` the vertical radius is rescaled to the horizontal one's
+  // share of the plot width.
+  let aspect = option_value(&args[1..], "AspectRatio").and_then(|a| {
+    try_eval_to_f64(&evaluate_expr_to_expr(a).unwrap_or_else(|_| a.clone()))
+  });
+  let y_per_x = match plot_range {
+    Some(((x0, x1), (y0, y1)))
+      if (aspect.is_some() || user_range.is_some()) && x1 > x0 && y1 > y0 =>
+    {
+      Some((y1 - y0) / (x1 - x0) / aspect.unwrap_or(1.0))
+    }
+    _ => None,
+  };
+
+  let mut bubbles = Vec::with_capacity(drawn.len());
+  for (&k, &(rx, ry)) in order.iter().zip(&radii) {
+    let (s, i, ref b) = drawn[k];
+    let ry = y_per_x.map_or(ry, |r| rx * r);
+    let style = match &b.color {
+      Some(color) => call("Directive", vec![edge.clone(), color.clone()]),
+      None => style_of(s, i),
+    };
     bubbles.push(Expr::List(
-      vec![
-        style_of(s, i),
-        call("Disk", vec![pair(b.x, b.y), pair(rx, ry)]),
-      ]
-      .into(),
+      vec![style, call("Disk", vec![pair(b.x, b.y), pair(rx, ry)])].into(),
     ));
   }
 
@@ -357,31 +513,49 @@ pub fn bubble_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   content.extend(bubbles);
   // Labels match the input positions, so an entry that failed to parse
-  // drops its label along with its bubble. They are set in the chart's
-  // own face (wolframscript's "PlotGraphics" style: Arial at the tick-label
-  // size), not the serif default of a bare `Text`.
-  if let Some(Expr::List(ls)) = &labels {
-    let texts: Vec<Expr> = drawn
-      .iter()
-      .filter_map(|(_, _, b)| {
-        let label = ls.get(b.pos)?;
-        expr_to_label(label)?;
-        Some(call("Text", vec![label.clone(), pair(b.x, b.y)]))
-      })
-      .collect();
-    if !texts.is_empty() {
-      content.push(call(
-        "Style",
-        vec![
-          Expr::List(texts.into()),
-          Expr::Real(crate::functions::plot_padding::TICK_FONT),
-          rule("FontFamily", Expr::String("Arial".into())),
-        ],
-      ));
-    }
+  // drops its label along with its bubble; a point's own `Callout` or
+  // `Labeled` label takes the place of its `ChartLabels` entry. They are
+  // set in the chart's own face (wolframscript's "PlotGraphics" style:
+  // Arial at the tick-label size), not the serif default of a bare `Text`.
+  let chart_labels = match &labels {
+    Some(Expr::List(ls)) => Some(ls),
+    _ => None,
+  };
+  let texts: Vec<Expr> = drawn
+    .iter()
+    .filter_map(|(_, _, b)| {
+      let label = b
+        .label
+        .as_ref()
+        .or_else(|| chart_labels.and_then(|ls| ls.get(b.pos)))?;
+      expr_to_label(label)?;
+      Some(call("Text", vec![label.clone(), pair(b.x, b.y)]))
+    })
+    .collect();
+  if !texts.is_empty() {
+    content.push(call(
+      "Style",
+      vec![
+        Expr::List(texts.into()),
+        Expr::Real(crate::functions::plot_padding::TICK_FONT),
+        rule("FontFamily", Expr::String("Arial".into())),
+      ],
+    ));
   }
 
-  let mut opts = passthrough;
+  // The plot range is always set here, resolved as above (an unresolved
+  // form passes through as given), in place of the user's own.
+  let mut opts: Vec<Expr> = passthrough
+    .into_iter()
+    .filter(|o| !is_option(o, "PlotRange"))
+    .collect();
+  has.remove("PlotRange");
+  let range_spec = match plot_range {
+    Some(((x0, x1), (y0, y1))) => {
+      Some(Expr::List(vec![pair(x0, x1), pair(y0, y1)].into()))
+    }
+    None => user_range.cloned(),
+  };
   let mut default = |name: &str, value: Expr| {
     if !has.contains(name) {
       opts.push(rule(name, value));
@@ -389,13 +563,8 @@ pub fn bubble_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   default("AspectRatio", Expr::Integer(1));
   default("Frame", Expr::Identifier("True".into()));
-  if x_bounds.0.is_finite() && y_bounds.0.is_finite() {
-    default(
-      "PlotRange",
-      Expr::List(
-        vec![pair(x_bounds.0, x_bounds.1), pair(y_bounds.0, y_bounds.1)].into(),
-      ),
-    );
+  if let Some(spec) = range_spec {
+    default("PlotRange", spec);
   }
   default("PlotRangeClipping", Expr::Identifier("True".into()));
   let scaled = || call("Scaled", vec![Expr::Real(0.05)]);

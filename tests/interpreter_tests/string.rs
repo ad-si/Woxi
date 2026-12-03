@@ -7461,6 +7461,40 @@ mod to_boxes {
   }
 
   #[test]
+  fn quotient_exponent_is_written_inline() {
+    for (expr, boxes) in [
+      ("x^(3/2)", r#"SuperscriptBox["x", RowBox[{"3", "/", "2"}]]"#),
+      ("x^(a/b)", r#"SuperscriptBox["x", RowBox[{"a", "/", "b"}]]"#),
+      (
+        "x^(-a/b)",
+        r#"SuperscriptBox["x", RowBox[{"-", RowBox[{"a", "/", "b"}]}]]"#,
+      ),
+      (
+        "x^(-3/2)",
+        r#"FractionBox["1", SuperscriptBox["x", RowBox[{"3", "/", "2"}]]]"#,
+      ),
+      (
+        "x^((a + b)/c)",
+        r#"SuperscriptBox["x", RowBox[{RowBox[{"(", RowBox[{"a", "+", "b"}], ")"}], "/", "c"}]]"#,
+      ),
+      (
+        "x^(a/(b c))",
+        r#"SuperscriptBox["x", RowBox[{"a", "/", RowBox[{"(", RowBox[{"b", " ", "c"}], ")"}]}]]"#,
+      ),
+      (
+        "x^(a b/c)",
+        r#"SuperscriptBox["x", RowBox[{RowBox[{"a", " ", "b"}], "/", "c"}]]"#,
+      ),
+    ] {
+      assert_eq!(
+        interpret(&format!("ToString[ToBoxes[{expr}], InputForm]")).unwrap(),
+        boxes,
+        "{expr}"
+      );
+    }
+  }
+
+  #[test]
   fn sqrt() {
     assert_eq!(interpret("ToBoxes[Sqrt[x]]").unwrap(), "SqrtBox[x]");
   }
@@ -16702,6 +16736,33 @@ mod typeset_boxes_regressions {
       .unwrap(),
       "\" -0.333\""
     );
+  }
+
+  /// Regression: a list or matrix under a `NumberForm` with display options
+  /// (`ExponentFunction -> (Null &)`) was boxed as the literal call, so a
+  /// plot label showed `NumberForm[…, ExponentFunction → Null &]`. Each
+  /// element is set as the option-aware form sets that number alone.
+  #[test]
+  fn number_form_boxes_thread_display_options_over_lists() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "ToString[ToBoxes[NumberForm[{1.41421, 0.}, {4, 1}, ExponentFunction -> (Null &)]], InputForm]"
+      )
+      .unwrap(),
+      r#"TagBox[RowBox[{"{", RowBox[{InterpretationBox[StyleBox["\"1.4\"", ShowStringCharacters -> False], 1.41421, AutoDelete -> True], ",", InterpretationBox[StyleBox["\"0.0\"", ShowStringCharacters -> False], 0., AutoDelete -> True]}], "}"}], NumberForm[#1, {4, 1}, ExponentFunction -> (Null & )] & ]"#
+    );
+    // A matrix label in a picture shows its formatted entries.
+    let svg = interpret(
+      "ExportString[Graphics[{}, PlotLabel -> NumberForm[{{1.41421, 0.}, \
+       {0.414214, 1.}}, {4, 1}, ExponentFunction -> (Null &)]], \"SVG\"]",
+    )
+    .unwrap();
+    for entry in [">1.4<", ">0.0<", ">0.4<", ">1.0<"] {
+      assert!(svg.contains(entry), "{entry} missing: {svg}");
+    }
+    assert!(!svg.contains(">NumberForm<"), "{svg}");
+    assert!(!svg.contains("ExponentFunction"), "{svg}");
   }
 
   /// Strings compare with their whitespace left out first, so a product of

@@ -2415,6 +2415,32 @@ mod interpreter_tests {
   }
 
   #[test]
+  fn test_contour_plot_automatic_contour_labels_draw_no_text() {
+    // `ContourLabels -> Automatic` (the default) only shows the levels as
+    // hover tooltips, so it draws exactly what the default plot draws;
+    // `All` writes visible labels like `True`.
+    clear_state();
+    let svg_of = |opts: &str| {
+      interpret_with_stdout(&format!(
+        "ContourPlot[x^2 - y, {{x, -1, 1}}, {{y, -1, 1}}{opts}]"
+      ))
+      .unwrap()
+      .graphics
+      .expect("ContourPlot should produce a graphics SVG")
+    };
+    let plain = svg_of("");
+    let automatic = svg_of(", ContourLabels -> Automatic");
+    assert_eq!(
+      automatic.matches("<text").count(),
+      plain.matches("<text").count(),
+      "{automatic}"
+    );
+    assert!(!automatic.contains("paint-order=\"stroke\""), "{automatic}");
+    let all = svg_of(", ContourLabels -> All");
+    assert!(all.contains("paint-order=\"stroke\""), "{all}");
+  }
+
+  #[test]
   fn test_show_keeps_contour_labels_of_contour_plot() {
     // The level labels of `ContourLabels -> True` are part of the plot, so
     // layering other graphics over it with `Show` must not lose them.
@@ -6129,6 +6155,36 @@ font-size=\"90%\">i</tspan>"
     assert!(svg.contains("top"), "{svg}");
     assert!(svg.contains(">bottom</tspan>"), "{svg}");
     assert!(!svg.contains("<svg x="), "column became a picture: {svg}");
+  }
+
+  #[test]
+  fn test_plot_label_larger_heading_line_does_not_enlarge_the_others() {
+    // A `Column` title with one larger line takes that line's extra room
+    // only, not the larger size for every line, so a drawing squeezed by
+    // its height keeps the rest of the picture.
+    let drawing_top = |label: &str| -> f64 {
+      clear_state();
+      let svg = interpret(&format!(
+        "ExportString[Graphics[Rectangle[], PlotLabel -> {label}, \
+         PlotRange -> {{{{-4, 4}}, {{-4, 4}}}}, ImageSize -> {{550, 420}}], \
+         \"SVG\"]"
+      ))
+      .unwrap();
+      let start = svg.find("<g transform=\"translate(").unwrap() + 22;
+      let end = start + svg[start..].find(')').unwrap();
+      let (_, y) = svg[start..end].split_once(',').unwrap();
+      y.parse().unwrap()
+    };
+    let plain = drawing_top("Column[{\"a\", \"b\", \"c\", \"d\"}]");
+    let heading =
+      drawing_top("Column[{Style[\"a\", 16], \"b\", \"c\", \"d\"}]");
+    // One line grows from 12 to 16 points: Arial's line height is
+    // 2288/2048 em, so the band grows by 4 * 2288/2048 points.
+    let growth = 4.0 * 2288.0 / 2048.0;
+    assert!(
+      (heading - plain - growth).abs() < 0.05,
+      "plain {plain}, heading {heading}"
+    );
   }
 
   #[test]
