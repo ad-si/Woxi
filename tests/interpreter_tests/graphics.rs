@@ -48421,6 +48421,95 @@ mod graphics_grid {
     );
   }
 
+  /// The note bars of a note sound's piano roll, as `(x, y, width)`.
+  fn note_bars(svg: &str) -> Vec<(f64, f64, f64)> {
+    let attr = |tag: &str, name: &str| -> f64 {
+      let start = tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+      tag[start..start + tag[start..].find('"').unwrap()]
+        .parse()
+        .unwrap()
+    };
+    svg
+      .split("<rect")
+      .skip(1)
+      .map(|rest| &rest[..rest.find("/>").unwrap()])
+      .filter(|tag| tag.contains("fill=\"rgb(178,34,34)\""))
+      .map(|tag| (attr(tag, "x"), attr(tag, "y"), attr(tag, "width")))
+      .collect()
+  }
+
+  /// A sound made only of `SoundNote`s is drawn as the panel a notebook
+  /// shows for it: a piano roll with one bar per sounded pitch, the track
+  /// strip, play and stop buttons and its length in seconds — not the
+  /// waveform box of a sampled sound.
+  #[test]
+  fn note_sound_draws_a_piano_roll_panel() {
+    clear_state();
+    let svg = interpret(
+      "ExportString[Sound[{SoundNote[\"G5\", {0, 0.5}, \"Flute\"], \
+       SoundNote[\"D5\", {0.5, 1}], SoundNote[\"D6\", {2, 2.5}], \
+       SoundNote[\"B4\", {6, 6.5}]}], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(svg.contains(">6.5 s</text>"), "{svg}");
+    assert!(!svg.contains("<line"), "no waveform columns: {svg}");
+    let bars = note_bars(&svg);
+    assert_eq!(bars.len(), 4, "{svg}");
+    // Time runs across: the bars follow the note onsets, the two
+    // half-second notes are equally wide and the last ends near the edge.
+    assert!(bars.windows(2).all(|p| p[0].0 < p[1].0), "{bars:?}");
+    assert!((bars[0].2 - bars[1].2).abs() < 0.01, "{bars:?}");
+    // Pitch runs upwards: D6 above G5 above D5 above B4.
+    let ys: Vec<f64> = bars.iter().map(|b| b.1).collect();
+    assert!(ys[2] < ys[0] && ys[0] < ys[1] && ys[1] < ys[3], "{ys:?}");
+    // The play button still plays the sound.
+    assert!(svg.contains("<polygon"), "{svg}");
+  }
+
+  /// Notes without explicit spans play one after another, a chord draws a
+  /// bar per pitch and a rest takes time without a bar; a
+  /// `Sound[notes, {tmin, tmax}]` span sets the stated length.
+  #[test]
+  fn note_sound_panel_lays_out_sequential_notes_chords_and_rests() {
+    clear_state();
+    let svg = interpret(
+      "ExportString[Sound[{SoundNote[0, 0.5], SoundNote[{0, 4, 7}, 1], \
+       SoundNote[None, 0.5], SoundNote[12, 0.25]}], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(svg.contains(">2.25 s</text>"), "{svg}");
+    let bars = note_bars(&svg);
+    assert_eq!(bars.len(), 5, "{svg}");
+    // The chord's three bars start together, after the first note.
+    assert!(bars[1].0 > bars[0].0, "{bars:?}");
+    assert!(bars[1..4].iter().all(|b| (b.0 - bars[1].0).abs() < 0.01));
+    // The last note comes after the rest's gap.
+    let chord_end = bars[1].0 + bars[1].2;
+    assert!(bars[4].0 - chord_end > 10.0, "{bars:?}");
+
+    let stretched = interpret(
+      "ExportString[Sound[{SoundNote[0, 1], SoundNote[2, 1]}, {1, 3}], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(stretched.contains(">3 s</text>"), "{stretched}");
+  }
+
+  /// A sound holding a sampled segment keeps the waveform box, even with
+  /// notes in it.
+  #[test]
+  fn sound_with_a_sampled_segment_keeps_the_waveform_box() {
+    clear_state();
+    let svg = interpret(
+      "ExportString[Sound[{Play[Sin[2 Pi 440 t], {t, 0, 0.2}], \
+       SoundNote[0, 0.2]}], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(note_bars(&svg).is_empty(), "{svg}");
+    // The spectrogram raster and the filled waveform envelope.
+    assert!(svg.contains("<image"), "{svg}");
+    assert!(svg.contains("<path d=\"M"), "{svg}");
+  }
+
   #[test]
   fn column_item_that_is_a_sound_draws_a_sound_box() {
     clear_state();
