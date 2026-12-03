@@ -5319,7 +5319,7 @@ pub fn expr_to_box_form(expr: &Expr) -> Expr {
       if args.iter().any(is_held_plain_product) {
         let mut numerators = Vec::new();
         let mut denominators = Vec::new();
-        for arg in args.iter() {
+        for arg in args {
           match &canonical_operator_call(arg) {
             Expr::FunctionCall { name, args: power }
               if name == "Power"
