@@ -18877,11 +18877,16 @@ pub(crate) fn parse_plot_legends(
 }
 
 /// A legend label that is a string with line breaks (`"rate of\nincrease"`),
-/// possibly inside `Style[…]`, as the `Column` of its lines: Wolfram sets
-/// each line of the string below the previous one, left-aligned, and the
-/// entry grows to fit them. `None` for any other label.
+/// possibly inside `Style[…]` or `Text[…]`, as the `Column` of its lines:
+/// Wolfram sets each line of the string below the previous one,
+/// left-aligned, and the entry grows to fit them. `None` for any other
+/// label.
 fn multiline_label_as_column(label: &Expr) -> Option<Expr> {
   match label {
+    // `Text["…"]` displays its text as the bare string would.
+    Expr::FunctionCall { name, args } if name == "Text" && args.len() == 1 => {
+      multiline_label_as_column(&args[0])
+    }
     Expr::String(s) if s.contains('\n') => Some(Expr::FunctionCall {
       name: "Column".into(),
       args: vec![Expr::List(
