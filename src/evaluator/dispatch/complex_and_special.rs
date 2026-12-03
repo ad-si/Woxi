@@ -3547,6 +3547,14 @@ fn negate_real_number(e: &Expr) -> Option<Expr> {
     }),
     Expr::Real(f) => Some(Expr::Real(-f)),
     Expr::BigInteger(n) => Some(Expr::BigInteger(-n.clone())),
+    // An arbitrary-precision real keeps its precision: `-1.6`20` → `1.6`20`.
+    Expr::BigFloat(digits, prec) => Some(Expr::BigFloat(
+      match digits.strip_prefix('-') {
+        Some(abs) => abs.to_string(),
+        None => format!("-{digits}"),
+      },
+      *prec,
+    )),
     Expr::FunctionCall { name, args }
       if name == "Rational" && args.len() == 2 =>
     {
@@ -3566,6 +3574,7 @@ fn positive_of_negative_number(e: &Expr) -> Option<Expr> {
     Expr::Integer(n) => *n < 0,
     Expr::Real(f) => *f < 0.0,
     Expr::BigInteger(n) => n.sign() == Sign::Minus,
+    Expr::BigFloat(digits, _) => digits.starts_with('-'),
     Expr::FunctionCall { name, args }
       if name == "Rational" && args.len() == 2 =>
     {
@@ -4138,7 +4147,26 @@ fn number_display_form_box(name: &str, args: &[Expr]) -> Option<Expr> {
     ));
   }
   if let Expr::List(items) = first {
-    let inner_boxes = number_display_list_boxes(items, &parts_for)?;
+    // Each element is set the way the form sets that number on its own,
+    // display options (`ExponentFunction`, `NumberPadding`, …) included.
+    let elem_box = |v: &Expr| -> Option<Expr> {
+      if let Some((mantissa, exp)) = parts_for(v) {
+        return Some(number_display_inner_box(
+          scientific_value_box(&mantissa, exp),
+          v,
+        ));
+      }
+      let mut probe = vec![v.clone()];
+      probe.extend(args[1..].iter().cloned());
+      match &option_number_form_box(name, &probe)? {
+        Expr::FunctionCall {
+          name: tag,
+          args: inner,
+        } if tag == "TagBox" && !inner.is_empty() => Some(inner[0].clone()),
+        _ => None,
+      }
+    };
+    let inner_boxes = number_display_list_boxes(items, &elem_box)?;
     return Some(wrap_list_number_display_box(inner_boxes, name, &args[1..]));
   }
   // An exact rational is left as it is by the number-display forms
@@ -4299,21 +4327,15 @@ fn symbolic_number_display_box(name: &str, args: &[Expr]) -> Option<Expr> {
 /// through the number form like a flat list does.
 fn number_display_list_boxes(
   items: &[Expr],
-  parts_for: &dyn Fn(&Expr) -> Option<(String, Option<i64>)>,
+  elem_box: &dyn Fn(&Expr) -> Option<Expr>,
 ) -> Option<Vec<Expr>> {
   items
     .iter()
     .map(|v| {
       if let Expr::List(sub) = v {
-        return Some(braced_row_box(number_display_list_boxes(
-          sub, parts_for,
-        )?));
+        return Some(braced_row_box(number_display_list_boxes(sub, elem_box)?));
       }
-      let (mantissa, exp) = parts_for(v)?;
-      Some(number_display_inner_box(
-        scientific_value_box(&mantissa, exp),
-        v,
-      ))
+      elem_box(v)
     })
     .collect()
 }
@@ -4698,6 +4720,17 @@ pub fn display_form_boxes_in(expr: &Expr, traditional: bool) -> Expr {
       Expr::Identifier(_) if !is_box_call(arg) => arg.clone(),
       other => display_form_boxes_in(other, traditional),
     }
+  }
+  // `Text[x]` displays as `x` in plain text: a string inside it stays the
+  // bare text it is, without quotes.
+  if let Expr::FunctionCall { name, args } = expr
+    && name == "Text"
+    && args.len() == 1
+  {
+    return match &args[0] {
+      Expr::String(_) => args[0].clone(),
+      other => display_form_boxes_in(other, traditional),
+    };
   }
   let typeset = |e: &Expr| {
     if traditional {
@@ -17373,8 +17406,8 @@ fn try_polynomial(vals: &[(i128, i128)], var_name: &str) -> Option<Expr> {
 /// ArcLength[curve, {t, a, b}] — arc length of a curve parameterized by `t`.
 ///   • parametric: curve = {f1(t), …, fk(t)} → ∫ Sqrt[Σ fi'(t)²] dt
 ///   • scalar: curve = f(t) (the graph {t, f(t)}) → ∫ Sqrt[1 + f'(t)²] dt
-/// over the range [a, b]. Leaves the call unevaluated if Woxi's Integrate
-/// cannot close the resulting integral.
+/// over the range [a, b]. Returns the unevaluated arc-length integral if
+/// Woxi's Integrate cannot close it.
 fn compute_arc_length_curve(
   curve: &Expr,
   iter: &Expr,
@@ -17469,14 +17502,9 @@ fn compute_arc_length_curve(
   }
   let integrand = call("Simplify", vec![make_sqrt(sum_of_squares), range]);
   let integral = call("Integrate", vec![integrand, iter.clone()]);
-  let result = evaluate_expr_to_expr(&integral)?;
-  if !matches!(&result, Expr::FunctionCall { name, .. } if name == "Integrate")
-  {
-    return Ok(result);
-  }
-  // Otherwise keep ArcLength unevaluated rather than leaking an
-  // Integrate[...] expression.
-  unevaluated()
+  // Without a closed form, wolframscript answers with the arc-length
+  // integral itself: `Integrate[Sqrt[1 + 9*t^4*Cos[t^3]^2], {t, 0, 1}]`.
+  evaluate_expr_to_expr(&integral)
 }
 
 /// The measure of the region a map `{x1[t1, …, tk], …, xn[…]}` (n ≥ k)

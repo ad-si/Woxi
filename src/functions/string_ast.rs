@@ -648,36 +648,15 @@ pub fn string_join_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(call("StringJoin", leaves));
   }
 
-  let mut joined = String::new();
-
-  // Check if single argument is a list
-  if args.len() == 1
-    && let Expr::List(items) = &args[0]
-  {
-    for item in items {
-      joined.push_str(&expr_to_str(item));
-    }
-    return Ok(Expr::String(joined));
-  }
-
-  // Multiple arguments - join them all, flattening any lists
-  fn collect_strings(
-    expr: &Expr,
-    out: &mut String,
-  ) -> Result<(), InterpreterError> {
-    match expr {
-      Expr::List(items) => {
-        for item in items {
-          collect_strings(item, out)?;
-        }
-      }
-      _ => out.push_str(&expr_to_str(expr)),
-    }
-    Ok(())
-  }
-  for arg in args {
-    collect_strings(arg, &mut joined)?;
-  }
+  // Every leaf is a string now: the flattened sequence is the result, at
+  // any list depth (`StringJoin[{{"a", "b"}, {"c"}}]` is "abc").
+  let joined: String = leaves
+    .iter()
+    .map(|leaf| match leaf {
+      Expr::String(s) => s.as_str(),
+      _ => unreachable!("non-string leaves were returned above"),
+    })
+    .collect();
   Ok(Expr::String(joined))
 }
 
@@ -3671,7 +3650,11 @@ fn string_pattern_to_regex_inner(
       if name == "RegularExpression" && args.len() == 1 =>
     {
       if let Expr::String(re_str) = &args[0] {
-        re_str.clone()
+        // The converted pattern runs under `(?s)` so that blanks span
+        // newlines, but a PCRE `.` never matches a newline: scope the flag
+        // off for the user's regex (`RegularExpression["<.+>"]` stays on
+        // one line).
+        format!("(?-s:{re_str})")
       } else {
         return None;
       }
@@ -6242,11 +6225,38 @@ fn resolve_form_wrappers(expr: &Expr) -> Expr {
       "TeXForm" => Expr::Identifier(expr_to_tex(&args[0])),
       "CForm" => Expr::Identifier(expr_to_c(&args[0])),
       "FortranForm" => Expr::Identifier(expr_to_fortran(&args[0])),
-      _ => expr.clone(),
+      _ => resolve_nested_string_forms(expr),
     },
     Expr::List(items) => {
       Expr::List(items.iter().map(resolve_form_wrappers).collect())
     }
+    _ => resolve_nested_string_forms(expr),
+  }
+}
+
+/// Fill in every `StringForm` nested inside `expr` (as an element of a list
+/// or an argument of a call), as OutputForm does when it formats the
+/// enclosing expression: `ToString[{StringForm["(``, ``)", 1, 2], x}]` is
+/// "{(1, 2), x}", not the raw `StringForm[…]` call.
+fn resolve_nested_string_forms(expr: &Expr) -> Expr {
+  match expr {
+    Expr::FunctionCall { name, args }
+      if name == "StringForm"
+        && let Some(Expr::String(template)) = args.first() =>
+    {
+      let render = |e: &Expr| -> String {
+        match to_string_ast(std::slice::from_ref(e)) {
+          Ok(Expr::String(ref s)) => s.clone(),
+          Ok(other) => expr_to_output(&other),
+          Err(_) => expr_to_output(e),
+        }
+      };
+      Expr::Raw(format_string_form_with(template, &args[1..], render))
+    }
+    Expr::FunctionCall { name, args } => Expr::FunctionCall {
+      name: name.clone(),
+      args: args.iter().map(resolve_form_wrappers).collect(),
+    },
     _ => expr.clone(),
   }
 }

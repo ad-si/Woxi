@@ -571,10 +571,10 @@ mod arc_length {
   }
 
   #[test]
-  fn parametric_exact_without_closed_form_stays_unevaluated() {
+  fn parametric_exact_without_closed_form_gives_the_integral() {
     assert_eq!(
       interpret("ArcLength[{t, Sin[t^3]}, {t, 0, 1}]").unwrap(),
-      "ArcLength[{t, Sin[t^3]}, {t, 0, 1}]"
+      "Integrate[Sqrt[1 + 9*t^4*Cos[t^3]^2], {t, 0, 1}]"
     );
   }
 
@@ -10762,6 +10762,48 @@ mod planar_finite_elements {
       ))
       .unwrap(),
       "Graphics3D"
+    );
+  }
+
+  /// A `RegionFunction` asking membership of a mesh is tested on the mesh's
+  /// triangles directly; the picture is the one evaluating it at every
+  /// sample gives (a `Function` with named parameters, which takes that
+  /// route). Regression: re-reading the mesh through the evaluator at every
+  /// sample made `Plot3D` over a discretized region take ~17 s.
+  fn plot3d_with_region_function(region_function: &str) -> String {
+    interpret(&format!(
+      "m = MeshRegion[{{{{-1, -1}}, {{1, -1}}, {{1, 1}}, {{-1, 1}}, {{0, 0}}}}, \
+       Polygon[{{{{1, 2, 5}}, {{2, 3, 5}}, {{3, 4, 5}}}}]]; \
+       ExportString[Plot3D[x + y, {{x, -1, 1}}, {{y, -1, 1}}, PlotPoints -> 6, \
+       RegionFunction -> {region_function}], \"SVG\"]"
+    ))
+    .unwrap()
+  }
+
+  #[test]
+  fn mesh_region_function_matches_its_evaluation() {
+    assert_eq!(
+      plot3d_with_region_function("(RegionMember[m, {#1, #2}] &)"),
+      plot3d_with_region_function(
+        "Function[{a, b, c}, RegionMember[m, {a, b}]]"
+      )
+    );
+  }
+
+  #[test]
+  fn mesh_region_function_with_further_conditions() {
+    assert_eq!(
+      plot3d_with_region_function(
+        "(RegionMember[m, {#1, #2}] && #2 < 1/2 && #1 > -1/2 &)"
+      ),
+      plot3d_with_region_function(
+        "Function[{a, b, c}, RegionMember[m, {a, b}] && b < 1/2 && a > -1/2]"
+      )
+    );
+    // The further conditions do cut the surface.
+    assert_ne!(
+      plot3d_with_region_function("(RegionMember[m, {#1, #2}] && #2 < 1/2 &)"),
+      plot3d_with_region_function("(RegionMember[m, {#1, #2}] &)")
     );
   }
 
