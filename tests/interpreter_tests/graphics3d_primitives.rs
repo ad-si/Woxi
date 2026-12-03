@@ -5550,3 +5550,110 @@ mod perspective_scenes {
     assert!(span > 300.0, "slab spans only {span} of 350 px: {out}");
   }
 }
+
+mod translucent_layers {
+  use super::*;
+
+  /// The `<g opacity="…">` layers an SVG opens.
+  fn layers(svg: &str) -> usize {
+    svg.matches("<g opacity=\"").count()
+  }
+
+  /// Whether some `<polygon>` carries its own `opacity`.
+  fn has_translucent_polygon(svg: &str) -> bool {
+    svg
+      .split("<polygon ")
+      .skip(1)
+      .filter_map(|p| p.split("/>").next())
+      .any(|p| p.contains(" opacity=\""))
+  }
+
+  /// The facets of a translucent smooth solid are painted opaque inside a
+  /// translucent layer, its back half in one and its front half in the
+  /// next. Regression: each facet carried its own `opacity`, so the
+  /// background showed through every anti-aliased cut between two facets
+  /// and traced the tessellation across the solid as light seams.
+  #[test]
+  fn translucent_solid_is_painted_in_seamless_layers() {
+    for solid in ["Sphere[]", "Ellipsoid[{0, 0, 0}, {4, 3, 2}]"] {
+      let s = svg(&format!(
+        "Graphics3D[{{Red, Opacity[0.5], {solid}}}, Boxed -> False]"
+      ));
+      assert!(polygon_count(&s) > 100, "{solid}");
+      assert!(!has_translucent_polygon(&s), "{solid}");
+      assert!(s.contains("<g opacity=\"0.5\">"), "{solid}");
+      assert!((1..=3).contains(&layers(&s)), "{solid}: {}", layers(&s));
+    }
+  }
+
+  /// Solids side by side that cover no part of each other share their
+  /// layers, and an opaque solid next to them goes underneath without
+  /// splitting them up.
+  #[test]
+  fn solids_side_by_side_share_layers() {
+    let s = svg(
+      "Graphics3D[{Red, Opacity[0.5], Ellipsoid[{0, 0, 0}, {4, 3, 2}], \
+       Ellipsoid[{10, 0, 0}, {4, 3, 2}], Opacity[1], \
+       Ellipsoid[{0, 10, 0}, {4, 3, 2}]}, Boxed -> False]",
+    );
+    assert!(!has_translucent_polygon(&s));
+    assert!((1..=3).contains(&layers(&s)), "{}", layers(&s));
+  }
+
+  /// Translucent pieces that cover each other still stack: overlapping
+  /// solids are split over more layers, each painted over the ones behind.
+  #[test]
+  fn overlapping_translucent_solids_stack() {
+    let apart = svg(
+      "Graphics3D[{Opacity[0.5], Sphere[{0, 0, 0}], Sphere[{5, 0, 0}]}, \
+       Boxed -> False]",
+    );
+    let overlapping = svg(
+      "Graphics3D[{Opacity[0.5], Sphere[{0, 0, 0}], Sphere[{0.8, 0, 0}]}, \
+       Boxed -> False]",
+    );
+    assert!(
+      layers(&overlapping) > layers(&apart),
+      "{} vs {}",
+      layers(&overlapping),
+      layers(&apart)
+    );
+  }
+
+  /// An opaque solid inside a translucent one is painted after the
+  /// translucent solid's back half and before its front half.
+  #[test]
+  fn opaque_solid_inside_keeps_its_depth_order() {
+    let s = svg(
+      "Graphics3D[{Opacity[0.5], Sphere[{0, 0, 0}, 1], Opacity[1], Blue, \
+       Sphere[{0, 0, 0}, 0.3]}, Boxed -> False]",
+    );
+    // The lines of the picture, each marked whether it lies in a layer.
+    let mut in_layer = false;
+    let mut lines = Vec::new();
+    for line in s.lines() {
+      if line.starts_with("<g opacity=") {
+        in_layer = true;
+      } else if line == "</g>" {
+        in_layer = false;
+      } else if line.starts_with("<polygon") {
+        lines.push(in_layer);
+      }
+    }
+    let first_opaque = lines.iter().position(|l| !l).expect("opaque facets");
+    let last_opaque = lines.iter().rposition(|l| !l).unwrap();
+    assert!(lines[..first_opaque].iter().any(|&l| l), "no layer behind");
+    assert!(lines[last_opaque..].iter().any(|&l| l), "no layer in front");
+  }
+
+  /// A translucent surface of a plot is painted in layers too.
+  #[test]
+  fn translucent_plot_surface_is_painted_in_layers() {
+    let s = svg(
+      "Plot3D[x y, {x, 0, 1}, {y, 0, 1}, PlotStyle -> Opacity[0.5], \
+       Mesh -> None]",
+    );
+    assert!(!has_translucent_polygon(&s));
+    assert!(s.contains("<g opacity=\"0.5\">"));
+  }
+}
