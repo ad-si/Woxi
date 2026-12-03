@@ -13396,7 +13396,22 @@ fn tessellate_sphere_about(
   detail: (usize, usize),
   pole: [f64; 3],
 ) -> Vec<(Point3D, Point3D, Point3D)> {
+  tessellate_sphere_cap(center, radius, detail, pole, std::f64::consts::PI)
+}
+
+/// The cap of a sphere within `theta_max` of its `pole`, tessellated into
+/// `detail` latitude/longitude triangles — the whole sphere when
+/// `theta_max` is π. Its bands only divide the cap, so a cap much smaller
+/// than the sphere keeps facets that hug the surface.
+fn tessellate_sphere_cap(
+  center: &Point3D,
+  radius: f64,
+  detail: (usize, usize),
+  pole: [f64; 3],
+  theta_max: f64,
+) -> Vec<(Point3D, Point3D, Point3D)> {
   let (n_lat, n_lon) = detail;
+  let whole = theta_max >= std::f64::consts::PI;
   let mut tris = Vec::new();
   let pi = std::f64::consts::PI;
   // Orthonormal frame `(e1, e2, w)` with `w` along the pole; the default
@@ -13430,8 +13445,8 @@ fn tessellate_sphere_about(
   };
 
   for i in 0..n_lat {
-    let theta1 = pi * i as f64 / n_lat as f64;
-    let theta2 = pi * (i + 1) as f64 / n_lat as f64;
+    let theta1 = theta_max * i as f64 / n_lat as f64;
+    let theta2 = theta_max * (i + 1) as f64 / n_lat as f64;
     for j in 0..n_lon {
       let phi1 = 2.0 * pi * j as f64 / n_lon as f64;
       let phi2 = 2.0 * pi * (j + 1) as f64 / n_lon as f64;
@@ -13455,8 +13470,9 @@ fn tessellate_sphere_about(
       let d = p(theta1, phi2);
 
       // The bands at the poles are fans: one of each quad's triangles
-      // collapses to a line there.
-      if i + 1 < n_lat {
+      // collapses to a line there. A cap has no far pole: its last band
+      // ends on a full ring.
+      if i + 1 < n_lat || !whole {
         tris.push((a, b, c));
       }
       if i > 0 {
@@ -13465,6 +13481,51 @@ fn tessellate_sphere_about(
     }
   }
   tris
+}
+
+/// The tessellated cap of a sphere that holds all of the sphere a box can
+/// show, when that is a small part of it: a sphere far larger than the box
+/// (a huge radius standing in for a plane), or one barely reaching into it.
+/// Its facets then lie on the surface where the box cuts them, instead of
+/// being chords of a whole-sphere tessellation that can lie far off it.
+/// `None` when the box may show half the sphere or more.
+fn sphere_cap_in_box(
+  center: &Point3D,
+  radius: f64,
+  bounds: &[(f64, f64); 3],
+) -> Option<Vec<(Point3D, Point3D, Point3D)>> {
+  if !(radius > 0.0 && radius.is_finite()) {
+    return None;
+  }
+  let mid = bounds.map(|(lo, hi)| f64::midpoint(lo, hi));
+  let half_diag = bounds
+    .iter()
+    .map(|(lo, hi)| ((hi - lo) / 2.0).powi(2))
+    .sum::<f64>()
+    .sqrt();
+  let pole = [mid[0] - center.x, mid[1] - center.y, mid[2] - center.z];
+  let dist = v_len(pole);
+  if !(dist > 0.0 && dist.is_finite()) {
+    return None;
+  }
+  // A surface point at angle θ from the pole lies within the box's
+  // circumscribed ball only when cos θ ≥ (r² + d² − h²) / (2 r d), i.e.
+  // 1 − cos θ ≤ (h² − (r − d)²) / (2 r d) — written so a huge radius
+  // neither overflows nor rounds the angle away.
+  let gap = radius - dist;
+  let one_minus_cos =
+    (half_diag - gap) / radius * ((half_diag + gap) / dist) / 2.0;
+  if !(one_minus_cos > 0.0 && one_minus_cos < 1.0) {
+    return None;
+  }
+  let theta_max = 2.0 * (one_minus_cos / 2.0).sqrt().asin();
+  Some(tessellate_sphere_cap(
+    center,
+    radius,
+    (18, 36),
+    pole,
+    theta_max,
+  ))
 }
 
 /// Tessellate a torus with inner radius r1 and outer radius r2 (so the tube
@@ -17569,9 +17630,11 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           let (max_subdiv, sides) = cylinder_budget;
           Some(tessellate_cylinder(p1, p2, *radius, max_subdiv, sides))
         }
-        Primitive3D::Sphere { .. } | Primitive3D::Cone { .. } => {
-          tessellate_for_transform(prim)
-        }
+        Primitive3D::Sphere { center, radius, .. } => Some(
+          sphere_cap_in_box(center, *radius, &bounds)
+            .unwrap_or_else(|| tessellate_sphere(center, *radius, (18, 36))),
+        ),
+        Primitive3D::Cone { .. } => tessellate_for_transform(prim),
         _ => None,
       };
       let Some(tris) = tris else { continue };
