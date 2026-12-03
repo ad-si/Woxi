@@ -25740,6 +25740,99 @@ mod plot3d {
       );
     }
 
+    // Regression: DataRange looks through display wrappers around the
+    // datasets (`Tooltip`, `Style`, `Labeled`, …) instead of reading each
+    // wrapped dataset as a single y-value, which drew no lines at all.
+    #[test]
+    fn list_plot_data_range_span_wrapped_datasets() {
+      let prims = interpret(
+        "ListLinePlot[{Tooltip[{1, 2, 3}, \"a\"], Style[{3, 1, 2}, Red], \
+         Labeled[{2, 2, 1}, \"c\"]}, DataRange -> {0, 10}][[1]]",
+      )
+      .unwrap();
+      for line in [
+        "Line[{{0., 1.}, {5., 2.}, {10., 3.}}]",
+        "Line[{{0., 3.}, {5., 1.}, {10., 2.}}]",
+        "Line[{{0., 2.}, {5., 2.}, {10., 1.}}]",
+      ] {
+        assert!(prims.contains(line), "missing {line}: {prims}");
+      }
+      // The wrapper keeps its effect on the laid-out dataset.
+      assert!(prims.contains("RGBColor[1, 0, 0]"), "{prims}");
+    }
+
+    // A display wrapper around the whole data is looked through as well.
+    #[test]
+    fn list_plot_data_range_span_wrapped_data() {
+      let prims = interpret(
+        "ListLinePlot[Tooltip[{1, 2, 3}, \"a\"], DataRange -> {0, 10}][[1]]",
+      )
+      .unwrap();
+      assert!(
+        prims.contains("Line[{{0., 1.}, {5., 2.}, {10., 3.}}]"),
+        "{prims}"
+      );
+    }
+
+    // `Filling -> Axis` fills to the horizontal axis, which an explicit
+    // `AxesOrigin` moves away from y = 0.
+    #[test]
+    fn list_plot_filling_axis_follows_axes_origin() {
+      let prims = interpret(
+        "ListLinePlot[{1, 3, 2}, Filling -> Axis, AxesOrigin -> {0, 2}][[1]]",
+      )
+      .unwrap();
+      assert!(
+        prims.contains(
+          "Polygon[{{1., 1.}, {2., 3.}, {3., 2.}, {3., 2.}, {2., 2.}, {1., 2.}}]"
+        ),
+        "{prims}"
+      );
+    }
+
+    #[test]
+    fn plot_filling_axis_follows_axes_origin() {
+      let prims = interpret(
+        "Plot[x, {x, 0, 3}, Filling -> Axis, AxesOrigin -> {0, 2}, \
+         PlotPoints -> 3, MaxRecursion -> 0][[1]]",
+      )
+      .unwrap();
+      assert!(prims.contains("{1.5, 2.}"), "{prims}");
+      assert!(!prims.contains("{1.5, 0.}"), "{prims}");
+    }
+
+    // A framed plot keeps a hairline axis through the origin; `AxesStyle`
+    // colors and dashes it.
+    #[test]
+    fn framed_plot_axis_hairline_takes_axes_style() {
+      let dashed = export_svg(
+        "ListLinePlot[{1, 3, 2}, AxesOrigin -> {0, 2}, Frame -> True, \
+         AxesStyle -> Dashed]",
+      );
+      assert!(
+        dashed.contains(
+          "stroke=\"rgb(102,102,102)\" stroke-width=\"2\" stroke-dasharray="
+        ),
+        "{dashed}"
+      );
+      let red = export_svg(
+        "ListLinePlot[{1, 3, 2}, AxesOrigin -> {0, 2}, Frame -> True, \
+         AxesStyle -> Red]",
+      );
+      assert!(
+        red.contains("stroke=\"#FF0000\" stroke-width=\"2\""),
+        "{red}"
+      );
+      let plain = export_svg(
+        "ListLinePlot[{1, 3, 2}, AxesOrigin -> {0, 2}, Frame -> True]",
+      );
+      assert!(!plain.contains("stroke-dasharray"), "{plain}");
+      assert!(
+        plain.contains("stroke=\"#666666\" stroke-width=\"2\""),
+        "{plain}"
+      );
+    }
+
     // Without DataRange a list of pairs still plots as (x, y) points.
     #[test]
     fn list_plot_pairs_default_unchanged() {

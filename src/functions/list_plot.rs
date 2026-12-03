@@ -704,15 +704,97 @@ fn parse_single_series(
 /// Returns the rewritten data (y-values paired with explicit x-coordinates)
 /// or `None` when the option doesn't change the interpretation (data with
 /// explicit coordinates at the innermost level, or shapes we don't handle).
+///
+/// Display wrappers around the whole data or around a dataset
+/// (`Tooltip[{1, 2, 3}, "a"]`, `Style[…]`, `Labeled[…]`, `Callout[…]`) are
+/// looked through: the values inside are laid out and the wrapper is kept
+/// around the result.
 fn apply_data_range(data: &Expr, spec: &DataRangeSpec) -> Option<Expr> {
   let data = evaluate_expr_to_expr(data).unwrap_or_else(|_| data.clone());
+  let inner = dataset_wrapper_inner(&data);
+  if !std::ptr::eq(inner, &raw const data) {
+    let laid_out = apply_data_range(inner, spec)?;
+    return Some(rewrap_dataset(&data, laid_out));
+  }
   let Expr::List(items) = &data else {
     return None;
   };
   if items.is_empty() {
     return None;
   }
+  // Look through the wrappers of each dataset, then put them back.
+  let is_wrapped_dataset = |it: &Expr| {
+    !matches!(it, Expr::List(_))
+      && matches!(dataset_wrapper_inner(it), Expr::List(_))
+  };
+  if items.iter().any(is_wrapped_dataset) {
+    let bare: Vec<Expr> = items
+      .iter()
+      .map(|it| {
+        if is_wrapped_dataset(it) {
+          dataset_wrapper_inner(it).clone()
+        } else {
+          it.clone()
+        }
+      })
+      .collect();
+    let laid_out = apply_data_range_bare(&bare, spec)?;
+    let Expr::List(laid_out) = &laid_out else {
+      return None;
+    };
+    return Some(Expr::List(
+      items
+        .iter()
+        .zip(laid_out.iter().cloned())
+        .map(|(orig, new)| {
+          if is_wrapped_dataset(orig) {
+            rewrap_dataset(orig, new)
+          } else {
+            new
+          }
+        })
+        .collect(),
+    ));
+  }
+  apply_data_range_bare(items, spec)
+}
 
+/// The data inside a chain of display wrappers around a dataset
+/// (`Tooltip[Style[{1, 2}, Red], "a"]` -> `{1, 2}`); the expression itself
+/// when it carries none.
+fn dataset_wrapper_inner(expr: &Expr) -> &Expr {
+  match expr {
+    Expr::FunctionCall { name, args }
+      if !args.is_empty()
+        && (PLOT_DATA_DISPLAY_WRAPPER_HEADS.contains(&name.as_str())
+          || name == "Labeled"
+          || name == "Callout") =>
+    {
+      dataset_wrapper_inner(&args[0])
+    }
+    _ => expr,
+  }
+}
+
+/// `wrapped` with the data inside its wrapper chain replaced by `inner`.
+fn rewrap_dataset(wrapped: &Expr, inner: Expr) -> Expr {
+  match wrapped {
+    Expr::FunctionCall { name, args }
+      if !std::ptr::eq(dataset_wrapper_inner(wrapped), wrapped) =>
+    {
+      let mut new_args = args.clone();
+      new_args[0] = rewrap_dataset(&args[0], inner);
+      Expr::FunctionCall {
+        name: name.clone(),
+        args: new_args,
+      }
+    }
+    _ => inner,
+  }
+}
+
+/// [`apply_data_range`] on datasets with no display wrappers.
+fn apply_data_range_bare(items: &[Expr], spec: &DataRangeSpec) -> Option<Expr> {
   let x_at = |i: usize, n: usize| -> Expr {
     match spec {
       DataRangeSpec::All => Expr::Integer((i + 1) as i128),
@@ -2290,7 +2372,8 @@ fn list_plot_ranges(
   };
   // The range does not reach out to a filling's level: `Filling -> Axis`
   // fills to wherever the horizontal axis crosses, which is not 0 when the
-  // range leaves 0 out.
+  // range leaves 0 out, and is the `AxesOrigin` height when one is given.
+  crate::functions::plot::fill_axis_at_axes_origin(opts);
   if !explicit_y && opts.axes_origin.1.is_none() && !(y.0 <= 0.0 && 0.0 <= y.1)
   {
     let axis_y = if y.0 > 0.0 { y.0 } else { y_padded.1 };
