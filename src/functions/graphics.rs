@@ -25242,6 +25242,15 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
               italic = true;
               continue;
             }
+            // A named size (`Large`, `Small`, `Larger`, …), as
+            // `Style[expr, Large]` boxes it.
+            Expr::Identifier(n)
+              if named_font_size(n, effective_font_size).is_some() =>
+            {
+              effective_font_size =
+                named_font_size(n, effective_font_size).unwrap();
+              continue;
+            }
             _ => {
               if let Some(a) = text_opacity_directive(opt) {
                 opacity = Some(a);
@@ -25265,6 +25274,10 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
               }
               "FontSize" => {
                 if let Some(sz) = expr_to_f64(val) {
+                  effective_font_size = sz;
+                } else if let Expr::Identifier(n) = val
+                  && let Some(sz) = named_font_size(n, effective_font_size)
+                {
                   effective_font_size = sz;
                 }
               }
@@ -52835,6 +52848,15 @@ fn wrap_wide_layout_text(
       wrap_wide_layout_text(&args[0], width, styles, true, &traditional_width)
         .map(rebuilt)
     }
+    // A `Pane` of no size of its own (only options such as `Alignment`)
+    // is as wide as its content: the layout inside breaks the same way.
+    "Pane"
+      if !args.is_empty()
+        && args[1..].iter().all(|a| option_kv(a).is_some()) =>
+    {
+      wrap_wide_layout_text(&args[0], width, styles, traditional, cell_width)
+        .map(rebuilt)
+    }
     _ if is_style_wrapper(name) && !args.is_empty() => {
       let mut inner_styles = styles.to_vec();
       inner_styles.extend(args[1..].iter().cloned());
@@ -53132,6 +53154,15 @@ fn wrap_list_text_in(
     {
       let content =
         wrap_list_text_in(&args[0], width, styles, true, cell_width, prose)?;
+      Some(rebuilt(name, args, content))
+    }
+    // `StandardForm` typesets its content in the standard form, whatever
+    // the form around it.
+    Expr::FunctionCall { name, args }
+      if name == "StandardForm" && args.len() == 1 =>
+    {
+      let content =
+        wrap_list_text_in(&args[0], width, styles, false, cell_width, prose)?;
       Some(rebuilt(name, args, content))
     }
     Expr::FunctionCall { name, args }
