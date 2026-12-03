@@ -356,6 +356,28 @@ mod integrate_with_sum {
     );
   }
 
+  /// Powers whose binomial coefficients overflow machine integers used to be
+  /// left unevaluated.
+  #[test]
+  fn integrate_large_trig_powers() {
+    assert_eq!(
+      interpret("Integrate[Sin[x]^100, x][[1]]").unwrap(),
+      "(12611418068195524166851562157*x)/158456325028528675187087900672"
+    );
+    assert_eq!(
+      interpret("Integrate[Cos[x]^101, x][[-1]]").unwrap(),
+      "Sin[x]^101/101"
+    );
+    for f in ["Sin[x]^100", "Sin[3*x]^101", "Cos[x]^200"] {
+      assert_eq!(
+        interpret(&format!("TrigReduce[D[Integrate[{f}, x], x] - {f}]"))
+          .unwrap(),
+        "0",
+        "{f}"
+      );
+    }
+  }
+
   // ∫ sinh²(a x) dx = sinh(2 a x)/(4 a) - x/2;
   // ∫ cosh²(a x) dx = sinh(2 a x)/(4 a) + x/2.
   #[test]
@@ -5752,6 +5774,32 @@ mod nintegrate {
     }
   }
 
+  // The oscillatory strategies and the symbolic preprocessors are valid
+  // `Method` names too ("ExtrapolatingOscillatory" raised
+  // NIntegrate::bdmtd, issue #3403).
+  #[test]
+  fn nintegrate_oscillatory_and_preprocessor_method_names() {
+    for method in [
+      "ExtrapolatingOscillatory",
+      "DoubleExponentialOscillatory",
+      "LevinRule",
+      "OscillatorySelection",
+      "SymbolicPiecewiseSubdivision",
+      "SymbolicPreprocessing",
+      "DuffyCoordinates",
+      "UnitCubeRescaling",
+      "EvenOddSubdivision",
+    ] {
+      assert_approx(
+        &format!(
+          "NIntegrate[Sin[x]/x, {{x, 0, Infinity}}, Method -> \"{method}\"]"
+        ),
+        std::f64::consts::FRAC_PI_2,
+        1e-9,
+      );
+    }
+  }
+
   // A list-valued integrand is integrated component-wise (previously it
   // collapsed to `0.`).
   #[test]
@@ -6252,6 +6300,197 @@ mod nintegrate {
       "Chop[NIntegrate[(2 z)/(z^2 - 1), {z, 2, 2 I, -2, -2 I, 2}]/(2 Pi I)]",
       2.0,
       1e-6,
+    );
+  }
+
+  /// `code` evaluates to a real within `tol` of `expected`, reporting no
+  /// message.
+  fn assert_quiet_approx(code: &str, expected: f64, tol: f64) {
+    let result = woxi::interpret_with_stdout(code).unwrap();
+    assert!(
+      result.warnings.is_empty(),
+      "{code} reported {:?}",
+      result.warnings
+    );
+    let val: f64 =
+      result
+        .result
+        .replace("*^", "e")
+        .parse()
+        .unwrap_or_else(|_| {
+          panic!("{code} should be a number, got: {}", result.result)
+        });
+    assert!(
+      (val - expected).abs() < tol,
+      "{code}: got {val}, expected {expected}"
+    );
+  }
+
+  // Oscillatory integrands on an infinite range are summed half-period by
+  // half-period and the series extrapolated. The tangent mapping they used
+  // to go through swings ever faster with growing amplitude near the
+  // mapped endpoint and came back as e.g. -8.9*^6 for `Sin[x]/x`, silently
+  // (issue #3403).
+  #[test]
+  fn oscillatory_infinite_range() {
+    let pi = std::f64::consts::PI;
+    assert_quiet_approx(
+      "NIntegrate[Sin[x]/x, {x, 0, Infinity}]",
+      pi / 2.0,
+      1e-9,
+    );
+    assert_quiet_approx(
+      "NIntegrate[Sin[x]/x, {x, -Infinity, Infinity}]",
+      pi,
+      1e-9,
+    );
+    assert_quiet_approx(
+      "NIntegrate[Sin[x]/x, {x, -Infinity, 0}]",
+      pi / 2.0,
+      1e-9,
+    );
+    assert_quiet_approx(
+      "NIntegrate[Sin[x]/x, {x, 1, Infinity}] + SinIntegral[1.]",
+      pi / 2.0,
+      1e-9,
+    );
+    assert_quiet_approx(
+      "NIntegrate[BesselJ[0, x], {x, 0, Infinity}]",
+      1.0,
+      1e-9,
+    );
+    assert_quiet_approx(
+      "NIntegrate[BesselJ[1, 2 x]/x, {x, 0, Infinity}]",
+      1.0,
+      1e-9,
+    );
+    // A polynomial phase: the half-periods shrink as the phase speeds up.
+    assert_quiet_approx(
+      "NIntegrate[Cos[x^2], {x, 0, Infinity}]",
+      (pi / 8.0).sqrt(),
+      1e-9,
+    );
+    assert_quiet_approx(
+      "NIntegrate[Sin[x^2], {x, -Infinity, Infinity}]",
+      (pi / 2.0).sqrt(),
+      1e-9,
+    );
+    // Non-alternating pieces (a squared oscillation) converge
+    // logarithmically; the Levin transformation extrapolates them.
+    assert_quiet_approx(
+      "NIntegrate[Sin[x]^2/x^2, {x, 0, Infinity}]",
+      pi / 2.0,
+      1e-9,
+    );
+    assert_quiet_approx(
+      "NIntegrate[(1 - Cos[x])/x^2, {x, 0, Infinity}]",
+      pi / 2.0,
+      1e-9,
+    );
+    assert_quiet_approx(
+      "NIntegrate[Sin[x]^3/x^3, {x, 0, Infinity}]",
+      3.0 * pi / 8.0,
+      1e-9,
+    );
+    assert_quiet_approx(
+      "NIntegrate[Cos[x]/(1 + x^2), {x, 0, Infinity}]",
+      pi / (2.0 * std::f64::consts::E),
+      1e-9,
+    );
+    // Commensurate frequencies share the lowest one; a phase offset and an
+    // integrable endpoint singularity are kept.
+    assert_quiet_approx(
+      "NIntegrate[Sin[x] Cos[x]/x, {x, 0, Infinity}]",
+      pi / 4.0,
+      1e-9,
+    );
+    assert_quiet_approx(
+      "NIntegrate[Sin[2 x + 1]/(x + 1), {x, 0, Infinity}] - \
+       (Cos[1] (Pi/2 - SinIntegral[2.]) + Sin[1] CosIntegral[2.])",
+      0.0,
+      1e-9,
+    );
+    assert_quiet_approx(
+      "NIntegrate[Sin[x]/Sqrt[x], {x, 0, Infinity}]",
+      (pi / 2.0).sqrt(),
+      1e-9,
+    );
+    // A periodic factor that is not symmetric: whole periods are summed.
+    assert_quiet_approx(
+      "NIntegrate[1/(2 + Sin[x])/(1 + x^2), {x, 0, Infinity}]",
+      0.697405422,
+      2e-9,
+    );
+    // An already-damped oscillation still comes out right.
+    assert_quiet_approx(
+      "NIntegrate[Sin[x] Exp[-x/10], {x, 0, Infinity}]",
+      100.0 / 101.0,
+      1e-9,
+    );
+  }
+
+  // `E^(I x)` oscillates with phase x; the complex integrand is split into
+  // its real and imaginary parts, each of which is summed the same way.
+  #[test]
+  fn oscillatory_complex_exponential() {
+    assert_eq!(
+      interpret(
+        "Chop[NIntegrate[Exp[I x]/(1 + x^2), {x, -Infinity, Infinity}] - Pi/E, \
+         10^-9]"
+      )
+      .unwrap(),
+      "0"
+    );
+  }
+
+  // An oscillation that does not decay has only an Abel mean; it is
+  // returned with the message wolframscript gives.
+  #[test]
+  fn bounded_divergent_oscillation() {
+    let result =
+      woxi::interpret_with_stdout("NIntegrate[Sin[x], {x, 0, Infinity}]")
+        .unwrap();
+    assert_eq!(result.result, "1.");
+    assert_eq!(
+      result.warnings,
+      vec![
+        "NIntegrate::deodiv: DoubleExponentialOscillatory returns a finite \
+         integral estimate, but the integral might be divergent."
+          .to_string()
+      ]
+    );
+  }
+
+  // When the quadrature runs out of evaluations before meeting its
+  // tolerance, the estimate is reported with NIntegrate::ncvb instead of
+  // being passed off as converged, so `Check` can catch it.
+  #[test]
+  fn unconverged_estimate_reports_ncvb() {
+    assert_eq!(
+      interpret(
+        "Check[NIntegrate[Sin[x]^2, {x, 0, Infinity}], failed, \
+         NIntegrate::ncvb]"
+      )
+      .unwrap(),
+      "failed"
+    );
+    assert_eq!(
+      interpret(
+        "Check[NIntegrate[Sin[x]/x, {x, 0, Infinity}], failed, \
+         NIntegrate::ncvb]"
+      )
+      .unwrap(),
+      "1.5707963267948966"
+    );
+  }
+
+  // A long finite range of an oscillatory integrand.
+  #[test]
+  fn long_finite_oscillatory_range() {
+    assert_quiet_approx(
+      "NIntegrate[Sin[x]/x, {x, 0, 1000}] - SinIntegral[1000.]",
+      0.0,
+      1e-12,
     );
   }
 }
@@ -8843,6 +9082,89 @@ mod integrate_rational {
       "ArcTan[x] + Log[1 + x^2]/2"
     );
   }
+
+  // Regression (#3395): a linear factor left over after the integer roots
+  // are divided out (non-integer rational root) lost its logarithm.
+  #[test]
+  fn leftover_linear_factor_keeps_its_log() {
+    assert_eq!(
+      interpret("Integrate[1/(x*(1 + x)*(3 + 2*x)), x]").unwrap(),
+      "Log[x]/3 - Log[1 + x] + (2*Log[3 + 2*x])/3"
+    );
+    assert_eq!(
+      interpret("Integrate[1/(x^2*(1 + x)*(3 + 2*x)), x]").unwrap(),
+      "-1/3*1/x - (5*Log[x])/9 + Log[1 + x] - (4*Log[3 + 2*x])/9"
+    );
+    assert_eq!(
+      interpret("Integrate[1/((x + 1)*(x + 2)*(2*x + 3)*(x^2 + 1)), x]")
+        .unwrap(),
+      "(-3*ArcTan[x])/130 + Log[1 + x]/2 + Log[2 + x]/5 - \
+       (8*Log[3 + 2*x])/13 - (11*Log[1 + x^2])/260"
+    );
+  }
+
+  // The leftover linear factor's logarithm is written positive at x = 0.
+  #[test]
+  fn leftover_linear_factor_log_positive_at_zero() {
+    assert_eq!(
+      interpret("Integrate[(-1 + 2*x + x^2)/(-2*x + 3*x^2 + 2*x^3), x]")
+        .unwrap(),
+      "Log[1 - 2*x]/10 + Log[x]/2 - Log[2 + x]/10"
+    );
+    assert_eq!(
+      interpret("Integrate[1/((x - 1)*(2*x - 1)*x), x]").unwrap(),
+      "-2*Log[1 - 2*x] + Log[1 - x] + Log[x]"
+    );
+  }
+}
+
+// Regression (#3395): a rational function times 1/Sqrt[a + b x^2] whose
+// rational part is not a polynomial was integrated to 0.
+mod integrate_rational_over_sqrt_quadratic {
+  use super::*;
+
+  #[test]
+  fn non_polynomial_factor_is_not_zero() {
+    for f in [
+      "1/(x^2*Sqrt[4 + x^2])",
+      "1/(x*Sqrt[3 + x^2])",
+      "1/((x^2 + 4)*Sqrt[1 - x^2])",
+      "x/((3 - x^2)*Sqrt[5 - x^2])",
+      "1/(Sqrt[1 - x^2]*Sqrt[2 + 2*x^2])",
+      "Log[x]/(x^2*Sqrt[1 - x^2])",
+      "ArcSin[x]/x^2",
+    ] {
+      let out = interpret(&format!("Integrate[{f}, x]")).unwrap();
+      assert_ne!(out, "0", "{f}");
+      // Whatever is returned must differentiate back to the integrand.
+      let check = interpret(&format!(
+        "r = Integrate[{f}, x]; Chop[N[(D[r, x] - ({f})) /. x -> 1/3]]"
+      ))
+      .unwrap();
+      assert_eq!(check, "0", "{f} gave {out}");
+    }
+  }
+
+  #[test]
+  fn definite_integral_is_not_zero() {
+    assert_ne!(
+      interpret("Integrate[1/(x^2*Sqrt[4 + x^2]), {x, 1, 2}]").unwrap(),
+      "0"
+    );
+  }
+
+  // The polynomial-numerator case still integrates in closed form.
+  #[test]
+  fn polynomial_numerator() {
+    assert_eq!(
+      interpret(
+        "r = Integrate[x^2/Sqrt[1 + x^2], x]; \
+         {FreeQ[r, Integrate], Simplify[D[r, x] - x^2/Sqrt[1 + x^2]]}"
+      )
+      .unwrap(),
+      "{True, 0}"
+    );
+  }
 }
 
 // Integral of 1/(p x^2 + q) for constant p, q (numeric or symbolic):
@@ -10872,6 +11194,57 @@ mod ndsolve {
       )
       .unwrap(),
       "{{2, 3}, {4, 5}}"
+    );
+  }
+
+  /// `PeriodicInterpolation -> True` treats the data as one period: a point
+  /// outside it is wrapped into the period without `dmval`, and the pieces
+  /// next to either end take their neighbors from across the seam.
+  #[test]
+  fn periodic_interpolation_wraps_into_the_period() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "f = Interpolation[{{0, 1}, {1, 2}, {2, 0}, {3, 1}}, \
+         PeriodicInterpolation -> True]; \
+         {f[0.5], f[3.5], f[-2.5], f[1/2], f[-5/2], f[{0.5, 6.5}]}"
+      )
+      .unwrap(),
+      "{1.6875, 1.6875, 1.6875, 27/16, 27/16, {1.6875, 1.6875}}"
+    );
+    assert!(
+      !woxi::get_captured_messages_raw()
+        .iter()
+        .any(|m| m.contains("dmval"))
+    );
+    // The derivative is periodic as well, and the function still prints
+    // with its data hidden.
+    assert_eq!(
+      interpret("{f'[0.5] == f'[3.5] == f'[-5.5], f}").unwrap(),
+      "{True, InterpolatingFunction[{{0., 3.}}, <>]}"
+    );
+    // A list of values is a period over 1, 2, …, n, and a lower order
+    // works the same way.
+    assert_eq!(
+      interpret(
+        "g = Interpolation[{{0, 0}, {1, 1}, {2, -1}, {3, 0}}, \
+         PeriodicInterpolation -> True, InterpolationOrder -> 1]; \
+         {g[-0.5], g[3.5], Interpolation[{1, 2, 3, 1}, \
+         PeriodicInterpolation -> True][{1.5, 4.5, -1.5}]}"
+      )
+      .unwrap(),
+      "{-0.5, 0.5, {1.3125, 1.3125, 1.3125}}"
+    );
+    // A sampled sine interpolated periodically follows the sine beyond
+    // the sampled period.
+    assert_eq!(
+      interpret(
+        "h = Interpolation[Table[{t, Sin[t]}, {t, 0, 2 Pi, Pi/8}], \
+         PeriodicInterpolation -> True]; \
+         Abs[h[10.] - Sin[10.]] < 10^-3"
+      )
+      .unwrap(),
+      "True"
     );
   }
 
@@ -14324,6 +14697,41 @@ mod nmaximize {
     assert_eq!(
       interpret("NMaximize[{Sin[x], 0 < x < 2*Pi}, x]").unwrap(),
       "{1., {x -> 1.5707963267948966}}"
+    );
+  }
+
+  /// Bounds written as an explicit `Inequality[…]` (the FullForm of
+  /// `0 <= k < 30`, as a notebook's input form holds them) constrain the
+  /// search exactly like the parsed chain. Regression: the optimizers
+  /// ignored them and reported points at `$MaxMachineNumber`.
+  #[test]
+  fn explicit_inequality_bounds_constrain_the_search() {
+    let bounds = "Inequality[0, LessEqual, k, Less, 30], \
+                  Inequality[0, LessEqual, l, Less, 30]";
+    assert_eq!(
+      interpret(&format!("NMaximize[{{k, k + l == 7, {bounds}}}, {{k, l}}]"))
+        .unwrap(),
+      "{7., {k -> 7., l -> 0.}}"
+    );
+    assert_eq!(
+      interpret(&format!("NMinimize[{{k, k + l == 7, {bounds}}}, {{k, l}}]"))
+        .unwrap(),
+      "{0., {k -> 0., l -> 7.}}"
+    );
+    assert_eq!(
+      interpret(&format!("Maximize[{{k, k + l == 7, {bounds}}}, {{k, l}}]"))
+        .unwrap(),
+      "{7, {k -> 7, l -> 0}}"
+    );
+    // A uniform chain stays an `Inequality` head (it is not `0 < k < 30`),
+    // but bounds the search all the same.
+    assert_eq!(
+      interpret(
+        "NMaximize[{k, k + l == 7, Inequality[0, Less, k, Less, 30], \
+          Inequality[0, Less, l, Less, 30]}, {k, l}]"
+      )
+      .unwrap(),
+      "{7., {k -> 7., l -> 0.}}"
     );
   }
 
@@ -20796,10 +21204,9 @@ mod cases {
       r#"Sin[x]"#,
     );
   }
-  // MemoryConstrained: returns the evaluated result if its ByteCount
-  // fits within the budget; otherwise $Aborted (2-arg form) or the
-  // supplied fallback (3-arg form). Body is HoldFirst, so it isn't
-  // evaluated before the size budget is checked.
+  // MemoryConstrained: returns the evaluated result if the evaluation
+  // stays within the budget; otherwise $Aborted (2-arg form) or the
+  // supplied fallback (3-arg form).
   #[test]
   fn memory_constrained_small_result() {
     assert_case(r#"MemoryConstrained[1 + 2, 1000]"#, r#"3"#);
@@ -29289,6 +29696,23 @@ fn trig_reduce_extracts_numeric_content_from_reduced_numerators() {
   }
 }
 
+/// Regression: powers whose 2^n or binomial coefficients overflow machine
+/// integers panicked.
+#[test]
+fn trig_reduce_large_powers() {
+  assert_eq!(
+    interpret("Denominator[TrigReduce[Cos[x]^73]]").unwrap(),
+    "4722366482869645213696"
+  );
+  for f in ["Cos[x]^200", "Sin[x]^131", "Sinh[x]^130"] {
+    assert_eq!(
+      interpret(&format!("Expand[TrigToExp[TrigReduce[{f}] - {f}]]")).unwrap(),
+      "0",
+      "{f}"
+    );
+  }
+}
+
 #[test]
 fn trig_reduce_normalizes_cotangent_power_denominator_signs() {
   for (code, expected) in [
@@ -30453,5 +30877,309 @@ mod ndsolve_finite_element_region {
     )
     .unwrap();
     assert_eq!(out, "NDSolveValue");
+  }
+}
+
+// Sampling one unknown of a large NDSolve system through `x[i][t] /. sol`
+// is the idiom a Demonstration repeats for every unknown, so the rules'
+// replacement values (the interpolations) are never walked.
+#[test]
+fn replace_all_samples_many_ndsolve_unknowns() {
+  assert_eq!(
+    interpret(
+      "sol = NDSolve[Flatten[Table[{x[i]'[t] == -i x[i][t], x[i][0] == 1}, \
+       {i, 1, 40}]], Table[x[i], {i, 40}], {t, 0, 1}]; \
+       Table[Round[10^4 First[x[i][t] /. sol] /. t -> 0.5], {i, 3}]"
+    )
+    .unwrap(),
+    "{6065, 3679, 2231}"
+  );
+}
+
+// Rules that substitute an interpolation still see a held `a - b` as
+// `Plus[a, Times[-1, b]]`, and still rewrite their patterns.
+#[test]
+fn replace_all_with_interpolation_rules_keeps_canonical_forms() {
+  for (input, expected) in [
+    (
+      "Hold[x - y] /. {y -> 2, f -> Interpolation[{1, 4, 9, 16}]}",
+      "Hold[x - 2]",
+    ),
+    (
+      "Hold[x - y] /. {-y -> q, f -> Interpolation[{1, 4, 9, 16}]}",
+      "Hold[x + q]",
+    ),
+    (
+      "Hold[x - y, f] /. {HoldPattern[y] -> 2, f -> g}",
+      "Hold[x - 2, g]",
+    ),
+    (
+      "{1, 2} /. {HoldPattern[2] -> 7, f -> Interpolation[{1, 4, 9, 16}]}",
+      "{1, 7}",
+    ),
+    (
+      "ToString[FullForm[z /. {f -> Interpolation[{1, 4, 9, 16}], \
+       z :> Hold[a - b]}]]",
+      "Hold[Plus[a, Times[-1, b]]]",
+    ),
+    (
+      "({f, 3} /. {f -> Interpolation[{1, 4, 9, 16}], 3 -> 5})[[1]][2.5]",
+      "6.25",
+    ),
+  ] {
+    assert_eq!(interpret(input).unwrap(), expected, "{input}");
+  }
+}
+
+// Integrals through quadratic radicals (#3395). Exact forms are
+// wolframscript-verified; where Woxi's closed form differs from
+// wolframscript's, the result is checked by differentiation.
+mod integrate_through_sqrt_quadratic {
+  use super::*;
+
+  /// `Integrate[f, x]` is evaluated and differentiates back to `f`.
+  fn assert_antiderivative(f: &str) {
+    let out = interpret(&format!(
+      "r = Integrate[{f}, x]; \
+       {{FreeQ[r, Integrate], Chop[N[(D[r, x] - ({f})) /. x -> 1/3]], \
+       Chop[N[(D[r, x] - ({f})) /. x -> 7/10]]}}"
+    ))
+    .unwrap();
+    assert_eq!(out, "{True, 0, 0}", "{f}");
+  }
+
+  #[test]
+  fn laurent_numerator() {
+    assert_eq!(
+      interpret("Integrate[1/(x^2*Sqrt[4 + x^2]), x]").unwrap(),
+      "-1/4*Sqrt[4 + x^2]/x"
+    );
+    assert_eq!(
+      interpret("Integrate[1/(x*Sqrt[3 + x^2]), x]").unwrap(),
+      "-(ArcTanh[Sqrt[3 + x^2]/Sqrt[3]]/Sqrt[3])"
+    );
+    assert_eq!(
+      interpret("Integrate[1/(x^6*Sqrt[x^2 + 2]), x]").unwrap(),
+      "(Sqrt[2 + x^2]*(-3 + 2*x^2 - 2*x^4))/(30*x^5)"
+    );
+    assert_eq!(
+      interpret("Integrate[1/(x^2*Sqrt[9 + 4*x^2]), x]").unwrap(),
+      "-1/9*Sqrt[9 + 4*x^2]/x"
+    );
+    assert_antiderivative("(1 + x)^2/(x^3*Sqrt[1 - x^2])");
+  }
+
+  #[test]
+  fn radical_over_monomial() {
+    assert_eq!(
+      interpret("Integrate[Sqrt[4 + x^2]/x^3, x]").unwrap(),
+      "-1/2*Sqrt[4 + x^2]/x^2 - ArcTanh[Sqrt[4 + x^2]/2]/4"
+    );
+    assert_eq!(
+      interpret("Integrate[Sqrt[1 + x^2]/x, x]").unwrap(),
+      "Sqrt[1 + x^2] - ArcTanh[Sqrt[1 + x^2]]"
+    );
+  }
+
+  #[test]
+  fn integration_by_parts_onto_a_radical() {
+    assert_eq!(
+      interpret("Integrate[ArcSin[x]/x^2, x]").unwrap(),
+      "-(ArcSin[x]/x) - ArcTanh[Sqrt[1 - x^2]]"
+    );
+    assert_eq!(
+      interpret("Integrate[ArcSin[x]/(x^2*Sqrt[1 - x^2]), x]").unwrap(),
+      "-((Sqrt[1 - x^2]*ArcSin[x])/x) + Log[x]"
+    );
+    for f in [
+      "Log[x]/(x^2*Sqrt[1 - x^2])",
+      "Log[x]/(x^2*Sqrt[1 + x^2])",
+      "ArcTan[x]/(x^2*Sqrt[1 - x^2])",
+      "ArcTan[x]/(x^2*Sqrt[1 + x^2])",
+      "ArcCos[x]/(x^4*Sqrt[1 - x^2])",
+    ] {
+      assert_antiderivative(f);
+    }
+  }
+
+  #[test]
+  fn odd_part_by_radical_substitution() {
+    assert_eq!(
+      interpret("Integrate[x/((3 - x^2)*Sqrt[5 - x^2]), x]").unwrap(),
+      "ArcTanh[Sqrt[5 - x^2]/Sqrt[2]]/Sqrt[2]"
+    );
+    assert_eq!(
+      interpret("Integrate[x/((5 - x^2)*Sqrt[3 - x^2]), x]").unwrap(),
+      "-(ArcTan[Sqrt[3 - x^2]/Sqrt[2]]/Sqrt[2])"
+    );
+  }
+
+  #[test]
+  fn even_part_by_quotient_substitution() {
+    assert_eq!(
+      interpret("Integrate[(x^2 + 5)/((1 + x^2)^2*Sqrt[1 - x^2]), x]").unwrap(),
+      "(x*Sqrt[1 - x^2])/(1 + x^2) + 2*Sqrt[2]*ArcTan[(Sqrt[2]*x)/Sqrt[1 - x^2]]"
+    );
+    for f in [
+      "1/((x^2 + 4)*Sqrt[1 - x^2])",
+      "1/((x^2 + 4)*Sqrt[4*x^2 + 1])",
+      "1/((x^4 - 1)*Sqrt[x^2 + 2])",
+      "1/((2 + x^2)^2*Sqrt[1 + x^2])",
+    ] {
+      assert_antiderivative(f);
+    }
+  }
+
+  #[test]
+  fn non_even_rational_factor() {
+    assert_antiderivative("(1 + x)/((1 - x)^2*Sqrt[1 + x^2])");
+    assert_antiderivative("(5 - x)/((3 + 2*x)^5*Sqrt[2 + 3*x^2])");
+  }
+
+  #[test]
+  fn transcendental_function_of_the_radical() {
+    assert_antiderivative("x*Log[1 + Sqrt[1 - x^2]]/Sqrt[1 - x^2]");
+  }
+
+  // Derivative-pattern rules keep their forms.
+  #[test]
+  fn power_derivative_forms_kept() {
+    assert_eq!(
+      interpret("Integrate[x Sqrt[1 - x^2], x]").unwrap(),
+      "-1/3*(1 - x^2)^(3/2)"
+    );
+  }
+
+  // A primitive built through Sqrt[q] is not used across a zero of q.
+  #[test]
+  fn definite_integral_across_a_branch_point_stays() {
+    assert_eq!(
+      interpret("Integrate[1/((x^2 + 4)*Sqrt[1 - x^2]), {x, 0, 2}]").unwrap(),
+      "Integrate[1/(Sqrt[1 - x^2]*(4 + x^2)), {x, 0, 2}]"
+    );
+  }
+
+  #[test]
+  fn definite_integral_inside_the_domain() {
+    assert_eq!(
+      interpret(
+        "Simplify[Integrate[1/(x^2*Sqrt[4 + x^2]), {x, 1, 2}] - \
+         (-Sqrt[2] + Sqrt[5])/4]"
+      )
+      .unwrap(),
+      "0"
+    );
+  }
+}
+
+// ∫ (c x^m)^r f(x) dx with the piecewise-constant (c x^m)^r/x^(m r) outside
+// (wolframscript-verified).
+mod integrate_monomial_radical {
+  use super::*;
+
+  #[test]
+  fn constant_factor_outside() {
+    assert_eq!(
+      interpret("Integrate[Sqrt[x^2]*Sin[x], x]").unwrap(),
+      "(Sqrt[x^2]*(-(x*Cos[x]) + Sin[x]))/x"
+    );
+    assert_eq!(
+      interpret("Integrate[(4*x^6)^(1/3)*x, x]").unwrap(),
+      "(x^2*(x^6)^(1/3))/(2*2^(1/3))"
+    );
+    assert_eq!(interpret("Integrate[Sqrt[x^2]/x, x]").unwrap(), "Sqrt[x^2]");
+  }
+
+  #[test]
+  fn symbolic_coefficient() {
+    assert_eq!(
+      interpret(
+        "r = Integrate[Sqrt[a*x^4]/Sqrt[1 + x^2], x]; \
+         Chop[N[(D[r, x] - Sqrt[a*x^4]/Sqrt[1 + x^2]) /. {x -> 1/3, a -> 2}]]"
+      )
+      .unwrap(),
+      "0"
+    );
+  }
+}
+
+// Products of two different quadratic radicals as elliptic integrals
+// (wolframscript-verified).
+mod integrate_elliptic_radical_pair {
+  use super::*;
+
+  #[test]
+  fn elliptic_f() {
+    assert_eq!(
+      interpret("Integrate[1/(Sqrt[1 - x^2]*Sqrt[2 + 2*x^2]), x]").unwrap(),
+      "EllipticF[ArcSin[x], -1]/Sqrt[2]"
+    );
+    assert_eq!(
+      interpret("Integrate[1/(Sqrt[-1 + x^2]*Sqrt[2 - 4*x^2]), x]").unwrap(),
+      "(Sqrt[1 - x^2]*EllipticF[ArcSin[Sqrt[2]*x], 1/2])/(2*Sqrt[-1 + x^2])"
+    );
+  }
+
+  #[test]
+  fn elliptic_e() {
+    assert_eq!(
+      interpret("Integrate[Sqrt[4 + x^2]/Sqrt[2 + 3*x^2], x]").unwrap(),
+      "((-2*I)*EllipticE[I*ArcSinh[Sqrt[3/2]*x], 1/6])/Sqrt[3]"
+    );
+    assert_eq!(
+      interpret("Integrate[Sqrt[-1 + 3*x^2]/Sqrt[2 - 3*x^2], x]").unwrap(),
+      "(Sqrt[-1 + 3*x^2]*EllipticE[ArcSin[Sqrt[3/2]*x], 2])/Sqrt[3 - 9*x^2]"
+    );
+  }
+
+  #[test]
+  fn x_squared_numerator() {
+    assert_eq!(
+      interpret("Integrate[x^2/(Sqrt[4 - x^2]*Sqrt[2 + 3*x^2]), x]").unwrap(),
+      "((2*I)*(EllipticE[I*ArcSinh[Sqrt[3/2]*x], -1/6] - \
+       EllipticF[I*ArcSinh[Sqrt[3/2]*x], -1/6]))/Sqrt[3]"
+    );
+  }
+}
+
+// Rational functions with repeated irreducible factors by Hermite reduction
+// (wolframscript-verified).
+mod integrate_rational_hermite {
+  use super::*;
+
+  #[test]
+  fn repeated_quadratic_factor() {
+    assert_eq!(
+      interpret("Integrate[(5 + 6*t^2)/(1 + 2*t^2)^2, t]").unwrap(),
+      "t/(1 + 2*t^2) + 2*Sqrt[2]*ArcTan[Sqrt[2]*t]"
+    );
+    assert_eq!(
+      interpret("Integrate[(1 - t^2)/(2 - t^2)^2, t]").unwrap(),
+      "t/(4*(-2 + t^2)) + (3*ArcTanh[t/Sqrt[2]])/(4*Sqrt[2])"
+    );
+    assert_eq!(
+      interpret("Integrate[1/(t^2 - 2)^2, t]").unwrap(),
+      "-1/4*t/(-2 + t^2) + ArcTanh[t/Sqrt[2]]/(4*Sqrt[2])"
+    );
+  }
+
+  #[test]
+  fn with_polynomial_part() {
+    assert_eq!(
+      interpret("Integrate[t^5/(t^2 + 1)^2, t]").unwrap(),
+      "t^2/2 - 1/(2*(1 + t^2)) - Log[1 + t^2]"
+    );
+  }
+
+  #[test]
+  fn higher_multiplicity() {
+    assert_eq!(
+      interpret(
+        "r = Integrate[1/(1 + t^2)^3, t]; {FreeQ[r, Integrate], \
+         Together[D[r, t] - 1/(1 + t^2)^3]}"
+      )
+      .unwrap(),
+      "{True, 0}"
+    );
   }
 }

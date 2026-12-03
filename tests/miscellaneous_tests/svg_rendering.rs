@@ -6470,6 +6470,45 @@ mod grid_item_style_tests {
   }
 
   #[test]
+  fn test_grid_row_cell_with_inline_fraction_box_string_stacks_it() {
+    // A `Row` item that is a string of inline `\!\(\*FractionBox[…]\)`
+    // notation is typeset as its boxes (a fraction bar), whatever items sit
+    // beside it, not flattened to the one-line `p/q` text.
+    for row in [
+      r#"Row[{"2 ", " + \!\(\*FractionBox[\(p\), \(q\)]\)"}]"#,
+      r#"Row[{x, "\!\(\*FractionBox[\(p + 1\), \(q\)]\)"}]"#,
+      r#"Row[{"k ", Subscript[d, m], " + \!\(\*FractionBox[\(|\*SubscriptBox[\(MX\), \(8\)]| u\), \(q\)]\)"}]"#,
+    ] {
+      let svg = woxi::interpret(&format!(
+        r#"ExportString[Grid[{{{{{row}}}}}, BaseStyle -> {{FontFamily -> "Times"}}], "SVG"]"#
+      ))
+      .unwrap();
+      assert!(
+        svg.contains("<line"),
+        "missing fraction bar for {row}: {svg}"
+      );
+      // The drawn text runs (the embedded font data aside).
+      let texts: Vec<&str> = svg
+        .split("<text")
+        .skip(1)
+        .filter_map(|t| t.split('>').nth(1))
+        .collect();
+      assert!(
+        texts.iter().all(|t| !t.contains("/q")
+          && !t.contains('\\')
+          && !t.contains("FractionBox")),
+        "fraction printed inline for {row}: {texts:?}"
+      );
+    }
+    // A string with only inline scripts keeps the text path.
+    let plain = woxi::interpret(
+      r#"ExportString[Grid[{{Row[{a, "\!\(\*SubscriptBox[\(x\), \(1\)]\)"}]}}], "SVG"]"#,
+    )
+    .unwrap();
+    assert!(!plain.contains("<line"), "unexpected bar in {plain}");
+  }
+
+  #[test]
   fn test_grid_raw_boxes_radical_over_fraction_is_stacked() {
     // A `RawBoxes` cell holding a radical over a stacked fraction is drawn
     // through the box layout (radical stroke, fraction bar), not written on
