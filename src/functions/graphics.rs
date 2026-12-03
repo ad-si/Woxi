@@ -27901,8 +27901,13 @@ fn merge_tspan_attrs(outer: &str, inner: &str) -> String {
 /// The style belongs to the script itself, so its size is the script's own
 /// absolute size, as in the front end, where a `FontSize` inside a script
 /// is not scaled by the script multiplier: the directives are merged into
-/// the script's `tspan`, overriding its `70%`. `None` for other content.
+/// the script's `tspan`, overriding its `70%`. `None` for other content
+/// and for a style that sets no size, which [`distribute_style_over_runs`]
+/// handles the same either way.
 fn style_whole_script(attrs: &str, content: &str) -> Option<String> {
+  if !attrs.contains("font-size=") {
+    return None;
+  }
   let (script_attrs, body) = content
     .strip_prefix("<tspan")?
     .strip_suffix("</tspan>")?
