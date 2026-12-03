@@ -19972,6 +19972,51 @@ mod plot3d {
       assert_eq!(y_tick_labels(&edges), ["1.0", "0.5", "0.0", "-0.5", "-1.0"]);
     }
 
+    // As an `xspec` / `yspec`, `True` repeats the near edge's tick marks,
+    // unlabeled, on the far edge: `{True, False}` marks the top edge too.
+    #[test]
+    fn frame_ticks_true_per_axis_marks_the_far_edge() {
+      let top_y = |svg: &str| {
+        // The frame's top edge is the smallest y of the closed border.
+        let frame = svg
+          .split("<polyline")
+          .find(|p| {
+            p.contains("stroke-width=\"5\"") && p.matches(',').count() == 5
+          })
+          .expect("frame border");
+        let pts = frame.split("points=\"").nth(1).unwrap();
+        pts
+          .split_whitespace()
+          .filter_map(|p| p.split(',').nth(1))
+          .filter_map(|y| y.trim_end_matches('"').parse::<f64>().ok())
+          .fold(f64::INFINITY, f64::min)
+      };
+      for (spec, same) in [
+        ("{True, False}", "{{None, None}, {Automatic, Automatic}}"),
+        ("{False, True}", "{{Automatic, Automatic}, {None, None}}"),
+        ("{True, True}", "Automatic"),
+      ] {
+        let svg = export_svg(&format!(
+          "Plot[Sin[x], {{x, 0, 6}}, Frame -> True, FrameTicks -> {spec}]"
+        ));
+        let expected = export_svg(&format!(
+          "Plot[Sin[x], {{x, 0, 6}}, Frame -> True, FrameTicks -> {same}]"
+        ));
+        assert_eq!(svg, expected, "FrameTicks -> {spec}");
+      }
+      let svg = export_svg(
+        "Plot[Sin[x], {x, 0, 6}, Frame -> True, FrameTicks -> {True, False}]",
+      );
+      let top = top_y(&svg);
+      let top_marks = svg
+        .split("<line ")
+        .filter(|l| l.contains(&format!("y1=\"{top:.1}\"")))
+        .count();
+      assert!(top_marks > 0, "the top edge carries no tick marks: {svg}");
+      // The far edge stays unlabeled.
+      assert_eq!(x_tick_labels(&svg), ["0", "1", "2", "3", "4", "5", "6"]);
+    }
+
     // `FrameTicks -> False` keeps the border but drops the tick marks and
     // their labels, and with them the gutter the labels needed.
     #[test]

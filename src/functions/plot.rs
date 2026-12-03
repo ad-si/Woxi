@@ -6735,6 +6735,13 @@ fn with_frame_tick_functions(
     }
     Expr::List(items) if items.len() == 4 => Expr::List(items.iter().enumerate().map(|(i, e)| resolve(e, if i % 2 == 0 { x } else { y })).collect()),
     Expr::List(items) if items.len() == 2 => Expr::List(vec![resolve(&items[0], x), resolve(&items[1], y)].into()),
+    // A lone tick function gives each axis its own list; a lone symbol
+    // (`True`, `All`, …) stays as it is, since `{s, s}` can mean more.
+    Expr::Identifier(s)
+      if matches!(s.as_str(), "None" | "False" | "True" | "Automatic" | "All") =>
+    {
+      spec.clone()
+    }
     other => Expr::List(vec![resolve(other, x), resolve(other, y)].into()),
   };
   let mut out = opts.clone();
@@ -15460,8 +15467,9 @@ impl FrameEdgeTicks {
 /// as `None | All | Automatic`, `{{l, r}, {b, t}}`, `{b, l, t, r}` or
 /// `{xspec, yspec}` — the last gives the bottom and top edge `xspec` and
 /// the left and right one `yspec`. `Automatic` labels the bottom and left
-/// edge and only marks the top and right one; `True` labels the bottom and
-/// left edge and draws nothing on the top and right one; `All` labels any
+/// edge and only marks the top and right one; a lone `True` labels the
+/// bottom and left edge and draws nothing on the top and right one, while
+/// `True` as an `xspec` / `yspec` also marks the far edge; `All` labels any
 /// edge.
 pub(crate) fn parse_frame_ticks(value: &Expr) -> [FrameEdgeTicks; 4] {
   let one = |e: &Expr, labeled: bool| match e {
@@ -15507,11 +15515,16 @@ pub(crate) fn parse_frame_ticks(value: &Expr) -> [FrameEdgeTicks; 4] {
         _ => FrameEdgeTicks::defaults(),
       }
     }
-    // `{xspec, yspec}`: an explicit list labels its own edge only.
+    // `{xspec, yspec}`: an explicit list labels its own edge only, and
+    // `True` labels the near edge and repeats its marks on the far one
+    // (`{True, False}` marks the top edge as well as the bottom one).
     Expr::List(items) if items.len() == 2 => {
-      let far = |e: &Expr| match one(e, false) {
-        FrameEdgeTicks::Explicit(_) => FrameEdgeTicks::Marks,
-        other => other,
+      let far = |e: &Expr| match e {
+        Expr::Identifier(v) if v == "True" => FrameEdgeTicks::Marks,
+        _ => match one(e, false) {
+          FrameEdgeTicks::Explicit(_) => FrameEdgeTicks::Marks,
+          other => other,
+        },
       };
       [
         one(&items[0], true),
