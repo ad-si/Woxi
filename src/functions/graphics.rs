@@ -33587,12 +33587,13 @@ pub(crate) fn mesh_region_graphics_prims(region: &Expr) -> Option<Vec<Expr>> {
     .collect();
   let mut prims = if name == "BoundaryMeshRegion" {
     let [_, edge, face] = mesh_cell_styles(&opts);
-    let mut p = vec![
-      call1("EdgeForm", id_expr("None")),
-      face.unwrap_or_else(|| Color::new(0.626, 0.836, 0.919).to_expr()),
-    ];
-    let rings = mesh.planar_rings()?;
-    p.extend(crate::functions::field_plot::region_plot_polygons(&rings));
+    let mut p = vec![call1("EdgeForm", id_expr("None"))];
+    // Unfilled faces (`FaceForm[None]`) draw no interior at all.
+    if !matches!(&face, Some(Expr::Identifier(n)) if n == "None") {
+      p.push(face.unwrap_or_else(|| Color::new(0.626, 0.836, 0.919).to_expr()));
+      let rings = mesh.planar_rings()?;
+      p.extend(crate::functions::field_plot::region_plot_polygons(&rings));
+    }
     p.push(edge.unwrap_or_else(|| Color::gray(0.4).to_expr()));
     for edge in &mesh.cells[1] {
       let points = edge
@@ -33726,6 +33727,21 @@ pub(crate) fn mesh_region_2d_svg(region: &Expr) -> Option<String> {
 /// `Automatic` defaults are ignored. A bare style styles the faces.
 pub(crate) fn mesh_cell_styles(opts: &[Expr]) -> [Option<Expr>; 3] {
   let mut styles: [Option<Expr>; 3] = [None, None, None];
+  // A `PlotTheme` sets the defaults that `MeshCellStyle` then overrides:
+  // `"Lines"` draws only the edges, in a light blue, and leaves the faces
+  // unfilled.
+  for opt in opts {
+    if let Some((name, value)) = option_name_value(opt)
+      && name == "PlotTheme"
+      && matches!(value.as_ref(), Expr::String(t) if t == "Lines")
+    {
+      styles[1] = Some(call(
+        "Hue",
+        vec![Expr::Real(0.6), Expr::Real(0.3), Expr::Real(0.95)],
+      ));
+      styles[2] = Some(id_expr("None"));
+    }
+  }
   let dim_of = |key: &Expr| -> Option<usize> {
     let d = match key {
       Expr::List(k) if k.len() == 2 => expr_to_f64(&k[0])?,
