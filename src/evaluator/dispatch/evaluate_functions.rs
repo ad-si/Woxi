@@ -5597,7 +5597,7 @@ fn evaluate_function_call_ast_inner(
   // CayleyGraph[group, opts…] — vertex i is the i-th of GroupElements, with
   // an edge i -> j for each generator g where element j = element i · g
   // (PermutationProduct), generator by generator, as wolframscript lists
-  // them.
+  // them, and the edges colored by their generator.
   if name == "CayleyGraph" && !args.is_empty() {
     let elements = evaluate_function_call_ast("GroupElements", &args[..1])?;
     let generators = evaluate_function_call_ast("GroupGenerators", &args[..1])?;
@@ -5611,9 +5611,10 @@ fn evaluate_function_call_ast_inner(
       .enumerate()
       .map(|(i, e)| (expr_to_string(e), i + 1))
       .collect();
-    let mut edges = Vec::with_capacity(elements.len() * generators.len());
-    for (i, element) in elements.iter().enumerate() {
-      for generator in generators {
+    let mut products = Vec::with_capacity(generators.len());
+    for generator in generators {
+      let mut row = Vec::with_capacity(elements.len());
+      for element in elements {
         let product = evaluate_function_call_ast(
           "PermutationProduct",
           &[element.clone(), generator.clone()],
@@ -5621,19 +5622,15 @@ fn evaluate_function_call_ast_inner(
         let Some(&j) = index.get(&expr_to_string(&product)) else {
           return Ok(unevaluated(name, args));
         };
-        edges.push(call(
-          "DirectedEdge",
-          vec![Expr::Integer(i as i128 + 1), Expr::Integer(j as i128)],
-        ));
+        row.push(j);
       }
+      products.push(row);
     }
-    let vertices: Vec<Expr> = (1..=elements.len())
-      .map(|k| Expr::Integer(k as i128))
-      .collect();
-    let mut graph_args =
-      vec![Expr::List(vertices.into()), Expr::List(edges.into())];
-    graph_args.extend(args[1..].iter().cloned());
-    return evaluate_function_call_ast("Graph", &graph_args);
+    return crate::functions::finite_group_data::build_cayley_graph(
+      elements.len(),
+      &products,
+      &args[1..],
+    );
   }
 
   // PetersenGraph[] / PetersenGraph[n, k] / PetersenGraph[n, k, opts…] —
