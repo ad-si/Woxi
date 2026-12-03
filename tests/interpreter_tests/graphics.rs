@@ -23257,6 +23257,41 @@ mod plot3d {
       assert_eq!(y_tick_labels(&svg), ["1", "-1"]);
     }
 
+    /// `Show` of a plot over an all-positive domain together with other
+    /// graphics keeps the axes crossing where the plot put it — at the low
+    /// end of the curve, inside the padding — so the horizontal axis still
+    /// runs past the crossing and the labels there stay dropped, with an
+    /// own `PlotRange` of the plot as well as without one.
+    #[test]
+    fn show_with_graphics_keeps_the_plot_axes_crossing() {
+      for plot in [
+        "Plot[Sin[t], {t, 10, 30}]",
+        "Plot[Sin[t], {t, 10, 30}, PlotRange -> {-50, 50}]",
+      ] {
+        let svg =
+          export_svg(&format!("Show[{plot}, Graphics[Point[{{12, 0}}]]]"));
+        let x_labels = x_tick_labels(&svg);
+        let y_labels = y_tick_labels(&svg);
+        assert!(!x_labels.contains(&"10".to_string()), "{plot}: {svg}");
+        assert!(x_labels.contains(&"15".to_string()), "{plot}: {svg}");
+        assert!(
+          !y_labels.iter().any(|l| l == "0" || l == "0.0"),
+          "{plot}: {svg}"
+        );
+        // The vertical axis stands right of the left edge.
+        let ((x1, _, _, _), (axis_x, _, _, _)) = axis_lines(&svg);
+        assert!(axis_x > x1 + 1.0, "{plot}: {svg}");
+      }
+      // An all-positive curve also lifts the horizontal axis to its lowest
+      // point, as the plot alone does.
+      assert_eq!(
+        y_tick_labels(&export_svg(
+          "Show[Plot[t, {t, 10, 30}], Graphics[Point[{12, 15}]]]"
+        )),
+        y_tick_labels(&export_svg("Plot[t, {t, 10, 30}]"))
+      );
+    }
+
     #[test]
     fn plot_legends_explicit() {
       insta::assert_snapshot!(export_svg(
