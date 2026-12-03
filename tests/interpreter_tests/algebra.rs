@@ -28862,3 +28862,53 @@ mod inverse_trig_imaginary_argument {
     assert_eq!(interpret("ArcCos[I x]").unwrap(), "ArcCos[I*x]");
   }
 }
+
+// A non-integer power of a base that depends on the variable is not a
+// polynomial term, even when its nominal degree is an integer: `Sqrt[1 +
+// x^2]` was counted as degree 1 with coefficient 0, so `Series` dropped it.
+// Regression for issue #3472.
+mod coefficient_list_non_polynomial {
+  use super::*;
+
+  #[test]
+  fn sqrt_of_polynomial_stays_unevaluated() {
+    for code in [
+      "CoefficientList[Sqrt[1 + x^2], x]",
+      "CoefficientList[1 + Sqrt[1 + x^2], x]",
+      "CoefficientList[Sqrt[x], x]",
+      "CoefficientList[(1 + x^4)^(1/2) + x, x]",
+    ] {
+      let result = interpret(code).unwrap();
+      assert!(
+        result.starts_with("CoefficientList["),
+        "{code} gave {result}"
+      );
+    }
+    // A power of a base free of the variable is a coefficient.
+    assert_eq!(
+      interpret("CoefficientList[(1 + x)^2 Sqrt[y], x]").unwrap(),
+      "{Sqrt[y], 2*Sqrt[y], Sqrt[y]}"
+    );
+    assert_eq!(
+      interpret("CoefficientList[Sin[x] x^2 + 3^x, x]").unwrap(),
+      "{3^x, 0, Sin[x]}"
+    );
+  }
+
+  #[test]
+  fn series_keeps_square_root() {
+    assert_eq!(
+      interpret("Normal[Series[Sqrt[x^2 + 1]/(1 + x), {x, 0, 3}]]").unwrap(),
+      "1 - x + (3*x^2)/2 - (3*x^3)/2"
+    );
+    assert_eq!(
+      interpret("SeriesCoefficient[Sqrt[x^2 + 1]/(1 + x), {x, 0, 2}]").unwrap(),
+      "3/2"
+    );
+    assert_eq!(
+      interpret("Normal[Series[x/(x^2 + 1) + Sqrt[x^2 + 3], {x, 0, 4}]]")
+        .unwrap(),
+      "Sqrt[3] + x + x^2/(2*Sqrt[3]) - x^3 - x^4/(24*Sqrt[3])"
+    );
+  }
+}

@@ -713,6 +713,61 @@ fn exact_interpolation_integral(
   Ok(exact(&total).then_some(total))
 }
 
+/// The antiderivative `f` at the finite bound `bound` of a definite
+/// integral whose other bound is `other`. Where substitution gives no finite
+/// value (`x Log[x]` at 0 is `0 (-Infinity)`), the one-sided limit from
+/// inside the range is used instead.
+fn finite_bound_value(
+  f: &Expr,
+  var: &str,
+  bound: &Expr,
+  other: &Expr,
+) -> Result<Expr, InterpreterError> {
+  let sub = crate::syntax::substitute_variable(f, var, bound);
+  let snapshot = crate::snapshot_warnings();
+  crate::push_quiet();
+  let quiet = crate::evaluator::evaluate_expr_to_expr(&sub);
+  crate::pop_quiet();
+  crate::restore_warnings(snapshot);
+  if let Ok(value) = &quiet
+    && is_nonfinite_result(value)
+  {
+    let order = bound_to_f64(bound)
+      .zip(bound_to_f64(other))
+      .filter(|(b, o)| b != o);
+    let mut limit_args = vec![
+      f.clone(),
+      call(
+        "Rule",
+        vec![Expr::Identifier(var.to_string()), bound.clone()],
+      ),
+    ];
+    if let Some((b, o)) = order {
+      let direction = if o < b { "FromBelow" } else { "FromAbove" };
+      limit_args.push(call(
+        "Rule",
+        vec![
+          Expr::Identifier("Direction".to_string()),
+          Expr::String(direction.to_string()),
+        ],
+      ));
+    }
+    let snapshot = crate::snapshot_warnings();
+    crate::push_quiet();
+    let limit =
+      crate::evaluator::evaluate_expr_to_expr(&call("Limit", limit_args));
+    crate::pop_quiet();
+    crate::restore_warnings(snapshot);
+    if let Ok(limit) = limit
+      && !is_nonfinite_result(&limit)
+      && !matches!(&limit, Expr::FunctionCall { name, .. } if name == "Limit")
+    {
+      return Ok(limit);
+    }
+  }
+  crate::evaluator::evaluate_expr_to_expr(&sub)
+}
+
 pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() < 2 {
     return Err(InterpreterError::EvaluationError(
@@ -907,6 +962,23 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if antiderivative_is_contradicted(&args[0], &antideriv, &var_name) {
         return Ok(unevaluated("Integrate", args));
       }
+      // A pole or a jump of the antiderivative inside the range: the
+      // integral diverges, or F(hi) - F(lo) misses the jumps.
+      use crate::functions::integrate_singular::{
+        SingularCheck, check_singular_points, emit_idiv,
+      };
+      let jumps =
+        match check_singular_points(&args[0], &antideriv, &var_name, lo, hi) {
+          SingularCheck::Continuous => None,
+          SingularCheck::Jumps(j) => Some(j),
+          SingularCheck::Divergent => {
+            emit_idiv(&args[0], lo, hi);
+            return Ok(unevaluated("Integrate", args));
+          }
+          SingularCheck::Unknown => {
+            return Ok(unevaluated("Integrate", args));
+          }
+        };
       // F(hi) - F(lo)
       // When a boundary is ±Infinity, use Limit instead of direct substitution
       // to correctly handle indeterminate forms like 0 * Infinity.
@@ -924,8 +996,7 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       {
         v
       } else {
-        let sub = crate::syntax::substitute_variable(&antideriv, &var_name, hi);
-        crate::evaluator::evaluate_expr_to_expr(&sub)?
+        finite_bound_value(&antideriv, &var_name, hi, lo)?
       };
       let at_lo = if is_infinity(lo) || is_negative_infinity(lo) {
         let limit_expr = call(
@@ -941,14 +1012,19 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       {
         v
       } else {
-        let sub = crate::syntax::substitute_variable(&antideriv, &var_name, lo);
-        crate::evaluator::evaluate_expr_to_expr(&sub)?
+        finite_bound_value(&antideriv, &var_name, lo, hi)?
       };
       // Apply Horner form to polynomial factors in products,
       // matching Wolfram's canonical output for definite integrals.
       let at_hi = hornerize_product_polys(at_hi);
       let at_lo = hornerize_product_polys(at_lo);
-      let result = simplify(minus2(at_hi, at_lo));
+      let mut result = simplify(minus2(at_hi, at_lo));
+      if let Some(jumps) = jumps {
+        result = crate::evaluator::evaluate_function_call_ast(
+          "Simplify",
+          &[call("Plus", vec![result, jumps])],
+        )?;
+      }
       // Resolve boundary terms like `0^(1 + n)` using any active assumptions
       // (e.g. from an enclosing `Assuming[n > 0, …]` / the `Assumptions` option):
       // `0^k -> 0` when `k` is provably positive. A no-op when no assumptions
@@ -967,6 +1043,7 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         || is_infinity(hi)
         || is_negative_infinity(hi);
       if has_infinite_bound && is_nonfinite_result(&result) {
+        emit_idiv(&args[0], lo, hi);
         return Ok(unevaluated("Integrate", args));
       }
       return Ok(result);
@@ -1496,13 +1573,13 @@ fn try_horner_if_poly(expr: &Expr) -> Expr {
 }
 
 /// Check if an expression represents Infinity
-fn is_infinity(expr: &Expr) -> bool {
+pub(crate) fn is_infinity(expr: &Expr) -> bool {
   matches!(expr, Expr::Identifier(name) if name == "Infinity")
 }
 
 /// Check if an expression represents a non-finite value — ±Infinity,
 /// ComplexInfinity, DirectedInfinity[...], or Indeterminate.
-fn is_nonfinite_result(expr: &Expr) -> bool {
+pub(crate) fn is_nonfinite_result(expr: &Expr) -> bool {
   if is_infinity(expr) || is_negative_infinity(expr) {
     return true;
   }
@@ -1513,7 +1590,7 @@ fn is_nonfinite_result(expr: &Expr) -> bool {
 }
 
 /// Check if an expression represents -Infinity (via UnaryOp::Minus or Times[-1, Infinity])
-fn is_negative_infinity(expr: &Expr) -> bool {
+pub(crate) fn is_negative_infinity(expr: &Expr) -> bool {
   match expr {
     Expr::UnaryOp {
       op: UnaryOperator::Minus,
@@ -21342,6 +21419,25 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  // A pole inside the range is a waypoint: the quadrature then meets it as
+  // an endpoint singularity and reports a divergent integral, instead of
+  // letting the two sides cancel (`1/x` on `{x, -1, 1}`).
+  if lo.is_finite() && hi.is_finite() && lo < hi {
+    let poles = crate::functions::integrate_singular::interior_poles(
+      &args[0], &var_name, lo, hi,
+    );
+    if !poles.is_empty() {
+      let mut interior: Vec<f64> = bounds[1..bounds.len() - 1].to_vec();
+      interior.extend(poles);
+      interior.sort_by(f64::total_cmp);
+      interior.dedup_by(|a, b| (*a - *b).abs() <= (hi - lo) * 1e-13);
+      bounds = std::iter::once(lo)
+        .chain(interior)
+        .chain(std::iter::once(hi))
+        .collect();
+    }
+  }
+
   let integrand = &args[0];
 
   // An integrand that is not a number anywhere in the range (it still
@@ -21591,6 +21687,24 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
   );
   // Endpoint classification does not itself sample the quadrature or fire its
   // monitor. All finite waypoints share one adaptive error queue.
+  // A sample for the divergence checks below. Like the endpoint
+  // classification, it does not count as a quadrature point or fire the
+  // evaluation monitor.
+  let probe = |x: f64| -> Option<f64> {
+    if let Some(node) = &compiled {
+      let v = node.eval(&[x]);
+      if v.is_finite() {
+        return Some(v);
+      }
+    }
+    let expression =
+      crate::syntax::substitute_variable(integrand, &var_name, &Expr::Real(x));
+    crate::with_messages_dropped(&["Power::infy", "Infinity::indet"], || {
+      crate::evaluator::evaluate_expr_to_expr(&expression)
+    })
+    .ok()
+    .and_then(|value| crate::functions::math_ast::try_eval_to_f64(&value))
+  };
   let singular = |x: f64| {
     let expression =
       crate::syntax::substitute_variable(integrand, &var_name, &Expr::Real(x));
@@ -21631,6 +21745,29 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
     outcome.value
   };
   let finish = |total: f64| -> Result<Expr, InterpreterError> {
+    // A finite end of a piece where the integrand grows at least like the
+    // reciprocal of the distance: the integral diverges there, whatever
+    // value the quadrature settled on.
+    let last = bounds.len() - 1;
+    for (i, &point) in bounds.iter().enumerate() {
+      if !point.is_finite() {
+        continue;
+      }
+      let sides = [(i > 0, -1.0), (i < last, 1.0)];
+      if sides
+        .iter()
+        .any(|&(inside, side)| inside && endpoint_diverges(&probe, point, side))
+      {
+        shortfalls.borrow_mut().push(GkOutcome {
+          value: total,
+          error: total.abs(),
+          converged: false,
+          worst: point,
+          depth: max_recursion,
+        });
+        break;
+      }
+    }
     if bounded_divergent.get() {
       crate::emit_message(
         "NIntegrate::deodiv: DoubleExponentialOscillatory returns a finite \
@@ -21817,7 +21954,32 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .or_else(|| {
           adaptive_simpson_checked(g, lo, hi, tolerance, max_recursion)
         })
-        .map(|outcome| accept(outcome, to_x))
+        .map(|outcome| {
+          // The mapped range stops short of an infinite end. When the
+          // integrand does not decay there faster than `1/x`, the integral
+          // diverges and the estimate is only that of the cut-off range.
+          // `t = hi` is +∞, or -∞ for a range (-∞, b); `t = lo` is -∞
+          // for (-∞, ∞).
+          let divergent_end = [
+            (a_inf && b_inf, lo, -1.0),
+            (a_inf && !b_inf, hi, -1.0),
+            (b_inf, hi, 1.0),
+          ]
+          .into_iter()
+          .find(|(inf, _, sign)| *inf && tail_diverges(&probe, *sign));
+          match divergent_end {
+            Some((_, t, _)) => accept(
+              GkOutcome {
+                converged: false,
+                error: outcome.error.max(outcome.value.abs()),
+                worst: t,
+                ..outcome
+              },
+              to_x,
+            ),
+            None => accept(outcome, to_x),
+          }
+        })
     };
     if a_inf && b_inf {
       // (-∞, ∞): x = tan(t), dx = sec²(t) dt over (-π/2, π/2).
@@ -21850,6 +22012,55 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
   finish(total)
+}
+
+/// Whether the integrand grows at least like `1/|x - point|` when `x`
+/// approaches the finite `point` from the side `side` (±1), keeping one
+/// sign: then its integral up to `point` diverges.
+fn endpoint_diverges(
+  eval_at: &dyn Fn(f64) -> Option<f64>,
+  point: f64,
+  side: f64,
+) -> bool {
+  let scale = point.abs().max(1.0);
+  let Some(values) = (3..=9)
+    .map(|k| {
+      let d = 10f64.powi(-k) * scale;
+      eval_at(point + side * d).filter(|v| v.is_finite() && *v != 0.0)
+    })
+    .collect::<Option<Vec<f64>>>()
+  else {
+    return false;
+  };
+  if values.iter().any(|v| v.signum() != values[0].signum()) {
+    return false;
+  }
+  values.windows(2).all(|w| {
+    let growth = (w[1].abs() / w[0].abs()).log10();
+    growth >= 1.0 - 1e-3
+  })
+}
+
+/// Whether the integrand decays no faster than `1/x` towards the infinite
+/// end in direction `sign`, keeping one sign: then its integral to that end
+/// diverges. The local power `-d log|f| / d log|x|` is measured between
+/// successive decades far out.
+fn tail_diverges(eval_at: &dyn Fn(f64) -> Option<f64>, sign: f64) -> bool {
+  let xs = [1e5, 1e6, 1e7, 1e8, 1e9];
+  let Some(values) = xs
+    .iter()
+    .map(|x| eval_at(sign * x).filter(|v| v.is_finite() && *v != 0.0))
+    .collect::<Option<Vec<f64>>>()
+  else {
+    return false;
+  };
+  if values.iter().any(|v| v.signum() != values[0].signum()) {
+    return false;
+  }
+  values.windows(2).all(|w| {
+    let decay = -(w[1].abs() / w[0].abs()).log10();
+    decay <= 1.0 + 1e-3
+  })
 }
 
 /// A machine real as a message shows it: rounded to six significant digits,
@@ -23129,6 +23340,19 @@ fn adaptive_gk11(
     used: std::cell::Cell::new(panels.len() as u32 * 11),
   };
   let cap = max_points.unwrap_or(u32::MAX).min(budget.taken);
+  // Each panel choice asks about the ends of every panel at the depth
+  // limit; the answer for a point never changes, and computing it may run
+  // the evaluator.
+  let known: std::cell::RefCell<std::collections::HashMap<u64, bool>> =
+    std::cell::RefCell::default();
+  let singular = |x: f64| -> bool {
+    if let Some(&answer) = known.borrow().get(&x.to_bits()) {
+      return answer;
+    }
+    let answer = singular(x);
+    known.borrow_mut().insert(x.to_bits(), answer);
+    answer
+  };
   let counted = |x: f64| {
     budget.used.set(budget.used.get() + 1);
     f(x)

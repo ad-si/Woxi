@@ -3661,6 +3661,27 @@ mod edge_form_3d {
     assert!(s.contains("stroke=\"rgb(0,0,255)\""), "{s}");
   }
 
+  // The bare `FaceForm[]` draws no faces either, as `FaceForm[None]`
+  // does, also inside a `GeometricTransformation`.
+  #[test]
+  fn bare_face_form_draws_only_the_edges() {
+    let s =
+      svg("Graphics3D[{EdgeForm[Red], FaceForm[], Cuboid[]}, Boxed -> False]");
+    assert_eq!(polygon_count(&s), 0, "{s}");
+    assert!(s.contains("<line ") && s.contains("stroke=\"rgb(255,0,0)\""));
+    let polygon = |face: &str| {
+      svg(&format!(
+        "Graphics3D[GeometricTransformation[{{{face}Polygon[{{{{0, 0, 0}}, \
+         {{1, 0, 0}}, {{0, 1, 0}}}}]}}, {{{{{{2, 0, 0}}, {{0, 2, 0}}, \
+         {{0, 0, 2}}}}, {{0, 0, 1}}}}], Boxed -> False]"
+      ))
+    };
+    let bare = polygon("FaceForm[], ");
+    assert_eq!(bare, polygon("FaceForm[None], "));
+    assert!(bare.contains("fill-opacity=\"0\""), "{bare}");
+    assert!(!polygon("").contains("fill-opacity=\"0\""));
+  }
+
   // A later `FaceForm[color]` fills the faces again.
   #[test]
   fn face_form_color_after_none_fills_faces_again() {
