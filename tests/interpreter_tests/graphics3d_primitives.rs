@@ -5660,4 +5660,18 @@ mod translucent_layers {
     assert!(!has_translucent_polygon(&s));
     assert!(s.contains("<g opacity=\"0.5\">"));
   }
+
+  /// Box edges that run beside a translucent surface without crossing it
+  /// are painted beneath its open layers instead of splitting them.
+  #[test]
+  fn box_edges_beside_a_translucent_surface_keep_its_layers() {
+    let plot = |boxed: &str| {
+      layers(&svg(&format!(
+        "Plot3D[x y, {{x, 0, 1}}, {{y, 0, 1}}, PlotStyle -> Opacity[0.5], \
+         Mesh -> None, Axes -> False, Boxed -> {boxed}]"
+      )))
+    };
+    let (boxed, unboxed) = (plot("True"), plot("False"));
+    assert!(boxed <= unboxed + 4, "{boxed} vs {unboxed}");
+  }
 }

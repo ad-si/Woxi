@@ -10536,12 +10536,20 @@ mod plot3d {
        Polygon[{{0, 0, 0}, {2, 0, 0}, {3, 1, 1}, {1, 2, 1}, {-1, 1, 0}}]}]",
     ] {
       let svg = export_svg(plot);
+      // The facets of a smooth surface are painted opaque inside a
+      // translucent `<g opacity="…">` layer; the pieces of a translucent
+      // flat face are one `<path>` with its own opacity.
+      let mut in_layer = false;
       let faces: Vec<&str> = svg
         .lines()
-        // The pieces of a translucent flat face are one `<path>`.
         .filter(|l| {
+          if l.starts_with("<g opacity=") {
+            in_layer = true;
+          } else if *l == "</g>" {
+            in_layer = false;
+          }
           (l.starts_with("<polygon") || l.starts_with("<path"))
-            && l.contains(" opacity=\"")
+            && (in_layer || l.contains(" opacity=\""))
         })
         .collect();
       assert!(!faces.is_empty(), "{plot}");
