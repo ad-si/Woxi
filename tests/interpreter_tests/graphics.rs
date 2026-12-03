@@ -17990,6 +17990,26 @@ mod plot3d {
       }
     }
 
+    /// A formula title holding a fraction is typeset at the 12 pt title
+    /// size in every plot, as `Graphics` and plain-text titles set it.
+    /// Regression: plots set it at the 14 pt legend size, so a title with a
+    /// fraction came out larger than the plain titles beside it.
+    #[test]
+    fn plot_label_formula_with_fraction_uses_the_title_size() {
+      let label = "PlotLabel -> (y[t] == (1 + Sign[x[t]])/2 - 0.7 x[t])";
+      for code in [
+        format!("Graphics[Disk[], {label}]"),
+        format!("Plot[x, {{x, 0, 1}}, {label}]"),
+        format!("ParametricPlot[{{Sin[t], Cos[t]}}, {{t, 0, 1}}, {label}]"),
+        format!("ListPlot[{{1, 2, 3}}, {label}]"),
+      ] {
+        let svg = export_svg(&code);
+        assert!(has_fraction_bar(&svg), "{code}: {svg}");
+        assert!(svg.contains("font-size=\"12.0\""), "{code}: {svg}");
+        assert!(!svg.contains("font-size=\"14.0\""), "{code}: {svg}");
+      }
+    }
+
     /// A run of blanks in a plot title (`Row[{a, "    ", b}]`) is kept
     /// rather than collapsed into a single space by the SVG renderer.
     #[test]
@@ -18058,7 +18078,7 @@ mod plot3d {
       let svg = export_svg(
         "Plot[x, {x, 0, 1}, PlotLabel -> Style[Row[{\"P = \", x^(1/e)}], Red]]",
       );
-      assert!(svg.contains("<g color=\"rgb(255,0,0)\""), "{svg}");
+      assert!(svg.contains("color=\"rgb(255,0,0)\""), "{svg}");
     }
 
     /// A `Graphics` title (also the one `Show` gives a combined plot) sets

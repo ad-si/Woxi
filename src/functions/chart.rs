@@ -1080,11 +1080,14 @@ pub(crate) fn column_line_alignment(expr: &Expr) -> ColumnAlignment {
 /// `ListPlot`): a `Grid` title of several columns, or one that is framed,
 /// ruled or shaded, is set as a table whose columns line up, and a legend
 /// (or a `Column` stacking one) is drawn as its entries, the way
-/// `Graphics` draws it; any other title as `parse_styled_label` reads it.
+/// `Graphics` draws it; a formula whose boxes stack (a fraction, a radical)
+/// is typeset at the title size, as `Graphics` sets it, rather than at the
+/// larger legend size; any other title as `parse_styled_label` reads it.
 pub(crate) fn parse_plot_title_label(expr: &Expr) -> Option<StyledLabel> {
   if let Some((svg, w, h)) =
     crate::functions::graphics::plot_label_grid_svg(expr)
       .or_else(|| crate::functions::graphics::plot_label_legend_svg(expr))
+      .or_else(|| crate::functions::graphics::plot_title_formula_svg(expr))
   {
     let text = crate::functions::graphics::expr_to_svg_markup_lines(expr)
       .iter()
