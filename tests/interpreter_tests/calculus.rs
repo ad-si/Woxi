@@ -27428,6 +27428,46 @@ mod ndsolve_stiff_system {
     );
   }
 
+  // An algebraic unknown that multiplies a derivative (`y[t] q'[t]`) makes
+  // the residuals non-affine in the unknowns solved for at each step, and
+  // at `q' == 0` the linear system for them is singular. Exact solution:
+  // y = 1 + 2 t/3, q = y^(-3/2).
+  #[test]
+  fn dae_with_algebraic_unknown_times_derivative() {
+    assert_eq!(
+      interpret(
+        "s = NDSolve[{y[t] q'[t] + q[t] == 0, \
+         y[t] (q'[t] + 3 q[t]) == 2 (1 + t) q[t], q[0] == 1}, \
+         {q, y}, {t, 0, 3}]; \
+         Max[Abs[({q[3], y[3], q[3/2], y[3/2]} /. First[s]) - \
+         {3^(-3/2), 3, 2^(-3/2), 2}]] < 10^-6"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  // A cross-flow permeation balance: the permeate fraction `y` solves a
+  // quadratic with a second root above 1, and the Newton solve follows the
+  // branch the given `y[0]` starts on. Reference values from an independent
+  // RK4 integration of the reduced ODE.
+  #[test]
+  fn dae_nonaffine_follows_initial_branch() {
+    assert_eq!(
+      interpret(
+        "s = NDSolve[{y[a] q'[a] == D[q[a] x[a], a], \
+         -y[a] q'[a] == 5 x[a] - y[a], \
+         -(1 - y[a]) q'[a] == (5 (1 - x[a]) - (1 - y[a]))/4, \
+         x[0] == 0.3, y[0] == 0.5535, q[0] == 10}, {x, y, q}, {a, 0, 1}]; \
+         Max[Abs[({x[0], y[0], x[1], y[1], q[1]} /. First[s]) - \
+         {0.3, 0.5535366874428483, 0.2556102083813546, \
+         0.49380165410556864, 8.350938930071806}]] < 10^-6"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
   // Fewer nonlinear constraints than unknowns they mention: each is paired
   // with an unknown it holds nonlinearly (the bubble point with the still
   // temperature `T`), and the energy balance, affine in `V` and `D1` once
