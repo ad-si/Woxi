@@ -58902,6 +58902,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     {
       BodyWrapper::Dynamic
     }
+    body if dynamic_module_body_is_dynamic(body) => BodyWrapper::Dynamic,
     _ => BodyWrapper::Plain,
   };
   let mut animation_rate: Option<f64> = None;
@@ -58964,7 +58965,12 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     );
     let control_names: Vec<String> =
       args[1..].iter().filter_map(control_spec_variable).collect();
-    if !dynamic_module_state.is_empty() {
+    // A module whose body is itself `Dynamic[setup; picture]` re-runs the
+    // setup on every refresh of that `Dynamic`: it is not run-once module
+    // setup, so it is left unguarded.
+    if !dynamic_module_state.is_empty()
+      && !dynamic_module_body_is_dynamic(&args[0])
+    {
       let control_names = visible_control_variables(&args[1..]);
       unwrapped = guard_module_setup(
         unwrapped,
@@ -63102,6 +63108,26 @@ fn ends_in_dynamic(body: &Expr) -> bool {
       args.last().is_some_and(ends_in_dynamic)
     }
     Expr::FunctionCall { name, .. } => name == "Dynamic",
+    _ => false,
+  }
+}
+
+/// Whether `body` (past any `Dynamic` wrappers) is a
+/// `DynamicModule[{locals…}, Dynamic[…]]`: the module's whole body is one
+/// `Dynamic`, the refresh boundary everything inside it is re-run with.
+fn dynamic_module_body_is_dynamic(body: &Expr) -> bool {
+  match body {
+    Expr::FunctionCall { name, args }
+      if name == "Dynamic" && !args.is_empty() =>
+    {
+      dynamic_module_body_is_dynamic(&args[0])
+    }
+    Expr::FunctionCall { name, args }
+      if name == "DynamicModule" && args.len() >= 2 =>
+    {
+      matches!(&args[1], Expr::FunctionCall { name: inner, args: inner_args }
+        if inner == "Dynamic" && !inner_args.is_empty())
+    }
     _ => false,
   }
 }
