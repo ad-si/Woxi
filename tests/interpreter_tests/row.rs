@@ -616,6 +616,46 @@ mod row_visual_mode {
     assert!((inner + 0.971).abs() < 0.01, "{text}");
   }
 
+  /// A Greek letter in a typeset row is measured at its own advance:
+  /// `ω` sets wider than `w`, so what follows `"cos(ω "` must start
+  /// further right, or it runs into the letter and swallows the space.
+  #[test]
+  fn greek_letter_in_typeset_row_keeps_its_width() {
+    clear_state();
+    let next_offset = |letter: &str| -> f64 {
+      let svg = interpret(&format!(
+        "ExportString[Text@Grid[{{{{Row[{{\"sin(\", Divide[\"a\", \"b\"], \
+         \") cos({letter} \", Style[\"t\", Italic], \")\"}}]}}}}], \"SVG\"]"
+      ))
+      .unwrap();
+      let before = svg
+        .split_once(&format!(">) cos({letter}"))
+        .map(|(head, _)| head)
+        .expect("run before the letter");
+      let start: f64 = before
+        .rsplit("translate(")
+        .next()
+        .and_then(|rest| rest.split(',').next())
+        .and_then(|x| x.parse().ok())
+        .expect("run offset");
+      let end: f64 = svg
+        .rsplit("translate(")
+        .next()
+        .and_then(|rest| rest.split(',').next())
+        .and_then(|x| x.parse().ok())
+        .expect("closing parenthesis offset");
+      end - start
+    };
+    let omega = next_offset("\u{03C9}");
+    let w = next_offset("w");
+    assert!(omega > w, "ω run {omega} vs w run {w}");
+    // `ι` is about as narrow as `i`, not set at a generic letter's width.
+    let iota = next_offset("\u{03B9}");
+    let i = next_offset("i");
+    assert!((iota - i).abs() < 1.0, "ι run {iota} vs i run {i}");
+    assert!(omega - iota > 7.0, "ω run {omega} vs ι run {iota}");
+  }
+
   #[test]
   fn nested_scripts_in_row_combine_shifts() {
     clear_state();
