@@ -22388,6 +22388,8 @@ pub fn revolution_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // The horizontal extents a full `PlotRange -> {{x…}, {y…}, {z…}}` pins.
   let mut x_clip: Option<(f64, f64)> = None;
   let mut y_clip: Option<(f64, f64)> = None;
+  // `PlotRange -> All` keeps the outlying heights the automatic range drops.
+  let mut keep_z_outliers = false;
   let mut box_ratios_explicit: Option<[f64; 3]> = None;
   let mut plot_style: Option<Expr> = None;
   let mut axis: [f64; 3] = [0.0, 0.0, 1.0];
@@ -22436,6 +22438,7 @@ pub fn revolution_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           }
         }
         Expr::Identifier(name) if name == "PlotRange" => {
+          keep_z_outliers = plot_range_keeps_z_outliers(replacement);
           // A single number `s` is the cube `[-s, s]` on every axis.
           if let Some(s) = try_eval_to_f64(&evaluate_expr_to_expr(replacement)?)
             && s > 0.0
@@ -22646,6 +22649,18 @@ pub fn revolution_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "RevolutionPlot3D: function produced no finite values in the given range"
         .into(),
     ));
+  }
+
+  // The automatic vertical range drops outlying heights, as WL's does: a
+  // profile with a pole (`-1/t` at `t = 0`) is cut off instead of
+  // stretching the box down to its deepest sample.
+  if z_clip.is_none() && !keep_z_outliers {
+    let heights = grids.iter().flatten().flatten().flatten().map(|p| p.z);
+    if let Some(range) =
+      crate::functions::plot::list_value_extent(heights, false)
+    {
+      (global_z_min, global_z_max) = range;
+    }
   }
 
   let (z_lo, z_hi) = z_clip.unwrap_or((global_z_min, global_z_max));
