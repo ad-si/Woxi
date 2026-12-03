@@ -202,6 +202,78 @@ mod solids {
     assert!(rims > 20, "{rims} rim segments");
   }
 
+  /// A large polygon hides the outlines of a solid lying just behind it,
+  /// however close the two are compared with the polygon's size.
+  /// Regression: a face counted as in front of a line only when it was 1%
+  /// of its own size in front, so the cap outlines of a roller tucked just
+  /// under a wide table top were drawn over the top as stray arcs.
+  #[test]
+  fn large_polygon_hides_the_outline_of_a_solid_just_behind_it() {
+    let s = svg(
+      "Graphics3D[{Cylinder[{{0.7, 0.3, 0.7}, {0.7, 0.4, 0.7}}, 0.04], \
+       Blue, Polygon[{{0, -0.1, 0.743}, {1, -0.1, 0.743}, \
+       {1, 0.5, 0.743}, {0, 0.5, 0.743}}]}, ViewPoint -> {3, -4, 1}, \
+       Boxed -> False, Lighting -> {{\"Ambient\", White}}]",
+    );
+    let points = |el: &str| -> Vec<(f64, f64)> {
+      el.split("points=\"")
+        .nth(1)
+        .and_then(|p| p.split('"').next())
+        .unwrap_or("")
+        .split_whitespace()
+        .filter_map(|p| {
+          let (x, y) = p.split_once(',')?;
+          Some((x.parse().ok()?, y.parse().ok()?))
+        })
+        .collect()
+    };
+    let attr = |el: &str, name: &str| -> f64 {
+      el.split(&format!("{name}=\""))
+        .nth(1)
+        .and_then(|v| v.split('"').next())
+        .and_then(|v| v.parse().ok())
+        .unwrap()
+    };
+    // How far the point `p` lies inside the convex polygon `poly`.
+    let inside = |poly: &[(f64, f64)], p: (f64, f64)| -> f64 {
+      let area: f64 = (0..poly.len())
+        .map(|i| {
+          let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+          a.0 * b.1 - b.0 * a.1
+        })
+        .sum();
+      (0..poly.len())
+        .map(|i| {
+          let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+          let len = (b.0 - a.0).hypot(b.1 - a.1).max(1e-9);
+          area.signum()
+            * ((b.0 - a.0) * (p.1 - a.1) - (b.1 - a.1) * (p.0 - a.0))
+            / len
+        })
+        .fold(f64::MAX, f64::min)
+    };
+    let mut plate: Vec<Vec<(f64, f64)>> = Vec::new();
+    let mut lines_over_plate = Vec::new();
+    for el in s.lines() {
+      if el.starts_with("<polygon") && el.contains("fill=\"rgb(0,0,255)\"") {
+        plate.push(points(el));
+      } else if el.starts_with("<line ") {
+        let mid = (
+          f64::midpoint(attr(el, "x1"), attr(el, "x2")),
+          f64::midpoint(attr(el, "y1"), attr(el, "y2")),
+        );
+        if plate.iter().any(|poly| inside(poly, mid) > 1.0) {
+          lines_over_plate.push(el.to_string());
+        }
+      }
+    }
+    assert!(!plate.is_empty(), "the plate is drawn");
+    assert!(
+      lines_over_plate.is_empty(),
+      "hidden outlines drawn over the plate: {lines_over_plate:?}"
+    );
+  }
+
   /// `Axes -> Automatic` draws the three labeled axes of a 3D scene, the
   /// same as `Axes -> True` (Demonstrations often pass it to `Show`).
   /// Regression: it was ignored, leaving the box without ticks or labels.
@@ -2004,6 +2076,29 @@ mod ticks {
     );
   }
 
+  // Regression: exact fractional tick positions were labeled with their
+  // decimal values ("0.333333"); like on a 2-D axis they are set in
+  // TraditionalForm, numerator stacked over denominator.
+  #[test]
+  fn fractional_tick_positions_are_stacked_fractions() {
+    let s = svg(
+      "Graphics3D[Cuboid[{0, 0, 0}, {1, 1, 1}], Axes -> True, \
+       Ticks -> {{0, 1/6, 1/3}, {{2/5, 2/5}}, {0, -1/2 + 1, 1}}]",
+    );
+    assert!(!s.contains("0.333333") && !s.contains("0.166667"), "{s}");
+    assert!(
+      !s.contains(">0.4</text>") && !s.contains(">0.5</text>"),
+      "{s}"
+    );
+    // One typeset picture per fraction: 1/6, 1/3, 2/5 and 1/2.
+    assert_eq!(s.matches(") scale(").count(), 4, "{s}");
+    for digit in [">6</text>", ">3</text>", ">5</text>", ">2</text>"] {
+      assert!(s.contains(digit), "missing {digit}: {s}");
+    }
+    // Integer and decimal positions keep their plain labels.
+    assert!(s.contains(">0</text>") && s.contains(">1</text>"), "{s}");
+  }
+
   // A hidden edge that only meets a visible face at that face's corner
   // stays under the face: no stub of it is painted over the face.
   #[test]
@@ -3587,6 +3682,27 @@ mod edge_form_3d {
     );
     assert_eq!(polygon_count(&s), 0, "{s}");
     assert!(s.contains("stroke=\"rgb(0,0,255)\""), "{s}");
+  }
+
+  // The bare `FaceForm[]` draws no faces either, as `FaceForm[None]`
+  // does, also inside a `GeometricTransformation`.
+  #[test]
+  fn bare_face_form_draws_only_the_edges() {
+    let s =
+      svg("Graphics3D[{EdgeForm[Red], FaceForm[], Cuboid[]}, Boxed -> False]");
+    assert_eq!(polygon_count(&s), 0, "{s}");
+    assert!(s.contains("<line ") && s.contains("stroke=\"rgb(255,0,0)\""));
+    let polygon = |face: &str| {
+      svg(&format!(
+        "Graphics3D[GeometricTransformation[{{{face}Polygon[{{{{0, 0, 0}}, \
+         {{1, 0, 0}}, {{0, 1, 0}}}}]}}, {{{{{{2, 0, 0}}, {{0, 2, 0}}, \
+         {{0, 0, 2}}}}, {{0, 0, 1}}}}], Boxed -> False]"
+      ))
+    };
+    let bare = polygon("FaceForm[], ");
+    assert_eq!(bare, polygon("FaceForm[None], "));
+    assert!(bare.contains("fill-opacity=\"0\""), "{bare}");
+    assert!(!polygon("").contains("fill-opacity=\"0\""));
   }
 
   // A later `FaceForm[color]` fills the faces again.

@@ -3205,15 +3205,21 @@ fn apply_directive(expr: &Expr, style: &mut StyleState) -> bool {
           })
           .collect();
         let args = &flat[..];
+        // `FaceForm[Opacity[a, color]]` sets the fill color as well as its
+        // opacity.
+        let mut opacity_color = None;
         for a in args {
           if let Expr::FunctionCall { name, args: oa } = a
             && name == "Opacity"
             && let Some(o) = oa.first().and_then(expr_to_f64)
           {
             style.face_opacity = Some(o.clamp(0.0, 1.0));
+            if let Some(c) = oa.get(1).and_then(parse_color) {
+              opacity_color = Some(c);
+            }
           }
         }
-        if let Some(c) = args.iter().find_map(parse_color) {
+        if let Some(c) = args.iter().find_map(parse_color).or(opacity_color) {
           style.face_color = Some(c);
         } else if args.iter().any(
           |a| matches!(a, Expr::FunctionCall { name, .. } if name == "Opacity"),
@@ -7082,9 +7088,17 @@ fn grid_wrapped_to_pane_width_in(
   };
   let cell_width = |cell: &Expr| cell_width_by(cell, &em);
   // The width the grid sizes the cell's column to: glyph by glyph in a
-  // `Text[…]` display, at the fixed advance of the label font otherwise.
+  // `Text[…]` display or in a serif face the cell or the grid's
+  // `BaseStyle` names, at the fixed advance of the label font otherwise.
+  let base_style = grid_base_style(&args[1..], &GridStyle::default());
   let shown_width = |cell: &Expr| {
-    if in_text {
+    if let Some(w) = proportional_family_cell_width(
+      cell,
+      &base_style,
+      base_style.font_size.unwrap_or(font_size),
+    ) {
+      Some(w)
+    } else if in_text {
       cell_width(cell)
     } else {
       cell_width_by(cell, &|s: &str| s.chars().count() as f64 * 8.4)
@@ -9628,8 +9642,11 @@ fn in_graphics_text_style(label: &Expr, style: &StyleState) -> Expr {
 /// A laid-out display (`Grid`, `Column`, `Row`, `TableForm`, a `Framed` or
 /// `Panel` box) as an `Inset` shows it: set in the graphic's own font size
 /// rather than the notebook's, so a table of readouts takes the room it
-/// does in the front end. Text that sets its own size keeps it, and any
-/// other object is returned as it is.
+/// does in the front end, and in the graphic's proportional text face
+/// rather than the notebook's monospace one, so its lines (typeset
+/// formulas among them) read like the plain text labels beside them.
+/// Text that sets its own size or face keeps it, and any other object is
+/// returned as it is.
 pub(crate) fn inset_display_in_graphics_font(obj: &Expr) -> Expr {
   let is_display = matches!(
     strip_style_wrappers(obj),
@@ -9643,7 +9660,7 @@ pub(crate) fn inset_display_in_graphics_font(obj: &Expr) -> Expr {
   if !is_display {
     return obj.clone();
   }
-  call(
+  in_text_face(&call(
     "Style",
     vec![
       obj.clone(),
@@ -9652,7 +9669,7 @@ pub(crate) fn inset_display_in_graphics_font(obj: &Expr) -> Expr {
         replacement: Box::new(Expr::Integer(GRAPHICS_INSET_FONT_SIZE)),
       },
     ],
-  )
+  ))
 }
 
 /// The label drawn for `Inset[obj, pos, …, BaseStyle -> s]` when `obj` is a
@@ -12701,7 +12718,24 @@ fn sample_composite_bezier(
   pts: &[(f64, f64)],
   degree: usize,
 ) -> Vec<(f64, f64)> {
-  let mut out = vec![pts[0]];
+  let arrays: Vec<[f64; 2]> = pts.iter().map(|&(x, y)| [x, y]).collect();
+  sample_composite_bezier_n(&arrays, degree)
+    .into_iter()
+    .map(|[x, y]| (x, y))
+    .collect()
+}
+
+/// [`sample_composite_bezier`] for control points of any dimension
+/// (`Graphics3D`'s `BezierCurve` samples its curve in space).
+pub(crate) fn sample_composite_bezier_n<const N: usize>(
+  pts: &[[f64; N]],
+  degree: usize,
+) -> Vec<[f64; N]> {
+  let Some(&first) = pts.first() else {
+    return Vec::new();
+  };
+  let degree = degree.max(1);
+  let mut out = vec![first];
   let mut start = 0;
   while start + 1 < pts.len() {
     let seg = &pts[start..(start + degree + 1).min(pts.len())];
@@ -12712,10 +12746,9 @@ fn sample_composite_bezier(
       let mut work = seg.to_vec();
       for level in 1..seg.len() {
         for i in 0..seg.len() - level {
-          work[i] = (
-            work[i].0 + t * (work[i + 1].0 - work[i].0),
-            work[i].1 + t * (work[i + 1].1 - work[i].1),
-          );
+          for d in 0..N {
+            work[i][d] += t * (work[i + 1][d] - work[i][d]);
+          }
         }
       }
       out.push(work[0]);
@@ -12725,19 +12758,36 @@ fn sample_composite_bezier(
   out
 }
 
+/// The control-point lists of `BezierCurve[curve]` or of the multi-curve
+/// form `BezierCurve[{curve1, curve2, …}]`, which draws each curve on its
+/// own. `parse` reads one curve's point list.
+pub(crate) fn bezier_curve_lists<P>(
+  arg: &Expr,
+  parse: impl Fn(&Expr) -> Option<Vec<P>>,
+) -> Vec<Vec<P>> {
+  if let Some(pts) = parse(arg) {
+    return vec![pts];
+  }
+  match arg {
+    Expr::List(curves) => curves.iter().filter_map(&parse).collect(),
+    _ => Vec::new(),
+  }
+}
+
 fn parse_bezier(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
-  if let Some(pts) = expr_to_point_list(&args[0])
-    && pts.len() >= 2
-  {
-    // `SplineDegree -> d` other than the cubic default: drawn sampled.
-    let degree = spline_degree_from_args(&args[1..], usize::MAX);
+  // `SplineDegree -> d` other than the cubic default: drawn sampled.
+  let degree = spline_degree_from_args(&args[1..], usize::MAX);
+  for pts in bezier_curve_lists(&args[0], expr_to_point_list) {
+    if pts.len() < 2 {
+      continue;
+    }
     if degree != 3 {
       prims.push(Primitive::Line {
         segments: vec![sample_composite_bezier(&pts, degree)],
         vertex_colors: None,
         style: style.clone(),
       });
-      return;
+      continue;
     }
     prims.push(Primitive::BezierCurvePrim {
       points: pts,
@@ -18282,7 +18332,68 @@ fn traditional_text_runs(content: &Expr) -> Option<Vec<LabelRun>> {
       &crate::evaluator::dispatch::complex_and_special::
         expr_to_box_form_traditional(content),
     ),
+    // A formula under a number-display form (`NumberForm[1.5 + 2.25 x,
+    // {10, 3}]`), or one with styled symbols in it (`1.5 + 2.25 Style["x",
+    // Italic]`), is typeset in TraditionalForm all the same: its terms in
+    // TraditionalForm's order (`2.250 x + 1.500`), the numbers as the form
+    // writes them.
+    _ if is_styled_or_number_formatted_formula(content) => {
+      traditional_box_runs(
+        &crate::evaluator::dispatch::complex_and_special::
+          expr_to_box_form_traditional(content),
+      )
+    }
     _ => None,
+  }
+}
+
+/// Whether `expr` is a formula (a `Plus`, `Times` or `Power`) that a
+/// graphic's TraditionalForm typesets although it is no plain mathematical
+/// label: one under a number-display form (`NumberForm[a + b x, n]`), or one
+/// whose symbols carry a `Style` (`a + b Style["x", Italic]`).
+fn is_styled_or_number_formatted_formula(expr: &Expr) -> bool {
+  fn formula_part(e: &Expr) -> bool {
+    match e {
+      Expr::Integer(_)
+      | Expr::BigInteger(_)
+      | Expr::Real(_)
+      | Expr::Identifier(_)
+      | Expr::String(_) => true,
+      Expr::FunctionCall { name, args } if name == "Style" => {
+        !args.is_empty() && formula_part(&args[0])
+      }
+      _ => is_formula(e) || is_traditional_math_label(e),
+    }
+  }
+  fn is_formula(e: &Expr) -> bool {
+    match e {
+      Expr::FunctionCall { name, args }
+        if matches!(name.as_str(), "Plus" | "Times" | "Power")
+          && args.len() >= 2 =>
+      {
+        args.iter().all(formula_part)
+      }
+      _ => false,
+    }
+  }
+  fn has_style(e: &Expr) -> bool {
+    matches!(e, Expr::FunctionCall { name, args }
+      if name == "Style" || args.iter().any(has_style))
+  }
+  match expr {
+    Expr::FunctionCall { name, args }
+      if matches!(
+        name.as_str(),
+        "NumberForm"
+          | "ScientificForm"
+          | "EngineeringForm"
+          | "AccountingForm"
+          | "PaddedForm"
+      ) && !args.is_empty() =>
+    {
+      is_formula(&args[0])
+    }
+    _ => is_formula(expr) && has_style(expr),
   }
 }
 
@@ -18386,8 +18497,13 @@ fn traditional_box_runs(boxes: &Expr) -> Option<Vec<LabelRun>> {
       })
     }
     Expr::FunctionCall { name, args }
-      if matches!(name.as_str(), "FormBox" | "TagBox") && !args.is_empty() =>
+      if matches!(
+        name.as_str(),
+        "FormBox" | "TagBox" | "InterpretationBox"
+      ) && !args.is_empty() =>
     {
+      // An `InterpretationBox[display, value]` (a number under
+      // `NumberForm`) shows its display boxes.
       traditional_box_runs(&args[0])
     }
     // `StyleBox[boxes, dirs…]` (a `Style["x", Italic]` inside the formula)
@@ -25830,6 +25946,15 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
               italic = true;
               continue;
             }
+            // A named size (`Large`, `Small`, `Larger`, …), as
+            // `Style[expr, Large]` boxes it.
+            Expr::Identifier(n)
+              if named_font_size(n, effective_font_size).is_some() =>
+            {
+              effective_font_size =
+                named_font_size(n, effective_font_size).unwrap();
+              continue;
+            }
             _ => {
               if let Some(a) = text_opacity_directive(opt) {
                 opacity = Some(a);
@@ -25853,6 +25978,10 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
               }
               "FontSize" => {
                 if let Some(sz) = expr_to_f64(val) {
+                  effective_font_size = sz;
+                } else if let Expr::Identifier(n) = val
+                  && let Some(sz) = named_font_size(n, effective_font_size)
+                {
                   effective_font_size = sz;
                 }
               }
@@ -25916,10 +26045,12 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
           };
         }
         let mut elements = String::new();
-        // Background rectangle behind content
+        // Background rectangle behind content, unstroked: the layout is
+        // embedded in a group whose stroke is the text color, which would
+        // otherwise frame the panel.
         if let Some(bg) = background {
           elements.push_str(&format!(
-            "<rect x=\"0\" y=\"0\" width=\"{:.1}\" height=\"{:.1}\" fill=\"{}\"{}/>",
+            "<rect x=\"0\" y=\"0\" width=\"{:.1}\" height=\"{:.1}\" fill=\"{}\"{} stroke=\"none\"/>",
             content.width, content.height, bg.to_svg_rgb(), bg.opacity_attr(),
           ));
         }
@@ -36073,14 +36204,12 @@ fn merged_plot_labels(
   Some(Expr::List(entries.into()))
 }
 
-/// The `PlotRangePadding` a plot drew itself with, as `{{Scaled[l],
-/// Scaled[r]}, {Scaled[b], Scaled[t]}}`: the margins between its data
-/// extent and its displayed range, each as a fraction of the displayed
-/// span. `None` when the plot reports no data extent or shows less than
-/// all of it.
-fn plot_source_range_padding(ps: &crate::syntax::PlotSource) -> Option<Expr> {
-  // A plot that does not report its data extent is measured from the
-  // points of its series.
+/// The extent `{{xmin, xmax}, {ymin, ymax}}` of a plot's data, before its
+/// `PlotRangePadding`. A plot that does not report it is measured from the
+/// points of its series.
+fn plot_source_data_extent(
+  ps: &crate::syntax::PlotSource,
+) -> Option<((f64, f64), (f64, f64))> {
   let (data_x, data_y) = ps.plot_range.or_else(|| {
     let extent = |pick: fn(&(f64, f64)) -> f64| {
       let values = || {
@@ -36094,7 +36223,60 @@ fn plot_source_range_padding(ps: &crate::syntax::PlotSource) -> Option<Expr> {
     };
     Some((extent(|p| p.0)?, extent(|p| p.1)?))
   })?;
-  let data_x = ps.data_x_range.unwrap_or(data_x);
+  Some((ps.data_x_range.unwrap_or(data_x), data_y))
+}
+
+/// Where the axes of a plot cross by default (`AxesOrigin -> Automatic`),
+/// when that is not at the origin: an axis whose range holds no 0 sits at
+/// the low end of the data (the lowest point of an all-positive curve,
+/// inside the padding) or, for an all-negative range, at its padded high
+/// end — as the plot drew them itself. A range the plot's own `PlotRange`
+/// pins keeps the axis at its padded low end. `None` when the axes cross
+/// at the origin, where any graphic puts them.
+fn plot_source_axes_crossing(
+  ps: &crate::syntax::PlotSource,
+) -> Option<(f64, f64)> {
+  if ps.log_x || ps.log_y || ps.axes_layout != crate::syntax::AxesLayout::Plot {
+    return None;
+  }
+  let (data_x, data_y) = plot_source_data_extent(ps)?;
+  let (pin_x, pin_y) = ps
+    .options
+    .iter()
+    .find_map(|o| match option_name_value(o) {
+      Some(("PlotRange", v)) => Some(plot_range_pinned_axes(&v)),
+      _ => None,
+    })
+    .unwrap_or((false, false));
+  let crossing = |(lo, hi): (f64, f64), data_lo: f64, pinned: bool| {
+    if lo <= 0.0 && 0.0 <= hi {
+      0.0
+    } else if lo > 0.0 {
+      if pinned || !data_lo.is_finite() {
+        lo
+      } else {
+        data_lo.clamp(lo, hi)
+      }
+    } else {
+      hi
+    }
+  };
+  let off_origin = |(lo, hi): (f64, f64)| !(lo <= 0.0 && 0.0 <= hi);
+  (off_origin(ps.x_range) || off_origin(ps.y_range)).then(|| {
+    (
+      crossing(ps.x_range, data_x.0, pin_x),
+      crossing(ps.y_range, data_y.0, pin_y),
+    )
+  })
+}
+
+/// The `PlotRangePadding` a plot drew itself with, as `{{Scaled[l],
+/// Scaled[r]}, {Scaled[b], Scaled[t]}}`: the margins between its data
+/// extent and its displayed range, each as a fraction of the displayed
+/// span. `None` when the plot reports no data extent or shows less than
+/// all of it.
+fn plot_source_range_padding(ps: &crate::syntax::PlotSource) -> Option<Expr> {
+  let (data_x, data_y) = plot_source_data_extent(ps)?;
   let side = |(dlo, dhi): (f64, f64), (rlo, rhi): (f64, f64)| {
     let span = rhi - rlo;
     let (below, above) = ((dlo - rlo) / span, (rhi - dhi) / span);
@@ -36206,6 +36388,8 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut only_graphic: Option<Expr> = None;
   let mut graphic_count = 0usize;
   let mut has_own_options = false;
+  // The names of the options given to `Show` itself, in order.
+  let mut own_option_names: Vec<String> = Vec::new();
 
   // `Show[{g1, g2, …}, opts…]` — flatten a leading List argument into
   // multiple graphics args (Wolfram convention; not Listable but accepts
@@ -36482,6 +36666,17 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       Expr::Rule { .. } | Expr::RuleDelayed { .. } => {
         has_own_options = true;
+        // Among the options given to `Show` itself the *first* setting of
+        // a name is the one in force, as for the options of a graphic
+        // (`Show[g, Boxed -> True, Boxed -> False]` keeps the box), so a
+        // repeated name is skipped instead of replacing the earlier one.
+        let name = option_name_value(expr_ref).map(|(n, _)| n.to_string());
+        if let Some(name) = name {
+          if own_option_names.contains(&name) {
+            continue;
+          }
+          own_option_names.push(name);
+        }
         if matches!(option_name_value(expr_ref), Some(("PlotRange", _))) {
           own_plot_range = Some(expr_ref.clone());
         }
@@ -37165,6 +37360,18 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
           **replacement =
             Expr::List(vec![x_extent, replacement.as_ref().clone()].into());
         }
+      }
+      // Shown in the range the leading plot settled on, the axes cross where
+      // that plot crossed them, not at the padded low end of the range.
+      if !show_sets_plot_range
+        && !has_option(&merged_options, "AxesOrigin")
+        && let Some(ps) = plot_sources.first()
+        && let Some(origin) = plot_source_axes_crossing(ps)
+      {
+        merged_options.push(rule_expr(
+          id_expr("AxesOrigin"),
+          Expr::List(vec![Expr::Real(origin.0), Expr::Real(origin.1)].into()),
+        ));
       }
       // The leading plot's axes stay on. In a framed plot they are drawn as
       // plain lines through the origin (the frame carries the ticks), just
@@ -40513,6 +40720,57 @@ fn text_display_cell_width(
   )
 }
 
+/// The width of a plain-text grid cell set in a proportional face its own
+/// `FontFamily -> "…"` (or the grid's) names, e.g. `Style["label",
+/// FontFamily -> "Times"]`: such text is drawn in that face, so its column
+/// is sized glyph by glyph in it, not at the fixed advance of output text
+/// (which would leave a serif label's column far wider than its text).
+/// `None` for a cell without such a family, a monospace or the default sans
+/// family, or content other than plain text.
+fn proportional_family_cell_width(
+  cell: &Expr,
+  default_style: &GridStyle,
+  font_size: f64,
+) -> Option<f64> {
+  let family = extract_cell_style(cell)
+    .font_family
+    .or_else(|| default_style.font_family.clone())?;
+  // The default sans face keeps the output-text measure.
+  if is_monospace_font_family(&family) || is_embedded_sans_family(&family) {
+    return None;
+  }
+  let mut runs = Vec::new();
+  let bold = default_style.font_weight == Some("bold");
+  match extract_cell_style(cell).content {
+    // A string broken into lines (as a cell wrapped to fit a pane) is as
+    // wide as its widest line.
+    content @ Expr::String(s) if s.contains('\n') && !s.contains("\\!") => {
+      let markup = expr_to_svg_markup(content);
+      if markup.contains('<') {
+        return None;
+      }
+      let bold = bold || extract_cell_style(cell).font_weight == "bold";
+      runs.push((markup, bold));
+    }
+    _ => text_cell_runs(cell, bold, &mut runs)?,
+  }
+  Some(
+    runs
+      .iter()
+      .map(|(markup, bold)| {
+        let width =
+          crate::functions::plot_padding::text_width(markup, font_size)
+            * proportional_family_scale(&family);
+        if *bold {
+          width * crate::functions::plot_padding::BOLD_WIDTH_SCALE
+        } else {
+          width
+        }
+      })
+      .sum(),
+  )
+}
+
 /// The one-line runs of plain text (each run's markup and whether it is
 /// bold) a grid cell of a `Text[…]` display sets: a string or a number,
 /// possibly under `Style`/`NumberForm`, or a `Row` of such items (with an
@@ -41169,6 +41427,10 @@ fn grid_svg_styled_internal_reporting(
   // axis, whatever the size of the text.
   let mut spacing_points_h: Option<f64> = None;
   let mut spacing_points_v: Option<f64> = None;
+  // `Spacings -> Scaled[f]`: the gap as the fraction `f` of the enclosing
+  // pane's width, the basis `ItemSize -> Scaled[f]` columns use too.
+  let mut spacing_scaled_h: Option<f64> = None;
+  let mut spacing_scaled_v: Option<f64> = None;
   // `Spacings -> {{i -> s, …}, …}` sets the gap at individual column
   // positions: position `i` is the gap to the left of column `i`, and
   // position `ncols + 1` the margin after the last column. Positions left
@@ -41186,6 +41448,11 @@ fn grid_svg_styled_internal_reporting(
   // asked for, per direction.
   let mut dividers_col_border = false; // left/right edges from `All`
   let mut dividers_row_border = false; // top/bottom edges from `All`
+  // `Dividers -> {False, …}` (or `None`) turns every line of that axis off,
+  // and `Dividers` settings override `Frame`: with `Frame -> True` the
+  // grid then keeps only the frame edges of the other axis.
+  let mut dividers_col_off = false; // no vertical lines, frame edges included
+  let mut dividers_row_off = false; // no horizontal lines, frame edges included
   // Per-position divider specs: Some(color) = draw with color, None = don't draw
   // These use the same repeating-list pattern as backgrounds
   let mut col_dividers: Vec<Option<DividerLine>> = Vec::new(); // vertical lines (ncols+1 positions)
@@ -41338,6 +41605,18 @@ fn grid_svg_styled_internal_reporting(
                   } else {
                     dividers_row = true;
                     dividers_row_border = true;
+                  }
+                }
+                // An explicit `False`/`None` for one axis of `Dividers`
+                // (not of the `Frame -> {xspec, yspec}` form that shares this
+                // parser) rules no line of that axis at all.
+                Expr::Identifier(v)
+                  if name == "Dividers" && (v == "False" || v == "None") =>
+                {
+                  if idx == 0 {
+                    dividers_col_off = true;
+                  } else {
+                    dividers_row_off = true;
                   }
                 }
                 // `Center` rules the boundaries between cells only, so it
@@ -41659,11 +41938,23 @@ fn grid_svg_styled_internal_reporting(
             }
             _ => None,
           };
+          let scaled_fraction = |spec: &Expr| match spec {
+            Expr::FunctionCall { name, args }
+              if name == "Scaled" && args.len() == 1 =>
+            {
+              expr_to_f64(&args[0])
+            }
+            _ => None,
+          };
           // Spacings -> {h, v} or Spacings -> n
           match replacement.as_ref() {
             offset if offset_points(offset).is_some() => {
               spacing_points_h = offset_points(offset);
               spacing_points_v = offset_points(offset);
+            }
+            scaled if scaled_fraction(scaled).is_some() => {
+              spacing_scaled_h = scaled_fraction(scaled);
+              spacing_scaled_v = scaled_fraction(scaled);
             }
             Expr::Integer(n) => {
               spacings_h = Some(*n as f64);
@@ -41682,14 +41973,20 @@ fn grid_svg_styled_internal_reporting(
                   Expr::List(_) => {
                     col_spacings = parse_position_spacings(&items[0]);
                   }
-                  other => spacing_points_h = offset_points(other),
+                  other => {
+                    spacing_points_h = offset_points(other);
+                    spacing_scaled_h = scaled_fraction(other);
+                  }
                 }
               }
               if items.len() >= 2 {
                 match &items[1] {
                   Expr::Integer(n) => spacings_v = Some(*n as f64),
                   Expr::Real(f) => spacings_v = Some(*f),
-                  other => spacing_points_v = offset_points(other),
+                  other => {
+                    spacing_points_v = offset_points(other);
+                    spacing_scaled_v = scaled_fraction(other);
+                  }
                 }
               }
             }
@@ -41843,19 +42140,28 @@ fn grid_svg_styled_internal_reporting(
       - (font_size + pad_y))
       .max(0.0)
   });
+  // A `Scaled[f]` gap takes its fraction of the enclosing pane's width, or
+  // of the default picture width outside a pane of known width.
+  let scaled_gap =
+    |f: f64| f.max(0.0) * scaled_basis.unwrap_or(DEFAULT_WIDTH as f64);
   let pad_x: f64 = match (table_pad_x, spacings_h) {
     (Some(px), _) => px, // TableSpacing → pixels directly
     (None, Some(h)) => h * char_width, // Spacings h in ems → pixel padding
-    (None, None) => match spacing_points_h {
-      Some(points) => points.max(0.0), // Spacings -> Offset[d]: as given
-      None => 12.0 * size_scale,       // default horizontal padding per cell
+    (None, None) => match (spacing_points_h, spacing_scaled_h) {
+      (Some(points), _) => points.max(0.0), // Spacings -> Offset[d]: as given
+      (None, Some(f)) => scaled_gap(f),
+      (None, None) => 12.0 * size_scale, // default horizontal padding per cell
     },
   };
   let row_gap: f64 = match (table_row_gap, spacings_v) {
     (Some(g), _) => g, // TableSpacing → pixels directly
     (None, Some(v)) => v * font_size, // Spacings v in ems → pixel gap
     // Spacings -> Offset[d]: as given; by default no extra row gap.
-    (None, None) => spacing_points_v.map_or(0.0, |points| points.max(0.0)),
+    (None, None) => match (spacing_points_v, spacing_scaled_v) {
+      (Some(points), _) => points.max(0.0),
+      (None, Some(f)) => scaled_gap(f),
+      (None, None) => 0.0,
+    },
   };
   let group_gap: f64 = 6.0; // extra spacing between groups
   let base_row_height = font_size + pad_y;
@@ -42024,6 +42330,9 @@ fn grid_svg_styled_internal_reporting(
           char_width
         };
         text_display_cell_width(cell, default_style, font_size)
+          .or_else(|| {
+            proportional_family_cell_width(cell, default_style, font_size)
+          })
           .unwrap_or_else(|| estimate_display_width(cell) * advance)
           * cell_text_scale(cell)
           + col_pad(j)
@@ -42416,10 +42725,11 @@ fn grid_svg_styled_internal_reporting(
   let draw_outer = frame_all || frame_outer;
   // `Dividers -> All` closes the grid on that axis: the top/bottom (or
   // left/right) edge is ruled as well as the boundaries between cells.
-  let draw_outer_h = draw_outer || dividers_row_border;
-  let draw_outer_v = draw_outer || dividers_col_border;
-  let draw_inner_h = frame_all || dividers_row;
-  let draw_inner_v = frame_all || dividers_col;
+  // An axis whose `Dividers` are `False` drops the frame's lines there too.
+  let draw_outer_h = (draw_outer && !dividers_row_off) || dividers_row_border;
+  let draw_outer_v = (draw_outer && !dividers_col_off) || dividers_col_border;
+  let draw_inner_h = (frame_all && !dividers_row_off) || dividers_row;
+  let draw_inner_v = (frame_all && !dividers_col_off) || dividers_col;
   let has_row_div = !row_dividers.is_empty();
   let has_col_div = !col_dividers.is_empty();
 
@@ -50872,6 +51182,23 @@ pub(crate) fn one_line_text_row(expr: &Expr) -> Option<bool> {
       {
         args.iter().all(is_text_atom)
       }
+      // A number shown in a display form (`NumberForm[x, 3]`,
+      // `ScientificForm[x]`) is a number set on the line, its exponent
+      // raised like a script.
+      Expr::FunctionCall { name, args }
+        if matches!(
+          name.as_str(),
+          "NumberForm"
+            | "ScientificForm"
+            | "EngineeringForm"
+            | "AccountingForm"
+            | "PaddedForm"
+            | "PercentForm"
+            | "DecimalForm"
+        ) && !args.is_empty() =>
+      {
+        is_text_atom(&args[0])
+      }
       // A list of text atoms is written out in braces on the same line.
       Expr::List(items) => items.iter().all(is_text_atom),
       // A `Row` of text atoms set among the others (`Row[{n, " = ",
@@ -53584,9 +53911,6 @@ fn framed_box_to_svg(
     );
     (svg, layout.width, layout.height)
   };
-  let (area_w, area_h) =
-    pane_content_size(content).unwrap_or((content_w, content_h));
-  let (align_x, align_y) = pane_content_alignment(content);
   // `ImageSize -> w` (or `{w, h}`) sets the outer size of the box, margins
   // included. Content is never wrapped or clipped here, so a size smaller
   // than the content leaves the box at the content's own size.
@@ -53598,6 +53922,39 @@ fn framed_box_to_svg(
       Expr::List(p) if p.len() == 2 => (expr_to_f64(&p[0]), expr_to_f64(&p[1])),
       other => (expr_to_f64(other), None),
     });
+  // A 2D picture of automatic size takes the room a box of fixed size leaves
+  // inside its margins, keeping its shape: it shrinks to fit, and one drawn
+  // smaller as a layout cell grows back up to the default picture width.
+  let is_2d_picture = match content {
+    Expr::Graphics { is_3d, .. } => !is_3d,
+    Expr::FunctionCall { name, .. } => name == "Graphics",
+    _ => false,
+  };
+  let (content_w, content_h) = match size_w {
+    Some(box_w)
+      if is_2d_picture
+        && content_w > 0.0
+        && content_h > 0.0
+        && !graphics_options(content).is_some_and(|options| {
+          options
+            .iter()
+            .filter_map(option_kv)
+            .any(|(k, _)| k == "ImageSize")
+        }) =>
+    {
+      let room_w = (box_w - left - right).max(1.0);
+      let room_h =
+        size_h.map_or(f64::INFINITY, |h| (h - top - bottom).max(1.0));
+      let fit_w = room_w
+        .min(room_h * content_w / content_h)
+        .min(content_w.max(DEFAULT_WIDTH as f64));
+      (fit_w, fit_w * content_h / content_w)
+    }
+    _ => (content_w, content_h),
+  };
+  let (area_w, area_h) =
+    pane_content_size(content).unwrap_or((content_w, content_h));
+  let (align_x, align_y) = pane_content_alignment(content);
   let total_w = (area_w + left + right).ceil().max(size_w.unwrap_or(0.0));
   let total_h = (area_h + bottom + top).ceil().max(size_h.unwrap_or(0.0));
   let (child_svg, content_w, content_h) = if pane_content_size(content)
@@ -54123,6 +54480,15 @@ fn wrap_wide_layout_text(
       wrap_wide_layout_text(&args[0], width, styles, true, &traditional_width)
         .map(rebuilt)
     }
+    // A `Pane` of no size of its own (only options such as `Alignment`)
+    // is as wide as its content: the layout inside breaks the same way.
+    "Pane"
+      if !args.is_empty()
+        && args[1..].iter().all(|a| option_kv(a).is_some()) =>
+    {
+      wrap_wide_layout_text(&args[0], width, styles, traditional, cell_width)
+        .map(rebuilt)
+    }
     _ if is_style_wrapper(name) && !args.is_empty() => {
       let mut inner_styles = styles.to_vec();
       inner_styles.extend(args[1..].iter().cloned());
@@ -54420,6 +54786,15 @@ fn wrap_list_text_in(
     {
       let content =
         wrap_list_text_in(&args[0], width, styles, true, cell_width, prose)?;
+      Some(rebuilt(name, args, content))
+    }
+    // `StandardForm` typesets its content in the standard form, whatever
+    // the form around it.
+    Expr::FunctionCall { name, args }
+      if name == "StandardForm" && args.len() == 1 =>
+    {
+      let content =
+        wrap_list_text_in(&args[0], width, styles, false, cell_width, prose)?;
       Some(rebuilt(name, args, content))
     }
     Expr::FunctionCall { name, args }
@@ -72636,6 +73011,26 @@ fn discrete_choice_label_svg(label: &Expr) -> Option<String> {
     {
       nested_layout_svg(label).filter(|svg| svg.starts_with("<svg"))
     }
+    // A held formula (`HoldForm[Sin[2 Pi f t - 2 Pi x/λ]]`, often with a
+    // `NumberForm` spliced in by a `With`) shows as its StandardForm
+    // typesetting. One whose boxes stack — a fraction, a radical — cannot
+    // be written on one line of text without losing that structure, so it
+    // is typeset as a picture, the way the FrontEnd draws it.
+    Expr::FunctionCall { name, args }
+      if name == "HoldForm" && args.len() == 1 =>
+    {
+      let boxes =
+        crate::evaluator::dispatch::complex_and_special::expr_to_box_form(
+          label,
+        );
+      if !contains_stacked_box(&boxes) {
+        return None;
+      }
+      let boxes = crate::strip_number_precision_markers(&boxes);
+      let layout = layout_box(&boxes, 14.0);
+      (layout.width > 0.0 && layout.height > 0.0)
+        .then(|| layout_to_svg_on_text_axis(&layout, 14.0))
+    }
     // A label carrying a subscript Unicode has no glyphs for (the `q` of
     // `Row[{Subscript["cos", "q"], "(z)"}]`) cannot be written as button
     // text without the script running into its base ("cosq(z)"), so it is
@@ -80727,6 +81122,42 @@ mod manipulate_traditional_form_choice_svg_tests {
     }
   }
 
+  /// A `HoldForm[…]` choice label whose formula has a quotient in it (a
+  /// held wave formula with a `NumberForm` wavelength spliced in by a
+  /// `With`) is typeset like the FrontEnd shows it — a stacked fraction
+  /// over the formatted number — rather than listing its InputForm with
+  /// the `NumberForm[…]` call spelled out. A held formula that typesets
+  /// on one line stays text.
+  #[test]
+  fn held_formula_choice_labels_typeset_as_icons() {
+    let ManipulateControl::Discrete {
+      values,
+      value_labels,
+      value_label_svgs,
+      ..
+    } = discrete_control(
+      "Manipulate[w, {{w, \"a\", \"wave\"}, \
+       {\"a\" -> With[{k = NumberForm[0.39090909, {4, 3}], f = 880}, \
+          HoldForm[Sin[Times[2 Pi, f, t] - Times[2 Pi, x]/k]]], \
+        \"b\" -> HoldForm[u + v], \"c\" -> \"rest\"}, \
+       ControlType -> PopupMenu}]",
+    )
+    else {
+      panic!("expected a discrete control");
+    };
+    assert_eq!(values, ["\"a\"", "\"b\"", "\"c\""]);
+    let svg = value_label_svgs[0].as_deref().unwrap_or_else(|| {
+      panic!("held quotient must typeset: {value_labels:?}")
+    });
+    assert!(svg.starts_with("<svg"), "{svg}");
+    assert!(svg.contains(">0.391<"), "formatted number expected: {svg}");
+    assert!(!svg.contains("NumberForm"), "{svg}");
+    assert!(!value_labels[0].contains("NumberForm"), "{value_labels:?}");
+    assert!(value_label_svgs[1].is_none(), "{value_label_svgs:?}");
+    assert_eq!(value_labels[1], "u + v");
+    assert!(value_label_svgs[2].is_none());
+  }
+
   /// A `TraditionalForm[…]` choice wrapped in `Style[…, size]` (a typeset
   /// formula at a chosen size) renders as typeset math — `Abs` as bars,
   /// `Log` as "log", calls with parentheses — instead of falling back to the
@@ -82679,6 +83110,43 @@ mod stacked_label_script_tests {
     );
     let lone = format!("x{} y{}", sub("1"), sup("2"));
     assert_eq!(stack_adjacent_marked_scripts(&lone), lone);
+  }
+}
+
+#[cfg(test)]
+mod composite_bezier_tests {
+  use super::sample_composite_bezier_n;
+
+  /// The sampled curve starts and ends at the end control points, and a
+  /// cubic's midpoint is the Bernstein-weighted mean of its controls, in
+  /// any dimension.
+  #[test]
+  fn samples_a_cubic_in_3d() {
+    let pts = [
+      [0.0, 0.0, 0.0],
+      [1.0, 3.0, 1.0],
+      [2.0, -3.0, 2.0],
+      [3.0, 0.0, 6.0],
+    ];
+    let out = sample_composite_bezier_n(&pts, 3);
+    assert_eq!(out.first(), Some(&pts[0]));
+    assert_eq!(out.last(), Some(&pts[3]));
+    let mid = out[out.len() / 2];
+    let expect = [1.5, 0.0, (3.0 * 1.0 + 3.0 * 2.0 + 6.0) / 8.0];
+    for d in 0..3 {
+      assert!((mid[d] - expect[d]).abs() < 1e-12, "{mid:?}");
+    }
+  }
+
+  /// A composite curve joins its pieces at the shared control points, and
+  /// a trailing pair of points is a straight segment.
+  #[test]
+  fn joins_composite_segments() {
+    let pts = [[0.0], [1.0], [2.0], [3.0], [4.0]];
+    let out = sample_composite_bezier_n(&pts, 3);
+    assert_eq!(out.len(), 1 + 48 + 1);
+    assert!(out.contains(&[3.0]));
+    assert_eq!(out.last(), Some(&[4.0]));
   }
 }
 

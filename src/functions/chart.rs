@@ -630,7 +630,7 @@ impl StyledLabel {
     let sign = match alignment {
       ColumnAlignment::Left => 1.0,
       ColumnAlignment::Right => -1.0,
-      _ => 0.0,
+      ColumnAlignment::Center => 0.0,
     };
     if self.line_groups.iter().sum::<usize>() != count || sign == 0.0 {
       return vec![0.0; count];
@@ -4132,6 +4132,8 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
             crate::functions::plot::parse_axes_origin(replacement);
         }
         "PlotRange" => {
+          let replacement =
+            &crate::functions::plot::series_plot_range_spec(replacement);
           let (rx, ry) =
             crate::functions::plot::parse_series_plot_range(replacement);
           opts.plot_range_x = crate::functions::plot::closed_range(rx);
