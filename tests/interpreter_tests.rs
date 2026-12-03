@@ -2243,6 +2243,31 @@ mod interpreter_tests {
     );
   }
 
+  /// `ToString` formats a `StringForm` nested anywhere in the expression
+  /// (a list element, a call argument), as OutputForm displays it, not
+  /// only one at the top level.
+  #[test]
+  fn to_string_fills_nested_string_forms() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "ToString[{{1, 2, 3}, {4, 5, 6}} /. {x_, y_, z_Integer} :> \
+         StringForm[\"(``, ``, ``)\", x, y, z]]"
+      )
+      .unwrap(),
+      "{(1, 2, 3), (4, 5, 6)}"
+    );
+    assert_eq!(
+      interpret("ToString[f[StringForm[\"a``\", 3], x]]").unwrap(),
+      "f[a3, x]"
+    );
+    assert_eq!(
+      interpret("ToString[{StringForm[\"<``>\", StringForm[\"``!\", b]]}]")
+        .unwrap(),
+      "{<b!>}"
+    );
+  }
+
   #[test]
   fn test_plot3d_framed_plotlabel_typesets_content() {
     // Regression: Plot3D[…, PlotLabel -> Style[Framed[TraditionalForm[expr]],
@@ -3677,6 +3702,49 @@ mod interpreter_tests {
       &audio.base64,
     )
     .expect("sound should be valid base64")
+  }
+
+  /// The 16-bit samples of a mono WAV byte stream.
+  fn wav_samples(bytes: &[u8]) -> Vec<i16> {
+    let (pairs, _) = bytes[44..].as_chunks::<2>();
+    pairs.iter().map(|b| i16::from_le_bytes(*b)).collect()
+  }
+
+  #[test]
+  fn test_play_scales_an_amplitude_above_one_instead_of_clipping() {
+    // A sum of sines peaking at 3 is scaled down so its peak just fits,
+    // keeping its shape, rather than clipped flat at ±1.
+    let loud = wav_samples(&sound_wav_bytes(
+      "Play[2 Sin[400 2 Pi t] + Sin[1000 2 Pi t], {t, 0, 1}, SampleRate -> 8192]",
+    ));
+    let peak = loud.iter().map(|s| i32::from(*s).abs()).max().unwrap();
+    assert!(peak > 32000, "the peak fills the range, got {peak}");
+    let at_peak = loud
+      .iter()
+      .filter(|s| i32::from(**s).abs() >= 32700)
+      .count();
+    assert!(
+      at_peak < 400,
+      "a scaled wave only touches full level briefly, got {at_peak} samples"
+    );
+    // Scaling keeps the shape: a sine of amplitude 3 plays exactly like
+    // one of amplitude 1.
+    let triple =
+      wav_samples(&sound_wav_bytes("Play[3 Sin[2 Pi 50 t], {t, 0, 0.1}]"));
+    let single =
+      wav_samples(&sound_wav_bytes("Play[Sin[2 Pi 50 t], {t, 0, 0.1}]"));
+    for (a, b) in triple.iter().zip(&single) {
+      assert!((i32::from(*a) - i32::from(*b)).abs() <= 2, "{a} vs {b}");
+    }
+  }
+
+  #[test]
+  fn test_play_within_range_is_not_rescaled() {
+    // An amplitude that stays inside [-1, 1] plays at its own level.
+    let half =
+      wav_samples(&sound_wav_bytes("Play[Sin[2 Pi 50 t]/2, {t, 0, 0.1}]"));
+    let peak = half.iter().map(|s| i32::from(*s).abs()).max().unwrap();
+    assert!((16300..=16400).contains(&peak), "got {peak}");
   }
 
   #[test]

@@ -2621,6 +2621,47 @@ mod bold_label_style {
   }
 }
 
+/// A one-element `PlotRange -> {spec}` reads as `spec` itself, so
+/// `{{-30, 30}}` clips the vertical axis of a function or list plot (and
+/// of a `Show` built on one) exactly like `{-30, 30}`.
+mod singleton_plot_range {
+  use super::*;
+
+  #[test]
+  fn singleton_list_is_the_inner_spec() {
+    for (wrapped, plain) in [
+      (
+        "Plot[x^3 - 9 x, {x, 0, 20}, PlotRange -> {{-30, 30}}]",
+        "Plot[x^3 - 9 x, {x, 0, 20}, PlotRange -> {-30, 30}]",
+      ),
+      (
+        "ListPlot[{{1, 100}, {2, -5}, {3, -100}}, PlotRange -> {{-30, 30}}]",
+        "ListPlot[{{1, 100}, {2, -5}, {3, -100}}, PlotRange -> {-30, 30}]",
+      ),
+      (
+        "Show[Plot[LaguerreL[5, x], {x, 0, 20}, PlotRange -> {{-30, 30}}], \
+         ListPlot[{{1, 0}, {4, 0}}]]",
+        "Show[Plot[LaguerreL[5, x], {x, 0, 20}, PlotRange -> {-30, 30}], \
+         ListPlot[{{1, 0}, {4, 0}}]]",
+      ),
+      (
+        "Plot[Sin[x], {x, 0, 5}, PlotRange -> {All}]",
+        "Plot[Sin[x], {x, 0, 5}, PlotRange -> All]",
+      ),
+    ] {
+      assert_eq!(svg_of(wrapped), svg_of(plain), "{wrapped}");
+    }
+  }
+
+  #[test]
+  fn singleton_range_clips_the_curve() {
+    assert_ne!(
+      svg_of("Plot[x^3, {x, 0, 20}, PlotRange -> {{-30, 30}}]"),
+      svg_of("Plot[x^3, {x, 0, 20}]")
+    );
+  }
+}
+
 /// `Show[layout, ImageSize -> s]` of a `GraphicsRow`, `GraphicsColumn` or
 /// `GraphicsGrid` lays the layout out again at `s`, as Wolfram does (its
 /// pictures are insets whose text keeps its point size), instead of
