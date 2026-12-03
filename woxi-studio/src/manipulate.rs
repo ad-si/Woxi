@@ -6311,6 +6311,59 @@ mod tests {
     );
   }
 
+  /// A 2D range control (`{{p, init}, {xmin, ymin}, {xmax, ymax}}`) binds
+  /// machine reals once dragged, like Wolfram's `Slider2D`: a coordinate
+  /// landing on a whole number keeps its trailing dot (`18.`), while the
+  /// initial point binds as written until moved. Regression: the dragged
+  /// point bound `{1.5, 18}`, so a display of it read `{1.5, 18}`.
+  #[test]
+  fn slider2d_range_binds_dragged_whole_numbers_as_reals() {
+    for (init, initial_binding) in [
+      ("{2.5, 7.25}", "{2.5, 7.25}"),
+      ("{3, 4}", "{3, 4}"),
+      ("{3, 4.5}", "{3, 4.5}"),
+    ] {
+      let code = format!(
+        "Manipulate[ToString[q], {{{{q, {init}}}, {{0.5, 0.5}}, {{20, 20}}}}]"
+      );
+      let expr = woxi::interpret_to_expr(&code).expect("parse Manipulate");
+      let mut state =
+        ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+      assert_eq!(state.error, None);
+      let idx = state
+        .controls
+        .iter()
+        .position(|c| matches!(c, ControlState::Slider2D { .. }))
+        .expect("2D slider");
+      assert_eq!(
+        state.bindings(),
+        vec![("q".to_string(), initial_binding.to_string())]
+      );
+      state.slider2d_change(idx, 0, 1.5);
+      state.slider2d_change(idx, 1, 18.0);
+      assert_eq!(
+        state.bindings(),
+        vec![("q".to_string(), "{1.5, 18.}".to_string())]
+      );
+    }
+
+    // An all-integer range defaults to its exact minimum corner, and a
+    // dragged point still binds machine reals.
+    let expr = woxi::interpret_to_expr("Manipulate[q, {q, {0, 0}, {10, 10}}]")
+      .expect("parse Manipulate");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert_eq!(
+      state.bindings(),
+      vec![("q".to_string(), "{0, 0}".to_string())]
+    );
+    state.slider2d_change(0, 0, 5.0);
+    assert_eq!(
+      state.bindings(),
+      vec![("q".to_string(), "{5., 0.}".to_string())]
+    );
+  }
+
   /// 2D sliders placed in a `Row` of `Control@` wrappers keep the styled
   /// label of their spec — a base letter with an italic subscript — as
   /// label runs, next to vertical sliders labeled the same way. Regression:
