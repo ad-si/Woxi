@@ -85202,6 +85202,41 @@ fn manipulate_frame_frames_surface_plots_by_their_sphere() {
   assert!(ratio > 0.7 && ratio < 0.95, "{ratio}");
 }
 
+/// A surface plot in a `Manipulate` frame whose picture is given no height
+/// (no `ImageSize -> {w, h}`) keeps the fit to its projected box, as a
+/// `Graphics3D` there does. Regression: an unboxed `ParametricPlot3D` of
+/// rings pinned to a 32 × 32 × 16 `PlotRange` and seen from
+/// `ViewPoint -> {0, 0, 1}` was sphere-framed and drawn across 38 % of the
+/// picture, where Wolfram's snapshot draws it across about 71 %.
+#[test]
+fn manipulate_frame_keeps_outline_fit_for_surface_plot_without_height() {
+  for size in ["", ", ImageSize -> 300"] {
+    let plot = |opts: &str| {
+      format!(
+        "ParametricPlot3D[{{(10 + Cos[s]) Cos[r], (10 + Cos[s]) Sin[r], \
+         Sin[s]}}, {{r, 0, 2 Pi}}, {{s, 0, 2 Pi}}, PlotPoints -> 12, \
+         Mesh -> False, Axes -> False, Boxed -> False, \
+         ViewPoint -> {{0, 0, 1}}, \
+         PlotRange -> 16 {{{{-1, 1}}, {{-1, 1}}, {{-1, 1}}/2}}{size}{opts}]"
+      )
+    };
+    let outline = export_svg(&plot(""));
+    let framed = woxi::with_manipulate_frame(|| export_svg(&plot("")));
+    assert_eq!(framed, outline, "{size}");
+    let sphere = woxi::with_manipulate_frame(|| {
+      export_svg(&plot(", SphericalRegion -> True"))
+    });
+    // The ring of radius 11 spans 22 of the box's 32 units across: about
+    // 0.69 × 22 / 29.5 of the picture under the outline fit seen from this
+    // close, against about 0.38 × 22 / 29.5 under the sphere framing.
+    let width = polygon_extent(&outline).0;
+    let image_width = if size.is_empty() { 360.0 } else { 300.0 };
+    let share = width / image_width;
+    assert!(share > 0.47 && share < 0.56, "{size}: {share}");
+    assert!(width > 1.6 * polygon_extent(&sphere).0, "{size}");
+  }
+}
+
 /// Width and height of everything a picture's polygons cover.
 fn polygon_extent(svg: &str) -> (f64, f64) {
   let [x0, x1, y0, y1] = polygon_vertices(svg).iter().fold(
