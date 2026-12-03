@@ -12797,12 +12797,13 @@ mod plot3d {
       .unwrap();
       assert_eq!(lone_colors, "{}");
       // Drawn inside a `Graphics3D`, the side facing away from the viewer
-      // (here the outside of the cylinder) takes the back color.
+      // (here the outside of the cylinder) takes the back color. The
+      // surface keeps the plot's own lights, so they are set on the plot.
       let svg = export_svg(
         "Graphics3D[ParametricPlot3D[{Cos[u], v, Sin[u]}, {u, 0, 2 Pi}, \
          {v, 0, 1}, PlotPoints -> 6, Mesh -> None, \
-         PlotStyle -> FaceForm[Yellow, Brown]][[1]], \
-         Lighting -> {{\"Ambient\", White}}, ViewPoint -> {0, -5, 0}]",
+         PlotStyle -> FaceForm[Yellow, Brown], \
+         Lighting -> {{\"Ambient\", White}}][[1]], ViewPoint -> {0, -5, 0}]",
       );
       assert!(svg.contains("fill=\"rgb(153,102,51)\""), "{svg}");
     }
