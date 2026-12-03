@@ -10357,6 +10357,7 @@ pub(crate) fn line_legend_plot_source(
           .unwrap_or(PLOT_COLORS[i % PLOT_COLORS.len()]),
         color_expr: None,
         is_scatter: false,
+        is_data: false,
         filling: crate::syntax::SeriesFilling::None,
         fill_color: None,
         fill_opacity: None,
