@@ -12333,8 +12333,11 @@ fn collect_3d_primitives_styled(
             y: 0.0,
             z: 0.0,
           };
+          // An empty center list `Sphere[{}, r]` is a set of no spheres
+          // (e.g. a `Select` that matched nothing) and draws nothing.
           let centers = match args.first() {
             None => vec![origin],
+            Some(Expr::List(items)) if items.is_empty() => vec![],
             Some(arg) => match parse_point3d(arg) {
               Some(p) => vec![p],
               None => parse_point3d_list_strict(arg).unwrap_or(vec![origin]),

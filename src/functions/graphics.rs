@@ -56836,6 +56836,80 @@ fn definitions_in(code: &Expr, out: &mut Vec<(String, Expr)>) {
   }
 }
 
+/// Whether the session already holds definitions (own, down, sub or up
+/// values) for `sym`.
+pub fn symbol_has_definitions(sym: &str) -> bool {
+  crate::interpret(&format!(
+    "Length[DownValues[{sym}]] + Length[OwnValues[{sym}]] + \
+     Length[SubValues[{sym}]] + Length[UpValues[{sym}]] > 0"
+  ))
+  .is_ok_and(|r| r == "True")
+}
+
+/// Of the saved `definitions` (symbol, definition), the symbols the session
+/// already defines. Decided up front for all of them: a symbol's first saved
+/// rule must not make its second one look like an existing definition.
+pub fn symbols_already_defined(definitions: &[(String, Expr)]) -> Vec<String> {
+  let mut already: Vec<String> = Vec::new();
+  for (sym, _) in definitions {
+    if !already.contains(sym) && symbol_has_definitions(sym) {
+      already.push(sym.clone());
+    }
+  }
+  already
+}
+
+/// Saved initialization code with the definitions of `skip` symbols left
+/// out: each such `Set`/`SetDelayed` in its `CompoundExpression` or list
+/// becomes `Null`, so everything else still runs in its original order.
+fn without_definitions_of(code: &Expr, skip: &[String]) -> Expr {
+  match code {
+    Expr::CompoundExpr(items) => Expr::CompoundExpr(
+      items
+        .iter()
+        .map(|item| without_definitions_of(item, skip))
+        .collect(),
+    ),
+    Expr::List(items) => Expr::List(
+      items
+        .iter()
+        .map(|item| without_definitions_of(item, skip))
+        .collect::<Vec<_>>()
+        .into(),
+    ),
+    _ => {
+      let mut found = Vec::new();
+      definitions_in(code, &mut found);
+      if found.iter().any(|(sym, _)| skip.contains(sym)) {
+        Expr::Identifier("Null".to_string())
+      } else {
+        code.clone()
+      }
+    }
+  }
+}
+
+/// Run a stored widget's saved initialization (the definitions a
+/// `SaveDefinitions -> True` Manipulate captured in the author's session),
+/// keeping any definition the notebook's own, already evaluated cells made:
+/// those cells are the source the saved copy was taken from, and the copy
+/// can hold a stale or damaged version of it (e.g. a pure-function slot
+/// saved as a string) that would replace the working one.
+pub fn run_saved_initialization_keeping_session_definitions(init: &str) {
+  let Ok(stored) = crate::parse_to_expr(init) else {
+    let _ = crate::interpret(init);
+    return;
+  };
+  let mut saved = Vec::new();
+  definitions_in(&stored, &mut saved);
+  let already = symbols_already_defined(&saved);
+  if already.is_empty() {
+    let _ = crate::interpret(init);
+  } else {
+    let _ = evaluate_expr_to_expr(&without_definitions_of(&stored, &already));
+  }
+}
+
 /// Of a `SaveDefinitions -> True` Manipulate's stored initialization, the
 /// saved definitions its live `Initialization` option does not make itself:
 /// the stored copy repeats that option's code, so running all of it would

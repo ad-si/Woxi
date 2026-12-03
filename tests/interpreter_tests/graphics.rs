@@ -1389,6 +1389,21 @@ mod graphics {
       );
     }
 
+    // `Sphere[{}, r]` is a set of no spheres: it draws nothing (e.g. when a
+    // `Select` for the centers matched no points). Regression: it drew one
+    // sphere at the origin, which could cover the whole scene.
+    #[test]
+    fn sphere_with_empty_center_list_draws_nothing() {
+      assert_eq!(
+        export_svg(
+          "Graphics3D[{Sphere[{{0, 0, 0}, {2, 0, 0}}, 1/2], Red, \
+           Sphere[{}, 1/2]}]"
+        ),
+        export_svg("Graphics3D[{Sphere[{{0, 0, 0}, {2, 0, 0}}, 1/2], Red}]"),
+        "an empty center list adds no sphere"
+      );
+    }
+
     // `Sphere[{p1, p2, …}, {r1, r2, …}]` gives each center its own radius
     // instead of one shared radius for the whole set.
     #[test]

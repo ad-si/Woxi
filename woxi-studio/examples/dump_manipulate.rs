@@ -162,7 +162,7 @@ fn main() {
         && let Some(init) =
           woxi::notebook::extract_saved_initialization(&next.content)
       {
-        let _ = woxi::interpret(&init);
+        woxi::functions::graphics::run_saved_initialization_keeping_session_definitions(&init);
       }
       let Some(state) = manipulate::ManipulateState::from_expr(&expr) else {
         if let Ok(res) = &eval
