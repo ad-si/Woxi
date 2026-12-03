@@ -524,6 +524,50 @@ fn sample_channel(
 /// segments have different channel counts, the narrower ones are spread
 /// over all channels (a mono segment in a stereo sound plays on both sides).
 pub fn sound_to_channels(sound_expr: &Expr) -> Option<(Channels, u32)> {
+  let SoundParts {
+    mut segments,
+    notes,
+    leading_silence,
+  } = sound_parts(sound_expr);
+  if let Some((samples, rate)) = synthesize_notes(&notes) {
+    segments.push((vec![samples], rate));
+  }
+  if segments.is_empty() {
+    return None;
+  }
+  // Play the whole sound at the first segment's sample rate, resampling any
+  // segment recorded at another rate so it keeps its duration and pitch.
+  let rate = segments[0].1;
+  let width = segments.iter().map(|(s, _)| s.len()).max().unwrap_or(1);
+  let mut channels =
+    vec![
+      vec![0.0; (leading_silence * f64::from(rate)).round() as usize];
+      width
+    ];
+  for (seg, seg_rate) in &segments {
+    let resampled: Channels = seg
+      .iter()
+      .map(|c| resample_linear(c, *seg_rate, rate))
+      .collect();
+    append_channels(&mut channels, &resampled);
+  }
+  (frame_count(&channels) > 0).then_some((channels, rate))
+}
+
+/// The primitives of a `Sound` expression, placed in time.
+struct SoundParts {
+  /// The sampled segments (`Play`, `SampledSoundList`), in playing order.
+  segments: Vec<(Channels, u32)>,
+  /// The `SoundNote` voices, which play after the sampled segments.
+  notes: Vec<Note>,
+  /// Silence before the sound starts (the `tmin` of a `{tmin, tmax}` span).
+  leading_silence: f64,
+}
+
+/// Split a `Sound` (or bare primitive) expression into its sampled segments
+/// and its note voices, with a `Sound[…, dur]` / `Sound[…, {tmin, tmax}]`
+/// time span applied to both.
+fn sound_parts(sound_expr: &Expr) -> SoundParts {
   // `Sound[primitives, dur]` / `Sound[primitives, {tmin, tmax}]` rescales
   // the time of its primitives so that together they fill that span.
   let (primitives, span) = match sound_expr {
@@ -566,29 +610,11 @@ pub fn sound_to_channels(sound_expr: &Expr) -> Option<(Channels, u32)> {
       leading_silence = tmin;
     }
   }
-  if let Some((samples, rate)) = synthesize_notes(&notes) {
-    segments.push((vec![samples], rate));
+  SoundParts {
+    segments,
+    notes,
+    leading_silence,
   }
-  if segments.is_empty() {
-    return None;
-  }
-  // Play the whole sound at the first segment's sample rate, resampling any
-  // segment recorded at another rate so it keeps its duration and pitch.
-  let rate = segments[0].1;
-  let width = segments.iter().map(|(s, _)| s.len()).max().unwrap_or(1);
-  let mut channels =
-    vec![
-      vec![0.0; (leading_silence * f64::from(rate)).round() as usize];
-      width
-    ];
-  for (seg, seg_rate) in &segments {
-    let resampled: Channels = seg
-      .iter()
-      .map(|c| resample_linear(c, *seg_rate, rate))
-      .collect();
-    append_channels(&mut channels, &resampled);
-  }
-  (frame_count(&channels) > 0).then_some((channels, rate))
 }
 
 /// The number of sample frames (time steps) in `channels`.
@@ -677,6 +703,149 @@ const SOUND_BOX_HEIGHT: f64 = 46.0;
 /// How many waveform columns the box is divided into.
 const SOUND_BOX_COLUMNS: usize = 60;
 
+/// Width of the panel drawn for a sound made only of `SoundNote`s (px).
+const NOTE_BOX_WIDTH: f64 = 236.0;
+/// Height of that panel (px).
+const NOTE_BOX_HEIGHT: f64 = 106.0;
+/// Color of the note bars in its piano roll.
+const NOTE_BAR_COLOR: &str = "rgb(178,34,34)";
+/// Color of its play and stop glyphs.
+const NOTE_BUTTON_COLOR: &str = "#3b7fc4";
+
+/// The sounding length of a note sound in seconds, as the panel footer
+/// states it: `6.5 s`, `2 s`, `0.25 s`.
+fn format_seconds(secs: f64) -> String {
+  let text = format!("{secs:.2}");
+  let text = text.trim_end_matches('0').trim_end_matches('.');
+  format!("{text} s")
+}
+
+/// The panel a notebook shows for a `Sound` whose primitives are all
+/// `SoundNote`s: a piano roll of the notes (time across, pitch upwards),
+/// the sound's track strip below it, and a footer with the play and stop
+/// buttons and the sound's length. `None` when the sound holds sampled
+/// segments (`Play`, `SampledSoundList`, drawn as a waveform instead) or no
+/// note at all.
+fn note_sound_svg(expr: &Expr) -> Option<String> {
+  let SoundParts {
+    segments,
+    notes,
+    leading_silence,
+  } = sound_parts(expr);
+  if !segments.is_empty() || notes.is_empty() {
+    return None;
+  }
+  const MIDDLE_C_HZ: f64 = 261.625_565_300_598_6;
+  let end = notes
+    .iter()
+    .map(|n| n.start + n.duration)
+    .fold(0.0_f64, f64::max);
+  let total = leading_silence + end;
+  // The pitches as semitones above middle C (rests sound none).
+  let semitones = |n: &Note| -> Vec<f64> {
+    n.freqs
+      .iter()
+      .map(|f| 12.0 * (f / MIDDLE_C_HZ).log2())
+      .collect()
+  };
+  let (lo, hi) = notes
+    .iter()
+    .flat_map(semitones)
+    .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), m| {
+      (lo.min(m), hi.max(m))
+    });
+
+  let theme = crate::functions::graphics::theme();
+  let (w, h) = (NOTE_BOX_WIDTH, NOTE_BOX_HEIGHT);
+  let inner_w = w - 12.0;
+  let (roll_y, roll_h) = (6.0, 36.0);
+  let (strip_y, strip_h) = (roll_y + roll_h + 4.0, 30.0);
+  let footer_mid = (strip_y + strip_h + h) / 2.0;
+  let roll_fill = if theme.text_primary == "black" {
+    "#fff"
+  } else {
+    "none"
+  };
+
+  let mut svg = String::with_capacity(4096);
+  svg.push_str(&format!(
+    "<svg width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\" xmlns=\"http://www.w3.org/2000/svg\">\n"
+  ));
+  svg.push_str(&format!(
+    "<rect x=\"0.5\" y=\"0.5\" width=\"{:.1}\" height=\"{:.1}\" rx=\"4\" fill=\"{}\" stroke=\"{}\"/>\n",
+    w - 1.0,
+    h - 1.0,
+    theme.table_header_bg,
+    theme.framed_border,
+  ));
+  // The piano roll.
+  svg.push_str(&format!(
+    "<rect x=\"6.5\" y=\"{:.1}\" width=\"{:.1}\" height=\"{roll_h:.1}\" fill=\"{roll_fill}\" stroke=\"{}\"/>\n",
+    roll_y + 0.5,
+    inner_w - 1.0,
+    theme.framed_border,
+  ));
+  if lo.is_finite() && total > 0.0 {
+    let (x_left, x_right) = (9.0, w - 9.0);
+    let (y_top, y_bottom) = (roll_y + 5.0, roll_y + roll_h - 5.0);
+    // At least an octave tall, so a few close notes do not fill the roll.
+    let span = (hi - lo).max(12.0);
+    let base = f64::midpoint(lo, hi) - span / 2.0;
+    let px =
+      |t: f64| x_left + (leading_silence + t) / total * (x_right - x_left);
+    let py = |m: f64| y_bottom - (m - base) / span * (y_bottom - y_top);
+    let bar_h = 2.0;
+    for note in &notes {
+      let x0 = px(note.start);
+      let bar_w = (px(note.start + note.duration) - x0 - 0.5).max(1.0);
+      for m in semitones(note) {
+        svg.push_str(&format!(
+          "<rect x=\"{x0:.2}\" y=\"{:.2}\" width=\"{bar_w:.2}\" height=\"{bar_h}\" fill=\"{NOTE_BAR_COLOR}\"/>\n",
+          py(m) - bar_h / 2.0,
+        ));
+      }
+    }
+  }
+  // The track strip.
+  svg.push_str(&format!(
+    "<rect x=\"6\" y=\"{strip_y:.1}\" width=\"{inner_w:.1}\" height=\"{strip_h:.1}\" fill=\"{}\"/>\n",
+    theme.table_border_strong,
+  ));
+  // Play and stop buttons.
+  let play_x = 14.0;
+  svg.push_str(&format!(
+    "<polygon points=\"{:.1},{:.1} {:.1},{:.1} {:.1},{:.1}\" fill=\"{NOTE_BUTTON_COLOR}\"/>\n",
+    play_x - 3.0,
+    footer_mid - 6.0,
+    play_x - 3.0,
+    footer_mid + 6.0,
+    play_x + 4.0,
+    footer_mid,
+  ));
+  // In a live widget (Woxi Studio) pressing the play button plays the sound.
+  svg.push_str(&crate::functions::graphics::button_hit_rect(
+    &format!("EmitSound[{}]", crate::syntax::expr_to_source_form(expr)),
+    play_x - 8.0,
+    footer_mid - 9.0,
+    16.0,
+    18.0,
+  ));
+  svg.push_str(&format!(
+    "<rect x=\"{:.1}\" y=\"{:.1}\" width=\"8\" height=\"8\" fill=\"{NOTE_BUTTON_COLOR}\"/>\n",
+    play_x + 10.0,
+    footer_mid - 4.0,
+  ));
+  svg.push_str(&format!(
+    "<text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"end\" font-family=\"sans-serif\" font-size=\"10\" fill=\"{}\">{}</text>\n",
+    w - 8.0,
+    footer_mid + 3.5,
+    theme.text_muted,
+    format_seconds(total),
+  ));
+  svg.push_str("</svg>");
+  Some(svg)
+}
+
 /// Render a `Sound` / `Play` object as the compact "sound box" a notebook
 /// shows for it: a framed panel with a play button and the waveform of the
 /// synthesized samples. Layout functions (`Grid`, `Column`, `Row`) draw a
@@ -688,6 +857,9 @@ const SOUND_BOX_COLUMNS: usize = 60;
 ///
 /// Returns `None` for expressions that hold no samplable sound.
 pub fn sound_svg(expr: &Expr) -> Option<String> {
+  if let Some(svg) = note_sound_svg(expr) {
+    return Some(svg);
+  }
   let (channels, _) = sound_to_channels(expr)?;
   // The waveform of every channel drawn on top of each other.
   let frames = frame_count(&channels);
