@@ -1086,6 +1086,100 @@ fn parse_density_contour_options(
   }
 }
 
+/// A `RegionFunction` made ready for testing many sample points. The
+/// `RegionMember[mesh, {#1, #2}] &` a plot over `Element[{x, y}, mesh]`
+/// gets (see `fem2d::region_domain_args`) tests the mesh's triangles
+/// directly, instead of re-reading the whole mesh through the evaluator at
+/// every point; any other region function is evaluated as it is.
+pub(crate) struct RegionTest<'a> {
+  function: &'a Expr,
+  /// The triangles of the mesh the function asks membership of.
+  triangles: Option<Vec<[(f64, f64); 3]>>,
+  /// What the function asks besides the membership (`m && rest`).
+  rest: Option<Expr>,
+}
+
+impl<'a> RegionTest<'a> {
+  pub(crate) fn new(function: &'a Expr) -> Self {
+    let generic = RegionTest {
+      function,
+      triangles: None,
+      rest: None,
+    };
+    let Expr::Function { body } = function else {
+      return generic;
+    };
+    // `member && rest…`, however the conjunction is nested.
+    fn conjuncts<'e>(e: &'e Expr, out: &mut Vec<&'e Expr>) {
+      match e {
+        Expr::FunctionCall { name, args } if name == "And" => {
+          args.iter().for_each(|a| conjuncts(a, out));
+        }
+        Expr::BinaryOp {
+          op: crate::syntax::BinaryOperator::And,
+          left,
+          right,
+        } => {
+          conjuncts(left, out);
+          conjuncts(right, out);
+        }
+        other => out.push(other),
+      }
+    }
+    let mut parts = Vec::new();
+    conjuncts(body, &mut parts);
+    let member = parts[0];
+    let rest = match &parts[1..] {
+      [] => None,
+      [single] => Some((*single).clone()),
+      more => Some(Expr::FunctionCall {
+        name: "And".to_string(),
+        args: more.iter().map(|e| (*e).clone()).collect::<Vec<_>>().into(),
+      }),
+    };
+    let Expr::FunctionCall { name, args } = member else {
+      return generic;
+    };
+    if name != "RegionMember"
+      || args.len() != 2
+      || !matches!(&args[1], Expr::List(p)
+        if matches!(p.as_slice(), [Expr::Slot(1), Expr::Slot(2)]))
+    {
+      return generic;
+    }
+    // The region may be named by a symbol (`RegionMember[mesh, {#1, #2}]`).
+    let region =
+      evaluate_expr_to_expr(&args[0]).unwrap_or_else(|_| args[0].clone());
+    let triangles = crate::functions::mesh_region::parse_mesh(&region)
+      .as_ref()
+      .and_then(crate::functions::mesh_region::mesh_triangles);
+    match triangles {
+      Some(triangles) => RegionTest {
+        function,
+        triangles: Some(triangles),
+        rest: rest.map(|body| Expr::Function {
+          body: Box::new(body),
+        }),
+      },
+      None => generic,
+    }
+  }
+
+  /// Whether the region function accepts the point `(x, y, z)`.
+  pub(crate) fn allows(&self, x: f64, y: f64, z: f64) -> bool {
+    match &self.triangles {
+      Some(triangles) => {
+        crate::functions::mesh_region::triangles_contain(triangles, x, y)
+          && self
+            .rest
+            .as_ref()
+            .is_none_or(|rest| region_allows(rest, x, y, z))
+      }
+      None => region_allows(self.function, x, y, z),
+    }
+  }
+}
+
 /// Whether `(x, y, z)` satisfies `region`, a `RegionFunction ->
 /// Function[{x, y, z}, …]` value: called positionally exactly like
 /// `Plot3D`/`ContourPlot3D`'s region function, so it does not need the
