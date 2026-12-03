@@ -2250,6 +2250,50 @@ mod graphics {
       }
     }
 
+    /// `Translate` moves a label anchored at `Scaled[…]` by its vector like
+    /// any other point: the scaled position is resolved against the plot
+    /// range and the translation added in data coordinates. It used to be
+    /// ignored, piling every translated copy onto the same spot.
+    #[test]
+    fn translate_moves_labels_at_scaled_positions() {
+      let label_xs = |code: &str| -> Vec<f64> {
+        export_svg(code)
+          .split("<text ")
+          .skip(1)
+          .filter_map(|t| {
+            let (_, r) = t.split_once("x=\"")?;
+            r.split_once('"')?.0.parse().ok()
+          })
+          .collect()
+      };
+      // 36 px per unit on a 360 px wide picture over {0, 10}.
+      for (prim, dx) in [
+        ("Text[\"hi\", Scaled[{0.1, 0.9}]]", 2.5),
+        ("Inset[Style[\"hi\", 12], Scaled[{0.1, 0.9}]]", 2.5),
+        ("Text[\"hi\", Scaled[{0.5, 0.5}]]", -3.0),
+      ] {
+        let frac = if prim.contains("0.1") { 0.1 } else { 0.5 };
+        let xs = label_xs(&format!(
+          "Graphics[{{Translate[{prim}, {{{dx}, 1}}]}}, \
+           PlotRange -> {{{{0, 10}}, {{0, 10}}}}]"
+        ));
+        let want = (frac * 10.0 + dx) * 36.0;
+        assert!(
+          xs.len() == 1 && (xs[0] - want).abs() < 1.0,
+          "{prim} translated by {dx}: want x = {want}, got {xs:?}"
+        );
+      }
+      // One copy per vector, each moved by its own offset.
+      let xs = label_xs(
+        "Graphics[{Translate[Text[\"hi\", Scaled[{0.1, 0.5}]], \
+         {{0, 0}, {2, 0}, {4, 0}}]}, PlotRange -> {{0, 10}, {0, 10}}]",
+      );
+      assert_eq!(xs.len(), 3, "{xs:?}");
+      for (x, want) in xs.iter().zip([36.0, 108.0, 180.0]) {
+        assert!((x - want).abs() < 1.0, "want {want}, got {xs:?}");
+      }
+    }
+
     /// A fraction in a graphics `Inset` is typeset compactly around a bar
     /// line, not as three full-height lines of text.
     #[test]
