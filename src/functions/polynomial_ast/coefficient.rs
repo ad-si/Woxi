@@ -697,6 +697,13 @@ pub fn coefficient_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Expand and combine the expression first
   let expanded = expand_and_combine(&normalized);
 
+  // A non-integer power of a base that depends on `var` (`Sqrt[1 + x^2]`)
+  // is not a polynomial in `var`, even when its nominal degree is an
+  // integer: leave it unevaluated, like `CoefficientList[Sqrt[1 + x], x]`.
+  if has_non_integer_power_of(&expanded, var) {
+    return Ok(unevaluated("CoefficientList", args));
+  }
+
   // Find the degree. A factor that depends on `var` other than as a power
   // of it (`3^x`, `Sin[x]`) is part of a coefficient, as in `Coefficient`:
   // CoefficientList[Sin[x] x^2 + 3^x, x] is {3^x, 0, Sin[x]}.
@@ -2031,4 +2038,49 @@ fn build_sparse_array_multi(
     .into(),
   );
   make_outer(inner)
+}
+
+/// Whether `expr` contains `base^e` with `base` depending on `var` and `e`
+/// not an integer (`Sqrt[1 + x^2]`, `x^(1/2)`, `(1 + x)^y`).
+fn has_non_integer_power_of(expr: &Expr, var: &str) -> bool {
+  // Only bases built from `var` by arithmetic count: a power of an opaque
+  // function (`Sqrt[Sin[x]]`) is a coefficient, like `Sin[x]` itself.
+  let check = |base: &Expr, exp: &Expr| {
+    let arithmetic = match base {
+      Expr::Identifier(_) | Expr::BinaryOp { .. } | Expr::UnaryOp { .. } => {
+        true
+      }
+      Expr::FunctionCall { name, .. } => {
+        matches!(name.as_str(), "Plus" | "Times" | "Power")
+      }
+      _ => false,
+    };
+    arithmetic
+      && !is_constant_wrt(base, var)
+      && !matches!(exp, Expr::Integer(_) | Expr::BigInteger(_))
+  };
+  match expr {
+    Expr::BinaryOp {
+      op: BinaryOperator::Power,
+      left,
+      right,
+    } => {
+      check(left, right)
+        || has_non_integer_power_of(left, var)
+        || has_non_integer_power_of(right, var)
+    }
+    Expr::BinaryOp { left, right, .. } => {
+      has_non_integer_power_of(left, var)
+        || has_non_integer_power_of(right, var)
+    }
+    Expr::UnaryOp { operand, .. } => has_non_integer_power_of(operand, var),
+    Expr::FunctionCall { name, args } if name == "Power" && args.len() == 2 => {
+      check(&args[0], &args[1])
+        || args.iter().any(|a| has_non_integer_power_of(a, var))
+    }
+    Expr::FunctionCall { name, args } if name == "Plus" || name == "Times" => {
+      args.iter().any(|a| has_non_integer_power_of(a, var))
+    }
+    _ => false,
+  }
 }

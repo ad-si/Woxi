@@ -50,3 +50,11 @@ A negative exponent keeps its power form after a minus sign:
 $ wo 'ToString[Integrate[E^(-x), x], InputForm]'
 -E^(-x)
 ```
+
+An antiderivative that jumps inside the range is not simply evaluated at the
+bounds: `-ArcCot[Sinh[x]]` jumps by `Pi` at 0.
+
+```scrut
+$ wo 'Integrate[1/Cosh[x], {x, -Infinity, Infinity}]'
+Pi
+```

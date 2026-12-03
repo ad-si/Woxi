@@ -10123,10 +10123,6 @@ Found comparing the graphics-tests renders (2026-11):
   - Frame edges and tick marks are 1 px wide; WL draws them 0.5 pt wide.
   - `Graphics[{Disk[]}, ImageSize -> 100, AspectRatio -> 1/8]` is 100 x 14
     (WL 100 x 17).
-  - `Show[ParametricPlot[{2 t, 3 t}, {t, 0, 1}], Graphics[…],
-    PlotRange -> {{-1, 3}, {0, 1}}, ImageSize -> 300]` is 300 x 90 (WL
-    300 x 88). With `PlotRange -> 10` it is 300 x 300 like WL: the plot's
-    `PlotRangePadding` is kept under the explicit range.
   - `GraphicsGrid` of two `Rectangle[{0, 0}, {2, 1}]` is 600 x 171 (WL
     165), of two `Rectangle[{0, 0}, {1, 4}]` 226 wide (WL 225).
 - 3D picture size: Graphics3D and the Plot3D-family renderers now follow
@@ -10696,10 +10692,12 @@ value that is not a polynomial is expanded in wolframscript
   `-3/2 Log[x] + 3/2 Log[-1 + Sqrt[1 - x^2]]` there. A radicand with a
   linear term (`Integrate[Sqrt[2 + 2*x + x^2], x]`, wolframscript
   `((1 + x)*Sqrt[2 + 2*x + x^2])/2 - Log[-1 - x + Sqrt[2 + 2*x + x^2]]/2`)
-  stays unevaluated, as does a definite integral whose interval contains a
-  zero of the radicand (`Integrate[Sqrt[1 - x^2], {x, 0, 2}]` is
-  `((2*I)*Sqrt[3] + ArcSin[2])/2` there); the substituted primitives jump
-  there. `Integrate[Sqrt[1 + x^2], {x, 0, 1}]` is
+  stays unevaluated. A definite integral whose interval contains a zero
+  of the radicand is split there (the substituted primitives jump at it)
+  and comes out with wolframscript's value, but not always its form:
+  `Integrate[Sqrt[1 - x^2], {x, 0, 2}]` is
+  `((2*I)*Sqrt[3] + ArcSin[2])/2` there and
+  `I*Sqrt[3] + (Pi - I*ArcTanh[2/Sqrt[3]])/2` in Woxi. `Integrate[Sqrt[1 + x^2], {x, 0, 1}]` is
   `(Sqrt[2] + ArcSinh[1])/2` there (Woxi `1/Sqrt[2] + ArcSinh[1]/2`).
   Still unevaluated from the Rubi test suite of #3395:
   `x^3*ArcSin[x]/Sqrt[1 - x^4]` (needs `Sqrt[1 - x^4]/Sqrt[1 - x^2]`
@@ -12142,6 +12140,33 @@ above.)
   `Filling -> Top` lists the first quadrilateral last). wolframscript also
   keeps the fill in a `GraphicsComplex` with the colors as the color
   function returns them (`Hue[1.]`), where Woxi stores `RGBColor`s.
+
+## Unit-test conformance batch (2026-12-03)
+
+Divergences that surfaced in a `make test-unit-wolframscript` run against
+wolframscript and were left open (the cases are skipped in
+`tests/wolframscript/verify_unit_tests.ts`).
+
+- **Logarithms of a partial-fraction integral in a shifted variable**:
+  `Integrate[1/((x + 1)*(x + 2)*(2*x + 3)*(x^2 + 1)), x]` is
+  `(-3*ArcTan[x])/130 + Log[1 + x]/2 + Log[2 + x]/5 - (8*Log[1 + 2*(1 + x)])/13 - (11*Log[2 - 2*(1 + x) + (1 + x)^2])/260`
+  in wolframscript; Woxi writes the last two as `Log[3 + 2*x]` and
+  `Log[1 + x^2]`. The same factors without `x + 1` (and the other
+  integrals of that test) come out unshifted in both.
+- **NDSolve steps over a short `If` pulse**:
+  `NDSolve[{x'[t] == If[300 < 2 t < 302, 1, 0] - y[t], y'[t] == x[t] - y[t], x[0] == 0, y[0] == 0}, {x, y}, {t, 0, 1000}]`
+  gives `x[151] <= 0.5` in wolframscript, where the exact value is
+  0.8738... (Woxi's solution): its adaptive steps miss the pulse.
+- **NDSolve grid nodes at a discontinuity**: for
+  `x'[t] == UnitStep[t - 50] - UnitStep[t - 51] - 0.01 x[t]` Woxi keeps
+  `t = 50.` and `t = 51.` twice in `x["Grid"]` (one node per side), so the
+  interpolation before the switch stays exactly 0. wolframscript's grid
+  has neither value; its interpolation there is off by 3.6*^-13.
+- **Plot3D mesh along the rim of the real domain**: Woxi refines the
+  sampling cells that the domain edge of `Sqrt[1 - x^2 - y^2]` crosses
+  (over 500 rim polygons, each under 0.08 across); wolframscript's mesh
+  is built differently and has neither property, though its rim is smooth
+  too.
 
 ## A narrow `Pane` does not wrap a `Rule` of graphics
 

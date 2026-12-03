@@ -14346,6 +14346,30 @@ mod repeated_option_tests {
   }
 
   /// As part of a scheduled QA routine, Woxi Studio was tested against a
+  /// randomly sampled Wolfram Demonstration notebook (searching for a digit
+  /// string in the decimal digits of a constant). Its output is a centered
+  /// `Pane` holding a `Grid` whose last row is `StandardForm[list]`, a long
+  /// list of positions. The FrontEnd breaks that list at the `ContentSize`
+  /// width; it used to run off in one line twice as wide as the area,
+  /// because neither the unsized `Pane` nor the `StandardForm` wrapper was
+  /// looked through.
+  #[test]
+  fn content_size_width_breaks_a_standard_form_list_in_a_pane_grid() {
+    let (svg, _) = flowed_content_svg(
+      "Manipulate[\
+         Text[Pane[Grid[{{\"Positions\"}, \
+           {StandardForm[Table[{k, k + 1}, {k, 1, n}]]}}], \
+           Alignment -> Center]], \
+         {{n, 40}, 1, 50, 1}, ContentSize -> {300, 200}]",
+    );
+    assert!(svg.contains(">Positions<"), "{svg}");
+    assert!(svg.contains("{{1, 2}, {2, 3},"), "{svg}");
+    assert!(svg.contains("{40, 41}}"), "{svg}");
+    let lines = svg.matches("<text").count();
+    assert!(lines > 3, "the list spans too few lines: {svg}");
+  }
+
+  /// As part of a scheduled QA routine, Woxi Studio was tested against a
   /// randomly sampled Wolfram Demonstration notebook (ideals of a matrix
   /// and their Gröbner bases). Its output is a `Column` in
   /// `TraditionalForm` whose last line is `Row[{list, "."}]` holding a

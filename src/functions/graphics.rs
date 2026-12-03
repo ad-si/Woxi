@@ -3205,15 +3205,21 @@ fn apply_directive(expr: &Expr, style: &mut StyleState) -> bool {
           })
           .collect();
         let args = &flat[..];
+        // `FaceForm[Opacity[a, color]]` sets the fill color as well as its
+        // opacity.
+        let mut opacity_color = None;
         for a in args {
           if let Expr::FunctionCall { name, args: oa } = a
             && name == "Opacity"
             && let Some(o) = oa.first().and_then(expr_to_f64)
           {
             style.face_opacity = Some(o.clamp(0.0, 1.0));
+            if let Some(c) = oa.get(1).and_then(parse_color) {
+              opacity_color = Some(c);
+            }
           }
         }
-        if let Some(c) = args.iter().find_map(parse_color) {
+        if let Some(c) = args.iter().find_map(parse_color).or(opacity_color) {
           style.face_color = Some(c);
         } else if args.iter().any(
           |a| matches!(a, Expr::FunctionCall { name, .. } if name == "Opacity"),
@@ -7082,9 +7088,17 @@ fn grid_wrapped_to_pane_width_in(
   };
   let cell_width = |cell: &Expr| cell_width_by(cell, &em);
   // The width the grid sizes the cell's column to: glyph by glyph in a
-  // `Text[…]` display, at the fixed advance of the label font otherwise.
+  // `Text[…]` display or in a serif face the cell or the grid's
+  // `BaseStyle` names, at the fixed advance of the label font otherwise.
+  let base_style = grid_base_style(&args[1..], &GridStyle::default());
   let shown_width = |cell: &Expr| {
-    if in_text {
+    if let Some(w) = proportional_family_cell_width(
+      cell,
+      &base_style,
+      base_style.font_size.unwrap_or(font_size),
+    ) {
+      Some(w)
+    } else if in_text {
       cell_width(cell)
     } else {
       cell_width_by(cell, &|s: &str| s.chars().count() as f64 * 8.4)
@@ -12701,7 +12715,24 @@ fn sample_composite_bezier(
   pts: &[(f64, f64)],
   degree: usize,
 ) -> Vec<(f64, f64)> {
-  let mut out = vec![pts[0]];
+  let arrays: Vec<[f64; 2]> = pts.iter().map(|&(x, y)| [x, y]).collect();
+  sample_composite_bezier_n(&arrays, degree)
+    .into_iter()
+    .map(|[x, y]| (x, y))
+    .collect()
+}
+
+/// [`sample_composite_bezier`] for control points of any dimension
+/// (`Graphics3D`'s `BezierCurve` samples its curve in space).
+pub(crate) fn sample_composite_bezier_n<const N: usize>(
+  pts: &[[f64; N]],
+  degree: usize,
+) -> Vec<[f64; N]> {
+  let Some(&first) = pts.first() else {
+    return Vec::new();
+  };
+  let degree = degree.max(1);
+  let mut out = vec![first];
   let mut start = 0;
   while start + 1 < pts.len() {
     let seg = &pts[start..(start + degree + 1).min(pts.len())];
@@ -12712,10 +12743,9 @@ fn sample_composite_bezier(
       let mut work = seg.to_vec();
       for level in 1..seg.len() {
         for i in 0..seg.len() - level {
-          work[i] = (
-            work[i].0 + t * (work[i + 1].0 - work[i].0),
-            work[i].1 + t * (work[i + 1].1 - work[i].1),
-          );
+          for d in 0..N {
+            work[i][d] += t * (work[i + 1][d] - work[i][d]);
+          }
         }
       }
       out.push(work[0]);
@@ -12725,19 +12755,36 @@ fn sample_composite_bezier(
   out
 }
 
+/// The control-point lists of `BezierCurve[curve]` or of the multi-curve
+/// form `BezierCurve[{curve1, curve2, …}]`, which draws each curve on its
+/// own. `parse` reads one curve's point list.
+pub(crate) fn bezier_curve_lists<P>(
+  arg: &Expr,
+  parse: impl Fn(&Expr) -> Option<Vec<P>>,
+) -> Vec<Vec<P>> {
+  if let Some(pts) = parse(arg) {
+    return vec![pts];
+  }
+  match arg {
+    Expr::List(curves) => curves.iter().filter_map(&parse).collect(),
+    _ => Vec::new(),
+  }
+}
+
 fn parse_bezier(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
-  if let Some(pts) = expr_to_point_list(&args[0])
-    && pts.len() >= 2
-  {
-    // `SplineDegree -> d` other than the cubic default: drawn sampled.
-    let degree = spline_degree_from_args(&args[1..], usize::MAX);
+  // `SplineDegree -> d` other than the cubic default: drawn sampled.
+  let degree = spline_degree_from_args(&args[1..], usize::MAX);
+  for pts in bezier_curve_lists(&args[0], expr_to_point_list) {
+    if pts.len() < 2 {
+      continue;
+    }
     if degree != 3 {
       prims.push(Primitive::Line {
         segments: vec![sample_composite_bezier(&pts, degree)],
         vertex_colors: None,
         style: style.clone(),
       });
-      return;
+      continue;
     }
     prims.push(Primitive::BezierCurvePrim {
       points: pts,
@@ -25896,6 +25943,15 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
               italic = true;
               continue;
             }
+            // A named size (`Large`, `Small`, `Larger`, …), as
+            // `Style[expr, Large]` boxes it.
+            Expr::Identifier(n)
+              if named_font_size(n, effective_font_size).is_some() =>
+            {
+              effective_font_size =
+                named_font_size(n, effective_font_size).unwrap();
+              continue;
+            }
             _ => {
               if let Some(a) = text_opacity_directive(opt) {
                 opacity = Some(a);
@@ -25919,6 +25975,10 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
               }
               "FontSize" => {
                 if let Some(sz) = expr_to_f64(val) {
+                  effective_font_size = sz;
+                } else if let Expr::Identifier(n) = val
+                  && let Some(sz) = named_font_size(n, effective_font_size)
+                {
                   effective_font_size = sz;
                 }
               }
@@ -40638,6 +40698,57 @@ fn text_display_cell_width(
   )
 }
 
+/// The width of a plain-text grid cell set in a proportional face its own
+/// `FontFamily -> "…"` (or the grid's) names, e.g. `Style["label",
+/// FontFamily -> "Times"]`: such text is drawn in that face, so its column
+/// is sized glyph by glyph in it, not at the fixed advance of output text
+/// (which would leave a serif label's column far wider than its text).
+/// `None` for a cell without such a family, a monospace or the default sans
+/// family, or content other than plain text.
+fn proportional_family_cell_width(
+  cell: &Expr,
+  default_style: &GridStyle,
+  font_size: f64,
+) -> Option<f64> {
+  let family = extract_cell_style(cell)
+    .font_family
+    .or_else(|| default_style.font_family.clone())?;
+  // The default sans face keeps the output-text measure.
+  if is_monospace_font_family(&family) || is_embedded_sans_family(&family) {
+    return None;
+  }
+  let mut runs = Vec::new();
+  let bold = default_style.font_weight == Some("bold");
+  match extract_cell_style(cell).content {
+    // A string broken into lines (as a cell wrapped to fit a pane) is as
+    // wide as its widest line.
+    content @ Expr::String(s) if s.contains('\n') && !s.contains("\\!") => {
+      let markup = expr_to_svg_markup(content);
+      if markup.contains('<') {
+        return None;
+      }
+      let bold = bold || extract_cell_style(cell).font_weight == "bold";
+      runs.push((markup, bold));
+    }
+    _ => text_cell_runs(cell, bold, &mut runs)?,
+  }
+  Some(
+    runs
+      .iter()
+      .map(|(markup, bold)| {
+        let width =
+          crate::functions::plot_padding::text_width(markup, font_size)
+            * proportional_family_scale(&family);
+        if *bold {
+          width * crate::functions::plot_padding::BOLD_WIDTH_SCALE
+        } else {
+          width
+        }
+      })
+      .sum(),
+  )
+}
+
 /// The one-line runs of plain text (each run's markup and whether it is
 /// bold) a grid cell of a `Text[…]` display sets: a string or a number,
 /// possibly under `Style`/`NumberForm`, or a `Row` of such items (with an
@@ -41315,6 +41426,11 @@ fn grid_svg_styled_internal_reporting(
   // asked for, per direction.
   let mut dividers_col_border = false; // left/right edges from `All`
   let mut dividers_row_border = false; // top/bottom edges from `All`
+  // `Dividers -> {False, …}` (or `None`) turns every line of that axis off,
+  // and `Dividers` settings override `Frame`: with `Frame -> True` the
+  // grid then keeps only the frame edges of the other axis.
+  let mut dividers_col_off = false; // no vertical lines, frame edges included
+  let mut dividers_row_off = false; // no horizontal lines, frame edges included
   // Per-position divider specs: Some(color) = draw with color, None = don't draw
   // These use the same repeating-list pattern as backgrounds
   let mut col_dividers: Vec<Option<DividerLine>> = Vec::new(); // vertical lines (ncols+1 positions)
@@ -41467,6 +41583,18 @@ fn grid_svg_styled_internal_reporting(
                   } else {
                     dividers_row = true;
                     dividers_row_border = true;
+                  }
+                }
+                // An explicit `False`/`None` for one axis of `Dividers`
+                // (not of the `Frame -> {xspec, yspec}` form that shares this
+                // parser) rules no line of that axis at all.
+                Expr::Identifier(v)
+                  if name == "Dividers" && (v == "False" || v == "None") =>
+                {
+                  if idx == 0 {
+                    dividers_col_off = true;
+                  } else {
+                    dividers_row_off = true;
                   }
                 }
                 // `Center` rules the boundaries between cells only, so it
@@ -42180,6 +42308,9 @@ fn grid_svg_styled_internal_reporting(
           char_width
         };
         text_display_cell_width(cell, default_style, font_size)
+          .or_else(|| {
+            proportional_family_cell_width(cell, default_style, font_size)
+          })
           .unwrap_or_else(|| estimate_display_width(cell) * advance)
           * cell_text_scale(cell)
           + col_pad(j)
@@ -42572,10 +42703,11 @@ fn grid_svg_styled_internal_reporting(
   let draw_outer = frame_all || frame_outer;
   // `Dividers -> All` closes the grid on that axis: the top/bottom (or
   // left/right) edge is ruled as well as the boundaries between cells.
-  let draw_outer_h = draw_outer || dividers_row_border;
-  let draw_outer_v = draw_outer || dividers_col_border;
-  let draw_inner_h = frame_all || dividers_row;
-  let draw_inner_v = frame_all || dividers_col;
+  // An axis whose `Dividers` are `False` drops the frame's lines there too.
+  let draw_outer_h = (draw_outer && !dividers_row_off) || dividers_row_border;
+  let draw_outer_v = (draw_outer && !dividers_col_off) || dividers_col_border;
+  let draw_inner_h = (frame_all && !dividers_row_off) || dividers_row;
+  let draw_inner_v = (frame_all && !dividers_col_off) || dividers_col;
   let has_row_div = !row_dividers.is_empty();
   let has_col_div = !col_dividers.is_empty();
 
@@ -54309,6 +54441,15 @@ fn wrap_wide_layout_text(
       wrap_wide_layout_text(&args[0], width, styles, true, &traditional_width)
         .map(rebuilt)
     }
+    // A `Pane` of no size of its own (only options such as `Alignment`)
+    // is as wide as its content: the layout inside breaks the same way.
+    "Pane"
+      if !args.is_empty()
+        && args[1..].iter().all(|a| option_kv(a).is_some()) =>
+    {
+      wrap_wide_layout_text(&args[0], width, styles, traditional, cell_width)
+        .map(rebuilt)
+    }
     _ if is_style_wrapper(name) && !args.is_empty() => {
       let mut inner_styles = styles.to_vec();
       inner_styles.extend(args[1..].iter().cloned());
@@ -54606,6 +54747,15 @@ fn wrap_list_text_in(
     {
       let content =
         wrap_list_text_in(&args[0], width, styles, true, cell_width, prose)?;
+      Some(rebuilt(name, args, content))
+    }
+    // `StandardForm` typesets its content in the standard form, whatever
+    // the form around it.
+    Expr::FunctionCall { name, args }
+      if name == "StandardForm" && args.len() == 1 =>
+    {
+      let content =
+        wrap_list_text_in(&args[0], width, styles, false, cell_width, prose)?;
       Some(rebuilt(name, args, content))
     }
     Expr::FunctionCall { name, args }
@@ -82865,6 +83015,43 @@ mod stacked_label_script_tests {
     );
     let lone = format!("x{} y{}", sub("1"), sup("2"));
     assert_eq!(stack_adjacent_marked_scripts(&lone), lone);
+  }
+}
+
+#[cfg(test)]
+mod composite_bezier_tests {
+  use super::sample_composite_bezier_n;
+
+  /// The sampled curve starts and ends at the end control points, and a
+  /// cubic's midpoint is the Bernstein-weighted mean of its controls, in
+  /// any dimension.
+  #[test]
+  fn samples_a_cubic_in_3d() {
+    let pts = [
+      [0.0, 0.0, 0.0],
+      [1.0, 3.0, 1.0],
+      [2.0, -3.0, 2.0],
+      [3.0, 0.0, 6.0],
+    ];
+    let out = sample_composite_bezier_n(&pts, 3);
+    assert_eq!(out.first(), Some(&pts[0]));
+    assert_eq!(out.last(), Some(&pts[3]));
+    let mid = out[out.len() / 2];
+    let expect = [1.5, 0.0, (3.0 * 1.0 + 3.0 * 2.0 + 6.0) / 8.0];
+    for d in 0..3 {
+      assert!((mid[d] - expect[d]).abs() < 1e-12, "{mid:?}");
+    }
+  }
+
+  /// A composite curve joins its pieces at the shared control points, and
+  /// a trailing pair of points is a straight segment.
+  #[test]
+  fn joins_composite_segments() {
+    let pts = [[0.0], [1.0], [2.0], [3.0], [4.0]];
+    let out = sample_composite_bezier_n(&pts, 3);
+    assert_eq!(out.len(), 1 + 48 + 1);
+    assert!(out.contains(&[3.0]));
+    assert_eq!(out.last(), Some(&[4.0]));
   }
 }
 
