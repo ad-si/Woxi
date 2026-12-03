@@ -3048,6 +3048,74 @@ mod fit {
     );
   }
 
+  // `StepMonitor :> expr` fires once per accepted step, with the parameters
+  // bound to the new point, for every iterative `Method`; a monitor that
+  // names them only indirectly (`Sow[vars]`) sees the values too.
+  #[test]
+  fn find_fit_step_monitor_fires_for_every_method() {
+    for method in [
+      "Automatic",
+      "LevenbergMarquardt",
+      "Newton",
+      "QuasiNewton",
+      "ConjugateGradient",
+      "Gradient",
+    ] {
+      let result = interpret(&format!(
+        "vars = {{p, q}}; data = Table[{{t, 5 Exp[-3/10 t]}}, {{t, 0, 10}}]; \
+         {{fit, {{steps}}}} = Quiet[Reap[FindFit[data, p Exp[-q t], \
+           Transpose[{{vars, {{4, 1/5}}}}], t, Method -> \"{method}\", \
+           MaxIterations -> 500, StepMonitor :> Sow[vars]]]]; \
+         {{Length[steps] > 1, MatrixQ[steps, NumberQ], \
+           Round[10^2 ({{p, q}} /. fit)], Round[10^2 Last[steps]]}}"
+      ))
+      .unwrap();
+      assert_eq!(result, "{True, True, {500, 30}, {500, 30}}", "{method}");
+    }
+  }
+
+  // Newton's method uses the exact Hessian of the sum of squares and so
+  // converges in far fewer steps than steepest descent.
+  #[test]
+  fn find_fit_newton_needs_fewer_steps_than_gradient() {
+    let steps = |method: &str| -> i64 {
+      interpret(&format!(
+        "data = Table[{{t, 500/(1 + 49 Exp[-3/5 t])}}, {{t, 0, 15}}]; \
+         Length[Quiet[Reap[FindFit[data, k/(1 + (k/10 - 1) Exp[-s k t]), \
+           {{{{k, 400}}, {{s, 1/1000}}}}, t, Method -> \"{method}\", \
+           StepMonitor :> Sow[k]]]][[2, 1]]]"
+      ))
+      .unwrap()
+      .parse()
+      .unwrap()
+    };
+    let (newton, gradient) = (steps("Newton"), steps("Gradient"));
+    assert!(newton < 20, "Newton took {newton} steps");
+    assert!(3 * newton < gradient, "{newton} vs {gradient} steps");
+  }
+
+  // Running out of `MaxIterations` reports FindFit::cvmit and returns the
+  // point reached.
+  #[test]
+  fn find_fit_max_iterations_reports_cvmit() {
+    let r = interpret_with_stdout(
+      "Length[Reap[FindFit[Table[{t, 500/(1 + 49 Exp[-3/5 t])}, {t, 0, 15}], \
+         k/(1 + (k/10 - 1) Exp[-s k t]), {{k, 400}, {s, 1/1000}}, t, \
+         Method -> \"Gradient\", MaxIterations -> 3, \
+         StepMonitor :> Sow[s]]][[2, 1]]]",
+    )
+    .unwrap();
+    assert_eq!(r.result, "3");
+    assert_eq!(
+      r.warnings,
+      vec![
+        "FindFit::cvmit: Failed to converge to the requested accuracy or \
+         precision within 3 iterations."
+          .to_string()
+      ]
+    );
+  }
+
   // FindFit of a model linear in its parameters is that linear least-squares
   // problem, whatever the starting values.
   #[test]

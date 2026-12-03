@@ -4614,180 +4614,51 @@ fn solve_ast_exact_parts(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     return solve_ast(&[combined, args[1].clone()]);
   }
-  let result = drop_failing_system_solutions(args, solve_ast_entry(args)?);
-  // A system with machine coefficients whose inexact elimination lost
-  // solutions is re-solved exactly and numericized, with Solve::ratnz, as
-  // wolframscript does (PhasePlaneAnalysisOfABiochemicalReactor).
-  // A system written as a conjunction (`a == b && c == d`) is re-solved
-  // only when the inexact route found nothing at all.
-  let conjunction;
-  let system: Option<&[Expr]> = match args.first() {
-    Some(Expr::List(eqs)) if eqs.len() >= 2 => Some(eqs.as_slice()),
-    Some(Expr::FunctionCall { name, args: conj })
-      if name == "And" && matches!(&result, Expr::List(r) if r.is_empty()) =>
-    {
-      Some(conj.as_slice())
-    }
-    Some(
-      e @ Expr::BinaryOp {
-        op: crate::syntax::BinaryOperator::And,
-        ..
-      },
-    ) if matches!(&result, Expr::List(r) if r.is_empty()) => {
-      conjunction = vec![e.clone()];
-      Some(conjunction.as_slice())
-    }
-    _ => None,
-  };
-  if args.len() == 2
-    && let Some(eqs) = system
-    && crate::functions::math_ast::contains_inexact_real(&args[0])
-    && !has_radical(&args[0])
-    && let Ok(exact) = crate::evaluator::evaluate_function_call_ast(
-      "Rationalize",
-      &[args[0].clone(), Expr::Integer(0)],
-    )
-    && !crate::functions::math_ast::contains_inexact_real(&exact)
+  // A system with machine coefficients is re-solved exactly and
+  // numericized, with Solve::ratnz, as wolframscript does
+  // (PhasePlaneAnalysisOfABiochemicalReactor). A nonlinear polynomial
+  // system takes the exact route first: eliminating machine-number
+  // polynomials grows huge inexact intermediates whose combination does not
+  // finish, while the rationalized system solves at once. (A rational
+  // system reaches this route with its numerators.) NSolve keeps its
+  // numeric elimination and the rounding that comes with it.
+  let inexact = InexactSystem::new(args);
+  let mut exact_result = None;
+  if let Some(system) = &inexact
+    && !in_nsolve()
+    && system.nonlinear
+    && system.polynomial
+    && !system.univariate
   {
-    let found = |r: &Expr| match r {
-      Expr::List(sols) => sols.len(),
-      _ => 0,
-    };
-    // wolframscript takes the exact route for every nonlinear system
-    // (some second derivative of an equation is nonzero).
-    let vars: Vec<Expr> = match &args[1] {
-      Expr::List(vs) => vs.to_vec(),
-      v => vec![v.clone()],
-    };
-    // `Or[eq1, eq2]` and `And[…]` are read through to their equations: a
-    // logical head is not itself nonlinear.
-    fn equations(e: &Expr, out: &mut Vec<Expr>) {
-      match e {
-        Expr::FunctionCall { name, args } if name == "Or" || name == "And" => {
-          args.iter().for_each(|a| equations(a, out));
-        }
-        Expr::BinaryOp {
-          op:
-            crate::syntax::BinaryOperator::And | crate::syntax::BinaryOperator::Or,
-          left,
-          right,
-        } => {
-          equations(left, out);
-          equations(right, out);
-        }
-        other => out.push(other.clone()),
-      }
+    let solved = system.solve_exact(&args[1])?;
+    if solution_count(&solved) > 0 {
+      return system.numericize(solved);
     }
-    let mut parts = Vec::new();
-    for eq in eqs {
-      equations(eq, &mut parts);
-    }
-    let nonlinear = parts.iter().any(|eq| {
-      let g = match eq {
-        Expr::Comparison { operands, .. } if operands.len() == 2 => {
-          plus(vec![operands[0].clone(), neg(operands[1].clone())])
-        }
-        other => other.clone(),
-      };
-      // A vector equation differentiates to a list of zeros.
-      fn is_zero(e: &Expr) -> bool {
-        match e {
-          Expr::Integer(0) => true,
-          Expr::Real(r) => *r == 0.0,
-          Expr::List(items) => items.iter().all(is_zero),
-          _ => false,
-        }
-      }
-      // The first derivatives settle a linear system with one `D` per
-      // variable: when none of them mentions a variable any more, every
-      // second derivative vanishes.
-      vars.iter().any(|a| {
-        let Ok(first) = crate::evaluator::evaluate_function_call_ast(
-          "D",
-          &[g.clone(), a.clone()],
-        ) else {
-          return true;
-        };
-        let free_of_vars = vars.iter().all(|b| match b {
-          Expr::Identifier(name) => {
-            crate::functions::calculus_ast::is_constant_wrt(&first, name)
-          }
-          _ => crate::evaluator::evaluate_function_call_ast(
-            "FreeQ",
-            &[first.clone(), b.clone()],
-          )
-          .is_ok_and(|r| matches!(&r, Expr::Identifier(t) if t == "True")),
-        });
-        !free_of_vars
-          && vars.iter().any(|b| {
-            !crate::evaluator::evaluate_function_call_ast(
-              "D",
-              &[first.clone(), b.clone()],
-            )
-            .is_ok_and(|d| is_zero(&d))
-          })
-      })
-    });
+    exact_result = Some(solved);
+  }
+  let result = drop_failing_system_solutions(args, solve_ast_entry(args)?);
+  // A system whose inexact elimination lost solutions is re-solved
+  // exactly. A linear system written as a conjunction (`a == b && c == d`)
+  // is re-solved only when the inexact route found nothing at all.
+  if let Some(system) = &inexact
+    && (system.listed() || solution_count(&result) == 0)
+  {
     // A linear system is re-solved only when the inexact elimination found
-    // nothing; the exact route is costly for large systems.
-    if !nonlinear && found(&result) > 0 {
+    // nothing; the exact route is costly for large systems. A univariate
+    // system (one unknown, no parameters, any number of equations and
+    // inequalities) is solved numerically by wolframscript, without the
+    // warning (`Solve[{x^2 == 2.5, x > 0}, x]`).
+    if (!system.nonlinear || system.univariate) && solution_count(&result) > 0 {
       return Ok(result);
     }
-    // A univariate system (one unknown, no parameters, any number of
-    // equations and inequalities) is solved numerically by wolframscript,
-    // without the warning (`Solve[{x^2 == 2.5, x > 0}, x]`).
-    let univariate = matches!(vars.as_slice(), [Expr::Identifier(v)] if {
-      let operands: Vec<Expr> = parts
-        .iter()
-        .flat_map(|p| match p {
-          Expr::Comparison { operands, .. } => operands.clone(),
-          other => vec![other.clone()],
-        })
-        .collect();
-      matches!(
-        crate::evaluator::evaluate_function_call_ast(
-          "Variables",
-          &[Expr::List(operands.into())],
-        ),
-        Ok(Expr::List(ref vs))
-          if matches!(vs.as_slice(), [Expr::Identifier(w)] if w == v)
-      )
-    });
-    if univariate && found(&result) > 0 {
-      return Ok(result);
-    }
-    let exact_result = {
-      let _numeric = NumericRootsScope::new();
-      solve_ast_entry(&[exact, args[1].clone()])?
+    let exact_result = match exact_result {
+      Some(solved) => solved,
+      None => system.solve_exact(&args[1])?,
     };
-    if found(&exact_result) > found(&result)
-      || (nonlinear && found(&exact_result) > 0)
+    if solution_count(&exact_result) > solution_count(&result)
+      || (system.nonlinear && solution_count(&exact_result) > 0)
     {
-      // NSolve answers numerically by design and says nothing about it;
-      // neither does Solve for equations with radicals of the unknowns
-      // (`Norm[{x, y} - c] == r`), which Wolfram solves another way.
-      let polynomial = parts.iter().all(|eq| {
-        let difference = match eq {
-          Expr::Comparison { operands, .. } if operands.len() == 2 => {
-            plus(vec![operands[0].clone(), neg(operands[1].clone())])
-          }
-          other => other.clone(),
-        };
-        matches!(
-          crate::evaluator::evaluate_function_call_ast(
-            "PolynomialQ",
-            &[difference, Expr::List(vars.clone().into())],
-          ),
-          Ok(Expr::Identifier(ref t)) if t == "True"
-        )
-      });
-      if !in_nsolve() && polynomial && !univariate {
-        crate::emit_message(
-          "Solve::ratnz: Solve was unable to solve the system with inexact coefficients. The answer was obtained by solving a corresponding exact system and numericizing the result.",
-        );
-      }
-      // In the exact solution's order, as wolframscript numericizes it.
-      return numericize_exact_solutions(exact_result);
+      return system.numericize(exact_result);
     }
   }
   if matches!(&result, Expr::FunctionCall { name, .. } if name == "Solve")
@@ -4832,6 +4703,198 @@ fn solve_ast_exact_parts(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return numericize_exact_solutions(exact_result);
   }
   Ok(result)
+}
+
+fn solution_count(result: &Expr) -> usize {
+  match result {
+    Expr::List(sols) => sols.len(),
+    _ => 0,
+  }
+}
+
+/// A system of two or more equations (a list or a conjunction) with
+/// machine-number coefficients and no radicals, beside its rationalized
+/// form.
+struct InexactSystem {
+  /// The equations as rationals.
+  exact: Expr,
+  /// Some second derivative of an equation is nonzero.
+  nonlinear: bool,
+  /// Every equation is a polynomial in the unknowns.
+  polynomial: bool,
+  /// One unknown and no parameters.
+  univariate: bool,
+}
+
+impl InexactSystem {
+  fn new(args: &[Expr]) -> Option<Self> {
+    let [system, unknowns] = args else {
+      return None;
+    };
+    match system {
+      Expr::List(eqs) if eqs.len() >= 2 => {}
+      Expr::FunctionCall { name, .. } if name == "And" => {}
+      Expr::BinaryOp {
+        op: crate::syntax::BinaryOperator::And,
+        ..
+      } => {}
+      _ => return None,
+    }
+    if !crate::functions::math_ast::contains_inexact_real(system)
+      || has_radical(system)
+    {
+      return None;
+    }
+    let exact = crate::evaluator::evaluate_function_call_ast(
+      "Rationalize",
+      &[system.clone(), Expr::Integer(0)],
+    )
+    .ok()?;
+    if crate::functions::math_ast::contains_inexact_real(&exact) {
+      return None;
+    }
+    let vars: Vec<Expr> = match unknowns {
+      Expr::List(vs) => vs.to_vec(),
+      v => vec![v.clone()],
+    };
+    // `Or[eq1, eq2]` and `And[…]` are read through to their equations: a
+    // logical head is not itself nonlinear.
+    fn equations(e: &Expr, out: &mut Vec<Expr>) {
+      match e {
+        Expr::List(items) => items.iter().for_each(|a| equations(a, out)),
+        Expr::FunctionCall { name, args } if name == "Or" || name == "And" => {
+          args.iter().for_each(|a| equations(a, out));
+        }
+        Expr::BinaryOp {
+          op:
+            crate::syntax::BinaryOperator::And | crate::syntax::BinaryOperator::Or,
+          left,
+          right,
+        } => {
+          equations(left, out);
+          equations(right, out);
+        }
+        other => out.push(other.clone()),
+      }
+    }
+    let mut parts = Vec::new();
+    match system {
+      Expr::List(eqs) => eqs.iter().for_each(|eq| equations(eq, &mut parts)),
+      other => equations(other, &mut parts),
+    }
+    let nonlinear = parts.iter().any(|eq| is_nonlinear_equation(eq, &vars));
+    let polynomial = parts.iter().all(|eq| {
+      let difference = match eq {
+        Expr::Comparison { operands, .. } if operands.len() == 2 => {
+          plus(vec![operands[0].clone(), neg(operands[1].clone())])
+        }
+        other => other.clone(),
+      };
+      matches!(
+        crate::evaluator::evaluate_function_call_ast(
+          "PolynomialQ",
+          &[difference, Expr::List(vars.clone().into())],
+        ),
+        Ok(Expr::Identifier(ref t)) if t == "True"
+      )
+    });
+    let univariate = matches!(vars.as_slice(), [Expr::Identifier(v)] if {
+      let operands: Vec<Expr> = parts
+        .iter()
+        .flat_map(|p| match p {
+          Expr::Comparison { operands, .. } => operands.clone(),
+          other => vec![other.clone()],
+        })
+        .collect();
+      matches!(
+        crate::evaluator::evaluate_function_call_ast(
+          "Variables",
+          &[Expr::List(operands.into())],
+        ),
+        Ok(Expr::List(ref vs))
+          if matches!(vs.as_slice(), [Expr::Identifier(w)] if w == v)
+      )
+    });
+    Some(Self {
+      exact,
+      nonlinear,
+      polynomial,
+      univariate,
+    })
+  }
+
+  /// Given as a list rather than as a conjunction.
+  fn listed(&self) -> bool {
+    matches!(self.exact, Expr::List(_))
+  }
+
+  fn solve_exact(&self, unknowns: &Expr) -> Result<Expr, InterpreterError> {
+    let _numeric = NumericRootsScope::new();
+    solve_ast_entry(&[self.exact.clone(), unknowns.clone()])
+  }
+
+  /// The exact solutions as machine numbers, announced with Solve::ratnz.
+  fn numericize(&self, exact_result: Expr) -> Result<Expr, InterpreterError> {
+    // NSolve answers numerically by design and says nothing about it;
+    // neither does Solve for equations with radicals of the unknowns
+    // (`Norm[{x, y} - c] == r`), which Wolfram solves another way.
+    if !in_nsolve() && self.polynomial && !self.univariate {
+      crate::emit_message(
+        "Solve::ratnz: Solve was unable to solve the system with inexact coefficients. The answer was obtained by solving a corresponding exact system and numericizing the result.",
+      );
+    }
+    // In the exact solution's order, as wolframscript numericizes it.
+    numericize_exact_solutions(exact_result)
+  }
+}
+
+/// Whether some second derivative of `eq` (an equation or expression) in
+/// the unknowns `vars` is nonzero.
+fn is_nonlinear_equation(eq: &Expr, vars: &[Expr]) -> bool {
+  let g = match eq {
+    Expr::Comparison { operands, .. } if operands.len() == 2 => {
+      plus(vec![operands[0].clone(), neg(operands[1].clone())])
+    }
+    other => other.clone(),
+  };
+  // A vector equation differentiates to a list of zeros.
+  fn is_zero(e: &Expr) -> bool {
+    match e {
+      Expr::Integer(0) => true,
+      Expr::Real(r) => *r == 0.0,
+      Expr::List(items) => items.iter().all(is_zero),
+      _ => false,
+    }
+  }
+  // The first derivatives settle a linear system with one `D` per
+  // variable: when none of them mentions a variable any more, every
+  // second derivative vanishes.
+  vars.iter().any(|a| {
+    let Ok(first) = crate::evaluator::evaluate_function_call_ast(
+      "D",
+      &[g.clone(), a.clone()],
+    ) else {
+      return true;
+    };
+    let free_of_vars = vars.iter().all(|b| match b {
+      Expr::Identifier(name) => {
+        crate::functions::calculus_ast::is_constant_wrt(&first, name)
+      }
+      _ => crate::evaluator::evaluate_function_call_ast(
+        "FreeQ",
+        &[first.clone(), b.clone()],
+      )
+      .is_ok_and(|r| matches!(&r, Expr::Identifier(t) if t == "True")),
+    });
+    !free_of_vars
+      && vars.iter().any(|b| {
+        !crate::evaluator::evaluate_function_call_ast(
+          "D",
+          &[first.clone(), b.clone()],
+        )
+        .is_ok_and(|d| is_zero(&d))
+      })
+  })
 }
 
 /// `N` of the exact solutions of a rationalized system. Rationalizing
@@ -24376,7 +24439,7 @@ fn expr_to_f64(expr: &Expr) -> Result<f64, InterpreterError> {
 /// Returns {opt_value, {var -> val, ...}}.
 /// The value of option `key` among a call's trailing `opt -> value` /
 /// `opt :> value` arguments.
-fn find_option<'a>(opts: &'a [Expr], key: &str) -> Option<&'a Expr> {
+pub(crate) fn find_option<'a>(opts: &'a [Expr], key: &str) -> Option<&'a Expr> {
   opts.iter().find_map(|o| match o {
     Expr::Rule {
       pattern,
@@ -24417,7 +24480,11 @@ fn monitor_after_noopmon<'a>(
 /// Evaluate a `StepMonitor :> expr` option at one solver step: substitute
 /// each variable with its current numeric value and evaluate purely for
 /// side effect (e.g. `Sow[{x, y}]`), discarding the result.
-fn fire_step_monitor(monitor: Option<&Expr>, vars: &[String], x: &[f64]) {
+pub(crate) fn fire_step_monitor(
+  monitor: Option<&Expr>,
+  vars: &[String],
+  x: &[f64],
+) {
   let Some(monitor) = monitor else {
     return;
   };

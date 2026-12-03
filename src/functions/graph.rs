@@ -771,8 +771,9 @@ fn graph_render(
   // position, as in `GraphEmbedding`.
   let mut coordinate_rules: Option<Vec<Option<(f64, f64)>>> = None;
   // `PlotRange -> {{x0, x1}, {y0, y1}}`: the window of the coordinate
-  // plane to show. Only honored together with `VertexCoordinates`, where
-  // the caller decides what the coordinates mean.
+  // plane to show: in the caller's `VertexCoordinates` units, or for a
+  // computed layout in Wolfram's embedding units (edges 1 long on average,
+  // the lowest coordinates at 0).
   let mut explicit_range: Option<((f64, f64), (f64, f64))> = None;
   let mut draw_directed = true;
   let mut image_size: Option<Expr> = None;
@@ -1123,10 +1124,15 @@ fn graph_render(
     // already, below and right of the origin: Wolfram reports them there.
     // So is a radial drawing, which has its own scale (see
     // [`unit_rms_edge`]).
-    if plot_units && layout_choice.is_in_plot_units(&graph) {
+    // An explicit `PlotRange` over a computed layout is a window onto
+    // Wolfram's embedding, which uses those same units: the drawing is
+    // handed back in them so the window shows the part of the graph it
+    // names.
+    let embedding_units = plot_units || explicit_range.is_some();
+    if embedding_units && layout_choice.is_in_plot_units(&graph) {
       coord_scale = 1.0;
       coord_center = (0.0, 0.0);
-    } else if plot_units {
+    } else if embedding_units {
       let lengths: Vec<f64> = graph
         .edge_references()
         .map(|e| {
@@ -1143,6 +1149,14 @@ fn graph_render(
         coord_scale = mean;
         coord_center = (-low(|p| p.0) / mean, -low(|p| p.1) / mean);
       }
+    }
+    if let Some(((x0, x1), (y0, y1))) = explicit_range {
+      let pair =
+        |a: f64, b: f64| Expr::List(vec![Expr::Real(a), Expr::Real(b)].into());
+      shown_range = Some(rule_expr(
+        id_expr("PlotRange"),
+        Expr::List(vec![pair(x0, x1), pair(y0, y1)].into()),
+      ));
     }
     pts
   };

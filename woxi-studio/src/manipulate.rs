@@ -1680,6 +1680,10 @@ pub struct ManipulateState {
   /// The slider track the pointer was pressed on and not yet released,
   /// with the value last written from it.
   slider_drag: Option<(SliderRegion, f64)>,
+  /// The 2D control (a promoted `Locator`) being dragged and not yet
+  /// released, so its `Dynamic` start function runs once per drag and its
+  /// end function runs on release.
+  slider2d_held: Option<usize>,
   /// The picture `Animator` that is playing, if any.
   pub picture_animation: Option<PictureAnimation>,
   /// Whether the body has been drawn as a picture yet; the first drawing
@@ -2351,6 +2355,7 @@ impl ManipulateState {
       slider_regions: Vec::new(),
       play_regions: Vec::new(),
       slider_drag: None,
+      slider2d_held: None,
       picture_animation: None,
       picture_drawn: false,
       display_pane_action: None,
@@ -3192,6 +3197,20 @@ impl ManipulateState {
       let candidate = if axis == 0 { (value, *y) } else { (*x, value) };
       (candidate, write_callback.clone(), name.clone())
     };
+    // `Dynamic[var, {fstart, f, fend}]` names a function per drag stage:
+    // the move function `f` handles this change, `fstart` runs once as the
+    // drag begins (see `slider2d_release` for `fend`).
+    let stages = callback
+      .as_deref()
+      .map(woxi::functions::graphics::split_dynamic_callbacks)
+      .unwrap_or_default();
+    if self.slider2d_held != Some(ctrl_idx) {
+      self.slider2d_held = Some(ctrl_idx);
+      if let Some(start) = &stages.start {
+        self.run_drag_stage(start, candidate);
+      }
+    }
+    let callback = stages.drag;
     // A plain drag yields a machine-real point. A write-back callback
     // stores whatever it likes instead (`Clip[Round[#], …]` stores an
     // integer pair), and the variable keeps exactly that value.
@@ -3229,6 +3248,45 @@ impl ManipulateState {
       *y = accepted.1;
       *e = exact;
     }
+  }
+
+  /// End the drag of the 2D control (a promoted `Locator`) being held: run
+  /// its `Dynamic` end function, if it names one, on the point the drag
+  /// ended at, keeping every variable it writes (a Demonstration's end
+  /// function both appends to a list and snaps the point back home).
+  /// Returns whether an end function ran, re-rendering the widget.
+  pub fn slider2d_release(&mut self) -> bool {
+    let Some(ctrl_idx) = self.slider2d_held.take() else {
+      return false;
+    };
+    let Some(ControlState::Slider2D {
+      x,
+      y,
+      write_callback: Some(callback),
+      ..
+    }) = self.controls.get(ctrl_idx)
+    else {
+      return false;
+    };
+    let point = (*x, *y);
+    let Some(end) =
+      woxi::functions::graphics::split_dynamic_callbacks(callback).end
+    else {
+      return false;
+    };
+    self.run_drag_stage(&end, point);
+    true
+  }
+
+  /// Run a `Dynamic` drag-stage function on `point` like a button action,
+  /// so every variable it assigns is kept.
+  fn run_drag_stage(&mut self, function: &str, point: (f64, f64)) {
+    let action = format!(
+      "({function})[{{{}, {}}}]",
+      format_f64(point.0),
+      format_f64(point.1)
+    );
+    self.apply_button_action(&action);
   }
 
   /// Move a ColorSlider/ColorSetter handle to a new hue `position`
@@ -12417,6 +12475,36 @@ mod tests {
     assert_eq!(bounds(&state), Some((0.0, 19.0, 1.0)));
   }
 
+  /// A stepless Trigger sweeps its range over Wolfram's default 5 second
+  /// `DefaultDuration`, moving a fraction of a unit per tick. Regression:
+  /// it fell back to a step of 1 per tick, so a `{t, 0, 12}` sweep jumped
+  /// whole units and finished in under a second.
+  #[test]
+  fn stepless_trigger_sweeps_over_default_duration() {
+    let expr = woxi::interpret_to_expr(
+      "Manipulate[t, {{t, 0, \"time\"}, 0, 12, ControlType -> Trigger}]",
+    )
+    .expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    let current = |s: &ManipulateState| match &s.controls[0] {
+      ControlState::Trigger { current, .. } => *current,
+      other => panic!("expected a Trigger, got {other:?}"),
+    };
+    state.toggle_play();
+    let ticks = 10;
+    for _ in 0..ticks {
+      state.advance_animation();
+    }
+    let expected =
+      12.0 / 5.0 * (ticks as u64 * ANIM_INTERVAL_MS) as f64 / 1000.0;
+    assert!(
+      (current(&state) - expected).abs() < 1e-9,
+      "t = {} after {ticks} ticks, expected {expected}",
+      current(&state)
+    );
+  }
+
   /// A Trigger whose step names another control's variable (a speed
   /// setter) advances by that control's value, and follows it when the
   /// setter changes. Regression: the step fell back to 1, so the animation
@@ -15063,6 +15151,37 @@ mod body_toggler_bar_tests {
 #[cfg(test)]
 mod tooltip_region_tests {
   use super::*;
+
+  /// `Plot[{Tooltip[f, label], …}, …]` in a Manipulate: the tooltipped
+  /// curve gets hover regions carrying its label that hug the drawn line —
+  /// none of them covers the corner the curve stays away from — while an
+  /// untooltipped curve gets none. Regression: `Plot` dropped the label, so
+  /// hovering a curve showed nothing.
+  #[test]
+  fn tooltip_curves_of_a_plot_become_hover_regions_along_the_line() {
+    let code = r#"Manipulate[
+      Plot[{Tooltip[s x, "rising"], 1 - x}, {x, 0, 1},
+        PlotRange -> {0, 1}, ImageSize -> 300],
+      {{s, 1, "slope"}, 0.5, 1}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state = ManipulateState::from_expr(&expr).expect("should build");
+    state.reevaluate();
+    assert_eq!(state.error, None);
+    let regions = &state.tooltip_regions;
+    assert!(regions.len() > 5, "expected many regions, got {regions:?}");
+    assert!(regions.iter().all(|r| r.text == "rising"), "{regions:?}");
+    // Each region is a short stretch of the line, not its bounding box.
+    assert!(
+      regions.iter().all(|r| r.width < 30.0 && r.height < 30.0),
+      "{regions:?}"
+    );
+    // The diagonal starts at the lower left and ends at the upper right.
+    let first = &regions[0];
+    let last = &regions[regions.len() - 1];
+    assert!(first.y > last.y + 100.0, "{first:?} {last:?}");
+    assert!(first.x + 100.0 < last.x, "{first:?} {last:?}");
+  }
 
   /// `Tooltip[shape, label]` inside a Manipulate's picture: each wrapped
   /// shape — a `Text` included — becomes a hover region carrying the label,
