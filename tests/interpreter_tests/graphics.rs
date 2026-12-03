@@ -60095,6 +60095,39 @@ mod manipulate {
     ));
   }
 
+  /// A picture among the controls (a `Dynamic[Plot[…]]` preview beside the
+  /// sliders) is a cell of the controls grid: one of automatic size is
+  /// drawn at half its standalone width, as in a list or `Grid`, while an
+  /// explicit `ImageSize` is kept. This holds whether the display is a
+  /// released `Dynamic` or a bare leaf.
+  #[test]
+  fn control_panel_picture_has_grid_cell_size() {
+    use woxi::functions::graphics::{DisplayNode, build_manipulate_display};
+    let width = |code: &str, bindings: &[(String, String)]| -> String {
+      match build_manipulate_display(code, bindings) {
+        DisplayNode::Static { svg: Some(svg), .. } => {
+          let w = svg.find("width=\"").unwrap() + 7;
+          svg[w..w + svg[w..].find('"').unwrap()].to_string()
+        }
+        other => panic!("expected a picture, got {other:?}"),
+      }
+    };
+    let bindings = vec![("k".to_string(), "3".to_string())];
+    assert_eq!(
+      width("Dynamic[Plot[{Sin[k x], Cos[x]}, {x, 0, Pi}]]", &bindings),
+      "180"
+    );
+    assert_eq!(width("Graphics[Disk[]]", &[]), "180");
+    assert_eq!(width("Dynamic[Graphics[Disk[]]]", &[]), "180");
+    assert_eq!(
+      width(
+        "Dynamic[Plot[Sin[k x], {x, 0, 1}, ImageSize -> 250]]",
+        &bindings
+      ),
+      "250"
+    );
+  }
+
   /// A styled `TraditionalForm` equation or inequality in a display reads
   /// in conventional notation: `=` for `==`, `≤` for `<=`, raised numeric
   /// exponents, and a space around each binary operator.

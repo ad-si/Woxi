@@ -75559,11 +75559,24 @@ fn display_expr_to_node(
     // `Expr::Graphics` has no source form, only the `-Graphics-` /
     // `-Graphics3D-` display placeholder, which does not re-parse.
     Expr::Graphics { svg, .. } => DisplayNode::Static {
-      svg: Some(svg.clone()),
+      svg: Some(panel_graphic_svg(expr).unwrap_or_else(|| svg.clone())),
       text: String::new(),
     },
     _ => static_leaf_node(expr, bindings),
   }
+}
+
+/// A picture shown among a `Manipulate`'s controls, drawn as the front end
+/// draws it there. The controls are laid out in a grid, so a picture of
+/// automatic size (a `Dynamic[Plot[…]]` preview beside the sliders) is a
+/// grid cell and gets the reduced size of one, half its standalone width,
+/// while a picture with an explicit `ImageSize` keeps it. `None` when the
+/// picture is drawn as it is.
+fn panel_graphic_svg(expr: &Expr) -> Option<String> {
+  crate::functions::container_layout::with_image_size_multiplier(
+    crate::functions::container_layout::LIST_MULTIPLIER,
+    || crate::functions::container_layout::resized_graphic_svg(expr),
+  )
 }
 
 /// The content of a `Style[content, …]` caption when it is a block layout
@@ -77280,13 +77293,30 @@ fn static_leaf_node(expr: &Expr, bindings: &[(String, String)]) -> DisplayNode {
     }
     other => other,
   };
+  // A symbolic picture of automatic size is a cell of the controls grid
+  // (see `panel_graphic_svg`): it is drawn at that cell's reduced size.
+  let sized;
+  let expr = match expr {
+    Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "Graphics" | "Graphics3D")
+        && let Some(args) =
+          crate::functions::container_layout::with_image_size_multiplier(
+            crate::functions::container_layout::LIST_MULTIPLIER,
+            || crate::functions::container_layout::symbolic_graphics_args(args),
+          ) =>
+    {
+      sized = call(name.as_str(), args);
+      &sized
+    }
+    other => other,
+  };
   let code =
     manipulate_block_code(&crate::syntax::expr_to_source_form(expr), bindings);
   match crate::interpret_with_stdout(&code) {
     Ok(r) => {
       if let Some(svg) = r.graphics {
         DisplayNode::Static {
-          svg: Some(svg),
+          svg: Some(r.expr.as_ref().and_then(panel_graphic_svg).unwrap_or(svg)),
           text: String::new(),
         }
       } else if let Some(Expr::FunctionCall { name, args }) = &r.expr
