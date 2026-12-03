@@ -11688,8 +11688,10 @@ fn parse_edge_tick_labels(edge: &Expr) -> Vec<FrameTickLabel> {
     .collect()
 }
 
-/// `FrameTicks -> {{left, right}, {bottom, top}}` (also `{bottom, left}`
-/// pairs of plain tick lists apply to the bottom and left edges).
+/// `FrameTicks -> {{left, right}, {bottom, top}}`. As with an `ArrayPlot`
+/// `FrameLabel`, a slot holding a single tick list instead of an edge pair
+/// labels just the left (rows) or bottom (columns) edge, so the flat
+/// `{rowTicks, columnTicks}` form puts the row ticks on the left.
 fn parse_frame_tick_labels(value: &Expr) -> FrameTickLabels {
   let mut out = FrameTickLabels::default();
   let Expr::List(items) = value else {
@@ -11698,19 +11700,34 @@ fn parse_frame_tick_labels(value: &Expr) -> FrameTickLabels {
   if items.len() != 2 {
     return out;
   }
-  // An edge pair holds tick lists (lists of lists) or `None`/`Automatic`.
+  // A single tick (`{pos, label, …}`) or a list of positions starts with a
+  // number; an edge pair holds two edge specs, neither of which does.
+  let is_tick_like = |e: &Expr| match e {
+    Expr::List(p) => p.first().is_some_and(|f| try_eval_to_f64(f).is_some()),
+    _ => try_eval_to_f64(e).is_some(),
+  };
+  // `{first, second}` edge pair, or `None` when the slot is one tick list.
   let pair = |e: &Expr| match e {
-    Expr::List(p) if p.len() == 2 => Some((p[0].clone(), p[1].clone())),
+    Expr::List(p)
+      if p.len() == 2 && !is_tick_like(&p[0]) && !is_tick_like(&p[1]) =>
+    {
+      Some((p[0].clone(), p[1].clone()))
+    }
     _ => None,
   };
-  if let (Some((l, r)), Some((b, t))) = (pair(&items[0]), pair(&items[1])) {
-    out.left = parse_edge_tick_labels(&l);
-    out.right = parse_edge_tick_labels(&r);
-    out.bottom = parse_edge_tick_labels(&b);
-    out.top = parse_edge_tick_labels(&t);
-  } else {
-    out.bottom = parse_edge_tick_labels(&items[0]);
-    out.left = parse_edge_tick_labels(&items[1]);
+  match pair(&items[0]) {
+    Some((l, r)) => {
+      out.left = parse_edge_tick_labels(&l);
+      out.right = parse_edge_tick_labels(&r);
+    }
+    None => out.left = parse_edge_tick_labels(&items[0]),
+  }
+  match pair(&items[1]) {
+    Some((b, t)) => {
+      out.bottom = parse_edge_tick_labels(&b);
+      out.top = parse_edge_tick_labels(&t);
+    }
+    None => out.bottom = parse_edge_tick_labels(&items[1]),
   }
   out
 }
