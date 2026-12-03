@@ -219,6 +219,22 @@ mod legends {
       "a legend entry is set in the box face: {svg}"
     );
   }
+
+  /// A `Text["…"]` legend label holding a newline is set on two lines,
+  /// stacked exactly like the bare string label.
+  /// Regression: only a bare (or `Style`d) string was split into lines; the
+  /// `Text` label ran on one line, its newline collapsed by SVG.
+  #[test]
+  fn newline_in_text_legend_label_starts_a_new_line() {
+    let plot = |label: &str| {
+      svg_of(&format!(
+        "Plot[{{x, 2 x}}, {{x, 0, 1}}, PlotLegends -> {{{label}, \"three\"}}]"
+      ))
+    };
+    let text = plot(r#"Text["one\ntwo"]"#);
+    assert!(!text.contains("one\ntwo"), "one line: {text}");
+    assert_eq!(text, plot(r#""one\ntwo""#));
+  }
 }
 
 mod image_size {
