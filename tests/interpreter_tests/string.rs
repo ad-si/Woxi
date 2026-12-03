@@ -16953,6 +16953,32 @@ fn to_string_row_sets_multiline_parts_on_the_baseline() {
 mod output_form_power_base_parens {
   use super::*;
 
+  /// Regression: a held subtraction fell back to its one-line form in 2D
+  /// output, so `x^2 - 1` kept its `^` instead of a raised exponent.
+  #[test]
+  fn held_subtraction_lays_out_in_2d() {
+    assert_eq!(
+      interpret("ToString[HoldForm[x^2 - 1]]").unwrap(),
+      " 2\nx  - 1"
+    );
+    assert_eq!(
+      interpret("ToString[HoldForm[(x^2 - 1)^2]]").unwrap(),
+      "  2     2\n(x  - 1)"
+    );
+    assert_eq!(
+      interpret("ToString[HoldForm[a - x^2 - 3]]").unwrap(),
+      "     2\na - x  - 3"
+    );
+    assert_eq!(
+      interpret("ToString[HoldForm[a - (b + c)]]").unwrap(),
+      "a - (b + c)"
+    );
+    assert_eq!(
+      interpret("ToString[HoldForm[a - (b - c)]]").unwrap(),
+      "a - (b - c)"
+    );
+  }
+
   /// Regression: a power whose base prints with an operator of its own lost
   /// the parentheses around it in 2D output (`(a b)^c` read as `a b^c`).
   #[test]

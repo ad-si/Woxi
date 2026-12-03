@@ -20759,6 +20759,78 @@ fn unevaluated_nintegrate(args: &[Expr]) -> Expr {
   }
 }
 
+thread_local! {
+  /// The integrand of the `NIntegrate` call being evaluated, as written and
+  /// as evaluated. `NIntegrate` is `HoldAll`, and its messages show the
+  /// integrand as written (`1/x^3`, or `g` when `g = 1/x^3`).
+  static HELD_INTEGRAND: std::cell::RefCell<Option<(Expr, Expr)>> =
+    const { std::cell::RefCell::new(None) };
+}
+
+/// Run `f`, an `NIntegrate` call whose integrand is `held` as written and
+/// `evaluated` once evaluated, so that its messages can show it as written.
+pub fn with_held_integrand<T>(
+  held: &Expr,
+  evaluated: &Expr,
+  f: impl FnOnce() -> T,
+) -> T {
+  let saved = HELD_INTEGRAND
+    .with(|h| h.borrow_mut().replace((held.clone(), evaluated.clone())));
+  let result = f();
+  HELD_INTEGRAND.with(|h| *h.borrow_mut() = saved);
+  result
+}
+
+/// `integrand` as written, when it is the integrand of the `NIntegrate`
+/// call being evaluated (not a part of it integrated on its own).
+fn integrand_as_written(integrand: &Expr) -> Expr {
+  HELD_INTEGRAND
+    .with(|h| match &*h.borrow() {
+      Some((held, evaluated))
+        if crate::evaluator::pattern_matching::expr_equal(
+          evaluated, integrand,
+        ) =>
+      {
+        Some(held.clone())
+      }
+      _ => None,
+    })
+    .unwrap_or_else(|| integrand.clone())
+}
+
+/// Whether `integrand` is an odd function of `var`: `f[-x] + f[x]`
+/// evaluates to 0, directly or after `Together`.
+fn is_odd_integrand(integrand: &Expr, var: &str) -> bool {
+  let snapshot = crate::snapshot_warnings();
+  crate::push_quiet();
+  let result = (|| {
+    let Ok(f) = crate::evaluator::evaluate_expr_to_expr(integrand) else {
+      return false;
+    };
+    if is_constant_wrt(&f, var) {
+      return false;
+    }
+    let mirrored = crate::syntax::substitute_variable(
+      &f,
+      var,
+      &call(
+        "Times",
+        vec![Expr::Integer(-1), Expr::Identifier(var.to_string())],
+      ),
+    );
+    let is_zero = |e: &Expr| matches!(e, Expr::Integer(0));
+    crate::evaluator::evaluate_expr_to_expr(&call("Plus", vec![f, mirrored]))
+      .is_ok_and(|sum| {
+        is_zero(&sum)
+          || crate::evaluator::evaluate_expr_to_expr(&call1("Together", sum))
+            .is_ok_and(|t| is_zero(&t))
+      })
+  })();
+  crate::pop_quiet();
+  crate::restore_warnings(snapshot);
+  result
+}
+
 /// `NIntegrate::ilim` for a second argument that is no `{x, a, b, …}`
 /// range; the call stays unevaluated.
 fn nintegrate_ilim(args: &[Expr]) -> Expr {
@@ -21450,6 +21522,52 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let lo = bounds[0];
   let hi = *bounds.last().unwrap();
+
+  // An odd integrand over a range symmetric about 0 (`{x, -a, a}`, `a` may
+  // be infinite) is zero by symmetry. Like Wolfram, only the right half
+  // `{x, 0, a}` is integrated, to find out whether the integral exists: if
+  // that half fails to converge, its `NIntegrate::ncvb` is followed by
+  // `NIntegrate::oidiv`, so a divergent `1/x` on `{x, -1, 1}` or `x` on
+  // `{x, -Infinity, Infinity}` is reported, not silently cancelled.
+  if bounds.len() == 2
+    && lo != 0.0
+    && lo == -hi
+    && monitor.is_none()
+    && working_precision.is_none()
+    && is_odd_integrand(&args[0], &var_name)
+  {
+    let mut half_args = args.to_vec();
+    half_args[1] = Expr::List(
+      vec![
+        Expr::Identifier(var_name.clone()),
+        Expr::Integer(0),
+        evaluated_bounds.last().unwrap().clone(),
+      ]
+      .into(),
+    );
+    let depth = crate::quiet_depth();
+    let before = crate::generated_message_count_of("NIntegrate::ncvb", depth);
+    nintegrate_ast_impl(&half_args)?;
+    let diverged =
+      crate::generated_message_count_of("NIntegrate::ncvb", depth) > before;
+    let has_exclusions = args[2..].iter().any(|opt| {
+      matches!(opt, Expr::Rule { pattern, .. }
+        if matches!(pattern.as_ref(), Expr::Identifier(s) if s == "Exclusions"))
+    });
+    if diverged && !has_exclusions {
+      crate::emit_message(
+        &crate::functions::string_ast::format_message_template(
+          "NIntegrate::oidiv: ",
+          "The odd integrand `1` is being considered as zero over the \
+           specified region but may actually be divergent.",
+          // As written, like Wolfram: `1/x^3`, not the evaluated `x^-3`.
+          &[integrand_as_written(&args[0])],
+        ),
+      );
+    }
+    return Ok(Expr::Real(0.0));
+  }
+
   // `Exclusions -> lhs == rhs` breaks the interval wherever the equation
   // holds (a singularity of the integrand there), like explicit waypoints.
   if lo.is_finite() && hi.is_finite() && lo < hi {

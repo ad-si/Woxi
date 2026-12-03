@@ -731,8 +731,7 @@ fn compute_builtin_attributes(name: &str) -> Attributes {
     | "OwnValues" | "DownValues" | "SubValues" | "UpValues"
     | "Protect" | "Unprotect"
     | "$Aborted" | "$Failed"
-    // NIntegrate has HoldAll in wolframscript, but this breaks tests so fix later.
-    // | "NIntegrate"
+    | "NIntegrate"
     | "DefaultValues" | "FormatValues" | "NValues" | "Messages"
     // Function is HoldAll + Protected
     | "Function"

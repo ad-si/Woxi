@@ -2061,6 +2061,12 @@ against the exact value with a tolerance, not against WL. Specific gaps:
   `0.6974054228`). A divergent `NIntegrate[x Sin[x], {x, 0, Infinity}]`
   gives `::deodiv` and an Abel mean, not WL's `::deorel`/`::deoncon`/`::ncvb`
   and `5.19*^484`. **Not reproducible.**
+- A divergent integral is reported with `::ncvb` alone. WL usually emits
+  `NIntegrate::slwcon` before it (`NIntegrate[x, {x, 0, Infinity}]`,
+  `NIntegrate[1/x, {x, -1, 2}]`), but not always (`NIntegrate[1/x, {x, 0,
+  1}]`): it depends on how its own error estimates evolve. Woxi's infinite
+  tails are also cut off near `10^10`, so `NIntegrate[x, {x, 0, Infinity}]`
+  estimates `5.*^19` where WL reports `4.28*^55894`. **Not reproducible.**
 - `NProduct` on a slowly convergent infinite product is ~2e-6 off where WL is
   ~3e-11 (`NProduct[1 + 1/n^2, {n, 1, Infinity}]` → 3.676076175562187 against
   3.6760779100585657). Finite products are exact. `NSum` is *more* accurate

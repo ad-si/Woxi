@@ -31527,6 +31527,161 @@ mod nintegrate_divergence {
       assert_quiet_approx(code, expected, 1e-8);
     }
   }
+
+  // An odd integrand over a range symmetric about 0 is 0 by symmetry. Only
+  // the right half is integrated: when it diverges, its `::ncvb` is followed
+  // by `::oidiv`, and the result is still `0.`, as in Wolfram.
+  #[test]
+  fn divergent_odd_integrand_reports_oidiv() {
+    for code in [
+      "NIntegrate[1/x, {x, -1, 1}]",
+      "NIntegrate[1/x, {x, 1, -1}]",
+      "NIntegrate[1/x^3, {x, -1, 1}]",
+      "NIntegrate[Sin[x]/x^2, {x, -1, 1}]",
+      "NIntegrate[x Sin[x]^2/(x^2 - 1)^2, {x, -2, 2}]",
+      "NIntegrate[x, {x, -Infinity, Infinity}]",
+      "NIntegrate[x/(1 + x^2), {x, -Infinity, Infinity}]",
+      "NIntegrate[x^3/(1 + x^2), {x, -Infinity, Infinity}]",
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), "0.", "{code}");
+      let msgs = woxi::get_captured_messages_raw();
+      let ncvb = msgs.iter().position(|m| m.contains("NIntegrate::ncvb:"));
+      let oidiv = msgs.iter().position(|m| {
+        m.contains("NIntegrate::oidiv: The odd integrand ")
+          && m.contains(
+            " is being considered as zero over the specified region but may \
+           actually be divergent.",
+          )
+      });
+      assert!(
+        matches!((ncvb, oidiv), (Some(a), Some(b)) if a < b),
+        "{code}: {msgs:?}"
+      );
+      assert_eq!(
+        interpret(&format!("Check[{code}, failed, NIntegrate::oidiv]"))
+          .unwrap(),
+        "failed",
+        "{code}"
+      );
+    }
+  }
+
+  #[test]
+  fn oidiv_shows_the_integrand_as_written() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "Quiet[NIntegrate[x, {x, -Infinity, Infinity}], NIntegrate::ncvb]"
+      )
+      .unwrap(),
+      "0."
+    );
+    assert_eq!(
+      woxi::get_captured_messages_raw(),
+      vec![
+        "NIntegrate::oidiv: The odd integrand x is being considered as zero \
+         over the specified region but may actually be divergent."
+      ]
+    );
+    // A symbol holding the integrand is shown by name.
+    clear_state();
+    interpret("g = 1/x^3").unwrap();
+    assert_eq!(
+      interpret("Quiet[NIntegrate[g, {x, -1, 1}], NIntegrate::ncvb]").unwrap(),
+      "0."
+    );
+    assert_eq!(
+      woxi::get_captured_messages_raw(),
+      vec![
+        "NIntegrate::oidiv: The odd integrand g is being considered as zero \
+         over the specified region but may actually be divergent."
+      ]
+    );
+    // `1/x^3` as written, not the evaluated `x^-3`.
+    clear_state();
+    interpret("Quiet[NIntegrate[1/x^3, {x, -1, 1}], NIntegrate::ncvb]")
+      .unwrap();
+    let msgs = woxi::get_captured_messages_raw();
+    assert_eq!(msgs.len(), 1, "{msgs:?}");
+    assert!(
+      msgs[0].contains("integrand -- is") && !msgs[0].contains("-3"),
+      "{msgs:?}"
+    );
+  }
+
+  #[test]
+  fn convergent_odd_integrand_is_quietly_zero() {
+    for code in [
+      "NIntegrate[x, {x, -1, 1}]",
+      "NIntegrate[x^3, {x, -2, 2}]",
+      "NIntegrate[Tan[x], {x, -1.5, 1.5}]",
+      "NIntegrate[x Exp[-x^2], {x, -Infinity, Infinity}]",
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), "0.", "{code}");
+      assert_eq!(
+        woxi::get_captured_messages_raw(),
+        Vec::<String>::new(),
+        "{code}"
+      );
+    }
+  }
+
+  // With `Exclusions`, Wolfram reports the half range's `::ncvb` but no
+  // `::oidiv`.
+  #[test]
+  fn odd_integrand_with_exclusions_reports_only_ncvb() {
+    clear_state();
+    assert_eq!(
+      interpret("NIntegrate[1/x, {x, -1, 1}, Exclusions -> {x == 0}]").unwrap(),
+      "0."
+    );
+    let msgs = woxi::get_captured_messages_raw();
+    assert!(
+      msgs.iter().any(|m| m.contains("NIntegrate::ncvb:")),
+      "{msgs:?}"
+    );
+    assert!(
+      !msgs.iter().any(|m| m.contains("NIntegrate::oidiv:")),
+      "{msgs:?}"
+    );
+  }
+
+  // A range that is not symmetric about 0 is integrated as a whole.
+  #[test]
+  fn asymmetric_range_has_no_oidiv() {
+    for code in [
+      "NIntegrate[1/x, {x, -1, 2}]",
+      "NIntegrate[1/x, {x, -1, 0, 1}]",
+    ] {
+      clear_state();
+      assert_eq!(
+        interpret(&format!("Check[{code}, failed, NIntegrate::ncvb]")).unwrap(),
+        "failed",
+        "{code}"
+      );
+      let msgs = woxi::get_captured_messages_raw();
+      assert!(
+        !msgs.iter().any(|m| m.contains("NIntegrate::oidiv:")),
+        "{msgs:?}"
+      );
+    }
+  }
+
+  #[test]
+  fn nintegrate_is_hold_all() {
+    assert_eq!(
+      interpret("Attributes[NIntegrate]").unwrap(),
+      "{HoldAll, Protected}"
+    );
+    // The variable is local even when it has a value outside.
+    assert_eq!(
+      interpret("x = 5; r = NIntegrate[x^2, {x, 0, 3}]; Clear[x]; Round[r]")
+        .unwrap(),
+      "9"
+    );
+  }
 }
 
 // An antiderivative with no value at a finite bound (`x Log[x]` at 0 is
