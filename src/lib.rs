@@ -6358,6 +6358,17 @@ pub(crate) fn column_svg_with_rendered_items(
   {
     return column_svg_with_rendered_items(&styled);
   }
+  // A `Column` is a container of its own: its automatically sized
+  // pictures are drawn at the reduced size of a list, also when the
+  // column is the whole displayed result (a notebook output or a
+  // `Manipulate` pane) rather than nested in another layout.
+  let multiplier = functions::container_layout::LIST_MULTIPLIER;
+  if functions::container_layout::image_size_multiplier() != multiplier {
+    return functions::container_layout::with_image_size_multiplier(
+      multiplier,
+      || column_svg_with_rendered_items(args),
+    );
+  }
   // Text too wide for a fixed-width column is broken into lines before
   // the items are pre-rendered (which would freeze it as one long line).
   let mut new_args: Vec<syntax::Expr> =
