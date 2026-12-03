@@ -23415,14 +23415,26 @@ fn integral_sign_path(s: &str, w: f64, h: f64, fs: f64) -> Option<String> {
   Some(out)
 }
 
-/// True if `s` is a single Latin letter, which TraditionalForm renders as an
-/// italic math variable.
+/// True if `s` is a single Latin letter or a single lowercase Greek letter
+/// (`θ`, `α`, `ϕ`), which TraditionalForm renders as an italic math variable.
+/// `π` is the constant `Pi` and capital Greek letters (`Δ`, `Ω`) are set
+/// upright, as in Wolfram's typesetting (and [`is_single_letter_symbol`]).
 fn is_math_italic_atom(s: &str) -> bool {
   let mut chars = s.chars();
   match (chars.next(), chars.next()) {
-    (Some(c), None) => c.is_ascii_alphabetic(),
+    (Some(c), None) => c.is_ascii_alphabetic() || is_italic_greek_letter(c),
     _ => false,
   }
+}
+
+/// A lowercase Greek letter other than `π`, including the variant forms
+/// `ϑ`, `ϕ`, `ϖ`, `ϰ`, `ϱ` and `ϵ`.
+fn is_italic_greek_letter(c: char) -> bool {
+  (('\u{3B1}'..='\u{3C9}').contains(&c) && c != '\u{3C0}')
+    || matches!(
+      c,
+      '\u{3D1}' | '\u{3D5}' | '\u{3D6}' | '\u{3F0}' | '\u{3F1}' | '\u{3F5}'
+    )
 }
 
 /// The plain-ASCII letter TraditionalForm's differential/exponential/
