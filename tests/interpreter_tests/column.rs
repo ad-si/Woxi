@@ -989,6 +989,44 @@ mod column_visual_mode {
   }
 
   #[test]
+  fn displayed_column_draws_automatic_pictures_at_list_size() {
+    // A `Column` shown as the whole result (a notebook output or a
+    // `Manipulate` pane) is a container like any other: its automatically
+    // sized pictures are drawn at half their 360-point standalone width,
+    // the same as `ExportString[Column[…], "SVG"]` draws them. That holds
+    // for a picture combined by `Show` with its own options too.
+    let widths = |code: &str| -> Vec<String> {
+      clear_state();
+      let svg = interpret_with_stdout(code).unwrap().graphics.unwrap();
+      svg
+        .match_indices("<svg ")
+        .map(|(i, _)| {
+          let tag = &svg[i..svg[i..].find('>').map_or(svg.len(), |e| i + e)];
+          let w = tag.find("width=\"").unwrap() + 7;
+          tag[w..w + tag[w..].find('"').unwrap()].to_string()
+        })
+        .collect()
+    };
+    assert_eq!(
+      widths("Column[{Graphics[Disk[]], Graphics[Circle[]]}]"),
+      ["180", "180.0", "180.0"]
+    );
+    assert_eq!(
+      widths(
+        "Column[{Show[Graphics[Line[{{0, 0}, {2, 1}}]], \
+         AspectRatio -> Automatic, PlotRange -> {{0, 2}, {0, 1}}], \
+         Graphics[Disk[]]}]"
+      ),
+      ["180", "180.0", "180.0"]
+    );
+    // An explicit `ImageSize` is kept.
+    assert_eq!(
+      widths("Column[{Graphics[Disk[], ImageSize -> 300], Graphics[Disk[]]}]"),
+      ["300", "300.0", "180.0"]
+    );
+  }
+
+  #[test]
   fn column_spacing_with_center_alignment() {
     clear_state();
     let result =
