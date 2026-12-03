@@ -2888,8 +2888,12 @@ fn marker_legend_svg(args: &[Expr], round: bool) -> Option<String> {
 // ── Directive parsing ────────────────────────────────────────────────────
 
 fn apply_directive(expr: &Expr, style: &mut StyleState) -> bool {
-  // Named color
-  if let Some(color) = parse_color(expr) {
+  // Named color. A directive list is not taken as one color here, even when
+  // `parse_color` reads it as one (`{Opacity[0.6], Blue}`): the list arm
+  // below applies every item, so its `Opacity` (or thickness, …) is kept.
+  if !matches!(expr, Expr::List(_))
+    && let Some(color) = parse_color(expr)
+  {
     style.color = color;
     style.color_set = true;
     // A later plain color recolors faces too, overriding an earlier
