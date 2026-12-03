@@ -60914,7 +60914,9 @@ fn locator_coordinate_slider(
       text: var.to_string(),
       ..Default::default()
     }],
-    is_real: !matches!(value, Expr::Integer(_)),
+    // Dragging the point moves the coordinate continuously: machine reals,
+    // though an exact starting value stays bound as written.
+    is_real: true,
     exact_initial: matches!(value, Expr::Integer(_)),
     orientation: ControlOrientation::Horizontal,
     unit: SliderUnit::Plain,
@@ -65697,6 +65699,19 @@ fn eval_manipulate_axis_bound(expr: &Expr) -> Option<(f64, bool, bool)> {
 /// (`{{t, 0, …}, 0, P, .01}`) sees the same value. Used to decide whether a
 /// continuous control's variable stays real-valued even at a "round" slider
 /// position (see [`ManipulateControl::Continuous::is_real`]).
+/// Whether a continuous control's `{min, max[, step]}` range binds machine
+/// reals: any inexact term makes it real, and so does a missing step, since a
+/// stepless slider or animator moves continuously and Wolfram binds the
+/// machine real at its position. Only a range stepped exactly
+/// (`{n, 1, 10, 1}`, `{a, 0, Pi, Pi/4}`) keeps binding exact values.
+fn manipulate_spec_is_real(bounds: &[&Expr]) -> bool {
+  bounds.len() < 3
+    || bounds
+      .iter()
+      .take(3)
+      .any(|e| manipulate_bound_is_inexact(e))
+}
+
 fn manipulate_bound_is_inexact(expr: &Expr) -> bool {
   let (expr, _) = manipulate_bound_expr_deep(expr);
   let expr = &expr;
@@ -66633,15 +66648,14 @@ pub fn extract_animator_spec(expr: &Expr) -> Option<ManipulateSpec> {
       let step = items
         .get(2)
         .and_then(crate::functions::math_ast::try_eval_to_f64);
-      let is_real = manipulate_bound_is_inexact(&items[0])
-        || items.get(1).is_some_and(manipulate_bound_is_inexact)
-        || items.get(2).is_some_and(manipulate_bound_is_inexact);
+      let refs: Vec<&Expr> = items.iter().collect();
+      let is_real = manipulate_spec_is_real(&refs);
       (min, max, step, min, is_real)
     }
     // A single number is the initial value over the default 0..1 range.
     Some(other) if idx == 0 => {
       let init = expr_to_f64(other)?;
-      (0.0, 1.0, None, init, manipulate_bound_is_inexact(other))
+      (0.0, 1.0, None, init, true)
     }
     // `Animator[]` / `Animator[Dynamic[v]]`: default 0..1 range.
     None => (0.0, 1.0, None, 0.0, false),
@@ -71495,12 +71509,10 @@ fn parse_manipulate_control(
   // The variable stays machine-real for the widget's whole lifetime once any
   // of its spec terms was inexact — even a slider that happens to sit at a
   // "round" position (e.g. `rq = 0` on a `0, 1, 0.01` range) binds `0.`, not
-  // the exact integer `0`.
-  let is_real = manipulate_bound_is_inexact(bounds[0])
-    || manipulate_bound_is_inexact(bounds[1])
-    || bounds
-      .get(2)
-      .is_some_and(|e| manipulate_bound_is_inexact(e))
+  // the exact integer `0`. A slider without a step is continuous, so it
+  // binds machine reals however exact its bounds (`{x, -50, 50}` moves
+  // through `41.4`, not exact integers or rationals).
+  let is_real = manipulate_spec_is_real(&bounds)
     || explicit_initial
       .as_ref()
       .is_some_and(manipulate_bound_is_inexact);
@@ -71723,11 +71735,7 @@ fn parse_list_element_manipulator(
     .get(2)
     .and_then(|e| eval_manipulate_bound(e))
     .map(|(v, _)| v);
-  let is_real = manipulate_bound_is_inexact(bounds[0])
-    || manipulate_bound_is_inexact(bounds[1])
-    || bounds
-      .get(2)
-      .is_some_and(|e| manipulate_bound_is_inexact(e));
+  let is_real = manipulate_spec_is_real(&bounds);
   let initial = explicit_initial
     .and_then(|init| {
       crate::evaluator::evaluate_expr_to_expr(&Expr::Part {

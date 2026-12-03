@@ -60663,8 +60663,9 @@ mod manipulate {
         assert_eq!(label_runs.len(), 1);
         assert_eq!(label_runs[0].text, "x");
         assert!(label_runs[0].italic);
-        // {x, 0, 10} is all exact integers, so x stays exact throughout.
-        assert!(!is_real);
+        // {x, 0, 10} gives no step, so x varies continuously and binds
+        // machine reals once moved, despite its exact integer bounds.
+        assert!(is_real);
       }
       _ => panic!("expected continuous control"),
     }
@@ -60826,8 +60827,14 @@ mod manipulate {
     assert!(!is_real_of(
       "Manipulate[u, {{alpha, 20, \"\\[Alpha]\"}, 1, 50, 1}]"
     ));
-    // An exact rational bound/initial is still exact, not inexact.
-    assert!(!is_real_of("Manipulate[u, {{u, 1/2, \"u\"}, 0, 1}]"));
+    // An exact rational bound/initial/step is still exact, not inexact.
+    assert!(!is_real_of("Manipulate[u, {{u, 1/2, \"u\"}, 0, 1, 1/4}]"));
+    // A stepless slider is continuous, so it binds machine reals however
+    // exact its range: a saved swivel-angle Manipulate over `-50 .. 50`
+    // records `41.4`, not an integer.
+    assert!(is_real_of("Manipulate[p, {{p, -30, \"swivel\"}, -50, 50}]"));
+    assert!(is_real_of("Manipulate[n, {n, 1, 160}]"));
+    assert!(is_real_of("Manipulate[u, {{u, 1/2, \"u\"}, 0, 1}]"));
   }
 
   // End-to-end: a caption built from `NumberForm[…, {n, f}]` on a real-
