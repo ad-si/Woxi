@@ -75882,6 +75882,43 @@ mod grid_repeating_decimal_alignment {
     assert!(loglog.contains("#0000FF"), "{loglog}");
     assert!(loglog.contains("#FF0000"), "{loglog}");
   }
+
+  /// Regression: `Show` of `LogPlot`s asking for `PlotRange -> All` padded
+  /// the combined range linearly, so a curve decaying toward 0 pushed the
+  /// lower bound below 0, where `Log` is undefined, and every curve
+  /// collapsed onto one flat line without any axis ticks. The padding
+  /// belongs in `Log` space, as each plot applies it on its own.
+  #[test]
+  fn show_of_log_plots_with_plot_range_all_spans_every_curve() {
+    let distinct_ys = |svg: &str, color: &str| {
+      let points = svg
+        .split(&format!("stroke=\"{color}\""))
+        .nth(1)
+        .and_then(|s| s.split("points=\"").nth(1))
+        .and_then(|s| s.split('"').next())
+        .unwrap_or_default()
+        .to_string();
+      let mut ys: Vec<&str> = points
+        .split_whitespace()
+        .filter_map(|p| p.split(',').nth(1))
+        .collect();
+      ys.sort_unstable();
+      ys.dedup();
+      ys.len()
+    };
+    for range in ["", ", PlotRange -> All"] {
+      let svg = export_svg(&format!(
+        "Show[LogPlot[Exp[-t], {{t, 0, 20}}, PlotStyle -> Blue, \
+         PlotRange -> All], LogPlot[1 + t, {{t, 0, 20}}, PlotStyle -> Red, \
+         PlotRange -> All]{range}]"
+      ));
+      assert!(distinct_ys(&svg, "#0000FF") > 2, "{svg}");
+      assert!(distinct_ys(&svg, "#FF0000") > 2, "{svg}");
+      for label in [">1</text>", ">0.01</text>"] {
+        assert!(svg.contains(label), "{label}: {svg}");
+      }
+    }
+  }
 }
 
 mod surface_vertex_colors {
