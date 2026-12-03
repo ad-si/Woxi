@@ -10375,6 +10375,7 @@ pub(crate) fn line_legend_plot_source(
         continues_previous: false,
         color_function: None,
         arrowheads: None,
+        is_data: false,
       }
     })
     .collect();
