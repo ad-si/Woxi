@@ -4229,6 +4229,34 @@ mod sin_integral {
     let result: f64 = interpret("SinIntegral[2.0]").unwrap().parse().unwrap();
     assert!((result - 1.6054129768026948).abs() < 1e-10);
   }
+
+  // Large arguments: the asymptotic expansion's sine term lacked a factor
+  // 1/z (SinIntegral[100.] was 1.5672 instead of 1.5622), and the power
+  // series used up to 40 cancelled away digits (SinIntegral[30.] was off
+  // by 4e-6). Expected values are the correctly rounded N[SinIntegral[x], 25].
+  #[test]
+  fn numeric_large_arguments() {
+    for (x, expected) in [
+      ("7.5", 1.5106815309433859),
+      ("-7.5", -1.5106815309433859),
+      ("20.", 1.54824170104344),
+      ("30.", 1.5667565400303511),
+      ("50.", 1.551617072485936),
+      ("100.", 1.5622254668890563),
+      ("129.", 1.5784125046778552),
+      ("1000.", 1.5702331219687713),
+      ("10000.", 1.570891545385962),
+    ] {
+      let result: f64 = interpret(&format!("SinIntegral[{x}]"))
+        .unwrap()
+        .parse()
+        .unwrap();
+      assert!(
+        (result - expected).abs() <= 4.0 * f64::EPSILON,
+        "SinIntegral[{x}] = {result}, expected {expected}"
+      );
+    }
+  }
 }
 
 mod fresnel_s {

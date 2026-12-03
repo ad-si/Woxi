@@ -15163,6 +15163,7 @@ impl TextReadOptions {
   }
 
   /// Keeps empty records, as `Find` and `FindList` do.
+  #[cfg(not(target_arch = "wasm32"))]
   pub(crate) fn keep_null_records(&mut self) {
     self.null_records = true;
   }

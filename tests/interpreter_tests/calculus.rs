@@ -356,6 +356,28 @@ mod integrate_with_sum {
     );
   }
 
+  /// Powers whose binomial coefficients overflow machine integers used to be
+  /// left unevaluated.
+  #[test]
+  fn integrate_large_trig_powers() {
+    assert_eq!(
+      interpret("Integrate[Sin[x]^100, x][[1]]").unwrap(),
+      "(12611418068195524166851562157*x)/158456325028528675187087900672"
+    );
+    assert_eq!(
+      interpret("Integrate[Cos[x]^101, x][[-1]]").unwrap(),
+      "Sin[x]^101/101"
+    );
+    for f in ["Sin[x]^100", "Sin[3*x]^101", "Cos[x]^200"] {
+      assert_eq!(
+        interpret(&format!("TrigReduce[D[Integrate[{f}, x], x] - {f}]"))
+          .unwrap(),
+        "0",
+        "{f}"
+      );
+    }
+  }
+
   // ∫ sinh²(a x) dx = sinh(2 a x)/(4 a) - x/2;
   // ∫ cosh²(a x) dx = sinh(2 a x)/(4 a) + x/2.
   #[test]
@@ -5752,6 +5774,32 @@ mod nintegrate {
     }
   }
 
+  // The oscillatory strategies and the symbolic preprocessors are valid
+  // `Method` names too ("ExtrapolatingOscillatory" raised
+  // NIntegrate::bdmtd, issue #3403).
+  #[test]
+  fn nintegrate_oscillatory_and_preprocessor_method_names() {
+    for method in [
+      "ExtrapolatingOscillatory",
+      "DoubleExponentialOscillatory",
+      "LevinRule",
+      "OscillatorySelection",
+      "SymbolicPiecewiseSubdivision",
+      "SymbolicPreprocessing",
+      "DuffyCoordinates",
+      "UnitCubeRescaling",
+      "EvenOddSubdivision",
+    ] {
+      assert_approx(
+        &format!(
+          "NIntegrate[Sin[x]/x, {{x, 0, Infinity}}, Method -> \"{method}\"]"
+        ),
+        std::f64::consts::FRAC_PI_2,
+        1e-9,
+      );
+    }
+  }
+
   // A list-valued integrand is integrated component-wise (previously it
   // collapsed to `0.`).
   #[test]
@@ -6252,6 +6300,197 @@ mod nintegrate {
       "Chop[NIntegrate[(2 z)/(z^2 - 1), {z, 2, 2 I, -2, -2 I, 2}]/(2 Pi I)]",
       2.0,
       1e-6,
+    );
+  }
+
+  /// `code` evaluates to a real within `tol` of `expected`, reporting no
+  /// message.
+  fn assert_quiet_approx(code: &str, expected: f64, tol: f64) {
+    let result = woxi::interpret_with_stdout(code).unwrap();
+    assert!(
+      result.warnings.is_empty(),
+      "{code} reported {:?}",
+      result.warnings
+    );
+    let val: f64 =
+      result
+        .result
+        .replace("*^", "e")
+        .parse()
+        .unwrap_or_else(|_| {
+          panic!("{code} should be a number, got: {}", result.result)
+        });
+    assert!(
+      (val - expected).abs() < tol,
+      "{code}: got {val}, expected {expected}"
+    );
+  }
+
+  // Oscillatory integrands on an infinite range are summed half-period by
+  // half-period and the series extrapolated. The tangent mapping they used
+  // to go through swings ever faster with growing amplitude near the
+  // mapped endpoint and came back as e.g. -8.9*^6 for `Sin[x]/x`, silently
+  // (issue #3403).
+  #[test]
+  fn oscillatory_infinite_range() {
+    let pi = std::f64::consts::PI;
+    assert_quiet_approx(
+      "NIntegrate[Sin[x]/x, {x, 0, Infinity}]",
+      pi / 2.0,
+      1e-9,
+    );
+    assert_quiet_approx(
+      "NIntegrate[Sin[x]/x, {x, -Infinity, Infinity}]",
+      pi,
+      1e-9,
+    );
+    assert_quiet_approx(
+      "NIntegrate[Sin[x]/x, {x, -Infinity, 0}]",
+      pi / 2.0,
+      1e-9,
+    );
+    assert_quiet_approx(
+      "NIntegrate[Sin[x]/x, {x, 1, Infinity}] + SinIntegral[1.]",
+      pi / 2.0,
+      1e-9,
+    );
+    assert_quiet_approx(
+      "NIntegrate[BesselJ[0, x], {x, 0, Infinity}]",
+      1.0,
+      1e-9,
+    );
+    assert_quiet_approx(
+      "NIntegrate[BesselJ[1, 2 x]/x, {x, 0, Infinity}]",
+      1.0,
+      1e-9,
+    );
+    // A polynomial phase: the half-periods shrink as the phase speeds up.
+    assert_quiet_approx(
+      "NIntegrate[Cos[x^2], {x, 0, Infinity}]",
+      (pi / 8.0).sqrt(),
+      1e-9,
+    );
+    assert_quiet_approx(
+      "NIntegrate[Sin[x^2], {x, -Infinity, Infinity}]",
+      (pi / 2.0).sqrt(),
+      1e-9,
+    );
+    // Non-alternating pieces (a squared oscillation) converge
+    // logarithmically; the Levin transformation extrapolates them.
+    assert_quiet_approx(
+      "NIntegrate[Sin[x]^2/x^2, {x, 0, Infinity}]",
+      pi / 2.0,
+      1e-9,
+    );
+    assert_quiet_approx(
+      "NIntegrate[(1 - Cos[x])/x^2, {x, 0, Infinity}]",
+      pi / 2.0,
+      1e-9,
+    );
+    assert_quiet_approx(
+      "NIntegrate[Sin[x]^3/x^3, {x, 0, Infinity}]",
+      3.0 * pi / 8.0,
+      1e-9,
+    );
+    assert_quiet_approx(
+      "NIntegrate[Cos[x]/(1 + x^2), {x, 0, Infinity}]",
+      pi / (2.0 * std::f64::consts::E),
+      1e-9,
+    );
+    // Commensurate frequencies share the lowest one; a phase offset and an
+    // integrable endpoint singularity are kept.
+    assert_quiet_approx(
+      "NIntegrate[Sin[x] Cos[x]/x, {x, 0, Infinity}]",
+      pi / 4.0,
+      1e-9,
+    );
+    assert_quiet_approx(
+      "NIntegrate[Sin[2 x + 1]/(x + 1), {x, 0, Infinity}] - \
+       (Cos[1] (Pi/2 - SinIntegral[2.]) + Sin[1] CosIntegral[2.])",
+      0.0,
+      1e-9,
+    );
+    assert_quiet_approx(
+      "NIntegrate[Sin[x]/Sqrt[x], {x, 0, Infinity}]",
+      (pi / 2.0).sqrt(),
+      1e-9,
+    );
+    // A periodic factor that is not symmetric: whole periods are summed.
+    assert_quiet_approx(
+      "NIntegrate[1/(2 + Sin[x])/(1 + x^2), {x, 0, Infinity}]",
+      0.697405422,
+      2e-9,
+    );
+    // An already-damped oscillation still comes out right.
+    assert_quiet_approx(
+      "NIntegrate[Sin[x] Exp[-x/10], {x, 0, Infinity}]",
+      100.0 / 101.0,
+      1e-9,
+    );
+  }
+
+  // `E^(I x)` oscillates with phase x; the complex integrand is split into
+  // its real and imaginary parts, each of which is summed the same way.
+  #[test]
+  fn oscillatory_complex_exponential() {
+    assert_eq!(
+      interpret(
+        "Chop[NIntegrate[Exp[I x]/(1 + x^2), {x, -Infinity, Infinity}] - Pi/E, \
+         10^-9]"
+      )
+      .unwrap(),
+      "0"
+    );
+  }
+
+  // An oscillation that does not decay has only an Abel mean; it is
+  // returned with the message wolframscript gives.
+  #[test]
+  fn bounded_divergent_oscillation() {
+    let result =
+      woxi::interpret_with_stdout("NIntegrate[Sin[x], {x, 0, Infinity}]")
+        .unwrap();
+    assert_eq!(result.result, "1.");
+    assert_eq!(
+      result.warnings,
+      vec![
+        "NIntegrate::deodiv: DoubleExponentialOscillatory returns a finite \
+         integral estimate, but the integral might be divergent."
+          .to_string()
+      ]
+    );
+  }
+
+  // When the quadrature runs out of evaluations before meeting its
+  // tolerance, the estimate is reported with NIntegrate::ncvb instead of
+  // being passed off as converged, so `Check` can catch it.
+  #[test]
+  fn unconverged_estimate_reports_ncvb() {
+    assert_eq!(
+      interpret(
+        "Check[NIntegrate[Sin[x]^2, {x, 0, Infinity}], failed, \
+         NIntegrate::ncvb]"
+      )
+      .unwrap(),
+      "failed"
+    );
+    assert_eq!(
+      interpret(
+        "Check[NIntegrate[Sin[x]/x, {x, 0, Infinity}], failed, \
+         NIntegrate::ncvb]"
+      )
+      .unwrap(),
+      "1.5707963267948966"
+    );
+  }
+
+  // A long finite range of an oscillatory integrand.
+  #[test]
+  fn long_finite_oscillatory_range() {
+    assert_quiet_approx(
+      "NIntegrate[Sin[x]/x, {x, 0, 1000}] - SinIntegral[1000.]",
+      0.0,
+      1e-12,
     );
   }
 }
@@ -10958,6 +11197,57 @@ mod ndsolve {
     );
   }
 
+  /// `PeriodicInterpolation -> True` treats the data as one period: a point
+  /// outside it is wrapped into the period without `dmval`, and the pieces
+  /// next to either end take their neighbors from across the seam.
+  #[test]
+  fn periodic_interpolation_wraps_into_the_period() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "f = Interpolation[{{0, 1}, {1, 2}, {2, 0}, {3, 1}}, \
+         PeriodicInterpolation -> True]; \
+         {f[0.5], f[3.5], f[-2.5], f[1/2], f[-5/2], f[{0.5, 6.5}]}"
+      )
+      .unwrap(),
+      "{1.6875, 1.6875, 1.6875, 27/16, 27/16, {1.6875, 1.6875}}"
+    );
+    assert!(
+      !woxi::get_captured_messages_raw()
+        .iter()
+        .any(|m| m.contains("dmval"))
+    );
+    // The derivative is periodic as well, and the function still prints
+    // with its data hidden.
+    assert_eq!(
+      interpret("{f'[0.5] == f'[3.5] == f'[-5.5], f}").unwrap(),
+      "{True, InterpolatingFunction[{{0., 3.}}, <>]}"
+    );
+    // A list of values is a period over 1, 2, …, n, and a lower order
+    // works the same way.
+    assert_eq!(
+      interpret(
+        "g = Interpolation[{{0, 0}, {1, 1}, {2, -1}, {3, 0}}, \
+         PeriodicInterpolation -> True, InterpolationOrder -> 1]; \
+         {g[-0.5], g[3.5], Interpolation[{1, 2, 3, 1}, \
+         PeriodicInterpolation -> True][{1.5, 4.5, -1.5}]}"
+      )
+      .unwrap(),
+      "{-0.5, 0.5, {1.3125, 1.3125, 1.3125}}"
+    );
+    // A sampled sine interpolated periodically follows the sine beyond
+    // the sampled period.
+    assert_eq!(
+      interpret(
+        "h = Interpolation[Table[{t, Sin[t]}, {t, 0, 2 Pi, Pi/8}], \
+         PeriodicInterpolation -> True]; \
+         Abs[h[10.] - Sin[10.]] < 10^-3"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
   /// Nodes spaced far below 1 are still told apart: a query between two
   /// nodes is interpolated instead of snapping to the nearest node, at any
   /// interpolation order (the grid-point match used to have a fixed
@@ -14407,6 +14697,41 @@ mod nmaximize {
     assert_eq!(
       interpret("NMaximize[{Sin[x], 0 < x < 2*Pi}, x]").unwrap(),
       "{1., {x -> 1.5707963267948966}}"
+    );
+  }
+
+  /// Bounds written as an explicit `Inequality[…]` (the FullForm of
+  /// `0 <= k < 30`, as a notebook's input form holds them) constrain the
+  /// search exactly like the parsed chain. Regression: the optimizers
+  /// ignored them and reported points at `$MaxMachineNumber`.
+  #[test]
+  fn explicit_inequality_bounds_constrain_the_search() {
+    let bounds = "Inequality[0, LessEqual, k, Less, 30], \
+                  Inequality[0, LessEqual, l, Less, 30]";
+    assert_eq!(
+      interpret(&format!("NMaximize[{{k, k + l == 7, {bounds}}}, {{k, l}}]"))
+        .unwrap(),
+      "{7., {k -> 7., l -> 0.}}"
+    );
+    assert_eq!(
+      interpret(&format!("NMinimize[{{k, k + l == 7, {bounds}}}, {{k, l}}]"))
+        .unwrap(),
+      "{0., {k -> 0., l -> 7.}}"
+    );
+    assert_eq!(
+      interpret(&format!("Maximize[{{k, k + l == 7, {bounds}}}, {{k, l}}]"))
+        .unwrap(),
+      "{7, {k -> 7, l -> 0}}"
+    );
+    // A uniform chain stays an `Inequality` head (it is not `0 < k < 30`),
+    // but bounds the search all the same.
+    assert_eq!(
+      interpret(
+        "NMaximize[{k, k + l == 7, Inequality[0, Less, k, Less, 30], \
+          Inequality[0, Less, l, Less, 30]}, {k, l}]"
+      )
+      .unwrap(),
+      "{7., {k -> 7., l -> 0.}}"
     );
   }
 
@@ -20879,10 +21204,9 @@ mod cases {
       r#"Sin[x]"#,
     );
   }
-  // MemoryConstrained: returns the evaluated result if its ByteCount
-  // fits within the budget; otherwise $Aborted (2-arg form) or the
-  // supplied fallback (3-arg form). Body is HoldFirst, so it isn't
-  // evaluated before the size budget is checked.
+  // MemoryConstrained: returns the evaluated result if the evaluation
+  // stays within the budget; otherwise $Aborted (2-arg form) or the
+  // supplied fallback (3-arg form).
   #[test]
   fn memory_constrained_small_result() {
     assert_case(r#"MemoryConstrained[1 + 2, 1000]"#, r#"3"#);
@@ -29372,6 +29696,23 @@ fn trig_reduce_extracts_numeric_content_from_reduced_numerators() {
   }
 }
 
+/// Regression: powers whose 2^n or binomial coefficients overflow machine
+/// integers panicked.
+#[test]
+fn trig_reduce_large_powers() {
+  assert_eq!(
+    interpret("Denominator[TrigReduce[Cos[x]^73]]").unwrap(),
+    "4722366482869645213696"
+  );
+  for f in ["Cos[x]^200", "Sin[x]^131", "Sinh[x]^130"] {
+    assert_eq!(
+      interpret(&format!("Expand[TrigToExp[TrigReduce[{f}] - {f}]]")).unwrap(),
+      "0",
+      "{f}"
+    );
+  }
+}
+
 #[test]
 fn trig_reduce_normalizes_cotangent_power_denominator_signs() {
   for (code, expected) in [
@@ -30536,6 +30877,57 @@ mod ndsolve_finite_element_region {
     )
     .unwrap();
     assert_eq!(out, "NDSolveValue");
+  }
+}
+
+// Sampling one unknown of a large NDSolve system through `x[i][t] /. sol`
+// is the idiom a Demonstration repeats for every unknown, so the rules'
+// replacement values (the interpolations) are never walked.
+#[test]
+fn replace_all_samples_many_ndsolve_unknowns() {
+  assert_eq!(
+    interpret(
+      "sol = NDSolve[Flatten[Table[{x[i]'[t] == -i x[i][t], x[i][0] == 1}, \
+       {i, 1, 40}]], Table[x[i], {i, 40}], {t, 0, 1}]; \
+       Table[Round[10^4 First[x[i][t] /. sol] /. t -> 0.5], {i, 3}]"
+    )
+    .unwrap(),
+    "{6065, 3679, 2231}"
+  );
+}
+
+// Rules that substitute an interpolation still see a held `a - b` as
+// `Plus[a, Times[-1, b]]`, and still rewrite their patterns.
+#[test]
+fn replace_all_with_interpolation_rules_keeps_canonical_forms() {
+  for (input, expected) in [
+    (
+      "Hold[x - y] /. {y -> 2, f -> Interpolation[{1, 4, 9, 16}]}",
+      "Hold[x - 2]",
+    ),
+    (
+      "Hold[x - y] /. {-y -> q, f -> Interpolation[{1, 4, 9, 16}]}",
+      "Hold[x + q]",
+    ),
+    (
+      "Hold[x - y, f] /. {HoldPattern[y] -> 2, f -> g}",
+      "Hold[x - 2, g]",
+    ),
+    (
+      "{1, 2} /. {HoldPattern[2] -> 7, f -> Interpolation[{1, 4, 9, 16}]}",
+      "{1, 7}",
+    ),
+    (
+      "ToString[FullForm[z /. {f -> Interpolation[{1, 4, 9, 16}], \
+       z :> Hold[a - b]}]]",
+      "Hold[Plus[a, Times[-1, b]]]",
+    ),
+    (
+      "({f, 3} /. {f -> Interpolation[{1, 4, 9, 16}], 3 -> 5})[[1]][2.5]",
+      "6.25",
+    ),
+  ] {
+    assert_eq!(interpret(input).unwrap(), expected, "{input}");
   }
 }
 

@@ -79,8 +79,12 @@ pub fn dispatch_evaluation_control(
       let stripped = release_hold_rec(&args[0]);
       return Some(evaluate_expr_to_expr(&stripped));
     }
+    // Seconds left until the earliest enclosing TimeConstrained limit.
     "TimeRemaining" if args.is_empty() => {
-      return Some(Ok(id_expr("Infinity")));
+      return Some(Ok(match crate::evaluator::time_remaining() {
+        Some(secs) => Expr::Real(secs),
+        None => id_expr("Infinity"),
+      }));
     }
     "Out" => {
       // `Out[]` is `Out[-1]`, and a negative index counts back from the

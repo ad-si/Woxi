@@ -3374,6 +3374,7 @@ fn elliptic_parameter_derivative(
 }
 
 fn differentiate(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
+  crate::evaluator::check_limits()?;
   match expr {
     // Constants
     Expr::Integer(_) | Expr::Real(_) | Expr::Constant(_) => {
@@ -6745,15 +6746,14 @@ fn try_integrate_tan_cot_power(
 }
 
 fn try_integrate_trig_power(base: &Expr, n: i128, var: &str) -> Option<Expr> {
+  use crate::functions::math_ast::binomial_coeff_big;
+  use num_bigint::BigInt;
   if n < 3 {
     return None;
   }
-  // Bail out for huge powers (e.g. Sin[x]^1000): the Chebyshev expansion
-  // would generate `n/2` binomial-coefficient products that overflow
-  // i128 long before we can build them. Without this guard `binomial`
-  // panics and any caller wrapped in TimeConstrained tears the kernel
-  // down. ~85 is the largest n where C(n, n/2) still fits in i128.
-  if n > 85 {
+  // The expansion has about n/2 terms; past this the result is too big to
+  // be of use (and the exponent would not fit the shifts below).
+  if n > 100_000 {
     return None;
   }
   let (name, arg) = match base {
@@ -6784,10 +6784,12 @@ fn try_integrate_trig_power(base: &Expr, n: i128, var: &str) -> Option<Expr> {
     };
     let terms: Vec<Expr> = (0..=m)
       .map(|k| {
-        let c = crate::functions::binomial_coeff(m, k)
-          * if k % 2 == 0 { 1 } else { -1 };
+        let c = binomial_coeff_big(m, k) * if k % 2 == 0 { 1 } else { -1 };
         times(vec![
-          crate::functions::math_ast::make_rational(c, 2 * k + 1),
+          crate::functions::math_ast::make_rational_expr(
+            &c,
+            &BigInt::from(2 * k + 1),
+          ),
           pow2(sine.clone(), Expr::Integer(2 * k + 1)),
         ])
       })
@@ -6814,18 +6816,19 @@ fn try_integrate_trig_power(base: &Expr, n: i128, var: &str) -> Option<Expr> {
 
   if !is_odd {
     // Constant term: C(n,m) / 2^n * x
-    let binom_mid = crate::functions::binomial_coeff(n, m);
-    let denom = 1i128 << n; // 2^n
-    let (const_num, const_den) = rat_reduce(binom_mid, denom);
-    let numer_term = if const_num == 1 {
+    let binom_mid = binomial_coeff_big(n, m);
+    let denom = BigInt::from(1) << n; // 2^n
+    let (const_num, const_den) =
+      crate::functions::math_ast::rat_reduce_bigint(&binom_mid, &denom);
+    let numer_term = if const_num == BigInt::from(1) {
       id_expr(var)
     } else {
-      times2(Expr::Integer(const_num), id_expr(var))
+      times2(bigint_to_expr(const_num), id_expr(var))
     };
-    let const_term = if const_den == 1 {
+    let const_term = if const_den == BigInt::from(1) {
       numer_term
     } else {
-      div2(numer_term, Expr::Integer(const_den))
+      div2(numer_term, bigint_to_expr(const_den))
     };
     terms.push(const_term);
   }
@@ -6837,7 +6840,7 @@ fn try_integrate_trig_power(base: &Expr, n: i128, var: &str) -> Option<Expr> {
   for k in 0..n - m {
     // n-m=m+1 for n odd, m for n even
     let freq = n - 2 * k; // always positive since k ≤ m and n=2m+1
-    let binom = crate::functions::binomial_coeff(n, k);
+    let binom = binomial_coeff_big(n, k);
 
     // Build the trig argument: freq * a * x
     let freq_arg = if matches!(&coeff, Expr::Integer(1)) {
@@ -6866,14 +6869,14 @@ fn try_integrate_trig_power(base: &Expr, n: i128, var: &str) -> Option<Expr> {
       call1(if is_sin && is_odd { "Cos" } else { "Sin" }, freq_arg);
 
     // Total coefficient: coeff_num / (freq * 4^m)
-    let power_2n = 1i128 << n; // 2^n
-    let denom = freq * power_2n; // freq * 2^n
-    let (num, den) = rat_reduce(coeff_num, denom);
+    let denom = BigInt::from(freq) << n; // freq * 2^n
+    let (num, den) =
+      crate::functions::math_ast::rat_reduce_bigint(&coeff_num, &denom);
 
     let term = if matches!(&coeff, Expr::Integer(1)) {
       make_fraction_term(num, den, integrated_trig)
     } else {
-      let den_expr = simplify(times2(Expr::Integer(den), coeff.clone()));
+      let den_expr = simplify(times2(bigint_to_expr(den), coeff.clone()));
       make_fraction_term_expr(num, den_expr, integrated_trig)
     };
     terms.push(term);
@@ -6889,36 +6892,47 @@ fn try_integrate_trig_power(base: &Expr, n: i128, var: &str) -> Option<Expr> {
 }
 
 /// Build a term: (num/den) * expr, simplified
-fn make_fraction_term(num: i128, den: i128, expr: Expr) -> Expr {
-  if den == 1 {
-    if num == 1 {
+fn make_fraction_term(
+  num: num_bigint::BigInt,
+  den: num_bigint::BigInt,
+  expr: Expr,
+) -> Expr {
+  use num_traits::{One, Signed};
+  let int = |n: num_bigint::BigInt| bigint_to_expr(n);
+  if den.is_one() {
+    if num.is_one() {
       expr
-    } else if num == -1 {
+    } else if (-&num).is_one() {
       neg1(expr)
     } else {
-      times2(Expr::Integer(num), expr)
+      times2(int(num), expr)
     }
-  } else if num == 1 {
-    div2(expr, Expr::Integer(den))
-  } else if num == -1 {
+  } else if num.is_one() {
+    div2(expr, int(den))
+  } else if (-&num).is_one() {
     // -(expr/den) so plus_ast displays as "- expr/den"
-    neg1(div2(expr, Expr::Integer(den)))
-  } else if num < 0 {
+    neg1(div2(expr, int(den)))
+  } else if num.is_negative() {
     // -(|num|*expr/den) so plus_ast displays as "- num*expr/den"
-    neg1(div2(times2(Expr::Integer(-num), expr), Expr::Integer(den)))
+    neg1(div2(times2(int(-num), expr), int(den)))
   } else {
-    div2(times2(Expr::Integer(num), expr), Expr::Integer(den))
+    div2(times2(int(num), expr), int(den))
   }
 }
 
 /// Build a term: (num/den_expr) * expr, simplified
-fn make_fraction_term_expr(num: i128, den_expr: Expr, expr: Expr) -> Expr {
-  let num_expr = if num == 1 {
+fn make_fraction_term_expr(
+  num: num_bigint::BigInt,
+  den_expr: Expr,
+  expr: Expr,
+) -> Expr {
+  use num_traits::One;
+  let num_expr = if num.is_one() {
     expr
-  } else if num == -1 {
+  } else if (-&num).is_one() {
     neg1(expr)
   } else {
-    times2(Expr::Integer(num), expr)
+    times2(bigint_to_expr(num), expr)
   };
   div2(num_expr, den_expr)
 }
@@ -20528,6 +20542,15 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
     "TrapezoidalRule",
     "AdaptiveQuasiMonteCarlo",
     "DoubleExponential",
+    "DoubleExponentialOscillatory",
+    "ExtrapolatingOscillatory",
+    "LevinRule",
+    "OscillatorySelection",
+    "SymbolicPiecewiseSubdivision",
+    "SymbolicPreprocessing",
+    "DuffyCoordinates",
+    "UnitCubeRescaling",
+    "EvenOddSubdivision",
     "GaussKronrod",
     "GaussLegendre",
     "GlobalAdaptive",
@@ -21409,6 +21432,58 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
           == Some(0.0)
       })
   };
+  // Every piece that ended without meeting its tolerance, its worst point
+  // already mapped back to the integration variable. They are reported
+  // together, as one `NIntegrate::ncvb`, once the whole range is summed:
+  // a fallback estimate must never pass for a converged result.
+  let shortfalls: std::cell::RefCell<Vec<GkOutcome>> =
+    std::cell::RefCell::default();
+  // A tail whose oscillation does not decay (`Sin[x]` on `{x, 0, ∞}`) has
+  // only an averaged value.
+  let bounded_divergent = std::cell::Cell::new(false);
+  let accept = |outcome: GkOutcome, to_x: &dyn Fn(f64) -> f64| -> f64 {
+    if !outcome.converged {
+      shortfalls.borrow_mut().push(GkOutcome {
+        worst: to_x(outcome.worst),
+        ..outcome
+      });
+    }
+    outcome.value
+  };
+  let finish = |total: f64| -> Result<Expr, InterpreterError> {
+    if bounded_divergent.get() {
+      crate::emit_message(
+        "NIntegrate::deodiv: DoubleExponentialOscillatory returns a finite \
+         integral estimate, but the integral might be divergent.",
+      );
+    }
+    let shortfalls = shortfalls.borrow();
+    if let Some(worst) =
+      shortfalls.iter().max_by(|a, b| a.error.total_cmp(&b.error))
+    {
+      let error: f64 = shortfalls.iter().map(|o| o.error).sum();
+      let depth = shortfalls.iter().map(|o| o.depth).max().unwrap_or(0);
+      let var = Expr::Identifier(var_name.clone());
+      crate::emit_message(
+        &crate::functions::string_ast::format_message_template(
+          "NIntegrate::ncvb: ",
+          "NIntegrate failed to converge to prescribed accuracy after `1` \
+         recursive bisections in `2` near `3` = `4`. NIntegrate obtained `5` \
+         and `6` for the integral and error estimates.",
+          &[
+            Expr::Integer(i128::from(depth)),
+            var.clone(),
+            Expr::List(vec![var].into()),
+            Expr::List(vec![message_real(worst.worst)].into()),
+            message_real(total),
+            message_real(error),
+          ],
+        ),
+      );
+    }
+    Ok(Expr::Real(total))
+  };
+
   if bounds.iter().all(|x| x.is_finite())
     && !expr_contains_head(integrand, "Re")
     && !expr_contains_head(integrand, "Im")
@@ -21417,7 +21492,7 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .windows(2)
       .map(|pair| gk11_panel(&eval_at, pair[0], pair[1], 0))
       .collect();
-    if let Some(value) = panels.and_then(|panels| {
+    if let Some(outcome) = panels.and_then(|panels| {
       adaptive_gk11(
         &eval_at,
         &eval_offset,
@@ -21428,15 +21503,105 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
         max_points,
       )
     }) {
-      return Ok(Expr::Real(value));
+      return finish(accept(outcome, &|x| x));
     }
   }
+
+  // Integrate one finite sub-interval [a, b].
+  let integrate_finite = |a: f64, b: f64| -> Option<f64> {
+    // Projecting across a complex branch cut creates interior kinks; the
+    // double-exponential rule is more robust for these component functions.
+    if (expr_contains_head(integrand, "Re")
+      || expr_contains_head(integrand, "Im"))
+      && let Some(value) = tanh_sinh(&eval_at, a, b, tolerance, max_points)
+    {
+      return Some(value);
+    }
+    if let Some(outcome) = gk11_panel(&eval_at, a, b, 0).and_then(|root| {
+      adaptive_gk11(
+        &eval_at,
+        &eval_offset,
+        vec![root],
+        &singular,
+        gk_tolerance,
+        max_recursion,
+        max_points,
+      )
+    }) {
+      return Some(accept(outcome, &|x| x));
+    }
+    if let Some(value) = tanh_sinh(&eval_at, a, b, tolerance, max_points) {
+      return Some(value);
+    }
+    adaptive_simpson_checked(&eval_at, a, b, tolerance, max_recursion)
+      .map(|outcome| accept(outcome, &|x| x))
+  };
+
+  // An integrand that oscillates (`Sin[x]/x`, `BesselJ[0, x]`, `Cos[x^2]`)
+  // has no tail a change of variables can squeeze onto a finite interval:
+  // the mapped integrand swings ever faster with growing amplitude. Its
+  // integral over a half-line is instead summed between successive points
+  // where its phase advances by π, and the series of those pieces
+  // extrapolated to its limit.
+  let oscillation =
+    oscillatory_phase(symbolic.as_ref().unwrap_or(integrand), &var_name);
+  // `∫_start^∞ f(sign·y) dy` in the coordinate `y = sign·x`.
+  let oscillatory = |phase: &[f64], start: f64, sign: f64| -> Option<f64> {
+    let f = |y: f64| eval_at(sign * y);
+    let reflected: Vec<f64> = phase
+      .iter()
+      .enumerate()
+      .map(|(k, c)| if k % 2 == 1 { sign * c } else { *c })
+      .collect();
+    let head = |y0: f64, y1: f64| -> Option<f64> {
+      if sign > 0.0 {
+        integrate_finite(y0, y1)
+      } else {
+        integrate_finite(-y1, -y0)
+      }
+    };
+    let tail = oscillatory_half_line(
+      &f,
+      &reflected,
+      start,
+      &head,
+      gk_tolerance,
+      max_recursion,
+    )?;
+    if tail.bounded_divergent {
+      bounded_divergent.set(true);
+    }
+    Some(accept(
+      GkOutcome {
+        value: tail.value,
+        error: tail.error,
+        converged: tail.converged,
+        worst: tail.reached,
+        depth: max_recursion,
+      },
+      &|y| sign * y,
+    ))
+  };
 
   // Integrate one sub-interval [a, b], handling infinite end bounds via a
   // tangent substitution. Interior waypoints are always finite.
   let integrate_segment = |a: f64, b: f64| -> Option<f64> {
     let a_inf = a.is_infinite() && a < 0.0;
     let b_inf = b.is_infinite() && b > 0.0;
+    if let Some(phase) = &oscillation
+      && (a_inf || b_inf)
+    {
+      let value = match (a_inf, b_inf) {
+        // Split at 0 into two half-lines.
+        (true, true) => oscillatory(phase, 0.0, -1.0)
+          .and_then(|left| Some(left + oscillatory(phase, 0.0, 1.0)?)),
+        (true, false) => oscillatory(phase, -b, -1.0),
+        _ => oscillatory(phase, a, 1.0),
+      };
+      if value.is_some() {
+        return value;
+      }
+    }
     let half_pi = std::f64::consts::FRAC_PI_2;
     let eps = 1e-10;
     // Integrate a mapped integrand `g` over [lo, hi]. Adaptive
@@ -21445,7 +21610,10 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // polynomials under a Gaussian) is not accepted early, as Simpson's
     // three-point comparison can do when the samples happen to agree.
     // Simpson is kept as the fallback for integrands GK cannot sample.
-    let mapped = |g: &dyn Fn(f64) -> Option<f64>, lo: f64, hi: f64| {
+    let mapped = |g: &dyn Fn(f64) -> Option<f64>,
+                  lo: f64,
+                  hi: f64,
+                  to_x: &dyn Fn(f64) -> f64| {
       const START_PANELS: usize = 8;
       let width = (hi - lo) / START_PANELS as f64;
       (0..START_PANELS)
@@ -21466,43 +21634,25 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
             max_points,
           )
         })
-        .or_else(|| adaptive_simpson(g, lo, hi, tolerance, max_recursion))
+        .or_else(|| {
+          adaptive_simpson_checked(g, lo, hi, tolerance, max_recursion)
+        })
+        .map(|outcome| accept(outcome, to_x))
     };
     if a_inf && b_inf {
       // (-∞, ∞): x = tan(t), dx = sec²(t) dt over (-π/2, π/2).
       let g = |t: f64| eval_at(t.tan()).map(|v| v / (t.cos() * t.cos()));
-      mapped(&g, -half_pi + eps, half_pi - eps)
+      mapped(&g, -half_pi + eps, half_pi - eps, &|t| t.tan())
     } else if a_inf {
       // (-∞, b): x = b - tan(t), t in (0, π/2).
       let g = |t: f64| eval_at(b - t.tan()).map(|v| v / (t.cos() * t.cos()));
-      mapped(&g, eps, half_pi - eps)
+      mapped(&g, eps, half_pi - eps, &|t| b - t.tan())
     } else if b_inf {
       // (a, ∞): x = a + tan(t), t in (0, π/2).
       let g = |t: f64| eval_at(a + t.tan()).map(|v| v / (t.cos() * t.cos()));
-      mapped(&g, eps, half_pi - eps)
+      mapped(&g, eps, half_pi - eps, &|t| a + t.tan())
     } else {
-      // Projecting across a complex branch cut creates interior kinks; the
-      // double-exponential rule is more robust for these component functions.
-      if (expr_contains_head(integrand, "Re")
-        || expr_contains_head(integrand, "Im"))
-        && let Some(value) = tanh_sinh(&eval_at, a, b, tolerance, max_points)
-      {
-        return Some(value);
-      }
-      gk11_panel(&eval_at, a, b, 0)
-        .and_then(|root| {
-          adaptive_gk11(
-            &eval_at,
-            &eval_offset,
-            vec![root],
-            &singular,
-            gk_tolerance,
-            max_recursion,
-            max_points,
-          )
-        })
-        .or_else(|| tanh_sinh(&eval_at, a, b, tolerance, max_points))
-        .or_else(|| adaptive_simpson(&eval_at, a, b, tolerance, max_recursion))
+      integrate_finite(a, b)
     }
   };
 
@@ -21519,7 +21669,385 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
     }
   }
-  Ok(Expr::Real(total))
+  finish(total)
+}
+
+/// A machine real as a message shows it: rounded to six significant digits,
+/// the way wolframscript's `$MessagePrePrint` prints numbers.
+fn message_real(x: f64) -> Expr {
+  if !x.is_finite() || x == 0.0 {
+    return Expr::Real(x);
+  }
+  Expr::Real(format!("{x:.5e}").parse().unwrap_or(x))
+}
+
+/// The phase `u(x)` (polynomial coefficients, index = degree) an integrand
+/// oscillates with: the argument of its `Sin`, `Cos` and `Sinc` factors, or
+/// the linear argument of a `BesselJ` or `BesselY`. Several linear phases
+/// whose frequencies are integer multiples of the lowest one share that
+/// one. `None` when the integrand does not oscillate, or does so in a way
+/// the half-period series cannot follow: a phase that is not a polynomial,
+/// incommensurate frequencies, or the periodic poles of `Tan` and its kin.
+fn oscillatory_phase(expr: &Expr, var: &str) -> Option<Vec<f64>> {
+  fn walk(e: &Expr, var: &str, phases: &mut Vec<Vec<f64>>) -> Option<()> {
+    let mentions =
+      |e: &Expr| crate::functions::polynomial_ast::expr_mentions_symbol(e, var);
+    // `E^(I u)` oscillates with phase `u` (a complex integrand reaches the
+    // quadrature as its `Re` and `Im` parts, `Re[E^(I x)/(1 + x^2)]`).
+    if let Some((base, exponent)) = crate::functions::graphics::as_power(e)
+      && matches!(base, Expr::Constant(c) if c == "E")
+      && mentions(exponent)
+      && let Ok(rotated) = crate::evaluator::evaluate_expr_to_expr(&call1(
+        "Expand",
+        call(
+          "Times",
+          vec![
+            Expr::Integer(-1),
+            Expr::Identifier("I".to_string()),
+            exponent.clone(),
+          ],
+        ),
+      ))
+      && let Some(coeffs) =
+        crate::functions::polynomial_ast::solve::inexact_poly_coeffs(
+          &rotated, var,
+        )
+    {
+      phases.push(coeffs);
+      return Some(());
+    }
+    if let Expr::FunctionCall { name, args } = e
+      && mentions(e)
+    {
+      let argument = match (name.as_str(), args.len()) {
+        ("Sin" | "Cos" | "Sinc", 1) => Some((&args[0], false)),
+        ("BesselJ" | "BesselY", 2) if !mentions(&args[0]) => {
+          Some((&args[1], true))
+        }
+        (
+          "BesselJ" | "BesselY" | "Tan" | "Cot" | "Sec" | "Csc" | "Sinh"
+          | "Cosh" | "Tanh",
+          _,
+        ) => return None,
+        _ => None,
+      };
+      if let Some((argument, linear_only)) = argument {
+        let expanded = crate::evaluator::evaluate_expr_to_expr(&call1(
+          "Expand",
+          argument.clone(),
+        ))
+        .ok()?;
+        let coeffs =
+          crate::functions::polynomial_ast::solve::inexact_poly_coeffs(
+            &expanded, var,
+          )?;
+        if linear_only && coeffs.len() != 2 {
+          return None;
+        }
+        phases.push(coeffs);
+        return Some(());
+      }
+    }
+    for child in crate::syntax::expr_children(e) {
+      walk(child, var, phases)?;
+    }
+    Some(())
+  }
+  let mut phases: Vec<Vec<f64>> = Vec::new();
+  walk(expr, var, &mut phases)?;
+  let first = phases.first()?.clone();
+  let same_up_to_constant = |a: &[f64], b: &[f64]| {
+    a.len() == b.len()
+      && [1.0, -1.0].iter().any(|sign| {
+        a.iter()
+          .zip(b)
+          .skip(1)
+          .all(|(x, y)| (x - sign * y).abs() <= 1e-12 * x.abs().max(y.abs()))
+      })
+  };
+  if phases.iter().all(|p| p == &first) {
+    return Some(first);
+  }
+  if phases.iter().all(|p| same_up_to_constant(p, &first)) {
+    let mut phase = first;
+    phase[0] = 0.0;
+    return Some(phase);
+  }
+  if phases.iter().any(|p| p.len() != 2) {
+    return None;
+  }
+  let base = phases
+    .iter()
+    .map(|p| p[1].abs())
+    .fold(f64::INFINITY, f64::min);
+  phases
+    .iter()
+    .all(|p| {
+      let ratio = p[1].abs() / base;
+      (ratio - ratio.round()).abs() <= 1e-9 * ratio
+    })
+    .then(|| vec![0.0, base])
+}
+
+fn horner(coeffs: &[f64], x: f64) -> f64 {
+  coeffs.iter().rev().fold(0.0, |acc, c| acc * x + c)
+}
+
+/// What [`oscillatory_half_line`] ended with. `reached` is the last point
+/// the series summed to.
+struct OscillatoryTail {
+  value: f64,
+  error: f64,
+  converged: bool,
+  bounded_divergent: bool,
+  reached: f64,
+}
+
+/// `∫_start^∞ f(y) dy` for an integrand oscillating with the polynomial
+/// phase `u(y)`. Past the last turning point of `u`, the points where `u`
+/// advances by π split the half-line into half-periods. `head` integrates
+/// from `start` to the first of them (it may hold an endpoint
+/// singularity); every following half-period is a smooth piece for
+/// Gauss–Kronrod. The partial sums of those pieces form an alternating (or,
+/// for a squared oscillation, logarithmically convergent) series whose
+/// limit Wynn's epsilon algorithm and Levin's u transformation extrapolate
+/// — QUADPACK's QAWF scheme, with the transformation that settles best
+/// chosen per call. Summing whole periods (pairs of pieces) is tried too: a
+/// `1/(2 + Sin[x])` factor alternates between two different sequences.
+fn oscillatory_half_line(
+  f: &dyn Fn(f64) -> Option<f64>,
+  phase: &[f64],
+  start: f64,
+  head: &dyn Fn(f64, f64) -> Option<f64>,
+  tol: f64,
+  max_depth: u32,
+) -> Option<OscillatoryTail> {
+  const MIN_TERMS: usize = 12;
+  const MAX_TERMS: usize = 400;
+  let pi = std::f64::consts::PI;
+  let sign = phase.last()?.signum();
+  // Past the Cauchy bound on the roots of u', the phase is monotone.
+  let derivative: Vec<f64> = phase
+    .iter()
+    .enumerate()
+    .skip(1)
+    .map(|(k, c)| k as f64 * c)
+    .collect();
+  let lead = *derivative.last()?;
+  let monotone_from = if derivative.len() > 1 {
+    1.0
+      + derivative[..derivative.len() - 1]
+        .iter()
+        .map(|d| (d / lead).abs())
+        .fold(0.0, f64::max)
+  } else {
+    f64::NEG_INFINITY
+  };
+  let u = |y: f64| sign * horner(phase, y);
+  let du = |y: f64| sign * horner(&derivative, y);
+  // The point past `from` where the oriented phase reaches `target`.
+  let phase_point = |target: f64, from: f64| -> Option<f64> {
+    let slope = du(from);
+    let mut step = if slope > 0.0 {
+      ((target - u(from)) / slope).max(f64::EPSILON * from.abs().max(1.0))
+    } else {
+      1.0
+    };
+    let mut lo = from;
+    let mut hi = from + step;
+    let mut tries = 0;
+    while u(hi) < target {
+      lo = hi;
+      step *= 2.0;
+      hi = lo + step;
+      tries += 1;
+      if tries > 200 || !hi.is_finite() {
+        return None;
+      }
+    }
+    for _ in 0..200 {
+      let mid = f64::midpoint(lo, hi);
+      if mid <= lo || mid >= hi {
+        break;
+      }
+      if u(mid) < target {
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+    Some(hi)
+  };
+
+  let from = start.max(monotone_from);
+  let mut cycle = (u(from) / pi).floor() + 1.0;
+  let mut y = phase_point(cycle * pi, from)?;
+  let mut sum = head(start, y)?;
+  let piece_tol = (tol * 1e-3).max(1e-14);
+  let mut terms: Vec<f64> = Vec::new();
+  let mut sums: Vec<f64> = Vec::new();
+  // Per transformation: its successive estimates.
+  let mut histories: [Vec<f64>; 4] = Default::default();
+  let mut best: Option<(f64, f64)> = None;
+  while terms.len() < MAX_TERMS {
+    cycle += 1.0;
+    let next = phase_point(cycle * pi, y)?;
+    let piece = gk11_panel(&f, y, next, 0).and_then(|root| {
+      adaptive_gk11(
+        &f,
+        &|endpoint: f64, offset: f64| f(endpoint + offset),
+        vec![root],
+        &|_| false,
+        piece_tol,
+        max_depth,
+        None,
+      )
+    })?;
+    y = next;
+    sum += piece.value;
+    terms.push(piece.value);
+    sums.push(sum);
+    if terms.len() < MIN_TERMS {
+      continue;
+    }
+    let whole_periods = terms.len().is_multiple_of(2);
+    let (period_terms, period_sums): (Vec<f64>, Vec<f64>) = if whole_periods {
+      terms
+        .chunks(2)
+        .zip(sums.iter().skip(1).step_by(2))
+        .map(|(pair, s)| (pair[0] + pair[1], *s))
+        .unzip()
+    } else {
+      (Vec::new(), Vec::new())
+    };
+    let estimates = [
+      wynn_epsilon(&sums),
+      levin_u(&sums, &terms),
+      whole_periods.then(|| wynn_epsilon(&period_sums)).flatten(),
+      whole_periods
+        .then(|| levin_u(&period_sums, &period_terms))
+        .flatten(),
+    ];
+    best = None;
+    for (i, (history, estimate)) in
+      histories.iter_mut().zip(estimates).enumerate()
+    {
+      // The whole-period transformations only move on even counts; one
+      // that breaks down starts its history afresh.
+      if i < 2 || whole_periods {
+        match estimate {
+          Some(estimate) => history.push(estimate),
+          None => history.clear(),
+        }
+      }
+      if let [.., e3, e2, e1] = history.as_slice() {
+        let error = (e1 - e2).abs().max((e1 - e3).abs());
+        if error.is_finite()
+          && best.is_none_or(|(_, best_error)| error < best_error)
+        {
+          best = Some((*e1, error));
+        }
+      }
+    }
+    if let Some((value, error)) = best
+      && error <= 1e-2 * tol * value.abs().max(1.0)
+    {
+      break;
+    }
+  }
+  let (value, error) = best?;
+
+  // A series whose pieces do not shrink has no sum; one whose pieces
+  // alternate in sign still has an Abel mean, which is what extrapolating
+  // it gives (`∫_0^∞ Sin[x] dx` → 1).
+  let n = terms.len();
+  let mean_size = |range: std::ops::Range<usize>| {
+    let len = range.len() as f64;
+    terms[range].iter().map(|t| t.abs()).sum::<f64>() / len
+  };
+  let decaying = mean_size(3 * n / 4..n) < 0.9 * mean_size(n / 4..n / 2);
+  let bounded_divergent = !decaying;
+  if bounded_divergent {
+    let alternating = terms[n / 2..]
+      .windows(2)
+      .filter(|w| w[0] * w[1] < 0.0)
+      .count();
+    if 5 * alternating < 4 * (n - n / 2 - 1) {
+      return None;
+    }
+  }
+  Some(OscillatoryTail {
+    value,
+    error,
+    converged: bounded_divergent || error <= tol * value.abs().max(1.0),
+    bounded_divergent,
+    reached: y,
+  })
+}
+
+/// Wynn's epsilon algorithm: the last entry of the highest even column of
+/// the epsilon table built from the partial sums `sums` (at most their last
+/// 60, beyond which the table only amplifies roundoff).
+fn wynn_epsilon(sums: &[f64]) -> Option<f64> {
+  let s = &sums[sums.len().saturating_sub(60)..];
+  let mut best = *s.last()?;
+  let mut previous = vec![0.0; s.len() + 1];
+  let mut current = s.to_vec();
+  let mut column = 0;
+  while current.len() > 1 {
+    let mut next = Vec::with_capacity(current.len() - 1);
+    for i in 0..current.len() - 1 {
+      let difference = current[i + 1] - current[i];
+      // Two equal entries: an even column has reached the limit; an odd one
+      // cannot be continued.
+      if difference.abs()
+        <= 4.0 * f64::EPSILON * current[i].abs().max(current[i + 1].abs())
+      {
+        return Some(if column % 2 == 0 {
+          current[i + 1]
+        } else {
+          best
+        });
+      }
+      next.push(previous[i + 1] + 1.0 / difference);
+    }
+    column += 1;
+    if column % 2 == 0 {
+      best = *next.last()?;
+    }
+    previous = current;
+    current = next;
+  }
+  best.is_finite().then_some(best)
+}
+
+/// Levin's u transformation of the partial sums `sums` of the series with
+/// terms `terms`, on (at most) the last 17 of them.
+fn levin_u(sums: &[f64], terms: &[f64]) -> Option<f64> {
+  let len = sums.len();
+  if len < 2 || terms.len() != len {
+    return None;
+  }
+  let k = (len - 1).min(16);
+  let n = len - 1 - k;
+  let (mut numerator, mut denominator) = (0.0, 0.0);
+  let mut binomial = 1.0;
+  for j in 0..=k {
+    let index = n + j;
+    let omega = (index as f64 + 1.0) * terms[index];
+    if omega == 0.0 || !omega.is_finite() {
+      return None;
+    }
+    let weight = binomial
+      * ((index as f64 + 1.0) / ((n + k) as f64 + 1.0)).powi(k as i32 - 1)
+      / omega;
+    let weight = if j % 2 == 0 { weight } else { -weight };
+    numerator += weight * sums[index];
+    denominator += weight;
+    binomial *= (k - j) as f64 / (j + 1) as f64;
+  }
+  let value = numerator / denominator;
+  value.is_finite().then_some(value)
 }
 
 /// Numerically integrates `integrand` (a function of `var_name`) along the
@@ -22363,6 +22891,36 @@ fn gk11_panel(
   })
 }
 
+/// What a global adaptive quadrature ended with: its estimate, the summed
+/// error estimate of its panels, and whether that error met the tolerance.
+/// When it did not (the evaluation budget ran out first), `worst` is the
+/// middle of the panel with the largest error and `depth` the deepest
+/// bisection reached — what `NIntegrate::ncvb` reports.
+#[derive(Clone, Copy, Debug)]
+struct GkOutcome {
+  value: f64,
+  error: f64,
+  converged: bool,
+  worst: f64,
+  depth: u32,
+}
+
+impl GkOutcome {
+  fn of(panels: &[QuadraturePanel], converged: bool) -> Self {
+    let worst = panels
+      .iter()
+      .max_by(|a, b| a.error.total_cmp(&b.error))
+      .map_or(f64::NAN, |p| f64::midpoint(p.a, p.b));
+    GkOutcome {
+      value: panels.iter().map(|p| p.value).sum(),
+      error: panels.iter().map(|p| p.error).sum(),
+      converged,
+      worst,
+      depth: panels.iter().map(|p| p.depth).max().unwrap_or(0),
+    }
+  }
+}
+
 /// Refine the interval with the largest error first, evaluating both
 /// children before choosing the next interval. This avoids concentrating
 /// evaluations at the endpoints of already-converged smooth intervals.
@@ -22374,7 +22932,7 @@ fn adaptive_gk11(
   tol: f64,
   max_depth: u32,
   max_points: Option<u32>,
-) -> Option<f64> {
+) -> Option<GkOutcome> {
   struct Budget {
     taken: u32,
     used: std::cell::Cell<u32>,
@@ -22403,10 +22961,10 @@ fn adaptive_gk11(
     let value: f64 = panels.iter().map(|p| p.value).sum();
     let error: f64 = panels.iter().map(|p| p.error).sum();
     if error <= tol * (1.0 + value.abs()) {
-      return Some(value);
+      return Some(GkOutcome::of(&panels, true));
     }
     if budget.used.get() + 22 > cap {
-      return Some(value);
+      return Some(GkOutcome::of(&panels, false));
     }
     let i = panels
       .iter()
@@ -22442,7 +23000,12 @@ fn adaptive_gk11(
       p.error = 0.0;
       panels.push(p);
       if evaluations == 0 || budget.used.get() >= cap {
-        return Some(panels.iter().map(|p| p.value).sum());
+        let error: f64 = panels.iter().map(|p| p.error).sum();
+        let value: f64 = panels.iter().map(|p| p.value).sum();
+        return Some(GkOutcome::of(
+          &panels,
+          error <= tol * (1.0 + value.abs()),
+        ));
       }
       continue;
     }
@@ -22533,6 +23096,19 @@ fn adaptive_simpson(
   tol: f64,
   max_depth: u32,
 ) -> Option<f64> {
+  adaptive_simpson_checked(f, a, b, tol, max_depth).map(|o| o.value)
+}
+
+/// [`adaptive_simpson`], also reporting whether every leaf met its share of
+/// the tolerance. A leaf cut off by the depth limit or the node budget adds
+/// its Richardson error to the outcome's error and marks it unconverged.
+fn adaptive_simpson_checked(
+  f: &dyn Fn(f64) -> Option<f64>,
+  a: f64,
+  b: f64,
+  tol: f64,
+  max_depth: u32,
+) -> Option<GkOutcome> {
   let fa = f(a)?;
   let fb = f(b)?;
   let m = f64::midpoint(a, b);
@@ -22552,10 +23128,28 @@ fn adaptive_simpson(
   // fresh 10,000 every time, so a nested/iterated NIntegrate can't multiply
   // this cap once per dimension; give back whatever this call didn't spend.
   let budget = std::cell::Cell::new(nintegrate_budget_take(10_000));
-  let result =
-    adaptive_simpson_rec(f, a, b, tol, whole, fa, fm, fb, max_depth, &budget);
+  let cut_off = std::cell::Cell::new(None::<(f64, f64)>);
+  let result = adaptive_simpson_rec(
+    f, a, b, tol, whole, fa, fm, fb, max_depth, &budget, &cut_off,
+  );
   nintegrate_budget_return(budget.get());
-  result
+  let value = result?;
+  Some(match cut_off.get() {
+    None => GkOutcome {
+      value,
+      error: 0.0,
+      converged: true,
+      worst: f64::NAN,
+      depth: 0,
+    },
+    Some((error, worst)) => GkOutcome {
+      value,
+      error,
+      converged: false,
+      worst,
+      depth: max_depth,
+    },
+  })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -22570,6 +23164,7 @@ fn adaptive_simpson_rec(
   fb: f64,
   depth: u32,
   budget: &std::cell::Cell<u64>,
+  cut_off: &std::cell::Cell<Option<(f64, f64)>>,
 ) -> Option<f64> {
   let m = f64::midpoint(a, b);
   let m1 = f64::midpoint(a, m);
@@ -22586,6 +23181,15 @@ fn adaptive_simpson_rec(
   // budget is exhausted (the latter bounds wall-clock for non-converging
   // integrands).
   if depth == 0 || error.abs() < tol || budget.get() == 0 {
+    if error.abs() >= tol {
+      // Cut off unconverged: accumulate the error, remembering where the
+      // first such leaf sits.
+      let (sum, worst) = match cut_off.get() {
+        Some((sum, worst)) => (sum + error.abs(), worst),
+        None => (error.abs(), m),
+      };
+      cut_off.set(Some((sum, worst)));
+    }
     Some(refined + error)
   } else {
     budget.set(budget.get() - 1);
@@ -22600,6 +23204,7 @@ fn adaptive_simpson_rec(
       fm,
       depth - 1,
       budget,
+      cut_off,
     )?;
     let right_result = adaptive_simpson_rec(
       f,
@@ -22612,6 +23217,7 @@ fn adaptive_simpson_rec(
       fb,
       depth - 1,
       budget,
+      cut_off,
     )?;
     Some(left_result + right_result)
   }

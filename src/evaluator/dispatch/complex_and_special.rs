@@ -516,51 +516,33 @@ pub fn dispatch_complex_and_special(
       return Some(Ok(args[0].clone()));
     }
 
-    // TimeConstrained[body, t] / TimeConstrained[body, t, fallback]
-    // Woxi cannot interrupt a running evaluation, but we can still
-    // detect an after-the-fact overshoot: evaluate the body, then
-    // compare the wall-clock duration to the requested limit. If the
-    // body overshot, return the supplied fallback (3-arg form) or the
-    // sentinel symbol `$Aborted`. Returning the sentinel rather than
-    // raising the global Abort signal keeps subsequent CompoundExpression
-    // elements alive — wolframscript continues evaluating after a
-    // single TimeConstrained timeout.
-    //
-    // Additional heuristic for `Integrate[…];` bodies that finish under
-    // the limit only because Woxi already gave up (the result expression
-    // contains an unevaluated `Integrate[…]` call): treat the give-up
-    // as a timeout so a chained `TimeConstrained[Integrate[…], t,
-    // fallback]` returns the supplied fallback. wolframscript reaches
-    // the fallback by actually exhausting the budget; we'd otherwise
-    // return whatever the `;`-discarded body left behind.
     // MemoryConstrained[body, b] / MemoryConstrained[body, b, fallback]
-    // Woxi cannot intercept allocations as they happen, so we evaluate
-    // the body (HoldFirst) and then compare the result's ByteCount to
-    // the requested budget. On overshoot, return $Aborted (2-arg form)
-    // or the supplied fallback.
+    // evaluates `body`, aborting it once it has allocated more than `b`
+    // bytes beyond what was in use when it started; the result is then
+    // $Aborted, or the evaluated fallback. Only `body` and `fallback` stay
+    // held: the budget is evaluated first.
     "MemoryConstrained" if args.len() == 2 || args.len() == 3 => {
-      let limit = match &args[1] {
-        Expr::Real(f) => Some(*f as i128),
-        Expr::Integer(n) => Some(*n),
+      let limit = match crate::evaluator::evaluate_expr_to_expr(&args[1]) {
+        Ok(v) => v,
+        Err(e) => return Some(Err(e)),
+      };
+      let budget = match &limit {
+        Expr::Integer(n) if *n > 0 => i64::try_from(*n).ok(),
+        e if is_positive_infinity(e) => Some(i64::MAX),
         _ => None,
       };
-      let result = crate::evaluator::evaluate_expr_to_expr(&args[0]);
-      let exceeded = match (&result, limit) {
-        (Ok(r), Some(limit)) => {
-          let bc = crate::functions::predicate_ast::byte_count_ast(
-            std::slice::from_ref(r),
-          );
-          matches!(bc, Ok(Expr::Integer(n)) if n > limit)
-        }
-        _ => false,
+      let Some(budget) = budget else {
+        crate::emit_message(&format!(
+          "MemoryConstrained::ipnfm: Positive machine-sized integer or \
+           Infinity expected at position 2 in {}.",
+          expr_to_output(&unevaluated("MemoryConstrained", args))
+        ));
+        return Some(Ok(unevaluated("MemoryConstrained", args)));
       };
-      if exceeded {
-        if args.len() == 3 {
-          return Some(crate::evaluator::evaluate_expr_to_expr(&args[2]));
-        }
-        return Some(Ok(id_expr("$Aborted")));
-      }
-      return Some(result);
+      let (result, fired) = crate::evaluator::with_memory_limit(budget, || {
+        crate::evaluator::evaluate_expr_to_expr(&args[0])
+      });
+      return Some(constrained_result(result, fired, args.get(2)));
     }
     // Monitor[expr, mon] evaluates `expr` and returns it; the monitored
     // display is a front-end affair. Without one, wolframscript says so; a
@@ -600,46 +582,43 @@ pub fn dispatch_complex_and_special(
       );
       return Some(Ok(id_expr("$Failed")));
     }
+    // TimeConstrained[body, t] / TimeConstrained[body, t, fallback]
+    // evaluates `body`, aborting it once `t` seconds have passed; the
+    // result is then $Aborted, or the evaluated fallback. Only `body` and
+    // `fallback` stay held: the time limit is evaluated first.
     "TimeConstrained" if args.len() == 2 || args.len() == 3 => {
-      let limit_secs = match &args[1] {
-        Expr::Real(f) => Some(*f),
-        Expr::Integer(n) => Some(*n as f64),
-        _ => None,
+      let limit = match crate::evaluator::evaluate_expr_to_expr(&args[1]) {
+        Ok(v) => v,
+        Err(e) => return Some(Err(e)),
       };
-      let start = web_time::Instant::now();
-      let (result, fired) =
-        crate::evaluator::with_time_limit(limit_secs, || {
-          crate::evaluator::evaluate_expr_to_expr(&args[0])
-        });
-      if fired {
-        // The limit interrupted a Pause. A CheckAbort that absorbed the
-        // abort (PropagateAborts -> False) lets the body finish normally.
-        if matches!(result, Err(InterpreterError::Abort))
-          && crate::evaluator::timeout_abort_active(true)
-        {
-          if args.len() == 3 {
-            return Some(crate::evaluator::evaluate_expr_to_expr(&args[2]));
-          }
-          return Some(Ok(id_expr("$Aborted")));
-        }
-        return Some(result);
+      let secs = if is_positive_infinity(&limit) {
+        Some(f64::INFINITY)
+      } else {
+        crate::functions::math_ast::try_eval_to_f64(&limit)
+          .filter(|t| !t.is_nan())
+      };
+      let Some(secs) = secs else {
+        crate::emit_message(&format!(
+          "TimeConstrained::timspc: {} is not a valid time specification.",
+          expr_to_output(&limit)
+        ));
+        return Some(Ok(unevaluated("TimeConstrained", args)));
+      };
+      if secs <= 0.0 {
+        // The time is up before the body starts.
+        return Some(constrained_result(
+          Err(InterpreterError::Abort),
+          true,
+          args.get(2),
+        ));
       }
-      let elapsed = start.elapsed().as_secs_f64();
-      let mut overshot = matches!(limit_secs, Some(limit) if elapsed > limit);
-      if !overshot && contains_unevaluated_integrate(&args[0]) {
-        // Body had an `Integrate[…]` that Woxi couldn't simplify.
-        // Treat as a timeout so case 4528's chained TimeConstrained
-        // hits its fallback instead of returning the body's discarded
-        // (`;`-stripped) value.
-        overshot = true;
+      if secs == f64::INFINITY {
+        return Some(crate::evaluator::evaluate_expr_to_expr(&args[0]));
       }
-      if overshot {
-        if args.len() == 3 {
-          return Some(crate::evaluator::evaluate_expr_to_expr(&args[2]));
-        }
-        return Some(Ok(id_expr("$Aborted")));
-      }
-      return Some(result);
+      let (result, fired) = crate::evaluator::with_time_limit(secs, || {
+        crate::evaluator::evaluate_expr_to_expr(&args[0])
+      });
+      return Some(constrained_result(result, fired, args.get(2)));
     }
     // Information[symbol] or Information[symbol, LongForm -> True]
     // `?symbol` parses as Information[Unevaluated[symbol], LongForm -> False]
@@ -1543,11 +1522,7 @@ pub fn dispatch_complex_and_special(
         && crate::functions::mesh_region::is_mesh_region(&args[0]) =>
     {
       return Some(Ok(
-        crate::functions::mesh_region::parse_mesh(&args[0])
-          .as_ref()
-          .and_then(|mesh| {
-            crate::functions::mesh_region::mesh_member(mesh, &args[1])
-          })
+        crate::functions::mesh_region::mesh_region_member(&args[0], &args[1])
           .unwrap_or_else(|| unevaluated(name, args)),
       ));
     }
@@ -3325,6 +3300,81 @@ fn row_box(row: Vec<Expr>) -> Expr {
   call1("RowBox", Expr::List(row.into()))
 }
 
+/// An exponent that is a quotient is written inline in StandardForm, as
+/// wolframscript does: `x^(3/2)` boxes as `SuperscriptBox["x",
+/// RowBox[{"3", "/", "2"}]]` rather than a stacked `FractionBox`, and
+/// `x^(-a/b)` keeps its sign before the inline quotient. A numerator that
+/// is a sum, or a denominator that is a sum or a product, is parenthesized
+/// so the flat quotient reads as the stacked one did.
+fn inline_exponent_quotient(exp: Expr) -> Expr {
+  /// Whether `operand` of an inline `/` needs parentheses: a sum always;
+  /// a product only in the denominator, where `a/b c` would read as
+  /// `(a/b) c`.
+  fn needs_parens(operand: &Expr, denominator: bool) -> bool {
+    let Expr::FunctionCall { name, args } = operand else {
+      return false;
+    };
+    if name != "RowBox" {
+      return false;
+    }
+    let Some(Expr::List(items)) = args.first() else {
+      return false;
+    };
+    let token = |i: usize| match items.get(i) {
+      Some(Expr::String(s)) => Some(s.as_str()),
+      _ => None,
+    };
+    // Already bracketed (`(…)`) or a call (`f[…]`).
+    if token(0) == Some("(") || token(1) == Some("[") {
+      return false;
+    }
+    let has_token = |skip: usize, ops: &[&str]| {
+      items
+        .iter()
+        .skip(skip)
+        .any(|it| matches!(it, Expr::String(s) if ops.contains(&s.as_str())))
+    };
+    // A lone leading sign (`-a`) is not a sum, but it is a product
+    // (`-1 a`) in the denominator.
+    has_token(1, &["+", "-"]) || (denominator && has_token(0, &[" ", "*", "-"]))
+  }
+  match exp {
+    Expr::FunctionCall { ref name, ref args }
+      if name == "FractionBox" && args.len() == 2 =>
+    {
+      let num = if needs_parens(&args[0], false) {
+        paren_box(args[0].clone())
+      } else {
+        args[0].clone()
+      };
+      let den = if needs_parens(&args[1], true) {
+        paren_box(args[1].clone())
+      } else {
+        args[1].clone()
+      };
+      row_box(vec![num, str_expr("/"), den])
+    }
+    // `RowBox[{"-", FractionBox[a, b]}]` (the boxes of `-a/b`).
+    Expr::FunctionCall { ref name, ref args } if name == "RowBox" => {
+      match args.first() {
+        Some(Expr::List(items))
+          if items.len() == 2
+            && matches!(&items[0], Expr::String(s) if s == "-")
+            && matches!(&items[1], Expr::FunctionCall { name, .. }
+              if name == "FractionBox") =>
+        {
+          row_box(vec![
+            items[0].clone(),
+            inline_exponent_quotient(items[1].clone()),
+          ])
+        }
+        _ => exp,
+      }
+    }
+    _ => exp,
+  }
+}
+
 /// Wrap a box form in parentheses: RowBox[{"(", inner, ")"}].
 fn paren_box(inner: Expr) -> Expr {
   let row = vec![str_expr("("), inner, str_expr(")")];
@@ -4088,7 +4138,26 @@ fn number_display_form_box(name: &str, args: &[Expr]) -> Option<Expr> {
     ));
   }
   if let Expr::List(items) = first {
-    let inner_boxes = number_display_list_boxes(items, &parts_for)?;
+    // Each element is set the way the form sets that number on its own,
+    // display options (`ExponentFunction`, `NumberPadding`, …) included.
+    let elem_box = |v: &Expr| -> Option<Expr> {
+      if let Some((mantissa, exp)) = parts_for(v) {
+        return Some(number_display_inner_box(
+          scientific_value_box(&mantissa, exp),
+          v,
+        ));
+      }
+      let mut probe = vec![v.clone()];
+      probe.extend(args[1..].iter().cloned());
+      match &option_number_form_box(name, &probe)? {
+        Expr::FunctionCall {
+          name: tag,
+          args: inner,
+        } if tag == "TagBox" && !inner.is_empty() => Some(inner[0].clone()),
+        _ => None,
+      }
+    };
+    let inner_boxes = number_display_list_boxes(items, &elem_box)?;
     return Some(wrap_list_number_display_box(inner_boxes, name, &args[1..]));
   }
   // An exact rational is left as it is by the number-display forms
@@ -4249,21 +4318,15 @@ fn symbolic_number_display_box(name: &str, args: &[Expr]) -> Option<Expr> {
 /// through the number form like a flat list does.
 fn number_display_list_boxes(
   items: &[Expr],
-  parts_for: &dyn Fn(&Expr) -> Option<(String, Option<i64>)>,
+  elem_box: &dyn Fn(&Expr) -> Option<Expr>,
 ) -> Option<Vec<Expr>> {
   items
     .iter()
     .map(|v| {
       if let Expr::List(sub) = v {
-        return Some(braced_row_box(number_display_list_boxes(
-          sub, parts_for,
-        )?));
+        return Some(braced_row_box(number_display_list_boxes(sub, elem_box)?));
       }
-      let (mantissa, exp) = parts_for(v)?;
-      Some(number_display_inner_box(
-        scientific_value_box(&mantissa, exp),
-        v,
-      ))
+      elem_box(v)
     })
     .collect()
 }
@@ -5331,7 +5394,10 @@ pub fn expr_to_box_form(expr: &Expr) -> Expr {
       } else {
         boxed
       };
-      let script_box = vec![base_box, expr_to_box_form(&args[1])];
+      let script_box = vec![
+        base_box,
+        inline_exponent_quotient(expr_to_box_form(&args[1])),
+      ];
       call("SuperscriptBox", script_box)
     }
     // The transpose and Hermitian adjoint are postfix marks in StandardForm:
@@ -7312,13 +7378,22 @@ fn tf_times(expr: &Expr) -> Expr {
   } = product;
   // A literal `1` factor is no factor at all: `a/b 1/c` sets as `a/(b c)`.
   numerators.retain(|f| !matches!(f, Expr::Integer(1)));
+  // A minus in front of a product led (in canonical order) by a sum
+  // negates the whole parenthesized product, as in StandardForm:
+  // `-(x - 4) (x - 1)^2` is set as `-((x - 4) (x - 1)²)`, since `-(x - 4)`
+  // alone would read as the negated first factor.
+  let negates_whole = negative
+    && denominators.is_empty()
+    && numerators.len() > 1
+    && tf_is_additive(&numerators[0]);
   let lead = tf_order_factors_tracking(&mut numerators);
   tf_order_factors(&mut denominators);
   // The minus of a product is written on the factor that leads it in
   // canonical order. When the letter order moves that factor back, it
   // takes its minus along in parentheses: `-x f[1]` is `f(1) (-x)`.
   let minus_at =
-    (negative && denominators.is_empty() && lead > 0).then_some(lead);
+    (negative && !negates_whole && denominators.is_empty() && lead > 0)
+      .then_some(lead);
   let row_of = |parts: &[Expr], minus_at: Option<usize>| -> Expr {
     // A lone factor is set as it is: `a/(b c)` has `b c` under the bar.
     if let [only] = parts {
@@ -7361,6 +7436,9 @@ fn tf_times(expr: &Expr) -> Expr {
   };
   if !negative || minus_at.is_some() {
     return body;
+  }
+  if negates_whole {
+    return tf_row(vec![tf_string("-"), tf_parens(body)]);
   }
   // The minus of a product of several factors goes on the first one:
   // `-2 x` is `RowBox[{RowBox[{"-", "2"}], " ", "x"}]`; a lone factor or a
@@ -7688,7 +7766,9 @@ fn tf_sort_by_degree(terms: &mut [(bool, Expr)]) {
         && keyed[j].0.1.total_cmp(&keyed[i].0.1).is_eq()
     });
     if tied && !keyed[i].0.0 {
-      keyed[i].1 = Some(tf(&tf_without_numeric_coefficient(&keyed[i].2.1)));
+      keyed[i].1 = Some(tf_numerals_as_numbers(&tf(
+        &tf_without_numeric_coefficient(&keyed[i].2.1),
+      )));
     }
   }
   keyed.sort_by(|(ka, ba, _), (kb, bb, _)| {
@@ -7706,6 +7786,27 @@ fn tf_sort_by_degree(terms: &mut [(bool, Expr)]) {
   let negative = |(neg, t): &(bool, Expr)| *neg != negated_term(t).is_some();
   if terms.len() == 2 && negative(&terms[0]) && !negative(&terms[1]) {
     terms.swap(0, 1);
+  }
+}
+
+/// A box with each string of digits in it read as the integer it shows,
+/// so terms that tie on their power go by the value of a numeral in them
+/// rather than its text: `t₈ + t₅₇ + t₂₃₉`, not `t₂₃₉ + t₅₇ + t₈`.
+fn tf_numerals_as_numbers(b: &Expr) -> Expr {
+  match b {
+    Expr::String(s)
+      if !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit()) =>
+    {
+      s.parse::<i128>().map_or_else(|_| b.clone(), Expr::Integer)
+    }
+    Expr::FunctionCall { name, args } => Expr::FunctionCall {
+      name: name.clone(),
+      args: args.iter().map(tf_numerals_as_numbers).collect(),
+    },
+    Expr::List(items) => {
+      Expr::List(items.iter().map(tf_numerals_as_numbers).collect())
+    }
+    other => other.clone(),
   }
 }
 
@@ -9394,15 +9495,33 @@ fn tf_call(name: &str, args: &[Expr]) -> Expr {
     }
     // `Grid[{{a, b}, {c, d}}]` lays its items out in rows and columns, each
     // typeset in place (a string item contributes its text), instead of
-    // printing the call around a parenthesized matrix.
+    // printing the call around a parenthesized matrix. Options after the
+    // rows (`Grid[{…}, ItemSize -> {{8, 4}, Automatic}]`) style the grid
+    // rather than being printed: `ItemSize` becomes the box's
+    // `GridBoxItemSize`, which sets the columns' minimum widths.
     "Grid"
       if !TF_BOX_TEXT.get()
-        && args.len() == 1
-        && matches!(args.first(), Some(Expr::List(_))) =>
+        && matches!(args.first(), Some(Expr::List(_)))
+        && args[1..].iter().all(|o| {
+          matches!(o, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+        }) =>
     {
       let Some(Expr::List(rows)) = args.first() else {
         unreachable!("guarded by the match arm")
       };
+      let item_size = args[1..].iter().rev().find_map(|o| match o {
+        Expr::Rule {
+          pattern,
+          replacement,
+        }
+        | Expr::RuleDelayed {
+          pattern,
+          replacement,
+        } if matches!(pattern.as_ref(), Expr::Identifier(k) if k == "ItemSize") => {
+          Some(replacement.as_ref())
+        }
+        _ => None,
+      });
       let rows: Vec<Expr> = rows
         .iter()
         .map(|row| match row {
@@ -9412,7 +9531,33 @@ fn tf_call(name: &str, args: &[Expr]) -> Expr {
           other => Expr::List(vec![tf_display(other)].into()),
         })
         .collect();
-      tf_box("GridBox", vec![Expr::List(rows.into())])
+      let mut grid = vec![Expr::List(rows.into())];
+      if let Some(size) = item_size {
+        // A single size applies to every column and row (`{{s}}` cycles
+        // it); `{w, h}` gives the columns' and the rows' sizes, each a
+        // list of successive sizes or one size for all.
+        let all = |s: &Expr| match s {
+          Expr::List(_) => s.clone(),
+          other => {
+            Expr::List(vec![Expr::List(vec![other.clone()].into())].into())
+          }
+        };
+        let (cols, rows) = match size {
+          Expr::List(dims) if dims.len() == 2 => (all(&dims[0]), all(&dims[1])),
+          other => (all(other), all(other)),
+        };
+        let rule = |k: &str, v: Expr| Expr::Rule {
+          pattern: Box::new(str_expr(k)),
+          replacement: Box::new(v),
+        };
+        grid.push(Expr::Rule {
+          pattern: Box::new(Expr::Identifier("GridBoxItemSize".into())),
+          replacement: Box::new(Expr::List(
+            vec![rule("Columns", cols), rule("Rows", rows)].into(),
+          )),
+        });
+      }
+      tf_box("GridBox", grid)
     }
     // `Infix`, `Prefix` and `Postfix` lay out as in StandardForm, their
     // parts in TraditionalForm boxes.
@@ -20146,25 +20291,35 @@ fn expr_contains_imag(expr: &Expr) -> bool {
   }
 }
 
-/// `true` if `expr` contains an `Integrate[…]` call anywhere in its
-/// structure. Used by `TimeConstrained` to detect the case where an
-/// integration in the body short-circuits because Woxi gave up rather
-/// than because it succeeded — wolframscript would actually exhaust the
-/// time budget in that scenario, so we treat it as a timeout.
-fn contains_unevaluated_integrate(expr: &Expr) -> bool {
+/// The result of a `TimeConstrained` / `MemoryConstrained` call whose own
+/// limit `fired` (or not) during the evaluation that gave `result`: the
+/// limit's abort becomes `fallback` (evaluated) or `$Aborted`. A `CheckAbort`
+/// that absorbed the abort (`PropagateAborts -> False`) lets the body finish
+/// normally; any other abort, including one of an enclosing limit, unwinds.
+fn constrained_result(
+  result: Result<Expr, InterpreterError>,
+  fired: bool,
+  fallback: Option<&Expr>,
+) -> Result<Expr, InterpreterError> {
+  if !(fired && matches!(result, Err(InterpreterError::Abort))) {
+    return result;
+  }
+  crate::evaluator::finish_limit_abort();
+  match fallback {
+    Some(f) => crate::evaluator::evaluate_expr_to_expr(f),
+    None => Ok(id_expr("$Aborted")),
+  }
+}
+
+/// `Infinity`, also written `DirectedInfinity[1]`.
+fn is_positive_infinity(expr: &Expr) -> bool {
   match expr {
+    Expr::Identifier(name) => name == "Infinity",
     Expr::FunctionCall { name, args } => {
-      name == "Integrate" || args.iter().any(contains_unevaluated_integrate)
+      name == "DirectedInfinity"
+        && args.len() == 1
+        && matches!(args[0], Expr::Integer(1))
     }
-    Expr::CompoundExpr(items) => {
-      items.iter().any(contains_unevaluated_integrate)
-    }
-    Expr::List(items) => items.iter().any(contains_unevaluated_integrate),
-    Expr::BinaryOp { left, right, .. } => {
-      contains_unevaluated_integrate(left)
-        || contains_unevaluated_integrate(right)
-    }
-    Expr::UnaryOp { operand, .. } => contains_unevaluated_integrate(operand),
     _ => false,
   }
 }
