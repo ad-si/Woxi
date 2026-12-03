@@ -1019,9 +1019,9 @@ fn line_draw_bounds(
 }
 
 /// Whether the face `v` (projected to `projected`) hides part of the edge
-/// `seg` (projected to `screen`): it lies in front of both of its ends,
-/// and the edge runs more than `margin` inside the face on screen
-/// somewhere along its length, not just along its rim.
+/// `seg` (projected to `screen`): it lies in front of one of its ends
+/// and not behind the other, and the edge runs more than `margin` inside
+/// the face on screen somewhere along its length, not just along its rim.
 fn face_hides_edge(
   v: &[Point3D; 3],
   projected: &[(f64, f64); 3],
@@ -1040,11 +1040,16 @@ fn face_hides_edge(
       v_len([a.x - b.x, a.y - b.y, a.z - b.z])
     })
     .fold(0.0, f64::max);
-  let behind = |m: Point3D| {
-    v_dot(n, [m.x - v[0].x, m.y - v[0].y, m.z - v[0].z])
-      < -1e-2 * size.max(1e-300)
-  };
-  if !(behind(seg[0]) && behind(seg[1])) {
+  let depth = |m: Point3D| v_dot(n, [m.x - v[0].x, m.y - v[0].y, m.z - v[0].z]);
+  let (d0, d1) = (depth(seg[0]), depth(seg[1]));
+  // The edge lies behind the face wherever it runs inside it on screen
+  // when one end lies clearly behind the face's plane and the other one
+  // no nearer than that plane: an end can sit on the plane, as a hidden
+  // edge ending in a corner of the face in front of it does (a solid
+  // packed among others, the edge running on behind the face from the
+  // corner they share).
+  let size = size.max(1e-300);
+  if d0.max(d1) > 1e-6 * size || d0.min(d1) >= -1e-2 * size {
     return false;
   }
   let t = projected;
@@ -32067,6 +32072,44 @@ mod painter_order_tests {
       verts.iter().map(|v| flat_triangle(*v, &camera)).collect();
     let slots = outline_draw_slots(&verts, &tris, &[seg], &[0], &camera, 0.0);
     assert_eq!(slots[0], (3, usize::MAX));
+  }
+
+  /// A hidden outline edge ending in a corner of a face in front of it
+  /// (solids packed together, the edge running on behind a face of the
+  /// next solid from the corner they share) stays under that face, though
+  /// its end lies on the face's plane: it showed as a stub over the face.
+  #[test]
+  fn hidden_edge_stays_under_a_face_in_front_from_a_shared_corner() {
+    // Looking straight down the z axis: screen position is (x, y), and a
+    // larger z is nearer.
+    let camera = Camera {
+      azimuth: 0.0,
+      elevation: std::f64::consts::FRAC_PI_2,
+      perspective: None,
+      ..Camera::default()
+    };
+    let p = |x: f64, y: f64, z: f64| Point3D { x, y, z };
+    let seg = [p(0.0, 0.0, 0.0), p(10.0, 0.0, 0.0)];
+    let slots_with = |corner: [Point3D; 3]| {
+      let verts = vec![
+        // The face owning the edge from (0, 0, 0) to (10, 0, 0).
+        [p(0.0, 0.0, 0.0), p(10.0, 0.0, 0.0), p(5.0, -3.0, 0.0)],
+        // A sliver from the edge's end at (10, 0, 0), too narrow at the
+        // edge's last sample point to count as covering it there.
+        corner,
+        // In the edge's own plane, drawn later: the edge goes after it.
+        [p(2.0, -1.0, 0.0), p(6.0, -1.0, 0.0), p(4.0, 1.0, 0.0)],
+      ];
+      let tris: Vec<Triangle> =
+        verts.iter().map(|v| flat_triangle(*v, &camera)).collect();
+      outline_draw_slots(&verts, &tris, &[seg], &[0], &camera, 0.0)[0]
+    };
+    // Rising in front of the edge away from the shared corner.
+    let in_front = [p(10.0, 0.0, 0.0), p(9.0, -0.05, 1.0), p(9.0, 0.05, 1.0)];
+    assert_eq!(slots_with(in_front), (1, 1), "edge drawn over the face");
+    // Sinking behind the edge, the face hides nothing.
+    let behind = [p(10.0, 0.0, 0.0), p(9.0, -0.05, -1.0), p(9.0, 0.05, -1.0)];
+    assert_eq!(slots_with(behind), (3, usize::MAX));
   }
 
   /// A hidden outline edge running along the seam between two faces in
