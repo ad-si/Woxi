@@ -11589,14 +11589,15 @@ mod nsolve {
 
   // Unknowns pinned to exact numbers (`y == 0`) leave a univariate problem, whose
   // solutions wolframscript lists ascending by the one remaining unknown —
-  // not descending as for a general system. Regression: the two
-  // intersections of a circle with the horizontal axis came out swapped.
+  // not descending as for a general system — with the pinned unknowns'
+  // rules first. Regression: the two intersections of a circle with the
+  // horizontal axis came out swapped.
   #[test]
   fn pinned_unknowns_list_solutions_ascending_by_the_free_one() {
     assert_eq!(
       interpret("NSolve[(x - 1)^2 + (y - 1)^2 == 2 && y == 0, {x, y}]")
         .unwrap(),
-      "{{x -> 0., y -> 0.}, {x -> 2., y -> 0.}}"
+      "{{y -> 0., x -> 0.}, {y -> 0., x -> 2.}}"
     );
     assert_eq!(
       interpret(

@@ -571,10 +571,10 @@ mod arc_length {
   }
 
   #[test]
-  fn parametric_exact_without_closed_form_stays_unevaluated() {
+  fn parametric_exact_without_closed_form_gives_the_integral() {
     assert_eq!(
       interpret("ArcLength[{t, Sin[t^3]}, {t, 0, 1}]").unwrap(),
-      "ArcLength[{t, Sin[t^3]}, {t, 0, 1}]"
+      "Integrate[Sqrt[1 + 9*t^4*Cos[t^3]^2], {t, 0, 1}]"
     );
   }
 
