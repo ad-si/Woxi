@@ -3594,10 +3594,8 @@ mod interpreter_tests {
 
   /// The 16-bit samples of a mono WAV byte stream.
   fn wav_samples(bytes: &[u8]) -> Vec<i16> {
-    bytes[44..]
-      .chunks_exact(2)
-      .map(|b| i16::from_le_bytes([b[0], b[1]]))
-      .collect()
+    let (pairs, _) = bytes[44..].as_chunks::<2>();
+    pairs.iter().map(|b| i16::from_le_bytes(*b)).collect()
   }
 
   #[test]
