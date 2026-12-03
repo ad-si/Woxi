@@ -70017,10 +70017,14 @@ fn parse_manipulate_control(
             control_type.as_deref(),
             Some("RadioButton" | "RadioButtonBar")
           ),
-          slider: matches!(
-            control_type.as_deref(),
-            Some("Slider" | "VerticalSlider" | "Manipulator")
-          ),
+          // Without a `ControlType`, a Manipulator-only appearance
+          // (`Appearance -> "Labeled"` or `"Open"`) makes Wolfram draw
+          // the list as a stepping slider rather than a SetterBar or
+          // PopupMenu, since neither of those has such an appearance.
+          slider: match control_type.as_deref() {
+            Some(t) => matches!(t, "Slider" | "VerticalSlider" | "Manipulator"),
+            None => appearance_is_manipulator(items),
+          },
           vertical: appearance_vertical,
           bar_grid: appearance_bar_grid(items, n_choices),
           checkbox: forced_checkbox,
@@ -74407,6 +74411,35 @@ fn setterbar_node(
     DisplayNode::Row(buttons)
   };
   Some(with_backdrop(node, &args[2..], bindings))
+}
+
+/// Whether a Manipulate control's `items` carry an `Appearance` setting
+/// only a `Manipulator` has: `"Labeled"` or `"Open"` (string or symbol),
+/// alone or inside a list such as `{"Labeled", "Open"}`.
+fn appearance_is_manipulator(items: &[Expr]) -> bool {
+  fn is_manipulator_style(e: &Expr) -> bool {
+    match e {
+      Expr::String(s) | Expr::Identifier(s) => {
+        matches!(s.as_str(), "Labeled" | "Open")
+      }
+      Expr::List(xs) => xs.iter().any(is_manipulator_style),
+      _ => false,
+    }
+  }
+  items.iter().any(|it| match it {
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } => {
+      matches!(pattern.as_ref(), Expr::Identifier(s) if s == "Appearance")
+        && is_manipulator_style(replacement)
+    }
+    _ => false,
+  })
 }
 
 /// The direction an `Appearance` setting gives a SetterBar or
