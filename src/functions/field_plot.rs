@@ -520,8 +520,8 @@ struct DensityContourOptions {
   /// plotted value `z`) is `True`; other cells are left blank, matching
   /// `Plot3D`/`ContourPlot3D`'s `RegionFunction`.
   region_function: Option<Expr>,
-  /// `ContourLabels -> True` (or a function): label each contour line with
-  /// its level.
+  /// `ContourLabels -> True` (or `All`, or a function): label each contour
+  /// line with its level. `Automatic` only gives hover tooltips.
   contour_labels: bool,
   /// The explicit `Contours -> {…}` levels as written, so a label of an
   /// exact level stays exact.
@@ -1014,8 +1014,10 @@ fn parse_density_contour_options(
           region_function = Some(replacement.clone());
         }
         "ContourLabels" => {
+          // `Automatic` (the default) only shows a contour's value as a
+          // hover tooltip, so like `None`/`False` it writes no labels.
           contour_labels = !matches!(replacement, Expr::Identifier(v)
-            if v == "False" || v == "None");
+            if v == "False" || v == "None" || v == "Automatic");
         }
         "PlotRange" => {
           value_range = plot_value_range(replacement);
@@ -5464,6 +5466,7 @@ fn contour_plot_equations(
           extra_fills: Vec::new(),
           own_y_range: None,
           layer: 0,
+          is_data: false,
           continues_previous: false,
           arrowheads: None,
           color_function: None,

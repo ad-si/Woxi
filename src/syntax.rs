@@ -327,6 +327,11 @@ pub struct PlotSeriesData {
   /// plot on its own). Each plot is a layer of its own: its fills cover the
   /// curves of the plots shown before it, as Wolfram stacks the graphics.
   pub layer: usize,
+  /// The points are given data (`ListPlot`, `ListLinePlot`), not samples
+  /// of a function: the plot's `Line` keeps every one of them, as
+  /// Wolfram's does, rather than being cut at the automatic plot range
+  /// (which may leave out outlying points).
+  pub is_data: bool,
 }
 
 /// A plot's `ColorFunction` as one of its curves was drawn with it: the

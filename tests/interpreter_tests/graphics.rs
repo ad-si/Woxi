@@ -35325,7 +35325,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     fn contour_labels_keep_their_place_when_rerendered() {
       let grid = export_svg(
         "GraphicsGrid[{{ContourPlot[u^2 + w^2, {u, -1, 1}, {w, -1, 1}, \
-         Contours -> {0.25, 0.5}, ContourLabels -> Automatic]}}]",
+         Contours -> {0.25, 0.5}, ContourLabels -> True]}}]",
       );
       let xs: Vec<f64> = grid
         .split("<text")
@@ -78181,6 +78181,48 @@ mod list_plot_wl15_ranges {
       )
       .unwrap(),
       "{Opacity[0.3]}"
+    );
+  }
+
+  /// A joined list plot's `Line` holds all of its data, even the points
+  /// that its automatic `PlotRange` leaves out as outliers, so a `Show` of
+  /// it over another plot still draws the whole path.
+  #[test]
+  fn joined_list_plot_line_keeps_outlying_points() {
+    assert_eq!(
+      interpret(
+        "Cases[ListPlot[Table[{1/i, 1/i}, {i, 300}], Joined -> True], \
+         Line[p_] :> {Length[p], First[p]}, Infinity]"
+      )
+      .unwrap(),
+      "{{300, {1., 1.}}}"
+    );
+    assert_eq!(
+      interpret(
+        "Cases[ListLinePlot[{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 500}], \
+         Line[p_] :> Last[p], Infinity]"
+      )
+      .unwrap(),
+      "{{11., 500.}}"
+    );
+    // Layered over another graphic by `Show`, the line is still whole.
+    assert_eq!(
+      interpret(
+        "Cases[Show[Graphics[Circle[]], ListPlot[Table[{1/i, 1/i}, \
+         {i, 300}], Joined -> True]], Line[p_] :> {Length[p], First[p]}, \
+         Infinity]"
+      )
+      .unwrap(),
+      "{{300, {1., 1.}}}"
+    );
+    // A missing value still breaks the line.
+    assert_eq!(
+      interpret(
+        "Cases[ListLinePlot[{1, 2, Missing[], 4, 5}], Line[p_] :> Length[p], \
+         Infinity]"
+      )
+      .unwrap(),
+      "{2, 2}"
     );
   }
 
