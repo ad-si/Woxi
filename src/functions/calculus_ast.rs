@@ -15662,6 +15662,23 @@ fn numerical_one_sided_limit(
     if (last - std::f64::consts::PI).abs() < 1e-4 {
       return Some(const_expr("Pi"));
     }
+    // A rational multiple of Pi with a small denominator — the one-sided
+    // values of ArcTan, ArcCot and friends at their jumps (`ArcCot[x]` from
+    // below 0 is `-Pi/2`).
+    let in_pi = last / std::f64::consts::PI;
+    for q in 2..=12i128 {
+      let p = (in_pi * q as f64).round();
+      if p != 0.0 && (in_pi * q as f64 - p).abs() < 1e-9 * q as f64 {
+        return crate::evaluator::evaluate_expr_to_expr(&call(
+          "Times",
+          vec![
+            call("Rational", vec![Expr::Integer(p as i128), Expr::Integer(q)]),
+            const_expr("Pi"),
+          ],
+        ))
+        .ok();
+      }
+    }
     return Some(Expr::Real(last));
   }
 
@@ -16755,6 +16772,53 @@ fn limit_strategies(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // (Cos[x])^(1/x^2) -> 1 instead of 1/Sqrt[E]).
   if let Some(result) = limit_power_form(args, &var_name, &point) {
     return Ok(result);
+  }
+
+  // The limit of a sum is the sum of the limits when each of them is
+  // finite: `x - x Log[x]` at 0 is `0 - 0`, although the sum as a whole
+  // fits none of the strategies above. A product with a sum among its
+  // factors (`x (2 - 2 Log[x] + Log[x]^2)`) is expanded first. Only for the
+  // outermost limit: the strategies above recurse on rewritten sums, and
+  // splitting each of those again multiplies the work at every level.
+  if cur_depth == 0 {
+    let sum = match &args[0] {
+      Expr::FunctionCall { name, .. } if name == "Plus" => {
+        Some(args[0].clone())
+      }
+      Expr::FunctionCall {
+        name,
+        args: factors,
+      } if name == "Times"
+        && factors.iter().any(
+          |f| matches!(f, Expr::FunctionCall { name, .. } if name == "Plus"),
+        ) =>
+      {
+        crate::evaluator::evaluate_expr_to_expr(&call(
+          "Expand",
+          vec![args[0].clone()],
+        ))
+        .ok()
+        .filter(
+          |e| matches!(e, Expr::FunctionCall { name, .. } if name == "Plus"),
+        )
+      }
+      _ => None,
+    };
+    if let Some(Expr::FunctionCall { args: terms, .. }) = &sum {
+      let mut limits = Vec::with_capacity(terms.len());
+      for term in terms {
+        let mut term_args = args.to_vec();
+        term_args[0] = term.clone();
+        let limit = limit_ast(&term_args)?;
+        if !is_finite_limit_value(&limit) {
+          break;
+        }
+        limits.push(limit);
+      }
+      if limits.len() == terms.len() {
+        return crate::evaluator::evaluate_expr_to_expr(&call("Plus", limits));
+      }
+    }
   }
 
   // Numerical approach for one-sided or two-sided limits

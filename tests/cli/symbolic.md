@@ -29,6 +29,14 @@ $ wo 'Integrate[x^2 + Sin[x], x]'
 x^3/3 - Cos[x]
 ```
 
+The antiderivative `-ArcCot[Sinh[x]]` jumps by `Pi` at `x = 0`,
+which a definite integral across that point accounts for:
+
+```scrut
+$ wo 'Integrate[1/Cosh[x], {x, -1, 1}]'
+Pi - 2*ArcCot[Sinh[1]]
+```
+
 
 ## Limits
 

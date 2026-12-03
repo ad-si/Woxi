@@ -1751,6 +1751,17 @@ woxi eval 'Integrate[2 (1 + 3 x)^(-1/2), {x, 0, t}]'
 
 Woxi returns `F[t] - F[0]` unconditionally and does not collect it.
 
+### A definite integral across a branch-cut step keeps the stepping form
+
+```sh
+wolframscript -code 'Integrate[Sec[x], {x, -1, 1}]'   # 2*ArcTanh[Sin[1]]
+woxi eval 'Integrate[Sec[x], {x, -1, 1}]'             # I*Pi + 2*ArcCoth[Sin[1]]
+```
+
+The antiderivative `ArcCoth[Sin[x]]` steps by `-I Pi` at `x = 0`, and Woxi
+takes that step out, so the value is right; wolframscript then rewrites
+`ArcCoth[y] + I Pi/2` (for `0 < y < 1`) as `ArcTanh[y]`, which Woxi does not.
+
 ### `x*(a*x)^n` orders its factors the other way round
 
 ```sh

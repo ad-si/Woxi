@@ -111,7 +111,14 @@ fn collect_candidates(e: &Expr, var: &str, out: &mut Vec<Expr>) {
       ("Tan" | "Sec", 1) => push(call("Cos", vec![args[0].clone()])),
       ("Cot" | "Csc", 1) => push(call("Sin", vec![args[0].clone()])),
       ("Coth" | "Csch", 1) => push(call("Sinh", vec![args[0].clone()])),
-      ("ArcTanh" | "ArcCoth", 1) => {
+      ("ArcTanh", 1) => {
+        push(plus(&args[0], -1));
+        push(plus(&args[0], 1));
+      }
+      // ArcCoth also steps by I Pi across its cut at 0 (`ArcCoth[Sin[x]]`
+      // for `Sec[x]`).
+      ("ArcCoth", 1) => {
+        push(args[0].clone());
         push(plus(&args[0], -1));
         push(plus(&args[0], 1));
       }
@@ -621,11 +628,14 @@ pub fn check_singular_points(
 /// Emit `Integrate::idiv` for the integral of `f` over `{var, lo, hi}`.
 pub fn emit_idiv(f: &Expr, lo: &Expr, hi: &Expr) {
   let range = Expr::List(vec![lo.clone(), hi.clone()].into());
-  crate::emit_message(&format!(
-    "Integrate::idiv: Integral of {} does not converge on {}.",
-    crate::syntax::expr_to_message_form(f),
-    crate::syntax::expr_to_message_form(&range)
-  ));
+  // Laid out in 2D, as wolframscript prints message arguments.
+  crate::emit_message_with("Integrate::idiv", || {
+    crate::functions::string_ast::format_message_template(
+      "Integrate::idiv: ",
+      "Integral of `1` does not converge on `2`.",
+      &[f.clone(), range],
+    )
+  });
 }
 
 /// The points strictly inside the finite range `(l, h)` where the integrand

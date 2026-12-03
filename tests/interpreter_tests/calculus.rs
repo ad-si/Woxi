@@ -1581,6 +1581,76 @@ mod definite_integrals {
   }
 }
 
+/// Gaps left after the singular-point check of #3462 (see also
+/// `integrate_interior_singularity`).
+mod definite_integral_singular_points {
+  use super::*;
+
+  #[test]
+  fn idiv_lays_out_its_arguments_in_2d() {
+    // As wolframscript prints them: the exponent above the line.
+    clear_state();
+    let result = interpret_with_stdout("Integrate[1/x^2, {x, -1, 2}]").unwrap();
+    assert_eq!(result.result, "Integrate[x^(-2), {x, -1, 2}]");
+    assert_eq!(
+      result.warnings,
+      vec![
+        "                              -2\n\
+         Integrate::idiv: Integral of x   does not converge on {-1, 2}."
+          .to_string()
+      ]
+    );
+  }
+
+  #[test]
+  fn pole_at_a_bound_diverges() {
+    for code in [
+      "Integrate[1/x^2, {x, 0, 1}]",
+      "Integrate[1/(x^2 - 1), {x, 0, 1}]",
+    ] {
+      clear_state();
+      let result = interpret_with_stdout(code).unwrap();
+      assert!(result.result.starts_with("Integrate["), "{code}");
+      assert!(
+        result
+          .warnings
+          .iter()
+          .any(|w| w.contains("Integrate::idiv: Integral of")),
+        "{code}: {:?}",
+        result.warnings
+      );
+    }
+  }
+
+  #[test]
+  fn branch_cut_step_of_arccoth_is_taken_out() {
+    // ∫ Sec[x] dx = ArcCoth[Sin[x]] steps by -I Pi at 0, inside the range
+    // and at its lower end (where ArcCoth[0] = I Pi/2 is not the value
+    // from above). wolframscript prints 2*ArcTanh[Sin[1]] and
+    // ArcTanh[Sin[1]] (conformance_gaps.md); the values agree.
+    assert_eq!(
+      interpret("Integrate[Sec[x], {x, -1, 1}]").unwrap(),
+      "I*Pi + 2*ArcCoth[Sin[1]]"
+    );
+    assert_eq!(
+      interpret("Chop[N[Integrate[Sec[x], {x, -1, 1}] - 2*ArcTanh[Sin[1]]]]")
+        .unwrap(),
+      "0"
+    );
+    assert_eq!(
+      interpret("Chop[N[Integrate[Sec[x], {x, 0, 1}] - ArcTanh[Sin[1]]]]")
+        .unwrap(),
+      "0"
+    );
+  }
+
+  #[test]
+  fn sum_antiderivative_at_a_singular_bound() {
+    // F = x (2 - 2 Log[x] + Log[x]^2) is Indeterminate at 0; its limit is 0.
+    assert_eq!(interpret("Integrate[Log[x]^2, {x, 0, 1}]").unwrap(), "2");
+  }
+}
+
 mod integrate_split_power_derivative {
   use super::*;
 
@@ -3783,6 +3853,44 @@ mod series {
 
 mod limit {
   use super::*;
+
+  #[test]
+  fn one_sided_limit_at_a_jump_is_an_exact_multiple_of_pi() {
+    // Was the machine number -1.5707963267938967.
+    assert_eq!(
+      interpret("Limit[ArcCot[x], x -> 0, Direction -> \"FromBelow\"]")
+        .unwrap(),
+      "-1/2*Pi"
+    );
+    assert_eq!(
+      interpret("Limit[-ArcCot[Sinh[x]], x -> 0, Direction -> \"FromBelow\"]")
+        .unwrap(),
+      "Pi/2"
+    );
+    assert_eq!(
+      interpret("Limit[ArcTan[1/x], x -> 0, Direction -> \"FromBelow\"]")
+        .unwrap(),
+      "-1/2*Pi"
+    );
+  }
+
+  #[test]
+  fn limit_of_a_sum_of_finite_limits() {
+    // Each term has a finite limit, though the sum fits no other strategy.
+    assert_eq!(
+      interpret("Limit[x - x*Log[x], x -> 0, Direction -> \"FromAbove\"]")
+        .unwrap(),
+      "0"
+    );
+    assert_eq!(interpret("Limit[x - x*Log[x], x -> 0]").unwrap(), "0");
+    assert_eq!(
+      interpret(
+        "Limit[x*(2 - 2*Log[x] + Log[x]^2), x -> 0, Direction -> \"FromAbove\"]"
+      )
+      .unwrap(),
+      "0"
+    );
+  }
 
   #[test]
   fn limit_sin_x_over_x() {
@@ -31316,7 +31424,7 @@ mod integrate_interior_singularity {
       assert!(
         msgs
           .iter()
-          .any(|m| m.starts_with("Integrate::idiv: Integral of ")),
+          .any(|m| m.contains("Integrate::idiv: Integral of ")),
         "expected Integrate::idiv for {code}, got {msgs:?}"
       );
     }
@@ -31328,7 +31436,8 @@ mod integrate_interior_singularity {
     assert_eq!(
       woxi::get_captured_messages_raw(),
       vec![
-        "Integrate::idiv: Integral of x^(-2) does not converge on {-1, 2}."
+        "                              -2\n\
+         Integrate::idiv: Integral of x   does not converge on {-1, 2}."
           .to_string()
       ]
     );

@@ -5486,6 +5486,39 @@ pub fn arccoth_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         &[pi_half, id_expr("I")],
       );
     }
+    // Inside (-1, 1) ArcCoth[x] = ArcTanh[x] ∓ I Pi/2 (- for x > 0), at the
+    // precision of x — as for machine numbers above.
+    Expr::BigFloat(s, prec) => {
+      if let Ok(x) = s.parse::<f64>()
+        && x != 0.0
+        && x.abs() < 1.0
+      {
+        let half_pi = crate::evaluator::evaluate_function_call_ast(
+          "N",
+          &[
+            times(vec![
+              call(
+                "Rational",
+                vec![
+                  Expr::Integer(if x > 0.0 { -1 } else { 1 }),
+                  Expr::Integer(2),
+                ],
+              ),
+              const_expr("Pi"),
+            ]),
+            Expr::Real(*prec),
+          ],
+        )?;
+        let arctanh = crate::evaluator::evaluate_function_call_ast(
+          "ArcTanh",
+          &[args[0].clone()],
+        )?;
+        return crate::evaluator::evaluate_function_call_ast(
+          "Plus",
+          &[arctanh, times(vec![half_pi, id_expr("I")])],
+        );
+      }
+    }
     _ => {}
   }
   // Odd function: ArcCoth[-x] = -ArcCoth[x] (exact negatives not handled

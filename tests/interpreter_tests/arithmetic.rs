@@ -6076,6 +6076,26 @@ mod expand_threading {
   }
 
   #[test]
+  fn arccoth_arbitrary_precision_inside_unit_interval() {
+    // Was left unevaluated: ArcCoth[x] = ArcTanh[x] ∓ I Pi/2 for |x| < 1.
+    assert_eq!(interpret("Head[ArcCoth[N[1/3, 30]]]").unwrap(), "Complex");
+    assert_eq!(
+      interpret(
+        "Chop[N[ArcCoth[1/3], 30] - N[ArcTanh[1/3] - I Pi/2, 30], 10^-25]"
+      )
+      .unwrap(),
+      "0"
+    );
+    assert_eq!(
+      interpret(
+        "Chop[N[ArcCoth[-1/3], 30] - N[-ArcTanh[1/3] + I Pi/2, 30], 10^-25]"
+      )
+      .unwrap(),
+      "0"
+    );
+  }
+
+  #[test]
   fn arccos_half() {
     assert_eq!(interpret("ArcCos[1/2]").unwrap(), "Pi/3");
   }
