@@ -4514,7 +4514,7 @@ mod find_fit {
   // the region shrinks until a damped step is accepted. A damping by a
   // multiple of the identity instead crawled along the rate (the
   // parameter with the larger Jacobian column) and needed 16 to 19 steps
-  // where wolframscript needs 7 or 8.
+  // where Wolfram needs 7 or 8.
   #[test]
   fn levenberg_marquardt_scaled_trust_region_steps() {
     assert_eq!(

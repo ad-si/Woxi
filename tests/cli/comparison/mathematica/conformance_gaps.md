@@ -2103,8 +2103,8 @@ Levenberg-Marquardt is Moré's scaled trust-region iteration (as in MINPACK),
 which reproduces the iterates of WL 14.1 seen in the
 IterationsOfSomeAlgorithmsForNonlinearFitting Demonstration's snapshots
 (a logistic fit with parameters near `500` and `0.001`) to within a few
-pixels, and their step counts to within one (`7, 8, 7, 8` steps from its
-four snapshot starts against WL's `7, 8, 8, 8`). The other methods' iterates
+pixels, and their step counts exactly (`7, 8, 8, 8` steps from its four
+snapshot starts). The other methods' iterates
 and step counts are Woxi's own. Its `"Gradient"` is steepest descent scaled
 by the diagonal of the Gauss-Newton Hessian, with a backtracking line search
 refined by a quadratic fit; it zig-zags along such a valley for tens of

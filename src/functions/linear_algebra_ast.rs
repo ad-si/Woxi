@@ -11030,8 +11030,8 @@ fn minimize_nelder_mead(
 }
 
 /// The relative tolerance of the Levenberg-Marquardt iteration: it stops
-/// once the step's reduction of the sum of squares, or the trust region
-/// in scaled variables, falls below this fraction.
+/// once the trust region in scaled variables shrinks below this fraction
+/// of the scaled parameter vector.
 const LM_TOLERANCE: f64 = 1e-10;
 
 /// The largest change of a parameter from `before` to `after`, relative to
@@ -11989,11 +11989,10 @@ fn find_fit_weighted(
         radius = Some(length / 0.5);
       }
       if ratio >= 1e-4 {
-        if (actual.abs() <= LM_TOLERANCE
-          && predicted <= LM_TOLERANCE
-          && 0.5 * ratio <= 1.0)
-          || radius.is_some_and(|r| r <= LM_TOLERANCE * scaled_position)
-        {
+        // A small reduction of the sum of squares alone is no sign of
+        // convergence (the parameters can still be far from the minimum
+        // along a flat direction), so only the step size is tested.
+        if radius.is_some_and(|r| r <= LM_TOLERANCE * scaled_position) {
           lm_converged = true;
         }
         break;
