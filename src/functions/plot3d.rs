@@ -10870,7 +10870,14 @@ fn surface_style_directives(
       None => rgb(rgb_f64(color)),
     }];
     out.extend(own_specular);
-    out.extend(lighting.map(lighting_rule));
+    // The surface keeps its own lights, as the theme and `ColorFunction`
+    // surfaces do: a `Lighting` option of an enclosing `Show` does not
+    // relight it (an orange `ContourPlot3D` sheet shown under gray ambient
+    // and white directional light still reads red on its inside, as it does
+    // under the default lights).
+    out.push(lighting_rule(
+      lighting.unwrap_or(crate::functions::lighting3d::standard_lighting()),
+    ));
     return out;
   }
   let (color, exponent, theme_lighting) = theme_surface(surface_idx);

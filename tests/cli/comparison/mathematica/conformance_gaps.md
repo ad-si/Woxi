@@ -12252,3 +12252,22 @@ own `Lighting`, so wolframscript's `VertexNormals` for that face probably
 point away from the viewer and are lit as given rather than turned round
 (Woxi turns each vertex normal to its triangle's side first). Woxi draws
 the face lit. No wolframscript was available to read the normals.
+
+## Symbolic form of the lights a `PlotStyle` color carries (unverified)
+
+```wolfram
+Show[ContourPlot3D[x^2 - y^2 - z^2, {x, -3, 3}, {y, -3, 3}, {z, -3, 3},
+  Contours -> {1}, ContourStyle -> Orange],
+ Lighting -> {{"Ambient", GrayLevel[.5]}, {"Directional", White,
+   ImageScaled[{1, 1, 1}]}}]
+```
+
+A published Demonstration snapshot shows the inside of the orange sheet as
+`RGBColor[140, 32, 0]/255`, which gray and white lights cannot give an orange
+surface: the sheet stays under the default lights, as theme-colored surfaces
+do under their own lights. Woxi therefore writes the default lights
+(`Lighting -> {{"Ambient", RGBColor[0.4, 0.2, 0.2]}, …}`) into the style of a
+`PlotStyle`/`ContourStyle` color, so an enclosing `Show[…, Lighting -> …]`
+lights only the other primitives. Whether WL's own symbolic output spells
+those lights out, writes `Lighting -> Automatic`, or keeps them elsewhere was
+not checked, since no wolframscript was available.
