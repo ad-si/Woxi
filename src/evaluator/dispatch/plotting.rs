@@ -1012,9 +1012,10 @@ pub fn dispatch_plotting(
     "TreeGraph" if !args.is_empty() => {
       Some(crate::functions::tree_form::tree_graph_ast(args))
     }
-    "Graphics3D" if !args.is_empty() => {
-      Some(crate::functions::plot3d::graphics3d_ast(args))
-    }
+    // Like `Graphics`, `Graphics3D[…]` stays symbolic while it is
+    // evaluated: it is drawn where it is shown (the output stage, a
+    // layout, an inset or `Show`), not once for every intermediate piece.
+    "Graphics3D" if !args.is_empty() => None,
     "KochCurve" if !args.is_empty() => {
       Some(crate::functions::graphics::koch_curve_ast(args))
     }

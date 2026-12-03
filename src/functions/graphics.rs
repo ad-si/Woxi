@@ -10359,7 +10359,15 @@ fn inset_primitives(
   let rendered;
   let image_svg;
   let plate_free;
-  let embedded = match peel_style_wrapper(&args[0]) {
+  // A `Graphics3D[…]` still in its symbolic form is embedded as the
+  // picture it draws, like one rendered beforehand.
+  let scene = match peel_style_wrapper(&args[0]) {
+    call @ Expr::FunctionCall { name, .. } if name == "Graphics3D" => {
+      crate::functions::plot3d::render_graphics3d_call(call.clone()).ok()
+    }
+    _ => None,
+  };
+  let embedded = match scene.as_ref().unwrap_or(peel_style_wrapper(&args[0])) {
     Expr::Graphics {
       svg,
       structure: None,
