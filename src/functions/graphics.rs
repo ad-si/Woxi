@@ -45625,7 +45625,7 @@ pub fn with_plot_frame_markers<T>(f: impl FnOnce() -> T) -> T {
   out
 }
 
-fn hex_encode(text: &str) -> String {
+pub(crate) fn hex_encode(text: &str) -> String {
   use std::fmt::Write;
   text.bytes().fold(String::new(), |mut s, b| {
     let _ = write!(s, "{b:02x}");

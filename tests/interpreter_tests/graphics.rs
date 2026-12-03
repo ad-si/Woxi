@@ -41603,6 +41603,52 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       }
     }
 
+    // `Plot[{Tooltip[f, label], g}, …]` marks hover areas along the
+    // tooltipped curve only, each a short stretch of its line carrying the
+    // label; a whole-list `Tooltip[{f, g}, label]` labels both curves, a
+    // one-argument `Tooltip[f]` shows `f`, and an empty label marks nothing.
+    #[test]
+    fn plot_tooltip_curves_record_their_labels_along_the_line() {
+      use woxi::functions::graphics::{
+        TOOLTIP_HIT_ID_PREFIX, tooltip_text_from_hit_id,
+      };
+      let labels = |svg: &str| -> Vec<String> {
+        svg
+          .split("id=\"")
+          .skip(1)
+          .filter_map(|rest| {
+            tooltip_text_from_hit_id(rest.split('"').next().unwrap())
+          })
+          .collect()
+      };
+      let svg = export_svg(
+        "Plot[{Tooltip[x, \"Item 1\"], 1 - x}, {x, 0, 1}, ImageSize -> 300]",
+      );
+      let found = labels(&svg);
+      assert!(found.len() > 5, "{svg}");
+      assert!(found.iter().all(|l| l == "Item 1"), "{found:?}");
+      // Every group that was opened is closed again.
+      assert_eq!(svg.matches("<g").count(), svg.matches("</g>").count());
+
+      let svg = export_svg("Plot[Tooltip[{x, 1 - x}, \"both\"], {x, 0, 1}]");
+      let found = labels(&svg);
+      assert!(found.iter().all(|l| l == "both"), "{found:?}");
+      let svg_one = export_svg("Plot[{Tooltip[x, \"both\"]}, {x, 0, 1}]");
+      assert!(found.len() > labels(&svg_one).len(), "{found:?}");
+
+      let svg = export_svg("Plot[Tooltip[x^2], {x, 0, 1}]");
+      assert!(labels(&svg).iter().all(|l| l == "x^2"), "{svg}");
+      assert!(!labels(&svg).is_empty(), "{svg}");
+
+      for plain in [
+        "Plot[{x, 1 - x}, {x, 0, 1}]",
+        "Plot[Tooltip[x, \"\"], {x, 0, 1}]",
+      ] {
+        let svg = export_svg(plain);
+        assert!(!svg.contains(TOOLTIP_HIT_ID_PREFIX), "{svg}");
+      }
+    }
+
     // `Button[shape, action]` used as a primitive draws `shape` and records
     // its action on a group around it, like `EventHandler`. Drawing the
     // picture must not run the held action.
