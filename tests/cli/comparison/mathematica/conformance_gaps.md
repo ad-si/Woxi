@@ -1927,6 +1927,28 @@ from noticing the close encounters it hands to the adaptive Dormand–Prince
 method, which made other orbits worse; the fix is to give the grid's step
 control the error per unit step of the adaptive method.
 
+The same error growth shows in a DAE whose solution set is an unstable
+invariant manifold. For a residue-curve system integrated backwards
+(`x_i' == x_i - y_i` for three mole fractions, with the bubble-point
+constraint `Σ x_i γ_i Psat_i == P` fixing the temperature), `Σ x_i == 1`
+holds exactly, but any deviation grows like `E^t`. Over `{t, 0, 20}`, Woxi's
+local errors of ~1e-11 grow until `Σ x_i` is 1.02 at the end, so a
+trajectory that reaches a binary edge turns back off it at the end. WL's
+stays on the edge.
+
+### `NDSolveValue` of an expression other than the unknowns
+
+```sh
+# The documented form NDSolveValue[eqns, expr, {t, tmin, tmax}] with
+# expr = x[1], the solution's value at a point (2. here)
+woxi eval 'NDSolveValue[{x'"'"'[t] == 2 t, x[0] == 1}, x[1], {t, 0, 1}]'
+# NDSolveValue[{Derivative[1][x][t] == 2*t, x[0] == 1}, x[1], {t, 0, 1}]
+```
+
+Only `x`, `x[t]` (with `t` the independent variable) and lists of those
+are accepted as the second argument. The general form needs the unknowns
+read from the equations and the solution substituted into `expr`.
+
 ### `$MinNumber`, `$MaxNumber` and exponents past 32 bits
 
 ```sh
