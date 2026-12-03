@@ -28508,6 +28508,29 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
+    /// Regression: `MeshStyle -> None` drew the mesh lines of a
+    /// two-parameter `ParametricPlot` in black, covering a finely meshed
+    /// colored region with a dark grid. `None` hides the lines, for the
+    /// whole mesh or for one family of a `{s1, s2}` list.
+    #[test]
+    fn parametric_plot_two_parameters_mesh_style_none() {
+      let lines = |opts: &str| {
+        export_svg(&format!(
+          "ParametricPlot[{{u, v}}, {{u, 0, 1}}, {{v, 0, 1}}, \
+           Mesh -> {{3, 2}}, BoundaryStyle -> None, Axes -> None, \
+           Frame -> False, PlotPoints -> 3, MaxRecursion -> 0, {opts}]"
+        ))
+        .matches("<polyline")
+        .count()
+      };
+      assert_eq!(lines("MeshStyle -> Red"), 3 + 2);
+      assert_eq!(lines("MeshStyle -> None"), 0);
+      assert_eq!(lines("MeshStyle -> {None, Red}"), 2);
+      assert_eq!(lines("MeshStyle -> {Red, None}"), 3);
+      // Mesh functions' level curves are hidden the same way.
+      assert_eq!(lines("MeshFunctions -> {#1 &, #2 &}, MeshStyle -> None"), 0);
+    }
+
     /// `MeshFunctions -> {f, g}` draws level curves of `f[x, y, u, v]` and
     /// `g[x, y, u, v]`, `Mesh -> {m, n}` of them, in place of the
     /// iso-parameter lines.
@@ -37088,6 +37111,77 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         "{svg}"
       );
       assert!(!svg.contains("<polygon"), "{svg}");
+    }
+
+    /// Regression: an explicit list of `VectorPoints` (even one built by
+    /// `Flatten[Table[…], 1]`) was ignored for the default lattice.
+    #[test]
+    fn vector_plot_explicit_vector_points() {
+      clear_state();
+      assert_eq!(
+        interpret(
+          "Round[10^4 Sort[Cases[VectorPlot[{1, 1}, {x, 0, 2}, {y, 0, 2}, \
+             VectorPoints -> Flatten[Table[{a, b}, {a, 0.5, 1.5}, \
+             {b, 0.5, 1.5}], 1]][[1]], Arrow[p_] :> Mean[p], Infinity]]]"
+        )
+        .unwrap(),
+        "{{5000, 5000}, {5000, 15000}, {15000, 5000}, {15000, 15000}}"
+      );
+      // Points outside the plot range draw no arrow.
+      assert_eq!(
+        interpret(
+          "Length[Cases[VectorPlot[{1, 1}, {x, 0, 2}, {y, 0, 2}, \
+             VectorPoints -> {{1, 1}, {5, 5}}][[1]], _Arrow, Infinity]]"
+        )
+        .unwrap(),
+        "1"
+      );
+    }
+
+    /// The legacy `VectorScale -> s` makes the longest arrow `s` of the
+    /// plot range's longer side, in data coordinates, and the others
+    /// shorter in proportion to their magnitudes; `{s, aspect, None}`
+    /// draws every arrow at the full length. Previously the option was
+    /// ignored and every arrow kept the default length.
+    #[test]
+    fn vector_plot_vector_scale() {
+      clear_state();
+      let lengths = |scale: &str| {
+        interpret(&format!(
+          "Round[10^4 Cases[VectorPlot[{{x, 0}}, {{x, 0, 1}}, {{y, 0, 2}}, \
+             VectorPoints -> {{{{0.5, 1}}, {{1, 1}}}}, VectorScale -> {scale}][[1]], \
+             Arrow[{{p_, q_}}] :> Norm[q - p], Infinity]]"
+        ))
+        .unwrap()
+      };
+      assert_eq!(lengths("0.1"), "{1000, 2000}");
+      assert_eq!(lengths("{0.1, Automatic, None}"), "{2000, 2000}");
+      // A vertical field gets arrows of the same data length.
+      assert_eq!(
+        interpret(
+          "Round[10^4 Cases[VectorPlot[{0, 1}, {x, 0, 1}, {y, 0, 2}, \
+             VectorPoints -> {{0.5, 1}}, VectorScale -> 0.1][[1]], \
+             Arrow[{p_, q_}] :> q - p, Infinity]]"
+        )
+        .unwrap(),
+        "{{0, 2000}}"
+      );
+    }
+
+    /// `VectorStyle` line directives such as `Thickness` go onto every
+    /// arrow along with its color (they used to be dropped).
+    #[test]
+    fn vector_plot_style_thickness() {
+      clear_state();
+      assert_eq!(
+        interpret(
+          "Union[Cases[VectorPlot[{1, 1}, {x, 0, 1}, {y, 0, 1}, \
+             VectorPoints -> 2, VectorStyle -> {Thickness[0.01]}][[1]], \
+             Directive[t_Thickness, ___] :> t, Infinity]]"
+        )
+        .unwrap(),
+        "{Thickness[0.01]}"
+      );
     }
 
     #[test]

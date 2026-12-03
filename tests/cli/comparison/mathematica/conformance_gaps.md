@@ -10254,9 +10254,8 @@ from a stated rule or needs missing machinery:
   `1/3 + 2/3 (√(1 + 80 s) - 1)/8`; `VectorSizes`, `VectorMarkers` and
   `VectorAspectRatio` are not implemented. The arrowhead shape is
   Woxi's plain triangle, not WL's curved-back head. The legacy 2D
-  `VectorScale -> s` is ignored: WL then draws each vector at a length
-  proportional to its magnitude in data coordinates (far longer than the
-  default arrows), while Woxi keeps its uniform arrow length.
+  `VectorScale -> s` follows a snapshot only (see the section on
+  `VectorScale` arrow lengths).
 - `TimelinePlot`: WL widens the date range so callout boxes fit; Woxi
   keeps the 6% padding. Overlapping callout boxes are not stacked into
   further rows.
@@ -12187,19 +12186,21 @@ measure). Not verified against wolframscript or a desktop front end —
 none was available when this was found — so the widths at which the front
 end breaks the line are unknown.
 
-## `VectorScale` of a 2D `VectorPlot` is ignored
+## `VectorScale` arrow lengths of a 2D `VectorPlot` (unverified)
 
 ```wolfram
 VectorPlot[{1, y - x}, {x, -3, 3}, {y, -3, 3},
   VectorScale -> {0.025, Automatic, None}]
 ```
 
-Woxi draws its default arrow length (`0.9 / max(n, 12)` of the longer side
-for `n` vector points) whatever `VectorScale` says. A published Demonstration
-snapshot shows such arrows at roughly 12 pt in a 345 pt wide frame, shorter
-than Woxi's, but whether `s` is a fraction of the frame, the data range or
-the whole image could not be settled from that picture alone, and no
-wolframscript was available to measure it.
+Woxi draws the longest arrow at `s` of the plot range's longer side, in data
+coordinates, and the others shorter in proportion to their magnitudes
+(`fscale -> None` draws them all at the full length). This follows a
+published Demonstration snapshot (`VectorScale -> 0.07` over a
+1.5 x 3 range combined into a 3 x 3 picture, arrows about 0.2 long in every
+direction). Whether `s` refers to the range or the final picture, and how a
+function `fscale` maps the magnitudes, could not be settled without
+wolframscript.
 
 ## How a named `ImageSize` shrinks a captioned `ArrayPlot`
 

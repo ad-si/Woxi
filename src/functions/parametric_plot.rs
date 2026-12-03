@@ -1755,8 +1755,10 @@ fn parametric_region_ast(
 struct RegionMesh {
   lines_u: usize,
   lines_v: usize,
-  style_u: Expr,
-  style_v: Expr,
+  /// The style of each family of mesh lines; `None` when `MeshStyle`
+  /// hides them (the cells still split for `MeshShading`).
+  style_u: Option<Expr>,
+  style_v: Option<Expr>,
   /// `MeshShading` colors, rows following `u` and columns `v`.
   shading: Vec<Vec<Option<Expr>>>,
 }
@@ -1837,6 +1839,10 @@ fn region_mesh_spec(opt_args: &[Expr]) -> Option<RegionMesh> {
   };
   let group = |k: usize| {
     let mut directives = style(k);
+    // `MeshStyle -> None` (or a `None` entry of a list) hides those lines.
+    if matches!(directives.as_slice(), [Expr::Identifier(n)] if n == "None") {
+      return None;
+    }
     // Wolfram's default mesh: black at 30% opacity.
     if directives.is_empty() {
       directives.push(call(
@@ -1849,7 +1855,7 @@ fn region_mesh_spec(opt_args: &[Expr]) -> Option<RegionMesh> {
     }
     // One directive, not a list: a list would scope the style away from
     // the `Line` it is paired with.
-    call("Directive", directives)
+    Some(call("Directive", directives))
   };
   Some(RegionMesh {
     lines_u,
@@ -2347,13 +2353,16 @@ fn parametric_region_layer(
             .collect()
         })
         .collect();
+      let style = if k % 2 == 0 {
+        mesh.style_u.clone()
+      } else {
+        mesh.style_v.clone()
+      };
+      let Some(style) = style else {
+        continue;
+      };
       let segments = region_level_segments(&nodes, &values, levels);
       if !segments.is_empty() {
-        let style = if k % 2 == 0 {
-          mesh.style_u.clone()
-        } else {
-          mesh.style_v.clone()
-        };
         let lines: Vec<Expr> = segments
           .into_iter()
           .map(|(a, b)| Expr::List(vec![pt_expr(a), pt_expr(b)].into()))
@@ -2364,35 +2373,40 @@ fn parametric_region_layer(
       }
     }
   } else if let Some(mesh) = &mesh {
-    // The mesh lines are the images of the iso-`u` / iso-`v` lines.
+    // The mesh lines are the images of the iso-`u` / iso-`v` lines; a
+    // family whose `MeshStyle` is `None` is not drawn.
     let (cells_u, cells_v) = (mesh.lines_u + 1, mesh.lines_v + 1);
     let per_line = (grid * 4).min(REGION_MESH_LINE_SAMPLES);
-    for k in 1..cells_u {
-      let u = edge(k, cells_u, u_min, u_max);
-      let line: Vec<Expr> = (0..=per_line)
-        .filter_map(|m| {
-          finite(sample(u, edge(m, per_line, v_min, v_max))).map(pt_expr)
-        })
-        .collect();
-      if line.len() > 1 {
-        mesh_lines.push(Expr::List(
-          vec![mesh.style_u.clone(), call1("Line", Expr::List(line.into()))]
-            .into(),
-        ));
-      }
-    }
-    for k in 1..cells_v {
-      let v = edge(k, cells_v, v_min, v_max);
-      let line: Vec<Expr> = (0..=per_line)
-        .filter_map(|m| {
-          finite(sample(edge(m, per_line, u_min, u_max), v)).map(pt_expr)
-        })
-        .collect();
-      if line.len() > 1 {
-        mesh_lines.push(Expr::List(
-          vec![mesh.style_v.clone(), call1("Line", Expr::List(line.into()))]
-            .into(),
-        ));
+    let families = [
+      (mesh.style_u.as_ref(), cells_u, true),
+      (mesh.style_v.as_ref(), cells_v, false),
+    ];
+    for (style, cells, along_u) in families {
+      let Some(style) = style else {
+        continue;
+      };
+      for k in 1..cells {
+        let line: Vec<Expr> = (0..=per_line)
+          .filter_map(|m| {
+            let point = if along_u {
+              sample(
+                edge(k, cells, u_min, u_max),
+                edge(m, per_line, v_min, v_max),
+              )
+            } else {
+              sample(
+                edge(m, per_line, u_min, u_max),
+                edge(k, cells, v_min, v_max),
+              )
+            };
+            finite(point).map(pt_expr)
+          })
+          .collect();
+        if line.len() > 1 {
+          mesh_lines.push(Expr::List(
+            vec![style.clone(), call1("Line", Expr::List(line.into()))].into(),
+          ));
+        }
       }
     }
   }
