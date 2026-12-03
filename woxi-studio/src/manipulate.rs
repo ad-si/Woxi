@@ -4454,12 +4454,12 @@ impl ManipulateState {
         || (new_step.is_none()
           && (new_min.is_some() || new_max.is_some())
           && self.default_step_controls.iter().any(|n| n == name)))
-        && let Some(ControlState::Continuous { step, is_real, .. }) =
+        && let Some(ControlState::Continuous { step, .. }) =
           self.controls.iter_mut().find(|c| {
             matches!(c, ControlState::Continuous { name: n, .. } if n == name)
           })
       {
-        *step = default_slider_step(min, max, *is_real);
+        *step = default_slider_step(min, max);
       }
     }
   }
@@ -4668,22 +4668,13 @@ pub fn slider_value_at_rail_position(
   (max - k * step).clamp(min, max)
 }
 
-/// The increment of a slider whose spec gives no step.
-fn default_slider_step(min: f64, max: f64, is_real: bool) -> f64 {
+/// The increment of a slider whose spec gives no step: a hundredth of its
+/// range. Such a slider is continuous and binds machine reals (`{x, -50,
+/// 50}` moves through `41.4`), so even an all-integer range is not stepped
+/// in whole units.
+fn default_slider_step(min: f64, max: f64) -> f64 {
   let span = (max - min).abs();
-  let integral = min.fract() == 0.0 && max.fract() == 0.0;
-  if !is_real && integral && span >= 100.0 {
-    // A wide all-exact-integer range (one whose continuous granularity
-    // span/100 would reach a whole unit) makes an integer slider; an exact
-    // non-integer bound (`Pi`, `1/2`) keeps it continuous, and so do narrow
-    // integer ranges like `{t, 0, 1}` or `{r, 0, 2}`, which a saved
-    // Manipulate shows stepping through fractional values (r = 1.01).
-    1.0
-  } else if span > 0.0 {
-    span / 100.0
-  } else {
-    1.0
-  }
+  if span > 0.0 { span / 100.0 } else { 1.0 }
 }
 
 /// The continuous controls whose spec gives no step, so their increment
@@ -4725,7 +4716,7 @@ fn controls_from_spec(spec: &ManipulateSpec) -> Vec<ControlState> {
         // Wolfram treats a negative step like its magnitude, and a zero
         // step like an omitted one.
         let step = explicit_step(*step)
-          .unwrap_or_else(|| default_slider_step(*min, *max, *is_real));
+          .unwrap_or_else(|| default_slider_step(*min, *max));
         ControlState::Continuous {
           name: name.clone(),
           label: label.clone(),
@@ -4852,7 +4843,7 @@ fn controls_from_spec(spec: &ManipulateSpec) -> Vec<ControlState> {
           .enumerate()
           .map(|(i, (&lo, &hi))| {
             explicit_step(steps.as_ref().and_then(|s| s.get(i).copied()))
-              .unwrap_or_else(|| default_slider_step(lo, hi, true))
+              .unwrap_or_else(|| default_slider_step(lo, hi))
           })
           .collect(),
         values: initial.clone(),
@@ -5847,8 +5838,6 @@ mod tests {
     );
   }
 
-  /// A slider whose bounds and initial value are exact integers and that
-  /// has no explicit step is an integer slider (step 1), not span/100.
   /// A button that stores a *list* of pictures in a state variable (a puzzle
   /// and its solution, as in "Polygonal Sudoku") must keep them as pictures:
   /// flattening the list to source text turned `wr[[1]]` into a `Part` error.
@@ -7263,27 +7252,47 @@ mod tests {
     assert_eq!(state.controls[0].current_code(), "2.");
   }
 
+  /// Regression: a stepless slider is continuous however exact its range,
+  /// so a wide all-integer range (`{{p, -30}, -50, 50}`, `{n, 1, 160}`)
+  /// steps by a hundredth of its span and binds machine reals once moved
+  /// (a saved swivel-angle Manipulate records `p = 41.4`), while its exact
+  /// initial value stays bound as written until then. Only an explicit
+  /// exact step (`{k, 1, 160, 1}`) keeps binding exact integers.
   #[test]
-  fn exact_integer_slider_without_step_steps_by_one() {
+  fn exact_integer_range_slider_without_step_binds_reals() {
     let expr = woxi::interpret_to_expr(
-      "Manipulate[{n, x}, {{n, 160}, 1, 160}, {{x, 0.5}, 0, 1}]",
+      "Manipulate[{p, n, k}, {{p, -30, \"swivel\"}, -50, 50}, \
+       {{n, 10}, 1, 160}, {k, 1, 160, 1}]",
     )
     .expect("parse Manipulate expr");
-    let state = ManipulateState::from_expr(&expr).expect("build widget");
-    let step_of = |name: &str| {
-      state
-        .controls
-        .iter()
-        .find_map(|c| match c {
-          ControlState::Continuous { name: n, step, .. } if n == name => {
-            Some(*step)
-          }
-          _ => None,
-        })
-        .expect("continuous control")
-    };
-    assert_eq!(step_of("n"), 1.0);
-    assert_eq!(step_of("x"), 0.01);
+    let mut state = ManipulateState::from_expr(&expr).expect("build widget");
+    assert_eq!(state.text_output.as_deref(), Some("{-30, 10, 1}"));
+    let mut steps = Vec::new();
+    for c in &mut state.controls {
+      if let ControlState::Continuous {
+        name,
+        step,
+        current,
+        exact_value,
+        ..
+      } = c
+      {
+        steps.push((name.clone(), *step));
+        *exact_value = None;
+        *current += 2.0 * *step;
+      }
+    }
+    assert_eq!(
+      steps,
+      vec![
+        ("p".to_string(), 1.0),
+        ("n".to_string(), 1.59),
+        ("k".to_string(), 1.0)
+      ]
+    );
+    let codes: Vec<String> =
+      state.controls.iter().map(|c| c.current_code()).collect();
+    assert_eq!(codes, vec!["-28.", "13.18", "3"]);
   }
 
   /// Regression: a narrow exact-integer range such as `{r, 0, 2}` or
