@@ -15915,11 +15915,9 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
           if sp == 1 && sq == 1 {
             // Nothing to extract: keep the radical merged (skip the
             // distribution below and every later rewrite of this power).
-            return Ok(if d == 2 {
-              call1("Sqrt", base.clone())
-            } else {
-              call("Power", vec![base.clone(), exp.clone()])
-            });
+            // As the canonical power node, so that evaluating the result
+            // again gives it back unchanged.
+            return Ok(pow2(base.clone(), exp.clone()));
           }
           let mut radicand_factors: Vec<Expr> = Vec::new();
           if rp != 1 || rq != 1 {
@@ -15939,10 +15937,8 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
             // `4/(1 + Sqrt[2])` leaves `1/(1 + Sqrt[2])` under the root,
             // which is the reciprocal of a root.
             power_two(&radicand, exp)?
-          } else if d == 2 {
-            call1("Sqrt", radicand)
           } else {
-            call("Power", vec![radicand, exp.clone()])
+            pow2(radicand, exp.clone())
           };
           return times_ast(&[make_rational(sp, sq), root]);
         }

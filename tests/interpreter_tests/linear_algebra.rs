@@ -3048,6 +3048,74 @@ mod fit {
     );
   }
 
+  // `StepMonitor :> expr` fires once per accepted step, with the parameters
+  // bound to the new point, for every iterative `Method`; a monitor that
+  // names them only indirectly (`Sow[vars]`) sees the values too.
+  #[test]
+  fn find_fit_step_monitor_fires_for_every_method() {
+    for method in [
+      "Automatic",
+      "LevenbergMarquardt",
+      "Newton",
+      "QuasiNewton",
+      "ConjugateGradient",
+      "Gradient",
+    ] {
+      let result = interpret(&format!(
+        "vars = {{p, q}}; data = Table[{{t, 5 Exp[-3/10 t]}}, {{t, 0, 10}}]; \
+         {{fit, {{steps}}}} = Quiet[Reap[FindFit[data, p Exp[-q t], \
+           Transpose[{{vars, {{4, 1/5}}}}], t, Method -> \"{method}\", \
+           MaxIterations -> 500, StepMonitor :> Sow[vars]]]]; \
+         {{Length[steps] > 1, MatrixQ[steps, NumberQ], \
+           Round[10^2 ({{p, q}} /. fit)], Round[10^2 Last[steps]]}}"
+      ))
+      .unwrap();
+      assert_eq!(result, "{True, True, {500, 30}, {500, 30}}", "{method}");
+    }
+  }
+
+  // Newton's method uses the exact Hessian of the sum of squares and so
+  // converges in far fewer steps than steepest descent.
+  #[test]
+  fn find_fit_newton_needs_fewer_steps_than_gradient() {
+    let steps = |method: &str| -> i64 {
+      interpret(&format!(
+        "data = Table[{{t, 500/(1 + 49 Exp[-3/5 t])}}, {{t, 0, 15}}]; \
+         Length[Quiet[Reap[FindFit[data, k/(1 + (k/10 - 1) Exp[-s k t]), \
+           {{{{k, 400}}, {{s, 1/1000}}}}, t, Method -> \"{method}\", \
+           StepMonitor :> Sow[k]]]][[2, 1]]]"
+      ))
+      .unwrap()
+      .parse()
+      .unwrap()
+    };
+    let (newton, gradient) = (steps("Newton"), steps("Gradient"));
+    assert!(newton < 20, "Newton took {newton} steps");
+    assert!(3 * newton < gradient, "{newton} vs {gradient} steps");
+  }
+
+  // Running out of `MaxIterations` reports FindFit::cvmit and returns the
+  // point reached.
+  #[test]
+  fn find_fit_max_iterations_reports_cvmit() {
+    let r = interpret_with_stdout(
+      "Length[Reap[FindFit[Table[{t, 500/(1 + 49 Exp[-3/5 t])}, {t, 0, 15}], \
+         k/(1 + (k/10 - 1) Exp[-s k t]), {{k, 400}, {s, 1/1000}}, t, \
+         Method -> \"Gradient\", MaxIterations -> 3, \
+         StepMonitor :> Sow[s]]][[2, 1]]]",
+    )
+    .unwrap();
+    assert_eq!(r.result, "3");
+    assert_eq!(
+      r.warnings,
+      vec![
+        "FindFit::cvmit: Failed to converge to the requested accuracy or \
+         precision within 3 iterations."
+          .to_string()
+      ]
+    );
+  }
+
   // FindFit of a model linear in its parameters is that linear least-squares
   // problem, whatever the starting values.
   #[test]
@@ -4397,6 +4465,66 @@ mod find_fit {
       )
       .unwrap(),
       "{6100000, 3300000, 400000, 500000}"
+    );
+  }
+
+  // `StepMonitor :> expr` is evaluated after every step of the fit with the
+  // parameters bound to their current values, also when it reaches them
+  // indirectly through another symbol (`Sow[vars]`).
+  #[test]
+  fn step_monitor_sows_each_step() {
+    assert_eq!(
+      interpret(
+        "data = Table[{t, 2. Exp[0.3 t]}, {t, 0, 5}]; vars = {a, b}; \
+         {fit, steps} = Reap[FindFit[data, a Exp[b t], {{a, 1}, {b, 0.1}}, t, \
+         StepMonitor :> Sow[vars]]]; \
+         {Round[10^6 vars /. fit], Length[steps[[1]]] > 1, \
+         Round[10^6 Last[steps[[1]]]], MatrixQ[steps[[1]], NumberQ]}"
+      )
+      .unwrap(),
+      "{{2000000, 300000}, True, {2000000, 300000}, True}"
+    );
+  }
+
+  // `Method -> "Newton"` and `Method -> "Gradient"` reach the same fit as
+  // the default Levenberg-Marquardt iteration, along their own steps, even
+  // with parameters of very different sizes (a logistic growth model with
+  // a carrying capacity in the hundreds and a rate of order 1e-3).
+  #[test]
+  fn newton_and_gradient_methods() {
+    assert_eq!(
+      interpret(
+        "data = Table[{t, 600./(1 + 59 Exp[-0.5 t])}, {t, 0, 18}]; \
+         model = m/(1 + (m/10 - 1) Exp[-r m t]); \
+         Table[Module[{fit, steps}, \
+         {fit, steps} = Reap[FindFit[data, model, {{m, 400}, {r, 0.0005}}, t, \
+         Method -> meth, StepMonitor :> Sow[{m, r}]]]; \
+         {Round[{m, 10^6 r} /. fit], Length[steps[[1]]] > 1}], \
+         {meth, {\"LevenbergMarquardt\", \"Newton\", \"Gradient\"}}]"
+      )
+      .unwrap(),
+      "{{{600, 833}, True}, {{600, 833}, True}, {{600, 833}, True}}"
+    );
+  }
+
+  // `MaxIterations -> n` caps the steps a fit takes; a method that has not
+  // converged by then reports FindFit::cvmit and returns where it stopped.
+  #[test]
+  fn max_iterations_caps_the_steps() {
+    let r = interpret_with_stdout(
+      "data = Table[{t, 2. Exp[0.3 t]}, {t, 0, 5}]; \
+       Length[Reap[FindFit[data, a Exp[b t], {{a, 1}, {b, 0.1}}, t, \
+       Method -> \"Gradient\", MaxIterations -> 3, \
+       StepMonitor :> Sow[a]]][[2, 1]]]",
+    )
+    .unwrap();
+    assert_eq!(r.result, "3");
+    assert_eq!(
+      r.warnings,
+      vec![
+        "FindFit::cvmit: Failed to converge to the requested accuracy or \
+         precision within 3 iterations."
+      ]
     );
   }
 

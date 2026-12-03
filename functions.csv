@@ -875,7 +875,7 @@ ConvexHullMesh,"Convex hull of a 2D or 3D point set as a BoundaryMeshRegion",✅
 RevolutionAxis,"Option for axis of revolution",✅,none,7.0,815
 Above,"Placement symbol representing above position",✅,pure,1.0,816
 DifferentialD,"Differential d notation symbol",✅,none,3.0,819
-Image3D,"Three-dimensional image — ImageQ; ImageDimensions; ImageType; ImageColorSpace; ImageData and Image3DSlices work on arrays and stacks of images; visual hosts show a clipped flat projection; no volume rendering",🚧,io,9.0,819
+Image3D,"Three-dimensional image — ImageQ; ImageDimensions; ImageType; ImageColorSpace; ImageData and Image3DSlices work on arrays and stacks of images; visual hosts show an approximate perspective volume rendering at the ImageSize, honoring ClipRange",🚧,io,9.0,819
 FractionalPart,"Returns the fractional part of a number",✅,pure,3.0,820
 CloudDeploy,"Requires external services or GUI infrastructure",🚫,io,10.0,821
 HighlightGraph,"Returns a graph with the given vertices/edges/subgraphs drawn in the highlight style (red by default; a Style wrapper picks the style per part) expressed as VertexStyle/EdgeStyle rules so the graph itself is unchanged",✅,pure,8.0,822
@@ -2401,7 +2401,7 @@ FromSphericalCoordinates,"Converts spherical coordinates to Cartesian",✅,None,
 IntervalSlider,"Interval slider control (stays symbolic in script mode)",✅,unevaluated,10.0,2389
 PunctuationCharacter,"String pattern matching a single punctuation character",✅,pure,10.3,2389
 TransformedProcess,"stochastic process",🚫,None,10.0,2389
-CayleyGraph,"Directed graph of a group: an edge per generator multiplying each element",✅,pure,8.0,2394
+CayleyGraph,"Directed graph of a group: an edge per generator multiplying each element, colored by generator",✅,pure,8.0,2394
 CellFrameMargins,"notebook styling",🚫,None,3.0,2394
 ChromaticityPlot,"color visualization",🚫,None,10.0,2394
 GeoPositionXYZ,"geographic coordinates",🚫,None,7.0,2394

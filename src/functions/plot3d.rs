@@ -800,6 +800,7 @@ fn line_draw_bounds(
   // line along a face's edge (a mesh line on a surface) must still be
   // drawn after it.
   let margin = 0.002 * (hi.0 - lo.0).max(hi.1 - lo.1);
+  let scene_extent = scene_extent(verts);
   // How far inside the triangle a point lies on screen (negative outside).
   let depth_inside = |t: &[(f64, f64); 3], (x, y): (f64, f64)| {
     let side = |a: (f64, f64), b: (f64, f64)| {
@@ -915,7 +916,7 @@ fn line_draw_bounds(
             .fold(0.0, f64::max);
           let d = v_dot(n, [m.x - v[0].x, m.y - v[0].y, m.z - v[0].z]);
           // Whether the face lies clearly in front of the sample.
-          let in_front = d < -1e-2 * size.max(1e-300);
+          let in_front = d < -in_front_tolerance(size, scene_extent);
           // A face beside an outline edge cannot hide it there, yet its
           // fill is widened by a hairline (see
           // `widen_across_internal_cuts`) that would nibble at the edge's
@@ -1003,6 +1004,7 @@ fn line_draw_bounds(
                 seg,
                 (pa, pb),
                 margin,
+                scene_extent,
                 &toward_viewer,
               ) {
                 first_front = k;
@@ -1018,16 +1020,47 @@ fn line_draw_bounds(
     .collect()
 }
 
+/// The diagonal of the bounding box of the faces `verts`.
+fn scene_extent(verts: &[[Point3D; 3]]) -> f64 {
+  let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
+  for p in verts.iter().flatten() {
+    for (i, c) in [p.x, p.y, p.z].into_iter().enumerate() {
+      lo[i] = lo[i].min(c);
+      hi[i] = hi[i].max(c);
+    }
+  }
+  let extent = v_len([hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]]);
+  if extent.is_finite() { extent } else { 0.0 }
+}
+
+/// How far a face of longest edge `size` must lie in front of a point of a
+/// line to count as clearly in front of it. A line on a curved surface lies
+/// a little off the planes of the facets it runs across, by a small
+/// fraction of their size. A large flat face is no such facet, so the
+/// tolerance is capped by a small fraction of the whole scene: a separate
+/// solid just behind a big polygon (a roller under a table top) must still
+/// count as behind it, or the outlines of its hidden caps are drawn over
+/// the polygon.
+fn in_front_tolerance(size: f64, scene_extent: f64) -> f64 {
+  let tol = 1e-2 * size.max(1e-300);
+  if scene_extent > 0.0 {
+    tol.min(1e-3 * scene_extent)
+  } else {
+    tol
+  }
+}
+
 /// Whether the face `v` (projected to `projected`) hides part of the edge
-/// `seg` (projected to `screen`): it lies in front of both of its ends,
-/// and the edge runs more than `margin` inside the face on screen
-/// somewhere along its length, not just along its rim.
+/// `seg` (projected to `screen`): it lies in front of one of its ends
+/// and not behind the other, and the edge runs more than `margin` inside
+/// the face on screen somewhere along its length, not just along its rim.
 fn face_hides_edge(
   v: &[Point3D; 3],
   projected: &[(f64, f64); 3],
   seg: &[Point3D; 2],
   screen: ((f64, f64), (f64, f64)),
   margin: f64,
+  scene_extent: f64,
   toward_viewer: &impl Fn(Point3D) -> [f64; 3],
 ) -> bool {
   let mut n = triangle_normal(v[0], v[1], v[2]);
@@ -1040,11 +1073,17 @@ fn face_hides_edge(
       v_len([a.x - b.x, a.y - b.y, a.z - b.z])
     })
     .fold(0.0, f64::max);
-  let behind = |m: Point3D| {
-    v_dot(n, [m.x - v[0].x, m.y - v[0].y, m.z - v[0].z])
-      < -1e-2 * size.max(1e-300)
-  };
-  if !(behind(seg[0]) && behind(seg[1])) {
+  let depth = |m: Point3D| v_dot(n, [m.x - v[0].x, m.y - v[0].y, m.z - v[0].z]);
+  let (d0, d1) = (depth(seg[0]), depth(seg[1]));
+  // The edge lies behind the face wherever it runs inside it on screen
+  // when one end lies clearly behind the face's plane and the other one
+  // no nearer than that plane: an end can sit on the plane, as a hidden
+  // edge ending in a corner of the face in front of it does (a solid
+  // packed among others, the edge running on behind the face from the
+  // corner they share). "Clearly behind" is `in_front_tolerance`.
+  if d0.max(d1) > 1e-6 * size.max(1e-300)
+    || d0.min(d1) >= -in_front_tolerance(size, scene_extent)
+  {
     return false;
   }
   let t = projected;
@@ -2132,6 +2171,49 @@ fn mesh_segment(p0: Point3D, p1: Point3D, camera: &Camera) -> MeshLine {
     stroke: None,
     depth: depth(mid, camera) - MESH_DEPTH_BIAS,
   }
+}
+
+/// The parts of `lines` (in the normalized box) inside `bounds`: a segment
+/// crossing a face is cut there, one wholly outside is dropped. A cut
+/// segment keeps its stroke and the depth pull it was given.
+fn clip_mesh_lines_to_box(
+  lines: Vec<MeshLine>,
+  bounds: &[(f64, f64); 3],
+  camera: &Camera,
+) -> Vec<MeshLine> {
+  let mid = |a: Point3D, b: Point3D| Point3D {
+    x: f64::midpoint(a.x, b.x),
+    y: f64::midpoint(a.y, b.y),
+    z: f64::midpoint(a.z, b.z),
+  };
+  lines
+    .into_iter()
+    .filter_map(|line| {
+      let [a, b] = line.endpoints;
+      if point_in_box(&a, bounds) && point_in_box(&b, bounds) {
+        return Some(line);
+      }
+      let v = [b.x - a.x, b.y - a.y, b.z - a.z];
+      let (lo, hi) = clip_line_to_box([a.x, a.y, a.z], v, bounds, 0.0)?;
+      let hi = hi.min(1.0);
+      if lo >= hi {
+        return None;
+      }
+      let at = |t: f64| Point3D {
+        x: a.x + t * v[0],
+        y: a.y + t * v[1],
+        z: a.z + t * v[2],
+      };
+      let (p0, p1) = (at(lo), at(hi));
+      let pull = depth(mid(a, b), camera) - line.depth;
+      Some(MeshLine {
+        endpoints: [p0, p1],
+        projected: [project(p0, camera), project(p1, camera)],
+        depth: depth(mid(p0, p1), camera) - pull,
+        ..line
+      })
+    })
+    .collect()
 }
 
 /// A [`mesh_segment`] stroked as `style` gives it (its color, opacity and
@@ -3280,6 +3362,10 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut mesh_functions: Option<Vec<Expr>> = None;
   let mut mesh_style: Option<StyleState3D> = None;
   let mut mesh_style_expr: Option<Expr> = None;
+  // `MeshStyle -> {s1, s2}`: the lines of the first and of the second mesh
+  // function (constant x and constant y by default) each in their own
+  // style, cycled over the mesh functions. Empty without such a list.
+  let mut mesh_family_styles: Vec<(Expr, StyleState3D)> = Vec::new();
   let mut mesh_shading: Option<Expr> = None;
   let mut region_function: Option<Expr> = None;
   // `Filling -> Bottom | Top | Axis | z`: the height the surface is filled
@@ -3343,6 +3429,19 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         Expr::Identifier(name) if name == "MeshStyle" => {
           mesh_style = parse_plot_style_3d(replacement, 1).into_iter().next();
           mesh_style_expr = evaluate_expr_to_expr(replacement).ok();
+          let families = plot_style_items(replacement, 2);
+          mesh_family_styles = if families.len() > 1 {
+            families
+              .into_iter()
+              .map(|item| {
+                let mut style = StyleState3D::default();
+                apply_3d_directive(&item, &mut style);
+                (item, style)
+              })
+              .collect()
+          } else {
+            Vec::new()
+          };
         }
         Expr::Identifier(name) if name == "MeshShading" => {
           mesh_shading = evaluate_expr_to_expr(replacement).ok();
@@ -3520,10 +3619,14 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     grids.push(grid);
   }
 
+  // The `RegionFunction`, prepared once for all the points it tests.
+  let region_test = region_function
+    .as_ref()
+    .map(crate::functions::field_plot::RegionTest::new);
   // A `RegionFunction` leaves out the samples it rejects: the vertical
   // range is that of what remains, and the default mesh skips them too.
   let region_masks: Option<Vec<Vec<Vec<bool>>>> =
-    region_function.as_ref().map(|rf| {
+    region_test.as_ref().map(|rf| {
       grids
         .iter()
         .map(|grid| {
@@ -3533,8 +3636,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
                 .map(|j| {
                   let z = grid[i][j];
                   z.is_finite()
-                    && crate::functions::field_plot::region_allows(
-                      rf,
+                    && rf.allows(
                       x_min + i as f64 * x_step,
                       y_min + j as f64 * y_step,
                       z,
@@ -3802,9 +3904,9 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
               .map(|z| [x, y, z])
           };
           let inside = |p: &[f64; 3]| {
-            region_function.as_ref().is_none_or(|rf| {
-              crate::functions::field_plot::region_allows(rf, p[0], p[1], p[2])
-            })
+            region_test
+              .as_ref()
+              .is_none_or(|rf| rf.allows(p[0], p[1], p[2]))
           };
           let mut clipped: Vec<Expr> = Vec::new();
           for i in 0..grid_n {
@@ -4018,8 +4120,10 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // The pieces of the domain's outer edge the surface runs along.
   let mut edge_segments: Vec<[[f64; 3]; 2]> = Vec::new();
   // Each contour segment remembers the style of the level it belongs to,
-  // an index into `level_styles` (`None` for an unstyled level).
-  let mut contour_segments: Vec<([[f64; 3]; 2], Option<usize>)> = Vec::new();
+  // an index into `level_styles` (`None` for an unstyled level), and the
+  // index of its mesh function.
+  let mut contour_segments: Vec<([[f64; 3]; 2], Option<usize>, usize)> =
+    Vec::new();
   let mut level_styles: Vec<Expr> = Vec::new();
 
   for (surface_idx, grid) in grids.iter().enumerate() {
@@ -4033,9 +4137,9 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .map(|z| [x, y, z])
     };
     let inside = |p: &[f64; 3]| {
-      region_function.as_ref().is_none_or(|rf| {
-        crate::functions::field_plot::region_allows(rf, p[0], p[1], p[2])
-      })
+      region_test
+        .as_ref()
+        .is_none_or(|rf| rf.allows(p[0], p[1], p[2]))
     };
     let vertex = |i: usize, j: usize| -> Option<[f64; 3]> {
       let z = grid[i][j];
@@ -4311,7 +4415,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
                     + (ends[0][1] - ends[1][1]).powi(2))
                   .sqrt();
                   if len > 0.0 {
-                    contour_segments.push(([ends[0], ends[1]], level_style));
+                    contour_segments.push(([ends[0], ends[1]], level_style, k));
                   }
                 }
               }
@@ -4482,7 +4586,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // region's edge, where the surface was cut, instead of stopping at
       // the last sample inside it.
       if let (Some(masks), Some(rf), MeshMode::Default) =
-        (&region_masks, &region_function, mesh_mode)
+        (&region_masks, &region_test, mesh_mode)
       {
         let mask = &masks[surface_idx];
         let compiled = crate::functions::plot::PlotBody2::new(
@@ -4496,9 +4600,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             .filter(|z| z.is_finite())
             .map(|z| [x, y, z])
         };
-        let inside = |p: &[f64; 3]| {
-          crate::functions::field_plot::region_allows(rf, p[0], p[1], p[2])
-        };
+        let inside = |p: &[f64; 3]| rf.allows(p[0], p[1], p[2]);
         let raw = &grids[surface_idx];
         let point = |i: usize, j: usize| [grid_x(i), grid_y(j), raw[i][j]];
         let mut edges: Vec<((usize, usize), (usize, usize))> = Vec::new();
@@ -4528,23 +4630,34 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       all_mesh_lines.extend(lines);
     }
   }
-  // A level's own style is laid over `MeshStyle`.
-  let level_render_styles: Vec<StyleState3D> = level_styles
-    .iter()
-    .map(|st| {
-      let mut style = mesh_style.clone().unwrap_or_default();
-      apply_3d_directive(st, &mut style);
+  // The `MeshStyle` of mesh function `k`: its own entry of a
+  // per-function list, else the one style given for all of them.
+  let family_style = |k: usize| -> Option<&StyleState3D> {
+    if mesh_family_styles.is_empty() {
+      mesh_style.as_ref()
+    } else {
+      Some(&mesh_family_styles[k % mesh_family_styles.len()].1)
+    }
+  };
+  let family_expr = |k: usize| -> Option<Expr> {
+    if mesh_family_styles.is_empty() {
+      mesh_style_expr.clone()
+    } else {
+      Some(mesh_family_styles[k % mesh_family_styles.len()].0.clone())
+    }
+  };
+  for ([a, b], level_style, k) in &contour_segments {
+    // A level's own style is laid over the function's `MeshStyle`.
+    let level_render_style = level_style.map(|l| {
+      let mut style = family_style(*k).cloned().unwrap_or_default();
+      apply_3d_directive(&level_styles[l], &mut style);
       style
-    })
-    .collect();
-  for ([a, b], level_style) in &contour_segments {
+    });
     all_mesh_lines.push(styled_mesh_segment(
       to_box(*a),
       to_box(*b),
       &camera,
-      level_style
-        .map(|k| &level_render_styles[k])
-        .or(mesh_style.as_ref()),
+      level_render_style.as_ref().or(family_style(*k)),
       ("#000000a0", 0.5),
     ));
   }
@@ -4557,17 +4670,31 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let point = |p: &[f64; 3]| {
       Expr::List(p.iter().map(|&c| Expr::Real(c)).collect::<Vec<_>>().into())
     };
-    let mut groups: Vec<(Option<usize>, Vec<Expr>)> = Vec::new();
-    for ([a, b], level_style) in &contour_segments {
+    // Segments grouped by their level's style and, under a per-function
+    // `MeshStyle`, by their mesh function.
+    let family_key = |k: usize| {
+      if mesh_family_styles.is_empty() {
+        0
+      } else {
+        k % mesh_family_styles.len()
+      }
+    };
+    let mut groups: Vec<(Option<usize>, usize, Vec<Expr>)> = Vec::new();
+    for ([a, b], level_style, k) in &contour_segments {
       let segment = Expr::List(vec![point(a), point(b)].into());
-      match groups.iter_mut().find(|(k, _)| k == level_style) {
-        Some((_, segments)) => segments.push(segment),
-        None => groups.push((*level_style, vec![segment])),
+      let family = family_key(*k);
+      match groups
+        .iter_mut()
+        .find(|(l, f, _)| l == level_style && *f == family)
+      {
+        Some((_, _, segments)) => segments.push(segment),
+        None => groups.push((*level_style, family, vec![segment])),
       }
     }
     let mesh: Vec<Expr> = groups
       .into_iter()
-      .map(|(level_style, segments)| {
+      .map(|(level_style, family, segments)| {
+        let mesh_style_expr = family_expr(family);
         // The render's default: translucent black, unless `MeshStyle` or
         // the level's own style replaces it.
         let mut group = vec![call1("AbsoluteThickness", Expr::Real(0.5))];
@@ -4578,7 +4705,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             vec![Expr::Real(0.0), Expr::Real(0.0), Expr::Real(0.0)],
           ));
         }
-        group.extend(mesh_style_expr.clone());
+        group.extend(mesh_style_expr);
         group.extend(level_style.map(|k| level_styles[k].clone()));
         group.push(call1("Line", Expr::List(segments.into())));
         Expr::List(group.into())
@@ -4897,6 +5024,19 @@ fn generate_svg(
       _ => None,
     })
     .unwrap_or([None, None, None]);
+  // `AxesEdge` picks the box edge of each axis, as in `Graphics3D`.
+  let axes_edge = options.iter().rev().find_map(|option| match option {
+    Expr::Rule {
+      pattern,
+      replacement,
+    } if matches!(&**pattern, Expr::Identifier(name) if name == "AxesEdge") => {
+      parse_axes_edge(
+        &evaluate_expr_to_expr(replacement)
+          .unwrap_or_else(|_| (**replacement).clone()),
+      )
+    }
+    _ => None,
+  });
   let look = AxesLook::from_options(options);
   // The frame is fitted to the axes exactly as they are drawn below — the
   // same ticks and label size — so wide or large tick labels stay inside.
@@ -4915,7 +5055,7 @@ fn generate_svg(
         axes_labels,
         &ticks,
         None,
-        None,
+        axes_edge.as_ref(),
         &look,
       )
     })
@@ -5328,7 +5468,7 @@ fn generate_svg(
       axes_labels,
       &ticks,
       None,
-      None,
+      axes_edge.as_ref(),
       &look,
     );
   }
@@ -9291,6 +9431,35 @@ const TEXT3D_LINE_PITCH_EM: f64 = 1.2;
 /// The outline color of a face under the default `EdgeForm`.
 const DEFAULT_EDGE_RGB: (u8, u8, u8) = (64, 64, 64);
 
+/// The color a triangle's outline is stroked in. `EdgeForm[color]` wins;
+/// otherwise the default outline is a dark hairline that darkens the face
+/// it is drawn over, so it is never lighter than an opaque face: on a face
+/// darker than the default gray (a `Black` part of a model) the outline
+/// takes the face's own color and does not trace a light rim around it
+/// against a dark `Background`. A translucent face keeps the default gray,
+/// which is what draws the wireframe of an `Opacity[0]` box.
+fn outline_rgb(tri: &Triangle) -> (u8, u8, u8) {
+  if let Some(color) = tri.edge_color {
+    return color;
+  }
+  if tri.opacity < 1.0 || tri.texture.is_some() {
+    return DEFAULT_EDGE_RGB;
+  }
+  // The lightest color the face takes anywhere: a smoothly shaded face
+  // only darkens its outline where all of it is dark.
+  let face = tri.vertex_colors.map_or(tri.color, |cs| {
+    cs.iter().fold((0, 0, 0), |(r, g, b), &(cr, cg, cb)| {
+      (r.max(cr), g.max(cg), b.max(cb))
+    })
+  });
+  let (dr, dg, db) = DEFAULT_EDGE_RGB;
+  if face.0 < dr && face.1 < dg && face.2 < db {
+    face
+  } else {
+    DEFAULT_EDGE_RGB
+  }
+}
+
 /// The absolute width a thickness symbol names in 3D (`Thick`,
 /// `Thickness[Large]`, …): the same widths as in 2D graphics.
 fn named_line_thickness(name: &str) -> Option<f64> {
@@ -11174,11 +11343,25 @@ fn plot_option_value(options: &[Expr], name: &str) -> Option<Expr> {
 /// `Graphics3D` is: under `SphericalRegion -> True`, and by default inside a
 /// `Manipulate` frame (so the picture keeps its size while a control moves
 /// the contents), unless `SphericalRegion -> False` turns it off.
+///
+/// As for `Graphics3D` in a `Manipulate` frame, the default sphere framing
+/// needs a picture of fixed width and height (`ImageSize -> {w, h}`): a
+/// plot given no height keeps the fit to its projected box. Wolfram's
+/// snapshot of a Demonstration's unboxed `ParametricPlot3D` of three linked
+/// rings at the default size, pinned to a 32 × 32 × 16 `PlotRange` and seen
+/// from `ViewPoint -> {0, 0, 1}`, draws them across about 71 % of the
+/// picture, as the outline fit does (sphere framing drew them at 38 %).
 fn plot_spherical_region(options: &[Expr]) -> bool {
   match plot_option_value(options, "SphericalRegion").as_ref() {
     Some(Expr::Identifier(v)) if v == "True" => true,
     Some(Expr::Identifier(v)) if v == "False" => false,
-    _ => crate::in_manipulate_frame(),
+    _ => {
+      crate::in_manipulate_frame()
+        && matches!(
+          plot_option_value(options, "ImageSize").as_ref(),
+          Some(Expr::List(items)) if items.len() == 2
+        )
+    }
   }
 }
 
@@ -12232,8 +12415,11 @@ fn collect_3d_primitives_styled(
             y: 0.0,
             z: 0.0,
           };
+          // An empty center list `Sphere[{}, r]` is a set of no spheres
+          // (e.g. a `Select` that matched nothing) and draws nothing.
           let centers = match args.first() {
             None => vec![origin],
+            Some(Expr::List(items)) if items.is_empty() => vec![],
             Some(arg) => match parse_point3d(arg) {
               Some(p) => vec![p],
               None => parse_point3d_list_strict(arg).unwrap_or(vec![origin]),
@@ -12369,9 +12555,14 @@ fn collect_3d_primitives_styled(
         "Polygon" | "Triangle" if !args.is_empty() => {
           if let Some(pts) = parse_point3d_list(&args[0]) {
             let mut style = style.clone();
+            // One coordinate per vertex is needed; surplus trailing
+            // coordinates are ignored, as in 2D.
             style.texture_coords = parse_texture_coords3d(&args[1..])
-              .filter(|c| c.len() == pts.len())
-              .map(std::sync::Arc::new);
+              .filter(|c| c.len() >= pts.len())
+              .map(|mut c| {
+                c.truncate(pts.len());
+                std::sync::Arc::new(c)
+              });
             let palette = complex_vertex_colors(&args[1..]);
             if let Some((_, Some(alpha))) = &palette {
               style.opacity *= alpha;
@@ -13036,16 +13227,27 @@ fn collect_3d_primitives_styled(
             // gently bending (sampled) curve stays one mitred tube. A spline
             // is always swept as one tube, so even the sharp corners of a
             // `SplineDegree -> 1` `BSplineCurve` are mitred, not rounded.
-            let runs = if style.caps == TubeCaps::Round && !from_spline {
+            // `CapForm["Butt"]` flattens only the tube's two ends: its
+            // elbows stay rounded, so the runs between them meet in a
+            // rounded join.
+            let runs = if style.caps != TubeCaps::Open && !from_spline {
               tube_runs(&pts)
             } else {
               vec![(0, pts.len().saturating_sub(1))]
             };
+            let last = pts.len().saturating_sub(1);
             for (from, to) in runs {
+              let end_cap = |at: usize| {
+                if at == 0 || at == last {
+                  style.caps
+                } else {
+                  TubeCaps::Round
+                }
+              };
               let tris = tessellate_tube(
                 &pts[from..=to],
                 &radii[from..=to],
-                style.caps,
+                (end_cap(from), end_cap(to)),
                 detail,
               );
               if let Some(colors) = &colors {
@@ -13396,7 +13598,22 @@ fn tessellate_sphere_about(
   detail: (usize, usize),
   pole: [f64; 3],
 ) -> Vec<(Point3D, Point3D, Point3D)> {
+  tessellate_sphere_cap(center, radius, detail, pole, std::f64::consts::PI)
+}
+
+/// The cap of a sphere within `theta_max` of its `pole`, tessellated into
+/// `detail` latitude/longitude triangles — the whole sphere when
+/// `theta_max` is π. Its bands only divide the cap, so a cap much smaller
+/// than the sphere keeps facets that hug the surface.
+fn tessellate_sphere_cap(
+  center: &Point3D,
+  radius: f64,
+  detail: (usize, usize),
+  pole: [f64; 3],
+  theta_max: f64,
+) -> Vec<(Point3D, Point3D, Point3D)> {
   let (n_lat, n_lon) = detail;
+  let whole = theta_max >= std::f64::consts::PI;
   let mut tris = Vec::new();
   let pi = std::f64::consts::PI;
   // Orthonormal frame `(e1, e2, w)` with `w` along the pole; the default
@@ -13430,8 +13647,8 @@ fn tessellate_sphere_about(
   };
 
   for i in 0..n_lat {
-    let theta1 = pi * i as f64 / n_lat as f64;
-    let theta2 = pi * (i + 1) as f64 / n_lat as f64;
+    let theta1 = theta_max * i as f64 / n_lat as f64;
+    let theta2 = theta_max * (i + 1) as f64 / n_lat as f64;
     for j in 0..n_lon {
       let phi1 = 2.0 * pi * j as f64 / n_lon as f64;
       let phi2 = 2.0 * pi * (j + 1) as f64 / n_lon as f64;
@@ -13455,8 +13672,9 @@ fn tessellate_sphere_about(
       let d = p(theta1, phi2);
 
       // The bands at the poles are fans: one of each quad's triangles
-      // collapses to a line there.
-      if i + 1 < n_lat {
+      // collapses to a line there. A cap has no far pole: its last band
+      // ends on a full ring.
+      if i + 1 < n_lat || !whole {
         tris.push((a, b, c));
       }
       if i > 0 {
@@ -13465,6 +13683,51 @@ fn tessellate_sphere_about(
     }
   }
   tris
+}
+
+/// The tessellated cap of a sphere that holds all of the sphere a box can
+/// show, when that is a small part of it: a sphere far larger than the box
+/// (a huge radius standing in for a plane), or one barely reaching into it.
+/// Its facets then lie on the surface where the box cuts them, instead of
+/// being chords of a whole-sphere tessellation that can lie far off it.
+/// `None` when the box may show half the sphere or more.
+fn sphere_cap_in_box(
+  center: &Point3D,
+  radius: f64,
+  bounds: &[(f64, f64); 3],
+) -> Option<Vec<(Point3D, Point3D, Point3D)>> {
+  if !(radius > 0.0 && radius.is_finite()) {
+    return None;
+  }
+  let mid = bounds.map(|(lo, hi)| f64::midpoint(lo, hi));
+  let half_diag = bounds
+    .iter()
+    .map(|(lo, hi)| ((hi - lo) / 2.0).powi(2))
+    .sum::<f64>()
+    .sqrt();
+  let pole = [mid[0] - center.x, mid[1] - center.y, mid[2] - center.z];
+  let dist = v_len(pole);
+  if !(dist > 0.0 && dist.is_finite()) {
+    return None;
+  }
+  // A surface point at angle θ from the pole lies within the box's
+  // circumscribed ball only when cos θ ≥ (r² + d² − h²) / (2 r d), i.e.
+  // 1 − cos θ ≤ (h² − (r − d)²) / (2 r d) — written so a huge radius
+  // neither overflows nor rounds the angle away.
+  let gap = radius - dist;
+  let one_minus_cos =
+    (half_diag - gap) / radius * ((half_diag + gap) / dist) / 2.0;
+  if !(one_minus_cos > 0.0 && one_minus_cos < 1.0) {
+    return None;
+  }
+  let theta_max = 2.0 * (one_minus_cos / 2.0).sqrt().asin();
+  Some(tessellate_sphere_cap(
+    center,
+    radius,
+    (18, 36),
+    pole,
+    theta_max,
+  ))
 }
 
 /// Tessellate a torus with inner radius r1 and outer radius r2 (so the tube
@@ -15785,15 +16048,6 @@ fn tessellate_cylinder(
   tris
 }
 
-/// Tessellate a tube of the given per-point radii around a polyline.
-///
-/// Each vertex gets a ring of `detail.sides` points lying in the plane normal
-/// to the curve there (the bisector of the two adjacent segments at an
-/// interior vertex), so consecutive segments share a ring and the surface
-/// stays closed through a bend.  The rings are kept aligned by transporting
-/// one reference normal along the curve rather than recomputing it per
-/// segment, which would twist the tube.  With caps other than `TubeCaps::Open`, hemispheres or disks close
-/// both ends — Wolfram's default; `CapForm[None]` drops them.
 /// Cosine of the turn above which a tube's polyline is split into
 /// separately capped runs.
 const TUBE_CORNER_COS: f64 = 0.85;
@@ -15926,10 +16180,21 @@ fn tube_color_bands(
     .collect()
 }
 
+/// Tessellate a tube of the given per-point radii around a polyline.
+///
+/// Each vertex gets a ring of `detail.sides` points lying in the plane normal
+/// to the curve there (the bisector of the two adjacent segments at an
+/// interior vertex), so consecutive segments share a ring and the surface
+/// stays closed through a bend.  The rings are kept aligned by transporting
+/// one reference normal along the curve rather than recomputing it per
+/// segment, which would twist the tube.  The start and end of the tube are
+/// closed as the two given `TubeCaps` say: with a hemisphere (Wolfram's
+/// default), a flat disk (`CapForm["Butt"]`) or not at all
+/// (`CapForm[None]`).
 fn tessellate_tube(
   points: &[Point3D],
   radii: &[f64],
-  caps: TubeCaps,
+  (start_caps, end_caps): (TubeCaps, TubeCaps),
   detail: TubeDetail,
 ) -> Vec<(Point3D, Point3D, Point3D)> {
   let tube_sides = detail.sides;
@@ -16133,10 +16398,13 @@ fn tessellate_tube(
 
     // Subdivide the straight run to the next vertex so no single
     // tessellated face spans an outsized fraction of the tube's length
-    // (see `side_subdivision_steps`). The normal/binormal frame doesn't
-    // need to change along a straight run, so the interpolated rings just
-    // reuse this vertex's frame; only the center and radius move.
+    // (see `side_subdivision_steps`). The interpolated rings lie square
+    // to the segment: the vertex's own (mitre-plane) frame is turned onto
+    // the segment's direction, as a ring tilted into the mitre plane would
+    // cut the tube obliquely and pinch it along the whole run.
     if i + 1 < keep.len() {
+      let normal = transport(normal, t, dirs[i]);
+      let binormal = cross(dirs[i], normal);
       let idx_next = keep[i + 1];
       let seg_len = norm(sub(&points[idx_next], &points[idx]));
       let r_next = radii.get(idx_next).copied().unwrap_or(0.0);
@@ -16165,10 +16433,17 @@ fn tessellate_tube(
   // Wolfram rounds a capped tube's ends: a hemisphere closes each one.
   // `CapForm["Butt"]` cuts them off flat instead, with a disk (a
   // hemisphere of no height).
-  if caps != TubeCaps::Open && !closed {
-    let flat_caps = caps == TubeCaps::Flat;
-    let cap_rings: usize = if flat_caps { 1 } else { detail.cap_rings };
-    let cap = |ring: &[Point3D], center: Point3D, out: (f64, f64, f64)| {
+  if !closed {
+    let cap = |ring: &[Point3D],
+               center: Point3D,
+               out: (f64, f64, f64),
+               caps: TubeCaps| {
+      let flat_caps = caps == TubeCaps::Flat;
+      let cap_rings: usize = match caps {
+        TubeCaps::Open => 0,
+        TubeCaps::Flat => 1,
+        TubeCaps::Round => detail.cap_rings,
+      };
       (1..=cap_rings)
         .map(|j| {
           let theta = std::f64::consts::FRAC_PI_2 * j as f64 / cap_rings as f64;
@@ -16189,11 +16464,17 @@ fn tessellate_tube(
         .collect::<Vec<_>>()
     };
     let (t0, t1) = (tangents[0], tangents[tangents.len() - 1]);
-    let start = cap(&rings[0], points[keep[0]], (-t0.0, -t0.1, -t0.2));
+    let start = cap(
+      &rings[0],
+      points[keep[0]],
+      (-t0.0, -t0.1, -t0.2),
+      start_caps,
+    );
     let end = cap(
       &rings[rings.len() - 1],
       points[keep[keep.len() - 1]],
       (t1.0, t1.1, t1.2),
+      end_caps,
     );
     let mut all: Vec<Vec<Point3D>> = start.into_iter().rev().collect();
     all.append(&mut rings);
@@ -17569,9 +17850,11 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           let (max_subdiv, sides) = cylinder_budget;
           Some(tessellate_cylinder(p1, p2, *radius, max_subdiv, sides))
         }
-        Primitive3D::Sphere { .. } | Primitive3D::Cone { .. } => {
-          tessellate_for_transform(prim)
-        }
+        Primitive3D::Sphere { center, radius, .. } => Some(
+          sphere_cap_in_box(center, *radius, &bounds)
+            .unwrap_or_else(|| tessellate_sphere(center, *radius, (18, 36))),
+        ),
+        Primitive3D::Cone { .. } => tessellate_for_transform(prim),
         _ => None,
       };
       let Some(tris) = tris else { continue };
@@ -17738,8 +18021,25 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         && shortest > 0.0
         && longest > PINNED_BOX_MAX_SIDE_RATIO * shortest
     });
-  let explicitly_framed = (plot_range.is_some() && !elongated_pinned_range)
-    || (explicit_view_point && !elongated_automatic_range);
+  // An unboxed scene pinned by an explicit `PlotRange` and seen from an
+  // explicit, finite but distant `ViewPoint` (see `DISTANT_VIEW_POINT`),
+  // from where the view is nearly a parallel projection, keeps the outline
+  // fit, also in a `Manipulate` frame: Wolfram's snapshot of a
+  // Demonstration's unboxed radiation pattern pinned to a 5.2 × 5.2 × 5.2
+  // `PlotRange` at `ImageSize -> {450, 400}`, seen from
+  // `ViewPoint -> {0, -5, 5}` (7.07 away), draws the pinned cube's outline
+  // 400 px tall, as the outline fit does (sphere framing would draw it
+  // about 325 px tall).
+  // An automatic range seen from afar keeps the rules above.
+  let distant_unboxed_view = explicit_view_point
+    && plot_range.is_some()
+    && !view_point_at_infinity
+    && !show_box
+    && view_distance.is_finite()
+    && view_distance >= DISTANT_VIEW_POINT;
+  let explicitly_framed = !distant_unboxed_view
+    && ((plot_range.is_some() && !elongated_pinned_range)
+      || (explicit_view_point && !elongated_automatic_range));
   let automatic_sphere = !spherical_region
     && !spherical_region_off
     && !OUTLINE_FIT_CELL.get()
@@ -18525,6 +18825,12 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // the fit to its contents below, and so do flat contents, whose box is
   // only as thick as the range Wolfram makes up for it (a planar net of
   // dots at `ImageSize -> {350, 400}` reaches the picture's edges).
+  // An explicit `PlotRangePadding` (which every `ParametricPlot3D` result
+  // carries, and so a `Show` of them under `PlotRange -> All`) keeps the
+  // fit to the box as well: a Demonstration's `Show` of four unboxed
+  // parametric surfaces (a 10 × 10 × 15 box) at `ImageSize -> {450, 450}`
+  // draws them about 0.89 of the frame tall, where this sphere framing
+  // gave 0.65 (the box fit gives 0.76; see `conformance_gaps.md`).
   let view_box_shortest_side =
     (x3_max - x3_min).min(y3_max - y3_min).min(z3_max - z3_min);
   let compact_sphere_framed = !spherical_region
@@ -18538,6 +18844,7 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       && view_angle.is_none()
       && plot_range.is_none()
       && partial_range.is_none()
+      && range_padding.is_none()
       && !primitives_extent(&prims).into_iter().any(range_is_flat)
       && view_box_shortest_side > 0.0
       && view_box_side <= COMPACT_BOX_MAX_SIDE_RATIO * view_box_shortest_side);
@@ -19727,7 +20034,7 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           tri.opacity,
           &mut texture_ids,
         ) {
-          let (er, eg, eb) = tri.edge_color.unwrap_or(DEFAULT_EDGE_RGB);
+          let (er, eg, eb) = outline_rgb(tri);
           let edge_stroke = format!("rgb({er},{eg},{eb})");
           let edge_width = tri.edge_width.unwrap_or(1.0);
           let edge_alpha = edge_opacity_attr(tri.edge_opacity);
@@ -19756,12 +20063,12 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       } else {
         String::new()
       };
-      // The outline color: the default dark gray unless `EdgeForm[color]`
-      // named one. `Opacity` tints the face only — the outline is drawn by
+      // The outline color: the default dark gray (never lighter than an
+      // opaque face) unless `EdgeForm[color]` named one. `Opacity` tints the face only — the outline is drawn by
       // the default `EdgeForm`, which stays opaque — so the outline of a
       // transparent face still shows. That is what makes
       // `{Opacity[0], Cuboid[…]}` a wireframe box.
-      let (er, eg, eb) = tri.edge_color.unwrap_or(DEFAULT_EDGE_RGB);
+      let (er, eg, eb) = outline_rgb(tri);
       let edge_stroke = format!("rgb({er},{eg},{eb})");
       let edge_width = tri.edge_width.unwrap_or(1.0);
       let edge_alpha = edge_opacity_attr(tri.edge_opacity);
@@ -22383,6 +22690,8 @@ pub fn revolution_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // The horizontal extents a full `PlotRange -> {{x…}, {y…}, {z…}}` pins.
   let mut x_clip: Option<(f64, f64)> = None;
   let mut y_clip: Option<(f64, f64)> = None;
+  // `PlotRange -> All` keeps the outlying heights the automatic range drops.
+  let mut keep_z_outliers = false;
   let mut box_ratios_explicit: Option<[f64; 3]> = None;
   let mut plot_style: Option<Expr> = None;
   let mut axis: [f64; 3] = [0.0, 0.0, 1.0];
@@ -22431,6 +22740,7 @@ pub fn revolution_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           }
         }
         Expr::Identifier(name) if name == "PlotRange" => {
+          keep_z_outliers = plot_range_keeps_z_outliers(replacement);
           // A single number `s` is the cube `[-s, s]` on every axis.
           if let Some(s) = try_eval_to_f64(&evaluate_expr_to_expr(replacement)?)
             && s > 0.0
@@ -22641,6 +22951,18 @@ pub fn revolution_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "RevolutionPlot3D: function produced no finite values in the given range"
         .into(),
     ));
+  }
+
+  // The automatic vertical range drops outlying heights, as WL's does: a
+  // profile with a pole (`-1/t` at `t = 0`) is cut off instead of
+  // stretching the box down to its deepest sample.
+  if z_clip.is_none() && !keep_z_outliers {
+    let heights = grids.iter().flatten().flatten().flatten().map(|p| p.z);
+    if let Some(range) =
+      crate::functions::plot::list_value_extent(heights, false)
+    {
+      (global_z_min, global_z_max) = range;
+    }
   }
 
   let (z_lo, z_hi) = z_clip.unwrap_or((global_z_min, global_z_max));
@@ -30998,64 +31320,93 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .flatten()
     };
 
-    // One triangle `(a, b, c)` of the cell `(i, j)`.
+    // One triangle `(a, b, c)` of the cell `(i, j)`. An explicit
+    // `PlotRange` cuts it at the faces of the box it pins, leaving the
+    // surface open there, as `Graphics3D` clips its polygons.
     let mut push_triangle = |a: (f64, f64, f64),
                              b: (f64, f64, f64),
                              c: (f64, f64, f64),
                              (i, j): (usize, usize),
                              band: Option<usize>| {
-      let v0 = normalize(a);
-      let v1 = normalize(b);
-      let v2 = normalize(c);
-      // A `ColorFunction` color is lit like WL's, under neutral
-      // lights; a `MeshShading` color like a `PlotStyle` one.
-      let cf_style = facet_colors[surface_idx][i][j].map(|c| StyleState3D {
-        color: Some(c),
-        ..StyleState3D::default()
-      });
-      let shaded_style = mesh_facet_color(a, b, c, band).map(|c| {
-        let mut st = style.cloned().unwrap_or_default();
-        st.color = Some(c);
-        st
-      });
-      let normal = triangle_normal(v0, v1, v2);
-      let (color, opacity) = shade_facet(
-        SurfaceDefault::Theme(surface_idx),
-        cf_style.as_ref(),
-        shaded_style.as_ref().or(style),
-        normal,
-        tri_center(v0, v1, v2),
-        &scene,
-      );
-      facets.push(SmoothFacet {
-        index: all_triangles.len(),
-        world: [v0, v1, v2],
-        style: cf_style,
-        plot_style: shaded_style.or_else(|| style.cloned()),
-      });
-      all_worlds.push([v0, v1, v2]);
-      let center = Point3D {
-        x: (v0.x + v1.x + v2.x) / 3.0,
-        y: (v0.y + v1.y + v2.y) / 3.0,
-        z: (v0.z + v1.z + v2.z) / 3.0,
+      let inside = |p: &(f64, f64, f64)| match &plot_range {
+        Some(bounds) => point_in_box(
+          &Point3D {
+            x: p.0,
+            y: p.1,
+            z: p.2,
+          },
+          bounds,
+        ),
+        None => true,
       };
-      all_triangles.push(Triangle {
-        boundary: [true; 3],
-        edge_color: None,
-        edge_opacity: 1.0,
-        edge_width: None,
-        edge_dashing: None,
-        projected: [
-          project(v0, &camera),
-          project(v1, &camera),
-          project(v2, &camera),
-        ],
-        depth: depth(center, &camera),
-        color,
-        opacity,
-        texture: None,
-        vertex_colors: None,
-      });
+      let pieces: Vec<[(f64, f64, f64); 3]> = match &plot_range {
+        Some(bounds) if ![a, b, c].iter().all(inside) => {
+          let pt = |p: (f64, f64, f64)| Point3D {
+            x: p.0,
+            y: p.1,
+            z: p.2,
+          };
+          clip_triangles_to_box(&[(pt(a), pt(b), pt(c))], bounds)
+            .into_iter()
+            .map(|(p, q, r)| [p, q, r].map(|v| (v.x, v.y, v.z)))
+            .collect()
+        }
+        _ => vec![[a, b, c]],
+      };
+      for [a, b, c] in pieces {
+        let v0 = normalize(a);
+        let v1 = normalize(b);
+        let v2 = normalize(c);
+        // A `ColorFunction` color is lit like WL's, under neutral
+        // lights; a `MeshShading` color like a `PlotStyle` one.
+        let cf_style = facet_colors[surface_idx][i][j].map(|c| StyleState3D {
+          color: Some(c),
+          ..StyleState3D::default()
+        });
+        let shaded_style = mesh_facet_color(a, b, c, band).map(|c| {
+          let mut st = style.cloned().unwrap_or_default();
+          st.color = Some(c);
+          st
+        });
+        let normal = triangle_normal(v0, v1, v2);
+        let (color, opacity) = shade_facet(
+          SurfaceDefault::Theme(surface_idx),
+          cf_style.as_ref(),
+          shaded_style.as_ref().or(style),
+          normal,
+          tri_center(v0, v1, v2),
+          &scene,
+        );
+        facets.push(SmoothFacet {
+          index: all_triangles.len(),
+          world: [v0, v1, v2],
+          style: cf_style,
+          plot_style: shaded_style.or_else(|| style.cloned()),
+        });
+        all_worlds.push([v0, v1, v2]);
+        let center = Point3D {
+          x: (v0.x + v1.x + v2.x) / 3.0,
+          y: (v0.y + v1.y + v2.y) / 3.0,
+          z: (v0.z + v1.z + v2.z) / 3.0,
+        };
+        all_triangles.push(Triangle {
+          boundary: [true; 3],
+          edge_color: None,
+          edge_opacity: 1.0,
+          edge_width: None,
+          edge_dashing: None,
+          projected: [
+            project(v0, &camera),
+            project(v1, &camera),
+            project(v2, &camera),
+          ],
+          depth: depth(center, &camera),
+          color,
+          opacity,
+          texture: None,
+          vertex_colors: None,
+        });
+      }
     };
 
     for i in 0..grid_u {
@@ -31120,7 +31471,9 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     );
   }
 
-  if all_triangles.is_empty() {
+  // A surface an explicit `PlotRange` cuts away entirely still leaves its
+  // box and axes, as an empty `Graphics3D` with that range does.
+  if all_triangles.is_empty() && plot_range.is_none() {
     return Err(InterpreterError::EvaluationError(
       "ParametricPlot3D: parametric function produced no finite values".into(),
     ));
@@ -31193,6 +31546,22 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         ));
       }
     }
+  }
+
+  // The mesh and the outline stop at the faces of the box an explicit
+  // `PlotRange` pins, where the surface itself is cut open.
+  if let Some(bounds) = plot_range {
+    let to_box =
+      |v: f64, lo: f64, r: f64, half: f64| ((v - lo) / r) * 2.0 * half - half;
+    let mins = [gx_min, gy_min, gz_min];
+    let spans = [rx, ry, rz];
+    let normalized: [(f64, f64); 3] = std::array::from_fn(|k| {
+      (
+        to_box(bounds[k].0, mins[k], spans[k], box_ratios[k]),
+        to_box(bounds[k].1, mins[k], spans[k], box_ratios[k]),
+      )
+    });
+    mesh_lines = clip_mesh_lines_to_box(mesh_lines, &normalized, &camera);
   }
 
   // A surface passing through itself (a Klein bottle) has facets that no
@@ -31739,6 +32108,44 @@ mod painter_order_tests {
     assert_eq!(slots[0], (3, usize::MAX));
   }
 
+  /// A hidden outline edge ending in a corner of a face in front of it
+  /// (solids packed together, the edge running on behind a face of the
+  /// next solid from the corner they share) stays under that face, though
+  /// its end lies on the face's plane: it showed as a stub over the face.
+  #[test]
+  fn hidden_edge_stays_under_a_face_in_front_from_a_shared_corner() {
+    // Looking straight down the z axis: screen position is (x, y), and a
+    // larger z is nearer.
+    let camera = Camera {
+      azimuth: 0.0,
+      elevation: std::f64::consts::FRAC_PI_2,
+      perspective: None,
+      ..Camera::default()
+    };
+    let p = |x: f64, y: f64, z: f64| Point3D { x, y, z };
+    let seg = [p(0.0, 0.0, 0.0), p(10.0, 0.0, 0.0)];
+    let slots_with = |corner: [Point3D; 3]| {
+      let verts = vec![
+        // The face owning the edge from (0, 0, 0) to (10, 0, 0).
+        [p(0.0, 0.0, 0.0), p(10.0, 0.0, 0.0), p(5.0, -3.0, 0.0)],
+        // A sliver from the edge's end at (10, 0, 0), too narrow at the
+        // edge's last sample point to count as covering it there.
+        corner,
+        // In the edge's own plane, drawn later: the edge goes after it.
+        [p(2.0, -1.0, 0.0), p(6.0, -1.0, 0.0), p(4.0, 1.0, 0.0)],
+      ];
+      let tris: Vec<Triangle> =
+        verts.iter().map(|v| flat_triangle(*v, &camera)).collect();
+      outline_draw_slots(&verts, &tris, &[seg], &[0], &camera, 0.0)[0]
+    };
+    // Rising in front of the edge away from the shared corner.
+    let in_front = [p(10.0, 0.0, 0.0), p(9.0, -0.05, 1.0), p(9.0, 0.05, 1.0)];
+    assert_eq!(slots_with(in_front), (1, 1), "edge drawn over the face");
+    // Sinking behind the edge, the face hides nothing.
+    let behind = [p(10.0, 0.0, 0.0), p(9.0, -0.05, -1.0), p(9.0, 0.05, -1.0)];
+    assert_eq!(slots_with(behind), (3, usize::MAX));
+  }
+
   /// A hidden outline edge running along the seam between two faces in
   /// front of it (the narrow facets of a pole standing in front of a
   /// polygon's far edge) stays under them, though neither face covers any
@@ -31933,6 +32340,22 @@ mod painter_order_tests {
     );
   }
 
+  /// A facet's tolerance for counting as in front of a line follows its
+  /// size, but a face large next to the whole scene is capped by the
+  /// scene's extent: a solid just behind a wide polygon is behind it.
+  #[test]
+  fn in_front_tolerance_is_capped_by_the_scene() {
+    let p = |x: f64, y: f64, z: f64| Point3D { x, y, z };
+    let verts = [[p(0.0, 0.0, 0.0), p(3.0, 0.0, 0.0), p(3.0, 4.0, 0.0)]];
+    assert!((scene_extent(&verts) - 5.0).abs() < 1e-12);
+    // A small facet keeps 1% of its size.
+    assert!((in_front_tolerance(0.1, 5.0) - 1e-3).abs() < 1e-15);
+    // A face as large as the scene is capped at 0.1% of it.
+    assert!((in_front_tolerance(5.0, 5.0) - 5e-3).abs() < 1e-15);
+    // Without a scene extent the size alone decides.
+    assert!((in_front_tolerance(5.0, 0.0) - 5e-2).abs() < 1e-15);
+  }
+
   /// A face seen at a grazing angle is drawn in triangles thinner on
   /// screen than the margin an edge must run inside a face by: such a
   /// triangle in front still hides an edge crossing its middle (the far
@@ -31952,6 +32375,7 @@ mod painter_order_tests {
       &crossing,
       ((5.0, -1.0), (5.0, 1.0)),
       margin,
+      0.0,
       &toward,
     ));
     let along_rim = [p(0.0, 0.0, 0.0), p(10.0, 0.1, 0.0)];
@@ -31961,6 +32385,7 @@ mod painter_order_tests {
       &along_rim,
       ((0.0, 0.0), (10.0, 0.1)),
       margin,
+      0.0,
       &toward,
     ));
     // An edge in front of the face is not hidden by it.
@@ -31971,6 +32396,7 @@ mod painter_order_tests {
       &in_front,
       ((5.0, -1.0), (5.0, 1.0)),
       margin,
+      0.0,
       &toward,
     ));
   }
@@ -32716,5 +33142,65 @@ mod surface_patch_tests {
       &tris.iter().map(|&(a, b, c)| [a, b, c]).collect::<Vec<_>>(),
     );
     assert_ne!(alone, whole[..alone.len()]);
+  }
+}
+
+#[cfg(test)]
+mod tube_tessellation_tests {
+  use super::*;
+
+  /// The distance from `p` to the nearest point of the polyline `pts`.
+  fn distance_to_polyline(p: Point3D, pts: &[Point3D]) -> f64 {
+    pts
+      .windows(2)
+      .map(|w| {
+        let d = [w[1].x - w[0].x, w[1].y - w[0].y, w[1].z - w[0].z];
+        let rel = [p.x - w[0].x, p.y - w[0].y, p.z - w[0].z];
+        let t = (v_dot(rel, d) / v_dot(d, d)).clamp(0.0, 1.0);
+        v_len([rel[0] - t * d[0], rel[1] - t * d[1], rel[2] - t * d[2]])
+      })
+      .fold(f64::INFINITY, f64::min)
+  }
+
+  /// Every vertex of an open tube swept through sharp bends keeps the
+  /// tube's radius from the curve: the rings along a straight run used to
+  /// stay tilted into the mitre plane of the bend before it, pinching the
+  /// whole run to `r cos(θ/2)`.
+  #[test]
+  fn swept_tube_keeps_its_radius_along_runs_after_a_bend() {
+    let p = |x: f64, y: f64, z: f64| Point3D { x, y, z };
+    let r = 0.25;
+    for pts in [
+      vec![p(0., 0., 0.), p(4., 0., 0.), p(4., 4., 0.)],
+      vec![
+        p(1., 0., 0.),
+        p(1., 0., -5.),
+        p(5., 0., -5.),
+        p(5., 0., -2.),
+      ],
+      vec![p(0., 0., 0.), p(2., 0., 0.), p(3., 1., 0.), p(3., 1., 3.)],
+    ] {
+      let radii = vec![r; pts.len()];
+      let detail = TubeDetail {
+        rings: 60,
+        cap_rings: 6,
+        sides: 24,
+      };
+      let tris =
+        tessellate_tube(&pts, &radii, (TubeCaps::Open, TubeCaps::Open), detail);
+      assert!(!tris.is_empty());
+      for (a, b, c) in tris {
+        for q in [a, b, c] {
+          let d = distance_to_polyline(q, &pts);
+          assert!(
+            d > r * 0.999,
+            "vertex ({}, {}, {}) only {d} from the curve",
+            q.x,
+            q.y,
+            q.z
+          );
+        }
+      }
+    }
   }
 }

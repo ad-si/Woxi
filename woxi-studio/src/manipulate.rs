@@ -1680,6 +1680,10 @@ pub struct ManipulateState {
   /// The slider track the pointer was pressed on and not yet released,
   /// with the value last written from it.
   slider_drag: Option<(SliderRegion, f64)>,
+  /// The 2D control (a promoted `Locator`) being dragged and not yet
+  /// released, so its `Dynamic` start function runs once per drag and its
+  /// end function runs on release.
+  slider2d_held: Option<usize>,
   /// The picture `Animator` that is playing, if any.
   pub picture_animation: Option<PictureAnimation>,
   /// Whether the body has been drawn as a picture yet; the first drawing
@@ -2351,6 +2355,7 @@ impl ManipulateState {
       slider_regions: Vec::new(),
       play_regions: Vec::new(),
       slider_drag: None,
+      slider2d_held: None,
       picture_animation: None,
       picture_drawn: false,
       display_pane_action: None,
@@ -3192,6 +3197,20 @@ impl ManipulateState {
       let candidate = if axis == 0 { (value, *y) } else { (*x, value) };
       (candidate, write_callback.clone(), name.clone())
     };
+    // `Dynamic[var, {fstart, f, fend}]` names a function per drag stage:
+    // the move function `f` handles this change, `fstart` runs once as the
+    // drag begins (see `slider2d_release` for `fend`).
+    let stages = callback
+      .as_deref()
+      .map(woxi::functions::graphics::split_dynamic_callbacks)
+      .unwrap_or_default();
+    if self.slider2d_held != Some(ctrl_idx) {
+      self.slider2d_held = Some(ctrl_idx);
+      if let Some(start) = &stages.start {
+        self.run_drag_stage(start, candidate);
+      }
+    }
+    let callback = stages.drag;
     // A plain drag yields a machine-real point. A write-back callback
     // stores whatever it likes instead (`Clip[Round[#], …]` stores an
     // integer pair), and the variable keeps exactly that value.
@@ -3229,6 +3248,45 @@ impl ManipulateState {
       *y = accepted.1;
       *e = exact;
     }
+  }
+
+  /// End the drag of the 2D control (a promoted `Locator`) being held: run
+  /// its `Dynamic` end function, if it names one, on the point the drag
+  /// ended at, keeping every variable it writes (a Demonstration's end
+  /// function both appends to a list and snaps the point back home).
+  /// Returns whether an end function ran, re-rendering the widget.
+  pub fn slider2d_release(&mut self) -> bool {
+    let Some(ctrl_idx) = self.slider2d_held.take() else {
+      return false;
+    };
+    let Some(ControlState::Slider2D {
+      x,
+      y,
+      write_callback: Some(callback),
+      ..
+    }) = self.controls.get(ctrl_idx)
+    else {
+      return false;
+    };
+    let point = (*x, *y);
+    let Some(end) =
+      woxi::functions::graphics::split_dynamic_callbacks(callback).end
+    else {
+      return false;
+    };
+    self.run_drag_stage(&end, point);
+    true
+  }
+
+  /// Run a `Dynamic` drag-stage function on `point` like a button action,
+  /// so every variable it assigns is kept.
+  fn run_drag_stage(&mut self, function: &str, point: (f64, f64)) {
+    let action = format!(
+      "({function})[{{{}, {}}}]",
+      format_f64(point.0),
+      format_f64(point.1)
+    );
+    self.apply_button_action(&action);
   }
 
   /// Move a ColorSlider/ColorSetter handle to a new hue `position`
@@ -4454,12 +4512,12 @@ impl ManipulateState {
         || (new_step.is_none()
           && (new_min.is_some() || new_max.is_some())
           && self.default_step_controls.iter().any(|n| n == name)))
-        && let Some(ControlState::Continuous { step, is_real, .. }) =
+        && let Some(ControlState::Continuous { step, .. }) =
           self.controls.iter_mut().find(|c| {
             matches!(c, ControlState::Continuous { name: n, .. } if n == name)
           })
       {
-        *step = default_slider_step(min, max, *is_real);
+        *step = default_slider_step(min, max);
       }
     }
   }
@@ -4668,22 +4726,13 @@ pub fn slider_value_at_rail_position(
   (max - k * step).clamp(min, max)
 }
 
-/// The increment of a slider whose spec gives no step.
-fn default_slider_step(min: f64, max: f64, is_real: bool) -> f64 {
+/// The increment of a slider whose spec gives no step: a hundredth of its
+/// range. Such a slider is continuous and binds machine reals (`{x, -50,
+/// 50}` moves through `41.4`), so even an all-integer range is not stepped
+/// in whole units.
+fn default_slider_step(min: f64, max: f64) -> f64 {
   let span = (max - min).abs();
-  let integral = min.fract() == 0.0 && max.fract() == 0.0;
-  if !is_real && integral && span >= 100.0 {
-    // A wide all-exact-integer range (one whose continuous granularity
-    // span/100 would reach a whole unit) makes an integer slider; an exact
-    // non-integer bound (`Pi`, `1/2`) keeps it continuous, and so do narrow
-    // integer ranges like `{t, 0, 1}` or `{r, 0, 2}`, which a saved
-    // Manipulate shows stepping through fractional values (r = 1.01).
-    1.0
-  } else if span > 0.0 {
-    span / 100.0
-  } else {
-    1.0
-  }
+  if span > 0.0 { span / 100.0 } else { 1.0 }
 }
 
 /// The continuous controls whose spec gives no step, so their increment
@@ -4725,7 +4774,7 @@ fn controls_from_spec(spec: &ManipulateSpec) -> Vec<ControlState> {
         // Wolfram treats a negative step like its magnitude, and a zero
         // step like an omitted one.
         let step = explicit_step(*step)
-          .unwrap_or_else(|| default_slider_step(*min, *max, *is_real));
+          .unwrap_or_else(|| default_slider_step(*min, *max));
         ControlState::Continuous {
           name: name.clone(),
           label: label.clone(),
@@ -4852,7 +4901,7 @@ fn controls_from_spec(spec: &ManipulateSpec) -> Vec<ControlState> {
           .enumerate()
           .map(|(i, (&lo, &hi))| {
             explicit_step(steps.as_ref().and_then(|s| s.get(i).copied()))
-              .unwrap_or_else(|| default_slider_step(lo, hi, true))
+              .unwrap_or_else(|| default_slider_step(lo, hi))
           })
           .collect(),
         values: initial.clone(),
@@ -5847,8 +5896,6 @@ mod tests {
     );
   }
 
-  /// A slider whose bounds and initial value are exact integers and that
-  /// has no explicit step is an integer slider (step 1), not span/100.
   /// A button that stores a *list* of pictures in a state variable (a puzzle
   /// and its solution, as in "Polygonal Sudoku") must keep them as pictures:
   /// flattening the list to source text turned `wr[[1]]` into a `Part` error.
@@ -6261,6 +6308,59 @@ mod tests {
     assert_eq!(
       joins,
       vec![("k", false), ("a", true), ("s", false), ("n", true)]
+    );
+  }
+
+  /// A 2D range control (`{{p, init}, {xmin, ymin}, {xmax, ymax}}`) binds
+  /// machine reals once dragged, like Wolfram's `Slider2D`: a coordinate
+  /// landing on a whole number keeps its trailing dot (`18.`), while the
+  /// initial point binds as written until moved. Regression: the dragged
+  /// point bound `{1.5, 18}`, so a display of it read `{1.5, 18}`.
+  #[test]
+  fn slider2d_range_binds_dragged_whole_numbers_as_reals() {
+    for (init, initial_binding) in [
+      ("{2.5, 7.25}", "{2.5, 7.25}"),
+      ("{3, 4}", "{3, 4}"),
+      ("{3, 4.5}", "{3, 4.5}"),
+    ] {
+      let code = format!(
+        "Manipulate[ToString[q], {{{{q, {init}}}, {{0.5, 0.5}}, {{20, 20}}}}]"
+      );
+      let expr = woxi::interpret_to_expr(&code).expect("parse Manipulate");
+      let mut state =
+        ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+      assert_eq!(state.error, None);
+      let idx = state
+        .controls
+        .iter()
+        .position(|c| matches!(c, ControlState::Slider2D { .. }))
+        .expect("2D slider");
+      assert_eq!(
+        state.bindings(),
+        vec![("q".to_string(), initial_binding.to_string())]
+      );
+      state.slider2d_change(idx, 0, 1.5);
+      state.slider2d_change(idx, 1, 18.0);
+      assert_eq!(
+        state.bindings(),
+        vec![("q".to_string(), "{1.5, 18.}".to_string())]
+      );
+    }
+
+    // An all-integer range defaults to its exact minimum corner, and a
+    // dragged point still binds machine reals.
+    let expr = woxi::interpret_to_expr("Manipulate[q, {q, {0, 0}, {10, 10}}]")
+      .expect("parse Manipulate");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert_eq!(
+      state.bindings(),
+      vec![("q".to_string(), "{0, 0}".to_string())]
+    );
+    state.slider2d_change(0, 0, 5.0);
+    assert_eq!(
+      state.bindings(),
+      vec![("q".to_string(), "{5., 0.}".to_string())]
     );
   }
 
@@ -7263,27 +7363,47 @@ mod tests {
     assert_eq!(state.controls[0].current_code(), "2.");
   }
 
+  /// Regression: a stepless slider is continuous however exact its range,
+  /// so a wide all-integer range (`{{p, -30}, -50, 50}`, `{n, 1, 160}`)
+  /// steps by a hundredth of its span and binds machine reals once moved
+  /// (a saved swivel-angle Manipulate records `p = 41.4`), while its exact
+  /// initial value stays bound as written until then. Only an explicit
+  /// exact step (`{k, 1, 160, 1}`) keeps binding exact integers.
   #[test]
-  fn exact_integer_slider_without_step_steps_by_one() {
+  fn exact_integer_range_slider_without_step_binds_reals() {
     let expr = woxi::interpret_to_expr(
-      "Manipulate[{n, x}, {{n, 160}, 1, 160}, {{x, 0.5}, 0, 1}]",
+      "Manipulate[{p, n, k}, {{p, -30, \"swivel\"}, -50, 50}, \
+       {{n, 10}, 1, 160}, {k, 1, 160, 1}]",
     )
     .expect("parse Manipulate expr");
-    let state = ManipulateState::from_expr(&expr).expect("build widget");
-    let step_of = |name: &str| {
-      state
-        .controls
-        .iter()
-        .find_map(|c| match c {
-          ControlState::Continuous { name: n, step, .. } if n == name => {
-            Some(*step)
-          }
-          _ => None,
-        })
-        .expect("continuous control")
-    };
-    assert_eq!(step_of("n"), 1.0);
-    assert_eq!(step_of("x"), 0.01);
+    let mut state = ManipulateState::from_expr(&expr).expect("build widget");
+    assert_eq!(state.text_output.as_deref(), Some("{-30, 10, 1}"));
+    let mut steps = Vec::new();
+    for c in &mut state.controls {
+      if let ControlState::Continuous {
+        name,
+        step,
+        current,
+        exact_value,
+        ..
+      } = c
+      {
+        steps.push((name.clone(), *step));
+        *exact_value = None;
+        *current += 2.0 * *step;
+      }
+    }
+    assert_eq!(
+      steps,
+      vec![
+        ("p".to_string(), 1.0),
+        ("n".to_string(), 1.59),
+        ("k".to_string(), 1.0)
+      ]
+    );
+    let codes: Vec<String> =
+      state.controls.iter().map(|c| c.current_code()).collect();
+    assert_eq!(codes, vec!["-28.", "13.18", "3"]);
   }
 
   /// Regression: a narrow exact-integer range such as `{r, 0, 2}` or
@@ -12417,6 +12537,36 @@ mod tests {
     assert_eq!(bounds(&state), Some((0.0, 19.0, 1.0)));
   }
 
+  /// A stepless Trigger sweeps its range over Wolfram's default 5 second
+  /// `DefaultDuration`, moving a fraction of a unit per tick. Regression:
+  /// it fell back to a step of 1 per tick, so a `{t, 0, 12}` sweep jumped
+  /// whole units and finished in under a second.
+  #[test]
+  fn stepless_trigger_sweeps_over_default_duration() {
+    let expr = woxi::interpret_to_expr(
+      "Manipulate[t, {{t, 0, \"time\"}, 0, 12, ControlType -> Trigger}]",
+    )
+    .expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    let current = |s: &ManipulateState| match &s.controls[0] {
+      ControlState::Trigger { current, .. } => *current,
+      other => panic!("expected a Trigger, got {other:?}"),
+    };
+    state.toggle_play();
+    let ticks = 10;
+    for _ in 0..ticks {
+      state.advance_animation();
+    }
+    let expected =
+      12.0 / 5.0 * (ticks as u64 * ANIM_INTERVAL_MS) as f64 / 1000.0;
+    assert!(
+      (current(&state) - expected).abs() < 1e-9,
+      "t = {} after {ticks} ticks, expected {expected}",
+      current(&state)
+    );
+  }
+
   /// A Trigger whose step names another control's variable (a speed
   /// setter) advances by that control's value, and follows it when the
   /// setter changes. Regression: the step fell back to 1, so the animation
@@ -15063,6 +15213,37 @@ mod body_toggler_bar_tests {
 #[cfg(test)]
 mod tooltip_region_tests {
   use super::*;
+
+  /// `Plot[{Tooltip[f, label], …}, …]` in a Manipulate: the tooltipped
+  /// curve gets hover regions carrying its label that hug the drawn line —
+  /// none of them covers the corner the curve stays away from — while an
+  /// untooltipped curve gets none. Regression: `Plot` dropped the label, so
+  /// hovering a curve showed nothing.
+  #[test]
+  fn tooltip_curves_of_a_plot_become_hover_regions_along_the_line() {
+    let code = r#"Manipulate[
+      Plot[{Tooltip[s x, "rising"], 1 - x}, {x, 0, 1},
+        PlotRange -> {0, 1}, ImageSize -> 300],
+      {{s, 1, "slope"}, 0.5, 1}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state = ManipulateState::from_expr(&expr).expect("should build");
+    state.reevaluate();
+    assert_eq!(state.error, None);
+    let regions = &state.tooltip_regions;
+    assert!(regions.len() > 5, "expected many regions, got {regions:?}");
+    assert!(regions.iter().all(|r| r.text == "rising"), "{regions:?}");
+    // Each region is a short stretch of the line, not its bounding box.
+    assert!(
+      regions.iter().all(|r| r.width < 30.0 && r.height < 30.0),
+      "{regions:?}"
+    );
+    // The diagonal starts at the lower left and ends at the upper right.
+    let first = &regions[0];
+    let last = &regions[regions.len() - 1];
+    assert!(first.y > last.y + 100.0, "{first:?} {last:?}");
+    assert!(first.x + 100.0 < last.x, "{first:?} {last:?}");
+  }
 
   /// `Tooltip[shape, label]` inside a Manipulate's picture: each wrapped
   /// shape — a `Text` included — becomes a hover region carrying the label,
