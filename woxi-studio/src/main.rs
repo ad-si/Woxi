@@ -11357,6 +11357,56 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
     );
   }
 
+  /// A caption showing a held linear system `(u v)' == M (u v)` whose
+  /// coefficient matrix is a live `Dynamic[…]` inside the `HoldForm`,
+  /// wrapped as `Dynamic[Style[Text@TraditionalForm[HoldForm[…]], size]]`.
+  /// Regression: the caption only counted a `TraditionalForm` that *was* a
+  /// matrix as typeset content, so a formula with matrices nested in it fell
+  /// through to plain caption text — printing `{{u}, {v}}′ ==
+  /// Dynamic[{{p, q}, {r, s}}] {{u}, {v}}` instead of parenthesized grids,
+  /// with the held `Dynamic` never showing the slider values.
+  #[test]
+  fn manipulate_held_matrix_equation_caption_typesets_live_values() {
+    let code = r#"Manipulate[
+      {p, q, r, s},
+      Row[{Dynamic[Style[
+        Text@TraditionalForm[HoldForm[{{u}, {v}}' ==
+          Dynamic[{{p, q}, {r, s}}] {{u}, {v}}]],
+        Large]]}],
+      {{p, 2}, -3, 3},
+      {{q, 0.25}, -3, 3},
+      {{r, -3}, -3, 3},
+      {{s, 1.75}, -3, 3}
+    ]"#;
+    let expr =
+      woxi::interpret_to_expr(code).expect("Manipulate should parse and hold");
+    let state = manipulate::ManipulateState::from_expr(&expr)
+      .expect("the Manipulate should build a ManipulateState");
+    let woxi::functions::graphics::DisplayNode::Row(items) =
+      &state.display_trees[0]
+    else {
+      panic!("the caption must stay a Row: {:?}", state.display_trees[0]);
+    };
+    let Some(woxi::functions::graphics::DisplayNode::Static {
+      svg: Some(svg),
+      ..
+    }) = items.first()
+    else {
+      panic!("the held matrix equation must be typeset: {items:?}");
+    };
+    assert!(
+      !svg.contains("Dynamic") && !svg.contains("{{"),
+      "the caption must not print source text: {svg}"
+    );
+    for value in ["0.25", "1.75", ">u<", ">v<", ">2<", ">3<"] {
+      assert!(
+        svg.contains(value),
+        "the typeset caption must show {value:?} from the live matrix and \
+         vectors: {svg}"
+      );
+    }
+  }
+
   /// A Manipulate with a `Dynamic[Style[Graphics[…], …]]` display element
   /// (a clickable point strip above the readout, the way a Demonstrations
   /// Project notebook lays out a picker). Regression: the `Style` case

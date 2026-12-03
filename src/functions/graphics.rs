@@ -10866,6 +10866,19 @@ fn label_holds_traditional_matrix(expr: &Expr) -> bool {
       _ => false,
     }
   }
+  // A matrix nested anywhere in the typeset content — e.g. the column
+  // vectors and the coefficient matrix of a held linear system
+  // `HoldForm[{{x}, {y}}' == Dynamic[m] {{x}, {y}}]` — is set as a
+  // parenthesized grid as well, so the whole formula is typeset. The rows
+  // of a `Grid`/`TableForm` layout are its cells, not a matrix.
+  fn contains_matrix(e: &Expr) -> bool {
+    is_matrix(e)
+      || !matches!(e, Expr::FunctionCall { name, .. }
+        if matches!(name.as_str(), "Grid" | "GridBox" | "TableForm"))
+        && crate::syntax::expr_children(e)
+          .into_iter()
+          .any(contains_matrix)
+  }
   match expr {
     // `Text[TraditionalForm[…]]` and a `Dynamic` caption item show the
     // typeset content they wrap.
@@ -10877,7 +10890,7 @@ fn label_holds_traditional_matrix(expr: &Expr) -> bool {
     Expr::FunctionCall { name, args }
       if name == "TraditionalForm" && args.len() == 1 =>
     {
-      is_matrix(&args[0])
+      contains_matrix(&args[0])
     }
     Expr::FunctionCall { name, args } if name == "Row" => {
       matches!(args.first(), Some(Expr::List(items))
@@ -75531,6 +75544,27 @@ fn resolve_display_dynamics(
         None => expr.clone(),
       }
     }
+    // Held content (`HoldForm[x' == Dynamic[m] x]`, a typeset equation) is
+    // shown as written, operators included, so only its `Dynamic[…]` pieces
+    // are swapped for their live values; the structure around them stays.
+    Expr::FunctionCall { name, args }
+      if name == "HoldForm"
+        && args.len() == 1
+        && annotation_contains_dynamic(&args[0]) =>
+    {
+      fn release(e: &Expr, bindings: &[(String, String)]) -> Expr {
+        match e {
+          Expr::FunctionCall { name, args }
+            if name == "Dynamic" && !args.is_empty() =>
+          {
+            eval_display_in_scope(&args[0], bindings)
+              .unwrap_or_else(|| e.clone())
+          }
+          _ => crate::syntax::map_children(e, &|c| release(c, bindings)),
+        }
+      }
+      call("HoldForm", vec![release(&args[0], bindings)])
+    }
     // `Dynamic[a] Dynamic[b]` with a text operand is a caption built by
     // juxtaposition: it shows the typeset pieces side by side.
     Expr::FunctionCall { name, args }
@@ -77003,27 +77037,44 @@ fn static_leaf_node(expr: &Expr, bindings: &[(String, String)]) -> DisplayNode {
   // `Text[TraditionalForm[…]]` / `TraditionalForm[…]` is a typeset
   // expression (an equation caption), not a value to print: draw it through
   // the same cell renderer a `Grid` cell uses.
-  if matches!(
-    expr,
-    Expr::FunctionCall { name, .. } if name == "Text" || name == "TraditionalForm"
-  ) && let Ok(svg) = {
-    // Held constructs inside the caption (`Switch[v, …]`, `If[…]`) must see
-    // the current control values before the cell is typeset.
-    let scoped = if bindings.is_empty() {
-      None
-    } else {
-      eval_display_in_scope(expr, bindings)
-    };
-    grid_svg_with_gaps(
-      &[Expr::List(
-        vec![Expr::List(
-          vec![scoped.unwrap_or_else(|| expr.clone())].into(),
-        )]
-        .into(),
-      )],
-      &[],
-    )
-  } {
+  // A `Style[…]` around a caption holding matrices
+  // (`Style[Text@TraditionalForm[HoldForm[x' == m x]], 14]`) only sets its
+  // size and face, which the cell renderer honors.
+  fn is_typeset_caption(e: &Expr) -> bool {
+    match e {
+      Expr::FunctionCall { name, .. }
+        if name == "Text" || name == "TraditionalForm" =>
+      {
+        true
+      }
+      Expr::FunctionCall { name, args } if name == "Style" => {
+        args.first().is_some_and(|inner| {
+          is_typeset_caption(inner) && label_holds_traditional_matrix(inner)
+        })
+      }
+      _ => false,
+    }
+  }
+  if is_typeset_caption(expr)
+    && let Ok(svg) = {
+      // Held constructs inside the caption (`Switch[v, …]`, `If[…]`) must see
+      // the current control values before the cell is typeset.
+      let scoped = if bindings.is_empty() {
+        None
+      } else {
+        eval_display_in_scope(expr, bindings)
+      };
+      grid_svg_with_gaps(
+        &[Expr::List(
+          vec![Expr::List(
+            vec![scoped.unwrap_or_else(|| expr.clone())].into(),
+          )]
+          .into(),
+        )],
+        &[],
+      )
+    }
+  {
     return DisplayNode::Static {
       svg: Some(svg),
       text: String::new(),
