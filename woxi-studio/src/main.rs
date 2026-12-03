@@ -14919,6 +14919,38 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
     assert!(wrapped, "the rate-paced sweep must loop back to the start");
   }
 
+  /// A Trigger without a step sweeps continuously at one unit per second
+  /// (or across its range in `DefaultDuration` seconds), not one unit per
+  /// tick. Regression: a `{{phi, 0, "run"}, 0, 2 Pi, Trigger}` rotation
+  /// jumped a whole radian every tick.
+  #[test]
+  fn stepless_trigger_sweeps_continuously() {
+    let tick = manipulate::ANIM_INTERVAL_MS as f64 / 1000.0;
+    let run = |code: &str, ticks: usize| {
+      let expr = woxi::interpret_to_expr(code).unwrap();
+      let mut state = manipulate::ManipulateState::from_expr(&expr).unwrap();
+      for _ in 0..ticks {
+        state.advance_animation();
+      }
+      animated_value(&state, "phi")
+    };
+    let stepless = "Manipulate[Sin[phi], {{phi, 0, \"run\"}, 0, 2 Pi, Trigger, \
+       AnimationRepetitions -> Infinity}]";
+    assert!((run(stepless, 1) - tick).abs() < 1e-12);
+    assert!((run(stepless, 3) - 3.0 * tick).abs() < 1e-12);
+    // `DefaultDuration -> d` covers the whole range in `d` seconds.
+    let timed = "Manipulate[phi, {{phi, 0}, 0, 8, Trigger, \
+                 DefaultDuration -> 2}]";
+    assert!((run(timed, 2) - 2.0 * 4.0 * tick).abs() < 1e-12);
+    // An explicit `AnimationRate` still wins.
+    let rated = "Manipulate[phi, {{phi, 0}, 0, 8, Trigger, \
+                 AnimationRate -> 0.5}]";
+    assert!((run(rated, 2) - 2.0 * 0.5 * tick).abs() < 1e-12);
+    // An explicit step keeps stepping by it each tick.
+    let stepped = "Manipulate[phi, {{phi, 0}, 0, 8, 0.25, Trigger}]";
+    assert!((run(stepped, 2) - 0.5).abs() < 1e-12);
+  }
+
   /// The current value of the animated (Trigger or continuous) control.
   fn animated_value(s: &manipulate::ManipulateState, name: &str) -> f64 {
     s.controls

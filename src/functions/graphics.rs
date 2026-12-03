@@ -55631,6 +55631,10 @@ pub enum ManipulateControl {
     min: f64,
     max: f64,
     step: f64,
+    /// Units per second a Trigger without an explicit step sweeps at
+    /// (continuously, unless `AnimationRate` says otherwise); `None` when
+    /// the spec gives a step, which the sweep then moves by per tick.
+    sweep_rate: Option<f64>,
     initial: f64,
     /// `AnimationRunning -> True`: start sweeping immediately. Wolfram's
     /// Trigger sits paused until pressed by default.
@@ -58172,8 +58176,16 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
           animated = true;
           animation_running = running;
           animation_var = Some(c.name().to_string());
-          animation_rate = control_spec_animation_rate(&spec);
           animation_rate_code = control_spec_animation_rate_code(&spec);
+          animation_rate =
+            control_spec_animation_rate(&spec).or_else(|| match &c {
+              ManipulateControl::Trigger { sweep_rate, .. }
+                if animation_rate_code.is_none() =>
+              {
+                *sweep_rate
+              }
+              _ => None,
+            });
           animation_direction =
             control_spec_animation_direction(&spec).unwrap_or_default();
         }
@@ -69571,12 +69583,36 @@ fn parse_manipulate_control(
       .filter(|_| max.is_finite());
     // The step may name another control's variable (a speed setter), so
     // it is resolved against the bindings like the bounds are.
-    let step = bounds
+    let explicit_step = bounds
       .get(2)
       .and_then(|e| eval_manipulate_bound(e))
       .map(|(v, _)| v)
-      .filter(|v| v.is_finite() && *v != 0.0)
-      .unwrap_or(1.0);
+      .filter(|v| v.is_finite() && *v != 0.0);
+    let step = explicit_step.unwrap_or(1.0);
+    // Without a step, Wolfram's Trigger moves its variable continuously
+    // rather than in unit jumps: one unit per second, or across its whole
+    // range in `DefaultDuration` seconds when the spec names one.
+    let sweep_rate = (explicit_step.is_none()
+      && control_type.as_deref() == Some("Trigger"))
+    .then(|| {
+      items
+        .iter()
+        .find_map(|it| match it {
+          Expr::Rule {
+            pattern,
+            replacement,
+          }
+          | Expr::RuleDelayed {
+            pattern,
+            replacement,
+          } if matches!(pattern.as_ref(), Expr::Identifier(s) if s == "DefaultDuration") => {
+            crate::functions::math_ast::try_eval_to_f64(replacement)
+          }
+          _ => None,
+        })
+        .filter(|d| d.is_finite() && *d > 0.0 && (max - min).is_finite())
+        .map_or(1.0, |d| (max - min).abs() / d)
+    });
     let initial = explicit_initial
       .as_ref()
       .and_then(crate::functions::math_ast::try_eval_to_f64)
@@ -69622,6 +69658,7 @@ fn parse_manipulate_control(
         min,
         max,
         step,
+        sweep_rate,
         initial,
         running,
         repetitions,
@@ -72307,6 +72344,7 @@ pub fn manipulate_spec_to_json(spec: &ManipulateSpec) -> String {
         min,
         max,
         step,
+        sweep_rate: _,
         initial,
         running,
         repetitions,

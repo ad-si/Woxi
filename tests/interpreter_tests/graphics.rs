@@ -61730,6 +61730,42 @@ mod manipulate {
     }
   }
 
+  /// A Trigger without a step sweeps continuously: one unit per second,
+  /// or its range over `DefaultDuration` seconds. A step (or an
+  /// `AnimationRate`) takes over from that default pace.
+  #[test]
+  fn spec_stepless_trigger_sweeps_at_a_rate() {
+    let spec = |code: &str| {
+      let expr = interpret_to_expr(code).unwrap();
+      extract_manipulate_spec(&expr).expect("manipulate")
+    };
+    let sweep = |code: &str| {
+      let s = spec(code);
+      match &s.controls[..] {
+        [ManipulateControl::Trigger { sweep_rate, .. }] => {
+          (*sweep_rate, s.animation_rate)
+        }
+        other => panic!("expected one trigger control, got {other:?}"),
+      }
+    };
+    assert_eq!(
+      sweep("Manipulate[a, {{a, 0, \"run\"}, 0, 2 Pi, Trigger}]"),
+      (Some(1.0), Some(1.0))
+    );
+    assert_eq!(
+      sweep("Manipulate[a, {a, 1, 7, Trigger, DefaultDuration -> 3}]"),
+      (Some(2.0), Some(2.0))
+    );
+    assert_eq!(
+      sweep("Manipulate[a, {a, 0, 1, 0.1, Trigger}]"),
+      (None, None)
+    );
+    assert_eq!(
+      sweep("Manipulate[a, {a, 0, 1, Trigger, AnimationRate -> 4}]"),
+      (Some(1.0), Some(4.0))
+    );
+  }
+
   /// An `Animator` over `{t, 0, Infinity, dt}` has no slider: it plays
   /// the variable on forever from its start with play/pause, reset and
   /// step buttons instead of looping a finite stand-in window. It starts
