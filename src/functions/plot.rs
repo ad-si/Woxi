@@ -9732,9 +9732,22 @@ pub(crate) fn collapse_style_for_single_series(
 pub(crate) fn color_function_rgb(
   cf: &Expr,
   scaling: (bool, bool),
+  point: (f64, f64),
+  ranges: (f64, f64, f64, f64),
+) -> Option<(u8, u8, u8)> {
+  let c = color_function_color(cf, scaling, point, ranges)?;
+  let ch = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+  Some((ch(c.r), ch(c.g), ch(c.b)))
+}
+
+/// The color `ColorFunction -> cf` assigns at `(x, y)` at full precision
+/// (with its opacity as alpha); see [`color_function_rgb`].
+pub(crate) fn color_function_color(
+  cf: &Expr,
+  scaling: (bool, bool),
   (x, y): (f64, f64),
   (x_min, x_max, y_min, y_max): (f64, f64, f64, f64),
-) -> Option<(u8, u8, u8)> {
+) -> Option<crate::functions::graphics::Color> {
   let scale = |v: f64, lo: f64, hi: f64| {
     if hi > lo { (v - lo) / (hi - lo) } else { 0.0 }
   };
@@ -9753,8 +9766,12 @@ pub(crate) fn color_function_rgb(
     } else {
       scale(x, x_min, x_max)
     };
-    return Some(crate::functions::field_plot::apply_named_color_function(
-      &name, t,
+    let (r, g, b) =
+      crate::functions::field_plot::apply_named_color_function(&name, t);
+    return Some(crate::functions::graphics::Color::new(
+      f64::from(r) / 255.0,
+      f64::from(g) / 255.0,
+      f64::from(b) / 255.0,
     ));
   }
   let mut args = vec![Expr::Real(ax)];
@@ -9775,11 +9792,9 @@ pub(crate) fn color_function_rgb(
     func: Box::new(cf.clone()),
     args,
   };
-  let c = evaluate_expr_to_expr(&call).ok().and_then(|r| {
-    crate::functions::graphics::parse_color_function_result(&r)
-  })?;
-  let ch = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-  Some((ch(c.r), ch(c.g), ch(c.b)))
+  evaluate_expr_to_expr(&call)
+    .ok()
+    .and_then(|r| crate::functions::graphics::parse_color_function_result(&r))
 }
 
 /// Per-point colors for a scatter series drawn with `ColorFunction -> f` in

@@ -30923,23 +30923,23 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
   let is_left_span = is_span_from_left;
   let is_above_span = is_span_from_above;
   let is_placeholder = |c: &Expr| is_left_span(c) || is_above_span(c);
-  // A cell that stacks its own lines (a nested `Column`) has no single
-  // line to align, so such a grid keeps the line-based layout.
-  if num_cols < min_cols
-    || rows
-      .iter()
-      .flat_map(|r| r.iter())
-      .filter(|c| !is_placeholder(c))
-      .any(|c| expr_to_svg_markup_lines(c).len() > 1)
-  {
+  if num_cols < min_cols {
     return None;
   }
   // The horizontal alignment of each column: one symbol for all of them,
   // or a list cycled over the columns, possibly inside `{h, v}`.
   let mut aligns = vec!["Center"];
+  // The vertical alignment of a cell that stacks fewer lines than the
+  // tallest cell of its row: centered unless `{h, Top | Bottom}`.
+  let mut v_align = "Center";
   if let Some(a) = opt("Alignment") {
     let h = match a {
-      Expr::List(items) if items.len() == 2 => &items[0],
+      Expr::List(items) if items.len() == 2 => {
+        if let Expr::Identifier(v) = &items[1] {
+          v_align = v.as_str();
+        }
+        &items[0]
+      }
       other => other,
     };
     let names: Vec<&str> = match h {
@@ -30966,15 +30966,67 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
       .take_while(|&k| cell_at(i, k).is_some_and(is_left_span))
       .count()
   };
-  let markup: Vec<Vec<String>> = rows
+  // A cell that stacks its own lines (a nested `Column`) keeps them as a
+  // block: its lines are aligned among themselves by the `Column`'s own
+  // `Alignment` (`Left` by default), and the block as a whole is placed
+  // in its column like any other cell.
+  let cell_lines: Vec<Vec<Vec<String>>> = rows
     .iter()
     .map(|r| {
       r.iter()
         .map(|c| {
           if is_placeholder(c) {
-            String::new()
+            return Vec::new();
+          }
+          let lines = expr_to_svg_markup_lines(c);
+          if lines.len() > 1 {
+            lines
           } else {
-            expr_to_svg_markup(c)
+            vec![expr_to_svg_markup(c)]
+          }
+        })
+        .collect()
+    })
+    .collect();
+  let block_align = |c: &Expr| -> &str {
+    let Expr::FunctionCall { name, args } = c else {
+      return "Center";
+    };
+    if name != "Column" {
+      return "Center";
+    }
+    let align = args[1..].iter().find_map(|o| match option_kv(o) {
+      Some((k, v)) if k == "Alignment" => Some(v),
+      _ => None,
+    });
+    let h = match align {
+      Some(Expr::List(items)) if !items.is_empty() => &items[0],
+      Some(other) => other,
+      None => return "Left",
+    };
+    match h {
+      Expr::Identifier(n) if n == "Center" => "Center",
+      Expr::Identifier(n) if n == "Right" => "Right",
+      _ => "Left",
+    }
+  };
+  let block_width = |lines: &[String]| {
+    lines
+      .iter()
+      .map(|l| text_width(l, size))
+      .fold(0.0, f64::max)
+  };
+  // The single-line text of a cell, or `""` for a stacked block, which
+  // is measured line by line instead.
+  let markup: Vec<Vec<String>> = cell_lines
+    .iter()
+    .map(|r| {
+      r.iter()
+        .map(|lines| {
+          if lines.len() == 1 {
+            lines[0].clone()
+          } else {
+            String::new()
           }
         })
         .collect()
@@ -31015,10 +31067,10 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
     }
     None => vec![0.0; num_cols],
   };
-  for (i, row) in markup.iter().enumerate() {
-    for (j, cell) in row.iter().enumerate() {
+  for (i, row) in cell_lines.iter().enumerate() {
+    for (j, lines) in row.iter().enumerate() {
       if span_of(i, j) == 1 {
-        col_w[j] = col_w[j].max(text_width(cell, size));
+        col_w[j] = col_w[j].max(block_width(lines));
       }
     }
   }
@@ -31044,7 +31096,19 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
   let width =
     col_w.iter().sum::<f64>() + gap * (num_cols - 1) as f64 + 2.0 * pad;
   let pitch = line_pitch(size);
-  let height = pitch * num_rows as f64;
+  // Each row is as tall as its tallest stacked cell; `row_tops` holds the
+  // top of every row and, last, the bottom of the grid.
+  let row_lines: Vec<usize> = cell_lines
+    .iter()
+    .map(|r| r.iter().map(Vec::len).max().unwrap_or(1).max(1))
+    .collect();
+  let row_tops: Vec<f64> = std::iter::once(0.0)
+    .chain(row_lines.iter().scan(0.0, |y, &n| {
+      *y += n as f64 * pitch;
+      Some(*y)
+    }))
+    .collect();
+  let height = row_tops[num_rows];
   // The left edge of each column, and the boundaries between columns
   // (halfway through the gap), with the outer edges at either end.
   let col_x: Vec<f64> = col_w
@@ -31075,16 +31139,64 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
   for (i, c) in row_bg.iter().enumerate() {
     if let Some(c) = c {
       body.push_str(&format!(
-        "<rect x=\"0\" y=\"{:.2}\" width=\"{width:.2}\" height=\"{pitch:.2}\" \
+        "<rect x=\"0\" y=\"{:.2}\" width=\"{width:.2}\" height=\"{:.2}\" \
          fill=\"{}\"{}/>\n",
-        i as f64 * pitch,
+        row_tops[i],
+        row_tops[i + 1] - row_tops[i],
         c.to_svg_rgb(),
         c.opacity_attr()
       ));
     }
   }
+  for (i, row) in cell_lines.iter().enumerate() {
+    for (j, lines) in row.iter().enumerate() {
+      if lines.len() < 2 {
+        continue;
+      }
+      let span = span_of(i, j);
+      let x0 = col_x[j];
+      let w = col_w[j..j + span].iter().sum::<f64>() + gap * (span - 1) as f64;
+      let block_w = block_width(lines);
+      let left = match aligns[j % aligns.len()] {
+        "Left" => x0,
+        "Right" => x0 + w - block_w,
+        _ => x0 + (w - block_w) / 2.0,
+      };
+      let (x, anchor) = match block_align(&rows[i][j]) {
+        "Center" => (left + block_w / 2.0, "middle"),
+        "Right" => (left + block_w, "end"),
+        _ => (left, "start"),
+      };
+      let spare = (row_lines[i] - lines.len()) as f64 * pitch;
+      let top = row_tops[i]
+        + match v_align {
+          "Top" => 0.0,
+          "Bottom" => spare,
+          _ => spare / 2.0,
+        };
+      for (k, line) in lines.iter().enumerate() {
+        let y = top + k as f64 * pitch + ascent(size);
+        let line = if anchor == "start" {
+          line.clone()
+        } else {
+          digit_group_gaps_as_thin_spaces(line)
+        };
+        body.push_str(&format!(
+          "<text x=\"{x:.2}\" y=\"{y:.2}\" text-anchor=\"{anchor}\" \
+           xml:space=\"preserve\">{line}</text>\n"
+        ));
+      }
+    }
+  }
   for (i, row) in markup.iter().enumerate() {
-    let y = i as f64 * pitch + ascent(size);
+    let spare = (row_lines[i] - 1) as f64 * pitch;
+    let y = row_tops[i]
+      + match v_align {
+        "Top" => 0.0,
+        "Bottom" => spare,
+        _ => spare / 2.0,
+      }
+      + ascent(size);
     for (j, cell) in row.iter().enumerate() {
       if cell.is_empty() {
         continue;
@@ -31152,7 +31264,7 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
       |a: usize, b: usize, n: usize, full: f64, at: &dyn Fn(usize) -> f64| {
         (edge(a, n, full, at(a)), edge(b, n, full, at(b)))
       };
-    let row_y = |i: usize| i as f64 * pitch;
+    let row_y = |i: usize| row_tops[i];
     let col_b = |j: usize| bounds[j];
     for (k, _) in v_rules.iter().enumerate().filter(|(_, r)| **r) {
       let x = edge(k, num_cols, width, bounds[k]);
