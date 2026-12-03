@@ -9642,8 +9642,11 @@ fn in_graphics_text_style(label: &Expr, style: &StyleState) -> Expr {
 /// A laid-out display (`Grid`, `Column`, `Row`, `TableForm`, a `Framed` or
 /// `Panel` box) as an `Inset` shows it: set in the graphic's own font size
 /// rather than the notebook's, so a table of readouts takes the room it
-/// does in the front end. Text that sets its own size keeps it, and any
-/// other object is returned as it is.
+/// does in the front end, and in the graphic's proportional text face
+/// rather than the notebook's monospace one, so its lines (typeset
+/// formulas among them) read like the plain text labels beside them.
+/// Text that sets its own size or face keeps it, and any other object is
+/// returned as it is.
 pub(crate) fn inset_display_in_graphics_font(obj: &Expr) -> Expr {
   let is_display = matches!(
     strip_style_wrappers(obj),
@@ -9657,7 +9660,7 @@ pub(crate) fn inset_display_in_graphics_font(obj: &Expr) -> Expr {
   if !is_display {
     return obj.clone();
   }
-  call(
+  in_text_face(&call(
     "Style",
     vec![
       obj.clone(),
@@ -9666,7 +9669,7 @@ pub(crate) fn inset_display_in_graphics_font(obj: &Expr) -> Expr {
         replacement: Box::new(Expr::Integer(GRAPHICS_INSET_FONT_SIZE)),
       },
     ],
-  )
+  ))
 }
 
 /// The label drawn for `Inset[obj, pos, …, BaseStyle -> s]` when `obj` is a
@@ -26042,10 +26045,12 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
           };
         }
         let mut elements = String::new();
-        // Background rectangle behind content
+        // Background rectangle behind content, unstroked: the layout is
+        // embedded in a group whose stroke is the text color, which would
+        // otherwise frame the panel.
         if let Some(bg) = background {
           elements.push_str(&format!(
-            "<rect x=\"0\" y=\"0\" width=\"{:.1}\" height=\"{:.1}\" fill=\"{}\"{}/>",
+            "<rect x=\"0\" y=\"0\" width=\"{:.1}\" height=\"{:.1}\" fill=\"{}\"{} stroke=\"none\"/>",
             content.width, content.height, bg.to_svg_rgb(), bg.opacity_attr(),
           ));
         }
@@ -72989,6 +72994,26 @@ fn discrete_choice_label_svg(label: &Expr) -> Option<String> {
     {
       nested_layout_svg(label).filter(|svg| svg.starts_with("<svg"))
     }
+    // A held formula (`HoldForm[Sin[2 Pi f t - 2 Pi x/λ]]`, often with a
+    // `NumberForm` spliced in by a `With`) shows as its StandardForm
+    // typesetting. One whose boxes stack — a fraction, a radical — cannot
+    // be written on one line of text without losing that structure, so it
+    // is typeset as a picture, the way the FrontEnd draws it.
+    Expr::FunctionCall { name, args }
+      if name == "HoldForm" && args.len() == 1 =>
+    {
+      let boxes =
+        crate::evaluator::dispatch::complex_and_special::expr_to_box_form(
+          label,
+        );
+      if !contains_stacked_box(&boxes) {
+        return None;
+      }
+      let boxes = crate::strip_number_precision_markers(&boxes);
+      let layout = layout_box(&boxes, 14.0);
+      (layout.width > 0.0 && layout.height > 0.0)
+        .then(|| layout_to_svg_on_text_axis(&layout, 14.0))
+    }
     // A label carrying a subscript Unicode has no glyphs for (the `q` of
     // `Row[{Subscript["cos", "q"], "(z)"}]`) cannot be written as button
     // text without the script running into its base ("cosq(z)"), so it is
@@ -81078,6 +81103,42 @@ mod manipulate_traditional_form_choice_svg_tests {
       }
       other => panic!("expected a discrete control, got {other:?}"),
     }
+  }
+
+  /// A `HoldForm[…]` choice label whose formula has a quotient in it (a
+  /// held wave formula with a `NumberForm` wavelength spliced in by a
+  /// `With`) is typeset like the FrontEnd shows it — a stacked fraction
+  /// over the formatted number — rather than listing its InputForm with
+  /// the `NumberForm[…]` call spelled out. A held formula that typesets
+  /// on one line stays text.
+  #[test]
+  fn held_formula_choice_labels_typeset_as_icons() {
+    let ManipulateControl::Discrete {
+      values,
+      value_labels,
+      value_label_svgs,
+      ..
+    } = discrete_control(
+      "Manipulate[w, {{w, \"a\", \"wave\"}, \
+       {\"a\" -> With[{k = NumberForm[0.39090909, {4, 3}], f = 880}, \
+          HoldForm[Sin[Times[2 Pi, f, t] - Times[2 Pi, x]/k]]], \
+        \"b\" -> HoldForm[u + v], \"c\" -> \"rest\"}, \
+       ControlType -> PopupMenu}]",
+    )
+    else {
+      panic!("expected a discrete control");
+    };
+    assert_eq!(values, ["\"a\"", "\"b\"", "\"c\""]);
+    let svg = value_label_svgs[0].as_deref().unwrap_or_else(|| {
+      panic!("held quotient must typeset: {value_labels:?}")
+    });
+    assert!(svg.starts_with("<svg"), "{svg}");
+    assert!(svg.contains(">0.391<"), "formatted number expected: {svg}");
+    assert!(!svg.contains("NumberForm"), "{svg}");
+    assert!(!value_labels[0].contains("NumberForm"), "{value_labels:?}");
+    assert!(value_label_svgs[1].is_none(), "{value_label_svgs:?}");
+    assert_eq!(value_labels[1], "u + v");
+    assert!(value_label_svgs[2].is_none());
   }
 
   /// A `TraditionalForm[…]` choice wrapped in `Style[…, size]` (a typeset
