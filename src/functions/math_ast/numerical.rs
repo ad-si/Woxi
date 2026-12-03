@@ -137,6 +137,13 @@ fn keeps_exact_exponent(op: BinaryOperator, exponent: &Expr) -> bool {
   op == BinaryOperator::Power && is_exact_rational(exponent)
 }
 
+/// Does `N` (and so `SetPrecision` / `SetAccuracy`) leave argument `index`
+/// of `name[…]` exact? True for the exact rational exponent of a `Power`
+/// call, the function-call form of `keeps_exact_exponent`.
+fn keeps_exact_power_arg(name: &str, index: usize, arg: &Expr) -> bool {
+  name == "Power" && index == 1 && is_exact_rational(arg)
+}
+
 /// Is this an exact rational literal (integer, big integer, `p/q`, or a
 /// negation of one)?
 fn is_exact_rational(expr: &Expr) -> bool {
@@ -1912,11 +1919,13 @@ fn set_precision_walk(
     Expr::FunctionCall { name, args } => {
       let mut out = Vec::with_capacity(args.len());
       for (i, a) in args.iter().enumerate() {
-        out.push(if n_holds_arg(name, args, i) {
-          a.clone()
-        } else {
-          set_precision_walk(a, precision, bits, rm, cc)?
-        });
+        out.push(
+          if n_holds_arg(name, args, i) || keeps_exact_power_arg(name, i, a) {
+            a.clone()
+          } else {
+            set_precision_walk(a, precision, bits, rm, cc)?
+          },
+        );
       }
       Ok(Expr::FunctionCall {
         name: name.clone(),
@@ -1925,7 +1934,11 @@ fn set_precision_walk(
     }
     Expr::BinaryOp { op, left, right } => {
       let l = set_precision_walk(left, precision, bits, rm, cc)?;
-      let r = set_precision_walk(right, precision, bits, rm, cc)?;
+      let r = if keeps_exact_exponent(*op, right) {
+        (**right).clone()
+      } else {
+        set_precision_walk(right, precision, bits, rm, cc)?
+      };
       Ok(binop(*op, l, r))
     }
     Expr::UnaryOp { op, operand } => {
@@ -2083,11 +2096,13 @@ fn set_accuracy_walk(
     Expr::FunctionCall { name, args } => {
       let mut out = Vec::with_capacity(args.len());
       for (i, a) in args.iter().enumerate() {
-        out.push(if n_holds_arg(name, args, i) {
-          a.clone()
-        } else {
-          set_accuracy_walk(a, accuracy, rm, cc)?
-        });
+        out.push(
+          if n_holds_arg(name, args, i) || keeps_exact_power_arg(name, i, a) {
+            a.clone()
+          } else {
+            set_accuracy_walk(a, accuracy, rm, cc)?
+          },
+        );
       }
       Ok(Expr::FunctionCall {
         name: name.clone(),
@@ -2097,7 +2112,11 @@ fn set_accuracy_walk(
     Expr::BinaryOp { op, left, right } => Ok(binop(
       *op,
       set_accuracy_walk(left, accuracy, rm, cc)?,
-      set_accuracy_walk(right, accuracy, rm, cc)?,
+      if keeps_exact_exponent(*op, right) {
+        (**right).clone()
+      } else {
+        set_accuracy_walk(right, accuracy, rm, cc)?
+      },
     )),
     Expr::UnaryOp { op, operand } => Ok(Expr::UnaryOp {
       op: *op,
@@ -2167,11 +2186,13 @@ fn set_precision_machine(expr: &Expr) -> Result<Expr, InterpreterError> {
     Expr::FunctionCall { name, args } => {
       let mut out = Vec::with_capacity(args.len());
       for (i, a) in args.iter().enumerate() {
-        out.push(if n_holds_arg(name, args, i) {
-          a.clone()
-        } else {
-          set_precision_machine(a)?
-        });
+        out.push(
+          if n_holds_arg(name, args, i) || keeps_exact_power_arg(name, i, a) {
+            a.clone()
+          } else {
+            set_precision_machine(a)?
+          },
+        );
       }
       Ok(Expr::FunctionCall {
         name: name.clone(),
@@ -2180,7 +2201,11 @@ fn set_precision_machine(expr: &Expr) -> Result<Expr, InterpreterError> {
     }
     Expr::BinaryOp { op, left, right } => {
       let l = set_precision_machine(left)?;
-      let r = set_precision_machine(right)?;
+      let r = if keeps_exact_exponent(*op, right) {
+        (**right).clone()
+      } else {
+        set_precision_machine(right)?
+      };
       Ok(binop(*op, l, r))
     }
     Expr::UnaryOp { op, operand } => {

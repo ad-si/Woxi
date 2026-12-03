@@ -20810,6 +20810,26 @@ fn negated_complex_coefficient_term(term: &Expr) -> Option<Expr> {
   Some(times(factors))
 }
 
+/// The magnitude of a negative inexact number: a machine real, an
+/// arbitrary-precision one, or one `ToString` has already set as its display
+/// digits (`Raw("-2.500")`). `None` for anything else.
+fn negate_negative_float(e: &Expr) -> Option<Expr> {
+  match e {
+    Expr::Real(f) if *f < 0.0 => Some(Expr::Real(-f)),
+    Expr::BigFloat(digits, prec) => digits
+      .strip_prefix('-')
+      .map(|abs| Expr::BigFloat(abs.to_string(), *prec)),
+    Expr::Raw(text) => text
+      .strip_prefix('-')
+      .filter(|abs| {
+        abs.starts_with(|c: char| c.is_ascii_digit())
+          && abs.chars().all(|c| c.is_ascii_digit() || c == '.')
+      })
+      .map(|abs| Expr::Raw(abs.to_string())),
+    _ => None,
+  }
+}
+
 fn extract_sign_for_plus(expr: &Expr) -> (&'static str, Expr) {
   if let Some(positive) = negated_complex_coefficient_term(expr) {
     return (" - ", positive);
@@ -20820,32 +20840,30 @@ fn extract_sign_for_plus(expr: &Expr) -> (&'static str, Expr) {
       operand,
     } => (" - ", *operand.clone()),
     Expr::Integer(n) if *n < 0 => (" - ", Expr::Integer(-n)),
-    Expr::Real(f) if *f < 0.0 => (" - ", Expr::Real(-f)),
-    // Times with a leading negative Real coefficient: negate it, so
+    _ if negate_negative_float(expr).is_some() => {
+      (" - ", negate_negative_float(expr).unwrap())
+    }
+    // Times with a leading negative real coefficient: negate it, so
     // `x - 0.5 y` renders as a subtraction rather than `x + -0.5 y`.
     // Unlike an integer `-1`, a real `-1.` coefficient stays written out
     // (`x - 1. y`), which is what wolframscript shows.
     Expr::FunctionCall { name, args }
       if name == "Times"
         && !args.is_empty()
-        && matches!(&args[0], Expr::Real(f) if *f < 0.0) =>
+        && negate_negative_float(&args[0]).is_some() =>
     {
       let mut new_args = args.to_vec();
-      if let Expr::Real(f) = &args[0] {
-        new_args[0] = Expr::Real(-f);
-      }
+      new_args[0] = negate_negative_float(&args[0]).unwrap();
       (" - ", times(new_args))
     }
     Expr::BinaryOp {
       op: BinaryOperator::Times,
       left,
       right,
-    } if matches!(left.as_ref(), Expr::Real(f) if *f < 0.0) => {
-      let Expr::Real(f) = left.as_ref() else {
-        unreachable!()
-      };
-      (" - ", times2(Expr::Real(-f), *right.clone()))
-    }
+    } if negate_negative_float(left).is_some() => (
+      " - ",
+      times2(negate_negative_float(left).unwrap(), *right.clone()),
+    ),
     // Negative rational atom: 1/2 - 1/3 x renders `- 1/3 x`, not `+ -(1/3) x`.
     _ if negate_negative_rational(expr).is_some() => {
       (" - ", negate_negative_rational(expr).unwrap())

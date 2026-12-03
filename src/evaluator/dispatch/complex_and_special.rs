@@ -3563,8 +3563,23 @@ fn negate_real_number(e: &Expr) -> Option<Expr> {
         args: vec![negate_real_number(&args[0])?, args[1].clone()].into(),
       })
     }
+    // A number already set as its display digits (`ToString` shows an
+    // arbitrary-precision real as `-0.1455`, see `is_raw_number`).
+    Expr::Raw(text) if is_raw_number(text) => {
+      Some(Expr::Raw(match text.strip_prefix('-') {
+        Some(abs) => abs.to_string(),
+        None => format!("-{text}"),
+      }))
+    }
     _ => None,
   }
+}
+
+/// Whether raw display text is a plain decimal number such as `-0.1455`.
+fn is_raw_number(text: &str) -> bool {
+  let digits = text.strip_prefix('-').unwrap_or(text);
+  digits.starts_with(|c: char| c.is_ascii_digit())
+    && digits.chars().all(|c| c.is_ascii_digit() || c == '.')
 }
 
 /// The positive counterpart of a negative real number — `-2` → `2`,
@@ -3575,6 +3590,7 @@ fn positive_of_negative_number(e: &Expr) -> Option<Expr> {
     Expr::Real(f) => *f < 0.0,
     Expr::BigInteger(n) => n.sign() == Sign::Minus,
     Expr::BigFloat(digits, _) => digits.starts_with('-'),
+    Expr::Raw(text) => text.starts_with('-') && is_raw_number(text),
     Expr::FunctionCall { name, args }
       if name == "Rational" && args.len() == 2 =>
     {

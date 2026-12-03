@@ -11474,6 +11474,20 @@ mod power_overflow {
 mod set_precision {
   use woxi::interpret;
 
+  // Like N, SetPrecision leaves an exact rational exponent of a symbolic
+  // power exact, at any precision.
+  #[test]
+  fn keeps_exact_exponents() {
+    assert_eq!(
+      interpret("SetPrecision[x^2 - 1/y + Sqrt[z], 10]").unwrap(),
+      "x^2 - 1.`10./y + Sqrt[z]"
+    );
+    assert_eq!(
+      interpret("SetPrecision[x^3 + 2 x, MachinePrecision]").unwrap(),
+      "2.*x + x^3"
+    );
+  }
+
   // Infinite precision is the exact value: a machine real's binary value
   // (LorenzAttractor runs NDSolve on SetPrecision[eqns, Infinity])
   #[test]
@@ -11774,6 +11788,21 @@ mod arbitrary_precision_transcendentals {
 
 mod set_accuracy {
   use woxi::interpret;
+
+  // Like N, SetAccuracy leaves an exact rational exponent of a symbolic power
+  // exact, so the result is still a polynomial in its variables; only a
+  // non-rational exponent is numericized.
+  #[test]
+  fn keeps_exact_exponents() {
+    assert_eq!(
+      interpret("SetAccuracy[x^2 + 3 y^(1/2) - 2/z, 4]").unwrap(),
+      "x^2 + 3.`4.477121254719663*Sqrt[y] - 2.`4.301029995663981/z"
+    );
+    assert_eq!(
+      interpret("SetAccuracy[x^Pi, 4]").unwrap(),
+      "x^3.1415926535897932385`4.497149872694134"
+    );
+  }
 
   // SetAccuracy[x, a] gives x at precision a + Log10[|x|]. An integer power of
   // ten makes the precision tag exact: 100 -> precision 3 + 2 = 5.
