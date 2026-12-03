@@ -16,7 +16,7 @@ use num_bigint::{BigInt, Sign};
 
 mod airy;
 mod arithmetic;
-mod bessel;
+pub(crate) mod bessel;
 pub(crate) mod bessel_bigfloat;
 pub(crate) mod canonical_polynomial;
 mod carlson;

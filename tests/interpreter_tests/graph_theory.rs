@@ -10744,6 +10744,66 @@ mod graph_background {
     .unwrap();
     assert_eq!(a, b);
   }
+
+  /// The `(cx, cy)` centers of the vertex markers of a graph's SVG.
+  fn vertex_centers(svg: &str) -> Vec<(f64, f64)> {
+    svg
+      .split("<ellipse cx=\"")
+      .skip(1)
+      .map(|rest| {
+        let (cx, rest) = rest.split_once('"').unwrap();
+        let cy = rest
+          .split_once("cy=\"")
+          .unwrap()
+          .1
+          .split_once('"')
+          .unwrap()
+          .0;
+        (cx.parse().unwrap(), cy.parse().unwrap())
+      })
+      .collect()
+  }
+
+  #[test]
+  fn graph_plot_range_windows_a_computed_layout() {
+    // Over a computed layout, `PlotRange` is a window onto Wolfram's
+    // embedding units: edges about 1 long, the lowest coordinates at 0.
+    // A window much larger than the graph shows it small in its lower left
+    // corner, its lowest vertices 0.2 units in from the window's edges,
+    // instead of being ignored (the graph filling the whole picture).
+    let svg = interpret(
+      "ExportString[Graph[{1 <-> 2, 2 <-> 3, 3 <-> 1, 3 <-> 4, 4 <-> 5, \
+       5 <-> 6, 6 <-> 4}, PlotRange -> {{-0.2, 7}, {-0.2, 7}}, \
+       ImageSize -> 200], \"SVG\"]",
+    )
+    .unwrap();
+    let centers = vertex_centers(&svg);
+    assert_eq!(centers.len(), 6);
+    let min_x = centers.iter().map(|c| c.0).fold(f64::INFINITY, f64::min);
+    let max_y = centers.iter().map(|c| c.1).fold(0.0, f64::max);
+    // The plot area is 199 points across: 0.2 of the 7.2 units is 5.53.
+    assert!((min_x - 5.53).abs() < 0.02, "{svg}");
+    assert!((max_y - (199.0 - 5.53)).abs() < 0.02, "{svg}");
+    // Two triangles joined by an edge span about 3 units.
+    for (x, y) in &centers {
+      assert!(*x < 200.0 * 4.0 / 7.2 && *y > 200.0 * (1.0 - 2.0 / 7.2));
+    }
+  }
+
+  #[test]
+  fn graph_plot_range_crops_a_computed_layout() {
+    // A window covering only the left part of the embedding cuts the
+    // graph: vertices beyond it fall outside the picture.
+    let svg = interpret(
+      "ExportString[Graph[{1 <-> 2, 2 <-> 3, 3 <-> 1, 3 <-> 4, 4 <-> 5, \
+       5 <-> 6, 6 <-> 4}, PlotRange -> {{-0.2, 1}, {-0.2, 1}}, \
+       ImageSize -> 200], \"SVG\"]",
+    )
+    .unwrap();
+    let centers = vertex_centers(&svg);
+    assert!(centers.iter().any(|c| c.0 > 200.0), "{svg}");
+    assert!(centers.iter().any(|c| c.0 < 200.0), "{svg}");
+  }
 }
 
 mod graph_hub {

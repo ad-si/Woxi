@@ -222,6 +222,28 @@ mod sum {
   }
 
   #[test]
+  fn count_only_iterator_repeats_the_body() {
+    // `{n}` names no variable: the body is taken `n` times.
+    assert_case("Sum[x, {3}]", "3*x");
+    assert_case("Product[x, {3}]", "x^3");
+    assert_case("Sum[x, {n}]", "n*x");
+    assert_case("Product[x, {n}]", "x^n");
+    assert_case("Sum[x, {0}]", "0");
+    assert_case("Product[x, {0}]", "1");
+    assert_case("Sum[x, {-2}]", "0");
+    assert_case("Sum[x, {2.5}]", "2*x");
+    assert_case("Sum[x, {2}, {3}]", "6*x");
+    assert_case("Sum[i, {i, 3}, {2}]", "12");
+    // The body is evaluated afresh for each term, as in `Table[expr, {n}]`.
+    assert_case("k = 0; Sum[k++, {4}]", "6");
+    assert_case(
+      "SeedRandom[7]; s = Sum[RandomReal[], {3}]; \
+       SeedRandom[7]; s == Total[Table[RandomReal[], {3}]]",
+      "True",
+    );
+  }
+
+  #[test]
   fn unevaluated_sum_keeps_its_written_form() {
     assert_case("Sum[f[j], {j, n}]", "Sum[f[j], {j, n}]");
     assert_case("Sum[1 + 1 + f[j], {j, n}]", "Sum[2 + f[j], {j, n}]");

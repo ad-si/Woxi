@@ -10832,6 +10832,20 @@ pub fn find_fit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
   let (model, constraints) = split_fit_model_spec(&args[1]);
+  // `NormFunction -> f` replaces the sum of squares by `f` of the residual
+  // vector; the other options only steer how the minimum is sought.
+  let mut norm: Option<Expr> = None;
+  for opt in &args[4..] {
+    if let Expr::Rule {
+      pattern,
+      replacement,
+    } = opt
+      && matches!(pattern.as_ref(), Expr::Identifier(n) if n == "NormFunction")
+    {
+      norm = Some(replacement.as_ref().clone());
+    }
+  }
+  let control = FitControl::from_options(&args[4..]);
   find_fit_weighted(
     &args[0],
     &model,
@@ -10839,49 +10853,43 @@ pub fn find_fit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     &args[2],
     &args[3],
     None,
-    &FitOptions::from_options(&args[4..]),
+    norm.as_ref(),
+    &control,
     "FindFit",
   )
 }
 
-/// The iteration `FindFit` searches with (its `Method` option).
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum FitMethod {
-  /// Levenberg-Marquardt, the default for a sum of squares.
-  LevenbergMarquardt,
-  /// Newton's method on the sum of squares, with its full Hessian.
-  Newton,
-  /// Steepest descent on the sum of squares.
-  Gradient,
-}
-
-/// The options steering a fit: what is minimized (`NormFunction`), how
-/// (`Method`, `MaxIterations`) and what is reported (`StepMonitor`).
-struct FitOptions {
-  /// `NormFunction -> f` replaces the sum of squares by `f` of the
-  /// residual vector.
-  norm: Option<Expr>,
+/// How the fit searches for its minimum: one of the iterative methods
+/// `Method -> …` names, the iteration budget `MaxIterations -> n`, and a
+/// `StepMonitor :> expr` fired with the parameters bound to each new point.
+#[derive(Default)]
+struct FitControl {
   method: FitMethod,
-  max_iterations: usize,
-  /// `StepMonitor :> expr`, evaluated after every step with the
-  /// parameters bound to their current values.
+  max_iterations: Option<usize>,
   step_monitor: Option<Expr>,
 }
 
-impl Default for FitOptions {
-  fn default() -> Self {
-    Self {
-      norm: None,
-      method: FitMethod::LevenbergMarquardt,
-      max_iterations: 100,
-      step_monitor: None,
-    }
-  }
+/// The minimization method of a nonlinear fit. The sum of squares has a
+/// structure the default (Levenberg-Marquardt, a damped Gauss-Newton)
+/// exploits; the others treat it as a general function to minimize along
+/// a search direction.
+#[derive(Default, Clone, Copy, PartialEq)]
+enum FitMethod {
+  #[default]
+  LevenbergMarquardt,
+  /// Steepest descent.
+  Gradient,
+  /// Polak-Ribière nonlinear conjugate gradients.
+  ConjugateGradient,
+  /// BFGS updates of an inverse Hessian.
+  QuasiNewton,
+  /// Newton steps with the exact Hessian of the sum of squares.
+  Newton,
 }
 
-impl FitOptions {
+impl FitControl {
   fn from_options(opts: &[Expr]) -> Self {
-    let mut result = Self::default();
+    let mut control = FitControl::default();
     for opt in opts {
       let (Expr::Rule {
         pattern,
@@ -10894,41 +10902,40 @@ impl FitOptions {
       else {
         continue;
       };
-      let Expr::Identifier(name) = pattern.as_ref() else {
+      let Expr::Identifier(key) = pattern.as_ref() else {
         continue;
       };
-      match name.as_str() {
-        "NormFunction" => result.norm = Some(replacement.as_ref().clone()),
-        "StepMonitor" => {
-          result.step_monitor = Some(replacement.as_ref().clone());
-        }
-        "MaxIterations" => {
-          if let Expr::Integer(n) = replacement.as_ref()
-            && *n > 0
-          {
-            result.max_iterations = usize::try_from(*n).unwrap_or(usize::MAX);
-          }
-        }
+      match key.as_str() {
         "Method" => {
-          // `Method -> "Newton"` or `Method -> {"Newton", opts…}`.
-          let method_name = match replacement.as_ref() {
-            Expr::String(m) => Some(m.as_str()),
-            Expr::List(items) => match items.first() {
-              Some(Expr::String(m)) => Some(m.as_str()),
-              _ => None,
-            },
-            _ => None,
+          // `Method -> {"Newton", suboptions…}` names the method first.
+          let name = match replacement.as_ref() {
+            Expr::List(items) => items.first(),
+            other => Some(other),
           };
-          result.method = match method_name {
-            Some("Newton") => FitMethod::Newton,
-            Some("Gradient") => FitMethod::Gradient,
+          control.method = match name {
+            Some(Expr::String(m)) => match m.as_str() {
+              "Gradient" => FitMethod::Gradient,
+              "ConjugateGradient" => FitMethod::ConjugateGradient,
+              "QuasiNewton" => FitMethod::QuasiNewton,
+              "Newton" => FitMethod::Newton,
+              _ => FitMethod::LevenbergMarquardt,
+            },
             _ => FitMethod::LevenbergMarquardt,
           };
+        }
+        "MaxIterations" => {
+          control.max_iterations = match replacement.as_ref() {
+            Expr::Integer(n) if *n > 0 => Some(*n as usize),
+            _ => None,
+          };
+        }
+        "StepMonitor" => {
+          control.step_monitor = Some(replacement.as_ref().clone());
         }
         _ => {}
       }
     }
-    result
+    control
   }
 }
 
@@ -11022,193 +11029,307 @@ fn minimize_nelder_mead(
   start.copy_from_slice(&best);
 }
 
-/// Minimize a sum of squares `r·r` by a line-search descent: along the
-/// negative gradient (`Gradient`) or along the Newton direction of the
-/// full Hessian (`Newton`, falling back to the gradient where that is not
-/// a descent direction). `residuals_and_jacobian` gives `r` and its
-/// Jacobian at a point, `ssr` the sum of squares and `clamp` projects a
-/// point back into the constraint box. `monitor` fires after every step;
-/// `caller::cvmit` is reported when `max_iter` steps do not converge.
-#[allow(clippy::too_many_arguments)]
-fn descend_sum_of_squares(
+/// The largest change of a parameter from `before` to `after`, relative to
+/// its size (absolute for a parameter near zero).
+fn relative_change(before: &[f64], after: &[f64]) -> f64 {
+  before
+    .iter()
+    .zip(after)
+    .map(|(b, a)| (a - b).abs() / b.abs().max(a.abs()).max(1e-10))
+    .fold(0.0f64, f64::max)
+}
+
+/// Minimize the sum of squared residuals with a line-search method: each
+/// iteration picks a descent direction (`method` says how) and moves along
+/// it until the sum of squares drops enough. `residuals_and_jacobian` gives
+/// the residuals `y - model` and the model's Jacobian at a point, from which
+/// the gradient of the sum of squares is `-2 Jᵀr`. Every accepted point is
+/// handed to `on_step`; `on_no_convergence` is called when `max_iter`
+/// iterations end with the parameters still moving.
+fn minimize_fit_along_directions(
   params: &mut [f64],
   method: FitMethod,
   max_iter: usize,
   residuals_and_jacobian: &dyn Fn(&[f64]) -> (Vec<f64>, Vec<Vec<f64>>),
-  ssr: &dyn Fn(&[f64]) -> f64,
   clamp: &dyn Fn(&mut [f64]),
-  monitor: &dyn Fn(&[f64]),
-  caller: &str,
+  on_step: &dyn Fn(&[f64]),
+  on_no_convergence: &dyn Fn(),
 ) {
   let n = params.len();
-  // The gradient of `r·r`: `-2 Jᵀr`, with `r = y - model` and `J` the
-  // Jacobian of the model.
-  let gradient_at = |values: &[f64]| -> Vec<f64> {
-    let (residuals, jacobian) = residuals_and_jacobian(values);
+  if n == 0 {
+    return;
+  }
+  let sum_of_squares = |r: &[f64]| -> f64 {
+    let total: f64 = r.iter().map(|v| v * v).sum();
+    if total.is_nan() { f64::INFINITY } else { total }
+  };
+  let gradient_of = |r: &[f64], jac: &[Vec<f64>]| -> Vec<f64> {
     (0..n)
       .map(|j| {
-        -2.0
-          * residuals
-            .iter()
-            .zip(&jacobian)
-            .map(|(r, row)| r * row[j])
-            .sum::<f64>()
+        -2.0 * r.iter().zip(jac).map(|(ri, row)| ri * row[j]).sum::<f64>()
       })
       .collect()
   };
-  // The Hessian of `r·r`, by central differences of the exact gradient.
-  let hessian_at = |values: &[f64]| -> Vec<Vec<f64>> {
-    let mut columns: Vec<Vec<f64>> = Vec::with_capacity(n);
+  let dot =
+    |a: &[f64], b: &[f64]| -> f64 { a.iter().zip(b).map(|(x, y)| x * y).sum() };
+  // The Hessian of the sum of squares, differenced from its exact
+  // gradient: it carries the residuals' curvature that Gauss-Newton's
+  // `2 JᵀJ` leaves out.
+  let hessian_at = |point: &[f64], gradient: &[f64]| -> Vec<Vec<f64>> {
+    let mut h = vec![vec![0.0; n]; n];
     for k in 0..n {
-      let h = 1e-6 * values[k].abs().max(1e-6);
-      let mut up = values.to_vec();
-      up[k] += h;
-      let mut down = values.to_vec();
-      down[k] -= h;
-      let (gu, gd) = (gradient_at(&up), gradient_at(&down));
-      columns.push((0..n).map(|j| (gu[j] - gd[j]) / (2.0 * h)).collect());
+      let step = 1e-6 * point[k].abs().max(1e-8);
+      let mut shifted = point.to_vec();
+      shifted[k] += step;
+      let (r, jac) = residuals_and_jacobian(&shifted);
+      let g = gradient_of(&r, &jac);
+      for j in 0..n {
+        h[j][k] = (g[j] - gradient[j]) / step;
+      }
     }
+    for j in 0..n {
+      for k in 0..j {
+        let mean = f64::midpoint(h[j][k], h[k][j]);
+        h[j][k] = mean;
+        h[k][j] = mean;
+      }
+    }
+    h
+  };
+  // Solve `(h + shift I) d = -g` for the smallest shift (from none) that
+  // makes the matrix positive definite, so `d` points downhill.
+  let newton_direction = |h: &[Vec<f64>], g: &[f64]| -> Option<Vec<f64>> {
+    let largest = (0..n).map(|j| h[j][j].abs()).fold(0.0f64, f64::max);
+    let mut shift = 0.0;
+    for _ in 0..30 {
+      let shifted: Vec<Vec<f64>> = (0..n)
+        .map(|j| {
+          (0..n)
+            .map(|k| h[j][k] + if j == k { shift } else { 0.0 })
+            .collect()
+        })
+        .collect();
+      if is_positive_definite(&shifted) {
+        let minus_g: Vec<f64> = g.iter().map(|v| -v).collect();
+        return solve_linear_system(&shifted, &minus_g);
+      }
+      shift = if shift == 0.0 {
+        1e-6 * largest.max(f64::MIN_POSITIVE)
+      } else {
+        shift * 10.0
+      };
+    }
+    None
+  };
+
+  // The diagonal of the Gauss-Newton Hessian `2 JᵀJ`: dividing the
+  // gradient by it measures each parameter in its own natural unit, so a
+  // parameter near `0.001` beside one near `500` is not starved of
+  // movement (the gradient in those scaled variables).
+  let curvature_of = |jac: &[Vec<f64>]| -> Vec<f64> {
     (0..n)
-      .map(|i| {
-        (0..n)
-          .map(|j| f64::midpoint(columns[j][i], columns[i][j]))
-          .collect::<Vec<f64>>()
-      })
+      .map(|j| 2.0 * jac.iter().map(|row| row[j] * row[j]).sum::<f64>())
       .collect()
   };
+  let scaled = |g: &[f64], curvature: &[f64]| -> Vec<f64> {
+    g.iter()
+      .zip(curvature)
+      .map(|(g, c)| if *c > 0.0 && c.is_finite() { g / c } else { *g })
+      .collect()
+  };
+
+  let (residuals, jacobian) = residuals_and_jacobian(params);
+  let mut value = sum_of_squares(&residuals);
+  let mut gradient = gradient_of(&residuals, &jacobian);
+  let mut curvature = curvature_of(&jacobian);
+  let mut previous_direction: Option<Vec<f64>> = None;
+  // The previous gradient, and the previous gradient scaled, for the
+  // conjugate-gradient update.
+  let mut previous_gradient: Option<(Vec<f64>, Vec<f64>)> = None;
+  // The BFGS approximation of the inverse Hessian, scaled after the first
+  // step.
+  let mut inverse_hessian: Option<Vec<Vec<f64>>> = None;
+  // The step length that worked last, the first guess for the next one.
+  let mut last_alpha: Option<f64> = None;
+  let mut converged = false;
+
   for _ in 0..max_iter {
-    let current = ssr(params);
-    let (residuals, jacobian) = residuals_and_jacobian(params);
-    let gradient: Vec<f64> = (0..n)
-      .map(|j| {
-        -2.0
-          * residuals
-            .iter()
-            .zip(&jacobian)
-            .map(|(r, row)| r * row[j])
-            .sum::<f64>()
-      })
-      .collect();
-    if !current.is_finite() || gradient.iter().any(|g| !g.is_finite()) {
-      return;
+    if !value.is_finite() || gradient.iter().all(|g| *g == 0.0) {
+      converged = true;
+      break;
     }
-    if gradient.iter().all(|g| *g == 0.0) {
-      return;
-    }
-    // Steepest descent measured in the parameters' own scales: the
-    // gradient divided by the diagonal of the Gauss-Newton Hessian
-    // `2 JᵀJ`. Unscaled, a parameter of size 1e-3 next to one of size 1e3
-    // would make the raw gradient point almost entirely along the small
-    // one, and the descent would barely move the other.
-    let steepest: Vec<f64> = (0..n)
-      .map(|j| {
-        let diag =
-          2.0 * jacobian.iter().map(|row| row[j] * row[j]).sum::<f64>();
-        if diag > 0.0 && diag.is_finite() {
-          -gradient[j] / diag
-        } else {
-          -gradient[j]
-        }
-      })
-      .collect();
-    // The Cauchy step: the minimizer along `steepest` of the Gauss-Newton
-    // model `r·r ≈ |r - J d|²`, whose curvature along `d` is `2 |J d|²`.
-    let curvature: f64 = 2.0
-      * jacobian
-        .iter()
-        .map(|row| {
-          row
-            .iter()
-            .zip(&steepest)
-            .map(|(a, d)| a * d)
-            .sum::<f64>()
-            .powi(2)
-        })
-        .sum::<f64>();
-    let descent: f64 = -steepest
+    let scaled_gradient = scaled(&gradient, &curvature);
+    // The scaled gradient estimates how far each parameter is from the
+    // minimum; once that is below the precision goal, the fit is done.
+    if scaled_gradient
       .iter()
-      .zip(&gradient)
-      .map(|(d, g)| d * g)
-      .sum::<f64>();
-    let cauchy = if curvature > 0.0 && curvature.is_finite() {
-      descent / curvature
-    } else {
-      1.0
-    };
-    let (direction, mut t) = match method {
+      .zip(params.iter())
+      .all(|(z, p)| z.abs() <= 1e-9 * p.abs().max(1e-10))
+    {
+      converged = true;
+      break;
+    }
+    let steepest: Vec<f64> = scaled_gradient.iter().map(|g| -g).collect();
+    let mut direction = match method {
       FitMethod::Newton => {
-        // Where the Hessian is not positive definite, a multiple of the
-        // identity is added until the Newton direction descends.
-        let hessian = hessian_at(params);
-        let scale = (0..n)
-          .map(|j| hessian[j][j].abs())
-          .fold(0.0f64, f64::max)
-          .max(f64::MIN_POSITIVE);
-        let descends = |d: &Vec<f64>| {
-          d.iter().all(|v| v.is_finite())
-            && d.iter().zip(&gradient).map(|(d, g)| d * g).sum::<f64>() < 0.0
-        };
-        let mut newton = None;
-        for k in 0..12 {
-          let shift = if k == 0 {
-            0.0
-          } else {
-            scale * 10f64.powi(k - 7)
-          };
-          let mut shifted = hessian.clone();
-          for (j, row) in shifted.iter_mut().enumerate() {
-            row[j] += shift;
+        newton_direction(&hessian_at(params, &gradient), &gradient)
+          .unwrap_or_else(|| steepest.clone())
+      }
+      FitMethod::QuasiNewton => match &inverse_hessian {
+        Some(hinv) => (0..n).map(|j| -dot(&hinv[j], &gradient)).collect(),
+        None => steepest.clone(),
+      },
+      FitMethod::ConjugateGradient => {
+        match (&previous_direction, &previous_gradient) {
+          (Some(d), Some((g_old, z_old))) => {
+            // Polak-Ribière+, preconditioned by the same scaling.
+            let diff: Vec<f64> = scaled_gradient
+              .iter()
+              .zip(z_old)
+              .map(|(a, b)| a - b)
+              .collect();
+            let beta = (dot(&gradient, &diff) / dot(g_old, z_old)).max(0.0);
+            (0..n).map(|j| steepest[j] + beta * d[j]).collect()
           }
-          let negative: Vec<f64> = gradient.iter().map(|g| -g).collect();
-          if let Some(d) = least_squares_qr(&shifted, &negative, false)
-            .ok()
-            .filter(descends)
-          {
-            newton = Some(d);
-            break;
-          }
-        }
-        match newton {
-          Some(d) => (d, 1.0),
-          None => (steepest, cauchy),
+          _ => steepest.clone(),
         }
       }
-      _ => (steepest, cauchy),
+      FitMethod::Gradient | FitMethod::LevenbergMarquardt => steepest.clone(),
     };
-    let slope: f64 = direction
-      .iter()
-      .zip(&gradient)
-      .map(|(d, g)| d * g)
-      .sum::<f64>();
+    let mut slope = dot(&gradient, &direction);
+    // (A NaN slope is no descent either.)
+    if slope.is_nan() || slope >= 0.0 {
+      direction.clone_from(&steepest);
+      slope = dot(&gradient, &direction);
+    }
+    // A Newton or quasi-Newton step has its natural length 1, and so has
+    // the first scaled-gradient step (a Newton step of the diagonal model);
+    // later ones start from twice the length that worked last.
+    let natural = matches!(method, FitMethod::Newton)
+      || (method == FitMethod::QuasiNewton && inverse_hessian.is_some());
+    let mut alpha = match last_alpha {
+      Some(a) if !natural => 2.0 * a,
+      _ => 1.0,
+    };
+    // Backtrack until the sum of squares drops by a fraction of what the
+    // slope promises (Armijo's condition).
     let before = params.to_vec();
-    let mut accepted = false;
-    for _ in 0..80 {
-      for j in 0..n {
-        params[j] = before[j] + t * direction[j];
-      }
-      clamp(params);
-      let trial = ssr(params);
-      if trial <= current + 1e-4 * t * slope {
-        accepted = true;
+    let try_step = |alpha: f64| {
+      let mut trial: Vec<f64> =
+        (0..n).map(|j| before[j] + alpha * direction[j]).collect();
+      clamp(&mut trial);
+      let (r, jac) = residuals_and_jacobian(&trial);
+      let trial_value = sum_of_squares(&r);
+      (trial, r, jac, trial_value)
+    };
+    let mut accepted = None;
+    for _ in 0..60 {
+      let step = try_step(alpha);
+      // A step that does not lower the sum at all is refused even when the
+      // promised drop is below rounding, or the iteration would bounce
+      // between two points of equal value.
+      if step.3 < value && step.3 <= value + 1e-4 * alpha * slope {
+        accepted = Some(step);
         break;
       }
-      t *= 0.5;
+      alpha *= 0.5;
     }
-    if !accepted {
-      params.copy_from_slice(&before);
-      return;
+    // Without a natural step length, the parabola through the value and
+    // slope at the start and the value at the accepted step locates the
+    // minimum along the direction more closely; the conjugate-gradient
+    // directions in particular rely on nearly exact line minima.
+    if !natural && let Some(step) = &accepted {
+      let curvature_along = step.3 - value - slope * alpha;
+      let best_alpha = -slope * alpha * alpha / (2.0 * curvature_along);
+      if curvature_along > 0.0
+        && best_alpha.is_finite()
+        && best_alpha > 0.0
+        && best_alpha != alpha
+      {
+        let refined = try_step(best_alpha);
+        if refined.3 < step.3 {
+          accepted = Some(refined);
+          alpha = best_alpha;
+        }
+      }
     }
-    monitor(params);
-    let converged = params.iter().zip(&before).all(|(a, b)| {
-      (a - b).abs() <= 1e-10 * a.abs().max(b.abs()) + f64::MIN_POSITIVE
-    });
-    if converged {
-      return;
+    let Some((point, r, jac, new_value)) = accepted else {
+      // No step along the direction lowers the sum of squares any more:
+      // the minimum is reached to working precision.
+      converged = true;
+      break;
+    };
+    params.copy_from_slice(&point);
+    on_step(params);
+    let new_gradient = gradient_of(&r, &jac);
+    if method == FitMethod::QuasiNewton {
+      let s: Vec<f64> = (0..n).map(|j| params[j] - before[j]).collect();
+      let y: Vec<f64> = (0..n).map(|j| new_gradient[j] - gradient[j]).collect();
+      let sy = dot(&s, &y);
+      if sy > 0.0 {
+        // The updates start from the same diagonal scaling the first
+        // step used, sized by the curvature the step itself observed.
+        let hinv = inverse_hessian.get_or_insert_with(|| {
+          let diagonal = scaled(&vec![1.0; n], &curvature);
+          let ydy: f64 = (0..n).map(|j| y[j] * diagonal[j] * y[j]).sum();
+          let gamma = if ydy > 0.0 { sy / ydy } else { 1.0 };
+          (0..n)
+            .map(|j| {
+              (0..n)
+                .map(|k| if j == k { gamma * diagonal[j] } else { 0.0 })
+                .collect()
+            })
+            .collect()
+        });
+        // H ← (I - ρ s yᵀ) H (I - ρ y sᵀ) + ρ s sᵀ
+        let rho = 1.0 / sy;
+        let hy: Vec<f64> = (0..n).map(|j| dot(&hinv[j], &y)).collect();
+        let yhy = dot(&y, &hy);
+        for j in 0..n {
+          for k in 0..n {
+            hinv[j][k] += -rho * (s[j] * hy[k] + hy[j] * s[k])
+              + (rho * rho * yhy + rho) * s[j] * s[k];
+          }
+        }
+      }
+    }
+    last_alpha = Some(alpha);
+    previous_direction = Some(direction);
+    previous_gradient = Some((
+      std::mem::replace(&mut gradient, new_gradient),
+      scaled_gradient,
+    ));
+    curvature = curvature_of(&jac);
+    let change = relative_change(&before, params);
+    let drop = (value - new_value).abs();
+    value = new_value;
+    if change < 1e-10 || drop <= 1e-15 * value.max(f64::MIN_POSITIVE) {
+      converged = true;
+      break;
     }
   }
-  crate::emit_message(&format!(
-    "{caller}::cvmit: Failed to converge to the requested accuracy or precision within {max_iter} iterations."
-  ));
+  if !converged {
+    on_no_convergence();
+  }
+}
+
+/// Whether a symmetric matrix is positive definite (its Cholesky
+/// factorization succeeds).
+fn is_positive_definite(a: &[Vec<f64>]) -> bool {
+  let n = a.len();
+  let mut l = vec![vec![0.0; n]; n];
+  for j in 0..n {
+    let diagonal = a[j][j] - (0..j).map(|k| l[j][k] * l[j][k]).sum::<f64>();
+    if diagonal.is_nan() || diagonal <= 0.0 {
+      return false;
+    }
+    l[j][j] = diagonal.sqrt();
+    for i in (j + 1)..n {
+      let off = a[i][j] - (0..j).map(|k| l[i][k] * l[j][k]).sum::<f64>();
+      l[i][j] = off / l[j][j];
+    }
+  }
+  true
 }
 
 /// The fitting core: least squares by Gauss-Newton, optionally weighted
@@ -11221,7 +11342,8 @@ fn find_fit_weighted(
   params_expr: &Expr,
   var_expr: &Expr,
   weights: Option<&[f64]>,
-  options: &FitOptions,
+  norm: Option<&Expr>,
+  control: &FitControl,
   caller: &str,
 ) -> Result<Expr, InterpreterError> {
   // A parameter may be any expression (`sigma[1]`): each one that is not a
@@ -11238,7 +11360,6 @@ fn find_fit_weighted(
   let mut originals: Vec<(String, Expr)> = Vec::new();
   let mut model = model.clone();
   let mut constraints = constraints.to_vec();
-  let mut step_monitor = options.step_monitor.clone();
   let mut renamed_items = Vec::with_capacity(param_items.len());
   for item in &param_items {
     let head = param_head(item);
@@ -11255,9 +11376,6 @@ fn find_fit_weighted(
     for c in &mut constraints {
       *c = crate::functions::polynomial_ast::substitute_expr(c, &head, &symbol);
     }
-    if let Some(m) = &mut step_monitor {
-      *m = crate::functions::polynomial_ast::substitute_expr(m, &head, &symbol);
-    }
     renamed_items.push(match item {
       Expr::List(inner) => {
         let mut inner = inner.to_vec();
@@ -11272,6 +11390,17 @@ fn find_fit_weighted(
     Expr::List(_) => Expr::List(renamed_items.into()),
     _ => renamed_items.remove(0),
   };
+  // The monitor names a renamed parameter by the fresh symbol too, so it
+  // is bound like the others at each step.
+  let step_monitor = control.step_monitor.as_ref().map(|monitor| {
+    originals.iter().fold(monitor.clone(), |m, (fresh, head)| {
+      crate::functions::polynomial_ast::substitute_expr(
+        &m,
+        head,
+        &Expr::Identifier(fresh.clone()),
+      )
+    })
+  });
   let constraints = &constraints[..];
   let args = [data_expr.clone(), model, params_expr, var_expr.clone()];
   let args = &args[..];
@@ -11510,7 +11639,7 @@ fn find_fit_weighted(
   // the minimum the damping decays and the iteration is Gauss-Newton, so
   // the fixed point it converges to is the same. A model linear in its
   // parameters is solved in one undamped step.
-  let max_iter = options.max_iterations;
+  let max_iter = control.max_iterations.unwrap_or(100);
   let tol = 1e-12;
   let mut lambda: Option<f64> = None;
   let fire_monitor = |values: &[f64]| {
@@ -11520,17 +11649,21 @@ fn find_fit_weighted(
       values,
     );
   };
+  let report_no_convergence = || {
+    crate::emit_message(&format!(
+      "{caller}::cvmit: Failed to converge to the requested accuracy or precision within {max_iter} iterations."
+    ));
+  };
 
-  // The residuals `y - model` (scaled by the weights) and their Jacobian
-  // in the parameters, at the parameter values `params`.
+  // The residuals `y - model` (weighted) at every data point, and the
+  // Jacobian of the model in the parameters there.
   let residuals_and_jacobian = |params: &[f64]| -> (Vec<f64>, Vec<Vec<f64>>) {
-    let mut values = params.to_vec();
+    let mut param_values = params.to_vec();
     let mut residuals = vec![0.0f64; n_data];
     let mut jacobian = vec![vec![0.0f64; n_params]; n_data];
-
     for i in 0..n_data {
       if let Some(node) = &compiled_model {
-        let (val, grad) = node.eval_dual(&compiled_point(i, &values));
+        let (val, grad) = node.eval_dual(&compiled_point(i, &param_values));
         residuals[i] = (y_vals[i] - val) * scale[i];
         for (k, d) in grad {
           if k >= n_vars {
@@ -11545,7 +11678,7 @@ fn find_fit_weighted(
         expr_at_x = crate::syntax::substitute_variable(
           &expr_at_x,
           pname,
-          &Expr::Real(values[j]),
+          &Expr::Real(param_values[j]),
         );
       }
       let val = match evaluate_expr_to_expr(&expr_at_x) {
@@ -11554,8 +11687,8 @@ fn find_fit_weighted(
       };
       residuals[i] = (y_vals[i] - val) * scale[i];
 
-      // Jacobian from the symbolic partial derivatives, falling back to a
-      // central difference where one does not evaluate to a number.
+      // Jacobian from the symbolic partial derivatives, falling back to
+      // a central difference where one does not evaluate to a number.
       let point = at_point(&x_vals[i]);
       let with_params = |e: &Expr, values: &[f64]| -> f64 {
         let mut e = e.clone();
@@ -11574,189 +11707,205 @@ fn find_fit_weighted(
       for j in 0..n_params {
         let exact = partials[j]
           .as_ref()
-          .map(|d| with_params(&at_point_of(d, &x_vals[i]), &values))
+          .map(|d| with_params(&at_point_of(d, &x_vals[i]), &param_values))
           .filter(|v| v.is_finite());
         let slope = if let Some(v) = exact {
           v
         } else {
-          let orig = values[j];
+          let orig = param_values[j];
           let h = 1e-6 * orig.abs().max(1.0);
-          values[j] = orig + h;
-          let up = with_params(&point, &values);
-          values[j] = orig - h;
-          let down = with_params(&point, &values);
-          values[j] = orig;
+          param_values[j] = orig + h;
+          let up = with_params(&point, &param_values);
+          param_values[j] = orig - h;
+          let down = with_params(&point, &param_values);
+          param_values[j] = orig;
           (up - down) / (2.0 * h)
         };
         jacobian[i][j] = slope * scale[i];
       }
     }
-
     (residuals, jacobian)
   };
-  let ssr_at = |values: &[f64]| -> f64 {
-    let mut total = 0.0;
-    for i in 0..n_data {
-      if let Some(node) = &compiled_model {
-        let r = (y_vals[i] - node.eval(&compiled_point(i, values))) * scale[i];
-        total += r * r;
-        continue;
-      }
-      let mut e = at_point(&x_vals[i]);
-      for (k, pname) in param_names.iter().enumerate() {
-        e =
-          crate::syntax::substitute_variable(&e, pname, &Expr::Real(values[k]));
-      }
-      let v = match evaluate_expr_to_expr(&e) {
-        Ok(ref v) => try_eval_to_f64(v).unwrap_or(f64::NAN),
-        Err(_) => f64::NAN,
-      };
-      let r = (y_vals[i] - v) * scale[i];
-      total += r * r;
-    }
-    if total.is_nan() { f64::INFINITY } else { total }
-  };
 
-  if options.method == FitMethod::LevenbergMarquardt {
-    for _ in 0..max_iter {
-      let (residuals, jacobian) = residuals_and_jacobian(&param_values);
-
-      // Solve J^T J delta = J^T r using QR on J
-      let Ok(mut delta) = least_squares_qr(&jacobian, &residuals, linear_model)
-      else {
-        break;
-      };
-
-      // A parameter the step would push out of its box is held at that
-      // bound and the others re-fitted around it (an active set). Clamping
-      // alone would leave the rest at whatever the unconstrained step
-      // wanted, which is not the constrained best fit.
-      let pinned: Vec<bool> = (0..n_params)
-        .map(|j| {
-          let (lo, hi) = bounds[j];
-          (param_values[j] <= lo && delta[j] < 0.0)
-            || (param_values[j] >= hi && delta[j] > 0.0)
-        })
-        .collect();
-      if pinned.iter().any(|&p| p) && !pinned.iter().all(|&p| p) {
-        let free: Vec<usize> = (0..n_params).filter(|&j| !pinned[j]).collect();
-        let reduced: Vec<Vec<f64>> = jacobian
-          .iter()
-          .map(|row| free.iter().map(|&j| row[j]).collect())
-          .collect();
-        if let Ok(d) = least_squares_qr(&reduced, &residuals, linear_model) {
-          delta = vec![0.0; n_params];
-          for (k, &j) in free.iter().enumerate() {
-            delta[j] = d[k];
-          }
-        }
-      }
-
-      // Update parameters, keeping them inside the constraint box. The
-      // Gauss-Newton direction always lowers the sum of squares for a short
-      // enough step, so the step is halved until it does: a full step from a
-      // poor start (an exponential's rate, say) can overshoot into a region
-      // the iteration never returns from.
-      let before = param_values.clone();
-      let current_ssr: f64 = residuals.iter().map(|r| r * r).sum();
-      // The damped step: least squares on J stacked over sqrt(lambda) I
-      // (the zero right-hand side below r), restricted to the free columns.
-      let free: Vec<usize> = (0..n_params)
-        .filter(|&j| !(pinned.iter().any(|&p| p) && pinned[j]))
-        .collect();
-      let damped_step = |lambda: f64| -> Option<Vec<f64>> {
-        let root = lambda.sqrt();
-        let mut rows: Vec<Vec<f64>> = jacobian
-          .iter()
-          .map(|row| free.iter().map(|&j| row[j]).collect())
-          .collect();
-        let mut rhs = residuals.clone();
-        for k in 0..free.len() {
-          let mut row = vec![0.0; free.len()];
-          row[k] = root;
-          rows.push(row);
-          rhs.push(0.0);
-        }
-        let d = least_squares_qr(&rows, &rhs, false).ok()?;
-        let mut full = vec![0.0; n_params];
-        for (k, &j) in free.iter().enumerate() {
-          full[j] = d[k];
-        }
-        Some(full)
-      };
-      let damping = !linear_model && current_ssr.is_finite();
-      if damping && lambda.is_none() {
-        // Start the damping at a small fraction of the largest diagonal
-        // entry of JᵀJ, so it is in proportion to the problem's scale.
-        let max_diag = (0..n_params)
-          .map(|j| jacobian.iter().map(|row| row[j] * row[j]).sum::<f64>())
-          .fold(0.0f64, f64::max);
-        lambda = Some(1e-3 * max_diag.max(f64::MIN_POSITIVE));
-      }
-      let mut step = 1.0;
-      for _ in 0..40 {
-        let trial = match lambda {
-          Some(l) if damping => damped_step(l),
-          _ => None,
-        };
-        match &trial {
-          Some(d) => {
-            for j in 0..n_params {
-              param_values[j] = before[j] + d[j];
-            }
-          }
-          None => {
-            for j in 0..n_params {
-              param_values[j] = before[j] + step * delta[j];
-            }
-          }
-        }
-        clamp(&mut param_values);
-        if !current_ssr.is_finite() || ssr_at(&param_values) <= current_ssr {
-          // An accepted step loosens the damping.
-          if trial.is_some() {
-            lambda = lambda.map(|l| l / 10.0);
-          }
-          break;
-        }
-        // A rejected step tightens it (or, undamped, halves the step).
-        if trial.is_some() {
-          lambda = lambda.map(|l| l * 10.0);
-        } else {
-          step *= 0.5;
-        }
-        param_values.copy_from_slice(&before);
-      }
-      let max_change = param_values
-        .iter()
-        .zip(before.iter())
-        .map(|(a, b)| (a - b).abs())
-        .fold(0.0f64, f64::max);
-
-      if max_change > 0.0 {
-        fire_monitor(&param_values);
-      }
-      if max_change < tol {
-        break;
-      }
-    }
-  } else {
-    descend_sum_of_squares(
+  // A method other than Levenberg-Marquardt minimizes the sum of squares
+  // along a search direction instead. A model linear in its parameters is
+  // still solved outright.
+  let line_search_method =
+    control.method != FitMethod::LevenbergMarquardt && !linear_model;
+  if line_search_method {
+    minimize_fit_along_directions(
       &mut param_values,
-      options.method,
+      control.method,
       max_iter,
-      &residuals_and_jacobian,
-      &ssr_at,
+      &|values: &[f64]| residuals_and_jacobian(values),
       &clamp,
       &fire_monitor,
-      caller,
+      &report_no_convergence,
     );
+  }
+
+  let mut converged = line_search_method;
+  let mut last_relative_change = 0.0f64;
+  for _ in 0..if line_search_method { 0 } else { max_iter } {
+    let (residuals, jacobian) = residuals_and_jacobian(&param_values);
+
+    // Solve J^T J delta = J^T r using QR on J
+    let Ok(mut delta) = least_squares_qr(&jacobian, &residuals, linear_model)
+    else {
+      break;
+    };
+
+    // A parameter the step would push out of its box is held at that
+    // bound and the others re-fitted around it (an active set). Clamping
+    // alone would leave the rest at whatever the unconstrained step
+    // wanted, which is not the constrained best fit.
+    let pinned: Vec<bool> = (0..n_params)
+      .map(|j| {
+        let (lo, hi) = bounds[j];
+        (param_values[j] <= lo && delta[j] < 0.0)
+          || (param_values[j] >= hi && delta[j] > 0.0)
+      })
+      .collect();
+    if pinned.iter().any(|&p| p) && !pinned.iter().all(|&p| p) {
+      let free: Vec<usize> = (0..n_params).filter(|&j| !pinned[j]).collect();
+      let reduced: Vec<Vec<f64>> = jacobian
+        .iter()
+        .map(|row| free.iter().map(|&j| row[j]).collect())
+        .collect();
+      if let Ok(d) = least_squares_qr(&reduced, &residuals, linear_model) {
+        delta = vec![0.0; n_params];
+        for (k, &j) in free.iter().enumerate() {
+          delta[j] = d[k];
+        }
+      }
+    }
+
+    // Update parameters, keeping them inside the constraint box. The
+    // Gauss-Newton direction always lowers the sum of squares for a short
+    // enough step, so the step is halved until it does: a full step from a
+    // poor start (an exponential's rate, say) can overshoot into a region
+    // the iteration never returns from.
+    let before = param_values.clone();
+    let current_ssr: f64 = residuals.iter().map(|r| r * r).sum();
+    let ssr_at = |values: &[f64]| -> f64 {
+      let mut total = 0.0;
+      for i in 0..n_data {
+        if let Some(node) = &compiled_model {
+          let r =
+            (y_vals[i] - node.eval(&compiled_point(i, values))) * scale[i];
+          total += r * r;
+          continue;
+        }
+        let mut e = at_point(&x_vals[i]);
+        for (k, pname) in param_names.iter().enumerate() {
+          e = crate::syntax::substitute_variable(
+            &e,
+            pname,
+            &Expr::Real(values[k]),
+          );
+        }
+        let v = match evaluate_expr_to_expr(&e) {
+          Ok(ref v) => try_eval_to_f64(v).unwrap_or(f64::NAN),
+          Err(_) => f64::NAN,
+        };
+        let r = (y_vals[i] - v) * scale[i];
+        total += r * r;
+      }
+      if total.is_nan() { f64::INFINITY } else { total }
+    };
+    // The damped step: least squares on J stacked over sqrt(lambda) I
+    // (the zero right-hand side below r), restricted to the free columns.
+    let free: Vec<usize> = (0..n_params)
+      .filter(|&j| !(pinned.iter().any(|&p| p) && pinned[j]))
+      .collect();
+    let damped_step = |lambda: f64| -> Option<Vec<f64>> {
+      let root = lambda.sqrt();
+      let mut rows: Vec<Vec<f64>> = jacobian
+        .iter()
+        .map(|row| free.iter().map(|&j| row[j]).collect())
+        .collect();
+      let mut rhs = residuals.clone();
+      for k in 0..free.len() {
+        let mut row = vec![0.0; free.len()];
+        row[k] = root;
+        rows.push(row);
+        rhs.push(0.0);
+      }
+      let d = least_squares_qr(&rows, &rhs, false).ok()?;
+      let mut full = vec![0.0; n_params];
+      for (k, &j) in free.iter().enumerate() {
+        full[j] = d[k];
+      }
+      Some(full)
+    };
+    let damping = !linear_model && current_ssr.is_finite();
+    if damping && lambda.is_none() {
+      // Start the damping at a small fraction of the largest diagonal
+      // entry of JᵀJ, so it is in proportion to the problem's scale.
+      let max_diag = (0..n_params)
+        .map(|j| jacobian.iter().map(|row| row[j] * row[j]).sum::<f64>())
+        .fold(0.0f64, f64::max);
+      lambda = Some(1e-3 * max_diag.max(f64::MIN_POSITIVE));
+    }
+    let mut step = 1.0;
+    for _ in 0..40 {
+      let trial = match lambda {
+        Some(l) if damping => damped_step(l),
+        _ => None,
+      };
+      match &trial {
+        Some(d) => {
+          for j in 0..n_params {
+            param_values[j] = before[j] + d[j];
+          }
+        }
+        None => {
+          for j in 0..n_params {
+            param_values[j] = before[j] + step * delta[j];
+          }
+        }
+      }
+      clamp(&mut param_values);
+      if !current_ssr.is_finite() || ssr_at(&param_values) <= current_ssr {
+        // An accepted step loosens the damping.
+        if trial.is_some() {
+          lambda = lambda.map(|l| l / 10.0);
+        }
+        break;
+      }
+      // A rejected step tightens it (or, undamped, halves the step).
+      if trial.is_some() {
+        lambda = lambda.map(|l| l * 10.0);
+      } else {
+        step *= 0.5;
+      }
+      param_values.copy_from_slice(&before);
+    }
+    let max_change = param_values
+      .iter()
+      .zip(before.iter())
+      .map(|(a, b)| (a - b).abs())
+      .fold(0.0f64, f64::max);
+
+    if max_change > 0.0 {
+      fire_monitor(&param_values);
+    }
+    last_relative_change = relative_change(&before, &param_values);
+    if max_change < tol {
+      converged = true;
+      break;
+    }
+  }
+  // Running out of iterations only matters while the parameters still
+  // move by more than the default precision goal allows.
+  if !converged && last_relative_change > 1e-8 {
+    report_no_convergence();
   }
 
   // A `NormFunction` other than the 2-norm changes what is minimized, so
   // the least-squares solution only serves as the starting point of a
   // derivative-free search on the norm of the residual vector.
-  if let Some(norm) = &options.norm {
+  if let Some(norm) = norm {
     let objective = |values: &[f64]| -> f64 {
       let mut residuals = Vec::with_capacity(n_data);
       for i in 0..n_data {
@@ -13135,7 +13284,8 @@ pub fn nonlinear_model_fit_ast(
     params,
     var,
     weights.as_deref(),
-    &FitOptions::default(),
+    None,
+    &FitControl::from_options(&args[4..]),
     "NonlinearModelFit",
   )?;
   let Expr::List(rules) = &param_rules else {

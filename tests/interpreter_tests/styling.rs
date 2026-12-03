@@ -1520,8 +1520,13 @@ mod traditional_form_of_a_string {
     .unwrap();
     assert!(!svg.contains("FormBox"), "box source leaked: {svg}");
     assert!(!svg.contains("&quot;"), "string drawn quoted: {svg}");
+    // The subscripts are set as scripts: inline on one line, or, with the
+    // fraction stacked, as smaller boxes of their own.
     assert!(
-      svg.contains("baseline-shift=\"sub\""),
+      svg.contains("baseline-shift=\"sub\"")
+        || (svg.contains(
+          "font-size=\"9.8\" stroke=\"none\" xml:space=\"preserve\">s<"
+        ) && svg.contains("<line")),
       "no subscript: {svg}"
     );
   }
