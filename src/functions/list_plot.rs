@@ -1547,6 +1547,8 @@ fn parse_plot_options(args: &[Expr]) -> ParsedOptions {
             Some(crate::functions::graphics::parse_plot_range_padding(&value));
         }
         "PlotRange" => {
+          let replacement =
+            &crate::functions::plot::series_plot_range_spec(replacement);
           let (rx, ry) =
             crate::functions::plot::parse_series_plot_range(replacement);
           out.plot_range_x = rx;

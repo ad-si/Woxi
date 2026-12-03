@@ -5161,13 +5161,13 @@ mod high_level_functions {
 
     #[test]
     fn test_export_string_svg_of_a_sound_draws_the_sound_box() {
-      // A sound on its own is exported as its sound box (play button and
-      // waveform), not as the source text of all its samples.
+      // A sound on its own is exported as its sound box (spectrogram,
+      // waveform and play button), not as the source text of its samples.
       let svg = interpret(
         "ExportString[ListPlay[Table[Sin[0.3 t], {t, 0, 2000}]], \"SVG\"]",
       )
       .unwrap();
-      assert!(svg.contains("<circle"), "play button drawn");
+      assert!(svg.contains("<polygon"), "play button drawn");
       assert!(!svg.contains("SampledSoundList"), "no source text");
       let width: f64 = svg
         .split("width=\"")

@@ -4721,6 +4721,17 @@ pub fn display_form_boxes_in(expr: &Expr, traditional: bool) -> Expr {
       other => display_form_boxes_in(other, traditional),
     }
   }
+  // `Text[x]` displays as `x` in plain text: a string inside it stays the
+  // bare text it is, without quotes.
+  if let Expr::FunctionCall { name, args } = expr
+    && name == "Text"
+    && args.len() == 1
+  {
+    return match &args[0] {
+      Expr::String(_) => args[0].clone(),
+      other => display_form_boxes_in(other, traditional),
+    };
+  }
   let typeset = |e: &Expr| {
     if traditional {
       tf(e)
@@ -17395,8 +17406,8 @@ fn try_polynomial(vals: &[(i128, i128)], var_name: &str) -> Option<Expr> {
 /// ArcLength[curve, {t, a, b}] — arc length of a curve parameterized by `t`.
 ///   • parametric: curve = {f1(t), …, fk(t)} → ∫ Sqrt[Σ fi'(t)²] dt
 ///   • scalar: curve = f(t) (the graph {t, f(t)}) → ∫ Sqrt[1 + f'(t)²] dt
-/// over the range [a, b]. Leaves the call unevaluated if Woxi's Integrate
-/// cannot close the resulting integral.
+/// over the range [a, b]. Returns the unevaluated arc-length integral if
+/// Woxi's Integrate cannot close it.
 fn compute_arc_length_curve(
   curve: &Expr,
   iter: &Expr,
@@ -17491,14 +17502,9 @@ fn compute_arc_length_curve(
   }
   let integrand = call("Simplify", vec![make_sqrt(sum_of_squares), range]);
   let integral = call("Integrate", vec![integrand, iter.clone()]);
-  let result = evaluate_expr_to_expr(&integral)?;
-  if !matches!(&result, Expr::FunctionCall { name, .. } if name == "Integrate")
-  {
-    return Ok(result);
-  }
-  // Otherwise keep ArcLength unevaluated rather than leaking an
-  // Integrate[...] expression.
-  unevaluated()
+  // Without a closed form, wolframscript answers with the arc-length
+  // integral itself: `Integrate[Sqrt[1 + 9*t^4*Cos[t^3]^2], {t, 0, 1}]`.
+  evaluate_expr_to_expr(&integral)
 }
 
 /// The measure of the region a map `{x1[t1, …, tk], …, xn[…]}` (n ≥ k)

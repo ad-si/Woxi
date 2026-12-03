@@ -436,7 +436,8 @@ fn sample_sampled_sound_function(args: &[Expr]) -> Option<(Vec<f64>, u32)> {
 }
 
 /// Sample a single `Play[f, {t, tmin, tmax}, opts…]` segment into amplitude
-/// values clipped to [-1, 1], together with the rate it was sampled at.
+/// values in [-1, 1] (an amplitude peaking above 1 is scaled down to fit),
+/// together with the rate it was sampled at.
 /// `Play[{f1, f2, …}, …]` samples one channel per function (left first, as
 /// in Wolfram, so `Play[{f, g}, …]` is a stereo sound).
 /// A `SampleRate -> r` option overrides the 8000 Hz default. Returns `None`
@@ -485,6 +486,19 @@ fn sample_play(play: &Expr) -> Option<(Channels, u32)> {
     any_finite |= finite;
     channels.push(samples);
   }
+  // An amplitude that leaves [-1, 1] anywhere scales the whole sound down
+  // so its peak just fits, keeping its shape (a sum of sines of total
+  // amplitude 3 sounds and draws as that sum, not as a clipped square-ish
+  // wave). A sound already within range is played as is.
+  let peak = channels
+    .iter()
+    .flatten()
+    .map(|s| s.abs())
+    .fold(0.0_f64, f64::max);
+  let scale = if peak > 1.0 { 1.0 / peak } else { 1.0 };
+  for s in channels.iter_mut().flatten() {
+    *s = (*s * scale).clamp(-1.0, 1.0);
+  }
   any_finite.then_some((channels, rate))
 }
 
@@ -510,9 +524,11 @@ fn sample_channel(
     let amp = evaluate_at_point(body, var, t).unwrap_or(0.0);
     if amp.is_finite() {
       any_finite = true;
+      samples.push(amp);
+    } else {
+      // An infinite amplitude plays at full level.
+      samples.push(if amp.is_nan() { 0.0 } else { amp.signum() });
     }
-    // wolframscript clips amplitudes to [-1, 1] before quantizing.
-    samples.push(amp.clamp(-1.0, 1.0));
   }
   (samples, any_finite)
 }
@@ -524,6 +540,50 @@ fn sample_channel(
 /// segments have different channel counts, the narrower ones are spread
 /// over all channels (a mono segment in a stereo sound plays on both sides).
 pub fn sound_to_channels(sound_expr: &Expr) -> Option<(Channels, u32)> {
+  let SoundParts {
+    mut segments,
+    notes,
+    leading_silence,
+  } = sound_parts(sound_expr);
+  if let Some((samples, rate)) = synthesize_notes(&notes) {
+    segments.push((vec![samples], rate));
+  }
+  if segments.is_empty() {
+    return None;
+  }
+  // Play the whole sound at the first segment's sample rate, resampling any
+  // segment recorded at another rate so it keeps its duration and pitch.
+  let rate = segments[0].1;
+  let width = segments.iter().map(|(s, _)| s.len()).max().unwrap_or(1);
+  let mut channels =
+    vec![
+      vec![0.0; (leading_silence * f64::from(rate)).round() as usize];
+      width
+    ];
+  for (seg, seg_rate) in &segments {
+    let resampled: Channels = seg
+      .iter()
+      .map(|c| resample_linear(c, *seg_rate, rate))
+      .collect();
+    append_channels(&mut channels, &resampled);
+  }
+  (frame_count(&channels) > 0).then_some((channels, rate))
+}
+
+/// The primitives of a `Sound` expression, placed in time.
+struct SoundParts {
+  /// The sampled segments (`Play`, `SampledSoundList`), in playing order.
+  segments: Vec<(Channels, u32)>,
+  /// The `SoundNote` voices, which play after the sampled segments.
+  notes: Vec<Note>,
+  /// Silence before the sound starts (the `tmin` of a `{tmin, tmax}` span).
+  leading_silence: f64,
+}
+
+/// Split a `Sound` (or bare primitive) expression into its sampled segments
+/// and its note voices, with a `Sound[…, dur]` / `Sound[…, {tmin, tmax}]`
+/// time span applied to both.
+fn sound_parts(sound_expr: &Expr) -> SoundParts {
   // `Sound[primitives, dur]` / `Sound[primitives, {tmin, tmax}]` rescales
   // the time of its primitives so that together they fill that span.
   let (primitives, span) = match sound_expr {
@@ -566,29 +626,11 @@ pub fn sound_to_channels(sound_expr: &Expr) -> Option<(Channels, u32)> {
       leading_silence = tmin;
     }
   }
-  if let Some((samples, rate)) = synthesize_notes(&notes) {
-    segments.push((vec![samples], rate));
+  SoundParts {
+    segments,
+    notes,
+    leading_silence,
   }
-  if segments.is_empty() {
-    return None;
-  }
-  // Play the whole sound at the first segment's sample rate, resampling any
-  // segment recorded at another rate so it keeps its duration and pitch.
-  let rate = segments[0].1;
-  let width = segments.iter().map(|(s, _)| s.len()).max().unwrap_or(1);
-  let mut channels =
-    vec![
-      vec![0.0; (leading_silence * f64::from(rate)).round() as usize];
-      width
-    ];
-  for (seg, seg_rate) in &segments {
-    let resampled: Channels = seg
-      .iter()
-      .map(|c| resample_linear(c, *seg_rate, rate))
-      .collect();
-    append_channels(&mut channels, &resampled);
-  }
-  (frame_count(&channels) > 0).then_some((channels, rate))
 }
 
 /// The number of sample frames (time steps) in `channels`.
@@ -670,103 +712,443 @@ pub(crate) fn resample_linear(samples: &[f64], from: u32, to: u32) -> Vec<f64> {
     .collect()
 }
 
-/// Width of the sound box drawn for a `Sound` object inside a layout (px).
-const SOUND_BOX_WIDTH: f64 = 190.0;
-/// Height of that box (px).
-const SOUND_BOX_HEIGHT: f64 = 46.0;
-/// How many waveform columns the box is divided into.
-const SOUND_BOX_COLUMNS: usize = 60;
+/// Width of the sound box drawn for a `Sound` object (px), as a notebook
+/// shows it.
+const SOUND_BOX_WIDTH: f64 = 250.0;
+/// Height of that box (px): the spectrogram, the waveform and the toolbar.
+const SOUND_BOX_HEIGHT: f64 = 114.0;
+/// Inset of the spectrogram and waveform panels from the box edge (px).
+const SOUND_PANEL_INSET: f64 = 3.5;
+/// Height of each of the two panels (px).
+const SOUND_PANEL_HEIGHT: f64 = 41.5;
+/// Gap between the spectrogram and the waveform panel (px).
+const SOUND_PANEL_GAP: f64 = 3.5;
+/// The blue a notebook draws the waveform, the spectrogram peaks and the
+/// transport buttons of a sound box in.
+const SOUND_BLUE: (u8, u8, u8) = (70, 138, 203);
+/// The box and toolbar background.
+const SOUND_BOX_BACKGROUND: &str = "rgb(244,244,244)";
+/// The gray of the duration / sample-rate text and its separator.
+const SOUND_TOOLBAR_TEXT: &str = "rgb(130,130,130)";
+/// Frequency range of the spectrogram's logarithmic vertical axis (Hz).
+const SPECTROGRAM_MIN_HZ: f64 = 20.0;
+const SPECTROGRAM_MAX_HZ: f64 = 10_000.0;
+/// Dynamic range of the spectrogram colors: a component this many dB below
+/// the loudest one is drawn as the white background.
+const SPECTROGRAM_DB_RANGE: f64 = 40.0;
+/// Raster resolution of the spectrogram image (pixels).
+const SPECTROGRAM_COLUMNS: usize = 242;
+const SPECTROGRAM_ROWS: usize = 84;
 
-/// Render a `Sound` / `Play` object as the compact "sound box" a notebook
-/// shows for it: a framed panel with a play button and the waveform of the
-/// synthesized samples. Layout functions (`Grid`, `Column`, `Row`) draw a
-/// sound cell with this instead of printing the `Play[…]` source, which is
-/// what a notebook front end shows in that position.
+/// Width of the panel drawn for a sound made only of `SoundNote`s (px).
+const NOTE_BOX_WIDTH: f64 = 236.0;
+/// Height of that panel (px).
+const NOTE_BOX_HEIGHT: f64 = 106.0;
+/// Color of the note bars in its piano roll.
+const NOTE_BAR_COLOR: &str = "rgb(178,34,34)";
+/// Color of its play and stop glyphs.
+const NOTE_BUTTON_COLOR: &str = "#3b7fc4";
+
+/// The panel a notebook shows for a `Sound` whose primitives are all
+/// `SoundNote`s: a piano roll of the notes (time across, pitch upwards),
+/// the sound's track strip below it, and a footer with the play and stop
+/// buttons and the sound's length. `None` when the sound holds sampled
+/// segments (`Play`, `SampledSoundList`, drawn as a waveform instead) or no
+/// note at all.
+fn note_sound_svg(expr: &Expr) -> Option<String> {
+  let SoundParts {
+    segments,
+    notes,
+    leading_silence,
+  } = sound_parts(expr);
+  if !segments.is_empty() || notes.is_empty() {
+    return None;
+  }
+  const MIDDLE_C_HZ: f64 = 261.625_565_300_598_6;
+  let end = notes
+    .iter()
+    .map(|n| n.start + n.duration)
+    .fold(0.0_f64, f64::max);
+  let total = leading_silence + end;
+  // The pitches as semitones above middle C (rests sound none).
+  let semitones = |n: &Note| -> Vec<f64> {
+    n.freqs
+      .iter()
+      .map(|f| 12.0 * (f / MIDDLE_C_HZ).log2())
+      .collect()
+  };
+  let (lo, hi) = notes
+    .iter()
+    .flat_map(semitones)
+    .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), m| {
+      (lo.min(m), hi.max(m))
+    });
+
+  let theme = crate::functions::graphics::theme();
+  let (w, h) = (NOTE_BOX_WIDTH, NOTE_BOX_HEIGHT);
+  let inner_w = w - 12.0;
+  let (roll_y, roll_h) = (6.0, 36.0);
+  let (strip_y, strip_h) = (roll_y + roll_h + 4.0, 30.0);
+  let footer_mid = (strip_y + strip_h + h) / 2.0;
+  let roll_fill = if theme.text_primary == "black" {
+    "#fff"
+  } else {
+    "none"
+  };
+
+  let mut svg = String::with_capacity(4096);
+  svg.push_str(&format!(
+    "<svg width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\" xmlns=\"http://www.w3.org/2000/svg\">\n"
+  ));
+  svg.push_str(&format!(
+    "<rect x=\"0.5\" y=\"0.5\" width=\"{:.1}\" height=\"{:.1}\" rx=\"4\" fill=\"{}\" stroke=\"{}\"/>\n",
+    w - 1.0,
+    h - 1.0,
+    theme.table_header_bg,
+    theme.framed_border,
+  ));
+  // The piano roll.
+  svg.push_str(&format!(
+    "<rect x=\"6.5\" y=\"{:.1}\" width=\"{:.1}\" height=\"{roll_h:.1}\" fill=\"{roll_fill}\" stroke=\"{}\"/>\n",
+    roll_y + 0.5,
+    inner_w - 1.0,
+    theme.framed_border,
+  ));
+  if lo.is_finite() && total > 0.0 {
+    let (x_left, x_right) = (9.0, w - 9.0);
+    let (y_top, y_bottom) = (roll_y + 5.0, roll_y + roll_h - 5.0);
+    // At least an octave tall, so a few close notes do not fill the roll.
+    let span = (hi - lo).max(12.0);
+    let base = f64::midpoint(lo, hi) - span / 2.0;
+    let px =
+      |t: f64| x_left + (leading_silence + t) / total * (x_right - x_left);
+    let py = |m: f64| y_bottom - (m - base) / span * (y_bottom - y_top);
+    let bar_h = 2.0;
+    for note in &notes {
+      let x0 = px(note.start);
+      let bar_w = (px(note.start + note.duration) - x0 - 0.5).max(1.0);
+      for m in semitones(note) {
+        svg.push_str(&format!(
+          "<rect x=\"{x0:.2}\" y=\"{:.2}\" width=\"{bar_w:.2}\" height=\"{bar_h}\" fill=\"{NOTE_BAR_COLOR}\"/>\n",
+          py(m) - bar_h / 2.0,
+        ));
+      }
+    }
+  }
+  // The track strip.
+  svg.push_str(&format!(
+    "<rect x=\"6\" y=\"{strip_y:.1}\" width=\"{inner_w:.1}\" height=\"{strip_h:.1}\" fill=\"{}\"/>\n",
+    theme.table_border_strong,
+  ));
+  // Play and stop buttons.
+  let play_x = 14.0;
+  svg.push_str(&format!(
+    "<polygon points=\"{:.1},{:.1} {:.1},{:.1} {:.1},{:.1}\" fill=\"{NOTE_BUTTON_COLOR}\"/>\n",
+    play_x - 3.0,
+    footer_mid - 6.0,
+    play_x - 3.0,
+    footer_mid + 6.0,
+    play_x + 4.0,
+    footer_mid,
+  ));
+  // In a live widget (Woxi Studio) pressing the play button plays the sound.
+  svg.push_str(&crate::functions::graphics::button_hit_rect(
+    &format!("EmitSound[{}]", crate::syntax::expr_to_source_form(expr)),
+    play_x - 8.0,
+    footer_mid - 9.0,
+    16.0,
+    18.0,
+  ));
+  svg.push_str(&format!(
+    "<rect x=\"{:.1}\" y=\"{:.1}\" width=\"8\" height=\"8\" fill=\"{NOTE_BUTTON_COLOR}\"/>\n",
+    play_x + 10.0,
+    footer_mid - 4.0,
+  ));
+  svg.push_str(&format!(
+    "<text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"end\" font-family=\"sans-serif\" font-size=\"10\" fill=\"{}\">{}</text>\n",
+    w - 8.0,
+    footer_mid + 3.5,
+    theme.text_muted,
+    format!("{} s", format_seconds(total)),
+  ));
+  svg.push_str("</svg>");
+  Some(svg)
+}
+
+/// Render a `Sound` / `Play` object as the sound box a notebook shows for
+/// it: a framed panel holding the spectrogram of the sound (time across,
+/// frequency up on a logarithmic 20 Hz – 10 kHz axis), its waveform below,
+/// and a toolbar with play and stop buttons and the duration and sample
+/// rate. Layout functions (`Grid`, `Column`, `Row`) draw a sound cell with
+/// this instead of printing the `Play[…]` source text, which is what a
+/// notebook front end shows in that position.
 ///
 /// The play button carries a [`crate::functions::graphics::BUTTON_HIT_ID_PREFIX`]
 /// hit region whose action is `EmitSound[sound]`, so a live widget plays it.
 ///
 /// Returns `None` for expressions that hold no samplable sound.
 pub fn sound_svg(expr: &Expr) -> Option<String> {
-  let (channels, _) = sound_to_channels(expr)?;
-  // The waveform of every channel drawn on top of each other.
+  if let Some(svg) = note_sound_svg(expr) {
+    return Some(svg);
+  }
+  let (channels, rate) = sound_to_channels(expr)?;
   let frames = frame_count(&channels);
-  if frames == 0 {
+  if frames == 0 || rate == 0 {
     return None;
   }
   let theme = crate::functions::graphics::theme();
   let (w, h) = (SOUND_BOX_WIDTH, SOUND_BOX_HEIGHT);
-  let mid_y = h / 2.0;
-  // The play button sits in the left margin; the waveform fills the rest.
-  let button_cx = 23.0;
-  let wave_left = 42.0;
-  let wave_right = w - 10.0;
-  let half_height = h / 2.0 - 9.0;
+  let panel_x = SOUND_PANEL_INSET;
+  let panel_w = w - 2.0 * SOUND_PANEL_INSET;
+  let spectrogram_y = SOUND_PANEL_INSET;
+  let waveform_y = spectrogram_y + SOUND_PANEL_HEIGHT + SOUND_PANEL_GAP;
+  let toolbar_mid = waveform_y + SOUND_PANEL_HEIGHT + 12.0;
+  let (r, g, b) = SOUND_BLUE;
+  let blue = format!("rgb({r},{g},{b})");
 
-  let mut svg = String::with_capacity(1024);
+  let mut svg = String::with_capacity(4096);
   svg.push_str(&format!(
     "<svg width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\" xmlns=\"http://www.w3.org/2000/svg\">\n"
   ));
   svg.push_str(&format!(
-    "<rect x=\"0.5\" y=\"0.5\" width=\"{:.1}\" height=\"{:.1}\" rx=\"5\" fill=\"none\" stroke=\"{}\"/>\n",
+    "<rect x=\"0.5\" y=\"0.5\" width=\"{:.1}\" height=\"{:.1}\" fill=\"{SOUND_BOX_BACKGROUND}\" stroke=\"{}\"/>\n",
     w - 1.0,
     h - 1.0,
     theme.framed_border,
   ));
-  // Play button: a circle with a triangle pointing right.
+  // The two white panels.
+  for y in [spectrogram_y, waveform_y] {
+    svg.push_str(&format!(
+      "<rect x=\"{panel_x}\" y=\"{y}\" width=\"{panel_w}\" height=\"{SOUND_PANEL_HEIGHT}\" fill=\"white\" stroke=\"{}\"/>\n",
+      theme.framed_border,
+    ));
+  }
+
+  // Mono mixdown for the spectrogram and the waveform.
+  let mono: Vec<f64> = (0..frames)
+    .map(|i| channels.iter().map(|c| c[i]).sum::<f64>() / channels.len() as f64)
+    .collect();
+
+  // Spectrogram, as a raster stretched over the panel interior.
+  let png = spectrogram_png_base64(&mono, rate);
   svg.push_str(&format!(
-    "<circle cx=\"{button_cx}\" cy=\"{mid_y}\" r=\"11\" fill=\"none\" stroke=\"{}\"/>\n",
-    theme.framed_border,
+    "<image x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"{:.1}\" preserveAspectRatio=\"none\" href=\"data:image/png;base64,{png}\"/>\n",
+    panel_x + 0.5,
+    spectrogram_y + 0.5,
+    panel_w - 1.0,
+    SOUND_PANEL_HEIGHT - 1.0,
+  ));
+
+  // Waveform: the min/max envelope of each column, filled.
+  let wave_left = panel_x + 3.0;
+  let wave_right = panel_x + panel_w - 3.0;
+  let mid_y = waveform_y + SOUND_PANEL_HEIGHT / 2.0;
+  let half_height = 0.8 * (SOUND_PANEL_HEIGHT / 2.0);
+  let columns = ((wave_right - wave_left) * 2.0) as usize;
+  let columns = columns.min(frames).max(1);
+  let col_width = (wave_right - wave_left) / columns as f64;
+  let mut upper = Vec::with_capacity(columns);
+  let mut lower = Vec::with_capacity(columns);
+  for c in 0..columns {
+    let start = c * frames / columns;
+    let end = ((c + 1) * frames / columns).max(start + 1).min(frames);
+    let bucket = &mono[start..end];
+    let lo = bucket.iter().copied().fold(f64::INFINITY, f64::min);
+    let hi = bucket.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let (lo, hi) = if lo.is_finite() && hi.is_finite() {
+      (lo.clamp(-1.0, 1.0), hi.clamp(-1.0, 1.0))
+    } else {
+      (0.0, 0.0)
+    };
+    let x = wave_left + (c as f64 + 0.5) * col_width;
+    // A silent stretch still keeps a hairline so the waveform reads as
+    // continuous rather than gapped.
+    let top = (mid_y - hi * half_height).min(mid_y - 0.25);
+    let bottom = (mid_y - lo * half_height).max(mid_y + 0.25);
+    upper.push((x, top));
+    lower.push((x, bottom));
+  }
+  let mut path = String::with_capacity(columns * 24);
+  for (i, (x, y)) in upper.iter().chain(lower.iter().rev()).enumerate() {
+    path.push(if i == 0 { 'M' } else { 'L' });
+    path.push_str(&format!("{x:.2},{y:.2}"));
+  }
+  svg.push_str(&format!("<path d=\"{path}Z\" fill=\"{blue}\"/>\n"));
+
+  // Toolbar: play (a right-pointing triangle) and stop (a square) buttons.
+  svg.push_str(&format!(
+    "<polygon points=\"{:.1},{:.1} {:.1},{:.1} {:.1},{:.1}\" fill=\"{blue}\"/>\n",
+    8.5,
+    toolbar_mid - 6.25,
+    8.5,
+    toolbar_mid + 6.25,
+    15.0,
+    toolbar_mid,
   ));
   svg.push_str(&format!(
-    "<polygon points=\"{:.1},{:.1} {:.1},{:.1} {:.1},{:.1}\" fill=\"{}\"/>\n",
-    button_cx - 3.5,
-    mid_y - 5.5,
-    button_cx - 3.5,
-    mid_y + 5.5,
-    button_cx + 6.0,
-    mid_y,
-    theme.text_secondary,
+    "<rect x=\"24.5\" y=\"{:.1}\" width=\"8\" height=\"8\" fill=\"{blue}\"/>\n",
+    toolbar_mid - 4.0,
   ));
   // In a live widget (Woxi Studio) pressing the play button plays the sound.
   svg.push_str(&crate::functions::graphics::button_hit_rect(
     &format!("EmitSound[{}]", crate::syntax::expr_to_source_form(expr)),
-    button_cx - 12.0,
-    mid_y - 12.0,
-    24.0,
-    24.0,
+    3.5,
+    toolbar_mid - 9.0,
+    16.0,
+    18.0,
   ));
-  // Zero line, then one min/max bar per column of the waveform.
+  // Duration and sample rate, right-aligned and split by a separator.
+  let font_size = 10.0;
+  let baseline = toolbar_mid + 3.5;
+  let rate_text = format!("{rate} Hz");
+  let duration_text =
+    format!("{} s", format_seconds(frames as f64 / f64::from(rate)));
+  let text_right = w - 5.5;
+  let separator_x = text_right
+    - crate::functions::plot_padding::text_width(&rate_text, font_size)
+    - 5.0;
   svg.push_str(&format!(
-    "<line x1=\"{wave_left:.1}\" y1=\"{mid_y:.1}\" x2=\"{wave_right:.1}\" y2=\"{mid_y:.1}\" stroke=\"{}\" stroke-width=\"0.5\"/>\n",
-    theme.framed_border,
+    "<text x=\"{text_right:.1}\" y=\"{baseline:.1}\" font-family=\"sans-serif\" font-size=\"{font_size}\" fill=\"{SOUND_TOOLBAR_TEXT}\" text-anchor=\"end\">{rate_text}</text>\n"
   ));
-  let columns = SOUND_BOX_COLUMNS.min(frames);
-  let col_width = (wave_right - wave_left) / columns as f64;
-  for c in 0..columns {
-    let start = c * frames / columns;
-    let end = ((c + 1) * frames / columns).max(start + 1).min(frames);
-    let bucket = channels.iter().flat_map(|ch| &ch[start..end]);
-    let lo = bucket.clone().copied().fold(f64::INFINITY, f64::min);
-    let hi = bucket.copied().fold(f64::NEG_INFINITY, f64::max);
-    if !lo.is_finite() || !hi.is_finite() {
-      continue;
-    }
-    let x = wave_left + (c as f64 + 0.5) * col_width;
-    // A silent bucket still gets a hairline so the waveform reads as
-    // continuous rather than gapped.
-    let y1 = mid_y - hi * half_height;
-    let y2 = mid_y - lo * half_height;
-    svg.push_str(&format!(
-      "<line x1=\"{x:.1}\" y1=\"{:.1}\" x2=\"{x:.1}\" y2=\"{:.1}\" stroke=\"{}\" stroke-width=\"{:.1}\"/>\n",
-      y1.min(y2 - 0.5),
-      y2,
-      theme.text_secondary,
-      (col_width * 0.6).max(1.0),
-    ));
-  }
+  svg.push_str(&format!(
+    "<line x1=\"{separator_x:.1}\" y1=\"{:.1}\" x2=\"{separator_x:.1}\" y2=\"{:.1}\" stroke=\"{SOUND_TOOLBAR_TEXT}\" stroke-width=\"1\"/>\n",
+    toolbar_mid - 6.5,
+    toolbar_mid + 6.5,
+  ));
+  svg.push_str(&format!(
+    "<text x=\"{:.1}\" y=\"{baseline:.1}\" font-family=\"sans-serif\" font-size=\"{font_size}\" fill=\"{SOUND_TOOLBAR_TEXT}\" text-anchor=\"end\">{duration_text}</text>\n",
+    separator_x - 5.0,
+  ));
   svg.push_str("</svg>");
   Some(svg)
+}
+
+/// A duration in seconds as a sound box's toolbar shows it: a whole
+/// number without a decimal point, otherwise at most two decimals with
+/// trailing zeros dropped.
+fn format_seconds(seconds: f64) -> String {
+  let rounded = (seconds * 100.0).round() / 100.0;
+  if rounded.fract() == 0.0 {
+    format!("{}", rounded as i64)
+  } else {
+    let s = format!("{rounded:.2}");
+    s.trim_end_matches('0').to_string()
+  }
+}
+
+/// The spectrogram image of a sound box: [`spectrogram_magnitudes`] colored
+/// from white (silence, or more than [`SPECTROGRAM_DB_RANGE`] below the
+/// loudest component) to the sound-box blue, as a base64 PNG.
+fn spectrogram_png_base64(samples: &[f64], rate: u32) -> String {
+  let levels = spectrogram_magnitudes(samples, rate);
+  let (r, g, b) = SOUND_BLUE;
+  let blend =
+    |c: u8, t: f64| (255.0 - (255.0 - f64::from(c)) * t).round() as u8;
+  let mut img =
+    image::RgbImage::new(SPECTROGRAM_COLUMNS as u32, SPECTROGRAM_ROWS as u32);
+  for (row, line) in levels.iter().enumerate() {
+    for (col, &t) in line.iter().enumerate() {
+      img.put_pixel(
+        col as u32,
+        row as u32,
+        image::Rgb([blend(r, t), blend(g, t), blend(b, t)]),
+      );
+    }
+  }
+  let mut buf = Vec::new();
+  image::DynamicImage::ImageRgb8(img)
+    .write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Png)
+    .expect("PNG encoding failed");
+  base64::engine::general_purpose::STANDARD.encode(&buf)
+}
+
+/// The short-time spectrum of `samples` (at `rate` Hz) on the sound box's
+/// grid: [`SPECTROGRAM_ROWS`] rows from the highest frequency at the top
+/// down to [`SPECTROGRAM_MIN_HZ`] on a logarithmic axis, by
+/// [`SPECTROGRAM_COLUMNS`] columns spread evenly over the duration. Each
+/// entry is the level of the loudest frequency within that row's band in
+/// [0, 1]: 1 for the loudest component of the whole sound, falling linearly
+/// in dB to 0 at [`SPECTROGRAM_DB_RANGE`] below it. Frequencies above the
+/// Nyquist frequency are 0.
+pub(crate) fn spectrogram_magnitudes(
+  samples: &[f64],
+  rate: u32,
+) -> Vec<Vec<f64>> {
+  use crate::functions::math_ast::numerical::fft_pow2_in_place;
+  let rate = f64::from(rate.max(1));
+  // About 1/32 of a second per window: tones show as soft bands a few
+  // rows high, as in a notebook's sound box.
+  let window = ((rate / 32.0) as usize).next_power_of_two().clamp(64, 4096);
+  let hann: Vec<f64> = (0..window)
+    .map(|i| {
+      0.5 - 0.5 * (2.0 * std::f64::consts::PI * i as f64 / window as f64).cos()
+    })
+    .collect();
+  // The FFT bin range each row covers.
+  let ratio = SPECTROGRAM_MAX_HZ / SPECTROGRAM_MIN_HZ;
+  let bin_of = |f: f64| f * window as f64 / rate;
+  let nyquist_bin = window / 2;
+  let row_bins: Vec<Option<(usize, usize)>> = (0..SPECTROGRAM_ROWS)
+    .map(|row| {
+      let from_bottom = (SPECTROGRAM_ROWS - 1 - row) as f64;
+      let lo =
+        SPECTROGRAM_MIN_HZ * ratio.powf(from_bottom / SPECTROGRAM_ROWS as f64);
+      let hi = SPECTROGRAM_MIN_HZ
+        * ratio.powf((from_bottom + 1.0) / SPECTROGRAM_ROWS as f64);
+      let first = bin_of(lo).round() as usize;
+      let last = (bin_of(hi).round() as usize).max(first);
+      (first <= nyquist_bin).then(|| (first, last.min(nyquist_bin)))
+    })
+    .collect();
+
+  let mut power = vec![vec![0.0_f64; SPECTROGRAM_COLUMNS]; SPECTROGRAM_ROWS];
+  let mut frame = vec![(0.0, 0.0); window];
+  for col in 0..SPECTROGRAM_COLUMNS {
+    // Each window is centered on its column's moment in the sound.
+    let center = ((col as f64 + 0.5) / SPECTROGRAM_COLUMNS as f64
+      * samples.len() as f64) as isize;
+    // Windows stay inside the sound where it is long enough, so its abrupt
+    // start and end do not smear broadband noise over the edge columns.
+    let start = if samples.len() >= window {
+      (center - (window / 2) as isize)
+        .clamp(0, (samples.len() - window) as isize)
+    } else {
+      center - (window / 2) as isize
+    };
+    for (i, slot) in frame.iter_mut().enumerate() {
+      let idx = start + i as isize;
+      let x = if idx >= 0 && (idx as usize) < samples.len() {
+        samples[idx as usize]
+      } else {
+        0.0
+      };
+      *slot = (x * hann[i], 0.0);
+    }
+    fft_pow2_in_place(&mut frame, -1.0);
+    for (row, bins) in row_bins.iter().enumerate() {
+      if let Some((first, last)) = *bins {
+        power[row][col] = frame[first..=last]
+          .iter()
+          .map(|(re, im)| re * re + im * im)
+          .fold(0.0, f64::max);
+      }
+    }
+  }
+
+  let peak = power.iter().flatten().copied().fold(0.0, f64::max);
+  if peak <= 0.0 {
+    return power;
+  }
+  for line in &mut power {
+    for p in line.iter_mut() {
+      *p = if *p > 0.0 {
+        (1.0 + 10.0 * (*p / peak).log10() / SPECTROGRAM_DB_RANGE).max(0.0)
+      } else {
+        0.0
+      };
+    }
+  }
+  power
 }
 
 /// Encode interleaved 16-bit PCM samples as a little-endian WAV byte stream.
