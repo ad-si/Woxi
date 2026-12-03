@@ -96,7 +96,7 @@ fn collect_candidates(e: &Expr, var: &str, out: &mut Vec<Expr>) {
       left,
       right,
     } if numeric_exponent(right).is_some_and(|p| p < 0.0) => {
-      push((**left).clone())
+      push((**left).clone());
     }
     Expr::BinaryOp {
       op: BinaryOperator::Divide,
@@ -105,7 +105,7 @@ fn collect_candidates(e: &Expr, var: &str, out: &mut Vec<Expr>) {
     } => push((**right).clone()),
     Expr::FunctionCall { name, args } => match (name.as_str(), args.len()) {
       ("Power", 2) if numeric_exponent(&args[1]).is_some_and(|p| p < 0.0) => {
-        push(args[0].clone())
+        push(args[0].clone());
       }
       ("Log" | "ArcCot", 1) => push(args[0].clone()),
       ("Tan" | "Sec", 1) => push(call("Cos", vec![args[0].clone()])),
@@ -172,7 +172,7 @@ fn real_zeros(g: &Expr, var: &str, map: &RangeMap) -> Option<Vec<f64>> {
     {
       let (mut a, mut b, mut va) = (ts[i], ts[i + 1], v);
       for _ in 0..80 {
-        let m = 0.5 * (a + b);
+        let m = f64::midpoint(a, b);
         let Some(vm) = gt(m) else { break };
         if vm == 0.0 {
           (a, b) = (m, m);
@@ -184,7 +184,7 @@ fn real_zeros(g: &Expr, var: &str, map: &RangeMap) -> Option<Vec<f64>> {
           b = m;
         }
       }
-      let m = 0.5 * (a + b);
+      let m = f64::midpoint(a, b);
       // A sign change through a pole (`Tan[x]`) is not a zero.
       if gt(m).is_some_and(tiny) {
         zeros.push(map.at(m));
@@ -210,7 +210,7 @@ fn real_zeros(g: &Expr, var: &str, map: &RangeMap) -> Option<Vec<f64>> {
           _ => break,
         }
       }
-      let m = 0.5 * (a + b);
+      let m = f64::midpoint(a, b);
       if gt(m).is_some_and(|v| v.abs() < 1e-12) {
         zeros.push(map.at(m));
       }
@@ -282,7 +282,7 @@ fn exact_zero(g: &Expr, var: &str, x: f64) -> Option<Expr> {
     };
     let solved = eval(&call("Solve", vec![eq, Expr::Identifier(var.into())]));
     if let Some(Expr::List(sols)) = &solved {
-      for sol in sols.iter() {
+      for sol in sols {
         if let Expr::List(rules) = sol
           && let Some(Expr::Rule { replacement, .. }) = rules.first()
           && close(replacement)

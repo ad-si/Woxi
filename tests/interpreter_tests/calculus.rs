@@ -31360,7 +31360,7 @@ mod integrate_bound_limit {
   fn log_integral_from_zero() {
     clear_state();
     assert_eq!(interpret("Integrate[Log[x], {x, 0, 1}]").unwrap(), "-1");
-    assert!(woxi::get_captured_messages_raw().is_empty());
+    assert_eq!(woxi::get_captured_messages_raw(), Vec::<String>::new());
     assert_eq!(interpret("Integrate[x Log[x], {x, 0, 1}]").unwrap(), "-1/4");
     assert_eq!(interpret("Integrate[Log[x], {x, 1, 0}]").unwrap(), "1");
   }
