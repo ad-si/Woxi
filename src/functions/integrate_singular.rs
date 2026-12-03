@@ -544,6 +544,16 @@ pub fn check_singular_points(
     return SingularCheck::Unknown;
   }
   let map = RangeMap { l: a, h: b };
+  // An integrand or antiderivative with another free symbol (`a`) cannot be
+  // examined numerically: keep `F(b) - F(a)`.
+  let numeric = |e: &Expr| {
+    [0.31, 0.57, 0.83]
+      .iter()
+      .any(|t| value_at(e, var, map.at(*t)).is_some())
+  };
+  if !numeric(f) || !numeric(antideriv) {
+    return SingularCheck::Continuous;
+  }
   let mut zeros: Vec<(f64, Expr)> = Vec::new();
   for g in &candidates {
     let Some(found) = real_zeros(g, var, &map) else {

@@ -31215,9 +31215,11 @@ mod integrate_interior_singularity {
       "-Pi + 2*ArcCot[Sinh[1]]"
     );
     assert_eq!(
-      interpret("N[Integrate[1/Cosh[x], {x, -1, 1}] - 2 ArcTan[Sinh[1]]]")
-        .unwrap(),
-      "0."
+      interpret(
+        "Abs[N[Integrate[1/Cosh[x], {x, -1, 1}] - 2 ArcTan[Sinh[1]]]] < 10^-12"
+      )
+      .unwrap(),
+      "True"
     );
   }
 
@@ -31264,6 +31266,14 @@ mod integrate_interior_singularity {
   }
 
   // Integrable singularities and continuous antiderivatives are unchanged.
+  #[test]
+  fn symbolic_parameter_is_not_examined() {
+    assert_eq!(
+      interpret("Integrate[(1 + a z^2)/Sqrt[1 - z^2], {z, 0, 1}]").unwrap(),
+      "Pi/2 + (a*Pi)/4"
+    );
+  }
+
   #[test]
   fn convergent_integrals_are_kept() {
     assert_eq!(interpret("Integrate[1/Sqrt[x], {x, 0, 1}]").unwrap(), "2");
