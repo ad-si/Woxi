@@ -9970,10 +9970,13 @@ fn apply_3d_directive(expr: &Expr, style: &mut StyleState3D) -> bool {
   // side turned away from the viewer its own color.
   if let Expr::FunctionCall { name, args } = expr
     && name == "FaceForm"
-    && !args.is_empty()
   {
-    // `FaceForm[None]` draws no faces at all, only their edges.
-    if matches!(&args[0], Expr::Identifier(n) if n == "None") {
+    // `FaceForm[None]` and the bare `FaceForm[]` draw no faces at all,
+    // only their edges.
+    if args
+      .first()
+      .is_none_or(|a| matches!(a, Expr::Identifier(n) if n == "None"))
+    {
       style.faces = false;
       return true;
     }
