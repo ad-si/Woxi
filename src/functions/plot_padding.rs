@@ -165,6 +165,10 @@ pub(crate) fn char_width_em(c: char) -> f64 {
     // Arrows are an em wide, the long ones (`⟶`, `⟹`, …) a third more.
     '\u{2190}'..='\u{21FF}' => 1.0,
     '\u{27F5}'..='\u{27FF}' => 1.34,
+    // The circled and squared operators (`⊕`, `⊗`, `⊙`, `⊞`) are drawn a
+    // round sign wider than a letter (0.8 em in the math faces that carry
+    // them), so the blanks around ` ⊕ ` keep it clear of its neighbors.
+    '\u{2295}'..='\u{22A1}' => 0.8,
     // East Asian wide characters (CJK ideographs, kana, Hangul syllables,
     // full-width forms) take up a whole em square.
     '\u{1100}'..='\u{115F}'
@@ -199,6 +203,16 @@ fn atkinson_lsb_em(c: char) -> f64 {
     '\u{2212}' | '\u{00D7}' => 0.055,
     _ => 0.0,
   }
+}
+
+/// Whether the embedded Atkinson Hyperlegible Next face draws `c` itself
+/// (the characters [`atkinson_width_em`] has a measured advance for); any
+/// other character falls back to a system font.
+pub(crate) fn atkinson_has_glyph(c: char) -> bool {
+  matches!(
+    c,
+    ' '..='~' | '\u{2212}' | '\u{00D7}' | '\u{2032}'..='\u{2034}' | '\u{00B7}'
+  )
 }
 
 /// Width of `c` in the face the exported SVG actually draws with.
@@ -528,7 +542,8 @@ pub(crate) fn exported_text_extent(markup: &str, size: f64) -> (f64, f64) {
 /// a label set in a monospace face (a `Row`/`Column` cell) advances every
 /// glyph by the monospace advance, so it is measured by that rather than by
 /// the wider proportional glyphs (a `%` would otherwise seem to overrun the
-/// canvas and be pulled back onto its neighbor).
+/// canvas and be pulled back onto its neighbor), and one in a serif face by
+/// that face's narrower glyphs.
 fn exported_tag_text_extent(tag: &str, markup: &str, size: f64) -> (f64, f64) {
   let family = tag
     .split_once("font-family=\"")
@@ -538,6 +553,15 @@ fn exported_tag_text_extent(tag: &str, markup: &str, size: f64) -> (f64, f64) {
   if crate::functions::graphics::is_monospace_font_family(first) {
     let n = visible_chars(markup).len() as f64;
     return (0.0, n * crate::functions::graphics::MONO_ADVANCE * size);
+  }
+  // A serif face (`FontFamily -> "Times"`) is drawn in a serif font, whose
+  // glyphs run narrower than the embedded sans face: measured in that sans
+  // face, a long serif label would seem to overrun the canvas and be pulled
+  // back past its column's edge.
+  let serif_scale =
+    crate::functions::graphics::proportional_family_scale(first);
+  if serif_scale < 1.0 {
+    return (0.0, text_width(markup, size) * serif_scale);
   }
   exported_text_extent(markup, size)
 }

@@ -1665,6 +1665,31 @@ mod typeset_labels {
     assert!(svg.contains("<svg x="), "{svg}");
   }
 
+  // Regression: the typeset (box layout) path set single Latin letters in
+  // italics but left lowercase Greek variables upright, so
+  // `TraditionalForm[x^2 + θ^2]` showed an italic x next to an upright θ.
+  // Lowercase Greek letters are italic math variables too; `π` (the
+  // constant) and capital Greek letters stay upright.
+  #[test]
+  fn typeset_traditional_form_greek_variables_are_italic() {
+    let italic = |c: &str| {
+      format!(
+        "stroke=\"none\" font-style=\"italic\" xml:space=\"preserve\">{c}</text>"
+      )
+    };
+    let upright =
+      |c: &str| format!("stroke=\"none\" xml:space=\"preserve\">{c}</text>");
+    let svg =
+      svg_of("Graphics[Inset[TraditionalForm[x^2 + θ^2 + α φ + Δ + Pi ϑ]]]");
+    for c in ["x", "θ", "α", "φ", "ϑ"] {
+      assert!(svg.contains(&italic(c)), "{c} should be italic: {svg}");
+    }
+    for c in ["Δ", "π"] {
+      assert!(svg.contains(&upright(c)), "{c} should be upright: {svg}");
+      assert!(!svg.contains(&italic(c)), "{c} should be upright: {svg}");
+    }
+  }
+
   // A `TraditionalForm` quotient stacks as a fraction.
   #[test]
   fn text_traditional_form_quotient_label_stacks() {
@@ -2593,6 +2618,47 @@ mod bold_label_style {
        LabelStyle -> Bold]}]",
     );
     assert_all_bold(&svg, &["left", "right", "1.0"]);
+  }
+}
+
+/// A one-element `PlotRange -> {spec}` reads as `spec` itself, so
+/// `{{-30, 30}}` clips the vertical axis of a function or list plot (and
+/// of a `Show` built on one) exactly like `{-30, 30}`.
+mod singleton_plot_range {
+  use super::*;
+
+  #[test]
+  fn singleton_list_is_the_inner_spec() {
+    for (wrapped, plain) in [
+      (
+        "Plot[x^3 - 9 x, {x, 0, 20}, PlotRange -> {{-30, 30}}]",
+        "Plot[x^3 - 9 x, {x, 0, 20}, PlotRange -> {-30, 30}]",
+      ),
+      (
+        "ListPlot[{{1, 100}, {2, -5}, {3, -100}}, PlotRange -> {{-30, 30}}]",
+        "ListPlot[{{1, 100}, {2, -5}, {3, -100}}, PlotRange -> {-30, 30}]",
+      ),
+      (
+        "Show[Plot[LaguerreL[5, x], {x, 0, 20}, PlotRange -> {{-30, 30}}], \
+         ListPlot[{{1, 0}, {4, 0}}]]",
+        "Show[Plot[LaguerreL[5, x], {x, 0, 20}, PlotRange -> {-30, 30}], \
+         ListPlot[{{1, 0}, {4, 0}}]]",
+      ),
+      (
+        "Plot[Sin[x], {x, 0, 5}, PlotRange -> {All}]",
+        "Plot[Sin[x], {x, 0, 5}, PlotRange -> All]",
+      ),
+    ] {
+      assert_eq!(svg_of(wrapped), svg_of(plain), "{wrapped}");
+    }
+  }
+
+  #[test]
+  fn singleton_range_clips_the_curve() {
+    assert_ne!(
+      svg_of("Plot[x^3, {x, 0, 20}, PlotRange -> {{-30, 30}}]"),
+      svg_of("Plot[x^3, {x, 0, 20}]")
+    );
   }
 }
 

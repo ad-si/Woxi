@@ -6274,6 +6274,13 @@ all draw it 0.90–0.91× as large as the bare sphere circle fills the picture,
 so Woxi widens the sphere-framed view by 1.1 there. Whether that margin is
 proportional or a fixed band of about 18 px (as an automatic padding would
 be) can't be told from snapshots of one size; unverified with wolframscript.
+As for `Graphics3D`, a `Manipulate` frame sphere-frames a surface plot by
+default only when its picture has a fixed width and height
+(`ImageSize -> {w, h}`); a plot given no height keeps the fit to its
+projected box. A Demonstration's snapshot of an unboxed `ParametricPlot3D`
+of three linked rings at the default size, pinned to a 32 × 32 × 16
+`PlotRange` and seen from `ViewPoint -> {0, 0, 1}`, draws them across about
+71 % of the picture (outline fit: 69 %, sphere framing: 38 %).
 
 A `Manipulate` frame's *default* sphere framing of a surface with an
 automatic range (`PlotRange -> All` included) uses the sphere that just
@@ -6722,6 +6729,17 @@ a `Sound`, which reports the same `Head` and renders the same playable widget,
 but prints as the short form. Test with `Head`, `AudioSampleRate` or
 `AudioLength`, never against the printed form.
 
+### `Play` level scaling and the sound box spectrogram
+
+`Play[f, …]` with an amplitude peaking above 1 is scaled down by its peak so
+it just fits (a notebook's sound box shows such a sum of sines unclipped);
+an amplitude within [-1, 1] is played as is, which matches wolframscript's
+WAV export. Whether WL's `PlayRange -> Automatic` also leaves outliers out
+for `Play`, as it does for `ListPlay`, is not verified. The sound box's
+spectrogram (a log 20 Hz – 10 kHz axis, 40 dB of range, about 1/32 s
+windows) was matched against a notebook's rendering by eye; the exact
+window and color scale the front end uses are internal.
+
 ### `GraphPlot` accepts a `DirectedEdge`-keyed edge shape rule
 
 ```sh
@@ -6738,6 +6756,21 @@ only an `UndirectedEdge`-keyed rule matches a part of it; a `DirectedEdge` key
 matches nothing and the whole call is abandoned without a message. Woxi accepts
 either key. Not reproduced: silently abandoning the plot looks like a defect,
 and the same call with an `UndirectedEdge` key conforms on both sides.
+
+### Spring-electrical graph layouts differ in orientation and detail
+
+```sh
+woxi eval 'GraphEmbedding[AdjacencyGraph[{{0,0,0,1,1,1},{0,0,0,0,1,1},
+  {0,0,0,0,0,1},{1,0,0,0,0,0},{1,1,0,0,0,1},{1,1,1,0,1,0}}]]'
+```
+
+Woxi's own spring embedding draws the same shape as Wolfram's for small
+graphs, but not always the same way around: the graph above comes out
+mirrored left to right compared to Wolfram's drawing of it. `GraphEmbedding`
+also reports the spring layout scaled into `[-1, 1]`, while Wolfram reports
+edges about 1 long with the lowest coordinates at 0. A `Graph` drawn with an
+explicit `PlotRange` already uses Wolfram's units, so the window shows the
+same region of the drawing.
 
 ### GraphPlot's legacy `EdgeRenderingFunction` arguments
 
@@ -10663,10 +10696,12 @@ value that is not a polynomial is expanded in wolframscript
   `-3/2 Log[x] + 3/2 Log[-1 + Sqrt[1 - x^2]]` there. A radicand with a
   linear term (`Integrate[Sqrt[2 + 2*x + x^2], x]`, wolframscript
   `((1 + x)*Sqrt[2 + 2*x + x^2])/2 - Log[-1 - x + Sqrt[2 + 2*x + x^2]]/2`)
-  stays unevaluated, as does a definite integral whose interval contains a
-  zero of the radicand (`Integrate[Sqrt[1 - x^2], {x, 0, 2}]` is
-  `((2*I)*Sqrt[3] + ArcSin[2])/2` there); the substituted primitives jump
-  there. `Integrate[Sqrt[1 + x^2], {x, 0, 1}]` is
+  stays unevaluated. A definite integral whose interval contains a zero
+  of the radicand is split there (the substituted primitives jump at it)
+  and comes out with wolframscript's value, but not always its form:
+  `Integrate[Sqrt[1 - x^2], {x, 0, 2}]` is
+  `((2*I)*Sqrt[3] + ArcSin[2])/2` there and
+  `I*Sqrt[3] + (Pi - I*ArcTanh[2/Sqrt[3]])/2` in Woxi. `Integrate[Sqrt[1 + x^2], {x, 0, 1}]` is
   `(Sqrt[2] + ArcSinh[1])/2` there (Woxi `1/Sqrt[2] + ArcSinh[1]/2`).
   Still unevaluated from the Rubi test suite of #3395:
   `x^3*ArcSin[x]/Sqrt[1 - x^4]` (needs `Sqrt[1 - x^4]/Sqrt[1 - x^2]`
@@ -12109,6 +12144,33 @@ above.)
   `Filling -> Top` lists the first quadrilateral last). wolframscript also
   keeps the fill in a `GraphicsComplex` with the colors as the color
   function returns them (`Hue[1.]`), where Woxi stores `RGBColor`s.
+
+## Unit-test conformance batch (2026-12-03)
+
+Divergences that surfaced in a `make test-unit-wolframscript` run against
+wolframscript and were left open (the cases are skipped in
+`tests/wolframscript/verify_unit_tests.ts`).
+
+- **Logarithms of a partial-fraction integral in a shifted variable**:
+  `Integrate[1/((x + 1)*(x + 2)*(2*x + 3)*(x^2 + 1)), x]` is
+  `(-3*ArcTan[x])/130 + Log[1 + x]/2 + Log[2 + x]/5 - (8*Log[1 + 2*(1 + x)])/13 - (11*Log[2 - 2*(1 + x) + (1 + x)^2])/260`
+  in wolframscript; Woxi writes the last two as `Log[3 + 2*x]` and
+  `Log[1 + x^2]`. The same factors without `x + 1` (and the other
+  integrals of that test) come out unshifted in both.
+- **NDSolve steps over a short `If` pulse**:
+  `NDSolve[{x'[t] == If[300 < 2 t < 302, 1, 0] - y[t], y'[t] == x[t] - y[t], x[0] == 0, y[0] == 0}, {x, y}, {t, 0, 1000}]`
+  gives `x[151] <= 0.5` in wolframscript, where the exact value is
+  0.8738... (Woxi's solution): its adaptive steps miss the pulse.
+- **NDSolve grid nodes at a discontinuity**: for
+  `x'[t] == UnitStep[t - 50] - UnitStep[t - 51] - 0.01 x[t]` Woxi keeps
+  `t = 50.` and `t = 51.` twice in `x["Grid"]` (one node per side), so the
+  interpolation before the switch stays exactly 0. wolframscript's grid
+  has neither value; its interpolation there is off by 3.6*^-13.
+- **Plot3D mesh along the rim of the real domain**: Woxi refines the
+  sampling cells that the domain edge of `Sqrt[1 - x^2 - y^2]` crosses
+  (over 500 rim polygons, each under 0.08 across); wolframscript's mesh
+  is built differently and has neither property, though its rim is smooth
+  too.
 
 ## A narrow `Pane` does not wrap a `Rule` of graphics
 

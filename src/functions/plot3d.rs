@@ -315,6 +315,10 @@ pub(crate) struct TriangleTexture {
   /// colors are multiplied by it, so the scene lighting shades a textured
   /// face just as it shades a plain one.
   pub shade: (u8, u8, u8),
+  /// The `perspective_factor` at each corner. Corners at different depths
+  /// stretch the texture non-linearly over the screen, so the triangle is
+  /// then drawn as smaller pieces, each placed by its own affine map.
+  pub perspective: [f64; 3],
 }
 
 /// Largest scene `painter_order` refines: candidate pairs come from a sweep
@@ -800,6 +804,7 @@ fn line_draw_bounds(
   // line along a face's edge (a mesh line on a surface) must still be
   // drawn after it.
   let margin = 0.002 * (hi.0 - lo.0).max(hi.1 - lo.1);
+  let scene_extent = scene_extent(verts);
   // How far inside the triangle a point lies on screen (negative outside).
   let depth_inside = |t: &[(f64, f64); 3], (x, y): (f64, f64)| {
     let side = |a: (f64, f64), b: (f64, f64)| {
@@ -915,7 +920,7 @@ fn line_draw_bounds(
             .fold(0.0, f64::max);
           let d = v_dot(n, [m.x - v[0].x, m.y - v[0].y, m.z - v[0].z]);
           // Whether the face lies clearly in front of the sample.
-          let in_front = d < -1e-2 * size.max(1e-300);
+          let in_front = d < -in_front_tolerance(size, scene_extent);
           // A face beside an outline edge cannot hide it there, yet its
           // fill is widened by a hairline (see
           // `widen_across_internal_cuts`) that would nibble at the edge's
@@ -1003,6 +1008,7 @@ fn line_draw_bounds(
                 seg,
                 (pa, pb),
                 margin,
+                scene_extent,
                 &toward_viewer,
               ) {
                 first_front = k;
@@ -1018,16 +1024,47 @@ fn line_draw_bounds(
     .collect()
 }
 
+/// The diagonal of the bounding box of the faces `verts`.
+fn scene_extent(verts: &[[Point3D; 3]]) -> f64 {
+  let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
+  for p in verts.iter().flatten() {
+    for (i, c) in [p.x, p.y, p.z].into_iter().enumerate() {
+      lo[i] = lo[i].min(c);
+      hi[i] = hi[i].max(c);
+    }
+  }
+  let extent = v_len([hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]]);
+  if extent.is_finite() { extent } else { 0.0 }
+}
+
+/// How far a face of longest edge `size` must lie in front of a point of a
+/// line to count as clearly in front of it. A line on a curved surface lies
+/// a little off the planes of the facets it runs across, by a small
+/// fraction of their size. A large flat face is no such facet, so the
+/// tolerance is capped by a small fraction of the whole scene: a separate
+/// solid just behind a big polygon (a roller under a table top) must still
+/// count as behind it, or the outlines of its hidden caps are drawn over
+/// the polygon.
+fn in_front_tolerance(size: f64, scene_extent: f64) -> f64 {
+  let tol = 1e-2 * size.max(1e-300);
+  if scene_extent > 0.0 {
+    tol.min(1e-3 * scene_extent)
+  } else {
+    tol
+  }
+}
+
 /// Whether the face `v` (projected to `projected`) hides part of the edge
-/// `seg` (projected to `screen`): it lies in front of both of its ends,
-/// and the edge runs more than `margin` inside the face on screen
-/// somewhere along its length, not just along its rim.
+/// `seg` (projected to `screen`): it lies in front of one of its ends
+/// and not behind the other, and the edge runs more than `margin` inside
+/// the face on screen somewhere along its length, not just along its rim.
 fn face_hides_edge(
   v: &[Point3D; 3],
   projected: &[(f64, f64); 3],
   seg: &[Point3D; 2],
   screen: ((f64, f64), (f64, f64)),
   margin: f64,
+  scene_extent: f64,
   toward_viewer: &impl Fn(Point3D) -> [f64; 3],
 ) -> bool {
   let mut n = triangle_normal(v[0], v[1], v[2]);
@@ -1040,11 +1077,17 @@ fn face_hides_edge(
       v_len([a.x - b.x, a.y - b.y, a.z - b.z])
     })
     .fold(0.0, f64::max);
-  let behind = |m: Point3D| {
-    v_dot(n, [m.x - v[0].x, m.y - v[0].y, m.z - v[0].z])
-      < -1e-2 * size.max(1e-300)
-  };
-  if !(behind(seg[0]) && behind(seg[1])) {
+  let depth = |m: Point3D| v_dot(n, [m.x - v[0].x, m.y - v[0].y, m.z - v[0].z]);
+  let (d0, d1) = (depth(seg[0]), depth(seg[1]));
+  // The edge lies behind the face wherever it runs inside it on screen
+  // when one end lies clearly behind the face's plane and the other one
+  // no nearer than that plane: an end can sit on the plane, as a hidden
+  // edge ending in a corner of the face in front of it does (a solid
+  // packed among others, the edge running on behind the face from the
+  // corner they share). "Clearly behind" is `in_front_tolerance`.
+  if d0.max(d1) > 1e-6 * size.max(1e-300)
+    || d0.min(d1) >= -in_front_tolerance(size, scene_extent)
+  {
     return false;
   }
   let t = projected;
@@ -2665,19 +2708,33 @@ pub(crate) fn project(p: Point3D, cam: &Camera) -> (f64, f64) {
   // Foreshortening about the point the camera looks at: a point nearer the
   // eye than that point's plane is spread out from it, a farther one drawn
   // in toward it.
-  let c = Point3D {
+  let (cx, cy) = project_orthographic(eye_center(&eye), cam);
+  let f = perspective_factor(p, cam);
+  (cx + (sx - cx) * f, cy + (sy - cy) * f)
+}
+
+fn eye_center(eye: &Perspective) -> Point3D {
+  Point3D {
     x: eye.center[0],
     y: eye.center[1],
     z: eye.center[2],
+  }
+}
+
+/// How much `project` enlarges the scene around `p`: the eye's distance
+/// to the point it looks at over its distance to `p`'s plane (`1` for an
+/// orthographic camera). It is the reciprocal of the depth a perspective
+/// divides by, so values interpolate linearly across the screen.
+pub(crate) fn perspective_factor(p: Point3D, cam: &Camera) -> f64 {
+  let Some(eye) = cam.perspective else {
+    return 1.0;
   };
-  let (cx, cy) = project_orthographic(c, cam);
-  let toward = -(depth(p, cam) - depth(c, cam));
+  let toward = -(depth(p, cam) - depth(eye_center(&eye), cam));
   let gap = eye.distance - toward;
   if gap <= eye.distance * 1e-6 {
-    return (sx, sy);
+    return 1.0;
   }
-  let f = eye.distance / gap;
-  (cx + (sx - cx) * f, cy + (sy - cy) * f)
+  eye.distance / gap
 }
 
 fn project_orthographic(p: Point3D, cam: &Camera) -> (f64, f64) {
@@ -9392,6 +9449,35 @@ const TEXT3D_LINE_PITCH_EM: f64 = 1.2;
 /// The outline color of a face under the default `EdgeForm`.
 const DEFAULT_EDGE_RGB: (u8, u8, u8) = (64, 64, 64);
 
+/// The color a triangle's outline is stroked in. `EdgeForm[color]` wins;
+/// otherwise the default outline is a dark hairline that darkens the face
+/// it is drawn over, so it is never lighter than an opaque face: on a face
+/// darker than the default gray (a `Black` part of a model) the outline
+/// takes the face's own color and does not trace a light rim around it
+/// against a dark `Background`. A translucent face keeps the default gray,
+/// which is what draws the wireframe of an `Opacity[0]` box.
+fn outline_rgb(tri: &Triangle) -> (u8, u8, u8) {
+  if let Some(color) = tri.edge_color {
+    return color;
+  }
+  if tri.opacity < 1.0 || tri.texture.is_some() {
+    return DEFAULT_EDGE_RGB;
+  }
+  // The lightest color the face takes anywhere: a smoothly shaded face
+  // only darkens its outline where all of it is dark.
+  let face = tri.vertex_colors.map_or(tri.color, |cs| {
+    cs.iter().fold((0, 0, 0), |(r, g, b), &(cr, cg, cb)| {
+      (r.max(cr), g.max(cg), b.max(cb))
+    })
+  });
+  let (dr, dg, db) = DEFAULT_EDGE_RGB;
+  if face.0 < dr && face.1 < dg && face.2 < db {
+    face
+  } else {
+    DEFAULT_EDGE_RGB
+  }
+}
+
 /// The absolute width a thickness symbol names in 3D (`Thick`,
 /// `Thickness[Large]`, …): the same widths as in 2D graphics.
 fn named_line_thickness(name: &str) -> Option<f64> {
@@ -10864,12 +10950,130 @@ fn fan_texture(
     image: image.clone(),
     uv,
     shade: (255, 255, 255),
+    perspective: [1.0; 3],
   })
 }
 
 /// Emit a triangle filled with its texture: the image clipped to the
 /// triangle and placed by the affine map from texture space to the screen.
 fn emit_textured_triangle(
+  svg: &mut String,
+  tex: &TriangleTexture,
+  corners: [(f64, f64); 3],
+  opacity: f64,
+  ids: &mut Vec<(*const image::RgbImage, String)>,
+) -> bool {
+  let pieces = perspective_pieces(tex, corners);
+  if pieces.len() == 1 {
+    return emit_affine_textured_triangle(svg, tex, corners, opacity, ids);
+  }
+  // The pieces are painted opaque, overlapping a little so no seam shows
+  // between them; a translucent triangle then fades them together, as one
+  // group clipped to its exact outline.
+  let translucent = opacity < 1.0;
+  if translucent {
+    let clip = format!("texp{}", svg.len());
+    svg.push_str(&format!(
+      "<clipPath id=\"{clip}\"><polygon points=\"{:.1},{:.1} {:.1},{:.1} {:.1},{:.1}\"/></clipPath>\n<g clip-path=\"url(#{clip})\" opacity=\"{opacity}\">\n",
+      corners[0].0,
+      corners[0].1,
+      corners[1].0,
+      corners[1].1,
+      corners[2].0,
+      corners[2].1
+    ));
+  }
+  let mut drawn = true;
+  for (piece_corners, uv) in pieces {
+    let piece = TriangleTexture {
+      uv,
+      perspective: [1.0; 3],
+      ..tex.clone()
+    };
+    drawn &=
+      emit_affine_textured_triangle(svg, &piece, piece_corners, 1.0, ids);
+  }
+  if translucent {
+    svg.push_str("</g>\n");
+  }
+  drawn
+}
+
+/// Largest screen distance (in pixels) the texture of a perspective view
+/// may stray from its exact place in the pieces `perspective_pieces` cuts.
+const TEXTURE_PERSPECTIVE_TOLERANCE: f64 = 0.25;
+
+/// The triangle `corners` cut into a grid of smaller triangles, each with
+/// the perspective-correct texture coordinates of its corners: across a
+/// triangle whose corners are at different depths the texture follows
+/// the depth, not the screen, so one affine map would bend the image
+/// along the shared edge of two triangles of a face. A triangle at one
+/// depth (or in an orthographic view) stays whole.
+fn perspective_pieces(
+  tex: &TriangleTexture,
+  corners: [(f64, f64); 3],
+) -> Vec<([(f64, f64); 3], [(f64, f64); 3])> {
+  let w = tex.perspective;
+  let (lo, hi) = w
+    .iter()
+    .fold((f64::INFINITY, 0.0_f64), |(a, b), &v| (a.min(v), b.max(v)));
+  let size = (0..3)
+    .map(|k| {
+      let (a, b) = (corners[k], corners[(k + 1) % 3]);
+      (a.0 - b.0).hypot(a.1 - b.1)
+    })
+    .fold(0.0_f64, f64::max);
+  // The affine map of a side of length `L` whose ends differ in depth by
+  // the ratio `r` is off by about `L (r - 1) / 4` at its middle, and
+  // cutting it into `n` pieces divides that by about `n²`.
+  let n = if lo > 0.0 && lo.is_finite() && hi.is_finite() && size.is_finite() {
+    let error = size * (hi / lo - 1.0) / 4.0;
+    ((error / TEXTURE_PERSPECTIVE_TOLERANCE).sqrt().ceil() as usize)
+      .clamp(1, 16)
+  } else {
+    1
+  };
+  if n == 1 {
+    return vec![(corners, tex.uv)];
+  }
+  // The point at barycentric weights `(i, j, n - i - j) / n` on screen,
+  // with its texture coordinate interpolated in the perspective-divided
+  // space where it is linear.
+  let at = |i: usize, j: usize| {
+    let b = [i as f64, j as f64, (n - i - j) as f64].map(|v| v / n as f64);
+    let point = (
+      b[0] * corners[0].0 + b[1] * corners[1].0 + b[2] * corners[2].0,
+      b[0] * corners[0].1 + b[1] * corners[1].1 + b[2] * corners[2].1,
+    );
+    let weights = [b[0] * w[0], b[1] * w[1], b[2] * w[2]];
+    let total: f64 = weights.iter().sum();
+    let uv = (0..3).fold((0.0, 0.0), |(u, v), k| {
+      (
+        u + weights[k] * tex.uv[k].0 / total,
+        v + weights[k] * tex.uv[k].1 / total,
+      )
+    });
+    (point, uv)
+  };
+  let mut pieces = Vec::with_capacity(n * n);
+  let mut push = |a: ((f64, f64), (f64, f64)),
+                  b: ((f64, f64), (f64, f64)),
+                  c: ((f64, f64), (f64, f64))| {
+    pieces.push(([a.0, b.0, c.0], [a.1, b.1, c.1]));
+  };
+  for i in 0..n {
+    for j in 0..n - i {
+      push(at(i, j), at(i + 1, j), at(i, j + 1));
+      if i + j + 1 < n {
+        push(at(i + 1, j), at(i + 1, j + 1), at(i, j + 1));
+      }
+    }
+  }
+  pieces
+}
+
+/// Emit a triangle filled with its texture placed by one affine map.
+fn emit_affine_textured_triangle(
   svg: &mut String,
   tex: &TriangleTexture,
   corners: [(f64, f64); 3],
@@ -11275,11 +11479,25 @@ fn plot_option_value(options: &[Expr], name: &str) -> Option<Expr> {
 /// `Graphics3D` is: under `SphericalRegion -> True`, and by default inside a
 /// `Manipulate` frame (so the picture keeps its size while a control moves
 /// the contents), unless `SphericalRegion -> False` turns it off.
+///
+/// As for `Graphics3D` in a `Manipulate` frame, the default sphere framing
+/// needs a picture of fixed width and height (`ImageSize -> {w, h}`): a
+/// plot given no height keeps the fit to its projected box. Wolfram's
+/// snapshot of a Demonstration's unboxed `ParametricPlot3D` of three linked
+/// rings at the default size, pinned to a 32 × 32 × 16 `PlotRange` and seen
+/// from `ViewPoint -> {0, 0, 1}`, draws them across about 71 % of the
+/// picture, as the outline fit does (sphere framing drew them at 38 %).
 fn plot_spherical_region(options: &[Expr]) -> bool {
   match plot_option_value(options, "SphericalRegion").as_ref() {
     Some(Expr::Identifier(v)) if v == "True" => true,
     Some(Expr::Identifier(v)) if v == "False" => false,
-    _ => crate::in_manipulate_frame(),
+    _ => {
+      crate::in_manipulate_frame()
+        && matches!(
+          plot_option_value(options, "ImageSize").as_ref(),
+          Some(Expr::List(items)) if items.len() == 2
+        )
+    }
   }
 }
 
@@ -12333,8 +12551,11 @@ fn collect_3d_primitives_styled(
             y: 0.0,
             z: 0.0,
           };
+          // An empty center list `Sphere[{}, r]` is a set of no spheres
+          // (e.g. a `Select` that matched nothing) and draws nothing.
           let centers = match args.first() {
             None => vec![origin],
+            Some(Expr::List(items)) if items.is_empty() => vec![],
             Some(arg) => match parse_point3d(arg) {
               Some(p) => vec![p],
               None => parse_point3d_list_strict(arg).unwrap_or(vec![origin]),
@@ -13142,16 +13363,27 @@ fn collect_3d_primitives_styled(
             // gently bending (sampled) curve stays one mitred tube. A spline
             // is always swept as one tube, so even the sharp corners of a
             // `SplineDegree -> 1` `BSplineCurve` are mitred, not rounded.
-            let runs = if style.caps == TubeCaps::Round && !from_spline {
+            // `CapForm["Butt"]` flattens only the tube's two ends: its
+            // elbows stay rounded, so the runs between them meet in a
+            // rounded join.
+            let runs = if style.caps != TubeCaps::Open && !from_spline {
               tube_runs(&pts)
             } else {
               vec![(0, pts.len().saturating_sub(1))]
             };
+            let last = pts.len().saturating_sub(1);
             for (from, to) in runs {
+              let end_cap = |at: usize| {
+                if at == 0 || at == last {
+                  style.caps
+                } else {
+                  TubeCaps::Round
+                }
+              };
               let tris = tessellate_tube(
                 &pts[from..=to],
                 &radii[from..=to],
-                style.caps,
+                (end_cap(from), end_cap(to)),
                 detail,
               );
               if let Some(colors) = &colors {
@@ -13212,6 +13444,41 @@ fn collect_3d_primitives_styled(
             outlined: false,
             group: None,
           });
+        }
+        // `BezierCurve[{p1, …}, opts…]` (or a list of such point lists)
+        // draws the composite Bezier curve of its control points, cubic
+        // unless `SplineDegree` says otherwise.
+        "BezierCurve" if !args.is_empty() => {
+          let degree = crate::functions::graphics::spline_degree_from_args(
+            &args[1..],
+            usize::MAX,
+          );
+          let pts_expr =
+            evaluate_expr_to_expr(&args[0]).unwrap_or_else(|_| args[0].clone());
+          let segments: Vec<Vec<Point3D>> =
+            crate::functions::graphics::bezier_curve_lists(
+              &pts_expr,
+              parse_point3d_list,
+            )
+            .into_iter()
+            .filter(|pts| pts.len() >= 2)
+            .map(|pts| {
+              let arrays: Vec<[f64; 3]> =
+                pts.iter().map(|p| [p.x, p.y, p.z]).collect();
+              crate::functions::graphics::sample_composite_bezier_n(
+                &arrays, degree,
+              )
+              .into_iter()
+              .map(|[x, y, z]| Point3D { x, y, z })
+              .collect()
+            })
+            .collect();
+          if !segments.is_empty() {
+            prims.push(Primitive3D::Line3D {
+              segments,
+              style: style.clone(),
+            });
+          }
         }
         // `BSplineCurve[{p1, …}, opts…]` draws the spline its control
         // points define. (`Tube[BSplineCurve[…], r]` thickens the same
@@ -13502,7 +13769,22 @@ fn tessellate_sphere_about(
   detail: (usize, usize),
   pole: [f64; 3],
 ) -> Vec<(Point3D, Point3D, Point3D)> {
+  tessellate_sphere_cap(center, radius, detail, pole, std::f64::consts::PI)
+}
+
+/// The cap of a sphere within `theta_max` of its `pole`, tessellated into
+/// `detail` latitude/longitude triangles — the whole sphere when
+/// `theta_max` is π. Its bands only divide the cap, so a cap much smaller
+/// than the sphere keeps facets that hug the surface.
+fn tessellate_sphere_cap(
+  center: &Point3D,
+  radius: f64,
+  detail: (usize, usize),
+  pole: [f64; 3],
+  theta_max: f64,
+) -> Vec<(Point3D, Point3D, Point3D)> {
   let (n_lat, n_lon) = detail;
+  let whole = theta_max >= std::f64::consts::PI;
   let mut tris = Vec::new();
   let pi = std::f64::consts::PI;
   // Orthonormal frame `(e1, e2, w)` with `w` along the pole; the default
@@ -13536,8 +13818,8 @@ fn tessellate_sphere_about(
   };
 
   for i in 0..n_lat {
-    let theta1 = pi * i as f64 / n_lat as f64;
-    let theta2 = pi * (i + 1) as f64 / n_lat as f64;
+    let theta1 = theta_max * i as f64 / n_lat as f64;
+    let theta2 = theta_max * (i + 1) as f64 / n_lat as f64;
     for j in 0..n_lon {
       let phi1 = 2.0 * pi * j as f64 / n_lon as f64;
       let phi2 = 2.0 * pi * (j + 1) as f64 / n_lon as f64;
@@ -13561,8 +13843,9 @@ fn tessellate_sphere_about(
       let d = p(theta1, phi2);
 
       // The bands at the poles are fans: one of each quad's triangles
-      // collapses to a line there.
-      if i + 1 < n_lat {
+      // collapses to a line there. A cap has no far pole: its last band
+      // ends on a full ring.
+      if i + 1 < n_lat || !whole {
         tris.push((a, b, c));
       }
       if i > 0 {
@@ -13571,6 +13854,51 @@ fn tessellate_sphere_about(
     }
   }
   tris
+}
+
+/// The tessellated cap of a sphere that holds all of the sphere a box can
+/// show, when that is a small part of it: a sphere far larger than the box
+/// (a huge radius standing in for a plane), or one barely reaching into it.
+/// Its facets then lie on the surface where the box cuts them, instead of
+/// being chords of a whole-sphere tessellation that can lie far off it.
+/// `None` when the box may show half the sphere or more.
+fn sphere_cap_in_box(
+  center: &Point3D,
+  radius: f64,
+  bounds: &[(f64, f64); 3],
+) -> Option<Vec<(Point3D, Point3D, Point3D)>> {
+  if !(radius > 0.0 && radius.is_finite()) {
+    return None;
+  }
+  let mid = bounds.map(|(lo, hi)| f64::midpoint(lo, hi));
+  let half_diag = bounds
+    .iter()
+    .map(|(lo, hi)| ((hi - lo) / 2.0).powi(2))
+    .sum::<f64>()
+    .sqrt();
+  let pole = [mid[0] - center.x, mid[1] - center.y, mid[2] - center.z];
+  let dist = v_len(pole);
+  if !(dist > 0.0 && dist.is_finite()) {
+    return None;
+  }
+  // A surface point at angle θ from the pole lies within the box's
+  // circumscribed ball only when cos θ ≥ (r² + d² − h²) / (2 r d), i.e.
+  // 1 − cos θ ≤ (h² − (r − d)²) / (2 r d) — written so a huge radius
+  // neither overflows nor rounds the angle away.
+  let gap = radius - dist;
+  let one_minus_cos =
+    (half_diag - gap) / radius * ((half_diag + gap) / dist) / 2.0;
+  if !(one_minus_cos > 0.0 && one_minus_cos < 1.0) {
+    return None;
+  }
+  let theta_max = 2.0 * (one_minus_cos / 2.0).sqrt().asin();
+  Some(tessellate_sphere_cap(
+    center,
+    radius,
+    (18, 36),
+    pole,
+    theta_max,
+  ))
 }
 
 /// Tessellate a torus with inner radius r1 and outer radius r2 (so the tube
@@ -15891,15 +16219,6 @@ fn tessellate_cylinder(
   tris
 }
 
-/// Tessellate a tube of the given per-point radii around a polyline.
-///
-/// Each vertex gets a ring of `detail.sides` points lying in the plane normal
-/// to the curve there (the bisector of the two adjacent segments at an
-/// interior vertex), so consecutive segments share a ring and the surface
-/// stays closed through a bend.  The rings are kept aligned by transporting
-/// one reference normal along the curve rather than recomputing it per
-/// segment, which would twist the tube.  With caps other than `TubeCaps::Open`, hemispheres or disks close
-/// both ends — Wolfram's default; `CapForm[None]` drops them.
 /// Cosine of the turn above which a tube's polyline is split into
 /// separately capped runs.
 const TUBE_CORNER_COS: f64 = 0.85;
@@ -16032,10 +16351,21 @@ fn tube_color_bands(
     .collect()
 }
 
+/// Tessellate a tube of the given per-point radii around a polyline.
+///
+/// Each vertex gets a ring of `detail.sides` points lying in the plane normal
+/// to the curve there (the bisector of the two adjacent segments at an
+/// interior vertex), so consecutive segments share a ring and the surface
+/// stays closed through a bend.  The rings are kept aligned by transporting
+/// one reference normal along the curve rather than recomputing it per
+/// segment, which would twist the tube.  The start and end of the tube are
+/// closed as the two given `TubeCaps` say: with a hemisphere (Wolfram's
+/// default), a flat disk (`CapForm["Butt"]`) or not at all
+/// (`CapForm[None]`).
 fn tessellate_tube(
   points: &[Point3D],
   radii: &[f64],
-  caps: TubeCaps,
+  (start_caps, end_caps): (TubeCaps, TubeCaps),
   detail: TubeDetail,
 ) -> Vec<(Point3D, Point3D, Point3D)> {
   let tube_sides = detail.sides;
@@ -16239,10 +16569,13 @@ fn tessellate_tube(
 
     // Subdivide the straight run to the next vertex so no single
     // tessellated face spans an outsized fraction of the tube's length
-    // (see `side_subdivision_steps`). The normal/binormal frame doesn't
-    // need to change along a straight run, so the interpolated rings just
-    // reuse this vertex's frame; only the center and radius move.
+    // (see `side_subdivision_steps`). The interpolated rings lie square
+    // to the segment: the vertex's own (mitre-plane) frame is turned onto
+    // the segment's direction, as a ring tilted into the mitre plane would
+    // cut the tube obliquely and pinch it along the whole run.
     if i + 1 < keep.len() {
+      let normal = transport(normal, t, dirs[i]);
+      let binormal = cross(dirs[i], normal);
       let idx_next = keep[i + 1];
       let seg_len = norm(sub(&points[idx_next], &points[idx]));
       let r_next = radii.get(idx_next).copied().unwrap_or(0.0);
@@ -16271,10 +16604,17 @@ fn tessellate_tube(
   // Wolfram rounds a capped tube's ends: a hemisphere closes each one.
   // `CapForm["Butt"]` cuts them off flat instead, with a disk (a
   // hemisphere of no height).
-  if caps != TubeCaps::Open && !closed {
-    let flat_caps = caps == TubeCaps::Flat;
-    let cap_rings: usize = if flat_caps { 1 } else { detail.cap_rings };
-    let cap = |ring: &[Point3D], center: Point3D, out: (f64, f64, f64)| {
+  if !closed {
+    let cap = |ring: &[Point3D],
+               center: Point3D,
+               out: (f64, f64, f64),
+               caps: TubeCaps| {
+      let flat_caps = caps == TubeCaps::Flat;
+      let cap_rings: usize = match caps {
+        TubeCaps::Open => 0,
+        TubeCaps::Flat => 1,
+        TubeCaps::Round => detail.cap_rings,
+      };
       (1..=cap_rings)
         .map(|j| {
           let theta = std::f64::consts::FRAC_PI_2 * j as f64 / cap_rings as f64;
@@ -16295,11 +16635,17 @@ fn tessellate_tube(
         .collect::<Vec<_>>()
     };
     let (t0, t1) = (tangents[0], tangents[tangents.len() - 1]);
-    let start = cap(&rings[0], points[keep[0]], (-t0.0, -t0.1, -t0.2));
+    let start = cap(
+      &rings[0],
+      points[keep[0]],
+      (-t0.0, -t0.1, -t0.2),
+      start_caps,
+    );
     let end = cap(
       &rings[rings.len() - 1],
       points[keep[keep.len() - 1]],
       (t1.0, t1.1, t1.2),
+      end_caps,
     );
     let mut all: Vec<Vec<Point3D>> = start.into_iter().rev().collect();
     all.append(&mut rings);
@@ -17675,9 +18021,11 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           let (max_subdiv, sides) = cylinder_budget;
           Some(tessellate_cylinder(p1, p2, *radius, max_subdiv, sides))
         }
-        Primitive3D::Sphere { .. } | Primitive3D::Cone { .. } => {
-          tessellate_for_transform(prim)
-        }
+        Primitive3D::Sphere { center, radius, .. } => Some(
+          sphere_cap_in_box(center, *radius, &bounds)
+            .unwrap_or_else(|| tessellate_sphere(center, *radius, (18, 36))),
+        ),
+        Primitive3D::Cone { .. } => tessellate_for_transform(prim),
         _ => None,
       };
       let Some(tris) = tris else { continue };
@@ -17844,8 +18192,25 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         && shortest > 0.0
         && longest > PINNED_BOX_MAX_SIDE_RATIO * shortest
     });
-  let explicitly_framed = (plot_range.is_some() && !elongated_pinned_range)
-    || (explicit_view_point && !elongated_automatic_range);
+  // An unboxed scene pinned by an explicit `PlotRange` and seen from an
+  // explicit, finite but distant `ViewPoint` (see `DISTANT_VIEW_POINT`),
+  // from where the view is nearly a parallel projection, keeps the outline
+  // fit, also in a `Manipulate` frame: Wolfram's snapshot of a
+  // Demonstration's unboxed radiation pattern pinned to a 5.2 × 5.2 × 5.2
+  // `PlotRange` at `ImageSize -> {450, 400}`, seen from
+  // `ViewPoint -> {0, -5, 5}` (7.07 away), draws the pinned cube's outline
+  // 400 px tall, as the outline fit does (sphere framing would draw it
+  // about 325 px tall).
+  // An automatic range seen from afar keeps the rules above.
+  let distant_unboxed_view = explicit_view_point
+    && plot_range.is_some()
+    && !view_point_at_infinity
+    && !show_box
+    && view_distance.is_finite()
+    && view_distance >= DISTANT_VIEW_POINT;
+  let explicitly_framed = !distant_unboxed_view
+    && ((plot_range.is_some() && !elongated_pinned_range)
+      || (explicit_view_point && !elongated_automatic_range));
   let automatic_sphere = !spherical_region
     && !spherical_region_off
     && !OUTLINE_FIT_CELL.get()
@@ -18589,6 +18954,8 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
               &scene,
             )
             .0;
+            t.perspective =
+              [v0, v1, v2].map(|v| perspective_factor(v, &camera));
             t
           },
         ),
@@ -19840,7 +20207,7 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           tri.opacity,
           &mut texture_ids,
         ) {
-          let (er, eg, eb) = tri.edge_color.unwrap_or(DEFAULT_EDGE_RGB);
+          let (er, eg, eb) = outline_rgb(tri);
           let edge_stroke = format!("rgb({er},{eg},{eb})");
           let edge_width = tri.edge_width.unwrap_or(1.0);
           let edge_alpha = edge_opacity_attr(tri.edge_opacity);
@@ -19869,12 +20236,12 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       } else {
         String::new()
       };
-      // The outline color: the default dark gray unless `EdgeForm[color]`
-      // named one. `Opacity` tints the face only — the outline is drawn by
+      // The outline color: the default dark gray (never lighter than an
+      // opaque face) unless `EdgeForm[color]` named one. `Opacity` tints the face only — the outline is drawn by
       // the default `EdgeForm`, which stays opaque — so the outline of a
       // transparent face still shows. That is what makes
       // `{Opacity[0], Cuboid[…]}` a wireframe box.
-      let (er, eg, eb) = tri.edge_color.unwrap_or(DEFAULT_EDGE_RGB);
+      let (er, eg, eb) = outline_rgb(tri);
       let edge_stroke = format!("rgb({er},{eg},{eb})");
       let edge_width = tri.edge_width.unwrap_or(1.0);
       let edge_alpha = edge_opacity_attr(tri.edge_opacity);
@@ -31454,6 +31821,44 @@ mod area_geometry_debug_tests {
 }
 
 #[cfg(test)]
+mod perspective_texture_tests {
+  use super::*;
+
+  fn texture(perspective: [f64; 3]) -> TriangleTexture {
+    TriangleTexture {
+      image: std::sync::Arc::new(image::RgbImage::new(2, 2)),
+      uv: [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)],
+      shade: (255, 255, 255),
+      perspective,
+    }
+  }
+
+  const CORNERS: [(f64, f64); 3] = [(0.0, 0.0), (300.0, 0.0), (0.0, 300.0)];
+
+  #[test]
+  fn triangle_at_one_depth_stays_whole() {
+    let pieces = perspective_pieces(&texture([1.5; 3]), CORNERS);
+    assert_eq!(pieces, vec![(CORNERS, texture([1.0; 3]).uv)]);
+  }
+
+  // The screen midpoint of a side whose first corner is drawn twice as
+  // large (so is half as deep) shows the texture a third of the way along
+  // the side, not half of it.
+  #[test]
+  fn texture_coordinates_follow_the_depth() {
+    let pieces = perspective_pieces(&texture([2.0, 1.0, 1.0]), CORNERS);
+    assert!(pieces.len() > 2, "{}", pieces.len());
+    let (u, v) = pieces
+      .iter()
+      .flat_map(|(corners, uv)| corners.iter().zip(uv))
+      .find(|(c, _)| (c.0 - 150.0).abs() < 1e-9 && c.1.abs() < 1e-9)
+      .map(|(_, uv)| *uv)
+      .expect("a piece corner at the middle of the first side");
+    assert!((u - 1.0 / 3.0).abs() < 1e-12 && v.abs() < 1e-12, "{u} {v}");
+  }
+}
+
+#[cfg(test)]
 mod cuboid_rotation_tests {
   use super::*;
 
@@ -31914,6 +32319,44 @@ mod painter_order_tests {
     assert_eq!(slots[0], (3, usize::MAX));
   }
 
+  /// A hidden outline edge ending in a corner of a face in front of it
+  /// (solids packed together, the edge running on behind a face of the
+  /// next solid from the corner they share) stays under that face, though
+  /// its end lies on the face's plane: it showed as a stub over the face.
+  #[test]
+  fn hidden_edge_stays_under_a_face_in_front_from_a_shared_corner() {
+    // Looking straight down the z axis: screen position is (x, y), and a
+    // larger z is nearer.
+    let camera = Camera {
+      azimuth: 0.0,
+      elevation: std::f64::consts::FRAC_PI_2,
+      perspective: None,
+      ..Camera::default()
+    };
+    let p = |x: f64, y: f64, z: f64| Point3D { x, y, z };
+    let seg = [p(0.0, 0.0, 0.0), p(10.0, 0.0, 0.0)];
+    let slots_with = |corner: [Point3D; 3]| {
+      let verts = vec![
+        // The face owning the edge from (0, 0, 0) to (10, 0, 0).
+        [p(0.0, 0.0, 0.0), p(10.0, 0.0, 0.0), p(5.0, -3.0, 0.0)],
+        // A sliver from the edge's end at (10, 0, 0), too narrow at the
+        // edge's last sample point to count as covering it there.
+        corner,
+        // In the edge's own plane, drawn later: the edge goes after it.
+        [p(2.0, -1.0, 0.0), p(6.0, -1.0, 0.0), p(4.0, 1.0, 0.0)],
+      ];
+      let tris: Vec<Triangle> =
+        verts.iter().map(|v| flat_triangle(*v, &camera)).collect();
+      outline_draw_slots(&verts, &tris, &[seg], &[0], &camera, 0.0)[0]
+    };
+    // Rising in front of the edge away from the shared corner.
+    let in_front = [p(10.0, 0.0, 0.0), p(9.0, -0.05, 1.0), p(9.0, 0.05, 1.0)];
+    assert_eq!(slots_with(in_front), (1, 1), "edge drawn over the face");
+    // Sinking behind the edge, the face hides nothing.
+    let behind = [p(10.0, 0.0, 0.0), p(9.0, -0.05, -1.0), p(9.0, 0.05, -1.0)];
+    assert_eq!(slots_with(behind), (3, usize::MAX));
+  }
+
   /// A hidden outline edge running along the seam between two faces in
   /// front of it (the narrow facets of a pole standing in front of a
   /// polygon's far edge) stays under them, though neither face covers any
@@ -32108,6 +32551,22 @@ mod painter_order_tests {
     );
   }
 
+  /// A facet's tolerance for counting as in front of a line follows its
+  /// size, but a face large next to the whole scene is capped by the
+  /// scene's extent: a solid just behind a wide polygon is behind it.
+  #[test]
+  fn in_front_tolerance_is_capped_by_the_scene() {
+    let p = |x: f64, y: f64, z: f64| Point3D { x, y, z };
+    let verts = [[p(0.0, 0.0, 0.0), p(3.0, 0.0, 0.0), p(3.0, 4.0, 0.0)]];
+    assert!((scene_extent(&verts) - 5.0).abs() < 1e-12);
+    // A small facet keeps 1% of its size.
+    assert!((in_front_tolerance(0.1, 5.0) - 1e-3).abs() < 1e-15);
+    // A face as large as the scene is capped at 0.1% of it.
+    assert!((in_front_tolerance(5.0, 5.0) - 5e-3).abs() < 1e-15);
+    // Without a scene extent the size alone decides.
+    assert!((in_front_tolerance(5.0, 0.0) - 5e-2).abs() < 1e-15);
+  }
+
   /// A face seen at a grazing angle is drawn in triangles thinner on
   /// screen than the margin an edge must run inside a face by: such a
   /// triangle in front still hides an edge crossing its middle (the far
@@ -32127,6 +32586,7 @@ mod painter_order_tests {
       &crossing,
       ((5.0, -1.0), (5.0, 1.0)),
       margin,
+      0.0,
       &toward,
     ));
     let along_rim = [p(0.0, 0.0, 0.0), p(10.0, 0.1, 0.0)];
@@ -32136,6 +32596,7 @@ mod painter_order_tests {
       &along_rim,
       ((0.0, 0.0), (10.0, 0.1)),
       margin,
+      0.0,
       &toward,
     ));
     // An edge in front of the face is not hidden by it.
@@ -32146,6 +32607,7 @@ mod painter_order_tests {
       &in_front,
       ((5.0, -1.0), (5.0, 1.0)),
       margin,
+      0.0,
       &toward,
     ));
   }
@@ -32891,5 +33353,65 @@ mod surface_patch_tests {
       &tris.iter().map(|&(a, b, c)| [a, b, c]).collect::<Vec<_>>(),
     );
     assert_ne!(alone, whole[..alone.len()]);
+  }
+}
+
+#[cfg(test)]
+mod tube_tessellation_tests {
+  use super::*;
+
+  /// The distance from `p` to the nearest point of the polyline `pts`.
+  fn distance_to_polyline(p: Point3D, pts: &[Point3D]) -> f64 {
+    pts
+      .windows(2)
+      .map(|w| {
+        let d = [w[1].x - w[0].x, w[1].y - w[0].y, w[1].z - w[0].z];
+        let rel = [p.x - w[0].x, p.y - w[0].y, p.z - w[0].z];
+        let t = (v_dot(rel, d) / v_dot(d, d)).clamp(0.0, 1.0);
+        v_len([rel[0] - t * d[0], rel[1] - t * d[1], rel[2] - t * d[2]])
+      })
+      .fold(f64::INFINITY, f64::min)
+  }
+
+  /// Every vertex of an open tube swept through sharp bends keeps the
+  /// tube's radius from the curve: the rings along a straight run used to
+  /// stay tilted into the mitre plane of the bend before it, pinching the
+  /// whole run to `r cos(θ/2)`.
+  #[test]
+  fn swept_tube_keeps_its_radius_along_runs_after_a_bend() {
+    let p = |x: f64, y: f64, z: f64| Point3D { x, y, z };
+    let r = 0.25;
+    for pts in [
+      vec![p(0., 0., 0.), p(4., 0., 0.), p(4., 4., 0.)],
+      vec![
+        p(1., 0., 0.),
+        p(1., 0., -5.),
+        p(5., 0., -5.),
+        p(5., 0., -2.),
+      ],
+      vec![p(0., 0., 0.), p(2., 0., 0.), p(3., 1., 0.), p(3., 1., 3.)],
+    ] {
+      let radii = vec![r; pts.len()];
+      let detail = TubeDetail {
+        rings: 60,
+        cap_rings: 6,
+        sides: 24,
+      };
+      let tris =
+        tessellate_tube(&pts, &radii, (TubeCaps::Open, TubeCaps::Open), detail);
+      assert!(!tris.is_empty());
+      for (a, b, c) in tris {
+        for q in [a, b, c] {
+          let d = distance_to_polyline(q, &pts);
+          assert!(
+            d > r * 0.999,
+            "vertex ({}, {}, {}) only {d} from the curve",
+            q.x,
+            q.y,
+            q.z
+          );
+        }
+      }
+    }
   }
 }

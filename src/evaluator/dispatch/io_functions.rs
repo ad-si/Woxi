@@ -9139,6 +9139,35 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
       );
       expr_to_svg(&call1("TraditionalForm", styled))
     }
+    // `Style[DisplayForm[boxes], directives…]` around a box grid (one in a
+    // `GraphicsRow` cell, set in the text face) styles the boxes it shows,
+    // so it is `DisplayForm[StyleBox[boxes, directives…]]`: a grid cannot
+    // be set as the one line of styled text other boxes become.
+    Expr::FunctionCall { name, args }
+      if name == "Style"
+        && args.len() >= 2
+        && matches!(&args[0], Expr::FunctionCall { name: form, args: fargs }
+        if crate::functions::graphics::is_box_display_wrapper(form, fargs)
+          && crate::functions::math_ast::numeric_utils::expr_contains_head(
+            &fargs[0], "GridBox",
+          )) =>
+    {
+      let Expr::FunctionCall {
+        name: form,
+        args: fargs,
+      } = &args[0]
+      else {
+        unreachable!("guarded by the match arm")
+      };
+      let boxes = crate::functions::graphics::box_display_content(form, fargs);
+      let styled = call(
+        "StyleBox",
+        std::iter::once(boxes)
+          .chain(args[1..].iter().cloned())
+          .collect(),
+      );
+      expr_to_svg(&call1("RawBoxes", styled))
+    }
     // `Style[Pane[content, size…], directives…]`: the pane only sizes and
     // places its content, so the directives style the content, inside the
     // pane — which keeps its width (and the wrapping of text at it).
