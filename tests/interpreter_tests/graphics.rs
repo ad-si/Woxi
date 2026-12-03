@@ -90182,6 +90182,73 @@ mod recorded_button_pauses {
   }
 }
 
+mod text_item_with_inline_boxes_in_layout {
+  use super::*;
+
+  /// A `Text[…]` layout item whose string carries inline boxes (a stacked
+  /// fraction) is laid out once, not pushed into a one-item row of itself
+  /// over and over until the stack overflows.
+  #[test]
+  fn text_item_with_inline_fraction_lays_out() {
+    for layout in ["Row", "Column"] {
+      for item in [
+        r#"Text["(\!\(\*FractionBox[\"x\", \"3\"]\))"]"#,
+        r#"Text[Style["(\!\(\*FractionBox[\"x\", \"3\"]\)) + y", 12]]"#,
+      ] {
+        let svg = interpret(&format!(
+          r#"ExportString[{layout}[{{"a", {item}}}], "SVG"]"#
+        ))
+        .unwrap();
+        assert!(svg.starts_with("<svg"), "{layout}[{item}]: {svg}");
+      }
+    }
+  }
+}
+
+mod grid_item_style_spans {
+  use super::*;
+
+  /// `ItemStyle` styles the grid's items, not its span markers: a styled
+  /// `SpanFromLeft` would stop spanning and draw as its own name.
+  #[test]
+  fn item_style_keeps_span_markers() {
+    for style in ["Bold", "{Black, Bold, Italic}", "{Red, Blue}"] {
+      let svg = interpret(&format!(
+        r#"ExportString[Grid[{{{{a, SpanFromLeft}}, {{b, c}}}}, ItemStyle -> {style}], "SVG"]"#
+      ))
+      .unwrap();
+      assert!(!svg.contains("SpanFromLeft"), "ItemStyle -> {style}: {svg}");
+      assert!(svg.contains(">a</text>"), "ItemStyle -> {style}: {svg}");
+    }
+  }
+}
+
+mod column_bold_text_width {
+  use super::*;
+
+  fn svg_width(svg: &str) -> f64 {
+    let rest = svg.split_once("width=\"").unwrap().1;
+    rest.split_once('"').unwrap().0.parse().unwrap()
+  }
+
+  /// A bold text item sets wider glyphs, so its `Column` is wider than the
+  /// same column in the regular weight and does not clip the line's ends.
+  #[test]
+  fn bold_item_widens_column() {
+    let width = |weight: &str| {
+      svg_width(
+        &interpret(&format!(
+          r#"ExportString[Column[{{Style["A rather long line of label text.", 12, "Label"{weight}]}}], "SVG"]"#
+        ))
+        .unwrap(),
+      )
+    };
+    let regular = width("");
+    let bold = width(", Bold");
+    assert!(bold > regular * 1.05, "regular {regular}, bold {bold}");
+  }
+}
+
 mod lone_axes_label_and_pane_text {
   use super::*;
 
