@@ -1682,21 +1682,13 @@ fn parse_plot_options(args: &[Expr]) -> ParsedOptions {
             opts.plot_label = Some(sl);
           }
         }
-        // AxesLabel is always the 2-element `{x, y}` (bottom, left) form.
+        // `AxesLabel -> {x, y}` (bottom, left), `{x}`, or a lone y label.
         "AxesLabel" => {
           let val = evaluate_expr_to_expr(replacement)
             .unwrap_or_else(|_| replacement.clone());
-          if let Expr::List(items) = &val
-            && !items.is_empty()
+          if let Some(pair) = crate::functions::graphics::axes_label_pair(&val)
           {
-            let x = crate::functions::graphics::axes_label_entry(&items[0])
-              .unwrap_or_default();
-            // `{xlabel}` names the x axis only.
-            let y = items
-              .get(1)
-              .and_then(crate::functions::graphics::axes_label_entry)
-              .unwrap_or_default();
-            opts.axes_label = Some((x, y));
+            opts.axes_label = Some(pair);
           }
         }
         // FrameLabel supports both `{bottom, left}` and the nested

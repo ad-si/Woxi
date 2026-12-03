@@ -19391,17 +19391,8 @@ pub(crate) fn apply_common_plot_option(
     "AxesLabel" => {
       let val = evaluate_expr_to_expr(replacement)
         .unwrap_or_else(|_| replacement.clone());
-      if let Expr::List(items) = &val
-        && !items.is_empty()
-      {
-        let x = crate::functions::graphics::axes_label_entry(&items[0])
-          .unwrap_or_default();
-        // `{xlabel}` names the x axis only.
-        let y = items
-          .get(1)
-          .and_then(crate::functions::graphics::axes_label_entry)
-          .unwrap_or_default();
-        plot_opts.axes_label = Some((x, y));
+      if let Some(pair) = crate::functions::graphics::axes_label_pair(&val) {
+        plot_opts.axes_label = Some(pair);
       }
     }
     "PlotStyle" => {

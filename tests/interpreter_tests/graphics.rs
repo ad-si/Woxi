@@ -89543,6 +89543,114 @@ mod recorded_button_pauses {
   }
 }
 
+mod lone_axes_label_and_pane_text {
+  use super::*;
+
+  /// A lone `AxesLabel -> label` (not a list) names the y axis of a 2D
+  /// plot, exactly as `AxesLabel -> {None, label}` does.
+  #[test]
+  fn plot_lone_axes_label_names_y_axis() {
+    for plot in [
+      "Plot[Sin[t], {t, -5, 5}, AxesLabel -> LABEL]",
+      "ListPlot[{1, 3, 2}, AxesLabel -> LABEL]",
+      "ListLinePlot[{1, 3, 2}, AxesLabel -> LABEL]",
+      "Graphics[Line[{{0, 0}, {1, 1}}], Axes -> True, AxesLabel -> LABEL]",
+    ] {
+      let lone = export_svg(&plot.replace("LABEL", "\"vv\""));
+      let pair = export_svg(&plot.replace("LABEL", "{None, \"vv\"}"));
+      assert!(lone.contains(">vv<"), "{plot}: {lone}");
+      assert_eq!(lone, pair, "{plot}");
+    }
+  }
+
+  /// A styled `Row` given as the lone label keeps its size and weight.
+  #[test]
+  fn plot_lone_styled_row_axes_label() {
+    let svg = export_svg(
+      "Plot[Sin[t], {t, -5, 5}, AxesLabel -> Style[Row[{y, \" = \", Sin[x]}], 15, Bold]]",
+    );
+    assert!(svg.contains("font-weight=\"bold\""), "{svg}");
+    assert!(svg.contains(" = sin("), "{svg}");
+  }
+
+  fn text_weights(svg: &str) -> Vec<String> {
+    svg
+      .split("<text")
+      .skip(1)
+      .map(|t| {
+        t.split("font-weight=\"")
+          .nth(1)
+          .and_then(|r| r.split('"').next())
+          .unwrap_or("")
+          .to_string()
+      })
+      .collect()
+  }
+
+  /// A `Pane` that breaks a bold `Text[Style[…]]` into lines keeps every
+  /// line bold.
+  #[test]
+  fn pane_broken_bold_text_stays_bold() {
+    for pane in [
+      "Pane[Text[Style[\"first line\\nsecond line\", Bold, 15]], 300]",
+      "Pane[Column[{Text[Style[\"first line\\nsecond line\", Bold, 15]]}], {300, 100}]",
+      "Pane[Text[Style[\"one two three four five six seven eight nine ten\", Bold, 15]], {120, 200}]",
+    ] {
+      let svg = export_svg(pane);
+      let weights = text_weights(&svg);
+      assert!(weights.len() >= 2, "{pane}: {svg}");
+      assert!(weights.iter().all(|w| w == "bold"), "{pane}: {svg}");
+    }
+  }
+
+  /// An inline TraditionalForm formula in pane text is measured by the
+  /// glyphs it shows, not by its box markup, so a line that fits the pane
+  /// is not broken.
+  #[test]
+  fn pane_text_with_inline_formula_is_not_broken_early() {
+    let svg = export_svg(
+      "s = ToString[TraditionalForm[Integrate[f[x], {x, 1, 3}]]]; \
+       Pane[Text[Style[\"Approximate value: \" <> s <> \" = 1.59597\", Bold, 15]], {500, 100}]",
+    );
+    assert_eq!(svg.matches("<text").count(), 1, "{svg}");
+  }
+}
+
+mod mesh_region_member_cache {
+  use super::*;
+
+  /// Repeated `RegionMember` tests on mesh regions reuse the triangles read
+  /// before, but two meshes over the same coordinates with different cells
+  /// still answer for their own cells.
+  #[test]
+  fn meshes_sharing_coordinates_keep_their_own_cells() {
+    assert_eq!(
+      interpret(
+        "c = {{0., 0.}, {1., 0.}, {0., 1.}, {1., 1.}}; \
+         a = MeshRegion[c, {Triangle[{{1, 2, 3}}]}]; \
+         b = MeshRegion[c, {Triangle[{{2, 4, 3}}]}]; \
+         {RegionMember[a, {0.9, 0.9}], RegionMember[b, {0.9, 0.9}], \
+          RegionMember[a, {0.1, 0.1}], RegionMember[b, {0.1, 0.1}], \
+          RegionMember[a, {0.9, 0.9}]}"
+      )
+      .unwrap(),
+      "{False, True, True, False, False}"
+    );
+  }
+
+  #[test]
+  fn discretized_annulus_membership() {
+    assert_eq!(
+      interpret(
+        "o = DiscretizeRegion[Annulus[{0, 0}, {1/2, 1}]]; \
+         Table[RegionMember[o, p], {p, {{0., 0.}, {0.75, 0.}, {0., -0.75}, {1.2, 0.}}}]"
+      )
+      .unwrap(),
+      "{False, True, True, False}"
+    );
+  }
+}
+
 mod traditional_form_formula_labels {
   use super::*;
 
