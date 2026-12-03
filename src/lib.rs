@@ -4861,8 +4861,8 @@ fn render_date_object_if_needed(expr: syntax::Expr) -> syntax::Expr {
   expr
 }
 
-/// The picture a notebook shows for an `Image` (or, in visual mode, a
-/// stacked `Image3D`'s flat projection): a base64 PNG wrapped in an SVG.
+/// The picture a notebook shows for an `Image` (or, in visual mode, the
+/// volume rendering of an `Image3D`): a base64 PNG wrapped in an SVG.
 /// `None` for anything else.
 fn image_display_svg(expr: &syntax::Expr) -> Option<String> {
   if let syntax::Expr::Image {
@@ -4892,10 +4892,10 @@ fn image_display_svg(expr: &syntax::Expr) -> Option<String> {
     image_display_svg(&image)
   } else if VISUAL_MODE.with(|v| *v.borrow())
     && let Some((width, height, channels, data)) =
-      functions::image_ast::image3d_stack_projection(expr)
+      functions::image_ast::image3d_rendering(expr)
   {
-    // A stacked Image3D has no volume renderer; visual hosts show the flat
-    // projection of the (clipped) stack instead of the bare expression.
+    // Visual hosts draw a volume as a perspective view of its (clipped)
+    // voxels instead of the bare expression.
     Some(functions::image_ast::image_to_html_img(
       width, height, channels, &data, None,
     ))
