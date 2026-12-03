@@ -2356,11 +2356,15 @@ mod ticks {
       if solid == "Sphere[]" {
         continue;
       }
-      // Nearly opaque facets are not widened, and outline the same solid.
-      let plain = polygon_points(&svg(&format!(
+      // Nearly opaque facets are painted opaque inside a translucent
+      // layer, widened across the cuts they share with neighbors in the
+      // same layer, and outline the same solid.
+      let plain_svg = svg(&format!(
         "Graphics3D[{{EdgeForm[], Opacity[0.999], {solid}}}, Boxed -> False]"
-      )));
-      assert!(plain.iter().all(|p| p.len() == 3), "{solid}");
+      ));
+      assert!(plain_svg.contains("<g opacity=\"0.999\">"), "{solid}");
+      let plain = polygon_points(&plain_svg);
+      assert!(plain.iter().any(|p| p.len() > 3), "{solid}");
       let extent = |polys: &[Vec<(f64, f64)>]| {
         let pts = polys.iter().flatten();
         let xs = pts.clone().map(|p| p.0);
