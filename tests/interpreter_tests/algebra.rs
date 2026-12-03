@@ -957,6 +957,38 @@ mod expand {
 mod simplify {
   use super::*;
 
+  // Arbitrary-precision input is simplified at its working precision (the
+  // lowest precision among its numbers): expanding a Bernstein-form
+  // polynomial does not lose the digits that per-coefficient error tracking
+  // would, so every coefficient keeps the input's precision.
+  #[test]
+  fn arbitrary_precision_input_keeps_working_precision() {
+    assert_eq!(
+      interpret("Simplify[3.`4 (1.`4 - 1.`4 t)^2 + 2.5`6 t]").unwrap(),
+      "3.`4. - 3.5`4.*t + 3.`4.*t^2"
+    );
+    assert_eq!(
+      interpret(
+        "Simplify[SetAccuracy[1.5 (1 - t)^2 - 3.2 (1 - t) t + 1.6 t^2, 4]]"
+      )
+      .unwrap(),
+      "1.5`4. - 6.2000000000000001776`4.*t + 6.3000000000000002664`4.*t^2"
+    );
+    // A coefficient left small by cancellation still shows all its digits.
+    assert_eq!(
+      interpret(
+        "ToString[ToString[Simplify[SetAccuracy[3.7 (1 - t)^2 + 7.2 (1 - t) t + 9.4 t^2, 4]], TraditionalForm]]"
+      )
+      .unwrap(),
+      "DisplayForm[FormBox[RowBox[{RowBox[{5.900,  , SuperscriptBox[t, 2]}], -, RowBox[{0.2000,  , t}], +, 3.700}], TraditionalForm]]"
+    );
+    // Machine-precision input stays machine precision.
+    assert_eq!(
+      interpret("Simplify[1.5 (1 - t)^2 - 3.2 (1 - t) t + 1.6 t^2]").unwrap(),
+      "1.5 - 6.2*t + 6.300000000000001*t^2"
+    );
+  }
+
   #[test]
   fn common_radicals_are_extracted_inside_quotients() {
     for (code, expected) in [
@@ -11733,14 +11765,15 @@ mod nsolve {
 
   // Unknowns pinned to exact numbers (`y == 0`) leave a univariate problem, whose
   // solutions wolframscript lists ascending by the one remaining unknown —
-  // not descending as for a general system. Regression: the two
-  // intersections of a circle with the horizontal axis came out swapped.
+  // not descending as for a general system — with the pinned unknowns'
+  // rules first. Regression: the two intersections of a circle with the
+  // horizontal axis came out swapped.
   #[test]
   fn pinned_unknowns_list_solutions_ascending_by_the_free_one() {
     assert_eq!(
       interpret("NSolve[(x - 1)^2 + (y - 1)^2 == 2 && y == 0, {x, y}]")
         .unwrap(),
-      "{{x -> 0., y -> 0.}, {x -> 2., y -> 0.}}"
+      "{{y -> 0., x -> 0.}, {y -> 0., x -> 2.}}"
     );
     assert_eq!(
       interpret(
@@ -28859,5 +28892,55 @@ mod inverse_trig_imaginary_argument {
     assert_eq!(interpret("ArcSin[(1 + I) x]").unwrap(), "ArcSin[(1 + I)*x]");
     assert_eq!(interpret("ArcSin[1 + I x]").unwrap(), "ArcSin[1 + I*x]");
     assert_eq!(interpret("ArcCos[I x]").unwrap(), "ArcCos[I*x]");
+  }
+}
+
+// A non-integer power of a base that depends on the variable is not a
+// polynomial term, even when its nominal degree is an integer: `Sqrt[1 +
+// x^2]` was counted as degree 1 with coefficient 0, so `Series` dropped it.
+// Regression for issue #3472.
+mod coefficient_list_non_polynomial {
+  use super::*;
+
+  #[test]
+  fn sqrt_of_polynomial_stays_unevaluated() {
+    for code in [
+      "CoefficientList[Sqrt[1 + x^2], x]",
+      "CoefficientList[1 + Sqrt[1 + x^2], x]",
+      "CoefficientList[Sqrt[x], x]",
+      "CoefficientList[(1 + x^4)^(1/2) + x, x]",
+    ] {
+      let result = interpret(code).unwrap();
+      assert!(
+        result.starts_with("CoefficientList["),
+        "{code} gave {result}"
+      );
+    }
+    // A power of a base free of the variable is a coefficient.
+    assert_eq!(
+      interpret("CoefficientList[(1 + x)^2 Sqrt[y], x]").unwrap(),
+      "{Sqrt[y], 2*Sqrt[y], Sqrt[y]}"
+    );
+    assert_eq!(
+      interpret("CoefficientList[Sin[x] x^2 + 3^x, x]").unwrap(),
+      "{3^x, 0, Sin[x]}"
+    );
+  }
+
+  #[test]
+  fn series_keeps_square_root() {
+    assert_eq!(
+      interpret("Normal[Series[Sqrt[x^2 + 1]/(1 + x), {x, 0, 3}]]").unwrap(),
+      "1 - x + (3*x^2)/2 - (3*x^3)/2"
+    );
+    assert_eq!(
+      interpret("SeriesCoefficient[Sqrt[x^2 + 1]/(1 + x), {x, 0, 2}]").unwrap(),
+      "3/2"
+    );
+    assert_eq!(
+      interpret("Normal[Series[x/(x^2 + 1) + Sqrt[x^2 + 3], {x, 0, 4}]]")
+        .unwrap(),
+      "Sqrt[3] + x + x^2/(2*Sqrt[3]) - x^3 - x^4/(24*Sqrt[3])"
+    );
   }
 }

@@ -2419,14 +2419,68 @@ fn reevaluate_simplified(
 ) -> Result<Expr, InterpreterError> {
   let evaluate =
     |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e).unwrap_or(e);
+  let working = args.first().and_then(working_precision);
   let result = simplify(args)?;
   let evaluated = evaluate(result.clone());
   if crate::syntax::expr_to_string(&evaluated)
     == crate::syntax::expr_to_string(&result)
   {
-    return Ok(result);
+    return Ok(at_working_precision(result, working));
   }
   let mut again = args.to_vec();
   again[0] = evaluated;
-  Ok(evaluate(simplify(&again)?))
+  Ok(at_working_precision(evaluate(simplify(&again)?), working))
+}
+
+/// The precision `Simplify` works at for an expression whose numbers are all
+/// arbitrary-precision: the lowest precision among them. `None` when the
+/// expression has no arbitrary-precision number or has a machine number,
+/// which makes the whole computation machine precision.
+fn working_precision(expr: &Expr) -> Option<f64> {
+  fn walk(expr: &Expr, min: &mut Option<f64>) -> bool {
+    match expr {
+      Expr::Real(_) => false,
+      // `0``a` carries an accuracy, not a precision.
+      Expr::BigFloat(digits, p) => {
+        if digits
+          .trim_start_matches('-')
+          .chars()
+          .any(|c| c.is_ascii_digit() && c != '0')
+        {
+          *min = Some(min.map_or(*p, |m| m.min(*p)));
+        }
+        true
+      }
+      _ => crate::syntax::expr_children(expr)
+        .into_iter()
+        .all(|child| walk(child, min)),
+    }
+  }
+  let mut min = None;
+  if walk(expr, &mut min) { min } else { None }
+}
+
+/// `Simplify` of arbitrary-precision input computes at the working precision
+/// rather than tracking each coefficient's error: rearranging the terms
+/// (expanding `a (1 - t)^2 + b (1 - t) t`) does not lose digits, so a
+/// coefficient left small by cancellation still shows as many digits as the
+/// input had (`5.845 t^2 - 0.1455 t + 3.711`, not `-0.15 t`).
+fn at_working_precision(expr: Expr, working: Option<f64>) -> Expr {
+  let Some(precision) = working else {
+    return expr;
+  };
+  fn set(expr: &Expr, precision: f64) -> Expr {
+    match expr {
+      Expr::BigFloat(digits, p)
+        if digits
+          .trim_start_matches('-')
+          .chars()
+          .any(|c| c.is_ascii_digit() && c != '0') =>
+      {
+        Expr::BigFloat(digits.clone(), precision)
+      }
+      _ => crate::syntax::map_children(expr, &|child| set(child, precision)),
+    }
+  }
+  set(&expr, precision)
 }

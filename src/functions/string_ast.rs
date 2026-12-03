@@ -6225,11 +6225,38 @@ fn resolve_form_wrappers(expr: &Expr) -> Expr {
       "TeXForm" => Expr::Identifier(expr_to_tex(&args[0])),
       "CForm" => Expr::Identifier(expr_to_c(&args[0])),
       "FortranForm" => Expr::Identifier(expr_to_fortran(&args[0])),
-      _ => expr.clone(),
+      _ => resolve_nested_string_forms(expr),
     },
     Expr::List(items) => {
       Expr::List(items.iter().map(resolve_form_wrappers).collect())
     }
+    _ => resolve_nested_string_forms(expr),
+  }
+}
+
+/// Fill in every `StringForm` nested inside `expr` (as an element of a list
+/// or an argument of a call), as OutputForm does when it formats the
+/// enclosing expression: `ToString[{StringForm["(``, ``)", 1, 2], x}]` is
+/// "{(1, 2), x}", not the raw `StringForm[…]` call.
+fn resolve_nested_string_forms(expr: &Expr) -> Expr {
+  match expr {
+    Expr::FunctionCall { name, args }
+      if name == "StringForm"
+        && let Some(Expr::String(template)) = args.first() =>
+    {
+      let render = |e: &Expr| -> String {
+        match to_string_ast(std::slice::from_ref(e)) {
+          Ok(Expr::String(ref s)) => s.clone(),
+          Ok(other) => expr_to_output(&other),
+          Err(_) => expr_to_output(e),
+        }
+      };
+      Expr::Raw(format_string_form_with(template, &args[1..], render))
+    }
+    Expr::FunctionCall { name, args } => Expr::FunctionCall {
+      name: name.clone(),
+      args: args.iter().map(resolve_form_wrappers).collect(),
+    },
     _ => expr.clone(),
   }
 }

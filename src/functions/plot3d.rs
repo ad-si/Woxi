@@ -315,6 +315,10 @@ pub(crate) struct TriangleTexture {
   /// colors are multiplied by it, so the scene lighting shades a textured
   /// face just as it shades a plain one.
   pub shade: (u8, u8, u8),
+  /// The `perspective_factor` at each corner. Corners at different depths
+  /// stretch the texture non-linearly over the screen, so the triangle is
+  /// then drawn as smaller pieces, each placed by its own affine map.
+  pub perspective: [f64; 3],
 }
 
 /// Largest scene `painter_order` refines: candidate pairs come from a sweep
@@ -800,6 +804,7 @@ fn line_draw_bounds(
   // line along a face's edge (a mesh line on a surface) must still be
   // drawn after it.
   let margin = 0.002 * (hi.0 - lo.0).max(hi.1 - lo.1);
+  let scene_extent = scene_extent(verts);
   // How far inside the triangle a point lies on screen (negative outside).
   let depth_inside = |t: &[(f64, f64); 3], (x, y): (f64, f64)| {
     let side = |a: (f64, f64), b: (f64, f64)| {
@@ -915,7 +920,7 @@ fn line_draw_bounds(
             .fold(0.0, f64::max);
           let d = v_dot(n, [m.x - v[0].x, m.y - v[0].y, m.z - v[0].z]);
           // Whether the face lies clearly in front of the sample.
-          let in_front = d < -1e-2 * size.max(1e-300);
+          let in_front = d < -in_front_tolerance(size, scene_extent);
           // A face beside an outline edge cannot hide it there, yet its
           // fill is widened by a hairline (see
           // `widen_across_internal_cuts`) that would nibble at the edge's
@@ -1003,6 +1008,7 @@ fn line_draw_bounds(
                 seg,
                 (pa, pb),
                 margin,
+                scene_extent,
                 &toward_viewer,
               ) {
                 first_front = k;
@@ -1018,6 +1024,36 @@ fn line_draw_bounds(
     .collect()
 }
 
+/// The diagonal of the bounding box of the faces `verts`.
+fn scene_extent(verts: &[[Point3D; 3]]) -> f64 {
+  let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
+  for p in verts.iter().flatten() {
+    for (i, c) in [p.x, p.y, p.z].into_iter().enumerate() {
+      lo[i] = lo[i].min(c);
+      hi[i] = hi[i].max(c);
+    }
+  }
+  let extent = v_len([hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]]);
+  if extent.is_finite() { extent } else { 0.0 }
+}
+
+/// How far a face of longest edge `size` must lie in front of a point of a
+/// line to count as clearly in front of it. A line on a curved surface lies
+/// a little off the planes of the facets it runs across, by a small
+/// fraction of their size. A large flat face is no such facet, so the
+/// tolerance is capped by a small fraction of the whole scene: a separate
+/// solid just behind a big polygon (a roller under a table top) must still
+/// count as behind it, or the outlines of its hidden caps are drawn over
+/// the polygon.
+fn in_front_tolerance(size: f64, scene_extent: f64) -> f64 {
+  let tol = 1e-2 * size.max(1e-300);
+  if scene_extent > 0.0 {
+    tol.min(1e-3 * scene_extent)
+  } else {
+    tol
+  }
+}
+
 /// Whether the face `v` (projected to `projected`) hides part of the edge
 /// `seg` (projected to `screen`): it lies in front of one of its ends
 /// and not behind the other, and the edge runs more than `margin` inside
@@ -1028,6 +1064,7 @@ fn face_hides_edge(
   seg: &[Point3D; 2],
   screen: ((f64, f64), (f64, f64)),
   margin: f64,
+  scene_extent: f64,
   toward_viewer: &impl Fn(Point3D) -> [f64; 3],
 ) -> bool {
   let mut n = triangle_normal(v[0], v[1], v[2]);
@@ -1047,9 +1084,10 @@ fn face_hides_edge(
   // no nearer than that plane: an end can sit on the plane, as a hidden
   // edge ending in a corner of the face in front of it does (a solid
   // packed among others, the edge running on behind the face from the
-  // corner they share).
-  let size = size.max(1e-300);
-  if d0.max(d1) > 1e-6 * size || d0.min(d1) >= -1e-2 * size {
+  // corner they share). "Clearly behind" is `in_front_tolerance`.
+  if d0.max(d1) > 1e-6 * size.max(1e-300)
+    || d0.min(d1) >= -in_front_tolerance(size, scene_extent)
+  {
     return false;
   }
   let t = projected;
@@ -2670,19 +2708,33 @@ pub(crate) fn project(p: Point3D, cam: &Camera) -> (f64, f64) {
   // Foreshortening about the point the camera looks at: a point nearer the
   // eye than that point's plane is spread out from it, a farther one drawn
   // in toward it.
-  let c = Point3D {
+  let (cx, cy) = project_orthographic(eye_center(&eye), cam);
+  let f = perspective_factor(p, cam);
+  (cx + (sx - cx) * f, cy + (sy - cy) * f)
+}
+
+fn eye_center(eye: &Perspective) -> Point3D {
+  Point3D {
     x: eye.center[0],
     y: eye.center[1],
     z: eye.center[2],
+  }
+}
+
+/// How much `project` enlarges the scene around `p`: the eye's distance
+/// to the point it looks at over its distance to `p`'s plane (`1` for an
+/// orthographic camera). It is the reciprocal of the depth a perspective
+/// divides by, so values interpolate linearly across the screen.
+pub(crate) fn perspective_factor(p: Point3D, cam: &Camera) -> f64 {
+  let Some(eye) = cam.perspective else {
+    return 1.0;
   };
-  let (cx, cy) = project_orthographic(c, cam);
-  let toward = -(depth(p, cam) - depth(c, cam));
+  let toward = -(depth(p, cam) - depth(eye_center(&eye), cam));
   let gap = eye.distance - toward;
   if gap <= eye.distance * 1e-6 {
-    return (sx, sy);
+    return 1.0;
   }
-  let f = eye.distance / gap;
-  (cx + (sx - cx) * f, cy + (sy - cy) * f)
+  eye.distance / gap
 }
 
 fn project_orthographic(p: Point3D, cam: &Camera) -> (f64, f64) {
@@ -5670,6 +5722,16 @@ fn parse_axes_edge(value: &Expr) -> Option<AxesEdges> {
   Some(out)
 }
 
+/// The drawn width of a 3-D tick label at `font` points: a typeset picture
+/// (a stacked fraction) is as wide as the picture scaled to the tick font,
+/// a text label about as wide as its characters.
+fn tick_label_width_3d(label: &str, font: i32) -> f64 {
+  crate::functions::graphics::axes_label_picture_size(label).map_or_else(
+    || markup_char_count(label) as f64 * f64::from(font) * 0.45,
+    |(w, _)| w * f64::from(font) / crate::functions::plot_padding::TICK_FONT,
+  )
+}
+
 fn parse_ticks_3d(value: &Expr) -> [Option<TickList3D>; 3] {
   let mut out: [Option<TickList3D>; 3] = [None, None, None];
   // `Ticks -> False` draws no ticks, like `None`.
@@ -5688,14 +5750,26 @@ fn parse_ticks_3d(value: &Expr) -> [Option<TickList3D>; 3] {
           .filter_map(|item| match item {
             Expr::List(pair) => {
               let at = pair.first().and_then(try_eval_to_f64)?;
-              // `{x, ""}` is a tick mark without a label.
+              // `{x, ""}` is a tick mark without a label. A quotient
+              // label (`{1/3, 1/3}`) is set in TraditionalForm, its
+              // numerator stacked over its denominator.
               let label = match pair.get(1) {
                 Some(Expr::String(s)) if s.is_empty() => Some(String::new()),
-                other => other.and_then(|l| axis_label_markup(l, None)),
+                Some(l) => crate::functions::graphics::fraction_label_svg(
+                  l,
+                  crate::functions::plot_padding::TICK_FONT,
+                )
+                .or_else(|| axis_label_markup(l, None)),
+                None => None,
               };
               Some((at, label))
             }
-            other => try_eval_to_f64(other).map(|at| (at, None)),
+            // A bare position is labeled with the position expression as
+            // written — `1/3` as a stacked fraction, `Pi/2` as π over 2 —
+            // just as on a 2-D axis.
+            other => try_eval_to_f64(other).map(|at| {
+              (at, Some(crate::functions::plot::bare_tick_label(other, at)))
+            }),
           })
           .collect(),
       ),
@@ -6252,12 +6326,10 @@ fn draw_axes_on_box_with_ticks(
         // their near end, see the tick labels below), measured at the
         // tick labels' own font size; below a horizontal one it is their
         // offset plus the line height.
-        let tick_chars = axis_ticks(ai, val_min, val_max)
+        let tick_w = axis_ticks(ai, val_min, val_max)
           .iter()
-          .map(|(_, label)| markup_char_count(label))
-          .max()
-          .unwrap_or(1) as f64;
-        let tick_w = tick_chars * f64::from(tick_font_size) * 0.45;
+          .map(|(_, label)| tick_label_width_3d(label, tick_font_size))
+          .fold(f64::from(tick_font_size) * 0.45, f64::max);
         let half_h = font_size as f64 * 0.5;
         // A label string holding newlines (`"rate\n(units)"`) is set as
         // a block of lines centered on its anchor.
@@ -6420,9 +6492,52 @@ fn draw_axes_on_box_with_ticks(
         } else {
           ("middle", TICK_LABEL_OFFSET)
         };
+        let (lx, ly) = (tx + ux * reach, ty + uy * reach);
+        // A typeset label (a stacked fraction) is a picture placed with
+        // the same anchoring as the text labels. Above or below the axis
+        // it is moved out by however much taller than a line of text it
+        // is, so its near edge keeps the text labels' clearance.
+        let ax = match anchor {
+          "end" => 1.0,
+          "start" => 0.0,
+          _ => 0.5,
+        };
+        let picture_shift = if anchor == "middle" {
+          crate::functions::graphics::axes_label_picture_size(&label).map_or(
+            0.0,
+            |(_, h)| {
+              let font = f64::from(tick_font_size);
+              (h * font / crate::functions::plot_padding::TICK_FONT - font)
+                .max(0.0)
+                / 2.0
+            },
+          )
+        } else {
+          0.0
+        };
+        let (lx, ly) = (lx + ux * picture_shift, ly + uy * picture_shift);
+        if let Some(picture) = crate::functions::plot::tick_label_picture_svg(
+          &label,
+          (lx, ly),
+          (ax, 0.5),
+          f64::from(tick_font_size),
+          tick_color,
+        ) {
+          svg.push_str(&picture);
+          if let Some((w, h)) =
+            crate::functions::graphics::axes_label_picture_size(&label)
+          {
+            let k = f64::from(tick_font_size)
+              / crate::functions::plot_padding::TICK_FONT;
+            let (w, h) = (w * k, h * k);
+            extent.add(lx - ax * w, ly - h / 2.0);
+            extent.add(lx + (1.0 - ax) * w, ly + h / 2.0);
+          }
+          continue;
+        }
         svg.push_str(&format!(
                     "<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"{}\" fill=\"{}\" text-anchor=\"{}\" dominant-baseline=\"middle\"{}>{}</text>\n",
-                    tx + ux * reach, ty + uy * reach, tick_font_size, tick_color, anchor,
+                    lx, ly, tick_font_size, tick_color, anchor,
                     font_face_attrs(look.tick_faces[ai]), label
                 ));
         extent.add_text(
@@ -9918,10 +10033,13 @@ fn apply_3d_directive(expr: &Expr, style: &mut StyleState3D) -> bool {
   // side turned away from the viewer its own color.
   if let Expr::FunctionCall { name, args } = expr
     && name == "FaceForm"
-    && !args.is_empty()
   {
-    // `FaceForm[None]` draws no faces at all, only their edges.
-    if matches!(&args[0], Expr::Identifier(n) if n == "None") {
+    // `FaceForm[None]` and the bare `FaceForm[]` draw no faces at all,
+    // only their edges.
+    if args
+      .first()
+      .is_none_or(|a| matches!(a, Expr::Identifier(n) if n == "None"))
+    {
       style.faces = false;
       return true;
     }
@@ -10898,12 +11016,130 @@ fn fan_texture(
     image: image.clone(),
     uv,
     shade: (255, 255, 255),
+    perspective: [1.0; 3],
   })
 }
 
 /// Emit a triangle filled with its texture: the image clipped to the
 /// triangle and placed by the affine map from texture space to the screen.
 fn emit_textured_triangle(
+  svg: &mut String,
+  tex: &TriangleTexture,
+  corners: [(f64, f64); 3],
+  opacity: f64,
+  ids: &mut Vec<(*const image::RgbImage, String)>,
+) -> bool {
+  let pieces = perspective_pieces(tex, corners);
+  if pieces.len() == 1 {
+    return emit_affine_textured_triangle(svg, tex, corners, opacity, ids);
+  }
+  // The pieces are painted opaque, overlapping a little so no seam shows
+  // between them; a translucent triangle then fades them together, as one
+  // group clipped to its exact outline.
+  let translucent = opacity < 1.0;
+  if translucent {
+    let clip = format!("texp{}", svg.len());
+    svg.push_str(&format!(
+      "<clipPath id=\"{clip}\"><polygon points=\"{:.1},{:.1} {:.1},{:.1} {:.1},{:.1}\"/></clipPath>\n<g clip-path=\"url(#{clip})\" opacity=\"{opacity}\">\n",
+      corners[0].0,
+      corners[0].1,
+      corners[1].0,
+      corners[1].1,
+      corners[2].0,
+      corners[2].1
+    ));
+  }
+  let mut drawn = true;
+  for (piece_corners, uv) in pieces {
+    let piece = TriangleTexture {
+      uv,
+      perspective: [1.0; 3],
+      ..tex.clone()
+    };
+    drawn &=
+      emit_affine_textured_triangle(svg, &piece, piece_corners, 1.0, ids);
+  }
+  if translucent {
+    svg.push_str("</g>\n");
+  }
+  drawn
+}
+
+/// Largest screen distance (in pixels) the texture of a perspective view
+/// may stray from its exact place in the pieces `perspective_pieces` cuts.
+const TEXTURE_PERSPECTIVE_TOLERANCE: f64 = 0.25;
+
+/// The triangle `corners` cut into a grid of smaller triangles, each with
+/// the perspective-correct texture coordinates of its corners: across a
+/// triangle whose corners are at different depths the texture follows
+/// the depth, not the screen, so one affine map would bend the image
+/// along the shared edge of two triangles of a face. A triangle at one
+/// depth (or in an orthographic view) stays whole.
+fn perspective_pieces(
+  tex: &TriangleTexture,
+  corners: [(f64, f64); 3],
+) -> Vec<([(f64, f64); 3], [(f64, f64); 3])> {
+  let w = tex.perspective;
+  let (lo, hi) = w
+    .iter()
+    .fold((f64::INFINITY, 0.0_f64), |(a, b), &v| (a.min(v), b.max(v)));
+  let size = (0..3)
+    .map(|k| {
+      let (a, b) = (corners[k], corners[(k + 1) % 3]);
+      (a.0 - b.0).hypot(a.1 - b.1)
+    })
+    .fold(0.0_f64, f64::max);
+  // The affine map of a side of length `L` whose ends differ in depth by
+  // the ratio `r` is off by about `L (r - 1) / 4` at its middle, and
+  // cutting it into `n` pieces divides that by about `n²`.
+  let n = if lo > 0.0 && lo.is_finite() && hi.is_finite() && size.is_finite() {
+    let error = size * (hi / lo - 1.0) / 4.0;
+    ((error / TEXTURE_PERSPECTIVE_TOLERANCE).sqrt().ceil() as usize)
+      .clamp(1, 16)
+  } else {
+    1
+  };
+  if n == 1 {
+    return vec![(corners, tex.uv)];
+  }
+  // The point at barycentric weights `(i, j, n - i - j) / n` on screen,
+  // with its texture coordinate interpolated in the perspective-divided
+  // space where it is linear.
+  let at = |i: usize, j: usize| {
+    let b = [i as f64, j as f64, (n - i - j) as f64].map(|v| v / n as f64);
+    let point = (
+      b[0] * corners[0].0 + b[1] * corners[1].0 + b[2] * corners[2].0,
+      b[0] * corners[0].1 + b[1] * corners[1].1 + b[2] * corners[2].1,
+    );
+    let weights = [b[0] * w[0], b[1] * w[1], b[2] * w[2]];
+    let total: f64 = weights.iter().sum();
+    let uv = (0..3).fold((0.0, 0.0), |(u, v), k| {
+      (
+        u + weights[k] * tex.uv[k].0 / total,
+        v + weights[k] * tex.uv[k].1 / total,
+      )
+    });
+    (point, uv)
+  };
+  let mut pieces = Vec::with_capacity(n * n);
+  let mut push = |a: ((f64, f64), (f64, f64)),
+                  b: ((f64, f64), (f64, f64)),
+                  c: ((f64, f64), (f64, f64))| {
+    pieces.push(([a.0, b.0, c.0], [a.1, b.1, c.1]));
+  };
+  for i in 0..n {
+    for j in 0..n - i {
+      push(at(i, j), at(i + 1, j), at(i, j + 1));
+      if i + j + 1 < n {
+        push(at(i + 1, j), at(i + 1, j + 1), at(i, j + 1));
+      }
+    }
+  }
+  pieces
+}
+
+/// Emit a triangle filled with its texture placed by one affine map.
+fn emit_affine_textured_triangle(
   svg: &mut String,
   tex: &TriangleTexture,
   corners: [(f64, f64); 3],
@@ -13274,6 +13510,41 @@ fn collect_3d_primitives_styled(
             outlined: false,
             group: None,
           });
+        }
+        // `BezierCurve[{p1, …}, opts…]` (or a list of such point lists)
+        // draws the composite Bezier curve of its control points, cubic
+        // unless `SplineDegree` says otherwise.
+        "BezierCurve" if !args.is_empty() => {
+          let degree = crate::functions::graphics::spline_degree_from_args(
+            &args[1..],
+            usize::MAX,
+          );
+          let pts_expr =
+            evaluate_expr_to_expr(&args[0]).unwrap_or_else(|_| args[0].clone());
+          let segments: Vec<Vec<Point3D>> =
+            crate::functions::graphics::bezier_curve_lists(
+              &pts_expr,
+              parse_point3d_list,
+            )
+            .into_iter()
+            .filter(|pts| pts.len() >= 2)
+            .map(|pts| {
+              let arrays: Vec<[f64; 3]> =
+                pts.iter().map(|p| [p.x, p.y, p.z]).collect();
+              crate::functions::graphics::sample_composite_bezier_n(
+                &arrays, degree,
+              )
+              .into_iter()
+              .map(|[x, y, z]| Point3D { x, y, z })
+              .collect()
+            })
+            .collect();
+          if !segments.is_empty() {
+            prims.push(Primitive3D::Line3D {
+              segments,
+              style: style.clone(),
+            });
+          }
         }
         // `BSplineCurve[{p1, …}, opts…]` draws the spline its control
         // points define. (`Tube[BSplineCurve[…], r]` thickens the same
@@ -18749,6 +19020,8 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
               &scene,
             )
             .0;
+            t.perspective =
+              [v0, v1, v2].map(|v| perspective_factor(v, &camera));
             t
           },
         ),
@@ -31614,6 +31887,44 @@ mod area_geometry_debug_tests {
 }
 
 #[cfg(test)]
+mod perspective_texture_tests {
+  use super::*;
+
+  fn texture(perspective: [f64; 3]) -> TriangleTexture {
+    TriangleTexture {
+      image: std::sync::Arc::new(image::RgbImage::new(2, 2)),
+      uv: [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)],
+      shade: (255, 255, 255),
+      perspective,
+    }
+  }
+
+  const CORNERS: [(f64, f64); 3] = [(0.0, 0.0), (300.0, 0.0), (0.0, 300.0)];
+
+  #[test]
+  fn triangle_at_one_depth_stays_whole() {
+    let pieces = perspective_pieces(&texture([1.5; 3]), CORNERS);
+    assert_eq!(pieces, vec![(CORNERS, texture([1.0; 3]).uv)]);
+  }
+
+  // The screen midpoint of a side whose first corner is drawn twice as
+  // large (so is half as deep) shows the texture a third of the way along
+  // the side, not half of it.
+  #[test]
+  fn texture_coordinates_follow_the_depth() {
+    let pieces = perspective_pieces(&texture([2.0, 1.0, 1.0]), CORNERS);
+    assert!(pieces.len() > 2, "{}", pieces.len());
+    let (u, v) = pieces
+      .iter()
+      .flat_map(|(corners, uv)| corners.iter().zip(uv))
+      .find(|(c, _)| (c.0 - 150.0).abs() < 1e-9 && c.1.abs() < 1e-9)
+      .map(|(_, uv)| *uv)
+      .expect("a piece corner at the middle of the first side");
+    assert!((u - 1.0 / 3.0).abs() < 1e-12 && v.abs() < 1e-12, "{u} {v}");
+  }
+}
+
+#[cfg(test)]
 mod cuboid_rotation_tests {
   use super::*;
 
@@ -32306,6 +32617,22 @@ mod painter_order_tests {
     );
   }
 
+  /// A facet's tolerance for counting as in front of a line follows its
+  /// size, but a face large next to the whole scene is capped by the
+  /// scene's extent: a solid just behind a wide polygon is behind it.
+  #[test]
+  fn in_front_tolerance_is_capped_by_the_scene() {
+    let p = |x: f64, y: f64, z: f64| Point3D { x, y, z };
+    let verts = [[p(0.0, 0.0, 0.0), p(3.0, 0.0, 0.0), p(3.0, 4.0, 0.0)]];
+    assert!((scene_extent(&verts) - 5.0).abs() < 1e-12);
+    // A small facet keeps 1% of its size.
+    assert!((in_front_tolerance(0.1, 5.0) - 1e-3).abs() < 1e-15);
+    // A face as large as the scene is capped at 0.1% of it.
+    assert!((in_front_tolerance(5.0, 5.0) - 5e-3).abs() < 1e-15);
+    // Without a scene extent the size alone decides.
+    assert!((in_front_tolerance(5.0, 0.0) - 5e-2).abs() < 1e-15);
+  }
+
   /// A face seen at a grazing angle is drawn in triangles thinner on
   /// screen than the margin an edge must run inside a face by: such a
   /// triangle in front still hides an edge crossing its middle (the far
@@ -32325,6 +32652,7 @@ mod painter_order_tests {
       &crossing,
       ((5.0, -1.0), (5.0, 1.0)),
       margin,
+      0.0,
       &toward,
     ));
     let along_rim = [p(0.0, 0.0, 0.0), p(10.0, 0.1, 0.0)];
@@ -32334,6 +32662,7 @@ mod painter_order_tests {
       &along_rim,
       ((0.0, 0.0), (10.0, 0.1)),
       margin,
+      0.0,
       &toward,
     ));
     // An edge in front of the face is not hidden by it.
@@ -32344,6 +32673,7 @@ mod painter_order_tests {
       &in_front,
       ((5.0, -1.0), (5.0, 1.0)),
       margin,
+      0.0,
       &toward,
     ));
   }

@@ -10750,6 +10750,42 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
     );
   }
 
+  /// A readout of a Bernstein-form polynomial rounded with `SetAccuracy` and
+  /// expanded by `Simplify` under a locator-driven graphic keeps every
+  /// coefficient at the working precision, integer powers and subtracted
+  /// terms: `5.900 t² - 0.2000 t + 3.700`, not `5.90 t^2.000 + -0.20 t`.
+  #[test]
+  fn manipulate_set_accuracy_polynomial_readout() {
+    let expr = woxi::interpret_to_expr(
+      r#"Manipulate[Module[{c = Norm /@ Differences[q]},
+        Column[{
+          Graphics[{Line[q], Point[q]}, PlotRange -> {{-3, 3}, {-2, 2}}],
+          Text@Row[{"rate: ", TraditionalForm[Simplify[SetAccuracy[
+            c[[1]] (1 - s)^2 + 2 c[[2]] (1 - s) s + c[[3]] s^2, 4]]]}]},
+          Alignment -> Center]],
+        {{q, {{-2, 0}, {-0.8, 1.6}, {1.1, 1.6}, {2.9, -0.8}}}, {-3, -2}, {3, 2},
+          Locator}]"#,
+    )
+    .expect("parse Manipulate expr");
+    let state =
+      manipulate::ManipulateState::from_expr(&expr).expect("build widget");
+    assert_eq!(state.error, None);
+    let svg = state.check_render().unwrap().graphics.unwrap();
+    let texts: Vec<&str> = svg
+      .split('>')
+      .filter_map(|chunk| chunk.split('<').next())
+      .map(str::trim)
+      .filter(|t| !t.is_empty())
+      .collect();
+    let readout = texts.join(" ");
+    // Every coefficient shows four significant digits, the one left small
+    // by cancellation included, and the exponent stays an exact `2`.
+    assert!(
+      readout.contains("rate: 1.200 s 2 - 0.2000 s + 2.000"),
+      "{readout}"
+    );
+  }
+
   /// A heading `Text@Row[{…, TraditionalForm[x (1 - x/a) Cot[α]]}]` reads in
   /// conventional notation (`cot(α)`, an in-line `x/a`), not as the
   /// OutputForm source `x*(1 - x/a)*Cot[α]`.

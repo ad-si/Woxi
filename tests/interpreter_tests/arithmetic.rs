@@ -8695,6 +8695,39 @@ mod cases {
     );
   }
 
+  /// A product held unevaluated inside another product (`Times[2 Pi, f,
+  /// t]` under `HoldForm`) is bracketed as a factor, `(2 π) f t`, as
+  /// Wolfram sets it — also in a quotient's numerator, which keeps it as
+  /// one factor: `((2 π) x)/k`. A held negation (`-x y`) stays
+  /// unbracketed, and a flat product is unchanged.
+  #[test]
+  fn held_inner_product_factor_is_parenthesized() {
+    assert_case(
+      r#"ToBoxes[HoldForm[Times[Times[a, b], c]]]"#,
+      r#"TagBox[RowBox[{RowBox[{(, RowBox[{a,  , b}], )}],  , c}], HoldForm]"#,
+    );
+    assert_case(
+      r#"ToBoxes[HoldForm[Times[2 Pi, f, t]]]"#,
+      r#"TagBox[RowBox[{RowBox[{(, RowBox[{2,  , π}], )}],  , f,  , t}], HoldForm]"#,
+    );
+    assert_case(
+      r#"ToBoxes[HoldForm[Times[2 Pi, x]/k]]"#,
+      r#"TagBox[FractionBox[RowBox[{RowBox[{(, RowBox[{2,  , π}], )}],  , x}], k], HoldForm]"#,
+    );
+    assert_case(
+      r#"ToBoxes[HoldForm[a - Times[2 Pi, x]/k]]"#,
+      r#"TagBox[RowBox[{a, -, FractionBox[RowBox[{RowBox[{(, RowBox[{2,  , π}], )}],  , x}], k]}], HoldForm]"#,
+    );
+    assert_case(
+      r#"ToBoxes[HoldForm[-x y]]"#,
+      r#"TagBox[RowBox[{RowBox[{-, x}],  , y}], HoldForm]"#,
+    );
+    assert_case(
+      r#"ToBoxes[HoldForm[a b c]]"#,
+      r#"TagBox[RowBox[{a,  , b,  , c}], HoldForm]"#,
+    );
+  }
+
   /// An indexed variable `Subscript[k, 1]` is ordered among a product's
   /// factors as its base symbol `k` is: ahead of later symbols and of
   /// function applications (`k₁ x`, `k₂ sin(k₁ x + ϕ)`), while a held
@@ -11474,6 +11507,20 @@ mod power_overflow {
 mod set_precision {
   use woxi::interpret;
 
+  // Like N, SetPrecision leaves an exact rational exponent of a symbolic
+  // power exact, at any precision.
+  #[test]
+  fn keeps_exact_exponents() {
+    assert_eq!(
+      interpret("SetPrecision[x^2 - 1/y + Sqrt[z], 10]").unwrap(),
+      "x^2 - 1.`10./y + Sqrt[z]"
+    );
+    assert_eq!(
+      interpret("SetPrecision[x^3 + 2 x, MachinePrecision]").unwrap(),
+      "2.*x + x^3"
+    );
+  }
+
   // Infinite precision is the exact value: a machine real's binary value
   // (LorenzAttractor runs NDSolve on SetPrecision[eqns, Infinity])
   #[test]
@@ -11774,6 +11821,21 @@ mod arbitrary_precision_transcendentals {
 
 mod set_accuracy {
   use woxi::interpret;
+
+  // Like N, SetAccuracy leaves an exact rational exponent of a symbolic power
+  // exact, so the result is still a polynomial in its variables; only a
+  // non-rational exponent is numericized.
+  #[test]
+  fn keeps_exact_exponents() {
+    assert_eq!(
+      interpret("SetAccuracy[x^2 + 3 y^(1/2) - 2/z, 4]").unwrap(),
+      "x^2 + 3.`4.477121254719663*Sqrt[y] - 2.`4.301029995663981/z"
+    );
+    assert_eq!(
+      interpret("SetAccuracy[x^Pi, 4]").unwrap(),
+      "x^3.1415926535897932385`4.497149872694134"
+    );
+  }
 
   // SetAccuracy[x, a] gives x at precision a + Log10[|x|]. An integer power of
   // ten makes the precision tag exact: 100 -> precision 3 + 2 = 5.
