@@ -57256,7 +57256,7 @@ mod manipulate {
       "{}",
       spec.body_code
     );
-    assert!(spec.body_wrapper == BodyWrapper::Dynamic);
+    assert_eq!(spec.body_wrapper, BodyWrapper::Dynamic);
 
     let expr = interpret_to_expr(
       "Manipulate[DynamicModule[{q}, q = 2 a; Dynamic[q = q + 1; q]], \
@@ -57265,7 +57265,7 @@ mod manipulate {
     .unwrap();
     let spec = extract_manipulate_spec(&expr).expect("a Manipulate spec");
     assert!(spec.body_code.starts_with("If["), "{}", spec.body_code);
-    assert!(spec.body_wrapper == BodyWrapper::Plain);
+    assert_eq!(spec.body_wrapper, BodyWrapper::Plain);
   }
 
   // A list-valued `FrameLabel` labels the edges of the content area: the
