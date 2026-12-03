@@ -19167,6 +19167,40 @@ mod plot3d {
   mod plot_options {
     use super::*;
 
+    /// `RegionFunction :> f` cuts a contour plot like `RegionFunction -> f`.
+    /// Regression: only `->` options were read, so the contours of a disk
+    /// written with `:>` ran on into the corners of the square.
+    #[test]
+    fn contour_plot_reads_rule_delayed_options() {
+      let plot = |region: &str| {
+        export_svg(&format!(
+          "ContourPlot[x^2 - y^2, {{x, -1, 1}}, {{y, -1, 1}}, \
+           {region}, ContourShading -> None, Mesh -> 3]"
+        ))
+      };
+      let delayed = plot("RegionFunction :> (#1^2 + #2^2 <= 1 &)");
+      assert_eq!(delayed, plot("RegionFunction -> (#1^2 + #2^2 <= 1 &)"));
+      assert_ne!(delayed, plot("PlotLabel -> None"));
+    }
+
+    /// Of an option given twice, the first setting applies, as in Wolfram.
+    /// Regression: a contour plot took the last one.
+    #[test]
+    fn contour_plot_takes_the_first_of_a_repeated_option() {
+      let plot = |styles: &str| {
+        export_svg(&format!(
+          "ContourPlot[x^2 - y^2, {{x, -1, 1}}, {{y, -1, 1}}, \
+           RegionFunction -> (#1^2 + #2^2 <= 1 &), {styles}]"
+        ))
+      };
+      let red = plot("BoundaryStyle -> Red");
+      assert_eq!(
+        plot("BoundaryStyle -> Red, Contours -> 4, BoundaryStyle -> Black"),
+        plot("BoundaryStyle -> Red, Contours -> 4")
+      );
+      assert_ne!(red, plot("BoundaryStyle -> Black"));
+    }
+
     /// The first `points="…"` attribute of an SVG: the frame's left edge
     /// of a framed `Plot`.
     fn first_polyline(svg: &str) -> &str {
