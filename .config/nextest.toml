@@ -204,6 +204,14 @@ slow-timeout = { period = "60s", terminate-after = 1 }
 filter = 'test(/example_data::example_data_tests/)'
 slow-timeout = { period = "120s", terminate-after = 1 }
 
+# `plot3d_over_an_eigenfunction_of_a_discretized_region` solves an
+# `NDEigensystem` on a discretized annulus before sampling the eigenfunction
+# for `Plot3D`: ~12-15s standalone, past the default 20s timeout under full
+# parallel load on CI. Give it a wider window.
+[[profile.default.overrides]]
+filter = 'test(plot3d_over_an_eigenfunction_of_a_discretized_region)'
+slow-timeout = { period = "60s", terminate-after = 1 }
+
 # The remaining (non-`#[ignore]`d) RosettaCode script snapshots run a few
 # seconds in debug builds; under full parallel load they can brush past the
 # default 20s timeout. Give them a safety ceiling. The genuinely heavy

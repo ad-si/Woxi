@@ -1350,16 +1350,28 @@ pub fn parametric_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       CurveSrc::Whole(_) => None,
     };
+    // The components are compiled once for the whole curve, unless an
+    // `EvaluationMonitor` (which may reassign what they read) runs between
+    // samples.
+    let samplers = pair.filter(|_| monitor.is_none()).map(|(fx, fy)| {
+      (
+        crate::functions::plot::PointSampler::new(fx, &var_name),
+        crate::functions::plot::PointSampler::new(fy, &var_name),
+      )
+    });
+    let component_at = |f: &Expr, which: usize, t: f64| match &samplers {
+      Some((sx, sy)) => [sx, sy][which].at(t),
+      None => evaluate_at_point(f, &var_name, t),
+    };
     // Each sample yields one coordinate pair, or one pair per curve when
     // the whole body is sampled (e.g. `ReIm[{c1, c2, c3}]`).
     let sample_at = |t: f64| match (pair, curve) {
-      (Some((fx, fy)), _) => match (
-        evaluate_at_point(fx, &var_name, t),
-        evaluate_at_point(fy, &var_name, t),
-      ) {
-        (Some(x), Some(y)) => Some(vec![(x, y)]),
-        _ => None,
-      },
+      (Some((fx, fy)), _) => {
+        match (component_at(fx, 0, t), component_at(fy, 1, t)) {
+          (Some(x), Some(y)) => Some(vec![(x, y)]),
+          _ => None,
+        }
+      }
       (None, CurveSrc::Whole(b)) => sample_whole_rows(b, &var_name, t),
       (None, CurveSrc::Pair(..)) => None,
     };
