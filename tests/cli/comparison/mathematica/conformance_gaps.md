@@ -6250,6 +6250,13 @@ all draw it 0.90–0.91× as large as the bare sphere circle fills the picture,
 so Woxi widens the sphere-framed view by 1.1 there. Whether that margin is
 proportional or a fixed band of about 18 px (as an automatic padding would
 be) can't be told from snapshots of one size; unverified with wolframscript.
+As for `Graphics3D`, a `Manipulate` frame sphere-frames a surface plot by
+default only when its picture has a fixed width and height
+(`ImageSize -> {w, h}`); a plot given no height keeps the fit to its
+projected box. A Demonstration's snapshot of an unboxed `ParametricPlot3D`
+of three linked rings at the default size, pinned to a 32 × 32 × 16
+`PlotRange` and seen from `ViewPoint -> {0, 0, 1}`, draws them across about
+71 % of the picture (outline fit: 69 %, sphere framing: 38 %).
 
 A `Manipulate` frame's *default* sphere framing of a surface with an
 automatic range (`PlotRange -> All` included) uses the sphere that just

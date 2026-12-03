@@ -11174,11 +11174,25 @@ fn plot_option_value(options: &[Expr], name: &str) -> Option<Expr> {
 /// `Graphics3D` is: under `SphericalRegion -> True`, and by default inside a
 /// `Manipulate` frame (so the picture keeps its size while a control moves
 /// the contents), unless `SphericalRegion -> False` turns it off.
+///
+/// As for `Graphics3D` in a `Manipulate` frame, the default sphere framing
+/// needs a picture of fixed width and height (`ImageSize -> {w, h}`): a
+/// plot given no height keeps the fit to its projected box. Wolfram's
+/// snapshot of a Demonstration's unboxed `ParametricPlot3D` of three linked
+/// rings at the default size, pinned to a 32 × 32 × 16 `PlotRange` and seen
+/// from `ViewPoint -> {0, 0, 1}`, draws them across about 71 % of the
+/// picture, as the outline fit does (sphere framing drew them at 38 %).
 fn plot_spherical_region(options: &[Expr]) -> bool {
   match plot_option_value(options, "SphericalRegion").as_ref() {
     Some(Expr::Identifier(v)) if v == "True" => true,
     Some(Expr::Identifier(v)) if v == "False" => false,
-    _ => crate::in_manipulate_frame(),
+    _ => {
+      crate::in_manipulate_frame()
+        && matches!(
+          plot_option_value(options, "ImageSize").as_ref(),
+          Some(Expr::List(items)) if items.len() == 2
+        )
+    }
   }
 }
 
