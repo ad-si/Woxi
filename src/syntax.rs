@@ -157,6 +157,7 @@ pub enum Expr {
 
 /// Raw plot data stored alongside pre-rendered SVG so that `Show` can
 /// merge multiple plots and re-render them together via plotters.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone)]
 pub struct PlotSource {
   pub series: Vec<PlotSeriesData>,

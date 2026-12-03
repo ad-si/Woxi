@@ -568,9 +568,10 @@ pub fn nsolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// (`circle && y == 0` for `{x, y}`) is a univariate problem once those
 /// constants are substituted, and wolframscript lists its solutions the way
 /// it lists the roots of one polynomial: ascending by the remaining
-/// unknown (real part, then imaginary part). Without this, the descending
-/// order of general multi-variable systems swapped the two intersections of
-/// a circle with the horizontal axis.
+/// unknown (real part, then imaginary part), each with the pinned unknowns'
+/// rules first. Without this, the descending order of general
+/// multi-variable systems swapped the two intersections of a circle with
+/// the horizontal axis.
 fn order_by_single_unpinned_variable(args: &[Expr], solved: Expr) -> Expr {
   let (Some(eqns), Some(Expr::List(vars)), Expr::List(sols)) =
     (args.first(), args.get(1), &solved)
@@ -659,7 +660,28 @@ fn order_by_single_unpinned_variable(args: &[Expr], solved: Expr) -> Expr {
       .unwrap_or(std::cmp::Ordering::Equal)
       .then(a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
   });
-  Expr::List(keyed.into_iter().map(|(_, s)| s).collect())
+  // The pinned unknowns are solved first, so their rules lead each
+  // solution: `{y -> 0., x -> 2.}` for `{x, y}` with `y == 0`.
+  let rank = |r: &Expr| match r {
+    Expr::Rule { pattern, .. } => match pattern.as_ref() {
+      Expr::Identifier(v) if v == free_var => 1,
+      _ => 0,
+    },
+    _ => 0,
+  };
+  Expr::List(
+    keyed
+      .into_iter()
+      .map(|(_, s)| match &s {
+        Expr::List(rules) => {
+          let mut rules: Vec<Expr> = rules.iter().cloned().collect();
+          rules.sort_by_key(rank);
+          Expr::List(rules.into())
+        }
+        _ => s,
+      })
+      .collect(),
+  )
 }
 
 /// A system with machine coefficients whose solution touches a curve (a

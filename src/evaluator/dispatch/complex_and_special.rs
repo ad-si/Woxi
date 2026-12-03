@@ -3643,7 +3643,16 @@ fn negated_term(term: &Expr) -> Option<Expr> {
     return Some(pos);
   }
   let mut factors = Vec::new();
-  tf_flatten_times(term, &mut factors);
+  match term {
+    // A held inner product stays one factor of the negated term: `a -
+    // Times[2 Pi, x]/k` sets as `a - ((2 π) x)/k`.
+    Expr::FunctionCall { name, args }
+      if name == "Times" && args.iter().any(is_held_plain_product) =>
+    {
+      factors.extend(args.iter().cloned());
+    }
+    _ => tf_flatten_times(term, &mut factors),
+  }
   if factors.len() < 2 {
     return None;
   }
@@ -3804,6 +3813,42 @@ fn box_infix_operand(operand: &Expr, parent: &str) -> Expr {
 
 /// Box form of `expr`, parenthesized when the expression is additive so it
 /// renders unambiguously as the base of a Power or a factor in a Times product.
+/// Whether `expr` is a held product of plain factors — `Times[2, Pi]` kept
+/// unevaluated inside another `Times`, as `HoldForm[Times[2 Pi, f, t]]`
+/// builds it. Set as a factor of a product it is bracketed, `(2 π) f t`,
+/// so the display reads back as the same tree, as Wolfram's does. A
+/// negation (`Times[-1, x]`, the held `-x y`) or a quotient (`Times[a,
+/// Power[b, -1]]`, a stacked fraction) sets unbracketed as it is.
+fn is_held_plain_product(expr: &Expr) -> bool {
+  // A held `2 Pi` written inside `Times[…]` is still an operator node.
+  let canonical = canonical_operator_call(expr);
+  let Expr::FunctionCall { name, args } = &canonical else {
+    return false;
+  };
+  name == "Times"
+    && args.len() >= 2
+    && positive_of_negative_number(&args[0]).is_none()
+    && !args.iter().any(|a| match a {
+      Expr::FunctionCall { name, .. } if name == "Rational" => true,
+      Expr::FunctionCall { name, args }
+        if name == "Power" && args.len() == 2 =>
+      {
+        positive_of_negative_number(&args[1]).is_some()
+      }
+      _ => false,
+    })
+}
+
+/// A factor of a product as it is set there: a sum, a negative term or a
+/// held inner product (see [`is_held_plain_product`]) in parentheses.
+fn box_product_factor(expr: &Expr) -> Expr {
+  if is_held_plain_product(expr) {
+    paren_box(expr_to_box_form(expr))
+  } else {
+    box_with_paren_if_needed(expr)
+  }
+}
+
 fn box_with_paren_if_needed(expr: &Expr) -> Expr {
   let boxed = expr_to_box_form(expr);
   if needs_paren_in_product(expr) {
@@ -5316,6 +5361,44 @@ pub fn expr_to_box_form(expr: &Expr) -> Expr {
           return row_box(parts);
         }
       }
+      // A quotient with a held inner product among its factors
+      // (`Times[2 Pi, x]/k`) keeps that product as one bracketed factor of
+      // its numerator, `((2 π) x)/k`: the factors are split at this level
+      // only, where `extract_num_den` would flatten the inner product away.
+      if args.iter().any(is_held_plain_product) {
+        let mut numerators = Vec::new();
+        let mut denominators = Vec::new();
+        for arg in args {
+          match &canonical_operator_call(arg) {
+            Expr::FunctionCall { name, args: power }
+              if name == "Power"
+                && power.len() == 2
+                && let Some(exp) = positive_of_negative_number(&power[1]) =>
+            {
+              denominators.push(if matches!(exp, Expr::Integer(1)) {
+                power[0].clone()
+              } else {
+                unevaluated("Power", &[power[0].clone(), exp])
+              });
+            }
+            _ => numerators.push(arg.clone()),
+          }
+        }
+        if !denominators.is_empty() {
+          let group = |mut parts: Vec<Expr>| match parts.len() {
+            0 => Expr::Integer(1),
+            1 => parts.pop().unwrap(),
+            _ => unevaluated("Times", &parts),
+          };
+          return call(
+            "FractionBox",
+            vec![
+              expr_to_box_form(&group(numerators)),
+              expr_to_box_form(&group(denominators)),
+            ],
+          );
+        }
+      }
       let (num, den) =
         crate::functions::polynomial_ast::together::extract_num_den(expr);
       if !matches!(&den, Expr::Integer(1)) {
@@ -5366,7 +5449,7 @@ pub fn expr_to_box_form(expr: &Expr) -> Expr {
         if i > 0 {
           parts.push(str_expr(" "));
         }
-        parts.push(box_with_paren_if_needed(arg));
+        parts.push(box_product_factor(arg));
       }
       row_box(parts)
     }
@@ -17422,8 +17505,8 @@ fn try_polynomial(vals: &[(i128, i128)], var_name: &str) -> Option<Expr> {
 /// ArcLength[curve, {t, a, b}] — arc length of a curve parameterized by `t`.
 ///   • parametric: curve = {f1(t), …, fk(t)} → ∫ Sqrt[Σ fi'(t)²] dt
 ///   • scalar: curve = f(t) (the graph {t, f(t)}) → ∫ Sqrt[1 + f'(t)²] dt
-/// over the range [a, b]. Leaves the call unevaluated if Woxi's Integrate
-/// cannot close the resulting integral.
+/// over the range [a, b]. Returns the unevaluated arc-length integral if
+/// Woxi's Integrate cannot close it.
 fn compute_arc_length_curve(
   curve: &Expr,
   iter: &Expr,
@@ -17518,14 +17601,9 @@ fn compute_arc_length_curve(
   }
   let integrand = call("Simplify", vec![make_sqrt(sum_of_squares), range]);
   let integral = call("Integrate", vec![integrand, iter.clone()]);
-  let result = evaluate_expr_to_expr(&integral)?;
-  if !matches!(&result, Expr::FunctionCall { name, .. } if name == "Integrate")
-  {
-    return Ok(result);
-  }
-  // Otherwise keep ArcLength unevaluated rather than leaking an
-  // Integrate[...] expression.
-  unevaluated()
+  // Without a closed form, wolframscript answers with the arc-length
+  // integral itself: `Integrate[Sqrt[1 + 9*t^4*Cos[t^3]^2], {t, 0, 1}]`.
+  evaluate_expr_to_expr(&integral)
 }
 
 /// The measure of the region a map `{x1[t1, …, tk], …, xn[…]}` (n ≥ k)
