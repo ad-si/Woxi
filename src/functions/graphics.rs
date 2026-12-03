@@ -23938,6 +23938,16 @@ impl BoxLayout {
           .sum::<f64>()
           * font_size
       }
+      // Times sets capitals and bars wider than the scaled Arial estimate
+      // (an `M` is 0.89 em), so it is measured by its own advances, or the
+      // last glyph of a long run is clipped.
+      Some(ff) if ff.to_ascii_lowercase().contains("times") => {
+        s.chars()
+          .filter(|c| !zero_width(c))
+          .map(crate::functions::plot_padding::times_width_em)
+          .sum::<f64>()
+          * font_size
+      }
       Some(ff) => {
         s.chars()
           .filter(|c| !zero_width(c))
@@ -24036,13 +24046,18 @@ thread_local! {
 
 /// Run `f` with [`BOX_INLINE_TEXT_MATH`] set, restoring it after.
 pub(crate) fn with_inline_text_math<R>(f: impl FnOnce() -> R) -> R {
+  with_inline_text_math_set(true, f)
+}
+
+/// Run `f` with [`BOX_INLINE_TEXT_MATH`] set to `on`, restoring it after.
+fn with_inline_text_math_set<R>(on: bool, f: impl FnOnce() -> R) -> R {
   struct Restore(bool);
   impl Drop for Restore {
     fn drop(&mut self) {
       BOX_INLINE_TEXT_MATH.with(|c| c.set(self.0));
     }
   }
-  let _restore = Restore(BOX_INLINE_TEXT_MATH.with(|c| c.replace(true)));
+  let _restore = Restore(BOX_INLINE_TEXT_MATH.with(|c| c.replace(on)));
   f()
 }
 
@@ -37860,13 +37875,15 @@ fn traditional_inline_box_content_svg(
 ) -> Option<String> {
   // A plain string holding inline `\!\(\*…\)` box notation is typeset the
   // same way: `"\!\(\*FractionBox[\(a\), \(b\)]\)"` is a fraction, not its
-  // linear `a/b` reading, which loses the grouping of nested fractions.
-  if let Expr::String(s) = content {
+  // linear `a/b` reading, which loses the grouping of nested fractions. So
+  // is such a string under a form wrapper (`TraditionalForm["…"]`), where
+  // the symbols its box code spells with one letter are set in italics.
+  if let Some((s, traditional)) = string_in_form(content) {
     if !has_stacked_inline_box(s) {
       return None;
     }
     let boxes = inline_box_string_to_box_expr(s)?;
-    let layout = layout_string_boxes(&boxes, size);
+    let layout = layout_inline_box_string(&boxes, size, traditional);
     if layout.width <= 0.0 || layout.height <= 0.0 {
       return None;
     }
@@ -37878,7 +37895,13 @@ fn traditional_inline_box_content_svg(
   // A `Row[{…}]` cell with a quotient in it (`Row[{2 a b/(a + b), S}]`, a
   // Demonstration's formula readout) is typeset 2-D, the fraction stacked,
   // rather than printed as the one-line `2 a b/(a + b)S` text.
-  if name == "Row" && !args.is_empty() {
+  // A `TraditionalForm` string of stacked box code in it is a formula of
+  // its own (see [`layout_inline_box_string`]), which the row renderer
+  // typesets.
+  if name == "Row"
+    && !args.is_empty()
+    && !contains_stacked_traditional_string(content)
+  {
     let boxes =
       crate::evaluator::dispatch::complex_and_special::expr_to_box_form_traditional(
         content,
@@ -48661,6 +48684,101 @@ fn inline_fraction_string_svg_at(
   inline_box_svg_where(expr, default_size, box_has_fraction_or_frame)
 }
 
+/// The string `expr` shows, bare or under a `TraditionalForm`/`StandardForm`
+/// wrapper (`TraditionalForm["\!\(\*FractionBox[…]\)"]`), and whether that
+/// wrapper is `TraditionalForm`: the symbols its inline box code spells
+/// with one letter are then math variables, set in italics.
+fn string_in_form(expr: &Expr) -> Option<(&str, bool)> {
+  match expr {
+    Expr::String(s) => Some((s, false)),
+    Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "TraditionalForm" | "StandardForm") =>
+    {
+      match args.as_slice() {
+        [Expr::String(s)] => Some((s, name == "TraditionalForm")),
+        _ => None,
+      }
+    }
+    _ => None,
+  }
+}
+
+/// The layout of the `boxes` a string's inline `\!\(\*…\)` notation spells,
+/// at `size`. Bare, the string is running text with math in it, set at the
+/// script level of its surroundings with its letters upright (see
+/// [`layout_string_boxes`]). Under `TraditionalForm` it is a formula
+/// of its own: its outermost fraction is set at full size whatever text or
+/// grid it sits in, and the symbols its box code spells with one letter are
+/// math variables, set in italics.
+fn layout_inline_box_string(
+  boxes: &Expr,
+  size: f64,
+  traditional: bool,
+) -> BoxLayout {
+  if !traditional {
+    return layout_string_boxes(boxes, size);
+  }
+  let boxes = box_text_runs_tokenized(boxes);
+  with_inline_text_math_set(false, || {
+    with_box_script_level(0, size, || {
+      with_single_letter_italics(|| layout_box(&boxes, size))
+    })
+  })
+}
+
+/// `boxes` with each plain text run of linear box code (`\(a\ |MA| + b\)`
+/// reads as the one run `a |MA| + b`) split into its symbols (a letter
+/// followed by letters and digits) and numbers, with the text between them
+/// kept as it is spaced. Only then is a symbol spelt with one letter a box
+/// of its own, which `TraditionalForm` sets in italics. Quoted strings are
+/// literal text and stay whole.
+fn box_text_runs_tokenized(boxes: &Expr) -> Expr {
+  match boxes {
+    Expr::String(s) if !s.starts_with('"') => {
+      let chars: Vec<char> = s.chars().collect();
+      let mut tokens: Vec<Expr> = Vec::new();
+      let mut i = 0;
+      while i < chars.len() {
+        let start = i;
+        let c = chars[i];
+        i += 1;
+        if c.is_alphabetic() {
+          while i < chars.len() && chars[i].is_alphanumeric() {
+            i += 1;
+          }
+        } else if c.is_ascii_digit() {
+          while i < chars.len()
+            && (chars[i].is_ascii_digit() || chars[i] == '.')
+          {
+            i += 1;
+          }
+        } else {
+          while i < chars.len()
+            && !chars[i].is_alphabetic()
+            && !chars[i].is_ascii_digit()
+          {
+            i += 1;
+          }
+        }
+        tokens.push(Expr::String(chars[start..i].iter().collect()));
+      }
+      if tokens.len() <= 1 {
+        boxes.clone()
+      } else {
+        call1("RowBox", Expr::List(tokens.into()))
+      }
+    }
+    Expr::FunctionCall { name, args } => Expr::FunctionCall {
+      name: name.clone(),
+      args: args.iter().map(box_text_runs_tokenized).collect(),
+    },
+    Expr::List(items) => {
+      Expr::List(items.iter().map(box_text_runs_tokenized).collect())
+    }
+    other => other.clone(),
+  }
+}
+
 /// Whether a box tree holds a fraction or a frame, either of which needs the
 /// box layout (a framed box to have its frame drawn).
 fn box_has_fraction_or_frame(boxes: &Expr) -> bool {
@@ -48713,22 +48831,29 @@ fn inline_box_svg_where(
   default_size: f64,
   needs_layout: fn(&Expr) -> bool,
 ) -> Option<String> {
-  let (content, size, color) = match expr {
+  let (content, size, color, family) = match expr {
     Expr::FunctionCall { name, .. } if is_style_wrapper(name) => {
       let style = extract_cell_style(expr);
       (
         style.content,
         style.font_size.unwrap_or(default_size),
         style.color,
+        style.font_family,
       )
     }
-    other => (other, default_size, None),
+    other => (other, default_size, None, None),
   };
   // The boxes are spelled either as inline `\!\(\*…\)` notation in a
   // string or as a box tree shown through `DisplayForm`/`RawBoxes`
   // (`DisplayForm[FractionBox[1, 2]]`).
+  // A form wrapper around such a string (`TraditionalForm["\!\(\*
+  // FractionBox[…]\)"]`) typesets the same boxes.
+  let mut traditional = false;
   let boxes = match content {
-    Expr::String(text) => inline_box_string_to_box_expr(text)?,
+    _ if let Some((text, form_traditional)) = string_in_form(content) => {
+      traditional = form_traditional;
+      inline_box_string_to_box_expr(text)?
+    }
     Expr::FunctionCall { name, args } if is_box_display_wrapper(name, args) => {
       box_display_content(name, args)
     }
@@ -48738,10 +48863,20 @@ fn inline_box_svg_where(
     return None;
   }
   let boxes = crate::strip_number_precision_markers(&boxes);
-  let layout = if matches!(content, Expr::String(_)) {
-    layout_string_boxes(&boxes, size)
-  } else {
-    layout_box(&boxes, size)
+  // `Style[…, FontFamily -> "Times"]` sets the numerator, denominator and
+  // scripts in that face too, like the text beside them.
+  // Without one, the face the surroundings set (a plot label's) holds.
+  let from_string = string_in_form(content).is_some();
+  let lay = || {
+    if from_string {
+      layout_inline_box_string(&boxes, size, traditional)
+    } else {
+      layout_box(&boxes, size)
+    }
+  };
+  let layout = match family.as_deref() {
+    Some(family) => with_box_font_family(Some(family), lay),
+    None => lay(),
   };
   if layout.width <= 0.0 || layout.height <= 0.0 {
     return None;
@@ -81350,5 +81485,81 @@ mod stacked_label_script_tests {
     );
     let lone = format!("x{} y{}", sub("1"), sup("2"));
     assert_eq!(stack_adjacent_marked_scripts(&lone), lone);
+  }
+}
+
+#[cfg(test)]
+mod traditional_form_inline_box_string_tests {
+  use super::*;
+
+  /// The plain text runs of linear box code split into symbols and
+  /// numbers, the text between them kept whole as it is spaced; quoted
+  /// literal text stays one string.
+  #[test]
+  fn text_runs_split_into_symbols_and_numbers() {
+    let show = |e: &Expr| crate::syntax::expr_to_string(e);
+    let row = |items: &[&str]| {
+      call1(
+        "RowBox",
+        Expr::List(items.iter().map(|t| str_expr(t)).collect()),
+      )
+    };
+    assert_eq!(
+      show(&box_text_runs_tokenized(&str_expr("a |MA| + b2 x"))),
+      show(&row(&["a", " |", "MA", "| + ", "b2", " ", "x"]))
+    );
+    assert_eq!(
+      show(&box_text_runs_tokenized(&str_expr("2.5 s"))),
+      show(&row(&["2.5", " ", "s"]))
+    );
+    // One token stays as it is, and so does a quoted literal.
+    assert_eq!(
+      show(&box_text_runs_tokenized(&str_expr("MA"))),
+      show(&str_expr("MA"))
+    );
+    assert_eq!(
+      show(&box_text_runs_tokenized(&str_expr("\"a b\""))),
+      show(&str_expr("\"a b\""))
+    );
+    // Runs inside boxes are split too.
+    assert_eq!(
+      show(&box_text_runs_tokenized(&call(
+        "FractionBox",
+        vec![str_expr("a b"), str_expr("2")]
+      ))),
+      show(&call(
+        "FractionBox",
+        vec![row(&["a", " ", "b"]), str_expr("2")]
+      ))
+    );
+  }
+
+  /// In a typeset (not exported) cell, `TraditionalForm` sets the symbols
+  /// its fraction box code spells with one letter in italics, while a
+  /// symbol of several letters (`MA`) stays upright.
+  #[test]
+  fn traditional_form_fraction_string_italicizes_single_letters() {
+    let cell = call(
+      "Style",
+      vec![
+        call1(
+          "TraditionalForm",
+          str_expr("\\!\\(\\*FractionBox[\\(a\\ MA\\), \\(2\\ s\\)]\\)"),
+        ),
+        Expr::Real(16.0),
+      ],
+    );
+    let svg = traditional_inline_box_cell_svg(&cell).expect("a stacked cell");
+    assert!(svg.contains("font-style=\"italic\""), "{svg}");
+    assert!(svg.contains(">MA<"), "{svg}");
+    assert!(!svg.contains("italic\">MA"), "{svg}");
+  }
+
+  #[test]
+  fn times_advances() {
+    use crate::functions::plot_padding::times_width_em;
+    assert_eq!(times_width_em('M'), 0.889);
+    assert_eq!(times_width_em('|'), 0.2);
+    assert_eq!(times_width_em(' '), 0.25);
   }
 }

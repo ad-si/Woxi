@@ -4551,6 +4551,107 @@ mod graphics {
       assert!(!svg.contains("italic\">value"), "{svg}");
     }
 
+    /// Regression: a `TraditionalForm` string of inline fraction box code
+    /// flattened to its linear `a/2 s` reading once a `Style` wrapped it
+    /// (as `Text` does with its text face), alone, as a `Row` item or as a
+    /// `Grid` cell. It stacks like the bare `TraditionalForm["…"]`.
+    #[test]
+    fn styled_traditional_form_fraction_string_stacks() {
+      let s = "\"\\!\\(\\*FractionBox[\\(a\\), \\(2\\ s\\)]\\)\"";
+      for code in [
+        format!("Style[TraditionalForm[{s}], Red]"),
+        format!("Style[TraditionalForm[{s}], 20]"),
+        format!("Row[{{Style[TraditionalForm[{s}], Red], 1}}]"),
+        format!("Grid[{{{{Style[TraditionalForm[{s}], Red], 1}}}}]"),
+        format!(
+          "Style[Row[{{TraditionalForm[{s}], \"+\"}}], FontFamily -> \"Times\"]"
+        ),
+        format!(
+          "Text[Grid[{{{{Row[{{TraditionalForm[{s}], \" + \", r}}]}}}}]]"
+        ),
+      ] {
+        let svg = export_svg(&code);
+        assert!(svg.contains("<line"), "{code}: {svg}");
+        assert!(
+          svg.contains(">2 s<") || svg.contains(">s<"),
+          "{code}: {svg}"
+        );
+        assert!(!svg.contains("a/2"), "{code}: {svg}");
+      }
+      // The color of the `Style` paints the stacked fraction.
+      let svg = export_svg(&format!("Style[TraditionalForm[{s}], Red]"));
+      assert!(svg.contains("fill=\"rgb(255,0,0)\""), "{svg}");
+      // So does its face: the numerator is set in Times, like the "+".
+      let svg = export_svg(&format!(
+        "Style[Row[{{TraditionalForm[{s}], \"+\"}}], FontFamily -> \"Times\"]"
+      ));
+      assert!(
+        svg.contains("font-family=\"Times, serif\" font-size=\"14.0\""),
+        "{svg}"
+      );
+    }
+
+    /// A `TraditionalForm` string of fraction box code is a formula of its
+    /// own: inside `Text` (whose running-text math is set a script level
+    /// down) it still stacks at full size, while a bare string there is
+    /// running text and keeps the reduced size.
+    #[test]
+    fn traditional_form_fraction_string_in_text_is_full_size() {
+      let s = "\"\\!\\(\\*FractionBox[\\(a\\), \\(2\\ s\\)]\\)\"";
+      let svg = export_svg(&format!(
+        "Text[Grid[{{{{Row[{{TraditionalForm[{s}], \" + \", r}}]}}}}]]"
+      ));
+      assert!(
+        svg.contains(
+          "font-size=\"14.0\" stroke=\"none\" xml:space=\"preserve\">a<"
+        ),
+        "{svg}"
+      );
+      let svg =
+        export_svg(&format!("Text[Grid[{{{{Row[{{{s}, \" + \", r}}]}}}}]]"));
+      assert!(
+        svg.contains(
+          "font-size=\"10.5\" stroke=\"none\" xml:space=\"preserve\">a<"
+        ),
+        "{svg}"
+      );
+    }
+
+    /// Regression: a `Row` cell of a `Grid` holding a bare string of
+    /// fraction box code was set as one line of text (`a/2 s + r`).
+    #[test]
+    fn grid_row_cell_with_fraction_string_stacks() {
+      let s = "\"\\!\\(\\*FractionBox[\\(a\\), \\(2\\ s\\)]\\)\"";
+      for code in [
+        format!("Grid[{{{{Row[{{{s}, \" + \", r}}], 1}}}}]"),
+        format!("Text[Grid[{{{{Row[{{{s}, \" + \", r}}]}}}}]]"),
+      ] {
+        let svg = export_svg(&code);
+        assert!(svg.contains("<line"), "{code}: {svg}");
+        assert!(!svg.contains("a/2"), "{code}: {svg}");
+      }
+    }
+
+    /// Box text set in Times is measured by Times' own advances: a run of
+    /// wide capitals (`M` is 0.889 em) gets a fraction bar as long as the
+    /// run, rather than the narrower scaled-Arial estimate that clipped the
+    /// run's last glyph.
+    #[test]
+    fn times_box_text_measured_by_times_advances() {
+      let svg = export_svg(
+        "Style[TraditionalForm[\"\\!\\(\\*FractionBox[\\(MMMM\\), \\(2\\)]\\)\"], \
+         FontFamily -> \"Times\", 20]",
+      );
+      let x2: f64 = svg
+        .split("<line x1=\"0\"")
+        .nth(1)
+        .and_then(|rest| rest.split("x2=\"").nth(1))
+        .and_then(|rest| rest.split('"').next())
+        .and_then(|v| v.parse().ok())
+        .unwrap_or_else(|| panic!("no fraction bar: {svg}"));
+      assert!(x2 >= 4.0 * 0.889 * 20.0, "bar {x2} too short: {svg}");
+    }
+
     /// A `PlotLabel` row whose inline box code stacks (a radical or a
     /// fraction) is laid out as a picture: one-letter strings in it — the
     /// text after the box code and a separate `"q"` item — stay upright
