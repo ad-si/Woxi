@@ -143,6 +143,10 @@ pub(crate) fn char_width_em(c: char) -> f64 {
     // Arrows are an em wide, the long ones (`⟶`, `⟹`, …) a third more.
     '\u{2190}'..='\u{21FF}' => 1.0,
     '\u{27F5}'..='\u{27FF}' => 1.34,
+    // The circled and squared operators (`⊕`, `⊗`, `⊙`, `⊞`) are drawn a
+    // round sign wider than a letter (0.8 em in the math faces that carry
+    // them), so the blanks around ` ⊕ ` keep it clear of its neighbors.
+    '\u{2295}'..='\u{22A1}' => 0.8,
     // East Asian wide characters (CJK ideographs, kana, Hangul syllables,
     // full-width forms) take up a whole em square.
     '\u{1100}'..='\u{115F}'
@@ -177,6 +181,16 @@ fn atkinson_lsb_em(c: char) -> f64 {
     '\u{2212}' | '\u{00D7}' => 0.055,
     _ => 0.0,
   }
+}
+
+/// Whether the embedded Atkinson Hyperlegible Next face draws `c` itself
+/// (the characters [`atkinson_width_em`] has a measured advance for); any
+/// other character falls back to a system font.
+pub(crate) fn atkinson_has_glyph(c: char) -> bool {
+  matches!(
+    c,
+    ' '..='~' | '\u{2212}' | '\u{00D7}' | '\u{2032}'..='\u{2034}' | '\u{00B7}'
+  )
 }
 
 /// Width of `c` in the face the exported SVG actually draws with.

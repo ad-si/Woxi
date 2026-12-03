@@ -7335,6 +7335,12 @@ fn is_raised_power(e: &Expr) -> bool {
   let raised = |exp: &Expr| match exp {
     Expr::Integer(k) => *k > 1,
     Expr::Identifier(_) | Expr::String(_) => true,
+    // A positive fractional exponent (`2^(1/12)`, `x^(3/2)`) is raised
+    // too; only `1/2` typesets as a square root instead.
+    Expr::FunctionCall { name, args } if name == "Rational" => matches!(
+      args.as_slice(),
+      [Expr::Integer(p), Expr::Integer(q)] if *p > 0 && !(*p == 1 && *q == 2)
+    ),
     _ => false,
   };
   match e {
@@ -11002,7 +11008,8 @@ pub(crate) fn stacked_label_picture(
     }
     _ if label_typesets_fraction(content)
       || formula_has_graphics_operand(content)
-      || label_has_large_operator_script(content) =>
+      || label_has_large_operator_script(content)
+      || label_has_vector_overscript(content) =>
     {
       Some(crate::strip_number_precision_markers(
         &crate::evaluator::dispatch::complex_and_special::expr_to_box_form(
@@ -11036,6 +11043,53 @@ pub(crate) fn stacked_label_picture(
       layout.height.ceil().max(1.0),
     )
   })
+}
+
+/// Whether a label expression sets a vector arrow over a base
+/// (`Overscript[v, "\[RightVector]"]`, `Overscript[v + w, "→"]`): the
+/// arrow is drawn stretched over the whole base by the box layout, which a
+/// combining arrow on one line of text cannot do.
+fn label_has_vector_overscript(e: &Expr) -> bool {
+  match e {
+    Expr::FunctionCall { name, args } => {
+      (name == "Overscript"
+        && args.len() == 2
+        && vector_accent_style(&args[1]).is_some())
+        || args.iter().any(label_has_vector_overscript)
+    }
+    Expr::List(items) => items.iter().any(label_has_vector_overscript),
+    _ => false,
+  }
+}
+
+/// A picture of natural size `w`×`h` turned `angle` radians
+/// counterclockwise about its center, in a picture just large enough to
+/// hold it (the turned picture's bounding box, which a `Text` offset then
+/// picks a point of, as it does for a `Rotate`d one-line label).
+pub(crate) fn rotate_inset_picture(
+  svg: String,
+  w: f64,
+  h: f64,
+  angle: f64,
+) -> (String, f64, f64) {
+  if angle == 0.0 {
+    return (svg, w, h);
+  }
+  let (c, s) = (angle.cos().abs(), angle.sin().abs());
+  let (rw, rh) = (w * c + h * s, w * s + h * c);
+  // Screen y runs down, so a counterclockwise turn is a negative SVG angle.
+  let turned = format!(
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{rw:.2}\" \
+     height=\"{rh:.2}\" viewBox=\"0 0 {rw:.2} {rh:.2}\">\
+     <g transform=\"translate({:.2},{:.2}) rotate({:.3}) \
+     translate({:.2},{:.2})\">{svg}</g></svg>",
+    rw / 2.0,
+    rh / 2.0,
+    -angle.to_degrees(),
+    -w / 2.0,
+    -h / 2.0
+  );
+  (turned, rw, rh)
 }
 
 /// A picture of natural size `w`×`h` padded so that, drawn centered on a
@@ -11977,6 +12031,8 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
       ),
       None => picture,
     };
+    // A `Rotate[…]` around the label turns the typeset picture with it.
+    let (svg, w, h) = rotate_inset_picture(svg, w, h, rotation.unwrap_or(0.0));
     let (svg, w, h) =
       align_inset_picture(svg, w, h, picture_offset.unwrap_or_default());
     prims.push(Primitive::InsetGraphic {
@@ -23892,6 +23948,32 @@ impl BoxLayout {
       w
     };
     let family_attr = svg_escape(family.as_deref().unwrap_or("monospace"));
+    // A spaced operator atom (` ⊕ `, ` ≡ `) whose sign the embedded sans
+    // face lacks is drawn by a fallback font, and the renderer shapes the
+    // blanks next to it in that font too — whose space can run twice as
+    // wide, pushing the sign off the center of its allotted width. Draw the
+    // padding as an offset instead: the leading blanks shift the sign, the
+    // trailing ones are only room (already counted in the width).
+    let trimmed = s.trim_matches(' ');
+    let (x, s) = if family.as_deref().is_some_and(is_embedded_sans_family)
+      && !trimmed.is_empty()
+      && trimmed.len() != s.len()
+      && trimmed.chars().any(|c| {
+        !zero_width(&c)
+          && !crate::functions::plot_padding::atkinson_has_glyph(c)
+      }) {
+      let lead = s.len() - s.trim_start_matches(' ').len();
+      let space = crate::functions::plot_padding::atkinson_width_em(' ')
+        * font_size
+        * if BOX_BOLD.with(std::cell::Cell::get) {
+          crate::functions::plot_padding::BOLD_WIDTH_SCALE
+        } else {
+          1.0
+        };
+      (lead as f64 * space, trimmed)
+    } else {
+      (0.0, s)
+    };
     let escaped = svg_escape(s);
     // Single Latin letters are math variables — render them italic for a
     // conventional TeX-like look. The advance width is unchanged (same font,
@@ -23913,7 +23995,12 @@ impl BoxLayout {
       // their allocated width rather than the glyph sticking to the previous
       // token. The width above already counts those spaces.
       elements: format!(
-        "<text x=\"0\" y=\"{ascent:.1}\" font-family=\"{family_attr}\" font-size=\"{font_size:.1}\" stroke=\"none\"{style_attr} xml:space=\"preserve\">{escaped}</text>"
+        "<text x=\"{}\" y=\"{ascent:.1}\" font-family=\"{family_attr}\" font-size=\"{font_size:.1}\" stroke=\"none\"{style_attr} xml:space=\"preserve\">{escaped}</text>",
+        if x == 0.0 {
+          "0".to_string()
+        } else {
+          format!("{x:.2}")
+        }
       ),
     }
   }
@@ -25023,6 +25110,52 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
              stroke-width=\"{sw:.2}\" stroke-linejoin=\"miter\"/>{}",
             x0 + hat_w / 2.0,
             x0 + hat_w,
+            base.translate((width - base.width) / 2.0, base_y)
+          );
+          return BoxLayout {
+            width,
+            height: base_y + base.height,
+            baseline: base_y + base.baseline,
+            elements,
+          };
+        }
+        // A vector arrow (`→`, or the harpoon `\[RightVector]`) stretches
+        // over the whole base, the way the FrontEnd draws v⃗ or AB⃗ — not a
+        // script-size glyph centered on it, which a fallback font sets off
+        // to one side of a narrow letter.
+        if let Some((harpoon, bold, color)) = vector_accent_style(&args[1]) {
+          let weight = if bold { 1.5 } else { 1.0 };
+          let sw = (font_size * 0.06).max(0.6) * weight;
+          let head_len = font_size * 0.25;
+          let head_h = font_size * 0.12;
+          let arrow_w = base.width.max(font_size * 0.5);
+          let width = base.width.max(arrow_w);
+          let x0 = (width - arrow_w) / 2.0;
+          let x1 = x0 + arrow_w;
+          let line_y = head_h + sw / 2.0;
+          // A harpoon has only its upper barb; an arrow has both.
+          let bottom = if harpoon {
+            line_y + sw / 2.0
+          } else {
+            line_y + head_h
+          };
+          let lower_barb = if harpoon {
+            String::new()
+          } else {
+            format!(" L {:.2} {:.2}", x1 - head_len, line_y + head_h)
+          };
+          // The top of the base's line box is blank above its letters: let
+          // the arrow sit a little into it, close over the letters.
+          let base_y = (bottom - font_size * 0.06).max(0.0);
+          let stroke =
+            color.map_or_else(|| "currentColor".to_string(), Color::to_svg_rgb);
+          let elements = format!(
+            "<path d=\"M {x0:.2} {line_y:.2} L {x1:.2} {line_y:.2} M {:.2} \
+             {:.2} L {x1:.2} {line_y:.2}{lower_barb}\" fill=\"none\" \
+             stroke=\"{stroke}\" stroke-width=\"{sw:.2}\" \
+             stroke-linejoin=\"miter\"/>{}",
+            x1 - head_len,
+            line_y - head_h,
             base.translate((width - base.width) / 2.0, base_y)
           );
           return BoxLayout {
@@ -32192,6 +32325,26 @@ fn hat_accent_style(script: &Expr) -> Option<(bool, Option<Color>)> {
   drawn_accent_style(script, is_plain_hat_accent)
 }
 
+/// Whether `script` is a vector arrow drawn stretched over its base (see
+/// [`is_plain_vector_accent`]): `Some((harpoon, bold, color))`, `harpoon`
+/// when it is `\[RightVector]`'s one-barbed `⇀` rather than a full `→`.
+fn vector_accent_style(script: &Expr) -> Option<(bool, bool, Option<Color>)> {
+  let (bold, color) = drawn_accent_style(script, is_plain_vector_accent)?;
+  Some((accent_core_text(script) == Some("\u{21C0}"), bold, color))
+}
+
+/// The accent text inside any `Style`/`StyleBox` wrappers of `script`.
+fn accent_core_text(script: &Expr) -> Option<&str> {
+  match script {
+    Expr::FunctionCall { name, args }
+      if (is_style_wrapper(name) || name == "StyleBox") && !args.is_empty() =>
+    {
+      accent_core_text(&args[0])
+    }
+    other => plain_accent_text(other),
+  }
+}
+
 /// The `(bold, color)` an accent string matching `is_plain` takes from the
 /// `Style`/`StyleBox` wrappers around it, or `None` when `script` is not
 /// such an accent.
@@ -32252,6 +32405,12 @@ fn is_plain_hat_accent(script: &Expr) -> bool {
     plain_accent_text(script),
     Some("^" | "\u{02C6}" | "\u{0302}")
   )
+}
+
+/// Whether `script` is a string drawn as a vector arrow over its base: a
+/// right arrow `→` or the harpoon `⇀` of `\[RightVector]` (v⃗).
+fn is_plain_vector_accent(script: &Expr) -> bool {
+  matches!(plain_accent_text(script), Some("\u{2192}" | "\u{21C0}"))
 }
 
 fn combining_accent(accent: &str, over: bool) -> Option<(char, bool)> {
@@ -69900,7 +70059,7 @@ fn parse_manipulate_control(
   {
     let value_items: Option<Vec<Expr>> = if bounds.len() == 1 {
       match unwrap_dynamic_choices(bounds[0]) {
-        Expr::List(vs) => Some(vs.iter().cloned().collect()),
+        Expr::List(vs) => Some(vs.iter().map(computed_choice_rule).collect()),
         other => match crate::evaluator::evaluate_expr_to_expr(other) {
           Ok(Expr::List(ref vs)) => Some(vs.iter().cloned().collect()),
           _ => None,
@@ -70705,6 +70864,30 @@ fn enumerate_range(bounds: &[&Expr]) -> Option<Vec<Expr>> {
   match crate::functions::list_helpers_ast::range_ast(&evaluated).ok()? {
     Expr::List(ref values) if !values.is_empty() => Some(values.to_vec()),
     _ => None,
+  }
+}
+
+/// A held choice-list item that computes its own `value -> label` rule (a
+/// pure function applied to the value, `(# -> TraditionalForm[#] &)[x]`,
+/// or a helper call returning the rule) is that rule, as the evaluated
+/// choice list holds it; any other item stays as written, so a value such
+/// as `Pi` or `355/113` keeps its exact form.
+fn computed_choice_rule(item: &Expr) -> Expr {
+  // A built-in's call (`Graphics[…]`, `Style[…]`) is a value or a label
+  // of its own, never a rule, and is left to the choice renderer.
+  let computes = match item {
+    Expr::CurriedCall { .. } => true,
+    Expr::FunctionCall { name, .. } => {
+      !crate::evaluator::functions::is_builtin_symbol(name)
+    }
+    _ => false,
+  };
+  if !computes {
+    return item.clone();
+  }
+  match crate::evaluator::evaluate_expr_to_expr(item) {
+    Ok(rule) if discrete_choice_rule(&rule).is_some() => rule,
+    _ => item.clone(),
   }
 }
 
@@ -76678,6 +76861,30 @@ mod manipulate_dynamic_control_list_tests {
         assert_eq!(value_labels, &["a", "b", "c"]);
         assert_eq!(*initial_index, 1);
         assert!(popup, "ControlType -> PopupMenu must render as a dropdown");
+      }
+      other => panic!("expected a Discrete control, got {other:?}"),
+    }
+  }
+
+  /// A choice written as a pure function applied to its value, making the
+  /// `value -> label` rule itself (`(# -> TraditionalForm[#] &)[2^(1/12)]`),
+  /// offers that value under that label, as the evaluated choice list holds
+  /// it — while the plain choices beside it keep their exact form.
+  #[test]
+  fn choice_that_computes_its_own_rule_is_that_rule() {
+    let s = spec(
+      "Manipulate[t, {{t, Pi}, {1, Pi, 355/113 -> \"355/113\", \
+       (# -> Row[{\"r: \", #}] &)[3/4]}}]",
+    );
+    match &s.controls[0] {
+      ManipulateControl::Discrete {
+        values,
+        value_labels,
+        ..
+      } => {
+        assert_eq!(values, &["1", "Pi", "355/113", "3/4"]);
+        assert_eq!(value_labels[2], "355/113");
+        assert!(value_labels[3].starts_with("r: "), "{value_labels:?}");
       }
       other => panic!("expected a Discrete control, got {other:?}"),
     }
