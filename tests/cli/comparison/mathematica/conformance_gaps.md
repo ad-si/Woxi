@@ -11088,7 +11088,14 @@ a unit sphere's by 0.5, as in wolframscript. What still differs:
   `feGaussianBlur` over the voxel faces, but the 3D painter has no way yet
   to mark which of its triangles form a volume.
 - `PlotTheme -> "Marketing"` and `Exclusions`/`ExclusionsStyle` in Plot3D
-  are ignored.
+  are ignored. ParametricPlot3D honors `Exclusions -> Automatic` (cutting
+  surfaces and curves open where a condition of an `If`, `Which`,
+  `Piecewise`, `Boole` or `UnitStep` in the body flips and the plot jumps)
+  and `Exclusions -> None`, but no explicit exclusion lists and no
+  `ExclusionsStyle`.
+- A line behind a translucent surface (`Opacity[0.56]`) is drawn over it at
+  full strength; wolframscript blends the surface over the line, so the
+  stretch behind it shows dimmed.
 - 3D charts: the translucent backdrop panels wolframscript puts behind
   BarChart3D and RectangleChart3D (`Scaled` polygons with `VertexColors`)
   are not drawn; BubbleChart3D's largest bubble is a fifth of the data's
