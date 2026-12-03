@@ -10420,6 +10420,25 @@ mod to_string_machine_real {
 mod to_string_bigfloat {
   use super::*;
 
+  // A negative arbitrary-precision coefficient is subtracted, in OutputForm
+  // and TraditionalForm alike, never added as `+ -2.500 y`.
+  #[test]
+  fn negative_coefficient_is_subtracted() {
+    assert_eq!(
+      interpret("ToString[{-1.5`4, x - 2.5`4 y}]").unwrap(),
+      "{-1.500, x - 2.500 y}"
+    );
+    assert_eq!(
+      interpret("ToString[ToString[5.9`4 t^2 - 0.2`4 t, TraditionalForm]]")
+        .unwrap(),
+      "DisplayForm[FormBox[RowBox[{RowBox[{5.900,  , SuperscriptBox[t, 2]}], -, RowBox[{0.2000,  , t}]}], TraditionalForm]]"
+    );
+    assert_eq!(
+      interpret("ToString[TraditionalForm[2.`4 - 0.5`4 t]]").unwrap(),
+      "DisplayForm[FormBox[RowBox[{2.000, -, RowBox[{0.5000,  , t}]}], TraditionalForm]]"
+    );
+  }
+
   #[test]
   fn to_string_pi_100_strips_precision_marker() {
     let result = interpret("ToString[N[Pi, 100]]").unwrap();

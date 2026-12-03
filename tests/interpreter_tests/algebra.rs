@@ -957,6 +957,38 @@ mod expand {
 mod simplify {
   use super::*;
 
+  // Arbitrary-precision input is simplified at its working precision (the
+  // lowest precision among its numbers): expanding a Bernstein-form
+  // polynomial does not lose the digits that per-coefficient error tracking
+  // would, so every coefficient keeps the input's precision.
+  #[test]
+  fn arbitrary_precision_input_keeps_working_precision() {
+    assert_eq!(
+      interpret("Simplify[3.`4 (1.`4 - 1.`4 t)^2 + 2.5`6 t]").unwrap(),
+      "3.`4. - 3.5`4.*t + 3.`4.*t^2"
+    );
+    assert_eq!(
+      interpret(
+        "Simplify[SetAccuracy[1.5 (1 - t)^2 - 3.2 (1 - t) t + 1.6 t^2, 4]]"
+      )
+      .unwrap(),
+      "1.5`4. - 6.2000000000000001776`4.*t + 6.3000000000000002664`4.*t^2"
+    );
+    // A coefficient left small by cancellation still shows all its digits.
+    assert_eq!(
+      interpret(
+        "ToString[ToString[Simplify[SetAccuracy[3.7 (1 - t)^2 + 7.2 (1 - t) t + 9.4 t^2, 4]], TraditionalForm]]"
+      )
+      .unwrap(),
+      "DisplayForm[FormBox[RowBox[{RowBox[{5.900,  , SuperscriptBox[t, 2]}], -, RowBox[{0.2000,  , t}], +, 3.700}], TraditionalForm]]"
+    );
+    // Machine-precision input stays machine precision.
+    assert_eq!(
+      interpret("Simplify[1.5 (1 - t)^2 - 3.2 (1 - t) t + 1.6 t^2]").unwrap(),
+      "1.5 - 6.2*t + 6.300000000000001*t^2"
+    );
+  }
+
   #[test]
   fn common_radicals_are_extracted_inside_quotients() {
     for (code, expected) in [
