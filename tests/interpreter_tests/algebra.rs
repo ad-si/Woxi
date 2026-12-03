@@ -1833,6 +1833,53 @@ mod simplify {
     );
   }
 
+  /// The fold also reaches products inside sums, lists and function
+  /// arguments, keeping the result only when it is smaller.
+  #[test]
+  fn double_angle_product_nested() {
+    assert_eq!(
+      interpret("Simplify[2 Pi/7 - 2 Cos[Pi/7] Sin[Pi/7]]").unwrap(),
+      "(2*Pi)/7 - Cos[(3*Pi)/14]"
+    );
+    assert_eq!(
+      interpret("Simplify[{2 Sin[x] Cos[x], y}]").unwrap(),
+      "{Sin[2*x], y}"
+    );
+    assert_eq!(
+      interpret("Simplify[f[2 Sin[x] Cos[x]] + 1]").unwrap(),
+      "1 + f[Sin[2*x]]"
+    );
+    assert_eq!(
+      interpret("Simplify[a + Sin[x] Cos[x]]").unwrap(),
+      "a + Cos[x]*Sin[x]"
+    );
+  }
+
+  /// FullSimplify is at least as strong as Simplify on double angles.
+  #[test]
+  fn full_simplify_double_angle_product() {
+    assert_eq!(
+      interpret("FullSimplify[2 Sin[x] Cos[x]]").unwrap(),
+      "Sin[2*x]"
+    );
+    assert_eq!(
+      interpret("FullSimplify[2 Sin[2 Pi/11] Cos[2 Pi/11]]").unwrap(),
+      "Cos[(3*Pi)/22]"
+    );
+    assert_eq!(
+      interpret("FullSimplify[{2 Sin[x] Cos[x], y}]").unwrap(),
+      "{Sin[2*x], y}"
+    );
+    assert_eq!(
+      interpret(
+        "Expand[FullSimplify[7 (2 Pi/7 - 2 Cos[Pi/7] Sin[Pi/7] \
+         + 2 Cos[3 Pi/14] Sin[3 Pi/14])]]"
+      )
+      .unwrap(),
+      "2*Pi + 7*Cos[Pi/14] - 7*Cos[(3*Pi)/14]"
+    );
+  }
+
   #[test]
   fn pythagorean_with_coefficient() {
     assert_eq!(interpret("Simplify[2*Sin[x]^2 + 2*Cos[x]^2]").unwrap(), "2");
