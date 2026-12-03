@@ -11981,7 +11981,7 @@ fn find_fit_weighted(
         } else {
           0.5 * slope / (slope + 0.5 * actual)
         };
-        if 0.1 * new_norm >= residual_norm || !(shrink >= 0.1) {
+        if 0.1 * new_norm >= residual_norm || shrink.is_nan() || shrink < 0.1 {
           shrink = 0.1;
         }
         radius = Some(shrink * current_radius.min(length / 0.1));
