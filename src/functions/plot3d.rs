@@ -17738,16 +17738,18 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         && shortest > 0.0
         && longest > PINNED_BOX_MAX_SIDE_RATIO * shortest
     });
-  // An unboxed scene seen from an explicit, finite but distant
-  // `ViewPoint` (see `DISTANT_VIEW_POINT`), from where the view is nearly a
-  // parallel projection, keeps the outline fit even when its range is
-  // pinned and it sits in a `Manipulate` frame: Wolfram's snapshot of a
+  // An unboxed scene pinned by an explicit `PlotRange` and seen from an
+  // explicit, finite but distant `ViewPoint` (see `DISTANT_VIEW_POINT`),
+  // from where the view is nearly a parallel projection, keeps the outline
+  // fit, also in a `Manipulate` frame: Wolfram's snapshot of a
   // Demonstration's unboxed radiation pattern pinned to a 5.2 × 5.2 × 5.2
   // `PlotRange` at `ImageSize -> {450, 400}`, seen from
   // `ViewPoint -> {0, -5, 5}` (7.07 away), draws the pinned cube's outline
   // 400 px tall, as the outline fit does (sphere framing would draw it
   // about 325 px tall).
+  // An automatic range seen from afar keeps the rules above.
   let distant_unboxed_view = explicit_view_point
+    && plot_range.is_some()
     && !view_point_at_infinity
     && !show_box
     && view_distance.is_finite()

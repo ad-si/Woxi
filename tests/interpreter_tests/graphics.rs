@@ -83665,8 +83665,8 @@ fn unboxed_unranged_tall_3d_scene_at_fixed_size_is_sphere_framed() {
 /// snapshot of a Demonstration's row of three cylinders (a 12 × 2 × 4 row
 /// at `ImageSize -> {550, 350}`, seen from `ViewPoint -> {2, -10, 2}`)
 /// draws the row across nearly the whole width, as the outline fit does.
-/// A pinned `PlotRange`, a compact box and the default camera's distance
-/// keep the sphere framing.
+/// A compact box with an automatic range and the default camera's
+/// distance keep the sphere framing.
 #[test]
 fn elongated_unboxed_3d_scene_seen_from_afar_fits_its_outline() {
   let scene = |gap: f64, extra: &str| {
@@ -83712,16 +83712,17 @@ fn elongated_unboxed_3d_scene_seen_from_afar_fits_its_outline() {
         .abs()
         < 0.5
     );
-    // Sphere framing is kept under a pinned range, …
+    // A pinned range seen from afar keeps the outline fit too (see
+    // `unboxed_pinned_scene_from_a_distant_view_point_fits_its_outline`).
     let pinned =
       format!("{far}, PlotRange -> {{{{-1, 11}}, {{-1, 1}}, {{0, 4}}}}");
     assert!(
       (draw(scene(5.0, &pinned))
-        - draw(scene(5.0, &format!("{pinned}, SphericalRegion -> True"))))
+        - draw(scene(5.0, &format!("{pinned}, SphericalRegion -> False"))))
       .abs()
         < 0.5
     );
-    // … for a compact box (three overlapping cylinders: 4 × 2 × 4) …
+    // Sphere framing is kept for a compact box (three overlapping cylinders: 4 × 2 × 4) …
     assert!(
       (draw(scene(1.0, far))
         - draw(scene(1.0, &format!("{far}, SphericalRegion -> True"))))
