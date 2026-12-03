@@ -17829,6 +17829,18 @@ pub(crate) fn parse_plot_range(
   (None, None)
 }
 
+/// The evaluated `PlotRange` of a function/list plot with a one-element
+/// list `{spec}` unwrapped to `spec`: `PlotRange -> {{-30, 30}}` bounds the
+/// vertical axis exactly like `PlotRange -> {-30, 30}` (verified against
+/// the stored snapshots of a FrontEnd-rendered Laguerre polynomial plot).
+pub(crate) fn series_plot_range_spec(value: &Expr) -> Expr {
+  let val = evaluate_expr_to_expr(value).unwrap_or_else(|_| value.clone());
+  match &val {
+    Expr::List(items) if items.len() == 1 => items[0].clone(),
+    _ => val,
+  }
+}
+
 /// `PlotRange` for the function/list plots (`Plot`, `ListPlot`, charts, ...).
 /// Unlike graphics primitives, where a bare number `r` is a square window,
 /// the sampled x domain of a plot stays as is and `r` bounds only the
@@ -17836,6 +17848,7 @@ pub(crate) fn parse_plot_range(
 pub(crate) fn parse_series_plot_range(
   value: &Expr,
 ) -> (Option<(f64, f64)>, Option<(f64, f64)>) {
+  let value = &series_plot_range_spec(value);
   let (x, y) = parse_plot_range(value);
   let val = evaluate_expr_to_expr(value).unwrap_or_else(|_| value.clone());
   if try_eval_to_f64(&val).is_some_and(|r| r > 0.0) {
@@ -19451,6 +19464,7 @@ pub(crate) fn apply_common_plot_option(
       plot_opts.grid_lines_style = parse_grid_lines_style(replacement);
     }
     "PlotRange" => {
+      let replacement = &series_plot_range_spec(replacement);
       let (rx, ry) = parse_series_plot_range(replacement);
       overrides.x = rx;
       overrides.y = ry;
