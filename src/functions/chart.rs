@@ -4129,6 +4129,8 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
             crate::functions::plot::parse_axes_origin(replacement);
         }
         "PlotRange" => {
+          let replacement =
+            &crate::functions::plot::series_plot_range_spec(replacement);
           let (rx, ry) =
             crate::functions::plot::parse_series_plot_range(replacement);
           opts.plot_range_x = crate::functions::plot::closed_range(rx);
