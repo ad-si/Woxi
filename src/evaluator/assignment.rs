@@ -223,102 +223,360 @@ pub(crate) type StoredRule = (
   Expr,
 );
 
-/// Whether two stored rules have the same left-hand side up to the names of
-/// their pattern variables — `f[x_]` and `f[y_]`, or `f[x_] /; x > 0` and
-/// `f[y_] /; y > 0` — so the newer one replaces the older (wolframscript
-/// keeps one DownValue per left-hand side). A guarded rule only replaces a
-/// rule with the same guard; it never replaces an unguarded one, and vice
-/// versa.
-pub(crate) fn same_rule_lhs(a: &StoredRule, b: &StoredRule) -> bool {
-  let (pa, ca, da, ha, bta, ba) = a;
-  let (pb, cb, db, hb, btb, bb) = b;
-  if pa.len() != pb.len() || ha != hb || bta != btb {
-    return false;
-  }
-  // Rename every pattern variable to its position of first occurrence: the
-  // parameters', then those named inside structural slot patterns
-  // (`a[{v1_, v2_}, v2_]` and `a[{v1_, v2_}, v1_]` are different rules).
-  let canonical =
-    |params: &[String], conds: &[Option<Expr>]| -> Vec<(String, String)> {
-      let mut seen: Vec<String> = Vec::new();
-      let inner = conds
-        .iter()
-        .flatten()
-        .flat_map(crate::evaluator::scoping::pattern_variable_names);
-      params
-        .iter()
-        .filter(|p| !p.is_empty())
-        .cloned()
-        .chain(inner)
-        .filter_map(|p| {
-          if seen.contains(&p) {
-            None
-          } else {
-            seen.push(p.clone());
-            Some((p, format!("Woxi`rulevar{}", seen.len())))
-          }
-        })
-        .collect()
-    };
-  let ra = canonical(pa, ca);
-  let rb = canonical(pb, cb);
-  let rename_param = |p: &String, map: &[(String, String)]| {
-    map
-      .iter()
-      .find(|(from, _)| from == p)
-      .map_or_else(|| p.clone(), |(_, to)| to.clone())
-  };
-  if pa
-    .iter()
-    .map(|p| rename_param(p, &ra))
-    .ne(pb.iter().map(|p| rename_param(p, &rb)))
-  {
-    return false;
-  }
-  let render = |e: &Expr, map: &[(String, String)]| {
-    let mut e = e.clone();
-    for (from, to) in map {
-      e = crate::syntax::rename_symbol(&e, from, to);
+/// A predicate telling which stored rules have the same left-hand side as
+/// `new` up to the names of their pattern variables — `f[x_]` and `f[y_]`,
+/// or `f[x_] /; x > 0` and `f[y_] /; y > 0` — so the newer one replaces the
+/// older (wolframscript keeps one DownValue per left-hand side). A guarded
+/// rule only replaces a rule with the same guard; it never replaces an
+/// unguarded one, and vice versa.
+///
+/// The new rule's canonical variables and guards are worked out once, and
+/// each stored rule costs one allocation-free structural comparison that
+/// stops at the first difference: adding `n` rules to one symbol used to
+/// clone, rename and render the guards of every existing rule on each
+/// addition (#3397).
+pub(crate) fn same_rule_lhs_matcher(
+  new: &StoredRule,
+) -> impl Fn(&StoredRule) -> bool + '_ {
+  let (pb, cb, db, hb, btb, bb) = new;
+  let vb = canonical_rule_vars(pb, cb);
+  let gb = rule_guards(cb, bb);
+  move |old: &StoredRule| {
+    let (pa, ca, da, ha, bta, ba) = old;
+    if pa.len() != pb.len() || ha != hb || bta != btb {
+      return false;
     }
-    expr_to_string(&e)
-  };
-  let renders = |items: &[Option<Expr>], map: &[(String, String)]| {
-    items
-      .iter()
-      .map(|c| c.as_ref().map(|c| render(c, map)))
-      .collect::<Vec<_>>()
-  };
-  // The `/;` guard a body carries, kept inside the With/Module/Block that
-  // binds the names it uses: `With[{k = …}, b /; t]` guards with
-  // `With[{k = …}, t]`.
-  fn body_guard(body: &Expr) -> Option<Expr> {
+    let va = canonical_rule_vars(pa, ca);
+    let names = RenamedNames { a: &va, b: &vb };
+    if !pa.iter().zip(pb.iter()).all(|(x, y)| names.same(x, y)) {
+      return false;
+    }
+    let same_opt = |x: &Option<Expr>, y: &Option<Expr>| match (x, y) {
+      (Some(x), Some(y)) => names.same_expr(x, y),
+      (None, None) => true,
+      _ => false,
+    };
+    if da.len() != db.len()
+      || !da.iter().zip(db.iter()).all(|(x, y)| same_opt(x, y))
+    {
+      return false;
+    }
+    let ga = rule_guards(ca, ba);
+    ga.len() == gb.len()
+      && ga.iter().zip(gb.iter()).all(|((wa, ta), (wb, tb))| {
+        wa.len() == wb.len()
+          && wa
+            .iter()
+            .zip(wb.iter())
+            .all(|((na, xa), (nb, xb))| na == nb && names.same_expr(xa, xb))
+          && names.same_expr(ta, tb)
+      })
+  }
+}
+
+/// A rule's pattern variables in order of first occurrence: the parameters',
+/// then those named inside structural slot patterns (`a[{v1_, v2_}, v2_]`
+/// and `a[{v1_, v2_}, v1_]` are different rules). Two rules are compared
+/// with each variable standing for its position in this list.
+fn canonical_rule_vars(
+  params: &[String],
+  conds: &[Option<Expr>],
+) -> Vec<String> {
+  let mut seen: Vec<String> = Vec::new();
+  let inner = conds
+    .iter()
+    .flatten()
+    .flat_map(crate::evaluator::scoping::pattern_variable_names);
+  for p in params
+    .iter()
+    .filter(|p| !p.is_empty())
+    .cloned()
+    .chain(inner)
+  {
+    if !seen.contains(&p) {
+      seen.push(p);
+    }
+  }
+  seen
+}
+
+/// The guards of a rule: its condition slots plus a `/;` on the body. A body
+/// guard is kept inside the With/Module/Block that binds the names it uses —
+/// `With[{k = …}, b /; t]` guards with `With[{k = …}, t]` — so each guard is
+/// the chain of `(scoping head, its variable list)` wrappers and the test.
+type RuleGuard<'a> = (Vec<(&'a str, &'a Expr)>, &'a Expr);
+
+fn rule_guards<'a>(
+  conds: &'a [Option<Expr>],
+  body: &'a Expr,
+) -> Vec<RuleGuard<'a>> {
+  fn body_guard<'a>(
+    body: &'a Expr,
+    wrappers: &mut Vec<(&'a str, &'a Expr)>,
+  ) -> Option<&'a Expr> {
     match body {
       Expr::FunctionCall { name, args }
         if name == "Condition" && args.len() == 2 =>
       {
-        Some(args[1].clone())
+        Some(&args[1])
       }
       Expr::FunctionCall { name, args }
         if matches!(name.as_str(), "With" | "Module" | "Block")
           && args.len() == 2 =>
       {
-        body_guard(&args[1]).map(|g| Expr::FunctionCall {
-          name: name.clone(),
-          args: vec![args[0].clone(), g].into(),
-        })
+        wrappers.push((name.as_str(), &args[0]));
+        body_guard(&args[1], wrappers)
       }
       _ => None,
     }
   }
-  // The guards of a rule: its condition slots plus a `/;` on the body.
-  let guards =
-    |conds: &[Option<Expr>], body: &Expr, map: &[(String, String)]| {
-      let mut g = renders(conds, map);
-      g.push(body_guard(body).map(|t| render(&t, map)));
-      g.into_iter().flatten().collect::<Vec<_>>()
-    };
-  renders(da, &ra) == renders(db, &rb)
-    && guards(ca, ba, &ra) == guards(cb, bb, &rb)
+  let mut guards: Vec<RuleGuard<'a>> =
+    conds.iter().flatten().map(|c| (Vec::new(), c)).collect();
+  let mut wrappers = Vec::new();
+  if let Some(test) = body_guard(body, &mut wrappers) {
+    guards.push((wrappers, test));
+  }
+  guards
+}
+
+/// Compares two expressions up to a renaming of pattern variables: a name
+/// in `a` matches a name in `b` when both are the same canonical variable
+/// (same position in their rule's variable list) or both are the same
+/// non-variable symbol.
+struct RenamedNames<'a> {
+  a: &'a [String],
+  b: &'a [String],
+}
+
+impl RenamedNames<'_> {
+  fn same(&self, x: &str, y: &str) -> bool {
+    match (
+      self.a.iter().position(|v| v == x),
+      self.b.iter().position(|v| v == y),
+    ) {
+      (Some(i), Some(j)) => i == j,
+      (None, None) => x == y,
+      _ => false,
+    }
+  }
+
+  fn same_opt(&self, x: Option<&str>, y: Option<&str>) -> bool {
+    match (x, y) {
+      (Some(x), Some(y)) => self.same(x, y),
+      (None, None) => true,
+      _ => false,
+    }
+  }
+
+  fn same_all(&self, xs: &[Expr], ys: &[Expr]) -> bool {
+    xs.len() == ys.len()
+      && xs.iter().zip(ys.iter()).all(|(x, y)| self.same_expr(x, y))
+  }
+
+  fn same_expr(&self, x: &Expr, y: &Expr) -> bool {
+    use Expr as E;
+    match (x, y) {
+      (E::Integer(p), E::Integer(q)) => p == q,
+      (E::BigInteger(p), E::BigInteger(q)) => p == q,
+      (E::Real(p), E::Real(q)) => p.to_bits() == q.to_bits(),
+      (E::BigFloat(p, pp), E::BigFloat(q, qp)) => {
+        p == q && pp.to_bits() == qp.to_bits()
+      }
+      (E::String(p), E::String(q)) | (E::Raw(p), E::Raw(q)) => p == q,
+      (E::Identifier(p), E::Identifier(q))
+      | (E::Constant(p), E::Constant(q)) => self.same(p, q),
+      (E::Slot(p), E::Slot(q)) | (E::SlotSequence(p), E::SlotSequence(q)) => {
+        p == q
+      }
+      (E::List(p), E::List(q)) => self.same_all(p, q),
+      (
+        E::FunctionCall { name: n, args: p },
+        E::FunctionCall { name: m, args: q },
+      ) => self.same(n, m) && self.same_all(p, q),
+      (
+        E::BinaryOp {
+          op: o,
+          left: l1,
+          right: r1,
+        },
+        E::BinaryOp {
+          op: p,
+          left: l2,
+          right: r2,
+        },
+      ) => o == p && self.same_expr(l1, l2) && self.same_expr(r1, r2),
+      (
+        E::UnaryOp { op: o, operand: a1 },
+        E::UnaryOp { op: p, operand: a2 },
+      ) => o == p && self.same_expr(a1, a2),
+      (
+        E::Comparison {
+          operands: a1,
+          operators: o1,
+        },
+        E::Comparison {
+          operands: a2,
+          operators: o2,
+        },
+      ) => o1 == o2 && self.same_all(a1, a2),
+      (E::CompoundExpr(p), E::CompoundExpr(q)) => self.same_all(p, q),
+      (E::Association(p), E::Association(q)) => {
+        p.len() == q.len()
+          && p.iter().zip(q.iter()).all(|((k1, v1), (k2, v2))| {
+            self.same_expr(k1, k2) && self.same_expr(v1, v2)
+          })
+      }
+      (
+        E::Rule {
+          pattern: p1,
+          replacement: r1,
+        },
+        E::Rule {
+          pattern: p2,
+          replacement: r2,
+        },
+      )
+      | (
+        E::RuleDelayed {
+          pattern: p1,
+          replacement: r1,
+        },
+        E::RuleDelayed {
+          pattern: p2,
+          replacement: r2,
+        },
+      )
+      | (
+        E::ReplaceAll {
+          expr: p1,
+          rules: r1,
+        },
+        E::ReplaceAll {
+          expr: p2,
+          rules: r2,
+        },
+      )
+      | (
+        E::ReplaceRepeated {
+          expr: p1,
+          rules: r1,
+        },
+        E::ReplaceRepeated {
+          expr: p2,
+          rules: r2,
+        },
+      )
+      | (E::Map { func: p1, list: r1 }, E::Map { func: p2, list: r2 })
+      | (E::Apply { func: p1, list: r1 }, E::Apply { func: p2, list: r2 })
+      | (
+        E::MapApply { func: p1, list: r1 },
+        E::MapApply { func: p2, list: r2 },
+      )
+      | (
+        E::PrefixApply { func: p1, arg: r1 },
+        E::PrefixApply { func: p2, arg: r2 },
+      )
+      | (
+        E::Postfix { expr: p1, func: r1 },
+        E::Postfix { expr: p2, func: r2 },
+      )
+      | (
+        E::Part {
+          expr: p1,
+          index: r1,
+        },
+        E::Part {
+          expr: p2,
+          index: r2,
+        },
+      ) => self.same_expr(p1, p2) && self.same_expr(r1, r2),
+      (
+        E::CurriedCall { func: f1, args: a1 },
+        E::CurriedCall { func: f2, args: a2 },
+      ) => self.same_expr(f1, f2) && self.same_all(a1, a2),
+      (E::Function { body: b1 }, E::Function { body: b2 }) => {
+        self.same_expr(b1, b2)
+      }
+      (
+        E::NamedFunction {
+          params: p1,
+          body: b1,
+          bracketed: k1,
+        },
+        E::NamedFunction {
+          params: p2,
+          body: b2,
+          bracketed: k2,
+        },
+      ) => {
+        k1 == k2
+          && p1.len() == p2.len()
+          && p1.iter().zip(p2.iter()).all(|(x, y)| self.same(x, y))
+          && self.same_expr(b1, b2)
+      }
+      (
+        E::Pattern {
+          name: n1,
+          head: h1,
+          blank_type: t1,
+        },
+        E::Pattern {
+          name: n2,
+          head: h2,
+          blank_type: t2,
+        },
+      ) => {
+        t1 == t2
+          && self.same(n1, n2)
+          && self.same_opt(h1.as_deref(), h2.as_deref())
+      }
+      (
+        E::PatternOptional {
+          name: n1,
+          head: h1,
+          default: d1,
+        },
+        E::PatternOptional {
+          name: n2,
+          head: h2,
+          default: d2,
+        },
+      ) => {
+        self.same(n1, n2)
+          && self.same_opt(h1.as_deref(), h2.as_deref())
+          && match (d1, d2) {
+            (Some(d1), Some(d2)) => self.same_expr(d1, d2),
+            (None, None) => true,
+            _ => false,
+          }
+      }
+      (
+        E::PatternTest {
+          name: n1,
+          head: h1,
+          blank_type: t1,
+          test: x1,
+        },
+        E::PatternTest {
+          name: n2,
+          head: h2,
+          blank_type: t2,
+          test: x2,
+        },
+      ) => {
+        t1 == t2
+          && self.same(n1, n2)
+          && self.same_opt(h1.as_deref(), h2.as_deref())
+          && self.same_expr(x1, x2)
+      }
+      // Images and rendered graphics hold no pattern variables.
+      (E::Image { .. }, E::Image { .. })
+      | (E::Graphics { .. }, E::Graphics { .. }) => {
+        expr_to_string(x) == expr_to_string(y)
+      }
+      _ => false,
+    }
+  }
 }
 
 /// Whether a stored per-parameter condition marks a genuine literal-argument
@@ -4360,7 +4618,8 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
           rhs_value.clone(),
         );
         // A rule with the same left-hand side is replaced in place.
-        let pos = match entry.iter().position(|r| same_rule_lhs(r, &new_rule)) {
+        let pos = match entry.iter().position(same_rule_lhs_matcher(&new_rule))
+        {
           Some(old) => {
             entry.remove(old);
             old
@@ -5103,7 +5362,7 @@ pub fn set_delayed_ast(
         blank_types.clone(),
         final_body.clone(),
       );
-      if let Some(old) = entry.iter().position(|r| same_rule_lhs(r, &new_rule))
+      if let Some(old) = entry.iter().position(same_rule_lhs_matcher(&new_rule))
       {
         entry.remove(old);
         insert_pos = old.min(entry.len());

@@ -31,3 +31,17 @@ Breaking the interval at an interior singularity works the same way:
 $ wo 'NIntegrate[1/Abs[Sqrt[x]], {x, -1, 0, 1}]'
 4\.(0+\d*)? (regex)
 ```
+
+An oscillatory integrand over an infinite range is summed between the points
+where its phase advances by π, and the resulting series is extrapolated to
+its limit:
+
+```scrut
+$ wo 'NIntegrate[Sin[x]/x, {x, 0, Infinity}]'
+1\.570796[0-9]+ (regex)
+```
+
+```scrut
+$ wo 'NIntegrate[BesselJ[0, x], {x, 0, Infinity}]'
+(1\.0+[0-9]*|0\.99999999[0-9]+) (regex)
+```

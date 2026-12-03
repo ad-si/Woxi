@@ -183,6 +183,67 @@ mod frequency_response_plots {
       "Grid"
     );
   }
+
+  // `{magnitude spec, phase spec}` option values are split between the two
+  // Bode panels; other values apply to both.
+  #[test]
+  fn bode_per_panel_options() {
+    assert_eq!(
+      eval(
+        "b = BodePlot[TransferFunctionModel[1/(s^2 + s + 1), s], \
+         FrameLabel -> {{\"w\", \"mag\"}, {\"w\", \"phase\"}}, \
+         ImageSize -> 1.5 {{200, 100}, {300, 150}}, \
+         PlotLabel -> {\"top\", \"bottom\"}, GridLines -> Automatic]; \
+         Table[Options[b[[1, k, 1]], {FrameLabel, ImageSize, PlotLabel, \
+         GridLines}], {k, 2}]"
+      ),
+      "{{FrameLabel -> {w, mag}, ImageSize -> {300., 150.}, \
+       PlotLabel -> top, GridLines -> Automatic}, \
+       {FrameLabel -> {w, phase}, ImageSize -> {450., 225.}, \
+       PlotLabel -> bottom, GridLines -> Automatic}}"
+    );
+    // A flat `{bottom, left}` label pair is the same for both panels.
+    assert_eq!(
+      eval(
+        "b = BodePlot[TransferFunctionModel[1/(s + 1), s], \
+         FrameLabel -> {\"x\", \"y\"}]; \
+         Table[Options[b[[1, k, 1]], FrameLabel], {k, 2}]"
+      ),
+      "{{FrameLabel -> {x, y}}, {FrameLabel -> {x, y}}}"
+    );
+  }
+
+  // The mirror image of each system's Nyquist curve continues it, so both
+  // halves share that system's style.
+  #[test]
+  fn nyquist_mirror_shares_style() {
+    assert_eq!(
+      eval(
+        "n = NyquistPlot[TransferFunctionModel[1/(s^2 + s + 1), s], \
+         PlotStyle -> {Thick, RGBColor[0, 0, 1/2]}]; \
+         Union[Cases[n, RGBColor[__], Infinity]]"
+      ),
+      "{RGBColor[0, 0, 1/2]}"
+    );
+    assert_eq!(
+      eval(
+        "n = NyquistPlot[{TransferFunctionModel[1/(s + 1), s], \
+         TransferFunctionModel[1/(s + 2), s]}, PlotStyle -> {Red, Blue}]; \
+         Cases[n, RGBColor[__], Infinity]"
+      ),
+      "{RGBColor[1, 0, 0], RGBColor[1, 0, 0], RGBColor[0, 0, 1], \
+       RGBColor[0, 0, 1]}"
+    );
+    // Without a PlotStyle each system takes its default color for both halves.
+    assert_eq!(
+      eval(
+        "n = NyquistPlot[{TransferFunctionModel[1/(s + 1), s], \
+         TransferFunctionModel[1/(s + 2), s]}]; \
+         Length /@ Split[Cases[n, RGBColor[__], Infinity]]"
+      ),
+      "{2, 2}"
+    );
+  }
 }
 
 mod discrete_time {

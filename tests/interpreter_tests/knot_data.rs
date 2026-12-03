@@ -271,4 +271,131 @@ mod knot_data_tests {
       "GraphicsComplex"
     );
   }
+
+  // A pretzel knot {"PretzelKnot", {p1, p2, …}} sets columns of half
+  // twists side by side; only twist counts that close into one component
+  // describe a knot (all odd in an odd number of columns, or exactly one
+  // even column) — the others are links and stay unevaluated.
+  #[test]
+  fn knot_data_pretzel_knots() {
+    assert_eq!(
+      interpret(r#"KnotData[{"PretzelKnot", {4, 1}}, "StandardName"]"#)
+        .unwrap(),
+      "{PretzelKnot, {4, 1}}"
+    );
+    assert_eq!(
+      interpret(
+        r#"Head /@ {KnotData[{"PretzelKnot", {4, 1}}, "Image"],
+             KnotData[{"PretzelKnot", {-3, 5, 7}}, "Image"],
+             KnotData[{"PretzelKnot", {2, 3, 5, 7}}, "Image"],
+             KnotData[{"PretzelKnot", {10, 1}}]}"#
+      )
+      .unwrap(),
+      "{Graphics3D, Graphics3D, Graphics3D, Graphics3D}"
+    );
+    for links in [r#"{3, 1}"#, r#"{2, 4}"#, r#"{1, 3, 5, 7}"#] {
+      let code = format!(r#"KnotData[{{"PretzelKnot", {links}}}, "Image"]"#);
+      assert_eq!(
+        interpret(&code).unwrap(),
+        format!("KnotData[{{PretzelKnot, {links}}}, Image]"),
+        "{code} is a link"
+      );
+    }
+  }
+
+  // A pretzel's tube mesh is closed: every ring of the tube is joined to
+  // the next, the last one back to the first.
+  #[test]
+  fn knot_data_pretzel_image_data_is_a_closed_tube() {
+    assert_eq!(
+      interpret(
+        r#"With[{g = First[KnotData[{"PretzelKnot", {4, 1}}, "ImageData"]]},
+             {Length[g[[1]]] == Length[g[[2, 1, 1]]],
+              Union[Flatten[g[[2, 1, 1]]]] == Range[Length[g[[1]]]]}]"#
+      )
+      .unwrap(),
+      "{True, True}"
+    );
+  }
+
+  // KnotData[knot, "KnotDiagram"] projects the space curve onto the
+  // plane, breaking the lower strand at each crossing: a knot diagram
+  // with c crossings is drawn as c separate lines.
+  #[test]
+  fn knot_data_knot_diagram_breaks_under_strands() {
+    assert_eq!(
+      interpret(r#"Head[KnotData["Trefoil", "KnotDiagram"]]"#).unwrap(),
+      "Graphics"
+    );
+    assert_eq!(
+      interpret(
+        r#"Count[KnotData[#, "KnotDiagram"], _Line, Infinity] & /@
+           {"Trefoil", {5, 1}, {"TorusKnot", {3, 4}},
+            {"PretzelKnot", {4, 1}}, {"PretzelKnot", {-3, 5, 7}}}"#
+      )
+      .unwrap(),
+      "{3, 5, 8, 5, 15}"
+    );
+  }
+
+  // KnotData[knot, "BraidWord"] lists the Artin generators of a braid
+  // whose closure is the knot: (s_1 … s_(p-1))^q for the (p, q)-torus
+  // knot.
+  #[test]
+  fn knot_data_braid_word() {
+    assert_eq!(
+      interpret(
+        r#"KnotData[#, "BraidWord"] & /@
+           {"Trefoil", "FigureEight", {5, 2}, {"TorusKnot", {3, 4}},
+            {"PretzelKnot", {4, 1}}, {"PretzelKnot", {-6, 1}}}"#
+      )
+      .unwrap(),
+      "{{1, 1, 1}, {1, -2, 1, -2}, {1, 1, 1, 2, -1, 2}, \
+       {1, 2, 1, 2, 1, 2, 1, 2}, {1, 1, 1, 1, 1}, {-1, -1, -1, -1, -1}}"
+    );
+    // The unknot is no braid closure worth listing.
+    assert_eq!(
+      interpret(r#"KnotData["Unknot", "BraidWord"]"#).unwrap(),
+      "KnotData[Unknot, BraidWord]"
+    );
+  }
+
+  // KnotData[knot, "BraidImage"] draws a tube along every strand of the
+  // braid, and "BraidDiagram" draws the braid flat, each crossing's lower
+  // strand broken: one line per strand, plus one more per crossing.
+  #[test]
+  fn knot_data_braid_pictures() {
+    assert_eq!(
+      interpret(
+        r#"{Head[KnotData["Trefoil", "BraidImage"]],
+            Count[KnotData["Trefoil", "BraidImage"], _Tube, Infinity],
+            Count[KnotData["FigureEight", "BraidImage"], _Tube, Infinity]}"#
+      )
+      .unwrap(),
+      "{Graphics3D, 2, 3}"
+    );
+    assert_eq!(
+      interpret(
+        r#"{Head[KnotData["Trefoil", "BraidDiagram"]],
+            Count[KnotData["Trefoil", "BraidDiagram"], _Line, Infinity],
+            Count[KnotData["FigureEight", "BraidDiagram"], _Line, Infinity]}"#
+      )
+      .unwrap(),
+      "{Graphics, 5, 7}"
+    );
+  }
+
+  // The properties a knot lacks stay unevaluated, so code can test for
+  // them, e.g. with Head[r] === KnotData.
+  #[test]
+  fn knot_data_missing_picture_stays_unevaluated() {
+    assert_eq!(
+      interpret(r#"Head[KnotData[{6, 2}, "BraidImage"]]"#).unwrap(),
+      "KnotData"
+    );
+    assert_eq!(
+      interpret(r#"Head[KnotData[{4, 1}, "KnotDiagram"]]"#).unwrap(),
+      "KnotData"
+    );
+  }
 }

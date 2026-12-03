@@ -4158,6 +4158,18 @@ fn keep_fixed_pane_box(
   rendered: syntax::Expr,
 ) -> syntax::Expr {
   let Some((w, h, align, shrink)) = pane_fixed_size(source) else {
+    // `Pane[table, w]`: a width alone also wraps the text of the widest
+    // column of a table wider than the pane.
+    if let Some(w) = pane_width_alone(source)
+      && let syntax::Expr::Graphics { svg, .. } = &rendered
+      && let overflow = functions::graphics::parse_svg_wh(svg).0 - w
+      && overflow > 0.5
+      && let Some(narrower) =
+        functions::graphics::grid_wrapped_to_pane_width(source, overflow)
+    {
+      remove_captured_graphics(svg);
+      return render_grid_if_needed(narrower);
+    }
     return rendered;
   };
   let auto_sized = functions::graphics::pane_picture_is_auto_sized(&rendered);
@@ -5919,9 +5931,14 @@ fn render_visual_display_pipeline(expr: &syntax::Expr) -> syntax::Expr {
       expr.clone()
     };
   }
+  // The passes below see the content with its `Text` wrapper stripped,
+  // so the text face it asks for is set around them: a table it holds
+  // (`Pane[Text[TableForm[…]], size]`) measures its cells in that face.
   if is_shown_as_text(expr) {
     functions::graphics::with_inline_text_math(|| {
-      render_visual_display_pipeline_impl(expr)
+      functions::graphics::with_text_display_grids(|| {
+        render_visual_display_pipeline_impl(expr)
+      })
     })
   } else {
     render_visual_display_pipeline_impl(expr)
@@ -6017,6 +6034,19 @@ fn render_visual_display_pipeline_impl(expr: &syntax::Expr) -> syntax::Expr {
         }
         None => lines,
       })
+    })
+    .unwrap_or(expr);
+  // A table wider than a width-only pane wraps the text of its widest
+  // column to fit (a fixed `{w, h}` box does so in `keep_fixed_pane_box`).
+  let expr = pane_width
+    .filter(|_| pane_box.is_none())
+    .and_then(|w| {
+      let overflow = measured_width(&expr) - w;
+      (overflow > 0.5)
+        .then(|| {
+          functions::graphics::grid_wrapped_to_pane_width(&expr, overflow)
+        })
+        .flatten()
     })
     .unwrap_or(expr);
   // A list in a grid or column wider than the box breaks into lines that
@@ -6187,6 +6217,29 @@ fn unwrap_tooltips(mut expr: syntax::Expr) -> syntax::Expr {
     expr = inner;
   }
   expr
+}
+
+/// The width a top-level `Pane[content, w]` sets alone (no height), looking
+/// through the same pass-through wrappers as [`pane_fixed_size`].
+fn pane_width_alone(expr: &syntax::Expr) -> Option<f64> {
+  let mut current = expr;
+  loop {
+    let syntax::Expr::FunctionCall { name, args } = current else {
+      return None;
+    };
+    match name.as_str() {
+      "Text" | "TraditionalForm" | "StandardForm" | "DisplayForm"
+      | "Deploy" | "Item"
+        if !args.is_empty() =>
+      {
+        current = &args[0];
+      }
+      "Pane" => {
+        return evaluator::dispatch::io_functions::pane_width_only(args);
+      }
+      _ => return None,
+    }
+  }
 }
 
 /// The `{width, height}` a top-level `Pane[content, {width, height}]`
@@ -9537,7 +9590,8 @@ fn store_function_definition(
       blank_types.clone(),
       body_expr.clone(),
     );
-    entry.retain(|r| !evaluator::assignment::same_rule_lhs(r, &new_rule));
+    let same_lhs = evaluator::assignment::same_rule_lhs_matcher(&new_rule);
+    entry.retain(|r| !same_lhs(r));
     entry.clone()
   });
   // Add the new definition with parsed AST, conditions, defaults, and head constraints.

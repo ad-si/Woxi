@@ -12584,6 +12584,49 @@ fn compile_numeric_real(expr: &Expr, var_names: &[String]) -> Option<NExpr> {
           Box::new(comp(&args[0])?),
           Box::new(comp(&args[1])?),
         )),
+        // Machine Bessel functions of a real order and argument, the same
+        // routines the evaluator uses for a real argument (a complex
+        // value, e.g. at a negative argument, comes out as NaN and is
+        // left out of a plot either way).
+        "BesselJ" | "BesselY" | "BesselI" | "BesselK" if args.len() == 2 => {
+          use crate::functions::math_ast::bessel;
+          let f: fn(f64, f64) -> f64 = match name.as_str() {
+            "BesselJ" => bessel::bessel_j,
+            "BesselY" => bessel::bessel_y,
+            "BesselI" => bessel::bessel_i,
+            _ => bessel::bessel_k,
+          };
+          Some(NExpr::Fn2(
+            f,
+            Box::new(comp(&args[0])?),
+            Box::new(comp(&args[1])?),
+          ))
+        }
+        // An exact zero `BesselJZero[n, k]` is a constant of the body:
+        // computed once at compile time, not at every sample.
+        "BesselJZero" | "BesselYZero"
+          if args.len() == 2
+            && matches!(&args[1], Expr::Integer(k) if *k >= 1) =>
+        {
+          let n = crate::functions::math_ast::try_eval_to_f64(&args[0]);
+          match (n, &args[1]) {
+            (Some(n), Expr::Integer(k)) => {
+              let v = if name == "BesselJZero" {
+                crate::functions::math_ast::bessel::bessel_j_zero(
+                  n,
+                  *k as usize,
+                )
+              } else {
+                crate::functions::math_ast::bessel::bessel_y_zero(
+                  n,
+                  *k as usize,
+                )
+              };
+              Some(NExpr::Const(v))
+            }
+            _ => Some(compile_external_leaf(expr, var_names)),
+          }
+        }
         "Mod" if args.len() == 2 => Some(NExpr::Fn2(
           f64::rem_euclid,
           Box::new(comp(&args[0])?),
@@ -15728,6 +15771,13 @@ pub fn interpolation_ast(
       if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "Method")
         && matches!(replacement.as_ref(), Expr::String(m) if m == "Spline"))
   });
+  // `PeriodicInterpolation -> True`: the data is one period of a periodic
+  // function (1-D scalar data); see `evaluate_periodic_interpolation`.
+  let periodic = args.iter().skip(1).any(|opt| {
+    matches!(opt, Expr::Rule { pattern, replacement }
+      if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "PeriodicInterpolation")
+        && matches!(replacement.as_ref(), Expr::Identifier(v) if v == "True"))
+  });
   let data_arg = &args[0];
 
   let mut apply_interpolation_order = |replacement: &Expr| {
@@ -16187,6 +16237,21 @@ pub fn interpolation_ast(
       .collect(),
   );
 
+  // A periodic function carries a zero derivative order and the
+  // `PeriodicInterpolation -> True` marker after the interpolation order.
+  if periodic && n >= 2 {
+    return Ok(call(
+      "InterpolatingFunction",
+      vec![
+        domain,
+        data_expr,
+        Expr::Integer(order as i128),
+        Expr::Integer(0),
+        periodic_marker(),
+      ],
+    ));
+  }
+
   // Store the interpolation order as a third argument
   let interp_func = call(
     "InterpolatingFunction",
@@ -16194,6 +16259,159 @@ pub fn interpolation_ast(
   );
 
   Ok(interp_func)
+}
+
+/// The trailing `PeriodicInterpolation -> True` argument that marks a
+/// periodic one-dimensional `InterpolatingFunction[domain, data, order,
+/// derivative, PeriodicInterpolation -> True]`.
+fn periodic_marker() -> Expr {
+  Expr::Rule {
+    pattern: Box::new(id_expr("PeriodicInterpolation")),
+    replacement: Box::new(id_expr("True")),
+  }
+}
+
+/// The arguments of a periodic one-dimensional `InterpolatingFunction`
+/// without its trailing periodicity marker, or `None` for any other one.
+pub fn periodic_interpolation_base(func_args: &[Expr]) -> Option<&[Expr]> {
+  match func_args {
+    [
+      base @ ..,
+      Expr::Rule {
+        pattern,
+        replacement,
+      },
+    ] if base.len() == 4
+      && matches!(pattern.as_ref(), Expr::Identifier(n) if n == "PeriodicInterpolation")
+      && matches!(replacement.as_ref(), Expr::Identifier(v) if v == "True") =>
+    {
+      Some(base)
+    }
+    _ => None,
+  }
+}
+
+/// Whether `func_args` are those of a one-dimensional interpolating function
+/// in Woxi's own layout: `InterpolatingFunction[domain, data]` with an
+/// optional order and derivative order, periodic or not.
+pub fn is_native_1d_interpolation(func_args: &[Expr]) -> bool {
+  let base = periodic_interpolation_base(func_args).unwrap_or(func_args);
+  (2..=4).contains(&base.len()) && !matches!(base.get(2), Some(Expr::List(_)))
+}
+
+/// Evaluate a periodic interpolating function: the query point is wrapped
+/// into the period `[x_first, x_last]` and interpolated in the data repeated
+/// over neighboring periods, so the pieces next to either end use the points
+/// across the seam instead of extrapolating. The value at the last point is
+/// taken to be the one at the first.
+fn evaluate_periodic_interpolation(
+  base: &[Expr],
+  call_args: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  let marked = || {
+    let mut args = base.to_vec();
+    args.push(periodic_marker());
+    args
+  };
+  if let [Expr::List(points)] = call_args {
+    return points
+      .iter()
+      .map(|p| evaluate_periodic_interpolation(base, std::slice::from_ref(p)))
+      .collect::<Result<Vec<_>, _>>()
+      .map(|values| Expr::List(values.into()));
+  }
+  let rows: Vec<(Expr, Expr)> = match &base[1] {
+    Expr::List(rows) => rows
+      .iter()
+      .filter_map(|r| match r {
+        Expr::List(p) if p.len() == 2 => Some((p[0].clone(), p[1].clone())),
+        _ => None,
+      })
+      .collect(),
+    _ => Vec::new(),
+  };
+  if call_args.len() != 1
+    || rows.len() < 2
+    || matches!(&call_args[0], Expr::String(_))
+  {
+    // Properties (and malformed data) are those of the stored period.
+    return evaluate_interpolating_function(base, call_args);
+  }
+  let x = crate::evaluator::evaluate_expr_to_expr(&call_args[0])?;
+  let unevaluated_call = || Expr::CurriedCall {
+    func: Box::new(unevaluated("InterpolatingFunction", &marked())),
+    args: call_args.to_vec(),
+  };
+  let Ok(x_f64) = interp_value_to_f64(&x) else {
+    return Ok(unevaluated_call());
+  };
+  let (Ok(lo), Ok(hi)) = (
+    interp_value_to_f64(&rows[0].0),
+    interp_value_to_f64(&rows[rows.len() - 1].0),
+  ) else {
+    return Ok(unevaluated_call());
+  };
+  let period = hi - lo;
+  if period.is_nan() || period <= 0.0 {
+    return evaluate_interpolating_function(base, call_args);
+  }
+  let order = match &base[2] {
+    Expr::Integer(k) if *k >= 0 => *k as usize,
+    _ => 3,
+  };
+  // Enough whole periods on either side for the widest stencil.
+  let cells = rows.len() - 1;
+  let reach = order.div_ceil(cells) as i128 + 1;
+  // A machine query point is wrapped and interpolated in machine numbers;
+  // an exact one keeps the exact coordinates.
+  let machine = matches!(x, Expr::Real(_));
+  let shift = |coordinate: &Expr, k: i128| -> Result<Expr, InterpreterError> {
+    if machine {
+      Ok(Expr::Real(
+        interp_value_to_f64(coordinate)? + k as f64 * period,
+      ))
+    } else if k == 0 {
+      Ok(coordinate.clone())
+    } else {
+      crate::evaluator::evaluate_expr_to_expr(&plus2(
+        coordinate.clone(),
+        times2(
+          Expr::Integer(k),
+          minus2(rows[cells].0.clone(), rows[0].0.clone()),
+        ),
+      ))
+    }
+  };
+  let mut extended = Vec::with_capacity((2 * reach as usize + 1) * cells + 1);
+  for k in -reach..=reach {
+    for (xi, yi) in &rows[..cells] {
+      extended.push(Expr::List(vec![shift(xi, k)?, yi.clone()].into()));
+    }
+  }
+  extended.push(Expr::List(
+    vec![shift(&rows[0].0, reach + 1)?, rows[0].1.clone()].into(),
+  ));
+  let wrapped = if machine {
+    Expr::Real(lo + (x_f64 - lo).rem_euclid(period))
+  } else {
+    crate::evaluator::evaluate_expr_to_expr(&plus2(
+      rows[0].0.clone(),
+      call(
+        "Mod",
+        vec![
+          minus2(x.clone(), rows[0].0.clone()),
+          minus2(rows[cells].0.clone(), rows[0].0.clone()),
+        ],
+      ),
+    ))?
+  };
+  let extended_args = vec![
+    base[0].clone(),
+    Expr::List(extended.into()),
+    base[2].clone(),
+    base[3].clone(),
+  ];
+  evaluate_interpolating_function(&extended_args, &[wrapped])
 }
 
 /// The shape (nested list lengths) of a tensor value, or `None` when it is a
@@ -17613,6 +17831,9 @@ pub fn evaluate_interpolating_function(
   func_args: &[Expr],
   call_args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
+  if let Some(base) = periodic_interpolation_base(func_args) {
+    return evaluate_periodic_interpolation(base, call_args);
+  }
   if crate::functions::fem2d::is_mesh_interpolation(func_args) {
     return Ok(crate::functions::fem2d::evaluate_mesh_interpolation(
       func_args, call_args,
@@ -20920,6 +21141,39 @@ mod tests {
     assert_eq!(eval("Abs[x + I y]"), 5.0);
     assert_eq!(eval("Arg[x + I y]"), 4f64.atan2(3.0));
     assert_eq!(eval("Im[Conjugate[x + I y]]"), -4.0);
+  }
+
+  /// Bessel functions compile to machine arithmetic and an exact zero
+  /// `BesselJZero[n, k]` to a constant, so a plot body using them is not
+  /// sent through the evaluator (which found the zero afresh) per sample.
+  #[test]
+  fn compiles_bessel_functions_and_their_zeros() {
+    use crate::functions::math_ast::bessel;
+    let vars = ["x".to_string(), "y".to_string()];
+    let compiled = |src: &str| {
+      let e = crate::syntax::string_to_expr(src).unwrap();
+      let c = CompiledReal::new(&e, &vars).unwrap();
+      assert!(
+        !c.0.any_node(&|e| matches!(e, NExpr::External { .. })),
+        "{src}"
+      );
+      c
+    };
+    let at = [0.3, 0.4];
+    let r = 0.5;
+    let zero = bessel::bessel_j_zero(3.0, 2);
+    assert_eq!(
+      compiled("BesselJ[3, BesselJZero[3, 2] Sqrt[x^2 + y^2]]").eval(&at),
+      bessel::bessel_j(3.0, zero * r)
+    );
+    assert_eq!(
+      compiled("BesselYZero[1, 2] + BesselY[1, x]").eval(&at),
+      bessel::bessel_y_zero(1.0, 2) + bessel::bessel_y(1.0, 0.3)
+    );
+    assert_eq!(
+      compiled("BesselI[2, x] BesselK[x + 1, y]").eval(&at),
+      bessel::bessel_i(2.0, 0.3) * bessel::bessel_k(1.3, 0.4)
+    );
   }
 
   /// A complex value chosen by a real condition (`If`, `Piecewise`)
