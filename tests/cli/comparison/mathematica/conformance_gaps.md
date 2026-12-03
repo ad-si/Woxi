@@ -6739,6 +6739,21 @@ matches nothing and the whole call is abandoned without a message. Woxi accepts
 either key. Not reproduced: silently abandoning the plot looks like a defect,
 and the same call with an `UndirectedEdge` key conforms on both sides.
 
+### Spring-electrical graph layouts differ in orientation and detail
+
+```sh
+woxi eval 'GraphEmbedding[AdjacencyGraph[{{0,0,0,1,1,1},{0,0,0,0,1,1},
+  {0,0,0,0,0,1},{1,0,0,0,0,0},{1,1,0,0,0,1},{1,1,1,0,1,0}}]]'
+```
+
+Woxi's own spring embedding draws the same shape as Wolfram's for small
+graphs, but not always the same way around: the graph above comes out
+mirrored left to right compared to Wolfram's drawing of it. `GraphEmbedding`
+also reports the spring layout scaled into `[-1, 1]`, while Wolfram reports
+edges about 1 long with the lowest coordinates at 0. A `Graph` drawn with an
+explicit `PlotRange` already uses Wolfram's units, so the window shows the
+same region of the drawing.
+
 ### GraphPlot's legacy `EdgeRenderingFunction` arguments
 
 `GraphPlot`, `LayeredGraphPlot` and `GraphPlot3D` hand an
