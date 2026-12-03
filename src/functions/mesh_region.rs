@@ -680,8 +680,8 @@ pub fn mesh_bounds(mesh: &Mesh) -> Option<Expr> {
   Some(Expr::List(ranges.into()))
 }
 
-/// The triangles of a planar mesh of numeric triangles, `None` for any
-/// other mesh (a boundary mesh, other cells, symbolic coordinates).
+/// The numeric triangles of a (non-boundary) mesh made only of triangles,
+/// or `None` when it has other cells or symbolic coordinates.
 pub fn mesh_triangles(mesh: &Mesh) -> Option<Vec<[(f64, f64); 3]>> {
   if mesh.boundary
     || mesh.cells[2].is_empty()
@@ -704,6 +704,43 @@ pub fn mesh_triangles(mesh: &Mesh) -> Option<Vec<[(f64, f64); 3]>> {
     .collect()
 }
 
+type FloatTriangles = std::rc::Rc<Option<Vec<[(f64, f64); 3]>>>;
+
+thread_local! {
+  /// The triangles of the last mesh `RegionMember` tested a point against,
+  /// keyed by the shared argument list of its `MeshRegion[…]`. A plot over
+  /// a mesh region tests thousands of points against one mesh; reading
+  /// its coordinates as numbers each time dominated the plot.
+  static MESH_TRIANGLES: std::cell::RefCell<
+    Option<(crate::ExprList, FloatTriangles)>,
+  > = const { std::cell::RefCell::new(None) };
+}
+
+/// [`mesh_triangles`] of the mesh `region`, remembered while its
+/// argument list stays the same shared storage (see `ExprList::share`), so
+/// a repeat lookup skips even parsing the mesh; a mesh whose arguments are
+/// not shared is read afresh.
+fn cached_mesh_triangles(region: &Expr) -> FloatTriangles {
+  let read =
+    || std::rc::Rc::new(parse_mesh(region).and_then(|m| mesh_triangles(&m)));
+  let Expr::FunctionCall { args, .. } = region else {
+    return read();
+  };
+  if !args.is_shared() {
+    return read();
+  }
+  MESH_TRIANGLES.with(|cache| {
+    if let Some((key, triangles)) = cache.borrow().as_ref()
+      && key.same_shared(args)
+    {
+      return triangles.clone();
+    }
+    let triangles = read();
+    *cache.borrow_mut() = Some((args.clone(), triangles.clone()));
+    triangles
+  })
+}
+
 /// Whether any of `triangles` holds the point `(x, y)` (boundary included).
 pub fn triangles_contain(
   triangles: &[[(f64, f64); 3]],
@@ -722,9 +759,9 @@ pub fn triangles_contain(
   })
 }
 
-/// `RegionMember` for a mesh region: inside when any of its cells holds the
-/// point.
-pub fn mesh_member(mesh: &Mesh, point: &Expr) -> Option<Expr> {
+/// `RegionMember[region, point]` for the mesh region `region`, or `None`
+/// to leave it unevaluated.
+pub fn mesh_region_member(region: &Expr, point: &Expr) -> Option<Expr> {
   // A numeric point in a mesh of triangles needs no evaluator round trip
   // per cell.
   if let Expr::List(xy) = point
@@ -733,10 +770,18 @@ pub fn mesh_member(mesh: &Mesh, point: &Expr) -> Option<Expr> {
       crate::functions::math_ast::try_eval_to_f64(x),
       crate::functions::math_ast::try_eval_to_f64(y),
     )
-    && let Some(triangles) = mesh_triangles(mesh)
+    && let triangles = cached_mesh_triangles(region)
+    && let Some(triangles) = triangles.as_ref()
   {
-    return Some(bool_expr(triangles_contain(&triangles, x, y)));
+    let found = triangles_contain(triangles, x, y);
+    return Some(bool_expr(found));
   }
+  mesh_member(&parse_mesh(region)?, point)
+}
+
+/// `RegionMember` for a mesh region by its cells, one evaluator round
+/// trip per cell: inside when any of them holds the point.
+fn mesh_member(mesh: &Mesh, point: &Expr) -> Option<Expr> {
   let polygons = mesh.polygons();
   if polygons.is_empty() {
     return None;

@@ -1116,6 +1116,52 @@ mod layout_display {
     assert!(svg.contains("> of  a <"), "{svg}");
   }
 
+  /// Regression: a `Text[…]` cell in a fixed `ItemSize` column was broken
+  /// by a character count (two characters per unit), but it is drawn in
+  /// the proportional text face, so its lines ran past the column's
+  /// dividers. It now breaks by the measured widths of that face.
+  #[test]
+  fn grid_item_size_wraps_text_cells_by_glyph_width() {
+    let lines = |svg: &str| -> Vec<String> {
+      svg
+        .match_indices("<tspan")
+        .map(|(i, _)| {
+          let start = i + svg[i..].find('>').unwrap() + 1;
+          svg[start..start + svg[start..].find('<').unwrap()].to_string()
+        })
+        .collect()
+    };
+    let text = svg_of(
+      "Grid[{{Text[\"the quick brown fox jumps over the lazy dog\"]}}, \
+       ItemSize -> 8]",
+    );
+    assert_eq!(
+      lines(&text),
+      ["the quick", "brown fox", "jumps over", "the lazy dog"],
+      "{text}"
+    );
+    // The same cells mapped under `Text` level by level wrap the same way.
+    let mapped = svg_of(
+      "Grid[Map[Text, {{\"the quick brown fox jumps over the lazy dog\", \
+       \"x\"}}, {2}], ItemSize -> {8, 1}, Dividers -> All]",
+    );
+    assert_eq!(
+      lines(&mapped),
+      ["the quick", "brown fox", "jumps over", "the lazy dog"],
+      "{mapped}"
+    );
+    // A plain string cell keeps its character-count breaking.
+    let plain = svg_of(
+      "Grid[{{\"the quick brown fox jumps over the lazy dog\"}}, \
+       ItemSize -> 8]",
+    );
+    assert_eq!(
+      lines(&plain),
+      ["the quick brown", "fox jumps over", "the lazy dog"],
+      "{plain}"
+    );
+  }
+
   /// Regression: a picture (here a nested `Grid`) wider than its fixed
   /// `ItemSize` column was squeezed into the column, so the outer grid was
   /// narrower than its content and the picture's right side was cut off.

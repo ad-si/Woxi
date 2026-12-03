@@ -520,8 +520,8 @@ struct DensityContourOptions {
   /// plotted value `z`) is `True`; other cells are left blank, matching
   /// `Plot3D`/`ContourPlot3D`'s `RegionFunction`.
   region_function: Option<Expr>,
-  /// `ContourLabels -> True` (or a function): label each contour line with
-  /// its level.
+  /// `ContourLabels -> True` (or `All`, or a function): label each contour
+  /// line with its level. `Automatic` only gives hover tooltips.
   contour_labels: bool,
   /// The explicit `Contours -> {…}` levels as written, so a label of an
   /// exact level stays exact.
@@ -801,12 +801,21 @@ fn parse_density_contour_options(
   let mut value_range: Option<(f64, f64)> = None;
   let mut full_value_range = false;
   let mut clipping = Clipping::Blank;
+  // As in Wolfram, the first of several settings of an option is the one
+  // that applies (`BoundaryStyle -> Red, …, BoundaryStyle -> Black` is red).
+  let mut seen_options = std::collections::HashSet::new();
   for opt in &args[start..] {
+    // `RegionFunction :> (… &)` sets an option just like `->`.
     if let Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
       pattern,
       replacement,
     } = opt
       && let Expr::Identifier(name) = pattern.as_ref()
+      && seen_options.insert(name.as_str())
     {
       // An option's value may still be the symbol it was written with
       // (`Contours -> con` inside a Manipulate), so resolve it first.
@@ -1005,8 +1014,10 @@ fn parse_density_contour_options(
           region_function = Some(replacement.clone());
         }
         "ContourLabels" => {
+          // `Automatic` (the default) only shows a contour's value as a
+          // hover tooltip, so like `None`/`False` it writes no labels.
           contour_labels = !matches!(replacement, Expr::Identifier(v)
-            if v == "False" || v == "None");
+            if v == "False" || v == "None" || v == "Automatic");
         }
         "PlotRange" => {
           value_range = plot_value_range(replacement);
@@ -2080,6 +2091,11 @@ enum LegendLabelSide {
 /// many bands it has.
 const DISCRETE_BAR_LEGEND_MAX_LENGTH: f64 = 285.0;
 
+/// The share of a plot's explicit image height (`ImageSize -> {w, h}`) a
+/// vertical discrete `BarLegend` beside it spans (measured on a rendered
+/// 400 pt `ContourPlot` legend: about 368.5 pt).
+const DISCRETE_BAR_LEGEND_PLOT_FRACTION: f64 = 0.921;
+
 /// The bar length of a standalone continuous `BarLegend`, in points.
 pub(crate) const BAR_LEGEND_HEIGHT: f64 = 200.0;
 
@@ -2095,6 +2111,7 @@ pub(crate) fn bar_legend_svg(
   args: &[Expr],
   bar_length: f64,
   horizontal: bool,
+  plot_height: Option<f64>,
 ) -> Option<String> {
   let (colors, (lo, hi)) = match args.first()? {
     Expr::List(spec) if spec.len() == 2 => match &spec[1] {
@@ -2170,7 +2187,13 @@ pub(crate) fn bar_legend_svg(
   // Wolfram draws a vertical discrete legend's bands about 20 points
   // each, on a slightly narrower bar, but squeezes many bands into at most
   // about 285 points; a horizontal one spans the length it is given.
+  // Beside a plot of an explicit image height (`ImageSize -> {w, h}`) the
+  // bar is stretched over most of that height instead.
   let (bar_w, default_len) = match &contours {
+    Some(_) if !horizontal && plot_height.is_some() => (
+      12.14,
+      plot_height.unwrap_or_default() * DISCRETE_BAR_LEGEND_PLOT_FRACTION,
+    ),
     Some(cs) if !horizontal => (
       12.14,
       (20.24 * (cs.len() + 1) as f64).min(DISCRETE_BAR_LEGEND_MAX_LENGTH),
@@ -3541,22 +3564,25 @@ fn marching_squares_segments_excluding(
 fn chain_segments(
   segments: &[((f64, f64), (f64, f64))],
 ) -> Vec<Vec<(f64, f64)>> {
-  chain_segments_scaled(segments, 16.0)
+  chain_segments_scaled(segments, (16.0, 16.0))
 }
 
-/// Like `chain_segments`, but with an explicit endpoint-matching resolution:
-/// two endpoints snap together when equal at `1 / key_scale` granularity.
-/// Screen-pixel callers use 16.0; data-coordinate callers must scale by the
-/// plot range so the tolerance stays proportionally as fine.
+/// Like `chain_segments`, but with an explicit endpoint-matching resolution
+/// per axis: two endpoints snap together when equal at `1 / key_scale.0`
+/// granularity in x and `1 / key_scale.1` in y. Screen-pixel callers use
+/// 16.0; data-coordinate callers must scale each axis by its own range so
+/// the tolerance stays proportionally as fine (see `range_key_scale`) — one
+/// shared scale would lump every point of a narrow axis (`y` in
+/// `{0.0001, 0.002}` beside `x` in `{370, 930}`) into one bucket.
 fn chain_segments_scaled(
   segments: &[((f64, f64), (f64, f64))],
-  key_scale: f64,
+  key_scale: (f64, f64),
 ) -> Vec<Vec<(f64, f64)>> {
   use std::collections::HashMap;
   let key = |p: (f64, f64)| -> (i64, i64) {
     (
-      (p.0 * key_scale).round() as i64,
-      (p.1 * key_scale).round() as i64,
+      (p.0 * key_scale.0).round() as i64,
+      (p.1 * key_scale.1).round() as i64,
     )
   };
   // Zero-length segments occur when the contour passes exactly through a
@@ -3609,6 +3635,18 @@ fn chain_segments_scaled(
     chains.push(chain);
   }
   chains
+}
+
+/// The endpoint-matching resolution of `chain_segments_scaled` for chains in
+/// data coordinates: `steps` buckets across each axis's range (an empty
+/// range falls back to the screen-pixel resolution).
+fn range_key_scale(
+  (x_min, x_max): (f64, f64),
+  (y_min, y_max): (f64, f64),
+  steps: f64,
+) -> (f64, f64) {
+  let axis = |span: f64| if span > 0.0 { steps / span } else { 16.0 };
+  (axis((x_max - x_min).abs()), axis((y_max - y_min).abs()))
 }
 
 /// Draw contour lines for the given levels as thin dark polylines.
@@ -3886,8 +3924,7 @@ fn mesh_structure_items(
   (x_min, x_max): (f64, f64),
   (y_min, y_max): (f64, f64),
 ) -> Option<Expr> {
-  let span = (x_max - x_min).abs().max((y_max - y_min).abs());
-  let key_scale = if span > 0.0 { 4096.0 / span } else { 16.0 };
+  let key_scale = range_key_scale((x_min, x_max), (y_min, y_max), 4096.0);
   let step_x = (x_max - x_min) / FIELD_GRID as f64;
   let step_y = (y_max - y_min) / FIELD_GRID as f64;
   let mut mesh_items: Vec<Expr> = vec![
@@ -4068,10 +4105,9 @@ fn contour_structure_items(
   }
   let step_x = (x_max - x_min) / (cols - 1) as f64;
   let step_y = (y_max - y_min) / (rows - 1) as f64;
-  // Endpoint snapping must stay proportional to the range (the pixel
-  // callers use 16.0 on a ~400px canvas).
-  let span = (x_max - x_min).abs().max((y_max - y_min).abs());
-  let key_scale = if span > 0.0 { 4096.0 / span } else { 16.0 };
+  // Endpoint snapping must stay proportional to each axis's range (the
+  // pixel callers use 16.0 on a ~400px canvas).
+  let key_scale = range_key_scale((x_min, x_max), (y_min, y_max), 4096.0);
   for &level in levels {
     // `plot_y0 = y_max` with a negated cell height turns the screen-space
     // (top-down) y mapping into the plain data-space one.
@@ -5524,6 +5560,7 @@ fn contour_plot_equations(
           extra_fills: Vec::new(),
           own_y_range: None,
           layer: 0,
+          is_data: false,
           continues_previous: false,
           arrowheads: None,
           color_function: None,
@@ -6458,7 +6495,7 @@ fn region_plot_loops(
   }
 
   let span = (x_max - x_min).abs().max((y_max - y_min).abs());
-  let key_scale = if span > 0.0 { 1e9 / span } else { 1e9 };
+  let key_scale = range_key_scale((x_min, x_max), (y_min, y_max), 1e9);
   chain_segments_scaled(&segments, key_scale)
     .into_iter()
     .filter_map(|mut chain| {
@@ -7685,7 +7722,10 @@ fn stream_boundary_primitives(
     a
   };
   // Endpoints match at a thousandth of a cell.
-  let key_scale = 1000.0 / dx.abs().min(dy.abs()).max(f64::MIN_POSITIVE);
+  let key_scale = (
+    1000.0 / dx.abs().max(f64::MIN_POSITIVE),
+    1000.0 / dy.abs().max(f64::MIN_POSITIVE),
+  );
   let refined: Vec<Vec<(f64, f64)>> =
     chain_segments_scaled(&segments, key_scale)
       .into_iter()

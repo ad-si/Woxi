@@ -343,6 +343,12 @@ pub(crate) struct StyledLabel {
   /// `Alignment` is `Left`) sets them, or each centered on its own, as a
   /// `Grid` does.
   pub line_alignment: ColumnAlignment,
+  /// For a `Column` title whose items break into several lines (a `Row`
+  /// holding a `"\n"`), the number of lines each item spans, in order:
+  /// the items line up at the column's edge while the lines of one item
+  /// are centered on that item's widest line. Empty when every item is a
+  /// single line.
+  pub line_groups: Vec<usize>,
 }
 
 /// The box `Framed[…]` draws around a title or one line of it.
@@ -573,6 +579,65 @@ impl StyledLabel {
       ));
     }
     out
+  }
+
+  /// The same as [`Self::svg_scaled_stacked`], with every further line
+  /// starting at its own `xs[i + 1]` (`xs[0]` is the first line's, which
+  /// the enclosing `<text>` element places).
+  pub(crate) fn svg_scaled_stacked_at(
+    &self,
+    scale: f64,
+    xs: &[f64],
+    line_height: f64,
+  ) -> String {
+    let mut out = self.svg_scaled(scale);
+    for (i, line) in self.extra_lines.iter().enumerate() {
+      let x = xs.get(i + 1).or(xs.first()).copied().unwrap_or(0.0);
+      out.push_str(&format!(
+        "<tspan x=\"{x:.1}\" dy=\"{line_height:.1}\">{}</tspan>",
+        crate::functions::graphics::tspan_line(&scale_markup_lengths(
+          line, scale
+        ))
+      ));
+    }
+    out
+  }
+
+  /// The horizontal shift of each line that centers it on the widest line
+  /// of its `line_groups` item, for lines lined up at the `alignment` edge
+  /// (each line measured at `base` like [`Self::widest_line_width`], times
+  /// `width_scale`). All zero without groups or for centered lines.
+  pub(crate) fn line_group_shifts(
+    &self,
+    alignment: ColumnAlignment,
+    base: f64,
+    width_scale: f64,
+  ) -> Vec<f64> {
+    let count = 1 + self.extra_lines.len();
+    let sign = match alignment {
+      ColumnAlignment::Left => 1.0,
+      ColumnAlignment::Right => -1.0,
+      _ => 0.0,
+    };
+    if self.line_groups.iter().sum::<usize>() != count || sign == 0.0 {
+      return vec![0.0; count];
+    }
+    let widths: Vec<f64> = std::iter::once(self.svg())
+      .chain(self.extra_lines.iter().cloned())
+      .zip(self.line_font_sizes(base, 1.0))
+      .map(|(line, size)| {
+        crate::functions::plot_padding::text_width(&line, size) * width_scale
+      })
+      .collect();
+    let mut shifts = Vec::with_capacity(count);
+    let mut start = 0;
+    for &g in &self.line_groups {
+      let group = &widths[start..start + g];
+      let widest = group.iter().copied().fold(0.0, f64::max);
+      shifts.extend(group.iter().map(|w| sign * (widest - w) / 2.0));
+      start += g;
+    }
+    shifts
   }
 
   /// The font size (in render units) each line of this label is drawn
@@ -981,6 +1046,7 @@ fn picture_label(svg: String, w: f64, h: f64, text: &str) -> StyledLabel {
     line_frames: Vec::new(),
     segments,
     line_alignment: ColumnAlignment::Center,
+    line_groups: Vec::new(),
   }
 }
 
@@ -999,11 +1065,13 @@ pub(crate) fn column_line_alignment(expr: &Expr) -> ColumnAlignment {
 
 /// Parse the `PlotLabel` of a renderer that draws picture titles (`Plot`,
 /// `ListPlot`): a `Grid` title of several columns, or one that is framed,
-/// ruled or shaded, is set as a table whose columns line up, the way
+/// ruled or shaded, is set as a table whose columns line up, and a legend
+/// (or a `Column` stacking one) is drawn as its entries, the way
 /// `Graphics` draws it; any other title as `parse_styled_label` reads it.
 pub(crate) fn parse_plot_title_label(expr: &Expr) -> Option<StyledLabel> {
   if let Some((svg, w, h)) =
     crate::functions::graphics::plot_label_grid_svg(expr)
+      .or_else(|| crate::functions::graphics::plot_label_legend_svg(expr))
   {
     let text = crate::functions::graphics::expr_to_svg_markup_lines(expr)
       .iter()
@@ -1136,6 +1204,32 @@ fn parse_styled_label_impl(expr: &Expr) -> Option<StyledLabel> {
       },
       _ => Vec::new(),
     };
+    // How many lines each item of a `Column` spans, when one of them
+    // breaks into several (see `StyledLabel::line_groups`).
+    let line_groups = match expr {
+      Expr::FunctionCall { name, args } if name == "Column" => match &args[0] {
+        Expr::List(items) => {
+          let groups: Vec<usize> = items
+            .iter()
+            .map(|item| {
+              crate::functions::graphics::expr_to_svg_markup_lines(
+                &traditional_sums(item),
+              )
+              .len()
+            })
+            .collect();
+          if groups.iter().sum::<usize>() == lines.len()
+            && groups.iter().any(|&g| g > 1)
+          {
+            groups
+          } else {
+            Vec::new()
+          }
+        }
+        _ => Vec::new(),
+      },
+      _ => Vec::new(),
+    };
     let text = lines
       .iter()
       .map(|l| svg_markup_visible_text(l))
@@ -1153,6 +1247,7 @@ fn parse_styled_label_impl(expr: &Expr) -> Option<StyledLabel> {
       line_frames,
       segments: Vec::new(),
       line_alignment: column_line_alignment(expr),
+      line_groups,
     });
   }
   if let Expr::FunctionCall { name, args } = expr
@@ -1219,6 +1314,7 @@ fn parse_styled_label_impl(expr: &Expr) -> Option<StyledLabel> {
         line_frames: Vec::new(),
         segments: Vec::new(),
         line_alignment: ColumnAlignment::Center,
+        line_groups: Vec::new(),
       });
     }
   }
@@ -1245,6 +1341,7 @@ fn parse_styled_label_impl(expr: &Expr) -> Option<StyledLabel> {
         line_frames: Vec::new(),
         segments: Vec::new(),
         line_alignment: ColumnAlignment::Center,
+        line_groups: Vec::new(),
       })
     }
     Expr::String(s) => Some(StyledLabel {
@@ -1259,6 +1356,7 @@ fn parse_styled_label_impl(expr: &Expr) -> Option<StyledLabel> {
       line_frames: Vec::new(),
       segments: Vec::new(),
       line_alignment: ColumnAlignment::Center,
+      line_groups: Vec::new(),
     }),
     // `Null` typesets as nothing — a label variable left unset, or an
     // option default of `Null`, must not print the word "Null".
@@ -1278,6 +1376,7 @@ fn parse_styled_label_impl(expr: &Expr) -> Option<StyledLabel> {
       line_frames: Vec::new(),
       segments: Vec::new(),
       line_alignment: ColumnAlignment::Center,
+      line_groups: Vec::new(),
     }),
     Expr::FunctionCall { name, args }
       if name == "Style" && !args.is_empty() =>
@@ -1337,6 +1436,7 @@ fn parse_styled_label_impl(expr: &Expr) -> Option<StyledLabel> {
         line_frames: Vec::new(),
         segments,
         line_alignment: ColumnAlignment::Center,
+        line_groups: Vec::new(),
       })
     }
     // Any other expression (`Row[{"a: ", val}]`, a number, …) labels the
@@ -1380,6 +1480,7 @@ fn parse_styled_label_impl(expr: &Expr) -> Option<StyledLabel> {
           line_frames: Vec::new(),
           segments,
           line_alignment: ColumnAlignment::Center,
+          line_groups: Vec::new(),
         })
       }
     }
@@ -1481,6 +1582,9 @@ pub(crate) struct ChartOptions {
   /// `ChartLayout -> "Stacked"` / `"Percentile"` / `"Overlapped"` /
   /// `"Stepped"`: how the bars of each group share its slot.
   pub layout: crate::functions::plot::BarLayout,
+  /// `ChartLayout -> "Grid"` (3D charts only): each dataset is a row of
+  /// bars along x, its elements standing one behind another along y.
+  pub grid_layout: bool,
   /// `BarOrigin -> Top`: bars hang down from the top.
   pub bar_origin_top: bool,
   /// A logarithmic value (`x`) axis — a `Histogram`'s `{"Log", …}` bins,
@@ -3706,22 +3810,47 @@ pub(crate) fn indexed_scheme_colors(n: i128, count: usize) -> Vec<Color> {
 /// `ColorFunctionScaling -> False`. `values` holds one value per element, in
 /// the order `chart_style` colors them.
 pub(crate) fn apply_color_function(opts: &mut ChartOptions, values: &[f64]) {
+  let points: Vec<(f64, f64)> = values.iter().map(|&v| (v, 0.0)).collect();
+  apply_color_function_2d(opts, &points);
+}
+
+/// [`apply_color_function`] for elements described by two values — a
+/// `SectorChart` sector's `{angle, radius}` — which a two-argument
+/// function receives as its two arguments (each rescaled over the
+/// elements). A named gradient colors by the first value.
+pub(crate) fn apply_color_function_2d(
+  opts: &mut ChartOptions,
+  points: &[(f64, f64)],
+) {
   let Some(cf) = opts.color_function.clone() else {
     return;
   };
-  if !opts.chart_style.is_empty() || values.is_empty() {
+  if !opts.chart_style.is_empty() || points.is_empty() {
     return;
   }
-  let lo = values.iter().copied().fold(f64::INFINITY, f64::min);
-  let hi = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-  let colors: Option<Vec<Color>> = values
+  let extent = |f: fn(&(f64, f64)) -> f64| {
+    points
+      .iter()
+      .map(f)
+      .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
+        (lo.min(v), hi.max(v))
+      })
+  };
+  let (lo, hi) = extent(|p| p.0);
+  let (y_lo, y_hi) =
+    if crate::functions::field_plot::color_function_scheme_name(&cf).is_some() {
+      (0.0, 0.0)
+    } else {
+      extent(|p| p.1)
+    };
+  let colors: Option<Vec<Color>> = points
     .iter()
-    .map(|&v| {
+    .map(|&(x, y)| {
       crate::functions::plot::color_function_rgb(
         &cf,
         (opts.color_function_scaling, opts.color_function_scaling),
-        (v, 0.0),
-        (lo, hi, 0.0, 0.0),
+        (x, y),
+        (lo, hi, y_lo, y_hi),
       )
       .map(|(r, g, b)| {
         Color::new(r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0)
@@ -3774,6 +3903,7 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
     ticks: true,
     frame_ticks: true,
     layout: crate::functions::plot::BarLayout::Grouped,
+    grid_layout: false,
     bar_origin_top: false,
     log_x: false,
     log_y: false,
@@ -4003,6 +4133,7 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
           if let Expr::String(s) | Expr::Identifier(s) = replacement {
             opts.layout = crate::functions::plot::BarLayout::from_name(s)
               .unwrap_or_default();
+            opts.grid_layout = s == "Grid";
           }
         }
         "Ticks" => match replacement {
@@ -6156,6 +6287,181 @@ fn glass_sector_gradient(
   )
 }
 
+/// The direction of a `"GlassSector"` chart element's shading.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum GlassDirection {
+  /// From the sector's inner to its outer radius (the default).
+  Radial,
+  /// Across the sector, from one edge to the other
+  /// (`"GradientDirection" -> "Angular"`).
+  Angular,
+}
+
+/// The `"GlassSector"` shading asked for by a chart's
+/// `ChartElementFunction` option: the bare name, or
+/// `ChartElementDataFunction["GlassSector", "GradientDirection" -> dir]`.
+pub(crate) fn glass_sector_direction(args: &[Expr]) -> Option<GlassDirection> {
+  let value = args.iter().skip(1).find_map(|o| {
+    crate::functions::graphics::option_name_value(o)
+      .filter(|(n, _)| *n == "ChartElementFunction")
+      .map(|(_, v)| v.into_owned())
+  })?;
+  match &value {
+    Expr::String(s) if s == "GlassSector" => Some(GlassDirection::Radial),
+    Expr::FunctionCall { name, args }
+      if name == "ChartElementDataFunction"
+        && matches!(args.first(), Some(Expr::String(s)) if s == "GlassSector") =>
+    {
+      // The sub-option is named by a string (`"GradientDirection"`).
+      let angular = args[1..].iter().any(|o| {
+        matches!(o, Expr::Rule { pattern, replacement }
+          if matches!(pattern.as_ref(),
+            Expr::String(n) | Expr::Identifier(n) if n == "GradientDirection")
+            && matches!(replacement.as_ref(),
+              Expr::String(d) if d == "Angular"))
+      });
+      Some(if angular {
+        GlassDirection::Angular
+      } else {
+        GlassDirection::Radial
+      })
+    }
+    _ => None,
+  }
+}
+
+/// The color of `"GlassSector"` shading at `t` (0..=1) across the
+/// sector: the [`GLASS_SECTOR_SATURATION`] / [`GLASS_SECTOR_BRIGHTNESS`]
+/// profile, interpolated between its steps.
+fn glass_sector_color((r, g, b): (u8, u8, u8), t: f64) -> (u8, u8, u8) {
+  let (h, s, v) = crate::functions::image_ast::rgb_to_hsv(
+    r as f64 / 255.0,
+    g as f64 / 255.0,
+    b as f64 / 255.0,
+  );
+  let pos = t.clamp(0.0, 1.0) * 20.0;
+  let k = (pos.floor() as usize).min(19);
+  let f = pos - k as f64;
+  let lerp = |a: &[f64; 21]| a[k] + (a[k + 1] - a[k]) * f;
+  hsb_to_rgb(
+    h,
+    (s * lerp(&GLASS_SECTOR_SATURATION)).clamp(0.0, 1.0),
+    (v * lerp(&GLASS_SECTOR_BRIGHTNESS)).clamp(0.0, 1.0),
+  )
+}
+
+/// SVG for an angularly shaded `"GlassSector"` sector: thin wedges between
+/// SVG angles `start` and `end` (from radius `r_in` to `r_out` around
+/// `(cx, cy)`), each filled with the shading at its place across the
+/// sector. SVG has no conic gradient, so the shading is drawn in steps.
+fn angular_glass_sector_svg(
+  color: (u8, u8, u8),
+  (cx, cy): (f64, f64),
+  (r_in, r_out): (f64, f64),
+  (start, end): (f64, f64),
+) -> String {
+  const STEPS: usize = 80;
+  let mut out = String::new();
+  let point = |r: f64, a: f64| (cx + r * a.cos(), cy + r * a.sin());
+  for k in 0..STEPS {
+    let a0 = start + (end - start) * k as f64 / STEPS as f64;
+    let a1 = start + (end - start) * (k + 1) as f64 / STEPS as f64;
+    let (sr, sg, sb) =
+      glass_sector_color(color, (k as f64 + 0.5) / STEPS as f64);
+    let (x0, y0) = point(r_out, a0);
+    let (x1, y1) = point(r_out, a1);
+    let (xi1, yi1) = point(r_in, a1);
+    let (xi0, yi0) = point(r_in, a0);
+    // The step's own color as its outline closes the hairline gaps that
+    // anti-aliasing leaves between neighboring steps.
+    out.push_str(&format!(
+      "<path d=\"M{x0:.2},{y0:.2} A{r_out:.2},{r_out:.2} 0 0,1 {x1:.2},{y1:.2} \
+       L{xi1:.2},{yi1:.2} A{r_in:.2},{r_in:.2} 0 0,0 {xi0:.2},{yi0:.2} Z\" \
+       fill=\"#{sr:02X}{sg:02X}{sb:02X}\" stroke=\"#{sr:02X}{sg:02X}{sb:02X}\" \
+       stroke-width=\"0.5\" stroke-linejoin=\"round\"/>\n"
+    ));
+  }
+  out
+}
+
+/// The `fill` of a pie or sector chart's sector of `color` (between SVG
+/// angles `angles`, from radius `r_in` to `r_out` around `center`).
+/// `ChartElementFunction -> "GlassSector"` shades it: radially with a
+/// gradient whose `<defs>` go to `svg`, or angularly with steps drawn to
+/// `svg` beneath the sector, which is then left unfilled.
+fn sector_fill(
+  svg: &mut String,
+  glass: Option<GlassDirection>,
+  color: (u8, u8, u8),
+  center: (f64, f64),
+  (r_in, r_out): (f64, f64),
+  angles: (f64, f64),
+) -> String {
+  match glass {
+    Some(GlassDirection::Radial) => {
+      let (defs, id) = glass_sector_gradient(color, center, (r_in, r_out));
+      svg.push_str(&defs);
+      format!("url(#{id})")
+    }
+    Some(GlassDirection::Angular) => {
+      svg.push_str(&angular_glass_sector_svg(
+        color,
+        center,
+        (r_in, r_out),
+        angles,
+      ));
+      "none".to_string()
+    }
+    None => format!("rgb({},{},{})", color.0, color.1, color.2),
+  }
+}
+
+/// The headroom a chart's `PlotLabel` takes above a pie or sector chart.
+fn pie_plot_label_margin(opts: &ChartOptions) -> f64 {
+  let has_plot_label = opts
+    .plot_label
+    .as_ref()
+    .is_some_and(|sl| !sl.text.is_empty());
+  if has_plot_label {
+    30.0 + plot_label_extra_lines(opts.plot_label.as_ref()) as f64 * 20.0
+  } else {
+    0.0
+  }
+}
+
+/// SVG for a pie or sector chart's `PlotLabel`, centered at `cx` in the
+/// `top_margin` of headroom reserved above the chart.
+fn pie_plot_label_svg(opts: &ChartOptions, cx: f64, top_margin: f64) -> String {
+  let Some(sl) = opts.plot_label.as_ref().filter(|sl| !sl.text.is_empty())
+  else {
+    return String::new();
+  };
+  let title_font_size = 16.0;
+  let ty = top_margin - title_font_size * 0.5;
+  let fs = sl.font_size.unwrap_or(title_font_size);
+  let fill = sl.color.as_ref().map_or_else(
+    || {
+      crate::functions::graphics::theme()
+        .plot_label_fill
+        .to_string()
+    },
+    |c| c.to_svg_rgb(),
+  );
+  let mut style_attrs = String::new();
+  if sl.bold {
+    style_attrs.push_str(" font-weight=\"bold\"");
+  }
+  if sl.italic {
+    style_attrs.push_str(" font-style=\"italic\"");
+  }
+  format!(
+    "<text x=\"{cx:.1}\" y=\"{ty:.1}\" text-anchor=\"middle\" \
+     font-family=\"sans-serif\" font-size=\"{fs:.0}\" \
+     fill=\"{fill}\"{style_attrs}>{}</text>\n",
+    sl.svg_scaled_stacked(1.0, cx, fs * 1.2)
+  )
+}
+
 /// Hue, saturation and brightness in `0..=1` as an 8-bit RGB color.
 fn hsb_to_rgb(h: f64, s: f64, v: f64) -> (u8, u8, u8) {
   let h6 = (h.rem_euclid(1.0)) * 6.0;
@@ -6256,16 +6562,7 @@ pub fn pie_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   // A `PlotLabel` sits above the pie in extra headroom, matching wolframscript:
   // the pie itself keeps its size, and the frame grows taller to fit the title.
-  let has_plot_label = opts
-    .plot_label
-    .as_ref()
-    .is_some_and(|sl| !sl.text.is_empty());
-  let title_font_size = 16.0;
-  let top_margin: f64 = if has_plot_label {
-    30.0 + plot_label_extra_lines(opts.plot_label.as_ref()) as f64 * 20.0
-  } else {
-    0.0
-  };
+  let top_margin = pie_plot_label_margin(&opts);
   let (svg_width, full_width) = (opts.svg_width, opts.full_width);
   let svg_height = opts.svg_height + top_margin.round() as u32;
   // `ChartLegends` / `PlotLegends`: a column of swatches right of the pie,
@@ -6406,12 +6703,7 @@ pub fn pie_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     })
     .filter(|g| g.is_finite() && *g >= 0.0)
     .unwrap_or(0.25);
-  let glass = args[1..].iter().any(|o| {
-    crate::functions::graphics::option_name_value(o).is_some_and(|(n, v)| {
-      n == "ChartElementFunction"
-        && matches!(&*v, Expr::String(s) if s == "GlassSector")
-    })
-  });
+  let glass = glass_sector_direction(args);
   let gaps = n_rings.saturating_sub(1) as f64;
   let unit = radius / (hole + n_rings as f64 + gaps * ring_spacing);
   let ring_gap = unit * ring_spacing;
@@ -6521,15 +6813,14 @@ pub fn pie_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         ));
       }
 
-      // `ChartElementFunction -> "GlassSector"` shades the slice radially.
-      let fill = if glass {
-        let (defs, id) =
-          glass_sector_gradient((r, g, b), (cx, cy), (r_in, r_out));
-        svg.push_str(&defs);
-        format!("url(#{id})")
-      } else {
-        format!("rgb({r},{g},{b})")
-      };
+      let fill = sector_fill(
+        &mut svg,
+        glass,
+        (r, g, b),
+        (cx, cy),
+        (r_in, r_out),
+        (start_angle, end_angle),
+      );
       // Slices are outlined with WL 15's `EdgeForm[GrayLevel[0, 0.5]]`.
       if r_in <= 1e-9 {
         // Innermost ring with no hole: render as a center-anchored wedge.
@@ -6648,33 +6939,7 @@ pub fn pie_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   // PlotLabel: centered above the pie, in the headroom reserved above.
-  if let Some(sl) = &opts.plot_label
-    && !sl.text.is_empty()
-  {
-    let ty = top_margin - title_font_size * 0.5;
-    let fs = sl.font_size.unwrap_or(title_font_size);
-    let fill = sl.color.as_ref().map_or_else(
-      || {
-        crate::functions::graphics::theme()
-          .plot_label_fill
-          .to_string()
-      },
-      |c| c.to_svg_rgb(),
-    );
-    let mut style_attrs = String::new();
-    if sl.bold {
-      style_attrs.push_str(" font-weight=\"bold\"");
-    }
-    if sl.italic {
-      style_attrs.push_str(" font-style=\"italic\"");
-    }
-    labels_svg.push_str(&format!(
-      "<text x=\"{cx:.1}\" y=\"{ty:.1}\" text-anchor=\"middle\" \
-       font-family=\"sans-serif\" font-size=\"{fs:.0}\" \
-       fill=\"{fill}\"{style_attrs}>{}</text>\n",
-      sl.svg_scaled_stacked(1.0, cx, fs * 1.2)
-    ));
-  }
+  labels_svg.push_str(&pie_plot_label_svg(&opts, cx, top_margin));
 
   svg.push_str(&labels_svg);
   svg.push_str("</svg>");
@@ -6801,12 +7066,91 @@ fn pie_slice_label_svg(
 /// group's values into one column), colored by their place in the group —
 /// or, for a flat list, all in the first color unless `ChartStyle` names
 /// one per bar.
+/// `BarChart3D[{row1, row2, …}, ChartLayout -> "Grid"]`: the `k`-th value
+/// of row `i` is a bar centered at `{i, k}` on the floor (so the integer
+/// ticks of both floor axes name the rows and the positions in a row),
+/// each row in its own series color.
+fn bar_chart_3d_grid(
+  groups: &[Vec<f64>],
+  opts: &mut ChartOptions,
+  args: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  use crate::functions::chart3d::{
+    bar_chart3d_options, chart3d_base_over, chart3d_block, chart3d_color,
+  };
+  const HALF: f64 = 0.45;
+  apply_color_scheme(opts, groups.len());
+  let color = |i: usize| {
+    if opts.chart_style.is_empty() {
+      chart3d_color(i)
+    } else {
+      let c = &opts.chart_style[i % opts.chart_style.len()];
+      (c.r, c.g, c.b)
+    }
+  };
+  let rows = groups.len();
+  let cols = groups.iter().map(Vec::len).max().unwrap_or(1).max(1);
+  let mut bars = Vec::new();
+  let mut below_floor = false;
+  for (i, row) in groups.iter().enumerate() {
+    let x = (i + 1) as f64;
+    for (k, &v) in row.iter().enumerate() {
+      let y = (k + 1) as f64;
+      below_floor |= v < 0.0;
+      bars.push(chart3d_block(
+        [x - HALF, y - HALF, v.min(0.0)],
+        [x + HALF, y + HALF, v.max(0.0)],
+        color(i),
+      ));
+    }
+  }
+  let mut content = chart3d_base_over(
+    (1.0 - HALF, rows as f64 + HALF),
+    (1.0 - HALF, cols as f64 + HALF),
+    0.05,
+    below_floor,
+    color(0),
+  );
+  content.extend(bars);
+  let integer_ticks = |n: usize| {
+    Expr::List(
+      (1..=n as i128)
+        .map(|k| Expr::List(vec![Expr::Integer(k), Expr::Integer(k)].into()))
+        .collect::<Vec<_>>()
+        .into(),
+    )
+  };
+  let mut defaults =
+    bar_chart3d_options(&[], rows as f64, cols as f64, false, false);
+  for d in &mut defaults {
+    if let Expr::Rule { pattern, .. } = d
+      && matches!(pattern.as_ref(), Expr::Identifier(n) if n == "Ticks")
+    {
+      *d = Expr::Rule {
+        pattern: Box::new(Expr::Identifier("Ticks".to_string())),
+        replacement: Box::new(Expr::List(
+          vec![
+            integer_ticks(rows),
+            integer_ticks(cols),
+            Expr::Identifier("Automatic".to_string()),
+          ]
+          .into(),
+        )),
+      };
+    }
+  }
+  crate::functions::chart3d::render_chart3d(content, defaults, &args[1..])
+}
+
 fn bar_chart_3d_graphics(
   groups: &[Vec<f64>],
   flat: bool,
   opts: &mut ChartOptions,
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
+  if opts.grid_layout {
+    return bar_chart_3d_grid(groups, opts, args);
+  }
   use crate::functions::chart3d::{
     bar_chart3d_options, bar_positions, bar_ticks, chart3d_block, chart3d_color,
   };
@@ -8831,7 +9175,12 @@ pub fn sector_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
-  let opts = parse_chart_options(args);
+  let mut opts = parse_chart_options(args);
+  // `ColorFunction -> f` colors each sector by `f[angle, radius]`.
+  apply_color_function_2d(&mut opts, &sectors);
+  let glass = glass_sector_direction(args);
+  // A `PlotLabel` sits in headroom above the chart, as for a `PieChart`.
+  let top_margin = pie_plot_label_margin(&opts);
   // Like a `PieChart`, the chart is square unless `ImageSize -> {w, h}`.
   let explicit_dims = args[1..].iter().any(|opt| {
     crate::functions::graphics::option_name_value(opt).is_some_and(|(n, v)| {
@@ -8850,7 +9199,7 @@ pub fn sector_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let w = svg_width as f64;
   let h = svg_height as f64;
   let cx = w / 2.0;
-  let cy = h / 2.0;
+  let cy = top_margin + h / 2.0;
   let (sector_origin, clockwise, hole) = parse_sector_origin(args);
   // `Callout[labels]` / `Placed[labels, "RadialCallout"]` draw the labels
   // outside the sectors, joined to them by a leader line; the sectors
@@ -8883,7 +9232,25 @@ pub fn sector_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let r_max = if r_max <= 0.0 { 1.0 } else { r_max };
   let hole_r = hole / r_max * max_radius;
 
-  let mut svg = svg_header(svg_width, svg_height, full_width);
+  let mut svg = svg_header(
+    svg_width,
+    svg_height + top_margin.round() as u32,
+    full_width,
+  );
+  // Record where the chart's coordinates (a sector of radius `r` reaches
+  // `r` from the origin) lie on the canvas, so `Show` can draw primitives
+  // given with the chart in those coordinates.
+  let scale = max_radius / r_max;
+  if let Some(pos) = svg.find(" xmlns=") {
+    svg.insert_str(
+      pos,
+      &crate::functions::graphics::plot_frame_attr(
+        (-cx / scale, (w - cx) / scale),
+        (-h / 2.0 / scale, h / 2.0 / scale),
+        (0.0, top_margin, w, h),
+      ),
+    );
+  }
 
   // Sectors are laid out in data order from the `SectorOrigin` (by default
   // π, running clockwise), as in a `PieChart`.
@@ -8934,10 +9301,18 @@ pub fn sector_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } else {
       format!("L{cx:.2},{cy:.2}")
     };
+    let fill = sector_fill(
+      &mut svg,
+      glass,
+      (r, g, b),
+      (cx, cy),
+      (hole_r, sector_r),
+      (start_angle, end_angle),
+    );
     // Sectors are outlined like a `PieChart`'s wedges.
     svg.push_str(&format!(
       "<path d=\"M{x1:.2},{y1:.2} A{sector_r:.2},{sector_r:.2} 0 {large_arc},1 {x2:.2},{y2:.2} {inner} Z\" \
-       fill=\"rgb({r},{g},{b})\" stroke=\"black\" stroke-opacity=\"0.5\" stroke-width=\"0.75\"><title>{tooltip}</title></path>\n"
+       fill=\"{fill}\" stroke=\"black\" stroke-opacity=\"0.5\" stroke-width=\"0.75\"><title>{tooltip}</title></path>\n"
     ));
 
     if let Some(label) = opts.chart_labels.get(i) {
@@ -8965,6 +9340,7 @@ pub fn sector_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  labels_svg.push_str(&pie_plot_label_svg(&opts, cx, top_margin));
   svg.push_str(&labels_svg);
   svg.push_str("</svg>");
   let svg = with_chart_legend(svg, &opts.chart_legends, |i| {
