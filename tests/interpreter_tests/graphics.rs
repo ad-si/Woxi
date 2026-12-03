@@ -48228,6 +48228,30 @@ mod grid_frame_and_background {
     assert_eq!(lines.len(), 3, "top, middle and bottom: {svg}");
   }
 
+  /// `Dividers` settings override `Frame`: an axis given `False` (or `None`)
+  /// rules no line, not even the frame's edges, so `Frame -> True` with
+  /// `Dividers -> {False, All}` keeps only the horizontal lines.
+  /// Regression: the frame's left and right edges were still drawn.
+  #[test]
+  fn dividers_false_axis_overrides_frame() {
+    let svg = export_svg(
+      r#"Grid[{{"a", "b"}, {"c", "d"}}, Dividers -> {False, All}, Frame -> True]"#,
+    );
+    let lines = grid_lines(&svg);
+    assert!(lines.iter().all(|l| l.1 == l.3), "no vertical rules: {svg}");
+    assert_eq!(lines.len(), 3, "top, middle and bottom: {svg}");
+
+    let svg = export_svg(
+      r#"Grid[{{"a", "b"}, {"c", "d"}}, Dividers -> {Center, None}, Frame -> True]"#,
+    );
+    let lines = grid_lines(&svg);
+    assert!(
+      lines.iter().all(|l| l.0 == l.2),
+      "no horizontal rules: {svg}"
+    );
+    assert_eq!(lines.len(), 3, "left, middle and right: {svg}");
+  }
+
   /// A single-row grid ruled with `All` is still a closed box — the top and
   /// bottom edges are the only horizontal positions it has.
   #[test]
