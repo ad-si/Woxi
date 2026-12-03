@@ -285,6 +285,26 @@ mod string_join_with_list {
     );
   }
 
+  /// A single list argument flattens at every depth too, like the
+  /// multi-argument form: `StringJoin[Table[{…}, …]]` of a table of string
+  /// lists is one string, not a product of the unjoined lists.
+  #[test]
+  fn string_join_single_nested_list_argument() {
+    assert_eq!(
+      interpret(r#"StringJoin[{{"a", "b"}, {"c"}}]"#).unwrap(),
+      "abc"
+    );
+    assert_eq!(
+      interpret(r#"StringJoin[{"a", {"b", {"c"}}}]"#).unwrap(),
+      "abc"
+    );
+    assert_eq!(interpret(r#"StringJoin[{{}, "x"}]"#).unwrap(), "x");
+    assert_eq!(
+      interpret(r#"StringJoin[Table[{"n", ToString[j]}, {j, 3}]]"#).unwrap(),
+      "n1n2n3"
+    );
+  }
+
   #[test]
   fn string_join_hello_world_with_nested_list_and_tail() {
     assert_eq!(
@@ -16964,6 +16984,87 @@ mod output_form_power_base_parens {
     assert_eq!(
       interpret("ToString[((a^b)^c)^d]").unwrap(),
       "   b c d\n((a ) )"
+    );
+  }
+}
+
+// In PCRE (and so in `RegularExpression`) a `.` matches any character
+// except a newline unless the pattern turns on `(?s)`. Woxi's own string
+// patterns let blanks span newlines, which must not leak into a
+// user-written regex.
+mod regular_expression_dot_excludes_newline {
+  use super::*;
+
+  #[test]
+  fn a_greedy_dot_stops_at_the_end_of_the_line() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        r#"StringCases["<a=1>\n<b=2>\n<c=3>",
+             RegularExpression["<.+=([^>]+)>"] :> "$1"]"#
+      )
+      .unwrap(),
+      "{1, 2, 3}"
+    );
+    assert_eq!(
+      interpret(r#"StringCases["ab\ncd", RegularExpression[".+"]]"#).unwrap(),
+      "{ab, cd}"
+    );
+  }
+
+  #[test]
+  fn a_dot_does_not_match_a_newline() {
+    clear_state();
+    assert_eq!(
+      interpret(r#"StringMatchQ["a\nb", RegularExpression["a.b"]]"#).unwrap(),
+      "False"
+    );
+    assert_eq!(
+      interpret(r#"StringReplace["x1\ny2", RegularExpression[".\\d"] -> "Z"]"#)
+        .unwrap(),
+      "Z\nZ"
+    );
+    assert_eq!(
+      interpret(r#"StringPosition["a\nb ab", RegularExpression["a.?b"]]"#)
+        .unwrap(),
+      "{{5, 6}}"
+    );
+  }
+
+  #[test]
+  fn an_inline_s_flag_still_lets_the_dot_span_newlines() {
+    clear_state();
+    assert_eq!(
+      interpret(r#"StringMatchQ["a\nb", RegularExpression["(?s)a.b"]]"#)
+        .unwrap(),
+      "True"
+    );
+  }
+
+  #[test]
+  fn a_regex_inside_a_string_expression_keeps_pcre_semantics() {
+    clear_state();
+    assert_eq!(
+      interpret(r#"StringCases["x\nyz", "x" ~~ RegularExpression[".+"]]"#)
+        .unwrap(),
+      "{}"
+    );
+    // A Woxi blank next to it still spans the newline.
+    assert_eq!(
+      interpret(r#"StringCases["x\nyz", "x" ~~ __]"#).unwrap(),
+      "{x\nyz}"
+    );
+  }
+
+  #[test]
+  fn look_around_patterns_respect_the_newline_too() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        r#"StringCases["foo1\nfo\n3", RegularExpression["o.(?=\\d)"]]"#
+      )
+      .unwrap(),
+      "{oo}"
     );
   }
 }

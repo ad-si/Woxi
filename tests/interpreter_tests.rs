@@ -2243,6 +2243,31 @@ mod interpreter_tests {
     );
   }
 
+  /// `ToString` formats a `StringForm` nested anywhere in the expression
+  /// (a list element, a call argument), as OutputForm displays it, not
+  /// only one at the top level.
+  #[test]
+  fn to_string_fills_nested_string_forms() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "ToString[{{1, 2, 3}, {4, 5, 6}} /. {x_, y_, z_Integer} :> \
+         StringForm[\"(``, ``, ``)\", x, y, z]]"
+      )
+      .unwrap(),
+      "{(1, 2, 3), (4, 5, 6)}"
+    );
+    assert_eq!(
+      interpret("ToString[f[StringForm[\"a``\", 3], x]]").unwrap(),
+      "f[a3, x]"
+    );
+    assert_eq!(
+      interpret("ToString[{StringForm[\"<``>\", StringForm[\"``!\", b]]}]")
+        .unwrap(),
+      "{<b!>}"
+    );
+  }
+
   #[test]
   fn test_plot3d_framed_plotlabel_typesets_content() {
     // Regression: Plot3D[…, PlotLabel -> Style[Framed[TraditionalForm[expr]],
@@ -3420,10 +3445,71 @@ mod interpreter_tests {
   }
 
   #[test]
-  fn test_image3d_stack_renders_clipped_projection_in_visual_mode() {
-    // Visual hosts flatten a stacked Image3D; ClipRange picks the slices.
+  fn test_image3d_volume_rendering_honors_image_size() {
+    // A volume is drawn on a canvas of its ImageSize (360 points wide by
+    // default), not at one pixel per voxel.
     clear_state();
-    let setup = "a = Image[{{0, 0}, {0, 0}}]; b = Image[{{1, 1}, {1, 1}}]; ";
+    let sized = interpret_with_stdout(
+      "Image3D[ConstantArray[0., {3, 3, 3}], ImageSize -> {120, 80}]",
+    )
+    .unwrap()
+    .graphics
+    .expect("a volume should render");
+    assert!(sized.contains("width='120' height='80'"), "{sized}");
+    clear_state();
+    let default =
+      interpret_with_stdout("Image3D[ConstantArray[0., {3, 3, 3}]]")
+        .unwrap()
+        .graphics
+        .expect("a volume should render");
+    assert!(default.contains("width='360'"), "{default}");
+  }
+
+  #[test]
+  fn test_image3d_volume_rendering_shows_lit_voxels_in_color() {
+    // An RGB volume, black except for a red block in its middle: the
+    // perspective view is white outside the box, a gray haze where only
+    // black voxels are crossed, and red where the block is seen.
+    let data = woxi::syntax::Expr::FunctionCall {
+      name: "Image3D".to_string(),
+      args: vec![
+        woxi::interpret_to_expr(
+          "Table[If[Max[Abs[{i, j, k} - 5]] <= 1, {1., 0., 0.}, {0., 0., 0.}], \
+           {i, 9}, {j, 9}, {k, 9}]",
+        )
+        .unwrap(),
+        woxi::interpret_to_expr("ImageSize -> {100, 100}").unwrap(),
+      ]
+      .into(),
+    };
+    let (w, h, ch, px) =
+      woxi::functions::image_ast::image3d_rendering(&data).unwrap();
+    assert_eq!((w, h, ch), (100, 100, 3));
+    let at = |x: usize, y: usize| {
+      let i = (y * w as usize + x) * 3;
+      (px[i], px[i + 1], px[i + 2])
+    };
+    // A corner of the canvas lies outside the box.
+    assert_eq!(at(0, 0), (1.0, 1.0, 1.0));
+    // The center looks through the red block.
+    let (r, g, b) = at(50, 50);
+    assert!(r > g + 0.2 && (g - b).abs() < 1e-9, "{:?}", (r, g, b));
+    // Some pixel only crosses black voxels: a neutral gray.
+    assert!(
+      (0..100).any(|x| {
+        let (r, g, b) = at(x, 50);
+        r < 0.97 && (r - g).abs() < 1e-9 && (g - b).abs() < 1e-9
+      }),
+      "no hazy gray pixel"
+    );
+  }
+
+  #[test]
+  fn test_image3d_stack_renders_clipped_projection_in_visual_mode() {
+    // Visual hosts draw a stacked Image3D; ClipRange picks the slices.
+    clear_state();
+    let setup =
+      "a = Image[{{0, 0}, {0, 0}}]; b = Image[{{0.5, 0.5}, {0.5, 0.5}}]; ";
     let full =
       interpret_with_stdout(&format!("{setup}Image3D[{{a, b}}]")).unwrap();
     let clipped = interpret_with_stdout(&format!(
@@ -3616,6 +3702,49 @@ mod interpreter_tests {
       &audio.base64,
     )
     .expect("sound should be valid base64")
+  }
+
+  /// The 16-bit samples of a mono WAV byte stream.
+  fn wav_samples(bytes: &[u8]) -> Vec<i16> {
+    let (pairs, _) = bytes[44..].as_chunks::<2>();
+    pairs.iter().map(|b| i16::from_le_bytes(*b)).collect()
+  }
+
+  #[test]
+  fn test_play_scales_an_amplitude_above_one_instead_of_clipping() {
+    // A sum of sines peaking at 3 is scaled down so its peak just fits,
+    // keeping its shape, rather than clipped flat at ±1.
+    let loud = wav_samples(&sound_wav_bytes(
+      "Play[2 Sin[400 2 Pi t] + Sin[1000 2 Pi t], {t, 0, 1}, SampleRate -> 8192]",
+    ));
+    let peak = loud.iter().map(|s| i32::from(*s).abs()).max().unwrap();
+    assert!(peak > 32000, "the peak fills the range, got {peak}");
+    let at_peak = loud
+      .iter()
+      .filter(|s| i32::from(**s).abs() >= 32700)
+      .count();
+    assert!(
+      at_peak < 400,
+      "a scaled wave only touches full level briefly, got {at_peak} samples"
+    );
+    // Scaling keeps the shape: a sine of amplitude 3 plays exactly like
+    // one of amplitude 1.
+    let triple =
+      wav_samples(&sound_wav_bytes("Play[3 Sin[2 Pi 50 t], {t, 0, 0.1}]"));
+    let single =
+      wav_samples(&sound_wav_bytes("Play[Sin[2 Pi 50 t], {t, 0, 0.1}]"));
+    for (a, b) in triple.iter().zip(&single) {
+      assert!((i32::from(*a) - i32::from(*b)).abs() <= 2, "{a} vs {b}");
+    }
+  }
+
+  #[test]
+  fn test_play_within_range_is_not_rescaled() {
+    // An amplitude that stays inside [-1, 1] plays at its own level.
+    let half =
+      wav_samples(&sound_wav_bytes("Play[Sin[2 Pi 50 t]/2, {t, 0, 0.1}]"));
+    let peak = half.iter().map(|s| i32::from(*s).abs()).max().unwrap();
+    assert!((16300..=16400).contains(&peak), "got {peak}");
   }
 
   #[test]

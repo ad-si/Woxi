@@ -5997,7 +5997,7 @@ fn is_inline_graphic(expr: &Expr) -> bool {
   match expr {
     Expr::Graphics { .. } | Expr::Image { .. } => true,
     Expr::FunctionCall { name, .. } if name == "Image3D" => {
-      crate::functions::image_ast::image3d_stack_projection(expr).is_some()
+      crate::functions::image_ast::image3d_is_renderable(expr)
     }
     Expr::FunctionCall { name, args }
       if (name == "Legended" || name == "Pane" || name == "Mouseover")
@@ -8620,7 +8620,7 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
   if let Some(merged) = traditional_style_merged(expr) {
     return expr_to_svg(&merged);
   }
-  // A volume is drawn as its flat projection.
+  // A volume is drawn as its perspective volume rendering.
   if matches!(expr, Expr::FunctionCall { name, .. } if name == "Image3D")
     && let Some(image) =
       crate::functions::image_ast::image3d_projection_image(expr)
@@ -9138,6 +9138,35 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
           .collect(),
       );
       expr_to_svg(&call1("TraditionalForm", styled))
+    }
+    // `Style[DisplayForm[boxes], directives…]` around a box grid (one in a
+    // `GraphicsRow` cell, set in the text face) styles the boxes it shows,
+    // so it is `DisplayForm[StyleBox[boxes, directives…]]`: a grid cannot
+    // be set as the one line of styled text other boxes become.
+    Expr::FunctionCall { name, args }
+      if name == "Style"
+        && args.len() >= 2
+        && matches!(&args[0], Expr::FunctionCall { name: form, args: fargs }
+        if crate::functions::graphics::is_box_display_wrapper(form, fargs)
+          && crate::functions::math_ast::numeric_utils::expr_contains_head(
+            &fargs[0], "GridBox",
+          )) =>
+    {
+      let Expr::FunctionCall {
+        name: form,
+        args: fargs,
+      } = &args[0]
+      else {
+        unreachable!("guarded by the match arm")
+      };
+      let boxes = crate::functions::graphics::box_display_content(form, fargs);
+      let styled = call(
+        "StyleBox",
+        std::iter::once(boxes)
+          .chain(args[1..].iter().cloned())
+          .collect(),
+      );
+      expr_to_svg(&call1("RawBoxes", styled))
     }
     // `Style[Pane[content, size…], directives…]`: the pane only sizes and
     // places its content, so the directives style the content, inside the

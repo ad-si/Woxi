@@ -1480,35 +1480,40 @@ pub fn dispatch_image_functions(
     // ColorData[n, "ColorList"]: the ordered list of colors in indexed
     // scheme n (e.g. `ColorData[97, "ColorList"]` — the default plot palette).
     "ColorData" if args.len() == 2 => {
-      // ColorData["HTML" | "Legacy", "ColorRules"]: every name -> color,
-      // in table order.
+      // The color names of a named scheme, in table order: its "Range"
+      // (wrapped in a list, as wolframscript gives it), its "ColorList"
+      // (the color of each name) and its "ColorRules" (name -> color).
       if let (Expr::String(scheme), Expr::String(property)) =
         (&args[0], &args[1])
-        && property == "ColorRules"
+        && matches!(property.as_str(), "Range" | "ColorList" | "ColorRules")
+        && let Some(names) = named_scheme_color_names(scheme)
+        && !(scheme == "Atoms" && property == "ColorRules")
       {
-        let names: Option<Vec<&str>> = match scheme.as_str() {
-          "HTML" => Some(HTML_COLORS.iter().map(|c| c.0).collect()),
-          "Legacy" => Some(LEGACY_COLORS.iter().map(|c| c.0).collect()),
-          other => named_color_table(other)
-            .map(|table| table.iter().map(|c| c.0).collect()),
-        };
-        if let Some(names) = names {
-          let mut rules = Vec::with_capacity(names.len());
-          for name in names {
-            let color = match crate::evaluator::evaluate_function_call_ast(
-              "ColorData",
-              &[args[0].clone(), str_expr(name)],
-            ) {
-              Ok(c) => c,
-              Err(e) => return Some(Err(e)),
-            };
-            rules.push(Expr::Rule {
+        if property == "Range" {
+          return Some(Ok(Expr::List(
+            vec![Expr::List(names.iter().map(|n| str_expr(n)).collect())]
+              .into(),
+          )));
+        }
+        let mut items = Vec::with_capacity(names.len());
+        for name in names {
+          let color = match crate::evaluator::evaluate_function_call_ast(
+            "ColorData",
+            &[args[0].clone(), str_expr(name)],
+          ) {
+            Ok(c) => c,
+            Err(e) => return Some(Err(e)),
+          };
+          items.push(if property == "ColorList" {
+            color
+          } else {
+            Expr::Rule {
               pattern: Box::new(str_expr(name)),
               replacement: Box::new(color),
-            });
-          }
-          return Some(Ok(Expr::List(rules.into())));
+            }
+          });
         }
+        return Some(Ok(Expr::List(items.into())));
       }
       // ColorData["Crayola" | "WebSafe" | "GeologicAges", name].
       if let (Expr::String(scheme), Expr::String(color_name)) =
@@ -1540,24 +1545,14 @@ pub fn dispatch_image_functions(
       {
         return Some(Ok(color));
       }
-      // ColorData["Atoms", "Range"]: the element symbols; "Image": the
-      // periodic table in the scheme's colors.
+      // ColorData["Atoms", "Image"]: the periodic table in the scheme's
+      // colors.
       if let (Expr::String(scheme), Expr::String(property)) =
         (&args[0], &args[1])
         && scheme == "Atoms"
+        && property == "Image"
       {
-        match property.as_str() {
-          "Range" => {
-            return Some(Ok(Expr::List(
-              vec![Expr::List(
-                ATOM_COLORS.iter().map(|(sym, _)| str_expr(sym)).collect(),
-              )]
-              .into(),
-            )));
-          }
-          "Image" => return Some(Ok(atoms_periodic_table())),
-          _ => {}
-        }
+        return Some(Ok(atoms_periodic_table()));
       }
       // ColorData["HTML", name]: the named CSS color.
       if let (Expr::String(scheme), Expr::String(color_name)) =
@@ -3993,6 +3988,20 @@ fn atoms_periodic_table() -> Expr {
       ),
     ],
   )
+}
+
+/// The color names of the named scheme `scheme` (`"HTML"`, `"Legacy"`,
+/// `"Atoms"`, `"Crayola"`, `"WebSafe"`, `"GeologicAges"`), in the order
+/// wolframscript lists them.
+fn named_scheme_color_names(scheme: &str) -> Option<Vec<&'static str>> {
+  match scheme {
+    "HTML" => Some(HTML_COLORS.iter().map(|c| c.0).collect()),
+    "Legacy" => Some(LEGACY_COLORS.iter().map(|c| c.0).collect()),
+    "Atoms" => Some(ATOM_COLORS.iter().map(|c| c.0).collect()),
+    other => {
+      named_color_table(other).map(|table| table.iter().map(|c| c.0).collect())
+    }
+  }
 }
 
 /// `ColorData["Atoms", element]` → the element's color, for an element

@@ -7220,6 +7220,24 @@ fn ndsolve_system(
        equations.",
     );
   }
+  // The values given for the algebraic unknowns start the Newton solve of
+  // a system that is not affine in them.
+  let _nonaffine_guard = NonaffineGuessGuard::new(
+    funcs
+      .iter()
+      .map(|f| {
+        if f.order != 0 || !matches!(kind, ProblemKind::Initial { .. }) {
+          return None;
+        }
+        raw_ics
+          .iter()
+          .find(|(name, order, x_val, _)| {
+            *name == f.name && *order == 0 && *x_val == x0
+          })
+          .map(|(_, _, _, v)| *v)
+      })
+      .collect(),
+  );
   let mut points: Vec<(f64, Vec<f64>)> = match kind {
     ProblemKind::Initial { .. } => {
       // Initial state.
@@ -9959,8 +9977,212 @@ fn solve_highest_derivatives_cached(
     Some(lu.solve(&c))
   } else {
     let m = mass_matrix(residuals, n, x, state, &c)?;
-    solve_mass_matrix_system(m, &c)
+    let sol = solve_mass_matrix_system(m.clone(), &c);
+    refine_nonaffine_solution(residuals, n, x, state, &m, &c, sol)
   }
+}
+
+thread_local! {
+  /// The last solution of a DAE whose residuals are not affine in their
+  /// highest derivatives and algebraic unknowns (`y[t] q'[t] == …`), or
+  /// before the first one the algebraic values the initial conditions
+  /// give: Newton's method starts from it, so that it follows the branch
+  /// the solution is on rather than jumping to another root of the
+  /// constraints.
+  static NONAFFINE_GUESS: std::cell::RefCell<Vec<Option<f64>>> =
+    const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Seeds `NONAFFINE_GUESS` for one integration and restores the previous
+/// seed (of an enclosing integration) when dropped.
+struct NonaffineGuessGuard(Vec<Option<f64>>);
+
+impl NonaffineGuessGuard {
+  fn new(seed: Vec<Option<f64>>) -> Self {
+    Self(
+      NONAFFINE_GUESS.with(|g| std::mem::replace(&mut *g.borrow_mut(), seed)),
+    )
+  }
+}
+
+impl Drop for NonaffineGuessGuard {
+  fn drop(&mut self) {
+    let prev = std::mem::take(&mut self.0);
+    NONAFFINE_GUESS.with(|g| *g.borrow_mut() = prev);
+  }
+}
+
+/// The residuals at `vars` (`[x, state…, hvec…]`), or `None` when one
+/// does not evaluate to a finite number.
+fn eval_residuals(residuals: &[NumFn], vars: &[f64]) -> Option<Vec<f64>> {
+  residuals
+    .iter()
+    .map(|r| r.eval(vars).ok().filter(|v| v.is_finite()))
+    .collect()
+}
+
+/// Whether the residuals `r` vanish relative to the sizes `scale` of the
+/// terms they cancel.
+fn residuals_vanish(r: &[f64], scale: &[f64]) -> bool {
+  r.iter()
+    .zip(scale)
+    .all(|(v, s)| v.abs() <= 1e-9 * s + f64::MIN_POSITIVE)
+}
+
+/// `sol` solves `M·hvec = -c`, which is exact when the residuals are affine
+/// in the highest derivatives and algebraic unknowns. When they are not —
+/// an algebraic unknown multiplying a derivative (`y[t] q'[t]`) — the
+/// residuals at `sol` don't vanish (or `M`, read off at `hvec = 0`, is
+/// singular), and the system is solved by Newton's method instead,
+/// starting from the previous solution.
+fn refine_nonaffine_solution(
+  residuals: &[NumFn],
+  n: usize,
+  x: f64,
+  state: &[f64],
+  m: &[Vec<f64>],
+  c: &[f64],
+  sol: Option<Vec<f64>>,
+) -> Option<Vec<f64>> {
+  let first_slot = 1 + state.len();
+  let mut vars = Vec::with_capacity(first_slot + n);
+  vars.push(x);
+  vars.extend_from_slice(state);
+  // The point `M` and `c` are checked at: the linear solution, or (when
+  // `M` is singular) a point away from `hvec = 0`, where a product of
+  // unknowns shows up.
+  let probe = sol
+    .clone()
+    .unwrap_or_else(|| (0..n).map(|j| 0.7 + 0.13 * j as f64).collect());
+  vars.extend_from_slice(&probe);
+  let r = eval_residuals(residuals, &vars)?;
+  let terms: Vec<Vec<f64>> = m
+    .iter()
+    .map(|row| row.iter().zip(&probe).map(|(a, b)| a * b).collect())
+    .collect();
+  let scale: Vec<f64> = c
+    .iter()
+    .zip(&terms)
+    .map(|(ci, t)| ci.abs() + t.iter().map(|v| v.abs()).sum::<f64>())
+    .collect();
+  let affine_miss: Vec<f64> = r
+    .iter()
+    .zip(c)
+    .zip(&terms)
+    .map(|((ri, ci), t)| ri - ci - t.iter().sum::<f64>())
+    .collect();
+  if residuals_vanish(&affine_miss, &scale) {
+    // Affine: the linear solve is the answer (or there is none).
+    return sol;
+  }
+
+  let guess = NONAFFINE_GUESS.with(|g| g.borrow().clone());
+  let start: Vec<f64> = (0..n)
+    .map(|j| {
+      guess
+        .get(j)
+        .copied()
+        .flatten()
+        .or_else(|| sol.as_ref().map(|s| s[j]))
+        .unwrap_or(0.0)
+    })
+    .collect();
+  // The sizes of the terms in each residual, against which it must vanish.
+  let scale: Vec<f64> = scale
+    .iter()
+    .zip(&r)
+    .map(|(s, v)| s.max(v.abs()).max(f64::MIN_POSITIVE))
+    .collect();
+  let solved =
+    newton_solve_unknowns(residuals, n, &mut vars, start.clone(), &scale)
+      .or_else(|| {
+        // A start at which the Jacobian is singular (an unknown that only
+        // multiplies others, started at zero) is moved off zero.
+        let moved: Vec<f64> = start
+          .iter()
+          .map(|v| if *v == 0.0 { 1.0 } else { *v })
+          .collect();
+        newton_solve_unknowns(residuals, n, &mut vars, moved, &scale)
+      })?;
+  NONAFFINE_GUESS.with(|g| {
+    *g.borrow_mut() = solved.iter().map(|v| Some(*v)).collect();
+  });
+  Some(solved)
+}
+
+/// Newton's method on the residuals in the unknowns (the slots of `vars`
+/// past `x` and the state), from `h`, with a step halved until it reduces
+/// the residuals relative to `scale`.
+fn newton_solve_unknowns(
+  residuals: &[NumFn],
+  n: usize,
+  vars: &mut Vec<f64>,
+  mut h: Vec<f64>,
+  scale: &[f64],
+) -> Option<Vec<f64>> {
+  let first_slot = vars.len() - n;
+  let norm = |r: &[f64]| -> f64 {
+    r.iter()
+      .zip(scale)
+      .map(|(v, s)| (v / s).powi(2))
+      .sum::<f64>()
+  };
+  vars.truncate(first_slot);
+  vars.extend_from_slice(&h);
+  let mut r = eval_residuals(residuals, vars)?;
+  for _ in 0..50 {
+    if residuals_vanish(&r, scale) {
+      return Some(h);
+    }
+    // The Jacobian with respect to the unknowns, a column at a time.
+    let mut jac = vec![vec![0.0; n]; n];
+    for j in 0..n {
+      let step = 1e-7 * h[j].abs().max(1e-6);
+      vars[first_slot + j] = h[j] + step;
+      let rj = eval_residuals(residuals, vars)?;
+      vars[first_slot + j] = h[j];
+      for i in 0..n {
+        jac[i][j] = (rj[i] - r[i]) / step;
+      }
+    }
+    let delta = solve_mass_matrix_system(jac, &r)?;
+    let before = norm(&r);
+    let mut factor = 1.0;
+    let mut accepted = None;
+    for _ in 0..20 {
+      let trial: Vec<f64> =
+        h.iter().zip(&delta).map(|(a, d)| a + factor * d).collect();
+      vars.truncate(first_slot);
+      vars.extend_from_slice(&trial);
+      if let Some(rt) = eval_residuals(residuals, vars)
+        && norm(&rt) < before
+      {
+        accepted = Some((trial, rt));
+        break;
+      }
+      factor /= 2.0;
+    }
+    let (trial, rt) = accepted?;
+    let small_step = trial
+      .iter()
+      .zip(&h)
+      .all(|(a, b)| (a - b).abs() <= 1e-13 * a.abs().max(b.abs()));
+    h = trial;
+    r = rt;
+    vars.truncate(first_slot);
+    vars.extend_from_slice(&h);
+    if small_step {
+      return residuals_vanish(&r, scale).then_some(h).or_else(|| {
+        // Stalled at rounding level: accept when the residuals are
+        // already tiny relative to their terms.
+        r.iter()
+          .zip(scale)
+          .all(|(v, s)| v.abs() <= 1e-6 * s)
+          .then(|| vars[first_slot..].to_vec())
+      });
+    }
+  }
+  residuals_vanish(&r, scale).then_some(h)
 }
 
 /// Local-error tolerances for judging two mass-matrix samples "the same
@@ -10211,6 +10433,26 @@ fn probe_constant_mass_matrix_inner(
   let m2 = mass_matrix(residuals, n, x0, &state_probe, &c2)?;
   if !mass_matrices_close(&m0, &m2) {
     return None;
+  }
+
+  // Probe 3: the residuals must be affine in the highest derivatives and
+  // algebraic unknowns for any `M` to describe them. A product of an
+  // algebraic unknown and a derivative (`y[t] q'[t]`) differences to
+  // constant columns at `hvec = 0` and would pass the probes above.
+  let h_probe: Vec<f64> = (0..n).map(|j| 0.7 + 0.13 * j as f64).collect();
+  let mut vars = Vec::with_capacity(1 + state0.len() + n);
+  vars.push(x0);
+  vars.extend_from_slice(state0);
+  vars.extend_from_slice(&h_probe);
+  let r = eval_residuals(residuals, &vars)?;
+  for (i, row) in m0.iter().enumerate() {
+    let terms: Vec<f64> =
+      row.iter().zip(&h_probe).map(|(a, b)| a * b).collect();
+    let predicted = c0[i] + terms.iter().sum::<f64>();
+    let size = c0[i].abs() + terms.iter().map(|t| t.abs()).sum::<f64>();
+    if (r[i] - predicted).abs() > 1e-8 * size.max(r[i].abs()) + 1e-300 {
+      return None;
+    }
   }
 
   Some(m0)
@@ -16913,6 +17155,86 @@ fn evaluate_grid_interpolating_function(
       }
     })
     .collect();
+  // Exact coordinates and values at an exact real query point that is not
+  // rational (`Pi/2`, `Sqrt[2]`): wolframscript evaluates the local
+  // polynomial symbolically in Newton's nested form, with the nodes of each
+  // axis taken nearest first. `g[Pi/2, 2]` for the samples of `x^2 + y` is
+  // `6 + (-2 + Pi/2)*(2 + Pi/2)`.
+  if derivative.iter().all(|&d| d == 0)
+    && !query.iter().all(is_exact_number)
+    && query.iter().all(|q| {
+      !crate::functions::math_ast::contains_inexact_real(q)
+        && crate::functions::predicate_ast::is_numeric_q(q)
+    })
+    && coord_exprs.iter().all(|c| c.iter().all(is_exact_number))
+  {
+    fn newton(
+      k: usize,
+      index: &mut Vec<usize>,
+      ctx: &(
+        &[(usize, usize)],
+        &[Vec<f64>],
+        &[f64],
+        &[Expr],
+        &[&[Expr]],
+        &dyn Fn(&[usize]) -> Result<Expr, InterpreterError>,
+      ),
+    ) -> Result<Option<Expr>, InterpreterError> {
+      let (windows, axes, x, query, coords, cell) = ctx;
+      if k == windows.len() {
+        let value = cell(index)?;
+        let exact = !crate::functions::math_ast::contains_inexact_real(&value)
+          && crate::functions::predicate_ast::is_numeric_q(&value);
+        return Ok(exact.then_some(value));
+      }
+      let (start, end) = windows[k];
+      let mut nodes: Vec<usize> = (start..end).collect();
+      nodes.sort_by(|&a, &b| {
+        (axes[k][a] - x[k])
+          .abs()
+          .partial_cmp(&(axes[k][b] - x[k]).abs())
+          .unwrap_or(std::cmp::Ordering::Equal)
+      });
+      let mut c = Vec::with_capacity(nodes.len());
+      for &i in &nodes {
+        index[k] = i;
+        let Some(v) = newton(k + 1, index, ctx)? else {
+          return Ok(None);
+        };
+        c.push(v);
+      }
+      let xs: Vec<Expr> = nodes.iter().map(|&i| coords[k][i].clone()).collect();
+      let m = xs.len();
+      for j in 1..m {
+        for i in (j..m).rev() {
+          c[i] = crate::evaluator::evaluate_expr_to_expr(&div2(
+            minus2(c[i].clone(), c[i - 1].clone()),
+            minus2(xs[i].clone(), xs[i - j].clone()),
+          ))?;
+        }
+      }
+      let mut r = c[m - 1].clone();
+      for i in (0..m - 1).rev() {
+        r = plus2(
+          c[i].clone(),
+          times2(minus2(query[k].clone(), xs[i].clone()), r),
+        );
+      }
+      crate::evaluator::evaluate_expr_to_expr(&r).map(Some)
+    }
+    let read = |index: &[usize]| cell(index).cloned();
+    let ctx: (
+      &[(usize, usize)],
+      &[Vec<f64>],
+      &[f64],
+      &[Expr],
+      &[&[Expr]],
+      &dyn Fn(&[usize]) -> Result<Expr, InterpreterError>,
+    ) = (&windows, &axes, &x, &query, &coord_exprs, &read);
+    if let Some(value) = newton(0, &mut vec![0; n], &ctx)? {
+      return Ok(value);
+    }
+  }
   // Exact coordinates, values and query point: the tensor-product Lagrange
   // interpolant in exact arithmetic (`ListInterpolation[{{1, 2}, {3, 4}}][
   // 3/2, 3/2]` is 5/2).

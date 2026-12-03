@@ -97,6 +97,36 @@ mod chemical_data_tests {
     );
   }
 
+  // Simple amino acids and polyols that Demonstrations compare side by side.
+  #[test]
+  fn glycine_and_glycerol_are_known() {
+    clear_state();
+    assert_eq!(
+      interpret(r#"ChemicalData["Glycine", "VertexTypes"]"#).unwrap(),
+      "{O, O, N, C, C, H, H, H, H, H}"
+    );
+    assert_eq!(
+      interpret(r#"ChemicalData["Glycine", "Name"]"#).unwrap(),
+      "glycine"
+    );
+    assert_eq!(
+      interpret(r#"ChemicalData["Glycerol", "VertexTypes"]"#).unwrap(),
+      "{O, O, O, C, C, C, H, H, H, H, H, H, H, H}"
+    );
+    assert_eq!(
+      interpret(r#"ChemicalData["Glycerol", "ElementTally"]"#).unwrap(),
+      "{{C, 3}, {H, 8}, {O, 3}}"
+    );
+    assert_eq!(
+      interpret(
+        r#"Head /@ {ChemicalData["Glycine", "MoleculePlot"],
+           ChemicalData["Glycerol", "MoleculePlot"]}"#
+      )
+      .unwrap(),
+      "{Graphics3D, Graphics3D}"
+    );
+  }
+
   #[test]
   fn unknown_compound_stays_unevaluated() {
     clear_state();
