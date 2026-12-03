@@ -90980,3 +90980,79 @@ fn plot_label_negates_a_product_led_by_a_sum_as_a_whole() {
     "{svg}"
   );
 }
+
+/// A vector arrow set over a label (`Overscript[v + w, "\[RightVector]"]`)
+/// is drawn as one stretched arrow spanning the whole base, not as a
+/// combining arrow on the base's last letter.
+#[test]
+fn vector_overscript_label_stretches_an_arrow_over_its_base() {
+  for code in [
+    "Graphics[{Circle[], Text[Overscript[v + w, \"\\[RightVector]\"], {0, 0}]}]",
+    "Graphics[{Circle[], Text[Overscript[AB, \"\\[RightArrow]\"], {0, 0}]}]",
+  ] {
+    let svg = export_svg(code);
+    assert!(!svg.contains('\u{20D7}'), "no combining arrow: {svg}");
+    assert!(!svg.contains('\u{21C0}'), "no harpoon glyph: {svg}");
+    assert!(
+      svg.contains("<path d=\"M 0.00 "),
+      "the arrow is drawn as a stroked path: {svg}"
+    );
+  }
+}
+
+/// A `Rotate`d label that is typeset as a picture (a stretched vector
+/// arrow) turns with the rotation instead of being drawn level.
+#[test]
+fn rotated_typeset_label_picture_is_turned() {
+  let svg = export_svg(
+    "Graphics[{Circle[], Text[Rotate[Overscript[v, \"\\[RightVector]\"], \
+     Pi/4], {0, 0}]}]",
+  );
+  assert!(svg.contains("rotate(-45.000)"), "{svg}");
+}
+
+/// The vector arrow over a base in a typeset (box) label spans the base:
+/// an `OverscriptBox[v, "\[RightVector]"]` in a plot label draws a path,
+/// not a small `⇀` glyph set beside the letter.
+#[test]
+fn vector_overscript_box_in_plot_label_is_drawn_as_an_arrow() {
+  let svg = export_svg(
+    "Graphics[Circle[], PlotLabel -> DisplayForm[Row[{\
+     OverscriptBox[\"v\", \"\\[RightVector]\"], \" = \", \
+     FractionBox[\"a\", \"b\"]}]]]",
+  );
+  assert!(!svg.contains('\u{21C0}'), "{svg}");
+  assert!(svg.contains("<path d=\"M "), "{svg}");
+}
+
+/// A spaced operator the embedded face lacks (` ⊕ `) is centered in its
+/// width: the blanks around it become an offset rather than text, and it
+/// is given the round sign's full advance.
+#[test]
+fn spaced_circled_operator_in_typeset_label_is_offset_not_padded() {
+  let svg = export_svg(
+    "Graphics[Circle[], PlotLabel -> DisplayForm[Row[{\
+     FractionBox[\"a\", \"b\"], \" \\[CirclePlus] \", \
+     FractionBox[\"c\", \"d\"]}]]]",
+  );
+  assert!(svg.contains("preserve\">\u{2295}</text>"), "{svg}");
+  assert!(!svg.contains("preserve\"> \u{2295} </text>"), "{svg}");
+}
+
+/// A power with a fractional exponent in a graphics label is set on one
+/// line with the exponent raised (`2^(1/12)`), not as the two-line
+/// OutputForm picture whose exponent row floats above the base.
+#[test]
+fn fractional_power_label_raises_its_exponent() {
+  for code in [
+    "Graphics[Text[Row[{\"slope: \", 2^(1/12)}], {0, 0}]]",
+    "Graphics[Text[x^(3/2), {0, 0}]]",
+  ] {
+    let svg = export_svg(code);
+    assert!(
+      svg.contains("<tspan baseline-shift=\"super\""),
+      "raised exponent: {svg}"
+    );
+    assert!(!svg.contains("dy=\""), "a single line: {svg}");
+  }
+}
