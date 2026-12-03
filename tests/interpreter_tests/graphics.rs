@@ -45133,6 +45133,40 @@ mod show {
     assert!(svg.contains("<path") || svg.contains("<polyline"), "{svg}");
   }
 
+  /// A `ColorFunction` curve keeps its coloring when its primitives are
+  /// extracted: each vertex of the `Line` gets its color, so redrawing
+  /// `First[Plot[…, ColorFunction -> f]]` in a `Graphics` paints it by `f`
+  /// instead of the default plot color.
+  #[test]
+  fn first_of_a_color_function_plot_keeps_vertex_colors() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "Union[Cases[First[Plot[t^2, {t, 0, 1}, \
+         ColorFunction -> (RGBColor[0, 0.5, 0] &)]], \
+         Line[_, VertexColors -> c_] :> Union[c], Infinity]]"
+      )
+      .unwrap(),
+      "{{RGBColor[0., 0.5, 0.]}}"
+    );
+    // A varying function colors each vertex by its (scaled) x.
+    assert_eq!(
+      interpret(
+        "Cases[First[Plot[t, {t, 0, 2}, PlotPoints -> 3, MaxRecursion -> 0, \
+         ColorFunction -> (GrayLevel[#] &)]], \
+         Line[p_, VertexColors -> c_] :> Length[p] == Length[c], Infinity]"
+      )
+      .unwrap(),
+      "{True}"
+    );
+    let svg = export_svg(
+      "Graphics[First[Plot[t^2, {t, 0, 1}, \
+       ColorFunction -> (RGBColor[0, 0.5, 0] &)]]]",
+    );
+    assert!(svg.contains("rgb(0,128,0)"), "{svg}");
+    assert!(!svg.contains("rgb(61,153,204)"), "{svg}");
+  }
+
   /// The curve extracted from a plot is clipped to the plot's y range, as
   /// in Wolfram: a pole sampled near `x = 0` must not leave a point at
   /// `y ~ 10^6` that stretches `PlotRange -> {0, All}` of the `Graphics`
@@ -73738,6 +73772,40 @@ mod static_dynamic_controls {
         "{label}: {svg}"
       );
     }
+  }
+
+  /// A ruled `Grid` title whose cells stack several lines (a nested
+  /// `Column`) is drawn as a grid: each stacked cell keeps its lines one
+  /// below the other, the row grows to the tallest cell, and the shorter
+  /// cells are centered against it, instead of printing `Column[…]`.
+  #[test]
+  fn ruled_grid_plot_label_with_column_cells_is_a_grid() {
+    let svg = export_svg(
+      "Graphics[Disk[], PlotLabel -> Grid[{{\"a\", \
+       Column[{\"top\", \"bottom\"}, Alignment -> {Center, Center}]}, \
+       {1, 2}}, Dividers -> All, Background -> LightBlue]]",
+    );
+    assert!(!svg.contains("Column"), "{svg}");
+    assert!(!svg.contains("Alignment"), "{svg}");
+    let y_of = |text: &str| -> f64 {
+      let end = svg.find(&format!(">{text}</text>")).unwrap();
+      let start = svg[..end].rfind("<text").unwrap();
+      let tag = &svg[start..end];
+      let at = tag.find(" y=\"").unwrap() + 4;
+      tag[at..at + tag[at..].find('"').unwrap()].parse().unwrap()
+    };
+    let (top, bottom, a, one) =
+      (y_of("top"), y_of("bottom"), y_of("a"), y_of("1"));
+    assert!(bottom > top + 10.0, "{top} {bottom}");
+    // `a` sits halfway between the two stacked lines beside it.
+    assert!(
+      (a - f64::midpoint(top, bottom)).abs() < 0.5,
+      "{a} {top} {bottom}"
+    );
+    // The second row starts below the taller first one.
+    assert!(one > bottom + 10.0, "{one} {bottom}");
+    // The row dividers run along the grown first row.
+    assert_eq!(svg.matches("<line").count(), 6, "{svg}");
   }
 
   /// A framed `Grid` title with options (`ItemSize`) is typeset as a grid,
