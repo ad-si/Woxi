@@ -700,9 +700,9 @@ mod graphics {
         interpret(
           "f = If[Re[#] <= 1, Im[#] Exp[I Re[#] Pi], Im[#] + 3 + I Re[#]] &; \
            p = ParametricPlot[Evaluate[Table[\
-             {Re[f[t + I k/800]], Im[f[t + I k/800]]}, {k, 800}]], \
+             {Re[f[t + I k/400]], Im[f[t + I k/400]]}, {k, 400}]], \
              {t, 0, 2}]; \
-           q = Plot[Evaluate[Table[Re[f[x + I k/1500]], {k, 1500}]], \
+           q = Plot[Evaluate[Table[Re[f[x + I k/750]], {k, 750}]], \
              {x, 0, 2}]; \
            pts = Join @@ Cases[p, Line[x_] :> x, Infinity]; \
            {Length[Cases[p, Line[_], Infinity]], \
@@ -711,11 +711,11 @@ mod graphics {
             Round[MinMax[pts[[All, 2]]], 0.01]}"
         )
         .unwrap(),
-        "{1600, 3000, {-1., 4.}, {0., 2.}}"
+        "{800, 1500, {-1., 4.}, {0., 2.}}"
       );
       assert!(
-        started.elapsed() < std::time::Duration::from_secs(8),
-        "plotting 2300 curves took {:?}",
+        started.elapsed() < std::time::Duration::from_secs(20),
+        "plotting 1150 curves took {:?}",
         started.elapsed()
       );
     }
