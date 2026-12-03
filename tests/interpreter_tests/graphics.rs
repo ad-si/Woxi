@@ -76846,6 +76846,35 @@ mod cayley_graph {
       "12"
     );
   }
+
+  // Each generator's edges get a color of their own: the first
+  // ColorData[97] blue, then olive green, also with options given.
+  #[test]
+  fn edges_colored_by_generator() {
+    assert_eq!(
+      interpret(
+        "Union[Last /@ Options[CayleyGraph[DihedralGroup[4]], EdgeStyle][[1, 2]]]"
+      )
+      .unwrap(),
+      "{RGBColor[0.368417, 0.506779, 0.709798], RGBColor[0.513, 0.625, 0.115]}"
+    );
+    let svg = interpret(
+      "ExportString[CayleyGraph[SymmetricGroup[3], BaseStyle -> Thick, \
+       VertexLabels -> Placed[\"Name\", Center]], \"SVG\"]",
+    )
+    .unwrap();
+    for color in ["rgb(94,129,181)", "rgb(131,159,29)"] {
+      assert!(svg.contains(color), "missing edge color {color}");
+    }
+    // A single generator colors every edge alike.
+    assert_eq!(
+      interpret(
+        "Union[Last /@ Options[CayleyGraph[CyclicGroup[5]], EdgeStyle][[1, 2]]]"
+      )
+      .unwrap(),
+      "{RGBColor[0.368417, 0.506779, 0.709798]}"
+    );
+  }
 }
 
 mod paired_charts {
