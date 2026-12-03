@@ -27358,6 +27358,31 @@ Graphics[{Text[\"hi\", {0.2, 0.2}]}]}, PlotRange -> {{-1, 1}, {-1, 1}}]",
       );
     }
 
+    // Regression: a bare `PlotRange -> r` given to `Show` of plots frames
+    // both axes at `{-r, r}`, as for any `Graphics`; it bounded the vertical
+    // axis alone (a plot's own reading), leaving x to the data.
+    #[test]
+    fn show_scalar_plot_range_frames_both_axes() {
+      clear_state();
+      assert_eq!(
+        interpret(
+          "p = ListPlot[{{1, 0}, {0.5, 0.2}}]; \
+           q = ParametricPlot[{Cos[t], Sin[t]}/2, {t, 0, Pi}]; \
+           {ExportString[Show[p, q, PlotRange -> 1.1, Frame -> True], \"SVG\"] == \
+            ExportString[Show[p, q, PlotRange -> {{-1.1, 1.1}, {-1.1, 1.1}}, \
+              Frame -> True], \"SVG\"], \
+            ExportString[Show[p, PlotRange -> 2], \"SVG\"] == \
+            ExportString[Show[p, PlotRange -> {{-2, 2}, {-2, 2}}], \"SVG\"], \
+            Options[Show[p, PlotRange -> 2], PlotRange]}"
+        )
+        .unwrap(),
+        "{True, True, {PlotRange -> 2}}"
+      );
+      // A plot's own bare `PlotRange -> r` still bounds only its y axis.
+      let svg = export_svg("ListPlot[{{1, 0}, {0.5, 0.2}}, PlotRange -> 2]");
+      assert!(svg.contains(">0.6</text>"), "{svg}");
+    }
+
     // Regression: a curve-to-curve `Filling -> {i -> {{j}, style}}` must
     // survive `Show` merging the plot with other graphics, drawn as a
     // polygon between the two curves in the requested color.

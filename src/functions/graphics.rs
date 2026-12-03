@@ -35088,6 +35088,35 @@ fn plot_range_pinned_axes(range: &Expr) -> (bool, bool) {
   }
 }
 
+/// A copy of a merged `Show` plot whose bare `PlotRange -> r` (given to
+/// `Show` itself) is spelled out as `{{-r, r}, {-r, r}}`, or `None` when
+/// `Show` set no such range.
+fn square_scalar_show_plot_range(
+  merged: &crate::syntax::PlotSource,
+  show_sets_plot_range: bool,
+) -> Option<crate::syntax::PlotSource> {
+  if !show_sets_plot_range {
+    return None;
+  }
+  let position = merged
+    .options
+    .iter()
+    .position(|o| matches!(option_name_value(o), Some(("PlotRange", _))))?;
+  let Some((_, value)) = option_name_value(&merged.options[position]) else {
+    return None;
+  };
+  let value =
+    evaluate_expr_to_expr(&value).unwrap_or_else(|_| value.into_owned());
+  let r = try_eval_to_f64(&value).filter(|r| r.is_finite() && *r > 0.0)?;
+  let side = || Expr::List(vec![Expr::Real(-r), Expr::Real(r)].into());
+  let mut source = merged.clone();
+  source.options[position] = rule_expr(
+    id_expr("PlotRange"),
+    Expr::List(vec![side(), side()].into()),
+  );
+  Some(source)
+}
+
 fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let original_args = args;
   let mut merged_primitives: Vec<Expr> = Vec::new();
@@ -35806,7 +35835,16 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }),
     };
 
-    let svg = crate::functions::plot::render_merged_plot_source(&merged)?;
+    // The result of `Show` is a `Graphics`, where a bare `PlotRange -> r`
+    // spans `{-r, r}` on both axes; only a plot's own `PlotRange -> r`
+    // bounds its vertical axis alone. The merged plot is drawn by the plot
+    // renderer, so it is handed the explicit square (the stored options
+    // keep the value `Show` was given, as `Options` reports it).
+    let render_source =
+      square_scalar_show_plot_range(&merged, show_sets_plot_range);
+    let svg = crate::functions::plot::render_merged_plot_source(
+      render_source.as_ref().unwrap_or(&merged),
+    )?;
     // Opaque pictures with no plot data of their own (a `NumberLinePlot`)
     // shown together with plots are stacked over the merged plot instead
     // of being dropped.
