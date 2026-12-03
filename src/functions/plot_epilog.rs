@@ -1400,7 +1400,23 @@ fn render_item(
           // centers them), so a stacked column label starts every line at
           // the left side of its block rather than centering each one.
           let mut line_x = px;
-          if direction.is_none()
+          // `Column[…, Alignment -> "="]` stands the `=`s of its lines
+          // under one another.
+          let char_aligned = styled
+            .as_ref()
+            .filter(|_| direction.is_none())
+            .zip(crate::functions::graphics::column_alignment_char(
+              crate::functions::graphics::strip_style_wrappers(body),
+            ))
+            .map(|(label, ch)| {
+              crate::functions::graphics::CharAlignedLines::new(
+                &label.scaled_lines(area.scale),
+                ch,
+                |m| crate::functions::plot_padding::text_width(m, font_size),
+              )
+            });
+          if char_aligned.is_none()
+            && direction.is_none()
             && extra_lines > 0.0
             && is_left_aligned_column(body)
           {
@@ -1426,10 +1442,24 @@ fn render_item(
             } + inset;
             text_anchor = "start";
           }
-          let label = styled.as_ref().map_or_else(
-            || svg_escape_text(&expr_to_output(body)),
-            |s| s.svg_scaled_stacked_by(area.scale, line_x, &advances),
-          );
+          let label = match &char_aligned {
+            Some(block) => {
+              let left_x = match text_anchor {
+                "start" => px,
+                "end" => px - block.width(),
+                _ => px - block.width() / 2.0,
+              };
+              text_anchor = "start";
+              let dys: Vec<f64> = std::iter::once(0.0)
+                .chain(advances.iter().copied())
+                .collect();
+              block.tspans(left_x, &dys, Some("middle"))
+            }
+            None => styled.as_ref().map_or_else(
+              || svg_escape_text(&expr_to_output(body)),
+              |s| s.svg_scaled_stacked_by(area.scale, line_x, &advances),
+            ),
+          };
           // `Text[label, pos, …, Background -> color]` (or an `Inset`'s
           // `Background`, carried over onto its text) lays a borderless
           // panel behind the label, so a curve running under it is hidden.
