@@ -617,7 +617,7 @@ impl StyledLabel {
     let sign = match alignment {
       ColumnAlignment::Left => 1.0,
       ColumnAlignment::Right => -1.0,
-      _ => 0.0,
+      ColumnAlignment::Center => 0.0,
     };
     if self.line_groups.iter().sum::<usize>() != count || sign == 0.0 {
       return vec![0.0; count];
