@@ -7245,6 +7245,45 @@ mod graphics {
       );
     }
 
+    /// A size given to a script itself (`Subscript[O, Style[e, 14]]`) is
+    /// the script's own absolute size, as the front end sets an explicit
+    /// `FontSize` inside a script. It used to be scaled down by the script
+    /// multiplier on top (14 pt drawn at 9.8 pt), or folded into the
+    /// already shrunken Unicode script glyphs (`ⁿ`, `₁`). A size around the
+    /// whole scripted label still scales its script.
+    #[test]
+    fn text_keeps_explicit_script_size() {
+      let svg = export_svg(
+        "Graphics[{Text[Subscript[Style[\"O\", 20], Style[\"e\", 14]], \
+         {0, 0}], Text[Superscript[\"x\", Style[\"n\", 12, Red]], {1, 0}], \
+         Text[Style[Subscript[\"a\", \"b\"], 14], {2, 0}], \
+         Text[Subscript[\"p\", Style[1, 14]], {3, 0}]}]",
+      );
+      assert!(
+        svg.contains(
+          "<tspan font-size=\"20\">O</tspan>\
+           <tspan baseline-shift=\"sub\" font-size=\"14\">e</tspan>"
+        ),
+        "the O_e label: {svg}"
+      );
+      assert!(
+        svg.contains(
+          ">x<tspan baseline-shift=\"super\" fill=\"rgb(255,0,0)\" \
+           font-size=\"12\">n</tspan><"
+        ),
+        "the x^n label: {svg}"
+      );
+      assert!(
+        svg.contains(">a<tspan baseline-shift=\"sub\" font-size=\"70%\">b<"),
+        "the a_b label: {svg}"
+      );
+      assert!(
+        svg.contains(">p<tspan baseline-shift=\"sub\" font-size=\"14\">1<"),
+        "a sized digit script is not folded into a Unicode glyph: {svg}"
+      );
+      assert!(!svg.contains("font-size=\"9.8\""), "no scaled size: {svg}");
+    }
+
     /// A lowercase-letter subscript (`max`, `x`, `ab`) in a picture label is
     /// lowered with a `<tspan>` like any other script. It used to be folded
     /// into Unicode letter subscripts (`ₘₐₓ`), which most fonts lack, so

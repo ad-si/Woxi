@@ -18556,6 +18556,9 @@ fn traditional_box_runs(boxes: &Expr) -> Option<Vec<LabelRun>> {
         .all(|c| unicode_script_char(c, superscript).is_some())
         // The Unicode subscript letters are missing from most fonts.
         || (!superscript && script.chars().any(char::is_alphabetic))
+        // A script given its own size is drawn at that size, which the
+        // already shrunken Unicode script glyphs would undercut.
+        || script_runs.iter().any(|r| r.size.is_some())
       {
         // No script glyphs to spell it with (`a` sub `m`, `x` to the `n`):
         // each run of the script is wrapped in the markers the SVG writer
@@ -18726,10 +18729,11 @@ fn svg_escape_with_styles(
       continue;
     }
     out.push_str(&svg_escape(&chars[pos..start].iter().collect::<String>()));
-    out.push_str(&distribute_style_over_runs(
-      &attrs,
-      &svg_escape(&chars[start..end].iter().collect::<String>()),
-    ));
+    let segment = svg_escape(&chars[start..end].iter().collect::<String>());
+    out.push_str(
+      &style_whole_script(&attrs, &segment)
+        .unwrap_or_else(|| distribute_style_over_runs(&attrs, &segment)),
+    );
     pos = end;
   }
   out.push_str(&svg_escape(&chars[pos..].iter().collect::<String>()));
@@ -27889,6 +27893,27 @@ fn merge_tspan_attrs(outer: &str, inner: &str) -> String {
     merged.push_str(&format!(" {name}=\"{value}\""));
   }
   merged
+}
+
+/// `content` set in a `Style` run with `attrs` when that content is a
+/// whole sub- or superscript (one shifted `tspan` holding plain text), as a
+/// styled script argument (`Subscript["O", Style["e", 14]]`) flattens to.
+/// The style belongs to the script itself, so its size is the script's own
+/// absolute size, as in the front end, where a `FontSize` inside a script
+/// is not scaled by the script multiplier: the directives are merged into
+/// the script's `tspan`, overriding its `70%`. `None` for other content.
+fn style_whole_script(attrs: &str, content: &str) -> Option<String> {
+  let (script_attrs, body) = content
+    .strip_prefix("<tspan")?
+    .strip_suffix("</tspan>")?
+    .split_once('>')?;
+  if body.contains('<') || !script_attrs.contains("baseline-shift=") {
+    return None;
+  }
+  Some(format!(
+    "<tspan{}>{body}</tspan>",
+    merge_tspan_attrs(script_attrs, attrs)
+  ))
 }
 
 /// `content` set in a `Style` run with `attrs`, kept one `tspan` deep: the
@@ -70448,13 +70473,16 @@ fn script_runs(
         }
       }));
     };
-    if mark && picture_subscript_needs_lowering(&text) {
+    // A script given its own size is drawn at that size as a real script:
+    // the already shrunken Unicode script glyphs would undercut it.
+    let sized = script_runs.iter().any(|r| r.size.is_some());
+    if mark && (sized || picture_subscript_needs_lowering(&text)) {
       restyle(&mut runs, &|t| {
         format!("{SUBSCRIPT_START}{t}{SUBSCRIPT_END}")
       });
     } else if superscript
       && marking
-      && text.chars().any(|c| unicode_script_char(c, true).is_none())
+      && (sized || text.chars().any(|c| unicode_script_char(c, true).is_none()))
     {
       // No superscript glyphs for this exponent (`θ^*`, `e^(j k L)`):
       // raise it as a real, smaller script rather than writing a garble of
