@@ -327,6 +327,11 @@ pub struct PlotSeriesData {
   /// plot on its own). Each plot is a layer of its own: its fills cover the
   /// curves of the plots shown before it, as Wolfram stacks the graphics.
   pub layer: usize,
+  /// The points are given data (`ListPlot`, `ListLinePlot`), not samples
+  /// of a function: the plot's `Line` keeps every one of them, as
+  /// Wolfram's does, rather than being cut at the automatic plot range
+  /// (which may leave out outlying points).
+  pub is_data: bool,
 }
 
 /// A plot's `ColorFunction` as one of its curves was drawn with it: the
@@ -492,6 +497,9 @@ fn private_use_glyph(c: char) -> Option<&'static str> {
     '\u{F725}' => "\u{26A0}",              // WarningSign: ⚠
     '\u{F721}' => "\u{1F628}",             // FreakedSmiley: 😨
     '\u{F722}' => "\u{1F610}",             // NeutralSmiley: 😐
+    '\u{F720}' => "\u{1F43A}",             // Wolf: 🐺
+    '\u{F723}' => "\u{1F4A1}",             // LightBulb: 💡
+    '\u{F724}' => "#",                     // NumberSign: #
     '\u{F3DF}' => "\u{2641}",              // Earth: ♁
     '\u{F431}' => "=",                     // Equal
     '\u{F7D9}' => "=",                     // LongEqual
