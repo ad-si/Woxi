@@ -6305,7 +6305,7 @@ mod nintegrate {
 
   /// `code` evaluates to a real within `tol` of `expected`, reporting no
   /// message.
-  fn assert_quiet_approx(code: &str, expected: f64, tol: f64) {
+  pub(super) fn assert_quiet_approx(code: &str, expected: f64, tol: f64) {
     let result = woxi::interpret_with_stdout(code).unwrap();
     assert!(
       result.warnings.is_empty(),
@@ -31181,5 +31181,177 @@ mod integrate_rational_hermite {
       .unwrap(),
       "{True, 0}"
     );
+  }
+}
+
+// A definite integral whose antiderivative has a pole or a jump inside the
+// range is not `F(b) - F(a)`. Regression for issue #3462.
+mod integrate_interior_singularity {
+  use super::*;
+
+  // The antiderivative `-ArcCot[Sinh[x]]` of `1/Cosh[x]` jumps by `Pi` at 0.
+  #[test]
+  fn antiderivative_jump_is_added() {
+    assert_eq!(
+      interpret("Integrate[1/Cosh[x], {x, -1, 1}]").unwrap(),
+      "Pi - 2*ArcCot[Sinh[1]]"
+    );
+    assert_eq!(
+      interpret("Integrate[1/Cosh[x], {x, -Infinity, Infinity}]").unwrap(),
+      "Pi"
+    );
+    assert_eq!(
+      interpret("Integrate[1/Cosh[x], {x, 0, Infinity}]").unwrap(),
+      "Pi/2"
+    );
+    // The jump at an end point of the range counts too.
+    assert_eq!(
+      interpret("Integrate[1/Cosh[x], {x, -1, 0}]").unwrap(),
+      "(Pi - 2*ArcCot[Sinh[1]])/2"
+    );
+    // A reversed range gives the negated value.
+    assert_eq!(
+      interpret("Integrate[1/Cosh[x], {x, 1, -1}]").unwrap(),
+      "-Pi + 2*ArcCot[Sinh[1]]"
+    );
+    assert_eq!(
+      interpret("N[Integrate[1/Cosh[x], {x, -1, 1}] - 2 ArcTan[Sinh[1]]]")
+        .unwrap(),
+      "0."
+    );
+  }
+
+  #[test]
+  fn pole_inside_range_diverges() {
+    for (integrand, range) in [
+      ("1/x^2", "{x, -1, 1}"),
+      ("1/x^2", "{x, -1, 2}"),
+      ("1/x^4", "{x, -1, 2}"),
+      ("1/Cos[x]^2", "{x, 0, 2}"),
+      ("1/x^3", "{x, -1, 1}"),
+      ("1/x", "{x, -1, 1}"),
+      ("1/x", "{x, -1, 2}"),
+      ("1/(x^2 - 1)", "{x, 0, 3}"),
+      ("Tan[x]", "{x, 0, 2}"),
+      ("1/Sin[x]", "{x, 1, 4}"),
+      ("1/x", "{x, 0, 1}"),
+      ("1/x", "{x, 1, Infinity}"),
+    ] {
+      let code = format!("Integrate[{integrand}, {range}]");
+      clear_state();
+      let result = interpret(&code).unwrap();
+      assert!(result.starts_with("Integrate["), "{code} gave {result}");
+      let msgs = woxi::get_captured_messages_raw();
+      assert!(
+        msgs
+          .iter()
+          .any(|m| m.starts_with("Integrate::idiv: Integral of ")),
+        "expected Integrate::idiv for {code}, got {msgs:?}"
+      );
+    }
+    clear_state();
+    assert_eq!(
+      interpret("Integrate[1/x^2, {x, -1, 2}]").unwrap(),
+      "Integrate[x^(-2), {x, -1, 2}]"
+    );
+    assert_eq!(
+      woxi::get_captured_messages_raw(),
+      vec![
+        "Integrate::idiv: Integral of x^(-2) does not converge on {-1, 2}."
+          .to_string()
+      ]
+    );
+  }
+
+  // Integrable singularities and continuous antiderivatives are unchanged.
+  #[test]
+  fn convergent_integrals_are_kept() {
+    assert_eq!(interpret("Integrate[1/Sqrt[x], {x, 0, 1}]").unwrap(), "2");
+    assert_eq!(
+      interpret("Integrate[Sin[x]/x, {x, -1, 1}]").unwrap(),
+      "2*SinIntegral[1]"
+    );
+    assert_eq!(
+      interpret("Integrate[Tan[x], {x, 0, 1}]").unwrap(),
+      "-Log[Cos[1]]"
+    );
+    assert_eq!(
+      interpret("Integrate[1/(1 + x^2), {x, -Infinity, Infinity}]").unwrap(),
+      "Pi"
+    );
+  }
+}
+
+// NIntegrate reports a divergent integral instead of returning a cut-off
+// value silently. Regression for issue #3463.
+mod nintegrate_divergence {
+  use super::nintegrate::assert_quiet_approx;
+  use super::*;
+
+  #[test]
+  fn divergent_infinite_range_reports_ncvb() {
+    for code in [
+      "NIntegrate[x, {x, 0, Infinity}]",
+      "NIntegrate[1/x, {x, 1, Infinity}]",
+      "NIntegrate[x, {x, -Infinity, Infinity}]",
+      "NIntegrate[1/Sqrt[x + 1], {x, 1, Infinity}]",
+      "NIntegrate[1/x, {x, -Infinity, -1}]",
+    ] {
+      assert_eq!(
+        interpret(&format!("Check[{code}, failed, NIntegrate::ncvb]")).unwrap(),
+        "failed",
+        "{code}"
+      );
+    }
+  }
+
+  #[test]
+  fn pole_inside_range_reports_ncvb() {
+    for code in [
+      "NIntegrate[1/x, {x, -1, 1}]",
+      "NIntegrate[1/x^3, {x, -1, 1}]",
+      "NIntegrate[1/x^2, {x, -1, 2}]",
+      "NIntegrate[1/x^3, {x, 0, 1}]",
+      "NIntegrate[Tan[x], {x, 0, 2}]",
+      "NIntegrate[Tan[x], {x, 0, Pi/2}]",
+    ] {
+      assert_eq!(
+        interpret(&format!("Check[{code}, failed, NIntegrate::ncvb]")).unwrap(),
+        "failed",
+        "{code}"
+      );
+    }
+  }
+
+  #[test]
+  fn convergent_integrals_stay_quiet() {
+    for (code, expected) in [
+      ("NIntegrate[1/x^2, {x, 1, Infinity}]", 1.0),
+      (
+        "NIntegrate[Exp[-x^2], {x, -Infinity, Infinity}]",
+        1.772453850905516,
+      ),
+      ("NIntegrate[1/Sqrt[x], {x, 0, 1}]", 2.0),
+      ("NIntegrate[Log[x], {x, 0, 1}]", -1.0),
+      ("NIntegrate[Sin[x]/x, {x, -1, 1}]", 1.892166140734366),
+      ("NIntegrate[1/Sqrt[Abs[x]], {x, -1, 1}]", 4.0),
+    ] {
+      assert_quiet_approx(code, expected, 1e-8);
+    }
+  }
+}
+
+// An antiderivative with no value at a finite bound (`x Log[x]` at 0 is
+// `0 (-Infinity)`) takes its one-sided limit from inside the range.
+mod integrate_bound_limit {
+  use super::*;
+
+  #[test]
+  fn log_integral_from_zero() {
+    clear_state();
+    assert_eq!(interpret("Integrate[Log[x], {x, 0, 1}]").unwrap(), "-1");
+    assert!(woxi::get_captured_messages_raw().is_empty());
+    assert_eq!(interpret("Integrate[x Log[x], {x, 0, 1}]").unwrap(), "-1/4");
+    assert_eq!(interpret("Integrate[Log[x], {x, 1, 0}]").unwrap(), "1");
   }
 }
