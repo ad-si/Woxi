@@ -1020,8 +1020,8 @@ fn line_draw_bounds(
 
 /// Whether the face `v` (projected to `projected`) hides part of the edge
 /// `seg` (projected to `screen`): it lies in front of one of its ends
-/// and not behind the other, and the edge runs more than `margin` inside the face on screen
-/// somewhere along its length, not just along its rim.
+/// and not behind the other, and the edge runs more than `margin` inside
+/// the face on screen somewhere along its length, not just along its rim.
 fn face_hides_edge(
   v: &[Point3D; 3],
   projected: &[(f64, f64); 3],
