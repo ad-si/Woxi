@@ -5972,6 +5972,7 @@ fn render_visual_display_pipeline_impl(expr: &syntax::Expr) -> syntax::Expr {
   // cut off there, not drawn past it into a stray sliver of raw markup
   // underneath (a Demonstration's fixed-size Pane rendered in Woxi
   // Studio).
+  let original = expr;
   let pane_box = pane_fixed_size(expr);
   // A `Pane[content, w]` that sets a width alone wraps its text at `w`
   // (its height follows the lines the text takes).
@@ -6021,11 +6022,27 @@ fn render_visual_display_pipeline_impl(expr: &syntax::Expr) -> syntax::Expr {
   // can break into lines.
   let expr = functions::graphics::list_with_grids_as_row(&expr).unwrap_or(expr);
   // Prose built from a `Row` of strings re-flows to the box width rather
-  // than running off its right edge.
+  // than running off its right edge. A string the peeled wrappers showed
+  // as `Text` re-flows under that `Text`, so its lines are measured and set
+  // in the proportional text face rather than the monospace face of a
+  // bare string.
+  let shown_as_text = is_shown_as_text(original)
+    && match &expr {
+      syntax::Expr::String(_) => true,
+      syntax::Expr::FunctionCall { name, args } => {
+        name == "Style" && matches!(args.first(), Some(syntax::Expr::String(_)))
+      }
+      _ => false,
+    };
   let expr = pane_width
     .and_then(|w| {
+      let flowed = if shown_as_text {
+        helpers::call1("Text", expr.clone())
+      } else {
+        expr.clone()
+      };
       let lines =
-        evaluator::dispatch::io_functions::wrap_pane_text(&expr, w, 14.0)?;
+        evaluator::dispatch::io_functions::wrap_pane_text(&flowed, w, 14.0)?;
       Some(match pane_box {
         Some((_, _, align, _)) => {
           evaluator::dispatch::io_functions::align_pane_lines(
