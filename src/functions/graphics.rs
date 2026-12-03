@@ -35102,9 +35102,7 @@ fn square_scalar_show_plot_range(
     .options
     .iter()
     .position(|o| matches!(option_name_value(o), Some(("PlotRange", _))))?;
-  let Some((_, value)) = option_name_value(&merged.options[position]) else {
-    return None;
-  };
+  let (_, value) = option_name_value(&merged.options[position])?;
   let value =
     evaluate_expr_to_expr(&value).unwrap_or_else(|_| value.into_owned());
   let r = try_eval_to_f64(&value).filter(|r| r.is_finite() && *r > 0.0)?;
