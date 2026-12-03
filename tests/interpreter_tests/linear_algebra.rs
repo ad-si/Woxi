@@ -4468,6 +4468,66 @@ mod find_fit {
     );
   }
 
+  // `StepMonitor :> expr` is evaluated after every step of the fit with the
+  // parameters bound to their current values, also when it reaches them
+  // indirectly through another symbol (`Sow[vars]`).
+  #[test]
+  fn step_monitor_sows_each_step() {
+    assert_eq!(
+      interpret(
+        "data = Table[{t, 2. Exp[0.3 t]}, {t, 0, 5}]; vars = {a, b}; \
+         {fit, steps} = Reap[FindFit[data, a Exp[b t], {{a, 1}, {b, 0.1}}, t, \
+         StepMonitor :> Sow[vars]]]; \
+         {Round[10^6 vars /. fit], Length[steps[[1]]] > 1, \
+         Round[10^6 Last[steps[[1]]]], MatrixQ[steps[[1]], NumberQ]}"
+      )
+      .unwrap(),
+      "{{2000000, 300000}, True, {2000000, 300000}, True}"
+    );
+  }
+
+  // `Method -> "Newton"` and `Method -> "Gradient"` reach the same fit as
+  // the default Levenberg-Marquardt iteration, along their own steps, even
+  // with parameters of very different sizes (a logistic growth model with
+  // a carrying capacity in the hundreds and a rate of order 1e-3).
+  #[test]
+  fn newton_and_gradient_methods() {
+    assert_eq!(
+      interpret(
+        "data = Table[{t, 600./(1 + 59 Exp[-0.5 t])}, {t, 0, 18}]; \
+         model = m/(1 + (m/10 - 1) Exp[-r m t]); \
+         Table[Module[{fit, steps}, \
+         {fit, steps} = Reap[FindFit[data, model, {{m, 400}, {r, 0.0005}}, t, \
+         Method -> meth, StepMonitor :> Sow[{m, r}]]]; \
+         {Round[{m, 10^6 r} /. fit], Length[steps[[1]]] > 1}], \
+         {meth, {\"LevenbergMarquardt\", \"Newton\", \"Gradient\"}}]"
+      )
+      .unwrap(),
+      "{{{600, 833}, True}, {{600, 833}, True}, {{600, 833}, True}}"
+    );
+  }
+
+  // `MaxIterations -> n` caps the steps a fit takes; a method that has not
+  // converged by then reports FindFit::cvmit and returns where it stopped.
+  #[test]
+  fn max_iterations_caps_the_steps() {
+    let r = interpret_with_stdout(
+      "data = Table[{t, 2. Exp[0.3 t]}, {t, 0, 5}]; \
+       Length[Reap[FindFit[data, a Exp[b t], {{a, 1}, {b, 0.1}}, t, \
+       Method -> \"Gradient\", MaxIterations -> 3, \
+       StepMonitor :> Sow[a]]][[2, 1]]]",
+    )
+    .unwrap();
+    assert_eq!(r.result, "3");
+    assert_eq!(
+      r.warnings,
+      vec![
+        "FindFit::cvmit: Failed to converge to the requested accuracy or \
+         precision within 3 iterations."
+      ]
+    );
+  }
+
   // Indexed parameters are fitted like symbols and named as given.
   #[test]
   fn indexed_parameters() {

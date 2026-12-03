@@ -948,6 +948,11 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .iter()
         .any(|q| radicand_vanishes_inside(q, &var_name, lo, hi))
     {
+      if let Some(result) =
+        integrate_across_branch_points(&args[0], &var_name, lo, hi, &radicands)?
+      {
+        return Ok(result);
+      }
       return Ok(unevaluated("Integrate", args));
     }
     if let Some(antideriv) = antideriv {
@@ -986,6 +991,10 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           ],
         );
         crate::evaluator::evaluate_expr_to_expr(&limit_expr)?
+      } else if let Some(v) =
+        branch_point_value(&antideriv, &var_name, hi, lo, &radicands)
+      {
+        v
       } else {
         finite_bound_value(&antideriv, &var_name, hi, lo)?
       };
@@ -998,6 +1007,10 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           ],
         );
         crate::evaluator::evaluate_expr_to_expr(&limit_expr)?
+      } else if let Some(v) =
+        branch_point_value(&antideriv, &var_name, lo, hi, &radicands)
+      {
+        v
       } else {
         finite_bound_value(&antideriv, &var_name, lo, hi)?
       };
@@ -9155,6 +9168,173 @@ std::thread_local! {
 /// Record that the antiderivative being built passes through `Sqrt[q]`.
 fn note_branch_radicand(q: &Expr) {
   BRANCH_RADICANDS.with(|r| r.borrow_mut().push(q.clone()));
+}
+
+/// The value of an antiderivative built through `Sqrt[q]` at a bound
+/// `point` where `q` vanishes, approached from the side of `other` (the
+/// interval's other bound). Direct substitution divides by `Sqrt[0]`; the
+/// one-sided limit replaces each half-integer power `q^(p/2)` by its limit
+/// instead: 0 for `p > 0`, and for `p < 0` an infinity in the direction of
+/// `1` where `q > 0` and of `I^p` where `q < 0` (the principal root of a
+/// negative `q` is `I Sqrt[-q]`). `None` when no noted radicand vanishes
+/// at `point`, or the limit is not a finite number.
+fn branch_point_value(
+  antideriv: &Expr,
+  var: &str,
+  point: &Expr,
+  other: &Expr,
+  radicands: &[Expr],
+) -> Option<Expr> {
+  use crate::functions::math_ast::try_eval_to_f64;
+  let (p, o) = (try_eval_to_f64(point)?, try_eval_to_f64(other)?);
+  if !(p.is_finite() && o.is_finite()) || p == o {
+    return None;
+  }
+  let side = p + (o - p) * 1e-6;
+  let mut rules = Vec::new();
+  for q in radicands {
+    let at = |v: &Expr| {
+      crate::evaluator::evaluate_expr_to_expr(
+        &crate::syntax::substitute_variable(q, var, v),
+      )
+      .ok()
+    };
+    if !matches!(at(point)?, Expr::Integer(0)) {
+      continue;
+    }
+    let sign = try_eval_to_f64(&at(&Expr::Real(side))?)?;
+    if sign == 0.0 {
+      return None;
+    }
+    let direction = if sign > 0.0 { "1" } else { "I" };
+    let rule = crate::syntax::string_to_expr(&format!(
+      "Power[WoxiBranchRadicand$, p_Rational /; Denominator[p] == 2] :> \
+       If[p > 0, 0, DirectedInfinity[{direction}^Numerator[p]]]"
+    ))
+    .ok()?;
+    let q = crate::evaluator::evaluate_expr_to_expr(q).ok()?;
+    rules.push(crate::syntax::substitute_variable(
+      &rule,
+      "WoxiBranchRadicand$",
+      &q,
+    ));
+  }
+  if rules.is_empty() {
+    return None;
+  }
+  rules.push(Expr::Rule {
+    pattern: Box::new(Expr::Identifier(var.to_string())),
+    replacement: Box::new(point.clone()),
+  });
+  let value = crate::evaluator::evaluate_expr_to_expr(&call(
+    "ReplaceAll",
+    vec![antideriv.clone(), Expr::List(rules.into())],
+  ))
+  .ok()?;
+  let finite = crate::functions::predicate_ast::is_numeric_q(&value)
+    && !crate::syntax::expr_to_string(&value).contains("Infinity")
+    && !crate::syntax::expr_to_string(&value).contains("Indeterminate");
+  finite.then_some(value)
+}
+
+/// A definite integral whose antiderivative was built through `Sqrt[q]`,
+/// across a real zero of `q` (a branch point): the antiderivative is only
+/// continuous on either side of it, so the range is split at the zeros and
+/// each piece integrated on its own, with one-sided values at the zeros
+/// (`branch_point_value`). Beyond the zero the integrand is complex, as
+/// wolframscript's result is:
+/// `Integrate[1/((x^2 + 4) Sqrt[1 - x^2]), {x, 0, 2}]` is
+/// `(Pi - I*ArcTanh[Sqrt[5/3]])/(2*Sqrt[5])`. The sum is checked against a
+/// numerical integration, so a primitive that jumps elsewhere is not
+/// trusted; `None` leaves the integral unevaluated.
+fn integrate_across_branch_points(
+  integrand: &Expr,
+  var: &str,
+  lo: &Expr,
+  hi: &Expr,
+  radicands: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  use crate::functions::math_ast::{
+    try_eval_to_f64, try_extract_complex_float,
+  };
+  let (Some(l), Some(h)) = (try_eval_to_f64(lo), try_eval_to_f64(hi)) else {
+    return Ok(None);
+  };
+  if !(l.is_finite() && h.is_finite()) || l >= h {
+    return Ok(None);
+  }
+  let x = Expr::Identifier(var.to_string());
+  let mut zeros: Vec<(f64, Expr)> = Vec::new();
+  for q in radicands {
+    let solved = crate::evaluator::evaluate_expr_to_expr(&call(
+      "Solve",
+      vec![
+        call("Equal", vec![q.clone(), Expr::Integer(0)]),
+        x.clone(),
+        Expr::Identifier("Reals".into()),
+      ],
+    ))?;
+    let Expr::List(sols) = &solved else {
+      return Ok(None);
+    };
+    for sol in sols {
+      let Expr::List(rules) = sol else {
+        return Ok(None);
+      };
+      let [Expr::Rule { replacement, .. }] = rules.as_slice() else {
+        return Ok(None);
+      };
+      let Some(z) = try_eval_to_f64(replacement) else {
+        return Ok(None);
+      };
+      if l < z && z < h && !zeros.iter().any(|(w, _)| (w - z).abs() < 1e-12) {
+        zeros.push((z, replacement.as_ref().clone()));
+      }
+    }
+  }
+  if zeros.is_empty() {
+    return Ok(None);
+  }
+  zeros.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+  let mut bounds = vec![lo.clone()];
+  bounds.extend(zeros.into_iter().map(|(_, z)| z));
+  bounds.push(hi.clone());
+  let mut pieces = Vec::new();
+  for w in bounds.windows(2) {
+    let piece = integrate_ast(&[
+      integrand.clone(),
+      Expr::List(vec![x.clone(), w[0].clone(), w[1].clone()].into()),
+    ])?;
+    if matches!(&piece, Expr::FunctionCall { name, .. } if name == "Integrate")
+    {
+      return Ok(None);
+    }
+    pieces.push(piece);
+  }
+  let result = crate::evaluator::evaluate_expr_to_expr(&call(
+    "Simplify",
+    vec![plus(pieces)],
+  ))?;
+  let as_complex = |e: &Expr| {
+    let n =
+      crate::evaluator::evaluate_expr_to_expr(&call1("N", e.clone())).ok()?;
+    try_eval_to_f64(&n)
+      .map(|r| (r, 0.0))
+      .or_else(|| try_extract_complex_float(&n))
+  };
+  let Some(exact) = as_complex(&result) else {
+    return Ok(None);
+  };
+  let numeric = nintegrate_ast(&[
+    integrand.clone(),
+    Expr::List(vec![x, lo.clone(), hi.clone()].into()),
+  ])?;
+  let Some(numeric) = as_complex(&numeric) else {
+    return Ok(None);
+  };
+  let error = (exact.0 - numeric.0).hypot(exact.1 - numeric.1);
+  let scale = numeric.0.hypot(numeric.1).max(1.0);
+  Ok((error <= 1e-6 * scale).then_some(result))
 }
 
 /// Whether the even radicand `q` (`a + b x^2` or `c x^m`) vanishes or

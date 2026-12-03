@@ -5734,15 +5734,16 @@ mod complex_struve_and_hermite {
     );
   }
 
-  // A machine complex number with a zero imaginary part is still a complex
-  // argument: StruveH (and WeberE through it) evaluates it to a complex
-  // result instead of staying unevaluated, so ComplexPlot3D of WeberE is
-  // defined on the real axis too.
+  // A machine complex number with a zero imaginary part is still a numeric
+  // argument: StruveH (and WeberE through it) evaluates it instead of
+  // staying unevaluated, so ComplexPlot3D of WeberE is defined on the real
+  // axis too. On the positive real axis the value is real, and
+  // wolframscript gives it without a `+ 0.*I`.
   #[test]
   fn struve_h_of_a_complex_argument_on_the_real_axis() {
     assert_eq!(
       interpret("{StruveH[2., 0.5 + 0. I], StruveH[1/3, 2. + 0. I]}").unwrap(),
-      "{0.005242357780206454 + 0.*I, 0.8205570954918281 + 0.*I}"
+      "{0.005242357780206454, 0.8205570954918281}"
     );
     assert_eq!(
       interpret("NumericQ[WeberE[2, 0.5 + 0. I]]").unwrap(),

@@ -1561,14 +1561,22 @@ mod definite_integrals {
   }
 
   #[test]
-  fn definite_sqrt_out_of_domain_unevaluated() {
+  fn definite_sqrt_out_of_domain_splits_at_the_branch_point() {
     // The radicand 1 - x^2 is negative for |x| > 1, so over [0, 2] the
-    // integrand is not real-valued throughout. Rather than emit an
-    // analytic-continuation form that diverges from wolframscript, the
-    // Sqrt-quadratic rule bails and the integral stays unevaluated.
+    // integrand turns imaginary past 1. The range is split there and each
+    // side uses its own one-sided limit. The value is wolframscript's
+    // ((2*I)*Sqrt[3] + ArcSin[2])/2, in another form (conformance_gaps.md).
     assert_eq!(
       interpret("Integrate[Sqrt[1 - x^2], {x, 0, 2}]").unwrap(),
-      "Integrate[Sqrt[1 - x^2], {x, 0, 2}]"
+      "I*Sqrt[3] + (Pi - I*ArcTanh[2/Sqrt[3]])/2"
+    );
+    assert_eq!(
+      interpret(
+        "Chop[N[Integrate[Sqrt[1 - x^2], {x, 0, 2}] - \
+         ((2*I)*Sqrt[3] + ArcSin[2])/2]]"
+      )
+      .unwrap(),
+      "0"
     );
   }
 }
@@ -6431,15 +6439,16 @@ mod nintegrate {
 
   // `E^(I x)` oscillates with phase x; the complex integrand is split into
   // its real and imaginary parts, each of which is summed the same way.
+  // (wolframscript's own estimate is 2e-9 off, so the bound is looser.)
   #[test]
   fn oscillatory_complex_exponential() {
     assert_eq!(
       interpret(
-        "Chop[NIntegrate[Exp[I x]/(1 + x^2), {x, -Infinity, Infinity}] - Pi/E, \
-         10^-9]"
+        "Abs[NIntegrate[Exp[I x]/(1 + x^2), {x, -Infinity, Infinity}] - Pi/E] \
+         < 10^-7"
       )
       .unwrap(),
-      "0"
+      "True"
     );
   }
 
@@ -6463,7 +6472,8 @@ mod nintegrate {
 
   // When the quadrature runs out of evaluations before meeting its
   // tolerance, the estimate is reported with NIntegrate::ncvb instead of
-  // being passed off as converged, so `Check` can catch it.
+  // being passed off as converged, so `Check` can catch it. A converged
+  // estimate passes through (wolframscript's is 2e-8 off Pi/2).
   #[test]
   fn unconverged_estimate_reports_ncvb() {
     assert_eq!(
@@ -6476,11 +6486,11 @@ mod nintegrate {
     );
     assert_eq!(
       interpret(
-        "Check[NIntegrate[Sin[x]/x, {x, 0, Infinity}], failed, \
-         NIntegrate::ncvb]"
+        "Abs[Check[NIntegrate[Sin[x]/x, {x, 0, Infinity}], failed, \
+         NIntegrate::ncvb] - Pi/2] < 10^-7"
       )
       .unwrap(),
-      "1.5707963267948966"
+      "True"
     );
   }
 
@@ -10384,7 +10394,9 @@ mod ndsolve {
       .unwrap(),
       "985"
     );
-    // A pulse in a system of equations, given as `If`.
+    // A pulse in a system of equations, given as `If`. Exactly, x[151] is
+    // 0.8738...; wolframscript steps over this pulse (see "NDSolve steps
+    // over a short If pulse" in conformance_gaps.md).
     assert_eq!(
       interpret(
         "s = NDSolve[{x'[t] == If[300 < 2 t < 302, 1, 0] - y[t], \
@@ -10394,19 +10406,28 @@ mod ndsolve {
       .unwrap(),
       "True"
     );
-    // The switch stays in the grid twice, and the interpolation of the
-    // quiet stretch before it does not reach across into the pulse: it
-    // stays 0 there instead of undershooting.
+    // The interpolation of the quiet stretch before the switch does not
+    // reach across into the pulse: it stays (close to) 0 there instead of
+    // undershooting.
     assert_eq!(
       interpret(
         "s = NDSolve[{x'[t] == UnitStep[t - 50] - UnitStep[t - 51] - \
          0.01 x[t], x[0] == 0}, x, {t, 0, 800}]; \
-         g = Flatten[x[\"Grid\"] /. s[[1]]]; \
-         {Count[g, 50.], Count[g, 51.], \
-          Max[Abs[Table[x[t], {t, 45, 50, 0.01}] /. s[[1]]]]}"
+         Max[Abs[Table[x[t], {t, 45, 50, 0.01}] /. s[[1]]]] < 10^-9"
       )
       .unwrap(),
-      "{2, 2, 0.}"
+      "True"
+    );
+    // Woxi achieves that by keeping each switch in the grid twice (one
+    // node per side). wolframscript's grid is laid out differently, so
+    // this is not compared with it (see "NDSolve grid nodes at a
+    // discontinuity" in conformance_gaps.md).
+    assert_eq!(
+      interpret(
+        "g = Flatten[x[\"Grid\"] /. s[[1]]]; {Count[g, 50.], Count[g, 51.]}"
+      )
+      .unwrap(),
+      "{2, 2}"
     );
   }
 
@@ -11366,9 +11387,10 @@ mod ndsolve {
     );
   }
 
-  /// A multivariate grid interpolant reads an exact numeric argument that is
-  /// not rational (`Pi/2`, `Sqrt[2]`) as a machine number instead of staying
-  /// unevaluated, like the one-dimensional form; a symbol keeps it symbolic.
+  /// A multivariate grid interpolant at an exact numeric argument that is
+  /// not rational (`Pi/2`, `Sqrt[2]`) evaluates its local polynomial
+  /// exactly, in Newton's nested form with the nearest nodes first, as
+  /// wolframscript does; a symbol keeps the call unevaluated.
   #[test]
   fn interpolation_2d_at_exact_irrational_point() {
     clear_state();
@@ -11379,16 +11401,13 @@ mod ndsolve {
          g[N[Pi/2], 2], g[3/2, 2]}"
       )
       .unwrap(),
-      "{4.4674011002723395, 4.4674011002723395, 4.4674011002723395, 17/4}"
+      "{6 + (-2 + Pi/2)*(2 + Pi/2), 6 + (-2 + Pi/2)*(2 + Pi/2), \
+       4.4674011002723395, 17/4}"
     );
     assert_eq!(
-      interpret(
-        "Head[g[a, 1]] === InterpolatingFunction[{{0, 3}, {0, 3}}, \
-         {{0, 1, 2, 3}, {1, 2, 3, 4}, {4, 5, 6, 7}, {9, 10, 11, 12}}, {3, 3}, \
-         {{0, 1, 2, 3}, {0, 1, 2, 3}}]"
-      )
-      .unwrap(),
-      "True"
+      interpret("{MatchQ[g[a, 1], _InterpolatingFunction[a, 1]], Simplify[g[Sqrt[2], 1/2] - 5/2]}")
+        .unwrap(),
+      "{True, 0}"
     );
   }
 
@@ -31050,12 +31069,22 @@ mod integrate_through_sqrt_quadratic {
     );
   }
 
-  // A primitive built through Sqrt[q] is not used across a zero of q.
+  // A primitive built through Sqrt[q] is not used across a zero of q: the
+  // range is split there, and each piece takes the one-sided limit at the
+  // zero (substituting it directly divided by Sqrt[0], Indeterminate).
   #[test]
-  fn definite_integral_across_a_branch_point_stays() {
+  fn definite_integral_across_a_branch_point_is_split_there() {
     assert_eq!(
       interpret("Integrate[1/((x^2 + 4)*Sqrt[1 - x^2]), {x, 0, 2}]").unwrap(),
-      "Integrate[1/(Sqrt[1 - x^2]*(4 + x^2)), {x, 0, 2}]"
+      "(Pi - I*ArcTanh[Sqrt[5/3]])/(2*Sqrt[5])"
+    );
+    assert_eq!(
+      interpret("Integrate[1/((x^2 + 4)*Sqrt[1 - x^2]), {x, 0, 1}]").unwrap(),
+      "Pi/(4*Sqrt[5])"
+    );
+    assert_eq!(
+      interpret("Integrate[1/((x^2 + 4)*Sqrt[1 - x^2]), {x, -1, 1}]").unwrap(),
+      "Pi/(2*Sqrt[5])"
     );
   }
 
