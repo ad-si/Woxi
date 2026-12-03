@@ -432,7 +432,7 @@ Most,"Returns the list without its last element",✅,pure,5.0,379
 StringReplace,"Replaces occurrences of substrings in a string; RegularExpression backreferences expand before a delayed replacement is evaluated",✅,pure,2.0,380
 ControlType,"Option for specifying the type of control in Manipulate",✅,pure,6.0,381
 Pick,"Picks elements from a list based on a selector",✅,pure,5.1,382
-Interpolation,"Constructs an interpolation of data — 1-D {x y} pairs/values or {{x} f f' ...} rows with derivatives (Hermite) or n-D {x1 ... xn f} rows or {{x1 ... xn} f} pairs tiling a complete grid (scalar complex or vector values) and Method -> ""Spline"" interpolating B-splines (an exact query point over exact data gives an exact value; outside the data range the boundary piece is extrapolated)",✅,pure,2.0,383
+Interpolation,"Constructs an interpolation of data — 1-D {x y} pairs/values or {{x} f f' ...} rows with derivatives (Hermite) or n-D {x1 ... xn f} rows or {{x1 ... xn} f} pairs tiling a complete grid (scalar complex or vector values), Method -> ""Spline"" interpolating B-splines and PeriodicInterpolation -> True periodic data (an exact query point over exact data gives an exact value; outside the data range the boundary piece is extrapolated)",✅,pure,2.0,383
 HoldPattern,"Keeps a pattern from evaluating while staying transparent to matching and to replacement rules",✅,pure,3.0,384
 Top,"Symbol for top alignment",✅,pure,1.0,385
 HypergeometricPFQ,"Generalized hypergeometric function pFq",✅,pure,3.0,386
@@ -875,7 +875,7 @@ ConvexHullMesh,"Convex hull of a 2D or 3D point set as a BoundaryMeshRegion",✅
 RevolutionAxis,"Option for axis of revolution",✅,none,7.0,815
 Above,"Placement symbol representing above position",✅,pure,1.0,816
 DifferentialD,"Differential d notation symbol",✅,none,3.0,819
-Image3D,"Three-dimensional image — ImageQ; ImageDimensions; ImageType; ImageColorSpace; ImageData and Image3DSlices work on arrays and stacks of images; visual hosts show a clipped flat projection; no volume rendering",🚧,io,9.0,819
+Image3D,"Three-dimensional image — ImageQ; ImageDimensions; ImageType; ImageColorSpace; ImageData and Image3DSlices work on arrays and stacks of images; visual hosts show an approximate perspective volume rendering at the ImageSize, honoring ClipRange",🚧,io,9.0,819
 FractionalPart,"Returns the fractional part of a number",✅,pure,3.0,820
 CloudDeploy,"Requires external services or GUI infrastructure",🚫,io,10.0,821
 HighlightGraph,"Returns a graph with the given vertices/edges/subgraphs drawn in the highlight style (red by default; a Style wrapper picks the style per part) expressed as VertexStyle/EdgeStyle rules so the graph itself is unchanged",✅,pure,8.0,822
@@ -957,7 +957,7 @@ ListContourPlot,"Creates a contour plot from a list of values or {x y z} triples
 StringFreeQ,"Tests if a string is free of a pattern",✅,pure,5.1,903
 Log2,"Returns the base-2 logarithm of a number",✅,pure,7.0,904
 ProductLog,"Lambert W function; principal branch and the real branch k=-1 (two-argument form)",✅,pure,3.0,905
-KnotData,"Knots of the Rolfsen table by {n k} or standard name and torus knots by winding numbers {p q}: CrossingNumber / AlexanderBriggsList / AlexanderBriggsNotation / StandardName / Name; SpaceCurve / Image / ImageData for the trefoil and torus knots only",🚧,pure,6.0,906
+KnotData,"Knots of the Rolfsen table by {n k} or standard name, torus knots by winding numbers {p q} and pretzel knots by twist counts: CrossingNumber / AlexanderBriggsList / AlexanderBriggsNotation / StandardName / Name; SpaceCurve for the trefoil and torus knots; Image / ImageData / KnotDiagram also for pretzel knots; BraidWord / BraidImage / BraidDiagram for torus knots, two-column pretzels, 4_1 and 5_2",🚧,pure,6.0,906
 Invisible,"Displays as blank space with the same size as its content",✅,unevaluated,6.0,907
 StyleData,"Style definition cell content of a notebook stylesheet (stays symbolic)",✅,unevaluated,3.0,908
 NestWhile,"Applies a function repeatedly while a condition holds",✅,pure,4.0,909
@@ -2401,7 +2401,7 @@ FromSphericalCoordinates,"Converts spherical coordinates to Cartesian",✅,None,
 IntervalSlider,"Interval slider control (stays symbolic in script mode)",✅,unevaluated,10.0,2389
 PunctuationCharacter,"String pattern matching a single punctuation character",✅,pure,10.3,2389
 TransformedProcess,"stochastic process",🚫,None,10.0,2389
-CayleyGraph,"Directed graph of a group: an edge per generator multiplying each element",✅,pure,8.0,2394
+CayleyGraph,"Directed graph of a group: an edge per generator multiplying each element, colored by generator",✅,pure,8.0,2394
 CellFrameMargins,"notebook styling",🚫,None,3.0,2394
 ChromaticityPlot,"color visualization",🚫,None,10.0,2394
 GeoPositionXYZ,"geographic coordinates",🚫,None,7.0,2394

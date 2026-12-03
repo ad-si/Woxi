@@ -1143,6 +1143,27 @@ fn evaluate_expr_to_expr_early_dispatch(
     {
       return Ok(Some(evaluate_expr_to_expr(&call(name, rewritten))?));
     }
+    "Sum" | "ParallelSum" | "Product" | "ParallelProduct"
+      if let Some((rewritten, fresh)) = name_count_only_iterators(args) =>
+    {
+      let result = evaluate_expr_to_expr(&call(name, rewritten))?;
+      // A sum that stays symbolic must not leak the internal iterator name.
+      let mut leaked = false;
+      for name in fresh {
+        leaked |= matches!(
+          crate::functions::predicate_ast::free_q_ast(&[
+            result.clone(),
+            Expr::Identifier(name),
+          ])?,
+          Expr::Identifier(ref b) if b == "False"
+        );
+      }
+      return Ok(Some(if leaked {
+        crate::helpers::unevaluated(name, args)
+      } else {
+        result
+      }));
+    }
     "Sum" | "ParallelSum" if args.len() >= 2 => {
       let prepared = prepare_iterating_function_args(args)?;
       return Ok(Some(crate::functions::list_helpers_ast::sum_ast(
@@ -1166,6 +1187,38 @@ fn evaluate_expr_to_expr_early_dispatch(
     _ => {}
   }
   Ok(None)
+}
+
+/// `Sum[expr, {n}]` and `Product[expr, {n}]` add or multiply `n` copies of
+/// `expr`, evaluating it afresh for each one (as `Table[expr, {n}]` does).
+/// Give each such count-only iterator its own fresh, unused variable so the
+/// regular `{i, n}` machinery handles it; returns the rewritten `args` and
+/// the fresh names, or `None` when no iterator is count-only.
+fn name_count_only_iterators(
+  args: &[Expr],
+) -> Option<(Vec<Expr>, Vec<String>)> {
+  // `{Method -> Automatic}` is a list of options, not a count.
+  let count_only = |it: &Expr| {
+    matches!(it, Expr::List(items) if items.len() == 1
+      && !is_valid_replace_rules(&items[0]))
+  };
+  if args.len() < 2 || !args[1..].iter().any(count_only) {
+    return None;
+  }
+  let mut fresh_names = Vec::new();
+  let mut rewritten = args.to_vec();
+  for spec in &mut rewritten[1..] {
+    if count_only(spec)
+      && let Expr::List(items) = spec
+    {
+      let fresh = crate::functions::scoping::unique_symbol("iterator");
+      *spec = Expr::List(
+        vec![Expr::Identifier(fresh.clone()), items[0].clone()].into(),
+      );
+      fresh_names.push(fresh);
+    }
+  }
+  Some((rewritten, fresh_names))
 }
 
 /// An iterator variable may be any compound expression, not just a symbol:
@@ -1594,6 +1647,9 @@ pub(crate) fn mentions_only_protected_symbols(expr: &Expr) -> bool {
       Expr::BinaryOp { left, right, .. } => go(left, seen) && go(right, seen),
       Expr::UnaryOp { operand, .. } => go(operand, seen),
       Expr::Comparison { operands, .. } => operands.iter().all(|o| go(o, seen)),
+      // A pure function holds its body, so it evaluates to itself
+      // whatever values its symbols have.
+      Expr::Function { .. } | Expr::NamedFunction { .. } => true,
       _ => false,
     }
   }
@@ -1694,6 +1750,26 @@ fn identical_exprs(a: &Expr, b: &Expr) -> bool {
           identical_exprs(k1, k2) && identical_exprs(v1, v2)
         })
     }
+    // Pure functions and slots (as in the `Root[poly &, k]` entries of
+    // exact polyhedron coordinates): without them a stored list holding
+    // one is never found to be a fixed point and is rebuilt on every read.
+    (Expr::Slot(x), Expr::Slot(y))
+    | (Expr::SlotSequence(x), Expr::SlotSequence(y)) => x == y,
+    (Expr::Function { body: b1 }, Expr::Function { body: b2 }) => {
+      identical_exprs(b1, b2)
+    }
+    (
+      Expr::NamedFunction {
+        params: p1,
+        body: b1,
+        bracketed: k1,
+      },
+      Expr::NamedFunction {
+        params: p2,
+        body: b2,
+        bracketed: k2,
+      },
+    ) => p1 == p2 && k1 == k2 && identical_exprs(b1, b2),
     _ => false,
   }
 }
@@ -2039,7 +2115,9 @@ fn evaluate_expr_to_expr_uncached(
     // happens each time the object is looked up or substituted.
     Expr::FunctionCall { name, args }
       if name == "InterpolatingFunction"
-        && (2..=4).contains(&args.len())
+        && ((2..=4).contains(&args.len())
+          || crate::functions::ode_ast::periodic_interpolation_base(args)
+            .is_some())
         && matches!(args[0], Expr::List(_)) =>
     {
       Ok(expr.clone())
@@ -3874,13 +3952,18 @@ fn evaluate_expr_to_expr_uncached(
               matches!(p, Expr::Integer(_) | Expr::Real(_) | Expr::String(_))
             })
           {
-            let applied = ENV.with(|e| match e.borrow().get(name) {
+            let applied = ENV.with(|e| {
+              match e.borrow().get(name) {
               Some(StoredValue::ExprVal(Expr::FunctionCall {
                 name: head,
                 args: func_args,
               }))
                 if head == "InterpolatingFunction"
-                  && (2..=4).contains(&func_args.len()) =>
+                  && ((2..=4).contains(&func_args.len())
+                    || crate::functions::ode_ast::periodic_interpolation_base(
+                      func_args,
+                    )
+                    .is_some()) =>
               {
                 Some(
                   crate::functions::ode_ast::evaluate_interpolating_function(
@@ -3889,6 +3972,7 @@ fn evaluate_expr_to_expr_uncached(
                 )
               }
               _ => None,
+            }
             });
             if let Some(result) = applied {
               return result;

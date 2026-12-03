@@ -9571,6 +9571,21 @@ fn group_element_images(group: &Expr) -> Option<(Vec<Vec<usize>>, usize)> {
         .collect::<Option<Vec<_>>>()?;
       return Some((images, degree));
     }
+    if name == "AbelianGroup" {
+      // Each factor n_i acts as an n_i-cycle on its own block of slots,
+      // so the permutation degree is the sum of the factors.
+      let factors = abelian_factors(&args[0])?;
+      let degree = factors.iter().sum::<usize>().max(1);
+      let elements = abelian_group_elements(&factors);
+      let Expr::List(items) = &elements else {
+        return None;
+      };
+      let images = items
+        .iter()
+        .map(|e| cycles_to_image(e, degree))
+        .collect::<Option<Vec<_>>>()?;
+      return Some((images, degree));
+    }
     let min_n = i128::from(name == "DihedralGroup");
     if let Expr::Integer(n) = &args[0]
       && *n >= min_n

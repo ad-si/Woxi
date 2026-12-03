@@ -130,6 +130,28 @@ const ATKINSON_ASCII: [u16; 95] = [
   460, 344, 237, 344, 555,
 ];
 
+/// Advance widths of the printable ASCII characters in Times (Roman), the
+/// face `FontFamily -> "Times"` names (and its metric-compatible stand-ins,
+/// Times New Roman and Liberation Serif), in 1/1000 em.
+const TIMES_ASCII: [u16; 95] = [
+  250, 333, 408, 500, 500, 833, 778, 180, 333, 333, 500, 564, 250, 333, 250,
+  278, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500, 278, 278, 564, 564,
+  564, 444, 921, 722, 667, 667, 722, 611, 556, 722, 722, 333, 389, 722, 611,
+  889, 722, 722, 556, 722, 667, 556, 611, 722, 722, 944, 722, 722, 611, 333,
+  278, 333, 469, 500, 333, 444, 500, 444, 500, 444, 333, 500, 500, 278, 278,
+  500, 278, 778, 500, 500, 500, 500, 333, 389, 278, 500, 500, 722, 500, 500,
+  444, 480, 200, 480, 541,
+];
+
+/// Width of `c` in Times, in em. Outside ASCII, the Arial advance scaled to
+/// the tighter set of a serif face.
+pub(crate) fn times_width_em(c: char) -> f64 {
+  match c {
+    ' '..='~' => TIMES_ASCII[c as usize - 0x20] as f64 / 1000.0,
+    _ => char_width_em(c) * 0.9,
+  }
+}
+
 pub(crate) fn char_width_em(c: char) -> f64 {
   match c {
     ' '..='~' => ARIAL_ASCII[c as usize - 0x20] as f64 / 2048.0,

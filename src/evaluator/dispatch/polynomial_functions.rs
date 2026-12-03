@@ -361,11 +361,18 @@ pub fn dispatch_polynomial_functions(
         Ok(s) => s,
         Err(e) => return Some(Err(e)),
       };
+      // A Solve that stays unevaluated is returned as it was called,
+      // `WorkingPrecision` option included.
+      if precision.is_some()
+        && matches!(&solved, Expr::FunctionCall { name, .. } if name == "Solve")
+      {
+        return Some(Ok(unevaluated("Solve", args)));
+      }
       return Some(match precision {
-        Some(p) if !matches!(&solved, Expr::FunctionCall { name, .. } if name == "Solve") => {
+        Some(p) => {
           crate::evaluator::evaluate_function_call_ast("N", &[solved, p])
         }
-        _ => Ok(solved),
+        None => Ok(solved),
       });
     }
     "Solve" if !args.is_empty() && args.len() <= 3 => {

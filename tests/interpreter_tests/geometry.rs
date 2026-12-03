@@ -10765,6 +10765,85 @@ mod planar_finite_elements {
     );
   }
 
+  /// A `RegionFunction` asking membership of a mesh is tested on the mesh's
+  /// triangles directly; the picture is the one evaluating it at every
+  /// sample gives (a `Function` with named parameters, which takes that
+  /// route). Regression: re-reading the mesh through the evaluator at every
+  /// sample made `Plot3D` over a discretized region take ~17 s.
+  fn plot3d_with_region_function(region_function: &str) -> String {
+    interpret(&format!(
+      "m = MeshRegion[{{{{-1, -1}}, {{1, -1}}, {{1, 1}}, {{-1, 1}}, {{0, 0}}}}, \
+       Polygon[{{{{1, 2, 5}}, {{2, 3, 5}}, {{3, 4, 5}}}}]]; \
+       ExportString[Plot3D[x + y, {{x, -1, 1}}, {{y, -1, 1}}, PlotPoints -> 6, \
+       RegionFunction -> {region_function}], \"SVG\"]"
+    ))
+    .unwrap()
+  }
+
+  #[test]
+  fn mesh_region_function_matches_its_evaluation() {
+    assert_eq!(
+      plot3d_with_region_function("(RegionMember[m, {#1, #2}] &)"),
+      plot3d_with_region_function(
+        "Function[{a, b, c}, RegionMember[m, {a, b}]]"
+      )
+    );
+  }
+
+  #[test]
+  fn mesh_region_function_with_further_conditions() {
+    assert_eq!(
+      plot3d_with_region_function(
+        "(RegionMember[m, {#1, #2}] && #2 < 1/2 && #1 > -1/2 &)"
+      ),
+      plot3d_with_region_function(
+        "Function[{a, b, c}, RegionMember[m, {a, b}] && b < 1/2 && a > -1/2]"
+      )
+    );
+    // The further conditions do cut the surface.
+    assert_ne!(
+      plot3d_with_region_function("(RegionMember[m, {#1, #2}] && #2 < 1/2 &)"),
+      plot3d_with_region_function("(RegionMember[m, {#1, #2}] &)")
+    );
+  }
+
+  /// `Plot3D` over a discretized region tests every sample against the
+  /// mesh. Regression: the mesh written into the plot's region test was
+  /// copied and evaluated again at each sample, so a plot of `x y` over a
+  /// discretized annulus took over 20 seconds.
+  #[test]
+  fn plot3d_over_a_discretized_region_is_fast() {
+    let start = std::time::Instant::now();
+    assert_eq!(
+      interpret(
+        "Head[Plot3D[x y, Element[{x, y}, \
+         DiscretizeRegion[Annulus[{0, 0}, {1/2, 1}]]], PlotPoints -> 12]]"
+      )
+      .unwrap(),
+      "Graphics3D"
+    );
+    assert!(
+      start.elapsed() < std::time::Duration::from_secs(8),
+      "took {:?}",
+      start.elapsed()
+    );
+  }
+
+  /// The triangles `RegionMember` remembers for one mesh are never used
+  /// for another, however the tests against the two interleave.
+  #[test]
+  fn region_member_alternating_between_two_meshes() {
+    assert_eq!(
+      interpret(
+        "a = DiscretizeRegion[Disk[]]; b = DiscretizeRegion[Rectangle[{2, 0}]]; \
+         Table[{RegionMember[a, p], RegionMember[b, p]}, \
+         {p, {{0.1, 0.1}, {2.5, 0.5}, {1.5, 0.5}}}]"
+      )
+      .unwrap(),
+      "{{True, False}, {False, True}, {False, False}}"
+    );
+  }
+
   #[test]
   fn contour_plot_over_a_region_domain() {
     assert_eq!(
