@@ -62892,6 +62892,31 @@ mod manipulate {
     }
   }
 
+  /// A Trigger without a step sweeps continuously: its range over
+  /// `DefaultDuration` seconds (5 by default). A step (or an
+  /// `AnimationRate`) takes over from that default pace.
+  #[test]
+  fn spec_stepless_trigger_sweeps_at_a_rate() {
+    let rate = |code: &str| {
+      let expr = interpret_to_expr(code).unwrap();
+      extract_manipulate_spec(&expr)
+        .expect("manipulate")
+        .animation_rate
+    };
+    let stepless = rate("Manipulate[a, {{a, 0, \"run\"}, 0, 2 Pi, Trigger}]")
+      .expect("a stepless trigger sweeps at a rate");
+    assert!((stepless - 2.0 * std::f64::consts::PI / 5.0).abs() < 1e-12);
+    assert_eq!(
+      rate("Manipulate[a, {a, 1, 7, Trigger, DefaultDuration -> 3}]"),
+      Some(2.0)
+    );
+    assert_eq!(rate("Manipulate[a, {a, 0, 1, 0.1, Trigger}]"), None);
+    assert_eq!(
+      rate("Manipulate[a, {a, 0, 1, Trigger, AnimationRate -> 4}]"),
+      Some(4.0)
+    );
+  }
+
   /// An `Animator` over `{t, 0, Infinity, dt}` has no slider: it plays
   /// the variable on forever from its start with play/pause, reset and
   /// step buttons instead of looping a finite stand-in window. It starts
