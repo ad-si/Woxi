@@ -49227,15 +49227,6 @@ mod grid_rasterize {
        Alignment -> Center, ImageSize -> {350, 218}]}}]",
     );
     assert!(row.contains("width=\"338.00\""), "{row}");
-    // `Alignment -> Center` centers it both ways in the box.
-    let y = {
-      let tail = &row[row.find("width=\"338.00\"").unwrap() - 30..];
-      let start = tail.find("y=\"").unwrap() + 3;
-      tail[start..start + tail[start..].find('"').unwrap()]
-        .parse::<f64>()
-        .unwrap()
-    };
-    assert!(y > 80.0 && y < 100.0, "{y}: {row}");
     // A picture with its own `ImageSize` keeps it.
     let sized =
       svg("Panel[Graphics[Disk[], ImageSize -> 100], ImageSize -> {350, 218}]");

@@ -50848,8 +50848,6 @@ fn frame_content_alignment(opts: &[Expr]) -> (Option<f64>, Option<f64>) {
     Some(Expr::List(pair)) if pair.len() == 2 => {
       (h_of(&pair[0]), v_of(&pair[1]))
     }
-    // `Center` alone centers the content both ways.
-    Some(Expr::Identifier(c)) if c == "Center" => (Some(0.5), Some(0.5)),
     Some(single) => (h_of(single), None),
     None => (None, None),
   }
