@@ -32221,6 +32221,21 @@ pub(crate) fn label_sets_one_picture(expr: &Expr) -> bool {
   ) || expr_to_svg_markup_lines(expr).len() == 1
 }
 
+/// [`plot_label_structured_svg`] for the title of a plot, which sets a
+/// `Column` or `Grid` title as lines of text on its own: only a formula
+/// whose own boxes stack (a fraction, a radical, an over- or underscript)
+/// becomes a picture, typeset at the title size.
+pub(crate) fn plot_title_formula_svg(
+  expr: &Expr,
+) -> Option<(String, f64, f64)> {
+  let boxes = crate::evaluator::dispatch::complex_and_special::expr_to_box_form_traditional_quoted(expr);
+  let source = crate::syntax::expr_to_string(&boxes);
+  if source.contains("GridBox[") {
+    return None;
+  }
+  plot_label_structured_svg(expr)
+}
+
 /// A `PlotLabel` whose `TraditionalForm` boxes stack — a fraction
 /// (`x^(1/e)` sets its exponent as `1` over `e`), a radical, an over- or
 /// underscript — typeset as a picture in the title font, the way Wolfram
@@ -32230,7 +32245,9 @@ pub(crate) fn label_sets_one_picture(expr: &Expr) -> bool {
 /// The picture is set in the graphic's proportional text face, like a
 /// title that is a plain line of text: a label reads the same whether or
 /// not a fraction happens to stand in it.
-fn plot_label_structured_svg(expr: &Expr) -> Option<(String, f64, f64)> {
+pub(crate) fn plot_label_structured_svg(
+  expr: &Expr,
+) -> Option<(String, f64, f64)> {
   if matches!(peel_style_wrapper(expr), Expr::String(_))
     || !label_sets_one_picture(expr)
   {
