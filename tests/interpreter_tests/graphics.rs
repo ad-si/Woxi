@@ -47421,6 +47421,43 @@ mod graphics_grid {
     );
   }
 
+  /// A cell set in a serif face (`FontFamily -> "Times"`) sizes its column
+  /// by that face's narrower glyphs, not by the fixed advance of output
+  /// text, and stays flush with the other cells of its column instead of
+  /// being pulled left as if it overran the picture.
+  #[test]
+  fn grid_serif_cell_sizes_and_aligns_its_column() {
+    fn svg_of(code: &str) -> String {
+      clear_state();
+      woxi::interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap()
+    }
+    fn width(svg: &str) -> f64 {
+      let rest = svg.split_once("width=\"").unwrap().1;
+      rest.split_once('"').unwrap().0.parse().unwrap()
+    }
+    fn text_x(svg: &str, text: &str) -> f64 {
+      let end = svg.find(&format!(">{text}</text>")).unwrap();
+      let tag = &svg[svg[..end].rfind("<text").unwrap()..end];
+      let rest = tag.split_once(" x=\"").unwrap().1;
+      rest.split_once('"').unwrap().0.parse().unwrap()
+    }
+    let label = "no empty jug; some full jugs";
+    let serif = svg_of(&format!(
+      "Grid[{{{{\"a\", \"b\"}}, {{\"c\", Style[\"{label}\", \
+       FontFamily -> \"Times\"]}}}}, Alignment -> Left]"
+    ));
+    let plain = svg_of(&format!(
+      "Grid[{{{{\"a\", \"b\"}}, {{\"c\", \"{label}\"}}}}, Alignment -> Left]"
+    ));
+    assert!(
+      width(&serif) < 0.85 * width(&plain),
+      "serif column should be narrower: {} vs {}",
+      width(&serif),
+      width(&plain)
+    );
+    assert_eq!(text_x(&serif, label), text_x(&serif, "b"), "{serif}");
+  }
+
   /// A `Grid` nested in a cell of a styled grid inherits the outer style
   /// (size, color, weight) like plain text cells do, while the nested grid's
   /// own `BaseStyle` still takes precedence.
