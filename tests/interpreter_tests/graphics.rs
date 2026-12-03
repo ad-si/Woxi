@@ -4154,6 +4154,40 @@ mod graphics {
       assert!(!text.contains("opacity"), "Text stays opaque: {text}");
     }
 
+    /// `FaceForm[Opacity[a, color]]` sets the fill color as well as its
+    /// opacity (alone, in a list, or in a `Directive`), and still leaves a
+    /// following `Text` in the default black. The color used to be dropped,
+    /// so the face fell back to translucent black.
+    #[test]
+    fn face_form_opacity_with_color_sets_fill_color() {
+      for face in [
+        "FaceForm[Opacity[0.6, RGBColor[1, 0, 0]]]",
+        "FaceForm[{Opacity[0.6, RGBColor[1, 0, 0]]}]",
+        "FaceForm[Directive[Opacity[0.6, RGBColor[1, 0, 0]]]]",
+      ] {
+        let svg = export_svg(&format!(
+          "Graphics[{{EdgeForm[], {face}, Polygon[{{{{0, 0}}, {{1, 0}}, {{0, 1}}}}], Text[\"a\", {{0, 0}}]}}]"
+        ));
+        let poly = svg
+          .lines()
+          .find(|l| l.starts_with("<polygon"))
+          .expect("a polygon");
+        assert!(
+          poly.contains("fill=\"rgb(255,0,0)\"")
+            && poly.contains("fill-opacity=\"0.6\""),
+          "{face} should fill red at 0.6 opacity: {poly}"
+        );
+        let text = svg
+          .lines()
+          .find(|l| l.starts_with("<text"))
+          .expect("a text label");
+        assert!(
+          text.contains("fill=\"rgb(0,0,0)\"") && !text.contains("opacity"),
+          "Text after {face} stays opaque black: {text}"
+        );
+      }
+    }
+
     /// A bare color directive (not wrapped in `FaceForm`) is the general
     /// "current color" and does recolor the `Text` that follows it,
     /// unlike `FaceForm`.
