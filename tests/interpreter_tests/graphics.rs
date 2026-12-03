@@ -18653,6 +18653,44 @@ mod plot3d {
       assert_eq!(font_size_of(&sized, "cd"), "10");
     }
 
+    /// A column of readouts inset into a plot — text lines and typeset
+    /// formulas, on a `Background` — is set in the plot's proportional
+    /// text face like its other labels, not the notebook's monospace face,
+    /// and its formulas' background panels are not outlined: the panel
+    /// sits in a group whose stroke is the text color.
+    #[test]
+    fn plot_inset_column_uses_text_face_without_panel_outlines() {
+      let svg = export_svg(
+        "Plot[x, {x, 0, 1}, Epilog -> {Inset[Style[Column[{\"A4\", \
+         \"440 Hz\", TraditionalForm[HoldForm[v == d/s]]}, \
+         Alignment -> Right], 16, Background -> White], {0.5, 0.5}, \
+         {1, 1}]}]",
+      );
+      let text_of = |content: &str| -> String {
+        svg
+          .split("<text ")
+          .find(|t| {
+            t.split_once('>')
+              .is_some_and(|(_, r)| r.starts_with(content))
+          })
+          .unwrap_or_else(|| panic!("the line {content}: {svg}"))
+          .to_string()
+      };
+      for line in ["A4", "440 Hz", "v<", "d<"] {
+        let text = text_of(line);
+        assert!(!text.contains("monospace"), "{line}: {text}");
+      }
+      for rect in svg.split("<rect ").skip(1) {
+        if rect.contains("fill=\"rgb(255,255,255)\"") {
+          let tag = rect.split_once('>').map_or(rect, |(t, _)| t);
+          assert!(
+            !tag.contains("stroke=") || tag.contains("stroke=\"none\""),
+            "background panel must not be outlined: {tag}"
+          );
+        }
+      }
+    }
+
     /// `Text[Framed[…]]` in a `Graphics` leaves `Framed`'s margins (5pt
     /// unless `FrameMargins` says otherwise) between the text and the
     /// border, as Wolfram does, instead of hugging the glyphs.
