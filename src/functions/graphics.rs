@@ -58962,6 +58962,25 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
       &mut dynamic_module_state,
       &mut module_initializations,
     );
+    // A body that calls a helper defined as `f[x_, …] := DynamicModule[…]`
+    // creates the same long-lived module, just one step removed: expand the
+    // call so its locals are hoisted (and persist) like a literal one's.
+    if dynamic_module_state.is_empty()
+      && let Some(expanded) = expand_dynamic_module_call(&args[0])
+    {
+      let mut expanded_state = Vec::new();
+      let mut expanded_inits = Vec::new();
+      let expanded_unwrapped = unwrap_dynamic_module_locals(
+        &expanded,
+        &mut expanded_state,
+        &mut expanded_inits,
+      );
+      if !expanded_state.is_empty() {
+        unwrapped = expanded_unwrapped;
+        dynamic_module_state = expanded_state;
+        module_initializations = expanded_inits;
+      }
+    }
     let control_names: Vec<String> =
       args[1..].iter().filter_map(control_spec_variable).collect();
     if !dynamic_module_state.is_empty() {
@@ -63104,6 +63123,33 @@ fn ends_in_dynamic(body: &Expr) -> bool {
     Expr::FunctionCall { name, .. } => name == "Dynamic",
     _ => false,
   }
+}
+
+/// One step of `f[a, …]` when `f`'s only definition of that arity is a
+/// plain `f[x_, …] := DynamicModule[…]` (named blanks without heads, tests
+/// or defaults): the module with each argument substituted, still
+/// unevaluated. `None` for anything else, which then evaluates as written.
+fn expand_dynamic_module_call(body: &Expr) -> Option<Expr> {
+  let Expr::FunctionCall { name, args } = body else {
+    return None;
+  };
+  let defs = crate::FUNC_DEFS.with(|m| m.borrow().get(name).cloned())?;
+  let mut same_arity = defs.iter().filter(|d| d.0.len() == args.len());
+  let (params, conditions, defaults, heads, blank_types, rhs) =
+    same_arity.next()?;
+  if same_arity.next().is_some()
+    || conditions.iter().any(Option::is_some)
+    || defaults.iter().any(Option::is_some)
+    || heads.iter().any(Option::is_some)
+    || blank_types.iter().any(|&b| b != 1)
+    || params.iter().any(|p| p.starts_with('_'))
+    || !matches!(rhs, Expr::FunctionCall { name, .. } if name == "DynamicModule")
+  {
+    return None;
+  }
+  let bindings: Vec<(&str, &Expr)> =
+    params.iter().map(String::as_str).zip(args.iter()).collect();
+  Some(crate::syntax::substitute_pattern_bindings(rhs, &bindings))
 }
 
 fn unwrap_dynamic_module_locals(
