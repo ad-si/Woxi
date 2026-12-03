@@ -7584,6 +7584,30 @@ mod list_pattern_sequences_in_definitions {
     );
   }
 
+  // Every failed match used to scan the whole pattern for repeated
+  // `Longest`/`Shortest` sequences, allocating at each node, so searching a
+  // list for a literal pair (a breadth-first search over a list of graph
+  // edges) spent most of its time there. A pattern without such sequences
+  // must skip that scan, and one with them must still backtrack (see below).
+  #[test]
+  fn literal_pair_search_skips_ordered_sequence_scan() {
+    let started = std::time::Instant::now();
+    assert_eq!(
+      interpret(
+        "edges = Table[{i, i + 1}, {i, 300}]; \
+         {Count[Table[MemberQ[edges, {k, k + 1}], {k, 0, 6000}], True], \
+          MemberQ[edges, {2, 1}], MemberQ[{{x, y}, {y, x}}, {y, x}]}"
+      )
+      .unwrap(),
+      "{300, False, True}"
+    );
+    assert!(
+      started.elapsed() < std::time::Duration::from_secs(5),
+      "6000 searches of a 300-element list took {:?}",
+      started.elapsed()
+    );
+  }
+
   // A named Longest/Shortest sequence repeated in a pattern takes the same
   // value everywhere, so the longest split of the first occurrence may have
   // to give way.
