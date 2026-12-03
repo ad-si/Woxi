@@ -12715,7 +12715,24 @@ fn sample_composite_bezier(
   pts: &[(f64, f64)],
   degree: usize,
 ) -> Vec<(f64, f64)> {
-  let mut out = vec![pts[0]];
+  let arrays: Vec<[f64; 2]> = pts.iter().map(|&(x, y)| [x, y]).collect();
+  sample_composite_bezier_n(&arrays, degree)
+    .into_iter()
+    .map(|[x, y]| (x, y))
+    .collect()
+}
+
+/// [`sample_composite_bezier`] for control points of any dimension
+/// (`Graphics3D`'s `BezierCurve` samples its curve in space).
+pub(crate) fn sample_composite_bezier_n<const N: usize>(
+  pts: &[[f64; N]],
+  degree: usize,
+) -> Vec<[f64; N]> {
+  let Some(&first) = pts.first() else {
+    return Vec::new();
+  };
+  let degree = degree.max(1);
+  let mut out = vec![first];
   let mut start = 0;
   while start + 1 < pts.len() {
     let seg = &pts[start..(start + degree + 1).min(pts.len())];
@@ -12726,10 +12743,9 @@ fn sample_composite_bezier(
       let mut work = seg.to_vec();
       for level in 1..seg.len() {
         for i in 0..seg.len() - level {
-          work[i] = (
-            work[i].0 + t * (work[i + 1].0 - work[i].0),
-            work[i].1 + t * (work[i + 1].1 - work[i].1),
-          );
+          for d in 0..N {
+            work[i][d] += t * (work[i + 1][d] - work[i][d]);
+          }
         }
       }
       out.push(work[0]);
@@ -12739,19 +12755,36 @@ fn sample_composite_bezier(
   out
 }
 
+/// The control-point lists of `BezierCurve[curve]` or of the multi-curve
+/// form `BezierCurve[{curve1, curve2, …}]`, which draws each curve on its
+/// own. `parse` reads one curve's point list.
+pub(crate) fn bezier_curve_lists<P>(
+  arg: &Expr,
+  parse: impl Fn(&Expr) -> Option<Vec<P>>,
+) -> Vec<Vec<P>> {
+  if let Some(pts) = parse(arg) {
+    return vec![pts];
+  }
+  match arg {
+    Expr::List(curves) => curves.iter().filter_map(&parse).collect(),
+    _ => Vec::new(),
+  }
+}
+
 fn parse_bezier(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
-  if let Some(pts) = expr_to_point_list(&args[0])
-    && pts.len() >= 2
-  {
-    // `SplineDegree -> d` other than the cubic default: drawn sampled.
-    let degree = spline_degree_from_args(&args[1..], usize::MAX);
+  // `SplineDegree -> d` other than the cubic default: drawn sampled.
+  let degree = spline_degree_from_args(&args[1..], usize::MAX);
+  for pts in bezier_curve_lists(&args[0], expr_to_point_list) {
+    if pts.len() < 2 {
+      continue;
+    }
     if degree != 3 {
       prims.push(Primitive::Line {
         segments: vec![sample_composite_bezier(&pts, degree)],
         vertex_colors: None,
         style: style.clone(),
       });
-      return;
+      continue;
     }
     prims.push(Primitive::BezierCurvePrim {
       points: pts,
@@ -41389,6 +41422,11 @@ fn grid_svg_styled_internal_reporting(
   // asked for, per direction.
   let mut dividers_col_border = false; // left/right edges from `All`
   let mut dividers_row_border = false; // top/bottom edges from `All`
+  // `Dividers -> {False, …}` (or `None`) turns every line of that axis off,
+  // and `Dividers` settings override `Frame`: with `Frame -> True` the
+  // grid then keeps only the frame edges of the other axis.
+  let mut dividers_col_off = false; // no vertical lines, frame edges included
+  let mut dividers_row_off = false; // no horizontal lines, frame edges included
   // Per-position divider specs: Some(color) = draw with color, None = don't draw
   // These use the same repeating-list pattern as backgrounds
   let mut col_dividers: Vec<Option<DividerLine>> = Vec::new(); // vertical lines (ncols+1 positions)
@@ -41541,6 +41579,18 @@ fn grid_svg_styled_internal_reporting(
                   } else {
                     dividers_row = true;
                     dividers_row_border = true;
+                  }
+                }
+                // An explicit `False`/`None` for one axis of `Dividers`
+                // (not of the `Frame -> {xspec, yspec}` form that shares this
+                // parser) rules no line of that axis at all.
+                Expr::Identifier(v)
+                  if name == "Dividers" && (v == "False" || v == "None") =>
+                {
+                  if idx == 0 {
+                    dividers_col_off = true;
+                  } else {
+                    dividers_row_off = true;
                   }
                 }
                 // `Center` rules the boundaries between cells only, so it
@@ -42622,10 +42672,11 @@ fn grid_svg_styled_internal_reporting(
   let draw_outer = frame_all || frame_outer;
   // `Dividers -> All` closes the grid on that axis: the top/bottom (or
   // left/right) edge is ruled as well as the boundaries between cells.
-  let draw_outer_h = draw_outer || dividers_row_border;
-  let draw_outer_v = draw_outer || dividers_col_border;
-  let draw_inner_h = frame_all || dividers_row;
-  let draw_inner_v = frame_all || dividers_col;
+  // An axis whose `Dividers` are `False` drops the frame's lines there too.
+  let draw_outer_h = (draw_outer && !dividers_row_off) || dividers_row_border;
+  let draw_outer_v = (draw_outer && !dividers_col_off) || dividers_col_border;
+  let draw_inner_h = (frame_all && !dividers_row_off) || dividers_row;
+  let draw_inner_v = (frame_all && !dividers_col_off) || dividers_col;
   let has_row_div = !row_dividers.is_empty();
   let has_col_div = !col_dividers.is_empty();
 
@@ -82903,6 +82954,43 @@ mod stacked_label_script_tests {
     );
     let lone = format!("x{} y{}", sub("1"), sup("2"));
     assert_eq!(stack_adjacent_marked_scripts(&lone), lone);
+  }
+}
+
+#[cfg(test)]
+mod composite_bezier_tests {
+  use super::sample_composite_bezier_n;
+
+  /// The sampled curve starts and ends at the end control points, and a
+  /// cubic's midpoint is the Bernstein-weighted mean of its controls, in
+  /// any dimension.
+  #[test]
+  fn samples_a_cubic_in_3d() {
+    let pts = [
+      [0.0, 0.0, 0.0],
+      [1.0, 3.0, 1.0],
+      [2.0, -3.0, 2.0],
+      [3.0, 0.0, 6.0],
+    ];
+    let out = sample_composite_bezier_n(&pts, 3);
+    assert_eq!(out.first(), Some(&pts[0]));
+    assert_eq!(out.last(), Some(&pts[3]));
+    let mid = out[out.len() / 2];
+    let expect = [1.5, 0.0, (3.0 * 1.0 + 3.0 * 2.0 + 6.0) / 8.0];
+    for d in 0..3 {
+      assert!((mid[d] - expect[d]).abs() < 1e-12, "{mid:?}");
+    }
+  }
+
+  /// A composite curve joins its pieces at the shared control points, and
+  /// a trailing pair of points is a straight segment.
+  #[test]
+  fn joins_composite_segments() {
+    let pts = [[0.0], [1.0], [2.0], [3.0], [4.0]];
+    let out = sample_composite_bezier_n(&pts, 3);
+    assert_eq!(out.len(), 1 + 48 + 1);
+    assert!(out.contains(&[3.0]));
+    assert_eq!(out.last(), Some(&[4.0]));
   }
 }
 

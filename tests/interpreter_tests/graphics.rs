@@ -2041,6 +2041,37 @@ mod graphics {
       assert!(svg.contains("fill=\"none\""), "{svg}");
     }
 
+    /// `BezierCurve[{curve1, curve2, …}]` draws every curve of the list
+    /// (it used to draw nothing).
+    #[test]
+    fn bezier_curve_list_draws_each_curve() {
+      let svg = export_svg(
+        "Graphics[{BezierCurve[{{{0, 0}, {1, 1}, {2, 0}}, \
+         {{0, 1}, {1, 2}, {2, 1}}, {{0, 2}, {1, 3}, {2, 2}, {3, 3}}}]}]",
+      );
+      assert_eq!(svg.matches("<path").count(), 3, "{svg}");
+    }
+
+    /// `Graphics3D` draws a `BezierCurve` (it was silently dropped), both
+    /// for one point list and for a list of point lists.
+    #[test]
+    fn bezier_curve_in_graphics3d() {
+      let single = export_svg(
+        "Graphics3D[{Red, BezierCurve[{{0, 0, 0}, {1, 1, 0}, {2, 0, 1}, \
+         {3, 1, 1}}]}, Boxed -> False]",
+      );
+      assert!(single.contains("stroke=\"rgb(255,0,0)\""), "{single}");
+      let multi = export_svg(
+        "Graphics3D[{Red, BezierCurve[{Table[{Cos[t], Sin[t], 0}, \
+         {t, 0, 2 Pi, 0.2}], Table[{2 Cos[t], 2 Sin[t], 1}, \
+         {t, 0, 2 Pi, 0.2}]}]}, Boxed -> False]",
+      );
+      assert!(multi.contains("stroke=\"rgb(255,0,0)\""), "{multi}");
+      let empty =
+        export_svg("Graphics3D[{Red, Point[{0, 0, 0}]}, Boxed -> False]");
+      assert!(!empty.contains("stroke=\"rgb(255,0,0)\""), "{empty}");
+    }
+
     #[test]
     fn bspline_curve() {
       insta::assert_snapshot!(export_svg(
@@ -49706,6 +49737,30 @@ mod grid_frame_and_background {
     let lines = grid_lines(&svg);
     assert!(lines.iter().all(|l| l.1 == l.3), "no vertical rules: {svg}");
     assert_eq!(lines.len(), 3, "top, middle and bottom: {svg}");
+  }
+
+  /// `Dividers` settings override `Frame`: an axis given `False` (or `None`)
+  /// rules no line, not even the frame's edges, so `Frame -> True` with
+  /// `Dividers -> {False, All}` keeps only the horizontal lines.
+  /// Regression: the frame's left and right edges were still drawn.
+  #[test]
+  fn dividers_false_axis_overrides_frame() {
+    let svg = export_svg(
+      r#"Grid[{{"a", "b"}, {"c", "d"}}, Dividers -> {False, All}, Frame -> True]"#,
+    );
+    let lines = grid_lines(&svg);
+    assert!(lines.iter().all(|l| l.1 == l.3), "no vertical rules: {svg}");
+    assert_eq!(lines.len(), 3, "top, middle and bottom: {svg}");
+
+    let svg = export_svg(
+      r#"Grid[{{"a", "b"}, {"c", "d"}}, Dividers -> {Center, None}, Frame -> True]"#,
+    );
+    let lines = grid_lines(&svg);
+    assert!(
+      lines.iter().all(|l| l.0 == l.2),
+      "no horizontal rules: {svg}"
+    );
+    assert_eq!(lines.len(), 3, "left, middle and right: {svg}");
   }
 
   /// A single-row grid ruled with `All` is still a closed box — the top and
