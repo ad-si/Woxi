@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- A sound is drawn as the sound box a notebook shows: its spectrogram on a
+    logarithmic 20 Hz – 10 kHz axis, its waveform, and a toolbar with play
+    and stop buttons, the duration and the sample rate.
+- `Play` scales an amplitude that peaks above 1 down to fit instead of
+    clipping it, so a sum of sines keeps its shape.
 - `SectorChart` honors `ColorFunction` (a function of each sector's angle
     and radius; a named gradient colors by angle), `PlotLabel` and
     `ChartElementFunction -> "GlassSector"`. `PieChart` and `SectorChart`

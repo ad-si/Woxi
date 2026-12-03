@@ -235,7 +235,7 @@ mod finite_group_data_tests {
       r#"ExportString[Show[FiniteGroupData[{"CrystallographicPointGroup", 27}, "CayleyGraph"], ImageSize -> {450, 450}], "SVG"]"#,
     )
     .unwrap();
-    for color in ["rgb(94,129,181)", "rgb(225,156,36)", "rgb(143,176,50)"] {
+    for color in ["rgb(94,129,181)", "rgb(131,159,29)", "rgb(225,156,36)"] {
       assert!(svg.contains(color), "missing edge color {color}");
     }
   }

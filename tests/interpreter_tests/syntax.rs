@@ -11068,6 +11068,23 @@ mod cases {
       r#"RowBox[{RowBox[{RowBox[{"-", "a"}], " ", "b"}], "-", RowBox[{"c", " ", "d"}]}]"#,
     );
   }
+  // An arbitrary-precision negative coefficient also moves its sign onto
+  // the operator: `a - 1.6000 b`, never `a + -1.6000 b`.
+  #[test]
+  fn to_boxes_minus_product_with_bigfloat_coefficient() {
+    assert_case(
+      r#"MatchQ[ToBoxes[a - N[16/10, 20] b], RowBox[{"a", "-", RowBox[{_String, " ", "b"}]}]]"#,
+      "True",
+    );
+    assert_case(
+      r#"MatchQ[ToBoxes[a - SetAccuracy[5/4, 4] b c], RowBox[{"a", "-", RowBox[{_String, " ", "b", " ", "c"}]}]]"#,
+      "True",
+    );
+    assert_case(
+      r#"MatchQ[ToBoxes[TraditionalForm[x^2 - N[3/2, 20] y]], TagBox[FormBox[RowBox[{SuperscriptBox["x", "2"], "-", RowBox[{_String, " ", "y"}]}], TraditionalForm], ___]]"#,
+      "True",
+    );
+  }
   #[test]
   fn to_boxes_minus_product_with_numeric_coefficient() {
     assert_case(
