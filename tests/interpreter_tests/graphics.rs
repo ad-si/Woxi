@@ -714,6 +714,39 @@ mod graphics {
     }
 
     #[test]
+    fn plots_of_many_piecewise_complex_curves_compile_each_once() {
+      // Every sample used to look the compiled curve up in a cache by
+      // comparing (and copying) the whole curve expression, which cost far
+      // more than evaluating it: hundreds of curves drawn from a complex
+      // map, as a maze laid out on a cylinder draws its walls, took tens of
+      // seconds. Each curve is now compiled once and sampled directly.
+      clear_state();
+      let started = std::time::Instant::now();
+      assert_eq!(
+        interpret(
+          "f = If[Re[#] <= 1, Im[#] Exp[I Re[#] Pi], Im[#] + 3 + I Re[#]] &; \
+           p = ParametricPlot[Evaluate[Table[\
+             {Re[f[t + I k/400]], Im[f[t + I k/400]]}, {k, 400}]], \
+             {t, 0, 2}]; \
+           q = Plot[Evaluate[Table[Re[f[x + I k/750]], {k, 750}]], \
+             {x, 0, 2}]; \
+           pts = Join @@ Cases[p, Line[x_] :> x, Infinity]; \
+           {Length[Cases[p, Line[_], Infinity]], \
+            Length[Cases[q, Line[_], Infinity]], \
+            Round[MinMax[pts[[All, 1]]], 0.01], \
+            Round[MinMax[pts[[All, 2]]], 0.01]}"
+        )
+        .unwrap(),
+        "{800, 1500, {-1., 4.}, {0., 2.}}"
+      );
+      assert!(
+        started.elapsed() < std::time::Duration::from_secs(20),
+        "plotting 1150 curves took {:?}",
+        started.elapsed()
+      );
+    }
+
+    #[test]
     fn show_keeps_leading_plot_range_padding_for_plot_range_all() {
       // `Show[plot, graphics]` takes its options from the leading plot. A
       // plot spanning `PlotRange -> All` is re-measured from everything

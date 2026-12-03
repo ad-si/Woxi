@@ -5493,6 +5493,16 @@ fn match_with_ordered_shared_sequences(
   expr: &Expr,
   pattern: &Expr,
 ) -> Option<Vec<(String, Expr)>> {
+  // Most patterns hold no `Longest`/`Shortest` at all, and every failed
+  // match lands here: rule them out without collecting anything.
+  fn mentions_ordered_sequence(pat: &Expr) -> bool {
+    matches!(pat, Expr::FunctionCall { name, .. }
+      if name == "Longest" || name == "Shortest")
+      || crate::syntax::any_child(pat, mentions_ordered_sequence)
+  }
+  if !mentions_ordered_sequence(pattern) {
+    return None;
+  }
   let shared = shared_ordered_sequences(pattern);
   let (var, head, min, greedy) = shared.first()?;
   let max = max_arg_count(expr);

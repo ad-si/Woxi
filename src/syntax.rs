@@ -1731,6 +1731,50 @@ pub(crate) fn expr_children(expr: &Expr) -> Vec<&Expr> {
   }
 }
 
+/// Whether `pred` holds for any of [`expr_children`]'s children, without
+/// collecting them first: a traversal that visits every node of a pattern on
+/// each match attempt would otherwise allocate once per node.
+pub(crate) fn any_child(
+  expr: &Expr,
+  mut pred: impl FnMut(&Expr) -> bool,
+) -> bool {
+  match expr {
+    Expr::List(items) => items.iter().any(pred),
+    Expr::CompoundExpr(items) => items.iter().any(pred),
+    Expr::FunctionCall { args, .. } => args.iter().any(pred),
+    Expr::Comparison { operands, .. } => operands.iter().any(pred),
+    Expr::CurriedCall { func, args } => pred(func) || args.iter().any(pred),
+    Expr::UnaryOp { operand, .. } => pred(operand),
+    Expr::Function { body } | Expr::NamedFunction { body, .. } => pred(body),
+    Expr::PatternOptional {
+      default: Some(default),
+      ..
+    } => pred(default),
+    Expr::PatternTest { test, .. } => pred(test),
+    Expr::Association(pairs) => pairs.iter().any(|(k, v)| pred(k) || pred(v)),
+    Expr::BinaryOp {
+      left: a, right: b, ..
+    }
+    | Expr::Rule {
+      pattern: a,
+      replacement: b,
+    }
+    | Expr::RuleDelayed {
+      pattern: a,
+      replacement: b,
+    }
+    | Expr::ReplaceAll { expr: a, rules: b }
+    | Expr::ReplaceRepeated { expr: a, rules: b }
+    | Expr::Map { func: a, list: b }
+    | Expr::Apply { func: a, list: b }
+    | Expr::MapApply { func: a, list: b }
+    | Expr::PrefixApply { func: a, arg: b }
+    | Expr::Postfix { expr: a, func: b }
+    | Expr::Part { expr: a, index: b } => pred(a) || pred(b),
+    _ => false,
+  }
+}
+
 /// Whether `expr` contains a machine-precision number anywhere — a `Real`
 /// or a `BigFloat`. Exact input (integers, rationals, `Pi`, `E`, radicals)
 /// must keep its closed form; inexact input is what licenses a numeric

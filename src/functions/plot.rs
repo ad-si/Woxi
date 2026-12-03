@@ -856,21 +856,83 @@ impl Drop for WorkingPrecisionGuard {
 }
 
 pub(crate) fn evaluate_at_point(body: &Expr, var: &str, x: f64) -> Option<f64> {
-  if let Some(p) = PLOT_WORKING_PRECISION.with(std::cell::Cell::get) {
-    let point = evaluate_expr_to_expr(&call(
-      "SetPrecision",
-      vec![Expr::Real(x), Expr::Real(p)],
-    ))
-    .ok()?;
-    let value =
-      evaluate_expr_to_expr(&substitute_var(body, var, &point)).ok()?;
-    return try_eval_to_f64_lenient(&value);
+  if let Some(value) = evaluate_at_working_precision(body, var, x) {
+    return value;
   }
   if let Some(c) = compiled_body(body, &[var.to_string()])
     && let Some(sample) = c.sample(&[x])
   {
     return sample;
   }
+  evaluate_at_point_symbolically(body, var, x)
+}
+
+/// `Some(value)` when the plot samples at a `WorkingPrecision`, where each
+/// sample enters the body as an arbitrary-precision number; `None` when it
+/// samples with machine numbers.
+fn evaluate_at_working_precision(
+  body: &Expr,
+  var: &str,
+  x: f64,
+) -> Option<Option<f64>> {
+  let p = PLOT_WORKING_PRECISION.with(std::cell::Cell::get)?;
+  let value = evaluate_expr_to_expr(&call(
+    "SetPrecision",
+    vec![Expr::Real(x), Expr::Real(p)],
+  ))
+  .ok()
+  .and_then(|point| {
+    evaluate_expr_to_expr(&substitute_var(body, var, &point)).ok()
+  });
+  Some(value.as_ref().and_then(try_eval_to_f64_lenient))
+}
+
+/// Samples one plot body at many points, like repeated calls to
+/// [`evaluate_at_point`], but looks the compiled form of the body up only
+/// once. The lookup compares the whole body against the cached ones, which
+/// costs far more than a compiled evaluation, so a curve drawn from hundreds
+/// of samples (and a plot of hundreds of such curves) spends its time there
+/// otherwise.
+pub(crate) struct PointSampler<'a> {
+  body: &'a Expr,
+  var: &'a str,
+  compiled: Option<std::rc::Rc<crate::functions::ode_ast::CompiledReal>>,
+}
+
+impl<'a> PointSampler<'a> {
+  pub(crate) fn new(body: &'a Expr, var: &'a str) -> Self {
+    let machine = PLOT_WORKING_PRECISION.with(std::cell::Cell::get).is_none();
+    let compiled = machine
+      .then(|| compiled_body(body, &[var.to_string()]))
+      .flatten();
+    Self {
+      body,
+      var,
+      compiled,
+    }
+  }
+
+  /// The body's value at `x`, as [`evaluate_at_point`] gives it.
+  pub(crate) fn at(&self, x: f64) -> Option<f64> {
+    if let Some(value) = evaluate_at_working_precision(self.body, self.var, x) {
+      return value;
+    }
+    if let Some(c) = &self.compiled
+      && let Some(sample) = c.sample(&[x])
+    {
+      return sample;
+    }
+    evaluate_at_point_symbolically(self.body, self.var, x)
+  }
+}
+
+/// [`evaluate_at_point`] for a body the compiler could not handle (or whose
+/// compiled form gave no verdict at `x`).
+fn evaluate_at_point_symbolically(
+  body: &Expr,
+  var: &str,
+  x: f64,
+) -> Option<f64> {
   let substituted = substitute_var(body, var, &Expr::Real(x));
   let result = evaluate_expr_to_expr(&substituted).ok()?;
   if let Some(v) = try_eval_to_f64_lenient(&result) {
@@ -953,12 +1015,21 @@ fn adaptive_sample(
   // Evaluate one sample, firing the `EvaluationMonitor :> expr` hook (with
   // the plot variable bound to x) first, e.g. so `Sow[{x, f[x]}]` records
   // the sampled points.
+  // A monitor may reassign symbols the body reads, so each sample then
+  // looks the compiled body up afresh.
+  let sampler = monitor
+    .is_none()
+    .then(|| PointSampler::new(func_body, var_name));
   let sample = |x: f64| -> f64 {
     if let Some(m) = monitor {
       let sub = crate::syntax::substitute_variable(m, var_name, &Expr::Real(x));
       let _ = crate::evaluator::evaluate_expr_to_expr(&sub);
     }
-    evaluate_at_point(func_body, var_name, x).unwrap_or(f64::NAN)
+    match &sampler {
+      Some(s) => s.at(x),
+      None => evaluate_at_point(func_body, var_name, x),
+    }
+    .unwrap_or(f64::NAN)
   };
 
   // Initial uniform sampling
@@ -1565,6 +1636,7 @@ fn jump_points(points: &[(f64, f64)], body: &Expr, var: &str) -> Vec<f64> {
   let span = finite.iter().copied().fold(f64::NEG_INFINITY, f64::max)
     - finite.iter().copied().fold(f64::INFINITY, f64::min);
   let tolerance = 1e-6 * span.abs().max(1.0);
+  let sampler = PointSampler::new(body, var);
   let mut jumps: Vec<f64> = Vec::new();
   for pair in points.windows(2) {
     let ((mut a, mut ya), (mut b, mut yb)) = (pair[0], pair[1]);
@@ -1576,8 +1648,7 @@ fn jump_points(points: &[(f64, f64)], body: &Expr, var: &str) -> Vec<f64> {
       if m <= a || m >= b {
         break;
       }
-      let Some(ym) = evaluate_at_point(body, var, m).filter(|v| v.is_finite())
-      else {
+      let Some(ym) = sampler.at(m).filter(|v| v.is_finite()) else {
         break;
       };
       if (yb - ya).abs() <= tolerance {
@@ -1620,8 +1691,7 @@ fn jump_points(points: &[(f64, f64)], body: &Expr, var: &str) -> Vec<f64> {
       continue;
     }
     let delta = 1e-9 * c.abs().max(1.0);
-    let side =
-      |x: f64| evaluate_at_point(body, var, x).filter(|v| v.is_finite());
+    let side = |x: f64| sampler.at(x).filter(|v| v.is_finite());
     if let (Some(left), Some(right)) = (side(c - delta), side(c + delta))
       && (right - left).abs() > tolerance
     {
