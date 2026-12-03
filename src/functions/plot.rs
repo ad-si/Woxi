@@ -2217,6 +2217,31 @@ pub(crate) fn axis_tick_step(range: f64) -> f64 {
   tick_step_below(range, 8.0)
 }
 
+/// An automatic axis range `(min, max)` whose end stops a rounding error
+/// short of a major tick, stretched to take that tick in. A sampled curve
+/// ends a hair inside its domain (`Plot[f, {x, 1, 500}]` runs out at
+/// 499.99998…), and Wolfram still marks and labels the tick at 500 when no
+/// `PlotRangePadding` carries the range past it. The stretch is a millionth
+/// of the span at most, far below a pixel. Log and date axes, whose ticks
+/// lie elsewhere, are left alone (`skip`).
+pub(crate) fn reach_edge_tick(
+  (min, max): (f64, f64),
+  skip: bool,
+) -> (f64, f64) {
+  let span = max - min;
+  if skip || !(span.is_finite() && span > 0.0) {
+    return (min, max);
+  }
+  let step = axis_tick_step(span);
+  let tol = span * 1e-6;
+  let snap = |v: f64, outward: f64| {
+    let tick = (v / step).round() * step;
+    let gap = (tick - v) * outward;
+    if gap > 0.0 && gap < tol { tick } else { v }
+  };
+  (snap(min, -1.0), snap(max, 1.0))
+}
+
 /// The smallest of 1, 2 and 5 × 10^k that cuts `range` into fewer than
 /// `max_intervals` intervals — the step rule shared by 2D axes (fewer than
 /// 8) and 3D box axes (fewer than 5).
@@ -6813,6 +6838,8 @@ fn generate_svg_with_options(
   opts: &PlotOptions,
 ) -> Result<String, InterpreterError> {
   let opts = &*without_unframed_frame_labels(opts);
+  let x_range = reach_edge_tick(x_range, opts.log_x || opts.date_axis);
+  let y_range = reach_edge_tick(y_range, opts.log_y);
   if let Some(caps) = opts.image_size_value.as_ref().and_then(image_size_caps) {
     return generate_svg_up_to(all_points, x_range, y_range, opts, caps);
   }

@@ -383,6 +383,9 @@ struct StyleState {
   /// against each other: the SVG `text-anchor` of the block's left or right
   /// edge. `None` centers every line on the anchor.
   text_line_anchor: Option<&'static str>,
+  /// `Text[Column[…, Alignment -> "c"]]`: the lines stand their first `c`
+  /// under one another (see [`CharAlignedLines`]).
+  text_align_char: Option<char>,
   /// `Text[Pane[expr, w]]`: the label is set in a box `w` printer's points
   /// wide, so left/right-aligned lines hang from that box's edge rather
   /// than from the edge of their own widest line.
@@ -772,6 +775,7 @@ impl Default for StyleState {
       text_background: None,
       text_decoration: TextDecoration::default(),
       text_line_anchor: None,
+      text_align_char: None,
       text_block_width: None,
       text_pixel_shift: (0.0, 0.0),
       text_scaled_shift: (0.0, 0.0),
@@ -12016,6 +12020,7 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
   // `Style` wrapper gives its lines.
   local_style.text_line_anchor =
     column_line_anchor(content).or(style_line_anchor);
+  local_style.text_align_char = column_alignment_char(content);
 
   // `Offset[{dx, dy}, pos]` places the label `dx`, `dy` screen points from
   // `pos` (`pos` defaults to the origin of the plot).
@@ -12357,6 +12362,195 @@ pub(crate) fn column_alignment(args: &[Expr]) -> Option<ColumnAlignment> {
     })
     .map(of);
   option.or(positional)
+}
+
+/// The character a `Column[{…}, Alignment -> "c"]` lines its items up on
+/// (`"="` sets every `=` of a list of results under one another, `"."` the
+/// decimal points of a column of numbers). Given as the option or as the
+/// positional second argument, possibly as the horizontal part of an
+/// `{h, v}` pair; `None` for every other alignment and for anything that is
+/// not a `Column`.
+pub(crate) fn column_alignment_char(content: &Expr) -> Option<char> {
+  let Expr::FunctionCall { name, args } = content else {
+    return None;
+  };
+  if name != "Column" {
+    return None;
+  }
+  fn of(spec: &Expr) -> Option<char> {
+    match spec {
+      Expr::String(s) => {
+        let mut chars = s.chars();
+        let c = chars.next()?;
+        chars.next().is_none().then_some(c)
+      }
+      Expr::List(parts) => parts.first().and_then(of),
+      _ => None,
+    }
+  }
+  let args: &[Expr] = args;
+  let rest = args.get(1..).unwrap_or(&[]);
+  let option = rest.iter().find_map(|a| match a {
+    Expr::Rule {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(k) if k == "Alignment") => {
+      Some(replacement.as_ref())
+    }
+    _ => None,
+  });
+  match option {
+    Some(spec) => of(spec),
+    None => rest.first().and_then(of),
+  }
+}
+
+/// A line of SVG text markup split just before the first `ch` it sets in
+/// type: the part before it and the part from it on, each with the
+/// `<tspan>`s open at the split closed (left) and reopened (right), so both
+/// keep their styling. Characters inside tags are skipped and entities
+/// (`&lt;`, `&#61;`) are compared by the character they stand for. `None`
+/// when the line does not set `ch` at all.
+pub(crate) fn split_markup_at_char(
+  markup: &str,
+  ch: char,
+) -> Option<(String, String)> {
+  let mut open: Vec<(&str, &str)> = Vec::new();
+  let mut i = 0;
+  while i < markup.len() {
+    let rest = &markup[i..];
+    if rest.starts_with('<') {
+      let end = rest.find('>')? + 1;
+      let tag = &rest[..end];
+      if tag.starts_with("</") {
+        open.pop();
+      } else if !tag.ends_with("/>") {
+        let name = tag[1..]
+          .split(|c: char| c.is_whitespace() || c == '>')
+          .next()
+          .unwrap_or("tspan");
+        open.push((tag, name));
+      }
+      i += end;
+      continue;
+    }
+    let (c, len) = if rest.starts_with('&')
+      && let Some(semi) = rest.find(';')
+      && let Some(c) = decode_entity(&rest[1..semi])
+    {
+      (c, semi + 1)
+    } else {
+      let c = rest.chars().next()?;
+      (c, c.len_utf8())
+    };
+    if c == ch {
+      let mut left = markup[..i].to_string();
+      for (_, name) in open.iter().rev() {
+        left.push_str(&format!("</{name}>"));
+      }
+      let mut right: String = open.iter().map(|(tag, _)| *tag).collect();
+      right.push_str(rest);
+      return Some((left, right));
+    }
+    i += len;
+  }
+  None
+}
+
+/// The character an SVG/XML entity body (`lt`, `#61`, `#x3D`) stands for.
+fn decode_entity(body: &str) -> Option<char> {
+  match body {
+    "lt" => Some('<'),
+    "gt" => Some('>'),
+    "amp" => Some('&'),
+    "quot" => Some('"'),
+    "apos" => Some('\''),
+    _ => {
+      let num = body.strip_prefix('#')?;
+      let code = match num.strip_prefix(['x', 'X']) {
+        Some(hex) => u32::from_str_radix(hex, 16).ok()?,
+        None => num.parse().ok()?,
+      };
+      char::from_u32(code)
+    }
+  }
+}
+
+/// The lines of a `Column[…, Alignment -> "c"]` label, each split before
+/// its first `c`: the parts before it are set flush right and the parts
+/// from it on flush left against one shared column, so the `c`s stand
+/// under one another. A line without a `c` ends at that column, as if its
+/// `c` came right after it.
+pub(crate) struct CharAlignedLines {
+  parts: Vec<(String, String)>,
+  /// The widest part before the alignment column.
+  left_w: f64,
+  /// The widest part from the alignment column on.
+  right_w: f64,
+}
+
+impl CharAlignedLines {
+  /// Split each line of markup at `ch`, measuring the parts with `measure`.
+  pub(crate) fn new(
+    lines: &[String],
+    ch: char,
+    measure: impl Fn(&str) -> f64,
+  ) -> Self {
+    let parts: Vec<(String, String)> = lines
+      .iter()
+      .map(|line| {
+        split_markup_at_char(line, ch)
+          .unwrap_or_else(|| (line.clone(), String::new()))
+      })
+      .collect();
+    let widest = |side: fn(&(String, String)) -> &String| {
+      parts.iter().map(|p| measure(side(p))).fold(0.0, f64::max)
+    };
+    let left_w = widest(|p| &p.0);
+    let right_w = widest(|p| &p.1);
+    CharAlignedLines {
+      parts,
+      left_w,
+      right_w,
+    }
+  }
+
+  /// The width of the whole block.
+  pub(crate) fn width(&self) -> f64 {
+    self.left_w + self.right_w
+  }
+
+  /// The lines as `<tspan>`s of a `<text>` for a block whose left edge is
+  /// at `left_x`: line `i` moves down by `dys[i]` (a missing entry, by 0),
+  /// and every part repeats `baseline` as its `dominant-baseline` when
+  /// given. Blanks at the column are kept (`xml:space="preserve"`), so
+  /// `"a = "` split at `=` keeps its gap before the `=`.
+  pub(crate) fn tspans(
+    &self,
+    left_x: f64,
+    dys: &[f64],
+    baseline: Option<&str>,
+  ) -> String {
+    let column = left_x + self.left_w;
+    let baseline =
+      baseline.map_or_default(|b| format!(" dominant-baseline=\"{b}\""));
+    let mut out = String::new();
+    for (i, (left, right)) in self.parts.iter().enumerate() {
+      let dy = dys.get(i).copied().unwrap_or(0.0);
+      out.push_str(&format!(
+        "<tspan x=\"{column:.2}\" dy=\"{dy:.2}\" text-anchor=\"end\" \
+         xml:space=\"preserve\"{baseline}>{}</tspan>",
+        tspan_line(left)
+      ));
+      if !right.is_empty() {
+        out.push_str(&format!(
+          "<tspan x=\"{column:.2}\" text-anchor=\"start\" \
+           xml:space=\"preserve\"{baseline}>{right}</tspan>"
+        ));
+      }
+    }
+    out
+  }
 }
 
 /// The rotation direction of `Text[expr, pos, offset, direction]`: a plain
@@ -19817,6 +20011,32 @@ fn render_primitive_smoothing_as_given(
       } else if text.contains('\n') {
         // Multi-line text with tspan
         let lines: Vec<&str> = text.split('\n').collect();
+        // Each line's markup, keeping the slanted parts (`Style[…, Italic]`)
+        // that fall on it.
+        let mut line_start = 0;
+        let markups: Vec<String> = lines
+          .iter()
+          .map(|line| {
+            let line_end = line_start + line.chars().count();
+            let markup = svg_escape_with_styles(
+              line,
+              &line_styled_ranges(styled_ranges, line_start, line_end),
+              style,
+              &color.to_svg_rgb(),
+            );
+            line_start = line_end + 1;
+            markup
+          })
+          .collect();
+        // `Column[…, Alignment -> "="]`: a block centered on the anchor
+        // whose lines stand their `=`s under one another.
+        let char_aligned = style.text_align_char.map(|ch| {
+          let block = CharAlignedLines::new(&markups, ch, |m| {
+            crate::functions::plot_padding::text_width(m, fs)
+          });
+          let left_x = sx - block.width() / 2.0;
+          (block, left_x)
+        });
         // Left/right-aligned lines hang from the block's edge, half of its
         // (estimated) width either side of the anchor.
         let half_width = style
@@ -19860,32 +20080,28 @@ fn render_primitive_smoothing_as_given(
         let first_dy =
           -(pitches.iter().sum::<f64>() / 2.0 + (last_size - first_size) / 4.0);
         let first_dy = (first_dy * 100.0).round() / 100.0;
-        // Character offset of the current line within `text`, so each
-        // line keeps the slanted parts (`Style[…, Italic]`) that fall on it.
-        let mut line_start = 0;
-        for (i, line) in lines.iter().enumerate() {
-          let line_end = line_start + line.chars().count();
-          let markup = svg_escape_with_styles(
-            line,
-            &line_styled_ranges(styled_ranges, line_start, line_end),
-            style,
-            &color.to_svg_rgb(),
-          );
-          line_start = line_end + 1;
-          if i == 0 {
-            // The block is centered on the anchor, so its first line sits
-            // half of the remaining height above it.
-            out.push_str(&stacked_line_tspan(
-              &format!("x=\"{sx:.2}\" dy=\"{first_dy}\""),
-              "central",
-              &markup,
-            ));
-          } else {
-            out.push_str(&stacked_line_tspan(
-              &format!("x=\"{sx:.2}\" dy=\"{}\"", pitches[i - 1]),
-              "central",
-              &markup,
-            ));
+        if let Some((block, left_x)) = &char_aligned {
+          let dys: Vec<f64> = std::iter::once(first_dy)
+            .chain(pitches.iter().copied())
+            .collect();
+          out.push_str(&block.tspans(*left_x, &dys, Some("central")));
+        } else {
+          for (i, markup) in markups.iter().enumerate() {
+            if i == 0 {
+              // The block is centered on the anchor, so its first line sits
+              // half of the remaining height above it.
+              out.push_str(&stacked_line_tspan(
+                &format!("x=\"{sx:.2}\" dy=\"{first_dy}\""),
+                "central",
+                markup,
+              ));
+            } else {
+              out.push_str(&stacked_line_tspan(
+                &format!("x=\"{sx:.2}\" dy=\"{}\"", pitches[i - 1]),
+                "central",
+                markup,
+              ));
+            }
           }
         }
         out.push_str("</text>\n");
@@ -81036,5 +81252,56 @@ mod stacked_label_script_tests {
     );
     let lone = format!("x{} y{}", sub("1"), sup("2"));
     assert_eq!(stack_adjacent_marked_scripts(&lone), lone);
+  }
+}
+
+#[cfg(test)]
+mod split_markup_at_char_tests {
+  use super::*;
+
+  #[test]
+  fn reopens_the_tspans_open_at_the_split() {
+    let (left, right) = split_markup_at_char(
+      "a <tspan font-style=\"italic\">b = c</tspan> d",
+      '=',
+    )
+    .unwrap();
+    assert_eq!(left, "a <tspan font-style=\"italic\">b </tspan>");
+    assert_eq!(right, "<tspan font-style=\"italic\">= c</tspan> d");
+  }
+
+  #[test]
+  fn skips_tags_and_decodes_entities() {
+    // The `=` inside the attribute is not text; `&lt;` is the `<` sought.
+    let (left, right) =
+      split_markup_at_char("<tspan font-size=\"8\">x</tspan> &lt; 1", '<')
+        .unwrap();
+    assert_eq!(left, "<tspan font-size=\"8\">x</tspan> ");
+    assert_eq!(right, "&lt; 1");
+    assert_eq!(
+      split_markup_at_char("<tspan font-size=\"8\">x</tspan>", '='),
+      None
+    );
+  }
+
+  #[test]
+  fn alignment_char_of_a_column() {
+    let col = |opts: &str| {
+      crate::syntax::string_to_expr(&format!("Column[{{a, b}}{opts}]")).unwrap()
+    };
+    assert_eq!(
+      column_alignment_char(&col(", Alignment -> \"=\"")),
+      Some('=')
+    );
+    assert_eq!(column_alignment_char(&col(", \".\"")), Some('.'));
+    assert_eq!(
+      column_alignment_char(&col(", Alignment -> {\":\", Top}")),
+      Some(':')
+    );
+    assert_eq!(column_alignment_char(&col(", Alignment -> Left")), None);
+    assert_eq!(
+      column_alignment_char(&col(", Alignment -> \"Center\"")),
+      None
+    );
   }
 }
