@@ -11029,6 +11029,11 @@ fn minimize_nelder_mead(
   start.copy_from_slice(&best);
 }
 
+/// The relative tolerance of the Levenberg-Marquardt iteration: it stops
+/// once the step's reduction of the sum of squares, or the trust region
+/// in scaled variables, falls below this fraction.
+const LM_TOLERANCE: f64 = 1e-10;
+
 /// The largest change of a parameter from `before` to `after`, relative to
 /// its size (absolute for a parameter near zero).
 fn relative_change(before: &[f64], after: &[f64]) -> f64 {
@@ -11630,18 +11635,26 @@ fn find_fit_weighted(
     x_vals[i].iter().chain(params).copied().collect()
   };
 
-  // Levenberg-Marquardt iteration: Gauss-Newton steps, damped by a
-  // multiple `lambda` of the identity added to JᵀJ. The damping keeps the
-  // step small along a direction the residuals barely depend on: a term
-  // `a x^c` that has all but vanished at every data point (`0 < x < 1`,
-  // large `c`) has a near-zero Jacobian column, and an undamped step would
-  // fling `c` toward infinity, where the power over- or underflows. Near
-  // the minimum the damping decays and the iteration is Gauss-Newton, so
-  // the fixed point it converges to is the same. A model linear in its
+  // Levenberg-Marquardt iteration: Gauss-Newton steps confined to a trust
+  // region in variables scaled by each parameter's Jacobian column norm
+  // (Moré's formulation, as in MINPACK). A step that leaves the region
+  // is damped by a multiple `lambda` of the squared scales added to JᵀJ.
+  // The damping keeps the step small along a direction the residuals
+  // barely depend on: a term `a x^c` that has all but vanished at every
+  // data point (`0 < x < 1`, large `c`) has a near-zero Jacobian column,
+  // and an undamped step would fling `c` toward infinity, where the power
+  // over- or underflows. Near the minimum the region admits the full
+  // step and the iteration is Gauss-Newton, so the fixed point it
+  // converges to is the same. The region grows after a step the linear
+  // model predicted well and shrinks after a poor one, which reproduces
+  // the iterates Wolfram's `StepMonitor` reports. A model linear in its
   // parameters is solved in one undamped step.
   let max_iter = control.max_iterations.unwrap_or(100);
   let tol = 1e-12;
-  let mut lambda: Option<f64> = None;
+  // Each parameter's scale (the largest norm its Jacobian column has had)
+  // and the radius of the trust region, in those scaled variables.
+  let mut scales = vec![0.0f64; n_params];
+  let mut radius: Option<f64> = None;
   let fire_monitor = |values: &[f64]| {
     crate::functions::polynomial_ast::solve::fire_step_monitor(
       step_monitor.as_ref(),
@@ -11813,11 +11826,25 @@ fn find_fit_weighted(
       }
       if total.is_nan() { f64::INFINITY } else { total }
     };
-    // The damped step: least squares on J stacked over sqrt(lambda) I
+    // The damped step: least squares on J stacked over sqrt(lambda) D
     // (the zero right-hand side below r), restricted to the free columns.
+    // `D` holds each parameter's natural scale (the norm of its Jacobian
+    // column), so the damping treats a parameter near `0.001` and one
+    // near `500` alike.
     let free: Vec<usize> = (0..n_params)
       .filter(|&j| !(pinned.iter().any(|&p| p) && pinned[j]))
       .collect();
+    for j in 0..n_params {
+      let column: f64 = jacobian
+        .iter()
+        .map(|row| row[j] * row[j])
+        .sum::<f64>()
+        .sqrt();
+      if column.is_finite() {
+        scales[j] = scales[j].max(column);
+      }
+    }
+    let scale_of = |j: usize| if scales[j] > 0.0 { scales[j] } else { 1.0 };
     let damped_step = |lambda: f64| -> Option<Vec<f64>> {
       let root = lambda.sqrt();
       let mut rows: Vec<Vec<f64>> = jacobian
@@ -11825,9 +11852,9 @@ fn find_fit_weighted(
         .map(|row| free.iter().map(|&j| row[j]).collect())
         .collect();
       let mut rhs = residuals.clone();
-      for k in 0..free.len() {
+      for (k, &j) in free.iter().enumerate() {
         let mut row = vec![0.0; free.len()];
-        row[k] = root;
+        row[k] = root * scale_of(j);
         rows.push(row);
         rhs.push(0.0);
       }
@@ -11838,23 +11865,72 @@ fn find_fit_weighted(
       }
       Some(full)
     };
+    // The length of a step in the scaled variables.
+    let scaled_norm = |d: &[f64]| -> f64 {
+      (0..n_params)
+        .map(|j| (scale_of(j) * d[j]).powi(2))
+        .sum::<f64>()
+        .sqrt()
+    };
+    // The Levenberg-Marquardt step of scaled length `radius` (Moré's
+    // trust-region formulation, as in MINPACK): the Gauss-Newton step when
+    // it is short enough, otherwise the damped step whose damping makes it
+    // exactly that long, with that damping.
+    let gauss_newton: Vec<f64> = (0..n_params)
+      .map(|j| if free.contains(&j) { delta[j] } else { 0.0 })
+      .collect();
+    let gauss_newton_length = scaled_norm(&gauss_newton);
+    let step_within = |radius: f64| -> Option<(Vec<f64>, f64)> {
+      if gauss_newton_length.is_finite() && gauss_newton_length <= radius {
+        return Some((gauss_newton.clone(), 0.0));
+      }
+      // The scaled length falls as the damping grows: bracket the
+      // damping, then bisect on its logarithm.
+      let length_at = |log_lambda: f64| {
+        damped_step(log_lambda.exp()).map(|d| (scaled_norm(&d), d))
+      };
+      let (mut lo, mut hi) = (-60.0f64, 0.0f64);
+      while length_at(hi)?.0 > radius {
+        hi += 10.0;
+        if hi > 200.0 {
+          return None;
+        }
+      }
+      for _ in 0..200 {
+        let mid = f64::midpoint(lo, hi);
+        let (length, _) = length_at(mid)?;
+        if (length - radius).abs() <= 1e-10 * radius {
+          hi = mid;
+          break;
+        }
+        if length > radius {
+          lo = mid;
+        } else {
+          hi = mid;
+        }
+        if hi - lo < 1e-12 {
+          break;
+        }
+      }
+      let (_, d) = length_at(hi)?;
+      Some((d, hi.exp()))
+    };
     let damping = !linear_model && current_ssr.is_finite();
-    if damping && lambda.is_none() {
-      // Start the damping at a small fraction of the largest diagonal
-      // entry of JᵀJ, so it is in proportion to the problem's scale.
-      let max_diag = (0..n_params)
-        .map(|j| jacobian.iter().map(|row| row[j] * row[j]).sum::<f64>())
-        .fold(0.0f64, f64::max);
-      lambda = Some(1e-3 * max_diag.max(f64::MIN_POSITIVE));
+    if damping && radius.is_none() {
+      // The first trust region admits the Gauss-Newton step.
+      radius = Some(gauss_newton_length).filter(|r| r.is_finite() && *r > 0.0);
     }
+    let scaled_position = scaled_norm(&before);
+    let residual_norm = current_ssr.sqrt();
+    let mut lm_converged = false;
     let mut step = 1.0;
     for _ in 0..40 {
-      let trial = match lambda {
-        Some(l) if damping => damped_step(l),
+      let trial = match radius {
+        Some(r) if damping => step_within(r),
         _ => None,
       };
       match &trial {
-        Some(d) => {
+        Some((d, _)) => {
           for j in 0..n_params {
             param_values[j] = before[j] + d[j];
           }
@@ -11866,20 +11942,69 @@ fn find_fit_weighted(
         }
       }
       clamp(&mut param_values);
-      if !current_ssr.is_finite() || ssr_at(&param_values) <= current_ssr {
-        // An accepted step loosens the damping.
-        if trial.is_some() {
-          lambda = lambda.map(|l| l / 10.0);
+      let Some((d, lambda)) = trial else {
+        if !current_ssr.is_finite() || ssr_at(&param_values) <= current_ssr {
+          break;
+        }
+        // Undamped, a rejected step is halved.
+        step *= 0.5;
+        param_values.copy_from_slice(&before);
+        continue;
+      };
+      // How much of the reduction of the sum of squares that the linear
+      // model predicts the step actually achieves decides whether it is
+      // taken and how the trust region changes.
+      let new_norm = ssr_at(&param_values).sqrt();
+      let actual = if 0.1 * new_norm < residual_norm {
+        1.0 - (new_norm / residual_norm).powi(2)
+      } else {
+        -1.0
+      };
+      let length = scaled_norm(&d);
+      let along: f64 = jacobian
+        .iter()
+        .map(|row| (0..n_params).map(|j| row[j] * d[j]).sum::<f64>().powi(2))
+        .sum::<f64>()
+        / current_ssr;
+      let damped = lambda * length * length / current_ssr;
+      let predicted = along + 2.0 * damped;
+      let slope = -(along + damped);
+      let ratio = if predicted == 0.0 {
+        0.0
+      } else {
+        actual / predicted
+      };
+      let current_radius = radius.unwrap_or(length);
+      if ratio <= 0.25 {
+        let mut shrink = if actual >= 0.0 {
+          0.5
+        } else {
+          0.5 * slope / (slope + 0.5 * actual)
+        };
+        if 0.1 * new_norm >= residual_norm || !(shrink >= 0.1) {
+          shrink = 0.1;
+        }
+        radius = Some(shrink * current_radius.min(length / 0.1));
+      } else if lambda == 0.0 || ratio >= 0.75 {
+        radius = Some(length / 0.5);
+      }
+      if ratio >= 1e-4 {
+        if (actual.abs() <= LM_TOLERANCE
+          && predicted <= LM_TOLERANCE
+          && 0.5 * ratio <= 1.0)
+          || radius.is_some_and(|r| r <= LM_TOLERANCE * scaled_position)
+        {
+          lm_converged = true;
         }
         break;
       }
-      // A rejected step tightens it (or, undamped, halves the step).
-      if trial.is_some() {
-        lambda = lambda.map(|l| l * 10.0);
-      } else {
-        step *= 0.5;
-      }
       param_values.copy_from_slice(&before);
+      if radius.is_none_or(|r| r <= LM_TOLERANCE * scaled_position) {
+        // The trust region has shrunk to nothing: no step lowers the
+        // sum of squares any more.
+        lm_converged = true;
+        break;
+      }
     }
     let max_change = param_values
       .iter()
@@ -11891,7 +12016,7 @@ fn find_fit_weighted(
       fire_monitor(&param_values);
     }
     last_relative_change = relative_change(&before, &param_values);
-    if max_change < tol {
+    if max_change < tol || lm_converged {
       converged = true;
       break;
     }

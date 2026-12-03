@@ -4507,6 +4507,31 @@ mod find_fit {
     );
   }
 
+  // The default Levenberg-Marquardt iteration is Moré's trust region in
+  // variables scaled by the Jacobian's column norms. Starting with a
+  // carrying capacity in the hundreds and a rate of order 1e-3, the first
+  // trust region admits the Gauss-Newton step; when that step overshoots,
+  // the region shrinks until a damped step is accepted. A damping by a
+  // multiple of the identity instead crawled along the rate (the
+  // parameter with the larger Jacobian column) and needed 16 to 19 steps
+  // where wolframscript needs 7 or 8.
+  #[test]
+  fn levenberg_marquardt_scaled_trust_region_steps() {
+    assert_eq!(
+      interpret(
+        "data = Table[{t, 600./(1 + 59 Exp[-0.5 t])}, {t, 0, 18}]; \
+         model = m/(1 + (m/10 - 1) Exp[-r m t]); \
+         Table[With[{s = Reap[FindFit[data, model, \
+         {{m, s0[[1]]}, {r, s0[[2]]}}, t, StepMonitor :> Sow[{m, r}]]][[2, 1]]}, \
+         {Length[s], Round[{1, 10^7} # & /@ Take[s, 3]], \
+         Round[{1, 10^6} Last[s]]}], {s0, {{400, 0.0005}, {900, 0.002}}}]"
+      )
+      .unwrap(),
+      "{{6, {{618, 9622}, {588, 8554}, {600, 8328}}, {600, 833}}, \
+       {9, {{425, 22274}, {441, 15598}, {460, 13670}}, {600, 833}}}"
+    );
+  }
+
   // `MaxIterations -> n` caps the steps a fit takes; a method that has not
   // converged by then reports FindFit::cvmit and returns where it stopped.
   #[test]
