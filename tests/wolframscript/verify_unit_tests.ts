@@ -819,6 +819,9 @@ const APPROX_MATCH = new Set([
 // neighbors in conformance_gaps.md — or where both engines iterate to a
 // root and stop in different places.
 const NEAR_MATCH = new Set([
+  // With machine bounds both integrate the speed numerically; Woxi's
+  // quadrature lands on 2. exactly, wolframscript's on 2.000000000000002.
+  "ArcLength[{Cos[t], Sin[t]}, {t, 0., 2.}]",
   // Woxi's maximizer is the exact 30 Sqrt[2]; wolframscript stops 5e-10
   // short of it.
   "NMaximize[{Log[Exp[-900/s^2]/s], s > 0}, s]",
@@ -2208,9 +2211,9 @@ function main() {
     "FullSimplify[n! / (n - 4)!]",
     // Integrate[Sqrt[1-x^2],{x,0,2}]: the interval leaves the radical's domain,
     // so WL emits a combined complex closed form ((2*I)*Sqrt[3]+ArcSin[2])/2.
-    // Woxi's continuous ArcSin antiderivative is value-correct but stays as a
-    // sum of terms (I*Sqrt[3]+ArcSin[2]/2) that doesn't match WL's single
-    // fraction; the design deliberately leaves out-of-domain cases unevaluated.
+    // Woxi splits the range at the branch point x = 1 and gives the same
+    // value as I*Sqrt[3] + (Pi - I*ArcTanh[2/Sqrt[3]])/2, which is not
+    // WL's form (conformance_gaps.md).
     "Integrate[Sqrt[1 - x^2], {x, 0, 2}]",
     // WL answers with four terms in Cos[1/2], Sin[1/2] and powers of
     // (Cos[1/2] + I Sin[1/2])/(Cos[1/2] - I Sin[1/2]) — an artifact of its
@@ -3200,6 +3203,17 @@ function main() {
     // in Woxi's representation (conformance_gaps.md).
     "Hold[Rational[1, 2]]",
     "Hold[Rational[-3, 4]]",
+    // Unit-test conformance batch (2026-12-03) in conformance_gaps.md:
+    // wolframscript writes two of the logarithms in the shifted variable
+    // 1 + x, `Log[1 + 2*(1 + x)]` and `Log[2 - 2*(1 + x) + (1 + x)^2]`.
+    "Integrate[1/((x + 1)*(x + 2)*(2*x + 3)*(x^2 + 1)), x]",
+    // wolframscript steps over the short `If` pulse (x[151] is 0.8738...).
+    "s = NDSolve[{x'[t] == If[300 < 2 t < 302, 1, 0] - y[t], y'[t] == x[t] - y[t], x[0] == 0, y[0] == 0}, {x, y}, {t, 0, 1000}]; x[151] > 0.5 /. s[[1]]",
+    // The grid nodes Woxi keeps on both sides of a discontinuity.
+    'g = Flatten[x["Grid"] /. s[[1]]]; {Count[g, 50.], Count[g, 51.]}',
+    // Woxi's refinement of the sampling cells along the rim of the real
+    // domain; wolframscript's mesh is built differently.
+    "g = Plot3D[Sqrt[1 - x^2 - y^2], {x, -2, 2}, {y, -2, 2}, Mesh -> None]; {p, polys} = First[Cases[g, GraphicsComplex[pts_, prims_, ___] :> {pts, Cases[prims, Polygon[i_] :> i, Infinity]}, Infinity]]; polys = Join @@ (If[VectorQ[#, IntegerQ], {#}, #] & /@ polys); xy[i_] := Most[p[[i]]]; rim = Select[polys, AnyTrue[#, Norm[xy[#]] > 0.999 &] &]; side[q_] := Max[Norm /@ (xy /@ q - xy /@ RotateLeft[q])]; {Length[rim] > 500, Max[side /@ rim] < 0.08}",
   ]);
 
   /** Names whose meaning depends on where one input unit ends and the next
