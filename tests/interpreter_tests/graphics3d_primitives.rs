@@ -3477,6 +3477,61 @@ mod smooth_shading {
     assert!(last_red < first_blue, "{colors:?}");
   }
 
+  /// The fill colors of the SVG's polygons, in drawing order.
+  fn fill_colors(s: &str) -> Vec<(u32, u32, u32)> {
+    s.split("<polygon ")
+      .skip(1)
+      .filter_map(|p| {
+        let rgb = p.split("fill=\"rgb(").nth(1)?.split(')').next()?;
+        let v: Vec<u32> =
+          rgb.split(',').filter_map(|c| c.parse().ok()).collect();
+        Some((v[0], v[1], v[2]))
+      })
+      .collect()
+  }
+
+  // Two faces that lie in one plane up to a tilt of a few
+  // hundred-thousandths of their size (one built from a rounded constant)
+  // count as coplanar: the later one is drawn over all of the earlier one,
+  // even where it lies a hair behind it, instead of the two being cut into a
+  // patchwork or ordered by their centroids. Regression: a rhombic
+  // triacontahedron rotated into place by `ArcTan[0.618]` showed patches of
+  // the exact faces listed before it.
+  #[test]
+  fn nearly_coplanar_faces_draw_in_order() {
+    for (tilt, shift) in [("0.00002", "0"), ("0.00002", "-0.00001")] {
+      let s = svg(&format!(
+        "Graphics3D[{{Red, Polygon[{{{{-1, -1, 0}}, {{1, -1, 0}}, {{1, 1, \
+         0}}, {{-1, 1, 0}}}}], Blue, Translate[Polygon[{{{{-1, -1, \
+         -{tilt}}}, {{1, -1, {tilt}}}, {{1, 1, {tilt}}}, {{-1, 1, \
+         -{tilt}}}}}], {{0, 0, {shift}}}]}}, Lighting -> {{{{\"Ambient\", \
+         White}}}}]"
+      ));
+      let colors = fill_colors(&s);
+      let last_red = colors.iter().rposition(|c| c.0 > c.2).unwrap();
+      let first_blue = colors.iter().position(|c| c.2 > c.0).unwrap();
+      assert!(last_red < first_blue, "{shift}: {colors:?}");
+    }
+  }
+
+  // A face behind a nearly coplanar pair, sharing an edge with the earlier
+  // face of the pair, does not tangle the pair's order: the later face of
+  // the pair still covers the earlier one everywhere.
+  #[test]
+  fn nearly_coplanar_pair_with_a_face_behind_draws_in_order() {
+    let s = svg(
+      "Graphics3D[{Red, Polygon[{{0, 0, 0}, {2, 0, 0}, {1, 1, -1}}], \
+       Green, Polygon[{{0, 0, 0}, {2, 0, 0}, {2, 2, 0}, {0, 2, 0}}], \
+       Blue, Polygon[{{0, 0, -0.00003}, {2, 0, 0.00001}, {2, 2, 0.00003}, \
+       {0, 2, -0.00001}}]}, ViewPoint -> {0.3, -0.4, 3}, Lighting -> \
+       {{\"Ambient\", White}}]",
+    );
+    let colors = fill_colors(&s);
+    let last_green = colors.iter().rposition(|c| c.1 > c.2).unwrap();
+    let first_blue = colors.iter().position(|c| c.2 > c.1).unwrap();
+    assert!(last_green < first_blue, "{colors:?}");
+  }
+
   // An opaque face lying exactly under a later opaque one is never seen, so
   // it is not drawn at all: left in, its color bleeds through the
   // anti-aliased seams between the triangles of the face on top. The copy

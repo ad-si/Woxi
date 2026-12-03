@@ -399,6 +399,20 @@ fn plane_tolerance(points: impl Iterator<Item = Point3D>) -> f64 {
   }
 }
 
+/// The longest edge of two triangles.
+fn pair_extent(a: &[Point3D; 3], b: &[Point3D; 3]) -> f64 {
+  [a, b]
+    .iter()
+    .flat_map(|t| {
+      (0..3).map(move |k| {
+        let (p, q) = (t[k], t[(k + 1) % 3]);
+        v_len([q.x - p.x, q.y - p.y, q.z - p.z])
+      })
+    })
+    .filter(|l| l.is_finite())
+    .fold(0.0_f64, f64::max)
+}
+
 /// Where triangle `t` lies relative to the plane of `plane`, seen from the
 /// viewer: `Some(true)` when wholly behind (or on) it, `Some(false)` when
 /// wholly in front, `None` when it straddles the plane.
@@ -406,6 +420,17 @@ fn side_of_plane(
   t: &[Point3D; 3],
   plane: &[Point3D; 3],
   camera: &Camera,
+) -> Option<bool> {
+  side_of_plane_within(t, plane, camera, 0.0)
+}
+
+/// `side_of_plane`, with corners lying within `tolerance` of the plane
+/// counted as on it (see `near_coplanar_tolerance`).
+fn side_of_plane_within(
+  t: &[Point3D; 3],
+  plane: &[Point3D; 3],
+  camera: &Camera,
+  tolerance: f64,
 ) -> Option<bool> {
   let mut n = triangle_normal(plane[0], plane[1], plane[2]);
   // Toward the eye from the plane: the same everywhere for an
@@ -415,7 +440,12 @@ fn side_of_plane(
     n = [-n[0], -n[1], -n[2]];
   }
   // `n` now points toward the viewer.
-  let eps = plane_tolerance(plane.iter().chain(t.iter()).copied());
+  // The scene's tolerance is meant for faces of about the scene's size:
+  // small facets of a finely tessellated surface keep a tolerance in
+  // proportion to their own size.
+  let extent = pair_extent(t, plane);
+  let eps = plane_tolerance(plane.iter().chain(t.iter()).copied())
+    .max(tolerance.min(NEAR_COPLANAR_TOLERANCE * extent));
   let (mut behind, mut front) = (true, true);
   for v in t {
     let d = n[0] * (v.x - plane[0].x)
@@ -1152,20 +1182,76 @@ fn face_in_front_of(
   v.iter().all(|c| nearer(c) >= -tol) && v.iter().any(|c| nearer(c) > tol)
 }
 
-/// Whether two triangles lie in one plane.
-fn coplanar(a: &[Point3D; 3], b: &[Point3D; 3]) -> bool {
-  let n = triangle_normal(b[0], b[1], b[2]);
+/// How far (as a fraction of the scene's size, see `near_coplanar_tolerance`)
+/// the corners of two overlapping triangles may lie off each other's plane
+/// and still count as one plane for `coplanar`. Faces built from rounded
+/// constants (a solid rotated by `ArcTan[0.618]` in place of
+/// `ArcTan[1/GoldenRatio]`) tilt against faces they should lie on by a few
+/// hundred-thousandths of the scene, so they cross each other on a hairline
+/// and a depth sort would draw them as a patchwork. Wolfram's depth buffer
+/// cannot tell them apart either and draws the later face on top.
+const NEAR_COPLANAR_TOLERANCE: f64 = 1e-4;
+
+/// Largest angle (in radians) between two faces that `coplanar` counts as
+/// one plane by `NEAR_COPLANAR_TOLERANCE`.
+const NEAR_COPLANAR_MAX_ANGLE: f64 = 1e-3;
+
+/// The distance off each other's plane within which two triangles of the
+/// scene with corners `verts` count as `coplanar`: `NEAR_COPLANAR_TOLERANCE`
+/// of the scene's extent (its largest corner coordinate in the normalized
+/// box, which is centered on the origin).
+fn near_coplanar_tolerance(verts: &[[Point3D; 3]]) -> f64 {
+  let size = verts
+    .iter()
+    .flatten()
+    .map(|p| p.x.abs().max(p.y.abs()).max(p.z.abs()))
+    .filter(|m| m.is_finite())
+    .fold(0.0_f64, f64::max);
+  NEAR_COPLANAR_TOLERANCE * size
+}
+
+/// Whether two triangles lie in one plane: each one's corners lie within
+/// rounding of the other's plane, or the two are parallel to within
+/// `NEAR_COPLANAR_MAX_ANGLE` and each one's corners lie within `tolerance`
+/// (see `near_coplanar_tolerance`) of the other's plane.
+fn coplanar(a: &[Point3D; 3], b: &[Point3D; 3], tolerance: f64) -> bool {
   let scale = a
     .iter()
     .chain(b.iter())
     .map(|p| p.x.abs().max(p.y.abs()).max(p.z.abs()))
     .fold(1e-300, f64::max);
-  let eps = 1e-9 * scale;
-  a.iter().all(|v| {
-    (n[0] * (v.x - b[0].x) + n[1] * (v.y - b[0].y) + n[2] * (v.z - b[0].z))
-      .abs()
-      <= eps
-  })
+  let within = |t: &[Point3D; 3], plane: &[Point3D; 3], eps: f64| {
+    let n = triangle_normal(plane[0], plane[1], plane[2]);
+    t.iter().all(|v| {
+      (n[0] * (v.x - plane[0].x)
+        + n[1] * (v.y - plane[0].y)
+        + n[2] * (v.z - plane[0].z))
+        .abs()
+        <= eps
+    })
+  };
+  let exact = 1e-9 * scale;
+  if within(a, b, exact) {
+    return true;
+  }
+  if tolerance <= exact {
+    return false;
+  }
+  // Small facets of a curved surface lie within the tolerance of many
+  // planes around them; only faces that are really parallel count.
+  let normal = |t: &[Point3D; 3]| {
+    let e1 = [t[1].x - t[0].x, t[1].y - t[0].y, t[1].z - t[0].z];
+    let e2 = [t[2].x - t[0].x, t[2].y - t[0].y, t[2].z - t[0].z];
+    let n = v_cross(e1, e2);
+    let len = v_len(n);
+    (len > 0.0 && len.is_finite()).then(|| [n[0] / len, n[1] / len, n[2] / len])
+  };
+  let (Some(na), Some(nb)) = (normal(a), normal(b)) else {
+    return false;
+  };
+  v_dot(na, nb).abs() >= NEAR_COPLANAR_MAX_ANGLE.cos()
+    && within(a, b, tolerance)
+    && within(b, a, tolerance)
 }
 
 /// Calls `f(i, j)` for every pair of triangles whose projections share
@@ -1660,6 +1746,7 @@ fn split_interpenetrating(
     .iter()
     .map(|t| projected_triangle_area(t) < speck_area)
     .collect();
+  let tolerance = near_coplanar_tolerance(verts);
   let mut planes: Vec<Vec<usize>> = vec![Vec::new(); n];
   for_each_overlapping_pair(&projected, |i, j| {
     // Two triangles that each straddle the other's plane without touching
@@ -1667,9 +1754,12 @@ fn split_interpenetrating(
     // all their shared screen area, so they need no cut. Cutting them anyway
     // spends a triangle's piece budget before the faces it really passes
     // through get to cut it.
+    // Faces lying in one plane are ordered by `painter_order` as given,
+    // so they are not cut along each other's (nearly equal) planes either.
     if !(speck[i] && speck[j])
-      && side_of_plane(&verts[i], &verts[j], camera).is_none()
-      && side_of_plane(&verts[j], &verts[i], camera).is_none()
+      && !coplanar(&verts[i], &verts[j], tolerance)
+      && side_of_plane_within(&verts[i], &verts[j], camera, tolerance).is_none()
+      && side_of_plane_within(&verts[j], &verts[i], camera, tolerance).is_none()
       && triangles_intersect(&verts[i], &verts[j])
     {
       // Cutting either triangle by the other's plane is enough to order
@@ -1815,6 +1905,7 @@ fn split_depth_cycles(
     let opacities: Vec<_> = triangles.iter().map(|t| t.opacity).collect();
     let after = depth_order_edges(verts, &projected, &opacities, camera, false);
     let (component, count) = strongly_connected_components(&after);
+    let tolerance = near_coplanar_tolerance(verts);
     let mut size = vec![0usize; count];
     for &c in &component {
       size[c] += 1;
@@ -1825,11 +1916,17 @@ fn split_depth_cycles(
         continue;
       }
       for &j in next {
-        if component[j] != component[i] {
+        if component[j] != component[i]
+          || coplanar(&verts[i], &verts[j], tolerance)
+        {
           continue;
         }
-        let i_straddles = side_of_plane(&verts[i], &verts[j], camera).is_none();
-        let j_straddles = side_of_plane(&verts[j], &verts[i], camera).is_none();
+        let i_straddles =
+          side_of_plane_within(&verts[i], &verts[j], camera, tolerance)
+            .is_none();
+        let j_straddles =
+          side_of_plane_within(&verts[j], &verts[i], camera, tolerance)
+            .is_none();
         let (cut, by) = match (i_straddles, j_straddles) {
           (true, false) => (i, j),
           (false, true) => (j, i),
@@ -1938,6 +2035,7 @@ fn depth_order_edges(
   let n = verts.len();
   // `after[i]` lists the triangles that must be drawn after `i`.
   let mut after: Vec<Vec<usize>> = vec![Vec::new(); n];
+  let tolerance = near_coplanar_tolerance(verts);
   let order_pair = |i: usize, j: usize| {
     // Faces lying in one plane (two boxes sharing a face) have no depth
     // order; the one given later is drawn on top, as in Wolfram. Wolfram
@@ -1945,7 +2043,7 @@ fn depth_order_edges(
     // strictly nearer, so a translucent face lying on an opaque one (a
     // translucent pyramid glued to an opaque solid) stays beneath it
     // whatever the order they were given in.
-    let i_behind = if coplanar(&verts[i], &verts[j]) {
+    let i_behind = if coplanar(&verts[i], &verts[j], tolerance) {
       let (i_opaque, j_opaque) = (opacities[i] >= 1.0, opacities[j] >= 1.0);
       if i_opaque == j_opaque {
         Some(i < j)
@@ -1953,8 +2051,11 @@ fn depth_order_edges(
         Some(j_opaque)
       }
     } else {
-      side_of_plane(&verts[i], &verts[j], camera)
-        .or_else(|| side_of_plane(&verts[j], &verts[i], camera).map(|s| !s))
+      side_of_plane_within(&verts[i], &verts[j], camera, tolerance)
+        .or_else(|| {
+          side_of_plane_within(&verts[j], &verts[i], camera, tolerance)
+            .map(|s| !s)
+        })
         .or_else(|| {
           // Each straddles the other's plane; when they do not meet, the
           // one farther away where they overlap on screen is behind.
