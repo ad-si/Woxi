@@ -3205,15 +3205,21 @@ fn apply_directive(expr: &Expr, style: &mut StyleState) -> bool {
           })
           .collect();
         let args = &flat[..];
+        // `FaceForm[Opacity[a, color]]` sets the fill color as well as its
+        // opacity.
+        let mut opacity_color = None;
         for a in args {
           if let Expr::FunctionCall { name, args: oa } = a
             && name == "Opacity"
             && let Some(o) = oa.first().and_then(expr_to_f64)
           {
             style.face_opacity = Some(o.clamp(0.0, 1.0));
+            if let Some(c) = oa.get(1).and_then(parse_color) {
+              opacity_color = Some(c);
+            }
           }
         }
-        if let Some(c) = args.iter().find_map(parse_color) {
+        if let Some(c) = args.iter().find_map(parse_color).or(opacity_color) {
           style.face_color = Some(c);
         } else if args.iter().any(
           |a| matches!(a, Expr::FunctionCall { name, .. } if name == "Opacity"),
@@ -7082,9 +7088,17 @@ fn grid_wrapped_to_pane_width_in(
   };
   let cell_width = |cell: &Expr| cell_width_by(cell, &em);
   // The width the grid sizes the cell's column to: glyph by glyph in a
-  // `Text[…]` display, at the fixed advance of the label font otherwise.
+  // `Text[…]` display or in a serif face the cell or the grid's
+  // `BaseStyle` names, at the fixed advance of the label font otherwise.
+  let base_style = grid_base_style(&args[1..], &GridStyle::default());
   let shown_width = |cell: &Expr| {
-    if in_text {
+    if let Some(w) = proportional_family_cell_width(
+      cell,
+      &base_style,
+      base_style.font_size.unwrap_or(font_size),
+    ) {
+      Some(w)
+    } else if in_text {
       cell_width(cell)
     } else {
       cell_width_by(cell, &|s: &str| s.chars().count() as f64 * 8.4)
@@ -18282,7 +18296,68 @@ fn traditional_text_runs(content: &Expr) -> Option<Vec<LabelRun>> {
       &crate::evaluator::dispatch::complex_and_special::
         expr_to_box_form_traditional(content),
     ),
+    // A formula under a number-display form (`NumberForm[1.5 + 2.25 x,
+    // {10, 3}]`), or one with styled symbols in it (`1.5 + 2.25 Style["x",
+    // Italic]`), is typeset in TraditionalForm all the same: its terms in
+    // TraditionalForm's order (`2.250 x + 1.500`), the numbers as the form
+    // writes them.
+    _ if is_styled_or_number_formatted_formula(content) => {
+      traditional_box_runs(
+        &crate::evaluator::dispatch::complex_and_special::
+          expr_to_box_form_traditional(content),
+      )
+    }
     _ => None,
+  }
+}
+
+/// Whether `expr` is a formula (a `Plus`, `Times` or `Power`) that a
+/// graphic's TraditionalForm typesets although it is no plain mathematical
+/// label: one under a number-display form (`NumberForm[a + b x, n]`), or one
+/// whose symbols carry a `Style` (`a + b Style["x", Italic]`).
+fn is_styled_or_number_formatted_formula(expr: &Expr) -> bool {
+  fn formula_part(e: &Expr) -> bool {
+    match e {
+      Expr::Integer(_)
+      | Expr::BigInteger(_)
+      | Expr::Real(_)
+      | Expr::Identifier(_)
+      | Expr::String(_) => true,
+      Expr::FunctionCall { name, args } if name == "Style" => {
+        !args.is_empty() && formula_part(&args[0])
+      }
+      _ => is_formula(e) || is_traditional_math_label(e),
+    }
+  }
+  fn is_formula(e: &Expr) -> bool {
+    match e {
+      Expr::FunctionCall { name, args }
+        if matches!(name.as_str(), "Plus" | "Times" | "Power")
+          && args.len() >= 2 =>
+      {
+        args.iter().all(formula_part)
+      }
+      _ => false,
+    }
+  }
+  fn has_style(e: &Expr) -> bool {
+    matches!(e, Expr::FunctionCall { name, args }
+      if name == "Style" || args.iter().any(has_style))
+  }
+  match expr {
+    Expr::FunctionCall { name, args }
+      if matches!(
+        name.as_str(),
+        "NumberForm"
+          | "ScientificForm"
+          | "EngineeringForm"
+          | "AccountingForm"
+          | "PaddedForm"
+      ) && !args.is_empty() =>
+    {
+      is_formula(&args[0])
+    }
+    _ => is_formula(expr) && has_style(expr),
   }
 }
 
@@ -18386,8 +18461,13 @@ fn traditional_box_runs(boxes: &Expr) -> Option<Vec<LabelRun>> {
       })
     }
     Expr::FunctionCall { name, args }
-      if matches!(name.as_str(), "FormBox" | "TagBox") && !args.is_empty() =>
+      if matches!(
+        name.as_str(),
+        "FormBox" | "TagBox" | "InterpretationBox"
+      ) && !args.is_empty() =>
     {
+      // An `InterpretationBox[display, value]` (a number under
+      // `NumberForm`) shows its display boxes.
       traditional_box_runs(&args[0])
     }
     // `StyleBox[boxes, dirs…]` (a `Style["x", Italic]` inside the formula)
@@ -25830,6 +25910,15 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
               italic = true;
               continue;
             }
+            // A named size (`Large`, `Small`, `Larger`, …), as
+            // `Style[expr, Large]` boxes it.
+            Expr::Identifier(n)
+              if named_font_size(n, effective_font_size).is_some() =>
+            {
+              effective_font_size =
+                named_font_size(n, effective_font_size).unwrap();
+              continue;
+            }
             _ => {
               if let Some(a) = text_opacity_directive(opt) {
                 opacity = Some(a);
@@ -25853,6 +25942,10 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
               }
               "FontSize" => {
                 if let Some(sz) = expr_to_f64(val) {
+                  effective_font_size = sz;
+                } else if let Expr::Identifier(n) = val
+                  && let Some(sz) = named_font_size(n, effective_font_size)
+                {
                   effective_font_size = sz;
                 }
               }
@@ -36056,14 +36149,12 @@ fn merged_plot_labels(
   Some(Expr::List(entries.into()))
 }
 
-/// The `PlotRangePadding` a plot drew itself with, as `{{Scaled[l],
-/// Scaled[r]}, {Scaled[b], Scaled[t]}}`: the margins between its data
-/// extent and its displayed range, each as a fraction of the displayed
-/// span. `None` when the plot reports no data extent or shows less than
-/// all of it.
-fn plot_source_range_padding(ps: &crate::syntax::PlotSource) -> Option<Expr> {
-  // A plot that does not report its data extent is measured from the
-  // points of its series.
+/// The extent `{{xmin, xmax}, {ymin, ymax}}` of a plot's data, before its
+/// `PlotRangePadding`. A plot that does not report it is measured from the
+/// points of its series.
+fn plot_source_data_extent(
+  ps: &crate::syntax::PlotSource,
+) -> Option<((f64, f64), (f64, f64))> {
   let (data_x, data_y) = ps.plot_range.or_else(|| {
     let extent = |pick: fn(&(f64, f64)) -> f64| {
       let values = || {
@@ -36077,7 +36168,60 @@ fn plot_source_range_padding(ps: &crate::syntax::PlotSource) -> Option<Expr> {
     };
     Some((extent(|p| p.0)?, extent(|p| p.1)?))
   })?;
-  let data_x = ps.data_x_range.unwrap_or(data_x);
+  Some((ps.data_x_range.unwrap_or(data_x), data_y))
+}
+
+/// Where the axes of a plot cross by default (`AxesOrigin -> Automatic`),
+/// when that is not at the origin: an axis whose range holds no 0 sits at
+/// the low end of the data (the lowest point of an all-positive curve,
+/// inside the padding) or, for an all-negative range, at its padded high
+/// end — as the plot drew them itself. A range the plot's own `PlotRange`
+/// pins keeps the axis at its padded low end. `None` when the axes cross
+/// at the origin, where any graphic puts them.
+fn plot_source_axes_crossing(
+  ps: &crate::syntax::PlotSource,
+) -> Option<(f64, f64)> {
+  if ps.log_x || ps.log_y || ps.axes_layout != crate::syntax::AxesLayout::Plot {
+    return None;
+  }
+  let (data_x, data_y) = plot_source_data_extent(ps)?;
+  let (pin_x, pin_y) = ps
+    .options
+    .iter()
+    .find_map(|o| match option_name_value(o) {
+      Some(("PlotRange", v)) => Some(plot_range_pinned_axes(&v)),
+      _ => None,
+    })
+    .unwrap_or((false, false));
+  let crossing = |(lo, hi): (f64, f64), data_lo: f64, pinned: bool| {
+    if lo <= 0.0 && 0.0 <= hi {
+      0.0
+    } else if lo > 0.0 {
+      if pinned || !data_lo.is_finite() {
+        lo
+      } else {
+        data_lo.clamp(lo, hi)
+      }
+    } else {
+      hi
+    }
+  };
+  let off_origin = |(lo, hi): (f64, f64)| !(lo <= 0.0 && 0.0 <= hi);
+  (off_origin(ps.x_range) || off_origin(ps.y_range)).then(|| {
+    (
+      crossing(ps.x_range, data_x.0, pin_x),
+      crossing(ps.y_range, data_y.0, pin_y),
+    )
+  })
+}
+
+/// The `PlotRangePadding` a plot drew itself with, as `{{Scaled[l],
+/// Scaled[r]}, {Scaled[b], Scaled[t]}}`: the margins between its data
+/// extent and its displayed range, each as a fraction of the displayed
+/// span. `None` when the plot reports no data extent or shows less than
+/// all of it.
+fn plot_source_range_padding(ps: &crate::syntax::PlotSource) -> Option<Expr> {
+  let (data_x, data_y) = plot_source_data_extent(ps)?;
   let side = |(dlo, dhi): (f64, f64), (rlo, rhi): (f64, f64)| {
     let span = rhi - rlo;
     let (below, above) = ((dlo - rlo) / span, (rhi - dhi) / span);
@@ -36189,6 +36333,8 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut only_graphic: Option<Expr> = None;
   let mut graphic_count = 0usize;
   let mut has_own_options = false;
+  // The names of the options given to `Show` itself, in order.
+  let mut own_option_names: Vec<String> = Vec::new();
 
   // `Show[{g1, g2, …}, opts…]` — flatten a leading List argument into
   // multiple graphics args (Wolfram convention; not Listable but accepts
@@ -36465,6 +36611,17 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       Expr::Rule { .. } | Expr::RuleDelayed { .. } => {
         has_own_options = true;
+        // Among the options given to `Show` itself the *first* setting of
+        // a name is the one in force, as for the options of a graphic
+        // (`Show[g, Boxed -> True, Boxed -> False]` keeps the box), so a
+        // repeated name is skipped instead of replacing the earlier one.
+        let name = option_name_value(expr_ref).map(|(n, _)| n.to_string());
+        if let Some(name) = name {
+          if own_option_names.contains(&name) {
+            continue;
+          }
+          own_option_names.push(name);
+        }
         if matches!(option_name_value(expr_ref), Some(("PlotRange", _))) {
           own_plot_range = Some(expr_ref.clone());
         }
@@ -37148,6 +37305,18 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
           **replacement =
             Expr::List(vec![x_extent, replacement.as_ref().clone()].into());
         }
+      }
+      // Shown in the range the leading plot settled on, the axes cross where
+      // that plot crossed them, not at the padded low end of the range.
+      if !show_sets_plot_range
+        && !has_option(&merged_options, "AxesOrigin")
+        && let Some(ps) = plot_sources.first()
+        && let Some(origin) = plot_source_axes_crossing(ps)
+      {
+        merged_options.push(rule_expr(
+          id_expr("AxesOrigin"),
+          Expr::List(vec![Expr::Real(origin.0), Expr::Real(origin.1)].into()),
+        ));
       }
       // The leading plot's axes stay on. In a framed plot they are drawn as
       // plain lines through the origin (the frame carries the ticks), just
@@ -40496,6 +40665,57 @@ fn text_display_cell_width(
   )
 }
 
+/// The width of a plain-text grid cell set in a proportional face its own
+/// `FontFamily -> "…"` (or the grid's) names, e.g. `Style["label",
+/// FontFamily -> "Times"]`: such text is drawn in that face, so its column
+/// is sized glyph by glyph in it, not at the fixed advance of output text
+/// (which would leave a serif label's column far wider than its text).
+/// `None` for a cell without such a family, a monospace or the default sans
+/// family, or content other than plain text.
+fn proportional_family_cell_width(
+  cell: &Expr,
+  default_style: &GridStyle,
+  font_size: f64,
+) -> Option<f64> {
+  let family = extract_cell_style(cell)
+    .font_family
+    .or_else(|| default_style.font_family.clone())?;
+  // The default sans face keeps the output-text measure.
+  if is_monospace_font_family(&family) || is_embedded_sans_family(&family) {
+    return None;
+  }
+  let mut runs = Vec::new();
+  let bold = default_style.font_weight == Some("bold");
+  match extract_cell_style(cell).content {
+    // A string broken into lines (as a cell wrapped to fit a pane) is as
+    // wide as its widest line.
+    content @ Expr::String(s) if s.contains('\n') && !s.contains("\\!") => {
+      let markup = expr_to_svg_markup(content);
+      if markup.contains('<') {
+        return None;
+      }
+      let bold = bold || extract_cell_style(cell).font_weight == "bold";
+      runs.push((markup, bold));
+    }
+    _ => text_cell_runs(cell, bold, &mut runs)?,
+  }
+  Some(
+    runs
+      .iter()
+      .map(|(markup, bold)| {
+        let width =
+          crate::functions::plot_padding::text_width(markup, font_size)
+            * proportional_family_scale(&family);
+        if *bold {
+          width * crate::functions::plot_padding::BOLD_WIDTH_SCALE
+        } else {
+          width
+        }
+      })
+      .sum(),
+  )
+}
+
 /// The one-line runs of plain text (each run's markup and whether it is
 /// bold) a grid cell of a `Text[…]` display sets: a string or a number,
 /// possibly under `Style`/`NumberForm`, or a `Row` of such items (with an
@@ -42007,6 +42227,9 @@ fn grid_svg_styled_internal_reporting(
           char_width
         };
         text_display_cell_width(cell, default_style, font_size)
+          .or_else(|| {
+            proportional_family_cell_width(cell, default_style, font_size)
+          })
           .unwrap_or_else(|| estimate_display_width(cell) * advance)
           * cell_text_scale(cell)
           + col_pad(j)
@@ -54106,6 +54329,15 @@ fn wrap_wide_layout_text(
       wrap_wide_layout_text(&args[0], width, styles, true, &traditional_width)
         .map(rebuilt)
     }
+    // A `Pane` of no size of its own (only options such as `Alignment`)
+    // is as wide as its content: the layout inside breaks the same way.
+    "Pane"
+      if !args.is_empty()
+        && args[1..].iter().all(|a| option_kv(a).is_some()) =>
+    {
+      wrap_wide_layout_text(&args[0], width, styles, traditional, cell_width)
+        .map(rebuilt)
+    }
     _ if is_style_wrapper(name) && !args.is_empty() => {
       let mut inner_styles = styles.to_vec();
       inner_styles.extend(args[1..].iter().cloned());
@@ -54403,6 +54635,15 @@ fn wrap_list_text_in(
     {
       let content =
         wrap_list_text_in(&args[0], width, styles, true, cell_width, prose)?;
+      Some(rebuilt(name, args, content))
+    }
+    // `StandardForm` typesets its content in the standard form, whatever
+    // the form around it.
+    Expr::FunctionCall { name, args }
+      if name == "StandardForm" && args.len() == 1 =>
+    {
+      let content =
+        wrap_list_text_in(&args[0], width, styles, false, cell_width, prose)?;
       Some(rebuilt(name, args, content))
     }
     Expr::FunctionCall { name, args }
