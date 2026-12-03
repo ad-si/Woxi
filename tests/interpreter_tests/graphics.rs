@@ -48166,8 +48166,9 @@ mod graphics_grid {
     );
   }
 
-  /// A sound in a layout draws the sound box a notebook shows for it — a
-  /// play button and the waveform — instead of the `Play[…]` source text.
+  /// A sound in a layout draws the sound box a notebook shows for it — the
+  /// spectrogram, the waveform and a toolbar with play and stop buttons,
+  /// the duration and the sample rate — instead of the `Play[…]` source.
   #[test]
   fn grid_cell_that_is_a_sound_draws_a_sound_box() {
     clear_state();
@@ -48181,11 +48182,107 @@ mod graphics_grid {
       !svg.contains("Play["),
       "the sound should be drawn, not printed as source, got: {svg}"
     );
-    // The play button is the circle-and-triangle pair of the sound box.
-    assert!(svg.contains("<circle"), "{svg}");
+    // The play button is a triangle, the stop button a square.
     assert!(svg.contains("<polygon"), "{svg}");
-    // The waveform is drawn as one bar per column.
-    assert!(svg.matches("<line").count() > 10, "{svg}");
+    // The spectrogram is a raster, the waveform a filled envelope.
+    assert!(svg.contains("<image"), "{svg}");
+    assert!(svg.contains("<path d=\"M"), "{svg}");
+    assert!(svg.contains(">0.2 s</text>"), "duration: {svg}");
+    assert!(svg.contains(">8000 Hz</text>"), "sample rate: {svg}");
+  }
+
+  /// The PNG raster of the spectrogram inside a sound box's SVG.
+  fn sound_box_spectrogram(svg: &str) -> ::image::RgbImage {
+    let b64 = svg
+      .split("href=\"data:image/png;base64,")
+      .nth(1)
+      .and_then(|rest| rest.split('"').next())
+      .expect("spectrogram image");
+    let png = base64::engine::Engine::decode(
+      &base64::engine::general_purpose::STANDARD,
+      b64,
+    )
+    .unwrap();
+    ::image::load_from_memory(&png).unwrap().to_rgb8()
+  }
+
+  /// The row of the spectrogram (from the top) that is darkest in its
+  /// middle column, i.e. where the loudest frequency is drawn.
+  fn darkest_spectrogram_row(img: &::image::RgbImage) -> u32 {
+    let x = img.width() / 2;
+    (0..img.height())
+      .min_by_key(|&y| {
+        let p = img.get_pixel(x, y);
+        u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2])
+      })
+      .unwrap()
+  }
+
+  /// The spectrogram has a logarithmic frequency axis from 20 Hz at the
+  /// bottom to 10 kHz at the top: a tone is drawn at the height its
+  /// frequency takes on that axis, and a tone ten times as high is drawn
+  /// higher by the matching share of the panel.
+  #[test]
+  fn sound_box_spectrogram_draws_a_tone_on_a_log_frequency_axis() {
+    let row_of = |freq: f64| {
+      clear_state();
+      let svg = interpret(&format!(
+        "ExportString[Play[Sin[2 Pi {freq} t], {{t, 0, 1}}, SampleRate -> 22050], \"SVG\"]"
+      ))
+      .unwrap();
+      let img = sound_box_spectrogram(&svg);
+      let height = f64::from(img.height());
+      let row = f64::from(darkest_spectrogram_row(&img));
+      // Fraction of the axis from the bottom.
+      (height - 0.5 - row) / height
+    };
+    let expected = |freq: f64| (freq / 20.0).ln() / (10_000.0_f64 / 20.0).ln();
+    for freq in [200.0, 2000.0] {
+      let got = row_of(freq);
+      assert!(
+        (got - expected(freq)).abs() < 0.05,
+        "{freq} Hz drawn at {got}, expected {}",
+        expected(freq)
+      );
+    }
+  }
+
+  /// A louder component is drawn darker than a quieter one, and frequencies
+  /// that are not in the sound stay white.
+  #[test]
+  fn sound_box_spectrogram_shades_by_level() {
+    clear_state();
+    let svg = interpret(
+      "ExportString[Play[2 Sin[2 Pi 400 t] + Sin[2 Pi 1000 t], {t, 0, 1}, SampleRate -> 8192], \"SVG\"]",
+    )
+    .unwrap();
+    let img = sound_box_spectrogram(&svg);
+    let x = img.width() / 2;
+    let darkness = |y: u32| {
+      let p = img.get_pixel(x, y);
+      765 - (u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2]))
+    };
+    let height = f64::from(img.height());
+    let row_at = |freq: f64| {
+      let frac = (freq / 20.0_f64).ln() / 500.0_f64.ln();
+      (height - frac * height) as u32
+    };
+    // The darkest pixel near each tone's row.
+    let near = |freq: f64| {
+      let r = row_at(freq);
+      (r.saturating_sub(2)..(r + 3).min(img.height()))
+        .map(darkness)
+        .max()
+        .unwrap()
+    };
+    let loud = near(400.0);
+    let quiet = near(1000.0);
+    assert!(loud > quiet, "400 Hz {loud} vs 1000 Hz {quiet}");
+    assert!(quiet > 100, "the quieter tone is still drawn, got {quiet}");
+    // 50 Hz is far from either tone.
+    assert_eq!(near(50.0), 0, "silent frequencies stay white");
+    // The top rows lie above the Nyquist frequency (4096 Hz).
+    assert_eq!(darkness(0), 0);
   }
 
   /// The play button of a sound box is a button hit region whose action
