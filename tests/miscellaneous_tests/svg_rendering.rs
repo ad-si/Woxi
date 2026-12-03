@@ -5797,6 +5797,46 @@ mod tests {
       assert!(plain.graphics.is_none(), "{:?}", plain.graphics);
     }
 
+    /// `Panel[content, Text[caption]]` keeps the panel's gray box around the
+    /// content, also as an item of a `Column`.
+    #[test]
+    fn panel_with_text_caption_keeps_its_box_in_a_column() {
+      for code in [
+        r#"Panel[Grid[{{"a", "=", 1}}], Text["Results"]]"#,
+        r#"Column[{Panel[Grid[{{"a", "=", 1}}], Text["Results"]], Spacer[5], Panel[Graphics[Disk[]], Text["Picture"]]}]"#,
+      ] {
+        let svg = woxi::interpret_with_stdout(code)
+          .expect("interpret should succeed")
+          .graphics
+          .expect("the panel is a graphic");
+        let boxes = svg.matches(r#"fill="rgb(245,245,245)""#).count();
+        let expected = if code.starts_with("Column") { 2 } else { 1 };
+        assert_eq!(boxes, expected, "{code}: {svg}");
+        assert!(svg.contains(">Results<"), "{svg}");
+      }
+    }
+
+    /// Images in a `GraphicsGrid` fill their cells alike, whatever
+    /// `ImageSize` each one was shown at on its own.
+    #[test]
+    fn graphics_grid_images_fill_equal_cells() {
+      let svg = woxi::interpret_with_stdout(
+        "a = Image[RandomReal[1, {40, 60}], ImageSize -> 30]; \
+         b = Image[RandomReal[1, {40, 60}]]; \
+         GraphicsGrid[{{a, b}}, ImageSize -> 390]",
+      )
+      .expect("interpret should succeed")
+      .graphics
+      .expect("the grid is a graphic");
+      let widths: Vec<&str> = svg
+        .split("<svg x=")
+        .skip(1)
+        .filter_map(|s| s.split("width=\"").nth(1)?.split('"').next())
+        .collect();
+      assert_eq!(widths.len(), 2, "{svg}");
+      assert_eq!(widths[0], widths[1], "{svg}");
+    }
+
     /// `Panel[content, Style[caption, …], opts…]` is drawn as the caption
     /// above the content, with a sized pane re-flowing a plain list to its
     /// width instead of running it off the edge.
