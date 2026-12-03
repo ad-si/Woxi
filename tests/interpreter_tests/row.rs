@@ -1920,3 +1920,27 @@ fn row_sets_a_tall_formula_on_the_line_of_its_text() {
     );
   }
 }
+
+#[test]
+fn greek_letters_advance_the_row_by_their_own_width() {
+  clear_state();
+  // A string ending in a wide Greek letter and a space must push the next
+  // item past that space: `ω` is about 0.78 em wide, not the generic 0.56
+  // em, so measuring it too narrow made the following `t` overlap the gap.
+  let item_x = |code: &str| -> Vec<f64> {
+    let svg = interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap();
+    svg
+      .split("<g transform=\"translate(")
+      .skip(1)
+      .map(|s| s.split(',').next().unwrap().parse().unwrap())
+      .collect()
+  };
+  let wide =
+    item_x(r#"Grid[{{Row[{"ω ", Style["t", Italic], Divide["a", "b"]}]}}]"#);
+  let narrow =
+    item_x(r#"Grid[{{Row[{"ι ", Style["t", Italic], Divide["a", "b"]}]}}]"#);
+  // (0.781 em + a 0.278 em space) at 14 pt.
+  assert!((wide[1] - 14.8).abs() < 0.2, "{wide:?}");
+  // (0.222 em + a 0.278 em space) at 14 pt.
+  assert!((narrow[1] - 7.0).abs() < 0.2, "{narrow:?}");
+}

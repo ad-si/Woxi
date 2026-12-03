@@ -110,6 +110,20 @@ const ARIAL_ASCII: [u16; 95] = [
   532, 684, 1196,
 ];
 
+/// Arial advance widths of the Greek capitals `Α`..`Ω` (U+0391..U+03A9, with
+/// the unassigned U+03A2 as 0), in 1/2048 em.
+const ARIAL_GREEK_UPPER: [u16; 25] = [
+  1366, 1366, 1128, 1368, 1366, 1251, 1479, 1593, 569, 1366, 1368, 1706, 1479,
+  1331, 1593, 1479, 1366, 0, 1266, 1251, 1366, 1634, 1366, 1711, 1531,
+];
+
+/// Arial advance widths of the Greek small letters `α`..`ω`
+/// (U+03B1..U+03C9), in 1/2048 em.
+const ARIAL_GREEK_LOWER: [u16; 25] = [
+  1184, 1178, 1024, 1140, 913, 903, 1139, 1139, 455, 1024, 1024, 1180, 1024,
+  917, 1139, 1413, 1165, 987, 1264, 809, 1120, 1328, 1075, 1460, 1599,
+];
+
 /// Width of a numeric tick label's minus sign, in em (a little wider than
 /// Arial's U+2212).
 const TICK_MINUS_EM: f64 = 0.63027;
@@ -136,6 +150,18 @@ pub(crate) fn char_width_em(c: char) -> f64 {
     '\u{2212}' => 1196.0 / 2048.0,
     '\u{00D7}' => 1196.0 / 2048.0,
     '\u{00B7}' => 683.0 / 2048.0,
+    // Greek letters, which Arial sets at widths of their own (`ω` is far
+    // wider than the generic fallback, `ι` far narrower).
+    '\u{0391}'..='\u{03A1}' | '\u{03A3}'..='\u{03A9}' => {
+      ARIAL_GREEK_UPPER[c as usize - 0x391] as f64 / 2048.0
+    }
+    '\u{03B1}'..='\u{03C9}' => {
+      ARIAL_GREEK_LOWER[c as usize - 0x3B1] as f64 / 2048.0
+    }
+    '\u{03D1}' => 1120.0 / 2048.0,
+    '\u{03D5}' => 1147.0 / 2048.0,
+    '\u{03D6}' => 1599.0 / 2048.0,
+    '\u{03F5}' => 905.0 / 2048.0,
     // Narrow combining marks and zero-width characters.
     '\u{200B}'..='\u{200D}' | '\u{2061}'..='\u{2063}' => 0.0,
     // The thin space between digit blocks (`10 000`).
@@ -191,6 +217,12 @@ pub(crate) fn atkinson_width_em(c: char) -> f64 {
     '\u{2033}' | '\u{2034}' => 0.417,
     // The middle dot of a unit product (`km·s`) is a narrow centered point.
     '\u{00B7}' => 0.240,
+    // The few Greek letters the face carries itself; the others are drawn
+    // by a fallback face and measured with Arial's widths.
+    '\u{0394}' => 0.626,
+    '\u{03A9}' => 0.674,
+    '\u{03BC}' => 0.550,
+    '\u{03C0}' => 0.586,
     _ => char_width_em(c),
   }
 }
@@ -1378,6 +1410,22 @@ mod tests {
     // same.
     assert!((tick_label_width("10\u{2009}000", 10.0) - 29.199).abs() < 1e-3);
     assert!((text_width("time", 10.0) - 18.892).abs() < 1e-3);
+  }
+
+  #[test]
+  fn greek_letters_have_their_own_widths() {
+    // Arial's widths, not the generic 1139/2048 em fallback.
+    assert!((char_width_em('ω') - 1599.0 / 2048.0).abs() < 1e-9);
+    assert!((char_width_em('ι') - 455.0 / 2048.0).abs() < 1e-9);
+    assert!((char_width_em('Ω') - 1531.0 / 2048.0).abs() < 1e-9);
+    assert!((char_width_em('π') - 1413.0 / 2048.0).abs() < 1e-9);
+    // The unassigned code point between `Ρ` and `Σ` keeps the fallback.
+    assert!((char_width_em('\u{03A2}') - 1139.0 / 2048.0).abs() < 1e-9);
+    // The letters Atkinson Hyperlegible Next carries use its own widths;
+    // the others fall back to Arial's.
+    assert!((atkinson_width_em('π') - 0.586).abs() < 1e-9);
+    assert!((atkinson_width_em('Δ') - 0.626).abs() < 1e-9);
+    assert!((atkinson_width_em('ω') - 1599.0 / 2048.0).abs() < 1e-9);
   }
 
   #[test]
