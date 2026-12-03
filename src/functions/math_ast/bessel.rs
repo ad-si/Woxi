@@ -419,7 +419,7 @@ pub fn bessel_y_zero_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// is `0.8935776066…`. The implementation mirrors `bessel_j_zero` but
 /// evaluates `bessel_y` and uses the recurrence
 /// `Y'_n(x) = n/x · Y_n(x) − Y_{n+1}(x)` for Newton refinement.
-pub(crate) fn bessel_y_zero(n: f64, k: usize) -> f64 {
+fn bessel_y_zero_uncached(n: f64, k: usize) -> f64 {
   let step = 0.5;
   // Y_n diverges at x = 0, so start the scan past a small positive
   // value (and past `n * 0.5` for large `n`, where the first zero
@@ -436,16 +436,18 @@ pub(crate) fn bessel_y_zero(n: f64, k: usize) -> f64 {
       if zeros_found == k {
         let mut lo = x;
         let mut hi = next_x;
+        let mut lo_val = prev_val;
         for _ in 0..60 {
           let mid = f64::midpoint(lo, hi);
           let mid_val = bessel_y(n, mid);
           if mid_val == 0.0 {
             return mid;
           }
-          if bessel_y(n, lo) * mid_val < 0.0 {
+          if lo_val * mid_val < 0.0 {
             hi = mid;
           } else {
             lo = mid;
+            lo_val = mid_val;
           }
         }
         let mut root = f64::midpoint(lo, hi);
@@ -474,8 +476,41 @@ pub(crate) fn bessel_y_zero(n: f64, k: usize) -> f64 {
   f64::NAN
 }
 
-/// Find the k-th positive zero of J_n(x) using bisection + Newton's method
+/// Find the k-th positive zero of J_n(x), memoized: a plot whose integrand
+/// holds an exact `BesselJZero[n, k]` asks for the same zero at every
+/// sample point, and each scan costs hundreds of Bessel evaluations.
 pub(crate) fn bessel_j_zero(n: f64, k: usize) -> f64 {
+  cached_bessel_zero('J', n, k, bessel_j_zero_uncached)
+}
+
+/// Find the k-th positive zero of Y_n(x), memoized like [`bessel_j_zero`].
+pub(crate) fn bessel_y_zero(n: f64, k: usize) -> f64 {
+  cached_bessel_zero('Y', n, k, bessel_y_zero_uncached)
+}
+
+fn cached_bessel_zero(
+  kind: char,
+  n: f64,
+  k: usize,
+  compute: fn(f64, usize) -> f64,
+) -> f64 {
+  use std::cell::RefCell;
+  use std::collections::HashMap;
+  thread_local! {
+    static ZEROS: RefCell<HashMap<(char, u64, usize), f64>> =
+      RefCell::new(HashMap::new());
+  }
+  let key = (kind, n.to_bits(), k);
+  if let Some(v) = ZEROS.with(|z| z.borrow().get(&key).copied()) {
+    return v;
+  }
+  let v = compute(n, k);
+  ZEROS.with(|z| z.borrow_mut().insert(key, v));
+  v
+}
+
+/// Find the k-th positive zero of J_n(x) using bisection + Newton's method
+fn bessel_j_zero_uncached(n: f64, k: usize) -> f64 {
   // Find zeros by scanning for sign changes, then refining with bisection
   let step = 0.5;
   let start = if n > 0.0 { n * 0.5 } else { step };
@@ -494,6 +529,7 @@ pub(crate) fn bessel_j_zero(n: f64, k: usize) -> f64 {
         // Refine using bisection then Newton
         let mut lo = x;
         let mut hi = next_x;
+        let mut lo_val = prev_val;
 
         // Bisection to get close
         for _ in 0..60 {
@@ -502,10 +538,11 @@ pub(crate) fn bessel_j_zero(n: f64, k: usize) -> f64 {
           if mid_val == 0.0 {
             return mid;
           }
-          if bessel_j(n, lo) * mid_val < 0.0 {
+          if lo_val * mid_val < 0.0 {
             hi = mid;
           } else {
             lo = mid;
+            lo_val = mid_val;
           }
         }
 

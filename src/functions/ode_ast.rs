@@ -12826,6 +12826,49 @@ fn compile_numeric_real(expr: &Expr, var_names: &[String]) -> Option<NExpr> {
           Box::new(comp(&args[0])?),
           Box::new(comp(&args[1])?),
         )),
+        // Machine Bessel functions of a real order and argument, the same
+        // routines the evaluator uses for a real argument (a complex
+        // value, e.g. at a negative argument, comes out as NaN and is
+        // left out of a plot either way).
+        "BesselJ" | "BesselY" | "BesselI" | "BesselK" if args.len() == 2 => {
+          use crate::functions::math_ast::bessel;
+          let f: fn(f64, f64) -> f64 = match name.as_str() {
+            "BesselJ" => bessel::bessel_j,
+            "BesselY" => bessel::bessel_y,
+            "BesselI" => bessel::bessel_i,
+            _ => bessel::bessel_k,
+          };
+          Some(NExpr::Fn2(
+            f,
+            Box::new(comp(&args[0])?),
+            Box::new(comp(&args[1])?),
+          ))
+        }
+        // An exact zero `BesselJZero[n, k]` is a constant of the body:
+        // computed once at compile time, not at every sample.
+        "BesselJZero" | "BesselYZero"
+          if args.len() == 2
+            && matches!(&args[1], Expr::Integer(k) if *k >= 1) =>
+        {
+          let n = crate::functions::math_ast::try_eval_to_f64(&args[0]);
+          match (n, &args[1]) {
+            (Some(n), Expr::Integer(k)) => {
+              let v = if name == "BesselJZero" {
+                crate::functions::math_ast::bessel::bessel_j_zero(
+                  n,
+                  *k as usize,
+                )
+              } else {
+                crate::functions::math_ast::bessel::bessel_y_zero(
+                  n,
+                  *k as usize,
+                )
+              };
+              Some(NExpr::Const(v))
+            }
+            _ => Some(compile_external_leaf(expr, var_names)),
+          }
+        }
         "Mod" if args.len() == 2 => Some(NExpr::Fn2(
           f64::rem_euclid,
           Box::new(comp(&args[0])?),
@@ -21340,6 +21383,39 @@ mod tests {
     assert_eq!(eval("Abs[x + I y]"), 5.0);
     assert_eq!(eval("Arg[x + I y]"), 4f64.atan2(3.0));
     assert_eq!(eval("Im[Conjugate[x + I y]]"), -4.0);
+  }
+
+  /// Bessel functions compile to machine arithmetic and an exact zero
+  /// `BesselJZero[n, k]` to a constant, so a plot body using them is not
+  /// sent through the evaluator (which found the zero afresh) per sample.
+  #[test]
+  fn compiles_bessel_functions_and_their_zeros() {
+    use crate::functions::math_ast::bessel;
+    let vars = ["x".to_string(), "y".to_string()];
+    let compiled = |src: &str| {
+      let e = crate::syntax::string_to_expr(src).unwrap();
+      let c = CompiledReal::new(&e, &vars).unwrap();
+      assert!(
+        !c.0.any_node(&|e| matches!(e, NExpr::External { .. })),
+        "{src}"
+      );
+      c
+    };
+    let at = [0.3, 0.4];
+    let r = 0.5;
+    let zero = bessel::bessel_j_zero(3.0, 2);
+    assert_eq!(
+      compiled("BesselJ[3, BesselJZero[3, 2] Sqrt[x^2 + y^2]]").eval(&at),
+      bessel::bessel_j(3.0, zero * r)
+    );
+    assert_eq!(
+      compiled("BesselYZero[1, 2] + BesselY[1, x]").eval(&at),
+      bessel::bessel_y_zero(1.0, 2) + bessel::bessel_y(1.0, 0.3)
+    );
+    assert_eq!(
+      compiled("BesselI[2, x] BesselK[x + 1, y]").eval(&at),
+      bessel::bessel_i(2.0, 0.3) * bessel::bessel_k(1.3, 0.4)
+    );
   }
 
   /// A complex value chosen by a real condition (`If`, `Piecewise`)

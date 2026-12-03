@@ -5478,21 +5478,32 @@ fn grid_line_props(
 
 /// The attribute that keeps a run of blanks a label asks for
 /// (`Row[{a, "    ", b}]`), or blanks padding its text (`"  axis"`),
-/// instead of letting SVG collapse or drop them; empty when the markup has
-/// neither.
+/// instead of letting SVG collapse or drop them, or a blank at the edge of
+/// a styled part (`Row[{"a", Style[" b", Underlined]}]`), which renderers
+/// such as resvg drop at the `<tspan>` boundary; empty when the markup has
+/// none of these.
 pub(crate) fn preserve_blanks_attr(markup: &str) -> &'static str {
   // The visible text, without the `<tspan …>` tags that style it.
   let mut text = String::with_capacity(markup.len());
   let mut in_tag = false;
+  let mut blank_at_tag = false;
+  let mut prev = '>';
   for c in markup.chars() {
     match c {
-      '<' => in_tag = true,
+      '<' => {
+        blank_at_tag |= prev == ' ' && !text.is_empty();
+        in_tag = true;
+      }
       '>' => in_tag = false,
-      _ if !in_tag => text.push(c),
+      _ if !in_tag => {
+        blank_at_tag |= c == ' ' && prev == '>' && !text.is_empty();
+        text.push(c);
+      }
       _ => {}
     }
+    prev = c;
   }
-  if text.contains("  ") || text.trim() != text {
+  if text.contains("  ") || text.trim() != text || blank_at_tag {
     " xml:space=\"preserve\""
   } else {
     ""
@@ -6077,18 +6088,25 @@ pub(crate) fn plot_labels_svg(
       sl.line_alignment
     };
     let anchor = alignment.text_anchor();
+    let bold = if sl.bold {
+      plot_padding::BOLD_WIDTH_SCALE
+    } else {
+      1.0
+    };
     let tx = if alignment == crate::functions::graphics::ColumnAlignment::Center
     {
       cx
     } else {
-      let bold = if sl.bold {
-        plot_padding::BOLD_WIDTH_SCALE
-      } else {
-        1.0
-      };
       let w = sl.widest_line_width(fs / sf, 1.0) * sf * bold;
       alignment.anchor_x(cx, w)
     };
+    // The lines of one item of a `Column` center on that item.
+    let line_xs: Vec<f64> = sl
+      .line_group_shifts(alignment, fs / sf, sf * bold)
+      .iter()
+      .map(|shift| tx + shift)
+      .collect();
+    let tx = line_xs.first().copied().unwrap_or(tx);
     // A plain string with line breaks stacks its lines too.
     let body = if sl.markup.is_none()
       && sl.extra_line_count() == 0
@@ -6102,8 +6120,10 @@ pub(crate) fn plot_labels_svg(
         cx,
         title_pitch,
       )
-    } else {
+    } else if sl.line_groups.is_empty() {
       sl.svg_scaled_stacked(sf * fit, tx, title_pitch)
+    } else {
+      sl.svg_scaled_stacked_at(sf * fit, &line_xs, title_pitch)
     };
     if !sl.segments.is_empty() {
       // Center the line on the band the tallest picture claims.
@@ -8154,25 +8174,39 @@ fn generate_svg_with_options(
               let in_view = |&(x, y): &(f64, f64)| {
                 marker_in_view(x, y, (x_min, x_max), (y_min, y_max))
               };
+              // Within the range the curve is clipped to, up to the
+              // floating-point noise the clipper tolerates as well.
+              let in_plot_range = |&(x, y): &(f64, f64)| {
+                let within = |v: f64, lo: f64, hi: f64| {
+                  let (lo, hi) = (lo.min(hi), lo.max(hi));
+                  let pad = (hi - lo) * 1e-9;
+                  v >= lo - pad && v <= hi + pad
+                };
+                within(x, x_min, x_max) && within(y, clip_min, clip_max)
+              };
+              let mesh_dot = |pos| crate::functions::plot_mesh::MeshDot {
+                pos,
+                func: 0,
+                style: None,
+              };
               let dots: Vec<crate::functions::plot_mesh::MeshDot> = match &opts.mesh {
-                Mesh::All | Mesh::Full => {
-                  let src: &[(f64, f64)] = match opts.mesh {
-                    Mesh::Full => opts
-                      .mesh_full_points
-                      .get(series_idx)
-                      .or_else(|| opts.data_points.get(series_idx))
-                      .map(|v| v.as_slice())
-                      .unwrap_or(points),
-                    _ => points,
-                  };
+                // Every point of the drawn curve: a curve leaving the plot
+                // range is marked where it is cut off at the edge, while
+                // the points beyond the range are not drawn at all (they
+                // would otherwise be pinned to the edge at their own x).
+                Mesh::All => segments.iter().flatten().copied().map(mesh_dot).collect(),
+                Mesh::Full => {
+                  let src: &[(f64, f64)] = opts
+                    .mesh_full_points
+                    .get(series_idx)
+                    .or_else(|| opts.data_points.get(series_idx))
+                    .map(|v| v.as_slice())
+                    .unwrap_or(points);
                   src
                     .iter()
-                    .filter(|p| in_view(p))
-                    .map(|&pos| crate::functions::plot_mesh::MeshDot {
-                      pos,
-                      func: 0,
-                      style: None,
-                    })
+                    .filter(|p| in_plot_range(p))
+                    .copied()
+                    .map(mesh_dot)
                     .collect()
                 }
                 _ => curve_mesh
@@ -9550,6 +9584,7 @@ pub(crate) fn build_plot_source(
         extra_fills: Vec::new(),
         own_y_range: None,
         layer: 0,
+        is_data: false,
         continues_previous: plot_style
           .get(i % plot_style.len().max(1))
           .is_some_and(|s| s.continues_previous),
@@ -10356,6 +10391,7 @@ pub(crate) fn line_legend_plot_source(
           .unwrap_or(PLOT_COLORS[i % PLOT_COLORS.len()]),
         color_expr: None,
         is_scatter: false,
+        is_data: false,
         filling: crate::syntax::SeriesFilling::None,
         fill_color: None,
         fill_opacity: None,
@@ -14765,6 +14801,7 @@ pub(crate) fn histogram_plot_source(
       extra_fills: Vec::new(),
       own_y_range: None,
       layer: 0,
+      is_data: false,
       continues_previous: false,
       color_function: None,
       arrowheads: None,
@@ -16826,12 +16863,15 @@ where
       .map_or(RESOLUTION_SCALE, |t| {
         (t * RESOLUTION_SCALE as f64).round().max(1.0) as u32
       });
+    // An explicit style replaces the default `Opacity[0.3]` outright: one
+    // of only a thickness or dashing draws the stems in the opaque series
+    // color.
     let stem_style = match fill_style {
-      // A style of only a thickness or dashing keeps the default paint.
-      Some(fs) if fs.color.is_some() || fs.opacity.is_some() => {
-        fill_paint(Some(fs), (r, g, b))
+      Some(fs) => {
+        let (fr, fg, fb) = fs.color.unwrap_or((r, g, b));
+        RGBColor(fr, fg, fb).mix(fs.opacity.unwrap_or(1.0))
       }
-      _ => RGBColor(r, g, b).mix(0.3),
+      None => RGBColor(r, g, b).mix(0.3),
     }
     .stroke_width(stem_width);
     // A two-color `{below, above}` style paints the stems of points under
@@ -19391,17 +19431,8 @@ pub(crate) fn apply_common_plot_option(
     "AxesLabel" => {
       let val = evaluate_expr_to_expr(replacement)
         .unwrap_or_else(|_| replacement.clone());
-      if let Expr::List(items) = &val
-        && !items.is_empty()
-      {
-        let x = crate::functions::graphics::axes_label_entry(&items[0])
-          .unwrap_or_default();
-        // `{xlabel}` names the x axis only.
-        let y = items
-          .get(1)
-          .and_then(crate::functions::graphics::axes_label_entry)
-          .unwrap_or_default();
-        plot_opts.axes_label = Some((x, y));
+      if let Some(pair) = crate::functions::graphics::axes_label_pair(&val) {
+        plot_opts.axes_label = Some(pair);
       }
     }
     "PlotStyle" => {
