@@ -51160,6 +51160,23 @@ pub(crate) fn one_line_text_row(expr: &Expr) -> Option<bool> {
       {
         args.iter().all(is_text_atom)
       }
+      // A number shown in a display form (`NumberForm[x, 3]`,
+      // `ScientificForm[x]`) is a number set on the line, its exponent
+      // raised like a script.
+      Expr::FunctionCall { name, args }
+        if matches!(
+          name.as_str(),
+          "NumberForm"
+            | "ScientificForm"
+            | "EngineeringForm"
+            | "AccountingForm"
+            | "PaddedForm"
+            | "PercentForm"
+            | "DecimalForm"
+        ) && !args.is_empty() =>
+      {
+        is_text_atom(&args[0])
+      }
       // A list of text atoms is written out in braces on the same line.
       Expr::List(items) => items.iter().all(is_text_atom),
       // A `Row` of text atoms set among the others (`Row[{n, " = ",

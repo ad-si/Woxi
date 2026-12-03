@@ -2213,6 +2213,31 @@ mod typeset_row_items_in_text_face {
     );
   }
 
+  /// A number in a display form (`NumberForm[x, 3]`, `ScientificForm[x]`)
+  /// among a `Row`'s text keeps the row one line of text: the rows above a
+  /// picture stack at the text line pitch, as with the bare number, instead
+  /// of being set apart like pictures.
+  #[test]
+  fn text_rows_holding_number_forms_stack_like_text_lines() {
+    clear_state();
+    for form in [
+      "NumberForm[5.17, 3]",
+      "NumberForm[6.7*^-6, {4, 3}, ExponentFunction -> (-6 &)]",
+      "ScientificForm[1234.5]",
+      "PaddedForm[12, 4]",
+    ] {
+      let column = |value: &str| {
+        root_height(
+          &interpret(&format!(
+            r#"ExportString[Text@Column[{{Row[{{"pH = ", {value}}}], Row[{{"c = ", {value}, " M"}}], Graphics[Disk[], ImageSize -> 50]}}, Alignment -> Center], "SVG"]"#
+          ))
+          .unwrap(),
+        )
+      };
+      assert_eq!(column(form), column("5.17"), "{form}");
+    }
+  }
+
   /// A `Row` holding a picture is still set apart from its neighbors as
   /// a picture.
   #[test]
