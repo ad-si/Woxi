@@ -4641,7 +4641,7 @@ fn solve_ast_exact_parts(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // exactly. A linear system written as a conjunction (`a == b && c == d`)
   // is re-solved only when the inexact route found nothing at all.
   if let Some(system) = &inexact
-    && (system.listed || solution_count(&result) == 0)
+    && (system.listed() || solution_count(&result) == 0)
   {
     // A linear system is re-solved only when the inexact elimination found
     // nothing; the exact route is costly for large systems. A univariate
@@ -4718,8 +4718,6 @@ fn solution_count(result: &Expr) -> usize {
 struct InexactSystem {
   /// The equations as rationals.
   exact: Expr,
-  /// Given as a list rather than as a conjunction.
-  listed: bool,
   /// Some second derivative of an equation is nonzero.
   nonlinear: bool,
   /// Every equation is a polynomial in the unknowns.
@@ -4733,15 +4731,15 @@ impl InexactSystem {
     let [system, unknowns] = args else {
       return None;
     };
-    let listed = match system {
-      Expr::List(eqs) if eqs.len() >= 2 => true,
-      Expr::FunctionCall { name, .. } if name == "And" => false,
+    match system {
+      Expr::List(eqs) if eqs.len() >= 2 => {}
+      Expr::FunctionCall { name, .. } if name == "And" => {}
       Expr::BinaryOp {
         op: crate::syntax::BinaryOperator::And,
         ..
-      } => false,
+      } => {}
       _ => return None,
-    };
+    }
     if !crate::functions::math_ast::contains_inexact_real(system)
       || has_radical(system)
     {
@@ -4819,11 +4817,15 @@ impl InexactSystem {
     });
     Some(Self {
       exact,
-      listed,
       nonlinear,
       polynomial,
       univariate,
     })
+  }
+
+  /// Given as a list rather than as a conjunction.
+  fn listed(&self) -> bool {
+    matches!(self.exact, Expr::List(_))
   }
 
   fn solve_exact(&self, unknowns: &Expr) -> Result<Expr, InterpreterError> {
