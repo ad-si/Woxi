@@ -44953,6 +44953,9 @@ pub fn combine_layout_svgs(
   };
   if opts.spacings_explicit {
     opts.h_spacing = ems(opts.h_spacing);
+    for gap in opts.h_gaps.iter_mut().flatten() {
+      *gap = ems(*gap);
+    }
     opts.v_spacing = ems(opts.v_spacing);
   } else {
     // `Points` counts printer's points at 96 dpi; the layout works in the
@@ -45082,6 +45085,43 @@ fn parse_spacing_expr(expr: &Expr) -> Option<SpacingSpec> {
   None
 }
 
+/// The per-position list of a `Spacings` direction: `{s1, s2, …}` gives
+/// the gaps in order from position 1 and `{i -> s, …}` names individual
+/// positions. Indexed by position - 1, `None` where the spec is silent.
+fn parse_position_spacing_specs(spec: &Expr) -> Vec<Option<SpacingSpec>> {
+  let Expr::List(items) = spec else {
+    return Vec::new();
+  };
+  let mut out: Vec<Option<SpacingSpec>> = Vec::new();
+  let mut put = |index: usize, v: SpacingSpec| {
+    if out.len() <= index {
+      out.resize(index + 1, None);
+    }
+    out[index] = Some(v);
+  };
+  for (i, item) in items.iter().enumerate() {
+    match item {
+      Expr::Rule {
+        pattern,
+        replacement,
+      } => {
+        if let (Expr::Integer(pos), Some(v)) =
+          (pattern.as_ref(), parse_spacing_expr(replacement))
+          && *pos >= 1
+        {
+          put(*pos as usize - 1, v);
+        }
+      }
+      other => {
+        if let Some(v) = parse_spacing_expr(other) {
+          put(i, v);
+        }
+      }
+    }
+  }
+  out
+}
+
 /// Frame setting for GraphicsRow/Column/Grid.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FrameSetting {
@@ -45103,6 +45143,11 @@ enum FrameSetting {
 #[derive(Clone)]
 struct LayoutOptions {
   h_spacing: SpacingSpec,
+  /// `Spacings -> {{s1, s2, …}, v}`: the horizontal gap at individual
+  /// positions, indexed by position - 1. Position `i` is the gap to the
+  /// left of column `i` (position 1 the margin before the first column);
+  /// `None` wherever the spec says nothing and `h_spacing` applies.
+  h_gaps: Vec<Option<SpacingSpec>>,
   v_spacing: SpacingSpec,
   /// Total width constraint (from ImageSize -> n or ImageSize -> {w, h})
   target_width: Option<f64>,
@@ -45157,6 +45202,9 @@ enum ImageSizeFit {
 fn parse_graphics_layout_options(args: &[Expr]) -> LayoutOptions {
   let mut opts = parse_layout_options(args);
   opts.h_spacing = opts.h_spacing.for_graphics_layout();
+  for gap in opts.h_gaps.iter_mut().flatten() {
+    *gap = gap.for_graphics_layout();
+  }
   opts.v_spacing = opts.v_spacing.for_graphics_layout();
   opts.image_size_fit = ImageSizeFit::Exact;
   // `Dividers -> spec` rules both directions alike; `{columns, rows}` each
@@ -45218,6 +45266,13 @@ fn parse_layout_options(args: &[Expr]) -> LayoutOptions {
             Expr::List(pair) if pair.len() == 2 => {
               if let Some(h) = parse_spacing_expr(&pair[0]) {
                 opts.h_spacing = h;
+              } else if let Expr::List(_) = &pair[0] {
+                opts.h_gaps = parse_position_spacing_specs(&pair[0]);
+                // The gaps between the columns (positions 2, 3, …) stand
+                // for the whole spec wherever one gap is asked for.
+                if let Some(gap) = opts.h_gaps.iter().skip(1).flatten().next() {
+                  opts.h_spacing = *gap;
+                }
               }
               if let Some(v) = parse_spacing_expr(&pair[1]) {
                 opts.v_spacing = v;
@@ -45544,7 +45599,9 @@ fn compute_grid_layout(
   // Cells that overlap are set at one even pitch, every column as wide as
   // the widest cell: a narrow picture between two wide ones must not pull
   // them onto each other.
-  let even_columns = opts.h_spacing.overlaps();
+  // A per-position spec sets each gap after the cell before it, whatever
+  // its neighbors' widths.
+  let even_columns = opts.h_spacing.overlaps() && opts.h_gaps.is_empty();
   let max_nat_row_w = if even_columns {
     let widest = parsed_rows
       .iter()
@@ -45680,19 +45737,31 @@ fn compute_grid_layout(
       }
     }
   }
-  let left_pad = if opts.outer_margin {
-    (h_gap / 2.0).max(0.0)
-  } else {
-    0.0
+  // The gap to the left of column `j` (0-based): a per-position spec
+  // where it names one, the uniform gap otherwise.
+  let gap_before = |j: usize| {
+    opts
+      .h_gaps
+      .get(j)
+      .copied()
+      .flatten()
+      .map_or(h_gap, |gap| gap.to_px(avg_cell_w))
   };
-  let mut col_x: Vec<f64> = col_w
-    .iter()
-    .scan(left_pad, |x, w| {
-      let here = *x;
-      *x += w + h_gap;
-      Some(here)
-    })
-    .collect();
+  let left_pad = match opts.h_gaps.first().copied().flatten() {
+    // An explicit margin before the first column; the cells are never
+    // pushed out of the picture by a negative one.
+    Some(margin) => margin.to_px(avg_cell_w).max(0.0),
+    None if opts.outer_margin => (h_gap / 2.0).max(0.0),
+    None => 0.0,
+  };
+  let mut col_x: Vec<f64> = Vec::with_capacity(col_w.len());
+  for j in 0..col_w.len() {
+    let x = match j {
+      0 => left_pad,
+      _ => col_x[j - 1] + col_w[j - 1] + gap_before(j),
+    };
+    col_x.push(x);
+  }
 
   // Row heights, and the gap between two rows, come first: a cell that
   // spans rows is fitted to the ones it covers.
@@ -46058,6 +46127,7 @@ fn draw_frame_lines(
 fn default_layout_options() -> LayoutOptions {
   LayoutOptions {
     h_spacing: SpacingSpec::default_val(),
+    h_gaps: Vec::new(),
     v_spacing: SpacingSpec::default_val(),
     target_width: None,
     target_height: None,

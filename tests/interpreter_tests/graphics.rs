@@ -47712,6 +47712,59 @@ mod graphics_grid {
     );
   }
 
+  /// `Spacings -> {{s1, s2, …}, v}` sets each horizontal gap on its own:
+  /// position `i` is the gap to the left of column `i`, so `s2` separates
+  /// the first two cells and `s3` the next two. Before, a list was ignored
+  /// and every gap fell back to the default.
+  #[test]
+  fn graphics_row_per_position_spacings() {
+    let svg = export_svg(
+      "GraphicsRow[{Graphics[Disk[], ImageSize -> 100], \
+       Graphics[Disk[], ImageSize -> 100], \
+       Graphics[Disk[], ImageSize -> 200]}, Spacings -> {{0, 10, 40}, 0}]",
+    );
+    let cells = layout_cells(&svg);
+    assert_eq!(cells.len(), 3, "{svg}");
+    let gap = |a: &[f64; 4], b: &[f64; 4]| b[0] - (a[0] + a[2]);
+    let (g1, g2) = (gap(&cells[0], &cells[1]), gap(&cells[1], &cells[2]));
+    assert!(g1 > 0.0 && g2 > 3.0 * g1, "gaps {g1} {g2}: {svg}");
+    assert!((g2 / g1 - 4.0).abs() < 0.25, "gaps {g1} {g2}: {svg}");
+    // A zero margin before the first column.
+    assert!(cells[0][0].abs() < 0.5, "{svg}");
+  }
+
+  /// Negative per-position gaps pull each cell over the one before it,
+  /// keeping every cell at its own width (no even pitch), and a negative
+  /// leading margin never pushes the first cell out of the picture.
+  #[test]
+  fn graphics_row_negative_per_position_spacings_overlap() {
+    let svg = export_svg(
+      "GraphicsRow[{Graphics[Disk[], ImageSize -> 100], \
+       Graphics[Disk[], ImageSize -> 100], \
+       Graphics[Disk[], ImageSize -> 200]}, \
+       Spacings -> {{-150, -120, -50}, 0}]",
+    );
+    let cells = layout_cells(&svg);
+    assert_eq!(cells.len(), 3, "{svg}");
+    assert!(cells[0][0] >= -0.5, "first cell cut off: {svg}");
+    assert!(
+      cells.windows(2).all(|p| p[0][0] + p[0][2] > p[1][0]),
+      "no overlap: {svg}"
+    );
+    assert!(
+      cells.windows(2).all(|p| p[1][0] > p[0][0]),
+      "cells out of order: {svg}"
+    );
+    // The larger first gap overlaps the first two cells more.
+    let overlap = |a: &[f64; 4], b: &[f64; 4]| a[0] + a[2] - b[0];
+    assert!(
+      overlap(&cells[0], &cells[1]) > overlap(&cells[1], &cells[2]),
+      "{svg}"
+    );
+    let (w0, w2) = (cells[0][2], cells[2][2]);
+    assert!((w2 / w0 - 2.0).abs() < 0.05, "widths {w0} {w2}: {svg}");
+  }
+
   /// A negative vertical spacing overlaps the rows of a `GraphicsColumn`.
   #[test]
   fn graphics_column_negative_spacing_overlaps_rows() {

@@ -11029,6 +11029,13 @@ Found by the visual Graphics-Tests comparison; not fixed yet.
   still a fixed gap in points. In such a row WL draws a `Graphics3D` with
   an infinite `ViewPoint` (`{0, -Infinity, 0}`) about as tall as the whole
   `ImageSize` and lets it spill over its cell; Woxi fits it to the cell.
+- A per-position horizontal `Spacings -> {{s1, s2, …}, v}` of a
+  `GraphicsRow` (position `i` the gap left of column `i`) resolves a
+  negative gap as the same share of a 360-point cell as a single negative
+  `Spacings`, scaled to the average cell width. A rendered notebook picture
+  of pictures 130 and 270 points wide suggests WL overlaps them by the full
+  `-s` points instead; a negative leading margin `s1` is ignored, where WL
+  seems to shift the row.
 
 ## Plot ranges and ticks (graphics comparison sweep, 2026-11)
 
