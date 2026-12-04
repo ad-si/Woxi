@@ -39770,6 +39770,41 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     }
 
     #[test]
+    fn array_plot_flat_frame_ticks_put_row_ticks_on_the_left() {
+      // `FrameTicks -> {rowTicks, columnTicks}`: the first tick list labels
+      // the rows on the left edge, the second the columns on the bottom.
+      let label_anchor = |svg: &str, label: &str| -> String {
+        let at = svg
+          .find(&format!(">{label}<"))
+          .unwrap_or_else(|| panic!("missing {label}: {svg}"));
+        let tag = &svg[svg[..at].rfind("<text").unwrap()..at];
+        let anchor = tag.split("text-anchor=\"").nth(1).unwrap();
+        anchor[..anchor.find('"').unwrap()].to_string()
+      };
+      for plot in ["ArrayPlot", "MatrixPlot"] {
+        let svg = export_svg(&format!(
+          r#"{plot}[{{{{1, 2}}, {{3, 4}}, {{5, 6}}}},
+            FrameTicks -> {{{{{{1, "ra"}}, {{2, "rb"}}, {{3, "rc"}}}},
+              {{{{1, "ca"}}, {{2, "cb"}}}}}}]"#
+        ));
+        for row in ["ra", "rb", "rc"] {
+          assert_eq!(label_anchor(&svg, row), "end", "{plot} {row}");
+        }
+        for col in ["ca", "cb"] {
+          assert_eq!(label_anchor(&svg, col), "middle", "{plot} {col}");
+        }
+        // An edge pair in one slot still splits into its two edges.
+        let paired = export_svg(&format!(
+          r#"{plot}[{{{{1, 2}}, {{3, 4}}}},
+            FrameTicks -> {{{{None, {{{{1, "right"}}}}}},
+              {{{{1, "ca"}}, {{2, "cb"}}}}}}]"#
+        ));
+        assert_eq!(label_anchor(&paired, "right"), "start", "{plot}");
+        assert_eq!(label_anchor(&paired, "cb"), "middle", "{plot}");
+      }
+    }
+
+    #[test]
     fn array_plot_automatic_frame_ticks_follow_data_range() {
       let plain =
         export_svg("ArrayPlot[Table[x y, {x, -15, 15, 5}, {y, -15, 15, 5}]]");
