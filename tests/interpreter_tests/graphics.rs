@@ -57519,6 +57519,39 @@ mod manipulate {
     assert_eq!(interpret(&code).unwrap(), "{13, 3, {4, 5}, 8}");
   }
 
+  // A `DynamicModule` whose whole body is one `Dynamic[setup; picture]`
+  // re-runs the setup on every refresh of that `Dynamic`, so the hoisted
+  // body keeps it unguarded (it follows a hidden control such as a
+  // `LocatorPane` point) and is read as a `Dynamic` body. A module whose
+  // setup sits outside its `Dynamic` still runs that setup only once.
+  #[test]
+  fn dynamic_module_with_dynamic_body_keeps_setup_live() {
+    use woxi::functions::graphics::BodyWrapper;
+    clear_state();
+    let expr = interpret_to_expr(
+      "Manipulate[DynamicModule[{q}, Dynamic[q = 2 p[[1]]; \
+       LocatorPane[Dynamic[p], Dynamic[Graphics[Disk[{q, 0}]]]]]], \
+       {{p, {0.2, 0.2}}, {0, 0}, {1, 1}, None}]",
+    )
+    .unwrap();
+    let spec = extract_manipulate_spec(&expr).expect("a Manipulate spec");
+    assert!(
+      spec.body_code.starts_with("q = 2*p[[1]]; "),
+      "{}",
+      spec.body_code
+    );
+    assert_eq!(spec.body_wrapper, BodyWrapper::Dynamic);
+
+    let expr = interpret_to_expr(
+      "Manipulate[DynamicModule[{q}, q = 2 a; Dynamic[q = q + 1; q]], \
+       {a, 1, 2}]",
+    )
+    .unwrap();
+    let spec = extract_manipulate_spec(&expr).expect("a Manipulate spec");
+    assert!(spec.body_code.starts_with("If["), "{}", spec.body_code);
+    assert_eq!(spec.body_wrapper, BodyWrapper::Plain);
+  }
+
   // A list-valued `FrameLabel` labels the edges of the content area: the
   // body's output is set in a `Labeled` frame (bottom and left here), and
   // `RotateLabel -> True` turns the left caption.
