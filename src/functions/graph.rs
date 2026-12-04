@@ -736,6 +736,12 @@ fn graph_render(
   let mut edge_labels: Vec<(Expr, Expr)> = Vec::new();
   let mut edge_weights: Option<Vec<Expr>> = None;
   let mut edge_labels_from_weights = false;
+  // `VertexLabelStyle -> style`: the directives every vertex label is
+  // drawn with. Given twice, the first setting wins, as for any option.
+  let mut vertex_label_style: Option<Vec<Expr>> = None;
+  // `EdgeLabelStyle -> style` / `{edge -> style, …}`: the directives
+  // of every edge label, and of the labels of individual edges.
+  let mut edge_label_style: Option<LabelStyles> = None;
   let mut vertex_labels = false;
   // `VertexLabels -> {v -> label, …}` names the label of individual
   // vertices; a bare spec (`"Name"`, `Placed[…]`) applies to all of them.
@@ -859,6 +865,19 @@ fn graph_render(
               None => vertex_label_default = Some(spec.clone()),
             }
           }
+        }
+        "VertexLabelStyle" if vertex_label_style.is_none() => {
+          vertex_label_style = Some(rule_directives(replacement));
+        }
+        "EdgeLabelStyle" if edge_label_style.is_none() => {
+          let (rules, directives) = split_style_rules(replacement);
+          edge_label_style = Some(LabelStyles {
+            all: directives.iter().flat_map(rule_directives).collect(),
+            rules: rules
+              .into_iter()
+              .map(|(edge, style)| (edge, rule_directives(&style)))
+              .collect(),
+          });
         }
         // `VertexLabeling -> True/False`: `GraphPlot`'s own legacy option
         // (predating `Graph`'s `VertexLabels -> "Name"`) for turning each
@@ -1362,6 +1381,9 @@ fn graph_render(
     // The control point of an edge drawn as a curve, which its label
     // follows.
     let mut curve_ctrl: Option<(f64, f64)> = None;
+    // The far point of a self-loop and the unit vector pointing away from
+    // the vertex there, where the loop's label goes.
+    let mut loop_apex: Option<((f64, f64), (f64, f64))> = None;
 
     if si == di {
       // Self-loop: a circular arc that starts and ends exactly on the
@@ -1412,6 +1434,7 @@ fn graph_render(
           pts.push(place((loop_r * angle.cos(), cy + loop_r * angle.sin())));
         }
       }
+      loop_apex = Some((place((0.0, cy + loop_r)), (away.cos(), away.sin())));
       shape_pts = pts.clone();
       default_pts = pts;
     } else {
@@ -1682,18 +1705,20 @@ fn graph_render(
     // `EdgeLabels -> {edge -> label, …}` (and GraphPlot's `{edge, label}`
     // pairs) set the label at the middle of the edge, unless the edge
     // already carries a `Labeled[…]` one.
+    let named = |idx: petgraph::graph::NodeIndex| {
+      unwrap_vertex_style(&vertices[graph[idx]]).0.clone()
+    };
+    let edge_expr = call(
+      edge_head(edge_ref.weight().directed),
+      vec![named(edge_ref.source()), named(edge_ref.target())],
+    );
+    let label_directives: &[Expr] = edge_label_style
+      .as_ref()
+      .map_or(&[], |styles| styles.for_edge(&edge_expr));
     if edge_data.label.is_none()
-      && si != di
       && !edge_labels.is_empty()
       && !label_drawn_by_shape
     {
-      let named = |idx: petgraph::graph::NodeIndex| {
-        unwrap_vertex_style(&vertices[graph[idx]]).0.clone()
-      };
-      let edge_expr = call(
-        edge_head(edge_ref.weight().directed),
-        vec![named(edge_ref.source()), named(edge_ref.target())],
-      );
       let labels: Vec<&Expr> = edge_labels
         .iter()
         .filter(|(target, _)| same_edge(&edge_expr, target))
@@ -1707,10 +1732,27 @@ fn graph_render(
       *uses += 1;
       if let Some(label) = label
         && edge_labeling
+        && let Some(((ax, ay), (ux, uy))) = loop_apex
+      {
+        // A self-loop carries its label just beyond its far point.
+        let (label, _) = placed_edge_label(label);
+        let styled =
+          styled_label(label.clone(), base_style.is_some(), label_directives);
+        let point = call(
+          "Offset",
+          vec![
+            Expr::List(vec![Expr::Real(2.0 * ux), Expr::Real(2.0 * uy)].into()),
+            Expr::List(vec![Expr::Real(ax), Expr::Real(ay)].into()),
+          ],
+        );
+        primitives.push(label_text(styled, point, Some((-ux, -uy))));
+      } else if let Some(label) = label
+        && edge_labeling
       {
         let (label, place) = placed_edge_label(label);
         let t = place.t;
-        let styled = label_style(label.clone(), base_style.is_some());
+        let styled =
+          styled_label(label.clone(), base_style.is_some(), label_directives);
         // A curved edge carries its label on the curve.
         let (cx, cy) =
           curve_ctrl.unwrap_or((f64::midpoint(x1, x2), f64::midpoint(y1, y2)));
@@ -1726,7 +1768,11 @@ fn graph_render(
     // Edge label
     if let Some(lbl) = &edge_data.label {
       let place = edge_data.label_at;
-      let styled = label_style(Expr::String(lbl.clone()), base_style.is_some());
+      let styled = styled_label(
+        Expr::String(lbl.clone()),
+        base_style.is_some(),
+        label_directives,
+      );
       if si == di {
         let my = y1 + vertex_radius * 2.0 + vertex_radius * 1.8 * 1.5;
         let point = Expr::List(vec![Expr::Real(x1), Expr::Real(my)].into());
@@ -1856,6 +1902,7 @@ fn graph_render(
             y,
             vertex_radius,
             base_style.is_some(),
+            vertex_label_style.as_deref().unwrap_or_default(),
           );
         }
         continue;
@@ -1935,11 +1982,12 @@ fn graph_render(
       // The label keeps the vertex name as an expression (rather than
       // pre-stringifying it) so a structured name like `Subscript[x, 1]`
       // still typesets instead of showing its literal head name.
-      let styled = label_style(label, base_style.is_some());
+      let label_directives = vertex_label_style.as_deref().unwrap_or_default();
+      let styled = styled_label(label, base_style.is_some(), label_directives);
       widest_label =
         widest_label.max(crate::functions::plot_padding::text_width(
           &crate::functions::graphics::graphics_text_content(&styled),
-          10.0,
+          label_font_size(label_directives),
         ));
       // On an explicit `"CircularEmbedding"` an automatically placed label
       // sits outside the circle, in line with its vertex's spoke.
@@ -2480,6 +2528,61 @@ fn label_style(label: Expr, base_styled: bool) -> Expr {
   }
 }
 
+/// The directives of `EdgeLabelStyle`: those of every edge label, and
+/// those of the labels of the edges the rules name.
+#[derive(Clone, Debug, Default)]
+struct LabelStyles {
+  all: Vec<Expr>,
+  rules: Vec<(Expr, Vec<Expr>)>,
+}
+
+impl LabelStyles {
+  /// The directives the label of `edge` is drawn with: an edge a rule
+  /// names takes that rule's style, any other edge the general one.
+  fn for_edge(&self, edge: &Expr) -> &[Expr] {
+    self
+      .rules
+      .iter()
+      .find(|(target, _)| same_edge(edge, target))
+      .map_or(&self.all, |(_, style)| style)
+  }
+}
+
+/// A vertex or edge label in the graph's label style (see
+/// [`label_style`]), with the directives of a `VertexLabelStyle` /
+/// `EdgeLabelStyle` laid over it, so a color or size there wins.
+fn styled_label(label: Expr, base_styled: bool, directives: &[Expr]) -> Expr {
+  if directives.is_empty() {
+    return label_style(label, base_styled);
+  }
+  let mut args = vec![label];
+  if !base_styled {
+    args.push(Expr::Integer(10));
+  }
+  args.extend(directives.iter().cloned());
+  call("Style", args)
+}
+
+/// The font size, in points, a label drawn with `directives` (see
+/// [`styled_label`]) takes: the last size they give, or the label
+/// default of 10 points.
+fn label_font_size(directives: &[Expr]) -> f64 {
+  directives
+    .iter()
+    .rev()
+    .find_map(|d| match d {
+      Expr::Integer(n) => Some(*n as f64),
+      Expr::Real(r) => Some(*r),
+      _ => match crate::evaluator::dispatch::list_operations::as_rule(d) {
+        Some((Expr::Identifier(name), value)) if name == "FontSize" => {
+          crate::functions::math_ast::try_eval_to_f64(value)
+        }
+        _ => None,
+      },
+    })
+    .unwrap_or(10.0)
+}
+
 /// Append the name label drawn above a vertex.
 fn push_vertex_label(
   primitives: &mut Vec<Expr>,
@@ -2488,6 +2591,7 @@ fn push_vertex_label(
   y: f64,
   vertex_radius: f64,
   base_styled: bool,
+  directives: &[Expr],
 ) {
   // Strip any Style wrapper so the label shows the underlying vertex
   // name (e.g. `3`, not `Style[3, Red]`), keeping the name itself as an
@@ -2495,7 +2599,7 @@ fn push_vertex_label(
   // like `Subscript[x, 1]` still typesets instead of showing its
   // literal head name.
   let label_expr = unwrap_vertex_style(vertex).0;
-  let styled = label_style(label_expr.clone(), base_styled);
+  let styled = styled_label(label_expr.clone(), base_styled, directives);
   primitives.push(vertex_label_text(styled, "Automatic", x, y, vertex_radius));
 }
 
@@ -9283,12 +9387,7 @@ fn weighted_adjacency_graph_core(
   for i in 0..n {
     let j_start = if symmetric { i } else { 0 };
     for j in j_start..n {
-      if !symmetric && i == j {
-        continue;
-      }
-      if symmetric && i == j && !is_edge(&rows[i][j]) {
-        continue;
-      }
+      // A finite diagonal entry is a self-loop, directed or not.
       if is_edge(&rows[i][j]) {
         edges.push(call(
           edge_head(!symmetric),
