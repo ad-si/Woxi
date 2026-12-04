@@ -1282,6 +1282,43 @@ mod image_processing {
     assert_eq!(result, "{{0, 1, 1}}");
   }
 
+  // Without a threshold, Binarize picks one by Otsu's cluster method (the
+  // default of FindThreshold), not a fixed 0.5: two bright clusters split
+  // into black and white.
+  #[test]
+  fn binarize_default_threshold_uses_cluster_method() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "ImageData[Binarize[Image[{{150, 160, 170, 240, 250}}, \"Byte\"]]]"
+      )
+      .unwrap(),
+      "{{0, 0, 0, 1, 1}}"
+    );
+    assert_eq!(
+      interpret(
+        "i = Image[{{0.55, 0.6, 0.62, 0.9, 0.95}}]; \
+         Binarize[i] === Binarize[i, Method -> \"Cluster\"]"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  // A color Byte image is thresholded on its byte gray levels.
+  #[test]
+  fn binarize_default_threshold_of_a_color_byte_image() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "ImageData[Binarize[Image[{{{150, 150, 150}, {160, 150, 140}, \
+         {240, 240, 250}, {250, 240, 240}}}, \"Byte\"]]]"
+      )
+      .unwrap(),
+      "{{0, 0, 1, 1}}"
+    );
+  }
+
   #[test]
   fn binarize_custom_threshold() {
     clear_state();

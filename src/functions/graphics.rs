@@ -46341,6 +46341,11 @@ fn with_cell_image_size_shaped(
   size: i128,
   golden_cells: bool,
 ) -> Expr {
+  // An image fills its cell's width like a picture does, whatever
+  // `ImageSize` it was shown at on its own.
+  if let Some(resized) = image_fitted_to_cell(expr, size, None) {
+    return resized;
+  }
   let inner = match expr {
     Expr::Graphics {
       structure: Some(inner),
@@ -46396,9 +46401,47 @@ fn with_cell_image_size_shaped(
   with_default_image_size_shaped(expr, size, golden_cells)
 }
 
+/// An `Image` cell of a layout shown as large as fits a cell `w` wide (and
+/// at most `h` tall), keeping the image's aspect ratio. `None` for anything
+/// that is not an image.
+fn image_fitted_to_cell(expr: &Expr, w: i128, h: Option<i128>) -> Option<Expr> {
+  let Expr::Image {
+    width,
+    height,
+    display_size,
+    ..
+  } = expr
+  else {
+    return None;
+  };
+  let (img_w, img_h) = match display_size {
+    Some((dw, dh)) if *dw > 0 && *dh > 0 => (*dw as f64, *dh as f64),
+    _ => (*width as f64, *height as f64),
+  };
+  if img_w <= 0.0 || img_h <= 0.0 || w <= 0 {
+    return None;
+  }
+  let mut scale = w as f64 / img_w;
+  if let Some(h) = h.filter(|h| *h > 0) {
+    scale = scale.min(h as f64 / img_h);
+  }
+  let size = (
+    ((img_w * scale).round() as u32).max(1),
+    ((img_h * scale).round() as u32).max(1),
+  );
+  let mut resized = expr.clone();
+  if let Expr::Image { display_size, .. } = &mut resized {
+    *display_size = Some(size);
+  }
+  Some(resized)
+}
+
 /// `with_cell_image_size` for a cell that has to fill exactly `w` × `h`
 /// pixels: any `ImageSize` of its own gives way to the layout's.
 fn with_fixed_image_size(expr: &Expr, w: i128, h: i128) -> Expr {
+  if let Some(resized) = image_fitted_to_cell(expr, w, Some(h)) {
+    return resized;
+  }
   let inner = match expr {
     Expr::Graphics {
       structure: Some(inner),
