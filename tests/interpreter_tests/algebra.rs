@@ -3730,6 +3730,32 @@ mod together_integer_denominator_form {
 mod together {
   use super::*;
 
+  // A fraction whose integer content cancels completely is the bare sum,
+  // not a one-argument product `Times[1 + x]`.
+  #[test]
+  fn fully_canceled_content_is_bare_sum() {
+    assert_eq!(interpret("Together[(2 + 2 x)/2]").unwrap(), "1 + x");
+    assert_eq!(interpret("Together[(3 + 3 x)/3]").unwrap(), "1 + x");
+    assert_eq!(interpret("Together[(2 y + 2 x)/2]").unwrap(), "x + y");
+    assert_eq!(interpret("Head[Together[(2 + 2 x)/2]]").unwrap(), "Plus");
+  }
+
+  // Sums that canceled down to polynomials flatten into the result and
+  // their terms combine.
+  #[test]
+  fn canceled_sums_combine() {
+    assert_eq!(
+      interpret("Together[(-2 - 2 x)/2 + (2 + 2 x)/2]").unwrap(),
+      "0"
+    );
+    assert_eq!(interpret("Together[(4 + 2 x)/2 - (2 + x)]").unwrap(), "0");
+    assert_eq!(interpret("Together[(2 + 2 x)/2 + y]").unwrap(), "1 + x + y");
+    assert_eq!(
+      interpret("Together[(6 + 3 x)/3 + 2 y]").unwrap(),
+      "2 + x + 2*y"
+    );
+  }
+
   // A bare integer numerator cancels against the denominator's content.
   #[test]
   fn integer_numerator_cancels_content() {
