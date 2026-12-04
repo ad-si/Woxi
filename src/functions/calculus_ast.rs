@@ -27492,6 +27492,14 @@ fn rational_function_series(f: &Expr, var: &str, order: i128) -> Option<Expr> {
   let x = id_expr(var);
   let together = eval("Together", vec![f.clone()])?;
   let coeffs = |p: Expr| -> Option<Vec<Q>> {
+    // Only a polynomial has its coefficient list: `CoefficientList` files a
+    // non-polynomial part such as `Sqrt[1 + x^2]` under `x^0`.
+    if !matches!(
+      eval("PolynomialQ", vec![p.clone(), x.clone()]),
+      Some(Expr::Identifier(ref t)) if t == "True"
+    ) {
+      return None;
+    }
     let list = eval("CoefficientList", vec![p, x.clone()])?;
     let Expr::List(items) = &list else {
       return None;

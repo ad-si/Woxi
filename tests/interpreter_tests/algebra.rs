@@ -28898,23 +28898,55 @@ mod inverse_trig_imaginary_argument {
 // A non-integer power of a base that depends on the variable is not a
 // polynomial term, even when its nominal degree is an integer: `Sqrt[1 +
 // x^2]` was counted as degree 1 with coefficient 0, so `Series` dropped it.
+// Wolfram's `Coefficient` and `CoefficientList` read such a factor as a
+// coefficient, and file a term that is no polynomial at all under x^0.
 // Regression for issue #3472.
 mod coefficient_list_non_polynomial {
   use super::*;
 
   #[test]
-  fn sqrt_of_polynomial_stays_unevaluated() {
-    for code in [
-      "CoefficientList[Sqrt[1 + x^2], x]",
-      "CoefficientList[1 + Sqrt[1 + x^2], x]",
-      "CoefficientList[Sqrt[x], x]",
-      "CoefficientList[(1 + x^4)^(1/2) + x, x]",
+  fn radical_factors_are_coefficients() {
+    for (code, expected) in [
+      ("CoefficientList[Sqrt[1 + x^2], x]", "{Sqrt[1 + x^2]}"),
+      (
+        "CoefficientList[1 + Sqrt[1 + x^2], x]",
+        "{1 + Sqrt[1 + x^2]}",
+      ),
+      (
+        "CoefficientList[x + Sqrt[1 + x^2], x]",
+        "{Sqrt[1 + x^2], 1}",
+      ),
+      (
+        "CoefficientList[x + (1 + x^4)^(1/2), x]",
+        "{Sqrt[1 + x^4], 1}",
+      ),
+      (
+        "CoefficientList[x^2 + x Sqrt[1 + x], x]",
+        "{0, Sqrt[1 + x], 1}",
+      ),
+      (
+        "CoefficientList[x^2 Sqrt[x^2 + 1] + Sqrt[x^2 + 1], x]",
+        "{Sqrt[1 + x^2], 0, Sqrt[1 + x^2]}",
+      ),
+      (
+        "CoefficientList[x + Sqrt[1 + x^2] y, {x, y}]",
+        "{{0, Sqrt[1 + x^2]}, {1, 0}}",
+      ),
+      ("Coefficient[x Sqrt[1 + x] + x^2, x]", "Sqrt[1 + x]"),
+      ("Coefficient[Sqrt[1 + x], x, 0]", "Sqrt[1 + x]"),
+      ("Coefficient[Sqrt[1 + x^2] x^2 + x, x, 2]", "Sqrt[1 + x^2]"),
+      (
+        "Coefficient[x^2 (1 + x^2)^(-1/2) + x, x, 2]",
+        "1/Sqrt[1 + x^2]",
+      ),
+      // A negative integer power is no coefficient.
+      ("Coefficient[x/(1 + x), x]", "0"),
+      ("Coefficient[x/(1 + x), x, 0]", "0"),
+      // Coefficient keeps x^(1 + y) whole.
+      ("Coefficient[x^(1 + y) + x, x]", "1"),
     ] {
-      let result = interpret(code).unwrap();
-      assert!(
-        result.starts_with("CoefficientList["),
-        "{code} gave {result}"
-      );
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
     }
     // A power of a base free of the variable is a coefficient.
     assert_eq!(
@@ -28942,5 +28974,68 @@ mod coefficient_list_non_polynomial {
         .unwrap(),
       "Sqrt[3] + x + x^2/(2*Sqrt[3]) - x^3 - x^4/(24*Sqrt[3])"
     );
+    assert_eq!(
+      interpret("Normal[Series[Sqrt[1 + x^4]/(1 - x), {x, 0, 5}]]").unwrap(),
+      "1 + x + x^2 + x^3 + (3*x^4)/2 + (3*x^5)/2"
+    );
+  }
+
+  // A term that is no polynomial in the variable belongs to x^0; a pole
+  // there emits CoefficientList::poly, a root of the variable does not.
+  #[test]
+  fn non_polynomial_terms_go_to_power_zero() {
+    for (code, expected, message) in [
+      ("CoefficientList[Sqrt[x], x]", "{Sqrt[x]}", None),
+      ("CoefficientList[x^2 + Sqrt[x], x]", "{Sqrt[x], 0, 1}", None),
+      ("CoefficientList[x + x^(5/2), x]", "{x^(5/2), 1}", None),
+      ("CoefficientList[x + x^y, x]", "{x^y, 1}", None),
+      ("CoefficientList[1 + x^(2 + y), x]", "{1, 0, x^y}", None),
+      (
+        "CoefficientList[1/x + Sqrt[x], x]",
+        "{x^(-1) + Sqrt[x]}",
+        None,
+      ),
+      (
+        "CoefficientList[x + 1/x, x]",
+        "{x^(-1), 1}",
+        Some("x^(-1) + x"),
+      ),
+      ("CoefficientList[1/x^2, x]", "{x^(-2)}", Some("x^(-2)")),
+      (
+        "CoefficientList[x/(1 + x), x]",
+        "{x/(1 + x)}",
+        Some("x/(1 + x)"),
+      ),
+      (
+        "CoefficientList[x^2 + 1/(1 + x), x]",
+        "{(1 + x)^(-1), 0, 1}",
+        Some("x^2 + (1 + x)^(-1)"),
+      ),
+      (
+        "CoefficientList[1/x + y, {x, y}]",
+        "{{x^(-1), 1}}",
+        Some("x^(-1) + y"),
+      ),
+      ("CoefficientList[0, x]", "{}", None),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+      let msgs = woxi::get_captured_messages_raw();
+      let poly: Vec<_> = msgs
+        .iter()
+        .filter(|m| m.contains("CoefficientList::poly"))
+        .collect();
+      match message {
+        None => assert!(poly.is_empty(), "{code}: {poly:?}"),
+        Some(expr) => {
+          let expected =
+            format!("CoefficientList::poly: {expr} is not a polynomial.");
+          assert!(
+            poly.len() == 1 && poly[0].contains(&expected),
+            "{code}: expected {expected:?}, got {msgs:?}"
+          );
+        }
+      }
+    }
   }
 }

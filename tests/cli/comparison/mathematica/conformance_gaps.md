@@ -2278,6 +2278,21 @@ a positive lower bound — `RandomReal[{$MinNumber, x}]` in Demonstration
 
 ## Algebra and calculus
 
+### `CoefficientList` of a pole next to a root of the variable
+
+When `x` itself appears with a fractional exponent, Wolfram reads the
+expression in a root of `x` and substitutes back wrongly in a denominator
+(and suppresses `CoefficientList::poly`). Woxi keeps the term as written:
+
+```sh
+wolframscript -code 'CoefficientList[x/(1 + x) + Sqrt[x], x]'
+# {Sqrt[x] + Sqrt[x]/(1 + Sqrt[x])}
+woxi eval 'CoefficientList[x/(1 + x) + Sqrt[x], x]'
+# {Sqrt[x] + x/(1 + x)}
+```
+
+Not reproduced on purpose: Wolfram's coefficient is not equal to the term.
+
 ### `Simplify[(1 - Cos[9])/9]` picks the other of two equally simple forms
 
 wolframscript gives `(2*Sin[9/2]^2)/9`, Woxi keeps `(1 - Cos[9])/9`; both
