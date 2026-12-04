@@ -6967,11 +6967,51 @@ struct VectorArrowStyle {
   /// `VectorScaling -> Automatic`: the arrow length grows with the
   /// magnitude instead of being the same for every vector.
   scaled_lengths: bool,
+  /// The legacy `VectorScale -> s | {s, aspect, fscale}`: the longest arrow
+  /// is `s` of the plot's longer side, and the others are shorter in
+  /// proportion to their magnitudes (all as long unless `fscale` is
+  /// `None`, which draws every arrow at the full length).
+  vector_scale: Option<VectorScale>,
+  /// The other directives of `VectorStyle` (`Thickness[…]`, `Dashing[…]`,
+  /// …), put on every arrow.
+  directives: Vec<Expr>,
   /// Vectors shorter than this draw no arrow. A sampled function drops
   /// everything below `$MachineEpsilon` (its numerical noise); list data
   /// (`ListVectorPlot`) drops only vectors whose squared norm is zero, so
   /// a `1.*^-16` residue of a real-stepped `Table` still gets its arrow.
   min_magnitude: f64,
+}
+
+/// A numeric `VectorScale` setting of a 2D vector plot.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct VectorScale {
+  /// The length of the longest arrow, as a fraction of the plot's longer
+  /// side.
+  size: f64,
+  /// Whether shorter vectors draw shorter arrows (`fscale` other than
+  /// `None`).
+  by_magnitude: bool,
+}
+
+/// The `VectorScale` option value: `s` or `{s, aspect, fscale}` with a
+/// positive number `s` (an `Automatic` size keeps the default lengths).
+fn parse_vector_scale(value: &Expr) -> Option<VectorScale> {
+  let size_of =
+    |e: &Expr| try_eval_to_f64(e).filter(|s| s.is_finite() && *s > 0.0);
+  match value {
+    Expr::List(items) => {
+      let size = size_of(items.first()?)?;
+      let by_magnitude = !matches!(
+        items.get(2),
+        Some(Expr::Identifier(n)) if n == "None"
+      );
+      Some(VectorScale { size, by_magnitude })
+    }
+    other => Some(VectorScale {
+      size: size_of(other)?,
+      by_magnitude: true,
+    }),
+  }
 }
 
 /// The `VectorColorFunction` of a vector plot.
@@ -6995,9 +7035,15 @@ fn parse_vector_arrow_style(args: &[Expr], start: usize) -> VectorArrowStyle {
     segments: false,
     arrowheads: None,
     scaled_lengths: false,
+    vector_scale: None,
+    directives: Vec::new(),
     min_magnitude: f64::EPSILON,
   };
   let opts = &args[start.min(args.len())..];
+  if let Some(value) = option_rule(opts, "VectorScale") {
+    let value = evaluate_expr_to_expr(value).unwrap_or_else(|_| value.clone());
+    style.vector_scale = parse_vector_scale(&value);
+  }
   if let Some(value) = option_rule(opts, "VectorColorFunction") {
     let value = evaluate_expr_to_expr(value).unwrap_or_else(|_| value.clone());
     style.color_function = match &value {
@@ -7038,13 +7084,39 @@ fn parse_vector_arrow_style(args: &[Expr], start: usize) -> VectorArrowStyle {
           (c.g.clamp(0.0, 1.0) * 255.0).round() as u8,
           (c.b.clamp(0.0, 1.0) * 255.0).round() as u8,
         ));
+      } else if matches!(
+        d,
+        Expr::FunctionCall { name, .. } if matches!(
+          name.as_str(),
+          "Thickness" | "AbsoluteThickness" | "Dashing" | "AbsoluteDashing"
+            | "Dashed" | "Dotted" | "DotDashed" | "Thick" | "Thin"
+            | "Opacity" | "CapForm" | "JoinForm"
+        )
+      ) || matches!(
+        d,
+        Expr::Identifier(name) if matches!(
+          name.as_str(),
+          "Thick" | "Thin" | "Dashed" | "Dotted" | "DotDashed"
+        )
+      ) {
+        style.directives.push(d.clone());
       }
     }
   }
   style
 }
 
-/// `VectorPoints`: how a vector plot places its sample points.
+/// `VectorPoints`: where a vector plot puts its arrows.
+#[derive(Clone, Debug, PartialEq)]
+enum VectorPoints {
+  /// A lattice laid over the plot.
+  Lattice(VectorPointsSpec),
+  /// `{{x1, y1}, {x2, y2}, …}`: exactly these points (in data
+  /// coordinates), with arrows as long as under the default lattice.
+  Explicit(Vec<(f64, f64)>),
+}
+
+/// The lattice of sample points of a vector plot.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum VectorPointsSpec {
   /// `n` (and the named settings): `n` points across the longer side of
@@ -7056,13 +7128,30 @@ enum VectorPointsSpec {
 }
 
 /// The `VectorPoints` option among `args[start..]` (`Automatic` is 16
-/// points, `Coarse` 10, `Fine` 25, as in Wolfram).
-fn parse_vector_points(args: &[Expr], start: usize) -> VectorPointsSpec {
+/// points, `Coarse` 10, `Fine` 25, as in Wolfram; a list of points places
+/// the arrows exactly there).
+fn parse_vector_points(args: &[Expr], start: usize) -> VectorPoints {
   let count = |e: &Expr| -> Option<usize> {
     let n = try_eval_to_f64(&evaluate_expr_to_expr(e).ok()?)?;
     (n >= 1.0).then(|| n.round() as usize)
   };
-  match option_rule(&args[start.min(args.len())..], "VectorPoints") {
+  let point = |e: &Expr| match e {
+    Expr::List(xy) if xy.len() == 2 => {
+      Some((try_eval_to_f64(&xy[0])?, try_eval_to_f64(&xy[1])?))
+    }
+    _ => None,
+  };
+  // The option is held with the plot, so a computed list of points
+  // (`Flatten[Table[…], 1]`) is evaluated here.
+  let value = option_rule(&args[start.min(args.len())..], "VectorPoints")
+    .map(|v| evaluate_expr_to_expr(v).unwrap_or_else(|_| v.clone()));
+  let lattice = match value.as_ref() {
+    Some(Expr::List(items))
+      if !items.is_empty()
+        && items.iter().all(|i| matches!(i, Expr::List(_))) =>
+    {
+      return VectorPoints::Explicit(items.iter().filter_map(point).collect());
+    }
     Some(Expr::Identifier(s)) if s == "Coarse" => VectorPointsSpec::Count(10),
     Some(Expr::Identifier(s)) if s == "Fine" => VectorPointsSpec::Count(25),
     Some(Expr::List(items)) if items.len() == 2 => {
@@ -7073,7 +7162,8 @@ fn parse_vector_points(args: &[Expr], start: usize) -> VectorPointsSpec {
     }
     Some(e) => VectorPointsSpec::Count(count(e).unwrap_or(16)),
     None => VectorPointsSpec::Count(16),
-  }
+  };
+  VectorPoints::Lattice(lattice)
 }
 
 /// Wolfram's sample points of a vector plot whose data rectangle is
@@ -7174,7 +7264,7 @@ fn vector_sample_points(
 /// no part in it.
 fn sample_vector_field(
   field_at: &dyn Fn(f64, f64) -> Option<(f64, f64)>,
-  spec: VectorPointsSpec,
+  points: VectorPoints,
   area: &crate::functions::plot::PlotArea,
   (pad_x, pad_y): (f64, f64),
   ((wx0, wx1), (wy0, wy1)): ((f64, f64), (f64, f64)),
@@ -7191,8 +7281,27 @@ fn sample_vector_field(
     area.plot_w / (1.0 - 2.0 * pad_x),
     area.plot_h / (1.0 - 2.0 * pad_y),
   );
-  let (points, frame_arrow_len) =
-    vector_sample_points(spec, frame_w, frame_h, domain);
+  let (points, frame_arrow_len) = match points {
+    VectorPoints::Lattice(spec) => {
+      vector_sample_points(spec, frame_w, frame_h, domain)
+    }
+    VectorPoints::Explicit(points) => {
+      let (_, len) = vector_sample_points(
+        VectorPointsSpec::Count(16),
+        frame_w,
+        frame_h,
+        domain,
+      );
+      // As fractions of the plot range, keeping those inside it.
+      let inside = |t: f64| (-1e-9..=1.0 + 1e-9).contains(&t);
+      let fractions = points
+        .into_iter()
+        .map(|(x, y)| ((x - wx0) / (wx1 - wx0), (y - wy0) / (wy1 - wy0)))
+        .filter(|&(u, v)| inside(u) && inside(v))
+        .collect();
+      (fractions, len)
+    }
+  };
   // The arrows keep their length relative to the data rectangle.
   let arrow_len =
     frame_arrow_len * area.plot_w.max(area.plot_h) / frame_w.max(frame_h);
@@ -7305,13 +7414,40 @@ fn vector_arrow_primitives(
     } else {
       arrow_len
     };
-    let half = len / 2.0 / screen;
-    let (dx, dy) = (sx * half / px_per_x, sy * half / px_per_y);
+    let (dx, dy) = if let Some(scale) = style.vector_scale {
+      // `VectorScale -> s`: the vector itself in data coordinates, the
+      // longest one `s` of the plot range's longer side and the others in
+      // proportion to their magnitudes.
+      let full =
+        scale.size * (area.x_max - area.x_min).max(area.y_max - area.y_min);
+      let largest = ranges[4].1;
+      let data_len = if scale.by_magnitude && largest > 0.0 {
+        full * mag / largest
+      } else {
+        full
+      };
+      let half = data_len / 2.0 / vx.hypot(vy);
+      (vx * half, vy * half)
+    } else {
+      let half = len / 2.0 / screen;
+      (sx * half / px_per_x, sy * half / px_per_y)
+    };
+    // The drawn length in pixels, which sizes the default arrowhead.
+    let len = 2.0 * (dx * px_per_x).hypot(dy * px_per_y);
     let ends = Expr::List(vec![pt(x - dx, y - dy), pt(x + dx, y + dy)].into());
     let color = if matches!(style.color_function, VectorColoring::Default) {
       crate::functions::plot::vector_gradient_expr(rescale(v.4, ranges[4]))
     } else {
       rgb_color(color_of(v))
+    };
+    // `VectorStyle`'s line directives (thickness, dashing, …) go with the
+    // color onto each arrow.
+    let color = if style.directives.is_empty() {
+      color
+    } else {
+      let mut directives = style.directives.clone();
+      directives.push(color);
+      call("Directive", directives)
     };
     primitives.push(if style.segments {
       Expr::List(vec![color, call1("Line", ends)].into())
