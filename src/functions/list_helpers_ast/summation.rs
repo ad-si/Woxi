@@ -569,6 +569,10 @@ fn coeff_to_ratio(e: &Expr) -> Option<(i128, i128)> {
 /// leading entry nonzero), or None when `poly` is not a polynomial with
 /// rational coefficients.
 fn integer_coefficient_list(poly: &Expr, var_name: &str) -> Option<Vec<i128>> {
+  // Not a probe of CoefficientList, which complains about a non-polynomial.
+  if !crate::functions::polynomial_ast::is_polynomial(poly, var_name) {
+    return None;
+  }
   let list = crate::evaluator::evaluate_expr_to_expr(&call(
     "CoefficientList",
     vec![poly.clone(), id_expr(var_name)],
@@ -1935,6 +1939,11 @@ fn regularized_infinite_sum(
     },
     _ => return Ok(None),
   };
+  // A non-polynomial (`1/n`) has no regularized value here; CoefficientList
+  // would complain about it.
+  if !crate::functions::polynomial_ast::is_polynomial(&polynomial, var) {
+    return Ok(None);
+  }
   let coefficients =
     crate::functions::polynomial_ast::coefficient_list_ast(&[
       polynomial,
@@ -4329,7 +4338,12 @@ fn tr_coeff_list(
   var_name: &str,
   op: &str,
 ) -> Option<Vec<(i128, i128)>> {
-  let part = call1(op, body.clone());
+  let part =
+    crate::evaluator::evaluate_expr_to_expr(&call1(op, body.clone())).ok()?;
+  // Not a probe of CoefficientList, which complains about a non-polynomial.
+  if !crate::functions::polynomial_ast::is_polynomial(&part, var_name) {
+    return None;
+  }
   let cl = call("CoefficientList", vec![part, id_expr(var_name)]);
   let evaled = crate::evaluator::evaluate_expr_to_expr(&cl).ok()?;
   let Expr::List(items) = &evaled else {

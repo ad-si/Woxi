@@ -2454,7 +2454,7 @@ fn extract_rational_coeff(term: &Expr) -> Option<(i128, i128)> {
 /// lex-order comparison key for the content-sign rule.
 type LexKey = std::collections::BTreeMap<String, (Expr, f64)>;
 
-fn term_lex_exponents(term: &Expr) -> LexKey {
+fn term_lex_exponents(term: &Expr, basis: &[i128]) -> LexKey {
   let inner = match term {
     Expr::UnaryOp {
       op: UnaryOperator::Minus,
@@ -2500,11 +2500,111 @@ fn term_lex_exponents(term: &Expr) -> LexKey {
       &base,
       Expr::Integer(_) | Expr::BigInteger(_) | Expr::Real(_)
     ) || matches!(&base, Expr::FunctionCall { name, args } if name == "Rational" && args.len() == 2);
-    if !is_numeric {
+    // A radical of a number (`Sqrt[2]`, `2^(1/3)`) ranks like a variable:
+    // FactorTerms[-2 + 4 Sqrt[2]] is 2*(-1 + 2*Sqrt[2]), and of two radicals
+    // of 2 the higher root exponent leads. An integer radicand counts as
+    // its factorization over the coprime `basis` (`Sqrt[6]` as
+    // `Sqrt[2] Sqrt[3]` next to `Sqrt[3]`).
+    if !is_numeric || e.fract() != 0.0 {
+      if let Expr::Integer(n) = &base
+        && *n > 1
+        && let Some(parts) = factor_over_basis(*n, basis)
+      {
+        for (b, k) in parts {
+          let b = Expr::Integer(b);
+          exps.entry(expr_to_string(&b)).or_insert((b, 0.0)).1 += e * k as f64;
+        }
+        continue;
+      }
       exps.entry(expr_to_string(&base)).or_insert((base, 0.0)).1 += e;
     }
   }
   exps
+}
+
+/// The positive integer radicands of numeric radicals (`6` for `Sqrt[6]`,
+/// `3` for `3^(1/3)`) among the factors of `terms`.
+fn radicands(terms: &[Expr]) -> Vec<i128> {
+  let mut out = Vec::new();
+  for term in terms {
+    let inner = match term {
+      Expr::UnaryOp {
+        op: UnaryOperator::Minus,
+        operand,
+      } => operand.as_ref(),
+      other => other,
+    };
+    for f in collect_multiplicative_factors(inner) {
+      let (base, exp) = match &f {
+        Expr::BinaryOp {
+          op: BinaryOperator::Power,
+          left,
+          right,
+        } => (left.as_ref(), right.as_ref()),
+        Expr::FunctionCall { name, args }
+          if name == "Power" && args.len() == 2 =>
+        {
+          (&args[0], &args[1])
+        }
+        _ => continue,
+      };
+      if let Expr::Integer(n) = base
+        && *n > 1
+        && matches!(exp, Expr::FunctionCall { name, .. } if name == "Rational")
+        && !out.contains(n)
+      {
+        out.push(*n);
+      }
+    }
+  }
+  out
+}
+
+/// A gcd-free basis of `radicands`, ordered as wolframscript ranks the
+/// radicals for the content sign: elements that are radicands themselves
+/// first, then the ones only found as common factors, each ascending.
+/// FactorTerms[2 Sqrt[3] - 4 Sqrt[6]] leads with Sqrt[6] (Sqrt[3]
+/// Sqrt[2]), while of Sqrt[3] and Sqrt[10] (coprime) Sqrt[3] leads.
+fn radicand_basis(radicands: &[i128]) -> Vec<i128> {
+  let mut basis: Vec<i128> = radicands.to_vec();
+  'refine: loop {
+    for i in 0..basis.len() {
+      for j in i + 1..basis.len() {
+        let g = gcd_i128(basis[i], basis[j]);
+        if g > 1 {
+          let (a, b) = (basis[i] / g, basis[j] / g);
+          basis.remove(j);
+          basis.remove(i);
+          for v in [a, b, g] {
+            if v > 1 && !basis.contains(&v) {
+              basis.push(v);
+            }
+          }
+          continue 'refine;
+        }
+      }
+    }
+    break;
+  }
+  basis.sort_by_key(|b| (!radicands.contains(b), *b));
+  basis
+}
+
+/// `n` as a product of powers of the `basis` elements; `None` when it does
+/// not factor completely over them.
+fn factor_over_basis(mut n: i128, basis: &[i128]) -> Option<Vec<(i128, u32)>> {
+  let mut parts = Vec::new();
+  for &b in basis {
+    let mut k = 0;
+    while n % b == 0 {
+      n /= b;
+      k += 1;
+    }
+    if k > 0 {
+      parts.push((b, k));
+    }
+  }
+  (n == 1).then_some(parts)
 }
 
 /// Lexicographic order on exponent maps: variables compare in canonical
@@ -2572,13 +2672,20 @@ fn rational_content_with_priority(
   // Factor[2*x^2 - 3*x*y^2] → x*(2*x - 3*y^2) because the x-major lex
   // leading term is +2x^2, even though -3*x*y^2 has the higher total
   // degree (wolframscript-verified; differential fuzzer follow-up case).
+  let basis = radicand_basis(&radicands(terms));
+  let priority: Vec<String> = priority
+    .iter()
+    .cloned()
+    .chain(basis.iter().map(std::string::ToString::to_string))
+    .collect();
+  let priority = priority.as_slice();
   let mut best_key: Option<LexKey> = None;
   let mut sign: i128 = 1;
   for (term, (n, _)) in terms.iter().zip(coeffs.iter()) {
     if *n == 0 {
       continue;
     }
-    let key = term_lex_exponents(term);
+    let key = term_lex_exponents(term, &basis);
     let better = match &best_key {
       None => true,
       Some(best) => lex_exponents_greater(&key, best, priority),
@@ -2620,7 +2727,8 @@ pub(super) fn divide_terms_by(
       for f in &var_factors[1..] {
         product = times2(product, f.clone());
       }
-      Some(product)
+      // In canonical factor order: Sqrt[2]*x, not x*Sqrt[2].
+      Some(crate::evaluator::evaluate_expr_to_expr(&product).unwrap_or(product))
     };
 
     // Constants stay signed Integers (not UnaryOp Minus around a positive

@@ -1762,6 +1762,34 @@ The antiderivative `ArcCoth[Sin[x]]` steps by `-I Pi` at `x = 0`, and Woxi
 takes that step out, so the value is right; wolframscript then rewrites
 `ArcCoth[y] + I Pi/2` (for `0 < y < 1`) as `ArcTanh[y]`, which Woxi does not.
 
+### A divergent integral of `Abs[u]` is sometimes `Infinity`
+
+```sh
+wolframscript -code 'Integrate[1/Abs[x], {x, -1, 1}]'      # Infinity
+wolframscript -code 'Integrate[Abs[x]^(-2), {x, -1, 1}]'   # Integrate::idiv, unevaluated
+woxi eval 'Integrate[1/Abs[x], {x, -1, 1}]'                # Integrate::idiv, unevaluated
+```
+
+Woxi splits the range where the argument of `Abs` changes sign and leaves
+the integral unevaluated when a piece diverges. wolframscript returns
+`Infinity` for some positive divergent integrands (`Abs[x]^(-1)`,
+`Abs[x]^(-3/2)`, `1/Abs[x - 1]`, `Abs[x] + 1` over the reals) but not for
+others (`Abs[x]^(-2)`, `Abs[x]^(-2) - 1`, `x^2 Abs[x]` over the reals), and
+the rule that tells them apart is not decoded.
+
+### The content sign of a sum mixing radicals and symbols
+
+```sh
+wolframscript -code 'FactorTerms[2 Sqrt[3] - 4 Sqrt[2] x]'   # 2*(Sqrt[3] - 2*Sqrt[2]*x)
+woxi eval 'FactorTerms[2 Sqrt[3] - 4 Sqrt[2] x]'             # -2*(-Sqrt[3] + 2*Sqrt[2]*x)
+```
+
+The content takes the sign of a leading term. Woxi ranks numeric radicals
+ahead of symbols and among themselves over a coprime basis of their
+radicands, which matches wolframscript on numeric sums and on
+`FactorTerms[-2 Sqrt[2] + 4 x]`, but here wolframscript lets `Sqrt[3]` lead
+`Sqrt[2] x`, although `Sqrt[2]` leads `Sqrt[3]` in `2 Sqrt[2] - 4 Sqrt[3]`.
+
 ### `x*(a*x)^n` orders its factors the other way round
 
 ```sh

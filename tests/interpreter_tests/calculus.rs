@@ -1012,6 +1012,90 @@ mod definite_integrals {
     );
   }
 
+  // Any integrand holding Abs of a linear argument: the range splits where
+  // the argument changes sign and Abs[u] becomes u or -u on each piece.
+  #[test]
+  fn abs_linear_inside_an_integrand() {
+    for (code, expected) in [
+      ("Integrate[Abs[x]^(-9/10), {x, -1, 1}]", "20"),
+      ("Integrate[Abs[x]^(-1/2), {x, 0, 1}]", "2"),
+      ("Integrate[Sqrt[Abs[x]], {x, -1, 1}]", "4/3"),
+      ("Integrate[Abs[x]^3, {x, -1, 2}]", "17/4"),
+      ("Integrate[1/Sqrt[Abs[x - 1/2]], {x, 0, 1}]", "2*Sqrt[2]"),
+      ("Integrate[x^2 Abs[x - 1], {x, 0, 2}]", "3/2"),
+      ("Integrate[Abs[x] Exp[x], {x, -1, 1}]", "(2*(-1 + E))/E"),
+      (
+        "Integrate[Abs[x] Exp[2 x], {x, -1, 1}]",
+        "(-3 + 2*E^2 + E^4)/(4*E^2)",
+      ),
+      (
+        "Integrate[Abs[x]/(1 + x^2), {x, -1, 2}]",
+        "(Log[2] + Log[5])/2",
+      ),
+      (
+        "Integrate[Abs[x] Sqrt[1 + x^2], {x, -1, 1}]",
+        "(2*(-1 + 2*Sqrt[2]))/3",
+      ),
+      ("Integrate[Abs[x - 1] Exp[x], {x, 0, 3}]", "-2 + 2*E + E^3"),
+      ("Integrate[Abs[2 x - 1], {x, 1, 0}]", "-1/2"),
+      ("Integrate[Abs[x] Exp[-x], {x, -1, Infinity}]", "2"),
+      ("Integrate[RealAbs[x]^(-1/2), {x, -1, 1}]", "4"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // A divergent piece is reported once, over the whole range.
+  #[test]
+  fn abs_linear_divergent_piece() {
+    for (code, range) in [
+      ("Integrate[x/Abs[x]^3, {x, -1, 1}]", "{-1, 1}"),
+      ("Integrate[x/Abs[x]^3, {x, 1, -1}]", "{1, -1}"),
+      (
+        "Integrate[x^2 Abs[x], {x, -Infinity, Infinity}]",
+        "{-Infinity, Infinity}",
+      ),
+    ] {
+      clear_state();
+      let result = interpret_with_stdout(code).unwrap();
+      assert!(result.result.starts_with("Integrate["), "{code}");
+      assert_eq!(result.warnings.len(), 1, "{code}");
+      assert!(result.warnings[0].contains("Integrate::idiv"), "{code}");
+      assert!(
+        result.warnings[0].contains(&format!("does not converge on {range}.")),
+        "{code}"
+      );
+    }
+  }
+
+  // wolframscript stays silent on a divergent piece of a Piecewise.
+  #[test]
+  fn piecewise_divergent_piece_is_silent() {
+    for code in [
+      "Integrate[Piecewise[{{1/x^2, x < 0}}, x], {x, -1, 1}]",
+      "Integrate[Piecewise[{{1/x, x < 0}}, 1], {x, -1, 1}]",
+    ] {
+      clear_state();
+      let result = interpret_with_stdout(code).unwrap();
+      assert!(result.result.starts_with("Integrate[Piecewise"), "{code}");
+      assert!(result.warnings.is_empty(), "{code}");
+    }
+  }
+
+  // The pieces of a split Piecewise come back over a common denominator.
+  #[test]
+  fn split_piecewise_sum_is_combined() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "Integrate[Piecewise[{{-x Exp[x], x < 0}}, x Exp[x]], {x, -1, 1}]"
+      )
+      .unwrap(),
+      "(2*(-1 + E))/E"
+    );
+  }
+
   #[test]
   fn log_sin_over_half_period() {
     // Euler: ∫_0^{π/2} Log[Sin[x]] dx = -(π Log[2])/2
@@ -1585,6 +1669,45 @@ mod definite_integrals {
 /// `integrate_interior_singularity`).
 mod definite_integral_singular_points {
   use super::*;
+
+  #[test]
+  fn slowly_converging_antiderivative_at_a_bound() {
+    // Regression (#3544): an antiderivative like 7 x^(1/7) or -1/Log[x]
+    // converges too slowly at 0 for the numeric extrapolation, which left
+    // these convergent integrals unevaluated.
+    for (code, expected) in [
+      ("Integrate[x^(-5/6), {x, 0, 1}]", "6"),
+      ("Integrate[x^(-6/7), {x, 0, 1}]", "7"),
+      ("Integrate[x^(-9/10), {x, 0, 1}]", "10"),
+      ("Integrate[x^(-99/100), {x, 0, 1}]", "100"),
+      ("Integrate[(1 - x)^(-6/7), {x, 0, 1}]", "7"),
+      ("Integrate[x^(-8/9) + x, {x, 0, 1}]", "19/2"),
+      ("Integrate[1/(x*Log[x]^2), {x, 0, 1/2}]", "Log[2]^(-1)"),
+      ("Integrate[1/(x*Log[x]^2), {x, 1/2, 0}]", "-Log[2]^(-1)"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn slowly_converging_antiderivative_inside_the_range() {
+    clear_state();
+    assert_eq!(
+      interpret("Integrate[x^(-6/7), {x, -1, 1}]").unwrap(),
+      "7 - 7*(-1)^(1/7)"
+    );
+  }
+
+  #[test]
+  fn slowly_diverging_antiderivative_still_diverges() {
+    clear_state();
+    let result =
+      interpret_with_stdout("Integrate[1/(x*Log[x]), {x, 0, 1/2}]").unwrap();
+    assert_eq!(result.result, "Integrate[1/(x*Log[x]), {x, 0, 1/2}]");
+    assert_eq!(result.warnings.len(), 1);
+    assert!(result.warnings[0].contains("Integrate::idiv"));
+  }
 
   #[test]
   fn idiv_lays_out_its_arguments_in_2d() {

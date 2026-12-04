@@ -13649,6 +13649,9 @@ fn sqrt_radicand(mag: &Expr, _var: &str) -> Option<Expr> {
 /// CoefficientList[P, var] as a vector of exact coefficient expressions
 /// (ascending degree), or None if `P` isn't a polynomial in `var`.
 fn poly_coefflist(p: &Expr, var: &str) -> Option<Vec<Expr>> {
+  if !crate::functions::polynomial_ast::is_polynomial(p, var) {
+    return None;
+  }
   let cl = call("CoefficientList", vec![p.clone(), id_expr(var)]);
   let evaled = crate::evaluator::evaluate_expr_to_expr(&cl).ok()?;
   match &evaled {
@@ -14627,12 +14630,56 @@ fn var_switch_conditions<'a>(e: &'a Expr, var: &str) -> Option<Vec<&'a Expr>> {
   conds.iter().any(|c| contains_var(c, var)).then_some(conds)
 }
 
-/// Whether a `Piecewise` or `If` switching in `var` occurs in `e`.
+/// The argument of `e` when it is `Abs[u]` or `RealAbs[u]` with `u` linear
+/// in `var` and vanishing at a real number, together with that zero: a
+/// switch between `-u` and `u`.
+fn linear_abs_switch<'a>(
+  e: &'a Expr,
+  var: &str,
+) -> Option<(&'a Expr, f64, Expr)> {
+  let Expr::FunctionCall { name, args } = e else {
+    return None;
+  };
+  if !matches!(name.as_str(), "Abs" | "RealAbs") || args.len() != 1 {
+    return None;
+  }
+  let u = &args[0];
+  if !contains_var(u, var) {
+    return None;
+  }
+  let slope = crate::evaluator::evaluate_expr_to_expr(&simplify(
+    differentiate(u, var).ok()?,
+  ))
+  .ok()?;
+  if contains_var(&slope, var) {
+    return None;
+  }
+  let at_zero = crate::syntax::substitute_variable(u, var, &Expr::Integer(0));
+  let root = crate::evaluator::evaluate_expr_to_expr(&times2(
+    Expr::Integer(-1),
+    div2(at_zero, slope),
+  ))
+  .ok()?;
+  let x = crate::functions::math_ast::try_eval_to_f64(&root)?;
+  x.is_finite().then_some((u, x, root))
+}
+
+/// Whether a `Piecewise` or `If` switching in `var`, or an `Abs` of an
+/// argument linear in `var`, occurs in `e`.
 fn has_var_switch(e: &Expr, var: &str) -> bool {
-  var_switch_conditions(e, var).is_some()
+  linear_abs_switch(e, var).is_some()
+    || has_piecewise_switch(e, var)
     || crate::syntax::expr_children(e)
       .into_iter()
       .any(|c| has_var_switch(c, var))
+}
+
+/// Whether a `Piecewise` or `If` switching in `var` occurs in `e`.
+fn has_piecewise_switch(e: &Expr, var: &str) -> bool {
+  var_switch_conditions(e, var).is_some()
+    || crate::syntax::expr_children(e)
+      .into_iter()
+      .any(|c| has_piecewise_switch(c, var))
 }
 
 /// Collect the exact points where the `var` conditions of every
@@ -14699,6 +14746,9 @@ fn collect_switch_points(
   {
     return false;
   }
+  if let Some((_, x, root)) = linear_abs_switch(e, var) {
+    out.push((x, root));
+  }
   crate::syntax::expr_children(e)
     .into_iter()
     .all(|c| collect_switch_points(c, var, out))
@@ -14740,6 +14790,22 @@ fn select_active_branches(e: &Expr, var: &str, at: &Expr) -> Option<Expr> {
     let default = args.get(1).cloned().unwrap_or(Expr::Integer(0));
     return select_active_branches(&default, var, at);
   }
+  // `Abs[u]` is `u` where `u > 0` and `-u` where `u < 0`.
+  if let Some((u, _, _)) = linear_abs_switch(e, var) {
+    let inner = select_active_branches(u, var, at)?;
+    let value = crate::evaluator::evaluate_expr_to_expr(
+      &crate::syntax::substitute_variable(&inner, var, at),
+    )
+    .ok()?;
+    let v = crate::functions::math_ast::try_eval_to_f64(&value)?;
+    return Some(if v > 0.0 {
+      inner
+    } else if v < 0.0 {
+      times2(Expr::Integer(-1), inner)
+    } else {
+      return None;
+    });
+  }
   let failed = std::cell::Cell::new(false);
   let rebuilt = crate::syntax::map_children(e, &|c| {
     select_active_branches(c, var, at).unwrap_or_else(|| {
@@ -14751,16 +14817,44 @@ fn select_active_branches(e: &Expr, var: &str, at: &Expr) -> Option<Expr> {
 }
 
 /// Definite integral over real numeric bounds of an integrand holding
-/// `Piecewise`/`If` switches in `var`: split the range at every switching
-/// point, integrate the branch active on each sub-interval, and add up.
+/// `Piecewise`/`If` switches in `var` or `Abs` of arguments linear in `var`:
+/// split the range at every switching point, integrate the branch active on
+/// each sub-interval, and add up.
 /// `None` when the bounds are not numeric, a switching point cannot be
-/// read off, or a branch does not integrate.
+/// read off, or a branch does not integrate. When a branch diverges, the
+/// integral is reported over the whole range and left unevaluated.
 fn try_split_piecewise_definite_integral(
   integrand: &Expr,
   var: &str,
   lo: &Expr,
   hi: &Expr,
 ) -> Option<Expr> {
+  if let Some(value) = split_switch_definite_integral(integrand, var, lo, hi)? {
+    Some(value)
+  } else {
+    // wolframscript reports a divergent integral of `Abs` this way, but
+    // stays silent on one of a `Piecewise`.
+    if !has_piecewise_switch(integrand, var) {
+      crate::functions::integrate_singular::emit_idiv(integrand, lo, hi);
+    }
+    Some(call(
+      "Integrate",
+      vec![
+        integrand.clone(),
+        Expr::List(vec![id_expr(var), lo.clone(), hi.clone()].into()),
+      ],
+    ))
+  }
+}
+
+/// The split integral of [`try_split_piecewise_definite_integral`];
+/// `Some(None)` when a piece diverges.
+fn split_switch_definite_integral(
+  integrand: &Expr,
+  var: &str,
+  lo: &Expr,
+  hi: &Expr,
+) -> Option<Option<Expr>> {
   if !has_var_switch(integrand, var) {
     return None;
   }
@@ -14770,12 +14864,14 @@ fn try_split_piecewise_definite_integral(
     return None;
   }
   if lo_f > hi_f {
-    let swapped =
-      try_split_piecewise_definite_integral(integrand, var, hi, lo)?;
+    let Some(swapped) = split_switch_definite_integral(integrand, var, hi, lo)?
+    else {
+      return Some(None);
+    };
     let negated = neg1(swapped);
-    return Some(
+    return Some(Some(
       crate::evaluator::evaluate_expr_to_expr(&negated).unwrap_or(negated),
-    );
+    ));
   }
   let mut points = Vec::new();
   if !collect_switch_points(integrand, var, &mut points) {
@@ -14797,18 +14893,39 @@ fn try_split_piecewise_definite_integral(
       (false, false) => 0.0,
     };
     let branch = select_active_branches(integrand, var, &Expr::Real(probe))?;
-    let sub = integrate_ast(&[
-      branch,
-      Expr::List(vec![id_expr(var), a.clone(), b.clone()].into()),
-    ])
-    .ok()?;
+    // `Abs[x]^(-1)` becomes `(-x)^(-1)`: evaluate it to `-1/x`.
+    let branch = crate::evaluator::evaluate_expr_to_expr(&branch).ok()?;
+    // A piece that does not integrate is reported, if at all, over the whole
+    // range by the caller, never over the sub-interval.
+    let snapshot = crate::snapshot_warnings();
+    crate::push_quiet();
+    let sub = crate::evaluator::evaluate_expr_to_expr(&call(
+      "Integrate",
+      vec![
+        branch,
+        Expr::List(vec![id_expr(var), a.clone(), b.clone()].into()),
+      ],
+    ));
+    // A quieted message joins `$MessageList` until the block ends.
+    let diverged = crate::snapshot_warnings()
+      .message_list()
+      .get(snapshot.message_list().len()..)
+      .is_some_and(|new| new.iter().any(|m| m == "Integrate::idiv"));
+    crate::pop_quiet();
+    crate::restore_warnings(snapshot);
+    let sub = sub.ok()?;
     if expr_mentions_head(&sub, "Integrate") {
-      return None;
+      return diverged.then_some(None);
     }
     terms.push(sub);
   }
-  let sum = plus(terms);
-  Some(crate::evaluator::evaluate_expr_to_expr(&sum).unwrap_or(sum))
+  // wolframscript brings the pieces over a common denominator:
+  // `(2*(-1 + E))/E`, not `2 - 2/E`.
+  let sum = crate::evaluator::evaluate_expr_to_expr(&plus(terms)).ok()?;
+  Some(Some(
+    crate::functions::polynomial_ast::together_ast(std::slice::from_ref(&sum))
+      .unwrap_or(sum),
+  ))
 }
 
 /// Every lower and every upper bound a Piecewise condition puts on `var`,

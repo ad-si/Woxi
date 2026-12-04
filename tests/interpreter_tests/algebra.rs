@@ -15128,6 +15128,115 @@ mod solve_always {
 mod factor_terms {
   use super::*;
 
+  // A radical of a number ranks like a variable for the content's sign.
+  #[test]
+  fn numeric_radical_leads_the_sign() {
+    for (code, expected) in [
+      ("FactorTerms[-2 + 4 Sqrt[2]]", "2*(-1 + 2*Sqrt[2])"),
+      ("FactorTerms[2 - 4 Sqrt[2]]", "-2*(-1 + 2*Sqrt[2])"),
+      (
+        "FactorTerms[-2 + 4 Sqrt[2] - 6 Sqrt[3]]",
+        "2*(-1 + 2*Sqrt[2] - 3*Sqrt[3])",
+      ),
+      ("FactorTerms[-2 + 4 2^(1/3)]", "2*(-1 + 2*2^(1/3))"),
+      (
+        "FactorTerms[-4 Sqrt[2] + 6 2^(1/3)]",
+        "-2*(-3*2^(1/3) + 2*Sqrt[2])",
+      ),
+      (
+        "FactorTerms[-4 Sqrt[2] + 6 Sqrt[3]]",
+        "-2*(2*Sqrt[2] - 3*Sqrt[3])",
+      ),
+      ("Together[-2/3 + (4*Sqrt[2])/3]", "(2*(-1 + 2*Sqrt[2]))/3"),
+      ("Together[-4/3 + (2*Sqrt[2])/3]", "(2*(-2 + Sqrt[2]))/3"),
+      (
+        "FactorTerms[2 Sqrt[3] - 4 3^(1/3)]",
+        "2*(-2*3^(1/3) + Sqrt[3])",
+      ),
+      (
+        "FactorTerms[2 Sqrt[3] - 4 2^(1/3)]",
+        "-2*(2*2^(1/3) - Sqrt[3])",
+      ),
+      ("FactorTerms[-2 Sqrt[2] + 4 x]", "-2*(Sqrt[2] - 2*x)"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // Radicands sharing a factor rank over their coprime basis: Sqrt[6] is
+  // Sqrt[2] Sqrt[3], and a basis element that is itself a radicand comes
+  // first. Coprime radicands rank by value.
+  #[test]
+  fn radicands_rank_over_their_coprime_basis() {
+    for (code, expected) in [
+      (
+        "FactorTerms[2 Sqrt[3] - 4 Sqrt[6]]",
+        "-2*(-Sqrt[3] + 2*Sqrt[6])",
+      ),
+      (
+        "FactorTerms[2 Sqrt[2] - 4 Sqrt[6]]",
+        "-2*(-Sqrt[2] + 2*Sqrt[6])",
+      ),
+      (
+        "FactorTerms[6 Sqrt[3] - 2 Sqrt[21]]",
+        "-2*(-3*Sqrt[3] + Sqrt[21])",
+      ),
+      (
+        "FactorTerms[2 Sqrt[3] - 4 Sqrt[10]]",
+        "2*(Sqrt[3] - 2*Sqrt[10])",
+      ),
+      (
+        "FactorTerms[2 Sqrt[21] - 4 Sqrt[2]]",
+        "-2*(2*Sqrt[2] - Sqrt[21])",
+      ),
+      (
+        "FactorTerms[2 Sqrt[6] - 4 Sqrt[10]]",
+        "2*(Sqrt[6] - 2*Sqrt[10])",
+      ),
+      (
+        "FactorTerms[2 Sqrt[15] - 4 Sqrt[10]]",
+        "-2*(2*Sqrt[10] - Sqrt[15])",
+      ),
+      (
+        "FactorTerms[2 Sqrt[3] - 4 Sqrt[6] + 6 Sqrt[2]]",
+        "-2*(-3*Sqrt[2] - Sqrt[3] + 2*Sqrt[6])",
+      ),
+      (
+        "FactorTerms[2 6^(1/3) - 4 Sqrt[3]]",
+        "-2*(2*Sqrt[3] - 6^(1/3))",
+      ),
+      (
+        "FactorTerms[2 6^(1/3) - 4 3^(1/3)]",
+        "2*(-2*3^(1/3) + 6^(1/3))",
+      ),
+      (
+        "FactorTerms[2 Sqrt[6] - 4 2^(1/3)]",
+        "2*(-2*2^(1/3) + Sqrt[6])",
+      ),
+      ("FactorTerms[28 - 12 Sqrt[5]]", "-4*(-7 + 3*Sqrt[5])"),
+      (
+        "Together[Sqrt[12] - 2*Sqrt[7/3]]",
+        "(-2*(-3*Sqrt[3] + Sqrt[21]))/3",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // The divided terms are canonical products.
+  #[test]
+  fn primitive_terms_are_canonical_products() {
+    assert_eq!(
+      interpret("FactorTerms[2 Sqrt[2] x - 4 x^2]").unwrap(),
+      "2*(Sqrt[2]*x - 2*x^2)"
+    );
+    assert_eq!(
+      interpret("FactorTerms[2 Sqrt[2] x - 4 x^2] === 2*(Sqrt[2]*x - 2*x^2)")
+        .unwrap(),
+      "True"
+    );
+  }
+
   #[test]
   fn basic_integer_gcd() {
     assert_eq!(
