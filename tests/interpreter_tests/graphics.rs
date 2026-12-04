@@ -12952,12 +12952,13 @@ mod plot3d {
       .unwrap();
       assert_eq!(lone_colors, "{}");
       // Drawn inside a `Graphics3D`, the side facing away from the viewer
-      // (here the outside of the cylinder) takes the back color.
+      // (here the outside of the cylinder) takes the back color. The
+      // surface keeps the plot's own lights, so they are set on the plot.
       let svg = export_svg(
         "Graphics3D[ParametricPlot3D[{Cos[u], v, Sin[u]}, {u, 0, 2 Pi}, \
          {v, 0, 1}, PlotPoints -> 6, Mesh -> None, \
-         PlotStyle -> FaceForm[Yellow, Brown]][[1]], \
-         Lighting -> {{\"Ambient\", White}}, ViewPoint -> {0, -5, 0}]",
+         PlotStyle -> FaceForm[Yellow, Brown], \
+         Lighting -> {{\"Ambient\", White}}][[1]], ViewPoint -> {0, -5, 0}]",
       );
       assert!(svg.contains("fill=\"rgb(153,102,51)\""), "{svg}");
     }
@@ -82049,6 +82050,37 @@ mod default_lighting {
         "231,207,169"
       ) > 0
     );
+  }
+
+  #[test]
+  fn plot_style_surface_keeps_its_lights_under_an_outer_lighting() {
+    // Regression: a `PlotStyle`/`ContourStyle` color carried no lights of
+    // its own, so `Show[plot, Lighting -> …]` relit the surface with the
+    // outer lights. WL keeps the plot's lights on the surface (the lights
+    // reach only the other primitives), as it does for theme colors.
+    let white_ambient = "Lighting -> {{\"Ambient\", White}}";
+    let plot = "Plot3D[0, {x, 0, 1}, {y, 0, 1}, Mesh -> None, \
+                PlotStyle -> LightBlue]";
+    let shown = format!("Show[{plot}, {white_ambient}]");
+    assert!(fills(&shown, "231,207,169") > 0);
+    assert_eq!(fills(&shown, "222,240,255"), 0);
+    // The plot's own `Lighting` option still lights the surface.
+    let lit = format!(
+      "Plot3D[0, {{x, 0, 1}}, {{y, 0, 1}}, Mesh -> None, \
+       PlotStyle -> LightBlue, {white_ambient}]"
+    );
+    assert!(fills(&lit, "222,240,255") > 0);
+    // Same for an extracted `ContourPlot3D` sheet.
+    let contour = "ContourPlot3D[z, {x, 0, 1}, {y, 0, 1}, {z, -1, 1}, \
+                   Contours -> {0}, Mesh -> None, ContourStyle -> Orange]";
+    let shown = format!("Show[{contour}, {white_ambient}]");
+    assert_eq!(fills(&shown, "255,128,0"), 0);
+    let form = interpret(&format!(
+      "ToString[InputForm[Cases[{contour}, HoldPattern[Lighting -> _], \
+       Infinity]]]"
+    ))
+    .unwrap();
+    assert!(form.contains("RGBColor[0.4, 0.2, 0.2]"), "{form}");
   }
 }
 
