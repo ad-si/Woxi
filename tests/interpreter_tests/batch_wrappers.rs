@@ -3180,6 +3180,39 @@ mod batch_unevaluated_wrappers_2 {
       "-Graphics-"
     );
   }
+  /// Regression: `AngularGauge` ignored `GaugeLabels`. WL writes the
+  /// label across the dial below the hub, and `"Value"` shows the value.
+  #[test]
+  fn angular_gauge_draws_gauge_labels() {
+    let svg = |code: &str| {
+      interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap()
+    };
+    let labeled =
+      svg("AngularGauge[3, {0, 10}, GaugeLabels -> \"Half Production Time\"]");
+    assert!(
+      labeled.contains(">Half Production Time</text>"),
+      "{labeled}"
+    );
+    let value = svg("AngularGauge[7.25, {0, 10}, GaugeLabels -> \"Value\"]");
+    assert!(value.contains(">7.25</text>"), "{value}");
+    let none = svg("AngularGauge[7.25, {0, 10}, GaugeLabels -> None]");
+    assert!(!none.contains(">7.25</text>"), "{none}");
+    // The label sits below the hub, at the center of the dial's width.
+    let placed =
+      svg("AngularGauge[3, {0, 10}, GaugeLabels -> Placed[\"lbl\", Top]]");
+    let y_of = |s: &str| -> f64 {
+      let tag = s.split(">lbl</text>").next().unwrap();
+      let tag = &tag[tag.rfind("<text").unwrap()..];
+      tag
+        .split("y=\"")
+        .nth(1)
+        .and_then(|v| v.split('"').next())
+        .and_then(|v| v.parse().ok())
+        .unwrap()
+    };
+    let below = svg("AngularGauge[3, {0, 10}, GaugeLabels -> \"lbl\"]");
+    assert!(y_of(&placed) < y_of(&below), "{placed}\n{below}");
+  }
   #[test]
   fn clock_gauge_styles_face_frame_and_hands() {
     let svg = |code: &str| {

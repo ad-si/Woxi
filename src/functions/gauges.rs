@@ -408,7 +408,23 @@ pub fn angular_gauge_ast(
       pt(s, c)
     ));
   }
+  if let Some((label, side)) = gauge_label(args, &values) {
+    parts.push(dial_label_text(&label, side));
+  }
   Ok(Some(graphics(&parts.join(", "), args, false, GRAY_25)?))
+}
+
+/// The `Text` primitive of a dial's `GaugeLabels`: across the face just
+/// below the hub (the default), or above it, or beside it for
+/// `Placed[label, Left | Right]`.
+fn dial_label_text(label: &str, side: LabelSide) -> String {
+  let (x, y) = match side {
+    LabelSide::Top => (0.0, 0.45),
+    LabelSide::Left => (-0.45, 0.0),
+    LabelSide::Right => (0.45, 0.0),
+    LabelSide::Bottom | LabelSide::Center => (0.0, -0.45),
+  };
+  format!("Style[Text[{label}, {}], {GRAY_25}, {DIAL_FONT}]", pt(x, y))
 }
 
 /// The time of day of a `ClockGauge` argument as `(h, m, s)`.

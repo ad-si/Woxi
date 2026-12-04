@@ -37259,9 +37259,26 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
         let above = ((rhi - dhi) / span).max(0.0);
         (lo - below * uspan, hi + above * uspan)
       };
+      // On a log axis the plot padded its range in `Log` space, so the
+      // fractions are measured — and applied — there: padded linearly, a
+      // range starting near 0 would reach below it, where `Log` is not
+      // defined.
+      let pad_axis =
+        |u: (f64, f64), d: (f64, f64), r: (f64, f64), on: bool, log: bool| {
+          if !log {
+            return pad(u, d, r, on);
+          }
+          let ln = |(lo, hi): (f64, f64)| (lo.ln(), hi.ln());
+          let (lo, hi) = pad(ln(u), ln(d), ln(r), on);
+          if lo.is_finite() && hi.is_finite() {
+            (lo.exp(), hi.exp())
+          } else {
+            u
+          }
+        };
       (
-        pad(ux, px, ps.x_range, x_all),
-        pad(uy, py, ps.y_range, y_all),
+        pad_axis(ux, px, ps.x_range, x_all, ps.log_x),
+        pad_axis(uy, py, ps.y_range, y_all, ps.log_y),
       )
     });
     let ((x_min, x_max), (y_min, y_max)) = padded_all_range

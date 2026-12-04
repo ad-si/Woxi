@@ -10430,6 +10430,10 @@ The linear gauges' `GaugeMarkers -> "BarMarker"` (parallel bars from the
 start of the scale, one strip per value) and `GaugeLabels` placement (a
 text beside the scale, `Placed[label, side]` picking the side) approximate
 WL's look rather than reproduce its geometry.
+`AngularGauge` draws its `GaugeLabels` across the dial below the hub, but
+ignores `ScaleOrigin`: WL turns the scale for it (`ScaleOrigin -> Left`
+starts the scale at the right and runs it clockwise around the whole
+dial), while Woxi always sweeps 300° clockwise from the lower left.
 `GraphPlot` and `LayeredGraphPlot` coordinates come from WL's
 spring-electrical and layered layouts and are **not reproducible** point
 for point.
