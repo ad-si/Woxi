@@ -1625,13 +1625,12 @@ fn total_derivative_to_derivative(expr: &Expr) -> Expr {
 /// common idiom, needs `eq1` looked up). So evaluate the whole argument
 /// list normally except the domain spec's own iterator variable name(s)
 /// (one per positional domain argument, for the PDE form's two): the
-/// symbol is temporarily removed from scope — the same
-/// take/restore-symbol-values pair `Block` itself uses, applied directly
-/// rather than through a nested `Block[…]` call (which, evaluated through
-/// the ordinary interpreter, doesn't shadow an *already*-`Block`-bound
-/// outer value of the same name the way re-entering it directly does) —
-/// so it evaluates to itself rather than the caller's current value,
-/// exactly like `Table`/`Do`'s own iterator.
+/// symbol's own value is temporarily taken away, applied directly rather
+/// than through a nested `Block[…]` call (which, evaluated through the
+/// ordinary interpreter, doesn't shadow an *already*-`Block`-bound outer
+/// value of the same name the way re-entering it directly does) — so it
+/// evaluates to itself rather than the caller's current value, exactly
+/// like `Table`/`Do`'s own iterator.
 fn evaluate_ndsolve_args(args: &[Expr]) -> Result<Vec<Expr>, InterpreterError> {
   let n_pos = args
     .iter()
@@ -1655,16 +1654,20 @@ fn evaluate_ndsolve_args(args: &[Expr]) -> Result<Vec<Expr>, InterpreterError> {
       .map(crate::evaluator::evaluate_expr_to_expr)
       .collect();
   }
+  // Only the variable's own value is hidden: its down- and sub-values stay,
+  // so a coefficient defined with the variable as its head
+  // (`t[i_, j_][t_] := …`, evaluated as `t[1, 2][t]`) still resolves, as
+  // it does in Wolfram, whose NDSolve evaluates its arguments normally.
   let saved: Vec<_> = iter_names
     .iter()
-    .map(|n| crate::evaluator::symbol_values::take_symbol_values(n))
+    .map(|n| crate::evaluator::symbol_values::take_own_value(n))
     .collect();
   let result: Result<Vec<Expr>, InterpreterError> = args
     .iter()
     .map(crate::evaluator::evaluate_expr_to_expr)
     .collect();
-  for s in saved {
-    crate::evaluator::symbol_values::restore_symbol_values(s);
+  for (name, value) in iter_names.iter().zip(saved) {
+    crate::evaluator::symbol_values::restore_own_value(name, value);
   }
   result
 }

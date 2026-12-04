@@ -12372,6 +12372,42 @@ mod ndsolve {
   }
 
   #[test]
+  fn ndsolve_keeps_sub_values_of_its_independent_variable() {
+    // Regression: keeping the independent variable symbolic while the
+    // equations evaluated took away *all* of its definitions, so a
+    // coefficient defined with that symbol as its head
+    // (`t[i_, j_][t_] := …`, used as `t[1, 2][t]`) stayed unevaluated and
+    // NDSolve returned unevaluated. Only its own value is hidden now.
+    // y' = (1 + 2) t from y(0) = 0 gives y = 3 t^2 / 2, so y(2) = 6.
+    let result = interpret(
+      "t[i_, j_][t_] := (i + j) t; \
+       sol = First[NDSolve[{y'[t] == t[1, 2][t], y[0] == 0}, y, {t, 0, 2}]]; \
+       y[2] /. sol",
+    )
+    .unwrap();
+    let val: f64 = result.parse().expect("should be a number");
+    assert!((val - 6.0).abs() < 1e-6, "Expected 6.0, got {val}");
+  }
+
+  #[test]
+  fn ndsolve_dae_with_coefficients_headed_by_its_variable() {
+    // An index-1 DAE whose algebraic unknown enters through a coefficient
+    // defined with the independent variable as its head:
+    // x' = -c x with c[t] = 2/T[t] and T[t] == 2 gives x = E^-t.
+    let result = interpret(
+      "t[n_][t_] := n/T[t]; \
+       sol = First[NDSolve[{x'[t] == -t[2][t] x[t], T[t] - 2 == 0, \
+       x[0] == 1}, {x, T}, {t, 0, 1}]]; x[1] /. sol",
+    )
+    .unwrap();
+    let val: f64 = result.parse().expect("should be a number");
+    assert!(
+      (val - (-1.0f64).exp()).abs() < 1e-5,
+      "Expected E^-1, got {val}"
+    );
+  }
+
+  #[test]
   fn blow_up_before_domain_end_returns_a_truncated_interpolating_function() {
     // Regression: a solution that diverges to infinity partway through the
     // requested domain (y' = y^2, y(0) = 1 has the closed form
