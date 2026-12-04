@@ -2081,11 +2081,10 @@ pub fn binarize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("Binarize", args));
   }
 
-  // The 1-arg form uses an automatic threshold (approximated here as 0.5
-  // with the legacy >= compare so existing snapshots still pass;
-  // wolframscript uses Otsu's method).
+  // Without an explicit threshold or `Method`, the threshold is chosen
+  // automatically by Otsu's cluster variance maximization, exactly like
+  // `Method -> "Cluster"`.
   enum Threshold<'a> {
-    Default,
     Single(f64),
     Range(f64, f64),
     Function(&'a Expr),
@@ -2106,8 +2105,14 @@ pub fn binarize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     _ => None,
   });
-  let mut threshold = match positional.first() {
-    None => Threshold::Default,
+  let threshold = match positional.first() {
+    None => match method {
+      None => Threshold::Method(BinarizeMethod::Cluster),
+      Some(m) => match BinarizeMethod::parse(m) {
+        Some(m) => Threshold::Method(m),
+        None => return Ok(unevaluated("Binarize", args)),
+      },
+    },
     Some(Expr::List(items)) if items.len() == 2 => {
       Threshold::Range(expr_to_f64(&items[0])?, expr_to_f64(&items[1])?)
     }
@@ -2116,48 +2121,72 @@ pub fn binarize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     Some(t) => Threshold::Single(expr_to_f64(t)?),
   };
-  if let (Threshold::Default, Some(m)) = (&threshold, method) {
-    match BinarizeMethod::parse(m) {
-      Some(m) => threshold = Threshold::Method(m),
-      None => return Ok(unevaluated("Binarize", args)),
-    }
-  }
-
   match &args[0] {
     Expr::Image {
       width,
       height,
       channels,
       data,
+      image_type,
       ..
     } => {
       let ch = *channels as usize;
       let w = *width as usize;
       let h = *height as usize;
 
+      // An integer image converts to a grayscale image of the same type:
+      // the luminance is weighted on the raw channel levels and rounded to
+      // the nearest level.
+      let max_level = match image_type {
+        ImageType::Byte => Some(255.0),
+        ImageType::Bit16 => Some(65535.0),
+        _ => None,
+      };
       // If color, convert to grayscale first for comparison, output is 1-channel
       let lums: Vec<f64> = (0..w * h)
         .map(|i| {
           if ch == 1 {
-            data[i]
-          } else {
-            let base = i * ch;
-            // Luminance: 0.299*R + 0.587*G + 0.114*B
-            0.299 * data[base] + 0.587 * data[base + 1] + 0.114 * data[base + 2]
+            return data[i];
+          }
+          let base = i * ch;
+          // Luminance: 0.299*R + 0.587*G + 0.114*B
+          let luminance =
+            |r: f64, g: f64, b: f64| 0.299 * r + 0.587 * g + 0.114 * b;
+          let [r, g, b] = [data[base], data[base + 1], data[base + 2]];
+          match max_level {
+            Some(m) => {
+              let level = |v: f64| (v * m).round();
+              luminance(level(r), level(g), level(b)).round() / m
+            }
+            None => luminance(r, g, b),
           }
         })
         .collect();
       let method_threshold = match &threshold {
+        // The cluster method is FindThreshold's default, which bins an
+        // integer image on its raw levels.
+        Threshold::Method(BinarizeMethod::Cluster) => {
+          crate::functions::math_ast::try_eval_to_f64(&find_threshold_value(
+            data,
+            ch,
+            *image_type,
+          ))
+          .unwrap_or(1.0)
+        }
         Threshold::Method(m) => m.threshold(&lums),
         _ => 0.5,
       };
       let mut new_data = Vec::with_capacity(w * h);
       for (i, &lum) in lums.iter().enumerate() {
         let bit = match &threshold {
-          Threshold::Default => lum >= 0.5,
           Threshold::Single(t) => lum > *t,
           Threshold::Range(t1, t2) => lum >= *t1 && lum <= *t2,
-          Threshold::Method(_) => lum > method_threshold,
+          // Compare an integer image on its raw levels so a threshold
+          // computed as `k * (1/255)` and a level `k/255` stay equal.
+          Threshold::Method(_) => match max_level {
+            Some(m) => (lum * m).round() > (method_threshold * m).round(),
+            None => lum > method_threshold,
+          },
           Threshold::Function(f) => {
             // The function sees the pixel value: a number for a
             // single-channel image, otherwise the color channels.

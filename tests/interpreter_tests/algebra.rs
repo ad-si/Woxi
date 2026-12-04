@@ -3730,6 +3730,32 @@ mod together_integer_denominator_form {
 mod together {
   use super::*;
 
+  // A fraction whose integer content cancels completely is the bare sum,
+  // not a one-argument product `Times[1 + x]`.
+  #[test]
+  fn fully_canceled_content_is_bare_sum() {
+    assert_eq!(interpret("Together[(2 + 2 x)/2]").unwrap(), "1 + x");
+    assert_eq!(interpret("Together[(3 + 3 x)/3]").unwrap(), "1 + x");
+    assert_eq!(interpret("Together[(2 y + 2 x)/2]").unwrap(), "x + y");
+    assert_eq!(interpret("Head[Together[(2 + 2 x)/2]]").unwrap(), "Plus");
+  }
+
+  // Sums that canceled down to polynomials flatten into the result and
+  // their terms combine.
+  #[test]
+  fn canceled_sums_combine() {
+    assert_eq!(
+      interpret("Together[(-2 - 2 x)/2 + (2 + 2 x)/2]").unwrap(),
+      "0"
+    );
+    assert_eq!(interpret("Together[(4 + 2 x)/2 - (2 + x)]").unwrap(), "0");
+    assert_eq!(interpret("Together[(2 + 2 x)/2 + y]").unwrap(), "1 + x + y");
+    assert_eq!(
+      interpret("Together[(6 + 3 x)/3 + 2 y]").unwrap(),
+      "2 + x + 2*y"
+    );
+  }
+
   // A bare integer numerator cancels against the denominator's content.
   #[test]
   fn integer_numerator_cancels_content() {
@@ -15127,6 +15153,115 @@ mod solve_always {
 
 mod factor_terms {
   use super::*;
+
+  // A radical of a number ranks like a variable for the content's sign.
+  #[test]
+  fn numeric_radical_leads_the_sign() {
+    for (code, expected) in [
+      ("FactorTerms[-2 + 4 Sqrt[2]]", "2*(-1 + 2*Sqrt[2])"),
+      ("FactorTerms[2 - 4 Sqrt[2]]", "-2*(-1 + 2*Sqrt[2])"),
+      (
+        "FactorTerms[-2 + 4 Sqrt[2] - 6 Sqrt[3]]",
+        "2*(-1 + 2*Sqrt[2] - 3*Sqrt[3])",
+      ),
+      ("FactorTerms[-2 + 4 2^(1/3)]", "2*(-1 + 2*2^(1/3))"),
+      (
+        "FactorTerms[-4 Sqrt[2] + 6 2^(1/3)]",
+        "-2*(-3*2^(1/3) + 2*Sqrt[2])",
+      ),
+      (
+        "FactorTerms[-4 Sqrt[2] + 6 Sqrt[3]]",
+        "-2*(2*Sqrt[2] - 3*Sqrt[3])",
+      ),
+      ("Together[-2/3 + (4*Sqrt[2])/3]", "(2*(-1 + 2*Sqrt[2]))/3"),
+      ("Together[-4/3 + (2*Sqrt[2])/3]", "(2*(-2 + Sqrt[2]))/3"),
+      (
+        "FactorTerms[2 Sqrt[3] - 4 3^(1/3)]",
+        "2*(-2*3^(1/3) + Sqrt[3])",
+      ),
+      (
+        "FactorTerms[2 Sqrt[3] - 4 2^(1/3)]",
+        "-2*(2*2^(1/3) - Sqrt[3])",
+      ),
+      ("FactorTerms[-2 Sqrt[2] + 4 x]", "-2*(Sqrt[2] - 2*x)"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // Radicands sharing a factor rank over their coprime basis: Sqrt[6] is
+  // Sqrt[2] Sqrt[3], and a basis element that is itself a radicand comes
+  // first. Coprime radicands rank by value.
+  #[test]
+  fn radicands_rank_over_their_coprime_basis() {
+    for (code, expected) in [
+      (
+        "FactorTerms[2 Sqrt[3] - 4 Sqrt[6]]",
+        "-2*(-Sqrt[3] + 2*Sqrt[6])",
+      ),
+      (
+        "FactorTerms[2 Sqrt[2] - 4 Sqrt[6]]",
+        "-2*(-Sqrt[2] + 2*Sqrt[6])",
+      ),
+      (
+        "FactorTerms[6 Sqrt[3] - 2 Sqrt[21]]",
+        "-2*(-3*Sqrt[3] + Sqrt[21])",
+      ),
+      (
+        "FactorTerms[2 Sqrt[3] - 4 Sqrt[10]]",
+        "2*(Sqrt[3] - 2*Sqrt[10])",
+      ),
+      (
+        "FactorTerms[2 Sqrt[21] - 4 Sqrt[2]]",
+        "-2*(2*Sqrt[2] - Sqrt[21])",
+      ),
+      (
+        "FactorTerms[2 Sqrt[6] - 4 Sqrt[10]]",
+        "2*(Sqrt[6] - 2*Sqrt[10])",
+      ),
+      (
+        "FactorTerms[2 Sqrt[15] - 4 Sqrt[10]]",
+        "-2*(2*Sqrt[10] - Sqrt[15])",
+      ),
+      (
+        "FactorTerms[2 Sqrt[3] - 4 Sqrt[6] + 6 Sqrt[2]]",
+        "-2*(-3*Sqrt[2] - Sqrt[3] + 2*Sqrt[6])",
+      ),
+      (
+        "FactorTerms[2 6^(1/3) - 4 Sqrt[3]]",
+        "-2*(2*Sqrt[3] - 6^(1/3))",
+      ),
+      (
+        "FactorTerms[2 6^(1/3) - 4 3^(1/3)]",
+        "2*(-2*3^(1/3) + 6^(1/3))",
+      ),
+      (
+        "FactorTerms[2 Sqrt[6] - 4 2^(1/3)]",
+        "2*(-2*2^(1/3) + Sqrt[6])",
+      ),
+      ("FactorTerms[28 - 12 Sqrt[5]]", "-4*(-7 + 3*Sqrt[5])"),
+      (
+        "Together[Sqrt[12] - 2*Sqrt[7/3]]",
+        "(-2*(-3*Sqrt[3] + Sqrt[21]))/3",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // The divided terms are canonical products.
+  #[test]
+  fn primitive_terms_are_canonical_products() {
+    assert_eq!(
+      interpret("FactorTerms[2 Sqrt[2] x - 4 x^2]").unwrap(),
+      "2*(Sqrt[2]*x - 2*x^2)"
+    );
+    assert_eq!(
+      interpret("FactorTerms[2 Sqrt[2] x - 4 x^2] === 2*(Sqrt[2]*x - 2*x^2)")
+        .unwrap(),
+      "True"
+    );
+  }
 
   #[test]
   fn basic_integer_gcd() {
@@ -28898,23 +29033,55 @@ mod inverse_trig_imaginary_argument {
 // A non-integer power of a base that depends on the variable is not a
 // polynomial term, even when its nominal degree is an integer: `Sqrt[1 +
 // x^2]` was counted as degree 1 with coefficient 0, so `Series` dropped it.
+// Wolfram's `Coefficient` and `CoefficientList` read such a factor as a
+// coefficient, and file a term that is no polynomial at all under x^0.
 // Regression for issue #3472.
 mod coefficient_list_non_polynomial {
   use super::*;
 
   #[test]
-  fn sqrt_of_polynomial_stays_unevaluated() {
-    for code in [
-      "CoefficientList[Sqrt[1 + x^2], x]",
-      "CoefficientList[1 + Sqrt[1 + x^2], x]",
-      "CoefficientList[Sqrt[x], x]",
-      "CoefficientList[(1 + x^4)^(1/2) + x, x]",
+  fn radical_factors_are_coefficients() {
+    for (code, expected) in [
+      ("CoefficientList[Sqrt[1 + x^2], x]", "{Sqrt[1 + x^2]}"),
+      (
+        "CoefficientList[1 + Sqrt[1 + x^2], x]",
+        "{1 + Sqrt[1 + x^2]}",
+      ),
+      (
+        "CoefficientList[x + Sqrt[1 + x^2], x]",
+        "{Sqrt[1 + x^2], 1}",
+      ),
+      (
+        "CoefficientList[x + (1 + x^4)^(1/2), x]",
+        "{Sqrt[1 + x^4], 1}",
+      ),
+      (
+        "CoefficientList[x^2 + x Sqrt[1 + x], x]",
+        "{0, Sqrt[1 + x], 1}",
+      ),
+      (
+        "CoefficientList[x^2 Sqrt[x^2 + 1] + Sqrt[x^2 + 1], x]",
+        "{Sqrt[1 + x^2], 0, Sqrt[1 + x^2]}",
+      ),
+      (
+        "CoefficientList[x + Sqrt[1 + x^2] y, {x, y}]",
+        "{{0, Sqrt[1 + x^2]}, {1, 0}}",
+      ),
+      ("Coefficient[x Sqrt[1 + x] + x^2, x]", "Sqrt[1 + x]"),
+      ("Coefficient[Sqrt[1 + x], x, 0]", "Sqrt[1 + x]"),
+      ("Coefficient[Sqrt[1 + x^2] x^2 + x, x, 2]", "Sqrt[1 + x^2]"),
+      (
+        "Coefficient[x^2 (1 + x^2)^(-1/2) + x, x, 2]",
+        "1/Sqrt[1 + x^2]",
+      ),
+      // A negative integer power is no coefficient.
+      ("Coefficient[x/(1 + x), x]", "0"),
+      ("Coefficient[x/(1 + x), x, 0]", "0"),
+      // Coefficient keeps x^(1 + y) whole.
+      ("Coefficient[x^(1 + y) + x, x]", "1"),
     ] {
-      let result = interpret(code).unwrap();
-      assert!(
-        result.starts_with("CoefficientList["),
-        "{code} gave {result}"
-      );
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
     }
     // A power of a base free of the variable is a coefficient.
     assert_eq!(
@@ -28942,5 +29109,68 @@ mod coefficient_list_non_polynomial {
         .unwrap(),
       "Sqrt[3] + x + x^2/(2*Sqrt[3]) - x^3 - x^4/(24*Sqrt[3])"
     );
+    assert_eq!(
+      interpret("Normal[Series[Sqrt[1 + x^4]/(1 - x), {x, 0, 5}]]").unwrap(),
+      "1 + x + x^2 + x^3 + (3*x^4)/2 + (3*x^5)/2"
+    );
+  }
+
+  // A term that is no polynomial in the variable belongs to x^0; a pole
+  // there emits CoefficientList::poly, a root of the variable does not.
+  #[test]
+  fn non_polynomial_terms_go_to_power_zero() {
+    for (code, expected, message) in [
+      ("CoefficientList[Sqrt[x], x]", "{Sqrt[x]}", None),
+      ("CoefficientList[x^2 + Sqrt[x], x]", "{Sqrt[x], 0, 1}", None),
+      ("CoefficientList[x + x^(5/2), x]", "{x^(5/2), 1}", None),
+      ("CoefficientList[x + x^y, x]", "{x^y, 1}", None),
+      ("CoefficientList[1 + x^(2 + y), x]", "{1, 0, x^y}", None),
+      (
+        "CoefficientList[1/x + Sqrt[x], x]",
+        "{x^(-1) + Sqrt[x]}",
+        None,
+      ),
+      (
+        "CoefficientList[x + 1/x, x]",
+        "{x^(-1), 1}",
+        Some("x^(-1) + x"),
+      ),
+      ("CoefficientList[1/x^2, x]", "{x^(-2)}", Some("x^(-2)")),
+      (
+        "CoefficientList[x/(1 + x), x]",
+        "{x/(1 + x)}",
+        Some("x/(1 + x)"),
+      ),
+      (
+        "CoefficientList[x^2 + 1/(1 + x), x]",
+        "{(1 + x)^(-1), 0, 1}",
+        Some("x^2 + (1 + x)^(-1)"),
+      ),
+      (
+        "CoefficientList[1/x + y, {x, y}]",
+        "{{x^(-1), 1}}",
+        Some("x^(-1) + y"),
+      ),
+      ("CoefficientList[0, x]", "{}", None),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+      let msgs = woxi::get_captured_messages_raw();
+      let poly: Vec<_> = msgs
+        .iter()
+        .filter(|m| m.contains("CoefficientList::poly"))
+        .collect();
+      match message {
+        None => assert!(poly.is_empty(), "{code}: {poly:?}"),
+        Some(expr) => {
+          let expected =
+            format!("CoefficientList::poly: {expr} is not a polynomial.");
+          assert!(
+            poly.len() == 1 && poly[0].contains(&expected),
+            "{code}: expected {expected:?}, got {msgs:?}"
+          );
+        }
+      }
+    }
   }
 }

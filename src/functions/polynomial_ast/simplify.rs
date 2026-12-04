@@ -7203,35 +7203,14 @@ fn prefer_radical_denominator(best: Expr) -> Expr {
     // same denominator-clearing step recursively.
     let mut candidate =
       div2(simplify_expr_with_together(&numerator), root.clone());
+    // The numerator's content comes out with FactorTerms' sign, the one
+    // wolframscript shows: (-2*(-3 + Sqrt[7]))/Sqrt[3], not
+    // (6 - 2*Sqrt[7])/Sqrt[3], which costs the same.
     if let Ok(factored) =
       super::factor_terms_ast(std::slice::from_ref(&numerator))
     {
-      let mut factors = collect_times_factors(&factored);
-      for factor in &mut factors {
-        let terms = collect_additive_terms(factor);
-        if terms.len() > 1
-          && terms
-            .last()
-            .and_then(classify_radical_term)
-            .is_some_and(|(c, _)| c < 0)
-        {
-          *factor = crate::evaluator::evaluate_expr_to_expr(&plus(
-            terms.into_iter().map(neg1).collect(),
-          ))
-          .ok()?;
-          let normalized = crate::evaluator::evaluate_expr_to_expr(&neg1(
-            times(factors.clone()),
-          ))
-          .ok()?;
-          let quotient = div2(normalized, root.clone());
-          if wl_simplify_count(&quotient) <= wl_simplify_count(&candidate) {
-            candidate = quotient;
-          }
-          break;
-        }
-      }
       let quotient = div2(factored, root);
-      if wl_simplify_count(&quotient) < wl_simplify_count(&candidate) {
+      if wl_simplify_count(&quotient) <= wl_simplify_count(&candidate) {
         candidate = quotient;
       }
     }
@@ -9411,11 +9390,23 @@ fn full_simplify_expr(expr: &Expr) -> Expr {
           super::factor_terms_ast(std::slice::from_ref(&square))
         {
           let factors = collect_times_factors(&factored);
+          // The content takes the sign of the leading term, which for
+          // `28 - 12 Sqrt[5]` is negative: -4*(-7 + 3*Sqrt[5]). The square
+          // is positive, so flip the sign into the primitive part.
           if let Some(Expr::Integer(content)) = factors.first()
-            && *content > 1
-            && content.isqrt().checked_mul(content.isqrt()) == Some(*content)
-            && let Ok(candidate) =
-              crate::evaluator::evaluate_expr_to_expr(&call1("Sqrt", factored))
+            && let Some(magnitude) = content.checked_abs()
+            && magnitude > 1
+            && magnitude.isqrt().checked_mul(magnitude.isqrt())
+              == Some(magnitude)
+            && let primitive = times(factors[1..].to_vec())
+            && let primitive = if *content < 0 {
+              expand_and_combine(&neg(primitive))
+            } else {
+              primitive
+            }
+            && let Ok(candidate) = crate::evaluator::evaluate_expr_to_expr(
+              &call1("Sqrt", times2(Expr::Integer(magnitude), primitive)),
+            )
             && wl_simplify_count(&candidate) <= wl_simplify_count(&root)
           {
             root = candidate;

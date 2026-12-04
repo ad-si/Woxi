@@ -8609,6 +8609,16 @@ pub(crate) fn expr_to_svg(expr: &Expr) -> String {
 /// [`expr_to_svg`] for an expression whose `StyleForm`s are already
 /// respelled as `Style`.
 fn styled_expr_to_svg(expr: &Expr) -> String {
+  // A `Graphics3D[…]` still in its symbolic form is drawn as the picture
+  // it evaluates to.
+  if let Expr::FunctionCall { name, args } = expr
+    && name == "Graphics3D"
+    && !args.is_empty()
+    && let Ok(picture @ Expr::Graphics { is_3d: true, .. }) =
+      crate::functions::plot3d::render_graphics3d_call(expr.clone())
+  {
+    return expr_to_svg(&picture);
+  }
   // A list of typeset matrices sets each in two dimensions between the
   // braces, not as the source text of the list.
   if let Some(row) = crate::functions::graphics::list_with_grids_as_row(expr) {

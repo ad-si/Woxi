@@ -1552,6 +1552,48 @@ struct DynamicFeedback {
   /// of them re-runs the whole body; a change to any other symbol only
   /// refreshes the `Dynamic`s showing it.
   outer_reads: Vec<String>,
+  /// The symbols a `Dynamic` reads in one statement and only assigns in a
+  /// later one, from a value that does not depend on themselves
+  /// (`draw[ye]; ye = f[x]`). Each refresh uses the value the previous one
+  /// left behind, and the front end refreshes the `Dynamic` again when
+  /// its own assignment changed it, until the value settles.
+  stale_reads: Vec<String>,
+}
+
+/// The symbols the statement sequence `content` reads before a later
+/// statement assigns them (see [`DynamicFeedback::stale_reads`]). A symbol
+/// a statement both reads and assigns (`s = s + g`, `i++`, a `While` loop
+/// stepping `i`) steps on every refresh rather than settling, so it is
+/// left out.
+fn stale_reads_of(content: &woxi::syntax::Expr, out: &mut Vec<String>) {
+  use woxi::syntax::Expr;
+  let Expr::CompoundExpr(statements) = content else {
+    return;
+  };
+  let accesses: Vec<(Vec<String>, Vec<String>)> = statements
+    .iter()
+    .map(|stmt| {
+      let (mut reads, mut writes) = (Vec::new(), Vec::new());
+      collect_reads_and_writes(stmt, &mut reads, &mut writes);
+      (reads, writes)
+    })
+    .collect();
+  let mut written: Vec<&String> = Vec::new();
+  for (k, (reads, writes)) in accesses.iter().enumerate() {
+    for r in reads {
+      if written.contains(&r) || out.contains(r) {
+        continue;
+      }
+      let assigned_later = accesses[k + 1..].iter().any(|(_, w)| w.contains(r));
+      let steps = accesses
+        .iter()
+        .any(|(rs, ws)| ws.contains(r) && rs.contains(r));
+      if assigned_later && !steps {
+        out.push(r.clone());
+      }
+    }
+    written.extend(writes);
+  }
 }
 
 /// The feedback of the `Dynamic[…]`s inside `body`. With `whole_body`, the
@@ -1564,7 +1606,7 @@ fn dynamic_feedback(body: &str, whole_body: bool) -> DynamicFeedback {
     collect_reads_and_writes(content, &mut reads, &mut writes);
     (reads, writes)
   }
-  fn walk_vars(expr: &Expr, out: &mut Vec<String>) {
+  fn walk_vars(expr: &Expr, out: &mut Vec<String>, stale: &mut Vec<String>) {
     if let Some(content) = dynamic_content(expr) {
       let (reads, writes) = reads_and_writes(content);
       for w in writes {
@@ -1572,9 +1614,10 @@ fn dynamic_feedback(body: &str, whole_body: bool) -> DynamicFeedback {
           out.push(w);
         }
       }
+      stale_reads_of(content, stale);
     }
     for sub in sub_exprs(expr) {
-      walk_vars(sub, out);
+      walk_vars(sub, out, stale);
     }
   }
   // The outermost `Dynamic`s: each one is refreshed as a whole.
@@ -1600,10 +1643,11 @@ fn dynamic_feedback(body: &str, whole_body: bool) -> DynamicFeedback {
     let (reads, writes) = reads_and_writes(&parsed);
     out.vars = writes.into_iter().filter(|w| reads.contains(w)).collect();
     out.vars.dedup();
+    stale_reads_of(&parsed, &mut out.stale_reads);
   } else {
     outermost(&parsed, &mut dynamics);
   }
-  walk_vars(&parsed, &mut out.vars);
+  walk_vars(&parsed, &mut out.vars, &mut out.stale_reads);
   let accesses: Vec<_> = dynamics.into_iter().map(reads_and_writes).collect();
   for (i, (reads, writes)) in accesses.iter().enumerate() {
     if !writes.iter().any(|w| reads.contains(w)) {
@@ -1755,6 +1799,10 @@ pub struct ManipulateState {
   /// The variables the body reads outside every `Dynamic[…]` (see
   /// [`DynamicFeedback::outer_reads`]).
   dynamic_outer_reads: Vec<String>,
+  /// The plain globals a `Dynamic[…]` of the body reads before it assigns
+  /// them (see [`DynamicFeedback::stale_reads`]). The widget settles while
+  /// a re-evaluation keeps changing one of them.
+  dynamic_stale_reads: Vec<String>,
   /// Whether the change behind `self_refreshing` only concerns the body's
   /// inner `Dynamic[…]`s: one of them rewrote a variable that the body
   /// around them never reads. The front end then refreshes just those
@@ -2334,6 +2382,7 @@ impl ManipulateState {
       vars: dynamic_feedback_vars,
       own_writes: dynamic_feedback_writes,
       outer_reads: dynamic_outer_reads,
+      stale_reads: dynamic_stale_reads,
     } = dynamic_feedback(
       &body,
       spec.body_wrapper == woxi::functions::graphics::BodyWrapper::Dynamic,
@@ -2396,6 +2445,7 @@ impl ManipulateState {
       dynamic_feedback_vars,
       dynamic_feedback_writes,
       dynamic_outer_reads,
+      dynamic_stale_reads,
       refresh_inner_only: false,
       refresh_interval: spec.refresh_interval,
       timed_refresh: None,
@@ -3854,8 +3904,9 @@ impl ManipulateState {
   /// [`from_expr`]: Self::from_expr
   pub fn reevaluate(&mut self) {
     let before = self.bindings();
+    let stale_before = self.stale_read_values();
     self.reevaluate_inner(Self::MAX_SETTLE_PASSES);
-    self.settle_inner_dynamics(before);
+    self.settle_inner_dynamics(before, stale_before);
   }
 
   /// Re-render while the body's inner `Dynamic`s keep changing the
@@ -3873,9 +3924,13 @@ impl ManipulateState {
   /// step it several times per frame.
   ///
   /// [`wants_tick`]: Self::wants_tick
-  fn settle_inner_dynamics(&mut self, before: Vec<(String, String)>) {
+  fn settle_inner_dynamics(
+    &mut self,
+    before: Vec<(String, String)>,
+    mut stale_before: Vec<(String, String)>,
+  ) {
     const MAX_EXTRA_PASSES: usize = 2;
-    if !self.body.contains("Dynamic[") {
+    if !self.body.contains("Dynamic[") && self.dynamic_stale_reads.is_empty() {
       return;
     }
     let settled = |mut bindings: Vec<(String, String)>, stepped: &[String]| {
@@ -3884,13 +3939,34 @@ impl ManipulateState {
     };
     let mut before = settled(before, &self.dynamic_feedback_writes);
     for _ in 0..MAX_EXTRA_PASSES {
+      let stale_after = self.stale_read_values();
       let after = settled(self.bindings(), &self.dynamic_feedback_writes);
-      if after == before {
+      if after == before && stale_after == stale_before {
         break;
       }
+      stale_before = stale_after;
       before = after;
       self.reevaluate_inner(Self::MAX_SETTLE_PASSES);
     }
+  }
+
+  /// The current global values of the body's stale reads (see
+  /// [`DynamicFeedback::stale_reads`]) that are not widget variables: a
+  /// widget variable is installed only while the body runs, and the
+  /// bindings already compare it.
+  fn stale_read_values(&self) -> Vec<(String, String)> {
+    let bound = self.bindings();
+    self
+      .dynamic_stale_reads
+      .iter()
+      .filter(|name| !bound.iter().any(|(n, _)| n == *name))
+      .map(|name| {
+        let value = woxi::lookup_env_as_expr(name)
+          .map(|v| woxi::syntax::expr_to_string(&v))
+          .unwrap_or_default();
+        (name.clone(), value)
+      })
+      .collect()
   }
 
   /// The code the widget evaluates to draw `body`: the body itself, wrapped
@@ -14636,6 +14712,41 @@ mod repeated_option_tests {
     assert_eq!(later_total - 100, later);
   }
 
+  /// A `DynamicModule` whose whole body is `Dynamic[setup; picture]` re-runs
+  /// that setup on every refresh: moving a hidden 2D control the setup
+  /// reads redraws the picture from the new point. Regression: the setup
+  /// was guarded as run-once module code, so the picture stayed frozen at
+  /// the initial point. It also settles a value the setup reads before it
+  /// assigns it (`q` draws `prev` ahead of `prev = …`), the way the front
+  /// end refreshes a `Dynamic` that changed what it read.
+  #[test]
+  fn dynamic_module_body_dynamic_reruns_setup_for_hidden_control() {
+    let code = r#"Manipulate[
+      DynamicModule[{q},
+        Dynamic[q = {prevVal, 10 p[[1]]}; prevVal = 10 p[[1]];
+          LocatorPane[Dynamic[p],
+            Dynamic[Graphics[{Text[StringJoin["v", ToString[q[[1]]],
+              "w", ToString[q[[2]]]], {0, 0}]}, PlotRange -> 1]]]]],
+      {{p, {0.2, 0.2}}, {0, 0}, {1, 1}, None}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert_eq!(state.error, None);
+    let svg = state.current_svg().expect("picture").to_string();
+    assert!(svg.contains("v2.w2."), "initial picture: {svg}");
+    let idx = state
+      .controls
+      .iter()
+      .position(|c| matches!(c, ControlState::Slider2D { .. }))
+      .expect("2D control");
+    state.slider2d_change(idx, 0, 0.5);
+    state.slider2d_change(idx, 1, 0.5);
+    state.slider2d_release();
+    state.reevaluate();
+    let svg = state.current_svg().expect("picture").to_string();
+    assert!(svg.contains("v5.w5."), "picture after the drag: {svg}");
+  }
+
   /// A slider and a setter row sharing one variable: the slider starts on
   /// the exact `2/3`, whose `"Labeled"` readout Wolfram typesets as a stacked
   /// fraction. A drag makes it bind machine reals, but picking a setter
@@ -14893,6 +15004,30 @@ mod dynamic_feedback_tests {
     assert_eq!(
       dynamic_feedback("n = n + k; Disk[{n, 0}]", true).outer_reads,
       ["k", "n"]
+    );
+  }
+
+  /// A symbol a `Dynamic` draws in one statement and only assigns in a
+  /// later one is a stale read; one that a statement both reads and
+  /// assigns (`s = s + 1`, a loop stepping `i`) steps instead and is not.
+  #[test]
+  fn dynamic_feedback_finds_reads_before_later_assignments() {
+    let feedback = dynamic_feedback(
+      "Dynamic[draw[e, s]; s = s + 1; i = 0; While[i < 3, i++]; \
+       e = f[x]; x = 2]",
+      false,
+    );
+    assert_eq!(feedback.stale_reads, ["e", "x"]);
+    // A peeled `Dynamic` body is read as a whole.
+    assert_eq!(
+      dynamic_feedback("Disk[{c, 0}]; c = 2 k", true).stale_reads,
+      ["c"]
+    );
+    // Outside a `Dynamic` the body runs only when its controls change.
+    assert!(
+      dynamic_feedback("Disk[{c, 0}]; c = 2 k", false)
+        .stale_reads
+        .is_empty()
     );
   }
 

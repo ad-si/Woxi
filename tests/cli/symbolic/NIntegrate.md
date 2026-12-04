@@ -32,6 +32,22 @@ $ wo 'NIntegrate[1/Abs[Sqrt[x]], {x, -1, 0, 1}]'
 4\.(0+\d*)? (regex)
 ```
 
+An odd integrand over a range symmetric about 0 is zero. Only the right half
+is integrated, to check that the integral exists; when it does not,
+`NIntegrate::oidiv` follows the half's `NIntegrate::ncvb`:
+
+```scrut
+$ wo 'NIntegrate[x Exp[-x^2], {x, -Infinity, Infinity}]'
+0.
+```
+
+```scrut
+$ wo 'Quiet[NIntegrate[x, {x, -Infinity, Infinity}], NIntegrate::ncvb]'
+
+NIntegrate::oidiv: The odd integrand x is being considered as zero over the specified region but may actually be divergent\.\s? (regex)
+0.
+```
+
 An oscillatory integrand over an infinite range is summed between the points
 where its phase advances by π, and the resulting series is extrapolated to
 its limit:

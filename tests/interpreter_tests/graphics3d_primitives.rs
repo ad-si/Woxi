@@ -5675,3 +5675,130 @@ mod translucent_layers {
     assert!(boxed <= unboxed + 4, "{boxed} vs {unboxed}");
   }
 }
+
+mod plot3d_cuts {
+  use super::*;
+
+  fn eval(expr: &str) -> String {
+    clear_state();
+    interpret(expr).unwrap()
+  }
+
+  /// A `RegionFunction` cuts a space curve of `ParametricPlot3D`, ending it
+  /// on the region's edge. Regression: the option was ignored for curves.
+  #[test]
+  fn region_function_cuts_a_parametric_curve() {
+    assert_eq!(
+      eval(
+        "Cases[ParametricPlot3D[{0, t, 0}, {t, 0, 1}, \
+         RegionFunction -> Function[{x, y, z}, y <= 1/2]], \
+         Line[p_] :> Round[p[[{1, -1}]], 0.001], Infinity]"
+      ),
+      "{{{0., 0., 0.}, {0., 0.5, 0.}}}"
+    );
+    // A region the curve only touches at one point leaves nothing.
+    assert_eq!(
+      eval(
+        "Cases[ParametricPlot3D[{0, t, 0}, {t, 0, 1}, \
+         RegionFunction -> Function[{x, y, z}, 2 y <= 0]], _Line, Infinity]"
+      ),
+      "{}"
+    );
+    // The region also receives the parameter, and the curve re-enters it.
+    assert_eq!(
+      eval(
+        "Length[Cases[ParametricPlot3D[{Cos[t], Sin[t], t}, {t, 0, 2 Pi}, \
+         RegionFunction -> Function[{x, y, z, t}, x > 0]], _Line, Infinity]]"
+      ),
+      "2"
+    );
+  }
+
+  /// A curve that jumps at the condition of an `If` is broken there
+  /// (`Exclusions -> Automatic`), not joined by a riser, unless
+  /// `Exclusions -> None` asks for it; a continuous `If` is not broken.
+  #[test]
+  fn parametric_curve_breaks_at_a_jump() {
+    assert_eq!(
+      eval(
+        "Cases[ParametricPlot3D[{t, If[t > 1/2, 1, 0], 0}, {t, 0, 1}], \
+         Line[p_] :> Round[p[[{1, -1}]], 0.001], Infinity]"
+      ),
+      "{{{0., 0., 0.}, {0.5, 0., 0.}}, {{0.5, 1., 0.}, {1., 1., 0.}}}"
+    );
+    assert_eq!(
+      eval(
+        "Length[Cases[ParametricPlot3D[{t, If[t > 1/2, 1, 0], 0}, \
+         {t, 0, 1}, Exclusions -> None], _Line, Infinity]]"
+      ),
+      "1"
+    );
+    assert_eq!(
+      eval(
+        "Length[Cases[ParametricPlot3D[{t, If[t > 1/2, t, 1 - t], 0}, \
+         {t, 0, 1}], _Line, Infinity]]"
+      ),
+      "1"
+    );
+  }
+
+  /// A surface that jumps where the condition of an `If` flips is cut open
+  /// there: every facet lies on one of the two levels, none stands as a
+  /// wall between them, and no mesh line crosses the jump.
+  #[test]
+  fn parametric_surface_is_cut_open_at_a_jump() {
+    let heights = eval(
+      "Union[Round[Flatten[Cases[Normal[ParametricPlot3D[{u, v, \
+       If[u > v, 1, 0]}, {u, 0, 1}, {v, 0, 1}]], (Polygon | Line)[p_] :> \
+       p[[All, 3]], Infinity]], 0.001]]",
+    );
+    assert_eq!(heights, "{0., 1.}");
+    // A condition met through a `Which` cuts as well.
+    let heights = eval(
+      "Union[Round[Flatten[Cases[Normal[ParametricPlot3D[{u, v, \
+       Which[u + v < 1, 0, True, 1]}, {u, 0, 1}, {v, 0, 1}, Mesh -> None]], \
+       Polygon[p_] :> p[[All, 3]], Infinity]], 0.001]]",
+    );
+    assert_eq!(heights, "{0., 1.}");
+    // A continuous piecewise surface stays closed.
+    let walls = eval(
+      "Length[Select[Round[Flatten[Cases[Normal[ParametricPlot3D[{u, v, \
+       If[u > v, u, v]}, {u, 0, 1}, {v, 0, 1}, Mesh -> None]], \
+       Polygon[p_] :> p[[All, 3]], Infinity]], 0.001], 0 < # < 1 &]] > 0",
+    );
+    assert_eq!(walls, "True");
+  }
+
+  /// A line of no length (a curve standing still) inside an explicit
+  /// `PlotRange` is still drawn, as a dot. Regression: clipping it to the
+  /// range dropped it, having no direction to clip along.
+  #[test]
+  fn zero_length_line_inside_explicit_range_is_drawn() {
+    let out = svg(
+      "Graphics3D[{Red, Thickness[0.04], Line[{{0.2, 0.6, 0.8}, \
+       {0.2, 0.6, 0.8}}]}, PlotRange -> {{0, 1}, {0, 1}, {0, 1}}]",
+    );
+    assert!(out.contains("stroke=\"rgb(255,0,0)\""), "{out}");
+    let out = svg(
+      "ParametricPlot3D[{1/5, 3/5, 4/5}, {u, 0, 1}, \
+       PlotRange -> {{0, 1}, {0, 1}, {0, 1}}, PlotStyle -> {Red, Thick}]",
+    );
+    assert!(out.contains("stroke=\"rgb(255,0,0)\""), "{out}");
+  }
+
+  /// `RegionPlot3D`'s `BoundaryStyle` outlines the region where its
+  /// surface meets the faces of the plot box, also when it is drawn
+  /// through `Show`, and in the style given as a list of directives.
+  /// Regression: the outline was looked for on the faces of the padded
+  /// sampling box and none was found, and a style list scoped itself away
+  /// from the outline in the extracted complex.
+  #[test]
+  fn region_plot3d_boundary_style_outlines_the_region() {
+    let plot = "RegionPlot3D[x + z <= 1, {x, 0, 1}, {y, 0, 1}, {z, 0, 1}, \
+                PlotStyle -> Transparent, Mesh -> None, \
+                BoundaryStyle -> {Red, Thick}]";
+    assert!(svg(plot).contains("stroke=\"rgb(255,0,0)\""));
+    let shown = svg(&format!("Show[Graphics3D[Point[{{0, 0, 0}}]], {plot}]"));
+    assert!(shown.contains("stroke=\"rgb(255,0,0)\" stroke-width=\"2.0\""));
+  }
+}

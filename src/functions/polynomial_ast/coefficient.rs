@@ -194,7 +194,8 @@ fn coefficient_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut coeff_sum: Vec<Expr> = Vec::new();
 
   for term in &terms {
-    if let Some(c) = extract_coefficient_of_power(term, var, power) {
+    let (p, c) = term_power_and_coeff(term, var, TermMode::Coefficient);
+    if p == power {
       coeff_sum.push(c);
     }
   }
@@ -505,30 +506,37 @@ fn zero_array(shape: &[i128]) -> Expr {
 /// Recursively extract coefficients for a sequence of variables, producing a
 /// rectangular nested list with shape (d1+1, d2+1, …, dn+1). Powers past the
 /// actual degree in a slice pad with zeros of the correct sub-shape.
+///
+/// Every coefficient is taken in a single pass over the already-expanded
+/// polynomial: calling `coefficient_ast` once per power would re-expand the
+/// input each time, making high powers such as `(2 x + 3)^60` quadratically
+/// slow on top of the cubic expansion cost.
 fn coefficient_list_multi(
   poly: &Expr,
   vars: &[&str],
   shape: &[i128],
+  pole: &mut bool,
 ) -> Result<Expr, InterpreterError> {
-  if vars.is_empty() {
+  let Some((&var, rest)) = vars.split_first() else {
     return Ok(poly.clone());
-  }
-  let mut items = Vec::with_capacity(shape[0] as usize);
-  for power in 0..shape[0] {
-    let coeff =
-      coefficient_ast(&[poly.clone(), id_expr(vars[0]), Expr::Integer(power)])?;
-    let simplified = crate::evaluator::evaluate_expr_to_expr(&coeff)?;
-    let sub = if vars.len() == 1 {
-      simplified
-    } else if matches!(&simplified, Expr::Integer(n) if *n == 0) {
-      // Slice is identically zero in the remaining variables: fill with
-      // zeros of the correct shape instead of recursing.
-      zero_array(&shape[1..])
-    } else {
-      coefficient_list_multi(&simplified, &vars[1..], &shape[1..])?
-    };
-    items.push(sub);
-  }
+  };
+  let len = usize::try_from(shape[0]).unwrap_or(0);
+  let buckets =
+    coefficient_list_buckets(&collect_additive_terms(poly), var, len, pole)?;
+  let items = buckets
+    .into_iter()
+    .map(|slice| {
+      if rest.is_empty() {
+        Ok(slice)
+      } else if matches!(&slice, Expr::Integer(0)) {
+        // Slice is identically zero in the remaining variables: fill with
+        // zeros of the correct shape instead of recursing.
+        Ok(zero_array(&shape[1..]))
+      } else {
+        coefficient_list_multi(&slice, rest, &shape[1..], pole)
+      }
+    })
+    .collect::<Result<Vec<_>, _>>()?;
   Ok(Expr::List(items.into()))
 }
 
@@ -675,16 +683,18 @@ pub fn coefficient_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
     }
     let expanded = expand_and_combine(&normalized);
-    let mut shape: Vec<i128> = Vec::with_capacity(var_names.len());
-    for v in &var_names {
-      match max_power_int(&expanded, v) {
-        Some(d) => shape.push(d + 1),
-        None => {
-          return Ok(unevaluated("CoefficientList", args));
-        }
-      }
+    let terms = collect_additive_terms(&expanded);
+    let shape: Vec<i128> = var_names
+      .iter()
+      .map(|v| coefficient_list_degree(&terms, v) + 1)
+      .collect();
+    let mut pole = false;
+    let result =
+      coefficient_list_multi(&expanded, &var_names, &shape, &mut pole)?;
+    if pole {
+      emit_not_polynomial(&args[0]);
     }
-    return coefficient_list_multi(&expanded, &var_names, &shape);
+    return Ok(result);
   }
 
   let var = match &args[1] {
@@ -694,29 +704,10 @@ pub fn coefficient_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
 
-  // Expand and combine the expression first
-  let expanded = expand_and_combine(&normalized);
-
-  // A non-integer power of a base that depends on `var` (`Sqrt[1 + x^2]`)
-  // is not a polynomial in `var`, even when its nominal degree is an
-  // integer: leave it unevaluated, like `CoefficientList[Sqrt[1 + x], x]`.
-  if has_non_integer_power_of(&expanded, var) {
-    return Ok(unevaluated("CoefficientList", args));
+  // The zero polynomial has no coefficients.
+  if matches!(normalized, Expr::Integer(0)) {
+    return Ok(Expr::List(Vec::new().into()));
   }
-
-  // Find the degree. A factor that depends on `var` other than as a power
-  // of it (`3^x`, `Sin[x]`) is part of a coefficient, as in `Coefficient`:
-  // CoefficientList[Sin[x] x^2 + 3^x, x] is {3^x, 0, Sin[x]}.
-  let Some(degree) = max_power_int(&expanded, var).or_else(|| {
-    let powers: Vec<i128> = collect_additive_terms(&expanded)
-      .iter()
-      .map(|t| term_var_power_and_coeff(t, var).0)
-      .collect();
-    (!powers.iter().any(|&p| p < 0))
-      .then(|| powers.into_iter().max().unwrap_or(0))
-  }) else {
-    return Ok(unevaluated("CoefficientList", args));
-  };
 
   // When `var` is absent the whole (unexpanded) expression is the sole
   // coefficient of var^0 — expanding would needlessly change the user's
@@ -726,57 +717,145 @@ pub fn coefficient_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::List(vec![normalized].into()));
   }
 
-  // A negative max power (only negative-exponent terms, e.g. `1/x^2`) has no
-  // non-negative coefficients — matching the old `0..=degree` empty range.
-  if degree < 0 {
-    return Ok(Expr::List(Vec::new().into()));
+  let expanded = expand_and_combine(&normalized);
+  let degree = coefficient_list_degree(&collect_additive_terms(&expanded), var);
+  let mut pole = false;
+  let result =
+    coefficient_list_multi(&expanded, &[var], &[degree + 1], &mut pole)?;
+  if pole {
+    emit_not_polynomial(&args[0]);
   }
+  Ok(result)
+}
 
-  // Extract every coefficient in a single pass over the already-expanded
-  // polynomial. Calling `coefficient_ast` once per power would re-expand the
-  // input each time (O(degree) re-expansions), making high powers such as
-  // `(2 x + 3)^60` quadratically slow on top of the cubic expansion cost.
-  let mut by_power: Vec<Vec<Expr>> = vec![Vec::new(); (degree + 1) as usize];
-  let mut fallback = false;
-  for term in collect_additive_terms(&expanded) {
-    let (p, c) = term_var_power_and_coeff(&term, var);
-    if p < 0 || p > degree {
-      // Sentinel power (non-integer/complex exponent) or an unexpected
-      // power: defer to the per-power extraction which handles these.
-      fallback = true;
-      break;
+/// The highest power of `var` that `CoefficientList` lists for these
+/// additive terms: terms that are no polynomial in `var` count as power 0.
+fn coefficient_list_degree(terms: &[Expr], var: &str) -> i128 {
+  terms
+    .iter()
+    .map(|t| term_power_and_coeff(t, var, TermMode::CoefficientList).0)
+    .filter(|&p| p >= 0)
+    .max()
+    .unwrap_or(0)
+}
+
+/// The coefficients of `var^0 … var^(len - 1)` in a sum of `terms`, as
+/// Wolfram's `CoefficientList` reads them. A factor that depends on `var`
+/// other than as an integer power of it (`3^x`, `Sin[x]`, `Sqrt[1 + x^2]`)
+/// is part of a coefficient, as in `Coefficient`: CoefficientList[Sin[x]
+/// x^2 + 3^x, x] is {3^x, 0, Sin[x]}. A term that is no polynomial in `var`
+/// at all (`Sqrt[x]`, `1/x`, `x/(1 + x)`) belongs entirely to `var^0`; one
+/// with a pole sets `pole`, for the `CoefficientList::poly` message.
+fn coefficient_list_buckets(
+  terms: &[Expr],
+  var: &str,
+  len: usize,
+  pole: &mut bool,
+) -> Result<Vec<Expr>, InterpreterError> {
+  let mut by_power: Vec<Vec<Expr>> = vec![Vec::new(); len];
+  let mut has_pole = false;
+  let mut has_root_of_var = false;
+  for term in terms {
+    let (p, c) = term_power_and_coeff(term, var, TermMode::CoefficientList);
+    match usize::try_from(p) {
+      Ok(p) if p < len => by_power[p].push(c),
+      _ => {
+        has_pole |= has_negative_power_of(term, var);
+        has_root_of_var |= has_fractional_power_of_var(term, var);
+        by_power[0].push(term.clone());
+      }
     }
-    by_power[p as usize].push(c);
   }
-
-  let coeffs: Vec<Expr> = if fallback {
-    // Use `normalized` (rather than the raw `args[0]`) so SeriesData inputs
-    // see the expanded polynomial form instead of the opaque SeriesData head.
-    let mut coeffs = Vec::with_capacity((degree + 1) as usize);
-    for power in 0..=degree {
-      let coeff = coefficient_ast(&[
-        normalized.clone(),
-        args[1].clone(),
-        Expr::Integer(power),
-      ])?;
-      coeffs.push(crate::evaluator::evaluate_expr_to_expr(&coeff)?);
-    }
-    coeffs
-  } else {
-    let mut coeffs = Vec::with_capacity((degree + 1) as usize);
-    for bucket in by_power {
+  // Wolfram reads an expression with a fractional power of `var` itself in
+  // a root of `var`, where a pole goes unreported: CoefficientList[1/x +
+  // Sqrt[x], x] gives no message.
+  *pole |= has_pole && !has_root_of_var;
+  by_power
+    .into_iter()
+    .map(|bucket| {
       let summed = if bucket.is_empty() {
         Expr::Integer(0)
       } else {
         crate::functions::math_ast::plus_ast(&bucket)
           .unwrap_or(Expr::Integer(0))
       };
-      coeffs.push(crate::evaluator::evaluate_expr_to_expr(&summed)?);
-    }
-    coeffs
-  };
+      crate::evaluator::evaluate_expr_to_expr(&summed)
+    })
+    .collect()
+}
 
-  Ok(Expr::List(coeffs.into()))
+/// CoefficientList::poly: `expr` is not a polynomial.
+fn emit_not_polynomial(expr: &Expr) {
+  crate::emit_message(&format!(
+    "CoefficientList::poly: {} is not a polynomial.",
+    crate::syntax::expr_to_message_form(expr)
+  ));
+}
+
+/// Whether a multiplicative term has a factor `base^-n` (n a positive
+/// integer) with a `base` that depends on `var`: `1/x`, `x/(1 + x)`.
+fn has_negative_power_of(term: &Expr, var: &str) -> bool {
+  let negative_power = |base: &Expr, exp: &Expr| {
+    matches!(exp, Expr::Integer(n) if *n < 0) && !is_constant_wrt(base, var)
+  };
+  match term {
+    Expr::BinaryOp {
+      op: BinaryOperator::Times,
+      left,
+      right,
+    } => has_negative_power_of(left, var) || has_negative_power_of(right, var),
+    Expr::BinaryOp {
+      op: BinaryOperator::Divide,
+      left,
+      right,
+    } => !is_constant_wrt(right, var) || has_negative_power_of(left, var),
+    Expr::BinaryOp {
+      op: BinaryOperator::Power,
+      left,
+      right,
+    } => negative_power(left, right),
+    Expr::UnaryOp { operand, .. } => has_negative_power_of(operand, var),
+    Expr::FunctionCall { name, args } if name == "Times" => {
+      args.iter().any(|a| has_negative_power_of(a, var))
+    }
+    Expr::FunctionCall { name, args } if name == "Power" && args.len() == 2 => {
+      negative_power(&args[0], &args[1])
+    }
+    _ => false,
+  }
+}
+
+/// Whether a multiplicative term has a factor `var^e` with a non-integer
+/// numeric exponent: `Sqrt[x]`, `x^(-3/2)`.
+fn has_fractional_power_of_var(term: &Expr, var: &str) -> bool {
+  let root = |base: &Expr, exp: &Expr| {
+    matches!(base, Expr::Identifier(n) if n == var)
+      && !matches!(exp, Expr::Integer(_) | Expr::BigInteger(_))
+      && crate::functions::math_ast::expr_to_big_rational(exp).is_some()
+  };
+  match term {
+    Expr::BinaryOp {
+      op: BinaryOperator::Times | BinaryOperator::Divide,
+      left,
+      right,
+    } => {
+      has_fractional_power_of_var(left, var)
+        || has_fractional_power_of_var(right, var)
+    }
+    Expr::BinaryOp {
+      op: BinaryOperator::Power,
+      left,
+      right,
+    } => root(left, right),
+    Expr::UnaryOp { operand, .. } => has_fractional_power_of_var(operand, var),
+    Expr::FunctionCall { name, args } if name == "Times" => {
+      args.iter().any(|a| has_fractional_power_of_var(a, var))
+    }
+    Expr::FunctionCall { name, args } if name == "Power" && args.len() == 2 => {
+      root(&args[0], &args[1])
+    }
+    _ => false,
+  }
 }
 
 /// Collect all additive terms from an expression (flattening Plus).
@@ -869,22 +948,73 @@ fn power_factor_power(
   base: &Expr,
   exponent: &Expr,
   var: &str,
+  mode: TermMode,
 ) -> (i128, Expr) {
   if matches!(base, Expr::Identifier(n) if n == var) {
-    return match exponent {
-      Expr::Integer(n) => (*n, Expr::Integer(1)),
-      _ => (NON_POWER, term.clone()),
-    };
+    if let Expr::Integer(n) = exponent {
+      return (*n, Expr::Integer(1));
+    }
+    // `CoefficientList` splits a positive integer part off a symbolic
+    // exponent: `x^(2 + y)` is `x^y` times `x^2`.
+    if mode == TermMode::CoefficientList && is_constant_wrt(exponent, var) {
+      let summands = collect_additive_terms(exponent);
+      let (ints, rest): (Vec<Expr>, Vec<Expr>) = summands
+        .into_iter()
+        .partition(|a| matches!(a, Expr::Integer(_)));
+      if let ([Expr::Integer(n)], [_, ..]) = (ints.as_slice(), rest.as_slice())
+        && *n > 0
+      {
+        let rest = rest.into_iter().reduce(plus2).unwrap_or(Expr::Integer(0));
+        let factor = Expr::FunctionCall {
+          name: "Power".to_string(),
+          args: vec![base.clone(), rest].into(),
+        };
+        return (*n, factor);
+      }
+    }
+    return (NON_POWER, term.clone());
   }
   if is_constant_wrt(base, var) || !is_constant_wrt(exponent, var) {
+    return (0, term.clone());
+  }
+  // A non-integer power of a base built from `var` (`Sqrt[1 + x^2]`) is a
+  // coefficient for Wolfram's `Coefficient` and `CoefficientList`:
+  // `Coefficient[x Sqrt[1 + x], x]` is `Sqrt[1 + x]`. Negative integer
+  // powers (`1/(1 + x)`) stay non-polynomial.
+  if mode != TermMode::Polynomial
+    && !matches!(exponent, Expr::Integer(_) | Expr::BigInteger(_))
+  {
     return (0, term.clone());
   }
   (NON_POWER, term.clone())
 }
 
+/// How `term_power_and_coeff` reads factors that are no integer power of
+/// the variable.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TermMode {
+  /// Strict: any non-integer power of a `var`-dependent base is
+  /// `NON_POWER`, so polynomial algorithms (Solve, Collect, …) reject it.
+  Polynomial,
+  /// Wolfram's `Coefficient`: `Sqrt[1 + x]` is a coefficient like `Sin[x]`.
+  Coefficient,
+  /// Wolfram's `CoefficientList`: as `Coefficient`, and `x^(n + y)` is
+  /// `x^y` times `x^n`.
+  CoefficientList,
+}
+
 /// Decompose a multiplicative term into (power_of_var, coefficient).
 /// E.g. 3*x^2 → (2, 3); a*x → (1, a); 5 → (0, 5); x → (1, 1)
 pub fn term_var_power_and_coeff(term: &Expr, var: &str) -> (i128, Expr) {
+  term_power_and_coeff(term, var, TermMode::Polynomial)
+}
+
+/// `term_var_power_and_coeff` with an explicit `TermMode`.
+pub fn term_power_and_coeff(
+  term: &Expr,
+  var: &str,
+  mode: TermMode,
+) -> (i128, Expr) {
   match term {
     Expr::Integer(_)
     | Expr::BigInteger(_)
@@ -902,14 +1032,14 @@ pub fn term_var_power_and_coeff(term: &Expr, var: &str) -> (i128, Expr) {
       op: BinaryOperator::Power,
       left,
       right,
-    } => power_factor_power(term, left, right, var),
+    } => power_factor_power(term, left, right, var, mode),
     Expr::BinaryOp {
       op: BinaryOperator::Times,
       left,
       right,
     } => {
-      let (lp, lc) = term_var_power_and_coeff(left, var);
-      let (rp, rc) = term_var_power_and_coeff(right, var);
+      let (lp, lc) = term_power_and_coeff(left, var, mode);
+      let (rp, rc) = term_power_and_coeff(right, var, mode);
       let total_power = product_power(lp, rp);
       let coeff = multiply_exprs(&lc, &rc);
       (total_power, coeff)
@@ -918,7 +1048,7 @@ pub fn term_var_power_and_coeff(term: &Expr, var: &str) -> (i128, Expr) {
       op: UnaryOperator::Minus,
       operand,
     } => {
-      let (p, c) = term_var_power_and_coeff(operand, var);
+      let (p, c) = term_power_and_coeff(operand, var, mode);
       (p, neg1(c))
     }
     // c / x^k → exponent -k with coefficient c (2/x → (-1, 2)); only a
@@ -965,7 +1095,7 @@ pub fn term_var_power_and_coeff(term: &Expr, var: &str) -> (i128, Expr) {
         let mut total_power: i128 = 0;
         let mut coeffs: Vec<Expr> = Vec::new();
         for a in args {
-          let (p, c) = term_var_power_and_coeff(a, var);
+          let (p, c) = term_power_and_coeff(a, var, mode);
           total_power = product_power(total_power, p);
           coeffs.push(c);
         }
@@ -976,7 +1106,7 @@ pub fn term_var_power_and_coeff(term: &Expr, var: &str) -> (i128, Expr) {
         (total_power, coeff)
       }
       "Power" if args.len() == 2 => {
-        power_factor_power(term, &args[0], &args[1], var)
+        power_factor_power(term, &args[0], &args[1], var, mode)
       }
       _ => {
         // Non-algebraic functions (Sin, Cos, etc.) are treated as coefficients
@@ -2038,49 +2168,4 @@ fn build_sparse_array_multi(
     .into(),
   );
   make_outer(inner)
-}
-
-/// Whether `expr` contains `base^e` with `base` depending on `var` and `e`
-/// not an integer (`Sqrt[1 + x^2]`, `x^(1/2)`, `(1 + x)^y`).
-fn has_non_integer_power_of(expr: &Expr, var: &str) -> bool {
-  // Only bases built from `var` by arithmetic count: a power of an opaque
-  // function (`Sqrt[Sin[x]]`) is a coefficient, like `Sin[x]` itself.
-  let check = |base: &Expr, exp: &Expr| {
-    let arithmetic = match base {
-      Expr::Identifier(_) | Expr::BinaryOp { .. } | Expr::UnaryOp { .. } => {
-        true
-      }
-      Expr::FunctionCall { name, .. } => {
-        matches!(name.as_str(), "Plus" | "Times" | "Power")
-      }
-      _ => false,
-    };
-    arithmetic
-      && !is_constant_wrt(base, var)
-      && !matches!(exp, Expr::Integer(_) | Expr::BigInteger(_))
-  };
-  match expr {
-    Expr::BinaryOp {
-      op: BinaryOperator::Power,
-      left,
-      right,
-    } => {
-      check(left, right)
-        || has_non_integer_power_of(left, var)
-        || has_non_integer_power_of(right, var)
-    }
-    Expr::BinaryOp { left, right, .. } => {
-      has_non_integer_power_of(left, var)
-        || has_non_integer_power_of(right, var)
-    }
-    Expr::UnaryOp { operand, .. } => has_non_integer_power_of(operand, var),
-    Expr::FunctionCall { name, args } if name == "Power" && args.len() == 2 => {
-      check(&args[0], &args[1])
-        || args.iter().any(|a| has_non_integer_power_of(a, var))
-    }
-    Expr::FunctionCall { name, args } if name == "Plus" || name == "Times" => {
-      args.iter().any(|a| has_non_integer_power_of(a, var))
-    }
-    _ => false,
-  }
 }

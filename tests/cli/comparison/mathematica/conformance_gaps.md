@@ -1762,6 +1762,34 @@ The antiderivative `ArcCoth[Sin[x]]` steps by `-I Pi` at `x = 0`, and Woxi
 takes that step out, so the value is right; wolframscript then rewrites
 `ArcCoth[y] + I Pi/2` (for `0 < y < 1`) as `ArcTanh[y]`, which Woxi does not.
 
+### A divergent integral of `Abs[u]` is sometimes `Infinity`
+
+```sh
+wolframscript -code 'Integrate[1/Abs[x], {x, -1, 1}]'      # Infinity
+wolframscript -code 'Integrate[Abs[x]^(-2), {x, -1, 1}]'   # Integrate::idiv, unevaluated
+woxi eval 'Integrate[1/Abs[x], {x, -1, 1}]'                # Integrate::idiv, unevaluated
+```
+
+Woxi splits the range where the argument of `Abs` changes sign and leaves
+the integral unevaluated when a piece diverges. wolframscript returns
+`Infinity` for some positive divergent integrands (`Abs[x]^(-1)`,
+`Abs[x]^(-3/2)`, `1/Abs[x - 1]`, `Abs[x] + 1` over the reals) but not for
+others (`Abs[x]^(-2)`, `Abs[x]^(-2) - 1`, `x^2 Abs[x]` over the reals), and
+the rule that tells them apart is not decoded.
+
+### The content sign of a sum mixing radicals and symbols
+
+```sh
+wolframscript -code 'FactorTerms[2 Sqrt[3] - 4 Sqrt[2] x]'   # 2*(Sqrt[3] - 2*Sqrt[2]*x)
+woxi eval 'FactorTerms[2 Sqrt[3] - 4 Sqrt[2] x]'             # -2*(-Sqrt[3] + 2*Sqrt[2]*x)
+```
+
+The content takes the sign of a leading term. Woxi ranks numeric radicals
+ahead of symbols and among themselves over a coprime basis of their
+radicands, which matches wolframscript on numeric sums and on
+`FactorTerms[-2 Sqrt[2] + 4 x]`, but here wolframscript lets `Sqrt[3]` lead
+`Sqrt[2] x`, although `Sqrt[2]` leads `Sqrt[3]` in `2 Sqrt[2] - 4 Sqrt[3]`.
+
 ### `x*(a*x)^n` orders its factors the other way round
 
 ```sh
@@ -1938,6 +1966,28 @@ from noticing the close encounters it hands to the adaptive Dormand–Prince
 method, which made other orbits worse; the fix is to give the grid's step
 control the error per unit step of the adaptive method.
 
+The same error growth shows in a DAE whose solution set is an unstable
+invariant manifold. For a residue-curve system integrated backwards
+(`x_i' == x_i - y_i` for three mole fractions, with the bubble-point
+constraint `Σ x_i γ_i Psat_i == P` fixing the temperature), `Σ x_i == 1`
+holds exactly, but any deviation grows like `E^t`. Over `{t, 0, 20}`, Woxi's
+local errors of ~1e-11 grow until `Σ x_i` is 1.02 at the end, so a
+trajectory that reaches a binary edge turns back off it at the end. WL's
+stays on the edge.
+
+### `NDSolveValue` of an expression other than the unknowns
+
+```sh
+# The documented form NDSolveValue[eqns, expr, {t, tmin, tmax}] with
+# expr = x[1], the solution's value at a point (2. here)
+woxi eval 'NDSolveValue[{x'"'"'[t] == 2 t, x[0] == 1}, x[1], {t, 0, 1}]'
+# NDSolveValue[{Derivative[1][x][t] == 2*t, x[0] == 1}, x[1], {t, 0, 1}]
+```
+
+Only `x`, `x[t]` (with `t` the independent variable) and lists of those
+are accepted as the second argument. The general form needs the unknowns
+read from the equations and the solution substituted into `expr`.
+
 ### `$MinNumber`, `$MaxNumber` and exponents past 32 bits
 
 ```sh
@@ -2061,6 +2111,12 @@ against the exact value with a tolerance, not against WL. Specific gaps:
   `0.6974054228`). A divergent `NIntegrate[x Sin[x], {x, 0, Infinity}]`
   gives `::deodiv` and an Abel mean, not WL's `::deorel`/`::deoncon`/`::ncvb`
   and `5.19*^484`. **Not reproducible.**
+- A divergent integral is reported with `::ncvb` alone. WL usually emits
+  `NIntegrate::slwcon` before it (`NIntegrate[x, {x, 0, Infinity}]`,
+  `NIntegrate[1/x, {x, -1, 2}]`), but not always (`NIntegrate[1/x, {x, 0,
+  1}]`): it depends on how its own error estimates evolve. Woxi's infinite
+  tails are also cut off near `10^10`, so `NIntegrate[x, {x, 0, Infinity}]`
+  estimates `5.*^19` where WL reports `4.28*^55894`. **Not reproducible.**
 - `NProduct` on a slowly convergent infinite product is ~2e-6 off where WL is
   ~3e-11 (`NProduct[1 + 1/n^2, {n, 1, Infinity}]` → 3.676076175562187 against
   3.6760779100585657). Finite products are exact. `NSum` is *more* accurate
@@ -2098,16 +2154,22 @@ agree.
 
 `FindFit` honors `Method -> "LevenbergMarquardt"`, `"Newton"`,
 `"QuasiNewton"`, `"ConjugateGradient"` and `"Gradient"`, `MaxIterations` and
-`StepMonitor`, and converges to the same fit, but the intermediate points
-and the number of steps are Woxi's own. Its Levenberg-Marquardt damps with a
-multiple of the identity, so on badly scaled parameters (one near `500`, one
-near `0.001`) its first steps are much shorter than WL's, which are close to
-full Gauss-Newton steps. Its `"Gradient"` is steepest descent scaled by the
-diagonal of the Gauss-Newton Hessian, with a backtracking line search refined
-by a quadratic fit; it zig-zags along such a valley for tens of steps where
-WL's converges in a handful.
-**Not reproducible**: WL's step-length and scaling rules cannot be recovered
-from its output.
+`StepMonitor`, and converges to the same fit. Its default
+Levenberg-Marquardt is Moré's scaled trust-region iteration (as in MINPACK),
+which reproduces the iterates of WL 14.1 seen in the
+IterationsOfSomeAlgorithmsForNonlinearFitting Demonstration's snapshots
+(a logistic fit with parameters near `500` and `0.001`) to within a few
+pixels, and their step counts exactly (`7, 8, 8, 8` steps from its four
+snapshot starts). The other methods' iterates
+and step counts are Woxi's own. Its `"Gradient"` is steepest descent scaled
+by the diagonal of the Gauss-Newton Hessian, with a backtracking line search
+refined by a quadratic fit; it zig-zags along such a valley for tens of
+steps where WL's converges in under a dozen. WL's first `"Gradient"` step
+is an exact line minimization along the *unscaled* gradient, but its later
+steps follow no unscaled or diagonally scaled steepest descent. Its
+`"Newton"` takes 5 to 7 steps from those starts where Woxi takes 6 to 17.
+**Not reproducible** for `"Gradient"` and `"Newton"`: their step-length and
+scaling rules cannot be recovered from the pictures alone.
 
 ### `Erf`'s last ULP, and the far tail of a correlated normal CDF
 
@@ -2271,6 +2333,21 @@ a positive lower bound — `RandomReal[{$MinNumber, x}]` in Demonstration
 
 
 ## Algebra and calculus
+
+### `CoefficientList` of a pole next to a root of the variable
+
+When `x` itself appears with a fractional exponent, Wolfram reads the
+expression in a root of `x` and substitutes back wrongly in a denominator
+(and suppresses `CoefficientList::poly`). Woxi keeps the term as written:
+
+```sh
+wolframscript -code 'CoefficientList[x/(1 + x) + Sqrt[x], x]'
+# {Sqrt[x] + Sqrt[x]/(1 + Sqrt[x])}
+woxi eval 'CoefficientList[x/(1 + x) + Sqrt[x], x]'
+# {Sqrt[x] + x/(1 + x)}
+```
+
+Not reproduced on purpose: Wolfram's coefficient is not equal to the term.
 
 ### `Simplify[(1 - Cos[9])/9]` picks the other of two equally simple forms
 
@@ -10242,9 +10319,8 @@ from a stated rule or needs missing machinery:
   `1/3 + 2/3 (√(1 + 80 s) - 1)/8`; `VectorSizes`, `VectorMarkers` and
   `VectorAspectRatio` are not implemented. The arrowhead shape is
   Woxi's plain triangle, not WL's curved-back head. The legacy 2D
-  `VectorScale -> s` is ignored: WL then draws each vector at a length
-  proportional to its magnitude in data coordinates (far longer than the
-  default arrows), while Woxi keeps its uniform arrow length.
+  `VectorScale -> s` follows a snapshot only (see the section on
+  `VectorScale` arrow lengths).
 - `TimelinePlot`: WL widens the date range so callout boxes fit; Woxi
   keeps the 6% padding. Overlapping callout boxes are not stacked into
   further rows.
@@ -10382,6 +10458,10 @@ The linear gauges' `GaugeMarkers -> "BarMarker"` (parallel bars from the
 start of the scale, one strip per value) and `GaugeLabels` placement (a
 text beside the scale, `Placed[label, side]` picking the side) approximate
 WL's look rather than reproduce its geometry.
+`AngularGauge` draws its `GaugeLabels` across the dial below the hub, but
+ignores `ScaleOrigin`: WL turns the scale for it (`ScaleOrigin -> Left`
+starts the scale at the right and runs it clockwise around the whole
+dial), while Woxi always sweeps 300° clockwise from the lower left.
 `GraphPlot` and `LayeredGraphPlot` coordinates come from WL's
 spring-electrical and layered layouts and are **not reproducible** point
 for point.
@@ -10949,6 +11029,13 @@ Found by the visual Graphics-Tests comparison; not fixed yet.
   still a fixed gap in points. In such a row WL draws a `Graphics3D` with
   an infinite `ViewPoint` (`{0, -Infinity, 0}`) about as tall as the whole
   `ImageSize` and lets it spill over its cell; Woxi fits it to the cell.
+- A per-position horizontal `Spacings -> {{s1, s2, …}, v}` of a
+  `GraphicsRow` (position `i` the gap left of column `i`) resolves a
+  negative gap as the same share of a 360-point cell as a single negative
+  `Spacings`, scaled to the average cell width. A rendered notebook picture
+  of pictures 130 and 270 points wide suggests WL overlaps them by the full
+  `-s` points instead; a negative leading margin `s1` is ignored, where WL
+  seems to shift the row.
 
 ## Plot ranges and ticks (graphics comparison sweep, 2026-11)
 
@@ -11076,7 +11163,14 @@ a unit sphere's by 0.5, as in wolframscript. What still differs:
   `feGaussianBlur` over the voxel faces, but the 3D painter has no way yet
   to mark which of its triangles form a volume.
 - `PlotTheme -> "Marketing"` and `Exclusions`/`ExclusionsStyle` in Plot3D
-  are ignored.
+  are ignored. ParametricPlot3D honors `Exclusions -> Automatic` (cutting
+  surfaces and curves open where a condition of an `If`, `Which`,
+  `Piecewise`, `Boole` or `UnitStep` in the body flips and the plot jumps)
+  and `Exclusions -> None`, but no explicit exclusion lists and no
+  `ExclusionsStyle`.
+- A line behind a translucent surface (`Opacity[0.56]`) is drawn over it at
+  full strength; wolframscript blends the surface over the line, so the
+  stretch behind it shows dimmed.
 - 3D charts: the translucent backdrop panels wolframscript puts behind
   BarChart3D and RectangleChart3D (`Scaled` polygons with `VertexColors`)
   are not drawn; BubbleChart3D's largest bubble is a fifth of the data's
@@ -12175,19 +12269,21 @@ measure). Not verified against wolframscript or a desktop front end —
 none was available when this was found — so the widths at which the front
 end breaks the line are unknown.
 
-## `VectorScale` of a 2D `VectorPlot` is ignored
+## `VectorScale` arrow lengths of a 2D `VectorPlot` (unverified)
 
 ```wolfram
 VectorPlot[{1, y - x}, {x, -3, 3}, {y, -3, 3},
   VectorScale -> {0.025, Automatic, None}]
 ```
 
-Woxi draws its default arrow length (`0.9 / max(n, 12)` of the longer side
-for `n` vector points) whatever `VectorScale` says. A published Demonstration
-snapshot shows such arrows at roughly 12 pt in a 345 pt wide frame, shorter
-than Woxi's, but whether `s` is a fraction of the frame, the data range or
-the whole image could not be settled from that picture alone, and no
-wolframscript was available to measure it.
+Woxi draws the longest arrow at `s` of the plot range's longer side, in data
+coordinates, and the others shorter in proportion to their magnitudes
+(`fscale -> None` draws them all at the full length). This follows a
+published Demonstration snapshot (`VectorScale -> 0.07` over a
+1.5 x 3 range combined into a 3 x 3 picture, arrows about 0.2 long in every
+direction). Whether `s` refers to the range or the final picture, and how a
+function `fscale` maps the magnitudes, could not be settled without
+wolframscript.
 
 ## How a named `ImageSize` shrinks a captioned `ArrayPlot`
 
@@ -12252,3 +12348,22 @@ own `Lighting`, so wolframscript's `VertexNormals` for that face probably
 point away from the viewer and are lit as given rather than turned round
 (Woxi turns each vertex normal to its triangle's side first). Woxi draws
 the face lit. No wolframscript was available to read the normals.
+
+## Symbolic form of the lights a `PlotStyle` color carries (unverified)
+
+```wolfram
+Show[ContourPlot3D[x^2 - y^2 - z^2, {x, -3, 3}, {y, -3, 3}, {z, -3, 3},
+  Contours -> {1}, ContourStyle -> Orange],
+ Lighting -> {{"Ambient", GrayLevel[.5]}, {"Directional", White,
+   ImageScaled[{1, 1, 1}]}}]
+```
+
+A published Demonstration snapshot shows the inside of the orange sheet as
+`RGBColor[140, 32, 0]/255`, which gray and white lights cannot give an orange
+surface: the sheet stays under the default lights, as theme-colored surfaces
+do under their own lights. Woxi therefore writes the default lights
+(`Lighting -> {{"Ambient", RGBColor[0.4, 0.2, 0.2]}, …}`) into the style of a
+`PlotStyle`/`ContourStyle` color, so an enclosing `Show[…, Lighting -> …]`
+lights only the other primitives. Whether WL's own symbolic output spells
+those lights out, writes `Lighting -> Automatic`, or keeps them elsewhere was
+not checked, since no wolframscript was available.

@@ -1972,7 +1972,10 @@ pub fn dispatch_predicate_functions(
             .map(builtin_default_options);
         let mut matching = Vec::new();
         for opt_name in &opt_names {
-          let mut found = rules_named(&opts, opt_name);
+          // A repeated option is set by its first occurrence, as in a
+          // `Show` that lists its own options before the graphic's.
+          let mut found: Vec<Expr> =
+            rules_named(&opts, opt_name).into_iter().take(1).collect();
           // A graphic only carries the options it was drawn with, so an
           // option it says nothing about reads as its head's default —
           // `Options[Graphics[…], ImageSize]` is `{ImageSize -> Automatic}`.

@@ -148,6 +148,11 @@ fn polynomial_coefficients(poly: &Expr) -> Option<Vec<i128>> {
   let [var] = vars.as_slice() else {
     return None;
   };
+  if let Expr::Identifier(name) = var
+    && !crate::functions::polynomial_ast::is_polynomial(poly, name)
+  {
+    return None;
+  }
   let Ok(Expr::List(ref coeffs)) = crate::evaluator::evaluate_function_call_ast(
     "CoefficientList",
     &[poly.clone(), var.clone()],

@@ -20443,6 +20443,17 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
       TextBox::hconcat(&[l, TextBox::atom(sign), r])
     }
 
+    // BinaryOp Minus: a held `a - b`. A subtracted sum parenthesizes.
+    Expr::BinaryOp {
+      op: BinaryOperator::Minus,
+      left,
+      right,
+    } => {
+      let r = expr_to_textbox(right);
+      let r = if is_plus_expr(right) { parenthesize(&r) } else { r };
+      TextBox::hconcat(&[expr_to_textbox(left), TextBox::atom(" - "), r])
+    }
+
     // Times[args...] - handle fractions and products
     Expr::FunctionCall { name, args }
       if name == "Times" && !args.is_empty() =>
@@ -20970,7 +20981,7 @@ fn is_plus_expr(e: &Expr) -> bool {
     || matches!(
       e,
       Expr::BinaryOp {
-        op: BinaryOperator::Plus,
+        op: BinaryOperator::Plus | BinaryOperator::Minus,
         ..
       }
     )
