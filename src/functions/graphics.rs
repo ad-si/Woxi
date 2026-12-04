@@ -1333,6 +1333,11 @@ enum Primitive {
     /// `x`/`y` are `Scaled[…]` fractions of the plot range, resolved when
     /// the range is known — see [`resolve_anchor`].
     scaled: bool,
+    /// A data-space displacement added to a `scaled` anchor once it is
+    /// resolved: a `Translate` around a `Scaled` label moves it by the
+    /// translation vector, like any other point. Zero for unscaled anchors,
+    /// which are moved directly.
+    shift: (f64, f64),
     /// `Text[expr, pos, offset, direction]`'s fourth argument: a
     /// screen-space vector (y up) the label's baseline is rotated to run
     /// parallel to. Like Wolfram's, its angle ignores the plot range and
@@ -1378,6 +1383,11 @@ enum Primitive {
     /// `x`/`y` are `Scaled[…]` fractions of the plot range, resolved when
     /// the range is known — see [`resolve_anchor`].
     scaled: bool,
+    /// A data-space displacement added to a `scaled` anchor once it is
+    /// resolved: a `Translate` around a `Scaled` label moves it by the
+    /// translation vector, like any other point. Zero for unscaled anchors,
+    /// which are moved directly.
+    shift: (f64, f64),
     /// `Inset[obj, pos, opos, size]`'s explicit `size`, in the enclosing
     /// graphic's data coordinates — `None` draws at the natural `w`/`h`
     /// instead. Resolved to pixels at render time (`render_primitive`),
@@ -1965,13 +1975,19 @@ fn inset_object_has_decorations(object: &Expr) -> bool {
 
 /// A primitive's anchor in data coordinates, turning a scaled fraction into
 /// the point of the plot range it names.
-fn resolve_anchor(x: f64, y: f64, scaled: bool, bb: &BBox) -> (f64, f64) {
+fn resolve_anchor(
+  x: f64,
+  y: f64,
+  scaled: bool,
+  shift: (f64, f64),
+  bb: &BBox,
+) -> (f64, f64) {
   if !scaled {
     return (x, y);
   }
   (
-    bb.x_min + x * (bb.x_max - bb.x_min),
-    bb.y_min + y * (bb.y_max - bb.y_min),
+    bb.x_min + x * (bb.x_max - bb.x_min) + shift.0,
+    bb.y_min + y * (bb.y_max - bb.y_min) + shift.1,
   )
 }
 
@@ -6485,12 +6501,25 @@ fn resolve_scaled_anchors(prims: &mut [Primitive]) {
     };
   }
   for p in prims.iter_mut() {
-    if let Primitive::TextPrim { x, y, scaled, .. }
-    | Primitive::InsetGraphic { x, y, scaled, .. } = p
+    if let Primitive::TextPrim {
+      x,
+      y,
+      scaled,
+      shift,
+      ..
+    }
+    | Primitive::InsetGraphic {
+      x,
+      y,
+      scaled,
+      shift,
+      ..
+    } = p
       && *scaled
     {
-      (*x, *y) = resolve_anchor(*x, *y, true, &bb);
+      (*x, *y) = resolve_anchor(*x, *y, true, *shift, &bb);
       *scaled = false;
+      *shift = (0.0, 0.0);
     }
   }
 }
@@ -9559,6 +9588,7 @@ fn framed_plot_inset(
     w: dims.nat_w,
     h: dims.nat_h,
     scaled: false,
+    shift: (0.0, 0.0),
     size: Some((width, height)),
     size_scaled: false,
     source: Some(Box::new(peel_style_wrapper(&args[0]).clone())),
@@ -10596,6 +10626,7 @@ fn inset_primitives(
       w,
       h,
       scaled,
+      shift: (0.0, 0.0),
       size,
       size_scaled: inset_size_is_scaled(args),
       source,
@@ -10627,6 +10658,7 @@ fn inset_primitives(
       w,
       h,
       scaled: false,
+      shift: (0.0, 0.0),
       size: None,
       size_scaled: false,
       source: None,
@@ -11909,6 +11941,7 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
       w,
       h,
       scaled,
+      shift: (0.0, 0.0),
       size: None,
       size_scaled: false,
       source: None,
@@ -11944,6 +11977,7 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
         w,
         h,
         scaled,
+        shift: (0.0, 0.0),
         size: None,
         size_scaled: false,
         source: None,
@@ -11990,6 +12024,7 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
         w,
         h,
         scaled,
+        shift: (0.0, 0.0),
         size: None,
         size_scaled: false,
         source: None,
@@ -12024,6 +12059,7 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
         w,
         h,
         scaled,
+        shift: (0.0, 0.0),
         size: None,
         size_scaled: false,
         source: None,
@@ -12102,6 +12138,7 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
       w,
       h,
       scaled,
+      shift: (0.0, 0.0),
       size: None,
       size_scaled: false,
       source: None,
@@ -12234,6 +12271,7 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
       w,
       h,
       scaled,
+      shift: (0.0, 0.0),
       size: None,
       size_scaled: false,
       source: None,
@@ -12253,6 +12291,7 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
     background,
     frame: frame.map(Box::new),
     scaled,
+    shift: (0.0, 0.0),
     direction,
     box_offset,
     glyph_map: None,
@@ -14014,6 +14053,7 @@ fn rotate_primitive(
       w,
       h,
       scaled,
+      shift,
       size,
       size_scaled,
       source,
@@ -14035,6 +14075,7 @@ fn rotate_primitive(
         w,
         h,
         scaled: *scaled,
+        shift: *shift,
         size,
         size_scaled: *size_scaled,
         source,
@@ -14230,6 +14271,7 @@ fn rotate_primitive(
       background,
       frame,
       scaled,
+      shift,
       direction,
       box_offset,
       glyph_map,
@@ -14245,6 +14287,7 @@ fn rotate_primitive(
         background: *background,
         frame: frame.clone(),
         scaled: *scaled,
+        shift: *shift,
         // A label without a `direction` has its baseline along the x-axis,
         // so a rotation tilts that baseline; a zero angle changes nothing.
         direction: match direction {
@@ -14368,6 +14411,7 @@ fn translate_primitive(prim: &Primitive, dx: f64, dy: f64) -> Primitive {
       w,
       h,
       scaled,
+      shift,
       size,
       size_scaled,
       source,
@@ -14378,6 +14422,11 @@ fn translate_primitive(prim: &Primitive, dx: f64, dy: f64) -> Primitive {
       w: *w,
       h: *h,
       scaled: *scaled,
+      shift: if *scaled {
+        (shift.0 + dx, shift.1 + dy)
+      } else {
+        *shift
+      },
       size: *size,
       size_scaled: *size_scaled,
       source: source.clone(),
@@ -14503,6 +14552,7 @@ fn translate_primitive(prim: &Primitive, dx: f64, dy: f64) -> Primitive {
       background,
       frame,
       scaled,
+      shift,
       direction,
       box_offset,
       glyph_map,
@@ -14516,6 +14566,11 @@ fn translate_primitive(prim: &Primitive, dx: f64, dy: f64) -> Primitive {
       background: *background,
       frame: frame.clone(),
       scaled: *scaled,
+      shift: if *scaled {
+        (shift.0 + dx, shift.1 + dy)
+      } else {
+        *shift
+      },
       direction: *direction,
       box_offset: *box_offset,
       glyph_map: *glyph_map,
@@ -14658,6 +14713,7 @@ fn scale_primitive(
       w,
       h,
       scaled,
+      shift,
       size,
       size_scaled,
       source,
@@ -14680,6 +14736,7 @@ fn scale_primitive(
         w: *w,
         h: *h,
         scaled: *scaled,
+        shift: *shift,
         size: nsize,
         size_scaled: *size_scaled,
         source: source.clone(),
@@ -14824,6 +14881,7 @@ fn scale_primitive(
       background,
       frame,
       scaled,
+      shift,
       direction,
       box_offset,
       glyph_map,
@@ -14839,6 +14897,7 @@ fn scale_primitive(
         background: *background,
         frame: frame.clone(),
         scaled: *scaled,
+        shift: *shift,
         direction: direction.map(|(dx, dy)| (dx * sx, dy * sy)),
         box_offset: *box_offset,
         glyph_map: *glyph_map,
@@ -19147,11 +19206,12 @@ fn render_primitive_smoothing_as_given(
       w,
       h,
       scaled,
+      shift,
       size,
       size_scaled,
       source,
     } => {
-      let (ax, ay) = resolve_anchor(*x, *y, *scaled, bb);
+      let (ax, ay) = resolve_anchor(*x, *y, *scaled, *shift, bb);
       let (pw, ph) = match size {
         Some((sw, sh)) if *size_scaled => (sw * svg_w, sh * svg_h),
         Some((sw, sh)) if bb.width() > 0.0 && bb.height() > 0.0 => {
@@ -20127,6 +20187,7 @@ fn render_primitive_smoothing_as_given(
       background,
       frame,
       scaled,
+      shift,
       direction,
       box_offset,
       glyph_map,
@@ -20146,7 +20207,7 @@ fn render_primitive_smoothing_as_given(
         .fold(0.0, f64::max);
       let text_w = longest * fs * 0.6;
       let text_h = text_block_height(text, styled_ranges, fs);
-      let (ax, ay) = resolve_anchor(*x, *y, *scaled, bb);
+      let (ax, ay) = resolve_anchor(*x, *y, *scaled, *shift, bb);
       let ax = ax + style.text_scaled_shift.0 * bb.width();
       let ay = ay + style.text_scaled_shift.1 * bb.height();
       let anchor_x = coord_x(ax, bb, svg_w) + style.text_pixel_shift.0;
