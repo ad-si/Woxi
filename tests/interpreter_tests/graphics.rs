@@ -19,6 +19,117 @@ mod huge_coordinates {
       assert!(svg.contains("<svg"), "{input}: {svg}");
     }
   }
+
+  /// All numbers in the `points` attributes of the SVG's `<tag>` elements.
+  fn point_lists(svg: &str, tag: &str) -> Vec<Vec<(f64, f64)>> {
+    svg
+      .split(&format!("<{tag} points=\""))
+      .skip(1)
+      .map(|rest| {
+        rest
+          .split('"')
+          .next()
+          .unwrap()
+          .split_whitespace()
+          .map(|p| {
+            let (x, y) = p.split_once(',').unwrap();
+            (x.parse().unwrap(), y.parse().unwrap())
+          })
+          .collect()
+      })
+      .collect()
+  }
+
+  /// A disk many times larger than the picture, zoomed in on its rim with
+  /// its center far outside the view, keeps its edge where it belongs.
+  /// Regression: the center was clamped toward the picture, so the disk
+  /// (and every concentric disk drawn over it) filled the whole view.
+  #[test]
+  fn zoomed_in_rim_of_a_huge_disk_stays_in_place() {
+    for disk in ["Disk[{0, 0}, 1000]", "Disk[{0, 0}, {1000, 500}]"] {
+      let top = if disk.contains("500}") { 500 } else { 1000 };
+      let input = format!(
+        "Graphics[{{Red, {disk}}}, PlotRange -> {{{{-1, 1}}, {{{}, {}}}}}, \
+         ImageSize -> 100]",
+        top - 1,
+        top + 1
+      );
+      let svg = export_svg(&input);
+      assert!(!svg.contains("<ellipse"), "{input}: {svg}");
+      let polys = point_lists(&svg, "polygon");
+      assert_eq!(polys.len(), 1, "{input}: {svg}");
+      let pts = &polys[0];
+      // Coordinates stay near the picture.
+      assert!(
+        pts.iter().all(|&(x, y)| (-200.0..=300.0).contains(&x)
+          && (-200.0..=300.0).contains(&y)),
+        "{input}: {svg}"
+      );
+      // The rim crosses the middle of the 99-pixel-high plot area, and
+      // the fill reaches the bottom of it.
+      let min_y = pts.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
+      let max_y = pts.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max);
+      assert!((min_y - 49.5).abs() < 0.3, "{input}: {svg}");
+      assert!(max_y >= 99.0, "{input}: {svg}");
+    }
+  }
+
+  /// A huge disk that misses the view draws nothing inside it, and one whose
+  /// view lies wholly inside it fills the view.
+  #[test]
+  fn huge_disk_outside_or_around_the_view() {
+    let svg = export_svg(
+      "Graphics[{Red, Disk[{0, 0}, 1000], Blue, Point[{0, 1002}]}, \
+       PlotRange -> {{-1, 1}, {1001, 1003}}, ImageSize -> 100]",
+    );
+    // At most a sliver in the margin below the 99-pixel-high plot area.
+    for (_, y) in point_lists(&svg, "polygon").concat() {
+      assert!(y > 99.0, "{svg}");
+    }
+    let svg = export_svg(
+      "Graphics[{Red, Disk[{0, 0}, 1000]}, \
+       PlotRange -> {{-1, 1}, {997, 999}}, ImageSize -> 100]",
+    );
+    let polys = point_lists(&svg, "polygon");
+    assert_eq!(polys.len(), 1, "{svg}");
+    let pts = &polys[0];
+    let min = |f: fn(&(f64, f64)) -> f64| {
+      pts.iter().map(f).fold(f64::INFINITY, f64::min)
+    };
+    let max = |f: fn(&(f64, f64)) -> f64| {
+      pts.iter().map(f).fold(f64::NEG_INFINITY, f64::max)
+    };
+    assert!(min(|p| p.0) <= 0.0 && max(|p| p.0) >= 99.0, "{svg}");
+    assert!(min(|p| p.1) <= 0.0 && max(|p| p.1) >= 99.0, "{svg}");
+  }
+
+  /// A huge circle is drawn as the visible stretch of its outline.
+  #[test]
+  fn zoomed_in_rim_of_a_huge_circle_stays_in_place() {
+    let svg = export_svg(
+      "Graphics[{Circle[{0, 0}, 1000]}, \
+       PlotRange -> {{-1, 1}, {999, 1001}}, ImageSize -> 100]",
+    );
+    assert!(!svg.contains("<ellipse"), "{svg}");
+    let lines = point_lists(&svg, "polyline");
+    assert_eq!(lines.len(), 1, "{svg}");
+    for &(x, y) in &lines[0] {
+      assert!((-200.0..=300.0).contains(&x), "{svg}");
+      assert!((y - 49.5).abs() < 0.3, "{svg}");
+    }
+  }
+
+  /// A full-turn disk sector is the same disk.
+  #[test]
+  fn huge_full_turn_disk_sector_matches_disk() {
+    let view = "PlotRange -> {{-1, 1}, {999, 1001}}, ImageSize -> 100";
+    assert_eq!(
+      export_svg(&format!("Graphics[{{Disk[{{0, 0}}, 1000]}}, {view}]")),
+      export_svg(&format!(
+        "Graphics[{{Disk[{{0, 0}}, 1000, {{0, 2 Pi}}]}}, {view}]"
+      )),
+    );
+  }
 }
 
 mod date_charts {

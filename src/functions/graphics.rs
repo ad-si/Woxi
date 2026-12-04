@@ -15232,6 +15232,113 @@ fn clip_polygon_to_box(poly: &[(f64, f64)], bx: &BBox) -> Vec<(f64, f64)> {
   pts
 }
 
+/// How much larger than the picture an ellipse's radius may be before it is
+/// written out as a sampled outline rather than an SVG `<ellipse>`.
+/// Renderers draw an ellipse as four cubic Béziers, which stray from the
+/// true curve by about 0.03% of the radius — tens of pixels once a planet
+/// sized disk is zoomed in on — and its center may lie past [`FAR_PX`],
+/// where the coordinate would be clamped and the disk moved.
+const HUGE_ELLIPSE_FACTOR: f64 = 4.0;
+
+/// Whether an ellipse of pixel radii `srx`, `sry` on an `svg_w`×`svg_h`
+/// picture is drawn as a sampled outline (see [`HUGE_ELLIPSE_FACTOR`]).
+fn is_huge_ellipse(srx: f64, sry: f64, svg_w: f64, svg_h: f64) -> bool {
+  let size = svg_w.max(svg_h);
+  size > 0.0
+    && srx.is_finite()
+    && sry.is_finite()
+    && srx.max(sry) > HUGE_ELLIPSE_FACTOR * size
+}
+
+/// The visible part of a huge ellipse's outline, centered at the unclamped
+/// pixel point (`scx`, `scy`) with pixel radii `srx`, `sry`: points along
+/// the curve, spaced so a chord strays at most a twentieth of a pixel from
+/// it, covering every angle at which the curve can pass through `bx`.
+/// The second value tells whether the center lies inside `bx`, in which
+/// case the whole turn is sampled.
+fn huge_ellipse_outline(
+  scx: f64,
+  scy: f64,
+  srx: f64,
+  sry: f64,
+  bx: &BBox,
+) -> (Vec<(f64, f64)>, bool) {
+  use std::f64::consts::{PI, TAU};
+  const TOLERANCE_PX: f64 = 0.05;
+  const MAX_POINTS: usize = 20_000;
+  let r_max = srx.max(sry);
+  let step = 2.0 * (1.0 - TOLERANCE_PX / r_max).clamp(-1.0, 1.0).acos();
+  let center_inside = (bx.x_min..=bx.x_max).contains(&scx)
+    && (bx.y_min..=bx.y_max).contains(&scy);
+  let (t_start, t_end) = if center_inside {
+    (0.0, TAU)
+  } else {
+    // The parametric angles of the box's corners as seen from the center
+    // in the ellipse's unit-circle coordinates; the box, seen from outside,
+    // spans less than a half turn around the box center's angle.
+    let angle = |x: f64, y: f64| ((y - scy) / sry).atan2((x - scx) / srx);
+    let mid = angle(
+      f64::midpoint(bx.x_min, bx.x_max),
+      f64::midpoint(bx.y_min, bx.y_max),
+    );
+    let mut lo = 0.0_f64;
+    let mut hi = 0.0_f64;
+    for (x, y) in [
+      (bx.x_min, bx.y_min),
+      (bx.x_max, bx.y_min),
+      (bx.x_max, bx.y_max),
+      (bx.x_min, bx.y_max),
+    ] {
+      let mut d = angle(x, y) - mid;
+      d -= TAU * ((d + PI) / TAU).floor();
+      lo = lo.min(d);
+      hi = hi.max(d);
+    }
+    (mid + lo, mid + hi)
+  };
+  let span = t_end - t_start;
+  let n = ((span / step).ceil() as usize).clamp(2, MAX_POINTS);
+  let pts = (0..=n)
+    .map(|i| {
+      let t = t_start + span * i as f64 / n as f64;
+      (scx + srx * t.cos(), scy + sry * t.sin())
+    })
+    .collect();
+  (pts, center_inside)
+}
+
+/// The SVG polygon points of a huge filled ellipse (see
+/// [`is_huge_ellipse`]) cut to the picture plus a margin of `margin`
+/// pixels, so the outline is exact where it shows and no coordinate runs
+/// far past the picture. Empty when the ellipse misses the picture.
+fn huge_disk_points(
+  scx: f64,
+  scy: f64,
+  srx: f64,
+  sry: f64,
+  svg_w: f64,
+  svg_h: f64,
+  margin: f64,
+) -> String {
+  let bx = BBox {
+    x_min: -margin,
+    x_max: svg_w + margin,
+    y_min: -margin,
+    y_max: svg_h + margin,
+  };
+  let (mut poly, center_inside) = huge_ellipse_outline(scx, scy, srx, sry, &bx);
+  if !center_inside {
+    // The sector from the center over the box's angular span holds all of
+    // the ellipse that meets the box.
+    poly.push((scx, scy));
+  }
+  clip_polygon_to_box(&poly, &bx)
+    .iter()
+    .map(|(x, y)| format!("{x:.2},{y:.2}"))
+    .collect::<Vec<_>>()
+    .join(" ")
+}
+
 /// The width named by a thickness symbol, in the negative encoding this
 /// module uses for `AbsoluteThickness`. `Thin` evaluates to
 /// `Thickness[Tiny]` and `Thick` to `Thickness[Large]`, and Wolfram
@@ -19298,6 +19405,35 @@ fn render_primitive_smoothing_as_given(
             dash,
           ));
         }
+      } else if is_huge_ellipse(srx, sry, svg_w, svg_h) {
+        // Only the visible stretch of a huge circle, as exact polylines.
+        let margin = svg_w.max(svg_h) + sw;
+        let bx = BBox {
+          x_min: -margin,
+          x_max: svg_w + margin,
+          y_min: -margin,
+          y_max: svg_h + margin,
+        };
+        let (outline, _) = huge_ellipse_outline(
+          coord_x_unclamped(*cx, bb, svg_w),
+          coord_y_unclamped(*cy, bb, svg_h),
+          srx,
+          sry,
+          &bx,
+        );
+        for piece in clip_screen_polyline(outline, svg_w, svg_h) {
+          let pts: Vec<String> = piece
+            .iter()
+            .map(|(x, y)| format!("{x:.2},{y:.2}"))
+            .collect();
+          out.push_str(&format!(
+            "<polyline points=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{sw:.2}\"{}{}/>\n",
+            pts.join(" "),
+            color.to_svg_rgb(),
+            color.opacity_attr(),
+            dash,
+          ));
+        }
       } else {
         out.push_str(&format!(
           "<ellipse cx=\"{scx:.2}\" cy=\"{scy:.2}\" rx=\"{srx:.2}\" ry=\"{sry:.2}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{sw:.2}\"{}{}/>\n",
@@ -19375,6 +19511,26 @@ fn render_primitive_smoothing_as_given(
       } else {
         String::new()
       };
+      if is_huge_ellipse(srx, sry, svg_w, svg_h) {
+        let points = huge_disk_points(
+          coord_x_unclamped(*cx, bb, svg_w),
+          coord_y_unclamped(*cy, bb, svg_h),
+          srx,
+          sry,
+          svg_w,
+          svg_h,
+          svg_w.max(svg_h) + stroke_width,
+        );
+        if !points.is_empty() {
+          out.push_str(&format!(
+            "<polygon points=\"{points}\" fill=\"{}\"{}{}/>\n",
+            color.to_svg_rgb(),
+            fill_opacity,
+            stroke_attr,
+          ));
+        }
+        return;
+      }
       out.push_str(&format!(
         "<ellipse cx=\"{scx:.2}\" cy=\"{scy:.2}\" rx=\"{srx:.2}\" ry=\"{sry:.2}\" fill=\"{}\"{}{}/>\n",
         color.to_svg_rgb(),
@@ -19443,14 +19599,16 @@ fn render_primitive_smoothing_as_given(
         None => String::new(),
       };
       // A full turn has coincident arc endpoints, which SVG draws as
-      // nothing; it is a plain disk.
+      // nothing; it is a plain disk, drawn as one.
       if sector.is_none() {
-        out.push_str(&format!(
-          "<ellipse cx=\"{scx:.2}\" cy=\"{scy:.2}\" rx=\"{srx:.2}\" ry=\"{sry:.2}\" fill=\"{}\"{}{}/>\n",
-          color.to_svg_rgb(),
-          fill_opacity,
-          stroke_attr,
-        ));
+        let disk = Primitive::Disk {
+          cx: *cx,
+          cy: *cy,
+          rx: *rx,
+          ry: *ry,
+          style: style.clone(),
+        };
+        render_primitive(&disk, prim_index, bb, svg_w, svg_h, out);
         return;
       }
       // Path: move to center, line to arc start, arc to arc end, close
