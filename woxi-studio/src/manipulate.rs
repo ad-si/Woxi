@@ -14712,6 +14712,78 @@ mod repeated_option_tests {
     assert_eq!(later_total - 100, later);
   }
 
+  /// A body that calls a helper defined as `f[x_, …] := DynamicModule[…]`
+  /// keeps that module's locals between re-evaluations, just like a
+  /// literal `DynamicModule` body. Regression: the call re-created the
+  /// module on every control change, so a value the `Dynamic` had stored
+  /// in a local snapped back to its initializer once the checkbox that
+  /// wrote it was cleared.
+  fn check_helper_dynamic_module_locals_persist(code: &str) {
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert_eq!(state.error, None);
+    let shown = |s: &ManipulateState| s.text_output.clone().unwrap_or_default();
+    assert_eq!(shown(&state), "0");
+    assert!(state.select_discrete(0, "True"));
+    state.reevaluate();
+    assert!(state.slide_continuous(1, 0.5));
+    state.reevaluate();
+    assert_eq!(shown(&state), "0.5");
+    assert!(state.select_discrete(0, "False"));
+    state.reevaluate();
+    assert_eq!(shown(&state), "0.5", "the stored local must survive");
+    assert!(state.slide_continuous(1, 0.25));
+    state.reevaluate();
+    assert_eq!(shown(&state), "0.5", "nothing writes the local now");
+  }
+
+  #[test]
+  fn helper_dynamic_module_locals_persist() {
+    woxi::interpret(
+      "keepTint[on_, h_] := \
+         DynamicModule[{shade = 0}, Dynamic[If[on, shade = h]; shade]]",
+    )
+    .expect("define helper");
+    check_helper_dynamic_module_locals_persist(
+      r#"Manipulate[keepTint[on, h],
+        {{on, False, "paint"}, {True, False}}, {{h, 0, "hue"}, 0, 1}]"#,
+    );
+  }
+
+  #[test]
+  fn helper_dynamic_module_from_initialization_locals_persist() {
+    check_helper_dynamic_module_locals_persist(
+      r#"Manipulate[holdTint[on, h],
+        {{on, False, "paint"}, {True, False}}, {{h, 0, "hue"}, 0, 1},
+        Initialization :> (holdTint[a_, b_] :=
+          DynamicModule[{v = 0}, Dynamic[If[a, v = b]; v]])]"#,
+    );
+  }
+
+  /// A helper-built `DynamicModule` whose `Dynamic` keeps rewriting its
+  /// own local (a bouncing jump that decays back to rest) drives the
+  /// widget's timer until the local settles, as Wolfram's front end
+  /// refreshes such a `Dynamic` again after each write.
+  #[test]
+  fn helper_dynamic_module_self_update_drives_the_timer() {
+    woxi::interpret(
+      "hopper[go_] := DynamicModule[{height = 0}, \
+         Dynamic[height = If[go && height == 0, 3, Max[height - 1, 0]]; \
+           height]]",
+    )
+    .expect("define helper");
+    let code = r#"Manipulate[hopper[go], {{go, False, "go"}, {True, False}}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert_eq!(state.text_output.as_deref(), Some("0"));
+    assert!(!state.wants_tick(), "a body at rest needs no timer");
+    assert!(state.select_discrete(0, "True"));
+    state.reevaluate();
+    assert!(state.wants_tick(), "the rewritten local keeps refreshing");
+  }
+
   /// A `DynamicModule` whose whole body is `Dynamic[setup; picture]` re-runs
   /// that setup on every refresh: moving a hidden 2D control the setup
   /// reads redraws the picture from the new point. Regression: the setup
