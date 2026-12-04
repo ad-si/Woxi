@@ -4461,13 +4461,45 @@ pub fn norm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         return evaluate_expr_to_expr(&max_of(col_sums));
       }
       if p_val == Some(2.0) {
-        // Spectral norm: Sqrt[Max[Eigenvalues[Transpose[A].A]]].
+        // Spectral norm: the largest singular value.
+        // A single row or column has a rank-one Gram matrix
+        // Transpose[A].A, whose eigenvalues are the sum of the squared
+        // entries and ncols - 1 zeros. Stating them directly skips the
+        // characteristic polynomial, which is costly to factor when the
+        // entries are large expressions (e.g. InterpolatingFunction
+        // values in a plotted NDSolve result).
+        if mat.len() == 1 || ncols == 1 {
+          let squares = plus(
+            mat
+              .iter()
+              .flatten()
+              .map(|c| call("Power", vec![c.clone(), Expr::Integer(2)]))
+              .collect(),
+          );
+          let mut eigs = vec![Expr::Integer(0); ncols - 1];
+          eigs.push(call1("Expand", squares));
+          return evaluate_expr_to_expr(&call1("Sqrt", max_of(eigs)));
+        }
+        // Sqrt[Max[Eigenvalues[Transpose[A].A]]].
         let a = args[0].clone();
         let at = call1("Transpose", a.clone());
         let ata = call("Dot", vec![at, a]);
-        let eig = call1("Eigenvalues", ata);
-        let sqrt = call1("Sqrt", max_of(vec![eig]));
-        return evaluate_expr_to_expr(&sqrt);
+        let eig = evaluate_expr_to_expr(&call1("Eigenvalues", ata))?;
+        // The eigenvalues of a rank-deficient machine Gram matrix can pick
+        // up complex round-off that Max cannot compare; the largest
+        // singular value is then taken from the SVD directly.
+        if let Expr::List(ref values) = eig
+          && values.iter().any(|v| !matches!(v, Expr::Real(_)))
+          && mat.iter().flatten().any(|c| matches!(c, Expr::Real(_)))
+          && let Expr::List(ref singular) =
+            crate::functions::linear_algebra_ast::singular_value_list_ast(
+              std::slice::from_ref(&args[0]),
+            )?
+          && let Some(largest) = singular.first()
+        {
+          return Ok(largest.clone());
+        }
+        return evaluate_expr_to_expr(&call1("Sqrt", max_of(vec![eig])));
       }
       // Only 1, 2, Infinity and "Frobenius" are valid matrix norms; anything
       // else emits ptype and stays unevaluated.

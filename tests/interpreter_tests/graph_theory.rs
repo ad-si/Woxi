@@ -3985,6 +3985,15 @@ mod weighted_adjacency_graph {
       .unwrap(),
       "{1 \u{f3d5} 2, 2 \u{f3d5} 1}"
     );
+    // Finite diagonal entries of a directed matrix are self-loops too,
+    // in row-major order with the other edges
+    assert_eq!(
+      interpret(
+        "g = WeightedAdjacencyGraph[{{0, 1, Infinity}, {Infinity, Infinity, 3}, {2, Infinity, 0}}]; {EdgeList[g], PropertyValue[g, EdgeWeight]}"
+      )
+      .unwrap(),
+      "{{1 \u{f3d5} 1, 1 \u{f3d5} 2, 2 \u{f3d5} 3, 3 \u{f3d5} 1, 3 \u{f3d5} 3}, {0, 1, 3, 2, 0}}"
+    );
   }
 
   #[test]
@@ -9790,6 +9799,58 @@ mod pareto_random_variate {
       )
       .unwrap(),
       "True"
+    );
+  }
+
+  #[test]
+  fn graph_vertex_label_style_sets_label_color_and_size() {
+    let svg = interpret(
+      "ExportString[Graph[{1 -> 2}, VertexLabels -> \"Name\", VertexLabelStyle -> Directive[Red, 20]], \"SVG\"]",
+    )
+    .unwrap();
+    assert_eq!(
+      svg.matches(r#"fill="rgb(255,0,0)" font-size="20""#).count(),
+      2,
+      "{svg}"
+    );
+  }
+
+  #[test]
+  fn graph_edge_label_style_applies_to_all_or_named_edges() {
+    // A bare style applies to every edge label.
+    let svg = interpret(
+      "ExportString[Graph[{1 -> 2, 2 -> 3}, EdgeLabels -> {(1 -> 2) -> \"a\", (2 -> 3) -> \"b\"}, EdgeLabelStyle -> Directive[Gray, 15]], \"SVG\"]",
+    )
+    .unwrap();
+    assert_eq!(
+      svg
+        .matches(r#"fill="rgb(128,128,128)" font-size="15""#)
+        .count(),
+      2,
+      "{svg}"
+    );
+    // A rule styles only the edge it names; the first setting of a
+    // repeated option wins.
+    let svg = interpret(
+      "ExportString[Graph[{1 -> 2, 2 -> 3}, EdgeLabels -> {(1 -> 2) -> \"a\", (2 -> 3) -> \"b\"}, EdgeLabelStyle -> {(2 -> 3) -> Directive[Red, 15]}, EdgeLabelStyle -> Directive[Gray, 15]], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(
+      svg.contains(r#"fill="rgb(255,0,0)" font-size="15""#)
+        && svg.matches(r#"font-size="15""#).count() == 1
+        && !svg.contains("rgb(128,128,128)"),
+      "{svg}"
+    );
+  }
+
+  #[test]
+  fn graph_self_loop_edge_labels_are_drawn() {
+    assert_eq!(
+      interpret(
+        "StringCount[ExportString[Graph[{1 -> 2, 2 -> 2}, EdgeWeight -> {5, 7}, EdgeLabels -> \"EdgeWeight\"], \"SVG\"], \">7<\"]"
+      )
+      .unwrap(),
+      "1"
     );
   }
 
