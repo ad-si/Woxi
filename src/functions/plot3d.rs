@@ -17593,6 +17593,26 @@ fn contents_sphere_radius(
 }
 
 /// Graphics3D[primitives, options...]
+/// Draws an evaluated `Graphics3D[…]` call: evaluation keeps the call
+/// symbolic (the picture is only drawn where it is shown), so a caller
+/// that needs the rendered picture draws it here. It is drawn as a picture
+/// of its own, whatever container is being laid out around it: the
+/// container then fits that picture into its cell as it does any other.
+/// Anything else is returned unchanged.
+pub fn render_graphics3d_call(expr: Expr) -> Result<Expr, InterpreterError> {
+  match &expr {
+    Expr::FunctionCall { name, args }
+      if name == "Graphics3D" && !args.is_empty() =>
+    {
+      crate::functions::container_layout::with_image_size_multiplier(
+        1.0,
+        || graphics3d_ast(args),
+      )
+    }
+    _ => Ok(expr),
+  }
+}
+
 pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Math inside a picture keeps its italics even when the picture is drawn
   // as part of an SVG export of a larger expression.
@@ -28584,10 +28604,9 @@ fn render_surface_structure(
   }
   // Evaluated like any `Graphics3D[…]`, so a held `Texture[Image[…]]`
   // becomes the image it names.
-  match &crate::evaluator::evaluate_function_call_ast(
-    "Graphics3D",
-    &render_args,
-  )? {
+  let evaluated =
+    crate::evaluator::evaluate_function_call_ast("Graphics3D", &render_args)?;
+  match &render_graphics3d_call(evaluated)? {
     Expr::Graphics { svg, .. } => Ok(svg.clone()),
     other => Err(InterpreterError::EvaluationError(format!(
       "{plot}: could not render {}",

@@ -14444,6 +14444,58 @@ mod plot3d {
   mod graphics3d {
     use super::*;
 
+    /// Evaluating `Graphics3D[…]` keeps it symbolic: the picture is drawn
+    /// only where it is shown. A Demonstration that builds a scene from a
+    /// thousand `Graphics3D` pieces and combines them with `Show` used to
+    /// draw every piece to SVG on its own first, which took most of the
+    /// time of each update.
+    #[test]
+    fn graphics3d_stays_symbolic_until_shown() {
+      clear_state();
+      assert_eq!(
+        interpret("Graphics3D[Sphere[], {Boxed -> False}][[2]]").unwrap(),
+        "{Boxed -> False}"
+      );
+      assert_eq!(
+        interpret(
+          "pieces = Table[Graphics3D[{Cylinder[{{0, 0, i}, {0, 0, i + 1}}, \
+           1/(i + 1)]}], {i, 0, 3}]; Head /@ pieces"
+        )
+        .unwrap(),
+        "{Graphics3D, Graphics3D, Graphics3D, Graphics3D}"
+      );
+      // Combined and shown, the pieces draw the same picture as one scene
+      // holding all their primitives.
+      assert_eq!(
+        export_svg("Show[pieces, Boxed -> False]"),
+        export_svg(
+          "Graphics3D[Table[Cylinder[{{0, 0, i}, {0, 0, i + 1}}, \
+           1/(i + 1)], {i, 0, 3}], Boxed -> False]"
+        )
+      );
+      // Laid out or inset, a symbolic scene is drawn as the picture it is.
+      assert!(
+        export_svg("Grid[{{Graphics3D[Sphere[]], Graphics3D[Cuboid[]]}}]")
+          .contains("<polygon")
+      );
+    }
+
+    /// `Options[g, name]` gives the setting of `name`: the first of
+    /// repeated rules, as `Show` lists its own options before the
+    /// graphic's.
+    #[test]
+    fn options_of_a_graphic_give_the_first_of_repeated_rules() {
+      clear_state();
+      assert_eq!(
+        interpret(
+          "Options[Graphics3D[Point[{0, 0, 0}], Boxed -> True, \
+           Boxed -> False], Boxed]"
+        )
+        .unwrap(),
+        "{Boxed -> True}"
+      );
+    }
+
     #[test]
     fn graphics3d_sphere() {
       insta::assert_snapshot!(export_svg("Graphics3D[Sphere[]]"));

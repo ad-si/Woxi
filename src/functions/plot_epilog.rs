@@ -1639,6 +1639,11 @@ fn render_item(
         // anew at that width; a plot is inset transparently.
         let object = crate::evaluator::evaluate_expr_to_expr(&args[0])
           .unwrap_or_else(|_| args[0].clone());
+        // A scene still in its symbolic form is inset as the picture it
+        // draws.
+        let object =
+          crate::functions::plot3d::render_graphics3d_call(object.clone())
+            .unwrap_or(object);
         // A plain value (a number, a point, a formula) is a label in the
         // plot's own text style, as in a plain `Graphics`.
         if args.len() >= 2

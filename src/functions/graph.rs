@@ -14763,15 +14763,10 @@ pub(crate) fn graph_plot3d_ast(
     );
     0.cmp(&ord)
   });
-  let args = vec![
-    complex,
-    Expr::List(
-      picture_options
-        .into_iter()
-        .map(|(n, v)| rule(&n, v))
-        .collect(),
-    ),
-  ];
+  // The options follow the primitives one by one, as in Wolfram's result.
+  let args: Vec<Expr> = std::iter::once(complex)
+    .chain(picture_options.into_iter().map(|(n, v)| rule(&n, v)))
+    .collect();
   Ok(Some(crate::evaluator::evaluate_expr_to_expr(&call(
     "Graphics3D",
     args,
