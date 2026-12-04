@@ -9883,29 +9883,72 @@ fn mass_matrix(
     // affine in the highest derivatives, so any perturbation recovers the
     // same coefficients: such a column is differenced again with a much
     // larger one before it is taken to be zero.
+    //
+    // A column that does not vanish but whose term is still far below the
+    // constant term keeps only the digits that survived the subtraction:
+    // a coefficient of 1e-20 differenced next to a `c` of 1 comes out with
+    // a relative error near 1e-8, and the highest derivative solved from
+    // it (1e20 in size) with an absolute one of 1e12 — noise a
+    // finite-difference Jacobian divides by its tiny step. Such a column
+    // is differenced once more with a perturbation that makes its term as
+    // large as the constant term, which leaves it exact to rounding.
     let mut col_delta = delta;
-    for _ in 0..4 {
+    let mut rescaled = false;
+    let mut zero_retries = 0;
+    loop {
       vars[slot] = col_delta;
       let mut any_nonzero = false;
       let mut differenced = false;
+      let mut column = vec![0.0; residuals.len()];
+      let mut failed = false;
       for (i, r) in residuals.iter().enumerate() {
         if known[i] || used[i].as_ref().is_some_and(|u| !u.contains(&slot)) {
           any_nonzero |= known[i] && m[i][j] != 0.0;
           continue;
         }
         differenced = true;
-        let v = r.eval(&vars).ok()?;
-        if !v.is_finite() {
-          return None;
-        }
-        m[i][j] = (v - c[i]) / col_delta;
-        any_nonzero |= m[i][j] != 0.0;
+        let v = r.eval(&vars).ok().filter(|v| v.is_finite());
+        let Some(v) = v else {
+          failed = true;
+          break;
+        };
+        column[i] = (v - c[i]) / col_delta;
+        any_nonzero |= column[i] != 0.0;
       }
       vars[slot] = 0.0;
-      if any_nonzero || !differenced {
+      if failed {
+        // The rescaled perturbation is an improvement only; where the
+        // residual cannot take it, the first estimate stands.
+        if rescaled {
+          break;
+        }
+        return None;
+      }
+      for (i, v) in column.iter().enumerate() {
+        if !known[i] && used[i].as_ref().is_none_or(|u| u.contains(&slot)) {
+          m[i][j] = *v;
+        }
+      }
+      if !differenced || rescaled {
         break;
       }
-      col_delta *= 1e12;
+      if !any_nonzero {
+        zero_retries += 1;
+        if zero_retries == 4 {
+          break;
+        }
+        col_delta *= 1e12;
+        continue;
+      }
+      let needed = (0..residuals.len())
+        .filter(|&i| !known[i] && m[i][j] != 0.0)
+        .map(|i| c[i].abs() / m[i][j].abs())
+        .fold(0.0_f64, f64::max);
+      if !(needed.is_finite() && needed > col_delta * 1e3) {
+        break;
+      }
+      col_delta = needed;
+      rescaled = true;
     }
   }
   Some(m)
@@ -10426,11 +10469,21 @@ fn probe_constant_mass_matrix_inner(
     }
   }
 
-  // Probe 2: a perturbed state vector (relative offset, plus a small
-  // absolute one so an exactly-zero component still moves).
+  // Probe 2: a perturbed state vector. The step must be sizeable: at a
+  // stationary point of a coefficient (`1 + y[t]^2` or `Cos[th[t]]` at
+  // zero) the change is quadratic in it, so a tiny step leaves the
+  // coefficient within the tolerance and a varying mass matrix passes for
+  // constant. It points away from zero, keeping each component's sign
+  // (and so a `Sqrt`/`Log` argument in its domain), and differs between
+  // components so that a coefficient of a difference (`(x[t] - y[t])^2`
+  // with equal initial values) still moves.
   let state_probe: Vec<f64> = state0
     .iter()
-    .map(|v| v * 1.0009 + v.signum() * 1e-6 + 1e-9)
+    .enumerate()
+    .map(|(i, v)| {
+      let step = 0.2 + 0.1 * (0.618_033_988_75 * (i + 1) as f64).fract();
+      v + v.signum() * step * (1.0 + v.abs())
+    })
     .collect();
   let c2 = residual_constant_term(residuals, n, x0, &state_probe)?;
   let m2 = mass_matrix(residuals, n, x0, &state_probe, &c2)?;

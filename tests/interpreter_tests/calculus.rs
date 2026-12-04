@@ -11259,6 +11259,60 @@ mod ndsolve {
     }
   }
 
+  /// A highest-derivative coefficient at a stationary point of the state
+  /// (`1 + y[t]^2` at `y == 0`, `Cos[th[t]]` at `th == 0`) barely changes
+  /// under a tiny perturbation of the state, so it must not pass for a
+  /// constant mass matrix that is then reused for the whole run.
+  /// Regression test for https://github.com/ad-si/Woxi/issues/3546.
+  #[test]
+  fn mass_matrix_varying_at_a_stationary_point_is_not_cached() {
+    // (1 + y^2) y' == 1 integrates to y + y^3/3 == t + y0 + y0^3/3.
+    for y0 in [0.0f64, 0.001, 0.01, 0.5] {
+      let code = format!(
+        "y[2] /. First[NDSolve[{{(1 + y[t]^2) y'[t] == 1, y[0] == {y0:?}}}, \
+         y, {{t, 0, 2}}]]"
+      );
+      let got: f64 = interpret(&code).unwrap().parse().unwrap();
+      let target = 2.0 + y0 + y0.powi(3) / 3.0;
+      let mut want = 1.0f64;
+      for _ in 0..50 {
+        want -= (want + want.powi(3) / 3.0 - target) / (1.0 + want * want);
+      }
+      assert!((got - want).abs() < 1e-5, "y0 = {y0}: {got} vs {want}");
+    }
+
+    // The coefficient of a difference of equal initial values must move
+    // under the probe as well.
+    let got: f64 = interpret(
+      "y[2] /. First[NDSolve[{(1 + (y[t] - z[t])^2) y'[t] == 1, \
+       z'[t] == 0, y[0] == 0, z[0] == 0}, {y, z}, {t, 0, 2}]]",
+    )
+    .unwrap()
+    .parse()
+    .unwrap();
+    assert!((got - 1.2879097).abs() < 1e-5, "{got}");
+
+    // A cart with a pendulum starting straight down, coupled in the
+    // highest derivatives through Cos[th[t]]. Wolfram Language gives
+    // {1.7366046954, -0.4330349557}.
+    let result = interpret(
+      "eqs = {12/10 x''[t] + 2/10 Cos[th[t]] th''[t] == \
+       2/10 Sin[th[t]] th'[t]^2, \
+       Cos[th[t]] x''[t] + th''[t] == -9.81 Sin[th[t]]}; \
+       ics = {x[0] == 0, x'[0] == 0, th[0] == 0, th'[0] == 2}; \
+       {x[5], th[5]} /. First[NDSolve[Join[eqs, ics], {x, th}, {t, 0, 5}]]",
+    )
+    .unwrap();
+    let nums: Vec<f64> = result
+      .trim_matches(['{', '}'])
+      .split(", ")
+      .map(|s| s.parse().unwrap())
+      .collect();
+    for (got, want) in nums.iter().zip([1.7366046954, -0.4330349557]) {
+      assert!((got - want).abs() < 1e-4, "{result}: {got} vs {want}");
+    }
+  }
+
   /// Unknowns need not be bare symbols: a transport equation discretized in
   /// space is written with `Subscript[c, i]` for each cell, so the whole
   /// system is `NDSolve[…, Table[Subscript[c, i], {i, 1, n}], …]`. Each
@@ -12220,7 +12274,7 @@ mod ndsolve {
     let nums: Vec<f64> = result
       .trim_matches(|c| c == '{' || c == '}')
       .split(", ")
-      .map(|s| s.parse().expect("should be a number"))
+      .map(|s| s.replace("*^", "e").parse().expect("should be a number"))
       .collect();
     assert!(
       nums[0].abs() < 1e-12,
