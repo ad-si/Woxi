@@ -122,7 +122,9 @@ fn assoc_insert_dedup(pairs: &mut Vec<(Expr, Expr)>, key: Expr, val: Expr) {
 /// (whose pairs are spliced in), or a List (whose elements are recursively
 /// flattened). Later keys override earlier ones. Matches Wolfram:
 /// `Association[a -> 1, {<||>, a -> 2}]` → `<|a -> 2|>`.
-fn association_constructor(args: &[Expr]) -> Result<Expr, InterpreterError> {
+pub fn association_constructor(
+  args: &[Expr],
+) -> Result<Expr, InterpreterError> {
   fn ingest(
     pairs: &mut Vec<(Expr, Expr)>,
     item: &Expr,

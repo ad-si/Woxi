@@ -774,6 +774,62 @@ mod key_take {
   fn key_take_operator_stays_inert() {
     assert_eq!(interpret("KeyTake[{a, c}]").unwrap(), "KeyTake[{a, c}]");
   }
+
+  // Unlike Lookup and KeyDrop, KeyTake does not strip Key.
+  #[test]
+  fn key_take_keeps_key_wrapper() {
+    assert_eq!(
+      interpret("KeyTake[<|{1, 2} -> 5, 3 -> 4|>, {Key[{1, 2}]}]").unwrap(),
+      "<||>"
+    );
+    assert_eq!(
+      interpret("KeyTake[<|{1, 2} -> 5, 3 -> 4|>, Key[3]]").unwrap(),
+      "<||>"
+    );
+  }
+
+  #[test]
+  fn key_take_rule_subjects() {
+    assert_eq!(
+      interpret("KeyTake[{1 -> 2, 3 -> 4}, {3}]").unwrap(),
+      "<|3 -> 4|>"
+    );
+    assert_eq!(
+      interpret("KeyTake[{1 -> 2, 1 -> 3, 2 -> 4}, 1]").unwrap(),
+      "<|1 -> 3|>"
+    );
+    assert_eq!(
+      interpret("KeyTake[{1 :> Print[x]}, 1]").unwrap(),
+      "<|1 :> Print[x]|>"
+    );
+  }
+
+  #[test]
+  fn key_take_threads_over_lists() {
+    assert_eq!(interpret("KeyTake[{}, 1]").unwrap(), "{}");
+    assert_eq!(
+      interpret("KeyTake[{<|1 -> 2|>, <|1 -> 3, 2 -> 4|>}, {1}]").unwrap(),
+      "{<|1 -> 2|>, <|1 -> 3|>}"
+    );
+    assert_eq!(
+      interpret("KeyTake[{{1 -> 2}, {3 -> 4}}, 1]").unwrap(),
+      "{<|1 -> 2|>, <||>}"
+    );
+  }
+
+  // KeyTake reports the whole list when an element is no table.
+  #[test]
+  fn key_take_invalid_element() {
+    clear_state();
+    let res = interpret_with_stdout("KeyTake[{<|1 -> 2|>, 5}, 1]").unwrap();
+    assert_eq!(res.result, "KeyTake[{<|1 -> 2|>, 5}, 1]");
+    assert_eq!(
+      res.warnings,
+      vec![
+        "KeyTake::invru: The argument {<|1 -> 2|>, 5} is not a valid Association or a list of rules."
+      ]
+    );
+  }
 }
 
 mod key_drop {
@@ -803,6 +859,69 @@ mod key_drop {
   #[test]
   fn key_drop_operator_stays_inert() {
     assert_eq!(interpret("KeyDrop[b]").unwrap(), "KeyDrop[b]");
+  }
+
+  // KeyDrop strips one level of Key, like Lookup.
+  #[test]
+  fn key_drop_strips_key() {
+    assert_eq!(
+      interpret("KeyDrop[<|{1, 2} -> 5, 3 -> 4|>, Key[{1, 2}]]").unwrap(),
+      "<|3 -> 4|>"
+    );
+    assert_eq!(
+      interpret("KeyDrop[<|{1, 2} -> 5, 3 -> 4|>, {Key[{1, 2}]}]").unwrap(),
+      "<|3 -> 4|>"
+    );
+    assert_eq!(
+      interpret("KeyDrop[<|Key[1] -> 2|>, Key[Key[1]]]").unwrap(),
+      "<||>"
+    );
+    assert_eq!(
+      interpret("KeyDrop[<|Key[1] -> 2|>, Key[1]]").unwrap(),
+      "<|Key[1] -> 2|>"
+    );
+  }
+
+  #[test]
+  fn key_drop_rule_subjects() {
+    assert_eq!(interpret("KeyDrop[1 -> 2, 1]").unwrap(), "<||>");
+    assert_eq!(
+      interpret("KeyDrop[{1 :> 2, 3 -> 4}, 1]").unwrap(),
+      "<|3 -> 4|>"
+    );
+    // A later rule for a key overrides an earlier one, as in Association.
+    assert_eq!(
+      interpret("KeyDrop[{1 -> 2, 1 -> 3, 2 -> 4}, 2]").unwrap(),
+      "<|1 -> 3|>"
+    );
+  }
+
+  #[test]
+  fn key_drop_threads_over_lists() {
+    assert_eq!(interpret("KeyDrop[{}, 1]").unwrap(), "{}");
+    assert_eq!(
+      interpret("KeyDrop[{<|1 -> 2|>, <|1 -> 3, 2 -> 4|>}, {1}]").unwrap(),
+      "{<||>, <|2 -> 4|>}"
+    );
+    assert_eq!(
+      interpret("KeyDrop[{<|1 -> 2|>, 3 -> 4}, 1]").unwrap(),
+      "{<||>, <|3 -> 4|>}"
+    );
+    assert_eq!(interpret("KeyDrop[{{1 -> 2}}, 1]").unwrap(), "{<||>}");
+  }
+
+  // An element that is no table is reported by itself.
+  #[test]
+  fn key_drop_invalid_element() {
+    clear_state();
+    let res = interpret_with_stdout("KeyDrop[{<|1 -> 2|>, 5}, 1]").unwrap();
+    assert_eq!(res.result, "KeyDrop[{<|1 -> 2|>, 5}, 1]");
+    assert_eq!(
+      res.warnings,
+      vec![
+        "KeyDrop::invru: The argument 5 is not a valid Association or a list of rules."
+      ]
+    );
   }
 }
 
@@ -1200,6 +1319,21 @@ mod multiline_association {
 
 mod key {
   use super::*;
+
+  #[test]
+  fn wrong_argument_count() {
+    for (code, n) in [("Key[]", 0), ("Key[1, 2]", 2)] {
+      clear_state();
+      let res = interpret_with_stdout(code).unwrap();
+      assert_eq!(res.result, code);
+      assert_eq!(
+        res.warnings,
+        vec![format!(
+          "Key::argx: Key called with {n} arguments; 1 argument is expected."
+        )]
+      );
+    }
+  }
 
   #[test]
   fn basic_string_key() {
@@ -1832,6 +1966,64 @@ mod lookup {
   #[test]
   fn lookup_operator_stays_inert() {
     assert_eq!(interpret("Lookup[a]").unwrap(), "Lookup[a]");
+  }
+
+  // Regression (#3545): Lookup strips one level of Key, the only way to
+  // name a key that is itself a list.
+  #[test]
+  fn lookup_strips_key() {
+    assert_eq!(
+      interpret("Lookup[<|{1, 2} -> 5|>, Key[{1, 2}], 0]").unwrap(),
+      "5"
+    );
+    assert_eq!(
+      interpret("Lookup[<|{1, 2} -> 5|>, Key[{1, 2}]]").unwrap(),
+      "5"
+    );
+    assert_eq!(
+      interpret(r#"Lookup[<|"k" -> 6|>, Key["k"], 0]"#).unwrap(),
+      "6"
+    );
+    assert_eq!(interpret("Lookup[{1 -> 2}, Key[1]]").unwrap(), "2");
+    assert_eq!(
+      interpret("Lookup[{<|1 -> 2|>, <|1 -> 3|>}, Key[1]]").unwrap(),
+      "{2, 3}"
+    );
+  }
+
+  #[test]
+  fn lookup_strips_key_inside_key_list() {
+    assert_eq!(
+      interpret("Lookup[<|{1, 2} -> 5, 3 -> 6|>, {Key[{1, 2}], 3}, 0]")
+        .unwrap(),
+      "{5, 6}"
+    );
+    assert_eq!(
+      interpret("Lookup[<|1 -> 2|>, {Key[1], Key[{5}]}]").unwrap(),
+      "{2, Missing[KeyAbsent, {5}]}"
+    );
+  }
+
+  // The Missing names the stripped key.
+  #[test]
+  fn lookup_missing_key_names_stripped_key() {
+    assert_eq!(
+      interpret("Lookup[<|1 -> 2|>, Key[5]]").unwrap(),
+      "Missing[KeyAbsent, 5]"
+    );
+  }
+
+  // Only one level is stripped.
+  #[test]
+  fn lookup_strips_only_one_key_level() {
+    assert_eq!(
+      interpret("Lookup[<|Key[1] -> 7|>, Key[Key[1]], 0]").unwrap(),
+      "7"
+    );
+    assert_eq!(
+      interpret("Lookup[<|Key[1] -> 7|>, Key[1], 0]").unwrap(),
+      "0"
+    );
   }
 }
 
