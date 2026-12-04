@@ -2332,7 +2332,7 @@ fn grid_mesh_lines(
 /// The default mesh of a surface sampled on a `(grid_u + 1) × (grid_v + 1)`
 /// parameter grid (`ParametricPlot3D`, `RevolutionPlot3D`): `n[0]` lines of
 /// constant first and `n[1]` of constant second parameter, evenly spaced
-/// (see `parameter_grid_mesh_polylines`), plus the surface's edges. `at(i, j)`
+/// (see `parameter_grid_mesh_polylines_split`), plus the surface's edges. `at(i, j)`
 /// is the sample in the normalized box (`None` where the surface has a
 /// hole); `segment(a, b, axis)` builds the line piece between two samples
 /// of a line of constant first (`axis == 0`) or second (`axis == 1`)
@@ -2350,6 +2350,20 @@ fn parameter_grid_mesh_lines(
   at: &dyn Fn(usize, usize) -> Option<Point3D>,
   segment: &dyn Fn(Point3D, Point3D, usize) -> MeshLine,
 ) -> Vec<MeshLine> {
+  parameter_grid_mesh_lines_split(grid_u, grid_v, n, at, &|_, _| 0, segment)
+}
+
+/// `parameter_grid_mesh_lines`, with each line broken where it crosses
+/// from a sample on one side of the surface's `Exclusions` (`side(i, j)`)
+/// to one on another, so no mesh line spans a jump of the surface.
+fn parameter_grid_mesh_lines_split(
+  grid_u: usize,
+  grid_v: usize,
+  n: [usize; 2],
+  at: &dyn Fn(usize, usize) -> Option<Point3D>,
+  side: &dyn Fn(usize, usize) -> u64,
+  segment: &dyn Fn(Point3D, Point3D, usize) -> MeshLine,
+) -> Vec<MeshLine> {
   let interpolate = |a: Point3D, b: Point3D, f: f64| Point3D {
     x: a.x + (b.x - a.x) * f,
     y: a.y + (b.y - a.y) * f,
@@ -2363,6 +2377,7 @@ fn parameter_grid_mesh_lines(
     at,
     &interpolate,
     true,
+    side,
   ) {
     for pair in polyline.windows(2) {
       lines.push(segment(pair[0], pair[1], axis));
@@ -2381,17 +2396,29 @@ fn parameter_grid_mesh_lines(
 /// lose levels on coarse surfaces. A line is split where the surface has a
 /// hole (`at(i, j)` is `None`). Both the rendered mesh and the symbolic
 /// `GraphicsComplex` that `Show` redraws use these, so they agree.
-fn parameter_grid_mesh_polylines<P: Copy>(
+///
+/// A line is also broken where it crosses between samples on different
+/// sides (`side(i, j)`) of the surface's `Exclusions`.
+fn parameter_grid_mesh_polylines_split<P: Copy>(
   grid_u: usize,
   grid_v: usize,
   n: [usize; 2],
   at: &dyn Fn(usize, usize) -> Option<P>,
   interpolate: &dyn Fn(P, P, f64) -> P,
+  side: &dyn Fn(usize, usize) -> u64,
 ) -> Vec<(usize, Vec<P>)> {
-  parameter_grid_mesh_polylines_bent(grid_u, grid_v, n, at, interpolate, false)
+  parameter_grid_mesh_polylines_bent(
+    grid_u,
+    grid_v,
+    n,
+    at,
+    interpolate,
+    false,
+    side,
+  )
 }
 
-/// `parameter_grid_mesh_polylines`, with (`bend`) a point added where a
+/// `parameter_grid_mesh_polylines_split`, with (`bend`) a point added where a
 /// line between two grid rows crosses a cell's diagonal from `(i + 1, j)`
 /// to `(i, j + 1)`, so the line lies on the two triangles the cell is
 /// drawn as.
@@ -2402,6 +2429,7 @@ fn parameter_grid_mesh_polylines_bent<P: Copy>(
   at: &dyn Fn(usize, usize) -> Option<P>,
   interpolate: &dyn Fn(P, P, f64) -> P,
   bend: bool,
+  side: &dyn Fn(usize, usize) -> u64,
 ) -> Vec<(usize, Vec<P>)> {
   let mut polylines = Vec::new();
   for m in 0..=n[0].max(n[1]) + 1 {
@@ -2418,7 +2446,20 @@ fn parameter_grid_mesh_polylines_bent<P: Copy>(
       let level = across as f64 * m as f64 / (n + 1) as f64;
       let k = (level.floor() as usize).min(across - 1);
       let f = level - k as f64;
+      // The side of the `Exclusions` a point of the line lies on; `None`
+      // for a point interpolated across a jump, which lies on neither.
+      let side_of = |j| {
+        let get = |k| if axis == 0 { side(k, j) } else { side(j, k) };
+        if f == 0.0 {
+          Some(get(k))
+        } else if f == 1.0 {
+          Some(get(k + 1))
+        } else {
+          Some(get(k)).filter(|s| *s == get(k + 1))
+        }
+      };
       let point = |j| {
+        side_of(j)?;
         let get = |k| if axis == 0 { at(k, j) } else { at(j, k) };
         if f == 0.0 {
           get(k)
@@ -2440,8 +2481,17 @@ fn parameter_grid_mesh_polylines_bent<P: Copy>(
         }
       };
       let mut current: Vec<P> = Vec::new();
+      let mut current_side = None;
       for j in 0..=along {
         if let Some(p) = point(j) {
+          // A step across a jump of the surface ends the line there.
+          if side_of(j) != current_side {
+            if current.len() >= 2 {
+              polylines.push((axis, std::mem::take(&mut current)));
+            }
+            current.clear();
+            current_side = side_of(j);
+          }
           if bend
             && !current.is_empty()
             && f > 0.0
@@ -8495,7 +8545,14 @@ fn clip_polyline_to_box(
     let (a, b) = (w[0], w[1]);
     let p = [a.x, a.y, a.z];
     let v = [b.x - a.x, b.y - a.y, b.z - a.z];
-    match clip_line_to_box(p, v, bounds, 0.0) {
+    // A segment of no length (a curve standing still, drawn as a dot) has
+    // no direction to clip along: it is kept whole when it is in the box.
+    let clipped = if v.iter().all(|c| c.abs() < 1e-12) {
+      point_in_box(&a, bounds).then_some((0.0, 1.0))
+    } else {
+      clip_line_to_box(p, v, bounds, 0.0)
+    };
+    match clipped {
       Some((lo, hi)) if lo <= 1.0 => {
         let hi = hi.min(1.0);
         let at = |t: f64| Point3D {
@@ -26429,9 +26486,15 @@ fn contour3d_render(
   // of the sampled box, plus the cuts a `RegionFunction` made.
   let mut boundary_world: Vec<[[f64; 3]; 2]> = Vec::new();
   if let Some(style) = &boundary_style {
-    let bounds = [(x_min, x_max), (y_min, y_max), (z_min, z_max)];
+    // A `RegionPlot3D` samples a padded box, closing its surface on the
+    // faces of the real one (`region_box`) a hair outside them, so its rims
+    // lie on those faces, found with the same tolerance `surface_part` uses.
+    let (bounds, rel_tol) = match region_box {
+      Some(b) => (b, 1e-5),
+      None => ([(x_min, x_max), (y_min, y_max), (z_min, z_max)], 1e-9),
+    };
     let tol: [f64; 3] = std::array::from_fn(|d| {
-      1e-9 * (bounds[d].1 - bounds[d].0).abs().max(1.0)
+      rel_tol * (bounds[d].1 - bounds[d].0).abs().max(1.0)
     });
     let on_face = |p: [f64; 3], d: usize, v: f64| (p[d] - v).abs() <= tol[d];
     for (tri, _) in &world_triangles {
@@ -26534,10 +26597,17 @@ fn contour3d_render(
         .iter()
         .map(|[a, b]| Expr::List(vec![point(a), point(b)].into()))
         .collect();
+      // A list of directives (`BoundaryStyle -> {Black, Thick}`) would be
+      // a scope of its own beside the `Line`, styling nothing; as a
+      // `Directive` it applies to the outline.
+      let directive = match directive {
+        Expr::List(items) => call("Directive", items.to_vec()),
+        other => other.clone(),
+      };
       content.push(Expr::List(
         vec![
           boundary_thickness_expr(),
-          directive.clone(),
+          directive,
           call1("Line", Expr::List(lines.into())),
         ]
         .into(),
@@ -29112,9 +29182,37 @@ fn parametric_plot3d_curve_ast(
   let mut color_function: Option<Expr> = None;
   let mut color_scaling = true;
   let mut plot_range: Option<[(f64, f64); 3]> = None;
+  let mut region_fn: Option<Expr> = None;
+  // `Exclusions -> Automatic` (the default) breaks the curve where it
+  // jumps at a condition of an `If`, `Which`, `Piecewise`, … in its body.
+  let mut exclusions_automatic = true;
   let mut forwarded_opts: Vec<Expr> = Vec::new();
   for opt in opts {
     if let Expr::Rule {
+      pattern,
+      replacement,
+    } = opt
+      && let Expr::Identifier(name) = pattern.as_ref()
+      && name == "Exclusions"
+    {
+      exclusions_automatic = matches!(
+        evaluate_expr_to_expr(replacement)
+          .unwrap_or_else(|_| replacement.as_ref().clone()),
+        Expr::Identifier(ref n) if n == "Automatic"
+      );
+    } else if let Expr::Rule {
+      pattern,
+      replacement,
+    } = opt
+      && let Expr::Identifier(name) = pattern.as_ref()
+      && name == "RegionFunction"
+    {
+      // A plot option, applied to the samples below rather than forwarded.
+      region_fn = Some(
+        evaluate_expr_to_expr(replacement)
+          .unwrap_or_else(|_| replacement.as_ref().clone()),
+      );
+    } else if let Expr::Rule {
       pattern,
       replacement,
     } = opt
@@ -29346,6 +29444,38 @@ fn parametric_plot3d_curve_ast(
     let samples = sample_parametric_curve_adaptive(
       &curve.fx, &curve.fy, &curve.fz, tvar, t_min, t_max, sample_n,
     );
+    let samples = match &region_fn {
+      Some(region) => clip_curve_samples_to_region(
+        samples,
+        &|t, p| {
+          let call = Expr::CurriedCall {
+            func: Box::new(region.clone()),
+            args: vec![
+              Expr::Real(p.0),
+              Expr::Real(p.1),
+              Expr::Real(p.2),
+              Expr::Real(t),
+            ],
+          };
+          matches!(
+            evaluate_expr_to_expr(&call),
+            Ok(Expr::Identifier(ref s)) if s == "True"
+          )
+        },
+        &|t| evaluate_parametric_at_t(&curve.fx, &curve.fy, &curve.fz, tvar, t),
+      ),
+      None => samples,
+    };
+    let samples = if exclusions_automatic {
+      break_curve_at_jumps(
+        samples,
+        &[&curve.fx, &curve.fy, &curve.fz],
+        tvar,
+        &|t| evaluate_parametric_at_t(&curve.fx, &curve.fy, &curve.fz, tvar, t),
+      )
+    } else {
+      samples
+    };
     for (t, point) in samples {
       if let Some((x, y, z)) = point {
         if color_function.is_some() {
@@ -29479,6 +29609,142 @@ fn parametric_plot3d_curve_ast(
   }
 
   Ok(call("Graphics3D", g3d_args))
+}
+
+/// How often the stretch between two samples on either side of an
+/// `Exclusions` condition is halved to locate the flip: close enough to
+/// tell a jump from a steep but continuous stretch, yet coarse enough that
+/// the tolerant machine comparisons of the body still see the two ends on
+/// their own sides.
+const EXCLUSION_BISECTIONS: usize = 24;
+
+/// Breaks a space curve where it jumps (`Exclusions -> Automatic`): between
+/// two samples on different sides of a condition in its body (see
+/// `exclusion_condition_fields`), the condition's flip is located by
+/// bisection, and when the curve's points just either side of it stay apart
+/// the line ends on one side and starts again on the other instead of
+/// joining them.
+fn break_curve_at_jumps(
+  samples: Vec<(f64, Option<(f64, f64, f64)>)>,
+  bodies: &[&Expr],
+  tvar: &str,
+  point_at: &dyn Fn(f64) -> Option<(f64, f64, f64)>,
+) -> Vec<(f64, Option<(f64, f64, f64)>)> {
+  let mut fields: Vec<(String, Expr)> = Vec::new();
+  for body in bodies {
+    for field in exclusion_condition_fields(body) {
+      let key = crate::syntax::expr_to_string(&field);
+      if !fields.iter().any(|(k, _)| *k == key) {
+        fields.push((key, field));
+      }
+    }
+  }
+  if fields.is_empty() {
+    return samples;
+  }
+  let side = |t: f64| -> Option<u64> {
+    let mut code = 0u64;
+    for (bit, (_, field)) in fields.iter().enumerate().take(64) {
+      let value = crate::functions::plot::evaluate_at_point(field, tvar, t)?;
+      if !value.is_finite() {
+        return None;
+      }
+      if value > 0.0 {
+        code |= 1 << bit;
+      }
+    }
+    Some(code)
+  };
+  let dist = |p: (f64, f64, f64), q: (f64, f64, f64)| {
+    ((p.0 - q.0).powi(2) + (p.1 - q.1).powi(2) + (p.2 - q.2).powi(2)).sqrt()
+  };
+  let mut out = Vec::with_capacity(samples.len());
+  let mut prev: Option<(f64, (f64, f64, f64), Option<u64>)> = None;
+  for (t, point) in samples {
+    let Some(p) = point else {
+      out.push((t, None));
+      prev = None;
+      continue;
+    };
+    let s = side(t);
+    if let Some((pt, pp, ps)) = prev
+      && let (Some(sa), Some(sb)) = (ps, s)
+      && sa != sb
+    {
+      // Not down to the last bit: a machine comparison in the body (as in
+      // `If[t > 1/2, …]`) is tolerant there, so the points either side of
+      // the flip have to stay a little apart to lie on their own sides.
+      let (mut lo, mut hi) = (pt, t);
+      for _ in 0..EXCLUSION_BISECTIONS {
+        let mid = f64::midpoint(lo, hi);
+        if side(mid) == Some(sa) {
+          lo = mid;
+        } else {
+          hi = mid;
+        }
+      }
+      if let (Some(pl), Some(ph)) = (point_at(lo), point_at(hi))
+        && dist(pl, ph) > 1e-3 * dist(pp, p).max(1e-12)
+      {
+        out.push((lo, Some(pl)));
+        out.push((f64::midpoint(lo, hi), None));
+        out.push((hi, Some(ph)));
+      }
+    }
+    out.push((t, Some(p)));
+    prev = Some((t, p, s));
+  }
+  out
+}
+
+/// Applies a `RegionFunction` to the samples of a space curve: a sample the
+/// region rejects becomes a break (`None`), and where the curve leaves or
+/// enters the region between two samples the crossing is located by
+/// bisection, so each kept piece ends exactly on the region's boundary
+/// rather than at the last sample inside it.
+fn clip_curve_samples_to_region(
+  samples: Vec<(f64, Option<(f64, f64, f64)>)>,
+  inside: &dyn Fn(f64, (f64, f64, f64)) -> bool,
+  point_at: &dyn Fn(f64) -> Option<(f64, f64, f64)>,
+) -> Vec<(f64, Option<(f64, f64, f64)>)> {
+  let crossing = |t_in: f64, t_out: f64| -> Option<(f64, (f64, f64, f64))> {
+    let (mut a, mut b) = (t_in, t_out);
+    let mut best = None;
+    for _ in 0..40 {
+      let m = f64::midpoint(a, b);
+      match point_at(m) {
+        Some(p) if inside(m, p) => {
+          best = Some((m, p));
+          a = m;
+        }
+        _ => b = m,
+      }
+    }
+    best
+  };
+  let mut out = Vec::with_capacity(samples.len());
+  let mut prev: Option<(f64, bool)> = None;
+  for (t, point) in samples {
+    let Some(p) = point else {
+      out.push((t, None));
+      prev = None;
+      continue;
+    };
+    let keep = inside(t, p);
+    if let Some((pt, prev_keep)) = prev
+      && prev_keep != keep
+    {
+      let (t_in, t_out) = if prev_keep { (pt, t) } else { (t, pt) };
+      // Leaving the region, the crossing ends the piece (the rejected
+      // sample after it breaks the line); entering, it starts the next one.
+      if let Some((tc, pc)) = crossing(t_in, t_out) {
+        out.push((tc, Some(pc)));
+      }
+    }
+    out.push((t, keep.then_some(p)));
+    prev = Some((t, keep));
+  }
+  out
 }
 
 /// The extent of the points of the `Line`s and `Tube`s in `content`, or
@@ -30098,6 +30364,283 @@ fn clip_parametric_cells(
   (pieces, cuts)
 }
 
+/// The fields whose sign flips where a condition in `body` (of an `If`,
+/// `Which`, `Piecewise`, `Boole` or `UnitStep`) changes its value: `a - b`
+/// for each inequality `a > b` (or `<`, `>=`, `<=`) it is built from with
+/// `And`, `Or`, `Not` and `Xor`, and the argument of a `UnitStep`. These
+/// are where `Exclusions -> Automatic` looks for jumps of a surface.
+fn exclusion_condition_fields(body: &Expr) -> Vec<Expr> {
+  fn difference(a: &Expr, b: &Expr) -> Expr {
+    call(
+      "Plus",
+      vec![a.clone(), call("Times", vec![Expr::Integer(-1), b.clone()])],
+    )
+  }
+  fn from_condition(cond: &Expr, out: &mut Vec<Expr>) {
+    match cond {
+      Expr::Comparison {
+        operands,
+        operators,
+      } => {
+        for (k, op) in operators.iter().enumerate() {
+          if matches!(
+            op,
+            crate::syntax::ComparisonOp::Less
+              | crate::syntax::ComparisonOp::LessEqual
+              | crate::syntax::ComparisonOp::Greater
+              | crate::syntax::ComparisonOp::GreaterEqual
+          ) && let (Some(a), Some(b)) =
+            (operands.get(k), operands.get(k + 1))
+          {
+            out.push(difference(a, b));
+          }
+        }
+      }
+      Expr::FunctionCall { name, args }
+        if matches!(
+          name.as_str(),
+          "Less" | "LessEqual" | "Greater" | "GreaterEqual"
+        ) =>
+      {
+        for pair in args.windows(2) {
+          out.push(difference(&pair[0], &pair[1]));
+        }
+      }
+      Expr::FunctionCall { name, args }
+        if matches!(name.as_str(), "And" | "Or" | "Not" | "Xor") =>
+      {
+        for arg in args {
+          from_condition(arg, out);
+        }
+      }
+      Expr::BinaryOp {
+        op:
+          crate::syntax::BinaryOperator::And | crate::syntax::BinaryOperator::Or,
+        left,
+        right,
+      } => {
+        from_condition(left, out);
+        from_condition(right, out);
+      }
+      Expr::UnaryOp {
+        op: crate::syntax::UnaryOperator::Not,
+        operand,
+      } => from_condition(operand, out),
+      _ => {}
+    }
+  }
+  fn walk(e: &Expr, out: &mut Vec<Expr>) {
+    match e {
+      Expr::FunctionCall { name, args } => {
+        match name.as_str() {
+          "If" | "Boole" => {
+            if let Some(cond) = args.first() {
+              from_condition(cond, out);
+            }
+          }
+          "Which" => {
+            for cond in args.iter().step_by(2) {
+              from_condition(cond, out);
+            }
+          }
+          "Piecewise" => {
+            if let Some(Expr::List(cases)) = args.first() {
+              for case in cases {
+                if let Expr::List(pair) = case
+                  && let Some(cond) = pair.get(1)
+                {
+                  from_condition(cond, out);
+                }
+              }
+            }
+          }
+          "UnitStep" => out.extend(args.iter().cloned()),
+          _ => {}
+        }
+        for arg in args {
+          walk(arg, out);
+        }
+      }
+      Expr::List(items) => items.iter().for_each(|i| walk(i, out)),
+      Expr::BinaryOp { left, right, .. } => {
+        walk(left, out);
+        walk(right, out);
+      }
+      Expr::UnaryOp { operand, .. } => walk(operand, out),
+      _ => {}
+    }
+  }
+  let mut out = Vec::new();
+  walk(body, &mut out);
+  out
+}
+
+/// Where a parametric surface jumps (`Exclusions -> Automatic`): the side
+/// of the jumping conditions each sample lies on, one bit per condition
+/// field that is positive there, and the sampling cells whose corners lie
+/// on different sides.
+struct ExclusionSides {
+  /// The indices of the condition fields the surface jumps across.
+  fields: Vec<usize>,
+  sides: Vec<Vec<Option<u64>>>,
+  cells: std::collections::HashSet<(usize, usize)>,
+}
+
+impl ExclusionSides {
+  /// The side of the jumping conditions at the parameters `(u, v)`.
+  fn side_at(
+    &self,
+    bodies: &[crate::functions::plot::PlotBody2],
+    u: f64,
+    v: f64,
+  ) -> Option<u64> {
+    exclusion_side_code(bodies, &self.fields, u, v)
+  }
+}
+
+fn exclusion_side_code(
+  bodies: &[crate::functions::plot::PlotBody2],
+  fields: &[usize],
+  u: f64,
+  v: f64,
+) -> Option<u64> {
+  let mut code = 0u64;
+  for (bit, &k) in fields.iter().enumerate().take(64) {
+    let value = bodies[k].at(u, v)?;
+    if !value.is_finite() {
+      return None;
+    }
+    if value > 0.0 {
+      code |= 1 << bit;
+    }
+  }
+  Some(code)
+}
+
+/// The `Exclusions` side of the sample `(i, j)` for the mesh, or `0` for
+/// a surface with no jump (or a sample off the surface).
+fn exclusion_side_or_zero(
+  sides: Option<&Vec<Vec<Option<u64>>>>,
+  i: usize,
+  j: usize,
+) -> u64 {
+  sides.and_then(|s| s[i][j]).unwrap_or(0)
+}
+
+/// Finds the condition fields (`bodies`) a parametric surface jumps across
+/// between its samples: a field whose sign differs at the two ends of a
+/// grid edge is bisected to its zero, and the surface is taken to jump
+/// there when its points just either side of the zero stay apart instead
+/// of meeting (as they would where the surface is continuous). `None`
+/// when the surface jumps nowhere.
+fn surface_exclusion_sides(
+  bodies: &[crate::functions::plot::PlotBody2],
+  sampled: &[Vec<Option<(f64, f64, f64)>>],
+  column: &dyn Fn(usize) -> (f64, f64, f64),
+  surface_at: &dyn Fn(f64, f64) -> Option<(f64, f64, f64)>,
+) -> Option<ExclusionSides> {
+  if bodies.is_empty() {
+    return None;
+  }
+  let grid_u = sampled.len().saturating_sub(1);
+  let grid_v = sampled.first().map_or(0, |row| row.len().saturating_sub(1));
+  let param_of = |(a, b): (usize, usize)| {
+    let (u, v0, dv) = column(a);
+    (u, v0 + b as f64 * dv)
+  };
+  let dist = |p: (f64, f64, f64), q: (f64, f64, f64)| {
+    ((p.0 - q.0).powi(2) + (p.1 - q.1).powi(2) + (p.2 - q.2).powi(2)).sqrt()
+  };
+  let mut edges: Vec<((usize, usize), (usize, usize))> = Vec::new();
+  for i in 0..=grid_u {
+    for j in 0..=grid_v {
+      if i < grid_u {
+        edges.push(((i, j), (i + 1, j)));
+      }
+      if j < grid_v {
+        edges.push(((i, j), (i, j + 1)));
+      }
+    }
+  }
+  let mut fields = Vec::new();
+  for (k, body) in bodies.iter().enumerate() {
+    let positive = |(u, v): (f64, f64)| body.at(u, v).map(|value| value > 0.0);
+    // A handful of edges the field changes sign along tell whether the
+    // surface jumps there.
+    let mut tried = 0;
+    let mut jumps = false;
+    for &(a, b) in &edges {
+      let (Some(pa), Some(pb)) = (sampled[a.0][a.1], sampled[b.0][b.1]) else {
+        continue;
+      };
+      let (ua, ub) = (param_of(a), param_of(b));
+      let (Some(sa), Some(sb)) = (positive(ua), positive(ub)) else {
+        continue;
+      };
+      if sa == sb {
+        continue;
+      }
+      tried += 1;
+      let (mut lo, mut hi) = (ua, ub);
+      for _ in 0..EXCLUSION_BISECTIONS {
+        let mid = (f64::midpoint(lo.0, hi.0), f64::midpoint(lo.1, hi.1));
+        match positive(mid) {
+          Some(side) if side == sa => lo = mid,
+          Some(_) => hi = mid,
+          None => break,
+        }
+      }
+      if let (Some(p), Some(q)) =
+        (surface_at(lo.0, lo.1), surface_at(hi.0, hi.1))
+        && dist(p, q) > 1e-3 * dist(pa, pb).max(1e-12)
+      {
+        jumps = true;
+        break;
+      }
+      if tried >= 16 {
+        break;
+      }
+    }
+    if jumps {
+      fields.push(k);
+    }
+  }
+  if fields.is_empty() {
+    return None;
+  }
+  let sides: Vec<Vec<Option<u64>>> = (0..=grid_u)
+    .map(|i| {
+      (0..=grid_v)
+        .map(|j| {
+          sampled[i][j]?;
+          let (u, v) = param_of((i, j));
+          exclusion_side_code(bodies, &fields, u, v)
+        })
+        .collect()
+    })
+    .collect();
+  let mut cells = std::collections::HashSet::new();
+  for i in 0..grid_u {
+    for j in 0..grid_v {
+      let corners: Vec<Option<u64>> =
+        [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)]
+          .iter()
+          .map(|&(a, b)| sides[a][b])
+          .collect();
+      if corners.iter().all(Option::is_some)
+        && corners.iter().any(|c| *c != corners[0])
+      {
+        cells.insert((i, j));
+      }
+    }
+  }
+  Some(ExclusionSides {
+    fields,
+    sides,
+    cells,
+  })
+}
+
 /// Splits the sampling cells of a parametric surface that a mesh break
 /// runs through into one piece per `MeshShading` band, the way Wolfram cuts
 /// a mesh-shaded surface along its mesh lines instead of coloring whole
@@ -30437,6 +30980,10 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // `RegionFunction -> f`: keep only the parts of the surface where
   // `f[x, y, z, u, v]` is `True`.
   let mut region_fn: Option<Expr> = None;
+  // `Exclusions -> Automatic` (the default): the surface is cut open where
+  // a condition of an `If`, `Which`, `Piecewise`, … in its body flips and
+  // the surface jumps there, instead of a wall joining the two sides.
+  let mut exclusions_automatic = true;
   // `ColorFunction -> f`: color each facet by `f[x, y, z, u, v]`. With
   // `ColorFunctionScaling` (the default) x, y and z arrive rescaled to 0..1
   // over the plotted region and u, v over their parameter intervals.
@@ -30519,6 +31066,13 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           region_fn = Some(
             evaluate_expr_to_expr(replacement)
               .unwrap_or_else(|_| replacement.as_ref().clone()),
+          );
+        }
+        Expr::Identifier(name) if name == "Exclusions" => {
+          exclusions_automatic = matches!(
+            evaluate_expr_to_expr(replacement)
+              .unwrap_or_else(|_| replacement.as_ref().clone()),
+            Expr::Identifier(ref n) if n == "Automatic"
           );
         }
         Expr::Identifier(name) if name == "BoxRatios" => {
@@ -30755,6 +31309,9 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // `all_region_pieces` instead), per surface.
   let mut all_mesh_split_cells: Vec<std::collections::HashSet<(usize, usize)>> =
     Vec::new();
+  // The side of the `Exclusions` each sample lies on, per surface (`None`
+  // for a surface with no jump), so the mesh is not drawn across a jump.
+  let mut all_exclusion_sides: Vec<Option<Vec<Vec<Option<u64>>>>> = Vec::new();
   let region_allows = |region: &Expr, p: (f64, f64, f64), u: f64, v: f64| {
     let call = Expr::CurriedCall {
       func: Box::new(region.clone()),
@@ -30809,6 +31366,88 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       ),
       None => (Vec::new(), Vec::new()),
     };
+    // `Exclusions`: the sides of the conditions the surface jumps across,
+    // at every sample, and the cells a jump runs through.
+    let exclusion_exprs: Vec<Expr> = if exclusions_automatic {
+      let mut fields = Vec::new();
+      for body in [&surface.fx, &surface.fy, &surface.fz] {
+        for field in exclusion_condition_fields(body) {
+          let key = crate::syntax::expr_to_string(&field);
+          if !fields.iter().any(|(k, _)| *k == key) {
+            fields.push((key, field));
+          }
+        }
+      }
+      fields.into_iter().map(|(_, field)| field).collect()
+    } else {
+      Vec::new()
+    };
+    let exclusion_bodies: Vec<crate::functions::plot::PlotBody2> =
+      exclusion_exprs
+        .iter()
+        .map(|e| crate::functions::plot::PlotBody2::new(e, &uvar, &vvar))
+        .collect();
+    let exclusion = surface_exclusion_sides(
+      &exclusion_bodies,
+      &sampled,
+      &|i| (u_min + i as f64 * u_step, v_ranges[i].0, v_step_at(i)),
+      &|u, v| evaluate_parametric_at_uv(&fx, &fy, &fz, u, v),
+    );
+    let (pieces, jump_cells) = match &exclusion {
+      Some(exclusion) => {
+        // The cells a jump runs through are drawn as one piece per side,
+        // each clipped (together with any `RegionFunction`) to its side
+        // and evaluated there, so the pieces end on either side of the
+        // jump rather than being joined across it.
+        let mut pieces: Vec<RegionPiece> = pieces
+          .into_iter()
+          .filter(|piece| !exclusion.cells.contains(&piece.cell))
+          .collect();
+        let mut codes: Vec<u64> = exclusion
+          .cells
+          .iter()
+          .flat_map(|&(i, j)| {
+            [(i, j), (i + 1, j), (i, j + 1), (i + 1, j + 1)]
+              .map(|(a, b)| exclusion.sides[a][b])
+          })
+          .flatten()
+          .collect();
+        codes.sort_unstable();
+        codes.dedup();
+        for code in codes {
+          let kept: Vec<Vec<Option<(f64, f64, f64)>>> = points
+            .iter()
+            .enumerate()
+            .map(|(i, row)| {
+              row
+                .iter()
+                .enumerate()
+                .map(|(j, p)| p.filter(|_| exclusion.sides[i][j] == Some(code)))
+                .collect()
+            })
+            .collect();
+          let (side_pieces, _) = clip_parametric_cells(
+            &sampled,
+            &kept,
+            &|i| (u_min + i as f64 * u_step, v_ranges[i].0, v_step_at(i)),
+            &|u, v| evaluate_parametric_at_uv(&fx, &fy, &fz, u, v),
+            &|p, u, v| {
+              exclusion.side_at(&exclusion_bodies, u, v) == Some(code)
+                && region_fn
+                  .as_ref()
+                  .is_none_or(|region| region_allows(region, p, u, v))
+            },
+          );
+          pieces.extend(
+            side_pieces
+              .into_iter()
+              .filter(|piece| exclusion.cells.contains(&piece.cell)),
+          );
+        }
+        (pieces, exclusion.cells.clone())
+      }
+      None => (pieces, std::collections::HashSet::new()),
+    };
     // `MeshShading`: the cells a mesh break runs through are drawn as one
     // piece per band, so the bands meet along the mesh lines themselves.
     let mut pieces = pieces;
@@ -30823,11 +31462,17 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           &|(x, y, z)| eval_mesh_function(mesh_fn, x, y, z),
           &breaks,
         );
-        pieces.extend(shaded);
+        pieces.extend(
+          shaded
+            .into_iter()
+            .filter(|piece| !jump_cells.contains(&piece.cell)),
+        );
         split
       }
       _ => std::collections::HashSet::new(),
     };
+    let mut split = split;
+    split.extend(jump_cells.iter().copied());
     for &(x, y, z) in points
       .iter()
       .flatten()
@@ -30845,6 +31490,7 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     all_region_pieces.push(pieces);
     all_region_cuts.push(cuts);
     all_mesh_split_cells.push(split);
+    all_exclusion_sides.push(exclusion.map(|e| e.sides));
   }
 
   if !gx_min.is_finite() || !gy_min.is_finite() || !gz_min.is_finite() {
@@ -31347,12 +31993,14 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             ),
             uv: (lerp(a.uv.0, b.uv.0, f), lerp(a.uv.1, b.uv.1, f)),
           };
-          let polylines = parameter_grid_mesh_polylines(
+          let sides = all_exclusion_sides[surface_idx].as_ref();
+          let polylines = parameter_grid_mesh_polylines_split(
             grid_u,
             grid_v,
             mesh_count.unwrap_or([15, 15]),
             &at,
             &interpolate,
+            &|i, j| exclusion_side_or_zero(sides, i, j),
           );
           // Lines of constant first (`[0]`) and of constant second (`[1]`)
           // parameter, as lists of 1-based point indices.
@@ -31752,12 +32400,14 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         z: ((p.2 - gz_min) / rz) * 2.0 * box_ratios[2] - box_ratios[2],
       }
     };
-    for sg in &all_surface_points {
-      mesh_lines.extend(parameter_grid_mesh_lines(
+    for (sg, sides) in all_surface_points.iter().zip(&all_exclusion_sides) {
+      let sides = sides.as_ref();
+      mesh_lines.extend(parameter_grid_mesh_lines_split(
         grid_u,
         grid_v,
         n,
         &|i, j| sg[i][j].map(normalize),
+        &|i, j| exclusion_side_or_zero(sides, i, j),
         &segment,
       ));
     }

@@ -6842,11 +6842,17 @@ expression: "export_svg(\"RegionPlot3D[x^2 + y^2 + z^2 < 1, {x, -1, 1}, {y, -1, 
 <linearGradient id="se12042d5c2" gradientUnits="userSpaceOnUse" x1="130.5" y1="61.3" x2="131.9" y2="59.8"><stop stop-color="#613406"/><stop offset="1" stop-color="#5a2f05"/></linearGradient>
 <polygon points="131.6,59.5 129.9,60.7 132.3,61.1" fill="url(#se12042d5c2)" stroke="url(#se12042d5c2)" stroke-width="0.5"/>
 <line x1="142.5" y1="70.3" x2="142.5" y2="70.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="142.5" y1="70.3" x2="142.5" y2="70.3" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
 <line x1="142.5" y1="70.3" x2="142.5" y2="70.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="142.5" y1="70.3" x2="142.5" y2="70.3" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
 <line x1="142.5" y1="70.3" x2="142.5" y2="70.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="142.5" y1="70.3" x2="142.5" y2="70.3" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
 <line x1="142.5" y1="70.3" x2="142.5" y2="70.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="142.5" y1="70.3" x2="142.5" y2="70.3" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
 <line x1="142.5" y1="70.3" x2="142.5" y2="70.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="142.5" y1="70.3" x2="142.5" y2="70.3" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
 <line x1="142.5" y1="70.3" x2="142.5" y2="70.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="142.5" y1="70.3" x2="142.5" y2="70.3" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
 <line x1="111.8" y1="134.1" x2="112.4" y2="133.4" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="112.4" y1="133.4" x2="111.8" y2="134.1" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <linearGradient id="sd83705eb5c" gradientUnits="userSpaceOnUse" x1="155.5" y1="106.0" x2="156.3" y2="106.0"><stop stop-color="#894a09"/><stop offset="1" stop-color="#7c4208"/></linearGradient>
@@ -9654,11 +9660,17 @@ expression: "export_svg(\"RegionPlot3D[x^2 + y^2 + z^2 < 1, {x, -1, 1}, {y, -1, 
 <line x1="102.5" y1="138.3" x2="103.6" y2="137.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="103.6" y1="137.2" x2="102.5" y2="138.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="117.4" y1="140.3" x2="117.4" y2="140.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="117.4" y1="140.3" x2="117.4" y2="140.3" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
 <line x1="117.4" y1="140.3" x2="117.4" y2="140.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="117.4" y1="140.3" x2="117.4" y2="140.3" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
 <line x1="117.4" y1="140.3" x2="117.4" y2="140.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="117.4" y1="140.3" x2="117.4" y2="140.3" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
 <line x1="117.4" y1="140.3" x2="117.4" y2="140.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="117.4" y1="140.3" x2="117.4" y2="140.3" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
 <line x1="117.4" y1="140.3" x2="117.4" y2="140.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="117.4" y1="140.3" x2="117.4" y2="140.3" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
 <line x1="117.4" y1="140.3" x2="117.4" y2="140.3" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="117.4" y1="140.3" x2="117.4" y2="140.3" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
 <linearGradient id="se4605524c0" gradientUnits="userSpaceOnUse" x1="160.4" y1="106.1" x2="162.3" y2="104.4"><stop stop-color="#6f3a06"/><stop offset="1" stop-color="#6a3806"/></linearGradient>
 <polygon points="160.4,106.1 162.8,105.0 161.8,103.8" fill="url(#se4605524c0)" stroke="url(#se4605524c0)" stroke-width="0.5"/>
 <line x1="77.2" y1="111.7" x2="76.4" y2="110.5" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
@@ -14452,11 +14464,17 @@ expression: "export_svg(\"RegionPlot3D[x^2 + y^2 + z^2 < 1, {x, -1, 1}, {y, -1, 
 <linearGradient id="s9ac503e7fc" gradientUnits="userSpaceOnUse" x1="66.1" y1="88.9" x2="66.5" y2="89.3"><stop stop-color="#c0650a"/><stop offset="1" stop-color="#d26f0c"/></linearGradient>
 <polygon points="65.7,89.3 65.8,90.0 67.5,88.0" fill="url(#s9ac503e7fc)" stroke="url(#s9ac503e7fc)" stroke-width="0.5"/>
 <line x1="69.5" y1="81.9" x2="69.5" y2="81.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="69.5" y1="81.9" x2="69.5" y2="81.9" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
 <line x1="69.5" y1="81.9" x2="69.5" y2="81.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="69.5" y1="81.9" x2="69.5" y2="81.9" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
 <line x1="69.5" y1="81.9" x2="69.5" y2="81.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="69.5" y1="81.9" x2="69.5" y2="81.9" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
 <line x1="69.5" y1="81.9" x2="69.5" y2="81.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="69.5" y1="81.9" x2="69.5" y2="81.9" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
 <line x1="69.5" y1="81.9" x2="69.5" y2="81.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="69.5" y1="81.9" x2="69.5" y2="81.9" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
 <line x1="69.5" y1="81.9" x2="69.5" y2="81.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="69.5" y1="81.9" x2="69.5" y2="81.9" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
 <line x1="88.5" y1="56.9" x2="87.6" y2="56.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="87.6" y1="56.2" x2="88.5" y2="56.9" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <polygon points="65.7,89.3 67.5,87.7 67.0,84.2" fill="rgb(191,101,10)" stroke="rgb(191,101,10)" stroke-width="0.5"/>
@@ -33076,11 +33094,17 @@ expression: "export_svg(\"RegionPlot3D[x^2 + y^2 + z^2 < 1, {x, -1, 1}, {y, -1, 
 <line x1="150.0" y1="143.0" x2="150.6" y2="143.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="150.6" y1="143.2" x2="150.0" y2="143.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="171.1" y1="114.7" x2="171.1" y2="114.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="171.1" y1="114.7" x2="171.1" y2="114.7" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
 <line x1="171.1" y1="114.7" x2="171.1" y2="114.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="171.1" y1="114.7" x2="171.1" y2="114.7" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
 <line x1="171.1" y1="114.7" x2="171.1" y2="114.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="171.1" y1="114.7" x2="171.1" y2="114.7" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
 <line x1="171.1" y1="114.7" x2="171.1" y2="114.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="171.1" y1="114.7" x2="171.1" y2="114.7" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
 <line x1="171.1" y1="114.7" x2="171.1" y2="114.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="171.1" y1="114.7" x2="171.1" y2="114.7" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
 <line x1="171.1" y1="114.7" x2="171.1" y2="114.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="171.1" y1="114.7" x2="171.1" y2="114.7" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
 <linearGradient id="s2b73a7d265" gradientUnits="userSpaceOnUse" x1="158.2" y1="59.9" x2="158.4" y2="59.9"><stop stop-color="#ffa114"/><stop offset="1" stop-color="#ff9e13"/></linearGradient>
 <polygon points="158.4,59.8 158.2,60.2 158.1,59.6" fill="url(#s2b73a7d265)" stroke="url(#s2b73a7d265)" stroke-width="0.5"/>
 <linearGradient id="s14912f2cd1" gradientUnits="userSpaceOnUse" x1="108.2" y1="42.3" x2="108.3" y2="43.2"><stop stop-color="#d4710d"/><stop offset="1" stop-color="#e37a0e"/></linearGradient>
@@ -37882,11 +37906,17 @@ expression: "export_svg(\"RegionPlot3D[x^2 + y^2 + z^2 < 1, {x, -1, 1}, {y, -1, 
 <linearGradient id="s51e7323670" gradientUnits="userSpaceOnUse" x1="74.9" y1="71.8" x2="76.4" y2="72.6"><stop stop-color="#99530a"/><stop offset="1" stop-color="#ab5e0c"/></linearGradient>
 <polygon points="76.8,69.3 76.1,73.1 73.8,73.9" fill="url(#s51e7323670)" stroke="url(#s51e7323670)" stroke-width="0.5"/>
 <line x1="117.4" y1="46.2" x2="117.4" y2="46.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="117.4" y1="46.2" x2="117.4" y2="46.2" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
 <line x1="117.4" y1="46.2" x2="117.4" y2="46.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="117.4" y1="46.2" x2="117.4" y2="46.2" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
 <line x1="117.4" y1="46.2" x2="117.4" y2="46.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="117.4" y1="46.2" x2="117.4" y2="46.2" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
 <line x1="117.4" y1="46.2" x2="117.4" y2="46.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="117.4" y1="46.2" x2="117.4" y2="46.2" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
 <line x1="117.4" y1="46.2" x2="117.4" y2="46.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="117.4" y1="46.2" x2="117.4" y2="46.2" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
 <line x1="117.4" y1="46.2" x2="117.4" y2="46.2" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="117.4" y1="46.2" x2="117.4" y2="46.2" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
 <linearGradient id="s4181746ee1" gradientUnits="userSpaceOnUse" x1="131.8" y1="49.6" x2="132.0" y2="51.8"><stop stop-color="#ffb418"/><stop offset="1" stop-color="#ffbe1a"/></linearGradient>
 <polygon points="131.4,49.7 132.8,50.6 131.4,51.8" fill="url(#s4181746ee1)" stroke="url(#s4181746ee1)" stroke-width="0.5"/>
 <linearGradient id="sbe1968a0a7" gradientUnits="userSpaceOnUse" x1="162.3" y1="80.6" x2="164.0" y2="79.7"><stop stop-color="#ffbe1a"/><stop offset="1" stop-color="#ffba19"/></linearGradient>
@@ -40629,11 +40659,17 @@ expression: "export_svg(\"RegionPlot3D[x^2 + y^2 + z^2 < 1, {x, -1, 1}, {y, -1, 
 <line x1="124.2" y1="52.0" x2="123.6" y2="52.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="123.6" y1="52.8" x2="124.2" y2="52.0" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="86.4" y1="130.7" x2="86.4" y2="130.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="86.4" y1="130.7" x2="86.4" y2="130.7" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
 <line x1="86.4" y1="130.7" x2="86.4" y2="130.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="86.4" y1="130.7" x2="86.4" y2="130.7" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
 <line x1="86.4" y1="130.7" x2="86.4" y2="130.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="86.4" y1="130.7" x2="86.4" y2="130.7" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
 <line x1="86.4" y1="130.7" x2="86.4" y2="130.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="86.4" y1="130.7" x2="86.4" y2="130.7" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
 <line x1="86.4" y1="130.7" x2="86.4" y2="130.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="86.4" y1="130.7" x2="86.4" y2="130.7" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
 <line x1="86.4" y1="130.7" x2="86.4" y2="130.7" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="86.4" y1="130.7" x2="86.4" y2="130.7" stroke="rgb(0,0,0)" stroke-width="0.75" stroke-linecap="round"/>
 <linearGradient id="s33cfaf186d" gradientUnits="userSpaceOnUse" x1="113.7" y1="140.2" x2="114.4" y2="138.7"><stop stop-color="#7a4208"/><stop offset="1" stop-color="#97540b"/></linearGradient>
 <polygon points="114.5,138.7 114.7,139.8 112.9,139.8" fill="url(#s33cfaf186d)" stroke="url(#s33cfaf186d)" stroke-width="0.5"/>
 <line x1="161.1" y1="91.8" x2="163.4" y2="89.8" stroke="#000000a0" stroke-width="0.5" stroke-linecap="round"/>

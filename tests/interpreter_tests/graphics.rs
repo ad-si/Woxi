@@ -12489,7 +12489,7 @@ mod plot3d {
         let svg = export_svg(
           "RegionPlot3D[x^2 + y^2 + z^2 < 1, {x, -1, 1}, {y, -1, 1}, {z, -1, 1}, ColorFunction -> (If[Length[{##}] == 3, Red, Blue] &)]",
         );
-        assert!(!svg.contains("rgb(0,0,"), "{svg}");
+        assert!(!svg.contains("fill=\"rgb(0,0,"), "{svg}");
         assert!(svg.contains("fill=\"rgb(2"), "{svg}");
       }
 
