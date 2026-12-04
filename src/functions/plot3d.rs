@@ -354,7 +354,17 @@ fn projected_triangles_overlap(
   a: &[(f64, f64); 3],
   b: &[(f64, f64); 3],
 ) -> bool {
-  let eps = 1e-9;
+  triangles_overlap_by(a, b, |nx, ny| 1e-9 * (nx.abs() + ny.abs()).max(1e-300))
+}
+
+/// Whether two triangles share interior area deeper than `slack(nx, ny)`
+/// measured along a separating-axis candidate `(nx, ny)` (an unnormalized
+/// edge normal).
+fn triangles_overlap_by(
+  a: &[(f64, f64); 3],
+  b: &[(f64, f64); 3],
+  slack: impl Fn(f64, f64) -> f64,
+) -> bool {
   for tri in [a, b] {
     for i in 0..3 {
       let (x0, y0) = tri[i];
@@ -368,13 +378,183 @@ fn projected_triangles_overlap(
       };
       let (alo, ahi) = range(a);
       let (blo, bhi) = range(b);
-      let tol = eps * (nx.abs() + ny.abs()).max(1e-300);
+      let tol = slack(nx, ny);
       if ahi <= blo + tol || bhi <= alo + tol {
         return false;
       }
     }
   }
   true
+}
+
+/// Most facets the open translucent layers hold together, which bounds the
+/// overlap checks a facet joining them makes.
+const TRANSLUCENT_LAYERS_MAX_FACETS: usize = 4096;
+
+/// Most translucent layers held open at once.
+const TRANSLUCENT_LAYERS_MAX: usize = 16;
+
+/// The translucent facets of a smoothly shaded surface, painted opaque
+/// inside `<g opacity="…">` layers. Each facet drawn with its own `opacity`
+/// lets the background show through the anti-aliased cut it shares with
+/// its neighbor, tracing the tessellation across the surface as light
+/// seams. Facets that cover no part of each other composite the same either
+/// way, so a facet joins the earliest open layer painted after every layer
+/// holding a facet it overlaps (the back half of a translucent solid ends
+/// up in one layer, its front half in the next), which keeps the painter's
+/// order of everything that overlaps. Anything else painted in between
+/// that overlaps them closes the layers first.
+#[derive(Default)]
+struct TranslucentLayers {
+  opacity: f64,
+  layers: Vec<Vec<LayerFacet>>,
+  facets: usize,
+}
+
+/// A facet of a translucent layer: its corners on screen (in pixels), which
+/// of its edges are outline edges, and its fill.
+struct LayerFacet {
+  corners: [(f64, f64); 3],
+  boundary: [bool; 3],
+  paint: String,
+}
+
+/// Whether two on-screen facets (in pixels) cover a common area, beyond
+/// the rounding up to which neighbors meet along their shared cut.
+fn facets_overlap(a: &[(f64, f64); 3], b: &[(f64, f64); 3]) -> bool {
+  const SLACK_PX: f64 = 0.01;
+  let bounds = |t: &[(f64, f64); 3]| {
+    t.iter().fold(
+      (
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+      ),
+      |(x0, x1, y0, y1), &(x, y)| (x0.min(x), x1.max(x), y0.min(y), y1.max(y)),
+    )
+  };
+  let (p, q) = (bounds(a), bounds(b));
+  p.0 < q.1 - SLACK_PX
+    && q.0 < p.1 - SLACK_PX
+    && p.2 < q.3 - SLACK_PX
+    && q.2 < p.3 - SLACK_PX
+    && triangles_overlap_by(a, b, |nx, ny| {
+      SLACK_PX * (nx * nx + ny * ny).sqrt()
+    })
+}
+
+impl TranslucentLayers {
+  /// Whether a facet with on-screen `corners` covers part of an open layer.
+  /// One that does not may be painted before the layers instead of after.
+  fn covers(&self, corners: &[(f64, f64); 3]) -> bool {
+    self
+      .layers
+      .iter()
+      .any(|facets| facets.iter().any(|f| facets_overlap(&f.corners, corners)))
+  }
+
+  /// Paint the open layers, back to front. Each facet reaches a little
+  /// across the internal cuts it shares with a neighbor in its own layer,
+  /// so the two overlap there and no anti-aliasing seam traces the cut. A
+  /// cut to a facet in another layer is left as it is: widened, the two
+  /// layers would both cover the band and darken it.
+  fn close(&mut self, svg: &mut String) {
+    let key = |a: (f64, f64), b: (f64, f64)| {
+      let q = |p: (f64, f64)| {
+        ((p.0 * 1e6).round() as i64, (p.1 * 1e6).round() as i64)
+      };
+      let (a, b) = (q(a), q(b));
+      if a <= b { (a, b) } else { (b, a) }
+    };
+    for layer in self.layers.drain(..) {
+      let mut cuts: std::collections::HashMap<_, Vec<(f64, f64)>> =
+        std::collections::HashMap::new();
+      for f in &layer {
+        for e in 0..3 {
+          if !f.boundary[e] {
+            cuts
+              .entry(key(f.corners[e], f.corners[(e + 1) % 3]))
+              .or_default()
+              .push(f.corners[(e + 2) % 3]);
+          }
+        }
+      }
+      svg.push_str(&format!("<g opacity=\"{}\">\n", self.opacity));
+      for f in &layer {
+        let neighbors = std::array::from_fn(|e| {
+          let own = f.corners[(e + 2) % 3];
+          cuts
+            .get(&key(f.corners[e], f.corners[(e + 1) % 3]))?
+            .iter()
+            .find(|&&c| c != own)
+            .copied()
+        });
+        let points =
+          widen_across_internal_cuts(f.corners, f.boundary, neighbors, 0.5)
+            .iter()
+            .map(|(x, y)| format!("{x:.1},{y:.1}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        svg.push_str(&format!(
+          "<polygon points=\"{points}\" fill=\"{}\" stroke=\"none\"/>\n",
+          f.paint
+        ));
+      }
+      svg.push_str("</g>\n");
+    }
+    self.facets = 0;
+  }
+
+  /// Whether a line from `a` to `b` (on screen, in pixels) crosses part of
+  /// an open layer, allowing for its width and anti-aliasing.
+  fn covers_segment(&self, a: (f64, f64), b: (f64, f64)) -> bool {
+    const HALF_WIDTH_PX: f64 = 1.5;
+    if self.layers.is_empty() {
+      return false;
+    }
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let len = dx.hypot(dy);
+    // Along and across the line, each half a line width long.
+    let (ux, uy) = if len > 0.0 {
+      (dx / len * HALF_WIDTH_PX, dy / len * HALF_WIDTH_PX)
+    } else {
+      (HALF_WIDTH_PX, 0.0)
+    };
+    let (nx, ny) = (-uy, ux);
+    let p = [
+      (a.0 - ux + nx, a.1 - uy + ny),
+      (a.0 - ux - nx, a.1 - uy - ny),
+      (b.0 + ux - nx, b.1 + uy - ny),
+      (b.0 + ux + nx, b.1 + uy + ny),
+    ];
+    self.covers(&[p[0], p[1], p[2]]) || self.covers(&[p[0], p[2], p[3]])
+  }
+
+  /// Add a facet to a layer painted at `opacity`.
+  fn admit(&mut self, svg: &mut String, opacity: f64, facet: LayerFacet) {
+    let corners = facet.corners;
+    if self.opacity != opacity || self.facets >= TRANSLUCENT_LAYERS_MAX_FACETS {
+      self.close(svg);
+      self.opacity = opacity;
+    }
+    let mut index = self
+      .layers
+      .iter()
+      .rposition(|facets| {
+        facets.iter().any(|f| facets_overlap(&f.corners, &corners))
+      })
+      .map_or(0, |i| i + 1);
+    if index == TRANSLUCENT_LAYERS_MAX {
+      self.close(svg);
+      index = 0;
+    }
+    if index == self.layers.len() {
+      self.layers.push(Vec::new());
+    }
+    self.layers[index].push(facet);
+    self.facets += 1;
+  }
 }
 
 /// How far from a plane a corner may lie and still count as on it, scaled
@@ -5439,18 +5619,29 @@ fn generate_svg(
     let mut mi = 0; // index into sorted_mesh
     let mut gradients =
       crate::functions::smooth_shading::GradientDefs::default();
+    // Translucent facets are painted in layers (see `TranslucentLayers`).
+    let mut layer = TranslucentLayers::default();
     for (ti, tri) in triangles.iter().enumerate() {
+      // The lines behind this triangle, and where they run on screen.
+      let mut behind = String::new();
+      let mut behind_segments = Vec::new();
       while mi < sorted_mesh.len()
         && sorted_slots[mi]
           .map_or(sorted_mesh[mi].depth >= tri.depth, |slot| slot <= ti)
       {
-        svg.push_str(&mesh_svg(sorted_mesh[mi]));
+        let line = sorted_mesh[mi];
+        behind.push_str(&mesh_svg(line));
+        behind_segments.push(line.projected.map(|(px, py)| to_svg(px, py)));
         mi += 1;
       }
       // Emit the face-grid pieces and box edges that are further from the
       // camera than this triangle
       while gi < grid_edges.len() && grid_edges[gi].depth >= tri.depth {
-        svg.push_str(&grid_edge_svg(&grid_edges[gi]));
+        behind.push_str(&grid_edge_svg(&grid_edges[gi]));
+        behind_segments.push(grid_edges[gi].endpoints.map(|p| {
+          let (px, py) = project(p, camera);
+          to_svg(px, py)
+        }));
         gi += 1;
       }
       while ei < sorted_edges.len() && sorted_edges[ei].depth >= tri.depth {
@@ -5463,9 +5654,25 @@ fn generate_svg(
           project(edge.endpoints[1], camera).0,
           project(edge.endpoints[1], camera).1,
         );
-        svg.push_str(&box_edge_svg(edge, (ex0, ey0), (ex1, ey1)));
+        behind.push_str(&box_edge_svg(edge, (ex0, ey0), (ex1, ey1)));
+        behind_segments.push([(ex0, ey0), (ex1, ey1)]);
         ei += 1;
       }
+      let layered = mesh_mode != MeshMode::All
+        && tri.opacity > 0.0
+        && tri.opacity < 1.0
+        && tri.texture.is_none();
+      // Lines and facets that cross none of the open translucent layers
+      // are painted beneath them; anything crossing one closes them first.
+      if behind_segments
+        .iter()
+        .any(|&[a, b]| layer.covers_segment(a, b))
+        || (!layered
+          && layer.covers(&tri.projected.map(|(px, py)| to_svg(px, py))))
+      {
+        layer.close(&mut svg);
+      }
+      svg.push_str(&behind);
       // Emit triangle
       let (x0, y0) = to_svg(tri.projected[0].0, tri.projected[0].1);
       let (x1, y1) = to_svg(tri.projected[1].0, tri.projected[1].1);
@@ -5497,11 +5704,24 @@ fn generate_svg(
         } else {
           paint.as_str()
         };
-        svg.push_str(&format!(
-          "<polygon points=\"{x0:.1},{y0:.1} {x1:.1},{y1:.1} {x2:.1},{y2:.1}\" fill=\"{paint}\" stroke=\"{seam_stroke}\" stroke-width=\"0.5\"{opacity_attr}/>\n"
-        ));
+        if layered {
+          layer.admit(
+            &mut svg,
+            tri.opacity,
+            LayerFacet {
+              corners: [(x0, y0), (x1, y1), (x2, y2)],
+              boundary: tri.boundary,
+              paint,
+            },
+          );
+        } else {
+          svg.push_str(&format!(
+            "<polygon points=\"{x0:.1},{y0:.1} {x1:.1},{y1:.1} {x2:.1},{y2:.1}\" fill=\"{paint}\" stroke=\"{seam_stroke}\" stroke-width=\"0.5\"{opacity_attr}/>\n"
+          ));
+        }
       }
     }
+    layer.close(&mut svg);
     for line in &sorted_mesh[mi..] {
       svg.push_str(&mesh_svg(line));
     }
@@ -20310,6 +20530,16 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // drawn without edges keeps its exact outline and area.
     let mut cut_faces: std::collections::HashMap<_, Vec<(f64, f64)>> =
       std::collections::HashMap::new();
+    // The translucent facets of a smooth surface are painted in layers
+    // (see `TranslucentLayers`).
+    let layered = |t: &Triangle| {
+      t.opacity > 0.0
+        && t.opacity < 1.0
+        && t.texture.is_none()
+        && t.vertex_colors.is_some()
+        && t.boundary == [false; 3]
+    };
+    let mut layer = TranslucentLayers::default();
     for t in all_triangles.iter().filter(|t| {
       t.opacity >= 1.0 && t.texture.is_none() && t.vertex_colors.is_some()
     }) {
@@ -20338,11 +20568,24 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       while ei < sorted_edges.len() && edge_slots[ei] <= pos {
         ei += 1;
       }
-      emit_edge_run(&mut svg, &sorted_edges[run_start..ei]);
-      flush_outlines(&mut svg, &mut pending_outlines, pos);
+      let mut behind = String::new();
+      emit_edge_run(&mut behind, &sorted_edges[run_start..ei]);
+      flush_outlines(&mut behind, &mut pending_outlines, pos);
+      if !behind.is_empty() {
+        layer.close(&mut svg);
+        svg.push_str(&behind);
+      }
       // Already painted as part of a merged face below.
       if pos < skip_until {
         continue;
+      }
+      // A facet painted on its own goes before the open translucent
+      // layers when it covers none of them, after them otherwise.
+      if !layered(tri) {
+        let corners = tri.projected.map(|(px, py)| to_svg(px, py));
+        if tri.boundary != [false; 3] || layer.covers(&corners) {
+          layer.close(&mut svg);
+        }
       }
       // Emit triangle
       let (x0, y0) = to_svg(tri.projected[0].0, tri.projected[0].1);
@@ -20421,6 +20664,19 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         } else {
           paint.as_str()
         };
+        if layered(tri) {
+          let corners = [(x0, y0), (x1, y1), (x2, y2)];
+          layer.admit(
+            &mut svg,
+            tri.opacity,
+            LayerFacet {
+              corners,
+              boundary: tri.boundary,
+              paint,
+            },
+          );
+          continue;
+        }
         // The pieces of a translucent flat face painted one after another
         // are filled as one `<path>`: as separate elements, the
         // anti-aliased cut between two pieces lets the background show
@@ -20530,6 +20786,7 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
       }
     }
+    layer.close(&mut svg);
     flush_outlines(&mut svg, &mut pending_outlines, usize::MAX);
     // Emit remaining edge segments (closest to viewer)
     emit_edge_run(&mut svg, &sorted_edges[ei..]);
