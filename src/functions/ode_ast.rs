@@ -1900,6 +1900,13 @@ fn ndsolve_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .unwrap_or_else(|| unevaluated("NDSolve", args)),
     );
   }
+  if let Some((rewritten, hidden)) = discrete_variables_rewrite(args, n_pos) {
+    let solved = ndsolve_ast_inner(&rewritten)?;
+    if matches!(&solved, Expr::FunctionCall { name, .. } if name == "NDSolve") {
+      return Ok(unevaluated("NDSolve", args));
+    }
+    return Ok(drop_hidden_unknown_rules(solved, &hidden));
+  }
   if let Some(rewritten) = componentwise_system(args) {
     let solved = ndsolve_ast_inner(&rewritten)?;
     return Ok(group_component_rules(&solved, &args[1]));
@@ -5061,11 +5068,147 @@ fn derivative_dep_item(
   None
 }
 
-/// Flatten every nesting level of `List` in an `NDSolve`/`DSolve`
-/// equations argument into individual equations. A single function's
-/// initial conditions are often grouped into their own sublist —
-/// `{ode, {ic1, ic2}}` — and that grouping can nest arbitrarily deep, so
-/// each level is flattened, not just the outermost.
+/// `DiscreteVariables -> {d, …}`: each discrete variable is constant
+/// between events and changed only by `WhenEvent` actions, so it is solved
+/// as one more state with `d'[t] == 0`. Returns the rewritten arguments and
+/// the names of discrete variables that were not asked for as unknowns
+/// (their rules are dropped from the result). None when no discrete
+/// variable needs the rewrite.
+fn discrete_variables_rewrite(
+  args: &[Expr],
+  n_pos: usize,
+) -> Option<(Vec<Expr>, Vec<String>)> {
+  let Expr::List(domain) = &args[2] else {
+    return None;
+  };
+  let Some(Expr::Identifier(t)) = domain.first() else {
+    return None;
+  };
+  let spec = args[n_pos..].iter().find_map(|o| match o {
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "DiscreteVariables") => {
+      Some(replacement.as_ref())
+    }
+    _ => None,
+  })?;
+  let items: Vec<&Expr> = match spec {
+    Expr::List(items) => items.iter().collect(),
+    other => vec![other],
+  };
+  // `d` or `d[t]`.
+  let mut names: Vec<String> = Vec::new();
+  for item in items {
+    match item {
+      Expr::Identifier(n) => names.push(n.clone()),
+      Expr::FunctionCall { name, args: fargs } if matches!(fargs.as_slice(), [Expr::Identifier(a)] if a == t) =>
+      {
+        names.push(name.clone());
+      }
+      _ => return None,
+    }
+  }
+  let unknowns: Vec<&Expr> = match &args[1] {
+    Expr::List(items) => items.iter().collect(),
+    other => vec![other],
+  };
+  let unknown_name = |u: &Expr| match u {
+    Expr::Identifier(n) => Some(n.clone()),
+    Expr::FunctionCall { name, .. } => Some(name.clone()),
+    _ => None,
+  };
+  // New unknowns take the form (`x` or `x[t]`) the given ones are written in.
+  let applied = matches!(unknowns.first(), Some(Expr::FunctionCall { .. }));
+  let mut eqs: Vec<Expr> = Vec::new();
+  flatten_eq_list(&args[0], &mut eqs);
+  let mut added_unknowns: Vec<Expr> = Vec::new();
+  let mut hidden: Vec<String> = Vec::new();
+  for name in names {
+    // A variable with its own differential equation is not discrete.
+    if eqs.iter().any(|e| max_derivative_order(e, &name) > 0) {
+      continue;
+    }
+    eqs.push(Expr::Comparison {
+      operands: vec![
+        Expr::CurriedCall {
+          func: Box::new(Expr::CurriedCall {
+            func: Box::new(call("Derivative", vec![Expr::Integer(1)])),
+            args: vec![Expr::Identifier(name.clone())],
+          }),
+          args: vec![Expr::Identifier(t.clone())],
+        },
+        Expr::Integer(0),
+      ],
+      operators: vec![ComparisonOp::Equal],
+    });
+    if !unknowns
+      .iter()
+      .any(|u| unknown_name(u).as_deref() == Some(&name))
+    {
+      added_unknowns.push(if applied {
+        call(&name, vec![Expr::Identifier(t.clone())])
+      } else {
+        Expr::Identifier(name.clone())
+      });
+      hidden.push(name);
+    }
+  }
+  if eqs.len() == count_flat_eqs(&args[0]) {
+    return None;
+  }
+  let mut all_unknowns: Vec<Expr> = unknowns.into_iter().cloned().collect();
+  all_unknowns.extend(added_unknowns);
+  let mut out: Vec<Expr> = args[..n_pos].to_vec();
+  out[0] = Expr::List(eqs.into());
+  out[1] = Expr::List(all_unknowns.into());
+  out.extend(args[n_pos..].iter().filter(|o| {
+    !matches!(o, Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. }
+      if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "DiscreteVariables"))
+  }).cloned());
+  Some((out, hidden))
+}
+
+fn count_flat_eqs(expr: &Expr) -> usize {
+  let mut eqs = Vec::new();
+  flatten_eq_list(expr, &mut eqs);
+  eqs.len()
+}
+
+/// Remove the rules for `hidden` unknowns from every solution of an
+/// `NDSolve` result.
+fn drop_hidden_unknown_rules(solved: Expr, hidden: &[String]) -> Expr {
+  if hidden.is_empty() {
+    return solved;
+  }
+  let is_hidden = |r: &Expr| match r {
+    Expr::Rule { pattern, .. } => match pattern.as_ref() {
+      Expr::Identifier(n) => hidden.contains(n),
+      Expr::FunctionCall { name, .. } => hidden.contains(name),
+      _ => false,
+    },
+    _ => false,
+  };
+  let Expr::List(solutions) = &solved else {
+    return solved;
+  };
+  Expr::List(
+    solutions
+      .iter()
+      .map(|sol| match sol {
+        Expr::List(rules) => {
+          Expr::List(rules.iter().filter(|r| !is_hidden(r)).cloned().collect())
+        }
+        other => other.clone(),
+      })
+      .collect(),
+  )
+}
+
 /// A system written with lists of functions — unknowns `{V[t], m[t]}` where
 /// each evaluates to a list of component functions, equations
 /// `{a1, a2} == {b1, b2}` between such lists — as one equation per
@@ -5406,6 +5549,11 @@ fn dirac_delta_events(
   Ok(Some(out))
 }
 
+/// Flatten every nesting level of `List` in an `NDSolve`/`DSolve`
+/// equations argument into individual equations. A single function's
+/// initial conditions are often grouped into their own sublist —
+/// `{ode, {ic1, ic2}}` — and that grouping can nest arbitrarily deep, so
+/// each level is flattened, not just the outermost.
 fn flatten_eq_list(expr: &Expr, out: &mut Vec<Expr>) {
   match expr {
     Expr::List(items) => {

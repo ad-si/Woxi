@@ -12616,6 +12616,45 @@ mod ndsolve {
     );
   }
 
+  // `DiscreteVariables -> {d}`: `d` is constant between events and a
+  // `WhenEvent` action `d[t] -> v` changes it (it used to keep its starting
+  // value). Regression test for issue #3547.
+  #[test]
+  fn when_event_sets_discrete_variable() {
+    assert_eq!(
+      interpret(
+        "f[ev_] := x[2] /. First[NDSolve[{x'[t] == d[t] - x[t], x[0] == 0, \
+         d[0] == 1, ev}, x, {t, 0, 2}, DiscreteVariables -> {d}]]; \
+         g[ev_] := x[2] /. First[NDSolve[{x'[t] == d[t], x[0] == 0, \
+         d[0] == 1, ev}, x, {t, 0, 2}, DiscreteVariables -> {d}]]; \
+         Round[100000 {f[WhenEvent[t > 1, d[t] -> 0]], \
+         f[WhenEvent[x[t] > 1/2, d[t] -> 0]], \
+         g[WhenEvent[t > 1, d[t] -> 0]], f[{}]}]"
+      )
+      .unwrap(),
+      "{23254, 13534, 100000, 86466}"
+    );
+  }
+
+  // A discrete variable asked for as an unknown gets its own rule; one that
+  // is not asked for is solved but left out of the result.
+  #[test]
+  fn discrete_variable_rules() {
+    assert_eq!(
+      interpret(
+        "s = First[NDSolve[{x'[t] == d[t] - x[t], x[0] == 0, d[0] == 1, \
+         WhenEvent[t > 1, d[t] -> 3]}, {x, d}, {t, 0, 2}, \
+         DiscreteVariables -> {d}]]; \
+         {Keys[s], d[0.5] /. s, d[1.5] /. s, \
+         Keys[First[NDSolve[{x'[t] == d[t] - x[t], x[0] == 0, d[0] == 1, \
+         WhenEvent[t > 1, d[t] -> 0]}, x[t], {t, 0, 2}, \
+         DiscreteVariables -> d[t]]]]}"
+      )
+      .unwrap(),
+      "{{x, d}, 1., 3., {x[t]}}"
+    );
+  }
+
   #[test]
   fn when_event_periodic_action_samples_state() {
     // `WhenEvent[Mod[t, p] == 0, Sow[…]]` fires at every multiple of `p`

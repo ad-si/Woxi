@@ -1840,7 +1840,7 @@ FindCycle,"Find cycles in a graph or list of edges returning each cycle as a lis
 TimeSeriesForecast,"Time series forecast",,unevaluated,9.0,1815
 WordFrequencyData,"",🚫,,10.4,1815
 CharacteristicFunction,"Characteristic function E[e^(itX)] of a probability distribution",✅,pure,6.0,1817
-DiscreteVariables,"Discrete variables option",,unevaluated,9.0,1819
+DiscreteVariables,"Option for NDSolve naming variables that change only at WhenEvent actions",✅,none,9.0,1819
 PermutationReplace,"Replaces each point in an expression by its image under a permutation or list of permutations",✅,pure,8.0,1819
 Standardize,"Standardizes data by subtracting the mean and dividing by the standard deviation",✅,pure,7.0,1822
 StripOnInput,"Strip on input option",,unevaluated,6.0,1822
