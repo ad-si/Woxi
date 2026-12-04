@@ -2154,16 +2154,22 @@ agree.
 
 `FindFit` honors `Method -> "LevenbergMarquardt"`, `"Newton"`,
 `"QuasiNewton"`, `"ConjugateGradient"` and `"Gradient"`, `MaxIterations` and
-`StepMonitor`, and converges to the same fit, but the intermediate points
-and the number of steps are Woxi's own. Its Levenberg-Marquardt damps with a
-multiple of the identity, so on badly scaled parameters (one near `500`, one
-near `0.001`) its first steps are much shorter than WL's, which are close to
-full Gauss-Newton steps. Its `"Gradient"` is steepest descent scaled by the
-diagonal of the Gauss-Newton Hessian, with a backtracking line search refined
-by a quadratic fit; it zig-zags along such a valley for tens of steps where
-WL's converges in a handful.
-**Not reproducible**: WL's step-length and scaling rules cannot be recovered
-from its output.
+`StepMonitor`, and converges to the same fit. Its default
+Levenberg-Marquardt is Moré's scaled trust-region iteration (as in MINPACK),
+which reproduces the iterates of WL 14.1 seen in the
+IterationsOfSomeAlgorithmsForNonlinearFitting Demonstration's snapshots
+(a logistic fit with parameters near `500` and `0.001`) to within a few
+pixels, and their step counts exactly (`7, 8, 8, 8` steps from its four
+snapshot starts). The other methods' iterates
+and step counts are Woxi's own. Its `"Gradient"` is steepest descent scaled
+by the diagonal of the Gauss-Newton Hessian, with a backtracking line search
+refined by a quadratic fit; it zig-zags along such a valley for tens of
+steps where WL's converges in under a dozen. WL's first `"Gradient"` step
+is an exact line minimization along the *unscaled* gradient, but its later
+steps follow no unscaled or diagonally scaled steepest descent. Its
+`"Newton"` takes 5 to 7 steps from those starts where Woxi takes 6 to 17.
+**Not reproducible** for `"Gradient"` and `"Newton"`: their step-length and
+scaling rules cannot be recovered from the pictures alone.
 
 ### `Erf`'s last ULP, and the far tail of a correlated normal CDF
 
