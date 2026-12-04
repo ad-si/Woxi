@@ -595,17 +595,8 @@ fn pair_extent(a: &[Point3D; 3], b: &[Point3D; 3]) -> f64 {
 
 /// Where triangle `t` lies relative to the plane of `plane`, seen from the
 /// viewer: `Some(true)` when wholly behind (or on) it, `Some(false)` when
-/// wholly in front, `None` when it straddles the plane.
-fn side_of_plane(
-  t: &[Point3D; 3],
-  plane: &[Point3D; 3],
-  camera: &Camera,
-) -> Option<bool> {
-  side_of_plane_within(t, plane, camera, 0.0)
-}
-
-/// `side_of_plane`, with corners lying within `tolerance` of the plane
-/// counted as on it (see `near_coplanar_tolerance`).
+/// wholly in front, `None` when it straddles the plane. Corners lying within
+/// `tolerance` of the plane count as on it (see `near_coplanar_tolerance`).
 fn side_of_plane_within(
   t: &[Point3D; 3],
   plane: &[Point3D; 3],
@@ -1936,8 +1927,7 @@ fn split_interpenetrating(
     // through get to cut it.
     // Faces lying in one plane are ordered by `painter_order` as given,
     // so they are not cut along each other's (nearly equal) planes either.
-    if !(speck[i] && speck[j])
-      && !coplanar(&verts[i], &verts[j], tolerance)
+    if !(speck[i] && speck[j] || coplanar(&verts[i], &verts[j], tolerance))
       && side_of_plane_within(&verts[i], &verts[j], camera, tolerance).is_none()
       && side_of_plane_within(&verts[j], &verts[i], camera, tolerance).is_none()
       && triangles_intersect(&verts[i], &verts[j])
@@ -33768,8 +33758,8 @@ mod painter_order_tests {
     let projected: Vec<_> = tris.iter().map(|t| t.projected).collect();
     for_each_overlapping_pair(&projected, |i, j| {
       assert!(
-        side_of_plane(&verts[i], &verts[j], &camera).is_some()
-          || side_of_plane(&verts[j], &verts[i], &camera).is_some()
+        side_of_plane_within(&verts[i], &verts[j], &camera, 0.0).is_some()
+          || side_of_plane_within(&verts[j], &verts[i], &camera, 0.0).is_some()
       );
     });
   }
@@ -33801,8 +33791,8 @@ mod painter_order_tests {
     let projected: Vec<_> = tris.iter().map(|t| t.projected).collect();
     for_each_overlapping_pair(&projected, |i, j| {
       assert!(
-        side_of_plane(&verts[i], &verts[j], &camera).is_some()
-          || side_of_plane(&verts[j], &verts[i], &camera).is_some()
+        side_of_plane_within(&verts[i], &verts[j], &camera, 0.0).is_some()
+          || side_of_plane_within(&verts[j], &verts[i], &camera, 0.0).is_some()
       );
     });
   }
