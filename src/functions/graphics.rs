@@ -1333,6 +1333,11 @@ enum Primitive {
     /// `x`/`y` are `Scaled[…]` fractions of the plot range, resolved when
     /// the range is known — see [`resolve_anchor`].
     scaled: bool,
+    /// A data-space displacement added to a `scaled` anchor once it is
+    /// resolved: a `Translate` around a `Scaled` label moves it by the
+    /// translation vector, like any other point. Zero for unscaled anchors,
+    /// which are moved directly.
+    shift: (f64, f64),
     /// `Text[expr, pos, offset, direction]`'s fourth argument: a
     /// screen-space vector (y up) the label's baseline is rotated to run
     /// parallel to. Like Wolfram's, its angle ignores the plot range and
@@ -1378,6 +1383,11 @@ enum Primitive {
     /// `x`/`y` are `Scaled[…]` fractions of the plot range, resolved when
     /// the range is known — see [`resolve_anchor`].
     scaled: bool,
+    /// A data-space displacement added to a `scaled` anchor once it is
+    /// resolved: a `Translate` around a `Scaled` label moves it by the
+    /// translation vector, like any other point. Zero for unscaled anchors,
+    /// which are moved directly.
+    shift: (f64, f64),
     /// `Inset[obj, pos, opos, size]`'s explicit `size`, in the enclosing
     /// graphic's data coordinates — `None` draws at the natural `w`/`h`
     /// instead. Resolved to pixels at render time (`render_primitive`),
@@ -1965,13 +1975,19 @@ fn inset_object_has_decorations(object: &Expr) -> bool {
 
 /// A primitive's anchor in data coordinates, turning a scaled fraction into
 /// the point of the plot range it names.
-fn resolve_anchor(x: f64, y: f64, scaled: bool, bb: &BBox) -> (f64, f64) {
+fn resolve_anchor(
+  x: f64,
+  y: f64,
+  scaled: bool,
+  shift: (f64, f64),
+  bb: &BBox,
+) -> (f64, f64) {
   if !scaled {
     return (x, y);
   }
   (
-    bb.x_min + x * (bb.x_max - bb.x_min),
-    bb.y_min + y * (bb.y_max - bb.y_min),
+    bb.x_min + x * (bb.x_max - bb.x_min) + shift.0,
+    bb.y_min + y * (bb.y_max - bb.y_min) + shift.1,
   )
 }
 
@@ -6485,12 +6501,25 @@ fn resolve_scaled_anchors(prims: &mut [Primitive]) {
     };
   }
   for p in prims.iter_mut() {
-    if let Primitive::TextPrim { x, y, scaled, .. }
-    | Primitive::InsetGraphic { x, y, scaled, .. } = p
+    if let Primitive::TextPrim {
+      x,
+      y,
+      scaled,
+      shift,
+      ..
+    }
+    | Primitive::InsetGraphic {
+      x,
+      y,
+      scaled,
+      shift,
+      ..
+    } = p
       && *scaled
     {
-      (*x, *y) = resolve_anchor(*x, *y, true, &bb);
+      (*x, *y) = resolve_anchor(*x, *y, true, *shift, &bb);
       *scaled = false;
+      *shift = (0.0, 0.0);
     }
   }
 }
@@ -9559,6 +9588,7 @@ fn framed_plot_inset(
     w: dims.nat_w,
     h: dims.nat_h,
     scaled: false,
+    shift: (0.0, 0.0),
     size: Some((width, height)),
     size_scaled: false,
     source: Some(Box::new(peel_style_wrapper(&args[0]).clone())),
@@ -10362,7 +10392,15 @@ fn inset_primitives(
   let rendered;
   let image_svg;
   let plate_free;
-  let embedded = match peel_style_wrapper(&args[0]) {
+  // A `Graphics3D[…]` still in its symbolic form is embedded as the
+  // picture it draws, like one rendered beforehand.
+  let scene = match peel_style_wrapper(&args[0]) {
+    call @ Expr::FunctionCall { name, .. } if name == "Graphics3D" => {
+      crate::functions::plot3d::render_graphics3d_call(call.clone()).ok()
+    }
+    _ => None,
+  };
+  let embedded = match scene.as_ref().unwrap_or(peel_style_wrapper(&args[0])) {
     Expr::Graphics {
       svg,
       structure: None,
@@ -10596,6 +10634,7 @@ fn inset_primitives(
       w,
       h,
       scaled,
+      shift: (0.0, 0.0),
       size,
       size_scaled: inset_size_is_scaled(args),
       source,
@@ -10627,6 +10666,7 @@ fn inset_primitives(
       w,
       h,
       scaled: false,
+      shift: (0.0, 0.0),
       size: None,
       size_scaled: false,
       source: None,
@@ -10869,6 +10909,19 @@ fn label_holds_traditional_matrix(expr: &Expr) -> bool {
       _ => false,
     }
   }
+  // A matrix nested anywhere in the typeset content — e.g. the column
+  // vectors and the coefficient matrix of a held linear system
+  // `HoldForm[{{x}, {y}}' == Dynamic[m] {{x}, {y}}]` — is set as a
+  // parenthesized grid as well, so the whole formula is typeset. The rows
+  // of a `Grid`/`TableForm` layout are its cells, not a matrix.
+  fn contains_matrix(e: &Expr) -> bool {
+    is_matrix(e)
+      || !matches!(e, Expr::FunctionCall { name, .. }
+        if matches!(name.as_str(), "Grid" | "GridBox" | "TableForm"))
+        && crate::syntax::expr_children(e)
+          .into_iter()
+          .any(contains_matrix)
+  }
   match expr {
     // `Text[TraditionalForm[…]]` and a `Dynamic` caption item show the
     // typeset content they wrap.
@@ -10880,7 +10933,7 @@ fn label_holds_traditional_matrix(expr: &Expr) -> bool {
     Expr::FunctionCall { name, args }
       if name == "TraditionalForm" && args.len() == 1 =>
     {
-      is_matrix(&args[0])
+      contains_matrix(&args[0])
     }
     Expr::FunctionCall { name, args } if name == "Row" => {
       matches!(args.first(), Some(Expr::List(items))
@@ -11909,6 +11962,7 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
       w,
       h,
       scaled,
+      shift: (0.0, 0.0),
       size: None,
       size_scaled: false,
       source: None,
@@ -11944,6 +11998,7 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
         w,
         h,
         scaled,
+        shift: (0.0, 0.0),
         size: None,
         size_scaled: false,
         source: None,
@@ -11990,6 +12045,7 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
         w,
         h,
         scaled,
+        shift: (0.0, 0.0),
         size: None,
         size_scaled: false,
         source: None,
@@ -12024,6 +12080,7 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
         w,
         h,
         scaled,
+        shift: (0.0, 0.0),
         size: None,
         size_scaled: false,
         source: None,
@@ -12102,6 +12159,7 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
       w,
       h,
       scaled,
+      shift: (0.0, 0.0),
       size: None,
       size_scaled: false,
       source: None,
@@ -12234,6 +12292,7 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
       w,
       h,
       scaled,
+      shift: (0.0, 0.0),
       size: None,
       size_scaled: false,
       source: None,
@@ -12253,6 +12312,7 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
     background,
     frame: frame.map(Box::new),
     scaled,
+    shift: (0.0, 0.0),
     direction,
     box_offset,
     glyph_map: None,
@@ -14014,6 +14074,7 @@ fn rotate_primitive(
       w,
       h,
       scaled,
+      shift,
       size,
       size_scaled,
       source,
@@ -14035,6 +14096,7 @@ fn rotate_primitive(
         w,
         h,
         scaled: *scaled,
+        shift: *shift,
         size,
         size_scaled: *size_scaled,
         source,
@@ -14230,6 +14292,7 @@ fn rotate_primitive(
       background,
       frame,
       scaled,
+      shift,
       direction,
       box_offset,
       glyph_map,
@@ -14245,6 +14308,7 @@ fn rotate_primitive(
         background: *background,
         frame: frame.clone(),
         scaled: *scaled,
+        shift: *shift,
         // A label without a `direction` has its baseline along the x-axis,
         // so a rotation tilts that baseline; a zero angle changes nothing.
         direction: match direction {
@@ -14368,6 +14432,7 @@ fn translate_primitive(prim: &Primitive, dx: f64, dy: f64) -> Primitive {
       w,
       h,
       scaled,
+      shift,
       size,
       size_scaled,
       source,
@@ -14378,6 +14443,11 @@ fn translate_primitive(prim: &Primitive, dx: f64, dy: f64) -> Primitive {
       w: *w,
       h: *h,
       scaled: *scaled,
+      shift: if *scaled {
+        (shift.0 + dx, shift.1 + dy)
+      } else {
+        *shift
+      },
       size: *size,
       size_scaled: *size_scaled,
       source: source.clone(),
@@ -14503,6 +14573,7 @@ fn translate_primitive(prim: &Primitive, dx: f64, dy: f64) -> Primitive {
       background,
       frame,
       scaled,
+      shift,
       direction,
       box_offset,
       glyph_map,
@@ -14516,6 +14587,11 @@ fn translate_primitive(prim: &Primitive, dx: f64, dy: f64) -> Primitive {
       background: *background,
       frame: frame.clone(),
       scaled: *scaled,
+      shift: if *scaled {
+        (shift.0 + dx, shift.1 + dy)
+      } else {
+        *shift
+      },
       direction: *direction,
       box_offset: *box_offset,
       glyph_map: *glyph_map,
@@ -14658,6 +14734,7 @@ fn scale_primitive(
       w,
       h,
       scaled,
+      shift,
       size,
       size_scaled,
       source,
@@ -14680,6 +14757,7 @@ fn scale_primitive(
         w: *w,
         h: *h,
         scaled: *scaled,
+        shift: *shift,
         size: nsize,
         size_scaled: *size_scaled,
         source: source.clone(),
@@ -14824,6 +14902,7 @@ fn scale_primitive(
       background,
       frame,
       scaled,
+      shift,
       direction,
       box_offset,
       glyph_map,
@@ -14839,6 +14918,7 @@ fn scale_primitive(
         background: *background,
         frame: frame.clone(),
         scaled: *scaled,
+        shift: *shift,
         direction: direction.map(|(dx, dy)| (dx * sx, dy * sy)),
         box_offset: *box_offset,
         glyph_map: *glyph_map,
@@ -15230,6 +15310,113 @@ fn clip_polygon_to_box(poly: &[(f64, f64)], bx: &BBox) -> Vec<(f64, f64)> {
     pts = out;
   }
   pts
+}
+
+/// How much larger than the picture an ellipse's radius may be before it is
+/// written out as a sampled outline rather than an SVG `<ellipse>`.
+/// Renderers draw an ellipse as four cubic Béziers, which stray from the
+/// true curve by about 0.03% of the radius — tens of pixels once a planet
+/// sized disk is zoomed in on — and its center may lie past [`FAR_PX`],
+/// where the coordinate would be clamped and the disk moved.
+const HUGE_ELLIPSE_FACTOR: f64 = 4.0;
+
+/// Whether an ellipse of pixel radii `srx`, `sry` on an `svg_w`×`svg_h`
+/// picture is drawn as a sampled outline (see [`HUGE_ELLIPSE_FACTOR`]).
+fn is_huge_ellipse(srx: f64, sry: f64, svg_w: f64, svg_h: f64) -> bool {
+  let size = svg_w.max(svg_h);
+  size > 0.0
+    && srx.is_finite()
+    && sry.is_finite()
+    && srx.max(sry) > HUGE_ELLIPSE_FACTOR * size
+}
+
+/// The visible part of a huge ellipse's outline, centered at the unclamped
+/// pixel point (`scx`, `scy`) with pixel radii `srx`, `sry`: points along
+/// the curve, spaced so a chord strays at most a twentieth of a pixel from
+/// it, covering every angle at which the curve can pass through `bx`.
+/// The second value tells whether the center lies inside `bx`, in which
+/// case the whole turn is sampled.
+fn huge_ellipse_outline(
+  scx: f64,
+  scy: f64,
+  srx: f64,
+  sry: f64,
+  bx: &BBox,
+) -> (Vec<(f64, f64)>, bool) {
+  use std::f64::consts::{PI, TAU};
+  const TOLERANCE_PX: f64 = 0.05;
+  const MAX_POINTS: usize = 20_000;
+  let r_max = srx.max(sry);
+  let step = 2.0 * (1.0 - TOLERANCE_PX / r_max).clamp(-1.0, 1.0).acos();
+  let center_inside = (bx.x_min..=bx.x_max).contains(&scx)
+    && (bx.y_min..=bx.y_max).contains(&scy);
+  let (t_start, t_end) = if center_inside {
+    (0.0, TAU)
+  } else {
+    // The parametric angles of the box's corners as seen from the center
+    // in the ellipse's unit-circle coordinates; the box, seen from outside,
+    // spans less than a half turn around the box center's angle.
+    let angle = |x: f64, y: f64| ((y - scy) / sry).atan2((x - scx) / srx);
+    let mid = angle(
+      f64::midpoint(bx.x_min, bx.x_max),
+      f64::midpoint(bx.y_min, bx.y_max),
+    );
+    let mut lo = 0.0_f64;
+    let mut hi = 0.0_f64;
+    for (x, y) in [
+      (bx.x_min, bx.y_min),
+      (bx.x_max, bx.y_min),
+      (bx.x_max, bx.y_max),
+      (bx.x_min, bx.y_max),
+    ] {
+      let mut d = angle(x, y) - mid;
+      d -= TAU * ((d + PI) / TAU).floor();
+      lo = lo.min(d);
+      hi = hi.max(d);
+    }
+    (mid + lo, mid + hi)
+  };
+  let span = t_end - t_start;
+  let n = ((span / step).ceil() as usize).clamp(2, MAX_POINTS);
+  let pts = (0..=n)
+    .map(|i| {
+      let t = t_start + span * i as f64 / n as f64;
+      (scx + srx * t.cos(), scy + sry * t.sin())
+    })
+    .collect();
+  (pts, center_inside)
+}
+
+/// The SVG polygon points of a huge filled ellipse (see
+/// [`is_huge_ellipse`]) cut to the picture plus a margin of `margin`
+/// pixels, so the outline is exact where it shows and no coordinate runs
+/// far past the picture. Empty when the ellipse misses the picture.
+fn huge_disk_points(
+  scx: f64,
+  scy: f64,
+  srx: f64,
+  sry: f64,
+  svg_w: f64,
+  svg_h: f64,
+  margin: f64,
+) -> String {
+  let bx = BBox {
+    x_min: -margin,
+    x_max: svg_w + margin,
+    y_min: -margin,
+    y_max: svg_h + margin,
+  };
+  let (mut poly, center_inside) = huge_ellipse_outline(scx, scy, srx, sry, &bx);
+  if !center_inside {
+    // The sector from the center over the box's angular span holds all of
+    // the ellipse that meets the box.
+    poly.push((scx, scy));
+  }
+  clip_polygon_to_box(&poly, &bx)
+    .iter()
+    .map(|(x, y)| format!("{x:.2},{y:.2}"))
+    .collect::<Vec<_>>()
+    .join(" ")
 }
 
 /// The width named by a thickness symbol, in the negative encoding this
@@ -19040,11 +19227,12 @@ fn render_primitive_smoothing_as_given(
       w,
       h,
       scaled,
+      shift,
       size,
       size_scaled,
       source,
     } => {
-      let (ax, ay) = resolve_anchor(*x, *y, *scaled, bb);
+      let (ax, ay) = resolve_anchor(*x, *y, *scaled, *shift, bb);
       let (pw, ph) = match size {
         Some((sw, sh)) if *size_scaled => (sw * svg_w, sh * svg_h),
         Some((sw, sh)) if bb.width() > 0.0 && bb.height() > 0.0 => {
@@ -19298,6 +19486,35 @@ fn render_primitive_smoothing_as_given(
             dash,
           ));
         }
+      } else if is_huge_ellipse(srx, sry, svg_w, svg_h) {
+        // Only the visible stretch of a huge circle, as exact polylines.
+        let margin = svg_w.max(svg_h) + sw;
+        let bx = BBox {
+          x_min: -margin,
+          x_max: svg_w + margin,
+          y_min: -margin,
+          y_max: svg_h + margin,
+        };
+        let (outline, _) = huge_ellipse_outline(
+          coord_x_unclamped(*cx, bb, svg_w),
+          coord_y_unclamped(*cy, bb, svg_h),
+          srx,
+          sry,
+          &bx,
+        );
+        for piece in clip_screen_polyline(outline, svg_w, svg_h) {
+          let pts: Vec<String> = piece
+            .iter()
+            .map(|(x, y)| format!("{x:.2},{y:.2}"))
+            .collect();
+          out.push_str(&format!(
+            "<polyline points=\"{}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{sw:.2}\"{}{}/>\n",
+            pts.join(" "),
+            color.to_svg_rgb(),
+            color.opacity_attr(),
+            dash,
+          ));
+        }
       } else {
         out.push_str(&format!(
           "<ellipse cx=\"{scx:.2}\" cy=\"{scy:.2}\" rx=\"{srx:.2}\" ry=\"{sry:.2}\" fill=\"none\" stroke=\"{}\" stroke-width=\"{sw:.2}\"{}{}/>\n",
@@ -19375,6 +19592,26 @@ fn render_primitive_smoothing_as_given(
       } else {
         String::new()
       };
+      if is_huge_ellipse(srx, sry, svg_w, svg_h) {
+        let points = huge_disk_points(
+          coord_x_unclamped(*cx, bb, svg_w),
+          coord_y_unclamped(*cy, bb, svg_h),
+          srx,
+          sry,
+          svg_w,
+          svg_h,
+          svg_w.max(svg_h) + stroke_width,
+        );
+        if !points.is_empty() {
+          out.push_str(&format!(
+            "<polygon points=\"{points}\" fill=\"{}\"{}{}/>\n",
+            color.to_svg_rgb(),
+            fill_opacity,
+            stroke_attr,
+          ));
+        }
+        return;
+      }
       out.push_str(&format!(
         "<ellipse cx=\"{scx:.2}\" cy=\"{scy:.2}\" rx=\"{srx:.2}\" ry=\"{sry:.2}\" fill=\"{}\"{}{}/>\n",
         color.to_svg_rgb(),
@@ -19443,14 +19680,16 @@ fn render_primitive_smoothing_as_given(
         None => String::new(),
       };
       // A full turn has coincident arc endpoints, which SVG draws as
-      // nothing; it is a plain disk.
+      // nothing; it is a plain disk, drawn as one.
       if sector.is_none() {
-        out.push_str(&format!(
-          "<ellipse cx=\"{scx:.2}\" cy=\"{scy:.2}\" rx=\"{srx:.2}\" ry=\"{sry:.2}\" fill=\"{}\"{}{}/>\n",
-          color.to_svg_rgb(),
-          fill_opacity,
-          stroke_attr,
-        ));
+        let disk = Primitive::Disk {
+          cx: *cx,
+          cy: *cy,
+          rx: *rx,
+          ry: *ry,
+          style: style.clone(),
+        };
+        render_primitive(&disk, prim_index, bb, svg_w, svg_h, out);
         return;
       }
       // Path: move to center, line to arc start, arc to arc end, close
@@ -19969,6 +20208,7 @@ fn render_primitive_smoothing_as_given(
       background,
       frame,
       scaled,
+      shift,
       direction,
       box_offset,
       glyph_map,
@@ -19988,7 +20228,7 @@ fn render_primitive_smoothing_as_given(
         .fold(0.0, f64::max);
       let text_w = longest * fs * 0.6;
       let text_h = text_block_height(text, styled_ranges, fs);
-      let (ax, ay) = resolve_anchor(*x, *y, *scaled, bb);
+      let (ax, ay) = resolve_anchor(*x, *y, *scaled, *shift, bb);
       let ax = ax + style.text_scaled_shift.0 * bb.width();
       let ay = ay + style.text_scaled_shift.1 * bb.height();
       let anchor_x = coord_x(ax, bb, svg_w) + style.text_pixel_shift.0;
@@ -37040,9 +37280,26 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
         let above = ((rhi - dhi) / span).max(0.0);
         (lo - below * uspan, hi + above * uspan)
       };
+      // On a log axis the plot padded its range in `Log` space, so the
+      // fractions are measured — and applied — there: padded linearly, a
+      // range starting near 0 would reach below it, where `Log` is not
+      // defined.
+      let pad_axis =
+        |u: (f64, f64), d: (f64, f64), r: (f64, f64), on: bool, log: bool| {
+          if !log {
+            return pad(u, d, r, on);
+          }
+          let ln = |(lo, hi): (f64, f64)| (lo.ln(), hi.ln());
+          let (lo, hi) = pad(ln(u), ln(d), ln(r), on);
+          if lo.is_finite() && hi.is_finite() {
+            (lo.exp(), hi.exp())
+          } else {
+            u
+          }
+        };
       (
-        pad(ux, px, ps.x_range, x_all),
-        pad(uy, py, ps.y_range, y_all),
+        pad_axis(ux, px, ps.x_range, x_all, ps.log_x),
+        pad_axis(uy, py, ps.y_range, y_all, ps.log_y),
       )
     });
     let ((x_min, x_max), (y_min, y_max)) = padded_all_range
@@ -44696,6 +44953,9 @@ pub fn combine_layout_svgs(
   };
   if opts.spacings_explicit {
     opts.h_spacing = ems(opts.h_spacing);
+    for gap in opts.h_gaps.iter_mut().flatten() {
+      *gap = ems(*gap);
+    }
     opts.v_spacing = ems(opts.v_spacing);
   } else {
     // `Points` counts printer's points at 96 dpi; the layout works in the
@@ -44825,6 +45085,43 @@ fn parse_spacing_expr(expr: &Expr) -> Option<SpacingSpec> {
   None
 }
 
+/// The per-position list of a `Spacings` direction: `{s1, s2, …}` gives
+/// the gaps in order from position 1 and `{i -> s, …}` names individual
+/// positions. Indexed by position - 1, `None` where the spec is silent.
+fn parse_position_spacing_specs(spec: &Expr) -> Vec<Option<SpacingSpec>> {
+  let Expr::List(items) = spec else {
+    return Vec::new();
+  };
+  let mut out: Vec<Option<SpacingSpec>> = Vec::new();
+  let mut put = |index: usize, v: SpacingSpec| {
+    if out.len() <= index {
+      out.resize(index + 1, None);
+    }
+    out[index] = Some(v);
+  };
+  for (i, item) in items.iter().enumerate() {
+    match item {
+      Expr::Rule {
+        pattern,
+        replacement,
+      } => {
+        if let (Expr::Integer(pos), Some(v)) =
+          (pattern.as_ref(), parse_spacing_expr(replacement))
+          && *pos >= 1
+        {
+          put(*pos as usize - 1, v);
+        }
+      }
+      other => {
+        if let Some(v) = parse_spacing_expr(other) {
+          put(i, v);
+        }
+      }
+    }
+  }
+  out
+}
+
 /// Frame setting for GraphicsRow/Column/Grid.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FrameSetting {
@@ -44846,6 +45143,11 @@ enum FrameSetting {
 #[derive(Clone)]
 struct LayoutOptions {
   h_spacing: SpacingSpec,
+  /// `Spacings -> {{s1, s2, …}, v}`: the horizontal gap at individual
+  /// positions, indexed by position - 1. Position `i` is the gap to the
+  /// left of column `i` (position 1 the margin before the first column);
+  /// `None` wherever the spec says nothing and `h_spacing` applies.
+  h_gaps: Vec<Option<SpacingSpec>>,
   v_spacing: SpacingSpec,
   /// Total width constraint (from ImageSize -> n or ImageSize -> {w, h})
   target_width: Option<f64>,
@@ -44900,6 +45202,9 @@ enum ImageSizeFit {
 fn parse_graphics_layout_options(args: &[Expr]) -> LayoutOptions {
   let mut opts = parse_layout_options(args);
   opts.h_spacing = opts.h_spacing.for_graphics_layout();
+  for gap in opts.h_gaps.iter_mut().flatten() {
+    *gap = gap.for_graphics_layout();
+  }
   opts.v_spacing = opts.v_spacing.for_graphics_layout();
   opts.image_size_fit = ImageSizeFit::Exact;
   // `Dividers -> spec` rules both directions alike; `{columns, rows}` each
@@ -44961,6 +45266,13 @@ fn parse_layout_options(args: &[Expr]) -> LayoutOptions {
             Expr::List(pair) if pair.len() == 2 => {
               if let Some(h) = parse_spacing_expr(&pair[0]) {
                 opts.h_spacing = h;
+              } else if let Expr::List(_) = &pair[0] {
+                opts.h_gaps = parse_position_spacing_specs(&pair[0]);
+                // The gaps between the columns (positions 2, 3, …) stand
+                // for the whole spec wherever one gap is asked for.
+                if let Some(gap) = opts.h_gaps.iter().skip(1).flatten().next() {
+                  opts.h_spacing = *gap;
+                }
               }
               if let Some(v) = parse_spacing_expr(&pair[1]) {
                 opts.v_spacing = v;
@@ -45287,7 +45599,9 @@ fn compute_grid_layout(
   // Cells that overlap are set at one even pitch, every column as wide as
   // the widest cell: a narrow picture between two wide ones must not pull
   // them onto each other.
-  let even_columns = opts.h_spacing.overlaps();
+  // A per-position spec sets each gap after the cell before it, whatever
+  // its neighbors' widths.
+  let even_columns = opts.h_spacing.overlaps() && opts.h_gaps.is_empty();
   let max_nat_row_w = if even_columns {
     let widest = parsed_rows
       .iter()
@@ -45423,19 +45737,31 @@ fn compute_grid_layout(
       }
     }
   }
-  let left_pad = if opts.outer_margin {
-    (h_gap / 2.0).max(0.0)
-  } else {
-    0.0
+  // The gap to the left of column `j` (0-based): a per-position spec
+  // where it names one, the uniform gap otherwise.
+  let gap_before = |j: usize| {
+    opts
+      .h_gaps
+      .get(j)
+      .copied()
+      .flatten()
+      .map_or(h_gap, |gap| gap.to_px(avg_cell_w))
   };
-  let mut col_x: Vec<f64> = col_w
-    .iter()
-    .scan(left_pad, |x, w| {
-      let here = *x;
-      *x += w + h_gap;
-      Some(here)
-    })
-    .collect();
+  let left_pad = match opts.h_gaps.first().copied().flatten() {
+    // An explicit margin before the first column; the cells are never
+    // pushed out of the picture by a negative one.
+    Some(margin) => margin.to_px(avg_cell_w).max(0.0),
+    None if opts.outer_margin => (h_gap / 2.0).max(0.0),
+    None => 0.0,
+  };
+  let mut col_x: Vec<f64> = Vec::with_capacity(col_w.len());
+  for j in 0..col_w.len() {
+    let x = match j {
+      0 => left_pad,
+      _ => col_x[j - 1] + col_w[j - 1] + gap_before(j),
+    };
+    col_x.push(x);
+  }
 
   // Row heights, and the gap between two rows, come first: a cell that
   // spans rows is fitted to the ones it covers.
@@ -45801,6 +46127,7 @@ fn draw_frame_lines(
 fn default_layout_options() -> LayoutOptions {
   LayoutOptions {
     h_spacing: SpacingSpec::default_val(),
+    h_gaps: Vec::new(),
     v_spacing: SpacingSpec::default_val(),
     target_width: None,
     target_height: None,
@@ -46084,6 +46411,11 @@ fn with_cell_image_size_shaped(
   size: i128,
   golden_cells: bool,
 ) -> Expr {
+  // An image fills its cell's width like a picture does, whatever
+  // `ImageSize` it was shown at on its own.
+  if let Some(resized) = image_fitted_to_cell(expr, size, None) {
+    return resized;
+  }
   let inner = match expr {
     Expr::Graphics {
       structure: Some(inner),
@@ -46139,9 +46471,47 @@ fn with_cell_image_size_shaped(
   with_default_image_size_shaped(expr, size, golden_cells)
 }
 
+/// An `Image` cell of a layout shown as large as fits a cell `w` wide (and
+/// at most `h` tall), keeping the image's aspect ratio. `None` for anything
+/// that is not an image.
+fn image_fitted_to_cell(expr: &Expr, w: i128, h: Option<i128>) -> Option<Expr> {
+  let Expr::Image {
+    width,
+    height,
+    display_size,
+    ..
+  } = expr
+  else {
+    return None;
+  };
+  let (img_w, img_h) = match display_size {
+    Some((dw, dh)) if *dw > 0 && *dh > 0 => (*dw as f64, *dh as f64),
+    _ => (*width as f64, *height as f64),
+  };
+  if img_w <= 0.0 || img_h <= 0.0 || w <= 0 {
+    return None;
+  }
+  let mut scale = w as f64 / img_w;
+  if let Some(h) = h.filter(|h| *h > 0) {
+    scale = scale.min(h as f64 / img_h);
+  }
+  let size = (
+    ((img_w * scale).round() as u32).max(1),
+    ((img_h * scale).round() as u32).max(1),
+  );
+  let mut resized = expr.clone();
+  if let Expr::Image { display_size, .. } = &mut resized {
+    *display_size = Some(size);
+  }
+  Some(resized)
+}
+
 /// `with_cell_image_size` for a cell that has to fill exactly `w` × `h`
 /// pixels: any `ImageSize` of its own gives way to the layout's.
 fn with_fixed_image_size(expr: &Expr, w: i128, h: i128) -> Expr {
+  if let Some(resized) = image_fitted_to_cell(expr, w, Some(h)) {
+    return resized;
+  }
   let inner = match expr {
     Expr::Graphics {
       structure: Some(inner),
@@ -58902,6 +59272,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     {
       BodyWrapper::Dynamic
     }
+    body if dynamic_module_body_is_dynamic(body) => BodyWrapper::Dynamic,
     _ => BodyWrapper::Plain,
   };
   let mut animation_rate: Option<f64> = None;
@@ -58983,7 +59354,12 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     }
     let control_names: Vec<String> =
       args[1..].iter().filter_map(control_spec_variable).collect();
-    if !dynamic_module_state.is_empty() {
+    // A module whose body is itself `Dynamic[setup; picture]` re-runs the
+    // setup on every refresh of that `Dynamic`: it is not run-once module
+    // setup, so it is left unguarded.
+    if !dynamic_module_state.is_empty()
+      && !dynamic_module_body_is_dynamic(&args[0])
+    {
       let control_names = visible_control_variables(&args[1..]);
       unwrapped = guard_module_setup(
         unwrapped,
@@ -63150,6 +63526,26 @@ fn expand_dynamic_module_call(body: &Expr) -> Option<Expr> {
   let bindings: Vec<(&str, &Expr)> =
     params.iter().map(String::as_str).zip(args.iter()).collect();
   Some(crate::syntax::substitute_pattern_bindings(rhs, &bindings))
+}
+
+/// Whether `body` (past any `Dynamic` wrappers) is a
+/// `DynamicModule[{locals…}, Dynamic[…]]`: the module's whole body is one
+/// `Dynamic`, the refresh boundary everything inside it is re-run with.
+fn dynamic_module_body_is_dynamic(body: &Expr) -> bool {
+  match body {
+    Expr::FunctionCall { name, args }
+      if name == "Dynamic" && !args.is_empty() =>
+    {
+      dynamic_module_body_is_dynamic(&args[0])
+    }
+    Expr::FunctionCall { name, args }
+      if name == "DynamicModule" && args.len() >= 2 =>
+    {
+      matches!(&args[1], Expr::FunctionCall { name: inner, args: inner_args }
+        if inner == "Dynamic" && !inner_args.is_empty())
+    }
+    _ => false,
+  }
 }
 
 fn unwrap_dynamic_module_locals(
@@ -75605,11 +76001,24 @@ fn display_expr_to_node(
     // `Expr::Graphics` has no source form, only the `-Graphics-` /
     // `-Graphics3D-` display placeholder, which does not re-parse.
     Expr::Graphics { svg, .. } => DisplayNode::Static {
-      svg: Some(svg.clone()),
+      svg: Some(panel_graphic_svg(expr).unwrap_or_else(|| svg.clone())),
       text: String::new(),
     },
     _ => static_leaf_node(expr, bindings),
   }
+}
+
+/// A picture shown among a `Manipulate`'s controls, drawn as the front end
+/// draws it there. The controls are laid out in a grid, so a picture of
+/// automatic size (a `Dynamic[Plot[…]]` preview beside the sliders) is a
+/// grid cell and gets the reduced size of one, half its standalone width,
+/// while a picture with an explicit `ImageSize` keeps it. `None` when the
+/// picture is drawn as it is.
+fn panel_graphic_svg(expr: &Expr) -> Option<String> {
+  crate::functions::container_layout::with_image_size_multiplier(
+    crate::functions::container_layout::LIST_MULTIPLIER,
+    || crate::functions::container_layout::resized_graphic_svg(expr),
+  )
 }
 
 /// The content of a `Style[content, …]` caption when it is a block layout
@@ -75768,6 +76177,27 @@ fn resolve_display_dynamics(
         Some(inner) => inner,
         None => expr.clone(),
       }
+    }
+    // Held content (`HoldForm[x' == Dynamic[m] x]`, a typeset equation) is
+    // shown as written, operators included, so only its `Dynamic[…]` pieces
+    // are swapped for their live values; the structure around them stays.
+    Expr::FunctionCall { name, args }
+      if name == "HoldForm"
+        && args.len() == 1
+        && annotation_contains_dynamic(&args[0]) =>
+    {
+      fn release(e: &Expr, bindings: &[(String, String)]) -> Expr {
+        match e {
+          Expr::FunctionCall { name, args }
+            if name == "Dynamic" && !args.is_empty() =>
+          {
+            eval_display_in_scope(&args[0], bindings)
+              .unwrap_or_else(|| e.clone())
+          }
+          _ => crate::syntax::map_children(e, &|c| release(c, bindings)),
+        }
+      }
+      call("HoldForm", vec![release(&args[0], bindings)])
     }
     // `Dynamic[a] Dynamic[b]` with a text operand is a caption built by
     // juxtaposition: it shows the typeset pieces side by side.
@@ -77241,27 +77671,44 @@ fn static_leaf_node(expr: &Expr, bindings: &[(String, String)]) -> DisplayNode {
   // `Text[TraditionalForm[…]]` / `TraditionalForm[…]` is a typeset
   // expression (an equation caption), not a value to print: draw it through
   // the same cell renderer a `Grid` cell uses.
-  if matches!(
-    expr,
-    Expr::FunctionCall { name, .. } if name == "Text" || name == "TraditionalForm"
-  ) && let Ok(svg) = {
-    // Held constructs inside the caption (`Switch[v, …]`, `If[…]`) must see
-    // the current control values before the cell is typeset.
-    let scoped = if bindings.is_empty() {
-      None
-    } else {
-      eval_display_in_scope(expr, bindings)
-    };
-    grid_svg_with_gaps(
-      &[Expr::List(
-        vec![Expr::List(
-          vec![scoped.unwrap_or_else(|| expr.clone())].into(),
-        )]
-        .into(),
-      )],
-      &[],
-    )
-  } {
+  // A `Style[…]` around a caption holding matrices
+  // (`Style[Text@TraditionalForm[HoldForm[x' == m x]], 14]`) only sets its
+  // size and face, which the cell renderer honors.
+  fn is_typeset_caption(e: &Expr) -> bool {
+    match e {
+      Expr::FunctionCall { name, .. }
+        if name == "Text" || name == "TraditionalForm" =>
+      {
+        true
+      }
+      Expr::FunctionCall { name, args } if name == "Style" => {
+        args.first().is_some_and(|inner| {
+          is_typeset_caption(inner) && label_holds_traditional_matrix(inner)
+        })
+      }
+      _ => false,
+    }
+  }
+  if is_typeset_caption(expr)
+    && let Ok(svg) = {
+      // Held constructs inside the caption (`Switch[v, …]`, `If[…]`) must see
+      // the current control values before the cell is typeset.
+      let scoped = if bindings.is_empty() {
+        None
+      } else {
+        eval_display_in_scope(expr, bindings)
+      };
+      grid_svg_with_gaps(
+        &[Expr::List(
+          vec![Expr::List(
+            vec![scoped.unwrap_or_else(|| expr.clone())].into(),
+          )]
+          .into(),
+        )],
+        &[],
+      )
+    }
+  {
     return DisplayNode::Static {
       svg: Some(svg),
       text: String::new(),
@@ -77326,13 +77773,30 @@ fn static_leaf_node(expr: &Expr, bindings: &[(String, String)]) -> DisplayNode {
     }
     other => other,
   };
+  // A symbolic picture of automatic size is a cell of the controls grid
+  // (see `panel_graphic_svg`): it is drawn at that cell's reduced size.
+  let sized;
+  let expr = match expr {
+    Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "Graphics" | "Graphics3D")
+        && let Some(args) =
+          crate::functions::container_layout::with_image_size_multiplier(
+            crate::functions::container_layout::LIST_MULTIPLIER,
+            || crate::functions::container_layout::symbolic_graphics_args(args),
+          ) =>
+    {
+      sized = call(name.as_str(), args);
+      &sized
+    }
+    other => other,
+  };
   let code =
     manipulate_block_code(&crate::syntax::expr_to_source_form(expr), bindings);
   match crate::interpret_with_stdout(&code) {
     Ok(r) => {
       if let Some(svg) = r.graphics {
         DisplayNode::Static {
-          svg: Some(svg),
+          svg: Some(r.expr.as_ref().and_then(panel_graphic_svg).unwrap_or(svg)),
           text: String::new(),
         }
       } else if let Some(Expr::FunctionCall { name, args }) = &r.expr

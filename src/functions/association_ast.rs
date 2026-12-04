@@ -57,6 +57,78 @@ fn invalid_subject_message(
   unevaluated(fname, args)
 }
 
+/// The key `Key[k]` names: `k`. `Lookup` and `KeyDrop` take one level of
+/// `Key` off a key, the only way to name a key that is itself a list
+/// (`Lookup[<|{1, 2} -> 5|>, Key[{1, 2}]]` is 5). Any other key — including
+/// a malformed `Key[a, b]` — stands for itself.
+fn strip_key(key: &Expr) -> &Expr {
+  match key {
+    Expr::FunctionCall { name, args } if name == "Key" && args.len() == 1 => {
+      &args[0]
+    }
+    _ => key,
+  }
+}
+
+/// The lookup table a `KeyTake`/`KeyDrop` subject stands for: an
+/// association, a single rule, or a non-empty list made only of rules (later
+/// rules for a key overriding earlier ones, as in `Association`).
+fn rule_table(expr: &Expr) -> Option<Vec<(Expr, Expr)>> {
+  match expr {
+    Expr::Association(items) => Some(items.clone()),
+    Expr::Rule { .. } | Expr::RuleDelayed { .. } => assoc_from_rules(expr),
+    Expr::List(items)
+      if !items.is_empty()
+        && items.iter().all(|e| {
+          matches!(e, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+        }) =>
+    {
+      assoc_from_rules(expr)
+    }
+    _ => None,
+  }
+}
+
+fn assoc_from_rules(rules: &Expr) -> Option<Vec<(Expr, Expr)>> {
+  match &crate::evaluator::association_constructor(std::slice::from_ref(rules))
+  {
+    Ok(Expr::Association(items)) => Some(items.clone()),
+    _ => None,
+  }
+}
+
+/// Apply `op` to the table a `KeyTake`/`KeyDrop` subject stands for. A list
+/// that is not one table is threaded over, each element having to be one; the
+/// first one that is not is reported as `invru` — by itself when
+/// `report_element`, otherwise as the whole list (`KeyDrop` and `KeyTake`
+/// differ here). A subject that is neither is reported as `invrl`.
+fn on_rule_tables(
+  fname: &str,
+  args: &[Expr],
+  report_element: bool,
+  op: impl Fn(&[(Expr, Expr)]) -> Expr,
+) -> Expr {
+  const WHAT: &str = "Association or a list of rules";
+  if let Some(table) = rule_table(&args[0]) {
+    return op(&table);
+  }
+  match &args[0] {
+    Expr::List(elems) => {
+      let mut out = Vec::with_capacity(elems.len());
+      for elem in elems {
+        if let Some(table) = rule_table(elem) {
+          out.push(op(&table));
+        } else {
+          let culprit = if report_element { elem } else { &args[0] };
+          return invalid_subject_message(fname, "invru", WHAT, culprit, args);
+        }
+      }
+      Expr::List(out.into())
+    }
+    other => invalid_subject_message(fname, "invrl", WHAT, other, args),
+  }
+}
+
 /// Helper to extract key from a rule expression
 fn extract_rule_key(expr: &Expr) -> Option<Expr> {
   match expr {
@@ -454,12 +526,13 @@ pub fn lookup_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// The value stored under `key`, the given default when there is none, and
 /// `Missing["KeyAbsent", key]` without one. Keys compare structurally: a
 /// string key `"a"` does not match a symbol key `a`, matching wolframscript
-/// (and Woxi's part-access path).
+/// (and Woxi's part-access path). `Key[k]` looks up `k`.
 fn lookup_key(
   items: &[(Expr, Expr)],
   key: &Expr,
   default: Option<&Expr>,
 ) -> Expr {
+  let key = strip_key(key);
   let key_str = expr_to_string(key);
   for (k, v) in items {
     if expr_to_string(k) == key_str {
@@ -828,29 +901,19 @@ pub fn key_take_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   keep_keys.retain(|k| seen.insert(k.clone()));
   keep_keys.reverse();
 
-  match &args[0] {
-    Expr::Association(items) => {
-      let mut result = Vec::new();
-      for desired_key in &keep_keys {
-        for (k, v) in items {
-          let k_str = expr_to_string(k);
-          let k_cmp = k_str.as_str();
-          if k_cmp == desired_key {
-            result.push((k.clone(), v.clone()));
-            break;
-          }
-        }
+  // Unlike KeyDrop, KeyTake keeps `Key[k]` as a key of its own.
+  Ok(on_rule_tables("KeyTake", args, false, |items| {
+    let mut result = Vec::new();
+    for desired_key in &keep_keys {
+      if let Some((k, v)) = items
+        .iter()
+        .find(|(k, _)| expr_to_string(k) == *desired_key)
+      {
+        result.push((k.clone(), v.clone()));
       }
-      Ok(Expr::Association(result))
     }
-    _ => Ok(invalid_subject_message(
-      "KeyTake",
-      "invrl",
-      "Association or a list of rules",
-      &args[0],
-      args,
-    )),
-  }
+    Expr::Association(result)
+  }))
 }
 
 /// KeyDrop[assoc, keys] - Drops the specified keys
@@ -861,33 +924,25 @@ pub fn key_drop_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
-  // Keys compare structurally (a string key "a" must not match a symbol a).
+  // Keys compare structurally (a string key "a" must not match a symbol a);
+  // `Key[k]` drops `k`.
+  let key_string = |k: &Expr| expr_to_string(strip_key(k));
   let drop_keys: Vec<String> = match &args[1] {
-    Expr::List(items) => items.iter().map(expr_to_string).collect(),
-    other => vec![expr_to_string(other)],
+    Expr::List(items) => items.iter().map(key_string).collect(),
+    other => vec![key_string(other)],
   };
 
-  match &args[0] {
-    Expr::Association(items) => {
-      let result: Vec<(Expr, Expr)> = items
-        .iter()
-        .filter(|(k, _)| {
-          let k_str = expr_to_string(k);
-          let k_cmp = k_str.as_str();
-          !drop_keys.iter().any(|dk| dk == k_cmp)
-        })
-        .cloned()
-        .collect();
-      Ok(Expr::Association(result))
-    }
-    _ => Ok(invalid_subject_message(
-      "KeyDrop",
-      "invrl",
-      "Association or a list of rules",
-      &args[0],
-      args,
-    )),
-  }
+  Ok(on_rule_tables("KeyDrop", args, true, |items| {
+    let result: Vec<(Expr, Expr)> = items
+      .iter()
+      .filter(|(k, _)| {
+        let k_str = expr_to_string(k);
+        !drop_keys.contains(&k_str)
+      })
+      .cloned()
+      .collect();
+    Expr::Association(result)
+  }))
 }
 
 /// KeyValueMap[f, assoc] - Maps a function over key-value pairs, returning a list

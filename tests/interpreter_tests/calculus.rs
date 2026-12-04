@@ -1012,6 +1012,90 @@ mod definite_integrals {
     );
   }
 
+  // Any integrand holding Abs of a linear argument: the range splits where
+  // the argument changes sign and Abs[u] becomes u or -u on each piece.
+  #[test]
+  fn abs_linear_inside_an_integrand() {
+    for (code, expected) in [
+      ("Integrate[Abs[x]^(-9/10), {x, -1, 1}]", "20"),
+      ("Integrate[Abs[x]^(-1/2), {x, 0, 1}]", "2"),
+      ("Integrate[Sqrt[Abs[x]], {x, -1, 1}]", "4/3"),
+      ("Integrate[Abs[x]^3, {x, -1, 2}]", "17/4"),
+      ("Integrate[1/Sqrt[Abs[x - 1/2]], {x, 0, 1}]", "2*Sqrt[2]"),
+      ("Integrate[x^2 Abs[x - 1], {x, 0, 2}]", "3/2"),
+      ("Integrate[Abs[x] Exp[x], {x, -1, 1}]", "(2*(-1 + E))/E"),
+      (
+        "Integrate[Abs[x] Exp[2 x], {x, -1, 1}]",
+        "(-3 + 2*E^2 + E^4)/(4*E^2)",
+      ),
+      (
+        "Integrate[Abs[x]/(1 + x^2), {x, -1, 2}]",
+        "(Log[2] + Log[5])/2",
+      ),
+      (
+        "Integrate[Abs[x] Sqrt[1 + x^2], {x, -1, 1}]",
+        "(2*(-1 + 2*Sqrt[2]))/3",
+      ),
+      ("Integrate[Abs[x - 1] Exp[x], {x, 0, 3}]", "-2 + 2*E + E^3"),
+      ("Integrate[Abs[2 x - 1], {x, 1, 0}]", "-1/2"),
+      ("Integrate[Abs[x] Exp[-x], {x, -1, Infinity}]", "2"),
+      ("Integrate[RealAbs[x]^(-1/2), {x, -1, 1}]", "4"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // A divergent piece is reported once, over the whole range.
+  #[test]
+  fn abs_linear_divergent_piece() {
+    for (code, range) in [
+      ("Integrate[x/Abs[x]^3, {x, -1, 1}]", "{-1, 1}"),
+      ("Integrate[x/Abs[x]^3, {x, 1, -1}]", "{1, -1}"),
+      (
+        "Integrate[x^2 Abs[x], {x, -Infinity, Infinity}]",
+        "{-Infinity, Infinity}",
+      ),
+    ] {
+      clear_state();
+      let result = interpret_with_stdout(code).unwrap();
+      assert!(result.result.starts_with("Integrate["), "{code}");
+      assert_eq!(result.warnings.len(), 1, "{code}");
+      assert!(result.warnings[0].contains("Integrate::idiv"), "{code}");
+      assert!(
+        result.warnings[0].contains(&format!("does not converge on {range}.")),
+        "{code}"
+      );
+    }
+  }
+
+  // wolframscript stays silent on a divergent piece of a Piecewise.
+  #[test]
+  fn piecewise_divergent_piece_is_silent() {
+    for code in [
+      "Integrate[Piecewise[{{1/x^2, x < 0}}, x], {x, -1, 1}]",
+      "Integrate[Piecewise[{{1/x, x < 0}}, 1], {x, -1, 1}]",
+    ] {
+      clear_state();
+      let result = interpret_with_stdout(code).unwrap();
+      assert!(result.result.starts_with("Integrate[Piecewise"), "{code}");
+      assert!(result.warnings.is_empty(), "{code}");
+    }
+  }
+
+  // The pieces of a split Piecewise come back over a common denominator.
+  #[test]
+  fn split_piecewise_sum_is_combined() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "Integrate[Piecewise[{{-x Exp[x], x < 0}}, x Exp[x]], {x, -1, 1}]"
+      )
+      .unwrap(),
+      "(2*(-1 + E))/E"
+    );
+  }
+
   #[test]
   fn log_sin_over_half_period() {
     // Euler: ∫_0^{π/2} Log[Sin[x]] dx = -(π Log[2])/2
@@ -1585,6 +1669,45 @@ mod definite_integrals {
 /// `integrate_interior_singularity`).
 mod definite_integral_singular_points {
   use super::*;
+
+  #[test]
+  fn slowly_converging_antiderivative_at_a_bound() {
+    // Regression (#3544): an antiderivative like 7 x^(1/7) or -1/Log[x]
+    // converges too slowly at 0 for the numeric extrapolation, which left
+    // these convergent integrals unevaluated.
+    for (code, expected) in [
+      ("Integrate[x^(-5/6), {x, 0, 1}]", "6"),
+      ("Integrate[x^(-6/7), {x, 0, 1}]", "7"),
+      ("Integrate[x^(-9/10), {x, 0, 1}]", "10"),
+      ("Integrate[x^(-99/100), {x, 0, 1}]", "100"),
+      ("Integrate[(1 - x)^(-6/7), {x, 0, 1}]", "7"),
+      ("Integrate[x^(-8/9) + x, {x, 0, 1}]", "19/2"),
+      ("Integrate[1/(x*Log[x]^2), {x, 0, 1/2}]", "Log[2]^(-1)"),
+      ("Integrate[1/(x*Log[x]^2), {x, 1/2, 0}]", "-Log[2]^(-1)"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn slowly_converging_antiderivative_inside_the_range() {
+    clear_state();
+    assert_eq!(
+      interpret("Integrate[x^(-6/7), {x, -1, 1}]").unwrap(),
+      "7 - 7*(-1)^(1/7)"
+    );
+  }
+
+  #[test]
+  fn slowly_diverging_antiderivative_still_diverges() {
+    clear_state();
+    let result =
+      interpret_with_stdout("Integrate[1/(x*Log[x]), {x, 0, 1/2}]").unwrap();
+    assert_eq!(result.result, "Integrate[1/(x*Log[x]), {x, 0, 1/2}]");
+    assert_eq!(result.warnings.len(), 1);
+    assert!(result.warnings[0].contains("Integrate::idiv"));
+  }
 
   #[test]
   fn idiv_lays_out_its_arguments_in_2d() {
@@ -12246,6 +12369,42 @@ mod ndsolve {
     .unwrap();
     let val: f64 = result.parse().expect("should be a number");
     assert!((val - 7.0).abs() < 1e-6, "Expected 7.0, got {val}");
+  }
+
+  #[test]
+  fn ndsolve_keeps_sub_values_of_its_independent_variable() {
+    // Regression: keeping the independent variable symbolic while the
+    // equations evaluated took away *all* of its definitions, so a
+    // coefficient defined with that symbol as its head
+    // (`t[i_, j_][t_] := …`, used as `t[1, 2][t]`) stayed unevaluated and
+    // NDSolve returned unevaluated. Only its own value is hidden now.
+    // y' = (1 + 2) t from y(0) = 0 gives y = 3 t^2 / 2, so y(2) = 6.
+    let result = interpret(
+      "t[i_, j_][t_] := (i + j) t; \
+       sol = First[NDSolve[{y'[t] == t[1, 2][t], y[0] == 0}, y, {t, 0, 2}]]; \
+       y[2] /. sol",
+    )
+    .unwrap();
+    let val: f64 = result.parse().expect("should be a number");
+    assert!((val - 6.0).abs() < 1e-6, "Expected 6.0, got {val}");
+  }
+
+  #[test]
+  fn ndsolve_dae_with_coefficients_headed_by_its_variable() {
+    // An index-1 DAE whose algebraic unknown enters through a coefficient
+    // defined with the independent variable as its head:
+    // x' = -c x with c[t] = 2/T[t] and T[t] == 2 gives x = E^-t.
+    let result = interpret(
+      "t[n_][t_] := n/T[t]; \
+       sol = First[NDSolve[{x'[t] == -t[2][t] x[t], T[t] - 2 == 0, \
+       x[0] == 1}, {x, T}, {t, 0, 1}]]; x[1] /. sol",
+    )
+    .unwrap();
+    let val: f64 = result.parse().expect("should be a number");
+    assert!(
+      (val - (-1.0f64).exp()).abs() < 1e-5,
+      "Expected E^-1, got {val}"
+    );
   }
 
   #[test]
@@ -31526,6 +31685,161 @@ mod nintegrate_divergence {
     ] {
       assert_quiet_approx(code, expected, 1e-8);
     }
+  }
+
+  // An odd integrand over a range symmetric about 0 is 0 by symmetry. Only
+  // the right half is integrated: when it diverges, its `::ncvb` is followed
+  // by `::oidiv`, and the result is still `0.`, as in Wolfram.
+  #[test]
+  fn divergent_odd_integrand_reports_oidiv() {
+    for code in [
+      "NIntegrate[1/x, {x, -1, 1}]",
+      "NIntegrate[1/x, {x, 1, -1}]",
+      "NIntegrate[1/x^3, {x, -1, 1}]",
+      "NIntegrate[Sin[x]/x^2, {x, -1, 1}]",
+      "NIntegrate[x Sin[x]^2/(x^2 - 1)^2, {x, -2, 2}]",
+      "NIntegrate[x, {x, -Infinity, Infinity}]",
+      "NIntegrate[x/(1 + x^2), {x, -Infinity, Infinity}]",
+      "NIntegrate[x^3/(1 + x^2), {x, -Infinity, Infinity}]",
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), "0.", "{code}");
+      let msgs = woxi::get_captured_messages_raw();
+      let ncvb = msgs.iter().position(|m| m.contains("NIntegrate::ncvb:"));
+      let oidiv = msgs.iter().position(|m| {
+        m.contains("NIntegrate::oidiv: The odd integrand ")
+          && m.contains(
+            " is being considered as zero over the specified region but may \
+           actually be divergent.",
+          )
+      });
+      assert!(
+        matches!((ncvb, oidiv), (Some(a), Some(b)) if a < b),
+        "{code}: {msgs:?}"
+      );
+      assert_eq!(
+        interpret(&format!("Check[{code}, failed, NIntegrate::oidiv]"))
+          .unwrap(),
+        "failed",
+        "{code}"
+      );
+    }
+  }
+
+  #[test]
+  fn oidiv_shows_the_integrand_as_written() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "Quiet[NIntegrate[x, {x, -Infinity, Infinity}], NIntegrate::ncvb]"
+      )
+      .unwrap(),
+      "0."
+    );
+    assert_eq!(
+      woxi::get_captured_messages_raw(),
+      vec![
+        "NIntegrate::oidiv: The odd integrand x is being considered as zero \
+         over the specified region but may actually be divergent."
+      ]
+    );
+    // A symbol holding the integrand is shown by name.
+    clear_state();
+    interpret("g = 1/x^3").unwrap();
+    assert_eq!(
+      interpret("Quiet[NIntegrate[g, {x, -1, 1}], NIntegrate::ncvb]").unwrap(),
+      "0."
+    );
+    assert_eq!(
+      woxi::get_captured_messages_raw(),
+      vec![
+        "NIntegrate::oidiv: The odd integrand g is being considered as zero \
+         over the specified region but may actually be divergent."
+      ]
+    );
+    // `1/x^3` as written, not the evaluated `x^-3`.
+    clear_state();
+    interpret("Quiet[NIntegrate[1/x^3, {x, -1, 1}], NIntegrate::ncvb]")
+      .unwrap();
+    let msgs = woxi::get_captured_messages_raw();
+    assert_eq!(msgs.len(), 1, "{msgs:?}");
+    assert!(
+      msgs[0].contains("integrand -- is") && !msgs[0].contains("-3"),
+      "{msgs:?}"
+    );
+  }
+
+  #[test]
+  fn convergent_odd_integrand_is_quietly_zero() {
+    for code in [
+      "NIntegrate[x, {x, -1, 1}]",
+      "NIntegrate[x^3, {x, -2, 2}]",
+      "NIntegrate[Tan[x], {x, -1.5, 1.5}]",
+      "NIntegrate[x Exp[-x^2], {x, -Infinity, Infinity}]",
+    ] {
+      clear_state();
+      assert_eq!(interpret(code).unwrap(), "0.", "{code}");
+      assert_eq!(
+        woxi::get_captured_messages_raw(),
+        Vec::<String>::new(),
+        "{code}"
+      );
+    }
+  }
+
+  // With `Exclusions`, Wolfram reports the half range's `::ncvb` but no
+  // `::oidiv`.
+  #[test]
+  fn odd_integrand_with_exclusions_reports_only_ncvb() {
+    clear_state();
+    assert_eq!(
+      interpret("NIntegrate[1/x, {x, -1, 1}, Exclusions -> {x == 0}]").unwrap(),
+      "0."
+    );
+    let msgs = woxi::get_captured_messages_raw();
+    assert!(
+      msgs.iter().any(|m| m.contains("NIntegrate::ncvb:")),
+      "{msgs:?}"
+    );
+    assert!(
+      !msgs.iter().any(|m| m.contains("NIntegrate::oidiv:")),
+      "{msgs:?}"
+    );
+  }
+
+  // A range that is not symmetric about 0 is integrated as a whole.
+  #[test]
+  fn asymmetric_range_has_no_oidiv() {
+    for code in [
+      "NIntegrate[1/x, {x, -1, 2}]",
+      "NIntegrate[1/x, {x, -1, 0, 1}]",
+    ] {
+      clear_state();
+      assert_eq!(
+        interpret(&format!("Check[{code}, failed, NIntegrate::ncvb]")).unwrap(),
+        "failed",
+        "{code}"
+      );
+      let msgs = woxi::get_captured_messages_raw();
+      assert!(
+        !msgs.iter().any(|m| m.contains("NIntegrate::oidiv:")),
+        "{msgs:?}"
+      );
+    }
+  }
+
+  #[test]
+  fn nintegrate_is_hold_all() {
+    assert_eq!(
+      interpret("Attributes[NIntegrate]").unwrap(),
+      "{HoldAll, Protected}"
+    );
+    // The variable is local even when it has a value outside.
+    assert_eq!(
+      interpret("x = 5; r = NIntegrate[x^2, {x, 0, 3}]; Clear[x]; Round[r]")
+        .unwrap(),
+      "9"
+    );
   }
 }
 

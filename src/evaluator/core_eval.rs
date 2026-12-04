@@ -3764,6 +3764,13 @@ fn evaluate_expr_to_expr_uncached(
               .iter()
               .map(evaluate_expr_to_expr)
               .collect::<Result<_, _>>()?;
+            if name == "NIntegrate" {
+              return crate::functions::calculus_ast::with_held_integrand(
+                &args[0],
+                &evaluated[0],
+                || evaluate_function_call_ast(name, &evaluated),
+              );
+            }
             evaluate_function_call_ast(name, &evaluated)
           })?;
           // Like FindRoot, the Find* optimizers name a variable that has a

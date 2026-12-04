@@ -19,3 +19,10 @@ The operator form `Lookup[key]` applies to an association later.
 $ wo 'Lookup[a][<|a -> 1, b -> 2|>]'
 1
 ```
+
+A key that is itself a list must be wrapped in `Key`, which `Lookup` strips.
+
+```scrut
+$ wo 'Lookup[<|{1, 2} -> 5, 3 -> 6|>, {Key[{1, 2}], 3}]'
+{5, 6}
+```

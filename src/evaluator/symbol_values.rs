@@ -181,6 +181,37 @@ pub(crate) fn take_symbol_values(sym: &str) -> SymbolValues {
   saved
 }
 
+/// Remove only `sym`'s own value (`sym = …`) and hand it back, leaving its
+/// down-, sub- and other values in place.
+///
+/// This is how an iterator-like variable is kept symbolic while an
+/// expression mentioning it evaluates (NDSolve's independent variable):
+/// unlike `Block`, a definition such as `t[i_][t_] := …` must keep working.
+pub(crate) fn take_own_value(sym: &str) -> Option<crate::StoredValue> {
+  ENV.with(|e| {
+    if e.borrow().contains_key(sym) {
+      e.borrow_mut_own_value(sym).remove(sym)
+    } else {
+      None
+    }
+  })
+}
+
+/// Put back the own value [`take_own_value`] took, discarding one assigned in
+/// the meantime.
+pub(crate) fn restore_own_value(sym: &str, value: Option<crate::StoredValue>) {
+  ENV.with(|e| match value {
+    Some(v) => {
+      e.borrow_mut_own_value(sym).insert(sym.to_string(), v);
+    }
+    None => {
+      if e.borrow().contains_key(sym) {
+        e.borrow_mut_own_value(sym).remove(sym);
+      }
+    }
+  });
+}
+
 /// Put back what [`take_symbol_values`] took, discarding whatever was defined
 /// in the meantime.
 pub(crate) fn restore_symbol_values(saved: SymbolValues) {

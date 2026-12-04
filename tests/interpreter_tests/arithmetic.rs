@@ -16590,6 +16590,23 @@ mod big_exact_numbers_with_other_terms {
     );
   }
 
+  // Halves of opposite sums of a constant cancel exactly: the sign is 0
+  // with no N::meprec message.
+  #[test]
+  fn sign_of_exactly_zero_constant_halves_is_zero() {
+    for c in ["GoldenRatio", "Pi", "E", "Sqrt[2]"] {
+      let e = format!("(-2 - 2*{c})/2 + (2 + 2*{c})/2");
+      assert_eq!(interpret(&format!("Sign[{e}]")).unwrap(), "0");
+      assert_eq!(interpret(&format!("Positive[{e}]")).unwrap(), "False");
+      assert!(
+        woxi::get_captured_warnings()
+          .iter()
+          .all(|w| !w.contains("meprec")),
+        "unexpected N::meprec for {c}"
+      );
+    }
+  }
+
   #[test]
   fn sign_of_exactly_zero_nested_radical_sum_is_zero() {
     // Terms in Sqrt[3] cancel exactly; the sign must be 0 with no N::meprec.

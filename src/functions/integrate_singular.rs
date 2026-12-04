@@ -418,9 +418,20 @@ fn examine_point(
   };
   let diff = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0, a.1 - b.1);
   let norm = |z: (f64, f64)| z.0.hypot(z.1);
+  let limit_below = std::cell::OnceCell::new();
+  let limit_above = std::cell::OnceCell::new();
+  let limit = |from_below: bool| -> &Option<Expr> {
+    let cell = if from_below {
+      &limit_below
+    } else {
+      &limit_above
+    };
+    cell.get_or_init(|| one_sided_limit(antideriv, var, p, from_below))
+  };
   // Each side's value approached at shrinking distances, with an estimate
-  // of its distance from the limit. `None` when the values do not settle
-  // geometrically (a pole or a logarithmic singularity).
+  // of its distance from the limit. `None` when the values neither settle
+  // geometrically nor converge to an exact finite one-sided limit (a pole
+  // or a logarithmic singularity).
   let side = |sign: f64| -> Option<((f64, f64), f64)> {
     let v1 = at(sign * 1e-4)?;
     let v2 = at(sign * 1e-6)?;
@@ -433,7 +444,27 @@ fn examine_point(
       return Some((v3, d2));
     }
     let r = d2 / d1;
-    (r < 0.5).then(|| (v3, d2 * r / (1.0 - r) + 1e-12))
+    if r < 0.5 {
+      return Some((v3, d2 * r / (1.0 - r) + 1e-12));
+    }
+    // Slow convergence, as for `x^(1/7)` or `-1/Log[x]` at 0, cannot be
+    // extrapolated from three samples. Take the exact one-sided limit
+    // instead, provided the samples visibly converge to it: their steps
+    // shrink and every sample is closer to it than the one before, with
+    // the last step heading towards it.
+    if r >= 0.98 {
+      return None;
+    }
+    let l = limit(sign < 0.0).as_ref().filter(|l| is_exact(l))?;
+    let lv =
+      eval(&call("N", vec![l.clone()])).and_then(|e| complex_value(&e))?;
+    let (e1, e2, e3) =
+      (norm(diff(v1, lv)), norm(diff(v2, lv)), norm(diff(v3, lv)));
+    let step = diff(v3, v2);
+    let rest = diff(lv, v3);
+    let towards = step.0 * rest.0 + step.1 * rest.1 > 0.0;
+    (e1 > e2 && e2 > e3 && (towards || e3 <= 1e-12 * (1.0 + norm(lv))))
+      .then_some((lv, 1e-12 * (1.0 + norm(lv))))
   };
   let lower = if below { side(-1.0) } else { None };
   let upper = if above { side(1.0) } else { None };
@@ -464,16 +495,8 @@ fn examine_point(
   {
     return PointKind::Continuous;
   }
-  let limit_below = if below {
-    one_sided_limit(antideriv, var, p, true)
-  } else {
-    None
-  };
-  let limit_above = if above {
-    one_sided_limit(antideriv, var, p, false)
-  } else {
-    None
-  };
+  let limit_below = if below { limit(true).clone() } else { None };
+  let limit_above = if above { limit(false).clone() } else { None };
   let nonfinite = |l: &Option<Expr>| {
     l.as_ref()
       .is_some_and(crate::functions::calculus_ast::is_nonfinite_result)

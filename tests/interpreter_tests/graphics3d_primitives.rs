@@ -2356,11 +2356,15 @@ mod ticks {
       if solid == "Sphere[]" {
         continue;
       }
-      // Nearly opaque facets are not widened, and outline the same solid.
-      let plain = polygon_points(&svg(&format!(
+      // Nearly opaque facets are painted opaque inside a translucent
+      // layer, widened across the cuts they share with neighbors in the
+      // same layer, and outline the same solid.
+      let plain_svg = svg(&format!(
         "Graphics3D[{{EdgeForm[], Opacity[0.999], {solid}}}, Boxed -> False]"
-      )));
-      assert!(plain.iter().all(|p| p.len() == 3), "{solid}");
+      ));
+      assert!(plain_svg.contains("<g opacity=\"0.999\">"), "{solid}");
+      let plain = polygon_points(&plain_svg);
+      assert!(plain.iter().any(|p| p.len() > 3), "{solid}");
       let extent = |polys: &[Vec<(f64, f64)>]| {
         let pts = polys.iter().flatten();
         let xs = pts.clone().map(|p| p.0);
@@ -3475,6 +3479,61 @@ mod smooth_shading {
     let last_red = colors.iter().rposition(|c| c.0 > c.2).unwrap();
     let first_blue = colors.iter().position(|c| c.2 > c.0).unwrap();
     assert!(last_red < first_blue, "{colors:?}");
+  }
+
+  /// The fill colors of the SVG's polygons, in drawing order.
+  fn fill_colors(s: &str) -> Vec<(u32, u32, u32)> {
+    s.split("<polygon ")
+      .skip(1)
+      .filter_map(|p| {
+        let rgb = p.split("fill=\"rgb(").nth(1)?.split(')').next()?;
+        let v: Vec<u32> =
+          rgb.split(',').filter_map(|c| c.parse().ok()).collect();
+        Some((v[0], v[1], v[2]))
+      })
+      .collect()
+  }
+
+  // Two faces that lie in one plane up to a tilt of a few
+  // hundred-thousandths of their size (one built from a rounded constant)
+  // count as coplanar: the later one is drawn over all of the earlier one,
+  // even where it lies a hair behind it, instead of the two being cut into a
+  // patchwork or ordered by their centroids. Regression: a rhombic
+  // triacontahedron rotated into place by `ArcTan[0.618]` showed patches of
+  // the exact faces listed before it.
+  #[test]
+  fn nearly_coplanar_faces_draw_in_order() {
+    for (tilt, shift) in [("0.00002", "0"), ("0.00002", "-0.00001")] {
+      let s = svg(&format!(
+        "Graphics3D[{{Red, Polygon[{{{{-1, -1, 0}}, {{1, -1, 0}}, {{1, 1, \
+         0}}, {{-1, 1, 0}}}}], Blue, Translate[Polygon[{{{{-1, -1, \
+         -{tilt}}}, {{1, -1, {tilt}}}, {{1, 1, {tilt}}}, {{-1, 1, \
+         -{tilt}}}}}], {{0, 0, {shift}}}]}}, Lighting -> {{{{\"Ambient\", \
+         White}}}}]"
+      ));
+      let colors = fill_colors(&s);
+      let last_red = colors.iter().rposition(|c| c.0 > c.2).unwrap();
+      let first_blue = colors.iter().position(|c| c.2 > c.0).unwrap();
+      assert!(last_red < first_blue, "{shift}: {colors:?}");
+    }
+  }
+
+  // A face behind a nearly coplanar pair, sharing an edge with the earlier
+  // face of the pair, does not tangle the pair's order: the later face of
+  // the pair still covers the earlier one everywhere.
+  #[test]
+  fn nearly_coplanar_pair_with_a_face_behind_draws_in_order() {
+    let s = svg(
+      "Graphics3D[{Red, Polygon[{{0, 0, 0}, {2, 0, 0}, {1, 1, -1}}], \
+       Green, Polygon[{{0, 0, 0}, {2, 0, 0}, {2, 2, 0}, {0, 2, 0}}], \
+       Blue, Polygon[{{0, 0, -0.00003}, {2, 0, 0.00001}, {2, 2, 0.00003}, \
+       {0, 2, -0.00001}}]}, ViewPoint -> {0.3, -0.4, 3}, Lighting -> \
+       {{\"Ambient\", White}}]",
+    );
+    let colors = fill_colors(&s);
+    let last_green = colors.iter().rposition(|c| c.1 > c.2).unwrap();
+    let first_blue = colors.iter().position(|c| c.2 > c.1).unwrap();
+    assert!(last_green < first_blue, "{colors:?}");
   }
 
   // An opaque face lying exactly under a later opaque one is never seen, so
@@ -5548,5 +5607,253 @@ mod perspective_scenes {
     let span = ys.iter().copied().fold(f64::MIN, f64::max)
       - ys.iter().copied().fold(f64::MAX, f64::min);
     assert!(span > 300.0, "slab spans only {span} of 350 px: {out}");
+  }
+}
+
+mod translucent_layers {
+  use super::*;
+
+  /// The `<g opacity="…">` layers an SVG opens.
+  fn layers(svg: &str) -> usize {
+    svg.matches("<g opacity=\"").count()
+  }
+
+  /// Whether some `<polygon>` carries its own `opacity`.
+  fn has_translucent_polygon(svg: &str) -> bool {
+    svg
+      .split("<polygon ")
+      .skip(1)
+      .filter_map(|p| p.split("/>").next())
+      .any(|p| p.contains(" opacity=\""))
+  }
+
+  /// The facets of a translucent smooth solid are painted opaque inside a
+  /// translucent layer, its back half in one and its front half in the
+  /// next. Regression: each facet carried its own `opacity`, so the
+  /// background showed through every anti-aliased cut between two facets
+  /// and traced the tessellation across the solid as light seams.
+  #[test]
+  fn translucent_solid_is_painted_in_seamless_layers() {
+    for solid in ["Sphere[]", "Ellipsoid[{0, 0, 0}, {4, 3, 2}]"] {
+      let s = svg(&format!(
+        "Graphics3D[{{Red, Opacity[0.5], {solid}}}, Boxed -> False]"
+      ));
+      assert!(polygon_count(&s) > 100, "{solid}");
+      assert!(!has_translucent_polygon(&s), "{solid}");
+      assert!(s.contains("<g opacity=\"0.5\">"), "{solid}");
+      assert!((1..=3).contains(&layers(&s)), "{solid}: {}", layers(&s));
+    }
+  }
+
+  /// Solids side by side that cover no part of each other share their
+  /// layers, and an opaque solid next to them goes underneath without
+  /// splitting them up.
+  #[test]
+  fn solids_side_by_side_share_layers() {
+    let s = svg(
+      "Graphics3D[{Red, Opacity[0.5], Ellipsoid[{0, 0, 0}, {4, 3, 2}], \
+       Ellipsoid[{10, 0, 0}, {4, 3, 2}], Opacity[1], \
+       Ellipsoid[{0, 10, 0}, {4, 3, 2}]}, Boxed -> False]",
+    );
+    assert!(!has_translucent_polygon(&s));
+    assert!((1..=3).contains(&layers(&s)), "{}", layers(&s));
+  }
+
+  /// Translucent pieces that cover each other still stack: overlapping
+  /// solids are split over more layers, each painted over the ones behind.
+  #[test]
+  fn overlapping_translucent_solids_stack() {
+    let apart = svg(
+      "Graphics3D[{Opacity[0.5], Sphere[{0, 0, 0}], Sphere[{5, 0, 0}]}, \
+       Boxed -> False]",
+    );
+    let overlapping = svg(
+      "Graphics3D[{Opacity[0.5], Sphere[{0, 0, 0}], Sphere[{0.8, 0, 0}]}, \
+       Boxed -> False]",
+    );
+    assert!(
+      layers(&overlapping) > layers(&apart),
+      "{} vs {}",
+      layers(&overlapping),
+      layers(&apart)
+    );
+  }
+
+  /// An opaque solid inside a translucent one is painted after the
+  /// translucent solid's back half and before its front half.
+  #[test]
+  fn opaque_solid_inside_keeps_its_depth_order() {
+    let s = svg(
+      "Graphics3D[{Opacity[0.5], Sphere[{0, 0, 0}, 1], Opacity[1], Blue, \
+       Sphere[{0, 0, 0}, 0.3]}, Boxed -> False]",
+    );
+    // The lines of the picture, each marked whether it lies in a layer.
+    let mut in_layer = false;
+    let mut lines = Vec::new();
+    for line in s.lines() {
+      if line.starts_with("<g opacity=") {
+        in_layer = true;
+      } else if line == "</g>" {
+        in_layer = false;
+      } else if line.starts_with("<polygon") {
+        lines.push(in_layer);
+      }
+    }
+    let first_opaque = lines.iter().position(|l| !l).expect("opaque facets");
+    let last_opaque = lines.iter().rposition(|l| !l).unwrap();
+    assert!(lines[..first_opaque].iter().any(|&l| l), "no layer behind");
+    assert!(lines[last_opaque..].iter().any(|&l| l), "no layer in front");
+  }
+
+  /// A translucent surface of a plot is painted in layers too.
+  #[test]
+  fn translucent_plot_surface_is_painted_in_layers() {
+    let s = svg(
+      "Plot3D[x y, {x, 0, 1}, {y, 0, 1}, PlotStyle -> Opacity[0.5], \
+       Mesh -> None]",
+    );
+    assert!(!has_translucent_polygon(&s));
+    assert!(s.contains("<g opacity=\"0.5\">"));
+  }
+
+  /// Box edges that run beside a translucent surface without crossing it
+  /// are painted beneath its open layers instead of splitting them.
+  #[test]
+  fn box_edges_beside_a_translucent_surface_keep_its_layers() {
+    let plot = |boxed: &str| {
+      layers(&svg(&format!(
+        "Plot3D[x y, {{x, 0, 1}}, {{y, 0, 1}}, PlotStyle -> Opacity[0.5], \
+         Mesh -> None, Axes -> False, Boxed -> {boxed}]"
+      )))
+    };
+    let (boxed, unboxed) = (plot("True"), plot("False"));
+    assert!(boxed <= unboxed + 4, "{boxed} vs {unboxed}");
+  }
+}
+
+mod plot3d_cuts {
+  use super::*;
+
+  fn eval(expr: &str) -> String {
+    clear_state();
+    interpret(expr).unwrap()
+  }
+
+  /// A `RegionFunction` cuts a space curve of `ParametricPlot3D`, ending it
+  /// on the region's edge. Regression: the option was ignored for curves.
+  #[test]
+  fn region_function_cuts_a_parametric_curve() {
+    assert_eq!(
+      eval(
+        "Cases[ParametricPlot3D[{0, t, 0}, {t, 0, 1}, \
+         RegionFunction -> Function[{x, y, z}, y <= 1/2]], \
+         Line[p_] :> Round[p[[{1, -1}]], 0.001], Infinity]"
+      ),
+      "{{{0., 0., 0.}, {0., 0.5, 0.}}}"
+    );
+    // A region the curve only touches at one point leaves nothing.
+    assert_eq!(
+      eval(
+        "Cases[ParametricPlot3D[{0, t, 0}, {t, 0, 1}, \
+         RegionFunction -> Function[{x, y, z}, 2 y <= 0]], _Line, Infinity]"
+      ),
+      "{}"
+    );
+    // The region also receives the parameter, and the curve re-enters it.
+    assert_eq!(
+      eval(
+        "Length[Cases[ParametricPlot3D[{Cos[t], Sin[t], t}, {t, 0, 2 Pi}, \
+         RegionFunction -> Function[{x, y, z, t}, x > 0]], _Line, Infinity]]"
+      ),
+      "2"
+    );
+  }
+
+  /// A curve that jumps at the condition of an `If` is broken there
+  /// (`Exclusions -> Automatic`), not joined by a riser, unless
+  /// `Exclusions -> None` asks for it; a continuous `If` is not broken.
+  #[test]
+  fn parametric_curve_breaks_at_a_jump() {
+    assert_eq!(
+      eval(
+        "Cases[ParametricPlot3D[{t, If[t > 1/2, 1, 0], 0}, {t, 0, 1}], \
+         Line[p_] :> Round[p[[{1, -1}]], 0.001], Infinity]"
+      ),
+      "{{{0., 0., 0.}, {0.5, 0., 0.}}, {{0.5, 1., 0.}, {1., 1., 0.}}}"
+    );
+    assert_eq!(
+      eval(
+        "Length[Cases[ParametricPlot3D[{t, If[t > 1/2, 1, 0], 0}, \
+         {t, 0, 1}, Exclusions -> None], _Line, Infinity]]"
+      ),
+      "1"
+    );
+    assert_eq!(
+      eval(
+        "Length[Cases[ParametricPlot3D[{t, If[t > 1/2, t, 1 - t], 0}, \
+         {t, 0, 1}], _Line, Infinity]]"
+      ),
+      "1"
+    );
+  }
+
+  /// A surface that jumps where the condition of an `If` flips is cut open
+  /// there: every facet lies on one of the two levels, none stands as a
+  /// wall between them, and no mesh line crosses the jump.
+  #[test]
+  fn parametric_surface_is_cut_open_at_a_jump() {
+    let heights = eval(
+      "Union[Round[Flatten[Cases[Normal[ParametricPlot3D[{u, v, \
+       If[u > v, 1, 0]}, {u, 0, 1}, {v, 0, 1}]], (Polygon | Line)[p_] :> \
+       p[[All, 3]], Infinity]], 0.001]]",
+    );
+    assert_eq!(heights, "{0., 1.}");
+    // A condition met through a `Which` cuts as well.
+    let heights = eval(
+      "Union[Round[Flatten[Cases[Normal[ParametricPlot3D[{u, v, \
+       Which[u + v < 1, 0, True, 1]}, {u, 0, 1}, {v, 0, 1}, Mesh -> None]], \
+       Polygon[p_] :> p[[All, 3]], Infinity]], 0.001]]",
+    );
+    assert_eq!(heights, "{0., 1.}");
+    // A continuous piecewise surface stays closed.
+    let walls = eval(
+      "Length[Select[Round[Flatten[Cases[Normal[ParametricPlot3D[{u, v, \
+       If[u > v, u, v]}, {u, 0, 1}, {v, 0, 1}, Mesh -> None]], \
+       Polygon[p_] :> p[[All, 3]], Infinity]], 0.001], 0 < # < 1 &]] > 0",
+    );
+    assert_eq!(walls, "True");
+  }
+
+  /// A line of no length (a curve standing still) inside an explicit
+  /// `PlotRange` is still drawn, as a dot. Regression: clipping it to the
+  /// range dropped it, having no direction to clip along.
+  #[test]
+  fn zero_length_line_inside_explicit_range_is_drawn() {
+    let out = svg(
+      "Graphics3D[{Red, Thickness[0.04], Line[{{0.2, 0.6, 0.8}, \
+       {0.2, 0.6, 0.8}}]}, PlotRange -> {{0, 1}, {0, 1}, {0, 1}}]",
+    );
+    assert!(out.contains("stroke=\"rgb(255,0,0)\""), "{out}");
+    let out = svg(
+      "ParametricPlot3D[{1/5, 3/5, 4/5}, {u, 0, 1}, \
+       PlotRange -> {{0, 1}, {0, 1}, {0, 1}}, PlotStyle -> {Red, Thick}]",
+    );
+    assert!(out.contains("stroke=\"rgb(255,0,0)\""), "{out}");
+  }
+
+  /// `RegionPlot3D`'s `BoundaryStyle` outlines the region where its
+  /// surface meets the faces of the plot box, also when it is drawn
+  /// through `Show`, and in the style given as a list of directives.
+  /// Regression: the outline was looked for on the faces of the padded
+  /// sampling box and none was found, and a style list scoped itself away
+  /// from the outline in the extracted complex.
+  #[test]
+  fn region_plot3d_boundary_style_outlines_the_region() {
+    let plot = "RegionPlot3D[x + z <= 1, {x, 0, 1}, {y, 0, 1}, {z, 0, 1}, \
+                PlotStyle -> Transparent, Mesh -> None, \
+                BoundaryStyle -> {Red, Thick}]";
+    assert!(svg(plot).contains("stroke=\"rgb(255,0,0)\""));
+    let shown = svg(&format!("Show[Graphics3D[Point[{{0, 0, 0}}]], {plot}]"));
+    assert!(shown.contains("stroke=\"rgb(255,0,0)\" stroke-width=\"2.0\""));
   }
 }

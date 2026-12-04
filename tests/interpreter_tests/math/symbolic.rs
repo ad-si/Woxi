@@ -921,6 +921,22 @@ mod sum {
   // Regularization assigns a value to a divergent sum. Both schemes are linear
   // on a polynomial summand: Dirichlet sends n^k to Zeta[-k], Abel sends the
   // alternating (-1)^n n^k to -eta(-k).
+  // A non-polynomial summand stays unevaluated without the
+  // CoefficientList::poly message of the polynomial probe.
+  #[test]
+  fn dirichlet_regularization_of_a_non_polynomial_is_silent() {
+    clear_state();
+    let result = interpret_with_stdout(
+      "Sum[1/n, {n, 1, Infinity}, Regularization -> \"Dirichlet\"]",
+    )
+    .unwrap();
+    assert_eq!(
+      result.result,
+      "Sum[n^(-1), {n, 1, Infinity}, Regularization -> Dirichlet]"
+    );
+    assert!(result.warnings.is_empty(), "{:?}", result.warnings);
+  }
+
   #[test]
   fn dirichlet_regularization() {
     assert_eq!(

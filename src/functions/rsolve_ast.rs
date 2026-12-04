@@ -581,6 +581,9 @@ fn logistic_parameter(
   // A placeholder guaranteed distinct from the index and function names.
   let sym = format!("{func_name}$Logistic${var_name}");
   let poly_y = replace_func0_with_symbol(poly, func_name, var_name, &sym);
+  if !crate::functions::polynomial_ast::is_polynomial(&poly_y, &sym) {
+    return None;
+  }
 
   let clist = crate::evaluator::evaluate_expr_to_expr(&call(
     "CoefficientList",

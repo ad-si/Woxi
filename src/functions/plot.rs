@@ -4221,6 +4221,26 @@ fn parse_filling(replacement: &Expr) -> Filling {
   }
 }
 
+/// `Filling -> Axis` fills to the horizontal axis, which an explicit
+/// `AxesOrigin -> {x0, y0}` moves to `y0`: the axis filling becomes a fill
+/// to that constant level (for the whole plot and per-series rules).
+pub(crate) fn fill_axis_at_axes_origin(opts: &mut PlotOptions) {
+  let Some(origin_y) = opts.axes_origin.1 else {
+    return;
+  };
+  let at_axis = |f: &mut Filling| {
+    if *f == Filling::Axis {
+      *f = Filling::Value(origin_y);
+    }
+  };
+  at_axis(&mut opts.filling);
+  for (_, target, _) in &mut opts.filling_rules {
+    if let FillTarget::Level(level) = target {
+      at_axis(level);
+    }
+  }
+}
+
 /// Adjust y-range so the fill reference level is included.
 /// For `Axis`, ensures y=0 is in range. For `Value(v)`, ensures v is in range.
 /// `Bottom`/`Top`/`None` don't need adjustment (they use the range edges).
@@ -7769,20 +7789,38 @@ fn generate_svg_with_options(
             let eps = (b - a).abs() * 1e-9;
             v > a.min(b) + eps && v < a.max(b) - eps
           };
-          let axis_style = dark_gray.stroke_width(2);
           let ox = opts.axes_origin.0.unwrap_or(0.0);
           let oy = opts.axes_origin.1.unwrap_or(0.0);
           let mut lines = Vec::new();
           if show_x_axis && inside(oy, uy) {
-            lines.push(vec![(x_min, oy), (x_max, oy)]);
+            lines.push((0, vec![(x_min, oy), (x_max, oy)]));
           }
           if show_y_axis && inside(ox, ux) {
-            lines.push(vec![(ox, y_min), (ox, y_max)]);
+            lines.push((1, vec![(ox, y_min), (ox, y_max)]));
           }
-          for line in lines {
-            chart
-              .draw_series(std::iter::once(PathElement::new(line, axis_style)))
-              .map_err(|e| InterpreterError::EvaluationError(format!("Plot: {e}")))?;
+          // `AxesStyle` colors and dashes the hairline of its axis.
+          for (axis, line) in lines {
+            let style = opts.axes_style[axis].as_ref();
+            let (r, g, b) = style
+              .and_then(|s| s.color)
+              .map_or((dark_gray.0, dark_gray.1, dark_gray.2), color_to_rgb8);
+            if let Some(dashes) = style.and_then(|s| s.dashing.clone()) {
+              defer_dashed!(chart, DashedOverlay {
+                color: (r, g, b),
+                opacity: 1.0,
+                stroke_w: 2,
+                dashes,
+                points: line,
+                continues: false,
+              });
+            } else {
+              chart
+                .draw_series(std::iter::once(PathElement::new(
+                  line,
+                  RGBColor(r, g, b).stroke_width(2),
+                )))
+                .map_err(|e| InterpreterError::EvaluationError(format!("Plot: {e}")))?;
+            }
           }
         }
 
@@ -20806,6 +20844,7 @@ pub fn plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       );
     }
   }
+  fill_axis_at_axes_origin(&mut plot_opts);
   let (plot_range_x, plot_range_y) = (overrides.x, overrides.y);
   let plot_range_y_all = overrides.y_all;
   let plot_range_y_half_open = overrides.y_half_open;

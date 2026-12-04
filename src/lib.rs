@@ -4574,10 +4574,10 @@ fn render_grid_if_needed(expr: syntax::Expr) -> syntax::Expr {
     }
     // `Panel[content, Text[label]]` — the Demonstrations idiom for a
     // captioned result block (a `Grid` of readouts or a `GraphicsGrid` of
-    // pictures under a heading). Shown as the content with its label above
-    // it, composed through the `Labeled` pipeline above. The `Text` label
-    // is what marks the panel as a picture; a bare string label leaves a
-    // plain table as selectable text.
+    // pictures under a heading). Shown as the content in the panel's gray
+    // box with its label above it. The `Text` label is what marks the panel
+    // as a picture; a bare string label leaves a plain table as selectable
+    // text.
     syntax::Expr::FunctionCall { name, args }
       if name == "Panel"
         && args.len() == 2
@@ -4586,6 +4586,15 @@ fn render_grid_if_needed(expr: syntax::Expr) -> syntax::Expr {
           syntax::Expr::FunctionCall { name: label, .. } if label == "Text"
         ) =>
     {
+      let content = match &args[0] {
+        graphics @ syntax::Expr::Graphics { .. } => graphics.clone(),
+        other => render_grid_if_needed(other.clone()),
+      };
+      if matches!(content, syntax::Expr::Graphics { .. }) {
+        return keep_panel_box(&args[1..], content);
+      }
+      // Content only the `Labeled` composition draws is shown with its
+      // label above it.
       let labeled = syntax::Expr::FunctionCall {
         name: "Labeled".to_string(),
         args: vec![
