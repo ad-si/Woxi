@@ -1948,6 +1948,22 @@ Woxi's integrator carries a real state vector, so a complex system is
 solved as the real system of its parts (`ComplexExpand` of each equation)
 and recombined. The values agree; the shape of the solution does not.
 
+### NDSolve solves a derivative under `If` that WL rejects
+
+```sh
+wolframscript -code 'g[3] /. First[NDSolve[{a'"'"'[t] == 1, g'"'"'[t] == -If[g[t] > 0.5, a'"'"'[t], 0], a[0] == 0, g[0] == 1}, {a, g}, {t, 0, 3}]]'
+# NDSolve::ndnum: Encountered non-numerical value for a derivative at t == 0..
+# (the input comes back unevaluated)
+woxi eval 'g[3] /. First[NDSolve[{a'"'"'[t] == 1, g'"'"'[t] == -If[g[t] > 0.5, a'"'"'[t], 0], a[0] == 0, g[0] == 1}, {a, g}, {t, 0, 3}]]'
+# 0.49996875
+```
+
+WL cannot isolate `g'[t]` when another unknown's derivative appears inside
+`If` (or `If[1 < t < 1.5, a'[t], 0]`), and gives up. Woxi solves for the
+highest derivatives numerically at every step, so it integrates the system
+and returns the mathematically correct value. The smooth forms
+(`a'[t] Tanh[…]`, `Abs[a'[t]]`, `Max[0, a'[t]]`) agree with WL.
+
 ### NDSolve's default steps lose a long chaotic orbit sooner than WL's
 
 ```sh

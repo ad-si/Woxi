@@ -11313,6 +11313,50 @@ mod ndsolve {
     }
   }
 
+  /// A highest-derivative coefficient that is constant near the start but
+  /// switches later in the run (`a'[t]` times a function of `g[t]` that
+  /// turns off once `g` falls below 1/2), or that is nonlinear only for
+  /// negative arguments (`Abs[a'[t]]`), must not be taken for a constant
+  /// mass matrix. Since `a'[t] == 1`, each system equals the one with
+  /// `a'[t]` replaced by 1.
+  /// Regression test for https://github.com/ad-si/Woxi/issues/3546.
+  #[test]
+  fn mass_matrix_switching_later_in_the_run_is_not_cached() {
+    let test = "test[rhs_] := g[3] /. First[NDSolve[{a'[t] == 1, \
+      g'[t] == rhs, a[0] == 0, g[0] == 1}, {a, g}, {t, 0, 3}]]; ";
+    let parse = |s: String| -> f64 { s.replace("*^", "e").parse().unwrap() };
+    for (rhs, want, tol) in [
+      ("-If[g[t] > 0.5, a'[t], 0]", 0.5, 1e-3),
+      ("-Piecewise[{{a'[t], g[t] > 0.5}}, 0]", 0.5, 1e-3),
+      ("-a'[t] UnitStep[g[t] - 0.5]", 0.5, 1e-3),
+      ("-a'[t] Tanh[100 (g[t] - 1/2)]", 0.5, 1e-6),
+      ("-a'[t] (1 + Tanh[100 (g[t] - 1/2)])/2", 0.468989, 1e-5),
+      (
+        "-a'[t] Max[0, Min[1, 10 g[t]]]",
+        (-21.0f64).exp() / 10.0,
+        1e-10,
+      ),
+      ("-If[1 < t < 1.5, a'[t], 0]", 0.5, 1e-6),
+    ] {
+      let got = parse(interpret(&format!("{test}test[{rhs}]")).unwrap());
+      assert!((got - want).abs() < tol, "{rhs}: {got} vs {want}");
+    }
+
+    let cos = |rhs: &str| {
+      parse(
+        interpret(&format!(
+          "g[3] /. First[NDSolve[{{a'[t] == Cos[t], g'[t] == {rhs}, \
+           a[0] == 0, g[0] == 1}}, {{a, g}}, {{t, 0, 3}}]]"
+        ))
+        .unwrap(),
+      )
+    };
+    let got = cos("-Abs[a'[t]]");
+    assert!((got - (3.0f64.sin() - 1.0)).abs() < 1e-6, "Abs: {got}");
+    let got = cos("-Max[0, a'[t]]");
+    assert!(got.abs() < 1e-6, "Max: {got}");
+  }
+
   /// Unknowns need not be bare symbols: a transport equation discretized in
   /// space is written with `Subscript[c, i]` for each cell, so the whole
   /// system is `NDSolve[…, Table[Subscript[c, i], {i, 1, n}], …]`. Each

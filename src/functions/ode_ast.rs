@@ -7263,16 +7263,12 @@ fn ndsolve_system(
         // run's stage evaluations is a large constant-factor speedup with
         // no change to the result: the linear solve at each stage is
         // unaffected, only where its matrix comes from.
-        let mut cached_mass_matrix = probe_constant_mass_matrix(
-          &residuals,
-          funcs.len(),
-          x0,
-          &init_state,
-          x_min,
-          x_max_resolved,
+        let mut cached_mass_matrix = constant_mass_matrix(
+          &residual_exprs,
+          residuals.len(),
+          &var_names[1 + n_state..],
         );
         if let Some(m) = cached_mass_matrix.as_mut()
-          && residual_exprs.len() == residuals.len()
           && delay_found.borrow().is_empty()
         {
           m.jacobian_source = Some((residual_exprs.clone(), var_names.clone()));
@@ -7402,8 +7398,14 @@ fn ndsolve_system(
           start_guess.push(guess);
         }
       }
+      let constant_mass = constant_mass_matrix(
+        &residual_exprs,
+        residuals.len(),
+        &var_names[1 + n_state..],
+      );
       let Some(points) = solve_bvp_shooting(
         &residuals,
+        constant_mass.as_ref(),
         &funcs,
         &state_offset,
         n_state,
@@ -8011,6 +8013,7 @@ enum BvpCondition {
 #[allow(clippy::too_many_arguments)]
 fn solve_bvp_shooting(
   residuals: &[NumFn],
+  constant_mass: Option<&MassLu>,
   funcs: &[SysFunc],
   state_offset: &[usize],
   n_state: usize,
@@ -8045,6 +8048,7 @@ fn solve_bvp_shooting(
   let attempt = |x0: f64| {
     solve_bvp_shooting_from(
       residuals,
+      constant_mass,
       funcs,
       state_offset,
       n_state,
@@ -8083,6 +8087,7 @@ fn solve_bvp_shooting(
 #[allow(clippy::too_many_arguments)]
 fn solve_bvp_shooting_from(
   residuals: &[NumFn],
+  constant_mass: Option<&MassLu>,
   funcs: &[SysFunc],
   state_offset: &[usize],
   n_state: usize,
@@ -8113,14 +8118,7 @@ fn solve_bvp_shooting_from(
   }
   let (lo, hi) = domain;
   let h = (hi - lo) / n_steps as f64;
-  let cached_mass_matrix = probe_constant_mass_matrix(
-    residuals,
-    funcs.len(),
-    x0,
-    &probe_state,
-    lo,
-    hi,
-  );
+  let cached_mass_matrix = constant_mass;
 
   // Breakpoints on either side of x0: every condition point, then the end
   let mut ahead: Vec<f64> = conds
@@ -8164,7 +8162,7 @@ fn solve_bvp_shooting_from(
               &[],
               StateEventCtx::none(),
               x_name,
-              cached_mass_matrix.as_ref(),
+              cached_mass_matrix,
             )?
             else {
               return Ok(None);
@@ -9739,7 +9737,7 @@ fn system_derivative(
 /// One RK4 step of the first-order system equivalent. Returns `None`
 /// when a residual can't be evaluated numerically or the linear system
 /// for the highest derivatives is singular. `cached_m` is the mass matrix
-/// `probe_constant_mass_matrix` proved constant for this system, if any —
+/// `constant_mass_matrix` proved constant for this system, if any —
 /// passing it in skips the `O(n^2)` rebuild at every stage.
 /// Stiff steps an adaptive leg with a costly right-hand side may take, and
 /// its tolerances: Rodas4's embedded estimate grows with the stiffness, so
@@ -9833,7 +9831,7 @@ fn residual_constant_term(
 /// evaluations per column, `n` columns. When `M` is independent of `x` and
 /// `state` (e.g. the highest-derivative coefficients are plain numerals,
 /// as in a constant-holdup mass/energy balance), the caller can compute it
-/// once and reuse it — see `probe_constant_mass_matrix`.
+/// once and reuse it — see `constant_mass_matrix`.
 fn mass_matrix(
   residuals: &[NumFn],
   n: usize,
@@ -10006,7 +10004,7 @@ fn solve_mass_matrix_system(
 
 /// Solve for the highest derivatives at one point, reusing `cached_m` in
 /// place of rebuilding the mass matrix when the caller has established
-/// (via `probe_constant_mass_matrix`) that it doesn't vary with `x` or
+/// (via `constant_mass_matrix`) that it doesn't vary with `x` or
 /// `state`. Recomputing `c` (an `O(n)` pass) still happens every call,
 /// since that half genuinely does depend on the current point.
 fn solve_highest_derivatives_cached(
@@ -10231,60 +10229,59 @@ fn newton_solve_unknowns(
   residuals_vanish(&r, scale).then_some(h)
 }
 
-/// Local-error tolerances for judging two mass-matrix samples "the same
-/// point" — loose enough to absorb the finite-difference rounding a
-/// different `delta` scale (from a different `c` at each probe point)
-/// introduces, tight enough that a genuinely state-dependent mass matrix
-/// still fails the check.
-const MASS_MATRIX_RTOL: f64 = 1e-8;
-const MASS_MATRIX_ATOL: f64 = 1e-10;
-
-fn mass_matrices_close(a: &[Vec<f64>], b: &[Vec<f64>]) -> bool {
-  a.iter().zip(b).all(|(ra, rb)| {
-    ra.iter().zip(rb).all(|(x, y)| {
-      let diff = (x - y).abs();
-      diff.is_finite()
-        && diff <= MASS_MATRIX_ATOL + MASS_MATRIX_RTOL * x.abs().max(y.abs())
-    })
-  })
-}
-
-/// Whether the DAE's mass matrix — the highest-derivative coefficients in
-/// `r(hvec) = M·hvec + c` — is the same everywhere, so integrating can
-/// build it once instead of at every one of the thousands of stage
-/// evaluations a run takes. Many physical models are exactly this way: a
-/// holdup/mass balance's highest-derivative coefficients are plain
+/// The DAE's mass matrix — the highest-derivative coefficients in
+/// `r(hvec) = M·hvec + c` — factored once, when it is the same everywhere,
+/// so integrating need not rebuild it at every one of the thousands of
+/// stage evaluations a run takes. Many physical models are exactly this
+/// way: a holdup/mass balance's highest-derivative coefficients are plain
 /// numerals (a tank's volume, a stage's molar holdup), not expressions of
 /// the state.
 ///
-/// Checked numerically rather than by inspecting the symbolic equations:
-/// `M` is recomputed at two points away from `(x0, state0)` and compared.
-/// Since the finite-difference recovery of `M` is exact for any point at
-/// which the residuals evaluate (affine-in-`hvec` is already required for
-/// this solver to apply at all), a truly constant `M` reproduces to near
-/// machine precision regardless of where it's sampled — so this can't
-/// mistake a slowly-varying `M` for a constant one, only a genuinely
-/// constant one for itself. Any evaluation failure (e.g. a probe point
-/// landing outside a `Log`/`Sqrt` argument's domain) is treated as "not
-/// safely cacheable" and falls back to the exact per-call rebuild.
-fn probe_constant_mass_matrix(
-  residuals: &[NumFn],
-  n: usize,
-  x0: f64,
-  state0: &[f64],
-  x_min: f64,
-  x_max: f64,
+/// Decided symbolically: every residual's derivative by every
+/// highest-derivative placeholder (`h_names`) must evaluate to a number.
+/// Sampling `M` at a few points cannot tell: a coefficient constant near
+/// the start can switch later in the run (`If[g[t] > 1/2, a'[t], 0]`),
+/// sit at a stationary point of the probes (`1 + y[t]^2` at zero), or be
+/// nonlinear only for negative arguments (`Abs[a'[t]]`). `residual_exprs`
+/// must hold every residual (it is shorter when some solve eliminated
+/// unknowns numerically, whose roots may depend on the state); otherwise
+/// nothing is cached.
+fn constant_mass_matrix(
+  residual_exprs: &[Expr],
+  n_residuals: usize,
+  h_names: &[String],
 ) -> Option<MassLu> {
-  // The probe points are the solver's own, not the user's: a singular
-  // right-hand side there (`1/(x - x0)` guarded by `If[t == 0, …]`) must
-  // not print messages for evaluations the kernel would never make.
+  if residual_exprs.len() != n_residuals || n_residuals != h_names.len() {
+    return None;
+  }
   let snapshot = crate::snapshot_warnings();
   crate::push_quiet();
-  let result =
-    probe_constant_mass_matrix_inner(residuals, n, x0, state0, x_min, x_max);
+  let m: Option<Vec<Vec<f64>>> = residual_exprs
+    .iter()
+    .map(|r| {
+      h_names
+        .iter()
+        .map(|h| {
+          if !mentions_symbol(r, h) {
+            return Some(0.0);
+          }
+          let d = differentiate_expr(r, h).ok()?;
+          let n = Expr::FunctionCall {
+            name: "N".to_string(),
+            args: vec![d].into(),
+          };
+          let v = crate::evaluator::evaluate_expr_to_expr(&n).ok()?;
+          matches!(v, Expr::Integer(_) | Expr::Real(_))
+            .then(|| nval_to_f64(&v))
+            .flatten()
+            .filter(|v| v.is_finite())
+        })
+        .collect()
+    })
+    .collect();
   crate::pop_quiet();
   crate::restore_warnings(snapshot);
-  result.and_then(MassLu::factor)
+  m.and_then(MassLu::factor)
 }
 
 /// A constant mass matrix factored once: the elimination
@@ -10441,77 +10438,6 @@ impl MassLu {
     }
     sol
   }
-}
-
-fn probe_constant_mass_matrix_inner(
-  residuals: &[NumFn],
-  n: usize,
-  x0: f64,
-  state0: &[f64],
-  x_min: f64,
-  x_max: f64,
-) -> Option<Vec<Vec<f64>>> {
-  let c0 = residual_constant_term(residuals, n, x0, state0)?;
-  let m0 = mass_matrix(residuals, n, x0, state0, &c0)?;
-
-  // Probe 1: a different point in the integration domain.
-  let span = x_max - x_min;
-  let x_probe = if span.is_finite() && span > 0.0 {
-    x_min + span * 0.618
-  } else {
-    x0 + 1.0
-  };
-  if x_probe != x0 {
-    let c1 = residual_constant_term(residuals, n, x_probe, state0)?;
-    let m1 = mass_matrix(residuals, n, x_probe, state0, &c1)?;
-    if !mass_matrices_close(&m0, &m1) {
-      return None;
-    }
-  }
-
-  // Probe 2: a perturbed state vector. The step must be sizeable: at a
-  // stationary point of a coefficient (`1 + y[t]^2` or `Cos[th[t]]` at
-  // zero) the change is quadratic in it, so a tiny step leaves the
-  // coefficient within the tolerance and a varying mass matrix passes for
-  // constant. It points away from zero, keeping each component's sign
-  // (and so a `Sqrt`/`Log` argument in its domain), and differs between
-  // components so that a coefficient of a difference (`(x[t] - y[t])^2`
-  // with equal initial values) still moves.
-  let state_probe: Vec<f64> = state0
-    .iter()
-    .enumerate()
-    .map(|(i, v)| {
-      let step = 0.2 + 0.1 * (0.618_033_988_75 * (i + 1) as f64).fract();
-      v + v.signum() * step * (1.0 + v.abs())
-    })
-    .collect();
-  let c2 = residual_constant_term(residuals, n, x0, &state_probe)?;
-  let m2 = mass_matrix(residuals, n, x0, &state_probe, &c2)?;
-  if !mass_matrices_close(&m0, &m2) {
-    return None;
-  }
-
-  // Probe 3: the residuals must be affine in the highest derivatives and
-  // algebraic unknowns for any `M` to describe them. A product of an
-  // algebraic unknown and a derivative (`y[t] q'[t]`) differences to
-  // constant columns at `hvec = 0` and would pass the probes above.
-  let h_probe: Vec<f64> = (0..n).map(|j| 0.7 + 0.13 * j as f64).collect();
-  let mut vars = Vec::with_capacity(1 + state0.len() + n);
-  vars.push(x0);
-  vars.extend_from_slice(state0);
-  vars.extend_from_slice(&h_probe);
-  let r = eval_residuals(residuals, &vars)?;
-  for (i, row) in m0.iter().enumerate() {
-    let terms: Vec<f64> =
-      row.iter().zip(&h_probe).map(|(a, b)| a * b).collect();
-    let predicted = c0[i] + terms.iter().sum::<f64>();
-    let size = c0[i].abs() + terms.iter().map(|t| t.abs()).sum::<f64>();
-    if (r[i] - predicted).abs() > 1e-8 * size.max(r[i].abs()) + 1e-300 {
-      return None;
-    }
-  }
-
-  Some(m0)
 }
 
 /// The coefficient of each highest-derivative placeholder (`names`, at
