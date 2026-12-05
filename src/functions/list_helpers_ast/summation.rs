@@ -4,6 +4,10 @@ use super::utilities::*;
 use super::*;
 use crate::functions::math_ast::{gcd_i128, rat_reduce};
 
+/// The number of steps from which `AnglePath` computes a numeric path in
+/// machine numbers.
+const ANGLE_PATH_MACHINE_LENGTH: usize = 100;
+
 /// AnglePath[{θ1, θ2, ...}] - path with unit steps and cumulative turning angles.
 /// AnglePath[{{r1, θ1}, {r2, θ2}, ...}] - path with specified step lengths.
 pub fn angle_path_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -72,41 +76,55 @@ pub fn angle_path_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   } else {
     items.iter().any(|item| matches!(item, Expr::Real(_)))
   };
+  // A path of 100 or more steps whose entries are all numeric is computed
+  // in machine numbers, as in wolframscript, even when the entries are
+  // exact (`AnglePath[Pi/2 Table[(-1)^k, {k, 100}]]` ends at
+  // `{50., -50.}`; with 99 steps it is the exact `{49, -50}`).
+  let long_path = items.len() >= ANGLE_PATH_MACHINE_LENGTH;
+  let to_f64 = |e: &Expr| {
+    expr_to_f64(e).or_else(|| {
+      if long_path {
+        crate::functions::math_ast::numeric_utils::try_eval_to_f64(e)
+      } else {
+        None
+      }
+    })
+  };
   let all_floatable = if is_pair_form {
     items.iter().all(|item| {
       if let Expr::List(pair) = item {
         pair.len() == 2
-          && matches!(&pair[0], Expr::Integer(_) | Expr::Real(_))
-          && matches!(&pair[1], Expr::Integer(_) | Expr::Real(_))
+          && to_f64(&pair[0]).is_some()
+          && to_f64(&pair[1]).is_some()
       } else {
-        matches!(item, Expr::Integer(_) | Expr::Real(_))
+        to_f64(item).is_some()
       }
     })
   } else {
-    items
-      .iter()
-      .all(|item| matches!(item, Expr::Integer(_) | Expr::Real(_)))
-  };
-  let use_numeric = all_floatable && any_real;
+    items.iter().all(|item| to_f64(item).is_some())
+  } && start_pos.as_ref().is_none_or(|pos| {
+    matches!(pos, Expr::List(pair) if pair.iter().all(|c| to_f64(c).is_some()))
+  }) && start_angle.as_ref().is_none_or(|t| to_f64(t).is_some());
+  let use_numeric = all_floatable && (any_real || long_path);
 
   if use_numeric {
     // Numeric mode
     if let Some(Expr::List(pair)) = &start_pos
       && pair.len() == 2
     {
-      x = expr_to_f64(&pair[0]).ok_or_else(|| {
+      x = to_f64(&pair[0]).ok_or_else(|| {
         InterpreterError::EvaluationError(
           "AnglePath: starting x must be numeric".into(),
         )
       })?;
-      y = expr_to_f64(&pair[1]).ok_or_else(|| {
+      y = to_f64(&pair[1]).ok_or_else(|| {
         InterpreterError::EvaluationError(
           "AnglePath: starting y must be numeric".into(),
         )
       })?;
     }
     if let Some(theta_expr) = &start_angle {
-      angle = expr_to_f64(theta_expr).ok_or_else(|| {
+      angle = to_f64(theta_expr).ok_or_else(|| {
         InterpreterError::EvaluationError(
           "AnglePath: starting angle must be numeric".into(),
         )
@@ -123,19 +141,19 @@ pub fn angle_path_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
                 .into(),
             ));
           }
-          let s = expr_to_f64(&pair[0]).ok_or_else(|| {
+          let s = to_f64(&pair[0]).ok_or_else(|| {
             InterpreterError::EvaluationError(
               "AnglePath: step must be numeric".into(),
             )
           })?;
-          let t = expr_to_f64(&pair[1]).ok_or_else(|| {
+          let t = to_f64(&pair[1]).ok_or_else(|| {
             InterpreterError::EvaluationError(
               "AnglePath: angle must be numeric".into(),
             )
           })?;
           (s, t)
         } else {
-          let t = expr_to_f64(item).ok_or_else(|| {
+          let t = to_f64(item).ok_or_else(|| {
             InterpreterError::EvaluationError(
               "AnglePath: angle must be numeric".into(),
             )
@@ -143,7 +161,7 @@ pub fn angle_path_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           (1.0, t)
         }
       } else {
-        let t = expr_to_f64(item).ok_or_else(|| {
+        let t = to_f64(item).ok_or_else(|| {
           InterpreterError::EvaluationError(
             "AnglePath: angle must be numeric".into(),
           )
