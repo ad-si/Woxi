@@ -912,6 +912,11 @@ const NEAR_MATCH = new Set([
   "data = Table[{k 10^-17, k^2}, {k, 0, 6}]; f = Interpolation[data]; g = Interpolation[data, InterpolationOrder -> 1]; {Abs[f[2.5*^-17] - 6.25] < 10^-12, g[1.5*^-17], f[3*^-17], g[3.*^-17]}",
   "y = N[Range[3000]]; r = ListCorrelate[y, y, {1, 1}, 0]; {Length[r], First[r], Last[r]}",
   "Block[{$MinPrecision = 25}, Precision[N[E, 30]^1000]]",
+  // Last-digit differences of an exact solve rounded to machine numbers,
+  // and of the largest singular value of a rank-one machine matrix
+  // (2026-12-04 batch).
+  "Quiet[Solve[u a == w q && (1 - u) b == (1 - w) q && l + v == 2 && l (u/7.6 + (1 - u)/6.154) + v c/q == 500 && u l + w v == 2 /. {a -> 0.31234, b -> 0.1, c -> 25.6}, {u, w, q, l, v}]]",
+  "Norm[{{-2.8580302530167856*^-7, -4.889001473662447*^-7, -2.749290768377932*^-7}, {0., 0., 0.}, {0., 0., 0.}}]",
 ]);
 
 /**
@@ -3214,6 +3219,57 @@ function main() {
     // Woxi's refinement of the sampling cells along the rim of the real
     // domain; wolframscript's mesh is built differently.
     "g = Plot3D[Sqrt[1 - x^2 - y^2], {x, -2, 2}, {y, -2, 2}, Mesh -> None]; {p, polys} = First[Cases[g, GraphicsComplex[pts_, prims_, ___] :> {pts, Cases[prims, Polygon[i_] :> i, Infinity]}, Infinity]]; polys = Join @@ (If[VectorQ[#, IntegerQ], {#}, #] & /@ polys); xy[i_] := Most[p[[i]]]; rim = Select[polys, AnyTrue[#, Norm[xy[#]] > 0.999 &] &]; side[q_] := Max[Norm /@ (xy /@ q - xy /@ RotateLeft[q])]; {Length[rim] > 500, Max[side /@ rim] < 0.08}",
+    // Unit-test conformance batch (2026-12-04), each in
+    // conformance_gaps.md. The guard digits of a sum of SetAccuracy'd
+    // machine numbers (Woxi adds 20-digit decimal strings, WL the binary
+    // values: ...2664 against ...2665 past the 4 accurate digits).
+    "Simplify[SetAccuracy[1.5 (1 - t)^2 - 3.2 (1 - t) t + 1.6 t^2, 4]]",
+    // FullSimplify settles on a different equally small trig form.
+    "Expand[FullSimplify[7 (2 Pi/7 - 2 Cos[Pi/7] Sin[Pi/7] + 2 Cos[3 Pi/14] Sin[3 Pi/14])]]",
+    // ArcCoth-based value of an integral across the branch step (equal to
+    // wolframscript's 2*ArcTanh[Sin[1]]).
+    "Integrate[Sec[x], {x, -1, 1}]",
+    // A definite integral keeps the term-by-term grouping of Woxi's
+    // antiderivative (Pi/2 + (a*Pi)/4 against ((2 + a)*Pi)/4).
+    "Integrate[(1 + a z^2)/Sqrt[1 - z^2], {z, 0, 1}]",
+    // The InterpolatingFunction prints WL's internal spline state.
+    "{f'[0.5] == f'[3.5] == f'[-5.5], f}",
+    // Wolfram's glycine record has its own atom order and depiction
+    // ({C, C, N, O, O, …}); Woxi's is PubChem's ({O, O, N, C, C, …}).
+    "ChemicalData[\"Glycine\", \"VertexTypes\"]",
+    // KnotData's "BraidImage" and "KnotDiagram" pictures are not bundled.
+    "Head[KnotData[{6, 2}, \"BraidImage\"]]",
+    "Head[KnotData[{4, 1}, \"KnotDiagram\"]]",
+    // ToBoxes of Text: WL's InterpretationBox[Cell[BoxData[…], "InlineText"]].
+    "ToBoxes[DisplayForm[Text[GridBox[{{Text[\"a\"]}}]]]]",
+    // FindFit's Levenberg-Marquardt steps: same fit, different path.
+    "data = Table[{t, 600./(1 + 59 Exp[-0.5 t])}, {t, 0, 18}]; model = m/(1 + (m/10 - 1) Exp[-r m t]); Table[With[{s = Reap[FindFit[data, model, {{m, s0[[1]]}, {r, s0[[2]]}}, t, StepMonitor :> Sow[{m, r}]]][[2, 1]]}, {Length[s], Round[{1, 10^7} # & /@ Take[s, 3]], Round[{1, 10^6} Last[s]]}], {s0, {{400, 0.0005}, {900, 0.002}}}]",
+    // Plot internals (2026-12-04 batch, see the Plot internals note above):
+    // GraphPlot3D's default sphere size and label primitives and its layout
+    // orientation, ParametricPlot sampling, BubbleChart/BarChart3D/
+    // VectorPlot/RegionPlot3D primitive layout, Plot mesh points and
+    // VertexColors in a GraphicsComplex, DiscretePlot3D's option list,
+    // ArrayPlot's SparseArray raster.
+    "g = GraphPlot3D[{1 -> 2, 2 -> 3}, VertexShapeFunction -> (v[#2, #3] &)]; Cases[g, v[n_, {d_, d_, d_}] :> {n, Round[d, 0.001]}, Infinity]",
+    "g = GraphPlot3D[{1 -> 2, 2 -> 3}, VertexLabels -> Automatic, VertexShapeFunction -> None, EdgeShapeFunction -> None]; {Cases[g, Text[Style[l_, _], _, _] :> l, Infinity], Length[Cases[g, _Sphere | _Tube, Infinity]], Options[g, VertexLabels]}",
+    "p = Cases[GraphPlot3D[Table[i -> i + 1, {i, 9}], VertexRenderingFunction -> (f[#1] &)], f[q_] :> q, Infinity]; s = Max[#] - Min[#] & /@ Transpose[p]; {s[[1]] > s[[2]] >= s[[3]], p[[1, 1]] < 0 < p[[-1, 1]]}",
+    "l = First[Cases[ParametricPlot[{Sin[7 t], Cos[3 t]}, {t, 0, 100}], Line[l_] :> l, Infinity]]; d = Differences[l]; {Length[l] > 4000, Max[MapThread[VectorAngle, {Most[d], Rest[d]}]] < 0.27}",
+    "Cases[BubbleChart[{Callout[Style[{1, 5, 3}, Green], \"a\"], Tooltip[{4, 6, 9}, 0.5], Labeled[{2, 4, 1}, \"c\"]}], {Directive[_, c_], Disk[p_, _]} :> {p, c === Green}, Infinity]",
+    "Cases[BubbleChart[{Callout[Style[{1, 5, 3}, Green], \"a\"], Tooltip[{4, 6, 9}, 0.5], Labeled[{2, 4, 1}, \"c\"]}], Text[l_, p_] :> {l, p}, Infinity]",
+    "g = BarChart3D[{{1, 2, 3}, {4, 5, 6}}, ChartLayout -> \"Grid\"]; Cases[g, GraphicsComplex[p_, ___] :> {Mean[MinMax[p[[All, 1]]]], Mean[MinMax[p[[All, 2]]]], Max[p[[All, 3]]]}, Infinity]",
+    "g = BarChart3D[{{1, 2}, {3, 4}, {5, 6}}, ChartLayout -> \"Grid\"]; {Cases[g, {EdgeForm[_], c_RGBColor, Style[_GraphicsComplex, ___]} :> c, Infinity], (Ticks /. Options[g])[[;; 2]]}",
+    "Length[Cases[VectorPlot[{1, 1}, {x, 0, 2}, {y, 0, 2}, VectorPoints -> {{1, 1}, {5, 5}}][[1]], _Arrow, Infinity]]",
+    "Round[10^4 Cases[VectorPlot[{0, 1}, {x, 0, 1}, {y, 0, 2}, VectorPoints -> {{0.5, 1}}, VectorScale -> 0.1][[1]], Arrow[{p_, q_}] :> q - p, Infinity]]",
+    "Union[Cases[VectorPlot[{1, 1}, {x, 0, 1}, {y, 0, 1}, VectorPoints -> 2, VectorStyle -> {Thickness[0.01]}][[1]], Directive[t_Thickness, ___] :> t, Infinity]]",
+    "Reap[Plot[x, {x, 0, 1}, Mesh -> {{0.5}}] /. p_Point :> (Sow[p]; p)][[2]]",
+    "Reap[LogPlot[x, {x, 1, 10}, Mesh -> {{5}}] /. Point[q_] :> (Sow[Round[q, 0.001]]; Point[q])][[2]]",
+    "Union[Cases[First[Plot[t^2, {t, 0, 1}, ColorFunction -> (RGBColor[0, 0.5, 0] &)]], Line[_, VertexColors -> c_] :> Union[c], Infinity]]",
+    "Cases[First[Plot[t, {t, 0, 2}, PlotPoints -> 3, MaxRecursion -> 0, ColorFunction -> (GrayLevel[#] &)]], Line[p_, VertexColors -> c_] :> Length[p] == Length[c], Infinity]",
+    "DiscretePlot3D[x + y, {x, 0, 3}, {y, 0, 3}]",
+    "Count[Plot3D[x y, {x, 0, 1}, {y, 0, 1}, Mesh -> {2, 3}, PlotPoints -> 5, MeshStyle -> {Red, Green}], {___, c_ /; c === Red || c === Green, Line[_]}, Infinity]",
+    "g = First[ArrayPlot[{{0, 1}, {1, 0}}, ColorRules -> {0 -> White, 1 -> Black}]]; h = g; h[[1, 1, 1]] = {1, 0, 0}; {g[[1, 1, 1]], h[[1, 1, 1]]}",
+    "r = RegionPlot3D[x + z < 1, {x, 0, 1}, {y, 0, 1}, {z, 0, 1}, Mesh -> None][[1]]; pts = r[[1]]; ns = VertexNormals /. Rest[Rest[List @@ r]]; front = Flatten[Position[pts[[All, 2]], 0.]]; {Length[front] > 0, Union[Round[Abs[ns[[front]]], 0.01]] === {{0., 0., 1.}, {0., 1., 0.}, {0.71, 0., 0.71}, {1., 0., 0.}}}",
+    "pts = RegionPlot3D[x^2 y^2 z < 0.6, {x, 0, 1}, {y, -1, 0}, {z, 0, 1}, Mesh -> None][[1, 1]]; Length[pts] > Length[Union[pts]]",
   ]);
 
   /** Names whose meaning depends on where one input unit ends and the next

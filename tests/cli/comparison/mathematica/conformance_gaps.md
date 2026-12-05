@@ -10541,8 +10541,9 @@ lists only those cities (WL lists every town it knows).
 match WL (both use PubChem's records); the 3-D conformer
 (`"AtomPositions"`, `"MoleculePlot"`) is PubChem's and differs from WL's,
 the molecular weights carry PubChem's precision (butane 58.12, WL
-58.124), `"FormulaDisplay"` is the Hill formula instead of WL's condensed
-structural formula, `"LogAcidityConstant"` is the first pKa PubChem states
+58.124), glycine's atom order and depiction are PubChem's where WL's record
+has its own (`{C, C, N, O, O, …}`), `"FormulaDisplay"` is the Hill formula
+instead of WL's condensed structural formula, `"LogAcidityConstant"` is the first pKa PubChem states
 (conjugate-acid values for amines), and the drawings are Woxi's own.
 
 ### ProteinData curated data
@@ -12280,6 +12281,74 @@ wolframscript and were left open (the cases are skipped in
   (over 500 rim polygons, each under 0.08 across); wolframscript's mesh
   is built differently and has neither property, though its rim is smooth
   too.
+
+## Unit-test conformance batch (2026-12-04)
+
+Divergences that surfaced in a `make test-unit-wolframscript` run against
+wolframscript and were left open (the cases are skipped in
+`tests/wolframscript/verify_unit_tests.ts`, or compared within a tolerance
+where only the last digit differs).
+
+- **Guard digits of summed `SetAccuracy` numbers**:
+  `Simplify[SetAccuracy[1.5 (1 - t)^2 - 3.2 (1 - t) t + 1.6 t^2, 4]]` has
+  the `t^2` coefficient `6.3000000000000002665`4.` in wolframscript and
+  `…2664`4.` in Woxi. Woxi carries a `SetAccuracy`'d machine number as a
+  20-digit decimal string and adds those strings; WL adds the binary values
+  (`1.6` is `1.6000000000000000888178…`). Only digits past the accuracy
+  differ. See "Guard digits of small arbitrary-precision numbers".
+- **`FullSimplify` picks another trig form**:
+  `Expand[FullSimplify[7 (2 Pi/7 - 2 Cos[Pi/7] Sin[Pi/7] + 2 Cos[3 Pi/14] Sin[3 Pi/14])]]`
+  is `2*Pi + 14*Sin[Pi/14]*Sin[Pi/7]` in wolframscript and
+  `2*Pi + 7*Cos[Pi/14] - 7*Cos[(3*Pi)/14]` in Woxi (equal values, same leaf
+  count class).
+- **Definite integrals keep the grouping of the antiderivative**:
+  `Integrate[(1 + a z^2)/Sqrt[1 - z^2], {z, 0, 1}]` is `((2 + a)*Pi)/4` in
+  wolframscript, whose antiderivative collects `(2 + a)*ArcTan[…]`; Woxi
+  integrates term by term (`a*(… + ArcSin[z]/2) + ArcSin[z]`) and gives
+  `Pi/2 + (a*Pi)/4`.
+- **`ToString` of a string with embedded boxes**: `ToString[s]` with
+  `s = ToString[a^2 + b, TraditionalForm]` typesets the boxes into 2D
+  OutputForm text in wolframscript (`" 2\na  + b"`); Woxi returns the box
+  string unchanged (it prints as `DisplayForm[FormBox[…]]`).
+- **`ToBoxes` of `Text`**: `ToBoxes[DisplayForm[Text[GridBox[{{Text["a"]}}]]]]`
+  is `TagBox[InterpretationBox[Cell[BoxData[FormBox[GridBox[…], TextForm]], "InlineText"], Text[…]], DisplayForm]`
+  in wolframscript; Woxi drops the `Text` wrappers:
+  `TagBox[GridBox[{{"a"}}], DisplayForm]`.
+- **`NSum` at machine-real indices**: like wolframscript, `NSum` evaluates
+  its summand once with the index symbolic and sums that result
+  (`NSum[f[k], {k, 1, 21}]` with `f[n_] := If[EvenQ[n], 2, 1]` is `21.`).
+  A summand that stays symbolic (`g[k]` with `g[n_?NumericQ] := …`) is
+  then evaluated at machine reals in wolframscript (`EvenQ[2.]` is
+  `False`, so the sum is `21.`), at integers in Woxi (`31.`).
+- **`FindFit` iterates**: the `StepMonitor` trail of the default
+  Levenberg-Marquardt fit of a logistic model (6 and 9 steps from two
+  starts) reaches the same fit through other intermediate points than
+  wolframscript's. See "`StepMonitor` step counts for an unconstrained
+  `FindMinimum`".
+- **`InterpolatingFunction` printed form**: a periodic `Interpolation`
+  prints WL's internal spline state in wolframscript.
+- **Glycine's atom order**: Wolfram's `ChemicalData["Glycine"]` record lists
+  its atoms as `{C, C, N, O, O, H, …}` with its own depiction coordinates;
+  Woxi's PubChem record (CID 750) has `{O, O, N, C, C, H, …}`. See
+  "ChemicalData curated data".
+- **GraphPlot3D's default vertex size**: the `{d, d, d}` that a
+  `VertexShapeFunction` gets is 1/20 of the unit edge length in Woxi;
+  wolframscript's depends on the layout's extent (0.0417 for a path of 3,
+  0.0452 for two vertices, 0.0799 for a path of 6).
+- **GraphPlot3D's `VertexLabels -> Automatic`** draws
+  `{Point[p], Text[v, p + …, {-1, -1}, BaseStyle -> Graphics]}` per vertex
+  in wolframscript, even with `VertexShapeFunction -> None`; Woxi draws
+  `Text[Style[v, …], p, offset]` and no point.
+- **Plot primitives** (structure only, the drawings agree): `Plot`'s mesh
+  points and `ColorFunction` lines live in a `GraphicsComplex`
+  (`Point[{78}]`, `VertexColors -> Automatic`); `BubbleChart`,
+  `BarChart3D` with `ChartLayout -> "Grid"` (bars at 0.5, 1.594, 2.688 …),
+  `VectorPlot` with explicit `VectorPoints`, `RegionPlot3D` normals and
+  `Plot3D` mesh styles are laid out differently; `ArrayPlot`'s `Raster`
+  holds a `SparseArray`; `DiscretePlot3D`, like `GraphPlot3D`, returns its
+  options as one list (`Graphics3D[prims, {opts…}]`); a long
+  `ParametricPlot` is sampled with fewer points; GraphPlot3D's spring
+  layout is not turned so a path runs along x.
 
 ## A narrow `Pane` does not wrap a `Rule` of graphics
 
