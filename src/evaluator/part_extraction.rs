@@ -565,6 +565,16 @@ pub fn extract_part_ast(
     return extract_part_ast(&flat, index);
   }
 
+  // A slot outside a function is the compound `Slot[n]`: `#[[1]]` is `1`
+  // (so `#[[1]] > 0` is `True` once evaluated), and `#[[2]]` is an
+  // out-of-range part.
+  if matches!(expr, Expr::Slot(_) | Expr::SlotSequence(_))
+    && let Some(call) =
+      crate::functions::list_helpers_ast::sorting::slot_as_call(expr)
+  {
+    return extract_part_ast(&call, index);
+  }
+
   // A Dataset indexes the data it wraps, not its `Dataset[data, type,
   // metadata]` structure. A part that is itself a collection stays a Dataset,
   // a scalar part comes out bare.

@@ -126,6 +126,15 @@ pub fn expr_to_head_args(expr: &Expr) -> Option<(String, Vec<Expr>)> {
       operands,
       operators,
     } => Some(crate::syntax::comparison_head_and_args(operands, operators)),
+    // `#n` / `##n` are the compounds `Slot[n]` / `SlotSequence[n]`.
+    Expr::Slot(_) | Expr::SlotSequence(_) => {
+      match &crate::functions::list_helpers_ast::sorting::slot_as_call(expr)? {
+        Expr::FunctionCall { name, args } => {
+          Some((name.clone(), args.to_vec()))
+        }
+        _ => None,
+      }
+    }
     _ => None,
   }
 }

@@ -1276,6 +1276,10 @@ pub(crate) fn expr_children(expr: &Expr) -> Option<Vec<Expr>> {
         .map(|(k, v)| rule_expr(k.clone(), v.clone()))
         .collect(),
     ),
+    // `#n` / `##n` are the compounds `Slot[n]` / `SlotSequence[n]`.
+    Expr::Slot(n) | Expr::SlotSequence(n) => {
+      Some(vec![Expr::Integer(*n as i128)])
+    }
     // Atomic expressions have no children
     _ => None,
   }

@@ -2438,7 +2438,9 @@ mod replace_at_all_levels {
   }
 
   // Joining a list of conditions into one `And` (a common idiom for
-  // building a Select predicate) must actually combine them.
+  // building a Select predicate) must actually combine them. Outside a
+  // function `#` is `Slot[1]`, so `#[[1]] > 0` is already `1 > 0`, i.e.
+  // `True`, before the predicate is built, as in wolframscript.
   #[test]
   fn replace_list_head_builds_select_predicate() {
     assert_eq!(
@@ -2447,8 +2449,32 @@ mod replace_at_all_levels {
          Heads -> True]; Select[{{1, 1}, {-1, 0}, {2, 3}}, Evaluate[c] &]"
       )
       .unwrap(),
+      "{{1, 1}, {-1, 0}}"
+    );
+    assert_eq!(
+      interpret(
+        "c = Replace[{True, x > 0, y <= 1}, List -> And, 1, Heads -> True]; \
+         Select[{{1, 1}, {-1, 0}, {2, 3}}, (c /. {x -> #[[1]], y -> #[[2]]}) &]"
+      )
+      .unwrap(),
       "{{1, 1}}"
     );
+  }
+
+  // A slot outside a function is the expression `Slot[n]`: its first part
+  // is `n`, and a part past it does not exist.
+  #[test]
+  fn part_of_a_bare_slot() {
+    assert_eq!(
+      interpret("{#[[1]], #2[[1]], #[[0]], ##[[1]], First[#]}").unwrap(),
+      "{1, 2, Slot, 1, 1}"
+    );
+    // `Slot[]` takes any number of arguments without a message.
+    assert_eq!(
+      interpret("{List @@ #3, Rest[#], Slot[1, 2], $MessageList}").unwrap(),
+      "{{3}, Slot[], Slot[1, 2], {}}"
+    );
+    assert_eq!(interpret("Quiet[#[[2]]]").unwrap(), "#1[[2]]");
   }
 
   // Heads of operator forms (e.g. `Plus` in `a + b`) are replaceable too.

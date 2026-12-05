@@ -1394,8 +1394,6 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "SinhIntegral" => Some((1, 1)),
     "Skewness" => Some((1, 1)),
     "Skip" => Some((2, 3)),
-    "Slot" => Some((1, 1)),
-    "SlotSequence" => Some((1, 1)),
     "SmithDecomposition" => Some((1, 1)),
     // 1-arg Solve[eqns] auto-detects the variables.
     "Solve" => Some((1, 3)),

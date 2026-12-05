@@ -18345,10 +18345,11 @@ pub fn coordinate_transform_data_ast(
     Some(Expr::List(pt)) if pt.len() == n => bind(pt),
     Some(_) => unevaluated(),
     None => {
-      let slots: Vec<Expr> = (1..=n)
-        .map(|i| Expr::Part {
-          expr: Box::new(Expr::Slot(1)),
-          index: Box::new(Expr::Integer(i as i128)),
+      // Evaluate the mapping on placeholder coordinates and put the
+      // `#1[[i]]` parts in afterwards: evaluated, `#1[[1]]` is `1`.
+      let placeholders: Vec<Expr> = (1..=n)
+        .map(|i| {
+          Expr::Identifier(format!("CoordinateTransformData`Private`x{i}"))
         })
         .collect();
       // wolframscript's stored functions keep each product's coordinate
@@ -18384,8 +18385,20 @@ pub fn coordinate_transform_data_ast(
           _ => e.clone(),
         }
       }
+      let mut body = bind(&placeholders)?;
+      for (i, placeholder) in placeholders.iter().enumerate() {
+        let part = Expr::Part {
+          expr: Box::new(Expr::Slot(1)),
+          index: Box::new(Expr::Integer(i as i128 + 1)),
+        };
+        body = crate::functions::polynomial_ast::solve::substitute_expr(
+          &body,
+          placeholder,
+          &part,
+        );
+      }
       Ok(Expr::Function {
-        body: Box::new(coordinates_last(&bind(&slots)?)),
+        body: Box::new(coordinates_last(&body)),
       })
     }
   }
