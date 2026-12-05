@@ -6946,7 +6946,6 @@ pub fn nsum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return nsum_ast(&unit_step);
   }
 
-  let body = &args[0];
   let iter_spec = &args[1];
 
   let items = match iter_spec {
@@ -6966,6 +6965,15 @@ pub fn nsum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if items.len() < 3 {
     return Ok(unevaluated("NSum", args));
   }
+
+  // Like wolframscript, the summand is evaluated once with the index
+  // symbolic (and any value of it set aside), and that result is what gets
+  // summed: with `f[n_] := If[EvenQ[n], 2, 1]`, `f[k]` is already `1`.
+  let saved = crate::evaluator::symbol_values::take_symbol_values(&var_name);
+  let symbolic_body = crate::evaluator::evaluate_expr_to_expr(&args[0]);
+  crate::evaluator::symbol_values::restore_symbol_values(saved);
+  let symbolic_body = symbolic_body?;
+  let body = &symbolic_body;
 
   let min_val = match try_eval_to_f64(&items[1]) {
     Some(v) => v as i64,

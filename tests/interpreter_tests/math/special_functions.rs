@@ -5893,18 +5893,20 @@ mod nsum {
     );
   }
 
-  // A summand whose branch depends on a predicate of the index must not be
-  // resolved once with the index symbolic (where EvenQ[k] is False).
+  // As in wolframscript, the summand is evaluated once with the index
+  // symbolic, and that is what gets summed: `EvenQ[k]` is `False` there, so
+  // `f[k]` is `1` for every term (unlike in `Sum`, which evaluates each).
   #[test]
-  fn finite_complex_summand_parity_dependent() {
+  fn finite_summand_is_evaluated_symbolically_first() {
     assert_eq!(
       interpret(
         "f[n_] := If[EvenQ[n], 2, 1]; \
-         Abs[NSum[f[k] Exp[I k], {k, 1, 21}] - \
-         N[Sum[f[k] Exp[I k], {k, 1, 21}]]] < 10^-12"
+         {Abs[NSum[f[k] Exp[I k], {k, 1, 21}] - \
+         N[Sum[Exp[I k], {k, 1, 21}]]] < 10^-12, NSum[f[k], {k, 1, 21}], \
+         NSum[Boole[EvenQ[k]], {k, 1, 30}], NSum[If[k > 2, 1, 0], {k, 1, 5}]}"
       )
       .unwrap(),
-      "True"
+      "{True, 21., 0., 3.}"
     );
   }
 
