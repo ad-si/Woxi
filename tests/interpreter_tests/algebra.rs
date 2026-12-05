@@ -5657,6 +5657,53 @@ mod replace_all_compound_head_rules {
   }
 }
 
+/// A rule whose pattern has a pattern head (`_[t]`, `x_[t]`) matches calls of
+/// every head, so a rule list holding one must not skip nodes by head
+/// (issue #3548: `u[t] /. {_[t] :> 0}` came back unchanged).
+mod replace_all_pattern_head_rules {
+  use super::*;
+
+  #[test]
+  fn pattern_head_in_rule_list() {
+    assert_eq!(interpret("u[t] /. {_[t] :> 0}").unwrap(), "0");
+    assert_eq!(interpret("a u[t] /. {x_[t] :> 0}").unwrap(), "0");
+    assert_eq!(interpret("a u[t] /. {_[s_] :> 0}").unwrap(), "0");
+    assert_eq!(interpret("u[t] /. {v[t] :> 1, _[t] :> 0}").unwrap(), "0");
+    assert_eq!(interpret("u[1][t] /. {x_[1][t] :> 0}").unwrap(), "0");
+  }
+
+  #[test]
+  fn pattern_head_through_dispatch_and_replace_repeated() {
+    assert_eq!(interpret("u[t] /. Dispatch[{_[t] :> 0}]").unwrap(), "0");
+    assert_eq!(interpret("u[t] //. {_[t] :> 0}").unwrap(), "0");
+  }
+
+  #[test]
+  fn equilibrium_idiom() {
+    assert_eq!(
+      interpret("{f'[t], u[t]} /. {Derivative[_][_][t] :> 0, _[t] :> 0}")
+        .unwrap(),
+      "{0, 0}"
+    );
+    assert_eq!(
+      interpret(
+        "{0 == a u[t], 0 == -g + Cos[phi[t]] u1[t]/m} /. \
+         {Derivative[_][_][t] :> 0, _[t] :> 0}"
+      )
+      .unwrap(),
+      "{True, 0 == -g}"
+    );
+  }
+
+  #[test]
+  fn pattern_sequence_rule_in_list() {
+    assert_eq!(
+      interpret("f[x] /. {PatternSequence[f[x]] -> 1}").unwrap(),
+      "1"
+    );
+  }
+}
+
 mod replace_all_derivative_heads {
   use super::*;
 

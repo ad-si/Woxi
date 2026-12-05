@@ -5683,29 +5683,10 @@ fn collect_list_pattern_bindings(
   }
 }
 
-/// The pattern-language heads that describe *how* to match rather than *what*
-/// shape to match. Their arguments do not sit at fixed positions of the matched
-/// expression, so `collect_element_bindings` must not index into them.
-fn is_pattern_construct_head(name: &str) -> bool {
-  matches!(
-    name,
-    "Blank"
-      | "BlankSequence"
-      | "BlankNullSequence"
-      | "PatternSequence"
-      | "PatternTest"
-      | "Optional"
-      | "Alternatives"
-      | "Except"
-      | "Repeated"
-      | "RepeatedNull"
-      | "Longest"
-      | "Shortest"
-      | "Verbatim"
-      | "OptionsPattern"
-      | "KeyValuePattern"
-  )
-}
+// Pattern-language heads describe *how* to match rather than *what* shape to
+// match. Their arguments do not sit at fixed positions of the matched
+// expression, so `collect_element_bindings` must not index into them.
+use crate::evaluator::pattern_matching::is_pattern_construct_head;
 
 /// Bindings contributed by the element pattern `pat`, whose matched value is
 /// reached by `accessor`. Recurses through nested list patterns *and* through

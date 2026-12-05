@@ -7095,7 +7095,7 @@ fn required_rule_heads<'a>(
         inner = func.as_ref();
       }
       match inner {
-        Expr::FunctionCall { name, .. } if !is_pattern_construct_head(name) => {
+        Expr::FunctionCall { name, .. } if !is_pattern_head_name(name) => {
           heads.insert(CURRIED_HEAD);
           continue;
         }
@@ -7109,7 +7109,7 @@ fn required_rule_heads<'a>(
     let Expr::FunctionCall { name, args } = pattern else {
       return None;
     };
-    if is_pattern_construct_head(name) {
+    if is_pattern_head_name(name) {
       return None;
     }
     // An optional argument lets a pattern match an expression that is not a
@@ -7123,6 +7123,13 @@ fn required_rule_heads<'a>(
   (!heads.is_empty()).then_some(heads)
 }
 
+/// Whether a call named `name` matches calls of more than one head: either
+/// a pattern construct, or a pattern standing as the head itself (`_[t]`,
+/// `x_[t]`), which is stored in the call's name (no symbol contains `_`).
+fn is_pattern_head_name(name: &str) -> bool {
+  is_pattern_construct_head(name) || name.contains('_')
+}
+
 /// Whether `name` heads a pattern construct rather than naming the head an
 /// expression must have.
 pub(crate) fn is_pattern_construct_head(name: &str) -> bool {
@@ -7132,6 +7139,7 @@ pub(crate) fn is_pattern_construct_head(name: &str) -> bool {
       | "BlankSequence"
       | "BlankNullSequence"
       | "Pattern"
+      | "PatternSequence"
       | "PatternTest"
       | "Optional"
       | "OptionsPattern"
