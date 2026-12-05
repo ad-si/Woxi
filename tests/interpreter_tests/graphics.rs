@@ -33498,14 +33498,15 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         .unwrap(),
         "{{200000, 186047}}"
       );
-      // Without bubbles the chart spans the unit range on both axes.
+      // Without bubbles the chart's range collapses to the origin,
+      // whatever PlotRange asks for.
       assert_eq!(
         interpret(
           "Cases[BubbleChart[{}, PlotRange -> {{0, All}, All}], \
            (PlotRange -> r_) :> r, Infinity]"
         )
         .unwrap(),
-        "{{{-1., 1.}, {-1., 1.}}}"
+        "{{{0, 0}, {0, 0}}}"
       );
     }
 

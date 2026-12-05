@@ -469,10 +469,11 @@ pub fn bubble_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // The plot range: the bubbles' own, with an explicit `PlotRange`'s
   // `All`/`Automatic` parts filled in from it. A chart with no bubbles
-  // shows the unit range `{{-1, 1}, {-1, 1}}` whatever its `PlotRange`.
+  // has the empty range `{{0, 0}, {0, 0}}` whatever its `PlotRange`.
   let user_range = option_value(&args[1..], "PlotRange");
-  let plot_range = if !x_bounds.0.is_finite() || !y_bounds.0.is_finite() {
-    Some(((-1.0, 1.0), (-1.0, 1.0)))
+  let no_bubbles = !x_bounds.0.is_finite() || !y_bounds.0.is_finite();
+  let plot_range = if no_bubbles {
+    Some(((0.0, 0.0), (0.0, 0.0)))
   } else {
     match user_range {
       None => Some((x_bounds, y_bounds)),
@@ -551,6 +552,12 @@ pub fn bubble_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     .collect();
   has.remove("PlotRange");
   let range_spec = match plot_range {
+    // wolframscript writes the empty range with exact zeros.
+    Some(_) if no_bubbles => {
+      let zeros =
+        || Expr::List(vec![Expr::Integer(0), Expr::Integer(0)].into());
+      Some(Expr::List(vec![zeros(), zeros()].into()))
+    }
     Some(((x0, x1), (y0, y1))) => {
       Some(Expr::List(vec![pair(x0, x1), pair(y0, y1)].into()))
     }
