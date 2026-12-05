@@ -7857,7 +7857,7 @@ pub(crate) fn bigfloat_shown_digits(digits: &str, prec: f64) -> usize {
 /// - An arbitrary-precision real (`` 3.1415…`3. ``) is truncated to its
 ///   precision in significant figures → `3.14`.
 /// - A `*^exp` scientific suffix is preserved (`` 1.23`5.*^6 `` → `1.23*^6`).
-fn precision_number_display(token: &str) -> Option<String> {
+pub(crate) fn precision_number_display(token: &str) -> Option<String> {
   // Numeric leaves start with a digit (negatives are wrapped in a RowBox
   // with a separate "-" token, so the magnitude leaf is unsigned).
   if !token.as_bytes().first().is_some_and(u8::is_ascii_digit) {

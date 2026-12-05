@@ -974,13 +974,13 @@ mod simplify {
       .unwrap(),
       "1.5`4. - 6.2000000000000001776`4.*t + 6.3000000000000002664`4.*t^2"
     );
-    // A coefficient left small by cancellation still shows all its digits.
+    // A coefficient left small by cancellation keeps the working precision.
     assert_eq!(
       interpret(
-        "ToString[ToString[Simplify[SetAccuracy[3.7 (1 - t)^2 + 7.2 (1 - t) t + 9.4 t^2, 4]], TraditionalForm]]"
+        "ToString[Simplify[SetAccuracy[3.7 (1 - t)^2 + 7.2 (1 - t) t + 9.4 t^2, 4]], TraditionalForm]"
       )
       .unwrap(),
-      "DisplayForm[FormBox[RowBox[{RowBox[{5.900,  , SuperscriptBox[t, 2]}], -, RowBox[{0.2000,  , t}], +, 3.700}], TraditionalForm]]"
+      "DisplayForm[FormBox[RowBox[{RowBox[{5.9000000000000003553`4.,  , SuperscriptBox[t, 2]}], -, RowBox[{0.2000000000000001776`4.,  , t}], +, 3.7000000000000001776`4.}], TraditionalForm]]"
     );
     // Machine-precision input stays machine precision.
     assert_eq!(

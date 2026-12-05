@@ -10428,14 +10428,15 @@ mod to_string_bigfloat {
       interpret("ToString[{-1.5`4, x - 2.5`4 y}]").unwrap(),
       "{-1.500, x - 2.500 y}"
     );
+    // The TraditionalForm boxes keep each number's InputForm digits and
+    // precision marker, as in wolframscript.
     assert_eq!(
-      interpret("ToString[ToString[5.9`4 t^2 - 0.2`4 t, TraditionalForm]]")
-        .unwrap(),
-      "DisplayForm[FormBox[RowBox[{RowBox[{5.900,  , SuperscriptBox[t, 2]}], -, RowBox[{0.2000,  , t}]}], TraditionalForm]]"
+      interpret("ToString[5.9`4 t^2 - 0.2`4 t, TraditionalForm]").unwrap(),
+      "DisplayForm[FormBox[RowBox[{RowBox[{5.9`4.,  , SuperscriptBox[t, 2]}], -, RowBox[{0.2`4.,  , t}]}], TraditionalForm]]"
     );
     assert_eq!(
       interpret("ToString[TraditionalForm[2.`4 - 0.5`4 t]]").unwrap(),
-      "DisplayForm[FormBox[RowBox[{2.000, -, RowBox[{0.5000,  , t}]}], TraditionalForm]]"
+      "DisplayForm[FormBox[RowBox[{2.`4., -, RowBox[{0.5`4.,  , t}]}], TraditionalForm]]"
     );
   }
 

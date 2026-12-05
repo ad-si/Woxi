@@ -18456,6 +18456,13 @@ fn traditional_text_runs(content: &Expr) -> Option<Vec<LabelRun>> {
       let cs: Vec<char> = norm.chars().collect();
       let mut runs = Vec::new();
       for (unit, is_box_code) in parse_box_units_tagged(&cs) {
+        // Box code shows its numbers as a front end does (`5.900` for the
+        // `5.9\`4.` of a `ToString[…, TraditionalForm]` label).
+        let unit = if is_box_code {
+          crate::strip_number_precision_markers(&unit)
+        } else {
+          unit
+        };
         match (&unit, is_box_code) {
           (Expr::String(run), false) => runs.push(plain(run.clone())),
           (_, true) if let Some(unit_runs) = traditional_box_runs(&unit) => {
@@ -33146,7 +33153,12 @@ pub fn inline_box_string_to_box_expr(s: &str) -> Option<Expr> {
   }
   let norm = normalize_box_markers(s);
   let cs: Vec<char> = norm.chars().collect();
-  Some(call1("RowBox", Expr::List(parse_box_units(&cs).into())))
+  // Its numbers are typeset as a front end shows them (`0.796781` for a
+  // machine real's `0.7967806891350713\``).
+  Some(crate::strip_number_precision_markers(&call1(
+    "RowBox",
+    Expr::List(parse_box_units(&cs).into()),
+  )))
 }
 
 /// The combining mark that draws `accent` over (or, when `over` is false,

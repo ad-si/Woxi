@@ -5742,14 +5742,12 @@ fn to_string_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Use Unicode box markers (like StandardForm) so that:
     // - OutputForm renders as DisplayForm[FormBox[..., TraditionalForm]]
     // - InputForm renders as \!\(\*FormBox[..., TraditionalForm]\)
-    // Outside InputForm, machine reals typeset at the 6 significant digits
-    // the FrontEnd shows — the same as `ToString[expr, TraditionalForm]`.
-    let inner = if is_input_form {
-      inner_args[0].clone()
-    } else {
-      truncate_machine_reals_for_to_string(&inner_args[0])
-    };
-    return Ok(Expr::String(traditional_form_box_escape(&inner, true)));
+    // The number boxes keep every digit and their precision marker, as in
+    // `ToString[expr, TraditionalForm]`; only a typeset display rounds them.
+    return Ok(Expr::String(traditional_form_box_escape(
+      &inner_args[0],
+      true,
+    )));
   }
 
   // If the expression is TeXForm[inner], produce TeX representation.
@@ -5945,10 +5943,10 @@ fn to_string_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
         // a String that displays as the typeset expression rather than as
         // its own source. `Sin[x]` becomes
         // `RowBox[{"sin", "(", "x", ")"}]`, a quotient a `FractionBox`.
-        // Machine reals typeset at the 6 significant digits the
-        // FrontEnd displays: `0.7967806891350713` becomes `0.796781`.
-        let rounded = truncate_machine_reals_for_to_string(&args[0]);
-        return Ok(Expr::String(traditional_form_box_escape(&rounded, true)));
+        // Like wolframscript, the number boxes keep every digit and their
+        // precision marker (`"0.7967806891350713`"`, `"2.`4."`); the
+        // typeset display rounds them to what a front end shows.
+        return Ok(Expr::String(traditional_form_box_escape(&args[0], true)));
       }
       "StandardForm" => {
         // Build the box AST via MakeBoxes (which dispatches user-defined

@@ -9525,37 +9525,55 @@ mod cases {
     );
   }
 
-  /// `ToString[real, TraditionalForm]` typesets a machine real at the 6
-  /// significant digits the FrontEnd shows, like plain `ToString` does.
+  /// `ToString[real, TraditionalForm]` keeps every digit of a machine real
+  /// in its box, as wolframscript does; only a typeset display rounds it.
   #[test]
-  fn to_string_traditional_form_rounds_machine_reals() {
+  fn to_string_traditional_form_keeps_machine_real_digits() {
     assert_case(
       "ToString[0.7967806891350713, TraditionalForm]",
-      "DisplayForm[FormBox[0.796781`, TraditionalForm]]",
+      "DisplayForm[FormBox[0.7967806891350713`, TraditionalForm]]",
     );
     assert_case(
       "ToString[{15.840646417884168, 1/2}, TraditionalForm]",
-      "DisplayForm[FormBox[RowBox[{{, RowBox[{15.8406`, ,, FractionBox[1, 2]}], }}], TraditionalForm]]",
+      "DisplayForm[FormBox[RowBox[{{, RowBox[{15.840646417884168`, ,, FractionBox[1, 2]}], }}], TraditionalForm]]",
     );
   }
 
-  /// `ToString[TraditionalForm[real]]` shows a machine real at the same 6
-  /// significant digits as `ToString[real, TraditionalForm]`, so a label
-  /// built from it reads `14.6325`, not every stored digit.
+  /// A label built from such a string is typeset the way a front end shows
+  /// it: a machine real at 6 significant digits, an arbitrary-precision one
+  /// at its precision.
   #[test]
-  fn to_string_of_traditional_form_rounds_machine_reals() {
+  fn traditional_form_string_label_draws_rounded_numbers() {
+    let svg = woxi::interpret(
+      "ExportString[Graphics[Text[Row[{\"green area = \", \
+       ToString[0.7967806891350713, TraditionalForm]}]]], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(svg.contains("green area = 0.796781<"), "{svg}");
+    let svg = woxi::interpret(
+      "ExportString[Graphics[Text[ToString[5.9`4 t^2 - 0.2`4 t, \
+       TraditionalForm]]], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(svg.contains(">5.900 <"), "{svg}");
+    assert!(svg.contains("- 0.2000 <"), "{svg}");
+  }
+
+  /// `ToString[TraditionalForm[real]]` keeps the same digits as
+  /// `ToString[real, TraditionalForm]`.
+  #[test]
+  fn to_string_of_traditional_form_keeps_machine_real_digits() {
     assert_case(
       "ToString[TraditionalForm[14.63251179826539]]",
-      "DisplayForm[FormBox[14.6325`, TraditionalForm]]",
+      "DisplayForm[FormBox[14.63251179826539`, TraditionalForm]]",
     );
     assert_case(
       "ToString[TraditionalForm[{0.7967806891350713, x}]]",
-      "DisplayForm[FormBox[RowBox[{{, RowBox[{0.796781`, ,, x}], }}], TraditionalForm]]",
+      "DisplayForm[FormBox[RowBox[{{, RowBox[{0.7967806891350713`, ,, x}], }}], TraditionalForm]]",
     );
   }
 
-  /// A number-display form fixes its own digits, so the 6-digit rounding of
-  /// `ToString` leaves the number inside it alone.
+  /// A number-display form fixes its own digits.
   #[test]
   fn to_string_traditional_form_keeps_number_form_digits() {
     for code in [

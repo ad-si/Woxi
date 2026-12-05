@@ -3273,7 +3273,10 @@ fn group_script(script: &str) -> String {
 /// and `GridBox` rows on separate lines. Named characters resolve to
 /// Unicode (`\[Del]` → `∇`), never to ASCII operator rewrites.
 /// `0.2\`` / `1.5\`20` — a number token carrying a precision or accuracy
-/// mark. The mark is input syntax only; the notebook shows just the number.
+/// mark. The mark is input syntax only; the notebook shows the number the
+/// way the front end does: a machine real at 6 significant digits
+/// (`0.7967806891350713\`` → `0.796781`), an arbitrary-precision one at its
+/// precision (`5.9\`4.` → `5.900`).
 fn strip_number_precision_mark(text: &str) -> Option<String> {
   let (number, mark) = text.split_once('`')?;
   let is_number = !number.is_empty()
@@ -3281,7 +3284,9 @@ fn strip_number_precision_mark(text: &str) -> Option<String> {
     && number.chars().all(|c| c.is_ascii_digit() || c == '.');
   let mark = mark.strip_prefix('`').unwrap_or(mark);
   let is_mark = mark.chars().all(|c| c.is_ascii_digit() || c == '.');
-  (is_number && is_mark).then(|| number.to_string())
+  (is_number && is_mark).then(|| {
+    crate::precision_number_display(text).unwrap_or_else(|| number.to_string())
+  })
 }
 
 thread_local! {
@@ -3627,6 +3632,13 @@ pub(crate) fn render_boxes_text(s: &str) -> String {
   }
   if positional_box_args("Graphics3DBox", s).is_some() {
     return "-Graphics3D-".to_string();
+  }
+
+  // A bare number token with a precision mark (`5.9\`4.`, `0.5\``, from the
+  // unquoted atoms of a `ToString[…, TraditionalForm]` label) shows as the
+  // front end displays it.
+  if let Some(number) = strip_number_precision_mark(s) {
+    return number;
   }
 
   // Anything else falls back to the evaluable-InputForm extractor.
@@ -10146,8 +10158,9 @@ yf4GL4DwC5VA4w
       render_boxes_text(r#"RowBox[{"0.2`", " ", "mm"}]"#),
       "0.2 mm"
     );
-    assert_eq!(render_boxes_text(r#""1.5`20""#), "1.5");
-    assert_eq!(render_boxes_text(r#""3``2""#), "3");
+    // Arbitrary-precision numbers show the front end's digits.
+    assert_eq!(render_boxes_text(r#""1.5`20""#), "1.5000000000000000000");
+    assert_eq!(render_boxes_text(r#""3``2""#), "3.0");
     // Not a number followed by a mark: left untouched.
     assert_eq!(render_boxes_text(r#""x`""#), "x`");
   }
