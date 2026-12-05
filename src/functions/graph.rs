@@ -14286,6 +14286,7 @@ pub(crate) fn graph_coordinates(
     }
     _ => None,
   };
+  let from_matrix = matrix_graph.is_some();
   let graph = crate::evaluator::evaluate_expr_to_expr(&call1(
     "Graph",
     matrix_graph.unwrap_or_else(|| graph_input.clone()),
@@ -14304,10 +14305,13 @@ pub(crate) fn graph_coordinates(
     .map(|e| (e.source().index(), e.target().index()))
     .collect();
   // A rule `a -> b` of an edge list is an undirected edge to the plot,
-  // though `Graph` reads it as a `DirectedEdge`.
+  // though `Graph` reads it as a `DirectedEdge`; so is an entry of an
+  // adjacency matrix, symmetric or not (`DirectedEdges -> True` makes
+  // either directed).
   let rule_list = matches!(graph_input, Expr::List(items)
     if items.iter().any(|e| matches!(e, Expr::Rule { .. })));
   let directed = !rule_list
+    && !from_matrix
     && raw_edges.iter().any(
       |e| matches!(e, Expr::FunctionCall { name, .. } if name == "DirectedEdge"),
     );

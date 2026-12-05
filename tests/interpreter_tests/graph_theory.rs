@@ -10397,9 +10397,9 @@ mod graph_coordinates_3d {
     }
   }
 
-  // A square matrix is the graph's adjacency matrix, as for `GraphPlot`:
-  // a symmetric one draws undirected edges, a nonsymmetric one directed
-  // edges.
+  // A square matrix is the graph's adjacency matrix, as for `GraphPlot`.
+  // Its edges are undirected, in vertex order, even when it is not
+  // symmetric; `DirectedEdges -> True` keeps their direction.
   #[test]
   fn graph_plot_3d_of_an_adjacency_matrix() {
     assert_eq!(
@@ -10415,6 +10415,15 @@ mod graph_coordinates_3d {
       interpret(
         "g = GraphPlot3D[{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}, \
          EdgeShapeFunction -> (e[#2] &)]; \
+         ToString[Cases[g, _e, Infinity], InputForm]"
+      )
+      .unwrap(),
+      "{e[UndirectedEdge[1, 2]], e[UndirectedEdge[2, 3]]}"
+    );
+    assert_eq!(
+      interpret(
+        "g = GraphPlot3D[{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}, \
+         DirectedEdges -> True, EdgeShapeFunction -> (e[#2] &)]; \
          ToString[Cases[g, _e, Infinity], InputForm]"
       )
       .unwrap(),
