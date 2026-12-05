@@ -9873,7 +9873,6 @@ pub(crate) fn build_plot_source(
         extra_fills: Vec::new(),
         own_y_range: None,
         layer: 0,
-        is_data: false,
         continues_previous: plot_style
           .get(i % plot_style.len().max(1))
           .is_some_and(|s| s.continues_previous),
@@ -10697,7 +10696,6 @@ pub(crate) fn line_legend_plot_source(
           .unwrap_or(PLOT_COLORS[i % PLOT_COLORS.len()]),
         color_expr: None,
         is_scatter: false,
-        is_data: false,
         filling: crate::syntax::SeriesFilling::None,
         fill_color: None,
         fill_opacity: None,
@@ -15156,7 +15154,6 @@ pub(crate) fn histogram_plot_source(
       extra_fills: Vec::new(),
       own_y_range: None,
       layer: 0,
-      is_data: false,
       continues_previous: false,
       color_function: None,
       arrowheads: None,

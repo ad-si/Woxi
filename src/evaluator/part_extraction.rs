@@ -714,29 +714,22 @@ pub fn graphics_symbolic_form(expr: &Expr) -> Option<Expr> {
         // the pieces would draw chords across the gaps.
         let draws: Vec<Expr> = if s.is_scatter {
           vec![call1("Point", to_list(&s.points))]
-        } else if s.is_data {
-          // A list plot's line joins all of its data, outliers its
-          // automatic plot range leaves out included; only missing
-          // (non-numeric) points break it.
-          s.points
-            .split(|(x, y)| !x.is_finite() || !y.is_finite())
-            .filter(|run| !run.is_empty())
-            .map(|run| call1("Line", to_list(run)))
-            .collect()
         } else {
           // The plot's own y range clips the curve, as in Wolfram: the
           // pole of `First[Plot[1/x, {x, 0, 9}, PlotRange -> {0, 1.4}]]`
           // must not reach y = 10^6 and stretch the range of the
-          // `Graphics` the line is drawn in.
+          // `Graphics` the line is drawn in. The cut is at the range
+          // itself, not the padded one the plot is drawn in: a list plot's
+          // line ends at its automatic range's top where it leaves out an
+          // outlier, as in `ListLinePlot[{1, 2, 3, 500, 4}]`.
+          let clip_y =
+            crate::functions::graphics::plot_source_clip_y_range(source);
           let pieces: Vec<Vec<(f64, f64)>> = s
             .points
             .split(|(x, y)| !x.is_finite() || !y.is_finite())
             .filter(|run| !run.is_empty())
             .flat_map(|run| {
-              crate::functions::graphics::clip_segment_to_y_range(
-                run,
-                source.y_range,
-              )
+              crate::functions::graphics::clip_segment_to_y_range(run, clip_y)
             })
             .filter(|piece| !piece.is_empty())
             .collect();

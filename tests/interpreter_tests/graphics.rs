@@ -80582,18 +80582,19 @@ mod list_plot_wl15_ranges {
     );
   }
 
-  /// A joined list plot's `Line` holds all of its data, even the points
-  /// that its automatic `PlotRange` leaves out as outliers, so a `Show` of
-  /// it over another plot still draws the whole path.
+  /// A joined list plot's `Line` is cut where it leaves the automatic
+  /// `PlotRange` (which leaves outliers out), exactly at the range's edge
+  /// and not at the padded one the plot is drawn in, as in wolframscript;
+  /// `Show` over another graphic keeps the cut line.
   #[test]
-  fn joined_list_plot_line_keeps_outlying_points() {
+  fn joined_list_plot_line_is_cut_at_the_plot_range() {
     assert_eq!(
       interpret(
         "Cases[ListPlot[Table[{1/i, 1/i}, {i, 300}], Joined -> True], \
          Line[p_] :> {Length[p], First[p]}, Infinity]"
       )
       .unwrap(),
-      "{{300, {1., 1.}}}"
+      "{{277, {0.04112142422398052, 0.04112142422398052}}}"
     );
     assert_eq!(
       interpret(
@@ -80601,9 +80602,18 @@ mod list_plot_wl15_ranges {
          Line[p_] :> Last[p], Infinity]"
       )
       .unwrap(),
-      "{{11., 500.}}"
+      "{{10.024489795918367, 22.}}"
     );
-    // Layered over another graphic by `Show`, the line is still whole.
+    // An outlier in the middle splits the line in two at the range's top.
+    assert_eq!(
+      interpret(
+        "Cases[ListLinePlot[{1, 2, 3, 500, 4, 5, 6, 7, 8, 9, 10}], \
+         Line[p_] :> {Length[p], p[[{1, -1}]]}, Infinity]"
+      )
+      .unwrap(),
+      "{{4, {{1., 1.}, {3.0382293762575454, 22.}}}, \
+       {8, {{4.963709677419355, 22.}, {11., 10.}}}}"
+    );
     assert_eq!(
       interpret(
         "Cases[Show[Graphics[Circle[]], ListPlot[Table[{1/i, 1/i}, \
@@ -80611,7 +80621,7 @@ mod list_plot_wl15_ranges {
          Infinity]"
       )
       .unwrap(),
-      "{{300, {1., 1.}}}"
+      "{{277, {0.04112142422398052, 0.04112142422398052}}}"
     );
     // A missing value still breaks the line.
     assert_eq!(

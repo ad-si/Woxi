@@ -34963,7 +34963,9 @@ fn svg_tick_label_expr(label: &str) -> Expr {
 
 /// The y range a plot source cuts its curves at: the plot's own range, not
 /// the padded one it is drawn in.
-fn plot_source_clip_y_range(ps: &crate::syntax::PlotSource) -> (f64, f64) {
+pub(crate) fn plot_source_clip_y_range(
+  ps: &crate::syntax::PlotSource,
+) -> (f64, f64) {
   ps.plot_range
     .map(|(_, y)| y)
     .filter(|y| y.0.is_finite() && y.1.is_finite() && y.0 < y.1)
@@ -35021,15 +35023,10 @@ pub fn plot_source_primitives(ps: &crate::syntax::PlotSource) -> Vec<Expr> {
       continue;
     }
     // A series merged in from another plot is cut at that plot's range.
-    // A list plot's data is never cut: its `Line` joins every point, even
-    // those its automatic plot range leaves out.
-    let clip_y = if sd.is_data {
-      (f64::NEG_INFINITY, f64::INFINITY)
-    } else {
-      sd.own_y_range
-        .filter(|y| y.0.is_finite() && y.1.is_finite() && y.0 < y.1)
-        .unwrap_or(source_clip_y)
-    };
+    let clip_y = sd
+      .own_y_range
+      .filter(|y| y.0.is_finite() && y.1.is_finite() && y.0 < y.1)
+      .unwrap_or(source_clip_y);
     // Filled region (Filling -> …) as a Polygon underneath the curve,
     // wrapped in its own list so the fill color/opacity directives
     // don't leak onto the line drawn after it. FillingStyle appearance
@@ -35693,6 +35690,21 @@ pub(crate) fn clip_segment_to_y_range(
         pieces.push(std::mem::take(&mut cur));
       }
       continue;
+    }
+    // The padding only decides which points count as inside; a real
+    // crossing is placed on the band's edge itself, so its x is exact.
+    if dy != 0.0 {
+      let (enter, leave) = if dy > 0.0 {
+        (band_lo, band_hi)
+      } else {
+        (band_hi, band_lo)
+      };
+      if t0 > 0.0 {
+        t0 = ((enter - q.1) / dy).clamp(0.0, t1);
+      }
+      if t1 < 1.0 {
+        t1 = ((leave - q.1) / dy).clamp(t0, 1.0);
+      }
     }
     // A crossing lies on the band's edge itself, not on its padding.
     let at = |t: f64| {
