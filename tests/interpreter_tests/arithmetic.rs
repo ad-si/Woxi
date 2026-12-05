@@ -5713,17 +5713,22 @@ mod expand_threading {
 
   // A single-row or single-column matrix: its rank-one Gram matrix gives the
   // spectral norm as a scalar, also once numbers are substituted later.
+  // wolframscript writes it with conjugates, as for a complex entry.
   #[test]
   fn norm_matrix_single_row_or_column() {
     assert_eq!(
       interpret("Norm[{{a, b, c}}]").unwrap(),
-      "Sqrt[Max[0, a^2 + b^2 + c^2]]"
+      "Sqrt[a*Conjugate[a] + b*Conjugate[b] + c*Conjugate[c]]"
     );
     assert_eq!(
       interpret("Norm[{{a, b, c}}] /. {a -> 1, b -> 2, c -> 2}").unwrap(),
       "3"
     );
-    assert_eq!(interpret("Norm[{{x}, {y}}]").unwrap(), "Sqrt[x^2 + y^2]");
+    assert_eq!(
+      interpret("Norm[{{x}, {y}}]").unwrap(),
+      "Sqrt[x*Conjugate[x] + y*Conjugate[y]]"
+    );
+    assert_eq!(interpret("Norm[{{1 + I, 2}}]").unwrap(), "Sqrt[6]");
     assert_eq!(interpret("Norm[{{1, 2, 2}}]").unwrap(), "3");
     assert_eq!(interpret("Norm[{{2}, {3}, {6}}]").unwrap(), "7");
   }

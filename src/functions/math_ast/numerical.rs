@@ -4468,17 +4468,20 @@ pub fn norm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         // characteristic polynomial, which is costly to factor when the
         // entries are large expressions (e.g. InterpolatingFunction
         // values in a plotted NDSolve result).
+        // Its only nonzero eigenvalue is the sum of `c Conjugate[c]` over
+        // the entries, which is also how wolframscript writes the norm:
+        // `Norm[{{a, b}}]` is `Sqrt[a*Conjugate[a] + b*Conjugate[b]]`.
         if mat.len() == 1 || ncols == 1 {
           let squares = plus(
             mat
               .iter()
               .flatten()
-              .map(|c| call("Power", vec![c.clone(), Expr::Integer(2)]))
+              .map(|c| {
+                call("Times", vec![c.clone(), call1("Conjugate", c.clone())])
+              })
               .collect(),
           );
-          let mut eigs = vec![Expr::Integer(0); ncols - 1];
-          eigs.push(call1("Expand", squares));
-          return evaluate_expr_to_expr(&call1("Sqrt", max_of(eigs)));
+          return evaluate_expr_to_expr(&call1("Sqrt", squares));
         }
         // Sqrt[Max[Eigenvalues[Transpose[A].A]]].
         let a = args[0].clone();
