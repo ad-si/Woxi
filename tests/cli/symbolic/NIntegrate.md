@@ -34,7 +34,8 @@ $ wo 'NIntegrate[1/Abs[Sqrt[x]], {x, -1, 0, 1}]'
 
 An odd integrand over a range symmetric about 0 is zero. Only the right half
 is integrated, to check that the integral exists; when it does not,
-`NIntegrate::oidiv` follows the half's `NIntegrate::ncvb`:
+`NIntegrate::oidiv` follows the half's `NIntegrate::ncvb` (wolframscript also
+emits `NIntegrate::slwcon` before it, which Woxi does not):
 
 ```scrut
 $ wo 'NIntegrate[x Exp[-x^2], {x, -Infinity, Infinity}]'
@@ -42,7 +43,7 @@ $ wo 'NIntegrate[x Exp[-x^2], {x, -Infinity, Infinity}]'
 ```
 
 ```scrut
-$ wo 'Quiet[NIntegrate[x, {x, -Infinity, Infinity}], NIntegrate::ncvb]'
+$ wo 'Quiet[NIntegrate[x, {x, -Infinity, Infinity}], {NIntegrate::slwcon, NIntegrate::ncvb}]'
 
 NIntegrate::oidiv: The odd integrand x is being considered as zero over the specified region but may actually be divergent\.\s? (regex)
 0.
