@@ -231,20 +231,34 @@ fn cayley_graph(group: &PointGroup) -> Result<Expr, InterpreterError> {
   build_cayley_graph(table.len(), &products, &[])
 }
 
-/// The color of the Cayley-graph edges of the `k`-th generator (0-based):
-/// the first two match wolframscript's renderings (the first color of
-/// `ColorData[97]`, then an olive green); further generators take the
-/// remaining `ColorData[97]` colors, skipping its green (the third),
-/// which is too close to the olive.
-fn cayley_generator_color(k: usize) -> Result<Expr, InterpreterError> {
-  let code = match k {
-    0 => "ColorData[97][1]".to_string(),
-    1 => "RGBColor[0.513, 0.625, 0.115]".to_string(),
-    2 => "ColorData[97][2]".to_string(),
-    _ => format!("ColorData[97][{}]", k + 1),
-  };
-  crate::evaluator::evaluate_expr_to_expr(
-    &crate::functions::string_ast::parse_program_to_expr(&code)?,
+/// The `Hue` directives wolframscript styles the Cayley-graph edges of the
+/// first eleven generators with, in generator order (read off the
+/// `EdgeStyle` of `CayleyGraph[AbelianGroup[ConstantArray[2, 11]]]`).
+const CAYLEY_GENERATOR_HUES: [(f64, f64, f64); 11] = [
+  (0.599116, 0.480955, 0.709798),
+  (0.202127, 0.82, 0.62),
+  (0.041225144751899624, 0.8, 0.88),
+  (0.72, 0.48, 0.701351),
+  (0.0819199, 0.867387, 0.772079),
+  (0.565259, 0.534864, 0.782349),
+  (0.105818, 0.83871, 0.880722),
+  (0.89, 0.49, 0.647624),
+  (0.170899, 1., 0.586483),
+  (0.0284697, 0.767759, 0.915),
+  (0.621701, 0.528444, 0.85),
+];
+
+/// The style of the Cayley-graph edges of the `k`-th generator (0-based),
+/// a one-element directive list as in wolframscript: `{Hue[h, s, b]}`.
+/// Past the eleventh generator the colors repeat.
+fn cayley_generator_color(k: usize) -> Expr {
+  let (h, s, b) = CAYLEY_GENERATOR_HUES[k % CAYLEY_GENERATOR_HUES.len()];
+  Expr::List(
+    vec![Expr::FunctionCall {
+      name: "Hue".to_string(),
+      args: vec![Expr::Real(h), Expr::Real(s), Expr::Real(b)].into(),
+    }]
+    .into(),
   )
 }
 
@@ -261,9 +275,8 @@ pub fn build_cayley_graph(
 ) -> Result<Expr, InterpreterError> {
   let mut edges = Vec::with_capacity(order * products.len());
   let mut styles = Vec::with_capacity(order * products.len());
-  let colors = (0..products.len())
-    .map(cayley_generator_color)
-    .collect::<Result<Vec<_>, _>>()?;
+  let colors: Vec<Expr> =
+    (0..products.len()).map(cayley_generator_color).collect();
   for i in 0..order {
     for (k, row) in products.iter().enumerate() {
       let edge = Expr::FunctionCall {

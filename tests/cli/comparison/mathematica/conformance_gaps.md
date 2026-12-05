@@ -5656,14 +5656,13 @@ evaluate) come back unevaluated in both, but wolframscript also prints
 symbol (`EdgeList[x]`) is silent in both. Woxi has no `::graph` message for
 any graph function.
 
-### `CayleyGraph` edge colors past the second generator (unverified)
+### `CayleyGraph` edge colors past the eleventh generator
 
-`CayleyGraph` colors each generator's edges: the first in `ColorData[97]`'s
-blue, the second in olive green (`RGBColor[0.513, 0.625, 0.115]`), both taken
-from a wolframscript rendering of two-generator groups (drawn at the default
-edge opacity of 0.7). Woxi gives a third and later generator the remaining
-`ColorData[97]` colors (orange, red, purple, …); those were not compared with
-wolframscript, and neither was the exact `EdgeStyle` value of the graph.
+`CayleyGraph` styles each generator's edges with a one-element directive
+list, `{Hue[h, s, b]}`, the same eleven colors wolframscript uses (read off
+`CayleyGraph[AbelianGroup[ConstantArray[2, 11]]]`). A twelfth and later
+generator repeats them in Woxi; wolframscript's colors for those were not
+read.
 
 ### `RealDigits` in a non-integer base stays unevaluated
 
