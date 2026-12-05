@@ -2338,7 +2338,40 @@ mod eigenvalues {
          {0, 0, 1, 0}, {0, 0, 0, 1}}]"
       )
       .unwrap(),
-      "{0, 1, 1, x^2 + y^2}"
+      "{1, 1, 0, x^2 + y^2}"
+    );
+  }
+
+  // The eigenvalues of a symbolic matrix list the numeric ones first, by
+  // decreasing magnitude, then the symbolic ones in canonical order — also
+  // for a triangular matrix, whose diagonal is not kept in matrix order.
+  #[test]
+  fn eigenvalues_symbolic_numeric_first() {
+    assert_eq!(
+      interpret("Eigenvalues[{{x, 0, 0}, {0, 2, 0}, {0, 0, -3}}]").unwrap(),
+      "{-3, 2, x}"
+    );
+    assert_eq!(
+      interpret("Eigenvalues[{{x, 1, 0}, {0, 2, 0}, {0, 0, 1/2}}]").unwrap(),
+      "{2, 1/2, x}"
+    );
+    assert_eq!(
+      interpret("Eigenvalues[{{b, 0}, {0, a}}]").unwrap(),
+      "{a, b}"
+    );
+    assert_eq!(
+      interpret("Eigenvalues[{{x^2, 0, 0}, {0, x, 0}, {0, 0, -1}}]").unwrap(),
+      "{-1, x, x^2}"
+    );
+    assert_eq!(
+      interpret("Eigenvalues[{{Sqrt[2], 0, 0}, {0, x, 0}, {0, 0, 1}}]")
+        .unwrap(),
+      "{Sqrt[2], 1, x}"
+    );
+    assert_eq!(
+      interpret("Eigenvalues[{{x^2, x*y, 0}, {x*y, y^2, 0}, {0, 0, -2}}]")
+        .unwrap(),
+      "{-2, 0, x^2 + y^2}"
     );
   }
 

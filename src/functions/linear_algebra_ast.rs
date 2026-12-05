@@ -5661,26 +5661,13 @@ pub fn eigenvalues_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // otherwise the generic characteristic-polynomial path would print an
   // unsimplified `(a + b ± Sqrt[a² − 2ab + b²]) / 2` instead of `{a, b}`.)
   if !matrix_all_numeric(&matrix) && is_triangular_matrix(&matrix) {
-    let mut diag: Vec<Expr> = (0..n).map(|i| matrix[i][i].clone()).collect();
     // Complex-numeric diagonals sort like wolframscript: descending
     // magnitude, ties ascending by (Re, Im) — Eigenvalues[{{I, 0}, {0, 2}}]
-    // is {2, I} and {{2 I, 0}, {0, -2}} gives {-2, 2 I}. Genuinely symbolic
-    // entries keep matrix order.
-    let keys: Vec<Option<(f64, f64)>> =
-      diag.iter().map(numeric_re_im).collect();
-    if keys
-      .iter()
-      .all(|k| k.is_some_and(|(re, im)| re.is_finite() && im.is_finite()))
-    {
-      let mut pairs: Vec<((f64, f64), Expr)> = keys
-        .into_iter()
-        .map(Option::unwrap)
-        .zip(diag.iter().cloned())
-        .collect();
-      pairs.sort_by(|a, b| eigenvalue_order(a.0, b.0));
-      diag = pairs.into_iter().map(|(_, e)| e).collect();
-    }
-    return Ok(Expr::List(diag.into()));
+    // is {2, I} and {{2 I, 0}, {0, -2}} gives {-2, 2 I}. Symbolic entries
+    // follow in canonical order: {{x, 0, 0}, {0, 2, 0}, {0, 0, -3}} gives
+    // {-3, 2, x}.
+    let diag: Vec<Expr> = (0..n).map(|i| matrix[i][i].clone()).collect();
+    return Ok(Expr::List(sort_with_canonical(diag).into()));
   }
 
   // Symbolic 2×2 rotation-matrix shortcut: `[[a, b], [-b, a]]` has
@@ -6386,12 +6373,31 @@ fn symbolic_rotation_eigenvalues(matrix: &[Vec<Expr>]) -> Option<Vec<Expr>> {
   Some(vec![lo, hi])
 }
 
-fn sort_with_canonical(mut items: Vec<Expr>) -> Vec<Expr> {
+/// Eigenvalues of a symbolic matrix in wolframscript's order: the numeric
+/// ones first, by decreasing magnitude (see `eigenvalue_order`), then the
+/// symbolic ones in canonical order — `{1, 1, 0, x^2 + y^2}`, `{-3, 2, x}`,
+/// `{a, b}`.
+fn sort_with_canonical(items: Vec<Expr>) -> Vec<Expr> {
+  let mut numeric: Vec<((f64, f64), Expr)> = Vec::new();
+  let mut symbolic: Vec<Expr> = Vec::new();
+  for item in items {
+    match numeric_re_im(&item) {
+      Some(key) if key.0.is_finite() && key.1.is_finite() => {
+        numeric.push((key, item));
+      }
+      _ => symbolic.push(item),
+    }
+  }
+  numeric.sort_by(|a, b| eigenvalue_order(a.0, b.0));
   crate::functions::list_helpers_ast::stable_sort_by(
-    &mut items,
+    &mut symbolic,
     crate::functions::list_helpers_ast::canonical_cmp,
   );
-  items
+  numeric
+    .into_iter()
+    .map(|(_, e)| e)
+    .chain(symbolic)
+    .collect()
 }
 
 /// Find roots of a monic polynomial with integer coefficients.
