@@ -31,7 +31,7 @@ fn is_nonpositive_int(b: &BigFloat) -> bool {
 }
 
 /// `1/Γ(z)`, zero at the poles of `Γ`.
-fn rgamma(
+pub(crate) fn rgamma(
   z: &BigFloat,
   wp: usize,
   rm: RoundingMode,
@@ -47,7 +47,7 @@ fn rgamma(
 /// Returns the sum together with the number of bits its largest term exceeds
 /// it by (the bits lost to cancellation), or `None` when a lower parameter is
 /// a pole, or when the series does not converge within the term budget.
-fn pfq_series(
+pub(crate) fn pfq_series(
   a: &[BigFloat],
   b: &[BigFloat],
   z: &BigFloat,
@@ -103,7 +103,7 @@ fn pfq_series(
 
 /// Runs `eval` at `bits` plus a guard, growing the guard until the bits the
 /// evaluation reports losing to cancellation leave `bits` + 16 correct ones.
-fn with_guard(
+pub(crate) fn with_guard(
   bits: usize,
   mut eval: impl FnMut(usize) -> Option<(BigFloat, i64)>,
 ) -> Option<BigFloat> {
@@ -120,7 +120,7 @@ fn with_guard(
 }
 
 /// `pFq(a; b; z)` correct to `bits` bits.
-fn pfq_bigfloat(
+pub(crate) fn pfq_bigfloat(
   a: &[BigFloat],
   b: &[BigFloat],
   z: &BigFloat,

@@ -65,6 +65,9 @@ pub fn hypergeometric_0f1_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
 /// Compute 0F1(a; z) numerically via series expansion
 fn hypergeometric_0f1_f64(a: f64, z: f64) -> f64 {
+  if let Some(v) = pfq_f64_if_cancelling(&[], &[a], z) {
+    return v;
+  }
   let mut sum = 1.0;
   let mut term = 1.0;
   for k in 0..200 {
@@ -688,6 +691,9 @@ fn pfq_continued(a: &[f64], b: &[f64], z: f64) -> Option<f64> {
 /// Compute generalized hypergeometric function pFq numerically via series
 /// Uses Kahan compensated summation for improved precision.
 fn hypergeometric_pfq_numeric(a: &[f64], b: &[f64], z: f64) -> f64 {
+  if let Some(v) = pfq_f64_if_cancelling(a, b, z) {
+    return v;
+  }
   let mut sum = 1.0_f64;
   let mut comp = 0.0_f64; // Kahan compensation
   let mut term = 1.0_f64;
@@ -1811,8 +1817,21 @@ fn hypergeometric_u_pos_int_b(a: f64, b: f64, z: f64) -> Option<f64> {
   Some(part1 + part2)
 }
 
+/// The machine series `pFq(a; b; z)` summed at extended precision when its
+/// terms cancel (see [`super::hypergeometric_bigfloat`]); `None` when the
+/// double-precision sum is accurate as it is.
+fn pfq_f64_if_cancelling(a: &[f64], b: &[f64], z: f64) -> Option<f64> {
+  if !super::hypergeometric_bigfloat::pfq_needs_extended(a, b, z) {
+    return None;
+  }
+  super::hypergeometric_bigfloat::pfq_f64(a, b, z)
+}
+
 /// Compute 1F1(a, b; z) = Σ (a)_n z^n / ((b)_n n!)
 pub fn hypergeometric_1f1(a: f64, b: f64, z: f64) -> f64 {
+  if let Some(v) = pfq_f64_if_cancelling(&[a], &[b], z) {
+    return v;
+  }
   let mut sum = 1.0;
   let mut term = 1.0;
 
@@ -1842,6 +1861,11 @@ pub(crate) fn hypergeometric_1f1_complex(
     ((ar * br + ai * bi) / d, (ai * br - ar * bi) / d)
   };
   let cabs = |(r, i): (f64, f64)| (r * r + i * i).sqrt();
+  if let Some(v) =
+    super::hypergeometric_bigfloat::pfq_complex_f64_if_cancelling(&[a], &[b], z)
+  {
+    return v;
+  }
 
   let mut sum = (1.0, 0.0);
   let mut term = (1.0, 0.0);
@@ -2067,6 +2091,10 @@ pub fn hypergeometric_u_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// U(a,b,z) = Γ(1-b)/Γ(a+1-b) * M(a,b,z) + Γ(b-1)/Γ(a) * z^(1-b) * M(a+1-b,2-b,z)
 /// where M = 1F1. For integer b, use Richardson extrapolation on the b parameter.
 fn hypergeometric_u_f64(a: f64, b: f64, z: f64) -> f64 {
+  if let Some(v) = super::hypergeometric_bigfloat::hypergeometric_u_f64(a, b, z)
+  {
+    return v;
+  }
   let b_int = b.round();
   let is_b_integer = (b - b_int).abs() < 1e-10;
 
@@ -2933,6 +2961,9 @@ pub fn hypergeometric2f1(a: f64, b: f64, c: f64, z: f64) -> f64 {
       (z, 0.0),
     )
     .0;
+  }
+  if let Some(v) = pfq_f64_if_cancelling(&[a, b], &[c], z) {
+    return v;
   }
   // Series: sum_{n=0}^{inf} (a)_n (b)_n / (c)_n / n! * z^n
   let mut sum = 1.0;

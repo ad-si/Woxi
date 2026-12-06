@@ -1,5 +1,19 @@
 use super::*;
 
+/// Asserts that `code` evaluates to a machine number within relative
+/// tolerance `tol` of `expected`.
+fn assert_rel_close(code: &str, expected: f64, tol: f64) {
+  let result: f64 = interpret(code)
+    .unwrap()
+    .replace("*^", "e")
+    .parse()
+    .unwrap_or_else(|_| panic!("{code}: not a number"));
+  assert!(
+    ((result - expected) / expected).abs() < tol,
+    "{code}: {result} vs {expected}"
+  );
+}
+
 mod sinc {
   use super::*;
 
@@ -9880,6 +9894,59 @@ mod ramanujan_tau {
       "{-1 + 2*r^2, 1 - 6*r^2 + 6*r^4}"
     );
     assert_eq!(interpret("QFactorial[{2, 3}, 2]").unwrap(), "{3, 21}");
+  }
+}
+
+// Machine hypergeometric series that cancel are summed at extended
+// precision, and HypergeometricU combines its two terms at that precision
+// too (issue #3557). Values are wolframscript's.
+mod hypergeometric_series_cancellation {
+  use super::*;
+
+  #[test]
+  fn real_cancelling_series() {
+    for (code, expected) in [
+      ("Hypergeometric1F1[1, 2, -39.44]", 0.025354969574036514),
+      ("Hypergeometric1F1[-0.5, 0.5, -400.]", 35.44907701811032),
+      ("Hypergeometric0F1[3, -491.444]", -0.00045155936256269447),
+      (
+        "HypergeometricPFQ[{0.5, 2}, {5, 3}, -69.941]",
+        0.3101484813171374,
+      ),
+      (
+        "Hypergeometric2F1[50., -50.5, 1.5, 0.3]",
+        0.013802206496341231,
+      ),
+      (
+        "Hypergeometric2F1[-40.5, 20., 3., 0.4]",
+        -1.4928352604104132e-6,
+      ),
+      ("Hypergeometric1F1[1.5, 2.5, 30.]", 5.2526178520035767e11),
+    ] {
+      assert_rel_close(code, expected, 1e-14);
+    }
+  }
+
+  #[test]
+  fn complex_cancelling_series() {
+    let h = "Hypergeometric1F1[1.5, 2.5, 77.9366 - 98.1249 I]";
+    assert_rel_close(&format!("Re[{h}]"), -8.295067810642493e31, 1e-14);
+    assert_rel_close(&format!("Im[{h}]"), -1.346230589255406e31, 1e-14);
+  }
+
+  #[test]
+  fn hypergeometric_u_moderate_and_large_arguments() {
+    for (code, expected) in [
+      ("HypergeometricU[1, 0.5, 60.195]", 0.016214965815205002),
+      ("HypergeometricU[1, 0.5, 20.]", 0.04665131121626063),
+      ("HypergeometricU[0.7, 2.5, 35.]", 0.08433616069766807),
+      // An integer b, the removable singularity of the connection formula.
+      ("HypergeometricU[0.7, 2., 5.]", 0.33646813791181823),
+      ("HypergeometricU[0.7, 1, 5.]", 0.29878177752327895),
+      ("HypergeometricU[0.7, 2, 15.]", 0.15224993712799062),
+    ] {
+      assert_rel_close(code, expected, 1e-14);
+    }
   }
 }
 

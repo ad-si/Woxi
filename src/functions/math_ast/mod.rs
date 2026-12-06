@@ -34,6 +34,7 @@ pub(crate) mod extended_distributions;
 mod find_distribution_parameters;
 pub(crate) mod gamma;
 mod hypergeometric;
+pub(crate) mod hypergeometric_bigfloat;
 pub(crate) mod integrals;
 mod jacobi;
 mod mathieu;
