@@ -3051,7 +3051,16 @@ pub fn inverse_erf_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     // Numeric evaluation for Real arguments
     Expr::Real(f) => {
-      if *f > -1.0 && *f < 1.0 {
+      // wolframscript's machine InverseErf saturates to ±Infinity once
+      // 1 - |x| is below 2^-46 (64 ulps of 1): InverseErf[1 - 2.^-46] is
+      // 5.4408 but InverseErf[1 - 1.3*^-14] is Infinity.
+      if *f > -1.0 && *f < 1.0 && 1.0 - f.abs() < 2f64.powi(-46) {
+        Ok(if *f > 0.0 {
+          id_expr("Infinity")
+        } else {
+          neg1(id_expr("Infinity"))
+        })
+      } else if *f > -1.0 && *f < 1.0 {
         Ok(Expr::Real(inverse_erf_f64(*f)))
       } else if *f == 1.0 {
         Ok(id_expr("Infinity"))

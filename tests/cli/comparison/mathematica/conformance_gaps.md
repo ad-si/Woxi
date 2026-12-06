@@ -1602,7 +1602,7 @@ Woxi's machine `LogGamma` is msun's `lgamma` (accurate to an ulp); it matches
 wolframscript on most arguments but not all — `LogGamma[1.5]` is `…4522` (the
 correctly rounded value) against WL's `…4526`, `LogGamma[10.3]` `…355` against
 `…359`, `LogGamma[4.0]` `…055` (`Log[6.]`, correctly rounded) against `…0552`.
-The same 1–3 ULP class: `InverseErf[0.5]` (`…698` vs `…6993`, Woxi nearer).
+The same 1–3 ULP class: `InverseErf[0.5]` (`…699` vs `…6993`, Woxi correctly rounded; likewise `InverseErf[1 - 2.^-46]` `…844` vs `…8445`, `InverseErf[0.7]` `…167` vs `…17`).
 **Not reproducible** without WL's own approximations.
 
 Diff-fuzz seed 1794016680256839000 (2026-11-07) confirms the same class

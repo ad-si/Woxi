@@ -7671,6 +7671,28 @@ pub(crate) fn erfc_f64_accurate(x: f64) -> Option<f64> {
   })
 }
 
+/// The residual `erf(y) - target` (or `erfc(y) - target` when `complement`)
+/// worked out at 160 bits and rounded once, so a final Newton step for
+/// InverseErf/InverseErfc lands on the correctly rounded root.
+pub(crate) fn erf_residual_f64(
+  complement: bool,
+  y: f64,
+  target: f64,
+) -> Option<f64> {
+  use astro_float::RoundingMode;
+  let rm = RoundingMode::ToEven;
+  with_thread_consts(|cc| {
+    let z = bigfloat_from_f64(y, 160);
+    let v = if complement {
+      bigfloat_erfc(&z, 160, rm, cc)
+    } else {
+      bigfloat_erf(&z, 160, rm, cc)
+    };
+    let r = v.sub(&bigfloat_from_f64(target, 160), 160, rm);
+    bigfloat_to_f64_approx(&r)
+  })
+}
+
 /// Compute erfi(x) with arbitrary precision.
 /// erfi(x) = (2/sqrt(pi)) * sum_{n=0}^{inf} x^(2n+1) / (n! * (2n+1))
 /// Unlike erf, the terms do NOT alternate in sign.

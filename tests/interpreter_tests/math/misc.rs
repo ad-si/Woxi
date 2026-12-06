@@ -2785,6 +2785,27 @@ fn arctanh_complex_near_branch_points() {
   }
 }
 
+// InverseErf near 1 converges to the root instead of stopping short
+// (issue #3555), and saturates to Infinity once 1 - |x| < 2^-46, as
+// wolframscript does. All values are wolframscript's.
+#[test]
+fn inverse_erf_near_one() {
+  for (code, expected) in [
+    ("InverseErf[0.99999999]", "4.052237243268763"),
+    ("InverseErf[1 - 1.*^-11]", "4.812924058944833"),
+    ("InverseErf[0.9999999999999]", "5.261483331372676"),
+    ("InverseErf[-0.9999999999999]", "-5.261483331372676"),
+    ("InverseErf[1 - 1.*^-14]", "Infinity"),
+    ("InverseErf[-0.99999999999999]", "-Infinity"),
+    ("InverseErfc[1.*^-13]", "5.261512368864785"),
+    ("InverseErfc[2.^-47]", "5.503122601046913"),
+    ("InverseErfc[1.*^-15]", "5.675846347467647"),
+    ("InverseErf[0.51]", "0.4881220505159588"),
+  ] {
+    assert_eq!(interpret(code).unwrap(), expected, "{code}");
+  }
+}
+
 // A radical over a sum keeps its integer content under evaluation; Simplify
 // takes the square part out unless that raises the complexity, and Solve's
 // quadratic formula takes it out (all wolframscript-verified).

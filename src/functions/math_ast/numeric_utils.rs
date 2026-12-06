@@ -276,38 +276,24 @@ pub fn inverse_erf_f64(x: f64) -> f64 {
   if x >= 1.0 {
     return sign * f64::INFINITY;
   }
+  // Past 1/2, 1 - x is exact and the root is found from the tail erfc,
+  // which keeps its relative accuracy where erf(y) is near 1.
+  if x > 0.5 {
+    return sign * inverse_erfc_tail(1.0 - x);
+  }
 
-  // Initial approximation using rational approximation
-  let mut result = if x <= 0.7 {
-    // Central region: use series around 0
-    let a = x * std::f64::consts::FRAC_PI_2.sqrt();
-    // Approximate: InverseErf(x) ≈ sqrt(pi)/2 * (x + pi/12 * x^3 + ...)
-    let x2 = a * a;
-    a * (1.0 + x2 * (1.0 / 3.0 + x2 * (7.0 / 30.0 + x2 * (127.0 / 630.0))))
-  } else {
-    // Tail region: use asymptotic approximation
-    // InverseErf(x) ≈ sqrt(-ln(1-x^2)) * correction
-    let t = (-((1.0 - x) * (1.0 + x)).ln()).sqrt();
-    // Rational approximation for the tail
-    let p = 0.3275911;
-    t * (1.0 - p * (t - 1.0) / (t + 1.0))
-  };
+  // Central region: series around 0 as the starting point,
+  //   InverseErf(x) ≈ sqrt(pi)/2 * (x + pi/12 * x^3 + ...)
+  let a = x * std::f64::consts::FRAC_PI_2.sqrt();
+  let x2 = a * a;
+  let mut result =
+    a * (1.0 + x2 * (1.0 / 3.0 + x2 * (7.0 / 30.0 + x2 * (127.0 / 630.0))));
 
   // Newton-Raphson refinement: f(y) = erf(y) - x = 0
   // f'(y) = 2/sqrt(pi) * exp(-y^2)
-  // Past x = 1/2 the residual is taken as (1 - x) - erfc(y): 1 - x is exact
-  // there, and erfc(y) keeps its relative accuracy where erf(y) is near 1.
-  let target = sign * x;
-  for _ in 0..10 {
-    let err = if x > 0.5 {
-      (1.0 - x) - erfc_f64(result)
-    } else {
-      erf_f64(result) - x
-    };
+  for _ in 0..50 {
+    let err = erf_f64(result) - x;
     let deriv = 2.0 / std::f64::consts::PI.sqrt() * (-result * result).exp();
-    if deriv.abs() < 1e-300 {
-      break;
-    }
     let correction = err / deriv;
     result -= correction;
     if correction.abs() < 1e-15 * result.abs() {
@@ -315,12 +301,59 @@ pub fn inverse_erf_f64(x: f64) -> f64 {
     }
   }
 
-  if target < 0.0 { -result } else { result }
+  sign * erf_newton_polish(false, result, x)
 }
 
-/// InverseErfc[x] for 0 < x < 2: the root of erfc(y) = x by Newton's
-/// method on erfc itself (accurate for small x), with x > 1 reflected as
-/// -InverseErfc[2 - x], as wolframscript does.
+/// The root of erfc(y) = q for 0 < q < 1/2 (so y > 0.47).
+///
+/// Newton's method on erfc itself converges slowly from a starting point
+/// below the root (each step advances only about 1/(2 y)), so it is applied
+/// to log(erfc(y)) - log(q) instead, which is nearly the quadratic
+/// -y^2 - log(y sqrt(pi)) in the tail and converges quadratically from the
+/// asymptotic starting point. It iterates until the step is negligible.
+fn inverse_erfc_tail(q: f64) -> f64 {
+  let two_over_sqrt_pi = 2.0 / std::f64::consts::PI.sqrt();
+  let log_q = q.ln();
+  // erfc(y) ~ exp(-y^2) / (y sqrt(pi)): y^2 + log(y sqrt(pi)) = -log(q).
+  let l = -log_q;
+  let mut y = (l - 0.5 * (std::f64::consts::PI * l).ln()).max(0.25).sqrt();
+  for _ in 0..100 {
+    let e = erfc_f64(y);
+    if e <= 0.0 || !e.is_finite() {
+      break;
+    }
+    // d/dy log(erfc(y)) = -(2/sqrt(pi)) exp(-y^2) / erfc(y)
+    let deriv = -two_over_sqrt_pi * (-y * y).exp() / e;
+    if deriv == 0.0 || !deriv.is_finite() {
+      break;
+    }
+    let step = (e.ln() - log_q) / deriv;
+    y -= step;
+    if step.abs() <= 1e-16 * y.abs() {
+      break;
+    }
+  }
+  erf_newton_polish(true, y, q)
+}
+
+/// One last Newton step on `erf(y) = target` (`erfc` when `complement`)
+/// with the residual taken at extended precision, which rounds the root
+/// correctly.
+fn erf_newton_polish(complement: bool, y: f64, target: f64) -> f64 {
+  let deriv = 2.0 / std::f64::consts::PI.sqrt() * (-y * y).exp();
+  let deriv = if complement { -deriv } else { deriv };
+  if deriv == 0.0 || !deriv.is_finite() {
+    return y;
+  }
+  match super::numerical::erf_residual_f64(complement, y, target) {
+    Some(r) if (r / deriv).is_finite() => y - r / deriv,
+    _ => y,
+  }
+}
+
+/// InverseErfc[x] for 0 < x < 2, with x > 1 reflected as
+/// -InverseErfc[2 - x], as wolframscript does. For x >= 1/2, 1 - x is exact
+/// and the root comes from the central InverseErf; below, from the tail.
 pub fn inverse_erfc_f64(x: f64) -> f64 {
   if x == 1.0 {
     return 0.0;
@@ -331,23 +364,10 @@ pub fn inverse_erfc_f64(x: f64) -> f64 {
   if x <= 0.0 {
     return f64::INFINITY;
   }
-  let mut y = inverse_erf_f64(1.0 - x);
-  if !y.is_finite() {
-    // erf(y) rounds to 1 here: start from the asymptotic sqrt(-log x).
-    y = (-x.ln()).sqrt();
+  if x >= 0.5 {
+    return inverse_erf_f64(1.0 - x);
   }
-  for _ in 0..20 {
-    let deriv = -2.0 / std::f64::consts::PI.sqrt() * (-y * y).exp();
-    if deriv == 0.0 {
-      break;
-    }
-    let step = (erfc_f64(y) - x) / deriv;
-    y -= step;
-    if step.abs() <= 1e-17 * y.abs().max(1e-300) {
-      break;
-    }
-  }
-  y
+  inverse_erfc_tail(x)
 }
 
 /// Compute the imaginary error function erfi(x) using the Taylor series.
