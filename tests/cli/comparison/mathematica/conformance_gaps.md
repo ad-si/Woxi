@@ -8311,6 +8311,21 @@ blurred data either. Woxi leaves any non-zero scale unevaluated.
 
 ## Import, export, units and system
 
+### Offset temperatures: a subtracted multiple, and longer differences
+
+wolframscript parses `a - 2 b` as `Plus[a, Times[-1, 2, b]]`, so
+`Quantity[60, "DegreesCelsius"] - 2 Quantity[15, "DegreesCelsius"]` subtracts
+`-Quantity[30, "DegreesCelsius"]` and is `Quantity[30,
+"DegreesCelsiusDifference"]`. Woxi evaluates `2 Quantity[15,
+"DegreesCelsius"]` first, which is the absolute temperature in kelvins, and
+gives `Quantity[-5163/10, "DegreesCelsius"]`. (Joining the sign to the product
+before evaluating it changed the numeric `Solve` branch a Demonstration test
+picks, so it is not done.) `(-2) Quantity[…]` works. wolframscript also has
+irregular rules for three or more temperatures with a subtraction
+(`Quantity[60, "DegreesCelsius"] + Quantity[60, "DegreesCelsius"] -
+Quantity[1, "DegreesCelsius"]` is `-Quantity[-6653/10, "DegreesCelsius"]`);
+Woxi leaves such a sum unevaluated.
+
 ### Character encodings: lone surrogates, and strict JSON imports
 
 `ToCharacterCode`, `FromCharacterCode`, `ByteArrayToString`,

@@ -3166,6 +3166,137 @@ fn unit_dimensions_compound_and_quantity() {
   );
 }
 
+mod temperature_arithmetic {
+  use super::*;
+
+  fn input_form(code: &str) -> String {
+    interpret(&format!("InputForm[{code}]")).unwrap()
+  }
+
+  fn q(m: &str, u: &str) -> String {
+    format!("Quantity[{m}, \"{u}\"]")
+  }
+
+  // The difference of two temperatures on an offset scale is a temperature
+  // difference; it used to be an absolute temperature, 273.15 K off once
+  // converted.
+  #[test]
+  fn difference_of_temperatures_is_a_difference() {
+    let c = "DegreesCelsius";
+    let f = "DegreesFahrenheit";
+    assert_eq!(
+      input_form(&format!("{} - {}", q("60", c), q("15", c))),
+      "InputForm[Quantity[45, DegreesCelsiusDifference]]"
+    );
+    assert_eq!(
+      input_form(&format!(
+        "UnitConvert[{} - {}, \"Kelvins\"]",
+        q("60", c),
+        q("15", c)
+      )),
+      "InputForm[Quantity[45, Kelvins]]"
+    );
+    assert_eq!(
+      input_form(&format!("{} - {}", q("60", f), q("15", f))),
+      "InputForm[Quantity[45, DegreesFahrenheitDifference]]"
+    );
+    assert_eq!(
+      input_form(&format!("{} - {}", q("60", c), q("15", f))),
+      "InputForm[Quantity[625/9, DegreesCelsiusDifference]]"
+    );
+    assert_eq!(
+      input_form(&format!("{} - {}", q("1.5", c), q("1", c))),
+      "InputForm[Quantity[0.5, DegreesCelsiusDifference]]"
+    );
+    assert_eq!(
+      input_form(&format!("{} + (-2) {}", q("60", c), q("15", c))),
+      "InputForm[Quantity[30, DegreesCelsiusDifference]]"
+    );
+    assert_eq!(
+      input_form(&format!("{} - {}", q("a", c), q("b", c))),
+      "InputForm[Quantity[a - b, DegreesCelsiusDifference]]"
+    );
+  }
+
+  #[test]
+  fn differences_convert_linearly() {
+    assert_eq!(
+      input_form(&format!(
+        "UnitConvert[{}, \"Kelvins\"]",
+        q("45", "DegreesCelsiusDifference")
+      )),
+      "InputForm[Quantity[45, Kelvins]]"
+    );
+    assert_eq!(
+      input_form(&format!(
+        "UnitConvert[{}, \"DegreesCelsiusDifference\"]",
+        q("9", "DegreesFahrenheitDifference")
+      )),
+      "InputForm[Quantity[5, DegreesCelsiusDifference]]"
+    );
+    assert_eq!(
+      input_form(&format!(
+        "UnitConvert[{}, \"DegreesCelsiusDifference\"]",
+        q("45", "Kelvins")
+      )),
+      "InputForm[Quantity[45, DegreesCelsiusDifference]]"
+    );
+    assert_eq!(
+      input_form(&format!(
+        "{} + {}",
+        q("1", "DegreesCelsiusDifference"),
+        q("1", "DegreesFahrenheitDifference")
+      )),
+      "InputForm[Quantity[14/9, Kelvins]]"
+    );
+  }
+
+  #[test]
+  fn shifting_adding_and_scaling_temperatures() {
+    let c = "DegreesCelsius";
+    // A difference (or kelvins) shifts a temperature on its own scale.
+    assert_eq!(
+      input_form(&format!(
+        "{} + {}",
+        q("60", c),
+        q("15", "DegreesCelsiusDifference")
+      )),
+      "InputForm[Quantity[75, DegreesCelsius]]"
+    );
+    assert_eq!(
+      input_form(&format!("{} - {}", q("60", c), q("15", "Kelvins"))),
+      "InputForm[Quantity[45, DegreesCelsius]]"
+    );
+    assert_eq!(
+      input_form(&format!("{} - {}", q("60", "Kelvins"), q("15", c))),
+      "InputForm[-Quantity[-45, DegreesCelsius]]"
+    );
+    // Two temperatures sum in kelvins.
+    assert_eq!(
+      input_form(&format!("{} + {}", q("60", c), q("15", c))),
+      "InputForm[Quantity[6213/10, Kelvins]]"
+    );
+    // A negated temperature stays negated; a positive multiple is the
+    // absolute temperature scaled.
+    assert_eq!(
+      input_form(&format!("-{}", q("15", c))),
+      "InputForm[-Quantity[15, DegreesCelsius]]"
+    );
+    assert_eq!(
+      input_form(&format!("-2 {}", q("15", c))),
+      "InputForm[-Quantity[30, DegreesCelsius]]"
+    );
+    assert_eq!(
+      input_form(&format!("2 {}", q("45", c))),
+      "InputForm[Quantity[6363/10, Kelvins]]"
+    );
+    assert_eq!(
+      input_form(&format!("{}/{}", q("60", c), q("2", "Seconds"))),
+      "InputForm[Quantity[6663/40, Kelvins/Seconds]]"
+    );
+  }
+}
+
 mod compound_unit_input_form {
   use super::*;
 

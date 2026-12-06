@@ -218,6 +218,16 @@ fn get_unit_info(name: &str) -> Option<UnitInfo> {
       dimensions: dims(&[(Dimension::Temperature, 1)]),
       to_si: (1, 1),
     },
+    // A difference of two temperatures on an offset scale is a plain
+    // multiple of a kelvin.
+    "DegreesCelsiusDifference" => UnitInfo {
+      dimensions: dims(&[(Dimension::Temperature, 1)]),
+      to_si: (1, 1),
+    },
+    "DegreesFahrenheitDifference" => UnitInfo {
+      dimensions: dims(&[(Dimension::Temperature, 1)]),
+      to_si: (5, 9),
+    },
 
     // ── Amount of substance → Moles ──────────────────────────────────
     "Moles" => UnitInfo {
@@ -2476,11 +2486,227 @@ pub fn unit_dimensions_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
 // ─── Arithmetic integration ────────────────────────────────────────────────
 
+/// The offset scale (Celsius, Fahrenheit) of a temperature unit: its zero
+/// is not absolute, so its quantities do not add like other quantities.
+fn affine_temperature_scale(unit: &Expr) -> Option<&'static str> {
+  temperature_scale(unit).filter(|s| *s != "Kelvin")
+}
+
+/// The unit of a difference of two temperatures on `scale`.
+fn temperature_difference_unit(scale: &str) -> &'static str {
+  match scale {
+    "Fahrenheit" => "DegreesFahrenheitDifference",
+    _ => "DegreesCelsiusDifference",
+  }
+}
+
+/// `Times[-1, q]` with a quantity `q`: how a subtracted quantity on an
+/// offset temperature scale stays (see `try_quantity_times`).
+fn negated_quantity(e: &Expr) -> Option<&Expr> {
+  match e {
+    Expr::FunctionCall { name, args }
+      if name == "Times"
+        && args.len() == 2
+        && matches!(args[0], Expr::Integer(-1))
+        && is_quantity(&args[1]).is_some() =>
+    {
+      Some(&args[1])
+    }
+    _ => None,
+  }
+}
+
+/// The magnitude of quantity `q` converted to `unit`, `None` if it does not
+/// convert.
+fn magnitude_in(q: &Expr, unit: &str) -> Option<Expr> {
+  let converted = unit_convert_ast(&[q.clone(), str_expr(unit)]).ok()?;
+  match is_quantity(&converted) {
+    Some((mag, u)) if unit_name(u) == Some(unit) => Some(mag.clone()),
+    _ => None,
+  }
+}
+
+/// Plus of quantities on an offset temperature scale (Celsius,
+/// Fahrenheit), as wolframscript does it: the difference of two such
+/// temperatures is a temperature difference
+/// (`Quantity[60, "DegreesCelsius"] - Quantity[15, "DegreesCelsius"]` is
+/// `Quantity[45, "DegreesCelsiusDifference"]`), a difference (or kelvins)
+/// added to one shifts it on its own scale, and the sum of two of them is
+/// taken in kelvins. `None` when no such temperature is involved.
+fn try_affine_temperature_plus(
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  // (negated, quantity) per summand; anything else is left to the general
+  // path.
+  let mut terms: Vec<(bool, &Expr)> = Vec::with_capacity(args.len());
+  for arg in args {
+    if is_quantity(arg).is_some() {
+      terms.push((false, arg));
+    } else {
+      let q = negated_quantity(arg)?;
+      terms.push((true, q));
+    }
+  }
+  let unit_of = |q: &Expr| is_quantity(q).unwrap().1.clone();
+  let mag_of = |q: &Expr| is_quantity(q).unwrap().0.clone();
+  // Every summand has to be a temperature or a temperature difference.
+  let is_temperature = |q: &Expr| {
+    let u = unit_of(q);
+    temperature_scale(&u).is_some()
+      || decompose_unit_expr(&u)
+        .is_some_and(|i| i.dimensions == dims(&[(Dimension::Temperature, 1)]))
+  };
+  if !terms.iter().all(|(_, q)| is_temperature(q)) {
+    return None;
+  }
+  if !terms
+    .iter()
+    .any(|(_, q)| affine_temperature_scale(&unit_of(q)).is_some())
+  {
+    // Differences in several units sum in kelvins.
+    let first = expr_to_string(&unit_of(terms[0].1));
+    if terms.iter().any(|(neg, _)| *neg)
+      || terms
+        .iter()
+        .all(|(_, q)| expr_to_string(&unit_of(q)) == first)
+    {
+      return None;
+    }
+    let mut kelvins = Vec::with_capacity(terms.len());
+    for (_, q) in &terms {
+      kelvins.push(magnitude_in(q, "Kelvins")?);
+    }
+    return Some(
+      crate::evaluator::evaluate_expr_to_expr(&plus(kelvins))
+        .map(|m| make_quantity(m, str_expr("Kelvins"))),
+    );
+  }
+  let unevaluated_plus = || {
+    let mut sorted_args = args.to_vec();
+    crate::functions::list_helpers_ast::stable_sort_by(
+      &mut sorted_args,
+      crate::functions::list_helpers_ast::sorting::canonical_cmp,
+    );
+    Some(Ok(plus(sorted_args)))
+  };
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e);
+  let signed = |neg: bool, m: Expr| {
+    if neg {
+      times(vec![Expr::Integer(-1), m])
+    } else {
+      m
+    }
+  };
+  // `q` (kelvins or a temperature difference) as a difference on `scale`.
+  let as_difference =
+    |q: &Expr, scale: &str| magnitude_in(q, temperature_difference_unit(scale));
+  let affine = |q: &Expr| affine_temperature_scale(&unit_of(q));
+
+  if let [(neg_a, a), (neg_b, b)] = terms.as_slice() {
+    let (neg_a, neg_b) = (*neg_a, *neg_b);
+    match (affine(a), affine(b)) {
+      // Two temperatures: their sum is taken in kelvins, their difference
+      // is a difference on the scale of the one subtracted from.
+      (Some(_), Some(_)) => {
+        if !neg_a && !neg_b {
+          let ka = magnitude_in(a, "Kelvins")?;
+          let kb = magnitude_in(b, "Kelvins")?;
+          return Some(
+            eval(plus(vec![ka, kb]))
+              .map(|m| make_quantity(m, str_expr("Kelvins"))),
+          );
+        }
+        let (pos, neg) = match (neg_a, neg_b) {
+          (false, true) => (a, b),
+          (true, false) => (b, a),
+          _ => return unevaluated_plus(),
+        };
+        let scale = affine(pos).unwrap();
+        let other = magnitude_in(neg, temp_output_unit(scale))?;
+        return Some(eval(plus(vec![mag_of(pos), signed(true, other)])).map(
+          |m| make_quantity(m, str_expr(temperature_difference_unit(scale))),
+        ));
+      }
+      // A temperature and a difference: the temperature shifted on its own
+      // scale. Subtracting the temperature from the difference is the
+      // negative of the other way round.
+      (Some(scale), None) | (None, Some(scale)) => {
+        let ((neg_t, t), (neg_d, d)) = if affine(a).is_some() {
+          ((neg_a, a), (neg_b, b))
+        } else {
+          ((neg_b, b), (neg_a, a))
+        };
+        let shift = as_difference(d, scale)?;
+        if neg_t && neg_d {
+          return unevaluated_plus();
+        }
+        let shifted = |sign_d: bool| {
+          eval(plus(vec![mag_of(t), signed(sign_d, shift.clone())]))
+            .map(|m| make_quantity(m, unit_of(t)))
+        };
+        return Some(if neg_t {
+          shifted(true).map(|q| times(vec![Expr::Integer(-1), q]))
+        } else {
+          shifted(neg_d)
+        });
+      }
+      (None, None) => return None,
+    }
+  }
+
+  // More summands: a subtracted temperature leaves the sum as it is, as in
+  // wolframscript; otherwise the temperatures of one scale are summed with
+  // the differences, and several scales sum in kelvins.
+  if terms.iter().any(|(neg, q)| *neg && affine(q).is_some()) {
+    return unevaluated_plus();
+  }
+  let mut groups: Vec<(Expr, Vec<Expr>)> = Vec::new();
+  let mut differences: Vec<(bool, &Expr)> = Vec::new();
+  for (neg, q) in &terms {
+    if affine(q).is_some() {
+      let u = unit_of(q);
+      match groups
+        .iter_mut()
+        .find(|(gu, _)| expr_to_string(gu) == expr_to_string(&u))
+      {
+        Some((_, mags)) => mags.push(mag_of(q)),
+        None => groups.push((u, vec![mag_of(q)])),
+      }
+    } else {
+      differences.push((*neg, q));
+    }
+  }
+  if let [(unit, mags)] = groups.as_slice() {
+    let scale = affine_temperature_scale(unit).unwrap();
+    let mut parts = mags.clone();
+    for (neg, d) in &differences {
+      parts.push(signed(*neg, as_difference(d, scale)?));
+    }
+    return Some(eval(plus(parts)).map(|m| make_quantity(m, unit.clone())));
+  }
+  if !differences.is_empty() {
+    return unevaluated_plus();
+  }
+  let mut kelvins = Vec::with_capacity(groups.len());
+  for (unit, mags) in groups {
+    let q = make_quantity(plus(mags), unit);
+    let q = match eval(q) {
+      Ok(q) => q,
+      Err(e) => return Some(Err(e)),
+    };
+    kelvins.push(magnitude_in(&q, "Kelvins")?);
+  }
+  Some(eval(plus(kelvins)).map(|m| make_quantity(m, str_expr("Kelvins"))))
+}
+
 /// Handle Plus when Quantity arguments are present.
 /// Returns Some(result) if handled, None if not applicable.
 pub fn try_quantity_plus(
   args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
+  if let Some(result) = try_affine_temperature_plus(args) {
+    return Some(result);
+  }
   // Check if any argument is a Quantity
   let has_quantity = args.iter().any(|a| is_quantity(a).is_some());
   if !has_quantity {
@@ -2635,6 +2861,69 @@ pub fn try_quantity_times(
     } else {
       scalar_args.push(arg.clone());
     }
+  }
+
+  // A temperature on an offset scale (Celsius, Fahrenheit) is negated as it
+  // is — `-Quantity[15, "DegreesCelsius"]` stays `Times[-1, …]`, so that a
+  // difference of two temperatures can be told from their sum — and is
+  // otherwise scaled or multiplied as the absolute temperature it is, in
+  // kelvins (`2 Quantity[45, "DegreesCelsius"]` is `Quantity[6363/10,
+  // "Kelvins"]`), as in wolframscript.
+  if quantity_args
+    .iter()
+    .any(|(_, u)| affine_temperature_scale(u).is_some())
+  {
+    let scalar = match crate::functions::math_ast::times_ast(&scalar_args) {
+      Ok(s) => s,
+      Err(e) => return Some(Err(e)),
+    };
+    let sign = crate::functions::math_ast::try_eval_to_f64(&scalar)
+      .map(|v| v.partial_cmp(&0.0));
+    if let [(mag, unit)] = quantity_args.as_slice()
+      && matches!(sign, Some(Some(std::cmp::Ordering::Less)))
+    {
+      let neg_one = Expr::Integer(-1);
+      if matches!(scalar, Expr::Integer(-1)) {
+        return Some(Ok(times(vec![
+          neg_one,
+          make_quantity(mag.clone(), unit.clone()),
+        ])));
+      }
+      let scaled = match crate::functions::math_ast::times_ast(&[
+        neg_one.clone(),
+        scalar,
+        mag.clone(),
+      ]) {
+        Ok(m) => m,
+        Err(e) => return Some(Err(e)),
+      };
+      return Some(Ok(times(vec![
+        neg_one,
+        make_quantity(scaled, unit.clone()),
+      ])));
+    }
+    // A symbolic factor keeps the scale (`a Quantity[1, "DegreesCelsius"]`).
+    if quantity_args.len() == 1 && sign.is_none() {
+      let (mag, unit) = &quantity_args[0];
+      let mut all_mags = scalar_args;
+      all_mags.push(mag.clone());
+      return Some(
+        crate::functions::math_ast::times_ast(&all_mags)
+          .map(|m| make_quantity(m, unit.clone())),
+      );
+    }
+    let mut in_kelvins: Vec<Expr> = Vec::with_capacity(args.len());
+    in_kelvins.push(scalar);
+    for (mag, unit) in &quantity_args {
+      let q = make_quantity(mag.clone(), unit.clone());
+      if affine_temperature_scale(unit).is_some() {
+        let k = magnitude_in(&q, "Kelvins")?;
+        in_kelvins.push(make_quantity(k, str_expr("Kelvins")));
+      } else {
+        in_kelvins.push(q);
+      }
+    }
+    return try_quantity_times(&in_kelvins);
   }
 
   if quantity_args.len() == 1 {
