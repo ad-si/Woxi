@@ -2029,9 +2029,9 @@ fn apply_extremum_partial_derivative(
   Some(evaluate_expr_to_expr(&result))
 }
 
-/// `Derivative[n1, …, nk][f][x1, …, xk]` for a symbol `f` defined by a single
-/// `f[p1_, …, pk_] := body` rule: differentiate `body` `n_i` times with
-/// respect to each parameter `p_i`, then substitute the arguments. Returns
+/// `Derivative[n1, …, nk][f][x1, …, xk]` for a symbol `f` defined by a
+/// `f[p1_, …, pk_] := body` rule: its partial derivative (see
+/// `multi_derivative_of_definition`) at the arguments. Returns
 /// `None` (leaving the expression inert) when `f` has no such definition.
 fn try_apply_multi_derivative_of_definition(
   func: &Expr,
@@ -2070,22 +2070,12 @@ fn try_apply_multi_derivative_of_definition(
   if matches!(func_name.as_str(), "Max" | "Min") {
     return apply_extremum_partial_derivative(func_name, &orders, args);
   }
-  let overloads =
-    crate::FUNC_DEFS.with(|m| m.borrow().get(func_name).cloned())?;
-  let (params, _, _, _, _, body) =
-    overloads.iter().find(|(params, conditions, ..)| {
-      params.len() == orders.len()
-        && conditions.iter().all(std::option::Option::is_none)
-    })?;
-  let mut current = body.clone();
-  for (param, &n) in params.iter().zip(&orders) {
-    for _ in 0..n {
-      current =
-        crate::functions::calculus_ast::differentiate_expr(&current, param)
-          .ok()?;
-    }
-  }
-  let bindings: Vec<(&str, &Expr)> = params
+  let (dummies, current) =
+    match multi_derivative_of_definition(func_name, &orders)? {
+      Ok(found) => found,
+      Err(e) => return Some(Err(e)),
+    };
+  let bindings: Vec<(&str, &Expr)> = dummies
     .iter()
     .zip(args.iter())
     .map(|(p, a)| (p.as_str(), a))
@@ -2093,6 +2083,53 @@ fn try_apply_multi_derivative_of_definition(
   Some(evaluate_expr_to_expr(&crate::syntax::substitute_variables(
     &current, &bindings,
   )))
+}
+
+/// The partial derivative `Derivative[n1, …, nk]` of a symbol `f` defined by
+/// a `f[p1_, …, pk_] := body` rule, as an expression in dummy variables
+/// standing for its arguments (returned alongside). What `f` evaluates to at
+/// the dummies is differentiated, not its stored body: a body such as
+/// `With[{k = a}, k t^2]` is a scoping construct whose value (`a t^2`) is
+/// what has a derivative. `None` when `f` has no such definition or the
+/// derivative cannot be taken.
+fn multi_derivative_of_definition(
+  func_name: &str,
+  orders: &[i128],
+) -> Option<Result<(Vec<String>, Expr), InterpreterError>> {
+  if orders.len() < 2 {
+    return None;
+  }
+  let overloads =
+    crate::FUNC_DEFS.with(|m| m.borrow().get(func_name).cloned())?;
+  overloads.iter().find(|(params, conditions, ..)| {
+    params.len() == orders.len()
+      && conditions.iter().all(std::option::Option::is_none)
+  })?;
+  let dummies: Vec<String> = (0..orders.len())
+    .map(|i| format!("__derivative_var_{i}__"))
+    .collect();
+  let at_dummies = Expr::FunctionCall {
+    name: func_name.to_string(),
+    args: dummies
+      .iter()
+      .map(|d| Expr::Identifier(d.clone()))
+      .collect(),
+  };
+  let mut current = match evaluate_expr_to_expr(&at_dummies) {
+    Ok(value) => value,
+    Err(e) => return Some(Err(e)),
+  };
+  if matches!(&current, Expr::FunctionCall { name, .. } if name == func_name) {
+    return None;
+  }
+  for (dummy, &n) in dummies.iter().zip(orders) {
+    for _ in 0..n {
+      current =
+        crate::functions::calculus_ast::differentiate_expr(&current, dummy)
+          .ok()?;
+    }
+  }
+  Some(Ok((dummies, current)))
 }
 
 pub fn apply_curried_call(
@@ -3892,6 +3929,33 @@ pub fn apply_curried_call(
               .collect(),
           ));
           return Ok(call("InterpolatingFunction", new_args));
+        }
+        // `Derivative[n1, …, nk][f]` of a defined `f` is the pure function
+        // of the derivative: `2*#1*#2 &` for `f[a_, t_] := a t^2`.
+        if let [Expr::Identifier(func_name)] = args
+          && let Some(orders) = func_args
+            .iter()
+            .map(|o| match o {
+              Expr::Integer(n) if *n >= 0 => Some(*n),
+              _ => None,
+            })
+            .collect::<Option<Vec<i128>>>()
+          && let Some(derivative) =
+            multi_derivative_of_definition(func_name, &orders)
+        {
+          let (dummies, body) = derivative?;
+          let slots: Vec<Expr> =
+            (1..=dummies.len()).map(Expr::Slot).collect();
+          let bindings: Vec<(&str, &Expr)> = dummies
+            .iter()
+            .map(String::as_str)
+            .zip(slots.iter())
+            .collect();
+          return Ok(Expr::Function {
+            body: Box::new(crate::syntax::substitute_variables(
+              &body, &bindings,
+            )),
+          });
         }
         // Multi-index derivative: Derivative[n1, n2, ...][f] — keep as
         // CurriedCall since the flattened form is ambiguous with

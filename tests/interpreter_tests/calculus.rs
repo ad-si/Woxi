@@ -2797,6 +2797,45 @@ mod derivative_prime_notation {
     );
   }
 
+  /// The definition's value is differentiated, not its stored body: a
+  /// `With` or `Module` body used to be differentiated as a function of its
+  /// two arguments (`Derivative[{0}, 1][With][…]`).
+  #[test]
+  fn derivative_multi_index_of_scoped_definition() {
+    assert_eq!(
+      interpret(
+        "f[a_, t_] := With[{k = a}, k t^2]; \
+         {Derivative[0, 1][f][a, t], Derivative[1, 0][f][a, t]}"
+      )
+      .unwrap(),
+      "{2*a*t, t^2}"
+    );
+    assert_eq!(
+      interpret(
+        "f[a_, t_] := Module[{k = a}, k t^2]; Derivative[0, 1][f][a, t]"
+      )
+      .unwrap(),
+      "2*a*t"
+    );
+  }
+
+  /// `Derivative[n1, n2][f]` of a defined `f` is a pure function.
+  #[test]
+  fn derivative_multi_index_of_defined_function_is_pure_function() {
+    assert_eq!(
+      interpret(
+        "f[a_, t_] := With[{k = a}, k t^2]; \
+         ToString[{Derivative[0, 1][f], Derivative[1, 1][f]}, InputForm]"
+      )
+      .unwrap(),
+      "{2*#1*#2 & , 2*#2 & }"
+    );
+    assert_eq!(
+      interpret("Derivative[0, 1][undefinedFn]").unwrap(),
+      "Derivative[0, 1][undefinedFn]"
+    );
+  }
+
   #[test]
   fn derivative_multi_index_inputform() {
     // InputForm[Derivative[1, 0][f][x]] stays wrapped (matches wolframscript).
