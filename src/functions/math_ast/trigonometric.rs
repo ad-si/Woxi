@@ -2526,6 +2526,19 @@ pub fn cot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
 const MACHINE_PRECISION: f64 = 15.954589770191003;
 
+/// `General::munfl` for a machine computation `expr` whose result fell
+/// below `$MinMachineNumber`.
+pub(crate) fn emit_machine_underflow(expr: &Expr) {
+  if crate::machine_underflow_is_silent() {
+    return;
+  }
+  crate::emit_message(&format!(
+    "General::munfl: {} is too small to represent as a normalized machine \
+     number; precision may be lost.",
+    expr_to_string(expr)
+  ));
+}
+
 pub fn exp_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
     return Err(InterpreterError::EvaluationError(
@@ -2552,6 +2565,7 @@ pub fn exp_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // downstream formulas like 1/(1+Exp[x]) — common in logistic
       // models — still collapse to 0 instead of breaking on Overflow[].
       if *f <= -1.0e15 {
+        emit_machine_underflow(&call1("Exp", args[0].clone()));
         return Ok(Expr::Real(0.0));
       }
       if f.abs() >= 1.0e15 {
@@ -2570,6 +2584,11 @@ pub fn exp_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           super::numerical::bigfloat_exp(&format!("{f}"), MACHINE_PRECISION)
       {
         return result;
+      }
+      // Below the normalized machine range the result keeps the machine
+      // value (a subnormal or 0.), with wolframscript's General::munfl.
+      if r.abs() < f64::MIN_POSITIVE {
+        emit_machine_underflow(&call1("Exp", args[0].clone()));
       }
       Ok(Expr::Real(r))
     }
@@ -4871,7 +4890,12 @@ pub fn sinh_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   match &args[0] {
     Expr::Integer(0) => return Ok(Expr::Integer(0)),
-    Expr::Real(f) => return Ok(Expr::Real(f.sinh())),
+    Expr::Real(f) => {
+      if let Some(r) = hyperbolic_machine_overflow(*f, true) {
+        return r;
+      }
+      return Ok(Expr::Real(f.sinh()));
+    }
     _ => {}
   }
   // Complex float: sinh(a+bi) = sinh(a)*cos(b) + i*cosh(a)*sin(b)
@@ -4892,6 +4916,33 @@ pub fn sinh_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(negate_expr(inner));
   }
   Ok(unevaluated("Sinh", args))
+}
+
+/// `Sinh[x]` (`odd`) or `Cosh[x]` of a machine real past the machine
+/// range: `±Exp[Abs[x]]/2`, an arbitrary-precision number like the `Exp` it
+/// is (`Cosh[750.]` is `2.6292…*^325`), instead of `Infinity`.
+fn hyperbolic_machine_overflow(
+  x: f64,
+  odd: bool,
+) -> Option<Result<Expr, InterpreterError>> {
+  if x.cosh().is_finite() {
+    return None;
+  }
+  let half_exp = match exp_ast(&[Expr::Real(x.abs())]) {
+    Ok(e @ Expr::BigFloat(..)) => e,
+    _ => return None,
+  };
+  let sign = if odd && x < 0.0 { -1 } else { 1 };
+  Some(crate::evaluator::evaluate_function_call_ast(
+    "Times",
+    &[
+      Expr::FunctionCall {
+        name: "Rational".to_string(),
+        args: vec![Expr::Integer(sign), Expr::Integer(2)].into(),
+      },
+      half_exp,
+    ],
+  ))
 }
 
 /// Cosh[x] - Hyperbolic cosine
@@ -4934,7 +4985,12 @@ pub fn cosh_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   match &args[0] {
     Expr::Integer(0) => return Ok(Expr::Integer(1)),
-    Expr::Real(f) => return Ok(Expr::Real(f.cosh())),
+    Expr::Real(f) => {
+      if let Some(r) = hyperbolic_machine_overflow(*f, false) {
+        return r;
+      }
+      return Ok(Expr::Real(f.cosh()));
+    }
     _ => {}
   }
   // Complex float: cosh(a+bi) = cosh(a)*cos(b) + i*sinh(a)*sin(b)

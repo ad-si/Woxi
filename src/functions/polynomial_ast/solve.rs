@@ -15798,6 +15798,8 @@ fn find_root_parse_max_iterations(opts: &[Expr]) -> Result<Option<usize>, ()> {
 /// `expr` can be an expression (finds where it equals 0) or an equation `lhs == rhs`.
 /// Returns `{var -> root_value}`.
 pub fn find_root_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // Machine underflow in the evaluated function is silent here.
+  let _silent_underflow = crate::SilentMachineUnderflow::new();
   if args.len() < 2 {
     return Err(InterpreterError::EvaluationError(
       "FindRoot expects at least 2 arguments".into(),
@@ -22912,6 +22914,8 @@ pub fn find_minimum_ast(
   args: &[Expr],
   maximize: bool,
 ) -> Result<Expr, InterpreterError> {
+  // Machine underflow in the evaluated function is silent here.
+  let _silent_underflow = crate::SilentMachineUnderflow::new();
   // A search that ran into a non-number reports it as Indeterminate, never
   // as a machine NaN (which no comparison can order).
   fn nan_free(e: &Expr) -> Expr {
@@ -24782,6 +24786,8 @@ pub fn nminimize_ast(
   args: &[Expr],
   maximize: bool,
 ) -> Result<Expr, InterpreterError> {
+  // Machine underflow in the evaluated function is silent here.
+  let _silent_underflow = crate::SilentMachineUnderflow::new();
   let func_name = if maximize { "NMaximize" } else { "NMinimize" };
   // A vector equality constraint `{a1, a2} == {b1, b2}` stands for the
   // element-wise equations, the way Solve threads it.

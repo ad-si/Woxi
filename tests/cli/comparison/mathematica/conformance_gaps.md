@@ -1383,22 +1383,39 @@ tracking through the Gamma-ratio path starting from a machine-real argument.
 
 ### Machine floats overflow where wolframscript promotes to arbitrary precision
 
-Overflow of `Exp[x.]`, `a.^b`, products, quotients and sums of machine reals
-is promoted to an arbitrary-precision number (up to a decimal exponent of
-6*10^8), but not everywhere:
+Overflow of `Exp[x.]`, `Sinh[x.]`, `Cosh[x.]`, `a.^b`, products, quotients
+and sums of machine reals is promoted to an arbitrary-precision number (up
+to a decimal exponent of 6*10^8), and underflow of `Exp`, `Power`, products
+and quotients keeps the machine value with `General::munfl`. `N` evaluates
+an expression whose machine value left the range part by part, as
+wolframscript does (`N[Exp[750]/(Exp[750] + Exp[747])]` is
+`0.952574…` with precision 12.78). What still differs:
 
 ```sh
-wolframscript -code 'Exp[-1000.]'      # General::munfl: Exp[-1000.] is too small to represent as a normalized machine number; precision may be lost.
-                                       # 0.
-woxi eval 'Exp[-1000.]'                # 0.  (no General::munfl)
-
+wolframscript -code 'Exp[750.]'    # 5.258494541454804166807735549286840061`13.079528506799305*^325
+woxi eval 'Exp[750.]'              # 5.25849454145480416680773554928684006`13.079528506799303*^325
+wolframscript -code 'Cosh[750.]'   # 2.62924727072740208340386777464342003`13.07952850679927*^325
+woxi eval 'Cosh[750.]'             # 2.62924727072740208340386777464342003`13.079528506799303*^325
+wolframscript -code 'Gamma[200.]'  # 3.9432893368236124876884369`13.021136058032472*^372
+woxi eval 'Gamma[200.]'            # ComplexInfinity
 ```
 
-Machine underflow collapses to `0.` without `General::munfl` —
-wolframscript's own numeric routines do not emit it either, but a top-level
-`Exp[-1000.]` or `0.5^2000.` does. Functions other than `Exp` and `Power`
-(`Cosh`, `Sinh`, `Gamma`, …) still return `Infinity` past the machine range
-(`Cosh[1000.]`), where wolframscript gives a number.
+- The precision of a promoted `Exp[x.]` is `$MachinePrecision - Log10[x]`.
+  wolframscript's last digit differs by an ulp or two for some `x` (710,
+  750, 1000) and matches for others (5000, 30000, 10^9); no closed form of
+  the machine precision constants reproduces all of them. Its guard digits
+  differ too: Woxi's `Exp[750.]` is correctly rounded (`…8400603…`),
+  wolframscript's ends in `…840061`, and the ratio above ends in `…79861`
+  against wolframscript's `…79867`.
+- The message of an underflowing product names the two factors whose
+  left-folded product first underflowed; with a symbolic factor
+  (`1.*^-300*1.*^-30 x`) wolframscript names them in the other order.
+- `N[Exp[-800]/(Exp[-800] + 2 Exp[-801])]` is `Indeterminate` in both, but
+  wolframscript issues the `General::munfl` and `Power::infy` messages in a
+  different order, with a second `Power::infy` for `0.^-1.`.
+- `Gamma`, `Factorial` and the other special functions still return
+  `Infinity`/`ComplexInfinity` past the machine range, where wolframscript
+  gives a number.
 
 The arbitrary-precision type has a 32-bit binary exponent, so numbers end
 near 10^646456993 where wolframscript's `$MaxNumber` is near

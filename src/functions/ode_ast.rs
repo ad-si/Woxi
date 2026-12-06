@@ -1419,6 +1419,8 @@ pub fn ndsolve_ast_with_head(
   args: &[Expr],
   head: &str,
 ) -> Result<Expr, InterpreterError> {
+  // Machine underflow in the evaluated function is silent here.
+  let _silent_underflow = crate::SilentMachineUnderflow::new();
   // Options may come wrapped in a list (`NDSolve[eqns, u, {t, 0, 1},
   // {MaxSteps -> 100}]`, or a symbol holding one); splice such a list into
   // the trailing options so it is not taken for a fourth (PDE) domain.

@@ -235,6 +235,39 @@ fn n_held_numbers(expr: &Expr) -> Expr {
   crate::syntax::map_children(expr, &n_held_numbers)
 }
 
+/// Can `N` take the machine value `v` of a whole expression as is? Only a
+/// finite value inside the normalized machine range: a zero, subnormal or
+/// infinite value may come from a part that underflowed or overflowed,
+/// which wolframscript evaluates part by part instead (an overflowing part
+/// carries on as an arbitrary-precision number, an underflowing one issues
+/// `General::munfl`), so `N[E^750/(E^750 + E^747)]` is `0.952574…`.
+fn is_normal_machine(v: f64) -> bool {
+  v.is_finite() && v.abs() >= f64::MIN_POSITIVE
+}
+
+/// `N[E^x]` for an `x` with a real numeric value is `Exp[N[x]]`, so the
+/// result leaves the machine range the way `Exp` of a machine number does:
+/// `N[E^750]` has the precision of `Exp[750.]` and `N[E^-800]` underflows
+/// with `General::munfl`. `None` for any other power.
+fn n_exp_of_real(
+  is_power: bool,
+  base: Option<&Expr>,
+  exponent: Option<&Expr>,
+) -> Option<Result<Expr, InterpreterError>> {
+  let (true, Some(base), Some(exponent)) = (is_power, base, exponent) else {
+    return None;
+  };
+  if !matches!(base, Expr::Constant(e) | Expr::Identifier(e) if e == "E") {
+    return None;
+  }
+  let x = match n_eval(exponent) {
+    Ok(x @ (Expr::Real(_) | Expr::BigFloat(..))) => x,
+    Ok(_) => return None,
+    Err(e) => return Some(Err(e)),
+  };
+  Some(crate::evaluator::evaluate_function_call_ast("Exp", &[x]))
+}
+
 fn n_eval_machine(expr: &Expr) -> Result<Expr, InterpreterError> {
   match expr {
     Expr::Integer(n) => Ok(Expr::Real(*n as f64)),
@@ -269,8 +302,12 @@ fn n_eval_machine(expr: &Expr) -> Result<Expr, InterpreterError> {
         return n_eval(&value);
       }
       // First try to evaluate the whole expression to a number
-      if let Some(v) = try_eval_to_f64(expr).filter(|v| !v.is_nan()) {
+      if let Some(v) = try_eval_to_f64(expr).filter(|v| is_normal_machine(*v)) {
         return Ok(Expr::Real(v));
+      }
+      if let Some(r) = n_exp_of_real(name == "Power", args.first(), args.get(1))
+      {
+        return r;
       }
       // N[Integrate[expr, {var, a, b}]] — when symbolic Integrate
       // didn't simplify (e.g. Abs[Sin[phi]]), fall back to NIntegrate.
@@ -405,8 +442,15 @@ fn n_eval_machine(expr: &Expr) -> Result<Expr, InterpreterError> {
       }
     }
     Expr::BinaryOp { op, left, right } => {
-      if let Some(v) = try_eval_to_f64(expr).filter(|v| !v.is_nan()) {
+      if let Some(v) = try_eval_to_f64(expr).filter(|v| is_normal_machine(*v)) {
         return Ok(Expr::Real(v));
+      }
+      if let Some(r) = n_exp_of_real(
+        *op == BinaryOperator::Power,
+        Some(left.as_ref()),
+        Some(right.as_ref()),
+      ) {
+        return r;
       }
       let new_right = if keeps_exact_exponent(*op, right) {
         (**right).clone()
@@ -486,7 +530,7 @@ fn n_eval_machine(expr: &Expr) -> Result<Expr, InterpreterError> {
       op: UnaryOperator::Minus,
       operand,
     } => {
-      if let Some(v) = try_eval_to_f64(expr).filter(|v| !v.is_nan()) {
+      if let Some(v) = try_eval_to_f64(expr).filter(|v| is_normal_machine(*v)) {
         return Ok(Expr::Real(v));
       }
       crate::evaluator::evaluate_function_call_ast(
@@ -7060,6 +7104,8 @@ fn unit_step_iteration(args: &[Expr]) -> Option<Vec<Expr>> {
 }
 
 pub fn nsum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // Machine underflow in the evaluated function is silent here.
+  let _silent_underflow = crate::SilentMachineUnderflow::new();
   if args.len() < 2 {
     return Ok(unevaluated("NSum", args));
   }
@@ -7271,6 +7317,8 @@ pub fn nsum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
 /// NProduct[f, {i, imin, imax}] - Numerical product
 pub fn nproduct_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // Machine underflow in the evaluated function is silent here.
+  let _silent_underflow = crate::SilentMachineUnderflow::new();
   if args.len() < 2 {
     return Ok(unevaluated("NProduct", args));
   }

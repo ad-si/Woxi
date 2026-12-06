@@ -1091,6 +1091,36 @@ pub fn pop_quiet() {
   }
 }
 
+thread_local! {
+  static SILENT_MACHINE_UNDERFLOW: std::cell::Cell<u32> =
+    const { std::cell::Cell::new(0) };
+}
+
+/// While alive, a machine result below `$MinMachineNumber` does not report
+/// `General::munfl`. wolframscript's numerical routines (`FindRoot`,
+/// `NIntegrate`, `NDSolve`, …) evaluate their functions with machine
+/// arithmetic that underflows silently, while the same arithmetic at the
+/// top level reports it.
+pub(crate) struct SilentMachineUnderflow;
+
+impl SilentMachineUnderflow {
+  pub(crate) fn new() -> Self {
+    SILENT_MACHINE_UNDERFLOW.with(|c| c.set(c.get() + 1));
+    SilentMachineUnderflow
+  }
+}
+
+impl Drop for SilentMachineUnderflow {
+  fn drop(&mut self) {
+    SILENT_MACHINE_UNDERFLOW.with(|c| c.set(c.get().saturating_sub(1)));
+  }
+}
+
+/// Is a [`SilentMachineUnderflow`] guard alive?
+pub(crate) fn machine_underflow_is_silent() -> bool {
+  SILENT_MACHINE_UNDERFLOW.with(|c| c.get() > 0)
+}
+
 /// Run `probe` with every message it emits discarded, as if wrapped in
 /// `Quiet[…]`. For internal, speculative evaluations whose complaints are
 /// bookkeeping no front end should show (a solver probing a candidate, a

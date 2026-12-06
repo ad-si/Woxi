@@ -11280,7 +11280,46 @@ pub fn times_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       _ => p,
     });
   }
+  if let Expr::Real(r) = product
+    && r.abs() < f64::MIN_POSITIVE
+  {
+    warn_machine_product_underflow(args);
+  }
   Ok(flip_unit_negative_rational_product(product))
+}
+
+/// `General::munfl` for a product of nonzero machine numbers that falls
+/// below `$MinMachineNumber` (`1.*^-200 * 1.*^-200` is `0.`). The product is
+/// folded from the left, and the message names the two factors whose
+/// product first left the normalized range, as in wolframscript:
+/// `2 * 1.*^-300 * 1.*^-30` reports `2.*^-300*1.*^-30`.
+fn warn_machine_product_underflow(args: &[Expr]) {
+  if !args.iter().any(|a| matches!(a, Expr::Real(_))) {
+    return;
+  }
+  // Only the numeric factors multiply out (`1.*^-300*1.*^-30 x` is `0.`).
+  let values: Vec<f64> = args
+    .iter()
+    .filter_map(|a| match a {
+      Expr::Real(r) => Some(*r),
+      other => expr_to_coeff(other).and_then(|_| try_eval_to_f64(other)),
+    })
+    .collect();
+  if values.len() < 2 || values.iter().any(|v| *v == 0.0 || !v.is_finite()) {
+    return;
+  }
+  let mut acc = values[0];
+  for &v in &values[1..] {
+    let next = acc * v;
+    if next.abs() < f64::MIN_POSITIVE {
+      super::trigonometric::emit_machine_underflow(&Expr::FunctionCall {
+        name: "Times".to_string(),
+        args: vec![Expr::Real(acc), Expr::Real(v)].into(),
+      });
+      return;
+    }
+    acc = next;
+  }
 }
 
 /// A complex number among other numeric factors of a symbolic product folds
@@ -14376,11 +14415,13 @@ pub fn divide_two(a: &Expr, b: &Expr) -> Result<Expr, InterpreterError> {
   }
 
   // A quotient of machine reals past the machine range multiplies by the
-  // reciprocal instead, whose product promotes to arbitrary precision.
+  // reciprocal instead, whose product promotes to arbitrary precision (or,
+  // below the range, reports General::munfl).
   if let (Expr::Real(x), Expr::Real(y)) = (a, b)
     && *y != 0.0
     && x.is_finite()
-    && (x / y).is_infinite()
+    && ((x / y).is_infinite()
+      || (*x != 0.0 && (x / y).abs() < f64::MIN_POSITIVE))
   {
     let reciprocal = power_two(b, &Expr::Integer(-1))?;
     if matches!(reciprocal, Expr::Real(r) if r.is_finite()) {
@@ -17109,6 +17150,16 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
           )
       {
         return promoted;
+      }
+      if result.abs() < f64::MIN_POSITIVE
+        && a != 0.0
+        && a.is_finite()
+        && b.is_finite()
+      {
+        super::trigonometric::emit_machine_underflow(&Expr::FunctionCall {
+          name: "Power".to_string(),
+          args: vec![base.clone(), exp.clone()].into(),
+        });
       }
       Ok(Expr::Real(result))
     } else {

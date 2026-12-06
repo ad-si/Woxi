@@ -21172,6 +21172,8 @@ pub fn gauss_rule_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 }
 
 pub fn nintegrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // Machine underflow in the evaluated function is silent here.
+  let _silent_underflow = crate::SilentMachineUnderflow::new();
   with_nintegrate_budget(|| nintegrate_ast_impl(args))
 }
 

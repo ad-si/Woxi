@@ -3316,6 +3316,80 @@ mod infinity_arithmetic {
     );
   }
 
+  fn assert_munfl(input: &str, expected: &str, culprit: &str) {
+    let result = woxi::interpret_with_stdout(input).unwrap();
+    assert_eq!(result.result, expected, "{input}");
+    let message = format!(
+      "General::munfl: {culprit} is too small to represent as a normalized \
+       machine number; precision may be lost."
+    );
+    assert!(
+      result.warnings.iter().any(|w| w.contains(&message)),
+      "{input}: expected {message:?}, got {:?}",
+      result.warnings
+    );
+  }
+
+  // A machine result below `$MinMachineNumber` keeps the machine value (a
+  // subnormal or 0.) and reports General::munfl.
+  #[test]
+  fn machine_underflow_reports_munfl() {
+    assert_munfl("Exp[-800.]", "0.", "Exp[-800.]");
+    assert_munfl("Exp[-745.]", "5.*^-324", "Exp[-745.]");
+    assert_munfl("1.*^-200*1.*^-200", "0.", "1.*^-200*1.*^-200");
+    assert_munfl("1.*^-300*1.*^-10", "1.*^-310", "1.*^-300*1.*^-10");
+    assert_munfl("1.*^-300/1.*^10", "1.*^-310", "1.*^-300*1.*^-10");
+    // The product is folded from the left: the message names the two
+    // factors whose product first left the normalized range.
+    assert_munfl("2*1.*^-300*1.*^-30", "0.", "2.*^-300*1.*^-30");
+    assert_munfl("1.*^-200*1.*^-200*x", "0.", "1.*^-200*1.*^-200");
+    assert_munfl("0.5^2000.", "0.", "0.5^2000.");
+    assert_munfl("2.^-1023", "1.1125369292536007*^-308", "2.^(-1023)");
+    assert_munfl("N[Pi^-1000]", "0.", "3.141592653589793^(-1000)");
+    let quiet = woxi::interpret_with_stdout("0.*1.*^-300").unwrap();
+    assert_eq!(quiet.result, "0.");
+    assert!(quiet.warnings.is_empty(), "{:?}", quiet.warnings);
+  }
+
+  // N evaluates an expression whose machine value underflowed or overflowed
+  // part by part, so overflowing parts carry on as arbitrary-precision
+  // numbers and underflowing ones report General::munfl.
+  #[test]
+  fn n_of_parts_outside_the_machine_range() {
+    assert_munfl("N[Exp[-800]]", "0.", "Exp[-800.]");
+    assert_munfl("N[E^-750]", "0.", "Exp[-750.]");
+    assert_munfl("N[Cosh[750]/Exp[750]]", "0.", "Exp[-750.]");
+    assert_eq!(
+      interpret("N[Exp[750]]").unwrap(),
+      "5.25849454145480416680773554928684006`13.079528506799303*^325"
+    );
+    assert_eq!(
+      interpret("N[Exp[750]/(Exp[750] + Exp[747])] // N").unwrap(),
+      "0.9525741268224333"
+    );
+    assert_eq!(
+      interpret("Precision[N[Exp[750]/(Exp[750] + Exp[747])]] < 13").unwrap(),
+      "True"
+    );
+    assert_eq!(interpret("N[E^x]").unwrap(), "2.718281828459045^x");
+    assert_eq!(interpret("N[Sin[Pi/7] - Sin[Pi/7]]").unwrap(), "0.");
+  }
+
+  // Sinh and Cosh of a machine real past the machine range are
+  // arbitrary-precision numbers, like the Exp they amount to.
+  #[test]
+  fn hyperbolic_machine_overflow_promotes() {
+    assert_eq!(
+      interpret("Cosh[750.]").unwrap(),
+      "2.62924727072740208340386777464342003`13.079528506799303*^325"
+    );
+    assert_eq!(
+      interpret("Sinh[-750.]").unwrap(),
+      "-2.62924727072740208340386777464342003`13.079528506799303*^325"
+    );
+    assert_eq!(interpret("Cosh[700.]").unwrap(), "5.0711602736750225*^303");
+  }
+
   // A machine result far past the machine range is still a number: it is
   // stored with its exponent instead of every decimal digit, so it stays
   // cheap however large the exponent is.
