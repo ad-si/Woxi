@@ -2424,6 +2424,25 @@ function main() {
     "Solve[N[Table[BernoulliB[n, z], {n, 3, 3}] == 0]]",
     "Solve[N[BernoulliB[3, z]] == 0, z]",
     "NSolve[x^2 == 2]",
+    // Wilkinson's polynomial: wolframscript's machine root finder loses up
+    // to half the digits (10.001339216032882 for the root 10); Woxi refines
+    // the roots in arbitrary precision. See "`NSolve` of an ill-conditioned
+    // exact polynomial is accurate in Woxi" in conformance_gaps.md.
+    "Sort[x /. NSolve[Expand[Product[x - k, {k, 1, 20}]] == 0, x]]",
+    // Machine overflow promoted to arbitrary precision: the value agrees,
+    // but wolframscript's precision is off by an ulp or two from
+    // $MachinePrecision - Log10[x] (Cosh/Sinh more, through its own bignum
+    // error propagation) and it prints one more guard digit. See "Machine
+    // floats overflow where wolframscript promotes to arbitrary precision"
+    // in conformance_gaps.md.
+    "N[Exp[750]]",
+    "Cosh[750.]",
+    "Sinh[-750.]",
+    // WL writes the rise G[t] - G[2] of a step primitive in a simplified
+    // form no tested rule (Simplify, Together, content factoring, the
+    // definite integral) reproduces for every case. See "The rise of a step
+    // primitive is not simplified like WL's" in conformance_gaps.md.
+    "DSolve[y'[t] == -3 y[t] + 2 UnitStep[t - 2], y[t], t]",
     // Sharpen: last-ULP differences in the unsharp-mask convolution
     // (1.7058721780776978 vs 1.7058720588684082).
     "ImageData[Sharpen[Image[{{1., 0., 0., 0., 0., 0.}}], 10]]",
