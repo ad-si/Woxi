@@ -20958,6 +20958,277 @@ fn nintegrate_ilim(args: &[Expr]) -> Expr {
   call("NIntegrate", args.to_vec())
 }
 
+/// Heads that make an integrand change shape inside the region (a
+/// condition, a step or kink function): the nested NIntegrate scans for
+/// breakpoints when one occurs, and the cubature fast path stays away.
+const NINTEGRATE_KINK_HEADS: &[&str] = &[
+  "Boole",
+  "UnitStep",
+  "HeavisideTheta",
+  "Piecewise",
+  "If",
+  "Which",
+  "Abs",
+  "Min",
+  "Max",
+  "Floor",
+  "Ceiling",
+  "Round",
+  "Sign",
+  "Clip",
+  "Mod",
+  "RealAbs",
+  "UnitBox",
+  "UnitTriangle",
+  "Greater",
+  "Less",
+  "GreaterEqual",
+  "LessEqual",
+];
+
+/// Globally adaptive Genz–Malik cubature (degree-7 rule with an embedded
+/// degree-5 error estimate, A. C. Genz and A. A. Malik, J. Comput. Appl.
+/// Math. 6 (1980)) of `f` over the box `[lo, hi]` in 2 ≤ n ≤ 15 dimensions:
+/// the region with the largest error estimate is halved along the axis of
+/// largest fourth difference until the total error meets
+/// `max(abs_tol, rel_tol |I|)`. Returns the integral, its error estimate
+/// and whether the goal was met before the evaluation budget ran out;
+/// `None` when an integrand value is not a finite number.
+fn genz_malik_cubature(
+  f: &dyn Fn(&[f64]) -> f64,
+  lo: &[f64],
+  hi: &[f64],
+  rel_tol: f64,
+  abs_tol: f64,
+  max_evals: usize,
+) -> Option<(f64, f64, bool)> {
+  let n = lo.len();
+  if !(2..=15).contains(&n) {
+    return None;
+  }
+  let nf = n as f64;
+  let l2 = (9.0_f64 / 70.0).sqrt();
+  let l3 = (9.0_f64 / 10.0).sqrt();
+  let l4 = l3;
+  let l5 = (9.0_f64 / 19.0).sqrt();
+  let w1 = (12824.0 - 9120.0 * nf + 400.0 * nf * nf) / 19683.0;
+  let w2 = 980.0 / 6561.0;
+  let w3 = (1820.0 - 400.0 * nf) / 19683.0;
+  let w4 = 200.0 / 19683.0;
+  let w5 = 6859.0 / 19683.0 / 2f64.powi(n as i32);
+  let e1 = (729.0 - 950.0 * nf + 50.0 * nf * nf) / 729.0;
+  let e2 = 245.0 / 486.0;
+  let e3 = (265.0 - 100.0 * nf) / 1458.0;
+  let e4 = 25.0 / 729.0;
+  let ratio = (l2 * l2) / (l3 * l3);
+  let evals = std::cell::Cell::new(0usize);
+  // (integral, error, split axis) of the box with centre `c`, half-widths `h`.
+  let rule = |c: &[f64], h: &[f64]| -> Option<(f64, f64, usize)> {
+    let vol: f64 = h.iter().map(|v| 2.0 * v).product();
+    let mut x = c.to_vec();
+    let eval = |x: &[f64]| -> Option<f64> {
+      evals.set(evals.get() + 1);
+      let v = f(x);
+      v.is_finite().then_some(v)
+    };
+    let fc = eval(&x)?;
+    let (mut s2, mut s3, mut s4, mut s5) = (0.0, 0.0, 0.0, 0.0);
+    let mut best = (0usize, -1.0_f64);
+    for i in 0..n {
+      x[i] = c[i] - l2 * h[i];
+      let a = eval(&x)?;
+      x[i] = c[i] + l2 * h[i];
+      let b = eval(&x)?;
+      x[i] = c[i] - l3 * h[i];
+      let p = eval(&x)?;
+      x[i] = c[i] + l3 * h[i];
+      let q = eval(&x)?;
+      x[i] = c[i];
+      s2 += a + b;
+      s3 += p + q;
+      let diff = (a + b - 2.0 * fc - ratio * (p + q - 2.0 * fc)).abs();
+      if diff > best.1 {
+        best = (i, diff);
+      }
+    }
+    for i in 0..n {
+      for j in (i + 1)..n {
+        for (si, sj) in [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)] {
+          x[i] = c[i] + si * l4 * h[i];
+          x[j] = c[j] + sj * l4 * h[j];
+          s4 += eval(&x)?;
+        }
+        x[i] = c[i];
+        x[j] = c[j];
+      }
+    }
+    for mask in 0..(1usize << n) {
+      for (k, xk) in x.iter_mut().enumerate() {
+        let sign = if mask >> k & 1 == 1 { 1.0 } else { -1.0 };
+        *xk = c[k] + sign * l5 * h[k];
+      }
+      s5 += eval(&x)?;
+    }
+    let i7 = vol * (w1 * fc + w2 * s2 + w3 * s3 + w4 * s4 + w5 * s5);
+    let i5 = vol * (e1 * fc + e2 * s2 + e3 * s3 + e4 * s4);
+    Some((i7, (i7 - i5).abs(), best.0))
+  };
+  struct Region {
+    c: Vec<f64>,
+    h: Vec<f64>,
+    value: f64,
+    err: f64,
+    axis: usize,
+  }
+  impl PartialEq for Region {
+    fn eq(&self, other: &Self) -> bool {
+      self.err.total_cmp(&other.err).is_eq()
+    }
+  }
+  impl Eq for Region {}
+  impl PartialOrd for Region {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+      Some(self.cmp(other))
+    }
+  }
+  impl Ord for Region {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+      self.err.total_cmp(&other.err)
+    }
+  }
+  let c0: Vec<f64> = lo.iter().zip(hi).map(|(a, b)| 0.5 * (a + b)).collect();
+  let h0: Vec<f64> = lo.iter().zip(hi).map(|(a, b)| 0.5 * (b - a)).collect();
+  let (value, err, axis) = rule(&c0, &h0)?;
+  let (mut total, mut total_err) = (value, err);
+  let mut regions = std::collections::BinaryHeap::new();
+  regions.push(Region {
+    c: c0,
+    h: h0,
+    value,
+    err,
+    axis,
+  });
+  let mut splits = 0usize;
+  loop {
+    if total_err <= abs_tol.max(rel_tol * total.abs()) {
+      // Re-sum to shed the drift of the running totals before deciding.
+      total = regions.iter().map(|r| r.value).sum();
+      total_err = regions.iter().map(|r| r.err).sum();
+      if total_err <= abs_tol.max(rel_tol * total.abs()) {
+        return Some((total, total_err, true));
+      }
+    }
+    if evals.get() > max_evals {
+      total = regions.iter().map(|r| r.value).sum();
+      total_err = regions.iter().map(|r| r.err).sum();
+      return Some((total, total_err, false));
+    }
+    // Halve the worst region along its axis of largest fourth difference.
+    let r = regions.pop()?;
+    total -= r.value;
+    total_err -= r.err;
+    let mut h = r.h.clone();
+    h[r.axis] *= 0.5;
+    for sign in [-1.0, 1.0] {
+      let mut c = r.c.clone();
+      c[r.axis] += sign * h[r.axis];
+      let (value, err, axis) = rule(&c, &h)?;
+      total += value;
+      total_err += err;
+      regions.push(Region {
+        c,
+        h: h.clone(),
+        value,
+        err,
+        axis,
+      });
+    }
+    splits += 1;
+    if splits.is_multiple_of(1024) {
+      total = regions.iter().map(|r| r.value).sum();
+      total_err = regions.iter().map(|r| r.err).sum();
+    }
+  }
+}
+
+/// Fast path for a smooth integrand over a box in three or more dimensions:
+/// the integrand compiled once and integrated by [`genz_malik_cubature`],
+/// instead of nesting a whole one-dimensional `NIntegrate` per sample of
+/// every outer variable (whose cost grows like the per-dimension sample
+/// count to the power of the dimension). `None` when the call does not
+/// qualify (options, moving bounds, kinks, non-numeric samples) or the
+/// cubature does not converge.
+fn nintegrate_box_cubature(
+  integrand: &Expr,
+  ranges: &[&Expr],
+  tolerance: f64,
+) -> Option<f64> {
+  if ranges.len() < 3 || matches!(integrand, Expr::List(_)) {
+    return None;
+  }
+  if NINTEGRATE_KINK_HEADS.iter().any(|h| {
+    crate::functions::math_ast::numeric_utils::expr_contains_head(integrand, h)
+  }) || matches!(integrand, Expr::Comparison { .. })
+  {
+    return None;
+  }
+  let mut vars = Vec::with_capacity(ranges.len());
+  let mut lo = Vec::with_capacity(ranges.len());
+  let mut hi = Vec::with_capacity(ranges.len());
+  for r in ranges {
+    let Expr::List(items) = r else { return None };
+    let [Expr::Identifier(v), a, b] = items.as_slice() else {
+      return None;
+    };
+    vars.push(v.clone());
+    let bound = |e: &Expr| {
+      crate::evaluator::evaluate_expr_to_expr(e)
+        .ok()
+        .and_then(|e| expr_to_bound(&e))
+        .filter(|x| x.is_finite())
+    };
+    lo.push(bound(a)?);
+    hi.push(bound(b)?);
+  }
+  // Bounds that move with another variable are not a box.
+  for r in ranges {
+    let Expr::List(items) = r else { return None };
+    if vars.iter().any(|v| {
+      mentions_identifier(&items[1], v) || mentions_identifier(&items[2], v)
+    }) {
+      return None;
+    }
+  }
+  if lo.iter().zip(&hi).any(|(a, b)| a >= b) {
+    return None;
+  }
+  let compiled =
+    crate::functions::ode_ast::CompiledReal::new(integrand, &vars)?;
+  let f = |x: &[f64]| compiled.eval(x);
+  // The goal applies to the embedded degree-5 rule's error, which
+  // overstates the degree-7 value's error by orders of magnitude.
+  let (value, error, converged) =
+    genz_malik_cubature(&f, &lo, &hi, 100.0 * tolerance, 1e-300, 5_000_000)?;
+  if !converged {
+    crate::emit_message(
+      &crate::functions::string_ast::format_message_template(
+        "NIntegrate::eincr: ",
+        "The global error of the strategy GlobalAdaptive has increased more \
+       than 2000 times. The global error is expected to decrease \
+       monotonically after a number of integrand evaluations. Suspect one of \
+       the following: the working precision is insufficient for the \
+       specified precision goal; the integrand is highly oscillatory or it \
+       is not a (piecewise) smooth function; or the true value of the \
+       integral is 0. Increasing the value of the GlobalAdaptive option \
+       MaxErrorIncreases might lead to a convergent numerical integration. \
+       NIntegrate obtained `1` and `2` for the integral and error estimates.",
+        &[message_real(value), message_real(error)],
+      ),
+    );
+  }
+  Some(value)
+}
+
 fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() < 2 {
     return Err(InterpreterError::EvaluationError(
@@ -21219,6 +21490,18 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(unevaluated("NIntegrate", args));
     }
     let integrand0 = args[0].clone();
+    if options.is_empty()
+      && max_points.is_none()
+      && let Some(v) = nintegrate_box_cubature(
+        &integrand0,
+        &std::iter::once(&args[1])
+          .chain(inner_ranges.iter())
+          .collect::<Vec<_>>(),
+        gk_tolerance,
+      )
+    {
+      return Ok(Expr::Real(v));
+    }
     // An integrand that still holds a free symbol (`x + X + Y` integrated
     // over X and Y only) is not a number anywhere in the region: report it
     // once for the whole region and leave the call unevaluated, instead of
@@ -21440,32 +21723,7 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
       || inner_ranges.iter().any(|r| {
         crate::functions::polynomial_ast::expr_mentions_symbol(r, &ovar)
       })
-      || [
-        "Boole",
-        "UnitStep",
-        "HeavisideTheta",
-        "Piecewise",
-        "If",
-        "Which",
-        "Abs",
-        "Min",
-        "Max",
-        "Floor",
-        "Ceiling",
-        "Round",
-        "Sign",
-        "Clip",
-        "Mod",
-        "RealAbs",
-        "UnitBox",
-        "UnitTriangle",
-        "Greater",
-        "Less",
-        "GreaterEqual",
-        "LessEqual",
-      ]
-      .iter()
-      .any(|h| {
+      || NINTEGRATE_KINK_HEADS.iter().any(|h| {
         crate::functions::math_ast::numeric_utils::expr_contains_head(
           &integrand0,
           h,

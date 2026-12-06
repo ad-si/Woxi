@@ -31994,3 +31994,89 @@ mod integrate_bound_limit {
     assert_eq!(interpret("Integrate[Log[x], {x, 1, 0}]").unwrap(), "1");
   }
 }
+
+// Smooth integrands over a box in three or more dimensions go through
+// Genz-Malik cubature instead of nested one-dimensional NIntegrate calls,
+// whose cost grew exponentially with the dimension (issue #3569).
+// References: N[Integrate[...], 20].
+mod nintegrate_box_cubature {
+  use super::*;
+
+  fn assert_rel(code: &str, expected: f64, tol: f64) {
+    let got: f64 = interpret(code).unwrap().parse().unwrap();
+    assert!(
+      ((got - expected) / expected).abs() < tol,
+      "{code}: got {got}, expected {expected}"
+    );
+  }
+
+  #[test]
+  fn gaussians() {
+    assert_rel(
+      "NIntegrate[Exp[-(x^2 + y^2 + 2 z^2)], {x, -3, 3}, {y, -3, 3}, \
+       {z, -3, 3}]",
+      3.9372285222275587,
+      1e-7,
+    );
+    assert_rel(
+      "NIntegrate[Exp[-(x^2 + y^2 + z^2 + 2 w^2)], {x, -3, 3}, {y, -3, 3}, \
+       {z, -3, 3}, {w, -3, 3}]",
+      6.9784016963500765,
+      1e-7,
+    );
+  }
+
+  #[test]
+  fn polynomial_and_rational() {
+    assert_rel(
+      "NIntegrate[x y z w, {x, 0, 1}, {y, 0, 1}, {z, 0, 1}, {w, 0, 1}]",
+      0.0625,
+      1e-12,
+    );
+    assert_rel(
+      "NIntegrate[1/(1 + x + y + z + w), {x, 0, 1}, {y, 0, 1}, {z, 0, 1}, \
+       {w, 0, 1}]",
+      0.34714392310980385,
+      1e-9,
+    );
+  }
+
+  #[test]
+  fn odd_integrand_is_zero() {
+    assert_eq!(
+      interpret("NIntegrate[x y z, {x, -1, 1}, {y, -1, 1}, {z, -1, 1}]")
+        .unwrap(),
+      "0."
+    );
+  }
+
+  // The kink heads still take the breakpoint-scanning nested path.
+  #[test]
+  fn boole_region_unchanged() {
+    assert_rel(
+      "NIntegrate[Boole[x^2 + y^2 + z^2 < 1], {x, -1, 1}, {y, -1, 1}, \
+       {z, -1, 1}]",
+      4.1887902047863905,
+      1e-8,
+    );
+  }
+
+  // A five-dimensional oscillatory integrand exhausts the evaluation
+  // budget: the estimate is returned with NIntegrate::eincr, like
+  // wolframscript, instead of a nested integration that never finishes.
+  #[test]
+  fn budget_exhaustion_reports_eincr() {
+    clear_state();
+    assert_rel(
+      "NIntegrate[Cos[x + 2 y + 3 z + 4 w + 5 v], {x, 0, 1}, {y, 0, 1}, \
+       {z, 0, 1}, {w, 0, 1}, {v, 0, 1}]",
+      0.020242422119901897,
+      1e-6,
+    );
+    let msgs = woxi::get_captured_messages_raw();
+    assert!(
+      msgs.iter().any(|m| m.contains("NIntegrate::eincr:")),
+      "expected NIntegrate::eincr, got {msgs:?}"
+    );
+  }
+}
