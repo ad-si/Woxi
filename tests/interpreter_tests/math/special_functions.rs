@@ -9894,6 +9894,37 @@ mod hypergeometric_1f1_regularized {
     );
   }
 
+  // Gamma[b] < 0 for b in (-1, 0), (-3, -2), ...: the result keeps the sign
+  // of 1F1/Gamma[b] (issue #3556). Values are wolframscript's, compared
+  // relatively since the last digit depends on the 1F1 rounding.
+  #[test]
+  fn numeric_negative_gamma_b_sign() {
+    for (code, expected) in [
+      (
+        "Hypergeometric1F1Regularized[1, -0.5, 2.201]",
+        29.400088991926616,
+      ),
+      (
+        "Hypergeometric1F1Regularized[1, -2.5, 1.]",
+        1.938079762585889,
+      ),
+      (
+        "Hypergeometric1F1Regularized[1, -3.5, -1.]",
+        5.4226184683252505,
+      ),
+      (
+        "Hypergeometric1F1Regularized[1, 1.5, 1.]",
+        2.2906982523032386,
+      ),
+    ] {
+      let result: f64 = interpret(code).unwrap().parse().unwrap();
+      assert!(
+        ((result - expected) / expected).abs() < 1e-14,
+        "{code}: {result}"
+      );
+    }
+  }
+
   #[test]
   fn numeric_basic() {
     let result: f64 = interpret("Hypergeometric1F1Regularized[1, 2, 1.0]")

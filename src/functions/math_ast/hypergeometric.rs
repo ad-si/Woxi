@@ -2996,8 +2996,16 @@ pub fn hypergeometric_1f1_regularized_ast(
       ],
     )?;
     if let Some(h_val) = expr_to_f64(&h1f1) {
-      let gamma_b = lgamma(b).exp();
-      return Ok(Expr::Real(h_val / gamma_b));
+      // Gamma[b] is negative on (-1, 0), (-3, -2), ...: divide by the
+      // signed value (exp(lgamma) is only |Gamma[b]|). Past the overflow
+      // threshold Gamma[b] is positive and the quotient is taken in logs.
+      let gamma_b = crate::functions::math_ast::gamma::gamma_fn(b);
+      if gamma_b.is_finite() {
+        return Ok(Expr::Real(h_val / gamma_b));
+      }
+      return Ok(Expr::Real(
+        h_val.signum() * (h_val.abs().ln() - lgamma(b)).exp(),
+      ));
     }
   }
 
