@@ -460,6 +460,98 @@ pub(crate) fn reliability_distribution_mean_exponential(
   Ok(Some(eval(&plus(contributions))?))
 }
 
+/// The density `-S'` of a survival function `S` from its derivative `S'`.
+/// For a piecewise `S` the derivative is `Indeterminate` at the breakpoints,
+/// where the density is `0` as everywhere outside its pieces, and the pieces
+/// where it is `0` anyway are dropped — `Piecewise[{{0, t < 0}, {-3/E^(3
+/// t), t > 0}}, Indeterminate]` gives `Piecewise[{{3/E^(3 t), t > 0}}, 0]`,
+/// as wolframscript gives the PDF of a `ReliabilityDistribution`.
+fn density_from_derivative(deriv: Expr) -> Result<Expr, InterpreterError> {
+  if let Expr::FunctionCall { name, args } = &deriv
+    && name == "Piecewise"
+    && args.len() == 2
+    && let Expr::List(pieces) = &args[0]
+  {
+    let mut kept = Vec::with_capacity(pieces.len());
+    for piece in pieces {
+      let Expr::List(pair) = piece else {
+        return eval(&neg1(deriv.clone()));
+      };
+      if pair.len() != 2 {
+        return eval(&neg1(deriv.clone()));
+      }
+      // A piece on a single point (`t == 0`) carries no density.
+      let is_point = matches!(&pair[1], Expr::Comparison { operators, .. }
+        if operators.iter().all(|o| matches!(o, ComparisonOp::Equal)));
+      let value = eval(&neg1(pair[0].clone()))?;
+      if !is_point && !matches!(value, Expr::Integer(0)) {
+        kept.push(Expr::List(vec![value, pair[1].clone()].into()));
+      }
+    }
+    let default = match &args[1] {
+      Expr::Identifier(s) if s == "Indeterminate" => int(0),
+      other => eval(&neg1(other.clone()))?,
+    };
+    return eval(&call("Piecewise", vec![Expr::List(kept.into()), default]));
+  }
+  eval(&neg1(deriv))
+}
+
+/// Hazard function of a `ReliabilityDistribution` at `x`: `-S'(x)/S(x)` on
+/// each piece of its survival function `S`, taken piece by piece so the
+/// value at a breakpoint is the one of the piece that holds there (the
+/// hazard of a series system of exponential components is their total rate
+/// from `t = 0` on). `None` when the survival function is not known.
+fn reliability_distribution_hazard(
+  dargs: &[Expr],
+  x: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let dummy_name = "$WoxiReliabilityT$";
+  let dummy = id_expr(dummy_name);
+  let Some(s) = reliability_distribution_survival(dargs, &dummy)? else {
+    return Ok(None);
+  };
+  // One piecewise function rather than a combination of the components'.
+  let s = eval(&call1("PiecewiseExpand", s))?;
+  let ratio = |s: &Expr| -> Result<Expr, InterpreterError> {
+    let deriv =
+      crate::functions::calculus_ast::d_ast(&[s.clone(), dummy.clone()])?;
+    eval(&div2(neg1(deriv), s.clone()))
+  };
+  let hazard = match &s {
+    Expr::FunctionCall { name, args }
+      if name == "Piecewise"
+        && args.len() == 2
+        && matches!(&args[0], Expr::List(_)) =>
+    {
+      let Expr::List(pieces) = &args[0] else {
+        unreachable!()
+      };
+      let mut out = Vec::with_capacity(pieces.len());
+      for piece in pieces {
+        let Expr::List(pair) = piece else {
+          return Ok(None);
+        };
+        if pair.len() != 2 {
+          return Ok(None);
+        }
+        let h = ratio(&pair[0])?;
+        if !matches!(h, Expr::Integer(0)) {
+          out.push(Expr::List(vec![h, pair[1].clone()].into()));
+        }
+      }
+      eval(&call(
+        "Piecewise",
+        vec![Expr::List(out.into()), ratio(&args[1])?],
+      ))?
+    }
+    other => ratio(other)?,
+  };
+  Ok(Some(eval(&crate::syntax::substitute_variable(
+    &hazard, dummy_name, x,
+  ))?))
+}
+
 /// PDF of a `ReliabilityDistribution` at `x`: `-d/dx S(x)`, where `S` is its
 /// survival function. Differentiates against `x` directly when it is
 /// already a bare variable, otherwise against a fresh dummy so `D` has
@@ -477,8 +569,10 @@ fn reliability_distribution_pdf(
   let Some(s) = reliability_distribution_survival(dargs, &dummy)? else {
     return Ok(None);
   };
+  // One piecewise function rather than a combination of the components'.
+  let s = eval(&call1("PiecewiseExpand", s))?;
   let deriv = crate::functions::calculus_ast::d_ast(&[s, dummy.clone()])?;
-  let pdf = eval(&neg1(deriv))?;
+  let pdf = density_from_derivative(deriv)?;
   if is_var {
     Ok(Some(pdf))
   } else {
@@ -933,6 +1027,12 @@ pub fn hazard_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       | "ReliabilityDistribution"
   ) {
     return Ok(unevaluated(args));
+  }
+
+  if dist_name == "ReliabilityDistribution"
+    && let Some(hazard) = reliability_distribution_hazard(dargs, &x)?
+  {
+    return Ok(hazard);
   }
 
   let simplify_ratio = |p: Expr, s: Expr| -> Result<Expr, InterpreterError> {

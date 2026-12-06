@@ -4296,6 +4296,20 @@ wolframscript -code 'FinancialDerivative[{"American", "Put"}, {"StrikePrice" -> 
 # 30.855855855855857
 ```
 
+### `SurvivalFunction` of a `ReliabilityDistribution` is not one `Piecewise`
+
+wolframscript writes the system's survival function as one `Piecewise` in
+the structure's own shape: `x || y` of two exponentials is
+`Piecewise[{{1, t < 0}}, 1 - (1 - E^(-2*t))*(1 - E^(-t))]`, `x && y` is
+`Piecewise[{{1, t < 0}}, E^(-3*t)]`. Woxi gives the sum over the working
+states of products of the components' own `Piecewise` survival functions.
+`PDF` and `HazardFunction` combine it into one `Piecewise` first, so their
+values agree, but the denominator of the parallel system's symbolic hazard
+is the expanded `E^(-3*t) + (1 - E^(-2*t))/E^t + (1 - E^(-t))/E^(2*t)`, and
+a `UniformDistribution[{0, 2}]` component gives the PDF piece
+`1/(2*E^t) + (1 - t/2)/E^t` on `0 < t < 2` where wolframscript has
+`1/(2*E^t) + (2 - t)/(2*E^t)` on `0 < t <= 2`.
+
 
 ## Linear algebra
 

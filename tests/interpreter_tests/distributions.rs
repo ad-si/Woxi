@@ -8748,6 +8748,84 @@ mod censored_distribution_values {
 mod reliability_distribution {
   use super::*;
 
+  const SETUP: &str = "ser = ReliabilityDistribution[x && y, {{x, \
+    ExponentialDistribution[1]}, {y, ExponentialDistribution[2]}}]; \
+    par = ReliabilityDistribution[x || y, {{x, ExponentialDistribution[1]}, \
+    {y, ExponentialDistribution[2]}}];";
+
+  fn with_setup(code: &str) -> String {
+    interpret(&format!("{SETUP} ToString[{code}, InputForm]")).unwrap()
+  }
+
+  // The density is `-S'` off the breakpoints and 0 at them; it used to be
+  // the `Indeterminate` that the derivative of a piecewise `S` has there.
+  #[test]
+  fn pdf_is_zero_at_the_origin() {
+    assert_eq!(
+      with_setup(
+        "PDF[ReliabilityDistribution[x, {{x, ExponentialDistribution[1]}}], 0]"
+      ),
+      "0"
+    );
+    assert_eq!(with_setup("PDF[ser, 0]"), "0");
+    assert_eq!(with_setup("PDF[ser, 0.]"), "0");
+    assert_eq!(with_setup("PDF[par, 0]"), "0");
+    assert_eq!(
+      with_setup(
+        "PDF[ReliabilityDistribution[x && y, {{x, WeibullDistribution[2, 1]}, \
+         {y, ExponentialDistribution[1]}}], 0]"
+      ),
+      "0"
+    );
+    assert_eq!(with_setup("PDF[ser, 1/2]"), "3/E^(3/2)");
+  }
+
+  #[test]
+  fn pdf_symbolic_forms() {
+    assert_eq!(
+      with_setup("PDF[ser, t]"),
+      "Piecewise[{{3/E^(3*t), t > 0}}, 0]"
+    );
+    assert_eq!(
+      with_setup("PDF[par, t]"),
+      "Piecewise[{{(1 - E^(-2*t))/E^t + (2*(1 - E^(-t)))/E^(2*t), t > 0}}, 0]"
+    );
+    assert_eq!(
+      with_setup(
+        "PDF[ReliabilityDistribution[x && y, {{x, WeibullDistribution[2, 1]}, \
+         {y, ExponentialDistribution[1]}}], t]"
+      ),
+      "Piecewise[{{-(E^(-t - t^2)*(-1 - 2*t)), t > 0}}, 0]"
+    );
+  }
+
+  // The hazard is taken on each piece of the survival function, so at the
+  // origin it is the value of the piece that holds there.
+  #[test]
+  fn hazard_function_at_and_from_the_origin() {
+    assert_eq!(with_setup("HazardFunction[ser, 0]"), "3");
+    assert_eq!(with_setup("HazardFunction[par, 0]"), "0");
+    assert_eq!(
+      with_setup("HazardFunction[ser, t]"),
+      "Piecewise[{{3, t >= 0}}, 0]"
+    );
+    assert_eq!(
+      with_setup(
+        "HazardFunction[ReliabilityDistribution[x && y, {{x, \
+         ExponentialDistribution[0.0004]}, {y, \
+         ExponentialDistribution[0.0004]}}], t]"
+      ),
+      "Piecewise[{{0.0008, t >= 0}}, 0]"
+    );
+    let weibull = "ReliabilityDistribution[x && y, {{x, \
+      WeibullDistribution[2, 1]}, {y, ExponentialDistribution[1]}}]";
+    assert_eq!(with_setup(&format!("HazardFunction[{weibull}, 0]")), "1");
+    assert_eq!(
+      with_setup(&format!("HazardFunction[{weibull}, t]")),
+      "Piecewise[{{1, t == 0}, {1 + 2*t, t > 0}}, 0]"
+    );
+  }
+
   #[test]
   fn series_system_survival_function() {
     // Two components in series (both must work): the system survives past
