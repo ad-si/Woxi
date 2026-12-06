@@ -1078,6 +1078,26 @@ mod plus_quotient_over_sum_ordering {
   }
 }
 
+mod plus_relation_ordering {
+  use super::*;
+
+  // A relation in a sum orders as the call it is (`Equal[a, b]`,
+  // `Greater[a, b]`), by its head among the other calls.
+  #[test]
+  fn relation_orders_as_its_head() {
+    assert_eq!(
+      interpret(
+        "ToString[{(a == b) + f[x], (a == b) + x, (z == b) + a, \
+         (z == b) + Sin[x], (a > b) + f[x], (a == b) + Less[a, b], \
+         (a == b) + a^2}, InputForm]"
+      )
+      .unwrap(),
+      "{(a == b) + f[x], x + (a == b), a + (z == b), (z == b) + Sin[x], \
+       f[x] + (a > b), (a == b) + (a < b), a^2 + (a == b)}"
+    );
+  }
+}
+
 mod plus_call_led_ordering {
   use super::*;
 

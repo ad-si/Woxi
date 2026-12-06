@@ -211,10 +211,103 @@ fn try_series_data_plus(
       } else {
         return Ok(None);
       };
+    // A non-symbol variable (`p[t]`) stands for an atom: combine in a fresh
+    // symbol put in its place, then put it back, as Series does.
+    if matches!(
+      &sd_var,
+      Expr::FunctionCall { .. } | Expr::CurriedCall { .. }
+    ) {
+      use crate::functions::calculus_ast::replace_subexpr_simple;
+      let fresh = Expr::Identifier("$__SeriesPlusVar__".to_string());
+      let swapped: Vec<Expr> = args
+        .iter()
+        .map(|a| replace_subexpr_simple(a, &sd_var, &fresh))
+        .collect();
+      return Ok(match try_series_data_plus(&swapped)? {
+        Some(combined) => Some(crate::evaluator::evaluate_expr_to_expr(
+          &replace_subexpr_simple(&combined, &fresh, &sd_var),
+        )?),
+        None => None,
+      });
+    }
     let var_name = match &sd_var {
       Expr::Identifier(s) => s.clone(),
       _ => return Ok(None),
     };
+    // An equation does not join the series, but each of its sides in the
+    // variable is expanded one order beyond it, as wolframscript does:
+    // `(Sin[x] + y == 0) + O[x]^2` is
+    // `(SeriesData[x, 0, {y, 1}, 0, 3, 1] == 0) + O[x]^2`.
+    // (A relation free of the variable is a constant like any other.)
+    let in_var =
+      |a: &Expr| crate::functions::polynomial_ast::contains_var(a, &var_name);
+    let is_equation = |a: &Expr| {
+      in_var(a)
+        && matches!(a, Expr::Comparison { operators, .. }
+          if operators.iter().all(|o| matches!(o, crate::syntax::ComparisonOp::Equal)))
+    };
+    // Any other relation in the variable stays out of the series,
+    // unexpanded: `(Sin[x] + y > 0) + O[x]^2`.
+    if args.iter().any(|a| {
+      matches!(a, Expr::Comparison { .. }) && in_var(a) && !is_equation(a)
+    }) {
+      return Ok(None);
+    }
+    if args.iter().any(is_equation) {
+      let Expr::Integer(nmax) = &sd_nmax else {
+        return Ok(None);
+      };
+      let is_series = |e: &Expr| matches!(e, Expr::FunctionCall { name, .. } if name == "SeriesData");
+      let mut expanded_any = false;
+      let mut out: Vec<Expr> = Vec::with_capacity(args.len());
+      for a in args {
+        let Expr::Comparison {
+          operands,
+          operators,
+        } = a
+        else {
+          out.push(a.clone());
+          continue;
+        };
+        if !is_equation(a) {
+          out.push(a.clone());
+          continue;
+        }
+        let mut sides = Vec::with_capacity(operands.len());
+        for side in operands {
+          if is_series(side)
+            || !crate::functions::polynomial_ast::contains_var(side, &var_name)
+          {
+            sides.push(side.clone());
+            continue;
+          }
+          let series = crate::evaluator::evaluate_function_call_ast(
+            "Series",
+            &[
+              side.clone(),
+              Expr::List(
+                vec![sd_var.clone(), sd_x0.clone(), Expr::Integer(*nmax)]
+                  .into(),
+              ),
+            ],
+          )?;
+          if !is_series(&series) {
+            return Ok(None);
+          }
+          expanded_any = true;
+          sides.push(series);
+        }
+        out.push(Expr::Comparison {
+          operands: sides,
+          operators: operators.clone(),
+        });
+      }
+      if !expanded_any {
+        return Ok(None);
+      }
+      return crate::evaluator::evaluate_function_call_ast("Plus", &out)
+        .map(Some);
+    }
     // Any other term in the variable is expanded to the series' order
     // (`(1 + x)^2/(1 - x) + O[x]^3`), as wolframscript does.
     if let (Expr::Integer(nmax), Expr::Integer(1)) = (&sd_nmax, &sd_den)
@@ -4178,6 +4271,27 @@ fn literal_vs_constant_coefficient_order(
 }
 
 fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
+  // A relation orders as the call it is (`Equal[a, b]`): `(a == b) + f[x]`,
+  // `f[x] + (a > b)`, `x + (a == b)`.
+  if matches!(a, Expr::Comparison { .. })
+    || matches!(b, Expr::Comparison { .. })
+  {
+    let as_call = |e: &Expr| match e {
+      Expr::Comparison {
+        operands,
+        operators,
+      } => {
+        let (head, args) =
+          crate::syntax::comparison_head_and_args(operands, operators);
+        Expr::FunctionCall {
+          name: head,
+          args: args.into(),
+        }
+      }
+      other => other.clone(),
+    };
+    return compare_plus_terms(&as_call(a), &as_call(b));
+  }
   // Underflow[] always sorts to the front of a Plus, ahead of constants
   // and every other term shape.
   match (is_underflow_term(a), is_underflow_term(b)) {

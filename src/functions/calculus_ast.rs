@@ -412,7 +412,7 @@ pub fn d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
 /// Recursively replace every occurrence of `target` in `expr` with `replacement`.
 /// Used by D[expr, {Slot[k], n}] to swap a slot for a fresh symbolic variable.
-fn replace_subexpr_simple(
+pub(crate) fn replace_subexpr_simple(
   expr: &Expr,
   target: &Expr,
   replacement: &Expr,
@@ -450,6 +450,23 @@ fn replace_subexpr_simple(
         .iter()
         .map(|a| replace_subexpr_simple(a, target, replacement))
         .collect(),
+    },
+    Expr::Comparison {
+      operands,
+      operators,
+    } => Expr::Comparison {
+      operands: operands
+        .iter()
+        .map(|a| replace_subexpr_simple(a, target, replacement))
+        .collect(),
+      operators: operators.clone(),
+    },
+    Expr::Rule {
+      pattern,
+      replacement: value,
+    } => Expr::Rule {
+      pattern: Box::new(replace_subexpr_simple(pattern, target, replacement)),
+      replacement: Box::new(replace_subexpr_simple(value, target, replacement)),
     },
     _ => expr.clone(),
   }

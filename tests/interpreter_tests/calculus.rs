@@ -3076,6 +3076,72 @@ mod derivative_prime_notation {
 mod series {
   use super::*;
 
+  fn input_form(code: &str) -> String {
+    interpret(&format!("ToString[{code}, InputForm]")).unwrap()
+  }
+
+  // A non-symbol series variable used to leave the other summands next to
+  // an empty SeriesData, which Normal then dropped.
+  #[test]
+  fn plus_lifts_terms_into_series_in_non_symbol_variable() {
+    assert_eq!(
+      input_form("Sin[p[t]] + O[p[t]]^2"),
+      "SeriesData[p[t], 0, {1}, 1, 2, 1]"
+    );
+    assert_eq!(input_form("Normal[Sin[p[t]] + O[p[t]]^2]"), "p[t]");
+    assert_eq!(
+      input_form("Exp[f[t]] + O[f[t]]^3"),
+      "SeriesData[f[t], 0, {1, 1, 1/2}, 0, 3, 1]"
+    );
+    assert_eq!(
+      input_form("p[t] + O[p[t]]^2"),
+      "SeriesData[p[t], 0, {1}, 1, 2, 1]"
+    );
+    assert_eq!(
+      input_form("1 + O[p[t]]^2"),
+      "SeriesData[p[t], 0, {1}, 0, 2, 1]"
+    );
+    assert_eq!(
+      input_form("Sin[p[t]] + q[t] + O[p[t]]^2"),
+      "SeriesData[p[t], 0, {q[t], 1}, 0, 2, 1]"
+    );
+  }
+
+  // An equation stays out of the series; each side in the variable is
+  // expanded one order beyond it, as in wolframscript.
+  #[test]
+  fn plus_expands_the_sides_of_an_equation() {
+    assert_eq!(
+      input_form("(Sin[x] + y == 0) + O[x]^2"),
+      "(SeriesData[x, 0, {y, 1}, 0, 3, 1] == 0) + SeriesData[x, 0, {}, 2, 2, 1]"
+    );
+    assert_eq!(
+      input_form("(Sin[x] == y) + O[x]^2"),
+      "(SeriesData[x, 0, {1}, 1, 3, 1] == y) + SeriesData[x, 0, {}, 2, 2, 1]"
+    );
+    assert_eq!(
+      input_form("(Sin[p[t]] + p''[t] == 0) + O[p[t]]^2"),
+      "(SeriesData[p[t], 0, {Derivative[2][p][t], 1}, 0, 3, 1] == 0) + \
+       SeriesData[p[t], 0, {}, 2, 2, 1]"
+    );
+    assert_eq!(
+      input_form("Normal[(Sin[p[t]] + p''[t] == 0) + O[p[t]]^2]"),
+      "p[t] + Derivative[2][p][t] == 0"
+    );
+    // Another relation in the variable stays as it is (it used to be
+    // differentiated with respect to 0); one free of it is a constant.
+    let r = woxi::interpret_with_stdout(
+      "ToString[(Sin[x] + y > 0) + O[x]^2, InputForm]",
+    )
+    .unwrap();
+    assert_eq!(r.result, "(y + Sin[x] > 0) + SeriesData[x, 0, {}, 2, 2, 1]");
+    assert!(r.warnings.is_empty());
+    assert_eq!(
+      input_form("(a == b) + SeriesData[x, 0, {}, 2, 2, 1]"),
+      "SeriesData[x, 0, {a == b}, 0, 2, 1]"
+    );
+  }
+
   #[test]
   fn series_exp() {
     assert_eq!(
