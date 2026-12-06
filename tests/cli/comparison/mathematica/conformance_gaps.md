@@ -3015,6 +3015,19 @@ Clean finite-sum targets still unevaluated:
 `Sum[k 2^k, {k,1,n}]` = `2(1-2^n+2^n n)`, and `Sum[Cos[k x], {k,1,n}]`.
 `Sum[(-1)^(2n)/n^2]` also fails, because `(-1)^(2n)` is not simplified to 1.
 
+### `Sum` of a reciprocal linear term: numeric shifts and coefficients
+
+`Sum[1/(c k + a), {k, lo, hi}]` closes to the `PolyGamma` difference only for
+a shift `a/c` that is not a rational number. With a rational shift WL mixes
+`HarmonicNumber`, `EulerGamma` and `Log[2]` in ways that depend on the bounds
+(`Sum[1/(k+2), {k, 1, n}]` = `-3/2 + HarmonicNumber[2 + n]`, but
+`Sum[1/(k-2), {k, 3, n}]` = `EulerGamma + PolyGamma[0, -1 + n]`), and Woxi
+leaves those unevaluated. A constant numerator keeps Woxi's linearity form:
+WL gives `-3*(PolyGamma[0, 1 + a] - PolyGamma[0, 1 + a + m])` for
+`Sum[3/(k + a), {k, 1, m}]` and distributes a symbolic one
+(`-(x*PolyGamma[0, 1 + a]) + x*PolyGamma[0, 1 + a + m]`), where Woxi writes
+`3*(…)` and `x*(…)`.
+
 ### Infinite-sum gaps
 
 - Rational sums whose residues do not cancel per class have transcendental

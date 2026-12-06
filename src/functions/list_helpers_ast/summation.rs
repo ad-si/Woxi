@@ -3268,6 +3268,21 @@ fn try_symbolic_sum(
     return Ok(Some(crate::evaluator::evaluate_expr_to_expr(&result)?));
   }
 
+  // Sum[1/(c k + a), {k, lo, hi}] = (PolyGamma[0, hi + b + 1]
+  //                                  - PolyGamma[0, lo + b])/c, b = a/c,
+  // from PolyGamma[0, z + 1] - PolyGamma[0, z] = 1/z. A rational shift `b`
+  // takes wolframscript's HarmonicNumber forms instead, so it is left to the
+  // other rules.
+  if let Some((c, b)) = reciprocal_linear_shift(body, var_name)? {
+    let polygamma = |arg: Expr| call("PolyGamma", vec![Expr::Integer(0), arg]);
+    let difference = plus2(
+      polygamma(plus(vec![max_expr.clone(), b.clone(), Expr::Integer(1)])),
+      times2(Expr::Integer(-1), polygamma(plus2(min_expr.clone(), b))),
+    );
+    let result = times2(pow2(c, Expr::Integer(-1)), difference);
+    return Ok(Some(crate::evaluator::evaluate_expr_to_expr(&result)?));
+  }
+
   // Sum[Fibonacci[k]^2, {k, a, n}] = Fibonacci[n] Fibonacci[n+1]
   //                                  - Fibonacci[a-1] Fibonacci[a].
   if let Expr::BinaryOp {
@@ -4006,6 +4021,66 @@ fn is_times_expr(e: &Expr) -> bool {
 
 /// If `exp` is `c * var` for a constant `c` (and `var` appears exactly once),
 /// return `c`; otherwise None. `var` alone gives `1`.
+/// Match `body = 1/(c var + a)` with a numeric slope `c` and a shift
+/// `b = a/c` that is free of `var` and not a rational number. Returns
+/// `(c, b)`.
+fn reciprocal_linear_shift(
+  body: &Expr,
+  var_name: &str,
+) -> Result<Option<(Expr, Expr)>, InterpreterError> {
+  let den = match body {
+    Expr::BinaryOp {
+      op: BinaryOperator::Power,
+      left,
+      right,
+    } if matches!(right.as_ref(), Expr::Integer(-1)) => left.as_ref(),
+    Expr::FunctionCall { name, args }
+      if name == "Power"
+        && args.len() == 2
+        && matches!(&args[1], Expr::Integer(-1)) =>
+    {
+      &args[0]
+    }
+    Expr::BinaryOp {
+      op: BinaryOperator::Divide,
+      left,
+      right,
+    } if is_one(left) => right.as_ref(),
+    _ => return Ok(None),
+  };
+  let var = Expr::Identifier(var_name.to_string());
+  let eval = crate::evaluator::evaluate_expr_to_expr;
+  let is_true = |e: &Expr| matches!(e, Expr::Identifier(s) if s == "True");
+  if !is_true(&eval(&call("PolynomialQ", vec![den.clone(), var.clone()]))?)
+    || !matches!(
+      eval(&call("Exponent", vec![den.clone(), var.clone()]))?,
+      Expr::Integer(1)
+    )
+  {
+    return Ok(None);
+  }
+  let coefficient = |k: i128| {
+    eval(&call(
+      "Coefficient",
+      vec![den.clone(), var.clone(), Expr::Integer(k)],
+    ))
+  };
+  let c = coefficient(1)?;
+  if !matches!(c, Expr::Integer(_) | Expr::BigInteger(_))
+    && !matches!(&c, Expr::FunctionCall { name, .. } if name == "Rational")
+  {
+    return Ok(None);
+  }
+  let b = eval(&times2(coefficient(0)?, pow2(c.clone(), Expr::Integer(-1))))?;
+  if matches!(b, Expr::Integer(_) | Expr::BigInteger(_))
+    || matches!(&b, Expr::FunctionCall { name, .. } if name == "Rational")
+    || !crate::functions::calculus_ast::is_constant_wrt(&b, var_name)
+  {
+    return Ok(None);
+  }
+  Ok(Some((c, b)))
+}
+
 fn linear_coeff_of_var(exp: &Expr, var_name: &str) -> Option<Expr> {
   fn collect_times(e: &Expr, out: &mut Vec<Expr>) {
     match e {

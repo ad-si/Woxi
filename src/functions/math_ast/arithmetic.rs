@@ -14776,7 +14776,13 @@ fn infinite_power(base: &Expr, exp: &Expr) -> Option<Expr> {
     // A complex exponent direction is left alone.
     _ => return None,
   };
-  let (re, im) = try_extract_complex_float(base)?;
+  // A real numeric constant the complex extractor does not know
+  // (`GoldenRatio`, `EulerGamma`) is measured by its machine value.
+  let (re, im) = try_extract_complex_float(base).or_else(|| {
+    try_eval_to_f64(base)
+      .filter(|v| v.is_finite())
+      .map(|v| (v, 0.0))
+  })?;
   let modulus = (re * re + im * im).sqrt();
   let positive_real = im == 0.0 && re > 0.0;
   if modulus == 0.0 {

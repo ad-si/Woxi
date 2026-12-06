@@ -12896,6 +12896,28 @@ fn rewrite_harmonic_asymptotic(expr: &Expr, var: &str) -> Option<Expr> {
     {
       Some(harmonic_asymptotic(&args[0]))
     }
+    // PolyGamma[0, g] = HarmonicNumber[g - 1] - EulerGamma
+    //                 ~ Log[g] - 1/(2 g) - 1/(12 g^2) + 1/(120 g^4).
+    Expr::FunctionCall { name, args }
+      if name.as_str() == "PolyGamma"
+        && args.len() == 2
+        && matches!(&args[0], Expr::Integer(0))
+        && harmonic_arg_tends_to_pos_inf(&args[1], var) =>
+    {
+      let g = &args[1];
+      let term = |n: i128, d: i128, p: i128| {
+        times(vec![
+          call("Rational", vec![Expr::Integer(n), Expr::Integer(d)]),
+          pow(g.clone(), Expr::Integer(p)),
+        ])
+      };
+      Some(plus(vec![
+        call1("Log", g.clone()),
+        term(-1, 2, -1),
+        term(-1, 12, -2),
+        term(1, 120, -4),
+      ]))
+    }
     Expr::FunctionCall { name, args } => {
       let mut changed = false;
       let new_args: Vec<Expr> = args
@@ -12942,6 +12964,119 @@ fn rewrite_harmonic_asymptotic(expr: &Expr, var: &str) -> Option<Expr> {
         })
         .collect();
       changed.then(|| Expr::List(new.into()))
+    }
+    _ => None,
+  }
+}
+
+/// The leading asymptotic form of a fast-growing sequence function whose
+/// argument `g` tends to +Infinity, accurate to a relative error that
+/// vanishes:
+///   Factorial[g] ~ Sqrt[2 Pi g] (g/E)^g        (Stirling)
+///   Gamma[g]     ~ Sqrt[2 Pi/g] (g/E)^g
+///   Fibonacci[g] ~ ((1 + Sqrt[5])/2)^g/Sqrt[5]  (Binet)
+///   LucasL[g]    ~ ((1 + Sqrt[5])/2)^g
+fn leading_sequence_asymptotic(expr: &Expr, var: &str) -> Option<Expr> {
+  let Expr::FunctionCall { name, args } = expr else {
+    return None;
+  };
+  if args.len() != 1 || !harmonic_arg_tends_to_pos_inf(&args[0], var) {
+    return None;
+  }
+  let g = args[0].clone();
+  let half = || call("Rational", vec![Expr::Integer(1), Expr::Integer(2)]);
+  let sqrt = |e: Expr| pow(e, half());
+  let two_pi = || times(vec![Expr::Integer(2), const_expr("Pi")]);
+  let stirling_power = || {
+    pow(
+      times(vec![g.clone(), pow(const_expr("E"), Expr::Integer(-1))]),
+      g.clone(),
+    )
+  };
+  let golden_power = || {
+    pow(
+      times(vec![
+        half(),
+        plus(vec![Expr::Integer(1), sqrt(Expr::Integer(5))]),
+      ]),
+      g.clone(),
+    )
+  };
+  Some(match name.as_str() {
+    "Factorial" => times(vec![
+      sqrt(times(vec![two_pi(), g.clone()])),
+      stirling_power(),
+    ]),
+    "Gamma" => times(vec![
+      sqrt(times(vec![two_pi(), pow(g.clone(), Expr::Integer(-1))])),
+      stirling_power(),
+    ]),
+    "Fibonacci" => times(vec![
+      golden_power(),
+      pow(
+        Expr::Integer(5),
+        call("Rational", vec![Expr::Integer(-1), Expr::Integer(2)]),
+      ),
+    ]),
+    "LucasL" => golden_power(),
+    _ => return None,
+  })
+}
+
+/// Replace the fast-growing sequence functions of
+/// `leading_sequence_asymptotic` by their leading forms where only a vanishing
+/// relative error is harmless: as factors of a product, and in the base of a
+/// power whose exponent stays bounded (`(n!)^(1/n)`), since
+/// `(1 + o(1))^e -> 1` then. Inside a sum the dropped terms could dominate,
+/// so sums are left alone. Returns Some(rewritten) iff a replacement was made.
+fn rewrite_multiplicative_asymptotic(expr: &Expr, var: &str) -> Option<Expr> {
+  if let Some(lead) = leading_sequence_asymptotic(expr, var) {
+    return Some(lead);
+  }
+  let power_parts = match expr {
+    Expr::FunctionCall { name, args } if name == "Power" && args.len() == 2 => {
+      Some((&args[0], &args[1]))
+    }
+    Expr::BinaryOp {
+      op: BinaryOperator::Power,
+      left,
+      right,
+    } => Some((left.as_ref(), right.as_ref())),
+    _ => None,
+  };
+  if let Some((base, exponent)) = power_parts {
+    let exponent_bounded = is_constant_wrt(exponent, var) || {
+      let l = limit_ast(&[
+        exponent.clone(),
+        rule_expr(id_expr(var), id_expr("Infinity")),
+      ])
+      .ok();
+      l.is_some_and(|l| {
+        is_constant_wrt(&l, var)
+          && !matches!(&l, Expr::FunctionCall { name, .. } if name == "Limit")
+          && is_finite_value(&l)
+      })
+    };
+    if !exponent_bounded {
+      return None;
+    }
+    return rewrite_multiplicative_asymptotic(base, var)
+      .map(|b| pow(b, exponent.clone()));
+  }
+  match expr {
+    Expr::FunctionCall { name, args } if name == "Times" => {
+      let mut changed = false;
+      let new_args: Vec<Expr> = args
+        .iter()
+        .map(|a| match rewrite_multiplicative_asymptotic(a, var) {
+          Some(n) => {
+            changed = true;
+            n
+          }
+          None => a.clone(),
+        })
+        .collect();
+      changed.then(|| times(new_args))
     }
     _ => None,
   }
@@ -13762,6 +13897,344 @@ fn limit_sqrt_difference(expr: &Expr, var: &str, point: &Expr) -> Option<Expr> {
   None
 }
 
+/// `Some((c, s, f))` when `term` is `c s Log[f]` with a numeric `c`, a
+/// cofactor `s` free of logarithms of `var`, and an `f` that depends on
+/// `var`.
+fn scaled_log_of_var(term: &Expr, var: &str) -> Option<(Expr, Expr, Expr)> {
+  let log_arg = |e: &Expr| match e {
+    Expr::FunctionCall { name, args }
+      if name == "Log"
+        && args.len() == 1
+        && !is_constant_wrt(&args[0], var) =>
+    {
+      Some(args[0].clone())
+    }
+    _ => None,
+  };
+  let factors =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(term);
+  let mut numeric = Vec::new();
+  let mut cofactor = Vec::new();
+  let mut arg = None;
+  for factor in factors {
+    if let Some(f) = log_arg(&factor) {
+      if arg.is_some() {
+        return None;
+      }
+      arg = Some(f);
+    } else if crate::functions::predicate_ast::is_numeric_q(&factor)
+      && crate::functions::math_ast::try_eval_to_f64(&factor).is_some()
+    {
+      numeric.push(factor);
+    } else {
+      cofactor.push(factor);
+    }
+  }
+  let arg = arg?;
+  if cofactor.iter().any(|c| expr_contains_head(c, "Log")) {
+    return None;
+  }
+  let product = |v: Vec<Expr>| match v.len() {
+    0 => Expr::Integer(1),
+    1 => v.into_iter().next().unwrap(),
+    _ => times(v),
+  };
+  Some((product(numeric), product(cofactor), arg))
+}
+
+/// Limits at Infinity assembled from the limits of the parts:
+///  * `Log[f]` is `Log[L]` for a positive finite `L = Limit[f]`, and
+///    `Infinity` when `f` diverges to `Infinity`;
+///  * a sum `c1 Log[f1] + c2 Log[f2] + ...` of logarithms whose arguments
+///    grow positive combines into `Log[f1^c1 f2^c2 ...]`, turning an
+///    `Infinity - Infinity` into the logarithm of a ratio;
+///  * a sum or product is the sum or product of the limits of its terms
+///    when every one of them resolves and the combination is determinate.
+fn limit_at_infinity_by_parts(
+  expr: &Expr,
+  var_name: &str,
+  point: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  // The parts recurse into limit_at_infinity, and the logarithmic product
+  // rule rewrites a product into a sum of products, so bound the nesting.
+  thread_local! {
+    static BY_PARTS_DEPTH: std::cell::Cell<u32> =
+      const { std::cell::Cell::new(0) };
+  }
+  struct DepthGuard;
+  impl Drop for DepthGuard {
+    fn drop(&mut self) {
+      BY_PARTS_DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
+    }
+  }
+  if BY_PARTS_DEPTH.with(std::cell::Cell::get) >= 6 {
+    return Ok(None);
+  }
+  BY_PARTS_DEPTH.with(|d| d.set(d.get() + 1));
+  let _guard = DepthGuard;
+
+  let resolved = |r: &Expr| {
+    !matches!(r, Expr::FunctionCall { name, .. } if name == "Limit")
+      && is_constant_wrt(r, var_name)
+  };
+  let determinate =
+    |r: &Expr| is_finite_value(r) || is_infinity(r) || is_negative_infinity(r);
+  let sub_limit = |e: &Expr| limit_at_infinity(e, var_name, point);
+  // Combining the part limits may meet `Infinity - Infinity`; that
+  // candidate is discarded, and so are its messages.
+  let quiet_eval = |e: &Expr| {
+    let saved = crate::snapshot_warnings();
+    crate::push_quiet();
+    let r = crate::evaluator::evaluate_expr_to_expr(e);
+    crate::pop_quiet();
+    crate::restore_warnings(saved);
+    r
+  };
+  match expr {
+    Expr::FunctionCall { name, args }
+      if name == "Log" && args.len() == 1 && is_infinity(point) =>
+    {
+      let inner = sub_limit(&args[0])?;
+      if is_infinity(&inner) {
+        return Ok(Some(id_expr("Infinity")));
+      }
+      if resolved(&inner)
+        && is_finite_value(&inner)
+        && crate::functions::math_ast::try_eval_to_f64(&inner)
+          .is_some_and(|v| v > 0.0)
+      {
+        return Ok(Some(crate::evaluator::evaluate_expr_to_expr(&call1(
+          "Log", inner,
+        ))?));
+      }
+      Ok(None)
+    }
+    Expr::FunctionCall { name, args } if name == "Plus" && args.len() >= 2 => {
+      if is_infinity(point) {
+        // Logarithms sharing a cofactor `s` (up to a number) are grouped:
+        // `x Log[1 + x] - x Log[x]` is `x Log[(1 + x)/x]`.
+        let mut groups: Vec<(Expr, Vec<(Expr, Expr)>)> = Vec::new();
+        let mut rest = Vec::new();
+        for term in args {
+          match scaled_log_of_var(term, var_name) {
+            Some((c, s, f)) => {
+              let key = expr_to_string(&s);
+              match groups.iter_mut().find(|(g, _)| expr_to_string(g) == key) {
+                Some((_, members)) => members.push((c, f)),
+                None => groups.push((s, vec![(c, f)])),
+              }
+            }
+            None => rest.push(term.clone()),
+          }
+        }
+        let mut logs = Vec::new();
+        for (s, members) in groups {
+          if members.len() >= 2 {
+            logs.push((s, members));
+          } else {
+            let (c, f) = members.into_iter().next().unwrap();
+            rest.push(times(vec![c, s, call1("Log", f)]));
+          }
+        }
+        // Combining is only valid where every argument is eventually
+        // positive, which an argument diverging to Infinity or tending to a
+        // positive limit guarantees.
+        let eventually_positive = |f: &Expr| -> Result<bool, InterpreterError> {
+          let l = sub_limit(f)?;
+          Ok(
+            is_infinity(&l)
+              || (resolved(&l)
+                && crate::functions::math_ast::try_eval_to_f64(&l)
+                  .is_some_and(|v| v > 0.0)),
+          )
+        };
+        if !logs.is_empty() {
+          let mut all_positive = true;
+          'check: for (_, members) in &logs {
+            for (_, f) in members {
+              if !eventually_positive(f)? {
+                all_positive = false;
+                break 'check;
+              }
+            }
+          }
+          if all_positive {
+            for (s, members) in logs {
+              let product = times(
+                members
+                  .into_iter()
+                  .map(|(c, f)| pow2(f, c))
+                  .collect::<Vec<_>>(),
+              );
+              let ratio = crate::evaluator::evaluate_expr_to_expr(&call(
+                "Together",
+                vec![product],
+              ))?;
+              rest.push(times(vec![s, call1("Log", ratio)]));
+            }
+            let combined =
+              crate::evaluator::evaluate_expr_to_expr(&plus(rest))?;
+            let result = sub_limit(&combined)?;
+            if resolved(&result) {
+              return Ok(Some(result));
+            }
+            return Ok(None);
+          }
+        }
+      }
+      let mut limits = Vec::with_capacity(args.len());
+      for term in args {
+        let l = sub_limit(term)?;
+        if !resolved(&l) || !determinate(&l) {
+          return Ok(None);
+        }
+        limits.push(l);
+      }
+      let sum = quiet_eval(&plus(limits));
+      Ok(sum.ok().filter(|s| resolved(s) && determinate(s)))
+    }
+    Expr::FunctionCall { name, args } if name == "Times" && args.len() >= 2 => {
+      let mut limits = Vec::with_capacity(args.len());
+      for factor in args {
+        let l = sub_limit(factor)?;
+        if !resolved(&l) || !determinate(&l) {
+          limits.clear();
+          break;
+        }
+        limits.push(l);
+      }
+      if !limits.is_empty() {
+        let product = quiet_eval(&times(limits));
+        if let Ok(p) = product
+          && resolved(&p)
+          && determinate(&p)
+        {
+          return Ok(Some(p));
+        }
+      }
+      if is_infinity(point) {
+        return limit_of_positive_product_via_log(args, var_name, point);
+      }
+      Ok(None)
+    }
+    _ => Ok(None),
+  }
+}
+
+/// A product of powers `b1^e1 b2^e2 ...` whose bases are eventually positive
+/// is `E^(e1 Log[b1] + e2 Log[b2] + ...)`, which turns a race between
+/// exponential and power growth (`n^(n + 1/2) E^-n`, a Stirling form) into
+/// a sum. Its limit at Infinity is Infinity, 0 or `E^L` as the exponent
+/// sum diverges up, down or tends to `L`.
+fn limit_of_positive_product_via_log(
+  factors: &[Expr],
+  var_name: &str,
+  point: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let mut terms = Vec::with_capacity(factors.len());
+  for factor in factors {
+    let (base, exponent) = match factor {
+      Expr::FunctionCall { name, args }
+        if name == "Power" && args.len() == 2 =>
+      {
+        (args[0].clone(), args[1].clone())
+      }
+      Expr::BinaryOp {
+        op: BinaryOperator::Power,
+        left,
+        right,
+      } => ((**left).clone(), (**right).clone()),
+      other => (other.clone(), Expr::Integer(1)),
+    };
+    let positive = if is_constant_wrt(&base, var_name) {
+      crate::functions::math_ast::try_eval_to_f64(&base)
+        .is_some_and(|v| v > 0.0)
+    } else {
+      let l = limit_at_infinity(&base, var_name, point)?;
+      is_infinity(&l)
+        || (is_constant_wrt(&l, var_name)
+          && crate::functions::math_ast::try_eval_to_f64(&l)
+            .is_some_and(|v| v > 0.0))
+    };
+    if !positive {
+      return Ok(None);
+    }
+    // Integer and rational bases are split into primes so that powers of
+    // different integers with a common prime cancel (2^(2 n)/4^n).
+    let prime_log = |n: i128, sign: i128, out: &mut Vec<Expr>| {
+      let mut n = n;
+      let mut p = 2i128;
+      while p * p <= n {
+        let mut k = 0;
+        while n % p == 0 {
+          n /= p;
+          k += 1;
+        }
+        if k > 0 {
+          out.push(times(vec![
+            Expr::Integer(sign * k),
+            call1("Log", Expr::Integer(p)),
+          ]));
+        }
+        p += 1;
+      }
+      if n > 1 {
+        out.push(times(vec![
+          Expr::Integer(sign),
+          call1("Log", Expr::Integer(n)),
+        ]));
+      }
+    };
+    let log = match &base {
+      Expr::Identifier(e) | Expr::Constant(e) if e == "E" => Expr::Integer(1),
+      Expr::Integer(n) if *n > 1 && *n < 1_000_000_000_000 => {
+        let mut parts = Vec::new();
+        prime_log(*n, 1, &mut parts);
+        plus(parts)
+      }
+      Expr::FunctionCall { name, args }
+        if name == "Rational"
+          && matches!(
+            (&args[0], &args[1]),
+            (Expr::Integer(p), Expr::Integer(q))
+              if *p > 0 && *p < 1_000_000_000_000 && *q < 1_000_000_000_000
+          ) =>
+      {
+        let (Expr::Integer(p), Expr::Integer(q)) = (&args[0], &args[1]) else {
+          unreachable!()
+        };
+        let mut parts = Vec::new();
+        prime_log(*p, 1, &mut parts);
+        prime_log(*q, -1, &mut parts);
+        plus(parts)
+      }
+      _ => call1("Log", base),
+    };
+    terms.push(times(vec![exponent, log]));
+  }
+  let exponent_sum = crate::evaluator::evaluate_expr_to_expr(&call(
+    "Expand",
+    vec![plus(terms)],
+  ))?;
+  let l = limit_at_infinity(&exponent_sum, var_name, point)?;
+  if is_infinity(&l) {
+    return Ok(Some(id_expr("Infinity")));
+  }
+  if is_negative_infinity(&l) {
+    return Ok(Some(Expr::Integer(0)));
+  }
+  if is_constant_wrt(&l, var_name)
+    && !matches!(&l, Expr::FunctionCall { name, .. } if name == "Limit")
+    && is_finite_value(&l)
+  {
+    return Ok(Some(crate::evaluator::evaluate_expr_to_expr(&pow2(
+      const_expr("E"),
+      l,
+    ))?));
+  }
+  Ok(None)
+}
+
 /// Handle limits at infinity.
 /// Strategies:
 /// 1. If expr is constant wrt var, return it directly
@@ -13840,6 +14313,10 @@ fn limit_at_infinity(
     && name == var_name
   {
     return Ok(point.clone());
+  }
+
+  if let Some(result) = limit_at_infinity_by_parts(expr, var_name, point)? {
+    return Ok(result);
   }
 
   // Oscillating trig functions at +/- Infinity have no limit:
@@ -16496,6 +16973,32 @@ fn limit_strategies(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let collapsed = crate::evaluator::evaluate_expr_to_expr(&rewritten)
         .unwrap_or(rewritten);
       return limit_ast(&[collapsed, args[1].clone()]);
+    }
+    // Factorials, Gamma and Fibonacci/Lucas numbers in multiplicative
+    // positions take their leading asymptotic forms; PowerExpand then
+    // separates the (g/E)^g powers (g > 0 at +Infinity) so they cancel
+    // against the rest of the product.
+    // Gamma ratios that FunctionExpand collapses exactly
+    // (Gamma[x + 1]/Gamma[x] -> x) are taken in that form first.
+    if is_infinity(&point) && expr_contains_head(&args[0], "Gamma") {
+      let expanded = crate::evaluator::evaluate_expr_to_expr(&call(
+        "FunctionExpand",
+        vec![args[0].clone()],
+      ))?;
+      if !expr_contains_head(&expanded, "Gamma") {
+        return limit_ast(&[expanded, args[1].clone()]);
+      }
+    }
+    if is_infinity(&point)
+      && let Some(rewritten) =
+        rewrite_multiplicative_asymptotic(&args[0], &var_name)
+    {
+      let expanded = crate::evaluator::evaluate_expr_to_expr(&call1(
+        "PowerExpand",
+        rewritten.clone(),
+      ))
+      .unwrap_or(rewritten);
+      return limit_ast(&[expanded, args[1].clone()]);
     }
     let result = limit_at_infinity(&args[0], &var_name, &point)?;
     let unresolved = |r: &Expr| matches!(r, Expr::FunctionCall { name, .. } if name == "Limit");

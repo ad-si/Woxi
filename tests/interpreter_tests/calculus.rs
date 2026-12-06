@@ -1,5 +1,134 @@
 use super::*;
 
+mod limit_of_standard_sequences {
+  use super::*;
+
+  fn check(input: &str, expected: &str) {
+    assert_eq!(interpret(input).unwrap(), expected, "{input}");
+  }
+
+  // Factorial and Gamma take Stirling's form in a product or a power with a
+  // bounded exponent.
+  #[test]
+  fn stirling_forms() {
+    check("Limit[(n!)^(1/n)/n, n -> Infinity]", "E^(-1)");
+    check("Limit[Gamma[n + 1]^(1/n)/n, n -> Infinity]", "E^(-1)");
+    check("Limit[n!/(n^n Exp[-n] Sqrt[2 Pi n]), n -> Infinity]", "1");
+    check("Limit[n!/n^n, n -> Infinity]", "0");
+    check("Limit[(2 n)!/(n!)^2/4^n, n -> Infinity]", "0");
+    check(
+      "Limit[(2 n)!/(n!)^2 Sqrt[n]/4^n, n -> Infinity]",
+      "1/Sqrt[Pi]",
+    );
+    check("Limit[n!, n -> Infinity]", "Infinity");
+    // Exact Gamma ratios still collapse through FunctionExpand.
+    check("Limit[Gamma[x + 1]/Gamma[x], x -> Infinity]", "Infinity");
+    check(
+      "Limit[Gamma[x + 1/2]/(Sqrt[x] Gamma[x]), x -> Infinity]",
+      "1",
+    );
+  }
+
+  // Fibonacci and Lucas numbers take Binet's leading form.
+  #[test]
+  fn binet_forms() {
+    check(
+      "Limit[Fibonacci[n + 1]/Fibonacci[n], n -> Infinity]",
+      "(1 + Sqrt[5])/2",
+    );
+    check(
+      "Limit[LucasL[n + 1]/LucasL[n], n -> Infinity]",
+      "(1 + Sqrt[5])/2",
+    );
+    check(
+      "Limit[Fibonacci[n]^(1/n), n -> Infinity]",
+      "(1 + Sqrt[5])/2",
+    );
+    check("Limit[Fibonacci[n], n -> Infinity]", "Infinity");
+  }
+
+  // A sum with the variable in its bounds closes to PolyGamma, whose
+  // expansion and the combined logarithms give Log[2].
+  #[test]
+  fn riemann_sum_and_logarithms() {
+    check("Limit[Sum[1/(n + k), {k, 1, n}], n -> Infinity]", "Log[2]");
+    check(
+      "Limit[HarmonicNumber[2 n] - HarmonicNumber[n], n -> Infinity]",
+      "Log[2]",
+    );
+    check(
+      "Limit[PolyGamma[0, 1 + 2 n] - PolyGamma[0, 1 + n], n -> Infinity]",
+      "Log[2]",
+    );
+    check(
+      "Limit[n (HarmonicNumber[2 n] - HarmonicNumber[n] - Log[2]), \
+       n -> Infinity]",
+      "-1/4",
+    );
+    check("Limit[Log[2 n] - Log[n], n -> Infinity]", "Log[2]");
+    check("Limit[Log[1 + 2 n] - Log[1 + n], n -> Infinity]", "Log[2]");
+    check("Limit[Log[n^2 + 1] - 2 Log[n], n -> Infinity]", "0");
+    check("Limit[PolyGamma[0, n] - Log[n], n -> Infinity]", "0");
+  }
+
+  // Products of factors with limits, and exponential against power growth.
+  #[test]
+  fn products_by_parts() {
+    check("Limit[(2 Pi)^(1/(2 n)) n^(1/(2 n)), n -> Infinity]", "1");
+    check("Limit[n^(n + 1/2) E^(-n), n -> Infinity]", "Infinity");
+    check("Limit[6^n/(2^n 3^n), n -> Infinity]", "1");
+    check("Limit[GoldenRatio^n, n -> Infinity]", "Infinity");
+  }
+}
+
+mod sum_of_reciprocal_linear_term {
+  use super::*;
+
+  #[test]
+  fn polygamma_closed_form() {
+    assert_eq!(
+      interpret("Sum[1/(n + k), {k, 1, n}]").unwrap(),
+      "-PolyGamma[0, 1 + n] + PolyGamma[0, 1 + 2*n]"
+    );
+    assert_eq!(
+      interpret("Sum[1/(k + n), {k, n, 2 n}]").unwrap(),
+      "-PolyGamma[0, 2*n] + PolyGamma[0, 1 + 3*n]"
+    );
+    assert_eq!(
+      interpret("Sum[1/(k + a), {k, 0, m}]").unwrap(),
+      "-PolyGamma[0, a] + PolyGamma[0, 1 + a + m]"
+    );
+    assert_eq!(
+      interpret("Sum[1/(2 k + a), {k, 1, m}]").unwrap(),
+      "(-PolyGamma[0, 1 + a/2] + PolyGamma[0, 1 + a/2 + m])/2"
+    );
+    assert_eq!(
+      interpret("Sum[1/(a - k), {k, 1, m}]").unwrap(),
+      "PolyGamma[0, 1 - a] - PolyGamma[0, 1 - a + m]"
+    );
+  }
+}
+
+mod power_expand_recombines {
+  use super::*;
+
+  #[test]
+  fn common_base_powers_combine() {
+    assert_eq!(
+      interpret("PowerExpand[(n^2)^(1/n)/n]").unwrap(),
+      "n^(-1 + 2/n)"
+    );
+  }
+
+  #[test]
+  fn constant_power_of_infinity() {
+    assert_eq!(
+      interpret("{GoldenRatio^Infinity, EulerGamma^Infinity}").unwrap(),
+      "{Infinity, 0}"
+    );
+  }
+}
+
 mod integrate_symbolic_bounds {
   use super::*;
 

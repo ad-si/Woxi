@@ -5333,8 +5333,10 @@ pub fn power_expand_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "PowerExpand expects 1 or 2 arguments".into(),
     ));
   }
-  // Second argument (Assumptions) is accepted but not used
-  Ok(power_expand_recursive(&args[0]))
+  // Second argument (Assumptions) is accepted but not used.
+  // The expanded factors are evaluated again so powers of a common base
+  // that the expansion exposed combine (`(n^2)^(1/n)/n` is n^(-1 + 2/n)).
+  crate::evaluator::evaluate_expr_to_expr(&power_expand_recursive(&args[0]))
 }
 
 fn power_expand_recursive(expr: &Expr) -> Expr {
