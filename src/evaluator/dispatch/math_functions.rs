@@ -1783,10 +1783,44 @@ pub fn dispatch_math_functions(
       // difference GammaRegularized[a, z0] - GammaRegularized[a, z1]; exact
       // arguments stay symbolic, matching wolframscript.
       if args.iter().any(|a| matches!(a, Expr::Real(_))) {
-        let g =
-          |z: &Expr| call("GammaRegularized", vec![args[0].clone(), z.clone()]);
-        let diff = minus2(g(&args[1]), g(&args[2]));
-        return Some(crate::evaluator::evaluate_expr_to_expr(&diff));
+        // With all three values finite, take the difference from the tail
+        // that keeps its accuracy: P(z1) - P(z0) below the bulk (so
+        // GammaRegularized[a, 0, z] is the lower series itself, not
+        // 1 - Q), Q(z0) - Q(z1) above it.
+        let val = |e: &Expr| match e {
+          Expr::Integer(n) => Some(*n as f64),
+          Expr::Real(f) => Some(*f),
+          _ => crate::functions::math_ast::try_eval_to_f64(e),
+        };
+        if let (Some(a), Some(z0), Some(z1)) =
+          (val(&args[0]), val(&args[1]), val(&args[2]))
+          && a > 0.0
+          && z0 >= 0.0
+          && z1 >= 0.0
+          && z0.is_finite()
+          && z1.is_finite()
+        {
+          use crate::functions::math_ast::gamma::gamma_regularized_pq;
+          let (p0, q0) = gamma_regularized_pq(a, z0);
+          let (p1, q1) = gamma_regularized_pq(a, z1);
+          let lower = z0.max(z1) < a + 1.0;
+          return Some(Ok(Expr::Real(if lower { p1 - p0 } else { q0 - q1 })));
+        }
+        // A symbolic argument keeps the 3-argument form, as in
+        // wolframscript (GammaRegularized[1 + Floor[x], 0, 2.]); with
+        // infinite limits the difference of the 2-argument forms is used.
+        let is_infinite = |e: &Expr| {
+          matches!(e, Expr::Identifier(s) if s == "Infinity")
+            || crate::functions::math_ast::is_neg_infinity(e)
+        };
+        if args.iter().all(|e| val(e).is_some() || is_infinite(e)) {
+          let g = |z: &Expr| {
+            call("GammaRegularized", vec![args[0].clone(), z.clone()])
+          };
+          let diff = minus2(g(&args[1]), g(&args[2]));
+          return Some(crate::evaluator::evaluate_expr_to_expr(&diff));
+        }
+        return Some(Ok(unevaluated("GammaRegularized", args)));
       }
       if matches!(&args[0], Expr::Integer(1)) {
         let exp_neg = |z: &Expr| pow(const_expr("E"), neg(z.clone()));

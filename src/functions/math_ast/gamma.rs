@@ -1832,57 +1832,84 @@ fn negated_operand(e: &Expr) -> Option<Expr> {
 
 /// Compute Q(a, z) = 1 - P(a, z) numerically
 pub(crate) fn gamma_regularized_numeric(a: f64, z: f64) -> f64 {
+  gamma_regularized_pq(a, z).1
+}
+
+/// Both regularized incomplete gamma tails `(P(a, z), Q(a, z))`, each with
+/// its own relative accuracy: the series gives P directly where z < a + 1
+/// and the continued fraction gives Q beyond, so the complementary tail is
+/// only formed as `1 - other` where it is the larger of the two.
+pub(crate) fn gamma_regularized_pq(a: f64, z: f64) -> (f64, f64) {
   if z <= 0.0 {
-    return 1.0;
+    return (0.0, 1.0);
   }
-
   if z < a + 1.0 {
-    // Series expansion for P(a, z)
-    let ln_prefix = a * z.ln() - z - lgamma(a);
-    let prefix = ln_prefix.exp();
-
-    let mut sum = 1.0 / a;
-    let mut term = 1.0 / a;
-    for n in 1..200 {
-      term *= z / (a + n as f64);
-      sum += term;
-      if term.abs() < 1e-15 * sum.abs() {
-        break;
-      }
-    }
-    1.0 - prefix * sum
+    let p = gamma_regularized_lower_series(a, z);
+    (p, 1.0 - p)
   } else {
-    // Continued fraction for Q(a, z) via modified Lentz:
-    // Q = prefix / (z+1-a - 1(1-a)/(z+3-a - 2(2-a)/(z+5-a - ...)))
-    let ln_prefix = a * z.ln() - z - lgamma(a);
-    let prefix = ln_prefix.exp();
-
-    let fpmin = 1e-300;
-    let mut b = z + 1.0 - a;
-    let mut c = 1.0 / fpmin;
-    let mut d = 1.0 / if b.abs() < fpmin { fpmin } else { b };
-    let mut h = d;
-    for i in 1..200 {
-      let an = -(i as f64) * (i as f64 - a);
-      b += 2.0;
-      d = an * d + b;
-      if d.abs() < fpmin {
-        d = fpmin;
-      }
-      c = b + an / c;
-      if c.abs() < fpmin {
-        c = fpmin;
-      }
-      d = 1.0 / d;
-      let delta = d * c;
-      h *= delta;
-      if (delta - 1.0).abs() < 1e-15 {
-        break;
-      }
-    }
-
-    prefix * h
+    let q = gamma_regularized_upper_cf(a, z);
+    (1.0 - q, q)
   }
+}
+
+/// `z^a e^(-z) / Gamma[a]`, the common factor of the incomplete gamma
+/// series and continued fraction. `exp(lgamma)` is `|Gamma[a]|`, so the
+/// sign of Gamma[a] (negative on (-1, 0), (-3, -2), ...) is restored.
+fn incomplete_gamma_prefix(a: f64, z: f64) -> f64 {
+  let prefix = (a * z.ln() - z - lgamma(a)).exp();
+  if a < 0.0 && gamma_fn(a) < 0.0 {
+    -prefix
+  } else {
+    prefix
+  }
+}
+
+/// P(a, z) by its power series (for 0 < z < a + 1).
+fn gamma_regularized_lower_series(a: f64, z: f64) -> f64 {
+  let prefix = incomplete_gamma_prefix(a, z);
+  let mut sum = 1.0 / a;
+  let mut term = 1.0 / a;
+  for n in 1..2000 {
+    term *= z / (a + n as f64);
+    sum += term;
+    if term.abs() < 1e-17 * sum.abs() {
+      break;
+    }
+  }
+  prefix * sum
+}
+
+/// Q(a, z) by its continued fraction (for z >= a + 1).
+fn gamma_regularized_upper_cf(a: f64, z: f64) -> f64 {
+  // Continued fraction for Q(a, z) via modified Lentz:
+  // Q = prefix / (z+1-a - 1(1-a)/(z+3-a - 2(2-a)/(z+5-a - ...)))
+  let prefix = incomplete_gamma_prefix(a, z);
+
+  let fpmin = 1e-300;
+  let mut b = z + 1.0 - a;
+  let mut c = 1.0 / fpmin;
+  let mut d = 1.0 / if b.abs() < fpmin { fpmin } else { b };
+  let mut h = d;
+  for i in 1..200 {
+    let an = -(i as f64) * (i as f64 - a);
+    b += 2.0;
+    d = an * d + b;
+    if d.abs() < fpmin {
+      d = fpmin;
+    }
+    c = b + an / c;
+    if c.abs() < fpmin {
+      c = fpmin;
+    }
+    d = 1.0 / d;
+    let delta = d * c;
+    h *= delta;
+    if (delta - 1.0).abs() < 1e-15 {
+      break;
+    }
+  }
+
+  prefix * h
 }
 
 /// Numeric inverse of the upper regularized incomplete gamma function:

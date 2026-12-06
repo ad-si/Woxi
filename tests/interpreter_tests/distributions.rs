@@ -10120,3 +10120,105 @@ mod numeric_only_distributions {
     );
   }
 }
+
+// Deep upper tails come from the upper-tail closed form, not 1 - CDF, and
+// lower-tail CDFs from the lower incomplete gamma series (issue #3554).
+// Values are wolframscript's; the last digits depend on the special-function
+// rounding, so they are compared relatively.
+mod deep_tail_accuracy {
+  use super::*;
+
+  fn assert_close(code: &str, expected: f64) {
+    let result: f64 = interpret(code)
+      .unwrap()
+      .replace("*^", "e")
+      .parse()
+      .unwrap_or_else(|_| panic!("{code}: not a number"));
+    assert!(
+      ((result - expected) / expected).abs() < 1e-12,
+      "{code}: {result} vs {expected}"
+    );
+  }
+
+  #[test]
+  fn survival_function_tails() {
+    for (code, expected) in [
+      (
+        "SurvivalFunction[NormalDistribution[], 12.]",
+        1.7764821120777016e-33,
+      ),
+      (
+        "SurvivalFunction[GammaDistribution[3., 1.], 60.]",
+        1.6295866529378224e-23,
+      ),
+      (
+        "SurvivalFunction[ChiSquareDistribution[10], 150.]",
+        3.72748505506251e-27,
+      ),
+      (
+        "SurvivalFunction[WeibullDistribution[2., 1.], 7.]",
+        5.242885663363464e-22,
+      ),
+      (
+        "SurvivalFunction[PoissonDistribution[2.], 25]",
+        2.4316301144751416e-20,
+      ),
+      (
+        "SurvivalFunction[BinomialDistribution[200, 0.1], 60]",
+        9.364116851875269e-16,
+      ),
+    ] {
+      assert_close(code, expected);
+    }
+  }
+
+  #[test]
+  fn lower_tail_cdfs() {
+    for (code, expected) in [
+      (
+        "CDF[GammaDistribution[25., 1.], 2.]",
+        3.1707866758024866e-19,
+      ),
+      ("CDF[ChiSquareDistribution[80], 2.]", 4.621445840379844e-49),
+      ("CDF[ErlangDistribution[30, 1.], 2.]", 5.855318609378621e-25),
+      ("GammaRegularized[25., 0, 3.]", 3.0724118736993524e-15),
+    ] {
+      assert_close(code, expected);
+    }
+  }
+
+  #[test]
+  fn normal_quantile_small_probability() {
+    assert_close(
+      "Quantile[NormalDistribution[], 1.*^-16]",
+      -8.222082216130435,
+    );
+    assert_close(
+      "Quantile[NormalDistribution[], 1.*^-20]",
+      -9.262340089798407,
+    );
+  }
+
+  // Gamma[a] < 0 on (-3, -2): the regularized incomplete gamma keeps its
+  // sign.
+  #[test]
+  fn gamma_regularized_negative_gamma_sign() {
+    assert_close("GammaRegularized[-2.5, 1.]", -0.10214297883758605);
+  }
+
+  #[test]
+  fn three_argument_gamma_regularized_forms() {
+    assert_eq!(
+      interpret("SurvivalFunction[PoissonDistribution[2.], x]").unwrap(),
+      "Piecewise[{{GammaRegularized[1 + Floor[x], 0, 2.], x >= 0}}, 1]"
+    );
+    assert_eq!(
+      interpret("GammaRegularized[a, 0, 2.]").unwrap(),
+      "GammaRegularized[a, 0, 2.]"
+    );
+    assert_eq!(
+      interpret("GammaRegularized[2., 1., Infinity]").unwrap(),
+      "0.7357588823428847"
+    );
+  }
+}

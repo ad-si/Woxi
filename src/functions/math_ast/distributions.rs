@@ -786,6 +786,34 @@ pub fn survival_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .unwrap_or_else(|| unevaluated("SurvivalFunction", args)),
     );
   }
+  // With machine numbers, `1 - CDF` rounds to 0 deep in the upper tail.
+  // Build the survival function symbolically against a dummy variable —
+  // where the complement is rewritten into the upper-tail closed form
+  // (`Erfc`, `GammaRegularized[a, z]`, `BetaRegularized`, `E^u`) — and
+  // substitute the point into that.
+  if contains_inexact_real(&args[0]) || contains_inexact_real(&args[1]) {
+    let x = &args[1];
+    let numeric_point = !matches!(x, Expr::Identifier(_))
+      && try_eval_to_f64(x).is_some_and(f64::is_finite);
+    if numeric_point {
+      let dummy_name = "$WoxiSurvivalX$";
+      let dummy = id_expr(dummy_name);
+      let sym = survival_function_ast(&[args[0].clone(), dummy])?;
+      let is_closed_form = !expr_contains_head(&sym, "CDF")
+        && !expr_contains_head(&sym, "SurvivalFunction")
+        && crate::functions::polynomial_ast::expr_mentions_symbol(
+          &sym, dummy_name,
+        );
+      if is_closed_form {
+        let value =
+          eval(&crate::syntax::substitute_variable(&sym, dummy_name, x))?;
+        if matches!(value, Expr::Real(_)) {
+          return Ok(value);
+        }
+      }
+    }
+  }
+
   let cdf = cdf_ast(args)?;
 
   // A Piecewise CDF complements piece by piece (with the pieces folded
@@ -803,7 +831,7 @@ pub fn survival_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if let Expr::List(pair) = piece
         && pair.len() == 2
       {
-        let val = eval(&minus2(int(1), pair[0].clone()))?;
+        let val = complement_cdf_value(&pair[0])?;
         new_pieces.push(Expr::List(vec![val, pair[1].clone()].into()));
       } else {
         all_pairs = false;
@@ -812,7 +840,7 @@ pub fn survival_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     if all_pairs {
       let default = pargs.get(1).cloned().unwrap_or(int(0));
-      let new_default = eval(&minus2(int(1), default))?;
+      let new_default = complement_cdf_value(&default)?;
       return Ok(call(
         "Piecewise",
         vec![Expr::List(new_pieces.into()), new_default],
@@ -828,7 +856,40 @@ pub fn survival_function_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(div2(call1("Erfc", neg_z), int(2)));
   }
 
-  eval(&minus2(int(1), cdf))
+  complement_cdf_value(&cdf)
+}
+
+/// `1 - value` for a CDF value, written as the upper-tail closed form where
+/// the value is a lower-tail special function (as wolframscript does), so
+/// a machine evaluation keeps its relative accuracy deep in the tail:
+///   1 - GammaRegularized[a, 0, z] = GammaRegularized[a, z] (and back),
+///   1 - BetaRegularized[z, a, b] = BetaRegularized[1 - z, b, a].
+fn complement_cdf_value(value: &Expr) -> Result<Expr, InterpreterError> {
+  if let Expr::FunctionCall { name, args } = value {
+    match (name.as_str(), args.len()) {
+      ("GammaRegularized", 3) if is_expr_zero(&args[1]) => {
+        return eval(&call(
+          "GammaRegularized",
+          vec![args[0].clone(), args[2].clone()],
+        ));
+      }
+      ("GammaRegularized", 2) => {
+        return eval(&call(
+          "GammaRegularized",
+          vec![args[0].clone(), int(0), args[1].clone()],
+        ));
+      }
+      ("BetaRegularized", 3) => {
+        let one_minus_z = eval(&minus2(int(1), args[0].clone()))?;
+        return eval(&call(
+          "BetaRegularized",
+          vec![one_minus_z, args[2].clone(), args[1].clone()],
+        ));
+      }
+      _ => {}
+    }
+  }
+  eval(&minus2(int(1), value.clone()))
 }
 
 /// `HazardFunction[dist, x] = PDF[dist, x] / SurvivalFunction[dist, x]`.
@@ -1278,7 +1339,9 @@ pub fn quantile_distribution_closed_form(
       // a numeric expression such as Log[2] is numericized)
       let m_num = try_eval_to_f64(&m)?;
       let s_num = try_eval_to_f64(&s)?;
-      let z = inverse_erf_f64(2.0 * q_num - 1.0);
+      // -InverseErfc[2q] rather than InverseErf[2q - 1]: 2q is exact, while
+      // 2q - 1 rounds to -1 for tiny q.
+      let z = -inverse_erfc_f64(2.0 * q_num);
       Some(Expr::Real(m_num + s_num * std::f64::consts::SQRT_2 * z))
     }
     // Quantile[LogNormalDistribution[m, s], q] = E^(m + Sqrt[2] s InverseErf[2q - 1]),
@@ -1303,7 +1366,7 @@ pub fn quantile_distribution_closed_form(
       if q_num == 1.0 {
         return Some(infinity());
       }
-      let z = inverse_erf_f64(2.0 * q_num - 1.0);
+      let z = -inverse_erfc_f64(2.0 * q_num);
       Some(Expr::Real(
         (m_num + s_num * std::f64::consts::SQRT_2 * z).exp(),
       ))
