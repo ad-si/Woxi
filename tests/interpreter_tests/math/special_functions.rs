@@ -149,6 +149,42 @@ mod complex_bessel_airy_large_arguments {
   }
 }
 
+// Zeta high on the critical line and ZetaZero's zero count (issue #3560).
+mod zeta_critical_line {
+  use super::*;
+
+  // References: wolframscript's N[f[exact], 20]; the machine sum of ~|s|
+  // terms keeps about 12 digits at t = 1000 (wolframscript's own machine
+  // value is off by a similar amount).
+  #[test]
+  fn zeta_large_imaginary_part() {
+    for (code, expected, tol) in [
+      ("Abs[Zeta[0.5 + 100. I]]", 2.692697056664463475, 1e-13),
+      ("Abs[Zeta[0.5 + 200. I]]", 5.589783623150068, 1e-12),
+      ("Re[Zeta[0.5 + 1000. I]]", 0.356334367194396055, 1e-11),
+      ("Im[Zeta[0.5 + 1000. I]]", 0.931997831232993665, 1e-11),
+      ("Re[Zeta[3. + 300. I]]", 1.075985010634072976, 1e-13),
+      ("Im[Zeta[3. + 300. I]]", -0.086660019402924092, 1e-12),
+    ] {
+      assert_rel_close(code, expected, tol);
+    }
+  }
+
+  // The count of zeros below the scan window starts at a good Gram point
+  // instead of the rounded smooth count, which was off by one for 32 of
+  // the first 150 indices.
+  #[test]
+  fn zeta_zero_indices() {
+    assert_eq!(
+      interpret(
+        "Round[1000 Im[N[ZetaZero[#]]]] & /@ {34, 35, 36, 37, 49, 50, 126, 150}"
+      )
+      .unwrap(),
+      "{111030, 111875, 114320, 116227, 141124, 143112, 279229, 318853}"
+    );
+  }
+}
+
 // Real-argument special functions that used to go silently wrong outside
 // their middle range (issue #3559). Values are the correctly rounded ones
 // (wolframscript's N[f[SetPrecision[x, 30]]]); wolframscript's own machine

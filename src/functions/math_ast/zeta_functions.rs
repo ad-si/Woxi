@@ -995,8 +995,11 @@ fn zeta_numeric_complex(s_re: f64, s_im: f64) -> (f64, f64) {
     return r;
   }
 
-  // Euler-Maclaurin summation for Re(s) >= 0.5
-  hurwitz_zeta_em_complex(s, (1.0, 0.0), 29)
+  // Euler-Maclaurin summation for Re(s) >= 0.5. The Bernoulli tail is
+  // only small once the cut-off N is well past |s| (its terms scale like
+  // |s|^(2p-1)/N^(2p-1)), so N grows with |s| as for HurwitzZeta.
+  let n = (29.0_f64).max(25.0 + s_re.hypot(s_im)).ceil() as usize;
+  hurwitz_zeta_em_complex(s, (1.0, 0.0), n)
 }
 
 /// `B_{2p}/(2p)!` for p = 1..10, the Euler–Maclaurin correction weights.
@@ -2115,10 +2118,21 @@ pub(crate) fn zeta_zero_t_for_k(k: i128) -> Option<f64> {
   // reads 1 (θ(0)/π + 1) even though the true count there is 0 (the first
   // zero sits at t ≈ 14.135). Use the known exact count instead whenever
   // the window's left edge falls in that zero-free region.
-  let mut count = if t_left < 10.0 {
-    0
+  // The smooth count misses the fluctuating S(t) (N = θ/π + 1 + S), so
+  // rounding it is off by one now and then. Start instead from a "good"
+  // Gram point g_j (θ(g_j) = jπ with (-1)^j Z(g_j) > 0): there S(g_j) is
+  // even, and |S| < 2 (for t below 6.8·10^6) makes it 0, so exactly j + 1
+  // zeros lie below g_j.
+  let (t_left, mut count) = if t_left < 18.0 {
+    (t_left.min(10.0), 0)
   } else {
-    zeta_zero_smooth_count(t_left).round().max(0.0) as u128
+    match good_gram_point_below(t_left) {
+      Some((g, j)) => (g, (j + 1) as u128),
+      None => (
+        t_left,
+        zeta_zero_smooth_count(t_left).round().max(0.0) as u128,
+      ),
+    }
   };
   let step = (gap / 40.0).clamp(0.005, 0.25);
 
@@ -2154,6 +2168,49 @@ pub(crate) fn zeta_zero_t_for_k(k: i128) -> Option<f64> {
     }
     t = next_t;
     prev = next;
+  }
+  None
+}
+
+/// The Gram point `g_j`, where the Riemann–Siegel theta reaches `jπ`
+/// (θ increases for t > 7), by bisection.
+fn gram_point(j: i64) -> f64 {
+  let target = j as f64 * std::f64::consts::PI;
+  let mut lo = 7.0_f64;
+  let mut hi = 20.0_f64;
+  while riemann_siegel_theta_numeric(hi) < target {
+    hi *= 2.0;
+  }
+  for _ in 0..200 {
+    let mid = f64::midpoint(lo, hi);
+    if riemann_siegel_theta_numeric(mid) < target {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+    if hi - lo <= 1e-12 * hi {
+      break;
+    }
+  }
+  f64::midpoint(lo, hi)
+}
+
+/// The largest good Gram point `g_j <= t` — one with `(-1)^j Z(g_j) > 0`
+/// (Gram's law) — with its index `j`. `None` below the first Gram point.
+fn good_gram_point_below(t: f64) -> Option<(f64, i64)> {
+  let mut j =
+    (riemann_siegel_theta_numeric(t) / std::f64::consts::PI).floor() as i64;
+  for _ in 0..1000 {
+    if j < 0 {
+      return None;
+    }
+    let g = gram_point(j);
+    let z = riemann_siegel_z_numeric(g);
+    let sign = if j % 2 == 0 { 1.0 } else { -1.0 };
+    if sign * z > 0.0 {
+      return Some((g, j));
+    }
+    j -= 1;
   }
   None
 }
