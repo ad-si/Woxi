@@ -1,5 +1,67 @@
 use super::*;
 
+mod integrate_times_step {
+  use super::*;
+
+  // The primitive of g(t) times a step vanishes left of the step instead
+  // of carrying the step's derivative from integration by parts.
+  #[test]
+  fn primitive_starts_at_the_step() {
+    for (input, expected) in [
+      ("Integrate[UnitStep[t - 2], t]", "(-2 + t)*UnitStep[-2 + t]"),
+      (
+        "Integrate[t UnitStep[t - 2], t]",
+        "(-2 + t^2/2)*UnitStep[-2 + t]",
+      ),
+      (
+        "Integrate[UnitStep[3 t - 2], t]",
+        "(-2/3 + t)*UnitStep[-2 + 3*t]",
+      ),
+      (
+        "Integrate[E^t UnitStep[t - 1], t]",
+        "(-E + E^t)*UnitStep[-1 + t]",
+      ),
+      (
+        "Integrate[Cos[t] UnitStep[t - Pi], t]",
+        "Sin[t]*UnitStep[-Pi + t]",
+      ),
+      (
+        "Integrate[2 E^(3 t) HeavisideTheta[t - 2], t]",
+        "((-2*E^6)/3 + (2*E^(3*t))/3)*HeavisideTheta[-2 + t]",
+      ),
+      (
+        "Integrate[t UnitStep[2 - t], t]",
+        "t^2/2 - (-2 + t^2/2)*UnitStep[-2 + t]",
+      ),
+    ] {
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  // A linear ODE forced by a step is continuous at the step.
+  #[test]
+  fn dsolve_with_step_forcing() {
+    for step in ["UnitStep", "HeavisideTheta"] {
+      let v: f64 = interpret(&format!(
+        "y[3.] /. First[DSolve[{{y'[t] == -3 y[t] + 2 {step}[t - 2], \
+         y[0] == 2}}, y, t]]"
+      ))
+      .unwrap()
+      .parse()
+      .unwrap();
+      let expected =
+        2.0 * (-9.0f64).exp() + 2.0 / 3.0 * (1.0 - (-3.0f64).exp());
+      assert!((v - expected).abs() < 1e-12, "{step}: {v}");
+    }
+    assert_eq!(
+      interpret("DSolve[y'[t] == -3 y[t] + 2 UnitStep[t - 2], y[t], t]")
+        .unwrap(),
+      "{{y[t] -> C[1]/E^(3*t) + (((-2*E^6)/3 + (2*E^(3*t))/3)*\
+       UnitStep[-2 + t])/E^(3*t)}}"
+    );
+  }
+}
+
 mod limit_of_standard_sequences {
   use super::*;
 

@@ -2765,6 +2765,20 @@ and not to `Integrate[Sin[2*x + 1], x]`, which it leaves as
 applies to `Integrate[Log[2*x + 3], x]` and `Integrate[ArcTan[2*x + 1], x]`,
 where wolframscript expands the product and drops the resulting constant.
 
+### The rise of a step primitive is not simplified like WL's
+
+`Integrate[g[x] UnitStep[x - r], x]` is `(G[x] - G[r]) UnitStep[x - r]` in
+both, but WL writes the difference `G[x] - G[r]` in a simplified form that
+Woxi does not reproduce: `(2*(-E^6 + E^(3*t))*UnitStep[-2 + t])/3` and
+`((-1 + t^3)*UnitStep[-1 + t])/3` where Woxi gives
+`((-2*E^6)/3 + (2*E^(3*t))/3)*UnitStep[-2 + t]` and
+`(-1/3 + t^3/3)*UnitStep[-1 + t]` (yet both give `(-2 + t^2/2)*UnitStep[-2 + t]`
+for `t UnitStep[t - 2]`). A step that opens to the left (`UnitStep[2 - t]`)
+is written over a common denominator by WL. `DSolve` with such a forcing and
+an initial condition returns WL's `UnitStep[2 - t]` piecewise form, while
+Woxi's solution is the same function in `UnitStep[-2 + t]`. Woxi also orders
+`UnitStep[t]*(1 - Cos[t])` where WL writes `(1 - Cos[t])*UnitStep[t]`.
+
 
 ### `Integrate[p[x]/(x + b), x]` collects the primitive over a common denominator
 

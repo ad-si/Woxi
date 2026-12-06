@@ -11159,6 +11159,91 @@ fn try_integrate_through_sqrt_quadratic(
     .or_else(|| try_integrate_sqrt_quadratic_u_substitution(expr, var))
 }
 
+/// ∫ g(x) S[c x + b] dx for a step `S` (`UnitStep` or `HeavisideTheta`)
+/// of a linear argument with a numeric slope `c`, root `r = -b/c`, and a
+/// `g` free of steps. The primitive that vanishes left of the step is
+///   c > 0:  (G(x) - G(r)) S[c x + b]
+///   c < 0:  G(x) - (G(x) - G(r)) S[-(c x + b)]   (S[u] = 1 - S[-u])
+/// for G = ∫ g. Integrating by parts instead differentiates the step and
+/// leaves a spurious point term.
+fn try_integrate_step_product(expr: &Expr, var: &str) -> Option<Expr> {
+  let factors =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(expr);
+  let is_step_of_var = |f: &Expr| {
+    matches!(f, Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "UnitStep" | "HeavisideTheta")
+        && args.len() == 1
+        && !is_constant_wrt(&args[0], var))
+  };
+  let step_positions: Vec<usize> = factors
+    .iter()
+    .enumerate()
+    .filter(|(_, f)| is_step_of_var(f))
+    .map(|(i, _)| i)
+    .collect();
+  let [pos] = step_positions.as_slice() else {
+    return None;
+  };
+  let Expr::FunctionCall {
+    name: step_head,
+    args: step_args,
+  } = &factors[*pos]
+  else {
+    return None;
+  };
+  let u = &step_args[0];
+  let slope = extract_linear_coefficient(u, var)?;
+  let slope_value = crate::functions::math_ast::try_eval_to_f64(&slope)?;
+  if slope_value == 0.0 {
+    return None;
+  }
+  let rest: Vec<Expr> = factors
+    .iter()
+    .enumerate()
+    .filter(|(i, _)| i != pos)
+    .map(|(_, f)| f.clone())
+    .collect();
+  let g = match rest.len() {
+    0 => Expr::Integer(1),
+    1 => rest[0].clone(),
+    _ => times(rest),
+  };
+  if ["UnitStep", "HeavisideTheta", "DiracDelta", "Piecewise"]
+    .iter()
+    .any(|h| expr_contains_head(&g, h))
+  {
+    return None;
+  }
+  let eval = |e: &Expr| crate::evaluator::evaluate_expr_to_expr(e).ok();
+  let big_g = eval(&integrate(&g, var)?)?;
+  if expr_contains_head(&big_g, "Integrate") {
+    return None;
+  }
+  let offset = eval(&crate::syntax::substitute_variable(
+    u,
+    var,
+    &Expr::Integer(0),
+  ))?;
+  let root = eval(&times(vec![
+    Expr::Integer(-1),
+    offset,
+    pow(slope, Expr::Integer(-1)),
+  ]))?;
+  let at_root = crate::syntax::substitute_variable(&big_g, var, &root);
+  let rise = eval(&plus(vec![
+    big_g.clone(),
+    times(vec![Expr::Integer(-1), at_root]),
+  ]))?;
+  if slope_value > 0.0 {
+    return eval(&times(vec![rise, factors[*pos].clone()]));
+  }
+  let flipped = call1(step_head, times(vec![Expr::Integer(-1), u.clone()]));
+  eval(&plus(vec![
+    big_g,
+    times(vec![Expr::Integer(-1), rise, flipped]),
+  ]))
+}
+
 fn integrate_by_rules(expr: &Expr, var: &str) -> Option<Expr> {
   // `c/(a x + b)` with an integer content shared by c, a and b is cancelled
   // first, as Wolfram does: `2/(6 + 4 x)` integrates to `Log[3 + 2 x]/2`,
@@ -11224,6 +11309,10 @@ fn integrate_by_rules(expr: &Expr, var: &str) -> Option<Expr> {
   // (handles compound expressions like x^2, Sin[x], etc. when integrating w.r.t. a different variable)
   if is_constant_wrt(expr, var) {
     return Some(times2(expr.clone(), id_expr(var)));
+  }
+
+  if let Some(result) = try_integrate_step_product(expr, var) {
+    return Some(result);
   }
 
   // ∫ p(x)/Sqrt[a + b x^2] dx for polynomial p.
