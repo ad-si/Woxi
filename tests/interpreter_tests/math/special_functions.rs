@@ -14,6 +14,93 @@ fn assert_rel_close(code: &str, expected: f64, tol: f64) {
   );
 }
 
+// Real-argument special functions that used to go silently wrong outside
+// their middle range (issue #3559). Values are the correctly rounded ones
+// (wolframscript's N[f[SetPrecision[x, 30]]]); wolframscript's own machine
+// values can differ in the last digits, so they are compared relatively.
+mod real_argument_range_regressions {
+  use super::*;
+
+  #[test]
+  fn scorer_large_arguments() {
+    // Gi = Bi - Hi cancelled completely at x = 20 (it gave 2^34).
+    for (code, expected, tol) in [
+      ("ScorerGi[20.]", 0.01591948320056103765, 1e-14),
+      ("ScorerGi[25.]", 0.012734027287574312, 1e-13),
+      ("ScorerGi[5.]", 0.06491978409385311243, 1e-14),
+      ("ScorerGi[-5.]", -0.20113240875190711199, 1e-14),
+      ("ScorerGi[-25.]", -0.20487758346976359637, 1e-13),
+      ("ScorerGi[-100.]", 0.02109079518439263174, 1e-12),
+      ("ScorerHi[-25.]", 0.01273076777938557261, 1e-14),
+      ("ScorerHi[5.]", 657.72712438707732933, 1e-14),
+    ] {
+      assert_rel_close(code, expected, tol);
+    }
+  }
+
+  #[test]
+  fn coulomb_f_large_rho() {
+    for (code, expected) in [
+      ("CoulombF[0, 1., 20.]", -0.3292255362657537),
+      ("CoulombF[0, 2., 30.]", -0.01881108379603368059),
+      ("CoulombF[1, 1., 18.]", 0.77357324813862918202),
+      ("CoulombF[0, 1., 15.]", -0.9787895837822604),
+    ] {
+      assert_rel_close(code, expected, 1e-13);
+    }
+  }
+
+  #[test]
+  fn parabolic_cylinder_d_large_arguments() {
+    for (code, expected) in [
+      ("ParabolicCylinderD[-1.5, 10.235]", "1.269556609071849*^-13"),
+      ("ParabolicCylinderD[2.3, 15.]", "1.875207529845874*^-22"),
+      (
+        "ParabolicCylinderD[-1.5, -10.235]",
+        "2.1365824620727434*^12",
+      ),
+      ("ParabolicCylinderD[-3.2, 2.]", "0.015684071316591074"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn erfi_large_arguments() {
+    assert_rel_close("Erfi[19.03]", 5.602508468385411250e155, 1e-14);
+    assert_rel_close("Erfi[-10.5]", -4.1038816834373852798e46, 1e-14);
+    assert_rel_close("Erfi[5.]", 8.298273880676788e9, 1e-14);
+  }
+
+  #[test]
+  fn spherical_bessel_j_small_arguments() {
+    assert_eq!(
+      interpret("SphericalBesselJ[5, 0.156]").unwrap(),
+      "8.879570774015433*^-9"
+    );
+    assert_eq!(
+      interpret("SphericalBesselJ[10, 1.]").unwrap(),
+      "7.116552640047311*^-11"
+    );
+    assert_rel_close(
+      "SphericalBesselJ[20, 15.]",
+      0.0015467058510412507907,
+      1e-15,
+    );
+  }
+
+  #[test]
+  fn spherical_bessel_negative_argument_is_complex() {
+    for (code, expected) in [
+      ("SphericalBesselJ[0, -0.5]", "0.958851077208406 + 0.*I"),
+      ("SphericalBesselJ[2, -0.5]", "0.016371106607993412 + 0.*I"),
+      ("SphericalBesselY[1, -2.]", "-0.35061200427605527 + 0.*I"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
 mod sinc {
   use super::*;
 

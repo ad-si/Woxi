@@ -747,3 +747,110 @@ pub fn airy_f64(kind: AiryKind, x: f64) -> Option<f64> {
     crate::functions::math_ast::bigfloat_to_f64_approx(&v)
   })
 }
+
+/// Scorer functions `Gi(x)` (`hi = false`) and `Hi(x)` (`hi = true`) of a
+/// real `x` by their Maclaurin series (DLMF 9.12.4, 9.12.5)
+///   Hi(x) = 3^(−2/3)/π Σ_k Γ((k+1)/3) (3^(1/3) x)^k / k!,
+///   Gi(x) = 3^(−2/3)/π Σ_k cos((2k−1)π/3) Γ((k+1)/3) (3^(1/3) x)^k / k!,
+/// where the cosine cycles through 1/2, 1/2, −1. Writing `T_k` for the
+/// k-th term without the cosine, `T_{k+3} = T_k x³ / ((k+2)(k+3))`. The Gi
+/// series cancels like `Bi − Hi` (its terms grow to `e^((2/3) x^(3/2))`
+/// while Gi decays), so it is summed with guard bits grown past the loss.
+pub(crate) fn scorer_bigfloat(
+  hi: bool,
+  x: &BigFloat,
+  bits: usize,
+  rm: RoundingMode,
+  cc: &mut Consts,
+) -> BigFloat {
+  let xf = crate::functions::math_ast::bigfloat_to_f64_approx(x).unwrap_or(0.0);
+  let expected_loss = if xf.abs() > 1.0 {
+    (2.0 / 3.0) * xf.abs().powf(1.5) * std::f64::consts::LOG2_E
+  } else {
+    0.0
+  };
+  let value = with_guard(bits, expected_loss, |w| {
+    let one = BigFloat::from_i32(1, w);
+    let three = BigFloat::from_i32(3, w);
+    let third = one.div(&three, w, rm);
+    let cbrt3 = third
+      .mul(
+        &crate::functions::math_ast::ln_above_integer(&three, w, rm, cc),
+        w,
+        rm,
+      )
+      .exp(w, rm, cc);
+    let y = cbrt3.mul(x, w, rm);
+    let x3 = x.mul(x, w, rm).mul(x, w, rm);
+    let mut terms = [
+      cached_gamma(&third, w, rm, cc),
+      cached_gamma(&third.add(&third, w, rm), w, rm, cc).mul(&y, w, rm),
+      y.mul(&y, w, rm).div(&BigFloat::from_i32(2, w), w, rm),
+    ];
+    // Cosine weights doubled (1, 1, −2) so they stay integral; halved at
+    // the end.
+    let weight = |j: usize| -> i32 {
+      if hi {
+        2
+      } else if j == 2 {
+        -2
+      } else {
+        1
+      }
+    };
+    let mut sum = BigFloat::from_i32(0, w);
+    let mut max_exp = i32::MIN / 4;
+    for (j, t) in terms.iter().enumerate() {
+      sum = sum.add(&t.mul(&BigFloat::from_i32(weight(j), w), w, rm), w, rm);
+      max_exp = max_exp.max(bf_exp(t));
+    }
+    let mut k = 0u64;
+    let mut quiet = 0;
+    loop {
+      let j = (k % 3) as usize;
+      let factor = x3.div(&BigFloat::from_u64((k + 2) * (k + 3), w), w, rm);
+      terms[j] = terms[j].mul(&factor, w, rm);
+      let t = &terms[j];
+      sum = sum.add(&t.mul(&BigFloat::from_i32(weight(j), w), w, rm), w, rm);
+      let e = bf_exp(t);
+      max_exp = max_exp.max(e);
+      k += 1;
+      // Stop once three consecutive terms (one of each residue) are past
+      // the working precision, after the terms have started to shrink.
+      if (k as f64) > xf.abs().powf(1.5) && e < max_exp - w as i32 - 8 {
+        quiet += 1;
+        if quiet >= 3 {
+          break;
+        }
+      } else {
+        quiet = 0;
+      }
+    }
+    let lost = max_exp - bf_exp(&sum);
+    let pref = cbrt3.mul(&cbrt3, w, rm).mul(&cc.pi(w, rm), w, rm).mul(
+      &BigFloat::from_i32(2, w),
+      w,
+      rm,
+    );
+    (sum.div(&pref, w, rm), lost)
+  });
+  value.add(&BigFloat::from_i32(0, bits), bits, rm)
+}
+
+/// Machine Scorer `Gi` (`hi = false`) or `Hi` (`hi = true`), rounded from 64
+/// bits.
+pub fn scorer_f64(hi: bool, x: f64) -> Option<f64> {
+  if !x.is_finite() {
+    return None;
+  }
+  crate::functions::math_ast::with_thread_consts(|cc| {
+    let v = scorer_bigfloat(
+      hi,
+      &crate::functions::math_ast::numerical::bigfloat_from_f64(x, 64),
+      64,
+      RoundingMode::ToEven,
+      cc,
+    );
+    crate::functions::math_ast::bigfloat_to_f64_approx(&v)
+  })
+}

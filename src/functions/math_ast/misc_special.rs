@@ -1837,6 +1837,18 @@ pub fn parabolic_cylinder_d_ast(
 ///     ]
 fn parabolic_cylinder_d(nu: f64, z: f64) -> f64 {
   use std::f64::consts::PI;
+  // For z > 0 the two 1F1 terms below cancel (each grows like e^(z²/2)
+  // while D decays like e^(-z²/4)); there D_ν(z) = 2^(ν/2) e^(-z²/4)
+  // U(-ν/2, 1/2, z²/2) (DLMF 12.7.14), with U accurate at any size.
+  if z > 0.0
+    && let Some(u) = super::hypergeometric_bigfloat::hypergeometric_u_f64(
+      -nu / 2.0,
+      0.5,
+      z * z / 2.0,
+    )
+  {
+    return 2.0_f64.powf(nu / 2.0) * (-z * z / 4.0).exp() * u;
+  }
   let z2_half = z * z / 2.0;
   let prefactor = 2.0_f64.powf(nu / 2.0) * PI.sqrt() * (-z * z / 4.0).exp();
 

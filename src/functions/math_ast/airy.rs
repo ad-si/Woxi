@@ -375,6 +375,65 @@ fn scorer_hi(x: f64) -> f64 {
   (sum * h / 3.0) / std::f64::consts::PI
 }
 
+/// Below this |x| the Scorer functions come from their Maclaurin series,
+/// summed at extended precision past its cancellation.
+const SCORER_SERIES_LIMIT: f64 = 20.0;
+
+/// `1/(Pi t) Sum[s^k (3k)!/(k! (3 t^3)^k)]` for `t >= 20`, summed until the
+/// terms stop shrinking: with `s = 1` the asymptotic expansion of Gi(t),
+/// with `s = -1` that of Hi(-t) (DLMF 9.12.27, 9.12.29).
+fn scorer_asymptotic(t: f64, s: f64) -> f64 {
+  let r = s / (3.0 * t * t * t);
+  let mut term = 1.0_f64;
+  let mut sum = 1.0;
+  for k in 0..200 {
+    let kf = k as f64;
+    let next = term * (3.0 * kf + 1.0) * (3.0 * kf + 2.0) * (3.0 * kf + 3.0)
+      / (kf + 1.0)
+      * r;
+    if next.abs() >= term.abs() {
+      break;
+    }
+    term = next;
+    sum += term;
+    if term.abs() < 1e-17 * sum.abs() {
+      break;
+    }
+  }
+  sum / (std::f64::consts::PI * t)
+}
+
+/// Machine ScorerHi: the series for |x| < 20; beyond, the asymptotic
+/// expansion for x < 0 and the integral for x > 0.
+fn scorer_hi_f64(x: f64) -> f64 {
+  if x.abs() < SCORER_SERIES_LIMIT
+    && let Some(v) =
+      crate::functions::math_ast::bessel_bigfloat::scorer_f64(true, x)
+  {
+    return v;
+  }
+  if x < 0.0 {
+    return scorer_asymptotic(-x, -1.0);
+  }
+  scorer_hi(x)
+}
+
+/// Machine ScorerGi: the series for |x| < 20. Beyond, for x > 0 the
+/// asymptotic expansion — Bi - Hi would cancel completely there — and for
+/// x < 0 Gi = Bi - Hi, which does not cancel.
+fn scorer_gi_f64(x: f64) -> f64 {
+  if x.abs() < SCORER_SERIES_LIMIT
+    && let Some(v) =
+      crate::functions::math_ast::bessel_bigfloat::scorer_f64(false, x)
+  {
+    return v;
+  }
+  if x > 0.0 {
+    return scorer_asymptotic(x, 1.0);
+  }
+  airy_bi(x) - scorer_hi_f64(x)
+}
+
 /// Build the exact value at 0: `numer / (3 * 3^(1/6) * Gamma[2/3])`, the shared
 /// closed form of ScorerGi[0] (numer = 1) and ScorerHi[0] (numer = 2).
 fn scorer_value_at_zero(numer: i128) -> Result<Expr, InterpreterError> {
@@ -401,7 +460,7 @@ pub fn scorer_hi_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(x) = expr_to_f64(&args[0])
     && matches!(&args[0], Expr::Real(_))
   {
-    return Ok(Expr::Real(scorer_hi(x)));
+    return Ok(Expr::Real(scorer_hi_f64(x)));
   }
   Ok(unevaluated("ScorerHi", args))
 }
@@ -420,7 +479,7 @@ pub fn scorer_gi_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(x) = expr_to_f64(&args[0])
     && matches!(&args[0], Expr::Real(_))
   {
-    return Ok(Expr::Real(airy_bi(x) - scorer_hi(x)));
+    return Ok(Expr::Real(scorer_gi_f64(x)));
   }
   Ok(unevaluated("ScorerGi", args))
 }

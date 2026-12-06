@@ -373,6 +373,15 @@ pub fn inverse_erfc_f64(x: f64) -> f64 {
 /// Compute the imaginary error function erfi(x) using the Taylor series.
 /// erfi(x) = (2/sqrt(pi)) * sum_{n=0}^{inf} x^(2n+1) / (n! * (2n+1))
 pub fn erfi_f64(x: f64) -> f64 {
+  // Past |x| = 4 the machine series needs hundreds of terms (they grow
+  // until n ≈ x²) and accumulates rounding; use the arbitrary-precision
+  // core. Beyond |x| ≈ 26.6 the value overflows a machine number anyway.
+  if x.abs() > 4.0
+    && x.abs() < 27.0
+    && let Some(v) = super::numerical::erfi_f64_accurate(x)
+  {
+    return v;
+  }
   // erfi is an odd function
   let sign = if x < 0.0 { -1.0 } else { 1.0 };
   let x = x.abs();

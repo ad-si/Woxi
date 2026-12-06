@@ -7693,6 +7693,17 @@ pub(crate) fn erf_residual_f64(
   })
 }
 
+/// Machine `Erfi[x]`, rounded from the arbitrary-precision series (whose
+/// terms all have one sign, so 64 guard bits suffice).
+pub(crate) fn erfi_f64_accurate(x: f64) -> Option<f64> {
+  use astro_float::RoundingMode;
+  with_thread_consts(|cc| {
+    let z = bigfloat_from_f64(x, 64);
+    let r = bigfloat_erfi(&z, 64, RoundingMode::ToEven, cc);
+    bigfloat_to_f64_approx(&r)
+  })
+}
+
 /// Compute erfi(x) with arbitrary precision.
 /// erfi(x) = (2/sqrt(pi)) * sum_{n=0}^{inf} x^(2n+1) / (n! * (2n+1))
 /// Unlike erf, the terms do NOT alternate in sign.
@@ -7720,7 +7731,9 @@ fn bigfloat_erfi(
   let mut term = x_abs.clone();
   let mut sum = x_abs.clone();
 
-  let max_iterations = work_bits * 2 + 100;
+  // The terms grow until n ≈ x², so the cap scales with x² as well.
+  let x_f64 = bigfloat_to_f64_approx(&x_abs).unwrap_or(0.0);
+  let max_iterations = work_bits * 2 + 100 + (4.0 * x_f64 * x_f64) as usize;
   for n in 1..max_iterations {
     term = term.mul(&x2, work_bits, rm);
     let n_bf = BigFloat::from_i32(n as i32, work_bits);

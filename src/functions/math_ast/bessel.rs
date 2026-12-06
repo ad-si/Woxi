@@ -1158,6 +1158,44 @@ pub fn spherical_bessel_j_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let c = z_val.cos();
     let result = if n_val == 0.0 {
       s / z_val
+    } else if z_val * z_val / 4.0 < n_val + 1.5 {
+      // Below the turning point the upward recurrence is unstable (it
+      // subtracts nearly equal terms). For small z the series
+      //   j_n(z) = z^n/(2n+1)!! Sum[(-z^2/4)^k/(k! (n + 3/2)_k)]
+      // has decreasing terms from the start, so no cancellation.
+      let n = n_val as u32;
+      let mut lead = 1.0;
+      for k in 1..=n {
+        lead *= z_val / (2 * k + 1) as f64;
+      }
+      let q = -z_val * z_val / 4.0;
+      let mut term = 1.0;
+      let mut sum = 1.0;
+      for k in 1..500 {
+        let kf = k as f64;
+        term *= q / (kf * (n_val + 0.5 + kf));
+        sum += term;
+        if term.abs() < 1e-17 * sum.abs() {
+          break;
+        }
+      }
+      lead * sum
+    } else if z_val.abs() < n_val
+      && let Some(bj) = crate::functions::math_ast::bessel_bigfloat::bessel_f64(
+        crate::functions::math_ast::bessel_bigfloat::BesselKind::J,
+        n_val + 0.5,
+        z_val.abs(),
+      )
+    {
+      // Between the series region and the turning point: Sqrt[Pi/(2z)]
+      // J_{n+1/2}(z) from the arbitrary-precision Bessel core, with
+      // j_n(-z) = (-1)^n j_n(z).
+      let parity = if z_val < 0.0 && (n_val as u64) % 2 == 1 {
+        -1.0
+      } else {
+        1.0
+      };
+      parity * (std::f64::consts::PI / (2.0 * z_val.abs())).sqrt() * bj
     } else {
       let mut j_prev = s / z_val; // j_0
       let mut j_curr = s / (z_val * z_val) - c / z_val; // j_1
@@ -1168,6 +1206,14 @@ pub fn spherical_bessel_j_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       j_curr
     };
+    // A negative argument puts Sqrt[Pi/(2z)] on its branch cut, so
+    // wolframscript returns a complex number with a zero imaginary part.
+    if z_val < 0.0 {
+      return crate::evaluator::evaluate_function_call_ast(
+        "Complex",
+        &[Expr::Real(result), Expr::Real(0.0)],
+      );
+    }
     return Ok(Expr::Real(result));
   }
 
@@ -1267,18 +1313,25 @@ pub fn spherical_bessel_y_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let c = z.cos();
     let mut prev = -c / z; // y_0
     let mut curr = -s / z - c / (z * z); // y_1
-    if n == 0 {
-      return Ok(Expr::Real(prev));
+    let result = if n == 0 {
+      prev
+    } else {
+      for k in 1..n {
+        let next = (2.0 * k as f64 + 1.0) / z * curr - prev;
+        prev = curr;
+        curr = next;
+      }
+      curr
+    };
+    // A negative argument puts Sqrt[Pi/(2z)] on its branch cut, so
+    // wolframscript returns a complex number with a zero imaginary part.
+    if z < 0.0 {
+      return crate::evaluator::evaluate_function_call_ast(
+        "Complex",
+        &[Expr::Real(result), Expr::Real(0.0)],
+      );
     }
-    if n == 1 {
-      return Ok(Expr::Real(curr));
-    }
-    for k in 1..n {
-      let next = (2.0 * k as f64 + 1.0) / z * curr - prev;
-      prev = curr;
-      curr = next;
-    }
-    return Ok(Expr::Real(curr));
+    return Ok(Expr::Real(result));
   }
 
   // Fallback: Sqrt[Pi/(2z)] * BesselY[n + 1/2, z] for non-integer order.
