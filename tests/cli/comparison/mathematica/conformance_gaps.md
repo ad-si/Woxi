@@ -8840,16 +8840,20 @@ woxi eval 'Together[1/x + 1/y, Modulus -> 3]'   # stays unevaluated
 The modular path cancels over GF(p) with univariate polynomial arithmetic,
 so a multivariate fraction (or a composite modulus) is returned unevaluated.
 
-### `BesselJ/I/Y/K` at complex arguments lose accuracy for large `|z|`
+### `BesselJ/I/Y/K` at complex arguments beyond `|z| = 2000`
 
 ```sh
-woxi eval 'BesselJ[0, 40. + 5. I]'   # power series, cancellation error
+woxi eval 'BesselJ[0, 3000. + 5. I]'   # machine power series, cancellation error
 ```
 
-Complex (and negative-real `BesselY`/`BesselK`) arguments are evaluated with
-the plain power series in machine precision, which is accurate for moderate
-`|z|` (roughly below 12) but suffers cancellation beyond that; there is no
-asymptotic-expansion branch yet.
+Complex arguments up to `|z| = 2000` are evaluated at extended precision
+(the series' guard bits grow like `|z|`), and AiryAi/AiryBi until their
+cancellation exceeds about 3000 bits (`|z|` near 100). Beyond that the
+machine power series is still used; there is no Hankel asymptotic-expansion
+branch yet. wolframscript's own machine values in the covered range are often
+a few ulps off the correctly rounded ones Woxi returns
+(`BesselJ[0, 40. + 8. I]`: `…834456` against Woxi's correctly rounded
+`…833952`).
 
 ### `ColorData[4, k]` indexed scheme is not tabulated
 

@@ -416,3 +416,216 @@ pub(crate) fn hypergeometric_u_f64(a: f64, b: f64, z: f64) -> Option<f64> {
   })
   .filter(|v| v.is_finite())
 }
+
+/// `(c1, c2, √3)` of the Airy Maclaurin series at `w` bits, cached per
+/// precision: the two Gamma values dominate the cost of a single evaluation,
+/// and plots call it for thousands of points at the same few precisions.
+fn airy_constants(
+  w: usize,
+  cc: &mut astro_float::Consts,
+) -> (BigFloat, BigFloat, BigFloat) {
+  thread_local! {
+    static CACHE: std::cell::RefCell<
+      std::collections::HashMap<usize, (BigFloat, BigFloat, BigFloat)>,
+    > = std::cell::RefCell::new(std::collections::HashMap::new());
+  }
+  if let Some(v) = CACHE.with(|c| c.borrow().get(&w).cloned()) {
+    return v;
+  }
+  let one = BigFloat::from_i32(1, w);
+  let three = BigFloat::from_i32(3, w);
+  let third = one.div(&three, w, RM);
+  let two_thirds = third.add(&third, w, RM);
+  let ln3 = crate::functions::math_ast::ln_above_integer(&three, w, RM, cc);
+  let cbrt3 = ln3.mul(&third, w, RM).exp(w, RM, cc);
+  let gamma = |v: &BigFloat, cc: &mut astro_float::Consts| {
+    crate::functions::math_ast::gamma_bigfloat(v, w, RM, cc)
+  };
+  let c1 = one.div(
+    &cbrt3.mul(&cbrt3, w, RM).mul(&gamma(&two_thirds, cc), w, RM),
+    w,
+    RM,
+  );
+  let c2 = one.div(&cbrt3.mul(&gamma(&third, cc), w, RM), w, RM);
+  let v = (c1, c2, three.sqrt(w, RM));
+  CACHE.with(|c| c.borrow_mut().insert(w, v.clone()));
+  v
+}
+
+/// A double-double number `hi + lo` with `|lo| <= ulp(hi)/2` (about 106
+/// bits), built from error-free transformations.
+#[derive(Clone, Copy)]
+struct Dd(f64, f64);
+
+impl Dd {
+  fn quick_two_sum(a: f64, b: f64) -> Dd {
+    let s = a + b;
+    Dd(s, b - (s - a))
+  }
+  fn add(self, y: Dd) -> Dd {
+    let s = self.0 + y.0;
+    let bb = s - self.0;
+    let e = (self.0 - (s - bb)) + (y.0 - bb) + self.1 + y.1;
+    Dd::quick_two_sum(s, e)
+  }
+  fn neg(self) -> Dd {
+    Dd(-self.0, -self.1)
+  }
+  fn mul(self, y: Dd) -> Dd {
+    let p = self.0 * y.0;
+    let e = self.0.mul_add(y.0, -p) + (self.0 * y.1 + self.1 * y.0);
+    Dd::quick_two_sum(p, e)
+  }
+  /// Division by an `f64` that is exact (a small integer here).
+  fn div_f64(self, d: f64) -> Dd {
+    let q = self.0 / d;
+    let p = q * d;
+    let e = q.mul_add(d, -p);
+    Dd::quick_two_sum(q, ((self.0 - p) - e + self.1) / d)
+  }
+}
+
+/// The Airy Maclaurin series of [`airy_complex_f64`] summed in
+/// double-double arithmetic. Alongside the value it accumulates the same
+/// sums over the absolute values of every product's parts, which bound the
+/// rounding error of each component; the result is accepted when that bound
+/// leaves well over 53 correct bits in both the real and the imaginary part,
+/// so rounding it to a double gives the correctly rounded value of the
+/// extended-precision path. Plots evaluate tens of thousands of points, most
+/// of which pass, at a fraction of the BigFloat cost.
+fn airy_complex_f64_direct(bi: bool, z: (f64, f64)) -> Option<(f64, f64)> {
+  type C = (Dd, Dd);
+  // 1/(3^(2/3) Γ(2/3)), 1/(3^(1/3) Γ(1/3)) and √3 as double-doubles.
+  const C1: Dd = Dd(0.3550280538878172, 2.05233632436212e-17);
+  const C2: Dd = Dd(0.2588194037928068, -2.522243111610832e-17);
+  const SQRT3: Dd = Dd(1.7320508075688772, 1.0035084221806903e-16);
+  let mul = |a: C, b: C| -> C {
+    (
+      a.0.mul(b.0).add(a.1.mul(b.1).neg()),
+      a.0.mul(b.1).add(a.1.mul(b.0)),
+    )
+  };
+  let add = |a: C, b: C| -> C { (a.0.add(b.0), a.1.add(b.1)) };
+  let div = |a: C, d: f64| -> C { (a.0.div_f64(d), a.1.div_f64(d)) };
+  // Absolute-value evaluation of the same products.
+  let amul = |m: (f64, f64), a: (f64, f64)| {
+    (m.0 * a.0 + m.1 * a.1, m.0 * a.1 + m.1 * a.0)
+  };
+  let zc: C = (Dd(z.0, 0.0), Dd(z.1, 0.0));
+  let az = (z.0.abs(), z.1.abs());
+  let z3 = mul(mul(zc, zc), zc);
+  let az3 = amul(amul(az, az), az);
+  let one: C = (Dd(1.0, 0.0), Dd(0.0, 0.0));
+  let (mut f, mut g) = (one, zc);
+  let (mut f_term, mut g_term) = (one, zc);
+  let (mut mf_term, mut mg_term) = ((1.0, 0.0), az);
+  let (mut mf, mut mg) = (mf_term, mg_term);
+  let tiny = 2f64.powi(-110);
+  let mut converged = false;
+  for k in 1..300 {
+    let k3 = (3 * k) as f64;
+    let (df, dg) = ((k3 - 1.0) * k3, k3 * (k3 + 1.0));
+    f_term = div(mul(f_term, z3), df);
+    g_term = div(mul(g_term, z3), dg);
+    f = add(f, f_term);
+    g = add(g, g_term);
+    let mft = amul(mf_term, az3);
+    let mgt = amul(mg_term, az3);
+    mf_term = (mft.0 / df, mft.1 / df);
+    mg_term = (mgt.0 / dg, mgt.1 / dg);
+    mf = (mf.0 + mf_term.0, mf.1 + mf_term.1);
+    mg = (mg.0 + mg_term.0, mg.1 + mg_term.1);
+    if mf_term.0 + mf_term.1 <= tiny * (mf.0 + mf.1)
+      && mg_term.0 + mg_term.1 <= tiny * (mg.0 + mg.1)
+    {
+      converged = true;
+      break;
+    }
+  }
+  if !converged {
+    return None;
+  }
+  let t1 = (f.0.mul(C1), f.1.mul(C1));
+  let t2 = (g.0.mul(C2), g.1.mul(C2));
+  let v = if bi {
+    let s = add(t1, t2);
+    (s.0.mul(SQRT3), s.1.mul(SQRT3))
+  } else {
+    add(t1, (t2.0.neg(), t2.1.neg()))
+  };
+  let bound = (C1.0 * mf.0 + C2.0 * mg.0, C1.0 * mf.1 + C2.0 * mg.1);
+  // The double-double error is a small multiple of 2^-104 times the bound;
+  // allowing 2^36 of cancellation still leaves more than 60 correct bits.
+  let limit = 2f64.powi(36);
+  if !(bound.0 <= limit * v.0.0.abs() && bound.1 <= limit * v.1.0.abs()) {
+    return None;
+  }
+  Some((v.0.0, v.1.0))
+}
+
+/// Complex `AiryAi` (`bi = false`) or `AiryBi` (`bi = true`) at machine
+/// precision from the Maclaurin series (DLMF 9.4.1–9.4.2)
+///   Ai = c1 F − c2 z G,  Bi = √3 (c1 F + c2 z G),
+///   F = 0F1(; 2/3; z³/9),  G = 0F1(; 4/3; z³/9),
+///   c1 = 1/(3^(2/3) Γ(2/3)),  c2 = 1/(3^(1/3) Γ(1/3)),
+/// at extended precision: the two terms grow like `e^ζ`, `ζ = (2/3) z^(3/2)`,
+/// while Ai decays like `e^−ζ` off the negative axis, so up to `2ζ` bits
+/// cancel. `None` when that is too many.
+pub(crate) fn airy_complex_f64(bi: bool, z: (f64, f64)) -> Option<(f64, f64)> {
+  let abs_z = z.0.hypot(z.1);
+  let zeta = (2.0 / 3.0) * abs_z.powf(1.5);
+  let expected = 2.0 * zeta * std::f64::consts::LOG2_E;
+  if !abs_z.is_finite() || expected > MAX_LOSS_BITS {
+    return None;
+  }
+  if let Some(v) = airy_complex_f64_direct(bi, z) {
+    return Some(v);
+  }
+  with_thread_consts(|cc| {
+    // Rounded up so that the cached constants are reused across points.
+    let mut guard = (32 + expected.ceil() as usize).next_multiple_of(64);
+    loop {
+      let w = 64 + guard;
+      let one = BigFloat::from_i32(1, w);
+      let three = BigFloat::from_i32(3, w);
+      let third = one.div(&three, w, RM);
+      let two_thirds = third.add(&third, w, RM);
+      let real = |v: BigFloat| Cbf {
+        re: v,
+        im: BigFloat::from_i32(0, w),
+      };
+      let zc = Cbf::from_f64(z, w);
+      let z3_9 = zc
+        .mul(&zc, w)
+        .mul(&zc, w)
+        .div(&real(BigFloat::from_i32(9, w)), w);
+      let (f, lf) = pfq_series_cbf(&[], &[real(two_thirds.clone())], &z3_9, w)?;
+      let (g, lg) =
+        pfq_series_cbf(&[], &[real(one.add(&third, w, RM))], &z3_9, w)?;
+      let (c1, c2, sqrt3) = airy_constants(w, cc);
+      let t1 = f.mul(&real(c1), w);
+      let t2 = zc.mul(&g, w).mul(&real(c2), w);
+      let combined = if bi {
+        t1.add(&t2, w).mul(&real(sqrt3), w)
+      } else {
+        t1.add(
+          &Cbf {
+            re: t2.re.neg(),
+            im: t2.im.neg(),
+          },
+          w,
+        )
+      };
+      let lost =
+        (t1.exp2().max(t2.exp2()) - combined.exp2()).max(0) + lf.max(lg);
+      let lost = lost.max(0) as usize;
+      if lost + 16 <= guard || guard > 2 * MAX_LOSS_BITS as usize {
+        return Some((
+          bigfloat_to_f64_approx(&combined.re)?,
+          bigfloat_to_f64_approx(&combined.im)?,
+        ));
+      }
+      guard = (lost + 64).next_multiple_of(64);
+    }
+  })
+}

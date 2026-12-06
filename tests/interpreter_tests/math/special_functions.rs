@@ -14,6 +14,141 @@ fn assert_rel_close(code: &str, expected: f64, tol: f64) {
   );
 }
 
+// Bessel and Airy functions at large complex arguments are evaluated at
+// extended precision past the cancellation of their series and reflection
+// formulas (issue #3558). The references are wolframscript's
+// N[f[SetPrecision[z, 30]], 20] (its machine values are often off in the
+// last digits); real and imaginary parts are compared relatively.
+mod complex_bessel_airy_large_arguments {
+  use super::*;
+
+  fn assert_complex_close(code: &str, re: f64, im: f64) {
+    assert_rel_close(&format!("Re[{code}]"), re, 1e-13);
+    assert_rel_close(&format!("Im[{code}]"), im, 1e-13);
+  }
+
+  #[test]
+  fn bessel() {
+    for (code, re, im) in [
+      (
+        "BesselJ[0, 20. + 5. I]",
+        11.573058161513336,
+        -6.048023313832581,
+      ),
+      (
+        "BesselJ[0, 40. + 8. I]",
+        -7.519626962833952099,
+        -186.15264726773490699,
+      ),
+      (
+        "BesselJ[0, 86.2335 + 18.7874 I]",
+        -4.563619496992496e6,
+        4.092044517755417e6,
+      ),
+      (
+        "BesselI[0, 77.9366 - 98.1249 I]",
+        -2.4084892328061995e32,
+        7.055236376285479e31,
+      ),
+      (
+        "BesselK[1, 42.5 + 179.9 I]",
+        -2.2559539920027146243e-21,
+        3.2082338599766915142e-20,
+      ),
+      (
+        "BesselY[1, 30. + 60. I]",
+        4.1151245359902294901e23,
+        -5.5193728169601090596e24,
+      ),
+      (
+        "BesselY[2, 1. + 1. I]",
+        -0.4733680205344934,
+        0.5773369575804951,
+      ),
+      (
+        "BesselK[0, 2. + 1. I]",
+        0.03798772291598651,
+        -0.10171357546139081,
+      ),
+    ] {
+      assert_complex_close(code, re, im);
+    }
+  }
+
+  #[test]
+  fn airy() {
+    for (code, re, im) in [
+      (
+        "AiryAi[13.7878 + 0.5092 I]",
+        -7.223561828330695e-17,
+        -2.1145147384094318e-16,
+      ),
+      (
+        "AiryAi[10. + 0.5 I]",
+        -2.5637760190527792837e-12,
+        -1.1261743037681190908e-10,
+      ),
+      (
+        "AiryAi[-15.1339 + 0.001 I]",
+        0.20668205761024475,
+        0.0007727164694945516,
+      ),
+      (
+        "AiryBi[-14.2008 - 0.001 I]",
+        0.09452933451205883,
+        0.0010340392288733708,
+      ),
+      (
+        "AiryBi[2.5212 - 35.5286 I]",
+        -3.339572207644073e37,
+        4.0556323344991058e37,
+      ),
+      ("AiryAi[0.5 + I]", 0.15711844649998616, -0.24103981384021078),
+    ] {
+      assert_complex_close(code, re, im);
+    }
+  }
+
+  // On the branch cut the principal values keep their exact zero parts.
+  #[test]
+  fn negative_real_argument() {
+    for (code, expected) in [
+      ("BesselJ[1.5, -3.]", "0. - 0.4777182150870918*I"),
+      ("BesselY[0.5, -3.]", "0. - 0.45604882079463316*I"),
+      ("BesselI[2.5, -1.5]", "0. + 0.17166202218829632*I"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+    assert_complex_close(
+      "BesselK[2, -3.]",
+      0.061510458471742045,
+      -7.053542910173942,
+    );
+    assert_complex_close(
+      "BesselY[1, -2.5]",
+      -0.14591813796678565,
+      -0.9941882049285482,
+    );
+  }
+
+  // Moderate complex Airy arguments take a double-double fast path; it must
+  // round to the same machine numbers as the extended-precision series,
+  // including next to the real axis where the imaginary part is tiny.
+  #[test]
+  fn airy_fast_path_is_correctly_rounded() {
+    assert_eq!(
+      interpret(
+        "pts = Flatten[Table[x + I y, {x, -4., 4., 0.53}, \
+         {y, {-3.1, -0.7, 1.*^-9, 0.0013, 2.2}}]]; \
+         Select[pts, Function[p, Or @@ Table[f[p] =!= \
+         N[N[f[SetPrecision[p, 50]], 40]], {f, {AiryAi, AiryBi}}]]]"
+      )
+      .unwrap(),
+      "{}"
+    );
+  }
+}
+
 // Real-argument special functions that used to go silently wrong outside
 // their middle range (issue #3559). Values are the correctly rounded ones
 // (wolframscript's N[f[SetPrecision[x, 30]]]); wolframscript's own machine

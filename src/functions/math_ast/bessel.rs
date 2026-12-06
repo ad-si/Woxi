@@ -2026,6 +2026,12 @@ fn bessel_finite_sum_complex(n: u64, z: Cx, sign: f64) -> Cx {
 /// J (`'J'`), I (`'I'`), Y (`'Y'`) or K (`'K'`) of real order `nu` at a
 /// complex argument, via power series (accurate for moderate |z|).
 fn bessel_complex_value(kind: char, nu: f64, z: Cx) -> Cx {
+  // The extended-precision evaluation absorbs the series' cancellation
+  // (the J series at |z| = 40 adds terms near e^40) and that of the Y/K
+  // reflection formulas.
+  if let Some(v) = super::numerical::bessel_complex_f64(kind, nu, z) {
+    return v;
+  }
   let sign = if matches!(kind, 'J' | 'Y') { -1.0 } else { 1.0 };
   let is_int = nu == nu.floor();
   let half = (z.0 * 0.5, z.1 * 0.5);
@@ -2088,6 +2094,56 @@ fn bessel_complex_value(kind: char, nu: f64, z: Cx) -> Cx {
       ((im.0 - ip.0) * f, (im.1 - ip.1) * f)
     }
   }
+}
+
+/// `(cos νπ, sin νπ)`, exact at the integers and half-integers so the
+/// branch-cut values below keep their exact zero parts.
+fn cos_sin_pi(nu: f64) -> (f64, f64) {
+  let two_nu = 2.0 * nu;
+  if two_nu.fract() == 0.0 {
+    // ν = m/2: cycle through (1, 0), (0, 1), (-1, 0), (0, -1).
+    return match (two_nu.rem_euclid(4.0)) as i64 {
+      0 => (1.0, 0.0),
+      1 => (0.0, 1.0),
+      2 => (-1.0, 0.0),
+      _ => (0.0, -1.0),
+    };
+  }
+  let angle = std::f64::consts::PI * nu;
+  (angle.cos(), angle.sin())
+}
+
+/// J, I, Y or K of real order `nu` at the negative real argument `-x`
+/// (`x > 0`), on the principal branch `-x = x e^(iπ)` (DLMF 10.11.1–2,
+/// 10.34.1–2):
+///   J_ν(-x) = e^(iνπ) J_ν(x),  I_ν(-x) = e^(iνπ) I_ν(x),
+///   Y_ν(-x) = e^(-iνπ) Y_ν(x) + 2i cos(νπ) J_ν(x),
+///   K_ν(-x) = e^(-iνπ) K_ν(x) - iπ I_ν(x),
+/// from the real-argument values.
+fn bessel_negative_real(kind: char, nu: f64, x: f64) -> Option<Cx> {
+  use crate::functions::math_ast::bessel_bigfloat::{BesselKind, bessel_f64};
+  let (c, s) = cos_sin_pi(nu);
+  let real = |k: BesselKind| bessel_f64(k, nu, x);
+  Some(match kind {
+    'J' => {
+      let j = real(BesselKind::J)?;
+      (c * j, s * j)
+    }
+    'I' => {
+      let i = real(BesselKind::I)?;
+      (c * i, s * i)
+    }
+    'Y' => {
+      let y = real(BesselKind::Y)?;
+      let j = real(BesselKind::J)?;
+      (c * y, -s * y + 2.0 * c * j)
+    }
+    _ => {
+      let k = real(BesselKind::K)?;
+      let i = real(BesselKind::I)?;
+      (c * k, -s * k - std::f64::consts::PI * i)
+    }
+  })
 }
 
 thread_local! {
@@ -2160,6 +2216,9 @@ fn bessel_complex_numeric(
     {
       return Some(value);
     }
+  }
+  if negative_real && let Some((r, i)) = bessel_negative_real(kind, nu, -re) {
+    return Some(build_complex_float_expr(r, i));
   }
   let (r, i) = bessel_complex_value(kind, nu, (re, im));
   Some(build_complex_float_expr(r, i))

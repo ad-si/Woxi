@@ -47,6 +47,11 @@ pub fn airy_ai_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// Converges quickly for |z| up to ~10; sufficient for the
 /// `0.5 + I`-style arguments in the test suite.
 fn airy_ai_complex(re: f64, im: f64) -> (f64, f64) {
+  if let Some(v) =
+    super::hypergeometric_bigfloat::airy_complex_f64(false, (re, im))
+  {
+    return v;
+  }
   let c1 = 0.3550280538878172;
   let c2 = 0.2588194037928068;
   let z = (re, im);
@@ -122,6 +127,11 @@ pub fn airy_bi_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// Complex Airy Bi via the same power series as `airy_ai_complex`,
 /// recombined per Bi(z) = √3·(c1·f(z) + c2·g(z)).
 fn airy_bi_complex(re: f64, im: f64) -> (f64, f64) {
+  if let Some(v) =
+    super::hypergeometric_bigfloat::airy_complex_f64(true, (re, im))
+  {
+    return v;
+  }
   let c1 = 0.3550280538878172;
   let c2 = 0.2588194037928068;
   let sqrt3 = 3.0_f64.sqrt();
