@@ -8158,7 +8158,7 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
         // Sort solutions: real solutions first, then complex
         solutions.sort_by_key(|sol| i32::from(contains_complex(sol)));
       }
-      return Ok(wrapped);
+      return Ok(complete_parametric_solutions(wrapped, eqs, &var_names));
     }
   }
 
@@ -14249,6 +14249,119 @@ fn holds_generically(
   } else {
     GenericValidity::Fails
   })
+}
+
+/// Finish the solutions an elimination of a system with parameters hands
+/// back: a value written through another unknown (`{x -> b, y -> x^(-1)}`,
+/// the elimination's triangular form) has the other unknown's value put in
+/// (`y -> 1/b`), and a solution that fails the equations for generic values
+/// of the parameters (`y -> 0` of `y == b/x`, valid only for `b == 0`) is
+/// dropped, as Solve gives the generic solutions.
+fn complete_parametric_solutions(
+  result: Expr,
+  eqs: &[Expr],
+  vars: &[String],
+) -> Expr {
+  let Expr::List(solutions) = &result else {
+    return result;
+  };
+  let mut kept = Vec::with_capacity(solutions.len());
+  for solution in solutions {
+    let Expr::List(rules) = solution else {
+      kept.push(solution.clone());
+      continue;
+    };
+    let mut values: Vec<(String, Expr)> = Vec::with_capacity(rules.len());
+    for rule in rules {
+      match rule {
+        Expr::Rule {
+          pattern,
+          replacement,
+        } if matches!(pattern.as_ref(), Expr::Identifier(v) if vars.contains(v)) =>
+        {
+          let Expr::Identifier(v) = pattern.as_ref() else {
+            unreachable!()
+          };
+          values.push((v.clone(), replacement.as_ref().clone()));
+        }
+        _ => {
+          values.clear();
+          break;
+        }
+      }
+    }
+    if values.is_empty() {
+      kept.push(solution.clone());
+      continue;
+    }
+    // Substitute until no value mentions another solved unknown; the
+    // triangular form has no cycles, so as many rounds as unknowns do.
+    let mut changed = false;
+    for _ in 0..values.len() {
+      let mut round_changed = false;
+      for i in 0..values.len() {
+        let mentions: Vec<usize> = (0..values.len())
+          .filter(|&j| j != i && contains_var(&values[i].1, &values[j].0))
+          .collect();
+        if mentions.is_empty() {
+          continue;
+        }
+        let mut value = values[i].1.clone();
+        for j in mentions {
+          value = crate::syntax::substitute_variable(
+            &value,
+            &values[j].0,
+            &values[j].1,
+          );
+        }
+        let value = crate::evaluator::evaluate_expr_to_expr(&value)
+          .and_then(|v| {
+            crate::evaluator::evaluate_function_call_ast("Together", &[v])
+          })
+          .unwrap_or(value);
+        values[i].1 = value;
+        round_changed = true;
+      }
+      if !round_changed {
+        break;
+      }
+      changed = true;
+    }
+    // A value that still mentions a solved unknown is left as it is.
+    if values
+      .iter()
+      .any(|(_, val)| values.iter().any(|(w, _)| contains_var(val, w)))
+    {
+      kept.push(solution.clone());
+      continue;
+    }
+    // Generic validity: with every other unknown put in, each equation has
+    // to hold at sample values of the parameters.
+    let (last_var, last_value) = values.last().unwrap();
+    let fails = eqs.iter().any(|eq| {
+      let reduced = values[..values.len() - 1]
+        .iter()
+        .fold(eq.clone(), |e, (v, val)| {
+          crate::syntax::substitute_variable(&e, v, val)
+        });
+      holds_generically(&reduced, last_var, last_value)
+        == Some(GenericValidity::Fails)
+    });
+    if fails {
+      continue;
+    }
+    kept.push(if changed {
+      Expr::List(
+        values
+          .into_iter()
+          .map(|(v, val)| rule_expr(Expr::Identifier(v), val))
+          .collect(),
+      )
+    } else {
+      solution.clone()
+    });
+  }
+  Expr::List(kept.into())
 }
 
 /// How a candidate with parameters fares across sample parameter values.

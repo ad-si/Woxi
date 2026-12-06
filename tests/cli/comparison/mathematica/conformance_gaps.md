@@ -10752,6 +10752,21 @@ value that is not a polynomial is expanded in wolframscript
 (`Reduce[3 y == Sin[x] + 1, y]` is `y == 1/3 + Sin[x]/3`; Woxi
 `y == (1 + Sin[x])/3`).
 
+The case split on a parameter factor leaves the triangular form in
+`Reduce`: `Reduce[{x y == 1, a x == a b}, {x, y}]` keeps `y == x^(-1)` beside
+`x == b` and nests unevaluated `Reduce[b != 0, {a, b}]` conditions, where
+wolframscript writes `(a == 0 && x != 0 && y == x^(-1)) || (x == b && b != 0
+&& y == b^(-1))`. `Reduce[{y x == b, a x == 2 a b}, {y, x}]` has a branch
+`y == 0 && x == 2*b` that holds only for `b == 0`. `Solve` puts the solved
+values in and drops the non-generic branch (#3551), `Reduce` does not.
+
+A parametric system that is linear in one unknown is not solved through it:
+`Solve[{2 a/v^3 == R T/(v - b)^2, 6 a/v^4 == 2 R T/(v - b)^3}, {T, v}]` (the
+`{v, T}` order works) does not finish, and the cleared polynomial system
+`Solve[{2 a (v - b)^2 - R T v^3 == 0, 6 a (v - b)^3 - 2 R T v^4 == 0}, {T,
+v}]` stays unevaluated (wolframscript: `{{T -> 0, v -> b}, {T -> (8*a)/(27*b*R),
+v -> 3*b}}`).
+
 ## Remaining symbolic forms
 
 - `Eigenvectors` of an exact numeric 3×3 matrix with `Root` eigenvalues:

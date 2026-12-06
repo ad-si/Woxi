@@ -8635,6 +8635,55 @@ mod solve_ratnz_only_for_polynomial_systems {
   }
 }
 
+mod solve_parametric_system_back_substitution {
+  use super::*;
+
+  fn input_form(code: &str) -> String {
+    interpret(&format!("ToString[{code}, InputForm]")).unwrap()
+  }
+
+  // An elimination through a case split on a parameter factor (`a x == a
+  // b`) left the triangular form's `y -> 1/x` beside `x -> b`.
+  #[test]
+  fn solved_unknown_is_put_into_the_other_values() {
+    assert_eq!(
+      input_form("Solve[{y == 1/x, a x == a b}, {x, y}]"),
+      "{{x -> b, y -> b^(-1)}}"
+    );
+    assert_eq!(
+      input_form("Solve[{y x == 1, a x == a b}, {x, y}]"),
+      "{{x -> b, y -> b^(-1)}}"
+    );
+    assert_eq!(
+      input_form("y /. First[Solve[{y == 1/x, a x == a b}, {x, y}]]"),
+      "b^(-1)"
+    );
+    assert_eq!(
+      input_form("Solve[{y == (x - b)^2/x^3, 3 a (x - b) == a x}, {x, y}]"),
+      "{{x -> (3*b)/2, y -> 2/(27*b)}}"
+    );
+  }
+
+  #[test]
+  fn critical_point_of_a_cubic_equation_of_state() {
+    assert_eq!(
+      input_form(
+        "Solve[{2 a/v^3 - R T/(v - b)^2 == 0, -6 a/v^4 + 2 R T/(v - b)^3 == 0}, {v, T}]"
+      ),
+      "{{v -> 3*b, T -> (8*a)/(27*b*R)}}"
+    );
+  }
+
+  // `y -> 0` with `x -> 2 b` solves `y == b/x` only when `b == 0`.
+  #[test]
+  fn solution_failing_for_generic_parameters_is_dropped() {
+    assert_eq!(
+      input_form("Solve[{y == b/x, a x == 2 a b}, {y, x}]"),
+      "{{y -> 1/2, x -> 2*b}}"
+    );
+  }
+}
+
 mod solve_system_rejects_invalid_candidates {
   use super::*;
 
