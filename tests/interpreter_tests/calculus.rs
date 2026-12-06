@@ -12901,6 +12901,74 @@ mod ndsolve {
     assert_eq!(result, "{{{2., 2.}, {4., 4.}, {6., 6.}}}");
   }
 
+  // A periodic action's state rule resets the state: a dose every unit of
+  // time on top of an exponential decay.
+  #[test]
+  fn when_event_periodic_action_resets_state() {
+    let result = interpret(
+      "x[2.5] /. First[NDSolve[{x'[t] == -x[t], x[0] == 1, \
+       WhenEvent[Mod[t, 1] == 0, x[t] -> x[t] + 1]}, x, {t, 0, 2.5}]]",
+    )
+    .unwrap();
+    let v: f64 = result.parse().unwrap();
+    let expected = (1.0 + (-1.0f64).exp() + (-2.0f64).exp()) / 0.5f64.exp();
+    assert!((v - expected).abs() < 1e-9, "{result}");
+    // A Sow in the same action still runs.
+    assert_eq!(
+      interpret(
+        "Last[Reap[NDSolve[{x'[t] == -x[t], x[0] == 1, \
+         WhenEvent[Mod[t, 1] == 0, {Sow[t], x[t] -> x[t] + 1}]}, x, \
+         {t, 0, 3.7}]]]"
+      )
+      .unwrap(),
+      "{{1., 2., 3.}}"
+    );
+    // Backward legs dose too.
+    let back: f64 = interpret(
+      "x[-2.5] /. First[NDSolve[{x'[t] == -x[t], x[0] == 1, \
+       WhenEvent[Mod[t, 1] == 0, x[t] -> x[t] + 1]}, x, {t, -3, 0}]]",
+    )
+    .unwrap()
+    .parse()
+    .unwrap();
+    assert!((back - 18.3129).abs() < 1e-3, "{back}");
+  }
+
+  // `Mod[t, p] == c` with a residue c in [0, p) fires once per period at
+  // t = c + k p, not also where Mod jumps back to 0.
+  #[test]
+  fn when_event_periodic_action_with_residue() {
+    clear_state();
+    interpret(
+      "count[ev_] := {c[3.7], s[3.7]} /. First[NDSolve[{c'[t] == 0, \
+       s'[t] == 0, c[0] == 0, s[0] == 0, WhenEvent[ev, {c[t] -> c[t] + 1, \
+       s[t] -> s[t] + t}]}, {c, s}, {t, 0, 3.7}]]",
+    )
+    .unwrap();
+    for (event, expected) in [
+      ("Mod[t, 1] == 0", "{3., 6.}"),
+      ("Mod[t, 1] == 0.5", "{4., 8.}"),
+      ("Mod[t, 1] == 1/2", "{4., 8.}"),
+      ("Mod[t, 2] == 1", "{2., 4.}"),
+      ("Mod[t, 3] == 2", "{1., 2.}"),
+      ("Mod[t, 2] == 3", "{0., 0.}"),
+    ] {
+      assert_eq!(
+        interpret(&format!("count[{event}]")).unwrap(),
+        expected,
+        "{event}"
+      );
+    }
+    assert_eq!(
+      interpret(
+        "Last[Reap[NDSolve[{x'[t] == -x[t], x[0] == 1, \
+         WhenEvent[Mod[t, 1] == 0.5, Sow[t]]}, x, {t, 0, 3.7}]]]"
+      )
+      .unwrap(),
+      "{{0.5, 1.5, 2.5, 3.5}}"
+    );
+  }
+
   #[test]
   fn when_event_periodic_action_coupled_system() {
     // Three firings over {t, 0, 7} for period 2 Pi / 2: just count them.

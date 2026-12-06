@@ -6610,7 +6610,7 @@ fn ndsolve_system(
     .into_iter()
     .map(|eq| history_condition_to_ic(&eq, x_name).unwrap_or(eq))
     .collect();
-  // `WhenEvent[Mod[x, p] == 0, action]` entries are periodic actions, not
+  // `WhenEvent[Mod[x, p] == c, action]` entries are periodic actions, not
   // equations: split them off before the equations are classified.
   let mut raw_time_events: Vec<RawTimeEvent> = Vec::new();
   let mut raw_state_events: Vec<RawStateEvent> = Vec::new();
@@ -7244,9 +7244,8 @@ fn ndsolve_system(
     .map(|ev| TimeEvent {
       period: ev.period,
       offset: ev.offset,
-      action: substitute_function_values(&ev.action, &funcs, x_name),
-      state_names: var_names[1..=n_state].to_vec(),
-      x_name: x_name.clone(),
+      action: ev.action,
+      active: std::cell::Cell::new(true),
     })
     .collect();
 
@@ -8496,7 +8495,7 @@ fn solve_dense_linear(
   Some(x)
 }
 
-/// A `WhenEvent[Mod[x, period, offset] == 0, action]` as parsed from the
+/// A `WhenEvent[Mod[x, period] == offset, action]` as parsed from the
 /// equation list (action still over the original `f[x]` calls).
 struct RawTimeEvent {
   period: f64,
@@ -8504,15 +8503,14 @@ struct RawTimeEvent {
   action: Expr,
 }
 
-/// A periodic time event ready for integration: `action` is rewritten over
-/// the state placeholders, which [`TimeEvent::run`] replaces by the numeric
-/// state at the event time before evaluating it.
+/// A periodic time event ready for integration. The action is kept as
+/// written, like a state event's, so that a rule `f[x] -> value` in it
+/// resets that state component (see [`run_event_action`]).
 struct TimeEvent {
   period: f64,
   offset: f64,
   action: Expr,
-  state_names: Vec<String>,
-  x_name: String,
+  active: std::cell::Cell<bool>,
 }
 
 impl TimeEvent {
@@ -8529,30 +8527,6 @@ impl TimeEvent {
         f(t);
       }
       k += 1;
-    }
-  }
-
-  /// Evaluate the action at time `t` with the given state. Returns
-  /// `Ok(false)` when the action asked to stop the integration.
-  fn run(&self, t: f64, state: &[f64]) -> Result<bool, InterpreterError> {
-    let mut action = self.action.clone();
-    for (name, v) in self.state_names.iter().zip(state) {
-      action =
-        crate::syntax::substitute_variable(&action, name, &Expr::Real(*v));
-    }
-    let action =
-      crate::syntax::substitute_variable(&action, &self.x_name, &Expr::Real(t));
-    match crate::evaluator::evaluate_expr_to_expr(&action) {
-      Ok(_) => Ok(true),
-      Err(InterpreterError::ThrowValue(_, tag))
-        if matches!(
-          tag.as_deref(),
-          Some(Expr::String(s)) if s == "StopIntegration"
-        ) =>
-      {
-        Ok(false)
-      }
-      Err(e) => Err(e),
     }
   }
 }
@@ -8752,52 +8726,79 @@ impl StateEvent {
     var_names: &[String],
     x_name: &str,
   ) -> Result<EventOutcome, InterpreterError> {
-    let items: Vec<Expr> = match &self.action {
-      Expr::List(items) => items.to_vec(),
-      other => vec![other.clone()],
-    };
-    let mut new_state = state.to_vec();
-    let mut stop = false;
-    let in_state = |e: &Expr| {
-      let rewritten = substitute_function_values(e, funcs, x_name);
-      substitute_state(&rewritten, var_names, t, state)
-    };
-    for item in &items {
-      if let Expr::Rule {
-        pattern,
-        replacement,
-      } = item
-        && let Some(slot) = state_slot(pattern, funcs, state_offset, x_name)
-      {
-        let value =
-          crate::evaluator::evaluate_expr_to_expr(&in_state(replacement))?;
-        if let Some(v) = try_eval_to_f64(&value) {
-          new_state[slot] = v;
-        }
-        continue;
-      }
-      match crate::evaluator::evaluate_expr_to_expr(&in_state(item)) {
-        Ok(value) => match &value {
-          Expr::String(s) if s == "StopIntegration" => stop = true,
-          Expr::String(s) if s == "RemoveEvent" => self.active.set(false),
-          _ => {}
-        },
-        Err(InterpreterError::ThrowValue(_, tag))
-          if matches!(
-            tag.as_deref(),
-            Some(Expr::String(s)) if s == "StopIntegration"
-          ) =>
-        {
-          stop = true;
-        }
-        Err(e) => return Err(e),
-      }
-    }
-    Ok(EventOutcome {
-      stop,
-      state: new_state,
-    })
+    run_event_action(
+      &self.action,
+      &self.active,
+      t,
+      state,
+      funcs,
+      state_offset,
+      var_names,
+      x_name,
+    )
   }
+}
+
+/// Run a `WhenEvent` action at event time `t`. A rule `f[x] -> v` (or
+/// `f'[x] -> v`) resets that state component; any other part is evaluated
+/// for its effect, and one that yields `"StopIntegration"` ends the
+/// integration, `"RemoveEvent"` clears `active`.
+#[allow(clippy::too_many_arguments)]
+fn run_event_action(
+  action: &Expr,
+  active: &std::cell::Cell<bool>,
+  t: f64,
+  state: &[f64],
+  funcs: &[SysFunc],
+  state_offset: &[usize],
+  var_names: &[String],
+  x_name: &str,
+) -> Result<EventOutcome, InterpreterError> {
+  let items: Vec<Expr> = match action {
+    Expr::List(items) => items.to_vec(),
+    other => vec![other.clone()],
+  };
+  let mut new_state = state.to_vec();
+  let mut stop = false;
+  let in_state = |e: &Expr| {
+    let rewritten = substitute_function_values(e, funcs, x_name);
+    substitute_state(&rewritten, var_names, t, state)
+  };
+  for item in &items {
+    if let Expr::Rule {
+      pattern,
+      replacement,
+    } = item
+      && let Some(slot) = state_slot(pattern, funcs, state_offset, x_name)
+    {
+      let value =
+        crate::evaluator::evaluate_expr_to_expr(&in_state(replacement))?;
+      if let Some(v) = try_eval_to_f64(&value) {
+        new_state[slot] = v;
+      }
+      continue;
+    }
+    match crate::evaluator::evaluate_expr_to_expr(&in_state(item)) {
+      Ok(value) => match &value {
+        Expr::String(s) if s == "StopIntegration" => stop = true,
+        Expr::String(s) if s == "RemoveEvent" => active.set(false),
+        _ => {}
+      },
+      Err(InterpreterError::ThrowValue(_, tag))
+        if matches!(
+          tag.as_deref(),
+          Some(Expr::String(s)) if s == "StopIntegration"
+        ) =>
+      {
+        stop = true;
+      }
+      Err(e) => return Err(e),
+    }
+  }
+  Ok(EventOutcome {
+    stop,
+    state: new_state,
+  })
 }
 
 /// The state events of one solve, with the variable names their triggers
@@ -8862,7 +8863,7 @@ fn state_slot(
   None
 }
 
-/// Parse `WhenEvent[Mod[x, p] == 0, action]`.
+/// Parse `WhenEvent[Mod[x, p] == c, action]` for a residue `c` in [0, p).
 fn parse_periodic_when_event(
   args: &[Expr],
   x_name: &str,
@@ -8871,9 +8872,12 @@ fn parse_periodic_when_event(
     return None;
   }
   let (lhs, rhs) = as_equal_pair(&args[0])?;
-  if !matches!(rhs, Expr::Integer(0)) {
-    return None;
-  }
+  // `Mod[x, p] == c` with the residue first or second.
+  let (lhs, rhs) = match (lhs, rhs) {
+    (Expr::FunctionCall { name, .. }, _) if name == "Mod" => (lhs, rhs),
+    (_, Expr::FunctionCall { name, .. }) if name == "Mod" => (rhs, lhs),
+    _ => return None,
+  };
   let Expr::FunctionCall { name, args: margs } = lhs else {
     return None;
   };
@@ -8887,7 +8891,15 @@ fn parse_periodic_when_event(
   if !period.is_finite() || period <= 0.0 {
     return None;
   }
-  let offset = 0.0;
+  // `Mod[x, p]` takes the value `c` once per period, at `x = c + k p`, when
+  // `c` lies in its range [0, p); it jumps back to 0 at the multiples of p,
+  // which a crossing detector would mistake for more events. A residue
+  // outside the range never occurs and is left to the crossing detector,
+  // which finds no sign change.
+  let offset = nval_to_f64(rhs)?;
+  if !(0.0..period).contains(&offset) {
+    return None;
+  }
   Some(RawTimeEvent {
     period,
     offset,
@@ -9053,13 +9065,109 @@ fn integrate_leg(
   x_name: &str,
   cached_m: Option<&MassLu>,
 ) -> Result<Option<Vec<(f64, Vec<f64>)>>, InterpreterError> {
+  // Periodic actions cut the leg at their times: each piece is integrated
+  // on its own, and the actions due at its end run on the state there. A
+  // state they reset starts the next piece, and that point stays in the
+  // grid twice (before and after) so no interpolation reaches across it.
+  if !time_events.is_empty() {
+    let forward = x_to >= x_from;
+    let (lo, hi) = if forward {
+      (x_from, x_to)
+    } else {
+      (x_to, x_from)
+    };
+    let slack = 1e-12 * (1.0 + hi.abs());
+    let mut due: Vec<(f64, usize)> = Vec::new();
+    for (ei, ev) in time_events.iter().enumerate() {
+      ev.times_in(lo - 2.0 * slack, hi, &mut |t| {
+        // An event at the leg's start belongs to no step of it.
+        if (t - x_from).abs() > slack {
+          due.push((t, ei));
+        }
+      });
+    }
+    due.sort_by(|a, b| {
+      let by_time = if forward {
+        a.0.total_cmp(&b.0)
+      } else {
+        b.0.total_cmp(&a.0)
+      };
+      by_time.then(a.1.cmp(&b.1))
+    });
+    let mut out: Vec<(f64, Vec<f64>)> = Vec::new();
+    let mut start_x = x_from;
+    let mut state = init_state;
+    let mut i = 0;
+    loop {
+      let end = due.get(i).map_or(x_to, |d| d.0);
+      if (end - start_x).abs() > slack {
+        let Some(part) = integrate_leg(
+          residuals,
+          funcs,
+          state_offset,
+          state.clone(),
+          start_x,
+          end,
+          h,
+          &[],
+          state_events,
+          x_name,
+          cached_m,
+        )?
+        else {
+          return Ok(if out.is_empty() { None } else { Some(out) });
+        };
+        let reached = part.last().map(|(px, _)| *px);
+        let skip = usize::from(!out.is_empty());
+        out.extend(part.into_iter().skip(skip));
+        // Stopped short: a singularity or a state event's stop.
+        if !reached.is_some_and(|r| (r - end).abs() <= slack.max(1e-9)) {
+          return Ok(Some(out));
+        }
+        let last = out.len() - 1;
+        out[last].0 = end;
+        state.clone_from(&out[last].1);
+      }
+      start_x = end;
+      if i >= due.len() {
+        return Ok(Some(out));
+      }
+      // Every action due at this time, in the order they were given.
+      let before = state.clone();
+      while i < due.len() && (due[i].0 - end).abs() <= slack {
+        let ev = &time_events[due[i].1];
+        i += 1;
+        if !ev.active.get() {
+          continue;
+        }
+        let outcome = run_event_action(
+          &ev.action,
+          &ev.active,
+          end,
+          &state,
+          funcs,
+          state_offset,
+          state_events.var_names,
+          x_name,
+        )?;
+        state = outcome.state;
+        if outcome.stop {
+          if state != before {
+            out.push((end, state));
+          }
+          return Ok(Some(out));
+        }
+      }
+      if state != before {
+        out.push((end, state.clone()));
+      }
+    }
+  }
   // A delay equation's leg is cut at the breakpoints where its solution's
   // derivatives jump, so that no RK4 step straddles one.
   // Likewise a right-hand side that switches at fixed values of `x` (a
   // `Piecewise` pulse) is integrated piece by piece between them.
-  let breaks = if !time_events.is_empty() {
-    Vec::new()
-  } else if dde_active() && state_events.events.is_empty() {
+  let breaks = if dde_active() && state_events.events.is_empty() {
     let mut b = dde_breaks_between(x_from, x_to);
     b.extend(time_switches_between(x_from, x_to));
     b.sort_by(|p, q| {
@@ -9597,51 +9705,6 @@ fn integrate_leg(
       for (ej, ev) in state_events.events.iter().enumerate() {
         if let Some(g) = state_value(ev, new_x, &new_state) {
           prev_state_values[ej] = Some(g);
-        }
-      }
-    }
-
-    if !time_events.is_empty() {
-      // Fire every periodic action whose time falls in (x, new_x], in
-      // time order, with the state interpolated to that time.
-      let mut due: Vec<(f64, usize)> = Vec::new();
-      if new_x >= x {
-        for (ei, ev) in time_events.iter().enumerate() {
-          ev.times_in(x, new_x, &mut |t| due.push((t, ei)));
-        }
-        due.sort_by(|a, b| a.0.total_cmp(&b.0));
-      } else {
-        // A backward leg meets the times in [new_x, x), latest first.
-        let slack = 1e-12 * (1.0 + x.abs());
-        for (ei, ev) in time_events.iter().enumerate() {
-          ev.times_in(new_x - 2.0 * slack, x, &mut |t| {
-            if t < x - slack {
-              due.push((t, ei));
-            }
-          });
-        }
-        due.sort_by(|a, b| b.0.total_cmp(&a.0));
-      }
-      for (te, ei) in due {
-        let state_at = if (new_x - te).abs() <= f64::EPSILON * new_x.abs() {
-          new_state.clone()
-        } else {
-          match rk4_system_step(
-            residuals,
-            funcs,
-            state_offset,
-            &state,
-            x,
-            te - x,
-            cached_m,
-          )? {
-            Some(s) => s,
-            None => new_state.clone(),
-          }
-        };
-        if !time_events[ei].run(te, &state_at)? {
-          points.push((te, state_at));
-          return Ok(Some(points));
         }
       }
     }
