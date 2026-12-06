@@ -3802,6 +3802,12 @@ fn try_complex_inverse_trig(
       (std::f64::consts::FRAC_PI_2 - l.1, l.0)
     }
     // ArcTan[z] = (I/2) (Log[1 - I z] - Log[1 + I z])
+    // Off the imaginary axis: ArcTan[z] = -I ArcTanh[I z], whose kernel is
+    // accurate near the branch points.
+    "ArcTan" if x != 0.0 => {
+      let (u, v) = arctanh_complex_f64(-y, x);
+      (v, -u)
+    }
     "ArcTan" => {
       let l1 = cln(1.0 + y, -x);
       let l2 = cln(1.0 - y, x);
@@ -5310,6 +5316,35 @@ pub fn arccosh_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 }
 
 /// ArcTanh[x] - Inverse hyperbolic tangent
+/// ArcTanh[x + I y] at machine precision, accurate near the branch points
+/// `±1` and near `0`:
+///   Re = sign(x) (1/4) log1p(4 |x| / ((1 - |x|)^2 + y^2))
+///   Im = (1/2) atan2(2 y, 1 - x^2 - y^2)
+/// The real part is odd in `x`, so it is evaluated at `|x|`: for `x` near
+/// `-1` the log1p argument would otherwise approach `-1` and lose all its
+/// digits. `1 - x^2 - y^2` cancels near the unit circle, so it is summed
+/// from exact (FMA-split) squares. ArcTan delegates here via
+/// `ArcTan[z] = -I ArcTanh[I z]`.
+pub(crate) fn arctanh_complex_f64(x: f64, y: f64) -> (f64, f64) {
+  let ax = x.abs();
+  let denom = (1.0 - ax) * (1.0 - ax) + y * y;
+  let re = (0.25 * (4.0 * ax / denom).ln_1p()).copysign(x);
+  let two_sum = |a: f64, b: f64| {
+    let s = a + b;
+    let bb = s - a;
+    (s, (a - (s - bb)) + (b - bb))
+  };
+  let x2h = x * x;
+  let x2l = x.mul_add(x, -x2h);
+  let y2h = y * y;
+  let y2l = y.mul_add(y, -y2h);
+  let (sh, sl) = two_sum(1.0, -x2h);
+  let (th, tl) = two_sum(sh, -y2h);
+  let d = th + (((tl + sl) - x2l) - y2l);
+  let im = 0.5 * (2.0 * y).atan2(d);
+  (re, im)
+}
+
 pub fn arctanh_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
     return Err(InterpreterError::EvaluationError(
@@ -5350,20 +5385,13 @@ pub fn arctanh_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     _ => {}
   }
-  // Complex float input: ArcTanh[x + I y] with careful precision.
-  //   Re = (1/4) * log1p(4*x / ((1-x)^2 + y^2))
-  //   Im = (1/2) * atan2(2*y, (1-x)*(1+x) - y^2)
-  // The log1p form avoids catastrophic cancellation near z = 0.
-  // Only fire for inexact inputs — wolframscript keeps purely exact
-  // arguments like ArcTanh[2 + I] symbolic.
+  // Complex float input. Only fire for inexact inputs — wolframscript keeps
+  // purely exact arguments like ArcTanh[2 + I] symbolic.
   if contains_inexact_real(&args[0])
     && let Some((re, im)) = try_extract_complex_float(&args[0])
     && im != 0.0
   {
-    let one_minus_re_sq = (1.0 - re) * (1.0 - re);
-    let denom = one_minus_re_sq + im * im;
-    let result_re = 0.25 * (4.0 * re / denom).ln_1p();
-    let result_im = 0.5 * (2.0 * im).atan2((1.0 - re) * (1.0 + re) - im * im);
+    let (result_re, result_im) = arctanh_complex_f64(re, im);
     return Ok(plus(vec![
       Expr::Real(result_re),
       times(vec![Expr::Real(result_im), id_expr("I")]),

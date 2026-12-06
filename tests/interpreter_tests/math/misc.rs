@@ -2737,6 +2737,54 @@ fn arctanh_machine_endpoints_are_indeterminate() {
   }
 }
 
+// Near the branch points ±1 (and ±I for ArcTan) the machine complex
+// ArcTanh/ArcTan keep full precision on both sides (issue #3561); all
+// values are wolframscript's.
+#[test]
+fn arctanh_complex_near_branch_points() {
+  for (code, expected) in [
+    (
+      "ArcTanh[-0.99999999 + 1.*^-8 I]",
+      "-9.383627163359979 + 0.39269908294253436*I",
+    ),
+    (
+      "ArcTanh[0.99999999 + 1.*^-8 I]",
+      "9.383627163359979 + 0.39269908294253436*I",
+    ),
+    (
+      "ArcTanh[-0.999999 + 1.*^-6 I]",
+      "-7.081041824114934 + 0.3926993316916602*I",
+    ),
+    (
+      "ArcTanh[0.6 + 0.8 I]",
+      "0.3465735902799726 + 0.7853981633974483*I",
+    ),
+    ("ArcTanh[1.*^-10 + 1.*^-10 I]", "1.*^-10 + 1.*^-10*I"),
+    (
+      "ArcTan[1.*^-8 + 0.99999999 I]",
+      "0.39269908294253436 + 9.383627163359979*I",
+    ),
+    (
+      "ArcTan[0.000001 - 0.99999999 I]",
+      "0.7803985800289956 - 7.254303868011838*I",
+    ),
+    (
+      "ArcTan[-3.5 + 0.2 I]",
+      "-1.2932920651729485 + 0.015053455587315375*I",
+    ),
+    (
+      "ArcTan[0. + 2. I]",
+      "1.5707963267948966 + 0.5493061443340549*I",
+    ),
+    (
+      "ArcCoth[0.3 + 0.2 I]",
+      "0.2957499202364143 - 1.3553218330947083*I",
+    ),
+  ] {
+    assert_eq!(interpret(code).unwrap(), expected, "{code}");
+  }
+}
+
 // A radical over a sum keeps its integer content under evaluation; Simplify
 // takes the square part out unless that raises the complexity, and Solve's
 // quadratic formula takes it out (all wolframscript-verified).

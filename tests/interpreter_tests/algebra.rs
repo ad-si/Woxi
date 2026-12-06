@@ -23074,7 +23074,7 @@ mod inverse_trig_complex {
   fn arctan() {
     assert_eq!(
       interpret("ArcTan[1.0 + 1.0 I]").unwrap(),
-      "1.0172219678978514 + 0.4023594781085251*I"
+      "1.0172219678978514 + 0.40235947810852507*I"
     );
   }
 
