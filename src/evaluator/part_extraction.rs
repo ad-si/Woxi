@@ -226,13 +226,137 @@ pub fn get_part_base(expr: &Expr) -> &Expr {
   }
 }
 
-/// Apply a chain of Part indices to an expression, handling All by mapping over elements
+/// Why a Part specification could not be taken.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PartFailure {
+  /// An index was left over at an atom: the specification is longer than the
+  /// depth of the object (`Part::partd`).
+  TooDeep,
+  /// Any other failure (an index out of range, a span that cannot be taken),
+  /// already reported by the extraction that failed.
+  Other,
+}
+
+/// Apply a chain of Part indices to an expression, handling All by mapping
+/// over elements. A specification that cannot be taken comes back as the
+/// whole `Part` expression, unevaluated.
 pub fn apply_part_indices(
   expr: &Expr,
   indices: &[Expr],
 ) -> Result<Expr, InterpreterError> {
+  Ok(match try_apply_part_indices(expr, indices)? {
+    Ok(part) => part,
+    Err(_) => indices.iter().fold(expr.clone(), |acc, idx| Expr::Part {
+      expr: Box::new(acc),
+      index: Box::new(idx.clone()),
+    }),
+  })
+}
+
+/// Whether Part treats `expr` as an atom: it has no parts but its head.
+fn is_part_atom(expr: &Expr) -> bool {
+  matches!(
+    expr,
+    Expr::Identifier(_)
+      | Expr::Integer(_)
+      | Expr::BigInteger(_)
+      | Expr::Real(_)
+      | Expr::BigFloat(_, _)
+      | Expr::String(_)
+  ) || is_atomic_number_expr(expr)
+    || crate::functions::predicate_ast::is_fully_atomic_object(expr)
+}
+
+/// Map the remaining indices over the parts of `expr`, keeping its head.
+/// `None` if `expr` has no part list to map over.
+fn map_part_indices(
+  expr: &Expr,
+  rest: &[Expr],
+) -> Result<Option<Result<Expr, PartFailure>>, InterpreterError> {
+  let map_all = |items: &[Expr]| -> Result<
+    Result<Vec<Expr>, PartFailure>,
+    InterpreterError,
+  > {
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+      match try_apply_part_indices(item, rest)? {
+        Ok(part) => out.push(part),
+        Err(failure) => return Ok(Err(failure)),
+      }
+    }
+    Ok(Ok(out))
+  };
+  Ok(Some(match expr {
+    Expr::List(items) => map_all(items)?.map(|v| Expr::List(v.into())),
+    Expr::FunctionCall { name, args } => {
+      map_all(args)?.map(|v| Expr::FunctionCall {
+        name: name.clone(),
+        args: v.into(),
+      })
+    }
+    Expr::Association(pairs) => {
+      let mut out = Vec::with_capacity(pairs.len());
+      for (key, value) in pairs {
+        match try_apply_part_indices(value, rest)? {
+          Ok(part) => out.push((key.clone(), part)),
+          Err(failure) => return Ok(Some(Err(failure))),
+        }
+      }
+      Ok(Expr::Association(out))
+    }
+    _ => return Ok(None),
+  }))
+}
+
+thread_local! {
+  /// Set by [`try_apply_part_indices`] when it takes a piece out of an
+  /// expression whose head holds its arguments: the piece leaves the wrapper
+  /// that kept it unevaluated, so the result has to be evaluated.
+  static LIFTED_FROM_HELD: std::cell::Cell<bool> =
+    const { std::cell::Cell::new(false) };
+}
+
+/// Whether the last [`try_apply_part_indices`] took a piece out of a held
+/// expression; clears the flag.
+pub fn take_lifted_from_held() -> bool {
+  LIFTED_FROM_HELD.with(|f| f.replace(false))
+}
+
+/// Take part `idx` of `expr`, reporting a failed extraction.
+fn take_part_step(
+  expr: &Expr,
+  idx: &Expr,
+) -> Result<Result<Expr, PartFailure>, InterpreterError> {
+  // An atom has no parts — except part 0, its head. A span is left to the
+  // extraction, which reports it (`Part::take`).
+  if is_part_atom(expr)
+    && (matches!(idx, Expr::List(_))
+      || matches!(idx, Expr::Integer(n) if *n != 0)
+      || matches!(idx, Expr::BigInteger(_)))
+  {
+    return Ok(Err(PartFailure::TooDeep));
+  }
+  let taken = extract_part_ast(expr, idx)?;
+  if part_failed(expr, &taken, idx) {
+    return Ok(Err(PartFailure::Other));
+  }
+  if crate::evaluator::core_eval::head_holds_arguments(expr)
+    && !matches!(idx, Expr::FunctionCall { name, .. } if name == "Span")
+    && !matches!(idx, Expr::List(_))
+  {
+    LIFTED_FROM_HELD.with(|f| f.set(true));
+  }
+  Ok(Ok(taken))
+}
+
+/// [`apply_part_indices`], telling a specification that cannot be taken
+/// apart from a result.
+pub fn try_apply_part_indices(
+  expr: &Expr,
+  indices: &[Expr],
+) -> Result<Result<Expr, PartFailure>, InterpreterError> {
   if indices.is_empty() {
-    return Ok(expr.clone());
+    return Ok(Ok(expr.clone()));
   }
   // A NumericArray indexes the array it stands for (see
   // `extract_part_ast_rest`), with every index — `All` included — applied
@@ -242,16 +366,20 @@ pub fn apply_part_indices(
     && (na.len() == 1 || na.len() == 2)
     && matches!(&na[0], Expr::List(_))
   {
-    let part = apply_part_indices(&na[0], indices)?;
+    let part = match try_apply_part_indices(&na[0], indices)? {
+      Ok(part) => part,
+      Err(failure) => return Ok(Err(failure)),
+    };
     if matches!(part, Expr::List(_)) {
       let mut wrap = vec![part];
       wrap.extend(na.get(1).cloned());
       return crate::evaluator::evaluate_function_call_ast(
         "NumericArray",
         &wrap,
-      );
+      )
+      .map(Ok);
     }
-    return Ok(part);
+    return Ok(Ok(part));
   }
   // A SparseArray, likewise, indexes the dense array it stands for — `All`
   // included — and an array part of it is a SparseArray again.
@@ -261,7 +389,7 @@ pub fn apply_part_indices(
     && indices.len() > 1
     && let Some(part) = sparse_array_part(sa, indices)
   {
-    return part;
+    return part.map(Ok);
   }
   if let Expr::FunctionCall { name, args: sa } = expr
     && name == "SparseArray"
@@ -270,57 +398,69 @@ pub fn apply_part_indices(
   {
     let dense = crate::functions::list_helpers_ast::sparse_array_ast(sa)?;
     if matches!(&dense, Expr::List(_)) {
-      let part = apply_part_indices(&dense, indices)?;
+      let part = match try_apply_part_indices(&dense, indices)? {
+        Ok(part) => part,
+        Err(failure) => return Ok(Err(failure)),
+      };
       if matches!(part, Expr::List(_)) {
         return crate::evaluator::evaluate_function_call_ast(
           "SparseArray",
           &[part],
-        );
+        )
+        .map(Ok);
       }
-      return Ok(part);
+      return Ok(Ok(part));
     }
   }
   let idx = &indices[0];
   let rest = &indices[1..];
   if matches!(idx, Expr::Identifier(s) if s == "All") {
-    // All: map remaining indices over each element
+    // `All` takes every part of an atom too — there are none, so the result
+    // is its head with no arguments: `x[[All]]` is `Symbol[]`, and the
+    // remaining indices have nothing to be mapped over.
+    if is_part_atom(expr) {
+      let head = crate::evaluator::pattern_matching::get_expr_head(expr);
+      return Ok(Ok(Expr::FunctionCall {
+        name: head,
+        args: vec![].into(),
+      }));
+    }
     if rest.is_empty() {
-      // Part[expr, All] with no more indices — return as-is
-      return Ok(expr.clone());
+      return Ok(Ok(expr.clone()));
     }
-    match expr {
-      Expr::List(items) => {
-        let mapped: Result<Vec<Expr>, InterpreterError> = items
-          .iter()
-          .map(|item| apply_part_indices(item, rest))
-          .collect();
-        Ok(Expr::List(mapped?.into()))
-      }
-      Expr::FunctionCall { name, args } => {
-        let mapped: Result<Vec<Expr>, InterpreterError> = args
-          .iter()
-          .map(|item| apply_part_indices(item, rest))
-          .collect();
-        Ok(Expr::FunctionCall {
-          name: name.clone(),
-          args: mapped?.into(),
-        })
-      }
-      _ => apply_part_indices(expr, rest),
+    if let Some(mapped) = map_part_indices(expr, rest)? {
+      return Ok(mapped);
     }
+    // Any other compound form (a rule, an operator kept in its own node):
+    // take all of its parts as a span, which hands them back under the same
+    // head, and map over those.
+    let span = Expr::FunctionCall {
+      name: "Span".to_string(),
+      args: vec![Expr::Integer(1), Expr::Integer(-1)].into(),
+    };
+    let all_parts = match take_part_step(expr, &span)? {
+      Ok(parts) => parts,
+      Err(failure) => return Ok(Err(failure)),
+    };
+    Ok(map_part_indices(&all_parts, rest)?.unwrap_or(Err(PartFailure::Other)))
   } else if let Expr::List(sub_indices) = idx {
     // Part[expr, {i1, i2, ...}, rest...] → {Part[expr, i1, rest...], ...}
     // (map remaining indices over each extracted element, like All does)
     if rest.is_empty() {
-      let extracted = extract_part_ast(expr, idx)?;
-      return Ok(extracted);
+      return take_part_step(expr, idx);
     }
     let mut results = Vec::with_capacity(sub_indices.len());
     for sub_idx in sub_indices {
-      let extracted = extract_part_ast(expr, sub_idx)?;
-      results.push(apply_part_indices(&extracted, rest)?);
+      let extracted = match take_part_step(expr, sub_idx)? {
+        Ok(part) => part,
+        Err(failure) => return Ok(Err(failure)),
+      };
+      match try_apply_part_indices(&extracted, rest)? {
+        Ok(part) => results.push(part),
+        Err(failure) => return Ok(Err(failure)),
+      }
     }
-    Ok(Expr::List(results.into()))
+    Ok(Ok(Expr::List(results.into())))
   } else if let Expr::FunctionCall { name, .. } = idx
     && name == "Span"
     && !rest.is_empty()
@@ -328,34 +468,21 @@ pub fn apply_part_indices(
     // Part[expr, Span[...], rest...] → map remaining indices
     // over each element of the extracted sub-list, the same way a bare
     // list-of-positions index does.
-    let extracted = extract_part_ast(expr, idx)?;
-    match &extracted {
-      Expr::List(items) => {
-        let mapped: Result<Vec<Expr>, InterpreterError> = items
-          .iter()
-          .map(|item| apply_part_indices(item, rest))
-          .collect();
-        Ok(Expr::List(mapped?.into()))
-      }
-      Expr::FunctionCall {
-        name: head,
-        args: fn_args,
-      } => {
-        let mapped: Result<Vec<Expr>, InterpreterError> = fn_args
-          .iter()
-          .map(|item| apply_part_indices(item, rest))
-          .collect();
-        Ok(Expr::FunctionCall {
-          name: head.clone(),
-          args: mapped?.into(),
-        })
-      }
-      _ => apply_part_indices(&extracted, rest),
+    let extracted = match take_part_step(expr, idx)? {
+      Ok(part) => part,
+      Err(failure) => return Ok(Err(failure)),
+    };
+    match map_part_indices(&extracted, rest)? {
+      Some(mapped) => Ok(mapped),
+      None => try_apply_part_indices(&extracted, rest),
     }
   } else {
     // Normal index: extract, then continue with remaining indices
-    let extracted = extract_part_ast(expr, idx)?;
-    apply_part_indices(&extracted, rest)
+    let extracted = match take_part_step(expr, idx)? {
+      Ok(part) => part,
+      Err(failure) => return Ok(Err(failure)),
+    };
+    try_apply_part_indices(&extracted, rest)
   }
 }
 
@@ -594,6 +721,30 @@ pub fn extract_part_ast(
 
   if let Some(coords) = interpolating_function_coordinates_part(expr, index) {
     return Ok(coords);
+  }
+
+  // A span of an atom is a span of its (empty) part list: anything but an
+  // empty span cannot be taken (`h[[2 ;; 3]]` is Part::take, not
+  // Part::partd), and an empty one is the bare head, `h[[1 ;; 0]]` being
+  // `Symbol[]`.
+  if let Expr::FunctionCall { name, args } = index
+    && name == "Span"
+    && (args.len() == 2 || args.len() == 3)
+    && is_part_atom(expr)
+  {
+    let head = crate::evaluator::pattern_matching::get_expr_head(expr);
+    return extract_span_from_items(
+      expr,
+      index,
+      &[],
+      &args[0],
+      &args[1],
+      args.get(2),
+      |_| Expr::FunctionCall {
+        name: head,
+        args: vec![].into(),
+      },
+    );
   }
 
   // A tree is an atom: Part cannot reach inside it, so the call stays

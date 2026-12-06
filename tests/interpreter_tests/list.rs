@@ -5583,6 +5583,135 @@ mod part_noninteger_spec {
   }
 }
 
+mod part_all_unevaluated {
+  use super::*;
+  use woxi::interpret_with_stdout;
+
+  fn input_form(code: &str) -> String {
+    interpret(&format!("ToString[{code}, InputForm]")).unwrap()
+  }
+
+  #[test]
+  fn all_of_an_atom_is_its_bare_head() {
+    // `All` takes every part of an atom — none — and the remaining indices
+    // have nothing to be mapped over, so the result is the bare head.
+    assert_eq!(input_form("g[[All, 1]]"), "Symbol[]");
+    assert_eq!(input_form("h[[All]]"), "Symbol[]");
+    assert_eq!(input_form("5[[All, 1]]"), "Integer[]");
+    assert_eq!(input_form("1.5[[All, 2]]"), "Real[]");
+    assert_eq!(input_form("\"s\"[[All]]"), "String[]");
+    assert_eq!(input_form("{1, 2}[[All, All]]"), "{Integer[], Integer[]}");
+    assert_eq!(input_form("{a, {1}}[[All, All]]"), "{Symbol[], {1}}");
+  }
+
+  #[test]
+  fn deferred_all_reads_the_later_value() {
+    // Regression: the unevaluated Part used to drop `All`, storing
+    // `f[[2, 2]]`, which is `{5, 6}` once `f` has a value.
+    let r = interpret_with_stdout(
+      "x = f[[All, 2, 2]]; f = {{1, {2, 3}}, {4, {5, 6}}}; ToString[x, InputForm]",
+    )
+    .unwrap();
+    assert_eq!(r.result, "Symbol[]");
+  }
+
+  #[test]
+  fn failing_mapped_index_keeps_whole_spec() {
+    let r =
+      interpret_with_stdout("ToString[{a, b}[[All, 1]], InputForm]").unwrap();
+    assert_eq!(r.result, "{a, b}[[All,1]]");
+    assert_eq!(
+      r.warnings,
+      vec![
+        "Part::partd: Part specification {a, b}[[All,1]] is longer than depth of object."
+      ]
+    );
+    assert_eq!(input_form("{{1, 2}, b}[[All, 1]]"), "{{1, 2}, b}[[All,1]]");
+    assert_eq!(
+      input_form("{a, {1}}[[All, 1, All]]"),
+      "{a, {1}}[[All,1,All]]"
+    );
+    assert_eq!(
+      input_form("(a -> {1, 2})[[All, 1]]"),
+      "(a -> {1, 2})[[All,1]]"
+    );
+    let r =
+      interpret_with_stdout("ToString[{{1, 2}, b}[[2 ;; 2, 1]], InputForm]")
+        .unwrap();
+    assert_eq!(r.result, "{{1, 2}, b}[[2 ;; 2,1]]");
+    assert_eq!(
+      r.warnings,
+      vec![
+        "Part::partd: Part specification {{1, 2}, b}[[2 ;; 2,1]] is longer than depth of object."
+      ]
+    );
+    assert_eq!(input_form("{{1, 2}, b}[[{2}, 1]]"), "{{1, 2}, b}[[{2},1]]");
+  }
+
+  #[test]
+  fn out_of_range_mapped_index_reports_partw_only() {
+    let r =
+      interpret_with_stdout("ToString[{{1, 2}, {3}}[[All, 2]], InputForm]")
+        .unwrap();
+    assert_eq!(r.result, "{{1, 2}, {3}}[[All,2]]");
+    assert_eq!(
+      r.warnings,
+      vec!["Part::partw: Part 2 of {3} does not exist."]
+    );
+  }
+
+  #[test]
+  fn span_of_an_atom_is_part_take() {
+    let r =
+      interpret_with_stdout("ToString[h[[2 ;; 3, All]], InputForm]").unwrap();
+    assert_eq!(r.result, "h[[2 ;; 3,All]]");
+    assert_eq!(
+      r.warnings,
+      vec!["Part::take: Cannot take positions 2 through 3 in h."]
+    );
+    let r = interpret_with_stdout("ToString[h[[2 ;; 3]], InputForm]").unwrap();
+    assert_eq!(r.result, "h[[2 ;; 3]]");
+    assert_eq!(
+      r.warnings,
+      vec!["Part::take: Cannot take positions 2 through 3 in h."]
+    );
+    let r = interpret_with_stdout("ToString[5[[1 ;; 2]], InputForm]").unwrap();
+    assert_eq!(r.result, "5[[1 ;; 2]]");
+    assert_eq!(
+      r.warnings,
+      vec!["Part::take: Cannot take positions 1 through 2 in 5."]
+    );
+  }
+
+  #[test]
+  fn all_maps_over_any_compound() {
+    assert_eq!(
+      input_form("<|a -> {1, 2}, b -> {3, 4}|>[[All, 1]]"),
+      "<|a -> 1, b -> 3|>"
+    );
+    assert_eq!(input_form("(x^2 + y^3)[[All, 1]]"), "x + y");
+    assert_eq!(input_form("Hold[{1, 2}, {3, 4}][[All, 1]]"), "Hold[1, 3]");
+    assert_eq!(
+      input_form("y = k[[{1, 2}, 1]]; k = {{1, 2}, {3, 4}}; y"),
+      "{1, 3}"
+    );
+  }
+
+  #[test]
+  fn piece_lifted_out_of_a_hold_is_evaluated() {
+    assert_eq!(interpret("{Hold[1 + 1]}[[1, 1]]").unwrap(), "2");
+    assert_eq!(interpret("{Hold[1 + 1]}[[All, 1]]").unwrap(), "{2}");
+    assert_eq!(
+      interpret("{Hold[1 + 1], Hold[2 + 2]}[[{1, 2}, 1]]").unwrap(),
+      "{2, 4}"
+    );
+    assert_eq!(
+      interpret("Hold[f[1 + 1]][[All, 1]]").unwrap(),
+      "Hold[1 + 1]"
+    );
+  }
+}
+
 mod part_symbolic_spec {
   use super::*;
   use woxi::interpret_with_stdout;

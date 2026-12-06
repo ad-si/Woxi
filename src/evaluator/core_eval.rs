@@ -5315,6 +5315,10 @@ fn evaluate_expr_to_expr_uncached(
       // over — the spec is deeper than the object (Part::partd), as opposed
       // to an out-of-bounds index (Part::partw, already emitted).
       let mut hit_atom_mid = false;
+      // Set when the extraction that failed has already said why (an index
+      // out of range, a span that cannot be taken), so Part::partd would be
+      // a second, wrong diagnosis.
+      let mut failure_reported = false;
       let base_val = eval_part_base(base_expr)?;
       // Read off the base's head before the too-deep branch below consumes
       // the value: `base_val` is the whole object, and cloning it a second
@@ -5345,9 +5349,32 @@ fn evaluate_expr_to_expr_uncached(
         }));
       }
       let mut lifted_piece = false;
+      // A piece taken out of a held part of the object (`{Hold[1 + 1]}[[1,
+      // 1]]`) leaves the wrapper that kept it unevaluated.
+      let mut lifted_from_held = false;
       let result = if needs_mapping {
-        // All requires collecting indices and mapping — must clone base
-        apply_part_indices(&base_val, &indices)?
+        // All requires collecting indices and mapping — must clone base.
+        // A specification that cannot be taken anywhere in the mapping
+        // leaves the whole Part unevaluated, `All` and all: keeping only
+        // part of it would ask for a different part once the object is
+        // there (`f[[All, 2, 2]]` is not `f[[2, 2]]`).
+        part_extraction::take_lifted_from_held();
+        let mapped =
+          part_extraction::try_apply_part_indices(&base_val, &indices)?;
+        if part_extraction::take_lifted_from_held() {
+          lifted_from_held = true;
+        }
+        match mapped {
+          Ok(part) => part,
+          Err(failure) => {
+            hit_atom_mid = failure == part_extraction::PartFailure::TooDeep;
+            failure_reported = !hit_atom_mid;
+            indices.iter().fold(base_val, |acc, idx| Expr::Part {
+              expr: Box::new(acc),
+              index: Box::new(idx.clone()),
+            })
+          }
+        }
       } else {
         // Fast path: no All, use original optimized approach
         let mut result = extract_part_ast(&base_val, &indices[0])?;
@@ -5397,6 +5424,8 @@ fn evaluate_expr_to_expr_uncached(
             let taken = extract_part_ast(&result, idx)?;
             if part_extraction::part_failed(&result, &taken, idx) {
               part_too_deep = true;
+            } else if head_holds_arguments(&result) {
+              lifted_from_held = true;
             }
             result = taken;
           }
@@ -5437,6 +5466,7 @@ fn evaluate_expr_to_expr_uncached(
           && base_head.is_some()
           && held_head(get_part_base(&result)) != base_head);
       let result = if piece_is_part
+        || (lifted_from_held && !matches!(result, Expr::Part { .. }))
         || (base_holds && !matches!(result, Expr::Part { .. }))
       {
         evaluate_expr_to_expr(&result)?
@@ -5472,6 +5502,14 @@ fn evaluate_expr_to_expr_uncached(
           return Ok(result);
         }
         let base = get_part_base(&result);
+        // A span of an atom fails with Part::take, raised by the extraction.
+        let span_of_atom = matches!(
+          indices.first(),
+          Some(Expr::FunctionCall { name, .. }) if name == "Span"
+        );
+        if failure_reported || (span_of_atom && !hit_atom_mid) {
+          return Ok(result);
+        }
         if hit_atom_mid
           || matches!(
             base,
@@ -5490,8 +5528,25 @@ fn evaluate_expr_to_expr_uncached(
           // Lazily: the message quotes the whole object, so rendering it is
           // as expensive as printing the list that was indexed.
           crate::emit_message_with("Part::partd", || {
+            // The kernel writes a span in the specification with `;;`.
+            fn spans_as_text(e: &Expr) -> Expr {
+              match e {
+                Expr::Part { expr, index } => Expr::Part {
+                  expr: Box::new(spans_as_text(expr)),
+                  index: Box::new(match index.as_ref() {
+                    span @ Expr::FunctionCall { name, .. }
+                      if name == "Span" =>
+                    {
+                      Expr::Identifier(crate::syntax::expr_to_input_form(span))
+                    }
+                    other => other.clone(),
+                  }),
+                },
+                other => other.clone(),
+              }
+            }
             let part_str = crate::syntax::format_expr(
-              &result,
+              &spans_as_text(&result),
               crate::syntax::ExprForm::Output,
             );
             format!(
