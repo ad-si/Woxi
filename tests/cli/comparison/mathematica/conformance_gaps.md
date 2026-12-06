@@ -2153,6 +2153,13 @@ against the exact value with a tolerance, not against WL. Specific gaps:
   wolframscript does not converge either (it warns `::ncvb` and reports
   `100.0036`). **Not reproducible.**
 - `NIntegrate[1/Sqrt[x], {x, 0, 1}]` is off by 1.8e-5.
+- Smooth box integrals in 3+ dimensions use Genz–Malik cubature, which
+  reports an exhausted evaluation budget with `NIntegrate::eincr` (as WL
+  does on a 5D oscillatory integrand). On the 4D Gaussian
+  `NIntegrate[Exp[-(x^2 + y^2 + z^2 + 2 w^2)], {x, -3, 3}, {y, -3, 3},
+  {z, -3, 3}, {w, -3, 3}]` WL emits `NIntegrate::slwcon` instead and
+  returns `6.978401547489166` against Woxi's `6.978401526216819` (exact
+  `6.97840169635…`).
 - `NIntegrate::ncvb` reports Woxi's own numbers. Woxi reports the deepest
   bisection it reached (WL always says `9`, its `MaxRecursion`), its own
   worst point, its estimate and its error estimate. Woxi also converges in
