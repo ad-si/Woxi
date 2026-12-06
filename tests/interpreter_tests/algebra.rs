@@ -1,5 +1,86 @@
 use super::*;
 
+mod ill_conditioned_polynomial_roots {
+  use super::*;
+
+  // Rational roots are tried up to Fujiwara's root bound, so a constant
+  // term with thousands of divisors (16!) no longer stops the search.
+  #[test]
+  fn factor_wilkinson_polynomial() {
+    assert_eq!(
+      interpret("Factor[Expand[Product[x - k, {k, 1, 16}]]]").unwrap(),
+      "(-16 + x)*(-15 + x)*(-14 + x)*(-13 + x)*(-12 + x)*(-11 + x)*\
+       (-10 + x)*(-9 + x)*(-8 + x)*(-7 + x)*(-6 + x)*(-5 + x)*(-4 + x)*\
+       (-3 + x)*(-2 + x)*(-1 + x)"
+    );
+    assert_eq!(
+      interpret("Factor[Expand[Product[2 x - k, {k, 1, 9}]]]").unwrap(),
+      "16*(-4 + x)*(-3 + x)*(-2 + x)*(-1 + x)*(-9 + 2*x)*(-7 + 2*x)*\
+       (-5 + 2*x)*(-3 + 2*x)*(-1 + 2*x)"
+    );
+  }
+
+  #[test]
+  fn nsolve_wilkinson_polynomial() {
+    assert_eq!(
+      interpret(
+        "Sort[x /. NSolve[Expand[Product[x - k, {k, 1, 20}]] == 0, x]]"
+      )
+      .unwrap(),
+      "{1., 2., 3., 4., 5., 6., 7., 8., 9., 10., 11., 12., 13., 14., 15., \
+       16., 17., 18., 19., 20.}"
+    );
+  }
+
+  // An irreducible ill-conditioned polynomial: its roots are found in
+  // arbitrary precision, since the machine root finder loses them.
+  #[test]
+  fn nsolve_perturbed_wilkinson_polynomial() {
+    let result = interpret(
+      "Sort[x /. NSolve[Expand[Product[x - k, {k, 1, 20}]] + 1 == 0, x]]",
+    )
+    .unwrap();
+    let exact = interpret(
+      "N[Sort[x /. NSolve[Expand[Product[x - k, {k, 1, 20}]] + 1 == 0, x, \
+       30]]]",
+    );
+    let roots: Vec<f64> = result
+      .trim_matches(|c| c == '{' || c == '}')
+      .split(", ")
+      .map(|s| s.parse().unwrap())
+      .collect();
+    assert_eq!(roots.len(), 20, "{result} / {exact:?}");
+    for (k, r) in roots.iter().enumerate() {
+      assert!((r - (k + 1) as f64).abs() < 1e-11, "{result}");
+    }
+    assert_eq!(
+      interpret(
+        "N[Root[Function[x, Evaluate[Expand[Product[x - k, {k, 1, 16}]] + \
+         1]], 16]]"
+      )
+      .unwrap(),
+      "15.999999999999236"
+    );
+  }
+
+  // `Root[Function[x, f], k]` is `Root[f /. x -> #1 &, k]`.
+  #[test]
+  fn root_of_named_function() {
+    assert_eq!(
+      interpret("Root[Function[x, x^5 - x - 1], 1]").unwrap(),
+      "Root[-1 - #1 + #1^5 & , 1, 0]"
+    );
+    assert_eq!(
+      interpret("Root[Function[x, x^2 - 2], 1]").unwrap(),
+      "-Sqrt[2]"
+    );
+    assert_eq!(
+      interpret("N[Root[Function[{x}, x^2 - 2], 2]]").unwrap(),
+      "1.4142135623730951"
+    );
+  }
+}
+
 #[test]
 fn simplify_keeps_distinct_denominator_sum_bases_expanded() {
   for (code, expected) in [

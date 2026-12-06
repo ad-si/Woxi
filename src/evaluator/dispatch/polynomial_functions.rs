@@ -413,6 +413,22 @@ pub fn dispatch_polynomial_functions(
     "NRoots" if args.len() == 2 => {
       return Some(crate::functions::polynomial_ast::nroots_ast(args));
     }
+    // `Root[Function[x, f], k]` is `Root[f /. x -> #1 &, k]`.
+    "Root"
+      if (1..=3).contains(&args.len())
+        && let Expr::NamedFunction { params, body, .. } = &args[0]
+        && params.len() == 1 =>
+    {
+      let mut new_args = args.to_vec();
+      new_args[0] = Expr::Function {
+        body: Box::new(crate::syntax::substitute_variable(
+          body,
+          &params[0],
+          &Expr::Slot(1),
+        )),
+      };
+      return Some(crate::functions::polynomial_ast::root_ast(&new_args));
+    }
     "Root" if (1..=3).contains(&args.len()) => {
       return Some(crate::functions::polynomial_ast::root_ast(args));
     }

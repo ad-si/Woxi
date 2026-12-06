@@ -9755,9 +9755,69 @@ fn root_coeffs_and_seed(
   {
     return Some((coeffs_i, true, re, 0.0));
   }
-  let coeffs_f = bigint_coeffs_to_f64(&coeffs_i)?;
-  let (re, im, real) = kth_ordered_root(&coeffs_f, k)?;
+  // `NSolve` and `N[Root[f, k]]` for k = 1, 2, … ask for every root of the
+  // same polynomial in turn; all of them come from one root-finder run
+  // (an arbitrary-precision one for an ill-conditioned polynomial).
+  thread_local! {
+    static ROOTS: std::cell::RefCell<
+      std::collections::HashMap<Vec<num_bigint::BigInt>, Vec<(f64, f64)>>,
+    > = std::cell::RefCell::new(std::collections::HashMap::new());
+  }
+  let roots =
+    if let Some(roots) = ROOTS.with(|c| c.borrow().get(&coeffs_i).cloned()) {
+      roots
+    } else {
+      let coeffs_f = bigint_coeffs_to_f64(&coeffs_i)?;
+      let machine = machine_roots_with_zeros(&coeffs_f);
+      let roots = accurate_integer_polynomial_roots(&coeffs_i, machine);
+      ROOTS.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.len() >= 256 {
+          c.clear();
+        }
+        c.insert(coeffs_i.clone(), roots.clone());
+      });
+      roots
+    };
+  let (re, im, real) = kth_of_ordered_roots(roots, k)?;
   Some((coeffs_i, real, re, im))
+}
+
+/// The machine roots `machine` of the square-free integer polynomial
+/// `coeffs` (index = degree), replaced by its roots found in arbitrary
+/// precision ([`exact_polynomial_roots`]) when they are not accurate: an
+/// ill-conditioned polynomial (closely spaced roots, large coefficients)
+/// loses most of its digits to the rounding of its coefficients and of the
+/// iteration. Accurate machine roots are kept as they are.
+pub(crate) fn accurate_integer_polynomial_roots(
+  coeffs: &[num_bigint::BigInt],
+  machine: Vec<(f64, f64)>,
+) -> Vec<(f64, f64)> {
+  use num_traits::Zero;
+  let zeros = coeffs.iter().take_while(|c| c.is_zero()).count();
+  if zeros >= coeffs.len() || coeffs.len() - zeros < 2 {
+    return machine;
+  }
+  if machine_roots_are_accurate(coeffs, &machine)
+    || !integer_polynomial_is_square_free(&coeffs[zeros..])
+  {
+    return machine;
+  }
+  let Some(mut exact) = exact_polynomial_roots(&coeffs[zeros..]) else {
+    return machine;
+  };
+  exact.extend(std::iter::repeat_n((0.0, 0.0), zeros));
+  if exact.len() != machine.len() {
+    return machine;
+  }
+  let close = |a: (f64, f64), b: (f64, f64)| {
+    (a.0 - b.0).hypot(a.1 - b.1) <= 1e-10 * (1.0 + b.0.hypot(b.1))
+  };
+  let real = |r: (f64, f64)| root_is_real(r.0, r.1);
+  let all_close = machine
+    .iter()
+    .all(|m| exact.iter().any(|e| close(*m, *e) && real(*m) == real(*e)));
+  if all_close { machine } else { exact }
 }
 
 /// Whether the machine root `(re, im)` is real up to the root finder's
@@ -9771,11 +9831,13 @@ fn root_is_real(re: f64, im: f64) -> bool {
 /// then the non-real ones by real part and then imaginary part — as
 /// `(re, im, is_real)`.
 fn kth_ordered_root(coeffs: &[f64], k: i128) -> Option<(f64, f64, bool)> {
-  if k < 1 {
-    return None;
-  }
-  // A vanishing constant term is an exact root at 0: it is split off so
-  // that it comes out as 0 rather than as the root finder's tiny residue.
+  kth_of_ordered_roots(machine_roots_with_zeros(coeffs), k)
+}
+
+/// The machine roots of `coeffs` (index = degree). A vanishing constant
+/// term is an exact root at 0: it is split off so that it comes out as 0
+/// rather than as the root finder's tiny residue.
+fn machine_roots_with_zeros(coeffs: &[f64]) -> Vec<(f64, f64)> {
   let zeros = coeffs.iter().take_while(|c| **c == 0.0).count();
   let rest = &coeffs[zeros.min(coeffs.len())..];
   let mut roots = if rest.len() >= 2 {
@@ -9784,6 +9846,18 @@ fn kth_ordered_root(coeffs: &[f64], k: i128) -> Option<(f64, f64, bool)> {
     Vec::new()
   };
   roots.extend(std::iter::repeat_n((0.0, 0.0), zeros));
+  roots
+}
+
+/// The `k`-th (1-based) of `roots` in `Root`'s order (see
+/// [`kth_ordered_root`]).
+fn kth_of_ordered_roots(
+  mut roots: Vec<(f64, f64)>,
+  k: i128,
+) -> Option<(f64, f64, bool)> {
+  if k < 1 {
+    return None;
+  }
   if roots.is_empty() || (k as usize) > roots.len() {
     return None;
   }
@@ -10145,6 +10219,276 @@ fn newton_ratio_complex(
 /// Aberth's method for finding all complex roots of a real-coefficient
 /// polynomial `p(x) = c_0 + c_1 x + … + c_n x^n`. Returns a vector of
 /// `(re, im)` pairs of length `n` (degree of polynomial).
+/// Whether the integer polynomial `coeffs` (index = degree) has no
+/// repeated root, i.e. is coprime to its derivative. The arbitrary-precision
+/// root finder converges only linearly at a repeated root.
+fn integer_polynomial_is_square_free(coeffs: &[num_bigint::BigInt]) -> bool {
+  let x = "__square_free_x__";
+  let poly = plus(
+    coeffs
+      .iter()
+      .enumerate()
+      .map(|(k, c)| {
+        times(vec![
+          crate::functions::math_ast::bigint_to_expr(c.clone()),
+          pow(id_expr(x), Expr::Integer(k as i128)),
+        ])
+      })
+      .collect(),
+  );
+  let derivative = call("D", vec![poly.clone(), id_expr(x)]);
+  let gcd = call("PolynomialGCD", vec![poly, derivative]);
+  matches!(
+    crate::evaluator::evaluate_expr_to_expr(&call(
+      "Exponent",
+      vec![gcd, id_expr(x)]
+    )),
+    Ok(Expr::Integer(0))
+  )
+}
+
+/// Whether every machine root of the integer polynomial `coeffs` is
+/// accurate: the roots are pairwise distinct (the polynomials here are
+/// square-free) and the Newton correction `p(z)/p'(z)`, evaluated with the
+/// exact coefficients in extended precision, is below 1e-12 relative at
+/// each. A cheap screen before the arbitrary-precision root finder.
+fn machine_roots_are_accurate(
+  coeffs: &[num_bigint::BigInt],
+  machine: &[(f64, f64)],
+) -> bool {
+  use astro_float::{BigFloat, RoundingMode};
+  let n = coeffs.len() - 1;
+  if machine.len() != n {
+    return false;
+  }
+  let scale = |z: (f64, f64)| 1.0 + z.0.hypot(z.1);
+  for (i, a) in machine.iter().enumerate() {
+    if !a.0.is_finite() || !a.1.is_finite() {
+      return false;
+    }
+    for b in &machine[..i] {
+      if (a.0 - b.0).hypot(a.1 - b.1) <= 1e-8 * scale(*a) {
+        return false;
+      }
+    }
+  }
+  let rm = RoundingMode::ToEven;
+  let max_bits = coeffs
+    .iter()
+    .map(num_bigint::BigInt::bits)
+    .max()
+    .unwrap_or(1) as usize;
+  let bits = 128 + max_bits + 4 * n;
+  let cf: Vec<BigFloat> = coeffs
+    .iter()
+    .map(|c| bigint_to_bigfloat(c, bits, rm))
+    .collect();
+  let zero = || BigFloat::from_i32(0, bits);
+  machine.iter().all(|&(zr, zi)| {
+    let z = (bigfloat_from_f64(zr, bits), bigfloat_from_f64(zi, bits));
+    let mul = |a: &(BigFloat, BigFloat), b: &(BigFloat, BigFloat)| {
+      (
+        a.0
+          .mul(&b.0, bits, rm)
+          .sub(&a.1.mul(&b.1, bits, rm), bits, rm),
+        a.0
+          .mul(&b.1, bits, rm)
+          .add(&a.1.mul(&b.0, bits, rm), bits, rm),
+      )
+    };
+    let mut p = (cf[n].clone(), zero());
+    let mut dp = (zero(), zero());
+    for c in cf[..n].iter().rev() {
+      let t = mul(&dp, &z);
+      dp = (t.0.add(&p.0, bits, rm), t.1.add(&p.1, bits, rm));
+      let t = mul(&p, &z);
+      p = (t.0.add(c, bits, rm), t.1);
+    }
+    let to = |x: &BigFloat| bigfloat_to_f64_approx(x).unwrap_or(f64::NAN);
+    // |p| / |p'| through the larger part, to stay in range.
+    let mag = |c: &(BigFloat, BigFloat)| {
+      let (re, im) = (c.0.abs(), c.1.abs());
+      if re.cmp(&im).is_some_and(|o| o >= 0) {
+        re
+      } else {
+        im
+      }
+    };
+    let pm = mag(&p);
+    let dm = mag(&dp);
+    if pm.is_zero() {
+      return true;
+    }
+    if dm.is_zero() {
+      return false;
+    }
+    let ratio = to(&pm.div(&dm, bits, rm));
+    ratio.is_finite() && ratio * 2.0 <= 1e-12 * scale((zr, zi))
+  })
+}
+
+/// All roots of the integer polynomial `coeffs` (index = degree, nonzero
+/// leading and constant coefficients, square-free) to machine precision.
+///
+/// Machine arithmetic cannot do this for an ill-conditioned polynomial: the
+/// rounded coefficients of `Product[x - k, {k, 1, 20}]` already move its
+/// larger roots off the real axis. Aberth's iteration therefore runs in
+/// `astro_float` arithmetic, at a precision that grows with the degree and
+/// the coefficient size, and the converged roots are rounded to doubles; a
+/// real polynomial's real roots come out with a vanishing imaginary part
+/// and are made exactly real, the others in conjugate pairs. `None` when
+/// the iteration does not converge.
+pub(crate) fn exact_polynomial_roots(
+  coeffs: &[num_bigint::BigInt],
+) -> Option<Vec<(f64, f64)>> {
+  use astro_float::{BigFloat, RoundingMode};
+  use num_traits::{Signed, ToPrimitive, Zero};
+  let n = coeffs.len().checked_sub(1)?;
+  if n == 0 || coeffs[n].is_zero() || coeffs[0].is_zero() {
+    return None;
+  }
+  let rm = RoundingMode::ToEven;
+  let max_bits = coeffs
+    .iter()
+    .map(num_bigint::BigInt::bits)
+    .max()
+    .unwrap_or(1) as usize;
+  let bits = (128 + 8 * n + 2 * max_bits).min(8192);
+  let cf: Vec<BigFloat> = coeffs
+    .iter()
+    .map(|c| bigint_to_bigfloat(c, bits, rm))
+    .collect();
+  type C = (BigFloat, BigFloat);
+  let add = |a: &C, b: &C| (a.0.add(&b.0, bits, rm), a.1.add(&b.1, bits, rm));
+  let sub = |a: &C, b: &C| (a.0.sub(&b.0, bits, rm), a.1.sub(&b.1, bits, rm));
+  let mul = |a: &C, b: &C| {
+    (
+      a.0
+        .mul(&b.0, bits, rm)
+        .sub(&a.1.mul(&b.1, bits, rm), bits, rm),
+      a.0
+        .mul(&b.1, bits, rm)
+        .add(&a.1.mul(&b.0, bits, rm), bits, rm),
+    )
+  };
+  let div = |a: &C, b: &C| -> Option<C> {
+    let d = b
+      .0
+      .mul(&b.0, bits, rm)
+      .add(&b.1.mul(&b.1, bits, rm), bits, rm);
+    if d.is_zero() {
+      return None;
+    }
+    let num = mul(a, &(b.0.clone(), b.1.neg()));
+    Some((num.0.div(&d, bits, rm), num.1.div(&d, bits, rm)))
+  };
+  let zero = || BigFloat::from_i32(0, bits);
+  let one: C = (BigFloat::from_i32(1, bits), zero());
+  let abs_f64 = |a: &C| {
+    let re = bigfloat_to_f64_approx(&a.0).unwrap_or(f64::INFINITY);
+    let im = bigfloat_to_f64_approx(&a.1).unwrap_or(f64::INFINITY);
+    re.hypot(im)
+  };
+  // Initial guesses on a circle of the Cauchy radius, off the real axis.
+  let lead = coeffs[n].abs().to_f64()?;
+  let radius = 1.0
+    + coeffs[..n]
+      .iter()
+      .filter_map(|c| c.abs().to_f64())
+      .map(|c| c / lead)
+      .fold(0.0f64, f64::max);
+  if !radius.is_finite() {
+    return None;
+  }
+  let mut z: Vec<C> = (0..n)
+    .map(|k| {
+      let angle =
+        2.0 * std::f64::consts::PI * k as f64 / n as f64 + 0.4 / n as f64;
+      (
+        bigfloat_from_f64(radius * angle.cos(), bits),
+        bigfloat_from_f64(radius * angle.sin(), bits),
+      )
+    })
+    .collect();
+  let tolerance = 2f64.powi(-((bits / 2) as i32).min(1000));
+  for _ in 0..(200 + 20 * n) {
+    let mut max_step: f64 = 0.0;
+    for k in 0..n {
+      // p(z) and p'(z) by Horner.
+      let mut p: C = (cf[n].clone(), zero());
+      let mut dp: C = (zero(), zero());
+      for c in cf[..n].iter().rev() {
+        dp = add(&mul(&dp, &z[k]), &p);
+        p = mul(&p, &z[k]);
+        p.0 = p.0.add(c, bits, rm);
+      }
+      if p.0.is_zero() && p.1.is_zero() {
+        continue;
+      }
+      let Some(w) = div(&p, &dp) else {
+        continue;
+      };
+      let mut sum: C = (zero(), zero());
+      for (j, zj) in z.iter().enumerate() {
+        if j != k
+          && let Some(r) = div(&one, &sub(&z[k], zj))
+        {
+          sum = add(&sum, &r);
+        }
+      }
+      let Some(step) = div(&w, &sub(&one, &mul(&w, &sum))) else {
+        continue;
+      };
+      let size = abs_f64(&step) / (1.0 + abs_f64(&z[k]));
+      max_step = max_step.max(size);
+      z[k] = sub(&z[k], &step);
+    }
+    if !max_step.is_finite() {
+      return None;
+    }
+    if max_step < tolerance {
+      let real_cut = 2f64.powi(-((bits / 3) as i32).min(1000));
+      let mut roots: Vec<(f64, f64)> = z
+        .iter()
+        .map(|r| {
+          let re = bigfloat_to_f64_approx(&r.0).unwrap_or(f64::NAN);
+          let im = bigfloat_to_f64_approx(&r.1).unwrap_or(f64::NAN);
+          if im.abs() <= real_cut * (1.0 + re.abs()) {
+            (re, 0.0)
+          } else {
+            (re, im)
+          }
+        })
+        .collect();
+      if roots
+        .iter()
+        .any(|(re, im)| !re.is_finite() || !im.is_finite())
+      {
+        return None;
+      }
+      // The conjugate of each non-real root is the root closest to its
+      // mirror image; give the pair exactly mirrored parts.
+      for i in 0..roots.len() {
+        let (re, im) = roots[i];
+        if im <= 0.0 {
+          continue;
+        }
+        if let Some(j) = (0..roots.len())
+          .filter(|&j| j != i && roots[j].1 < 0.0)
+          .min_by(|&a, &b| {
+            let d = |j: usize| (roots[j].0 - re).hypot(roots[j].1 + im);
+            d(a).total_cmp(&d(b))
+          })
+        {
+          roots[j] = (re, -im);
+        }
+      }
+      return Some(roots);
+    }
+  }
+  None
+}
+
 pub(crate) fn aberth_complex_roots(coeffs: &[f64]) -> Vec<(f64, f64)> {
   let n = coeffs.len() - 1;
   if n == 0 {

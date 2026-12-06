@@ -2511,7 +2511,7 @@ pub fn nroots_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         all.clear();
         break;
       };
-      let roots = durand_kerner_roots(&c);
+      let roots = accurate_exact_roots(factor, &var, durand_kerner_roots(&c));
       for _ in 0..*m {
         all.extend(roots.iter().copied());
       }
@@ -2521,7 +2521,14 @@ pub fn nroots_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
   // Durand-Kerner finds all roots simultaneously.
-  let roots = factored.unwrap_or_else(|| durand_kerner_roots(&coeffs));
+  let roots = factored.unwrap_or_else(|| {
+    let machine = durand_kerner_roots(&coeffs);
+    if crate::functions::math_ast::contains_inexact_real(&expanded) {
+      machine
+    } else {
+      accurate_exact_roots(&expanded, &var, machine)
+    }
+  });
 
   // Sort by (Re, Im) ascending.
   let mut roots = roots;
@@ -2549,6 +2556,23 @@ pub fn nroots_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(conds.into_iter().next().unwrap());
   }
   Ok(call("Or", conds))
+}
+
+/// The machine roots `machine` of the exact square-free polynomial `poly`,
+/// made accurate (see `accurate_integer_polynomial_roots`).
+fn accurate_exact_roots(
+  poly: &Expr,
+  var: &str,
+  machine: Vec<(f64, f64)>,
+) -> Vec<(f64, f64)> {
+  match crate::functions::polynomial_ast::extract_poly_coeffs_big(poly, var) {
+    Some(coeffs) => {
+      crate::functions::math_ast::accurate_integer_polynomial_roots(
+        &coeffs, machine,
+      )
+    }
+    None => machine,
+  }
 }
 
 /// The coefficients of a polynomial in `var` as f64 (index = degree), or

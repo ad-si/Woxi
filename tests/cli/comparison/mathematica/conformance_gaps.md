@@ -1317,6 +1317,24 @@ agree to the last digit; the irrational constant sends wolframscript down a
 numeric path whose roots are not symmetric in their last digits and come
 positive first.
 
+### `NSolve` of an ill-conditioned exact polynomial is accurate in Woxi
+
+```sh
+wolframscript -code 'Max[x /. NSolve[Expand[Product[x - k, {k, 1, 16}]] == 0, x]]'
+# 16.000000064447235
+woxi eval 'Max[x /. NSolve[Expand[Product[x - k, {k, 1, 16}]] == 0, x]]'
+# 16.
+```
+
+wolframscript solves an exact univariate polynomial in machine arithmetic,
+which loses up to half the digits of a Wilkinson-type polynomial's roots
+(`10.001339216032882` for the root 10 of `Product[x - k, {k, 1, 20}]`).
+Woxi factors such a polynomial exactly when it can, and otherwise refines
+inaccurate machine roots in arbitrary precision, so its roots agree with
+wolframscript's `NSolve[…, x, 30]` rounded to machine precision rather than
+with its machine-precision `NSolve`. The two agree whenever the machine
+roots are accurate.
+
 ### `NSolve` of a polynomial with a parameter
 
 ```sh

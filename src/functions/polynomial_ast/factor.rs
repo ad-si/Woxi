@@ -1253,11 +1253,15 @@ pub fn find_integer_root(coeffs: &[i128]) -> Option<i128> {
   let c0_divs = integer_divisors(c0.abs());
   let lead_divs = integer_divisors(lead.abs());
 
+  let bound = root_magnitude_bound(coeffs);
   for &p in &c0_divs {
     for &q in &lead_divs {
       // Try root = p/q (only if it's an integer)
       if p % q == 0 {
         let root = p / q;
+        if root as f64 > bound {
+          continue;
+        }
         if evaluate_poly(coeffs, root) == 0 {
           return Some(root);
         }
@@ -1281,10 +1285,35 @@ fn rational_root_search_is_cheap(coeffs: &[i128]) -> bool {
     return true;
   }
   let lead = coeffs[deg];
+  // A root p/q has |p| <= bound * |q| <= bound * |lead|.
+  let p_limit = root_magnitude_bound(coeffs) * lead.abs() as f64;
   integer_divisors(coeffs[0].abs())
-    .len()
+    .iter()
+    .filter(|p| **p as f64 <= p_limit)
+    .count()
     .saturating_mul(integer_divisors(lead.abs()).len())
     <= MAX_CANDIDATES
+}
+
+/// Fujiwara's bound on the magnitude of every root of the polynomial
+/// `coeffs` (index = degree): `2 max(|a_(n-k)/a_n|^(1/k), |a_0/(2 a_n)|^(1/n))`.
+/// Candidate rational roots beyond it need not be tried.
+fn root_magnitude_bound(coeffs: &[i128]) -> f64 {
+  let n = coeffs.len().saturating_sub(1);
+  if n == 0 || coeffs[n] == 0 {
+    return f64::INFINITY;
+  }
+  let lead = coeffs[n].abs() as f64;
+  let mut m: f64 = 0.0;
+  for k in 1..=n {
+    let mut ratio = coeffs[n - k].abs() as f64 / lead;
+    if k == n {
+      ratio /= 2.0;
+    }
+    m = m.max(ratio.powf(1.0 / k as f64));
+  }
+  // A little slack for the rounding of the powers.
+  2.0 * m * (1.0 + 1e-9) + 1e-9
 }
 
 /// q^deg * poly(p/q) = Σ coeffs[i] * p^i * q^(deg-i). This is 0 exactly when
@@ -1311,12 +1340,13 @@ fn find_rational_root(coeffs: &[i128]) -> Option<(i128, i128)> {
   if c0 == 0 || lead == 0 {
     return None;
   }
+  let bound = root_magnitude_bound(coeffs);
   for &q in &integer_divisors(lead.abs()) {
     if q <= 1 {
       continue; // q == 1 would be an integer root
     }
     for &p in &integer_divisors(c0.abs()) {
-      if gcd_i128(p, q) != 1 {
+      if gcd_i128(p, q) != 1 || p as f64 > bound * q as f64 {
         continue;
       }
       for pn in [p, -p] {
