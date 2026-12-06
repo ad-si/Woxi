@@ -23087,6 +23087,47 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
         return value;
       }
     }
+    // A tail that decays like a power of `x` below 3 is integrated past
+    // `|x| = 1` in `u = Log[|x|]` (see slowly_decaying_tail_integral); the
+    // tangent mapping below stops near 10^10, short of a sizable part of it.
+    // A range infinite at both ends takes this way when both tails do.
+    if oscillation.is_none()
+      && (a_inf || b_inf)
+      && let Some(value) = (|| {
+        // ∫ over |x| ≥ c towards the end in direction `sign`.
+        let tail = |sign: f64, c: f64| -> Option<f64> {
+          if !tail_decays_slowly(&eval_at, sign) {
+            return None;
+          }
+          if sign > 0.0 {
+            return slowly_decaying_tail_integral(integrand, &var_name, c);
+          }
+          let minus_x = call(
+            "Times",
+            vec![Expr::Integer(-1), Expr::Identifier(var_name.clone())],
+          );
+          let mirrored =
+            crate::syntax::substitute_variable(integrand, &var_name, &minus_x);
+          slowly_decaying_tail_integral(&mirrored, &var_name, c)
+        };
+        if a_inf && b_inf {
+          return Some(
+            tail(1.0, 1.0)? + tail(-1.0, 1.0)? + integrate_finite(-1.0, 1.0)?,
+          );
+        }
+        let (sign, end) = if b_inf { (1.0, a) } else { (-1.0, -b) };
+        let c = end.max(1.0);
+        let far = tail(sign, c)?;
+        let near = match (end < c, b_inf) {
+          (false, _) => 0.0,
+          (true, true) => integrate_finite(a, c)?,
+          (true, false) => integrate_finite(-c, b)?,
+        };
+        Some(near + far)
+      })()
+    {
+      return Some(value);
+    }
     let half_pi = std::f64::consts::FRAC_PI_2;
     let eps = 1e-10;
     // Integrate a mapped integrand `g` over [lo, hi]. Adaptive
@@ -23229,6 +23270,166 @@ fn tail_diverges(eval_at: &dyn Fn(f64) -> Option<f64>, sign: f64) -> bool {
     let decay = -(w[1].abs() / w[0].abs()).log10();
     decay <= 1.0 + 1e-3
   })
+}
+
+/// Whether the integrand decays towards the infinite end in direction
+/// `sign` like a power of `x` between 1 and 3 (`x^-1.1`, `1/(x Log[x]^2)`,
+/// `1/x^2`), keeping one sign. Such a tail holds a part of the integral
+/// (a twentieth of `∫_3^∞ 1/(x Log[x]^2)`, `10^-10` of `∫_1^∞ 1/x^2`)
+/// beyond the range a machine-number mapping samples.
+pub(crate) fn tail_decays_slowly(
+  eval_at: &dyn Fn(f64) -> Option<f64>,
+  sign: f64,
+) -> bool {
+  let xs = [1e6, 1e7, 1e8, 1e9];
+  let Some(values) = xs
+    .iter()
+    .map(|x| eval_at(sign * x).filter(|v| v.is_finite() && *v != 0.0))
+    .collect::<Option<Vec<f64>>>()
+  else {
+    return false;
+  };
+  if values.iter().any(|v| v.signum() != values[0].signum()) {
+    return false;
+  }
+  values.windows(2).all(|w| {
+    let decay = -(w[1].abs() / w[0].abs()).log10();
+    decay > 1.0 + 1e-3 && decay < 2.95
+  })
+}
+
+/// `∫_c^∞ g(u) du` by exp-sinh (double-exponential) quadrature, with
+/// `u = c + exp(π/2 sinh t)`: the transformed integrand decays
+/// double-exponentially for an algebraically or exponentially decaying `g`.
+/// The trapezoidal step is halved until two estimates agree. `None` when
+/// `g` is not a finite number at a needed point or the estimates do not
+/// settle.
+pub(crate) fn exp_sinh_integral(
+  g: &dyn Fn(f64) -> Option<f64>,
+  c: f64,
+) -> Option<f64> {
+  use std::f64::consts::FRAC_PI_2;
+  // The weighted integrand at `t`; `None` past the machine range of `u`,
+  // where the terms have long become negligible.
+  let term = |t: f64| -> Option<Option<f64>> {
+    let e = (FRAC_PI_2 * t.sinh()).exp();
+    let u = c + e;
+    if !u.is_finite() {
+      return Some(None);
+    }
+    let v = g(u)?;
+    if !v.is_finite() {
+      return None;
+    }
+    Some(Some(v * e * FRAC_PI_2 * t.cosh()))
+  };
+  // The sum of the terms at `t = (k + offset) h` for k = 0, 1, … in the
+  // direction `dir`, until they stay negligible.
+  let sweep = |h: f64, offset: f64, dir: f64, scale: f64| -> Option<f64> {
+    let mut sum = 0.0;
+    let mut quiet = 0;
+    for k in 0..4000 {
+      let t = dir * (k as f64 + offset) * h;
+      // Far out, where the terms are already negligible, `g` may no longer
+      // be computable (an overflowing `E^u` in it); that ends the sweep.
+      let Some(v) = (match term(t) {
+        Some(v) => v,
+        None if quiet > 0 => break,
+        None => return None,
+      }) else {
+        break;
+      };
+      sum += v;
+      if v.abs() <= 1e-18 * (scale.max(sum.abs())).max(1e-300) {
+        quiet += 1;
+        if quiet >= 3 {
+          break;
+        }
+      } else {
+        quiet = 0;
+      }
+    }
+    Some(sum)
+  };
+  let mut h = 1.0;
+  let center = term(0.0)?.unwrap_or(0.0);
+  let mut sum = center + sweep(h, 1.0, 1.0, 0.0)? + sweep(h, 1.0, -1.0, 0.0)?;
+  let mut estimate = h * sum;
+  for _ in 0..8 {
+    let scale = sum.abs();
+    let odd = sweep(h, 0.5, 1.0, scale)? + sweep(h, 0.5, -1.0, scale)?;
+    sum += odd;
+    h /= 2.0;
+    let refined = h * sum;
+    if (refined - estimate).abs() <= 1e-10 * refined.abs() {
+      return Some(refined);
+    }
+    estimate = refined;
+  }
+  None
+}
+
+/// `∫_c^∞ f dx` for `c > 0` and an `f` of `var` whose tail decays slowly:
+/// with `x = E^u` the integrand becomes `f(E^u) E^u`, which after
+/// `PowerExpand` no longer leaves the machine range far out
+/// (`1/(x Log[x]^2)` becomes `1/u^2`, `x^-1.1` becomes `E^(-0.1 u)`), and
+/// that is integrated over `u ≥ Log[c]` by exp-sinh quadrature. `None` when
+/// the transformed integrand cannot be evaluated or disagrees with `f`.
+pub(crate) fn slowly_decaying_tail_integral(
+  f: &Expr,
+  var: &str,
+  c: f64,
+) -> Option<f64> {
+  if c <= 0.0 {
+    return None;
+  }
+  let u = Expr::Identifier(var.to_string());
+  let exp_u = call("Power", vec![Expr::Constant("E".to_string()), u.clone()]);
+  let transformed = crate::quietly(|| {
+    crate::evaluator::evaluate_expr_to_expr(&call1(
+      "PowerExpand",
+      call(
+        "Times",
+        vec![crate::syntax::substitute_variable(f, var, &exp_u), exp_u],
+      ),
+    ))
+  })
+  .ok()?;
+  let compiled = crate::functions::polynomial_ast::solve::compile_numeric(
+    &transformed,
+    &[var.to_string()],
+  );
+  let value_of = |e: &Expr, x: f64| -> Option<f64> {
+    let substituted =
+      crate::syntax::substitute_variable(e, var, &Expr::Real(x));
+    crate::quietly(|| {
+      let v = crate::evaluator::evaluate_expr_to_expr(&call1("N", substituted))
+        .ok()?;
+      crate::functions::math_ast::try_eval_to_f64(&v)
+    })
+  };
+  let g = |x: f64| -> Option<f64> {
+    if let Some(node) = &compiled {
+      let v = node.eval(&[x]);
+      if v.is_finite() {
+        return Some(v);
+      }
+    }
+    value_of(&transformed, x).filter(|v| v.is_finite())
+  };
+  // PowerExpand is exact for x = E^u > 0; still, check the transformed
+  // integrand against the original at a couple of points.
+  let lo = c.ln();
+  for du in [0.5, 3.0] {
+    let x = (lo + du).exp();
+    let (Some(expected), Some(got)) = (value_of(f, x), g(lo + du)) else {
+      return None;
+    };
+    if (expected * x - got).abs() > 1e-8 * got.abs().max(1e-300) {
+      return None;
+    }
+  }
+  exp_sinh_integral(&g, lo)
 }
 
 /// A machine real as a message shows it: rounded to six significant digits,

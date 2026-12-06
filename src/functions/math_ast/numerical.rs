@@ -6980,7 +6980,6 @@ fn nsum_euler_maclaurin(f: &Expr, var: &str, min: i64) -> Option<(f64, f64)> {
     sum.0 += re;
     sum.1 += im;
   }
-  let at_n = Expr::Integer(n as i128);
   // ∫_N^∞ f(x) dx with x = N e^u: the integrand f(N e^u) N e^u decays
   // exponentially in u and oscillates at most at a fixed rate, so
   // unit-width Gauss–Legendre panels integrate it to machine precision.
@@ -7019,9 +7018,23 @@ fn nsum_euler_maclaurin(f: &Expr, var: &str, min: i64) -> Option<(f64, f64)> {
     }
   }
   let (ire, iim) = integral;
+  let (cre, cim) = euler_maclaurin_end_corrections(f, var, n)?;
+  sum.0 += ire + cre;
+  sum.1 += iim + cim;
+  Some(sum)
+}
+
+/// The end terms of the Euler–Maclaurin formula at `N` for `Σ_{k≥N} f(k)`
+/// beyond `∫_N^∞ f`: `f(N)/2 - Σ B_2j/(2j)! f^(2j-1)(N)` for j = 1, 2, 3, as
+/// a complex number.
+fn euler_maclaurin_end_corrections(
+  f: &Expr,
+  var: &str,
+  n: i64,
+) -> Option<(f64, f64)> {
+  let at_n = Expr::Integer(n as i128);
   let (fre, fim) = complex_value_at(f, var, &at_n)?;
-  sum.0 += ire + fre / 2.0;
-  sum.1 += iim + fim / 2.0;
+  let mut sum = (fre / 2.0, fim / 2.0);
   // B_2/2!, B_4/4!, B_6/6!: the corrections subtract these times the odd
   // derivatives at N.
   const COEFFS: [f64; 3] = [1.0 / 12.0, -1.0 / 720.0, 1.0 / 30240.0];
@@ -7041,6 +7054,36 @@ fn nsum_euler_maclaurin(f: &Expr, var: &str, min: i64) -> Option<(f64, f64)> {
     sum.1 -= c * dim;
   }
   Some(sum)
+}
+
+/// `Σ_{k≥min} f(k)` for real terms whose tail decays like a power of `k`
+/// between 1 and 2 (`1/k^1.1`, `1/(k Log[k]^2)`), where extrapolating the
+/// partial sums in `1/k` fails: the first terms are added directly and the
+/// rest by the Euler–Maclaurin formula, its integral taken in `Log[k]`.
+/// `None` for any other summand.
+fn nsum_slowly_decaying(f: &Expr, var: &str, min: i64) -> Option<f64> {
+  let real_at = |x: f64| -> Option<f64> {
+    let (re, im) = complex_value_at(f, var, &Expr::Real(x))?;
+    (im == 0.0).then_some(re)
+  };
+  if !crate::functions::calculus_ast::tail_decays_slowly(&real_at, 1.0) {
+    return None;
+  }
+  const DIRECT: i64 = 40;
+  let n = min.max(1) + DIRECT;
+  let mut sum = 0.0;
+  for k in min..n {
+    let (re, im) = complex_value_at(f, var, &Expr::Integer(k as i128))?;
+    if im != 0.0 {
+      return None;
+    }
+    sum += re;
+  }
+  let integral = crate::functions::calculus_ast::slowly_decaying_tail_integral(
+    f, var, n as f64,
+  )?;
+  let (corrections, _) = euler_maclaurin_end_corrections(f, var, n)?;
+  Some(sum + integral + corrections)
 }
 
 /// NSum[expr, {i, min, max}] - Numerical summation
@@ -7257,6 +7300,12 @@ pub fn nsum_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     try_eval_to_f64(&val)
   };
 
+  if is_infinite
+    && inner_ranges.is_empty()
+    && let Some(sum) = nsum_slowly_decaying(body, &var_name, min_val)
+  {
+    return Ok(Expr::Real(sum));
+  }
   if is_infinite {
     // Numerical infinite sum using polynomial extrapolation in 1/n
     // 1. Compute partial sums at several checkpoint values of n

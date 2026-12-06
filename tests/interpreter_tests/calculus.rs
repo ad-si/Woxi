@@ -32444,3 +32444,89 @@ mod nintegrate_box_cubature {
     );
   }
 }
+
+// Convergent integrals and sums whose terms decay like a power between 1
+// and 2 keep much of their value far out; they are integrated in Log[x]
+// (and summed by Euler–Maclaurin) instead of being cut off near 10^10.
+mod slowly_decaying_tails {
+  use super::nintegrate::assert_quiet_approx;
+
+  #[test]
+  fn nintegrate_power_tails() {
+    assert_quiet_approx("NIntegrate[1/x^1.1, {x, 1, Infinity}]", 10.0, 1e-9);
+    assert_quiet_approx(
+      "NIntegrate[1/(1 + x)^1.5, {x, 0, Infinity}]",
+      2.0,
+      1e-10,
+    );
+    assert_quiet_approx(
+      "NIntegrate[x/(1 + x^2)^1.2, {x, 0, Infinity}]",
+      2.5,
+      1e-10,
+    );
+    // A tail towards -Infinity.
+    assert_quiet_approx(
+      "NIntegrate[1/(1 + x^2)^0.75, {x, -Infinity, 0}]",
+      2.6220575542921198,
+      1e-10,
+    );
+    // Both ends, and a 1/x^2 tail, which the cut-off mapping missed by
+    // 10^-10 of the value.
+    assert_quiet_approx(
+      "NIntegrate[1/(1 + x^2)^0.75, {x, -Infinity, Infinity}]",
+      5.2441151085842396,
+      1e-10,
+    );
+    assert_quiet_approx(
+      "NIntegrate[1/(1 + x^2), {x, -Infinity, Infinity}]",
+      std::f64::consts::PI,
+      1e-13,
+    );
+    assert_quiet_approx("NIntegrate[1/x^2, {x, 1, Infinity}]", 1.0, 1e-14);
+  }
+
+  #[test]
+  fn nintegrate_logarithmic_tails() {
+    // 1/Log[3] and 1/(2 Log[3]^2)
+    assert_quiet_approx(
+      "NIntegrate[1/(x Log[x]^2), {x, 3, Infinity}]",
+      0.9102392266268373,
+      1e-10,
+    );
+    assert_quiet_approx(
+      "NIntegrate[1/(x Log[x]^3), {x, 3, Infinity}]",
+      0.41426772484511114,
+      1e-10,
+    );
+    assert_quiet_approx(
+      "NIntegrate[1/(x Log[-x]^2), {x, -Infinity, -3}]",
+      -0.9102392266268373,
+      1e-10,
+    );
+  }
+
+  #[test]
+  fn nsum_slowly_decaying_terms() {
+    // Zeta[1.5] and Zeta[1.1]
+    assert_quiet_approx(
+      "NSum[1/n^1.5, {n, 1, Infinity}]",
+      2.6123753486854883,
+      1e-10,
+    );
+    assert_quiet_approx(
+      "NSum[1/n^1.1, {n, 1, Infinity}]",
+      10.584448464950810,
+      1e-9,
+    );
+    assert_quiet_approx(
+      "NSum[1/(n Log[n]^2), {n, 2, Infinity}]",
+      2.10974280123689,
+      1e-10,
+    );
+    assert_quiet_approx(
+      "NSum[1/n^2, {n, 1, Infinity}]",
+      1.6449340668482264,
+      1e-10,
+    );
+  }
+}

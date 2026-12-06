@@ -2166,8 +2166,16 @@ against the exact value with a tolerance, not against WL. Specific gaps:
   `NIntegrate::slwcon` before it (`NIntegrate[x, {x, 0, Infinity}]`,
   `NIntegrate[1/x, {x, -1, 2}]`), but not always (`NIntegrate[1/x, {x, 0,
   1}]`): it depends on how its own error estimates evolve. Woxi's infinite
-  tails are also cut off near `10^10`, so `NIntegrate[x, {x, 0, Infinity}]`
-  estimates `5.*^19` where WL reports `4.28*^55894`. **Not reproducible.**
+  tails are also cut off near `10^10` (except tails decaying like a power
+  of `x` between 1 and 3, which are integrated in `Log[x]`), so
+  `NIntegrate[x, {x, 0, Infinity}]` estimates `5.*^19` where WL reports
+  `4.28*^55894`. **Not reproducible.**
+- Slowly decaying convergent tails are more accurate in Woxi than in WL:
+  `NIntegrate[1/(x Log[x]^2), {x, 3, Infinity}]` is `0.9102392266268374`
+  (`1/Log[3]` is `0.91023922662683739`) where WL gives
+  `0.9102392266048034`, and `NSum[1/n^1.1, {n, 1, Infinity}]` is
+  `10.584448464950803` (`Zeta[1.1]` is `10.58444846495080095`) where WL
+  gives `10.584448464728068`.
 - `NProduct` on a slowly convergent infinite product is ~2e-6 off where WL is
   ~3e-11 (`NProduct[1 + 1/n^2, {n, 1, Infinity}]` → 3.676076175562187 against
   3.6760779100585657). Finite products are exact. `NSum` is *more* accurate
