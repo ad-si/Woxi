@@ -144,7 +144,7 @@ mod solids {
     let (y0, y1) = all
       .iter()
       .fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p.1), b.max(p.1)));
-    let (cx, cy, r) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0, (x1 - x0) / 2.0);
+    let (cx, cy, r) = (x0.midpoint(x1), y0.midpoint(y1), (x1 - x0) / 2.0);
     let inside = |(x, y): (f64, f64), poly: &[(f64, f64)]| {
       let mut c = false;
       for i in 0..poly.len() {
@@ -164,8 +164,7 @@ mod solids {
       facets
         .iter()
         .find(|(pts, id)| !id.is_empty() && inside(at, pts))
-        .map(|(_, id)| paints[id])
-        .unwrap_or_else(|| panic!("no facet at {at:?}"))
+        .map_or_else(|| panic!("no facet at {at:?}"), |(_, id)| paints[id])
     };
     let (rim, band) = (paint_at(0.97), paint_at(0.88));
     assert!(
