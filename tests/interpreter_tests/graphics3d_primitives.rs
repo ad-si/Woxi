@@ -1480,6 +1480,39 @@ mod framing {
 mod plot_range_clipping {
   use super::*;
 
+  /// A `Plot3D` cut off by its vertical `PlotRange` keeps its clipping
+  /// caps when shown together with other 3D graphics: the surface is cut
+  /// at the range and the parts beyond lie flat on its ends in the
+  /// `ClippingStyle` (light gray by default), as in the standalone plot.
+  /// The symbolic form used to clamp the samples to the range instead,
+  /// so `Show` drew the cut parts as flat terraces colored like the
+  /// surface, with a jagged rim along the sampling grid.
+  #[test]
+  fn shown_surface_keeps_its_clipping_caps() {
+    let shown = |options: &str| {
+      svg(&format!(
+        "Show[Plot3D[x^3 - 3 x y^2, {{x, -2, 2}}, {{y, -2, 2}}, \
+         PlotRange -> {{-2, 2}}, ColorFunction -> \"BlueGreenYellow\"{options}], \
+         Graphics3D[{{Red, Polygon[{{{{-2, 0, -2}}, {{2, 0, -2}}, {{2, 0, 2}}}}]}}]]"
+      ))
+    };
+    let gray = "204,204,204".to_string();
+    assert!(fills(&shown("")).contains(&gray));
+    assert!(!fills(&shown(", ClippingStyle -> None")).contains(&gray));
+    // The cut parts become caps, not surface colored by `ColorFunction`:
+    // without them fewer polygons are drawn.
+    assert!(
+      polygon_count(&shown(""))
+        > polygon_count(&shown(", ClippingStyle -> None"))
+    );
+    let blue = svg(
+      "Show[Plot3D[x^3 - 3 x y^2, {x, -2, 2}, {y, -2, 2}, \
+       PlotRange -> {-2, 2}, ClippingStyle -> Blue], \
+       Graphics3D[Sphere[{0, 0, 0}, 0.1]]]",
+    );
+    assert!(!fills(&blue).contains(&gray));
+  }
+
   /// A label is cut off by the box the scene displays, which is the plot
   /// range widened by its padding: `Show` inheriting the padded automatic
   /// range of a `ParametricPlot3D` keeps a label set just off the surface,

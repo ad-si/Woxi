@@ -3165,6 +3165,53 @@ fn clip_polygon_at_height(
   out
 }
 
+/// The symbolic counterpart of how the rendered surface is cut off at its
+/// vertical range: the part of the surface polygon `piece` within
+/// `cut_lo..=cut_hi` becomes a `Polygon` in `kept`, and (unless the caps
+/// are `open`) the parts past either end, flattened onto that end, become
+/// `Polygon`s in `caps`. Their corners are appended to `points`, the
+/// points of the enclosing `GraphicsComplex`.
+fn clip_piece_to_range(
+  piece: &[[f64; 3]],
+  (cut_lo, cut_hi): (f64, f64),
+  open: bool,
+  points: &mut Vec<Expr>,
+  kept: &mut Vec<Expr>,
+  caps: &mut Vec<Expr>,
+) {
+  let mut polygon = |poly: &[[f64; 3]], z: Option<f64>| -> Option<Expr> {
+    if poly.len() < 3 {
+      return None;
+    }
+    let indices: Vec<Expr> = poly
+      .iter()
+      .map(|p| {
+        let pz = z.unwrap_or(p[2]);
+        points.push(Expr::List(
+          vec![Expr::Real(p[0]), Expr::Real(p[1]), Expr::Real(pz)].into(),
+        ));
+        Expr::Integer(points.len() as i128)
+      })
+      .collect();
+    Some(call1("Polygon", Expr::List(indices.into())))
+  };
+  let inside = clip_polygon_at_height(
+    &clip_polygon_at_height(piece, cut_hi, true),
+    cut_lo,
+    false,
+  );
+  kept.extend(polygon(&inside, None));
+  if open {
+    return;
+  }
+  for (face, below) in [(cut_hi, false), (cut_lo, true)] {
+    if face.is_finite() {
+      let beyond = clip_polygon_at_height(piece, face, below);
+      caps.extend(polygon(&beyond, Some(face)));
+    }
+  }
+}
+
 /// The triangles fanned out from the first corner of a convex polygon.
 fn fan_triangles(poly: &[[f64; 3]]) -> Vec<[[f64; 3]; 3]> {
   (1..poly.len().saturating_sub(1))
@@ -3687,6 +3734,9 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut z_clip: Option<(f64, f64)> = None;
   // `ClippingStyle`: how the parts cut off by the vertical range are drawn.
   let mut clipping_cap = ClippingCap::Gray;
+  // The `ClippingStyle` value itself, which the symbolic form styles the
+  // caps with (`None` while it is `Automatic`).
+  let mut clipping_style_expr: Option<Expr> = None;
   // `PlotRange -> {{x0, x1}, {y0, y1}, {z0, z1}}` fixes the horizontal
   // range too, which is then not padded.
   let mut xy_range_explicit = false;
@@ -3843,6 +3893,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         Expr::Identifier(name) if name == "ClippingStyle" => {
           let value = evaluate_expr_to_expr(replacement)
             .unwrap_or_else(|_| (**replacement).clone());
+          clipping_style_expr = Some(value.clone());
           clipping_cap = match &value {
             Expr::Identifier(s) if s == "None" => ClippingCap::Open,
             Expr::Identifier(s) if s == "Automatic" => ClippingCap::Gray,
@@ -4183,6 +4234,15 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           color_fn.is_set(),
           &scene,
         ));
+        // A cell reaching past the vertical range is cut off at it, and
+        // the parts beyond lie flat on the range's end in the
+        // `ClippingStyle`, as in the standalone render — clamping its
+        // corners instead would raise the cut parts into flat terraces
+        // colored like the surface, with a jagged rim along the grid.
+        let range = (cut_lo, cut_hi);
+        let in_range = |z: f64| (cut_lo..=cut_hi).contains(&z);
+        let open_caps = matches!(clipping_cap, ClippingCap::Open);
+        let mut caps: Vec<Expr> = Vec::new();
         for i in 0..grid_n {
           for j in 0..grid_n {
             let (Some(a), Some(b), Some(c), Some(d)) = (
@@ -4212,16 +4272,40 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
                 ));
               }
             }
-            quad.push(call1(
-              "Polygon",
-              Expr::List(
-                [a, b, c, d]
-                  .iter()
-                  .map(|&k| Expr::Integer(k as i128 + 1))
-                  .collect::<Vec<_>>()
-                  .into(),
-              ),
-            ));
+            let cell = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)];
+            if cell.iter().all(|&(p, q)| in_range(grid[p][q])) {
+              quad.push(call1(
+                "Polygon",
+                Expr::List(
+                  [a, b, c, d]
+                    .iter()
+                    .map(|&k| Expr::Integer(k as i128 + 1))
+                    .collect::<Vec<_>>()
+                    .into(),
+                ),
+              ));
+            } else {
+              for corners in [
+                [(i, j), (i + 1, j), (i, j + 1)],
+                [(i + 1, j + 1), (i, j + 1), (i + 1, j)],
+              ] {
+                let tri = corners.map(|(p, q)| {
+                  [
+                    x_min + p as f64 * x_step,
+                    y_min + q as f64 * y_step,
+                    grid[p][q],
+                  ]
+                });
+                clip_piece_to_range(
+                  &tri,
+                  range,
+                  open_caps,
+                  &mut point_exprs,
+                  &mut quad,
+                  &mut caps,
+                );
+              }
+            }
             content.push(Expr::List(quad.into()));
           }
         }
@@ -4285,21 +4369,14 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
                   &mut Vec::new(),
                 );
                 for piece in pieces {
-                  let indices: Vec<Expr> = piece
-                    .iter()
-                    .map(|p| {
-                      point_exprs.push(Expr::List(
-                        vec![
-                          Expr::Real(p[0]),
-                          Expr::Real(p[1]),
-                          Expr::Real(p[2].clamp(z_lo, z_hi)),
-                        ]
-                        .into(),
-                      ));
-                      Expr::Integer(point_exprs.len() as i128)
-                    })
-                    .collect();
-                  clipped.push(call1("Polygon", Expr::List(indices.into())));
+                  clip_piece_to_range(
+                    &piece,
+                    range,
+                    open_caps,
+                    &mut point_exprs,
+                    &mut clipped,
+                    &mut caps,
+                  );
                 }
               }
             }
@@ -4307,6 +4384,22 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           if !clipped.is_empty() {
             content.push(Expr::List(clipped.into()));
           }
+        }
+        // The caps: by default a flat, unlit light gray (a black face
+        // glowing in it), else in the `ClippingStyle` given.
+        if !caps.is_empty() {
+          let mut cap_list = match &clipping_style_expr {
+            Some(style) if matches!(clipping_cap, ClippingCap::Styled(_)) => {
+              vec![style.clone()]
+            }
+            _ => vec![
+              call1("Glow", call1("GrayLevel", Expr::Real(0.8))),
+              call1("GrayLevel", Expr::Integer(0)),
+              call1("Specularity", call1("GrayLevel", Expr::Integer(0))),
+            ],
+          };
+          cap_list.extend(caps);
+          content.push(Expr::List(cap_list.into()));
         }
         // The mesh, at the spacing the standalone render rules it with.
         // Explicit mesh levels are added as their contours further down.
