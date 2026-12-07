@@ -100,6 +100,15 @@ jobs:
     # snippets each night (FUZZ_SAMPLE_SEED defaults to the date).
     - name: Seed corpora from the test suite
       run: make fuzz-corpus
+    # Seeding builds woxi twice (dev and release) into target/; the ASan
+    # fuzz build then needs ~9 GB more in fuzz/target/. With both on disk
+    # the runner ran out of space and shut down mid-build, every night
+    # from 2026-11-01. The fuzz targets do not use target/.
+    - name: Free the seeding builds' disk space
+      run: |
+        df -h /
+        rm -rf target
+        df -h /
     # The prebuilt cargo-fuzz binary is a static musl build and defaults to
     # its own compile-time triple (x86_64-unknown-linux-musl), which cannot
     # link ASan ("sanitizer is incompatible with statically linked libc").
