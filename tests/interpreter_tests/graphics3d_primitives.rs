@@ -82,6 +82,98 @@ mod solids {
     );
   }
 
+  /// The far half of a see-through sphere is lit on its inner side right
+  /// out to the outline, as its neighboring band is. Regression: under a
+  /// perspective view (here a `PlotRange` larger than the sphere moves the
+  /// eye away), the far half's outermost band came within the facets'
+  /// spread of facing the eye and was lit on its outer side — a dark,
+  /// differently colored ring around the sphere.
+  #[test]
+  fn translucent_sphere_far_rim_matches_its_neighbor_band() {
+    let s = svg(
+      "Graphics3D[{Opacity[0.4], Sphere[]}, Boxed -> False, \
+       PlotRange -> 1.3, ImageSize -> 450]",
+    );
+    let mut paints: std::collections::HashMap<&str, [f64; 3]> =
+      std::collections::HashMap::new();
+    for def in s.split("<linearGradient id=\"").skip(1) {
+      let id = def.split('"').next().unwrap();
+      let def = def.split("</linearGradient>").next().unwrap();
+      let stops: Vec<[f64; 3]> = def
+        .split("stop-color=\"#")
+        .skip(1)
+        .map(|c| {
+          [0, 2, 4]
+            .map(|k| u8::from_str_radix(&c[k..k + 2], 16).unwrap() as f64)
+        })
+        .collect();
+      let n = stops.len() as f64;
+      paints.insert(
+        id,
+        [0, 1, 2].map(|k| stops.iter().map(|c| c[k]).sum::<f64>() / n),
+      );
+    }
+    // The far half is the first of the two translucent layers.
+    let far = s.split("<g opacity=").nth(1).expect("a translucent layer");
+    let far = far.split("</g>").next().unwrap();
+    let facets: Vec<(Vec<(f64, f64)>, &str)> = far
+      .split("<polygon points=\"")
+      .skip(1)
+      .map(|poly| {
+        let points = poly.split('"').next().unwrap();
+        let pts = points
+          .split_whitespace()
+          .map(|p| {
+            let (x, y) = p.split_once(',').unwrap();
+            (x.parse().unwrap(), y.parse().unwrap())
+          })
+          .collect();
+        let id = poly
+          .split("fill=\"url(#")
+          .nth(1)
+          .and_then(|f| f.split(')').next())
+          .unwrap_or("");
+        (pts, id)
+      })
+      .collect();
+    let all: Vec<(f64, f64)> =
+      facets.iter().flat_map(|f| f.0.iter().copied()).collect();
+    let (x0, x1) = all
+      .iter()
+      .fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p.0), b.max(p.0)));
+    let (y0, y1) = all
+      .iter()
+      .fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p.1), b.max(p.1)));
+    let (cx, cy, r) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0, (x1 - x0) / 2.0);
+    let inside = |(x, y): (f64, f64), poly: &[(f64, f64)]| {
+      let mut c = false;
+      for i in 0..poly.len() {
+        let (a, b) = (poly[i], poly[(i + poly.len() - 1) % poly.len()]);
+        if (a.1 > y) != (b.1 > y)
+          && x < (b.0 - a.0) * (y - a.1) / (b.1 - a.1) + a.0
+        {
+          c = !c;
+        }
+      }
+      c
+    };
+    // The color of the far-half facet under a point on the left of the
+    // sphere's horizontal diameter, `frac` of the radius from its center.
+    let paint_at = |frac: f64| {
+      let at = (cx - frac * r, cy + 0.3);
+      facets
+        .iter()
+        .find(|(pts, id)| !id.is_empty() && inside(at, pts))
+        .map(|(_, id)| paints[id])
+        .unwrap_or_else(|| panic!("no facet at {at:?}"))
+    };
+    let (rim, band) = (paint_at(0.97), paint_at(0.88));
+    assert!(
+      (0..3).all(|k| (rim[k] - band[k]).abs() < 64.0),
+      "rim {rim:?} vs neighboring band {band:?}"
+    );
+  }
+
   /// The facets on the silhouette of a cylinder are lit on their outer
   /// side. Under a single light from above, the underside of a lying
   /// cylinder is dark right down to its lower outline. Regression: the
