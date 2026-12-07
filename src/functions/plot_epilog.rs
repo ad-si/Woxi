@@ -1851,6 +1851,17 @@ fn is_text_inset(obj: &Expr) -> bool {
     tf @ Expr::FunctionCall { name, .. } if name == "TraditionalForm" => {
       crate::functions::graphics::is_one_line_traditional_form(tf)
     }
+    // A held formula (`HoldForm[f(x) = 5 + 4 x - x^2]`) is a label in the
+    // plot's text font that takes the color and size of an enclosing
+    // `Style`, as it does in a plain `Graphics` — unless it holds a
+    // picture.
+    Expr::FunctionCall { name, args }
+      if name == "HoldForm" && args.len() == 1 =>
+    {
+      !matches!(&args[0], Expr::Graphics { .. })
+        && !matches!(&args[0], Expr::FunctionCall { name, .. }
+          if matches!(name.as_str(), "Graphics" | "Graphics3D"))
+    }
     // A framed label or a column of labels (a boxed summary of several
     // computed values) is still text, typeset like `Text[Framed[…]]`.
     Expr::FunctionCall { name, args }
