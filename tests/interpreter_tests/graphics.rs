@@ -89837,7 +89837,8 @@ mod face_form_on_boxes_and_round_solids {
       .strip_prefix("rgb(")
       .and_then(|s| s.strip_suffix(')'))
       .unwrap_or_else(|| panic!("not an rgb fill: {fill}"));
-    let c: Vec<u8> = inner.split(',').map(|v| v.parse().unwrap()).collect();
+    let c: Vec<u8> =
+      inner.split(',').map(|v| v.parse::<u8>().unwrap()).collect();
     (c[0], c[1], c[2])
   }
 

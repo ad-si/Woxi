@@ -4928,9 +4928,9 @@ fn hyperbolic_machine_overflow(
   if x.cosh().is_finite() {
     return None;
   }
-  let half_exp = match exp_ast(&[Expr::Real(x.abs())]) {
-    Ok(e @ Expr::BigFloat(..)) => e,
-    _ => return None,
+  let Ok(half_exp @ Expr::BigFloat(..)) = exp_ast(&[Expr::Real(x.abs())])
+  else {
+    return None;
   };
   let sign = if odd && x < 0.0 { -1 } else { 1 };
   Some(crate::evaluator::evaluate_function_call_ast(

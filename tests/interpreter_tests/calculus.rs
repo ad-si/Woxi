@@ -3326,7 +3326,7 @@ mod series {
     )
     .unwrap();
     assert_eq!(r.result, "(y + Sin[x] > 0) + SeriesData[x, 0, {}, 2, 2, 1]");
-    assert!(r.warnings.is_empty());
+    assert_eq!(r.warnings, Vec::<String>::new());
     assert_eq!(
       input_form("(a == b) + SeriesData[x, 0, {}, 2, 2, 1]"),
       "SeriesData[x, 0, {a == b}, 0, 2, 1]"
@@ -32385,7 +32385,7 @@ mod nintegrate_box_cubature {
     assert_rel(
       "NIntegrate[Exp[-(x^2 + y^2 + z^2 + 2 w^2)], {x, -3, 3}, {y, -3, 3}, \
        {z, -3, 3}, {w, -3, 3}]",
-      6.9784016963500765,
+      6.978_401_696_350_076,
       1e-7,
     );
   }
@@ -32474,7 +32474,7 @@ mod slowly_decaying_tails {
     // 10^-10 of the value.
     assert_quiet_approx(
       "NIntegrate[1/(1 + x^2)^0.75, {x, -Infinity, Infinity}]",
-      5.2441151085842396,
+      5.244_115_108_584_239,
       1e-10,
     );
     assert_quiet_approx(
@@ -32510,12 +32510,12 @@ mod slowly_decaying_tails {
     // Zeta[1.5] and Zeta[1.1]
     assert_quiet_approx(
       "NSum[1/n^1.5, {n, 1, Infinity}]",
-      2.6123753486854883,
+      2.612_375_348_685_488,
       1e-10,
     );
     assert_quiet_approx(
       "NSum[1/n^1.1, {n, 1, Infinity}]",
-      10.584448464950810,
+      10.584_448_464_950_81,
       1e-9,
     );
     assert_quiet_approx(
