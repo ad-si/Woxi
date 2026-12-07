@@ -1,5 +1,5 @@
 #!/usr/bin/env wolframscript
-(* Regenerates resources/example_data_meta.tsv.gz, the metadata table behind
+(* Regenerates crates/woxi-data/resources/example_data_meta.tsv.gz, the metadata table behind
    Woxi's generated ExampleData.
 
    Woxi does not bundle Wolfram's example data. It generates stand-in data
@@ -22,7 +22,7 @@
 
      wolframscript -file scripts/example_data_meta.wls /tmp/example_data_meta.tsv \
        [collection ...]
-     gzip -9n < /tmp/example_data_meta.tsv > resources/example_data_meta.tsv.gz
+     gzip -9n < /tmp/example_data_meta.tsv > crates/woxi-data/resources/example_data_meta.tsv.gz
 
    The table goes to the file named first (the kernel prints download
    progress on stdout).

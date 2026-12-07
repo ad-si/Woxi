@@ -21819,10 +21819,7 @@ p \\[LessEqual] \\!\\(\\*SubscriptBox[\\(p\\), \\(0\\)]\\)\"}]}, \
     // mode: the radical was stroked black (`currentColor` unresolved) and
     // anti-aliased glyph pixels were darkened by premultiplied alpha.
     let mut db = resvg::usvg::fontdb::Database::new();
-    db.load_font_data(
-      include_bytes!("../../resources/AtkinsonHyperlegibleMono-Regular.ttf")
-        .to_vec(),
-    );
+    db.load_font_data(woxi_data::ATKINSON_MONO_REGULAR_TTF.to_vec());
     db.set_monospace_family("Atkinson Hyperlegible Mono");
     let fontdb = Arc::new(db);
     let mut editor = blank_editor();
@@ -21860,10 +21857,7 @@ p \\[LessEqual] \\!\\(\\*SubscriptBox[\\(p\\), \\(0\\)]\\)\"}]}, \
     // usvg draws a variable font's default instance; the embedded Mono font
     // must therefore be a static Regular instance, not the ExtraLight default.
     let mut db = resvg::usvg::fontdb::Database::new();
-    db.load_font_data(
-      include_bytes!("../../resources/AtkinsonHyperlegibleMono-Regular.ttf")
-        .to_vec(),
-    );
+    db.load_font_data(woxi_data::ATKINSON_MONO_REGULAR_TTF.to_vec());
     let face = db.faces().next().unwrap();
     assert_eq!(face.weight, resvg::usvg::fontdb::Weight::NORMAL);
     assert!(

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build resources/country_flag_descriptions.tsv.gz, the texts behind
+"""Build crates/woxi-data/resources/country_flag_descriptions.tsv.gz, the texts behind
 CountryData[country, "FlagDescription"].
 
 Sources:
@@ -33,7 +33,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 ENTITIES = ROOT / "scripts" / "country_data_entities.tsv"
-OUT = ROOT / "resources" / "country_flag_descriptions.tsv.gz"
+OUT = ROOT / "crates" / "woxi-data" / "resources" / "country_flag_descriptions.tsv.gz"
 CODES_CSV = (
     "https://raw.githubusercontent.com/datasets/country-codes/"
     "main/data/country-codes.csv"

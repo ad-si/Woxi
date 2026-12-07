@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build resources/protein_data.tsv.gz, the offline table behind ProteinData.
+"""Build crates/woxi-data/resources/protein_data.tsv.gz, the offline table behind ProteinData.
 
 Sources:
   - UniProtKB (https://www.uniprot.org), CC BY 4.0: the reviewed human
@@ -37,7 +37,7 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT = ROOT / "resources" / "protein_data.tsv.gz"
+OUT = ROOT / "crates" / "woxi-data" / "resources" / "protein_data.tsv.gz"
 
 # GO terms whose whole membership (and that of their descendants) is bundled.
 CLASSES = ["GO:0003779"]  # actin binding

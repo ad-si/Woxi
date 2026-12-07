@@ -13996,32 +13996,12 @@ pub fn preferred_serif_family<'a>(
 /// through to `load_system_fonts()`.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn load_embedded_fonts(fontdb: &mut resvg::usvg::fontdb::Database) {
-  fontdb.load_font_data(
-    include_bytes!("../../resources/AtkinsonHyperlegibleMono-Regular.ttf")
-      .to_vec(),
-  );
-  fontdb.load_font_data(
-    include_bytes!("../../resources/AtkinsonHyperlegibleMono-Bold.ttf")
-      .to_vec(),
-  );
-  fontdb.load_font_data(
-    include_bytes!("../../resources/AtkinsonHyperlegibleNext-Bold.ttf")
-      .to_vec(),
-  );
-  fontdb.load_font_data(
-    include_bytes!(
-      "../../resources/AtkinsonHyperlegibleNext-VariableFont_wght.ttf"
-    )
-    .to_vec(),
-  );
-  fontdb.load_font_data(
-    include_bytes!("../../resources/AtkinsonHyperlegibleNext-Italic.ttf")
-      .to_vec(),
-  );
-  fontdb.load_font_data(
-    include_bytes!("../../resources/AtkinsonHyperlegibleNext-BoldItalic.ttf")
-      .to_vec(),
-  );
+  fontdb.load_font_data(woxi_data::ATKINSON_MONO_REGULAR_TTF.to_vec());
+  fontdb.load_font_data(woxi_data::ATKINSON_MONO_BOLD_TTF.to_vec());
+  fontdb.load_font_data(woxi_data::ATKINSON_NEXT_BOLD_TTF.to_vec());
+  fontdb.load_font_data(woxi_data::ATKINSON_NEXT_VARIABLE_TTF.to_vec());
+  fontdb.load_font_data(woxi_data::ATKINSON_NEXT_ITALIC_TTF.to_vec());
+  fontdb.load_font_data(woxi_data::ATKINSON_NEXT_BOLD_ITALIC_TTF.to_vec());
   fontdb.set_monospace_family("Atkinson Hyperlegible Mono");
   fontdb.set_sans_serif_family("Atkinson Hyperlegible Next");
   // Text set in `FontFamily -> "Times"` is measured with Times-like

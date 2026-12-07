@@ -19,17 +19,16 @@ struct City {
 
 /// The verified cities of `city_data.json` first, then every other city of
 /// at least 100 000 people (U.S. towns of at least 500) from GeoNames
-/// (`resources/cities.tsv.gz`, see `scripts/gen_city_data.py`).
+/// (`crates/woxi-data/resources/cities.tsv.gz`, see `scripts/gen_city_data.py`).
 static CITIES: std::sync::LazyLock<Vec<City>> =
   std::sync::LazyLock::new(|| {
-    let mut cities: Vec<City> =
-      serde_json::from_str(include_str!("../../resources/city_data.json"))
-        .expect("bundled city data is valid");
+    let mut cities: Vec<City> = serde_json::from_str(woxi_data::CITY_DATA_JSON)
+      .expect("bundled city data is valid");
     use flate2::read::GzDecoder;
     use std::io::Read;
-    let compressed = include_bytes!("../../resources/cities.tsv.gz");
+    let compressed = woxi_data::CITIES_TSV_GZ;
     let mut text = String::new();
-    GzDecoder::new(&compressed[..])
+    GzDecoder::new(compressed)
       .read_to_string(&mut text)
       .expect("cities.tsv.gz is valid gzip");
     // A verified city keeps its own (Wolfram-checked) identity.

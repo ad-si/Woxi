@@ -16,9 +16,11 @@ Choose the version and update these together:
 
 Refresh `Cargo.lock` and `fuzz/Cargo.lock` with Cargo after changing versions.
 The `distribution_versions_match_the_interpreter` unit test checks the
-public distribution versions together. The parser and reduce crates have
-independent versions; update their dependency requirements in `Cargo.toml`
-if their versions change.
+public distribution versions together. The data, parser and reduce crates
+have independent versions; update their dependency requirements in
+`Cargo.toml` if their versions change. A crate whose files changed since its
+last published version needs a new version (a breaking change, such as a
+removed or renamed public item, bumps the minor version while below 1.0).
 
 Move the unreleased changelog under a dated version heading, keeping an empty
 Unreleased heading for subsequent work. Start the release notes with a short
@@ -41,11 +43,14 @@ failures and retry infrastructure failures before release.
 Review and commit the prepared files on `main`. Publishing is a separate,
 explicit step:
 
-1. Ensure the required versions of `woxi-parser` and `woxi-reduce` are on
-   crates.io. For new versions, dry-run and publish each dependency first,
-   then dry-run and publish `woxi`. Do not republish existing versions.
-   Use `cargo publish --dry-run -p <package>` followed by
+1. Ensure the required versions of `woxi-data`, `woxi-parser` and
+   `woxi-reduce` are on crates.io. For new versions, dry-run and publish
+   each dependency first, then dry-run and publish `woxi`. Do not republish
+   existing versions. Use `cargo publish --dry-run -p <package>` followed by
    `cargo publish -p <package>` after reviewing the package contents.
+   crates.io rejects a `.crate` file over 10 MiB compressed; the dry run
+   prints the size (`Packaged … (… compressed)`). The data tables and fonts
+   are in `woxi-data` to keep `woxi` under it.
 2. Push the release commit and its `v<version>` tag. A version-tag push starts
    the Python wheel builds and PyPI publication. Confirm the Python manifest
    version before pushing: changing the tag alone does not change it.

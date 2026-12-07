@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build resources/country_indicators.tsv.gz, the latest values of the
+"""Build crates/woxi-data/resources/country_indicators.tsv.gz, the latest values of the
 further CountryData statistics (birth rate, life expectancy, poverty, …).
 
 Source: World Bank Open Data, World Development Indicators
@@ -28,7 +28,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 ENTITIES = ROOT / "scripts" / "country_data_entities.tsv"
-OUT = ROOT / "resources" / "country_indicators.tsv.gz"
+OUT = ROOT / "crates" / "woxi-data" / "resources" / "country_indicators.tsv.gz"
 FIRST_YEAR, LAST_YEAR = 1990, 2024
 API = "https://api.worldbank.org/v2/country/all/indicator/{}?format=json" \
       "&per_page=30000&date={}:{}"

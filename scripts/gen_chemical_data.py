@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build resources/chemical_data.tsv.gz, the offline table behind ChemicalData.
+"""Build crates/woxi-data/resources/chemical_data.tsv.gz, the offline table behind ChemicalData.
 
 Source: PubChem (https://pubchem.ncbi.nlm.nih.gov), NCBI/NLM. PubChem data is
 in the public domain (https://www.ncbi.nlm.nih.gov/home/about/policies/).
@@ -38,7 +38,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 ENTITIES = ROOT / "scripts" / "chemical_data_entities.tsv"
-OUT = ROOT / "resources" / "chemical_data.tsv.gz"
+OUT = ROOT / "crates" / "woxi-data" / "resources" / "chemical_data.tsv.gz"
 BASE = "https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/cid"
 
 

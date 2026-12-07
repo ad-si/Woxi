@@ -8094,7 +8094,7 @@ pre-built tube mesh.
 ### `IsotopeData`: NUBASE2020 chart with NIST masses and abundances
 
 `IsotopeData` lists the 3557 ground states of the NUBASE2020 evaluation
-(`resources/isotope_data.tsv.gz`), WL lists 3558. Half-lives, decay modes,
+(`crates/woxi-data/resources/isotope_data.tsv.gz`), WL lists 3558. Half-lives, decay modes,
 branching ratios and daughters are NUBASE2020's, which can differ from WL's
 curated values in the last digits and in modes NUBASE marks as uncertain
 (`?` becomes `Missing["Unknown"]` in `"BranchingRatios"`). Atomic masses are
@@ -8463,7 +8463,7 @@ recordings are synthesized, books are generated text with the original's word,
 line and paragraph counts, tables are drawn column by column from the original's
 ranges, spreads, category frequencies and correlations. Descriptions and
 sources are Woxi's own text. The structure is recorded from wolframscript by
-`scripts/example_data_meta.wls` into `resources/example_data_meta.tsv.gz`.
+`scripts/example_data_meta.wls` into `crates/woxi-data/resources/example_data_meta.tsv.gz`.
 
 ```sh
 wolframscript -code 'ImageDimensions[ExampleData[{"TestImage", "Mandrill"}]]'  # {512, 512}
@@ -10597,7 +10597,7 @@ for point.
 ### CountryData curated data
 
 Woxi's `CountryData` uses WL's entity names and classes, but its numbers
-come from the World Bank (`resources/country_data.tsv.gz`, CC BY 4.0), so
+come from the World Bank (`crates/woxi-data/resources/country_data.tsv.gz`, CC BY 4.0), so
 populations, GDPs and areas differ from WL's own curated values (US area:
 WL 9.63142*^6 km^2, World Bank 9.83151*^6), and `"Population"` is the latest
 World Bank year rather than WL's rounded estimate. Yearly series are
@@ -10638,7 +10638,7 @@ lists only those cities (WL lists every town it knows).
 ### ChemicalData curated data
 
 `ChemicalData` covers ~200 compounds from PubChem
-(`resources/chemical_data.tsv.gz`). Atom order, bonds and 2-D coordinates
+(`crates/woxi-data/resources/chemical_data.tsv.gz`). Atom order, bonds and 2-D coordinates
 match WL (both use PubChem's records); the 3-D conformer
 (`"AtomPositions"`, `"MoleculePlot"`) is PubChem's and differs from WL's,
 the molecular weights carry PubChem's precision (butane 58.12, WL
@@ -10651,7 +10651,7 @@ instead of WL's condensed structural formula, `"LogAcidityConstant"` is the firs
 
 `ProteinData` covers the ~360 reviewed human proteins UniProtKB annotates
 with the GO term "actin binding" or one of its descendants
-(`resources/protein_data.tsv.gz`). Standard names are HGNC symbols and the
+(`crates/woxi-data/resources/protein_data.tsv.gz`). Standard names are HGNC symbols and the
 sequences are UniProt's canonical ones (`"CFL1"` and `"CFL2"` align exactly
 as in a stored WL snapshot), but `"Name"` is HGNC's current approved name,
 which can differ from WL's (older) wording, the GO annotations are

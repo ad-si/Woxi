@@ -1,6 +1,6 @@
 //! The metadata table behind the generated example data.
 //!
-//! `resources/example_data_meta.tsv.gz` is produced by
+//! `crates/woxi-data/resources/example_data_meta.tsv.gz` is produced by
 //! `scripts/example_data_meta.wls` from a wolframscript installation. It
 //! records the *structure* of every entry of every collection — the
 //! property list, exact values of metadata properties (sizes, counts,
@@ -43,10 +43,9 @@ pub static META: LazyLock<Meta> = LazyLock::new(|| {
   use flate2::read::GzDecoder;
   use std::io::Read;
 
-  let compressed =
-    include_bytes!("../../../resources/example_data_meta.tsv.gz");
+  let compressed = woxi_data::EXAMPLE_DATA_META_TSV_GZ;
   let mut text = String::new();
-  GzDecoder::new(&compressed[..])
+  GzDecoder::new(compressed)
     .read_to_string(&mut text)
     .expect("failed to decompress the example data metadata");
   parse(&text)

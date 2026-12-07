@@ -4,8 +4,7 @@ use super::*;
 /// the scheme number, its `"Range"` (`{1, n, 1}` for a palette that cycles,
 /// `{1, Infinity, 1}` for one that keeps generating colors), and its color
 /// function — exactly what `ColorData[n]` holds in wolframscript.
-static INDEXED_SCHEMES_TSV: &str =
-  include_str!("../../../resources/indexed_color_schemes.tsv");
+static INDEXED_SCHEMES_TSV: &str = woxi_data::INDEXED_COLOR_SCHEMES_TSV;
 
 thread_local! {
   static INDEXED_SCHEMES: std::cell::RefCell<

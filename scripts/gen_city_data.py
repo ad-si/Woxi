@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build resources/cities.tsv.gz, the world-cities table behind CityData.
+"""Build crates/woxi-data/resources/cities.tsv.gz, the world-cities table behind CityData.
 
 Source: GeoNames (https://www.geonames.org), licensed CC BY 4.0
 (https://creativecommons.org/licenses/by/4.0/). Files: cities500.zip,
@@ -28,7 +28,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT = ROOT / "resources" / "cities.tsv.gz"
+OUT = ROOT / "crates" / "woxi-data" / "resources" / "cities.tsv.gz"
 COUNTRIES = ROOT / "scripts" / "country_data_entities.tsv"
 BASE = "https://download.geonames.org/export/dump/"
 MIN_POPULATION = 100_000

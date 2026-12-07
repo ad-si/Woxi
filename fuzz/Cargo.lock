@@ -3219,10 +3219,15 @@ dependencies = [
  "unicode-normalization",
  "uuid",
  "web-time",
+ "woxi-data",
  "woxi-parser",
  "woxi-reduce",
  "zeromq",
 ]
+
+[[package]]
+name = "woxi-data"
+version = "0.1.0"
 
 [[package]]
 name = "woxi-fuzz"

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build resources/country_flags.tsv.gz, the flag images behind
+"""Build crates/woxi-data/resources/country_flags.tsv.gz, the flag images behind
 CountryData[country, "Flag"].
 
 Sources:
@@ -27,7 +27,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 ENTITIES = ROOT / "scripts" / "country_data_entities.tsv"
-OUT = ROOT / "resources" / "country_flags.tsv.gz"
+OUT = ROOT / "crates" / "woxi-data" / "resources" / "country_flags.tsv.gz"
 ISO_CSV = (
     "https://raw.githubusercontent.com/lukes/"
     "ISO-3166-Countries-with-Regional-Codes/master/all/all.csv"

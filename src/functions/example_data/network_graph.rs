@@ -1,7 +1,7 @@
 //! `ExampleData[{"NetworkGraph", …}]`.
 //!
 //! A handful of classic networks are real: they are assembled from the
-//! publications they come from (`resources/network_graphs.txt.gz`) and carry
+//! publications they come from (`crates/woxi-data/resources/network_graphs.txt.gz`) and carry
 //! the names Wolfram's catalog lists them under, so a script that asks for
 //! one of them by name gets the same network from either engine. Every other
 //! cataloged network is generated (see [`generated`]) with the vertex and
@@ -33,8 +33,8 @@ static NETWORK_GRAPHS: LazyLock<Vec<NetworkGraph>> = LazyLock::new(|| {
   use flate2::read::GzDecoder;
   use std::io::Read;
 
-  let compressed = include_bytes!("../../../resources/network_graphs.txt.gz");
-  let mut decoder = GzDecoder::new(&compressed[..]);
+  let compressed = woxi_data::NETWORK_GRAPHS_TXT_GZ;
+  let mut decoder = GzDecoder::new(compressed);
   let mut text = String::new();
   decoder
     .read_to_string(&mut text)

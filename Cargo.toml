@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "crates/woxi-parser", "crates/woxi-reduce", "woxi-studio", "woxi-py"]
+members = [".", "crates/woxi-data", "crates/woxi-parser", "crates/woxi-reduce", "woxi-studio", "woxi-py"]
 # Unscoped commands at the root (`cargo build`, `make test`, CI) build only
 # the interpreter; woxi-studio (iced → wgpu/winit, 100+ extra crates) is
 # built explicitly via `-p woxi-studio` / `make install-macos-app`.
@@ -26,10 +26,10 @@ repository = "https://github.com/ad-si/Woxi"
 default-run = "woxi"
 # Keep packages built from this crate (crates.io and the PyPI sdist,
 # which vendors this crate via maturin) down to what's needed to
-# compile it. tests/SUMMARY.md, functions.csv, resources/ and
-# kernelspec/ are embedded via include_str!/include_bytes! and must
-# stay, as must benches/interpreter.rs (an explicitly declared
-# [[bench]] target).
+# compile it. tests/SUMMARY.md, functions.csv and kernelspec/ are
+# embedded via include_str!/include_bytes! and must stay, as must
+# benches/interpreter.rs (an explicitly declared [[bench]] target). The
+# embedded data tables and fonts are in the woxi-data crate.
 exclude = [
   "/tests/*/",
   "/tests/woxi",
@@ -240,6 +240,9 @@ num-traits = "0.2.19"
 # (built-in names, attributes), already in the dependency graph.
 rustc-hash = "2"
 woxi-reduce = { version = "0.1.1", path = "crates/woxi-reduce" }
+# The embedded data tables and fonts, a crate of their own to keep this one
+# under the crates.io upload size limit.
+woxi-data = { version = "0.1.0", path = "crates/woxi-data" }
 # Held on 2.8: pest 2.9 probes the remaining native stack (pest_stack_guard)
 # on every rule call, which made parse-heavy evaluation ~30% slower
 # (plot3d_of_one_element_list_result: 9 s -> 12 s, timing out in CI).

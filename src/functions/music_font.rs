@@ -2,7 +2,7 @@
 //!
 //! [Leland](https://github.com/MuseScoreFonts/Leland) is MuseScore's SMuFL
 //! (Standard Music Font Layout) font, licensed under the SIL Open Font License
-//! 1.1 (see `resources/leland/LICENSE.txt`). Rather than embed the whole font
+//! 1.1 (see `crates/woxi-data/resources/leland/LICENSE.txt`). Rather than embed the whole font
 //! in every rendered SVG — or rely on a host `@font-face`/text-shaping pipeline
 //! that Studio's `resvg` rasterizer and browsers implement differently — we
 //! read each glyph's outline once with `ttf-parser` and emit it as a plain SVG
@@ -16,8 +16,8 @@
 use std::sync::OnceLock;
 use ttf_parser::{Face, OutlineBuilder};
 
-/// The bundled Leland font (SIL OFL 1.1, `resources/leland/`).
-static FONT_BYTES: &[u8] = include_bytes!("../../resources/leland/Leland.otf");
+/// The bundled Leland font (SIL OFL 1.1, `crates/woxi-data/resources/leland/`).
+static FONT_BYTES: &[u8] = woxi_data::LELAND_OTF;
 
 /// The parsed font face, built lazily and cached for the process lifetime.
 fn face() -> Option<&'static Face<'static>> {

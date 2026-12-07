@@ -47,15 +47,18 @@ WORKDIR /home/woxi/woxi
 # rebuild. Stub source files are needed because cargo validates that
 # each workspace member's lib/bin/bench paths exist before resolving.
 COPY Cargo.toml Cargo.lock ./
+COPY crates/woxi-data/Cargo.toml crates/woxi-data/Cargo.toml
 COPY crates/woxi-parser/Cargo.toml crates/woxi-parser/Cargo.toml
 COPY crates/woxi-reduce/Cargo.toml crates/woxi-reduce/Cargo.toml
 COPY woxi-studio/Cargo.toml woxi-studio/Cargo.toml
 COPY woxi-py/Cargo.toml woxi-py/Cargo.toml
 RUN mkdir -p src benches woxi-studio/src woxi-py/src \
-    crates/woxi-parser/src crates/woxi-reduce/src crates/woxi-reduce/benches \
+    crates/woxi-data/src crates/woxi-parser/src crates/woxi-reduce/src \
+    crates/woxi-reduce/benches \
   && : > src/lib.rs \
   && echo 'fn main() {}' > src/main.rs \
   && : > benches/interpreter.rs \
+  && : > crates/woxi-data/src/lib.rs \
   && : > crates/woxi-parser/src/lib.rs \
   && : > crates/woxi-reduce/src/lib.rs \
   && : > crates/woxi-reduce/benches/reduce.rs \

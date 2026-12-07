@@ -2,7 +2,7 @@ use super::*;
 
 /// `ExampleData` serves Wolfram's catalog with generated data. These tests
 /// check the generated values against the metadata table recorded from
-/// wolframscript (`resources/example_data_meta.tsv.gz`): the catalog, the
+/// wolframscript (`crates/woxi-data/resources/example_data_meta.tsv.gz`): the catalog, the
 /// property lists, every exact metadata value, and the head and shape of the
 /// generated data. The data itself is invented, so only its structure and
 /// statistics are asserted — plus pinned fingerprints, which catch any change

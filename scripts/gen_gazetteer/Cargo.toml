@@ -1,4 +1,4 @@
-# One-off generator for resources/gazetteer.tsv.gz (see src/main.rs).
+# One-off generator for crates/woxi-data/resources/gazetteer.tsv.gz (see src/main.rs).
 # Its own workspace, so it never joins the root build.
 [workspace]
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build resources/isotope_data.tsv.gz, the nuclide chart behind IsotopeData.
+"""Build crates/woxi-data/resources/isotope_data.tsv.gz, the nuclide chart behind IsotopeData.
 
 Source: NUBASE2020 (F.G. Kondev, M. Wang, W.J. Huang, S. Naimi and G. Audi,
 "The NUBASE2020 evaluation of nuclear physics properties", Chinese Physics C
@@ -25,7 +25,7 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT = ROOT / "resources" / "isotope_data.tsv.gz"
+OUT = ROOT / "crates" / "woxi-data" / "resources" / "isotope_data.tsv.gz"
 URL = "https://www-nds.iaea.org/amdc/ame2020/nubase_4.mas20.txt"
 
 

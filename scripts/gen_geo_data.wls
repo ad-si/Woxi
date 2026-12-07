@@ -33,7 +33,7 @@ master/geojson/ne_110m_admin_0_countries.geojson";
 
 (* Repo root is two levels up from this script (scripts/ -> repo). *)
 repoRoot = DirectoryName[DirectoryName[$InputFileName]];
-out = FileNameJoin[{repoRoot, "resources", "ne_110m_countries.bin"}];
+out = FileNameJoin[{repoRoot, "crates", "woxi-data", "resources", "ne_110m_countries.bin"}];
 
 Print["Downloading ", url];
 data = Import[url, "RawJSON"];

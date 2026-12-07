@@ -8,6 +8,7 @@ repository = "https://github.com/ad-si/Woxi"
 
 [dependencies]
 woxi = { path = ".." }
+woxi-data = { path = "../crates/woxi-data" }
 base64 = "0.23"
 iced = { version = "0.14", features = ["tokio", "svg", "image", "advanced"] }
 resvg = "0.45"

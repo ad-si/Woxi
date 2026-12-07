@@ -316,10 +316,10 @@ fn lookup(name: &str) -> Option<&'static Country> {
 
 use crate::functions::element_data::make_quantity;
 
-/// First year of the yearly series in `resources/country_data.tsv.gz`.
+/// First year of the yearly series in `crates/woxi-data/resources/country_data.tsv.gz`.
 const FIRST_YEAR: i64 = 1960;
 
-/// One row of `resources/country_data.tsv.gz` (World Bank statistics under
+/// One row of `crates/woxi-data/resources/country_data.tsv.gz` (World Bank statistics under
 /// the Wolfram Language's entity names; see `scripts/gen_country_data.py`).
 struct Record {
   entity: &'static str,
@@ -337,9 +337,9 @@ static RECORDS: std::sync::LazyLock<Vec<Record>> =
   std::sync::LazyLock::new(|| {
     use flate2::read::GzDecoder;
     use std::io::Read;
-    let compressed = include_bytes!("../../resources/country_data.tsv.gz");
+    let compressed = woxi_data::COUNTRY_DATA_TSV_GZ;
     let mut text = String::new();
-    GzDecoder::new(&compressed[..])
+    GzDecoder::new(compressed)
       .read_to_string(&mut text)
       .expect("country_data.tsv.gz is valid gzip");
     let text: &'static str = Box::leak(text.into_boxed_str());
@@ -566,7 +566,7 @@ fn record_property(
   }))
 }
 
-/// How the value of a property of `resources/country_indicators.tsv.gz`
+/// How the value of a property of `crates/woxi-data/resources/country_indicators.tsv.gz`
 /// is expressed.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum IndicatorUnit {
@@ -686,10 +686,9 @@ static INDICATORS: std::sync::LazyLock<Indicators> =
   std::sync::LazyLock::new(|| {
     use flate2::read::GzDecoder;
     use std::io::Read;
-    let compressed =
-      include_bytes!("../../resources/country_indicators.tsv.gz");
+    let compressed = woxi_data::COUNTRY_INDICATORS_TSV_GZ;
     let mut text = String::new();
-    GzDecoder::new(&compressed[..])
+    GzDecoder::new(compressed)
       .read_to_string(&mut text)
       .expect("country_indicators.tsv.gz is valid gzip");
     let text: &'static str = Box::leak(text.into_boxed_str());
@@ -715,15 +714,15 @@ fn indicator_value(entity: &str, property: &str) -> Option<f64> {
 }
 
 /// Base64-encoded PNG flags keyed by entity name, from
-/// `resources/country_flags.tsv.gz` (see `scripts/gen_country_flags.py`).
+/// `crates/woxi-data/resources/country_flags.tsv.gz` (see `scripts/gen_country_flags.py`).
 static FLAGS: std::sync::LazyLock<
   std::collections::HashMap<&'static str, &'static str>,
 > = std::sync::LazyLock::new(|| {
   use flate2::read::GzDecoder;
   use std::io::Read;
-  let compressed = include_bytes!("../../resources/country_flags.tsv.gz");
+  let compressed = woxi_data::COUNTRY_FLAGS_TSV_GZ;
   let mut text = String::new();
-  GzDecoder::new(&compressed[..])
+  GzDecoder::new(compressed)
     .read_to_string(&mut text)
     .expect("country_flags.tsv.gz is valid gzip");
   let text: &'static str = Box::leak(text.into_boxed_str());
@@ -735,17 +734,16 @@ static FLAGS: std::sync::LazyLock<
 });
 
 /// Plain-text flag descriptions keyed by entity name, from
-/// `resources/country_flag_descriptions.tsv.gz` (the CIA World Factbook,
+/// `crates/woxi-data/resources/country_flag_descriptions.tsv.gz` (the CIA World Factbook,
 /// see `scripts/gen_country_flag_descriptions.py`).
 static FLAG_DESCRIPTIONS: std::sync::LazyLock<
   std::collections::HashMap<&'static str, &'static str>,
 > = std::sync::LazyLock::new(|| {
   use flate2::read::GzDecoder;
   use std::io::Read;
-  let compressed =
-    include_bytes!("../../resources/country_flag_descriptions.tsv.gz");
+  let compressed = woxi_data::COUNTRY_FLAG_DESCRIPTIONS_TSV_GZ;
   let mut text = String::new();
-  GzDecoder::new(&compressed[..])
+  GzDecoder::new(compressed)
     .read_to_string(&mut text)
     .expect("country_flag_descriptions.tsv.gz is valid gzip");
   let text: &'static str = Box::leak(text.into_boxed_str());

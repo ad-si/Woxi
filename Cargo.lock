@@ -6742,10 +6742,15 @@ dependencies = [
  "uuid",
  "wasm-bindgen",
  "web-time",
+ "woxi-data",
  "woxi-parser",
  "woxi-reduce",
  "zeromq",
 ]
+
+[[package]]
+name = "woxi-data"
+version = "0.1.0"
 
 [[package]]
 name = "woxi-parser"
@@ -6790,6 +6795,7 @@ dependencies = [
  "tiny-skia",
  "tokio",
  "woxi",
+ "woxi-data",
 ]
 
 [[package]]

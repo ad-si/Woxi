@@ -1,4 +1,4 @@
-//! Generate `resources/gazetteer.tsv.gz`, the country / subdivision gazetteer
+//! Generate `crates/woxi-data/resources/gazetteer.tsv.gz`, the country / subdivision gazetteer
 //! that `src/functions/geographics.rs` embeds to resolve geographic
 //! `Entity[…]` specifications to positions.
 //!
@@ -71,7 +71,7 @@ fn main() {
     }
   }
 
-  let path = "resources/gazetteer.tsv.gz";
+  let path = "crates/woxi-data/resources/gazetteer.tsv.gz";
   let mut enc = GzEncoder::new(Vec::new(), Compression::best());
   enc.write_all(out.as_bytes()).unwrap();
   std::fs::write(path, enc.finish().unwrap()).unwrap();

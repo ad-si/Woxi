@@ -1,0 +1,10 @@
+[package]
+name = "woxi-data"
+description = "Data tables and fonts embedded by the Woxi Wolfram Language interpreter"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+readme = "README.md"
+repository = "https://github.com/ad-si/Woxi"
+
+[dependencies]

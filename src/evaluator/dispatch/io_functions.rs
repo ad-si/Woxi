@@ -10477,12 +10477,9 @@ fn styled_tableform_svg(inner: &Expr, directives: &[Expr]) -> Option<String> {
 /// `svg_to_pdf_bytes` and `image_ast::load_embedded_fonts`), so vector export
 /// stays visually consistent with raster export and renders identically on
 /// systems where the fonts aren't installed.
-const ATKINSON_MONO_TTF: &[u8] = include_bytes!(
-  "../../../resources/AtkinsonHyperlegibleMono-VariableFont_wght.ttf"
-);
-pub(crate) const ATKINSON_NEXT_TTF: &[u8] = include_bytes!(
-  "../../../resources/AtkinsonHyperlegibleNext-VariableFont_wght.ttf"
-);
+static ATKINSON_MONO_TTF: &[u8] = woxi_data::ATKINSON_MONO_VARIABLE_TTF;
+pub(crate) static ATKINSON_NEXT_TTF: &[u8] =
+  woxi_data::ATKINSON_NEXT_VARIABLE_TTF;
 
 /// Base64 `data:` URL for a bundled font, encoded once and cached for reuse
 /// across exports.

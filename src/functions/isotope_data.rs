@@ -2,7 +2,7 @@ use super::*;
 use crate::functions::element_data::resolve_element;
 
 /// Data for a single isotope. The isotopes are the NUBASE2020 ground states
-/// (`CHART`, from `resources/isotope_data.tsv.gz`); atomic masses and
+/// (`CHART`, from `crates/woxi-data/resources/isotope_data.tsv.gz`); atomic masses and
 /// abundances come from NIST's "Atomic Weights and Isotopic Compositions for
 /// All Elements" (the `ISOTOPES` table below) where NIST lists the isotope.
 /// See `conformance_gaps.md` for the details.
@@ -2511,7 +2511,7 @@ fn missing_not_available() -> Expr {
 }
 
 /// One ground-state nuclide of the NUBASE2020 chart
-/// (`resources/isotope_data.tsv.gz`, see `scripts/gen_isotope_data.py`).
+/// (`crates/woxi-data/resources/isotope_data.tsv.gz`, see `scripts/gen_isotope_data.py`).
 struct ChartRow {
   /// Mass excess in keV.
   mass_excess: Option<f64>,
@@ -2527,9 +2527,9 @@ static CHART: std::sync::LazyLock<
 > = std::sync::LazyLock::new(|| {
   use flate2::read::GzDecoder;
   use std::io::Read;
-  let compressed = include_bytes!("../../resources/isotope_data.tsv.gz");
+  let compressed = woxi_data::ISOTOPE_DATA_TSV_GZ;
   let mut text = String::new();
-  GzDecoder::new(&compressed[..])
+  GzDecoder::new(compressed)
     .read_to_string(&mut text)
     .expect("isotope_data.tsv.gz is valid gzip");
   let text: &'static str = Box::leak(text.into_boxed_str());

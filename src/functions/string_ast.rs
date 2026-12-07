@@ -16805,8 +16805,8 @@ static DICTIONARY_LIST: LazyLock<Vec<String>> = LazyLock::new(|| {
   use flate2::read::GzDecoder;
   use std::io::Read;
 
-  let compressed = include_bytes!("../../resources/dictionary_words.txt.gz");
-  let mut decoder = GzDecoder::new(&compressed[..]);
+  let compressed = woxi_data::DICTIONARY_WORDS_TXT_GZ;
+  let mut decoder = GzDecoder::new(compressed);
   let mut text = String::new();
   decoder
     .read_to_string(&mut text)

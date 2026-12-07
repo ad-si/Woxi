@@ -17,7 +17,7 @@
 //! are crude drawings, 3D scans rough models, recordings synthesized sound,
 //! books generated text, tables generated numbers with similar statistics.
 //! Nothing but the generator code and a small metadata table
-//! (`resources/example_data_meta.tsv.gz`, see [`meta`]) is bundled; every
+//! (`crates/woxi-data/resources/example_data_meta.tsv.gz`, see [`meta`]) is bundled; every
 //! value is generated on first request from a generator seeded with the
 //! collection and entry name, so it is the same on every run. Descriptive
 //! text (`"Description"`, `"Source"`, …) is written by Woxi.
