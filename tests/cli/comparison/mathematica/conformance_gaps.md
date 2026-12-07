@@ -2153,6 +2153,12 @@ against the exact value with a tolerance, not against WL. Specific gaps:
   wolframscript does not converge either (it warns `::ncvb` and reports
   `100.0036`). **Not reproducible.**
 - `NIntegrate[1/Sqrt[x], {x, 0, 1}]` is off by 1.8e-5.
+- An odd integrand over a symmetric `Boole` region,
+  `NIntegrate[Sin[x y] Boole[x^2 + y^2 < 1 && y > 0], {x, -1, 1}, {y, -1, 1}]`,
+  gives rounding noise (`1.03*^-29`) where WL prints `0.`.
+- A symbolic integrand (`NIntegrate[a x, {x, 0, 1}]`) reports
+  `NIntegrate::inumr` once; WL reports it three times and then
+  `General::stop`, from integration passes Woxi does not make.
 - Smooth box integrals in 3+ dimensions use Genz–Malik cubature, which
   reports an exhausted evaluation budget with `NIntegrate::eincr` (as WL
   does on a 5D oscillatory integrand). On the 4D Gaussian
@@ -6853,32 +6859,17 @@ overlays clickable areas on them.)
   single unsupported control takes every other control with it.
 - `Manipulate[…, Initialization :> …]` leaks its definitions into the session.
 
-### Iterated `NIntegrate` over a `Boole[…]` region can still be slow for
-### some outer-parameter ranges
+### Iterated `NIntegrate` of a factor times `Boole[…]` in 3D is slow
 
-`NIntegrate[Boole[cond], {inner, a, b}]` integrates exactly (a boundary-
-crossing search, not quadrature), and the iterated (2D+) form now detects
-the common case where the *inner* region's measure touches exactly zero
-partway across the outer range — a kink in the outer integrand's
-derivative — and splits the outer integration there. That covers a region
-disappearing (or appearing) as the outer variable sweeps past it, e.g. a
-horizontal strip moving off the edge of a disk.
-
-It does *not* detect a kink where the region's boundary switches which
-underlying curve is active without the total number of boundary crossings
-changing — e.g. cutting a disk with a horizontal plane whose height sweeps
-past the disk's own top or bottom edge (as opposed to past the disk
-entirely): the inner slice keeps exactly one crossing in, one out, on both
-sides of that switch, so the crossing-count signal sees no kink there.
-Outer sample points near that switch fall back to the shared evaluation
-budget as a bounded-but-slow backstop (tens of seconds, not the multi-
-minute hang before that budget was shared across the whole iterated call —
-see `NINTEGRATE_BUDGET` in `src/functions/calculus_ast.rs`) rather than
-hanging outright. Verified with:
+The innermost dimension of `NIntegrate[f Boole[cond], …]` is exact: the
+crossings of `cond` are solved for (comparisons of polynomials up to degree
+2) or scanned and bisected, and `f` is integrated over the pieces where
+`cond` holds. The outer dimensions scan each slice for kinks generically,
+which in three dimensions multiplies into seconds:
 
 ```sh
-woxi eval 'NIntegrate[Boole[p^2 + (q - 3)^2 < 4 && q < 4], {p, -2, 2}, {q, 1, 5}]'
-# Correct (2.456739...+), but takes on the order of tens of seconds.
+woxi eval 'NIntegrate[x y z Boole[x^2 + y^2 + z^2 < 1], {x, 0, 1}, {y, 0, 1}, {z, 0, 1}]'
+# 0.0208333…, correct, but about 11 s in a debug build; WL is instant
 ```
 
 ### Woxi's own SVG cannot be compared
@@ -9280,14 +9271,14 @@ the `≈` touches `DN` while a visible gap still separates it from `1.26`.
 wolframscript -code '{LogGamma[2. + 0. I], Erf[0.5 + 0. I], Zeta[2. + 0. I], BesselJ[0, 2. + 0. I]}'
 # {3.552713678800501*^-15 + 0.*I, 0.5204998778130466 + 0.*I, 1.6449340668482264 + 0.*I, 0.22389077914123562 + 0.*I}
 woxi eval '{LogGamma[2. + 0. I], Erf[0.5 + 0. I], Zeta[2. + 0. I], BesselJ[0, 2. + 0. I]}'
-# {LogGamma[2. + 0.*I], 0.5204998778130465, 1.6449340668482264, BesselJ[0, 2. + 0.*I]}
+# {LogGamma[2. + 0.*I], 0.5204998778130465, 1.6449340668482264, 0.22389077914123567 + 0.*I}
 ```
 
-Arithmetic, `Power`, `Sqrt`, `Exp`, `Log`, `Sign`, `Gamma` and the circular
-and hyperbolic functions keep the `0.` imaginary part (they read the argument
-through `machine_complex_parts`). Special functions such as `LogGamma`,
-`PolyGamma`, `Zeta`, `Erf` and the Bessel family still either drop it or stay
-unevaluated.
+Arithmetic, `Power`, `Sqrt`, `Exp`, `Log`, `Sign`, `Gamma`, the circular
+and hyperbolic functions and the Bessel family (`BesselJ/I/Y/K`, which give
+a plain real for an integer-order `Y` or `K` on the positive axis, like WL)
+keep the `0.` imaginary part. Special functions such as `LogGamma`,
+`PolyGamma`, `Zeta` and `Erf` still either drop it or stay unevaluated.
 
 
 ## `Sum` over symbolic bounds with a step stays unreduced

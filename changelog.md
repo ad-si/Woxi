@@ -30,6 +30,13 @@
 
 ## Changes in detail
 
+- `NIntegrate` of a factor times `Boole[cond]`
+    (`NIntegrate[x^2 Boole[x^2 + y^2 < 1], {x, -1, 1}, {y, -1, 1}]`)
+    integrates the factor over the pieces where the condition holds. Such
+    integrals took up to a minute and came out wrong (`0.7742` instead of
+    `Pi/4`). A region bounded by quadratic conditions (a ball, an ellipsoid
+    cut by a plane) has its boundary solved for instead of scanned, so its
+    volume takes a fraction of a second instead of several seconds.
 - `BesselJ`, `BesselI`, `BesselY` and `BesselK` evaluate at a machine
     complex argument with a zero imaginary part (`BesselJ[2, 3. + 0. I]` is
     `0.486… + 0.*I`, an integer-order `BesselK[2, 3. + 0. I]` the real

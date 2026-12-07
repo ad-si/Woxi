@@ -32414,6 +32414,67 @@ mod nintegrate_box_cubature {
     );
   }
 
+  // A region bounded by quadratic comparisons has its crossings solved
+  // for, not scanned: the ball's volume took 7 s of 400-point scans.
+  #[test]
+  fn quadric_region_crossings_are_solved() {
+    let start = std::time::Instant::now();
+    assert_rel(
+      "NIntegrate[Boole[x^2 + 2 y^2 + 3 z^2 < 1 && x > 0.2], \
+       {x, -1, 1}, {y, -1, 1}, {z, -1, 1}]",
+      0.601_943_386_955_968_2,
+      1e-8,
+    );
+    assert!(
+      start.elapsed() < std::time::Duration::from_secs(4),
+      "took {:?}",
+      start.elapsed()
+    );
+  }
+
+  // A factor times `Boole[cond]` is integrated over the pieces where the
+  // condition holds; quadrature across the jumps took up to a minute and
+  // came out wrong (`x^2 Boole[x^2 + y^2 < 1]` was 0.7742, not Pi/4). The
+  // references are wolframscript's.
+  #[test]
+  fn boole_weighted_integrands() {
+    for (code, expected) in [
+      (
+        "NIntegrate[x^2 Boole[x^2 + y^2 < 1], {x, -1, 1}, {y, -1, 1}]",
+        std::f64::consts::FRAC_PI_4,
+      ),
+      (
+        "NIntegrate[(x + y)^2 Boole[x + y < 1], {x, 0, 1}, {y, 0, 1}]",
+        0.25,
+      ),
+      (
+        "NIntegrate[Exp[x] Boole[x > 0.3], {x, 0, 1}]",
+        1.368_423_020_883_043_7,
+      ),
+      (
+        "NIntegrate[2 Boole[x < 0.5] Boole[x > 0.1], {x, 0, 1}]",
+        0.8,
+      ),
+      (
+        "NIntegrate[Boole[x > 0.3] Boole[y < x], {x, 0, 1}, {y, 0, 1}]",
+        0.455,
+      ),
+    ] {
+      assert_rel(code, expected, 1e-9);
+    }
+    // An odd integrand over a symmetric region integrates to (nearly) 0,
+    // where the jump quadrature returned 0.0065.
+    let odd: f64 = interpret(
+      "NIntegrate[Sin[x y] Boole[x^2 + y^2 < 1 && y > 0], {x, -1, 1}, \
+       {y, -1, 1}]",
+    )
+    .unwrap()
+    .replace("*^", "e")
+    .parse()
+    .unwrap();
+    assert!(odd.abs() < 1e-12, "{odd}");
+  }
+
   // The kink heads still take the breakpoint-scanning nested path.
   #[test]
   fn boole_region_unchanged() {

@@ -22278,9 +22278,9 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
         };
         let ilo = eval_bound(ilo_e)?;
         let ihi = eval_bound(ihi_e)?;
-        let (total, _, signature) =
+        let (intervals, _, signature) =
           boole_exact_measure_with_crossings(&cond_x, ivar, ilo, ihi)?;
-        Some((total, signature))
+        Some((interval_total(&intervals), signature))
       } else {
         Some((inner_eval(x)?, 0))
       }
@@ -22708,6 +22708,18 @@ fn nintegrate_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && let Some(measure) = boole_exact_measure(&bargs[0], &var_name, lo, hi)
   {
     return Ok(Expr::Real(measure));
+  }
+  // `f Boole[cond]`: integrate `f` over the sub-intervals where `cond`
+  // holds. Quadrature across the jumps converged slowly and to the wrong
+  // value (`x^2 Boole[x^2 + y^2 < 1]` over the square came out 1.4% low
+  // after a minute).
+  if bounds.len() == 2
+    && lo.is_finite()
+    && hi.is_finite()
+    && let Some(value) =
+      nintegrate_boole_product(args, integrand, &var_name, lo, hi)?
+  {
+    return Ok(value);
   }
 
   // Even-odd subdivision: a range symmetric about 0 is folded onto its
@@ -23978,11 +23990,89 @@ fn boole_exact_measure(
   hi: f64,
 ) -> Option<f64> {
   boole_exact_measure_with_crossings(cond, var_name, lo, hi)
-    .map(|(total, _, _)| total)
+    .map(|(intervals, _, _)| interval_total(&intervals))
 }
 
-/// As [`boole_exact_measure`], but also returns the sorted True/False
-/// crossing points it found. An outer integration reducing over this one
+/// The summed length of disjoint intervals.
+fn interval_total(intervals: &[(f64, f64)]) -> f64 {
+  intervals.iter().map(|(a, b)| b - a).sum()
+}
+
+/// A one-dimensional `NIntegrate` of a product with a single `Boole[cond]`
+/// factor, as the sum of `NIntegrate`s of the other factors over the
+/// sub-intervals of `[lo, hi]` where `cond` holds (`args` is the original
+/// call, whose options each piece keeps). `None` when the integrand has no
+/// such shape or a piece does not come out as a number.
+fn nintegrate_boole_product(
+  args: &[Expr],
+  integrand: &Expr,
+  var_name: &str,
+  lo: f64,
+  hi: f64,
+) -> Result<Option<Expr>, InterpreterError> {
+  let Expr::FunctionCall {
+    name,
+    args: factors,
+  } = integrand
+  else {
+    return Ok(None);
+  };
+  if name != "Times" {
+    return Ok(None);
+  }
+  let is_boole = |f: &Expr| matches!(f, Expr::FunctionCall { name, args } if name == "Boole" && args.len() == 1);
+  // Several `Boole` factors hold together where their conjunction does.
+  let conditions: Vec<Expr> = factors
+    .iter()
+    .filter_map(|f| match f {
+      Expr::FunctionCall { name, args }
+        if name == "Boole" && args.len() == 1 =>
+      {
+        Some(args[0].clone())
+      }
+      _ => None,
+    })
+    .collect();
+  let condition = match conditions.len() {
+    0 => return Ok(None),
+    1 => conditions.into_iter().next().unwrap(),
+    _ => call("And", conditions),
+  };
+  let Some((intervals, _, _)) =
+    boole_exact_measure_with_crossings(&condition, var_name, lo, hi)
+  else {
+    return Ok(None);
+  };
+  let rest: Vec<Expr> =
+    factors.iter().filter(|f| !is_boole(f)).cloned().collect();
+  let rest = match rest.len() {
+    1 => rest.into_iter().next().unwrap(),
+    _ => call("Times", rest),
+  };
+  let mut total = 0.0;
+  for (a, b) in intervals {
+    let mut piece_args = args.to_vec();
+    piece_args[0] = rest.clone();
+    piece_args[1] = Expr::List(
+      vec![
+        Expr::Identifier(var_name.to_string()),
+        Expr::Real(a),
+        Expr::Real(b),
+      ]
+      .into(),
+    );
+    let piece = nintegrate_ast_impl(&piece_args)?;
+    let Some(v) = crate::functions::math_ast::try_eval_to_f64(&piece) else {
+      return Ok(None);
+    };
+    total += v;
+  }
+  Ok(Some(Expr::Real(total)))
+}
+
+/// As [`boole_exact_measure`], but returns the sub-intervals of `[lo, hi]`
+/// where `cond` holds (whose total length is the measure) and the sorted
+/// True/False crossing points it found. An outer integration reducing over this one
 /// (an iterated `NIntegrate` whose inner dimension is this same `Boole[…]`
 /// condition) uses the *count* of crossings, not just the resulting
 /// measure, to detect its own interior kinks: the region's topology at a
@@ -24003,7 +24093,7 @@ fn boole_exact_measure_with_crossings(
   var_name: &str,
   lo: f64,
   hi: f64,
-) -> Option<(f64, Vec<f64>, usize)> {
+) -> Option<(Vec<(f64, f64)>, Vec<f64>, usize)> {
   let span = hi - lo;
   if !span.is_finite() || span <= 0.0 {
     return None;
@@ -24011,6 +24101,14 @@ fn boole_exact_measure_with_crossings(
   // The condition compiled to float comparisons; the evaluator handles
   // what the compiler does not know.
   let compiled = compile_condition(cond, var_name);
+  // Comparisons of polynomials of degree at most 2 (balls, disks,
+  // ellipses, half-spaces) flip exactly at the real roots of their
+  // differences, which are solved for instead of scanned: the scan's 400
+  // samples and bisections, repeated for every outer sample of an iterated
+  // integral, made a 3D ball's volume take seconds.
+  let algebraic = compiled
+    .as_ref()
+    .and_then(|_| quadratic_comparison_roots(cond, var_name, lo, hi));
   let pred = |v: f64| -> Option<bool> {
     if let Some(c) = &compiled
       && let Some(b) = c.eval(v)
@@ -24026,6 +24124,69 @@ fn boole_exact_measure_with_crossings(
     }
   };
 
+  // Only needs to bracket each crossing, not locate it — bisection below
+  // refines to machine precision regardless of how coarse the bracket is.
+  // Kept modest because the outer reduction of an iterated integral (e.g.
+  // an area/volume double integral) calls this once per outer sample.
+  let mut crossings = match algebraic {
+    Some(roots) => roots,
+    None => scan_crossings(&pred, compiled.as_ref(), lo, hi)?,
+  };
+  if compiled.is_some() {
+    crossings.sort_by(f64::total_cmp);
+    // Keep only the points where the condition itself changes.
+    let mut bounds = vec![lo];
+    bounds.extend(crossings.iter().copied());
+    bounds.push(hi);
+    let truth: Vec<Option<bool>> = bounds
+      .windows(2)
+      .map(|w| pred(f64::midpoint(w[0], w[1])))
+      .collect();
+    crossings = (0..crossings.len())
+      .filter(|&i| truth[i] != truth[i + 1])
+      .map(|i| crossings[i])
+      .collect();
+  }
+  crossings.sort_by(f64::total_cmp);
+
+  let mut points = Vec::with_capacity(crossings.len() + 2);
+  points.push(lo);
+  points.extend(crossings.iter().copied());
+  points.push(hi);
+  let mut intervals = Vec::new();
+  for w in points.windows(2) {
+    let (a, b) = (w[0], w[1]);
+    if b > a && pred(f64::midpoint(a, b))? {
+      intervals.push((a, b));
+    }
+  }
+  let mut signature = crossings.len();
+  if let Some(c) = &compiled {
+    let eps = span * 1e-9;
+    for &x in &crossings {
+      let (before, after) = (c.atoms(x - eps), c.atoms(x + eps));
+      let flipped = before
+        .iter()
+        .zip(&after)
+        .position(|(p, q)| p != q)
+        .map_or(0, |i| i + 1);
+      signature = signature.wrapping_mul(31).wrapping_add(flipped);
+    }
+  }
+  Some((intervals, crossings, signature))
+}
+
+/// The candidate True/False crossings of a condition on `[lo, hi]`, found
+/// by scanning: every sign change of `pred` between scan samples, and of
+/// each elementary comparison of `compiled`, bisected to machine
+/// precision. `None` when `pred` is indeterminate at a sample.
+fn scan_crossings(
+  pred: &dyn Fn(f64) -> Option<bool>,
+  compiled: Option<&CompiledCondition>,
+  lo: f64,
+  hi: f64,
+) -> Option<Vec<f64>> {
+  let span = hi - lo;
   // Only needs to bracket each crossing, not locate it — bisection below
   // refines to machine precision regardless of how coarse the bracket is.
   // Kept modest because the outer reduction of an iterated integral (e.g.
@@ -24068,7 +24229,7 @@ fn boole_exact_measure_with_crossings(
   // step, but each comparison on its own flips over a wide range: locate
   // the flips of every elementary comparison and keep those where the
   // whole condition changes.
-  if let Some(c) = &compiled {
+  if let Some(c) = compiled {
     let atom_samples: Vec<(f64, Vec<bool>)> =
       samples.iter().map(|&(v, _)| (v, c.atoms(v))).collect();
     for w in atom_samples.windows(2) {
@@ -24095,47 +24256,121 @@ fn boole_exact_measure_with_crossings(
         }
       }
     }
-    crossings.sort_by(f64::total_cmp);
-    // Keep only the points where the condition itself changes.
-    let mut bounds = vec![lo];
-    bounds.extend(crossings.iter().copied());
-    bounds.push(hi);
-    let truth: Vec<Option<bool>> = bounds
-      .windows(2)
-      .map(|w| pred(f64::midpoint(w[0], w[1])))
-      .collect();
-    crossings = (0..crossings.len())
-      .filter(|&i| truth[i] != truth[i + 1])
-      .map(|i| crossings[i])
-      .collect();
   }
-  crossings.sort_by(f64::total_cmp);
+  Some(crossings)
+}
 
-  let mut points = Vec::with_capacity(crossings.len() + 2);
-  points.push(lo);
-  points.extend(crossings.iter().copied());
-  points.push(hi);
-  let mut total = 0.0;
-  for w in points.windows(2) {
-    let (a, b) = (w[0], w[1]);
-    if b > a && pred(f64::midpoint(a, b))? {
-      total += b - a;
+/// The real roots in `(lo, hi)` of `lhs - rhs` for every elementary
+/// comparison of the region condition `cond`, when each difference is a
+/// polynomial of degree at most 2 in `var` with machine coefficients; the
+/// condition can only change truth value at those points. `None` for any
+/// other condition (a higher degree, a transcendental function, a
+/// symbolic parameter), which is left to the scan.
+fn quadratic_comparison_roots(
+  cond: &Expr,
+  var: &str,
+  lo: f64,
+  hi: f64,
+) -> Option<Vec<f64>> {
+  fn links<'a>(cond: &'a Expr, out: &mut Vec<(&'a Expr, &'a Expr)>) -> bool {
+    match cond {
+      Expr::Identifier(s) if s == "True" || s == "False" => true,
+      Expr::Comparison { operands, .. } => {
+        out.extend(operands.windows(2).map(|w| (&w[0], &w[1])));
+        true
+      }
+      Expr::BinaryOp {
+        op: BinaryOperator::And | BinaryOperator::Or,
+        left,
+        right,
+      } => links(left, out) && links(right, out),
+      Expr::UnaryOp {
+        op: UnaryOperator::Not,
+        operand,
+      } => links(operand, out),
+      Expr::FunctionCall { name, args } => match name.as_str() {
+        "And" | "Or" | "Not" => args.iter().all(|a| links(a, out)),
+        "Less" | "LessEqual" | "Greater" | "GreaterEqual" | "Equal"
+        | "Unequal"
+          if args.len() >= 2 =>
+        {
+          out.extend(args.windows(2).map(|w| (&w[0], &w[1])));
+          true
+        }
+        _ => false,
+      },
+      _ => false,
     }
   }
-  let mut signature = crossings.len();
-  if let Some(c) = &compiled {
-    let eps = span * 1e-9;
-    for &x in &crossings {
-      let (before, after) = (c.atoms(x - eps), c.atoms(x + eps));
-      let flipped = before
-        .iter()
-        .zip(&after)
-        .position(|(p, q)| p != q)
-        .map_or(0, |i| i + 1);
-      signature = signature.wrapping_mul(31).wrapping_add(flipped);
+  let mut pairs = Vec::new();
+  if !links(cond, &mut pairs) {
+    return None;
+  }
+  let vars = [var.to_string()];
+  let mut roots = Vec::new();
+  for (lhs, rhs) in pairs {
+    let g = call(
+      "Plus",
+      vec![
+        lhs.clone(),
+        call("Times", vec![Expr::Integer(-1), rhs.clone()]),
+      ],
+    );
+    if !crate::functions::polynomial_ast::expr_contains_identifier(&g, var) {
+      continue;
+    }
+    if !crate::functions::polynomial_ast::is_polynomial(&g, var)
+      || !matches!(
+        crate::functions::polynomial_ast::max_power_int(&g, var),
+        Some(1 | 2)
+      )
+    {
+      return None;
+    }
+    let node =
+      crate::functions::polynomial_ast::solve::compile_numeric(&g, &vars)?;
+    let f = |v: f64| node.eval(&[v]);
+    // Coefficients of c0 + c1 v + c2 v^2 from three samples.
+    let (fm, f0, fp) = (f(-1.0), f(0.0), f(1.0));
+    if !(fm.is_finite() && f0.is_finite() && fp.is_finite()) {
+      return None;
+    }
+    let (c0, c1, c2) = (f0, (fp - fm) / 2.0, f64::midpoint(fp, fm) - f0);
+    let mut candidates = Vec::with_capacity(2);
+    if c2 == 0.0 {
+      if c1 != 0.0 {
+        candidates.push(-c0 / c1);
+      }
+    } else {
+      let disc = c1 * c1 - 4.0 * c2 * c0;
+      if disc >= 0.0 {
+        // The cancellation-free pair of quadratic roots.
+        let sign = if c1 < 0.0 { -1.0 } else { 1.0 };
+        let q = -0.5 * (c1 + sign * disc.sqrt());
+        candidates.push(q / c2);
+        if q != 0.0 {
+          candidates.push(c0 / q);
+        }
+      }
+    }
+    for mut r in candidates {
+      // Polish against the compiled difference itself.
+      for _ in 0..3 {
+        let d = c1 + 2.0 * c2 * r;
+        let step = f(r) / d;
+        if d == 0.0 || !step.is_finite() {
+          break;
+        }
+        r -= step;
+      }
+      if r.is_finite() && r > lo && r < hi {
+        roots.push(r);
+      }
     }
   }
-  Some((total, crossings, signature))
+  roots.sort_by(f64::total_cmp);
+  roots.dedup_by(|a, b| (*a - *b).abs() <= (hi - lo) * 1e-14);
+  Some(roots)
 }
 
 /// The points of `(lo, hi)` where the equation `eq` (`Cos[x] == 0`) holds:
