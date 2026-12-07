@@ -2895,6 +2895,43 @@ mod fields_and_graphs {
     assert!(polygon_count(&s) > 64 * 10, "{s}");
   }
 
+  // `VectorStyle` restyles the solid arrows instead of switching to flat
+  // line arrows: its color replaces the magnitude gradient and its
+  // `Arrowheads` follows the automatic head size, so it wins. Regression: a
+  // styled field fell back to line arrows sampled on the box edges, whose
+  // short shafts hid behind their heads.
+  #[test]
+  fn vector_plot3d_style_restyles_solid_arrows() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "g = VectorPlot3D[{-y, x, 1}, {x, -1, 1}, {y, -1, 1}, {z, -1, 1}, \
+         VectorPoints -> 3, VectorStyle -> {Darker[Green], \
+         Arrowheads[Medium]}]; \
+         {Length[Cases[g, Arrow[_Tube], Infinity]], \
+         Union[Cases[g, {c_, Arrowheads[Medium], Arrow[_Tube]} :> c, \
+         Infinity]]}"
+      )
+      .unwrap(),
+      "{27, {RGBColor[0, 2/3, 0]}}"
+    );
+    assert_eq!(
+      interpret(
+        "g = VectorPlot3D[{-y, x, z}, {x, -1, 1}, {y, -1, 1}, {z, -1, 1}, \
+         VectorPoints -> 2, VectorStyle -> Red]; \
+         {Length[Cases[g, Arrow[_Tube], Infinity]], \
+         Union[Cases[g, {c_, Arrow[_]} :> c, Infinity]]}"
+      )
+      .unwrap(),
+      "{8, {RGBColor[1, 0, 0]}}"
+    );
+    let s = svg(
+      "VectorPlot3D[{-y, x, 1}, {x, -1, 1}, {y, -1, 1}, {z, -1, 1}, \
+       VectorPoints -> 3, VectorStyle -> Red]",
+    );
+    assert!(polygon_count(&s) > 27 * 10, "{s}");
+  }
+
   // The longest streamlines end in the gradient's orange, the slowest in
   // its dark blue.
   #[test]

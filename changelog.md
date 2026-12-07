@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- `VectorPlot3D` with a `VectorStyle` (a color, `Arrowheads[…]`, …) keeps
+    drawing solid tube arrows at the cell centers and restyles them with
+    those directives. It used to fall back to flat line arrows on the box
+    edges, whose short shafts were hidden behind their heads.
 - `RegionPlot3D` and `ContourPlot3D` draw each default mesh segment once.
     A segment on an edge that two triangles share was drawn twice, which
     made those mesh lines darker than the rest (the stroke is translucent)
