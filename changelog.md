@@ -2,6 +2,15 @@
 
 # Unreleased
 
+- `RegionPlot3D` and `ContourPlot3D` draw each default mesh segment once.
+    A segment on an edge that two triangles share was drawn twice, which
+    made those mesh lines darker than the rest (the stroke is translucent)
+    and the SVG up to twice as large.
+- A ZeroMQ `SocketOpen` on a port already in use fails with libzmq's
+    "Address already in use" on every platform, as in Wolfram, instead of
+    the Windows system message.
+- The default mesh outline of a scattered-point surface is drawn in the
+    same order on every run.
 
 # 2026-12-07 - 0.5.0
 

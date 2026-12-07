@@ -12403,6 +12403,22 @@ mod plot3d {
         ));
       }
 
+      // A grid plane through an edge two triangles share cut both of them
+      // along it, so the segment was drawn twice: darker (the stroke is
+      // translucent), and the two copies' order varied across platforms.
+      #[test]
+      fn mesh_segments_are_drawn_once() {
+        let counts = interpret(
+          "g = RegionPlot3D[x^2 + y^3 - z^2 > 0, {x, -2, 2}, {y, -2, 2}, \
+           {z, -2, 2}]; segs = Flatten[Cases[g, Line[l_] :> \
+           If[Depth[l] == 4, l, {l}], Infinity], 1]; \
+           {Length[segs] > 1000, Length[segs] == \
+           Length[DeleteDuplicates[Sort /@ segs]]}",
+        )
+        .unwrap();
+        assert_eq!(counts, "{True, True}");
+      }
+
       #[test]
       fn cube_region() {
         // Always true - should show a solid cube

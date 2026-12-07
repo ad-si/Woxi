@@ -654,6 +654,20 @@ fn os_error_text(err: &std::io::Error) -> String {
   }
 }
 
+/// The text libzmq's `zmq_strerror` gives for a bind error. libzmq spells
+/// the socket errors the same on every platform (on Windows it maps the
+/// WSA codes to the POSIX wording), so the host's own text is used only
+/// for the errors it has no fixed wording for.
+#[cfg(not(target_arch = "wasm32"))]
+fn zmq_error_text(err: &std::io::Error) -> String {
+  use std::io::ErrorKind;
+  match err.kind() {
+    ErrorKind::AddrInUse => "Address already in use".to_string(),
+    ErrorKind::PermissionDenied => "Permission denied".to_string(),
+    _ => os_error_text(err),
+  }
+}
+
 /// Split `"host:port"`, `"tcp://host:port"` or a bare `"port"`.
 #[cfg(not(target_arch = "wasm32"))]
 fn parse_host_port(spec: &str, default_host: &str) -> Option<Endpoint> {
@@ -854,7 +868,7 @@ fn zmq_open(spec: &Expr, kind: &str) -> Expr {
       return sockets_failure(
         head,
         "zmqinvcmd",
-        vec![Expr::String(os_error_text(&err))],
+        vec![Expr::String(zmq_error_text(&err))],
       );
     }
   };

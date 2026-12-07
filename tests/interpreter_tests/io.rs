@@ -4273,24 +4273,38 @@ mod information {
 mod directory_name {
   use super::*;
 
+  /// Without an `OperatingSystem` option the result uses the host's
+  /// separator, as in WL: these expectations are written with `/`.
+  fn host(path: &str) -> String {
+    path.replace('/', std::path::MAIN_SEPARATOR_STR)
+  }
+
+  /// `host` for an `InputForm` string, where a backslash is escaped.
+  fn host_input(path: &str) -> String {
+    path.replace('/', &std::path::MAIN_SEPARATOR.escape_default().to_string())
+  }
+
   #[test]
   fn absolute_path_with_file() {
     assert_eq!(
       interpret(r#"DirectoryName["/home/user/file.txt"]"#).unwrap(),
-      "/home/user/"
+      host("/home/user/")
     );
   }
 
   #[test]
   fn relative_path_with_file() {
-    assert_eq!(interpret(r#"DirectoryName["a/b/c"]"#).unwrap(), "a/b/");
+    assert_eq!(
+      interpret(r#"DirectoryName["a/b/c"]"#).unwrap(),
+      host("a/b/")
+    );
   }
 
   #[test]
   fn trailing_separator() {
     assert_eq!(
       interpret(r#"DirectoryName["/home/user/"]"#).unwrap(),
-      "/home/"
+      host("/home/")
     );
   }
 
@@ -4311,14 +4325,14 @@ mod directory_name {
 
   #[test]
   fn single_component_under_root() {
-    assert_eq!(interpret(r#"DirectoryName["/home"]"#).unwrap(), "/");
+    assert_eq!(interpret(r#"DirectoryName["/home"]"#).unwrap(), host("/"));
   }
 
   #[test]
   fn with_n_parameter() {
     assert_eq!(
       interpret(r#"DirectoryName["/home/user/file.txt", 2]"#).unwrap(),
-      "/home/"
+      host("/home/")
     );
   }
 
@@ -4329,19 +4343,25 @@ mod directory_name {
 
   #[test]
   fn relative_trailing_slash() {
-    assert_eq!(interpret(r#"DirectoryName["a/b/c/"]"#).unwrap(), "a/b/");
+    assert_eq!(
+      interpret(r#"DirectoryName["a/b/c/"]"#).unwrap(),
+      host("a/b/")
+    );
   }
 
   #[test]
   fn n_equals_one_explicit() {
-    assert_eq!(interpret(r#"DirectoryName["/a/b", 1]"#).unwrap(), "/a/");
+    assert_eq!(
+      interpret(r#"DirectoryName["/a/b", 1]"#).unwrap(),
+      host("/a/")
+    );
   }
 
   #[test]
   fn deep_path_n3() {
     assert_eq!(
       interpret(r#"DirectoryName["a/b/c/d.txt", 3]"#).unwrap(),
-      "a/"
+      host("a/")
     );
   }
 
@@ -4473,7 +4493,10 @@ mod directory_name {
 
   #[test]
   fn file_wrapper() {
-    assert_eq!(dir(r#"DirectoryName[File["a/b/c"]]"#), r#""a/b/""#);
+    assert_eq!(
+      dir(r#"DirectoryName[File["a/b/c"]]"#),
+      host_input(r#""a/b/""#)
+    );
   }
 
   #[test]
@@ -4512,7 +4535,7 @@ mod directory_name {
       r#"DirectoryName["a/b/c", OperatingSystem -> "Foo"]"#,
     )
     .unwrap();
-    assert_eq!(r.result, "a/b/");
+    assert_eq!(r.result, host("a/b/"));
     assert_eq!(
       r.warnings,
       vec![
@@ -4969,7 +4992,14 @@ mod parent_directory {
 
   #[test]
   fn arg_absolute() {
-    assert_eq!(interpret(r#"ParentDirectory["/usr/bin"]"#).unwrap(), "/usr");
+    let dir = std::env::temp_dir().join("woxi-parent-directory").join("a");
+    std::fs::create_dir_all(&dir).unwrap();
+    let parent = dir.parent().unwrap().to_string_lossy().into_owned();
+    assert_eq!(
+      interpret(&format!("ParentDirectory[{:?}]", dir.to_string_lossy()))
+        .unwrap(),
+      parent
+    );
   }
 
   #[test]
@@ -8110,12 +8140,15 @@ mod cases {
   }
   #[test]
   fn directory_name_1() {
-    assert_case(r#"DirectoryName["a/b/c"]"#, r#""a/b/""#);
+    assert_case(
+      r#"DirectoryName["a/b/c", OperatingSystem -> "Unix"]"#,
+      r#""a/b/""#,
+    );
   }
   #[test]
   fn directory_name_2() {
     assert_case(
-      r#"DirectoryName["a/b/c"]; DirectoryName["a/b/c", 2]"#,
+      r#"DirectoryName["a/b/c"]; DirectoryName["a/b/c", 2, OperatingSystem -> "Unix"]"#,
       r#""a/""#,
     );
   }

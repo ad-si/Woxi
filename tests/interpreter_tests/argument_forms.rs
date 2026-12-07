@@ -769,18 +769,17 @@ mod divisor_sigma_general_order {
 
   #[test]
   fn machine_real_order() {
-    assert_eq!(
-      interpret("DivisorSigma[0.5, 12]").unwrap(),
-      "12.059855727862907"
-    );
-    assert_eq!(
-      interpret("DivisorSigma[2.5, 8]").unwrap(),
-      "219.67619023324863"
-    );
-    assert_eq!(
-      interpret("DivisorSigma[0.5, 30]").unwrap(),
-      "21.344308671652403"
-    );
+    // The powers come from the platform's `pow`, whose last bit differs
+    // between libms (MSVC gives 219.67619023324858), so compare to WL's
+    // value with a tolerance of a few ulps.
+    for (code, expected) in [
+      ("DivisorSigma[0.5, 12]", 12.059_855_727_862_907),
+      ("DivisorSigma[2.5, 8]", 219.676_190_233_248_63),
+      ("DivisorSigma[0.5, 30]", 21.344_308_671_652_403),
+    ] {
+      let got: f64 = interpret(code).unwrap().parse().unwrap();
+      assert!((got / expected - 1.0).abs() < 1e-15, "{code}: {got}");
+    }
   }
 }
 
@@ -900,12 +899,34 @@ mod parent_directory_levels {
 
   #[test]
   fn several_levels_up() {
-    assert_eq!(interpret("ParentDirectory[\"/usr/bin\", 2]").unwrap(), "/");
-    assert_eq!(interpret("ParentDirectory[\"/usr/bin\", 5]").unwrap(), "/");
+    let dir = std::env::temp_dir()
+      .join("woxi-parent-directory-levels")
+      .join("a")
+      .join("b");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = format!("{:?}", dir.to_string_lossy());
+    let up = |n: usize| {
+      dir
+        .ancestors()
+        .nth(n)
+        .unwrap_or_else(|| dir.ancestors().last().unwrap())
+        .to_string_lossy()
+        .into_owned()
+    };
+    assert_eq!(
+      interpret(&format!("ParentDirectory[{path}, 2]")).unwrap(),
+      up(2)
+    );
+    // Going past the root stops there.
+    let depth = dir.ancestors().count();
+    assert_eq!(
+      interpret(&format!("ParentDirectory[{path}, {}]", depth + 3)).unwrap(),
+      up(depth + 3)
+    );
     // A File gives the parent as a string.
     assert_eq!(
-      interpret("ParentDirectory[File[\"/usr/bin\"]]").unwrap(),
-      "/usr"
+      interpret(&format!("ParentDirectory[File[{path}]]")).unwrap(),
+      up(1)
     );
   }
 

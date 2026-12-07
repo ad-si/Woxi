@@ -2828,30 +2828,33 @@ fn triangle_mesh_lines(
       }
     }
   }
-  // The outline: edges used by a single triangle.
+  // The outline: edges used by a single triangle, in triangle order (not
+  // the hash map's, which changes from run to run).
   let key = |p: &(f64, f64, f64)| (p.0.to_bits(), p.1.to_bits());
-  let mut uses: std::collections::HashMap<
-    _,
-    (usize, (f64, f64, f64), (f64, f64, f64)),
-  > = std::collections::HashMap::new();
+  let edge_key = |a: &(f64, f64, f64), b: &(f64, f64, f64)| {
+    if key(a) < key(b) {
+      (key(a), key(b))
+    } else {
+      (key(b), key(a))
+    }
+  };
+  let mut uses: std::collections::HashMap<_, usize> =
+    std::collections::HashMap::new();
+  for t in tris {
+    for e in 0..3 {
+      *uses.entry(edge_key(&t[e], &t[(e + 1) % 3])).or_insert(0) += 1;
+    }
+  }
   for t in tris {
     for e in 0..3 {
       let (a, b) = (t[e], t[(e + 1) % 3]);
-      let k = if key(&a) < key(&b) {
-        (key(&a), key(&b))
-      } else {
-        (key(&b), key(&a))
-      };
-      uses.entry(k).or_insert((0, a, b)).0 += 1;
-    }
-  }
-  for (n, a, b) in uses.into_values() {
-    if n == 1 {
-      lines.push(mesh_segment(
-        to_box(a.0, a.1, a.2),
-        to_box(b.0, b.1, b.2),
-        camera,
-      ));
+      if uses[&edge_key(&a, &b)] == 1 {
+        lines.push(mesh_segment(
+          to_box(a.0, a.1, a.2),
+          to_box(b.0, b.1, b.2),
+          camera,
+        ));
+      }
     }
   }
   lines
@@ -26812,6 +26815,10 @@ fn contour3d_render(
         style
       })
     });
+    // A plane through an edge two triangles share cuts both along it; the
+    // segment is drawn once, or its translucent stroke shows darker.
+    let mut seen: std::collections::HashSet<[[u64; 3]; 2]> =
+      std::collections::HashSet::new();
     for (tri, _) in &world_triangles {
       let t = tri.map(|p| [p.x, p.y, p.z]);
       for (axis, values) in planes.iter().enumerate() {
@@ -26839,6 +26846,11 @@ fn contour3d_render(
             a.iter().zip(b.iter()).all(|(x, y)| (x - y).abs() <= tol)
           });
           if ends.len() == 2 {
+            let mut key = [ends[0], ends[1]].map(|p| p.map(f64::to_bits));
+            key.sort_unstable();
+            if !seen.insert([key[0], key[1]]) {
+              continue;
+            }
             let (p0, p1) = (to_norm(ends[0]), to_norm(ends[1]));
             mesh_lines.push(match &axis_styles[axis] {
               Some(style) => styled_mesh_segment(
