@@ -1952,7 +1952,9 @@ fn cx_half_pow(half: Cx, p: f64) -> Cx {
 /// Power series for J_nu(z) (sign = -1) and I_nu(z) (sign = +1) at a complex
 /// argument and real order nu (not a negative integer):
 ///   (z/2)^nu / Gamma(nu+1) * Sum_k (sign*(z/2)^2)^k / (k! (nu+1)_k)
-fn bessel_series_complex(nu: f64, z: Cx, sign: f64) -> Cx {
+/// Returns the value with the sum of its terms' magnitudes, which bounds
+/// the sum's rounding error (see [`MACHINE_SERIES_MAX_LOSS`]).
+fn bessel_series_complex(nu: f64, z: Cx, sign: f64) -> (Cx, f64) {
   let half = (z.0 * 0.5, z.1 * 0.5);
   let u = cx_mul(half, half);
   let u = (sign * u.0, sign * u.1);
@@ -1960,20 +1962,23 @@ fn bessel_series_complex(nu: f64, z: Cx, sign: f64) -> Cx {
   let g = 1.0 / gamma_fn(nu + 1.0);
   let mut term = (g, 0.0);
   let mut sum = term;
+  let mut magnitude = g.abs();
   for k in 1..500usize {
     let f = 1.0 / (k as f64 * (nu + k as f64));
     term = cx_mul(term, (u.0 * f, u.1 * f));
     sum = (sum.0 + term.0, sum.1 + term.1);
+    magnitude += term.0.hypot(term.1);
     if term.0.hypot(term.1) < 1e-17 * sum.0.hypot(sum.1).max(1e-300) {
       break;
     }
   }
-  cx_mul(pref, sum)
+  (cx_mul(pref, sum), magnitude * pref.0.hypot(pref.1))
 }
 
 /// Sum_{k>=0} (psi(k+1) + psi(n+k+1)) * (sign*u)^k / (k! (n+k)!) with
-/// u = (z/2)^2, shared by the integer-order Y_n and K_n expansions.
-fn bessel_digamma_series_complex(n: u64, z: Cx, sign: f64) -> Cx {
+/// u = (z/2)^2, shared by the integer-order Y_n and K_n expansions, with
+/// the sum of its terms' magnitudes.
+fn bessel_digamma_series_complex(n: u64, z: Cx, sign: f64) -> (Cx, f64) {
   let half = (z.0 * 0.5, z.1 * 0.5);
   let u = cx_mul(half, half);
   let u = (sign * u.0, sign * u.1);
@@ -1984,11 +1989,13 @@ fn bessel_digamma_series_complex(n: u64, z: Cx, sign: f64) -> Cx {
   }
   let mut term = (1.0 / fact_n, 0.0);
   let mut sum = (0.0, 0.0);
+  let mut magnitude = 0.0;
   for k in 0..500usize {
     let kf = k as f64;
     let w = digamma(kf + 1.0) + digamma(n_f + kf + 1.0);
     let contrib = (term.0 * w, term.1 * w);
     sum = (sum.0 + contrib.0, sum.1 + contrib.1);
+    magnitude += contrib.0.hypot(contrib.1);
     let f = 1.0 / ((kf + 1.0) * (n_f + kf + 1.0));
     term = cx_mul(term, (u.0 * f, u.1 * f));
     if k > 2
@@ -1997,41 +2004,62 @@ fn bessel_digamma_series_complex(n: u64, z: Cx, sign: f64) -> Cx {
       break;
     }
   }
-  sum
+  (sum, magnitude)
 }
 
 /// Finite sum Sum_{k=0}^{n-1} (n-k-1)!/k! * (sign*(z/2)^2)^k, multiplied by
-/// (z/2)^(-n); the leading part of the Y_n and K_n expansions.
-fn bessel_finite_sum_complex(n: u64, z: Cx, sign: f64) -> Cx {
+/// (z/2)^(-n); the leading part of the Y_n and K_n expansions. Returns the
+/// value with the sum of its terms' magnitudes.
+fn bessel_finite_sum_complex(n: u64, z: Cx, sign: f64) -> (Cx, f64) {
   let half = (z.0 * 0.5, z.1 * 0.5);
   let u = cx_mul(half, half);
   let u = (sign * u.0, sign * u.1);
   let mut sum = (0.0, 0.0);
   let mut upow = (1.0, 0.0);
   let mut ratio = 1.0; // (n-k-1)!/k!
+  let mut magnitude = 0.0;
   for i in 1..n {
     ratio *= i as f64;
   }
   for k in 0..n {
     sum = (sum.0 + ratio * upow.0, sum.1 + ratio * upow.1);
+    magnitude += ratio * upow.0.hypot(upow.1);
     upow = cx_mul(upow, u);
     let kf = k as f64;
     if n >= k + 2 {
       ratio /= (n as f64 - kf - 1.0) * (kf + 1.0);
     }
   }
-  cx_mul(sum, cx_half_pow(half, -(n as f64)))
+  let scale = cx_half_pow(half, -(n as f64));
+  (cx_mul(sum, scale), magnitude * scale.0.hypot(scale.1))
 }
 
+/// The largest ratio between the magnitude of the terms a machine Bessel
+/// series combines and the magnitude of its result that
+/// [`bessel_complex_value`] accepts: the rounding error then stays near
+/// 1e-14 relative. Past it the cancellation is absorbed at extended
+/// precision, which is about a hundred times slower.
+const MACHINE_SERIES_MAX_LOSS: f64 = 16.0;
+
 /// J (`'J'`), I (`'I'`), Y (`'Y'`) or K (`'K'`) of real order `nu` at a
-/// complex argument, via power series (accurate for moderate |z|).
+/// complex argument: the machine power series where it cancels little,
+/// otherwise the extended-precision evaluation.
 fn bessel_complex_value(kind: char, nu: f64, z: Cx) -> Cx {
+  let (value, magnitude) = bessel_complex_machine(kind, nu, z);
+  let size = value.0.hypot(value.1);
+  if size.is_finite() && magnitude <= MACHINE_SERIES_MAX_LOSS * size {
+    return value;
+  }
   // The extended-precision evaluation absorbs the series' cancellation
   // (the J series at |z| = 40 adds terms near e^40) and that of the Y/K
   // reflection formulas.
-  if let Some(v) = super::numerical::bessel_complex_f64(kind, nu, z) {
-    return v;
-  }
+  super::numerical::bessel_complex_f64(kind, nu, z).unwrap_or(value)
+}
+
+/// J, I, Y or K of real order `nu` at a complex argument from the machine
+/// power series, with the magnitude of the terms they combine: its ratio to
+/// the value's magnitude measures the cancellation.
+fn bessel_complex_machine(kind: char, nu: f64, z: Cx) -> (Cx, f64) {
   let sign = if matches!(kind, 'J' | 'Y') { -1.0 } else { 1.0 };
   let is_int = nu == nu.floor();
   let half = (z.0 * 0.5, z.1 * 0.5);
@@ -2042,18 +2070,22 @@ fn bessel_complex_value(kind: char, nu: f64, z: Cx) -> Cx {
     let n = nu.abs() as u64;
     let neg_odd = nu < 0.0 && n % 2 == 1;
     let nf = n as f64;
-    let direct = bessel_series_complex(nf, z, sign);
-    let digamma_sum = bessel_digamma_series_complex(n, z, sign);
-    let digamma_term = cx_mul(cx_half_pow(half, nf), digamma_sum);
-    let finite = bessel_finite_sum_complex(n, z, -sign);
-    let val = match kind {
+    let (direct, direct_mag) = bessel_series_complex(nf, z, sign);
+    let (digamma_sum, digamma_mag) = bessel_digamma_series_complex(n, z, sign);
+    let half_n = cx_half_pow(half, nf);
+    let digamma_term = cx_mul(half_n, digamma_sum);
+    let digamma_mag = digamma_mag * half_n.0.hypot(half_n.1);
+    let (finite, finite_mag) = bessel_finite_sum_complex(n, z, -sign);
+    let log_mag = direct_mag * ln_half.0.hypot(ln_half.1);
+    return match kind {
       'J' | 'I' => {
         // J_{-n} = (-1)^n J_n, I_{-n} = I_n
-        if kind == 'J' && neg_odd {
+        let v = if kind == 'J' && neg_odd {
           scale(direct, -1.0)
         } else {
           direct
-        }
+        };
+        (v, direct_mag)
       }
       'Y' => {
         // Y_n = (2/pi) J_n ln(z/2) - (1/pi) finite - (1/pi) digamma_term
@@ -2062,36 +2094,45 @@ fn bessel_complex_value(kind: char, nu: f64, z: Cx) -> Cx {
           (2.0 * jl.0 - finite.0 - digamma_term.0) / pi,
           (2.0 * jl.1 - finite.1 - digamma_term.1) / pi,
         );
-        if neg_odd { scale(y, -1.0) } else { y }
+        let y = if neg_odd { scale(y, -1.0) } else { y };
+        (y, (2.0 * log_mag + finite_mag + digamma_mag) / pi)
       }
       _ => {
         // K_n = (1/2) finite - (-1)^n ln(z/2) I_n + (-1)^n (1/2) digamma_term
         let par = if n.is_multiple_of(2) { 1.0 } else { -1.0 };
         let il = cx_mul(direct, ln_half);
         (
-          0.5 * finite.0 - par * il.0 + 0.5 * par * digamma_term.0,
-          0.5 * finite.1 - par * il.1 + 0.5 * par * digamma_term.1,
+          (
+            0.5 * finite.0 - par * il.0 + 0.5 * par * digamma_term.0,
+            0.5 * finite.1 - par * il.1 + 0.5 * par * digamma_term.1,
+          ),
+          0.5 * finite_mag + log_mag + 0.5 * digamma_mag,
         )
       }
     };
-    return val;
   }
   match kind {
     'J' | 'I' => bessel_series_complex(nu, z, sign),
     'Y' => {
       // Y_nu = (J_nu cos(nu pi) - J_{-nu}) / sin(nu pi)
-      let jp = bessel_series_complex(nu, z, -1.0);
-      let jm = bessel_series_complex(-nu, z, -1.0);
+      let (jp, jp_mag) = bessel_series_complex(nu, z, -1.0);
+      let (jm, jm_mag) = bessel_series_complex(-nu, z, -1.0);
       let s = (nu * pi).sin();
       let c = (nu * pi).cos();
-      ((jp.0 * c - jm.0) / s, (jp.1 * c - jm.1) / s)
+      (
+        ((jp.0 * c - jm.0) / s, (jp.1 * c - jm.1) / s),
+        (jp_mag * c.abs() + jm_mag) / s.abs(),
+      )
     }
     _ => {
       // K_nu = pi/2 (I_{-nu} - I_nu) / sin(nu pi)
-      let ip = bessel_series_complex(nu, z, 1.0);
-      let im = bessel_series_complex(-nu, z, 1.0);
+      let (ip, ip_mag) = bessel_series_complex(nu, z, 1.0);
+      let (im, im_mag) = bessel_series_complex(-nu, z, 1.0);
       let f = pi / 2.0 / (nu * pi).sin();
-      ((im.0 - ip.0) * f, (im.1 - ip.1) * f)
+      (
+        ((im.0 - ip.0) * f, (im.1 - ip.1) * f),
+        (ip_mag + im_mag) * f.abs(),
+      )
     }
   }
 }
@@ -2189,9 +2230,30 @@ fn bessel_complex_numeric(
     return None;
   }
   let negative_real = im == 0.0 && re < 0.0;
+  // `3. + 0.*I` is a complex number with a zero imaginary part, unlike `3.`.
+  let complex_arg =
+    crate::functions::math_ast::arithmetic::contains_imaginary_unit(z_expr);
   let needs_branch = matches!(kind, 'Y' | 'K') || nu != nu.floor();
-  if im == 0.0 && !(negative_real && needs_branch) {
+  if im == 0.0 && !complex_arg && !(negative_real && needs_branch) {
     return None;
+  }
+  if im == 0.0 && re > 0.0 {
+    // A complex argument on the positive real axis (`3. + 0.*I`) gives the
+    // real value; wolframscript keeps the zero imaginary part except for an
+    // integer-order Y or K.
+    use crate::functions::math_ast::bessel_bigfloat::{BesselKind, bessel_f64};
+    let real_kind = match kind {
+      'J' => BesselKind::J,
+      'I' => BesselKind::I,
+      'Y' => BesselKind::Y,
+      _ => BesselKind::K,
+    };
+    let v = bessel_f64(real_kind, nu, re)?;
+    return Some(if matches!(kind, 'Y' | 'K') && nu == nu.floor() {
+      Expr::Real(v)
+    } else {
+      build_complex_float_expr_keep_real(v, 0.0)
+    });
   }
   // Arbitrary-precision arguments keep their precision: J and I have an
   // arbitrary-precision complex series, evaluated at the lowest precision
@@ -2218,7 +2280,13 @@ fn bessel_complex_numeric(
     }
   }
   if negative_real && let Some((r, i)) = bessel_negative_real(kind, nu, -re) {
-    return Some(build_complex_float_expr(r, i));
+    // An integer-order J or I is real there: `J_2(-3. + 0.*I)` is
+    // `0.486… + 0.*I`, keeping the zero imaginary part like wolframscript.
+    return Some(if i == 0.0 {
+      build_complex_float_expr_keep_real(r, 0.0)
+    } else {
+      build_complex_float_expr(r, i)
+    });
   }
   let (r, i) = bessel_complex_value(kind, nu, (re, im));
   Some(build_complex_float_expr(r, i))

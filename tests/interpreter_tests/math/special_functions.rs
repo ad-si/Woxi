@@ -147,6 +147,76 @@ mod complex_bessel_airy_large_arguments {
       "{}"
     );
   }
+
+  // Small complex arguments, where the machine series cancels little, keep
+  // the machine series instead of the extended-precision path; the integer
+  // order Y/K at extended precision took about 4 ms a call, which made a
+  // `Plot3D` of `BesselK` over the complex plane take a minute. The values
+  // are wolframscript's at 30 digits.
+  #[test]
+  fn small_arguments_stay_accurate() {
+    for (code, re, im) in [
+      (
+        "BesselK[2, 0.3 + 0.7 I]",
+        -2.878_063_295_834_374,
+        -2.385_054_533_944_241_5,
+      ),
+      (
+        "BesselY[0, 3. + 2. I]",
+        1.000_803_196_554_890_2,
+        -1.231_441_609_303_427_6,
+      ),
+      (
+        "BesselK[2.5, 1. - 1.5 I]",
+        -0.920_984_339_896_572_2,
+        0.177_921_418_745_362_12,
+      ),
+    ] {
+      assert_complex_close(code, re, im);
+    }
+  }
+
+  #[test]
+  fn many_small_argument_values_are_fast() {
+    let start = std::time::Instant::now();
+    interpret(
+      "Do[BesselK[-2, x + 0.7 I]; BesselY[1, x - 0.4 I], \
+       {x, -3., 3., 0.01}]",
+    )
+    .unwrap();
+    assert!(
+      start.elapsed() < std::time::Duration::from_secs(3),
+      "1200 small-argument Bessel values took {:?}",
+      start.elapsed()
+    );
+  }
+
+  // A complex argument with a zero imaginary part evaluates like
+  // wolframscript: the real value with `+ 0.*I`, except a plain real for
+  // an integer-order Y or K on the positive axis.
+  #[test]
+  fn zero_imaginary_part() {
+    for (code, expected) in [
+      ("Head[BesselJ[2, 3. + 0. I]]", "Complex"),
+      ("Head[BesselI[2.5, 3. + 0. I]]", "Complex"),
+      ("Head[BesselY[2.5, 3. + 0. I]]", "Complex"),
+      ("Head[BesselK[2.5, 3. + 0. I]]", "Complex"),
+      ("Head[BesselY[2, 3. + 0. I]]", "Real"),
+      ("Head[BesselK[2, 3. + 0. I]]", "Real"),
+      ("Head[BesselJ[2, -3. + 0. I]]", "Complex"),
+      ("Im[BesselJ[2, -3. + 0. I]]", "0."),
+      ("Head[BesselJ[2, 3.]]", "Real"),
+      ("Head[BesselJ[2, -3.]]", "Real"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+    assert_rel_close(
+      "Re[BesselJ[2, 3. + 0. I]]",
+      0.486_091_260_585_891_1,
+      1e-14,
+    );
+    assert_rel_close("BesselK[2, 3. + 0. I]", 0.061_510_458_471_742_04, 1e-14);
+  }
 }
 
 // Zeta high on the critical line and ZetaZero's zero count (issue #3560).
