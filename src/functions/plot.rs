@@ -13261,16 +13261,32 @@ pub(crate) fn chart_legend_entry_svg(
   )
 }
 
+/// How the bars of a horizontal `BarChart` are laid out and labeled: its
+/// `ChartLayout` and `BarSpacing`, where `Placed` puts the `ChartLabels`,
+/// and whether a flat label list names the bars of each group rather than
+/// the groups.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct HorizontalBarLayout {
+  pub layout: BarLayout,
+  pub spacing: BarSpacing,
+  pub label_position: crate::functions::chart::LabelPosition,
+  pub labels_per_bar: bool,
+}
+
 /// Generate SVG for a horizontal BarChart (`BarOrigin -> Left`).
 ///
 /// Categories run down the left edge (first input at the bottom, matching
 /// wolframscript), bars grow rightward from zero, and the value axis with its
-/// ticks sits along the bottom. `bar_labels` (from `LabelingFunction`) are
-/// drawn just past each bar's end. Unlike the vertical renderer this builds
-/// the SVG directly rather than via plotters, since the axes are swapped.
+/// ticks sits along the bottom. The bars are placed by the same
+/// [`bar_rects`] layout as a vertical chart's (so `ChartLayout ->
+/// "Stacked"`/`"Percentile"`/… pile them the same way), turned on their
+/// side. `bar_labels` (from `LabelingFunction`) are drawn just past each
+/// bar's end. Unlike the vertical renderer this builds the SVG directly
+/// rather than via plotters, since the axes are swapped.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn generate_horizontal_bar_svg(
   groups: &[Vec<f64>],
+  bar_layout: HorizontalBarLayout,
   svg_width: u32,
   svg_height: u32,
   full_width: bool,
@@ -13296,15 +13312,18 @@ pub(crate) fn generate_horizontal_bar_svg(
     .unwrap_or(1)
     .max(1);
 
-  // Value axis (horizontal): anchored at 0 with 10% headroom unless an
+  let layout = bar_layout.layout;
+  let rects = bar_rects(groups, layout, bar_layout.spacing);
+
+  // Value axis (horizontal): anchored at 0 with 10% headroom past the
+  // drawn bars (a stack's total, a percentile stack's 100) unless an
   // explicit PlotRange overrides it.
   let (x_min, x_max) = if let Some((a, b)) = plot_range_x {
     (a, b)
   } else {
-    let m = groups
+    let m = rects
       .iter()
-      .flat_map(|g| g.iter())
-      .copied()
+      .flat_map(|r| [r.y0, r.y1])
       .fold(f64::NEG_INFINITY, f64::max)
       .max(0.0)
       * 1.1;
@@ -13454,47 +13473,59 @@ pub(crate) fn generate_horizontal_bar_svg(
     "#000000"
   };
   let band_h = plot_h / n.max(1) as f64;
-  // WL leaves 0.098 of each band free (bars from 0.549 to 1.451).
-  let gap_frac = 2.0 * (0.548_798_252_002_913_3 - 0.5);
-  for (gi, group) in groups.iter().enumerate() {
-    let band_bottom = axis_bottom - gi as f64 * band_h;
-    let band_top = band_bottom - band_h;
-    let inner_top = band_top + band_h * gap_frac / 2.0;
-    let inner_h = band_h * (1.0 - gap_frac);
-    let sub_h = inner_h / k as f64;
-    for (bi, &val) in group.iter().enumerate() {
-      let (r, g, b) = if !chart_style.is_empty() {
-        let idx = if k > 1 { bi } else { gi };
-        let c = &chart_style[idx % chart_style.len()];
-        (
-          (c.r.clamp(0.0, 1.0) * 255.0).round() as u8,
-          (c.g.clamp(0.0, 1.0) * 255.0).round() as u8,
-          (c.b.clamp(0.0, 1.0) * 255.0).round() as u8,
-        )
-      } else if k > 1 {
-        crate::functions::chart::CHART_COLORS
-          [bi % crate::functions::chart::CHART_COLORS.len()]
-      } else if !chart_legends.is_empty() {
-        crate::functions::chart::CHART_COLORS
-          [gi % crate::functions::chart::CHART_COLORS.len()]
-      } else {
-        crate::functions::chart::CHART_COLORS[0]
-      };
-      let y0 = inner_top + bi as f64 * sub_h;
-      let x_end = map_x(val);
-      let (rx, rwid) = if x_end >= bar_base {
-        (bar_base, x_end - bar_base)
-      } else {
-        (x_end, bar_base - x_end)
-      };
-      let tooltip = crate::functions::chart::format_chart_value(val);
-      svg.push_str(&format!(
+  // A bar's extent along the category axis, from the layout's coordinate
+  // (group `g` spans `g..g + 1`, its first bar first): the groups run up
+  // from the bottom, the bars of a group down from its top.
+  let bar_top_bottom = |rect: &BarRect| -> (f64, f64) {
+    let g = rect.group as f64;
+    let band_top = axis_bottom - (g + 1.0) * band_h;
+    (
+      band_top + (rect.x0 - g) * band_h,
+      band_top + (rect.x1 - g) * band_h,
+    )
+  };
+  for rect in &rects {
+    let (gi, bi) = (rect.group, rect.index);
+    let (r, g, b) = if !chart_style.is_empty() {
+      let idx = if k > 1 { bi } else { gi };
+      let c = &chart_style[idx % chart_style.len()];
+      (
+        (c.r.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (c.g.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (c.b.clamp(0.0, 1.0) * 255.0).round() as u8,
+      )
+    } else if k > 1 {
+      crate::functions::chart::CHART_COLORS
+        [bi % crate::functions::chart::CHART_COLORS.len()]
+    } else if !chart_legends.is_empty() {
+      crate::functions::chart::CHART_COLORS
+        [gi % crate::functions::chart::CHART_COLORS.len()]
+    } else {
+      crate::functions::chart::CHART_COLORS[0]
+    };
+    let (y0, y1) = bar_top_bottom(rect);
+    let sub_h = y1 - y0;
+    // A bar on the axis starts at the axis' base (the left edge of a
+    // range that starts past 0); a stacked one where the last ended.
+    let x_start = if rect.y0 == 0.0 {
+      bar_base
+    } else {
+      map_x(rect.y0)
+    };
+    let x_end = map_x(rect.y1);
+    let (rx, rwid) = if x_end >= x_start {
+      (x_start, x_end - x_start)
+    } else {
+      (x_end, x_start - x_end)
+    };
+    let val = groups[gi][bi];
+    let tooltip = crate::functions::chart::format_chart_value(val);
+    svg.push_str(&format!(
         "<rect x=\"{rx:.2}\" y=\"{y0:.2}\" width=\"{rwid:.2}\" height=\"{sub_h:.2}\" \
          fill=\"rgb({r},{g},{b})\" stroke=\"{edge}\" stroke-opacity=\"0.66\" \
          stroke-width=\"{:.2}\"><title>{tooltip}</title></rect>\n",
         0.75 * sf
       ));
-    }
   }
 
   // Axis lines: left (categories) and bottom (values), hairlines like a
@@ -13535,8 +13566,61 @@ pub(crate) fn generate_horizontal_bar_svg(
     }
   }
 
+  // Labels placed `Above` or at the `Center` of the bars: over (or in) each
+  // bar for a label per bar, else over (or in) each group's bars.
+  let placed_on_bars = !matches!(
+    bar_layout.label_position,
+    crate::functions::chart::LabelPosition::Below
+  );
+  if has_chart_labels && placed_on_bars {
+    let per_bar = bar_layout.labels_per_bar && k > 1;
+    let anchors: Vec<(usize, f64, f64, f64)> = if per_bar {
+      rects
+        .iter()
+        .map(|r| {
+          let (top, bottom) = bar_top_bottom(r);
+          (
+            r.index,
+            f64::midpoint(map_x(r.y0), map_x(r.y1)),
+            top,
+            bottom,
+          )
+        })
+        .collect()
+    } else {
+      (0..n)
+        .filter_map(|gi| {
+          let of_group = || rects.iter().filter(|r| r.group == gi);
+          let lo = of_group().map(|r| r.y0.min(r.y1)).reduce(f64::min)?;
+          let hi = of_group().map(|r| r.y0.max(r.y1)).reduce(f64::max)?;
+          let top = of_group().map(|r| bar_top_bottom(r).0).reduce(f64::min)?;
+          let bottom =
+            of_group().map(|r| bar_top_bottom(r).1).reduce(f64::max)?;
+          Some((gi, f64::midpoint(map_x(lo), map_x(hi)), top, bottom))
+        })
+        .collect()
+    };
+    for (i, cx, top, bottom) in anchors {
+      let Some(label) = chart_labels.get(i).filter(|l| !l.text.is_empty())
+      else {
+        continue;
+      };
+      let y = match bar_layout.label_position {
+        crate::functions::chart::LabelPosition::Center => {
+          f64::midpoint(top, bottom) + font_size * 0.35
+        }
+        _ => top - 4.0 * sf,
+      };
+      svg.push_str(&format!(
+        "<text x=\"{cx:.2}\" y=\"{y:.2}\" text-anchor=\"middle\" \
+         font-family=\"sans-serif\" font-size=\"{font_size:.0}\" fill=\"{label_fill}\"{label_weight}>{}</text>\n",
+        crate::functions::graphics::box_string_to_svg(&label.text)
+      ));
+    }
+  }
+
   // Category labels: right-aligned just left of each band.
-  if has_chart_labels {
+  if has_chart_labels && !placed_on_bars {
     for (i, label) in chart_labels.iter().enumerate().take(n) {
       if label.text.is_empty() {
         continue;
@@ -13554,28 +13638,19 @@ pub(crate) fn generate_horizontal_bar_svg(
 
   // Value labels (LabelingFunction) just past each bar end.
   if has_value_labels {
-    let mut flat = 0usize;
-    for (gi, group) in groups.iter().enumerate() {
-      let band_bottom = axis_bottom - gi as f64 * band_h;
-      let band_top = band_bottom - band_h;
-      let inner_top = band_top + band_h * gap_frac / 2.0;
-      let inner_h = band_h * (1.0 - gap_frac);
-      let sub_h = inner_h / k as f64;
-      for (bi, &val) in group.iter().enumerate() {
-        let text = bar_labels.get(flat).cloned().unwrap_or_default();
-        flat += 1;
-        if text.is_empty() {
-          continue;
-        }
-        let y0 = inner_top + bi as f64 * sub_h;
-        let lx = map_x(val).max(bar_base) + 6.0 * sf;
-        svg.push_str(&format!(
-          "<text x=\"{lx:.2}\" y=\"{:.2}\" text-anchor=\"start\" \
-           font-family=\"sans-serif\" font-size=\"{font_size:.0}\" fill=\"{label_fill}\"{label_weight}>{}</text>\n",
-          y0 + sub_h / 2.0 + font_size * 0.35,
-          crate::functions::graphics::box_string_to_svg(&text)
-        ));
+    for (flat, rect) in rects.iter().enumerate() {
+      let text = bar_labels.get(flat).cloned().unwrap_or_default();
+      if text.is_empty() {
+        continue;
       }
+      let (y0, y1) = bar_top_bottom(rect);
+      let lx = map_x(rect.y0.max(rect.y1)).max(bar_base) + 6.0 * sf;
+      svg.push_str(&format!(
+        "<text x=\"{lx:.2}\" y=\"{:.2}\" text-anchor=\"start\" \
+         font-family=\"sans-serif\" font-size=\"{font_size:.0}\" fill=\"{label_fill}\"{label_weight}>{}</text>\n",
+        f64::midpoint(y0, y1) + font_size * 0.35,
+        crate::functions::graphics::box_string_to_svg(&text)
+      ));
     }
   }
 
