@@ -13,7 +13,7 @@ exclude = ["fuzz"]
 name = "woxi"
 description = "Interpreter for a subset of the Wolfram Language"
 keywords = ["wolfram", "wolfram-language", "mathematica", "cas", "math"]
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 # Point at the lowercase file explicitly; otherwise cargo auto-detects it
 # via a case-insensitive search for README.md and synthesizes a duplicate
@@ -239,14 +239,14 @@ num-traits = "0.2.19"
 # Fast non-cryptographic hashing for the interpreter's hot symbol tables
 # (built-in names, attributes), already in the dependency graph.
 rustc-hash = "2"
-woxi-reduce = { version = "0.1.0", path = "crates/woxi-reduce" }
+woxi-reduce = { version = "0.1.1", path = "crates/woxi-reduce" }
 # Held on 2.8: pest 2.9 probes the remaining native stack (pest_stack_guard)
 # on every rule call, which made parse-heavy evaluation ~30% slower
 # (plot3d_of_one_element_list_result: 9 s -> 12 s, timing out in CI).
 pest = "~2.8.8"
 # The pest grammar and its generated parser (`WolframParser`, `Rule`), kept
 # in a separate crate so `pest_derive` doesn't rerun on every rebuild.
-woxi-parser = { version = "0.1.0", path = "crates/woxi-parser" }
+woxi-parser = { version = "0.2.0", path = "crates/woxi-parser" }
 petgraph = "0.8.3"
 rand = "0.10"
 runtimelib = { version = "3.0", features = ["tokio-runtime"], optional = true }

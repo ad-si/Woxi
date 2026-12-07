@@ -2,6 +2,38 @@
 
 # Unreleased
 
+
+# 2026-12-07 - 0.5.0
+
+## Highlights
+
+- Wolfram Demonstrations run much closer to Wolfram: `Manipulate` panels in
+    Woxi Studio get live sliders, animators, triggers, toggler and setter
+    bars, `OpenerView`, `FlipView`, tooltips, scrolling panes and custom
+    `ControlPlacement` layouts.
+- Plots and 3D scenes match Wolfram more closely: `ClippingStyle` caps
+    in `Plot3D`, `FaceGrids`, `AxesStyle`, depth ordering of crossing 3D
+    faces, typeset `TraditionalForm` titles and labels, `GraphicsGrid` and
+    `GraphicsRow` layouts, and `Show` that keeps each plot's own padding,
+    legends and color functions.
+- Sounds are drawn as notebook sound boxes with a spectrogram and waveform.
+    `ListPlay` takes `PlayRange`, and `Play` scales loud signals down
+    instead of clipping them.
+- New functionality includes `Classify`, `MannWhitneyTest`,
+    `CylindricalDecomposition` for linear formulas, `FiniteGroupData`,
+    `ChemicalData`, `ProteinData`, more `PolyhedronData` and `KnotData`,
+    `ListDeconvolve`, `Thinning`, native ZeroMQ sockets and step-wise
+    `NDSolve` with `DiscreteVariables`.
+- Machine numbers far beyond the double range stay finite (`Exp[30000.]`),
+    and large symbolic sums, machine-complex arrays, 3D rotations and long
+    string searches are several times faster.
+
+## Changes in detail
+
+- `BesselJ`, `BesselI`, `BesselY` and `BesselK` evaluate at a machine
+    complex argument with a zero imaginary part (`BesselJ[2, 3. + 0. I]` is
+    `0.486… + 0.*I`, an integer-order `BesselK[2, 3. + 0. I]` the real
+    `0.0615…`) instead of staying unevaluated.
 - A sound is drawn as the sound box a notebook shows: its spectrogram on a
     logarithmic 20 Hz – 10 kHz axis, its waveform, and a toolbar with play
     and stop buttons, the duration and the sample rate.
