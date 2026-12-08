@@ -861,6 +861,26 @@ mod column_visual_mode {
     }
   }
 
+  /// A hidden `Grid` item keeps the room the grid is drawn with, rather
+  /// than the width of the grid's source text.
+  #[test]
+  fn an_invisible_grid_item_reserves_the_grids_room() {
+    clear_state();
+    let grid = "Grid[{{\"a\", \"b\"}, {\"c\", \"d\"}}, Frame -> All]";
+    let head = |src: String| {
+      interpret_with_stdout(&src)
+        .unwrap()
+        .graphics
+        .unwrap()
+        .split_once('>')
+        .map(|(head, _)| head.to_string())
+        .unwrap()
+    };
+    let hidden = head(format!("Column[{{{grid}, Invisible[{grid}], \"x\"}}]"));
+    let shown = head(format!("Column[{{{grid}, {grid}, \"x\"}}]"));
+    assert_eq!(hidden, shown);
+  }
+
   #[test]
   fn column_right_alignment_svg() {
     clear_state();

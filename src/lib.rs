@@ -5708,6 +5708,17 @@ fn render_inline_display_wrapper(expr: &syntax::Expr) -> syntax::Expr {
 }
 
 fn render_inline_display_wrapper_impl(expr: &syntax::Expr) -> syntax::Expr {
+  // An `Invisible[content]` item whose content is drawn as a picture (a
+  // hidden `Grid`, `Column`, graphic, …) keeps the footprint that picture
+  // takes but paints nothing, rather than being measured as the content's
+  // source text. Other content is laid out blank by the layout itself.
+  if let Some(content) = functions::graphics::invisible_content(expr)
+    && let syntax::Expr::Graphics { svg, .. } =
+      &render_inline_display_wrapper(&content)
+    && let Some(hidden) = functions::graphics::hide_svg_content(svg)
+  {
+    return graphics_result(hidden);
+  }
   // `Style[TraditionalForm[Text[…]], 16]` is a text display like a bare
   // `Text[…]`: the text face covers the styled content.
   if let Some(hoisted) = functions::graphics::hoist_text_display(expr) {
