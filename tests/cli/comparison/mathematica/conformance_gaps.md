@@ -12589,3 +12589,26 @@ do under their own lights. Woxi therefore writes the default lights
 lights only the other primitives. Whether WL's own symbolic output spells
 those lights out, writes `Lighting -> Automatic`, or keeps them elsewhere was
 not checked, since no wolframscript was available.
+
+## `SurvivalModel` internals and `EventMatrixPlot` styling (unverified)
+
+```wolfram
+s = SurvivalModelFit[EventData[{2., 3., 3., 5.}, {0, 0, 1, 0}]];
+{s[4.], s["PointwiseBands"][4.], s["EventMatrixPlot"]}
+```
+
+Woxi's `SurvivalModelFit` fits the Kaplan–Meier estimate and computes
+`"PointwiseBands"` from Greenwood's variance on the log-log scale (the
+documented default `ConfidenceTransform -> "LogLog"`). The `SurvivalModel`
+it returns holds an association of the data and confidence level, which is
+not WL's internal form, and `"EventMatrixPlot"` draws one line per
+observation ending in a filled point (event) or an open circle (censored),
+whose styling was not compared with WL's. No wolframscript was available to
+check the band values, the object's `InputForm`, or the plot.
+
+## Points of a `RegionPlot`'s `GraphicsComplex` (unverified)
+
+`RegionPlot[…][[1]]` is a `GraphicsComplex`, as in WL, but its points are
+only the vertices of the traced region boundary (and mesh lines), not every
+sample of WL's triangulated interior. The extreme coordinates of
+`RegionPlot[…][[1, 1]]` agree; its length does not.

@@ -2184,7 +2184,7 @@ Simplex,"Symbolic simplex geometric region; stays unevaluated and is consumed by
 ArrayComponents,"Replaces identical array elements with integer component indices (with optional level and label rules)",✅,pure,8.0,2165
 MorphologicalTransform,"Applies morphological operations to binary images",🚫,None,8.0,2165
 WebImageSearch,"Searches the web for images matching a query",🚫,None,11.1,2165
-EventData,"",🚫,,9.0,2167
+EventData,"Event times with optional right-censoring indicators",✅,pure,9.0,2167
 TensorExpand,"Expand products of sums in tensor operations",✅,pure,9.0,2167
 StringStartsQ,"Checks if a string starts with a specific substring; supports the one-argument operator form",✅,pure,10.1,2168
 BubbleChart3D,"Creates a 3D bubble chart visualization",✅,pure,7.0,2170
@@ -3320,7 +3320,7 @@ NHoldRest,"Attribute preventing N from numericizing all but the first argument",
 PageFooters,"",🚫,,4.0,3344
 ProbitModelFit,"Probit regression model fitting via IRLS",✅,pure,7.0,3344
 RootIntervals,"",,,6.0,3344
-SurvivalModelFit,"",,,9.0,3344
+SurvivalModelFit,"Kaplan-Meier survival model from event data",✅,pure,9.0,3344
 AlternativeHypothesis,"",,,8.0,3353
 ClipPlanesStyle,"",🚫,,10.0,3353
 CreateSearchIndex,"",🚫,,10.2,3353
@@ -5019,7 +5019,7 @@ SearchResultObject,"",🚫,,11.0,5184
 SocketObject,"Symbolic representation of an open socket",✅,unevaluated,10.3,5184
 SocketWaitNext,"Wait until one of a list of sockets sees activity",✅,effectful,11.2,5184
 StereochemistryElements,"",,,12.0,5184
-SurvivalModel,"",,,9.0,5184
+SurvivalModel,"Survival model object queried at times or for properties",✅,pure,9.0,5184
 SystemModeler,"",🚫,,11.3,5184
 ThompsonGroupTh,"",,,8.0,5184
 TotalWidth,"Option specifying the total width for formatted output",✅,none,1.0,5184

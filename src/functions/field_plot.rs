@@ -5012,6 +5012,9 @@ fn bilinear_grid_value(grid: &[Vec<f64>], u: f64, v: f64) -> f64 {
 }
 
 pub fn contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let Some(narrowed) = narrow_to_plot_window(args) {
+    return contour_plot_ast(&narrowed);
+  }
   // A body that names its function indirectly (`f = x^2 + y^2;
   // ContourPlot[f, …]`) is evaluated once first — see
   // `resolve_indirect_plot_body`.
@@ -6295,7 +6298,14 @@ pub fn region_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       crate::functions::graphics::option_name_value(opt).map(|(name, _)| name)
     })
     .collect();
-  let mut graphics_args = vec![Expr::List(items.into())];
+  // Like Wolfram, the primitives share one `GraphicsComplex`, so
+  // `RegionPlot[…][[1, 1]]` is the list of the region's vertices.
+  let content = if items.is_empty() {
+    Expr::List(items.into())
+  } else {
+    graphics_complex(items)
+  };
+  let mut graphics_args = vec![content];
   graphics_args.extend(
     opts
       .iter()
@@ -6357,6 +6367,96 @@ pub fn region_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
   Ok(result)
+}
+
+/// `GraphicsComplex[points, primitives]` holding `items` with every
+/// `Polygon` and `Line` vertex replaced by its index into one shared list of
+/// distinct points.
+fn graphics_complex(items: Vec<Expr>) -> Expr {
+  fn coords(e: &Expr) -> Option<(f64, f64)> {
+    match e {
+      Expr::List(xy) if xy.len() == 2 => match (&xy[0], &xy[1]) {
+        (Expr::Real(x), Expr::Real(y)) => Some((*x, *y)),
+        _ => None,
+      },
+      _ => None,
+    }
+  }
+  struct Points {
+    list: Vec<Expr>,
+    index: std::collections::HashMap<(u64, u64), usize>,
+  }
+  impl Points {
+    fn index_of(&mut self, p: &Expr, xy: (f64, f64)) -> Expr {
+      let key = (xy.0.to_bits(), xy.1.to_bits());
+      let next = self.list.len() + 1;
+      let i = *self.index.entry(key).or_insert(next);
+      if i == next {
+        self.list.push(p.clone());
+      }
+      Expr::Integer(i as i128)
+    }
+    /// A list of points as indices, or `None` when it is not one.
+    fn path(&mut self, e: &Expr) -> Option<Expr> {
+      let Expr::List(pts) = e else {
+        return None;
+      };
+      let xys: Option<Vec<(f64, f64)>> = pts.iter().map(coords).collect();
+      let xys = xys?;
+      Some(Expr::List(
+        pts
+          .iter()
+          .zip(xys)
+          .map(|(p, xy)| self.index_of(p, xy))
+          .collect::<Vec<_>>()
+          .into(),
+      ))
+    }
+    /// A path or a list of paths as indices.
+    fn paths(&mut self, e: &Expr) -> Option<Expr> {
+      if let Some(path) = self.path(e) {
+        return Some(path);
+      }
+      let Expr::List(parts) = e else {
+        return None;
+      };
+      let parts: Option<Vec<Expr>> =
+        parts.iter().map(|p| self.path(p)).collect();
+      Some(Expr::List(parts?.into()))
+    }
+    fn walk(&mut self, e: &Expr) -> Expr {
+      match e {
+        Expr::List(items) => Expr::List(
+          items
+            .iter()
+            .map(|i| self.walk(i))
+            .collect::<Vec<_>>()
+            .into(),
+        ),
+        Expr::FunctionCall { name, args }
+          if (name == "Polygon" || name == "Line") && args.len() == 1 =>
+        {
+          match self.paths(&args[0]) {
+            Some(indexed) => call1(name, indexed),
+            None => e.clone(),
+          }
+        }
+        _ => e.clone(),
+      }
+    }
+  }
+  let mut points = Points {
+    list: Vec::new(),
+    index: std::collections::HashMap::new(),
+  };
+  let primitives: Vec<Expr> = items.iter().map(|i| points.walk(i)).collect();
+  call(
+    "GraphicsComplex",
+    vec![
+      Expr::List(points.list.into()),
+      Expr::List(primitives.into()),
+    ],
+  )
 }
 
 /// The x and y levels of a `RegionPlot`'s `Mesh` option: `n` lines
@@ -7520,6 +7620,68 @@ pub fn vector_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     &|x, y| evaluate_vector(body, &xvar, &yvar, x, y),
     f64::EPSILON,
   )
+}
+
+/// `ContourPlot[f, {x, …}, {y, …}, PlotRange -> {{xmin, xmax}, {ymin,
+/// ymax}, …}]` with a window narrower than the domain: the same plot over
+/// just the window, the window's axes unpadded, and only the value part of
+/// the `PlotRange` (if any) left to bound the function values.
+fn narrow_to_plot_window(args: &[Expr]) -> Option<Vec<Expr>> {
+  if args.len() < 4 {
+    return None;
+  }
+  let (xvar, x_min, x_max) = parse_iterator(&args[1], "ContourPlot").ok()?;
+  let (yvar, y_min, y_max) = parse_iterator(&args[2], "ContourPlot").ok()?;
+  let ((x, y), (x_fixed, y_fixed)) =
+    explicit_plot_window(args, 3, (x_min, x_max), (y_min, y_max));
+  if x == (x_min, x_max) && y == (y_min, y_max) {
+    return None;
+  }
+  let iterator = |var: &str, (lo, hi): (f64, f64)| {
+    Expr::List(
+      vec![
+        Expr::Identifier(var.to_string()),
+        Expr::Real(lo),
+        Expr::Real(hi),
+      ]
+      .into(),
+    )
+  };
+  let mut narrowed =
+    vec![args[0].clone(), iterator(&xvar, x), iterator(&yvar, y)];
+  let has_padding = option_rule(&args[3..], "PlotRangePadding").is_some();
+  for opt in &args[3..] {
+    match opt {
+      Expr::Rule {
+        pattern,
+        replacement,
+      } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "PlotRange") =>
+      {
+        let spec = evaluate_expr_to_expr(replacement)
+          .unwrap_or_else(|_| (**replacement).clone());
+        if let Expr::List(axes) = &spec
+          && let Some(values) = axes.get(2)
+        {
+          narrowed.push(rule_expr(id_expr("PlotRange"), values.clone()));
+        }
+      }
+      _ => narrowed.push(opt.clone()),
+    }
+  }
+  if !has_padding {
+    let pad = |fixed: bool| {
+      if fixed {
+        id_expr("None")
+      } else {
+        call1("Scaled", Expr::Real(0.02))
+      }
+    };
+    narrowed.push(rule_expr(
+      id_expr("PlotRangePadding"),
+      Expr::List(vec![pad(x_fixed), pad(y_fixed)].into()),
+    ));
+  }
+  Some(narrowed)
 }
 
 /// The part of the domain `x_range` × `y_range` that an explicit spatial

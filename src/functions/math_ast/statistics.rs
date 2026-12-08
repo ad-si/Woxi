@@ -6060,8 +6060,29 @@ pub fn likelihood_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   let dist = &args[0];
-  let Expr::List(data) = &args[1] else {
-    return Ok(unevaluated("Likelihood", args));
+  // `EventData[times, censoring]`: a right-censored time (indicator 1)
+  // contributes the survival probability past it rather than the density.
+  let (data, censored): (Vec<Expr>, Vec<bool>) = match &args[1] {
+    Expr::List(data) => (data.to_vec(), vec![false; data.len()]),
+    Expr::FunctionCall { name, args: ev } if name == "EventData" => {
+      match ev.as_ref() {
+        [Expr::List(times)] => (times.to_vec(), vec![false; times.len()]),
+        [Expr::List(times), Expr::List(flags)]
+          if times.len() == flags.len()
+            && flags.iter().all(|f| matches!(f, Expr::Integer(0 | 1))) =>
+        {
+          (
+            times.to_vec(),
+            flags
+              .iter()
+              .map(|f| matches!(f, Expr::Integer(1)))
+              .collect(),
+          )
+        }
+        _ => return Ok(unevaluated("Likelihood", args)),
+      }
+    }
+    _ => return Ok(unevaluated("Likelihood", args)),
   };
 
   if data.is_empty() {
@@ -6071,10 +6092,17 @@ pub fn likelihood_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Check if all data is numeric (for forcing numerical evaluation)
   let all_numeric = data.iter().all(|x| try_eval_to_f64(x).is_some());
 
-  // Compute PDF[dist, xi] for each data point
+  // Compute PDF[dist, xi] (or SurvivalFunction[dist, xi]) for each point
   let mut pdf_values = Vec::with_capacity(data.len());
-  for xi in data {
-    let pdf_expr = call("PDF", vec![dist.clone(), xi.clone()]);
+  for (xi, &is_censored) in data.iter().zip(&censored) {
+    let pdf_expr = call(
+      if is_censored {
+        "SurvivalFunction"
+      } else {
+        "PDF"
+      },
+      vec![dist.clone(), xi.clone()],
+    );
     let pdf_val = crate::evaluator::evaluate_expr_to_expr(&pdf_expr)?;
     pdf_values.push(pdf_val);
   }
