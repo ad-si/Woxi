@@ -7601,6 +7601,25 @@ fn tex_box_weight(expr: &Expr) -> usize {
   }
 }
 
+/// The box weight (see `tex_box_weight`) of the factors a rational
+/// coefficient multiplies. Several factors form one more row, and a sum
+/// among them is bracketed. TraditionalForm (and so TeXForm) folds the
+/// coefficient into one fraction with factors of weight at most 2 (one
+/// less behind a minus): `\frac{\log (x)}{2}` but `\frac{1}{2} \log (2-2 u)`
+/// and `-\frac{1}{2} \sin (2 x)`.
+pub(crate) fn rational_coefficient_factors_weight(rest: &[Expr]) -> usize {
+  match rest {
+    [] => 0,
+    [only] => tex_box_weight(only),
+    many => {
+      1 + many
+        .iter()
+        .map(|f| tex_box_weight(f) + usize::from(is_tex_sum(f)))
+        .sum::<usize>()
+    }
+  }
+}
+
 /// Handle n-ary Times in TeX, splitting into \frac when negative-integer
 /// Power factors are present (matching Wolfram TeXForm).
 fn tex_times_nary(args: &[Expr]) -> String {
@@ -7729,17 +7748,7 @@ fn tex_times_nary_with(args: &[Expr], distribute_sign: bool) -> String {
     let other_denominators = rest.iter().any(|f| {
       as_neg_int_power(f).is_some() || negative_power_parts(f).is_some()
     });
-    // Several factors form one more row, and a sum among them is bracketed.
-    let weight = match rest {
-      [] => 0,
-      [only] => tex_box_weight(only),
-      many => {
-        1 + many
-          .iter()
-          .map(|f| tex_box_weight(f) + usize::from(is_tex_sum(f)))
-          .sum::<usize>()
-      }
-    };
+    let weight = rational_coefficient_factors_weight(rest);
     let fold =
       other_denominators || weight + usize::from(negate != (*p < 0)) <= 2;
     if fold {
