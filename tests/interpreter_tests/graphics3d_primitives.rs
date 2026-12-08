@@ -2856,6 +2856,35 @@ mod plot3d_family {
     assert_eq!(lines(", MeshStyle -> None"), "{}");
   }
 
+  // `Mesh -> {{u1, ...}, {v1, ...}}` draws the parameter lines at those
+  // values (plus the edges), dropping values outside the ranges, and the
+  // value may be computed.
+  #[test]
+  fn parametric_surface_mesh_at_explicit_parameter_values() {
+    let surface = "ParametricPlot3D[{u, v, u v}, {u, 0, 1}, {v, 0, 2}";
+    // The constant first and second coordinates of the mesh lines.
+    let levels = |mesh: &str| {
+      interpret(&format!(
+        "With[{{g = {surface}, Mesh -> {mesh}]}}, \
+           With[{{pts = First[Cases[g, GraphicsComplex[p_, ___] :> p, \
+             Infinity]], ls = Cases[g, Line[l_] :> l, Infinity][[1]]}}, \
+           Table[Union[Flatten[Select[Map[Union[Chop[pts[[#, a]] & /@ #]] &, \
+             ls], Length[#] == 1 &]]], {{a, 2}}]]]"
+      ))
+      .unwrap()
+    };
+    assert_eq!(
+      levels("{{1/2}, {1/4, 3/4}}"),
+      "{{0, 0.5, 1.}, {0, 0.25, 0.75, 2.}}"
+    );
+    assert_eq!(
+      levels("{Range[-2, 2]/2, Range[0, 4]/2}"),
+      "{{0, 0.5, 1.}, {0, 0.5, 1., 1.5, 2.}}"
+    );
+    // A count and explicit values can be mixed.
+    assert_eq!(levels("{1, {1}}"), "{{0, 0.5, 1.}, {0, 1., 2.}}");
+  }
+
   #[test]
   fn show_of_parametric_surface_keeps_its_mesh() {
     let surface = "ParametricPlot3D[{u, v, u v}, {u, 0, 1}, {v, 0, 2}";

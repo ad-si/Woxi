@@ -2625,7 +2625,56 @@ fn parameter_grid_mesh_lines(
   at: &dyn Fn(usize, usize) -> Option<Point3D>,
   segment: &dyn Fn(Point3D, Point3D, usize) -> MeshLine,
 ) -> Vec<MeshLine> {
-  parameter_grid_mesh_lines_split(grid_u, grid_v, n, at, &|_, _| 0, segment)
+  parameter_grid_mesh_lines_split(
+    grid_u,
+    grid_v,
+    &even_mesh_levels(n),
+    at,
+    &|_, _| 0,
+    segment,
+  )
+}
+
+/// The levels of a parameter-grid mesh in each direction, as `(a, b)`
+/// pairs placing a line at the fraction `a / b` of the parameter's range
+/// (kept as a ratio so evenly spaced levels land exactly on grid rows).
+/// `0` and `1` are the surface's edges.
+type ParameterMeshLevels = [Vec<(f64, f64)>; 2];
+
+/// `n[axis]` evenly spaced mesh lines in each direction, plus the edges.
+fn even_mesh_levels(n: [usize; 2]) -> ParameterMeshLevels {
+  n.map(|n| (0..=n + 1).map(|m| (m as f64, (n + 1) as f64)).collect())
+}
+
+/// The mesh of one parameter direction for its `Mesh` entry: a count of
+/// evenly spaced lines, or explicit parameter values between `lo` and `hi`
+/// (those outside the range are dropped). The edges are always included.
+fn mesh_direction_levels(
+  spec: &MeshLevels,
+  lo: f64,
+  hi: f64,
+) -> Option<Vec<(f64, f64)>> {
+  match spec {
+    MeshLevels::Count(n) => Some({
+      let [levels, _] = even_mesh_levels([*n, 0]);
+      levels
+    }),
+    MeshLevels::Values(values) => {
+      let span = hi - lo;
+      if !(span.is_finite() && span > 0.0) {
+        return None;
+      }
+      let mut fractions: Vec<f64> = values
+        .iter()
+        .map(|level| (level.value - lo) / span)
+        .filter(|f| *f > 1e-12 && *f < 1.0 - 1e-12)
+        .chain([0.0, 1.0])
+        .collect();
+      fractions.sort_by(f64::total_cmp);
+      fractions.dedup_by(|a, b| (*a - *b).abs() < 1e-12);
+      Some(fractions.into_iter().map(|f| (f, 1.0)).collect())
+    }
+  }
 }
 
 /// `parameter_grid_mesh_lines`, with each line broken where it crosses
@@ -2634,7 +2683,7 @@ fn parameter_grid_mesh_lines(
 fn parameter_grid_mesh_lines_split(
   grid_u: usize,
   grid_v: usize,
-  n: [usize; 2],
+  levels: &ParameterMeshLevels,
   at: &dyn Fn(usize, usize) -> Option<Point3D>,
   side: &dyn Fn(usize, usize) -> u64,
   segment: &dyn Fn(Point3D, Point3D, usize) -> MeshLine,
@@ -2648,7 +2697,7 @@ fn parameter_grid_mesh_lines_split(
   for (axis, polyline) in parameter_grid_mesh_polylines_bent(
     grid_u,
     grid_v,
-    n,
+    levels,
     at,
     &interpolate,
     true,
@@ -2662,10 +2711,10 @@ fn parameter_grid_mesh_lines_split(
 }
 
 /// The mesh lines of a surface sampled on a `(grid_u + 1) × (grid_v + 1)`
-/// parameter grid, as polylines of samples: for each `m` in `0..=n + 1`
-/// the line of constant first (`axis == 0`) or second (`axis == 1`)
-/// parameter at the fraction `m / (n + 1)` of its range, so `m == 0` and
-/// `m == n + 1` are the surface's edges. Mesh levels are independent of
+/// parameter grid, as polylines of samples: for each level `(a, b)` of
+/// `levels[axis]` the line of constant first (`axis == 0`) or second
+/// (`axis == 1`) parameter at the fraction `a / b` of its range, where `0`
+/// and `1` are the surface's edges. Mesh levels are independent of
 /// `PlotPoints`: a level between two grid rows is interpolated between
 /// them (`interpolate(a, b, f)`) rather than snapped to one, which would
 /// lose levels on coarse surfaces. A line is split where the surface has a
@@ -2677,7 +2726,7 @@ fn parameter_grid_mesh_lines_split(
 fn parameter_grid_mesh_polylines_split<P: Copy>(
   grid_u: usize,
   grid_v: usize,
-  n: [usize; 2],
+  levels: &ParameterMeshLevels,
   at: &dyn Fn(usize, usize) -> Option<P>,
   interpolate: &dyn Fn(P, P, f64) -> P,
   side: &dyn Fn(usize, usize) -> u64,
@@ -2685,7 +2734,7 @@ fn parameter_grid_mesh_polylines_split<P: Copy>(
   parameter_grid_mesh_polylines_bent(
     grid_u,
     grid_v,
-    n,
+    levels,
     at,
     interpolate,
     false,
@@ -2700,25 +2749,27 @@ fn parameter_grid_mesh_polylines_split<P: Copy>(
 fn parameter_grid_mesh_polylines_bent<P: Copy>(
   grid_u: usize,
   grid_v: usize,
-  n: [usize; 2],
+  levels: &ParameterMeshLevels,
   at: &dyn Fn(usize, usize) -> Option<P>,
   interpolate: &dyn Fn(P, P, f64) -> P,
   bend: bool,
   side: &dyn Fn(usize, usize) -> u64,
 ) -> Vec<(usize, Vec<P>)> {
   let mut polylines = Vec::new();
-  for m in 0..=n[0].max(n[1]) + 1 {
+  for m in 0..levels[0].len().max(levels[1].len()) {
     for axis in 0..2 {
       let (across, along) = if axis == 0 {
         (grid_u, grid_v)
       } else {
         (grid_v, grid_u)
       };
-      let n = n[axis];
-      if across == 0 || m > n + 1 {
+      let Some(&(a, b)) = levels[axis].get(m) else {
+        continue;
+      };
+      if across == 0 {
         continue;
       }
-      let level = across as f64 * m as f64 / (n + 1) as f64;
+      let level = across as f64 * a / b;
       let k = (level.floor() as usize).min(across - 1);
       let f = level - k as f64;
       // The side of the `Exclusions` a point of the line lies on; `None`
@@ -31561,6 +31612,9 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // `Mesh -> {nu, nv}` gives each direction its own count.
   let mut mesh_count: Option<[usize; 2]> = None;
   let mut mesh_counts_per_direction: Option<[usize; 2]> = None;
+  // `Mesh -> {spec_u, spec_v}` with explicit parameter values for at least
+  // one direction.
+  let mut mesh_direction_specs: Option<Vec<MeshLevels>> = None;
   let mut show_axes = true;
   let mut plot_style_expr: Option<&Expr> = None;
   // `MeshFunctions -> {f}` / `Mesh -> {{v1, v2, ...}}` / `MeshShading ->
@@ -31732,7 +31786,10 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           }
         }
         Expr::Identifier(name) if name == "Mesh" => {
-          match replacement.as_ref() {
+          // The value is often computed (`Mesh -> {Range[-q, q]/q, ...}`).
+          let mesh_value = evaluate_expr_to_expr(replacement)
+            .unwrap_or_else(|_| replacement.as_ref().clone());
+          match &mesh_value {
             Expr::Identifier(n) if n == "None" || n == "False" => {
               mesh_mode = MeshMode::None;
             }
@@ -31741,6 +31798,13 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
               mesh_count = Some([*n as usize, *n as usize]);
             }
             Expr::List(items) => {
+              // `{spec_u, spec_v}`: each direction's count or explicit
+              // parameter values (`{{u1, u2, ...}, {v1, ...}}`).
+              if items.len() == 2
+                && items.iter().any(|it| matches!(it, Expr::List(_)))
+              {
+                mesh_direction_specs = parse_mesh_levels(&mesh_value);
+              }
               // `{nu, nv}`: a count of lines for each of the default mesh
               // functions (the two parameters). With `MeshFunctions` the
               // entries are read as break values instead (below).
@@ -31843,6 +31907,26 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && !mesh_shading.is_empty();
   if mesh_function.is_none() && mesh_counts_per_direction.is_some() {
     mesh_count = mesh_counts_per_direction;
+  }
+  // The levels of the default (parameter-line) mesh. Explicit values of a
+  // parameter whose range depends on the other one are not supported, so
+  // that direction keeps the default count.
+  let mut mesh_levels = even_mesh_levels(mesh_count.unwrap_or([15, 15]));
+  if mesh_function.is_none()
+    && let Some(specs) = &mesh_direction_specs
+  {
+    let v_range = match (&v_lo_expr, &v_hi_expr) {
+      (Expr::Real(lo), Expr::Real(hi)) => Some((*lo, *hi)),
+      _ => None,
+    };
+    let ranges = [Some((u_min, u_max)), v_range];
+    for axis in 0..2 {
+      if let Some((lo, hi)) = ranges[axis]
+        && let Some(levels) = mesh_direction_levels(&specs[axis], lo, hi)
+      {
+        mesh_levels[axis] = levels;
+      }
+    }
   }
 
   // Parse parametric surfaces: body must be {fx, fy, fz} or {{fx1, fy1, fz1}, ...}
@@ -32628,7 +32712,7 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           let polylines = parameter_grid_mesh_polylines_split(
             grid_u,
             grid_v,
-            mesh_count.unwrap_or([15, 15]),
+            &mesh_levels,
             &at,
             &interpolate,
             &|i, j| exclusion_side_or_zero(sides, i, j),
@@ -33008,7 +33092,6 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut mesh_lines: Vec<MeshLine> = Vec::new();
   if mesh_mode == MeshMode::Default && !mesh_style_none && !mesh_shading_active
   {
-    let n = mesh_count.unwrap_or([15, 15]);
     // The depth pull that keeps a line in front of the facets it lies on
     // grows with the box (normalized to ±box_ratios) and with the facets.
     let extra_bias = MESH_DEPTH_BIAS
@@ -33036,7 +33119,7 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       mesh_lines.extend(parameter_grid_mesh_lines_split(
         grid_u,
         grid_v,
-        n,
+        &mesh_levels,
         &|i, j| sg[i][j].map(normalize),
         &|i, j| exclusion_side_or_zero(sides, i, j),
         &segment,
