@@ -92515,6 +92515,24 @@ mod traditional_form_formula_labels {
       assert!(svg.contains("fill=\"rgb(255,255,217)\""), "{plot}: {svg}");
     }
   }
+
+  /// A `HoldForm` formula inset into a plot's `Epilog` is a text label that
+  /// takes the color and font size of the `Style` wrapped around the
+  /// `Inset`, as in a plain `Graphics`, not a black monospace picture.
+  #[test]
+  fn styled_held_formula_inset_in_plot_epilog_is_text() {
+    for plot in ["Plot[x, {x, 0, 1}", "ListPlot[{1, 2, 3}"] {
+      let svg = export_svg(&format!(
+        r#"{plot}, Epilog -> {{Style[Inset[HoldForm[Style["g", Italic] = a + b^2], {{1, 1}}], RGBColor[0, 0.5, 0], 20]}}]"#
+      ));
+      assert!(!svg.contains("monospace"), "{plot}: {svg}");
+      assert!(svg.contains("fill=\"rgb(0,128,0)\""), "{plot}: {svg}");
+      assert!(
+        svg.contains("<tspan font-style=\"italic\">g</tspan> = "),
+        "{plot}: {svg}"
+      );
+    }
+  }
 }
 
 mod traditional_form_style_and_plus_minus {
