@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- A 3D plot's `AxesLabel` that `TraditionalForm` writes as a fraction
+    (`1/a`, `x/(y + 1)`) is typeset with the numerator stacked over a
+    fraction bar, as on a 2D plot, instead of inline as "1/a".
 - `Histogram` honors `ChartElementFunction -> "GlassRectangle"` and
     `"FadingRectangle"`, shading its bins like `BarChart`'s bars.
 - A plot legend shows each series' `PlotMarkers` shape, drawn over the
