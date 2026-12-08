@@ -40293,3 +40293,28 @@ mod locator_drag_stage_tests {
     assert!(!state.slider2d_release());
   }
 }
+
+#[cfg(test)]
+mod rotated_text_body_tests {
+  use super::*;
+
+  /// A Manipulate body that falls back to a rotated warning message
+  /// (`Rotate[Style["…", Bold, 20], Pi/4]`) when its parameters leave the
+  /// valid range must draw that message turned by 45°, as the FrontEnd
+  /// does, rather than print the source `Rotate[…, Pi/4]`.
+  #[test]
+  fn manipulate_body_rotated_text_is_drawn() {
+    let expr = woxi::interpret_to_expr(
+      r#"Manipulate[If[n > 3, Rotate[Style["too many", Bold, 20], Pi/4],
+        Graphics[Table[Disk[{i, 0}, 0.4], {i, n}]]], {{n, 5}, 1, 6, 1}]"#,
+    )
+    .expect("parse Manipulate expr");
+    let state =
+      manipulate::ManipulateState::from_expr(&expr).expect("build widget");
+    assert_eq!(state.error, None);
+    let result = state.check_render().unwrap();
+    let svg = result.graphics.expect("rotated text should be drawn");
+    assert!(svg.contains("rotate(-45.000"), "got:\n{svg}");
+    assert!(svg.contains(">too many</text>"), "got:\n{svg}");
+  }
+}

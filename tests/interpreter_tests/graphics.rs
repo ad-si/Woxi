@@ -9866,6 +9866,48 @@ mod graphics {
       assert!(!flat.contains("rotate("), "got:\n{flat}");
     }
 
+    /// `Rotate[expr, θ]` around non-graphics content (a styled string, as a
+    /// Manipulate body's warning message is often written) displays as the
+    /// typeset text turned by θ — not as the source of the call. A quarter
+    /// turn swaps the canvas' width and height.
+    #[test]
+    fn rotate_turns_styled_text() {
+      let svg = export_svg("Rotate[Style[\"warning\", Bold, 20], Pi/4]");
+      assert!(svg.contains("rotate(-45.000"), "got:\n{svg}");
+      assert!(svg.contains(">warning</text>"), "got:\n{svg}");
+      assert!(svg.contains("font-weight=\"bold\""), "got:\n{svg}");
+      assert!(!svg.contains("Rotate["), "got:\n{svg}");
+      let size = |svg: &str| {
+        let w = svg.split("width=\"").nth(1).unwrap().split('"').next();
+        let h = svg.split("height=\"").nth(1).unwrap().split('"').next();
+        (w.unwrap().to_string(), h.unwrap().to_string())
+      };
+      let flat = size(&export_svg("Rotate[\"some text\", 0]"));
+      let (w, h) = size(&export_svg("Rotate[\"some text\", Pi/2]"));
+      assert_eq!((h, w), flat, "a quarter turn swaps width and height");
+    }
+
+    /// In visual hosts (playground, studio) a top-level `Rotate[text, θ]`
+    /// is drawn as a picture, while the CLI keeps wolframscript's textual
+    /// echo `Rotate[text, θ]`.
+    #[test]
+    fn rotate_of_text_renders_graphics_in_visual_mode() {
+      let result =
+        woxi::interpret_with_stdout("Rotate[Style[\"note\", Bold, 20], Pi/4]")
+          .unwrap();
+      let svg = result.graphics.expect("rotated text should be a graphic");
+      assert!(svg.contains("rotate(-45.000"), "got:\n{svg}");
+      assert!(svg.contains(">note</text>"), "got:\n{svg}");
+      assert_eq!(
+        woxi::interpret("Rotate[Style[\"note\", Bold, 20], Pi/4]").unwrap(),
+        "Rotate[note, Pi/4]"
+      );
+      // A symbolic angle has no rotation to draw, so it stays the echo.
+      let symbolic =
+        woxi::interpret_with_stdout("Rotate[\"note\", t]").unwrap();
+      assert!(symbolic.graphics.is_none());
+    }
+
     /// The three-argument form, `Rotate[g, θ, {x, y}]`, rotates about an
     /// explicit pivot in `g`'s own data coordinates.
     #[test]
