@@ -6954,8 +6954,8 @@ same region of the drawing.
 
 `GraphPlot`, `LayeredGraphPlot` and `GraphPlot3D` hand an
 `EdgeRenderingFunction` the arguments it had before `Graph` existed: the end
-points, the edge as a list `{u, v}` in the direction it was given, and (in
-2D) the edge's label, whose default drawing is then left out. That is what
+points, the edge as a list `{u, v}` in the direction it was given, and the
+label of a `{u -> v, label}` edge, whose default drawing is then left out. That is what
 the Demonstrations using the option were written against. wolframscript 15
 passes the edge object instead, twice, and keeps drawing the label itself:
 

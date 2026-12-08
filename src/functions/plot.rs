@@ -646,6 +646,17 @@ fn marker_in_view(x: f64, y: f64, xr: (f64, f64), yr: (f64, f64)) -> bool {
   x.is_finite() && y.is_finite() && near(x, xr) && near(y, yr)
 }
 
+/// Whether the point `(x, y)` lies in the shown range, up to the
+/// floating-point noise of a point computed on its edge.
+fn point_in_range(x: f64, y: f64, xr: (f64, f64), yr: (f64, f64)) -> bool {
+  let within = |v: f64, (lo, hi): (f64, f64)| {
+    let (lo, hi) = (lo.min(hi), lo.max(hi));
+    let pad = (hi - lo) * 1e-9;
+    v >= lo - pad && v <= hi + pad
+  };
+  within(x, xr) && within(y, yr)
+}
+
 thread_local! {
   /// Plot bodies compiled for numeric sampling, keyed by the body's address
   /// (checked structurally, as the address may be reused), the variables,
@@ -8538,9 +8549,12 @@ fn generate_svg_with_options(
           }
         }
 
-        // The mesh points the plots merged by `Show` drew themselves.
+        // The mesh points the plots merged by `Show` drew themselves. They
+        // are `Point`s of their own graphic, which the shown range clips
+        // away when they lie outside it (rather than pinning them to its
+        // edge).
         pending_mesh_dots.extend(opts.mesh_marks.iter().filter(|m| {
-          marker_in_view(m.pos.0, m.pos.1, (x_min, x_max), (y_min, y_max))
+          point_in_range(m.pos.0, m.pos.1, (x_min, x_max), (y_min, y_max))
         }));
         record_mesh_marks(&pending_mesh_dots);
         // The mesh points of every curve lie over all the curves, as in
