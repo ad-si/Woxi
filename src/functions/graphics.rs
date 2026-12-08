@@ -70286,6 +70286,44 @@ fn manipulate_label_runs_inner(expr: &Expr, italic: bool) -> Vec<LabelRun> {
       runs.push(plain("}"));
       runs
     }
+    // A rule typesets with its arrow glyph (`f → g`, `f ⧴ g`), as the
+    // notebook shows it, not the ASCII `->` of its OutputForm; each side
+    // is set the way it would be on its own (strings without quotes).
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } => {
+      let arrow = if matches!(expr, Expr::Rule { .. }) {
+        " \u{2192} "
+      } else {
+        " \u{29F4} "
+      };
+      let plain = |text: &str| LabelRun {
+        text: text.to_string(),
+        italic: false,
+        ..Default::default()
+      };
+      // Rules associate to the right, so a rule on the left is grouped.
+      let nested_lhs = matches!(
+        pattern.as_ref(),
+        Expr::Rule { .. } | Expr::RuleDelayed { .. }
+      );
+      let mut runs = Vec::new();
+      if nested_lhs {
+        runs.push(plain("("));
+      }
+      runs.extend(manipulate_label_runs(pattern, italic));
+      if nested_lhs {
+        runs.push(plain(")"));
+      }
+      runs.push(plain(arrow));
+      runs.extend(manipulate_label_runs(replacement, italic));
+      runs
+    }
     // A label is typeset in StandardForm, which draws the named constants
     // of a number as their glyphs: an angle choice `15 Degree` reads
     // `15 °` and `Pi/2` reads `π/2`, not their OutputForm names. Only a

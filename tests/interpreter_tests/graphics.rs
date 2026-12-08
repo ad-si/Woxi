@@ -60650,6 +60650,27 @@ mod manipulate {
     }
   }
 
+  /// A choice label that is (or holds) a rule is typeset with the arrow
+  /// glyph the notebook draws — `{s, {a → ab}}`, `x ⧴ y` — not the ASCII
+  /// `->`/`:>` of its OutputForm, and its string sides lose their quotes.
+  #[test]
+  fn spec_rule_choice_labels_use_arrow_glyphs() {
+    let expr = interpret_to_expr(
+      "Manipulate[k, {{k, 1}, {1 -> {\"s\", {\"a\" -> \"ab\"}}, \
+       2 -> (x :> y), 3 -> ((p -> q) -> r)}}]",
+    )
+    .unwrap();
+    let spec = extract_manipulate_spec(&expr).expect("a setter spec");
+    match &spec.controls[0] {
+      ManipulateControl::Discrete { value_labels, .. } => {
+        assert_eq!(value_labels[0], "{s, {a \u{2192} ab}}");
+        assert_eq!(value_labels[1], "x \u{29F4} y");
+        assert_eq!(value_labels[2], "(p \u{2192} q) \u{2192} r");
+      }
+      other => panic!("expected a discrete control, got {other:?}"),
+    }
+  }
+
   /// A choice label written in the FrontEnd carries its prefix scripts as
   /// linear syntax hung on `\[InvisiblePrefixScriptBase]`: a molecular term
   /// symbol reads `¹Σ`, not `InvisiblePrefixScriptBaseΣ`. Regression: the
