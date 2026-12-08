@@ -29722,6 +29722,49 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
+    /// A framed log plot draws no axes inside its frame, and layering a
+    /// `Graphics` over it with `Show` must not add any. Regression: `Show`
+    /// crossed the axes at `Log` 0 (the value 1), drawing a horizontal and
+    /// a vertical line through the middle of the frame.
+    #[test]
+    fn show_draws_no_axes_inside_a_framed_log_plot() {
+      for plot in [
+        "ListLogLogPlot[Range[50]^2, Frame -> True, PlotRange -> {0.01, 10^4}]",
+        "ListLogLogPlot[Range[50]^2, Frame -> True]",
+        "ListLogPlot[Range[50]^2, Frame -> True, PlotRange -> {0.01, 10^4}]",
+        "LogLogPlot[x^2, {x, 0.1, 10}, Frame -> True]",
+      ] {
+        let alone = export_svg(plot);
+        assert_eq!(spanning_axis_lines(&alone), (0, 0), "{plot}: {alone}");
+        let shown =
+          export_svg(&format!("Show[{plot}, Graphics[Text[\"a\", {{1, 1}}]]]"));
+        assert_eq!(spanning_axis_lines(&shown), (0, 0), "{plot}: {shown}");
+      }
+    }
+
+    /// Without a frame, the axes of a log plot layered by `Show` cross at
+    /// the low end of each log axis, where the plot puts them on its own,
+    /// not at the value 1 (`Log` 0).
+    #[test]
+    fn show_crosses_the_axes_of_a_log_plot_at_its_low_end() {
+      assert_eq!(
+        interpret(
+          "Round[Exp[AxesOrigin /. Options[Show[ListLogLogPlot[Range[100]^2, \
+           PlotRange -> {0.01, 10^4}], Graphics[Point[{1, 1}]]]]], 0.001]"
+        )
+        .unwrap(),
+        "{1., 0.01}"
+      );
+      assert_eq!(
+        interpret(
+          "Round[Exp[Last[AxesOrigin /. Options[Show[ListLogPlot[{0.5, 2, 30}], \
+           Graphics[Point[{1, 1}]]]]]], 0.001]"
+        )
+        .unwrap(),
+        "0.5"
+      );
+    }
+
     /// A `Graphics` expression stays an expression in Wolfram, so a picture
     /// held in a variable can be layered by a later `Show`. Regression: the
     /// rendering kept only its SVG, and `Show` silently dropped it.

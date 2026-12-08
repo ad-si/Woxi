@@ -36590,8 +36590,14 @@ fn plot_source_data_extent(
 /// end — as the plot drew them itself. A range the plot's own `PlotRange`
 /// pins keeps the axis at its padded low end. `None` when the axes cross
 /// at the origin, where any graphic puts them.
+///
+/// `log` names the axes the plot drew logarithmically, with `ps` already
+/// in their `Log` space: such an axis has no natural origin (its `Log` 0
+/// is just the value 1), so the other axis crosses at its low end, as the
+/// log plot itself places it.
 fn plot_source_axes_crossing(
   ps: &crate::syntax::PlotSource,
+  log: (bool, bool),
 ) -> Option<(f64, f64)> {
   if ps.log_x || ps.log_y || ps.axes_layout != crate::syntax::AxesLayout::Plot {
     return None;
@@ -36605,8 +36611,20 @@ fn plot_source_axes_crossing(
       _ => None,
     })
     .unwrap_or((false, false));
-  let crossing = |(lo, hi): (f64, f64), data_lo: f64, pinned: bool| {
-    if lo <= 0.0 && 0.0 <= hi {
+  let crossing = |(lo, hi): (f64, f64), data_lo: f64, pinned: bool, log| {
+    if log {
+      // A list plot crosses at the low end of its data; a function plot
+      // there only when that end is at or above 1 (`Log` 0), else at the
+      // padded edge of its range.
+      if pinned
+        || !data_lo.is_finite()
+        || !(ps.settles_all_range || data_lo >= 0.0)
+      {
+        lo
+      } else {
+        data_lo.clamp(lo, hi)
+      }
+    } else if lo <= 0.0 && 0.0 <= hi {
       0.0
     } else if lo > 0.0 {
       if pinned || !data_lo.is_finite() {
@@ -36618,11 +36636,12 @@ fn plot_source_axes_crossing(
       hi
     }
   };
-  let off_origin = |(lo, hi): (f64, f64)| !(lo <= 0.0 && 0.0 <= hi);
-  (off_origin(ps.x_range) || off_origin(ps.y_range)).then(|| {
+  let off_origin =
+    |(lo, hi): (f64, f64), log: bool| log || !(lo <= 0.0 && 0.0 <= hi);
+  (off_origin(ps.x_range, log.0) || off_origin(ps.y_range, log.1)).then(|| {
     (
-      crossing(ps.x_range, data_x.0, pin_x),
-      crossing(ps.y_range, data_y.0, pin_y),
+      crossing(ps.x_range, data_x.0, pin_x, log.0),
+      crossing(ps.y_range, data_y.0, pin_y, log.1),
     )
   })
 }
@@ -37740,7 +37759,7 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if !show_sets_plot_range
         && !has_option(&merged_options, "AxesOrigin")
         && let Some(ps) = plot_sources.first()
-        && let Some(origin) = plot_source_axes_crossing(ps)
+        && let Some(origin) = plot_source_axes_crossing(ps, (log_x, log_y))
       {
         merged_options.push(rule_expr(
           id_expr("AxesOrigin"),
@@ -37750,8 +37769,19 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // The leading plot's axes stay on. In a framed plot they are drawn as
       // plain lines through the origin (the frame carries the ticks), just
       // as `Plot[…, Frame -> True]` draws them on its own.
+      // A framed log plot draws no axes inside its frame (they would cross
+      // at the low end of a log axis, on the frame itself), so neither does
+      // the picture it is shown in.
       if !has_option(&merged_options, "Axes") {
-        merged_options.push(rule_expr(id_expr("Axes"), bool_expr(true)));
+        let framed = merged_options.iter().any(|o| {
+          option_name_value(o).is_some_and(|(name, value)| {
+            name == "Frame" && parse_frame_edges(&value).iter().any(|&e| e)
+          })
+        });
+        merged_options.push(rule_expr(
+          id_expr("Axes"),
+          bool_expr(!(framed && (log_x || log_y))),
+        ));
       }
       // The shape the leading plot drew itself in, unless the options
       // already fix it. `Plot`/`ListPlot` default to 1/GoldenRatio, but
