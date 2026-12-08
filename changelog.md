@@ -11,6 +11,9 @@
     the Windows system message.
 - The default mesh outline of a scattered-point surface is drawn in the
     same order on every run.
+- `Plot3D` returns a height-only `PlotRange -> {zmin, zmax}` spelled out
+    with its domain, as Wolfram does, so `Show` of a plot whose
+    `RegionFunction` leaves part of the domain empty keeps the full axes.
 
 # 2026-12-07 - 0.5.0
 

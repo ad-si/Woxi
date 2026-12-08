@@ -4364,6 +4364,49 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // inside another graphic keeps the shape it was drawn with.
     let mut structure_args = vec![content];
     structure_args.extend(args[3..].iter().cloned());
+    // A height-only `PlotRange -> {zmin, zmax}` is spelled out with the
+    // plotted domain, as Wolfram returns it, so a `Show` of the result keeps
+    // the whole domain even where a `RegionFunction` (or the clipping)
+    // leaves part of it empty.
+    for opt in &mut structure_args {
+      if let Expr::Rule {
+        pattern,
+        replacement,
+      } = opt
+        && matches!(pattern.as_ref(), Expr::Identifier(n) if n == "PlotRange")
+        && parse_axis_ranges(replacement).is_none()
+        && parse_z_only_range(replacement).is_some()
+      {
+        // The iterator's own (possibly exact) ends, lower end first; the
+        // sampled interval when they are not plain numbers.
+        let pair = |iter: &Expr, lo: f64, hi: f64| {
+          let ends = match iter {
+            Expr::List(items) if items.len() == 3 => {
+              let end = |e: &Expr| {
+                let v = evaluate_expr_to_expr(e).ok()?;
+                Some((crate::functions::math_ast::try_eval_to_f64(&v)?, v))
+              };
+              end(&items[1]).zip(end(&items[2]))
+            }
+            _ => None,
+          };
+          let (a, b) = match ends {
+            Some(((va, a), (vb, b))) if va == lo && vb == hi => (a, b),
+            Some(((va, a), (vb, b))) if va == hi && vb == lo => (b, a),
+            _ => (Expr::Real(lo), Expr::Real(hi)),
+          };
+          Expr::List(vec![a, b].into())
+        };
+        **replacement = Expr::List(
+          vec![
+            pair(&args[1], x_min, x_max),
+            pair(&args[2], y_min, y_max),
+            (**replacement).clone(),
+          ]
+          .into(),
+        );
+      }
+    }
     // `AxesLabel -> Automatic` names the two variable axes after the plot's
     // variables and leaves the value axis unlabeled; a `Graphics3D` has no
     // variables to name them by, so spell them out.
