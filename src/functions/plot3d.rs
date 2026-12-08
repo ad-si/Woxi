@@ -7496,6 +7496,25 @@ fn parse_vector_style3d(
   vec![Some(parse_vector_style_spec3d(expr)); num_fields]
 }
 
+/// `VectorStyle`'s directives as given, one list per field (split like
+/// `parse_vector_style3d`), for the solid-arrow renderer to place in front
+/// of each field's arrows: a color there replaces the magnitude gradient and
+/// an `Arrowheads[…]` there overrides the automatic head size.
+fn vector_style_directives3d(expr: &Expr, num_fields: usize) -> Vec<Vec<Expr>> {
+  let directives = |e: &Expr| match e {
+    Expr::List(items) => items.to_vec(),
+    other => vec![other.clone()],
+  };
+  if num_fields > 1
+    && let Expr::List(items) = expr
+    && items.len() == num_fields
+    && items.iter().all(|i| matches!(i, Expr::List(_)))
+  {
+    return items.iter().map(directives).collect();
+  }
+  vec![directives(expr); num_fields]
+}
+
 /// `VectorPoints -> {{x1,y1,z1}, …}`: explicit sample points in place of the
 /// automatic grid.
 fn parse_vector_points3d(expr: &Expr) -> Option<Vec<(f64, f64, f64)>> {
@@ -7598,6 +7617,7 @@ fn vector_plot3d_solid(
   points: Option<&[(f64, f64, f64)]>,
   n: usize,
   color_function: Option<&ColorFn>,
+  styles: &[Vec<Expr>],
   opts: &[Expr],
 ) -> Result<Expr, InterpreterError> {
   let n = n.max(1);
@@ -7708,22 +7728,28 @@ fn vector_plot3d_solid(
         ],
       )
     };
-    content.push(Expr::List(
-      vec![
-        color,
-        call1(
-          "Arrow",
-          call(
-            "Tube",
-            vec![
-              Expr::List(vec![real3(a), real3(b)].into()),
-              Expr::Real(radius),
-            ],
-          ),
-        ),
-      ]
-      .into(),
+    // `VectorStyle` directives follow the automatic ones, so its color
+    // replaces the gradient and its `Arrowheads` the automatic head size.
+    let style = styles.get(*f).map_or(&[][..], Vec::as_slice);
+    let styled_color = style
+      .iter()
+      .any(|d| crate::functions::graphics::parse_color(d).is_some());
+    let mut group = Vec::with_capacity(style.len() + 2);
+    if !styled_color {
+      group.push(color);
+    }
+    group.extend(style.iter().cloned());
+    group.push(call1(
+      "Arrow",
+      call(
+        "Tube",
+        vec![
+          Expr::List(vec![real3(a), real3(b)].into()),
+          Expr::Real(radius),
+        ],
+      ),
     ));
+    content.push(Expr::List(group.into()));
   }
   let named = |name: &str| {
     opts.iter().any(|o| {
@@ -7811,6 +7837,7 @@ pub fn vector_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut vector_grid: Option<usize> = None;
   let mut color_function: Option<ColorFn> = None;
   let mut vector_styles: Vec<Option<VecStyleSpec>> = vec![None; bodies.len()];
+  let mut style_directives: Vec<Vec<Expr>> = vec![Vec::new(); bodies.len()];
 
   for opt in &args[4..] {
     if let Expr::Rule {
@@ -7893,7 +7920,10 @@ pub fn vector_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         // color-codes several overlaid fields (e.g. E, H and Poynting
         // vectors) this way.
         "VectorStyle" => {
-          vector_styles = parse_vector_style3d(replacement, bodies.len());
+          let style = evaluate_expr_to_expr(replacement)
+            .unwrap_or_else(|_| (**replacement).clone());
+          vector_styles = parse_vector_style3d(&style, bodies.len());
+          style_directives = vector_style_directives3d(&style, bodies.len());
         }
         _ => {}
       }
@@ -7903,11 +7933,9 @@ pub fn vector_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // The default look, as wolframscript draws it: solid arrows (a tube
   // with a cone head) centered on points spread through the box, colored
   // by magnitude along "WL12DefaultVectorGradient", in a 1 x 1 x 1 box.
-  // Styled or tube-marked fields keep the line-arrow renderer below.
-  if vector_markers == "Arrow"
-    && vector_styles.iter().all(Option::is_none)
-    && vector_scale.is_none()
-  {
+  // A `VectorStyle` (color, `Arrowheads`, …) restyles those solid arrows;
+  // tube-marked or `VectorScale`d fields keep the line-arrow renderer below.
+  if vector_markers == "Arrow" && vector_scale.is_none() {
     return vector_plot3d_solid(
       &bodies,
       [
@@ -7918,6 +7946,7 @@ pub fn vector_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       vector_points.as_deref(),
       vector_grid.map_or(6, |g| g + 1),
       color_function.as_ref(),
+      &style_directives,
       &args[4..],
     );
   }
