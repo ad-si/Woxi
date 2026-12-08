@@ -5988,7 +5988,7 @@ mod resource_limits {
 /// loop runs, that very expression has the current value, wherever it is
 /// written or built.
 mod compound_iterator_variables {
-  use super::*;
+  use super::super::case_helpers::assert_case;
 
   #[test]
   fn part_update_indexed_by_the_variable() {
