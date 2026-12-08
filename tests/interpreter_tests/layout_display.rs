@@ -987,6 +987,28 @@ mod layout_display {
     }
   }
 
+  /// Regression: `ItemSize` units are the advance of an `M` in the grid's
+  /// face, so a grid set in Times (whose `M` is 0.889 em against the
+  /// default face's 0.775) gets proportionally wider fixed columns.
+  #[test]
+  fn grid_item_size_follows_times_font_family() {
+    let width = |svg: &str| -> f64 {
+      let i = svg.find("width=\"").unwrap() + 7;
+      svg[i..i + svg[i..].find('"').unwrap()].parse().unwrap()
+    };
+    let plain = svg_of("Grid[{{\"a\", \"b\"}}, ItemSize -> {{12, 21}}]");
+    let times = svg_of(
+      "Grid[{{\"a\", \"b\"}}, ItemSize -> {{12, 21}}, \
+       BaseStyle -> {FontFamily -> Times, FontSize -> 14}]",
+    );
+    let (plain, times) = (width(&plain), width(&times));
+    // 33 units: 33 * 0.775 * 14 = 358 px against 33 * 0.889 * 14 = 411 px.
+    assert!(
+      (times - plain - 33.0 * (0.889 - 0.775) * 14.0).abs() < 3.0,
+      "plain {plain}, times {times}"
+    );
+  }
+
   /// Regression: in a column aligned on a character (`Alignment -> "."`)
   /// that `ItemSize` makes wider than its entries, entries without the
   /// character sat flush left. They carry the character at their right

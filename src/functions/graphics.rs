@@ -23648,6 +23648,20 @@ pub(crate) const MONO_ADVANCE: f64 = 0.632;
 /// the front end's item-size "em" is narrower than the full font size.
 const ITEM_SIZE_EM: f64 = 0.775;
 
+/// The width of one `Grid` `ItemSize` unit, as a fraction of the font size,
+/// in a grid whose text is set in `family`. The front end's unit is the
+/// advance of an `M` in the grid's face: [`ITEM_SIZE_EM`] in the default
+/// face, but the wider `M` of Times (0.889 em) when the grid's `BaseStyle`
+/// names that face, so `ItemSize -> 21` fits about 15% more.
+fn item_size_em(family: Option<&str>) -> f64 {
+  match family {
+    Some(f) if f.to_ascii_lowercase().contains("times") => {
+      crate::functions::plot_padding::times_width_em('M')
+    }
+    _ => ITEM_SIZE_EM,
+  }
+}
+
 /// Whether a `FontFamily` name is a fixed-width face (`"Courier"`,
 /// `"Source Code Pro"`, `"Menlo"`, any `"… Mono"`, …).
 pub(crate) fn is_monospace_font_family(family: &str) -> bool {
@@ -41396,6 +41410,7 @@ fn wrap_row_cell_to_width(
   cell: &Expr,
   max_w: f64,
   split_words: bool,
+  in_text_face: bool,
 ) -> Option<Expr> {
   let (row, layers) = column_item_layers(cell);
   if !split_words && layers.iter().any(|(name, _)| *name == "Text") {
@@ -41451,7 +41466,8 @@ fn wrap_row_cell_to_width(
   };
   // A line is measured as it is drawn: in the cell's style, as a picture
   // when an item of it is two-dimensional and as a row of text otherwise.
-  let text_face = layers.iter().any(|(name, _)| *name == "Text");
+  let text_face =
+    in_text_face || layers.iter().any(|(name, _)| *name == "Text");
   let directives: Vec<Expr> =
     layers.iter().flat_map(|(_, d)| d.iter().cloned()).collect();
   let width_of = |part: &[Expr]| -> Option<f64> {
@@ -41462,6 +41478,14 @@ fn wrap_row_cell_to_width(
         .chain(directives.iter().cloned())
         .collect(),
     );
+    // Typeset items in the text face set their fractions and scripts
+    // smaller, as a `Text[…]` display does, so the line is measured so.
+    let styled_line = if text_face && crate::evaluator::lays_out_a_graphic(row)
+    {
+      call1("Text", styled_line)
+    } else {
+      styled_line
+    };
     if let Some((_, w, _)) = grid_cell_graphic(&styled_line) {
       return Some(w);
     }
@@ -42451,6 +42475,7 @@ fn grid_svg_styled_internal_reporting(
   let size_scale: f64 = default_style.font_size.map_or(1.0, |fs| fs / 14.0);
   let char_width: f64 = 8.4 * size_scale;
   let font_size: f64 = 14.0 * size_scale;
+  let item_em = item_size_em(default_style.font_family.as_deref());
   // Apply Spacings option: values are in ems (multiples of char_width / font_size)
   let pad_y: f64 = 2.0 * size_scale; // vertical padding per cell (each side = 1)
   // A parenthesized matrix (MatrixForm) is a TableForm with
@@ -42569,7 +42594,7 @@ fn grid_svg_styled_internal_reporting(
   };
   let item_size_at = |spec: &Option<Expr>, pos: usize, n: usize| {
     if let Some(width) = scaled_width_at(spec, pos, n) {
-      let units = (width - col_pad(pos) / 2.0) / (ITEM_SIZE_EM * font_size);
+      let units = (width - col_pad(pos) / 2.0) / (item_em * font_size);
       return (units > 0.0).then_some(units);
     }
     item_size_entry_at(spec.as_ref(), pos, n)
@@ -42608,7 +42633,7 @@ fn grid_svg_styled_internal_reporting(
         {
           *cell = Expr::String(wrap_text_to_measure(
             text,
-            w * ITEM_SIZE_EM * font_size,
+            w * item_em * font_size,
             text_face_px,
           ));
         } else if let Some(w) = span_w
@@ -42621,8 +42646,9 @@ fn grid_svg_styled_internal_reporting(
         } else if let Some(w) = span_w
           && let Some(wrapped) = wrap_row_cell_to_width(
             &row_cell_in_grid_style(cell, default_style),
-            w * ITEM_SIZE_EM * font_size,
+            w * item_em * font_size,
             true,
+            text_face_grid || text_face_cells.contains(&(i, j)),
           )
         {
           *cell = wrapped;
@@ -42748,7 +42774,7 @@ fn grid_svg_styled_internal_reporting(
       *width = w;
     } else if let Some(w) = item_size_at(&item_size_w, j, num_cols) {
       *width =
-        (w * ITEM_SIZE_EM * font_size + col_pad(j) / 2.0).max(rigid_widths[j]);
+        (w * item_em * font_size + col_pad(j) / 2.0).max(rigid_widths[j]);
     }
   }
   // A graphic wider than the column its `ItemSize` fixes is shrunk to the
@@ -42756,8 +42782,7 @@ fn grid_svg_styled_internal_reporting(
   // fit their container rather than cropping them.
   let fixed_content_w: Vec<Option<f64>> = (0..num_cols)
     .map(|j| {
-      item_size_at(&item_size_w, j, num_cols)
-        .map(|w| w * ITEM_SIZE_EM * font_size)
+      item_size_at(&item_size_w, j, num_cols).map(|w| w * item_em * font_size)
     })
     .collect();
   let shown_graphic =
@@ -51505,7 +51530,7 @@ pub(crate) fn wrap_fixed_width_column_text(args: &[Expr]) -> Option<Vec<Expr>> {
             .collect::<Vec<_>>();
           rewrap_column_item(call1("Column", Expr::List(lines.into())), &layers)
         }
-        None => match wrap_row_cell_to_width(item, max_px, true) {
+        None => match wrap_row_cell_to_width(item, max_px, true, false) {
           Some(wrapped) => {
             changed = true;
             wrapped

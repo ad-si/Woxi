@@ -2042,6 +2042,28 @@ mod typeset_row_items_in_text_face {
     assert_eq!(wrapped.matches(">-1<").count(), 1, "{wrapped}");
   }
 
+  /// Regression: in a `Text[Grid[…]]` the row of a typeset formula and its
+  /// value was measured in the output face, where the formula's fractions
+  /// are full size, and so broke its value onto a second line although the
+  /// text-face line drawn in the cell fits the fixed column.
+  #[test]
+  fn text_grid_row_with_formula_is_measured_in_text_face() {
+    clear_state();
+    let grid = |w: u32| {
+      format!(
+        r#"ExportString[Text@Grid[{{{{Row[{{TraditionalForm[Sqrt[x^2 - (4 y (2 u + v))/(4 u + v) x + (16 u y^2 (u + v))/(4 u + v)^2]], " = ", 2.5}}]}}}}, ItemSize -> {{{{{w}}}}}, BaseStyle -> {{FontFamily -> Times, FontSize -> 14}}], "SVG"]"#
+      )
+    };
+    let fits = interpret(&grid(21)).unwrap();
+    let narrow = interpret(&grid(12)).unwrap();
+    // At 21 units the value stays on the formula's line; at 12 it wraps.
+    assert!(
+      root_height(&narrow) > root_height(&fits) + 12.0,
+      "fits: {fits}\nnarrow: {narrow}"
+    );
+    assert!(root_height(&fits) < 45.0, "{fits}");
+  }
+
   /// A `Row` of plain text is one line of text: a column of such rows
   /// stacks at the pitch of the same lines written as single strings,
   /// in the monospace typeset face and in the `Text[…]` face alike,
