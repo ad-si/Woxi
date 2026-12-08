@@ -11923,6 +11923,47 @@ mod plot3d {
       );
     }
 
+    // `PlotLegends -> {labels}` draws each series' `PlotMarkers` shape in
+    // its legend entry: over the middle of the line for a joined series,
+    // in place of the dot for one drawn as points.
+    #[test]
+    fn legend_entries_show_plot_markers() {
+      let legend = |svg: &str| {
+        // Everything after the last label-free plot content: the legend
+        // swatches are written after the curves.
+        let at = svg.find(">a</text>").expect("legend label");
+        svg[..at]
+          .rsplit("<line ")
+          .next()
+          .unwrap_or_default()
+          .to_string()
+      };
+      let svg = export_svg(
+        "ListLinePlot[{{1, 2, 3}, {3, 2, 1}}, PlotMarkers -> Automatic, \
+         PlotLegends -> {\"a\", \"b\"}]",
+      );
+      // The first automatic marker is a disk, the second a square.
+      let first = legend(&svg);
+      assert!(first.contains("<circle "), "{first}");
+      let after_a = &svg[svg.find(">a</text>").unwrap()..];
+      let second = &after_a[..after_a.find(">b</text>").unwrap()];
+      assert!(second.contains("<polygon "), "{second}");
+      // Without markers the entries stay plain lines.
+      let svg = export_svg(
+        "ListLinePlot[{{1, 2, 3}, {3, 2, 1}}, PlotLegends -> {\"a\", \"b\"}]",
+      );
+      let first = legend(&svg);
+      assert!(!first.contains("<circle "), "{first}");
+      // A series of points shows its marker instead of the default dot.
+      let svg = export_svg(
+        "ListPlot[{{1, 2, 3}, {3, 2, 1}}, PlotMarkers -> Automatic, \
+         PlotLegends -> {\"a\", \"b\"}]",
+      );
+      let after_a = &svg[svg.find(">a</text>").unwrap()..];
+      let second = &after_a[..after_a.find(">b</text>").unwrap()];
+      assert!(second.contains("<polygon "), "{second}");
+    }
+
     // A factorial in a legend entry or axis label is set postfix (`n!`,
     // `(n+1)!!`) in TraditionalForm italics, not as a `Factorial(n)` call.
     #[test]
@@ -32076,6 +32117,26 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert_eq!(svg.matches("<linearGradient").count(), 2, "{svg}");
       assert!(svg.contains("fill=\"url(#wxbar1)\""), "{svg}");
       assert!(svg.contains("stop-color=\"#0000FF\""), "{svg}");
+    }
+
+    /// A `Histogram` honors the named shading `ChartElementFunction`s of a
+    /// bar chart: every bin is filled with a gradient of its color.
+    #[test]
+    fn histogram_glass_and_fading_rectangle_gradient() {
+      for name in ["GlassRectangle", "FadingRectangle"] {
+        let svg = export_svg(&format!(
+          "Histogram[{{1, 2, 2, 3, 3, 3}}, ChartElementFunction -> \"{name}\", \
+           ChartStyle -> Blue]"
+        ));
+        assert_eq!(svg.matches("<linearGradient").count(), 3, "{name}: {svg}");
+        assert!(svg.contains("fill=\"url(#wxbar2)\""), "{name}: {svg}");
+        assert!(!svg.contains("fill=\"#0000FF\""), "{name}: {svg}");
+      }
+      // The default element keeps the flat fill.
+      let svg = export_svg(
+        "Histogram[{1, 2, 2, 3, 3, 3}, ChartElementFunction -> \"Rectangle\"]",
+      );
+      assert!(!svg.contains("<linearGradient"), "{svg}");
     }
 
     /// `ChartElements -> {g1, g2, …}` draws each bar as copies of its

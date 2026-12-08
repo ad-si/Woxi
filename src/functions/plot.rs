@@ -14614,7 +14614,20 @@ fn legend_swatch_svg(
       !resolve_series_joined(opts.joined_per_series.as_deref(), si)
     }
   };
+  // A `PlotLegends -> {labels}` entry shows the series' `PlotMarkers`
+  // shape: alone for a series drawn as points, over the middle of the
+  // line for a joined one.
+  let marker = (opts.legend_marker_kind == LegendMarkerKind::Automatic)
+    .then(|| {
+      series_marker(&opts.plot_markers, si).and_then(|m| {
+        legend_marker_svg(m, x + swatch_len / 2.0, y, (r, g, b), &opacity_attr)
+      })
+    })
+    .flatten();
   if as_points {
+    if let Some(marker) = marker {
+      return marker;
+    }
     return format!(
       "<circle cx=\"{:.1}\" cy=\"{y:.1}\" r=\"{:.1}\" \
        fill=\"rgb({r},{g},{b})\"{opacity_attr}/>\n",
@@ -14647,12 +14660,67 @@ fn legend_swatch_svg(
       .collect();
     dash_attr = format!(" stroke-dasharray=\"{}\"", dash_vals.join(","));
   }
-  format!(
+  let line = format!(
     "<line x1=\"{x:.1}\" y1=\"{y:.1}\" x2=\"{:.1}\" y2=\"{y:.1}\" \
      stroke=\"rgb({r},{g},{b})\" stroke-width=\"{}\"{dash_attr}{opacity_attr}/>\n",
     x + swatch_len,
     sw as u32,
-  )
+  );
+  match marker {
+    Some(marker) => line + &marker,
+    None => line,
+  }
+}
+
+/// The `PlotMarkers` shape `marker` drawn in a legend, centered on
+/// `(cx, cy)` (render units) in the series color `rgb` (unless the marker
+/// sets its own): the automatic, open and geometric glyph markers, the
+/// same shapes the plot draws at its data points. `None` for a marker
+/// drawn as text or as a `Graphics` inset.
+fn legend_marker_svg(
+  marker: &PlotMarker,
+  cx: f64,
+  cy: f64,
+  rgb: (u8, u8, u8),
+  opacity_attr: &str,
+) -> Option<String> {
+  if marker.graphics.is_some() {
+    return None;
+  }
+  let (outline, stroke, white_fill) =
+    if let Some(shape) = shaped_marker_outline(marker) {
+      shape
+    } else {
+      let (outline, stroke) = glyph_marker_outline(&marker.glyph, marker.size)?;
+      (outline, stroke, false)
+    };
+  let sf = RESOLUTION_SCALE as f64;
+  let (r, g, b) = marker.color.unwrap_or(rgb);
+  let paint = match stroke {
+    Some(w) => format!(
+      "fill=\"{}\" stroke=\"rgb({r},{g},{b})\" stroke-width=\"{:.1}\"",
+      if white_fill { "#FFFFFF" } else { "none" },
+      (w * sf).max(1.0),
+    ),
+    None => format!("fill=\"rgb({r},{g},{b})\""),
+  };
+  Some(match outline {
+    GlyphOutline::Circle { r: radius, cy: dy } => format!(
+      "<circle cx=\"{cx:.1}\" cy=\"{:.1}\" r=\"{:.1}\" {paint}{opacity_attr}/>\n",
+      cy + dy * sf,
+      radius * sf,
+    ),
+    GlyphOutline::Polygon(pts) => {
+      let points: Vec<String> = pts
+        .iter()
+        .map(|&(dx, dy)| format!("{:.1},{:.1}", cx + dx * sf, cy + dy * sf))
+        .collect();
+      format!(
+        "<polygon points=\"{}\" {paint}{opacity_attr}/>\n",
+        points.join(" ")
+      )
+    }
+  })
 }
 
 /// Inject a legend into an SVG plot. Depending on `legend_position`, the legend
@@ -15784,7 +15852,7 @@ pub(crate) fn generate_histogram_svg(
   }
 
   add_bar_borders(&mut buf, RESOLUTION_SCALE);
-  restyle_bar_rects(&mut buf, opts.bar_edge, BarElement::Rectangle);
+  restyle_bar_rects(&mut buf, opts.bar_edge, opts.bar_element);
 
   // Inject hover tooltips with bin range and count into histogram rects.
   // Order matches the draw order above (dataset-major, then bin).

@@ -7060,7 +7060,8 @@ accepted, but the picture is the same as without it.
 - `PolarPlot`: `PlotPoints`; `FrameStyle` on a framed polar plot.
 - `DensityPlot`, `RegionPlot`: `FrameStyle`.
 - `Histogram`: `BarOrigin`, `LabelingFunction`; `ColorFunction` only for a
-  single dataset.
+  single dataset; `ChartElementFunction` other than `"Rectangle"`,
+  `"FadingRectangle"` and `"GlassRectangle"` (shaded as in `BarChart`).
 - `BarChart`: `ChartElementFunction` other than `"Rectangle"`,
   `"FadingRectangle"` and `"GlassRectangle"` (whose shading is an
   approximation of WL's raster), `AxesOrigin`, per-axis `Axes -> {x, y}` and

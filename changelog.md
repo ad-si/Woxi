@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- `Histogram` honors `ChartElementFunction -> "GlassRectangle"` and
+    `"FadingRectangle"`, shading its bins like `BarChart`'s bars.
+- A plot legend shows each series' `PlotMarkers` shape, drawn over the
+    middle of the line for a joined series and in place of the dot for
+    points.
 - A bare series number in a `Filling` list (`Filling -> {1}`) fills that
     curve to the next one, like `{1 -> {2}}`, instead of to the axis.
     A number naming the last curve still fills it to the axis.
