@@ -544,7 +544,31 @@ pub fn dirichlet_l_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if !rotations.iter().flatten().all(|&(_, den)| den <= 4) {
     return Ok(unevaluated(args));
   }
+  // The generalized Bernoulli number needs B_(1-s)(a/k): past the machine
+  // integers BernoulliB refuses the index.
+  if i64::try_from(1 - s).is_err() {
+    use crate::syntax::MessagePiece;
+    let bernoulli = call(
+      "BernoulliB",
+      vec![
+        Expr::Integer(1 - s),
+        crate::functions::math_ast::make_rational(1, k),
+      ],
+    );
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      MessagePiece::Text(
+        "BernoulliB::intnm: Non-negative machine-sized integer expected at \
+         position 1 in "
+          .into(),
+      ),
+      MessagePiece::Expr(&bernoulli),
+      MessagePiece::Text(".".into()),
+    ]));
+    return Ok(unevaluated(args));
+  }
   let n = (1 - s) as usize;
+  // The Bernoulli recurrence takes n^2 steps over n + 1 fractions.
+  crate::evaluator::reserve_memory((n as u128 + 1).pow(2) * 32)?;
 
   // Fraction helpers over BigInt
   type Frac = (BigInt, BigInt);

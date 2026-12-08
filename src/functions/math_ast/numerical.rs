@@ -7789,6 +7789,11 @@ pub(crate) fn owen_t_bigfloat(
     return Some(owen_t_bigfloat(h, &a.neg(), bits, rm, cc)?.neg());
   }
   let h = h.abs();
+  // Past |h| = 2^17, T < e^(-h^2/2) is below the smallest representable
+  // number.
+  if exp(&h) > 17 {
+    return Some(BigFloat::from_i32(0, bits));
+  }
   let one = BigFloat::from_i32(1, bits);
   if a.cmp(&one)? > 0 {
     return owen_t_bigfloat_split(&h, a, bits, 64, rm, cc);
@@ -7841,7 +7846,9 @@ pub(crate) fn owen_t_bigfloat(
     if lost + 16 <= guard || guard > 16 * bits + 4096 {
       return Some(v);
     }
-    guard = lost + 64;
+    // An underflowed e^-x reads as a near-infinite loss: one more pass at
+    // the largest guard is all there is.
+    guard = (lost + 64).min(16 * bits + 4097);
   }
 }
 
@@ -7880,7 +7887,8 @@ fn owen_t_bigfloat_split(
   // The difference cancels for large h: redo with the lost bits added.
   let lost = (exp(&p).max(exp(&t)) - exp(&v)).max(0) as usize;
   if lost + 16 > guard && guard <= 16 * bits + 4096 {
-    return owen_t_bigfloat_split(h, a, bits, guard + lost + 32, rm, cc);
+    let next = (guard + lost + 32).min(16 * bits + 4097);
+    return owen_t_bigfloat_split(h, a, bits, next, rm, cc);
   }
   Some(v)
 }

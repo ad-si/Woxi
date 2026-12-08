@@ -69,6 +69,15 @@ pub fn zeta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         // Zeta[0] = -1/2
         return Ok(make_rational(-1, 2));
       }
+      // The trivial zeros hold for every negative even integer; any other
+      // integer past the machine integers stays as it is (its Bernoulli
+      // number is out of reach).
+      if n < 0 && n % 2 == 0 {
+        return Ok(Expr::Integer(0));
+      }
+      if i64::try_from(n).is_err() {
+        return Ok(unevaluated("Zeta", args));
+      }
       if n > 0 && n % 2 == 0 {
         // Positive even integer: Zeta[2n] = |B_{2n}| * 2^{2n-1} * Pi^{2n} / (2n)!
         if let Some(expr) = zeta_positive_even(n as usize) {
@@ -778,6 +787,11 @@ fn zeta_negative_odd(abs_n: usize) -> Option<Expr> {
 /// Machine `Zeta[s]` at a real `s`: rounded from the arbitrary-precision
 /// Euler–Maclaurin sum, falling back to [`zeta_numeric`].
 pub(crate) fn zeta_real_f64(s: f64) -> f64 {
+  // ζ(s) = 1 + 2^-s + …, which rounds to 1 once 2^-s is below half an ulp
+  // of 1; the series would otherwise be summed at a huge working precision.
+  if s >= 64.0 {
+    return 1.0;
+  }
   // A negative argument goes through the reflection formula
   // ζ(s) = 2^s π^(s-1) sin(πs/2) Γ(1-s) ζ(1-s), whose ζ(1-s) is well inside
   // the half-plane where the sum converges fast.
@@ -1113,6 +1127,21 @@ pub fn polygamma_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   match z_expr {
+    // Past the machine integers the partial sums are out of reach: an odd
+    // order is n! Zeta[n + 1, z], any other stays as it is.
+    Expr::Integer(z) if *z > 0 && i64::try_from(*z).is_err() => {
+      if n % 2 == 1 {
+        let form = times2(
+          call1("Factorial", Expr::Integer(n as i128)),
+          call("Zeta", vec![Expr::Integer(n as i128 + 1), z_expr.clone()]),
+        );
+        return crate::evaluator::evaluate_expr_to_expr(&form);
+      }
+      Ok(call(
+        "PolyGamma",
+        vec![Expr::Integer(n as i128), z_expr.clone()],
+      ))
+    }
     Expr::Integer(z) if *z > 0 => {
       let z = *z as usize;
       if n == 0 {
@@ -2845,6 +2874,20 @@ pub fn dirichlet_lambda_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(num_to_expr(lambda));
   }
 
+  // Past $MaxNumber's 2^52 bits 2^s cannot be formed: wolframscript keeps
+  // the (1 - 2^-s) Zeta[s] form, whose 2^-s underflows.
+  if let Expr::Integer(s) = &args[0]
+    && *s > 1 << 52
+  {
+    crate::emit_message("General::unfl: Underflow occurred in computation.");
+    return Ok(times(vec![
+      plus(vec![
+        Expr::Integer(1),
+        times(vec![Expr::Integer(-1), call("Underflow", vec![])]),
+      ]),
+      call("Zeta", vec![args[0].clone()]),
+    ]));
+  }
   // Otherwise build ((2^s - 1) Zeta[s]) / 2^s. Written with 2^s in the
   // denominator (rather than the equivalent (1 - 2^(-s)) Zeta[s]) to match
   // wolframscript's canonical form for symbolic/fractional s, e.g.
@@ -2902,6 +2945,12 @@ pub fn dirichlet_beta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         "EulerE",
         &[Expr::Integer(-n)],
       )?;
+      // An EulerE that stayed unevaluated (an index past the machine
+      // integers) has reported so already: halve it without evaluating it
+      // a second time.
+      if matches!(&euler, Expr::FunctionCall { name, .. } if name == "EulerE") {
+        return Ok(times(vec![make_rational(1, 2), euler]));
+      }
       return crate::evaluator::evaluate_function_call_ast(
         "Divide",
         &[euler, Expr::Integer(2)],

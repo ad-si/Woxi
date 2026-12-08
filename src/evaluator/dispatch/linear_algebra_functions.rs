@@ -1,6 +1,58 @@
 use super::*;
 use crate::functions::math_ast::{make_sqrt, rat_reduce};
 
+/// `head::ilsmp` for the width of `head[r, w]`, laid out two-dimensionally.
+fn kernel_width_ilsmp(name: &str, width: &Expr) {
+  use crate::syntax::MessagePiece;
+  crate::emit_message(&crate::syntax::format_message_pieces(&[
+    MessagePiece::Text(format!(
+      "{name}::ilsmp: Single or list of positive machine-sized integers \
+       expected at position 2 of "
+    )),
+    MessagePiece::Expr(width),
+    MessagePiece::Text(".".into()),
+  ]));
+}
+
+/// Validate the sizes of `head[r, w]` once parsed: a width past the
+/// machine integers is `ilsmp` when it is a Real; an Integer one sends
+/// wolframscript through internal errors, and the call stays as it is.
+/// The array must fit in memory. A radius past the width covers it all,
+/// so the radii come back capped where their doubling cannot overflow.
+fn kernel_width_check(
+  name: &str,
+  width: &Expr,
+  radii: &[i128],
+  widths: &[i128],
+  args: &[Expr],
+) -> Result<Vec<i128>, Result<Expr, InterpreterError>> {
+  const MACHINE: i128 = i64::MAX as i128;
+  if widths.iter().any(|w| *w > MACHINE) {
+    let real = match width {
+      Expr::List(items) => items.iter().any(|w| matches!(w, Expr::Real(_))),
+      other => matches!(other, Expr::Real(_)),
+    };
+    if real {
+      kernel_width_ilsmp(name, width);
+    }
+    return Err(Ok(unevaluated(name, args)));
+  }
+  // A scalar width spans every dimension the radii (at least two) imply.
+  let cells = match widths {
+    [w] => (*w as u128).checked_pow(radii.len().max(2) as u32),
+    _ => widths
+      .iter()
+      .try_fold(1u128, |acc, w| acc.checked_mul(*w as u128)),
+  }
+  .unwrap_or(u128::MAX);
+  if let Err(e) = crate::evaluator::reserve_memory(
+    cells.saturating_mul(std::mem::size_of::<Expr>() as u128),
+  ) {
+    return Err(Err(e));
+  }
+  Ok(radii.iter().map(|r| (*r).min(MACHINE)).collect())
+}
+
 /// `BoxMatrix[r, w]` / `DiamondMatrix[r, w]`: the structuring element of
 /// radius `r` centered in a grid `w` wide along each dimension, zero
 /// elsewhere. Both radius and width may be given per dimension.
@@ -24,10 +76,7 @@ fn structuring_element_in_width(
     }
   };
   let ilsmp = || {
-    crate::emit_message(&format!(
-      "{name}::ilsmp: Single or list of positive machine-sized integers expected at position 2 of {}.",
-      crate::syntax::format_expr(width, crate::syntax::ExprForm::Output)
-    ));
+    kernel_width_ilsmp(name, width);
     Some(Ok(unevaluated(name, args)))
   };
   let (Some(radii), Some(widths)) = (spec(radius), spec(width)) else {
@@ -36,6 +85,10 @@ fn structuring_element_in_width(
   if radii.is_empty() || widths.is_empty() || widths.iter().any(|w| *w < 1) {
     return ilsmp();
   }
+  let radii = match kernel_width_check(name, width, &radii, &widths, args) {
+    Ok(radii) => radii,
+    Err(result) => return Some(result),
+  };
   // A scalar broadcasts over the rank the other argument implies; a plain
   // `BoxMatrix[r, w]` with both scalar is two-dimensional.
   let rank = match (radius, width) {
@@ -74,12 +127,15 @@ fn structuring_element_in_width(
             .count()
             <= 1
       } else if diamond {
-        // sum d/t <= 1, cleared of denominators.
-        let denom: i128 = thresholds.iter().product();
-        let total: i128 = (0..dims.len())
+        // sum d/t <= 1, cleared of denominators (in BigInt, as huge radii
+        // overflow the product).
+        use num_bigint::BigInt;
+        let denom: BigInt =
+          thresholds.iter().map(|t| BigInt::from(*t)).product();
+        let total: BigInt = (0..dims.len())
           .map(|i| {
             let d = (2 * (idx[i] + 1) - (dims[i] as i128 + 1)).abs();
-            d * (denom / thresholds[i].max(1))
+            BigInt::from(d) * (&denom / BigInt::from(thresholds[i].max(1)))
           })
           .sum();
         thresholds.iter().all(|t| *t > 0) && total <= denom
@@ -110,10 +166,80 @@ fn structuring_element_in_width(
   )))
 }
 
+/// The dimensions a structuring-element or filter matrix of radius spec
+/// `radius` has: 2r+1 along each axis, a scalar radius meaning a square.
+/// `None` for a spec that is not numeric (left to the function itself).
+fn kernel_dims(radius: &Expr) -> Option<Vec<num_bigint::BigInt>> {
+  use num_bigint::BigInt;
+  let one = |e: &Expr| -> Option<BigInt> {
+    let r = match e {
+      Expr::Integer(n) => BigInt::from(*n),
+      Expr::BigInteger(n) => n.clone(),
+      Expr::Real(r) if r.is_finite() => {
+        num_traits::FromPrimitive::from_f64(r.round())?
+      }
+      _ => return None,
+    };
+    Some(r * 2 + 1)
+  };
+  match radius {
+    Expr::List(items) => items.iter().map(one).collect(),
+    scalar => one(scalar).map(|d| vec![d.clone(), d]),
+  }
+}
+
+/// `head[r, …]` of a kernel matrix whose dimensions 2r+1 leave the
+/// machine integers draws `head::size`, as in wolframscript; dimensions
+/// that fit but describe more memory than there is fail before anything
+/// is allocated. `radius` is the radius part of the arguments.
+pub fn check_kernel_size(
+  name: &str,
+  args: &[Expr],
+  radius: &Expr,
+) -> Option<Result<Expr, InterpreterError>> {
+  let dims = kernel_dims(radius)?;
+  let machine: Option<Vec<u128>> = dims
+    .iter()
+    .map(|d| i64::try_from(d).ok().filter(|d| *d >= 0).map(|d| d as u128))
+    .collect();
+  let Some(machine) = machine else {
+    let dims_expr = Expr::List(
+      dims
+        .into_iter()
+        .map(crate::functions::math_ast::bigint_to_expr)
+        .collect(),
+    );
+    use crate::syntax::MessagePiece;
+    // A Real radius prints two-dimensionally (`1.5 10^300`), as there.
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      MessagePiece::Text(format!("{name}::size: ")),
+      MessagePiece::Expr(&unevaluated(name, args)),
+      MessagePiece::Text(" would result in an array with dimensions ".into()),
+      MessagePiece::Expr(&dims_expr),
+      MessagePiece::Text(
+        ", which is not a list of machine-sized integers.".into(),
+      ),
+    ]));
+    return Some(Ok(unevaluated(name, args)));
+  };
+  let cells = machine
+    .iter()
+    .try_fold(1u128, |acc, d| acc.checked_mul(*d))
+    .unwrap_or(u128::MAX);
+  let bytes = cells.saturating_mul(std::mem::size_of::<Expr>() as u128);
+  crate::evaluator::reserve_memory(bytes).err().map(Err)
+}
+
 pub fn dispatch_linear_algebra_functions(
   name: &str,
   args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
+  if let ("BoxMatrix" | "CrossMatrix" | "DiamondMatrix" | "DiskMatrix", [r])
+  | ("SavitzkyGolayMatrix", [r, ..]) = (name, args)
+    && let Some(result) = check_kernel_size(name, args, r)
+  {
+    return Some(result);
+  }
   // A large machine sparse system is solved without densifying it.
   if name == "LinearSolve"
     && args.len() == 2
@@ -875,14 +1001,14 @@ pub fn dispatch_linear_algebra_functions(
         args,
       ));
     }
-    // A list of radii gives the elliptical / n-D disk; a scalar keeps the
-    // existing round-disk implementation.
-    "DiskMatrix" if args.len() == 1 && matches!(&args[0], Expr::List(_)) => {
-      if let Expr::List(elems) = &args[0]
-        && let Some(radii) =
-          elems.iter().map(cross_radius).collect::<Option<Vec<_>>>()
-        && !radii.is_empty()
-      {
+    // DiskMatrix[r] (one radius per dimension in a list, a scalar meaning
+    // two dimensions) in its own 2 Round[r] + 1 wide array.
+    "DiskMatrix" if args.len() == 1 => {
+      let radii = match &args[0] {
+        Expr::List(elems) => elems.iter().map(disk_radius).collect(),
+        other => disk_radius(other).map(|r| vec![r, r]),
+      };
+      if let Some(radii) = radii.filter(|r: &Vec<f64>| !r.is_empty()) {
         return Some(Ok(build_disk_matrix(&radii)));
       }
     }
@@ -894,7 +1020,18 @@ pub fn dispatch_linear_algebra_functions(
           other => cross_radius(other).map(|r| vec![r]),
         }
       };
-      if let (Some(radii), Some(widths)) = (spec(&args[0]), spec(&args[1])) {
+      let real_radii: Option<Vec<f64>> = match &args[0] {
+        Expr::List(elems) => elems.iter().map(disk_radius).collect(),
+        other => disk_radius(other).map(|r| vec![r]),
+      };
+      if let (Some(radii), Some(widths), Some(real_radii)) =
+        (spec(&args[0]), spec(&args[1]), real_radii)
+      {
+        let radii =
+          match kernel_width_check(name, &args[1], &radii, &widths, args) {
+            Ok(radii) => radii,
+            Err(result) => return Some(result),
+          };
         let rank = match (&args[0], &args[1]) {
           (Expr::List(_), _) | (_, Expr::List(_)) => {
             radii.len().max(widths.len())
@@ -906,20 +1043,19 @@ pub fn dispatch_linear_algebra_functions(
           && (radii.len() == 1 || radii.len() == rank)
           && (widths.len() == 1 || widths.len() == rank)
         {
-          let radii: Vec<i128> = (0..rank).map(|i| at(&radii, i)).collect();
+          // The radius as given, unless the machine cap lowered it.
+          let radii: Vec<f64> = (0..rank)
+            .map(|i| {
+              let r = real_radii[if real_radii.len() == 1 { 0 } else { i }];
+              r.min(at(&radii, i) as f64)
+            })
+            .collect();
           let widths: Vec<i128> = (0..rank).map(|i| at(&widths, i)).collect();
-          if radii
-            .iter()
-            .zip(&widths)
-            .all(|(r, w)| *w >= 1 && (w - (2 * r + 1)) % 2 == 0)
-          {
+          if widths.iter().all(|w| *w >= 1) {
             return Some(Ok(build_disk_matrix_in(&radii, &widths)));
           }
         }
       }
-    }
-    "DiskMatrix" if args.len() == 1 => {
-      return Some(crate::functions::linear_algebra_ast::disk_matrix_ast(args));
     }
     // WorkingPrecision -> Infinity gives the exact kernel;
     // WorkingPrecision -> MachinePrecision is the default.
@@ -1284,6 +1420,30 @@ pub fn dispatch_linear_algebra_functions(
           )));
         }
       }
+    }
+    // A rank past the machine integers: its index Range fails twice and
+    // the sparse form stays.
+    "LeviCivitaTensor"
+      if (args.len() == 1
+        || matches!(&args[1], Expr::Identifier(h) if h == "SparseArray"))
+        && match &args[0] {
+          Expr::Integer(n) => i64::try_from(*n).is_err(),
+          Expr::BigInteger(_) => true,
+          _ => false,
+        } =>
+    {
+      for _ in 0..2 {
+        crate::emit_message(&format!(
+          "Range::range: Range specification in Range[{}] does not have \
+           appropriate bounds.",
+          expr_to_string(&args[0])
+        ));
+      }
+      return Some(Ok(Expr::FunctionCall {
+        name: "LeviCivitaTensor".into(),
+        args: vec![args[0].clone(), Expr::Identifier("SparseArray".into())]
+          .into(),
+      }));
     }
     "LeviCivitaTensor" if args.len() == 1 => {
       return Some(
@@ -4207,57 +4367,83 @@ fn build_diamond_matrix(radii: &[i128]) -> Expr {
   )
 }
 
-/// Build the n-dimensional DiskMatrix (L2-ball) structuring element for the
-/// given radii. Dimension k has length 2*r_k+1 with center r_k; a cell is 1
-/// when sum_k (|idx_k - r_k| / (r_k + 1/2))^2 <= 1. With A_k = 2*r_k+1 and
-/// P = prod_k A_k the integer test is sum_k 4*d_k^2*(P/A_k)^2 <= P^2.
-fn build_disk_matrix(radii: &[i128]) -> Expr {
-  let widths: Vec<i128> = radii.iter().map(|r| 2 * r + 1).collect();
+/// A DiskMatrix radius: any non-negative real number, used as it is.
+fn disk_radius(e: &Expr) -> Option<f64> {
+  match e {
+    Expr::Integer(n) if *n >= 0 => Some(*n as f64),
+    Expr::Real(r) if *r >= 0.0 => Some(*r),
+    Expr::FunctionCall { name, args }
+      if name == "Rational" && args.len() == 2 =>
+    {
+      match (&args[0], &args[1]) {
+        (Expr::Integer(num), Expr::Integer(den)) if *den > 0 && *num >= 0 => {
+          Some(*num as f64 / *den as f64)
+        }
+        _ => None,
+      }
+    }
+    _ => None,
+  }
+}
+
+/// The n-dimensional DiskMatrix (L2-ball) for the given radii, each
+/// dimension 2 Round[r] + 1 long.
+fn build_disk_matrix(radii: &[f64]) -> Expr {
+  let widths: Vec<i128> =
+    radii.iter().map(|r| 2 * r.round() as i128 + 1).collect();
   build_disk_matrix_in(radii, &widths)
 }
 
 /// The DiskMatrix of the given radii centered in an array of the given
-/// widths. Each width must differ from 2 r + 1 by an even amount, so the
-/// disk sits on the array's center cell.
-fn build_disk_matrix_in(radii: &[i128], widths: &[i128]) -> Expr {
-  let a: Vec<i128> = radii.iter().map(|r| 2 * r + 1).collect();
-  let p: i128 = a.iter().product();
-  let dims: Vec<usize> = widths.iter().map(|&v| v as usize).collect();
-  let centers: Vec<i128> = widths.iter().map(|w| (w - 1) / 2).collect();
-  fn rec(
-    dims: &[usize],
-    centers: &[i128],
-    a: &[i128],
-    p: i128,
-    idx: &mut Vec<i128>,
-    depth: usize,
-  ) -> Expr {
-    if depth == dims.len() {
-      let lhs: i128 = (0..centers.len())
-        .map(|k| {
-          let d = (idx[k] - centers[k]).abs();
-          let w = p / a[k];
-          4 * d * d * w * w
-        })
-        .sum();
-      return Expr::Integer(i128::from(lhs <= p * p));
+/// widths. In doubled coordinates d = |2 i - (w - 1)|, which keep an even
+/// width's center (between two cells) exact, a cell is inside when
+/// sum_k (d_k / A_k)^2 <= 1 with A_k = 2 r_k + 1. Integral A_k are tested
+/// exactly as sum_k d_k^2 (P/A_k)^2 <= P^2 with P = prod_k A_k.
+fn build_disk_matrix_in(radii: &[f64], widths: &[i128]) -> Expr {
+  let a: Vec<f64> = radii.iter().map(|r| 2.0 * r + 1.0).collect();
+  let exact: Option<Vec<i128>> = a
+    .iter()
+    .map(|x| (x.fract() == 0.0 && *x < 9.0e15).then_some(*x as i128))
+    .collect();
+  let inside = |d: &[i128]| -> bool {
+    if let Some(a) = &exact
+      && let Some(verdict) = (|| {
+        let p = a.iter().try_fold(1i128, |acc, x| acc.checked_mul(*x))?;
+        let mut lhs = 0i128;
+        for (dk, ak) in d.iter().zip(a) {
+          let w = (p / ak).checked_mul(*dk)?;
+          lhs = lhs.checked_add(w.checked_mul(w)?)?;
+        }
+        Some(lhs <= p.checked_mul(p)?)
+      })()
+    {
+      return verdict;
     }
-    let mut row = Vec::with_capacity(dims[depth]);
-    for i in 0..dims[depth] {
-      idx.push(i as i128);
-      row.push(rec(dims, centers, a, p, idx, depth + 1));
-      idx.pop();
+    d.iter()
+      .zip(&a)
+      .map(|(dk, ak)| (*dk as f64 / ak).powi(2))
+      .sum::<f64>()
+      <= 1.0
+  };
+  fn rec(
+    widths: &[i128],
+    inside: &dyn Fn(&[i128]) -> bool,
+    d: &mut Vec<i128>,
+  ) -> Expr {
+    let depth = d.len();
+    if depth == widths.len() {
+      return Expr::Integer(i128::from(inside(d)));
+    }
+    let w = widths[depth];
+    let mut row = Vec::with_capacity(w as usize);
+    for i in 0..w {
+      d.push((2 * i - (w - 1)).abs());
+      row.push(rec(widths, inside, d));
+      d.pop();
     }
     Expr::List(row.into())
   }
-  rec(
-    &dims,
-    &centers,
-    &a,
-    p,
-    &mut Vec::with_capacity(dims.len()),
-    0,
-  )
+  rec(widths, &inside, &mut Vec::with_capacity(widths.len()))
 }
 
 /// Build an all-ones tensor of the given shape (nested Lists). An empty shape

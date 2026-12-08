@@ -309,9 +309,7 @@ impl Dist {
   }
 }
 
-fn ln_beta(a: f64, b: f64) -> f64 {
-  libm::lgamma(a) + libm::lgamma(b) - libm::lgamma(a + b)
-}
+use crate::functions::math_ast::gamma::ln_beta;
 
 // ---------------------------------------------------------------------------
 // Quadrature

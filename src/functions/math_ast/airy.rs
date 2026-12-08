@@ -275,7 +275,7 @@ fn airy_build_value(
 /// t = 3π(4n-1)/8. Returns an exact-symbolic `AiryAiZero[n]` wrapper
 /// when `n` is a plain integer; N[] (or a Real argument) triggers the
 /// numeric evaluation.
-fn airy_ai_zero_f64(n: i128) -> f64 {
+pub(crate) fn airy_ai_zero_f64(n: i128) -> f64 {
   let t = 3.0 * std::f64::consts::PI * (4.0 * n as f64 - 1.0) / 8.0;
   let t2 = t * t;
   let correction = 1.0 + 5.0 / (48.0 * t2) - 5.0 / (36.0 * t2 * t2);
@@ -298,7 +298,7 @@ fn airy_ai_zero_f64(n: i128) -> f64 {
 
 /// Same as airy_ai_zero_f64 but for AiryBi. Starting point:
 /// a_n ≈ -t^(2/3)(1 + ...), t = 3π(4n-3)/8.
-fn airy_bi_zero_f64(n: i128) -> f64 {
+pub(crate) fn airy_bi_zero_f64(n: i128) -> f64 {
   let t = 3.0 * std::f64::consts::PI * (4.0 * n as f64 - 3.0) / 8.0;
   let t2 = t * t;
   let correction = 1.0 - 7.0 / (48.0 * t2) + 35.0 / (288.0 * t2 * t2);
