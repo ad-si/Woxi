@@ -52372,8 +52372,7 @@ mod show_function {
         labels
           .iter()
           .find(|(_, a, t)| a == "middle" && t == text)
-          .map(|l| l.0)
-          .unwrap_or_else(|| panic!("no x tick {text}: {svg}"))
+          .map_or_else(|| panic!("no x tick {text}: {svg}"), |l| l.0)
       };
       let leftmost = x_of("-2");
       let y_labels: Vec<f64> = labels
