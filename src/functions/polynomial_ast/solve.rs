@@ -15219,6 +15219,15 @@ fn root_ast_uncached(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("Root", args));
   }
 
+  // A number is no polynomial: `Root::nup`, ahead of any index check.
+  if crate::functions::predicate_ast::is_numeric_q(&args[0]) {
+    crate::emit_message(&format!(
+      "Root::nup: {} is not a univariate polynomial.",
+      expr_to_string(&args[0])
+    ));
+    return Ok(unevaluated("Root", args));
+  }
+
   let k = match &args[1] {
     Expr::Integer(n) => *n,
     _ => {
@@ -15227,9 +15236,10 @@ fn root_ast_uncached(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
 
   if k < 1 {
-    return Err(InterpreterError::EvaluationError(
-      "Root: index k must be a positive integer".into(),
+    crate::emit_message(&format!(
+      "Root::rnum: {k} is not a valid root number."
     ));
+    return Ok(unevaluated("Root", args));
   }
 
   // A polynomial expression in a single variable (rather than a pure function)
@@ -18683,8 +18693,19 @@ fn optimize_parametric_quadratic(
 /// every entry is a valid variable (or the spec is an empty list, which is
 /// handled separately).
 fn minimize_first_invalid_var(expr: &Expr) -> Option<&Expr> {
+  // A symbol or an indexed variable `x[1]`, but no number: `Infinity`, `I`
+  // and an exact rational or complex number are not variables.
   fn is_valid_var(item: &Expr) -> bool {
-    matches!(item, Expr::Identifier(_) | Expr::FunctionCall { .. })
+    match item {
+      Expr::Identifier(s) => !matches!(
+        s.as_str(),
+        "Infinity" | "ComplexInfinity" | "Indeterminate" | "I"
+      ),
+      Expr::FunctionCall { name, .. } => {
+        !matches!(name.as_str(), "Rational" | "Complex" | "DirectedInfinity")
+      }
+      _ => false,
+    }
   }
   match expr {
     Expr::List(items) => items.iter().find(|it| !is_valid_var(it)),
@@ -24897,6 +24918,34 @@ fn nminimize_ast_checked(
   // monitor's `noopmon` report, ignored) rather than rejected on arity.
   let (positional, opts) = args.split_at(args.len().min(2));
   let step_monitor = monitor_after_noopmon(func_name, opts);
+  // `{x, x0, x1}` names a variable with the region its search starts in;
+  // the global search here needs only the variable.
+  if positional.len() == 2
+    && let Expr::List(items) = &positional[1]
+    && items
+      .iter()
+      .any(|it| matches!(it, Expr::List(spec) if (2..=4).contains(&spec.len())))
+  {
+    let vars: Vec<Expr> = items
+      .iter()
+      .map(|it| match it {
+        Expr::List(spec) if (2..=4).contains(&spec.len()) => spec[0].clone(),
+        other => other.clone(),
+      })
+      .collect();
+    let mut reduced = args.to_vec();
+    reduced[1] = Expr::List(vars.into());
+    return nminimize_ast_checked(&reduced, maximize);
+  }
+  if positional.len() == 2
+    && let Some(bad) = minimize_first_invalid_var(&positional[1])
+  {
+    crate::emit_message(&format!(
+      "{func_name}::ivar: {} is not a valid variable.",
+      expr_to_string(bad)
+    ));
+    return Ok(unevaluated(func_name, args));
+  }
 
   // The optimizer probes the objective at the edges of the search region
   // (e.g. the excluded endpoint of `x < 1`), which would print Power::infy

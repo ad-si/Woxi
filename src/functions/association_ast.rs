@@ -678,10 +678,12 @@ pub fn association_thread_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         pattern,
         replacement,
       } => (pattern.as_ref(), replacement.as_ref()),
-      _ => {
-        return Err(InterpreterError::EvaluationError(
-          "AssociationThread expects a rule or two arguments".into(),
+      other => {
+        crate::emit_message(&format!(
+          "AssociationThread::invrk: The argument {} is not a valid rule.",
+          expr_to_string(other)
         ));
+        return Ok(unevaluated("AssociationThread", args));
       }
     }
   } else {

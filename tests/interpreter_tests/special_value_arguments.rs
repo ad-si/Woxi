@@ -172,3 +172,408 @@ mod number_theory {
     check("Length[IntegerDigits[2^(10^5)]]", "30103", &[]);
   }
 }
+
+mod iterator_messages {
+  use super::*;
+
+  #[test]
+  fn negative_infinite_repeat_count() {
+    check(
+      "Do[1, -Infinity]",
+      "Do[1, -Infinity]",
+      &[
+        "Do::nliter: Nonlist iterator -Infinity at position 2 does not \
+         evaluate to a real numeric value.",
+      ],
+    );
+    check(
+      "Do[1, {-Infinity}]",
+      "Do[1, {-Infinity}]",
+      &["Do::iterb: Iterator {-Infinity} does not have appropriate bounds."],
+    );
+  }
+}
+
+mod plot_ranges {
+  use super::*;
+
+  #[test]
+  fn range_that_is_no_x_xmin_xmax() {
+    let pllim = |head: &str, range: &str| {
+      format!(
+        "{head}::pllim: Range specification {range} is not of the form {{x, \
+         xmin, xmax}}."
+      )
+    };
+    for head in [
+      "Plot",
+      "LogPlot",
+      "LogLogPlot",
+      "LogLinearPlot",
+      "PolarPlot",
+    ] {
+      let input = format!("{head}[x, Infinity]");
+      check(&input, &input, &[&pllim(head, "Infinity")]);
+    }
+    check(
+      "ParametricPlot[{t, t}, a]",
+      "ParametricPlot[{t, t}, a]",
+      &[&pllim("ParametricPlot", "a")],
+    );
+    check(
+      "ComplexPlot[z, 1/2]",
+      "ComplexPlot[z, 1/2]",
+      &[&pllim("ComplexPlot", "1/2")],
+    );
+    check(
+      "DiscretePlot[2, {Infinity}]",
+      "DiscretePlot[2, {Infinity}]",
+      &[&pllim("DiscretePlot", "{Infinity}")],
+    );
+    check(
+      "Plot[x, {x, 1}]",
+      "Plot[x, {x, 1}]",
+      &[&pllim("Plot", "{x, 1}")],
+    );
+    check(
+      "Plot3D[x, 2, 3]",
+      "Plot3D[x, 2, 3]",
+      &[&pllim("Plot3D", "2")],
+    );
+    check(
+      "ContourPlot[x, 2, {y, 0, 1}]",
+      "ContourPlot[x, 2, {y, 0, 1}]",
+      &[&pllim("ContourPlot", "2")],
+    );
+    // A range held in a symbol is still read.
+    check("r = {x, 0, 1}; Head[Plot[x, r]]", "Graphics", &[]);
+    check("Head[DiscretePlot[n, {n, 5}]]", "Graphics", &[]);
+  }
+
+  #[test]
+  fn complex_list_plot_of_no_data() {
+    check(
+      "ComplexListPlot[Indeterminate]",
+      "ComplexListPlot[Indeterminate]",
+      &[
+        "ComplexListPlot::ldata: Indeterminate is not a valid dataset or \
+         list of datasets.",
+      ],
+    );
+  }
+}
+
+mod argument_messages {
+  use super::*;
+
+  #[test]
+  fn seed_random() {
+    check(
+      "SeedRandom[I]",
+      "SeedRandom[I]",
+      &[
+        "SeedRandom::seed: Argument I in SeedRandom[I] should be an \
+         integer, string or valid RandomGeneratorState expression.",
+      ],
+    );
+    check(
+      "SeedRandom[1.5]",
+      "SeedRandom[1.5]",
+      &[
+        "SeedRandom::seed: Argument 1.5 in SeedRandom[1.5] should be an \
+         integer, string or valid RandomGeneratorState expression.",
+      ],
+    );
+    check(
+      "SeedRandom[{1, 2, 3}, Infinity]",
+      "SeedRandom[{1, 2, 3}, Infinity]",
+      &[
+        "SeedRandom::nonopt: Options expected (instead of Infinity) beyond \
+         position 1 in SeedRandom[{1, 2, 3}, Infinity]. An option must be a \
+         rule or a list of rules.",
+      ],
+    );
+    // A big seed and a Method option still seed.
+    check("SeedRandom[10^30]; Head[RandomReal[]]", "Real", &[]);
+    check(
+      "SeedRandom[5, Method -> \"Rule30CA\"]; Head[RandomReal[]]",
+      "Real",
+      &[],
+    );
+  }
+
+  #[test]
+  fn piecewise_without_pairs() {
+    for (input, first) in [
+      ("Piecewise[Infinity]", "Infinity"),
+      ("Piecewise[{1, 2}]", "{1, 2}"),
+      ("Piecewise[{{1, x > 0}, p}]", "{{1, x > 0}, p}"),
+    ] {
+      check(
+        input,
+        &format!("Piecewise[{first}]"),
+        &[&format!(
+          "Piecewise::pairs: The first argument {first} of Piecewise is not \
+           a list of pairs."
+        )],
+      );
+    }
+    check("Piecewise[{{1, x > 0}}, 3] /. x -> 1", "1", &[]);
+  }
+
+  #[test]
+  fn turing_machine_initial_condition() {
+    check(
+      "TuringMachine[{1, 2, 3}, Infinity]",
+      "TuringMachine[{1, 2, 3}, Infinity]",
+      &[
+        "TuringMachine::init: The initial condition Infinity must take the \
+         form {statespec, tapespec}.",
+      ],
+    );
+  }
+
+  #[test]
+  fn string_functions() {
+    check(
+      "StringToStream[Infinity]",
+      "$Failed",
+      &["StringToStream::string: String expected at position 1 in \
+         StringToStream[Infinity]."],
+    );
+    check(
+      "StringReplace[\"abc\", Infinity]",
+      "StringReplace[abc, Infinity]",
+      &[
+        "StringReplace::srep: Infinity is not a valid string replacement \
+         rule.",
+      ],
+    );
+    check(
+      "StringReplace[\"abc\", {\"a\" -> \"b\", 3}]",
+      "StringReplace[abc, {a -> b, 3}]",
+      &["StringReplace::srep: 3 is not a valid string replacement rule."],
+    );
+    check(
+      "Uncompress[\"abc\"]",
+      "Uncompress[abc]",
+      &[
+        "Uncompress::corrupt: Compressed data \"abc\" is corrupt and does \
+         not represent an expression.",
+      ],
+    );
+    check(
+      "Uncompress[\"abc\", Infinity]",
+      "Uncompress[abc, Infinity]",
+      &[
+        "Uncompress::corrupt: Compressed data \"abc\" is corrupt and does \
+         not represent an expression.",
+      ],
+    );
+    check(
+      "AssociationThread[{x, y}]",
+      "AssociationThread[{x, y}]",
+      &["AssociationThread::invrk: The argument {x, y} is not a valid rule."],
+    );
+  }
+
+  #[test]
+  fn word_counts() {
+    check(
+      "WordCounts[{1, 2, 3}, Infinity]",
+      "WordCounts[{1, 2, 3}, Infinity]",
+      &[
+        "WordCounts::arg1: String or list of strings expected in position 1.",
+        "WordCounts::arg2: Positive integer expected in position 2.",
+      ],
+    );
+    check(
+      "WordCounts[\"a b a\", 1/2]",
+      "WordCounts[a b a, 1/2]",
+      &["WordCounts::arg2: Positive integer expected in position 2."],
+    );
+    // A list of strings is counted string by string, and single words are
+    // counted as words.
+    check(
+      "WordCounts[{\"a b\", \"b\"}, 1]",
+      "{<|b -> 1, a -> 1|>, <|b -> 1|>}",
+      &[],
+    );
+    check(
+      "WordCounts[\"a b a b\", 2]",
+      "<|{a, b} -> 2, {b, a} -> 1|>",
+      &[],
+    );
+  }
+
+  #[test]
+  fn invalid_variables() {
+    check(
+      "NMinimize[{1, 2, 3}, Infinity]",
+      "NMinimize[{1, 2, 3}, Infinity]",
+      &["NMinimize::ivar: Infinity is not a valid variable."],
+    );
+    check(
+      "NMaximize[x^2, {2, y}]",
+      "NMaximize[x^2, {2, y}]",
+      &["NMaximize::ivar: 2 is not a valid variable."],
+    );
+    check(
+      "ArcCurvature[Infinity, 2]",
+      "ArcCurvature[Infinity, 2]",
+      &["ArcCurvature::ivar: 2 is not a valid variable."],
+    );
+    check(
+      "FrenetSerretSystem[{t, t^2}, 2]",
+      "FrenetSerretSystem[{t, t^2}, 2]",
+      &["FrenetSerretSystem::ivar: 2 is not a valid variable."],
+    );
+    // A variable with the region its search starts in.
+    check("NMinimize[(x - 1)^2, {{x, -1, 2}}]", "{0., {x -> 1.}}", &[]);
+  }
+
+  #[test]
+  fn root_numbers() {
+    check(
+      "Root[#^2 - 2 &, 0]",
+      "Root[#1^2 - 2 & , 0]",
+      &["Root::rnum: 0 is not a valid root number."],
+    );
+    check(
+      "Root[x^2 - 2, -1]",
+      "Root[-2 + x^2, -1]",
+      &["Root::rnum: -1 is not a valid root number."],
+    );
+    check(
+      "Root[3, 1]",
+      "Root[3, 1]",
+      &["Root::nup: 3 is not a univariate polynomial."],
+    );
+    check(
+      "NumberFieldSignature[0., 0]",
+      "NumberFieldSignature[0., 0]",
+      &[
+        "NumberFieldSignature::nalg: Root[0., 0] is not an explicit \
+         algebraic number.",
+      ],
+    );
+  }
+
+  #[test]
+  fn statistics() {
+    for data in ["{Infinity}", "{{1, 2}, {3, I}}", "{1, 2, x}", "x"] {
+      check(
+        &format!("LocationTest[{data}]"),
+        &format!("LocationTest[{data}]"),
+        &[&format!(
+          "LocationTest::rctndm1: The argument {data} at position 1 should \
+           be a rectangular array of real numbers with length greater than \
+           the dimension of the array or two such arrays of equal \
+           dimensionality."
+        )],
+      );
+    }
+    check("LinearModelFit[Infinity]", "LinearModelFit[Infinity]", &[]);
+    check(
+      "LinearModelFit[{1, 2}]",
+      "LinearModelFit[{1, 2}]",
+      &[
+        "LinearModelFit::notdata: The first argument is not a vector, a \
+         matrix or a list containing a design matrix and response vector.",
+      ],
+    );
+    check(
+      "LinearModelFit[{{{1}, {2}}, {1, 2, 3}}]",
+      "LinearModelFit[{{{1}, {2}}, {1, 2, 3}}]",
+      &[
+        "LinearModelFit::mvdims: The number of rows 2 in the design matrix \
+         is not the same as the length of the 3 of the response vector.",
+      ],
+    );
+    check(
+      "LinearModelFit[{{{a}, {2}}, {1, 2}}]",
+      "LinearModelFit[{{{a}, {2}}, {1, 2}}]",
+      &[
+        "LinearModelFit::fitm: Unable to solve for the fit parameters; the \
+         design matrix is nonrectangular, non-numerical or could not be \
+         inverted.",
+      ],
+    );
+    check(
+      "LinearModelFit[{{{1}, {2}}, {1, b}}]",
+      "LinearModelFit[{{{1}, {2}}, {1, b}}]",
+      &[
+        "LinearModelFit::resp: The response vector is expected to be a list \
+         of real numbers.",
+      ],
+    );
+  }
+
+  #[test]
+  fn images() {
+    check(
+      "ConstantImage[x]",
+      "ConstantImage[x]",
+      &[
+        "ConstantImage::bdarg: The argument x should be a machine-sized \
+         number, a list of machine-sized numbers or a valid color \
+         directive.",
+      ],
+    );
+    check("ImageDimensions[ConstantImage[Red, 2]]", "{2, 2}", &[]);
+    check(
+      "ImageCrop[Infinity]",
+      "ImageCrop[Infinity]",
+      &[
+        "ImageCrop::imgvinv: Expecting an image, graphics or video instead \
+         of Infinity.",
+      ],
+    );
+    check(
+      "ImageCollage[Infinity]",
+      "ImageCollage[Infinity]",
+      &[
+        "ImageCollage::invarg: Infinity should be a list of images, a list \
+         of rules weight -> image or a rule weights -> images.",
+      ],
+    );
+    check(
+      "ImageCollage[{Infinity}]",
+      "ImageCollage[{Infinity}]",
+      &[
+        "ImageCollage::invimg: Expecting a list of images or graphics \
+         instead of {Infinity}.",
+      ],
+    );
+    check(
+      "ImageAssemble[{1, 2, 3}, Infinity]",
+      "ImageAssemble[{1, 2, 3}, Infinity]",
+      &[
+        "ImageAssemble::imginv: Expecting an image or graphics or an array \
+         of images or graphics instead of {1, 2, 3}.",
+      ],
+    );
+    check(
+      "ImageApply[f, Infinity]",
+      "ImageApply[f, Infinity]",
+      &[
+        "ImageApply::arg2: The argument Infinity should be an image or a \
+         list of commensurate images.",
+      ],
+    );
+    check(
+      "RandomImage[Indeterminate]",
+      "RandomImage[Indeterminate]",
+      &["RandomImage::bddist: The specified random distribution \
+         Indeterminate should generate a real number or a list of real \
+         numbers."],
+    );
+    // `weights -> images` is a weighted collage.
+    check(
+      "Head[ImageCollage[{1, 2} -> {ConstantImage[Red, 4], \
+       ConstantImage[Blue, 4]}]]",
+      "Image",
+      &[],
+    );
+  }
+}

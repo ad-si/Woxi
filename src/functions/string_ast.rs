@@ -1415,6 +1415,21 @@ pub fn string_replace_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     emit_strse("StringReplace", args);
     return Ok(unevaluated("StringReplace", args));
   }
+  // Every rule must be a rule: `StringReplace::srep` names the first that
+  // is not, and the call stays unevaluated.
+  let is_rule =
+    |r: &Expr| matches!(r, Expr::Rule { .. } | Expr::RuleDelayed { .. });
+  let bad_rule = match &args[1] {
+    Expr::List(rules) => rules.iter().find(|r| !is_rule(r)),
+    rule => (!is_rule(rule)).then_some(rule),
+  };
+  if let Some(bad) = bad_rule {
+    crate::emit_message(&format!(
+      "StringReplace::srep: {} is not a valid string replacement rule.",
+      expr_to_string(bad)
+    ));
+    return Ok(unevaluated("StringReplace", args));
+  }
 
   // Handle list of strings as first arg
   if let Expr::List(strings) = &args[0] {
@@ -14151,13 +14166,47 @@ pub fn word_frequency_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 }
 
 pub fn word_counts_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // A string, or a list of strings counted one by one; a count of n-grams
+  // that is an integer. Anything else is `::arg1`/`::arg2`, each reported.
+  let text_ok = match &args[0] {
+    Expr::String(_) => true,
+    Expr::List(items) => items.iter().all(|i| matches!(i, Expr::String(_))),
+    _ => false,
+  };
+  let count_ok = args.get(1).is_none_or(|n| matches!(n, Expr::Integer(_)));
+  if !text_ok {
+    crate::emit_message(
+      "WordCounts::arg1: String or list of strings expected in position 1.",
+    );
+  }
+  if !count_ok {
+    crate::emit_message(
+      "WordCounts::arg2: Positive integer expected in position 2.",
+    );
+  }
+  if !text_ok || !count_ok {
+    return Ok(unevaluated("WordCounts", args));
+  }
+  if let Expr::List(items) = &args[0] {
+    return Ok(Expr::List(
+      items
+        .iter()
+        .map(|item| {
+          let mut one = args.to_vec();
+          one[0] = item.clone();
+          word_counts_ast(&one)
+        })
+        .collect::<Result<_, _>>()?,
+    ));
+  }
   let s = expr_to_str(&args[0]);
   let n = if args.len() == 2 {
     let n = expr_to_int(&args[1])?;
     if n < 1 {
       return Ok(Expr::Association(Vec::new()));
     }
-    Some(n as usize)
+    // Single words are counted as words, not as one-word lists.
+    (n > 1).then_some(n as usize)
   } else {
     None
   };
@@ -15087,7 +15136,12 @@ pub fn uncompress_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let Expr::String(s) = &args[0] else {
       return Ok(unevaluated("Uncompress", args));
     };
-    let raw = decompress_to_expr_with(s, false)?;
+    let raw = match decompress_to_expr_with(s, false) {
+      Err(e) if is_corrupt_compressed(&e) => {
+        return Ok(uncompress_corrupt(s, args));
+      }
+      other => other?,
+    };
     let wrapped = match &args[1] {
       Expr::Identifier(h) => call(h, vec![raw]),
       h => Expr::CurriedCall {
@@ -15110,7 +15164,25 @@ pub fn uncompress_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(call1("Uncompress", evaluated));
     }
   };
-  decompress_to_expr(&s)
+  match decompress_to_expr(&s) {
+    Err(e) if is_corrupt_compressed(&e) => Ok(uncompress_corrupt(&s, args)),
+    other => other,
+  }
+}
+
+fn is_corrupt_compressed(e: &InterpreterError) -> bool {
+  matches!(e, InterpreterError::EvaluationError(m)
+    if m == "Uncompress: invalid compressed data")
+}
+
+/// `Uncompress::corrupt` for a string that holds no compressed expression;
+/// the call stays unevaluated.
+fn uncompress_corrupt(s: &str, args: &[Expr]) -> Expr {
+  crate::emit_message(&format!(
+    "Uncompress::corrupt: Compressed data \"{s}\" is corrupt and does not \
+     represent an expression."
+  ));
+  unevaluated("Uncompress", args)
 }
 
 /// CompressedData[str] — inert form holding a compressed expression; evaluates

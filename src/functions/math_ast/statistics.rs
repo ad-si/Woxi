@@ -5096,49 +5096,41 @@ pub fn location_test_ast(full_args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Determine one-sample vs two-sample
   let data = &args[0];
-  match data {
-    Expr::List(items) if !items.is_empty() => {
-      // Check if it's a two-sample test: {{...}, {...}}
+  let sample = |items: &[Expr]| -> Option<Vec<f64>> {
+    let vals = extract_numeric_list_flat(items).ok()?;
+    (vals.len() >= 2).then_some(vals)
+  };
+  let statistic = match data {
+    // Two-sample t-test: {{...}, {...}}
+    Expr::List(items)
       if items.len() == 2
         && matches!(&items[0], Expr::List(_))
-        && matches!(&items[1], Expr::List(_))
-      {
-        // Two-sample t-test
-        let vals1 = extract_numeric_list(&items[0])?;
-        let vals2 = extract_numeric_list(&items[1])?;
-        if vals1.len() < 2 || vals2.len() < 2 {
-          return Err(InterpreterError::EvaluationError(
-            "LocationTest: each sample needs at least 2 elements".into(),
-          ));
-        }
-        let (t_stat, df) = two_sample_t_test(&vals1, &vals2, mu0);
-        return Ok(format_location_test_result(
-          t_stat, df, &property, "T", &settings,
-        ));
-      }
-      // One-sample t-test
-      let vals = extract_numeric_list_flat(items)?;
-      if vals.len() < 2 {
-        return Err(InterpreterError::EvaluationError(
-          "LocationTest: need at least 2 elements".into(),
-        ));
-      }
-      let (t_stat, df) = one_sample_t_test(&vals, mu0);
-      Ok(format_location_test_result(
-        t_stat, df, &property, "T", &settings,
-      ))
+        && matches!(&items[1], Expr::List(_)) =>
+    {
+      let (Expr::List(a), Expr::List(b)) = (&items[0], &items[1]) else {
+        unreachable!()
+      };
+      sample(a)
+        .zip(sample(b))
+        .map(|(v1, v2)| two_sample_t_test(&v1, &v2, mu0))
     }
-    _ => Ok(unevaluated("LocationTest", full_args)),
-  }
-}
-
-fn extract_numeric_list(expr: &Expr) -> Result<Vec<f64>, InterpreterError> {
-  match expr {
-    Expr::List(items) => extract_numeric_list_flat(items),
-    _ => Err(InterpreterError::EvaluationError(
-      "LocationTest: expected a list of numbers".into(),
-    )),
-  }
+    // One-sample t-test
+    Expr::List(items) => sample(items).map(|v| one_sample_t_test(&v, mu0)),
+    _ => None,
+  };
+  let Some((t_stat, df)) = statistic else {
+    // Data that is no sample of real numbers, or too short a one.
+    crate::emit_message(&format!(
+      "LocationTest::rctndm1: The argument {} at position 1 should be a \
+       rectangular array of real numbers with length greater than the \
+       dimension of the array or two such arrays of equal dimensionality.",
+      expr_to_string(data)
+    ));
+    return Ok(unevaluated("LocationTest", full_args));
+  };
+  Ok(format_location_test_result(
+    t_stat, df, &property, "T", &settings,
+  ))
 }
 
 fn extract_numeric_list_flat(

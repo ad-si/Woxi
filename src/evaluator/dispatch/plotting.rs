@@ -554,6 +554,34 @@ fn with_spliced_option_lists(args: &[Expr]) -> Option<Vec<Expr>> {
   Some(out)
 }
 
+/// The first range of a function plot that is not of the form
+/// `{x, xmin, xmax}`, evaluated, for `head::pllim`. Only the positions
+/// before the options are ranges: one for the 1D plots, two for the 2D ones.
+fn malformed_range(name: &str, args: &[Expr]) -> Option<Expr> {
+  let ranges = match name {
+    "Plot" | "LogPlot" | "LogLinearPlot" | "LogLogPlot" | "ParametricPlot"
+    | "PolarPlot" | "DiscretePlot" | "ComplexPlot" | "ComplexPlot3D" => 1,
+    "Plot3D" | "ContourPlot" | "DensityPlot" => 2,
+    _ => return None,
+  };
+  // DiscretePlot also takes `{n, max}` and `{n, min, max, step}`. A region
+  // `x ∈ reg` is a range too (not drawn by Woxi yet).
+  let lengths = if name == "DiscretePlot" { 2..=4 } else { 3..=3 };
+  args.iter().skip(1).take(ranges).find_map(|spec| {
+    let value = match spec {
+      Expr::Rule { .. } | Expr::RuleDelayed { .. } => return None,
+      Expr::List(_) => spec.clone(),
+      _ => crate::evaluator::evaluate_expr_to_expr(spec)
+        .unwrap_or_else(|_| spec.clone()),
+    };
+    match &value {
+      Expr::List(items) if lengths.contains(&items.len()) => None,
+      Expr::FunctionCall { name, .. } if name == "Element" => None,
+      _ => Some(value),
+    }
+  })
+}
+
 pub fn dispatch_plotting(
   name: &str,
   args: &[Expr],
@@ -666,6 +694,16 @@ pub fn dispatch_plotting(
     if changed {
       return dispatch_plotting(name, &expanded);
     }
+  }
+  // A range that is no list at all (`Plot[f, Infinity]`, `Plot3D[f, 2, 3]`)
+  // is `head::pllim`, and the call stays unevaluated.
+  if let Some(shown) = malformed_range(name, args) {
+    crate::emit_message(&format!(
+      "{name}::pllim: Range specification {} is not of the form {{x, xmin, \
+       xmax}}.",
+      expr_to_string(&shown)
+    ));
+    return Some(Ok(call(name, args.to_vec())));
   }
   // A complex plot's two corners must differ in both their real and their
   // imaginary part, or they span no rectangle.
@@ -1187,9 +1225,26 @@ pub fn dispatch_plotting(
     "ComplexPlot" if args.len() >= 2 => Some(quiet_plot(|| {
       crate::functions::field_plot::complex_plot_ast(args)
     })),
-    "ComplexListPlot" if !args.is_empty() => Some(quiet_plot(|| {
-      crate::functions::list_plot::complex_list_plot_ast(args)
-    })),
+    "ComplexListPlot" if !args.is_empty() => {
+      match quiet_plot(|| {
+        crate::functions::list_plot::complex_list_plot_ast(args)
+      }) {
+        // Data that is no list is `::ldata`, as in wolframscript.
+        Err(InterpreterError::EvaluationError(msg))
+          if msg == "ListPlot: first argument must be a list" =>
+        {
+          let shown = crate::evaluator::evaluate_expr_to_expr(&args[0])
+            .unwrap_or_else(|_| args[0].clone());
+          crate::emit_message(&format!(
+            "ComplexListPlot::ldata: {} is not a valid dataset or list of \
+             datasets.",
+            expr_to_string(&shown)
+          ));
+          Some(Ok(unevaluated(name, args)))
+        }
+        other => Some(other),
+      }
+    }
     // ComplexPlot3D[f, {z, zmin, zmax}] — plot |f(x + i y)| as a 3D
     // surface over the rectangle in the complex plane. We forward to
     // Plot3D with f's modulus and reuse its rendering. Falls through

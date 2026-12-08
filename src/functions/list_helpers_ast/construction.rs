@@ -223,17 +223,21 @@ fn table_iterator_failure_message(
   let mut bound_vars: Vec<String> = Vec::new();
   // A bound "resolves" if it is already numeric or references an earlier
   // iterator variable.
-  let resolves = |e: &Expr, vars: &[String]| -> bool {
+  // A repeat count (`count`) may be `Infinity` in `Do`, never `-Infinity`.
+  let resolves_as = |e: &Expr, vars: &[String], count: bool| -> bool {
     if expr_references_any(e, vars) {
       return true;
     }
     let ev =
       crate::evaluator::evaluate_expr_to_expr(e).unwrap_or_else(|_| e.clone());
     match crate::functions::math_ast::try_eval_to_f64_with_infinity(&ev) {
+      Some(f) if count && f == f64::NEG_INFINITY => false,
       Some(f) => allow_infinite || f.is_finite(),
       None => false,
     }
   };
+  let resolves = |e: &Expr, vars: &[String]| resolves_as(e, vars, false);
+  let resolves_count = |e: &Expr, vars: &[String]| resolves_as(e, vars, true);
   for (idx, iter) in iters.iter().enumerate() {
     *failing = idx;
     let position = idx + 2; // the body is argument 1
@@ -242,13 +246,14 @@ fn table_iterator_failure_message(
     }
     match iter {
       // A bare count `Table[expr, n]`: valid when it resolves.
-      _ if !matches!(iter, Expr::List(_)) && resolves(iter, &bound_vars) => {}
+      _ if !matches!(iter, Expr::List(_))
+        && resolves_count(iter, &bound_vars) => {}
       Expr::List(items) => {
         if items.is_empty() {
           continue;
         }
         if items.len() == 1 {
-          if !resolves(&items[0], &bound_vars) {
+          if !resolves_count(&items[0], &bound_vars) {
             return iterb(iter);
           }
           continue;

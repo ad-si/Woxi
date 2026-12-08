@@ -43,6 +43,15 @@ pub fn turing_machine_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("TuringMachine", args));
   }
 
+  if !matches!(&args[1], Expr::List(items) if items.len() == 2) {
+    crate::emit_message(&format!(
+      "TuringMachine::init: The initial condition {} must take the form \
+       {{statespec, tapespec}}.",
+      expr_to_string(&args[1])
+    ));
+    return Ok(unevaluated("TuringMachine", args));
+  }
+
   // Only a plain step count is accepted; `{t}` and friends are rejected.
   if !matches!(&args[2], Expr::Integer(n) if *n >= 0) {
     crate::emit_message(&format!(

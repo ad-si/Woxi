@@ -12363,7 +12363,15 @@ mod plot3d {
 
     #[test]
     fn invalid_iterator() {
-      assert!(interpret("Plot3D[x^2, {x, -1, 1}, 5]").is_err());
+      let r = interpret_with_stdout("Plot3D[x^2, {x, -1, 1}, 5]").unwrap();
+      assert_eq!(r.result, "Plot3D[x^2, {x, -1, 1}, 5]");
+      assert_eq!(
+        r.warnings,
+        [
+          "Plot3D::pllim: Range specification 5 is not of the form {x, xmin, \
+          xmax}."
+        ]
+      );
     }
   }
 

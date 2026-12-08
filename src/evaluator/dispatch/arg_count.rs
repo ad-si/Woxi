@@ -1364,7 +1364,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Sec" => Some((1, 1)),
     "SecDegrees" => Some((1, 1)),
     "Sech" => Some((1, 1)),
-    "SeedRandom" => Some((0, 2)),
+    "SeedRandom" => Some((0, 1)),
     "Select" => Some((1, 3)),
     "SelectFirst" => Some((1, 3)),
     "SequenceAlignment" => Some((2, 3)),

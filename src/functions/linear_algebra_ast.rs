@@ -13673,31 +13673,34 @@ fn linear_model_fit_design_matrix_form(
   // Expect data = `{X, y}` where X is an n×k matrix and y is an n-vector.
   let (x_rows, y_items) = match data {
     Expr::List(items) if items.len() == 2 => (&items[0], &items[1]),
-    _ => {
-      return Err(InterpreterError::EvaluationError(
-        "LinearModelFit: 1-arg form expects {designMatrix, response}".into(),
-      ));
-    }
+    // wolframscript leaves any other single argument alone, silently.
+    _ => return Ok(unevaluated("LinearModelFit", std::slice::from_ref(data))),
   };
-  let x_matrix = match x_rows {
-    Expr::List(rows) if !rows.is_empty() => rows,
-    _ => {
-      return Err(InterpreterError::EvaluationError(
-        "LinearModelFit: design matrix must be a non-empty list of rows".into(),
-      ));
-    }
+  // Malformed data is a message and the unevaluated call, as in
+  // wolframscript.
+  let fail = |message: String| {
+    crate::emit_message(&format!("LinearModelFit::{message}"));
+    Ok(unevaluated("LinearModelFit", std::slice::from_ref(data)))
   };
-  let Expr::List(y_list) = y_items else {
-    return Err(InterpreterError::EvaluationError(
-      "LinearModelFit: response must be a list".into(),
-    ));
+  const NOTDATA: &str = "notdata: The first argument is not a vector, a \
+                         matrix or a list containing a design matrix and \
+                         response vector.";
+  const FITM: &str = "fitm: Unable to solve for the fit parameters; the \
+                      design matrix is nonrectangular, non-numerical or \
+                      could not be inverted.";
+  let (Expr::List(x_matrix), Expr::List(y_list)) = (x_rows, y_items) else {
+    return fail(NOTDATA.into());
   };
+  if x_matrix.is_empty() {
+    return fail(NOTDATA.into());
+  }
   if x_matrix.len() != y_list.len() {
-    return Err(InterpreterError::EvaluationError(format!(
-      "LinearModelFit: design matrix has {} rows but response has {} entries",
+    return fail(format!(
+      "mvdims: The number of rows {} in the design matrix is not the same \
+       as the length of the {} of the response vector.",
       x_matrix.len(),
       y_list.len()
-    )));
+    ));
   }
   // Convert X to f64 rows; require all rows to be lists with the same width.
   let n = x_matrix.len();
@@ -13705,52 +13708,38 @@ fn linear_model_fit_design_matrix_form(
   let mut k: Option<usize> = None;
   for row in x_matrix {
     let Expr::List(row_items) = row else {
-      return Err(InterpreterError::EvaluationError(
-        "LinearModelFit: each design-matrix row must be a list".into(),
-      ));
+      return fail(FITM.into());
     };
     let width = row_items.len();
     match k {
-      Some(prev) if prev != width => {
-        return Err(InterpreterError::EvaluationError(
-          "LinearModelFit: design-matrix rows must all have the same width"
-            .into(),
-        ));
-      }
+      Some(prev) if prev != width => return fail(FITM.into()),
       None => k = Some(width),
       _ => {}
     }
-    let mut row_f: Vec<f64> = Vec::with_capacity(width);
-    for v in row_items {
-      match try_eval_to_f64(v) {
-        Some(x) => row_f.push(x),
-        None => {
-          return Err(InterpreterError::EvaluationError(
-            "LinearModelFit: design-matrix entries must be numeric".into(),
-          ));
-        }
-      }
-    }
+    let Some(row_f) = row_items
+      .iter()
+      .map(try_eval_to_f64)
+      .collect::<Option<Vec<f64>>>()
+    else {
+      return fail(FITM.into());
+    };
     a_matrix.push(row_f);
   }
   let m = k.unwrap_or(0);
   if m == 0 {
-    return Err(InterpreterError::EvaluationError(
-      "LinearModelFit: design matrix has zero columns".into(),
-    ));
+    return fail(NOTDATA.into());
   }
   // Convert y to f64.
-  let mut y_vals: Vec<f64> = Vec::with_capacity(n);
-  for v in y_list {
-    match try_eval_to_f64(v) {
-      Some(y) => y_vals.push(y),
-      None => {
-        return Err(InterpreterError::EvaluationError(
-          "LinearModelFit: response entries must be numeric".into(),
-        ));
-      }
-    }
-  }
+  let Some(y_vals) = y_list
+    .iter()
+    .map(try_eval_to_f64)
+    .collect::<Option<Vec<f64>>>()
+  else {
+    return fail(
+      "resp: The response vector is expected to be a list of real numbers."
+        .into(),
+    );
+  };
 
   // Solve via QR (same path the 3-arg form uses).
   let coeffs = solve_least_squares_qr(&a_matrix, &y_vals)?;

@@ -27121,6 +27121,25 @@ pub fn discrete_convolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 pub fn frenet_serret_system_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
+  frenet_serret_system_for("FrenetSerretSystem", args)
+}
+
+/// `FrenetSerretSystem`, with `head` (it or `ArcCurvature`) named in the
+/// message for a second argument that is no variable.
+fn frenet_serret_system_for(
+  head: &str,
+  args: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  if args.len() == 2
+    && !matches!(&args[1], Expr::Identifier(s)
+      if !matches!(s.as_str(), "Infinity" | "ComplexInfinity" | "Indeterminate" | "I"))
+  {
+    crate::emit_message(&format!(
+      "{head}::ivar: {} is not a valid variable.",
+      expr_to_string(&args[1])
+    ));
+    return Ok(unevaluated(head, args));
+  }
   if args.len() != 2 {
     return Err(InterpreterError::EvaluationError(
       "FrenetSerretSystem expects exactly 2 arguments".into(),
@@ -27569,7 +27588,10 @@ pub fn asymptotic_integrate_ast(
 
 pub fn arc_curvature_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Reuse FrenetSerretSystem and extract the curvature
-  let fss = frenet_serret_system_ast(args)?;
+  let fss = frenet_serret_system_for("ArcCurvature", args)?;
+  if matches!(&fss, Expr::FunctionCall { name, .. } if name == "ArcCurvature") {
+    return Ok(fss);
+  }
   // FrenetSerretSystem returns {{κ, ...}, {T, N, ...}}
   // Extract first element of first list
   if let Expr::List(outer) = &fss

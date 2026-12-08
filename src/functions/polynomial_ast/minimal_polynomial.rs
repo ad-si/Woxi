@@ -2253,7 +2253,15 @@ pub fn number_field_signature_ast(
   let alpha = if args.len() == 1 {
     args[0].clone()
   } else {
-    crate::evaluator::evaluate_expr_to_expr(&unevaluated("Root", args))?
+    // The `Root` these arguments name; its own complaints (`Root::nup`) are
+    // not this call's, which reports `nalg` for it.
+    let snapshot = crate::snapshot_warnings();
+    crate::push_quiet();
+    let root =
+      crate::evaluator::evaluate_expr_to_expr(&unevaluated("Root", args));
+    crate::pop_quiet();
+    crate::restore_warnings(snapshot);
+    root?
   };
   if let Some(coeffs) = compute_minpoly_coeffs(&alpha)? {
     let coeffs = make_square_free(&coeffs);
