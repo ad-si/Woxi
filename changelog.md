@@ -2,6 +2,8 @@
 
 # Unreleased
 
+- An unstyled `Text` in a plot's `Epilog` is set at 10 points, the size of
+    the tick labels and of a `Text` in plain `Graphics`, instead of 13.
 - `Histogram` honors `ChartElementFunction -> "GlassRectangle"` and
     `"FadingRectangle"`, shading its bins like `BarChart`'s bars.
 - A plot legend shows each series' `PlotMarkers` shape, drawn over the

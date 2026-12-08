@@ -1293,7 +1293,7 @@ fn render_item(
             .as_ref()
             .and_then(|s| s.font_size)
             .or(style.font_size)
-            .unwrap_or(13.0)
+            .unwrap_or(crate::functions::graphics::GRAPHICS_TEXT_FONT_SIZE)
             * area.scale;
           let bold = style.bold || styled.as_ref().is_some_and(|s| s.bold);
           let italic =
@@ -1808,7 +1808,7 @@ fn stacked_label_svg(
     .as_ref()
     .and_then(|s| s.font_size)
     .or(style.font_size)
-    .unwrap_or(13.0);
+    .unwrap_or(crate::functions::graphics::GRAPHICS_TEXT_FONT_SIZE);
   let (svg, w, h) = crate::functions::graphics::stacked_label_picture(
     &label,
     font_size,
