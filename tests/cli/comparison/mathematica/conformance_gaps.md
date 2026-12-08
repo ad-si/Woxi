@@ -7763,7 +7763,8 @@ the returned `Graph`) are carried, exact as wolframscript 15 stores them, for
 `{"Barbell", n}`, `{"Circulant", {n, jumps}}`, `{"Complete", n}` with n = 1
 or n ≥ 4, `{"CompleteBipartite", {m, k}}`, `"BislitCube"` and
 `{"Configuration", {{9, 3}, 1}}`. The others (`{"Cycle", n}`, `{"Star", n}`,
-`{"Wheel", n}`, `{"Path", n}`, …) fall back to Woxi's own `GraphEmbedding`
+`{"Wheel", n}`, `{"Path", n}`, the tabulated `{"Heptahedral", 6}` and
+`{"Heptahedral", 26}`, …) fall back to Woxi's own `GraphEmbedding`
 layout and the `Graph` carries no coordinates. The stored embeddings are
 curated per entity, so not every one is reproduced:
 
