@@ -92946,7 +92946,7 @@ fn traditional_form_label_shows_machine_reals_at_display_width() {
     let svg = export_svg(code);
     assert!(
       svg.contains(
-        "<tspan font-style=\"italic\">y</tspan> = 0.157498 \
+        "<tspan font-style=\"italic\">y</tspan> = 0.157498\u{2009}\
          <tspan font-style=\"italic\">x</tspan> + 1.62346"
       ),
       "{code}: {svg}"
