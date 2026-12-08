@@ -27722,6 +27722,56 @@ mod plot3d {
       ));
     }
 
+    // A two-color fill between curves follows a vertical step of the
+    // source curve (repeated x values) instead of cutting diagonally to
+    // the next sample: both sides of the crossing are rectangles here.
+    #[test]
+    fn list_line_plot_two_color_filling_follows_vertical_step() {
+      let svg = export_svg(
+        "ListLinePlot[{{{0, 0}, {1, 0}, {1, 2}, {2, 2}}, {{0, 1}, {2, 1}}}, \
+         Filling -> {1 -> {2}}, FillingStyle -> {Green, Red}]",
+      );
+      let polygons: Vec<Vec<(f64, f64)>> = svg
+        .split("<polygon ")
+        .skip(1)
+        .map(|tag| {
+          tag
+            .split("points=\"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .map(|p| {
+              let (x, y) = p.split_once(',').unwrap();
+              (x.parse().unwrap(), y.parse().unwrap())
+            })
+            .collect()
+        })
+        .collect();
+      assert_eq!(polygons.len(), 2, "{svg}");
+      let mut areas = Vec::new();
+      for pts in &polygons {
+        let mut acc = 0.0;
+        for i in 0..pts.len() {
+          let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
+          acc += a.0 * b.1 - b.0 * a.1;
+        }
+        let area: f64 = acc.abs() / 2.0;
+        let (x0, x1) = pts.iter().fold((f64::MAX, f64::MIN), |(lo, hi), p| {
+          (lo.min(p.0), hi.max(p.0))
+        });
+        let (y0, y1) = pts.iter().fold((f64::MAX, f64::MIN), |(lo, hi), p| {
+          (lo.min(p.1), hi.max(p.1))
+        });
+        let bbox = (x1 - x0) * (y1 - y0);
+        assert!((area - bbox).abs() < 0.01 * bbox, "{pts:?}");
+        areas.push(area);
+      }
+      assert!((areas[0] - areas[1]).abs() < 0.01 * areas[0], "{areas:?}");
+    }
+
     #[test]
     fn plot_filling_between_curves() {
       insta::assert_snapshot!(export_svg(

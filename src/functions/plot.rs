@@ -4184,11 +4184,31 @@ fn fill_between_polygons_by_side(
   );
   xs.sort_by(|a, b| a.partial_cmp(b).unwrap());
   xs.dedup();
-  // (x, source y, target y) on the merged grid.
+  // Every y a curve takes at `x`: the samples sitting exactly there (in
+  // data order, so a vertical step contributes both of its ends), or the
+  // interpolated value between samples.
+  let ys_at = |pts: &[(f64, f64)], x: f64| -> Vec<f64> {
+    let exact: Vec<f64> =
+      pts.iter().filter(|p| p.0 == x).map(|p| p.1).collect();
+    if exact.is_empty() {
+      interp_polyline_y(pts, x).into_iter().collect()
+    } else {
+      exact
+    }
+  };
+  // (x, source y, target y) on the merged grid. A vertical step of either
+  // curve yields several rows at the same x, so the boundary follows the
+  // step instead of cutting straight to the next sample.
   let rows: Vec<(f64, f64, f64)> = xs
     .iter()
-    .filter_map(|&x| {
-      Some((x, interp_polyline_y(&src, x)?, interp_polyline_y(&tgt, x)?))
+    .flat_map(|&x| {
+      let (s, t) = (ys_at(&src, x), ys_at(&tgt, x));
+      let n = if s.is_empty() || t.is_empty() {
+        0
+      } else {
+        s.len().max(t.len())
+      };
+      (0..n).map(move |k| (x, s[k.min(s.len() - 1)], t[k.min(t.len() - 1)]))
     })
     .collect();
   let mut out: Vec<(bool, Vec<(f64, f64)>)> = Vec::new();
