@@ -4219,8 +4219,10 @@ fn contour_structure_items(
 /// becomes a `Line` of 1-based indices into one shared point table, and a
 /// level label `Text[value, {x, y}]` a `Text[value, index]`, so
 /// `Cases[plot, _GraphicsComplex, ∞]` and `pts[[First[line]]]` work as in
-/// Wolfram and `Normal` recovers the coordinates.
-fn contour_graphics_complex(items: &[Expr]) -> Expr {
+/// Wolfram and `Normal` recovers the coordinates. With `polygons`, every
+/// `Polygon` of a point chain (or of a list of chains) is indexed too, as
+/// in a `RegionPlot`.
+fn plot_graphics_complex(items: &[Expr], polygons: bool) -> Expr {
   fn coords(e: &Expr) -> Option<(f64, f64)> {
     match e {
       Expr::List(p) if p.len() == 2 => match (&p[0], &p[1]) {
@@ -4230,35 +4232,63 @@ fn contour_graphics_complex(items: &[Expr]) -> Expr {
       _ => None,
     }
   }
+  type Seen = std::collections::HashMap<(u64, u64), i128>;
+  /// A non-empty chain of points as indices, or `None` when it is not one.
+  fn chain_ids(
+    chain: &Expr,
+    pts: &mut Vec<Expr>,
+    seen: &mut Seen,
+  ) -> Option<Expr> {
+    let Expr::List(chain) = chain else {
+      return None;
+    };
+    if chain.is_empty() || !chain.iter().all(|p| coords(p).is_some()) {
+      return None;
+    }
+    let ids: Vec<Expr> = chain
+      .iter()
+      .map(|p| {
+        let (x, y) = coords(p).unwrap();
+        let id = *seen.entry((x.to_bits(), y.to_bits())).or_insert_with(|| {
+          pts.push(p.clone());
+          pts.len() as i128
+        });
+        Expr::Integer(id)
+      })
+      .collect();
+    Some(Expr::List(ids.into()))
+  }
   fn index(
     e: &Expr,
     pts: &mut Vec<Expr>,
-    seen: &mut std::collections::HashMap<(u64, u64), i128>,
+    seen: &mut Seen,
+    polygons: bool,
   ) -> Expr {
     match e {
-      Expr::List(items) => {
-        Expr::List(items.iter().map(|i| index(i, pts, seen)).collect())
+      Expr::List(items) => Expr::List(
+        items
+          .iter()
+          .map(|i| index(i, pts, seen, polygons))
+          .collect(),
+      ),
+      Expr::FunctionCall { name, args }
+        if name == "Line" && args.len() == 1 =>
+      {
+        chain_ids(&args[0], pts, seen)
+          .map_or_else(|| e.clone(), |ids| call1("Line", ids))
       }
       Expr::FunctionCall { name, args }
-        if name == "Line"
-          && args.len() == 1
-          && let Expr::List(chain) = &args[0]
-          && !chain.is_empty()
-          && chain.iter().all(|p| coords(p).is_some()) =>
+        if polygons && name == "Polygon" && args.len() == 1 =>
       {
-        let ids: Vec<Expr> = chain
-          .iter()
-          .map(|p| {
-            let (x, y) = coords(p).unwrap();
-            let id =
-              *seen.entry((x.to_bits(), y.to_bits())).or_insert_with(|| {
-                pts.push(p.clone());
-                pts.len() as i128
-              });
-            Expr::Integer(id)
-          })
-          .collect();
-        call1("Line", Expr::List(ids.into()))
+        let ids = chain_ids(&args[0], pts, seen).or_else(|| {
+          let Expr::List(chains) = &args[0] else {
+            return None;
+          };
+          let ids: Option<Vec<Expr>> =
+            chains.iter().map(|c| chain_ids(c, pts, seen)).collect();
+          Some(Expr::List(ids?.into()))
+        });
+        ids.map_or_else(|| e.clone(), |ids| call1("Polygon", ids))
       }
       Expr::FunctionCall { name, args }
         if name == "Text" && args.len() == 2 && coords(&args[1]).is_some() =>
@@ -4277,7 +4307,7 @@ fn contour_graphics_complex(items: &[Expr]) -> Expr {
   let mut seen = std::collections::HashMap::new();
   let data: Vec<Expr> = items
     .iter()
-    .map(|i| index(i, &mut pts, &mut seen))
+    .map(|i| index(i, &mut pts, &mut seen, polygons))
     .collect();
   call(
     "GraphicsComplex",
@@ -5269,7 +5299,7 @@ pub fn contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // `First[plot]` is `{GraphicsComplex[…], {}}`.
   let structure = field_plot_structure(
     vec![
-      contour_graphics_complex(&structure_items),
+      plot_graphics_complex(&structure_items, false),
       Expr::List(Vec::new().into()),
     ],
     args,
@@ -5876,7 +5906,7 @@ fn contour_plot_equations(
     vec![
       Expr::List(
         vec![
-          contour_graphics_complex(&structure_items),
+          plot_graphics_complex(&structure_items, false),
           Expr::List(Vec::new().into()),
         ]
         .into(),
@@ -6303,7 +6333,7 @@ pub fn region_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let content = if items.is_empty() {
     Expr::List(items.into())
   } else {
-    graphics_complex(items)
+    plot_graphics_complex(&items, true)
   };
   let mut graphics_args = vec![content];
   graphics_args.extend(
@@ -6367,96 +6397,6 @@ pub fn region_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
   Ok(result)
-}
-
-/// `GraphicsComplex[points, primitives]` holding `items` with every
-/// `Polygon` and `Line` vertex replaced by its index into one shared list of
-/// distinct points.
-fn graphics_complex(items: Vec<Expr>) -> Expr {
-  fn coords(e: &Expr) -> Option<(f64, f64)> {
-    match e {
-      Expr::List(xy) if xy.len() == 2 => match (&xy[0], &xy[1]) {
-        (Expr::Real(x), Expr::Real(y)) => Some((*x, *y)),
-        _ => None,
-      },
-      _ => None,
-    }
-  }
-  struct Points {
-    list: Vec<Expr>,
-    index: std::collections::HashMap<(u64, u64), usize>,
-  }
-  impl Points {
-    fn index_of(&mut self, p: &Expr, xy: (f64, f64)) -> Expr {
-      let key = (xy.0.to_bits(), xy.1.to_bits());
-      let next = self.list.len() + 1;
-      let i = *self.index.entry(key).or_insert(next);
-      if i == next {
-        self.list.push(p.clone());
-      }
-      Expr::Integer(i as i128)
-    }
-    /// A list of points as indices, or `None` when it is not one.
-    fn path(&mut self, e: &Expr) -> Option<Expr> {
-      let Expr::List(pts) = e else {
-        return None;
-      };
-      let xys: Option<Vec<(f64, f64)>> = pts.iter().map(coords).collect();
-      let xys = xys?;
-      Some(Expr::List(
-        pts
-          .iter()
-          .zip(xys)
-          .map(|(p, xy)| self.index_of(p, xy))
-          .collect::<Vec<_>>()
-          .into(),
-      ))
-    }
-    /// A path or a list of paths as indices.
-    fn paths(&mut self, e: &Expr) -> Option<Expr> {
-      if let Some(path) = self.path(e) {
-        return Some(path);
-      }
-      let Expr::List(parts) = e else {
-        return None;
-      };
-      let parts: Option<Vec<Expr>> =
-        parts.iter().map(|p| self.path(p)).collect();
-      Some(Expr::List(parts?.into()))
-    }
-    fn walk(&mut self, e: &Expr) -> Expr {
-      match e {
-        Expr::List(items) => Expr::List(
-          items
-            .iter()
-            .map(|i| self.walk(i))
-            .collect::<Vec<_>>()
-            .into(),
-        ),
-        Expr::FunctionCall { name, args }
-          if (name == "Polygon" || name == "Line") && args.len() == 1 =>
-        {
-          match self.paths(&args[0]) {
-            Some(indexed) => call1(name, indexed),
-            None => e.clone(),
-          }
-        }
-        _ => e.clone(),
-      }
-    }
-  }
-  let mut points = Points {
-    list: Vec::new(),
-    index: std::collections::HashMap::new(),
-  };
-  let primitives: Vec<Expr> = items.iter().map(|i| points.walk(i)).collect();
-  call(
-    "GraphicsComplex",
-    vec![
-      Expr::List(points.list.into()),
-      Expr::List(primitives.into()),
-    ],
-  )
 }
 
 /// The x and y levels of a `RegionPlot`'s `Mesh` option: `n` lines
@@ -10170,7 +10110,7 @@ pub fn list_contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Vec::new(),
   );
   let structure = field_plot_structure(
-    vec![contour_graphics_complex(&structure_items)],
+    vec![plot_graphics_complex(&structure_items, false)],
     args,
     (x_min, x_max),
     (y_min, y_max),

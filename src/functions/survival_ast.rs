@@ -275,7 +275,10 @@ fn event_matrix_plot(m: &Model) -> Expr {
           .into(),
         ),
       ),
-      opt("AspectRatio", Expr::Real(1.0 / 1.618_033_988_749_895)),
+      opt(
+        "AspectRatio",
+        Expr::Real(1.0 / std::f64::consts::GOLDEN_RATIO),
+      ),
       opt(
         "PlotRange",
         Expr::List(
