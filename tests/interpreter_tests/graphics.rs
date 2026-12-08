@@ -4233,7 +4233,9 @@ mod graphics {
         "Rotate[Polygon[{{0, 0}, {1, 0}, {0, 1}}], 1]",
       ] {
         for code in [
-          format!("Graphics[{{Opacity[0.2], EdgeForm[{{Thin, Blue}}], {prim}}}]"),
+          format!(
+            "Graphics[{{Opacity[0.2], EdgeForm[{{Thin, Blue}}], {prim}}}]"
+          ),
           format!("Graphics[{{EdgeForm[Blue], Opacity[0.3], {prim}}}]"),
           format!("Graphics[{{Opacity[0.1], EdgeForm[Dashed], {prim}}}]"),
           format!(
