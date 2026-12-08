@@ -64828,6 +64828,11 @@ fn collect_row_joined_controls(
           {
             joined_grid_caption_row(cells, out);
           }
+          // A caption cell beside an unlabeled control becomes that
+          // control's own label (see `grid_row_captioned_control`), so the
+          // row is one labeled control on a line of its own: the control
+          // joins neither its caption nor the row above.
+          Expr::List(cells) if grid_row_captioned_control(cells).is_some() => {}
           Expr::List(cells) => {
             joined_line_controls(cells, true, place_map, out, stacked);
           }
@@ -80428,6 +80433,28 @@ mod manipulate_dynamic_control_list_tests {
       _ => None,
     });
     assert_eq!(r_runs.unwrap()[0].size, Some(9.0));
+  }
+
+  /// Each row of a `Grid` that captions an unlabeled control from the cell
+  /// beside it is a line of its own: the caption becomes the control's
+  /// label, so nothing is left on the line for the control to join.
+  /// Regression: the second row's slider was drawn on the first row's line.
+  #[test]
+  fn grid_rows_of_captioned_controls_stay_on_separate_lines() {
+    let s = spec(
+      r#"Manipulate[Graphics[Disk[{0, 0}, a + b]], Grid[{ \
+           {"first", Control[{{a, 1, ""}, 0, 2}]}, \
+           {"second", Control[{{b, 0.5, ""}, 0, a}]} \
+         }]]"#,
+    );
+    let names: Vec<&str> =
+      s.controls.iter().map(ManipulateControl::name).collect();
+    assert_eq!(names, vec!["a", "b"]);
+    assert!(
+      s.row_joined_controls.is_empty(),
+      "{:?}",
+      s.row_joined_controls
+    );
   }
 
   /// A `Bookmarks` menu with no matching option is simply absent —
