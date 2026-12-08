@@ -869,6 +869,26 @@ mod graph_plot_labeled_edges {
     assert!((small - 0.1).abs() < 0.02, "0.1: {small}");
     assert!((large - 0.3).abs() < 0.05, "0.3: {large}");
   }
+
+  /// The number of edge curves drawn for a graph with two self-loops and
+  /// two ordinary edges, under a `SelfLoopStyle` setting.
+  fn drawn_edges(self_loop_style: &str) -> String {
+    interpret(&format!(
+      "Length[Cases[GraphPlot[{{a -> a, a -> b, b -> b, b -> c}}, \
+       VertexLabeling -> True{self_loop_style}], \
+       _Line | _BezierCurve | _Arrow, Infinity]]"
+    ))
+    .unwrap()
+  }
+
+  /// Regression: `SelfLoopStyle -> None` was ignored, so every self-loop
+  /// was still drawn as a circle next to its vertex.
+  #[test]
+  fn self_loop_style_none_hides_self_loops() {
+    assert_eq!(drawn_edges(""), "4");
+    assert_eq!(drawn_edges(", SelfLoopStyle -> Automatic"), "4");
+    assert_eq!(drawn_edges(", SelfLoopStyle -> None"), "2");
+  }
 }
 
 /// Regression: the automatic layout drew every tree in layers, so a large
