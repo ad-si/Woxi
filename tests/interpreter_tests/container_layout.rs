@@ -568,3 +568,79 @@ mod linear_syntax_string_cells {
     assert!(!texts.iter().any(|(t, _)| t.contains("  ")), "{texts:?}");
   }
 }
+
+/// Plots under a layout's `Background` are transparent.
+mod layout_background {
+  use super::*;
+
+  fn export_svg(expr: &str) -> String {
+    clear_state();
+    interpret(&format!("ExportString[{expr}, \"SVG\"]")).unwrap()
+  }
+
+  /// The `width`/`height` of the root `<svg>` element.
+  fn root_size(svg: &str) -> (String, String) {
+    let header = &svg[..svg.find('>').unwrap()];
+    let attr = |name: &str| {
+      let key = format!(" {name}=\"");
+      let start = header.find(&key).unwrap() + key.len();
+      header[start..start + header[start..].find('"').unwrap()].to_string()
+    };
+    (attr("width"), attr("height"))
+  }
+
+  /// The plot's opaque background plate (`fill="#FFFFFF"` or the theme
+  /// white of a chart) is not drawn under an enclosing `Background`: a plot
+  /// is transparent, so the layout's background shows through it.
+  fn has_white_plate(svg: &str) -> bool {
+    svg.contains("fill=\"#FFFFFF\" stroke=\"none\"/>")
+      || svg.contains("fill=\"rgb(255,255,255)\"/>")
+  }
+
+  #[test]
+  fn layout_background_shows_through_plots() {
+    for layout in [
+      "Column[{ListPlot[{1, 2}], PieChart[{1, 2}]}, Background -> Yellow]",
+      "Row[{ListPlot[{1, 2}], BarChart[{1, 2}]}, Background -> Yellow]",
+      "Grid[{{ListPlot[{1, 2}], 1}, {2, 3}}, Background -> Yellow]",
+      "Framed[Column[{ListPlot[{1, 2}], PieChart[{1, 2}]}], Background -> Yellow]",
+      "Panel[Column[{ListPlot[{1, 2}]}], Background -> Yellow]",
+      "Column[{BarChart[{1, 2}, ChartLegends -> {\"a\", \"b\"}]}, Background -> Yellow]",
+    ] {
+      let svg = export_svg(layout);
+      assert!(svg.contains("fill=\"rgb(255,255,0)\""), "{layout}: {svg}");
+      assert!(!has_white_plate(&svg), "{layout}: {svg}");
+    }
+  }
+
+  /// Without a `Background` the plots keep their plates, and a plot that
+  /// sets a `Background` of its own keeps it under the layout's.
+  #[test]
+  fn layout_without_background_keeps_plot_plates() {
+    assert!(has_white_plate(&export_svg("Column[{ListPlot[{1, 2}]}]")));
+    let svg = export_svg(
+      "Column[{ListPlot[{1, 2}, Background -> Red]}, Background -> Yellow]",
+    );
+    assert!(svg.contains("fill=\"#FF0000\""), "{svg}");
+  }
+
+  /// A column's `Background` is painted behind the whole column, in its
+  /// coordinates — not inside its first picture, whose `<defs>` came first.
+  /// Regression: the background landed in the first plot's view box,
+  /// shrunk to a corner of the column.
+  #[test]
+  fn column_background_spans_the_column() {
+    let svg = export_svg(
+      "Column[{ListPlot[{1, 2}, ImageSize -> 200], PieChart[{1, 2}, ImageSize -> 100]}, Background -> Yellow]",
+    );
+    let (w, h) = root_size(&svg);
+    assert!(
+      svg.contains(&format!(
+        "<rect x=\"0\" y=\"0\" width=\"{w}\" height=\"{h}\" fill=\"rgb(255,255,0)\"/>"
+      )),
+      "{svg}"
+    );
+    let rect = svg.find("fill=\"rgb(255,255,0)\"").unwrap();
+    assert_eq!(svg[..rect].matches("<svg").count(), 1, "{svg}");
+  }
+}

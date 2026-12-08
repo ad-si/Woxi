@@ -702,15 +702,17 @@ fn face_grids_option(opts: &[Expr]) -> Vec<(usize, f64, [FaceGridLines; 2])> {
 }
 
 /// The lines `FaceGrids` rules across the faces of the box `lo..hi`, each
-/// as its two end points. An automatic face is ruled at the ticks of the
-/// two axes it spans; `axis_scale` is the factor between an axis' data
-/// values and its box coordinates.
+/// as the face it lies on and its two end points. The face is indexed as in
+/// [`box_edge_on_faces`] (`2 * axis`, plus 1 on the high side). An
+/// automatic face is ruled at the ticks of the two axes it spans;
+/// `axis_scale` is the factor between an axis' data values and its box
+/// coordinates.
 fn face_grid_segments(
   opts: &[Expr],
   lo: [f64; 3],
   hi: [f64; 3],
   axis_scale: [f64; 3],
-) -> Vec<[[f64; 3]; 2]> {
+) -> Vec<(usize, [[f64; 3]; 2])> {
   let mut segments = Vec::new();
   for (axis, side, grids) in face_grids_option(opts) {
     let others: Vec<usize> = (0..3).filter(|&d| d != axis).collect();
@@ -736,7 +738,8 @@ fn face_grid_segments(
           p[across] = if far { hi[across] } else { lo[across] };
           p
         };
-        segments.push([end(false), end(true)]);
+        let face = 2 * axis + usize::from(side > 0.0);
+        segments.push((face, [end(false), end(true)]));
       }
     }
   }
@@ -1789,6 +1792,7 @@ fn shade_smoothly_with(
   let colors = crate::functions::smooth_shading::corner_colors(
     &worlds,
     exact,
+    false,
     &|p| frame.toward_at([p.x, p.y, p.z]),
     |i, n, p| shade(&facets[i], n, p),
   );
@@ -3165,6 +3169,53 @@ fn clip_polygon_at_height(
   out
 }
 
+/// The symbolic counterpart of how the rendered surface is cut off at its
+/// vertical range: the part of the surface polygon `piece` within
+/// `cut_lo..=cut_hi` becomes a `Polygon` in `kept`, and (unless the caps
+/// are `open`) the parts past either end, flattened onto that end, become
+/// `Polygon`s in `caps`. Their corners are appended to `points`, the
+/// points of the enclosing `GraphicsComplex`.
+fn clip_piece_to_range(
+  piece: &[[f64; 3]],
+  (cut_lo, cut_hi): (f64, f64),
+  open: bool,
+  points: &mut Vec<Expr>,
+  kept: &mut Vec<Expr>,
+  caps: &mut Vec<Expr>,
+) {
+  let mut polygon = |poly: &[[f64; 3]], z: Option<f64>| -> Option<Expr> {
+    if poly.len() < 3 {
+      return None;
+    }
+    let indices: Vec<Expr> = poly
+      .iter()
+      .map(|p| {
+        let pz = z.unwrap_or(p[2]);
+        points.push(Expr::List(
+          vec![Expr::Real(p[0]), Expr::Real(p[1]), Expr::Real(pz)].into(),
+        ));
+        Expr::Integer(points.len() as i128)
+      })
+      .collect();
+    Some(call1("Polygon", Expr::List(indices.into())))
+  };
+  let inside = clip_polygon_at_height(
+    &clip_polygon_at_height(piece, cut_hi, true),
+    cut_lo,
+    false,
+  );
+  kept.extend(polygon(&inside, None));
+  if open {
+    return;
+  }
+  for (face, below) in [(cut_hi, false), (cut_lo, true)] {
+    if face.is_finite() {
+      let beyond = clip_polygon_at_height(piece, face, below);
+      caps.extend(polygon(&beyond, Some(face)));
+    }
+  }
+}
+
 /// The triangles fanned out from the first corner of a convex polygon.
 fn fan_triangles(poly: &[[f64; 3]]) -> Vec<[[f64; 3]; 3]> {
   (1..poly.len().saturating_sub(1))
@@ -3687,6 +3738,9 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut z_clip: Option<(f64, f64)> = None;
   // `ClippingStyle`: how the parts cut off by the vertical range are drawn.
   let mut clipping_cap = ClippingCap::Gray;
+  // The `ClippingStyle` value itself, which the symbolic form styles the
+  // caps with (`None` while it is `Automatic`).
+  let mut clipping_style_expr: Option<Expr> = None;
   // `PlotRange -> {{x0, x1}, {y0, y1}, {z0, z1}}` fixes the horizontal
   // range too, which is then not padded.
   let mut xy_range_explicit = false;
@@ -3843,6 +3897,7 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         Expr::Identifier(name) if name == "ClippingStyle" => {
           let value = evaluate_expr_to_expr(replacement)
             .unwrap_or_else(|_| (**replacement).clone());
+          clipping_style_expr = Some(value.clone());
           clipping_cap = match &value {
             Expr::Identifier(s) if s == "None" => ClippingCap::Open,
             Expr::Identifier(s) if s == "Automatic" => ClippingCap::Gray,
@@ -4183,6 +4238,15 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           color_fn.is_set(),
           &scene,
         ));
+        // A cell reaching past the vertical range is cut off at it, and
+        // the parts beyond lie flat on the range's end in the
+        // `ClippingStyle`, as in the standalone render — clamping its
+        // corners instead would raise the cut parts into flat terraces
+        // colored like the surface, with a jagged rim along the grid.
+        let range = (cut_lo, cut_hi);
+        let in_range = |z: f64| (cut_lo..=cut_hi).contains(&z);
+        let open_caps = matches!(clipping_cap, ClippingCap::Open);
+        let mut caps: Vec<Expr> = Vec::new();
         for i in 0..grid_n {
           for j in 0..grid_n {
             let (Some(a), Some(b), Some(c), Some(d)) = (
@@ -4212,16 +4276,40 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
                 ));
               }
             }
-            quad.push(call1(
-              "Polygon",
-              Expr::List(
-                [a, b, c, d]
-                  .iter()
-                  .map(|&k| Expr::Integer(k as i128 + 1))
-                  .collect::<Vec<_>>()
-                  .into(),
-              ),
-            ));
+            let cell = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)];
+            if cell.iter().all(|&(p, q)| in_range(grid[p][q])) {
+              quad.push(call1(
+                "Polygon",
+                Expr::List(
+                  [a, b, c, d]
+                    .iter()
+                    .map(|&k| Expr::Integer(k as i128 + 1))
+                    .collect::<Vec<_>>()
+                    .into(),
+                ),
+              ));
+            } else {
+              for corners in [
+                [(i, j), (i + 1, j), (i, j + 1)],
+                [(i + 1, j + 1), (i, j + 1), (i + 1, j)],
+              ] {
+                let tri = corners.map(|(p, q)| {
+                  [
+                    x_min + p as f64 * x_step,
+                    y_min + q as f64 * y_step,
+                    grid[p][q],
+                  ]
+                });
+                clip_piece_to_range(
+                  &tri,
+                  range,
+                  open_caps,
+                  &mut point_exprs,
+                  &mut quad,
+                  &mut caps,
+                );
+              }
+            }
             content.push(Expr::List(quad.into()));
           }
         }
@@ -4285,21 +4373,14 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
                   &mut Vec::new(),
                 );
                 for piece in pieces {
-                  let indices: Vec<Expr> = piece
-                    .iter()
-                    .map(|p| {
-                      point_exprs.push(Expr::List(
-                        vec![
-                          Expr::Real(p[0]),
-                          Expr::Real(p[1]),
-                          Expr::Real(p[2].clamp(z_lo, z_hi)),
-                        ]
-                        .into(),
-                      ));
-                      Expr::Integer(point_exprs.len() as i128)
-                    })
-                    .collect();
-                  clipped.push(call1("Polygon", Expr::List(indices.into())));
+                  clip_piece_to_range(
+                    &piece,
+                    range,
+                    open_caps,
+                    &mut point_exprs,
+                    &mut clipped,
+                    &mut caps,
+                  );
                 }
               }
             }
@@ -4307,6 +4388,22 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           if !clipped.is_empty() {
             content.push(Expr::List(clipped.into()));
           }
+        }
+        // The caps: by default a flat, unlit light gray (a black face
+        // glowing in it), else in the `ClippingStyle` given.
+        if !caps.is_empty() {
+          let mut cap_list = match &clipping_style_expr {
+            Some(style) if matches!(clipping_cap, ClippingCap::Styled(_)) => {
+              vec![style.clone()]
+            }
+            _ => vec![
+              call1("Glow", call1("GrayLevel", Expr::Real(0.8))),
+              call1("GrayLevel", Expr::Integer(0)),
+              call1("Specularity", call1("GrayLevel", Expr::Integer(0))),
+            ],
+          };
+          cap_list.extend(caps);
+          content.push(Expr::List(cap_list.into()));
         }
         // The mesh, at the spacing the standalone render rules it with.
         // Explicit mesh levels are added as their contours further down.
@@ -4364,6 +4461,49 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // inside another graphic keeps the shape it was drawn with.
     let mut structure_args = vec![content];
     structure_args.extend(args[3..].iter().cloned());
+    // A height-only `PlotRange -> {zmin, zmax}` is spelled out with the
+    // plotted domain, as Wolfram returns it, so a `Show` of the result keeps
+    // the whole domain even where a `RegionFunction` (or the clipping)
+    // leaves part of it empty.
+    for opt in &mut structure_args {
+      if let Expr::Rule {
+        pattern,
+        replacement,
+      } = opt
+        && matches!(pattern.as_ref(), Expr::Identifier(n) if n == "PlotRange")
+        && parse_axis_ranges(replacement).is_none()
+        && parse_z_only_range(replacement).is_some()
+      {
+        // The iterator's own (possibly exact) ends, lower end first; the
+        // sampled interval when they are not plain numbers.
+        let pair = |iter: &Expr, lo: f64, hi: f64| {
+          let ends = match iter {
+            Expr::List(items) if items.len() == 3 => {
+              let end = |e: &Expr| {
+                let v = evaluate_expr_to_expr(e).ok()?;
+                Some((crate::functions::math_ast::try_eval_to_f64(&v)?, v))
+              };
+              end(&items[1]).zip(end(&items[2]))
+            }
+            _ => None,
+          };
+          let (a, b) = match ends {
+            Some(((va, a), (vb, b))) if va == lo && vb == hi => (a, b),
+            Some(((va, a), (vb, b))) if va == hi && vb == lo => (b, a),
+            _ => (Expr::Real(lo), Expr::Real(hi)),
+          };
+          Expr::List(vec![a, b].into())
+        };
+        **replacement = Expr::List(
+          vec![
+            pair(&args[1], x_min, x_max),
+            pair(&args[2], y_min, y_max),
+            (**replacement).clone(),
+          ]
+          .into(),
+        );
+      }
+    }
     // `AxesLabel -> Automatic` names the two variable axes after the plot's
     // variables and leaves the value axis unlabeled; a `Graphics3D` has no
     // variables to name them by, so spell them out.
@@ -5646,7 +5786,7 @@ fn generate_svg(
         z: c(2),
       }
     };
-    for [a, b] in face_grid_segments(options, lo, hi, [1.0; 3]) {
+    for (_, [a, b]) in face_grid_segments(options, lo, hi, [1.0; 3]) {
       let (a, b) = (in_box(a), in_box(b));
       let lerp = |t: f64| Point3D {
         x: a.x + (b.x - a.x) * t,
@@ -7402,6 +7542,25 @@ fn parse_vector_style3d(
   vec![Some(parse_vector_style_spec3d(expr)); num_fields]
 }
 
+/// `VectorStyle`'s directives as given, one list per field (split like
+/// `parse_vector_style3d`), for the solid-arrow renderer to place in front
+/// of each field's arrows: a color there replaces the magnitude gradient and
+/// an `Arrowheads[…]` there overrides the automatic head size.
+fn vector_style_directives3d(expr: &Expr, num_fields: usize) -> Vec<Vec<Expr>> {
+  let directives = |e: &Expr| match e {
+    Expr::List(items) => items.to_vec(),
+    other => vec![other.clone()],
+  };
+  if num_fields > 1
+    && let Expr::List(items) = expr
+    && items.len() == num_fields
+    && items.iter().all(|i| matches!(i, Expr::List(_)))
+  {
+    return items.iter().map(directives).collect();
+  }
+  vec![directives(expr); num_fields]
+}
+
 /// `VectorPoints -> {{x1,y1,z1}, …}`: explicit sample points in place of the
 /// automatic grid.
 fn parse_vector_points3d(expr: &Expr) -> Option<Vec<(f64, f64, f64)>> {
@@ -7504,6 +7663,7 @@ fn vector_plot3d_solid(
   points: Option<&[(f64, f64, f64)]>,
   n: usize,
   color_function: Option<&ColorFn>,
+  styles: &[Vec<Expr>],
   opts: &[Expr],
 ) -> Result<Expr, InterpreterError> {
   let n = n.max(1);
@@ -7614,22 +7774,28 @@ fn vector_plot3d_solid(
         ],
       )
     };
-    content.push(Expr::List(
-      vec![
-        color,
-        call1(
-          "Arrow",
-          call(
-            "Tube",
-            vec![
-              Expr::List(vec![real3(a), real3(b)].into()),
-              Expr::Real(radius),
-            ],
-          ),
-        ),
-      ]
-      .into(),
+    // `VectorStyle` directives follow the automatic ones, so its color
+    // replaces the gradient and its `Arrowheads` the automatic head size.
+    let style = styles.get(*f).map_or(&[][..], Vec::as_slice);
+    let styled_color = style
+      .iter()
+      .any(|d| crate::functions::graphics::parse_color(d).is_some());
+    let mut group = Vec::with_capacity(style.len() + 2);
+    if !styled_color {
+      group.push(color);
+    }
+    group.extend(style.iter().cloned());
+    group.push(call1(
+      "Arrow",
+      call(
+        "Tube",
+        vec![
+          Expr::List(vec![real3(a), real3(b)].into()),
+          Expr::Real(radius),
+        ],
+      ),
     ));
+    content.push(Expr::List(group.into()));
   }
   let named = |name: &str| {
     opts.iter().any(|o| {
@@ -7717,6 +7883,7 @@ pub fn vector_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut vector_grid: Option<usize> = None;
   let mut color_function: Option<ColorFn> = None;
   let mut vector_styles: Vec<Option<VecStyleSpec>> = vec![None; bodies.len()];
+  let mut style_directives: Vec<Vec<Expr>> = vec![Vec::new(); bodies.len()];
 
   for opt in &args[4..] {
     if let Expr::Rule {
@@ -7799,7 +7966,10 @@ pub fn vector_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         // color-codes several overlaid fields (e.g. E, H and Poynting
         // vectors) this way.
         "VectorStyle" => {
-          vector_styles = parse_vector_style3d(replacement, bodies.len());
+          let style = evaluate_expr_to_expr(replacement)
+            .unwrap_or_else(|_| (**replacement).clone());
+          vector_styles = parse_vector_style3d(&style, bodies.len());
+          style_directives = vector_style_directives3d(&style, bodies.len());
         }
         _ => {}
       }
@@ -7809,11 +7979,9 @@ pub fn vector_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // The default look, as wolframscript draws it: solid arrows (a tube
   // with a cone head) centered on points spread through the box, colored
   // by magnitude along "WL12DefaultVectorGradient", in a 1 x 1 x 1 box.
-  // Styled or tube-marked fields keep the line-arrow renderer below.
-  if vector_markers == "Arrow"
-    && vector_styles.iter().all(Option::is_none)
-    && vector_scale.is_none()
-  {
+  // A `VectorStyle` (color, `Arrowheads`, …) restyles those solid arrows;
+  // tube-marked or `VectorScale`d fields keep the line-arrow renderer below.
+  if vector_markers == "Arrow" && vector_scale.is_none() {
     return vector_plot3d_solid(
       &bodies,
       [
@@ -7824,6 +7992,7 @@ pub fn vector_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       vector_points.as_deref(),
       vector_grid.map_or(6, |g| g + 1),
       color_function.as_ref(),
+      &style_directives,
       &args[4..],
     );
   }
@@ -10735,6 +10904,42 @@ fn box_edge_on_faces(i: usize, j: usize, faces: [bool; 6]) -> bool {
     let (bit, high) = (1 << (f / 2), f % 2 == 1);
     // Left/Right are x, Front/Back y, Bottom/Top z.
     faces[f] && [i, j].iter().all(|&c| (c & bit != 0) == high)
+  })
+}
+
+/// Which faces of the box spanned by `corners` (indexed as in
+/// [`box_edge_on_faces`]; corner `i` is on the high side of axis `d` when
+/// bit `d` of `i` is set) face away from the viewer: the faces whose center
+/// lies farther from the camera than the center of the box. Everything
+/// inside the box is in front of such a face.
+fn box_back_faces(corners: &[Point3D; 8], camera: &Camera) -> [bool; 6] {
+  let center = |pts: &mut dyn Iterator<Item = &Point3D>| {
+    let (mut sum, mut n) = ([0.0; 3], 0.0);
+    for p in pts {
+      sum[0] += p.x;
+      sum[1] += p.y;
+      sum[2] += p.z;
+      n += 1.0;
+    }
+    Point3D {
+      x: sum[0] / n,
+      y: sum[1] / n,
+      z: sum[2] / n,
+    }
+  };
+  let box_depth = depth(center(&mut corners.iter()), camera);
+  let (a, b) = (corners[0], corners[7]);
+  let size = (b.x - a.x).hypot(b.y - a.y).hypot(b.z - a.z);
+  std::array::from_fn(|f| {
+    let (bit, high) = (1 << (f / 2), f % 2 == 1);
+    let face_center = center(
+      &mut corners
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| (i & bit != 0) == high)
+        .map(|(_, p)| p),
+    );
+    depth(face_center, camera) - box_depth > 1e-9 * size
   })
 }
 
@@ -19288,9 +19493,16 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           .zip(&inward)
           .map(|(&(a, b, c), &flip)| if flip { [a, c, b] } else { [a, b, c] })
           .collect();
+        let analytic = matches!(
+          prim,
+          Primitive3D::Sphere { .. }
+            | Primitive3D::Cylinder { .. }
+            | Primitive3D::Cone { .. }
+        );
         let mut lit = crate::functions::smooth_shading::corner_colors(
           &corners,
           exact.as_deref(),
+          analytic,
           &|at| {
             let t = camera.toward_viewer(at);
             let len = v_len(t);
@@ -20059,6 +20271,18 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // correct occlusion against the surface.
   const EDGE_SUBDIVISIONS: usize = 20;
   let mut sorted_edges: Vec<SceneEdge> = Vec::new();
+  // The box edges and `FaceGrids` lines on a face turned away from the
+  // viewer lie behind everything inside the box, so they are drawn first
+  // rather than sorted piece by piece among the content: a curve running
+  // along such an edge or grid line (a reaction curve on the floor of the
+  // box, `{x, 0, 0}`) stays on top over its whole length, like the Wolfram
+  // front end's depth buffer draws it, instead of being cut by the gray
+  // pieces whose midpoints happen to sort nearer.
+  let back_faces = box_back_faces(&box_corners, &camera);
+  let behind_content = {
+    let (a, b) = (box_corners[0], box_corners[7]);
+    2.0 * (b.x - a.x).hypot(b.y - a.y).hypot(b.z - a.z)
+  };
   if show_box {
     let edge_style = box_edge_style(&args[1..], &axis_color);
     let edge_pairs: [(usize, usize); 12] = [
@@ -20083,6 +20307,15 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       let a = box_corners[i];
       let b = box_corners[j];
+      // Only an edge between two back faces is behind everything; an edge
+      // on the outline of the box also borders a face turned toward the
+      // viewer and keeps its own depth.
+      let back_edge = (0..6).all(|f| {
+        let mut only = [false; 6];
+        only[f] = true;
+        back_faces[f] || !box_edge_on_faces(i, j, only)
+      });
+      let depth_shift = if back_edge { behind_content } else { 0.0 };
       // On-screen length of the whole edge, so a dashed `BoxStyle` runs
       // continuously across the depth-sorting subdivisions below.
       let (pa, pb) = (project(a, &camera), project(b, &camera));
@@ -20099,7 +20332,7 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         };
         sorted_edges.push(SceneEdge {
           endpoints: [lerp(t0), lerp(t1)],
-          depth: depth(lerp(tm), &camera),
+          depth: depth(lerp(tm), &camera) + depth_shift,
           color: edge_style.color.clone(),
           width: edge_style.width,
           opacity: 1.0,
@@ -20117,12 +20350,17 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // two axes each face spans.
   {
     let (grid_color, grid_width) = face_grids_style(&args[1..]);
-    for [a, b] in face_grid_segments(
+    for (face, [a, b]) in face_grid_segments(
       &args[1..],
       [x3_min, y3_min, z3_min],
       [x3_max, y3_max, z3_max],
       axis_scale,
     ) {
+      let depth_shift = if back_faces[face] {
+        behind_content
+      } else {
+        0.0
+      };
       let point = |t: f64| Point3D {
         x: a[0] + t * (b[0] - a[0]),
         y: a[1] + t * (b[1] - a[1]),
@@ -20133,7 +20371,7 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         let t1 = (s + 1) as f64 / EDGE_SUBDIVISIONS as f64;
         sorted_edges.push(SceneEdge {
           endpoints: [point(t0), point(t1)],
-          depth: depth(point(f64::midpoint(t0, t1)), &camera),
+          depth: depth(point(f64::midpoint(t0, t1)), &camera) + depth_shift,
           color: grid_color.clone(),
           width: grid_width,
           opacity: 1.0,
@@ -29762,11 +30000,18 @@ fn parametric_plot3d_curve_ast(
       .filter(|col| crate::functions::graphics::parse_color(col).is_some())
   };
 
-  // Build a primitives list: [<style>, Line[pts1], <style>, Line[pts2], …]
+  // Build a primitives list with one scoped group per curve:
+  // {{<style>, Line[pts1], …}, {<style>, Line[pts2], …}, …}. Each curve's
+  // directives stay inside its own sublist, like the groups Wolfram's
+  // `ParametricPlot3D` produces, so one curve's `PlotStyle` (a translucent
+  // `RGBColor[r, g, b, a]`, `Thick`, `Dashed`) never leaks into the curves
+  // drawn after it.
   let mut prim_items: Vec<Expr> = Vec::new();
 
   let mut produced_any = false;
+  let mut produced_line = false;
   for curve in &curves {
+    let mut curve_items: Vec<Expr> = Vec::new();
     let group_idx = curve.group;
     let (tube_args, group_style) = match per_group_styles.len() {
       0 => (None, None),
@@ -29792,7 +30037,7 @@ fn parametric_plot3d_curve_ast(
       ],
     );
     let thickness = call1("AbsoluteThickness", Expr::Integer(2));
-    prim_items.push(if color_function.is_none() {
+    curve_items.push(if color_function.is_none() {
       call("Directive", vec![palette_color.clone(), thickness])
     } else {
       call1("Directive", thickness)
@@ -29802,12 +30047,12 @@ fn parametric_plot3d_curve_ast(
     // `PlotStyle -> {Tube[r]}` shows the disk closing its upper end. A
     // `CapForm` in the style, read after this one, still has its way.
     if tube_args.is_some() {
-      prim_items.push(call1("CapForm", Expr::String("Butt".into())));
+      curve_items.push(call1("CapForm", Expr::String("Butt".into())));
     }
     if let Some(style) = group_style {
       // Wrap whatever PlotStyle holds into a Directive[…] so that
       // collect_3d_primitives picks up nested colors/Thickness/etc.
-      prim_items.push(call1("Directive", style.clone()));
+      curve_items.push(call1("Directive", style.clone()));
     }
     let mut current_segment: Vec<Expr> = Vec::new();
     let flush = |seg: &mut Vec<Expr>, sink: &mut Vec<Expr>| {
@@ -29876,8 +30121,8 @@ fn parametric_plot3d_curve_ast(
               f64::midpoint(pt, t),
             )
             .unwrap_or_else(|| palette_color.clone());
-            prim_items.push(call1("Directive", col));
-            prim_items.push(call1(
+            curve_items.push(call1("Directive", col));
+            curve_items.push(call1(
               "Line",
               Expr::List(
                 vec![
@@ -29901,20 +30146,20 @@ fn parametric_plot3d_curve_ast(
         ));
       } else {
         prev = None;
-        flush(&mut current_segment, &mut prim_items);
+        flush(&mut current_segment, &mut curve_items);
       }
     }
     if current_segment.len() >= 2 {
       produced_any = true;
     }
-    flush(&mut current_segment, &mut prim_items);
+    flush(&mut current_segment, &mut curve_items);
+    produced_line |= curve_items.iter().any(
+      |e| matches!(e, Expr::FunctionCall { name, .. } if name == "Line" || name == "Tube"),
+    );
+    prim_items.push(Expr::List(curve_items.into()));
   }
 
-  if !produced_any
-    && prim_items.iter().all(
-      |e| !matches!(e, Expr::FunctionCall { name, .. } if name == "Line" || name == "Tube"),
-    )
-  {
+  if !produced_any && !produced_line {
     return Err(InterpreterError::EvaluationError(
       "ParametricPlot3D: parametric function produced no finite values".into(),
     ));

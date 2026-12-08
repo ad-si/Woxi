@@ -1556,6 +1556,12 @@ pub fn free_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(bool_expr(!matches_whole));
   }
 
+  // A symbol is searched for by name in a single pass, without rendering
+  // or cloning the subexpressions it is compared against.
+  if let Expr::Identifier(name) = form {
+    return Ok(bool_expr(!mentions_any_symbol(&args[0], &[name.as_str()])));
+  }
+
   use crate::functions::calculus_ast::expr_str_eq;
 
   /// Check if `needles` args are a subset of `haystack` args (for Flat+Orderless ops)
@@ -1796,6 +1802,85 @@ pub fn free_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     &form_str,
     use_pattern,
   )))
+}
+
+/// Whether any of the symbols `names` occurs in `expr` — the parts `FreeQ`
+/// searches (heads included, a rendered graphic through the symbolic form it
+/// was built from, `Rational`/`Complex` numbers only by their heads), so
+/// `!mentions_any_symbol(e, &[s])` is `FreeQ[e, s]`. One walk answers for
+/// all the names at once.
+pub(crate) fn mentions_any_symbol(expr: &Expr, names: &[&str]) -> bool {
+  let named = |s: &str| names.contains(&s);
+  // A packed array object or a tree is an atom, and never a symbol.
+  if is_atomic_object(expr) {
+    return false;
+  }
+  match expr {
+    Expr::Identifier(s) | Expr::Constant(s) => return named(s),
+    Expr::Integer(_)
+    | Expr::BigInteger(_)
+    | Expr::Real(_)
+    | Expr::BigFloat(..)
+    | Expr::String(_) => return false,
+    Expr::BinaryOp { .. } | Expr::UnaryOp { .. } => {
+      // A held operator form is searched as the call its FullForm shows.
+      let call =
+        crate::evaluator::dispatch::complex_and_special::canonical_operator_call(
+          expr,
+        );
+      return match &call {
+        Expr::BinaryOp {
+          op, left, right, ..
+        } => {
+          let head = match op {
+            BinaryOperator::Plus | BinaryOperator::Minus => Some("Plus"),
+            BinaryOperator::Times | BinaryOperator::Divide => Some("Times"),
+            BinaryOperator::Power => Some("Power"),
+            _ => None,
+          };
+          head.is_some_and(named)
+            || mentions_any_symbol(left, names)
+            || mentions_any_symbol(right, names)
+        }
+        Expr::UnaryOp { operand, .. } => mentions_any_symbol(operand, names),
+        call => mentions_any_symbol(call, names),
+      };
+    }
+    Expr::Graphics { .. } => {
+      if let Some(symbolic) =
+        crate::evaluator::part_extraction::graphics_symbolic_form(expr)
+      {
+        return mentions_any_symbol(&symbolic, names);
+      }
+    }
+    _ => {}
+  }
+  // Rational and Complex are atoms: only their heads are found.
+  if matches!(expr, Expr::FunctionCall { name, .. } if name == "Rational") {
+    return named("Rational");
+  }
+  if is_complex_number(expr) {
+    return named("Complex");
+  }
+  match expr {
+    Expr::List(items) => {
+      named("List") || items.iter().any(|e| mentions_any_symbol(e, names))
+    }
+    Expr::FunctionCall { name, args } => {
+      named(name) || args.iter().any(|e| mentions_any_symbol(e, names))
+    }
+    Expr::CurriedCall { func, args } => {
+      mentions_any_symbol(func, names)
+        || args.iter().any(|e| mentions_any_symbol(e, names))
+    }
+    // Everything else through the canonical decomposition FullForm shows.
+    other => match crate::functions::expr_form::decompose_expr(other) {
+      crate::functions::expr_form::ExprForm::Composite { head, children } => {
+        named(&head) || children.iter().any(|e| mentions_any_symbol(e, names))
+      }
+      crate::functions::expr_form::ExprForm::Atom(_) => false,
+    },
+  }
 }
 
 /// SquareFreeQ[n] - Tests if an integer has no repeated prime factors

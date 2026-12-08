@@ -4,12 +4,15 @@
 // \[VeryThinSpace], ...) and are whitespace in Wolfram input.
 // Besides the ordinary spaces: the line and paragraph separators, the
 // zero-width joiners, and the FrontEnd's own spacing and page-break
-// characters, all of which Wolfram reads as white space.
+// characters, all of which Wolfram reads as white space. White space is
+// tried between every two tokens, so the non-ASCII spaces are looked for
+// only once the next character is not ASCII.
 WHITESPACE = _{
-  " " | "\t" | "\r" | "\n" | "\u{00A0}" | '\u{2000}'..'\u{200A}' |
+  " " | "\t" | "\r" | "\n" | &'\u{00A0}'..'\u{10FFFF}' ~ (
+  "\u{00A0}" | '\u{2000}'..'\u{200A}' |
   "\u{205F}" | "\u{2028}" | "\u{2029}" | "\u{2060}" | "\u{2423}" | "\u{F360}" |
   '\u{F380}'..'\u{F384}' | "\u{F3A3}" | "\u{F3AD}" | "\u{F3B1}" | "\u{F3B2}" |
-  '\u{F3BD}'..'\u{F3BF}' | "\u{F3C6}" | "\u{F760}"
+  '\u{F3BD}'..'\u{F3BF}' | "\u{F3C6}" | "\u{F760}")
 }
 COMMENT = _{ "(*" ~ (COMMENT | (!"(*" ~ !"*)" ~ ANY))* ~ "*)" }
 
@@ -181,8 +184,12 @@ UnsignedNumericValue = { BasePrefix | UnsignedPrecisionReal | UnsignedReal | Uns
 // below.
 // The private-use characters Wolfram reads as letters (part of a symbol
 // name), measured with ToExpression["a" <> c <> "b", InputForm, Hold]
-// over U+E000..U+F8FF, plus the plane-15 formal letters.
+// over U+E000..U+F8FF, plus the plane-15 formal letters. The two-range
+// lookahead first keeps the many alternatives below off the path of every
+// character that ends an ordinary identifier (`a` in `a/b`), which the
+// parser's backtracking would otherwise try dozens of times per symbol.
 PrivateUseLetter = _{
+  &('\u{E000}'..'\u{F8FF}' | '\u{FA000}'..'\u{FA0FF}') ~ (
     '\u{E000}'..'\u{F112}'
   | '\u{F115}'..'\u{F11F}'
   | '\u{F121}'..'\u{F35F}'
@@ -223,6 +230,7 @@ PrivateUseLetter = _{
   | '\u{F7CE}'..'\u{F7D8}'
   | '\u{F7DA}'..'\u{F8FF}'
   | '\u{FA000}'..'\u{FA0FF}'
+  )
 }
 
 // PatternName is an identifier that will be followed by _ in a Pattern
@@ -278,9 +286,9 @@ LetterlikeSymbolChar = _{ "\u{2026}" | "\u{22EF}" | "\u{22EE}" | "\u{22F0}" | "\
 BigOperatorChar = _{ "\u{2211}" | "\u{220F}" }
 
 // Every alternative starts with `\[` or a non-ASCII character; checking
-// that first keeps the long exclusion list below off the path of every
-// plain identifier's end.
-NamedCharBase = _{ &InfixNameStart ~ !(GenericInfixOperatorName | "\\[LeftBracketingBar]" | "\\[RightBracketingBar]" | "\\[LeftDoubleBracketingBar]" | "\\[RightDoubleBracketingBar]" | "\\[Minus]" | TightPrefixOp | LoosePrefixOp | "\\[DifferentialD]" | "\\[Sqrt]" | "\\[CubeRoot]" | "\\[Piecewise]" | "\\[Element]" | "\\[NotElement]" | "\\[ReverseElement]" | "\\[DirectedEdge]" | "\\[UndirectedEdge]" | "\\[Distributed]" | "\\[Conditioned]" | "\\[Function]" | "\\[Transpose]" | "\\[Conjugate]" | "\\[ConjugateTranspose]" | "\\[Cross]" | "\\[TensorProduct]" | "\\[CircleTimes]" | "\\[CirclePlus]" | "\\[CenterDot]" | "\\[Times]" | "\\[Divide]" | "\\[CircleMinus]" | "\\[Star]" | "\\[Diamond]" | "\\[Backslash]" | "\\[CircleDot]" | "\\[SmallCircle]" | "\\[Wedge]" | "\\[Vee]" | "\\[Intersection]" | "\\[Union]" | "\\[Cap]" | "\\[Cup]" | "\\[DoubleRightTee]" | "\\[RightTee]" | "\\[DoubleLeftTee]" | "\\[LeftTee]" | "\\[And]" | "\\[Or]" | "\\[Not]" | "\\[Xor]" | "\\[Nand]" | "\\[Nor]" | "\\[Implies]" | "\\[Equivalent]" | "\\[Rule]" | "\\[RuleDelayed]" | "\\[Equal]" | "\\[LongEqual]" | "\\[NotEqual]" | "\\[LessEqual]" | "\\[GreaterEqual]" | "\\[TildeTilde]") ~ "\\[" ~ ASCII_ALPHA+ ~ "]" | "\u{20AC}" | "\u{03F5}" | "\u{03C0}" | "\u{212F}" | "\u{2147}" | "\u{00B0}" | "\u{221E}" | "\u{2148}" | "\u{F74D}" | "\u{F74E}" | "\u{F74F}" | LetterlikeSymbolChar | BigOperatorChar }
+// that first, around all of them, keeps the long exclusion list and the
+// letterlike characters below off the path of every plain identifier's end.
+NamedCharBase = _{ &InfixNameStart ~ (&InfixNameStart ~ !(GenericInfixOperatorName | "\\[LeftBracketingBar]" | "\\[RightBracketingBar]" | "\\[LeftDoubleBracketingBar]" | "\\[RightDoubleBracketingBar]" | "\\[Minus]" | TightPrefixOp | LoosePrefixOp | "\\[DifferentialD]" | "\\[Sqrt]" | "\\[CubeRoot]" | "\\[Piecewise]" | "\\[Element]" | "\\[NotElement]" | "\\[ReverseElement]" | "\\[DirectedEdge]" | "\\[UndirectedEdge]" | "\\[Distributed]" | "\\[Conditioned]" | "\\[Function]" | "\\[Transpose]" | "\\[Conjugate]" | "\\[ConjugateTranspose]" | "\\[Cross]" | "\\[TensorProduct]" | "\\[CircleTimes]" | "\\[CirclePlus]" | "\\[CenterDot]" | "\\[Times]" | "\\[Divide]" | "\\[CircleMinus]" | "\\[Star]" | "\\[Diamond]" | "\\[Backslash]" | "\\[CircleDot]" | "\\[SmallCircle]" | "\\[Wedge]" | "\\[Vee]" | "\\[Intersection]" | "\\[Union]" | "\\[Cap]" | "\\[Cup]" | "\\[DoubleRightTee]" | "\\[RightTee]" | "\\[DoubleLeftTee]" | "\\[LeftTee]" | "\\[And]" | "\\[Or]" | "\\[Not]" | "\\[Xor]" | "\\[Nand]" | "\\[Nor]" | "\\[Implies]" | "\\[Equivalent]" | "\\[Rule]" | "\\[RuleDelayed]" | "\\[Equal]" | "\\[LongEqual]" | "\\[NotEqual]" | "\\[LessEqual]" | "\\[GreaterEqual]" | "\\[TildeTilde]") ~ "\\[" ~ ASCII_ALPHA+ ~ "]" | "\u{20AC}" | "\u{03F5}" | "\u{03C0}" | "\u{212F}" | "\u{2147}" | "\u{00B0}" | "\u{221E}" | "\u{2148}" | "\u{F74D}" | "\u{F74E}" | "\u{F74F}" | LetterlikeSymbolChar | BigOperatorChar) }
 // Adjacent `\[Name]` segments (or named char + identifier chars)
 // concatenate into a single identifier — `\[CapitalGamma]\[Beta]` → `Γβ`,
 // `\[Angle]XYZ` → `∠XYZ`, `i\[Ellipsis]j` (when `i` then `\[Ellipsis]j`
@@ -305,7 +313,10 @@ Identifier = @{
   ("`" ~ (ASCII_ALPHA | LETTER | PrivateUseLetter | "_" | "$" | NamedCharBase) ~ (ASCII_ALPHANUMERIC | LETTER | PrivateUseLetter | "_" | "$" | NamedCharBase)* ~ ("`" ~ (ASCII_ALPHA | LETTER | PrivateUseLetter | "_" | "$" | NamedCharBase) ~ (ASCII_ALPHANUMERIC | LETTER | PrivateUseLetter | "_" | "$" | NamedCharBase)*)*)
   | ((ASCII_ALPHA | LETTER | PrivateUseLetter | ControlLetter | "_" | "$") ~ (ASCII_ALPHANUMERIC | LETTER | PrivateUseLetter | ControlLetter | LatinSuperscriptDigit | "_" | "$" | NamedCharBase)* ~ ("`" ~ (ASCII_ALPHA | LETTER | PrivateUseLetter | "_" | "$" | NamedCharBase) ~ (ASCII_ALPHANUMERIC | LETTER | PrivateUseLetter | "_" | "$" | NamedCharBase)*)*)
 }
-String = @{ "\"" ~ ("\\\\" | "\\\"" | "\\n" | "\\t" | "\\r" | (!"\"" ~ !"\\" ~ ANY) | ("\\" ~ ANY))* ~ "\"" }
+// A string's characters, escapes kept as written (they are decoded when the
+// string is built). The plain character, by far the most common, is tried
+// first; a backslash escapes whatever character follows it.
+String = @{ "\"" ~ (!("\"" | "\\") ~ ANY | "\\" ~ ANY)* ~ "\"" }
 
 // Anonymous function syntax: body & where body contains # slots
 SlotSequence = @{ "##" ~ ASCII_DIGIT* }

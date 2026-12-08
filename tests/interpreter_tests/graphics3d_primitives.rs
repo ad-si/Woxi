@@ -82,6 +82,97 @@ mod solids {
     );
   }
 
+  /// The far half of a see-through sphere is lit on its inner side right
+  /// out to the outline, as its neighboring band is. Regression: under a
+  /// perspective view (here a `PlotRange` larger than the sphere moves the
+  /// eye away), the far half's outermost band came within the facets'
+  /// spread of facing the eye and was lit on its outer side — a dark,
+  /// differently colored ring around the sphere.
+  #[test]
+  fn translucent_sphere_far_rim_matches_its_neighbor_band() {
+    let s = svg(
+      "Graphics3D[{Opacity[0.4], Sphere[]}, Boxed -> False, \
+       PlotRange -> 1.3, ImageSize -> 450]",
+    );
+    let mut paints: std::collections::HashMap<&str, [f64; 3]> =
+      std::collections::HashMap::new();
+    for def in s.split("<linearGradient id=\"").skip(1) {
+      let id = def.split('"').next().unwrap();
+      let def = def.split("</linearGradient>").next().unwrap();
+      let stops: Vec<[f64; 3]> = def
+        .split("stop-color=\"#")
+        .skip(1)
+        .map(|c| {
+          [0, 2, 4]
+            .map(|k| u8::from_str_radix(&c[k..k + 2], 16).unwrap() as f64)
+        })
+        .collect();
+      let n = stops.len() as f64;
+      paints.insert(
+        id,
+        [0, 1, 2].map(|k| stops.iter().map(|c| c[k]).sum::<f64>() / n),
+      );
+    }
+    // The far half is the first of the two translucent layers.
+    let far = s.split("<g opacity=").nth(1).expect("a translucent layer");
+    let far = far.split("</g>").next().unwrap();
+    let facets: Vec<(Vec<(f64, f64)>, &str)> = far
+      .split("<polygon points=\"")
+      .skip(1)
+      .map(|poly| {
+        let points = poly.split('"').next().unwrap();
+        let pts = points
+          .split_whitespace()
+          .map(|p| {
+            let (x, y) = p.split_once(',').unwrap();
+            (x.parse().unwrap(), y.parse().unwrap())
+          })
+          .collect();
+        let id = poly
+          .split("fill=\"url(#")
+          .nth(1)
+          .and_then(|f| f.split(')').next())
+          .unwrap_or("");
+        (pts, id)
+      })
+      .collect();
+    let all: Vec<(f64, f64)> =
+      facets.iter().flat_map(|f| f.0.iter().copied()).collect();
+    let (x0, x1) = all
+      .iter()
+      .fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p.0), b.max(p.0)));
+    let (y0, y1) = all
+      .iter()
+      .fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p.1), b.max(p.1)));
+    let (cx, cy, r) = (x0.midpoint(x1), y0.midpoint(y1), (x1 - x0) / 2.0);
+    let inside = |(x, y): (f64, f64), poly: &[(f64, f64)]| {
+      let mut c = false;
+      for i in 0..poly.len() {
+        let (a, b) = (poly[i], poly[(i + poly.len() - 1) % poly.len()]);
+        if (a.1 > y) != (b.1 > y)
+          && x < (b.0 - a.0) * (y - a.1) / (b.1 - a.1) + a.0
+        {
+          c = !c;
+        }
+      }
+      c
+    };
+    // The color of the far-half facet under a point on the left of the
+    // sphere's horizontal diameter, `frac` of the radius from its center.
+    let paint_at = |frac: f64| {
+      let at = (cx - frac * r, cy + 0.3);
+      facets
+        .iter()
+        .find(|(pts, id)| !id.is_empty() && inside(at, pts))
+        .map_or_else(|| panic!("no facet at {at:?}"), |(_, id)| paints[id])
+    };
+    let (rim, band) = (paint_at(0.97), paint_at(0.88));
+    assert!(
+      (0..3).all(|k| (rim[k] - band[k]).abs() < 64.0),
+      "rim {rim:?} vs neighboring band {band:?}"
+    );
+  }
+
   /// The facets on the silhouette of a cylinder are lit on their outer
   /// side. Under a single light from above, the underside of a lying
   /// cylinder is dark right down to its lower outline. Regression: the
@@ -1479,6 +1570,39 @@ mod framing {
 
 mod plot_range_clipping {
   use super::*;
+
+  /// A `Plot3D` cut off by its vertical `PlotRange` keeps its clipping
+  /// caps when shown together with other 3D graphics: the surface is cut
+  /// at the range and the parts beyond lie flat on its ends in the
+  /// `ClippingStyle` (light gray by default), as in the standalone plot.
+  /// The symbolic form used to clamp the samples to the range instead,
+  /// so `Show` drew the cut parts as flat terraces colored like the
+  /// surface, with a jagged rim along the sampling grid.
+  #[test]
+  fn shown_surface_keeps_its_clipping_caps() {
+    let shown = |options: &str| {
+      svg(&format!(
+        "Show[Plot3D[x^3 - 3 x y^2, {{x, -2, 2}}, {{y, -2, 2}}, \
+         PlotRange -> {{-2, 2}}, ColorFunction -> \"BlueGreenYellow\"{options}], \
+         Graphics3D[{{Red, Polygon[{{{{-2, 0, -2}}, {{2, 0, -2}}, {{2, 0, 2}}}}]}}]]"
+      ))
+    };
+    let gray = "204,204,204".to_string();
+    assert!(fills(&shown("")).contains(&gray));
+    assert!(!fills(&shown(", ClippingStyle -> None")).contains(&gray));
+    // The cut parts become caps, not surface colored by `ColorFunction`:
+    // without them fewer polygons are drawn.
+    assert!(
+      polygon_count(&shown(""))
+        > polygon_count(&shown(", ClippingStyle -> None"))
+    );
+    let blue = svg(
+      "Show[Plot3D[x^3 - 3 x y^2, {x, -2, 2}, {y, -2, 2}, \
+       PlotRange -> {-2, 2}, ClippingStyle -> Blue], \
+       Graphics3D[Sphere[{0, 0, 0}, 0.1]]]",
+    );
+    assert!(!fills(&blue).contains(&gray));
+  }
 
   /// A label is cut off by the box the scene displays, which is the plot
   /// range widened by its padding: `Show` inheriting the padded automatic
@@ -2893,6 +3017,43 @@ mod fields_and_graphs {
        VectorPoints -> 4]",
     );
     assert!(polygon_count(&s) > 64 * 10, "{s}");
+  }
+
+  // `VectorStyle` restyles the solid arrows instead of switching to flat
+  // line arrows: its color replaces the magnitude gradient and its
+  // `Arrowheads` follows the automatic head size, so it wins. Regression: a
+  // styled field fell back to line arrows sampled on the box edges, whose
+  // short shafts hid behind their heads.
+  #[test]
+  fn vector_plot3d_style_restyles_solid_arrows() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "g = VectorPlot3D[{-y, x, 1}, {x, -1, 1}, {y, -1, 1}, {z, -1, 1}, \
+         VectorPoints -> 3, VectorStyle -> {Darker[Green], \
+         Arrowheads[Medium]}]; \
+         {Length[Cases[g, Arrow[_Tube], Infinity]], \
+         Union[Cases[g, {c_, Arrowheads[Medium], Arrow[_Tube]} :> c, \
+         Infinity]]}"
+      )
+      .unwrap(),
+      "{27, {RGBColor[0, 2/3, 0]}}"
+    );
+    assert_eq!(
+      interpret(
+        "g = VectorPlot3D[{-y, x, z}, {x, -1, 1}, {y, -1, 1}, {z, -1, 1}, \
+         VectorPoints -> 2, VectorStyle -> Red]; \
+         {Length[Cases[g, Arrow[_Tube], Infinity]], \
+         Union[Cases[g, {c_, Arrow[_]} :> c, Infinity]]}"
+      )
+      .unwrap(),
+      "{8, {RGBColor[1, 0, 0]}}"
+    );
+    let s = svg(
+      "VectorPlot3D[{-y, x, 1}, {x, -1, 1}, {y, -1, 1}, {z, -1, 1}, \
+       VectorPoints -> 3, VectorStyle -> Red]",
+    );
+    assert!(polygon_count(&s) > 27 * 10, "{s}");
   }
 
   // The longest streamlines end in the gradient's orange, the slowest in
@@ -5860,5 +6021,64 @@ mod plot3d_cuts {
     assert!(svg(plot).contains("stroke=\"rgb(255,0,0)\""));
     let shown = svg(&format!("Show[Graphics3D[Point[{{0, 0, 0}}]], {plot}]"));
     assert!(shown.contains("stroke=\"rgb(255,0,0)\" stroke-width=\"2.0\""));
+  }
+
+  /// Each curve of a `ParametricPlot3D` keeps its `PlotStyle` entry to
+  /// itself. Regression: the curves' directives were spliced into one flat
+  /// primitive list, so a translucent `RGBColor[r, g, b, a]` (and a
+  /// `Thick`) of one curve leaked into every curve drawn after it.
+  #[test]
+  fn parametric_plot3d_curve_styles_do_not_leak() {
+    let out = svg(
+      "ParametricPlot3D[{{t, 0, t/2}, {t, t, 0}, {0, t, t}}, {t, 0, 1}, \
+        PlotStyle -> {{RGBColor[1, 0, 1, 0.5]}, {Red, Thick}, {Blue}}]",
+    );
+    let polyline = |color: &str| {
+      out
+        .split("<polyline")
+        .skip(1)
+        .map(|p| p.split('>').next().unwrap_or(""))
+        .find(|p| p.contains(&format!("stroke=\"rgb({color})\"")))
+        .unwrap_or_else(|| panic!("no {color} curve in {out}"))
+        .to_string()
+    };
+    assert!(polyline("255,0,255").contains("opacity=\"0.5\""));
+    assert!(!polyline("255,0,0").contains("opacity"));
+    assert!(!polyline("0,0,255").contains("opacity"));
+  }
+
+  /// `FaceGrids` lines (and box edges) on the faces turned away from the
+  /// viewer lie behind everything in the box, so a curve running along one
+  /// of them is drawn over its whole length. Regression: the gray grid
+  /// pieces were depth-sorted piece by piece among the curve's pieces, and
+  /// those whose midpoints sorted nearer cut through the curve.
+  #[test]
+  fn back_face_grid_lines_stay_behind_a_curve_on_them() {
+    for boxed in ["False", "True"] {
+      let out = svg(&format!(
+        "ParametricPlot3D[{{0, t, 0}}, {{t, 0, 1}}, PlotStyle -> {{Red, Thick}}, \
+          PlotRange -> {{0, 1}}, Axes -> False, Boxed -> {boxed}, \
+          BoxStyle -> Blue, \
+          FaceGrids -> {{{{{{0, 0, -1}}, {{{{0, 1}}, {{0, 1}}}}}}}}]"
+      ));
+      let first_red = out.find("stroke=\"rgb(255,0,0)\"").expect("red curve");
+      let last_grid = out
+        .rfind("stroke=\"rgb(217,217,217)\"")
+        .expect("face grid lines");
+      assert!(
+        last_grid < first_red,
+        "Boxed -> {boxed}: grid drawn over curve"
+      );
+      if boxed == "True" {
+        // The back edge under the curve (x = 0 on the floor) is drawn
+        // before it; front edges still come after.
+        let blue: Vec<usize> = out
+          .match_indices("stroke=\"rgb(0,0,255)\"")
+          .map(|(i, _)| i)
+          .collect();
+        assert!(blue.iter().any(|&i| i < first_red));
+        assert!(blue.iter().any(|&i| i > first_red));
+      }
+    }
   }
 }

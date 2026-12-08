@@ -8214,6 +8214,95 @@ mod make_boxes {
     );
   }
 
+  // An arbitrary-precision number is rounded to the requested digits,
+  // keeps its significant trailing zeros, and never shows more digits
+  // than its precision (all of them by default).
+  #[test]
+  fn to_string_scientific_form_arbitrary_precision() {
+    assert_eq!(
+      interpret("ToString[ScientificForm[N[Pi - 3, 20], 2]]").unwrap(),
+      "        -1\n1.4 \u{00d7} 10"
+    );
+    assert_eq!(
+      interpret("ToString[ScientificForm[N[-Pi/10^7, 20], 3]]").unwrap(),
+      "          -7\n-3.14 \u{00d7} 10"
+    );
+    assert_eq!(
+      interpret("ToString[ScientificForm[N[2*10^7, 20], 3]]").unwrap(),
+      "         7\n2.00 \u{00d7} 10"
+    );
+    // Rounding carries into a new leading digit.
+    assert_eq!(
+      interpret("ToString[ScientificForm[N[9996/1000, 20], 3]]").unwrap(),
+      "         1\n1.00 \u{00d7} 10"
+    );
+    assert_eq!(
+      interpret("ToString[ScientificForm[N[Pi, 20]]]").unwrap(),
+      "3.1415926535897932385"
+    );
+    assert_eq!(
+      interpret("ToString[ScientificForm[N[Pi, 20], 30]]").unwrap(),
+      "3.1415926535897932385"
+    );
+    assert_eq!(
+      interpret("ToString[EngineeringForm[N[-Pi/10^5, 20], 4]]").unwrap(),
+      "           -6\n-31.42 \u{00d7} 10"
+    );
+    assert_eq!(
+      interpret("ToString[NumberForm[N[Pi, 20], 3]]").unwrap(),
+      "3.14"
+    );
+    assert_eq!(
+      interpret("ToString[NumberForm[N[-2, 20], 3]]").unwrap(),
+      "-2.00"
+    );
+    assert_eq!(
+      interpret("ToString[NumberForm[N[-Pi*10^7, 20], 3]]").unwrap(),
+      "          7\n-3.14 \u{00d7} 10"
+    );
+  }
+
+  // `NumberSigns -> {neg, pos}` replaces the mantissa's sign.
+  #[test]
+  fn to_string_scientific_form_number_signs() {
+    assert_eq!(
+      interpret(
+        "ToString[ScientificForm[0.14159, 2, NumberSigns -> {\"-\", \"+\"}]]"
+      )
+      .unwrap(),
+      "         -1\n+1.4 \u{00d7} 10"
+    );
+    assert_eq!(
+      interpret(
+        "ToString[ScientificForm[-0.14159, 2, NumberSigns -> {\"-\", \"+\"}]]"
+      )
+      .unwrap(),
+      "         -1\n-1.4 \u{00d7} 10"
+    );
+    assert_eq!(
+      interpret(
+        "ToString[EngineeringForm[-12345., NumberSigns -> {\"neg \", \"\"}]]"
+      )
+      .unwrap(),
+      "               3\nneg 12.345 \u{00d7} 10"
+    );
+  }
+
+  // A grid of arbitrary-precision errors (as in a table of rational
+  // approximations) shows each one rounded and signed.
+  #[test]
+  fn scientific_form_arbitrary_precision_number_signs_in_grid_svg() {
+    let svg = interpret(
+      "ExportString[Grid[{{ScientificForm[N[Pi - 3, 20], 2, \
+       NumberSigns -> {\"-\", \"+\"}]}, {Style[ScientificForm[N[3 - Pi, 20], \
+       2, NumberSigns -> {\"-\", \"+\"}], LightGray]}}], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(svg.contains(">+1.4\u{00d7}10<tspan"), "{svg}");
+    assert!(svg.contains(">-1.4\u{00d7}10<tspan"), "{svg}");
+    assert!(!svg.contains("0.14159"), "{svg}");
+  }
+
   // An engineering mantissa has one to three digits left of the point.
   #[test]
   fn to_string_engineering_form_digits_right_of_point() {
@@ -16836,6 +16925,58 @@ mod typeset_boxes_regressions {
       "FormBox[TagBox[GridBox[{{a, SuperscriptBox[x, 2]}, {3, b}}, \
        AutoDelete -> False, GridBoxItemSize -> {Columns -> {{Automatic}}, \
        Rows -> {{Automatic}}}], Grid], TraditionalForm]"
+    );
+  }
+
+  /// TraditionalForm sets a rational coefficient of a factor that boxes too
+  /// heavily to go over the bar (a call on a sum, several factors with a
+  /// call) as a fraction in front of it, as TeXForm does, also behind a
+  /// minus and as a later term of a sum. A light factor (`log(x)`, `u²`)
+  /// still goes over one bar. Regression: `-Log[2 - 2 u]/2` was set as one
+  /// fraction rather than `-1/2 log(2 - 2 u)`.
+  #[test]
+  fn traditional_rational_coefficient_of_a_heavy_factor() {
+    clear_state();
+    assert_eq!(
+      interpret("ToBoxes[-Log[2 - 2 u]/2, TraditionalForm]").unwrap(),
+      "FormBox[RowBox[{-, RowBox[{FractionBox[1, 2],  , RowBox[{log, (, \
+       RowBox[{2, -, RowBox[{2,  , u}]}], )}]}]}], TraditionalForm]"
+    );
+    assert_eq!(
+      interpret("ToBoxes[Log[2 - 2 u]/2, TraditionalForm]").unwrap(),
+      "FormBox[RowBox[{FractionBox[1, 2],  , RowBox[{log, (, \
+       RowBox[{2, -, RowBox[{2,  , u}]}], )}]}], TraditionalForm]"
+    );
+    assert_eq!(
+      interpret("ToBoxes[x Sin[2 x]/4, TraditionalForm]").unwrap(),
+      "FormBox[RowBox[{FractionBox[1, 4],  , RowBox[{x,  , \
+       RowBox[{sin, (, RowBox[{2,  , x}], )}]}]}], TraditionalForm]"
+    );
+    assert_eq!(
+      interpret("ToBoxes[x/2 - Sin[2 x]/4, TraditionalForm]").unwrap(),
+      "FormBox[RowBox[{FractionBox[x, 2], -, RowBox[{FractionBox[1, 4],  , \
+       RowBox[{sin, (, RowBox[{2,  , x}], )}]}]}], TraditionalForm]"
+    );
+    // Light factors keep one bar, signed or not, alone or in a sum.
+    assert_eq!(
+      interpret("ToBoxes[-Log[x]/2, TraditionalForm]").unwrap(),
+      "FormBox[RowBox[{-, FractionBox[RowBox[{log, (, x, )}], 2]}], \
+       TraditionalForm]"
+    );
+    assert_eq!(
+      interpret("ToBoxes[-u^2/2, TraditionalForm]").unwrap(),
+      "FormBox[RowBox[{-, FractionBox[SuperscriptBox[u, 2], 2]}], \
+       TraditionalForm]"
+    );
+    assert_eq!(
+      interpret("ToBoxes[Sin[2 x]/4, TraditionalForm]").unwrap(),
+      "FormBox[FractionBox[RowBox[{sin, (, RowBox[{2,  , x}], )}], 4], \
+       TraditionalForm]"
+    );
+    assert_eq!(
+      interpret("ToBoxes[x/2 - y/3, TraditionalForm]").unwrap(),
+      "FormBox[RowBox[{FractionBox[x, 2], -, FractionBox[y, 3]}], \
+       TraditionalForm]"
     );
   }
 

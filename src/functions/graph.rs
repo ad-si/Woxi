@@ -14480,13 +14480,50 @@ const GRAPH_PLOT_ONLY_OPTIONS: &[&str] = &[
   "VertexShapeFunction",
 ];
 
+/// `GraphPlot[{{u -> v, label}, …}]` (and the other graph plots) give each
+/// edge as a pair of the edge and its label. Splits such a list into the
+/// plain edge list and the `edge -> label` rules, in the order given; `None`
+/// when the input is not such a list.
+pub(crate) fn split_labeled_edges(input: &Expr) -> Option<(Expr, Vec<Expr>)> {
+  let Expr::List(items) = input else {
+    return None;
+  };
+  let pairs: Vec<(&Expr, &Expr)> = items
+    .iter()
+    .map(|it| match it {
+      Expr::List(p) if p.len() == 2 && edge_endpoints(&p[0]).is_some() => {
+        Some((&p[0], &p[1]))
+      }
+      _ => None,
+    })
+    .collect::<Option<_>>()?;
+  if pairs.is_empty() {
+    return None;
+  }
+  let edges = pairs.iter().map(|(e, _)| (*e).clone()).collect();
+  let labels = pairs
+    .iter()
+    .map(|(e, l)| Expr::Rule {
+      pattern: Box::new((*e).clone()),
+      replacement: Box::new((*l).clone()),
+    })
+    .collect();
+  Some((Expr::List(edges), labels))
+}
+
 /// `GraphPlot3D[edges]`: the graph drawn the way wolframscript draws it, a
 /// `GraphicsComplex` over the vertex positions holding one tube per edge
 /// (`Arrow[Tube[{{i, j}, …}], r]`, the vertex pairs sorted) and a sphere
 /// per vertex, both of radius `r` = 1/40 of the mean edge length.
+///
+/// `edge_labels` are the `edge -> label` rules of a `{{u -> v, label}, …}`
+/// input (see [`split_labeled_edges`]): each label is written at the middle
+/// of its edge, or handed to a legacy `EdgeRenderingFunction` as its third
+/// argument, which then draws it itself (as in `GraphPlot`).
 pub(crate) fn graph_plot3d_ast(
   graph_input: &Expr,
   options: &[Expr],
+  edge_labels: &[Expr],
 ) -> Result<Option<Expr>, InterpreterError> {
   let Some(GraphCoordinates {
     vertices,
@@ -14573,6 +14610,27 @@ pub(crate) fn graph_plot3d_ast(
       .copied()
       .find(|&e| e == (a, b) || e == (b, a))
       .unwrap_or((a, b))
+  };
+  // The label of the drawn edge joining `a` and `b`: the first one given
+  // for an edge between them, in either direction.
+  let vertex_index = |v: &Expr| {
+    vertices
+      .iter()
+      .position(|w| crate::evaluator::pattern_matching::expr_equal(w, v))
+  };
+  let label_of = |&(a, b): &(usize, usize)| {
+    edge_labels.iter().find_map(|rule| match rule {
+      Expr::Rule {
+        pattern,
+        replacement,
+      } => {
+        let (u, v, _) = edge_endpoints(pattern)?;
+        let (u, v) = (vertex_index(&u)?, vertex_index(&v)?);
+        ((u, v) == (a, b) || (u, v) == (b, a))
+          .then(|| replacement.as_ref().clone())
+      }
+      _ => None,
+    })
   };
   let mean_length = if pairs.is_empty() {
     1.0
@@ -14675,21 +14733,12 @@ pub(crate) fn graph_plot3d_ast(
       let mut group = vec![edge_directive];
       group.extend(pairs.iter().map(|pair| {
         let (a, b) = oriented(pair);
-        call(
-          "Apply",
-          vec![
-            f.clone(),
-            Expr::List(
-              vec![
-                Expr::List(vec![point(a), point(b)].into()),
-                Expr::List(
-                  vec![vertices[a].clone(), vertices[b].clone()].into(),
-                ),
-              ]
-              .into(),
-            ),
-          ],
-        )
+        let mut fargs = vec![
+          Expr::List(vec![point(a), point(b)].into()),
+          Expr::List(vec![vertices[a].clone(), vertices[b].clone()].into()),
+        ];
+        fargs.extend(label_of(pair));
+        call("Apply", vec![f.clone(), Expr::List(fargs.into())])
       }));
       Some(Expr::List(group.into()))
     }
@@ -14738,9 +14787,39 @@ pub(crate) fn graph_plot3d_ast(
       }));
     }
   }
+  // A legacy `EdgeRenderingFunction` is handed the label and draws it
+  // itself; otherwise the label goes at the middle of its edge.
+  let edge_label_group: Vec<Expr> =
+    if matches!(edge_render, Some(EdgeShape::Func(_) | EdgeShape::Hidden)) {
+      Vec::new()
+    } else {
+      pairs
+        .iter()
+        .filter_map(|pair| {
+          let label = label_of(pair)?;
+          let (a, b) = *pair;
+          let middle = Expr::List(
+            coords[a]
+              .iter()
+              .zip(&coords[b])
+              .map(|(p, q)| Expr::Real(f64::midpoint(*p, *q)))
+              .collect(),
+          );
+          Some(call(
+            "Text",
+            vec![call("Style", vec![label, Expr::Integer(10)]), middle],
+          ))
+        })
+        .collect()
+    };
   let mut groups: Vec<Expr> = edge_group.into_iter().collect();
   if !vertex_group.is_empty() {
     groups.push(Expr::List(vertex_group.into()));
+  }
+  if !edge_label_group.is_empty() {
+    let mut group = vec![call1("GrayLevel", Expr::Integer(0))];
+    group.extend(edge_label_group);
+    groups.push(Expr::List(group.into()));
   }
   if labeling {
     let mut label_group = vec![call1("GrayLevel", Expr::Integer(0))];

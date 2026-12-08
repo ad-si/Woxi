@@ -5306,15 +5306,17 @@ pub fn expr_to_box_form(expr: &Expr) -> Expr {
       // RowBox[{"-", FractionBox[RowBox[{2, " ", x}], y]}].
       // A positive rational coefficient of a product holding a sum is set
       // as a fraction in front of it: `(a + b)/2` is `1/2 (a + b)`,
-      // `3 (a + b) c/4` is `3/4 (a + b) c`. A symbolic denominator
-      // (`(a + b)/(2 c)`) keeps the whole product over it.
+      // `3 (a + b) c/4` is `3/4 (a + b) c`. A negative coefficient is set
+      // the same way behind a minus: `-Sin[2 x]/4` is `-(1/4 Sin[2 x])`,
+      // as it is as a term of a sum (`x/2 - 1/4 Sin[2 x]`). A symbolic
+      // denominator (`(a + b)/(2 c)`) keeps the whole product over it.
       if let Expr::FunctionCall {
         name: coeff_head,
         args: coeff,
       } = &args[0]
         && coeff_head == "Rational"
         && let [Expr::Integer(p), Expr::Integer(q)] = coeff.as_slice()
-        && *p > 0
+        && *p != 0
         && *q > 1
       {
         let rest: Vec<Expr> =
@@ -5350,13 +5352,16 @@ pub fn expr_to_box_form(expr: &Expr) -> Expr {
         if has_sum && !divides {
           let fraction = call(
             "FractionBox",
-            vec![str_expr(&p.to_string()), str_expr(&q.to_string())],
+            vec![str_expr(&p.abs().to_string()), str_expr(&q.to_string())],
           );
           // The factors follow it in one flat row.
           let mut parts = vec![fraction];
           for factor in &rest {
             parts.push(str_expr(" "));
             parts.push(box_with_paren_if_needed(factor));
+          }
+          if *p < 0 {
+            return row_box(vec![str_expr("-"), row_box(parts)]);
           }
           return row_box(parts);
         }
@@ -7449,11 +7454,14 @@ impl TfProduct {
 /// a fraction bar, so the evaluated `Times[a, Power[b, -1]]` sets as `a/b`
 /// rather than `a b⁻¹`.
 fn tf_times(expr: &Expr) -> Expr {
-  // A positive rational coefficient of a product holding a sum (or a power
-  // of one) is set as a fraction in front of it, as in StandardForm:
+  // A rational coefficient of a product holding a sum (or a power of one)
+  // is set as a fraction in front of it, as in StandardForm:
   // `6/5 (x² - 7x/4)` and `6/5 (x - 7/8)²` rather than one fraction bar
-  // over the whole product. Another divisor keeps the whole product over
-  // the bar.
+  // over the whole product. So is one of factors that box too heavily to
+  // go over the bar (see `rational_coefficient_factors_weight`):
+  // `1/4 x sin(2 x)` and `-1/2 log(2 - 2 u)`, but `log(x)/2` and `-u²/2`.
+  // A negative coefficient is set behind a minus. Another divisor keeps
+  // the whole product over the bar.
   if let Expr::FunctionCall { name, args } = expr
     && name == "Times"
     && args.len() >= 2
@@ -7463,7 +7471,7 @@ fn tf_times(expr: &Expr) -> Expr {
     } = &args[0]
     && coeff_head == "Rational"
     && let [Expr::Integer(p), Expr::Integer(q)] = coeff.as_slice()
-    && *p > 0
+    && *p != 0
     && *q > 1
   {
     let rest = &args[1..];
@@ -7473,19 +7481,27 @@ fn tf_times(expr: &Expr) -> Expr {
           Some((base, exp)) if tf_is_additive(base)
             && matches!(exp, Expr::Integer(n) if *n > 0))
     };
-    if rest.iter().any(sum_like)
+    let heavy =
+      crate::functions::string_ast::rational_coefficient_factors_weight(rest)
+        + usize::from(*p < 0)
+        > 2;
+    if ((*p > 0 && rest.iter().any(sum_like)) || heavy)
       && rest.iter().all(|f| tf_reciprocal_factor(f).is_none())
     {
       let fraction = tf_box(
         "FractionBox",
-        vec![tf_string(&p.to_string()), tf_string(&q.to_string())],
+        vec![tf_string(&p.abs().to_string()), tf_string(&q.to_string())],
       );
       let product = if let [only] = rest {
         tf_factor_boxed(only)
       } else {
         tf_times(&unevaluated("Times", rest))
       };
-      return tf_row(vec![fraction, tf_thin_space(), product]);
+      let row = tf_row(vec![fraction, tf_thin_space(), product]);
+      if *p < 0 {
+        return tf_row(vec![tf_string("-"), row]);
+      }
+      return row;
     }
   }
   let mut product = TfProduct::default();
@@ -7734,6 +7750,17 @@ fn tf_plus(expr: &Expr) -> Expr {
   tf_row(items)
 }
 
+/// Whether `expr` is a product led by a negative rational coefficient,
+/// `Times[Rational[-p, q], …]`.
+fn tf_has_negative_rational_coefficient(expr: &Expr) -> bool {
+  matches!(expr, Expr::FunctionCall { name, args }
+    if name == "Times"
+      && args.len() >= 2
+      && matches!(&args[0], Expr::FunctionCall { name: r, args: ra }
+        if r == "Rational"
+          && matches!(ra.first(), Some(Expr::Integer(n)) if *n < 0)))
+}
+
 /// The terms of a sum (as `tf_flatten_additive` gives them, already in the
 /// older by-degree order) in the order TraditionalForm sets them, each as
 /// its sign, the box of its positive part (the first term keeps its own box
@@ -7747,6 +7774,27 @@ fn tf_order_sum_terms(
     .iter()
     .enumerate()
     .map(|(i, (neg, term))| match negated_term(term) {
+      // A later term led by a negative rational coefficient keeps that
+      // coefficient apart where its positive part would fold it into one
+      // fraction: `x/2 - 1/4 sin(2 x)`, yet `sin(2 x)/4` alone.
+      Some(positive) if i > 0 && tf_has_negative_rational_coefficient(term) => {
+        let boxed = tf_sum_term(term);
+        let b = match &boxed {
+          Expr::FunctionCall { name, args } if name == "RowBox" => {
+            match args.first() {
+              Some(Expr::List(items))
+                if items.len() == 2
+                  && matches!(&items[0], Expr::String(m) if m == "-") =>
+              {
+                items[1].clone()
+              }
+              _ => tf_sum_term(&positive),
+            }
+          }
+          _ => tf_sum_term(&positive),
+        };
+        (!*neg, b, positive)
+      }
       Some(positive) if i == 0 => {
         let mut b = tf_sum_term(term);
         if !tf_delete_first_minus(&mut b) {

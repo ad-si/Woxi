@@ -242,9 +242,13 @@ pub(crate) type ExactNormal<'a> =
 /// point)` lights corner `point` of triangle `i`; `toward(point)` points
 /// from a point at the viewer (for a perspective camera it differs across
 /// the scene: the eye sees past the rim of a sphere off to one side).
+/// `analytic` says that `exact` is the surface's own analytic normal (a
+/// `Sphere`'s, a `Cylinder`'s) rather than one averaged over a sampled
+/// surface.
 pub(crate) fn corner_colors(
   tris: &[[Point3D; 3]],
   exact: Option<ExactNormal>,
+  analytic: bool,
   toward: &dyn Fn(Point3D) -> Vec3,
   mut shade: impl FnMut(usize, Vec3, Point3D) -> (u8, u8, u8),
 ) -> Vec<[(u8, u8, u8); 3]> {
@@ -260,7 +264,9 @@ pub(crate) fn corner_colors(
         .unwrap_or_else(|| toward(centroid(t)))
     })
     .collect();
-  let normals: Vec<[Vec3; 3]> = match exact {
+  // Each triangle's corner normals, and whether all three are the
+  // surface's analytic ones rather than averaged from faces.
+  let (normals, analytic_corners): (Vec<[Vec3; 3]>, Vec<bool>) = match exact {
     Some(f) => {
       let exact: Vec<[Option<Vec3>; 3]> = tris
         .iter()
@@ -285,22 +291,25 @@ pub(crate) fn corner_colors(
         .into_iter()
         .enumerate()
         .map(|(i, n)| {
-          [0, 1, 2].map(|c| {
+          let known = analytic && n.iter().all(Option::is_some);
+          let n = [0, 1, 2].map(|c| {
             n[c].unwrap_or_else(|| {
               averaged.as_ref().map_or(faces[i], |a| a[i][c])
             })
-          })
+          });
+          (n, known)
         })
-        .collect()
+        .unzip()
     }
-    None => vertex_normals(tris),
+    None => (vertex_normals(tris), vec![false; tris.len()]),
   };
   tris
     .iter()
     .zip(normals)
     .zip(faces)
+    .zip(analytic_corners)
     .enumerate()
-    .map(|(i, ((t, n), face))| {
+    .map(|(i, (((t, n), face), analytic_corners))| {
       // Whether the triangle faces the eye is settled where it sits.
       let views = t.map(toward);
       let mut side = if dot(face, toward(centroid(t))) < 0.0 {
@@ -315,13 +324,23 @@ pub(crate) fn corner_colors(
       // outer side seen edge-on, not the inner side, which lit the rim of
       // a sphere cut open by a `PlotRange` in dark slivers. A facet seen
       // from behind well away from a silhouette (the inside of a bowl,
-      // through its opening) keeps its inner side.
+      // through its opening) keeps its inner side. The spread only allows
+      // for corner normals that merely approximate the surface's (averaged
+      // over a sampled surface): an analytic normal (a `Sphere`'s) that
+      // turns away from the eye at every corner puts the whole facet on
+      // the far side. Under perspective the far half of a see-through
+      // sphere reaches within that spread of the eye at its rim, and
+      // lighting its outermost band on the outer side drew a dark ring.
       if side < 0.0 {
         let aligned = n.map(|v| align_with_face(v, face));
-        let spread = aligned
-          .iter()
-          .map(|&v| dot(cross(v, face), cross(v, face)).sqrt())
-          .fold(0.0, f64::max);
+        let spread = if analytic_corners {
+          0.0
+        } else {
+          aligned
+            .iter()
+            .map(|&v| dot(cross(v, face), cross(v, face)).sqrt())
+            .fold(0.0, f64::max)
+        };
         if (0..3).any(|c| dot(aligned[c], views[c]) > -spread) {
           side = 1.0;
         }
@@ -833,7 +852,7 @@ mod tests {
     // In the plane x = 0, facing +x.
     let tris = [[p(0.0, 0.0, 0.0), p(0.0, 1.0, 0.0), p(0.0, 0.0, 1.0)]];
     let mut lit = Vec::new();
-    corner_colors(&tris, None, &|_| [1.0, 0.0, 0.2], |_, n, _| {
+    corner_colors(&tris, None, false, &|_| [1.0, 0.0, 0.2], |_, n, _| {
       lit.push(n);
       (0, 0, 0)
     });
@@ -853,12 +872,45 @@ mod tests {
     let tris = [[p(0.0, 0.0, 0.0), p(0.0, 0.1, 1.0), p(1.0, 0.0, 0.0)]];
     let exact = |_: usize, _: Point3D, _: Vec3, _: Point3D| [0.0, 1.0, 0.2];
     let mut lit = Vec::new();
-    corner_colors(&tris, Some(&exact), &|_| [0.0, 0.0, 1.0], |_, n, _| {
-      lit.push(n);
-      (0, 0, 0)
-    });
+    corner_colors(
+      &tris,
+      Some(&exact),
+      true,
+      &|_| [0.0, 0.0, 1.0],
+      |_, n, _| {
+        lit.push(n);
+        (0, 0, 0)
+      },
+    );
     assert_eq!(lit.len(), 3);
     assert!(lit.iter().all(|n| n[1] > 0.9 && n[2] > 0.1), "{lit:?}");
+  }
+
+  /// A facet whose exact corner normals all turn (just) away from the
+  /// eye lies wholly on the far side of the smooth surface, however near
+  /// the facet's own spread of normals they come to facing it: it keeps
+  /// its back side. Averaged normals, which only approximate the
+  /// surface, still allow for that spread.
+  #[test]
+  fn exact_normals_turned_away_keep_the_back_side() {
+    let p = |x: f64, y: f64, z: f64| Point3D { x, y, z };
+    // Face normal (0, 1, -0.1): away from the eye along +z, with corner
+    // normals spread about 11° around it.
+    let tris = [[p(0.0, 0.0, 0.0), p(0.0, 0.1, 1.0), p(1.0, 0.0, 0.0)]];
+    let exact = |_: usize, _: Point3D, _: Vec3, _: Point3D| [0.0, 1.0, -0.01];
+    let mut lit = Vec::new();
+    corner_colors(
+      &tris,
+      Some(&exact),
+      true,
+      &|_| [0.0, 0.0, 1.0],
+      |_, n, _| {
+        lit.push(n);
+        (0, 0, 0)
+      },
+    );
+    assert_eq!(lit.len(), 3);
+    assert!(lit.iter().all(|n| n[2] < 0.0), "{lit:?}");
   }
 
   /// A facet turned away from the eye on a surface that turns away too
@@ -869,10 +921,16 @@ mod tests {
     let tris = [[p(0.0, 0.0, 0.0), p(0.0, 0.1, 1.0), p(1.0, 0.0, 0.0)]];
     let exact = |_: usize, _: Point3D, _: Vec3, _: Point3D| [0.0, 1.0, -0.2];
     let mut lit = Vec::new();
-    corner_colors(&tris, Some(&exact), &|_| [0.0, 0.0, 1.0], |_, n, _| {
-      lit.push(n);
-      (0, 0, 0)
-    });
+    corner_colors(
+      &tris,
+      Some(&exact),
+      true,
+      &|_| [0.0, 0.0, 1.0],
+      |_, n, _| {
+        lit.push(n);
+        (0, 0, 0)
+      },
+    );
     assert!(lit.iter().all(|n| n[2] < 0.0), "{lit:?}");
   }
 

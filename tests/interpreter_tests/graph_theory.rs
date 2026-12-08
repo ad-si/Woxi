@@ -10351,6 +10351,53 @@ mod graph_coordinates_3d {
     );
   }
 
+  // Regression: `GraphPlot3D[{{u -> v, label}, …}]` drew a flat 2D
+  // picture (its spheres as circles, its edges missing). The pairs are
+  // labeled edges: each label sits at the middle of its edge, or is handed
+  // to the legacy `EdgeRenderingFunction` as its third argument.
+  #[test]
+  fn graph_plot_3d_labeled_edges() {
+    assert_eq!(
+      interpret(
+        "g = GraphPlot3D[{{1 -> 2, \"x\"}, {2 -> 3, \"y\"}, {3 -> 1, \"z\"}}]; \
+         {Head[g], Length[Cases[g, _Tube, Infinity]], \
+         Length[Cases[g, _Sphere, Infinity]], \
+         Sort[Cases[g, Text[Style[l_, 10], {_, _, _}] :> l, Infinity]]}"
+      )
+      .unwrap(),
+      "{Graphics3D, 1, 3, {x, y, z}}"
+    );
+    // The label is at the middle of its edge.
+    assert_eq!(
+      interpret(
+        "g = GraphPlot3D[{{a -> b, 7}}]; pts = g[[1, 1]]; \
+         Cases[g, Text[_, p_] :> Chop[p - Mean[pts]], Infinity]"
+      )
+      .unwrap(),
+      "{{0, 0, 0}}"
+    );
+    assert_eq!(
+      interpret(
+        "g = GraphPlot3D[{{a -> b, \"x\"}, {c -> b, \"y\"}}, \
+         EdgeRenderingFunction -> (e[#2, #3] &)]; \
+         {Sort[Cases[g, _e, Infinity]], Length[Cases[g, _Text, Infinity]]}"
+      )
+      .unwrap(),
+      "{{e[{a, b}, x], e[{c, b}, y]}, 0}"
+    );
+    assert_eq!(
+      interpret(
+        "g = GraphPlot3D[{{1 -> 2, 0}, {2 -> 3, 1}}, \
+         EdgeRenderingFunction -> (Cylinder[#1, 0.05] &), \
+         VertexRenderingFunction -> ({Red, Sphere[#1, 0.1]} &)]; \
+         {Head[g], Length[Cases[g, _Cylinder, Infinity]], \
+         Length[Cases[g, _Sphere, Infinity]]}"
+      )
+      .unwrap(),
+      "{Graphics3D, 2, 3}"
+    );
+  }
+
   // The picture options come sorted by name, completed by wolframscript's
   // defaults; `PlotStyle` and `BaseStyle` merge into one sorted style list.
   #[test]

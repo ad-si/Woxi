@@ -63,23 +63,16 @@ fn parse_options(opts: &[Expr]) -> (PlotOptions, PlotRangeOverrides) {
         &mut plot_opts,
         &mut overrides,
       );
-      // In ParametricPlot both coordinates are dependent values, so a
-      // scalar-pair `PlotRange -> {min, max}` fixes *both* axes (Plot's
-      // parser maps it to y only, which fits plots of one dependent
-      // variable but would leave the x range jumping between animation
-      // frames here).
-      // A bare `PlotRange -> r` is likewise the square `{{-r, r}, {-r, r}}`.
+      // A scalar-pair `PlotRange -> {min, max}` is the *y* range only, as
+      // in `Plot` and `Graphics`: the x range still follows the curve.
+      // A bare `PlotRange -> r` is the square `{{-r, r}, {-r, r}}`.
       if name == "PlotRange" && overrides.x.is_none() {
-        let scalar_pair = matches!(replacement, Expr::List(items)
-          if items.len() == 2
-            && !matches!(&items[0], Expr::List(_))
-            && !matches!(&items[1], Expr::List(_)));
         let scalar = try_eval_to_f64(
           &evaluate_expr_to_expr(replacement)
             .unwrap_or_else(|_| replacement.clone()),
         )
         .is_some_and(|r| r > 0.0);
-        if scalar_pair || scalar {
+        if scalar {
           overrides.x = overrides.y;
         }
       }
