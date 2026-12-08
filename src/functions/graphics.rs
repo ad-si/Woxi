@@ -79604,7 +79604,7 @@ mod manipulate_dynamic_control_list_tests {
        Graphics[Point[pts], PlotRange -> 9]], \
        {{pts, {{1, 1}, {2, 2}}}, {0, 0}, {9, 9}, None}]",
     );
-    assert!(single.locator_point_parts.is_empty());
+    assert_eq!(single.locator_point_parts, Vec::<(String, String)>::new());
   }
 
   /// The whole control-spec list wrapped in `Dynamic[…]` (the
