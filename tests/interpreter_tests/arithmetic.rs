@@ -16587,6 +16587,14 @@ mod exact_base_bigfloat_exponent {
     }
 
     #[test]
+    fn bilateral_sum_is_not_the_sum_from_one() {
+      assert_eq!(
+        interpret("Sum[2^k 3^(m - k), {k, -Infinity, Infinity}]").unwrap(),
+        "Sum[2^k*3^(-k + m), {k, -Infinity, Infinity}]"
+      );
+    }
+
+    #[test]
     fn several_geometric_factors_combine() {
       assert_eq!(
         interpret("Sum[2^n x^n, {n, 0, Infinity}]").unwrap(),

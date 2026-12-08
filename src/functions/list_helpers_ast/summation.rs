@@ -2644,13 +2644,19 @@ fn sum_ast_unevaluated_body(args: &[Expr]) -> Result<Expr, InterpreterError> {
         && let Expr::Identifier(s) = &items[2]
         && s == "Infinity"
       {
-        let min_val = expr_to_i128(&items[1]).unwrap_or(1);
-        if let Some(result) = try_infinite_sum(body, &var_name, min_val)? {
+        // The closed forms below are for an integer lower bound; a symbolic
+        // or infinite one (a bilateral sum from -Infinity) is not the sum
+        // from 1.
+        let min_int = expr_to_i128(&items[1]);
+        if let Some(min_val) = min_int
+          && let Some(result) = try_infinite_sum(body, &var_name, min_val)?
+        {
           return Ok(result);
         }
         // The held body may use user-defined functions of the index, e.g.
         // c[2, n] with c[2, n_] := 1/n!; retry on its evaluated form.
-        if let Ok(evaluated) = crate::evaluator::evaluate_expr_to_expr(body)
+        if let Some(min_val) = min_int
+          && let Ok(evaluated) = crate::evaluator::evaluate_expr_to_expr(body)
           && crate::syntax::expr_to_string(&evaluated)
             != crate::syntax::expr_to_string(body)
           && let Some(result) =
