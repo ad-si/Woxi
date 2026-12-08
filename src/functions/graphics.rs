@@ -505,7 +505,14 @@ struct ArrowHead {
   /// `{g, rpos}` as the custom head: the shaft stops `rpos` head lengths
   /// short of the head's point. 0 when not given.
   shaft_stop: f64,
+  /// The size was `Automatic` (or `-Automatic`): the default head's size,
+  /// which a bent or short path caps like an arrow without `Arrowheads`.
+  automatic: bool,
 }
+
+/// The length of Wolfram's automatic arrowhead as a fraction of the plot
+/// width (see the default head in the arrow renderer).
+const AUTOMATIC_ARROWHEAD_SIZE: f64 = 0.04;
 
 /// Wolfram's default arrowhead, tip at the origin pointing along +x, in
 /// head lengths: `(along, side)` with `side` to the right of the
@@ -826,8 +833,12 @@ pub(crate) fn named_arrowhead_size(name: &str) -> Option<f64> {
 /// negative size points the head back down the arrow). `-Medium` reaches
 /// here as `Times[-1, Medium]`.
 /// The second component tells a named (absolute) size from a fraction.
+/// `Automatic` is the default head's size.
 fn arrowhead_size(expr: &Expr) -> Option<(f64, bool)> {
   if let Expr::Identifier(s) = expr {
+    if s == "Automatic" {
+      return Some((AUTOMATIC_ARROWHEAD_SIZE, false));
+    }
     return named_arrowhead_size(s).map(|v| (v, true));
   }
   if let Expr::FunctionCall { name, args } = expr
@@ -840,8 +851,24 @@ fn arrowhead_size(expr: &Expr) -> Option<(f64, bool)> {
   expr_to_f64(expr).map(|v| (v, false))
 }
 
+/// Whether an arrowhead size is `Automatic`, possibly negated.
+fn is_automatic_arrowhead_size(expr: &Expr) -> bool {
+  match expr {
+    Expr::Identifier(s) => s == "Automatic",
+    Expr::FunctionCall { name, args }
+      if name == "Times"
+        && args.len() == 2
+        && matches!(&args[0], Expr::Integer(-1)) =>
+    {
+      is_automatic_arrowhead_size(&args[1])
+    }
+    _ => false,
+  }
+}
+
 /// Parse one entry of an `Arrowheads` list: a bare size, `{size, pos}`, or
-/// `{size, pos, graphic}`. `default_position` applies to a bare size.
+/// `{size, pos, graphic}`. `default_position` applies to a bare size and to
+/// an `Automatic` position.
 fn parse_arrowhead(spec: &Expr, default_position: f64) -> Option<ArrowHead> {
   match spec {
     Expr::List(items) if !items.is_empty() => {
@@ -862,6 +889,7 @@ fn parse_arrowhead(spec: &Expr, default_position: f64) -> Option<ArrowHead> {
           .unwrap_or(default_position),
         graphic,
         shaft_stop,
+        automatic: is_automatic_arrowhead_size(&items[0]),
       })
     }
     other => Some(ArrowHead {
@@ -870,6 +898,7 @@ fn parse_arrowhead(spec: &Expr, default_position: f64) -> Option<ArrowHead> {
       position: default_position,
       graphic: None,
       shaft_stop: 0.0,
+      automatic: is_automatic_arrowhead_size(other),
     }),
   }
 }
@@ -20238,7 +20267,9 @@ fn render_primitive_smoothing_as_given(
       // hundreds of arrows barely longer than their heads, and Wolfram
       // lets the head take up nearly all of each one.
       let head_px = |h: &ArrowHead| {
-        if h.absolute {
+        if h.automatic {
+          default_head
+        } else if h.absolute {
           h.size.abs()
         } else {
           h.size.abs() * head_width
