@@ -35539,9 +35539,12 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`count$$ = 3, $CellContext`offset$$ 
       }
     }
 
-    // `controls[[2]]` must still resolve to `v2`'s own current value (4),
-    // not fail with `Part::partw` on a collapsed `{}`.
-    assert_eq!(state.text_output.as_deref(), Some("4"));
+    // `controls[[2]]` must still resolve to `v2`'s own menu, showing its
+    // current value (4), not fail with `Part::partw` on a collapsed `{}`.
+    assert_eq!(state.text_output, None);
+    let svg = state.current_svg().expect("the menu draws as a plate");
+    assert!(svg.contains(">4</text>"), "{svg}");
+    assert!(!svg.contains("PopupMenu"), "{svg}");
   }
 
   /// As part of a scheduled QA routine, Woxi Studio was tested against a

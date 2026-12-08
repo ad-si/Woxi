@@ -6094,6 +6094,25 @@ fn is_blank_string(expr: &Expr) -> bool {
 /// drawn rather than written out as source.
 const LAYOUT_HEADS: &[&str] = &["Grid", "Column", "Row", "Labeled"];
 
+/// Whether `expr` is a `PopupMenu[x, items, …]` menu — its current value
+/// `x` either given outright or as `Dynamic[var]` — possibly inside
+/// `Style[…]`/`Text[…]` wrappers, which style its label but leave it a menu.
+fn is_popup_menu_item(expr: &Expr) -> bool {
+  match expr {
+    Expr::FunctionCall { name, args } if name == "PopupMenu" => {
+      args.len() >= 2
+        && (matches!(&args[1], Expr::List(_))
+          || matches!(&args[0], Expr::FunctionCall { name: d, .. } if d == "Dynamic"))
+    }
+    Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "Style" | "Text") && !args.is_empty() =>
+    {
+      is_popup_menu_item(&args[0])
+    }
+    _ => false,
+  }
+}
+
 /// True if `expr` is a picture, or a layout or display wrapper — `Grid`,
 /// `Column`, `Row`, `Labeled`, `Pane`, `LocatorPane`, `Dynamic` — that has
 /// one somewhere inside. Only then does composing it through
@@ -6153,13 +6172,10 @@ pub(crate) fn lays_out_a_graphic(expr: &Expr) -> bool {
   {
     return true;
   }
-  // A bare `PopupMenu[Dynamic[var], items, …]` drawn inside a layout shows
-  // the item `var` holds (see `popup_menu_cell_svg`), so it is a picture.
-  if matches!(expr, Expr::FunctionCall { name, args }
-    if name == "PopupMenu"
-      && args.len() >= 2
-      && matches!(&args[0], Expr::FunctionCall { name: d, .. } if d == "Dynamic"))
-  {
+  // A bare `PopupMenu[x, items, …]` (or `PopupMenu[Dynamic[var], …]`)
+  // drawn inside a layout shows the item it holds (see
+  // `popup_menu_cell_svg`), so it is a picture.
+  if is_popup_menu_item(expr) {
     return true;
   }
   // A bare `LineLegend[…]` is a picture too — a Demonstration placing a
@@ -8966,13 +8982,21 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
     Expr::FunctionCall { name, args } if name == "Item" && !args.is_empty() => {
       expr_to_svg(&args[0])
     }
-    // A `PopupMenu[Dynamic[var], items, …]` shows the item `var` holds, as
-    // a menu plate, rather than its source text.
-    Expr::FunctionCall { name, args }
-      if name == "PopupMenu"
-        && args.len() >= 2
-        && matches!(&args[0], Expr::FunctionCall { name: d, .. } if d == "Dynamic") =>
-    {
+    // A `PopupMenu[x, items, …]` (`x` a value or `Dynamic[var]`) shows the
+    // item it holds, as a menu plate, rather than its source text. Styling
+    // around it (`Style[…, 14]`, `Text[…]`, as a styled `Column` pushes
+    // onto each of its items) does not turn the menu into text.
+    _ if is_popup_menu_item(expr) => {
+      let mut inner = expr;
+      while let Expr::FunctionCall { name, args } = inner
+        && matches!(name.as_str(), "Style" | "Text")
+        && !args.is_empty()
+      {
+        inner = &args[0];
+      }
+      let Expr::FunctionCall { args, .. } = inner else {
+        unreachable!("guarded by is_popup_menu_item")
+      };
       crate::functions::graphics::popup_menu_cell_svg(args)
     }
     // `Tooltip[picture, tip]` displays the picture; the tip only appears

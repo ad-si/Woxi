@@ -14891,6 +14891,44 @@ mod repeated_option_tests {
 }
 
 #[cfg(test)]
+mod styled_body_popup_tests {
+  use super::*;
+
+  /// A quiz whose answer pick list sits inside a `Style`d `Text[Column[…]]`
+  /// of the body, the answer variable starting at a sentinel `0` that is
+  /// none of the choices. Self-authored construct equivalent of a randomly
+  /// sampled Demonstration — not its code.
+  ///
+  /// Regression: the promoted popup's place in the body printed the raw
+  /// sentinel `0` (and, as a static menu, its `PopupMenu[…]` source) rather
+  /// than a menu plate that stays blank until a choice is picked.
+  #[test]
+  fn styled_body_popup_draws_a_blank_plate_until_picked() {
+    let code = r#"Manipulate[
+      Module[{target = 3 k, picks},
+        picks = Range[target - 2, target + 2];
+        Style[Row[{Text[Column[{"pick one", PopupMenu[Dynamic[guess], picks],
+          If[guess === target, "yes", If[guess == 0, "", "no"]]}]]}], 14]],
+      {{k, 4}, {4, 5}},
+      {guess, 0, ControlType -> None}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let state = ManipulateState::from_expr(&expr).expect("should build");
+    assert_eq!(state.error, None);
+    let svg = state.current_svg().expect("the body draws a picture");
+    assert!(!svg.contains("PopupMenu"), "menu printed as source: {svg}");
+    assert!(!svg.contains(">0</text>"), "sentinel printed: {svg}");
+    assert!(svg.contains("<rect"), "menu plate drawn: {svg}");
+    match state.controls.iter().find(|c| c.name() == "guess") {
+      Some(ControlState::Discrete { value_labels, .. }) => assert_eq!(
+        value_labels,
+        &["10", "11", "12", "13", "14"].map(String::from).to_vec()
+      ),
+      other => panic!("expected the promoted popup, got {other:?}"),
+    }
+  }
+}
+
+#[cfg(test)]
 mod grid_button_pad_tests {
   use super::*;
 
