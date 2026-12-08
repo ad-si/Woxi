@@ -58036,6 +58036,10 @@ pub enum ManipulateControl {
     /// `(r, g, b)` triple in `0.0..=1.0` (e.g. a red "-" and a green "+"
     /// stepper pair). `None` keeps the default button look.
     background: Option<(f64, f64, f64)>,
+    /// The SVG of a caption that is a picture (`Button[Graphics[{Arrow[…]}],
+    /// …]`, a curved-arrow "rotate" icon), drawn on the button face in
+    /// place of text; `label` is then empty. `None` for a text caption.
+    label_svg: Option<String>,
   },
   /// A static heading row between controls: a bare string or `Style[…]`
   /// Manipulate argument (Wolfram's `ThisIsNotAControl` annotations, e.g.
@@ -60397,6 +60401,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
           label_runs,
           action,
           enabled,
+          label_svg: button_label_svg(&args[0]),
           label_code,
           joins_previous,
           background,
@@ -60455,6 +60460,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
                     label_code: dynamic_button_label_code(pattern),
                     joins_previous,
                     background: None,
+                    label_svg: button_label_svg(pattern),
                   },
                   vec![idx + 1],
                 ));
@@ -60505,6 +60511,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
               // A `ButtonBar` is one line of buttons.
               joins_previous: any,
               background: extract_button_background(&args[1..]),
+              label_svg: button_label_svg(pattern),
             });
             any = true;
           }
@@ -72825,6 +72832,7 @@ fn parse_manipulate_control(
           .or_else(|| computed_button_label_code(&built_args[0])),
         joins_previous: false,
         background: extract_button_background(&built_args[2..]),
+        label_svg: button_label_svg(&built_args[0]),
       },
     });
   }
@@ -73688,6 +73696,18 @@ fn without_matrix_forms(expr: &Expr) -> Expr {
       without_matrix_forms(&args[0])
     }
     other => crate::syntax::map_children(other, &without_matrix_forms),
+  }
+}
+
+/// The picture drawn on a `Button` whose caption is a graphic or image
+/// (`Button[Graphics[{Arrowheads[Medium], Arrow[…]}], action]`), which the
+/// FrontEnd shows on the button face — the same rule as a bare picture
+/// choice of a setter. A text caption gives `None`.
+fn button_label_svg(label: &Expr) -> Option<String> {
+  if is_picture_choice(label) {
+    discrete_choice_label_svg(label)
+  } else {
+    None
   }
 }
 
@@ -75054,6 +75074,7 @@ pub fn manipulate_spec_to_json(spec: &ManipulateSpec) -> String {
         label_code: _,
         joins_previous: _,
         background,
+        label_svg: _,
       } => {
         let background_json = match background {
           Some((r, g, b)) => format!(
@@ -82780,6 +82801,44 @@ mod manipulate_button_enabled_tests {
       json.contains(r#""background":"rgb(128,128,255)""#),
       "{json}"
     );
+  }
+
+  /// A `Button` whose caption is a picture (a curved-arrow "rotate" icon)
+  /// keeps that picture as the button's SVG — also in a `ButtonBar` —
+  /// while a text caption gets none. Regression: a graphic caption was
+  /// flattened to the empty string, so the button showed up blank.
+  #[test]
+  fn button_picture_caption_keeps_its_svg() {
+    let expr = crate::parse_to_expr(
+      "Manipulate[x, \
+       Button[Graphics[{Arrowheads[Small], \
+         Arrow[Table[{Cos[t], Sin[t]}, {t, 0, 3, 0.5}]]}, \
+         ImageSize -> {20, 20}], x++], \
+       Button[\"reset\", x = 0], \
+       ButtonBar[{Graphics[Disk[], ImageSize -> 10] :> (x = 5), \
+         \"one\" :> (x = 1)}], \
+       {x, 0, 10, 1}]",
+    )
+    .expect("parse");
+    let spec = extract_manipulate_spec(&expr).expect("extract spec");
+    let buttons: Vec<(String, Option<String>)> = spec
+      .controls
+      .iter()
+      .filter_map(|c| match c {
+        ManipulateControl::Button {
+          label, label_svg, ..
+        } => Some((label.clone(), label_svg.clone())),
+        _ => None,
+      })
+      .collect();
+    assert_eq!(buttons.len(), 4, "{buttons:?}");
+    let arrow = buttons[0].1.as_deref().expect("an arrow icon");
+    assert!(arrow.starts_with("<svg"), "{arrow}");
+    assert!(arrow.contains("width=\"20\""), "{arrow}");
+    assert_eq!(buttons[1], ("reset".to_string(), None));
+    let disk = buttons[2].1.as_deref().expect("a disk icon");
+    assert!(disk.starts_with("<svg"), "{disk}");
+    assert_eq!(buttons[3], ("one".to_string(), None));
   }
 
   /// Buttons written side by side in one `Row[{…}]` argument share one line

@@ -290,6 +290,9 @@ pub enum ControlState {
     /// The face color of a `Background -> color` option (`(r, g, b)` in
     /// `0.0..=1.0`); `None` draws the default button.
     background: Option<(f64, f64, f64)>,
+    /// The picture of a graphic caption (`Button[Graphics[…], …]`), drawn
+    /// on the button face in place of the (then empty) text label.
+    label_svg: Option<svg::Handle>,
   },
   /// A static heading row between controls (a string or `Style[…]`
   /// Manipulate argument). Binds no variable.
@@ -5043,12 +5046,14 @@ fn controls_from_spec(spec: &ManipulateSpec) -> Vec<ControlState> {
         label_code: _,
         joins_previous,
         background,
+        label_svg,
       } => ControlState::Button {
         label: label.clone(),
         label_runs: label_runs.clone(),
         action: action.clone(),
         joins_previous: *joins_previous,
         background: *background,
+        label_svg: label_svg.as_deref().map(text_svg_handle),
       },
       ManipulateControl::Heading {
         label,
