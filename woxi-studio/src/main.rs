@@ -19732,7 +19732,9 @@ p \\[LessEqual] \\!\\(\\*SubscriptBox[\\(p\\), \\(0\\)]\\)\"}]}, \
     );
 
     // Both controls come out of the `Row[…]` they are wrapped in: the
-    // grid-lines checkbox and the random-seed slider.
+    // grid-lines checkbox and the random-seed slider. The vertices, a
+    // `DynamicModule` local dragged through the `LocatorPane`, become a
+    // Locator snapping to the pane's integer grid.
     match &state.controls[..] {
       [
         manipulate::ControlState::Discrete { label, values, .. },
@@ -19743,13 +19745,21 @@ p \\[LessEqual] \\!\\(\\*SubscriptBox[\\(p\\), \\(0\\)]\\)\"}]}, \
           current,
           ..
         },
+        manipulate::ControlState::Locator {
+          name, points, step, ..
+        },
       ] => {
         assert_eq!(label, "show grid lines");
         assert_eq!(values, &["False".to_string(), "True".to_string()]);
         assert_eq!(seed_label, "random seed");
         assert_eq!((*current, *min, *max), (1.0, 1.0, 100000.0));
+        assert_eq!(name, "nn");
+        assert_eq!(points.len(), 3);
+        assert_eq!(*step, Some((1.0, 1.0)));
       }
-      other => panic!("expected a checkbox and a slider, got {other:?}"),
+      other => {
+        panic!("expected a checkbox, a slider and a Locator, got {other:?}")
+      }
     }
 
     // Turning the grid lines on and reseeding both re-render.
