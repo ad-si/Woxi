@@ -2119,6 +2119,52 @@ pub fn dispatch_math_functions(
     "RandomComplex" => {
       return Some(crate::functions::math_ast::random_complex_ast(args));
     }
+    // A count past the machine integers reaches the RandomReal that draws
+    // the values, which refuses it; the call stays as it is.
+    "RandomColor" | "RandomDate" | "RandomTime"
+      if matches!(args.last(), Some(Expr::Integer(n)) if i64::try_from(*n).is_err())
+        || matches!(args.last(), Some(Expr::BigInteger(_))) =>
+    {
+      let range = match name {
+        "RandomColor" => {
+          Some(Expr::List(vec![Expr::Integer(0), Expr::Integer(1)].into()))
+        }
+        "RandomTime" => Some(Expr::List(
+          vec![Expr::Integer(0), Expr::Integer(86400)].into(),
+        )),
+        // This year, in absolute seconds.
+        _ => crate::functions::datetime_ast::date_list_ast(&[])
+          .ok()
+          .and_then(|d| match &d {
+            Expr::List(f) => f.first().and_then(expr_to_i128),
+            _ => None,
+          })
+          .and_then(|year| {
+            let start = |y: i128| {
+              evaluate_expr_to_expr(&Expr::FunctionCall {
+                name: "AbsoluteTime".into(),
+                args: vec![Expr::List(vec![Expr::Integer(y)].into())].into(),
+              })
+              .ok()
+            };
+            Some(Expr::List(vec![start(year)?, start(year + 1)?].into()))
+          }),
+      };
+      if let (Some(range), Some(count)) = (range, args.last()) {
+        let random_real = Expr::FunctionCall {
+          name: "RandomReal".into(),
+          args: vec![range, count.clone()].into(),
+        };
+        crate::emit_message(&format!(
+          "RandomReal::array: The array dimensions {} given in position 2 \
+           of {} should be a list of non-negative machine-sized integers \
+           giving the dimensions for the result.",
+          crate::syntax::expr_to_string(count),
+          crate::syntax::expr_to_string(&random_real)
+        ));
+      }
+      return Some(Ok(unevaluated(name, args)));
+    }
     "RandomColor" if args.len() <= 2 => {
       return Some(crate::functions::math_ast::random_color_ast(args));
     }
@@ -5331,19 +5377,22 @@ pub fn dispatch_math_functions(
       if let (Some(k), Some(n)) =
         (expr_to_i128(&args[0]), expr_to_i128(&args[1]))
       {
-        if n == 0 {
-          return Some(Ok(Expr::Integer(1)));
+        if k < 0 {
+          crate::emit_message(&format!(
+            "SquaresR::pint: The value {k} for argument 1 must be a \
+             non-negative integer."
+          ));
+          return Some(Ok(unevaluated(name, args)));
         }
-        if n < 0 {
-          return Some(Ok(Expr::Integer(0)));
+        // Past the machine integers wolframscript's own recursion breaks
+        // down; the call stays as it is.
+        if i64::try_from(k).is_err() || i64::try_from(n).is_err() {
+          return Some(Ok(unevaluated(name, args)));
         }
-        let n = n as i64;
-        let k = k as usize;
-        // Brute-force count: enumerate all integer tuples with sum of squares = n
-        // Each component ranges from -isqrt(n) to isqrt(n)
-        let max_val = (n as f64).sqrt() as i64;
-        let count = count_squares_r(k, n, max_val, 0);
-        return Some(Ok(Expr::Integer(count as i128)));
+        return Some(
+          squares_r(k as u64, n)
+            .map(crate::functions::math_ast::bigint_to_expr),
+        );
       }
     }
     // AddSides[rel, expr] — add expr to both sides of a relation
@@ -5785,6 +5834,9 @@ fn qgamma_ast(z_expr: &Expr, q_expr: &Expr) -> Result<Expr, InterpreterError> {
   let Some(n) = expr_to_i128(z_expr) else {
     return unevaluated();
   };
+  if i64::try_from(n).is_err() {
+    return unevaluated();
+  }
   if n <= 0 {
     // Poles at the non-positive integers.
     return Ok(id_expr("ComplexInfinity"));
@@ -6003,7 +6055,8 @@ fn qfactorial_ast(
   q_expr: &Expr,
 ) -> Result<Expr, InterpreterError> {
   let n = match crate::functions::math_ast::expr_to_i128(n_expr) {
-    Some(n) if n >= 0 => n as usize,
+    // Past the machine integers it stays as it is.
+    Some(n) if (0..=i64::MAX as i128).contains(&n) => n as usize,
     _ => {
       return Ok(call("QFactorial", vec![n_expr.clone(), q_expr.clone()]));
     }
@@ -6022,6 +6075,15 @@ fn qfactorial_ast(
   {
     return Ok(call("QFactorial", vec![n_expr.clone(), q_expr.clone()]));
   }
+
+  // n factors, the k-th of about k log2 |q| bits for an exact q.
+  let q_bits = crate::functions::math_ast::expr_to_f64(q_expr)
+    .map_or(1.0, |q| q.abs().log2().abs().max(1.0));
+  crate::evaluator::reserve_memory(
+    ((n as f64).powi(2) * q_bits / 16.0
+      + (n as f64) * std::mem::size_of::<Expr>() as f64)
+      .min(1e30) as u128,
+  )?;
 
   // Compute product of [k]_q for k = 1 to n
   let mut factors = Vec::new();
@@ -8571,26 +8633,86 @@ fn pow_mod(mut base: u64, mut exp: u64, modulus: u64) -> u64 {
 
 /// Kronecker symbol — generalization of Jacobi symbol to all integers
 /// Count representations of n as sum of k squares (brute force recursion)
-fn count_squares_r(
-  k: usize,
-  remaining: i64,
-  max_val: i64,
-  depth: usize,
-) -> i64 {
-  if depth == k {
-    return i64::from(remaining == 0);
+/// r_k(n), the number of ways to write n as a sum of k squares of integers
+/// (signs and order counted). The sums of two, four and eight squares
+/// have divisor formulas; any other k raises the theta series
+/// 1 + 2 Σ q^(j²) to the k-th power, truncated past q^n. wolframscript
+/// counts the empty sum of no squares as 0 even for n = 0.
+fn squares_r(k: u64, n: i128) -> Result<num_bigint::BigInt, InterpreterError> {
+  use num_bigint::BigInt;
+  if n < 0 || k == 0 {
+    return Ok(BigInt::from(0));
   }
-  let mut count = 0i64;
-  let limit = (remaining as f64).sqrt() as i64;
-  let limit = limit.min(max_val);
-  for v in -limit..=limit {
-    let sq = v * v;
-    if sq > remaining {
-      continue;
+  if n == 0 {
+    return Ok(BigInt::from(1));
+  }
+  let divisors = || (1..=n).filter(move |d| n % d == 0);
+  match k {
+    // 4 (d1(n) - d3(n)), with di the divisors ≡ i mod 4
+    2 => {
+      let s: i128 = divisors()
+        .map(|d| match d % 4 {
+          1 => 1,
+          3 => -1,
+          _ => 0,
+        })
+        .sum();
+      return Ok(BigInt::from(4 * s));
     }
-    count += count_squares_r(k, remaining - sq, max_val, depth + 1);
+    // 8 Σ d over the divisors not divisible by 4
+    4 => {
+      let s: BigInt = divisors().filter(|d| d % 4 != 0).map(BigInt::from).sum();
+      return Ok(s * 8);
+    }
+    // 16 Σ (-1)^(n+d) d³
+    8 => {
+      let s: BigInt = divisors()
+        .map(|d| {
+          let cube = BigInt::from(d).pow(3);
+          if (n + d) % 2 == 0 { cube } else { -cube }
+        })
+        .sum();
+      return Ok(s * 16);
+    }
+    _ => {}
   }
-  count
+  let n = usize::try_from(n).unwrap_or(usize::MAX);
+  crate::evaluator::reserve_memory(
+    (n as u128 + 1) * 3 * std::mem::size_of::<BigInt>() as u128,
+  )?;
+  // Truncated product of two series in q, keeping the powers 0 … n.
+  let multiply = |a: &[BigInt], b: &[BigInt]| -> Vec<BigInt> {
+    let mut out = vec![BigInt::from(0); n + 1];
+    for (i, x) in a.iter().enumerate().filter(|(_, x)| *x != &BigInt::from(0)) {
+      for (j, y) in b.iter().enumerate().take(n + 1 - i) {
+        out[i + j] += x * y;
+      }
+    }
+    out
+  };
+  let mut theta = vec![BigInt::from(0); n + 1];
+  theta[0] = BigInt::from(1);
+  let mut j = 1usize;
+  while j * j <= n {
+    theta[j * j] = BigInt::from(2);
+    j += 1;
+  }
+  // Binary powering: about log2(k) products of truncated series.
+  let mut result = vec![BigInt::from(0); n + 1];
+  result[0] = BigInt::from(1);
+  let mut base = theta;
+  let mut e = k;
+  while e > 0 {
+    crate::evaluator::check_limits()?;
+    if e & 1 == 1 {
+      result = multiply(&result, &base);
+    }
+    e >>= 1;
+    if e > 0 {
+      base = multiply(&base, &base);
+    }
+  }
+  Ok(result.swap_remove(n))
 }
 
 /// Apply an operation to both sides of a comparison/equation.

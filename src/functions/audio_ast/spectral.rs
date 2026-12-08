@@ -73,11 +73,41 @@ fn default_partition(n: usize) -> (usize, usize) {
 
 /// Parse optional partition arguments `…, n, d, …` following the data
 /// argument: integers or time Quantities (seconds × sample rate).
+///
+/// A numeric partition size must be a whole number no longer than the
+/// data: anything else is reported under `name` and gives `None`.
 fn partition_args(
+  name: &str,
   args: &[Expr],
   rate: f64,
   n: usize,
 ) -> Option<(usize, usize)> {
+  let too_long = |size: &dyn std::fmt::Display| {
+    crate::emit_message(&format!(
+      "{name}::wlength2: The partition size {size} should be smaller than \
+       or equal to the length of the input data."
+    ));
+    None
+  };
+  match args.first() {
+    Some(Expr::Integer(v)) if *v > n as i128 => return too_long(v),
+    Some(Expr::BigInteger(v)) if v.sign() == num_bigint::Sign::Plus => {
+      return too_long(v);
+    }
+    Some(Expr::Real(f)) if *f > 0.0 && f.fract() != 0.0 => {
+      crate::emit_message(&format!(
+        "{name}::wsize2: Expecting a positive integer or a Quantity object \
+         representing samples instead of {}.",
+        crate::syntax::format_real(*f)
+      ));
+      return None;
+    }
+    Some(Expr::Real(f)) if *f > n as f64 => {
+      use num_traits::FromPrimitive;
+      return too_long(&num_bigint::BigInt::from_f64(*f)?);
+    }
+    _ => {}
+  }
   let to_samples = |e: &Expr| -> Option<usize> {
     if let Expr::Integer(v) = e {
       return (*v > 0).then_some(*v as usize);
@@ -149,7 +179,9 @@ pub fn short_time_fourier_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let Some((xs, rate, _)) = spectral_input(&args[0]) else {
     return Ok(unevaluated("ShortTimeFourier", args));
   };
-  let Some((m, o)) = partition_args(&args[1..], rate, xs.len()) else {
+  let Some((m, o)) =
+    partition_args("ShortTimeFourier", &args[1..], rate, xs.len())
+  else {
     return Ok(unevaluated("ShortTimeFourier", args));
   };
   // Frames are FFT'd at the window size (rounded up to a power of two).
@@ -385,7 +417,8 @@ pub fn spectrogram_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let Some((xs, rate, is_audio)) = spectral_input(&args[0]) else {
     return Ok(unevaluated("Spectrogram", args));
   };
-  let Some((m, o)) = partition_args(&args[1..], rate, xs.len()) else {
+  let Some((m, o)) = partition_args("Spectrogram", &args[1..], rate, xs.len())
+  else {
     return Ok(unevaluated("Spectrogram", args));
   };
   let frames = frames_of(&xs, m, o);
@@ -438,7 +471,8 @@ pub fn cepstrogram_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let Some((xs, rate, is_audio)) = spectral_input(&args[0]) else {
     return Ok(unevaluated("Cepstrogram", args));
   };
-  let Some((m, o)) = partition_args(&args[1..], rate, xs.len()) else {
+  let Some((m, o)) = partition_args("Cepstrogram", &args[1..], rate, xs.len())
+  else {
     return Ok(unevaluated("Cepstrogram", args));
   };
   let frames = frames_of(&xs, m, o);

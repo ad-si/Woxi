@@ -3900,8 +3900,11 @@ pub fn cumulant_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     return symbolic();
   }
+  // A Real order past the machine integers stays as it is, silently.
   let r = match expr_to_num(&args[1]) {
-    Some(r) if r >= 0.0 && r.fract() == 0.0 => r as usize,
+    Some(r) if r >= 0.0 && r.fract() == 0.0 && r < i64::MAX as f64 => {
+      r as usize
+    }
     _ => return symbolic(),
   };
   if r == 0 {
@@ -4928,6 +4931,10 @@ pub fn factorial_moment_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if *rr == 0 {
         return Ok(Expr::Integer(1));
       }
+      // One factor per step, as wolframscript builds the product too.
+      crate::evaluator::reserve_memory(
+        rr.unsigned_abs() * std::mem::size_of::<Expr>() as u128,
+      )?;
       let factors: Vec<Expr> = (0..*rr)
         .map(|k| {
           if k == 0 {

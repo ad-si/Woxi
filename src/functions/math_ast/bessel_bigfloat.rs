@@ -42,7 +42,9 @@ fn with_guard<T>(
   mut eval: impl FnMut(usize) -> (T, i32),
 ) -> T {
   let cap = 16 * bits + 8192;
-  let mut guard = 32 + expected_loss.max(0.0).ceil() as usize;
+  // The guard never grows past the cap anyway; an anticipated loss beyond
+  // it (an order like 10^20) starts there instead of overflowing.
+  let mut guard = 32 + expected_loss.max(0.0).ceil().min(cap as f64) as usize;
   loop {
     let (value, lost) = eval(bits + guard);
     let lost = lost.max(0) as usize;
@@ -99,7 +101,7 @@ pub(crate) fn bessel_bigfloat(
   // is below the precision and the order is small next to the argument.
   let asymptotic = xf > 0.35 * (bits as f64 + 20.0) && xf > 1.5 * nuf * nuf;
   if asymptotic {
-    let w = bits + 64 + (xf.log2().max(0.0) as usize);
+    let w = bits + 64 + bf_exp(x).max(0) as usize;
     return Some(
       hankel_asymptotic(kind, nu, x, w, rm, cc).add(&zero, bits, rm),
     );
@@ -502,7 +504,7 @@ pub(crate) fn struve_bigfloat(
   let nuf = crate::functions::math_ast::bigfloat_to_f64_approx(nu)?;
   // The asymptotic sum's smallest term is about e^(−x).
   if xf > 0.7 * (bits as f64 + 20.0) && xf > 1.5 * nuf * nuf {
-    let w = bits + 64 + (xf.log2().max(0.0) as usize);
+    let w = bits + 64 + bf_exp(x).max(0) as usize;
     let half = crate::functions::math_ast::numerical::bigfloat_from_f64(0.5, w);
     let pi = cc.pi(w, rm);
     let half_x = x.div(&BigFloat::from_i32(2, w), w, rm);

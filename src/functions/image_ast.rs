@@ -7500,7 +7500,7 @@ pub fn median_filter_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 fn median_filter_body(args: &[Expr]) -> Expr {
   let r = crate::functions::math_ast::try_eval_to_f64(&args[1])
     .filter(|v| *v >= 0.0)
-    .map(|v| v as usize);
+    .map(clamp_radius);
 
   // MedianFilter[Image, r] — apply 2D median filter per channel on the
   // pixel buffer; result preserves precision and image type.
@@ -7522,7 +7522,8 @@ fn median_filter_body(args: &[Expr]) -> Expr {
     let ch = *channels as usize;
     let mut new_data = vec![0.0; data.len()];
     for c_idx in 0..ch {
-      let mut window: Vec<f64> = Vec::with_capacity((2 * r + 1) * (2 * r + 1));
+      let side = (2 * r + 1).min(w.max(h));
+      let mut window: Vec<f64> = Vec::with_capacity(side * side);
       for y in 0..h {
         for x in 0..w {
           window.clear();
@@ -7952,9 +7953,17 @@ pub fn neighborhood_radius(
   };
   match range {
     NeighborhoodRange::Whole if magnitude.fract() != 0.0 => reject(),
-    NeighborhoodRange::Whole => Some(magnitude as usize),
-    NeighborhoodRange::RoundedUp => Some(magnitude.ceil() as usize),
+    NeighborhoodRange::Whole => Some(clamp_radius(magnitude)),
+    NeighborhoodRange::RoundedUp => Some(clamp_radius(magnitude.ceil())),
   }
+}
+
+/// A neighborhood radius as a window offset. Windows are clipped to the
+/// data, so every radius past any data size acts alike; capping it keeps
+/// `index + radius` from overflowing for a radius like `10^30`.
+pub(crate) fn clamp_radius(radius: f64) -> usize {
+  const MAX_RADIUS: f64 = (1u64 << 32) as f64;
+  radius.min(MAX_RADIUS) as usize
 }
 
 /// Shared engine for windowed aggregating filters (MeanFilter,
@@ -8578,6 +8587,28 @@ pub fn gaussian_filter_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   let (radius, sigma) = (axis.radius, axis.sigma);
 
+  // A half-width past the machine integers (`kernel_half_width` saturates)
+  // names a kernel wolframscript cannot size; one that fits but outgrows
+  // memory fails as it does there.
+  if radius >= i64::MAX as usize {
+    use crate::syntax::MessagePiece;
+    let call = unevaluated(
+      "GaussianFilter",
+      &[args[0].clone(), args[1].clone(), Expr::List(vec![].into())],
+    );
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      MessagePiece::Text("GaussianFilter::size: ".into()),
+      MessagePiece::Expr(&call),
+      MessagePiece::Text(
+        " corresponds to a kernel with dimensions that are not all \
+         machine-sized integers."
+          .into(),
+      ),
+    ]));
+    return Ok(unevaluated("GaussianFilter", args));
+  }
+  crate::evaluator::reserve_memory((2 * radius as u128 + 1) * 8)?;
+
   let kernel = gaussian_filter_kernel(radius, sigma);
 
   // Scalar volume: the separable kernel runs along each of the three axes.
@@ -8785,6 +8816,22 @@ fn gaussian_filter_kernel(radius: usize, sigma: f64) -> Vec<f64> {
 /// with itself, matching wolframscript byte-for-byte. With the integer
 /// form `GaussianMatrix[r]`, the standard deviation defaults to `r/2`.
 pub fn gaussian_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // The radius is the argument itself or the first part of {r, σ}.
+  let radius = match args.first() {
+    Some(Expr::List(spec)) if spec.len() == 2 => &spec[0],
+    Some(Expr::List(spec)) if spec.len() == 1 => &spec[0],
+    Some(r) => r,
+    None => return Ok(symbolic_gaussian_matrix(args)),
+  };
+  if let Some(result) =
+    crate::evaluator::dispatch::linear_algebra_functions::check_kernel_size(
+      "GaussianMatrix",
+      args,
+      radius,
+    )
+  {
+    return result;
+  }
   // GaussianMatrix[{{r1, r2}}] / GaussianMatrix[{{r1, r2}, σ}] /
   // GaussianMatrix[{{r1, r2}, {σ1, σ2}}]: a separate radius (and standard
   // deviation, by default half the radius) along the rows and the columns.

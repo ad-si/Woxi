@@ -12615,3 +12615,67 @@ do under their own lights. Woxi therefore writes the default lights
 lights only the other primitives. Whether WL's own symbolic output spells
 those lights out, writes `Lighting -> Automatic`, or keeps them elsewhere was
 not checked, since no wolframscript was available.
+
+## Edge-value arguments found by fuzzing (2026-12-08)
+
+An edge-value sweep over every builtin (arguments `-2`, `10^30`, `2^64`,
+`1.5*^300`) fixed the crashes, hangs and runaway allocations it found and
+matched wolframscript where it gives a meaningful answer. These differences
+were left open:
+
+- **wolframscript leaks its implementation**: where WL's own code runs into
+  the huge argument, Woxi keeps the call unevaluated (with the first
+  message where it is meaningful) rather than reproducing the cascade:
+  `BoxMatrix`, `CrossMatrix`, `DiamondMatrix[r, 10^30]` (`Join::heads`,
+  `SparseArray::adims`, `Set::span`), `SquaresR[2^64, 5]` (`Nest::intnm`,
+  `Part::partd`, …), `RandomPermutation[3, 2^64]` (`PermutationCycles`,
+  `Table::nliter` after the shared `Table::iterb`), `NorlundB[10^30, 2]`
+  (an internal `Sum` with `System`BernoulliDump`` variables),
+  `Cumulant[…, 10^30]` (`Table::iterb` and more), nested
+  `Table[…, {i, 2}, {j, 10^30}]` (one `iterb` per outer value), and
+  `BellB[10^30]` (does not terminate in WL; Woxi stops after the
+  `StirlingS2::intnm` messages).
+- **Machine-precision noise in WL**:
+  - `CatalanNumber[m]` for an integer-valued real `m` past `2^20` is
+    computed from machine numbers in WL (`CatalanNumber[1.*^15]` is
+    ``6.00…`15.95*^602059991327942``, three decades off). Woxi sums
+    Stirling's series at 256 bits (``4.3838182614515764…*^602059991327939``,
+    which mpmath confirms). Past `1.*^16` WL overflows into `$RecursionLimit`;
+    Woxi gives `General::ovfl` and `Overflow[]`. Even `CatalanNumber[600.]`
+    differs after the 11th digit.
+  - `OwenT[{1, 2, 3}, 1.5*^300]` is a few ulps off in WL.
+  - `BesselJZero`/`BesselYZero[1.*^20, 2]` are `1.7112494780156163*^20` in
+    WL, which is not near a zero of the Bessel function (the McMahon
+    expansion gives `1.0000000000001506*^20`, as Woxi does).
+  - `DatePlus[{2020, 1, 1}, 10^30]` gives a date with a 28-digit float-noise
+    year in WL; Woxi keeps increments of `10^15` days and more unevaluated.
+- **`General::munfl`/`unfl`/`ovfl` messages of large machine arguments**:
+  `AiryAi[1000.]`, `Beta[0.5, 2, 1.*^7]` and `Beta[0.5, 2, 1.5*^300]` print
+  a `General::munfl` message in WL that Woxi does not; `AiryAi[1.5*^300]`
+  prints `General::unfl` twice and `SphericalBesselJ[1.*^20, 2]` prints
+  `General::ovfl` before `0.`.
+- **Airy functions past the machine range**: `AiryBi[1000.]` is the
+  arbitrary-precision ``5.4077118391845337…`15.95*^9154`` in WL and
+  `Infinity` in Woxi; `AiryBi[1.5*^300]` is `Overflow[]` with
+  `General::ovfl` (Woxi `Indeterminate`); `AiryAi[-1.*^100]` is
+  `-1.0193790712859821*^-26` in WL and `-5.640891495756343*^-26` in Woxi
+  (the phase `2/3 x^(3/2)` is `~10^150`, far past machine resolution).
+- **`SphericalHankelH1`/`H2[1.5*^300, 2]`** evaluate to a
+  2D-laid-out complex number in WL; Woxi keeps them unevaluated.
+- **`HarmonicNumber`/`AlternatingHarmonicNumber[n, ±10^30]`**: WL emits a
+  run of `ovfl`/`unfl` messages and returns `Underflow[]`/`Overflow[]`
+  terms; Woxi keeps the calls unevaluated.
+- **`ConstantArray[5, 10^30]`** is `5*SymbolicOnesArray[{10^30}]` in WL;
+  Woxi reports `ConstantArray::ilsmn` and keeps the call.
+- **`FrobeniusSolve[{a, b}, n, k]` with a limit** picks other solutions:
+  `FrobeniusSolve[{2, 3}, 20, 3]` is `{{10, 0}, {1, 6}, {4, 4}}` in WL and
+  `{{1, 6}, {4, 4}, {7, 2}}` (the lexicographically first) in Woxi. A
+  target past `2^127` with a limit stays unevaluated in Woxi.
+- **`FindClusters[data, k]` with `k` above the number of distinct
+  examples** may order the returned clusters differently.
+- **`JordanDecomposition[{{-10, 2}, {0, 4}}]`** scales the eigenvectors to
+  integers in WL (`{{1, 1}, {0, 7}}`) and to a unit last entry in Woxi
+  (`{{1, 1/7}, {0, 1}}`); `Eigenvalues[{{10^30, 1}, {1, 2}}]` writes the
+  smaller root as `c/(a + Sqrt[d])` in WL and `a - Sqrt[d]` in Woxi.
+- **`Beta[1, 2^64, 1/2]`** runs out of memory in WL; Woxi returns
+  `18446744073709551615!/Pochhammer[1/2, 18446744073709551616]`.

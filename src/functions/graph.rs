@@ -9735,6 +9735,17 @@ pub fn nearest_neighbor_graph_ast(
   };
   let k = match args.get(1) {
     None => 1usize,
+    // wolframscript asks its NearestFunction for k + 1 points (each point
+    // finds itself first), which must be a machine integer.
+    Some(Expr::Integer(k)) if *k >= 1 && i64::try_from(*k + 1).is_err() => {
+      crate::emit_message(&format!(
+        "NearestFunction::near3: {} is neither a non-negative integer nor a \
+         list of the form {{n, r}} with n a positive integer and r a \
+         non-negative search radius.",
+        *k + 1
+      ));
+      return Ok(unevaluated(args));
+    }
     Some(Expr::Integer(k)) if *k >= 1 => *k as usize,
     Some(_) => return Ok(unevaluated(args)),
   };

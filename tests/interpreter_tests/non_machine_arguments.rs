@@ -493,3 +493,410 @@ mod coefficient_arrays {
     );
   }
 }
+
+const NOMEM_MSG: &str = "General::nomem: The current computation was aborted \
+                         because there was insufficient memory available to \
+                         complete the computation.";
+const SYSEXC_MSG: &str = "Throw::sysexc: Uncaught SystemException returned \
+                          to top level. Can be caught with Catch[..., \
+                          _SystemException].";
+
+mod special_functions {
+  use super::*;
+
+  #[test]
+  fn zeta_and_polygamma_past_machine_integers() {
+    check("Zeta[-4]", "0", &[]);
+    check("Zeta[2^64, 2]", "-1 + Zeta[18446744073709551616]", &[]);
+    check("PolyGamma[3, 2^64]", "6*Zeta[4, 18446744073709551616]", &[]);
+    check(
+      "PolyGamma[2, 2^64]",
+      "PolyGamma[2, 18446744073709551616]",
+      &[],
+    );
+  }
+
+  #[test]
+  fn incomplete_gamma_with_a_large_integer_order() {
+    // Used to overflow an i128 factorial.
+    check(
+      "Gamma[40, 2]",
+      "150721094997340193585056440041284556426464722944/E^2",
+      &[],
+    );
+  }
+
+  #[test]
+  fn incomplete_beta_with_a_large_b() {
+    // The closed form's binomials used to overflow an i128.
+    check(
+      "Beta[1/2, 2, 200]",
+      "64277521770359611021678483693646504100888119751311713412051/\
+       2583956375168456363071475044484589464855702414002730879164612608",
+      &[],
+    );
+    check(
+      "Beta[2, 2^64, 1/2]",
+      "Beta[2, 18446744073709551616, 1/2]",
+      &[],
+    );
+    check(
+      "Beta[5, 2, 2.*^30]",
+      "Overflow[]",
+      &["General::ovfl: Overflow occurred in computation."],
+    );
+  }
+
+  #[test]
+  fn incomplete_beta_keeps_its_precision_for_a_large_b() {
+    // The value is 1/(b (b + 1)) to machine precision; ln B(a, b) as the
+    // difference of two large log-gammas used to keep only 8 digits.
+    for (input, expected) in [
+      ("Beta[0.5, 2, 1.*^7]", 9.9999990000001e-15),
+      ("Beta[0.5, 2, 200]", 0.000024875621890547263),
+      ("Beta[0.9, 30., 50.]", 6.01181977772743e-24),
+    ] {
+      let got: f64 = interpret(input)
+        .unwrap()
+        .replace("*^", "e")
+        .parse()
+        .unwrap();
+      assert!(
+        ((got - expected) / expected).abs() < 1e-13,
+        "{input}: {got} vs {expected}"
+      );
+    }
+  }
+
+  #[test]
+  fn pochhammer_past_ten_thousand_factors() {
+    check("Pochhammer[x, 3]", "x*(1 + x)*(2 + x)", &[]);
+    check("Pochhammer[x, 2^40]", "Pochhammer[x, 1099511627776]", &[]);
+    check(
+      "Pochhammer[x, -2^40]",
+      "Pochhammer[-1099511627776 + x, 1099511627776]^(-1)",
+      &[],
+    );
+  }
+
+  #[test]
+  fn symbolic_binomial_expands_up_to_five() {
+    check("Binomial[n, 3]", "((-2 + n)*(-1 + n)*n)/6", &[]);
+    check("Binomial[n, 6]", "Binomial[n, 6]", &[]);
+  }
+
+  #[test]
+  fn dirichlet_beta_and_lambda_past_machine_integers() {
+    check(
+      "DirichletBeta[-10^30]",
+      "EulerE[1000000000000000000000000000000]/2",
+      &[
+        "EulerE::intnm: Non-negative machine-sized integer expected at \
+         position 1 in EulerE[1000000000000000000000000000000].",
+      ],
+    );
+    check(
+      "DirichletLambda[10^30]",
+      "(1 - Underflow[])*Zeta[1000000000000000000000000000000]",
+      &["General::unfl: Underflow occurred in computation."],
+    );
+  }
+
+  #[test]
+  fn polylog_of_a_huge_negative_order_runs_out_of_memory() {
+    let (_, w) = eval("PolyLog[-10^30, 2]");
+    assert_eq!(w, [NOMEM_MSG, SYSEXC_MSG]);
+  }
+
+  #[test]
+  fn catalan_number_of_a_large_machine_real() {
+    // From Stirling's series: ln C(m) = lnΓ(2m+1) − lnΓ(m+1) − lnΓ(m+2).
+    check(
+      "CatalanNumber[2.^21]",
+      "3.8363072826217864866839744427`15.954589770191005*^1262601",
+      &[],
+    );
+    check(
+      "CatalanNumber[1.*^15]",
+      "4.3838182614515764185249616920`15.954589770191005*^602059991327939",
+      &[],
+    );
+  }
+}
+
+mod number_theory {
+  use super::*;
+
+  #[test]
+  fn farey_sequence_of_a_non_machine_order() {
+    check(
+      "FareySequence[2^64]",
+      "\0",
+      &[
+        "FareySequence::intpm: Positive machine-sized integer expected at \
+         position 1 in FareySequence[18446744073709551616].",
+      ],
+    );
+    check(
+      "FareySequence[2^64, 3]",
+      "FareySequence[18446744073709551616, 3]",
+      &[],
+    );
+  }
+
+  #[test]
+  fn frobenius_solve_of_a_large_target() {
+    check("FrobeniusSolve[{3, 5}, 22]", "{{4, 2}}", &[]);
+    let nsmet = "FrobeniusSolve::nsmet: This problem cannot be solved with \
+                 the methods available to FrobeniusSolve.";
+    // Refused from 2^63 times the two smallest coefficients on.
+    check(
+      "FrobeniusSolve[{2, 3}, 3*2^64]",
+      "FrobeniusSolve[{2, 3}, 55340232221128654848]",
+      &[nsmet],
+    );
+    check(
+      "FrobeniusSolve[{5, 2, 3}, 2^66]",
+      "FrobeniusSolve[{5, 2, 3}, 73786976294838206464]",
+      &[nsmet],
+    );
+    check(
+      "FrobeniusSolve[{2, 3}, 10^40]",
+      "FrobeniusSolve[{2, 3}, 10000000000000000000000000000000000000000]",
+      &[nsmet],
+    );
+    check(
+      "FrobeniusSolve[{7}, 7*10^40]",
+      "{{10000000000000000000000000000000000000000}}",
+      &[],
+    );
+    check("FrobeniusSolve[{7}, 7*10^40 + 1]", "{}", &[]);
+    // Just below the bound the solutions are enumerated: too many of them.
+    let (_, w) = eval("FrobeniusSolve[{2, 3}, 2^64]");
+    assert_eq!(w, [NOMEM_MSG, SYSEXC_MSG]);
+  }
+
+  #[test]
+  fn next_prime_of_a_large_real() {
+    check("NextPrime[1.5*^20]", "150000000000000000001", &[]);
+  }
+
+  #[test]
+  fn bit_operations_with_a_non_machine_position() {
+    check(
+      "BitShiftLeft[1, 2^64]",
+      "BitShiftLeft[1, 18446744073709551616]",
+      &[
+        "BitShiftLeft::intm: Machine-sized integer expected at position 2 \
+         in BitShiftLeft[1, 18446744073709551616].",
+      ],
+    );
+    check("BitSet[5, 2^64]", "BitSet[5, 18446744073709551616]", &[]);
+    check(
+      "BitClear[5, 2^64]",
+      "BitClear[5, 18446744073709551616]",
+      &[],
+    );
+    check("BitFlip[5, -2^64]", "5", &[]);
+    check(
+      "BitFlip[5, 2^70]",
+      "BitXor[5, BitShiftLeft[1, 1180591620717411303424]]",
+      &[
+        "BitShiftLeft::intm: Machine-sized integer expected at position 2 \
+         in BitShiftLeft[1, 1180591620717411303424].",
+      ],
+    );
+  }
+
+  #[test]
+  fn primes_past_the_machine_range() {
+    check(
+      "Prime[216289611853439385]",
+      "Prime[216289611853439385]",
+      &[],
+    );
+    check("PrimePi[1.*^40]", "PrimePi[1.*^40]", &[]);
+  }
+
+  #[test]
+  fn squares_r() {
+    check(
+      "{SquaresR[2, 25], SquaresR[4, 10], SquaresR[8, 3], SquaresR[3, 11], \
+       SquaresR[5, 0], SquaresR[0, 3]}",
+      "{12, 144, 448, 24, 1, 0}",
+      &[],
+    );
+    check(
+      "SquaresR[-2, 5]",
+      "SquaresR[-2, 5]",
+      &[
+        "SquaresR::pint: The value -2 for argument 1 must be a non-negative \
+         integer.",
+      ],
+    );
+  }
+
+  #[test]
+  fn q_factorial_of_a_non_machine_order() {
+    check(
+      "QFactorial[2^64, q]",
+      "QFactorial[18446744073709551616, q]",
+      &[],
+    );
+  }
+
+  #[test]
+  fn real_digits_in_a_base_past_256() {
+    check("RealDigits[5, 2^64]", "{{5}, 1}", &[]);
+  }
+
+  #[test]
+  fn ramanujan_tau_past_two_to_the_sixteenth() {
+    check(
+      "RamanujanTau[2^17 + 1]",
+      "-9415836577299472032345924816",
+      &[],
+    );
+  }
+}
+
+mod matrices_and_lists {
+  use super::*;
+
+  #[test]
+  fn disk_matrix_of_any_width() {
+    check(
+      "DiskMatrix[{2.3, 1.5}, {6, 5}]",
+      "{{0, 0, 1, 0, 0}, {0, 1, 1, 1, 0}, {0, 1, 1, 1, 0}, {0, 1, 1, 1, 0}, \
+       {0, 1, 1, 1, 0}, {0, 0, 1, 0, 0}}",
+      &[],
+    );
+    check(
+      "DiskMatrix[1.5, 4]",
+      "{{0, 1, 1, 0}, {1, 1, 1, 1}, {1, 1, 1, 1}, {0, 1, 1, 0}}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn levi_civita_tensor_of_a_non_machine_rank() {
+    let range = "Range::range: Range specification in \
+                 Range[18446744073709551616] does not have appropriate bounds.";
+    check(
+      "LeviCivitaTensor[2^64]",
+      "LeviCivitaTensor[18446744073709551616, SparseArray]",
+      &[range, range],
+    );
+  }
+
+  #[test]
+  fn diagonal_matrix_needs_a_vector() {
+    check(
+      "DiagonalMatrix[{{1, 2}, {3, 4}}]",
+      "DiagonalMatrix[{{1, 2}, {3, 4}}]",
+      &[
+        "DiagonalMatrix::nosmat: A structured diagonal matrix could not be \
+         constructed from {{1, 2}, {3, 4}}.",
+      ],
+    );
+    check(
+      "DiagonalMatrix[{}]",
+      "DiagonalMatrix[{}]",
+      &[
+        "DiagonalMatrix::vector: Argument {} at position 1 is not a \
+         nonempty vector.",
+      ],
+    );
+    check(
+      "DiagonalMatrix[5, 2]",
+      "DiagonalMatrix[5, 2]",
+      &[
+        "DiagonalMatrix::vector: Argument 5 at position 1 is not a nonempty \
+         vector.",
+      ],
+    );
+    check("DiagonalMatrix[{a, b}]", "{{a, 0}, {0, b}}", &[]);
+  }
+
+  #[test]
+  fn coefficient_list_of_a_huge_exponent() {
+    let lrgexp = "CoefficientList::lrgexp: Exponent is out of bounds for \
+                  function CoefficientList.";
+    check(
+      "CoefficientList[k^(10^30), k]",
+      "CoefficientList[k^1000000000000000000000000000000, k]",
+      &[lrgexp],
+    );
+    check(
+      "CoefficientList[x^2 y + y^(2^28), {x, y}]",
+      "CoefficientList[x^2*y + y^268435456, {x, y}]",
+      &[lrgexp],
+    );
+    check("CoefficientList[1 + 2 x + x^3, x]", "{1, 2, 0, 1}", &[]);
+  }
+
+  #[test]
+  fn permutation_list_shorter_than_the_support() {
+    check(
+      "PermutationList[Cycles[{{1, 2}}], 1]",
+      "PermutationList[Cycles[{{1, 2}}], 1]",
+      &[
+        "PermutationList::lowlen: Required length 1 is smaller than maximum \
+         2 of support of Cycles[{{1, 2}}].",
+      ],
+    );
+    check("PermutationList[Cycles[{{1, 2}}], 4]", "{2, 1, 3, 4}", &[]);
+  }
+
+  #[test]
+  fn find_clusters_asked_for_more_clusters_than_examples() {
+    check(
+      "FindClusters[{1, 1, 2}, 3]",
+      "{{1, 1}, {2}}",
+      &[
+        "FindClusters::fewerclust: The requested number of clusters 3 is \
+         more than the number of unique examples 2. Fewer clusters will be \
+         returned.",
+        "FindClusters::fewerclust2: The selected clustering method \
+         Agglomerate and distance function EuclideanDistance could not \
+         distinguish as many as 3 clusters on the given data. Fewer clusters \
+         will be returned.",
+      ],
+    );
+  }
+
+  #[test]
+  fn complete_graph_without_vertices() {
+    check("EdgeCount[CompleteGraph[0]]", "0", &[]);
+    check("VertexCount[CompleteGraph[0]]", "0", &[]);
+  }
+
+  #[test]
+  fn insert_linebreaks_with_a_non_machine_width() {
+    // The width used to wrap around to 0 and loop forever.
+    check("InsertLinebreaks[\"abc def\", 2^64]", "abc def", &[]);
+  }
+}
+
+mod display {
+  use super::*;
+
+  #[test]
+  fn negative_big_integer_exponent_and_base() {
+    check(
+      "k^(-10^40)",
+      "k^(-10000000000000000000000000000000000000000)",
+      &[],
+    );
+    check(
+      "(-10^40)^x",
+      "(-10000000000000000000000000000000000000000)^x",
+      &[],
+    );
+    check(
+      "ToString[k^(-10^40), TeXForm]",
+      "\\frac{1}{k^{10000000000000000000000000000000000000000}}",
+      &[],
+    );
+  }
+}

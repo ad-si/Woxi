@@ -3062,7 +3062,21 @@ pub fn dispatch_list_operations(
     }
     "Table" | "ParallelTable" if args.len() >= 2 => {
       // Bounds are evaluated once and shared by the check and the iteration.
-      let evaluated = list_helpers_ast::table_evaluate_iterators(&args[1..]);
+      let mut evaluated =
+        list_helpers_ast::table_evaluate_iterators(&args[1..]);
+      // A count too large to run fails the call, which comes back with
+      // every iterator evaluated and each bare count `n` as `{n}`.
+      let count_too_large = evaluated.iter().any(|it| {
+        list_helpers_ast::numeric_iterator_count(it)
+          .is_some_and(|c| c >= i64::MAX as f64)
+      });
+      if count_too_large {
+        for it in &mut evaluated {
+          if !matches!(it, Expr::List(_)) {
+            *it = Expr::List(vec![it.clone()].into());
+          }
+        }
+      }
       let iters = list_helpers_ast::table_counted_iterators(evaluated.clone());
       // An iterator with non-numeric bounds leaves the whole call unevaluated
       // (matching wolframscript's ::iterb / ::nliter) rather than erroring.
@@ -3073,14 +3087,28 @@ pub fn dispatch_list_operations(
         // evaluated (`a = "x"` shows `{i, x, 3}`). A complex or infinite
         // bound is reported twice.
         crate::emit_message(&msg);
-        if list_helpers_ast::iterator_has_nonreal_numeric_bound(&iters[idx]) {
+        if list_helpers_ast::iterator_reported_twice(&iters[idx]) {
           crate::emit_message(&msg);
         }
         // The outermost iterator comes back evaluated, the inner ones as
         // written: `Table[x, {Ceiling[1/0]}]` is `Table[x, {ComplexInfinity}]`.
         let mut kept = vec![args[0].clone(), evaluated[0].clone()];
-        kept.extend(args[2..].iter().cloned());
+        if count_too_large {
+          kept.extend(evaluated[1..].iter().cloned());
+        } else {
+          kept.extend(args[2..].iter().cloned());
+        }
         return Some(Ok(unevaluated(name, &kept)));
+      }
+      // The result holds at least one element per value of the outermost
+      // iterator (later bounds may depend on its variable).
+      let cells = list_helpers_ast::numeric_iterator_count(&iters[0])
+        .map_or(0.0, |c| c.max(0.0));
+      if let Err(e) = crate::evaluator::reserve_memory(
+        (cells * std::mem::size_of::<Expr>() as f64).min(u128::MAX as f64)
+          as u128,
+      ) {
+        return Some(Err(e));
       }
       if iters.len() == 1 {
         return Some(list_helpers_ast::table_ast(&args[0], &iters[0]));
@@ -3477,6 +3505,29 @@ pub fn dispatch_list_operations(
         "Times",
         vec![Expr::Integer(sign), minor],
       )));
+    }
+    // A size past the machine integers stays as it is (the package's own
+    // iterators refuse it). A permutation rank may be any integer: it is
+    // taken modulo n!.
+    "Combinatorica`UnrankPermutation"
+    | "Combinatorica`Partitions"
+    | "Combinatorica`Permutations"
+    | "Combinatorica`Derangements"
+    | "Combinatorica`SymmetricGroup"
+    | "Combinatorica`AlternatingGroup"
+    | "Combinatorica`CyclicGroup"
+    | "Combinatorica`DihedralGroup"
+      if args
+        .get(usize::from(name == "Combinatorica`UnrankPermutation")..)
+        .unwrap_or_default()
+        .iter()
+        .any(|a| match a {
+          Expr::Integer(n) => i64::try_from(*n).is_err(),
+          Expr::BigInteger(_) => true,
+          _ => false,
+        }) =>
+    {
+      return Some(Ok(unevaluated(name, args)));
     }
     "Combinatorica`UnrankPermutation" if args.len() == 2 => {
       return Some(list_helpers_ast::combinatorica_unrank_permutation_ast(
@@ -6275,6 +6326,35 @@ pub fn dispatch_list_operations(
       );
     }
     "Do" | "ParallelDo" if args.len() >= 2 => {
+      // An iterator that counts past the machine integers is reported (twice,
+      // as by Table) with its bounds evaluated, a bare count as `{n}`.
+      let mut shown = list_helpers_ast::table_preevaluate_iterators(&args[1..]);
+      let too_large = |it: &Expr| {
+        list_helpers_ast::numeric_iterator_count(it)
+          .is_some_and(|c| c >= i64::MAX as f64)
+      };
+      if let Some(idx) = shown.iter().position(too_large) {
+        if !matches!(&shown[idx], Expr::List(_)) {
+          shown[idx] = Expr::List(vec![shown[idx].clone()].into());
+        }
+        if let Some(msg) =
+          list_helpers_ast::table_iterators_invalid(name, &shown[idx..=idx])
+        {
+          crate::emit_message(&msg);
+          if list_helpers_ast::iterator_reported_twice(&shown[idx]) {
+            crate::emit_message(&msg);
+          }
+        }
+        let mut kept = vec![args[0].clone()];
+        kept.extend(args[1..].iter().enumerate().map(|(i, a)| {
+          if i == idx {
+            shown[idx].clone()
+          } else {
+            a.clone()
+          }
+        }));
+        return Some(Ok(unevaluated(name, &kept)));
+      }
       // A non-numeric iterator bound leaves the whole call unevaluated
       // (matching wolframscript's ::iterb / ::nliter) rather than erroring.
       if let Some(msg) =

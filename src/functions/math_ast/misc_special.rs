@@ -2566,11 +2566,13 @@ pub fn norlund_b_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   let n = match &args[0] {
-    Expr::Integer(n) if *n >= 0 => *n as usize,
+    Expr::Integer(n) if (0..=i64::MAX as i128).contains(n) => *n as usize,
     _ => {
       return Ok(unevaluated("NorlundB", args));
     }
   };
+  // The polynomial in a has n + 1 coefficients, built in n^2 steps.
+  crate::evaluator::reserve_memory((n as u128 + 1).pow(2) * 16)?;
 
   let a_expr = &args[1];
 
@@ -3314,7 +3316,33 @@ pub fn ramanujan_tau_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if n <= 0 {
         return Ok(Expr::Integer(0));
       }
-      Ok(bigint_to_expr(ramanujan_tau_big(n as usize)))
+      if n <= 1 << 16 {
+        return Ok(bigint_to_expr(ramanujan_tau_big(n as usize)));
+      }
+      // τ is multiplicative, and on prime powers
+      //   τ(p^(k+1)) = τ(p) τ(p^k) − p^11 τ(p^(k−1)),
+      // so only τ at the prime factors needs the series.
+      let Some(factors) =
+        crate::functions::math_ast::number_theory::prime_factorization_u128(
+          n as u128,
+        )
+      else {
+        return Ok(unevaluated("RamanujanTau", args));
+      };
+      let mut tau = num_bigint::BigInt::from(1);
+      for (p, e) in factors {
+        // The series for τ(p) holds p big integers.
+        crate::evaluator::reserve_memory(p.saturating_mul(64))?;
+        let tau_p = ramanujan_tau_big(p as usize);
+        let p11 = num_bigint::BigInt::from(p).pow(11);
+        let (mut prev, mut cur) = (num_bigint::BigInt::from(1), tau_p.clone());
+        for _ in 1..e {
+          let next = &tau_p * &cur - &p11 * &prev;
+          prev = std::mem::replace(&mut cur, next);
+        }
+        tau *= cur;
+      }
+      Ok(bigint_to_expr(tau))
     }
     _ => Ok(unevaluated("RamanujanTau", args)),
   }
@@ -3380,7 +3408,9 @@ pub fn powers_representations_ast(
   };
 
   let p = match &args[2] {
-    Expr::Integer(v) if *v >= 1 => *v as u32,
+    // Past u32 only 0 and 1 have a p-th power of at most n, as they do
+    // for p = u32::MAX.
+    Expr::Integer(v) if *v >= 1 => u32::try_from(*v).unwrap_or(u32::MAX),
     Expr::Integer(_) => {
       return Ok(unevaluated("PowersRepresentations", args));
     }
