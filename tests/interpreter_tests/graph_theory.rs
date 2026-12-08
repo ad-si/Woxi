@@ -12613,3 +12613,48 @@ fn self_loops_stay_small_in_large_graphs() {
   assert!(step > 0.0, "{svg}");
   assert!(span(|p| p.0).max(span(|p| p.1)) < 0.5 * step, "{svg}");
 }
+
+/// Regression: every component of at most 8 vertices and edges was put
+/// on a circle in the order its vertices were found, so a small tree
+/// (the component of 0 in `GraphPlot[Table[i -> Mod[2 i, 40], …]]`) and
+/// a cycle met out of order (4 -> 12 -> 16 -> 8 in the mod-20 map
+/// n -> 3 n) came out with crossed edges. Like Wolfram, only a single
+/// cycle is a regular polygon, in cycle order; other small components get
+/// a spring embedding.
+mod small_component_layout {
+  use super::*;
+
+  #[test]
+  fn small_tree_component_has_no_crossed_edges() {
+    assert_eq!(
+      interpret(
+        "edges = Table[i -> Mod[2 i, 40], {i, 0, 39}]; \
+         pts = GraphPlot[edges][[1, 1]]; \
+         idx = First /@ PositionIndex[DeleteDuplicates[Flatten[List @@@ edges]]]; \
+         seg = {pts[[idx[#1]]], pts[[idx[#2]]]} & @@@ \
+           Select[List @@@ edges, Divisible[#[[1]], 5] && #[[1]] != #[[2]] &]; \
+         o[p_, q_, r_] := Sign[(q - p)[[1]] (r - p)[[2]] - (q - p)[[2]] (r - p)[[1]]]; \
+         cross[{p_, q_}, {r_, s_}] := \
+           o[p, q, r] o[p, q, s] < 0 && o[r, s, p] o[r, s, q] < 0; \
+         Count[Subsets[seg, {2}], {a_, b_} /; cross[a, b]]"
+      )
+      .unwrap(),
+      "0"
+    );
+  }
+
+  #[test]
+  fn cycle_component_is_a_regular_polygon_in_cycle_order() {
+    assert_eq!(
+      interpret(
+        "edges = Table[i -> Mod[3 i, 20], {i, 0, 19}]; \
+         pts = GraphPlot[edges][[1, 1]]; \
+         idx = First /@ PositionIndex[DeleteDuplicates[Flatten[List @@@ edges]]]; \
+         Length[Union[Round[EuclideanDistance[pts[[idx[#1]]], pts[[idx[#2]]]] & @@@ \
+           {{4, 12}, {12, 16}, {16, 8}, {8, 4}}, 0.001]]]"
+      )
+      .unwrap(),
+      "1"
+    );
+  }
+}

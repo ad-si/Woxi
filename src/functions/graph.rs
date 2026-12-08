@@ -5024,23 +5024,73 @@ fn layout_component(
   if m == 1 {
     return vec![(0.0, 0.0)];
   }
-  let members: std::collections::HashSet<_> = comp.iter().copied().collect();
-  let edge_count = graph
-    .edge_references()
-    .filter(|e| {
-      members.contains(&e.source().index())
-        && members.contains(&e.target().index())
-    })
-    .count();
-  if m <= 8 && edge_count <= m {
-    return (0..m)
-      .map(|k| {
-        let angle = PI / 2.0 + (k as f64) * 2.0 * PI / (m as f64);
-        (angle.cos(), angle.sin())
-      })
-      .collect();
+  let on_circle = |k: usize| {
+    let angle = PI / 2.0 + (k as f64) * 2.0 * PI / (m as f64);
+    (angle.cos(), angle.sin())
+  };
+  if m == 2 {
+    return (0..m).map(on_circle).collect();
+  }
+  // A small single cycle comes out as a regular polygon, its vertices in
+  // the order the cycle visits them. Any other small component (a tree,
+  // say) gets a spring embedding, as in Wolfram: placing it on a circle
+  // would cross its edges.
+  if m <= 8
+    && let Some(order) = single_cycle_order(graph, comp)
+  {
+    let mut pos = vec![(0.0, 0.0); m];
+    for (k, local) in order.into_iter().enumerate() {
+      pos[local] = on_circle(k);
+    }
+    return pos;
   }
   force_layout_component(graph, comp)
+}
+
+/// When the component `comp` is a single cycle (every vertex joined to
+/// exactly two others, ignoring self-loops), the local indices of its
+/// vertices in the order the cycle visits them, starting at `comp[0]` and
+/// heading to the neighbor that comes first in `comp`.
+fn single_cycle_order(
+  graph: &DiGraph<usize, RenderEdgeData>,
+  comp: &[usize],
+) -> Option<Vec<usize>> {
+  let m = comp.len();
+  let local: HashMap<usize, usize> =
+    comp.iter().enumerate().map(|(i, &v)| (v, i)).collect();
+  let mut neighbors: Vec<Vec<usize>> = vec![Vec::new(); m];
+  for e in graph.edge_references() {
+    if let (Some(&a), Some(&b)) = (
+      local.get(&e.source().index()),
+      local.get(&e.target().index()),
+    ) && a != b
+    {
+      neighbors[a].push(b);
+      neighbors[b].push(a);
+    }
+  }
+  for list in &mut neighbors {
+    list.sort_unstable();
+    list.dedup();
+    if list.len() != 2 {
+      return None;
+    }
+  }
+  let mut order = vec![0];
+  let (mut prev, mut cur) = (0, neighbors[0][0]);
+  while cur != 0 {
+    order.push(cur);
+    let next = if neighbors[cur][0] == prev {
+      neighbors[cur][1]
+    } else {
+      neighbors[cur][0]
+    };
+    (prev, cur) = (cur, next);
+    if order.len() > m {
+      return None;
+    }
+  }
+  (order.len() == m).then_some(order)
 }
 
 /// A Fruchterman-Reingold force-directed layout of one component, scaled
