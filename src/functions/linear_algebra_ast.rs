@@ -4156,9 +4156,11 @@ pub fn projection_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(total);
   }
   if u.len() != v.len() {
-    return Err(InterpreterError::EvaluationError(
-      "Projection: vectors have incompatible lengths".into(),
-    ));
+    crate::emit_message(
+      "Projection::prnv: The first or second argument or both are not \
+       vectors, or they are not vectors of equal length.",
+    );
+    return Ok(unevaluated("Projection", args));
   }
   let conj_v: Vec<Expr> = v
     .iter()

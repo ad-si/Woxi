@@ -291,6 +291,11 @@ fn mittag_leffler_inexact(args: &[Expr]) -> Option<Expr> {
         [a, b, z] => (*a, *b, *z),
         _ => return None,
       };
+      if b == 1.0
+        && let Some(v) = mittag_leffler_small_order(a, z)
+      {
+        return Some(v);
+      }
       // Without cancellation the machine series is exact enough; otherwise
       // the arbitrary-precision one absorbs it.
       if b == 1.0
@@ -324,6 +329,36 @@ fn mittag_leffler_inexact(args: &[Expr]) -> Option<Expr> {
   };
   let (re, im) = mittag_leffler_complex_f64(a, b, z, 1e6)?;
   Some(build_complex_float_expr(re, im))
+}
+
+/// `E_α(z)` for a machine order `0 ≤ α < 1` where the series is hopeless:
+/// `E_0(z) = 1/(1 − z)`, and for `z > 1` with `z^(1/α)` past the machine
+/// exponent range the leading asymptotic term `Exp[z^(1/α)]/α` (the
+/// algebraic tail is far below its last digit), which is how wolframscript
+/// evaluates it — an arbitrary-precision number past the machine range, and
+/// `Overflow[]` past `$MaxNumber`. The series would need about `z^(1/α)`
+/// terms: `MittagLefflerE[0.01, 2.]` never finished.
+fn mittag_leffler_small_order(a: f64, z: f64) -> Option<Expr> {
+  if a == 0.0 {
+    return Some(Expr::Real(1.0 / (1.0 - z)));
+  }
+  if !(a > 0.0 && a < 1.0 && z > 1.0) {
+    return None;
+  }
+  let t = z.powf(1.0 / a);
+  if t < 700.0 {
+    return None;
+  }
+  // log10 of $MaxNumber, as in Power's overflow check.
+  if t * std::f64::consts::LOG10_E > 1.3557185762996092e15 {
+    crate::emit_message("General::ovfl: Overflow occurred in computation.");
+    return Some(call0("Overflow"));
+  }
+  crate::evaluator::evaluate_expr_to_expr(&times(vec![
+    call1("Exp", Expr::Real(t)),
+    Expr::Real(1.0 / a),
+  ]))
+  .ok()
 }
 
 /// `E_α(-x)` for `0 < α < 1`, `x > 0`, where the power series cancels:

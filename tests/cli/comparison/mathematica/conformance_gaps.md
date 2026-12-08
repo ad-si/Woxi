@@ -12691,3 +12691,18 @@ were left open:
   smaller root as `c/(a + Sqrt[d])` in WL and `a - Sqrt[d]` in Woxi.
 - **`Beta[1, 2^64, 1/2]`** runs out of memory in WL; Woxi returns
   `18446744073709551615!/Pochhammer[1/2, 18446744073709551616]`.
+
+## `DistributionFitTest` without a distribution
+
+`DistributionFitTest[data]` and `DistributionFitTest[data, {}]` test the
+sample against a distribution wolframscript fits itself
+(`DistributionFitTest[{1, 2, 3}]` is `0.9706946929654607`); Woxi checks the
+data and leaves the call unevaluated. The named tests
+(`KuiperTest[data]`, …) have the same one-argument form.
+
+## `DateDifference` with decades in a unit list
+
+On its own, `"Decade"`, `"Century"` or `"Millennium"` is the `"Year"`
+difference scaled, and Woxi matches it. In a unit list wolframscript counts
+odd whole steps: from `{2000, 1, 1}` to `{2026, 5, 1}`, `{"Decade", "Year"}`
+gives `{20, 6.328767123287672}`. Woxi leaves such a list unevaluated.

@@ -1785,8 +1785,15 @@ pub fn plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(sum.to_expr());
   }
 
-  // If all numeric with BigFloat (no machine Real), use precision-tracked arithmetic
+  // If all numeric with BigFloat, use precision-tracked arithmetic. With a
+  // machine Real in the sum (its BigFloats past the machine range) the
+  // result is machine precision, as for Times.
   if all_numeric && has_bigfloat {
+    if has_real {
+      return Ok(with_machine_overflow_precision(bigfloat_plus(
+        &at_machine_precision(&flat_args),
+      )));
+    }
     return Ok(bigfloat_plus(&flat_args));
   }
   // An exact numeric term (`Sqrt[5]`, `Pi`) joins an arbitrary-precision
@@ -12379,6 +12386,16 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if demoted.iter().all(|a| !matches!(a, Expr::BigFloat(..))) {
       return times_ast(&demoted);
     }
+    // A factor past the machine range keeps the product arbitrary
+    // precision, but a machine factor still makes it machine precision:
+    // `2. Exp[1000.]` has 15.95 digits, though `Exp[1000.]` has 12.95.
+    if demoted
+      .iter()
+      .all(|a| matches!(a, Expr::Real(_)) || is_bigfloat_evaluable_factor(a))
+    {
+      return bigfloat_times(&at_machine_precision(&demoted))
+        .map(with_machine_overflow_precision);
+    }
   }
 
   // BigFloat-aware product. When any factor is a precision-tagged
@@ -18556,6 +18573,38 @@ pub(crate) fn scaled_parts(e: &Expr) -> Option<(f64, i64)> {
 
 /// Sum BigFloat (precision-tagged) numbers with precision tracking.
 /// Handles BigFloat + BigFloat and BigFloat + Integer/Rational.
+/// The operands of machine-precision arithmetic past the machine range: no
+/// arbitrary-precision operand below machine precision. Machine reals stay
+/// as they are, so a subnormal one keeps its exact binary value.
+fn at_machine_precision(args: &[Expr]) -> Vec<Expr> {
+  args
+    .iter()
+    .map(|a| match a {
+      Expr::BigFloat(digits, p) => {
+        Expr::BigFloat(digits.clone(), p.max(MACHINE_PRECISION_DIGITS))
+      }
+      other => other.clone(),
+    })
+    .collect()
+}
+
+/// A result of machine-precision arithmetic: a machine number when it is
+/// back in the machine range (`8.^-345 * 10.^310`), else an
+/// arbitrary-precision one with the precision wolframscript gives a machine
+/// number past the range.
+fn with_machine_overflow_precision(result: Expr) -> Expr {
+  match &result {
+    Expr::BigFloat(digits, _) => match digits.parse::<f64>() {
+      Ok(f) if f.is_finite() => Expr::Real(f),
+      _ => Expr::BigFloat(
+        digits.clone(),
+        super::numerical::MACHINE_OVERFLOW_PRECISION,
+      ),
+    },
+    _ => result,
+  }
+}
+
 fn bigfloat_plus(args: &[Expr]) -> Expr {
   // The summands may lie far outside the machine range (an overflowed
   // `Exp[1000.]` is `1.97*^434`), so the error and precision bookkeeping is

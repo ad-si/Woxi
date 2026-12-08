@@ -13497,9 +13497,12 @@ pub fn image_collage_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   if entries.is_empty() {
-    return Err(InterpreterError::EvaluationError(
-      "ImageCollage: no images provided".into(),
+    crate::emit_message(&format!(
+      "ImageCollage::invarg: {} should be a list of images, a list of rules \
+       weight -> image or a rule weights -> images.",
+      expr_to_string(&args[0])
     ));
+    return Ok(unevaluated("ImageCollage", args));
   }
 
   // Normalize weights
@@ -13817,9 +13820,11 @@ pub fn image_assemble_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
 
   if outer.is_empty() {
-    return Err(InterpreterError::EvaluationError(
-      "ImageAssemble: empty list".into(),
-    ));
+    crate::emit_message(
+      "ImageAssemble::imginv: Expecting an image or graphics or an array of \
+       images or graphics instead of {}.",
+    );
+    return Ok(unevaluated("ImageAssemble", args));
   }
 
   // Fast path: every cell is an Image of the same width, height,

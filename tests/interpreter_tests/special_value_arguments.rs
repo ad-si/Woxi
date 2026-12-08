@@ -577,3 +577,240 @@ mod argument_messages {
     );
   }
 }
+
+// Structural values (empty lists, nested lists, denormal reals) in place of
+// numbers, dates and data.
+mod structural_arguments {
+  use super::*;
+
+  #[test]
+  fn sub_precision_bessel_order_is_order_zero() {
+    // An order below the working precision used to drive the reflection
+    // formulas of Y and K into an endless precision escalation.
+    check("BesselK[1.*^-320, 2]", "0.11389387274953344", &[]);
+    check("BesselK[10^-200., 2]", "0.11389387274953344", &[]);
+    check("BesselY[1.*^-320, 2]", "0.5103756726497451", &[]);
+    check("BesselYZero[1.*^-320, 2]", "3.957678419314858", &[]);
+    check(
+      "HankelH1[1.*^-320, 2]",
+      "0.22389077914123567 + 0.5103756726497451*I",
+      &[],
+    );
+  }
+
+  #[test]
+  fn mittag_leffler_small_order() {
+    check("MittagLefflerE[1.*^-320, 2]", "Overflow[]", &[OVFL]);
+    check("MittagLefflerE[0.01, 2]", "Overflow[]", &[OVFL]);
+    check("MittagLefflerE[0., 2]", "-1.", &[]);
+    check(
+      "Precision[MittagLefflerE[0.1, 2]]",
+      "15.954589770191005",
+      &[],
+    );
+    check(
+      "N[MittagLefflerE[0.1, 2]/Exp[1024.] - 10, 5] // Abs // # < 10^-12 &",
+      "True",
+      &[],
+    );
+  }
+
+  #[test]
+  fn machine_arithmetic_past_the_machine_range() {
+    // A machine operand keeps the result machine precision even past the
+    // machine range; an exact one keeps the other operand's precision.
+    check("Precision[2. Exp[1000.]]", "15.954589770191005", &[]);
+    check("Precision[Exp[1000.] + 1.]", "15.954589770191005", &[]);
+    check("Precision[Exp[1000.]/0.1]", "15.954589770191005", &[]);
+    check("Precision[2 Exp[1000.]]", "12.954589770191003", &[]);
+    check("Precision[Exp[1000.]^2]", "12.653559774527022", &[]);
+  }
+
+  #[test]
+  fn empty_date_lists() {
+    let date = |h: &str, e: &str| {
+      format!(
+        "{h}::date: Expression {e} cannot be interpreted as a date \
+         specification."
+      )
+    };
+    // A second `{}` is an empty list of units, so only the first argument
+    // is a date.
+    check(
+      "DateDifference[{}, {}]",
+      "DateDifference[{}, {}]",
+      &[&date("DateDifference", "{}")],
+    );
+    check(
+      "DateDifference[{}, {1, 2, 3}]",
+      "DateDifference[{}, {1, 2, 3}]",
+      &[&date("DateDifference", "{}")],
+    );
+    check(
+      "DateDifference[{}, {}, \"Day\"]",
+      "DateDifference[{}, {}, Day]",
+      &[&date("DateDifference", "{}"), &date("DateDifference", "{}")],
+    );
+    // Every argument that is no date is reported.
+    check(
+      "DayCount[{}, {}]",
+      "DayCount[{}, {}]",
+      &[&date("DayCount", "{}"), &date("DayCount", "{}")],
+    );
+    check(
+      "DateDifference[x, y]",
+      "DateDifference[x, y]",
+      &[&date("DateDifference", "x"), &date("DateDifference", "y")],
+    );
+  }
+
+  #[test]
+  fn divisible_by_zero() {
+    check(
+      "Divisible[{1, 2, 3}, SparseArray[{1 -> 1}, {3}]]",
+      "{True, Divisible[2, 0], Divisible[3, 0]}",
+      &[
+        "Divisible::divz: The argument 0 in Divisible[2, 0] should be \
+         nonzero.",
+        "Divisible::divz: The argument 0 in Divisible[3, 0] should be \
+         nonzero.",
+      ],
+    );
+    check(
+      "Divisible[2 + I, 0]",
+      "Divisible[2 + I, 0]",
+      &[
+        "Divisible::divz: The argument 0 in Divisible[2 + I, 0] should be \
+         nonzero.",
+      ],
+    );
+  }
+
+  #[test]
+  fn distances() {
+    for h in [
+      "EuclideanDistance",
+      "SquaredEuclideanDistance",
+      "ManhattanDistance",
+    ] {
+      for v in ["{}", "{{}}"] {
+        let input = format!("{h}[{{1, 2, 3}}, {v}]");
+        check(
+          &input,
+          &input,
+          &[&format!(
+            "{h}::bldim: The arguments {{1, 2, 3}} and {v} do not have \
+             compatible dimensions."
+          )],
+        );
+      }
+    }
+    // Nested lists are measured by the matrix norm of their difference.
+    check(
+      "EuclideanDistance[{1, 2}, {{3, 4}, {5, 6}}]",
+      "Sqrt[19 + 6*Sqrt[10]]",
+      &[],
+    );
+    check(
+      "SquaredEuclideanDistance[{1, 2}, {{3, 4}, {5, 6}}]",
+      "19 + 6*Sqrt[10]",
+      &[],
+    );
+    check("ManhattanDistance[{1, 2}, {{3, 4}, {5, 6}}]", "7", &[]);
+    check("EuclideanDistance[{{1, 2}}, {{3, 4}}]", "2*Sqrt[2]", &[]);
+    check("ManhattanDistance[{{1, 2}}, {{3, 4}}]", "2", &[]);
+  }
+
+  #[test]
+  fn projection_lengths() {
+    check(
+      "Projection[{1, 2, 3}, {}]",
+      "Projection[{1, 2, 3}, {}]",
+      &[
+        "Projection::prnv: The first or second argument or both are not \
+         vectors, or they are not vectors of equal length.",
+      ],
+    );
+  }
+
+  #[test]
+  fn empty_images() {
+    check(
+      "ImageAssemble[{}, {}]",
+      "ImageAssemble[{}, {}]",
+      &[
+        "ImageAssemble::imginv: Expecting an image or graphics or an array \
+         of images or graphics instead of {}.",
+      ],
+    );
+    check(
+      "ImageCollage[{}]",
+      "ImageCollage[{}]",
+      &[
+        "ImageCollage::invarg: {} should be a list of images, a list of \
+         rules weight -> image or a rule weights -> images.",
+      ],
+    );
+  }
+
+  #[test]
+  fn fit_test_data() {
+    let msg = |h: &str, e: &str| {
+      format!(
+        "{h}::rctnln: The argument {e} at position 1 should be a \
+         rectangular array of real numbers with length greater than the \
+         dimension of the array."
+      )
+    };
+    check(
+      "DistributionFitTest[{}, {}]",
+      "DistributionFitTest[{}, {}]",
+      &[&msg("DistributionFitTest", "{}")],
+    );
+    check(
+      "DistributionFitTest[{x, y, z}, NormalDistribution[]]",
+      "DistributionFitTest[{x, y, z}, NormalDistribution[0, 1]]",
+      &[&msg("DistributionFitTest", "{x, y, z}")],
+    );
+    // A matrix sample needs more rows than columns.
+    check(
+      "DistributionFitTest[{{1, 2}, {3, 4}}, BinormalDistribution[0]]",
+      "DistributionFitTest[{{1, 2}, {3, 4}}, BinormalDistribution[0]]",
+      &[&msg("DistributionFitTest", "{{1, 2}, {3, 4}}")],
+    );
+    check(
+      "KuiperTest[{1}, NormalDistribution[]]",
+      "KuiperTest[{1}, NormalDistribution[0, 1]]",
+      &[&msg("KuiperTest", "{1}")],
+    );
+    check(
+      "KolmogorovSmirnovTest[{1}, {2, 3}]",
+      "KolmogorovSmirnovTest[{1}, {2, 3}]",
+      &[&msg("KolmogorovSmirnovTest", "{1}")],
+    );
+    check(
+      "PearsonChiSquareTest[{1.}]",
+      "PearsonChiSquareTest[{1.}]",
+      &[&msg("PearsonChiSquareTest", "{1.}")],
+    );
+  }
+
+  #[test]
+  fn empty_optimization_problems() {
+    check(
+      "Minimize[{}, {}]",
+      "Minimize[{}, {}]",
+      &["Minimize::noobj: No objective function specified."],
+    );
+    check(
+      "Minimize[{}, x]",
+      "Minimize[{}, x]",
+      &["Minimize::noobj: No objective function specified."],
+    );
+    check(
+      "Maximize[{x^2}, {}]",
+      "Maximize[{x^2}, {}]",
+      &["Maximize::vlist: The variable list {} should be nonempty."],
+    );
+  }
+}

@@ -6042,6 +6042,46 @@ pub fn warping_distance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   Ok(unevaluated("WarpingDistance", args))
 }
 
+/// A distance between vectors of different lengths: wolframscript's
+/// `bldim` message, and the call stays unevaluated.
+fn distance_bldim(head: &str, args: &[Expr]) -> Expr {
+  let show =
+    |e: &Expr| crate::syntax::format_expr(e, crate::syntax::ExprForm::Output);
+  crate::emit_message(&format!(
+    "{head}::bldim: The arguments {} and {} do not have compatible dimensions.",
+    show(&args[0]),
+    show(&args[1])
+  ));
+  crate::helpers::unevaluated(head, args)
+}
+
+/// A distance between nested lists is the matrix norm of their difference,
+/// as in wolframscript: `Norm[u - v]` (the 2-norm, squared for
+/// `SquaredEuclideanDistance`) or `Norm[u - v, 1]` for `ManhattanDistance`.
+fn nested_distance(
+  args: &[Expr],
+  p: Option<i128>,
+  squared: bool,
+) -> Result<Expr, InterpreterError> {
+  let diff = Expr::FunctionCall {
+    name: "Subtract".to_string(),
+    args: vec![args[0].clone(), args[1].clone()].into(),
+  };
+  let mut norm_args = vec![diff];
+  norm_args.extend(p.map(Expr::Integer));
+  let mut result = Expr::FunctionCall {
+    name: "Norm".to_string(),
+    args: norm_args.into(),
+  };
+  if squared {
+    result = Expr::FunctionCall {
+      name: "Power".to_string(),
+      args: vec![result, Expr::Integer(2)].into(),
+    };
+  }
+  crate::evaluator::evaluate_expr_to_expr(&result)
+}
+
 pub fn euclidean_distance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 2 {
     return Err(InterpreterError::EvaluationError(
@@ -6051,9 +6091,10 @@ pub fn euclidean_distance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   if let (Expr::List(u), Expr::List(v)) = (&args[0], &args[1]) {
     if u.len() != v.len() {
-      return Err(InterpreterError::EvaluationError(
-        "EuclideanDistance: vectors must have the same length".into(),
-      ));
+      return Ok(distance_bldim("EuclideanDistance", args));
+    }
+    if u.iter().chain(v.iter()).any(|e| matches!(e, Expr::List(_))) {
+      return nested_distance(args, None, false);
     }
     // Build Sqrt[Sum[Abs[u_i - v_i]^2]]
     let mut sum_args = Vec::new();
@@ -6094,9 +6135,10 @@ pub fn squared_euclidean_distance_ast(
 
   if let (Expr::List(u), Expr::List(v)) = (&args[0], &args[1]) {
     if u.len() != v.len() {
-      return Err(InterpreterError::EvaluationError(
-        "SquaredEuclideanDistance: vectors must have the same length".into(),
-      ));
+      return Ok(distance_bldim("SquaredEuclideanDistance", args));
+    }
+    if u.iter().chain(v.iter()).any(|e| matches!(e, Expr::List(_))) {
+      return nested_distance(args, None, true);
     }
     let mut sum_args = Vec::new();
     for (ui, vi) in u.iter().zip(v.iter()) {
@@ -7551,9 +7593,10 @@ pub fn manhattan_distance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   if let (Expr::List(u), Expr::List(v)) = (&args[0], &args[1]) {
     if u.len() != v.len() {
-      return Err(InterpreterError::EvaluationError(
-        "ManhattanDistance: vectors must have the same length".into(),
-      ));
+      return Ok(distance_bldim("ManhattanDistance", args));
+    }
+    if u.iter().chain(v.iter()).any(|e| matches!(e, Expr::List(_))) {
+      return nested_distance(args, Some(1), false);
     }
     let mut abs_diffs = Vec::new();
     for (ui, vi) in u.iter().zip(v.iter()) {

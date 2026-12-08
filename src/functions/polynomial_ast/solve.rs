@@ -18432,6 +18432,21 @@ fn minimize_ast_inner(
     )));
   }
 
+  // An empty objective `{}`, then an empty variable list, are reported
+  // before the variables are looked at.
+  if matches!(&args[0], Expr::List(items) if items.is_empty()) {
+    crate::emit_message(&format!(
+      "{func_name}::noobj: No objective function specified."
+    ));
+    return Ok(unevaluated(func_name, args));
+  }
+  if matches!(&args[1], Expr::List(items) if items.is_empty()) {
+    crate::emit_message(&format!(
+      "{func_name}::vlist: The variable list {{}} should be nonempty."
+    ));
+    return Ok(unevaluated(func_name, args));
+  }
+
   // A non-symbol in the variable slot (a constraint, equation, or literal —
   // e.g. Minimize[x^2, x >= 1]) is not a valid variable: wolframscript emits
   // <func>::ivar and returns the call unevaluated rather than raising an

@@ -6138,6 +6138,12 @@ pub fn pearson_chi_square_test_ast(
   if args.is_empty() || args.len() > 3 {
     return Ok(unevaluated("PearsonChiSquareTest", all_args));
   }
+  if super::distribution_fit_test::invalid_test_data(
+    "PearsonChiSquareTest",
+    &args[0],
+  ) {
+    return Ok(unevaluated("PearsonChiSquareTest", all_args));
+  }
   if args.len() >= 2
     && !matches!(&args[1], Expr::Identifier(s) if s == "Automatic")
   {

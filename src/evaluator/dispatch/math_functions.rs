@@ -879,7 +879,7 @@ pub fn dispatch_math_functions(
     "LocationTest" if !args.is_empty() => {
       return Some(crate::functions::math_ast::location_test_ast(args));
     }
-    "DistributionFitTest" if args.len() >= 2 => {
+    "DistributionFitTest" if !args.is_empty() => {
       return Some(crate::functions::math_ast::distribution_fit_test_ast(args));
     }
     "KolmogorovSmirnovTest"
@@ -887,7 +887,7 @@ pub fn dispatch_math_functions(
     | "CramerVonMisesTest"
     | "KuiperTest"
     | "WatsonUSquareTest"
-      if args.len() >= 2 =>
+      if !args.is_empty() =>
     {
       return Some(crate::functions::math_ast::named_fit_test_ast(name, args));
     }
