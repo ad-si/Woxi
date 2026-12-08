@@ -16417,6 +16417,7 @@ fn parse_tick_spec(expr: &Expr) -> TickSpec {
               String::new()
             } else {
               tick_fraction_label(&pair[1])
+                .or_else(|| traditional_tick_label(&pair[1]))
                 .unwrap_or_else(|| expr_to_svg_markup(&pair[1]))
             };
             Some((expr_to_f64(&pair[0])?, Some(label)))
@@ -32600,6 +32601,77 @@ pub fn axes_label_entry(e: &Expr) -> Option<String> {
   axes_label_fraction_picture(e)
     .or_else(|| traditional_math_axis_label(e))
     .or_else(|| styled_axis_label(e))
+}
+
+/// The text markup of a tick label that holds symbols. A graphic's
+/// `FormatType` is `TraditionalForm`, so a mathematical label (`Q`, `x[t]`)
+/// sets its one-letter symbols in italics, and a styled one
+/// (`Style[Q, 12]`) keeps its styling around the traditionally set
+/// expression — the same as an `AxesLabel` entry.
+///
+/// `None` for a label holding a typeset constant (`2 Pi`, `E`) or no
+/// symbol at all (strings, numbers, `Superscript[10, 4]`), and for one that
+/// is no mathematical expression: those keep the markup the caller gives
+/// them (`2π`, `10⁴`).
+pub(crate) fn traditional_tick_label(e: &Expr) -> Option<String> {
+  fn holds_constant(e: &Expr) -> bool {
+    match e {
+      Expr::Constant(_) => true,
+      Expr::Identifier(s) => typeset_constant_glyph(s).is_some(),
+      Expr::FunctionCall { name, args } => {
+        typeset_constant_glyph(name).is_some()
+          || args.iter().any(holds_constant)
+      }
+      Expr::List(items) => items.iter().any(holds_constant),
+      Expr::BinaryOp { left, right, .. } => {
+        holds_constant(left) || holds_constant(right)
+      }
+      Expr::UnaryOp { operand, .. } => holds_constant(operand),
+      Expr::CurriedCall { func, args } => {
+        holds_constant(func) || args.iter().any(holds_constant)
+      }
+      _ => false,
+    }
+  }
+  // Only a label holding a symbol has letters to set in italics; a number
+  // or a power of ten (`Superscript[10, 4]`) keeps its compact markup
+  // (`10⁴`).
+  fn holds_symbol(e: &Expr) -> bool {
+    match e {
+      Expr::Identifier(_) => true,
+      Expr::FunctionCall { args, .. } => args.iter().any(holds_symbol),
+      Expr::List(items) => items.iter().any(holds_symbol),
+      Expr::BinaryOp { left, right, .. } => {
+        holds_symbol(left) || holds_symbol(right)
+      }
+      Expr::UnaryOp { operand, .. } => holds_symbol(operand),
+      Expr::CurriedCall { func, args } => {
+        holds_symbol(func) || args.iter().any(holds_symbol)
+      }
+      _ => false,
+    }
+  }
+  if holds_constant(e) || !holds_symbol(e) {
+    return None;
+  }
+  // The expression a `Style[…]` wraps (`Q` in `Style[Q, 12]`).
+  let mut styled = e;
+  while let Expr::FunctionCall { name, args } = styled
+    && name == "Style"
+    && !args.is_empty()
+  {
+    styled = &args[0];
+  }
+  let markup = traditional_math_axis_label(e).or_else(|| {
+    (contains_visible_style(e) && is_traditional_math_label(styled))
+      .then(|| expr_to_svg_markup(&traditionalize_styled_label(e)))
+  })?;
+  // A tick label is drawn as the markup itself, so it carries no marker
+  // of finished markup.
+  Some(match markup.strip_prefix(STYLED_LABEL_MARKER) {
+    Some(rest) => rest.to_string(),
+    None => markup,
+  })
 }
 
 /// A `FrameLabel` entry as text markup: a plain mathematical expression is
