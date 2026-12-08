@@ -63144,6 +63144,22 @@ fn strip_body_popup_menus(expr: &Expr, promoted: &[String]) -> Expr {
     // access into it. The bound variable renders as its current value here
     // (re-evaluated on every frame, same as the rest of the body) while the
     // live dropdown itself lives in the promoted control above.
+    //
+    // The variable is wrapped back into a static `PopupMenu[var, items, …]`
+    // so the stand-in still draws as the menu plate showing the chosen
+    // item — and stays blank while `var` holds none of the items (a quiz
+    // whose answer starts at a sentinel `0`), as the notebook shows it —
+    // rather than printing the raw sentinel value.
+    if let Expr::FunctionCall { args, .. } = expr {
+      let mut static_args = Vec::with_capacity(args.len());
+      static_args.push(Expr::Identifier(v.clone()));
+      static_args.extend(
+        args[1..]
+          .iter()
+          .map(|a| strip_body_popup_menus(a, promoted)),
+      );
+      return call("PopupMenu", static_args);
+    }
     return Expr::Identifier(v.clone());
   }
   match expr {

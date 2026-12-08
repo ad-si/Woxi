@@ -5504,6 +5504,29 @@ fn render_interactive_pane_if_needed(expr: syntax::Expr) -> syntax::Expr {
   }
 }
 
+/// In visual (notebook) display mode, a static `PopupMenu[value, items, …]`
+/// (its value given outright, not as `Dynamic[var]`, which the notebook
+/// front end makes live) displays as its menu plate showing the chosen item
+/// — blank while `value` is none of the items — rather than as the textual
+/// echo of the call.
+fn render_static_popup_menu_if_needed(expr: syntax::Expr) -> syntax::Expr {
+  let is_static_menu = matches!(&expr, syntax::Expr::FunctionCall { name, args }
+    if name == "PopupMenu"
+      && args.len() >= 2
+      && matches!(&args[1], syntax::Expr::List(_))
+      && !matches!(&args[0], syntax::Expr::FunctionCall { name: d, .. }
+        if d == "Dynamic"));
+  if !is_static_menu {
+    return expr;
+  }
+  let svg = evaluator::dispatch::io_functions::expr_to_svg(&expr);
+  if svg.starts_with("<svg") {
+    graphics_result(svg)
+  } else {
+    expr
+  }
+}
+
 /// In visual (notebook) display mode, `Labeled[graphic, caption, pos]`
 /// displays as the two set beside each other. Without this a Manipulate
 /// body that captions its graphic would show only the textual echo of the
@@ -6174,6 +6197,7 @@ fn render_visual_display_pipeline_impl(expr: &syntax::Expr) -> syntax::Expr {
     _ => expr,
   };
   let expr = render_interactive_pane_if_needed(expr);
+  let expr = render_static_popup_menu_if_needed(expr);
   let expr = render_labeled_if_needed(expr);
   let expr = render_dynamic_if_needed(expr);
   let expr = render_event_handler_if_needed(expr);

@@ -59410,8 +59410,13 @@ mod manipulate {
       other => panic!("expected a discrete control, got {other:?}"),
     }
     assert!(
-      !spec.body_code.contains("PopupMenu"),
-      "the pick list moved out of the body: {}",
+      !spec.body_code.contains("Dynamic"),
+      "the live pick list moved out of the body: {}",
+      spec.body_code
+    );
+    assert!(
+      spec.body_code.contains("PopupMenu[a, {1, 2, 3}]"),
+      "a static menu showing `a` stands in for it: {}",
       spec.body_code
     );
     assert!(
@@ -77016,6 +77021,30 @@ mod popup_menu_in_layout_tests {
       )
     };
     assert!(with_choice.contains(">7</text>"), "{with_choice}");
+  }
+
+  /// A static `PopupMenu[value, items]` draws as its menu plate showing the
+  /// chosen item, blank while `value` is none of the items — also inside a
+  /// `Style`d or `Text` layout, which pushes its styling onto each item.
+  #[test]
+  fn static_popup_menu_in_styled_layout_draws_as_a_menu() {
+    clear_state();
+    for code in [
+      "PopupMenu[5, {4, 5, 6}]",
+      "Style[Column[{\"q\", PopupMenu[5, {4, 5, 6}]}], 14]",
+      "Text[Column[{\"q\", PopupMenu[5, {4, 5, 6}]}]]",
+      "Style[Row[{\"q\", PopupMenu[5, {4, 5, 6}]}], Bold]",
+      "Row[{Text[Column[{\"q\", PopupMenu[5, {4, 5, 6}]}]], \"r\"}]",
+    ] {
+      let svg = export_svg(code);
+      assert!(!svg.contains("PopupMenu"), "{code}: {svg}");
+      assert!(svg.contains("<rect"), "{code} draws a plate: {svg}");
+      assert!(svg.contains(">5</text>"), "{code} shows 5: {svg}");
+    }
+    let blank =
+      export_svg("Style[Column[{\"q\", PopupMenu[0, {4, 5, 6}]}], 14]");
+    assert!(!blank.contains("PopupMenu"), "{blank}");
+    assert!(!blank.contains(">0</text>"), "no choice is blank: {blank}");
   }
 
   /// A grid row written `"\n" * {cell}` is the one-cell row `cell`; the
