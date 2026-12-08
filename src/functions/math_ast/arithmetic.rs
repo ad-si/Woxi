@@ -14929,6 +14929,53 @@ fn literal_real_f64(expr: &Expr) -> Option<f64> {
   }
 }
 
+/// Claims the memory an exact power of a rational base will occupy before
+/// it is built. Below `$MaxNumber` (see [`try_power_overflow`]) an exact
+/// power can still need far more than the machine has — `2^(10^12)` has
+/// 10^12 bits — and the allocator would abort the process. wolframscript
+/// reports `General::nomem` there, or fires an enclosing
+/// `MemoryConstrained`.
+fn reserve_exact_power(
+  base: &Expr,
+  exp: &Expr,
+) -> Result<(), InterpreterError> {
+  // log2 of an integer's magnitude: from its f64 value where that is
+  // finite, from its bit length past that.
+  let log2_of = |e: &Expr| -> Option<f64> {
+    match e {
+      Expr::Integer(n) => Some((n.unsigned_abs() as f64).log2()),
+      Expr::BigInteger(n) => Some(n.bits() as f64),
+      _ => None,
+    }
+  };
+  let base_bits = match base {
+    Expr::Integer(_) | Expr::BigInteger(_) => log2_of(base),
+    Expr::FunctionCall { name, args }
+      if name == "Rational" && args.len() == 2 =>
+    {
+      log2_of(&args[0])
+        .zip(log2_of(&args[1]))
+        .map(|(p, q)| p.max(0.0) + q)
+    }
+    _ => None,
+  };
+  let (Some(base_bits), Some(e)) = (base_bits, literal_real_f64(exp)) else {
+    return Ok(());
+  };
+  if !matches!(exp, Expr::Integer(_) | Expr::BigInteger(_))
+    || base_bits.is_nan()
+    || base_bits <= 0.0
+  {
+    return Ok(());
+  }
+  let bytes = (base_bits * e.abs()) / 8.0;
+  // Small results are not worth the bookkeeping.
+  if bytes < 1.0e6 {
+    return Ok(());
+  }
+  crate::evaluator::resource_limits::reserve_memory(bytes as u128)
+}
+
 /// `Overflow[]`/`Underflow[]` for a numeric power whose magnitude leaves the
 /// representable range, matching wolframscript's `$MaxNumber` of about
 /// `1.605*10^1355718576299609` (and, by symmetry, `$MinNumber`).
@@ -15253,6 +15300,7 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
   if let Some(result) = try_power_overflow(base, exp) {
     return Ok(result);
   }
+  reserve_exact_power(base, exp)?;
 
   // Arbitrary-precision base (BigFloat) raised to a real power: compute the
   // value and track precision, instead of leaving `2.`30.^2` unevaluated.

@@ -2406,6 +2406,20 @@ a positive lower bound — `RandomReal[{$MinNumber, x}]` in Demonstration
 
 ## Algebra and calculus
 
+### Algebraic-number functions of a number with a coefficient past 2^63
+
+The minimal polynomial behind `AlgebraicNumberDenominator`,
+`AlgebraicNumberNorm`, `NumberFieldSignature` and the rest is computed over
+`i128`, so an algebraic number whose minimal polynomial has a coefficient
+past that range is reported as not explicit:
+
+```sh
+wolframscript -code 'AlgebraicNumberDenominator[Sqrt[3]/2^70]'
+# 1180591620717411303424
+woxi eval 'AlgebraicNumberDenominator[Sqrt[3]/2^70]'
+# AlgebraicNumberDenominator::nalg: Sqrt[3]/1180591620717411303424 is not an explicit algebraic number.
+```
+
 ### `CoefficientList` of a pole next to a root of the variable
 
 When `x` itself appears with a fractional exponent, Wolfram reads the
@@ -4619,6 +4633,20 @@ three-argument form's `LinearSolve::npdef` (which Woxi uses for both):
 `LinearSolve::posdef: -- Message text not found -- ({{1., 2.}, {2., 1.}})`.
 
 ## Expression structure and evaluation
+
+### `Table` with an inner `Infinity` count
+
+An inner bare count is only read once the outer iterator runs, so
+wolframscript reports `Table::iterb` per outer value (three times, then
+`General::stop`) and returns the inner count as `{Infinity}`. Woxi checks
+every iterator up front and reports it twice, keeping `Infinity` as written:
+
+```sh
+wolframscript -code 'Table[i, {i, 2}, Infinity]'
+# Table[i, {i, 2}, {Infinity}]
+woxi eval 'Table[i, {i, 2}, Infinity]'
+# Table[i, {i, 2}, Infinity]
+```
 
 ### `BooleanConvert[…, "ESOP"]` and non-Boolean variables
 

@@ -2397,21 +2397,38 @@ pub fn algebraic_number_denominator_ast(
   let Some(c) = algebraic_minpoly(&args[0])? else {
     return Ok(nalg_unevaluated("AlgebraicNumberDenominator", args));
   };
+  // The least d with lc | c[k] * d^(n - k) for every k < n (that makes
+  // d * alpha a root of a monic integer polynomial). Prime by prime of lc:
+  // with p^e || lc, d needs v_p(d) >= (e - v_p(c[k])) / (n - k), rounded
+  // up, for each nonzero c[k]. A search over d = 1, 2, ... lc took 10^30
+  // steps for AlgebraicNumberDenominator[10^-30].
   let n = c.len() - 1;
-  let lc = c[n];
-  for d in 1..=lc {
-    let divides_all = (0..n).all(|k| {
-      let mut pow = 1i128 % lc;
-      for _ in 0..(n - k) {
-        pow = (pow * (d % lc)) % lc;
-      }
-      (c[k] % lc) * pow % lc == 0
-    });
-    if divides_all {
-      return Ok(Expr::Integer(d));
+  let lc = c[n].unsigned_abs();
+  let Some(primes) = crate::functions::math_ast::prime_factorization_u128(lc)
+  else {
+    return Ok(nalg_unevaluated("AlgebraicNumberDenominator", args));
+  };
+  let valuation = |mut x: u128, p: u128| -> u32 {
+    let mut v = 0;
+    while x.is_multiple_of(p) {
+      x /= p;
+      v += 1;
     }
+    v
+  };
+  let mut d = BigInt::from(1);
+  for (p, e) in primes {
+    let needed = (0..n)
+      .filter(|&k| c[k] != 0)
+      .map(|k| {
+        let short = e.saturating_sub(valuation(c[k].unsigned_abs(), p));
+        short.div_ceil((n - k) as u32)
+      })
+      .max()
+      .unwrap_or(0);
+    d *= BigInt::from(p).pow(needed);
   }
-  Ok(Expr::Integer(lc))
+  Ok(crate::functions::math_ast::bigint_to_expr(d))
 }
 
 /// Count the real roots of a square-free integer polynomial with a Sturm

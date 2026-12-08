@@ -439,22 +439,17 @@ pub fn table_ast(
     &resolved_spec
   };
   match iter_spec {
-    Expr::Integer(_) | Expr::BigInteger(_) => {
-      // Simple form: Table[expr, n]
-      let n = expr_to_i128(iter_spec).ok_or_else(|| {
-        InterpreterError::EvaluationError("Table: count too large".into())
-      })?;
-      if n < 0 {
-        return Err(InterpreterError::EvaluationError(
-          "Table: count must be non-negative".into(),
-        ));
-      }
-      let mut results = Vec::new();
-      for _ in 0..n {
-        let val = crate::evaluator::evaluate_value(body)?;
-        crate::evaluator::listable::push_list_element(&mut results, val);
-      }
-      Ok(Expr::List(results.into()))
+    // A bare count `Table[expr, n]` is the iterator `{n}`: a real or
+    // rational count truncates (`Table[x, 5/2]` has two elements) and a
+    // negative one gives `{}`.
+    Expr::Integer(_)
+    | Expr::BigInteger(_)
+    | Expr::Real(_)
+    | Expr::BigFloat(..) => {
+      table_ast(body, &Expr::List(vec![iter_spec.clone()].into()))
+    }
+    Expr::FunctionCall { name, .. } if name == "Rational" => {
+      table_ast(body, &Expr::List(vec![iter_spec.clone()].into()))
     }
     Expr::List(items) => {
       if items.is_empty() {
@@ -689,65 +684,25 @@ fn table_over_iterator(
       ));
     }
 
-    let mut results = Vec::new();
-    // `min + 0*step`: a machine-real step makes even the first value a
-    // machine real (`{i, 1, 2, 1.}` starts at `1.`).
-    let mut current_expr = nth_iterator_value(&min_expr, &step_expr, 0)?;
-    let mut safety_counter: usize = 0;
-    // Accumulated rounding (0.25 + 14 * 0.05 = 0.9500000000000003) must not
-    // push the last value past `max`, so compare with a slack proportional
-    // to the step rather than to machine epsilon.
-    let slack = 1e-9 * step_num.abs();
-    if step_num > 0.0 {
-      loop {
-        let current_num =
-          crate::functions::math_ast::try_eval_to_f64_with_infinity(
-            &current_expr,
-          )
-          .ok_or_else(|| {
-            InterpreterError::EvaluationError(
-              "Table: iterator value became non-numeric".into(),
-            )
-          })?;
-        if current_num > max_num + slack {
-          break;
-        }
-        let val = eval_at(&current_expr)?;
-        crate::evaluator::listable::push_list_element(&mut results, val);
-        safety_counter += 1;
-        current_expr =
-          nth_iterator_value(&min_expr, &step_expr, safety_counter)?;
-        if safety_counter > 1_000_000 {
-          return Err(InterpreterError::EvaluationError(
-            "Table: iterator exceeded maximum iterations".into(),
-          ));
-        }
-      }
+    // As many values as Range gives, counted up front like Do's iterator:
+    // the dispatch has already refused a count past the machine integers.
+    let Some(min_num) = crate::functions::math_ast::try_eval_to_f64(&min_expr)
+    else {
+      return Ok(table_unevaluated(body, iter_spec));
+    };
+    let ratio = (max_num - min_num) / step_num;
+    let count = if ratio.is_finite() {
+      (range_step_count(ratio) + 1).max(0)
     } else {
-      loop {
-        let current_num =
-          crate::functions::math_ast::try_eval_to_f64_with_infinity(
-            &current_expr,
-          )
-          .ok_or_else(|| {
-            InterpreterError::EvaluationError(
-              "Table: iterator value became non-numeric".into(),
-            )
-          })?;
-        if current_num < max_num - slack {
-          break;
-        }
-        let val = eval_at(&current_expr)?;
-        crate::evaluator::listable::push_list_element(&mut results, val);
-        safety_counter += 1;
-        current_expr =
-          nth_iterator_value(&min_expr, &step_expr, safety_counter)?;
-        if safety_counter > 1_000_000 {
-          return Err(InterpreterError::EvaluationError(
-            "Table: iterator exceeded maximum iterations".into(),
-          ));
-        }
-      }
+      0
+    };
+    let mut results = Vec::new();
+    for k in 0..count {
+      // `min + k*step`: a machine-real step makes even the first value a
+      // machine real (`{i, 1, 2, 1.}` starts at `1.`).
+      let current_expr = nth_iterator_value(&min_expr, &step_expr, k as usize)?;
+      let val = eval_at(&current_expr)?;
+      crate::evaluator::listable::push_list_element(&mut results, val);
     }
     return Ok(Expr::List(results.into()));
   }
@@ -1416,18 +1371,10 @@ pub fn do_ast(body: &Expr, iter_spec: &Expr) -> Result<Expr, InterpreterError> {
     &resolved_spec
   };
   match iter_spec {
-    Expr::Integer(_) | Expr::BigInteger(_) => {
-      let n = expr_to_i128(iter_spec).unwrap_or(0);
-      for _ in 0..n {
-        match crate::evaluator::evaluate_expr_to_expr(body) {
-          Ok(_) => {}
-          Err(InterpreterError::BreakSignal) => break,
-          Err(InterpreterError::ContinueSignal) => {}
-          Err(InterpreterError::ReturnValue(val)) => return Ok(*val),
-          Err(e) => return Err(e),
-        }
-      }
-      Ok(null_expr())
+    // A bare count `Do[expr, n]` is the iterator `{n}`: a real count
+    // truncates and `Infinity` runs until a `Break[]`.
+    _ if !matches!(iter_spec, Expr::List(_)) => {
+      do_ast(body, &Expr::List(vec![iter_spec.clone()].into()))
     }
     Expr::List(items) if items.len() == 1 => {
       // Do[body, {n}] — repeat n times without iterator variable
@@ -1745,13 +1692,7 @@ where
   F: FnMut(usize) -> Result<(), InterpreterError>,
 {
   match iter_spec {
-    Expr::Integer(_) | Expr::BigInteger(_) => {
-      let n = expr_to_i128(iter_spec).unwrap_or(0);
-      for i in 0..n {
-        step(i as usize)?;
-      }
-      Ok(())
-    }
+    // A bare count is the iterator `{n}`.
     Expr::List(items) if items.len() == 1 => {
       let n_expr = crate::evaluator::evaluate_expr_to_expr(&items[0])?;
       let n = repeat_count(&n_expr)?;
@@ -1843,9 +1784,7 @@ where
       result?;
       Ok(())
     }
-    _ => Err(InterpreterError::EvaluationError(
-      "Do: invalid iterator specification".into(),
-    )),
+    _ => iterate_spec(&Expr::List(vec![iter_spec.clone()].into()), step),
   }
 }
 

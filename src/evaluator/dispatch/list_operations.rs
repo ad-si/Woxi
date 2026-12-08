@@ -3077,6 +3077,16 @@ pub fn dispatch_list_operations(
           }
         }
       }
+      // So does a bare `Infinity`, the one non-real count Wolfram reads as
+      // `{Infinity}` (`::iterb`) rather than as a nonlist iterator.
+      for it in &mut evaluated {
+        if !matches!(it, Expr::List(_))
+          && crate::functions::math_ast::try_eval_to_f64_with_infinity(it)
+            == Some(f64::INFINITY)
+        {
+          *it = Expr::List(vec![it.clone()].into());
+        }
+      }
       let iters = list_helpers_ast::table_counted_iterators(evaluated.clone());
       // An iterator with non-numeric bounds leaves the whole call unevaluated
       // (matching wolframscript's ::iterb / ::nliter) rather than erroring.
