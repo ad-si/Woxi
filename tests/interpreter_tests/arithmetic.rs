@@ -16469,6 +16469,138 @@ mod exact_base_bigfloat_exponent {
         "xx + xx^3/6 + xx^5/120"
       );
     }
+
+    #[test]
+    fn geometric_series_over_odd_indices() {
+      assert_eq!(
+        interpret("Sum[x^n, {n, 1, Infinity, 2}]").unwrap(),
+        "x/(1 - x^2)"
+      );
+      assert_eq!(
+        interpret("Sum[(I x)^n, {n, 1, Infinity, 2}]").unwrap(),
+        "(I*x)/(1 + x^2)"
+      );
+      assert_eq!(
+        interpret("Sum[x^(2 n + 1), {n, 0, Infinity}]").unwrap(),
+        "x/(1 - x^2)"
+      );
+    }
+
+    #[test]
+    fn logarithmic_series_over_odd_indices_is_arctanh() {
+      assert_eq!(
+        interpret("Sum[x^n/n, {n, 1, Infinity, 2}]").unwrap(),
+        "ArcTanh[x]"
+      );
+      assert_eq!(
+        interpret("Sum[(I x)^n/n, {n, 1, Infinity, 2}]").unwrap(),
+        "I*ArcTan[x]"
+      );
+    }
+
+    #[test]
+    fn arithmetico_geometric_series_with_step() {
+      assert_eq!(
+        interpret("Sum[n x^n, {n, 1, Infinity, 2}]").unwrap(),
+        "(x*(1 + x^2))/(-1 + x^2)^2"
+      );
+      assert_eq!(
+        interpret("Sum[n x^n, {n, 2, Infinity, 2}]").unwrap(),
+        "(2*x^2)/(-1 + x^2)^2"
+      );
+    }
+
+    #[test]
+    fn bessel_series_sections() {
+      assert_eq!(
+        interpret("Sum[x^n/n!^2, {n, 0, Infinity, 2}]").unwrap(),
+        "(BesselI[0, 2*Sqrt[x]] + BesselJ[0, 2*Sqrt[x]])/2"
+      );
+      assert_eq!(
+        interpret("Sum[x^n/n!^2, {n, 1, Infinity, 2}]").unwrap(),
+        "(BesselI[0, 2*Sqrt[x]] - BesselJ[0, 2*Sqrt[x]])/2"
+      );
+    }
+
+    #[test]
+    fn rational_times_geometric_over_even_or_odd_indices() {
+      assert_eq!(
+        interpret("Sum[x^n/(n (n + 1)), {n, 2, Infinity, 2}]").unwrap(),
+        "(2*x - 2*ArcTanh[x] - x*Log[1 - x^2])/(2*x)"
+      );
+      assert_eq!(
+        interpret("Sum[x^n/(n (n + 1)), {n, 1, Infinity, 2}]").unwrap(),
+        "(2*x*ArcTanh[x] + Log[1 - x^2])/(2*x)"
+      );
+    }
+  }
+
+  mod infinite_power_series {
+    use super::*;
+
+    #[test]
+    fn reciprocal_squared_factorial_is_bessel() {
+      assert_eq!(
+        interpret("Sum[x^n/n!^2, {n, 0, Infinity}]").unwrap(),
+        "BesselI[0, 2*Sqrt[x]]"
+      );
+      assert_eq!(
+        interpret("Sum[x^n/n!^2, {n, 1, Infinity}]").unwrap(),
+        "-1 + BesselI[0, 2*Sqrt[x]]"
+      );
+      assert_eq!(
+        interpret("Sum[(-x)^n/n!^2, {n, 0, Infinity}]").unwrap(),
+        "BesselJ[0, 2*Sqrt[x]]"
+      );
+      assert_eq!(
+        interpret("Sum[(I x)^n/n!^2, {n, 0, Infinity}]").unwrap(),
+        "BesselI[0, 2*(-1)^(1/4)*Sqrt[x]]"
+      );
+      assert_eq!(
+        interpret("Sum[(-I x)^n/n!^2, {n, 0, Infinity}]").unwrap(),
+        "BesselJ[0, 2*(-1)^(1/4)*Sqrt[x]]"
+      );
+      assert_eq!(
+        interpret("Sum[(2 x)^n/n!^2, {n, 0, Infinity}]").unwrap(),
+        "BesselI[0, 2*Sqrt[2]*Sqrt[x]]"
+      );
+      assert_eq!(
+        interpret("Sum[a x^n/n!^2, {n, 0, Infinity}]").unwrap(),
+        "a*BesselI[0, 2*Sqrt[x]]"
+      );
+    }
+
+    #[test]
+    fn rational_times_geometric_by_partial_fractions() {
+      assert_eq!(
+        interpret("Sum[x^n/(n (n + 1)), {n, 1, Infinity}]").unwrap(),
+        "(x + Log[1 - x] - x*Log[1 - x])/x"
+      );
+      assert_eq!(
+        interpret("Sum[x^n/(n (n + 2)), {n, 1, Infinity}]").unwrap(),
+        "(2*x + x^2 + 2*Log[1 - x] - 2*x^2*Log[1 - x])/(4*x^2)"
+      );
+      assert_eq!(
+        interpret("Sum[x^n/(n + 1), {n, 0, Infinity}]").unwrap(),
+        "-(Log[1 - x]/x)"
+      );
+    }
+
+    #[test]
+    fn bilateral_sum_is_not_the_sum_from_one() {
+      assert_eq!(
+        interpret("Sum[2^k 3^(m - k), {k, -Infinity, Infinity}]").unwrap(),
+        "Sum[2^k*3^(-k + m), {k, -Infinity, Infinity}]"
+      );
+    }
+
+    #[test]
+    fn several_geometric_factors_combine() {
+      assert_eq!(
+        interpret("Sum[2^n x^n, {n, 0, Infinity}]").unwrap(),
+        "(1 - 2*x)^(-1)"
+      );
+    }
   }
 }
 

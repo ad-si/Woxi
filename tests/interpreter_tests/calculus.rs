@@ -32591,3 +32591,70 @@ mod slowly_decaying_tails {
     );
   }
 }
+
+mod series_of_square_root_arguments {
+  use super::*;
+
+  #[test]
+  fn even_function_of_sqrt_is_a_power_series() {
+    assert_eq!(
+      interpret("Normal[Series[Cos[Sqrt[x]], {x, 0, 3}]]").unwrap(),
+      "1 - x/2 + x^2/24 - x^3/720"
+    );
+    assert_eq!(
+      interpret("Normal[Series[Sin[Sqrt[x]]/Sqrt[x], {x, 0, 2}]]").unwrap(),
+      "1 - x/6 + x^2/120"
+    );
+    assert_eq!(
+      interpret("Normal[Series[Exp[Sqrt[x]] + Exp[-Sqrt[x]], {x, 0, 2}]]")
+        .unwrap(),
+      "2 + x + x^2/12"
+    );
+  }
+
+  #[test]
+  fn bessel_of_sqrt() {
+    assert_eq!(
+      interpret("Normal[Series[BesselI[0, 2 Sqrt[x]], {x, 0, 4}]]").unwrap(),
+      "1 + x + x^2/4 + x^3/36 + x^4/576"
+    );
+    assert_eq!(
+      interpret(
+        "Normal[Series[(BesselI[0, 2 (-1)^(1/4) Sqrt[x]] - \
+         BesselJ[0, 2 (-1)^(1/4) Sqrt[x]])/2, {x, 0, 7}]]"
+      )
+      .unwrap(),
+      "I*x - I/36*x^3 + I/14400*x^5 - I/25401600*x^7"
+    );
+  }
+
+  #[test]
+  fn bessel_of_linear_argument() {
+    assert_eq!(
+      interpret("Normal[Series[BesselJ[0, x], {x, 0, 4}]]").unwrap(),
+      "1 - x^2/4 + x^4/64"
+    );
+    assert_eq!(
+      interpret("Normal[Series[BesselI[1, 2 x], {x, 0, 5}]]").unwrap(),
+      "x + x^3/2 + x^5/12"
+    );
+  }
+
+  #[test]
+  fn series_of_closed_form_power_series_sums() {
+    assert_eq!(
+      interpret(
+        "Normal[Series[Sum[xx^n/n!^2, {n, 1, Infinity, 2}], {xx, 0, 5}]]"
+      )
+      .unwrap(),
+      "xx + xx^3/36 + xx^5/14400"
+    );
+    assert_eq!(
+      interpret(
+        "Normal[Series[Sum[xx^n/(n (n + 1)), {n, 1, Infinity}], {xx, 0, 4}]]"
+      )
+      .unwrap(),
+      "xx/2 + xx^2/6 + xx^3/12 + xx^4/20"
+    );
+  }
+}
