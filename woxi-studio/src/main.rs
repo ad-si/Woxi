@@ -5808,14 +5808,18 @@ fn render_manipulate_widget<'a>(
         derived: _,
         single: _,
         exact: _,
+        step,
       } => {
         // A list of draggable 2D points (e.g. polygon vertices): one X/Y
         // slider pair per point, plus add/remove buttons when the spec
-        // allows `LocatorAutoCreate`.
+        // allows `LocatorAutoCreate`. A pane grid (`step`) is the sliders'
+        // step too.
         let x_span = (*x_max - *x_min).abs();
         let y_span = (*y_max - *y_min).abs();
-        let x_step = if x_span > 0.0 { x_span / 100.0 } else { 1.0 };
-        let y_step = if y_span > 0.0 { y_span / 100.0 } else { 1.0 };
+        let (x_step, y_step) = step.unwrap_or((
+          if x_span > 0.0 { x_span / 100.0 } else { 1.0 },
+          if y_span > 0.0 { y_span / 100.0 } else { 1.0 },
+        ));
         let label_widget =
           manipulate_label_widget(&[], label, label_col_width, enabled);
         let mut points_col = Column::new().spacing(4);

@@ -249,6 +249,9 @@ pub enum ControlState {
     /// Which coordinates of each point are still exact integers: Wolfram
     /// binds `{{-10, 0}, …}` as written until a point is first dragged.
     exact: Vec<[bool; 2]>,
+    /// The `{dx, dy}` grid a dragged point snaps to, counted from
+    /// `{x_min, y_min}` (see `woxi::functions::graphics::ManipulateControl`).
+    step: Option<(f64, f64)>,
   },
   /// A `ControlType -> Trigger` control: a play/pause pair sweeping its
   /// variable from `min` toward `max` in `step` increments while the
@@ -423,18 +426,41 @@ impl ControlState {
   }
 
   /// Moves one coordinate (`axis` 0 or 1) of a Locator's point, which from
-  /// then on binds as a machine real. Returns whether the point exists.
+  /// then on binds as a machine real. A Locator with a `step` snaps the
+  /// coordinate to its grid instead, as `lo + Round[value - lo, step]`,
+  /// which stays exact when the corner and the step are integers. Returns
+  /// whether the point exists.
   pub fn move_locator_point(
     &mut self,
     point_idx: usize,
     axis: u8,
     value: f64,
   ) -> bool {
-    let ControlState::Locator { points, exact, .. } = self else {
+    let ControlState::Locator {
+      points,
+      exact,
+      step,
+      x_min,
+      y_min,
+      ..
+    } = self
+    else {
       return false;
     };
     let Some(point) = points.get_mut(point_idx) else {
       return false;
+    };
+    let (lo, step) = match (axis, *step) {
+      (0, Some((dx, _))) => (*x_min, Some(dx)),
+      (_, Some((_, dy))) => (*y_min, Some(dy)),
+      _ => (0.0, None),
+    };
+    let (value, integral) = match step {
+      Some(d) => (
+        lo + ((value - lo) / d).round() * d,
+        lo.fract() == 0.0 && d.fract() == 0.0,
+      ),
+      None => (value, false),
     };
     if axis == 0 {
       point.0 = value;
@@ -442,7 +468,7 @@ impl ControlState {
       point.1 = value;
     }
     if let Some(flags) = exact.get_mut(point_idx) {
-      flags[usize::from(axis.min(1))] = false;
+      flags[usize::from(axis.min(1))] = integral;
     }
     true
   }
@@ -4999,6 +5025,7 @@ fn controls_from_spec(spec: &ManipulateSpec) -> Vec<ControlState> {
         derived,
         single,
         exact,
+        step,
       } => ControlState::Locator {
         name: name.clone(),
         label: label.clone(),
@@ -5012,6 +5039,7 @@ fn controls_from_spec(spec: &ManipulateSpec) -> Vec<ControlState> {
         derived: derived.clone(),
         single: *single,
         exact: exact.clone(),
+        step: *step,
       },
       ManipulateControl::Trigger {
         name,
@@ -16153,6 +16181,84 @@ mod framed_group_tests {
     assert_eq!(
       backgrounds,
       vec![None, Some((1.0, 0.0, 0.0)), Some((0.0, 0.0, 1.0))]
+    );
+  }
+}
+
+#[cfg(test)]
+mod dynamic_module_locator_tests {
+  use super::*;
+
+  /// As part of a scheduled QA routine, Woxi Studio was tested against a
+  /// randomly sampled Wolfram Demonstration notebook (polygon vertices
+  /// dragged on an integer lattice). Its body creates the dragged point
+  /// list as a `DynamicModule` local initialized from an enclosing `With`
+  /// (`With[{start = …}, DynamicModule[{pts = start}, LocatorPane[…]]]`),
+  /// which used to leave the points undraggable. This is a self-authored,
+  /// construct-equivalent example: the list becomes a Locator control that
+  /// snaps to the pane's `{1, 1}` grid, keeps exact integers, and is reset
+  /// from its initializer whenever a real control re-runs the body.
+  #[test]
+  fn dynamic_module_local_dragged_through_locator_pane_is_a_locator() {
+    let code = r#"Manipulate[
+      SeedRandom[k];
+      With[{start = Take[{{0, 0}, {4, 0}, {4, 3}, {0, 3}}, k]},
+        DynamicModule[{pts = start, other = 1},
+          Column[{
+            LocatorPane[Dynamic[pts],
+              Graphics[Line[Dynamic[pts]], PlotRange -> {{-1, 5}, {-1, 5}}],
+              {{-5, -5}, {5, 5}, {1, 1}}],
+            Dynamic[Total[pts] + other]}]]],
+      {{k, 4}, {3, 4}}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state = ManipulateState::from_expr(&expr).expect("build widget");
+    assert_eq!(state.error, None);
+    let pts = state
+      .controls
+      .iter()
+      .position(|c| c.name() == "pts")
+      .unwrap_or_else(|| panic!("no pts control: {:?}", state.controls));
+    assert!(matches!(
+      &state.controls[pts],
+      ControlState::Locator { step: Some((1.0, 1.0)), x_min, .. } if *x_min == -5.0
+    ));
+    assert_eq!(
+      state.controls[pts].current_code(),
+      "{{0, 0}, {4, 0}, {4, 3}, {0, 3}}"
+    );
+
+    let before = state.current_svg().map(str::to_owned);
+    assert!(before.is_some());
+    // A drag snaps to the grid and stays exact.
+    assert!(state.controls[pts].move_locator_point(0, 0, 1.4));
+    assert!(state.controls[pts].move_locator_point(0, 1, -2.6));
+    assert_eq!(
+      state.controls[pts].current_code(),
+      "{{1, -3}, {4, 0}, {4, 3}, {0, 3}}"
+    );
+    // Re-running the body for the drag keeps the dragged point: the
+    // module no longer re-creates its own local from the initializer.
+    if state.request_reeval(pts) {
+      state.run_scheduled_reeval();
+    }
+    assert_eq!(state.error, None);
+    assert_eq!(
+      state.controls[pts].current_code(),
+      "{{1, -3}, {4, 0}, {4, 3}, {0, 3}}"
+    );
+    assert_ne!(state.current_svg().map(str::to_owned), before);
+
+    // Another control re-runs the body and so re-creates the points.
+    let k = state.controls.iter().position(|c| c.name() == "k").unwrap();
+    assert!(state.select_discrete(k, "3"));
+    state.apply_tracking(k);
+    if state.request_reeval(k) {
+      state.run_scheduled_reeval();
+    }
+    assert_eq!(state.error, None);
+    assert_eq!(
+      state.controls[pts].current_code(),
+      "{{0, 0}, {4, 0}, {4, 3}}"
     );
   }
 }
