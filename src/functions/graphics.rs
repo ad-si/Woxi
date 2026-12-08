@@ -11185,7 +11185,8 @@ pub(crate) fn stacked_label_picture(
     _ if label_typesets_fraction(content)
       || formula_has_graphics_operand(content)
       || label_has_large_operator_script(content)
-      || label_has_vector_overscript(content) =>
+      || label_has_vector_overscript(content)
+      || label_has_stacked_inline_box_string(content) =>
     {
       Some(crate::strip_number_precision_markers(
         &crate::evaluator::dispatch::complex_and_special::expr_to_box_form(
@@ -11236,6 +11237,31 @@ fn label_has_vector_overscript(e: &Expr) -> bool {
     Expr::List(items) => items.iter().any(label_has_vector_overscript),
     _ => false,
   }
+}
+
+/// Whether a composite label (a `Row`, a styled item, a list) holds a
+/// string whose inline box notation stacks material, like the barred
+/// `\!\(\*OverscriptBox[\(ρ\), \(_\)]\)` of `Row[{Subscript["ρ", "c"],
+/// "/ …", 3.3}]`. The box layout draws that bar (or fraction) itself, as it
+/// does for such a string standing alone; folded into one line of text with
+/// styled runs it becomes a base letter followed by a combining mark, which
+/// resvg mis-shapes after a `<tspan>`, dropping the letters that follow.
+fn label_has_stacked_inline_box_string(e: &Expr) -> bool {
+  fn walk(e: &Expr) -> bool {
+    match e {
+      Expr::String(s) => has_stacked_inline_box(s),
+      Expr::FunctionCall { name, args }
+        if (name == "Row" || is_style_wrapper(name)) && !args.is_empty() =>
+      {
+        walk(&args[0])
+      }
+      Expr::List(items) => items.iter().any(walk),
+      _ => false,
+    }
+  }
+  // A lone string is laid out through its own arm of
+  // `stacked_label_picture`.
+  !matches!(e, Expr::String(_)) && walk(e)
 }
 
 /// A picture of natural size `w`×`h` turned `angle` radians
