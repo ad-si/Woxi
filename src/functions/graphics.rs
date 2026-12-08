@@ -47856,6 +47856,10 @@ fn resolve_layout_cell(item: &Expr) -> Expr {
     dynamic_current_value(&value)
   } else if is_user_call
     && match &value {
+      // A computed image (`Erosion[img, DiskMatrix[4]]`,
+      // `ImageAdjust[img]`) fills its cell like an image held in a
+      // variable does, rather than keeping its pixel size.
+      Expr::Image { .. } => true,
       Expr::FunctionCall { name, .. } => name == "Graphics",
       Expr::Graphics {
         structure: Some(inner),
