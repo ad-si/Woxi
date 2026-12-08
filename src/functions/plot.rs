@@ -21186,6 +21186,12 @@ pub fn plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if x_transform.is_some() {
     scaling.0 = None;
   }
+  // A logarithmic axis over a range from zero or below starts just above
+  // zero, as wolframscript's sampling does (`{x, 0, 1}` from 1/1024).
+  let x_min = match &scaling.0 {
+    Some(sx) if sx.is_log() && x_min <= 0.0 && x_max > 0.0 => x_max / 1024.0,
+    _ => x_min,
+  };
   let (x_min, x_max) = match &scaling.0 {
     Some(sx) => match (sx.forward(x_min), sx.forward(x_max)) {
       (Some(a), Some(b)) => (a.min(b), a.max(b)),

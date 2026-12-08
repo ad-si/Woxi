@@ -12706,3 +12706,12 @@ On its own, `"Decade"`, `"Century"` or `"Millennium"` is the `"Year"`
 difference scaled, and Woxi matches it. In a unit list wolframscript counts
 odd whole steps: from `{2000, 1, 1}` to `{2026, 5, 1}`, `{"Decade", "Year"}`
 gives `{20, 6.328767123287672}`. Woxi leaves such a list unevaluated.
+
+## Log-scaled plots over ranges reaching zero or below
+
+`LogLinearPlot` and `LogLogPlot` over `{x, xmin, xmax}` with `xmin <= 0`
+start at the first positive point of wolframscript's adaptive sampling:
+`1/1024` of the range for `{x, 0, 1}`, but `0.001953125` for `{x, -1, 1}` and
+`0.2109375` for `{x, -100, 1}`. Woxi starts at `xmax/1024`. A range with
+`xmax <= 0` is reported by wolframscript with `plln` messages that name its
+internal plot variable; Woxi stops with an evaluation error.

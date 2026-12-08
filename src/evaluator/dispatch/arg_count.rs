@@ -255,7 +255,6 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "ComplexExpand" => Some((1, 3)),
     "ComplexListPlot" => Some((1, usize::MAX)),
     "ComplexPlot" => Some((2, usize::MAX)),
-    "ComplexPlot3D" => Some((2, usize::MAX)),
     "ComplexRegionPlot" => Some((2, usize::MAX)),
     "ComposeList" => Some((2, 2)),
     "CompositeQ" => Some((1, 1)),
@@ -283,8 +282,6 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Context" => Some((0, 1)),
     "ContinuedFraction" => Some((1, 2)),
     "ContinuedFractionK" => Some((2, 3)),
-    "ContourPlot" => Some((3, usize::MAX)),
-    "ContourPlot3D" => Some((4, usize::MAX)),
     "Convergents" => Some((1, 2)),
     "Convolve" => Some((4, usize::MAX)),
     "CoordinateBounds" => Some((1, 2)),
@@ -387,7 +384,6 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "DeleteDuplicates" => Some((1, 2)),
     "DeleteDuplicatesBy" => Some((1, 2)),
     "Denominator" => Some((1, 2)),
-    "DensityPlot" => Some((3, usize::MAX)),
     "Depth" => Some((1, 1)),
     "Derivative" => Some((1, usize::MAX)),
     "DesignMatrix" => Some((3, 3)),
@@ -916,6 +912,25 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "ListQ" => Some((1, 1)),
     "ListZTransform" => Some((2, 3)),
     "LocationTest" => Some((1, usize::MAX)),
+    // Function plots: exactly their iterators (or a `vars ∈ region`
+    // pair, see `is_region_plot_form`), then options.
+    "VectorPlot" => Some((3, 3)),
+    "StreamPlot" => Some((3, 3)),
+    "VectorDensityPlot" => Some((3, 3)),
+    "StreamDensityPlot" => Some((3, 3)),
+    "VectorPlot3D" => Some((4, 4)),
+    "StreamPlot3D" => Some((4, 4)),
+    "RegionPlot3D" => Some((4, 4)),
+    "RegionPlot" => Some((3, 3)),
+    "Plot3D" => Some((3, 3)),
+    "ContourPlot" => Some((3, 3)),
+    "DensityPlot" => Some((3, 3)),
+    "ContourPlot3D" => Some((4, 4)),
+    "SphericalPlot3D" => Some((3, 3)),
+    "ComplexPlot3D" => Some((2, 2)),
+    "LineIntegralConvolutionPlot" => Some((3, 3)),
+    "StackedListPlot" => Some((1, 1)),
+    "TernaryListPlot" => Some((1, 1)),
     "DistributionFitTest" => Some((1, 3)),
     "Log" => Some((1, 2)),
     "LogGamma" => Some((1, 1)),
@@ -1296,7 +1311,6 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "SignedRegionDistance" => Some((1, 2)),
     "FindShortestCurve" => Some((3, 3)),
     "ShortestCurveDistance" => Some((3, 3)),
-    "RegionPlot" => Some((3, usize::MAX)),
     "RegionWithin" => Some((2, 2)),
     "RegularExpression" => Some((1, 1)),
     "ReIm" => Some((1, 1)),
@@ -1438,9 +1452,6 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "SSSTriangle" => Some((3, 3)),
     "StandardDeviation" => Some((1, 1)),
     "Standardize" => Some((1, 3)),
-    "StreamDensityPlot" => Some((3, usize::MAX)),
-    "VectorDensityPlot" => Some((3, usize::MAX)),
-    "StreamPlot" => Some((2, usize::MAX)),
     "StreamPosition" => Some((1, 1)),
     "Streams" => Some((0, 1)),
     "StringCases" => Some((1, usize::MAX)),
@@ -1690,7 +1701,6 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "VectorGreaterEqual" => Some((1, 2)),
     "VectorLess" => Some((1, 2)),
     "VectorLessEqual" => Some((1, 2)),
-    "VectorPlot" => Some((3, usize::MAX)),
     "VectorQ" => Some((1, 2)),
     "VertexEccentricity" => Some((2, 2)),
     "VertexInDegree" => Some((1, 2)),
@@ -1771,6 +1781,26 @@ const COUNT_BEFORE_OPTIONS: &[&str] = &[
   "Volume",
 ];
 
+/// Plots of functions over iterators, which take exactly their iterators
+/// (the counts in the table above) or a `vars ∈ region` pair.
+const FUNCTION_PLOTS: &[&str] = &[
+  "VectorPlot",
+  "StreamPlot",
+  "VectorDensityPlot",
+  "StreamDensityPlot",
+  "VectorPlot3D",
+  "StreamPlot3D",
+  "RegionPlot3D",
+  "RegionPlot",
+  "Plot3D",
+  "ContourPlot",
+  "DensityPlot",
+  "ContourPlot3D",
+  "SphericalPlot3D",
+  "ComplexPlot3D",
+  "LineIntegralConvolutionPlot",
+];
+
 /// Whether the built-in `name` takes options at all.
 pub fn takes_options(name: &str) -> bool {
   FUNCTIONS_WITH_OPTIONS.contains(name)
@@ -1821,10 +1851,34 @@ pub fn check_arg_count(
     return Some(Ok(unevaluated(name, args)));
   }
   let (min, max) = get_arg_count_range(name)?;
+  // A function plot takes no rule as an argument: all its trailing rules
+  // are options, and `f, vars ∈ region` stands for the iterators.
+  if FUNCTION_PLOTS.contains(&name) {
+    let n = args.len()
+      - args[1.min(args.len())..]
+        .iter()
+        .rev()
+        .take_while(|a| is_option_arg(a))
+        .count();
+    let region_form = n == 2
+      && matches!(&args[1], Expr::FunctionCall { name, .. } if name == "Element");
+    if n == min || region_form {
+      return None;
+    }
+  }
   // A function that takes options counts only the arguments before its
   // trailing options, as wolframscript does: `Fit[data, f, x,
   // WorkingPrecision -> 20]` has three arguments.
-  let n = if FUNCTIONS_WITH_OPTIONS.contains(name) {
+  let n = if FUNCTIONS_WITH_OPTIONS.contains(name)
+    && FUNCTION_PLOTS.contains(&name)
+  {
+    args.len()
+      - args[1.min(args.len())..]
+        .iter()
+        .rev()
+        .take_while(|a| is_option_arg(a))
+        .count()
+  } else if FUNCTIONS_WITH_OPTIONS.contains(name) {
     let trailing = args.iter().rev().take_while(|a| is_option_arg(a)).count();
     // A rule may also be a positional argument (`ReplaceAll`-style or a
     // data rule), so only discount options beyond what the minimum needs.

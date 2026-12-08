@@ -7105,6 +7105,11 @@ fn parse_vector_arrow_style(args: &[Expr], start: usize) -> VectorArrowStyle {
   style
 }
 
+/// The most streamlines across a stream plot and arrows along a vector
+/// plot's axis that make a difference to the drawing.
+const MAX_LINES_ACROSS: f64 = 400.0;
+const MAX_VECTOR_POINTS: f64 = 400.0;
+
 /// `VectorPoints`: where a vector plot puts its arrows.
 #[derive(Clone, Debug, PartialEq)]
 enum VectorPoints {
@@ -7130,9 +7135,10 @@ enum VectorPointsSpec {
 /// points, `Coarse` 10, `Fine` 25, as in Wolfram; a list of points places
 /// the arrows exactly there).
 fn parse_vector_points(args: &[Expr], start: usize) -> VectorPoints {
+  // More arrows than pixels draw nothing more: a count is capped there.
   let count = |e: &Expr| -> Option<usize> {
     let n = try_eval_to_f64(&evaluate_expr_to_expr(e).ok()?)?;
-    (n >= 1.0).then(|| n.round() as usize)
+    (n >= 1.0).then(|| n.min(MAX_VECTOR_POINTS).round() as usize)
   };
   let point = |e: &Expr| match e {
     Expr::List(xy) if xy.len() == 2 => {
@@ -8262,9 +8268,11 @@ fn stream_primitives(
     Some(Expr::Identifier(s)) if s == "Coarse" => 11.0,
     Some(Expr::Identifier(s)) if s == "Medium" => 16.0,
     Some(Expr::Identifier(s)) if s == "Fine" => 26.0,
+    // Past a few hundred lines across, the separation is below a pixel:
+    // a larger setting (`10^100`) draws the same plot.
     Some(e) => try_eval_to_f64(e)
       .filter(|n| *n >= 1.0)
-      .map_or(22.0, |n| 2.2 * n.sqrt()),
+      .map_or(22.0, |n| (2.2 * n.sqrt()).min(MAX_LINES_ACROSS)),
     None => 22.0,
   };
 

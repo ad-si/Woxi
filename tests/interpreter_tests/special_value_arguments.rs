@@ -814,3 +814,121 @@ mod structural_arguments {
     );
   }
 }
+
+// Invalid option values and plots called with the wrong iterators.
+mod option_values {
+  use super::*;
+
+  #[test]
+  fn function_plot_argument_counts() {
+    // Trailing rules of a function plot are options, not arguments.
+    check(
+      "VectorDensityPlot[Sin[x], {x, 0, 1}, Evaluated -> True]",
+      "VectorDensityPlot[Sin[x], {x, 0, 1}, Evaluated -> True]",
+      &["VectorDensityPlot::argrx: VectorDensityPlot called with 2 \
+         arguments; 3 arguments are expected."],
+    );
+    check(
+      "VectorPlot[Sin[x]]",
+      "VectorPlot[Sin[x]]",
+      &[
+        "VectorPlot::argr: VectorPlot called with 1 argument; 3 arguments \
+         are expected.",
+      ],
+    );
+    check(
+      "RegionPlot3D[x y, {x, 0, 1}]",
+      "RegionPlot3D[x*y, {x, 0, 1}]",
+      &[
+        "RegionPlot3D::argrx: RegionPlot3D called with 2 arguments; 4 \
+         arguments are expected.",
+      ],
+    );
+    check(
+      "VectorDensityPlot[{x, y}, {x, 0, 1}, {y, 0, 1}, {z, 0, 1}]",
+      "VectorDensityPlot[{x, y}, {x, 0, 1}, {y, 0, 1}, {z, 0, 1}]",
+      &[
+        "VectorDensityPlot::nonopt: Options expected (instead of {z, 0, \
+         1}) beyond position 3 in VectorDensityPlot[{x, y}, {x, 0, 1}, {y, \
+         0, 1}, {z, 0, 1}]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "StackedListPlot[Sin[x], {x, 0, 1}]",
+      "StackedListPlot[Sin[x], {x, 0, 1}]",
+      &[
+        "StackedListPlot::nonopt: Options expected (instead of {x, 0, 1}) \
+         beyond position 1 in StackedListPlot[Sin[x], {x, 0, 1}]. An option \
+         must be a rule or a list of rules.",
+      ],
+    );
+    let invlvar = "DensityPlot3D::invlvar: A sequence of variables of the \
+                   form {x, xmin, xmax} or vars ∈ region is expected beyond \
+                   position 1.";
+    check(
+      "DensityPlot3D[x y, {x, 0, 1}, {y, 0, 1}]",
+      "DensityPlot3D[x*y, {x, 0, 1}, {y, 0, 1}]",
+      &[invlvar],
+    );
+    check(
+      "DensityPlot3D[x y, {x, 0, 1}, {y, 0, 1}, OpacityFunction -> {}]",
+      "DensityPlot3D[x*y, {x, 0, 1}, {y, 0, 1}, OpacityFunction -> {}]",
+      &[invlvar],
+    );
+    check(
+      "Head[StreamPlot[{x, -y}, {x, 0, 1}, {y, 0, 1}]]",
+      "Graphics",
+      &[],
+    );
+  }
+
+  #[test]
+  fn huge_point_counts() {
+    check(
+      "Head[StreamPlot[{x, y}, {x, 0, 1}, {y, 0, 1}, StreamPoints -> \
+       10^100]]",
+      "Graphics",
+      &[],
+    );
+    check(
+      "Head[ListVectorPlot[{{1, 2}, {3, 4}}, VectorPoints -> 10^100]]",
+      "Graphics",
+      &[],
+    );
+  }
+
+  #[test]
+  fn fourier_parameters() {
+    check(
+      "Fourier[{1, 2, 3}, FourierParameters -> Infinity]",
+      "Fourier[{1, 2, 3}, FourierParameters -> Infinity]",
+      &[
+        "Fourier::fpopt: The value of the option FourierParameters -> \
+         Infinity should be a length-2 list.",
+      ],
+    );
+    check(
+      "InverseFourier[{1, 2, 3}, FourierParameters -> {x, 1}]",
+      "InverseFourier[{1, 2, 3}, FourierParameters -> {x, 1}]",
+      &[
+        "InverseFourier::fpopt: The value of the option FourierParameters \
+         -> {x, 1} should be a length-2 list.",
+      ],
+    );
+  }
+
+  #[test]
+  fn log_plot_from_zero() {
+    check("Head[LogLogPlot[Sin[x], {x, 0, 1}]]", "Graphics", &[]);
+    check("Head[LogLinearPlot[Sin[x], {x, -1, 1}]]", "Graphics", &[]);
+  }
+
+  #[test]
+  fn rasterize_nonpositive_resolution() {
+    check(
+      "ImageDimensions[Rasterize[{1, 2, 3}, ImageResolution -> -1]]",
+      "{1, 1}",
+      &[],
+    );
+  }
+}

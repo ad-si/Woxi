@@ -6390,6 +6390,21 @@ fn fourier_impl(
     }
   };
 
+  // A FourierParameters setting that is no pair of numbers.
+  if parse_fourier_parameters(&args[1..]).is_err()
+    && let Some(rule) = args[1..].iter().find(|a| {
+      matches!(a, Expr::Rule { pattern, .. }
+        if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "FourierParameters"))
+    })
+  {
+    crate::emit_message(&format!(
+      "{func_name}::fpopt: The value of the option {} should be a length-2 \
+       list.",
+      expr_to_string(rule)
+    ));
+    return Ok(unevaluated(func_name, args));
+  }
+
   // Rectangular arrays of rank >= 2 are transformed along every axis.
   if matches!(items[0], Expr::List(_)) {
     return fourier_array_impl(func_name, args, inverse);

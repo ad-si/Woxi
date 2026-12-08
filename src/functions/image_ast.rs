@@ -15155,11 +15155,9 @@ fn rasterize_svg_with(
     ),
   };
 
-  if pix_w == 0 || pix_h == 0 {
-    return Err(InterpreterError::EvaluationError(
-      "Rasterize: resulting image has zero size".into(),
-    ));
-  }
+  // A resolution of zero or below still gives a pixel, as in
+  // wolframscript (`ImageResolution -> -1` is a 1×1 image).
+  let (pix_w, pix_h) = (pix_w.max(1), pix_h.max(1));
 
   // Create pixmap and fill with white background
   let mut pixmap =

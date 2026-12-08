@@ -1475,6 +1475,21 @@ pub fn dispatch_plotting(
         crate::functions::plot3d::contour_plot3d_ast(args)
       }))
     }
+    // Too few iterators: reported outside the plot's own quiet evaluation.
+    "DensityPlot3D"
+      if (2..4).contains(
+        &args
+          .iter()
+          .take_while(|a| {
+            !matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+          })
+          .count(),
+      ) =>
+    {
+      crate::functions::volume_plots::density_plot3d_ast(args)
+        .map(|_| unevaluated(name, args))
+        .into()
+    }
     "DensityPlot3D" | "SliceDensityPlot3D" | "SliceContourPlot3D"
       if args.len() >= 4 =>
     {
