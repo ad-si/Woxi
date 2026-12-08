@@ -29869,27 +29869,82 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       ));
     }
 
-    /// A scalar-pair `PlotRange -> {min, max}` fixes BOTH axes in
-    /// ParametricPlot (x and y are both dependent coordinates), so the frame
-    /// stays square and stable regardless of the sampled data extent.
+    /// A scalar-pair `PlotRange -> {min, max}` is the *y* range only in
+    /// ParametricPlot, as in `Plot` and `Graphics`: the x range still
+    /// follows the curve.
     #[test]
-    fn parametric_plot_scalar_plot_range_fixes_both_axes() {
+    fn parametric_plot_scalar_plot_range_fixes_only_y() {
       let svg = export_svg(
         "ParametricPlot[{Cos[t], Sin[t]}, {t, 0, 2 Pi}, \
          PlotRange -> {-5, 5}]",
       );
-      // Both axes span -5..5 → the unit circle occupies only 1/5 of each
-      // dimension and the canvas is square.
+      // y spans -5..5 while x keeps the circle's -1..1, so the canvas is
+      // about five times taller than wide.
+      let head = svg.lines().next().unwrap();
+      let dim = |key: &str| -> f64 {
+        head
+          .split(&format!(" {key}=\""))
+          .nth(1)
+          .unwrap()
+          .split('"')
+          .next()
+          .unwrap()
+          .parse()
+          .unwrap()
+      };
       assert!(
-        svg.contains("width=\"360\" height=\"360\""),
-        "expected a square canvas from the symmetric PlotRange"
+        dim("height") > 4.0 * dim("width"),
+        "expected a tall canvas: {head}"
       );
-      // Tick labels reach ±4 on the fixed axes.
-      let labels = [x_tick_labels(&svg), y_tick_labels(&svg)].concat();
-      let has_tick = |t: &str| labels.iter().any(|l| l == t);
+      let xs = x_tick_labels(&svg);
+      let ys = y_tick_labels(&svg);
       assert!(
-        has_tick("-4") && has_tick("4"),
-        "expected the fixed -5..5 axes to carry ±4 tick labels"
+        ys.iter().any(|l| l == "4") && ys.iter().any(|l| l == "-4"),
+        "expected the fixed -5..5 y axis to carry ±4 tick labels: {ys:?}"
+      );
+      assert!(
+        !xs.iter().any(|l| l == "4" || l == "-4" || l == "2"),
+        "expected the x axis to follow the circle's -1..1: {xs:?}"
+      );
+    }
+
+    /// The x range of a scalar-pair `PlotRange` follows the data in
+    /// `AbsoluteOptions` too, and a curve reaching past the y range keeps
+    /// its full x extent (`PolarPlot` shares the parser).
+    #[test]
+    fn parametric_plot_scalar_plot_range_keeps_x_extent() {
+      let ranges = interpret(
+        "{AbsoluteOptions[ParametricPlot[{3 Cos[t], 3 Sin[t]}, \
+         {t, 0, 2 Pi}, PlotRange -> {-1, 1}], PlotRange], \
+         AbsoluteOptions[PolarPlot[3, {t, 0, 2 Pi}, \
+         PlotRange -> {-1, 1}], PlotRange]}",
+      )
+      .unwrap();
+      for part in ranges.split("PlotRange -> {{").skip(1) {
+        let x_hi: f64 = part
+          .split("}, {")
+          .next()
+          .unwrap()
+          .split(", ")
+          .nth(1)
+          .unwrap()
+          .parse()
+          .unwrap();
+        assert!(x_hi >= 3.0, "x range clipped: {ranges}");
+        assert!(part.contains("{-1., 1.}"), "y range not fixed: {ranges}");
+      }
+    }
+
+    /// A bare `PlotRange -> r` still fixes both axes to `{-r, r}`.
+    #[test]
+    fn parametric_plot_bare_plot_range_fixes_both_axes() {
+      assert_eq!(
+        interpret(
+          "AbsoluteOptions[ParametricPlot[{Cos[t], Sin[t]}, {t, 0, 2 Pi}, \
+           PlotRange -> 2], PlotRange]"
+        )
+        .unwrap(),
+        "{PlotRange -> {{-2., 2.}, {-2., 2.}}}"
       );
     }
 
