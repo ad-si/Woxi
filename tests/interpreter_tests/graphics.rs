@@ -33547,6 +33547,50 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert_eq!(texts(&bare), 0, "FrameTicks -> None drops the labels");
     }
 
+    /// `FrameTicks -> {{l, r}, {b, t}}` sets each frame edge on its own: an
+    /// explicit list replaces the automatic ticks and `None` leaves the
+    /// edge bare.
+    #[test]
+    fn histogram_frame_ticks_per_edge() {
+      let data = "{1, 2, 2, 3, 3, 3, 4, 4, 5}";
+      let labels = |s: &str| -> Vec<String> {
+        s.split("<text")
+          .skip(1)
+          .filter_map(|t| {
+            let body = &t[t.find('>')? + 1..];
+            Some(body[..body.find('<')?].to_string())
+          })
+          .collect()
+      };
+      let lines = |s: &str| s.matches("<line").count();
+      let svg = export_svg(&format!(
+        r#"Histogram[{data}, Frame -> True, FrameTicks -> {{{{None, None}}, {{{{{{2, "two"}}, {{4, "four"}}}}, None}}}}]"#
+      ));
+      assert_eq!(labels(&svg), ["two", "four"], "{svg}");
+      // The two axis lines and the two listed marks, none on the left,
+      // top or right edge.
+      assert_eq!(lines(&svg), 4, "{svg}");
+      // Bare positions label themselves; the left edge keeps its
+      // automatic ticks and the bottom one has none.
+      let svg = export_svg(&format!(
+        "Histogram[{data}, Frame -> True, FrameTicks -> {{{{Automatic, None}}, {{None, None}}}}]"
+      ));
+      let ys = labels(&svg);
+      assert!(
+        !ys.is_empty() && ys.iter().all(|l| l.contains('.')),
+        "{ys:?}"
+      );
+      let svg = export_svg(&format!(
+        "Histogram[{data}, Frame -> True, FrameTicks -> {{{{None, None}}, {{{{1, 5}}, None}}}}]"
+      ));
+      assert_eq!(labels(&svg), ["1", "5"], "{svg}");
+      // The first of repeated `FrameTicks` settings wins.
+      let svg = export_svg(&format!(
+        "Histogram[{data}, Frame -> True, FrameTicks -> {{{{None, None}}, {{{{3}}, None}}}}, FrameTicks -> Automatic]"
+      ));
+      assert_eq!(labels(&svg), ["3"], "{svg}");
+    }
+
     /// Without values a histogram has no bars, but an explicit `PlotRange`
     /// still fixes the axes, ticks and labels drawn around them.
     #[test]
