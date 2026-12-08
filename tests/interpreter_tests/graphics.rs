@@ -73590,7 +73590,7 @@ mod grid_text_in_graphics {
     // The curve stops at the PlotRange boundary x = 0.5 instead of
     // running on to x = 1: a clipped line is shorter than an unclipped one.
     let clipped = interpret(
-      r#"Length[Cases[ParametricPlot3D[{t, 0, 0}, {t, 0, 1}, PlotRange -> {{0, 0.5}, {-1, 1}, {-1, 1}}][[1]], _Line]]"#,
+      r#"Length[Cases[ParametricPlot3D[{t, 0, 0}, {t, 0, 1}, PlotRange -> {{0, 0.5}, {-1, 1}, {-1, 1}}][[1]], _Line, Infinity]]"#,
     )
     .unwrap();
     assert_eq!(clipped, "1", "{clipped}");

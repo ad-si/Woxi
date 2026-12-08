@@ -6022,4 +6022,63 @@ mod plot3d_cuts {
     let shown = svg(&format!("Show[Graphics3D[Point[{{0, 0, 0}}]], {plot}]"));
     assert!(shown.contains("stroke=\"rgb(255,0,0)\" stroke-width=\"2.0\""));
   }
+
+  /// Each curve of a `ParametricPlot3D` keeps its `PlotStyle` entry to
+  /// itself. Regression: the curves' directives were spliced into one flat
+  /// primitive list, so a translucent `RGBColor[r, g, b, a]` (and a
+  /// `Thick`) of one curve leaked into every curve drawn after it.
+  #[test]
+  fn parametric_plot3d_curve_styles_do_not_leak() {
+    let out = svg(
+      "ParametricPlot3D[{{t, 0, t/2}, {t, t, 0}, {0, t, t}}, {t, 0, 1}, \
+        PlotStyle -> {{RGBColor[1, 0, 1, 0.5]}, {Red, Thick}, {Blue}}]",
+    );
+    let polyline = |color: &str| {
+      out
+        .split("<polyline")
+        .skip(1)
+        .map(|p| p.split('>').next().unwrap_or(""))
+        .find(|p| p.contains(&format!("stroke=\"rgb({color})\"")))
+        .unwrap_or_else(|| panic!("no {color} curve in {out}"))
+        .to_string()
+    };
+    assert!(polyline("255,0,255").contains("opacity=\"0.5\""));
+    assert!(!polyline("255,0,0").contains("opacity"));
+    assert!(!polyline("0,0,255").contains("opacity"));
+  }
+
+  /// `FaceGrids` lines (and box edges) on the faces turned away from the
+  /// viewer lie behind everything in the box, so a curve running along one
+  /// of them is drawn over its whole length. Regression: the gray grid
+  /// pieces were depth-sorted piece by piece among the curve's pieces, and
+  /// those whose midpoints sorted nearer cut through the curve.
+  #[test]
+  fn back_face_grid_lines_stay_behind_a_curve_on_them() {
+    for boxed in ["False", "True"] {
+      let out = svg(&format!(
+        "ParametricPlot3D[{{0, t, 0}}, {{t, 0, 1}}, PlotStyle -> {{Red, Thick}}, \
+          PlotRange -> {{0, 1}}, Axes -> False, Boxed -> {boxed}, \
+          BoxStyle -> Blue, \
+          FaceGrids -> {{{{{{0, 0, -1}}, {{{{0, 1}}, {{0, 1}}}}}}}}]"
+      ));
+      let first_red = out.find("stroke=\"rgb(255,0,0)\"").expect("red curve");
+      let last_grid = out
+        .rfind("stroke=\"rgb(217,217,217)\"")
+        .expect("face grid lines");
+      assert!(
+        last_grid < first_red,
+        "Boxed -> {boxed}: grid drawn over curve"
+      );
+      if boxed == "True" {
+        // The back edge under the curve (x = 0 on the floor) is drawn
+        // before it; front edges still come after.
+        let blue: Vec<usize> = out
+          .match_indices("stroke=\"rgb(0,0,255)\"")
+          .map(|(i, _)| i)
+          .collect();
+        assert!(blue.iter().any(|&i| i < first_red));
+        assert!(blue.iter().any(|&i| i > first_red));
+      }
+    }
+  }
 }
