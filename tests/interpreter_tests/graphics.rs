@@ -39966,6 +39966,25 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     }
 
     #[test]
+    fn array_plot_non_real_cells_are_dark_red_and_unscaled() {
+      // Regression: a non-real cell (e.g. `Log` of a negative number) was
+      // read as 0.0, so it took a color from the scale and stretched the
+      // scale's range. Wolfram draws it in `RGBColor[0.5, 0, 0]` and
+      // scales the real cells by themselves.
+      let svg = export_svg(
+        "ArrayPlot[{{1, 2}, {3 + I, 0.5 - 2.5 I}}, ColorFunction -> \"Rainbow\"]",
+      );
+      assert_eq!(svg.matches("fill=\"#800000\"").count(), 2, "{svg}");
+      // 1 and 2 are the ends of the scale: Rainbow's purple and red.
+      assert!(svg.contains("fill=\"#781C86\""), "{svg}");
+      assert!(svg.contains("fill=\"#DB2122\""), "{svg}");
+      // A ColorRules entry for the non-real value still takes precedence.
+      let svg = export_svg("ArrayPlot[{{0, I}}, ColorRules -> {I -> Blue}]");
+      assert!(svg.contains("fill=\"#0000FF\""), "{svg}");
+      assert!(!svg.contains("fill=\"#800000\""), "{svg}");
+    }
+
+    #[test]
     fn array_plot_color_rules_directive_lists() {
       // Regression: a ColorRules right-hand side mixing a color with other
       // directives (`{Hue[h], AbsoluteThickness[t]}` or `Directive[…]`)
