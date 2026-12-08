@@ -15402,6 +15402,35 @@ mod plot3d {
       assert!(!shown.contains(">4.5</text>"));
     }
 
+    /// `Plot3D` spells a height-only `PlotRange -> {zmin, zmax}` out with
+    /// its domain, as wolframscript returns it (the iterator's own ends,
+    /// lower end first).
+    #[test]
+    fn plot3d_spells_out_height_only_plot_range() {
+      assert_eq!(
+        interpret(
+          "Options[Plot3D[x y, {x, 0, Pi}, {y, 2, 0}, PlotRange -> {0, 1}], \
+           PlotRange]"
+        )
+        .unwrap(),
+        "{PlotRange -> {{0, Pi}, {0, 2}, {0, 1}}}"
+      );
+    }
+
+    /// A `Show` of a `Plot3D` whose `RegionFunction` leaves part of the
+    /// domain empty still spans the whole domain: the x axis runs to 800
+    /// rather than shrinking to the drawn part of the surface.
+    #[test]
+    fn show_keeps_plot3d_domain_under_region_function() {
+      let shown = export_svg(
+        "Show[Plot3D[(x + y)/400, {x, 0, 800}, {y, 0, 300}, \
+         PlotRange -> {0, 1}, \
+         RegionFunction -> Function[{x, y}, (x + y)/400 < 1]], \
+         Graphics3D[Point[{100, 100, 0.5}]]]",
+      );
+      assert!(shown.contains(">800</text>"), "x axis lost its domain end");
+    }
+
     /// `Specularity[color, n]` describes a surface's *highlight*, not its
     /// body color: a sphere given `{GrayLevel[.25], Specularity[White, 10]}`
     /// (the Kepler's-conjecture cannonball stack) stays dark gray and gains a
