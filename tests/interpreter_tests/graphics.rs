@@ -43625,7 +43625,8 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
       assert_eq!(svg.matches("<image").count(), 1, "one image: {svg}");
       assert!(
-        svg.contains("x=\"80.00\" y=\"80.00\" width=\"40.00\" height=\"40.00\""),
+        svg
+          .contains("x=\"80.00\" y=\"80.00\" width=\"40.00\" height=\"40.00\""),
         "the image must be 40 pixels wide and centered on the locator: {svg}"
       );
       assert!(
