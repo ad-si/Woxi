@@ -607,6 +607,10 @@ struct EdgeForm {
   thickness: Option<f64>,
   /// `EdgeForm[{Dashed, …}]`: the edge's dash pattern, as `Dashing` keeps it.
   dashing: Option<Vec<f64>>,
+  /// Whether the `EdgeForm` sets the edge's own opacity (`Opacity[a]`
+  /// inside it, or a color with an alpha channel). Without one, the edge
+  /// takes the `Opacity` in force for the primitive it outlines.
+  opacity_set: bool,
 }
 
 /// `Haloing[…]` directive: draws a contrasting outline (halo) behind a
@@ -3127,12 +3131,14 @@ fn apply_directive(expr: &Expr, style: &mut StyleState) -> bool {
             color: None,
             thickness: None,
             dashing: None,
+            opacity_set: false,
           });
         } else {
           let mut ef = EdgeForm {
             color: None,
             thickness: None,
             dashing: None,
+            opacity_set: false,
           };
           // Unwrap Lists and `Directive[…]` wrappers (at any depth):
           // `EdgeForm[{GrayLevel[0, 0.5]}]`, `EdgeForm[Directive[Thick, Red]]`.
@@ -3201,6 +3207,8 @@ fn apply_directive(expr: &Expr, style: &mut StyleState) -> bool {
             ef.color =
               Some(ef.color.unwrap_or(Color::new(0.0, 0.0, 0.0)).with_alpha(o));
           }
+          ef.opacity_set =
+            edge_opacity.is_some() || ef.color.is_some_and(|c| c.a < 1.0);
           style.edge_form = Some(ef);
         }
         true
@@ -15447,17 +15455,27 @@ fn symbolic_thickness_arg(arg: &Expr) -> Option<f64> {
 /// Wolfram draws no edge for `EdgeForm[]` / `EdgeForm[None]`; an
 /// `EdgeForm` naming only a thickness draws it in black, and one naming
 /// only a color draws it at the default width of 1.
+///
+/// An `EdgeForm` without an opacity of its own is drawn at the `Opacity`
+/// in force (`{Opacity[0.2], EdgeForm[Blue], Polygon[…]}` has a faint
+/// blue outline), whichever of the two directives comes first.
 fn edge_stroke(
-  edge_form: Option<&EdgeForm>,
+  style: &StyleState,
   bb: &BBox,
   svg_w: f64,
 ) -> Option<(Color, f64)> {
-  let ef = edge_form.as_ref()?;
+  let ef = style.edge_form.as_ref()?;
   if ef.color.is_none() && ef.thickness.is_none() && ef.dashing.is_none() {
     return None;
   }
+  let color = ef.color.unwrap_or(Color::new(0.0, 0.0, 0.0));
+  let color = if ef.opacity_set || style.opacity >= 1.0 {
+    color
+  } else {
+    color.with_alpha(style.opacity)
+  };
   Some((
-    ef.color.unwrap_or(Color::new(0.0, 0.0, 0.0)),
+    color,
     ef.thickness.map_or(1.0, |t| thickness_px(t, bb, svg_w)),
   ))
 }
@@ -19063,7 +19081,7 @@ fn plain_opaque_polygon<'a>(
     && style.texture.is_none()
     && style.halo.is_none()
     && style.drop_shadow.is_none()
-    && edge_stroke(style.edge_form.as_ref(), bb, svg_w).is_none()
+    && edge_stroke(style, bb, svg_w).is_none()
     && color.a >= 1.0
     && !polygon_self_intersects(points))
   .then_some((color, points.as_slice()))
@@ -19572,11 +19590,10 @@ fn render_primitive_smoothing_as_given(
       let sry = *ry / bb.height() * svg_h;
       let color = style.effective_face_color();
       // Edge form for stroke
-      let (stroke_color, stroke_width) =
-        match edge_stroke(style.edge_form.as_ref(), bb, svg_w) {
-          Some((sc, sw)) => (Some(sc), sw),
-          None => (None, 0.0),
-        };
+      let (stroke_color, stroke_width) = match edge_stroke(style, bb, svg_w) {
+        Some((sc, sw)) => (Some(sc), sw),
+        None => (None, 0.0),
+      };
       let stroke_attr = if let Some(sc) = stroke_color {
         let so = if sc.a < 1.0 {
           format!(" stroke-opacity=\"{}\"", sc.a)
@@ -19668,7 +19685,7 @@ fn render_primitive_smoothing_as_given(
         String::new()
       };
       // Edge form for stroke
-      let stroke_attr = match edge_stroke(style.edge_form.as_ref(), bb, svg_w) {
+      let stroke_attr = match edge_stroke(style, bb, svg_w) {
         Some((sc, sw)) => {
           let so = if sc.a < 1.0 {
             format!(" stroke-opacity=\"{}\"", sc.a)
@@ -19725,11 +19742,10 @@ fn render_primitive_smoothing_as_given(
       let sh = (*y_max - *y_min) / bb.height() * svg_h;
       let color = style.effective_face_color();
       // Edge form
-      let (stroke_color, stroke_width) =
-        match edge_stroke(style.edge_form.as_ref(), bb, svg_w) {
-          Some((sc, sw)) => (Some(sc), sw),
-          None => (None, 0.0),
-        };
+      let (stroke_color, stroke_width) = match edge_stroke(style, bb, svg_w) {
+        Some((sc, sw)) => (Some(sc), sw),
+        None => (None, 0.0),
+      };
       let stroke_attr = if let Some(sc) = stroke_color {
         let so = if sc.a < 1.0 {
           format!(" stroke-opacity=\"{}\"", sc.a)
@@ -19801,11 +19817,10 @@ fn render_primitive_smoothing_as_given(
         })
         .collect();
       // Edge form
-      let (stroke_color, stroke_width) =
-        match edge_stroke(style.edge_form.as_ref(), bb, svg_w) {
-          Some((sc, sw)) => (Some(sc), sw),
-          None => (None, 0.0),
-        };
+      let (stroke_color, stroke_width) = match edge_stroke(style, bb, svg_w) {
+        Some((sc, sw)) => (Some(sc), sw),
+        None => (None, 0.0),
+      };
       let stroke_attr = if let Some(sc) = stroke_color {
         let so = if sc.a < 1.0 {
           format!(" stroke-opacity=\"{}\"", sc.a)
@@ -20732,8 +20747,7 @@ fn render_primitive_smoothing_as_given(
         } else {
           String::new()
         };
-        let stroke_attr = match edge_stroke(style.edge_form.as_ref(), bb, svg_w)
-        {
+        let stroke_attr = match edge_stroke(style, bb, svg_w) {
           Some((sc, esw)) => {
             let so = if sc.a < 1.0 {
               format!(" stroke-opacity=\"{}\"", sc.a)
