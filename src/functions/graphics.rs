@@ -23739,7 +23739,17 @@ pub(crate) const SANS_ADVANCE: f64 = 0.55;
 fn text_display_width(content: &Expr, size: f64) -> f64 {
   match content {
     // Inline box notation (`"x\!\(\*SubscriptBox[…]\)"`) draws far fewer
-    // glyphs than its markup holds: measure the text it typesets to.
+    // glyphs than its markup holds: measure the text it typesets to, as
+    // wide as its widest line.
+    Expr::String(s)
+      if s.contains(crate::functions::string_ast::BOX_START)
+        && split_outside_boxes(s, '\n').len() > 1 =>
+    {
+      split_outside_boxes(s, '\n')
+        .into_iter()
+        .map(|line| text_display_width(&Expr::String(line.to_string()), size))
+        .fold(0.0, f64::max)
+    }
     Expr::String(s)
       if !s.contains('\n')
         && s.contains(crate::functions::string_ast::BOX_START) =>
@@ -29764,9 +29774,14 @@ pub fn estimate_display_width(expr: &Expr) -> f64 {
     // (`\!\(\*SubscriptBox[\(S\), \(ABC\)]\)`) displays as the typeset
     // formula, which is far shorter than the markup it is written with —
     // measure what will actually be seen, or a grid column holding one
-    // comes out several times too wide.
+    // comes out several times too wide. Broken onto several lines, it is
+    // as wide as its widest line.
     Expr::String(s) if s.contains(crate::functions::string_ast::BOX_START) => {
-      box_string_visible_len(s) as f64
+      split_outside_boxes(s, '\n')
+        .into_iter()
+        .map(box_string_visible_len)
+        .max()
+        .unwrap_or(0) as f64
     }
     // `ToString[1/3, FormatType -> TraditionalForm]` returns a stacked
     // "1\n-\n3" — the string reads as several display lines, not one
@@ -55171,9 +55186,11 @@ fn wrap_wide_layout_text(
   }
 }
 
-/// The table `grid` (looked at through `Style`-like wrappers) that is wider
+/// The table `grid` (looked at through `Style`-like and `Text` wrappers, the
+/// latter setting it in the proportional face) that is wider
 /// than `width`, with the text of its widest columns broken at its spaces
-/// so that the table fits, the way the front end narrows a table to the
+/// (outside any typeset boxes the string embeds, such as subscripts) so
+/// that the table fits, the way the front end narrows a table to the
 /// width of the area it is set in: the widest columns give way first, all
 /// of them down to the same width, until the columns together fit. Each
 /// column is measured as the table draws it (with its options, such as a
@@ -55186,7 +55203,7 @@ fn grid_columns_fit_to_width(
   measure: &dyn Fn(&Expr) -> f64,
 ) -> Option<Expr> {
   if let Expr::FunctionCall { name, args } = grid
-    && is_style_wrapper(name)
+    && (is_style_wrapper(name) || (name == "Text" && args.len() == 1))
     && !args.is_empty()
   {
     let inner = grid_columns_fit_to_width(&args[0], width, &|e: &Expr| {
@@ -55245,12 +55262,12 @@ fn grid_columns_fit_to_width(
     let fits = |line: &str| {
       measure(&one_column(vec![Expr::String(line.to_string())])) <= cap + 0.5
     };
-    text
-      .split('\n')
+    split_outside_boxes(text, '\n')
+      .into_iter()
       .map(|line| {
         let mut lines: Vec<String> = Vec::new();
         let mut current = String::new();
-        for word in line.split(' ') {
+        for word in split_outside_boxes(line, ' ') {
           if current.is_empty() {
             current.push_str(word);
             continue;
@@ -55275,16 +55292,13 @@ fn grid_columns_fit_to_width(
         continue;
       }
       let wrapped = match &*cell {
-        Expr::String(text)
-          if !text.contains(crate::functions::string_ast::BOX_START) =>
-        {
+        Expr::String(text) => {
           let wrapped = wrap_string(text);
           (wrapped != *text).then_some(Expr::String(wrapped))
         }
         Expr::FunctionCall { name, args }
           if name == "Style"
-            && matches!(args.first(), Some(Expr::String(t))
-              if !t.contains(crate::functions::string_ast::BOX_START)) =>
+            && matches!(args.first(), Some(Expr::String(_))) =>
         {
           let Some(Expr::String(text)) = args.first() else {
             continue;
@@ -55305,6 +55319,29 @@ fn grid_columns_fit_to_width(
     }
   }
   changed.then(|| rebuild_grid(opts, rows))
+}
+
+/// `text` split at each `separator` that lies outside its embedded boxes
+/// (`\!\(\*SubscriptBox[\(S\), \(6\)]\)`), so that breaking a line there
+/// never cuts a typeset piece, whose own source holds spaces, in two.
+fn split_outside_boxes(text: &str, separator: char) -> Vec<&str> {
+  use crate::functions::string_ast::{BOX_CLOSE, BOX_OPEN};
+  let mut pieces = Vec::new();
+  let mut depth = 0usize;
+  let mut start = 0;
+  for (i, c) in text.char_indices() {
+    match c {
+      BOX_OPEN => depth += 1,
+      BOX_CLOSE => depth = depth.saturating_sub(1),
+      _ if c == separator && depth == 0 => {
+        pieces.push(&text[start..i]);
+        start = i + c.len_utf8();
+      }
+      _ => {}
+    }
+  }
+  pieces.push(&text[start..]);
+  pieces
 }
 
 /// Re-flow the list shown by `expr` (looked at through `Labeled`, `Text`,
