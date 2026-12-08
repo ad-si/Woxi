@@ -2821,7 +2821,12 @@ fn label_markup_lines(label: &str) -> Vec<String> {
         RESOLUTION_SCALE as f64,
       )
     } else {
-      crate::functions::graphics::traditional_box_string_to_svg(label)
+      // The `FontSize` a `StyleBox` in the string's box code sets is in
+      // points too, like a `Style[…, size]` label's.
+      crate::functions::chart::scale_markup_lengths(
+        &crate::functions::graphics::traditional_box_string_to_svg(label),
+        RESOLUTION_SCALE as f64,
+      )
     };
   if markup.contains('\n') {
     crate::functions::graphics::split_markup_lines(&markup)

@@ -31441,6 +31441,15 @@ fn parse_box_to_expr(cs: &[char]) -> Expr {
   // TraditionalForm typesets it without them.
   if let Some(text) = quoted_box_literal(trim_char_slice(cs)) {
     let chars: Vec<char> = text.chars().collect();
+    // Such an atom is literal text: it keeps its quotes, so it is drawn
+    // without them but upright, unlike the single-letter symbol the bare
+    // `"f"` names (see `parse_box_group`).
+    if let Some(inner) = quoted_box_literal(&chars)
+      && !inner.is_empty()
+      && !inner.contains("\\!\\(")
+    {
+      return Expr::String(format!("\"{inner}\""));
+    }
     let text = quoted_box_literal(&chars).unwrap_or(text);
     // A string argument that itself carries linear syntax
     // (`FractionBox["\!\(\*SubscriptBox[\(f\), \(x\)]\)", …]`, as
@@ -70426,16 +70435,27 @@ fn product_label_runs(factors: &[Expr], italic: bool) -> Vec<LabelRun> {
   // shows them; a product of plain symbols keeps its `*`.
   // A string factor is text too: `", " Style["D", Italic]` sets as
   // `, D`, never `, *D`.
-  let sep = if numerators
-    .iter()
-    .all(|f| matches!(f, Expr::String(_)) || contains_presentation_head(f))
-    || numerators.iter().any(has_script_head)
-  {
-    " "
-  } else {
-    "*"
+  let separator = |pieces: &[Expr]| {
+    if pieces
+      .iter()
+      .all(|f| matches!(f, Expr::String(_)) || contains_presentation_head(f))
+      || pieces.iter().any(has_script_head)
+    {
+      " "
+    } else {
+      "*"
+    }
   };
-  let mut runs = joined_label_runs(&numerators, sep, true, italic);
+  let mut runs = if numerators.is_empty() {
+    // A quotient of reciprocals alone (`Subscript[x, s]^-1`) reads `1/xₛ`.
+    vec![LabelRun {
+      text: "1".to_string(),
+      italic: false,
+      ..Default::default()
+    }]
+  } else {
+    joined_label_runs(&numerators, separator(&numerators), true, italic)
+  };
   if denominators.is_empty() {
     return runs;
   }
@@ -70448,7 +70468,31 @@ fn product_label_runs(factors: &[Expr], italic: bool) -> Vec<LabelRun> {
     italic: false,
     ..Default::default()
   });
-  runs.extend(joined_label_runs(&denominators, "*", true, italic));
+  // The denominator's factors are set like the numerator's, and a product
+  // of several of them is parenthesized as a whole, so
+  // `Subscript[a, "f"]/(Subscript[b, "s"] Subscript[c, "s"])` reads
+  // `a_f/(b_s c_s)` rather than dividing by the first factor only.
+  let grouped = denominators.len() > 1;
+  if grouped {
+    runs.push(LabelRun {
+      text: "(".to_string(),
+      italic: false,
+      ..Default::default()
+    });
+  }
+  runs.extend(joined_label_runs(
+    &denominators,
+    separator(&denominators),
+    true,
+    italic,
+  ));
+  if grouped {
+    runs.push(LabelRun {
+      text: ")".to_string(),
+      italic: false,
+      ..Default::default()
+    });
+  }
   runs
 }
 
