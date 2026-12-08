@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- `ParametricPlot3D` draws a surface given by a compiled function applied
+    to a stored surface (`cf @@@ surface`, with `surface` holding the plot
+    variables). It drew nothing, because each sample never reached the
+    variables inside the stored value.
 - `Histogram` honors `ChartElementFunction -> "GlassRectangle"` and
     `"FadingRectangle"`, shading its bins like `BarChart`'s bars.
 - A plot legend shows each series' `PlotMarkers` shape, drawn over the

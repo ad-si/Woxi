@@ -56370,6 +56370,32 @@ mod parametric_plot3d {
     );
   }
 
+  // A compiled function mapped over a stored list of surfaces reaches the
+  // plot variables only through the stored value. The symbolic shape probe
+  // leaves the compiled call unevaluated, and the surface's components must
+  // be read off that resolved call: reading them off the held body never
+  // varied with `u`/`v` (and took the whole triple as its first component),
+  // so nothing was drawn.
+  #[test]
+  fn compiled_function_over_stored_surface() {
+    for body in ["cf @@@ s", "cf @@ # & /@ s", "Map[g, s]"] {
+      assert_eq!(
+        interpret(&format!(
+          "cf = Compile[{{{{x, _Real}}, {{y, _Real}}}}, {{x, y, x y}}]; \
+           g[{{a_, b_}}] := cf[a, b]; s = {{{{Cos[u], Sin[v]}}}}; \
+           gr = ParametricPlot3D[{body}, {{u, 0, 2.}}, {{v, 0, 2.}}, \
+           PlotPoints -> 3, Mesh -> None]; \
+           {{Count[gr, _Polygon, Infinity] > 0, Round[MinMax /@ \
+           Transpose[First[Cases[gr, GraphicsComplex[p_, ___] :> p, \
+           Infinity]]], 0.01]}}"
+        ))
+        .unwrap(),
+        "{True, {{-0.42, 1.}, {0., 0.91}, {-0.38, 0.91}}}",
+        "{body}"
+      );
+    }
+  }
+
   // Without a `PlotStyle`, the curves of one group take the same default
   // color too.
   #[test]

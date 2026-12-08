@@ -30844,13 +30844,31 @@ fn resolve_parametric_triples_raw(
             .ok_or(e)
         }),
         // The body only yields a point once `u`/`v` are numeric (e.g. a
-        // `BSplineFunction` surface `f[u, v]`), so read the components off
-        // the evaluated body at each sample with `Part`.
-        _ => Ok(ungrouped(vec![(
-          part_of(other, 1),
-          part_of(other, 2),
-          part_of(other, 3),
-        )])),
+        // `BSplineFunction` surface `f[u, v]`, or a compiled function the
+        // symbolic pass leaves unevaluated), so read the components off the
+        // evaluated body at each sample with `Part`. When the held body
+        // reaches the plot variables only through a symbol's value (`cf @@@
+        // surface`, with `surface` holding `u`/`v`), per-sample substitution
+        // never reaches them; the symbolic pass has spelled them out, so
+        // read the parts off that instead.
+        point => {
+          let mentions = |e: &Expr| {
+            shadow_vars
+              .iter()
+              .filter(|v| crate::functions::plot::expr_mentions_var(e, v))
+              .count()
+          };
+          let source = if mentions(point) > mentions(other) {
+            point
+          } else {
+            other
+          };
+          Ok(ungrouped(vec![(
+            part_of(source, 1),
+            part_of(source, 2),
+            part_of(source, 3),
+          )]))
+        }
       }
     }
   }
