@@ -30288,10 +30288,13 @@ pub fn estimate_display_width(expr: &Expr) -> f64 {
       // as `a ↔ b` (see `expr_to_svg_markup`): its operands joined by the
       // spaced character, not the `Head[…]` call it is measured as below.
       _ if args.len() >= 2
-        && crate::syntax::inert_infix_char(name).is_some() =>
+        && let Some(op) = crate::syntax::inert_infix_char(name) =>
       {
         let operands: f64 = args.iter().map(estimate_display_width).sum();
-        operands + (args.len() - 1) as f64 * 3.0
+        // The operator, as wide as the same character in a string, between
+        // two blanks.
+        let op_units = estimate_display_width(&Expr::String(op.to_string()));
+        operands + (args.len() - 1) as f64 * (2.0 + op_units)
       }
       _ => {
         let args_width: f64 = args.iter().map(estimate_display_width).sum();
