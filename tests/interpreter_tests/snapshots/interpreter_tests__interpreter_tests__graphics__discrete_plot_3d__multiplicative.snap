@@ -10,7 +10,6 @@ expression: "export_svg(\"DiscretePlot3D[x * y, {x, 1, 4}, {y, 1, 4}]\")"
 <line x1="156.7" y1="69.8" x2="156.6" y2="66.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="165.5" y1="75.8" x2="174.2" y2="78.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="156.6" y1="66.4" x2="156.5" y2="62.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<polyline points="157.6,58.2 157.8,63.8 158.0,69.3 158.2,74.8" fill="none" stroke="rgb(55,138,184)" stroke-width="0.5" stroke-linecap="butt" stroke-linejoin="round" opacity="0.5"/>
 <line x1="156.5" y1="62.9" x2="156.3" y2="59.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="174.2" y1="78.4" x2="183.1" y2="81.1" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="146.3" y1="82.9" x2="151.6" y2="78.0" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
@@ -18,7 +17,6 @@ expression: "export_svg(\"DiscretePlot3D[x * y, {x, 1, 4}, {y, 1, 4}]\")"
 <line x1="156.2" y1="56.0" x2="156.1" y2="52.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="183.1" y1="81.1" x2="192.0" y2="83.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="156.1" y1="52.5" x2="156.0" y2="48.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<circle cx="157.6" cy="58.2" r="3.50" fill="rgb(55,138,184)"/>
 <line x1="192.0" y1="83.8" x2="201.0" y2="86.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="140.8" y1="87.9" x2="146.3" y2="82.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="156.0" y1="48.9" x2="155.8" y2="45.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
@@ -33,7 +31,6 @@ expression: "export_svg(\"DiscretePlot3D[x * y, {x, 1, 4}, {y, 1, 4}]\")"
 <line x1="155.3" y1="31.0" x2="155.2" y2="27.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="155.2" y1="27.3" x2="155.1" y2="23.6" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="129.7" y1="98.1" x2="135.3" y2="92.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<polyline points="216.1,57.8 216.0,64.9 215.9,71.8 215.8,78.7 215.7,85.5 215.6,92.2" fill="none" stroke="rgb(55,138,184)" stroke-width="0.5" stroke-linecap="butt" stroke-linejoin="round" opacity="0.5"/>
 <line x1="228.6" y1="94.9" x2="238.0" y2="97.7" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="155.1" y1="23.6" x2="154.9" y2="19.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="154.9" y1="19.9" x2="154.8" y2="16.2" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
@@ -47,32 +44,44 @@ expression: "export_svg(\"DiscretePlot3D[x * y, {x, 1, 4}, {y, 1, 4}]\")"
 <line x1="154.4" y1="4.8" x2="154.3" y2="1.0" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="118.1" y1="108.8" x2="123.9" y2="103.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="266.8" y1="106.4" x2="276.6" y2="109.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="276.6" y1="109.4" x2="286.5" y2="112.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="112.1" y1="114.2" x2="118.1" y2="108.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="286.5" y1="112.4" x2="296.5" y2="115.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="106.0" y1="119.8" x2="112.1" y2="114.2" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="296.5" y1="115.4" x2="306.6" y2="118.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="306.6" y1="118.5" x2="316.8" y2="121.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="99.8" y1="125.5" x2="106.0" y2="119.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="316.8" y1="121.5" x2="327.1" y2="124.7" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="327.1" y1="124.7" x2="337.6" y2="127.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="93.5" y1="131.3" x2="99.8" y2="125.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="337.6" y1="127.8" x2="348.1" y2="131.0" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="87.0" y1="137.3" x2="93.5" y2="131.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="80.4" y1="143.3" x2="87.0" y2="137.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="73.7" y1="149.5" x2="80.4" y2="143.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="66.8" y1="155.8" x2="73.7" y2="149.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="59.8" y1="162.2" x2="66.8" y2="155.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="52.6" y1="168.8" x2="59.8" y2="162.2" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="45.3" y1="175.5" x2="52.6" y2="168.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="37.8" y1="182.4" x2="45.3" y2="175.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<line x1="30.2" y1="189.4" x2="37.8" y2="182.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
+<polyline points="157.6,58.2 157.8,63.8 158.0,69.3 158.2,74.8" fill="none" stroke="rgb(55,138,184)" stroke-width="0.5" stroke-linecap="butt" stroke-linejoin="round" opacity="0.5"/>
+<circle cx="157.6" cy="58.2" r="3.50" fill="rgb(55,138,184)"/>
+<polyline points="216.1,57.8 216.0,64.9 215.9,71.8 215.8,78.7 215.7,85.5 215.6,92.2" fill="none" stroke="rgb(55,138,184)" stroke-width="0.5" stroke-linecap="butt" stroke-linejoin="round" opacity="0.5"/>
 <line x1="154.3" y1="1.0" x2="163.5" y2="3.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="148.7" y1="5.4" x2="154.3" y2="1.0" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="276.6" y1="109.4" x2="286.5" y2="112.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="163.5" y1="3.4" x2="172.8" y2="5.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="112.1" y1="114.2" x2="118.1" y2="108.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <polyline points="121.9,94.6 122.3,101.1 122.8,107.5" fill="none" stroke="rgb(55,138,184)" stroke-width="0.5" stroke-linecap="butt" stroke-linejoin="round" opacity="0.5"/>
 <circle cx="216.1" cy="57.8" r="3.50" fill="rgb(55,138,184)"/>
-<line x1="286.5" y1="112.4" x2="296.5" y2="115.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="172.8" y1="5.8" x2="182.2" y2="8.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <polyline points="280.8,57.5 280.2,65.4 279.6,73.2 279.1,80.9 278.5,88.6 278.0,96.1 277.4,103.5 276.9,110.8" fill="none" stroke="rgb(55,138,184)" stroke-width="0.5" stroke-linecap="butt" stroke-linejoin="round" opacity="0.5"/>
 <line x1="143.0" y1="9.9" x2="148.7" y2="5.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <circle cx="121.9" cy="94.6" r="3.50" fill="rgb(55,138,184)"/>
-<line x1="106.0" y1="119.8" x2="112.1" y2="114.2" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="296.5" y1="115.4" x2="306.6" y2="118.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="182.2" y1="8.3" x2="191.7" y2="10.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="306.6" y1="118.5" x2="316.8" y2="121.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="191.7" y1="10.8" x2="201.3" y2="13.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="137.2" y1="14.5" x2="143.0" y2="9.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="99.8" y1="125.5" x2="106.0" y2="119.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="316.8" y1="121.5" x2="327.1" y2="124.7" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="201.3" y1="13.3" x2="211.0" y2="15.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="327.1" y1="124.7" x2="337.6" y2="127.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="131.2" y1="19.2" x2="137.2" y2="14.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="211.0" y1="15.8" x2="220.8" y2="18.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="93.5" y1="131.3" x2="99.8" y2="125.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="337.6" y1="127.8" x2="348.1" y2="131.0" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="220.8" y1="18.4" x2="230.7" y2="21.0" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <polyline points="182.3,100.7 182.3,107.5 182.4,114.1 182.5,120.6 182.6,127.1" fill="none" stroke="rgb(55,138,184)" stroke-width="0.5" stroke-linecap="butt" stroke-linejoin="round" opacity="0.5"/>
 <line x1="348.1" y1="131.0" x2="348.6" y2="127.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
@@ -80,7 +89,6 @@ expression: "export_svg(\"DiscretePlot3D[x * y, {x, 1, 4}, {y, 1, 4}]\")"
 <line x1="230.7" y1="21.0" x2="240.8" y2="23.6" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="344.3" y1="136.9" x2="348.1" y2="131.0" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="348.6" y1="127.4" x2="349.1" y2="123.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="87.0" y1="137.3" x2="93.5" y2="131.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <polyline points="352.6,57.1 351.5,64.9 350.4,72.6 349.4,80.2 348.4,87.7 347.4,95.1 346.4,102.4 345.4,109.6 344.4,116.7 343.5,123.7 342.5,130.6" fill="none" stroke="rgb(55,138,184)" stroke-width="0.5" stroke-linecap="butt" stroke-linejoin="round" opacity="0.5"/>
 <line x1="349.1" y1="123.8" x2="349.7" y2="120.2" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="240.8" y1="23.6" x2="250.9" y2="26.2" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
@@ -89,7 +97,6 @@ expression: "export_svg(\"DiscretePlot3D[x * y, {x, 1, 4}, {y, 1, 4}]\")"
 <line x1="250.9" y1="26.2" x2="261.2" y2="28.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="340.3" y1="143.0" x2="344.3" y2="136.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="350.2" y1="116.5" x2="350.7" y2="112.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="80.4" y1="143.3" x2="87.0" y2="137.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <circle cx="280.8" cy="57.5" r="3.50" fill="rgb(55,138,184)"/>
 <line x1="350.7" y1="112.9" x2="351.2" y2="109.1" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="261.2" y1="28.9" x2="271.6" y2="31.6" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
@@ -99,7 +106,6 @@ expression: "export_svg(\"DiscretePlot3D[x * y, {x, 1, 4}, {y, 1, 4}]\")"
 <line x1="336.3" y1="149.2" x2="340.3" y2="143.0" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="351.8" y1="105.4" x2="352.3" y2="101.7" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="271.6" y1="31.6" x2="282.1" y2="34.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="73.7" y1="149.5" x2="80.4" y2="143.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="352.3" y1="101.7" x2="352.8" y2="97.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <polyline points="81.7,135.7 82.2,140.1 82.7,144.4" fill="none" stroke="rgb(55,138,184)" stroke-width="0.5" stroke-linecap="butt" stroke-linejoin="round" opacity="0.5"/>
 <line x1="282.1" y1="34.4" x2="292.7" y2="37.1" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
@@ -108,7 +114,6 @@ expression: "export_svg(\"DiscretePlot3D[x * y, {x, 1, 4}, {y, 1, 4}]\")"
 <circle cx="81.7" cy="135.7" r="3.50" fill="rgb(55,138,184)"/>
 <line x1="332.1" y1="155.5" x2="336.3" y2="149.2" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="353.4" y1="94.1" x2="353.9" y2="90.2" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="66.8" y1="155.8" x2="73.7" y2="149.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <polyline points="248.7,107.5 248.4,114.5 248.1,121.4 247.7,128.2 247.4,135.0 247.1,141.6 246.8,148.2" fill="none" stroke="rgb(55,138,184)" stroke-width="0.5" stroke-linecap="butt" stroke-linejoin="round" opacity="0.5"/>
 <line x1="292.7" y1="37.1" x2="303.4" y2="40.0" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="353.9" y1="90.2" x2="354.4" y2="86.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
@@ -117,7 +122,6 @@ expression: "export_svg(\"DiscretePlot3D[x * y, {x, 1, 4}, {y, 1, 4}]\")"
 <line x1="303.4" y1="40.0" x2="314.3" y2="42.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="355.0" y1="82.5" x2="355.6" y2="78.6" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="327.9" y1="161.9" x2="332.1" y2="155.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="59.8" y1="162.2" x2="66.8" y2="155.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="314.3" y1="42.8" x2="325.2" y2="45.7" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="355.6" y1="78.6" x2="356.1" y2="74.6" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="356.1" y1="74.6" x2="356.7" y2="70.6" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
@@ -125,7 +129,6 @@ expression: "export_svg(\"DiscretePlot3D[x * y, {x, 1, 4}, {y, 1, 4}]\")"
 <line x1="325.2" y1="45.7" x2="336.4" y2="48.6" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="356.7" y1="70.6" x2="357.2" y2="66.6" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="323.6" y1="168.5" x2="327.9" y2="161.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="52.6" y1="168.8" x2="59.8" y2="162.2" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="357.2" y1="66.6" x2="357.8" y2="62.6" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="336.4" y1="48.6" x2="347.6" y2="51.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="357.8" y1="62.6" x2="358.4" y2="58.6" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
@@ -134,19 +137,16 @@ expression: "export_svg(\"DiscretePlot3D[x * y, {x, 1, 4}, {y, 1, 4}]\")"
 <polyline points="144.2,148.9 144.5,154.9 144.8,160.9 145.1,166.8" fill="none" stroke="rgb(55,138,184)" stroke-width="0.5" stroke-linecap="butt" stroke-linejoin="round" opacity="0.5"/>
 <line x1="358.4" y1="58.6" x2="359.0" y2="54.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="319.3" y1="175.2" x2="323.6" y2="168.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="45.3" y1="175.5" x2="52.6" y2="168.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <circle cx="352.6" cy="57.1" r="3.50" fill="rgb(55,138,184)"/>
 <circle cx="248.7" cy="107.5" r="3.50" fill="rgb(55,138,184)"/>
 <polyline points="322.3,114.9 321.5,122.2 320.6,129.4 319.8,136.6 319.0,143.6 318.2,150.6 317.4,157.4 316.6,164.2 315.8,170.9" fill="none" stroke="rgb(55,138,184)" stroke-width="0.5" stroke-linecap="butt" stroke-linejoin="round" opacity="0.5"/>
 <line x1="354.9" y1="60.0" x2="359.0" y2="54.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="79.1" y1="60.3" x2="86.1" y2="54.8" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="314.8" y1="182.0" x2="319.3" y2="175.2" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="37.8" y1="182.4" x2="45.3" y2="175.5" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <circle cx="144.2" cy="148.9" r="3.50" fill="rgb(55,138,184)"/>
 <line x1="350.8" y1="65.6" x2="354.9" y2="60.0" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="71.9" y1="65.9" x2="79.1" y2="60.3" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="310.2" y1="189.0" x2="314.8" y2="182.0" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
-<line x1="30.2" y1="189.4" x2="37.8" y2="182.4" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="346.6" y1="71.4" x2="350.8" y2="65.6" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="64.6" y1="71.7" x2="71.9" y2="65.9" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>
 <line x1="30.2" y1="189.4" x2="29.6" y2="185.7" stroke="rgb(102,102,102)" stroke-width="0.5" stroke-linecap="round"/>

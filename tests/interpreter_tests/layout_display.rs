@@ -987,6 +987,28 @@ mod layout_display {
     }
   }
 
+  /// Regression: `ItemSize` units are the advance of an `M` in the grid's
+  /// face, so a grid set in Times (whose `M` is 0.889 em against the
+  /// default face's 0.775) gets proportionally wider fixed columns.
+  #[test]
+  fn grid_item_size_follows_times_font_family() {
+    let width = |svg: &str| -> f64 {
+      let i = svg.find("width=\"").unwrap() + 7;
+      svg[i..i + svg[i..].find('"').unwrap()].parse().unwrap()
+    };
+    let plain = svg_of("Grid[{{\"a\", \"b\"}}, ItemSize -> {{12, 21}}]");
+    let times = svg_of(
+      "Grid[{{\"a\", \"b\"}}, ItemSize -> {{12, 21}}, \
+       BaseStyle -> {FontFamily -> Times, FontSize -> 14}]",
+    );
+    let (plain, times) = (width(&plain), width(&times));
+    // 33 units: 33 * 0.775 * 14 = 358 px against 33 * 0.889 * 14 = 411 px.
+    assert!(
+      (times - plain - 33.0 * (0.889 - 0.775) * 14.0).abs() < 3.0,
+      "plain {plain}, times {times}"
+    );
+  }
+
   /// Regression: in a column aligned on a character (`Alignment -> "."`)
   /// that `ItemSize` makes wider than its entries, entries without the
   /// character sat flush left. They carry the character at their right
@@ -3512,6 +3534,92 @@ mod pane_fitting_and_label_faces {
       flat_text(&fits).contains("Headingnumber1withwords"),
       "{fits}"
     );
+  }
+
+  /// A `Text[Grid[…]]` (label column, value column) in a `Column` beside a
+  /// picture, all in a fixed-size `Pane`, as an interactive panel lays out
+  /// its description table above its graphic.
+  fn text_table_in_pane(value: &str, pane_width: u32) -> String {
+    svg_of(&format!(
+      "Pane[Column[{{Text@Grid[{{{{\"label of the row:\", \"{value}\"}}}}], \
+       Graphics[Disk[], ImageSize -> 150]}}], \
+       ImageSize -> {{{pane_width}, 400}}]"
+    ))
+  }
+
+  /// The width of the first nested `<svg>` (the table) of a pane's SVG.
+  fn table_width(svg: &str) -> f64 {
+    let inner = &svg[svg[1..].find("<svg").unwrap() + 1..];
+    woxi::functions::graphics::parse_svg_wh(inner).0
+  }
+
+  /// Regression: a `Text[Grid[…]]` wider than the fixed-width `Pane` it
+  /// sits in (inside a `Column`) was never narrowed, since the fitting
+  /// only looked through `Style` and not `Text`: the table ran past the
+  /// pane's edge and was cut off.
+  #[test]
+  fn text_table_in_column_wraps_to_the_pane_width() {
+    let value = "alpha beta gamma delta epsilon zeta eta theta iota kappa";
+    let natural = text_table_in_pane(value, 900);
+    assert!(table_width(&natural) > 300.0, "{natural}");
+    let svg = text_table_in_pane(value, 300);
+    assert!(
+      table_width(&svg) <= 300.5,
+      "table wider than the pane: {svg}"
+    );
+    let cell = texts(&svg)
+      .into_iter()
+      .find(|t| t.contains("alpha"))
+      .unwrap();
+    assert!(cell.matches("<tspan").count() > 1, "not wrapped: {cell}");
+    assert!(flat_text(&svg).contains("alphabetagamma"), "{svg}");
+  }
+
+  /// Regression: a table cell whose string embeds typeset boxes
+  /// (`"4\!\(\*SubscriptBox[\(S\), \(6\)]\), …"`) was never broken onto
+  /// further lines, so the table overflowed its pane. It now breaks at the
+  /// spaces between its pieces, never inside a box's own source.
+  #[test]
+  fn table_cell_with_typeset_boxes_wraps_to_the_pane_width() {
+    let piece =
+      |n: u32| format!("{n}\\!\\(\\*SubscriptBox[\\(C\\), \\({n}\\)]\\)");
+    let value = (2..=9).map(piece).collect::<Vec<_>>().join(", ");
+    let natural = text_table_in_pane(&value, 900);
+    assert!(table_width(&natural) > 300.0, "{natural}");
+    let svg = text_table_in_pane(&value, 300);
+    assert!(
+      table_width(&svg) <= 300.5,
+      "table wider than the pane: {svg}"
+    );
+    let cell = texts(&svg)
+      .into_iter()
+      .find(|t| t.contains("baseline-shift=\"sub\""))
+      .unwrap();
+    // Several lines, each still setting its subscripts, and no box markup
+    // leaking out as text.
+    assert!(
+      cell.matches("dominant-baseline=\"central\">").count() > 2,
+      "{cell}"
+    );
+    assert_eq!(cell.matches("baseline-shift=\"sub\"").count(), 8, "{cell}");
+    assert!(!cell.contains("SubscriptBox"), "{cell}");
+  }
+
+  /// Regression: a string with typeset boxes broken onto several lines was
+  /// measured as wide as all its lines set side by side, so its grid
+  /// column came out far too wide.
+  #[test]
+  fn multi_line_string_with_typeset_boxes_is_as_wide_as_its_widest_line() {
+    let line = "1\\!\\(\\*SubscriptBox[\\(C\\), \\(2\\)]\\), \
+                3\\!\\(\\*SubscriptBox[\\(C\\), \\(4\\)]\\)";
+    for wrapper in ["Grid", "Text@Grid"] {
+      let one = svg_of(&format!("{wrapper}[{{{{\"{line}\"}}}}]"));
+      let two = svg_of(&format!("{wrapper}[{{{{\"{line}\\n{line}\"}}}}]"));
+      let (w1, h1) = woxi::functions::graphics::parse_svg_wh(&one);
+      let (w2, h2) = woxi::functions::graphics::parse_svg_wh(&two);
+      assert!((w1 - w2).abs() < 0.5, "{wrapper}: {w1} vs {w2}");
+      assert!(h2 > h1, "{wrapper}: {h1} vs {h2}");
+    }
   }
 
   /// Regression: the `FontFamily` of a graphic's `BaseStyle` (or

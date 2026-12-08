@@ -5741,16 +5741,20 @@ fn evaluate_function_call_ast_inner(
       args[0] = g;
     }
     let args = &args[..];
+    // `GraphPlot[{{u -> v, label}, …}]` attaches a label to each edge: the
+    // pairs split into the plain edges and their `u -> v -> label` rules.
+    let labeled = crate::functions::graph::split_labeled_edges(&args[0]);
     if name == "GraphPlot3D"
       && (matches!(&args[0], Expr::List(_))
         || matches!(&args[0], Expr::FunctionCall { name: n, .. } if n == "Graph"))
       && let Some(plot) = crate::functions::graph::graph_plot3d_ast(
-        &args[0],
+        labeled.as_ref().map_or(&args[0], |(edges, _)| edges),
         &args[1..]
           .iter()
           .filter(|a| matches!(a, Expr::Rule { .. }))
           .cloned()
           .collect::<Vec<_>>(),
+        labeled.as_ref().map_or(&[], |(_, labels)| &labels[..]),
       )?
     {
       return Ok(plot);
@@ -5792,26 +5796,8 @@ fn evaluate_function_call_ast_inner(
       // `GraphPlot[{{u -> v, label}, …}]` attaches a label to each edge:
       // split the pairs into plain edges and an `EdgeLabels` option, which
       // the legacy `EdgeRenderingFunction` receives as its third argument.
-      let mut edge_labels: Vec<Expr> = Vec::new();
-      let first_arg = match &args[0] {
-        Expr::List(items)
-          if !items.is_empty()
-            && items.iter().all(|it| {
-              matches!(it, Expr::List(p) if p.len() == 2
-                && crate::functions::graph::edge_endpoints(&p[0]).is_some())
-            }) =>
-        {
-          let mut edges = Vec::with_capacity(items.len());
-          for it in items {
-            if let Expr::List(p) = it {
-              edges.push(p[0].clone());
-              edge_labels.push(rule_expr(p[0].clone(), p[1].clone()));
-            }
-          }
-          Expr::List(edges.into())
-        }
-        other => other.clone(),
-      };
+      let (first_arg, edge_labels) =
+        labeled.unwrap_or_else(|| (args[0].clone(), Vec::new()));
       let mut forwarded: Vec<Expr> = vec![first_arg];
       if !edge_labels.is_empty() {
         forwarded.push(rule_expr(

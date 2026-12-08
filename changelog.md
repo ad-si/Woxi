@@ -2,6 +2,13 @@
 
 # Unreleased
 
+- A bare series number in a `Filling` list (`Filling -> {1}`) fills that
+    curve to the next one, like `{1 -> {2}}`, instead of to the axis.
+    A number naming the last curve still fills it to the axis.
+- `VectorPlot3D` with a `VectorStyle` (a color, `Arrowheads[…]`, …) keeps
+    drawing solid tube arrows at the cell centers and restyles them with
+    those directives. It used to fall back to flat line arrows on the box
+    edges, whose short shafts were hidden behind their heads.
 - `RegionPlot3D` and `ContourPlot3D` draw each default mesh segment once.
     A segment on an edge that two triangles share was drawn twice, which
     made those mesh lines darker than the rest (the stroke is translucent)
@@ -14,6 +21,8 @@
 - `Plot3D` returns a height-only `PlotRange -> {zmin, zmax}` spelled out
     with its domain, as Wolfram does, so `Show` of a plot whose
     `RegionFunction` leaves part of the domain empty keeps the full axes.
+- `FrameTicks -> True` reads as `Automatic`, as in Wolfram: the top and
+    right frame edges carry unlabeled tick marks instead of staying bare.
 
 # 2026-12-07 - 0.5.0
 

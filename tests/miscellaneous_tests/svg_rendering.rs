@@ -1594,6 +1594,49 @@ mod tests {
     }
 
     #[test]
+    fn graphics_tick_label_symbols_are_set_in_traditional_form() {
+      // A graphic's FormatType is TraditionalForm: a one-letter symbol as a
+      // tick label is italic, also inside a `Style`, while strings and
+      // multi-letter symbols stay upright.
+      let code = r#"ExportString[Graphics[Point[{{0, 0}, {1, 1}}], Axes -> True, Ticks -> {{{0.5, Style[q, 12]}, {0.2, abc}, {0.8, "s"}}, {{0.5, p}, {0.3, f[t]}}}], "SVG"]"#;
+      let svg = woxi::interpret(code).expect("interpret should succeed");
+      assert!(
+        svg.contains("<tspan font-size=\"12\" font-style=\"italic\">q</tspan>"),
+        "{svg}"
+      );
+      assert!(
+        svg.contains("><tspan font-style=\"italic\">p</tspan></text>"),
+        "{svg}"
+      );
+      assert!(
+        svg.contains(
+          "><tspan font-style=\"italic\">f</tspan>(<tspan \
+           font-style=\"italic\">t</tspan>)</text>"
+        ),
+        "{svg}"
+      );
+      assert!(svg.contains(">abc</text>"), "{svg}");
+      assert!(svg.contains(">s</text>"), "{svg}");
+    }
+
+    #[test]
+    fn plot_tick_label_symbols_are_set_in_traditional_form() {
+      let code = r#"ExportString[Plot[x, {x, 0, 1}, Ticks -> {{{0.5, q}, {0.8, 2 Pi}}, {{0.5, Style[p, 12]}}}], "SVG"]"#;
+      let svg = woxi::interpret(code).expect("interpret should succeed");
+      assert!(
+        svg.contains("><tspan font-style=\"italic\">q</tspan></text>"),
+        "{svg}"
+      );
+      assert!(
+        svg
+          .contains("<tspan font-size=\"120\" font-style=\"italic\">p</tspan>"),
+        "{svg}"
+      );
+      // A constant keeps its upright glyph.
+      assert!(svg.contains(">2 π</text>"), "{svg}");
+    }
+
+    #[test]
     fn box_string_visible_len_ignores_box_scaffolding() {
       // Visible length counts "C", "2", "=9.78 GeV", "-3" = 13 chars — not the
       // dozens of bytes of `\!\(\*SubscriptBox…\)` scaffolding.

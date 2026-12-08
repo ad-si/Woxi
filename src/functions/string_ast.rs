@@ -4137,6 +4137,25 @@ pub(crate) fn number_form_parts(
   x: &Expr,
   n: i64,
 ) -> Option<(String, Option<i64>)> {
+  // An arbitrary-precision number shows at most the digits its precision
+  // claims, in scientific notation outside `10^-5 <= |x| < 10^6`.
+  if let Expr::BigFloat(digits, prec) = x
+    && n >= 1
+  {
+    let n = n.min(crate::bigfloat_shown_digits(digits, *prec) as i64);
+    let (_, _, exp) = bigfloat_scientific_digits(digits, n)?;
+    if exp >= 6 || exp <= -6 {
+      return scientific_form_parts(x, n);
+    }
+    let (sign, body) = match digits.strip_prefix('-') {
+      Some(rest) => ("-", rest),
+      None => ("", digits.as_str()),
+    };
+    return Some((
+      format!("{sign}{}", crate::round_significant(body, n as usize)),
+      None,
+    ));
+  }
   if let Expr::Real(f) = x
     && *f != 0.0
     && n >= 1
@@ -4293,11 +4312,44 @@ pub(crate) fn exponent_form_parts(
     }
     Some(_) => return None,
   };
+  // An arbitrary-precision number shows every digit its precision claims
+  // by default, and never more than those.
+  let n = match x {
+    Expr::BigFloat(digits, prec) => {
+      let shown = crate::bigfloat_shown_digits(digits, *prec) as i64;
+      if spec.is_none() { shown } else { n.min(shown) }
+    }
+    _ => n,
+  };
   if engineering {
     engineering_form_parts(x, n)
   } else {
     scientific_form_parts(x, n)
   }
+}
+
+/// The sign, the `n` significant digits (rounded half-up, keeping trailing
+/// zeros) and the base-10 exponent of the leading digit of an
+/// arbitrary-precision number's digit string. `None` for zero.
+fn bigfloat_scientific_digits(
+  digits: &str,
+  n: i64,
+) -> Option<(bool, String, i64)> {
+  let n = n.max(1) as usize;
+  let (neg, body) = match digits.strip_prefix('-') {
+    Some(rest) => (true, rest),
+    None => (false, digits),
+  };
+  let rounded = crate::round_significant(body, n);
+  let (int_s, frac_s) = rounded.split_once('.').unwrap_or((&rounded, ""));
+  let all: Vec<char> = int_s.chars().chain(frac_s.chars()).collect();
+  let first = all.iter().position(|c| *c != '0')?;
+  let exp = int_s.len() as i64 - 1 - first as i64;
+  let mut sig: String = all[first..].iter().take(n).collect();
+  while sig.len() < n {
+    sig.push('0');
+  }
+  Some((neg, sig, exp))
 }
 
 pub(crate) fn scientific_form_parts(
@@ -4307,6 +4359,12 @@ pub(crate) fn scientific_form_parts(
   // Integer argument: shown unchanged, ignoring the precision.
   if let Expr::Integer(i) = x {
     return Some((i.to_string(), None));
+  }
+  if let Expr::BigFloat(digits, _) = x {
+    let (neg, sig, exp) = bigfloat_scientific_digits(digits, n)?;
+    let sign = if neg { "-" } else { "" };
+    let mantissa = format!("{sign}{}.{}", &sig[..1], &sig[1..]);
+    return Some((mantissa, (exp != 0).then_some(exp)));
   }
   let v = match x {
     Expr::Real(f) => *f,
@@ -4574,6 +4632,22 @@ pub(crate) fn engineering_form_parts(
   // Integer argument: shown unchanged, ignoring the precision.
   if let Expr::Integer(i) = x {
     return Some((i.to_string(), None));
+  }
+  if let Expr::BigFloat(digits, _) = x {
+    // An arbitrary-precision mantissa keeps its significant trailing zeros.
+    let (neg, mut sig, e) = bigfloat_scientific_digits(digits, n)?;
+    let shift = e.rem_euclid(3);
+    let int_len = (shift + 1) as usize;
+    while sig.len() < int_len {
+      sig.push('0');
+    }
+    let (ip, fp) = sig.split_at(int_len);
+    let sign = if neg { "-" } else { "" };
+    let eng_exp = e - shift;
+    return Some((
+      format!("{sign}{ip}.{fp}"),
+      (eng_exp != 0).then_some(eng_exp),
+    ));
   }
   let v = match x {
     Expr::Real(f) => *f,
@@ -6172,18 +6246,32 @@ fn scientific_if_out_of_range(fixed: &str, precision: usize) -> Option<String> {
 /// `ToString[{N[Pi, 5]}]` would wrongly be "{3.1415926535897932385`5.}"
 /// instead of "{3.1416}".
 fn truncate_machine_reals_for_to_string(expr: &Expr) -> Expr {
+  round_reals_for_display(expr, true)
+}
+
+/// `expr` with every machine-precision Real rounded to the 6 significant
+/// digits a front end displays it with, as a typeset (`TraditionalForm`)
+/// formula shows `0.15749838632650906` as `0.157498`. Arbitrary-precision
+/// numbers keep their digits.
+pub(crate) fn round_machine_reals_for_display(expr: &Expr) -> Expr {
+  round_reals_for_display(expr, false)
+}
+
+/// Round the machine Reals in `expr` to their display width and, with
+/// `bigfloats`, spell arbitrary-precision numbers as `ToString` does.
+fn round_reals_for_display(expr: &Expr, bigfloats: bool) -> Expr {
   // Every inexact number shows at its display width, wherever it sits:
   // inside comparisons (`x > 6.92078`), rules, associations and pure
   // function bodies just as in plain calls and lists.
   map_expr_tree(expr, &|e| match e {
     Expr::Real(f) => Some(Expr::Real(round_real_to_6_sig_digits(*f))),
-    Expr::BigFloat(digits, prec) => {
+    Expr::BigFloat(digits, prec) if bigfloats => {
       Some(Expr::Raw(format_bigfloat_for_to_string(digits, *prec)))
     }
     // `map_expr_tree` stops at function bodies (slot scoping); display
     // rounding has no scope, so recurse into them here.
     Expr::Function { body } => Some(Expr::Function {
-      body: Box::new(truncate_machine_reals_for_to_string(body)),
+      body: Box::new(round_reals_for_display(body, bigfloats)),
     }),
     Expr::NamedFunction {
       params,
@@ -6191,7 +6279,7 @@ fn truncate_machine_reals_for_to_string(expr: &Expr) -> Expr {
       bracketed,
     } => Some(Expr::NamedFunction {
       params: params.clone(),
-      body: Box::new(truncate_machine_reals_for_to_string(body)),
+      body: Box::new(round_reals_for_display(body, bigfloats)),
       bracketed: *bracketed,
     }),
     // A number-display form already fixes the digits it shows
@@ -7601,6 +7689,25 @@ fn tex_box_weight(expr: &Expr) -> usize {
   }
 }
 
+/// The box weight (see `tex_box_weight`) of the factors a rational
+/// coefficient multiplies. Several factors form one more row, and a sum
+/// among them is bracketed. TraditionalForm (and so TeXForm) folds the
+/// coefficient into one fraction with factors of weight at most 2 (one
+/// less behind a minus): `\frac{\log (x)}{2}` but `\frac{1}{2} \log (2-2 u)`
+/// and `-\frac{1}{2} \sin (2 x)`.
+pub(crate) fn rational_coefficient_factors_weight(rest: &[Expr]) -> usize {
+  match rest {
+    [] => 0,
+    [only] => tex_box_weight(only),
+    many => {
+      1 + many
+        .iter()
+        .map(|f| tex_box_weight(f) + usize::from(is_tex_sum(f)))
+        .sum::<usize>()
+    }
+  }
+}
+
 /// Handle n-ary Times in TeX, splitting into \frac when negative-integer
 /// Power factors are present (matching Wolfram TeXForm).
 fn tex_times_nary(args: &[Expr]) -> String {
@@ -7729,17 +7836,7 @@ fn tex_times_nary_with(args: &[Expr], distribute_sign: bool) -> String {
     let other_denominators = rest.iter().any(|f| {
       as_neg_int_power(f).is_some() || negative_power_parts(f).is_some()
     });
-    // Several factors form one more row, and a sum among them is bracketed.
-    let weight = match rest {
-      [] => 0,
-      [only] => tex_box_weight(only),
-      many => {
-        1 + many
-          .iter()
-          .map(|f| tex_box_weight(f) + usize::from(is_tex_sum(f)))
-          .sum::<usize>()
-      }
-    };
+    let weight = rational_coefficient_factors_weight(rest);
     let fold =
       other_denominators || weight + usize::from(negate != (*p < 0)) <= 2;
     if fold {
@@ -18519,6 +18616,13 @@ fn number_form_family_scalar(
     // An arbitrary-precision real shows no more digits under a fixed
     // `{n, f}` spec than a machine one holds, so it is laid out the same way
     // (the f64 payload of `BigFloat` is its precision, not its value).
+    Expr::BigFloat(digits, prec) if matches!(spec, Some(Expr::Integer(_))) => {
+      let magnitude = digits.strip_prefix('-').unwrap_or(digits);
+      (
+        digits.starts_with('-'),
+        Expr::BigFloat(magnitude.to_string(), *prec),
+      )
+    }
     Expr::BigFloat(digits, _)
       if matches!(spec, Some(Expr::List(parts)) if parts.len() == 2
         && matches!(&parts[0], Expr::Integer(n) if *n <= 15)) =>
@@ -19137,10 +19241,14 @@ fn exponent_form_to_string(head: &str, inner: &[Expr]) -> Option<String> {
 
 /// Apply the digit-block and decimal-point options to an already rendered
 /// mantissa string.
-fn apply_mantissa_options(mantissa: &str, opts: &NumberFormOptions) -> String {
-  let (sign, body) = match mantissa.strip_prefix('-') {
-    Some(rest) => ("-", rest),
-    None => ("", mantissa),
+pub(crate) fn apply_mantissa_options(
+  mantissa: &str,
+  opts: &NumberFormOptions,
+) -> String {
+  // The `NumberSigns` prefix leads the mantissa and its suffix follows it.
+  let ((sign, close), body) = match mantissa.strip_prefix('-') {
+    Some(rest) => (&opts.neg_sign, rest),
+    None => (&opts.pos_sign, mantissa),
   };
   let (int_part, frac_part) = match body.split_once('.') {
     Some((ip, fp)) => (ip.to_string(), Some(fp.to_string())),
@@ -19151,7 +19259,7 @@ fn apply_mantissa_options(mantissa: &str, opts: &NumberFormOptions) -> String {
     None => int_part,
   };
   match frac_part {
-    None => format!("{sign}{int_part}"),
+    None => format!("{sign}{int_part}{close}"),
     Some(fp) => {
       let fp = match opts.block {
         Some(b) if !fp.is_empty() => {
@@ -19159,7 +19267,7 @@ fn apply_mantissa_options(mantissa: &str, opts: &NumberFormOptions) -> String {
         }
         _ => fp,
       };
-      format!("{sign}{int_part}{}{fp}", opts.point)
+      format!("{sign}{int_part}{}{fp}{close}", opts.point)
     }
   }
 }

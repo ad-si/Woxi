@@ -303,6 +303,42 @@ mod block_scoping {
       "{12, 10}"
     );
   }
+
+  // Whether the result names a local is asked for all the locals at once:
+  // any one of many locals, found anywhere (as a head, inside a rendered
+  // graphic), still triggers the re-evaluation, and a result naming none
+  // of them comes back as it is.
+  #[test]
+  fn block_result_naming_any_of_many_locals_is_reevaluated() {
+    clear_state();
+    assert_eq!(
+      interpret("c = 3; Block[{a, b, c, d}, {a, b, c, d}]").unwrap(),
+      "{a, b, 3, d}"
+    );
+    clear_state();
+    assert_eq!(
+      interpret("f[x_] := 2 x; Block[{a, b, f}, f[5]]").unwrap(),
+      "10"
+    );
+    clear_state();
+    assert_eq!(
+      interpret(
+        "k = 7; Block[{a, b, k}, \
+         g = Graphics[{Text[k, {0, 0}]}]; FreeQ[g, k]]"
+      )
+      .unwrap(),
+      "False"
+    );
+    clear_state();
+    assert_eq!(
+      interpret(
+        "u = 4; Block[{p, q, u}, \
+         {Head[ParametricPlot[{Cos[t], Sin[t]}, {t, 0, 1}]], u}]"
+      )
+      .unwrap(),
+      "{Graphics, 4}"
+    );
+  }
 }
 
 mod with_scoping {

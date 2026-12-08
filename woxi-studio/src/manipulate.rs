@@ -290,6 +290,9 @@ pub enum ControlState {
     /// The face color of a `Background -> color` option (`(r, g, b)` in
     /// `0.0..=1.0`); `None` draws the default button.
     background: Option<(f64, f64, f64)>,
+    /// The picture of a graphic caption (`Button[Graphics[…], …]`), drawn
+    /// on the button face in place of the (then empty) text label.
+    label_svg: Option<svg::Handle>,
   },
   /// A static heading row between controls (a string or `Style[…]`
   /// Manipulate argument). Binds no variable.
@@ -5043,12 +5046,14 @@ fn controls_from_spec(spec: &ManipulateSpec) -> Vec<ControlState> {
         label_code: _,
         joins_previous,
         background,
+        label_svg,
       } => ControlState::Button {
         label: label.clone(),
         label_runs: label_runs.clone(),
         action: action.clone(),
         joins_previous: *joins_previous,
         background: *background,
+        label_svg: label_svg.as_deref().map(text_svg_handle),
       },
       ManipulateControl::Heading {
         label,
@@ -6789,6 +6794,38 @@ mod tests {
         assert_eq!(text, "{1., -1., 0.5}");
       }
       other => panic!("expected an inline list readout, got {other:?}"),
+    }
+  }
+
+  /// A readout of formatted numbers (`Dynamic[Panel[{NumberForm[a, {2,
+  /// 2}], NumberForm[b, {2, 2}]}]]`) is still a list value: it prints
+  /// inline as `{0.25, 0.75}` inside the panel, like the front end shows
+  /// it, instead of stacking the two numbers in a column.
+  #[test]
+  fn number_form_list_readout_prints_inline() {
+    let code = r#"Manipulate[
+      p = a/2; q = 1 - p; {p, q},
+      {{a, 0.5, "a"}, 0, 1},
+      Dynamic[Panel[{NumberForm[p, {2, 2}], NumberForm[q, {2, 2}]}]],
+      {p, None}, {q, None}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    state.reevaluate();
+    use woxi::functions::graphics::DisplayNode;
+    match state.display_trees.first() {
+      Some(DisplayNode::Panel(inner)) => match inner.as_ref() {
+        DisplayNode::Static { svg, text } => {
+          let shown = svg.as_deref().unwrap_or(text);
+          assert!(
+            shown.contains("{0.25, 0.75}"),
+            "expected the inline list {{0.25, 0.75}}, got {shown}"
+          );
+        }
+        other => panic!("expected an inline list readout, got {other:?}"),
+      },
+      other => panic!("expected a panel readout, got {other:?}"),
     }
   }
 
@@ -11104,6 +11141,22 @@ mod tests {
     assert!(dump.contains("label: \"a×b\""), "{dump}");
   }
 
+  /// A caption that is the `TraditionalForm` of a quotient of products of
+  /// subscripted symbols (a ratio of heat capacities, say) reads with its
+  /// whole denominator in parentheses and set like the numerator — side by
+  /// side, not joined by `*` — rather than dividing by its first factor only.
+  #[test]
+  fn control_label_parenthesizes_a_product_denominator() {
+    let code = r#"Manipulate[b, {{b, 1, TraditionalForm[(Subscript[m, "f"] Subscript[c, "f"])/(Subscript[m, "w"] Subscript[c, "w"])]}, 0, 2},
+      {{d, 1, TraditionalForm[1/(Subscript[m, "w"] Subscript[c, "w"])]}, 0, 2}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state = ManipulateState::from_expr(&expr).expect("widget should build");
+    let dump = format!("{:?}", state.controls);
+    assert!(!dump.contains('*'), "{dump}");
+    assert!(dump.contains("label: \"cf mf/(cw mw)\""), "{dump}");
+    assert!(dump.contains("label: \"1/(cw mw)\""), "{dump}");
+  }
+
   /// A setter choice captioned with a plain typeset fraction
   /// (`\!\(\*FractionBox[\(1\), \(x\)]\)`) reads `1/x` as written, not
   /// the OutputForm of the reciprocal `x^(-1)`; a compound side is
@@ -14882,6 +14935,44 @@ mod repeated_option_tests {
         .is_none(),
       "an integer reads as text"
     );
+  }
+}
+
+#[cfg(test)]
+mod styled_body_popup_tests {
+  use super::*;
+
+  /// A quiz whose answer pick list sits inside a `Style`d `Text[Column[…]]`
+  /// of the body, the answer variable starting at a sentinel `0` that is
+  /// none of the choices. Self-authored construct equivalent of a randomly
+  /// sampled Demonstration — not its code.
+  ///
+  /// Regression: the promoted popup's place in the body printed the raw
+  /// sentinel `0` (and, as a static menu, its `PopupMenu[…]` source) rather
+  /// than a menu plate that stays blank until a choice is picked.
+  #[test]
+  fn styled_body_popup_draws_a_blank_plate_until_picked() {
+    let code = r#"Manipulate[
+      Module[{target = 3 k, picks},
+        picks = Range[target - 2, target + 2];
+        Style[Row[{Text[Column[{"pick one", PopupMenu[Dynamic[guess], picks],
+          If[guess === target, "yes", If[guess == 0, "", "no"]]}]]}], 14]],
+      {{k, 4}, {4, 5}},
+      {guess, 0, ControlType -> None}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let state = ManipulateState::from_expr(&expr).expect("should build");
+    assert_eq!(state.error, None);
+    let svg = state.current_svg().expect("the body draws a picture");
+    assert!(!svg.contains("PopupMenu"), "menu printed as source: {svg}");
+    assert!(!svg.contains(">0</text>"), "sentinel printed: {svg}");
+    assert!(svg.contains("<rect"), "menu plate drawn: {svg}");
+    match state.controls.iter().find(|c| c.name() == "guess") {
+      Some(ControlState::Discrete { value_labels, .. }) => assert_eq!(
+        value_labels,
+        &["10", "11", "12", "13", "14"].map(String::from).to_vec()
+      ),
+      other => panic!("expected the promoted popup, got {other:?}"),
+    }
   }
 }
 
