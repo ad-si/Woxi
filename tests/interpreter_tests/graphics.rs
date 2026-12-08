@@ -33986,6 +33986,42 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       }
     }
 
+    /// A `Tooltip` around a dataset (or around all of them) only adds hover
+    /// text: the dates inside it are converted and the series are drawn as
+    /// without it.
+    #[test]
+    fn date_list_plot_tooltip_wrapped_datasets() {
+      let a = "{{{2000, 1, 1}, 1}, {{2010, 1, 1}, 3}}";
+      let b = "{{{2000, 1, 1}, 2}, {{2010, 1, 1}, 1}}";
+      let plain = export_svg(&format!("DateListPlot[{{{a}, {b}}}]"));
+      assert_eq!(
+        export_svg(&format!(r#"DateListPlot[{{Tooltip[{a}, "a"], {b}}}]"#)),
+        plain
+      );
+      assert_eq!(
+        export_svg(&format!(r#"DateListPlot[Tooltip[{{{a}, {b}}}, "ab"]]"#)),
+        plain
+      );
+      assert_eq!(
+        export_svg(&format!(r#"DateListPlot[Tooltip[{a}, "a"]]"#)),
+        export_svg(&format!("DateListPlot[{a}]"))
+      );
+      assert_eq!(
+        interpret(&format!(r#"DateListPlot[{{Tooltip[{a}, "a"], {b}}}]"#))
+          .unwrap(),
+        "-Graphics-"
+      );
+    }
+
+    /// A `Style` around a dataset colors that series.
+    #[test]
+    fn date_list_plot_styled_dataset() {
+      let svg = export_svg(
+        "DateListPlot[{Style[{{{2000, 1, 1}, 1}, {{2010, 1, 1}, 3}}, Red], {{{2000, 1, 1}, 2}, {{2010, 1, 1}, 1}}}]",
+      );
+      assert!(svg.contains(r##"stroke="#FF0000""##), "series is not red");
+    }
+
     #[test]
     fn date_list_plot_invalid_returns_unevaluated() {
       assert_eq!(

@@ -9570,6 +9570,64 @@ pub fn date_list_log_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   date_list_plot_ast_impl(args, DateListKind::Log)
 }
 
+/// The display wrappers (`Tooltip[data, label]`, `Style[data, Red]`, …)
+/// around one date dataset, outermost first, and the data inside them.
+fn peel_date_dataset_wrappers(e: &Expr) -> (&Expr, Vec<(&str, &[Expr])>) {
+  let mut wrappers = Vec::new();
+  let mut inner = e;
+  while let Expr::FunctionCall { name, args } = inner
+    && !args.is_empty()
+    && is_date_dataset_wrapper(name)
+  {
+    wrappers.push((name.as_str(), &args[1..]));
+    inner = &args[0];
+  }
+  (inner, wrappers)
+}
+
+/// Whether `e` is one date dataset: a non-empty list of `{date, value}`
+/// pairs, possibly in display wrappers.
+fn is_date_dataset(e: &Expr) -> bool {
+  matches!(peel_date_dataset_wrappers(e).0, Expr::List(pairs)
+    if !pairs.is_empty()
+      && pairs.iter().all(|p| matches!(p, Expr::List(p) if p.len() >= 2)))
+}
+
+fn is_date_dataset_wrapper(name: &str) -> bool {
+  crate::functions::list_plot::PLOT_DATA_DISPLAY_WRAPPER_HEADS.contains(&name)
+    || matches!(name, "Labeled" | "Callout")
+}
+
+/// `W[{d1, d2, …}, rest…]` around several date datasets becomes
+/// `{W[d1, rest…], W[d2, rest…], …}`, and around a single dataset
+/// `{W[d, rest…]}`, so each dataset carries the wrapper itself.
+fn distribute_date_dataset_wrapper(data: Expr) -> Expr {
+  let Expr::FunctionCall { name, args } = &data else {
+    return data;
+  };
+  if args.is_empty() || !is_date_dataset_wrapper(name) {
+    return data;
+  }
+  let wrap = |d: Expr| {
+    let mut wrapped = vec![d];
+    wrapped.extend(args[1..].iter().cloned());
+    Expr::FunctionCall {
+      name: name.clone(),
+      args: wrapped.into(),
+    }
+  };
+  let inner = distribute_date_dataset_wrapper(args[0].clone());
+  match &inner {
+    Expr::List(datasets)
+      if !datasets.is_empty() && datasets.iter().all(is_date_dataset) =>
+    {
+      Expr::List(datasets.iter().cloned().map(wrap).collect())
+    }
+    Expr::List(_) => Expr::List(vec![wrap(inner)].into()),
+    _ => data,
+  }
+}
+
 fn date_list_plot_ast_impl(
   args: &[Expr],
   kind: DateListKind,
@@ -9606,6 +9664,9 @@ fn date_list_plot_ast_impl(
       _ => data,
     },
   };
+  // A display wrapper around the whole data (`Tooltip[{d1, d2}, label]`)
+  // applies to each of its datasets.
+  let data = distribute_date_dataset_wrapper(data);
   let Expr::List(items) = &data else {
     return Ok(invalid_dataset(kind.head(), args));
   };
@@ -9690,37 +9751,27 @@ fn date_list_plot_ast_impl(
   // Detect whether this is multiple datasets or a single dataset.
   // Multiple datasets: {{pair1, pair2, ...}, {pair3, pair4, ...}}
   // Single dataset: {{date1, y1}, {date2, y2}, ...}
-  let datasets: Vec<&[Expr]> = if !items.is_empty()
-    && items.iter().all(|item| {
-      if let Expr::List(inner) = item {
-        // A dataset is a list of pairs (each pair is a list of length 2
-        // where first element is a date)
-        !inner.is_empty()
-          && inner
-            .iter()
-            .all(|sub| matches!(sub, Expr::List(p) if p.len() >= 2))
-      } else {
-        false
-      }
-    }) {
-    // Multiple datasets
-    items
-      .iter()
-      .map(|item| {
-        if let Expr::List(inner) = item {
-          inner.as_slice()
-        } else {
-          unreachable!()
-        }
-      })
-      .collect()
-  } else {
-    // Single dataset
-    vec![items.as_slice()]
-  };
+  // A dataset may sit in display wrappers (`Tooltip[data, label]`,
+  // `Style[data, Red]`, …): its dates are converted inside them and the
+  // wrappers are kept for the list plot to draw.
+  let datasets: Vec<(&[Expr], Vec<(&str, &[Expr])>)> =
+    if !items.is_empty() && items.iter().all(is_date_dataset) {
+      items
+        .iter()
+        .map(|item| {
+          let (inner, wrappers) = peel_date_dataset_wrappers(item);
+          let Expr::List(inner) = inner else {
+            unreachable!()
+          };
+          (inner.as_slice(), wrappers)
+        })
+        .collect()
+    } else {
+      vec![(items.as_slice(), Vec::new())]
+    };
 
   let mut all_series = Vec::new();
-  for dataset in &datasets {
+  for (dataset, wrappers) in &datasets {
     let mut points = Vec::new();
     for item in *dataset {
       if let Expr::List(pair) = item
@@ -9746,7 +9797,7 @@ fn date_list_plot_ast_impl(
       }
     }
     if !points.is_empty() {
-      all_series.push(points);
+      all_series.push((points, wrappers));
     }
   }
 
@@ -9760,15 +9811,24 @@ fn date_list_plot_ast_impl(
   let data = Expr::List(
     all_series
       .iter()
-      .map(|series| {
-        Expr::List(
+      .map(|(series, wrappers)| {
+        let points = Expr::List(
           series
             .iter()
             .map(|&(x, y)| {
               Expr::List(vec![Expr::Real(x), Expr::Real(y)].into())
             })
             .collect(),
-        )
+        );
+        // Put the dataset back into its display wrappers, innermost first.
+        wrappers.iter().rev().fold(points, |inner, (name, rest)| {
+          let mut wrapped = vec![inner];
+          wrapped.extend(rest.iter().cloned());
+          Expr::FunctionCall {
+            name: (*name).to_string(),
+            args: wrapped.into(),
+          }
+        })
       })
       .collect(),
   );
