@@ -73645,6 +73645,11 @@ fn is_arithmetic_label(label: &Expr) -> bool {
       | Expr::Real(_)
       | Expr::Constant(_)
       | Expr::Identifier(_) => true,
+      // A one-word string stands in for a symbol (`"c"^n x^n`, quoted so
+      // the label's parameter stays unevaluated): the FrontEnd hides the
+      // quotes and typesets it like the symbol. A phrase with spaces or
+      // punctuation is text, laid out by the text renderer.
+      Expr::String(s) => !s.is_empty() && s.chars().all(char::is_alphanumeric),
       // A special-function factor of a quotient or product
       // (`(-1)^n BesselJ[1, n Pi]/n`, `Sin[x]/x`) is typeset as math too;
       // only built-in numeric functions qualify, so a `Row`/`Style`
@@ -82101,6 +82106,43 @@ mod manipulate_traditional_form_choice_svg_tests {
     assert!(value_label_svgs[1].is_none(), "{value_label_svgs:?}");
     assert_eq!(value_labels[1], "u + v");
     assert!(value_label_svgs[2].is_none());
+  }
+
+  /// A choice label written as arithmetic over a quoted parameter name
+  /// (`"k"^m y^m`, the string keeping the label from picking up the
+  /// parameter's value) is typeset like the FrontEnd shows it — exponents
+  /// raised, a quotient stacked, the quotes hidden — rather than listed as
+  /// its InputForm (`k^m*y^m`). A phrase with spaces stays text.
+  #[test]
+  fn arithmetic_labels_over_quoted_names_typeset_as_icons() {
+    let ManipulateControl::Discrete {
+      value_labels,
+      value_label_svgs,
+      ..
+    } = discrete_control(
+      "Manipulate[s, {{s, 1, \"term\"}, \
+       {1 -> \"k\"^m*y^m, 2 -> \"k\"*(y/7)^m*m!, \
+        3 -> \"k\" + \"two words\"}}]",
+    )
+    else {
+      panic!("expected a discrete control");
+    };
+    for i in 0..2 {
+      let svg = value_label_svgs[i]
+        .as_deref()
+        .unwrap_or_else(|| panic!("label {i} must typeset: {value_labels:?}"));
+      assert!(svg.starts_with("<svg"), "{svg}");
+      assert!(!svg.contains("&quot;"), "quotes must be hidden: {svg}");
+      assert!(svg.contains(">k</text>"), "the bare name k: {svg}");
+      assert!(!svg.contains('^'), "exponents must be raised: {svg}");
+      assert!(!svg.contains('*'), "products need no star: {svg}");
+      assert!(
+        svg.contains("font-size=\"9.8\""),
+        "a raised, smaller exponent: {svg}"
+      );
+    }
+    assert!(value_label_svgs[2].is_none(), "{value_label_svgs:?}");
+    assert_eq!(value_labels[2], "k + two words");
   }
 
   /// A `TraditionalForm[…]` choice wrapped in `Style[…, size]` (a typeset
