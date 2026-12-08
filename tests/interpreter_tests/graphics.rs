@@ -52345,6 +52345,51 @@ mod show_function {
     );
   }
 
+  /// `Show[Histogram[…], Plot[…], Graphics[…]]` keeps the histogram's
+  /// vertical axis at the left end of its bins, as it stands without the
+  /// extra `Graphics` layer. Regression: a primitive layer moved the axis to
+  /// x = 0, through the middle of bins straddling 0.
+  #[test]
+  fn show_histogram_with_graphics_keeps_axis_at_left() {
+    clear_state();
+    let re = regex::Regex::new(
+      r#"<text x="(-?[0-9.]+)" y="[-0-9.]+"[^>]*text-anchor="(\w+)"[^>]*>([^<]*)</text>"#,
+    )
+    .unwrap();
+    for code in [
+      r#"Show[Histogram[{-1.5, -1, -0.2, 0.3, 0.4, 1.2, 1.7}, {-2, 2, 0.5},
+          "PDF"], Graphics[Line[{{-1, 0.5}, {1, 0.5}}]]]"#,
+      r#"Show[Histogram[{-1.5, -1, -0.2, 0.3, 0.4, 1.2, 1.7}, {-2, 2, 0.5},
+          "PDF", PlotRange -> {0, 1.2}], Plot[x/10, {x, -2, 2}],
+          Graphics[{Red, Dashed, Line[{{-2, 0.5}, {1, 0.5}}]}]]"#,
+    ] {
+      let svg = export_svg(code);
+      let labels: Vec<(f64, String, String)> = re
+        .captures_iter(&svg)
+        .map(|c| (c[1].parse().unwrap(), c[2].to_string(), c[3].to_string()))
+        .collect();
+      let x_of = |text: &str| {
+        labels
+          .iter()
+          .find(|(_, a, t)| a == "middle" && t == text)
+          .map(|l| l.0)
+          .unwrap_or_else(|| panic!("no x tick {text}: {svg}"))
+      };
+      let leftmost = x_of("-2");
+      let y_labels: Vec<f64> = labels
+        .iter()
+        .filter(|(_, a, _)| a == "end")
+        .map(|l| l.0)
+        .collect();
+      assert!(!y_labels.is_empty(), "{svg}");
+      assert!(
+        y_labels.iter().all(|&x| x < leftmost),
+        "the vertical axis should stand left of -2, not at 0: {svg}"
+      );
+      assert!(x_of("0") > leftmost);
+    }
+  }
+
   /// The tick labels of a plot's SVG as `(x, anchor, text)`: the x axis
   /// labels are anchored in the middle, the y axis labels at their end.
   fn anchored_tick_labels(svg: &str) -> Vec<(f64, String, String)> {
