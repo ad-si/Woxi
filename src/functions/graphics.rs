@@ -1215,6 +1215,15 @@ enum Primitive {
     hex: String,
   },
   ClickGroupEnd,
+  /// Opens a `<g>` around the marker of a `Locator[Dynamic[pos, setter]]`
+  /// (see [`LOCATOR_HANDLE_ID_PREFIX`]); the primitives up to the matching
+  /// [`Primitive::ClickGroupEnd`] are the handle a live widget drags.
+  LocatorHandleStart {
+    /// InputForm of the setter function.
+    setter: String,
+    /// InputForm of the `Dynamic`'s first argument.
+    target: String,
+  },
   /// Opens a `<g>` carrying the hex-encoded hover label of a
   /// `Tooltip[prim, label]`; the primitives up to the matching
   /// [`Primitive::TooltipGroupEnd`] are the shape the label belongs to.
@@ -1478,6 +1487,7 @@ impl Primitive {
       | Self::InfiniteLinePrim { style, .. } => Some(style),
       Self::TextPrim { style, .. } => Some(style),
       Self::ClickGroupStart { .. }
+      | Self::LocatorHandleStart { .. }
       | Self::ClickGroupEnd
       | Self::TooltipGroupStart { .. }
       | Self::TooltipGroupEnd
@@ -8757,12 +8767,15 @@ pub(crate) fn dynamic_current_value(expr: &Expr) -> Expr {
 /// `None` when no argument holds one, for `Dynamic`/`Style`/`EventHandler`
 /// themselves, and for user functions: those match on `Dynamic[…]`
 /// arguments as they are (`f[Dynamic[{p_ - q_, …}]]`), only built-in
-/// primitives draw values. Shared by the 2D and 3D primitive collectors.
+/// primitives draw values. A `Locator`'s position stays as written.
+/// Shared by the 2D and 3D primitive collectors.
 pub(crate) fn release_primitive_dynamics(
   name: &str,
   args: &[Expr],
 ) -> Option<Expr> {
-  if !args.iter().any(contains_dynamic)
+  // A `Locator`'s position stays as written (see below).
+  let skip = usize::from(name == "Locator");
+  if !args.iter().skip(skip).any(contains_dynamic)
     || matches!(name, "Dynamic" | "Style" | "EventHandler")
     || !crate::evaluator::functions::is_builtin_symbol(name)
   {
@@ -8770,7 +8783,11 @@ pub(crate) fn release_primitive_dynamics(
   }
   let released: Vec<Expr> = args
     .iter()
-    .map(|a| match a {
+    .enumerate()
+    .map(|(i, a)| match a {
+      // A `Locator`'s position keeps its `Dynamic[pos, setter]`: the marker
+      // reads the value itself, and the setter makes it a live handle.
+      _ if i < skip => a.clone(),
       Expr::FunctionCall { name, args: inner }
         if name == "Dynamic" && inner.len() == 1 =>
       {
@@ -13590,7 +13607,16 @@ fn parse_locator(
   prims: &mut Vec<Primitive>,
   errors: &mut Vec<String>,
 ) {
-  for mark in locator_markers(args) {
+  let markers = locator_markers(args);
+  // A setter function makes the marker a handle a live widget drags.
+  let handle = locator_setter(args).filter(|_| !markers.is_empty());
+  if let Some((setter, target)) = &handle {
+    prims.push(Primitive::LocatorHandleStart {
+      setter: setter.clone(),
+      target: target.clone(),
+    });
+  }
+  for mark in markers {
     match mark {
       LocatorMark::Picture { x, y, svg, w, h } => {
         prims.push(Primitive::MarkerPrim { x, y, w, h, svg });
@@ -13600,6 +13626,35 @@ fn parse_locator(
       }
     }
   }
+  if handle.is_some() {
+    prims.push(Primitive::ClickGroupEnd);
+  }
+}
+
+/// The setter function `f` of `Locator[Dynamic[pos, f], …]` (the one run
+/// while dragging, of `{start, f, end}` or `{f, end}`) and the `pos`
+/// expression, as InputForm. `None` when the `Dynamic` names no setter or
+/// `None`/`Automatic` for it: the point then simply follows the drag.
+fn locator_setter(args: &[Expr]) -> Option<(String, String)> {
+  let Some(Expr::FunctionCall { name, args: dargs }) = args.first() else {
+    return None;
+  };
+  if name != "Dynamic" || dargs.len() < 2 {
+    return None;
+  }
+  let setter = match &dargs[1] {
+    Expr::List(items) if items.len() == 2 => &items[0],
+    Expr::List(items) if items.len() == 3 => &items[1],
+    Expr::List(_) => return None,
+    other => other,
+  };
+  if matches!(setter, Expr::Identifier(s) if s == "None" || s == "Automatic") {
+    return None;
+  }
+  Some((
+    crate::syntax::expr_to_source_form(setter),
+    crate::syntax::expr_to_source_form(&dargs[0]),
+  ))
 }
 
 /// One marker a `Locator` draws (see [`locator_markers`]).
@@ -13800,6 +13855,7 @@ fn primitive_bbox(prim: &Primitive) -> BBox {
   let mut bb = BBox::empty();
   match prim {
     Primitive::ClickGroupStart { .. }
+    | Primitive::LocatorHandleStart { .. }
     | Primitive::ClickGroupEnd
     | Primitive::TooltipGroupStart { .. }
     | Primitive::TooltipGroupEnd
@@ -14141,6 +14197,7 @@ fn rotate_primitive(
   let rv = |x: f64, y: f64| (x * cos - y * sin, x * sin + y * cos);
   match prim {
     Primitive::ClickGroupStart { .. }
+    | Primitive::LocatorHandleStart { .. }
     | Primitive::ClickGroupEnd
     | Primitive::TooltipGroupStart { .. }
     | Primitive::TooltipGroupEnd
@@ -14507,6 +14564,7 @@ fn translate_primitive(prim: &Primitive, dx: f64, dy: f64) -> Primitive {
   let tp = |x: f64, y: f64| (x + dx, y + dy);
   match prim {
     Primitive::ClickGroupStart { .. }
+    | Primitive::LocatorHandleStart { .. }
     | Primitive::ClickGroupEnd
     | Primitive::TooltipGroupStart { .. }
     | Primitive::TooltipGroupEnd
@@ -14806,6 +14864,7 @@ fn scale_primitive(
   };
   match prim {
     Primitive::ClickGroupStart { .. }
+    | Primitive::LocatorHandleStart { .. }
     | Primitive::ClickGroupEnd
     | Primitive::TooltipGroupStart { .. }
     | Primitive::TooltipGroupEnd
@@ -19335,6 +19394,17 @@ fn render_primitive_smoothing_as_given(
     Primitive::TooltipGroupStart { hex } => {
       out.push_str(&format!("<g id=\"{TOOLTIP_HIT_ID_PREFIX}{hex}\">\n"));
     }
+    Primitive::LocatorHandleStart { setter, target } => {
+      // The map from graphics to SVG coordinates (`x = a + b gx`,
+      // `y = c + d gy`), so the widget can turn a drag into the point
+      // handed to the setter.
+      let (b, d) = (svg_w / bb.width(), -svg_h / bb.height());
+      let (a, c) = (-bb.x_min * b, -bb.y_max * d);
+      out.push_str(&format!(
+        "<g id=\"{LOCATOR_HANDLE_ID_PREFIX}{}\">\n",
+        hex_encode(&format!("{setter}\n{target}\n{a} {b} {c} {d}"))
+      ));
+    }
     Primitive::ClipGroupStart { x0, y0, x1, y1 } => {
       let (px0, px1) = (coord_x(*x0, bb, svg_w), coord_x(*x1, bb, svg_w));
       let (py0, py1) = (coord_y(*y1, bb, svg_h), coord_y(*y0, bb, svg_h));
@@ -21394,6 +21464,7 @@ fn primitives_to_box_elements(primitives: &[Primitive]) -> Vec<String> {
   for prim in primitives {
     match prim {
       Primitive::ClickGroupStart { .. }
+      | Primitive::LocatorHandleStart { .. }
       | Primitive::ClickGroupEnd
       | Primitive::TooltipGroupStart { .. }
       | Primitive::TooltipGroupEnd
@@ -47753,6 +47824,66 @@ pub fn with_mouse_events_marker(
   ));
   out.push_str(&svg[close..]);
   out
+}
+
+/// Prefix of the `id` on the group around the marker of a
+/// `Locator[Dynamic[pos, setter], …]` drawn in a `Graphics`. The rest of the
+/// id is the hex-encoded text `setter`, `pos` and `a b c d` on three lines:
+/// the InputForm of the setter function and of the `Dynamic`'s first
+/// argument, and the map `x = a + b gx`, `y = c + d gy` from graphics to the
+/// group's SVG coordinates. A live widget (Woxi Studio) lets the marker be
+/// dragged, running `setter[{gx, gy}, pos]` at the pointer.
+pub const LOCATOR_HANDLE_ID_PREFIX: &str = "woxi-loc-";
+
+/// A decoded [`LOCATOR_HANDLE_ID_PREFIX`] id.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LocatorHandle {
+  /// InputForm of the setter function.
+  pub setter: String,
+  /// InputForm of the position expression the `Dynamic` holds.
+  pub target: String,
+  /// `(a, b, c, d)`: SVG `x = a + b gx`, `y = c + d gy`.
+  pub map: (f64, f64, f64, f64),
+}
+
+impl LocatorHandle {
+  /// The action that drags the handle to the graphics point `(gx, gy)`:
+  /// the setter applied to the point and the held position expression, as
+  /// the front end calls `f[val, expr]`.
+  pub fn drag_action(&self, gx: f64, gy: f64) -> String {
+    format!(
+      "({})[{}, Unevaluated[{}]]",
+      self.setter,
+      point_binding_code(gx, gy, [false; 2]),
+      self.target
+    )
+  }
+
+  /// The graphics point at the SVG coordinates `(x, y)` of the group.
+  pub fn graphics_point(&self, x: f64, y: f64) -> Option<(f64, f64)> {
+    let (a, b, c, d) = self.map;
+    (b != 0.0 && d != 0.0).then(|| ((x - a) / b, (y - c) / d))
+  }
+}
+
+/// Decode the id of a [`LOCATOR_HANDLE_ID_PREFIX`] group.
+pub fn locator_handle_from_hit_id(id: &str) -> Option<LocatorHandle> {
+  let text = decode_hit_id_hex(id.strip_prefix(LOCATOR_HANDLE_ID_PREFIX)?)?;
+  let mut lines = text.rsplitn(2, '\n');
+  let nums: Vec<f64> = lines
+    .next()?
+    .split(' ')
+    .filter_map(|v| v.parse().ok())
+    .collect();
+  let [a, b, c, d] = nums[..] else {
+    return None;
+  };
+  let (setter, target) = lines.next()?.rsplit_once('\n')?;
+  Some(LocatorHandle {
+    setter: setter.to_string(),
+    target: target.to_string(),
+    map: (a, b, c, d),
+  })
 }
 
 /// Decode the id of a [`MOUSE_EVENTS_ID_PREFIX`] rectangle.

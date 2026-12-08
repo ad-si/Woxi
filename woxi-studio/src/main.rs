@@ -2334,7 +2334,9 @@ impl WoxiStudio {
           .get_mut(cell_idx)
           .and_then(|e| e.manipulate_state.as_mut())
         {
-          if !state.press_picture_button() {
+          // A locator handle is drawn over the shapes it moves, so it takes
+          // the press first.
+          if !state.handle_press() && !state.press_picture_button() {
             state.apply_pane_click();
             state.slider_press();
             state.mouse_down();
@@ -6241,6 +6243,7 @@ fn render_manipulate_widget<'a>(
     let picture: Element<'_, Message> = if state.click_regions.is_empty()
       && state.slider_regions.is_empty()
       && state.button_regions.is_empty()
+      && state.handle_regions.is_empty()
       && state.mouse_region.is_none()
     {
       picture

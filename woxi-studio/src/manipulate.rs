@@ -1029,6 +1029,89 @@ pub fn button_regions_of(svg: &str) -> Vec<ButtonRegion> {
   regions
 }
 
+/// The marker of a `Locator[Dynamic[pos, setter]]` drawn inside a rendered
+/// picture: its rectangle in the picture's pixel coordinates, its setter
+/// and the map from picture pixels back to the marker group's own SVG
+/// coordinates.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HandleRegion {
+  pub x: f32,
+  pub y: f32,
+  pub width: f32,
+  pub height: f32,
+  pub handle: woxi::functions::graphics::LocatorHandle,
+  /// Picture pixels to the group's SVG coordinates.
+  to_local: resvg::usvg::Transform,
+}
+
+impl HandleRegion {
+  fn contains(&self, px: f32, py: f32) -> bool {
+    px >= self.x
+      && px <= self.x + self.width
+      && py >= self.y
+      && py <= self.y + self.height
+  }
+
+  /// The picture pixel showing the graphics point `(gx, gy)`.
+  pub fn pixel_at(&self, gx: f64, gy: f64) -> Option<(f32, f32)> {
+    let (a, b, c, d) = self.handle.map;
+    let mut pt = resvg::usvg::tiny_skia_path::Point::from_xy(
+      (a + b * gx) as f32,
+      (c + d * gy) as f32,
+    );
+    self.to_local.invert()?.map_point(&mut pt);
+    Some((pt.x, pt.y))
+  }
+
+  /// The action dragging the handle to picture pixel `(px, py)` runs.
+  pub fn drag_action(&self, px: f32, py: f32) -> Option<String> {
+    let mut pt = resvg::usvg::tiny_skia_path::Point::from_xy(px, py);
+    self.to_local.map_point(&mut pt);
+    let (gx, gy) = self
+      .handle
+      .graphics_point(f64::from(pt.x), f64::from(pt.y))?;
+    Some(self.handle.drag_action(gx, gy))
+  }
+}
+
+/// Find the marker of every `Locator` with a setter function the renderer
+/// drew in `svg` (see `woxi::functions::graphics::LOCATOR_HANDLE_ID_PREFIX`).
+pub fn locator_handle_regions_of(svg: &str) -> Vec<HandleRegion> {
+  use resvg::usvg;
+  use woxi::functions::graphics::{
+    LOCATOR_HANDLE_ID_PREFIX, locator_handle_from_hit_id,
+  };
+  if !svg.contains(LOCATOR_HANDLE_ID_PREFIX) {
+    return Vec::new();
+  }
+  let Ok(tree) = usvg::Tree::from_str(svg, &usvg::Options::default()) else {
+    return Vec::new();
+  };
+  fn walk(group: &usvg::Group, out: &mut Vec<HandleRegion>) {
+    for node in group.children() {
+      if let usvg::Node::Group(g) = node {
+        if let Some(handle) = locator_handle_from_hit_id(g.id())
+          && let Some(to_local) = g.abs_transform().invert()
+        {
+          let r = g.abs_bounding_box();
+          out.push(HandleRegion {
+            x: r.x(),
+            y: r.y(),
+            width: r.width(),
+            height: r.height(),
+            handle,
+            to_local,
+          });
+        }
+        walk(g, out);
+      }
+    }
+  }
+  let mut regions = Vec::new();
+  walk(tree.root(), &mut regions);
+  regions
+}
+
 /// The shapes of a `Tooltip[g, label]` drawn inside a rendered picture:
 /// their bounding rectangle in the picture's pixel coordinates and the label
 /// text to show while the pointer is over it.
@@ -1712,6 +1795,11 @@ pub struct ManipulateState {
   /// game's clickable squares in a `GraphicsGrid`), in the picture's pixel
   /// coordinates. The view overlays a real clickable area on each.
   pub button_regions: Vec<ButtonRegion>,
+  /// The markers of the `Locator[Dynamic[pos, setter]]`s drawn in the
+  /// picture; dragging one runs its setter at the pointer.
+  pub handle_regions: Vec<HandleRegion>,
+  /// The locator handle the pointer was pressed on and not yet released.
+  handle_drag: Option<HandleRegion>,
   /// `Tooltip`-wrapped shapes drawn in the picture; the view shows a
   /// region's label while the pointer is over it.
   pub tooltip_regions: Vec<TooltipRegion>,
@@ -2402,6 +2490,8 @@ impl ManipulateState {
       graphics_handle: None,
       scroll_viewport: None,
       button_regions: Vec::new(),
+      handle_regions: Vec::new(),
+      handle_drag: None,
       tooltip_regions: Vec::new(),
       click_regions: Vec::new(),
       slider_regions: Vec::new(),
@@ -2760,9 +2850,25 @@ impl ManipulateState {
     self.apply_button_action(&action);
   }
 
+  /// The pointer was pressed at the last pointer position: on the marker
+  /// of a `Locator` with a setter (the topmost one under it), start
+  /// dragging that handle. Returns whether one was grabbed.
+  pub fn handle_press(&mut self) -> bool {
+    let (px, py) = self.pointer;
+    self.handle_drag = self
+      .handle_regions
+      .iter()
+      .rev()
+      .find(|r| r.contains(px, py))
+      .cloned();
+    self.handle_drag.is_some()
+  }
+
   /// Whether a press begun over the picture is still held.
   pub fn pointer_held(&self) -> bool {
-    self.mouse_pressed || self.slider_drag.is_some()
+    self.mouse_pressed
+      || self.slider_drag.is_some()
+      || self.handle_drag.is_some()
   }
 
   /// Press the play button of the picture `Animator` driving `slider`:
@@ -2866,6 +2972,12 @@ impl ManipulateState {
   pub fn mouse_moved(&mut self, px: f32, py: f32) {
     self.pointer = (px, py);
     self.pointer_over = true;
+    if let Some(region) = &self.handle_drag {
+      if let Some(action) = region.drag_action(px, py) {
+        self.apply_button_action(&action);
+      }
+      return;
+    }
     if self.slider_drag.is_some() {
       self.drag_picture_slider();
       return;
@@ -2901,6 +3013,7 @@ impl ManipulateState {
   /// with its `"MouseUp"` and then `"MouseClicked"` actions.
   pub fn mouse_up(&mut self) {
     self.slider_drag = None;
+    self.handle_drag = None;
     if !std::mem::take(&mut self.mouse_pressed) {
       return;
     }
@@ -4450,6 +4563,7 @@ impl ManipulateState {
           let svg = scroll_pane.map_or(svg, |pane| pane.content_svg);
           let handle = text_svg_handle(&svg);
           self.button_regions = button_regions_of(&svg);
+          self.handle_regions = locator_handle_regions_of(&svg);
           self.tooltip_regions = tooltip_regions_of(&svg);
           self.click_regions = click_regions_of(&svg);
           (self.slider_regions, self.play_regions) = slider_regions_of(&svg);
@@ -4468,6 +4582,7 @@ impl ManipulateState {
           self.graphics_handle = None;
           self.scroll_viewport = None;
           self.button_regions.clear();
+          self.handle_regions.clear();
           self.tooltip_regions.clear();
           self.click_regions.clear();
           self.slider_regions.clear();
@@ -4493,6 +4608,7 @@ impl ManipulateState {
         self.graphics_handle = None;
         self.scroll_viewport = None;
         self.button_regions.clear();
+        self.handle_regions.clear();
         self.tooltip_regions.clear();
         self.click_regions.clear();
         self.slider_regions.clear();
@@ -12006,6 +12122,87 @@ mod tests {
   /// must run the actions with `MousePosition["Graphics"]` at the pointer,
   /// and redraw only the `Dynamic` content — the body's leading
   /// `pos = start` must not undo the move.
+  /// A rotation handle: `Locator[Dynamic[centers[[k]], setter]]` drawn over
+  /// a clickable shape at its center. Dragging the handle must run the
+  /// setter at the pointer (turning the shape) without moving the center
+  /// or pressing the shape under it, and releasing must end the drag.
+  #[test]
+  fn locator_handle_drag_runs_its_setter() {
+    let code = r#"Manipulate[
+      Graphics[{
+        Table[With[{k = k},
+          EventHandler[Rotate[Rectangle[centers[[k]] - {1, 0.2}, centers[[k]] + {1, 0.2}], turn[[k]]],
+            {"MouseClicked" :> (clicks = clicks + 1)}]], {k, 2}],
+        Table[With[{k = k},
+          Locator[Dynamic[centers[[k]], (turn[[k]] = ArcTan @@ (#1 - centers[[k]])) &]]], {k, 2}]},
+        PlotRange -> {{0, 10}, {0, 6}}, ImageSize -> 300],
+      {{centers, {{2, 3}, {7, 3}}}, ControlType -> None},
+      {{turn, {0, 0}}, ControlType -> None},
+      {{clicks, 0}, ControlType -> None}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    assert!(state.error.is_none(), "body failed: {:?}", state.error);
+    assert_eq!(state.handle_regions.len(), 2, "one handle per locator");
+    let var = |state: &ManipulateState, name: &str| {
+      state
+        .state
+        .iter()
+        .find(|(n, _)| n == name)
+        .map(|(_, v)| v.clone())
+        .unwrap_or_default()
+    };
+    let handle = state.handle_regions[1].clone();
+    assert_eq!(
+      handle
+        .pixel_at(7.0, 3.0)
+        .map(|(x, y)| (x.round(), y.round())),
+      {
+        let (x, y) = (
+          handle.x + handle.width / 2.0,
+          handle.y + handle.height / 2.0,
+        );
+        Some((x.round(), y.round()))
+      }
+    );
+    let svg_before = state.current_svg().unwrap().to_string();
+
+    // Press on the second handle and drag it straight up from its center.
+    state.mouse_moved(
+      handle.x + handle.width / 2.0,
+      handle.y + handle.height / 2.0,
+    );
+    assert!(state.handle_press(), "the press grabs the handle");
+    assert!(state.pointer_held());
+    let (px, py) = handle.pixel_at(7.0, 5.0).unwrap();
+    state.mouse_moved(px, py);
+    assert!(state.error.is_none(), "drag failed: {:?}", state.error);
+    let turn = var(&state, "turn");
+    assert!(turn.starts_with("{0, 1.57"), "turned a quarter: {turn}");
+    assert_ne!(state.current_svg().unwrap(), svg_before, "redrawn");
+    state.mouse_up();
+    assert!(!state.pointer_held(), "the release ends the drag");
+    // `centers` is driven by the locators, so it is a (promoted) control.
+    let centers = state
+      .controls
+      .iter()
+      .find(|c| c.name() == "centers")
+      .map(|c| c.current_code());
+    assert_eq!(centers.as_deref(), Some("{{2, 3}, {7, 3}}"), "not moved");
+    assert_eq!(var(&state, "clicks"), "0", "the shape is not pressed");
+
+    // Moving the pointer after the release turns nothing.
+    let (px, py) = handle.pixel_at(9.0, 3.0).unwrap();
+    state.mouse_moved(px, py);
+    assert_eq!(var(&state, "turn"), turn);
+
+    // Away from the handles a press reaches the shape again.
+    let away = handle.pixel_at(7.8, 3.0).unwrap();
+    state.mouse_moved(away.0, away.1);
+    assert!(!state.handle_press());
+  }
+
   #[test]
   fn event_handler_mouse_drag_moves_a_token() {
     let code = r#"Manipulate[
