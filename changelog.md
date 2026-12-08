@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- A bare series number in a `Filling` list (`Filling -> {1}`) fills that
+    curve to the next one, like `{1 -> {2}}`, instead of to the axis.
+    A number naming the last curve still fills it to the axis.
 - `VectorPlot3D` with a `VectorStyle` (a color, `Arrowheads[…]`, …) keeps
     drawing solid tube arrows at the cell centers and restyles them with
     those directives. It used to fall back to flat line arrows on the box
