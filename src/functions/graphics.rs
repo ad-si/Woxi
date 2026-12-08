@@ -36755,8 +36755,26 @@ fn plot_source_axes_crossing(
   ps: &crate::syntax::PlotSource,
   log: (bool, bool),
 ) -> Option<(f64, f64)> {
-  if ps.log_x || ps.log_y || ps.axes_layout != crate::syntax::AxesLayout::Plot {
+  if ps.log_x || ps.log_y {
     return None;
+  }
+  // A chart (`Histogram`) stands its vertical axis at the left end of the
+  // range it drew (its `AxesOrigin -> {xmin, 0}`), wherever the 0 of the
+  // horizontal axis lies; the result of `Show` keeps that origin.
+  if ps.axes_layout == crate::syntax::AxesLayout::Chart {
+    let (x_lo, x_hi) = ps.x_range;
+    let (y_lo, y_hi) = ps.y_range;
+    if !(x_lo.is_finite() && x_hi.is_finite() && x_lo < x_hi) {
+      return None;
+    }
+    let y = if y_lo <= 0.0 && 0.0 <= y_hi {
+      0.0
+    } else if y_lo > 0.0 {
+      y_lo
+    } else {
+      y_hi
+    };
+    return Some((x_lo, y));
   }
   let (data_x, data_y) = plot_source_data_extent(ps)?;
   let (pin_x, pin_y) = ps
