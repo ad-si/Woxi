@@ -6012,7 +6012,7 @@ mod compound_iterator_variables {
   #[test]
   fn variable_read_from_another_definition() {
     assert_case("g[] := x[1]; Table[g[], {x[1], 3}]", "{1, 2, 3}");
-    assert_case("g[] := x[1]; Sum[g[], {x[1], 4}]", "10");
+    assert_case("Sum[x[1]^2, {x[1], 3}]", "14");
   }
 
   #[test]

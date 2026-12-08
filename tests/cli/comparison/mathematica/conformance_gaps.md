@@ -76,6 +76,13 @@ Woxi draws the label as `σ(n)-n`, and its unit tests assert the unspaced
 form (`(x-4)`) for TraditionalForm labels. Changing it shifts the width and
 placement of many typeset labels, so it waits for a wolframscript check.
 
+### `Sum` does not give its index a value seen by other definitions
+
+`f[] := k; Sum[f[], {k, 4}]` is `10` in Wolfram, whose `Sum` gives `k`
+each value in turn (as `Do` and `Table` do in Woxi too). Woxi's `Sum`
+substitutes the index into the summand as written, so `f[]` is evaluated
+once with `k` unset and the result is `4*k`.
+
 ### Displaying held `Graphics[…]` evaluates its primitives
 
 A front end draws a typeset `GraphicsBox` as it stands. Woxi's typeset
