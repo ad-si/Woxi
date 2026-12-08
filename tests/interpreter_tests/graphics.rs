@@ -6691,8 +6691,10 @@ mod graphics {
       let frame_h = svg
         .lines()
         .find(|l| l.contains("data-text-label"))
-        .map(|l| attr(l, "height"))
-        .unwrap_or_else(|| panic!("no framed label picture in {svg}"));
+        .map_or_else(
+          || panic!("no framed label picture in {svg}"),
+          |l| attr(l, "height"),
+        );
       // Three 18-point lines plus the frame's margins.
       assert!(frame_h > 3.0 * 18.0, "{svg}");
       // The padding sits above the frame, so the frame's top edge is
