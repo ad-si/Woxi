@@ -3898,6 +3898,7 @@ pub(crate) enum FillTarget {
 /// stays as written.
 fn parse_filling_rules(
   replacement: &Expr,
+  bare: &mut Vec<usize>,
 ) -> Option<Vec<(usize, FillTarget, Option<FillStyle>)>> {
   fn flatten_rules<'a>(e: &'a Expr, out: &mut Vec<&'a Expr>) {
     match e {
@@ -3913,12 +3914,15 @@ fn parse_filling_rules(
   let mut rules = Vec::new();
   for item in items {
     // A bare series number `i` directly in the list (`Filling -> {1, 3}`)
-    // is shorthand for `i -> Axis`.
+    // fills curve `i` to the next curve, like `i -> {i + 1}`; the last
+    // curve, which has no next one, fills to the axis instead (see
+    // `resolve_bare_series_filling`).
     if let Expr::Integer(n) = item
       && *n >= 1
       && matches!(replacement, Expr::List(top) if top.iter().any(|t| std::ptr::eq(t, item)))
     {
-      rules.push((*n as usize - 1, FillTarget::Level(Filling::Axis), None));
+      rules.push((*n as usize - 1, FillTarget::Series(*n as usize), None));
+      bare.push(rules.len() - 1);
       continue;
     }
     let (pattern, rhs) = match item {
@@ -3981,11 +3985,31 @@ pub(crate) fn apply_filling_option(replacement: &Expr, opts: &mut PlotOptions) {
     evaluate_expr_to_expr(replacement).unwrap_or_else(|_| replacement.clone());
   opts.filling_successive =
     matches!(&value, Expr::Identifier(v) if v == "True");
-  if let Some(rules) = parse_filling_rules(&value) {
+  let mut bare = Vec::new();
+  if let Some(rules) = parse_filling_rules(&value, &mut bare) {
     opts.filling_rules = rules;
+    opts.filling_bare_rules = bare;
   } else {
+    opts.filling_bare_rules.clear();
     opts.filling = parse_filling(&value);
   }
+}
+
+/// Resolve the bare series numbers of `Filling -> {i, …}` for a plot of
+/// `series_count` curves: each fills curve `i` to curve `i + 1`, and one
+/// naming the last curve (which has no next one) fills to the axis.
+pub(crate) fn resolve_bare_series_filling(
+  opts: &mut PlotOptions,
+  series_count: usize,
+) {
+  for &rule_idx in &opts.filling_bare_rules {
+    if let Some((_, target, _)) = opts.filling_rules.get_mut(rule_idx)
+      && matches!(target, FillTarget::Series(j) if *j >= series_count)
+    {
+      *target = FillTarget::Level(Filling::Axis);
+    }
+  }
+  opts.filling_bare_rules.clear();
 }
 
 /// Resolve `Filling -> True` for a plot of `series_count` curves: the
@@ -4442,6 +4466,10 @@ pub(crate) struct PlotOptions {
   /// Resolved into `filling_rules` by `resolve_successive_filling` once
   /// the number of curves is known.
   pub filling_successive: bool,
+  /// Indices into `filling_rules` of the rules written as a bare series
+  /// number (`Filling -> {1}`); resolved by `resolve_bare_series_filling`
+  /// once the number of curves is known.
+  pub filling_bare_rules: Vec<usize>,
   /// `FillingStyle -> …`: color/opacity for the filled regions (applies to
   /// every filled series). `None` keeps the default appearance (series
   /// color at 0.2 opacity).
@@ -5003,6 +5031,7 @@ impl Default for PlotOptions {
       filling_rules: Vec::new(),
       series_layers: Vec::new(),
       filling_successive: false,
+      filling_bare_rules: Vec::new(),
       filling_style: None,
       mesh: Mesh::None,
       plot_label: None,
@@ -21433,6 +21462,7 @@ pub fn plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let y_auto_min = y_data_min - y_pad_lo;
   let y_auto_max = y_data_max + y_pad_hi;
   resolve_successive_filling(&mut plot_opts, all_points.len());
+  resolve_bare_series_filling(&mut plot_opts, all_points.len());
   let (y_auto_min, y_auto_max) =
     adjust_y_range_for_filling_opts(&plot_opts, (y_auto_min, y_auto_max));
   let x_auto = (x_min - x_pad_lo, x_max + x_pad_hi);

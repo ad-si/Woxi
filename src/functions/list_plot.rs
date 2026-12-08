@@ -2295,6 +2295,7 @@ fn list_plot_ranges(
   scaling: &(Option<Scaling>, Option<Scaling>),
   opts: &mut PlotOptions,
 ) -> ((f64, f64), (f64, f64)) {
+  crate::functions::plot::resolve_bare_series_filling(opts, all_series.len());
   let (explicit_x, explicit_y) = request.explicit;
   // The points' extent, outliers clipped off an axis whose range is
   // automatic (WL does not on a logarithmic one).
@@ -2612,6 +2613,10 @@ fn render_panel_layout(
   };
   let mut base = parsed.opts.clone();
   let (x_range, y_range) = if base.log_x || base.log_y {
+    crate::functions::plot::resolve_bare_series_filling(
+      &mut base,
+      all_series.len(),
+    );
     let mut range_series = range_series.to_vec();
     include_axes_origin(&mut range_series, base.axes_origin);
     let (x_range, y_range) =

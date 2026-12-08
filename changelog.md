@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- A bare series number in a `Filling` list (`Filling -> {1}`) fills that
+    curve to the next one, like `{1 -> {2}}`, instead of to the axis.
+    A number naming the last curve still fills it to the axis.
 - `RegionPlot3D` and `ContourPlot3D` draw each default mesh segment once.
     A segment on an edge that two triangles share was drawn twice, which
     made those mesh lines darker than the rest (the stroke is translucent)

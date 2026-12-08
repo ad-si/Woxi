@@ -27162,16 +27162,34 @@ mod plot3d {
     }
 
     /// A bare series number in a `Filling` list (`Filling -> {1}`) shades
-    /// that curve down to the axis, like `{1 -> Axis}`; the other curves
-    /// stay unshaded. A Demonstration fills the mean curve of a
-    /// confidence band this way.
+    /// that curve to the next one, like `{1 -> {2}}`; a number naming the
+    /// last curve, which has no next one, shades it down to the axis. The
+    /// other curves stay unshaded.
     #[test]
-    fn bare_series_numbers_in_a_filling_list_fill_to_the_axis() {
+    fn bare_series_numbers_in_a_filling_list_fill_to_the_next_curve() {
       let fills = |code: &str| export_svg(code).matches("<polygon").count();
       let curves = "ListLinePlot[{{1, 2, 3}, {2, 3, 4}, {3, 4, 5}}";
       assert_eq!(fills(&format!("{curves}, Filling -> {{1}}]")), 1);
       assert_eq!(fills(&format!("{curves}, Filling -> {{1, 3}}]")), 2);
-      assert_eq!(fills(&format!("{curves}, Filling -> {{1 -> Axis}}]")), 1);
+      assert_eq!(
+        export_svg(&format!("{curves}, Filling -> {{1, 3}}]")),
+        export_svg(&format!("{curves}, Filling -> {{1 -> {{2}}, 3 -> Axis}}]"))
+      );
+    }
+
+    /// `Plot[{f, g}, …, Filling -> {1}]` shades the band between the two
+    /// curves (an envelope pair), not the region from `f` to the axis.
+    #[test]
+    fn plot_bare_filling_number_fills_between_curves() {
+      let plot = |filling: &str| {
+        export_svg(&format!(
+          "Plot[{{2 Cos[x], -2 Cos[x]}}, {{x, 0, 2 Pi}}, Filling -> {filling}]"
+        ))
+      };
+      assert_eq!(plot("{1}"), plot("{1 -> {2}}"));
+      assert_ne!(plot("{1}"), plot("{1 -> Axis}"));
+      // The last curve has no next one: it fills to the axis.
+      assert_eq!(plot("{2}"), plot("{2 -> Axis}"));
     }
 
     /// `Show` merging several filled plots keeps each one's own
