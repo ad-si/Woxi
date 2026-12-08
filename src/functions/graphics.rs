@@ -26763,8 +26763,8 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
           let stroke_w = (font_size * 0.05).max(0.6);
           let elements = format!(
             "<a href=\"{href}\" target=\"_blank\" rel=\"noopener\">\
-             <g fill=\"#1a73e8\" stroke=\"none\">{inner}</g>\
-             <line x1=\"0\" y1=\"{uy:.1}\" x2=\"{w:.1}\" y2=\"{uy:.1}\" stroke=\"#1a73e8\" stroke-width=\"{sw:.2}\"/>\
+             <g fill=\"{HYPERLINK_COLOR}\" stroke=\"none\">{inner}</g>\
+             <line x1=\"0\" y1=\"{uy:.1}\" x2=\"{w:.1}\" y2=\"{uy:.1}\" stroke=\"{HYPERLINK_COLOR}\" stroke-width=\"{sw:.2}\"/>\
              </a>",
             href = svg_escape(uri),
             inner = label.elements,
@@ -43680,18 +43680,8 @@ fn grid_svg_styled_internal_reporting(
         // them as clickable SVG anchors. The display text and href are kept
         // separate: callers pass a stripped-down label (e.g. without the
         // `https://` prefix) while the anchor target stays canonical.
-        let (text_content, link_href): (&Expr, Option<&str>) = match content {
-          Expr::FunctionCall { name, args }
-            if name == "Hyperlink" && args.len() == 2 =>
-          {
-            let href = match &args[1] {
-              Expr::String(s) => Some(s.as_str()),
-              _ => None,
-            };
-            (&args[0], href)
-          }
-          other => (other, None),
-        };
+        let (text_content, link_href): (&Expr, Option<&str>) =
+          hyperlink_parts(content).unwrap_or((content, None));
 
         let fs = cell_fs.or(default_style.font_size).unwrap_or(font_size);
         // Cell style overrides default style; default style overrides "normal"
@@ -43744,7 +43734,7 @@ fn grid_svg_styled_internal_reporting(
         {
           c.to_svg_rgb()
         } else if link_href.is_some() {
-          "#1a73e8".to_string()
+          HYPERLINK_COLOR.to_string()
         } else if let Some(ref c) = default_style.color {
           c.to_svg_rgb()
         } else {
@@ -51437,6 +51427,27 @@ pub fn is_framed_box(e: &Expr) -> bool {
 
 /// Render `Column[{expr1, expr2, ...}]` as an SVG with items stacked vertically.
 /// Optionally accepts an alignment argument (Left, Center, Right); defaults to Left.
+/// The text color a hyperlink's label is drawn in.
+const HYPERLINK_COLOR: &str = "#1a73e8";
+
+/// The label and link target of `Hyperlink[label, uri]` (`Hyperlink[uri]`
+/// shows the uri itself); `None` for anything else. The target is `None`
+/// when it is no string.
+fn hyperlink_parts(expr: &Expr) -> Option<(&Expr, Option<&str>)> {
+  match expr {
+    Expr::FunctionCall { name, args }
+      if name == "Hyperlink" && (args.len() == 1 || args.len() == 2) =>
+    {
+      let href = match args.last() {
+        Some(Expr::String(s)) => Some(s.as_str()),
+        _ => None,
+      };
+      Some((&args[0], href))
+    }
+    _ => None,
+  }
+}
+
 pub fn column_to_svg(args: &[Expr]) -> Option<String> {
   column_to_svg_with_text_items(args, None)
 }
@@ -52565,12 +52576,23 @@ fn column_layout_svg(
         // An `Invisible[…]` row is measured and placed like any other but
         // painted with no fill, so the column keeps its height and width
         // while the row itself reads blank.
+        // A `Hyperlink[label, uri]` item shows its label in the link color
+        // (unless a `Style` colors it) and links to `uri`.
+        let (shown, link_href) =
+          hyperlink_parts(style.content).unwrap_or((style.content, None));
         let fill = if style.hidden {
           "none".to_string()
         } else {
-          style
-            .color
-            .map_or_else(|| text_fill.to_string(), Color::to_svg_rgb)
+          style.color.map_or_else(
+            || {
+              if link_href.is_some() {
+                HYPERLINK_COLOR.to_string()
+              } else {
+                text_fill.to_string()
+              }
+            },
+            Color::to_svg_rgb,
+          )
         };
         // `Style[…, FontFamily -> "Times"]` picks the face; without one the
         // column keeps its monospace default, except that a plain
@@ -52609,8 +52631,14 @@ fn column_layout_svg(
         }
         // A line break starts a new line: each line is its own `<text>`,
         // the block centered on the row.
-        let markup = expr_to_svg_markup(style.content);
+        let markup = expr_to_svg_markup(shown);
         let lines = markup_lines(&markup).unwrap_or_else(|| vec![&markup]);
+        if let Some(href) = link_href {
+          svg.push_str(&format!(
+            "<a href=\"{}\" target=\"_blank\" rel=\"noopener\">\n",
+            svg_escape(href)
+          ));
+        }
         for (k, line) in lines.iter().enumerate() {
           let line_y = cy + (k as f64 - (lines.len() - 1) as f64 / 2.0) * fs;
           svg.push_str(&format!(
@@ -52629,6 +52657,9 @@ fn column_layout_svg(
             hidden_attr = if style.hidden { " fill-opacity=\"0\"" } else { "" },
             content = style.decoration.markup(line),
           ));
+        }
+        if link_href.is_some() {
+          svg.push_str("</a>\n");
         }
       }
       Cell::Svg {
