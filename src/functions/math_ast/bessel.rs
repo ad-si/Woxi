@@ -480,12 +480,37 @@ fn bessel_y_zero_uncached(n: f64, k: usize) -> f64 {
 /// holds an exact `BesselJZero[n, k]` asks for the same zero at every
 /// sample point, and each scan costs hundreds of Bessel evaluations.
 pub(crate) fn bessel_j_zero(n: f64, k: usize) -> f64 {
+  if let Some(z) = large_order_bessel_zero(n, k, true) {
+    return z;
+  }
   cached_bessel_zero('J', n, k, bessel_j_zero_uncached)
 }
 
 /// Find the k-th positive zero of Y_n(x), memoized like [`bessel_j_zero`].
 pub(crate) fn bessel_y_zero(n: f64, k: usize) -> f64 {
+  if let Some(z) = large_order_bessel_zero(n, k, false) {
+    return z;
+  }
   cached_bessel_zero('Y', n, k, bessel_y_zero_uncached)
+}
+
+/// The k-th zero of J_ν (or Y_ν) for an order so large that scanning for
+/// sign changes from ν/2 would never end, from the uniform expansion
+/// (DLMF 10.21.43) ν + t·|a| + (3/20)·|a|²/t with t = (ν/2)^(1/3) and a
+/// the k-th zero of Ai (of Bi for Y). Its next term is O(1/ν), below a
+/// machine ulp of the zero once ν passes 10^8.
+fn large_order_bessel_zero(n: f64, k: usize, j: bool) -> Option<f64> {
+  if !(n >= 1.0e8 && n.is_finite()) || (k as f64) > n.cbrt() {
+    return None;
+  }
+  let a = if j {
+    super::airy::airy_ai_zero_f64(k as i128)
+  } else {
+    super::airy::airy_bi_zero_f64(k as i128)
+  }
+  .abs();
+  let t = (n / 2.0).cbrt();
+  Some(n + t * a + 0.15 * a * a / t)
 }
 
 fn cached_bessel_zero(
@@ -1163,10 +1188,12 @@ pub fn spherical_bessel_j_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // subtracts nearly equal terms). For small z the series
       //   j_n(z) = z^n/(2n+1)!! Sum[(-z^2/4)^k/(k! (n + 3/2)_k)]
       // has decreasing terms from the start, so no cancellation.
-      let n = n_val as u32;
-      let mut lead = 1.0;
-      for k in 1..=n {
-        lead *= z_val / (2 * k + 1) as f64;
+      // z^n/(2n+1)!!, which underflows long before a huge n is reached.
+      let mut lead = 1.0f64;
+      let mut k = 1.0;
+      while k <= n_val && lead != 0.0 {
+        lead *= z_val / (2.0 * k + 1.0);
+        k += 1.0;
       }
       let q = -z_val * z_val / 4.0;
       let mut term = 1.0;

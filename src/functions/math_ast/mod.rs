@@ -23,7 +23,7 @@ mod carlson;
 pub(crate) mod categorical;
 pub mod complex;
 mod coordinate_arrays;
-mod digits;
+pub(crate) mod digits;
 mod discrete_asymptotic;
 mod distribution_fit_test;
 mod distributions;

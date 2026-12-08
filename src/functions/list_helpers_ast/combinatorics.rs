@@ -881,9 +881,10 @@ impl GroupingOp {
 fn parse_grouping_ops(arg: &Expr) -> Option<Vec<GroupingOp>> {
   match arg {
     // Plain integer k -> single anonymous arity-k operator.
+    // An arity past usize saturates: no grouping has that many children.
     Expr::Integer(k) if *k >= 2 => Some(vec![GroupingOp {
       head: None,
-      arity: *k as usize,
+      arity: usize::try_from(*k).unwrap_or(usize::MAX),
     }]),
     // Single Rule `f -> k`.
     Expr::Rule {
@@ -916,7 +917,7 @@ fn parse_single_rule(pattern: &Expr, replacement: &Expr) -> Option<GroupingOp> {
     _ => return None,
   };
   let arity = match replacement {
-    Expr::Integer(k) if *k >= 2 => *k as usize,
+    Expr::Integer(k) if *k >= 2 => usize::try_from(*k).unwrap_or(usize::MAX),
     _ => return None,
   };
   Some(GroupingOp {

@@ -55,8 +55,18 @@ pub fn dispatch_datetime_functions(
       } else {
         crate::evaluator::evaluate_expr_to_expr(&id_expr("Now"))
       };
+      // An increment the two-argument form refuses keeps this call.
       return Some(base.and_then(|base| {
-        crate::functions::datetime_ast::date_plus_ast(&[base, args[0].clone()])
+        let moved = crate::functions::datetime_ast::date_plus_ast(&[
+          base,
+          args[0].clone(),
+        ])?;
+        Ok(match moved {
+          Expr::FunctionCall { ref name, .. } if name == "DatePlus" => {
+            unevaluated("DatePlus", args)
+          }
+          other => other,
+        })
       }));
     }
     "DatePlus" if args.len() == 2 => {

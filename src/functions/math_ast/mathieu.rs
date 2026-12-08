@@ -431,6 +431,11 @@ fn mathieu_characteristic_ast(name: &str, sine: bool, args: &[Expr]) -> Expr {
   if !matches!(args[1], Expr::Real(_)) || *r < i128::from(sine) {
     return unevaluated(name, args);
   }
+  // The Hill matrix needs about 3 √|q| + r/2 Fourier terms: past a few
+  // million it is out of reach (wolframscript does not finish either).
+  if 3.0 * q.abs().sqrt() + *r as f64 / 2.0 > 4.0e6 {
+    return unevaluated(name, args);
+  }
   Expr::Real(mathieu_characteristic(*r as usize, q, sine))
 }
 

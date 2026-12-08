@@ -365,6 +365,9 @@ fn format_dms(v: &AngleVal, prec: u32) -> String {
   let pow = 10_i128.pow(prec);
   // Total scaled seconds (angle * 3600 * 10^prec), rounded half-even.
   let scaled: i128 = match v {
+    AngleVal::Exact(p, q) if p.checked_mul(3600).is_none() => {
+      return format_dms(&AngleVal::Real(*p as f64 / *q as f64), prec);
+    }
     AngleVal::Exact(p, q) => {
       if (3600 * p) % q == 0 {
         // Integral seconds: emit without any decimal point.
@@ -396,6 +399,12 @@ fn format_dms(v: &AngleVal, prec: u32) -> String {
         // Overflow: fall back to the machine-real path.
         None => return format_dms(&AngleVal::Real(v.to_f64()), prec),
       }
+    }
+    // So large it is a whole number of degrees, written out in full.
+    AngleVal::Real(x) if x.abs() * 3600.0 * pow as f64 >= 1e36 => {
+      use num_traits::FromPrimitive;
+      let d = num_bigint::BigInt::from_f64(x.floor()).unwrap_or_default();
+      return format!("{d}°0'0.{}\"", "0".repeat(prec as usize));
     }
     AngleVal::Real(x) => {
       let d = x.floor();

@@ -1637,11 +1637,23 @@ pub fn random_permutation_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Ok(random_permutation_cycles(n))
   } else {
     let k = match &args[1] {
+      // The count is a Table iterator, which refuses one past the machine
+      // integers.
+      Expr::Integer(k) if i64::try_from(*k).is_err() => {
+        crate::emit_message(&format!(
+          "Table::iterb: Iterator {{{k}}} does not have appropriate bounds."
+        ));
+        return Ok(unevaluated("RandomPermutation", args));
+      }
       Expr::Integer(k) if *k >= 0 => *k as usize,
       _ => {
         return Ok(unevaluated("RandomPermutation", args));
       }
     };
+    crate::evaluator::reserve_memory(
+      (k as u128).saturating_mul(n as u128 + 1)
+        * std::mem::size_of::<Expr>() as u128,
+    )?;
     let perms: Vec<Expr> =
       (0..k).map(|_| random_permutation_cycles(n)).collect();
     Ok(Expr::List(perms.into()))
