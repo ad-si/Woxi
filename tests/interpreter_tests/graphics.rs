@@ -6660,6 +6660,78 @@ mod graphics {
       assert!(y(texts[0]) < y(texts[1]), "{svg}");
     }
 
+    /// A framed item of several lines in a `Column` label takes the room of
+    /// all its lines: the heading above it stays above its box instead of
+    /// being drawn over it. Regression: every item was given one line of
+    /// height, and the boxed item ignored its row's offset entirely.
+    #[test]
+    fn column_label_with_a_framed_multi_line_item_stacks_it_below() {
+      let svg = export_svg(
+        "Graphics[{Text[Style[Column[{\"head\", Framed[Column[{\"a = 1\", \
+          \"b = 2\", \"c = 3\"}]]}, Center], 18], {0, 0}]}, PlotRange -> 1]",
+      );
+      let attr = |line: &str, key: &str| -> f64 {
+        let pat = format!(" {key}=\"");
+        let i = line.find(&pat).unwrap() + pat.len();
+        line[i..].split('"').next().unwrap().parse().unwrap()
+      };
+      let head = svg
+        .lines()
+        .find(|l| l.starts_with("<text") && l.contains(">head</text>"))
+        .unwrap_or_else(|| panic!("no heading in {svg}"));
+      let boxed = svg
+        .lines()
+        .find(|l| l.starts_with("<svg x="))
+        .unwrap_or_else(|| panic!("no framed picture in {svg}"));
+      // The heading's center lies above the middle, the box is centered
+      // below it, and the heading's lower edge does not reach the frame.
+      let head_y = attr(head, "y");
+      let (box_y, box_h) = (attr(boxed, "y"), attr(boxed, "height"));
+      // The framed picture proper, inside the padding that shifts it.
+      let frame_h = svg
+        .lines()
+        .find(|l| l.contains("data-text-label"))
+        .map(|l| attr(l, "height"))
+        .unwrap_or_else(|| panic!("no framed label picture in {svg}"));
+      // Three 18-point lines plus the frame's margins.
+      assert!(frame_h > 3.0 * 18.0, "{svg}");
+      // The padding sits above the frame, so the frame's top edge is
+      // below the heading's lower edge.
+      let frame_top = box_y + (box_h - frame_h);
+      assert!(head_y < 180.0, "heading above the middle: {svg}");
+      assert!(frame_top >= head_y + 9.0 - 0.5, "{svg}");
+    }
+
+    /// `RoundingRadius` rounds the corners of a `Framed` graphics label, at
+    /// most to half its shorter side. Regression: the box was square.
+    #[test]
+    fn framed_label_rounding_radius_rounds_its_box() {
+      let svg = export_svg(
+        "Graphics[{Text[Framed[Style[\"F\", 18], Background -> White, \
+          RoundingRadius -> 15], {0, 0}]}, PlotRange -> 1]",
+      );
+      let rect = svg
+        .split("<rect")
+        .find(|r| r.contains("stroke=\"rgb(0,0,0)\""))
+        .unwrap_or_else(|| panic!("no frame in {svg}"));
+      let num = |key: &str| -> f64 {
+        let pat = format!(" {key}=\"");
+        let i = rect.find(&pat).unwrap() + pat.len();
+        rect[i..].split('"').next().unwrap().parse().unwrap()
+      };
+      let (w, h, rx, ry) = (num("width"), num("height"), num("rx"), num("ry"));
+      assert_eq!(rx, ry, "{rect}");
+      assert!(rx > 0.0 && rx <= 15.0, "{rect}");
+      assert!(rx <= w.min(h) / 2.0 + 1e-9, "{rect}");
+
+      // Without the option the corners stay square.
+      let square = export_svg(
+        "Graphics[{Text[Framed[Style[\"F\", 18], Background -> White], \
+          {0, 0}]}, PlotRange -> 1]",
+      );
+      assert!(!square.contains(" rx="), "{square}");
+    }
+
     /// The same background written on the `Text` still wins over the one the
     /// surrounding `Style` supplies.
     #[test]
