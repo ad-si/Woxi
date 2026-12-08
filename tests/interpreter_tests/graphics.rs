@@ -38501,6 +38501,28 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     }
 
     #[test]
+    fn stream_scale_sizes_the_arrowheads() {
+      clear_state();
+      // Regression: the heads kept the default size (0.02 of the plot
+      // width) whatever the `StreamScale`, so the long arrows of
+      // `StreamScale -> Large` carried heads half as big as Wolfram's.
+      // The largest head is a quarter of the full arrow length.
+      let largest = |scale: &str| {
+        interpret(&format!(
+          "Round[Max[Cases[StreamPlot[{{1, 0}}, {{x, 0, 1}}, {{y, 0, 1}}, \
+             StreamScale -> {scale}], Arrowheads[{{{{h_, _}}}}] :> h, \
+             Infinity]], 0.001]"
+        ))
+        .unwrap()
+      };
+      assert_eq!(largest("Automatic"), "0.02");
+      assert_eq!(largest("Tiny"), "0.005");
+      assert_eq!(largest("Small"), "0.01");
+      assert_eq!(largest("Large"), "0.04");
+      assert_eq!(largest("0.2"), "0.05");
+    }
+
+    #[test]
     fn stream_color_function_gets_position_and_velocity() {
       clear_state();
       // Regression: a `StreamColorFunction` function was called with the
