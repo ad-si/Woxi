@@ -4208,6 +4208,57 @@ mod graphics {
       insta::assert_snapshot!(export_svg("Graphics[{EdgeForm[Red], Disk[]}]"));
     }
 
+    /// An `EdgeForm` without an opacity of its own draws its edge at the
+    /// `Opacity` in force, whichever directive comes first, for every
+    /// filled primitive; an `Opacity` inside the `EdgeForm` wins.
+    #[test]
+    fn edge_form_inherits_opacity() {
+      let stroke_opacity = |code: &str| -> Option<String> {
+        let svg = export_svg(code);
+        svg
+          .split("stroke-opacity=\"")
+          .nth(1)
+          .and_then(|s| s.split('"').next())
+          .map(str::to_string)
+      };
+      for prim in [
+        "Polygon[{{0, 0}, {1, 0}, {0, 1}}]",
+        "Disk[]",
+        "Rectangle[]",
+        "Rotate[Polygon[{{0, 0}, {1, 0}, {0, 1}}], 1]",
+      ] {
+        assert_eq!(
+          stroke_opacity(&format!(
+            "Graphics[{{Opacity[0.2], EdgeForm[{{Thin, Blue}}], {prim}}}]"
+          ))
+          .as_deref(),
+          Some("0.2"),
+          "{prim}"
+        );
+        assert_eq!(
+          stroke_opacity(&format!(
+            "Graphics[{{EdgeForm[Blue], Opacity[0.3], {prim}}}]"
+          ))
+          .as_deref(),
+          Some("0.3"),
+          "{prim}"
+        );
+        assert_eq!(
+          stroke_opacity(&format!(
+            "Graphics[{{Opacity[0.2], EdgeForm[{{Blue, Opacity[0.7]}}], {prim}}}]"
+          ))
+          .as_deref(),
+          Some("0.7"),
+          "{prim}"
+        );
+        assert_eq!(
+          stroke_opacity(&format!("Graphics[{{EdgeForm[Blue], {prim}}}]")),
+          None,
+          "{prim}"
+        );
+      }
+    }
+
     /// `CapForm[…]` sets the SVG `stroke-linecap` a `Line` is drawn with;
     /// left unset, a `Line` gets Wolfram's square cap. A random Wolfram Demonstration notebook ("Styling Line
     /// Caps and Line Joins") builds its whole `Manipulate` around switching
