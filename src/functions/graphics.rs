@@ -18473,9 +18473,10 @@ fn traditional_text_runs(content: &Expr) -> Option<Vec<LabelRun>> {
       }
       Some(runs)
     }
-    Expr::String(_) | Expr::Integer(_) | Expr::BigInteger(_) | Expr::Real(_) => {
-      Some(vec![plain(graphics_text_content(content))])
-    }
+    Expr::String(_)
+    | Expr::Integer(_)
+    | Expr::BigInteger(_)
+    | Expr::Real(_) => Some(vec![plain(graphics_text_content(content))]),
     Expr::FunctionCall { name, args }
       if name == "Row" && matches!(args.len(), 1 | 2) =>
     {
@@ -18506,10 +18507,7 @@ fn traditional_text_runs(content: &Expr) -> Option<Vec<LabelRun>> {
     {
       match &args[0] {
         Expr::String(_) => traditional_text_runs(&args[0]),
-        inner => traditional_box_runs(
-          &crate::evaluator::dispatch::complex_and_special::
-            expr_to_box_form_traditional(inner),
-        ),
+        inner => typeset_traditional_runs(inner),
       }
     }
     Expr::FunctionCall { name, args }
@@ -18517,25 +18515,18 @@ fn traditional_text_runs(content: &Expr) -> Option<Vec<LabelRun>> {
         && args.len() == 1
         && !matches!(args[0], Expr::String(_)) =>
     {
-      traditional_box_runs(
-        &crate::evaluator::dispatch::complex_and_special::
-          expr_to_box_form_traditional(content),
-      )
+      typeset_traditional_runs(content)
     }
-    _ if is_traditional_math_label(content) => traditional_box_runs(
-      &crate::evaluator::dispatch::complex_and_special::
-        expr_to_box_form_traditional(content),
-    ),
+    _ if is_traditional_math_label(content) => {
+      typeset_traditional_runs(content)
+    }
     // A formula under a number-display form (`NumberForm[1.5 + 2.25 x,
     // {10, 3}]`), or one with styled symbols in it (`1.5 + 2.25 Style["x",
     // Italic]`), is typeset in TraditionalForm all the same: its terms in
     // TraditionalForm's order (`2.250 x + 1.500`), the numbers as the form
     // writes them.
     _ if is_styled_or_number_formatted_formula(content) => {
-      traditional_box_runs(
-        &crate::evaluator::dispatch::complex_and_special::
-          expr_to_box_form_traditional(content),
-      )
+      typeset_traditional_runs(content)
     }
     _ => None,
   }
@@ -18545,6 +18536,18 @@ fn traditional_text_runs(content: &Expr) -> Option<Vec<LabelRun>> {
 /// graphic's TraditionalForm typesets although it is no plain mathematical
 /// label: one under a number-display form (`NumberForm[a + b x, n]`), or one
 /// whose symbols carry a `Style` (`a + b Style["x", Italic]`).
+/// The one-line runs of `expr` typeset in `TraditionalForm`, its machine
+/// Reals shown as a front end displays them: at 6 significant digits
+/// (`y = 0.157498 x + 1.62`), not the 17 their boxes spell out.
+fn typeset_traditional_runs(expr: &Expr) -> Option<Vec<LabelRun>> {
+  traditional_box_runs(
+    &crate::evaluator::dispatch::complex_and_special::
+      expr_to_box_form_traditional(
+        &crate::functions::string_ast::round_machine_reals_for_display(expr),
+      ),
+  )
+}
+
 fn is_styled_or_number_formatted_formula(expr: &Expr) -> bool {
   fn formula_part(e: &Expr) -> bool {
     match e {

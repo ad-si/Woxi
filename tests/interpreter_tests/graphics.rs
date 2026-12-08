@@ -92929,3 +92929,34 @@ fn fractional_power_label_raises_its_exponent() {
     assert!(!svg.contains("dy=\""), "a single line: {svg}");
   }
 }
+
+/// A machine Real in a `TraditionalForm` formula of a graphics label is
+/// shown at the front end's 6 significant digits (`y = 0.157498 x +
+/// 1.62346`), not with the 17 digits its boxes carry.
+#[test]
+fn traditional_form_label_shows_machine_reals_at_display_width() {
+  for code in [
+    "Graphics[Text[Row[{\"line: \", TraditionalForm[y == \
+     0.15749838632650906 x + 1.623456789]}], {0, 0}]]",
+    "Graphics[Text[TraditionalForm[y == 0.15749838632650906 x + \
+     1.623456789], {0, 0}]]",
+    "Graphics[Text[Style[Row[{\"line: \", TraditionalForm[y == \
+     0.15749838632650906 x + 1.623456789]}], 14], {0, 0}]]",
+  ] {
+    let svg = export_svg(code);
+    assert!(
+      svg.contains(
+        "<tspan font-style=\"italic\">y</tspan> = 0.157498 \
+         <tspan font-style=\"italic\">x</tspan> + 1.62346"
+      ),
+      "{code}: {svg}"
+    );
+    assert!(!svg.contains("0.15749838632650906"), "{code}: {svg}");
+  }
+  // A number-display form keeps the digits it asks for.
+  let svg = export_svg(
+    "Graphics[Text[TraditionalForm[NumberForm[0.15749838632650906 x, 9]], \
+     {0, 0}]]",
+  );
+  assert!(svg.contains("0.157498386"), "{svg}");
+}
