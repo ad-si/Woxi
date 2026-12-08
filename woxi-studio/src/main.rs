@@ -5058,6 +5058,9 @@ fn render_manipulate_widget<'a>(
     // join that line (a live caption written in one `Row` with the control,
     // see `ManipulateState::joins_previous_control`).
     for (d, tree) in panel_trees_at(ctrl_idx) {
+      if state.control_picture_is_hidden(d) {
+        continue;
+      }
       // A live caption written after a control in one `Row` stays on that
       // control's line (`solution [0] of 2`).
       if line.is_empty() || !state.display_joins_previous_control(d) {
@@ -14049,6 +14052,66 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
     }
     state.reevaluate();
     assert!(!state.control_is_visible[w_idx]);
+  }
+
+  /// The same histogram bin explorer with its boundary control defined the
+  /// way the notebook does: a user-defined `strip[Dynamic[v_], {a_, b_}]`
+  /// drawing a `LocatorPane` of markers whose callback writes their x
+  /// positions into `v`. Wolfram hands the function the spec's `{min, max}`
+  /// range, so the boundaries become a draggable Locator row (with the
+  /// strip as its picture) that shows only in its own mode and drives the
+  /// body when a marker moves.
+  #[test]
+  fn ranged_custom_locator_strip_follows_its_mode() {
+    let expr = woxi::interpret_to_expr(
+      "Manipulate[{mode, cuts}, Grid[{{\
+       Control[{{mode, \"a\", \"mode\"}, {\"a\", \"b\"}}], \" \", \
+       Dynamic[If[mode === \"a\", Control[{{w, 1, \"w\"}, 0.1, 6}], \
+       Control[{{cuts, {2, 6}, \"cuts\"}, 0, 8, strip[##] &}]]]}}], \
+       Initialization :> (strip[Dynamic[v_], {a_, b_}] := \
+         DynamicModule[{q = {{a + 2, 0}, {b - 2, 0}}}, \
+           LocatorPane[Dynamic[q, Function[{val, u}, \
+             v = First /@ val; u = {#, 0} & /@ v, HoldAll]], \
+             Graphics[{}, PlotRange -> {{a, b}, {-1, 1}}], \
+             {{a, 0}, {b, 0}}, LocatorAutoCreate -> {2, 5}]])]",
+    )
+    .unwrap();
+    let mut state = manipulate::ManipulateState::from_expr(&expr).unwrap();
+    assert!(state.error.is_none(), "{:?}", state.error);
+    let cuts = state
+      .controls
+      .iter()
+      .position(|c| c.name() == "cuts")
+      .expect("the strip is a control row");
+    assert!(matches!(
+      state.controls[cuts],
+      manipulate::ControlState::Locator { .. }
+    ));
+    assert_eq!(state.control_pictures.len(), 1, "the strip is its picture");
+    let picture = state.control_pictures[0];
+    // Mode "a" shows the width slider, not the strip.
+    assert!(!state.control_is_visible[cuts]);
+    assert!(state.control_picture_is_hidden(picture));
+
+    if let manipulate::ControlState::Discrete { current_index, .. } =
+      &mut state.controls[0]
+    {
+      *current_index = 1;
+    }
+    state.reevaluate();
+    assert!(state.control_is_visible[cuts]);
+    assert!(!state.control_picture_is_hidden(picture));
+
+    // Dragging a marker moves the boundary the body reads.
+    if let manipulate::ControlState::Locator { points, .. } =
+      &mut state.controls[cuts]
+    {
+      points[0].0 = 3.5;
+    }
+    state.reevaluate();
+    assert!(state.error.is_none(), "{:?}", state.error);
+    let rendered = state.check_render().unwrap();
+    assert_eq!(rendered.result, "{b, {3.5, 6.}}");
   }
 
   /// A `Dynamic[ButtonBar[Which[n == 1, {…}, n == 2, {…}]]]` in a control
