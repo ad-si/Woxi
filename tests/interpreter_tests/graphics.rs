@@ -45753,7 +45753,7 @@ mod show {
     clear_state();
     let svg = export_svg(
       "Show[ListPlot[{{0, 1}, {1, 1.5}}, Joined -> True], \
-       Plot[0.8, {u, 0, 1}, Mesh -> {{0.3}}, \
+       Plot[1.2, {u, 0, 1}, Mesh -> {{0.3}}, \
        MeshStyle -> {Directive[PointSize[Large], Red], Blue}]]",
     );
     assert_eq!(
@@ -45776,9 +45776,22 @@ mod show {
     // Every plot keeps its own, also through a nested `Show`.
     let nested = export_svg(
       "Show[Show[Plot[x, {x, 0, 1}, Mesh -> 2], Plot[2 x, {x, 0, 1}]], \
-       Plot[3 x, {x, 0, 1}, Mesh -> {{0.5}}]]",
+       Plot[3 x, {x, 0, 1}, Mesh -> {{0.2}}]]",
     );
     assert_eq!(circle_marks(&nested).len(), 3, "{nested}");
+  }
+
+  /// The mesh points of a shown plot that lie outside the first plot's
+  /// range are clipped away, not pinned to the edge of the frame.
+  #[test]
+  fn shown_mesh_points_outside_the_range_are_clipped() {
+    clear_state();
+    let svg = export_svg(
+      "Show[ListPlot[{{0, 0}, {1, 1}}, Joined -> True], \
+       ListPlot[{{0.2, 0.2}, {0.5, 3}, {0.8, 2}, {0.9, 0.5}}, \
+       Joined -> True, Mesh -> All]]",
+    );
+    assert_eq!(circle_marks(&svg).len(), 2, "{svg}");
   }
 
   /// A plot shown with plain graphics primitives keeps its mesh points,
