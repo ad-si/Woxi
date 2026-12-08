@@ -6246,18 +6246,32 @@ fn scientific_if_out_of_range(fixed: &str, precision: usize) -> Option<String> {
 /// `ToString[{N[Pi, 5]}]` would wrongly be "{3.1415926535897932385`5.}"
 /// instead of "{3.1416}".
 fn truncate_machine_reals_for_to_string(expr: &Expr) -> Expr {
+  round_reals_for_display(expr, true)
+}
+
+/// `expr` with every machine-precision Real rounded to the 6 significant
+/// digits a front end displays it with, as a typeset (`TraditionalForm`)
+/// formula shows `0.15749838632650906` as `0.157498`. Arbitrary-precision
+/// numbers keep their digits.
+pub(crate) fn round_machine_reals_for_display(expr: &Expr) -> Expr {
+  round_reals_for_display(expr, false)
+}
+
+/// Round the machine Reals in `expr` to their display width and, with
+/// `bigfloats`, spell arbitrary-precision numbers as `ToString` does.
+fn round_reals_for_display(expr: &Expr, bigfloats: bool) -> Expr {
   // Every inexact number shows at its display width, wherever it sits:
   // inside comparisons (`x > 6.92078`), rules, associations and pure
   // function bodies just as in plain calls and lists.
   map_expr_tree(expr, &|e| match e {
     Expr::Real(f) => Some(Expr::Real(round_real_to_6_sig_digits(*f))),
-    Expr::BigFloat(digits, prec) => {
+    Expr::BigFloat(digits, prec) if bigfloats => {
       Some(Expr::Raw(format_bigfloat_for_to_string(digits, *prec)))
     }
     // `map_expr_tree` stops at function bodies (slot scoping); display
     // rounding has no scope, so recurse into them here.
     Expr::Function { body } => Some(Expr::Function {
-      body: Box::new(truncate_machine_reals_for_to_string(body)),
+      body: Box::new(round_reals_for_display(body, bigfloats)),
     }),
     Expr::NamedFunction {
       params,
@@ -6265,7 +6279,7 @@ fn truncate_machine_reals_for_to_string(expr: &Expr) -> Expr {
       bracketed,
     } => Some(Expr::NamedFunction {
       params: params.clone(),
-      body: Box::new(truncate_machine_reals_for_to_string(body)),
+      body: Box::new(round_reals_for_display(body, bigfloats)),
       bracketed: *bracketed,
     }),
     // A number-display form already fixes the digits it shows
