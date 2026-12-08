@@ -76357,9 +76357,12 @@ fn pane_selector_content<'a>(
   })
 }
 
-/// Render the children of a `Column[{…}]` / `Row[{…}]` (or a bare list).
 /// Whether `expr` is a non-empty list whose leaves are all explicit numbers
-/// (integers, reals, rationals, complex numbers), possibly nested.
+/// (integers, reals, rationals, complex numbers), possibly nested. A real or
+/// integer wrapped in a number-formatting form (`NumberForm[x, {2, 2}]`,
+/// `ScientificForm[x]`, …) is still a number: a readout such as
+/// `{NumberForm[x, {2, 2}], NumberForm[y, {2, 2}]}` prints inline as
+/// `{0.25, 0.25}`, not as a stack of display elements.
 fn is_numeric_array_value(expr: &Expr) -> bool {
   fn is_number(e: &Expr) -> bool {
     match e {
@@ -76372,6 +76375,28 @@ fn is_numeric_array_value(expr: &Expr) -> bool {
       {
         args.iter().all(is_number)
       }
+      Expr::FunctionCall { name, args }
+        if matches!(
+          name.as_str(),
+          "NumberForm"
+            | "PaddedForm"
+            | "AccountingForm"
+            | "ScientificForm"
+            | "EngineeringForm"
+            | "DecimalForm"
+            | "BaseForm"
+        ) && !args.is_empty() =>
+      {
+        // The forms format approximate and integer numbers; an exact
+        // fraction inside one stays a typeset fraction, not inline text.
+        matches!(
+          &args[0],
+          Expr::Integer(_)
+            | Expr::BigInteger(_)
+            | Expr::Real(_)
+            | Expr::BigFloat(..)
+        )
+      }
       Expr::List(items) => !items.is_empty() && items.iter().all(is_number),
       _ => false,
     }
@@ -76379,6 +76404,7 @@ fn is_numeric_array_value(expr: &Expr) -> bool {
   matches!(expr, Expr::List(_)) && is_number(expr)
 }
 
+/// Render the children of a `Column[{…}]` / `Row[{…}]` (or a bare list).
 fn list_children(
   list: &Expr,
   bindings: &[(String, String)],

@@ -6792,6 +6792,38 @@ mod tests {
     }
   }
 
+  /// A readout of formatted numbers (`Dynamic[Panel[{NumberForm[a, {2,
+  /// 2}], NumberForm[b, {2, 2}]}]]`) is still a list value: it prints
+  /// inline as `{0.25, 0.75}` inside the panel, like the front end shows
+  /// it, instead of stacking the two numbers in a column.
+  #[test]
+  fn number_form_list_readout_prints_inline() {
+    let code = r#"Manipulate[
+      p = a/2; q = 1 - p; {p, q},
+      {{a, 0.5, "a"}, 0, 1},
+      Dynamic[Panel[{NumberForm[p, {2, 2}], NumberForm[q, {2, 2}]}]],
+      {p, None}, {q, None}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    state.reevaluate();
+    use woxi::functions::graphics::DisplayNode;
+    match state.display_trees.first() {
+      Some(DisplayNode::Panel(inner)) => match inner.as_ref() {
+        DisplayNode::Static { svg, text } => {
+          let shown = svg.as_deref().unwrap_or(text);
+          assert!(
+            shown.contains("{0.25, 0.75}"),
+            "expected the inline list {{0.25, 0.75}}, got {shown}"
+          );
+        }
+        other => panic!("expected an inline list readout, got {other:?}"),
+      },
+      other => panic!("expected a panel readout, got {other:?}"),
+    }
+  }
+
   /// Buttons sharing one `Row[{…}]` keep that grouping in the Studio's
   /// control state, so they are drawn side by side on one line, and a
   /// `Style[…, FontSize -> n]` caption keeps its size.

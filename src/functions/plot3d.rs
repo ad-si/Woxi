@@ -702,15 +702,17 @@ fn face_grids_option(opts: &[Expr]) -> Vec<(usize, f64, [FaceGridLines; 2])> {
 }
 
 /// The lines `FaceGrids` rules across the faces of the box `lo..hi`, each
-/// as its two end points. An automatic face is ruled at the ticks of the
-/// two axes it spans; `axis_scale` is the factor between an axis' data
-/// values and its box coordinates.
+/// as the face it lies on and its two end points. The face is indexed as in
+/// [`box_edge_on_faces`] (`2 * axis`, plus 1 on the high side). An
+/// automatic face is ruled at the ticks of the two axes it spans;
+/// `axis_scale` is the factor between an axis' data values and its box
+/// coordinates.
 fn face_grid_segments(
   opts: &[Expr],
   lo: [f64; 3],
   hi: [f64; 3],
   axis_scale: [f64; 3],
-) -> Vec<[[f64; 3]; 2]> {
+) -> Vec<(usize, [[f64; 3]; 2])> {
   let mut segments = Vec::new();
   for (axis, side, grids) in face_grids_option(opts) {
     let others: Vec<usize> = (0..3).filter(|&d| d != axis).collect();
@@ -736,7 +738,8 @@ fn face_grid_segments(
           p[across] = if far { hi[across] } else { lo[across] };
           p
         };
-        segments.push([end(false), end(true)]);
+        let face = 2 * axis + usize::from(side > 0.0);
+        segments.push((face, [end(false), end(true)]));
       }
     }
   }
@@ -5646,7 +5649,7 @@ fn generate_svg(
         z: c(2),
       }
     };
-    for [a, b] in face_grid_segments(options, lo, hi, [1.0; 3]) {
+    for (_, [a, b]) in face_grid_segments(options, lo, hi, [1.0; 3]) {
       let (a, b) = (in_box(a), in_box(b));
       let lerp = |t: f64| Point3D {
         x: a.x + (b.x - a.x) * t,
@@ -10735,6 +10738,42 @@ fn box_edge_on_faces(i: usize, j: usize, faces: [bool; 6]) -> bool {
     let (bit, high) = (1 << (f / 2), f % 2 == 1);
     // Left/Right are x, Front/Back y, Bottom/Top z.
     faces[f] && [i, j].iter().all(|&c| (c & bit != 0) == high)
+  })
+}
+
+/// Which faces of the box spanned by `corners` (indexed as in
+/// [`box_edge_on_faces`]; corner `i` is on the high side of axis `d` when
+/// bit `d` of `i` is set) face away from the viewer: the faces whose center
+/// lies farther from the camera than the center of the box. Everything
+/// inside the box is in front of such a face.
+fn box_back_faces(corners: &[Point3D; 8], camera: &Camera) -> [bool; 6] {
+  let center = |pts: &mut dyn Iterator<Item = &Point3D>| {
+    let (mut sum, mut n) = ([0.0; 3], 0.0);
+    for p in pts {
+      sum[0] += p.x;
+      sum[1] += p.y;
+      sum[2] += p.z;
+      n += 1.0;
+    }
+    Point3D {
+      x: sum[0] / n,
+      y: sum[1] / n,
+      z: sum[2] / n,
+    }
+  };
+  let box_depth = depth(center(&mut corners.iter()), camera);
+  let (a, b) = (corners[0], corners[7]);
+  let size = (b.x - a.x).hypot(b.y - a.y).hypot(b.z - a.z);
+  std::array::from_fn(|f| {
+    let (bit, high) = (1 << (f / 2), f % 2 == 1);
+    let face_center = center(
+      &mut corners
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| (i & bit != 0) == high)
+        .map(|(_, p)| p),
+    );
+    depth(face_center, camera) - box_depth > 1e-9 * size
   })
 }
 
@@ -20059,6 +20098,18 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // correct occlusion against the surface.
   const EDGE_SUBDIVISIONS: usize = 20;
   let mut sorted_edges: Vec<SceneEdge> = Vec::new();
+  // The box edges and `FaceGrids` lines on a face turned away from the
+  // viewer lie behind everything inside the box, so they are drawn first
+  // rather than sorted piece by piece among the content: a curve running
+  // along such an edge or grid line (a reaction curve on the floor of the
+  // box, `{x, 0, 0}`) stays on top over its whole length, like the Wolfram
+  // front end's depth buffer draws it, instead of being cut by the gray
+  // pieces whose midpoints happen to sort nearer.
+  let back_faces = box_back_faces(&box_corners, &camera);
+  let behind_content = {
+    let (a, b) = (box_corners[0], box_corners[7]);
+    2.0 * (b.x - a.x).hypot(b.y - a.y).hypot(b.z - a.z)
+  };
   if show_box {
     let edge_style = box_edge_style(&args[1..], &axis_color);
     let edge_pairs: [(usize, usize); 12] = [
@@ -20083,6 +20134,15 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       let a = box_corners[i];
       let b = box_corners[j];
+      // Only an edge between two back faces is behind everything; an edge
+      // on the outline of the box also borders a face turned toward the
+      // viewer and keeps its own depth.
+      let back_edge = (0..6).all(|f| {
+        let mut only = [false; 6];
+        only[f] = true;
+        back_faces[f] || !box_edge_on_faces(i, j, only)
+      });
+      let depth_shift = if back_edge { behind_content } else { 0.0 };
       // On-screen length of the whole edge, so a dashed `BoxStyle` runs
       // continuously across the depth-sorting subdivisions below.
       let (pa, pb) = (project(a, &camera), project(b, &camera));
@@ -20099,7 +20159,7 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         };
         sorted_edges.push(SceneEdge {
           endpoints: [lerp(t0), lerp(t1)],
-          depth: depth(lerp(tm), &camera),
+          depth: depth(lerp(tm), &camera) + depth_shift,
           color: edge_style.color.clone(),
           width: edge_style.width,
           opacity: 1.0,
@@ -20117,12 +20177,17 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // two axes each face spans.
   {
     let (grid_color, grid_width) = face_grids_style(&args[1..]);
-    for [a, b] in face_grid_segments(
+    for (face, [a, b]) in face_grid_segments(
       &args[1..],
       [x3_min, y3_min, z3_min],
       [x3_max, y3_max, z3_max],
       axis_scale,
     ) {
+      let depth_shift = if back_faces[face] {
+        behind_content
+      } else {
+        0.0
+      };
       let point = |t: f64| Point3D {
         x: a[0] + t * (b[0] - a[0]),
         y: a[1] + t * (b[1] - a[1]),
@@ -20133,7 +20198,7 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         let t1 = (s + 1) as f64 / EDGE_SUBDIVISIONS as f64;
         sorted_edges.push(SceneEdge {
           endpoints: [point(t0), point(t1)],
-          depth: depth(point(f64::midpoint(t0, t1)), &camera),
+          depth: depth(point(f64::midpoint(t0, t1)), &camera) + depth_shift,
           color: grid_color.clone(),
           width: grid_width,
           opacity: 1.0,
@@ -29762,11 +29827,18 @@ fn parametric_plot3d_curve_ast(
       .filter(|col| crate::functions::graphics::parse_color(col).is_some())
   };
 
-  // Build a primitives list: [<style>, Line[pts1], <style>, Line[pts2], …]
+  // Build a primitives list with one scoped group per curve:
+  // {{<style>, Line[pts1], …}, {<style>, Line[pts2], …}, …}. Each curve's
+  // directives stay inside its own sublist, like the groups Wolfram's
+  // `ParametricPlot3D` produces, so one curve's `PlotStyle` (a translucent
+  // `RGBColor[r, g, b, a]`, `Thick`, `Dashed`) never leaks into the curves
+  // drawn after it.
   let mut prim_items: Vec<Expr> = Vec::new();
 
   let mut produced_any = false;
+  let mut produced_line = false;
   for curve in &curves {
+    let mut curve_items: Vec<Expr> = Vec::new();
     let group_idx = curve.group;
     let (tube_args, group_style) = match per_group_styles.len() {
       0 => (None, None),
@@ -29792,7 +29864,7 @@ fn parametric_plot3d_curve_ast(
       ],
     );
     let thickness = call1("AbsoluteThickness", Expr::Integer(2));
-    prim_items.push(if color_function.is_none() {
+    curve_items.push(if color_function.is_none() {
       call("Directive", vec![palette_color.clone(), thickness])
     } else {
       call1("Directive", thickness)
@@ -29802,12 +29874,12 @@ fn parametric_plot3d_curve_ast(
     // `PlotStyle -> {Tube[r]}` shows the disk closing its upper end. A
     // `CapForm` in the style, read after this one, still has its way.
     if tube_args.is_some() {
-      prim_items.push(call1("CapForm", Expr::String("Butt".into())));
+      curve_items.push(call1("CapForm", Expr::String("Butt".into())));
     }
     if let Some(style) = group_style {
       // Wrap whatever PlotStyle holds into a Directive[…] so that
       // collect_3d_primitives picks up nested colors/Thickness/etc.
-      prim_items.push(call1("Directive", style.clone()));
+      curve_items.push(call1("Directive", style.clone()));
     }
     let mut current_segment: Vec<Expr> = Vec::new();
     let flush = |seg: &mut Vec<Expr>, sink: &mut Vec<Expr>| {
@@ -29876,8 +29948,8 @@ fn parametric_plot3d_curve_ast(
               f64::midpoint(pt, t),
             )
             .unwrap_or_else(|| palette_color.clone());
-            prim_items.push(call1("Directive", col));
-            prim_items.push(call1(
+            curve_items.push(call1("Directive", col));
+            curve_items.push(call1(
               "Line",
               Expr::List(
                 vec![
@@ -29901,20 +29973,20 @@ fn parametric_plot3d_curve_ast(
         ));
       } else {
         prev = None;
-        flush(&mut current_segment, &mut prim_items);
+        flush(&mut current_segment, &mut curve_items);
       }
     }
     if current_segment.len() >= 2 {
       produced_any = true;
     }
-    flush(&mut current_segment, &mut prim_items);
+    flush(&mut current_segment, &mut curve_items);
+    produced_line |= curve_items.iter().any(
+      |e| matches!(e, Expr::FunctionCall { name, .. } if name == "Line" || name == "Tube"),
+    );
+    prim_items.push(Expr::List(curve_items.into()));
   }
 
-  if !produced_any
-    && prim_items.iter().all(
-      |e| !matches!(e, Expr::FunctionCall { name, .. } if name == "Line" || name == "Tube"),
-    )
-  {
+  if !produced_any && !produced_line {
     return Err(InterpreterError::EvaluationError(
       "ParametricPlot3D: parametric function produced no finite values".into(),
     ));
