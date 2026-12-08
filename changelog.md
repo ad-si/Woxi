@@ -15,6 +15,8 @@
     the Windows system message.
 - The default mesh outline of a scattered-point surface is drawn in the
     same order on every run.
+- `FrameTicks -> True` reads as `Automatic`, as in Wolfram: the top and
+    right frame edges carry unlabeled tick marks instead of staying bare.
 
 # 2026-12-07 - 0.5.0
 
