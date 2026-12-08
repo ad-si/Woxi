@@ -81778,8 +81778,9 @@ mod frame_ticks_per_edge {
       .collect()
   }
 
-  /// The `<text>` elements whose content is `label` (plotters writes it on
-  /// a line of its own).
+  /// The `<text>` elements whose visible content is `label` (plotters
+  /// writes it on a line of its own; a symbol label such as `a` is set in
+  /// an italic `<tspan>`).
   fn texts<'a>(svg: &'a str, label: &str) -> Vec<&'a str> {
     svg
       .split("<text ")
@@ -81787,7 +81788,17 @@ mod frame_ticks_per_edge {
       .filter(|t| {
         let open = t.find('>').unwrap();
         let close = t.find("</text>").unwrap();
-        t[open + 1..close].trim() == label
+        let mut visible = String::new();
+        let mut in_tag = false;
+        for c in t[open + 1..close].chars() {
+          match c {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => visible.push(c),
+            _ => {}
+          }
+        }
+        visible.trim() == label
       })
       .collect()
   }

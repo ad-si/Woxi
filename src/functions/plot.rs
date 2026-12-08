@@ -18636,8 +18636,13 @@ pub(crate) fn parse_explicit_tick_entries(
           &label_expr,
           plot_padding::TICK_FONT,
         );
+        let traditional =
+          crate::functions::graphics::traditional_tick_label(&label_expr);
         let label = match crate::functions::chart::expr_to_label(&label_expr) {
           _ if fraction.is_some() => fraction.unwrap_or_default(),
+          // A mathematical label (`Q`, `Style[x[t], 12]`) is set in
+          // TraditionalForm, a one-letter symbol in italics.
+          _ if traditional.is_some() => traditional.unwrap_or_default(),
           // A label whose `Style` changes how it is drawn (`Style["l",
           // Italic]`) keeps that styling rather than being read as its
           // plain text.
@@ -18757,6 +18762,7 @@ pub(crate) fn bare_tick_label(e: &Expr, pos: f64) -> String {
 /// markup.
 pub(crate) fn tick_label_markup(e: &Expr) -> String {
   crate::functions::graphics::fraction_label_svg(e, plot_padding::TICK_FONT)
+    .or_else(|| crate::functions::graphics::traditional_tick_label(e))
     .unwrap_or_else(|| crate::functions::graphics::expr_to_svg_markup(e))
 }
 
