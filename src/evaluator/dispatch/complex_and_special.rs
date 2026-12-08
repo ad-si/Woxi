@@ -8035,6 +8035,14 @@ fn tf_degree(t: &Expr) -> f64 {
     Expr::FunctionCall { name, args } if name == "Sqrt" && args.len() == 1 => {
       0.5 * tf_degree(&args[0])
     }
+    // A subscripted variable (`x_n`) is a variable like a bare symbol, so
+    // its powers go in descending order: `x_n^2 + x_n`.
+    Expr::FunctionCall { name, .. }
+      if name == "Subscript"
+        && !crate::functions::predicate_ast::is_numeric_q(t) =>
+    {
+      1.0
+    }
     _ => match crate::functions::graphics::as_power(t) {
       Some((base, exp)) => {
         match crate::functions::math_ast::try_eval_to_f64(exp) {
