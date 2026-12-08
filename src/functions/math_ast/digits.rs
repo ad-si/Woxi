@@ -1,6 +1,33 @@
 use super::*;
 use num_traits::{Signed, ToPrimitive, Zero};
 
+/// `DigitCount[n, b]` with a base whose digits 1 … b-1 do not fit in
+/// a machine `Range`, which is how wolframscript lists them: it reports
+/// that Range once — before threading over a list `n` — and stays
+/// unevaluated.
+pub fn digit_count_base_too_large(args: &[Expr]) -> bool {
+  // `DigitCount[n, b, d]` counts one digit and builds no Range.
+  if args.len() != 2 {
+    return false;
+  }
+  let Some(b) = args.get(1).and_then(expr_to_i128) else {
+    return false;
+  };
+  if b < 2 || i64::try_from(b - 1).is_ok() {
+    return false;
+  }
+  crate::emit_message(&format!(
+    "Range::range: Range specification in Range[{}] does not have \
+     appropriate bounds.",
+    b - 1
+  ));
+  crate::emit_message(
+    "Join::heads: Heads Range and List at positions 1 and 2 are expected \
+     to be the same.",
+  );
+  true
+}
+
 /// DigitCount[n] - counts of each digit 1-9,0 in base 10
 /// DigitCount[n, b] - counts of each digit in base b
 /// DigitCount[n, b, d] - count of specific digit d in base b
@@ -9,6 +36,9 @@ pub fn digit_count_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Err(InterpreterError::EvaluationError(
       "DigitCount expects 1 to 4 arguments".into(),
     ));
+  }
+  if digit_count_base_too_large(args) {
+    return Ok(unevaluated("DigitCount", args));
   }
   let n = match expr_to_bigint(&args[0]) {
     Some(n) => n.abs(),
@@ -72,6 +102,7 @@ pub fn digit_count_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   } else {
     // DigitCount[n] or DigitCount[n, b] - list of counts for digits 1..base-1, 0
     // Wolfram returns counts in order: digit 1, digit 2, ..., digit (base-1), digit 0
+    crate::evaluator::reserve_memory(base as u128 * 16)?;
     let mut counts = vec![0i128; base as usize];
     for &d in &digits {
       counts[d] += 1;
@@ -1875,13 +1906,24 @@ fn big_rational_exponent(
       temp *= base;
     }
     (-leading_zeros, Vec::new())
-  } else {
+  } else if base <= 256 {
     let digits: Vec<i128> = int_part
       .to_radix_be(base as u32)
       .1
       .into_iter()
       .map(i128::from)
       .collect();
+    (digits.len() as i128, digits)
+  } else {
+    // A base past one byte: peel the digits off by division.
+    let b = BigInt::from(base);
+    let mut n = int_part.abs();
+    let mut digits = Vec::new();
+    while !n.is_zero() {
+      digits.push(i128::try_from(&n % &b).unwrap_or(0));
+      n /= &b;
+    }
+    digits.reverse();
     (digits.len() as i128, digits)
   }
 }

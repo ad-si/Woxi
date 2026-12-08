@@ -1936,6 +1936,12 @@ enum MachineIntMessage {
   ArrayDimension,
   /// `Downsample::factor`, naming the array's depth.
   DownsampleFactor,
+  /// `RandomChoice::array` — result dimensions.
+  ResultDims,
+  /// `RandomPermutation::grp`.
+  Group,
+  /// `Root::rnum`.
+  RootNumber,
 }
 
 /// The argument position (1-based) a builtin checks for a machine integer,
@@ -1946,9 +1952,9 @@ fn machine_int_position(
   argc: usize,
 ) -> Option<(usize, MachineIntMessage)> {
   use MachineIntMessage::{
-    Arg1, ArrayDimension, Dims, DownsampleFactor, GroupingsSpec, Length,
+    Arg1, ArrayDimension, Dims, DownsampleFactor, Group, GroupingsSpec, Length,
     Machine, MachineList, NonNegative, PadAmount, Positive, ReshapeDims,
-    TooLarge,
+    ResultDims, RootNumber, TooLarge,
   };
   let (pos, message) = match (name, argc) {
     ("BernoulliB" | "EulerE" | "Cyclotomic" | "CardinalBSplineBasis", _) => {
@@ -1959,7 +1965,7 @@ fn machine_int_position(
     }
     ("DeBruijnSequence", 2) => (2, Positive),
     ("HankelMatrix", 1) => (1, Positive),
-    ("DiagonalMatrix", 2) => (2, Machine),
+    ("DiagonalMatrix" | "BitShiftLeft" | "BitShiftRight", 2) => (2, Machine),
     ("PadLeft" | "PadRight", 2) => (2, MachineList),
     ("HilbertMatrix" | "IdentityMatrix", 1) => (1, Dims),
     ("FourierDCTMatrix" | "FourierDSTMatrix", 1 | 2) => (1, Arg1),
@@ -1969,7 +1975,18 @@ fn machine_int_position(
     ("PerfectNumber", 1) => (1, TooLarge),
     ("Groupings", 2) => (1, GroupingsSpec),
     ("CenterArray", 1 | 2) => (argc, ArrayDimension),
-    ("Downsample", 2) => (2, DownsampleFactor),
+    ("Downsample" | "Upsample", 2) => (2, DownsampleFactor),
+    ("StringPadLeft" | "StringPadRight", 2 | 3) => (2, NonNegative),
+    ("NumberExpand", 3) => (3, Positive),
+    ("ToeplitzMatrix", 1) | ("UnitVector", 2) => (1, Positive),
+    ("RandomChoice", 2) => (2, ResultDims),
+    ("RandomPermutation", 1 | 2) => (1, Group),
+    ("Root", 2) => (2, RootNumber),
+    ("CenterArray", 3) => (2, ArrayDimension),
+    ("DiagonalMatrix", 3) => (3, Dims),
+    ("RealDigits", 3 | 4) => (3, NonNegative),
+    ("StringPartition", 2 | 3) => (2, Positive),
+    ("StirlingS1" | "StirlingS2", 2) => (1, NonNegative),
     _ => return None,
   };
   Some((pos, message))
@@ -1984,15 +2001,24 @@ pub fn check_machine_int_args(
   args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
   use MachineIntMessage::{
-    Arg1, ArrayDimension, Dims, DownsampleFactor, GroupingsSpec, Length,
+    Arg1, ArrayDimension, Dims, DownsampleFactor, Group, GroupingsSpec, Length,
     Machine, MachineList, NonNegative, PadAmount, Positive, ReshapeDims,
-    TooLarge,
+    ResultDims, RootNumber, TooLarge,
   };
   let (pos, message) = machine_int_position(name, args.len())?;
+  // DiagonalMatrix first insists on a vector diagonal.
+  if name == "DiagonalMatrix"
+    && !matches!(args.first(), Some(Expr::List(items))
+      if !items.is_empty() && !items.iter().any(|e| matches!(e, Expr::List(_))))
+  {
+    return None;
+  }
   let arg = args.get(pos - 1)?;
   let non_machine = match arg {
     Expr::Integer(n) => i64::try_from(*n).is_err(),
     Expr::BigInteger(_) => true,
+    // IntegerString rounds a Real length, which must still be machine-sized.
+    Expr::Real(r) => name == "IntegerString" && r.abs() >= i64::MAX as f64,
     _ => false,
   };
   // IntegerString's length must also be non-negative.
@@ -2001,8 +2027,12 @@ pub fn check_machine_int_args(
   if !non_machine && !negative_length {
     return None;
   }
-  let call = || crate::syntax::expr_to_string(&unevaluated(name, args));
-  let value = crate::syntax::expr_to_string(arg);
+  // The call and the value are laid out two-dimensionally (a Real like
+  // 1.5*^300 prints as 1.5 10^300); stand-ins mark them in the text.
+  const CALL: &str = "\u{1}call\u{1}";
+  const VALUE: &str = "\u{1}value\u{1}";
+  let call = || CALL;
+  let value = VALUE;
   let text = match message {
     NonNegative => format!(
       "{name}::intnm: Non-negative machine-sized integer expected at \
@@ -2052,6 +2082,14 @@ pub fn check_machine_int_args(
       "{name}::adimsp: The specified array dimension {value} should be a \
        positive machine integer, Inherited or a list of such elements."
     ),
+    ResultDims => format!(
+      "{name}::array: The array dimensions {value} given in position {pos} \
+       of {} should be a list of non-negative machine-sized integers giving \
+       the dimensions for the result.",
+      call()
+    ),
+    Group => format!("{name}::grp: {value} is not a valid group."),
+    RootNumber => format!("{name}::rnum: {value} is not a valid root number."),
     DownsampleFactor => {
       let depth =
         match crate::functions::list_helpers_ast::array_depth_ast(&args[0]) {
@@ -2064,6 +2102,21 @@ pub fn check_machine_int_args(
       )
     }
   };
-  crate::emit_message(&text);
-  Some(Ok(unevaluated(name, args)))
+  let call_expr = unevaluated(name, args);
+  let mut pieces = Vec::new();
+  let mut rest = text.as_str();
+  while let Some(at) = rest.find('\u{1}') {
+    let (before, marked) = rest.split_at(at);
+    pieces.push(crate::syntax::MessagePiece::Text(before.to_string()));
+    let (expr, len) = if marked.starts_with(CALL) {
+      (&call_expr, CALL.len())
+    } else {
+      (arg, VALUE.len())
+    };
+    pieces.push(crate::syntax::MessagePiece::Expr(expr));
+    rest = &marked[len..];
+  }
+  pieces.push(crate::syntax::MessagePiece::Text(rest.to_string()));
+  crate::emit_message(&crate::syntax::format_message_pieces(&pieces));
+  Some(Ok(call_expr))
 }

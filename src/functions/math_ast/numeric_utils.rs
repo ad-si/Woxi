@@ -1651,11 +1651,11 @@ fn big_rat(n: &BigInt, d: &BigInt) -> BigRat {
   rat_reduce_bigint(n, d)
 }
 
-fn big_rat_add(a: &BigRat, b: &BigRat) -> BigRat {
+pub(crate) fn big_rat_add(a: &BigRat, b: &BigRat) -> BigRat {
   big_rat(&(&a.0 * &b.1 + &b.0 * &a.1), &(&a.1 * &b.1))
 }
 
-fn big_rat_mul(a: &BigRat, b: &BigRat) -> BigRat {
+pub(crate) fn big_rat_mul(a: &BigRat, b: &BigRat) -> BigRat {
   big_rat(&(&a.0 * &b.0), &(&a.1 * &b.1))
 }
 

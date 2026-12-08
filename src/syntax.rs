@@ -13570,6 +13570,7 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
             }
           )
           || matches!(&args[0], Expr::Integer(n) if *n < 0)
+          || matches!(&args[0], Expr::BigInteger(n) if n.sign() == Sign::Minus)
           // A fraction prints as `p/q`, so `(-6/5)^(1/3)` needs its parens.
           || matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Rational")
           || prints_as_negation(&args[0])
@@ -13597,6 +13598,7 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
           )
           || is_looser_than_times_infix(&args[1])
           || matches!(&args[1], Expr::Integer(n) if *n < 0)
+          || matches!(&args[1], Expr::BigInteger(n) if n.sign() == Sign::Minus)
           || matches!(&args[1], Expr::Real(f) if *f < 0.0)
           || prints_as_negation(&args[1])
           || matches!(&args[1], Expr::FunctionCall { name: tname, .. } if tname == "Times")
@@ -14391,6 +14393,7 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
             ..
           }
         ) || matches!(e, Expr::Integer(n) if *n < 0)
+          || matches!(e, Expr::BigInteger(n) if n.sign() == Sign::Minus)
           || matches!(e, Expr::Real(f) if *f < 0.0)
           || matches!(e, Expr::FunctionCall { name, args } if name == "Times" && !args.is_empty() && matches!(&args[0], Expr::Integer(n) if *n < 0))
       };

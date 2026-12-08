@@ -159,17 +159,61 @@ pub fn iterator_has_nonreal_numeric_bound(iter: &Expr) -> bool {
   })
 }
 
+/// The number of values a numeric iterator (`n`, `{n}`, `{i, max}`,
+/// `{i, min, max}`, `{i, min, max, step}`) runs through, as a float so a
+/// count past the machine integers shows; `None` for any other iterator.
+pub fn numeric_iterator_count(iter: &Expr) -> Option<f64> {
+  let num = crate::functions::math_ast::try_eval_to_f64;
+  let (min, max, step) = match iter {
+    Expr::List(items) => match items.as_slice() {
+      [n] | [_, n] => (1.0, num(n)?, 1.0),
+      [_, a, b] => (num(a)?, num(b)?, 1.0),
+      [_, a, b, d] => (num(a)?, num(b)?, num(d)?),
+      _ => return None,
+    },
+    n => (1.0, num(n)?, 1.0),
+  };
+  let count = ((max - min) / step).floor() + 1.0;
+  count.is_finite().then_some(count)
+}
+
+/// Whether a numeric iterator runs through more values than a machine
+/// integer counts, which wolframscript reports as `iterb`.
+fn iterator_count_too_large(iter: &Expr) -> bool {
+  numeric_iterator_count(iter).is_some_and(|c| c >= i64::MAX as f64)
+}
+
+/// Whether `Table` reports a failing iterator twice, as wolframscript
+/// does: a complex or infinite bound, and a count past the machine
+/// integers unless it comes from a Real bound of an iterator variable
+/// (`{i, 0, 1.5*^300}` is reported once, `{1.*^30}` twice).
+pub fn iterator_reported_twice(iter: &Expr) -> bool {
+  if iterator_has_nonreal_numeric_bound(iter) {
+    return true;
+  }
+  if !iterator_count_too_large(iter) {
+    return false;
+  }
+  match iter {
+    Expr::List(items) if items.len() >= 2 => {
+      !items[1..].iter().any(|b| matches!(b, Expr::Real(_)))
+    }
+    _ => true,
+  }
+}
+
 fn table_iterator_failure_message(
   name: &str,
   iters: &[Expr],
   failing: &mut usize,
 ) -> Option<String> {
   let iterb = |iter: &Expr| {
-    Some(format!(
-      "{}::iterb: Iterator {} does not have appropriate bounds.",
-      name,
-      crate::syntax::format_expr(iter, crate::syntax::ExprForm::Output)
-    ))
+    use crate::syntax::MessagePiece;
+    Some(crate::syntax::format_message_pieces(&[
+      MessagePiece::Text(format!("{name}::iterb: Iterator ")),
+      MessagePiece::Expr(iter),
+      MessagePiece::Text(" does not have appropriate bounds.".into()),
+    ]))
   };
   // `Do` runs an infinite iterator until a `Break[]`; `Table` cannot.
   let allow_infinite = !matches!(name, "Table" | "ParallelTable");
@@ -193,6 +237,9 @@ fn table_iterator_failure_message(
   for (idx, iter) in iters.iter().enumerate() {
     *failing = idx;
     let position = idx + 2; // the body is argument 1
+    if iterator_count_too_large(iter) {
+      return iterb(iter);
+    }
     match iter {
       // A bare count `Table[expr, n]`: valid when it resolves.
       _ if !matches!(iter, Expr::List(_)) && resolves(iter, &bound_vars) => {}

@@ -2804,6 +2804,55 @@ pub fn find_clusters_ast_n(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() {
     return Ok(unevaluated("FindClusters", args));
   }
+  // More clusters than distinct examples: wolframscript says so and
+  // returns as many clusters as there are distinct examples.
+  if let [
+    Expr::List(items),
+    k @ (Expr::Integer(_) | Expr::BigInteger(_)),
+  ] = args
+  {
+    let mut distinct: Vec<String> = items.iter().map(expr_to_string).collect();
+    distinct.sort_unstable();
+    distinct.dedup();
+    let unique = distinct.len();
+    let too_many = match k {
+      Expr::Integer(k) => *k > unique as i128,
+      Expr::BigInteger(k) => k.sign() == num_bigint::Sign::Plus,
+      _ => false,
+    };
+    if too_many && unique > 0 {
+      let k = expr_to_string(k);
+      crate::emit_message(&format!(
+        "FindClusters::fewerclust: The requested number of clusters {k} is \
+         more than the number of unique examples {unique}. Fewer clusters \
+         will be returned."
+      ));
+      let numeric = |e: &Expr| {
+        crate::functions::math_ast::try_eval_to_f64(e).is_some()
+          || matches!(e, Expr::List(v) if v.iter().all(|x|
+            crate::functions::math_ast::try_eval_to_f64(x).is_some()))
+      };
+      let distance = if items.iter().all(numeric) {
+        Some("EuclideanDistance")
+      } else if items.iter().all(|e| matches!(e, Expr::Identifier(_))) {
+        Some("HammingDistance")
+      } else {
+        None
+      };
+      if let Some(distance) = distance {
+        crate::emit_message(&format!(
+          "FindClusters::fewerclust2: The selected clustering method \
+           Agglomerate and distance function {distance} could not \
+           distinguish as many as {k} clusters on the given data. Fewer \
+           clusters will be returned."
+        ));
+      }
+      return find_clusters_ast_n(&[
+        args[0].clone(),
+        Expr::Integer(unique as i128),
+      ]);
+    }
+  }
   // Pull out a DistanceFunction option from any trailing arg. Other
   // recognized options (Method, CriterionFunction, …) are accepted
   // and silently ignored — the default algorithm is used regardless.

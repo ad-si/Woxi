@@ -3802,12 +3802,35 @@ pub fn diagonal_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "DiagonalMatrix expects 1, 2 or 3 arguments".into(),
     ));
   }
-  let diag = match &args[0] {
-    Expr::List(items) => items.clone(),
-    _ => {
-      return Ok(unevaluated("DiagonalMatrix", args));
+  // The diagonal must be a nonempty vector. A lone matrix argument is
+  // refused as a structured matrix; any other list or number as a vector.
+  let is_vector = matches!(&args[0], Expr::List(items)
+    if !items.is_empty() && !items.iter().any(|e| matches!(e, Expr::List(_))));
+  if !is_vector {
+    let is_matrix = matches!(&args[0], Expr::List(rows)
+      if !rows.is_empty()
+        && rows.iter().all(|r| matches!(r, Expr::List(c)
+          if c.len() == match &rows[0] { Expr::List(c0) => c0.len(), _ => 0 })));
+    let shown = crate::syntax::expr_to_string(&args[0]);
+    if args.len() == 1 && is_matrix {
+      crate::emit_message(&format!(
+        "DiagonalMatrix::nosmat: A structured diagonal matrix could not be \
+         constructed from {shown}."
+      ));
+    } else if matches!(&args[0], Expr::List(_) | Expr::String(_))
+      || crate::functions::predicate_ast::is_numeric_expr(&args[0])
+    {
+      crate::emit_message(&format!(
+        "DiagonalMatrix::vector: Argument {shown} at position 1 is not a \
+         nonempty vector."
+      ));
     }
+    return Ok(unevaluated("DiagonalMatrix", args));
+  }
+  let Expr::List(diag) = &args[0] else {
+    return Ok(unevaluated("DiagonalMatrix", args));
   };
+  let diag = diag.clone();
   let unevaluated = || Ok(unevaluated("DiagonalMatrix", args));
   let k: i128 = if args.len() >= 2 {
     match &args[1] {
@@ -3894,35 +3917,6 @@ pub fn diamond_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let dist = (i as i128 - n as i128).unsigned_abs()
         + (j as i128 - n as i128).unsigned_abs();
       row.push(if dist <= n as u128 {
-        Expr::Integer(1)
-      } else {
-        Expr::Integer(0)
-      });
-    }
-    matrix.push(Expr::List(row.into()));
-  }
-  Ok(Expr::List(matrix.into()))
-}
-
-/// DiskMatrix[n] - creates (2n+1)x(2n+1) matrix where entry (i,j) is 1 if
-/// the Euclidean distance from center <= n.
-pub fn disk_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  let n = match expr_to_i128(&args[0]) {
-    Some(n) if n >= 0 => n as usize,
-    _ => {
-      return Ok(unevaluated("DiskMatrix", args));
-    }
-  };
-  let size = 2 * n + 1;
-  // Threshold is (n + 0.5)^2 = n^2 + n + 0.25; for integer comparisons, n^2 + n
-  let threshold = (n * n + n) as i128;
-  let mut matrix = Vec::with_capacity(size);
-  for i in 0..size {
-    let mut row = Vec::with_capacity(size);
-    for j in 0..size {
-      let di = i as i128 - n as i128;
-      let dj = j as i128 - n as i128;
-      row.push(if di * di + dj * dj <= threshold {
         Expr::Integer(1)
       } else {
         Expr::Integer(0)
@@ -9066,6 +9060,13 @@ pub fn levi_civita_tensor_sparse_ast(
     }
   };
 
+  // One rule per permutation: n! of them, each of n indices.
+  let rules_bytes = (1..=n as u128)
+    .try_fold(1u128, u128::checked_mul)
+    .unwrap_or(u128::MAX)
+    .saturating_mul((n as u128 + 2) * std::mem::size_of::<Expr>() as u128);
+  crate::evaluator::reserve_memory(rules_bytes)?;
+
   // Generate all permutations of {1..n} in lexicographic order and emit
   // a rule for each with the permutation sign as the value.
   let mut perm: Vec<usize> = (1..=n).collect();
@@ -9116,6 +9117,14 @@ pub fn levi_civita_tensor_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(unevaluated("LeviCivitaTensor", args));
     }
   };
+
+  // n^n entries.
+  crate::evaluator::reserve_memory(
+    (n as u128)
+      .checked_pow(n.min(64) as u32)
+      .unwrap_or(u128::MAX)
+      .saturating_mul(std::mem::size_of::<Expr>() as u128),
+  )?;
 
   // Build the n-dimensional tensor recursively
   fn build_tensor(n: usize, depth: usize, indices: &mut Vec<usize>) -> Expr {
