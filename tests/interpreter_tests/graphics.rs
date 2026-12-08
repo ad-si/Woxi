@@ -79204,6 +79204,74 @@ mod plain_bar_chart_tree {
   }
 }
 
+mod legacy_bar_chart {
+  use super::*;
+
+  // Bar `i` is centered at `i`, `0.8` wide, and drawn like the package's
+  // `GeneralizedBarChart`; the positions label the axis by default.
+  #[test]
+  fn bars_sit_at_their_positions() {
+    assert_eq!(
+      interpret(
+        "Needs[\"BarCharts`\"]; ToString[BarCharts`BarChart[{3, 5}], InputForm]"
+      )
+      .unwrap(),
+      "Graphics[{{Hue[0.67, 0.45, 0.65], EdgeForm[Opacity[0.5]], Rectangle[{0.6, 0}, {1.4, 3}]}, {Hue[0.67, 0.45, 0.65], EdgeForm[Opacity[0.5]], Rectangle[{1.6, 0}, {2.4, 5}]}}, AspectRatio -> GoldenRatio^(-1), Ticks -> {{{1, 1}, {2, 2}}, Automatic}, Axes -> True]"
+    );
+  }
+
+  #[test]
+  fn bar_labels_and_spacing() {
+    assert_eq!(
+      interpret(
+        "Needs[\"BarCharts`\"]; ToString[BarCharts`BarChart[{1, 2, 4}, BarCharts`BarLabels -> {a, b, c}, BarSpacing -> 0.5, Axes -> {Automatic, None}], InputForm]"
+      )
+      .unwrap(),
+      "Graphics[{{Hue[0.67, 0.45, 0.65], EdgeForm[Opacity[0.5]], Rectangle[{0.75, 0}, {1.25, 1}]}, {Hue[0.67, 0.45, 0.65], EdgeForm[Opacity[0.5]], Rectangle[{1.75, 0}, {2.25, 2}]}, {Hue[0.67, 0.45, 0.65], EdgeForm[Opacity[0.5]], Rectangle[{2.75, 0}, {3.25, 4}]}}, Axes -> {Automatic, None}, AspectRatio -> GoldenRatio^(-1), Ticks -> {{{1, a}, {2, b}, {3, c}}, Automatic}]"
+    );
+  }
+
+  #[test]
+  fn unloaded_package_has_no_definitions() {
+    clear_state();
+    assert_eq!(
+      interpret("x = 1;\nHead[BarCharts`BarChart[{1, 2}]]").unwrap(),
+      "BarCharts`BarChart"
+    );
+  }
+
+  // With the package on `$ContextPath` a bare `BarChart` is the package's,
+  // so a printed `BarCharts`BarChart[…]` reads back as the same chart.
+  #[test]
+  fn bare_name_reads_back_as_the_package_chart() {
+    assert_eq!(
+      interpret(
+        "Needs[\"BarCharts`\"]; ToExpression[ToString[Hold[BarCharts`BarChart[{1}]], InputForm]][[1]] === BarCharts`BarChart[{1}]"
+      )
+      .unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret(
+        "Needs[\"BarCharts`\"]; FreeQ[BarChart[{1, 2}], Hue[0.67, 0.45, 0.65]]"
+      )
+      .unwrap(),
+      "False"
+    );
+  }
+
+  // A shipped package named in another letter case loads, as on the
+  // case-insensitive file systems of macOS and Windows.
+  #[test]
+  fn get_finds_the_package_ignoring_case() {
+    assert_eq!(
+      interpret("Get[\"Barcharts`\"]; Head[BarCharts`BarChart[{1, 2}]]")
+        .unwrap(),
+      "Graphics"
+    );
+  }
+}
+
 mod generalized_bar_chart {
   use super::*;
 

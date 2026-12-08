@@ -1626,6 +1626,9 @@ pub fn dispatch_plotting(
     "RectangleChart" if !args.is_empty() => Some(
       crate::functions::rectangle_chart::rectangle_chart_ast(args, false),
     ),
+    "BarCharts`BarChart" if !args.is_empty() => Some(
+      crate::functions::rectangle_chart::legacy_bar_chart_ast(args),
+    ),
     "BarCharts`GeneralizedBarChart" if !args.is_empty() => {
       Some(crate::functions::rectangle_chart::generalized_bar_chart_ast(args))
     }

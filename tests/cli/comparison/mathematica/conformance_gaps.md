@@ -5056,6 +5056,16 @@ unevaluated, because the package is not loaded. Woxi has no package system for
 `Needs` to load into, so the qualified names are always live. With the package
 loaded the results agree.
 
+The legacy ``BarCharts`BarChart`` (with the package loaded, also a bare
+`BarChart`) draws only one list of heights with `BarLabels` and `BarSpacing`; several
+datasets, `BarValues`, `BarOrientation` and the edge options leave it
+unevaluated, and loading the package prints no `BarChart::shdw`. Unverified
+against wolframscript: the drawing follows the package's 14.1 snapshots
+(`1/GoldenRatio` high, bars `0.8` wide in the `GeneralizedBarChart` style).
+`Get` finds a shipped package named in another letter case
+(`Get["Barcharts`"]`) as on macOS and Windows; on Linux wolframscript reports
+`Get::noopen`.
+
 `PolyhedronOperations`Truncate` of a closed solid appends one cap face per
 cut-off vertex after the corner-cut faces (as `{cutFaces, {caps…}}`); the
 geometry is that of a truncation, but the order and nesting of those faces
