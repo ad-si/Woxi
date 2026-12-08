@@ -607,10 +607,6 @@ struct EdgeForm {
   thickness: Option<f64>,
   /// `EdgeForm[{Dashed, …}]`: the edge's dash pattern, as `Dashing` keeps it.
   dashing: Option<Vec<f64>>,
-  /// Whether the `EdgeForm` sets the edge's own opacity (`Opacity[a]`
-  /// inside it, or a color with an alpha channel). Without one, the edge
-  /// takes the `Opacity` in force for the primitive it outlines.
-  opacity_set: bool,
 }
 
 /// `Haloing[…]` directive: draws a contrasting outline (halo) behind a
@@ -3137,14 +3133,12 @@ fn apply_directive(expr: &Expr, style: &mut StyleState) -> bool {
             color: None,
             thickness: None,
             dashing: None,
-            opacity_set: false,
           });
         } else {
           let mut ef = EdgeForm {
             color: None,
             thickness: None,
             dashing: None,
-            opacity_set: false,
           };
           // Unwrap Lists and `Directive[…]` wrappers (at any depth):
           // `EdgeForm[{GrayLevel[0, 0.5]}]`, `EdgeForm[Directive[Thick, Red]]`.
@@ -3213,8 +3207,6 @@ fn apply_directive(expr: &Expr, style: &mut StyleState) -> bool {
             ef.color =
               Some(ef.color.unwrap_or(Color::new(0.0, 0.0, 0.0)).with_alpha(o));
           }
-          ef.opacity_set =
-            edge_opacity.is_some() || ef.color.is_some_and(|c| c.a < 1.0);
           style.edge_form = Some(ef);
         }
         true
@@ -15574,9 +15566,10 @@ fn symbolic_thickness_arg(arg: &Expr) -> Option<f64> {
 /// `EdgeForm` naming only a thickness draws it in black, and one naming
 /// only a color draws it at the default width of 1.
 ///
-/// An `EdgeForm` without an opacity of its own is drawn at the `Opacity`
-/// in force (`{Opacity[0.2], EdgeForm[Blue], Polygon[…]}` has a faint
-/// blue outline), whichever of the two directives comes first.
+/// Only an opacity inside the `EdgeForm` (or an edge color with an alpha
+/// channel) fades the edge: an `Opacity` outside it applies to the face
+/// alone, so `{Opacity[0.1], EdgeForm[Blue], Polygon[…]}` keeps a solid
+/// blue outline around its faint face, whichever directive comes first.
 fn edge_stroke(
   style: &StyleState,
   bb: &BBox,
@@ -15586,14 +15579,8 @@ fn edge_stroke(
   if ef.color.is_none() && ef.thickness.is_none() && ef.dashing.is_none() {
     return None;
   }
-  let color = ef.color.unwrap_or(Color::new(0.0, 0.0, 0.0));
-  let color = if ef.opacity_set || style.opacity >= 1.0 {
-    color
-  } else {
-    color.with_alpha(style.opacity)
-  };
   Some((
-    color,
+    ef.color.unwrap_or(Color::new(0.0, 0.0, 0.0)),
     ef.thickness.map_or(1.0, |t| thickness_px(t, bb, svg_w)),
   ))
 }
