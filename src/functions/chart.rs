@@ -1611,6 +1611,9 @@ pub(crate) struct ChartOptions {
   /// The bars' `EdgeForm` from `ChartStyle` / `ChartBaseStyle`, as
   /// [`chart_edge_form`] reads it.
   pub bar_edge: Option<((u8, u8, u8), f64, f64)>,
+  /// A named `ChartElementFunction` that shades the bars
+  /// (`"GlassRectangle"`, `"FadingRectangle"`).
+  pub bar_element: crate::functions::plot::BarElement,
   /// `Epilog -> {…}` graphics primitives (already evaluated), drawn over the
   /// finished chart. Coordinates are the chart's own: the first bar group is
   /// centered at `x = 1`, values run along `y`.
@@ -3924,6 +3927,7 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
     log_x: false,
     log_y: false,
     bar_edge: None,
+    bar_element: crate::functions::plot::BarElement::Rectangle,
     epilog: Vec::new(),
     color_function: None,
     color_function_scaling: true,
@@ -4254,6 +4258,13 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
             .unwrap_or_else(|_| replacement.clone());
           if opts.bar_edge.is_none() {
             opts.bar_edge = chart_edge_form(&val);
+          }
+        }
+        "ChartElementFunction" => {
+          if let Expr::String(name) = replacement {
+            opts.bar_element =
+              crate::functions::plot::BarElement::from_name(name)
+                .unwrap_or_default();
           }
         }
         // `ScalingFunctions -> "Log"` (or `{xs, "Log"}`) scales the value

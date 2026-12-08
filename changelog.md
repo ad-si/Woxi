@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- `Histogram` honors `ChartElementFunction -> "GlassRectangle"` and
+    `"FadingRectangle"`, shading its bins like `BarChart`'s bars.
+- A plot legend shows each series' `PlotMarkers` shape, drawn over the
+    middle of the line for a joined series and in place of the dot for
+    points.
 - `RegionPlot3D` and `ContourPlot3D` draw each default mesh segment once.
     A segment on an edge that two triangles share was drawn twice, which
     made those mesh lines darker than the rest (the stroke is translucent)

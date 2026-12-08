@@ -3446,6 +3446,7 @@ fn image_histogram_chart_options() -> crate::functions::chart::ChartOptions {
     log_x: false,
     log_y: false,
     bar_edge: None,
+    bar_element: crate::functions::plot::BarElement::Rectangle,
     epilog: Vec::new(),
     color_function: None,
     color_function_scaling: true,
