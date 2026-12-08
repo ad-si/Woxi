@@ -1974,6 +1974,34 @@ mod between {
 mod free_q {
   use super::*;
 
+  // A symbol is found wherever FreeQ looks: as an element, as any head
+  // (List, Rule, Plus of a held difference, Rational/Complex of a number),
+  // inside a pattern or a pure function, and as a constant; never in a
+  // string's text or inside a number's parts.
+  #[test]
+  fn symbol_form() {
+    assert_eq!(
+      interpret(
+        "{FreeQ[{a, b}, b], FreeQ[{a, b}, List], FreeQ[a -> b, Rule], \
+         FreeQ[Hold[a - b], Plus], FreeQ[Hold[a/b], Times], \
+         FreeQ[1/2, Rational], FreeQ[2 + 3 I, Complex], FreeQ[f[x_], x], \
+         FreeQ[x_ -> 1, Pattern], FreeQ[Function[{y}, y], Function], \
+         FreeQ[{Pi}, Pi], FreeQ[<|a -> 1|>, Association]}"
+      )
+      .unwrap(),
+      "{False, False, False, False, False, False, False, False, False, \
+       False, False, False}"
+    );
+    assert_eq!(
+      interpret(
+        "{FreeQ[{\"x\"}, x], FreeQ[{1.5, 2}, x], FreeQ[1/2, Integer], \
+         FreeQ[f[g[h]], k], FreeQ[ParametricPlot[{Cos[t], Sin[t]}, {t, 0, 1}], Line]}"
+      )
+      .unwrap(),
+      "{True, True, True, True, False}"
+    );
+  }
+
   // A rendered Graphics3D is searched through its symbolic expression, as
   // Cases, Count and Position do.
   #[test]

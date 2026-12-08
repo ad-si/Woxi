@@ -366,29 +366,24 @@ pub fn block_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // symbols mean what they did outside: `n = 10; Block[{n}, n]` is 10, even
   // though the body — where `n` has no value — evaluated to the bare symbol.
   // Only a result that still names a local can change, and a `Return[…]`
-  // wrapper must survive as the literal value it stands for.
+  // wrapper must survive as the literal value it stands for. Whether it
+  // names one is what `FreeQ` counts, asked for all the locals in one walk:
+  // a Block with many locals returning a large graphic would otherwise
+  // search (and rebuild) that graphic once per local.
+  let local_names: Vec<&str> =
+    local_vars.iter().map(|v| v.name.as_str()).collect();
   match &result {
     Ok(value)
       if !matches!(value, Expr::FunctionCall { name, .. } if name == "Return")
-        && local_vars.iter().any(|v| mentions_symbol(value, &v.name)) =>
+        && crate::functions::predicate_ast::mentions_any_symbol(
+          value,
+          &local_names,
+        ) =>
     {
       evaluate_expr_to_expr(value)
     }
     _ => result,
   }
-}
-
-/// Whether `expr` mentions the symbol `name` anywhere — as a value, as a head,
-/// or inside a pattern. Asked through `FreeQ`, so it counts exactly what the
-/// language counts.
-fn mentions_symbol(expr: &Expr, name: &str) -> bool {
-  matches!(
-    crate::functions::predicate_ast::free_q_ast(&[
-      expr.clone(),
-      id_expr(name),
-    ]),
-    Ok(Expr::Identifier(ref s)) if s == "False"
-  )
 }
 
 /// `BlockRandom[expr]` — evaluate `expr` with the global random generator
