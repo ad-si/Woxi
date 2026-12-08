@@ -1509,7 +1509,7 @@ pub fn inverse_beta_regularized_ast(
 /// result's relative precision at b = 10^7.
 pub(crate) fn ln_beta(a: f64, b: f64) -> f64 {
   let (a, b) = if a <= b { (a, b) } else { (b, a) };
-  if !(a > 0.0) || b < 20.0 || !b.is_finite() {
+  if a.is_nan() || a <= 0.0 || b < 20.0 || !b.is_finite() {
     return libm::lgamma(a) + libm::lgamma(b) - libm::lgamma(a + b);
   }
   let series = |x: f64| {
