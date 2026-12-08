@@ -439,6 +439,12 @@ pub fn ascii_character_escapes(s: &str) -> std::borrow::Cow<'_, str> {
   std::borrow::Cow::Owned(out)
 }
 
+/// Whether `s` holds a code point of the Unicode private use area, where
+/// Wolfram keeps many of its named characters.
+pub fn has_private_use_char(s: &str) -> bool {
+  s.chars().any(|c| ('\u{E000}'..='\u{F8FF}').contains(&c))
+}
+
 /// Wolfram keeps a large part of its character set in the Unicode private use
 /// area — `\[Rule]` is U+F522, `\[WarningSign]` is U+F725 — and only its own
 /// fonts draw those code points, so a label written with one comes out as a
@@ -450,7 +456,7 @@ pub fn ascii_character_escapes(s: &str) -> std::borrow::Cow<'_, str> {
 /// operators, the script-base placeholders, the `Grid` span fillers)
 /// substitute to the empty string, so they leave no artifact behind.
 pub fn substitute_private_use_glyphs(s: &str) -> std::borrow::Cow<'_, str> {
-  if !s.chars().any(|c| ('\u{E000}'..='\u{F8FF}').contains(&c)) {
+  if !has_private_use_char(s) {
     return std::borrow::Cow::Borrowed(s);
   }
   let mut out = String::with_capacity(s.len());
