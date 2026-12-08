@@ -1181,19 +1181,25 @@ fn label_frame(opts: &[Expr], default_color: Color) -> Option<TextFrame> {
       }
     }
   }
-  let radius = option_value(opts, "RoundingRadius")
+  Some(TextFrame {
+    color,
+    margins: framed_margins(opts, FRAMED_DEFAULT_MARGIN),
+    width,
+    radius: frame_rounding_radius(opts),
+  })
+}
+
+/// The corner radius `RoundingRadius -> r` (or the first of
+/// `{rx, ry}`) gives a `Framed` label's box, in points; 0 for square
+/// corners.
+fn frame_rounding_radius(opts: &[Expr]) -> f64 {
+  option_value(opts, "RoundingRadius")
     .and_then(|r| match r {
       Expr::List(items) if !items.is_empty() => try_eval_to_f64(&items[0]),
       other => try_eval_to_f64(other),
     })
     .unwrap_or(0.0)
-    .max(0.0);
-  Some(TextFrame {
-    color,
-    margins: framed_margins(opts, FRAMED_DEFAULT_MARGIN),
-    width,
-    radius,
-  })
+    .max(0.0)
 }
 
 #[derive(Debug, Clone)]
@@ -11284,6 +11290,32 @@ pub(crate) fn align_inset_picture(
   (padded, pw, ph)
 }
 
+/// `svg`, a `w` by `h` picture centered on its anchor, padded so that its
+/// content lands `shift` printer's points (`Offset[{dx, dy}, pos]`, y up)
+/// away from the anchor while the padded picture stays centered on it.
+fn shift_inset_picture(
+  svg: String,
+  w: f64,
+  h: f64,
+  (dx, dy): (f64, f64),
+) -> (String, f64, f64) {
+  if dx == 0.0 && dy == 0.0 {
+    return (svg, w, h);
+  }
+  // Moving the content right by `dx` means padding its left side by twice
+  // that; moving it up by `dy` pads its bottom (screen y runs down).
+  let (pad_x, pad_y) = (2.0 * dx.abs(), 2.0 * dy.abs());
+  let left = if dx > 0.0 { pad_x } else { 0.0 };
+  let top = if dy < 0.0 { pad_y } else { 0.0 };
+  let (pw, ph) = (w + pad_x, h + pad_y);
+  let padded = format!(
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{pw:.2}\" \
+     height=\"{ph:.2}\" viewBox=\"0 0 {pw:.2} {ph:.2}\">\
+     <g transform=\"translate({left:.2},{top:.2})\">{svg}</g></svg>"
+  );
+  (padded, pw, ph)
+}
+
 /// `expr` with every `Spacer[w]` resized to the number of blanks of a
 /// `font_size`-point label that comes closest to `w` points, since a label
 /// flattened to text spells a spacer as blanks (see `spacer_gap_text`).
@@ -11448,6 +11480,7 @@ fn frame_typeset_picture(
     background,
     &fill,
     &fill_opacity,
+    frame_rounding_radius(frame_opts),
   ));
   svg.push_str(&format!(
     "<g transform=\"translate({left:.2},{top:.2})\">{picture}</g></svg>"
@@ -11457,7 +11490,9 @@ fn frame_typeset_picture(
 
 /// The rectangle behind a boxed label `w` by `h` points: the border in
 /// `frame_color` over the `background`, or the bare background of an
-/// unframed one. Empty when there is neither.
+/// unframed one. Empty when there is neither. A `radius` (the frame's
+/// `RoundingRadius`) rounds the corners, at most to a half side, so a
+/// large radius turns a box as tall as wide into a circle.
 fn label_box_rect(
   w: f64,
   h: f64,
@@ -11465,13 +11500,23 @@ fn label_box_rect(
   background: Option<Color>,
   fill: &str,
   fill_opacity: &str,
+  radius: f64,
 ) -> String {
+  let corners = |w: f64, h: f64| {
+    let r = radius.min(w / 2.0).min(h / 2.0);
+    if r > 0.0 {
+      format!(" rx=\"{r:.2}\" ry=\"{r:.2}\"")
+    } else {
+      String::new()
+    }
+  };
   match frame_color {
     Some(frame_color) => format!(
-      "<rect x=\"0.5\" y=\"0.5\" width=\"{:.2}\" height=\"{:.2}\" \
+      "<rect x=\"0.5\" y=\"0.5\" width=\"{:.2}\" height=\"{:.2}\"{} \
        fill=\"{fill}\"{fill_opacity} stroke=\"{}\"{}/>",
       w - 1.0,
       h - 1.0,
+      corners(w - 1.0, h - 1.0),
       frame_color.to_svg_rgb(),
       if frame_color.a < 1.0 {
         format!(" stroke-opacity=\"{}\"", frame_color.a)
@@ -11480,8 +11525,9 @@ fn label_box_rect(
       },
     ),
     None if background.is_some() => format!(
-      "<rect x=\"0\" y=\"0\" width=\"{w:.2}\" height=\"{h:.2}\" \
-       fill=\"{fill}\"{fill_opacity}/>"
+      "<rect x=\"0\" y=\"0\" width=\"{w:.2}\" height=\"{h:.2}\"{} \
+       fill=\"{fill}\"{fill_opacity}/>",
+      corners(w, h)
     ),
     None => String::new(),
   }
@@ -11689,6 +11735,7 @@ fn framed_label_picture(
     background,
     &fill,
     &fill_opacity,
+    frame_rounding_radius(frame_opts),
   ));
   let ff_attr = if style.font_family.is_empty() {
     String::new()
@@ -12334,6 +12381,10 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
       (pane_width, pane_height),
     );
     let (svg, w, h) = align_inset_picture(svg, w, h, offset);
+    // An `Offset[{dx, dy}, pos]` anchor (a row of a split `Column`) moves
+    // the boxed label by that many points.
+    let (svg, w, h) =
+      shift_inset_picture(svg, w, h, local_style.text_pixel_shift);
     prims.push(Primitive::InsetGraphic {
       svg,
       x,
@@ -12405,16 +12456,20 @@ fn split_framed_column_label(
   {
     return false;
   }
-  // The font size an item is set in: its own `Framed`/`Style` wrappers'
-  // directives over the label's style.
-  let item_font_size = |item: &Expr| {
+  // The height an item takes: one line of the font it is set in (its own
+  // `Framed`/`Style` wrappers' directives over the label's style), or, for
+  // an item of several lines (a framed `Column` of results), its lines at
+  // the font's line pitch, plus the frame's margins around a framed one.
+  let item_height = |item: &Expr| {
     let mut st = style.clone();
     let mut cur = item;
+    let mut frame_opts: Option<&[Expr]> = None;
     loop {
       match cur {
         Expr::FunctionCall { name, args }
           if name == "Framed" && !args.is_empty() =>
         {
+          frame_opts.get_or_insert(&args[1..]);
           cur = &args[0];
         }
         Expr::FunctionCall { name, args }
@@ -12430,9 +12485,23 @@ fn split_framed_column_label(
       }
     }
     apply_agreed_row_part_styles(cur, &mut st);
-    st.font_size
+    let fs = st.font_size;
+    let lines = graphics_text_content(cur).split('\n').count().max(1);
+    if lines == 1 && frame_opts.is_none() {
+      return fs;
+    }
+    let pitch = crate::functions::plot_padding::line_pitch(fs);
+    let margins = frame_opts.map_or(0.0, |opts| {
+      let (_, _, bottom, top) = frame_margins(opts, 5.0);
+      bottom + top
+    });
+    if lines == 1 {
+      fs.max(pitch + margins)
+    } else {
+      lines as f64 * pitch + margins
+    }
   };
-  let heights: Vec<f64> = items.iter().map(item_font_size).collect();
+  let heights: Vec<f64> = items.iter().map(item_height).collect();
   let total: f64 = heights.iter().sum();
   let mut top = total / 2.0;
   for (item, h) in items.iter().zip(&heights) {
