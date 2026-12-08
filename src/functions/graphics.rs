@@ -64811,7 +64811,8 @@ fn collect_row_joined_controls(
 ) {
   match spec {
     // Each row of a `Grid` lays its cells out side by side like a `Row`.
-    // Cells that hold no control (a symbol picture, a live readout) are
+    // Text and live readouts after a control stay on its line as a
+    // caption; other cells that hold no control (a symbol picture) are
     // drawn outside Woxi's control panel, so they do not break the line.
     Expr::FunctionCall { name, args } if name == "Grid" => {
       let Some(Expr::List(rows)) = args.first() else {
@@ -64917,6 +64918,13 @@ fn joined_line_controls(
       }
       _ => item,
     };
+    // A blank `Grid` cell only pads the layout; `control_group_items`
+    // skips it without ending the caption around it.
+    if skip_non_controls
+      && matches!(item, Expr::String(s) if s.trim().is_empty())
+    {
+      continue;
+    }
     match item {
       Expr::FunctionCall { name, args: c }
         if name == "Control" && !c.is_empty() =>
@@ -64950,7 +64958,14 @@ fn joined_line_controls(
           after_control = true;
         }
       }
-      Expr::FunctionCall { name, .. } if name == "Spacer" => {}
+      // In a `Grid` row a spacer cell ends the caption before it, as
+      // `control_group_items` lists that caption on its own.
+      Expr::FunctionCall { name, .. } if name == "Spacer" => {
+        if skip_non_controls {
+          record_joined_caption(&caption, caption_joins, out);
+          caption.clear();
+        }
+      }
       // A column of controls (and the captions between them) is one block
       // of the line: its first row joins the line like a lone control
       // would, and the others stack below it inside that block.
@@ -64996,7 +65011,6 @@ fn joined_line_controls(
       // A live readout (`Dynamic[r]`) reads as text on the line too.
       Expr::FunctionCall { name, args: d }
         if name == "Dynamic"
-          && !skip_non_controls
           && !d.is_empty()
           && !expr_contains_call(
             &d[0],
@@ -65009,7 +65023,13 @@ fn joined_line_controls(
         after_control = true;
         caption.push(item);
       }
-      other if skip_non_controls && !contains_control_call(other) => {}
+      // A cell of a `Grid` row that is neither control nor caption (a
+      // symbol picture) does not break the line, but it ends the caption
+      // before it, which `control_group_items` lists on its own.
+      other if skip_non_controls && !contains_control_call(other) => {
+        record_joined_caption(&caption, caption_joins, out);
+        caption.clear();
+      }
       other => {
         // A picture or other non-text item starts a line of its own.
         if caption.is_empty() {
@@ -65532,6 +65552,11 @@ fn control_group_items(spec: &Expr) -> Option<Vec<Expr>> {
           }
           continue;
         }
+        // In a row holding a control, consecutive caption cells (text and
+        // live readouts, `Dynamic[a], "×", Dynamic[b]`) form one caption
+        // like the pieces of a `Row` do (see `joined_line_controls`).
+        let row_holds_control = contains_control_call(item);
+        let mut row_caption: Vec<Expr> = Vec::new();
         for cell in row {
           // A blank cell (`""`) only pads the grid layout (e.g. the empty
           // corners around a cross of arrow buttons); it is no caption
@@ -65539,6 +65564,19 @@ fn control_group_items(spec: &Expr) -> Option<Vec<Expr>> {
           if matches!(cell, Expr::String(s) if s.trim().is_empty()) {
             continue;
           }
+          let content = match cell {
+            Expr::FunctionCall { name, args: inner }
+              if name == "Item" && !inner.is_empty() =>
+            {
+              &inner[0]
+            }
+            _ => cell,
+          };
+          if row_holds_control && is_grid_line_caption_piece(content) {
+            row_caption.push(content.clone());
+            continue;
+          }
+          flush_caption(&mut row_caption, &mut out);
           // A cell like `Control[…] Spacer[8]` (implicit product) lists
           // each factor on its own, as in a `Row` item.
           let factors = if contains_control(cell) {
@@ -65553,6 +65591,7 @@ fn control_group_items(spec: &Expr) -> Option<Vec<Expr>> {
             }
           }
         }
+        flush_caption(&mut row_caption, &mut out);
       }
       // Nested layout containers flatten recursively.
       other => match nested_control_group_items(other) {
@@ -65563,6 +65602,26 @@ fn control_group_items(spec: &Expr) -> Option<Vec<Expr>> {
   }
   flush_caption(&mut caption, &mut out);
   Some(out)
+}
+
+/// Whether a cell of a `Grid` row holding a control is a piece of the
+/// caption that row's line shows beside its controls: text (a string or a
+/// control-free `Style[…]`/`Text[…]`) or a live readout (`Dynamic[…]` of
+/// no control or picture). [`control_group_items`] joins consecutive such
+/// cells into one caption, and `joined_line_controls` files that caption
+/// the same way.
+fn is_grid_line_caption_piece(cell: &Expr) -> bool {
+  match cell {
+    Expr::String(s) => !s.trim().is_empty(),
+    Expr::FunctionCall { name, .. } if name == "Style" || name == "Text" => {
+      !row_item_holds_control(cell)
+    }
+    Expr::FunctionCall { name, args } if name == "Dynamic" => {
+      !args.is_empty()
+        && !expr_contains_call(&args[0], &["Control", "Graphics", "Graphics3D"])
+    }
+    _ => false,
+  }
 }
 
 /// Head of the item [`control_group_items`] puts in place of the label of an
@@ -81815,6 +81874,42 @@ mod manipulate_control_placement_tests {
         .any(|k| k.starts_with(&joined_live_caption_marker(""))),
       "no placeholder is left behind: {:?}",
       spec.row_joined_controls
+    );
+  }
+
+  /// The readout cells after a control in one row of a `Grid` (live values
+  /// with captions between them, like `a × b = c`) read as one live
+  /// caption on the control's line, the same as in a `Row`: each row's
+  /// readouts become one panel display that joins that row's line, and the
+  /// text between them is no heading row of its own.
+  #[test]
+  fn grid_row_readouts_after_control_join_its_line() {
+    let expr = crate::parse_to_expr(
+      "Manipulate[{a, b}, \
+       Grid[{\
+         {Control[{{a, 1, \"a\"}, 0, 2}], Dynamic[a], \"×\", Dynamic[2 a], \
+           \"=\", Dynamic[2 a^2]}, \
+         {Control[{{b, 1, \"b\"}, 0, 2}], \"\", Style[\"half \", 9], \
+           Dynamic[b/2]}}]]",
+    )
+    .expect("parse");
+    let spec = extract_manipulate_spec(&expr).expect("extract spec");
+    let names: Vec<&str> =
+      spec.controls.iter().map(ManipulateControl::name).collect();
+    assert_eq!(names, vec!["a", "b"]);
+    assert_eq!(
+      spec.displays,
+      vec![
+        "Row[{Dynamic[a], \"×\", Dynamic[2*a], \"=\", Dynamic[2*a^2]}]",
+        "Row[{Style[\"half \", 9], Dynamic[b/2]}]"
+      ]
+    );
+    assert_eq!(spec.panel_displays, vec![(0, 1), (1, 2)]);
+    let mut joined = spec.row_joined_controls.clone();
+    joined.sort();
+    assert_eq!(
+      joined,
+      vec![row_joined_display_key(0), row_joined_display_key(1)]
     );
   }
 
