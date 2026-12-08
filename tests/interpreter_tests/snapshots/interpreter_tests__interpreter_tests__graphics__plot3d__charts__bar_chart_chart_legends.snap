@@ -3,7 +3,7 @@ source: tests/interpreter_tests/graphics.rs
 expression: svg
 ---
 <svg width="430" height="217" viewBox="0 0 4300 2170" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">
-<rect x="0" y="0" width="3600" height="2170" opacity="1" fill="#FFFFFF" stroke="none"/>
+<rect x="0" y="0" width="4300" height="2170" opacity="1" fill="#FFFFFF" stroke="none"/>
 <rect x="207" y="177" width="1029" height="1917" opacity="1" fill="#FFD540" stroke="#000000" stroke-opacity="0.66" stroke-width="7.5"><title>88</title></rect>
 <rect x="1347" y="112" width="1029" height="1982" opacity="1" fill="#00AAF2" stroke="#000000" stroke-opacity="0.66" stroke-width="7.5"><title>91</title></rect>
 <rect x="2487" y="243" width="1030" height="1851" opacity="1" fill="#60BF00" stroke="#000000" stroke-opacity="0.66" stroke-width="7.5"><title>85</title></rect>
@@ -37,7 +37,6 @@ expression: svg
 <line x1="3518.0" y1="2095.0" x2="3585.5" y2="2095.0" stroke="#666666" stroke-width="5"/>
 <line x1="207.2" y1="2095.0" x2="207.2" y2="2155.0" stroke="#666666" stroke-width="5"/>
 <line x1="3518.0" y1="2095.0" x2="3518.0" y2="2155.0" stroke="#666666" stroke-width="5"/>
-<rect x="3600" width="700" height="2170" fill="rgb(255,255,255)"/>
 <rect x="3704.5" y="844.0" width="85.0" height="85.0" fill="rgb(255,213,64)" stroke="black" stroke-opacity="0.637" stroke-width="5.00"/>
 <text x="3841.0" y="931.5" font-family="Atkinson Hyperlegible Next, sans-serif" font-size="130" fill="#333">Alice</text>
 <rect x="3704.5" y="1030.0" width="85.0" height="85.0" fill="rgb(0,170,242)" stroke="black" stroke-opacity="0.637" stroke-width="5.00"/>

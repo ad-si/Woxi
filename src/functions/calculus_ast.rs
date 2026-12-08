@@ -19916,6 +19916,219 @@ fn mentions_non_finite(e: &Expr) -> bool {
   }
 }
 
+/// Expand `expr` about `var == 0` through `t = Sqrt[var]`: half-integer
+/// powers `var^(p/2)` become `t^p` and `var` itself `t^2`. Returns the series
+/// in `var` when `expr` contains a half power of `var` and its expansion in
+/// `t` holds only even powers (so it is an ordinary power series in `var`).
+/// The series of `BesselJ[n, c var]` or `BesselI[n, c var]` (n a
+/// nonnegative integer, c free of var) about 0 through `var^order`.
+fn bessel_linear_series(
+  expr: &Expr,
+  var_name: &str,
+  order: i128,
+) -> Result<Option<Expr>, InterpreterError> {
+  use crate::evaluator::evaluate_expr_to_expr as ev;
+  let Expr::FunctionCall { name, args } = expr else {
+    return Ok(None);
+  };
+  let sign = match name.as_str() {
+    "BesselJ" => -1,
+    "BesselI" => 1,
+    _ => return Ok(None),
+  };
+  if args.len() != 2 || order > 200 {
+    return Ok(None);
+  }
+  let Expr::Integer(nu) = args[0] else {
+    return Ok(None);
+  };
+  if nu < 0 || is_constant_wrt(&args[1], var_name) {
+    return Ok(None);
+  }
+  let var = Expr::Identifier(var_name.to_string());
+  // c = u/var must be free of var.
+  let c = ev(&times(vec![
+    args[1].clone(),
+    call("Power", vec![var.clone(), Expr::Integer(-1)]),
+  ]))?;
+  if !is_constant_wrt(&c, var_name) {
+    return Ok(None);
+  }
+  let half_c = ev(&times(vec![
+    c,
+    call("Rational", vec![Expr::Integer(1), Expr::Integer(2)]),
+  ]))?;
+  let mut coeffs = Vec::new();
+  let mut p = nu;
+  while p <= order {
+    if (p - nu) % 2 == 0 {
+      let k = (p - nu) / 2;
+      let denom = times(vec![
+        call1("Factorial", Expr::Integer(k)),
+        call1("Factorial", Expr::Integer(k + nu)),
+      ]);
+      let term = times(vec![
+        call("Power", vec![Expr::Integer(sign), Expr::Integer(k)]),
+        call("Power", vec![half_c.clone(), Expr::Integer(p)]),
+        call("Power", vec![denom, Expr::Integer(-1)]),
+      ]);
+      coeffs.push(ev(&term)?);
+    } else {
+      coeffs.push(Expr::Integer(0));
+    }
+    p += 1;
+  }
+  if coeffs.is_empty() {
+    return Ok(None);
+  }
+  let result = call(
+    "SeriesData",
+    vec![
+      var,
+      Expr::Integer(0),
+      Expr::List(coeffs.into()),
+      Expr::Integer(nu),
+      Expr::Integer(order + 1),
+      Expr::Integer(1),
+    ],
+  );
+  Ok(Some(ev(&result)?))
+}
+
+/// Series of a sum term by term, with factors free of `var` kept outside,
+/// so each term reaches the closed-form paths for its own head.
+fn series_term_by_term(
+  expr: &Expr,
+  var: &str,
+  spec: &Expr,
+) -> Result<Expr, InterpreterError> {
+  match expr {
+    Expr::FunctionCall { name, args } if name == "Plus" => {
+      let mut parts = Vec::with_capacity(args.len());
+      for a in args {
+        parts.push(series_term_by_term(a, var, spec)?);
+      }
+      crate::evaluator::evaluate_expr_to_expr(&call("Plus", parts))
+    }
+    Expr::FunctionCall { name, args } if name == "Times" => {
+      let (consts, rest): (Vec<Expr>, Vec<Expr>) =
+        args.iter().cloned().partition(|a| is_constant_wrt(a, var));
+      if consts.is_empty() || rest.is_empty() {
+        return series_ast(&[expr.clone(), spec.clone()]);
+      }
+      let rest = if rest.len() == 1 {
+        rest.into_iter().next().unwrap()
+      } else {
+        times(rest)
+      };
+      let mut factors = consts;
+      factors.push(series_term_by_term(&rest, var, spec)?);
+      crate::evaluator::evaluate_expr_to_expr(&times(factors))
+    }
+    _ => series_ast(&[expr.clone(), spec.clone()]),
+  }
+}
+
+fn series_via_square_root_substitution(
+  expr: &Expr,
+  var_name: &str,
+  order: i128,
+) -> Result<Option<Expr>, InterpreterError> {
+  let half_power = |e: &Expr| -> Option<i128> {
+    let (base, exp) = match e {
+      Expr::BinaryOp {
+        op: crate::syntax::BinaryOperator::Power,
+        left,
+        right,
+      } => (left.as_ref(), right.as_ref()),
+      Expr::FunctionCall { name, args }
+        if name == "Power" && args.len() == 2 =>
+      {
+        (&args[0], &args[1])
+      }
+      _ => return None,
+    };
+    if !matches!(base, Expr::Identifier(v) if v == var_name) {
+      return None;
+    }
+    match exp {
+      Expr::FunctionCall { name, args }
+        if name == "Rational"
+          && args.len() == 2
+          && matches!(&args[1], Expr::Integer(2)) =>
+      {
+        match &args[0] {
+          Expr::Integer(p) => Some(*p),
+          _ => None,
+        }
+      }
+      _ => None,
+    }
+  };
+  let found = std::cell::Cell::new(false);
+  let t_name = format!("Woxi`series$sqrt${var_name}");
+  let t = Expr::Identifier(t_name.clone());
+  let substituted = crate::functions::string_ast::map_expr_tree(expr, &|n| {
+    if let Some(p) = half_power(n) {
+      found.set(true);
+      return Some(call("Power", vec![t.clone(), Expr::Integer(p)]));
+    }
+    if matches!(n, Expr::Identifier(v) if v == var_name) {
+      return Some(call("Power", vec![t.clone(), Expr::Integer(2)]));
+    }
+    None
+  });
+  if !found.get() {
+    return Ok(None);
+  }
+  let substituted = crate::evaluator::evaluate_expr_to_expr(&substituted)?;
+  let spec = Expr::List(
+    vec![t.clone(), Expr::Integer(0), Expr::Integer(2 * order + 1)].into(),
+  );
+  let series = series_term_by_term(&substituted, &t_name, &spec)?;
+  let Expr::FunctionCall { name, args: sd } = &series else {
+    return Ok(None);
+  };
+  if name != "SeriesData" || sd.len() != 6 {
+    return Ok(None);
+  }
+  let (
+    Expr::List(coeffs),
+    Expr::Integer(nmin),
+    Expr::Integer(nmax),
+    Expr::Integer(1),
+  ) = (&sd[2], &sd[3], &sd[4], &sd[5])
+  else {
+    return Ok(None);
+  };
+  if nmin.rem_euclid(2) != 0 {
+    return Ok(None);
+  }
+  let mut kept = Vec::new();
+  for (i, c) in coeffs.iter().enumerate() {
+    if i % 2 == 0 {
+      if contains_var(c, &t_name) {
+        return Ok(None);
+      }
+      kept.push(c.clone());
+    } else if !matches!(c, Expr::Integer(0)) {
+      return Ok(None);
+    }
+  }
+  let result = call(
+    "SeriesData",
+    vec![
+      Expr::Identifier(var_name.to_string()),
+      Expr::Integer(0),
+      Expr::List(kept.into()),
+      Expr::Integer(nmin / 2),
+      Expr::Integer(nmax.div_euclid(2)),
+      Expr::Integer(1),
+    ],
+  );
+  Ok(Some(crate::evaluator::evaluate_expr_to_expr(&result)?))
+}
+
 fn series_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() < 2 {
     return Err(InterpreterError::EvaluationError(
@@ -20045,6 +20258,28 @@ fn series_ast_impl(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let mut inner = args.to_vec();
     inner[0] = desinced;
     return series_ast(&inner);
+  }
+
+  // BesselJ/BesselI[n, c x] of a nonnegative integer order about 0 have
+  // the explicit Maclaurin series
+  // Sum[(±1)^k (c x/2)^(2 k + n)/(k! (k + n)!), {k, 0, ∞}].
+  if order >= 0
+    && matches!(&x0, Expr::Integer(0))
+    && let Some(result) = bessel_linear_series(&args[0], &var_name, order)?
+  {
+    return Ok(result);
+  }
+
+  // A function of Sqrt[x] at x == 0 that is analytic in x itself
+  // (Cos[Sqrt[x]], BesselI[0, 2 Sqrt[x]], …): the derivatives of the
+  // half powers blow up at 0, so expand in t = Sqrt[x] instead (x = t^2)
+  // and read the series back in x when only even powers of t remain.
+  if order >= 0
+    && matches!(&x0, Expr::Integer(0))
+    && let Some(result) =
+      series_via_square_root_substitution(&args[0], &var_name, order)?
+  {
+    return Ok(result);
   }
 
   // A negative order keeps only the principal part up to x^order: expand to

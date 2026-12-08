@@ -4751,6 +4751,7 @@ fn placement_slot(placement: manipulate::ControlPlacement) -> usize {
 fn manipulate_button<'a>(
   label: &str,
   label_runs: &[woxi::functions::graphics::LabelRun],
+  label_svg: Option<&svg::Handle>,
   background: Option<(f64, f64, f64)>,
   on_press: Message,
 ) -> Element<'a, Message> {
@@ -4768,7 +4769,16 @@ fn manipulate_button<'a>(
       }
     })
     .collect();
-  let btn_label: Element<Message> = if spans.is_empty() {
+  let btn_label: Element<Message> = if let Some(handle) = label_svg {
+    // A picture caption (`Button[Graphics[…], …]`) is drawn on the face
+    // at the size its `ImageSize` states (scaled down to fit a control
+    // row), like the picture of a radio-bar choice.
+    let (width, height) = radio_choice_icon_size(handle);
+    svg::Svg::new(handle.clone())
+      .width(iced::Length::Fixed(width))
+      .height(iced::Length::Fixed(height))
+      .into()
+  } else if spans.is_empty() {
     text(label.to_string())
       .size(11)
       .font(Font::MONOSPACE)
@@ -5955,6 +5965,7 @@ fn render_manipulate_widget<'a>(
             label,
             label_runs,
             background,
+            label_svg,
             ..
           } = &visible_controls[idx]
           {
@@ -5962,6 +5973,7 @@ fn render_manipulate_widget<'a>(
             btn_row = btn_row.push(manipulate_button(
               label,
               label_runs,
+              label_svg.as_ref(),
               *background,
               if on {
                 Message::ManipulateButtonPressed(cell_idx, idx)
@@ -11742,6 +11754,35 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
       panic!("a colored button has a solid face");
     };
     assert!(hover.g > 0.0 && pressed.r < 1.0, "{hover:?} {pressed:?}");
+  }
+
+  /// A `Button[Graphics[…], action]` control draws its picture caption: the
+  /// Studio state carries an SVG handle sized from the picture's
+  /// `ImageSize`, while a text caption keeps no picture.
+  #[test]
+  fn manipulate_button_picture_caption_is_drawn() {
+    let code = "Manipulate[n, \
+      Button[Graphics[{Arrowheads[Small], \
+        Arrow[Table[{Cos[t], Sin[t]}, {t, 0, 3, 0.5}]]}, \
+        ImageSize -> {20, 20}], n = n + 1], \
+      Button[\"0\", n = 0], \
+      {{n, 1}, 1, 9, 1}]";
+    let state = instantiate_stored_manipulate(code, "")
+      .expect("the picture-button Manipulate must build a widget");
+    let icons: Vec<Option<svg::Handle>> = state
+      .controls
+      .iter()
+      .filter_map(|c| match c {
+        manipulate::ControlState::Button { label_svg, .. } => {
+          Some(label_svg.clone())
+        }
+        _ => None,
+      })
+      .collect();
+    assert_eq!(icons.len(), 2);
+    let icon = icons[0].as_ref().expect("the arrow caption is a picture");
+    assert_eq!(radio_choice_icon_size(icon), (20.0, 20.0));
+    assert!(icons[1].is_none(), "a text caption stays text");
   }
 
   #[test]
@@ -35498,9 +35539,12 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`count$$ = 3, $CellContext`offset$$ 
       }
     }
 
-    // `controls[[2]]` must still resolve to `v2`'s own current value (4),
-    // not fail with `Part::partw` on a collapsed `{}`.
-    assert_eq!(state.text_output.as_deref(), Some("4"));
+    // `controls[[2]]` must still resolve to `v2`'s own menu, showing its
+    // current value (4), not fail with `Part::partw` on a collapsed `{}`.
+    assert_eq!(state.text_output, None);
+    let svg = state.current_svg().expect("the menu draws as a plate");
+    assert!(svg.contains(">4</text>"), "{svg}");
+    assert!(!svg.contains("PopupMenu"), "{svg}");
   }
 
   /// As part of a scheduled QA routine, Woxi Studio was tested against a

@@ -2601,6 +2601,11 @@ fn sum_ast_unevaluated_body(args: &[Expr]) -> Result<Expr, InterpreterError> {
         if step == 1 {
           return sum_ast(&[body.clone(), iter(min, inf)]);
         }
+        if let Some(result) =
+          try_stepped_power_series(body, &var_name, min, step)?
+        {
+          return Ok(result);
+        }
         let scaled =
           times2(Expr::Integer(step), Expr::Identifier(var_name.clone()));
         // First as i = r + s j with r = min mod s, so a step that divides
@@ -2639,13 +2644,19 @@ fn sum_ast_unevaluated_body(args: &[Expr]) -> Result<Expr, InterpreterError> {
         && let Expr::Identifier(s) = &items[2]
         && s == "Infinity"
       {
-        let min_val = expr_to_i128(&items[1]).unwrap_or(1);
-        if let Some(result) = try_infinite_sum(body, &var_name, min_val)? {
+        // The closed forms below are for an integer lower bound; a symbolic
+        // or infinite one (a bilateral sum from -Infinity) is not the sum
+        // from 1.
+        let min_int = expr_to_i128(&items[1]);
+        if let Some(min_val) = min_int
+          && let Some(result) = try_infinite_sum(body, &var_name, min_val)?
+        {
           return Ok(result);
         }
         // The held body may use user-defined functions of the index, e.g.
         // c[2, n] with c[2, n_] := 1/n!; retry on its evaluated form.
-        if let Ok(evaluated) = crate::evaluator::evaluate_expr_to_expr(body)
+        if let Some(min_val) = min_int
+          && let Ok(evaluated) = crate::evaluator::evaluate_expr_to_expr(body)
           && crate::syntax::expr_to_string(&evaluated)
             != crate::syntax::expr_to_string(body)
           && let Some(result) =
@@ -3672,6 +3683,109 @@ fn is_leibniz_body(body: &Expr, var_name: &str) -> bool {
 /// Match a geometric-series body `c * base^var` where `base` is free of `var`
 /// and symbolic (not a plain number), and `var` appears only as the exponent.
 /// Returns `(coefficient, base)`.
+/// Split an exponent `k + rest` into the summand-free part `k` (None when
+/// there is none) and the remaining `rest`, which carries the variable.
+/// Power series summed over an arithmetic progression of indices,
+/// {var, min, Infinity, step}, for the forms whose sections have their own
+/// closed forms:
+///   Sum[c b^n/n, {n, 1, Infinity, 2}]        = c ArcTanh[b]
+///   Sum[c n b^n, {n, m, Infinity, s}]        = c b^m (m + (s - m) b^s)/(-1 + b^s)^2
+///   Sum[c b^n/n!^2, {n, m, Infinity, 2}]     = (F(b) ± F(-b))/2 minus the
+///                                              terms before m, with F the
+///                                              Bessel series.
+fn try_stepped_power_series(
+  body: &Expr,
+  var_name: &str,
+  min: i128,
+  step: i128,
+) -> Result<Option<Expr>, InterpreterError> {
+  use crate::evaluator::evaluate_expr_to_expr as ev;
+  let evaluated = ev(body)?;
+  if step == 2
+    && min == 1
+    && let Some((coeff, base)) = match_log_geometric(&evaluated, var_name)
+  {
+    return Ok(Some(ev(&times(vec![coeff, call1("ArcTanh", base)]))?));
+  }
+  if min >= 0
+    && let Some((1, ratio)) = match_arith_geometric(&evaluated, var_name)
+    && crate::functions::math_ast::try_eval_to_f64(&ratio).is_none()
+  {
+    let q = pow2(ratio.clone(), Expr::Integer(step));
+    let numer = ev(&times(vec![
+      pow2(ratio, Expr::Integer(min)),
+      ev(&plus(vec![
+        Expr::Integer(min),
+        times(vec![Expr::Integer(step - min), q.clone()]),
+      ]))?,
+    ]))?;
+    let denom = ev(&pow2(plus2(Expr::Integer(-1), q), Expr::Integer(2)))?;
+    return Ok(Some(ev(&times(vec![
+      numer,
+      pow2(denom, Expr::Integer(-1)),
+    ]))?));
+  }
+  if let Some(result) =
+    try_geometric_partial_fraction_sum(&evaluated, var_name, min, step)?
+  {
+    return Ok(Some(result));
+  }
+  if step == 2
+    && min >= 0
+    && let Some((coeff, base)) = match_bessel_series(&evaluated, var_name)?
+  {
+    let f_plus = bessel_square_factorial_series(&base)?;
+    let neg = ev(&times(vec![Expr::Integer(-1), base.clone()]))?;
+    let f_minus = bessel_square_factorial_series(&neg)?;
+    let sign = if min % 2 == 0 { 1 } else { -1 };
+    let mut terms = vec![div2(
+      plus2(f_plus, times(vec![Expr::Integer(sign), f_minus])),
+      Expr::Integer(2),
+    )];
+    // Drop the section's terms below `min`.
+    let mut n = min % 2;
+    while n < min {
+      let fact = ev(&call1("Factorial", Expr::Integer(n)))?;
+      terms.push(times(vec![
+        Expr::Integer(-1),
+        div2(
+          pow2(base.clone(), Expr::Integer(n)),
+          pow2(fact, Expr::Integer(2)),
+        ),
+      ]));
+      n += 2;
+    }
+    return Ok(Some(ev(&times(vec![coeff, plus(terms)]))?));
+  }
+  Ok(None)
+}
+
+fn split_exponent_offset(exp: &Expr, var_name: &str) -> (Option<Expr>, Expr) {
+  use crate::functions::calculus_ast::is_constant_wrt;
+  if let Expr::FunctionCall { name, args } = exp
+    && name == "Plus"
+  {
+    let (consts, rest): (Vec<Expr>, Vec<Expr>) = args
+      .iter()
+      .cloned()
+      .partition(|a| is_constant_wrt(a, var_name));
+    if !consts.is_empty() && !rest.is_empty() {
+      let k = if consts.len() == 1 {
+        consts.into_iter().next().unwrap()
+      } else {
+        plus(consts)
+      };
+      let rest = if rest.len() == 1 {
+        rest.into_iter().next().unwrap()
+      } else {
+        plus(rest)
+      };
+      return (Some(k), rest);
+    }
+  }
+  (None, exp.clone())
+}
+
 fn match_geometric_base(body: &Expr, var_name: &str) -> Option<(Expr, Expr)> {
   // Flatten the multiplicative factors of `body`. A `Divide` contributes its
   // denominator as a reciprocal factor `denominator^(-1)`.
@@ -3747,7 +3861,7 @@ fn match_geometric_base(body: &Expr, var_name: &str) -> Option<(Expr, Expr)> {
   // Returns the effective geometric base of `f` if `f == base^(c*var)` with
   // `base` free of `var`: the base is `base^c`, evaluated so that e.g.
   // `2^(2 var)` reduces to base `4` (which the numeric path then handles).
-  let power_base = |f: &Expr| -> Option<Expr> {
+  let power_base = |f: &Expr| -> Option<(Expr, Option<Expr>)> {
     let (base, exp) = match f {
       Expr::BinaryOp {
         op: BinaryOperator::Power,
@@ -3766,9 +3880,12 @@ fn match_geometric_base(body: &Expr, var_name: &str) -> Option<(Expr, Expr)> {
     // (the summation variable stays free) collapses `0 - var` to `-var`, i.e.
     // `Times[-1, var]`, so `2^(-n)` is recognized like `(1/2)^n`.
     let exp = crate::evaluator::evaluate_expr_to_expr(&exp).unwrap_or(exp);
+    // An affine exponent `k + c var` (k free of var) splits off the constant
+    // factor `base^k`: x^(1 + 2 var) is x (x^2)^var.
+    let (offset, exp) = split_exponent_offset(&exp, var_name);
     let coeff = linear_var_coeff(&exp, var_name)?;
     if matches!(&coeff, Expr::Integer(1)) {
-      return Some(base);
+      return Some((base, offset));
     }
     // Only an integer exponent coefficient (e.g. the 2 in x^(2 var)) keeps the
     // closed form matching wolframscript; a symbolic coefficient like the k in
@@ -3778,7 +3895,10 @@ fn match_geometric_base(body: &Expr, var_name: &str) -> Option<(Expr, Expr)> {
       return None;
     }
     let eff = pow2(base, coeff);
-    Some(crate::evaluator::evaluate_expr_to_expr(&eff).unwrap_or(eff))
+    Some((
+      crate::evaluator::evaluate_expr_to_expr(&eff).unwrap_or(eff),
+      offset,
+    ))
   };
   let mut factors = Vec::new();
   collect(body, &mut factors);
@@ -3786,10 +3906,26 @@ fn match_geometric_base(body: &Expr, var_name: &str) -> Option<(Expr, Expr)> {
   let mut base: Option<Expr> = None;
   let mut coeff_factors: Vec<Expr> = Vec::new();
   for f in &factors {
-    if base.is_none()
-      && let Some(b) = power_base(f)
-    {
-      base = Some(b);
+    // Several geometric factors combine into one ratio: 2^n x^n has the
+    // ratio 2 x.
+    if let Some((b, offset)) = power_base(f) {
+      if let Some(k) = offset {
+        let pref = match f {
+          Expr::BinaryOp { left, .. } => left.as_ref().clone(),
+          Expr::FunctionCall { args, .. } => args[0].clone(),
+          _ => unreachable!(),
+        };
+        let pref = pow2(pref, k);
+        coeff_factors
+          .push(crate::evaluator::evaluate_expr_to_expr(&pref).unwrap_or(pref));
+      }
+      base = Some(match base.take() {
+        None => b,
+        Some(prev) => {
+          let prod = times(vec![prev, b]);
+          crate::evaluator::evaluate_expr_to_expr(&prod).unwrap_or(prod)
+        }
+      });
       continue;
     }
     // Every other factor must be free of the summation variable.
@@ -5076,6 +5212,30 @@ fn try_infinite_sum(
   }
 
   // For min < 1, compute initial terms and delegate to min=1 case:
+  // Bessel series Sum[c base^var/var!^2, {var, m, Infinity}] for m = 0 and
+  // (with c == 1) m = 1, the latter as -1 + the m = 0 value.
+  if (min == 0 || min == 1)
+    && let Some((coeff, base)) = match_bessel_series(body, var_name)?
+    && (min == 0 || matches!(coeff, Expr::Integer(1)))
+  {
+    let series = bessel_square_factorial_series(&base)?;
+    let result = if min == 0 {
+      times(vec![coeff, series])
+    } else {
+      plus(vec![Expr::Integer(-1), series])
+    };
+    return Ok(Some(crate::evaluator::evaluate_expr_to_expr(&result)?));
+  }
+
+  // A symbolic geometric term times a rational function of the index with
+  // simple poles at integer shifts, e.g. Sum[x^n/(n (n + 1)), {n, 1, Inf}]:
+  // each partial fraction is a shifted Mercator series.
+  if let Some(result) =
+    try_geometric_partial_fraction_sum(body, var_name, min, 1)?
+  {
+    return Ok(Some(result));
+  }
+
   // Sum[f(n), {n, min, Infinity}] = f(min) + f(min+1) + ... + f(0) + Sum[f(n), {n, 1, Infinity}]
   if min < 1 {
     if let Some(tail_sum) = try_infinite_sum(body, var_name, 1)? {
@@ -5179,6 +5339,223 @@ fn try_infinite_sum(
   }
 
   Ok(None)
+}
+
+/// Match `c base^var / var!^2` (c and base free of `var`), returning
+/// `(c, base)`.
+fn match_bessel_series(
+  body: &Expr,
+  var_name: &str,
+) -> Result<Option<(Expr, Expr)>, InterpreterError> {
+  let has_factorial = |e: &Expr| {
+    crate::syntax::expr_to_string(e).contains('!')
+      || crate::syntax::expr_to_string(e).contains("Factorial")
+  };
+  if !has_factorial(body) {
+    return Ok(None);
+  }
+  let fact = call1("Factorial", Expr::Identifier(var_name.to_string()));
+  let scaled = crate::evaluator::evaluate_expr_to_expr(&times(vec![
+    body.clone(),
+    pow2(fact, Expr::Integer(2)),
+  ]))?;
+  if has_factorial(&scaled) {
+    return Ok(None);
+  }
+  Ok(match_geometric_base(&scaled, var_name))
+}
+
+/// The closed form of Sum[base^n/n!^2, {n, 0, Infinity}]: with base = k r
+/// for a numeric factor k, BesselI[0, 2 Sqrt[k] Sqrt[r]], or
+/// BesselJ[0, 2 Sqrt[-k] Sqrt[r]] when k points into the left half-plane
+/// (Sum[(-x)^n/n!^2, …] is BesselJ[0, 2 Sqrt[x]]).
+fn bessel_square_factorial_series(
+  base: &Expr,
+) -> Result<Expr, InterpreterError> {
+  let base = crate::evaluator::evaluate_expr_to_expr(base)?;
+  let is_number = |e: &Expr| {
+    matches!(
+      crate::evaluator::evaluate_expr_to_expr(&call1("NumericQ", e.clone())),
+      Ok(Expr::Identifier(ref t)) if t == "True"
+    )
+  };
+  let (k, rest) = match &base {
+    e if is_number(e) => (e.clone(), None),
+    Expr::FunctionCall { name, args } if name == "Times" => {
+      let (nums, syms): (Vec<Expr>, Vec<Expr>) =
+        args.iter().cloned().partition(|a| is_number(a));
+      let k = crate::evaluator::evaluate_expr_to_expr(&times(nums))?;
+      let rest = if syms.len() == 1 {
+        syms.into_iter().next().unwrap()
+      } else {
+        times(syms)
+      };
+      (k, Some(rest))
+    }
+    other => (Expr::Integer(1), Some(other.clone())),
+  };
+  let part = |head: &str| -> Result<f64, InterpreterError> {
+    let v = crate::evaluator::evaluate_expr_to_expr(&call1(head, k.clone()))?;
+    Ok(crate::functions::math_ast::try_eval_to_f64(&v).unwrap_or(0.0))
+  };
+  let (re, im) = (part("Re")?, part("Im")?);
+  let left = re < 0.0 || (re == 0.0 && im < 0.0);
+  let (head, k) = if left {
+    (
+      "BesselJ",
+      crate::evaluator::evaluate_expr_to_expr(&times(vec![
+        Expr::Integer(-1),
+        k,
+      ]))?,
+    )
+  } else {
+    ("BesselI", k)
+  };
+  let mut arg = vec![Expr::Integer(2), call1("Sqrt", k)];
+  if let Some(r) = rest {
+    arg.push(call1("Sqrt", r));
+  }
+  let arg = crate::evaluator::evaluate_expr_to_expr(&times(arg))?;
+  Ok(call(head, vec![Expr::Integer(0), arg]))
+}
+
+/// Sum[c b^var R[var], {var, min, Infinity, step}] (step 1 or 2) for a
+/// symbolic ratio `b` and a rational `R` whose partial fractions are all
+/// `A/(var + a)` with integer `a` and `min + a >= 1`. Each fraction is
+/// b^(-a) times a tail of a logarithmic series in m = var + a: over all m
+/// it is -Log[1 - b]; over the odd m ArcTanh[b], over the even m
+/// -Log[1 - b^2]/2. The total is brought over a common denominator, as
+/// wolframscript renders it:
+///   Sum[x^n/(n (n + 1)), {n, 1, Infinity}] = (x + Log[1 - x] - x Log[1 - x])/x
+fn try_geometric_partial_fraction_sum(
+  body: &Expr,
+  var_name: &str,
+  min: i128,
+  step: i128,
+) -> Result<Option<Expr>, InterpreterError> {
+  use crate::evaluator::evaluate_expr_to_expr as ev;
+  use crate::functions::calculus_ast::is_constant_wrt;
+  if !(step == 1 || step == 2) {
+    return Ok(None);
+  }
+  let var = Expr::Identifier(var_name.to_string());
+  let body = ev(body)?;
+  let factors: Vec<Expr> = match &body {
+    Expr::FunctionCall { name, args } if name == "Times" => args.to_vec(),
+    other => vec![other.clone()],
+  };
+  let power_parts = |e: &Expr| -> Option<(Expr, Expr)> {
+    match e {
+      Expr::BinaryOp {
+        op: BinaryOperator::Power,
+        left,
+        right,
+      } => Some((left.as_ref().clone(), right.as_ref().clone())),
+      Expr::FunctionCall { name, args }
+        if name == "Power" && args.len() == 2 =>
+      {
+        Some((args[0].clone(), args[1].clone()))
+      }
+      _ => None,
+    }
+  };
+  let mut base: Option<Expr> = None;
+  let mut coeff = Vec::new();
+  let mut rational = Vec::new();
+  for f in factors {
+    if is_constant_wrt(&f, var_name) {
+      coeff.push(f);
+      continue;
+    }
+    if base.is_none()
+      && let Some((b, e)) = power_parts(&f)
+      && matches!(&e, Expr::Identifier(v) if v == var_name)
+      && is_constant_wrt(&b, var_name)
+    {
+      base = Some(b);
+      continue;
+    }
+    rational.push(f);
+  }
+  let Some(base) = base else {
+    return Ok(None);
+  };
+  if rational.is_empty()
+    || crate::functions::math_ast::try_eval_to_f64(&base).is_some()
+  {
+    return Ok(None);
+  }
+  let r = times(rational);
+  for part in ["Numerator", "Denominator"] {
+    let side = ev(&call1(part, r.clone()))?;
+    let poly = ev(&call("PolynomialQ", vec![side, var.clone()]))?;
+    if !matches!(&poly, Expr::Identifier(t) if t == "True") {
+      return Ok(None);
+    }
+  }
+  let apart = ev(&call("Apart", vec![r, var.clone()]))?;
+  let terms: Vec<Expr> = match &apart {
+    Expr::FunctionCall { name, args } if name == "Plus" => args.to_vec(),
+    other => vec![other.clone()],
+  };
+  let neg = |e: Expr| times(vec![Expr::Integer(-1), e]);
+  // Sum of b^m/m over m >= 1 (step 1), or over the odd (m >= 1) or even
+  // (m >= 2) m (step 2), with the first index of that range.
+  let full_series = |parity_odd: bool| -> (Expr, i128) {
+    if step == 1 {
+      let l = call1("Log", plus2(Expr::Integer(1), neg(base.clone())));
+      (neg(l), 1)
+    } else if parity_odd {
+      (call1("ArcTanh", base.clone()), 1)
+    } else {
+      let b2 = pow2(base.clone(), Expr::Integer(2));
+      let l = call1("Log", plus2(Expr::Integer(1), neg(b2)));
+      (div2(neg(l), Expr::Integer(2)), 2)
+    }
+  };
+  let mut pieces = Vec::new();
+  for t in terms {
+    let num = ev(&call1("Numerator", t.clone()))?;
+    let den = ev(&call1("Denominator", t.clone()))?;
+    if !is_constant_wrt(&num, var_name) {
+      return Ok(None);
+    }
+    let degree = ev(&call("Exponent", vec![den.clone(), var.clone()]))?;
+    if !matches!(degree, Expr::Integer(1)) {
+      return Ok(None);
+    }
+    let lead = ev(&call("Coefficient", vec![den.clone(), var.clone()]))?;
+    if !is_constant_wrt(&lead, var_name) {
+      return Ok(None);
+    }
+    let shift = ev(&plus2(div2(den, lead.clone()), neg(var.clone())))?;
+    let Some(a) = expr_to_i128(&shift) else {
+      return Ok(None);
+    };
+    let first = min + a;
+    if first < 1 {
+      return Ok(None);
+    }
+    let (series, start) = full_series(first.rem_euclid(2) == 1);
+    // Drop the terms of the series before `first`.
+    let mut tail = vec![series];
+    let mut m = start;
+    while m < first {
+      tail.push(neg(div2(
+        pow2(base.clone(), Expr::Integer(m)),
+        Expr::Integer(m),
+      )));
+      m += step;
+    }
+    pieces.push(times(vec![
+      div2(num, lead),
+      pow2(base.clone(), Expr::Integer(-a)),
+      plus(tail),
+    ]));
+  }
+  coeff.push(plus(pieces));
+  let total = ev(&times(coeff))?;
+  Ok(Some(ev(&call1("Together", total))?))
 }
 
 /// Match the pattern `1/var^s` in the body expression.

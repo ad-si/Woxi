@@ -646,6 +646,17 @@ fn marker_in_view(x: f64, y: f64, xr: (f64, f64), yr: (f64, f64)) -> bool {
   x.is_finite() && y.is_finite() && near(x, xr) && near(y, yr)
 }
 
+/// Whether the point `(x, y)` lies in the shown range, up to the
+/// floating-point noise of a point computed on its edge.
+fn point_in_range(x: f64, y: f64, xr: (f64, f64), yr: (f64, f64)) -> bool {
+  let within = |v: f64, (lo, hi): (f64, f64)| {
+    let (lo, hi) = (lo.min(hi), lo.max(hi));
+    let pad = (hi - lo) * 1e-9;
+    v >= lo - pad && v <= hi + pad
+  };
+  within(x, xr) && within(y, yr)
+}
+
 thread_local! {
   /// Plot bodies compiled for numeric sampling, keyed by the body's address
   /// (checked structurally, as the address may be reused), the variables,
@@ -2821,7 +2832,12 @@ fn label_markup_lines(label: &str) -> Vec<String> {
         RESOLUTION_SCALE as f64,
       )
     } else {
-      crate::functions::graphics::traditional_box_string_to_svg(label)
+      // The `FontSize` a `StyleBox` in the string's box code sets is in
+      // points too, like a `Style[…, size]` label's.
+      crate::functions::chart::scale_markup_lengths(
+        &crate::functions::graphics::traditional_box_string_to_svg(label),
+        RESOLUTION_SCALE as f64,
+      )
     };
   if markup.contains('\n') {
     crate::functions::graphics::split_markup_lines(&markup)
@@ -8562,9 +8578,12 @@ fn generate_svg_with_options(
           }
         }
 
-        // The mesh points the plots merged by `Show` drew themselves.
+        // The mesh points the plots merged by `Show` drew themselves. They
+        // are `Point`s of their own graphic, which the shown range clips
+        // away when they lie outside it (rather than pinning them to its
+        // edge).
         pending_mesh_dots.extend(opts.mesh_marks.iter().filter(|m| {
-          marker_in_view(m.pos.0, m.pos.1, (x_min, x_max), (y_min, y_max))
+          point_in_range(m.pos.0, m.pos.1, (x_min, x_max), (y_min, y_max))
         }));
         record_mesh_marks(&pending_mesh_dots);
         // The mesh points of every curve lie over all the curves, as in
@@ -13038,7 +13057,7 @@ pub(crate) fn generate_bar_svg(
         "<text x=\"{cx:.1}\" y=\"{base_y:.1}\" text-anchor=\"middle\" \
          font-family=\"sans-serif\" font-size=\"{x_axes_font:.0}\" \
          fill=\"{label_fill}\">{}</text>\n",
-        crate::functions::graphics::box_string_to_svg(x_label)
+        crate::functions::graphics::box_string_to_svg_scaled(x_label, sf)
       ));
     }
     if let Some(y_label) = frame_label_y {
@@ -13055,7 +13074,7 @@ pub(crate) fn generate_bar_svg(
         "<text x=\"{lx:.1}\" y=\"{cy:.1}\" text-anchor=\"middle\" \
          font-family=\"sans-serif\" font-size=\"{y_axes_font:.0}\" \
          fill=\"{label_fill}\" transform=\"rotate(-90,{lx:.1},{cy:.1})\">{}</text>\n",
-        crate::functions::graphics::box_string_to_svg(y_label)
+        crate::functions::graphics::box_string_to_svg_scaled(y_label, sf)
       ));
     }
 
@@ -13290,16 +13309,32 @@ pub(crate) fn chart_legend_entry_svg(
   )
 }
 
+/// How the bars of a horizontal `BarChart` are laid out and labeled: its
+/// `ChartLayout` and `BarSpacing`, where `Placed` puts the `ChartLabels`,
+/// and whether a flat label list names the bars of each group rather than
+/// the groups.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct HorizontalBarLayout {
+  pub layout: BarLayout,
+  pub spacing: BarSpacing,
+  pub label_position: crate::functions::chart::LabelPosition,
+  pub labels_per_bar: bool,
+}
+
 /// Generate SVG for a horizontal BarChart (`BarOrigin -> Left`).
 ///
 /// Categories run down the left edge (first input at the bottom, matching
 /// wolframscript), bars grow rightward from zero, and the value axis with its
-/// ticks sits along the bottom. `bar_labels` (from `LabelingFunction`) are
-/// drawn just past each bar's end. Unlike the vertical renderer this builds
-/// the SVG directly rather than via plotters, since the axes are swapped.
+/// ticks sits along the bottom. The bars are placed by the same
+/// [`bar_rects`] layout as a vertical chart's (so `ChartLayout ->
+/// "Stacked"`/`"Percentile"`/… pile them the same way), turned on their
+/// side. `bar_labels` (from `LabelingFunction`) are drawn just past each
+/// bar's end. Unlike the vertical renderer this builds the SVG directly
+/// rather than via plotters, since the axes are swapped.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn generate_horizontal_bar_svg(
   groups: &[Vec<f64>],
+  bar_layout: HorizontalBarLayout,
   svg_width: u32,
   svg_height: u32,
   full_width: bool,
@@ -13325,15 +13360,18 @@ pub(crate) fn generate_horizontal_bar_svg(
     .unwrap_or(1)
     .max(1);
 
-  // Value axis (horizontal): anchored at 0 with 10% headroom unless an
+  let layout = bar_layout.layout;
+  let rects = bar_rects(groups, layout, bar_layout.spacing);
+
+  // Value axis (horizontal): anchored at 0 with 10% headroom past the
+  // drawn bars (a stack's total, a percentile stack's 100) unless an
   // explicit PlotRange overrides it.
   let (x_min, x_max) = if let Some((a, b)) = plot_range_x {
     (a, b)
   } else {
-    let m = groups
+    let m = rects
       .iter()
-      .flat_map(|g| g.iter())
-      .copied()
+      .flat_map(|r| [r.y0, r.y1])
       .fold(f64::NEG_INFINITY, f64::max)
       .max(0.0)
       * 1.1;
@@ -13483,47 +13521,59 @@ pub(crate) fn generate_horizontal_bar_svg(
     "#000000"
   };
   let band_h = plot_h / n.max(1) as f64;
-  // WL leaves 0.098 of each band free (bars from 0.549 to 1.451).
-  let gap_frac = 2.0 * (0.548_798_252_002_913_3 - 0.5);
-  for (gi, group) in groups.iter().enumerate() {
-    let band_bottom = axis_bottom - gi as f64 * band_h;
-    let band_top = band_bottom - band_h;
-    let inner_top = band_top + band_h * gap_frac / 2.0;
-    let inner_h = band_h * (1.0 - gap_frac);
-    let sub_h = inner_h / k as f64;
-    for (bi, &val) in group.iter().enumerate() {
-      let (r, g, b) = if !chart_style.is_empty() {
-        let idx = if k > 1 { bi } else { gi };
-        let c = &chart_style[idx % chart_style.len()];
-        (
-          (c.r.clamp(0.0, 1.0) * 255.0).round() as u8,
-          (c.g.clamp(0.0, 1.0) * 255.0).round() as u8,
-          (c.b.clamp(0.0, 1.0) * 255.0).round() as u8,
-        )
-      } else if k > 1 {
-        crate::functions::chart::CHART_COLORS
-          [bi % crate::functions::chart::CHART_COLORS.len()]
-      } else if !chart_legends.is_empty() {
-        crate::functions::chart::CHART_COLORS
-          [gi % crate::functions::chart::CHART_COLORS.len()]
-      } else {
-        crate::functions::chart::CHART_COLORS[0]
-      };
-      let y0 = inner_top + bi as f64 * sub_h;
-      let x_end = map_x(val);
-      let (rx, rwid) = if x_end >= bar_base {
-        (bar_base, x_end - bar_base)
-      } else {
-        (x_end, bar_base - x_end)
-      };
-      let tooltip = crate::functions::chart::format_chart_value(val);
-      svg.push_str(&format!(
+  // A bar's extent along the category axis, from the layout's coordinate
+  // (group `g` spans `g..g + 1`, its first bar first): the groups run up
+  // from the bottom, the bars of a group down from its top.
+  let bar_top_bottom = |rect: &BarRect| -> (f64, f64) {
+    let g = rect.group as f64;
+    let band_top = axis_bottom - (g + 1.0) * band_h;
+    (
+      band_top + (rect.x0 - g) * band_h,
+      band_top + (rect.x1 - g) * band_h,
+    )
+  };
+  for rect in &rects {
+    let (gi, bi) = (rect.group, rect.index);
+    let (r, g, b) = if !chart_style.is_empty() {
+      let idx = if k > 1 { bi } else { gi };
+      let c = &chart_style[idx % chart_style.len()];
+      (
+        (c.r.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (c.g.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (c.b.clamp(0.0, 1.0) * 255.0).round() as u8,
+      )
+    } else if k > 1 {
+      crate::functions::chart::CHART_COLORS
+        [bi % crate::functions::chart::CHART_COLORS.len()]
+    } else if !chart_legends.is_empty() {
+      crate::functions::chart::CHART_COLORS
+        [gi % crate::functions::chart::CHART_COLORS.len()]
+    } else {
+      crate::functions::chart::CHART_COLORS[0]
+    };
+    let (y0, y1) = bar_top_bottom(rect);
+    let sub_h = y1 - y0;
+    // A bar on the axis starts at the axis' base (the left edge of a
+    // range that starts past 0); a stacked one where the last ended.
+    let x_start = if rect.y0 == 0.0 {
+      bar_base
+    } else {
+      map_x(rect.y0)
+    };
+    let x_end = map_x(rect.y1);
+    let (rx, rwid) = if x_end >= x_start {
+      (x_start, x_end - x_start)
+    } else {
+      (x_end, x_start - x_end)
+    };
+    let val = groups[gi][bi];
+    let tooltip = crate::functions::chart::format_chart_value(val);
+    svg.push_str(&format!(
         "<rect x=\"{rx:.2}\" y=\"{y0:.2}\" width=\"{rwid:.2}\" height=\"{sub_h:.2}\" \
          fill=\"rgb({r},{g},{b})\" stroke=\"{edge}\" stroke-opacity=\"0.66\" \
          stroke-width=\"{:.2}\"><title>{tooltip}</title></rect>\n",
         0.75 * sf
       ));
-    }
   }
 
   // Axis lines: left (categories) and bottom (values), hairlines like a
@@ -13564,8 +13614,61 @@ pub(crate) fn generate_horizontal_bar_svg(
     }
   }
 
+  // Labels placed `Above` or at the `Center` of the bars: over (or in) each
+  // bar for a label per bar, else over (or in) each group's bars.
+  let placed_on_bars = !matches!(
+    bar_layout.label_position,
+    crate::functions::chart::LabelPosition::Below
+  );
+  if has_chart_labels && placed_on_bars {
+    let per_bar = bar_layout.labels_per_bar && k > 1;
+    let anchors: Vec<(usize, f64, f64, f64)> = if per_bar {
+      rects
+        .iter()
+        .map(|r| {
+          let (top, bottom) = bar_top_bottom(r);
+          (
+            r.index,
+            f64::midpoint(map_x(r.y0), map_x(r.y1)),
+            top,
+            bottom,
+          )
+        })
+        .collect()
+    } else {
+      (0..n)
+        .filter_map(|gi| {
+          let of_group = || rects.iter().filter(|r| r.group == gi);
+          let lo = of_group().map(|r| r.y0.min(r.y1)).reduce(f64::min)?;
+          let hi = of_group().map(|r| r.y0.max(r.y1)).reduce(f64::max)?;
+          let top = of_group().map(|r| bar_top_bottom(r).0).reduce(f64::min)?;
+          let bottom =
+            of_group().map(|r| bar_top_bottom(r).1).reduce(f64::max)?;
+          Some((gi, f64::midpoint(map_x(lo), map_x(hi)), top, bottom))
+        })
+        .collect()
+    };
+    for (i, cx, top, bottom) in anchors {
+      let Some(label) = chart_labels.get(i).filter(|l| !l.text.is_empty())
+      else {
+        continue;
+      };
+      let y = match bar_layout.label_position {
+        crate::functions::chart::LabelPosition::Center => {
+          f64::midpoint(top, bottom) + font_size * 0.35
+        }
+        _ => top - 4.0 * sf,
+      };
+      svg.push_str(&format!(
+        "<text x=\"{cx:.2}\" y=\"{y:.2}\" text-anchor=\"middle\" \
+         font-family=\"sans-serif\" font-size=\"{font_size:.0}\" fill=\"{label_fill}\"{label_weight}>{}</text>\n",
+        crate::functions::graphics::box_string_to_svg(&label.text)
+      ));
+    }
+  }
+
   // Category labels: right-aligned just left of each band.
-  if has_chart_labels {
+  if has_chart_labels && !placed_on_bars {
     for (i, label) in chart_labels.iter().enumerate().take(n) {
       if label.text.is_empty() {
         continue;
@@ -13583,28 +13686,19 @@ pub(crate) fn generate_horizontal_bar_svg(
 
   // Value labels (LabelingFunction) just past each bar end.
   if has_value_labels {
-    let mut flat = 0usize;
-    for (gi, group) in groups.iter().enumerate() {
-      let band_bottom = axis_bottom - gi as f64 * band_h;
-      let band_top = band_bottom - band_h;
-      let inner_top = band_top + band_h * gap_frac / 2.0;
-      let inner_h = band_h * (1.0 - gap_frac);
-      let sub_h = inner_h / k as f64;
-      for (bi, &val) in group.iter().enumerate() {
-        let text = bar_labels.get(flat).cloned().unwrap_or_default();
-        flat += 1;
-        if text.is_empty() {
-          continue;
-        }
-        let y0 = inner_top + bi as f64 * sub_h;
-        let lx = map_x(val).max(bar_base) + 6.0 * sf;
-        svg.push_str(&format!(
-          "<text x=\"{lx:.2}\" y=\"{:.2}\" text-anchor=\"start\" \
-           font-family=\"sans-serif\" font-size=\"{font_size:.0}\" fill=\"{label_fill}\"{label_weight}>{}</text>\n",
-          y0 + sub_h / 2.0 + font_size * 0.35,
-          crate::functions::graphics::box_string_to_svg(&text)
-        ));
+    for (flat, rect) in rects.iter().enumerate() {
+      let text = bar_labels.get(flat).cloned().unwrap_or_default();
+      if text.is_empty() {
+        continue;
       }
+      let (y0, y1) = bar_top_bottom(rect);
+      let lx = map_x(rect.y0.max(rect.y1)).max(bar_base) + 6.0 * sf;
+      svg.push_str(&format!(
+        "<text x=\"{lx:.2}\" y=\"{:.2}\" text-anchor=\"start\" \
+         font-family=\"sans-serif\" font-size=\"{font_size:.0}\" fill=\"{label_fill}\"{label_weight}>{}</text>\n",
+        f64::midpoint(y0, y1) + font_size * 0.35,
+        crate::functions::graphics::box_string_to_svg(&text)
+      ));
     }
   }
 
@@ -14254,7 +14348,7 @@ pub(crate) fn generate_bubble_chart_svg(
           "<text x=\"{cx:.1}\" y=\"{base_y:.1}\" text-anchor=\"middle\" \
            font-family=\"sans-serif\" font-size=\"{font_size:.0}\" \
            fill=\"{label_fill}\">{}</text>\n",
-          crate::functions::graphics::box_string_to_svg(x_label)
+          crate::functions::graphics::box_string_to_svg_scaled(x_label, sf)
         ));
       }
       if !y_label.is_empty() {
@@ -14264,7 +14358,7 @@ pub(crate) fn generate_bubble_chart_svg(
           "<text x=\"{lx:.1}\" y=\"{cy:.1}\" text-anchor=\"middle\" \
            font-family=\"sans-serif\" font-size=\"{font_size:.0}\" \
            fill=\"{label_fill}\" transform=\"rotate(-90,{lx:.1},{cy:.1})\">{}</text>\n",
-          crate::functions::graphics::box_string_to_svg(y_label)
+          crate::functions::graphics::box_string_to_svg_scaled(y_label, sf)
         ));
       }
     }
@@ -15230,6 +15324,71 @@ fn histogram_padded_range(
   (lo - below * span, hi + above * span)
 }
 
+/// The frame `Frame -> True` closes a histogram's plotting area with: its
+/// four edges, and the ticks the bottom and left edges carry mirrored,
+/// unlabeled and pointing into the plot, on the top and right edges.
+fn histogram_frame_svg(
+  (x0, y0, w, h): (f64, f64, f64, f64),
+  (x_scale, y_scale): (
+    crate::functions::plot_axes::AxisScale,
+    crate::functions::plot_axes::AxisScale,
+  ),
+  ticks: Option<(
+    &crate::functions::plot_axes::AxisTicks,
+    &crate::functions::plot_axes::AxisTicks,
+  )>,
+  stroke: &str,
+  sf: f64,
+) -> String {
+  use crate::functions::plot_axes::{
+    AXIS_MAJOR_TICK_LEN, AXIS_MINOR_TICK_LEN, AxisTicks,
+  };
+  let width = sf / 2.0;
+  let mut out = format!(
+    "<path d=\"M{x0:.1},{y0:.1} L{:.1},{y0:.1} L{:.1},{:.1} L{x0:.1},{:.1} Z\" \
+     fill=\"none\" stroke=\"{stroke}\" stroke-width=\"{width:.0}\"/>\n",
+    x0 + w,
+    x0 + w,
+    y0 + h,
+    y0 + h
+  );
+  let Some((x_ticks, y_ticks)) = ticks else {
+    return out;
+  };
+  let marks = |t: &AxisTicks| -> Vec<(f64, f64)> {
+    t.majors
+      .iter()
+      .map(|(v, _)| (*v, AXIS_MAJOR_TICK_LEN))
+      .chain(t.minors.iter().map(|v| (*v, AXIS_MINOR_TICK_LEN)))
+      .collect()
+  };
+  let inside = |f: f64| (-1e-9..=1.0 + 1e-9).contains(&f);
+  for (v, len) in marks(x_ticks) {
+    let f = x_scale.frac(v);
+    if inside(f) {
+      let x = x0 + f * w;
+      out.push_str(&format!(
+        "<line x1=\"{x:.1}\" y1=\"{y0:.1}\" x2=\"{x:.1}\" y2=\"{:.1}\" \
+         stroke=\"{stroke}\" stroke-width=\"{width:.0}\"/>\n",
+        y0 + len * sf
+      ));
+    }
+  }
+  let right = x0 + w;
+  for (v, len) in marks(y_ticks) {
+    let f = y_scale.frac(v);
+    if inside(f) {
+      let y = y0 + h - f * h;
+      out.push_str(&format!(
+        "<line x1=\"{right:.1}\" y1=\"{y:.1}\" x2=\"{:.1}\" y2=\"{y:.1}\" \
+         stroke=\"{stroke}\" stroke-width=\"{width:.0}\"/>\n",
+        right - len * sf
+      ));
+    }
+  }
+  out
+}
+
 pub(crate) fn generate_histogram_svg(
   datasets: &[Vec<f64>],
   bin_spec: Option<&BinSpec>,
@@ -15665,18 +15824,26 @@ pub(crate) fn generate_histogram_svg(
     - x_label_area as f64;
 
   {
-    let axes_svg = crate::functions::plot_axes::origin_axes_svg(
+    // A frame carries the ticks on its bottom and left edges in place of
+    // the axes, and mirrors them, unlabeled, on its top and right edges.
+    let show_ticks = opts.ticks && (!opts.frame || opts.frame_ticks);
+    let origin = if opts.frame {
+      (x_scale.min, y_scale.min)
+    } else {
+      // On a log count axis the x axis runs along the bars' base.
+      (
+        origin_x,
+        y_scale.origin(opts.axes_origin.1.or(log_base.map(f64::exp)), None),
+      )
+    };
+    let mut axes_svg = crate::functions::plot_axes::origin_axes_svg(
       &crate::functions::plot_axes::OriginAxes {
         area: (plot_x0, plot_y0, plot_w, plot_h),
         x: x_scale,
         y: y_scale,
-        // On a log count axis the x axis runs along the bars' base.
-        origin: (
-          origin_x,
-          y_scale.origin(opts.axes_origin.1.or(log_base.map(f64::exp)), None),
-        ),
+        origin,
         show: (true, true),
-        ticks: opts.ticks.then_some((&x_ticks, &y_ticks)),
+        ticks: show_ticks.then_some((&x_ticks, &y_ticks)),
         sf,
         axis_color: theme_mark_stroke(label_fill),
         label_fill,
@@ -15691,6 +15858,15 @@ pub(crate) fn generate_histogram_svg(
         bold: false,
       },
     );
+    if opts.frame {
+      axes_svg.push_str(&histogram_frame_svg(
+        (plot_x0, plot_y0, plot_w, plot_h),
+        (x_scale, y_scale),
+        show_ticks.then_some((&x_ticks, &y_ticks)),
+        theme_mark_stroke(label_fill),
+        sf,
+      ));
+    }
     if let Some(pos) = buf.rfind("</svg>") {
       buf.insert_str(pos, &axes_svg);
     }
@@ -15739,7 +15915,7 @@ pub(crate) fn generate_histogram_svg(
           "<text x=\"{cx:.1}\" y=\"{base_y:.1}\" text-anchor=\"middle\" \
            font-family=\"sans-serif\" font-size=\"{font_size:.0}\" \
            fill=\"{label_fill}\">{}</text>\n",
-          crate::functions::graphics::box_string_to_svg(x_label)
+          crate::functions::graphics::box_string_to_svg_scaled(x_label, sf)
         ));
       }
       if !y_label.is_empty() {
@@ -15749,7 +15925,7 @@ pub(crate) fn generate_histogram_svg(
           "<text x=\"{lx:.1}\" y=\"{cy:.1}\" text-anchor=\"middle\" \
            font-family=\"sans-serif\" font-size=\"{font_size:.0}\" \
            fill=\"{label_fill}\" transform=\"rotate(-90,{lx:.1},{cy:.1})\">{}</text>\n",
-          crate::functions::graphics::box_string_to_svg(y_label)
+          crate::functions::graphics::box_string_to_svg_scaled(y_label, sf)
         ));
       }
     }
@@ -15880,16 +16056,13 @@ impl FrameEdgeTicks {
 /// as `None | All | Automatic`, `{{l, r}, {b, t}}`, `{b, l, t, r}` or
 /// `{xspec, yspec}` — the last gives the bottom and top edge `xspec` and
 /// the left and right one `yspec`. `Automatic` labels the bottom and left
-/// edge and only marks the top and right one; a lone `True` labels the
-/// bottom and left edge and draws nothing on the top and right one, while
-/// `True` as an `xspec` / `yspec` also marks the far edge; `All` labels any
+/// edge and only marks the top and right one, and `True` (alone, as an
+/// `xspec` / `yspec` or for one edge) reads the same way; `All` labels any
 /// edge.
 pub(crate) fn parse_frame_ticks(value: &Expr) -> [FrameEdgeTicks; 4] {
   let one = |e: &Expr, labeled: bool| match e {
     Expr::Identifier(v) if v == "None" || v == "False" => FrameEdgeTicks::None,
     Expr::Identifier(v) if v == "All" => FrameEdgeTicks::Labeled,
-    // `True` labels the bottom / left edge and leaves the far edge bare.
-    Expr::Identifier(v) if v == "True" && !labeled => FrameEdgeTicks::None,
     Expr::List(_) | Expr::FunctionCall { .. } | Expr::CurriedCall { .. } => {
       // A spec that still has to be worked out (`Table[{j, …}, {j, 0, 1,
       // .2}]`) is read once evaluated; one that names no ticks keeps the
@@ -15932,12 +16105,9 @@ pub(crate) fn parse_frame_ticks(value: &Expr) -> [FrameEdgeTicks; 4] {
     // `True` labels the near edge and repeats its marks on the far one
     // (`{True, False}` marks the top edge as well as the bottom one).
     Expr::List(items) if items.len() == 2 => {
-      let far = |e: &Expr| match e {
-        Expr::Identifier(v) if v == "True" => FrameEdgeTicks::Marks,
-        _ => match one(e, false) {
-          FrameEdgeTicks::Explicit(_) => FrameEdgeTicks::Marks,
-          other => other,
-        },
+      let far = |e: &Expr| match one(e, false) {
+        FrameEdgeTicks::Explicit(_) => FrameEdgeTicks::Marks,
+        other => other,
       };
       [
         one(&items[0], true),
@@ -18596,8 +18766,13 @@ pub(crate) fn parse_explicit_tick_entries(
           &label_expr,
           plot_padding::TICK_FONT,
         );
+        let traditional =
+          crate::functions::graphics::traditional_tick_label(&label_expr);
         let label = match crate::functions::chart::expr_to_label(&label_expr) {
           _ if fraction.is_some() => fraction.unwrap_or_default(),
+          // A mathematical label (`Q`, `Style[x[t], 12]`) is set in
+          // TraditionalForm, a one-letter symbol in italics.
+          _ if traditional.is_some() => traditional.unwrap_or_default(),
           // A label whose `Style` changes how it is drawn (`Style["l",
           // Italic]`) keeps that styling rather than being read as its
           // plain text.
@@ -18717,6 +18892,7 @@ pub(crate) fn bare_tick_label(e: &Expr, pos: f64) -> String {
 /// markup.
 pub(crate) fn tick_label_markup(e: &Expr) -> String {
   crate::functions::graphics::fraction_label_svg(e, plot_padding::TICK_FONT)
+    .or_else(|| crate::functions::graphics::traditional_tick_label(e))
     .unwrap_or_else(|| crate::functions::graphics::expr_to_svg_markup(e))
 }
 

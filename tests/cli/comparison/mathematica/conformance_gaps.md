@@ -6954,8 +6954,8 @@ same region of the drawing.
 
 `GraphPlot`, `LayeredGraphPlot` and `GraphPlot3D` hand an
 `EdgeRenderingFunction` the arguments it had before `Graph` existed: the end
-points, the edge as a list `{u, v}` in the direction it was given, and (in
-2D) the edge's label, whose default drawing is then left out. That is what
+points, the edge as a list `{u, v}` in the direction it was given, and the
+label of a `{u -> v, label}` edge, whose default drawing is then left out. That is what
 the Demonstrations using the option were written against. wolframscript 15
 passes the edge object instead, twice, and keeps drawing the label itself:
 
@@ -7088,6 +7088,15 @@ Still different:
   left as if there were more groups; Woxi starts it 2% before the first
   bar, as for grouped bars.
 - `BarOrigin -> Top` draws no bar-edge marks on the top axis.
+- `BarOrigin -> Left` with `ChartLayout -> "Percentile"`: Woxi's value axis
+  runs on to 110 (10% past the stack); WL's ends at 100.
+- A flat list under `ChartLayout -> "Stacked"`/`"Percentile"` is piled into
+  one bar, as a stored Demonstration output (Mathematica 14.1) shows for
+  `BarOrigin -> Left`; the vertical chart's placement of its `ChartLabels`
+  (one per value) is unverified.
+- A `PieChart` with a long `PlotLabel` and a small `ImageSize ->
+  {150, 150}`: Woxi sets the title in its 16 pt chart-title size, so it
+  overruns the picture's left edge; WL's title fits above the pie.
 - A donut (`SectorOrigin -> {Automatic, r}`) keeps the plain pie's outer
   radius; WL's fills a little more of the frame.
 - `Placed[…, "RadialCallout"]` labels: WL shrinks the pie less and bends
