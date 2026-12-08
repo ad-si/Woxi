@@ -13009,7 +13009,7 @@ pub(crate) fn generate_bar_svg(
         "<text x=\"{cx:.1}\" y=\"{base_y:.1}\" text-anchor=\"middle\" \
          font-family=\"sans-serif\" font-size=\"{x_axes_font:.0}\" \
          fill=\"{label_fill}\">{}</text>\n",
-        crate::functions::graphics::box_string_to_svg(x_label)
+        crate::functions::graphics::box_string_to_svg_scaled(x_label, sf)
       ));
     }
     if let Some(y_label) = frame_label_y {
@@ -13026,7 +13026,7 @@ pub(crate) fn generate_bar_svg(
         "<text x=\"{lx:.1}\" y=\"{cy:.1}\" text-anchor=\"middle\" \
          font-family=\"sans-serif\" font-size=\"{y_axes_font:.0}\" \
          fill=\"{label_fill}\" transform=\"rotate(-90,{lx:.1},{cy:.1})\">{}</text>\n",
-        crate::functions::graphics::box_string_to_svg(y_label)
+        crate::functions::graphics::box_string_to_svg_scaled(y_label, sf)
       ));
     }
 
@@ -14225,7 +14225,7 @@ pub(crate) fn generate_bubble_chart_svg(
           "<text x=\"{cx:.1}\" y=\"{base_y:.1}\" text-anchor=\"middle\" \
            font-family=\"sans-serif\" font-size=\"{font_size:.0}\" \
            fill=\"{label_fill}\">{}</text>\n",
-          crate::functions::graphics::box_string_to_svg(x_label)
+          crate::functions::graphics::box_string_to_svg_scaled(x_label, sf)
         ));
       }
       if !y_label.is_empty() {
@@ -14235,7 +14235,7 @@ pub(crate) fn generate_bubble_chart_svg(
           "<text x=\"{lx:.1}\" y=\"{cy:.1}\" text-anchor=\"middle\" \
            font-family=\"sans-serif\" font-size=\"{font_size:.0}\" \
            fill=\"{label_fill}\" transform=\"rotate(-90,{lx:.1},{cy:.1})\">{}</text>\n",
-          crate::functions::graphics::box_string_to_svg(y_label)
+          crate::functions::graphics::box_string_to_svg_scaled(y_label, sf)
         ));
       }
     }
@@ -15201,6 +15201,71 @@ fn histogram_padded_range(
   (lo - below * span, hi + above * span)
 }
 
+/// The frame `Frame -> True` closes a histogram's plotting area with: its
+/// four edges, and the ticks the bottom and left edges carry mirrored,
+/// unlabeled and pointing into the plot, on the top and right edges.
+fn histogram_frame_svg(
+  (x0, y0, w, h): (f64, f64, f64, f64),
+  (x_scale, y_scale): (
+    crate::functions::plot_axes::AxisScale,
+    crate::functions::plot_axes::AxisScale,
+  ),
+  ticks: Option<(
+    &crate::functions::plot_axes::AxisTicks,
+    &crate::functions::plot_axes::AxisTicks,
+  )>,
+  stroke: &str,
+  sf: f64,
+) -> String {
+  use crate::functions::plot_axes::{
+    AXIS_MAJOR_TICK_LEN, AXIS_MINOR_TICK_LEN, AxisTicks,
+  };
+  let width = sf / 2.0;
+  let mut out = format!(
+    "<path d=\"M{x0:.1},{y0:.1} L{:.1},{y0:.1} L{:.1},{:.1} L{x0:.1},{:.1} Z\" \
+     fill=\"none\" stroke=\"{stroke}\" stroke-width=\"{width:.0}\"/>\n",
+    x0 + w,
+    x0 + w,
+    y0 + h,
+    y0 + h
+  );
+  let Some((x_ticks, y_ticks)) = ticks else {
+    return out;
+  };
+  let marks = |t: &AxisTicks| -> Vec<(f64, f64)> {
+    t.majors
+      .iter()
+      .map(|(v, _)| (*v, AXIS_MAJOR_TICK_LEN))
+      .chain(t.minors.iter().map(|v| (*v, AXIS_MINOR_TICK_LEN)))
+      .collect()
+  };
+  let inside = |f: f64| (-1e-9..=1.0 + 1e-9).contains(&f);
+  for (v, len) in marks(x_ticks) {
+    let f = x_scale.frac(v);
+    if inside(f) {
+      let x = x0 + f * w;
+      out.push_str(&format!(
+        "<line x1=\"{x:.1}\" y1=\"{y0:.1}\" x2=\"{x:.1}\" y2=\"{:.1}\" \
+         stroke=\"{stroke}\" stroke-width=\"{width:.0}\"/>\n",
+        y0 + len * sf
+      ));
+    }
+  }
+  let right = x0 + w;
+  for (v, len) in marks(y_ticks) {
+    let f = y_scale.frac(v);
+    if inside(f) {
+      let y = y0 + h - f * h;
+      out.push_str(&format!(
+        "<line x1=\"{right:.1}\" y1=\"{y:.1}\" x2=\"{:.1}\" y2=\"{y:.1}\" \
+         stroke=\"{stroke}\" stroke-width=\"{width:.0}\"/>\n",
+        right - len * sf
+      ));
+    }
+  }
+  out
+}
+
 pub(crate) fn generate_histogram_svg(
   datasets: &[Vec<f64>],
   bin_spec: Option<&BinSpec>,
@@ -15636,18 +15701,26 @@ pub(crate) fn generate_histogram_svg(
     - x_label_area as f64;
 
   {
-    let axes_svg = crate::functions::plot_axes::origin_axes_svg(
+    // A frame carries the ticks on its bottom and left edges in place of
+    // the axes, and mirrors them, unlabeled, on its top and right edges.
+    let show_ticks = opts.ticks && (!opts.frame || opts.frame_ticks);
+    let origin = if opts.frame {
+      (x_scale.min, y_scale.min)
+    } else {
+      // On a log count axis the x axis runs along the bars' base.
+      (
+        origin_x,
+        y_scale.origin(opts.axes_origin.1.or(log_base.map(f64::exp)), None),
+      )
+    };
+    let mut axes_svg = crate::functions::plot_axes::origin_axes_svg(
       &crate::functions::plot_axes::OriginAxes {
         area: (plot_x0, plot_y0, plot_w, plot_h),
         x: x_scale,
         y: y_scale,
-        // On a log count axis the x axis runs along the bars' base.
-        origin: (
-          origin_x,
-          y_scale.origin(opts.axes_origin.1.or(log_base.map(f64::exp)), None),
-        ),
+        origin,
         show: (true, true),
-        ticks: opts.ticks.then_some((&x_ticks, &y_ticks)),
+        ticks: show_ticks.then_some((&x_ticks, &y_ticks)),
         sf,
         axis_color: theme_mark_stroke(label_fill),
         label_fill,
@@ -15662,6 +15735,15 @@ pub(crate) fn generate_histogram_svg(
         bold: false,
       },
     );
+    if opts.frame {
+      axes_svg.push_str(&histogram_frame_svg(
+        (plot_x0, plot_y0, plot_w, plot_h),
+        (x_scale, y_scale),
+        show_ticks.then_some((&x_ticks, &y_ticks)),
+        theme_mark_stroke(label_fill),
+        sf,
+      ));
+    }
     if let Some(pos) = buf.rfind("</svg>") {
       buf.insert_str(pos, &axes_svg);
     }
@@ -15710,7 +15792,7 @@ pub(crate) fn generate_histogram_svg(
           "<text x=\"{cx:.1}\" y=\"{base_y:.1}\" text-anchor=\"middle\" \
            font-family=\"sans-serif\" font-size=\"{font_size:.0}\" \
            fill=\"{label_fill}\">{}</text>\n",
-          crate::functions::graphics::box_string_to_svg(x_label)
+          crate::functions::graphics::box_string_to_svg_scaled(x_label, sf)
         ));
       }
       if !y_label.is_empty() {
@@ -15720,7 +15802,7 @@ pub(crate) fn generate_histogram_svg(
           "<text x=\"{lx:.1}\" y=\"{cy:.1}\" text-anchor=\"middle\" \
            font-family=\"sans-serif\" font-size=\"{font_size:.0}\" \
            fill=\"{label_fill}\" transform=\"rotate(-90,{lx:.1},{cy:.1})\">{}</text>\n",
-          crate::functions::graphics::box_string_to_svg(y_label)
+          crate::functions::graphics::box_string_to_svg_scaled(y_label, sf)
         ));
       }
     }

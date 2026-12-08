@@ -33023,6 +33023,83 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert!(svg.contains(">yf</text>"), "y frame label missing");
     }
 
+    /// `Frame -> True` closes the plotting area with a frame path and
+    /// mirrors the ticks, unlabeled, on its top and right edges.
+    #[test]
+    fn histogram_frame_closes_the_plot_area() {
+      let data = "{1, 2, 2, 3, 3, 3, 4, 4, 5}";
+      let framed = export_svg(&format!("Histogram[{data}, Frame -> True]"));
+      let plain = export_svg(&format!("Histogram[{data}]"));
+      assert!(
+        framed.contains("fill=\"none\"") && framed.contains(" Z\""),
+        "no closed frame path: {framed}"
+      );
+      assert!(
+        !plain.contains(" Z\""),
+        "an unframed histogram has no frame"
+      );
+      // The mirrored ticks add marks, but no tick labels.
+      let lines = |s: &str| s.matches("<line").count();
+      let texts = |s: &str| s.matches("<text").count();
+      assert!(lines(&framed) > lines(&plain), "no mirrored frame ticks");
+      assert_eq!(
+        texts(&framed),
+        texts(&plain),
+        "mirrored ticks are unlabeled"
+      );
+      // `FrameTicks -> None` keeps the frame but drops its ticks.
+      let bare = export_svg(&format!(
+        "Histogram[{data}, Frame -> True, FrameTicks -> None]"
+      ));
+      assert!(bare.contains(" Z\""), "the frame stays: {bare}");
+      assert_eq!(texts(&bare), 0, "FrameTicks -> None drops the labels");
+    }
+
+    /// Without values a histogram has no bars, but an explicit `PlotRange`
+    /// still fixes the axes, ticks and labels drawn around them.
+    #[test]
+    fn empty_histogram_with_plot_range_draws_its_axes() {
+      for data in ["{}", "{{}, {}}"] {
+        let svg = export_svg(&format!(
+          r#"Histogram[{data}, FrameLabel -> {{"xf", "yf"}}, PlotRange -> {{{{0, 1000}}, {{0, 1}}}}]"#
+        ));
+        assert!(svg.contains(">xf</text>"), "{data}: x label missing: {svg}");
+        assert!(svg.contains(">1000<"), "{data}: x range ticks missing");
+        assert!(
+          !svg.contains("<title>"),
+          "{data}: an empty histogram has no bars"
+        );
+      }
+      // Without a range there is nothing to draw.
+      assert_eq!(
+        export_svg("Histogram[{}]"),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>"
+      );
+    }
+
+    /// A `Style[label, size]` frame label is sized in points like the rest
+    /// of the chart, so its font size scales with the chart's render units
+    /// (10 per point) instead of shrinking to a speck.
+    #[test]
+    fn chart_styled_frame_label_scales_its_font_size() {
+      for chart in [
+        "Histogram[{1, 2, 2, 3, 3, 3}",
+        "BarChart[{1, 2, 3}, Frame -> True",
+      ] {
+        let svg = export_svg(&format!(
+          r#"{chart}, FrameLabel -> {{Style["xf", 12], Style["yf", 9]}}]"#
+        ));
+        assert!(
+          svg.contains(r#"<tspan font-size="120">xf</tspan>"#),
+          "{chart}: x frame label not scaled: {svg}"
+        );
+        assert!(
+          svg.contains(r#"<tspan font-size="90">yf</tspan>"#),
+          "{chart}: y frame label not scaled: {svg}"
+        );
+      }
+    }
+
     #[test]
     fn histogram_chart_style() {
       // Explicit colors cycle per bin
