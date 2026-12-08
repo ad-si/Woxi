@@ -17178,6 +17178,66 @@ mod plot3d {
       }
     }
 
+    // Regression: with an explicit `ImagePadding` the axes' tick and axis
+    // labels still shrank the scene until they fitted inside the padded
+    // region, drawing a 190 px `ParametricPlot3D` with `ImagePadding -> 20`
+    // at about half its size. The padding is the room the labels get: the
+    // scene fills the region inside it whether or not axes are drawn, both
+    // in a plain picture and in a `Manipulate` frame (sphere-framed).
+    #[test]
+    fn graphics3d_explicit_image_padding_leaves_labels_to_the_band() {
+      fn polygon_extent(svg: &str) -> (f64, f64, f64, f64) {
+        let mut ext = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
+        for chunk in svg.split("<polygon points=\"").skip(1) {
+          let points = chunk.split('"').next().unwrap();
+          for pair in points.split_whitespace() {
+            let (x, y) = pair.split_once(',').unwrap();
+            let (x, y): (f64, f64) = (x.parse().unwrap(), y.parse().unwrap());
+            ext = (ext.0.min(x), ext.1.max(x), ext.2.min(y), ext.3.max(y));
+          }
+        }
+        ext
+      }
+      let scene = |axes: &str, padding: &str| {
+        format!(
+          "Graphics3D[Sphere[], Axes -> {axes}, AxesLabel -> \
+           {{\"horizontal\", \"depth\", \"vertical\"}}, \
+           ImageSize -> {{190, 190}}{padding}]"
+        )
+      };
+      for frame in [false, true] {
+        let render = |code: String| {
+          if frame {
+            woxi::with_manipulate_frame(|| export_svg(&code))
+          } else {
+            export_svg(&code)
+          }
+        };
+        for padding in [
+          ", ImagePadding -> 20",
+          ", ImagePadding -> {{30, 5}, {25, 10}}",
+        ] {
+          let with_axes = polygon_extent(&render(scene("True", padding)));
+          let without = polygon_extent(&render(scene("False", padding)));
+          let close = |a: f64, b: f64| (a - b).abs() < 0.15;
+          assert!(
+            close(with_axes.0, without.0)
+              && close(with_axes.1, without.1)
+              && close(with_axes.2, without.2)
+              && close(with_axes.3, without.3),
+            "frame {frame}{padding}: {with_axes:?} {without:?}"
+          );
+        }
+        // Automatic padding still makes room for the labels.
+        let auto_axes = polygon_extent(&render(scene("True", "")));
+        let auto_plain = polygon_extent(&render(scene("False", "")));
+        assert!(
+          auto_axes.1 - auto_axes.0 < auto_plain.1 - auto_plain.0 - 5.0,
+          "frame {frame}: {auto_axes:?} {auto_plain:?}"
+        );
+      }
+    }
+
     // `PlotRegion -> {{sx0, sx1}, {sy0, sy1}}` confines the scene to that
     // scaled part of the picture: it is laid out as in a picture of the
     // region's size and moved into place, the picture keeping its full

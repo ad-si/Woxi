@@ -20032,8 +20032,18 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       )
     })
   };
-  let axes_extent =
-    |scale: f64, cx: f64, cy: f64| axes_extent_about(scale, cx, cy, p_cx, p_cy);
+  // An explicit `ImagePadding` is the room the axes' tick and axis labels
+  // get: the scene fills the region inside it, and the labels are drawn
+  // into the bands around it (clipped where they reach past the picture)
+  // rather than shrinking the scene until they fit.
+  let explicit_padding = image_padding.is_some();
+  let axes_extent = |scale: f64, cx: f64, cy: f64| {
+    if explicit_padding {
+      None
+    } else {
+      axes_extent_about(scale, cx, cy, p_cx, p_cy)
+    }
+  };
   // With an `ImagePadding` the scene is fitted into the region inside the
   // padding band; the picture keeps its full size around it.
   // A `PlotRegion` is a padding band too, sized as fractions of the
@@ -20182,6 +20192,9 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // keep their pixel distance from the axes while the scene shrinks, so
     // each step closes only part of the overflow.
     for _ in 0..32 {
+      if explicit_padding {
+        break;
+      }
       let Some(ext) = axes_extent_about(scale, cx, cy, p_cx, p_cy) else {
         break;
       };
