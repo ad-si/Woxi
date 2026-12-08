@@ -1861,9 +1861,8 @@ impl Machine<'_> {
       m.eval(&program.node)
     });
     self.steps = m.steps;
-    let v = match r {
-      Ok(v) | Err(Flow::Return(v)) => v,
-      Err(_) => return fail(),
+    let (Ok(v) | Err(Flow::Return(v))) = r else {
+      return fail();
     };
     // As the evaluator returns it: a real signature gives machine reals,
     // and a list holds one kind of number.
