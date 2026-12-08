@@ -173,6 +173,12 @@ enum N {
   /// A function outside the evaluator, called on the arguments' values
   /// through the symbolic evaluator (Wolfram's `MainEvaluate`).
   Extern(String, Vec<N>),
+  /// A call of the compiled function being run by itself (a global symbol
+  /// whose value is this very `CompiledFunction`): run in the machine on
+  /// the arguments' values, as the evaluator would run the same body on
+  /// them, without converting them to expressions and back. Falls back to
+  /// `Extern` when a value does not have its argument's declared type.
+  SelfCall(String, Vec<N>),
   Break,
   Continue,
   Return(Option<Box<N>>),
@@ -184,9 +190,44 @@ struct Comp {
   /// Pure-function slot frames (`#`, `#2`, …), innermost last.
   slot_frames: Vec<Vec<usize>>,
   nslots: usize,
+  /// The signature and body being compiled, to recognize a call of the
+  /// compiled function by itself.
+  self_params: Vec<(String, Ty, usize)>,
+  self_body: Expr,
 }
 
 impl Comp {
+  /// Whether `name[…]` with `argc` arguments calls the compiled function
+  /// being compiled: `name`'s value is a `CompiledFunction` with the same
+  /// body and argument signature.
+  fn is_self(&self, name: &str, argc: usize) -> bool {
+    if argc != self.self_params.len() || self.lookup(name).is_some() {
+      return false;
+    }
+    let value = crate::ENV.with(|e| match e.borrow().get(name) {
+      Some(crate::StoredValue::ExprVal(v)) => Some(v.clone()),
+      _ => None,
+    });
+    let Some(Expr::FunctionCall { name: head, args }) = &value else {
+      return false;
+    };
+    if head != "CompiledFunction"
+      || args.len() != 2
+      || !crate::evaluator::pattern_matching::expr_equal(
+        &args[1],
+        &self.self_body,
+      )
+    {
+      return false;
+    }
+    let specs: Vec<&Expr> = match &args[0] {
+      Expr::List(items) => items.iter().collect(),
+      other => vec![other],
+    };
+    crate::evaluator::function_application::compile_vm_params(&specs, &args[1])
+      .is_some_and(|p| p == self.self_params)
+  }
+
   fn new_slot(&mut self) -> usize {
     self.nslots += 1;
     self.nslots - 1
@@ -813,6 +854,9 @@ impl Comp {
       // Any other function whose arguments are evaluated: call it on their
       // values. One that holds its arguments (a plotting or scoping
       // construct) would see them differently, so it is not.
+      _ if self.is_self(name, args.len()) => {
+        N::SelfCall(name.to_string(), all(self)?)
+      }
       _ if extern_callable(name) => N::Extern(name.to_string(), all(self)?),
       _ => return None,
     })
@@ -989,6 +1033,19 @@ fn leaf_kind(v: &V) -> u8 {
 }
 
 fn promote(v: &V, kind: u8) -> V {
+  /// Whether some number in `v` is narrower than `kind`.
+  fn narrower(v: &V, kind: u8) -> bool {
+    match v {
+      V::I(_) => kind > 0,
+      V::R(_) => kind > 1,
+      V::L(items) => items.iter().any(|i| narrower(i, kind)),
+      _ => false,
+    }
+  }
+  // Nothing to widen: share the value rather than copy it.
+  if !narrower(v, kind) {
+    return v.clone();
+  }
   match (v, kind) {
     (V::I(n), 1) => V::R(*n as f64),
     (V::I(n), 2) => V::Z(C::new(*n as f64, 0.0)),
@@ -1016,6 +1073,8 @@ impl Program {
       scopes: Vec::new(),
       slot_frames: Vec::new(),
       nslots: 0,
+      self_params: params.to_vec(),
+      self_body: body.clone(),
     };
     let names: Vec<String> = params.iter().map(|(n, _, _)| n.clone()).collect();
     let slots = comp.push_scope(&names);
@@ -1045,7 +1104,12 @@ impl Program {
     for ((slot, _, _), v) in self.args.iter().zip(values) {
       env[*slot] = v;
     }
-    let mut m = Machine { env, steps: 0 };
+    let mut m = Machine {
+      env,
+      steps: 0,
+      program: self,
+      depth: 0,
+    };
     match m.eval(&self.node) {
       Ok(v) | Err(Flow::Return(v)) => Some(v),
       Err(_) => None,
@@ -1099,9 +1163,72 @@ pub(crate) fn run(
   program.call(values).map(|v| to_expr(&v))
 }
 
-struct Machine {
+struct Machine<'p> {
   env: Vec<V>,
   steps: u64,
+  /// The program being run, for its calls of itself.
+  program: &'p Program,
+  /// How many of those calls are in progress.
+  depth: usize,
+}
+
+/// The value an evaluator call of a compiled function would bind to an
+/// argument declared (`ty`, `rank`), from a machine value: the value it
+/// would get from the value's expression form (a list holds one kind of
+/// number), or `None` when it would not be accepted.
+fn rebind(v: &V, ty: Ty, rank: usize) -> Option<V> {
+  /// Whether `v` already is a value of the type and rank, to share as is.
+  fn conforms(v: &V, ty: Ty, rank: usize) -> bool {
+    if rank > 0 {
+      return matches!(v, V::L(items)
+        if items.iter().all(|i| conforms(i, ty, rank - 1)));
+    }
+    matches!(
+      (ty, v),
+      (Ty::Integer, V::I(_))
+        | (Ty::Real, V::R(_))
+        | (Ty::Complex, V::Z(_))
+        | (Ty::Boolean, V::B(_))
+    )
+  }
+  if conforms(v, ty, rank) {
+    return Some(v.clone());
+  }
+  fn go(v: &V, ty: Ty, rank: usize) -> Option<V> {
+    if rank > 0 {
+      let V::L(items) = v else { return None };
+      return Some(V::L(Rc::new(
+        items
+          .iter()
+          .map(|i| go(i, ty, rank - 1))
+          .collect::<Option<Vec<_>>>()?,
+      )));
+    }
+    Some(match (ty, v) {
+      (Ty::Integer, V::I(n)) => V::I(*n),
+      (Ty::Real, V::I(n)) => V::R(*n as f64),
+      (Ty::Real, V::R(x)) => V::R(*x),
+      (Ty::Complex, V::I(n)) => V::Z(C::new(*n as f64, 0.0)),
+      (Ty::Complex, V::R(x)) => V::Z(C::new(*x, 0.0)),
+      (Ty::Complex, V::Z(z)) => V::Z(*z),
+      (Ty::Boolean, V::B(b)) => V::B(*b),
+      _ => return None,
+    })
+  }
+  if matches!(v, V::L(_)) {
+    go(&promote(v, leaf_kind(v)), ty, rank)
+  } else {
+    go(v, ty, rank)
+  }
+}
+
+/// Machine reals in place of integers, throughout a value.
+fn realify(v: &V) -> V {
+  match v {
+    V::I(n) => V::R(*n as f64),
+    V::L(items) => V::L(Rc::new(items.iter().map(realify).collect())),
+    _ => v.clone(),
+  }
 }
 
 fn num(v: &V) -> Option<C> {
@@ -1660,7 +1787,98 @@ fn set_part(v: &mut V, idx: &[V], value: V) -> Result<(), Flow> {
   set_part(&mut items[k], rest, value)
 }
 
-impl Machine {
+/// A call of `name` through the symbolic evaluator.
+fn extern_call(name: &str, vals: &[V]) -> R {
+  let vals: Vec<Expr> = vals.iter().map(extern_arg).collect();
+  let r = crate::evaluator::evaluate_function_call_ast(name, &vals)
+    .map_err(|_| Flow::Fail)?;
+  from_expr(&r).ok_or(Flow::Fail)
+}
+
+thread_local! {
+  /// The expression form of the last large list passed to an external
+  /// call, with that list (kept alive, so its address identifies it).
+  static LAST_EXTERN_LIST: std::cell::RefCell<Option<(Rc<Vec<V>>, Expr)>> =
+    const { std::cell::RefCell::new(None) };
+}
+
+/// The expression form of an external call's argument. A large list
+/// passed again (a loop that calls out on the same array each time) reuses
+/// its shared expression form instead of rebuilding it: a machine value is
+/// never changed in place while another reference to it is alive.
+fn extern_arg(v: &V) -> Expr {
+  let V::L(items) = v else { return to_expr(v) };
+  if items.len() < 64 {
+    return to_expr(v);
+  }
+  LAST_EXTERN_LIST.with(|cache| {
+    if let Some((list, expr)) = cache.borrow().as_ref()
+      && Rc::ptr_eq(list, items)
+    {
+      return expr.clone();
+    }
+    let mut expr = to_expr(v);
+    if let Expr::List(elems) = &mut expr {
+      elems.share();
+    }
+    *cache.borrow_mut() = Some((items.clone(), expr.clone()));
+    expr
+  })
+}
+
+/// Nested calls of a compiled function by itself run in the machine up to
+/// this depth; deeper ones go through the evaluator, whose recursion limit
+/// then applies.
+const MAX_SELF_DEPTH: usize = 256;
+
+impl Machine<'_> {
+  /// The compiled function run by itself on `vals`.
+  fn self_call(&mut self, name: &str, vals: &[V]) -> R {
+    let program = self.program;
+    let bound = if self.depth < MAX_SELF_DEPTH {
+      vals
+        .iter()
+        .zip(&program.args)
+        .map(|(v, (_, ty, rank))| rebind(v, *ty, *rank))
+        .collect::<Option<Vec<_>>>()
+    } else {
+      None
+    };
+    let Some(bound) = bound else {
+      return extern_call(name, vals);
+    };
+    let mut env = vec![V::Null; program.nslots];
+    for ((slot, _, _), v) in program.args.iter().zip(bound) {
+      env[*slot] = v;
+    }
+    let mut m = Machine {
+      env,
+      steps: self.steps,
+      program,
+      depth: self.depth + 1,
+    };
+    let r = stacker::maybe_grow(256 * 1024, 4 * 1024 * 1024, || {
+      m.eval(&program.node)
+    });
+    self.steps = m.steps;
+    let v = match r {
+      Ok(v) | Err(Flow::Return(v)) => v,
+      Err(_) => return fail(),
+    };
+    // As the evaluator returns it: a real signature gives machine reals,
+    // and a list holds one kind of number.
+    let v = if program.args.iter().any(|(_, ty, _)| *ty == Ty::Real) {
+      realify(&v)
+    } else {
+      v
+    };
+    Ok(if matches!(v, V::L(_)) {
+      promote(&v, leaf_kind(&v))
+    } else {
+      v
+    })
+  }
+
   fn tick(&mut self) -> Result<(), Flow> {
     self.steps += 1;
     // Give up on a run that does not finish in reasonable time; the
@@ -2116,13 +2334,18 @@ impl Machine {
         Ok(V::L(Rc::new(items.clone())))
       }
       N::Extern(name, args) => {
-        let vals: Vec<Expr> = args
+        let vals: Vec<V> = args
           .iter()
-          .map(|a| self.eval(a).map(|v| to_expr(&v)))
+          .map(|a| self.eval(a))
           .collect::<Result<_, _>>()?;
-        let r = crate::evaluator::evaluate_function_call_ast(name, &vals)
-          .map_err(|_| Flow::Fail)?;
-        from_expr(&r).ok_or(Flow::Fail)
+        extern_call(name, &vals)
+      }
+      N::SelfCall(name, args) => {
+        let vals: Vec<V> = args
+          .iter()
+          .map(|a| self.eval(a))
+          .collect::<Result<_, _>>()?;
+        self.self_call(name, &vals)
       }
       N::Break => Err(Flow::Break),
       N::Continue => Err(Flow::Continue),
