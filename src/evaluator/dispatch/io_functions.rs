@@ -6491,6 +6491,11 @@ fn locator_marker(
   let marker = |g: &Expr| {
     if is_textual_appearance(g) {
       call("Text", vec![g.clone(), point.clone()])
+    } else if let Some(image) = image_appearance(g) {
+      // A raster `Appearance` is not a graphics primitive either; Wolfram
+      // shows the picture at its own pixel size centered on the locator,
+      // the same as `Inset[image, point]` does.
+      call("Inset", vec![image.clone(), point.clone()])
     } else {
       sized(g, primitives(g))
     }
@@ -6554,6 +6559,28 @@ fn is_textual_appearance(g: &Expr) -> bool {
       }
     }
     _ => false,
+  }
+}
+
+/// The raster image a locator `Appearance` shows: an `Image` given as is,
+/// or one wrapped as the sole content of a `Graphics[…]` (optionally in a
+/// one-element list).
+fn image_appearance(g: &Expr) -> Option<&Expr> {
+  match g {
+    Expr::Image { .. } => Some(g),
+    Expr::FunctionCall { name, args }
+      if name == "Graphics" && !args.is_empty() =>
+    {
+      match &args[0] {
+        image @ Expr::Image { .. } => Some(image),
+        Expr::List(items) if items.len() == 1 => match &items[0] {
+          image @ Expr::Image { .. } => Some(image),
+          _ => None,
+        },
+        _ => None,
+      }
+    }
+    _ => None,
   }
 }
 
