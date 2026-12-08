@@ -1595,6 +1595,10 @@ pub(crate) struct ChartOptions {
   /// `FrameTicks -> None | False`: a framed chart keeps its border but
   /// loses the tick marks and labels on it.
   pub frame_ticks: bool,
+  /// `Frame -> True`: the plotting area is closed by a frame whose bottom
+  /// and left edges carry the labeled ticks. Currently consumed by
+  /// `Histogram` (`BarChart` reads its own frame sides).
+  pub frame: bool,
   /// `ChartLayout -> "Stacked"` / `"Percentile"` / `"Overlapped"` /
   /// `"Stepped"`: how the bars of each group share its slot.
   pub layout: crate::functions::plot::BarLayout,
@@ -3918,6 +3922,7 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
     ticks_y: None,
     ticks: true,
     frame_ticks: true,
+    frame: false,
     layout: crate::functions::plot::BarLayout::Grouped,
     grid_layout: false,
     bar_origin_top: false,
@@ -4170,6 +4175,12 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
           }
           _ => {}
         },
+        "Frame" => {
+          opts.frame = matches!(
+            replacement,
+            Expr::Identifier(s) if s == "True" || s == "All"
+          );
+        }
         "FrameTicks" => {
           opts.frame_ticks = !matches!(
             replacement,
@@ -8789,7 +8800,15 @@ pub fn histogram_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let Ok(datasets) = parse_datasets(&args[0]) else {
     return Ok(invalid_dataset("Histogram", args));
   };
-  if datasets.is_empty() || datasets.iter().all(std::vec::Vec::is_empty) {
+  // Without values there are no bars, but an explicit `PlotRange` still
+  // fixes the frame, ticks and labels to draw around them.
+  let has_plot_range = args[1..].iter().any(|a| {
+    matches!(a, Expr::Rule { pattern, .. }
+      if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "PlotRange"))
+  });
+  if (datasets.is_empty() || datasets.iter().all(std::vec::Vec::is_empty))
+    && !has_plot_range
+  {
     return Ok(crate::graphics_result(
       "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>".to_string(),
     ));
