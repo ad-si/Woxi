@@ -5983,3 +5983,54 @@ mod resource_limits {
     }
   }
 }
+
+/// An iterator variable may be an indexed symbol such as `i[1]`; while the
+/// loop runs, that very expression has the current value, wherever it is
+/// written or built.
+mod compound_iterator_variables {
+  use super::*;
+
+  #[test]
+  fn part_update_indexed_by_the_variable() {
+    assert_case(
+      "data = {0, 0, 0}; Do[data[[k[1]]] += 1, {k[1], 1, 2}]; data",
+      "{1, 1, 0}",
+    );
+  }
+
+  #[test]
+  fn variable_built_at_run_time() {
+    // `Array[i, 2]` builds `{i[1], i[2]}` only when the body runs.
+    assert_case(
+      "Module[{data = Table[0, {9}]}, \
+         Do[data[[Total[Array[i, 2]^2] + 1]] += 1, \
+           Evaluate[Sequence @@ Table[{i[j], 0, 2}, {j, 2}]]]; data]",
+      "{1, 2, 1, 0, 2, 2, 0, 0, 1}",
+    );
+  }
+
+  #[test]
+  fn variable_read_from_another_definition() {
+    assert_case("g[] := x[1]; Table[g[], {x[1], 3}]", "{1, 2, 3}");
+    assert_case("g[] := x[1]; Sum[g[], {x[1], 4}]", "10");
+  }
+
+  #[test]
+  fn held_occurrences_keep_the_variable() {
+    assert_case("Table[Hold[x[1]], {x[1], 2}]", "{Hold[x[1]], Hold[x[1]]}");
+    assert_case(
+      "Table[{a :> x[1], f /@ {x[1]}}, {x[1], 2}]",
+      "{{a :> x[1], {f[1]}}, {a :> x[1], {f[2]}}}",
+    );
+  }
+
+  #[test]
+  fn earlier_definitions_are_restored() {
+    assert_case(
+      "x[1] = 7; x[2] = 3; {Table[x[1] + x[2], {x[1], 2}], x[1], \
+         DownValues[x]}",
+      "{{4, 5}, 7, {HoldPattern[x[1]] :> 7, HoldPattern[x[2]] :> 3}}",
+    );
+    assert_case("Do[Null, {y[1], 3}]; DownValues[y]", "{}");
+  }
+}

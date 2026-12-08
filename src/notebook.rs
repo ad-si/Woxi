@@ -2096,7 +2096,8 @@ fn split_iterator_assignment(s: &str) -> Option<(&str, &str)> {
 }
 
 /// Recognize a typeset big-operator box (`UnderoverscriptBox["\[Sum]",
-/// under, over]`, or the `UnderscriptBox` form with no upper limit) and
+/// under, over]`, or the `UnderscriptBox` form with no upper limit, or
+/// their inline `SubsuperscriptBox` / `SubscriptBox` counterparts) and
 /// return its evaluable head together with the iterator specification.
 ///
 /// These boxes stand *before* their body in the enclosing row, so the
@@ -2110,10 +2111,15 @@ fn big_operator_call(s: &str) -> Option<(&'static str, String)> {
     .filter(|a| !a.is_empty())
     .map_or_else(|| s.to_string(), |a| a[0].trim().to_string());
   let s = s.as_str();
-  let args = positional_box_args("UnderoverscriptBox", s)
-    .filter(|a| a.len() == 3)
+  // The inline forms (`∑_i f` as a `SubscriptBox`, `∑_(i=1)^m f` as a
+  // `SubsuperscriptBox`) read the same as the stacked limits.
+  let args = ["UnderoverscriptBox", "SubsuperscriptBox"]
+    .into_iter()
+    .find_map(|h| positional_box_args(h, s).filter(|a| a.len() == 3))
     .or_else(|| {
-      positional_box_args("UnderscriptBox", s).filter(|a| a.len() == 2)
+      ["UnderscriptBox", "SubscriptBox"]
+        .into_iter()
+        .find_map(|h| positional_box_args(h, s).filter(|a| a.len() == 2))
     })?;
   let head = big_operator_head(&args[0])?;
   let under = extract_cell_content(&args[1]);
@@ -10528,6 +10534,16 @@ Cell[TextData[{
     // A `StyleBox` around the operator (`ScriptLevel -> 0`) is transparent.
     let s = r#"BoxData[RowBox[{StyleBox[UnderoverscriptBox["\[Sum]", RowBox[{"j", "=", "1"}], "2"], ScriptLevel->0], StyleBox[" ", ScriptLevel->0], RowBox[{"(", RowBox[{"t", "[", "j", "]"}], ")"}]}]]"#;
     assert_eq!(extract_cell_content(s), "Sum[ (t[j]), {j, 1, 2}]");
+    // The inline limits read the same as the stacked ones: `∑_(d|n) 1`
+    // typed with a subscript is `Sum[1, d | n]` (not the product
+    // `Subscript[∑, d | n]*1`), and a sub-superscript `∑` takes both limits.
+    let s = r#"BoxData[RowBox[{SubscriptBox["\[Sum]", RowBox[{"d", " ", "|", " ", "n"}]], "1"}]]"#;
+    assert_eq!(extract_cell_content(s), "Sum[1, d | n]");
+    let s = r#"BoxData[RowBox[{SubsuperscriptBox["\[Product]", RowBox[{"k", "=", "1"}], "n"], "k"}]]"#;
+    assert_eq!(extract_cell_content(s), "Product[k, {k, 1, n}]");
+    // A non-operator subscript stays an ordinary product.
+    let s = r#"BoxData[RowBox[{SubscriptBox["x", "i"], "f"}]]"#;
+    assert!(!extract_cell_content(s).starts_with("Sum["));
     // A non-operator base keeps its box (nothing to evaluate here).
     let s = r#"BoxData[RowBox[{UnderoverscriptBox["x", "a", "b"], "f"}]]"#;
     assert!(!extract_cell_content(s).starts_with("Sum["));

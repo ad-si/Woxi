@@ -1139,9 +1139,11 @@ fn evaluate_expr_to_expr_early_dispatch(
     }
     "Sum" | "ParallelSum" | "Product" | "ParallelProduct" | "NSum"
     | "NProduct"
-      if let Some(rewritten) = rename_compound_iterators(args) =>
+      if let Some((rewritten, renamed)) = rename_compound_iterators(args) =>
     {
-      return Ok(Some(evaluate_expr_to_expr(&call(name, rewritten))?));
+      return Ok(Some(evaluate_with_compound_iterators(&renamed, || {
+        evaluate_expr_to_expr(&call(name, rewritten))
+      })?));
     }
     "Sum" | "ParallelSum" | "Product" | "ParallelProduct"
       if let Some((rewritten, fresh)) = name_count_only_iterators(args) =>
@@ -1225,8 +1227,11 @@ fn name_count_only_iterators(
 /// `Table[Subscript[x, 1]^2, {Subscript[x, 1], 3}]`. Rename each such
 /// iterator of an iterating function's `args` (body first) to a fresh symbol
 /// throughout the body and the later iterators; `None` when every iterator
-/// is already a symbol.
-pub fn rename_compound_iterators(args: &[Expr]) -> Option<Vec<Expr>> {
+/// is already a symbol. Alongside the rewritten `args` come the
+/// `(fresh, original)` pairs that [`restore_compound_iterators`] maps back.
+pub fn rename_compound_iterators(
+  args: &[Expr],
+) -> Option<(Vec<Expr>, Vec<(Expr, Expr)>)> {
   let compound_var = |it: &Expr| match it {
     Expr::List(items)
       if items.len() >= 2 && matches!(items[0], Expr::FunctionCall { .. }) =>
@@ -1239,6 +1244,7 @@ pub fn rename_compound_iterators(args: &[Expr]) -> Option<Vec<Expr>> {
     return None;
   }
   let mut rewritten = args.to_vec();
+  let mut renamed = Vec::new();
   for i in 1..rewritten.len() {
     let Some(var) = compound_var(&rewritten[i]) else {
       continue;
@@ -1252,8 +1258,56 @@ pub fn rename_compound_iterators(args: &[Expr]) -> Option<Vec<Expr>> {
     for spec in &mut rewritten[i..] {
       *spec = substitute(spec);
     }
+    renamed.push((fresh, var));
   }
-  Some(rewritten)
+  Some((rewritten, renamed))
+}
+
+/// Run the iteration `run` of a call whose compound iterators
+/// [`rename_compound_iterators`] renamed.
+///
+/// Wolfram gives the compound variable itself the current value while the
+/// loop runs, so the body also sees it where it is only built at run time
+/// (`data[[Plus @@ Array[i, 2]]]`, or a function `g[] := i[1]` called from
+/// the body): each `i[1]` is defined as its fresh name for the duration of
+/// the loop, and the head's earlier definitions are restored afterwards.
+/// The original variables are also put back wherever the fresh names
+/// survive in the result — in held parts the iteration never evaluated
+/// (`Table[Hold[x[1]], {x[1], 2}]` is `{Hold[x[1]], Hold[x[1]]}`).
+pub fn evaluate_with_compound_iterators(
+  renamed: &[(Expr, Expr)],
+  run: impl FnOnce() -> Result<Expr, InterpreterError>,
+) -> Result<Expr, InterpreterError> {
+  let mut saved: Vec<(String, Expr)> = Vec::new();
+  for (fresh, var) in renamed {
+    let Expr::FunctionCall { name: head, .. } = var else {
+      continue;
+    };
+    if crate::evaluator::pattern_matching::is_symbol_protected(head) {
+      continue;
+    }
+    if !saved.iter().any(|(h, _)| h == head) {
+      let current = evaluate_expr_to_expr(&call(
+        "DownValues",
+        vec![Expr::Identifier(head.clone())],
+      ))?;
+      saved.push((head.clone(), current));
+    }
+    evaluate_expr_to_expr(&call(
+      "SetDelayed",
+      vec![var.clone(), fresh.clone()],
+    ))?;
+  }
+  let result = run();
+  for (head, values) in saved.into_iter().rev() {
+    evaluate_expr_to_expr(&call(
+      "Set",
+      vec![call("DownValues", vec![Expr::Identifier(head)]), values],
+    ))?;
+  }
+  Ok(renamed.iter().fold(result?, |acc, (fresh, var)| {
+    crate::functions::polynomial_ast::solve::substitute_expr(&acc, fresh, var)
+  }))
 }
 
 /// Whether an expression is a valid rules slot for ReplaceAll /
