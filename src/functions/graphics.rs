@@ -39732,7 +39732,14 @@ fn standard_fraction_cell_svg(cell: &Expr, size: f64) -> Option<String> {
   }
   let boxes =
     crate::evaluator::dispatch::complex_and_special::expr_to_box_form(cell);
-  if !box_has_fraction(&boxes)
+  // A list of `TraditionalForm` formulas is typeset even without anything
+  // stacked in it: as one line of plain text it would lose the spaced
+  // operators and italic letters of its items (`{-1 - ⅈ, -1 + ⅈ}`).
+  let holds_traditional_form = matches!(held, Expr::List(items)
+    if items.iter().any(|i| matches!(i, Expr::FunctionCall { name, .. }
+      if name == "TraditionalForm")));
+  if !holds_traditional_form
+    && !box_has_fraction(&boxes)
     && !crate::syntax::expr_to_string(&boxes).contains("SqrtBox[")
     && !crate::syntax::expr_to_string(&boxes).contains("RadicalBox[")
   {
@@ -39785,7 +39792,14 @@ fn typesets_as_standard_formula(expr: &Expr) -> bool {
         | Expr::BigFloat(..)
         | Expr::Identifier(_)
     ) || script_operand(e)
+      || traditional_form_operand(e)
       || typesets_as_standard_formula(e)
+  }
+  // A formula held in `TraditionalForm[…]` (`TraditionalForm /@ {a, b}`)
+  // sets in its own notation in place, as a `FormBox` among the boxes.
+  fn traditional_form_operand(e: &Expr) -> bool {
+    matches!(e, Expr::FunctionCall { name, args }
+      if name == "TraditionalForm" && args.len() == 1)
   }
   // A subscripted or superscripted symbol (`Subscript[Style["U", Italic],
   // "0"]`) whose base and scripts are plain text or formulas.

@@ -16980,6 +16980,38 @@ mod typeset_boxes_regressions {
     );
   }
 
+  /// The imaginary unit of a complex coefficient belongs to the coefficient
+  /// and does not make its factor heavy: `-I Sqrt[3]/2` is one fraction
+  /// `-(ⅈ √3)/2`, like `-Sqrt[3]/2`, also as a term of a sum (the roots of
+  /// `r^2 + r + 1`). Regression: it was set as `-1/2 ⅈ √3`.
+  #[test]
+  fn imaginary_unit_of_a_rational_coefficient_is_not_a_heavy_factor() {
+    clear_state();
+    assert_eq!(
+      interpret("ToBoxes[-I Sqrt[3]/2, TraditionalForm]").unwrap(),
+      "FormBox[RowBox[{-, FractionBox[RowBox[{\u{f74e},  , SqrtBox[3]}], 2]}], \
+       TraditionalForm]"
+    );
+    assert_eq!(
+      interpret("ToBoxes[-1/2 - I Sqrt[3]/2, TraditionalForm]").unwrap(),
+      "FormBox[RowBox[{RowBox[{-, RowBox[{FractionBox[1, 2]}]}], -, \
+       FractionBox[RowBox[{\u{f74e},  , SqrtBox[3]}], 2]}], TraditionalForm]"
+    );
+    assert_eq!(
+      interpret("ToString[TeXForm[-I Sqrt[3]/2]]").unwrap(),
+      "-\\frac{i \\sqrt{3}}{2}"
+    );
+    assert_eq!(
+      interpret("ToString[TeXForm[-1/2 - I Sqrt[3]/2]]").unwrap(),
+      "-\\frac{1}{2}-\\frac{i \\sqrt{3}}{2}"
+    );
+    // A heavy factor still keeps the coefficient in front.
+    assert_eq!(
+      interpret("ToString[TeXForm[-I Log[1 + x]/2]]").unwrap(),
+      "-\\frac{1}{2} i \\log (x+1)"
+    );
+  }
+
   /// TraditionalForm sets a positive rational coefficient of a sum (or of a
   /// power of one) as a fraction in front of it; a monomial still goes over
   /// one bar.

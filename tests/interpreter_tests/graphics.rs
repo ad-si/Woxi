@@ -86072,6 +86072,32 @@ mod column_text_label_fractions {
     assert_eq!(bars(&svg), 0, "{svg}");
     assert!(svg.contains("<tspan"), "{svg}");
   }
+
+  /// A list of `TraditionalForm` formulas (`TraditionalForm /@ {a, b}`) as a
+  /// column item is typeset item by item, as the list of formulas it is.
+  /// Regression: the wrapped items made the list fall back to one line of
+  /// source text, `{x^2/3, Sqrt[y]}` with its fraction and radical flattened.
+  #[test]
+  fn list_of_traditional_forms_stacks_its_fractions() {
+    let svg = svg_of("Column[{TraditionalForm /@ {x^2/3, Sqrt[y]}}]");
+    assert_eq!(bars(&svg), 1, "{svg}");
+    assert!(svg.contains("<path d="), "radical sign: {svg}");
+    assert!(svg.contains(">3<"), "denominator on its own: {svg}");
+    assert!(!svg.contains("/3<"), "{svg}");
+    assert!(!svg.contains("Sqrt["), "{svg}");
+  }
+
+  /// Such a list is typeset even with nothing stacked in it, so its items
+  /// keep their own tokens (spaced operators, italic letters) instead of
+  /// being run together as `{-1-ⅈ, a+b}` text.
+  #[test]
+  fn list_of_one_line_traditional_forms_is_typeset() {
+    let svg = svg_of("Column[{TraditionalForm /@ {-1 - I, a + b}}]");
+    assert!(svg.contains(">a<"), "{svg}");
+    assert!(svg.contains(">+<"), "{svg}");
+    assert!(!svg.contains("a+b"), "{svg}");
+    assert!(!svg.contains("TraditionalForm"), "{svg}");
+  }
 }
 
 /// `AxesEdge -> Automatic` puts each 3-D axis on the exposed (silhouette)
