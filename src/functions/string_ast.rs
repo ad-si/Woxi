@@ -2509,22 +2509,26 @@ pub fn string_repeat_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Both counts have to be whole and not negative; zero is allowed and
   // gives the empty string, despite what the message calls for.
   let count = |position: usize| -> Option<usize> {
-    let value = expr_to_int(&args[position - 1]).ok().filter(|n| *n >= 0);
+    let value = expr_to_int(&args[position - 1])
+      .ok()
+      .filter(|n| *n >= 0 && i64::try_from(*n).is_ok());
     if value.is_none() {
-      crate::emit_message(&format!(
-        "StringRepeat::intp: Positive integer expected at position {} in {}.",
-        position,
-        crate::syntax::format_expr(
-          &unevaluated("StringRepeat", args),
-          crate::syntax::ExprForm::Output
-        )
-      ));
+      use crate::syntax::MessagePiece;
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        MessagePiece::Text(format!(
+          "StringRepeat::intp: Positive integer expected at position \
+           {position} in "
+        )),
+        MessagePiece::Expr(&unevaluated("StringRepeat", args)),
+        MessagePiece::Text(".".into()),
+      ]));
     }
     value.map(|n| n as usize)
   };
   let Some(n) = count(2) else {
     return Ok(unevaluated("StringRepeat", args));
   };
+  crate::evaluator::reserve_memory(s.len() as u128 * n as u128)?;
   let repeated = s.repeat(n);
   if args.len() == 3 {
     // Third argument is the length to truncate to.
@@ -7270,6 +7274,9 @@ fn tex_exponent(exp: &Expr) -> String {
 /// power into a denominator the way wolframscript does.
 fn negated_numeric_exponent(exp: &Expr) -> Option<Expr> {
   match exp {
+    Expr::BigInteger(n) if n.sign() == num_bigint::Sign::Minus => {
+      Some(Expr::BigInteger(-n))
+    }
     Expr::FunctionCall { name, args }
       if name == "Rational"
         && args.len() == 2
@@ -11326,7 +11333,13 @@ pub fn insert_linebreaks_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // unevaluated (with an ::intp message) otherwise.
   let n = match args.get(1) {
     None => 78usize,
-    Some(Expr::Integer(n)) if *n > 0 => *n as usize,
+    // A width past usize is wider than any string.
+    Some(Expr::Integer(n)) if *n > 0 => {
+      usize::try_from(*n).unwrap_or(usize::MAX)
+    }
+    Some(Expr::BigInteger(n)) if n.sign() == num_bigint::Sign::Plus => {
+      usize::MAX
+    }
     Some(_) => return unevaluated(),
   };
 

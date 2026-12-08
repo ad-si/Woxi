@@ -12,7 +12,7 @@ mod evaluation_control;
 mod image_functions;
 mod interval_functions;
 pub(crate) mod io_functions;
-mod linear_algebra_functions;
+pub(crate) mod linear_algebra_functions;
 pub(crate) mod list_operations;
 mod math_functions;
 mod music_functions;

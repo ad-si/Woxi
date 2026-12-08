@@ -1964,6 +1964,14 @@ pub fn date_plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::FunctionCall { name, args } if name == "DateObject" => args.first(),
     other => Some(other),
   };
+  // An increment past 10^15 units leaves the calendar arithmetic's
+  // integer range; such a call stays as it is.
+  if parse_increments(&delta_arg)
+    .is_some_and(|incs| incs.iter().any(|(n, _)| n.abs() >= 1e15))
+    || matches!(&delta_arg, Expr::BigInteger(_))
+  {
+    return Ok(unevaluated("DatePlus", args));
+  }
   let real_seconds = matches!(date_list, Some(Expr::List(items))
     if matches!(items.get(5), Some(Expr::Real(_))))
     || real_seconds_increment(&delta_arg);
