@@ -8651,7 +8651,14 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
     && let Some(image) =
       crate::functions::image_ast::image3d_projection_image(expr)
   {
-    return expr_to_svg(&image);
+    let svg = expr_to_svg(&image);
+    return match (
+      crate::functions::image_ast::image3d_axes_svg(expr),
+      svg.rfind("</svg>"),
+    ) {
+      (Some(axes), Some(end)) => format!("{}{axes}</svg>", &svg[..end]),
+      _ => svg,
+    };
   }
   // A color directive is typeset as its swatch, on its own and as an
   // item of a layout alike.

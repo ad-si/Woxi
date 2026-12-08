@@ -4950,14 +4950,11 @@ fn image_display_svg(expr: &syntax::Expr) -> Option<String> {
     // size (the CLI keeps the symbolic `Magnify[-Image-, s]` echo).
     image_display_svg(&image)
   } else if VISUAL_MODE.with(|v| *v.borrow())
-    && let Some((width, height, channels, data)) =
-      functions::image_ast::image3d_rendering(expr)
+    && let Some(svg) = functions::image_ast::image3d_display_svg(expr)
   {
     // Visual hosts draw a volume as a perspective view of its (clipped)
-    // voxels instead of the bare expression.
-    Some(functions::image_ast::image_to_html_img(
-      width, height, channels, &data, None,
-    ))
+    // voxels, with its axes, instead of the bare expression.
+    Some(svg)
   } else {
     None
   }

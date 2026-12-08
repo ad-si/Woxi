@@ -7403,13 +7403,17 @@ lie on the circle only to about `5e-5` for the same reason.
 ### `Image3D` volume rendering is an approximation
 
 Wolfram draws an `Image3D` as a translucent volume in a 3-D box. Woxi's
-visual hosts ray-cast the voxels in perspective from the default
-`ViewPoint` onto a canvas of the `ImageSize`, every voxel absorbing a
-faint gray haze and bright voxels glowing in their own color. The
-transfer function, the axis orientation of slices/rows/columns, the
-padding and the lighting are Woxi's own, so the picture resembles but
-does not match Wolfram's; options such as `ViewPoint`, `ColorFunction`
-and `Boxed` are ignored. The CLI still prints the `Image3D[…]` expression.
+visual hosts ray-cast the voxels in perspective from the `ViewPoint`
+(with the `ViewVertical` up) onto a canvas of the `ImageSize`, in
+Wolfram's image coordinates (the first slice is the top layer, the first
+row lies at the largest y). `ClipRange` cuts its box out of the volume,
+`SphericalRegion`, `Method -> {"InterpolateValues" -> True}`, `Axes`,
+`AxesEdge` and `AxesLabel` are honored. The transfer function (black
+voxels as a dark haze, bright ones nearly opaque), the padding, the tick
+and label placement and the absence of lighting are Woxi's own, so the
+picture resembles but does not match Wolfram's; `ColorFunction` and
+`Boxed -> True` are ignored. The CLI still prints the `Image3D[…]`
+expression.
 
 ### `ImageEffect[img, {"Comics", {t1, t2}}]` and `ListDeconvolve` are unimplemented
 
