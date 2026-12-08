@@ -15359,6 +15359,41 @@ mod plot3d {
       );
     }
 
+    /// A picture title holding `Text`, or with a rational color component
+    /// (`Darker[Green]` is `RGBColor[0, 2/3, 0]`), or wrapped in `Style`, is
+    /// drawn as the picture and laid out exactly like any other picture of
+    /// that size. Regression: its InputForm was typeset (or used to size the
+    /// title), leaking `Graphics[…]` text and growing the plot.
+    #[test]
+    fn plot_label_picture_layout_ignores_its_primitives() {
+      let height = |svg: &str| -> String {
+        let start = svg.find("height=\"").unwrap() + 8;
+        svg[start..start + svg[start..].find('"').unwrap()].to_string()
+      };
+      let plot = |label: &str| {
+        export_svg(&format!("Plot[x, {{x, 0, 1}}, PlotLabel -> {label}]"))
+      };
+      let reference = plot("Graphics[{Red, Disk[]}, ImageSize -> {200, 50}]");
+      for label in [
+        "Graphics[{Red, Text[Style[\"shrink\", Red, 24]]}, ImageSize -> {200, 50}]",
+        "Graphics[{Darker[Green], Text[Style[\"grow\", Darker[Green], 24]]}, \
+         ImageSize -> {200, 50}]",
+        "Graphics[{RGBColor[0, 2/3, 0], Disk[]}, ImageSize -> {200, 50}]",
+        "Style[Graphics[{Red, Disk[]}, ImageSize -> {200, 50}], Blue]",
+      ] {
+        let svg = plot(label);
+        assert!(!svg.contains(">Graphics<"), "{label}: {svg}");
+        assert!(svg.matches("<svg").count() >= 2, "{label}: {svg}");
+        assert_eq!(height(&svg), height(&reference), "{label}");
+      }
+      let svg = plot(
+        "Graphics[{Darker[Green], Text[Style[\"grow\", Darker[Green], 24]]}, \
+         ImageSize -> {200, 50}]",
+      );
+      assert!(svg.contains(">grow<"), "{svg}");
+      assert!(svg.contains("rgb(0,170,0)"), "{svg}");
+    }
+
     #[test]
     fn plot_label_inline_swatch_graphic_is_drawn_inline() {
       for (color, rgb) in [("Red", "rgb(255,0,0)"), ("Blue", "rgb(0,0,255)")] {
@@ -29964,6 +29999,33 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         (1, 1),
         "one plain axis line in each direction: {svg}"
       );
+    }
+
+    /// The points of a list plot `Show` lays over a curve are drawn whatever
+    /// the scale of the data. Regression: an overlay was dropped whenever an
+    /// axis spanned less than 10^-12 in absolute terms (a free energy of
+    /// order 10^-14 J), losing every dot, marker glyph and filling stem.
+    #[test]
+    fn show_draws_list_plot_points_at_tiny_scales() {
+      for e in [0, 7, 14, 30] {
+        let dots = export_svg(&format!(
+          "Show[{{Plot[x 10^-{e}, {{x, 0, 1}}], \
+           ListPlot[{{{{1/2, 10^-{e}/2}}}}, Filling -> Bottom]}}]"
+        ));
+        assert_eq!(dots.matches("<circle").count(), 1, "10^-{e}: {dots}");
+        assert!(
+          dots.contains("opacity=\"0.300\""),
+          "stem at 10^-{e}: {dots}"
+        );
+        let glyphs = export_svg(&format!(
+          "Show[{{Plot[x 10^-{e}, {{x, 0, 1}}], \
+           ListPlot[{{{{1/2, 10^-{e}/2}}}}, PlotMarkers -> Text[Style[\"*\", 30]]]}}]"
+        ));
+        assert!(
+          glyphs.contains(">*</text>") || glyphs.contains("\n*\n"),
+          "marker at 10^-{e}: {glyphs}"
+        );
+      }
     }
 
     /// `Show[ListPlot[…, Frame -> True], Graphics[…]]` keeps the zero lines

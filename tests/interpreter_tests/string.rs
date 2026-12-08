@@ -7624,6 +7624,24 @@ mod to_boxes {
     );
   }
 
+  // TraditionalForm sets a picture as itself too, not as a call whose
+  // primitives are typeset as math (`2/3` in a color is no fraction).
+  #[test]
+  fn graphics_traditional_form_boxes() {
+    assert_eq!(
+      interpret(
+        "ToBoxes[Graphics[{RGBColor[0, 2/3, 0], Disk[]}], TraditionalForm]"
+      )
+      .unwrap(),
+      "FormBox[GraphicsBox[{RGBColor[0, 2/3, 0], DiskBox[{0, 0}]}], TraditionalForm]"
+    );
+    assert_eq!(
+      interpret("Head[ToBoxes[Graphics3D[{Sphere[]}], TraditionalForm][[1]]]")
+        .unwrap(),
+      "Graphics3DBox"
+    );
+  }
+
   #[test]
   fn graphics3d_box_head() {
     assert_eq!(

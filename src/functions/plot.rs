@@ -5423,7 +5423,8 @@ fn render_curve_tooltip_areas(
   let (x_min, x_max) = (to_axis(x_min, log_x), to_axis(x_max, log_x));
   let (y_min, y_max) = (to_axis(y_min, log_y), to_axis(y_max, log_y));
   let (xr, yr) = (x_max - x_min, y_max - y_min);
-  if !xr.is_finite() || !yr.is_finite() || xr.abs() < 1e-12 || yr.abs() < 1e-12
+  if !crate::functions::plot_epilog::span_is_drawable(x_min, x_max)
+    || !crate::functions::plot_epilog::span_is_drawable(y_min, y_max)
   {
     return String::new();
   }
@@ -5528,7 +5529,8 @@ fn render_dash_overlays(
   let (y_min, y_max) = (to_axis(y_min, log_y), to_axis(y_max, log_y));
   let xr = x_max - x_min;
   let yr = y_max - y_min;
-  if !xr.is_finite() || !yr.is_finite() || xr.abs() < 1e-12 || yr.abs() < 1e-12
+  if !crate::functions::plot_epilog::span_is_drawable(x_min, x_max)
+    || !crate::functions::plot_epilog::span_is_drawable(y_min, y_max)
   {
     return vec![String::new(); overlays.len()];
   }
