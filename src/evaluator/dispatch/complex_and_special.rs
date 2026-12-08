@@ -9743,6 +9743,19 @@ fn tf_call(name: &str, args: &[Expr]) -> Expr {
         &call(name, args.to_vec()),
       )
     }
+    // `StringForm["template", args…]` typesets with its slots filled: the
+    // template's literal runs and each argument's own boxes, set side by
+    // side exactly like the `Row` of those parts (so a fraction argument
+    // stacks and a `Style` argument keeps its color) rather than as the
+    // unevaluated `StringForm[…]` call.
+    "StringForm" if matches!(args.first(), Some(Expr::String(_))) => {
+      let Some(Expr::String(template)) = args.first() else {
+        unreachable!()
+      };
+      let parts =
+        crate::functions::string_ast::string_form_parts(template, &args[1..]);
+      tf_call("Row", &[Expr::List(parts.into())])
+    }
     // `Row[{a, b, …}]` concatenates its parts; `Row[{…}, sep]` joins them
     // with the separator. A row *displays* its parts, so a string item
     // contributes its text — that is what makes

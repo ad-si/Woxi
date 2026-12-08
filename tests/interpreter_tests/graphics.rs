@@ -74488,6 +74488,32 @@ fn plot_labels_fill_string_form_slots() {
 }
 
 #[test]
+fn string_form_label_with_stacked_or_styled_slots_fills_its_template() {
+  // A `StringForm` label whose slots hold a fraction (or a styled
+  // fraction) is set as a stacked picture. Regression: its TraditionalForm
+  // boxes kept the `StringForm[…]` call, so the label showed the raw
+  // template, its backquotes and comma-separated arguments.
+  for label in [
+    "StringForm[\"`` of whole\", 1/12]",
+    "StringForm[\"a = `` = ``\", x/y, Style[Pi/6, Red]]",
+  ] {
+    let svg = export_svg(&format!("Graphics[Circle[], PlotLabel -> {label}]"));
+    assert!(!svg.contains("StringForm"), "{label}");
+    assert!(!svg.contains("``"), "{label}");
+  }
+  let svg = export_svg(
+    "Graphics[Circle[], PlotLabel -> StringForm[\"`` of whole\", 1/12]]",
+  );
+  assert!(svg.contains("> of whole<"));
+  assert!(svg.contains(">12<"));
+  // The `Style` around a slot keeps its color.
+  let svg = export_svg(
+    "Graphics[Circle[], PlotLabel -> StringForm[\"a = ``\", Style[Pi/6, Red]]]",
+  );
+  assert!(svg.contains("rgb(255,0,0)"));
+}
+
+#[test]
 fn graphics_layouts_paint_their_background_behind_every_cell() {
   // `Background` on GraphicsRow/Column/Grid fills the whole layout, so the
   // gaps between cells take the color instead of staying white.
