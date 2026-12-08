@@ -20931,11 +20931,12 @@ mod plot3d {
       );
     }
 
-    // `FrameTicks -> True` is `Automatic` for the bottom and left edge and
-    // leaves the top and right one bare, rather than meaning a tick function
-    // (which would have dropped every tick) or no ticks at all.
+    // `FrameTicks -> True` reads as `Automatic`: the bottom and left edges
+    // labeled and the top and right ones marked, rather than a tick function
+    // (which would have dropped every tick), no ticks at all, or bare far
+    // edges.
     #[test]
-    fn frame_ticks_true_labels_the_bottom_and_left_edges() {
+    fn frame_ticks_true_is_automatic() {
       let svg = export_svg(
         "Plot[Sin[x], {x, 0, 6}, Frame -> True, FrameTicks -> True]",
       );
@@ -20943,11 +20944,28 @@ mod plot3d {
       assert_eq!(y_tick_labels(&svg), ["1.0", "0.5", "0.0", "-0.5", "-1.0"]);
       assert_eq!(
         svg,
+        export_svg("Plot[Sin[x], {x, 0, 6}, Frame -> True]"),
+        "True must render like Automatic"
+      );
+      assert_ne!(
+        svg,
         export_svg(
           "Plot[Sin[x], {x, 0, 6}, Frame -> True, \
            FrameTicks -> {{Automatic, None}, {Automatic, None}}]"
         ),
-        "True must render as the near edges automatic, the far ones bare"
+        "the top and right edges must carry tick marks"
+      );
+      // The same holds for a framed `Graphics` and for a single edge.
+      assert_eq!(
+        export_svg("Graphics[Circle[], Frame -> True, FrameTicks -> True]"),
+        export_svg("Graphics[Circle[], Frame -> True]"),
+      );
+      assert_eq!(
+        export_svg(
+          "Plot[x, {x, 0, 1}, Frame -> True, \
+           FrameTicks -> {{True, True}, {True, True}}]"
+        ),
+        export_svg("Plot[x, {x, 0, 1}, Frame -> True]"),
       );
     }
 

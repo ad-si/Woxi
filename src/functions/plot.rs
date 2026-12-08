@@ -15851,16 +15851,13 @@ impl FrameEdgeTicks {
 /// as `None | All | Automatic`, `{{l, r}, {b, t}}`, `{b, l, t, r}` or
 /// `{xspec, yspec}` — the last gives the bottom and top edge `xspec` and
 /// the left and right one `yspec`. `Automatic` labels the bottom and left
-/// edge and only marks the top and right one; a lone `True` labels the
-/// bottom and left edge and draws nothing on the top and right one, while
-/// `True` as an `xspec` / `yspec` also marks the far edge; `All` labels any
+/// edge and only marks the top and right one, and `True` (alone, as an
+/// `xspec` / `yspec` or for one edge) reads the same way; `All` labels any
 /// edge.
 pub(crate) fn parse_frame_ticks(value: &Expr) -> [FrameEdgeTicks; 4] {
   let one = |e: &Expr, labeled: bool| match e {
     Expr::Identifier(v) if v == "None" || v == "False" => FrameEdgeTicks::None,
     Expr::Identifier(v) if v == "All" => FrameEdgeTicks::Labeled,
-    // `True` labels the bottom / left edge and leaves the far edge bare.
-    Expr::Identifier(v) if v == "True" && !labeled => FrameEdgeTicks::None,
     Expr::List(_) | Expr::FunctionCall { .. } | Expr::CurriedCall { .. } => {
       // A spec that still has to be worked out (`Table[{j, …}, {j, 0, 1,
       // .2}]`) is read once evaluated; one that names no ticks keeps the
@@ -15903,12 +15900,9 @@ pub(crate) fn parse_frame_ticks(value: &Expr) -> [FrameEdgeTicks; 4] {
     // `True` labels the near edge and repeats its marks on the far one
     // (`{True, False}` marks the top edge as well as the bottom one).
     Expr::List(items) if items.len() == 2 => {
-      let far = |e: &Expr| match e {
-        Expr::Identifier(v) if v == "True" => FrameEdgeTicks::Marks,
-        _ => match one(e, false) {
-          FrameEdgeTicks::Explicit(_) => FrameEdgeTicks::Marks,
-          other => other,
-        },
+      let far = |e: &Expr| match one(e, false) {
+        FrameEdgeTicks::Explicit(_) => FrameEdgeTicks::Marks,
+        other => other,
       };
       [
         one(&items[0], true),
