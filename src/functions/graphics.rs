@@ -27377,7 +27377,11 @@ fn exponent_form_display_parts(
     .find(|a| !matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. }));
   let parts =
     crate::functions::string_ast::exponent_form_parts(name, first, spec)?;
-  Some((parts.0, parts.1.map(|e| e.to_string())))
+  // `NumberSigns`, `DigitBlock` and `NumberPoint` restyle the mantissa.
+  let opts = crate::functions::string_ast::number_form_options(name, args);
+  let mantissa =
+    crate::functions::string_ast::apply_mantissa_options(&parts.0, &opts);
+  Some((mantissa, parts.1.map(|e| e.to_string())))
 }
 
 /// The digits `BaseForm[x, base]` displays, via the one renderer that
