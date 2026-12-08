@@ -2142,13 +2142,173 @@ fn painter_sorted(
   let projected: Vec<_> = triangles.iter().map(|t| t.projected).collect();
   let depths: Vec<_> = triangles.iter().map(|t| t.depth).collect();
   let opacities: Vec<_> = triangles.iter().map(|t| t.opacity).collect();
-  let order =
-    painter_order(&worlds, &projected, &depths, &opacities, camera, edges);
+  let faces = translucent_faces(&triangles, &worlds);
+  let order = painter_order(
+    &worlds,
+    &projected,
+    &depths,
+    &opacities,
+    camera,
+    edges,
+    Some(&faces),
+  );
   let mut slots: Vec<Option<Triangle>> =
     triangles.into_iter().map(Some).collect();
   let worlds = order.iter().map(|&i| worlds[i]).collect();
   let triangles = order.into_iter().filter_map(|i| slots[i].take()).collect();
   (triangles, worlds)
+}
+
+/// The translucent flat polygon each triangle is a piece of, as an id shared
+/// by its pieces: triangles that are cuts of one triangulated face (not
+/// outlined on every edge), share a corner-exact edge, lie in one plane and
+/// are styled alike belong together. Every other triangle is its own face.
+fn translucent_faces(
+  triangles: &[Triangle],
+  worlds: &[[Point3D; 3]],
+) -> Vec<usize> {
+  use std::collections::HashMap;
+  let n = triangles.len();
+  let mut parent: Vec<usize> = (0..n).collect();
+  fn find(parent: &mut [usize], mut k: usize) -> usize {
+    while parent[k] != k {
+      parent[k] = parent[parent[k]];
+      k = parent[k];
+    }
+    k
+  }
+  let piece = |t: &Triangle| {
+    t.opacity > 0.0
+      && t.opacity < 1.0
+      && paints_flat(t)
+      && t.texture.is_none()
+      && t.boundary != [true; 3]
+  };
+  let alike = |a: &Triangle, b: &Triangle| {
+    a.color == b.color
+      && a.opacity == b.opacity
+      && a.edge_color == b.edge_color
+      && a.edge_opacity == b.edge_opacity
+      && a.edge_width == b.edge_width
+      && a.edge_dashing == b.edge_dashing
+  };
+  let key = |p: Point3D| (p.x.to_bits(), p.y.to_bits(), p.z.to_bits());
+  let tolerance = near_coplanar_tolerance(worlds);
+  let mut by_edge: HashMap<_, Vec<usize>> = HashMap::new();
+  for (k, t) in triangles.iter().enumerate() {
+    if !piece(t) {
+      continue;
+    }
+    for e in 0..3 {
+      // Only an internal cut joins two pieces of one polygon.
+      if t.boundary[e] {
+        continue;
+      }
+      let (a, b) = (key(worlds[k][e]), key(worlds[k][(e + 1) % 3]));
+      by_edge
+        .entry(if a <= b { (a, b) } else { (b, a) })
+        .or_default()
+        .push(k);
+    }
+  }
+  for sharing in by_edge.values() {
+    for (x, &i) in sharing.iter().enumerate() {
+      for &j in &sharing[x + 1..] {
+        if alike(&triangles[i], &triangles[j])
+          && coplanar(&worlds[i], &worlds[j], tolerance)
+        {
+          let (ri, rj) = (find(&mut parent, i), find(&mut parent, j));
+          parent[ri.max(rj)] = ri.min(rj);
+        }
+      }
+    }
+  }
+  (0..n).map(|k| find(&mut parent, k)).collect()
+}
+
+/// Back-to-front order of the triangles under the draw-order constraints
+/// `after` (lowest `rank` first among those free to go), with the pieces of
+/// each translucent face (`faces`, see [`translucent_faces`]) drawn one
+/// after another: a face is ordered as one node carrying all its pieces'
+/// constraints. Painted in a row, the pieces are filled as one shape, so no
+/// anti-aliasing seam traces the triangulation across the face (the two
+/// caps of a thin translucent disk otherwise interleave by depth). A face
+/// whose node would close a cycle of constraints, so that no order draws
+/// it in one go, is ordered piece by piece.
+fn order_keeping_faces_together(
+  after: &[Vec<usize>],
+  rank: &[usize],
+  faces: &[usize],
+) -> Vec<usize> {
+  let n = after.len();
+  let mut size = vec![0usize; n];
+  for &f in faces {
+    size[f] += 1;
+  }
+  let mut whole: Vec<bool> = size.iter().map(|&c| c > 1).collect();
+  if !whole.iter().any(|&w| w) {
+    return topological_order_breaking_cycles(after, rank);
+  }
+  loop {
+    // Node of each triangle: its face's, while the face is kept whole.
+    let mut node_of = vec![usize::MAX; n];
+    let mut members: Vec<Vec<usize>> = Vec::new();
+    let mut face_node = vec![usize::MAX; n];
+    for k in 0..n {
+      let f = faces[k];
+      let node = if whole[f] {
+        if face_node[f] == usize::MAX {
+          face_node[f] = members.len();
+          members.push(Vec::new());
+        }
+        face_node[f]
+      } else {
+        members.push(Vec::new());
+        members.len() - 1
+      };
+      node_of[k] = node;
+      members[node].push(k);
+    }
+    let mut node_after: Vec<Vec<usize>> = vec![Vec::new(); members.len()];
+    for k in 0..n {
+      for &j in &after[k] {
+        if node_of[j] != node_of[k] {
+          node_after[node_of[k]].push(node_of[j]);
+        }
+      }
+    }
+    for list in &mut node_after {
+      list.sort_unstable();
+      list.dedup();
+    }
+    let (component, count) = strongly_connected_components(&node_after);
+    let mut in_component = vec![0usize; count];
+    for &c in &component {
+      in_component[c] += 1;
+    }
+    let mut split_any = false;
+    for (node, group) in members.iter().enumerate() {
+      if group.len() > 1 && in_component[component[node]] > 1 {
+        whole[faces[group[0]]] = false;
+        split_any = true;
+      }
+    }
+    if split_any {
+      continue;
+    }
+    let node_rank: Vec<usize> = members
+      .iter()
+      .map(|m| m.iter().map(|&k| rank[k]).min().unwrap_or(usize::MAX))
+      .collect();
+    return topological_order_breaking_cycles(&node_after, &node_rank)
+      .into_iter()
+      .flat_map(|node| {
+        let mut group = members[node].clone();
+        group.sort_unstable_by_key(|&k| rank[k]);
+        group
+      })
+      .collect();
+  }
 }
 
 /// Back-to-front draw order for the triangles. A centroid sort alone draws a
@@ -2164,6 +2324,7 @@ fn painter_order(
   opacities: &[f64],
   camera: &Camera,
   edges: Option<Vec<Vec<usize>>>,
+  faces: Option<&[usize]>,
 ) -> Vec<usize> {
   let n = verts.len();
   // Depths that agree to within rounding noise are ties, kept in the order
@@ -2194,7 +2355,10 @@ fn painter_order(
   for (r, &k) in by_depth.iter().enumerate() {
     rank[k] = r;
   }
-  topological_order_breaking_cycles(&after, &rank)
+  match faces {
+    Some(faces) => order_keeping_faces_together(&after, &rank, faces),
+    None => topological_order_breaking_cycles(&after, &rank),
+  }
 }
 
 /// The pairwise draw-order constraints of `painter_order`: `after[i]` lists
@@ -5272,11 +5436,14 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   Ok(crate::plot3d_result_with_structure(svg, structure))
 }
 
-#[allow(clippy::too_many_arguments)]
-/// The SVG paint a triangle is filled with: a gradient between its lit
-/// corner colors when it is smoothly shaded, else its flat color. A
-/// gradient's definition is written to `svg` (once) before the polygon
-/// that uses it.
+/// Whether a triangle is filled in its one `color`: it has no corner
+/// colors, or (the flat cap of a smoothly shaded solid) all of them are
+/// that color.
+pub(crate) fn paints_flat(t: &Triangle) -> bool {
+  t.vertex_colors
+    .is_none_or(|corners| corners.iter().all(|&c| c == t.color))
+}
+
 /// The triangles from `tris[start]` on that are painted as one translucent
 /// flat face: each next triangle in the draw order has the same color,
 /// opacity and outline style, carries no gradient or texture, and shares
@@ -5290,7 +5457,7 @@ pub(crate) fn translucent_face_run(
   let flat = |t: &Triangle| {
     t.opacity > 0.0
       && t.opacity < 1.0
-      && t.vertex_colors.is_none()
+      && paints_flat(t)
       && t.texture.is_none()
       && t.boundary != [true; 3]
   };
@@ -5323,6 +5490,10 @@ pub(crate) fn translucent_face_run(
   &tris[start..end]
 }
 
+/// The SVG paint a triangle is filled with: a gradient between its lit
+/// corner colors when it is smoothly shaded, else its flat color. A
+/// gradient's definition is written to `svg` (once) before the polygon
+/// that uses it.
 pub(crate) fn triangle_paint(
   tri: &Triangle,
   corners: [(f64, f64); 3],
@@ -33843,8 +34014,9 @@ mod painter_order_tests {
       .collect();
     let projected: Vec<_> = tris.iter().map(|t| t.projected).collect();
     let opacities: Vec<_> = tris.iter().map(|t| t.opacity).collect();
-    let order =
-      painter_order(&verts, &projected, &depths, &opacities, &camera, None);
+    let order = painter_order(
+      &verts, &projected, &depths, &opacities, &camera, None, None,
+    );
     let covers = |t: &[Point3D; 3], (x, y): (f64, f64)| {
       let side = |a: Point3D, b: Point3D| {
         (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x)
@@ -34224,6 +34396,7 @@ mod painter_order_tests {
       &depths,
       &vec![1.0; verts.len()],
       &camera,
+      None,
       None,
     );
     assert_eq!(order.len(), verts.len());

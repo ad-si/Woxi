@@ -16455,7 +16455,10 @@ mod plot3d {
         let svg = export_svg(code);
         let faces: Vec<&str> = svg
           .lines()
-          .filter(|l| l.starts_with("<polygon ") && l.contains("opacity="))
+          .filter(|l| {
+            (l.starts_with("<polygon ") || l.starts_with("<path "))
+              && l.contains("opacity=")
+          })
           .collect();
         assert!(!faces.is_empty(), "{code}: {svg}");
         assert!(
@@ -70942,11 +70945,16 @@ mod tube_and_cap_form {
     );
     assert!(capped.contains("<polygon"));
     assert_eq!(capped, with_none, "CapForm[None] must not open a Cone");
-    // 48 lateral triangles (`CONE_SIDES`) plus a 48-triangle base fan.
-    let see_through =
-      export_svg("Graphics3D[{Opacity[0.5], Cone[{{0, 0, 0}, {0, 0, 1}}, 1]}]")
-        .matches("<polygon")
-        .count();
+    // 48 lateral triangles (`CONE_SIDES`) plus a 48-triangle base fan,
+    // as polygons or as the pieces of one translucent face's path.
+    let see_through_svg =
+      export_svg("Graphics3D[{Opacity[0.5], Cone[{{0, 0, 0}, {0, 0, 1}}, 1]}]");
+    let see_through = see_through_svg.matches("<polygon").count()
+      + see_through_svg
+        .split("<path d=\"")
+        .skip(1)
+        .map(|p| p.split('"').next().unwrap().matches('M').count())
+        .sum::<usize>();
     assert!(see_through >= 2 * 48, "the base disk must be drawn");
   }
 }
@@ -74544,7 +74552,17 @@ fn graphics3d_draws_platonic_solids_at_wolfram_vertices() {
   let corners = |svg: &str, tag: &str| -> Vec<(f64, f64)> {
     let mut pts: Vec<(f64, f64)> = Vec::new();
     for part in svg.split(tag).skip(1) {
-      let coords: Vec<f64> = if tag == "<circle cx=\"" {
+      let coords: Vec<f64> = if tag == "<path d=\"" {
+        // A translucent face's pieces are one path of `M… L… L… Z` runs.
+        part
+          .split('"')
+          .next()
+          .unwrap()
+          .split([' ', ',', 'M', 'L', 'Z'])
+          .filter(|c| !c.is_empty())
+          .map(|c| c.parse().unwrap())
+          .collect()
+      } else if tag == "<circle cx=\"" {
         let cx = part.split('"').next().unwrap();
         let cy = part
           .split("cy=\"")
@@ -74614,10 +74632,17 @@ fn graphics3d_draws_platonic_solids_at_wolfram_vertices() {
        {0.688191, 0.5, -0.425325}, {0.850651, 0., 0.425325}}",
     ),
   ] {
-    let drawn = corners(
-      &export_svg(&format!("Graphics3D[{{Opacity[0.5], {solid}}}, {view}]")),
-      "<polygon points=\"",
-    );
+    let svg =
+      export_svg(&format!("Graphics3D[{{Opacity[0.5], {solid}}}, {view}]"));
+    let mut drawn = corners(&svg, "<polygon points=\"");
+    for p in corners(&svg, "<path d=\"") {
+      if !drawn
+        .iter()
+        .any(|q| (q.0 - p.0).abs() < 0.3 && (q.1 - p.1).abs() < 0.3)
+      {
+        drawn.push(p);
+      }
+    }
     let expected = corners(
       &export_svg(&format!("Graphics3D[Point[{wl_vertices}], {view}]")),
       "<circle cx=\"",
@@ -87069,13 +87094,15 @@ fn unboxed_unranged_tall_3d_scene_at_fixed_size_is_sphere_framed() {
   assert_eq!(automatic, scene(", SphericalRegion -> True"));
   assert_ne!(automatic, scene(", SphericalRegion -> False"));
   // The building spans about 0.7 of the picture's height.
+  // The corners of its polygons and of its translucent faces' paths.
   let ys: Vec<f64> = automatic
     .split("points=\"")
     .skip(1)
+    .chain(automatic.split("<path d=\"").skip(1))
     .flat_map(|rest| {
       let pts = &rest[..rest.find('"').unwrap()];
       pts
-        .split_whitespace()
+        .split(|c: char| c.is_whitespace() || "MLZ".contains(c))
         .filter_map(|p| p.split(',').nth(1)?.parse::<f64>().ok())
         .collect::<Vec<_>>()
     })

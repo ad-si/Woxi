@@ -2162,6 +2162,44 @@ mod outlines {
     );
     assert!(!s.contains("<path d=\"M"), "{s}");
   }
+
+  // The fan pieces of each translucent cap of a solid are drawn one after
+  // another and filled as one path, even where the depth sort would
+  // interleave the two caps of a thin disk (their pieces at alternating
+  // depths), so no seams radiate from the cap's center.
+  #[test]
+  fn translucent_caps_are_one_fill_each() {
+    let pieces = |path: &str| path.matches('M').count();
+    for (prims, view) in [
+      (
+        "Opacity[0.8], Red, Cylinder[{{0, 0, 0}, {0, 0, 0.2}}, 5]",
+        "{0, -3, 1.8}",
+      ),
+      (
+        "Opacity[0.5], Red, Cylinder[{{0, 0, 0}, {0, 0, 1}}, 3]",
+        "{1.3, -2.4, 2}",
+      ),
+    ] {
+      let s = svg(&format!(
+        "Graphics3D[{{{prims}}}, ViewPoint -> {view}, Boxed -> False]"
+      ));
+      let cap_paths = s
+        .split("<path d=\"")
+        .skip(1)
+        .filter(|p| pieces(p.split('"').next().unwrap()) > 4)
+        .count();
+      assert_eq!(cap_paths, 2, "{prims}: {s}");
+      // No cap piece is left over as a polygon of its own.
+      assert!(
+        !s.split("<polygon ").skip(1).any(|p| p
+          .split("/>")
+          .next()
+          .unwrap()
+          .contains("rgb(255,0,0)")),
+        "{prims}: {s}"
+      );
+    }
+  }
 }
 
 mod ticks {
@@ -3750,8 +3788,9 @@ mod smooth_shading {
       // The face on top lets the lower one show through.
       format!("{{Cyan, {quad}, Opacity[0.5], Yellow, {quad}}}"),
     ] {
-      let n =
-        polygon_count(&svg(&format!("Graphics3D[{scene}, Boxed -> False]")));
+      // A translucent face is filled as one `<path>` of its pieces.
+      let drawn = svg(&format!("Graphics3D[{scene}, Boxed -> False]"));
+      let n = polygon_count(&drawn) + drawn.matches("<path d=\"M").count();
       assert!(n > one, "{scene}: {n} vs {one}");
     }
     let outlined = svg(&format!(
