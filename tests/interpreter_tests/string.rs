@@ -16928,6 +16928,58 @@ mod typeset_boxes_regressions {
     );
   }
 
+  /// TraditionalForm sets a rational coefficient of a factor that boxes too
+  /// heavily to go over the bar (a call on a sum, several factors with a
+  /// call) as a fraction in front of it, as TeXForm does, also behind a
+  /// minus and as a later term of a sum. A light factor (`log(x)`, `u²`)
+  /// still goes over one bar. Regression: `-Log[2 - 2 u]/2` was set as one
+  /// fraction rather than `-1/2 log(2 - 2 u)`.
+  #[test]
+  fn traditional_rational_coefficient_of_a_heavy_factor() {
+    clear_state();
+    assert_eq!(
+      interpret("ToBoxes[-Log[2 - 2 u]/2, TraditionalForm]").unwrap(),
+      "FormBox[RowBox[{-, RowBox[{FractionBox[1, 2],  , RowBox[{log, (, \
+       RowBox[{2, -, RowBox[{2,  , u}]}], )}]}]}], TraditionalForm]"
+    );
+    assert_eq!(
+      interpret("ToBoxes[Log[2 - 2 u]/2, TraditionalForm]").unwrap(),
+      "FormBox[RowBox[{FractionBox[1, 2],  , RowBox[{log, (, \
+       RowBox[{2, -, RowBox[{2,  , u}]}], )}]}], TraditionalForm]"
+    );
+    assert_eq!(
+      interpret("ToBoxes[x Sin[2 x]/4, TraditionalForm]").unwrap(),
+      "FormBox[RowBox[{FractionBox[1, 4],  , RowBox[{x,  , \
+       RowBox[{sin, (, RowBox[{2,  , x}], )}]}]}], TraditionalForm]"
+    );
+    assert_eq!(
+      interpret("ToBoxes[x/2 - Sin[2 x]/4, TraditionalForm]").unwrap(),
+      "FormBox[RowBox[{FractionBox[x, 2], -, RowBox[{FractionBox[1, 4],  , \
+       RowBox[{sin, (, RowBox[{2,  , x}], )}]}]}], TraditionalForm]"
+    );
+    // Light factors keep one bar, signed or not, alone or in a sum.
+    assert_eq!(
+      interpret("ToBoxes[-Log[x]/2, TraditionalForm]").unwrap(),
+      "FormBox[RowBox[{-, FractionBox[RowBox[{log, (, x, )}], 2]}], \
+       TraditionalForm]"
+    );
+    assert_eq!(
+      interpret("ToBoxes[-u^2/2, TraditionalForm]").unwrap(),
+      "FormBox[RowBox[{-, FractionBox[SuperscriptBox[u, 2], 2]}], \
+       TraditionalForm]"
+    );
+    assert_eq!(
+      interpret("ToBoxes[Sin[2 x]/4, TraditionalForm]").unwrap(),
+      "FormBox[FractionBox[RowBox[{sin, (, RowBox[{2,  , x}], )}], 4], \
+       TraditionalForm]"
+    );
+    assert_eq!(
+      interpret("ToBoxes[x/2 - y/3, TraditionalForm]").unwrap(),
+      "FormBox[RowBox[{FractionBox[x, 2], -, FractionBox[y, 3]}], \
+       TraditionalForm]"
+    );
+  }
+
   /// TraditionalForm sets a positive rational coefficient of a sum (or of a
   /// power of one) as a fraction in front of it; a monomial still goes over
   /// one bar.

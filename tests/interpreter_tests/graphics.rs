@@ -86125,6 +86125,30 @@ mod rational_coefficient_boxes {
     assert_eq!(interpret("ToBoxes[x/2]").unwrap(), "FractionBox[x, 2]");
   }
 
+  /// A negative rational coefficient of a product holding a sum goes in
+  /// front of it behind a minus, the way it does as a term of a sum
+  /// (`x/2 - 1/4 Sin[2 x]`). Regression: `-Sin[2 x]/4` alone was set as one
+  /// negated fraction.
+  #[test]
+  fn negative_rational_coefficient_of_a_sum_is_a_leading_fraction() {
+    clear_state();
+    assert_eq!(
+      interpret("ToBoxes[-Sin[2 x]/4]").unwrap(),
+      "RowBox[{-, RowBox[{FractionBox[1, 4],  , \
+       RowBox[{Sin, [, RowBox[{2,  , x}], ]}]}]}]"
+    );
+    assert_eq!(
+      interpret("ToBoxes[x/2 - Sin[2 x]/4]").unwrap(),
+      "RowBox[{FractionBox[x, 2], -, RowBox[{FractionBox[1, 4],  , \
+       RowBox[{Sin, [, RowBox[{2,  , x}], ]}]}]}]"
+    );
+    // A light factor keeps one bar.
+    assert_eq!(
+      interpret("ToBoxes[-Log[x]/2]").unwrap(),
+      "RowBox[{-, FractionBox[RowBox[{Log, [, x, ]}], 2]}]"
+    );
+  }
+
   #[test]
   fn rational_coefficient_of_a_row_stays_a_fraction() {
     assert_eq!(
