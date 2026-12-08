@@ -29880,7 +29880,10 @@ pub fn estimate_display_width(expr: &Expr) -> f64 {
     Expr::String(s) if s.contains('\n') => {
       s.split('\n').map(str::len).max().unwrap_or(0) as f64
     }
-    Expr::String(s) => s.chars().count() as f64,
+    Expr::String(s) => s
+      .chars()
+      .map(crate::functions::plot_padding::display_char_units)
+      .sum(),
     Expr::Identifier(s) => s.len() as f64,
     Expr::BigFloat(digits, prec) => {
       let parts = bigfloat_display_parts(digits, *prec);
@@ -51873,6 +51876,27 @@ fn text_alignment_anchor(item: &Expr) -> Option<&'static str> {
   };
   match name.as_str() {
     "Text" if args.len() == 1 => text_alignment_anchor(&args[0]),
+    // `Item[content, Alignment -> h]` (or `{h, v}`) places its content in
+    // the column's width by its own horizontal alignment.
+    "Item" if !args.is_empty() => args[1..]
+      .iter()
+      .filter_map(option_kv)
+      .find(|(k, _)| *k == "Alignment")
+      .and_then(|(_, v)| match v {
+        Expr::List(pair) if !pair.is_empty() => Some(&pair[0]),
+        Expr::Identifier(_) => Some(v),
+        _ => None,
+      })
+      .and_then(|h| match h {
+        Expr::Identifier(s) => match s.as_str() {
+          "Left" => Some("start"),
+          "Center" => Some("middle"),
+          "Right" => Some("end"),
+          _ => None,
+        },
+        _ => None,
+      })
+      .or_else(|| text_alignment_anchor(&args[0])),
     _ if is_style_wrapper(name) && !args.is_empty() => args[1..]
       .iter()
       .filter_map(option_kv)
@@ -52045,6 +52069,19 @@ pub(crate) fn is_inset_text_column(item: &Expr) -> bool {
       .filter_map(option_kv)
       .any(|(k, _)| k == "ItemSize" || k == "Frame")
     && !crate::evaluator::lays_out_a_graphic(core)
+}
+
+/// Whether a column item is a `TableForm` (or `MatrixForm`) of typeset
+/// text, possibly under `Item` and `Style` wrappers.
+fn is_typeset_table_item(item: &Expr) -> bool {
+  match item {
+    Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "Item" | "Style") && !args.is_empty() =>
+    {
+      is_typeset_table_item(&args[0])
+    }
+    _ => crate::evaluator::is_table_form_layout(item),
+  }
 }
 
 fn column_layout_svg(
@@ -52548,7 +52585,9 @@ fn column_layout_svg(
       Cell::Text(expr, plain) => {
         // `Style[text, TextAlignment -> a]` aligns its text within the
         // column's width, whatever the column's own alignment.
-        let (alignment, text_x) = match text_alignment_anchor(expr) {
+        let own = text_alignment_anchor(expr)
+          .or_else(|| items.get(i).and_then(text_alignment_anchor));
+        let (alignment, text_x) = match own {
           Some(own) if own != alignment => (
             own,
             match own {
@@ -52645,6 +52684,11 @@ fn column_layout_svg(
         } else {
           0.0
         };
+        // `Item[…, Alignment -> h]` places this item by its own alignment.
+        let alignment = items
+          .get(i)
+          .and_then(text_alignment_anchor)
+          .unwrap_or(alignment);
         let x_off: f64 = match alignment {
           "middle" => (total_width - cw) / 2.0,
           "end" => total_width - frame_padding - cw - margin,
@@ -52657,8 +52701,19 @@ fn column_layout_svg(
           .map_or_else(|| format!("0 0 {cw} {ch}"), |p| p.view_box);
         // A text line's padded box is centered on its (shorter) row.
         let y_off = y_cursor + (h.min(*ch) - ch) / 2.0;
+        // Typeset text (a line, or a `TableForm` of it) is never cut off at
+        // its box: a line whose glyphs run wider than measured (a letter
+        // drawn by a wider fallback face) spills into the margin rather
+        // than losing its edge. Pictures stay clipped to their own frame.
+        let overflow = if text_layout(i)
+          || items.get(i).is_some_and(is_typeset_table_item)
+        {
+          " overflow=\"visible\""
+        } else {
+          ""
+        };
         svg.push_str(&format!(
-          "<svg x=\"{x_off:.1}\" y=\"{y_off:.1}\" width=\"{cw:.1}\" height=\"{ch:.1}\" viewBox=\"{view_box}\" preserveAspectRatio=\"xMidYMid meet\">\n"
+          "<svg x=\"{x_off:.1}\" y=\"{y_off:.1}\" width=\"{cw:.1}\" height=\"{ch:.1}\" viewBox=\"{view_box}\" preserveAspectRatio=\"xMidYMid meet\"{overflow}>\n"
         ));
         svg.push_str(strip_svg_wrapper(child));
         svg.push_str("</svg>\n");
