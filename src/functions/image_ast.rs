@@ -1314,7 +1314,7 @@ impl Image3DView {
 
   /// The canvas point (x right, y down) where image coordinates `p` (in
   /// voxels, from the left-bottom-lowest corner of the box) are seen.
-  fn to_canvas(&self, p: [f64; 3]) -> (f64, f64) {
+  fn canvas_point(&self, p: [f64; 3]) -> (f64, f64) {
     let world = [0, 1, 2].map(|a| p[a] * self.voxel - self.half[a]);
     let q = [0, 1, 2].map(|a| world[a] - self.eye[a]);
     let dot =
@@ -1561,7 +1561,7 @@ pub fn image3d_axes_svg(e: &Expr) -> Option<String> {
       .collect(),
     _ => vec![None; 3],
   };
-  let center = view.to_canvas(extent.map(|e| 0.5 * e));
+  let center = view.canvas_point(extent.map(|e| 0.5 * e));
   let fmt = |v: f64| {
     if (v - v.round()).abs() < 1e-9 {
       format!("{}", v.round() as i64)
@@ -1579,7 +1579,7 @@ pub fn image3d_axes_svg(e: &Expr) -> Option<String> {
       for (k, &b) in others.iter().enumerate() {
         p[b] = if edges[axis][k] > 0.0 { extent[b] } else { 0.0 };
       }
-      view.to_canvas(p)
+      view.canvas_point(p)
     };
     let (a0, a1) = (point(0.0), point(extent[axis]));
     out.push_str(&format!(
