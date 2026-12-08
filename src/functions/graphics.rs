@@ -58539,6 +58539,13 @@ pub struct ManipulateSpec {
   /// its own next re-render) and replayed here — by the frontend, against
   /// the live bindings — only when a control other than this one changes.
   pub dynamic_locator_defaults: Vec<(String, String)>,
+  /// `(control name, part specification code)` for a multi-point `Locator`
+  /// control whose list a body `LocatorPane[Dynamic[var[[spec]]], …]`
+  /// drags only a part of: `LocatorPane[Dynamic[pts[[Range[k]]]], …]`
+  /// shows the first `k` points of `pts`, a count a slider may change. The
+  /// frontend re-resolves `spec` against the live bindings (see
+  /// [`manipulate_locator_shown_indices`]) and offers only those points.
+  pub locator_point_parts: Vec<(String, String)>,
   /// The variable animated by a `ControlType -> Trigger`/`Animator` control
   /// spec. Wolfram renders those as play buttons that sweep the variable
   /// over its range; the widget's animation targets this variable instead
@@ -61698,6 +61705,17 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     }
   }
 
+  // A pane dragging only a part of a point list (`LocatorPane[Dynamic[
+  // pts[[Range[k]]]], …]`) offers just the points that part selects.
+  let locator_point_parts: Vec<(String, String)> =
+    collect_locator_pane_part_specs(&args[0])
+      .into_iter()
+      .filter(|(var, _)| {
+        controls.iter().any(|c| {
+          matches!(c, ManipulateControl::Locator { name, .. } if name == var)
+        })
+      })
+      .collect();
   Some(ManipulateSpec {
     module_locals,
     body_wrapper,
@@ -61722,6 +61740,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     column_stacked_controls,
     framed_control_groups,
     dynamic_locator_defaults,
+    locator_point_parts,
     animation_var,
     animated,
     animation_rate,
@@ -62376,6 +62395,76 @@ fn collect_dynamic_module_proxies(
       }
     }
     _ => {}
+  }
+}
+
+/// `(variable, part specification code)` of every `LocatorPane[Dynamic[
+/// var[[spec]]], …]` in `expr` whose `spec` selects several points rather
+/// than one (a bare integer or a symbol, such as a `Table` iterator, picks
+/// a single point and leaves the whole list draggable). The first pane for
+/// a variable wins.
+fn collect_locator_pane_part_specs(expr: &Expr) -> Vec<(String, String)> {
+  fn walk(expr: &Expr, found: &mut Vec<(String, String)>) {
+    match expr {
+      Expr::FunctionCall { name, args } => {
+        if name == "LocatorPane"
+          && let Some(Expr::FunctionCall {
+            name: dname,
+            args: dargs,
+          }) = args.first()
+          && dname == "Dynamic"
+          && let Some(Expr::Part { expr: base, index }) = dargs.first()
+          && let Expr::Identifier(var) = base.as_ref()
+          && !matches!(
+            index.as_ref(),
+            Expr::Integer(_) | Expr::Identifier(_) | Expr::Part { .. }
+          )
+          && !found.iter().any(|(n, _)| n == var)
+        {
+          found.push((var.clone(), crate::syntax::expr_to_source_form(index)));
+        }
+        for a in args {
+          walk(a, found);
+        }
+      }
+      Expr::List(items) => {
+        for it in items {
+          walk(it, found);
+        }
+      }
+      Expr::CompoundExpr(items) => {
+        for it in items {
+          walk(it, found);
+        }
+      }
+      _ => {}
+    }
+  }
+  let mut found = Vec::new();
+  walk(expr, &mut found);
+  found
+}
+
+/// The 0-based positions of the points of the list `var` that the part
+/// specification `spec` selects (see
+/// [`ManipulateSpec::locator_point_parts`]), resolved against the globals
+/// currently installed. `None` when the specification does not resolve to
+/// positions of the list.
+pub fn manipulate_locator_shown_indices(
+  var: &str,
+  spec: &str,
+) -> Option<Vec<usize>> {
+  let code = format!("Flatten[{{Range[Length[{var}]][[{spec}]]}}]");
+  let expr = crate::interpret_to_expr(&code).ok()?;
+  match &evaluate_expr_to_expr(&expr).ok()? {
+    Expr::List(items) => items
+      .iter()
+      .map(|it| match it {
+        Expr::Integer(i) if *i >= 1 => Some(*i as usize - 1),
+        _ => None,
+      })
+      .collect(),
+    _ => None,
   }
 }
 
@@ -68190,6 +68279,7 @@ pub fn extract_list_animate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     column_stacked_controls: Vec::new(),
     framed_control_groups: Vec::new(),
     dynamic_locator_defaults: Vec::new(),
+    locator_point_parts: Vec::new(),
     animation_var: None,
     animation_rate: None,
     animation_rate_code: None,
@@ -68287,6 +68377,7 @@ pub fn extract_slide_view_spec(expr: &Expr) -> Option<ManipulateSpec> {
     column_stacked_controls: Vec::new(),
     framed_control_groups: Vec::new(),
     dynamic_locator_defaults: Vec::new(),
+    locator_point_parts: Vec::new(),
     animation_var: None,
     animation_rate: None,
     animation_rate_code: None,
@@ -68395,6 +68486,7 @@ pub fn extract_animator_spec(expr: &Expr) -> Option<ManipulateSpec> {
     column_stacked_controls: Vec::new(),
     framed_control_groups: Vec::new(),
     dynamic_locator_defaults: Vec::new(),
+    locator_point_parts: Vec::new(),
     animation_var: None,
     animation_rate: None,
     animation_rate_code: None,
@@ -68718,6 +68810,7 @@ pub fn extract_locator_pane_spec(expr: &Expr) -> Option<ManipulateSpec> {
     column_stacked_controls: Vec::new(),
     framed_control_groups: Vec::new(),
     dynamic_locator_defaults: Vec::new(),
+    locator_point_parts: Vec::new(),
     animation_var: None,
     animation_rate: None,
     animation_rate_code: None,
@@ -68796,6 +68889,7 @@ pub fn extract_click_pane_spec(expr: &Expr) -> Option<ManipulateSpec> {
     column_stacked_controls: Vec::new(),
     framed_control_groups: Vec::new(),
     dynamic_locator_defaults: Vec::new(),
+    locator_point_parts: Vec::new(),
     animation_var: None,
     animation_rate: None,
     animation_rate_code: None,
@@ -68883,6 +68977,7 @@ pub fn extract_control_spec(expr: &Expr) -> Option<ManipulateSpec> {
     column_stacked_controls: Vec::new(),
     framed_control_groups: Vec::new(),
     dynamic_locator_defaults: Vec::new(),
+    locator_point_parts: Vec::new(),
     animation_var,
     animation_rate: animate.and_then(|_| control_spec_animation_rate(&args[0])),
     animation_rate_code: animate
@@ -79479,6 +79574,37 @@ mod manipulate_dynamic_control_list_tests {
 
   fn names(spec: &ManipulateSpec) -> Vec<&str> {
     spec.controls.iter().map(ManipulateControl::name).collect()
+  }
+
+  /// `LocatorPane[Dynamic[pts[[Range[k]]]], …]` records the part it drags,
+  /// which resolves to the first `k` positions of the list; a pane over a
+  /// single element (`pts[[2]]`) records none.
+  #[test]
+  fn locator_pane_over_a_part_records_its_point_selection() {
+    let s = spec(
+      "Manipulate[LocatorPane[Dynamic[pts[[Range[k]]]], \
+       Graphics[Point[pts], PlotRange -> 9]], {k, 2, 6, 1}, \
+       {{pts, {{1, 1}, {2, 2}, {3, 3}, {4, 4}}}, {0, 0}, {9, 9}, None}]",
+    );
+    assert_eq!(
+      s.locator_point_parts,
+      vec![("pts".to_string(), "Range[k]".to_string())]
+    );
+    crate::interpret("pts = {{1, 1}, {2, 2}, {3, 3}, {4, 4}}; k = 3;").unwrap();
+    assert_eq!(
+      manipulate_locator_shown_indices("pts", "Range[k]"),
+      Some(vec![0, 1, 2])
+    );
+    assert_eq!(
+      manipulate_locator_shown_indices("pts", "2 ;; -1"),
+      Some(vec![1, 2, 3])
+    );
+    let single = spec(
+      "Manipulate[LocatorPane[Dynamic[pts[[2]]], \
+       Graphics[Point[pts], PlotRange -> 9]], \
+       {{pts, {{1, 1}, {2, 2}}}, {0, 0}, {9, 9}, None}]",
+    );
+    assert!(single.locator_point_parts.is_empty());
   }
 
   /// The whole control-spec list wrapped in `Dynamic[…]` (the

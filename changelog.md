@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- Woxi Studio: a `LocatorPane[Dynamic[pts[[spec]]], …]` that drags only a
+    part of a point list (`pts[[Range[k]]]`) offers just the points that
+    part selects, following the controls `spec` depends on, instead of
+    every point of the list.
 - `Histogram` honors `ChartElementFunction -> "GlassRectangle"` and
     `"FadingRectangle"`, shading its bins like `BarChart`'s bars.
 - A plot legend shows each series' `PlotMarkers` shape, drawn over the

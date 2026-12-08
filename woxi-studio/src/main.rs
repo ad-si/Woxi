@@ -5819,7 +5819,13 @@ fn render_manipulate_widget<'a>(
         let label_widget =
           manipulate_label_widget(&[], label, label_col_width, enabled);
         let mut points_col = Column::new().spacing(4);
-        for (point_idx, (x, y)) in points.iter().enumerate() {
+        // A pane dragging only part of the list offers just those points.
+        let shown = state.locator_shown.get(ctrl_idx).and_then(Option::as_ref);
+        for (point_idx, (x, y)) in points
+          .iter()
+          .enumerate()
+          .filter(|(i, _)| shown.is_none_or(|s| s.contains(i)))
+        {
           let mut x_slider = slider(*x_min..=*x_max, *x, move |v| {
             if enabled {
               Message::ManipulateLocatorChanged(
