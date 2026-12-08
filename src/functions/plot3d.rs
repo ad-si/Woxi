@@ -10745,9 +10745,12 @@ fn apply_3d_directive(expr: &Expr, style: &mut StyleState3D) -> bool {
       // the arguments — `EdgeForm[Black]`, `EdgeForm[{Thick, Red}]`,
       // `EdgeForm[Directive[Red, AbsoluteThickness[2]]]` — also styles the
       // outline.
+      // An empty directive list, `EdgeForm[{}]`, names no edge style at
+      // all and so draws no outline either, like `EdgeForm[]`.
       "EdgeForm" => {
         style.edges = !(args.is_empty()
-          || matches!(args.first(), Some(Expr::Identifier(s)) if s == "None"));
+          || matches!(args.first(), Some(Expr::Identifier(s)) if s == "None")
+          || matches!(args.first(), Some(Expr::List(items)) if items.is_empty()));
         // Edge directives add to the edge style in force, which
         // `EdgeForm[None]` only switches off: `EdgeForm[{Thick, Red}], …,
         // EdgeForm[Dashed]` draws thick red dashes.

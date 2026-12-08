@@ -454,6 +454,30 @@ mod solids {
     );
   }
 
+  /// `EdgeForm[{}]` gives an empty list of edge directives, which draws
+  /// the faces without outlines just like `EdgeForm[]`. Regression: the
+  /// empty list kept the default dark edges around translucent faces.
+  #[test]
+  fn edge_form_with_empty_directive_list_draws_no_edges() {
+    for prims in [
+      "Polygon[{{0, 0, 0}, {1, 0, 0}, {0, 1, 1}}]",
+      "Opacity[0.3], LightGray, Polygon[{{{0, 0, 0}, {1, 0, 0}, {1, 1, 0}}, {{0, 0, 1}, {1, 0, 1}, {1, 1, 1}}}]",
+      "Cuboid[{0, 0, 0}, {1, 2, 3}]",
+    ] {
+      let no_edges = svg(&format!("Graphics3D[{{EdgeForm[], {prims}}}]"));
+      assert_eq!(
+        svg(&format!("Graphics3D[{{EdgeForm[{{}}], {prims}}}]")),
+        no_edges,
+        "{prims}"
+      );
+      assert_ne!(
+        svg(&format!("Graphics3D[{{{prims}}}]")),
+        no_edges,
+        "{prims}"
+      );
+    }
+  }
+
   #[test]
   fn uniform_vertex_opacity_is_applied_to_the_polygon() {
     assert_eq!(
