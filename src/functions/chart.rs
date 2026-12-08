@@ -1526,7 +1526,7 @@ fn is_traditional_formula_label(expr: &Expr) -> bool {
 }
 
 /// Position for chart labels placed with `Placed[labels, position]`.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum LabelPosition {
   Below,  // Below the bar at the x-axis (default)
   Above,  // Just above the top of the bar
@@ -4310,6 +4310,34 @@ pub(crate) fn invalid_dataset(head: &str, args: &[Expr]) -> Expr {
 /// being ignored; `WeightedData` / `EventData` their values, the weights and
 /// censoring being ignored. Returns `None` for any other data. Shared by `BarChart`,
 /// `PieChart` and `Histogram`.
+/// `BarChart[{y1, y2, …}, ChartLayout -> "Stacked" | "Percentile"]`: the
+/// values of a flat list are piled into one bar, as the bars of the single
+/// group `{{y1, y2, …}}` (each value keeping its own color), rather than
+/// standing side by side. `None` for any other data or layout.
+fn flat_data_as_one_stack(args: &[Expr]) -> Option<Vec<Expr>> {
+  let stacks = args[1..].iter().any(|opt| {
+    crate::functions::graphics::option_name_value(opt).is_some_and(|(n, v)| {
+      n == "ChartLayout"
+        && matches!(&*v, Expr::String(s) if s == "Stacked" || s == "Percentile")
+    })
+  });
+  if !stacks {
+    return None;
+  }
+  let data = evaluate_expr_to_expr(args.first()?).ok()?;
+  match &data {
+    Expr::List(items)
+      if items.len() > 1
+        && items.iter().all(|item| !matches!(item, Expr::List(_))) =>
+    {
+      let mut new_args = args.to_vec();
+      new_args[0] = Expr::List(vec![data.clone()].into());
+      Some(new_args)
+    }
+    _ => None,
+  }
+}
+
 pub(crate) fn chart_data_args(
   args: &[Expr],
   datasets_legended: bool,
@@ -4498,6 +4526,9 @@ pub fn bar_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(new_args) = chart_data_args(args, false) {
     return bar_chart_ast(&new_args);
   }
+  if let Some(new_args) = flat_data_as_one_stack(args) {
+    return bar_chart_ast(&new_args);
+  }
   let Ok(groups) = extract_grouped_values(&args[0]) else {
     return Ok(invalid_dataset("BarChart", args));
   };
@@ -4597,6 +4628,12 @@ pub fn bar_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if opts.bar_origin_left {
     let svg = crate::functions::plot::generate_horizontal_bar_svg(
       &groups,
+      crate::functions::plot::HorizontalBarLayout {
+        layout: opts.layout,
+        spacing: bar_chart_look(args).bar_spacing,
+        label_position: opts.chart_label_position,
+        labels_per_bar: !opts.chart_labels_group_level,
+      },
       opts.svg_width,
       opts.svg_height,
       opts.full_width,
@@ -8011,13 +8048,41 @@ pub(crate) fn with_chart_legend_laid_out(
     );
   }
   let (bg, _, _, _, _) = crate::functions::plot::plot_theme();
-  let mut entries = format!(
-    "<rect x=\"{w}\" width=\"{}\" height=\"{h}\" fill=\"rgb({},{},{})\"/>\n",
-    legend_width * scale,
-    bg.0,
-    bg.1,
-    bg.2
+  let fill = format!("fill=\"rgb({},{},{})\"/>", bg.0, bg.1, bg.2);
+  // The chart's background plate is widened to take in the legend, so the
+  // picture keeps a single plate (which an enclosing `Background` removes
+  // to show through); a chart without one gets a plate behind the legend.
+  // Either form of plate: a chart's own, or the one plotters paints.
+  let hex = format!(
+    "opacity=\"1\" fill=\"#{:02X}{:02X}{:02X}\" stroke=\"none\"/>",
+    bg.0, bg.1, bg.2
   );
+  let plates = [
+    (
+      format!("<rect width=\"{w}\" height=\"{h}\" {fill}"),
+      format!("<rect width=\"{new_w}\" height=\"{h}\" {fill}"),
+    ),
+    (
+      format!("<rect x=\"0\" y=\"0\" width=\"{w}\" height=\"{h}\" {hex}"),
+      format!("<rect x=\"0\" y=\"0\" width=\"{new_w}\" height=\"{h}\" {hex}"),
+    ),
+  ];
+  let body = &svg[tag_end..];
+  let widened = plates.iter().find_map(|(plate, wide)| {
+    let at = body.find(plate.as_str())?;
+    (!body[..at].contains("<rect"))
+      .then(|| format!("{}{wide}{}", &body[..at], &body[at + plate.len()..]))
+  });
+  let (body, mut entries) = match widened {
+    Some(body) => (body, String::new()),
+    _ => (
+      body.to_string(),
+      format!(
+        "<rect x=\"{w}\" width=\"{}\" height=\"{h}\" {fill}\n",
+        legend_width * scale
+      ),
+    ),
+  };
   entries.push_str(&if row {
     crate::functions::plot::chart_legend_row_svg(
       legends,
@@ -8037,7 +8102,6 @@ pub(crate) fn with_chart_legend_laid_out(
       bold,
     )
   });
-  let body = &svg[tag_end..];
   let close = body.rfind("</svg>").unwrap_or(body.len());
   format!("{new_tag}{}{entries}{}", &body[..close], &body[close..])
 }

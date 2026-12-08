@@ -31537,6 +31537,120 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert!(b[0].0 < b[1].0 && b[1].0 < b[2].0);
     }
 
+    /// A flat list under `ChartLayout -> "Stacked"` is one dataset: its
+    /// values pile up in a single bar rather than standing side by side.
+    #[test]
+    fn bar_chart_stacked_flat_list_is_one_bar() {
+      let b = bar_rects(&export_svg(
+        r#"BarChart[{1, 2, 3}, ChartLayout -> "Stacked"]"#,
+      ));
+      assert_eq!(b.len(), 3);
+      assert!(b.iter().all(|r| r.0 == b[0].0), "{b:?}");
+      let bottom = |r: &(i64, i64, i64)| r.1 + r.2;
+      assert!((bottom(&b[1]) - b[0].1).abs() <= 1);
+      assert!((bottom(&b[2]) - b[1].1).abs() <= 1);
+    }
+
+    /// The `(x, y, width, height)` of each bar of a horizontal chart (every
+    /// `<rect>` with a tooltip).
+    fn horizontal_bars(svg: &str) -> Vec<(f64, f64, f64, f64)> {
+      let attr = |tag: &str, name: &str| -> f64 {
+        let pat = format!(" {name}=\"");
+        let start = tag.find(&pat).unwrap() + pat.len();
+        let end = start + tag[start..].find('"').unwrap();
+        tag[start..end].parse().unwrap()
+      };
+      svg
+        .split("<rect")
+        .filter(|t| t.contains("<title>"))
+        .map(|t| {
+          (
+            attr(t, "x"),
+            attr(t, "y"),
+            attr(t, "width"),
+            attr(t, "height"),
+          )
+        })
+        .collect()
+    }
+
+    /// `BarOrigin -> Left` lays its bars out like a vertical chart turned
+    /// on its side, `ChartLayout` included: a percentile stack of a flat
+    /// list is one bar whose segments end to end span 0 to 100.
+    /// Regression: the horizontal chart ignored `ChartLayout`, drawing one
+    /// bar per value.
+    #[test]
+    fn horizontal_bar_chart_percentile_stacks_one_bar() {
+      let svg = export_svg(
+        r#"BarChart[{1, 3}, BarOrigin -> Left, ChartLayout -> "Percentile"]"#,
+      );
+      let b = horizontal_bars(&svg);
+      assert_eq!(b.len(), 2, "{svg}");
+      // Same band, the second segment starting where the first ends, three
+      // times as long.
+      assert!((b[0].1 - b[1].1).abs() < 0.01 && (b[0].3 - b[1].3).abs() < 0.01);
+      assert!((b[0].0 + b[0].2 - b[1].0).abs() < 0.01);
+      assert!((b[1].2 - 3.0 * b[0].2).abs() < 0.5);
+      assert!(svg.contains(">100</text>"), "{svg}");
+    }
+
+    /// A horizontal `"Stacked"` chart of groups piles each group's values
+    /// in its own band, the band growing to the group's total.
+    #[test]
+    fn horizontal_bar_chart_stacked_groups() {
+      let b = horizontal_bars(&export_svg(
+        r#"BarChart[{{1, 2}, {2, 2}}, BarOrigin -> Left, ChartLayout -> "Stacked"]"#,
+      ));
+      assert_eq!(b.len(), 4);
+      // Two bands, each holding two end-to-end segments.
+      assert!((b[0].1 - b[1].1).abs() < 0.01 && (b[2].1 - b[3].1).abs() < 0.01);
+      assert!(b[0].1 > b[2].1, "the first group sits at the bottom");
+      assert!((b[0].0 + b[0].2 - b[1].0).abs() < 0.01);
+      let total = |i: usize| b[i].2 + b[i + 1].2;
+      assert!((total(2) / total(0) - 4.0 / 3.0).abs() < 0.01);
+    }
+
+    /// `ChartLabels -> Placed[labels, Above]` on a horizontal stack sets
+    /// each label above its own segment, centered on it, instead of on the
+    /// category axis.
+    #[test]
+    fn horizontal_bar_chart_labels_placed_above_segments() {
+      let svg = export_svg(
+        r#"BarChart[{1, 3}, BarOrigin -> Left, ChartLayout -> "Stacked", ChartLabels -> Placed[{"aa", "bb"}, Above]]"#,
+      );
+      let b = horizontal_bars(&svg);
+      let label_x = |text: &str| -> (f64, f64) {
+        let end = svg.find(&format!(">{text}</text>")).unwrap();
+        let tag = &svg[svg[..end].rfind("<text").unwrap()..end];
+        let attr = |name: &str| -> f64 {
+          let pat = format!(" {name}=\"");
+          let start = tag.find(&pat).unwrap() + pat.len();
+          let stop = start + tag[start..].find('"').unwrap();
+          tag[start..stop].parse().unwrap()
+        };
+        (attr("x"), attr("y"))
+      };
+      for (text, bar) in [("aa", b[0]), ("bb", b[1])] {
+        let (x, y) = label_x(text);
+        assert!((x - (bar.0 + bar.2 / 2.0)).abs() < 0.5, "{text}: {svg}");
+        assert!(y < bar.1, "{text} sits above its bar: {svg}");
+      }
+    }
+
+    /// A horizontal chart of plain groups keeps its bars side by side, the
+    /// first group at the bottom and the first bar of a group on top.
+    #[test]
+    fn horizontal_bar_chart_grouped_order() {
+      let b = horizontal_bars(&export_svg(
+        "BarChart[{{1, 2}, {3, 1}}, BarOrigin -> Left]",
+      ));
+      assert_eq!(b.len(), 4);
+      assert!(b.iter().all(|r| r.0 == b[0].0));
+      assert!(b[0].1 < b[1].1, "the first bar of a group is on top");
+      assert!(b[1].1 > b[2].1, "the first group is at the bottom");
+      assert!((b[2].2 - 3.0 * b[0].2).abs() < 0.5);
+    }
+
     /// Negative values hang below the axis, which the value range then
     /// includes. Regression: they were clamped to zero-height bars.
     #[test]

@@ -9552,6 +9552,19 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
       {
         return svg;
       }
+      // The plots of a grid with a `Background` are transparent, so the
+      // background shows through behind them.
+      let transparent: Vec<Expr>;
+      let args: &[Expr] = if name == "Grid"
+        && crate::functions::graphics::sets_background(&args[1..])
+      {
+        let mut owned = args.to_vec();
+        owned[0] = crate::functions::graphics::with_transparent_plots(&args[0]);
+        transparent = owned;
+        &transparent
+      } else {
+        args
+      };
       let rows: Vec<Vec<String>> = layout_rows(name, args)
         .iter()
         .map(|cells| {

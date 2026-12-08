@@ -9503,8 +9503,57 @@ pub(crate) fn fit_inset_box(
   }
 }
 
+/// The SVG of a 2D plot `g` without the opaque plate behind it, unless
+/// the plot sets a `Background` of its own: the picture shown over the
+/// background of an enclosing `Framed`/`Panel`. `None` for a non-plot or a
+/// 3D scene.
+fn transparent_plot_svg(g: &Expr) -> Option<String> {
+  let Expr::Graphics {
+    svg,
+    is_3d: false,
+    source,
+    ..
+  } = g
+  else {
+    return None;
+  };
+  let own_background = source
+    .as_ref()
+    .is_some_and(|source| sets_background(&source.options))
+    || graphics_options(g).is_some_and(|options| sets_background(&options));
+  if own_background {
+    return None;
+  }
+  Some(strip_plot_background_plate(svg))
+}
+
+/// `expr` with every 2D plot nested in its layouts (`Column`, `Row`,
+/// `Grid`, lists, `Style`, …) drawn without its opaque background plate.
+pub(crate) fn with_transparent_plots(expr: &Expr) -> Expr {
+  match expr {
+    Expr::Graphics { .. } => match transparent_plot_svg(expr) {
+      Some(stripped) => {
+        let mut g = expr.clone();
+        if let Expr::Graphics { svg, .. } = &mut g {
+          *svg = stripped;
+        }
+        g
+      }
+      None => expr.clone(),
+    },
+    Expr::List(items) => {
+      Expr::List(items.iter().map(with_transparent_plots).collect())
+    }
+    Expr::FunctionCall { name, args } => Expr::FunctionCall {
+      name: name.clone(),
+      args: args.iter().map(with_transparent_plots).collect(),
+    },
+    other => other.clone(),
+  }
+}
+
 /// Whether `options` give a `Background` other than `None`.
-fn sets_background(options: &[Expr]) -> bool {
+pub(crate) fn sets_background(options: &[Expr]) -> bool {
   options.iter().any(|o| {
     matches!(option_name_value(o), Some((n, v)) if n == "Background"
       && !matches!(v.as_ref(), Expr::Identifier(b) if b == "None"))
@@ -41586,6 +41635,13 @@ fn grid_svg_styled_internal_reporting(
     crate::functions::container_layout::take_scaled_item_basis();
   // Extract rows from args[0]
   let data = evaluate_expr_to_expr(&args[0])?;
+  // The plots of a grid with a `Background` are transparent, so the
+  // background shows through behind them.
+  let data = if sets_background(&args[1..]) {
+    with_transparent_plots(&data)
+  } else {
+    data
+  };
   let mut rows: Vec<Vec<Expr>> = match &data {
     Expr::List(items) => {
       // Check if it's a list of lists (matrix) or a flat list (single row)
@@ -51191,8 +51247,17 @@ pub fn column_to_svg_with_text_items(
   if let Some(grid_args) = column_as_grid_args(args) {
     return grid_svg_with_gaps(&grid_args, &[]).ok();
   }
-  let svg = column_layout_svg(args, text_items)?;
-  Some(decorate_layout_svg(svg, args.get(1..).unwrap_or(&[])))
+  let opts = args.get(1..).unwrap_or(&[]);
+  let svg = if sets_background(opts) {
+    // The plots of a column with a `Background` are transparent, so the
+    // background shows through behind them.
+    let mut transparent = args.to_vec();
+    transparent[0] = with_transparent_plots(&args[0]);
+    column_layout_svg(&transparent, text_items)?
+  } else {
+    column_layout_svg(args, text_items)?
+  };
+  Some(decorate_layout_svg(svg, opts))
 }
 
 /// The arguments of a `Column` with its `ItemStyle -> spec` option taken
@@ -51349,11 +51414,17 @@ fn decorate_layout_svg(svg: String, opts: &[Expr]) -> String {
   let (w, h) = parse_svg_wh(&svg);
   let mut svg = svg;
   if let Some(bg) = background {
-    // Behind every item: straight after the opening tag and its <defs>.
+    // Behind every item: straight after the opening tag and its own
+    // leading <defs> (not inside the first item, whose <defs> may come
+    // first otherwise — the rectangle then took that item's coordinates).
     let after_open = svg.find('>').map_or(0, |i| i + 1);
-    let at = svg[after_open..]
-      .find("</defs>")
-      .map_or(after_open, |i| after_open + i + "</defs>".len());
+    let at = if svg[after_open..].trim_start().starts_with("<defs") {
+      svg[after_open..]
+        .find("</defs>")
+        .map_or(after_open, |i| after_open + i + "</defs>".len())
+    } else {
+      after_open
+    };
     svg.insert_str(
       at,
       &format!(
@@ -52938,6 +53009,19 @@ pub fn row_to_svg(args: &[Expr]) -> Option<String> {
   if let Some(styled) = base_style_pushed_args("Row", args) {
     return row_to_svg(&styled);
   }
+  // The plots of a row with a `Background` are transparent, so the
+  // background shows through behind them.
+  let transparent: Vec<Expr>;
+  let args = if let Some(items) = args.first()
+    && sets_background(&args[1..])
+  {
+    let mut owned = args.to_vec();
+    owned[0] = with_transparent_plots(items);
+    transparent = owned;
+    &transparent[..]
+  } else {
+    args
+  };
   let fitted = row_pictures_fitted_to_box(args);
   let svg = match &fitted {
     // The row keeps the height its `ImageSize -> {w, h}` names, the
@@ -54216,16 +54300,12 @@ fn framed_box_to_svg(
       } else {
         (None, 0.0, 0.0)
       }
-    } else if let Expr::Graphics { svg, is_3d, .. } = content {
+    } else if let Expr::Graphics { svg, .. } = content {
       let (w, h) = parse_svg_wh(svg);
       // A plot without a `Background` of its own is transparent, so the
       // frame's `Background` shows through behind it.
-      let transparent = bg_fill.is_some()
-        && !*is_3d
-        && !graphics_options(content)
-          .is_some_and(|options| sets_background(&options));
-      let svg = if transparent {
-        strip_plot_background_plate(svg)
+      let svg = if bg_fill.is_some() {
+        transparent_plot_svg(content).unwrap_or_else(|| svg.clone())
       } else {
         svg.clone()
       };
@@ -54276,7 +54356,14 @@ fn framed_box_to_svg(
   // is drawn and framed, rather than printed as its own source text.
   let (inner_svg, inner_w, inner_h) = match inner_svg {
     None if crate::evaluator::lays_out_a_graphic(content) => {
-      let svg = crate::evaluator::expr_to_svg(content);
+      // The plots of a layout (`Framed[Column[{ListPlot[…], …}],
+      // Background -> c]`) are as transparent as a lone framed plot, so
+      // the frame's `Background` shows through behind each of them.
+      let svg = if bg_fill.is_some() {
+        crate::evaluator::expr_to_svg(&with_transparent_plots(content))
+      } else {
+        crate::evaluator::expr_to_svg(content)
+      };
       if svg.starts_with("<svg") {
         let (w, h) = parse_svg_wh(&svg);
         (Some(svg), w, h)
