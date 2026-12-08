@@ -1789,6 +1789,7 @@ fn shade_smoothly_with(
   let colors = crate::functions::smooth_shading::corner_colors(
     &worlds,
     exact,
+    false,
     &|p| frame.toward_at([p.x, p.y, p.z]),
     |i, n, p| shade(&facets[i], n, p),
   );
@@ -19381,9 +19382,16 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           .zip(&inward)
           .map(|(&(a, b, c), &flip)| if flip { [a, c, b] } else { [a, b, c] })
           .collect();
+        let analytic = matches!(
+          prim,
+          Primitive3D::Sphere { .. }
+            | Primitive3D::Cylinder { .. }
+            | Primitive3D::Cone { .. }
+        );
         let mut lit = crate::functions::smooth_shading::corner_colors(
           &corners,
           exact.as_deref(),
+          analytic,
           &|at| {
             let t = camera.toward_viewer(at);
             let len = v_len(t);
