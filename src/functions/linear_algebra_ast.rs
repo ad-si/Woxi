@@ -5313,8 +5313,36 @@ fn divide_exact_root(root: &Expr, d: i128) -> Option<Expr> {
 /// Build eigenvalue expression from quadratic formula components.
 /// Given polynomial x^2 + bx + c = 0, eigenvalues are (-b ± sqrt(b²-4c))/2.
 fn quadratic_eigenvalues(b_coeff: i128, c_coeff: i128) -> Vec<Expr> {
+  // Coefficients whose discriminant leaves i128 (entries of 10^30 square
+  // past it) take the quadratic formula through the evaluator, which
+  // works in big integers.
+  let discriminant = b_coeff.checked_neg().and_then(|_| {
+    b_coeff
+      .checked_mul(b_coeff)?
+      .checked_sub(c_coeff.checked_mul(4)?)
+  });
+  let Some(discriminant) = discriminant else {
+    let (b, c) = (Expr::Integer(b_coeff), Expr::Integer(c_coeff));
+    let sqrt_disc = call1(
+      "Sqrt",
+      plus(vec![
+        call("Power", vec![b.clone(), Expr::Integer(2)]),
+        times(vec![Expr::Integer(-4), c]),
+      ]),
+    );
+    let root = |sign: i128| {
+      let num = plus(vec![
+        times(vec![Expr::Integer(-1), b.clone()]),
+        times(vec![Expr::Integer(sign), sqrt_disc.clone()]),
+      ]);
+      // Expand distributes the 1/2 the way the i128 path folds it:
+      // `500…001 + Sqrt[…]`, not `(1000…002 + 2*Sqrt[…])/2`.
+      let root = call1("Expand", div2(num, Expr::Integer(2)));
+      crate::evaluator::evaluate_expr_to_expr(&root).unwrap_or(root)
+    };
+    return vec![root(1), root(-1)];
+  };
   let neg_b = -b_coeff; // This is the trace
-  let discriminant = b_coeff * b_coeff - 4 * c_coeff;
 
   if discriminant == 0 {
     // Repeated root
@@ -19614,11 +19642,14 @@ fn parse_symmetry(
     let Expr::Integer(i) = item else {
       return Err(SymmetryError::Invalid);
     };
-    let i = *i;
-    if i < 1 {
+    // A slot past the machine integers is no slot (wolframscript: symm).
+    let Some(slot) = i64::try_from(*i)
+      .ok()
+      .filter(|&i| i >= 1)
+      .map(|i| i as usize)
+    else {
       return Err(SymmetryError::Invalid);
-    }
-    let slot = i as usize;
+    };
     if slot > rank {
       return Err(SymmetryError::BeyondRank(slot));
     }

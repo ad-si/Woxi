@@ -1099,6 +1099,8 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "ReverseApplied" => Some((1, 2)),
     "OptionQ" => Some((1, 1)),
     "Options" => Some((1, 2)),
+    "SetOptions" => Some((1, usize::MAX)),
+    "PlanarGraph" => Some((1, 2)),
     "OptionValue" => Some((1, 4)),
     "Or" => Some((0, usize::MAX)),
     "Order" => Some((2, 2)),
@@ -1900,5 +1902,168 @@ pub fn check_arg_count(
 
   crate::emit_message(&msg);
 
+  Some(Ok(unevaluated(name, args)))
+}
+
+/// How a builtin rejects an integer argument outside the machine integers
+/// (|n| ≥ 2^63) at one argument position. Each one is the message
+/// wolframscript gives for such an argument, which it leaves unevaluated.
+#[derive(Clone, Copy)]
+enum MachineIntMessage {
+  /// `::intnm` — non-negative machine-sized integer expected.
+  NonNegative,
+  /// `::intpm` — positive machine-sized integer expected.
+  Positive,
+  /// `::intm` — machine-sized integer expected.
+  Machine,
+  /// `::ilsm` — list of machine-sized integers expected.
+  MachineList,
+  /// `::dims` — a positive machine integer or a pair of them.
+  Dims,
+  /// `::arg1` — not a positive machine integer.
+  Arg1,
+  /// `::length` — should be a positive integer.
+  Length,
+  /// `ArrayPad::mlens`.
+  PadAmount,
+  /// `ArrayReshape::ilsmn`, which names the value as the "position".
+  ReshapeDims,
+  /// `PerfectNumber::largp`.
+  TooLarge,
+  /// `Groupings::ilst`.
+  GroupingsSpec,
+  /// `CenterArray::adimsp`.
+  ArrayDimension,
+  /// `Downsample::factor`, naming the array's depth.
+  DownsampleFactor,
+}
+
+/// The argument position (1-based) a builtin checks for a machine integer,
+/// with the message for one past that range; positions are matched only
+/// for the listed argument count (`None`: any count).
+fn machine_int_position(
+  name: &str,
+  argc: usize,
+) -> Option<(usize, MachineIntMessage)> {
+  use MachineIntMessage::{
+    Arg1, ArrayDimension, Dims, DownsampleFactor, GroupingsSpec, Length,
+    Machine, MachineList, NonNegative, PadAmount, Positive, ReshapeDims,
+    TooLarge,
+  };
+  let (pos, message) = match (name, argc) {
+    ("BernoulliB" | "EulerE" | "Cyclotomic" | "CardinalBSplineBasis", _) => {
+      (1, NonNegative)
+    }
+    ("ArrayFlatten", 2) | ("IntegerString", 3) => {
+      (if argc == 3 { 3 } else { 2 }, NonNegative)
+    }
+    ("DeBruijnSequence", 2) => (2, Positive),
+    ("HankelMatrix", 1) => (1, Positive),
+    ("DiagonalMatrix", 2) => (2, Machine),
+    ("PadLeft" | "PadRight", 2) => (2, MachineList),
+    ("HilbertMatrix" | "IdentityMatrix", 1) => (1, Dims),
+    ("FourierDCTMatrix" | "FourierDSTMatrix", 1 | 2) => (1, Arg1),
+    ("HighpassFilter" | "LowpassFilter", 3) => (3, Length),
+    ("ArrayPad", 2) => (2, PadAmount),
+    ("ArrayReshape", 2) => (2, ReshapeDims),
+    ("PerfectNumber", 1) => (1, TooLarge),
+    ("Groupings", 2) => (1, GroupingsSpec),
+    ("CenterArray", 1 | 2) => (argc, ArrayDimension),
+    ("Downsample", 2) => (2, DownsampleFactor),
+    _ => return None,
+  };
+  Some((pos, message))
+}
+
+/// Reject an integer argument past the machine integers where the builtin
+/// needs a machine integer (a size, a count, an index): emit its message
+/// and leave the call unevaluated. Unchecked, such a value reached the
+/// implementation as a truncated or wrapped-around `usize`/`i64`.
+pub fn check_machine_int_args(
+  name: &str,
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  use MachineIntMessage::{
+    Arg1, ArrayDimension, Dims, DownsampleFactor, GroupingsSpec, Length,
+    Machine, MachineList, NonNegative, PadAmount, Positive, ReshapeDims,
+    TooLarge,
+  };
+  let (pos, message) = machine_int_position(name, args.len())?;
+  let arg = args.get(pos - 1)?;
+  let non_machine = match arg {
+    Expr::Integer(n) => i64::try_from(*n).is_err(),
+    Expr::BigInteger(_) => true,
+    _ => false,
+  };
+  // IntegerString's length must also be non-negative.
+  let negative_length =
+    name == "IntegerString" && matches!(arg, Expr::Integer(n) if *n < 0);
+  if !non_machine && !negative_length {
+    return None;
+  }
+  let call = || crate::syntax::expr_to_string(&unevaluated(name, args));
+  let value = crate::syntax::expr_to_string(arg);
+  let text = match message {
+    NonNegative => format!(
+      "{name}::intnm: Non-negative machine-sized integer expected at \
+       position {pos} in {}.",
+      call()
+    ),
+    Positive => format!(
+      "{name}::intpm: Positive machine-sized integer expected at position \
+       {pos} in {}.",
+      call()
+    ),
+    Machine => format!(
+      "{name}::intm: Machine-sized integer expected at position {pos} in {}.",
+      call()
+    ),
+    MachineList => format!(
+      "{name}::ilsm: List of machine-sized integers expected at position \
+       {pos} in {}.",
+      call()
+    ),
+    Dims => format!(
+      "{name}::dims: Dimension specification {value} should be a positive \
+       machine integer or a pair of positive machine integers."
+    ),
+    Arg1 => format!("{name}::arg1: {value} is not a positive machine integer."),
+    Length => format!("{name}::length: {value} should be a positive integer."),
+    PadAmount => format!(
+      "{name}::mlens: Padding amount {value} should be an integer, a pair \
+       of integers or a list of pairs of integers."
+    ),
+    ReshapeDims => format!(
+      "{name}::ilsmn: Single or list of non-negative machine-sized integers \
+       expected at position {value} of {}.",
+      call()
+    ),
+    TooLarge => format!(
+      "{name}::largp: Argument {value} in {} is too large for this \
+       implementation.",
+      call()
+    ),
+    GroupingsSpec => format!(
+      "{name}::ilst: Argument 1 of {} is expected to be a non-negative \
+       integer, a list or a list of lists.",
+      call()
+    ),
+    ArrayDimension => format!(
+      "{name}::adimsp: The specified array dimension {value} should be a \
+       positive machine integer, Inherited or a list of such elements."
+    ),
+    DownsampleFactor => {
+      let depth =
+        match crate::functions::list_helpers_ast::array_depth_ast(&args[0]) {
+          Ok(Expr::Integer(d)) => d,
+          _ => 0,
+        };
+      format!(
+        "{name}::factor: {value} is not a positive machine integer or a \
+         vector of such numbers of length {depth}."
+      )
+    }
+  };
+  crate::emit_message(&text);
   Some(Ok(unevaluated(name, args)))
 }

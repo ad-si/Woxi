@@ -7076,6 +7076,15 @@ fn expectation_numerical(
       ],
     )
   };
+  // A distribution called with the wrong number of parameters
+  // (`ExponentialDistribution[]`) is no distribution; its constructor
+  // already said so.
+  if let Some((min, max)) =
+    crate::evaluator::dispatch::arg_count::get_arg_count_range(dist_name)
+    && !(min..=max).contains(&dargs.len())
+  {
+    return unevaluated_result();
+  }
 
   // Determine integration bounds based on distribution
   let (lo, hi): (f64, f64) = match dist_name {

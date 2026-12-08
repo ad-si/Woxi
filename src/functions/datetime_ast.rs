@@ -4152,24 +4152,45 @@ pub fn julian_date_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     parts.push(0.0);
   }
 
-  let y_input = parts[0] as i64;
-  // No input year zero: 0 and -1 are both 1 BC (astronomical 0)
-  let y = if y_input < 0 { y_input + 1 } else { y_input };
-  let m = parts[1] as i64;
-  let d = parts[2] as i64;
-
-  // Proleptic Gregorian JDN (floor divisions for negative years)
-  let a = (14 - m).div_euclid(12);
-  let y2 = y + 4800 - a;
-  let m2 = m + 12 * a - 3;
-  let jdn = d + (153 * m2 + 2).div_euclid(5) + 365 * y2 + y2.div_euclid(4)
-    - y2.div_euclid(100)
-    + y2.div_euclid(400)
-    - 32045;
+  // Proleptic Gregorian JDN (floor divisions for negative years), exact in
+  // integers. A component too large for that (a year of 10^30 is
+  // legitimate input) takes the same formula in floating point.
+  let jdn_exact = || -> Option<i128> {
+    let int =
+      |v: f64| (v.is_finite() && v.abs() < 1e36).then(|| v.trunc() as i128);
+    let y_input = int(parts[0])?;
+    // No input year zero: 0 and -1 are both 1 BC (astronomical 0)
+    let y = if y_input < 0 { y_input + 1 } else { y_input };
+    let (m, d) = (int(parts[1])?, int(parts[2])?);
+    let a = (14 - m).div_euclid(12);
+    let y2 = y.checked_add(4800 - a)?;
+    let m2 = m.checked_add(12 * a - 3)?;
+    let days = 365i128.checked_mul(y2)?.checked_add(
+      y2.div_euclid(4) - y2.div_euclid(100) + y2.div_euclid(400),
+    )?;
+    d.checked_add(m2.checked_mul(153)?.checked_add(2)?.div_euclid(5))?
+      .checked_add(days)?
+      .checked_sub(32045)
+  };
+  let jdn = jdn_exact().map_or_else(
+    || {
+      let y = parts[0].trunc();
+      let y = if y < 0.0 { y + 1.0 } else { y };
+      let (m, d) = (parts[1].trunc(), parts[2].trunc());
+      let a = (14.0 - m).div_euclid(12.0);
+      let y2 = y + 4800.0 - a;
+      let m2 = m + 12.0 * a - 3.0;
+      d + (153.0 * m2 + 2.0).div_euclid(5.0) + 365.0 * y2 + y2.div_euclid(4.0)
+        - y2.div_euclid(100.0)
+        + y2.div_euclid(400.0)
+        - 32045.0
+    },
+    |jdn| jdn as f64,
+  );
 
   // Single division keeps the float rounding identical to wolframscript
   let seconds = (parts[3] - 12.0) * 3600.0 + parts[4] * 60.0 + parts[5];
-  Ok(Expr::Real(jdn as f64 + seconds / 86400.0))
+  Ok(Expr::Real(jdn + seconds / 86400.0))
 }
 
 // ─── MidDate ────────────────────────────────────────────────────────

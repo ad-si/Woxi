@@ -3615,8 +3615,10 @@ pub fn number_digit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Position: an integer or a list of integers
   let positions: Vec<i128> = match &args[1] {
     Expr::Integer(k) => vec![*k],
+    // An empty list names no position: `badspec`, as wolframscript says.
     Expr::List(items)
-      if items.iter().all(|i| matches!(i, Expr::Integer(_))) =>
+      if !items.is_empty()
+        && items.iter().all(|i| matches!(i, Expr::Integer(_))) =>
     {
       items
         .iter()

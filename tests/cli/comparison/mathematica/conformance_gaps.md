@@ -4449,6 +4449,16 @@ reproducible. 2×2 float matrices with complex eigenvalues stay as before.
 Generic dense float matrices also differ in the last 1–2 digits from
 WL/LAPACK.
 
+### Quadratic eigenvalues with a discriminant past 128 bits
+
+`Eigenvalues[{{10^30, 1}, {1, 2}}]` is `{500000000000000000000000000001 +
+Sqrt[2499…0002], 1999999999999999999999999999999/(500000000000000000000000000001
++ Sqrt[2499…0002])}` in wolframscript: the second root is written as the
+product of the roots over the first, which avoids the cancellation in `a -
+Sqrt[b]`. Woxi gives `500000000000000000000000000001 - Sqrt[2499…0002]`, the
+form both use for small entries (`{6 + Sqrt[17], 6 - Sqrt[17]}`). Where
+wolframscript switches forms was not determined.
+
 ### Eigenvalues of arbitrary-precision matrices come back at machine precision
 
 ```sh

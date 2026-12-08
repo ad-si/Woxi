@@ -314,3 +314,58 @@ pub(crate) fn pause_seconds(secs: f64) -> Result<(), InterpreterError> {
   }
   Ok(())
 }
+
+/// Physical memory of the machine in bytes (4 GiB where it cannot be
+/// read, as in the browser).
+fn physical_memory() -> u128 {
+  #[cfg(all(unix, not(target_arch = "wasm32")))]
+  {
+    // SAFETY: sysconf has no preconditions.
+    let (pages, page_size) = unsafe {
+      (
+        libc::sysconf(libc::_SC_PHYS_PAGES),
+        libc::sysconf(libc::_SC_PAGESIZE),
+      )
+    };
+    if pages > 0 && page_size > 0 {
+      return pages as u128 * page_size as u128;
+    }
+  }
+  1 << 32
+}
+
+/// Claim `bytes` for a result before building it, for builtins whose
+/// output size follows from an argument (an array dimension, a precision):
+/// an allocation that cannot succeed must not reach the allocator, which
+/// would abort the whole process.
+///
+/// Within a `MemoryConstrained` budget the request is measured against
+/// it, so the limit fires as if the memory had been allocated. Otherwise a
+/// request past the machine's physical memory fails the way it does in
+/// wolframscript: `General::nomem`, then an uncaught `SystemException`
+/// that ends the evaluation with no result.
+pub(crate) fn reserve_memory(bytes: u128) -> Result<(), InterpreterError> {
+  let (used, ceiling) = STATE.with(|s| (s.bytes.get(), s.ceiling.get()));
+  let wanted = i64::try_from(bytes).unwrap_or(i64::MAX);
+  if used.saturating_add(wanted) > ceiling {
+    let total = used.saturating_add(wanted);
+    fire_limits(|limit| matches!(limit, Limit::Memory(c) if c < total));
+    return Err(raise_limit_abort());
+  }
+  if bytes > physical_memory() {
+    crate::emit_message(
+      "General::nomem: The current computation was aborted because there \
+       was insufficient memory available to complete the computation.",
+    );
+    crate::emit_message(
+      "Throw::sysexc: Uncaught SystemException returned to top level. Can \
+       be caught with Catch[..., _SystemException].",
+    );
+    return Err(crate::start_termination(OUT_OF_MEMORY));
+  }
+  Ok(())
+}
+
+/// The termination tag of a failed [`reserve_memory`]; the top level
+/// shows no result for it.
+pub(crate) const OUT_OF_MEMORY: &str = "SystemException";

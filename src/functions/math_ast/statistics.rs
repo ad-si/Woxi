@@ -3878,6 +3878,28 @@ pub fn cumulant_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 2 {
     return symbolic();
   }
+  // An order past the machine integers cannot be iterated to:
+  // wolframscript's moment recursion reports its `Table` iterator (twice)
+  // and the call stays unevaluated.
+  if let Expr::Integer(_) | Expr::BigInteger(_) = &args[1]
+    && !matches!(&args[1], Expr::Integer(r) if i64::try_from(*r).is_ok())
+  {
+    let positive = match &args[1] {
+      Expr::Integer(r) => *r > 0,
+      Expr::BigInteger(r) => r.sign() == num_bigint::Sign::Plus,
+      _ => false,
+    };
+    if positive && matches!(&args[0], Expr::List(items) if !items.is_empty()) {
+      for _ in 0..2 {
+        crate::emit_message(&format!(
+          "Table::iterb: Iterator {{Statistics`MomentOperationsDump`k, 2, {}}} \
+           does not have appropriate bounds.",
+          expr_to_string(&args[1])
+        ));
+      }
+    }
+    return symbolic();
+  }
   let r = match expr_to_num(&args[1]) {
     Some(r) if r >= 0.0 && r.fract() == 0.0 => r as usize,
     _ => return symbolic(),
@@ -9450,6 +9472,7 @@ pub fn cycle_index_polynomial_ast(
 /// Returns the elements (as Cycles exprs, ordered lexicographically by
 /// image list) and the degree (largest moved point among the generators).
 fn permutation_group_closure(gens: &Expr) -> Option<(Vec<Expr>, usize)> {
+  const MAX_CLOSURE_DEGREE: i128 = 1_000_000;
   let Expr::List(gen_list) = gens else {
     return None;
   };
@@ -9467,8 +9490,11 @@ fn permutation_group_closure(gens: &Expr) -> Option<(Vec<Expr>, usize)> {
         if let Expr::List(points) = c {
           let mut cyc = Vec::with_capacity(points.len());
           for p in points {
+            // Every image list is `degree` long, so like the element
+            // count below, the degree is capped for this brute-force
+            // closure (a point of 2^64 used to wrap to 0).
             if let Expr::Integer(v) = p
-              && *v >= 1
+              && (1..=MAX_CLOSURE_DEGREE).contains(v)
             {
               degree = degree.max(*v as usize);
               cyc.push(*v as usize);

@@ -3153,8 +3153,11 @@ fn parse_sparse_rules(
       }
       _ => vec![expr_to_i128(pattern)?],
     };
-    // Reject empty position, non-positive indices and rank mismatches.
-    if pos_vec.is_empty() || pos_vec.iter().any(|&p| p < 1) {
+    // Reject empty position, non-positive or non-machine indices and rank
+    // mismatches.
+    if pos_vec.is_empty()
+      || pos_vec.iter().any(|&p| p < 1 || i64::try_from(p).is_err())
+    {
       return None;
     }
     match rank {

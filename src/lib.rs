@@ -2226,6 +2226,17 @@ pub(crate) fn recursion_limit_exceeded(limit: usize) -> InterpreterError {
   start_termination("RecursionLimit")
 }
 
+thread_local! {
+  static NO_RESULT: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether the last top-level evaluation ended without any result, not
+/// even `Null` — an uncaught `SystemException` (out of memory), after which
+/// wolframscript prints nothing. Reading it clears it.
+pub fn take_no_result() -> bool {
+  NO_RESULT.with(Cell::take)
+}
+
 /// Begin unwinding the current evaluation with a `TerminatedEvaluation[tag]`.
 ///
 /// The signal is latched rather than merely returned: plenty of evaluation
@@ -3601,6 +3612,15 @@ fn interpret_on_stack(input: &str) -> Result<String, InterpreterError> {
             }
             Err(InterpreterError::Abort) => {
               return Ok("$Aborted".to_string());
+            }
+            // A failed memory reservation already printed its messages and
+            // leaves no result, as wolframscript does.
+            Err(InterpreterError::Terminated(
+              evaluator::resource_limits::OUT_OF_MEMORY,
+            )) => {
+              take_termination();
+              NO_RESULT.with(|n| n.set(true));
+              return Ok("\0".to_string());
             }
             Err(InterpreterError::Terminated(tag)) => {
               take_termination();

@@ -3742,6 +3742,43 @@ pub fn dispatch_list_operations(
       return Some(list_helpers_ast::peak_detect_ast(args));
     }
     "SparseArray" if !args.is_empty() => {
+      // An integer position with an index past the machine integers names
+      // no element of any array: SparseArray::posr, call unevaluated.
+      if let Expr::List(rules) = &args[0]
+        && let Some((lhs, depth)) = rules.iter().find_map(|r| match r {
+          Expr::Rule { pattern, .. } => match pattern.as_ref() {
+            Expr::List(pos)
+              if pos.iter().all(|p| {
+                matches!(p, Expr::Integer(_) | Expr::BigInteger(_))
+              }) && pos.iter().any(
+                |p| !matches!(p, Expr::Integer(i) if i64::try_from(*i).is_ok()),
+              ) =>
+            {
+              Some((r, pos.len()))
+            }
+            _ => None,
+          },
+          _ => None,
+        })
+      {
+        use crate::syntax::MessagePiece;
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          MessagePiece::Text(
+            "SparseArray::posr: The left-hand side of ".into(),
+          ),
+          MessagePiece::Expr(lhs),
+          MessagePiece::Text(" in ".into()),
+          MessagePiece::Expr(&args[0]),
+          MessagePiece::Text(format!(
+            " is not a position or a pattern that will match the position \
+               of an element in an array with depth {depth}."
+          )),
+        ]));
+        return Some(Ok(Expr::FunctionCall {
+          name: "SparseArray".into(),
+          args: args.to_vec().into(),
+        }));
+      }
       // A rule whose position cannot lie inside the given dimensions is
       // reported with SparseArray::posd and the call stays unevaluated.
       if args.len() >= 2
@@ -8516,57 +8553,39 @@ pub fn dispatch_list_operations(
     }
     // PermutationPower[perm, n] — apply permutation n times
     "PermutationPower" if args.len() == 2 => {
-      if let (Expr::List(perm), Some(n)) = (&args[0], expr_to_i128(&args[1])) {
-        let len = perm.len();
-        let mut indices = Vec::with_capacity(len);
-        let mut valid = true;
-        for p in perm {
-          if let Expr::Integer(v) = p {
-            indices.push(*v as usize);
-          } else {
-            valid = false;
-            break;
+      if let (Expr::List(_), Some(n)) = (&args[0], expr_to_i128(&args[1])) {
+        let Some(indices) =
+          permutation_list_indices("PermutationPower", &args[0], true)
+        else {
+          return Some(Ok(unevaluated("PermutationPower", args)));
+        };
+        // Each cycle of length L advances by n mod L (n < 0 runs the
+        // cycle backwards), so huge or negative powers need no inverse.
+        let len = indices.len();
+        let mut result = vec![0usize; len];
+        let mut visited = vec![false; len];
+        for start in 0..len {
+          if visited[start] {
+            continue;
+          }
+          let mut cycle = Vec::new();
+          let mut curr = start;
+          while !visited[curr] {
+            visited[curr] = true;
+            cycle.push(curr);
+            curr = indices[curr];
+          }
+          let cycle_len = cycle.len();
+          let shift = n.rem_euclid(cycle_len as i128) as usize;
+          for (i, &pos) in cycle.iter().enumerate() {
+            result[pos] = cycle[(i + shift) % cycle_len] + 1;
           }
         }
-        if valid {
-          // For negative n, use inverse first
-          let (indices, n) = if n < 0 {
-            // Compute inverse
-            let mut inv = vec![0usize; len];
-            for (i, &idx) in indices.iter().enumerate() {
-              inv[idx - 1] = i + 1;
-            }
-            (inv, -n)
-          } else {
-            (indices, n)
-          };
-          // Apply permutation n times efficiently using cycle decomposition
-          let mut result = vec![0usize; len];
-          let mut visited = vec![false; len];
-          for start in 0..len {
-            if visited[start] {
-              continue;
-            }
-            // Trace cycle
-            let mut cycle = Vec::new();
-            let mut curr = start;
-            while !visited[curr] {
-              visited[curr] = true;
-              cycle.push(curr);
-              curr = indices[curr] - 1;
-            }
-            let cycle_len = cycle.len();
-            let shift = (n as usize) % cycle_len;
-            for (i, &pos) in cycle.iter().enumerate() {
-              result[pos] = cycle[(i + shift) % cycle_len] + 1;
-            }
-          }
-          let result_exprs: Vec<Expr> = result
-            .into_iter()
-            .map(|v| Expr::Integer(v as i128))
-            .collect();
-          return Some(Ok(Expr::List(result_exprs.into())));
-        }
+        let result_exprs: Vec<Expr> = result
+          .into_iter()
+          .map(|v| Expr::Integer(v as i128))
+          .collect();
+        return Some(Ok(Expr::List(result_exprs.into())));
       }
       // PermutationPower[Cycles[{...}], n] — apply cycle-form permutation n times,
       // returning canonical Cycles form.
@@ -8581,115 +8600,73 @@ pub fn dispatch_list_operations(
         && cargs.len() == 1
         && let Expr::List(cycle_list) = &cargs[0]
       {
-        let mut max_elem: usize = 0;
-        let mut valid = true;
-        for cycle in cycle_list {
-          let Expr::List(c) = cycle else {
-            valid = false;
-            break;
-          };
-          for e in c {
-            if let Expr::Integer(v) = e {
-              if *v >= 1 {
-                let u = *v as usize;
-                if u > max_elem {
-                  max_elem = u;
-                }
-              } else {
-                valid = false;
-                break;
-              }
-            } else {
-              valid = false;
-              break;
-            }
-          }
-          if !valid {
-            break;
-          }
-        }
+        let valid = cycle_list.iter().all(|cycle| {
+          matches!(cycle, Expr::List(c)
+            if c.iter().all(|e| matches!(e, Expr::Integer(v) if *v >= 1)))
+        });
         if valid {
-          // Build the underlying permutation map perm[i] = σ(i) for i in 1..=N
-          let mut perm: Vec<usize> = (0..=max_elem).collect();
+          // σ as a map over its support only: a point may be any machine
+          // integer, so a dense table up to the largest one is not an
+          // option (`Cycles[{{1, 2^62}}]`).
+          let mut sigma: std::collections::BTreeMap<i128, i128> =
+            std::collections::BTreeMap::new();
           for cycle in cycle_list {
             if let Expr::List(c) = cycle {
-              let ints: Vec<usize> = c
+              let ints: Vec<i128> = c
                 .iter()
-                .filter_map(|e| {
-                  if let Expr::Integer(v) = e {
-                    Some(*v as usize)
-                  } else {
-                    None
-                  }
+                .filter_map(|e| match e {
+                  Expr::Integer(v) => Some(*v),
+                  _ => None,
                 })
                 .collect();
               if ints.len() >= 2 {
-                for i in 0..ints.len() - 1 {
-                  perm[ints[i]] = ints[i + 1];
+                for i in 0..ints.len() {
+                  sigma.insert(ints[i], ints[(i + 1) % ints.len()]);
                 }
-                perm[ints[ints.len() - 1]] = ints[0];
               }
             }
           }
-          // Invert if n < 0
-          let (perm, n_abs) = if n < 0 {
-            let mut inv = vec![0usize; max_elem + 1];
-            for i in 1..=max_elem {
-              inv[perm[i]] = i;
-            }
-            inv[0] = 0;
-            (inv, (-n) as u128)
-          } else {
-            (perm, n as u128)
-          };
-          // Compute σ^n_abs by decomposing into disjoint cycles and shifting
-          // each cycle by n_abs mod cycle_len. This is the same trick used
-          // for the list-form branch but adapted to a 1-indexed map.
-          let mut result: Vec<usize> = (0..=max_elem).collect();
-          let mut visited = vec![false; max_elem + 1];
-          visited[0] = true;
-          for start in 1..=max_elem {
-            if visited[start] {
-              continue;
-            }
-            let mut cycle = Vec::new();
-            let mut curr = start;
-            while !visited[curr] {
-              visited[curr] = true;
-              cycle.push(curr);
-              curr = perm[curr];
-            }
-            let cycle_len = cycle.len();
-            let shift = (n_abs % cycle_len as u128) as usize;
-            for (i, &pos) in cycle.iter().enumerate() {
-              result[pos] = cycle[(i + shift) % cycle_len];
-            }
-          }
-          // Build canonical Cycles from result: extract cycles, skip fixed
-          // points, rotate each so its smallest element comes first, and
-          // sort cycles by smallest element.
-          let mut visited2 = vec![false; max_elem + 1];
-          visited2[0] = true;
+          // σ^n shifts each cycle by n mod its length (n < 0 runs it
+          // backwards). Cycles come out rotated to their smallest point
+          // first and sorted by it, the canonical Cycles form.
+          let mut visited = std::collections::BTreeSet::new();
           let mut out_cycles: Vec<Vec<i128>> = Vec::new();
-          for start in 1..=max_elem {
-            if visited2[start] {
+          for &start in sigma.keys() {
+            if visited.contains(&start) {
               continue;
             }
             let mut cycle = Vec::new();
             let mut curr = start;
-            while !visited2[curr] {
-              visited2[curr] = true;
-              cycle.push(curr as i128);
-              curr = result[curr];
+            while visited.insert(curr) {
+              cycle.push(curr);
+              curr = sigma[&curr];
             }
-            if cycle.len() >= 2 {
-              let min_idx = cycle
-                .iter()
-                .enumerate()
-                .min_by_key(|(_, v)| *v)
-                .map_or(0, |(i, _)| i);
-              cycle.rotate_left(min_idx);
-              out_cycles.push(cycle);
+            let len = cycle.len();
+            let shift = n.rem_euclid(len as i128) as usize;
+            // The image of cycle[i] under σ^n is cycle[i + shift]; walk
+            // those images to split the power into its own cycles.
+            let image = |i: usize| (i + shift) % len;
+            let mut seen = vec![false; len];
+            for first in 0..len {
+              if seen[first] {
+                continue;
+              }
+              let mut sub = Vec::new();
+              let mut i = first;
+              while !seen[i] {
+                seen[i] = true;
+                sub.push(cycle[i]);
+                i = image(i);
+              }
+              if sub.len() >= 2 {
+                let min_idx = sub
+                  .iter()
+                  .enumerate()
+                  .min_by_key(|(_, v)| **v)
+                  .map_or(0, |(i, _)| i);
+                sub.rotate_left(min_idx);
+                out_cycles.push(sub);
+              }
             }
           }
           out_cycles.sort_by_key(|c| c[0]);

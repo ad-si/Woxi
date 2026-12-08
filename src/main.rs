@@ -230,7 +230,9 @@ fn run(cli: Cli) {
           // or output already printed e.g. Part error).
           // In CLI mode, display "Null" to match wolframscript behavior.
           if result == "\0" {
-            println!("Null");
+            if !woxi::take_no_result() {
+              println!("Null");
+            }
           } else {
             println!("{result}");
           }

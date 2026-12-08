@@ -9369,6 +9369,7 @@ font-size=\"90%\">i</tspan>"
   mod layout_display;
   mod lic_plot;
   mod music;
+  mod non_machine_arguments;
   mod plot_layout;
   mod plot_styling;
   mod row;

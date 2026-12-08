@@ -1651,6 +1651,11 @@ pub fn coefficient_arrays_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "Variables",
       args[0].clone(),
     ))?;
+    // No variables at all (`CoefficientArrays[-2]`): the polynomial is its
+    // own constant term. (Passing `{}` on would land back here.)
+    if matches!(&vars, Expr::List(v) if v.is_empty()) {
+      return Ok(Expr::List(vec![args[0].clone()].into()));
+    }
     return coefficient_arrays_ast(&[args[0].clone(), vars]);
   }
   if args.len() != 2 {

@@ -46,6 +46,9 @@ pub fn n_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         _ => p,
       };
       if effective.is_finite() && effective > 0.0 {
+        crate::evaluator::reserve_memory(
+          (effective * std::f64::consts::LOG2_10 / 8.0) as u128,
+        )?;
         return n_eval_arbitrary(&args[0], effective);
       }
     }
@@ -85,6 +88,11 @@ pub fn n_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } else {
       precision_f64
     };
+    // One number of p digits takes p·log2(10) bits; a precision no memory
+    // can hold fails before the bignum library is asked for it.
+    crate::evaluator::reserve_memory(
+      (precision_f64 * std::f64::consts::LOG2_10 / 8.0) as u128,
+    )?;
     return n_eval_arbitrary_precision_form(&args[0], precision_f64);
   }
   n_eval(&args[0])
