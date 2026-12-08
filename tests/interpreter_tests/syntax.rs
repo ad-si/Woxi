@@ -32,6 +32,42 @@ mod superscript_digit_in_symbol_names {
   }
 }
 
+// The letter and white-space characters outside ASCII are looked for only
+// once the next character is not ASCII; each kind must still be read as
+// before, both inside a symbol name and right before an operator.
+mod non_ascii_symbol_and_space_characters {
+  use super::*;
+
+  #[test]
+  fn private_use_and_letterlike_characters_continue_a_symbol() {
+    assert_eq!(
+      interpret(
+        "{Head[a\u{F800}b], Head[\u{25A0}x], Head[x\u{2026}y], \
+         Length[{a\u{F800}/b\u{25A0}, c\u{2026}+d}]}"
+      )
+      .unwrap(),
+      "{Symbol, Symbol, Symbol, 2}"
+    );
+    assert_eq!(
+      interpret("ToString[FullForm[Hold[\u{25A0}a/b, x\u{F800}-y]]]").unwrap(),
+      "Hold[Times[\\[FilledSquare]a, Power[b, -1]], \
+       Plus[x\\[FormalA], Times[-1, y]]]"
+    );
+  }
+
+  #[test]
+  fn non_ascii_spaces_separate_tokens() {
+    assert_eq!(
+      interpret(
+        "ToString[FullForm[Hold[a\u{00A0}+\u{2009}b, a\u{205F}b, \
+         f[\u{F360}x\u{2028}]]]]"
+      )
+      .unwrap(),
+      "Hold[Plus[a, b], Times[a, b], f[x]]"
+    );
+  }
+}
+
 mod dollar_in_symbol_names {
   use super::*;
 
@@ -103,6 +139,17 @@ mod char_escapes {
   #[test]
   fn hex_2digit_inside_string() {
     assert_eq!(interpret(r#""\.78""#).unwrap(), "x");
+  }
+
+  // Every escape inside a string is one backslash and the character it
+  // escapes; an escaped quote does not end the string.
+  #[test]
+  fn escapes_inside_string() {
+    assert_eq!(
+      interpret(r#"Characters["a\"b\\c\nd\te\rf\[Alpha]g"]"#).unwrap(),
+      "{a, \", b, \\, c, \n, d, \t, e, \r, f, α, g}"
+    );
+    assert_eq!(interpret(r#"StringLength["\\\""]"#).unwrap(), "2");
   }
 
   #[test]
