@@ -25267,6 +25267,49 @@ mod plot3d {
       assert!(!svg.contains("Sin["), "{svg}");
     }
 
+    /// A plot label holding a complex argument (`x + I y`) or a numeric
+    /// built-in without a display name of its own (`Re`, `Im`) is still
+    /// set in `TraditionalForm`: `Re[ArcCos[x + I y]]` reads
+    /// Re(cos⁻¹(x + ⅈ y)), not Re(ArcCos[x + ⅈ y]).
+    #[test]
+    fn plot_label_typesets_complex_arguments_and_numeric_heads() {
+      let italic =
+        |v: &str| format!("<tspan font-style=\"italic\">{v}</tspan>");
+      for (label, expected) in [
+        (
+          "Re[ArcCos[x + I y]]",
+          format!(
+            "Re(cos<tspan baseline-shift=\"super\" font-size=\"70%\">-1</tspan>({}",
+            italic("x")
+          ),
+        ),
+        ("Im[Sin[x]]", format!(">Im(sin({}))</text>", italic("x"))),
+        ("Sin[x + I y]", format!(">sin({}+", italic("x"))),
+        ("Abs[Gamma[x + I y]]", format!(">|\u{393}({}+", italic("x"))),
+        (
+          "Re[PolyLog[2, x]]",
+          format!(">Re(PolyLog(2, {}))</text>", italic("x")),
+        ),
+        // Integral and Airy functions use their abbreviations.
+        (
+          "Re[CosIntegral[x]]",
+          format!(">Re(Ci({}))</text>", italic("x")),
+        ),
+        ("Im[AiryAi[x]]", format!(">Im(Ai({}))</text>", italic("x"))),
+        ("SinhIntegral[x]", format!(">Shi({})</text>", italic("x"))),
+      ] {
+        let svg =
+          export_svg(&format!("Plot[x, {{x, 0, 1}}, PlotLabel -> {label}]"));
+        assert!(svg.contains(&expected), "{label}: {svg}");
+        assert!(!svg.contains("ArcCos["), "{label}: {svg}");
+        assert!(!svg.contains("Sin["), "{label}: {svg}");
+        assert!(!svg.contains("Gamma["), "{label}: {svg}");
+        assert!(!svg.contains("PolyLog["), "{label}: {svg}");
+        assert!(!svg.contains("Integral"), "{label}: {svg}");
+        assert!(!svg.contains("AiryAi"), "{label}: {svg}");
+      }
+    }
+
     /// A held formula or an equation as `PlotLabel` is typeset in
     /// `TraditionalForm` too: `HoldForm[z = Sin[2 x]]` reads `z = sin(2 x)`
     /// with italic letters, not the StandardForm `z = Sin[2 x]`.

@@ -2,6 +2,13 @@
 
 # Unreleased
 
+- A plot label holding a complex argument (`Sin[x + I y]`) or wrapped in
+    `Re`, `Im` or another numeric function without a display name of its
+    own is set in `TraditionalForm`: `Re[ArcCos[x + I y]]` reads
+    Re(cos⁻¹(x + ⅈ y)) instead of Re(ArcCos[x + ⅈ y]).
+- `TraditionalForm` writes the integral and Airy functions under their
+    abbreviations: `CosIntegral[x]` is Ci(x), `SinhIntegral[x]` Shi(x),
+    `ExpIntegralEi[x]` Ei(x), `LogIntegral[x]` li(x) and `AiryAi[x]` Ai(x).
 - `Histogram` honors `ChartElementFunction -> "GlassRectangle"` and
     `"FadingRectangle"`, shading its bins like `BarChart`'s bars.
 - A plot legend shows each series' `PlotMarkers` shape, drawn over the

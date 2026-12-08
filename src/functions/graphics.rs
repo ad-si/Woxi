@@ -33006,7 +33006,26 @@ pub(crate) fn is_traditional_math_label(e: &Expr) -> bool {
         | Expr::Real(_)
         | Expr::Constant(_)
         | Expr::String(_)
-    ) || is_math(e)
+    ) || is_number_literal(e)
+      || is_math(e)
+  }
+  // A complex or rational number (`I` in `x + I y`, `1/2` in `x/2`) and a
+  // numeric constant (`I`, `Pi`) inside a larger expression are numbers,
+  // not calls of the `Complex`/`Rational` heads or plain symbols. A domain
+  // such as `Reals` is no number.
+  fn is_number_literal(e: &Expr) -> bool {
+    match e {
+      Expr::Identifier(_) => crate::functions::predicate_ast::is_numeric_q(e),
+      Expr::FunctionCall { name, args }
+        if matches!(name.as_str(), "Complex" | "Rational")
+          && args.len() == 2 =>
+      {
+        args.iter().all(|a| {
+          matches!(a, Expr::Integer(_) | Expr::BigInteger(_) | Expr::Real(_))
+        })
+      }
+      _ => false,
+    }
   }
   fn is_math(e: &Expr) -> bool {
     match e {
@@ -33067,6 +33086,11 @@ pub(crate) fn is_traditional_math_label(e: &Expr) -> bool {
           )
           .is_some()
           || !crate::evaluator::functions::is_builtin_symbol(name)
+          // A numeric built-in without a display name of its own is still
+          // a mathematical function, applied in round brackets around its
+          // typeset arguments: `Re[Sin[x]]` is Re(sin(x)).
+          || (crate::functions::predicate_ast::is_numeric_function(name)
+            && crate::evaluator::dispatch::complex_and_special::tf_applies_head_in_parens(e))
           // A built-in with a notation of its own: `Prime[n]` is pₙ,
           // `Fibonacci[n]` Fₙ, `Floor[x]` ⌊x⌋, `BesselJ[2, x]` J₂(x).
           || crate::evaluator::dispatch::complex_and_special::tf_has_inline_notation(e);
