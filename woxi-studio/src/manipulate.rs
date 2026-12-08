@@ -11104,6 +11104,22 @@ mod tests {
     assert!(dump.contains("label: \"a×b\""), "{dump}");
   }
 
+  /// A caption that is the `TraditionalForm` of a quotient of products of
+  /// subscripted symbols (a ratio of heat capacities, say) reads with its
+  /// whole denominator in parentheses and set like the numerator — side by
+  /// side, not joined by `*` — rather than dividing by its first factor only.
+  #[test]
+  fn control_label_parenthesizes_a_product_denominator() {
+    let code = r#"Manipulate[b, {{b, 1, TraditionalForm[(Subscript[m, "f"] Subscript[c, "f"])/(Subscript[m, "w"] Subscript[c, "w"])]}, 0, 2},
+      {{d, 1, TraditionalForm[1/(Subscript[m, "w"] Subscript[c, "w"])]}, 0, 2}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state = ManipulateState::from_expr(&expr).expect("widget should build");
+    let dump = format!("{:?}", state.controls);
+    assert!(!dump.contains('*'), "{dump}");
+    assert!(dump.contains("label: \"cf mf/(cw mw)\""), "{dump}");
+    assert!(dump.contains("label: \"1/(cw mw)\""), "{dump}");
+  }
+
   /// A setter choice captioned with a plain typeset fraction
   /// (`\!\(\*FractionBox[\(1\), \(x\)]\)`) reads `1/x` as written, not
   /// the OutputForm of the reciprocal `x^(-1)`; a compound side is

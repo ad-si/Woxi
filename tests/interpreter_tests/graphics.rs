@@ -21871,6 +21871,35 @@ mod plot3d {
       assert!(svg.contains(&size), "{size} missing in {svg}");
     }
 
+    /// Regression: a `FontSize` set by a `StyleBox` in a plain string
+    /// label's box code (`"a \!\(\*SubscriptBox[\"y\", StyleBox[…,
+    /// FontSize->9]]\)"`) is in points like a `Style[…, 9]` label's, but it
+    /// was emitted unscaled, so the subscript came out a tenth of its size.
+    /// A doubly quoted string box in it (`"\"k\""`) is literal text: drawn
+    /// upright and without its quotes.
+    #[test]
+    fn frame_label_box_code_font_size_scales_with_the_plot() {
+      let svg = export_svg(
+        r#"Plot[x, {x, 0, 1}, Frame -> True, FrameLabel -> {"x", "a \!\(\*SubscriptBox[\"y\", StyleBox[\"\\\"k\\\"\",FontSize->9]]\)"}]"#,
+      );
+      let width: f64 = {
+        let start = svg.find("width=\"").unwrap() + 7;
+        let rest = &svg[start..];
+        rest[..rest.find('"').unwrap()].parse().unwrap()
+      };
+      let view_width: f64 = {
+        let start = svg.find("viewBox=\"0 0 ").unwrap() + 13;
+        let rest = &svg[start..];
+        rest[..rest.find(' ').unwrap()].parse().unwrap()
+      };
+      let size = format!(
+        "<tspan font-size=\"{:.0}\">k</tspan>",
+        9.0 * view_width / width
+      );
+      assert!(svg.contains(&size), "{size} missing in {svg}");
+      assert!(!svg.contains("&quot;k"), "{svg}");
+    }
+
     /// Regression: `Histogram` read the nested `{{left, right}, {bottom,
     /// top}}` `FrameLabel` as `{bottom, left}`, printing each inner list
     /// (`{p, overall risk}`) as one caption instead of one per edge.

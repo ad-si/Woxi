@@ -3903,14 +3903,33 @@ fn canonical_linear_syntax(src: &str) -> String {
 /// what precedes it) would double the backslash and corrupt that source;
 /// walking the string and skipping over existing `\`-escaped pairs avoids
 /// that.
+///
+/// Inside an embedded linear-syntax region (`\!\(…\)`) the text is box
+/// code, not string source: its quotes are bare and a `\"` is the escape of
+/// a quote inside one of the region's own string boxes. Such a pair is a
+/// backslash and a quote of the string's value, so it is written `\\\"`
+/// (a `StyleBox["\"f\"", …]` caption, a quoted string box, reads back as
+/// `StyleBox[\"\\\"f\\\"\", …]` in the literal, not as the empty strings
+/// around `f` that `StyleBox[\"\"f\"\", …]` would be).
 fn escape_unescaped_quotes(body: &str) -> String {
   let mut result = String::with_capacity(body.len());
   let mut chars = body.chars();
+  // Nesting depth of `\(…\)` groups inside a `\!\(…\)` region.
+  let mut depth = 0usize;
   while let Some(c) = chars.next() {
     if c == '\\' {
-      result.push(c);
-      if let Some(next) = chars.next() {
-        result.push(next);
+      match chars.next() {
+        Some('"') if depth > 0 => result.push_str("\\\\\\\""),
+        Some(next) => {
+          match next {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            _ => {}
+          }
+          result.push(c);
+          result.push(next);
+        }
+        None => result.push(c),
       }
     } else if c == '"' {
       result.push_str("\\\"");
@@ -7338,6 +7357,25 @@ Cell["Chapter 2", "Chapter"]
     assert_eq!(
       cell.content,
       r#"f[(("\!\(\*StyleBox[\"t\",FontSlant->\"Italic\"]\)")/(T))]"#
+    );
+  }
+
+  #[test]
+  fn test_quoted_string_box_inside_linear_syntax_keeps_its_escapes() {
+    // A label string whose box code holds a quoted string box
+    // (`StyleBox["\"k\"", …]`, literal text drawn upright) must read back
+    // with that box's own escaped quotes, not as `StyleBox[""k"", …]`, the
+    // empty strings around the symbol `k`.
+    let nb = parse_notebook(
+      r#"Notebook[{Cell[BoxData[RowBox[{"f", "[", "\"\<a \!\(\*SubscriptBox[\"y\", StyleBox[\"\\\"\<k\>\\\"\",FontSize->9]]\)\>\"", "]"}]], "Input"]}]"#,
+    )
+    .unwrap();
+    let CellEntry::Single(cell) = &nb.cells[0] else {
+      panic!("expected a single cell");
+    };
+    assert_eq!(
+      cell.content,
+      r#"f["a \!\(\*SubscriptBox[\"y\", StyleBox[\"\\\"k\\\"\",FontSize->9]]\)"]"#
     );
   }
 
