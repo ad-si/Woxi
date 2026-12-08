@@ -4583,7 +4583,11 @@ fn renders_as_checkbox(values: &[String], value_labels: &[String]) -> bool {
 /// draws it. An explicit `ControlType -> Checkbox` over any other two
 /// choices (`{1, 0}`, `{None, All}`) follows `Checkbox[x, {v1, v2}]`: the
 /// first choice is unchecked and the second checked. While the bound value
-/// is none of the choices (`has_overflow`) the box shows unchecked.
+/// is none of the choices (`has_overflow`) the box is indeterminate, as
+/// the FrontEnd draws `Checkbox[x, {v1, v2}]` for any other `x` — e.g. a
+/// Demonstration whose saved state binds its `{True, False}` variable to a
+/// matrix shows a dashed box in its stored snapshots. Clicking such a box
+/// binds the checked choice.
 fn discrete_checkbox_state(
   values: &[String],
   value_labels: &[String],
@@ -4591,13 +4595,25 @@ fn discrete_checkbox_state(
   forced_checkbox: bool,
   other_type: bool,
   has_overflow: bool,
-) -> Option<(bool, Option<String>)> {
+) -> Option<(CheckboxMark, Option<String>)> {
+  let mark = |checked: bool| {
+    if has_overflow {
+      CheckboxMark::Indeterminate
+    } else if checked {
+      CheckboxMark::Checked
+    } else {
+      CheckboxMark::Unchecked
+    }
+  };
   if forced_checkbox
     && value_labels.len() == 2
     && !renders_as_checkbox(values, value_labels)
   {
     let checked = !has_overflow && current_index == 1;
-    return Some((checked, value_labels.get(usize::from(!checked)).cloned()));
+    return Some((
+      mark(checked),
+      value_labels.get(usize::from(!checked)).cloned(),
+    ));
   }
   if other_type || !renders_as_checkbox(values, value_labels) {
     return None;
@@ -4610,7 +4626,28 @@ fn discrete_checkbox_state(
     .zip(values)
     .find(|(_, v)| (*v == on) != checked)
     .map(|(l, _)| l.clone());
-  Some((checked, other_label))
+  Some((mark(checked), other_label))
+}
+
+/// What a two-state control's checkbox shows (see
+/// `discrete_checkbox_state`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CheckboxMark {
+  Unchecked,
+  Checked,
+  /// The bound value is neither choice: a filled box with a dash.
+  Indeterminate,
+}
+
+/// The dash an indeterminate checkbox draws in place of its check mark.
+fn indeterminate_checkbox_icon() -> iced::widget::checkbox::Icon<Font> {
+  iced::widget::checkbox::Icon {
+    font: Font::DEFAULT,
+    code_point: '\u{2212}',
+    size: None,
+    line_height: iced::widget::text::LineHeight::default(),
+    shaping: iced::widget::text::Shaping::Basic,
+  }
 }
 
 /// Whether a discrete control's choices render as a segmented SetterBar (a row
@@ -5321,7 +5358,7 @@ fn render_manipulate_widget<'a>(
         // A bare boolean domain, or any two choices under an explicit
         // `ControlType -> Checkbox`, renders as a checkbox; see
         // `discrete_checkbox_state`.
-        if let Some((checked, other_label)) = discrete_checkbox_state(
+        if let Some((mark, other_label)) = discrete_checkbox_state(
           values,
           value_labels,
           *current_index,
@@ -5329,7 +5366,10 @@ fn render_manipulate_widget<'a>(
           *popup || *force_setter_bar,
           has_overflow,
         ) {
-          let mut cb = checkbox(checked);
+          let mut cb = checkbox(mark != CheckboxMark::Unchecked);
+          if mark == CheckboxMark::Indeterminate {
+            cb = cb.icon(indeterminate_checkbox_icon());
+          }
           if enabled && let Some(target) = other_label {
             cb = cb.on_toggle(move |_| {
               Message::ManipulateDiscreteChanged(
@@ -27012,9 +27052,15 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k$$ = 1, $CellContext`kind$$ = \"li
       other => panic!("unexpected controls: {other:?}"),
     };
     // Starts unchecked on the first choice; a toggle sends the second.
-    assert_eq!(state_of(&state), (false, Some("0".to_string())));
+    assert_eq!(
+      state_of(&state),
+      (CheckboxMark::Unchecked, Some("0".to_string()))
+    );
     assert!(state.select_discrete(0, "0"));
-    assert_eq!(state_of(&state), (true, Some("1".to_string())));
+    assert_eq!(
+      state_of(&state),
+      (CheckboxMark::Checked, Some("1".to_string()))
+    );
 
     // The reversed `{0, 1}` order checks on `1`.
     let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
@@ -27027,7 +27073,7 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k$$ = 1, $CellContext`kind$$ = \"li
         false,
         false
       ),
-      Some((true, Some("0".to_string())))
+      Some((CheckboxMark::Checked, Some("0".to_string())))
     );
     // Without the explicit type a numeric pair is no checkbox.
     assert_eq!(
@@ -27091,8 +27137,8 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k$$ = 1, $CellContext`kind$$ = \"li
     assert_eq!(
       states(&state),
       vec![
-        (true, Some("False".to_string())),
-        (false, Some("All".to_string()))
+        (CheckboxMark::Checked, Some("False".to_string())),
+        (CheckboxMark::Unchecked, Some("All".to_string()))
       ]
     );
     assert!(state.select_discrete(0, "False"));
@@ -27100,8 +27146,8 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k$$ = 1, $CellContext`kind$$ = \"li
     assert_eq!(
       states(&state),
       vec![
-        (false, Some("True".to_string())),
-        (true, Some("None".to_string()))
+        (CheckboxMark::Unchecked, Some("True".to_string())),
+        (CheckboxMark::Checked, Some("None".to_string()))
       ]
     );
 
@@ -27116,7 +27162,7 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k$$ = 1, $CellContext`kind$$ = \"li
         false,
         false
       ),
-      Some((true, Some("False".to_string())))
+      Some((CheckboxMark::Checked, Some("False".to_string())))
     );
   }
 
@@ -27188,6 +27234,77 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k$$ = 1, $CellContext`kind$$ = \"li
     }
   }
 
+  /// A two-state control whose bound value is neither choice draws an
+  /// indeterminate (dashed) checkbox, as the FrontEnd draws `Checkbox[x,
+  /// {v1, v2}]` for any other `x`: a Demonstration whose saved widget state
+  /// binds its `{True, False}` variable to a matrix shows that dashed box in
+  /// its stored snapshots. Clicking it binds the checked choice, after which
+  /// the box is an ordinary two-state checkbox again. Regression: the box
+  /// was drawn plainly unchecked, as if the variable were `False`.
+  #[test]
+  fn checkbox_bound_to_neither_choice_is_indeterminate() {
+    let expr = woxi::interpret_to_expr(
+      "Manipulate[{flag, pick}, {{flag, False, \"flag\"}, {True, False}}, \
+       {{pick, 1, \"pick\"}, {1, 2}, ControlType -> Checkbox}]",
+    )
+    .unwrap();
+    let mut state = manipulate::ManipulateState::from_expr(&expr).unwrap();
+    let marks = |state: &manipulate::ManipulateState| {
+      state
+        .controls
+        .iter()
+        .map(|control| match control {
+          manipulate::ControlState::Discrete {
+            values,
+            value_labels,
+            current_index,
+            checkbox,
+            popup,
+            setter_bar,
+            overflow,
+            ..
+          } => discrete_checkbox_state(
+            values,
+            value_labels,
+            *current_index,
+            *checkbox,
+            *popup || *setter_bar,
+            overflow.is_some(),
+          )
+          .expect("draws as a checkbox"),
+          other => panic!("unexpected control: {other:?}"),
+        })
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(
+      marks(&state),
+      vec![
+        (CheckboxMark::Unchecked, Some("True".to_string())),
+        (CheckboxMark::Unchecked, Some("2".to_string())),
+      ]
+    );
+    state.apply_saved_variables(&[
+      ("flag".to_string(), "{{-1, 0}, {0, -1}}".to_string()),
+      ("pick".to_string(), "x".to_string()),
+    ]);
+    assert_eq!(
+      marks(&state),
+      vec![
+        (CheckboxMark::Indeterminate, Some("True".to_string())),
+        (CheckboxMark::Indeterminate, Some("2".to_string())),
+      ]
+    );
+    assert!(state.select_discrete(0, "True"));
+    assert!(state.select_discrete(1, "2"));
+    assert_eq!(
+      marks(&state),
+      vec![
+        (CheckboxMark::Checked, Some("False".to_string())),
+        (CheckboxMark::Checked, Some("1".to_string())),
+      ]
+    );
+  }
+
   /// A bare `{0, 1}` domain is the off/on pair `Checkbox[x, {0, 1}]` takes,
   /// and the FrontEnd draws it as a checkbox checked on `1` — the stored
   /// snapshots of the Demonstrations that switch a cellular automaton's
@@ -27228,9 +27345,15 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k$$ = 1, $CellContext`kind$$ = \"li
       )
     };
     // `init = 1` is the checked state, and clearing the box binds `0`.
-    assert_eq!(kind(&state, 0), Some((true, Some("0".to_string()))));
+    assert_eq!(
+      kind(&state, 0),
+      Some((CheckboxMark::Checked, Some("0".to_string())))
+    );
     assert!(state.select_discrete(0, "0"));
-    assert_eq!(kind(&state, 0), Some((false, Some("1".to_string()))));
+    assert_eq!(
+      kind(&state, 0),
+      Some((CheckboxMark::Unchecked, Some("1".to_string())))
+    );
 
     // The neighboring controls keep their buttons: five numeric choices are
     // a setter bar, a labeled `{0, 1}` pair must show its own labels, and
