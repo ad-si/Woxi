@@ -3665,6 +3665,31 @@ fn contains_inequality_call(e: &Expr) -> bool {
 }
 
 pub fn solve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let solved = solve_ast_unchecked(args)?;
+  // Squaring the radicals of an inexact system away lets candidates through
+  // that solve the squared equations only (the sign of a `Sqrt` flipped, or
+  // complex roots the machine rounding of the elimination kept): those that
+  // violate an equation as written are dropped.
+  if let Some(Expr::List(equations)) = args.first()
+    && equations.len() >= 2
+    && has_radical(&args[0])
+    && crate::functions::math_ast::contains_inexact_real(&args[0])
+    && let Expr::List(solutions) = &solved
+    && solutions.iter().any(|s| numerically_violates(&args[0], s))
+  {
+    return Ok(Expr::List(
+      solutions
+        .iter()
+        .filter(|s| !numerically_violates(&args[0], s))
+        .cloned()
+        .collect::<Vec<_>>()
+        .into(),
+    ));
+  }
+  Ok(solved)
+}
+
+fn solve_ast_unchecked(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // A number is no variable to solve for: `Solve[x == 1, {1}]` reports
   // ::ivar and stays as written.
   if let Some(vars) = args.get(1) {
