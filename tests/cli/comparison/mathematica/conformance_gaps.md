@@ -11932,6 +11932,25 @@ short real trigonometric sum. The minimized `TrigReduce[Tan[x]-Sin[x]^2]`
 is `(-1+Cos[3*x]*Sec[x]+4*Tan[x])/4` in Wolfram, compared with
 `(-1+Cos[2*x]+2*Tan[x])/2` in Woxi. These are equivalent forms.
 
+Seed 1796848600546391000 (2026-12-09) found the same split through
+`TrigExpand`, which reduces a sum of several trigonometric terms first.
+Wolfram's `TrigReduce` keeps a secant factor for a square tangent beside
+another term, while Woxi reduces everything over a common cosine
+denominator:
+
+```text
+TrigReduce[Tan[x]^2 + Sin[x]]
+  Wolfram: (Sec[x]^2 - Cos[2*x]*Sec[x]^2 + 2*Sin[x])/2
+  Woxi:    (2 - 2*Cos[2*x] + Sin[x] + Sin[3*x])/(2*(1 + Cos[2*x]))
+TrigExpand[Tan[x]^2 - Cos[x]]
+  Wolfram: -1/2 - Cos[x] + Sec[x]^2/2 + Tan[x]^2/2
+  Woxi:    -1/2 - Cos[x]/4 - (3*Sec[x])/4 + Sec[x]^2/2 + (3*Sin[x]*Tan[x])/4 + Tan[x]^2/2
+```
+
+A lone square keeps the common denominator in both systems
+(`TrigReduce[Tan[x]^2]` is `(1 - Cos[2*x])/(1 + Cos[2*x])`). The two
+results are equal.
+
 ### TrigToExp retains ordering differences
 
 Isolated circular/hyperbolic sine and cosine squares, scalar multiples,
