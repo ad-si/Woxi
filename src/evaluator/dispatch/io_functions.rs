@@ -6182,6 +6182,15 @@ pub(crate) fn lays_out_a_graphic(expr: &Expr) -> bool {
   if is_popup_menu_item(expr) {
     return true;
   }
+  // A sound is drawn as its sound box (play button and waveform), so it is
+  // a picture too — also under a `Style`/`Text` wrapper, which would
+  // otherwise print it as the source text of its samples.
+  if matches!(expr, Expr::FunctionCall { name, args }
+    if (name == "Sound" || name == "Play") && !args.is_empty())
+    && crate::functions::sound::sound_svg(expr).is_some()
+  {
+    return true;
+  }
   // A bare `LineLegend[…]` is a picture too — a Demonstration placing a
   // legend beside its plot rather than attached via `Legended`.
   if matches!(expr, Expr::FunctionCall { name, .. } if name == "LineLegend") {

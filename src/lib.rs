@@ -4863,11 +4863,13 @@ fn render_audio_if_needed(expr: syntax::Expr) -> syntax::Expr {
 /// `-Sound-` identifier. Sounds with no samplable `Play` segment are left
 /// unchanged (they still render textually as `-Sound-`).
 fn render_sound_if_needed(expr: syntax::Expr) -> syntax::Expr {
-  // `Magnify[sound, s]` only scales how the player is drawn, so it plays
-  // like the sound it wraps.
+  // `Magnify[sound, s]` only scales how the player is drawn, and
+  // `Text[sound]`/`Style[sound, …]` only set its face, so each plays like
+  // the sound it wraps.
   if let syntax::Expr::FunctionCall { ref name, ref args } = expr
-    && name == "Magnify"
-    && (args.len() == 1 || args.len() == 2)
+    && ((name == "Magnify" && (args.len() == 1 || args.len() == 2))
+      || (name == "Text" && args.len() == 1)
+      || (name == "Style" && !args.is_empty()))
     && matches!(&args[0], syntax::Expr::FunctionCall { name, .. } if name == "Sound")
   {
     let inner = render_sound_if_needed(args[0].clone());
