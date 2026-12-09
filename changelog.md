@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- An `Invisible[…]` item of a `Row` or `Column` that holds a layout (a
+    `Grid`, `Column`, …) reserves the room that layout is drawn with and
+    paints nothing. It used to be measured as the layout's source text,
+    which widened the row so far that a centered `Pane` pinned it to its
+    left edge.
 - `ParametricPlot3D` draws a surface given by a compiled function applied
     to a stored surface (`cf @@@ surface`, with `surface` holding the plot
     variables). It drew nothing, because each sample never reached the

@@ -51209,6 +51209,32 @@ fn typeset_script_svg(expr: &Expr) -> Option<String> {
   Some(svg)
 }
 
+/// The content an `Invisible[content]` item hides. The directives of any
+/// `Style` wrappers around the `Invisible` (`Style[Invisible[x], 20]`, as a
+/// styled `Row` hands its items) move onto the content, so it is measured at
+/// the size it would be drawn at. `None` for an item that is not invisible.
+pub(crate) fn invisible_content(expr: &Expr) -> Option<Expr> {
+  match expr {
+    Expr::FunctionCall { name, args }
+      if name == "Invisible" && args.len() == 1 =>
+    {
+      Some(args[0].clone())
+    }
+    Expr::FunctionCall { name, args }
+      if name == "Style" && !args.is_empty() =>
+    {
+      let content = invisible_content(&args[0])?;
+      Some(call(
+        "Style",
+        std::iter::once(content)
+          .chain(args[1..].iter().cloned())
+          .collect(),
+      ))
+    }
+    _ => None,
+  }
+}
+
 /// Render a resolved `Column`/`Row` item that is itself a layout construct
 /// (`Row[…]` / `Column[…]`) to a nested SVG, so mixed text/graphics rows
 /// compose instead of printing as raw InputForm text. `None` for other

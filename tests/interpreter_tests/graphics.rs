@@ -79839,7 +79839,9 @@ mod invisible_and_text_cells {
     let svg = export_svg(
       "Column[{\"x\", Invisible[Row[{\"a\", Style[\"b\", Blue]}]]}]",
     );
-    assert!(svg.contains("fill-opacity=\"0\""), "not hidden: {svg}");
+    // The hidden row is drawn as a picture inside a fully transparent
+    // group, its blue run included.
+    assert!(svg.contains("<g opacity=\"0\">"), "not hidden: {svg}");
     assert!(!svg.contains("Invisible"), "wrapper leaked: {svg}");
   }
 
