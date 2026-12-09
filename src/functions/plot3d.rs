@@ -18694,6 +18694,125 @@ pub fn render_graphics3d_call(expr: Expr) -> Result<Expr, InterpreterError> {
   }
 }
 
+/// `ImageSize -> {w, h}` together with an explicit `AspectRatio -> r` of a
+/// different shape: the picture keeps the requested `w × h`, and the scene,
+/// drawn at ratio `r` as large as fits, is centered in it with empty space
+/// on the two sides that are left over (as `Graphics` does). `args` are the
+/// deduplicated `Graphics3D` arguments; `None` when the case does not apply.
+fn letterboxed_graphics3d(
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  let option =
+    |wanted: &str| {
+      args.iter().enumerate().skip(1).find_map(|(i, arg)| match arg {
+      Expr::Rule {
+        pattern,
+        replacement,
+      }
+      | Expr::RuleDelayed {
+        pattern,
+        replacement,
+      } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == wanted) => {
+        Some((i, evaluate_expr_to_expr(replacement).ok()?))
+      }
+      _ => None,
+    })
+    };
+  let positive =
+    |e: &Expr| try_eval_to_f64(e).filter(|v| v.is_finite() && *v > 0.0);
+  let (size_index, size) = option("ImageSize")?;
+  let Expr::List(dims) = &size else {
+    return None;
+  };
+  let [w, h] = dims.as_ref() else {
+    return None;
+  };
+  let (w, h) = (positive(w)?, positive(h)?);
+  let (_, ratio) = option("AspectRatio")?;
+  let r = positive(&ratio)?;
+  let inner_w = w.min(h / r).round().max(1.0);
+  let inner_h = (inner_w * r).round().max(1.0);
+  let (outer_w, outer_h) = (w.round(), h.round());
+  // The requested shape already has the ratio (up to a rounded pixel).
+  if (outer_w - inner_w).abs() <= 1.0 && (outer_h - inner_h).abs() <= 1.0 {
+    return None;
+  }
+  let mut inner_args = args.to_vec();
+  inner_args[size_index] = Expr::Rule {
+    pattern: Box::new(Expr::Identifier("ImageSize".to_string())),
+    replacement: Box::new(Expr::List(
+      vec![
+        Expr::Integer(inner_w as i128),
+        Expr::Integer(inner_h as i128),
+      ]
+      .into(),
+    )),
+  };
+  let inner = match graphics3d_ast(&inner_args) {
+    Ok(inner) => inner,
+    Err(e) => return Some(Err(e)),
+  };
+  let Expr::Graphics { svg, structure, .. } = &inner else {
+    return Some(Ok(inner));
+  };
+  // Only a picture drawn at a fixed pixel size can be placed in the frame.
+  let Some(rest) = svg.strip_prefix("<svg width=\"") else {
+    return Some(Ok(inner));
+  };
+  // The scene's own background fills the whole frame.
+  let fill = svg.find('>').and_then(|open_end| {
+    let after = svg[open_end + 1..].trim_start();
+    let tag = &after[..after.find('>')?];
+    let tag = tag.strip_prefix("<rect ")?;
+    let start = tag.find("fill=\"")? + 6;
+    let end = tag[start..].find('"')? + start;
+    Some(tag[start..end].to_string())
+  });
+  let x = ((outer_w - inner_w) / 2.0).round();
+  let y = ((outer_h - inner_h) / 2.0).round();
+  let mut framed = format!(
+    "<svg width=\"{outer_w}\" height=\"{outer_h}\" viewBox=\"0 0 {outer_w} {outer_h}\" xmlns=\"http://www.w3.org/2000/svg\">\n"
+  );
+  if let Some(fill) = fill {
+    framed.push_str(&format!(
+      "<rect width=\"{outer_w}\" height=\"{outer_h}\" fill=\"{fill}\"/>\n"
+    ));
+  }
+  framed.push_str(&format!("<svg x=\"{x}\" y=\"{y}\" width=\"{rest}"));
+  framed.push_str("\n</svg>");
+  // The symbolic form keeps the `ImageSize` that was asked for.
+  let structure = structure.as_ref().map(|s| match s.as_ref() {
+    Expr::FunctionCall { name, args: s_args } if s_args.len() > size_index => {
+      let mut s_args = s_args.to_vec();
+      s_args[size_index] = args[size_index].clone();
+      Box::new(Expr::FunctionCall {
+        name: name.clone(),
+        args: s_args.into(),
+      })
+    }
+    other => Box::new(other.clone()),
+  });
+  // The framed picture is the output, not the scene drawn inside it.
+  crate::remove_captured_graphics(svg);
+  crate::capture_graphics(&framed);
+  let Expr::Graphics {
+    is_3d,
+    source,
+    head,
+    ..
+  } = &inner
+  else {
+    unreachable!("matched as `Graphics` above");
+  };
+  Some(Ok(Expr::Graphics {
+    svg: framed,
+    is_3d: *is_3d,
+    source: source.clone(),
+    head: head.clone(),
+    structure,
+  }))
+}
+
 pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Math inside a picture keeps its italics even when the picture is drawn
   // as part of an SVG export of a larger expression.
@@ -18704,6 +18823,9 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     );
   }
   let args = &crate::functions::graphics::graphics_option_args(args)[..];
+  if let Some(result) = letterboxed_graphics3d(args) {
+    return result;
+  }
   let content = evaluate_expr_to_expr(&args[0])?;
 
   // Parse options
