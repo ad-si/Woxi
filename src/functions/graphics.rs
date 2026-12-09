@@ -45753,14 +45753,38 @@ pub fn combine_layout_svgs(
 /// cell. A `FontFamily` the cell sets itself still takes precedence.
 fn layout_cell_svg(cell: &Expr) -> String {
   match cell {
-    Expr::Graphics { .. } | Expr::Image { .. } => {
-      crate::evaluator::expr_to_svg(cell)
+    Expr::Graphics { .. } => {
+      transparent_layout_cell(cell, crate::evaluator::expr_to_svg(cell))
     }
+    Expr::Image { .. } => crate::evaluator::expr_to_svg(cell),
     // `Text[…]` sets that face already.
     Expr::FunctionCall { name, args } if name == "Text" && args.len() == 1 => {
       crate::evaluator::expr_to_svg(cell)
     }
     _ => crate::evaluator::expr_to_svg(&in_text_face(cell)),
+  }
+}
+
+/// The picture `g` (rendered as `svg`) as a cell of a `GraphicsRow`,
+/// `GraphicsColumn` or `GraphicsGrid`. Like any graphic, a cell is
+/// transparent unless it sets a `Background` of its own, so where a
+/// negative `Spacings` pulls a neighbor over it (or the layout has a
+/// `Background`), what lies beneath shows through its margins instead of
+/// being covered by the opaque plate a plot is rendered on.
+fn transparent_layout_cell(g: &Expr, svg: String) -> String {
+  let background = match g {
+    Expr::Graphics { source, .. } => {
+      source
+        .as_ref()
+        .is_some_and(|source| sets_background(&source.options))
+        || graphics_options(g).is_some_and(|options| sets_background(&options))
+    }
+    _ => true,
+  };
+  if background {
+    svg
+  } else {
+    strip_plot_background_plate(&svg)
   }
 }
 
@@ -48444,7 +48468,8 @@ fn render_items_at_widths(
           ..source.as_ref().clone()
         };
         return crate::functions::plot::render_merged_plot_source(&resized)
-          .ok();
+          .ok()
+          .map(|svg| transparent_layout_cell(&target, svg));
       }
       // The same finished plot in a cell given only a width (a grid of
       // `Table[ParametricPlot[…], …]` panels, evaluated before the layout
@@ -48471,7 +48496,7 @@ fn render_items_at_widths(
         if let Ok(svg) =
           crate::functions::plot::render_merged_plot_source(&resized)
         {
-          return Some(svg);
+          return Some(transparent_layout_cell(&target, svg));
         }
       }
       // `Button[Graphics[…], action]` in a graphics grid (a board game's
@@ -48784,8 +48809,7 @@ fn own_sized_row(
     let rewritten =
       with_fixed_image_size_in_cell(item, cell_w as i128, cell_h as i128);
     let evaluated = evaluate_expr_to_expr(&rewritten).ok()?;
-    let parsed =
-      parse_svg_dimensions(&crate::evaluator::expr_to_svg(&evaluated))?;
+    let parsed = parse_svg_dimensions(&layout_cell_svg(&evaluated))?;
     let cell = LayoutCell {
       x: (column_x + (column_w - item_w) / 2.0) * scale,
       y_off: (pad_y + (range_h - item_h) / 2.0) * scale,
