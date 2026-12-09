@@ -20288,6 +20288,14 @@ pub(crate) fn color_function_option(replacement: &Expr) -> Option<Expr> {
   }
 }
 
+/// Whether one `ColorFunctionScaling` setting rescales the color
+/// function's arguments to 0..1. Only `False` and `None` hand the function
+/// raw values: Wolfram reads `ColorFunctionScaling -> None` as "no
+/// scaling", so `Hue[Arg[f[#]]/(2 Pi)] &` sees the actual `x`.
+pub(crate) fn color_function_scaling_on(value: &Expr) -> bool {
+  !matches!(value, Expr::Identifier(v) if v == "False" || v == "None")
+}
+
 /// Apply one plot option shared by the function plotters (Plot,
 /// ParametricPlot, PolarPlot, …) to `plot_opts` / `overrides`. Returns
 /// `true` when `name` names an option this helper understands.
@@ -20360,7 +20368,7 @@ pub(crate) fn apply_common_plot_option(
       // Evaluated: `Table[Plot[…, ColorFunctionScaling -> cf], {cf, …}]`.
       let val = evaluate_expr_to_expr(replacement)
         .unwrap_or_else(|_| replacement.clone());
-      let on = |e: &Expr| !matches!(e, Expr::Identifier(v) if v == "False");
+      let on = color_function_scaling_on;
       plot_opts.color_function_scaling = match &val {
         Expr::List(items) if !items.is_empty() => {
           (on(&items[0]), items.get(1).is_none_or(on))

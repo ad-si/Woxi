@@ -30453,6 +30453,47 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
+    /// Regression: `ColorFunctionScaling -> None` was read as "scale",
+    /// so `Hue[Arg[psi[#]]/(2 Pi)] &` saw x rescaled to 0..1 and colored a
+    /// wave function by the phase at the wrong points. Like `False`, it
+    /// hands the color function the raw x.
+    #[test]
+    fn plot_color_function_scaling_none_passes_raw_values() {
+      let colors = |scaling: &str| {
+        interpret(&format!(
+          "Cases[Plot[x, {{x, 0, 4}}, ColorFunction -> (Hue[#/8] &), \
+           ColorFunctionScaling -> {scaling}, PlotPoints -> 5, \
+           MaxRecursion -> 0], Line[_, VertexColors -> c_] :> c, Infinity]"
+        ))
+        .unwrap()
+      };
+      // Hue[0], Hue[1/8], …, Hue[1/2]: the raw x = 0, 1, …, 4 over 8.
+      assert_eq!(
+        colors("None"),
+        "{{RGBColor[1., 7.499999994386997*^-7, 0.], RGBColor[1., 0.75, 0.], \
+         RGBColor[0.5, 1., 0.], RGBColor[0., 1., 0.25], \
+         RGBColor[0., 1., 0.9999992499999992]}}"
+      );
+      assert_eq!(colors("None"), colors("False"));
+      assert_ne!(colors("None"), colors("True"));
+    }
+
+    /// `ColorFunctionScaling -> None` leaves an array plot's values
+    /// unscaled too, as `False` does.
+    #[test]
+    fn array_plot_color_function_scaling_none_passes_raw_values() {
+      let raster = |scaling: &str| {
+        interpret(&format!(
+          "Cases[ArrayPlot[{{{{0, 2}}}}, ColorFunction -> (GrayLevel[#/4] &), \
+           ColorFunctionScaling -> {scaling}], _Raster, Infinity][[1, 1]]"
+        ))
+        .unwrap()
+      };
+      assert_eq!(raster("None"), "{{0, 1/2}}");
+      assert_eq!(raster("False"), "{{0, 1/2}}");
+      assert_eq!(raster("True"), "{{0., 0.25}}");
+    }
+
     /// The pieces of a longer curve, as a set: Wolfram lists them in an
     /// order of its own.
     #[test]

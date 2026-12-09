@@ -4280,7 +4280,7 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
         }
         "ColorFunctionScaling" => {
           opts.color_function_scaling =
-            !matches!(replacement, Expr::Identifier(v) if v == "False");
+            crate::functions::plot::color_function_scaling_on(replacement);
         }
         "LabelingFunction" => {
           // Stored unevaluated (it's a pure function applied per value).
