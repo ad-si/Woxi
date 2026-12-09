@@ -9377,6 +9377,41 @@ mod graph_data {
     );
   }
 
+  // Heptahedral graphs (the polyhedral graphs on 7 vertices) keep the
+  // Knowledgebase's vertex numbering, so per-pair quantities such as the
+  // effective resistance (read off the Laplacian's pseudoinverse) come out
+  // exactly as wolframscript's.
+  #[test]
+  fn heptahedral_graphs() {
+    assert_eq!(
+      interpret(
+        "{GraphData[{\"Heptahedral\", 6}, \"Name\"], \
+          GraphData[{\"Heptahedral\", 6}, \"EdgeCount\"], \
+          VertexDegree[GraphData[{\"Heptahedral\", 6}]], \
+          GraphData[{\"Heptahedral\", 26}, \"Name\"], \
+          GraphData[{\"Heptahedral\", 26}, \"EdgeList\"], \
+          GraphData[{\"Heptahedral\", 26}, \"StandardName\"]}"
+      )
+      .unwrap(),
+      "{heptahedral graph 6, 14, {3, 3, 3, 4, 4, 5, 6}, \
+       heptahedral graph 26, {1 \u{f3d4} 3, 1 \u{f3d4} 5, 1 \u{f3d4} 6, \
+       1 \u{f3d4} 7, 2 \u{f3d4} 4, 2 \u{f3d4} 5, 2 \u{f3d4} 6, \
+       2 \u{f3d4} 7, 3 \u{f3d4} 5, 3 \u{f3d4} 7, 4 \u{f3d4} 6, \
+       4 \u{f3d4} 7, 5 \u{f3d4} 7}, {Heptahedral, 26}}"
+    );
+    assert_eq!(
+      interpret(
+        "Table[With[{m = Normal[GraphData[{\"Heptahedral\", k}, \
+           \"AdjacencyMatrix\"]]}, \
+           With[{p = PseudoInverse[DiagonalMatrix[Total[m]] - m]}, \
+             {p[[1, 1]] + p[[2, 2]] - 2 p[[1, 2]], \
+              p[[6, 6]] + p[[7, 7]] - 2 p[[6, 7]]}]], {k, {6, 26}}]"
+      )
+      .unwrap(),
+      "{{133/187, 27/85}, {335/608, 11/19}}"
+    );
+  }
+
   // The embedding travels with the graph, so a vertex's coordinates can be
   // read back with PropertyValue (as Demonstrations that place Locators on
   // a named graph's vertices do).
