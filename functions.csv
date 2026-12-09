@@ -3600,7 +3600,7 @@ AudioNormalize,"Scales audio so its loudest sample sits at full scale — the sc
 CombinerFunction,"",,,10.0,3656
 CompatibleUnitQ,"Tests if two quantities have compatible units",✅,pure,9.0,3656
 GaussianOrthogonalMatrixDistribution,"represents the Gaussian orthogonal ensemble of random real symmetric matrices (sampled by RandomVariate)",✅,none,10.3,3656
-GeoScaleBar,"",🚫,,10.0,3656
+GeoScaleBar,"GeoGraphics option drawing metric and/or imperial scale bars in the lower-left corner of the map",✅,pure,10.0,3656
 HTTPResponse,"Symbolic HTTP response object produced by URLRead; stays unevaluated",✅,unevaluated,10.0,3656
 HilbertFilter,"",,,9.0,3656
 HoytDistribution,"Hoyt fading amplitude distribution",✅,pure,8.0,3656

@@ -59,8 +59,35 @@ pub fn register_entity_label(
   }
 }
 
+/// The key an entity's canonical name is stored under in `ENTITY_LABELS`: a
+/// string name as itself, any other name (e.g. the `{city, region, country}`
+/// list of a city) as its `InputForm`, marked so it can't collide with a
+/// string that spells the same text.
+fn entity_name_key(entity_name: &Expr) -> String {
+  match entity_name {
+    Expr::String(s) => s.clone(),
+    other => format!("\u{0}{}", crate::syntax::expr_to_string(other)),
+  }
+}
+
+/// [`register_entity_label`] for an entity whose canonical name is any
+/// expression, such as `Entity["City", {"Paris", "IleDeFrance", "France"}]`.
+pub fn register_entity_expr_label(
+  type_name: &str,
+  entity_name: &Expr,
+  label: &str,
+  description: &str,
+) {
+  register_entity_label(
+    type_name,
+    &entity_name_key(entity_name),
+    label,
+    description,
+  );
+}
+
 /// The `(label, type description)` a notebook displayed `entity` under, if
-/// it is an `Entity["type", "name"]` some parsed notebook showed as an icon.
+/// it is an `Entity["type", name]` some parsed notebook showed as an icon.
 pub fn entity_label(entity: &Expr) -> Option<(String, String)> {
   let Expr::FunctionCall { name, args } = entity else {
     return None;
@@ -68,15 +95,13 @@ pub fn entity_label(entity: &Expr) -> Option<(String, String)> {
   if name != "Entity" || args.len() != 2 {
     return None;
   }
-  let (Expr::String(type_name), Expr::String(entity_name)) =
-    (&args[0], &args[1])
-  else {
+  let Expr::String(type_name) = &args[0] else {
     return None;
   };
   ENTITY_LABELS
     .lock()
     .ok()?
-    .get(&(type_name.clone(), entity_name.clone()))
+    .get(&(type_name.clone(), entity_name_key(&args[1])))
     .cloned()
 }
 
