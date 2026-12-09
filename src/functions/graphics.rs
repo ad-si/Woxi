@@ -81919,7 +81919,10 @@ mod manipulate_dynamic_control_list_tests {
     );
     assert_eq!(s.continuous_action.as_deref(), Some("c < 4"));
     let plain = spec("Manipulate[a, {a, 0, 1}, ContinuousAction -> True]");
-    assert!(plain.control_continuous_action.is_empty());
+    assert_eq!(
+      plain.control_continuous_action,
+      Vec::<(String, String)>::new()
+    );
     assert_eq!(plain.continuous_action, None);
   }
 
