@@ -423,6 +423,13 @@ pub fn count_roots_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 2 {
     return unevaluated();
   }
+  // A numeric constant (0 included) has no roots, whatever the variable.
+  if matches!(
+    crate::evaluator::evaluate_function_call_ast("NumericQ", &args[..1]),
+    Ok(Expr::Identifier(ref t)) if t == "True"
+  ) {
+    return Ok(Expr::Integer(0));
+  }
 
   // Determine the variable and the (optional) interval.
   let (var, lo, hi): (String, ParsedBound, ParsedBound) = match &args[1] {
@@ -446,6 +453,33 @@ pub fn count_roots_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
 
   let Some(poly) = poly_from(&args[0], &var) else {
+    // Another variable makes it not univariate (nuniv); a function of the
+    // variable that is no polynomial has no method (nmet).
+    let vars =
+      crate::evaluator::evaluate_function_call_ast("Variables", &args[..1])?;
+    let other_variable = matches!(&vars, Expr::List(vs) if vs.iter().any(|v| {
+      matches!(
+        crate::evaluator::evaluate_function_call_ast(
+          "FreeQ",
+          &[v.clone(), Expr::Identifier(var.clone())],
+        ),
+        Ok(Expr::Identifier(ref t)) if t == "True"
+      )
+    }));
+    if other_variable {
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        crate::syntax::MessagePiece::Text("CountRoots::nuniv: ".to_string()),
+        crate::syntax::MessagePiece::Expr(&args[0]),
+        crate::syntax::MessagePiece::Text(format!(
+          " is not a univariate function of {var}."
+        )),
+      ]));
+    } else {
+      crate::emit_message(
+        "CountRoots::nmet: Unable to compute the number of roots with the \
+         available methods.",
+      );
+    }
     return unevaluated();
   };
 

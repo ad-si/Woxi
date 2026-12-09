@@ -183,6 +183,22 @@ pub fn d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return d_ast(&remaining);
   }
 
+  // A number, numeric constant, infinity, string or arithmetic compound is
+  // no variable, also as the variable of `{x, n}` or one of
+  // `{{x1, x2, …}}`: one D::ivar for the whole call, before any threading.
+  let spec_vars: Vec<&Expr> = match &args[1] {
+    Expr::List(spec) => match spec.first() {
+      Some(Expr::List(vars)) if spec.len() == 1 => vars.iter().collect(),
+      Some(Expr::List(_)) | None => vec![],
+      Some(v) => vec![v],
+    },
+    v => vec![v],
+  };
+  if let Some(bad) = spec_vars.into_iter().find(|v| is_invalid_variable(v)) {
+    emit_invalid_variable("D", bad);
+    return Ok(unevaluated("D", args));
+  }
+
   // Thread over lists in the first argument: D[{f1, f2, ...}, var] -> {D[f1, var], D[f2, var], ...}
   if let Expr::List(items) = &args[0] {
     let results: Result<Vec<Expr>, _> = items
@@ -556,6 +572,27 @@ pub(crate) fn is_invalid_calculus_variable(e: &Expr) -> bool {
     ),
     _ => false,
   }
+}
+
+/// An expression that no function takes as a variable: a number, numeric
+/// constant (`Pi`, `I`), infinity, string or arithmetic compound (`x^2`).
+pub(crate) fn is_invalid_variable(e: &Expr) -> bool {
+  is_invalid_calculus_variable(e)
+    || matches!(e, Expr::String(_))
+    || matches!(e, Expr::Identifier(s)
+      if matches!(s.as_str(), "Infinity" | "ComplexInfinity" | "Indeterminate"))
+    || crate::functions::predicate_ast::is_numeric_q(e)
+}
+
+/// `{head}::ivar` (as `General::ivar` when `head` is `General`) for a
+/// variable that is none.
+pub(crate) fn emit_invalid_variable(head: &str, var: &Expr) {
+  use crate::syntax::MessagePiece;
+  crate::emit_message(&crate::syntax::format_message_pieces(&[
+    MessagePiece::Text(format!("{head}::ivar: ")),
+    MessagePiece::Expr(var),
+    MessagePiece::Text(" is not a valid variable.".to_string()),
+  ]));
 }
 
 /// Differentiate an expression with respect to a non-symbol expression (e.g., x[k]).
@@ -26054,15 +26091,17 @@ pub fn curl_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     crate::evaluator::evaluate_expr_to_expr(&result)
   } else if field.len() == 3 && vars.len() == 3 {
     // 3D curl: {dF3/dx2 - dF2/dx3, dF1/dx3 - dF3/dx1, dF2/dx1 - dF1/dx2}
-    let var_names: Vec<&str> = vars
+    // Anything but symbols leaves the curl unevaluated.
+    let Some(var_names) = vars
       .iter()
       .map(|v| match v {
-        Expr::Identifier(s) => Ok(s.as_str()),
-        _ => Err(InterpreterError::EvaluationError(
-          "Curl: variables must be symbols".into(),
-        )),
+        Expr::Identifier(s) => Some(s.as_str()),
+        _ => None,
       })
-      .collect::<Result<Vec<_>, _>>()?;
+      .collect::<Option<Vec<_>>>()
+    else {
+      return Ok(unevaluated());
+    };
 
     let mut components = Vec::new();
     // Curl component i = dF_{(i+2)%3}/dx_{(i+1)%3} - dF_{(i+1)%3}/dx_{(i+2)%3}
@@ -27121,6 +27160,25 @@ pub fn discrete_convolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 pub fn frenet_serret_system_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
+  frenet_serret_system_for("FrenetSerretSystem", args)
+}
+
+/// `FrenetSerretSystem`, with `head` (it or `ArcCurvature`) named in the
+/// message for a second argument that is no variable.
+fn frenet_serret_system_for(
+  head: &str,
+  args: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  if args.len() == 2
+    && !matches!(&args[1], Expr::Identifier(s)
+      if !matches!(s.as_str(), "Infinity" | "ComplexInfinity" | "Indeterminate" | "I"))
+  {
+    crate::emit_message(&format!(
+      "{head}::ivar: {} is not a valid variable.",
+      expr_to_string(&args[1])
+    ));
+    return Ok(unevaluated(head, args));
+  }
   if args.len() != 2 {
     return Err(InterpreterError::EvaluationError(
       "FrenetSerretSystem expects exactly 2 arguments".into(),
@@ -27569,7 +27627,10 @@ pub fn asymptotic_integrate_ast(
 
 pub fn arc_curvature_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Reuse FrenetSerretSystem and extract the curvature
-  let fss = frenet_serret_system_ast(args)?;
+  let fss = frenet_serret_system_for("ArcCurvature", args)?;
+  if matches!(&fss, Expr::FunctionCall { name, .. } if name == "ArcCurvature") {
+    return Ok(fss);
+  }
   // FrenetSerretSystem returns {{κ, ...}, {T, N, ...}}
   // Extract first element of first list
   if let Expr::List(outer) = &fss

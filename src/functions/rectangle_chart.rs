@@ -684,6 +684,104 @@ pub fn generalized_bar_chart_ast(
   evaluate_expr_to_expr(&call("Graphics", graphics_args))
 }
 
+/// `` BarCharts`BarChart[{y1, y2, …}] `` — the legacy package chart, once
+/// the package is loaded: bar `i` of height `yi` centered at `i`, as wide
+/// as `1 - BarSpacing` (`0.2` by `Automatic`), drawn the way
+/// `` BarCharts`GeneralizedBarChart `` draws its bars. `` BarCharts`BarLabels ``
+/// names the bars on the horizontal axis (their positions `1, 2, …` by
+/// default), and the chart is `1/GoldenRatio` high; the other options pass
+/// through.
+pub fn legacy_bar_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  const HEAD: &str = "BarCharts`BarChart";
+  if !crate::packages_list().iter().any(|p| p == "BarCharts`") {
+    return Ok(unevaluated(HEAD, args));
+  }
+  let Some(Expr::List(heights)) = args.first() else {
+    return Ok(unevaluated(HEAD, args));
+  };
+  if heights.is_empty() || heights.iter().any(|h| try_eval_to_f64(h).is_none())
+  {
+    return Ok(unevaluated(HEAD, args));
+  }
+  let mut width = Expr::Real(0.8);
+  let mut labels: Option<Vec<Expr>> = None;
+  let mut options = Vec::new();
+  for opt in &args[1..] {
+    let Expr::Rule {
+      pattern,
+      replacement,
+    } = opt
+    else {
+      return Ok(unevaluated(HEAD, args));
+    };
+    let name = match pattern.as_ref() {
+      Expr::Identifier(n) => n.strip_prefix("BarCharts`").unwrap_or(n),
+      _ => "",
+    };
+    match (name, replacement.as_ref()) {
+      ("BarSpacing", Expr::Identifier(a)) if a == "Automatic" => {}
+      ("BarSpacing", spacing) => match try_eval_to_f64(spacing) {
+        Some(sp) => width = Expr::Real(1.0 - sp),
+        None => return Ok(unevaluated(HEAD, args)),
+      },
+      ("BarLabels", Expr::Identifier(a)) if a == "Automatic" => {}
+      ("BarLabels", Expr::List(items)) => labels = Some(items.to_vec()),
+      ("BarLabels", _) => return Ok(unevaluated(HEAD, args)),
+      _ => options.push(opt.clone()),
+    }
+  }
+  let labels = labels.unwrap_or_else(|| {
+    (1..=heights.len() as i128).map(Expr::Integer).collect()
+  });
+  let bars: Vec<Expr> = heights
+    .iter()
+    .enumerate()
+    .map(|(i, h)| {
+      Expr::List(
+        vec![Expr::Integer(i as i128 + 1), h.clone(), width.clone()].into(),
+      )
+    })
+    .collect();
+  let ticks: Vec<Expr> = labels
+    .into_iter()
+    .enumerate()
+    .map(|(i, label)| {
+      Expr::List(vec![Expr::Integer(i as i128 + 1), label].into())
+    })
+    .collect();
+  let has_option = |options: &[Expr], option: &str| {
+    options.iter().any(|o| {
+      matches!(o, Expr::Rule { pattern, .. }
+        if matches!(pattern.as_ref(), Expr::Identifier(n) if n == option))
+    })
+  };
+  // The package draws its charts at the golden ratio, not to scale.
+  if !has_option(&options, "AspectRatio") {
+    options.push(rule(
+      "AspectRatio",
+      call(
+        "Power",
+        vec![Expr::Identifier("GoldenRatio".into()), Expr::Integer(-1)],
+      ),
+    ));
+  }
+  if !has_option(&options, "Ticks") {
+    options.push(rule(
+      "Ticks",
+      Expr::List(
+        vec![
+          Expr::List(ticks.into()),
+          Expr::Identifier("Automatic".into()),
+        ]
+        .into(),
+      ),
+    ));
+  }
+  let mut chart_args = vec![Expr::List(bars.into())];
+  chart_args.extend(options);
+  generalized_bar_chart_ast(&chart_args)
+}
+
 /// A `Callout` label as wolframscript places it: the label, unrotated and
 /// opaque, a fixed number of printer points past the bar's end (19, or 20
 /// when the text rises above the x-height), with a leader curve from the

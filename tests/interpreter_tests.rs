@@ -3506,14 +3506,15 @@ mod interpreter_tests {
 
   #[test]
   fn test_image3d_stack_renders_clipped_projection_in_visual_mode() {
-    // Visual hosts draw a stacked Image3D; ClipRange picks the slices.
+    // Visual hosts draw a stacked Image3D; ClipRange cuts the upper slice
+    // (image z from 1 to 2) away.
     clear_state();
     let setup =
       "a = Image[{{0, 0}, {0, 0}}]; b = Image[{{0.5, 0.5}, {0.5, 0.5}}]; ";
     let full =
       interpret_with_stdout(&format!("{setup}Image3D[{{a, b}}]")).unwrap();
     let clipped = interpret_with_stdout(&format!(
-      "{setup}Image3D[{{a, b}}, ClipRange -> {{All, All, {{1, 1}}}}]"
+      "{setup}Image3D[{{a, b}}, ClipRange -> {{All, All, {{1, 2}}}}]"
     ))
     .unwrap();
     let full_svg = full.graphics.expect("stacked Image3D should render");
@@ -3521,6 +3522,143 @@ mod interpreter_tests {
     assert!(full_svg.contains("<image"));
     assert_ne!(full_svg, clipped_svg);
     assert_eq!(full.result, "-Image-");
+  }
+
+  /// The RGB raster an `Image3D` built from `data` and `opts` is drawn as.
+  fn image3d_raster(data: &str, opts: &[&str]) -> (usize, usize, Vec<f64>) {
+    let mut args = vec![woxi::interpret_to_expr(data).unwrap()];
+    for opt in opts {
+      args.push(woxi::interpret_to_expr(opt).unwrap());
+    }
+    let volume = woxi::syntax::Expr::FunctionCall {
+      name: "Image3D".to_string(),
+      args: args.into(),
+    };
+    let (w, h, ch, px) =
+      woxi::functions::image_ast::image3d_rendering(&volume).unwrap();
+    assert_eq!(ch, 3);
+    (w as usize, h as usize, px)
+  }
+
+  /// The RGB color of pixel `(x, y)` of a raster from [`image3d_raster`].
+  fn raster_at(
+    raster: &(usize, usize, Vec<f64>),
+    x: usize,
+    y: usize,
+  ) -> [f64; 3] {
+    let i = (y * raster.0 + x) * 3;
+    [raster.2[i], raster.2[i + 1], raster.2[i + 2]]
+  }
+
+  #[test]
+  fn test_image3d_first_slice_is_the_top_layer() {
+    // The first slice is red and the last one green: seen from above the
+    // red layer is in front, seen from below the green one.
+    clear_state();
+    let data = "Table[Which[s == 1, {1., 0., 0.}, s == 3, {0., 1., 0.}, \
+                True, {0., 0., 0.}], {s, 3}, {r, 5}, {c, 5}]";
+    let above = image3d_raster(
+      data,
+      &["ViewPoint -> {0, 0, 10}", "ImageSize -> {50, 50}"],
+    );
+    let [r, g, _] = raster_at(&above, 25, 25);
+    assert!(r > g + 0.3, "from above: {:?}", (r, g));
+    let below = image3d_raster(
+      data,
+      &["ViewPoint -> {0, 0, -10}", "ImageSize -> {50, 50}"],
+    );
+    let [r, g, _] = raster_at(&below, 25, 25);
+    assert!(g > r + 0.3, "from below: {:?}", (r, g));
+  }
+
+  #[test]
+  fn test_image3d_first_row_is_at_the_largest_y() {
+    // Looking down with y pointing up on screen, the red first row of
+    // every slice is at the top of the picture.
+    clear_state();
+    let data = "Table[If[r == 1, {1., 0., 0.}, {0., 0., 0.}], {s, 2}, {r, 6}, \
+                {c, 6}]";
+    let raster = image3d_raster(
+      data,
+      &[
+        "ViewPoint -> {0, 0, 10}",
+        "ViewVertical -> {0, 1, 0}",
+        "ImageSize -> {60, 60}",
+      ],
+    );
+    let top = raster_at(&raster, 30, 6);
+    let bottom = raster_at(&raster, 30, 54);
+    assert!(top[0] > top[1] + 0.3, "top: {top:?}");
+    assert!((bottom[0] - bottom[1]).abs() < 1e-9, "bottom: {bottom:?}");
+  }
+
+  #[test]
+  fn test_image3d_clip_range_cuts_its_box_away() {
+    // A ClipRange covering the whole volume leaves nothing to draw, one
+    // covering only the upper slices leaves the bottom one.
+    clear_state();
+    let data = "ConstantArray[{1., 1., 0.}, {4, 4, 4}]";
+    let size = "ImageSize -> {40, 40}";
+    let gone = image3d_raster(data, &["ClipRange -> {All, All, {0, 4}}", size]);
+    assert!(gone.2.iter().all(|&c| c == 1.0), "everything is cut away");
+    let full = image3d_raster(data, &[size]);
+    let kept = image3d_raster(data, &["ClipRange -> {All, All, {1, 4}}", size]);
+    assert!(kept.2.iter().any(|&c| c < 1.0), "the bottom slice remains");
+    assert_ne!(full.2, kept.2);
+    // A range past the volume cuts nothing.
+    let past = image3d_raster(data, &["ClipRange -> {All, All, {5, 8}}", size]);
+    assert_eq!(full.2, past.2);
+  }
+
+  #[test]
+  fn test_image3d_view_point_spherical_region_and_interpolation() {
+    clear_state();
+    let data = "Table[If[OddQ[s + r + c], {0., 0., 1.}, {0., 0., 0.}], \
+                {s, 3}, {r, 3}, {c, 3}]";
+    let default = image3d_raster(data, &["ImageSize -> 40"]);
+    let turned = image3d_raster(
+      data,
+      &["ImageSize -> 40", "ViewPoint -> {-0.9, 1.7, 1.3}"],
+    );
+    assert_ne!(default.2, turned.2);
+    // SphericalRegion fits the box's bounding sphere: a square canvas.
+    let spherical = image3d_raster(data, &["SphericalRegion -> True"]);
+    assert_eq!((spherical.0, spherical.1), (360, 360));
+    // Interpolated values blend neighboring voxels.
+    let smooth = image3d_raster(
+      data,
+      &[
+        "ImageSize -> 40",
+        "Method -> {\"InterpolateValues\" -> True}",
+      ],
+    );
+    assert_ne!(default.2, smooth.2);
+  }
+
+  #[test]
+  fn test_image3d_axes_are_drawn_over_the_volume() {
+    clear_state();
+    let plain = interpret_with_stdout(
+      "Image3D[ConstantArray[0.5, {9, 17, 17}], ImageSize -> 100]",
+    )
+    .unwrap()
+    .graphics
+    .unwrap();
+    assert!(!plain.contains("<line"));
+    clear_state();
+    let with_axes = interpret_with_stdout(
+      "Image3D[ConstantArray[0.5, {9, 17, 17}], ImageSize -> 100, \
+       Axes -> True, AxesLabel -> {\"x\", \"y\", \"time\"}]",
+    )
+    .unwrap()
+    .graphics
+    .unwrap();
+    assert!(with_axes.contains("<line"), "{with_axes}");
+    assert!(with_axes.contains(">time</text>"), "{with_axes}");
+    // The slice axis spans 0..9 by 2, the others 0..17 by 5.
+    assert!(with_axes.contains(">8</text>"), "{with_axes}");
+    assert!(with_axes.contains(">15</text>"), "{with_axes}");
+    assert!(!with_axes.contains(">20</text>"), "{with_axes}");
   }
 
   #[test]
@@ -7273,9 +7411,17 @@ font-size=\"90%\">i</tspan>"
          AxesLabel -> {Re[Z], -Im[Z]}], \"SVG\"]",
     )
     .unwrap();
-    // A graphic's labels are set in TraditionalForm: round brackets.
-    assert!(svg.contains(">Re(Z)</text>"), "missing x label: {svg}");
-    assert!(svg.contains(">-Im(Z)</text>"), "missing y label: {svg}");
+    // A graphic's labels are set in TraditionalForm: round brackets and
+    // an italic single-letter symbol.
+    let z = "<tspan font-style=\"italic\">Z</tspan>";
+    assert!(
+      svg.contains(&format!(">Re({z})</text>")),
+      "missing x label: {svg}"
+    );
+    assert!(
+      svg.contains(&format!(">-Im({z})</text>")),
+      "missing y label: {svg}"
+    );
   }
 
   #[test]
@@ -9374,6 +9520,7 @@ font-size=\"90%\">i</tspan>"
   mod plot_styling;
   mod row;
   mod scaling_functions;
+  mod special_value_arguments;
   mod styling;
   mod volume_plots;
 }

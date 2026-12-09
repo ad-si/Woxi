@@ -505,7 +505,14 @@ struct ArrowHead {
   /// `{g, rpos}` as the custom head: the shaft stops `rpos` head lengths
   /// short of the head's point. 0 when not given.
   shaft_stop: f64,
+  /// The size was `Automatic` (or `-Automatic`): the default head's size,
+  /// which a bent or short path caps like an arrow without `Arrowheads`.
+  automatic: bool,
 }
+
+/// The length of Wolfram's automatic arrowhead as a fraction of the plot
+/// width (see the default head in the arrow renderer).
+const AUTOMATIC_ARROWHEAD_SIZE: f64 = 0.04;
 
 /// Wolfram's default arrowhead, tip at the origin pointing along +x, in
 /// head lengths: `(along, side)` with `side` to the right of the
@@ -822,8 +829,12 @@ pub(crate) fn named_arrowhead_size(name: &str) -> Option<f64> {
 /// negative size points the head back down the arrow). `-Medium` reaches
 /// here as `Times[-1, Medium]`.
 /// The second component tells a named (absolute) size from a fraction.
+/// `Automatic` is the default head's size.
 fn arrowhead_size(expr: &Expr) -> Option<(f64, bool)> {
   if let Expr::Identifier(s) = expr {
+    if s == "Automatic" {
+      return Some((AUTOMATIC_ARROWHEAD_SIZE, false));
+    }
     return named_arrowhead_size(s).map(|v| (v, true));
   }
   if let Expr::FunctionCall { name, args } = expr
@@ -836,8 +847,24 @@ fn arrowhead_size(expr: &Expr) -> Option<(f64, bool)> {
   expr_to_f64(expr).map(|v| (v, false))
 }
 
+/// Whether an arrowhead size is `Automatic`, possibly negated.
+fn is_automatic_arrowhead_size(expr: &Expr) -> bool {
+  match expr {
+    Expr::Identifier(s) => s == "Automatic",
+    Expr::FunctionCall { name, args }
+      if name == "Times"
+        && args.len() == 2
+        && matches!(&args[0], Expr::Integer(-1)) =>
+    {
+      is_automatic_arrowhead_size(&args[1])
+    }
+    _ => false,
+  }
+}
+
 /// Parse one entry of an `Arrowheads` list: a bare size, `{size, pos}`, or
-/// `{size, pos, graphic}`. `default_position` applies to a bare size.
+/// `{size, pos, graphic}`. `default_position` applies to a bare size and to
+/// an `Automatic` position.
 fn parse_arrowhead(spec: &Expr, default_position: f64) -> Option<ArrowHead> {
   match spec {
     Expr::List(items) if !items.is_empty() => {
@@ -858,6 +885,7 @@ fn parse_arrowhead(spec: &Expr, default_position: f64) -> Option<ArrowHead> {
           .unwrap_or(default_position),
         graphic,
         shaft_stop,
+        automatic: is_automatic_arrowhead_size(&items[0]),
       })
     }
     other => Some(ArrowHead {
@@ -866,6 +894,7 @@ fn parse_arrowhead(spec: &Expr, default_position: f64) -> Option<ArrowHead> {
       position: default_position,
       graphic: None,
       shaft_stop: 0.0,
+      automatic: is_automatic_arrowhead_size(other),
     }),
   }
 }
@@ -1211,6 +1240,15 @@ enum Primitive {
     hex: String,
   },
   ClickGroupEnd,
+  /// Opens a `<g>` around the marker of a `Locator[Dynamic[pos, setter]]`
+  /// (see [`LOCATOR_HANDLE_ID_PREFIX`]); the primitives up to the matching
+  /// [`Primitive::ClickGroupEnd`] are the handle a live widget drags.
+  LocatorHandleStart {
+    /// InputForm of the setter function.
+    setter: String,
+    /// InputForm of the `Dynamic`'s first argument.
+    target: String,
+  },
   /// Opens a `<g>` carrying the hex-encoded hover label of a
   /// `Tooltip[prim, label]`; the primitives up to the matching
   /// [`Primitive::TooltipGroupEnd`] are the shape the label belongs to.
@@ -1474,6 +1512,7 @@ impl Primitive {
       | Self::InfiniteLinePrim { style, .. } => Some(style),
       Self::TextPrim { style, .. } => Some(style),
       Self::ClickGroupStart { .. }
+      | Self::LocatorHandleStart { .. }
       | Self::ClickGroupEnd
       | Self::TooltipGroupStart { .. }
       | Self::TooltipGroupEnd
@@ -8749,12 +8788,15 @@ pub(crate) fn dynamic_current_value(expr: &Expr) -> Expr {
 /// `None` when no argument holds one, for `Dynamic`/`Style`/`EventHandler`
 /// themselves, and for user functions: those match on `Dynamic[…]`
 /// arguments as they are (`f[Dynamic[{p_ - q_, …}]]`), only built-in
-/// primitives draw values. Shared by the 2D and 3D primitive collectors.
+/// primitives draw values. A `Locator`'s position stays as written.
+/// Shared by the 2D and 3D primitive collectors.
 pub(crate) fn release_primitive_dynamics(
   name: &str,
   args: &[Expr],
 ) -> Option<Expr> {
-  if !args.iter().any(contains_dynamic)
+  // A `Locator`'s position stays as written (see below).
+  let skip = usize::from(name == "Locator");
+  if !args.iter().skip(skip).any(contains_dynamic)
     || matches!(name, "Dynamic" | "Style" | "EventHandler")
     || !crate::evaluator::functions::is_builtin_symbol(name)
   {
@@ -8762,7 +8804,11 @@ pub(crate) fn release_primitive_dynamics(
   }
   let released: Vec<Expr> = args
     .iter()
-    .map(|a| match a {
+    .enumerate()
+    .map(|(i, a)| match a {
+      // A `Locator`'s position keeps its `Dynamic[pos, setter]`: the marker
+      // reads the value itself, and the setter makes it a live handle.
+      _ if i < skip => a.clone(),
       Expr::FunctionCall { name, args: inner }
         if name == "Dynamic" && inner.len() == 1 =>
       {
@@ -13582,7 +13628,16 @@ fn parse_locator(
   prims: &mut Vec<Primitive>,
   errors: &mut Vec<String>,
 ) {
-  for mark in locator_markers(args) {
+  let markers = locator_markers(args);
+  // A setter function makes the marker a handle a live widget drags.
+  let handle = locator_setter(args).filter(|_| !markers.is_empty());
+  if let Some((setter, target)) = &handle {
+    prims.push(Primitive::LocatorHandleStart {
+      setter: setter.clone(),
+      target: target.clone(),
+    });
+  }
+  for mark in markers {
     match mark {
       LocatorMark::Picture { x, y, svg, w, h } => {
         prims.push(Primitive::MarkerPrim { x, y, w, h, svg });
@@ -13592,6 +13647,35 @@ fn parse_locator(
       }
     }
   }
+  if handle.is_some() {
+    prims.push(Primitive::ClickGroupEnd);
+  }
+}
+
+/// The setter function `f` of `Locator[Dynamic[pos, f], …]` (the one run
+/// while dragging, of `{start, f, end}` or `{f, end}`) and the `pos`
+/// expression, as InputForm. `None` when the `Dynamic` names no setter or
+/// `None`/`Automatic` for it: the point then simply follows the drag.
+fn locator_setter(args: &[Expr]) -> Option<(String, String)> {
+  let Some(Expr::FunctionCall { name, args: dargs }) = args.first() else {
+    return None;
+  };
+  if name != "Dynamic" || dargs.len() < 2 {
+    return None;
+  }
+  let setter = match &dargs[1] {
+    Expr::List(items) if items.len() == 2 => &items[0],
+    Expr::List(items) if items.len() == 3 => &items[1],
+    Expr::List(_) => return None,
+    other => other,
+  };
+  if matches!(setter, Expr::Identifier(s) if s == "None" || s == "Automatic") {
+    return None;
+  }
+  Some((
+    crate::syntax::expr_to_source_form(setter),
+    crate::syntax::expr_to_source_form(&dargs[0]),
+  ))
 }
 
 /// One marker a `Locator` draws (see [`locator_markers`]).
@@ -13792,6 +13876,7 @@ fn primitive_bbox(prim: &Primitive) -> BBox {
   let mut bb = BBox::empty();
   match prim {
     Primitive::ClickGroupStart { .. }
+    | Primitive::LocatorHandleStart { .. }
     | Primitive::ClickGroupEnd
     | Primitive::TooltipGroupStart { .. }
     | Primitive::TooltipGroupEnd
@@ -14133,6 +14218,7 @@ fn rotate_primitive(
   let rv = |x: f64, y: f64| (x * cos - y * sin, x * sin + y * cos);
   match prim {
     Primitive::ClickGroupStart { .. }
+    | Primitive::LocatorHandleStart { .. }
     | Primitive::ClickGroupEnd
     | Primitive::TooltipGroupStart { .. }
     | Primitive::TooltipGroupEnd
@@ -14499,6 +14585,7 @@ fn translate_primitive(prim: &Primitive, dx: f64, dy: f64) -> Primitive {
   let tp = |x: f64, y: f64| (x + dx, y + dy);
   match prim {
     Primitive::ClickGroupStart { .. }
+    | Primitive::LocatorHandleStart { .. }
     | Primitive::ClickGroupEnd
     | Primitive::TooltipGroupStart { .. }
     | Primitive::TooltipGroupEnd
@@ -14798,6 +14885,7 @@ fn scale_primitive(
   };
   match prim {
     Primitive::ClickGroupStart { .. }
+    | Primitive::LocatorHandleStart { .. }
     | Primitive::ClickGroupEnd
     | Primitive::TooltipGroupStart { .. }
     | Primitive::TooltipGroupEnd
@@ -19322,6 +19410,17 @@ fn render_primitive_smoothing_as_given(
     Primitive::TooltipGroupStart { hex } => {
       out.push_str(&format!("<g id=\"{TOOLTIP_HIT_ID_PREFIX}{hex}\">\n"));
     }
+    Primitive::LocatorHandleStart { setter, target } => {
+      // The map from graphics to SVG coordinates (`x = a + b gx`,
+      // `y = c + d gy`), so the widget can turn a drag into the point
+      // handed to the setter.
+      let (b, d) = (svg_w / bb.width(), -svg_h / bb.height());
+      let (a, c) = (-bb.x_min * b, -bb.y_max * d);
+      out.push_str(&format!(
+        "<g id=\"{LOCATOR_HANDLE_ID_PREFIX}{}\">\n",
+        hex_encode(&format!("{setter}\n{target}\n{a} {b} {c} {d}"))
+      ));
+    }
     Primitive::ClipGroupStart { x0, y0, x1, y1 } => {
       let (px0, px1) = (coord_x(*x0, bb, svg_w), coord_x(*x1, bb, svg_w));
       let (py0, py1) = (coord_y(*y1, bb, svg_h), coord_y(*y0, bb, svg_h));
@@ -20225,7 +20324,9 @@ fn render_primitive_smoothing_as_given(
       // hundreds of arrows barely longer than their heads, and Wolfram
       // lets the head take up nearly all of each one.
       let head_px = |h: &ArrowHead| {
-        if h.absolute {
+        if h.automatic {
+          default_head
+        } else if h.absolute {
           h.size.abs()
         } else {
           h.size.abs() * head_width
@@ -21381,6 +21482,7 @@ fn primitives_to_box_elements(primitives: &[Primitive]) -> Vec<String> {
   for prim in primitives {
     match prim {
       Primitive::ClickGroupStart { .. }
+      | Primitive::LocatorHandleStart { .. }
       | Primitive::ClickGroupEnd
       | Primitive::TooltipGroupStart { .. }
       | Primitive::TooltipGroupEnd
@@ -26750,8 +26852,8 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
           let stroke_w = (font_size * 0.05).max(0.6);
           let elements = format!(
             "<a href=\"{href}\" target=\"_blank\" rel=\"noopener\">\
-             <g fill=\"#1a73e8\" stroke=\"none\">{inner}</g>\
-             <line x1=\"0\" y1=\"{uy:.1}\" x2=\"{w:.1}\" y2=\"{uy:.1}\" stroke=\"#1a73e8\" stroke-width=\"{sw:.2}\"/>\
+             <g fill=\"{HYPERLINK_COLOR}\" stroke=\"none\">{inner}</g>\
+             <line x1=\"0\" y1=\"{uy:.1}\" x2=\"{w:.1}\" y2=\"{uy:.1}\" stroke=\"{HYPERLINK_COLOR}\" stroke-width=\"{sw:.2}\"/>\
              </a>",
             href = svg_escape(uri),
             inner = label.elements,
@@ -43667,18 +43769,8 @@ fn grid_svg_styled_internal_reporting(
         // them as clickable SVG anchors. The display text and href are kept
         // separate: callers pass a stripped-down label (e.g. without the
         // `https://` prefix) while the anchor target stays canonical.
-        let (text_content, link_href): (&Expr, Option<&str>) = match content {
-          Expr::FunctionCall { name, args }
-            if name == "Hyperlink" && args.len() == 2 =>
-          {
-            let href = match &args[1] {
-              Expr::String(s) => Some(s.as_str()),
-              _ => None,
-            };
-            (&args[0], href)
-          }
-          other => (other, None),
-        };
+        let (text_content, link_href): (&Expr, Option<&str>) =
+          hyperlink_parts(content).unwrap_or((content, None));
 
         let fs = cell_fs.or(default_style.font_size).unwrap_or(font_size);
         // Cell style overrides default style; default style overrides "normal"
@@ -43731,7 +43823,7 @@ fn grid_svg_styled_internal_reporting(
         {
           c.to_svg_rgb()
         } else if link_href.is_some() {
-          "#1a73e8".to_string()
+          HYPERLINK_COLOR.to_string()
         } else if let Some(ref c) = default_style.color {
           c.to_svg_rgb()
         } else {
@@ -47742,6 +47834,66 @@ pub fn with_mouse_events_marker(
   out
 }
 
+/// Prefix of the `id` on the group around the marker of a
+/// `Locator[Dynamic[pos, setter], …]` drawn in a `Graphics`. The rest of the
+/// id is the hex-encoded text `setter`, `pos` and `a b c d` on three lines:
+/// the InputForm of the setter function and of the `Dynamic`'s first
+/// argument, and the map `x = a + b gx`, `y = c + d gy` from graphics to the
+/// group's SVG coordinates. A live widget (Woxi Studio) lets the marker be
+/// dragged, running `setter[{gx, gy}, pos]` at the pointer.
+pub const LOCATOR_HANDLE_ID_PREFIX: &str = "woxi-loc-";
+
+/// A decoded [`LOCATOR_HANDLE_ID_PREFIX`] id.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LocatorHandle {
+  /// InputForm of the setter function.
+  pub setter: String,
+  /// InputForm of the position expression the `Dynamic` holds.
+  pub target: String,
+  /// `(a, b, c, d)`: SVG `x = a + b gx`, `y = c + d gy`.
+  pub map: (f64, f64, f64, f64),
+}
+
+impl LocatorHandle {
+  /// The action that drags the handle to the graphics point `(gx, gy)`:
+  /// the setter applied to the point and the held position expression, as
+  /// the front end calls `f[val, expr]`.
+  pub fn drag_action(&self, gx: f64, gy: f64) -> String {
+    format!(
+      "({})[{}, Unevaluated[{}]]",
+      self.setter,
+      point_binding_code(gx, gy, [false; 2]),
+      self.target
+    )
+  }
+
+  /// The graphics point at the SVG coordinates `(x, y)` of the group.
+  pub fn graphics_point(&self, x: f64, y: f64) -> Option<(f64, f64)> {
+    let (a, b, c, d) = self.map;
+    (b != 0.0 && d != 0.0).then(|| ((x - a) / b, (y - c) / d))
+  }
+}
+
+/// Decode the id of a [`LOCATOR_HANDLE_ID_PREFIX`] group.
+pub fn locator_handle_from_hit_id(id: &str) -> Option<LocatorHandle> {
+  let text = decode_hit_id_hex(id.strip_prefix(LOCATOR_HANDLE_ID_PREFIX)?)?;
+  let mut lines = text.rsplitn(2, '\n');
+  let nums: Vec<f64> = lines
+    .next()?
+    .split(' ')
+    .filter_map(|v| v.parse().ok())
+    .collect();
+  let [a, b, c, d] = nums[..] else {
+    return None;
+  };
+  let (setter, target) = lines.next()?.rsplit_once('\n')?;
+  Some(LocatorHandle {
+    setter: setter.to_string(),
+    target: target.to_string(),
+    map: (a, b, c, d),
+  })
+}
+
 /// Decode the id of a [`MOUSE_EVENTS_ID_PREFIX`] rectangle.
 pub fn mouse_events_from_id(id: &str) -> Option<Vec<(String, String)>> {
   let text = decode_hit_id_hex(id.strip_prefix(MOUSE_EVENTS_ID_PREFIX)?)?;
@@ -51057,6 +51209,32 @@ fn typeset_script_svg(expr: &Expr) -> Option<String> {
   Some(svg)
 }
 
+/// The content an `Invisible[content]` item hides. The directives of any
+/// `Style` wrappers around the `Invisible` (`Style[Invisible[x], 20]`, as a
+/// styled `Row` hands its items) move onto the content, so it is measured at
+/// the size it would be drawn at. `None` for an item that is not invisible.
+pub(crate) fn invisible_content(expr: &Expr) -> Option<Expr> {
+  match expr {
+    Expr::FunctionCall { name, args }
+      if name == "Invisible" && args.len() == 1 =>
+    {
+      Some(args[0].clone())
+    }
+    Expr::FunctionCall { name, args }
+      if name == "Style" && !args.is_empty() =>
+    {
+      let content = invisible_content(&args[0])?;
+      Some(call(
+        "Style",
+        std::iter::once(content)
+          .chain(args[1..].iter().cloned())
+          .collect(),
+      ))
+    }
+    _ => None,
+  }
+}
+
 /// Render a resolved `Column`/`Row` item that is itself a layout construct
 /// (`Row[…]` / `Column[…]`) to a nested SVG, so mixed text/graphics rows
 /// compose instead of printing as raw InputForm text. `None` for other
@@ -51424,6 +51602,27 @@ pub fn is_framed_box(e: &Expr) -> bool {
 
 /// Render `Column[{expr1, expr2, ...}]` as an SVG with items stacked vertically.
 /// Optionally accepts an alignment argument (Left, Center, Right); defaults to Left.
+/// The text color a hyperlink's label is drawn in.
+const HYPERLINK_COLOR: &str = "#1a73e8";
+
+/// The label and link target of `Hyperlink[label, uri]` (`Hyperlink[uri]`
+/// shows the uri itself); `None` for anything else. The target is `None`
+/// when it is no string.
+fn hyperlink_parts(expr: &Expr) -> Option<(&Expr, Option<&str>)> {
+  match expr {
+    Expr::FunctionCall { name, args }
+      if name == "Hyperlink" && (args.len() == 1 || args.len() == 2) =>
+    {
+      let href = match args.last() {
+        Some(Expr::String(s)) => Some(s.as_str()),
+        _ => None,
+      };
+      Some((&args[0], href))
+    }
+    _ => None,
+  }
+}
+
 pub fn column_to_svg(args: &[Expr]) -> Option<String> {
   column_to_svg_with_text_items(args, None)
 }
@@ -52552,12 +52751,23 @@ fn column_layout_svg(
         // An `Invisible[…]` row is measured and placed like any other but
         // painted with no fill, so the column keeps its height and width
         // while the row itself reads blank.
+        // A `Hyperlink[label, uri]` item shows its label in the link color
+        // (unless a `Style` colors it) and links to `uri`.
+        let (shown, link_href) =
+          hyperlink_parts(style.content).unwrap_or((style.content, None));
         let fill = if style.hidden {
           "none".to_string()
         } else {
-          style
-            .color
-            .map_or_else(|| text_fill.to_string(), Color::to_svg_rgb)
+          style.color.map_or_else(
+            || {
+              if link_href.is_some() {
+                HYPERLINK_COLOR.to_string()
+              } else {
+                text_fill.to_string()
+              }
+            },
+            Color::to_svg_rgb,
+          )
         };
         // `Style[…, FontFamily -> "Times"]` picks the face; without one the
         // column keeps its monospace default, except that a plain
@@ -52596,8 +52806,14 @@ fn column_layout_svg(
         }
         // A line break starts a new line: each line is its own `<text>`,
         // the block centered on the row.
-        let markup = expr_to_svg_markup(style.content);
+        let markup = expr_to_svg_markup(shown);
         let lines = markup_lines(&markup).unwrap_or_else(|| vec![&markup]);
+        if let Some(href) = link_href {
+          svg.push_str(&format!(
+            "<a href=\"{}\" target=\"_blank\" rel=\"noopener\">\n",
+            svg_escape(href)
+          ));
+        }
         for (k, line) in lines.iter().enumerate() {
           let line_y = cy + (k as f64 - (lines.len() - 1) as f64 / 2.0) * fs;
           svg.push_str(&format!(
@@ -52616,6 +52832,9 @@ fn column_layout_svg(
             hidden_attr = if style.hidden { " fill-opacity=\"0\"" } else { "" },
             content = style.decoration.markup(line),
           ));
+        }
+        if link_href.is_some() {
+          svg.push_str("</a>\n");
         }
       }
       Cell::Svg {
@@ -64798,7 +65017,8 @@ fn collect_row_joined_controls(
 ) {
   match spec {
     // Each row of a `Grid` lays its cells out side by side like a `Row`.
-    // Cells that hold no control (a symbol picture, a live readout) are
+    // Text and live readouts after a control stay on its line as a
+    // caption; other cells that hold no control (a symbol picture) are
     // drawn outside Woxi's control panel, so they do not break the line.
     Expr::FunctionCall { name, args } if name == "Grid" => {
       let Some(Expr::List(rows)) = args.first() else {
@@ -64904,6 +65124,13 @@ fn joined_line_controls(
       }
       _ => item,
     };
+    // A blank `Grid` cell only pads the layout; `control_group_items`
+    // skips it without ending the caption around it.
+    if skip_non_controls
+      && matches!(item, Expr::String(s) if s.trim().is_empty())
+    {
+      continue;
+    }
     match item {
       Expr::FunctionCall { name, args: c }
         if name == "Control" && !c.is_empty() =>
@@ -64937,7 +65164,14 @@ fn joined_line_controls(
           after_control = true;
         }
       }
-      Expr::FunctionCall { name, .. } if name == "Spacer" => {}
+      // In a `Grid` row a spacer cell ends the caption before it, as
+      // `control_group_items` lists that caption on its own.
+      Expr::FunctionCall { name, .. } if name == "Spacer" => {
+        if skip_non_controls {
+          record_joined_caption(&caption, caption_joins, out);
+          caption.clear();
+        }
+      }
       // A column of controls (and the captions between them) is one block
       // of the line: its first row joins the line like a lone control
       // would, and the others stack below it inside that block.
@@ -64983,7 +65217,6 @@ fn joined_line_controls(
       // A live readout (`Dynamic[r]`) reads as text on the line too.
       Expr::FunctionCall { name, args: d }
         if name == "Dynamic"
-          && !skip_non_controls
           && !d.is_empty()
           && !expr_contains_call(
             &d[0],
@@ -64996,7 +65229,13 @@ fn joined_line_controls(
         after_control = true;
         caption.push(item);
       }
-      other if skip_non_controls && !contains_control_call(other) => {}
+      // A cell of a `Grid` row that is neither control nor caption (a
+      // symbol picture) does not break the line, but it ends the caption
+      // before it, which `control_group_items` lists on its own.
+      other if skip_non_controls && !contains_control_call(other) => {
+        record_joined_caption(&caption, caption_joins, out);
+        caption.clear();
+      }
       other => {
         // A picture or other non-text item starts a line of its own.
         if caption.is_empty() {
@@ -65519,6 +65758,11 @@ fn control_group_items(spec: &Expr) -> Option<Vec<Expr>> {
           }
           continue;
         }
+        // In a row holding a control, consecutive caption cells (text and
+        // live readouts, `Dynamic[a], "×", Dynamic[b]`) form one caption
+        // like the pieces of a `Row` do (see `joined_line_controls`).
+        let row_holds_control = contains_control_call(item);
+        let mut row_caption: Vec<Expr> = Vec::new();
         for cell in row {
           // A blank cell (`""`) only pads the grid layout (e.g. the empty
           // corners around a cross of arrow buttons); it is no caption
@@ -65526,6 +65770,19 @@ fn control_group_items(spec: &Expr) -> Option<Vec<Expr>> {
           if matches!(cell, Expr::String(s) if s.trim().is_empty()) {
             continue;
           }
+          let content = match cell {
+            Expr::FunctionCall { name, args: inner }
+              if name == "Item" && !inner.is_empty() =>
+            {
+              &inner[0]
+            }
+            _ => cell,
+          };
+          if row_holds_control && is_grid_line_caption_piece(content) {
+            row_caption.push(content.clone());
+            continue;
+          }
+          flush_caption(&mut row_caption, &mut out);
           // A cell like `Control[…] Spacer[8]` (implicit product) lists
           // each factor on its own, as in a `Row` item.
           let factors = if contains_control(cell) {
@@ -65540,6 +65797,7 @@ fn control_group_items(spec: &Expr) -> Option<Vec<Expr>> {
             }
           }
         }
+        flush_caption(&mut row_caption, &mut out);
       }
       // Nested layout containers flatten recursively.
       other => match nested_control_group_items(other) {
@@ -65550,6 +65808,26 @@ fn control_group_items(spec: &Expr) -> Option<Vec<Expr>> {
   }
   flush_caption(&mut caption, &mut out);
   Some(out)
+}
+
+/// Whether a cell of a `Grid` row holding a control is a piece of the
+/// caption that row's line shows beside its controls: text (a string or a
+/// control-free `Style[…]`/`Text[…]`) or a live readout (`Dynamic[…]` of
+/// no control or picture). [`control_group_items`] joins consecutive such
+/// cells into one caption, and `joined_line_controls` files that caption
+/// the same way.
+fn is_grid_line_caption_piece(cell: &Expr) -> bool {
+  match cell {
+    Expr::String(s) => !s.trim().is_empty(),
+    Expr::FunctionCall { name, .. } if name == "Style" || name == "Text" => {
+      !row_item_holds_control(cell)
+    }
+    Expr::FunctionCall { name, args } if name == "Dynamic" => {
+      !args.is_empty()
+        && !expr_contains_call(&args[0], &["Control", "Graphics", "Graphics3D"])
+    }
+    _ => false,
+  }
 }
 
 /// Head of the item [`control_group_items`] puts in place of the label of an
@@ -81802,6 +82080,42 @@ mod manipulate_control_placement_tests {
         .any(|k| k.starts_with(&joined_live_caption_marker(""))),
       "no placeholder is left behind: {:?}",
       spec.row_joined_controls
+    );
+  }
+
+  /// The readout cells after a control in one row of a `Grid` (live values
+  /// with captions between them, like `a × b = c`) read as one live
+  /// caption on the control's line, the same as in a `Row`: each row's
+  /// readouts become one panel display that joins that row's line, and the
+  /// text between them is no heading row of its own.
+  #[test]
+  fn grid_row_readouts_after_control_join_its_line() {
+    let expr = crate::parse_to_expr(
+      "Manipulate[{a, b}, \
+       Grid[{\
+         {Control[{{a, 1, \"a\"}, 0, 2}], Dynamic[a], \"×\", Dynamic[2 a], \
+           \"=\", Dynamic[2 a^2]}, \
+         {Control[{{b, 1, \"b\"}, 0, 2}], \"\", Style[\"half \", 9], \
+           Dynamic[b/2]}}]]",
+    )
+    .expect("parse");
+    let spec = extract_manipulate_spec(&expr).expect("extract spec");
+    let names: Vec<&str> =
+      spec.controls.iter().map(ManipulateControl::name).collect();
+    assert_eq!(names, vec!["a", "b"]);
+    assert_eq!(
+      spec.displays,
+      vec![
+        "Row[{Dynamic[a], \"×\", Dynamic[2*a], \"=\", Dynamic[2*a^2]}]",
+        "Row[{Style[\"half \", 9], Dynamic[b/2]}]"
+      ]
+    );
+    assert_eq!(spec.panel_displays, vec![(0, 1), (1, 2)]);
+    let mut joined = spec.row_joined_controls.clone();
+    joined.sort();
+    assert_eq!(
+      joined,
+      vec![row_joined_display_key(0), row_joined_display_key(1)]
     );
   }
 
