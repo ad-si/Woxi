@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- `ParametricPlot3D` draws a surface given by a compiled function applied
+    to a stored surface (`cf @@@ surface`, with `surface` holding the plot
+    variables). It drew nothing, because each sample never reached the
+    variables inside the stored value.
 - A plot label holding a complex argument (`Sin[x + I y]`) or wrapped in
     `Re`, `Im` or another numeric function without a display name of its
     own is set in `TraditionalForm`: `Re[ArcCos[x + I y]]` reads
