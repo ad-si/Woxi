@@ -4551,6 +4551,64 @@ pub fn distance_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       _ => return unevaluated(),
     }
   }
+  // Machine numbers anywhere make all the data machine numbers.
+  let numericalize = |items: Vec<Expr>| -> Result<Vec<Expr>, InterpreterError> {
+    items
+      .into_iter()
+      .map(|e| crate::evaluator::evaluate_function_call_ast("N", &[e]))
+      .collect()
+  };
+  let inexact = dist_fn.is_none()
+    && us
+      .iter()
+      .chain(vs.iter().flatten())
+      .any(crate::syntax::contains_inexact);
+  let (us, vs) = if inexact {
+    (numericalize(us)?, vs.map(numericalize).transpose()?)
+  } else {
+    (us, vs)
+  };
+  // A distance function of one's own is taken as symmetric, its value as
+  // a magnitude: Abs[f[u_i, u_j]] for i <= j, diagonal included.
+  let custom = dist_fn.as_ref().is_some_and(|f| {
+    !matches!(f, Expr::Identifier(name) if name.ends_with("Distance")
+      || name.ends_with("Dissimilarity"))
+  });
+  if custom {
+    let f = dist_fn.unwrap();
+    let entry = |u: &Expr, v: &Expr| -> Result<Expr, InterpreterError> {
+      let d = apply_func_to_two_args(&f, u, v)?;
+      crate::evaluator::evaluate_function_call_ast("Abs", &[d])
+    };
+    let rows: Vec<Expr> = if let Some(vs) = &vs {
+      us.iter()
+        .map(|u| {
+          vs.iter()
+            .map(|v| entry(u, v))
+            .collect::<Result<Vec<_>, _>>()
+            .map(|r| Expr::List(r.into()))
+        })
+        .collect::<Result<_, _>>()?
+    } else {
+      let n = us.len();
+      crate::evaluator::reserve_memory(
+        (n as u128).pow(2) * std::mem::size_of::<Expr>() as u128,
+      )?;
+      let mut rows: Vec<Vec<Expr>> = vec![Vec::with_capacity(n); n];
+      for i in 0..n {
+        for j in 0..n {
+          let e = if j < i {
+            rows[j][i].clone()
+          } else {
+            entry(&us[i], &us[j])?
+          };
+          rows[i].push(e);
+        }
+      }
+      rows.into_iter().map(|r| Expr::List(r.into())).collect()
+    };
+    return Ok(Expr::List(rows.into()));
+  }
   let dist_fn = if let Some(f) = dist_fn {
     f
   } else {
@@ -4576,19 +4634,40 @@ pub fn distance_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } else {
       Expr::Integer(0)
     };
-    let mut rows = Vec::with_capacity(n);
-    for i in 0..n {
-      let mut row: Vec<Expr> = Vec::with_capacity(n);
-      for j in 0..n {
-        if i == j {
-          row.push(zero.clone());
-          continue;
-        }
-        row.push(apply_func_to_two_args(&dist_fn, &us[i], &us[j])?);
+    crate::evaluator::reserve_memory(
+      (n as u128).pow(2) * std::mem::size_of::<Expr>() as u128,
+    )?;
+    // The default distances are symmetric: each pair is computed once.
+    // Scalar machine data takes |u - v| directly.
+    let symmetric = matches!(&dist_fn, Expr::Identifier(_));
+    let scalar_distance = |a: &Expr, b: &Expr| -> Option<Expr> {
+      if !matches!(&dist_fn, Expr::Identifier(f) if f == "EuclideanDistance") {
+        return None;
       }
-      rows.push(Expr::List(row.into()));
+      match (a, b) {
+        (Expr::Integer(x), Expr::Integer(y)) => {
+          x.checked_sub(*y).map(|d| Expr::Integer(d.abs()))
+        }
+        (Expr::Real(x), Expr::Real(y)) => Some(Expr::Real((x - y).abs())),
+        _ => None,
+      }
+    };
+    let mut rows: Vec<Vec<Expr>> = vec![Vec::with_capacity(n); n];
+    for i in 0..n {
+      for j in 0..n {
+        let entry = if i == j {
+          zero.clone()
+        } else if symmetric && j < i {
+          rows[j][i].clone()
+        } else if let Some(d) = scalar_distance(&us[i], &us[j]) {
+          d
+        } else {
+          apply_func_to_two_args(&dist_fn, &us[i], &us[j])?
+        };
+        rows[i].push(entry);
+      }
     }
-    rows
+    rows.into_iter().map(|r| Expr::List(r.into())).collect()
   };
 
   Ok(Expr::List(rows.into()))

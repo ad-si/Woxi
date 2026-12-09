@@ -318,6 +318,188 @@ pub fn guard_string_subject(
   Some(Ok(unevaluated(name, args)))
 }
 
+/// A string function given a pattern that is no string pattern (`f[x]`,
+/// `5 | "a"`, `_String`, a bare symbol) reports `StringExpression::invld`
+/// and stays unevaluated, rather than matching nothing.
+pub fn guard_string_pattern(
+  name: &str,
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  if !matches!(
+    name,
+    "StringMatchQ"
+      | "StringCases"
+      | "StringCount"
+      | "StringPosition"
+      | "StringSplit"
+      | "StringFreeQ"
+      | "StringContainsQ"
+      | "StringStartsQ"
+      | "StringEndsQ"
+      | "StringDelete"
+      | "StringReplace"
+      | "StringReplaceList"
+  ) {
+    return None;
+  }
+  let pattern = args.get(1)?;
+  let tops: Vec<&Expr> = match pattern {
+    Expr::List(items) => items.iter().collect(),
+    other => vec![other],
+  };
+  // Replacements take rules only: anything else is their own `srep`.
+  let replaces = matches!(name, "StringReplace" | "StringReplaceList");
+  for top in tops {
+    let lhs = match top {
+      Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } => {
+        pattern.as_ref()
+      }
+      _ if replaces => continue,
+      other => other,
+    };
+    if let Some(bad) = invalid_string_pattern_element(lhs) {
+      let show = string_pattern_message_form;
+      crate::emit_message(&format!(
+        "StringExpression::invld: Element {} is not a valid string or \
+         pattern element in {}.",
+        show(bad),
+        show(top)
+      ));
+      return Some(Ok(unevaluated(name, args)));
+    }
+  }
+  None
+}
+
+/// How a message shows a string pattern: `StringExpression` infix as
+/// `a~~b`, an `Alternatives` with `(…)` around such parts.
+fn string_pattern_message_form(e: &Expr) -> String {
+  let is_se = |e: &Expr| matches!(e, Expr::FunctionCall { name, .. } if name == "StringExpression");
+  match e {
+    Expr::FunctionCall { name, args } if name == "StringExpression" => args
+      .iter()
+      .map(string_pattern_message_form)
+      .collect::<Vec<_>>()
+      .join("~~"),
+    Expr::FunctionCall { name, args }
+      if name == "Alternatives" && args.iter().any(is_se) =>
+    {
+      args
+        .iter()
+        .map(|a| {
+          let text = string_pattern_message_form(a);
+          if is_se(a) { format!("({text})") } else { text }
+        })
+        .collect::<Vec<_>>()
+        .join(" | ")
+    }
+    Expr::Rule {
+      pattern,
+      replacement,
+    } if is_se(pattern) => format!(
+      "{} -> {}",
+      string_pattern_message_form(pattern),
+      crate::syntax::format_expr(replacement, crate::syntax::ExprForm::Output)
+    ),
+    Expr::RuleDelayed {
+      pattern,
+      replacement: delayed,
+    } if is_se(pattern) => format!(
+      "{} :> {}",
+      string_pattern_message_form(pattern),
+      crate::syntax::format_expr(delayed, crate::syntax::ExprForm::Output)
+    ),
+    _ => crate::syntax::format_expr(e, crate::syntax::ExprForm::Output),
+  }
+}
+
+/// The element wolframscript names when `e` is no valid string pattern:
+/// the offending part of a `StringExpression`, otherwise the outermost
+/// element around it.
+fn invalid_string_pattern_element(e: &Expr) -> Option<&Expr> {
+  if is_valid_string_pattern(e) {
+    return None;
+  }
+  let children: Vec<&Expr> = match e {
+    Expr::FunctionCall { name, args } if name == "StringExpression" => {
+      return args.iter().find_map(invalid_string_pattern_element);
+    }
+    Expr::FunctionCall { args, .. } => args.iter().collect(),
+    Expr::BinaryOp { left, right, .. } => vec![left.as_ref(), right.as_ref()],
+    _ => vec![],
+  };
+  // A nested StringExpression is searched; any other bad part is the
+  // whole element.
+  match children.into_iter().find(|c| !is_valid_string_pattern(c)) {
+    Some(c @ Expr::FunctionCall { name, .. }) if name == "StringExpression" => {
+      invalid_string_pattern_element(c)
+    }
+    _ => Some(e),
+  }
+}
+
+/// Whether `e` can stand in a string pattern. Shapes not recognized as
+/// wrong (operators Woxi keeps in other forms) count as valid.
+fn is_valid_string_pattern(e: &Expr) -> bool {
+  let all = |args: &[Expr]| args.iter().all(is_valid_string_pattern);
+  match e {
+    Expr::String(_) => true,
+    Expr::Identifier(name) => matches!(
+      name.as_str(),
+      "DigitCharacter"
+        | "LetterCharacter"
+        | "WhitespaceCharacter"
+        | "Whitespace"
+        | "WordCharacter"
+        | "PunctuationCharacter"
+        | "HexadecimalCharacter"
+        | "NumberString"
+        | "StartOfString"
+        | "EndOfString"
+        | "StartOfLine"
+        | "EndOfLine"
+        | "WordBoundary"
+        | "_"
+        | "__"
+        | "___"
+    ),
+    Expr::Integer(_)
+    | Expr::BigInteger(_)
+    | Expr::Real(_)
+    | Expr::BigFloat(..)
+    | Expr::Constant(_) => false,
+    Expr::Pattern { head, .. } | Expr::PatternTest { head, .. } => {
+      head.is_none()
+    }
+    Expr::PatternOptional { .. } => false,
+    Expr::List(items) => all(items),
+    Expr::FunctionCall { name, args } => match name.as_str() {
+      "StringExpression" | "Alternatives" | "PatternSequence" => all(args),
+      "Pattern" | "PatternTest" | "Condition" if args.len() == 2 => {
+        let inner = if name == "Pattern" {
+          &args[1]
+        } else {
+          &args[0]
+        };
+        is_valid_string_pattern(inner)
+      }
+      "Repeated" | "RepeatedNull" | "Shortest" | "Longest"
+        if !args.is_empty() =>
+      {
+        is_valid_string_pattern(&args[0])
+      }
+      "Except" if args.len() == 1 || args.len() == 2 => all(args),
+      "Blank" | "BlankSequence" | "BlankNullSequence" => args.is_empty(),
+      "RegularExpression" => {
+        matches!(args.as_slice(), [Expr::String(_)])
+      }
+      "Verbatim" | "CharacterRange" | "DatePattern" => true,
+      _ => false,
+    },
+    _ => true,
+  }
+}
+
 /// The functions comparing two sequences (`EditDistance`, …) take two
 /// strings or two lists; any other pair stays unevaluated, silently.
 pub fn guard_sequence_pair(
@@ -3577,6 +3759,15 @@ fn string_pattern_to_regex_inner(
       format!("(?:{l}|{r})")
     }
 
+    // Verbatim["s"] is the literal string, wildcards included.
+    Expr::FunctionCall { name, args }
+      if name == "Verbatim" && matches!(args.as_slice(), [Expr::String(_)]) =>
+    {
+      let Expr::String(text) = &args[0] else {
+        unreachable!()
+      };
+      regex::escape(text)
+    }
     // Alternatives[pat1, pat2, ...] = pat1 | pat2 | ...
     Expr::FunctionCall { name, args }
       if name == "Alternatives" && !args.is_empty() =>
@@ -17217,13 +17408,46 @@ pub fn dictionary_lookup_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if positional.len() > 2 {
     return Ok(unevaluated("DictionaryLookup", args));
   }
-  // An optional {"English", patt} wrapper selects the (only) English list.
+  let novalid = |e: &Expr| {
+    crate::emit_message(&format!(
+      "DictionaryLookup::novalid: Element {} is not a valid string or \
+       pattern element in DictionaryLookup[]",
+      crate::syntax::format_expr(e, crate::syntax::ExprForm::Output)
+    ));
+    Ok(unevaluated("DictionaryLookup", args))
+  };
+  // A {"language", patt} pair names the dictionary; only English is here.
   let patt = match positional.first() {
-    Some(Expr::List(items))
-      if items.len() == 2
-        && matches!(&items[0], Expr::String(l) if l == "English") =>
+    Some(pair @ Expr::List(items))
+      if items.len() == 2 && matches!(&items[0], Expr::String(_)) =>
     {
+      if !is_valid_string_pattern(&items[1]) {
+        return novalid(pair);
+      }
+      if let Expr::String(lang) = &items[0]
+        && lang != "English"
+      {
+        crate::emit_message(&format!(
+          "DictionaryLookup::nodict: The dictionary {lang} is not available."
+        ));
+        return Ok(Expr::List(vec![].into()));
+      }
       Some(items[1].clone())
+    }
+    // No alternatives at all look up every word.
+    Some(Expr::List(items)) if items.is_empty() => None,
+    Some(p) if !is_valid_string_pattern(p) => {
+      if let Expr::FunctionCall { .. } = p {
+        let bad = invalid_string_pattern_element(p).unwrap_or(p);
+        crate::emit_message(&format!(
+          "StringExpression::invld: Element {} is not a valid string or \
+           pattern element in {}.",
+          string_pattern_message_form(bad),
+          string_pattern_message_form(p)
+        ));
+        return Ok(unevaluated("DictionaryLookup", args));
+      }
+      return novalid(p);
     }
     Some(p) => Some(p.clone()),
     None => None,

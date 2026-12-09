@@ -2020,3 +2020,305 @@ mod differential_sweep_2 {
     );
   }
 }
+
+mod big_argument_hangs {
+  use super::*;
+
+  #[test]
+  fn subsets_too_many_and_out_of_memory() {
+    let (r, w) = eval("Subsets[Range[100]]");
+    assert!(r.starts_with("Subsets[{1, 2, 3"), "{r}");
+    assert_eq!(
+      w,
+      [format!(
+        "Subsets::toomany: The number of subsets \
+         (1267650600228229401496703205376) indicated by {r} is too large; \
+         it must be a machine integer."
+      )]
+    );
+    // The take spec enumerates lazily.
+    check("Subsets[Range[70], All, 3]", "{{}, {1}, {2}}", &[]);
+    check("Length[Subsets[Range[12]]]", "4096", &[]);
+    check("Subsets[Range[30]]", "\0", &[NOMEM, SYSEXC]);
+    check("Subsequences[Range[3000]]", "\0", &[NOMEM, SYSEXC]);
+    check("Length[Subsequences[Range[300]]]", "45151", &[]);
+  }
+
+  #[test]
+  fn reflections_of_a_zero_direction() {
+    check(
+      "ReflectionMatrix[{0., 0}]",
+      "ReflectionMatrix[{0., 0}]",
+      &["ReflectionMatrix::idir: Direction vector {0., 0} has zero \
+         magnitude."],
+    );
+    check(
+      "ReflectionTransform[{0, 0}, {1, 2}]",
+      "ReflectionTransform[{0, 0}, {1, 2}]",
+      &[
+        "ReflectionTransform::idir: Direction vector {0, 0} has zero \
+         magnitude.",
+      ],
+    );
+    check("ReflectionMatrix[{}]", "{{}}", &[]);
+    check(
+      "ReflectionMatrix[{x, 0}]",
+      "{{1 - (2*x*Conjugate[x])/Abs[x]^2, 0}, {0, 1}}",
+      &[],
+    );
+    check("ReflectionMatrix[{I, 1}]", "{{0, -I}, {I, 0}}", &[]);
+    check(
+      "ReflectionTransform[{a, b}, {p, q}]",
+      "TransformationFunction[{{(Abs[a]^2 + Abs[b]^2 - \
+       2*a*Conjugate[a])/(Abs[a]^2 + Abs[b]^2), \
+       (-2*a*Conjugate[b])/(Abs[a]^2 + Abs[b]^2), (2*(a*p*Conjugate[a] + \
+       a*q*Conjugate[b]))/(Abs[a]^2 + Abs[b]^2)}, \
+       {(-2*b*Conjugate[a])/(Abs[a]^2 + Abs[b]^2), (Abs[a]^2 + Abs[b]^2 - \
+       2*b*Conjugate[b])/(Abs[a]^2 + Abs[b]^2), (2*(b*p*Conjugate[a] + \
+       b*q*Conjugate[b]))/(Abs[a]^2 + Abs[b]^2)}, {0, 0, 1}}]",
+      &[],
+    );
+    check(
+      "ReflectionTransform[{1, 2}, {3, 4}]",
+      "TransformationFunction[{{3/5, -4/5, 22/5}, {-4/5, -3/5, 44/5}, \
+       {0, 0, 1}}]",
+      &[],
+    );
+  }
+
+  #[test]
+  fn hadamard_matrix_sizes() {
+    let arg1 = |n: &str| {
+      format!("HadamardMatrix::arg1: {n} is not a positive machine integer.")
+    };
+    for n in ["0", "x", "2.", "-9223372036854775808"] {
+      let (r, w) = eval(&format!("HadamardMatrix[{n}]"));
+      assert_eq!(r, format!("HadamardMatrix[{n}]"));
+      assert_eq!(w, [arg1(n)]);
+    }
+    check(
+      "HadamardMatrix[12]",
+      "HadamardMatrix[12]",
+      &["HadamardMatrix::size: Matrix dimensions must be a power of 2."],
+    );
+  }
+
+  #[test]
+  fn invalid_string_patterns() {
+    let invld = |e: &str, top: &str| {
+      format!(
+        "StringExpression::invld: Element {e} is not a valid string or \
+         pattern element in {top}."
+      )
+    };
+    check(
+      "StringMatchQ[\"ab\", \"a\" ~~ f[x]]",
+      "StringMatchQ[ab, StringExpression[a, f[x]]]",
+      &[&invld("f[x]", "a~~f[x]")],
+    );
+    check(
+      "StringMatchQ[\"a\", (\"a\" ~~ 5) | \"b\"]",
+      "StringMatchQ[a, StringExpression[a, 5] | b]",
+      &[&invld("5", "(a~~5) | b")],
+    );
+    check(
+      "StringCases[\"ab\", {\"a\", 3}]",
+      "StringCases[ab, {a, 3}]",
+      &[&invld("3", "3")],
+    );
+    check(
+      "StringReplace[\"ab\", {\"a\" -> \"b\", f[x] -> \"c\"}]",
+      "StringReplace[ab, {a -> b, f[x] -> c}]",
+      &[&invld("f[x]", "f[x] -> c")],
+    );
+    check(
+      "StringMatchQ[\"a\", Except[f[x]]]",
+      "StringMatchQ[a, Except[f[x]]]",
+      &[&invld("Except[f[x]]", "Except[f[x]]")],
+    );
+    check(
+      "StringMatchQ[\"a\", _String]",
+      "StringMatchQ[a, _String]",
+      &[&invld("_String", "_String")],
+    );
+    check(
+      "StringMatchQ[\"a\", Optional[\"a\"]]",
+      "StringMatchQ[a, Optional[a]]",
+      &[&invld("Optional[a]", "Optional[a]")],
+    );
+    check(
+      "{StringMatchQ[\"a\", x_?LetterQ], StringMatchQ[\"a\", \"a\"..], \
+       StringMatchQ[\"a\", Verbatim[\"a\"]], StringMatchQ[\"a\", Blank[]], \
+       StringMatchQ[\"a\", Whitespace | \"a\"], \
+       StringMatchQ[\"a\", x_ /; x == \"a\"]}",
+      "{True, True, True, True, True, True}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn dictionary_lookup_arguments() {
+    let novalid = |e: &str| {
+      format!(
+        "DictionaryLookup::novalid: Element {e} is not a valid string or \
+         pattern element in DictionaryLookup[]"
+      )
+    };
+    check(
+      "DictionaryLookup[5]",
+      "DictionaryLookup[5]",
+      &[&novalid("5")],
+    );
+    check(
+      "DictionaryLookup[{\"a\", 5}]",
+      "DictionaryLookup[{a, 5}]",
+      &[&novalid("{a, 5}")],
+    );
+    check(
+      "DictionaryLookup[{\"cat\", \"dog\"}]",
+      "{}",
+      &["DictionaryLookup::nodict: The dictionary cat is not available."],
+    );
+    check(
+      "DictionaryLookup[f[x]]",
+      "DictionaryLookup[f[x]]",
+      &[
+        "StringExpression::invld: Element f[x] is not a valid string or \
+         pattern element in f[x].",
+      ],
+    );
+    check("DictionaryLookup[{\"English\", \"cat\"}, 1]", "{cat}", &[]);
+    check("Length[DictionaryLookup[{}]] > 90000", "True", &[]);
+  }
+
+  #[test]
+  fn q_pochhammer_stays_symbolic() {
+    check(
+      "{QPochhammer[x, x, 3], QPochhammer[x, 1, 3], QPochhammer[2, 3, 3], \
+       QPochhammer[x, 0, 5], QPochhammer[0., x, 3], QPochhammer[2, 3, -1], \
+       QPochhammer[x, y, -1], QPochhammer[x, y, 1], QPochhammer[2 + I, 3, 2], \
+       QPochhammer[Sqrt[2], 3, 2], QPochhammer[x, 0, 10^30], \
+       QPochhammer[0, x, 2^70], QPochhammer[2, 3, -3]}",
+      "{QPochhammer[x, x, 3], QPochhammer[x, 1, 3], -85, 1 - x, 1., 3, \
+       (1 - x/y)^(-1), 1 - x, 2 + 8*I, QPochhammer[Sqrt[2], 3, 2], 1 - x, \
+       1, 729/175}",
+      &[],
+    );
+    check(
+      "QPochhammer[2, 1/2, 10^30]",
+      "QPochhammer[2, 1/2, 1000000000000000000000000000000]",
+      &[],
+    );
+  }
+
+  #[test]
+  fn degrees_and_indices_past_machine_integers() {
+    for e in [
+      "LaguerreL[10^30, x]",
+      "LaguerreL[10^30, 1, 2]",
+      "GegenbauerC[10^30, 2, 1/2]",
+      "AlternatingHarmonicNumber[10^30, 2]",
+      "Fibonorial[10^30]",
+      "MathieuS[1, 10^30, 1]",
+      "MathieuCPrime[2, 10^30, 1]",
+      "PrimitiveRoot[10^30, 2]",
+    ] {
+      let (r, w) = eval(e);
+      assert!(
+        r.contains("1000000000000000000000000000000"),
+        "{e} gave {r}"
+      );
+      assert!(w.is_empty(), "{e}: {w:?}");
+    }
+    check("LaguerreL[10^30, 0]", "1", &[]);
+    check(
+      "Hyperfactorial[-2^63]",
+      "Hyperfactorial[-9223372036854775808]",
+      &[],
+    );
+    check("Hyperfactorial[10^7]", "\0", &[NOMEM, SYSEXC]);
+    check("Fibonorial[10^7]", "\0", &[NOMEM, SYSEXC]);
+    check(
+      "HyperHarmonicNumber[10^30, 2]",
+      "500000000000000000000000000000500000000000000000000000000000*\
+       (-HarmonicNumber[999999999999999999999999999999] + \
+       HarmonicNumber[1000000000000000000000000000001])",
+      &[],
+    );
+  }
+
+  #[test]
+  fn primitive_roots_of_big_moduli() {
+    check(
+      "{PrimitiveRoot[10^30 + 57, 2], PrimitiveRoot[2*7^2, 10], \
+       PrimitiveRoot[10^9 + 7, 3], PrimitiveRootList[10^30], \
+       PrimitiveRoot /@ {2, 3, 4, 8, 10, 18, 50, 1000000007}}",
+      "{5, 17, 5, {}, {1, 2, 3, PrimitiveRoot[8], 7, 11, 27, 5}}",
+      &[],
+    );
+    check(
+      "PrimitiveRootList[10^20 + 39]",
+      "PrimitiveRootList[100000000000000000039]",
+      &["Range::range: Range specification in \
+         Range[100000000000000000038] does not have appropriate bounds."],
+    );
+  }
+
+  #[test]
+  fn perfect_numbers_by_mersenne_primes() {
+    check(
+      "{Select[Range[10000], PerfectNumberQ], \
+       PerfectNumberQ[2^126 (2^127 - 1)], PerfectNumberQ[2^10 (2^11 - 1)], \
+       PerfectNumberQ[2^64], PerfectNumberQ[10^30], PerfectNumberQ[6.]}",
+      "{{6, 28, 496, 8128}, True, False, False, False, False}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn overflow_against_underflow() {
+    check(
+      "{Overflow[] Underflow[], Underflow[]/Underflow[], \
+       Overflow[]/Overflow[], Overflow[] + Underflow[], \
+       Overflow[] Overflow[], 2 Overflow[], Underflow[] + 1}",
+      "{Indeterminate, Indeterminate, Indeterminate, Overflow[], \
+       Overflow[], Overflow[], Underflow[] + 1}",
+      &[],
+    );
+    let (r, _) = eval("DivisorSigma[10^30, 2]");
+    assert_eq!(r, "Indeterminate");
+  }
+
+  #[test]
+  fn nearest_neighbor_graph_merges_repeated_points() {
+    check(
+      "{VertexList[#], EdgeList[#]} & /@ {NearestNeighborGraph[{0, 0, 1}], \
+       NearestNeighborGraph[{1, 2, 3, 3}, 2]} === {{{0, 1}, \
+       {UndirectedEdge[0, 1]}}, {{1, 2, 3}, {UndirectedEdge[1, 2], \
+       UndirectedEdge[1, 3], UndirectedEdge[2, 3]}}}",
+      "True",
+      &[],
+    );
+    check(
+      "NearestNeighborGraph[Table[0, 3000]]",
+      "Graph[<1>, <0>]",
+      &[],
+    );
+  }
+
+  #[test]
+  fn distance_matrix_symmetry_and_custom_functions() {
+    check(
+      "{DistanceMatrix[{1., 5, 2}], \
+       DistanceMatrix[{1, 2}, DistanceFunction -> (#1 - #2 &)], \
+       DistanceMatrix[{a, b}, DistanceFunction -> f], \
+       DistanceMatrix[{a, b}, {c}, DistanceFunction -> (f[#1, #2] &)], \
+       DistanceMatrix[{1, 3}, DistanceFunction -> (#1 + #2 &)]}",
+      "{{{0., 4., 1.}, {4., 0., 3.}, {1., 3., 0.}}, {{0, 1}, {1, 0}}, \
+       {{Abs[f[a, a]], Abs[f[a, b]]}, {Abs[f[a, b]], Abs[f[b, b]]}}, \
+       {{Abs[f[a, c]]}, {Abs[f[b, c]]}}, {{2, 4}, {4, 6}}}",
+      &[],
+    );
+    check("Length[DistanceMatrix[Table[0, 3000]]]", "3000", &[]);
+  }
+}

@@ -2503,6 +2503,13 @@ pub fn alternating_harmonic_number_ast(
     });
   }
 
+  // An index past the machine integers is not summed term by term.
+  if matches!(&args[0], Expr::Integer(n) if i64::try_from(*n).is_err())
+    || matches!(&args[0], Expr::BigInteger(_))
+  {
+    return Ok(unevaluated);
+  }
+
   // n = Infinity: closed forms via DirichletEta / PolyLog.
   let is_infinity = matches!(&args[0],
     Expr::Identifier(n) | Expr::Constant(n) if n == "Infinity");
@@ -2675,7 +2682,11 @@ pub fn hyper_harmonic_number_ast(
   // An index past the machine integers: the closed form
   // Binomial[n + r - 1, r - 1] (HarmonicNumber[n + r - 1] - H_(r-1)),
   // whose harmonic number stays symbolic.
-  if args.len() == 2 && r >= 1 && i64::try_from(n).is_err() {
+  if args.len() == 2
+    && r >= 1
+    && n >= 1
+    && (i64::try_from(n).is_err() || i64::try_from(r).is_err())
+  {
     let top = Expr::Integer(n + r - 1);
     let form = times2(
       call("Binomial", vec![top.clone(), Expr::Integer(r - 1)]),
@@ -4464,7 +4475,11 @@ pub fn divisor_sigma_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Any other order k (symbolic, rational, real, complex) is the
   // multiplicative formula over the prime factorization n = Π p^e:
   //   Π (p^((e+1) k) - 1) / (p^k - 1).
-  let Some(order) = expr_to_i128(&args[0]) else {
+  // An order past the machine integers takes the general formula, whose
+  // powers overflow the way wolframscript's do.
+  let Some(order) =
+    expr_to_i128(&args[0]).filter(|k| k.unsigned_abs() <= i64::MAX as u128)
+  else {
     let n = match &args[1] {
       Expr::Integer(n) if *n != 0 => Expr::Integer(n.abs()),
       Expr::BigInteger(b) => bigint_to_expr(b.abs()),
@@ -7145,6 +7160,14 @@ fn shift_left_bits(n: BigInt, k: i64) -> Result<Expr, InterpreterError> {
 /// For negative integers: H(-m) = (-1)^(m*(m-1)/2) * Product[k^k, {k, 1, m-1}]
 pub fn hyperfactorial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(n) = expr_to_i128(&args[0]) {
+    if n.unsigned_abs() > i64::MAX as u128 {
+      return Ok(unevaluated("Hyperfactorial", args));
+    }
+    // Π k^k has about (m^2/2) log2 m bits.
+    let m = n.unsigned_abs() as f64;
+    crate::evaluator::reserve_memory(
+      (m * m / 2.0 * m.max(2.0).log2() / 8.0).min(u128::MAX as f64) as u128,
+    )?;
     if n == 0 || n == 1 {
       return Ok(Expr::Integer(1));
     }
@@ -8505,7 +8528,13 @@ pub fn fibonorial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     _ => false,
   };
   match &args[0] {
+    Expr::Integer(n) if *n >= 0 && i64::try_from(*n).is_err() => {
+      Ok(unevaluated(args))
+    }
     Expr::Integer(n) if *n >= 0 => {
+      // F_1 ⋯ F_n has about 0.347 n^2 bits.
+      let m = *n as f64;
+      crate::evaluator::reserve_memory((0.347 * m * m / 8.0) as u128)?;
       let mut product = BigInt::from(1);
       let (mut a, mut b) = (BigInt::from(1), BigInt::from(1));
       for _ in 0..*n {

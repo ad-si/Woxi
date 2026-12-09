@@ -2170,6 +2170,9 @@ fn gegenbauer_c_two_arg_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 ///   GegenbauerC[n, x] = (2/n) ChebyshevT[n, x]  for integer n >= 1,
 /// with GegenbauerC[0, x] = ComplexInfinity.
 pub fn gegenbauer_c_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if args.len() == 3 && beyond_machine_degree(&args[0]) {
+    return Ok(unevaluated("GegenbauerC", args));
+  }
   if args.len() == 2 {
     return gegenbauer_c_two_arg_ast(args);
   }
@@ -2733,6 +2736,14 @@ pub fn laguerre_l_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Err(InterpreterError::EvaluationError(
       "LaguerreL expects 2 or 3 arguments".into(),
     ));
+  }
+
+  // A degree past a machine integer is not expanded; L_n(0) = 1 still.
+  if beyond_machine_degree(&args[0]) {
+    if args.len() == 2 && matches!(args[1], Expr::Integer(0)) {
+      return Ok(Expr::Integer(1));
+    }
+    return Ok(unevaluated("LaguerreL", args));
   }
 
   // 3-argument form: LaguerreL[n, a, x] — generalized Laguerre polynomial
@@ -3815,4 +3826,14 @@ fn laguerre_integer_order_coefficients_exact(
     .map(|c| eval(times2(c, denom.clone())))
     .collect::<Result<Vec<_>, _>>()?;
   Ok((scaled, denom))
+}
+
+/// An integer degree too large for a machine integer, which no polynomial
+/// expansion can reach.
+fn beyond_machine_degree(n: &Expr) -> bool {
+  match n {
+    Expr::Integer(n) => i64::try_from(*n).is_err(),
+    Expr::BigInteger(_) => true,
+    _ => false,
+  }
 }

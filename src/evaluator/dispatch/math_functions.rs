@@ -1,6 +1,6 @@
 use super::*;
 use crate::functions::math_ast::{
-  expr_to_rational, gcd_i128, gcd_u64, make_rational, make_sqrt, rat_reduce,
+  expr_to_rational, gcd_i128, make_rational, make_sqrt, rat_reduce,
 };
 
 /// Columnwise quartile-family statistic for a matrix argument.
@@ -1378,6 +1378,14 @@ pub fn dispatch_math_functions(
     }
     "BesselJ" if args.len() == 2 => {
       return Some(crate::functions::math_ast::bessel_j_ast(args));
+    }
+    // An exact parameter q past the machine integers is not evaluated.
+    "MathieuS" | "MathieuC" | "MathieuSPrime" | "MathieuCPrime"
+      if args.len() == 3
+        && (matches!(&args[1], Expr::Integer(q) if i64::try_from(*q).is_err())
+          || matches!(&args[1], Expr::BigInteger(_))) =>
+    {
+      return Some(Ok(unevaluated(name, args)));
     }
     "MathieuS" if args.len() == 3 => {
       return Some(crate::functions::math_ast::mathieu_s_ast(args));
@@ -3276,19 +3284,21 @@ pub fn dispatch_math_functions(
     // Uses the full list of primitive roots (PrimitiveRootList[n]); returns
     // unevaluated when no primitive root reaches k (matching wolframscript).
     "PrimitiveRoot" if args.len() == 2 => {
-      if let (Some(n), Some(k)) =
-        (expr_to_i128(&args[0]), expr_to_i128(&args[1]))
-        && n > 1
+      if let (Some(n), Some(k)) = (
+        expr_to_bigint_exact(&args[0]),
+        expr_to_bigint_exact(&args[1]),
+      ) && n > num_bigint::BigInt::from(1)
       {
-        let n_u = n as u64;
-        let phi = euler_totient(n_u);
-        for g in 1..n_u {
-          if (g as i128) >= k && is_primitive_root(g, n_u, phi) {
-            return Some(Ok(Expr::Integer(g as i128)));
-          }
-        }
-        // No primitive root >= k: leave unevaluated.
-        return Some(Ok(unevaluated("PrimitiveRoot", args)));
+        let start = k.max(num_bigint::BigInt::from(1));
+        return Some(Ok(
+          match primitive_root_data(&n)
+            .and_then(|data| smallest_primitive_root(&n, &data, start))
+          {
+            Some(g) => crate::functions::math_ast::bigint_to_expr(g),
+            // No primitive root, or none from k on.
+            None => unevaluated("PrimitiveRoot", args),
+          },
+        ));
       }
     }
     // PrimitiveRoot[n] — smallest primitive root modulo n
@@ -3300,66 +3310,35 @@ pub fn dispatch_math_functions(
           ));
           return Some(Ok(unevaluated("PrimitiveRoot", args)));
         }
-        let n_val = *n;
-        // Smallest primitive root modulo `m` (g with multiplicative order
-        // equal to EulerPhi[m]), or None when m has no primitive root.
-        let smallest_pr = |m: i128| -> Option<i128> {
-          let phi = crate::functions::math_ast::euler_phi_i128(m);
-          let start = if m == 2 { 1 } else { 2 };
-          for g in start..m {
-            if gcd_i128(g, m) != 1 {
-              continue;
-            }
-            let mut power = g % m;
-            let mut order = 1i128;
-            while power != 1 && order <= phi {
-              power = (power * g) % m;
-              order += 1;
-            }
-            if power == 1 && order == phi {
-              return Some(g);
-            }
-          }
-          None
-        };
-        // Is `m` an odd prime power p^k (k >= 1)?
-        let is_odd_prime_power = |mut m: i128| -> bool {
-          if m < 3 || m % 2 == 0 {
-            return false;
-          }
-          let mut p = 3i128;
-          while p * p <= m && m % p != 0 {
-            p += 2;
-          }
-          let p = if m % p == 0 { p } else { m };
-          while m % p == 0 {
-            m /= p;
-          }
-          m == 1
-        };
+        let n = num_bigint::BigInt::from(*n);
+        let one = num_bigint::BigInt::from(1);
+        let two = num_bigint::BigInt::from(2);
         // For n = 2 p^k (p an odd prime), wolframscript derives the
         // primitive root from p^k rather than searching mod n directly: it
         // takes g = PrimitiveRoot[p^k] and, when g is even, uses g + p^k so
         // that the result is odd (primitive roots mod 2m must be odd).
         // e.g. PrimitiveRoot[10] = 7 (from 2 mod 5), not the smaller 3.
-        if n_val % 2 == 0 {
-          let m = n_val / 2;
-          if m > 1
-            && is_odd_prime_power(m)
-            && let Some(g) = smallest_pr(m)
-          {
-            let result = if g % 2 == 0 { g + m } else { g };
-            return Some(Ok(Expr::Integer(result)));
-          }
-        }
-        // General case: smallest primitive root modulo n directly.
-        match smallest_pr(n_val) {
-          Some(g) => return Some(Ok(Expr::Integer(g))),
-          None => {
-            // No primitive root exists (e.g., n=8, n=12).
-            return Some(Ok(unevaluated("PrimitiveRoot", args)));
-          }
-        }
+        let half = &n / &two;
+        let root = if &half * &two == n && half > two && &half % &two == one {
+          primitive_root_data(&half)
+            .and_then(|data| smallest_primitive_root(&half, &data, two.clone()))
+            .map(|g| {
+              if &g % &two == num_bigint::BigInt::from(0) {
+                g + &half
+              } else {
+                g
+              }
+            })
+        } else {
+          let start = if n == two { one.clone() } else { two.clone() };
+          primitive_root_data(&n)
+            .and_then(|data| smallest_primitive_root(&n, &data, start))
+        };
+        return Some(Ok(match root {
+          Some(g) => crate::functions::math_ast::bigint_to_expr(g),
+          // No primitive root exists (e.g., n=8, n=12).
+          None => unevaluated("PrimitiveRoot", args),
+        }));
       }
     }
     "CoprimeQ" => {
@@ -5130,18 +5109,34 @@ pub fn dispatch_math_functions(
     }
     // PrimitiveRootList[n] — list of primitive roots modulo n
     "PrimitiveRootList" if args.len() == 1 => {
-      if let Some(n) = expr_to_i128(&args[0]) {
-        if n <= 1 {
+      if let Some(n) = expr_to_bigint_exact(&args[0]) {
+        if n <= num_bigint::BigInt::from(1) {
           return Some(Ok(Expr::List(vec![].into())));
         }
-        let n = n as u64;
-        let phi = euler_totient(n);
-        let mut roots = Vec::new();
-        for g in 1..n {
-          if is_primitive_root(g, n, phi) {
-            roots.push(Expr::Integer(g as i128));
-          }
+        let Some(data) = primitive_root_data(&n) else {
+          return Some(Ok(Expr::List(vec![].into())));
+        };
+        use num_traits::ToPrimitive;
+        let Some(n_u) = n.to_u64().filter(|m| i64::try_from(*m).is_ok()) else {
+          crate::emit_message(&format!(
+            "Range::range: Range specification in Range[{}] does not have \
+             appropriate bounds.",
+            n - 1
+          ));
+          return Some(Ok(unevaluated("PrimitiveRootList", args)));
+        };
+        // There are EulerPhi[EulerPhi[n]] roots, at most n of them.
+        if let Err(e) = crate::evaluator::reserve_memory(
+          n_u as u128 * std::mem::size_of::<Expr>() as u128 / 2,
+        ) {
+          return Some(Err(e));
         }
+        let roots: Vec<Expr> = (1..n_u)
+          .filter(|&g| {
+            is_primitive_root_big(&num_bigint::BigInt::from(g), &n, &data)
+          })
+          .map(|g| Expr::Integer(g as i128))
+          .collect();
         return Some(Ok(Expr::List(roots.into())));
       }
     }
@@ -8626,60 +8621,6 @@ fn sqrt_of(arg: Expr) -> Expr {
   )
 }
 
-/// Euler's totient function
-fn euler_totient(mut n: u64) -> u64 {
-  let mut result = n;
-  let mut p = 2u64;
-  while p * p <= n {
-    if n.is_multiple_of(p) {
-      while n.is_multiple_of(p) {
-        n /= p;
-      }
-      result -= result / p;
-    }
-    p += 1;
-  }
-  if n > 1 {
-    result -= result / n;
-  }
-  result
-}
-
-/// Check if g is a primitive root modulo n
-fn is_primitive_root(g: u64, n: u64, phi: u64) -> bool {
-  if gcd_u64(g, n) != 1 {
-    return false;
-  }
-  // g is a primitive root iff g^(phi/p) != 1 (mod n) for all prime factors p of phi
-  let mut temp_phi = phi;
-  let mut p = 2u64;
-  while p * p <= temp_phi {
-    if temp_phi.is_multiple_of(p) {
-      if pow_mod(g, phi / p, n) == 1 {
-        return false;
-      }
-      while temp_phi.is_multiple_of(p) {
-        temp_phi /= p;
-      }
-    }
-    p += 1;
-  }
-  !(temp_phi > 1 && pow_mod(g, phi / temp_phi, n) == 1)
-}
-
-fn pow_mod(mut base: u64, mut exp: u64, modulus: u64) -> u64 {
-  let mut result = 1u64;
-  base %= modulus;
-  while exp > 0 {
-    if exp % 2 == 1 {
-      result = (result as u128 * base as u128 % modulus as u128) as u64;
-    }
-    exp >>= 1;
-    base = (base as u128 * base as u128 % modulus as u128) as u64;
-  }
-  result
-}
-
 /// Kronecker symbol — generalization of Jacobi symbol to all integers
 /// Count representations of n as sum of k squares (brute force recursion)
 /// r_k(n), the number of ways to write n as a sum of k squares of integers
@@ -9714,4 +9655,100 @@ fn nielsen_polylog_closed_form(
     }
     _ => None,
   }
+}
+
+/// An Integer or BigInteger as a BigInt.
+fn expr_to_bigint_exact(e: &Expr) -> Option<num_bigint::BigInt> {
+  match e {
+    Expr::Integer(n) => Some(num_bigint::BigInt::from(*n)),
+    Expr::BigInteger(n) => Some(n.clone()),
+    _ => None,
+  }
+}
+
+/// EulerPhi[n] and its prime factors, when n has primitive roots (n is
+/// 2, 4, p^k or 2 p^k for an odd prime p); None otherwise.
+fn primitive_root_data(
+  n: &num_bigint::BigInt,
+) -> Option<(num_bigint::BigInt, Vec<num_bigint::BigInt>)> {
+  use num_bigint::BigInt;
+  let primes_of = |m: &BigInt| -> Option<Vec<(BigInt, u32)>> {
+    let factors = crate::evaluator::evaluate_function_call_ast(
+      "FactorInteger",
+      &[crate::functions::math_ast::bigint_to_expr(m.clone())],
+    )
+    .ok()?;
+    let Expr::List(ref pairs) = factors else {
+      return None;
+    };
+    pairs
+      .iter()
+      .map(|pair| match pair {
+        Expr::List(pe) if pe.len() == 2 => Some((
+          expr_to_bigint_exact(&pe[0])?,
+          u32::try_from(expr_to_bigint_exact(&pe[1])?).ok()?,
+        )),
+        _ => None,
+      })
+      .collect()
+  };
+  let factors = primes_of(n)?;
+  let two = BigInt::from(2);
+  let odd: Vec<&(BigInt, u32)> =
+    factors.iter().filter(|(p, _)| *p != two).collect();
+  let twos = factors.iter().find(|(p, _)| *p == two).map_or(0, |f| f.1);
+  let cyclic = match (odd.len(), twos) {
+    (0, 1 | 2) => true,
+    (1, 0 | 1) => true,
+    _ => false,
+  };
+  if !cyclic {
+    return None;
+  }
+  let phi = factors.iter().fold(BigInt::from(1), |acc, (p, e)| {
+    acc * num_traits::pow(p.clone(), (*e - 1) as usize) * (p - 1)
+  });
+  let qs = if phi == BigInt::from(1) {
+    vec![]
+  } else {
+    primes_of(&phi)?.into_iter().map(|(q, _)| q).collect()
+  };
+  Some((phi, qs))
+}
+
+/// Whether g generates the units modulo n.
+fn is_primitive_root_big(
+  g: &num_bigint::BigInt,
+  n: &num_bigint::BigInt,
+  (phi, qs): &(num_bigint::BigInt, Vec<num_bigint::BigInt>),
+) -> bool {
+  use num_bigint::BigInt;
+  let gcd = |mut a: BigInt, mut b: BigInt| {
+    while b != BigInt::from(0) {
+      let r = &a % &b;
+      a = b;
+      b = r;
+    }
+    a
+  };
+  let one = num_bigint::BigInt::from(1);
+  gcd(g.clone(), n.clone()) == one
+    && (g.modpow(phi, n) == &one % n)
+    && qs.iter().all(|q| g.modpow(&(phi / q), n) != one)
+}
+
+/// The smallest primitive root modulo n from `start` on, below n.
+fn smallest_primitive_root(
+  n: &num_bigint::BigInt,
+  data: &(num_bigint::BigInt, Vec<num_bigint::BigInt>),
+  start: num_bigint::BigInt,
+) -> Option<num_bigint::BigInt> {
+  let mut g = start;
+  while &g < n {
+    if is_primitive_root_big(&g, n, data) {
+      return Some(g);
+    }
+    g += 1;
+  }
+  None
 }

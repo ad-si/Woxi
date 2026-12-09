@@ -1124,6 +1124,13 @@ no evaluated mark yet.
 
 ## Numeric precision and floating point
 
+### How many `General::ovfl` messages one overflow prints
+
+`DivisorSigma[10^30, 2]` is `Indeterminate` in both, but wolframscript
+prints `General::ovfl` once where Woxi prints it twice (once per overflowing
+power), and `DivisorSigma[-10^30, 6]` prints two `General::unfl` messages
+in wolframscript, three plus `General::stop` in Woxi.
+
 ### High-precision logarithms and powers are quadratic in the precision
 
 ```sh
@@ -4418,6 +4425,22 @@ a `UniformDistribution[{0, 2}]` component gives the PDF piece
 
 ## Linear algebra
 
+### Machine-real `ReflectionMatrix` last digits
+
+`ReflectionMatrix[{1., 2}]` is `{{0.6000000000000001, -0.7999999999999998},
+{-0.7999999999999998, -0.5999999999999996}}` in wolframscript, which
+normalizes the direction another way; Woxi evaluates the exact formula
+`1 - 2 v_i Conjugate[v_j]/Norm[v]^2` in machine arithmetic and gets
+`{{0.6, -0.8}, {-0.8, -0.6000000000000001}}`. Exact and symbolic directions
+agree.
+
+### `DistanceMatrix` of symbols with the default distance
+
+`DistanceMatrix[{a, b}]` is `{{0, 1}, {1, 0}}` in wolframscript (symbols
+compared as nominal data), and with `DistanceFunction -> EuclideanDistance`
+the entries are the unevaluated `Abs[EuclideanDistance[a, b]]`. Woxi gives
+`Abs[a - b]` in both.
+
 ### `NonlinearModelFit` with as many parameters as data points
 
 ```wolfram
@@ -5430,6 +5453,13 @@ recursion is a defect.
 
 
 ## Patterns, strings and parsing
+
+### `DictionaryLookup` in other languages
+
+wolframscript ships dictionaries for other languages
+(`DictionaryLookup[{"French", "chat"}]` is `{"chat"}`); Woxi has only the
+English word list and reports `DictionaryLookup::nodict` for any other
+language.
 
 ### An empty list of string patterns
 

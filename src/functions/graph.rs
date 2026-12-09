@@ -9723,8 +9723,18 @@ pub fn nearest_neighbor_graph_ast(
   if args.is_empty() || args.len() > 2 {
     return Ok(unevaluated(args));
   }
+  // Repeated points are one vertex.
+  let deduped: Vec<Expr>;
   let points = match &args[0] {
-    Expr::List(items) if !items.is_empty() => items,
+    Expr::List(items) if !items.is_empty() => {
+      let mut seen = std::collections::HashSet::new();
+      deduped = items
+        .iter()
+        .filter(|p| seen.insert(crate::syntax::expr_to_string(p)))
+        .cloned()
+        .collect();
+      &deduped
+    }
     _ => {
       crate::emit_message(&format!(
         "NearestNeighborGraph::list: List expected at position 1 in {}.",
@@ -9842,7 +9852,7 @@ pub fn nearest_neighbor_graph_ast(
     .collect();
   Ok(call(
     "Graph",
-    vec![Expr::List(points.clone()), Expr::List(edges.into())],
+    vec![Expr::List(points.clone().into()), Expr::List(edges.into())],
   ))
 }
 

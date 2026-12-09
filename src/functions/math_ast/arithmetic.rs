@@ -1371,12 +1371,12 @@ pub fn plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(image) = image_arithmetic(args, |a, b| a + b) {
     return Ok(image);
   }
-  // Overflow[] plus numbers is Overflow[] (wolframscript; Underflow[]
-  // stays a term of its own).
+  // Overflow[] plus numbers, Underflow[] included, is Overflow[]
+  // (wolframscript; Underflow[] plus numbers stays a term of its own).
   if args.iter().any(|a| {
     matches!(a, Expr::FunctionCall { name, args } if name == "Overflow" && args.is_empty())
   }) && args.iter().all(|a| {
-    matches!(a, Expr::FunctionCall { name, args } if name == "Overflow" && args.is_empty())
+    matches!(a, Expr::FunctionCall { name, args } if (name == "Overflow" || name == "Underflow") && args.is_empty())
       || matches!(
         a,
         Expr::Integer(_) | Expr::BigInteger(_) | Expr::Real(_) | Expr::BigFloat(..)
@@ -11997,6 +11997,12 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
           if name == "Rational" && ra.len() == 2)
     });
     if all_numeric_or_flag {
+      // A number too large times one too small could be anything.
+      if flat_args.iter().any(&is_overflow)
+        && flat_args.iter().any(&is_underflow)
+      {
+        return Ok(id_expr("Indeterminate"));
+      }
       let tag = if flat_args.iter().any(&is_overflow) {
         "Overflow"
       } else {

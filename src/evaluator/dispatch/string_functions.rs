@@ -24,6 +24,11 @@ pub fn dispatch_string_functions(
   {
     return Some(refused);
   }
+  if let Some(refused) =
+    crate::functions::string_ast::guard_string_pattern(name, args)
+  {
+    return Some(refused);
+  }
   match name {
     "StringLength" if args.len() == 1 => {
       return Some(crate::functions::string_ast::string_length_ast(args));

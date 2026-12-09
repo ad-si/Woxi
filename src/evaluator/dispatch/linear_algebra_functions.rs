@@ -1447,31 +1447,40 @@ pub fn dispatch_linear_algebra_functions(
       }
       return Some(Ok(bool_expr(false)));
     }
+    // ReflectionMatrix[v] = I - 2 v Conjugate[v] / Norm[v]^2.
     "ReflectionMatrix" if args.len() == 1 => {
       if let Expr::List(v) = &args[0] {
-        let n = v.len();
-        if n > 0 {
-          let dot_vv = call("Dot", vec![args[0].clone(), args[0].clone()]);
-          let mut rows = Vec::with_capacity(n);
-          for i in 0..n {
-            let mut row = Vec::with_capacity(n);
-            for j in 0..n {
-              let delta = if i == j {
-                Expr::Integer(1)
-              } else {
-                Expr::Integer(0)
-              };
-              let vi_vj = times2(v[i].clone(), v[j].clone());
-              let two_vi_vj = times2(Expr::Integer(2), vi_vj);
-              let frac = div2(two_vi_vj, dot_vv.clone());
-              let entry = minus2(delta, frac);
-              row.push(entry);
-            }
-            rows.push(Expr::List(row.into()));
-          }
-          let result = Expr::List(rows.into());
-          return Some(crate::evaluator::evaluate_expr_to_expr(&result));
+        if v.is_empty() {
+          return Some(Ok(Expr::List(vec![Expr::List(vec![].into())].into())));
         }
+        if reflection_zero_direction("ReflectionMatrix", &args[0]) {
+          return Some(Ok(unevaluated("ReflectionMatrix", args)));
+        }
+        let n = v.len();
+        let norm2 = reflection_norm2(v);
+        let rows: Vec<Expr> = (0..n)
+          .map(|i| {
+            let row: Vec<Expr> = (0..n)
+              .map(|j| {
+                let off = times(vec![
+                  Expr::Integer(-2),
+                  v[i].clone(),
+                  call1("Conjugate", v[j].clone()),
+                  pow(norm2.clone(), Expr::Integer(-1)),
+                ]);
+                if i == j {
+                  plus(vec![Expr::Integer(1), off])
+                } else {
+                  off
+                }
+              })
+              .collect();
+            Expr::List(row.into())
+          })
+          .collect();
+        return Some(crate::evaluator::evaluate_expr_to_expr(&Expr::List(
+          rows.into(),
+        )));
       }
     }
     // ScalingMatrix[{s1, …, sn}] → DiagonalMatrix of the scale factors.
@@ -3141,42 +3150,41 @@ pub fn dispatch_linear_algebra_functions(
       if n == 0 {
         return unevaluated();
       }
-      let power = |b: Expr, e: i128| pow(b, Expr::Integer(e));
-      // v·v
-      let vv = plus(v.iter().map(|vi| power(vi.clone(), 2)).collect());
-      // Linear part M[i][j] = delta_ij - 2 v_i v_j / (v·v).
-      let m_entry = |i: usize, j: usize| {
-        let off = times(vec![
-          Expr::Integer(-2),
-          v[i].clone(),
-          v[j].clone(),
-          power(vv.clone(), -1),
-        ]);
-        if i == j {
-          plus(vec![Expr::Integer(1), off])
-        } else {
-          off
-        }
+      if reflection_zero_direction("ReflectionTransform", &args[0]) {
+        return unevaluated();
+      }
+      // With S = Norm[v]^2, the linear part is (S δ_ij - 2 v_i v_j*) / S and
+      // the translation about c is 2 v_i (v* · c) / S.
+      let norm2 = reflection_norm2(v);
+      let over =
+        |num: Expr| times(vec![num, pow(norm2.clone(), Expr::Integer(-1))]);
+      let vv_conj = |i: usize, j: usize| {
+        times(vec![v[i].clone(), call1("Conjugate", v[j].clone())])
       };
       let mut rows = Vec::with_capacity(n + 1);
       for i in 0..n {
-        let mut row: Vec<Expr> = (0..n).map(|j| m_entry(i, j)).collect();
-        // Translation column: pt_i - sum_j M[i][j] pt_j (0 when no center).
-        let translation = match center {
-          Some(c) => {
-            let mut terms = vec![c[i].clone()];
-            for (j, cj) in c.iter().enumerate() {
-              terms.push(times(vec![
-                Expr::Integer(-1),
-                m_entry(i, j),
-                cj.clone(),
-              ]));
+        let mut row: Vec<Expr> = (0..n)
+          .map(|j| {
+            let off = times(vec![Expr::Integer(-2), vv_conj(i, j)]);
+            if i == j {
+              over(plus(vec![norm2.clone(), off]))
+            } else {
+              over(off)
             }
-            plus(terms)
-          }
+          })
+          .collect();
+        row.push(match center {
+          Some(c) => over(times(vec![
+            Expr::Integer(2),
+            plus(
+              c.iter()
+                .enumerate()
+                .map(|(j, cj)| times(vec![vv_conj(i, j), cj.clone()]))
+                .collect(),
+            ),
+          ])),
           None => Expr::Integer(0),
-        };
-        row.push(translation);
+        });
         rows.push(Expr::List(row.into()));
       }
       let mut last_row = vec![Expr::Integer(0); n + 1];
@@ -4125,8 +4133,29 @@ pub fn dispatch_linear_algebra_functions(
     }
     // HadamardMatrix[n] — Hadamard matrix of size n (must be power of 2)
     "HadamardMatrix" if args.len() == 1 => {
-      if let Some(n) = expr_to_i128(&args[0]) {
-        let n = n as usize;
+      let n = match &args[0] {
+        Expr::Integer(n) if (1..=i64::MAX as i128).contains(n) => *n as usize,
+        other => {
+          crate::emit_message(&format!(
+            "HadamardMatrix::arg1: {} is not a positive machine integer.",
+            crate::syntax::format_expr(other, crate::syntax::ExprForm::Output)
+          ));
+          return Some(Ok(unevaluated("HadamardMatrix", args)));
+        }
+      };
+      if !n.is_power_of_two() {
+        crate::emit_message(
+          "HadamardMatrix::size: Matrix dimensions must be a power of 2.",
+        );
+        return Some(Ok(unevaluated("HadamardMatrix", args)));
+      }
+      // n x n entries, each a list slot.
+      if let Err(e) = crate::evaluator::reserve_memory(
+        (n as u128).pow(2) * std::mem::size_of::<Expr>() as u128,
+      ) {
+        return Some(Err(e));
+      }
+      {
         if n > 0 && n.is_power_of_two() {
           // n is a power of 2: Sylvester construction, normalized by 1/Sqrt[n]
           let mat = hadamard_sylvester(n);
@@ -7002,4 +7031,33 @@ fn symbolic_matrix_power(
     Ok(_) => None,
     Err(e) => Some(Err(e)),
   }
+}
+
+/// Abs[v1]^2 + … + Abs[vn]^2, the squared norm of a reflection direction.
+fn reflection_norm2(v: &[Expr]) -> Expr {
+  plus(
+    v.iter()
+      .map(|x| pow(call1("Abs", x.clone()), Expr::Integer(2)))
+      .collect(),
+  )
+}
+
+/// A numeric direction of zero length reflects nothing: `head::idir`.
+fn reflection_zero_direction(head: &str, dir: &Expr) -> bool {
+  let Expr::List(v) = dir else { return false };
+  let zero = v.iter().all(|x| match x {
+    Expr::Integer(0) => true,
+    Expr::Real(f) => *f == 0.0,
+    Expr::BigFloat(digits, _) => {
+      digits.trim_start_matches(['-', '0', '.']).is_empty()
+    }
+    _ => false,
+  });
+  if zero {
+    crate::emit_message(&format!(
+      "{head}::idir: Direction vector {} has zero magnitude.",
+      crate::syntax::format_expr(dir, crate::syntax::ExprForm::Output)
+    ));
+  }
+  zero
 }
