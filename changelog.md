@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- `Row[{Text[…], …}, ImageSize -> {w, h}]` sets its text in a `w` × `h`
+    box like a `Pane` of that size, breaking it into lines that fit the
+    width and placing them flush left at the top, instead of drawing one
+    line far past the box. A list of rules under `Text` breaks between
+    its rules, and a trailing `"\n"` no longer makes the lines break early.
 - `Histogram` honors `ChartElementFunction -> "GlassRectangle"` and
     `"FadingRectangle"`, shading its bins like `BarChart`'s bars.
 - A plot legend shows each series' `PlotMarkers` shape, drawn over the
