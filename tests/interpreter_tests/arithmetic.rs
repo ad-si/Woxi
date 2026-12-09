@@ -8916,6 +8916,21 @@ mod cases {
     );
   }
 
+  /// A subscripted variable `Subscript[x, n]` has degree 1 like a bare
+  /// symbol, so the terms of a sum in it go by descending power:
+  /// `x_n^2` ahead of `x_n` (as Wolfram sets a recurrence's right-hand side).
+  #[test]
+  fn traditional_form_sum_orders_subscripted_powers_by_degree() {
+    assert_case(
+      r#"ToBoxes[TraditionalForm[1 + Subscript[x, n] + Subscript[x, n]^2 + Subscript[x, n]^3]]"#,
+      r#"TagBox[FormBox[RowBox[{SubsuperscriptBox[x, n, 3], +, SubsuperscriptBox[x, n, 2], +, SubscriptBox[x, n], +, 1}], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+    assert_case(
+      r#"ToBoxes[TraditionalForm[-0.35 - 0.48 Subscript[x, n] + 0.28 Subscript[y, n] + 1. Subscript[x, n]^2 - 0.04 Subscript[y, n]^2 + 0.63 Subscript[x, n] Subscript[y, n]]]"#,
+      r#"TagBox[FormBox[RowBox[{RowBox[{0.63`,  , SubscriptBox[x, n],  , SubscriptBox[y, n]}], +, RowBox[{1.`,  , SubsuperscriptBox[x, n, 2]}], -, RowBox[{0.48`,  , SubscriptBox[x, n]}], -, RowBox[{0.04`,  , SubsuperscriptBox[y, n, 2]}], +, RowBox[{0.28`,  , SubscriptBox[y, n]}], -, 0.35`}], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+  }
+
   /// TraditionalForm orders the factors of a product by the letters their
   /// boxes show: a factor without any (a call on numbers, a `NumberForm` of
   /// a number) leads, a one-letter factor goes ahead of a sum or a function
@@ -14372,6 +14387,50 @@ mod bigfloat_exp_log {
     );
   }
 
+  // An arbitrary-precision argument below the machine range (1.*^-330)
+  // read as `0.` as an f64 and was treated as zero, leaving Log unevaluated.
+  #[test]
+  fn log_of_bigfloat_below_the_machine_range() {
+    assert_eq!(interpret("Floor[Log[N[10^-330/3, 20]]]").unwrap(), "-761");
+    assert_eq!(
+      interpret("Floor[Abs[Log[10, N[10^-1433/7, 40]]]]").unwrap(),
+      "1433"
+    );
+    assert_eq!(
+      interpret("Round[Log[2, N[10^-500, 30]], 10^-6]").unwrap(),
+      "-1660964047/1000000"
+    );
+    assert_eq!(
+      interpret("Round[Re[Log[N[-10^-400, 20]]], 10^-6]").unwrap(),
+      "-921034037/1000000"
+    );
+    // Precision rises to 20 + log10(|ln x|).
+    assert_eq!(
+      interpret("Round[Precision[Log[N[10^-330/3, 20]]], 10^-6]").unwrap(),
+      "22881357/1000000"
+    );
+  }
+
+  // `Log[1.`p]` is the zero `0``p`; a value that merely rounds to 1. as an
+  // f64 must still get its own (tiny) logarithm.
+  #[test]
+  fn log_of_bigfloat_one() {
+    assert_eq!(interpret("Log[N[1, 20]]").unwrap(), "0``20.");
+    assert_eq!(interpret("Re[Log[N[-1, 20]]]").unwrap(), "0");
+    assert_eq!(
+      interpret("Round[Log[1.0000000000000000001`30] 10^19, 10^-6]").unwrap(),
+      "1"
+    );
+    assert_eq!(
+      interpret("Round[Precision[Log[1.0000000000000000001`30]]]").unwrap(),
+      "11"
+    );
+    assert_eq!(
+      interpret("Log[N[10, 20]]").unwrap(),
+      "2.3025850929940456840179914546843642076`20.362215688699465"
+    );
+  }
+
   #[test]
   fn exp_tracks_precision() {
     // Exp[N[10,30]] precision drops to 30 - log10(10) = 29.
@@ -16694,6 +16753,20 @@ mod machine_real_ordering_tolerance {
     assert_eq!(interpret("1 + 10^-17 > 1").unwrap(), "True");
     // The long form as well, though the machine values coincide.
     assert_eq!(interpret("Equal[1, 1 + 10^-17]").unwrap(), "False");
+  }
+
+  // The machine values of exact sums that cancel heavily are off by far
+  // more than a few ulps; the comparison must not reject on them.
+  #[test]
+  fn exact_operands_survive_machine_cancellation() {
+    assert_eq!(
+      interpret(
+        "e = (10^4 + Cos[Pi/7])^2 - 10^8 - 2 10^4 Cos[Pi/7]; \
+         {e == Cos[Pi/7]^2, e != Cos[Pi/7]^2, e == Cos[Pi/7]^2 + 10^-30}"
+      )
+      .unwrap(),
+      "{True, False, False}"
+    );
   }
 
   #[test]

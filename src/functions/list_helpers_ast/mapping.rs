@@ -758,10 +758,10 @@ fn map_at_rebuilt(
   // The reported part is the specification as written, so an `All` or a Span
   // is echoed rather than one of the positions it expanded to.
   let partw_parts = |parts: &[String]| {
-    crate::emit_message(&format!(
-      "{caller}::partw: Part {{{}}} of {} does not exist.",
-      parts.join(", "),
-      crate::syntax::format_expr(list, crate::syntax::ExprForm::Output)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{caller}::partw: Part {{{}}} of ", parts.join(", ")),
+      list,
+      " does not exist.",
     ));
   };
   let partw = |path: &[i128]| {
