@@ -1443,6 +1443,13 @@ pub fn dispatch_io_functions(
       crate::capture_sound(&crate::functions::sound::beep_wav_base64());
       return Some(Ok(null_expr()));
     }
+    // Speak[expr] / Speak[expr, opts] — speak a spoken rendering of expr.
+    // Woxi has no speech synthesizer, so nothing is heard, but the call
+    // returns Null like in Wolfram, so code that speaks while it computes
+    // (e.g. inside a `Column` or a button action) keeps working.
+    "Speak" if !args.is_empty() => {
+      return Some(Ok(null_expr()));
+    }
     // HTTPRequest[url] / HTTPRequest[url, assoc] / HTTPRequest[assoc] —
     // symbolic HTTP request object; no network access is performed.
     // The one-argument URL form canonicalizes to HTTPRequest[url, <||>],
@@ -6014,7 +6021,10 @@ fn is_inline_graphic(expr: &Expr) -> bool {
 /// separator, a quarter in a `Row` of several items set side by side.
 /// `None` (the surrounding context decides) for a one-item `Row` and for
 /// `Labeled`, which show their content as it would be shown alone.
-fn layout_image_size_multiplier(name: &str, args: &[Expr]) -> Option<f64> {
+pub(crate) fn layout_image_size_multiplier(
+  name: &str,
+  args: &[Expr],
+) -> Option<f64> {
   use crate::functions::container_layout::{LIST_MULTIPLIER, ROW_MULTIPLIER};
   match name {
     "Grid" | "Column" => Some(LIST_MULTIPLIER),

@@ -5819,8 +5819,13 @@ fn render_inline_display_wrapper_impl(expr: &syntax::Expr) -> syntax::Expr {
   // A `Pane[picture, {width, height}]` item reserves its whole box in the
   // layout, the picture placed in it by the Pane's `Alignment` — peeling
   // the Pane off would set the bare picture at its own size instead.
+  // The Pane sizes its content itself, so a picture in it is not reduced
+  // by the layout the Pane sits in.
   if pane_fixed_size(expr).is_some() && evaluator::lays_out_a_graphic(expr) {
-    let rendered = render_visual_display_pipeline(expr);
+    let rendered =
+      functions::container_layout::with_image_size_multiplier(1.0, || {
+        render_visual_display_pipeline(expr)
+      });
     if matches!(rendered, syntax::Expr::Graphics { .. }) {
       return rendered;
     }
@@ -6702,6 +6707,28 @@ pub(crate) fn row_svg_with_rendered_items(
   {
     return row_svg_with_rendered_items(&styled);
   }
+  // A `Row` is a container of its own: its automatically sized pictures
+  // are drawn at the reduced size it gives them, also when it is an item
+  // of another layout whose items are drawn beforehand (a `Column` with
+  // options), as the export path does.
+  // A row given an `ImageSize` fits its pictures into that box instead,
+  // from the size they have on their own.
+  let boxed = args[1..].iter().any(|a| {
+    matches!(a, syntax::Expr::Rule { pattern, .. }
+      if matches!(pattern.as_ref(), syntax::Expr::Identifier(n) if n == "ImageSize"))
+  });
+  let multiplier = if boxed {
+    Some(1.0)
+  } else {
+    evaluator::layout_image_size_multiplier("Row", args)
+  };
+  if let Some(m) = multiplier
+    && m != functions::container_layout::image_size_multiplier()
+  {
+    return functions::container_layout::with_image_size_multiplier(m, || {
+      row_svg_with_rendered_items(args)
+    });
+  }
   let mut new_args: Vec<syntax::Expr> = args.to_vec();
   if let syntax::Expr::List(items) = &args[0] {
     // A product with a line-breaking string factor flows into the row
@@ -6712,7 +6739,21 @@ pub(crate) fn row_svg_with_rendered_items(
         functions::graphics::times_flow_factors(i)
           .unwrap_or_else(|| vec![i.clone()])
       })
-      .map(|i| render_inline_display_wrapper(&i))
+      .map(|i| {
+        let rendered = render_inline_display_wrapper(&i);
+        // A picture the pass leaves as it was is drawn at the reduced
+        // size of the row: the row layout takes its pictures as sized.
+        match (&i, &rendered) {
+          (
+            syntax::Expr::Graphics { svg: before, .. },
+            syntax::Expr::Graphics { svg: after, .. },
+          ) if before == after => {
+            functions::container_layout::resized_graphic_svg(&i)
+              .map_or(rendered, graphics_result)
+          }
+          _ => rendered,
+        }
+      })
       .collect();
     new_args[0] = syntax::Expr::List(new_items.into());
   }
@@ -7062,7 +7103,14 @@ fn render_graphics_fc_if_needed(expr: syntax::Expr) -> syntax::Expr {
     syntax::Expr::FunctionCall { name, args }
       if name == "Graphics" && !args.is_empty() =>
     {
-      if let Ok(rendered) = functions::graphics::graphics_ast(args) {
+      // Inside a layout an automatically sized picture takes the layout's
+      // reduced `ImageSize`; what it holds is drawn at its own size.
+      let sized = functions::container_layout::symbolic_graphics_args(args);
+      if let Ok(rendered) =
+        functions::container_layout::with_image_size_multiplier(1.0, || {
+          functions::graphics::graphics_ast(sized.as_deref().unwrap_or(args))
+        })
+      {
         rendered
       } else {
         expr
@@ -7071,7 +7119,12 @@ fn render_graphics_fc_if_needed(expr: syntax::Expr) -> syntax::Expr {
     syntax::Expr::FunctionCall { name, args }
       if name == "Graphics3D" && !args.is_empty() =>
     {
-      if let Ok(rendered) = functions::plot3d::graphics3d_ast(args) {
+      let sized = functions::container_layout::symbolic_graphics_args(args);
+      if let Ok(rendered) =
+        functions::container_layout::with_image_size_multiplier(1.0, || {
+          functions::plot3d::graphics3d_ast(sized.as_deref().unwrap_or(args))
+        })
+      {
         rendered
       } else {
         expr

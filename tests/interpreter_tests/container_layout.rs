@@ -170,6 +170,41 @@ mod container_layout {
     assert_eq!(root_size(&svg).0, "300");
   }
 
+  /// The pictures of a `Row` (and a lone picture) stacked in a `Column`
+  /// given options are drawn at the size the innermost layout gives them,
+  /// as in the same `Column` without options: a quarter of the default
+  /// width side by side in the row, half of it on its own.
+  #[test]
+  fn column_with_options_sizes_the_pictures_of_its_rows() {
+    let g = "Graphics[{Disk[{0, 0}, 1, {0, Pi}]}]";
+    for opts in [
+      "",
+      ", Left",
+      ", Spacings -> 1",
+      ", BaseStyle -> {FontSize -> 12}",
+    ] {
+      let svg =
+        export_svg(&format!("Column[{{\"n\", Row[{{{g}, {g}, {g}}}]}}{opts}]"));
+      let widths: Vec<f64> = cell_widths(&svg)
+        .iter()
+        .filter_map(|w| w.parse().ok())
+        .collect();
+      assert_eq!(
+        widths.iter().filter(|w| **w == 90.0).count(),
+        3,
+        "{opts}: {widths:?}"
+      );
+      assert!(widths.iter().all(|w| *w <= 270.0), "{opts}: {widths:?}");
+      let svg = export_svg(&format!("Column[{{\"n\", {g}}}{opts}]"));
+      let widths: Vec<f64> = cell_widths(&svg)
+        .iter()
+        .filter_map(|w| w.parse().ok())
+        .collect();
+      assert!(widths.contains(&180.0), "{opts}: {widths:?}");
+      assert!(widths.iter().all(|w| *w <= 180.0), "{opts}: {widths:?}");
+    }
+  }
+
   /// The font family of the `<text>` element showing `label`.
   fn label_font(svg: &str, label: &str) -> String {
     let end = svg.find(&format!(">{label}<")).expect("label is drawn");
