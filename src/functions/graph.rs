@@ -798,6 +798,9 @@ fn graph_render(
   // apart by `d` times their length (`None` draws them on top of each
   // other); `Automatic` keeps a small default spread.
   let mut multiedge_spread: Option<f64> = None;
+  // `SelfLoopStyle -> None` (`GraphPlot`'s legacy option) leaves every
+  // self-loop out of the drawing.
+  let mut draw_self_loops = true;
 
   for opt in options {
     // A rule restored via `Uncompress` reconstructs as a plain
@@ -1018,6 +1021,10 @@ fn graph_render(
         }
         "Prolog" => prolog = Some(replacement.clone()),
         "Epilog" => epilog = Some(replacement.clone()),
+        "SelfLoopStyle" => {
+          draw_self_loops =
+            !matches!(replacement, Expr::Identifier(s) if s == "None");
+        }
         "MultiedgeStyle" => {
           multiedge_spread = match replacement {
             Expr::Identifier(s) if s == "None" => Some(0.0),
@@ -1354,6 +1361,9 @@ fn graph_render(
   for edge_ref in graph.edge_references() {
     let si = edge_ref.source().index();
     let di = edge_ref.target().index();
+    if si == di && !draw_self_loops {
+      continue;
+    }
     let edge_data = edge_ref.weight();
     let (x1, y1) = positions[si];
     let (x2, y2) = positions[di];
@@ -1916,10 +1926,14 @@ fn graph_render(
       .find(|(target, _)| vertex_matches_rule(&vertices[i], target))
       .map(|(_, s)| s.clone())
       .or_else(|| vertex_shape_default.clone());
+    // How far from its center the vertex's drawing reaches, which is where
+    // its label goes.
+    let mut radius = vertex_radii[i];
     if let Some(shape) = shape
-      && let Some(inset) =
+      && let Some((inset, half_size)) =
         vertex_shape_inset(&shape, x, y, vertex_radii[i], explicit_vertex_size)
     {
+      radius = half_size;
       // A sized picture takes up its vertex's whole square in the drawing,
       // however much of that square the picture itself leaves blank.
       if explicit_vertex_size {
@@ -1939,31 +1953,36 @@ fn graph_render(
           .into(),
         ));
       }
+      // The picture stands in for the marker only: the vertex keeps its
+      // label.
       primitives.push(inset);
-      continue;
-    }
+    } else {
+      // Emit this vertex's fill color: per-vertex Style[] override wins over
+      // the VertexStyle option, which itself wins over the Wolfram default.
+      let fill_for_v: &Color = v_fill.as_ref().unwrap_or(&default_fill);
+      let vertex_start = primitives.len();
+      primitives.push(fill_for_v.to_expr());
+      // The vertex's own `Style[…]` directives apply to its marker only.
+      let own_style = style_directives(&vertices[i]);
+      if !own_style.is_empty() {
+        primitives.extend(own_style.iter().cloned());
+      }
 
-    // Emit this vertex's fill color: per-vertex Style[] override wins over
-    // the VertexStyle option, which itself wins over the Wolfram default.
-    let fill_for_v: &Color = v_fill.as_ref().unwrap_or(&default_fill);
-    let vertex_start = primitives.len();
-    primitives.push(fill_for_v.to_expr());
-    // The vertex's own `Style[…]` directives apply to its marker only.
-    let own_style = style_directives(&vertices[i]);
-    if !own_style.is_empty() {
-      primitives.extend(own_style.iter().cloned());
-    }
-
-    let shape_name = vertex_shape_name_rules
-      .iter()
-      .find(|(target, _)| vertex_matches_rule(&vertices[i], target))
-      .map(|(_, s)| s.as_str())
-      .or(vertex_shape.as_deref());
-    let radius = vertex_radii[i];
-    primitives.push(vertex_shape_primitive(shape_name, x, y, radius));
-    if !own_style.is_empty() {
-      let scoped: Vec<Expr> = primitives.drain(vertex_start..).collect();
-      primitives.push(Expr::List(scoped.into()));
+      let shape_name = vertex_shape_name_rules
+        .iter()
+        .find(|(target, _)| vertex_matches_rule(&vertices[i], target))
+        .map(|(_, s)| s.as_str())
+        .or(vertex_shape.as_deref());
+      primitives.push(vertex_shape_primitive(
+        shape_name,
+        x,
+        y,
+        vertex_radii[i],
+      ));
+      if !own_style.is_empty() {
+        let scoped: Vec<Expr> = primitives.drain(vertex_start..).collect();
+        primitives.push(Expr::List(scoped.into()));
+      }
     }
 
     let label_spec = vertex_label_rules
@@ -5024,23 +5043,73 @@ fn layout_component(
   if m == 1 {
     return vec![(0.0, 0.0)];
   }
-  let members: std::collections::HashSet<_> = comp.iter().copied().collect();
-  let edge_count = graph
-    .edge_references()
-    .filter(|e| {
-      members.contains(&e.source().index())
-        && members.contains(&e.target().index())
-    })
-    .count();
-  if m <= 8 && edge_count <= m {
-    return (0..m)
-      .map(|k| {
-        let angle = PI / 2.0 + (k as f64) * 2.0 * PI / (m as f64);
-        (angle.cos(), angle.sin())
-      })
-      .collect();
+  let on_circle = |k: usize| {
+    let angle = PI / 2.0 + (k as f64) * 2.0 * PI / (m as f64);
+    (angle.cos(), angle.sin())
+  };
+  if m == 2 {
+    return (0..m).map(on_circle).collect();
+  }
+  // A small single cycle comes out as a regular polygon, its vertices in
+  // the order the cycle visits them. Any other small component (a tree,
+  // say) gets a spring embedding, as in Wolfram: placing it on a circle
+  // would cross its edges.
+  if m <= 8
+    && let Some(order) = single_cycle_order(graph, comp)
+  {
+    let mut pos = vec![(0.0, 0.0); m];
+    for (k, local) in order.into_iter().enumerate() {
+      pos[local] = on_circle(k);
+    }
+    return pos;
   }
   force_layout_component(graph, comp)
+}
+
+/// When the component `comp` is a single cycle (every vertex joined to
+/// exactly two others, ignoring self-loops), the local indices of its
+/// vertices in the order the cycle visits them, starting at `comp[0]` and
+/// heading to the neighbor that comes first in `comp`.
+fn single_cycle_order(
+  graph: &DiGraph<usize, RenderEdgeData>,
+  comp: &[usize],
+) -> Option<Vec<usize>> {
+  let m = comp.len();
+  let local: HashMap<usize, usize> =
+    comp.iter().enumerate().map(|(i, &v)| (v, i)).collect();
+  let mut neighbors: Vec<Vec<usize>> = vec![Vec::new(); m];
+  for e in graph.edge_references() {
+    if let (Some(&a), Some(&b)) = (
+      local.get(&e.source().index()),
+      local.get(&e.target().index()),
+    ) && a != b
+    {
+      neighbors[a].push(b);
+      neighbors[b].push(a);
+    }
+  }
+  for list in &mut neighbors {
+    list.sort_unstable();
+    list.dedup();
+    if list.len() != 2 {
+      return None;
+    }
+  }
+  let mut order = vec![0];
+  let (mut prev, mut cur) = (0, neighbors[0][0]);
+  while cur != 0 {
+    order.push(cur);
+    let next = if neighbors[cur][0] == prev {
+      neighbors[cur][1]
+    } else {
+      neighbors[cur][0]
+    };
+    (prev, cur) = (cur, next);
+    if order.len() > m {
+      return None;
+    }
+  }
+  (order.len() == m).then_some(order)
 }
 
 /// A Fruchterman-Reingold force-directed layout of one component, scaled
@@ -5631,14 +5700,14 @@ pub(crate) fn bare_vertex(mut expr: &Expr) -> &Expr {
 /// commonly restored from a stored `Uncompress[…]` blob, whose nested
 /// `Graph[…]` calls are themselves unevaluated ASTs. `None` when the value
 /// doesn't evaluate to a picture, so the caller falls back to the default
-/// disk marker.
+/// disk marker. Also returns the half side of the picture's square.
 fn vertex_shape_inset(
   shape: &Expr,
   x: f64,
   y: f64,
   radius: f64,
   explicit_size: bool,
-) -> Option<Expr> {
+) -> Option<(Expr, f64)> {
   let evaluated = crate::evaluator::evaluate_expr_to_expr(shape).ok()?;
   // `Graph[…]`/`Graphics[…]` stay symbolic under ordinary evaluation (the
   // same way a bare `Graph[…]` typed at top level does) — rendering them
@@ -5647,6 +5716,9 @@ fn vertex_shape_inset(
   // graph's `VertexShape` needs that same step taken here.
   let rendered = match &evaluated {
     Expr::Graphics { .. } => evaluated,
+    // A raster `Image` is inset as is: `Inset` fits it into the vertex's
+    // square keeping its aspect ratio.
+    Expr::Image { .. } => evaluated,
     Expr::FunctionCall { name, args } if name == "Graph" && args.len() >= 2 => {
       graph_ast(args).ok()?
     }
@@ -5655,7 +5727,7 @@ fn vertex_shape_inset(
     }
     _ => return None,
   };
-  if !matches!(rendered, Expr::Graphics { .. }) {
+  if !matches!(rendered, Expr::Graphics { .. } | Expr::Image { .. }) {
     return None;
   }
   let evaluated = rendered;
@@ -5670,7 +5742,7 @@ fn vertex_shape_inset(
   } else {
     radius * 12.0
   };
-  Some(call(
+  let inset = call(
     "Inset",
     vec![
       evaluated,
@@ -5678,7 +5750,8 @@ fn vertex_shape_inset(
       id_expr("Center"),
       Expr::List(vec![Expr::Real(size), Expr::Real(size)].into()),
     ],
-  ))
+  );
+  Some((inset, size / 2.0))
 }
 
 // ---------------------------------------------------------------------------
@@ -9021,6 +9094,295 @@ pub fn find_independent_vertex_set_ast(
     }
   }
   Ok(Expr::List(vec![Expr::List(chosen.into())].into()))
+}
+
+/// AcyclicGraphQ[g] - whether g has no cycle. Undirected edges can be
+/// walked either way (so two parallel undirected edges or a self-loop
+/// already form a cycle), directed edges only forward. The undirected
+/// edges must form a forest; contracting each of its trees to one vertex,
+/// the directed edges must then form a DAG on the contracted vertices.
+pub fn acyclic_graph_q(graph: &Expr) -> bool {
+  let (vertices, edges) = match graph {
+    Expr::FunctionCall { name, args } if name == "Graph" && args.len() >= 2 => {
+      match (&args[0], &args[1]) {
+        (Expr::List(v), Expr::List(e)) => (v, e),
+        _ => return false,
+      }
+    }
+    _ => return false,
+  };
+  let mut index: HashMap<String, usize> = HashMap::new();
+  for v in vertices {
+    let len = index.len();
+    index.entry(expr_to_string(v)).or_insert(len);
+  }
+  let mut ends: Vec<(usize, usize, bool)> = Vec::with_capacity(edges.len());
+  for e in edges {
+    let Some((u, v, directed)) = edge_endpoints(e) else {
+      return false;
+    };
+    let mut id = |x: &Expr| {
+      let len = index.len();
+      *index.entry(expr_to_string(x)).or_insert(len)
+    };
+    let (u, v) = (id(&u), id(&v));
+    if u == v {
+      return false;
+    }
+    ends.push((u, v, directed));
+  }
+  let n = index.len();
+
+  // Union-find over the undirected edges
+  let mut root: Vec<usize> = (0..n).collect();
+  fn find(root: &mut [usize], mut x: usize) -> usize {
+    while root[x] != x {
+      root[x] = root[root[x]];
+      x = root[x];
+    }
+    x
+  }
+  for &(u, v, directed) in &ends {
+    if !directed {
+      let (a, b) = (find(&mut root, u), find(&mut root, v));
+      if a == b {
+        return false;
+      }
+      root[a] = b;
+    }
+  }
+
+  // Kahn's algorithm over the contracted directed edges
+  let mut out: Vec<Vec<usize>> = vec![Vec::new(); n];
+  let mut indegree = vec![0usize; n];
+  for &(u, v, directed) in &ends {
+    if directed {
+      let (a, b) = (find(&mut root, u), find(&mut root, v));
+      if a == b {
+        return false;
+      }
+      out[a].push(b);
+      indegree[b] += 1;
+    }
+  }
+  let mut stack: Vec<usize> = (0..n)
+    .filter(|&i| root[i] == i && indegree[i] == 0)
+    .collect();
+  let classes = (0..n).filter(|&i| root[i] == i).count();
+  let mut seen = 0;
+  while let Some(a) = stack.pop() {
+    seen += 1;
+    for &b in &out[a] {
+      indegree[b] -= 1;
+      if indegree[b] == 0 {
+        stack.push(b);
+      }
+    }
+  }
+  seen == classes
+}
+
+/// FindIndependentEdgeSet[g] - a maximum independent edge set (maximum
+/// matching) of g. Directed edges count via the underlying undirected
+/// graph; self-loops can never be part of a matching. The matching
+/// starts greedily from the edge list and is then enlarged along
+/// augmenting paths (Edmonds' blossom algorithm), so it is maximum for
+/// any graph, bipartite or not. The chosen edges keep their original
+/// head and orientation and are listed in edge-list order.
+pub fn find_independent_edge_set_ast(
+  args: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  let unevaluated = |args: &[Expr]| unevaluated("FindIndependentEdgeSet", args);
+  if args.len() != 1 {
+    return Ok(unevaluated(args));
+  }
+  let graph = match &args[0] {
+    Expr::List(_) => crate::evaluator::evaluate_expr_to_expr(&call(
+      "Graph",
+      vec![args[0].clone()],
+    ))?,
+    other => other.clone(),
+  };
+  let (vertices, edges) = match &graph {
+    Expr::FunctionCall { name, args: gargs }
+      if name == "Graph" && gargs.len() >= 2 =>
+    {
+      match (&gargs[0], &gargs[1]) {
+        (Expr::List(v), Expr::List(e)) => (v.clone(), e.clone()),
+        _ => return Ok(unevaluated(args)),
+      }
+    }
+    _ => return Ok(unevaluated(args)),
+  };
+  let n = vertices.len();
+  let index: HashMap<String, usize> = vertices
+    .iter()
+    .enumerate()
+    .map(|(i, v)| (expr_to_string(v), i))
+    .collect();
+  // (u, v, position in the edge list) of every non-loop edge
+  let mut pairs: Vec<(usize, usize, usize)> = Vec::new();
+  for (k, edge) in edges.iter().enumerate() {
+    match edge {
+      Expr::FunctionCall { name, args: eargs }
+        if (name == "DirectedEdge" || name == "UndirectedEdge")
+          && eargs.len() >= 2 =>
+      {
+        match (
+          index.get(&expr_to_string(&eargs[0])),
+          index.get(&expr_to_string(&eargs[1])),
+        ) {
+          (Some(&u), Some(&v)) => {
+            if u != v {
+              pairs.push((u, v, k));
+            }
+          }
+          _ => return Ok(unevaluated(args)),
+        }
+      }
+      _ => return Ok(unevaluated(args)),
+    }
+  }
+
+  let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
+  for &(u, v, _) in &pairs {
+    adj[u].push(v);
+    adj[v].push(u);
+  }
+  let mut mate: Vec<Option<usize>> = vec![None; n];
+  for &(u, v, _) in &pairs {
+    if mate[u].is_none() && mate[v].is_none() {
+      mate[u] = Some(v);
+      mate[v] = Some(u);
+    }
+  }
+  for root in 0..n {
+    if mate[root].is_none() {
+      augment_from(root, &adj, &mut mate);
+    }
+  }
+
+  // Report each matched pair by its first edge in the edge list
+  let mut used = vec![false; n];
+  let mut chosen: Vec<Expr> = Vec::new();
+  for &(u, v, k) in &pairs {
+    if mate[u] == Some(v) && !used[u] && !used[v] {
+      used[u] = true;
+      used[v] = true;
+      chosen.push(edges[k].clone());
+    }
+  }
+  Ok(Expr::List(chosen.into()))
+}
+
+/// Search for an augmenting path from the free vertex `root` with
+/// Edmonds' blossom algorithm and flip it into `mate` if one exists.
+fn augment_from(
+  root: usize,
+  adj: &[Vec<usize>],
+  mate: &mut [Option<usize>],
+) -> bool {
+  let n = adj.len();
+  let mut parent: Vec<Option<usize>> = vec![None; n];
+  let mut base: Vec<usize> = (0..n).collect();
+  let mut in_tree = vec![false; n];
+  let mut queue = std::collections::VecDeque::new();
+  in_tree[root] = true;
+  queue.push_back(root);
+
+  // Lowest common ancestor of a and b in the alternating forest (by base)
+  fn lca(
+    mut a: usize,
+    mut b: usize,
+    base: &[usize],
+    mate: &[Option<usize>],
+    parent: &[Option<usize>],
+  ) -> usize {
+    let mut seen = vec![false; base.len()];
+    loop {
+      a = base[a];
+      seen[a] = true;
+      match mate[a] {
+        Some(m) => match parent[m] {
+          Some(p) => a = p,
+          None => break,
+        },
+        None => break,
+      }
+    }
+    loop {
+      b = base[b];
+      if seen[b] {
+        return b;
+      }
+      b = parent[mate[b].expect("matched")].expect("in tree");
+    }
+  }
+
+  // Mark the blossom vertices on the path from v up to base b
+  fn mark_path(
+    mut v: usize,
+    b: usize,
+    mut child: usize,
+    base: &[usize],
+    mate: &[Option<usize>],
+    parent: &mut [Option<usize>],
+    in_blossom: &mut [bool],
+  ) {
+    while base[v] != b {
+      let m = mate[v].expect("matched");
+      in_blossom[base[v]] = true;
+      in_blossom[base[m]] = true;
+      parent[v] = Some(child);
+      child = m;
+      v = parent[m].expect("in tree");
+    }
+  }
+
+  while let Some(v) = queue.pop_front() {
+    for &to in &adj[v] {
+      if base[v] == base[to] || mate[v] == Some(to) {
+        continue;
+      }
+      if to == root || mate[to].is_some_and(|m| parent[m].is_some()) {
+        // Odd cycle: contract the blossom
+        let cur = lca(v, to, &base, mate, &parent);
+        let mut in_blossom = vec![false; n];
+        mark_path(v, cur, to, &base, mate, &mut parent, &mut in_blossom);
+        mark_path(to, cur, v, &base, mate, &mut parent, &mut in_blossom);
+        for i in 0..n {
+          if in_blossom[base[i]] {
+            base[i] = cur;
+            if !in_tree[i] {
+              in_tree[i] = true;
+              queue.push_back(i);
+            }
+          }
+        }
+      } else if parent[to].is_none() {
+        parent[to] = Some(v);
+        match mate[to] {
+          None => {
+            // Augmenting path found: flip it back to the root
+            let mut u = Some(to);
+            while let Some(x) = u {
+              let pv = parent[x].expect("in tree");
+              let next = mate[pv];
+              mate[x] = Some(pv);
+              mate[pv] = Some(x);
+              u = next;
+            }
+            return true;
+          }
+          Some(m) => {
+            in_tree[m] = true;
+            queue.push_back(m);
+          }
+        }
+      }
+    }
+  }
+  false
 }
 
 /// `FindIndependentVertexSet[g, spec, n]`: the first `n` (default 1, or

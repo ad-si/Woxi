@@ -987,6 +987,14 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(result);
     }
 
+    // A `Piecewise`/`If` switching in `var` that the paths above could not
+    // split has a piecewise antiderivative that may jump where a condition
+    // changes (`Piecewise[{{x, x^2 < 1}}, 0]` for `Piecewise[{{1, x^2 < 1}}]`),
+    // so F(hi) - F(lo) would be wrong: leave the integral unevaluated.
+    if has_piecewise_switch(&args[0], &var_name) {
+      return Ok(unevaluated("Integrate", args));
+    }
+
     // Fall back: compute indefinite integral and evaluate at bounds
     // An enclosing integral keeps the radicands noted so far, plus these.
     let outer = BRANCH_RADICANDS.with(|r| std::mem::take(&mut *r.borrow_mut()));
@@ -1242,12 +1250,67 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .unwrap_or(evaluated);
       let primitive = factor_logarithmic_antiderivative(&evaluated, &var_name)
         .unwrap_or(evaluated);
+      let primitive = orient_arctan_arguments(primitive);
       if antiderivative_is_contradicted(&args[0], &primitive, &var_name) {
         return Ok(unevaluated("Integrate", args));
       }
       Ok(primitive)
     }
     None => Ok(unevaluated("Integrate", args)),
+  }
+}
+
+/// Wolfram writes an antiderivative's arctangent of a sum led by a
+/// negative term through the odd symmetry, as `-ArcTan[2 - x]` rather than
+/// `ArcTan[-2 + x]` (also `-ArcTan[a - x]` and `-ArcTan[2 - E^x]`); a
+/// scaled argument such as `ArcTan[(-2 + x)/3]` is left alone.
+fn orient_arctan_arguments(primitive: Expr) -> Expr {
+  let negative_lead = |term: &Expr| match term {
+    Expr::Integer(n) => *n < 0,
+    Expr::Real(r) => *r < 0.0,
+    Expr::FunctionCall { name, args } if name == "Rational" => {
+      matches!(args.first(), Some(Expr::Integer(n)) if *n < 0)
+    }
+    Expr::FunctionCall { name, args } if name == "Times" => {
+      matches!(
+        args.first(),
+        Some(Expr::Integer(n)) if *n < 0
+      ) || matches!(
+        args.first(),
+        Some(Expr::FunctionCall { name, args: r })
+          if name == "Rational"
+            && matches!(r.first(), Some(Expr::Integer(n)) if *n < 0)
+      )
+    }
+    _ => false,
+  };
+  let mut changed = false;
+  let rewritten = rewrite_subexprs(&primitive, &mut |sub| {
+    if let Expr::FunctionCall { name, args } = sub
+      && name == "ArcTan"
+      && args.len() == 1
+      && let Expr::FunctionCall {
+        name: plus,
+        args: terms,
+      } = &args[0]
+      && plus == "Plus"
+      && terms.first().is_some_and(negative_lead)
+    {
+      let flipped = crate::evaluator::evaluate_expr_to_expr(&call1(
+        "Expand",
+        times2(Expr::Integer(-1), args[0].clone()),
+      ))
+      .ok()?;
+      changed = true;
+      return Some(Some(times2(Expr::Integer(-1), call1("ArcTan", flipped))));
+    }
+    Some(None)
+  });
+  match rewritten {
+    Some(e) if changed => {
+      crate::evaluator::evaluate_expr_to_expr(&e).unwrap_or(primitive)
+    }
+    _ => primitive,
   }
 }
 
@@ -1335,6 +1398,32 @@ fn antiderivative_is_contradicted(
 /// `c*(t1 + t2 + …)` with every factor but the sum free of `var` and the
 /// sum not a polynomial in `var`, as the evaluated sum `c*t1 + c*t2 + …`.
 /// `None` for any other shape.
+/// `n*(a + b)` → `n*a + n*b` for a rational `n`; anything else is returned
+/// evaluated but otherwise unchanged.
+fn distribute_numeric_multiple(expr: Expr) -> Expr {
+  let evaluated =
+    crate::evaluator::evaluate_expr_to_expr(&expr).unwrap_or(expr);
+  if let Expr::FunctionCall { name, args } = &evaluated
+    && name == "Times"
+    && let [
+      n,
+      Expr::FunctionCall {
+        name: sum,
+        args: terms,
+      },
+    ] = args.as_slice()
+    && sum == "Plus"
+    && (matches!(n, Expr::Integer(_))
+      || matches!(n, Expr::FunctionCall { name, .. } if name == "Rational"))
+  {
+    let distributed =
+      plus(terms.iter().map(|t| times2(n.clone(), t.clone())).collect());
+    return crate::evaluator::evaluate_expr_to_expr(&distributed)
+      .unwrap_or(evaluated);
+  }
+  evaluated
+}
+
 fn distribute_constant_over_sum(expr: &Expr, var: &str) -> Option<Expr> {
   let Expr::FunctionCall { name, args } = expr else {
     return None;
@@ -1969,6 +2058,10 @@ fn try_definite_integral(
     }
   }
 
+  if let Some(result) = sinc_type_improper_integral(integrand, var, lo, hi) {
+    return Some(result);
+  }
+
   // Linearity in constant factors: ∫ c·f(x) dx = c·∫ f(x) dx for any factor
   // c independent of the integration variable. Recursing on the var-dependent
   // part lets every known-integral rule above compose with constant
@@ -2197,6 +2290,95 @@ fn match_gaussian(expr: &Expr, var: &str) -> Option<Expr> {
 
   // Match -a*x^2 or -(x^2) forms in the exponent
   match_neg_a_x_squared(exponent, var)
+}
+
+/// The Dirichlet-type integrals over `(0, ∞)` and `(-∞, ∞)` of
+/// `Sinc[a x]`, `Sinc[a x]^2` and `Sin[a x]^2/x^2` for a real number
+/// `a ≠ 0`:
+///   ∫_0^∞ Sinc[a x] dx = ∫_0^∞ Sinc[a x]^2 dx = Pi/(2 |a|),
+///   ∫_0^∞ Sin[a x]^2/x^2 dx = Pi |a|/2,
+/// and twice those over the whole real line (the integrands are even).
+fn sinc_type_improper_integral(
+  integrand: &Expr,
+  var: &str,
+  lo: &Expr,
+  hi: &Expr,
+) -> Option<Expr> {
+  if !is_infinity(hi) {
+    return None;
+  }
+  let whole_line = is_negative_infinity(lo);
+  if !whole_line && !matches!(lo, Expr::Integer(0)) {
+    return None;
+  }
+  // The frequency `a` of a linear argument `a var`.
+  let frequency = |u: &Expr| -> Option<Expr> {
+    let at_zero = crate::evaluator::evaluate_expr_to_expr(
+      &crate::syntax::substitute_variable(u, var, &Expr::Integer(0)),
+    )
+    .ok()?;
+    if crate::functions::math_ast::try_eval_to_f64(&at_zero) != Some(0.0) {
+      return None;
+    }
+    let a = crate::evaluator::evaluate_expr_to_expr(&simplify(
+      differentiate(u, var).ok()?,
+    ))
+    .ok()?;
+    let a_f = crate::functions::math_ast::try_eval_to_f64(&a)?;
+    (a_f.is_finite() && a_f != 0.0 && !contains_var(&a, var)).then_some(a)
+  };
+  let unary = |e: &Expr, head: &str| -> Option<Expr> {
+    match e {
+      Expr::FunctionCall { name, args } if name == head && args.len() == 1 => {
+        Some(args[0].clone())
+      }
+      _ => None,
+    }
+  };
+  let squared = |e: &Expr| -> Option<Expr> {
+    let (b, n) = base_and_exponent(e)?;
+    matches!(n, Expr::Integer(2)).then_some(b)
+  };
+  let factors = flatten_times_factors(integrand);
+  // `(a, true)` for the Pi/(2|a|) family, `(a, false)` for Pi |a|/2.
+  let (a, reciprocal) = match factors.as_slice() {
+    [f] => {
+      if let Some(u) = unary(f, "Sinc") {
+        (frequency(&u)?, true)
+      } else {
+        (frequency(&unary(&squared(f)?, "Sinc")?)?, true)
+      }
+    }
+    [f, g] => {
+      let is_inverse_square = |e: &Expr| {
+        base_and_exponent(e).is_some_and(|(b, n)| {
+          matches!(&b, Expr::Identifier(v) if v == var)
+            && matches!(n, Expr::Integer(-2))
+        })
+      };
+      let sin_sq = if is_inverse_square(g) {
+        f
+      } else if is_inverse_square(f) {
+        g
+      } else {
+        return None;
+      };
+      (frequency(&unary(&squared(sin_sq)?, "Sin")?)?, false)
+    }
+    _ => return None,
+  };
+  let abs_a = call1("Abs", a);
+  let half_line = if reciprocal {
+    div2(id_expr("Pi"), times(vec![Expr::Integer(2), abs_a]))
+  } else {
+    div2(times(vec![id_expr("Pi"), abs_a]), Expr::Integer(2))
+  };
+  let value = if whole_line {
+    times(vec![Expr::Integer(2), half_line])
+  } else {
+    half_line
+  };
+  crate::evaluator::evaluate_expr_to_expr(&value).ok()
 }
 
 /// Flatten a (possibly nested) product into its individual factors. A
@@ -5833,24 +6015,80 @@ fn try_integrate_trig_product_to_sum(
     arg1.clone(),
   ))
   .unwrap_or_else(|_| simplify(minus2(arg0.clone(), arg1.clone())));
+  // The combined angle is written collected in `var`, as Wolfram does:
+  // `Cos[(a - b)*x]`, not `Cos[a*x - b*x]`.
+  let collect = |e: Expr| {
+    crate::evaluator::evaluate_function_call_ast(
+      "Collect",
+      &[e.clone(), id_expr(var)],
+    )
+    .unwrap_or(e)
+  };
+  let (sum_arg, diff_arg) = (collect(sum_arg), collect(diff_arg));
+  // The difference angle's coefficient of `var` is oriented so its first
+  // non-numeric term is positive (`x*(-2 + y)`, not `x*(2 - y)`), Cos
+  // being even and Sin odd.
+  let flip_diff = extract_linear_coefficient(&diff_arg, var)
+    .and_then(|c| crate::evaluator::evaluate_expr_to_expr(&c).ok())
+    .is_some_and(|c| {
+      crate::functions::collect_additive_terms(&c)
+        .iter()
+        .find(|t| !matches!(t, Expr::Integer(_) | Expr::Real(_))
+          && !matches!(t, Expr::FunctionCall { name, .. } if name == "Rational"))
+        .is_some_and(crate::functions::math_ast::term_is_negative)
+    });
+  let (diff_arg, sin_diff_sign) = if flip_diff {
+    (
+      collect(
+        crate::evaluator::evaluate_expr_to_expr(&neg1(diff_arg.clone()))
+          .unwrap_or(diff_arg),
+      ),
+      -1,
+    )
+  } else {
+    (diff_arg, 1)
+  };
   let half_of = |e: Expr| div2(e, Expr::Integer(2));
+  // A difference angle of exactly `2 var` is the double angle of `var`
+  // itself, which Wolfram integrates as `Sin[x] Cos[x]`:
+  // `∫ Sin[3 x] Cos[x]` is `-Cos[x]^2/2 - Cos[4 x]/8` (but a constant sum
+  // angle keeps it: `∫ Sin[x + 1] Cos[1 - x]` has `-Cos[2 x]/4`).
+  let is_zero = |e: Expr| {
+    crate::evaluator::evaluate_expr_to_expr(&e)
+      .is_ok_and(|v| matches!(v, Expr::Integer(0)))
+  };
+  let double_var = times2(Expr::Integer(2), id_expr(var));
+  let double_angle_sign = if is_constant_wrt(&sum_arg, var) {
+    None
+  } else if is_zero(minus2(diff_arg.clone(), double_var.clone())) {
+    Some(1)
+  } else if is_zero(plus2(diff_arg.clone(), double_var)) {
+    Some(-1)
+  } else {
+    None
+  };
+  let sin_diff = || {
+    let term = match double_angle_sign {
+      Some(sign) => times(vec![
+        Expr::Integer(sign),
+        call1("Sin", id_expr(var)),
+        call1("Cos", id_expr(var)),
+      ]),
+      None => half_of(call1("Sin", diff_arg.clone())),
+    };
+    if sin_diff_sign < 0 { neg1(term) } else { term }
+  };
   let rewritten = match (name0, name1) {
     ("Sin", "Sin") => minus2(
-      half_of(call1("Cos", diff_arg)),
+      half_of(call1("Cos", diff_arg.clone())),
       half_of(call1("Cos", sum_arg)),
     ),
     ("Cos", "Cos") => plus2(
-      half_of(call1("Cos", diff_arg)),
+      half_of(call1("Cos", diff_arg.clone())),
       half_of(call1("Cos", sum_arg)),
     ),
-    ("Sin", "Cos") => plus2(
-      half_of(call1("Sin", sum_arg)),
-      half_of(call1("Sin", diff_arg)),
-    ),
-    ("Cos", "Sin") => minus2(
-      half_of(call1("Sin", sum_arg)),
-      half_of(call1("Sin", diff_arg)),
-    ),
+    ("Sin", "Cos") => plus2(half_of(call1("Sin", sum_arg)), sin_diff()),
+    ("Cos", "Sin") => minus2(half_of(call1("Sin", sum_arg)), sin_diff()),
     _ => return None,
   };
 
@@ -7778,6 +8016,16 @@ fn try_integrate_linear_shift(expr: &Expr, var: &str) -> Option<Expr> {
     times2(a.clone(), var_expr.clone()),
   ))
   .ok()?;
+  let offset = crate::evaluator::evaluate_function_call_ast(
+    "Expand",
+    std::slice::from_ref(&offset),
+  )
+  .unwrap_or(offset);
+  if let Some(result) =
+    try_integrate_collected_linear_arg(expr, &a, &offset, var)
+  {
+    return Some(result);
+  }
   if matches!(offset, Expr::Integer(0) | Expr::Real(0.0)) {
     return None;
   }
@@ -7792,6 +8040,83 @@ fn try_integrate_linear_shift(expr: &Expr, var: &str) -> Option<Expr> {
   }
   let antiderivative = integrate(&plain, var)?;
   Some(div2(substitute_expr(&antiderivative, &var_expr, arg), a))
+}
+
+/// ∫ f[b + c x] dx for a coefficient `c` that is a sum (`2 - y`), which
+/// Wolfram writes with the argument collected in `x`. The even/odd circular
+/// functions also orient `c` so its first symbolic term is positive:
+///   ∫ Sin[x - x y]     = Cos[x*(-1 + y)]/(-1 + y)
+///   ∫ Cos[1 + 2x - xy] = -(Sin[1 - x*(-2 + y)]/(-2 + y))
+///   ∫ Exp[x - x y]     = E^(x*(1 - y))/(1 - y)
+/// The hyperbolic pair is only covered without an offset; with one,
+/// Wolfram expands into exponentials.
+fn try_integrate_collected_linear_arg(
+  expr: &Expr,
+  coefficient: &Expr,
+  offset: &Expr,
+  var: &str,
+) -> Option<Expr> {
+  let head = match expr {
+    Expr::FunctionCall { name, args } if args.len() == 1 => name.as_str(),
+    Expr::BinaryOp {
+      op: BinaryOperator::Power,
+      left,
+      ..
+    } if matches!(left.as_ref(), Expr::Identifier(e) | Expr::Constant(e) if e == "E") => {
+      "Exp"
+    }
+    Expr::FunctionCall { name, args }
+      if name == "Power"
+        && args.len() == 2
+        && matches!(&args[0], Expr::Identifier(e) | Expr::Constant(e) if e == "E") =>
+    {
+      "Exp"
+    }
+    _ => return None,
+  };
+  let zero_offset = matches!(offset, Expr::Integer(0) | Expr::Real(0.0));
+  let orients = match head {
+    "Sin" | "Cos" => true,
+    "Sinh" | "Cosh" if zero_offset => true,
+    "Exp" => false,
+    _ => return None,
+  };
+  let terms = crate::functions::collect_additive_terms(coefficient);
+  if terms.len() < 2 {
+    return None;
+  }
+  let flip = orients
+    && terms
+      .iter()
+      .find(|t| {
+        !matches!(t, Expr::Integer(_) | Expr::Real(_))
+          && !matches!(t, Expr::FunctionCall { name, .. } if name == "Rational")
+      })
+      .is_some_and(crate::functions::math_ast::term_is_negative);
+  let eval = |e: &Expr| crate::evaluator::evaluate_expr_to_expr(e).ok();
+  let var_expr = id_expr(var);
+  let (slope, sign) = if flip {
+    (eval(&neg1(coefficient.clone()))?, -1)
+  } else {
+    (coefficient.clone(), 1)
+  };
+  let scaled = eval(&times2(slope.clone(), var_expr.clone()))?;
+  let written = match (zero_offset, sign) {
+    (true, 1) => scaled,
+    (true, _) => neg1(scaled),
+    (false, 1) => plus2(offset.clone(), scaled),
+    (false, _) => minus2(offset.clone(), scaled),
+  };
+  let plain = if head == "Exp" {
+    pow2(const_expr("E"), var_expr.clone())
+  } else {
+    call1(head, var_expr.clone())
+  };
+  let antiderivative = integrate(&plain, var)?;
+  let substituted =
+    crate::syntax::substitute_variable(&antiderivative, var, &written);
+  let quotient = div2(substituted, slope);
+  eval(&if sign < 0 { neg1(quotient) } else { quotient })
 }
 
 /// ∫ (a·x + b)^p dx = (a·x + b)^(p+1)/(a (p+1)) for p ≠ -1, and
@@ -8326,8 +8651,169 @@ fn try_integrate_rational(
   den_expr: &Expr,
   var: &str,
 ) -> Option<Expr> {
-  try_integrate_rational_by_factors(num_expr, den_expr, var)
-    .or_else(|| integrate_rational_hermite(num_expr, den_expr, var))
+  if let Some(result) = integrate_rational_cleared(num_expr, den_expr, var) {
+    return Some(result);
+  }
+  let result = try_integrate_rational_by_factors(num_expr, den_expr, var)
+    .or_else(|| integrate_rational_hermite(num_expr, den_expr, var))?;
+  Some(
+    match simplified_linear_log_orientation(num_expr, den_expr, var) {
+      Some(orientation) => orient_linear_logs(result, var, orientation),
+      None => result,
+    },
+  )
+}
+
+/// A quotient of polynomials with rational, not all integer, coefficients
+/// is integrated as Wolfram does it: with each polynomial's coefficient
+/// denominators cleared and the antiderivative multiplied by the scale
+/// left over: `(x/3 + 1)/(x^2/2 + 1)` as 2/3 of `(3 + x)/(2 + x^2)`,
+/// `∫ 1/(x^2 + x + 1/2) dx = 2*ArcTan[1 + 2*x]` and
+/// `∫ (3 + x)/(x^2/2 - x + 1) dx = 2*(-4*ArcTan[1 - x] + …)`.
+fn integrate_rational_cleared(
+  num_expr: &Expr,
+  den_expr: &Expr,
+  var: &str,
+) -> Option<Expr> {
+  use crate::functions::polynomial_ast::{
+    expand_and_combine, extract_poly_coeffs,
+  };
+  let num = expand_and_combine(num_expr);
+  let den = expand_and_combine(den_expr);
+  if extract_poly_coeffs(&num, var).is_some()
+    && extract_poly_coeffs(&den, var).is_some()
+  {
+    return None;
+  }
+  let x = id_expr(var);
+  let eval = |head: &str, a: Vec<Expr>| {
+    crate::evaluator::evaluate_function_call_ast(head, &a).ok()
+  };
+  // The lcm of the coefficient denominators, when every coefficient is an
+  // exact rational number.
+  let scale = |p: &Expr| -> Option<i128> {
+    if !matches!(
+      eval("PolynomialQ", vec![p.clone(), x.clone()]),
+      Some(Expr::Identifier(ref t)) if t == "True"
+    ) {
+      return None;
+    }
+    let list = eval("CoefficientList", vec![p.clone(), x.clone()])?;
+    let Expr::List(items) = &list else {
+      return None;
+    };
+    let mut lcm = 1i128;
+    for c in items {
+      let d = match c {
+        Expr::Integer(_) => 1,
+        Expr::FunctionCall { name, args }
+          if name == "Rational" && args.len() == 2 =>
+        {
+          match &args[1] {
+            Expr::Integer(d) => *d,
+            _ => return None,
+          }
+        }
+        _ => return None,
+      };
+      lcm = (lcm / gcd_i128(lcm, d)).checked_mul(d)?;
+    }
+    Some(lcm)
+  };
+  let (ln, ld) = (scale(&num)?, scale(&den)?);
+  let scaled = |p: &Expr, l: i128| {
+    expand_and_combine(&times2(Expr::Integer(l), p.clone()))
+  };
+  let (num, den) = (scaled(&num, ln), scaled(&den, ld));
+  extract_poly_coeffs(&num, var)?;
+  extract_poly_coeffs(&den, var)?;
+  let primitive = try_integrate_rational(&num, &den, var)?;
+  let factor = crate::functions::math_ast::make_rational(ld, ln);
+  Some(if matches!(factor, Expr::Integer(1)) {
+    primitive
+  } else {
+    times2(factor, primitive)
+  })
+}
+
+/// The orientation Wolfram gives the logarithm of a linear denominator of
+/// mixed signs: the sign that denominator takes in `Simplify` of the
+/// integrand. `(-5 + 2 x)/(2 - 3 x)` integrates with `Log[-2 + 3 x]` and
+/// `(5 + 2 x)/(2 - 3 x)` with `Log[2 - 3 x]`, whichever way the
+/// denominator is typed. The primitive coefficients `[c0, c1]` of the
+/// oriented denominator, or `None` when the denominator is no such factor.
+fn simplified_linear_log_orientation(
+  num_expr: &Expr,
+  den_expr: &Expr,
+  var: &str,
+) -> Option<[i128; 2]> {
+  use crate::functions::polynomial_ast::{
+    expand_and_combine, extract_poly_coeffs,
+  };
+  // Not for a sum divisible by the variable: Simplify factors it and
+  // picks its orientation by a SimplifyCount contest that Woxi does not
+  // yet reproduce (see conformance_gaps.md).
+  let num = extract_poly_coeffs(&expand_and_combine(num_expr), var)?;
+  if num.first().is_none_or(|c| *c == 0)
+    && num.iter().filter(|c| **c != 0).count() > 1
+  {
+    return None;
+  }
+  let integrand = div2(num_expr.clone(), den_expr.clone());
+  let den = extract_poly_coeffs(&expand_and_combine(den_expr), var)?;
+  let [d0, d1] = den.as_slice() else {
+    return None;
+  };
+  if *d0 == 0 || (*d0 < 0) == (*d1 < 0) {
+    return None;
+  }
+  let g = gcd_i128(d0.abs(), d1.abs());
+  let primitive = [d0 / g, d1 / g];
+  let simplified = crate::evaluator::evaluate_function_call_ast(
+    "Simplify",
+    std::slice::from_ref(&integrand),
+  )
+  .ok()?;
+  let mut found = None;
+  rewrite_subexprs(&simplified, &mut |e| {
+    if found.is_none()
+      && let Some(c) = extract_poly_coeffs(&expand_and_combine(e), var)
+      && let [c0, c1] = c.as_slice()
+      && *c1 != 0
+    {
+      let h = gcd_i128(c0.abs(), c1.abs());
+      let p = [c0 / h, c1 / h];
+      if p == primitive || p == [-primitive[0], -primitive[1]] {
+        found = Some(p);
+        return Some(Some(e.clone()));
+      }
+    }
+    Some(None)
+  })?;
+  found
+}
+
+/// `result` with every logarithm of `±(c0 + c1 var)` written as the
+/// logarithm of `orientation` (primitive coefficients).
+fn orient_linear_logs(result: Expr, var: &str, orientation: [i128; 2]) -> Expr {
+  use crate::functions::polynomial_ast::{
+    coeffs_to_expr, expand_and_combine, extract_poly_coeffs,
+  };
+  let opposite = [-orientation[0], -orientation[1]];
+  let rewritten = rewrite_subexprs(&result, &mut |e| {
+    if let Expr::FunctionCall { name, args } = e
+      && name == "Log"
+      && let [arg] = args.as_slice()
+      && let Some(c) = extract_poly_coeffs(&expand_and_combine(arg), var)
+      && c.as_slice() == opposite
+    {
+      return Some(Some(call1("Log", coeffs_to_expr(&orientation, var))));
+    }
+    Some(None)
+  });
+  rewritten
+    .and_then(|r| crate::evaluator::evaluate_expr_to_expr(&r).ok())
+    .unwrap_or(result)
 }
 
 /// ∫ P/Q dx for a denominator with repeated factors the factor-based rules
@@ -8666,6 +9152,21 @@ fn try_integrate_rational_by_factors(
     // Sqrt[2])` where this gives `(x - ArcTan[Sqrt[2]*x]/Sqrt[2])/2` — the
     // same value under a different common-denominator convention, which
     // `integrate_ast`'s simplify pass re-collects anyway.
+    //
+    // A denominator of degree two or more is split into partial fractions,
+    // whose reduced coefficients Wolfram writes term by term:
+    // `∫ (1 + x^3)/(4 x^2 - 4 x)` is `x/4 + x^2/8 + Log[1 - x]/2 - Log[x]/4`,
+    // not the sum over 16 with unreduced coefficients.
+    let terms = crate::functions::collect_additive_terms(&inner);
+    if den_coeffs.len() > 2 && terms.len() > 1 {
+      return crate::evaluator::evaluate_expr_to_expr(&plus(
+        terms
+          .into_iter()
+          .map(|t| div2(t, Expr::Integer(scale)))
+          .collect(),
+      ))
+      .ok();
+    }
     return Some(div2(inner, Expr::Integer(scale)));
   }
   try_integrate_rational_impl(num_expr, den_expr, var)
@@ -11864,9 +12365,14 @@ fn integrate_by_rules(expr: &Expr, var: &str) -> Option<Expr> {
           ))
         }
         "Plus" if args.len() >= 2 => {
-          // ∫ (a + b + ...) dx = ∫ a dx + ∫ b dx + ...
-          let integrals: Option<Vec<Expr>> =
-            args.iter().map(|arg| integrate(arg, var)).collect();
+          // ∫ (a + b + ...) dx = ∫ a dx + ∫ b dx + ..., with a numeric
+          // multiple of a sum in one term's integral distributed, as
+          // wolframscript does: `∫ (3 Sin[x]^3 + Cos[x]) dx` is
+          // `(-9*Cos[x])/4 + Cos[3*x]/4 + Sin[x]`.
+          let integrals: Option<Vec<Expr>> = args
+            .iter()
+            .map(|arg| integrate(arg, var).map(distribute_numeric_multiple))
+            .collect();
           integrals.map(plus)
         }
         // ∫ RealSign[x] dx = Abs[x] (RealSign is the derivative of Abs
@@ -12364,6 +12870,66 @@ fn integrate_by_rules(expr: &Expr, var: &str) -> Option<Expr> {
                   var,
                 )
               };
+              // A linear denominator of mixed signs takes the orientation
+              // `Simplify` gives the whole integrand, and an integer
+              // constant stays outside: Wolfram integrates `-2 x/(2 - 3 x)`
+              // as `2 ∫ x/(-2 + 3 x)`, to `(2 (-2 + 3 x + 2 Log[-2 + 3 x]))/9`.
+              let integer_const = match const_factors.as_slice() {
+                [] => None,
+                [c] => Some((*c).clone()),
+                cs => crate::evaluator::evaluate_expr_to_expr(&times(
+                  cs.iter().map(|e| (*e).clone()).collect(),
+                ))
+                .ok(),
+              }
+              .filter(|c| matches!(c, Expr::Integer(_)));
+              let shares_content =
+                poly_coeffs(&denominator).is_some_and(|den| {
+                  poly_coeffs(&apply_const(numerator.clone())).is_some_and(
+                    |num| {
+                      num.iter().chain(den.iter()).copied().fold(0, gcd_i128)
+                        > 1
+                        || crate::functions::polynomial_ast::poly_gcd(
+                          &num, &den,
+                        )
+                        .is_some_and(|common| common.len() > 1)
+                    },
+                  )
+                });
+              if let Some(Expr::Integer(k)) = integer_const
+                && !shares_content
+                && let Some(den) = poly_coeffs(&denominator)
+                && let [d0, d1] = den.as_slice()
+                && *d0 != 0
+                && (*d0 < 0) != (*d1 < 0)
+              {
+                let orientation = simplified_linear_log_orientation(
+                  &apply_const(numerator.clone()),
+                  &denominator,
+                  var,
+                );
+                let flip = orientation.is_some_and(|o| (o[0] < 0) != (*d0 < 0));
+                let (den_expr, k) = if flip {
+                  (
+                    crate::functions::polynomial_ast::coeffs_to_expr(
+                      &[d0.checked_neg()?, d1.checked_neg()?],
+                      var,
+                    ),
+                    k.checked_neg()?,
+                  )
+                } else {
+                  (denominator.clone(), k)
+                };
+                if let Some(result) =
+                  try_integrate_rational(&numerator, &den_expr, var)
+                {
+                  let result = match orientation {
+                    Some(o) => orient_linear_logs(result, var, o),
+                    None => result,
+                  };
+                  return Some(times2(Expr::Integer(k), result));
+                }
+              }
               let include_constants = !const_factors.is_empty()
                 && poly_coeffs(&denominator).is_some_and(|den| {
                   (den.len() == 2 && den[1].abs() != 1)
@@ -14540,7 +15106,7 @@ fn limit_at_infinity(
   // / Infinity and are rejected here, deferring to the heuristics below. This
   // also avoids the numeric fallback evaluating functions like HarmonicNumber
   // at n = 10^7, which would sum ten million terms.
-  {
+  if !operation_unresolved_at(expr, var_name, point) {
     let subst = crate::syntax::substitute_variable(expr, var_name, point);
     // The substitution is speculative — indeterminate forms like Inf/Inf emit
     // messages (e.g. Infinity::indet) we then discard, so suppress them.
@@ -15257,10 +15823,29 @@ fn linear_abs_switch<'a>(
   e: &'a Expr,
   var: &str,
 ) -> Option<(&'a Expr, f64, Expr)> {
+  linear_switch(e, var, &["Abs", "RealAbs"])
+}
+
+/// [`linear_abs_switch`] for `Sign[u]`: `-1` where `u < 0`, `1` where
+/// `u > 0`.
+fn linear_sign_switch<'a>(
+  e: &'a Expr,
+  var: &str,
+) -> Option<(&'a Expr, f64, Expr)> {
+  linear_switch(e, var, &["Sign"])
+}
+
+/// The argument `u` of a one-argument call to one of `heads`, when `u` is
+/// linear in `var` and vanishes at a real number, together with that zero.
+fn linear_switch<'a>(
+  e: &'a Expr,
+  var: &str,
+  heads: &[&str],
+) -> Option<(&'a Expr, f64, Expr)> {
   let Expr::FunctionCall { name, args } = e else {
     return None;
   };
-  if !matches!(name.as_str(), "Abs" | "RealAbs") || args.len() != 1 {
+  if !heads.contains(&name.as_str()) || args.len() != 1 {
     return None;
   }
   let u = &args[0];
@@ -15288,6 +15873,7 @@ fn linear_abs_switch<'a>(
 /// argument linear in `var`, occurs in `e`.
 fn has_var_switch(e: &Expr, var: &str) -> bool {
   linear_abs_switch(e, var).is_some()
+    || linear_sign_switch(e, var).is_some()
     || has_piecewise_switch(e, var)
     || crate::syntax::expr_children(e)
       .into_iter()
@@ -15314,6 +15900,24 @@ fn collect_switch_points(
   fn chain(operands: &[Expr], var: &str, out: &mut Vec<(f64, Expr)>) -> bool {
     let is_var = |e: &Expr| matches!(e, Expr::Identifier(n) if n == var);
     for pair in operands.windows(2) {
+      // `Abs[u] < c` (u linear in `var`) switches where `u` is `±c`.
+      let abs_side = if linear_abs_switch(&pair[0], var).is_some() {
+        Some((&pair[0], &pair[1]))
+      } else if linear_abs_switch(&pair[1], var).is_some() {
+        Some((&pair[1], &pair[0]))
+      } else {
+        None
+      };
+      if let Some((abs, other)) = abs_side {
+        if contains_var(other, var) {
+          return false;
+        }
+        let Some(points) = abs_level_points(abs, other, var) else {
+          return false;
+        };
+        out.extend(points);
+        continue;
+      }
       let other = if is_var(&pair[0]) {
         &pair[1]
       } else if is_var(&pair[1]) {
@@ -15366,12 +15970,51 @@ fn collect_switch_points(
   {
     return false;
   }
-  if let Some((_, x, root)) = linear_abs_switch(e, var) {
+  if let Some((_, x, root)) =
+    linear_abs_switch(e, var).or_else(|| linear_sign_switch(e, var))
+  {
     out.push((x, root));
   }
   crate::syntax::expr_children(e)
     .into_iter()
     .all(|c| collect_switch_points(c, var, out))
+}
+
+/// The points where `Abs[u]` (`u` linear in `var`) takes the level `c`:
+/// the solutions of `u == -c` and `u == c`, none for a negative level.
+/// `None` when `c` is not a real number.
+fn abs_level_points(
+  abs: &Expr,
+  level: &Expr,
+  var: &str,
+) -> Option<Vec<(f64, Expr)>> {
+  let (u, _, root) = linear_abs_switch(abs, var)?;
+  let c = crate::functions::math_ast::try_eval_to_f64(level)?;
+  if !c.is_finite() {
+    return None;
+  }
+  if c < 0.0 {
+    return Some(Vec::new());
+  }
+  let slope = crate::evaluator::evaluate_expr_to_expr(&simplify(
+    differentiate(u, var).ok()?,
+  ))
+  .ok()?;
+  let mut points = Vec::with_capacity(2);
+  for sign in [-1, 1] {
+    // u = slope (var - root), so u == ±c at root ± c/slope.
+    let at = crate::evaluator::evaluate_expr_to_expr(&plus(vec![
+      root.clone(),
+      times(vec![
+        Expr::Integer(sign),
+        div2(level.clone(), slope.clone()),
+      ]),
+    ]))
+    .ok()?;
+    let x = crate::functions::math_ast::try_eval_to_f64(&at)?;
+    points.push((x, at));
+  }
+  Some(points)
 }
 
 /// Replace every `Piecewise`/`If` switching in `var` by the branch that is
@@ -15425,6 +16068,21 @@ fn select_active_branches(e: &Expr, var: &str, at: &Expr) -> Option<Expr> {
     } else {
       return None;
     });
+  }
+  // `Sign[u]` is `1` where `u > 0` and `-1` where `u < 0`.
+  if let Some((u, _, _)) = linear_sign_switch(e, var) {
+    let value = crate::evaluator::evaluate_expr_to_expr(
+      &crate::syntax::substitute_variable(u, var, at),
+    )
+    .ok()?;
+    let v = crate::functions::math_ast::try_eval_to_f64(&value)?;
+    return Some(Expr::Integer(if v > 0.0 {
+      1
+    } else if v < 0.0 {
+      -1
+    } else {
+      return None;
+    }));
   }
   let failed = std::cell::Cell::new(false);
   let rebuilt = crate::syntax::map_children(e, &|c| {
@@ -15805,7 +16463,12 @@ fn piecewise_condition_intervals(
       left,
       right,
     } => vec![left.as_ref(), right.as_ref()],
-    _ => return Some(vec![piecewise_condition_bounds(cond, var)?]),
+    _ => {
+      if let Some(outside) = abs_outside_intervals(cond, var) {
+        return Some(outside);
+      }
+      return Some(vec![piecewise_condition_bounds(cond, var)?]);
+    }
   };
   let mut intervals = Vec::new();
   for alt in alternatives {
@@ -15825,6 +16488,49 @@ fn piecewise_condition_intervals(
     return None;
   }
   Some(order.into_iter().map(|i| intervals[i].clone()).collect())
+}
+
+/// `Abs[var] > c` (or `c < Abs[var]`, also non-strict) for a non-negative
+/// number `c`: the two rays `var < -c` and `var > c`.
+fn abs_outside_intervals(
+  cond: &Expr,
+  var: &str,
+) -> Option<Vec<(Option<Expr>, Option<Expr>)>> {
+  let Expr::Comparison {
+    operands,
+    operators,
+  } = cond
+  else {
+    return None;
+  };
+  if operators.len() != 1 || operands.len() != 2 {
+    return None;
+  }
+  let is_abs_var = |e: &Expr| {
+    matches!(e,
+    Expr::FunctionCall { name, args }
+      if name == "Abs"
+        && args.len() == 1
+        && matches!(&args[0], Expr::Identifier(n) if n == var))
+  };
+  let c = match operators[0] {
+    ComparisonOp::Greater | ComparisonOp::GreaterEqual
+      if is_abs_var(&operands[0]) =>
+    {
+      &operands[1]
+    }
+    ComparisonOp::Less | ComparisonOp::LessEqual
+      if is_abs_var(&operands[1]) =>
+    {
+      &operands[0]
+    }
+    _ => return None,
+  };
+  let c_f = crate::functions::math_ast::try_eval_to_f64(c)?;
+  if !(c_f.is_finite() && c_f >= 0.0) {
+    return None;
+  }
+  Some(vec![(None, Some(negate_bound(c))), (Some(c.clone()), None)])
 }
 
 /// Resolve a Piecewise condition into an interval `(lower, upper)` for `var`,
@@ -16890,6 +17596,64 @@ fn contains_unknown_function_of_var(expr: &Expr, var: &str) -> bool {
   }
 }
 
+/// Whether `expr` is an unevaluated `Integrate`, `Sum`, `Product` or
+/// `Limit`.
+fn is_unevaluated_operation(expr: &Expr) -> bool {
+  matches!(expr, Expr::FunctionCall { name, .. }
+    if matches!(name.as_str(), "Integrate" | "Sum" | "Product" | "Limit"))
+}
+
+/// The unevaluated `Integrate`s, `Sum`s, `Product`s and `Limit`s in `expr`
+/// that involve `var`.
+fn operations_of_var<'a>(expr: &'a Expr, var: &str, out: &mut Vec<&'a Expr>) {
+  if is_unevaluated_operation(expr) && contains_var(expr, var) {
+    out.push(expr);
+    return;
+  }
+  for c in crate::syntax::expr_children(expr) {
+    operations_of_var(c, var, out);
+  }
+}
+
+/// Whether `expr` applies a function that is not built in anywhere.
+fn contains_unknown_function(expr: &Expr) -> bool {
+  matches!(expr, Expr::FunctionCall { name, .. }
+    if !limit_head_is_continuous_safe(name))
+    || crate::syntax::expr_children(expr)
+      .into_iter()
+      .any(contains_unknown_function)
+}
+
+/// True when `expr` holds an unevaluated `Integrate`, `Sum`, `Product` or
+/// `Limit` of an unknown function that involves `var`
+/// (`Integrate[f[t], {t, 0, x}]`): nothing is known about how it behaves
+/// near the limit point, so the numeric fallbacks must not guess a value.
+fn contains_unevaluated_operation_of_var(expr: &Expr, var: &str) -> bool {
+  let mut ops = Vec::new();
+  operations_of_var(expr, var, &mut ops);
+  ops.into_iter().any(contains_unknown_function)
+}
+
+/// Whether some unevaluated `Integrate`, `Sum`, … of `var` in `expr` stays
+/// unevaluated (a divergent integral) once `var` is replaced by `point`:
+/// substituting the point into the whole expression could then multiply
+/// it away (`1/T Integrate[t^2, {t, 0, T}]` would read as `0 · Integrate[…]`).
+fn operation_unresolved_at(expr: &Expr, var: &str, point: &Expr) -> bool {
+  let mut ops = Vec::new();
+  operations_of_var(expr, var, &mut ops);
+  ops.into_iter().any(|op| {
+    let subst = crate::syntax::substitute_variable(op, var, point);
+    crate::push_quiet();
+    let value = crate::evaluator::evaluate_expr_to_expr(&subst);
+    crate::pop_quiet();
+    value.map_or(true, |v| {
+      ["Integrate", "Sum", "Product", "Limit"]
+        .iter()
+        .any(|head| expr_mentions_head(&v, head))
+    })
+  })
+}
+
 /// Whether the imaginary unit `I` occurs in `expr`.
 fn expr_contains_imaginary_unit(expr: &Expr) -> bool {
   matches!(expr, Expr::Identifier(s) | Expr::Constant(s) if s == "I")
@@ -17013,7 +17777,24 @@ pub fn limit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     return Ok(current);
   }
-  let result = limit_strategies(args)?;
+  // The strategies evaluate an integral of the limit variable again and
+  // again (at probe points, rewritten): its messages were reported when the
+  // argument was evaluated, so they are not repeated for each attempt.
+  let probes_operations = args.len() >= 2
+    && matches!(&args[1], Expr::Rule { pattern, .. }
+    if matches!(pattern.as_ref(), Expr::Identifier(v) if {
+      let mut ops = Vec::new();
+      operations_of_var(&args[0], v, &mut ops);
+      !ops.is_empty()
+    }));
+  if probes_operations {
+    crate::push_quiet();
+  }
+  let result = limit_strategies(args);
+  if probes_operations {
+    crate::pop_quiet();
+  }
+  let result = result?;
   // Several strategies recurse on a *rewritten* expression — a L'Hôpital
   // derivative ratio, an asymptotic expansion of HarmonicNumber or Gamma, a
   // reciprocal-trig rewrite — and hand back whatever the recursion returned.
@@ -17082,7 +17863,9 @@ fn limit_strategies(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // could be discontinuous at the point, so wolframscript does not substitute.
   // Limit[f[x], x -> 0] is kept, but Limit[f[0] + x, x -> 0] = f[0] (the f[0]
   // argument is a var-free constant, so only the `+ x` term is substituted).
-  if contains_unknown_function_of_var(&args[0], &var_name) {
+  if contains_unknown_function_of_var(&args[0], &var_name)
+    || contains_unevaluated_operation_of_var(&args[0], &var_name)
+  {
     return Ok(unevaluated("Limit", args));
   }
 

@@ -10684,6 +10684,71 @@ mod planar_finite_elements {
     );
   }
 
+  /// `MaxCellMeasure -> {"Length" -> l}` bounds every edge of the mesh by
+  /// `l` (and a finer bound gives more cells).
+  #[test]
+  fn discretize_region_max_cell_measure_length() {
+    for l in ["0.3", "0.25", "0.1"] {
+      assert_eq!(
+        interpret(&format!(
+          "m = DiscretizeRegion[Rectangle[], MaxCellMeasure -> \
+           {{\"Length\" -> {l}}}]; Max[Norm[Subtract @@ #] & /@ \
+           MeshPrimitives[m, 1][[All, 1]]] <= {l}"
+        ))
+        .unwrap(),
+        "True",
+        "Length -> {l}"
+      );
+    }
+    assert_eq!(
+      interpret(
+        "{a, b} = MeshCellCount[DiscretizeRegion[Disk[], MaxCellMeasure \
+         -> {\"Length\" -> #}], 2] & /@ {0.3, 0.15}; b > 3 a"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  /// A bare `MaxCellMeasure -> a` bounds the cell area.
+  #[test]
+  fn discretize_region_max_cell_measure_area() {
+    assert_eq!(
+      interpret(
+        "m = DiscretizeRegion[Rectangle[], MaxCellMeasure -> 0.02]; \
+         {MeshCellCount[m, 2] > 25, Max[Area /@ MeshPrimitives[m, 2]] <= \
+         0.02}"
+      )
+      .unwrap(),
+      "{True, True}"
+    );
+  }
+
+  /// `DiscretizeRegion` keeps its display options on the mesh region (and
+  /// drops the meshing ones), so `MeshCellStyle` colors the faces.
+  #[test]
+  fn discretize_region_keeps_display_options() {
+    let svg = interpret(
+      "ExportString[DiscretizeRegion[Rectangle[], MaxCellMeasure -> \
+       {\"Length\" -> 0.5}, MeshCellStyle -> {{2, All} -> LightGray}], \
+       \"SVG\"]",
+    )
+    .unwrap();
+    assert!(svg.contains("fill=\"rgb(217,217,217)\""), "{svg}");
+    assert!(!svg.contains("fill=\"rgb(160,213,234)\""), "{svg}");
+  }
+
+  /// The edges of a mesh region are drawn in `Hue[0.6, 0.3, 0.75]`.
+  #[test]
+  fn mesh_region_default_edge_color() {
+    let svg = interpret(
+      "ExportString[MeshRegion[{{0, 0}, {1, 0}, {0, 1}}, \
+       {Triangle[{1, 2, 3}]}], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(svg.contains("stroke=\"rgb(134,157,191)\""), "{svg}");
+  }
+
   #[test]
   fn discretize_region_unsupported_stays_unevaluated() {
     assert_eq!(

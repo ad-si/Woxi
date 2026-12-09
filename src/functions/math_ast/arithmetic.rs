@@ -4473,43 +4473,61 @@ fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
         }
       }
       // A power of a sum against a symbol or a sum: `Order` decides it, by
-      // the power's base (`-1 + (1 - x)^2 + x`).
+      // the power's base (`-1 + (1 - x)^2 + x`), for a fractional or
+      // negative exponent too (`-Sqrt[x - y] + y` but `y + Sqrt[x + y]`,
+      // `-(x - y)^(-1) + y`).
       let power_of_sum = |base: &Expr, exp: &Expr| {
-        is_sum(base) && matches!(exp, Expr::Integer(k) if *k >= 2)
+        is_sum(base)
+          && (matches!(exp, Expr::Integer(k) if *k != 1)
+            || matches!(exp, Expr::FunctionCall { name, .. }
+              if name == "Rational"))
       };
       let plain = |base: &Expr, exp: &Expr| {
         matches!(exp, Expr::Integer(1))
           && (matches!(base, Expr::Identifier(_)) || is_sum(base))
       };
-      // Whether the two mention a common symbol, also inside exponents
-      // (`E^(I x)`), which polynomial `Variables` would not report.
-      let common_variable = |p: &Expr, q: &Expr| {
-        fn symbols(e: &Expr, out: &mut Vec<String>) {
-          match e {
-            Expr::Identifier(name) => {
-              if !crate::functions::predicate_ast::is_numeric_q(e) {
-                out.push(name.clone());
-              }
-            }
-            _ => crate::syntax::expr_children(e)
-              .into_iter()
-              .for_each(|c| symbols(c, out)),
-          }
-        }
-        let (mut sp, mut sq) = (Vec::new(), Vec::new());
-        symbols(p, &mut sp);
-        symbols(q, &mut sq);
-        sq.iter().any(|v| sp.contains(v))
-      };
-      if ((power_of_sum(base_a, &exp_a) && plain(base_b, &exp_b))
-        || (power_of_sum(base_b, &exp_b) && plain(base_a, &exp_a)))
-        && common_variable(base_a, base_b)
+      if (power_of_sum(base_a, &exp_a) && plain(base_b, &exp_b))
+        || (power_of_sum(base_b, &exp_b) && plain(base_a, &exp_a))
       {
         let ord =
           crate::functions::list_helpers_ast::sorting::canonical_cmp(pa, pb);
         if ord != std::cmp::Ordering::Equal {
           return ord;
         }
+      }
+    }
+    // The same for a product ending in such a power against a symbol:
+    // `a (1 + E^y)^2 + x`, `-((1 + E^y)^2/(2 + E^y)) + x`.
+    let sum_power = |f: &Expr| {
+      let (base, exp) = wl_base_exp(f);
+      matches!(base, Expr::FunctionCall { name, .. } if name == "Plus")
+        && !matches!(exp.as_ref(), Expr::Integer(1))
+    };
+    let symbol = |f: &[std::borrow::Cow<Expr>]| matches!(f, [x] if matches!(x.as_ref(), Expr::Identifier(_)));
+    let product_led = |f: &[std::borrow::Cow<Expr>]| {
+      f.len() >= 2 && f.last().is_some_and(|l| sum_power(l))
+    };
+    // Two terms ending in sums, one in a power of a sum, too:
+    // `(b + E^y)^2 + a (c + E^(3 y))`.
+    let sum_led = |f: &[std::borrow::Cow<Expr>]| {
+      f.last().is_some_and(|l| {
+        matches!(wl_base_exp(l).0, Expr::FunctionCall { name, .. }
+          if name == "Plus")
+      })
+    };
+    let last_is_power =
+      |f: &[std::borrow::Cow<Expr>]| f.last().is_some_and(|l| sum_power(l));
+    if (product_led(&fa) && symbol(&fb))
+      || (product_led(&fb) && symbol(&fa))
+      || (sum_led(&fa)
+        && sum_led(&fb)
+        && (fa.len() >= 2 || fb.len() >= 2)
+        && (last_is_power(&fa) || last_is_power(&fb)))
+    {
+      let ord =
+        crate::functions::list_helpers_ast::sorting::canonical_cmp(a, b);
+      if ord != std::cmp::Ordering::Equal {
+        return ord;
       }
     }
   }
@@ -7289,11 +7307,14 @@ fn compare_expr_canonical(a: &Expr, b: &Expr) -> std::cmp::Ordering {
   // before `Gamma[-s + x]` (last term x > s). When the compared suffix
   // ties, the operand with FEWER terms sorts first (`s < 2 + s`).
   if pattern_compound_head(a).is_none() && pattern_compound_head(b).is_none() {
-    let a_terms = sum_term_list(a);
-    let b_terms = sum_term_list(b);
-    if a_terms.is_some() != b_terms.is_some() {
-      let av = a_terms.unwrap_or_else(|| vec![a.clone()]);
-      let bv = b_terms.unwrap_or_else(|| vec![b.clone()]);
+    // Only a sum against a non-sum is decided here, so check the shapes
+    // before flattening (which would otherwise run for every comparison of
+    // two sums, deep inside nested radicals).
+    if is_sum_expr(a) != is_sum_expr(b) {
+      let av =
+        sum_term_list(a).unwrap_or_else(|| vec![std::borrow::Cow::Borrowed(a)]);
+      let bv =
+        sum_term_list(b).unwrap_or_else(|| vec![std::borrow::Cow::Borrowed(b)]);
       for (x, y) in av.iter().rev().zip(bv.iter().rev()) {
         let cmp = compare_expr_canonical(x, y);
         if cmp != Ordering::Equal {
@@ -7718,8 +7739,9 @@ fn compare_expr_canonical(a: &Expr, b: &Expr) -> std::cmp::Ordering {
 /// Flatten a sum expression (FunctionCall "Plus" or BinaryOp Plus/Minus
 /// chains) into its term list, preserving the stored (canonical) order.
 /// Returns None when `e` is not a sum.
-fn sum_term_list(e: &Expr) -> Option<Vec<Expr>> {
-  fn collect(e: &Expr, out: &mut Vec<Expr>) {
+fn sum_term_list(e: &Expr) -> Option<Vec<std::borrow::Cow<'_, Expr>>> {
+  use std::borrow::Cow;
+  fn collect<'a>(e: &'a Expr, out: &mut Vec<Cow<'a, Expr>>) {
     match e {
       Expr::FunctionCall { name, args }
         if name == "Plus" && args.len() >= 2 =>
@@ -7742,29 +7764,30 @@ fn sum_term_list(e: &Expr) -> Option<Vec<Expr>> {
         right,
       } => {
         collect(left, out);
-        out.push(Expr::UnaryOp {
+        out.push(Cow::Owned(Expr::UnaryOp {
           op: UnaryOperator::Minus,
           operand: right.clone(),
-        });
+        }));
       }
-      _ => out.push(e.clone()),
+      _ => out.push(Cow::Borrowed(e)),
     }
   }
+  is_sum_expr(e).then(|| {
+    let mut out = Vec::new();
+    collect(e, &mut out);
+    out
+  })
+}
+
+/// True if `e` is a sum in either the `Plus[...]` or the `+`/`-` operator
+/// spelling, the shapes [`sum_term_list`] flattens.
+fn is_sum_expr(e: &Expr) -> bool {
   match e {
-    Expr::FunctionCall { name, args } if name == "Plus" && args.len() >= 2 => {
-      let mut out = Vec::new();
-      collect(e, &mut out);
-      Some(out)
+    Expr::FunctionCall { name, args } => name == "Plus" && args.len() >= 2,
+    Expr::BinaryOp { op, .. } => {
+      matches!(op, BinaryOperator::Plus | BinaryOperator::Minus)
     }
-    Expr::BinaryOp {
-      op: BinaryOperator::Plus | BinaryOperator::Minus,
-      ..
-    } => {
-      let mut out = Vec::new();
-      collect(e, &mut out);
-      Some(out)
-    }
-    _ => None,
+    _ => false,
   }
 }
 
@@ -8467,6 +8490,38 @@ pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
       return if reverse { order.reverse() } else { order };
     }
   }
+  // Two reciprocal powers, one of a sum and one of a symbol, compare as
+  // Sort compares them, by their bases: the sum's greatest term `y^-1`
+  // puts `(1 + y^-1)^-1` before `y^-1`.
+  {
+    let negative_power = |e: &Expr| {
+      (matches!(e, Expr::FunctionCall { name, .. } if name == "Power")
+        || matches!(
+          e,
+          Expr::BinaryOp {
+            op: BinaryOperator::Power,
+            ..
+          }
+        ))
+        && times_term_base_exp(e).1.is_some_and(|x| x < 0.0)
+    };
+    let sum_base = |e: &Expr| {
+      plus_call_args(extract_base_exponent_ref(e).0.as_ref()).is_some()
+    };
+    let symbol_base = |e: &Expr| {
+      matches!(extract_base_exponent_ref(e).0.as_ref(), Expr::Identifier(_))
+    };
+    if negative_power(a)
+      && negative_power(b)
+      && ((sum_base(a) && symbol_base(b)) || (sum_base(b) && symbol_base(a)))
+    {
+      let ord =
+        crate::functions::list_helpers_ast::sorting::canonical_cmp(a, b);
+      if ord != std::cmp::Ordering::Equal {
+        return ord;
+      }
+    }
+  }
   // Calls and powers of calls use the same argument-first comparison
   // as call-led Plus terms; an exponent does not precede the base call.
   if let (Some(a), Some(b)) = (call_factor_parts(a), call_factor_parts(b)) {
@@ -8877,7 +8932,8 @@ pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
           times_term_base_exp(factor).0,
           Expr::Identifier(_) | Expr::Constant(_)
         )
-        && !additive_contains_negated(base, &times_term_base_exp(factor).0)
+        && (times_term_base_exp(factor).1.is_some_and(|x| x > 0.0)
+          || !additive_contains_negated(base, &times_term_base_exp(factor).0))
     };
     match (power_additive_base(a), power_additive_base(b)) {
       (None, Some(base)) if applies(a, base) => {
@@ -12281,7 +12337,19 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       let any_machine_real = args.iter().any(has_machine_real);
       let any_bigfloat = args.iter().any(has_bigfloat);
-      if any_imag && any_machine_real && !any_bigfloat {
+      // A factor that is itself a machine number makes the whole product
+      // machine precision, arbitrary-precision factors included:
+      // `2. (0.5`30 + 0.25`30 I)` is `1. + 0.5 I`.
+      let machine_factor = args.iter().any(|a| {
+        matches!(a, Expr::Real(_))
+          || matches!(a, Expr::FunctionCall { name, args: ca }
+            if name == "Complex"
+              && ca.iter().all(|p| matches!(p, Expr::Real(_))))
+          || (has_machine_real(a)
+            && !has_bigfloat(a)
+            && try_extract_complex_float(a).is_some())
+      });
+      if any_imag && any_machine_real && (!any_bigfloat || machine_factor) {
         let (mut re, mut im) = float_parts[0].unwrap();
         for cp in &float_parts[1..] {
           let (c, d) = cp.unwrap();
@@ -18026,6 +18094,12 @@ fn thread_listable_over_lists<F>(
 where
   F: Fn(&[Expr]) -> Result<Expr, InterpreterError>,
 {
+  let folded = if args.iter().any(|a| matches!(a, Expr::List(_))) {
+    crate::evaluator::listable::fold_scalar_numbers(head, args)?
+  } else {
+    None
+  };
+  let args = folded.as_deref().unwrap_or(args);
   let mut lengths = args.iter().filter_map(|a| match a {
     Expr::List(items) => Some(items.len()),
     _ => None,

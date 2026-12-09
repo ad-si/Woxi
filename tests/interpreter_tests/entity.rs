@@ -738,6 +738,38 @@ mod country_data_tests {
     );
   }
 
+  // `CountryData[c, prop, "Description"]` names the property itself, so
+  // the country is not looked at. PopupMenu controls build their option
+  // labels from it.
+  #[test]
+  fn country_data_description_annotation() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "CountryData[\"USA\", #, \"Description\"] & /@ \
+         {\"GDP\", \"GDPAtParity\", \"Population\", \"AMRadioStations\", \
+          \"UNNumber\", \"HIVAIDSFraction\", \"LifeExpectancy\"}"
+      )
+      .unwrap(),
+      "{GDP, GDP at parity, population, AM radio stations, UN number, \
+       HIVAIDS fraction, life expectancy}"
+    );
+    assert_eq!(
+      interpret(
+        "CountryData[\"France\", \"Area\", \"Description\"] === \
+         CountryData[\"Japan\", \"Area\", \"Description\"]"
+      )
+      .unwrap(),
+      "True"
+    );
+    // An unknown property stays unevaluated.
+    assert_eq!(
+      interpret("CountryData[\"USA\", \"NoSuchProperty\", \"Description\"]")
+        .unwrap(),
+      "CountryData[USA, NoSuchProperty, Description]"
+    );
+  }
+
   #[test]
   fn country_data_world_and_antarctica_schematic_coordinates() {
     clear_state();

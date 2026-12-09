@@ -208,6 +208,12 @@ pub struct PlotSource {
   /// the renderer then draws those rather than computing new ones from the
   /// `Mesh` option among `options`.
   pub mesh_baked: bool,
+  /// The low end of each axis's unpadded range when the plot lets the
+  /// other axis cross there rather than at the padded edge (an
+  /// all-positive `Plot` puts its x axis at the lowest point of the curve).
+  /// A redraw at another size (`Show[plot, ImageSize -> …]`, a cell of a
+  /// `GraphicsRow`) keeps the axes crossing at the same place.
+  pub axes_origin_low: (Option<f64>, Option<f64>),
 }
 
 /// One mesh point a plot drew, in data coordinates.
@@ -439,6 +445,12 @@ pub fn ascii_character_escapes(s: &str) -> std::borrow::Cow<'_, str> {
   std::borrow::Cow::Owned(out)
 }
 
+/// Whether `s` holds a code point of the Unicode private use area, where
+/// Wolfram keeps many of its named characters.
+pub fn has_private_use_char(s: &str) -> bool {
+  s.chars().any(|c| ('\u{E000}'..='\u{F8FF}').contains(&c))
+}
+
 /// Wolfram keeps a large part of its character set in the Unicode private use
 /// area — `\[Rule]` is U+F522, `\[WarningSign]` is U+F725 — and only its own
 /// fonts draw those code points, so a label written with one comes out as a
@@ -450,7 +462,7 @@ pub fn ascii_character_escapes(s: &str) -> std::borrow::Cow<'_, str> {
 /// operators, the script-base placeholders, the `Grid` span fillers)
 /// substitute to the empty string, so they leave no artifact behind.
 pub fn substitute_private_use_glyphs(s: &str) -> std::borrow::Cow<'_, str> {
-  if !s.chars().any(|c| ('\u{E000}'..='\u{F8FF}').contains(&c)) {
+  if !has_private_use_char(s) {
     return std::borrow::Cow::Borrowed(s);
   }
   let mut out = String::with_capacity(s.len());
@@ -1805,6 +1817,15 @@ pub(crate) fn mentions_symbol(expr: &Expr, name: &str) -> bool {
   match expr {
     Expr::Identifier(n) => n == name,
     Expr::FunctionCall { name: head, .. } if head == name => true,
+    // A shared or tree-backed list with a memo of the symbols it mentions
+    // answers from it, without walking the elements.
+    Expr::List(items) | Expr::FunctionCall { args: items, .. }
+      if items.memoizes()
+        && crate::evaluator::list_mentions(items)
+          .is_some_and(|names| names.iter().all(|(n, _)| n != name)) =>
+    {
+      false
+    }
     _ => expr_children(expr)
       .into_iter()
       .any(|child| mentions_symbol(child, name)),
@@ -6489,6 +6510,10 @@ fn operator_precedence(op: &str) -> u16 {
     "~~" => return 123,
     ":" => return 125,
     "|" => return 127,
+    // Divide (470) binds tighter than Times (400) and every ring operator
+    // up to Backslash (460), and looser than unary minus (480):
+    // `x*y/z` is `Times[x, Times[y, Power[z, -1]]]`, `-a/b` is `(-a)/b`.
+    "/" | "\\[Divide]" | "\u{00F7}" => return 395,
     _ => {}
   }
   // The scale is ten times `base_operator_precedence`, so the generated
@@ -10843,6 +10868,25 @@ fn is_bare_pattern(e: &Expr) -> bool {
 /// flat `Plus[a, b, c]`, so wolframscript prints `Hold[Plus[Plus[a, b], c]]`
 /// as `(a + b) + c`. After a `-` it is a value change, not just a shape one:
 /// printing `Plus[a, -(b + c)]` as `a - b + c` drops the sign of `c`.
+/// The left operand of an unevaluated `a + (-b)` printed as `a - b`:
+/// a looser operator is bracketed (`(a /. b) - c`), while the sum the chain
+/// continues (`a + b - c`) prints bare.
+fn subtraction_minuend(left: &Expr) -> String {
+  let text = expr_to_string(left);
+  let continues_chain = matches!(
+    left,
+    Expr::BinaryOp {
+      op: BinaryOperator::Plus | BinaryOperator::Minus,
+      ..
+    }
+  );
+  if plus_term_needs_parens(left) && !continues_chain {
+    format!("({text})")
+  } else {
+    text
+  }
+}
+
 fn plus_term_needs_parens(e: &Expr) -> bool {
   is_bare_pattern(e)
     || is_prefix_plus_minus(e)
@@ -14068,21 +14112,11 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
           _ => None,
         }
       {
-        let left_text = expr_to_string(left);
-        // The sum the chain continues (`a + b + -3`) prints bare.
-        let continues_chain = matches!(
-          left.as_ref(),
-          Expr::BinaryOp {
-            op: BinaryOperator::Plus | BinaryOperator::Minus,
-            ..
-          }
+        return format!(
+          "{} - {}",
+          subtraction_minuend(left),
+          expr_to_string(&magnitude)
         );
-        let left_text = if plus_term_needs_parens(left) && !continues_chain {
-          format!("({left_text})")
-        } else {
-          left_text
-        };
-        return format!("{left_text} - {}", expr_to_string(&magnitude));
       }
       // Special case: a + (-b) should display as a - b
       if matches!(op, BinaryOperator::Plus)
@@ -14091,18 +14125,30 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
           operand,
         } = right.as_ref()
       {
-        let left_str = expr_to_string(left);
         let operand_str = expr_to_string(operand);
-        return format!("{left_str} - {operand_str}");
+        let operand_str = if plus_term_needs_parens(operand)
+          || matches!(
+            operand.as_ref(),
+            Expr::BinaryOp {
+              op: BinaryOperator::Plus | BinaryOperator::Minus,
+              ..
+            }
+          )
+          || matches!(operand.as_ref(), Expr::FunctionCall { name, .. } if name == "Plus")
+        {
+          format!("({operand_str})")
+        } else {
+          operand_str
+        };
+        return format!("{} - {operand_str}", subtraction_minuend(left));
       }
       // Special case: a + Times[neg, ...] should display as a - abs(neg)*...
       // Handles both BinaryOp{Times} and FunctionCall{Times} forms
       if matches!(op, BinaryOperator::Plus) {
         let negated_term = negate_leading_negative_in_times(right);
         if let Some(abs_term) = negated_term {
-          let left_str = expr_to_string(left);
           let right_str = expr_to_string(&abs_term);
-          return format!("{left_str} - {right_str}");
+          return format!("{} - {right_str}", subtraction_minuend(left));
         }
         // a + Divide[-n, d] displays as a - n/d (Wolfram never shows "+ -").
         if let Expr::BinaryOp {
@@ -14120,7 +14166,7 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
             let abs_term = div2(abs_num, *dden.clone());
             return format!(
               "{} - {}",
-              expr_to_string(left),
+              subtraction_minuend(left),
               expr_to_string(&abs_term)
             );
           }
@@ -18990,6 +19036,18 @@ fn substitute_variable_impl(
           func: Box::new(value.clone()),
           args: new_args,
         }
+      } else if rename_heads
+        && let Expr::Identifier(new_name) = value
+        && let Some(renamed) =
+          rename_head_pattern_name(name, var_name, new_name)
+      {
+        // A pattern standing as the head (`a_[i_]`) is stored in the
+        // call's name; its pattern name (or head) follows the rename,
+        // as for `Expr::Pattern`.
+        Expr::FunctionCall {
+          name: renamed,
+          args: new_args.into(),
+        }
       } else {
         Expr::FunctionCall {
           name: name.clone(),
@@ -19313,6 +19371,30 @@ fn substitute_variable_impl(
     // Atoms that don't contain the variable
     _ => expr.clone(),
   }
+}
+
+/// The renamed name of a call whose head is a pattern (`a_`, `a__`,
+/// `a_h`, `_a`), when its pattern name or head is `var_name`.
+fn rename_head_pattern_name(
+  name: &str,
+  var_name: &str,
+  new_name: &str,
+) -> Option<String> {
+  let start = name.find('_')?;
+  let (var, rest) = name.split_at(start);
+  let blanks = rest.len() - rest.trim_start_matches('_').len();
+  let (underscores, head) = rest.split_at(blanks);
+  let var_hit = var == var_name;
+  let head_hit = head == var_name;
+  if !var_hit && !head_hit {
+    return None;
+  }
+  Some(format!(
+    "{}{}{}",
+    if var_hit { new_name } else { var },
+    underscores,
+    if head_hit { new_name } else { head }
+  ))
 }
 
 /// Shared by the `PatternOptional`/`PatternTest` substitution arms: in
@@ -20393,12 +20475,11 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
     // numerator) keeps its text grid instead of the literal head.
     Expr::FunctionCall { name, args }
       if name == "MatrixForm"
-        && args.len() == 1
-        && crate::functions::string_ast::matrix_form_to_string(&args[0])
+        && crate::functions::string_ast::matrix_form_to_string(args)
           .is_some() =>
     {
       let text =
-        crate::functions::string_ast::matrix_form_to_string(&args[0]).unwrap();
+        crate::functions::string_ast::matrix_form_to_string(args).unwrap();
       let lines: Vec<String> =
         text.lines().map(std::string::ToString::to_string).collect();
       let baseline = lines.len().saturating_sub(1) / 2;

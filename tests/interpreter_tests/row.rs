@@ -1984,3 +1984,75 @@ fn greek_letters_advance_the_row_by_their_own_width() {
   // (0.222 em + a 0.278 em space) at 14 pt.
   assert!((narrow[1] - 7.0).abs() < 0.2, "{narrow:?}");
 }
+
+/// An `Invisible[layout]` item (a hidden `Grid`, as a Demonstration's
+/// "show solution" toggle uses) reserves the footprint the layout is drawn
+/// with and paints nothing. It used to be measured as the grid's source
+/// text, which widened the row far beyond its content.
+mod invisible_layout_items {
+  use super::*;
+
+  const GRID: &str = "Grid[{{\"a\", \"b\"}, {\"c\", \"d\"}}, Frame -> All]";
+
+  fn svg(src: &str) -> String {
+    clear_state();
+    interpret_with_stdout(src).unwrap().graphics.unwrap()
+  }
+
+  /// The `width`/`height` of the outermost `<svg>`.
+  fn outer_size(svg: &str) -> (f64, f64) {
+    let head = svg.split_once('>').unwrap().0;
+    let attr = |name: &str| -> f64 {
+      let start = head.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+      let rest = &head[start..];
+      rest[..rest.find('"').unwrap()].parse().unwrap()
+    };
+    (attr("width"), attr("height"))
+  }
+
+  #[test]
+  fn hidden_grid_takes_the_visible_grids_room() {
+    let hidden =
+      svg(&format!("Row[{{{GRID}, Spacer[30], Invisible[{GRID}]}}]"));
+    let shown = svg(&format!("Row[{{{GRID}, Spacer[30], {GRID}}}]"));
+    assert_eq!(outer_size(&hidden), outer_size(&shown));
+    assert!(!hidden.contains("Invisible"), "{hidden}");
+    // The hidden copy's cells are drawn fully transparent.
+    assert!(hidden.contains("opacity=\"0\""), "{hidden}");
+  }
+
+  #[test]
+  fn styled_row_sizes_its_hidden_grid_at_the_style() {
+    let hidden = svg(&format!(
+      "Style[Row[{{{GRID}, Spacer[30], Invisible[{GRID}]}}], 20]"
+    ));
+    let shown = svg(&format!("Style[Row[{{{GRID}, Spacer[30], {GRID}}}], 20]"));
+    assert_eq!(outer_size(&hidden), outer_size(&shown));
+    // Either nesting order of `Style` and `Invisible` measures the same.
+    let inner = svg(&format!(
+      "Row[{{Style[{GRID}, 20], Invisible[Style[{GRID}, 20]]}}]"
+    ));
+    let outer = svg(&format!(
+      "Row[{{Style[{GRID}, 20], Style[Invisible[{GRID}], 20]}}]"
+    ));
+    let both = svg(&format!("Row[{{Style[{GRID}, 20], Style[{GRID}, 20]}}]"));
+    assert_eq!(outer_size(&inner), outer_size(&both));
+    assert_eq!(outer_size(&outer), outer_size(&both));
+  }
+
+  /// A centered `Pane` centers the whole row, hidden part included, rather
+  /// than pinning an overwide row to its left edge.
+  #[test]
+  fn centered_pane_centers_a_row_with_a_hidden_grid() {
+    let out = svg(&format!(
+      "Pane[Style[Row[{{{GRID}, Spacer[30], Invisible[{GRID}]}}], 20], \
+       ImageSize -> {{300, 200}}, Alignment -> Center]"
+    ));
+    let row = svg(&format!(
+      "Style[Row[{{{GRID}, Spacer[30], Invisible[{GRID}]}}], 20]"
+    ));
+    let (w, _) = outer_size(&row);
+    let expected = format!("translate({:.1} ", (300.0 - w) / 2.0);
+    assert!(out.contains(&expected), "{expected}: {out}");
+  }
+}

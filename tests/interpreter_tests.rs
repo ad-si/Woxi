@@ -3506,14 +3506,15 @@ mod interpreter_tests {
 
   #[test]
   fn test_image3d_stack_renders_clipped_projection_in_visual_mode() {
-    // Visual hosts draw a stacked Image3D; ClipRange picks the slices.
+    // Visual hosts draw a stacked Image3D; ClipRange cuts the upper slice
+    // (image z from 1 to 2) away.
     clear_state();
     let setup =
       "a = Image[{{0, 0}, {0, 0}}]; b = Image[{{0.5, 0.5}, {0.5, 0.5}}]; ";
     let full =
       interpret_with_stdout(&format!("{setup}Image3D[{{a, b}}]")).unwrap();
     let clipped = interpret_with_stdout(&format!(
-      "{setup}Image3D[{{a, b}}, ClipRange -> {{All, All, {{1, 1}}}}]"
+      "{setup}Image3D[{{a, b}}, ClipRange -> {{All, All, {{1, 2}}}}]"
     ))
     .unwrap();
     let full_svg = full.graphics.expect("stacked Image3D should render");
@@ -3521,6 +3522,143 @@ mod interpreter_tests {
     assert!(full_svg.contains("<image"));
     assert_ne!(full_svg, clipped_svg);
     assert_eq!(full.result, "-Image-");
+  }
+
+  /// The RGB raster an `Image3D` built from `data` and `opts` is drawn as.
+  fn image3d_raster(data: &str, opts: &[&str]) -> (usize, usize, Vec<f64>) {
+    let mut args = vec![woxi::interpret_to_expr(data).unwrap()];
+    for opt in opts {
+      args.push(woxi::interpret_to_expr(opt).unwrap());
+    }
+    let volume = woxi::syntax::Expr::FunctionCall {
+      name: "Image3D".to_string(),
+      args: args.into(),
+    };
+    let (w, h, ch, px) =
+      woxi::functions::image_ast::image3d_rendering(&volume).unwrap();
+    assert_eq!(ch, 3);
+    (w as usize, h as usize, px)
+  }
+
+  /// The RGB color of pixel `(x, y)` of a raster from [`image3d_raster`].
+  fn raster_at(
+    raster: &(usize, usize, Vec<f64>),
+    x: usize,
+    y: usize,
+  ) -> [f64; 3] {
+    let i = (y * raster.0 + x) * 3;
+    [raster.2[i], raster.2[i + 1], raster.2[i + 2]]
+  }
+
+  #[test]
+  fn test_image3d_first_slice_is_the_top_layer() {
+    // The first slice is red and the last one green: seen from above the
+    // red layer is in front, seen from below the green one.
+    clear_state();
+    let data = "Table[Which[s == 1, {1., 0., 0.}, s == 3, {0., 1., 0.}, \
+                True, {0., 0., 0.}], {s, 3}, {r, 5}, {c, 5}]";
+    let above = image3d_raster(
+      data,
+      &["ViewPoint -> {0, 0, 10}", "ImageSize -> {50, 50}"],
+    );
+    let [r, g, _] = raster_at(&above, 25, 25);
+    assert!(r > g + 0.3, "from above: {:?}", (r, g));
+    let below = image3d_raster(
+      data,
+      &["ViewPoint -> {0, 0, -10}", "ImageSize -> {50, 50}"],
+    );
+    let [r, g, _] = raster_at(&below, 25, 25);
+    assert!(g > r + 0.3, "from below: {:?}", (r, g));
+  }
+
+  #[test]
+  fn test_image3d_first_row_is_at_the_largest_y() {
+    // Looking down with y pointing up on screen, the red first row of
+    // every slice is at the top of the picture.
+    clear_state();
+    let data = "Table[If[r == 1, {1., 0., 0.}, {0., 0., 0.}], {s, 2}, {r, 6}, \
+                {c, 6}]";
+    let raster = image3d_raster(
+      data,
+      &[
+        "ViewPoint -> {0, 0, 10}",
+        "ViewVertical -> {0, 1, 0}",
+        "ImageSize -> {60, 60}",
+      ],
+    );
+    let top = raster_at(&raster, 30, 6);
+    let bottom = raster_at(&raster, 30, 54);
+    assert!(top[0] > top[1] + 0.3, "top: {top:?}");
+    assert!((bottom[0] - bottom[1]).abs() < 1e-9, "bottom: {bottom:?}");
+  }
+
+  #[test]
+  fn test_image3d_clip_range_cuts_its_box_away() {
+    // A ClipRange covering the whole volume leaves nothing to draw, one
+    // covering only the upper slices leaves the bottom one.
+    clear_state();
+    let data = "ConstantArray[{1., 1., 0.}, {4, 4, 4}]";
+    let size = "ImageSize -> {40, 40}";
+    let gone = image3d_raster(data, &["ClipRange -> {All, All, {0, 4}}", size]);
+    assert!(gone.2.iter().all(|&c| c == 1.0), "everything is cut away");
+    let full = image3d_raster(data, &[size]);
+    let kept = image3d_raster(data, &["ClipRange -> {All, All, {1, 4}}", size]);
+    assert!(kept.2.iter().any(|&c| c < 1.0), "the bottom slice remains");
+    assert_ne!(full.2, kept.2);
+    // A range past the volume cuts nothing.
+    let past = image3d_raster(data, &["ClipRange -> {All, All, {5, 8}}", size]);
+    assert_eq!(full.2, past.2);
+  }
+
+  #[test]
+  fn test_image3d_view_point_spherical_region_and_interpolation() {
+    clear_state();
+    let data = "Table[If[OddQ[s + r + c], {0., 0., 1.}, {0., 0., 0.}], \
+                {s, 3}, {r, 3}, {c, 3}]";
+    let default = image3d_raster(data, &["ImageSize -> 40"]);
+    let turned = image3d_raster(
+      data,
+      &["ImageSize -> 40", "ViewPoint -> {-0.9, 1.7, 1.3}"],
+    );
+    assert_ne!(default.2, turned.2);
+    // SphericalRegion fits the box's bounding sphere: a square canvas.
+    let spherical = image3d_raster(data, &["SphericalRegion -> True"]);
+    assert_eq!((spherical.0, spherical.1), (360, 360));
+    // Interpolated values blend neighboring voxels.
+    let smooth = image3d_raster(
+      data,
+      &[
+        "ImageSize -> 40",
+        "Method -> {\"InterpolateValues\" -> True}",
+      ],
+    );
+    assert_ne!(default.2, smooth.2);
+  }
+
+  #[test]
+  fn test_image3d_axes_are_drawn_over_the_volume() {
+    clear_state();
+    let plain = interpret_with_stdout(
+      "Image3D[ConstantArray[0.5, {9, 17, 17}], ImageSize -> 100]",
+    )
+    .unwrap()
+    .graphics
+    .unwrap();
+    assert!(!plain.contains("<line"));
+    clear_state();
+    let with_axes = interpret_with_stdout(
+      "Image3D[ConstantArray[0.5, {9, 17, 17}], ImageSize -> 100, \
+       Axes -> True, AxesLabel -> {\"x\", \"y\", \"time\"}]",
+    )
+    .unwrap()
+    .graphics
+    .unwrap();
+    assert!(with_axes.contains("<line"), "{with_axes}");
+    assert!(with_axes.contains(">time</text>"), "{with_axes}");
+    // The slice axis spans 0..9 by 2, the others 0..17 by 5.
+    assert!(with_axes.contains(">8</text>"), "{with_axes}");
+    assert!(with_axes.contains(">15</text>"), "{with_axes}");
+    assert!(!with_axes.contains(">20</text>"), "{with_axes}");
   }
 
   #[test]
@@ -3541,6 +3679,46 @@ mod interpreter_tests {
     assert_eq!(&bytes[8..12], b"WAVE", "WAV should declare WAVE format");
     // 1 second at 8000 Hz, 16-bit mono => 44-byte header + 8000*2 data bytes.
     assert_eq!(bytes.len(), 44 + 8000 * 2);
+  }
+
+  #[test]
+  fn test_sound_nested_in_a_layout_is_playable_in_visual_mode() {
+    // A Play[…] drawn as an item of a layout (a Column, a Panel, a list, a
+    // rule's value) still exposes its audio, so the visual hosts can play it
+    // like the notebook's sound box.
+    for code in [
+      "Column[{Panel[440., \"frequency:\"], Play[Sin[2 Pi 440 x], {x, 0, 0.5}]}, Center]",
+      "{1, Panel[Play[Sin[2 Pi 330 x], {x, 0, 0.5}]]}",
+      "Row[{\"tone\" -> Play[Sin[2 Pi 220 x], {x, 0, 0.5}]}]",
+    ] {
+      clear_state();
+      let r = interpret_with_stdout(code).unwrap();
+      let audio = r.sound.unwrap_or_else(|| panic!("no audio for {code}"));
+      assert!(!audio.embedded, "{code}");
+      let bytes = base64::engine::Engine::decode(
+        &base64::engine::general_purpose::STANDARD,
+        &audio.base64,
+      )
+      .expect("sound should be valid base64");
+      // 0.5 s at 8000 Hz, 16-bit mono.
+      assert_eq!(bytes.len(), 44 + 4000 * 2, "{code}");
+    }
+    // The first of several nested sounds is the one exposed.
+    clear_state();
+    let r = interpret_with_stdout(
+      "Column[{Play[Sin[x], {x, 0, 0.25}], Play[Sin[x], {x, 0, 1}]}]",
+    )
+    .unwrap();
+    let bytes = base64::engine::Engine::decode(
+      &base64::engine::general_purpose::STANDARD,
+      &r.sound.expect("nested sound").base64,
+    )
+    .unwrap();
+    assert_eq!(bytes.len(), 44 + 2000 * 2);
+    // A layout without a sound captures no audio.
+    clear_state();
+    let r = interpret_with_stdout("Column[{1, Panel[2]}]").unwrap();
+    assert!(r.sound.is_none());
   }
 
   #[test]
@@ -5031,6 +5209,40 @@ font-size=\"90%\">i</tspan>"
   }
 
   #[test]
+  fn test_graphics_inset_spanned_grid_measures_text_proportionally() {
+    // Regression: an `Inset[Grid[…]]` with a merged heading
+    // (`SpanFromLeft`) sized its columns at the fixed advance of output
+    // text, although a graphic sets its insets in the proportional text
+    // face, so a column of narrow glyphs was as wide as one of broad
+    // glyphs and the cells sat far apart.
+    // The same holds for a grid in a `Style` of its own (a colored
+    // caption), whose directives and the graphic's face both apply.
+    for grid in [
+      "Grid[{{\"title\", SpanFromLeft}, {\"iiii\", \"WWWW\"}}]",
+      "Style[Grid[{{\"title\", SpanFromLeft}, {\"iiii\", \"WWWW\"}}], Red]",
+    ] {
+      clear_state();
+      let svg = interpret(&format!(
+        "ExportString[Graphics[Inset[{grid}, {{0, 0}}]], \"SVG\"]"
+      ))
+      .unwrap();
+      let center_x = |label: &str| -> f64 {
+        let end = svg.find(&format!(">{label}</text>")).unwrap();
+        let tag = &svg[svg[..end].rfind("<text").unwrap()..end];
+        let start = tag.find(" x=\"").unwrap() + 4;
+        let len = tag[start..].find('"').unwrap();
+        tag[start..start + len].parse().unwrap()
+      };
+      let narrow = 2.0 * center_x("iiii");
+      let broad = 2.0 * (center_x("WWWW") - narrow);
+      assert!(
+        broad > 1.5 * narrow,
+        "{grid}: narrow column {narrow} vs broad column {broad}: {svg}"
+      );
+    }
+  }
+
+  #[test]
   fn test_inset_plot_honors_object_position() {
     // Regression: `Inset[plot, pos, opos, size]` centered the plot on `pos`
     // and ignored `opos`, the point of the plot's own data coordinates that
@@ -6318,6 +6530,46 @@ font-size=\"90%\">i</tspan>"
   }
 
   #[test]
+  fn test_plot_label_column_with_fraction_line_is_typeset() {
+    // A `Column` title with a quotient on one of its lines is set as one
+    // picture in which the quotient stacks, for `Plot` and `Graphics`.
+    for head in ["Plot[x, {x, 0, 1}, ", "Graphics[{}, "] {
+      clear_state();
+      let svg = interpret(&format!(
+        "ExportString[{head}PlotLabel -> Column[{{Row[{{Text[p == C/(2 r)], \
+         \" and \", q}}], \"bottom\"}}]], \"SVG\"]"
+      ))
+      .unwrap();
+      assert!(svg.contains("<svg x="), "{head}: no label picture: {svg}");
+      assert!(!svg.contains(">C/"), "{head}: fraction flattened");
+    }
+  }
+
+  #[test]
+  fn test_label_markup_rational_coefficient_over_symbol() {
+    // `C/(2 r)` is `Times[1/2, C, r^-1]`: the 2 joins `r` in the
+    // denominator of one stacked fraction, never the ambiguous `C/2/r`.
+    let texts = |expr: &str| -> Vec<String> {
+      clear_state();
+      let svg =
+        interpret(&format!("ExportString[Column[{{{expr}, b}}], \"SVG\"]"))
+          .unwrap();
+      svg
+        .split("<text")
+        .skip(1)
+        .filter_map(|t| {
+          Some(t.split_once('>')?.1.split('<').next()?.to_string())
+        })
+        .filter(|t| !t.trim().is_empty())
+        .collect()
+    };
+    assert_eq!(texts("C/(2 r)"), ["C", "2", "r", "b"]);
+    assert_eq!(texts("3 C/(2 r)"), ["3", "C", "2", "r", "b"]);
+    assert_eq!(texts("-C/(2 r)"), ["-", "C", "2", "r", "b"]);
+    assert_eq!(texts("C/(2 r s)"), ["C", "2", "r", "s", "b"]);
+  }
+
+  #[test]
   fn test_plot_label_column_stays_text_lines() {
     // A title stacked as a `Column` is still set as lines of text.
     clear_state();
@@ -6611,6 +6863,99 @@ font-size=\"90%\">i</tspan>"
       !svg.contains("Labeled["),
       "Inset[Labeled[…]] fell back to printing the call as text: {svg}"
     );
+  }
+
+  #[test]
+  fn test_inset_tooltip_graphic_embeds_picture() {
+    // `Inset[Tooltip[g, tip], pos, opos]` draws `g` with `tip` shown on
+    // hover. Regression: `Tooltip[…]` was not peeled off the inset object,
+    // so the whole wrapper fell through to the text path and printed
+    // `-Graphics-` instead of the picture.
+    clear_state();
+    let svg = interpret(
+      "ExportString[Graphics[Inset[Tooltip[Graphics[Disk[]], \"tip text\"], \
+       ImageScaled[{1, 1}], {Right, Top}], PlotRange -> {{0, 1}, {0, 1}}], \
+       \"SVG\"]",
+    )
+    .unwrap();
+    assert!(
+      svg.contains("ellipse"),
+      "Inset[Tooltip[…]] did not draw the nested disk: {svg}"
+    );
+    assert!(
+      !svg.contains("-Graphics-"),
+      "Inset[Tooltip[…]] fell back to printing the object as text: {svg}"
+    );
+    assert!(
+      !svg.contains(">tip text<"),
+      "the tooltip text must not be drawn into the picture: {svg}"
+    );
+  }
+
+  #[test]
+  fn test_inset_mouseover_graphic_embeds_picture() {
+    clear_state();
+    let svg = interpret(
+      "ExportString[Graphics[Inset[Mouseover[Graphics[Disk[]], \
+       Graphics[Circle[]]], {0.5, 0.5}], PlotRange -> {{0, 1}, {0, 1}}], \
+       \"SVG\"]",
+    )
+    .unwrap();
+    assert!(svg.contains("ellipse"), "{svg}");
+    assert!(!svg.contains("-Graphics-"), "{svg}");
+  }
+
+  #[test]
+  fn test_graphics3d_epilog_inset_tooltip_chart() {
+    // A `Graphics3D` whose `Epilog` insets a `Tooltip`-wrapped chart in a
+    // corner: the chart must be drawn over the 3-D scene, not `-Graphics-`.
+    clear_state();
+    let svg = interpret(
+      "ExportString[Graphics3D[Cuboid[], Epilog -> Inset[Tooltip[\
+       BarChart[{1, 2, 3}, BarOrigin -> Left, ImageSize -> 100], \"tip\"], \
+       ImageScaled[{1, 1}], {Right, Top}]], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(!svg.contains("-Graphics-"), "{svg}");
+    assert!(
+      svg.matches("<svg").count() >= 3,
+      "chart not embedded: {svg}"
+    );
+  }
+
+  #[test]
+  fn test_graphics3d_epilog_spans_whole_picture() {
+    // `Epilog` coordinates run from `{0, 0}` to `{1, 1}` across the whole
+    // (non-square) picture. Regression: the overlay kept a square aspect
+    // ratio, so it was centered and clipped to a square, cutting off
+    // anything inset at the right edge of a wide picture.
+    clear_state();
+    let svg = interpret(
+      "ExportString[Graphics3D[Cuboid[], ImageSize -> {500, 250}, \
+       Epilog -> Disk[{0.9, 0.5}, 0.05]], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(
+      !svg.contains("plotClip_499x249_"),
+      "Epilog overlay clipped to a centered square: {svg}"
+    );
+    let i = svg.rfind("<ellipse cx=\"").unwrap() + 13;
+    let cx: f64 = svg[i..i + svg[i..].find('"').unwrap()].parse().unwrap();
+    assert!((cx - 450.0).abs() < 2.0, "cx = {cx}: {svg}");
+  }
+
+  #[test]
+  fn test_tooltip_label_text_fills_string_form() {
+    // A `StringForm` tooltip shows its filled-in template, not the
+    // `StringForm[…]` call.
+    clear_state();
+    let svg = interpret(
+      "ExportString[Graphics[Tooltip[Disk[], \
+       StringForm[\"value = ``\", 42]]], \"SVG\"]",
+    )
+    .unwrap();
+    // The tip is stored hex-encoded: "value = 42".
+    assert!(svg.contains("76616c7565203d203432"), "{svg}");
   }
 
   #[test]
@@ -7317,9 +7662,17 @@ font-size=\"90%\">i</tspan>"
          AxesLabel -> {Re[Z], -Im[Z]}], \"SVG\"]",
     )
     .unwrap();
-    // A graphic's labels are set in TraditionalForm: round brackets.
-    assert!(svg.contains(">Re(Z)</text>"), "missing x label: {svg}");
-    assert!(svg.contains(">-Im(Z)</text>"), "missing y label: {svg}");
+    // A graphic's labels are set in TraditionalForm: round brackets and
+    // an italic single-letter symbol.
+    let z = "<tspan font-style=\"italic\">Z</tspan>";
+    assert!(
+      svg.contains(&format!(">Re({z})</text>")),
+      "missing x label: {svg}"
+    );
+    assert!(
+      svg.contains(&format!(">-Im({z})</text>")),
+      "missing y label: {svg}"
+    );
   }
 
   #[test]

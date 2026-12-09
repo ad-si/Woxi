@@ -5388,15 +5388,63 @@ fn table_form_to_string(arg: &Expr) -> Option<String> {
   }
 }
 
-/// Render `MatrixForm[matrix]` to a text grid. Unlike `TableForm` (which sizes
-/// each column independently), every cell is padded to a single uniform width —
-/// the widest cell anywhere in the matrix — left-aligned, with three-space
-/// separators and a blank line between rows. A flat vector renders as a single
-/// column, one element per row.
-pub(crate) fn matrix_form_to_string(arg: &Expr) -> Option<String> {
-  let Expr::List(items) = arg else {
+/// The `{row gap, column gap}` that `TableSpacing` gives a matrix laid out
+/// as text: the number of blank lines between rows and of spaces between
+/// columns. A single number spaces both levels alike, and `Automatic` (or a
+/// missing entry) keeps the default `{1, 3}`. `None` when `opts` holds
+/// anything other than option rules, or a `TableSpacing` that is no such
+/// spacing, so the caller can leave the expression as written.
+fn text_table_spacing(opts: &[Expr]) -> Option<(usize, usize)> {
+  let gap = |e: &Expr, default: usize| match e {
+    Expr::Integer(n) => usize::try_from(*n).ok(),
+    Expr::Identifier(s) if s == "Automatic" => Some(default),
+    _ => None,
+  };
+  let mut spacing = (1, 3);
+  for opt in opts {
+    let Expr::Rule {
+      pattern,
+      replacement,
+    } = opt
+    else {
+      if crate::syntax::is_rule_expr(opt) {
+        continue;
+      }
+      return None;
+    };
+    if !matches!(pattern.as_ref(), Expr::Identifier(n) if n == "TableSpacing") {
+      continue;
+    }
+    spacing = match replacement.as_ref() {
+      Expr::List(items) => match items.as_slice() {
+        [r] => (gap(r, 1)?, 3),
+        [r, c, ..] => (gap(r, 1)?, gap(c, 3)?),
+        [] => (1, 3),
+      },
+      Expr::Identifier(s) if s == "Automatic" => (1, 3),
+      other => {
+        let n = gap(other, 0)?;
+        (n, n)
+      }
+    };
+  }
+  Some(spacing)
+}
+
+/// Render `MatrixForm[matrix, opts…]` (given its arguments) to a text grid.
+/// Unlike `TableForm` (which sizes each column independently), every cell is
+/// padded to a single uniform width — the widest cell anywhere in the
+/// matrix — left-aligned. Columns are separated by three spaces and rows by
+/// a blank line unless a `TableSpacing` option says otherwise. A flat vector
+/// renders as a single column, one element per row.
+pub(crate) fn matrix_form_to_string(args: &[Expr]) -> Option<String> {
+  let (data, opts) = args.split_first()?;
+  let (row_gap, col_gap) = text_table_spacing(opts)?;
+  let Expr::List(items) = data else {
     return None;
   };
+  let row_sep = "\n".repeat(row_gap + 1);
+  let col_sep = " ".repeat(col_gap);
   let is_matrix =
     !items.is_empty() && items.iter().all(|it| matches!(it, Expr::List(_)));
   if is_matrix {
@@ -5424,14 +5472,14 @@ pub(crate) fn matrix_form_to_string(arg: &Expr) -> Option<String> {
             format!("{}{}", cell, " ".repeat(pad))
           })
           .collect();
-        padded.join("   ").trim_end().to_string()
+        padded.join(&col_sep).trim_end().to_string()
       })
       .collect();
-    Some(lines.join("\n\n"))
+    Some(lines.join(&row_sep))
   } else {
     // A flat vector renders one element per row (single column).
     let lines: Vec<String> = items.iter().map(expr_to_output).collect();
-    Some(lines.join("\n\n"))
+    Some(lines.join(&row_sep))
   }
 }
 
@@ -5660,8 +5708,7 @@ fn to_string_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && name == "MatrixForm"
     && !is_input_form
     && !typesets
-    && inner_args.len() == 1
-    && let Some(rendered) = matrix_form_to_string(&inner_args[0])
+    && let Some(rendered) = matrix_form_to_string(inner_args)
   {
     return Ok(Expr::String(rendered));
   }
@@ -7941,8 +7988,24 @@ fn tex_box_weight(expr: &Expr) -> usize {
 /// among them is bracketed. TraditionalForm (and so TeXForm) folds the
 /// coefficient into one fraction with factors of weight at most 2 (one
 /// less behind a minus): `\frac{\log (x)}{2}` but `\frac{1}{2} \log (2-2 u)`
-/// and `-\frac{1}{2} \sin (2 x)`.
+/// and `-\frac{1}{2} \sin (2 x)`. The imaginary unit of a complex
+/// coefficient (`Complex[0, -1/2] Sqrt[3]`) is part of the coefficient, not
+/// a factor of its own: `-\frac{i \sqrt{3}}{2}` like `-\frac{\sqrt{3}}{2}`.
 pub(crate) fn rational_coefficient_factors_weight(rest: &[Expr]) -> usize {
+  let is_imaginary_unit = |f: &Expr| {
+    matches!(f, Expr::Identifier(s) | Expr::Constant(s) if s == "I")
+      || matches!(f, Expr::FunctionCall { name, args }
+        if name == "Complex"
+          && matches!(args.as_slice(), [Expr::Integer(0), Expr::Integer(1)]))
+  };
+  if rest.iter().any(is_imaginary_unit) {
+    let real: Vec<Expr> = rest
+      .iter()
+      .filter(|f| !is_imaginary_unit(f))
+      .cloned()
+      .collect();
+    return rational_coefficient_factors_weight(&real);
+  }
   match rest {
     [] => 0,
     [only] => tex_box_weight(only),

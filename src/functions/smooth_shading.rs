@@ -467,11 +467,47 @@ pub(crate) fn coherent_flips(tris: &[[Point3D; 3]]) -> Vec<bool> {
   flips
 }
 
+/// The side a closed, coherently wound surface faces: `Some(1.0)` when its
+/// triangles' normals point out of the region it encloses, `Some(-1.0)`
+/// when they point in, `None` when it does not close up or its triangles
+/// are not wound alike (every edge must be run once in each direction).
+/// The side is read off the sign of the enclosed volume, so it holds for a
+/// non-convex surface too (a tube winding along a curve).
+pub(crate) fn closed_coherent_side(tris: &[[Point3D; 3]]) -> Option<f64> {
+  let extent = tris.iter().flatten().fold(0.0_f64, |m, p| {
+    m.max(p.x.abs()).max(p.y.abs()).max(p.z.abs())
+  });
+  if extent <= 0.0 || !extent.is_finite() {
+    return None;
+  }
+  let quantum = extent * 1e-6;
+  let key = |p: Point3D| [p.x, p.y, p.z].map(|c| (c / quantum).round() as i64);
+  let mut edges: std::collections::HashMap<([i64; 3], [i64; 3]), usize> =
+    std::collections::HashMap::new();
+  let mut volume = 0.0;
+  for t in tris {
+    let ks = t.map(key);
+    if ks[0] == ks[1] || ks[1] == ks[2] || ks[0] == ks[2] {
+      continue;
+    }
+    for e in 0..3 {
+      *edges.entry((ks[e], ks[(e + 1) % 3])).or_default() += 1;
+    }
+    let p = |q: Point3D| [q.x, q.y, q.z];
+    volume += dot(p(t[0]), cross(p(t[1]), p(t[2])));
+  }
+  let coherent = !edges.is_empty()
+    && edges
+      .iter()
+      .all(|(&(a, b), &n)| n == 1 && edges.get(&(b, a)) == Some(&1));
+  (coherent && volume != 0.0).then(|| volume.signum())
+}
+
 /// Whether the triangles close up: every edge of a triangle with an area
 /// is shared by exactly two of them. Corners are matched to a millionth of
 /// the surface's extent, so a seam where the sampling wraps around (the
 /// meridian of a sphere at `t = 0` and `t = 2 π`) still closes.
-fn is_closed(tris: &[[Point3D; 3]]) -> bool {
+pub(crate) fn is_closed(tris: &[[Point3D; 3]]) -> bool {
   let extent = tris.iter().flatten().fold(0.0_f64, |m, p| {
     m.max(p.x.abs()).max(p.y.abs()).max(p.z.abs())
   });
@@ -695,6 +731,23 @@ fn hex(c: [f64; 3]) -> String {
   format!("#{:02x}{:02x}{:02x}", q(c[0]), q(c[1]), q(c[2]))
 }
 
+/// Barycentric weights of a point outside a triangle pulled back onto the
+/// triangle (negative weights dropped, the rest renormalized), so the
+/// color there stays within the range of the corner colors. The pattern
+/// covers the triangle's padded bounding box and its pixels are smoothed
+/// into the triangle when the raster is scaled; extrapolated colors there
+/// (far outside the corners' range on a sliver, e.g. the facets of a thin
+/// tube) showed as colored specks along the triangle's edges.
+fn clamped_barycentric(w: [f64; 3]) -> [f64; 3] {
+  let w = w.map(|x| x.max(0.0));
+  let sum: f64 = w.iter().sum();
+  if sum > 0.0 {
+    w.map(|x| x / sum)
+  } else {
+    [1.0 / 3.0; 3]
+  }
+}
+
 /// A true affine RGB field when the channels vary in different directions.
 /// A single linear SVG gradient has only one color direction; fitting one
 /// separately to neighboring triangles makes their shared edge discontinuous.
@@ -724,7 +777,7 @@ fn rgb_triangle_pattern(
     );
     let a = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) / det;
     let b = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) / det;
-    let c = 1.0 - a - b;
+    let [a, b, c] = clamped_barycentric([a, b, 1.0 - a - b]);
     let at = |k: usize| {
       let channel = |v: (u8, u8, u8)| [v.0, v.1, v.2][k] as f64;
       (a * channel(colors[0]) + b * channel(colors[1]) + c * channel(colors[2]))
@@ -830,6 +883,47 @@ impl GradientDefs {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  /// The raster of a triangle whose channels vary in different directions
+  /// keeps every pixel, including those in the padding around a sliver,
+  /// within the range of its corner colors instead of extrapolating to
+  /// saturated colors that bleed into the triangle when scaled.
+  #[test]
+  fn triangle_pattern_stays_within_corner_colors() {
+    use base64::Engine;
+    let pts = [(10.0, 10.0), (12.5, 10.4), (11.0, 12.0)];
+    let colors = [(200, 120, 80), (230, 200, 150), (180, 170, 190)];
+    let (_, def) = rgb_triangle_pattern(pts, colors).unwrap();
+    let data = def
+      .split("base64,")
+      .nth(1)
+      .unwrap()
+      .split('"')
+      .next()
+      .unwrap();
+    let png = base64::engine::general_purpose::STANDARD
+      .decode(data)
+      .unwrap();
+    let img = image::load_from_memory(&png).unwrap().to_rgb8();
+    for px in img.pixels() {
+      for k in 0..3 {
+        let ch = |c: (u8, u8, u8)| [c.0, c.1, c.2][k];
+        let lo = colors.iter().map(|&c| ch(c)).min().unwrap();
+        let hi = colors.iter().map(|&c| ch(c)).max().unwrap();
+        assert!((lo..=hi).contains(&px[k]), "{px:?} channel {k}");
+      }
+    }
+  }
+
+  #[test]
+  fn clamped_barycentric_keeps_inside_points() {
+    assert_eq!(clamped_barycentric([0.2, 0.3, 0.5]), [0.2, 0.3, 0.5]);
+    assert_eq!(
+      clamped_barycentric([-0.5, 0.5, 1.0]),
+      [0.0, 1.0 / 3.0, 2.0 / 3.0]
+    );
+    assert_eq!(clamped_barycentric([-1.0, -1.0, 3.0]), [0.0, 0.0, 1.0]);
+  }
 
   #[test]
   fn affine_single_direction_is_exact() {

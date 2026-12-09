@@ -1805,13 +1805,52 @@ fn evolve(
   // use). The work bound covers cells x steps x neighborhood size; the
   // result bound covers the memory held by the returned states.
   let cells = height.checked_mul(width)?;
-  // u64 so the bound below also holds on 32-bit targets (wasm32).
-  let work = (cells as u64)
-    .checked_mul(t_max.max(1) as u64)?
-    .checked_mul(rule.neighbors.len() as u64)?;
+  // Rows/columns a non-background cell can spread per step.
+  let radius = (
+    rule
+      .neighbors
+      .iter()
+      .map(|n| n.0.unsigned_abs() as usize)
+      .max()
+      .unwrap_or(0),
+    rule
+      .neighbors
+      .iter()
+      .map(|n| n.1.unsigned_abs() as usize)
+      .max()
+      .unwrap_or(0),
+  );
+  // The infinite background evolves too: every background cell sees an
+  // all-background neighborhood.
+  let weight_total: u128 = rule
+    .neighbors
+    .iter()
+    .fold(0u128, |acc, &(_, _, w)| acc.saturating_add(w));
+  let stable_background = background
+    .is_some_and(|bg| rule_digit(rule, bg.saturating_mul(weight_total)) == bg);
+  // Cell updates the evolution performs. On a background that stays put
+  // only the init's box grown by the radius once per step is computed (see
+  // below), otherwise every grid cell is, at every step. u64 so the bound
+  // also holds on 32-bit targets (wasm32).
+  let updates: u64 = if stable_background {
+    let (h0, w0) = (
+      init.len().max(1) as u64,
+      init.first().map_or(1, |row| row.len().max(1)) as u64,
+    );
+    (1..=t_max as u64).try_fold(0u64, |acc, t| {
+      let h = h0
+        .checked_add((2 * radius.0 as u64).checked_mul(t)?)?
+        .min(height as u64);
+      let w = w0
+        .checked_add((2 * radius.1 as u64).checked_mul(t)?)?
+        .min(width as u64);
+      acc.checked_add(h.checked_mul(w)?)
+    })?
+  } else {
+    (cells as u64).checked_mul(t_max.max(1) as u64)?
+  };
+  let work = updates.checked_mul(rule.neighbors.len() as u64)?;
   let result_cells = cells.checked_mul(times.len())?;
-  // The work bound is generous: on a background init the evolution only
-  // computes the region the pattern can have reached (see below).
   if cells > 4_000_000 || work > 10_000_000_000 || result_cells > 64_000_000 {
     return None;
   }
@@ -1832,32 +1871,12 @@ fn evolve(
     None => init.to_vec(),
   };
 
-  // The infinite background evolves too: every background cell sees an
-  // all-background neighborhood.
   let mut bg = background.unwrap_or(0);
-  let weight_total: u128 = rule
-    .neighbors
-    .iter()
-    .fold(0u128, |acc, &(_, _, w)| acc.saturating_add(w));
 
   let mut snapshots: Vec<(Vec<Vec<u128>>, u128)> = Vec::new();
   let mut next_time = 0;
   // Rows r0..=r1 and columns c0..=c1 that can hold a non-background cell
   // (background inits only; None once the background itself evolves).
-  let radius = (
-    rule
-      .neighbors
-      .iter()
-      .map(|n| n.0.unsigned_abs() as usize)
-      .max()
-      .unwrap_or(0),
-    rule
-      .neighbors
-      .iter()
-      .map(|n| n.1.unsigned_abs() as usize)
-      .max()
-      .unwrap_or(0),
-  );
   let mut active: Option<(usize, usize, usize, usize)> = background.map(|_| {
     let (r0, c0) = (row_axis.origin as usize, col_axis.origin as usize);
     (
@@ -1878,8 +1897,9 @@ fn evolve(
 
     let next_bg = rule_digit(rule, bg.saturating_mul(weight_total));
     // With a background that stays put, only cells within reach of a
-    // non-background cell can change: the init's box grown by the
-    // neighborhood radius once per step. Everything else stays background.
+    // non-background cell can change: the bounding box of the
+    // non-background cells grown by the neighborhood radius. Everything
+    // else stays background.
     if let (Some(_), Some(reach)) = (background, active.as_mut())
       && next_bg == bg
     {
@@ -1888,7 +1908,9 @@ fn evolve(
       reach.2 = reach.2.saturating_sub(radius.1);
       reach.3 = (reach.3 + radius.1).min(width - 1);
       let (r0, r1, c0, c1) = *reach;
-      let mut next = grid.clone();
+      // Compute the box into a scratch buffer, then write it back, so a
+      // step costs the box rather than a copy of the whole grid.
+      let mut next = Vec::with_capacity((r1 - r0 + 1) * (c1 - c0 + 1));
       for x in r0..=r1 {
         for y in c0..=c1 {
           let mut s: u128 = 0;
@@ -1903,10 +1925,26 @@ fn evolve(
               };
             s = s.saturating_add(w.saturating_mul(value));
           }
-          next[x][y] = rule_digit(rule, s);
+          next.push(rule_digit(rule, s));
         }
       }
-      grid = next;
+      // Write the box back and shrink `reach` to the cells that now differ
+      // from the background (a pattern usually grows slower than the
+      // radius, and may shrink or die out).
+      let mut values = next.into_iter();
+      let mut tight: Option<(usize, usize, usize, usize)> = None;
+      for (x, row) in grid[r0..=r1].iter_mut().enumerate() {
+        for (y, cell) in row[c0..=c1].iter_mut().enumerate() {
+          *cell = values.next().unwrap_or(bg);
+          if *cell != bg {
+            let (x, y) = (r0 + x, c0 + y);
+            tight = Some(tight.map_or((x, x, y, y), |(a, b, c, d)| {
+              (a.min(x), b.max(x), c.min(y), d.max(y))
+            }));
+          }
+        }
+      }
+      *reach = tight.unwrap_or((r0, r0, c0, c0));
       continue;
     }
     active = None;
