@@ -5361,8 +5361,12 @@ pub fn arccosh_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if x >= 1.0 {
         return Ok(Expr::Real(x.acosh()));
       } else if x >= -1.0 {
-        // ArcCosh[x] = I*ArcCos[x] for real x in [-1, 1].
-        return build_complex_float_result(0.0, x.acos());
+        // ArcCosh[x] = I*ArcCos[x] for real x in [-1, 1], taken as the
+        // angle of (x, Sqrt[1 - x^2]) like wolframscript (ArcSech[2.] is
+        // 1.0471975511965976 I, an ulp below the correctly rounded acos),
+        // with the pure-Rust atan2 so every platform agrees.
+        let y = ((1.0 - x) * (1.0 + x)).sqrt();
+        return build_complex_float_result(0.0, libm::atan2(y, x));
       }
       // x < -1: ArcCosh[x] = ArcCosh[|x|] + I*Pi. (x.acos() would be NaN.)
       return build_complex_float_result((-x).acosh(), std::f64::consts::PI);
@@ -5591,7 +5595,9 @@ pub fn arccoth_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         return Ok(id_expr("Indeterminate"));
       }
       if x.abs() > 1.0 {
-        return Ok(Expr::Real((1.0 / x).atanh()));
+        // The correctly rounded atanh: the platform libm's is an ulp off on
+        // some platforms (glibc's atanh(0.5)).
+        return Ok(Expr::Real(cr::atanh(1.0 / x)));
       } else if x == 0.0 {
         return crate::evaluator::evaluate_function_call_ast(
           "Complex",

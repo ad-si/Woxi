@@ -7374,8 +7374,8 @@ mod high_level_functions {
         ))
         .unwrap();
         let xs = disk_xs(&svg);
-        let min = xs.iter().cloned().fold(f64::INFINITY, f64::min);
-        let max = xs.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+        let min = xs.iter().copied().fold(f64::INFINITY, f64::min);
+        let max = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
         assert!(
           max - min > 300.0 && min > 0.0 && max < 400.0,
           "radius {radius}: disk spans {min}..{max}"
@@ -7400,8 +7400,8 @@ mod high_level_functions {
         .filter_map(|t| t.parse::<f64>().ok())
         .step_by(2)
         .collect();
-      let span = xs.iter().cloned().fold(f64::NEG_INFINITY, f64::max)
-        - xs.iter().cloned().fold(f64::INFINITY, f64::min);
+      let span = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+        - xs.iter().copied().fold(f64::INFINITY, f64::min);
       assert!(span > 300.0, "circle spans {span}");
     }
 

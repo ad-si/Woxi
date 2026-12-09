@@ -1065,6 +1065,18 @@ mod differential_sweep {
   }
 
   #[test]
+  fn reciprocal_inverse_hyperbolic_reals_agree_on_every_platform() {
+    // The real values behind the complex ones above, which must not take
+    // the last digit of the platform libm's atanh/acos (glibc's differ).
+    check(
+      "{ArcCoth[2.], ArcSech[2.], ArcCosh[0.5]}",
+      "{0.5493061443340549, 0. + 1.0471975511965976*I, \
+       0. + 1.0471975511965976*I}",
+      &[],
+    );
+  }
+
+  #[test]
   fn boolean_minimize_under_a_condition() {
     check(
       "{BooleanMinimize[x, x], BooleanMinimize[x || y, !x], \
