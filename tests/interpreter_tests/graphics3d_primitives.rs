@@ -22,6 +22,74 @@ fn fills(svg: &str) -> std::collections::BTreeSet<String> {
 mod solids {
   use super::*;
 
+  /// A surface lying on a `Cylinder`'s side (a band of quads inscribed in
+  /// the same circle) stays behind it: Wolfram draws the cylinder as its
+  /// exact round surface, which lies outside every inscribed polygon.
+  /// Regression: the cylinder was tessellated as an inscribed 48-gon, so a
+  /// finer band on it (an Oldham coupling's rings around a disk) lay
+  /// outside it and hid it.
+  #[test]
+  fn a_band_inscribed_in_a_cylinder_stays_behind_it() {
+    let s = svg(
+      "Graphics3D[{Red, Cylinder[{{0, 0, 0}, {0, 0, 1}}, 1], Blue, \
+       Polygon[Table[{{Cos[t], Sin[t], 0.2}, \
+       {Cos[t + Pi/60], Sin[t + Pi/60], 0.2}, \
+       {Cos[t + Pi/60], Sin[t + Pi/60], 0.8}, {Cos[t], Sin[t], 0.8}}, \
+       {t, Pi, 2 Pi - Pi/60, Pi/60}]]}, \
+       Lighting -> {{\"Ambient\", White}}, ViewPoint -> {0, -10, 1}, \
+       Boxed -> False]",
+    );
+    // Each polygon's corners on the page and its fill, in drawing order.
+    let polys: Vec<(Vec<(f64, f64)>, &str)> = s
+      .split("<polygon points=\"")
+      .skip(1)
+      .map(|p| {
+        let pts = p
+          .split('"')
+          .next()
+          .unwrap()
+          .split_whitespace()
+          .map(|xy| {
+            let (x, y) = xy.split_once(',').unwrap();
+            (x.parse().unwrap(), y.parse().unwrap())
+          })
+          .collect();
+        let fill = p.split("fill=\"").nth(1).unwrap().split('"').next();
+        (pts, fill.unwrap())
+      })
+      .collect();
+    let inside = |(x, y): (f64, f64), poly: &[(f64, f64)]| {
+      let mut odd = false;
+      for k in 0..poly.len() {
+        let ((x1, y1), (x2, y2)) =
+          (poly[k], poly[(k + poly.len() - 1) % poly.len()]);
+        if (y1 > y) != (y2 > y) && x < (x2 - x1) * (y - y1) / (y2 - y1) + x1 {
+          odd = !odd;
+        }
+      }
+      odd
+    };
+    let mut blue = 0;
+    for (i, (pts, fill)) in polys.iter().enumerate() {
+      if *fill != "rgb(0,0,255)" {
+        continue;
+      }
+      blue += 1;
+      let n = pts.len() as f64;
+      let center = (
+        pts.iter().map(|p| p.0).sum::<f64>() / n,
+        pts.iter().map(|p| p.1).sum::<f64>() / n,
+      );
+      assert!(
+        polys[i + 1..]
+          .iter()
+          .any(|(q, f)| *f == "rgb(255,0,0)" && inside(center, q)),
+        "band face {i} at {center:?} is drawn over the cylinder"
+      );
+    }
+    assert!(blue > 20, "{blue} band faces");
+  }
+
   /// Round solids stacked exactly on one another are drawn once: the one
   /// given last hides the others. Regression: every copy was tessellated,
   /// and the facets of the copies underneath were painted over the rim

@@ -15041,7 +15041,11 @@ mod plot3d {
       );
       let half = front_width("Cylinder[{{0, 0, 0.9}, {0, 0, 1.1}}, 0.2]");
       let full = front_width("Cylinder[{{0, 0, 0.9}, {0, 0, 1.1}}, 0.4]");
-      assert!((tube - half).abs() < 1.0, "{tube} vs {half}");
+      // The reference cylinder's facets circumscribe its circle (up to
+      // 0.2 % wide) while the tube's 24-gon is inscribed (up to 0.9 %
+      // narrow), so the two agree to a pixel and a half — far below the
+      // 27 px between a half and a full radius.
+      assert!((tube - half).abs() < 1.5, "{tube} vs {half}");
       assert!(full - tube > 10.0, "{tube} vs {full}");
     }
 
