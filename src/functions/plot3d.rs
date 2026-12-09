@@ -18922,6 +18922,9 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Whether an explicit `ViewPoint` option was given (a camera the scene's
   // author picked, rather than the default one).
   let mut explicit_view_point = false;
+  // Whether that `ViewPoint` looks straight down a coordinate axis (two of
+  // its components are zero).
+  let mut axis_view_point = false;
   let mut orthographic = false;
   let mut show_axes = false;
   let mut axes_look = AxesLook::from_options(&args[1..]);
@@ -19025,6 +19028,7 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           view_point_at_infinity = at_infinity;
           explicit_view_point = true;
           if let Some(vp) = view_point {
+            axis_view_point = vp.iter().filter(|c| **c == 0.0).count() == 2;
             camera.azimuth = vp[1].atan2(vp[0]);
             camera.elevation = vp[2].atan2(vp[0].hypot(vp[1]));
             view_distance =
@@ -19582,7 +19586,14 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // 400 px tall, as the outline fit does (sphere framing would draw it
   // about 325 px tall).
   // An automatic range seen from afar keeps the rules above.
+  // A view straight down a coordinate axis is sphere-framed nonetheless:
+  // Wolfram's snapshot of a Demonstration's unboxed folding prism pinned to
+  // a 4 × 5 × 2 `PlotRange` at `ImageSize -> {400, 400}` inside a
+  // `Manipulate`, seen from `ViewPoint -> {0, 0, 8}` (8 box sides away),
+  // maps 1.345 box sides onto the picture's height, as the sphere framing
+  // does (1.347; the outline fit would map 1.03).
   let distant_unboxed_view = explicit_view_point
+    && !axis_view_point
     && plot_range.is_some()
     && !view_point_at_infinity
     && !show_box

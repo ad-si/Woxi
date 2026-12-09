@@ -6205,6 +6205,23 @@ mod expand_threading {
     assert!((val - 1.3169578969248166).abs() < 1e-12);
   }
 
+  /// Regression: the real ArcCoth outside [-1, 1] and ArcCosh inside it
+  /// came from the platform libm's `atanh` and `acos`, which put the last
+  /// digit off wolframscript's on Linux.
+  #[test]
+  fn arccoth_and_arccosh_last_digit_is_platform_independent() {
+    assert_eq!(interpret("ArcCoth[2.]").unwrap(), "0.5493061443340549");
+    assert_eq!(interpret("ArcCoth[-2.]").unwrap(), "-0.5493061443340549");
+    assert_eq!(
+      interpret("ArcCosh[0.5]").unwrap(),
+      "0. + 1.0471975511965976*I"
+    );
+    assert_eq!(
+      interpret("ArcSech[2.]").unwrap(),
+      "0. + 1.0471975511965976*I"
+    );
+  }
+
   #[test]
   fn arccoth_half() {
     // Round to avoid a last-ULP libm divergence between platforms in the real

@@ -95390,6 +95390,52 @@ fn unboxed_pinned_scene_from_a_distant_view_point_fits_its_outline() {
   assert_eq!(boxed, boxed_sphere);
 }
 
+/// Regression: an unboxed `Graphics3D` pinned to a `PlotRange` and seen
+/// from a distant `ViewPoint` straight down a coordinate axis is framed by
+/// the sphere around its box, also inside a `Manipulate` frame: Wolfram's
+/// snapshot of a Demonstration's folding prism in a 4 × 5 × 2 box seen from
+/// `ViewPoint -> {0, 0, 8}` maps 1.345 box sides onto the 400 px height, as
+/// the sphere framing does. Woxi fitted the box outline instead, drawing
+/// the scene about 1.3× too large.
+#[test]
+fn unboxed_pinned_scene_seen_down_an_axis_is_sphere_framed() {
+  let svg = |view_point: &str, extra: &str| {
+    woxi::interpret(&format!(
+      "ExportString[Graphics3D[{{Polygon[{{{{0, 1, 0}}, {{0, 0, 0}}, \
+       {{1, -1, 0}}}}], Polygon[{{{{0, 0, 0}}, {{1, 1, 1}}, {{-1, 2, 0}}}}]}}, \
+       PlotRange -> {{{{-2, 2}}, {{-2, 3}}, {{-1, 1}}}}, Boxed -> False, \
+       ViewPoint -> {view_point}, ImageSize -> {{400, 400}}{extra}], \"SVG\"]"
+    ))
+    .unwrap()
+  };
+  for framed in [false, true] {
+    let draw = |view_point: &str, extra: &str| {
+      if framed {
+        woxi::with_manipulate_frame(|| svg(view_point, extra))
+      } else {
+        svg(view_point, extra)
+      }
+    };
+    for (view_point, vertical) in [
+      ("{0, 0, 8}", ", ViewVertical -> {0, 1, 0}"),
+      ("{0, -8, 0}", ""),
+      ("{9, 0, 0}", ""),
+    ] {
+      let automatic = draw(view_point, vertical);
+      assert_eq!(
+        automatic,
+        draw(view_point, &format!("{vertical}, SphericalRegion -> True")),
+        "framed: {framed}, view point: {view_point}"
+      );
+      assert_ne!(
+        automatic,
+        draw(view_point, &format!("{vertical}, SphericalRegion -> False")),
+        "framed: {framed}, view point: {view_point}"
+      );
+    }
+  }
+}
+
 /// A vector arrow set over a label (`Overscript[v + w, "\[RightVector]"]`)
 /// is drawn as one stretched arrow spanning the whole base, not as a
 /// combining arrow on the base's last letter.
