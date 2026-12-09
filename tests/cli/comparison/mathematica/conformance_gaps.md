@@ -67,6 +67,22 @@ upright. `Graphics[Text[TraditionalForm[x^2]]]` (an expression, not a box
 string) is italic as in Wolfram. Exported on its own (not inside graphics),
 the same math is upright in both.
 
+### A typeset sum in a graphics label is drawn without operator spacing
+
+`ListLinePlot[…, PlotLabel -> TraditionalForm[σ[n] - n]]` shows
+`σ(n) − n` in a published Demonstration snapshot: the binary `+`/`−` of a
+sum gets space on both sides, as relations (`x = 5`) already do in Woxi.
+Woxi draws the label as `σ(n)-n`, and its unit tests assert the unspaced
+form (`(x-4)`) for TraditionalForm labels. Changing it shifts the width and
+placement of many typeset labels, so it waits for a wolframscript check.
+
+### `Sum` does not give its index a value seen by other definitions
+
+`f[] := k; Sum[f[], {k, 4}]` is `10` in Wolfram, whose `Sum` gives `k`
+each value in turn (as `Do` and `Table` do in Woxi too). Woxi's `Sum`
+substitutes the index into the summand as written, so `f[]` is evaluated
+once with `k` unset and the result is `4*k`.
+
 ### Displaying held `Graphics[…]` evaluates its primitives
 
 A front end draws a typeset `GraphicsBox` as it stands. Woxi's typeset

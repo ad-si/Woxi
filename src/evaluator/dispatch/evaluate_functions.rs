@@ -2516,9 +2516,13 @@ fn evaluate_function_call_ast_inner(
   }
 
   if matches!(name, "Table" | "ParallelTable" | "Do" | "ParallelDo")
-    && let Some(rewritten) = crate::evaluator::rename_compound_iterators(args)
+    && let Some((rewritten, renamed)) =
+      crate::evaluator::rename_compound_iterators(args)
   {
-    return evaluate_function_call_ast(name, &rewritten);
+    return crate::evaluator::evaluate_with_compound_iterators(
+      &renamed,
+      || evaluate_function_call_ast(name, &rewritten),
+    );
   }
 
   // Several statistics functions operate on an association's values: replace

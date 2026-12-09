@@ -18849,7 +18849,7 @@ fn substitute_calls(expr: &Expr, pairs: &[(Expr, Expr)]) -> Expr {
         func: Box::new(sub(func)),
         args: args.iter().map(sub).collect(),
       },
-      _ => e.clone(),
+      _ => crate::syntax::map_children(e, &sub),
     }
   }
   walk(expr, &heads, &table)
@@ -18967,7 +18967,10 @@ fn substitute_expr_with(
       func: Box::new(sub(func)),
       args: args.iter().map(sub).collect(),
     },
-    _ => expr.clone(),
+    // Every other compound node (`data[[i[1]]]`, `a :> b`, `f /@ x`, …)
+    // is walked as well, so a compound iterator variable is renamed
+    // wherever it occurs.
+    _ => crate::syntax::map_children(expr, &sub),
   }
 }
 
