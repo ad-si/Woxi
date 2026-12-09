@@ -1435,7 +1435,17 @@ fn evaluate_function_call_ast_inner(
   }
 
   // Big numeric arrays (simulation grids) are combined elementwise in one
-  // pass instead of threading the Listable head over every element.
+  // pass instead of threading the Listable head over every element. The
+  // numbers outside the lists are combined first, as threading does.
+  let folded_scalars = if name == "Plus"
+    && args.len() >= 3
+    && args.iter().any(|a| matches!(a, Expr::List(_)))
+  {
+    crate::evaluator::listable::fold_scalar_numbers(name, args)?
+  } else {
+    None
+  };
+  let args = folded_scalars.as_deref().unwrap_or(args);
   if let Some(op) = match name {
     "Plus" => Some((|a, b| a + b) as fn(f64, f64) -> f64),
     "Times" if args.len() == 2 => Some((|a, b| a * b) as fn(f64, f64) -> f64),

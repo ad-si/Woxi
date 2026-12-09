@@ -18300,3 +18300,65 @@ mod bracketed_chain_operand {
     }
   }
 }
+
+mod power_of_sum_against_symbol_order {
+  use super::*;
+
+  #[test]
+  fn fractional_and_negative_exponents_order_by_the_base() {
+    for (code, expected) in [
+      ("y - Sqrt[x - y]", "-Sqrt[x - y] + y"),
+      ("y + Sqrt[x - y]", "Sqrt[x - y] + y"),
+      ("y - (x - y)^(3/2)", "-(x - y)^(3/2) + y"),
+      ("y - 1/(x - y)", "-(x - y)^(-1) + y"),
+      ("y + Sqrt[x - 2 y]", "Sqrt[x - 2*y] + y"),
+      ("y + Sqrt[x + y]", "y + Sqrt[x + y]"),
+      ("y + Sqrt[x - y + z]", "y + Sqrt[x - y + z]"),
+      ("b - Sqrt[a + b]", "b - Sqrt[a + b]"),
+      ("z + Sqrt[1 - z^2]", "z + Sqrt[1 - z^2]"),
+      ("x + 1/(1 + x)", "x + (1 + x)^(-1)"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+mod listable_scalar_numbers_fold_first {
+  use super::*;
+
+  #[test]
+  fn numbers_outside_the_lists_combine_before_threading() {
+    for (code, expected) in [
+      (
+        "Plus[-3.4, {6, -1}, 159/49]",
+        "{5.844897959183673, -1.1551020408163266}",
+      ),
+      (
+        "Plus[{6, -1}, -3.4, 159/49, {1/3, 2.1}]",
+        "{6.178231292517006, 0.9448979591836735}",
+      ),
+      ("Plus[{0.1}, 0.2, 0.3]", "{0.6}"),
+      ("Plus[{{0.1}}, 0.2, 0.3]", "{{0.6}}"),
+      ("Plus[0.1, {0.2}, 0.3]", "{0.6000000000000001}"),
+      ("Times[0.1, {3.}, 0.7]", "{0.20999999999999996}"),
+      ("Plus[1, {a}, 2, b]", "{3 + a + b}"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn unequal_lengths_report_the_folded_numbers() {
+    clear_state();
+    let result = interpret_with_stdout("Plus[{1, 2}, {3}, 1, 2]").unwrap();
+    assert_eq!(result.result, "3 + {3} + {1, 2}");
+    assert!(
+      result.warnings.iter().any(|w| w.contains(
+        "Thread::tdlen: Objects of unequal length in 3 + {1, 2} + {3} \
+         cannot be combined."
+      )),
+      "{:?}",
+      result.warnings
+    );
+  }
+}

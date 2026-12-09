@@ -4473,9 +4473,14 @@ fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
         }
       }
       // A power of a sum against a symbol or a sum: `Order` decides it, by
-      // the power's base (`-1 + (1 - x)^2 + x`).
+      // the power's base (`-1 + (1 - x)^2 + x`), for a fractional or
+      // negative exponent too (`-Sqrt[x - y] + y` but `y + Sqrt[x + y]`,
+      // `-(x - y)^(-1) + y`).
       let power_of_sum = |base: &Expr, exp: &Expr| {
-        is_sum(base) && matches!(exp, Expr::Integer(k) if *k >= 2)
+        is_sum(base)
+          && (matches!(exp, Expr::Integer(k) if *k != 1)
+            || matches!(exp, Expr::FunctionCall { name, .. }
+              if name == "Rational"))
       };
       let plain = |base: &Expr, exp: &Expr| {
         matches!(exp, Expr::Integer(1))
@@ -18026,6 +18031,12 @@ fn thread_listable_over_lists<F>(
 where
   F: Fn(&[Expr]) -> Result<Expr, InterpreterError>,
 {
+  let folded = if args.iter().any(|a| matches!(a, Expr::List(_))) {
+    crate::evaluator::listable::fold_scalar_numbers(head, args)?
+  } else {
+    None
+  };
+  let args = folded.as_deref().unwrap_or(args);
   let mut lengths = args.iter().filter_map(|a| match a {
     Expr::List(items) => Some(items.len()),
     _ => None,
