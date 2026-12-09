@@ -3842,6 +3842,11 @@ fn try_complex_inverse_trig(
     if let Some(re) = real {
       return Some(build_complex_float_result(re, 0.0));
     }
+    // On [-1, 1] ArcCosh is purely imaginary; the general formula's
+    // `Log[Abs[…]]` leaves a platform-dependent `-1.1*^-16` real part.
+    if name == "ArcCosh" && x.abs() <= 1.0 {
+      return Some(build_complex_float_result(0.0, arccosh_unit_angle(x)));
+    }
   }
   let (rr, ri) = match name {
     // ArcSin[z] = -I Log[I z + Sqrt[1 - z^2]]
@@ -3890,6 +3895,16 @@ fn try_complex_inverse_trig(
     return Some(Ok(id_expr("Indeterminate")));
   }
   Some(build_complex_float_result(rr, ri))
+}
+
+/// `ArcCosh[x] = I ArcCos[x]` for a machine real `x` in `[-1, 1]`: the
+/// angle, taken the way the complex formula `Log[x + Sqrt[x + 1] Sqrt[x -
+/// 1]]` takes it (as the argument of `x + I Sqrt[1 - x^2]`), so
+/// `ArcCosh[0.5]`, `ArcCosh[Complex[0.5, 0.]]` and `ArcSech[2.]` agree with
+/// wolframscript to the last digit. (The platform's `acos` is off by an ULP
+/// at `0.5` on some platforms.)
+fn arccosh_unit_angle(x: f64) -> f64 {
+  ((1.0 + x).sqrt() * (1.0 - x).sqrt()).atan2(x)
 }
 
 /// Fold an inverse trig function applied to its own forward function at an
@@ -5369,13 +5384,7 @@ pub fn arccosh_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if x >= 1.0 {
         return Ok(Expr::Real(cr::acosh(x)));
       } else if x >= -1.0 {
-        // ArcCosh[x] = I*ArcCos[x] for real x in [-1, 1], with the angle
-        // taken the way the complex formula `Log[x + Sqrt[x + 1] Sqrt[x -
-        // 1]]` takes it (as the argument of `x + I Sqrt[1 - x^2]`), so
-        // `ArcCosh[0.5]` and `ArcCosh[Complex[0.5, 0.]]` (and `ArcSech[2.]`)
-        // agree with wolframscript to the last digit.
-        let angle = ((1.0 + x).sqrt() * (1.0 - x).sqrt()).atan2(x);
-        return build_complex_float_result(0.0, angle);
+        return build_complex_float_result(0.0, arccosh_unit_angle(x));
       }
       // x < -1: ArcCosh[x] = ArcCosh[|x|] + I*Pi. (x.acos() would be NaN.)
       return build_complex_float_result(cr::acosh(-x), std::f64::consts::PI);
