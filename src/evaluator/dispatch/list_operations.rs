@@ -3077,6 +3077,16 @@ pub fn dispatch_list_operations(
           }
         }
       }
+      // So does a bare `Infinity`, the one non-real count Wolfram reads as
+      // `{Infinity}` (`::iterb`) rather than as a nonlist iterator.
+      for it in &mut evaluated {
+        if !matches!(it, Expr::List(_))
+          && crate::functions::math_ast::try_eval_to_f64_with_infinity(it)
+            == Some(f64::INFINITY)
+        {
+          *it = Expr::List(vec![it.clone()].into());
+        }
+      }
       let iters = list_helpers_ast::table_counted_iterators(evaluated.clone());
       // An iterator with non-numeric bounds leaves the whole call unevaluated
       // (matching wolframscript's ::iterb / ::nliter) rather than erroring.
@@ -6165,13 +6175,17 @@ pub fn dispatch_list_operations(
         _ => return Some(Ok(is_array)),
       };
       if args.len() >= 2 {
-        // ArrayQ[expr, n] - depth must equal n
-        if let Some(n) = expr_to_i128(&args[1]) {
-          if depth != n as usize {
-            return Some(Ok(bool_expr(false)));
-          }
-        } else {
-          return Some(Ok(is_array));
+        // ArrayQ[expr, patt] - the depth must match patt (`2`, `_`,
+        // `1 | 2`); a symbol or a Real matches no depth.
+        let matches_depth = matches!(
+          crate::evaluator::evaluate_function_call_ast(
+            "MatchQ",
+            &[Expr::Integer(depth as i128), args[1].clone()],
+          ),
+          Ok(Expr::Identifier(ref t)) if t == "True"
+        );
+        if !matches_depth {
+          return Some(Ok(bool_expr(false)));
         }
       }
       if args.len() == 3 {
@@ -6884,11 +6898,31 @@ pub fn dispatch_list_operations(
     "TensorExpand" if args.len() == 1 => {
       return Some(list_helpers_ast::tensor_expand_ast(&args[0]));
     }
+    "Inner"
+      if (3..=5).contains(&args.len())
+        && let Some(held) = list_helpers_ast::inner_atomic_tensor(args) =>
+    {
+      return Some(Ok(held));
+    }
     "Inner" if args.len() == 3 => {
       let plus = id_expr("Plus");
-      return Some(list_helpers_ast::inner_ast(
-        &args[0], &args[1], &args[2], &plus,
-      ));
+      // Left unevaluated, the call keeps the form it was written in.
+      return Some(
+        list_helpers_ast::inner_ast(&args[0], &args[1], &args[2], &plus).map(
+          |result| match result {
+            Expr::FunctionCall {
+              ref name,
+              args: ref held,
+            } if name == "Inner"
+              && held.len() == 4
+              && matches!(&held[3], Expr::Identifier(p) if p == "Plus") =>
+            {
+              crate::helpers::unevaluated("Inner", args)
+            }
+            other => other,
+          },
+        ),
+      );
     }
     "Inner" if args.len() == 4 => {
       return Some(list_helpers_ast::inner_ast(
@@ -11662,6 +11696,17 @@ fn array_rules_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(Expr::List(rules.into()));
     }
     // Normalization failed — fall through to the default-value handling.
+  }
+
+  // Only a full (rectangular) array has rules; an atom is none.
+  let rectangular = matches!(&args[0], Expr::List(_))
+    && matches!(
+      list_helpers_ast::array_q_ast(&args[0]),
+      Ok(Expr::Identifier(ref t)) if t == "True"
+    );
+  if !rectangular {
+    crate::emit_message("ArrayRules::rect: Nonrectangular array encountered.");
+    return Ok(unevaluated("ArrayRules", args));
   }
 
   let mut rules: Vec<Expr> = Vec::new();

@@ -1124,6 +1124,13 @@ no evaluated mark yet.
 
 ## Numeric precision and floating point
 
+### How many `General::ovfl` messages one overflow prints
+
+`DivisorSigma[10^30, 2]` is `Indeterminate` in both, but wolframscript
+prints `General::ovfl` once where Woxi prints it twice (once per overflowing
+power), and `DivisorSigma[-10^30, 6]` prints two `General::unfl` messages
+in wolframscript, three plus `General::stop` in Woxi.
+
 ### High-precision logarithms and powers are quadratic in the precision
 
 ```sh
@@ -2405,6 +2412,20 @@ a positive lower bound — `RandomReal[{$MinNumber, x}]` in Demonstration
 
 
 ## Algebra and calculus
+
+### Algebraic-number functions of a number with a coefficient past 2^63
+
+The minimal polynomial behind `AlgebraicNumberDenominator`,
+`AlgebraicNumberNorm`, `NumberFieldSignature` and the rest is computed over
+`i128`, so an algebraic number whose minimal polynomial has a coefficient
+past that range is reported as not explicit:
+
+```sh
+wolframscript -code 'AlgebraicNumberDenominator[Sqrt[3]/2^70]'
+# 1180591620717411303424
+woxi eval 'AlgebraicNumberDenominator[Sqrt[3]/2^70]'
+# AlgebraicNumberDenominator::nalg: Sqrt[3]/1180591620717411303424 is not an explicit algebraic number.
+```
 
 ### `CoefficientList` of a pole next to a root of the variable
 
@@ -4015,6 +4036,14 @@ first root in the domain:
 
 ## Special functions
 
+### Singular values left unevaluated
+
+Woxi leaves a few values unevaluated that wolframscript reduces:
+`LegendreQ[3/2, 1, -1]` is `0`, `EllipticPi[1, x, m]` is a `Piecewise` in
+`EllipticF`, `EllipticE` and `Tan[x]`, and `InverseJacobiCD[-1, m]` and
+`InverseJacobiDC[-1, m]` are `Piecewise[{{2 EllipticK[1/m]/Sqrt[m],
+Im[m] == 0 && Re[m] > 1}}, 2 EllipticK[m]]`.
+
 ### `ContinuousWaveletTransform` coefficient values
 
 ```sh
@@ -4396,6 +4425,22 @@ a `UniformDistribution[{0, 2}]` component gives the PDF piece
 
 ## Linear algebra
 
+### Machine-real `ReflectionMatrix` last digits
+
+`ReflectionMatrix[{1., 2}]` is `{{0.6000000000000001, -0.7999999999999998},
+{-0.7999999999999998, -0.5999999999999996}}` in wolframscript, which
+normalizes the direction another way; Woxi evaluates the exact formula
+`1 - 2 v_i Conjugate[v_j]/Norm[v]^2` in machine arithmetic and gets
+`{{0.6, -0.8}, {-0.8, -0.6000000000000001}}`. Exact and symbolic directions
+agree.
+
+### `DistanceMatrix` of symbols with the default distance
+
+`DistanceMatrix[{a, b}]` is `{{0, 1}, {1, 0}}` in wolframscript (symbols
+compared as nominal data), and with `DistanceFunction -> EuclideanDistance`
+the entries are the unevaluated `Abs[EuclideanDistance[a, b]]`. Woxi gives
+`Abs[a - b]` in both.
+
 ### `NonlinearModelFit` with as many parameters as data points
 
 ```wolfram
@@ -4619,6 +4664,20 @@ three-argument form's `LinearSolve::npdef` (which Woxi uses for both):
 `LinearSolve::posdef: -- Message text not found -- ({{1., 2.}, {2., 1.}})`.
 
 ## Expression structure and evaluation
+
+### `Table` with an inner `Infinity` count
+
+An inner bare count is only read once the outer iterator runs, so
+wolframscript reports `Table::iterb` per outer value (three times, then
+`General::stop`) and returns the inner count as `{Infinity}`. Woxi checks
+every iterator up front and reports it twice, keeping `Infinity` as written:
+
+```sh
+wolframscript -code 'Table[i, {i, 2}, Infinity]'
+# Table[i, {i, 2}, {Infinity}]
+woxi eval 'Table[i, {i, 2}, Infinity]'
+# Table[i, {i, 2}, Infinity]
+```
 
 ### `BooleanConvert[…, "ESOP"]` and non-Boolean variables
 
@@ -5149,6 +5208,11 @@ can never work.
 
 ## Lists, associations and structured objects
 
+### `AssociationThread` of a key with no values
+
+`AssociationThread[x, {}]` is `<|x -> List|>` in wolframscript, though
+`Thread[x -> {}]` is `{}`; Woxi gives `<||>`.
+
 ### `Permutations::toobig` triggers at a fixed size
 
 WL refuses a `Permutations` result with `::toobig` when it would not fit in
@@ -5389,6 +5453,21 @@ recursion is a defect.
 
 
 ## Patterns, strings and parsing
+
+### `DictionaryLookup` in other languages
+
+wolframscript ships dictionaries for other languages
+(`DictionaryLookup[{"French", "chat"}]` is `{"chat"}`); Woxi has only the
+English word list and reports `DictionaryLookup::nodict` for any other
+language.
+
+### An empty list of string patterns
+
+With `{}` as the pattern, `StringCount["abc", {}]` is `{}` (not `0`),
+`StringSplit["a b", {}]` is the string `"a b"` itself (not `{"a b"}`), and
+`StringPosition["abc", {}]` reports `StringPosition::argctu` and stays
+unevaluated (Woxi gives `{}`). Woxi treats `{}` as alternatives that match
+nothing everywhere.
 
 ### A whole pattern that is optional gives no `Optional::optloose`
 
@@ -6092,6 +6171,14 @@ instruction number has no counterpart in Woxi.
 
 ## Graphics and plotting
 
+### A plot variable that is a number
+
+`LogPlot`, `LogLinearPlot`, `LogLogPlot` and `PolarPlot` with a number as
+the variable (`LogPlot[f, {1, 2, 3}]`) print wolframscript's internal
+`StringForm::sfr` and ``Internal`LocalizedBlock::novar`` messages before
+returning `$Failed`; Woxi returns `$Failed` silently, as `Plot` and
+`ParametricPlot` do in both.
+
 ### `Attributes[GraphicsComplex]` (unverified)
 
 Woxi gives `GraphicsComplex` `NHoldRest`, so `N` leaves the primitives'
@@ -6102,6 +6189,20 @@ against wolframscript.
 Woxi renders its own SVG; `wolframscript` prints `-Graphics-` and exports
 cairo-rendered SVG, so pixel or markup equality is never the goal. What follows
 is where the *drawn* result differs.
+
+### Plot ranges whose variable is no symbol
+
+Where a range of a plot has a number in place of its variable
+(`SphericalPlot3D[1, 5, 6]`, `Plot3D[x, {1, 0, 1}, {y, 0, 1}]`,
+`VectorPlot[{x, y}, {1, 0, 1}, {y, 0, 1}]`, `PolarPlot[f, {1, 2, 3}]`),
+wolframscript fails inside its own code: `StringForm::sfr`, then
+the message `` Internal`LocalizedBlock::novar ``, and for `SphericalPlot3D`
+a run of `Show::gcomb` messages around `$Failed` and symbols of the
+internal context `` Graphics`SphericalPlot3DDump` ``. Woxi reports
+`head::pllim` (`SphericalPlot3D`) or a hard error and leaves the call
+unevaluated. `RegionPlot3D` with a fourth argument that is no range
+returns the internal `` System`SampledPlotsDump`iRegionPlot3D[…] ``;
+Woxi gives a hard error.
 
 ### Products inside picture-label scripts keep an explicit `*`
 
@@ -12663,3 +12764,89 @@ were left open:
   smaller root as `c/(a + Sqrt[d])` in WL and `a - Sqrt[d]` in Woxi.
 - **`Beta[1, 2^64, 1/2]`** runs out of memory in WL; Woxi returns
   `18446744073709551615!/Pochhammer[1/2, 18446744073709551616]`.
+
+## `DistributionFitTest` without a distribution
+
+`DistributionFitTest[data]` and `DistributionFitTest[data, {}]` test the
+sample against a distribution wolframscript fits itself
+(`DistributionFitTest[{1, 2, 3}]` is `0.9706946929654607`); Woxi checks the
+data and leaves the call unevaluated. The named tests
+(`KuiperTest[data]`, …) have the same one-argument form.
+
+## `DateDifference` with decades in a unit list
+
+On its own, `"Decade"`, `"Century"` or `"Millennium"` is the `"Year"`
+difference scaled, and Woxi matches it. In a unit list wolframscript counts
+odd whole steps: from `{2000, 1, 1}` to `{2026, 5, 1}`, `{"Decade", "Year"}`
+gives `{20, 6.328767123287672}`. Woxi leaves such a list unevaluated.
+
+## Log-scaled plots over ranges reaching zero or below
+
+`LogLinearPlot` and `LogLogPlot` over `{x, xmin, xmax}` with `xmin <= 0`
+start at the first positive point of wolframscript's adaptive sampling:
+`1/1024` of the range for `{x, 0, 1}`, but `0.001953125` for `{x, -1, 1}` and
+`0.2109375` for `{x, -100, 1}`. Woxi starts at `xmax/1024`. A range with
+`xmax <= 0` is reported by wolframscript with `plln` messages that name its
+internal plot variable; Woxi stops with an evaluation error.
+
+## Width of a tall plot narrowed to 432 points
+
+A plot of automatic size whose `AspectRatio` makes it taller than 1.2 times
+its width is drawn 432 points tall in both, narrowed to keep the plotting
+area's shape. wolframscript's margins grow as the plot narrows, so Woxi's
+width falls short by a few points: `Plot[Sin[x], {x, 0, 2 Pi},
+AspectRatio -> 2]` is 233 wide (wolframscript 236),
+`ComplexListPlot[{{1 + I, 2 + 2 I}, {1 - I, 2 - 2 I}}]` 112 (122) and
+`BarChart[{1, 3, 2}, AspectRatio -> 2]` 237 (229). Field plots (`ContourPlot`,
+`DensityPlot`, …) and `Histogram` match to within a point.
+
+## Kelvin functions at 0 for a complex order
+
+`KelvinBer`, `KelvinBei`, `KelvinKer` and `KelvinKei` at 0 evaluate for a
+real order (`KelvinKer[2, 0]` is `1/2`, `KelvinKei[0, 0]` is `-Pi/4`), but
+stay unevaluated for a complex one, where wolframscript gives
+`KelvinKer[I, 0]` as `Infinity` and `KelvinBer[-1 + I, 0]` as
+`ComplexInfinity` (and keeps `KelvinBer[I, 0]`). An arbitrary-precision 0
+(`KelvinKei[0, 0``20]`) also stays unevaluated.
+
+## BooleanMinimize with a list as the condition
+
+wolframscript threads `BooleanMinimize[x, {y}]` into `{x}`; Woxi keeps it
+unevaluated.
+
+## NDSolveValue with a value of the solution as the target
+
+`NDSolveValue[{y'[x] == y[x], y[0] == 1}, y[1], {x, 0, 1}]` gives
+`2.718281828459045` in wolframscript; Woxi keeps it unevaluated. Targets `y`
+and `y[x]` work.
+
+## Special functions at astronomically large machine parameters
+
+Where an order, index or parameter is far past 2^53, wolframscript often
+escalates to arbitrary precision (`Gamma[200., 2]` is a 15-digit bignum
+`3.943…*^372`, `MittagLefflerE[1, 800.]` is `2.726…*^347`,
+`Hyperfactorial[200.]` is `1.14…*^41908`), emits `General::munfl` and
+`General::unfl` and returns `0.` (`StruveH[1.*^300, 2.]`,
+`WhittakerW[1, 1.*^300, 1]`), or never returns at all
+(`Gamma[1.*^300, 1.*^300]`, `WhittakerW[1.*^300, 1, 1]`,
+`Fit[{1, 2, 3}, {}, f]`). Woxi gives
+`Overflow[]` with `General::ovfl` where the value is beyond `$MaxNumber`
+(as wolframscript does), but otherwise either keeps these calls
+unevaluated (`Gamma[a, z]` for `|a| > 10^7`, `StruveH`/`StruveL` and
+`LegendreQ` for an order past `10^7`, `WhittakerW` for parameters past
+`10^7`, `RiemannSiegelZ` past `10^8`, `MittagLefflerE` past `10^15`,
+`MathieuC`/`MathieuS` with a characteristic value or q past `10^12`) or
+returns `Infinity` for a machine overflow where wolframscript returns a
+bignum (`Gamma[200., 2]` stays unevaluated, `Hyperfactorial[200.]` and
+`MittagLefflerE[1, 800.]` are `Infinity`).
+
+## Machine Bessel zeros of a large index
+
+`BesselJZero[1, 1.*^6]` is `3.141593438987833*^6` and
+`BesselJZero[0, 20000.]` `62831.067675405284` in wolframscript, a few
+ulps from the true zeros (`N[BesselJZero[1, 10^6], 25]` is
+`3.1415934389878372697…*^6`); Woxi's McMahon expansion gives the
+correctly rounded `3.141593438987837*^6` and `62831.06767562193`.
+`DirichletBeta[39.]` and `DirichletBeta[41.]` likewise are
+`1.0000000000000155` and `0.9999999999999887` in wolframscript, where
+Woxi gives `1.`.

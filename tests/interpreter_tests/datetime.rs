@@ -4783,3 +4783,113 @@ mod far_dates {
     );
   }
 }
+
+// DateDifference with lists of units, calendar steps in both directions and
+// exact sub-week fractions, as wolframscript computes them.
+mod date_difference_unit_lists {
+  use super::*;
+
+  const D1: &str = "{2026, 1, 15}";
+  const D2: &str = "{2027, 3, 1, 6}";
+
+  fn diff(a: &str, b: &str, units: &str) -> String {
+    interpret(&format!("DateDifference[{a}, {b}, {units}]")).unwrap()
+  }
+
+  #[test]
+  fn exact_dates_give_exact_days() {
+    assert_eq!(
+      interpret(&format!("DateDifference[{D1}, {D2}]")).unwrap(),
+      "Quantity[1641/4, Days]"
+    );
+    assert_eq!(
+      interpret(&format!("DateDifference[{D2}, {D1}]")).unwrap(),
+      "Quantity[-1641/4, Days]"
+    );
+    assert_eq!(diff(D1, D2, "{}"), "Quantity[1641/4, Days]");
+    assert_eq!(
+      diff("{2026, 1, 1}", "{2026, 1, 1, 1, 1, 1}", "\"Minute\""),
+      "Quantity[3661/60, Minutes]"
+    );
+    // Weeks and inexact dates are machine numbers.
+    assert_eq!(
+      diff(D1, D2, "{\"Week\"}"),
+      "Quantity[58.607142857142854, Weeks]"
+    );
+    assert_eq!(
+      diff("{2026, 1, 1.5}", "{2026, 1, 15}", "{\"Day\"}"),
+      "Quantity[13.5, Days]"
+    );
+  }
+
+  #[test]
+  fn calendar_fractions() {
+    // The remainder over the length of the step that begins where the
+    // whole steps end.
+    assert_eq!(
+      diff(D1, D2, "\"Month\""),
+      "Quantity[13.508928571428571, Months]"
+    );
+    assert_eq!(
+      diff(D2, D1, "\"Month\""),
+      "Quantity[-13.616071428571429, Months]"
+    );
+    assert_eq!(
+      diff("{2026, 1, 31}", "{2026, 3, 1}", "\"Month\""),
+      "Quantity[1.032258064516129, Months]"
+    );
+    assert_eq!(
+      diff("{2020, 1, 1}", "{2020, 3, 5}", "\"Quarter\""),
+      "Quantity[0.7032967032967034, QuarterYears]"
+    );
+    assert_eq!(
+      diff("{2000, 1, 1}", "{2026, 5, 1}", "\"Decade\""),
+      "Quantity[2.6328767123287675, Decades]"
+    );
+  }
+
+  #[test]
+  fn mixed_units() {
+    assert_eq!(
+      diff(D1, D2, "{\"Year\", \"Month\", \"Day\"}"),
+      "Quantity[MixedMagnitude[{1, 1, 57/4}], MixedUnit[{Years, Months, \
+       Days}]]"
+    );
+    assert_eq!(
+      diff(D2, D1, "{\"Month\", \"Day\"}"),
+      "Quantity[MixedMagnitude[{-13, -69/4}], MixedUnit[{Months, Days}]]"
+    );
+    // Units are taken largest first; a week makes the rest inexact.
+    assert_eq!(
+      diff(D1, D2, "{\"Day\", \"Week\"}"),
+      "Quantity[MixedMagnitude[{58, 4.25}], MixedUnit[{Weeks, Days}]]"
+    );
+    assert_eq!(
+      diff("{2026, 1, 31}", "{2026, 3, 1}", "{\"Month\", \"Day\"}"),
+      "Quantity[MixedMagnitude[{1, 1}], MixedUnit[{Months, Days}]]"
+    );
+    assert_eq!(
+      diff("{2026, 3, 31}", "{2026, 1, 31}", "{\"Month\", \"Day\"}"),
+      "Quantity[MixedMagnitude[{-2, 0}], MixedUnit[{Months, Days}]]"
+    );
+  }
+
+  #[test]
+  fn unknown_unit() {
+    let r = woxi::interpret_with_stdout(
+      "DateDifference[{2000, 1, 1}, {2026, 5, 1}, \"Fortnight\"]",
+    )
+    .unwrap();
+    assert_eq!(
+      r.result,
+      "DateDifference[{2000, 1, 1}, {2026, 5, 1}, Fortnight]"
+    );
+    assert_eq!(
+      r.warnings,
+      vec![
+        "DateDifference::inc: Fortnight is not a recognized calendar \
+         increment specification for DateDifference."
+      ]
+    );
+  }
+}

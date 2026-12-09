@@ -692,37 +692,32 @@ pub fn dispatch_predicate_functions(
         ),
       );
     }
+    // Even perfect numbers are 2^(p-1) (2^p - 1) with 2^p - 1 prime
+    // (Euclid–Euler); no odd one is known, and anything but a positive
+    // integer is not perfect.
     "PerfectNumberQ" if args.len() == 1 => {
-      if let Expr::Integer(n) = &args[0] {
-        if *n <= 0 {
-          return Some(Ok(bool_expr(false)));
-        }
-        let n_val = *n;
-        // Sum of proper divisors
-        let mut sum: i128 = 1;
-        let mut i: i128 = 2;
-        while i * i <= n_val {
-          if n_val % i == 0 {
-            sum += i;
-            if i != n_val / i {
-              sum += n_val / i;
-            }
-          }
-          i += 1;
-        }
-        if n_val == 1 {
-          sum = 0;
-        }
-        return Some(Ok(bool_expr(sum == n_val)));
+      use num_bigint::BigInt;
+      let n = match &args[0] {
+        Expr::Integer(n) => BigInt::from(*n),
+        Expr::BigInteger(n) => n.clone(),
+        _ => return Some(Ok(bool_expr(false))),
+      };
+      if n <= BigInt::from(0) {
+        return Some(Ok(bool_expr(false)));
       }
-      // wolframscript reports any non-(positive-integer) argument as not a
-      // perfect number: PerfectNumberQ of a Real, rational, constant, or
-      // symbol is False. A BigInteger is left unevaluated so a genuine large
-      // perfect number is never misreported.
-      if matches!(&args[0], Expr::BigInteger(_)) {
-        return Some(Ok(unevaluated("PerfectNumberQ", args)));
+      let Some(k) = n.trailing_zeros().filter(|k| *k > 0) else {
+        return Some(Ok(bool_expr(false)));
+      };
+      let odd = &n >> k;
+      let mersenne = (BigInt::from(1) << (k + 1)) - 1;
+      if odd != mersenne {
+        return Some(Ok(bool_expr(false)));
       }
-      return Some(Ok(bool_expr(false)));
+      let prime = crate::evaluator::evaluate_function_call_ast(
+        "PrimeQ",
+        &[crate::functions::math_ast::bigint_to_expr(odd)],
+      );
+      return Some(prime);
     }
     "ListQ" if args.len() == 1 => {
       return Some(crate::functions::predicate_ast::list_q_ast(args));

@@ -353,17 +353,28 @@ pub(crate) fn reserve_memory(bytes: u128) -> Result<(), InterpreterError> {
     return Err(raise_limit_abort());
   }
   if bytes > physical_memory() {
-    crate::emit_message(
-      "General::nomem: The current computation was aborted because there \
-       was insufficient memory available to complete the computation.",
-    );
-    crate::emit_message(
-      "Throw::sysexc: Uncaught SystemException returned to top level. Can \
-       be caught with Catch[..., _SystemException].",
-    );
+    report_out_of_memory();
     return Err(crate::start_termination(OUT_OF_MEMORY));
   }
   Ok(())
+}
+
+/// wolframscript's message for a computation aborted for want of memory.
+/// The `SystemException` it throws is reported when it reaches the top
+/// level ([`report_uncaught_system_exception`]), outside any `Quiet`.
+pub(crate) fn report_out_of_memory() {
+  crate::emit_message(
+    "General::nomem: The current computation was aborted because there \
+     was insufficient memory available to complete the computation.",
+  );
+}
+
+/// The message of a `SystemException` that reached the top level.
+pub(crate) fn report_uncaught_system_exception() {
+  crate::emit_message(
+    "Throw::sysexc: Uncaught SystemException returned to top level. Can \
+     be caught with Catch[..., _SystemException].",
+  );
 }
 
 /// The termination tag of a failed [`reserve_memory`]; the top level

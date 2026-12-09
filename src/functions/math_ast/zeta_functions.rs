@@ -2617,8 +2617,10 @@ pub fn riemann_siegel_z_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Only evaluate for real numeric (Real) input; keep exact/symbolic
   // arguments unevaluated to mirror wolframscript.
+  // The Euler–Maclaurin sum takes O(t) terms: past 10^8 it stays
+  // unevaluated rather than run for hours.
   if let Some(t) = match &args[0] {
-    Expr::Real(f) => Some(*f),
+    Expr::Real(f) if f.abs() <= 1.0e8 => Some(*f),
     _ => None,
   } {
     return Ok(Expr::Real(riemann_siegel_z_numeric(t)));
@@ -2932,9 +2934,18 @@ pub fn dirichlet_beta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if *f == 1.0 {
       return Ok(Expr::Real(std::f64::consts::FRAC_PI_4));
     }
-    let beta = 4.0_f64.powf(-f)
-      * (hurwitz_zeta_numeric(*f, 0.25) - hurwitz_zeta_numeric(*f, 0.75));
-    return Ok(num_to_expr(beta));
+    // For large s the series 1 - 3^-s + 5^-s - … has converged after a few
+    // terms, where 4^-s ζ(s, 1/4) would underflow against an overflow.
+    let beta = if *f > 40.0 {
+      (1..8).rev().fold(0.0, |acc, k| {
+        let term = (2.0 * k as f64 - 1.0).powf(-f);
+        if k % 2 == 1 { acc + term } else { acc - term }
+      })
+    } else {
+      4.0_f64.powf(-f)
+        * (hurwitz_zeta_numeric(*f, 0.25) - hurwitz_zeta_numeric(*f, 0.75))
+    };
+    return Ok(Expr::Real(beta));
   }
 
   // Exact integer argument.

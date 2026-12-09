@@ -3646,14 +3646,14 @@ pub fn dispatch_io_functions(
     }
     // StringToStream["text"] — create an input stream from a string
     "StringToStream" if args.len() == 1 => {
-      let text = match &args[0] {
-        Expr::String(s) => s.clone(),
-        other => {
-          return Some(Err(InterpreterError::EvaluationError(format!(
-            "StringToStream: argument must be a string, got {}",
-            expr_to_string(other)
-          ))));
-        }
+      let text = if let Expr::String(s) = &args[0] {
+        s.clone()
+      } else {
+        crate::emit_message(&format!(
+          "StringToStream::string: String expected at position 1 in {}.",
+          expr_to_string(&unevaluated(name, args))
+        ));
+        return Some(Ok(fail_expr()));
       };
       let id = register_stream("String".to_string(), StreamKind::Text(text));
       // Use Symbol `String` (not the string literal "String") so the

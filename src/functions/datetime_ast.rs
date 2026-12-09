@@ -2242,50 +2242,6 @@ fn add_months_clamped(y: i64, m: i64, d: i64, k: i64) -> (i64, i64, i64) {
   (new_y, new_m, new_d)
 }
 
-/// Calendar-based difference in whole steps plus a fractional part, matching
-/// Wolfram's `DateDifference[d1, d2, "Month" | "Year"]`. Each step is
-/// `step_months` months (1 for "Month", 12 for "Year"). The result is
-///   k + (days(d2) - days(start)) / (days(next) - days(start))
-/// where `k` is the largest number of whole steps with `d1 + k*step <= d2`,
-/// `start = d1 + k*step`, and `next = d1 + (k+1)*step`; i.e. the fractional
-/// part divides the leftover days by the actual length of the partial
-/// month/year. Negative when `d2` precedes `d1`.
-fn calendar_step_difference(
-  y1: i64,
-  m1: i64,
-  d1: i64,
-  y2: i64,
-  m2: i64,
-  d2: i64,
-  step_months: i64,
-) -> f64 {
-  let days1 = date_to_absolute_days(y1, m1, d1);
-  let days2 = date_to_absolute_days(y2, m2, d2);
-  // Work forward from the earlier date and negate if the order is reversed.
-  if days2 < days1 {
-    return -calendar_step_difference(y2, m2, d2, y1, m1, d1, step_months);
-  }
-  let add_k = |k: i64| -> i64 {
-    let (yy, mm, dd) = add_months_clamped(y1, m1, d1, k * step_months);
-    date_to_absolute_days(yy, mm, dd)
-  };
-  // Initial estimate of the whole-step count, then adjust by ±1.
-  let mut k = ((y2 - y1) * 12 + (m2 - m1)) / step_months;
-  if k < 0 {
-    k = 0;
-  }
-  while add_k(k + 1) <= days2 {
-    k += 1;
-  }
-  while k > 0 && add_k(k) > days2 {
-    k -= 1;
-  }
-  let start = add_k(k);
-  let next = add_k(k + 1);
-  let period = next - start;
-  k as f64 + (days2 - start) as f64 / period as f64
-}
-
 /// DateDifference[date1, date2] — difference in days
 /// DateDifference[date1, date2, "unit"] — difference in given unit
 /// A date argument that Wolfram reports as un-interpretable via a `::date`
@@ -2293,6 +2249,8 @@ fn calendar_step_difference(
 /// Numbers, strings and lists are left to the normal date extractors.
 fn is_uninterpretable_date_spec(e: &Expr) -> bool {
   match e {
+    // A date list names at least its year.
+    Expr::List(items) => items.is_empty(),
     Expr::Identifier(name) => {
       !matches!(name.as_str(), "Today" | "Now" | "Yesterday" | "Tomorrow")
     }
@@ -2327,6 +2285,9 @@ pub fn date_spec_error(
   args: &[Expr],
   date_args: &[Expr],
 ) -> Option<Expr> {
+  // Every argument that is no date is reported, as in wolframscript
+  // (`DateDifference[x, y]` names both).
+  let mut failed = false;
   for a in date_args {
     let ev =
       crate::evaluator::evaluate_expr_to_expr(a).unwrap_or_else(|_| a.clone());
@@ -2336,15 +2297,34 @@ pub fn date_spec_error(
         head,
         crate::syntax::format_expr(&ev, crate::syntax::ExprForm::Output)
       ));
-      return Some(unevaluated(head, args));
+      failed = true;
     }
   }
-  None
+  failed.then(|| unevaluated(head, args))
 }
 
 pub fn date_difference_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() < 2 || args.len() > 3 {
     return Ok(unevaluated("DateDifference", args));
+  }
+  // `DateDifference[date, units]` with a list of unit names (`{}` among
+  // them) measures from today to `date`.
+  if args.len() == 2 {
+    let second = crate::evaluator::evaluate_expr_to_expr(&args[1])?;
+    if let Expr::List(items) = &second
+      && items.iter().all(|u| matches!(u, Expr::String(_)))
+    {
+      if let Some(unevaluated) =
+        date_spec_error("DateDifference", args, &args[..1])
+      {
+        return Ok(unevaluated);
+      }
+      return date_difference_ast(&[
+        Expr::Identifier("Today".to_string()),
+        args[0].clone(),
+        second,
+      ]);
+    }
   }
 
   if let Some(unevaluated) = date_spec_error("DateDifference", args, &args[..2])
@@ -2362,193 +2342,250 @@ pub fn date_difference_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("DateDifference", args));
   };
 
-  let s1 = date_to_absolute_seconds(
-    c1[0] as i64,
-    if c1.len() > 1 { c1[1] as i64 } else { 1 },
-    if c1.len() > 2 { c1[2] as i64 } else { 1 },
-    if c1.len() > 3 { c1[3] as i64 } else { 0 },
-    if c1.len() > 4 { c1[4] as i64 } else { 0 },
-    if c1.len() > 5 { c1[5] } else { 0.0 },
-  );
-  let s2 = date_to_absolute_seconds(
-    c2[0] as i64,
-    if c2.len() > 1 { c2[1] as i64 } else { 1 },
-    if c2.len() > 2 { c2[2] as i64 } else { 1 },
-    if c2.len() > 3 { c2[3] as i64 } else { 0 },
-    if c2.len() > 4 { c2[4] as i64 } else { 0 },
-    if c2.len() > 5 { c2[5] } else { 0.0 },
-  );
-
-  let diff_seconds = s2 - s1;
-  let diff_days = diff_seconds / 86400.0;
-
-  if args.len() == 2 {
-    // Return Quantity[n, "Days"]
-    let n = if diff_days == diff_days.floor() {
-      Expr::Integer(diff_days as i128)
-    } else {
-      Expr::Real(diff_days)
-    };
-    return Ok(call("Quantity", vec![n, str_expr("Days")]));
+  // A date with a machine-real component makes every fraction a machine
+  // real; exact dates give exact sub-week fractions (`1641/4` days).
+  let inexact = contains_machine_real(&date1) || contains_machine_real(&date2);
+  let units = match args.get(2) {
+    None => Expr::List(vec![].into()),
+    Some(u) => crate::evaluator::evaluate_expr_to_expr(u)?,
+  };
+  let unit_names: Vec<&Expr> = match &units {
+    Expr::List(items) => items.iter().collect(),
+    other => vec![other],
+  };
+  if let Some(bad) = unit_names.iter().find(|u| match u {
+    Expr::String(s) => !is_date_difference_unit(s),
+    _ => false,
+  }) {
+    crate::emit_message(&format!(
+      "DateDifference::inc: {} is not a recognized calendar increment \
+       specification for DateDifference.",
+      crate::syntax::format_expr(bad, crate::syntax::ExprForm::Output)
+    ));
+    return Ok(unevaluated("DateDifference", args));
   }
+  Ok(
+    date_difference_in_units(&c1, &c2, &units, inexact)
+      .unwrap_or_else(|| unevaluated_date_difference(&c1, &c2, &units)),
+  )
+}
 
-  // With unit specification
-  let unit_arg = crate::evaluator::evaluate_expr_to_expr(&args[2])?;
-  let unit = match &unit_arg {
-    Expr::String(s) => s.clone(),
-    Expr::Identifier(s) => s.clone(),
-    Expr::List(_) => {
-      // Multi-unit format like {"Week", "Day"}
-      return Ok(date_difference_multi_unit(&c1, &c2, &unit_arg));
-    }
-    _ => {
-      return Ok(unevaluated("DateDifference", args));
-    }
+/// Whether a machine real appears anywhere in `e`.
+fn contains_machine_real(e: &Expr) -> bool {
+  match e {
+    Expr::Real(_) => true,
+    Expr::List(items) => items.iter().any(contains_machine_real),
+    Expr::FunctionCall { args, .. } => args.iter().any(contains_machine_real),
+    _ => false,
+  }
+}
+
+/// A `DateDifference` unit: a number of calendar months (`Year`, `Month`)
+/// or of seconds, its rank (largest first) and its plural name.
+#[derive(Clone, Copy)]
+enum DateDiffStep {
+  Months(i64),
+  Millis(i64),
+}
+
+fn date_difference_unit(name: &str) -> Option<(usize, DateDiffStep, &str)> {
+  Some(match name {
+    "Year" => (0, DateDiffStep::Months(12), "Years"),
+    "Quarter" => (1, DateDiffStep::Months(3), "QuarterYears"),
+    "Month" => (2, DateDiffStep::Months(1), "Months"),
+    "Week" => (3, DateDiffStep::Millis(WEEK_MS), "Weeks"),
+    "Day" => (4, DateDiffStep::Millis(86_400_000), "Days"),
+    "Hour" => (5, DateDiffStep::Millis(3_600_000), "Hours"),
+    "Minute" => (6, DateDiffStep::Millis(60_000), "Minutes"),
+    "Second" => (7, DateDiffStep::Millis(1_000), "Seconds"),
+    "Millisecond" => (8, DateDiffStep::Millis(1), "Milliseconds"),
+    _ => return None,
+  })
+}
+
+const WEEK_MS: i64 = 604_800_000;
+
+/// The units wolframscript measures in years and scales: a decade is the
+/// `"Year"` result times 0.1.
+fn date_difference_year_multiple(name: &str) -> Option<(f64, &str)> {
+  Some(match name {
+    "Decade" => (10.0, "Decades"),
+    "Century" => (100.0, "Centuries"),
+    "Millennium" => (1000.0, "Millennia"),
+    _ => return None,
+  })
+}
+
+/// Whether `name` is a unit `DateDifference` takes.
+fn is_date_difference_unit(name: &str) -> bool {
+  date_difference_unit(name).is_some()
+    || date_difference_year_multiple(name).is_some()
+}
+
+/// `date2 − date1` in `units`: a unit name, a list of them (`{}` is days)
+/// or `None` for a unit it does not know.
+///
+/// As in wolframscript the units are taken largest first. Every unit but
+/// the last takes whole steps from `date1` towards `date2`; calendar steps
+/// are months added to `date1`'s own day, clamped to the month's end. The
+/// last unit takes the rest: a calendar unit as whole steps plus the
+/// remainder over the length of the step that begins where they end, a
+/// fixed one as the remaining time over its length — exact below a week
+/// unless a week or an inexact date came before.
+fn date_difference_in_units(
+  c1: &[f64],
+  c2: &[f64],
+  units: &Expr,
+  inexact: bool,
+) -> Option<Expr> {
+  let names: Vec<String> = match units {
+    Expr::String(s) | Expr::Identifier(s) => vec![s.clone()],
+    Expr::List(items) if items.is_empty() => vec!["Day".to_string()],
+    Expr::List(items) => items
+      .iter()
+      .map(|u| match u {
+        Expr::String(s) | Expr::Identifier(s) => Some(s.clone()),
+        _ => None,
+      })
+      .collect::<Option<_>>()?,
+    _ => return None,
   };
+  if let [name] = names.as_slice()
+    && let Some((years, plural)) = date_difference_year_multiple(name)
+  {
+    let in_years = date_difference_in_units(
+      c1,
+      c2,
+      &Expr::String("Year".to_string()),
+      inexact,
+    )?;
+    let Expr::FunctionCall { args, .. } = &in_years else {
+      return None;
+    };
+    // Scaled by the reciprocal, as wolframscript rounds it.
+    let v =
+      crate::functions::math_ast::try_eval_to_f64(&args[0])? * (1.0 / years);
+    let v = if v == v.floor() && v.abs() < 1e18 {
+      Expr::Integer(v as i128)
+    } else {
+      Expr::Real(v)
+    };
+    return Some(call("Quantity", vec![v, str_expr(plural)]));
+  }
+  let mut steps = names
+    .iter()
+    .map(|n| date_difference_unit(n))
+    .collect::<Option<Vec<_>>>()?;
+  steps.sort_by_key(|(rank, ..)| *rank);
+  let mixed = steps.len() > 1;
 
-  // Calendar-based helpers use whole (y, m, d) components; the leading three
-  // components default to 1 when absent (e.g. a bare {year}).
-  let ymd = |c: &[f64]| -> (i64, i64, i64) {
-    (
+  let part =
+    |c: &[f64], i: usize, default: f64| c.get(i).copied().unwrap_or(default);
+  let (y1, m1, d1) = (
+    c1[0] as i64,
+    part(c1, 1, 1.0) as i64,
+    part(c1, 2, 1.0) as i64,
+  );
+  // A fractional day, hour or minute carries on into the smaller ones
+  // (`{2026, 1, 1.5}` is noon).
+  let fraction = |v: f64| v - v.trunc();
+  let at_seconds = |c: &[f64]| {
+    date_to_absolute_seconds(
       c[0] as i64,
-      if c.len() > 1 { c[1] as i64 } else { 1 },
-      if c.len() > 2 { c[2] as i64 } else { 1 },
-    )
+      part(c, 1, 1.0) as i64,
+      part(c, 2, 1.0) as i64,
+      part(c, 3, 0.0) as i64,
+      part(c, 4, 0.0) as i64,
+      part(c, 5, 0.0),
+    ) + fraction(part(c, 2, 1.0)) * 86400.0
+      + fraction(part(c, 3, 0.0)) * 3600.0
+      + fraction(part(c, 4, 0.0)) * 60.0
   };
+  let t1 = at_seconds(c1);
+  let t2 = at_seconds(c2);
+  // `date1` moved by `n` calendar months, keeping its time of day.
+  let day1 = date_to_absolute_days(y1, m1, d1);
+  let after_months = |n: i64| {
+    let (y, m, d) = add_months_clamped(y1, m1, d1, n);
+    t1 + (date_to_absolute_days(y, m, d) - day1) as f64 * 86400.0
+  };
+  let sign: i64 = if t2 >= t1 { 1 } else { -1 };
+  let past = |t: f64| (t - t2) * sign as f64 > 0.0;
 
   let real_or_int = |v: f64| {
-    if v == v.floor() {
+    if v == v.floor() && v.abs() < 1e18 {
       Expr::Integer(v as i128)
     } else {
       Expr::Real(v)
     }
   };
-  // Sub-day units of an exact (integer-second) difference are exact rationals
-  // in wolframscript (e.g. 2h30m in hours is 5/2, not 2.5); day-and-larger
-  // units keep the machine-real form.
-  let secs_i = diff_seconds as i128;
-  let exact_seconds = diff_seconds == secs_i as f64;
-  let make_rational = crate::functions::math_ast::make_rational;
-
-  let (n, unit_name) = match unit.as_str() {
-    "Year" => {
-      let (y1, m1, d1) = ymd(&c1);
-      let (y2, m2, d2) = ymd(&c2);
-      (
-        real_or_int(calendar_step_difference(y1, m1, d1, y2, m2, d2, 12)),
-        "Years",
-      )
-    }
-    "Month" => {
-      let (y1, m1, d1) = ymd(&c1);
-      let (y2, m2, d2) = ymd(&c2);
-      (
-        real_or_int(calendar_step_difference(y1, m1, d1, y2, m2, d2, 1)),
-        "Months",
-      )
-    }
-    "Week" => (real_or_int(diff_days / 7.0), "Weeks"),
-    "Day" => (real_or_int(diff_days), "Days"),
-    "Hour" if exact_seconds => (make_rational(secs_i, 3600), "Hours"),
-    "Hour" => (real_or_int(diff_seconds / 3600.0), "Hours"),
-    "Minute" if exact_seconds => (make_rational(secs_i, 60), "Minutes"),
-    "Minute" => (real_or_int(diff_seconds / 60.0), "Minutes"),
-    "Second" if exact_seconds => (Expr::Integer(secs_i), "Seconds"),
-    "Second" => (real_or_int(diff_seconds), "Seconds"),
-    _ => (real_or_int(diff_days), "Days"),
-  };
-
-  Ok(call("Quantity", vec![n, str_expr(unit_name)]))
-}
-
-fn date_difference_multi_unit(c1: &[f64], c2: &[f64], units: &Expr) -> Expr {
-  // Multi-unit decomposition like {"Week", "Day"} → MixedMagnitude[{9, 6}].
-  // Walk the unit list largest-to-smallest, taking the integer part of each
-  // bucket and passing the remainder down. Returns the unevaluated form for
-  // unit lists containing "Year" or "Month" — those need calendar-based
-  // logic that this simple linear conversion can't produce.
-  let unit_strs: Vec<String> = match units {
-    Expr::List(items) => {
-      let mut v = Vec::with_capacity(items.len());
-      for item in items {
-        match item {
-          Expr::String(s) => v.push(s.clone()),
-          Expr::Identifier(s) => v.push(s.clone()),
-          _ => return unevaluated_date_difference(c1, c2, units),
+  let mut months = 0i64; // calendar months taken
+  let mut now = t1;
+  let mut after_week = inexact;
+  let mut magnitudes = Vec::with_capacity(steps.len());
+  let last = steps.len() - 1;
+  for (i, (_, step, _)) in steps.iter().enumerate() {
+    match *step {
+      DateDiffStep::Months(len) => {
+        // Whole steps: start below the count an average month gives and
+        // walk up to the last one that does not pass `date2`.
+        let avg = 30.436875 * 86400.0 * len as f64;
+        let mut k = (((t2 - now).abs() / avg).floor() as i64 - 2).max(0);
+        while k > 0 && past(after_months(months + sign * k * len)) {
+          k -= 1;
+        }
+        while !past(after_months(months + sign * (k + 1) * len)) {
+          k += 1;
+        }
+        let taken = months + sign * k * len;
+        if i == last {
+          let start = after_months(taken);
+          let period = after_months(taken + len) - start;
+          magnitudes
+            .push(real_or_int((sign * k) as f64 + (t2 - start) / period));
+        } else {
+          magnitudes.push(Expr::Integer((sign * k) as i128));
+          months = taken;
+          now = after_months(months);
         }
       }
-      v
-    }
-    _ => return unevaluated_date_difference(c1, c2, units),
-  };
-  if unit_strs.is_empty() {
-    return unevaluated_date_difference(c1, c2, units);
-  }
-  // Bail out for calendar-aware units that don't reduce to fixed seconds.
-  for u in &unit_strs {
-    if u == "Year" || u == "Month" {
-      return unevaluated_date_difference(c1, c2, units);
-    }
-  }
-  let s1 = date_to_absolute_seconds(
-    c1[0] as i64,
-    if c1.len() > 1 { c1[1] as i64 } else { 1 },
-    if c1.len() > 2 { c1[2] as i64 } else { 1 },
-    if c1.len() > 3 { c1[3] as i64 } else { 0 },
-    if c1.len() > 4 { c1[4] as i64 } else { 0 },
-    if c1.len() > 5 { c1[5] } else { 0.0 },
-  );
-  let s2 = date_to_absolute_seconds(
-    c2[0] as i64,
-    if c2.len() > 1 { c2[1] as i64 } else { 1 },
-    if c2.len() > 2 { c2[2] as i64 } else { 1 },
-    if c2.len() > 3 { c2[3] as i64 } else { 0 },
-    if c2.len() > 4 { c2[4] as i64 } else { 0 },
-    if c2.len() > 5 { c2[5] } else { 0.0 },
-  );
-  let mut remaining = s2 - s1;
-  let last_idx = unit_strs.len() - 1;
-  let mut magnitudes: Vec<Expr> = Vec::with_capacity(unit_strs.len());
-  let mut plurals: Vec<Expr> = Vec::with_capacity(unit_strs.len());
-  for (i, u) in unit_strs.iter().enumerate() {
-    let secs_per_unit = match u.as_str() {
-      "Week" => 7.0 * 86400.0,
-      "Day" => 86400.0,
-      "Hour" => 3600.0,
-      "Minute" => 60.0,
-      "Second" => 1.0,
-      _ => return unevaluated_date_difference(c1, c2, units),
-    };
-    let plural = match u.as_str() {
-      "Week" => "Weeks",
-      "Day" => "Days",
-      "Hour" => "Hours",
-      "Minute" => "Minutes",
-      "Second" => "Seconds",
-      _ => unreachable!(),
-    };
-    plurals.push(str_expr(plural));
-    if i == last_idx {
-      // Final bucket keeps the leftover (may be fractional).
-      let value = remaining / secs_per_unit;
-      magnitudes.push(if value == value.floor() {
-        Expr::Integer(value as i128)
-      } else {
-        Expr::Real(value)
-      });
-    } else {
-      let count = (remaining / secs_per_unit).trunc();
-      remaining -= count * secs_per_unit;
-      magnitudes.push(Expr::Integer(count as i128));
+      DateDiffStep::Millis(len) => {
+        let rest = (t2 - now) * 1000.0;
+        if i == last {
+          magnitudes.push(
+            if after_week || len == WEEK_MS || rest != rest.trunc() {
+              real_or_int(rest / len as f64)
+            } else {
+              crate::functions::math_ast::make_rational(
+                rest as i128,
+                len as i128,
+              )
+            },
+          );
+        } else {
+          let count = (rest / len as f64).trunc();
+          magnitudes.push(real_or_int(count));
+          now += count * len as f64 / 1000.0;
+          after_week |= len == WEEK_MS;
+        }
+      }
     }
   }
-  call(
-    "Quantity",
-    vec![
-      call1("MixedMagnitude", Expr::List(magnitudes.into())),
-      call1("MixedUnit", Expr::List(plurals.into())),
-    ],
-  )
+  let plurals: Vec<Expr> = steps.iter().map(|(_, _, p)| str_expr(p)).collect();
+  Some(if mixed {
+    call(
+      "Quantity",
+      vec![
+        call1("MixedMagnitude", Expr::List(magnitudes.into())),
+        call1("MixedUnit", Expr::List(plurals.into())),
+      ],
+    )
+  } else {
+    call(
+      "Quantity",
+      vec![magnitudes.remove(0), plurals.into_iter().next()?],
+    )
+  })
 }
 
 fn unevaluated_date_difference(c1: &[f64], c2: &[f64], units: &Expr) -> Expr {
@@ -3035,8 +3072,10 @@ pub fn day_name_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     None => Expr::List(Vec::new().into()),
   };
 
-  if let Some(unevaluated) =
-    date_spec_error("DayName", args, std::slice::from_ref(&spec))
+  let today = matches!(&spec, Expr::List(items) if items.is_empty());
+  if !today
+    && let Some(unevaluated) =
+      date_spec_error("DayName", args, std::slice::from_ref(&spec))
   {
     return Ok(unevaluated);
   }

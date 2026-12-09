@@ -31,13 +31,15 @@ pub fn discriminant_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   if args.len() != 2 {
-    return Err(InterpreterError::EvaluationError(
-      "Discriminant expects 2 arguments".into(),
-    ));
+    return Ok(unevaluated("Discriminant", args));
   }
 
   let poly = &args[0];
   let var = &args[1];
+  if crate::functions::calculus_ast::is_invalid_variable(var) {
+    crate::functions::calculus_ast::emit_invalid_variable("Discriminant", var);
+    return Ok(unevaluated("Discriminant", args));
+  }
 
   let var_name = match var {
     Expr::Identifier(name) => name.as_str(),

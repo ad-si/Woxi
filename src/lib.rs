@@ -3613,12 +3613,14 @@ fn interpret_on_stack(input: &str) -> Result<String, InterpreterError> {
             Err(InterpreterError::Abort) => {
               return Ok("$Aborted".to_string());
             }
-            // A failed memory reservation already printed its messages and
-            // leaves no result, as wolframscript does.
+            // A failed memory reservation already printed `nomem`; its
+            // uncaught SystemException leaves no result, as wolframscript
+            // does.
             Err(InterpreterError::Terminated(
               evaluator::resource_limits::OUT_OF_MEMORY,
             )) => {
               take_termination();
+              evaluator::resource_limits::report_uncaught_system_exception();
               NO_RESULT.with(|n| n.set(true));
               return Ok("\0".to_string());
             }
@@ -3673,6 +3675,11 @@ fn interpret_on_stack(input: &str) -> Result<String, InterpreterError> {
         // terminates the statement: the latch outlives the signal, so the
         // value that came back instead is not one wolframscript would give.
         if let Some(tag) = take_termination() {
+          if tag == evaluator::resource_limits::OUT_OF_MEMORY {
+            evaluator::resource_limits::report_uncaught_system_exception();
+            NO_RESULT.with(|n| n.set(true));
+            return Ok("\0".to_string());
+          }
           return Ok(format!("TerminatedEvaluation[{tag}]"));
         }
         // Multi-statement input behaves like CompoundExpression: a
@@ -8095,7 +8102,7 @@ fn round_machine_real_display(f: f64) -> f64 {
 /// the backtick precision marker dropped and the mantissa rounded to that
 /// precision (`` 3.14159265358979323846…`20. `` → `3.1415926535897932385`).
 /// Any `*^exp` scientific suffix is preserved.
-fn bigfloat_display(digits: &str, prec: f64) -> String {
+pub(crate) fn bigfloat_display(digits: &str, prec: f64) -> String {
   let full = syntax::format_bigfloat(digits, prec);
   let (sign, body) = match full.strip_prefix('-') {
     Some(rest) => ("-", rest),

@@ -628,6 +628,13 @@ pub fn elliptic_pi_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if is_expr_zero(n_expr) {
       return elliptic_k_ast(std::slice::from_ref(m_expr));
     }
+    // At n = 1 the integrand 1 / ((1 - Sin[t]^2) Sqrt[…]) is not
+    // integrable at t = Pi/2, whatever m is.
+    if matches!(n_expr, Expr::Integer(1))
+      || matches!(n_expr, Expr::Real(f) if *f == 1.0)
+    {
+      return Ok(Expr::Identifier("ComplexInfinity".into()));
+    }
 
     let n_val = try_eval_to_f64(n_expr);
     let m_val = try_eval_to_f64(m_expr);
