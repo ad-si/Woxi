@@ -73907,6 +73907,84 @@ mod grid_text_in_graphics {
     assert_eq!(svg4.matches("<rect").count(), 2, "{svg4}");
   }
 
+  /// The `y1` of each divider of an SVG grid, in order.
+  fn divider_ys(svg: &str) -> Vec<f64> {
+    svg
+      .split("<line x1=\"0.0\" y1=\"")
+      .skip(1)
+      .filter_map(|rest| {
+        let (y1, rest) = rest.split_once('"')?;
+        let y2 = rest.split("y2=\"").nth(1)?.split('"').next()?;
+        (y1 == y2).then(|| y1.parse().unwrap())
+      })
+      .collect()
+  }
+
+  /// A row holding a subscript (a `BaseForm` digit string, or a plain
+  /// `Subscript`) grows by just as much as the script reaches below the
+  /// line, as in the front end: a framed column of fifteen 18 pt rows fits
+  /// a 400 px pane instead of overflowing it.
+  #[test]
+  fn subscripted_grid_rows_grow_by_the_script_overshoot_only() {
+    for item in ["BaseForm[1, b]", "Subscript[1, b]"] {
+      let svg = interpret(&format!(
+        "ExportString[Column[Table[Text[Style[{item}, 18]], {{b, 2, 16}}], \
+         Frame -> All, Background -> {{9 -> LightGreen}}], \"SVG\"]"
+      ))
+      .unwrap();
+      let ys = divider_ys(&svg);
+      assert_eq!(ys.len(), 16, "{svg}");
+      let pitch = ys[1] - ys[0];
+      assert!((23.0..=27.0).contains(&pitch), "row pitch {pitch}: {svg}");
+      assert!(ys[15] < 400.0, "{svg}");
+    }
+  }
+
+  /// A subscripted line sits a little above its row's center, so that the
+  /// lowered script stays inside the row like the line's own glyphs.
+  #[test]
+  fn subscripted_grid_line_is_raised_to_keep_its_script_inside() {
+    let svg = interpret(
+      r#"ExportString[Grid[{{Style[Subscript[1, 2], 18], 3}}, Frame -> All], "SVG"]"#,
+    )
+    .unwrap();
+    let ys = divider_ys(&svg);
+    let (top, bottom) = (ys[0], ys[1]);
+    let text_ys: Vec<f64> = svg
+      .split("<text ")
+      .skip(1)
+      .map(|t| t.split("y=\"").nth(1).unwrap().split('"').next().unwrap())
+      .map(|y| y.parse().unwrap())
+      .collect();
+    assert_eq!(text_ys.len(), 2, "{svg}");
+    // Both cells of the row share one baseline.
+    assert_eq!(text_ys[0], text_ys[1], "{svg}");
+    // The em box (centered on `y`) sits above the row's middle, and the
+    // subscript's foot (a third of an em below the baseline, plus the
+    // descent of its 70 % glyphs) stays above the bottom divider.
+    let center = f64::midpoint(top, bottom);
+    assert!(text_ys[0] < center - 1.0, "{svg}");
+    let foot = text_ys[0] + 18.0 * (0.3 + 1.0 / 3.0 + 0.7 * 0.2);
+    assert!(foot <= bottom, "foot {foot} below {bottom}: {svg}");
+  }
+
+  /// A `Text[…]` wrapper sets a `BaseForm` grid cell in the proportional
+  /// text face, like the plain-number and `Subscript` cells next to it,
+  /// rather than in the fixed-width face of a bare `BaseForm`.
+  #[test]
+  fn text_wrapped_base_form_grid_cell_uses_the_text_face() {
+    let svg = interpret(
+      r#"ExportString[Column[{Text[BaseForm[22026, 16]], Text[Subscript[22026, 10]]}, Background -> {2 -> LightGreen}], "SVG"]"#,
+    )
+    .unwrap();
+    assert!(!svg.contains("monospace"), "{svg}");
+    assert!(svg.contains(">560a<tspan"), "{svg}");
+    let bare =
+      interpret(r#"ExportString[Grid[{{BaseForm[22026, 16]}}], "SVG"]"#)
+        .unwrap();
+    assert!(bare.contains("monospace"), "{bare}");
+  }
+
   #[test]
   fn base_form_ten_shows_no_subscript_in_graphics_text() {
     let svg = interpret(

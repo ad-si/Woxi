@@ -6785,33 +6785,49 @@ fn floor_script_sizes(markup: &str, font_size: Option<f64>) -> String {
 /// the next line's ascenders.
 const LABEL_LINE_PITCH_EM: f64 = 4.0 / 3.0;
 
-/// The height (in ems of the surrounding text) a line needs so that its
-/// raised and lowered scripts stay inside it when it is centered on its
-/// row (`dominant-baseline="central"`).
+/// How far (in ems of the surrounding text) a line's raised and lowered
+/// scripts reach past its own glyphs: `(above, below)`.
 ///
-/// The middle of the em box sits about 0.3 em above the baseline; glyphs
-/// reach about 0.75 em above it (ascenders) and 0.2 em below it
-/// (descenders) — the ascent is taken as 0.8 em to leave a hairline of
-/// room for renderers that place `central` a little lower. A script is shifted by `SCRIPT_SHIFT_EM` and drawn at
-/// `SCRIPT_SCALE`, so a superscript's top lands only a little above the
-/// line's own glyphs, while a subscript's bottom reaches further down.
-/// The row stays centered, so it grows by the larger overshoot on both
-/// sides — and never shrinks below one em.
-fn scripted_line_height_em(has_super: bool, has_sub: bool) -> f64 {
-  const CENTER: f64 = 0.3;
+/// Glyphs reach about 0.8 em above the baseline (ascenders, with a hairline
+/// of room for renderers) and 0.2 em below it (descenders). A script is
+/// shifted by `SCRIPT_SHIFT_EM` and drawn at `SCRIPT_SCALE`, so a
+/// superscript's top lands only a little above the line's own glyphs, while
+/// a subscript's bottom reaches further down. The front end grows a row by
+/// just these overshoots (a framed column of 18 pt `Subscript`s or
+/// `BaseForm`s is about 26 px per row, not the 30 px that growing it by the
+/// larger overshoot on both sides gave), and sets the line off center by
+/// half their difference; see [`scripted_line_center_offset_em`].
+fn scripted_line_overshoot_em(has_super: bool, has_sub: bool) -> (f64, f64) {
   const ASCENT: f64 = 0.8;
   const DESCENT: f64 = 0.2;
   let above = if has_super {
-    SCRIPT_SHIFT_EM + SCRIPT_SCALE * ASCENT - CENTER
+    (SCRIPT_SHIFT_EM + SCRIPT_SCALE * ASCENT - ASCENT).max(0.0)
   } else {
     0.0
   };
   let below = if has_sub {
-    SCRIPT_SHIFT_EM + SCRIPT_SCALE * DESCENT + CENTER
+    (SCRIPT_SHIFT_EM + SCRIPT_SCALE * DESCENT - DESCENT).max(0.0)
   } else {
     0.0
   };
-  (2.0 * above.max(below)).max(1.0)
+  (above, below)
+}
+
+/// The height (in ems of the surrounding text) a line needs so that its
+/// raised and lowered scripts stay inside it: one em plus the overshoots
+/// of [`scripted_line_overshoot_em`].
+fn scripted_line_height_em(has_super: bool, has_sub: bool) -> f64 {
+  let (above, below) = scripted_line_overshoot_em(has_super, has_sub);
+  1.0 + above + below
+}
+
+/// How far (in ems, positive downwards) the center of a scripted line's em
+/// box sits from the center of the whole line, scripts included: a line
+/// with a subscript is raised so that its subscript, too, stays inside a
+/// row grown by [`scripted_line_height_em`].
+fn scripted_line_center_offset_em(has_super: bool, has_sub: bool) -> f64 {
+  let (above, below) = scripted_line_overshoot_em(has_super, has_sub);
+  (above - below) / 2.0
 }
 
 /// The text of a `Grid` item without the line break it ends in: the front
@@ -42979,7 +42995,15 @@ fn grid_svg_styled_internal_reporting(
   // wraps to a fixed `ItemSize` width, but a picture cannot, so such a
   // column still grows to hold it.
   let mut rigid_widths: Vec<f64> = vec![0.0; num_cols];
-  for row in &rows {
+  // A `BaseForm` cell shows its digits in the fixed-width face, unless a
+  // `Text[…]` wrapper (on it, or on the whole grid) sets it in the
+  // proportional text face as it does any other text.
+  let mono_base_form = |i: usize, j: usize, cell: &Expr| {
+    contains_base_form(cell)
+      && !text_face_grid
+      && !text_face_cells.contains(&(i, j))
+  };
+  for (i, row) in rows.iter().enumerate() {
     for (j, cell) in row.iter().enumerate() {
       if is_span_placeholder(cell) {
         continue;
@@ -42995,7 +43019,7 @@ fn grid_svg_styled_internal_reporting(
       let w = if let Some(w) = rigid_w {
         w + col_pad(j)
       } else {
-        let advance = if contains_base_form(cell) {
+        let advance = if mono_base_form(i, j, cell) {
           font_size * MONO_ADVANCE
         } else {
           char_width
@@ -43115,6 +43139,11 @@ fn grid_svg_styled_internal_reporting(
   // added afterwards, so one tall picture does not stretch a single row.
   let mut row_spans: Vec<(usize, usize, f64)> = Vec::new();
   let mut row_heights: Vec<f64> = Vec::with_capacity(num_rows);
+  // How far (in px, positive downwards) the single lines of each row are
+  // set off its center, so that a lowered (or raised) script stays inside
+  // the row grown for it; every line of the row moves alike, keeping their
+  // baselines level.
+  let mut row_script_offsets: Vec<f64> = vec![0.0; num_rows];
   for (i, row) in rows.iter().enumerate() {
     let mut max_h = base_row_height;
     for (j, cell) in row.iter().enumerate() {
@@ -43149,6 +43178,11 @@ fn grid_svg_styled_internal_reporting(
           if has_super || has_sub {
             cell_h = cell_h
               .max(pad_y + base * scripted_line_height_em(has_super, has_sub));
+            let offset =
+              base * scripted_line_center_offset_em(has_super, has_sub);
+            if offset.abs() > row_script_offsets[i].abs() {
+              row_script_offsets[i] = offset;
+            }
           }
         }
       }
@@ -43744,7 +43778,7 @@ fn grid_svg_styled_internal_reporting(
         let ff = cell_ff
           .as_deref()
           .or(default_style.font_family.as_deref())
-          .unwrap_or(if contains_base_form(content) {
+          .unwrap_or(if mono_base_form(i, j, content) {
             "monospace"
           } else {
             "sans-serif"
@@ -43863,14 +43897,15 @@ fn grid_svg_styled_internal_reporting(
             "central",
           );
           (
-            aligned_top(lh).map_or(cy, |t| first_line_center(t, lh)),
+            aligned_top(lh)
+              .map_or(cy + row_script_offsets[i], |t| first_line_center(t, lh)),
             markup,
           )
         };
         // `Style[…, Background -> c]` paints a panel just behind the text
         // (not the whole cell, which `Item[…, Background -> c]` fills).
         if let Some(bg) = cell_background.filter(|_| !cell_hidden) {
-          let advance = if contains_base_form(cell) {
+          let advance = if mono_base_form(i, j, cell) {
             font_size * MONO_ADVANCE
           } else {
             char_width
