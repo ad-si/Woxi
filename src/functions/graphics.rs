@@ -24185,6 +24185,96 @@ pub struct BoxLayout {
   pub elements: String,
 }
 
+/// The lines a typeset row breaks onto inside a pane `width` points wide:
+/// its items (with nested rows flattened, under `TagBox`/`FormBox`
+/// wrappers) are packed greedily, a line ending only after an operator or a
+/// comma, as the front end breaks a long formula. `None` when
+/// the content is no row or has no break point.
+fn pane_box_lines(
+  content: &Expr,
+  width: f64,
+  font_size: f64,
+) -> Option<Vec<BoxLayout>> {
+  fn peel(e: &Expr) -> &Expr {
+    match e {
+      Expr::FunctionCall { name, args }
+        if matches!(name.as_str(), "TagBox" | "FormBox")
+          && !args.is_empty() =>
+      {
+        peel(&args[0])
+      }
+      other => other,
+    }
+  }
+  fn flatten(e: &Expr, out: &mut Vec<Expr>) {
+    match e {
+      Expr::FunctionCall { name, args }
+        if name == "RowBox" && args.len() == 1 =>
+      {
+        if let Expr::List(items) = &args[0] {
+          for item in items {
+            flatten(item, out);
+          }
+        } else {
+          out.push(e.clone());
+        }
+      }
+      other => out.push(other.clone()),
+    }
+  }
+  let row = peel(content);
+  if !matches!(row, Expr::FunctionCall { name, .. } if name == "RowBox") {
+    return None;
+  }
+  let mut tokens = Vec::new();
+  flatten(row, &mut tokens);
+  let breaks_after = |e: &Expr| {
+    matches!(e, Expr::String(t) if matches!(t.trim(),
+      "+" | "-" | "\u{2212}" | "=" | "==" | "\u{F431}" | "," | "*"
+        | "\u{00D7}" | "<" | ">" | "\u{2264}" | "\u{2265}" | "\u{2260}"
+        | "->" | "\u{2192}"))
+  };
+  // Chunks that may not be split: each ends after a break point.
+  let mut chunks: Vec<Vec<Expr>> = vec![Vec::new()];
+  for token in tokens {
+    let ends = breaks_after(&token);
+    chunks.last_mut()?.push(token);
+    if ends {
+      chunks.push(Vec::new());
+    }
+  }
+  chunks.retain(|c| !c.is_empty());
+  if chunks.len() < 2 {
+    return None;
+  }
+  let lay = |items: &[Expr]| {
+    layout_box(
+      &call1("RowBox", Expr::List(items.to_vec().into())),
+      font_size,
+    )
+  };
+  let mut lines: Vec<Vec<Expr>> = Vec::new();
+  let mut current: Vec<Expr> = Vec::new();
+  for chunk in chunks {
+    let limit = if lines.is_empty() {
+      width
+    } else {
+      width - font_size
+    };
+    let mut candidate = current.clone();
+    candidate.extend(chunk.iter().cloned());
+    if current.is_empty() || lay(&candidate).width <= limit {
+      current = candidate;
+    } else {
+      lines.push(std::mem::replace(&mut current, chunk));
+    }
+  }
+  if !current.is_empty() {
+    lines.push(current);
+  }
+  Some(lines.iter().map(|line| lay(line)).collect())
+}
+
 /// Character advance of the monospace font used to display typeset text in the
 /// visual hosts, as a fraction of the font size. The Playground/Studio map the
 /// SVG `<text font-family="monospace">` we emit onto Atkinson Hyperlegible Mono
@@ -26712,6 +26802,70 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
           height: h,
           baseline: margin + pad + content.baseline,
           elements,
+        }
+      }
+
+      // PaneBox[boxes, ImageSize -> w | {w, h}, …]: the content set at the
+      // top left of a panel of that size; an `Automatic` (or missing)
+      // dimension takes the content's own.
+      "PaneBox" if !args.is_empty() => {
+        let content = layout_box(&args[0], font_size);
+        let (mut w, mut h) = (content.width, content.height);
+        for opt in &args[1..] {
+          if let Expr::Rule {
+            pattern,
+            replacement,
+          } = opt
+            && matches!(pattern.as_ref(), Expr::Identifier(k) if k == "ImageSize")
+          {
+            match replacement.as_ref() {
+              Expr::List(wh) if wh.len() == 2 => {
+                if let Some(x) = try_eval_to_f64(&wh[0]) {
+                  w = x.max(0.0);
+                }
+                if let Some(y) = try_eval_to_f64(&wh[1]) {
+                  h = y.max(0.0);
+                }
+              }
+              other => {
+                if let Some(x) = try_eval_to_f64(other) {
+                  w = x.max(0.0);
+                }
+              }
+            }
+          }
+        }
+        // A row wider than a fixed-width pane breaks onto further lines.
+        if content.width > w + 0.5
+          && let Some(lines) = pane_box_lines(&args[0], w, font_size)
+        {
+          let indent = font_size;
+          let gap = font_size * 0.25;
+          let mut y = 0.0;
+          let mut elements = String::new();
+          let mut baseline = 0.0;
+          for (i, line) in lines.iter().enumerate() {
+            let dx = if i == 0 { 0.0 } else { indent };
+            if i == 0 {
+              baseline = line.baseline;
+            } else {
+              y += gap;
+            }
+            elements.push_str(&line.translate(dx, y));
+            y += line.height;
+          }
+          return BoxLayout {
+            width: w,
+            height: h.max(y),
+            baseline,
+            elements,
+          };
+        }
+        BoxLayout {
+          width: w,
+          height: h,
+          baseline: content.baseline,
+          elements: content.elements,
         }
       }
 
@@ -31282,6 +31436,9 @@ pub fn boxes_to_svg(expr: &Expr) -> String {
       // FormBox[boxes, form] → render boxes, ignore the form marker
       "FormBox" if !args.is_empty() => boxes_to_svg(&args[0]),
 
+      // PaneBox[boxes, opts...] → render boxes; the pane only sizes them
+      "PaneBox" if !args.is_empty() => boxes_to_svg(&args[0]),
+
       // InterpretationBox[display, interpretation] → render display part only
       "InterpretationBox" if args.len() >= 2 => boxes_to_svg(&args[0]),
 
@@ -34790,6 +34947,7 @@ pub fn estimate_box_display_width(expr: &Expr) -> f64 {
       }
       "TagBox" if args.len() >= 2 => estimate_box_display_width(&args[0]),
       "FormBox" if !args.is_empty() => estimate_box_display_width(&args[0]),
+      "PaneBox" if !args.is_empty() => estimate_box_display_width(&args[0]),
       "InterpretationBox" if args.len() >= 2 => {
         estimate_box_display_width(&args[0])
       }
@@ -59156,6 +59314,20 @@ pub fn control_spec_animation_rate_code(spec: &Expr) -> Option<String> {
   Some(crate::syntax::expr_to_source_form(rate))
 }
 
+/// The condition code of a `ContinuousAction -> value` setting, unwrapping
+/// a `Dynamic[cond]`.
+fn continuous_action_code(value: &Expr) -> String {
+  let value = match value {
+    Expr::FunctionCall { name, args }
+      if name == "Dynamic" && args.len() == 1 =>
+    {
+      &args[0]
+    }
+    other => other,
+  };
+  crate::syntax::expr_to_source_form(value)
+}
+
 /// The `AnimationRepetitions` value of a Trigger spec; `None` for
 /// `Infinity` (the default) or anything that isn't a count or a variable.
 fn trigger_repetitions_from_expr(e: &Expr) -> Option<TriggerRepetitions> {
@@ -59813,6 +59985,17 @@ pub struct ManipulateSpec {
   /// while `YinYang` is `True`). Controls with no `Enabled` option (or the
   /// trivial `Enabled -> True`) do not appear here and stay always enabled.
   pub control_enabled: Vec<(String, String)>,
+  /// Per-control `ContinuousAction -> cond` settings, as `(control name,
+  /// condition code)`. While `cond` (re-evaluated against the live
+  /// bindings, so `ContinuousAction -> Dynamic[n <= 2]` follows `n`) is
+  /// `False`, dragging the control only moves it: the body re-evaluates
+  /// once the drag is released. Controls without the option do not appear
+  /// here and fall back to [`continuous_action`](Self::continuous_action).
+  pub control_continuous_action: Vec<(String, String)>,
+  /// The widget-level `ContinuousAction -> cond` setting (condition code)
+  /// that applies to every control without its own; `None` for the default
+  /// `True` (re-evaluate on every move of a drag).
+  pub continuous_action: Option<String>,
   /// Per-control visibility gating, as `(control name, condition code)`.
   /// A `PaneSelector[{v -> controls, …}, sel]` argument swaps whole control
   /// panels as `sel` changes, so each pane's controls are shown only while
@@ -61341,6 +61524,8 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
   let mut fixed: Vec<(String, String)> = Vec::new();
   let mut appearance_none = false;
   let mut tracked_symbols: Option<Vec<String>> = None;
+  let mut control_continuous_action: Vec<(String, String)> = Vec::new();
+  let mut continuous_action: Option<String> = None;
   let mut control_placement = ControlPlacement::default();
   let mut content_width: Option<f64> = None;
   let mut content_height: Option<f64> = None;
@@ -61756,6 +61941,12 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
       // default of tracking everything — a bare `True` in particular must
       // not be mistaken for a variable named `True`, which would leave
       // every control untracked and the display frozen.
+      if matches!(pattern.as_ref(), Expr::Identifier(s) if s == "ContinuousAction")
+      {
+        // The default `True` (re-evaluate on every move) needs no entry.
+        continuous_action = Some(continuous_action_code(replacement))
+          .filter(|code| code != "True");
+      }
       if matches!(pattern.as_ref(), Expr::Identifier(s) if s == "TrackedSymbols")
       {
         tracked_symbols = match replacement.as_ref() {
@@ -62250,6 +62441,12 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
         }
         if let Some(code) = tracking_fn {
           tracking.push((c.name().to_string(), code));
+        }
+        // A control's own `True` is kept: it overrides a widget-level
+        // `ContinuousAction -> False`.
+        if let Some(value) = control_spec_option(&spec, "ContinuousAction") {
+          control_continuous_action
+            .push((c.name().to_string(), continuous_action_code(value)));
         }
         let step_code = dynamic_step_code(&spec);
         if min_code.is_some() || max_code.is_some() || step_code.is_some() {
@@ -63052,9 +63249,14 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     if let Some(init) = &mut initialization {
       rewrite(init);
     }
-    for (_, cond) in
-      control_enabled.iter_mut().chain(control_visible.iter_mut())
+    for (_, cond) in control_enabled
+      .iter_mut()
+      .chain(control_visible.iter_mut())
+      .chain(control_continuous_action.iter_mut())
     {
+      rewrite(cond);
+    }
+    if let Some(cond) = &mut continuous_action {
       rewrite(cond);
     }
     for (_, min_code, max_code, step_code) in &mut dynamic_bounds {
@@ -63164,6 +63366,8 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     initialization,
     initialization_already_ran,
     control_enabled,
+    control_continuous_action,
+    continuous_action,
     control_visible,
     dynamic_bounds,
     dynamic_values,
@@ -69907,6 +70111,8 @@ pub fn extract_list_animate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     initialization: None,
     initialization_already_ran: false,
     control_enabled: Vec::new(),
+    control_continuous_action: Vec::new(),
+    continuous_action: None,
     control_visible: Vec::new(),
     dynamic_bounds: Vec::new(),
     dynamic_values: Vec::new(),
@@ -70006,6 +70212,8 @@ pub fn extract_slide_view_spec(expr: &Expr) -> Option<ManipulateSpec> {
     initialization: None,
     initialization_already_ran: false,
     control_enabled: Vec::new(),
+    control_continuous_action: Vec::new(),
+    continuous_action: None,
     control_visible: Vec::new(),
     dynamic_bounds: Vec::new(),
     dynamic_values: Vec::new(),
@@ -70116,6 +70324,8 @@ pub fn extract_animator_spec(expr: &Expr) -> Option<ManipulateSpec> {
     initialization: None,
     initialization_already_ran: false,
     control_enabled: Vec::new(),
+    control_continuous_action: Vec::new(),
+    continuous_action: None,
     control_visible: Vec::new(),
     dynamic_bounds: Vec::new(),
     dynamic_values: Vec::new(),
@@ -70458,6 +70668,8 @@ pub fn extract_locator_pane_spec(expr: &Expr) -> Option<ManipulateSpec> {
     initialization: None,
     initialization_already_ran: false,
     control_enabled: Vec::new(),
+    control_continuous_action: Vec::new(),
+    continuous_action: None,
     control_visible: Vec::new(),
     dynamic_bounds: Vec::new(),
     dynamic_values: Vec::new(),
@@ -70538,6 +70750,8 @@ pub fn extract_click_pane_spec(expr: &Expr) -> Option<ManipulateSpec> {
     initialization: None,
     initialization_already_ran: false,
     control_enabled: Vec::new(),
+    control_continuous_action: Vec::new(),
+    continuous_action: None,
     control_visible: Vec::new(),
     dynamic_bounds: Vec::new(),
     dynamic_values: Vec::new(),
@@ -70627,6 +70841,8 @@ pub fn extract_control_spec(expr: &Expr) -> Option<ManipulateSpec> {
     initialization: None,
     initialization_already_ran: false,
     control_enabled,
+    control_continuous_action: Vec::new(),
+    continuous_action: None,
     control_visible: Vec::new(),
     dynamic_bounds: Vec::new(),
     dynamic_values: Vec::new(),
@@ -81425,6 +81641,34 @@ mod manipulate_dynamic_control_list_tests {
 
   fn names(spec: &ManipulateSpec) -> Vec<&str> {
     spec.controls.iter().map(ManipulateControl::name).collect()
+  }
+
+  /// `ContinuousAction` settings travel as condition code: a control's
+  /// own `Dynamic[cond]` is unwrapped (and its `True` kept, overriding the
+  /// widget-level setting), and a widget-level setting other than the
+  /// default `True` is kept separately for the frontend to apply to
+  /// controls without their own.
+  #[test]
+  fn continuous_action_settings_become_condition_code() {
+    let s = spec(
+      "Manipulate[{a, b, c}, \
+        {a, 0, 1, ContinuousAction -> Dynamic[c > 2]}, \
+        {b, 0, 1, ContinuousAction -> True}, \
+        {c, 0, 5, 1, ContinuousAction -> False}, \
+        ContinuousAction -> Dynamic[c < 4]]",
+    );
+    assert_eq!(
+      s.control_continuous_action,
+      vec![
+        ("a".to_string(), "c > 2".to_string()),
+        ("b".to_string(), "True".to_string()),
+        ("c".to_string(), "False".to_string()),
+      ]
+    );
+    assert_eq!(s.continuous_action.as_deref(), Some("c < 4"));
+    let plain = spec("Manipulate[a, {a, 0, 1}, ContinuousAction -> True]");
+    assert!(plain.control_continuous_action.is_empty());
+    assert_eq!(plain.continuous_action, None);
   }
 
   /// `LocatorPane[Dynamic[pts[[Range[k]]]], …]` records the part it drags,
