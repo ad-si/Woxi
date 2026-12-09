@@ -16839,6 +16839,26 @@ mod typeset_boxes_regressions {
       interpret("ToString[{ToBoxes[PaddedForm[3.5, {4, 2}]], ToBoxes[NumberForm[12, 3]]}, InputForm]").unwrap(),
       r#"{TagBox[InterpretationBox[StyleBox["\"  3.50\"", ShowStringCharacters -> False], 3.5, AutoDelete -> True], PaddedForm[#1, {4, 2}] & ], TagBox[InterpretationBox[StyleBox["\"12\"", ShowStringCharacters -> False], 12, Editable -> False], NumberForm[#1, 3] & ]}"#
     );
+    // A term with a negative coefficient is subtracted, its magnitude set
+    // in the form — the imaginary part of a complex number included.
+    assert_eq!(
+      interpret("ToString[ToBoxes[NumberForm[x - 2.5 y, 3]], InputForm]")
+        .unwrap(),
+      r#"TagBox[RowBox[{"x", "-", RowBox[{InterpretationBox[StyleBox["\"2.5\"", ShowStringCharacters -> False], 2.5, AutoDelete -> True], " ", "y"}]}], NumberForm[#1, 3] & ]"#
+    );
+    assert_eq!(
+      interpret("b = ToBoxes[NumberForm[-1.5 - 2.5 I, 3]]; {b[[1, 1, 1, 2]], b[[1, 1, 2]], b[[1, 1, 3, 1, 1, 2]]}").unwrap(),
+      "{-1.5, -, 2.5}"
+    );
+    // Set as a label, its imaginary unit is the typeset `ⅈ`, not `I`.
+    for code in [
+      "ExportString[Column[{NumberForm[-0.1 - 1.41421 I, 3]}], \"SVG\"]",
+      "ExportString[Text[NumberForm[-0.1 + 1.41421 I, 3]], \"SVG\"]",
+    ] {
+      let svg = interpret(code).unwrap();
+      assert!(svg.contains(" 1.41 <tspan"), "{code}: {svg}");
+      assert!(!svg.contains("1.41 I"), "{code}: {svg}");
+    }
     // Drawn, the digits show without their quotes.
     let svg =
       interpret("ExportString[NumberForm[-1.17539, {5, 3}], \"SVG\"]").unwrap();

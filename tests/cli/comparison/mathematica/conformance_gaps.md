@@ -12850,3 +12850,13 @@ correctly rounded `3.141593438987837*^6` and `62831.06767562193`.
 `DirichletBeta[39.]` and `DirichletBeta[41.]` likewise are
 `1.0000000000000155` and `0.9999999999999887` in wolframscript, where
 Woxi gives `1.`.
+
+## Height of a two-line `Text[Column[…]]` in a short `Pane` (unverified)
+
+`Pane[Text[Row[{Style["label: ", "Label"], Column[{a, b}]}]], {250, 30}]`
+sets the column's two lines 36 points tall in Woxi (two lines at the text
+face's 1.28 em pitch at size 14), so the 30-point Pane clips the bottom of
+the second line. A Wolfram front-end snapshot of the same layout shows both
+lines whole inside the Pane, which points to a smaller text size or tighter
+row spacing for `Text` output. Not measured against `wolframscript` yet
+(e.g. with `Rasterize[Text[Column[{"a", "b"}]], "RasterSize"]`).
