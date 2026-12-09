@@ -10466,6 +10466,17 @@ fn turn_inset_picture(
   (*w, *h) = (rw, rh);
 }
 
+/// The color an `Inset[obj, pos, …, Background -> color]` paints behind
+/// its object; `None` for no `Background` option or `Background -> None`.
+fn inset_background_color(args: &[Expr]) -> Option<Color> {
+  args
+    .iter()
+    .skip(1)
+    .filter_map(option_kv)
+    .find(|(name, _)| *name == "Background")
+    .and_then(|(_, value)| parse_color(value))
+}
+
 fn inset_primitives(
   args: &[Expr],
   errors: &mut Vec<String>,
@@ -10857,8 +10868,24 @@ fn inset_primitives(
     } else {
       svg.clone()
     };
-    let mut source = plot.map(|g| Box::new(g.clone()));
     let (mut w, mut h) = (dims.nat_w, dims.nat_h);
+    // `Inset[obj, pos, …, Background -> color]` paints the box the object
+    // occupies (whatever it overlaps is hidden behind it), so the picture
+    // can no longer be laid out anew from its source alone.
+    let inset_background = inset_background_color(args);
+    if let Some(color) = &inset_background {
+      svg = format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w:.2}\" \
+         height=\"{h:.2}\" viewBox=\"0 0 {w:.2} {h:.2}\">\
+         <rect x=\"0\" y=\"0\" width=\"{w:.2}\" height=\"{h:.2}\" \
+         fill=\"{}\"{}/>{svg}</svg>",
+        color.to_svg_rgb(),
+        color.opacity_attr(),
+      );
+    }
+    let mut source = plot
+      .filter(|_| inset_background.is_none())
+      .map(|g| Box::new(g.clone()));
     // A size with one `Automatic` side keeps the picture's own shape on
     // screen. The missing side is left as NaN and worked out from the
     // given one once its size in pixels is known (see `render_primitive`),
@@ -15405,7 +15432,9 @@ fn scale_primitive(
 }
 
 /// Trim a polyline by `setback.0` from the start and `setback.1` from the end,
-/// measured in coordinate-space distance along the path.
+/// measured in coordinate-space distance along the path. A negative setback
+/// lengthens the arrow instead: that end is pushed out along the direction
+/// of its end segment by the given distance.
 fn apply_setback(
   points: &[(f64, f64)],
   setback: (f64, f64),
@@ -15414,6 +15443,27 @@ fn apply_setback(
     return points.to_vec();
   }
   let (s_start, s_end) = setback;
+  if s_start < 0.0 || s_end < 0.0 {
+    // Move the end point `p` away from its neighbour `q` by `len`.
+    let extend = |p: (f64, f64), q: (f64, f64), len: f64| {
+      let (dx, dy) = (p.0 - q.0, p.1 - q.1);
+      let d = (dx * dx + dy * dy).sqrt();
+      if d > 0.0 {
+        (p.0 + dx / d * len, p.1 + dy / d * len)
+      } else {
+        p
+      }
+    };
+    let mut extended = points.to_vec();
+    let n = extended.len();
+    if s_start < 0.0 {
+      extended[0] = extend(points[0], points[1], -s_start);
+    }
+    if s_end < 0.0 {
+      extended[n - 1] = extend(points[n - 1], points[n - 2], -s_end);
+    }
+    return apply_setback(&extended, (s_start.max(0.0), s_end.max(0.0)));
+  }
   if s_start <= 0.0 && s_end <= 0.0 {
     return points.to_vec();
   }
@@ -23482,18 +23532,55 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   } else if let Some(lines) = &plot_label
     && lines.iter().any(|l| !l.is_empty())
   {
-    let cx = margin_left + svg_w / 2.0;
+    let title_attrs = label_font.attrs();
+    let title_family = label_font.family_attr();
+    let bold_title = title_attrs.contains("bold");
     // A title wider than the picture (a long `Row` of text and numbers)
-    // shrinks to fit instead of being clipped at both edges.
+    // shrinks to fit instead of being clipped at both edges. A title set
+    // in bold as a whole (`Style[label, Bold]`) is that much wider.
+    let fit_width = if bold_title {
+      (total_width - 8.0) / crate::functions::plot_padding::BOLD_WIDTH_SCALE
+        + 8.0
+    } else {
+      total_width
+    };
     let title_size =
-      fit_title_font(lines, label_font.size.unwrap_or(TITLE_FONT), total_width);
+      fit_title_font(lines, label_font.size.unwrap_or(TITLE_FONT), fit_width);
+    // The widest line as set, for keeping the title inside the picture.
+    let title_width = {
+      let w = lines
+        .iter()
+        .flat_map(|l| l.split('\n'))
+        .map(|l| {
+          crate::functions::plot_padding::text_width(
+            l,
+            markup_max_font_size(l).unwrap_or(title_size),
+          )
+        })
+        .fold(0.0, f64::max);
+      if bold_title {
+        w * crate::functions::plot_padding::BOLD_WIDTH_SCALE
+      } else {
+        w
+      }
+    };
+    // Centered over the plot area, but moved over (as far as it can be)
+    // where that would run it past an edge of the picture: a narrow plot
+    // with wide tick labels on one side would otherwise clip its title.
+    let cx = {
+      let cx = margin_left + svg_w / 2.0;
+      let half = title_width / 2.0;
+      if 2.0 * half <= total_width {
+        cx.clamp(half, total_width - half)
+      } else {
+        total_width / 2.0
+      }
+    };
     // The first baseline sits one ascent of that line's largest glyphs
     // down, and each further line one pitch of its own size below the last.
     let glyph_size = lines
       .first()
       .map_or(title_size, |l| plot_label_line_size(l, title_size));
-    let title_attrs = label_font.attrs();
-    let title_family = label_font.family_attr();
     // The band at the top of the picture, above the padding.
     let title_top = match image_padding {
       Some([.., top]) => (margin_top - top - decorations.title).max(0.0),
@@ -23505,21 +23592,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let tx = if plot_label_alignment == ColumnAlignment::Center {
       cx
     } else {
-      let w = lines
-        .iter()
-        .map(|l| {
-          crate::functions::plot_padding::text_width(
-            l,
-            markup_max_font_size(l).unwrap_or(title_size),
-          )
-        })
-        .fold(0.0, f64::max);
-      let w = if title_attrs.contains("bold") {
-        w * crate::functions::plot_padding::BOLD_WIDTH_SCALE
-      } else {
-        w
-      };
-      plot_label_alignment.anchor_x(cx, w)
+      plot_label_alignment.anchor_x(cx, title_width)
     };
     svg.push_str(&format!(
       "<text x=\"{tx:.1}\" y=\"{:.2}\" text-anchor=\"{anchor}\" \
