@@ -5775,9 +5775,12 @@ pub fn arcsech_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // 1/x + I Sqrt[1 - 1/x^2] rather than with the platform's `acos`,
       // which can be an ulp off wolframscript's (ArcSech[2.] = I Pi/3), and
       // the real part is exactly 0.
+      // 1 - 1/x^2 is formed as (x - 1)/x (x + 1)/x: `x ∓ 1` is exact
+      // near the branch points x = ±1, where `1 - y^2` would cancel.
       let y = 1.0 / x;
       if y.abs() < 1.0 {
-        return build_complex_float_result(0.0, (1.0 - y * y).sqrt().atan2(y));
+        let sine = ((x - 1.0) / x * ((x + 1.0) / x)).sqrt();
+        return build_complex_float_result(0.0, sine.atan2(y));
       }
       // -1 <= x < 0: delegate for the complex result.
       return crate::evaluator::evaluate_function_call_ast(
