@@ -41734,6 +41734,39 @@ fn wrap_row_cell_to_width(
   if items.len() < 2 {
     return None;
   }
+  let text_face =
+    in_text_face || layers.iter().any(|(name, _)| *name == "Text");
+  let lines = break_row_items_into_lines(
+    row,
+    &layers,
+    &items,
+    max_w,
+    split_words,
+    text_face,
+  )?;
+  if lines.len() < 2 {
+    return None;
+  }
+  Some(wrapped_row_lines_column(
+    lines,
+    &layers,
+    split_words.then_some(max_w),
+  ))
+}
+
+/// The pieces `items` of `row` (under the wrappers `layers`) broken into
+/// lines of at most `max_w` pixels, each line a `Row` taking as many pieces
+/// as fit (at least one), measured as it is drawn. With `split_words` the
+/// pieces are words, whose breaking spaces neither end nor start a line.
+/// A single line when everything fits.
+fn break_row_items_into_lines(
+  row: &Expr,
+  layers: &[(&str, &[Expr])],
+  items: &[Expr],
+  max_w: f64,
+  split_words: bool,
+  text_face: bool,
+) -> Option<Vec<Expr>> {
   // A line's pieces, adjacent words joined back into one string.
   let line_items = |part: &[Expr]| -> Vec<Expr> {
     let mut out: Vec<Expr> = Vec::new();
@@ -41749,8 +41782,6 @@ fn wrap_row_cell_to_width(
   };
   // A line is measured as it is drawn: in the cell's style, as a picture
   // when an item of it is two-dimensional and as a row of text otherwise.
-  let text_face =
-    in_text_face || layers.iter().any(|(name, _)| *name == "Text");
   let directives: Vec<Expr> =
     layers.iter().flat_map(|(_, d)| d.iter().cloned()).collect();
   let width_of = |part: &[Expr]| -> Option<f64> {
@@ -41787,8 +41818,8 @@ fn wrap_row_cell_to_width(
     let svg = row_to_svg(&[Expr::List(styled.into())])?;
     parse_svg_dimensions(&svg).map(|d| d.nat_w)
   };
-  if width_of(&items)? <= max_w {
-    return None;
+  if width_of(items)? <= max_w {
+    return Some(vec![call1("Row", Expr::List(line_items(items).into()))]);
   }
   let mut lines: Vec<Expr> = Vec::new();
   let mut start = 0;
@@ -41822,9 +41853,16 @@ fn wrap_row_cell_to_width(
     lines.push(call1("Row", Expr::List(line.into())));
     start = end;
   }
-  if lines.len() < 2 {
-    return None;
-  }
+  Some(lines)
+}
+
+/// The lines of a broken row stacked flush left in a `Column` under the
+/// wrappers `layers`; `width` (pixels) makes the column that wide.
+fn wrapped_row_lines_column(
+  lines: Vec<Expr>,
+  layers: &[(&str, &[Expr])],
+  width: Option<f64>,
+) -> Expr {
   let mut column_args = vec![
     Expr::List(lines.into()),
     Expr::Identifier("Left".to_string()),
@@ -41838,13 +41876,151 @@ fn wrap_row_cell_to_width(
   });
   // The lines continue one item of a fixed-width column, so they fill that
   // width flush with its edge rather than inset like a nested column.
-  if split_words {
+  if let Some(max_w) = width {
     column_args.push(Expr::Rule {
       pattern: Box::new(Expr::Identifier("ItemSize".to_string())),
-      replacement: Box::new(Expr::Real(max_w / column_item_font_size(&layers))),
+      replacement: Box::new(Expr::Real(max_w / column_item_font_size(layers))),
     });
   }
-  Some(rewrap_column_item(call("Column", column_args), &layers))
+  rewrap_column_item(call("Column", column_args), layers)
+}
+
+/// A grid cell `Row[items, …, ImageSize -> w]` (possibly under `Style` and
+/// `Text` wrappers) set as the front end sets it: a paragraph `w` points
+/// wide, flush left, whose text flows across its items and breaks between
+/// words at that width. A line break inside a string (also a styled one)
+/// starts a new line, and a nested plain `Row` of text continues the same
+/// paragraph rather than standing as a block of its own. `None` when the
+/// cell is no such row.
+pub(crate) fn fixed_width_row_cell(
+  cell: &Expr,
+  in_text_face: bool,
+) -> Option<Expr> {
+  let (row, layers) = column_item_layers(cell);
+  let Expr::FunctionCall { name, args } = row else {
+    return None;
+  };
+  if name != "Row" || args.len() < 2 {
+    return None;
+  }
+  // Only the `ImageSize` follows the items: a separator is drawn between
+  // them, which the flowing paragraph has no place for, and the row's own
+  // layout honors its other options (`Alignment`, `Frame`, …).
+  if !args[1..]
+    .iter()
+    .all(|a| matches!(option_kv(a), Some(("ImageSize", _))))
+  {
+    return None;
+  }
+  let width = row_image_width_points(args)?;
+  let Expr::List(row_items) = &args[0] else {
+    return None;
+  };
+  // The paragraph's pieces: its words (each with the spaces after it),
+  // split into hard lines at the line breaks of its strings.
+  let mut paragraphs: Vec<Vec<Expr>> = vec![Vec::new()];
+  fn push_text(
+    paragraphs: &mut Vec<Vec<Expr>>,
+    text: &str,
+    restyle: &dyn Fn(&str) -> Expr,
+  ) {
+    for (k, line) in text.split('\n').enumerate() {
+      if k > 0 {
+        paragraphs.push(Vec::new());
+      }
+      if let Some(last) = paragraphs.last_mut() {
+        last.extend(line.split_inclusive(' ').map(restyle));
+      }
+    }
+  }
+  fn collect(paragraphs: &mut Vec<Vec<Expr>>, item: &Expr) {
+    match item {
+      Expr::String(text)
+        if !text.contains(crate::functions::string_ast::BOX_START) =>
+      {
+        push_text(paragraphs, text, &str_expr);
+      }
+      Expr::FunctionCall { name, args }
+        if name == "Style"
+          && matches!(args.first(), Some(Expr::String(t))
+            if !t.contains(crate::functions::string_ast::BOX_START)) =>
+      {
+        let Some(Expr::String(text)) = args.first() else {
+          return;
+        };
+        let directives = &args[1..];
+        push_text(paragraphs, text, &|word| {
+          call(
+            "Style",
+            std::iter::once(str_expr(word))
+              .chain(directives.iter().cloned())
+              .collect(),
+          )
+        });
+      }
+      // A plain nested `Row` of items flows on in the same paragraph.
+      Expr::FunctionCall { name, args } if name == "Row" && args.len() == 1 => {
+        match &args[0] {
+          Expr::List(items) => {
+            for inner in items {
+              collect(paragraphs, inner);
+            }
+          }
+          _ => paragraphs.last_mut().unwrap().push(item.clone()),
+        }
+      }
+      other => paragraphs.last_mut().unwrap().push(other.clone()),
+    }
+  }
+  for item in row_items {
+    collect(&mut paragraphs, item);
+  }
+  // A row of pictures keeps its own layout in the box; only a paragraph of
+  // text (possibly with typeset formulas) flows.
+  let pieces = || paragraphs.iter().flatten();
+  if pieces().any(|p| is_picture_choice(strip_style_wrappers(p)))
+    || !pieces().any(|p| {
+      matches!(strip_style_wrappers(p), Expr::String(t) if !t.trim().is_empty())
+    })
+  {
+    return None;
+  }
+  // Only the options the paragraph does not take up itself stay on the
+  // lines' row, which is measured without its `ImageSize`.
+  let measured_row = call1("Row", args[0].clone());
+  let text_face =
+    in_text_face || layers.iter().any(|(name, _)| *name == "Text");
+  let mut lines: Vec<Expr> = Vec::new();
+  for paragraph in &paragraphs {
+    // An empty hard line keeps its height as a blank line.
+    if paragraph.is_empty() {
+      lines.push(call1("Row", Expr::List(vec![str_expr("")].into())));
+      continue;
+    }
+    let mut broken = break_row_items_into_lines(
+      &measured_row,
+      &layers,
+      paragraph,
+      width,
+      true,
+      text_face,
+    )?;
+    // The spaces a hard line ends with are not drawn either.
+    if let Some(Expr::FunctionCall {
+      args: line_args, ..
+    }) = broken.last_mut()
+      && let Some(Expr::List(parts)) = line_args.first_mut()
+    {
+      let mut parts_vec = parts.to_vec();
+      if let Some(Expr::String(last)) = parts_vec.last_mut() {
+        let trimmed = last.trim_end().to_string();
+        *last = trimmed;
+      }
+      *parts = parts_vec.into();
+    }
+    lines.extend(broken);
+  }
+  Some(wrapped_row_lines_column(lines, &layers, Some(width)))
 }
 
 fn grid_svg_styled_internal_reporting(
@@ -42909,6 +43085,17 @@ fn grid_svg_styled_internal_reporting(
         .1,
     )
   };
+  // A `Row[…, ImageSize -> w]` cell is a paragraph `w` points wide.
+  for (i, row) in rows.iter_mut().enumerate() {
+    for (j, cell) in row.iter_mut().enumerate() {
+      if let Some(wrapped) = fixed_width_row_cell(
+        &row_cell_in_grid_style(cell, default_style),
+        text_face_grid || text_face_cells.contains(&(i, j)),
+      ) {
+        *cell = wrapped;
+      }
+    }
+  }
   if item_size_w.is_some() {
     for (i, row) in rows.iter_mut().enumerate() {
       for j in 0..row.len() {

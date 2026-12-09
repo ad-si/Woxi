@@ -8646,6 +8646,13 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
   if let Some(merged) = traditional_style_merged(expr) {
     return expr_to_svg(&merged);
   }
+  // A text `Row[…, ImageSize -> w]` is a paragraph `w` points wide, its
+  // text flowing across the items and wrapping at that width.
+  if let Some(paragraph) =
+    crate::functions::graphics::fixed_width_row_cell(expr, false)
+  {
+    return expr_to_svg(&paragraph);
+  }
   // A volume is drawn as its perspective volume rendering.
   if matches!(expr, Expr::FunctionCall { name, .. } if name == "Image3D")
     && let Some(image) =
