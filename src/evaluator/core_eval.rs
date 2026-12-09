@@ -452,8 +452,31 @@ pub(super) fn needs_reevaluation(expr: &Expr, self_name: &str) -> bool {
       n == self_name || ENV.with(|e| e.borrow().contains_key(n))
     }
     Expr::List(items) => {
-      !is_shared_inert_list(items)
-        && items.iter().any(|a| needs_reevaluation(a, self_name))
+      if is_shared_inert_list(items) {
+        return false;
+      }
+      // Without calls, the answer is whether a mentioned symbol is bound,
+      // read off the memo of a shared or tree-backed list.
+      if items.memoizes()
+        && let Some(names) = list_mentions(items)
+        && names.iter().all(|(_, head)| !head)
+      {
+        return names.iter().any(|(n, _)| {
+          n == self_name || ENV.with(|e| e.borrow().contains_key(n))
+        });
+      }
+      // Elements other than lists first: a call answers at once, before a
+      // value nested in itself step by step (`r = {r, x^i}`) is walked all
+      // the way down.
+      let is_list = |a: &&Expr| matches!(a, Expr::List(_));
+      items
+        .iter()
+        .filter(|a| !is_list(a))
+        .any(|a| needs_reevaluation(a, self_name))
+        || items
+          .iter()
+          .filter(is_list)
+          .any(|a| needs_reevaluation(a, self_name))
     }
     // FunctionCall / BinaryOp / UnaryOp / CurriedCall stored via SetDelayed
     // (`x := expr`) must be re-evaluated on each lookup — that is the whole
@@ -1144,9 +1167,11 @@ fn evaluate_expr_to_expr_early_dispatch(
     }
     "Sum" | "ParallelSum" | "Product" | "ParallelProduct" | "NSum"
     | "NProduct"
-      if let Some(rewritten) = rename_compound_iterators(args) =>
+      if let Some((rewritten, renamed)) = rename_compound_iterators(args) =>
     {
-      return Ok(Some(evaluate_expr_to_expr(&call(name, rewritten))?));
+      return Ok(Some(evaluate_with_compound_iterators(&renamed, || {
+        evaluate_expr_to_expr(&call(name, rewritten))
+      })?));
     }
     "Sum" | "ParallelSum" | "Product" | "ParallelProduct"
       if let Some((rewritten, fresh)) = name_count_only_iterators(args) =>
@@ -1282,8 +1307,11 @@ fn malformed_sum_iterators(name: &str, args: &[Expr]) -> Option<Expr> {
 /// `Table[Subscript[x, 1]^2, {Subscript[x, 1], 3}]`. Rename each such
 /// iterator of an iterating function's `args` (body first) to a fresh symbol
 /// throughout the body and the later iterators; `None` when every iterator
-/// is already a symbol.
-pub fn rename_compound_iterators(args: &[Expr]) -> Option<Vec<Expr>> {
+/// is already a symbol. Alongside the rewritten `args` come the
+/// `(fresh, original)` pairs that [`restore_compound_iterators`] maps back.
+pub fn rename_compound_iterators(
+  args: &[Expr],
+) -> Option<(Vec<Expr>, Vec<(Expr, Expr)>)> {
   let compound_var = |it: &Expr| match it {
     Expr::List(items)
       if items.len() >= 2 && matches!(items[0], Expr::FunctionCall { .. }) =>
@@ -1296,6 +1324,7 @@ pub fn rename_compound_iterators(args: &[Expr]) -> Option<Vec<Expr>> {
     return None;
   }
   let mut rewritten = args.to_vec();
+  let mut renamed = Vec::new();
   for i in 1..rewritten.len() {
     let Some(var) = compound_var(&rewritten[i]) else {
       continue;
@@ -1309,8 +1338,56 @@ pub fn rename_compound_iterators(args: &[Expr]) -> Option<Vec<Expr>> {
     for spec in &mut rewritten[i..] {
       *spec = substitute(spec);
     }
+    renamed.push((fresh, var));
   }
-  Some(rewritten)
+  Some((rewritten, renamed))
+}
+
+/// Run the iteration `run` of a call whose compound iterators
+/// [`rename_compound_iterators`] renamed.
+///
+/// Wolfram gives the compound variable itself the current value while the
+/// loop runs, so the body also sees it where it is only built at run time
+/// (`data[[Plus @@ Array[i, 2]]]`, or a function `g[] := i[1]` called from
+/// the body): each `i[1]` is defined as its fresh name for the duration of
+/// the loop, and the head's earlier definitions are restored afterwards.
+/// The original variables are also put back wherever the fresh names
+/// survive in the result — in held parts the iteration never evaluated
+/// (`Table[Hold[x[1]], {x[1], 2}]` is `{Hold[x[1]], Hold[x[1]]}`).
+pub fn evaluate_with_compound_iterators(
+  renamed: &[(Expr, Expr)],
+  run: impl FnOnce() -> Result<Expr, InterpreterError>,
+) -> Result<Expr, InterpreterError> {
+  let mut saved: Vec<(String, Expr)> = Vec::new();
+  for (fresh, var) in renamed {
+    let Expr::FunctionCall { name: head, .. } = var else {
+      continue;
+    };
+    if crate::evaluator::pattern_matching::is_symbol_protected(head) {
+      continue;
+    }
+    if !saved.iter().any(|(h, _)| h == head) {
+      let current = evaluate_expr_to_expr(&call(
+        "DownValues",
+        vec![Expr::Identifier(head.clone())],
+      ))?;
+      saved.push((head.clone(), current));
+    }
+    evaluate_expr_to_expr(&call(
+      "SetDelayed",
+      vec![var.clone(), fresh.clone()],
+    ))?;
+  }
+  let result = run();
+  for (head, values) in saved.into_iter().rev() {
+    evaluate_expr_to_expr(&call(
+      "Set",
+      vec![call("DownValues", vec![Expr::Identifier(head)]), values],
+    ))?;
+  }
+  Ok(renamed.iter().fold(result?, |acc, (fresh, var)| {
+    crate::functions::polynomial_ast::solve::substitute_expr(&acc, fresh, var)
+  }))
 }
 
 /// Whether an expression is a valid rules slot for ReplaceAll /
@@ -1448,7 +1525,41 @@ fn evaluate_expr_to_expr_impl(expr: &Expr) -> Result<Expr, InterpreterError> {
     }
     result => result,
   }?;
-  reevaluate_after_own_value_change(expr, result, assign_seq)
+  let result = reevaluate_after_own_value_change(expr, result, assign_seq)?;
+  Ok(share_nested_result(result))
+}
+
+/// Switch the arguments of a result nested at least three calls or lists
+/// deep to the shared representation, so they can carry the mark of a
+/// verified fixed point (see `evaluate_reusing_fixed_point`). Wrapping an
+/// evaluated value one level deeper, as in `Nest[g[#, y] &, 0, 3000]` or
+/// `FixedPoint`, then evaluates only the new level instead of the whole
+/// value, which also kept such nests under `$RecursionLimit`.
+fn share_nested_result(mut result: Expr) -> Expr {
+  let nested = |e: &Expr| match e {
+    Expr::List(items) | Expr::FunctionCall { args: items, .. } => {
+      items.memoizes()
+        || items
+          .iter()
+          .any(|a| matches!(a, Expr::List(_) | Expr::FunctionCall { .. }))
+    }
+    _ => false,
+  };
+  if let Expr::List(items) | Expr::FunctionCall { args: items, .. } = &result
+    && !items.memoizes()
+    && items.iter().any(nested)
+  {
+    // Large lists inside are shared first: `share_large_lists` stops at a
+    // shared list, so a stored value holding this one would otherwise keep
+    // them as plain vectors, copied whole by every read of a part.
+    share_large_lists(&mut result, 0);
+    if let Expr::List(items) | Expr::FunctionCall { args: items, .. } =
+      &mut result
+    {
+      items.share();
+    }
+  }
+  result
 }
 
 /// Heads that hold their arguments by name in the evaluator rather than
@@ -1652,8 +1763,11 @@ fn evaluate_reusing_fixed_point(
 ) -> Result<Expr, InterpreterError> {
   let epoch = crate::epoch::current_epoch();
   let protected_epoch = crate::epoch::current_protected_epoch();
-  let mark = items.evaluated_at();
-  if mark == epoch || mark == protected_epoch {
+  let mark = items.evaluated_mark();
+  if mark.epoch == epoch
+    || mark.epoch == protected_epoch
+    || mark_survives_own_values(expr, items, mark)
+  {
     return Ok(expr.clone());
   }
   let effects = crate::epoch::side_effect_count();
@@ -1675,6 +1789,131 @@ fn evaluate_reusing_fixed_point(
   Ok(result)
 }
 
+/// A mark set at an epoch that has moved on still holds when only own
+/// values of symbols the expression cannot depend on were assigned since
+/// (the loop variable of `Do[r = {r, x^i}, …]` for the value of `r`), so
+/// reading the value does not evaluate it all the way down again.
+///
+/// The expression must depend on own values alone: every head it calls is
+/// protected (a user function's rules could read any symbol), and no
+/// unprotected symbol it mentions has upvalues (their conditions could).
+/// Every other kind of change advances the protected epoch too, and the
+/// log of recent assignments names the symbols whose own values changed.
+fn mark_survives_own_values(
+  expr: &Expr,
+  items: &crate::ExprList,
+  mark: crate::expr_list::EvaluatedMark,
+) -> bool {
+  use crate::epoch::{
+    AssignedSince, assigned_symbol, own_values_assigned_since,
+  };
+  if mark.epoch == 0
+    || mark.protected_epoch != crate::epoch::current_protected_epoch()
+  {
+    return false;
+  }
+  let assigned = match own_values_assigned_since(mark.own_value_seq) {
+    AssignedSince::Any => return false,
+    assigned => assigned,
+  };
+  let Some(mentions) = list_mentions(items) else {
+    return false;
+  };
+  let head = match expr {
+    Expr::FunctionCall { name, .. } => Some((name, true)),
+    _ => None,
+  };
+  let independent = |name: &String, as_head: bool| {
+    if !name.starts_with('$')
+      && crate::evaluator::pattern_matching::is_symbol_protected(name)
+    {
+      return true;
+    }
+    !as_head
+      && !assigned_symbol(&assigned, name)
+      && !crate::UPVALUES.with(|m| m.borrow().contains_key(name))
+  };
+  head.into_iter().all(|(n, h)| independent(n, h))
+    && mentions.iter().all(|(n, h)| independent(n, *h))
+}
+
+/// The most distinct symbols a memo of `list_mentions` records; an
+/// expression mentioning more is not memoized (`None`), so the memo stays
+/// small.
+const MENTIONS_CAP: usize = 32;
+
+/// The symbols the elements of `items` mention (see
+/// `crate::expr_list::Mentions`), memoized on a shared or tree-backed list:
+/// a list nested in itself step by step (`r = {r, x}` in a loop) answers
+/// from the memo of the previous step instead of being walked whole.
+pub(crate) fn list_mentions(
+  items: &crate::ExprList,
+) -> crate::expr_list::Mentions {
+  items.cached_mentions(|elements| {
+    let mut acc = Vec::new();
+    for e in elements {
+      if !add_mentions(e, &mut acc) {
+        return None;
+      }
+    }
+    Some(std::sync::Arc::new(acc))
+  })
+}
+
+fn add_mention(acc: &mut Vec<(String, bool)>, name: &str, head: bool) -> bool {
+  if let Some(entry) = acc.iter_mut().find(|(n, _)| n == name) {
+    entry.1 |= head;
+    true
+  } else if acc.len() < MENTIONS_CAP {
+    acc.push((name.to_string(), head));
+    true
+  } else {
+    false
+  }
+}
+
+fn add_list_mentions(
+  items: &crate::ExprList,
+  acc: &mut Vec<(String, bool)>,
+) -> bool {
+  if !items.memoizes() {
+    return items.iter().all(|e| add_mentions(e, acc));
+  }
+  match list_mentions(items) {
+    Some(names) => names.iter().all(|(n, h)| add_mention(acc, n, *h)),
+    None => false,
+  }
+}
+
+/// Add the symbols `expr` mentions to `acc`; false when it holds something
+/// that is not only numbers, strings, symbols, lists, calls and operators,
+/// or too many symbols.
+fn add_mentions(expr: &Expr, acc: &mut Vec<(String, bool)>) -> bool {
+  match expr {
+    Expr::Integer(_)
+    | Expr::BigInteger(_)
+    | Expr::Real(_)
+    | Expr::BigFloat(..)
+    | Expr::String(_) => true,
+    Expr::Identifier(name) | Expr::Constant(name) => {
+      add_mention(acc, name, false)
+    }
+    Expr::List(items) => add_list_mentions(items, acc),
+    Expr::FunctionCall { name, args } => {
+      add_mention(acc, name, true) && add_list_mentions(args, acc)
+    }
+    // Operators stand for built-in, protected heads.
+    Expr::BinaryOp { left, right, .. } => {
+      add_mentions(left, acc) && add_mentions(right, acc)
+    }
+    Expr::UnaryOp { operand, .. } => add_mentions(operand, acc),
+    Expr::Comparison { operands, .. } => {
+      operands.iter().all(|o| add_mentions(o, acc))
+    }
+    _ => false,
+  }
+}
+
 /// Whether every symbol `expr` mentions, heads included, is protected, and
 /// it is built only from numbers, strings, symbols, lists, calls and
 /// operators.
@@ -1689,6 +1928,16 @@ pub(crate) fn mentions_only_protected_symbols(expr: &Expr) -> bool {
             true
           }
     };
+    // A shared or tree-backed list answers from its memo when it has one,
+    // so a value nested in itself step by step is not walked whole on
+    // every step.
+    let memoized = |items: &crate::ExprList| {
+      if items.memoizes() {
+        list_mentions(items)
+      } else {
+        None
+      }
+    };
     match e {
       Expr::Integer(_)
       | Expr::BigInteger(_)
@@ -1696,9 +1945,16 @@ pub(crate) fn mentions_only_protected_symbols(expr: &Expr) -> bool {
       | Expr::BigFloat(..)
       | Expr::String(_) => true,
       Expr::Identifier(name) | Expr::Constant(name) => check(name),
-      Expr::List(items) => items.iter().all(|i| go(i, seen)),
+      Expr::List(items) => match memoized(items) {
+        Some(names) => names.iter().all(|(n, _)| check(n)),
+        None => items.iter().all(|i| go(i, seen)),
+      },
       Expr::FunctionCall { name, args } => {
-        check(name) && args.iter().all(|a| go(a, seen))
+        check(name)
+          && match memoized(args) {
+            Some(names) => names.iter().all(|(n, _)| check(n)),
+            None => args.iter().all(|a| go(a, seen)),
+          }
       }
       // Operators stand for built-in, protected heads.
       Expr::BinaryOp { left, right, .. } => go(left, seen) && go(right, seen),
@@ -4417,6 +4673,116 @@ fn evaluate_expr_to_expr_uncached(
         }
       }
 
+      // For homogeneous monotone chains (all Less, all LessEqual, all
+      // Greater, all GreaterEqual) detect contradictions across non-adjacent
+      // numeric values. `1 < 3 < x < 2` is False because 3 < ... < 2 cannot
+      // hold even though x is symbolic; without this scan the pair (3, x)
+      // would short-circuit to an unevaluated form.
+      use crate::functions::math_ast::try_eval_to_f64_with_infinity as try_eval_to_f64;
+      let monotone_op = operators.first().filter(|_| {
+        operators.iter().all(|op| {
+          matches!(
+            op,
+            ComparisonOp::Less
+              | ComparisonOp::LessEqual
+              | ComparisonOp::Greater
+              | ComparisonOp::GreaterEqual
+          )
+        }) && operators.iter().skip(1).all(|op| op == &operators[0])
+      });
+      if let Some(op) = monotone_op {
+        let nums: Vec<(usize, f64)> = values
+          .iter()
+          .enumerate()
+          .filter_map(|(i, e)| try_eval_to_f64(e).map(|n| (i, n)))
+          .collect();
+        for w in nums.windows(2) {
+          // f64 conversion silently rounds 1-ULP differences above
+          // ~2^53 to a tie — `2^60 < 2^60 + 1` would otherwise
+          // short-circuit to False. Use the BigInt path when both
+          // endpoints are exact integers; let the f64 fallback handle
+          // any pair that mixes a non-integer.
+          let exact = exact_integer_ord(&values[w[0].0], &values[w[1].0])
+            .or_else(|| big_range_ord(&values[w[0].0], &values[w[1].0]));
+          let ok = match (exact, op) {
+            (Some(o), ComparisonOp::Less) => {
+              matches!(o, std::cmp::Ordering::Less)
+            }
+            (Some(o), ComparisonOp::LessEqual) => {
+              !matches!(o, std::cmp::Ordering::Greater)
+            }
+            (Some(o), ComparisonOp::Greater) => {
+              matches!(o, std::cmp::Ordering::Greater)
+            }
+            (Some(o), ComparisonOp::GreaterEqual) => {
+              !matches!(o, std::cmp::Ordering::Less)
+            }
+            (None, _) => {
+              let (l, r) = (w[0].1, w[1].1);
+              let tol_eq = || {
+                machine_tolerant_equal(&values[w[0].0], &values[w[1].0], l, r)
+              };
+              match op {
+                ComparisonOp::Less => l < r && !tol_eq(),
+                ComparisonOp::LessEqual => l <= r || tol_eq(),
+                ComparisonOp::Greater => l > r && !tol_eq(),
+                ComparisonOp::GreaterEqual => l >= r || tol_eq(),
+                _ => true,
+              }
+            }
+            _ => true,
+          };
+          if !ok {
+            return Ok(bool_expr(false));
+          }
+        }
+        // The numeric relations all hold, so a run of numeric operands
+        // shrinks to the ends that still bound a symbolic neighbor:
+        // `1 < 2 < 3 < a` is `3 < a`, `a < 1 < 2 < 3` is `a < 1` and
+        // `a < 1 < 2 < 3 < b` is `a < 1 < 3 < b`.
+        // A non-real numeric operand (`1 < 2 < 1 + I`) is left to the
+        // `::nord` handling below, which reports the whole chain before
+        // its remainder is evaluated (and reported) again.
+        let numeric: Vec<bool> = (0..values.len())
+          .map(|i| nums.iter().any(|(j, _)| *j == i))
+          .collect();
+        let has_non_real_number = values.iter().enumerate().any(|(i, e)| {
+          !numeric[i] && crate::functions::predicate_ast::is_numeric_q(e)
+        });
+        if !nums.is_empty() && nums.len() < values.len() && !has_non_real_number
+        {
+          let last = values.len() - 1;
+          let kept: Vec<Expr> = values
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| {
+              let i = *i;
+              if !numeric[i] {
+                return true;
+              }
+              let run_start = i == 0 || !numeric[i - 1];
+              let run_end = i == last || !numeric[i + 1];
+              let leading = (0..=i).all(|k| numeric[k]);
+              let trailing = (i..=last).all(|k| numeric[k]);
+              if leading {
+                run_end
+              } else if trailing {
+                run_start
+              } else {
+                run_start || run_end
+              }
+            })
+            .map(|(_, e)| e.clone())
+            .collect();
+          if kept.len() < values.len() {
+            return evaluate_expr_to_expr(&Expr::Comparison {
+              operators: vec![*op; kept.len() - 1],
+              operands: kept,
+            });
+          }
+        }
+      }
+
       // Comparisons with complex infinities: the four order relations are
       // invalid — emit `<Head>::nord` and stay unevaluated like
       // wolframscript — and Equal/Unequal between TWO complex infinities
@@ -4535,71 +4901,6 @@ fn evaluate_expr_to_expr_uncached(
           });
         }
         return Ok(result);
-      }
-
-      // For homogeneous monotone chains (all Less, all LessEqual, all
-      // Greater, all GreaterEqual) detect contradictions across non-adjacent
-      // numeric values. `1 < 3 < x < 2` is False because 3 < ... < 2 cannot
-      // hold even though x is symbolic; without this scan the pair (3, x)
-      // would short-circuit to an unevaluated form.
-      use crate::functions::math_ast::try_eval_to_f64_with_infinity as try_eval_to_f64;
-      let monotone_op = operators.first().filter(|_| {
-        operators.iter().all(|op| {
-          matches!(
-            op,
-            ComparisonOp::Less
-              | ComparisonOp::LessEqual
-              | ComparisonOp::Greater
-              | ComparisonOp::GreaterEqual
-          )
-        }) && operators.iter().skip(1).all(|op| op == &operators[0])
-      });
-      if let Some(op) = monotone_op {
-        let nums: Vec<(usize, f64)> = values
-          .iter()
-          .enumerate()
-          .filter_map(|(i, e)| try_eval_to_f64(e).map(|n| (i, n)))
-          .collect();
-        for w in nums.windows(2) {
-          // f64 conversion silently rounds 1-ULP differences above
-          // ~2^53 to a tie — `2^60 < 2^60 + 1` would otherwise
-          // short-circuit to False. Use the BigInt path when both
-          // endpoints are exact integers; let the f64 fallback handle
-          // any pair that mixes a non-integer.
-          let exact = exact_integer_ord(&values[w[0].0], &values[w[1].0])
-            .or_else(|| big_range_ord(&values[w[0].0], &values[w[1].0]));
-          let ok = match (exact, op) {
-            (Some(o), ComparisonOp::Less) => {
-              matches!(o, std::cmp::Ordering::Less)
-            }
-            (Some(o), ComparisonOp::LessEqual) => {
-              !matches!(o, std::cmp::Ordering::Greater)
-            }
-            (Some(o), ComparisonOp::Greater) => {
-              matches!(o, std::cmp::Ordering::Greater)
-            }
-            (Some(o), ComparisonOp::GreaterEqual) => {
-              !matches!(o, std::cmp::Ordering::Less)
-            }
-            (None, _) => {
-              let (l, r) = (w[0].1, w[1].1);
-              let tol_eq = || {
-                machine_tolerant_equal(&values[w[0].0], &values[w[1].0], l, r)
-              };
-              match op {
-                ComparisonOp::Less => l < r && !tol_eq(),
-                ComparisonOp::LessEqual => l <= r || tol_eq(),
-                ComparisonOp::Greater => l > r && !tol_eq(),
-                ComparisonOp::GreaterEqual => l >= r || tol_eq(),
-                _ => true,
-              }
-            }
-            _ => true,
-          };
-          if !ok {
-            return Ok(bool_expr(false));
-          }
-        }
       }
 
       // Evaluate comparison chain
@@ -5852,27 +6153,33 @@ fn evaluate_flat_chain(
       && !numeric_tree(left)
   };
   let mut grouped = false;
-  let mut work: Vec<(&Expr, bool)> = vec![(root_right, root_op == inverse)];
+  // A parsed chain is left-deep, so a sum or product on the right of an
+  // operator was bracketed: `7*(Pi/3.3)` is `Times[7, Times[Pi, 3.3^-1]]`,
+  // whose inner product Wolfram evaluates first (to a machine number here,
+  // which then rounds differently from the flat `7*Pi/3.3`). It is one
+  // operand, flattened only after it is evaluated.
+  let mut work: Vec<(&Expr, bool, bool)> =
+    vec![(root_right, root_op == inverse, true)];
   if quotient_of_quotient(root_op, root_left) {
     operands.push((root_left, false));
     grouped = true;
   } else {
-    work.push((root_left, false));
+    work.push((root_left, false, false));
   }
-  while let Some((e, inverted)) = work.pop() {
+  while let Some((e, inverted, bracketed)) = work.pop() {
     match e {
       // An inverted `(a + b)` / `(a b)` stays one operand, inverted whole.
       Expr::BinaryOp { op, left, right }
-        if !inverted && (*op == plain || *op == inverse) =>
+        if !inverted && !bracketed && (*op == plain || *op == inverse) =>
       {
-        work.push((right, *op == inverse));
+        work.push((right, *op == inverse, true));
         if quotient_of_quotient(*op, left) {
           // Evaluated as a unit (see above); keeps left-to-right order since
           // `left` would be popped next anyway.
           operands.push((left, false));
           grouped = true;
         } else {
-          work.push((left, false));
+          work.push((left, false, false));
         }
       }
       _ => operands.push((e, inverted)),
@@ -5970,24 +6277,25 @@ fn fold_chain_pairwise(
   (plain, inverse): (BinaryOperator, BinaryOperator),
   mut values: impl Iterator<Item = Expr>,
 ) -> Result<Expr, InterpreterError> {
+  // A right operand is a bracketed unit, already evaluated as one value.
   enum Work<'a> {
-    Node(&'a Expr, bool),
+    Node(&'a Expr, bool, bool),
     Combine(BinaryOperator),
   }
   let mut work = vec![
     Work::Combine(root_op),
-    Work::Node(root_right, root_op == inverse),
-    Work::Node(root_left, false),
+    Work::Node(root_right, root_op == inverse, true),
+    Work::Node(root_left, false, false),
   ];
   let mut results: Vec<Expr> = Vec::new();
   while let Some(item) = work.pop() {
     match item {
-      Work::Node(Expr::BinaryOp { op, left, right }, false)
+      Work::Node(Expr::BinaryOp { op, left, right }, false, false)
         if *op == plain || *op == inverse =>
       {
         work.push(Work::Combine(*op));
-        work.push(Work::Node(right, *op == inverse));
-        work.push(Work::Node(left, false));
+        work.push(Work::Node(right, *op == inverse, true));
+        work.push(Work::Node(left, false, false));
       }
       Work::Node(..) => {
         results.push(values.next().expect("chain: missing operand"));

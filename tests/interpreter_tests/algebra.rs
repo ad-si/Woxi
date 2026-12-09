@@ -11939,6 +11939,34 @@ mod reduce {
 mod nsolve {
   use super::*;
 
+  // Two circle arcs with exact trig coefficients of a small angle. The
+  // back-substituted root is a large canceling sum of radicals whose
+  // machine value drifts by ~1e-12, which the exact check in `Equal` used
+  // to take for a mismatch, so the only solution was dropped.
+  #[test]
+  fn radical_system_with_small_exact_angle_keeps_its_root() {
+    for (angle, expected) in [
+      ("Pi/50", "{0.99994185663, 0.01078347615}"),
+      ("Pi/25", "{0.99976698683, 0.02158638546}"),
+    ] {
+      let code = format!(
+        "sols = NSolve[{{y == Sqrt[1 - x^2], \
+         y == Sqrt[2 - (x - (Sqrt[2] + Cos[{angle}]))^2] - Sin[{angle}]}}, \
+         {{x, y}}]; \
+         {{Length[sols], Chop[({{x, y}} /. First[sols]) - {expected}, 10^-10]}}"
+      );
+      assert_eq!(interpret(&code).unwrap(), "{1, {0, 0}}", "{angle}");
+    }
+    assert_eq!(
+      interpret(
+        "Length[Solve[{y == Sqrt[1 - x^2], \
+         y == Sqrt[2 - (x - (Sqrt[2] + Cos[Pi/50]))^2] - Sin[Pi/50]}, {x, y}]]"
+      )
+      .unwrap(),
+      "1"
+    );
+  }
+
   // A line tangent to a circle meets it in a real double root. Rounding of
   // the machine coefficients used to push the discriminant negative and
   // split that root into a conjugate pair with ~1e-9 imaginary parts.
@@ -29348,6 +29376,203 @@ mod coefficient_list_non_polynomial {
           );
         }
       }
+    }
+  }
+}
+
+// A system of equations narrowed by inequalities is solved by solving the
+// equations over the reals and dropping the solutions an inequality rules
+// out. Eliminating the whole system cylindrically took seconds for two
+// circles and a line, too slow for a Manipulate redrawn on every slider move.
+mod solve_system_with_inequality_constraints {
+  use super::*;
+
+  #[test]
+  fn exact_system_keeps_solutions_satisfying_the_inequality() {
+    clear_state();
+    assert_eq!(
+      interpret("Solve[{x^2 + y^2 == 5, x - y == 1, x > 0}, {x, y}]").unwrap(),
+      "{{x -> 2, y -> 1}}"
+    );
+    assert_eq!(
+      interpret("Solve[{x^2 + y^2 == 5, x - y == 1, x < 0}, {x, y}]").unwrap(),
+      "{{x -> -1, y -> -2}}"
+    );
+    // The list and conjunction spellings agree.
+    assert_eq!(
+      interpret("Solve[x^2 + y^2 == 5 && x - y == 1 && x > 0, {x, y}]")
+        .unwrap(),
+      "{{x -> 2, y -> 1}}"
+    );
+  }
+
+  #[test]
+  fn circle_tangent_to_two_circles_and_a_line() {
+    clear_state();
+    let start = std::time::Instant::now();
+    // Every solution of the equations has a negative radius.
+    assert_eq!(
+      interpret(
+        "NSolve[{(x + 4)^2 + (y - 5)^2 == (r + 10)^2, \
+           (x - 4)^2 + (y - 4)^2 == (r + 1)^2, y - 1.5 == -r, r > 0}, \
+           {x, y, r}, Reals]"
+      )
+      .unwrap(),
+      "{}"
+    );
+    assert_eq!(
+      interpret(
+        "Round[10^6 {x, y, r} /. NSolve[{(x + 4)^2 + (y - 5)^2 == (r - 10.)^2, \
+           (x - 4)^2 + (y - 4)^2 == (r + 8.45)^2, y + 2.4 == r, r > 0}, \
+           {x, y, r}, Reals]]"
+      )
+      .unwrap(),
+      "{{-8717355, 2020492, 4420492}}"
+    );
+    assert!(start.elapsed().as_secs() < 3, "took {:?}", start.elapsed());
+  }
+}
+
+mod simplify_function_arguments {
+  use super::*;
+
+  #[test]
+  fn arguments_shrink_independently() {
+    for (code, expected) in [
+      ("Simplify[g[2 x + 2 y]]", "g[2*(x + y)]"),
+      ("Simplify[Log[2 x + 2 x y]]", "Log[2*x*(1 + y)]"),
+      ("Simplify[f[(x^2 - 1)/(x - 1)]]", "f[1 + x]"),
+      ("Simplify[Cos[y - x*(-1 + 2*y)]]", "Cos[x + y - 2*x*y]"),
+      // A tie in leaf count keeps the argument as written.
+      ("Simplify[f[x + x y]]", "f[x + x*y]"),
+      (
+        "Simplify[{x + x y, f[2 a + 2 b]}]",
+        "{x*(1 + y), f[2*(a + b)]}",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn equal_arguments_written_differently_cancel() {
+    for (code, expected) in [
+      ("Simplify[Cos[y - x*(-1 + 2*y)] - Cos[x + y - 2*x*y]]", "0"),
+      ("Simplify[f[y - x*(-1 + 2*y)] - f[x + y - 2 x y]]", "0"),
+      ("Simplify[Sin[(x^2 - 1)/(x - 1)]^2 + Cos[x + 1]^2]", "1"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+/// SimplifyCount ties of a univariate quotient: a monomial numerator's
+/// coefficient joins the flat Times (`-(x/(-2 + x))` costs 11, as its flip
+/// `x/(2 - x)` does, and the input stays), and a flip beats the numerator's
+/// minus-pull.
+mod simplify_quotient_flip_ties {
+  use super::*;
+
+  #[test]
+  fn ties() {
+    for (code, expected) in [
+      ("Simplify[-x/(-2 + x)]", "-(x/(-2 + x))"),
+      ("Simplify[-x^2/(-2 + x)]", "-(x^2/(-2 + x))"),
+      ("Simplify[-x/(1 - x)]", "x/(-1 + x)"),
+      ("Simplify[(-2 - x)/(-2 + x)]", "(2 + x)/(2 - x)"),
+      ("Simplify[(-1 - x)/(-2 + x)]", "(1 + x)/(2 - x)"),
+      ("Simplify[(-1 - 2 x)/(-2 + x)]", "(1 + 2*x)/(2 - x)"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+/// FactorSquareFreeList orders its factors as Wolfram does: by degree in
+/// y = x^g (g the gcd of the exponents, the bare factor x being y), then
+/// as Sort orders the polynomials in y.
+mod factor_square_free_list_order {
+  use super::*;
+
+  #[test]
+  fn order() {
+    for (code, expected) in [
+      (
+        "FactorSquareFreeList[5 x - 5 x^3]",
+        "{{-5, 1}, {x, 1}, {-1 + x^2, 1}}",
+      ),
+      (
+        "FactorSquareFreeList[x^4 - x^2]",
+        "{{1, 1}, {-1 + x^2, 1}, {x, 2}}",
+      ),
+      (
+        "FactorSquareFreeList[Expand[x^2 (x^4 - 2)]]",
+        "{{1, 1}, {x, 2}, {-2 + x^4, 1}}",
+      ),
+      (
+        "FactorSquareFreeList[Expand[x^6 (x^3 - 2)]]",
+        "{{1, 1}, {-2 + x^3, 1}, {x, 6}}",
+      ),
+      (
+        "FactorSquareFreeList[Expand[(3 x + 2) (x^2 + 3)^2]]",
+        "{{1, 1}, {2 + 3*x, 1}, {3 + x^2, 2}}",
+      ),
+      (
+        "FactorSquareFreeList[Expand[(x^2 + 1) (x^2 - x + 2)^2]]",
+        "{{1, 1}, {1 + x^2, 1}, {2 - x + x^2, 2}}",
+      ),
+      (
+        "FactorSquareFreeList[Expand[(x^2 - x + 3)^2 (x^2 + x + 3)]]",
+        "{{1, 1}, {3 - x + x^2, 2}, {3 + x + x^2, 1}}",
+      ),
+      (
+        "FactorSquareFreeList[Expand[x (x - 1)^2]]",
+        "{{1, 1}, {-1 + x, 2}, {x, 1}}",
+      ),
+      (
+        "FactorSquareFreeList[(5 x + 5 x^2 - 5 x^3)^2]",
+        "{{25, 1}, {x, 2}, {-1 - x + x^2, 2}}",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+/// A power of a sum lists the factors of its base, whose own exponent gcd
+/// sets the order; sums in different variables keep the product order.
+mod factor_square_free_product_order {
+  use super::*;
+
+  #[test]
+  fn order() {
+    for (code, expected) in [
+      (
+        "FactorSquareFreeList[(x - x^3)^2]",
+        "{{1, 1}, {x, 2}, {-1 + x^2, 2}}",
+      ),
+      (
+        "FactorSquareFreeList[(x^2 - x^4)^2]",
+        "{{1, 1}, {-1 + x^2, 2}, {x, 4}}",
+      ),
+      (
+        "FactorSquareFreeList[x^2 (x^2 - 2)^2]",
+        "{{1, 1}, {-2 + x^2, 2}, {x, 2}}",
+      ),
+      (
+        "FactorSquareFreeList[(3 + x^3) (2 + y)]",
+        "{{1, 1}, {3 + x^3, 1}, {2 + y, 1}}",
+      ),
+      (
+        "FactorSquareFree[(3 + x^3) (2 + y)^2]",
+        "(3 + x^3)*(2 + y)^2",
+      ),
+      (
+        "FactorSquareFree[(5 x + 5 x^2 - 5 x^3)^2]",
+        "25*x^2*(-1 - x + x^2)^2",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
     }
   }
 }

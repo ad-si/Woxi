@@ -1270,6 +1270,51 @@ mod periodic_background {
   }
 }
 
+mod cellular_automaton_long_2d_evolution {
+  use super::*;
+
+  // A background init's grid spans the light cone of every step, but only
+  // the cells near the pattern are evolved, so long 2D evolutions whose
+  // full grid would be huge still evaluate instead of staying unevaluated.
+  #[test]
+  fn glider_after_many_steps() {
+    // A Game of Life glider returns to its shape every 4 steps, translated.
+    assert_eq!(
+      interpret(
+        "CellularAutomaton[{224, {2, {{2, 2, 2}, {2, 1, 2}, {2, 2, 2}}}, {1, 1}}, \
+         {{{0, 1, 0}, {0, 0, 1}, {1, 1, 1}}, 0}, {{{800}}}]"
+      )
+      .unwrap(),
+      "{{0, 1, 0}, {0, 0, 1}, {1, 1, 1}}"
+    );
+  }
+
+  #[test]
+  fn still_life_after_many_steps() {
+    assert_eq!(
+      interpret(
+        "CellularAutomaton[{746, {2, {{2, 2, 2}, {2, 1, 2}, {2, 2, 2}}}, {1, 1}}, \
+         {{{1}}, 0}, {{{800}}}]"
+      )
+      .unwrap(),
+      "{{1}}"
+    );
+  }
+
+  #[test]
+  fn growing_pattern_stays_symmetric() {
+    assert_eq!(
+      interpret(
+        "With[{a = CellularAutomaton[{746, {2, {{2, 2, 2}, {2, 1, 2}, {2, 2, 2}}}, {1, 1}}, \
+         {Table[1, {5}, {5}], 0}, {{{300}}}]}, \
+         {Dimensions[a], a === Reverse[a], a === Transpose[a]}]"
+      )
+      .unwrap(),
+      "{{201, 201}, True, True}"
+    );
+  }
+}
+
 mod cellular_automaton_background_blocks_and_automatic {
   use super::*;
 

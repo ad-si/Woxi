@@ -434,11 +434,12 @@ fn subdivision_centroid_in(
 /// embedded gazetteer.
 ///
 ///   * `Entity["Country", "Germany"]`            → the country's center
-///   * `Entity["City", {city, region, country}]` → the subdivision's center
-///   * `Entity["AdministrativeDivision", {region, country}]` → ditto
+///   * `Entity["City", {city, region, country}]` → the city's coordinates
+///   * `Entity["AdministrativeDivision", {region, country}]` → the
+///     subdivision's center
 ///
-/// The gazetteer has no city-level coordinates, so a city falls back to the center of
-/// its administrative subdivision (the `region`), and that in turn falls back to
+/// A city missing from the bundled city data falls back to the center of its
+/// administrative subdivision (the `region`), and that in turn falls back to
 /// the country's center if the region can't be matched.
 fn entity_to_latlon(expr: &Expr) -> Option<(f64, f64)> {
   let Expr::FunctionCall { name, args } = expr else {
@@ -466,7 +467,15 @@ fn entity_to_latlon(expr: &Expr) -> Option<(f64, f64)> {
           _ => None,
         })
         .collect();
-      // The country is the last element; the region (if any) is the one before.
+      // A bundled city sits at its own coordinates.
+      if kind == "City"
+        && let Some(p) = crate::functions::city_data::city_coordinates(&args[1])
+      {
+        return Some(p);
+      }
+      // Otherwise (and for a division) use the center of the region, or of
+      // the country when the region can't be matched. The country is the
+      // last element; the region (if any) is the one before.
       let country = find_country(strs.last()?)?;
       let region = strs.len().checked_sub(2).map(|i| strs[i]);
       region
@@ -674,9 +683,14 @@ fn lon_scale(lat_deg: f64) -> f64 {
 
 /// Compute the view center and half-spans (in degrees) from the data positions
 /// and the requested `GeoRange`. Returns `(lon_c, lat_c, half_lon, half_lat)`.
+///
+/// `outlined` says the data includes the outline of a `GeoDisk`/`GeoCircle`,
+/// which is framed as tightly as its own extent rather than widened to the
+/// minimum span that keeps nearby points apart.
 fn compute_window(
   positions: &[(f64, f64)],
   range: &GeoRange,
+  outlined: bool,
 ) -> (f64, f64, f64, f64) {
   match range {
     GeoRange::World => (0.0, 0.0, 180.0, 90.0),
@@ -737,8 +751,9 @@ fn compute_window(
         return (lon_c, lat_c, SINGLE_HALFSPAN_LAT / k, SINGLE_HALFSPAN_LAT);
       }
       // Fit the bounding box, enforce a minimum span, then pad.
-      let mut half_lat = (span_lat / 2.0).max(MIN_HALFSPAN_LAT);
-      let mut half_lon = (span_lon / 2.0).max(MIN_HALFSPAN_LAT / k);
+      let min_half_lat = if outlined { 0.0 } else { MIN_HALFSPAN_LAT };
+      let mut half_lat = (span_lat / 2.0).max(min_half_lat);
+      let mut half_lon = (span_lon / 2.0).max(min_half_lat / k);
       half_lat *= 1.0 + RANGE_PADDING;
       half_lon *= 1.0 + RANGE_PADDING;
       (lon_c, lat_c, half_lon, half_lat)
@@ -751,11 +766,13 @@ fn compute_window(
 /// map is never distorted.
 fn build_view(
   positions: &[(f64, f64)],
+  outlined: bool,
   width: f64,
   range: &GeoRange,
   projection: Projection,
 ) -> GeoView {
-  let (lon_c, lat_c, half_lon, half_lat) = compute_window(positions, range);
+  let (lon_c, lat_c, half_lon, half_lat) =
+    compute_window(positions, range, outlined);
   let half_lon = half_lon.max(1e-6);
   let half_lat = half_lat.max(1e-6);
   let lon_span = 2.0 * half_lon;
@@ -842,6 +859,112 @@ impl GeoView {
       ),
     };
     (lat_bot, lat_top, lon_min, lon_max)
+  }
+}
+
+/// A unit system a `GeoScaleBar` measures in.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum ScaleUnits {
+  Metric,
+  Imperial,
+}
+
+/// The unit systems of a `GeoScaleBar` option value, one bar each:
+/// `"Metric"`, `"Imperial"`, a list of them, or `Automatic`/`True` (metric);
+/// `None`/`False` (or anything else) draws no scale bar.
+fn parse_geo_scale_bar(expr: &Expr) -> Vec<ScaleUnits> {
+  match expr {
+    Expr::String(s) if s == "Metric" => vec![ScaleUnits::Metric],
+    Expr::String(s) if s == "Imperial" => vec![ScaleUnits::Imperial],
+    Expr::Identifier(s) if s == "Automatic" || s == "True" => {
+      vec![ScaleUnits::Metric]
+    }
+    Expr::List(items) => {
+      let mut out = Vec::new();
+      for units in items.iter().flat_map(parse_geo_scale_bar) {
+        if !out.contains(&units) {
+          out.push(units);
+        }
+      }
+      out
+    }
+    _ => Vec::new(),
+  }
+}
+
+/// The largest 1-2-5 step of a power of ten that is at most `max`.
+fn nice_length_at_most(max: f64) -> f64 {
+  let pow = 10f64.powf(max.log10().floor());
+  [5.0, 2.0, 1.0]
+    .into_iter()
+    .map(|m| m * pow)
+    .find(|&v| v <= max)
+    .unwrap_or(pow)
+}
+
+/// A round length of at most `max_m` meters in `units`, as
+/// `(length in meters, label)`: kilometers (or meters below one kilometer),
+/// miles (or feet below one mile).
+fn scale_bar_length(max_m: f64, units: ScaleUnits) -> (f64, String) {
+  let (big, big_name, small, small_name) = match units {
+    ScaleUnits::Metric => (1000.0, "km", 1.0, "m"),
+    ScaleUnits::Imperial => (1609.344, "mi", 0.3048, "ft"),
+  };
+  let (unit, name) = if max_m >= big {
+    (big, big_name)
+  } else {
+    (small, small_name)
+  };
+  let n = nice_length_at_most(max_m / unit);
+  let label = if n.fract() == 0.0 {
+    format!("{n:.0} {name}")
+  } else {
+    format!("{n} {name}")
+  };
+  (n * unit, label)
+}
+
+/// Draw one scale bar per unit system in the lower-left corner of the map,
+/// each at most a quarter of the map width long and measured at the
+/// latitude it is drawn at.
+fn render_scale_bars(svg: &mut String, proj: &GeoView, bars: &[ScaleUnits]) {
+  if bars.is_empty() {
+    return;
+  }
+  const MARGIN: f64 = 10.0;
+  const ROW: f64 = 14.0;
+  let (lat_min, lat_max, _, _) = proj.bounds();
+  let base_y = proj.h - MARGIN;
+  // Latitude at the bars' height, for the length of a degree of longitude.
+  let lat = lat_min
+    + (lat_max - lat_min) * ((MARGIN + ROW * bars.len() as f64) / proj.h);
+  let m_per_px = M_PER_DEG_LAT * lat.to_radians().cos().abs() / proj.sx;
+  if !m_per_px.is_finite() || m_per_px <= 0.0 {
+    return;
+  }
+  let max_m = m_per_px * proj.w / 4.0;
+  for (k, &units) in bars.iter().enumerate() {
+    let (meters, label) = scale_bar_length(max_m, units);
+    let len = meters / m_per_px;
+    let y = base_y - ROW * (bars.len() - 1 - k) as f64;
+    let x0 = MARGIN;
+    let x1 = x0 + len;
+    svg.push_str(&format!(
+      "<rect x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"{:.1}\" \
+       fill=\"white\" fill-opacity=\"0.7\"/>\n\
+       <path d=\"M {x0:.1} {:.1} L {x0:.1} {y:.1} L {x1:.1} {y:.1} L {x1:.1} {:.1}\" \
+       fill=\"none\" stroke=\"rgb(64,64,64)\" stroke-width=\"1.5\"/>\n\
+       <text x=\"{:.1}\" y=\"{:.1}\" font-family=\"sans-serif\" \
+       font-size=\"10\" fill=\"rgb(64,64,64)\">{label}</text>\n",
+      x0 - 3.0,
+      y - ROW + 2.0,
+      len + 10.0 + 6.0 * label.len() as f64,
+      ROW,
+      y - 4.0,
+      y - 4.0,
+      x1 + 4.0,
+      y - 1.0,
+    ));
   }
 }
 
@@ -1267,22 +1390,27 @@ fn is_entity_polygon(expr: &Expr) -> bool {
 }
 
 /// Collect every data position (from `GeoMarker`/`Point`) in the content tree,
-/// used to compute the auto-zoom window.
-fn collect_positions(expr: &Expr, out: &mut Vec<(f64, f64)>) {
+/// used to compute the auto-zoom window. `outlined` is set when a
+/// `GeoDisk`/`GeoCircle` outline is among them.
+fn collect_positions(
+  expr: &Expr,
+  out: &mut Vec<(f64, f64)>,
+  outlined: &mut bool,
+) {
   match expr {
     Expr::List(items) => {
       for it in items {
-        collect_positions(it, out);
+        collect_positions(it, out, outlined);
       }
     }
     Expr::FunctionCall { name, args } => match name.as_str() {
       "Directive" => {
         for a in args {
-          collect_positions(a, out);
+          collect_positions(a, out, outlined);
         }
       }
       "Polygon" if args.len() == 1 && is_entity_polygon(&args[0]) => {
-        collect_positions(&args[0], out);
+        collect_positions(&args[0], out, outlined);
       }
       "GeoMarker"
       | "Point"
@@ -1299,6 +1427,7 @@ fn collect_positions(expr: &Expr, out: &mut Vec<(f64, f64)>) {
           let radius_m =
             args.get(1).and_then(radius_to_meters).unwrap_or(100_000.0);
           out.extend(geo_circle_points(lat, lon, radius_m, 16));
+          *outlined = true;
         }
       }
       "Entity" => {
@@ -2067,6 +2196,7 @@ fn geographics_impl(
   let mut projection = Projection::EquidistantCylindrical;
   let mut gridlines = false;
   let mut background = GeoBackground::Default;
+  let mut scale_bars = Vec::new();
   for raw in opt_args {
     let opt = crate::evaluator::evaluate_expr_to_expr(raw)
       .unwrap_or_else(|_| raw.clone());
@@ -2090,6 +2220,7 @@ fn geographics_impl(
             background = b;
           }
         }
+        "GeoScaleBar" => scale_bars = parse_geo_scale_bar(replacement),
         "GeoRange" => {
           if let Some(r) = parse_geo_range(replacement) {
             range = r;
@@ -2115,8 +2246,9 @@ fn geographics_impl(
   // Auto-zoom: fit the view to the data positions (or the whole globe when
   // there are none). The image height follows the data aspect ratio.
   let mut positions = Vec::new();
-  collect_positions(content, &mut positions);
-  let proj = build_view(&positions, width, &range, projection);
+  let mut outlined = false;
+  collect_positions(content, &mut positions, &mut outlined);
+  let proj = build_view(&positions, outlined, width, &range, projection);
   let height = proj.h;
 
   // Reserve a strip on the right for the color-scale legend when present.
@@ -2186,6 +2318,9 @@ fn geographics_impl(
     edge: None,
   };
   render_content(content, &mut style, &proj, &mut svg);
+
+  // Scale bars (the `GeoScaleBar` option), over the map content.
+  render_scale_bars(&mut svg, &proj, &scale_bars);
 
   // End of clipped map content.
   svg.push_str("</g>\n");
@@ -2288,11 +2423,29 @@ mod entity_resolution_tests {
   }
 
   #[test]
-  fn city_entity_resolves_to_subdivision_centroid() {
-    // The gazetteer has no city coordinates, so Munich resolves to the center of its
+  fn city_entity_resolves_to_its_own_coordinates() {
+    // A bundled city sits at its own coordinates, not at the center of its
+    // region, also when the region is spelled differently.
+    let munich = crate::functions::city_data::city_coordinates(&Expr::List(
+      vec![str_expr("Munich"), str_expr("Germany")].into(),
+    ))
+    .unwrap();
+    for region in ["Bavaria", "Bayern"] {
+      assert_eq!(
+        entity_to_latlon(&city(&["Munich", region, "Germany"])),
+        Some(munich)
+      );
+    }
+    assert!((munich.0 - 48.7904472).abs() > 0.1, "not Bavaria's center");
+  }
+
+  #[test]
+  fn unknown_city_resolves_to_subdivision_centroid() {
+    // A city missing from the bundled data resolves to the center of its
     // administrative subdivision, Bavaria (Bayern, DE-BY).
     let (lat, lon) =
-      entity_to_latlon(&city(&["Munich", "Bavaria", "Germany"])).unwrap();
+      entity_to_latlon(&city(&["Nowheresville", "Bavaria", "Germany"]))
+        .unwrap();
     assert!((lat - 48.7904472).abs() < 1e-3, "lat {lat}");
     assert!((lon - 11.4978895).abs() < 1e-3, "lon {lon}");
   }

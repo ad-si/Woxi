@@ -250,6 +250,43 @@ mod graphics_primitives {
     assert!(!head.contains("rgb(255,255,255)"), "{head}");
   }
 
+  // `ColorFunction -> RGBColor` over byte channels scaled from `{0, 255}`
+  // (how sprites are stored) colors each RGB/RGBA cell as the equivalent
+  // pure function and the default channel coloring do, alpha included.
+  #[test]
+  fn raster_rgbcolor_color_function_matches_channel_coloring() {
+    let data = "{{{255, 0, 0, 128}, {0, 255, 0, 255}}, \
+                {{0, 0, 255, 0}, {10, 20, 30, 255}}}";
+    let with = |cf: &str| {
+      svg_of(&format!(
+        "Graphics[Raster[{data}, {{{{0, 0}}, {{2, 2}}}}, {{0, 255}}{cf}]]"
+      ))
+    };
+    let head = with(", ColorFunction -> RGBColor");
+    assert_eq!(head, with(", ColorFunction -> (RGBColor[##] &)"));
+    assert_eq!(head, with(""));
+    // Three-channel cells and an unscaled color function still evaluate.
+    let rgb = svg_of(
+      "Graphics[Raster[{{{1, 0, 0}, {0, 0.5, 1}}}, ColorFunction -> RGBColor]]",
+    );
+    assert_eq!(
+      rgb,
+      svg_of("Graphics[Raster[{{{1, 0, 0}, {0, 0.5, 1}}}]]"),
+      "{rgb}"
+    );
+    let unscaled = svg_of(
+      "Graphics[Raster[{{{0.2, 0.4, 0.6}}}, {{0, 0}, {1, 1}}, {0, 2}, \
+       ColorFunction -> RGBColor, ColorFunctionScaling -> False]]",
+    );
+    assert_eq!(
+      unscaled,
+      svg_of(
+        "Graphics[Raster[{{{0.2, 0.4, 0.6}}}, {{0, 0}, {1, 1}}, {0, 2}, \
+         ColorFunction -> (RGBColor[##] &), ColorFunctionScaling -> False]]"
+      )
+    );
+  }
+
   // A color scheme given by name colors the cells like the `ColorData`
   // gradient of that name, clipping values beyond the scheme's range.
   #[test]
@@ -544,6 +581,41 @@ mod graphics_primitives {
     // One unit of the head graphic is 10% of the drawing width (359).
     let rx = attr_of(&svg, "ellipse", "rx");
     assert!(close(rx, 0.05 * 359.0, 0.1), "{svg}");
+  }
+
+  #[test]
+  fn automatic_arrowhead_size_and_position_take_the_defaults() {
+    // `{Automatic, Automatic, g}` draws `g` at the tip at the default head
+    // size (4% of the drawing width) instead of dropping the whole
+    // `Arrowheads` directive and drawing the plain triangle.
+    let svg = svg_of(
+      "Graphics[{Arrowheads[{{Automatic, Automatic, \
+       Graphics[Disk[{0, 0}, 0.5]]}}], Arrow[{{0, 0}, {3, 0}}]}, \
+       PlotRange -> {{-1, 4}, {-1, 1}}]",
+    );
+    let rx = attr_of(&svg, "ellipse", "rx");
+    assert!(close(rx, 0.02 * 359.0, 0.1), "{svg}");
+    assert!(!svg.contains("<polygon"), "no default head: {svg}");
+    // The same head with explicit size and position draws identically.
+    let explicit = svg_of(
+      "Graphics[{Arrowheads[{{0.04, 1, Graphics[Disk[{0, 0}, 0.5]]}}], \
+       Arrow[{{0, 0}, {3, 0}}]}, PlotRange -> {{-1, 4}, {-1, 1}}]",
+    );
+    assert_eq!(svg, explicit);
+    // A plain `Automatic` head is the head an arrow gets without any
+    // `Arrowheads`, and `-Automatic` turns it around.
+    let plain = |spec: &str| {
+      svg_of(&format!(
+        "Graphics[{{{spec}Arrow[{{{{0, 0}}, {{3, 0}}}}]}}, \
+         PlotRange -> {{{{-1, 4}}, {{-1, 1}}}}]"
+      ))
+    };
+    assert_eq!(plain("Arrowheads[Automatic], "), plain(""));
+    assert_eq!(plain("Arrowheads[{{Automatic, Automatic}}], "), plain(""));
+    assert_eq!(
+      plain("Arrowheads[{{-Automatic, 0}}], "),
+      plain("Arrowheads[{{-0.04, 0}}], ")
+    );
   }
 
   #[test]
@@ -979,5 +1051,140 @@ mod graphics_primitives {
     )
     .unwrap();
     assert_eq!(out, "3");
+  }
+}
+
+mod arrow_setback_2d {
+  use super::*;
+
+  /// The first and last x of the first arrow shaft, and the x of its tip.
+  fn arrow_extent(spec: &str) -> (f64, f64, f64) {
+    let svg = interpret(&format!(
+      "ExportString[Graphics[{{Arrow[{{{{0, 0}}, {{1, 0}}}}{spec}]}}, \
+       PlotRange -> {{{{-1, 2}}, {{-1, 1}}}}], \"SVG\"]"
+    ))
+    .unwrap();
+    let xs_of = |tag: &str| -> Vec<f64> {
+      let start =
+        svg.find(&format!("<{tag} points=\"")).unwrap() + tag.len() + 10;
+      svg[start..]
+        .split('"')
+        .next()
+        .unwrap()
+        .split(' ')
+        .map(|p| p.split(',').next().unwrap().parse::<f64>().unwrap())
+        .collect()
+    };
+    let shaft = xs_of("polyline");
+    (shaft[0], *shaft.last().unwrap(), xs_of("polygon")[0])
+  }
+
+  // `Arrow[pts, s]` with a negative `s` lengthens the arrow past both end
+  // points by `|s|`, along its end segments.
+  #[test]
+  fn negative_setback_lengthens_the_arrow() {
+    let (start, _, tip) = arrow_extent("");
+    let unit = tip - start;
+    let (long_start, _, long_tip) = arrow_extent(", -0.5");
+    assert!(
+      (long_start - (start - 0.5 * unit)).abs() < 0.1,
+      "{long_start}"
+    );
+    assert!((long_tip - (tip + 0.5 * unit)).abs() < 0.1, "{long_tip}");
+  }
+
+  // `{s1, s2}` may lengthen one end and shorten the other.
+  #[test]
+  fn mixed_setbacks_lengthen_and_shorten() {
+    let (start, _, tip) = arrow_extent("");
+    let unit = tip - start;
+    let (s, _, t) = arrow_extent(", {-0.5, 0.25}");
+    assert!((s - (start - 0.5 * unit)).abs() < 0.1, "{s}");
+    assert!((t - (tip - 0.25 * unit)).abs() < 0.1, "{t}");
+  }
+
+  // A positive setback still shortens it.
+  #[test]
+  fn positive_setback_shortens_the_arrow() {
+    let (start, _, tip) = arrow_extent("");
+    let unit = tip - start;
+    let (s, _, t) = arrow_extent(", 0.25");
+    assert!((s - (start + 0.25 * unit)).abs() < 0.1, "{s}");
+    assert!((t - (tip - 0.25 * unit)).abs() < 0.1, "{t}");
+  }
+}
+
+mod inset_background {
+  use super::*;
+
+  fn svg_of(inset_opts: &str) -> String {
+    interpret(&format!(
+      "ExportString[Graphics[{{Red, Rectangle[{{-2, -2}}, {{2, 2}}], \
+       Inset[Graphics[{{Orange, Disk[]}}, ImageSize -> 80], {{0, 0}}{inset_opts}]}}], \
+       \"SVG\"]"
+    ))
+    .unwrap()
+  }
+
+  // `Inset[obj, pos, Background -> color]` paints the object's box in
+  // that color, hiding what it overlaps.
+  #[test]
+  fn background_paints_the_inset_box() {
+    let svg = svg_of(", Background -> White");
+    assert!(
+      svg
+        .contains("width=\"80.00\" height=\"80.00\" fill=\"rgb(255,255,255)\""),
+      "{svg}"
+    );
+    let svg = svg_of(", Background -> LightBlue");
+    assert!(svg.contains("height=\"80.00\" fill=\"rgb("), "{svg}");
+  }
+
+  #[test]
+  fn no_background_keeps_the_inset_transparent() {
+    assert!(!svg_of("").contains("fill=\"rgb(255,255,255)\""));
+    assert!(
+      !svg_of(", Background -> None").contains("fill=\"rgb(255,255,255)\"")
+    );
+  }
+}
+
+mod narrow_plot_label {
+  use super::*;
+
+  /// The x and font size of a picture's title.
+  fn title(label: &str) -> (f64, f64) {
+    let svg = interpret(&format!(
+      "ExportString[Graphics[{{Disk[]}}, ImageSize -> 80, Frame -> True, \
+       FrameTicks -> {{{{-1, 0, 1}}, None, None, {{-1, 0, 1}}}}, \
+       PlotLabel -> {label}], \"SVG\"]"
+    ))
+    .unwrap();
+    let el = svg
+      .split("<text ")
+      .find(|el| el.contains("xml:space=\"preserve\""))
+      .unwrap();
+    let num = |attr: &str| {
+      let s = el.split(&format!("{attr}=\"")).nth(1).unwrap();
+      s.split('"').next().unwrap().parse::<f64>().unwrap()
+    };
+    (num("x"), num("font-size"))
+  }
+
+  // A title set in bold as a whole is wider, so it shrinks further to fit
+  // a narrow picture.
+  #[test]
+  fn bold_title_shrinks_more() {
+    let (_, plain) = title("\"a long title line\"");
+    let (_, bold) = title("Style[\"a long title line\", Bold]");
+    assert!(bold < plain, "{bold} vs {plain}");
+  }
+
+  // A title as wide as the picture is centered on the picture, not on a
+  // plot area shifted by tick labels on one side, which would clip it.
+  #[test]
+  fn wide_title_stays_inside_the_picture() {
+    let (x, _) = title("Style[\"a long title line\", Bold]");
+    assert!((35.0..=45.0).contains(&x), "{x}");
   }
 }

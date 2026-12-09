@@ -4368,6 +4368,26 @@ fn symbolic_number_display_box(name: &str, args: &[Expr]) -> Option<Expr> {
             Expr::Real(r) if i > 0 && *r < 0.0 => {
               times_minus_one(mark(&Expr::Real(-r), number_box))
             }
+            // So is a term with a negative coefficient: `x - 2.5 y` (and
+            // the imaginary part of `-0.1 - 1.41 I`) reads `- 2.5 y`, its
+            // coefficient's magnitude set in the form.
+            Expr::FunctionCall {
+              name: t,
+              args: factors,
+            } if i > 0
+              && t == "Times"
+              && factors.len() >= 2
+              && negated_number(&factors[0]).is_some() =>
+            {
+              let magnitude = negated_number(&factors[0]).unwrap();
+              call(
+                "Times",
+                [Expr::Integer(-1), mark(&magnitude, number_box)]
+                  .into_iter()
+                  .chain(factors[1..].iter().map(|f| mark(f, number_box)))
+                  .collect::<Vec<_>>(),
+              )
+            }
             _ => mark(a, number_box),
           })
           .collect::<Vec<_>>(),
@@ -4388,6 +4408,15 @@ fn symbolic_number_display_box(name: &str, args: &[Expr]) -> Option<Expr> {
   }
   fn times_minus_one(e: Expr) -> Expr {
     call("Times", vec![Expr::Integer(-1), e])
+  }
+  // The magnitude of a negative machine or integer coefficient other than
+  // the `-1` that is only a minus sign.
+  fn negated_number(e: &Expr) -> Option<Expr> {
+    match e {
+      Expr::Integer(n) if *n < -1 => Some(Expr::Integer(-n)),
+      Expr::Real(r) if *r < 0.0 => Some(Expr::Real(-r)),
+      _ => None,
+    }
   }
   let canonical = canonical_operator_call(&args[0]);
   Some(call(
@@ -5235,11 +5264,13 @@ pub fn expr_to_box_form(expr: &Expr) -> Expr {
       for (i, op) in operators.iter().enumerate() {
         let op_str = match op {
           ComparisonOp::Equal => "==",
-          ComparisonOp::NotEqual => "!=",
+          // StandardForm boxes carry the relation glyphs:
+          // `ToBoxes[a >= b]` is `RowBox[{"a", "\[GreaterEqual]", "b"}]`.
+          ComparisonOp::NotEqual => "\u{2260}",
           ComparisonOp::Less => "<",
-          ComparisonOp::LessEqual => "<=",
+          ComparisonOp::LessEqual => "\u{2264}",
           ComparisonOp::Greater => ">",
-          ComparisonOp::GreaterEqual => ">=",
+          ComparisonOp::GreaterEqual => "\u{2265}",
           ComparisonOp::SameQ => "===",
           ComparisonOp::UnsameQ => "=!=",
         };
@@ -6474,8 +6505,8 @@ fn tf_render_symbol(name: &str) -> String {
     .to_string()
 }
 
-/// Well-known functions TraditionalForm writes under a (lowercase roman)
-/// display name, paired with that name. The first function listed for a
+/// Well-known functions TraditionalForm writes under a (roman) display
+/// name, paired with that name. The first function listed for a
 /// name is the one it reads back as.
 const TF_FUNCTION_NAMES: &[(&str, &str)] = &[
   ("Sin", "sin"),
@@ -6513,6 +6544,16 @@ const TF_FUNCTION_NAMES: &[(&str, &str)] = &[
   ("Residue", "res"),
   ("Gamma", "\u{0393}"), // Γ
   ("Zeta", "\u{03B6}"),  // ζ
+  // Integral functions and Airy functions keep their (mixed-case roman)
+  // abbreviations: `CosIntegral[x]` is Ci(x), `AiryAi[x]` Ai(x).
+  ("SinIntegral", "Si"),
+  ("CosIntegral", "Ci"),
+  ("SinhIntegral", "Shi"),
+  ("CoshIntegral", "Chi"),
+  ("ExpIntegralEi", "Ei"),
+  ("LogIntegral", "li"),
+  ("AiryAi", "Ai"),
+  ("AiryBi", "Bi"),
 ];
 
 /// TraditionalForm display name for a well-known function (lowercase roman),
@@ -6565,15 +6606,37 @@ pub(crate) fn tf_has_inline_notation(expr: &Expr) -> bool {
     return false;
   }
   let boxes = tf(expr);
-  let applies_head = matches!(&boxes, Expr::FunctionCall { name: row, args: row_args }
+  !boxes_apply_head(&boxes, name) && sets_on_one_line(&boxes)
+}
+
+/// Whether the TraditionalForm boxes of a call of `name` write the head
+/// itself applied to the arguments in brackets (`Re(z)`, `Hue[x]`).
+fn boxes_apply_head(boxes: &Expr, name: &str) -> bool {
+  matches!(boxes, Expr::FunctionCall { name: row, args: row_args }
   if row == "RowBox"
     && matches!(row_args.first(), Some(Expr::List(items))
       if matches!(
         (items.first(), items.get(1)),
         (Some(Expr::String(head)), Some(Expr::String(open)))
           if head == name && (open == "[" || open == "(")
-      )));
-  !applies_head && sets_on_one_line(&boxes)
+      )))
+}
+
+/// Whether TraditionalForm writes the call `expr` as its head applied to
+/// the arguments in round brackets, as for a numeric built-in without a
+/// display name or notation of its own (`Re[z]` is Re(z)).
+pub(crate) fn tf_applies_head_in_parens(expr: &Expr) -> bool {
+  let Expr::FunctionCall { name, args } = expr else {
+    return false;
+  };
+  if args.is_empty() {
+    return false;
+  }
+  let boxes = tf(expr);
+  boxes_apply_head(&boxes, name)
+    && matches!(&boxes, Expr::FunctionCall { args: row_args, .. }
+      if matches!(row_args.first(), Some(Expr::List(items))
+        if matches!(items.get(1), Some(Expr::String(open)) if open == "(")))
 }
 
 /// Read TraditionalForm boxes back into the StandardForm boxes of the same
@@ -8057,6 +8120,14 @@ fn tf_degree(t: &Expr) -> f64 {
     Expr::FunctionCall { name, args } if name == "Sqrt" && args.len() == 1 => {
       0.5 * tf_degree(&args[0])
     }
+    // A subscripted variable (`x_n`) is a variable like a bare symbol, so
+    // its powers go in descending order: `x_n^2 + x_n`.
+    Expr::FunctionCall { name, .. }
+      if name == "Subscript"
+        && !crate::functions::predicate_ast::is_numeric_q(t) =>
+    {
+      1.0
+    }
     _ => match crate::functions::graphics::as_power(t) {
       Some((base, exp)) => {
         match crate::functions::math_ast::try_eval_to_f64(exp) {
@@ -9364,6 +9435,13 @@ fn tf_call(name: &str, args: &[Expr]) -> Expr {
     // `DisplayForm[boxes]` shows its boxes typeset, just like `RawBoxes`:
     // `DisplayForm[RowBox[{"(", FractionBox["a", "2"], ")"}]]` is `(a/2)`.
     "RawBoxes" if args.len() == 1 => args[0].clone(),
+    // A picture is set as itself (`GraphicsBox`), in every form: its
+    // primitives are not typeset as math (`RGBColor[0, 2/3, 0]` is no
+    // fraction).
+    "Graphics" | "Graphics3D" => expr_to_box_form(&Expr::FunctionCall {
+      name: name.to_string(),
+      args: args.to_vec().into(),
+    }),
     "DisplayForm" if args.len() == 1 => display_form_boxes_in(&args[0], true),
     "And" | "Or" | "Xor" if args.len() > 1 => tf_logic(name, args),
     // `a | b | c` keeps its infix bar (`P(X | A)` for a conditional
@@ -9764,6 +9842,19 @@ fn tf_call(name: &str, args: &[Expr]) -> Expr {
         prefix_postfix_row(name, args, &tf),
         &call(name, args.to_vec()),
       )
+    }
+    // `StringForm["template", args…]` typesets with its slots filled: the
+    // template's literal runs and each argument's own boxes, set side by
+    // side exactly like the `Row` of those parts (so a fraction argument
+    // stacks and a `Style` argument keeps its color) rather than as the
+    // unevaluated `StringForm[…]` call.
+    "StringForm" if matches!(args.first(), Some(Expr::String(_))) => {
+      let Some(Expr::String(template)) = args.first() else {
+        unreachable!()
+      };
+      let parts =
+        crate::functions::string_ast::string_form_parts(template, &args[1..]);
+      tf_call("Row", &[Expr::List(parts.into())])
     }
     // `Row[{a, b, …}]` concatenates its parts; `Row[{…}, sep]` joins them
     // with the separator. A row *displays* its parts, so a string item

@@ -805,12 +805,11 @@ fn remember_entity_icon_label(source: &str, parts: &[&str]) {
   if let Expr::FunctionCall { name, args } = &entity
     && name == "Entity"
     && args.len() == 2
-    && let (Expr::String(type_name), Expr::String(entity_name)) =
-      (&args[0], &args[1])
+    && let Expr::String(type_name) = &args[0]
   {
-    crate::functions::entity_ast::register_entity_label(
+    crate::functions::entity_ast::register_entity_expr_label(
       type_name,
-      entity_name,
+      &args[1],
       &label,
       &string_slot(3).unwrap_or_default(),
     );
@@ -2096,7 +2095,8 @@ fn split_iterator_assignment(s: &str) -> Option<(&str, &str)> {
 }
 
 /// Recognize a typeset big-operator box (`UnderoverscriptBox["\[Sum]",
-/// under, over]`, or the `UnderscriptBox` form with no upper limit) and
+/// under, over]`, or the `UnderscriptBox` form with no upper limit, or
+/// their inline `SubsuperscriptBox` / `SubscriptBox` counterparts) and
 /// return its evaluable head together with the iterator specification.
 ///
 /// These boxes stand *before* their body in the enclosing row, so the
@@ -2110,10 +2110,15 @@ fn big_operator_call(s: &str) -> Option<(&'static str, String)> {
     .filter(|a| !a.is_empty())
     .map_or_else(|| s.to_string(), |a| a[0].trim().to_string());
   let s = s.as_str();
-  let args = positional_box_args("UnderoverscriptBox", s)
-    .filter(|a| a.len() == 3)
+  // The inline forms (`∑_i f` as a `SubscriptBox`, `∑_(i=1)^m f` as a
+  // `SubsuperscriptBox`) read the same as the stacked limits.
+  let args = ["UnderoverscriptBox", "SubsuperscriptBox"]
+    .into_iter()
+    .find_map(|h| positional_box_args(h, s).filter(|a| a.len() == 3))
     .or_else(|| {
-      positional_box_args("UnderscriptBox", s).filter(|a| a.len() == 2)
+      ["UnderscriptBox", "SubscriptBox"]
+        .into_iter()
+        .find_map(|h| positional_box_args(h, s).filter(|a| a.len() == 2))
     })?;
   let head = big_operator_head(&args[0])?;
   let under = extract_cell_content(&args[1]);
@@ -2510,19 +2515,6 @@ fn extract_row(s: &str, newline_ends_statement: bool) -> String {
     {
       push_juxtaposed(&mut result, &piecewise);
       i += 2;
-      continue;
-    }
-    // `\[LeftBracketingBar] body \[RightBracketingBar]` is the typeset form
-    // of `Abs[body]` — the only thing that pair of glyphs ever brackets.
-    if i + 2 < parts.len()
-      && is_bare_named_char(part, "LeftBracketingBar")
-      && is_bare_named_char(parts[i + 2].trim(), "RightBracketingBar")
-    {
-      push_juxtaposed(
-        &mut result,
-        &format!("Abs[{}]", box_part_source(parts[i + 1].trim())),
-      );
-      i += 3;
       continue;
     }
     // A symbol immediately followed by a parenthesized, comma-separated
@@ -3795,7 +3787,7 @@ fn extract_string_content(s: &str) -> String {
 /// ExpressionUUID->\"…\"]\)"` — otherwise ends its string at the first inner
 /// quote and leaves the rest of the option as stray tokens.
 fn string_literal_source(inner: &str) -> String {
-  let value = unescape_string(inner);
+  let value = unescape_string_literal(inner);
   match value.strip_prefix('"').and_then(|v| v.strip_suffix('"')) {
     Some(body) if body.contains('"') => {
       format!("\"{}\"", escape_unescaped_quotes(body))
@@ -3942,7 +3934,29 @@ fn escape_unescaped_quotes(body: &str) -> String {
 
 /// Unescape Wolfram-style string escapes.
 fn unescape_string(s: &str) -> String {
-  unescape_string_inner(s, false)
+  unescape_string_inner(s, Unescape::Prose)
+}
+
+/// Unescape the body of a string literal written in a code cell. It reads
+/// like prose, except that a named character Wolfram keeps in the private
+/// use area stays its `\[Name]` escape: the string must hold the code point
+/// the kernel gets, not a look-alike glyph. `PlotMarkers ->
+/// "\[FilledSmallCircle]"` draws a smaller dot than `"●"`
+/// (`\[FilledCircle]`), and `ToCharacterCode` must report Wolfram's code
+/// point. Drawing still substitutes a glyph a normal font has.
+fn unescape_string_literal(s: &str) -> String {
+  unescape_string_inner(s, Unescape::Literal)
+}
+
+/// How `unescape_string_inner` reads named characters.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Unescape {
+  /// Text to be drawn: private-use code points become normal glyphs.
+  Prose,
+  /// A string literal in code: private-use named characters stay escapes.
+  Literal,
+  /// Code: operators prefer their ASCII forms (`\[Rule]` → `->`).
+  Code,
 }
 
 /// Unescape a string from a code cell (BoxData/RowBox), preferring
@@ -3964,12 +3978,13 @@ fn unescape_code_outside_strings(s: &str) -> String {
       while let Some(d) = chars.next() {
         if d == '\\' {
           match chars.next() {
-            // A named character inside the literal draws as the glyph the
-            // cell's own source shows for it (`"air \[ShortRightArrow]
-            // disk"` reads `"air → disk"` there). Left as the escape, it
-            // would parse to Wolfram's private-use code point and never
-            // equal the source's string, so a control restored from the
-            // dump would match none of the body's `=== "air → disk"` tests.
+            // A named character inside the literal reads the way the
+            // cell's own source spells it (`string_literal_source`): a
+            // private-use one stays its escape, any other becomes its
+            // character (`"air \[RightArrow] disk"` reads `"air → disk"`).
+            // Spelled any other way it would never equal the source's
+            // string, so a control restored from the dump would match none
+            // of the body's `=== "air → disk"` tests.
             Some('[') => {
               let mut name = String::new();
               for ch in chars.by_ref() {
@@ -3979,9 +3994,10 @@ fn unescape_code_outside_strings(s: &str) -> String {
                 name.push(ch);
               }
               match crate::syntax::named_char_to_unicode(&name) {
-                Some(uni) => out
-                  .push_str(&crate::syntax::substitute_private_use_glyphs(uni)),
-                None => out.push_str(&format!("\\[{name}]")),
+                Some(uni) if !crate::syntax::has_private_use_char(uni) => {
+                  out.push_str(uni);
+                }
+                _ => out.push_str(&format!("\\[{name}]")),
               }
             }
             Some(e) => {
@@ -4006,10 +4022,11 @@ fn unescape_code_outside_strings(s: &str) -> String {
 }
 
 fn unescape_code_string(s: &str) -> String {
-  unescape_string_inner(s, true)
+  unescape_string_inner(s, Unescape::Code)
 }
 
-fn unescape_string_inner(s: &str, code: bool) -> String {
+fn unescape_string_inner(s: &str, mode: Unescape) -> String {
+  let code = mode == Unescape::Code;
   let mut result = String::with_capacity(s.len());
   let mut chars = s.chars();
   while let Some(c) = chars.next() {
@@ -4112,7 +4129,7 @@ fn unescape_string_inner(s: &str, code: bool) -> String {
           // multiplication sign is what a text cell means (`40 × 40`), which
           // is a narrower reading than the vector-product ⨯ every other
           // private-use glyph substitution settles on.
-          if !code && name == "Cross" {
+          if mode == Unescape::Prose && name == "Cross" {
             result.push('\u{00D7}');
             continue;
           }
@@ -4124,6 +4141,12 @@ fn unescape_string_inner(s: &str, code: bool) -> String {
             continue;
           }
           match crate::syntax::named_char_to_unicode(&name) {
+            Some(uni)
+              if mode == Unescape::Literal
+                && crate::syntax::has_private_use_char(uni) =>
+            {
+              result.push_str(&format!("\\[{name}]"));
+            }
             // Prose is text to be *drawn*, so the private-use code points
             // Wolfram stores give way to the glyphs a normal font has.
             Some(uni) if !code => result
@@ -6232,6 +6255,7 @@ pub fn box_source_to_graphics_expr(s: &str) -> String {
     ("GraphicsComplex3DBox", "GraphicsComplex"),
     ("GraphicsGroupBox", "GraphicsGroup"),
     ("GraphicsGroup3DBox", "GraphicsGroup"),
+    ("GeometricTransformationBox", "GeometricTransformation"),
   ] {
     if let Some(args) = box_call(box_head) {
       let converted: Vec<String> = args
@@ -7380,6 +7404,28 @@ Cell["Chapter 2", "Chapter"]
   }
 
   #[test]
+  fn test_string_literal_keeps_private_use_named_characters() {
+    // A string literal in an Input cell holds the code point Wolfram gives a
+    // named character. A private-use one (`\[FilledSmallCircle]`, U+F750)
+    // must not become a look-alike glyph (`●`, `\[FilledCircle]`), which is
+    // a different, larger plot marker.
+    let nb = parse_notebook(
+      r#"Notebook[{Cell[BoxData[RowBox[{"m", "=", RowBox[{"{", RowBox[{"\"\<\[FilledSmallCircle]\>\"", ",", "\"\<a \[Rule] \[Alpha]\>\""}], "}"}]}]], "Input"]}]"#,
+    )
+    .unwrap();
+    let CellEntry::Single(cell) = &nb.cells[0] else {
+      panic!("expected a single cell");
+    };
+    assert_eq!(cell.content, r#"m={"\[FilledSmallCircle]","a \[Rule] α"}"#);
+    // A dumped value reads back with the same spelling, so it still equals
+    // the literal from the cell's source.
+    assert_eq!(
+      unescape_code_outside_strings(r#"{"\[FilledSmallCircle]", "\[Alpha]"}"#),
+      r#"{"\[FilledSmallCircle]", "α"}"#
+    );
+  }
+
+  #[test]
   fn test_string_literal_source_preserves_already_escaped_quotes() {
     // A tooltip string containing an embedded quoted phrase (e.g. "Pareto
     // superior") round-trips through the front end as `\<...\\\"...\\\"...\>`:
@@ -7774,17 +7820,23 @@ Cell["Chapter 2", "Chapter"]
   }
 
   /// `\[LeftBracketingBar] body \[RightBracketingBar]` is the typeset form
-  /// of `Abs[body]` — the FrontEnd's only use for that glyph pair.
+  /// of `BracketingBar[body]` (which displays as `|body|`), not of `Abs`:
+  /// the cell keeps the bars and the parser reads them as `BracketingBar`.
   #[test]
-  fn test_bracketing_bars_become_abs() {
+  fn test_bracketing_bars_stay_bracketing_bars() {
     let s = r#"BoxData[RowBox[{"\[LeftBracketingBar]", "x", "\[RightBracketingBar]"}]]"#;
-    assert_eq!(extract_cell_content(s), "Abs[x]");
+    assert_eq!(extract_cell_content(s), "\u{F603}x\u{F604}");
     // The body can be a compound expression.
     let s = r#"BoxData[RowBox[{"\[LeftBracketingBar]", RowBox[{"x", "+", "y"}], "\[RightBracketingBar]"}]]"#;
-    assert_eq!(extract_cell_content(s), "Abs[x+y]");
+    assert_eq!(extract_cell_content(s), "\u{F603}x+y\u{F604}");
     // Juxtaposed with the rest of a row, like any other factor.
     let s = r#"BoxData[RowBox[{"2", RowBox[{"\[LeftBracketingBar]", "x", "\[RightBracketingBar]"}]}]]"#;
-    assert_eq!(extract_cell_content(s), "2Abs[x]");
+    assert_eq!(extract_cell_content(s), "2\u{F603}x\u{F604}");
+    // The cell evaluates like the FrontEnd's input: a product with an
+    // inert `BracketingBar`, not the number `Abs[x]` would collapse to.
+    let s = r#"BoxData[RowBox[{"\[LeftBracketingBar]", RowBox[{"-", "3"}], "\[RightBracketingBar]"}]]"#;
+    let code = format!("ToString[FullForm[{}]]", extract_cell_content(s));
+    assert_eq!(crate::interpret(&code).unwrap(), "BracketingBar[-3]");
   }
 
   /// Restyling part of a word does not split it: the FrontEnd reads
@@ -8175,6 +8227,31 @@ Cell["Chapter 2", "Chapter"]
   }
 
   #[test]
+  fn test_city_entity_template_box_keeps_its_display_name() {
+    // A city's canonical name is a `{city, region, country}` list; its icon's
+    // display name is kept for it all the same.
+    let s = r#"TemplateBox[{"\"Pal\[EAcute]town\"", RowBox[{"Entity", "[", RowBox[{"\"City\"", ",", RowBox[{"{", RowBox[{"\"Paletown\"", ",", "\"NorthRegion\"", ",", "\"Freedonia\""}], "}"}]}], "]"}], "\"Entity[\\\"City\\\", {\\\"Paletown\\\", \\\"NorthRegion\\\", \\\"Freedonia\\\"}]\"", "\"city\""}, "Entity"]"#;
+    assert_eq!(
+      extract_cell_content(s),
+      r#"Entity["City",{"Paletown","NorthRegion","Freedonia"}]"#
+    );
+    let entity = crate::syntax::string_to_expr(
+      r#"Entity["City", {"Paletown", "NorthRegion", "Freedonia"}]"#,
+    )
+    .unwrap();
+    assert_eq!(
+      crate::functions::entity_ast::entity_label(&entity),
+      Some(("Pal\u{e9}town".to_string(), "city".to_string()))
+    );
+    // Another city of the same name and country isn't labeled by it.
+    let other = crate::syntax::string_to_expr(
+      r#"Entity["City", {"Paletown", "SouthRegion", "Freedonia"}]"#,
+    )
+    .unwrap();
+    assert_eq!(crate::functions::entity_ast::entity_label(&other), None);
+  }
+
+  #[test]
   fn test_extract_plain_graphicsbox_not_treated_as_image() {
     // A GraphicsBox without the RasterBox/ImageTag pair is not an image
     // literal — it typesets a vector graphic instead, and is rewritten to
@@ -8450,6 +8527,12 @@ Cell["Chapter 2", "Chapter"]
     assert_eq!(
       box_source_to_graphics_expr("RectangleBox[{0, 0}, {1, 1}]"),
       "Rectangle[{0, 0}, {1, 1}]"
+    );
+    assert_eq!(
+      box_source_to_graphics_expr(
+        "GeometricTransformationBox[DiskBox[{0, 0}, {1, 2}], {{{0, 1}, {1, 0}}, {0, 0}}]"
+      ),
+      "GeometricTransformation[Disk[{0, 0}, {1, 2}], {{{0, 1}, {1, 0}}, {0, 0}}]"
     );
   }
 
@@ -9993,17 +10076,21 @@ yf4GL4DwC5VA4w
   fn test_extract_saved_manipulate_variables_decodes_named_characters_in_strings()
    {
     // A saved string choice written with a named character
-    // (`\[ShortRightArrow]`) must read back as the glyph the cell's own
-    // source shows for it, or the restored control equals none of the
-    // body's string comparisons and the widget renders nothing.
+    // (`\[RightArrow]`) must read back the way the cell's own source spells
+    // it, or the restored control equals none of the body's string
+    // comparisons and the widget renders nothing: as its character, or as
+    // its escape for a private-use one (`\[ShortRightArrow]`).
     // Other escapes inside the literal stay untouched.
     let dump = "DynamicModuleBox[{$CellContext`mode$$ = \
-      \"a \\[ShortRightArrow] b\", $CellContext`t$$ = \
+      \"a \\[RightArrow] \\[ShortRightArrow] b\", $CellContext`t$$ = \
       \"q\\\"\\[NoSuchName]\"}, DynamicBox[…]]";
     assert_eq!(
       extract_saved_manipulate_variables(dump),
       vec![
-        ("mode".to_string(), "\"a → b\"".to_string()),
+        (
+          "mode".to_string(),
+          "\"a → \\[ShortRightArrow] b\"".to_string()
+        ),
         ("t".to_string(), "\"q\\\"\\[NoSuchName]\"".to_string()),
       ]
     );
@@ -10528,6 +10615,16 @@ Cell[TextData[{
     // A `StyleBox` around the operator (`ScriptLevel -> 0`) is transparent.
     let s = r#"BoxData[RowBox[{StyleBox[UnderoverscriptBox["\[Sum]", RowBox[{"j", "=", "1"}], "2"], ScriptLevel->0], StyleBox[" ", ScriptLevel->0], RowBox[{"(", RowBox[{"t", "[", "j", "]"}], ")"}]}]]"#;
     assert_eq!(extract_cell_content(s), "Sum[ (t[j]), {j, 1, 2}]");
+    // The inline limits read the same as the stacked ones: `∑_(d|n) 1`
+    // typed with a subscript is `Sum[1, d | n]` (not the product
+    // `Subscript[∑, d | n]*1`), and a sub-superscript `∑` takes both limits.
+    let s = r#"BoxData[RowBox[{SubscriptBox["\[Sum]", RowBox[{"d", " ", "|", " ", "n"}]], "1"}]]"#;
+    assert_eq!(extract_cell_content(s), "Sum[1, d | n]");
+    let s = r#"BoxData[RowBox[{SubsuperscriptBox["\[Product]", RowBox[{"k", "=", "1"}], "n"], "k"}]]"#;
+    assert_eq!(extract_cell_content(s), "Product[k, {k, 1, n}]");
+    // A non-operator subscript stays an ordinary product.
+    let s = r#"BoxData[RowBox[{SubscriptBox["x", "i"], "f"}]]"#;
+    assert!(!extract_cell_content(s).starts_with("Sum["));
     // A non-operator base keeps its box (nothing to evaluate here).
     let s = r#"BoxData[RowBox[{UnderoverscriptBox["x", "a", "b"], "f"}]]"#;
     assert!(!extract_cell_content(s).starts_with("Sum["));

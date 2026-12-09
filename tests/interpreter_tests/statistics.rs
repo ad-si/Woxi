@@ -1547,6 +1547,65 @@ mod bin_lists {
 mod histogram_list {
   use super::*;
 
+  // A named bin-width rule estimates a width that is then rounded to a nice
+  // width (1, 2 or 5 times a power of ten) like the automatic one.
+  #[test]
+  fn named_binning_methods() {
+    let data = "{1.1, 2.3, 2.9, 3.4, 4.8, 5.2, 7.7, 9.6, 12.5, 30.1}";
+    for (method, expected) in [
+      // Range / (Ceiling[Log2[n]] + 1) = 29/5 rounds to 5.
+      (
+        "Sturges",
+        "{{0, 5, 10, 15, 20, 25, 30, 35}, {5, 3, 1, 0, 0, 0, 1}}",
+      ),
+      // 3.49 StandardDeviation / n^(1/3) = 13.8 rounds to 10.
+      ("Scott", "{{0, 10, 20, 30, 40}, {8, 1, 0, 1}}"),
+      // 2 InterquartileRange / n^(1/3) = 6.0 rounds to 5.
+      (
+        "FreedmanDiaconis",
+        "{{0, 5, 10, 15, 20, 25, 30, 35}, {5, 3, 1, 0, 0, 0, 1}}",
+      ),
+      ("Wand", "{{0, 10, 20, 30, 40}, {8, 1, 0, 1}}"),
+      (
+        "Knuth",
+        "{{0, 5, 10, 15, 20, 25, 30, 35}, {5, 3, 1, 0, 0, 0, 1}}",
+      ),
+    ] {
+      assert_eq!(
+        interpret(&format!("HistogramList[{data}, \"{method}\"]")).unwrap(),
+        expected,
+        "{method}"
+      );
+    }
+    // Data commensurate with the rounded width gets bins centered on it.
+    assert_eq!(
+      interpret("HistogramList[Range[8], \"Sturges\"]").unwrap(),
+      "{{0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5}, \
+       {1, 1, 1, 1, 1, 1, 1, 1}}"
+    );
+    // Freedman-Diaconis is the automatic rule.
+    assert_eq!(
+      interpret("HistogramList[Range[100]^2/100., \"FreedmanDiaconis\"]")
+        .unwrap(),
+      interpret("HistogramList[Range[100]^2/100.]").unwrap()
+    );
+    // Zero spread falls back to the bins of the automatic rule.
+    assert_eq!(
+      interpret("HistogramList[{3, 3, 3}, \"Scott\"]").unwrap(),
+      "{{2, 4}, {3}}"
+    );
+    // A height specification applies to the named rule's bins.
+    assert_eq!(
+      interpret("HistogramList[Range[8], \"Scott\", \"Probability\"]").unwrap(),
+      "{{0, 5, 10}, {0.5, 0.5}}"
+    );
+    // An unknown rule name leaves the call unevaluated.
+    assert_eq!(
+      interpret("HistogramList[{1, 2, 3}, \"Foo\"]").unwrap(),
+      "HistogramList[{1, 2, 3}, Foo]"
+    );
+  }
+
   // The third argument names the heights (values from wolframscript):
   // probabilities and cumulative heights are machine numbers even for exact
   // counts, densities stay exact, and totals are over the binned points.
