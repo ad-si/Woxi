@@ -1099,7 +1099,8 @@ fn build_complex_float_result(
   )
 }
 
-/// Correctly rounded `sin`/`cos`/`sinh`/`cosh` of a machine real. The
+/// Correctly rounded `sin`/`cos`/`sinh`/`cosh` (and the inverse
+/// `atanh`) of a machine real. The
 /// platform libm's versions differ by ULPs between macOS, glibc and MSVC, which
 /// would move the last digit of the complex machine values built from them.
 mod cr {
@@ -5361,8 +5362,13 @@ pub fn arccosh_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if x >= 1.0 {
         return Ok(Expr::Real(x.acosh()));
       } else if x >= -1.0 {
-        // ArcCosh[x] = I*ArcCos[x] for real x in [-1, 1].
-        return build_complex_float_result(0.0, x.acos());
+        // ArcCosh[x] = Log[x + Sqrt[x + 1] Sqrt[x - 1]] is purely imaginary
+        // for real x in [-1, 1]: the angle of `x + I Sqrt[1 - x^2]`. Taking
+        // it as that angle (rather than `ArcCos[x]`, the same number in exact
+        // arithmetic) gives the last digit wolframscript and the complex
+        // argument `ArcCosh[Complex[x, 0.]]` give, e.g. `ArcSech[2.]`.
+        let im = ((1.0 + x).sqrt() * (1.0 - x).sqrt()).atan2(x);
+        return build_complex_float_result(0.0, im);
       }
       // x < -1: ArcCosh[x] = ArcCosh[|x|] + I*Pi. (x.acos() would be NaN.)
       return build_complex_float_result((-x).acosh(), std::f64::consts::PI);
@@ -5591,7 +5597,7 @@ pub fn arccoth_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         return Ok(id_expr("Indeterminate"));
       }
       if x.abs() > 1.0 {
-        return Ok(Expr::Real((1.0 / x).atanh()));
+        return Ok(Expr::Real(cr::atanh(1.0 / x)));
       } else if x == 0.0 {
         return crate::evaluator::evaluate_function_call_ast(
           "Complex",
