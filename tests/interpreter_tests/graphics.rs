@@ -42787,6 +42787,57 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert_eq!(rects(&styled), rects(&plain) + 1, "{styled}");
     }
 
+    // The background panel is the box the offset positions. Its subscripts
+    // are set at 70 % and their markers draw nothing, so measuring them as
+    // full-size characters made the panel wider than that box: a label
+    // offset to sit just beside its point (`{-1.25, 0}`) had its panel
+    // reach back over the point it labels.
+    #[test]
+    fn background_panel_of_a_subscripted_label_stays_in_its_box() {
+      for label in [
+        "Row[{\"(\", Subscript[\"x\", \"N\"], \", \", \
+         Subscript[\"y\", \"N\"], \")\"}]",
+        "Subscript[\"velocity\", \"max\"]",
+        "\"plain label\"",
+      ] {
+        let svg = export_svg(&format!(
+          "Graphics[{{PointSize[0.02], Point[{{0, 0}}], \
+           Text[Style[{label}, 17, Background -> White], {{0, 0}}, \
+           {{-1.25, 0}}]}}, PlotRange -> 1, ImageSize -> 300]"
+        ));
+        // The drawing follows the clip path's definition.
+        let drawing = &svg[svg.find("<circle").expect("the point")..];
+        let attr = |tag: &str, name: &str| -> f64 {
+          let start =
+            drawing.find(tag).unwrap_or_else(|| panic!("{tag}: {svg}"));
+          let rest = &drawing[start..];
+          let key = format!(" {name}=\"");
+          let from = rest.find(&key).unwrap() + key.len();
+          let to = from + rest[from..].find('"').unwrap();
+          rest[from..to].parse().unwrap()
+        };
+        let point_x = attr("<circle", "cx");
+        let panel_x = attr("<rect", "x");
+        let panel_w = attr("<rect", "width");
+        let text_x = attr("<text", "x");
+        assert!(
+          panel_x > point_x,
+          "{label}: panel at {panel_x} must start right of the point at \
+           {point_x}: {svg}"
+        );
+        // The panel is centered on the text it backs, a quarter of half
+        // its width past the anchor.
+        assert!(
+          ((panel_x + panel_w / 2.0) - text_x).abs() < 0.05,
+          "{label}: panel centered on its text: {svg}"
+        );
+        assert!(
+          (text_x - point_x - 1.25 * panel_w / 2.0).abs() < 0.05,
+          "{label}: offset by the panel's own width: {svg}"
+        );
+      }
+    }
+
     // Text inside a picture is typeset, so a form wrapper contributes no
     // text of its own — `TraditionalForm[x]` shows `x`. It used to leak the
     // box markup the wrapper serializes to.
