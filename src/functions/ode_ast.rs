@@ -6,7 +6,7 @@
 use super::*;
 use crate::functions::calculus_ast::differentiate_expr;
 use crate::functions::math_ast::{make_sqrt, rat_reduce};
-use crate::syntax::{expr_children, map_children};
+use crate::syntax::{expr_children, map_children, mentions_symbol};
 use std::cell::Cell;
 
 mod complex_ode;
@@ -47,33 +47,36 @@ pub fn dsolve_ast_with_head(
   // internal "DSolve: …" error to the user.
   // Nested lists of equations (`{{eqns…}, {conditions…}}`) are one system,
   // and so is a conjunction (`y''[x] + y[x] == 0 && y[0] == 1`).
-  let is_and =
-    |e: &Expr| matches!(e, Expr::FunctionCall { name, .. } if name == "And");
   let flat_args;
   let solved_args = match args.first() {
-    Some(first)
-      if is_and(first)
-        || matches!(first, Expr::List(items)
-          if items.iter().any(|i| matches!(i, Expr::List(_)) || is_and(i))) =>
+    Some(first @ (Expr::List(_) | Expr::FunctionCall { .. }))
+      if matches!(first, Expr::List(_))
+        || matches!(first, Expr::FunctionCall { name, .. } if name == "And") =>
     {
-      fn flatten(e: &Expr, out: &mut Vec<Expr>) {
-        match e {
-          Expr::List(items) => items.iter().for_each(|i| flatten(i, out)),
-          Expr::FunctionCall { name, args } if name == "And" => {
-            args.iter().for_each(|i| flatten(i, out));
-          }
-          other => out.push(other.clone()),
-        }
-      }
-      let mut eqns = Vec::new();
-      flatten(&args[0], &mut eqns);
-      flat_args = std::iter::once(Expr::List(eqns.into()))
+      flat_args = std::iter::once(flatten_equation_system(first))
         .chain(args[1..].iter().cloned())
         .collect::<Vec<_>>();
       &flat_args[..]
     }
     _ => args,
   };
+  if let Some(first) = solved_args.first()
+    && let Some(bad) = first_non_equation(first)
+  {
+    crate::emit_message(&if head == "DSolveValue" {
+      "DSolveValue::deqn: Equation or list of equations expected in the \
+       first argument."
+        .to_string()
+    } else {
+      format!(
+        "{head}::deqn: Equation or list of equations expected instead of {} \
+         in the first argument {}.",
+        crate::syntax::expr_to_string(bad),
+        crate::syntax::expr_to_string(&args[0])
+      )
+    });
+    return Ok(unevaluated(head, args));
+  }
   if let Some(result) = dsolve_single_variable_pde(solved_args)? {
     return Ok(result);
   }
@@ -1412,6 +1415,52 @@ pub fn ndsolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   ndsolve_ast_with_head(args, "NDSolve")
 }
 
+/// A system of differential equations as one flat list: nested lists of
+/// equations (`{{eqns…}, {conditions…}}`) and conjunctions
+/// (`y''[x] + y[x] == 0 && y[0] == 1`) taken apart.
+fn flatten_equation_system(equations: &Expr) -> Expr {
+  fn flatten(e: &Expr, out: &mut Vec<Expr>) {
+    match e {
+      Expr::List(items) => items.iter().for_each(|i| flatten(i, out)),
+      Expr::FunctionCall { name, args } if name == "And" => {
+        args.iter().for_each(|i| flatten(i, out));
+      }
+      other => out.push(other.clone()),
+    }
+  }
+  let mut out = Vec::new();
+  flatten(equations, &mut out);
+  Expr::List(out.into())
+}
+
+/// The first entry of a system of differential equations (lists of them
+/// nest freely) that
+/// is not an equation, an event or a boundary condition.
+fn first_non_equation(e: &Expr) -> Option<&Expr> {
+  match e {
+    Expr::List(items) => items.iter().find_map(first_non_equation),
+    other => (!is_ndsolve_equation(other)).then_some(other),
+  }
+}
+
+/// What NDSolve takes in its first argument: an equation, an event, or a
+/// boundary condition.
+fn is_ndsolve_equation(e: &Expr) -> bool {
+  match e {
+    Expr::Comparison { operators, .. } => operators
+      .iter()
+      .all(|op| matches!(op, crate::syntax::ComparisonOp::Equal)),
+    Expr::FunctionCall { name, .. } => matches!(
+      name.as_str(),
+      "Equal"
+        | "WhenEvent"
+        | "DirichletCondition"
+        | "PeriodicBoundaryCondition"
+    ),
+    _ => false,
+  }
+}
+
 /// Same as [`ndsolve_ast`], but an unevaluated result is returned under
 /// `head`, so `NDSolveValue` keeps its own head instead of the `NDSolve` it
 /// delegates to.
@@ -1459,11 +1508,48 @@ pub fn ndsolve_ast_with_head(
   if let Some(domain) = spanned {
     evaluated[2] = domain;
   }
-  let evaluated: Vec<Expr> = evaluated
+  let mut evaluated: Vec<Expr> = evaluated
     .iter()
     .map(total_derivative_to_derivative)
     .map(|e| expand_defined_derivatives(&e))
     .collect();
+  let written_equations = evaluated[0].clone();
+  // Equations joined by `&&` are a list of them.
+  if let Some(equations) = evaluated.first_mut() {
+    let conjoined =
+      |e: &Expr| matches!(e, Expr::FunctionCall { name, .. } if name == "And");
+    if conjoined(equations)
+      || matches!(equations, Expr::List(items) if items.iter().any(conjoined))
+    {
+      *equations = flatten_equation_system(equations);
+    }
+  }
+  // Each one must be an equation (or an event or boundary condition).
+  if let Some(bad) = first_non_equation(&evaluated[0]) {
+    let shown = |e: &Expr| match e {
+      Expr::String(text) => text.clone(),
+      other => crate::syntax::expr_to_string(other),
+    };
+    crate::emit_message(&format!(
+      "{head}::deqn: Equation or list of equations expected instead of {} \
+       in the first argument {}.",
+      shown(bad),
+      shown(&written_equations)
+    ));
+    let mut held = args.to_vec();
+    held[0] = written_equations;
+    return Ok(Expr::FunctionCall {
+      name: head.to_string(),
+      args: held.into(),
+    });
+  }
+  // An empty domain has no variable to integrate over.
+  if matches!(evaluated.get(2), Some(Expr::List(domain)) if domain.is_empty()) {
+    return Ok(Expr::FunctionCall {
+      name: head.to_string(),
+      args: args.to_vec().into(),
+    });
+  }
   // While a plot samples its function, the same NDSolve call (held in the
   // plotted expression, re-run at every point) is solved once.
   let memo_key = (NDSOLVE_MEMO_DEPTH.with(std::cell::Cell::get) > 0
@@ -3811,16 +3897,6 @@ fn derivative_unknown_base(u: &Expr) -> Option<Expr> {
       }
     }
     _ => None,
-  }
-}
-
-/// Whether `name` occurs in `expr` as a symbol or as the head of a call
-/// (`w`, `w[t]`, `w'[t]`).
-fn mentions_symbol(expr: &Expr, name: &str) -> bool {
-  match expr {
-    Expr::Identifier(n) => n == name,
-    Expr::FunctionCall { name: head, .. } if head == name => true,
-    _ => expr_children(expr).iter().any(|c| mentions_symbol(c, name)),
   }
 }
 
@@ -7207,6 +7283,21 @@ fn ndsolve_system(
   // initial point those are the (constant) history conditions, afterwards
   // the steps the integrator has accepted so far.
   let _dde_guard = DdeGuard;
+  // An eliminated function defined as a delayed copy (`y[t] == x[t - c]`)
+  // reads the delay history as the equations do, even when no equation
+  // reads it.
+  let eliminated_delayed: Vec<Expr> = eliminated
+    .iter()
+    .map(|(_, solved)| {
+      replace_delayed_values(
+        solved,
+        &funcs,
+        &state_offset,
+        x_name,
+        &delay_found,
+      )
+    })
+    .collect();
   if !delay_found.borrow().is_empty() {
     if !matches!(kind, ProblemKind::Initial { .. }) || !time_events_empty {
       return Ok(None);
@@ -7846,7 +7937,7 @@ fn ndsolve_system(
 
   // An eliminated function is sampled from its constraint solution at the
   // same grid, so it comes back as an InterpolatingFunction like the rest.
-  for (f, solved) in &eliminated {
+  for ((f, _), solved) in eliminated.iter().zip(&eliminated_delayed) {
     // The solution may be written with the numerically-eliminated unknowns,
     // which are read from the extra slots past the placeholders.
     let rewritten = substitute_function_values(solved, &implicit_funcs, x_name);

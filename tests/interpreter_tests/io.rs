@@ -1663,7 +1663,15 @@ mod plot {
   #[test]
   fn plot_error_bad_iterator() {
     clear_state();
-    assert!(interpret("Plot[Sin[x], 5]").is_err());
+    let r = interpret_with_stdout("Plot[Sin[x], 5]").unwrap();
+    assert_eq!(r.result, "Plot[Sin[x], 5]");
+    assert_eq!(
+      r.warnings,
+      [
+        "Plot::pllim: Range specification 5 is not of the form {x, xmin, \
+        xmax}."
+      ]
+    );
   }
 
   #[test]
