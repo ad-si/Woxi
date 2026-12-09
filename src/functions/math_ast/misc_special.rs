@@ -21,9 +21,34 @@ pub fn q_pochhammer_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let q = &args[1];
   let n_expr = &args[2];
 
-  // n must be a non-negative integer
-  let n = match expr_to_i128(n_expr) {
-    Some(n) if n >= 0 => n as usize,
+  let is_zero = |e: &Expr| match e {
+    Expr::Integer(0) => true,
+    Expr::Real(f) => *f == 0.0,
+    _ => false,
+  };
+  let number = |e: &Expr| {
+    matches!(
+      crate::evaluator::evaluate_function_call_ast("NumberQ", std::slice::from_ref(e)),
+      Ok(Expr::Identifier(ref t)) if t == "True"
+    )
+  };
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e);
+
+  // An integer count past a machine integer only has the trivial values.
+  let n = match n_expr {
+    Expr::Integer(n) if i64::try_from(*n).is_ok() => *n as i64,
+    Expr::Integer(_) | Expr::BigInteger(_) => {
+      return if is_zero(a) {
+        eval(plus(vec![
+          Expr::Integer(1),
+          times(vec![Expr::Integer(0), a.clone()]),
+        ]))
+      } else if is_zero(q) {
+        eval(plus(vec![Expr::Integer(1), neg(a.clone())]))
+      } else {
+        Ok(unevaluated("QPochhammer", args))
+      };
+    }
     _ => {
       // A non-integer count is (a; q)_∞ / (a q^n; q)_∞, numerically.
       if let Some(v) =
@@ -38,37 +63,55 @@ pub fn q_pochhammer_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
 
-  // QPochhammer[a, q, 0] = 1
+  // (a; q)_0 = 1, and (a; q)_1 = 1 - a, as is every count when q = 0.
   if n == 0 {
     return Ok(Expr::Integer(1));
   }
-
-  // Compute the product symbolically: Product[(1 - a*q^k), {k, 0, n-1}]
-  // Build each factor and multiply using the evaluator
-  let mut result = Expr::Integer(1);
-  for k in 0..n {
-    // Compute q^k
-    let qk = if k == 0 {
-      Expr::Integer(1)
-    } else {
-      crate::evaluator::evaluate_expr_to_expr(&pow(
-        q.clone(),
-        Expr::Integer(k as i128),
-      ))?
-    };
-    // Compute a * q^k
-    let aqk =
-      crate::evaluator::evaluate_expr_to_expr(&times(vec![a.clone(), qk]))?;
-    // Compute 1 - a*q^k
-    let factor = crate::evaluator::evaluate_expr_to_expr(&plus(vec![
+  if n > 0 && is_zero(a) {
+    return eval(plus(vec![
       Expr::Integer(1),
-      neg(aqk),
-    ]))?;
-    // Multiply into result
-    result =
-      crate::evaluator::evaluate_expr_to_expr(&times(vec![result, factor]))?;
+      times(vec![Expr::Integer(0), a.clone()]),
+    ]));
   }
-
+  if n == 1 || (n > 0 && is_zero(q)) {
+    return eval(plus(vec![Expr::Integer(1), neg(a.clone())]));
+  }
+  if n == -1 {
+    // (a; q)_-1 = 1 / (1 - a/q).
+    return eval(pow(
+      plus(vec![
+        Expr::Integer(1),
+        neg(times(vec![a.clone(), pow(q.clone(), Expr::Integer(-1))])),
+      ]),
+      Expr::Integer(-1),
+    ));
+  }
+  // Longer products are only multiplied out for numbers.
+  if !number(a) || !number(q) {
+    return Ok(unevaluated("QPochhammer", args));
+  }
+  // (a; q)_n = Π_{k<n} (1 - a q^k); (a; q)_-n = Π_{k=1..n} 1/(1 - a q^-k).
+  let mut result = Expr::Integer(1);
+  let ks: Box<dyn Iterator<Item = i64>> = if n > 0 {
+    Box::new(0..n)
+  } else {
+    Box::new((1..=-n).map(|k| -k))
+  };
+  for k in ks {
+    let factor = plus(vec![
+      Expr::Integer(1),
+      neg(times(vec![
+        a.clone(),
+        pow(q.clone(), Expr::Integer(k as i128)),
+      ])),
+    ]);
+    let factor = if n > 0 {
+      factor
+    } else {
+      pow(factor, Expr::Integer(-1))
+    };
+    result = eval(times(vec![result, factor]))?;
+  }
   Ok(result)
 }
 
@@ -210,6 +253,13 @@ fn mittag_leffler_two_arg(
         _ if *zv >= 0.0 => zv.sqrt().cosh(),
         _ => (-zv).sqrt().cos(),
       };
+      // E^w past even arbitrary-precision range ($MaxNumber is about
+      // 10^(1.6 10^15)) is wolframscript's Overflow[].
+      let w = if a == 1 { *zv } else { zv.sqrt() };
+      if v.is_infinite() && a > 0 && w > 3.6e15 {
+        crate::emit_message("General::ovfl: Overflow occurred in computation.");
+        return Ok(crate::helpers::call0("Overflow"));
+      }
       return Ok(Expr::Real(v));
     }
     match a {
@@ -291,6 +341,16 @@ fn mittag_leffler_inexact(args: &[Expr]) -> Option<Expr> {
         [a, b, z] => (*a, *b, *z),
         _ => return None,
       };
+      if b == 1.0
+        && let Some(v) = mittag_leffler_small_order(a, z)
+      {
+        return Some(v);
+      }
+      // Past 10^15 every series and quadrature here runs for hours:
+      // such arguments stay unevaluated.
+      if [a, b, z].iter().any(|x| x.abs() > 1.0e15) {
+        return None;
+      }
       // Without cancellation the machine series is exact enough; otherwise
       // the arbitrary-precision one absorbs it.
       if b == 1.0
@@ -324,6 +384,36 @@ fn mittag_leffler_inexact(args: &[Expr]) -> Option<Expr> {
   };
   let (re, im) = mittag_leffler_complex_f64(a, b, z, 1e6)?;
   Some(build_complex_float_expr(re, im))
+}
+
+/// `E_α(z)` for a machine order `0 ≤ α < 1` where the series is hopeless:
+/// `E_0(z) = 1/(1 − z)`, and for `z > 1` with `z^(1/α)` past the machine
+/// exponent range the leading asymptotic term `Exp[z^(1/α)]/α` (the
+/// algebraic tail is far below its last digit), which is how wolframscript
+/// evaluates it — an arbitrary-precision number past the machine range, and
+/// `Overflow[]` past `$MaxNumber`. The series would need about `z^(1/α)`
+/// terms: `MittagLefflerE[0.01, 2.]` never finished.
+fn mittag_leffler_small_order(a: f64, z: f64) -> Option<Expr> {
+  if a == 0.0 {
+    return Some(Expr::Real(1.0 / (1.0 - z)));
+  }
+  if !(a > 0.0 && a < 1.0 && z > 1.0) {
+    return None;
+  }
+  let t = z.powf(1.0 / a);
+  if t < 700.0 {
+    return None;
+  }
+  // log10 of $MaxNumber, as in Power's overflow check.
+  if t * std::f64::consts::LOG10_E > 1.3557185762996092e15 {
+    crate::emit_message("General::ovfl: Overflow occurred in computation.");
+    return Some(call0("Overflow"));
+  }
+  crate::evaluator::evaluate_expr_to_expr(&times(vec![
+    call1("Exp", Expr::Real(t)),
+    Expr::Real(1.0 / a),
+  ]))
+  .ok()
 }
 
 /// `E_α(-x)` for `0 < α < 1`, `x > 0`, where the power series cancels:
@@ -1452,7 +1542,8 @@ pub fn struve_h_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   // Numeric evaluation when both args are numeric and at least one is Real
-  let is_numeric_eval = n_val.is_some()
+  // Orders past 10^7 are beyond the series: they stay unevaluated.
+  let is_numeric_eval = n_val.is_some_and(|n| n.abs() <= 1.0e7)
     && z_val.is_some()
     && (matches!(z_expr, Expr::Real(_)) || matches!(n_expr, Expr::Real(_)));
 
@@ -1583,7 +1674,8 @@ pub fn struve_l_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   // Numeric evaluation when both args are numeric and at least one is Real
-  let is_numeric_eval = n_val.is_some()
+  // Orders past 10^7 are beyond the series: they stay unevaluated.
+  let is_numeric_eval = n_val.is_some_and(|n| n.abs() <= 1.0e7)
     && z_val.is_some()
     && (matches!(z_expr, Expr::Real(_)) || matches!(n_expr, Expr::Real(_)));
 

@@ -2503,6 +2503,13 @@ pub fn alternating_harmonic_number_ast(
     });
   }
 
+  // An index past the machine integers is not summed term by term.
+  if matches!(&args[0], Expr::Integer(n) if i64::try_from(*n).is_err())
+    || matches!(&args[0], Expr::BigInteger(_))
+  {
+    return Ok(unevaluated);
+  }
+
   // n = Infinity: closed forms via DirichletEta / PolyLog.
   let is_infinity = matches!(&args[0],
     Expr::Identifier(n) | Expr::Constant(n) if n == "Infinity");
@@ -2675,7 +2682,11 @@ pub fn hyper_harmonic_number_ast(
   // An index past the machine integers: the closed form
   // Binomial[n + r - 1, r - 1] (HarmonicNumber[n + r - 1] - H_(r-1)),
   // whose harmonic number stays symbolic.
-  if args.len() == 2 && r >= 1 && i64::try_from(n).is_err() {
+  if args.len() == 2
+    && r >= 1
+    && n >= 1
+    && (i64::try_from(n).is_err() || i64::try_from(r).is_err())
+  {
     let top = Expr::Integer(n + r - 1);
     let form = times2(
       call("Binomial", vec![top.clone(), Expr::Integer(r - 1)]),
@@ -4464,7 +4475,11 @@ pub fn divisor_sigma_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Any other order k (symbolic, rational, real, complex) is the
   // multiplicative formula over the prime factorization n = Π p^e:
   //   Π (p^((e+1) k) - 1) / (p^k - 1).
-  let Some(order) = expr_to_i128(&args[0]) else {
+  // An order past the machine integers takes the general formula, whose
+  // powers overflow the way wolframscript's do.
+  let Some(order) =
+    expr_to_i128(&args[0]).filter(|k| k.unsigned_abs() <= i64::MAX as u128)
+  else {
     let n = match &args[1] {
       Expr::Integer(n) if *n != 0 => Expr::Integer(n.abs()),
       Expr::BigInteger(b) => bigint_to_expr(b.abs()),
@@ -5723,13 +5738,21 @@ pub fn mersenne_prime_exponent_ast(
     ));
   }
 
+  let non_positive = match &args[0] {
+    Expr::Integer(n) => *n < 1,
+    Expr::BigInteger(n) => n.sign() != num_bigint::Sign::Plus,
+    _ => false,
+  };
+  if non_positive {
+    let n = crate::syntax::expr_to_string(&args[0]);
+    crate::emit_message(&format!(
+      "MersennePrimeExponent::pintprm: Parameter {n} at position 1 in \
+       MersennePrimeExponent[{n}] is expected to be a positive integer."
+    ));
+    return Ok(unevaluated("MersennePrimeExponent", args));
+  }
   let n = match expr_to_i128(&args[0]) {
     Some(n) if n >= 1 && n <= MERSENNE_EXPONENTS.len() as i128 => n as usize,
-    Some(n) if n < 1 => {
-      return Err(InterpreterError::EvaluationError(format!(
-        "The argument {n} should be a positive integer."
-      )));
-    }
     _ => {
       return Ok(unevaluated("MersennePrimeExponent", args));
     }
@@ -5889,6 +5912,32 @@ pub fn next_prime_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   let k: i128 = if args.len() == 2 {
+    // wolframscript steps through the primes with Nest, which takes only a
+    // machine count: past that it reports the Nest it would have run.
+    let huge = match &args[1] {
+      Expr::Integer(k) if i64::try_from(*k).is_err() => {
+        Some((*k < 0, Expr::Integer(k.abs())))
+      }
+      Expr::BigInteger(k) => Some((
+        k.sign() == num_bigint::Sign::Minus,
+        bigint_to_expr(k.magnitude().clone().into()),
+      )),
+      _ => None,
+    };
+    if let Some((backwards, steps)) = huge {
+      let step = if backwards {
+        "NumberTheory`NextPrimeDump`PreviousPrime"
+      } else {
+        "NextPrime"
+      };
+      crate::emit_message(&format!(
+        "Nest::intnm: Non-negative machine-sized integer expected at \
+         position 3 in Nest[{step}, {}, {}].",
+        expr_to_string(&args[0]),
+        expr_to_string(&steps)
+      ));
+      return Ok(unevaluated("NextPrime", args));
+    }
     match &args[1] {
       Expr::Integer(k) => *k,
       _ => {
@@ -7111,6 +7160,14 @@ fn shift_left_bits(n: BigInt, k: i64) -> Result<Expr, InterpreterError> {
 /// For negative integers: H(-m) = (-1)^(m*(m-1)/2) * Product[k^k, {k, 1, m-1}]
 pub fn hyperfactorial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(n) = expr_to_i128(&args[0]) {
+    if n.unsigned_abs() > i64::MAX as u128 {
+      return Ok(unevaluated("Hyperfactorial", args));
+    }
+    // Π k^k has about (m^2/2) log2 m bits.
+    let m = n.unsigned_abs() as f64;
+    crate::evaluator::reserve_memory(
+      (m * m / 2.0 * m.max(2.0).log2() / 8.0).min(u128::MAX as f64) as u128,
+    )?;
     if n == 0 || n == 1 {
       return Ok(Expr::Integer(1));
     }
@@ -7145,9 +7202,14 @@ pub fn hyperfactorial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let h: f64 = (1..=*z as u32).map(|k| (k as f64).powi(k as i32)).product();
       return Ok(Expr::Real(h));
     }
-    let log_h = z * super::gamma::lgamma(z + 1.0)
-      - super::gamma::log_barnes_g_float(z + 1.0);
-    return Ok(Expr::Real(log_h.exp()));
+    let log_g = super::gamma::log_barnes_g_float(z + 1.0);
+    let log_h = z * super::gamma::lgamma(z + 1.0) - log_g;
+    let h = log_h.exp();
+    if log_g.is_infinite() || h.is_infinite() {
+      crate::emit_message("General::ovfl: Overflow occurred in computation.");
+      return Ok(crate::helpers::call0("Overflow"));
+    }
+    return Ok(Expr::Real(h));
   }
   Ok(unevaluated("Hyperfactorial", args))
 }
@@ -8471,7 +8533,13 @@ pub fn fibonorial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     _ => false,
   };
   match &args[0] {
+    Expr::Integer(n) if *n >= 0 && i64::try_from(*n).is_err() => {
+      Ok(unevaluated(args))
+    }
     Expr::Integer(n) if *n >= 0 => {
+      // F_1 ⋯ F_n has about 0.347 n^2 bits.
+      let m = *n as f64;
+      crate::evaluator::reserve_memory((0.347 * m * m / 8.0) as u128)?;
       let mut product = BigInt::from(1);
       let (mut a, mut b) = (BigInt::from(1), BigInt::from(1));
       for _ in 0..*n {

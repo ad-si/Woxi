@@ -678,10 +678,12 @@ pub fn association_thread_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         pattern,
         replacement,
       } => (pattern.as_ref(), replacement.as_ref()),
-      _ => {
-        return Err(InterpreterError::EvaluationError(
-          "AssociationThread expects a rule or two arguments".into(),
+      other => {
+        crate::emit_message(&format!(
+          "AssociationThread::invrk: The argument {} is not a valid rule.",
+          expr_to_string(other)
         ));
+        return Ok(unevaluated("AssociationThread", args));
       }
     }
   } else {
@@ -690,11 +692,13 @@ pub fn association_thread_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   };
 
-  let keys = match keys_expr {
-    Expr::List(items) => items.clone(),
-    // A key specification that is not a list is left for someone else to
-    // make sense of rather than aborting the evaluation.
-    _ => return Ok(unevaluated("AssociationThread", args)),
+  // A key that is no list is threaded like `Thread[k -> v]`: one rule, or
+  // one per value (the last of which wins), so
+  // `AssociationThread[x, {1, 2}]` is `<|x -> 2|>`.
+  let keys = match (keys_expr, values_expr) {
+    (Expr::List(items), _) => items.clone(),
+    (key, Expr::List(values)) => vec![key.clone(); values.len()].into(),
+    (key, _) => vec![key.clone()].into(),
   };
   // A single value is shared by every key, so
   // `AssociationThread[{1, 2}, 3]` is `<|1 -> 3, 2 -> 3|>`.

@@ -1137,6 +1137,11 @@ fn evaluate_expr_to_expr_early_dispatch(
         vec![Expr::Real(median), last_result].into(),
       )));
     }
+    "Sum" | "Product" | "NSum" | "NProduct"
+      if let Some(result) = malformed_sum_iterators(name, args) =>
+    {
+      return Ok(Some(result));
+    }
     "Sum" | "ParallelSum" | "Product" | "ParallelProduct" | "NSum"
     | "NProduct"
       if let Some(rewritten) = rename_compound_iterators(args) =>
@@ -1219,6 +1224,58 @@ fn name_count_only_iterators(
     }
   }
   Some((rewritten, fresh_names))
+}
+
+/// `Sum`/`Product` (and the numeric forms) with an iterator that is `{}` or
+/// has more than four entries. A trailing `{}` after another iterator is
+/// dropped, as by wolframscript; any other one is reported (`::itform`, or
+/// `::itfn` for `NSum`/`NProduct`) and the call stays unevaluated.
+fn malformed_sum_iterators(name: &str, args: &[Expr]) -> Option<Expr> {
+  let is_empty = |e: &Expr| matches!(e, Expr::List(items) if items.is_empty());
+  let iterator_end = args.iter().rposition(|a| {
+    !matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+  })?
+    + 1;
+  let mut end = iterator_end;
+  while end > 2 && is_empty(&args[end - 1]) {
+    end -= 1;
+  }
+  let bad = (1..end).find(|&i| {
+    matches!(&args[i], Expr::List(items) if items.is_empty() || items.len() > 4)
+  });
+  let Some(i) = bad else {
+    if end == iterator_end {
+      return None;
+    }
+    let kept: Vec<Expr> = args[..end]
+      .iter()
+      .chain(&args[iterator_end..])
+      .cloned()
+      .collect();
+    return Some(
+      evaluate_expr_to_expr(&call(name, kept))
+        .unwrap_or_else(|_| crate::helpers::unevaluated(name, args)),
+    );
+  };
+  use crate::syntax::MessagePiece;
+  let numeric = matches!(name, "NSum" | "NProduct");
+  crate::emit_message(&crate::syntax::format_message_pieces(&[
+    MessagePiece::Text(if numeric {
+      format!("{name}::itfn: ")
+    } else {
+      format!("{name}::itform: Argument ")
+    }),
+    MessagePiece::Expr(&args[i]),
+    MessagePiece::Text(if numeric {
+      " does not have the correct form for an iterator.".to_string()
+    } else {
+      format!(
+        " at position {} does not have the correct form for an iterator.",
+        i + 1
+      )
+    }),
+  ]));
+  Some(crate::helpers::unevaluated(name, args))
 }
 
 /// An iterator variable may be any compound expression, not just a symbol:
@@ -3277,7 +3334,36 @@ fn evaluate_expr_to_expr_uncached(
           } else {
             None
           };
-          match evaluate_expr_to_expr(&args[0]) {
+          let outcome = evaluate_expr_to_expr(&args[0]);
+          // Running out of memory throws `SystemException[
+          // "MemoryAllocationFailure"]`, which a matching form catches
+          // (`Catch[expr, _SystemException]`).
+          let outcome = match outcome {
+            Err(InterpreterError::Terminated(tag))
+              if tag == crate::evaluator::resource_limits::OUT_OF_MEMORY =>
+            {
+              let exception = Expr::FunctionCall {
+                name: "SystemException".to_string(),
+                args: vec![Expr::String("MemoryAllocationFailure".into())]
+                  .into(),
+              };
+              if tag_pattern.as_ref().is_some_and(|p| {
+                crate::functions::list_helpers_ast::matches_pattern_ast(
+                  &exception, p,
+                )
+              }) {
+                crate::take_termination();
+                Err(InterpreterError::ThrowValue(
+                  Box::new(exception.clone()),
+                  Some(Box::new(exception)),
+                ))
+              } else {
+                Err(InterpreterError::Terminated(tag))
+              }
+            }
+            other => other,
+          };
+          match outcome {
             Ok(result) => return Ok(result),
             Err(InterpreterError::ThrowValue(val, thrown_tag)) => {
               let matched = match &tag_pattern {

@@ -5437,6 +5437,9 @@ pub fn arctanh_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "ArcTanh expects 1 argument".into(),
     ));
   }
+  if let Some(r) = on_real_axis_as_complex("ArcTanh", &args[0]) {
+    return r;
+  }
   if let Some(r) = imaginary_inverse_reduction("ArcTanh", &args[0]) {
     return r;
   }
@@ -5517,11 +5520,37 @@ fn inexact_complex_via_reciprocal(
   )
 }
 
+/// `head[Complex[x, 0.]]` for a machine complex argument on the real axis:
+/// the value at the real `x`, kept complex (`0.5493… + 0.*I`), as
+/// wolframscript gives it. `Indeterminate` and `ComplexInfinity` stay.
+fn on_real_axis_as_complex(
+  head: &str,
+  z: &Expr,
+) -> Option<Result<Expr, InterpreterError>> {
+  if matches!(z, Expr::Real(_)) {
+    return None;
+  }
+  let (re, im) = inexact_complex_argument(z)?;
+  if im != 0.0 {
+    return None;
+  }
+  Some(
+    crate::evaluator::evaluate_function_call_ast(head, &[Expr::Real(re)])
+      .and_then(|value| match value {
+        Expr::Real(v) => build_complex_float_result(v, 0.0),
+        other => Ok(other),
+      }),
+  )
+}
+
 pub fn arccoth_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
     return Err(InterpreterError::EvaluationError(
       "ArcCoth expects 1 argument".into(),
     ));
+  }
+  if let Some(r) = on_real_axis_as_complex("ArcCoth", &args[0]) {
+    return r;
   }
   if let Some(r) = imaginary_inverse_reduction("ArcCoth", &args[0]) {
     return r;
@@ -5655,6 +5684,9 @@ pub fn arcsech_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "ArcSech expects 1 argument".into(),
     ));
   }
+  if let Some(r) = on_real_axis_as_complex("ArcSech", &args[0]) {
+    return r;
+  }
   if let Some(r) = inexact_complex_via_reciprocal("ArcCosh", &args[0]) {
     return r;
   }
@@ -5689,6 +5721,9 @@ pub fn arccot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "ArcCot expects 1 argument".into(),
     ));
   }
+  if let Some(r) = on_real_axis_as_complex("ArcCot", &args[0]) {
+    return r;
+  }
   if let Some(r) = imaginary_inverse_reduction("ArcCot", &args[0]) {
     return r;
   }
@@ -5711,6 +5746,10 @@ pub fn arccot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Only inexact arguments evaluate numerically; exact ones stay symbolic
   // unless they reduce to a closed form below (e.g. ArcCot[2] = ArcCot[2]).
   if let Expr::Real(f) = x {
+    // 1/-0. is -Infinity, but ArcCot[-0.] is Pi/2 like ArcCot[0.].
+    if *f == 0.0 {
+      return Ok(Expr::Real(std::f64::consts::FRAC_PI_2));
+    }
     return Ok(Expr::Real((1.0 / f).atan()));
   }
   // Odd function: ArcCot[-x] = -ArcCot[x].
@@ -5858,6 +5897,9 @@ pub fn arccsch_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Err(InterpreterError::EvaluationError(
       "ArcCsch expects 1 argument".into(),
     ));
+  }
+  if let Some(r) = on_real_axis_as_complex("ArcCsch", &args[0]) {
+    return r;
   }
   if let Some(r) = imaginary_inverse_reduction("ArcCsch", &args[0]) {
     return r;

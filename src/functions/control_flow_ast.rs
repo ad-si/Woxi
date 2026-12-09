@@ -54,6 +54,20 @@ fn pattern_matches(test: &Expr, pattern: &Expr, _test_str: &str) -> bool {
   crate::evaluator::match_pattern(test, pattern).is_some()
 }
 
+/// `Piecewise::pairs` for a first argument that is not a list of
+/// `{value, condition}` pairs; the call stays unevaluated, with that
+/// argument evaluated.
+fn piecewise_not_pairs(args: &[Expr], first: &Expr) -> Expr {
+  crate::emit_message(&format!(
+    "Piecewise::pairs: The first argument {} of Piecewise is not a list of \
+     pairs.",
+    expr_to_string(first)
+  ));
+  let mut out = args.to_vec();
+  out[0] = first.clone();
+  call("Piecewise", out)
+}
+
 /// Piecewise[{{val1, cond1}, {val2, cond2}, ...}] or
 /// Piecewise[{{val1, cond1}, {val2, cond2}, ...}, default]
 pub fn piecewise_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -77,11 +91,7 @@ pub fn piecewise_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   let pairs = match &evaluated_first {
     Expr::List(items) => items.clone(),
-    _ => {
-      return Err(InterpreterError::EvaluationError(
-        "First argument of Piecewise must be a list of {value, condition} pairs".into(),
-      ));
-    }
+    _ => return Ok(piecewise_not_pairs(args, &evaluated_first)),
   };
   let pairs = &pairs;
 
@@ -132,11 +142,7 @@ pub fn piecewise_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       // Not a {value, condition} pair (e.g. a symbol that is later bound to
       // one): Piecewise stays unevaluated, as in wolframscript.
-      _ => {
-        let mut out = args.to_vec();
-        out[0] = evaluated_first.clone();
-        return Ok(call("Piecewise", out));
-      }
+      _ => return Ok(piecewise_not_pairs(args, &evaluated_first)),
     }
   }
 

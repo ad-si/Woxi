@@ -1371,12 +1371,12 @@ pub fn plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(image) = image_arithmetic(args, |a, b| a + b) {
     return Ok(image);
   }
-  // Overflow[] plus numbers is Overflow[] (wolframscript; Underflow[]
-  // stays a term of its own).
+  // Overflow[] plus numbers, Underflow[] included, is Overflow[]
+  // (wolframscript; Underflow[] plus numbers stays a term of its own).
   if args.iter().any(|a| {
     matches!(a, Expr::FunctionCall { name, args } if name == "Overflow" && args.is_empty())
   }) && args.iter().all(|a| {
-    matches!(a, Expr::FunctionCall { name, args } if name == "Overflow" && args.is_empty())
+    matches!(a, Expr::FunctionCall { name, args } if (name == "Overflow" || name == "Underflow") && args.is_empty())
       || matches!(
         a,
         Expr::Integer(_) | Expr::BigInteger(_) | Expr::Real(_) | Expr::BigFloat(..)
@@ -1785,8 +1785,15 @@ pub fn plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(sum.to_expr());
   }
 
-  // If all numeric with BigFloat (no machine Real), use precision-tracked arithmetic
+  // If all numeric with BigFloat, use precision-tracked arithmetic. With a
+  // machine Real in the sum (its BigFloats past the machine range) the
+  // result is machine precision, as for Times.
   if all_numeric && has_bigfloat {
+    if has_real {
+      return Ok(with_machine_overflow_precision(bigfloat_plus(
+        &at_machine_precision(&flat_args),
+      )));
+    }
     return Ok(bigfloat_plus(&flat_args));
   }
   // An exact numeric term (`Sqrt[5]`, `Pi`) joins an arbitrary-precision
@@ -11990,6 +11997,12 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
           if name == "Rational" && ra.len() == 2)
     });
     if all_numeric_or_flag {
+      // A number too large times one too small could be anything.
+      if flat_args.iter().any(&is_overflow)
+        && flat_args.iter().any(&is_underflow)
+      {
+        return Ok(id_expr("Indeterminate"));
+      }
       let tag = if flat_args.iter().any(&is_overflow) {
         "Overflow"
       } else {
@@ -12378,6 +12391,16 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .collect();
     if demoted.iter().all(|a| !matches!(a, Expr::BigFloat(..))) {
       return times_ast(&demoted);
+    }
+    // A factor past the machine range keeps the product arbitrary
+    // precision, but a machine factor still makes it machine precision:
+    // `2. Exp[1000.]` has 15.95 digits, though `Exp[1000.]` has 12.95.
+    if demoted
+      .iter()
+      .all(|a| matches!(a, Expr::Real(_)) || is_bigfloat_evaluable_factor(a))
+    {
+      return bigfloat_times(&at_machine_precision(&demoted))
+        .map(with_machine_overflow_precision);
     }
   }
 
@@ -14929,6 +14952,53 @@ fn literal_real_f64(expr: &Expr) -> Option<f64> {
   }
 }
 
+/// Claims the memory an exact power of a rational base will occupy before
+/// it is built. Below `$MaxNumber` (see [`try_power_overflow`]) an exact
+/// power can still need far more than the machine has — `2^(10^12)` has
+/// 10^12 bits — and the allocator would abort the process. wolframscript
+/// reports `General::nomem` there, or fires an enclosing
+/// `MemoryConstrained`.
+fn reserve_exact_power(
+  base: &Expr,
+  exp: &Expr,
+) -> Result<(), InterpreterError> {
+  // log2 of an integer's magnitude: from its f64 value where that is
+  // finite, from its bit length past that.
+  let log2_of = |e: &Expr| -> Option<f64> {
+    match e {
+      Expr::Integer(n) => Some((n.unsigned_abs() as f64).log2()),
+      Expr::BigInteger(n) => Some(n.bits() as f64),
+      _ => None,
+    }
+  };
+  let base_bits = match base {
+    Expr::Integer(_) | Expr::BigInteger(_) => log2_of(base),
+    Expr::FunctionCall { name, args }
+      if name == "Rational" && args.len() == 2 =>
+    {
+      log2_of(&args[0])
+        .zip(log2_of(&args[1]))
+        .map(|(p, q)| p.max(0.0) + q)
+    }
+    _ => None,
+  };
+  let (Some(base_bits), Some(e)) = (base_bits, literal_real_f64(exp)) else {
+    return Ok(());
+  };
+  if !matches!(exp, Expr::Integer(_) | Expr::BigInteger(_))
+    || base_bits.is_nan()
+    || base_bits <= 0.0
+  {
+    return Ok(());
+  }
+  let bytes = (base_bits * e.abs()) / 8.0;
+  // Small results are not worth the bookkeeping.
+  if bytes < 1.0e6 {
+    return Ok(());
+  }
+  crate::evaluator::resource_limits::reserve_memory(bytes as u128)
+}
+
 /// `Overflow[]`/`Underflow[]` for a numeric power whose magnitude leaves the
 /// representable range, matching wolframscript's `$MaxNumber` of about
 /// `1.605*10^1355718576299609` (and, by symmetry, `$MinNumber`).
@@ -15253,6 +15323,7 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
   if let Some(result) = try_power_overflow(base, exp) {
     return Ok(result);
   }
+  reserve_exact_power(base, exp)?;
 
   // Arbitrary-precision base (BigFloat) raised to a real power: compute the
   // value and track precision, instead of leaving `2.`30.^2` unevaluated.
@@ -18508,6 +18579,38 @@ pub(crate) fn scaled_parts(e: &Expr) -> Option<(f64, i64)> {
 
 /// Sum BigFloat (precision-tagged) numbers with precision tracking.
 /// Handles BigFloat + BigFloat and BigFloat + Integer/Rational.
+/// The operands of machine-precision arithmetic past the machine range: no
+/// arbitrary-precision operand below machine precision. Machine reals stay
+/// as they are, so a subnormal one keeps its exact binary value.
+fn at_machine_precision(args: &[Expr]) -> Vec<Expr> {
+  args
+    .iter()
+    .map(|a| match a {
+      Expr::BigFloat(digits, p) => {
+        Expr::BigFloat(digits.clone(), p.max(MACHINE_PRECISION_DIGITS))
+      }
+      other => other.clone(),
+    })
+    .collect()
+}
+
+/// A result of machine-precision arithmetic: a machine number when it is
+/// back in the machine range (`8.^-345 * 10.^310`), else an
+/// arbitrary-precision one with the precision wolframscript gives a machine
+/// number past the range.
+fn with_machine_overflow_precision(result: Expr) -> Expr {
+  match &result {
+    Expr::BigFloat(digits, _) => match digits.parse::<f64>() {
+      Ok(f) if f.is_finite() => Expr::Real(f),
+      _ => Expr::BigFloat(
+        digits.clone(),
+        super::numerical::MACHINE_OVERFLOW_PRECISION,
+      ),
+    },
+    _ => result,
+  }
+}
+
 fn bigfloat_plus(args: &[Expr]) -> Expr {
   // The summands may lie far outside the machine range (an overflowed
   // `Exp[1000.]` is `1.97*^434`), so the error and precision bookkeeping is

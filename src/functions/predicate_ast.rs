@@ -2088,6 +2088,18 @@ pub fn palindrome_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 }
 
+/// `Divisible[a, 0]`: wolframscript's `divz` message, and the call stays
+/// unevaluated.
+fn divisible_by_zero(a: &Expr, b: &Expr) -> Expr {
+  let call = unevaluated("Divisible", &[a.clone(), b.clone()]);
+  crate::emit_message(&format!(
+    "Divisible::divz: The argument {} in {} should be nonzero.",
+    crate::syntax::format_expr(b, crate::syntax::ExprForm::Output),
+    crate::syntax::format_expr(&call, crate::syntax::ExprForm::Output)
+  ));
+  call
+}
+
 /// Divisibility test for exact complex (Gaussian rational) arguments.
 /// Returns None when an argument is not an exact complex number.
 fn gaussian_divisible(
@@ -2111,9 +2123,7 @@ fn gaussian_divisible(
   let (q1, q2, db) = scale(brn, brd, bin, bid);
   let norm = &q1 * &q1 + &q2 * &q2;
   if norm.is_zero() {
-    return Some(Err(InterpreterError::EvaluationError(
-      "Divisible: divisor cannot be zero".into(),
-    )));
+    return Some(Ok(divisible_by_zero(a, b)));
   }
   // a/b = (p * conj(q) * db) / (da * |q|^2)
   let re = (&p1 * &q1 + &p2 * &q2) * &db;
@@ -2228,13 +2238,8 @@ pub fn divisible_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Exact::Symbolic => return Ok(unevaluated()),
   };
 
-  // A zero divisor is invalid. (wolframscript emits Divisible::divz and stays
-  // unevaluated; Woxi surfaces it as an evaluation error — see the existing
-  // `divisible_division_by_zero` test.)
   if nb.is_zero() {
-    return Err(InterpreterError::EvaluationError(
-      "Divisible: divisor cannot be zero".into(),
-    ));
+    return Ok(divisible_by_zero(&args[0], &args[1]));
   }
 
   // Divisible[a, b] is True iff a/b is an integer. With a = na/da and
