@@ -41795,30 +41795,176 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert_eq!((img.width(), img.height()), (384, 384));
     }
 
+    /// The fill colors of the cell paths of a nearest-sample plot.
+    fn cell_fills(svg: &str) -> Vec<String> {
+      svg
+        .split("<path ")
+        .skip(1)
+        .filter_map(|p| p.split("fill=\"").nth(1)?.split('"').next())
+        .filter(|f| f.starts_with("rgb("))
+        .map(str::to_string)
+        .collect()
+    }
+
     /// `InterpolationOrder -> 0` shades scattered data by the nearest
-    /// sample, giving flat Voronoi cells with sharp borders.
+    /// sample, giving flat Voronoi cells with sharp borders, drawn as one
+    /// polygon per sample.
     #[test]
     fn list_density_plot_interpolation_order_zero_is_nearest() {
       let svg = export_svg(
-        "ListDensityPlot[{{0, 0, 0}, {4, 0, 1}, {0, 4, 0}, {4, 4, 1}}, InterpolationOrder -> 0]",
+        "ListDensityPlot[{{0, 0, 0}, {4, 0, 1}, {0, 4, 0}, {4, 4, 1}}, \
+         InterpolationOrder -> 0, ColorFunction -> GrayLevel]",
       );
-      let b64 = svg
-        .split("data:image/png;base64,")
-        .nth(1)
-        .expect("embedded image")
+      assert!(!svg.contains("data:image/png"), "cells are vector polygons");
+      let fills = cell_fills(&svg);
+      assert_eq!(
+        fills,
+        [
+          "rgb(0,0,0)",
+          "rgb(255,255,255)",
+          "rgb(0,0,0)",
+          "rgb(255,255,255)"
+        ]
+      );
+      // The left samples' cells end halfway across, at x = 2.
+      let first = svg.split("<path d=\"").nth(1).unwrap();
+      let xs: Vec<f64> = first
         .split('"')
         .next()
+        .unwrap()
+        .split(['M', 'L', 'Z'])
+        .filter(|c| !c.is_empty())
+        .map(|c| c.split(' ').next().unwrap().parse().unwrap())
+        .collect();
+      let (lo, hi) = xs
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &x| {
+          (a.min(x), b.max(x))
+        });
+      let svg_width: f64 = svg
+        .split("viewBox=\"0 0 ")
+        .nth(1)
+        .unwrap()
+        .split(' ')
+        .next()
+        .unwrap()
+        .parse()
         .unwrap();
-      use base64::Engine as _;
-      let bytes = base64::engine::general_purpose::STANDARD
-        .decode(b64)
-        .unwrap();
-      let img = ::image::load_from_memory(&bytes).unwrap().to_rgba8();
-      let (w, h) = img.dimensions();
-      let left = img.get_pixel(w * 45 / 100, h / 2);
-      let right = img.get_pixel(w * 55 / 100, h / 2);
-      assert!(left[1] < 100, "expected a dark cell left of the border");
-      assert!(right[1] > 200, "expected a bright cell right of the border");
+      assert!(hi - lo < svg_width * 0.55, "left cell spans {lo}..{hi}");
+    }
+
+    /// `Mesh -> All` with `InterpolationOrder -> 0` draws the borders of
+    /// the Voronoi cells of scattered data: for four corners of a square,
+    /// the two lines through its center (as four half-segments meeting at
+    /// the center), with no line along the plot's outer edge.
+    #[test]
+    fn list_density_plot_nearest_mesh_all_draws_voronoi_borders() {
+      let svg = export_svg(
+        "ListDensityPlot[{{0, 0, 0}, {4, 0, 1}, {0, 4, 2}, {4, 4, 3}}, \
+         InterpolationOrder -> 0, Mesh -> All, Frame -> False]",
+      );
+      let mesh = svg
+        .split("<path d=\"")
+        .skip(1)
+        .find(|p| p.split('>').next().unwrap().contains("fill=\"none\""))
+        .expect("mesh path");
+      let d = mesh.split('"').next().unwrap();
+      assert_eq!(d.matches('M').count(), 4, "{d}");
+      // Every segment ends at the center of the square.
+      let points: Vec<(f64, f64)> = d
+        .split(['M', 'L'])
+        .filter(|c| !c.is_empty())
+        .map(|c| {
+          let mut it = c.split(' ').map(|v| v.parse::<f64>().unwrap());
+          (it.next().unwrap(), it.next().unwrap())
+        })
+        .collect();
+      let center = points
+        .iter()
+        .copied()
+        .find(|p| points.iter().filter(|q| *q == p).count() == 4)
+        .expect("all four borders meet at the center");
+      for pair in points.chunks(2) {
+        assert!(pair.contains(&center), "{pair:?} misses {center:?}");
+      }
+    }
+
+    /// Without `InterpolationOrder -> 0`, `Mesh -> All` on scattered data
+    /// draws the edges of the samples' Delaunay triangulation: the four
+    /// sides of a square plus one diagonal.
+    #[test]
+    fn list_density_plot_scattered_mesh_all_draws_delaunay_edges() {
+      let svg = export_svg(
+        "ListDensityPlot[{{0, 0, 0}, {4, 0, 1}, {0, 4, 2}, {4.5, 4.5, 3}}, \
+         Mesh -> All]",
+      );
+      let mesh = svg
+        .split("<path d=\"")
+        .skip(1)
+        .find(|p| p.split('>').next().unwrap().contains("fill=\"none\""))
+        .expect("mesh path");
+      let d = mesh.split('"').next().unwrap();
+      assert_eq!(d.matches('M').count(), 5, "{d}");
+    }
+
+    /// `ListContourPlot` draws the same `Mesh -> All` lines over
+    /// scattered data: the Delaunay edges of the samples, or with
+    /// `InterpolationOrder -> 0` the borders of their Voronoi cells.
+    #[test]
+    fn list_contour_plot_scattered_mesh_all() {
+      let mesh_segments = |code: &str| {
+        let svg = export_svg(code);
+        let mesh = svg
+          .split("<path d=\"")
+          .skip(1)
+          .find(|p| p.split('>').next().unwrap().contains("fill=\"none\""))
+          .expect("mesh path")
+          .split('"')
+          .next()
+          .unwrap()
+          .to_string();
+        mesh.matches('M').count()
+      };
+      let data = "{{0, 0, 0}, {4, 0, 1}, {0, 4, 2}, {4.5, 4.5, 3}}";
+      assert_eq!(
+        mesh_segments(&format!("ListContourPlot[{data}, Mesh -> All]")),
+        5
+      );
+      assert_eq!(
+        mesh_segments(&format!(
+          "ListContourPlot[{data}, Mesh -> All, InterpolationOrder -> 0]"
+        )),
+        // Two of the borders meet the third cell's border at one point.
+        5
+      );
+    }
+
+    /// `ColorFunction -> None` does not color the cells by value: they
+    /// are all a flat light gray.
+    #[test]
+    fn list_density_plot_color_function_none_is_flat_gray() {
+      let svg = export_svg(
+        "ListDensityPlot[{{0, 0, 0}, {4, 0, 1}, {0, 4, 2}, {4, 4, 3}}, \
+         InterpolationOrder -> 0, ColorFunction -> None]",
+      );
+      assert_eq!(cell_fills(&svg), vec!["rgb(204,204,204)"; 4]);
+    }
+
+    /// A Voronoi cell is cut by every sample near it, also when thousands
+    /// of samples are bucketed: each cell holds its own sample.
+    #[test]
+    fn list_density_plot_many_nearest_cells_hold_their_samples() {
+      let svg = export_svg(
+        "ListDensityPlot[Flatten[Table[{i + Sin[7 i j]/3, j + Cos[5 i j]/3, \
+         Mod[i + j, 2]}, {i, 40}, {j, 40}], 1], InterpolationOrder -> 0, \
+         ColorFunction -> GrayLevel]",
+      );
+      let fills = cell_fills(&svg);
+      assert_eq!(fills.len(), 1600);
+      // Neighboring samples alternate in value, so do their cells.
+      assert_eq!(fills[0], "rgb(0,0,0)");
+      assert_eq!(fills[1], "rgb(255,255,255)");
+      assert_eq!(fills[40], "rgb(255,255,255)");
     }
   }
 
