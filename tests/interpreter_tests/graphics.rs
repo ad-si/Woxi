@@ -15317,6 +15317,28 @@ mod plot3d {
       );
     }
 
+    /// An opaque tube is a closed surface: its far half is never seen and
+    /// is not drawn, so its far facets cannot be painted over its near
+    /// ones (a thin tube along a curve showed a sawtooth along its length).
+    /// A see-through tube keeps both halves.
+    #[test]
+    fn graphics3d_opaque_tube_drops_its_far_side() {
+      let curve = "Table[{Cos[t], Sin[t], t/4}, {t, 0, 6, 0.2}]";
+      let opaque = export_svg(&format!("Graphics3D[Tube[{curve}, 0.1]]"))
+        .matches("<polygon")
+        .count();
+      let clear = export_svg(&format!(
+        "Graphics3D[{{Opacity[0.5], Tube[{curve}, 0.1]}}]"
+      ))
+      .matches("<polygon")
+      .count();
+      assert!(opaque > 0);
+      assert!(
+        (opaque as f64) < 0.6 * clear as f64,
+        "opaque {opaque}, see-through {clear}"
+      );
+    }
+
     #[test]
     fn graphics3d_tubebox_draws_like_tube() {
       let tube = export_svg(
