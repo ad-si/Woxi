@@ -1385,6 +1385,63 @@ mod framing {
     assert!(hi - lo > 300.0, "{lo}..{hi}\n{s}");
   }
 
+  /// Regression: `ImageSize -> {w, h}` with an explicit `AspectRatio` of a
+  /// different shape grew the picture to `w × (w r)`. The picture keeps the
+  /// requested size and the scene, at ratio `r`, is centered inside it.
+  #[test]
+  fn explicit_image_size_letterboxes_a_different_aspect_ratio() {
+    let wide = svg(
+      "Graphics3D[Sphere[], ImageSize -> {500, 300}, AspectRatio -> 1, \
+       Background -> Black]",
+    );
+    assert_eq!(size(&wide), (500.0, 300.0));
+    // The whole frame takes the scene's background.
+    assert!(
+      wide.contains("<rect width=\"500\" height=\"300\" fill=\"rgb(0,0,0)\"/>"),
+      "{wide}"
+    );
+    // The square scene sits in the middle, as tall as the picture.
+    assert!(
+      wide.contains("<svg x=\"100\" y=\"0\" width=\"300\" height=\"300\""),
+      "{wide}"
+    );
+
+    let tall =
+      svg("Graphics3D[Sphere[], ImageSize -> {200, 400}, AspectRatio -> 1/2]");
+    assert_eq!(size(&tall), (200.0, 400.0));
+    assert!(
+      tall.contains("<svg x=\"0\" y=\"150\" width=\"200\" height=\"100\""),
+      "{tall}"
+    );
+
+    // `Show` adds the size to a scene that carries its own `AspectRatio`.
+    let shown = svg(
+      "Show[Graphics3D[Sphere[], AspectRatio -> 1], ImageSize -> {500, 300}]",
+    );
+    assert_eq!(size(&shown), (500.0, 300.0));
+
+    // A matching shape is drawn directly, without a frame.
+    let matching =
+      svg("Graphics3D[Sphere[], ImageSize -> {300, 300}, AspectRatio -> 1]");
+    assert_eq!(size(&matching), (300.0, 300.0));
+    assert_eq!(matching.matches("<svg").count(), 1, "{matching}");
+  }
+
+  /// Regression: the letterboxed picture keeps the `ImageSize` it was
+  /// given in its symbolic form.
+  #[test]
+  fn letterboxed_graphics3d_keeps_its_image_size_option() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "Options[Graphics3D[Sphere[], ImageSize -> {500, 300}, \
+         AspectRatio -> 1], ImageSize]"
+      )
+      .unwrap(),
+      "{ImageSize -> {500, 300}}"
+    );
+  }
+
   /// The y range of the drawn `<polygon>` vertices in an SVG.
   fn polygon_y_extent(svg: &str) -> (f64, f64) {
     svg
