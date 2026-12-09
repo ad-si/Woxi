@@ -7289,11 +7289,14 @@ fn compare_expr_canonical(a: &Expr, b: &Expr) -> std::cmp::Ordering {
   // before `Gamma[-s + x]` (last term x > s). When the compared suffix
   // ties, the operand with FEWER terms sorts first (`s < 2 + s`).
   if pattern_compound_head(a).is_none() && pattern_compound_head(b).is_none() {
-    let a_terms = sum_term_list(a);
-    let b_terms = sum_term_list(b);
-    if a_terms.is_some() != b_terms.is_some() {
-      let av = a_terms.unwrap_or_else(|| vec![a.clone()]);
-      let bv = b_terms.unwrap_or_else(|| vec![b.clone()]);
+    // Only a sum against a non-sum is decided here, so check the shapes
+    // before flattening (which would otherwise run for every comparison of
+    // two sums, deep inside nested radicals).
+    if is_sum_expr(a) != is_sum_expr(b) {
+      let av =
+        sum_term_list(a).unwrap_or_else(|| vec![std::borrow::Cow::Borrowed(a)]);
+      let bv =
+        sum_term_list(b).unwrap_or_else(|| vec![std::borrow::Cow::Borrowed(b)]);
       for (x, y) in av.iter().rev().zip(bv.iter().rev()) {
         let cmp = compare_expr_canonical(x, y);
         if cmp != Ordering::Equal {
@@ -7718,8 +7721,9 @@ fn compare_expr_canonical(a: &Expr, b: &Expr) -> std::cmp::Ordering {
 /// Flatten a sum expression (FunctionCall "Plus" or BinaryOp Plus/Minus
 /// chains) into its term list, preserving the stored (canonical) order.
 /// Returns None when `e` is not a sum.
-fn sum_term_list(e: &Expr) -> Option<Vec<Expr>> {
-  fn collect(e: &Expr, out: &mut Vec<Expr>) {
+fn sum_term_list(e: &Expr) -> Option<Vec<std::borrow::Cow<'_, Expr>>> {
+  use std::borrow::Cow;
+  fn collect<'a>(e: &'a Expr, out: &mut Vec<Cow<'a, Expr>>) {
     match e {
       Expr::FunctionCall { name, args }
         if name == "Plus" && args.len() >= 2 =>
@@ -7742,29 +7746,30 @@ fn sum_term_list(e: &Expr) -> Option<Vec<Expr>> {
         right,
       } => {
         collect(left, out);
-        out.push(Expr::UnaryOp {
+        out.push(Cow::Owned(Expr::UnaryOp {
           op: UnaryOperator::Minus,
           operand: right.clone(),
-        });
+        }));
       }
-      _ => out.push(e.clone()),
+      _ => out.push(Cow::Borrowed(e)),
     }
   }
+  is_sum_expr(e).then(|| {
+    let mut out = Vec::new();
+    collect(e, &mut out);
+    out
+  })
+}
+
+/// True if `e` is a sum in either the `Plus[...]` or the `+`/`-` operator
+/// spelling, the shapes [`sum_term_list`] flattens.
+fn is_sum_expr(e: &Expr) -> bool {
   match e {
-    Expr::FunctionCall { name, args } if name == "Plus" && args.len() >= 2 => {
-      let mut out = Vec::new();
-      collect(e, &mut out);
-      Some(out)
+    Expr::FunctionCall { name, args } => name == "Plus" && args.len() >= 2,
+    Expr::BinaryOp { op, .. } => {
+      matches!(op, BinaryOperator::Plus | BinaryOperator::Minus)
     }
-    Expr::BinaryOp {
-      op: BinaryOperator::Plus | BinaryOperator::Minus,
-      ..
-    } => {
-      let mut out = Vec::new();
-      collect(e, &mut out);
-      Some(out)
-    }
-    _ => None,
+    _ => false,
   }
 }
 
