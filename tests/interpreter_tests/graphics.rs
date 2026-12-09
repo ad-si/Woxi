@@ -44000,6 +44000,47 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
+    // A raster `Appearance` — an `Image`, bare or as the content of
+    // `Graphics[…]` — is drawn at its own pixel size centered on each
+    // locator instead of being dropped as a non-primitive.
+    #[test]
+    fn locator_pane_draws_an_image_appearance_centered_on_the_locator() {
+      // Plot range 0..2 on both axes at 200 pixels with ImagePadding 0:
+      // the locator {1, 1} is the center pixel (100, 100), so a 40-pixel
+      // image starts 20 pixels before it.
+      let svg = export_svg(
+        "LocatorPane[{1, 1}, \
+         Graphics[{}, PlotRange -> {{0, 2}, {0, 2}}, ImageSize -> 200, \
+         ImagePadding -> 0], \
+         Appearance -> Graphics[Show[Image[Table[{1, 0, 0}, {4}, {4}]], \
+         ImageSize -> 40]]]",
+      );
+      assert_eq!(svg.matches("<image").count(), 1, "one image: {svg}");
+      assert!(
+        svg
+          .contains("x=\"80.00\" y=\"80.00\" width=\"40.00\" height=\"40.00\""),
+        "the image must be 40 pixels wide and centered on the locator: {svg}"
+      );
+      assert!(
+        !svg.contains("<ellipse"),
+        "a custom appearance replaces the default crosshair: {svg}"
+      );
+    }
+
+    #[test]
+    fn locator_pane_draws_a_bare_image_appearance_at_every_locator() {
+      let svg = export_svg(
+        "LocatorPane[{{0.2, 0.2}, {0.8, 0.5}}, \
+         Graphics[{}, PlotRange -> {{0, 1}, {0, 1}}, ImageSize -> 200], \
+         Appearance -> Image[Table[{0, 0, 1}, {3}, {3}]]]",
+      );
+      assert_eq!(
+        svg.matches("<image").count(),
+        2,
+        "every locator must draw the image: {svg}"
+      );
+    }
+
     // `Appearance -> None` asks for no marker at all.
     #[test]
     fn locator_pane_appearance_none_draws_nothing() {
