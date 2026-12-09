@@ -5771,14 +5771,22 @@ pub fn arcsech_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         return Ok(Expr::Real(cr::acosh(1.0 / x)));
       }
       // |x| > 1: 1/x lies in (-1, 1), where ArcCosh is purely imaginary,
-      // I ArcCos[1/x] with the machine 1/x, as ArcCos computes it and as
-      // wolframscript does: ArcSech[1.0000001] is
-      // I 0.0004472135770144862 and ArcSech[1.3] I 0.6931599075767539,
-      // not the accurate ArcTan[Sqrt[x^2 - 1]] (…661603, …538). The real
-      // part is exactly 0.
+      // I ArcCos[y] with the machine y = 1/x, as wolframscript computes it:
+      // for a positive y as the half-angle 2 ArcTan[Sqrt[(1 - y)/(1 + y)]]
+      // (ArcSech[1.0000001] is I 0.0004472135770144862, ArcSech[1.3]
+      // I 0.6931599075767539 and ArcSech[2.] I 1.0471975511965976, not the
+      // accurate ArcTan[Sqrt[x^2 - 1]] (…661603, …538) nor the correctly
+      // rounded ArcCos[0.5] (…979) a platform `acos` may give), for a
+      // negative one as ArcCos[y] (ArcSech[-2.] is I 2.0943951023931957,
+      // ArcSech[-3.3] I 1.87866719519295). The real part is exactly 0.
       let y = 1.0 / x;
       if y.abs() < 1.0 {
-        return build_complex_float_result(0.0, y.acos());
+        let angle = if y < 0.0 {
+          y.acos()
+        } else {
+          2.0 * ((1.0 - y) / (1.0 + y)).sqrt().atan()
+        };
+        return build_complex_float_result(0.0, angle);
       }
       // -1 <= x < 0: delegate for the complex result.
       return crate::evaluator::evaluate_function_call_ast(

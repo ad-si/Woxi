@@ -138,9 +138,20 @@ fn read_expr(data: &[u8], pos: &mut usize) -> Option<Expr> {
 /// `f`-token reconstruction: a `List` head becomes [`Expr::List`], any other
 /// symbol head becomes a [`Expr::FunctionCall`]. A non-symbol head is wrapped
 /// as `head[args...]` via its rendered name so nothing is silently dropped.
-fn build_normal(head: &Expr, args: Vec<Expr>) -> Expr {
+fn build_normal(head: &Expr, mut args: Vec<Expr>) -> Expr {
   match &head {
     Expr::Identifier(name) if name == "List" => Expr::List(args.into()),
+    Expr::Identifier(name) if name == "RawArray" => {
+      if let [Expr::String(ty), data] = args.as_mut_slice()
+        && let Some((bits, signed)) = raw_array_integer_type(ty)
+      {
+        *data = wrap_integers(data, bits, signed);
+      }
+      Expr::FunctionCall {
+        name: name.clone(),
+        args: args.into(),
+      }
+    }
     Expr::Identifier(name) => Expr::FunctionCall {
       name: name.clone(),
       args: args.into(),
@@ -149,6 +160,42 @@ fn build_normal(head: &Expr, args: Vec<Expr>) -> Expr {
       name: expr_to_string(other),
       args: args.into(),
     },
+  }
+}
+
+/// The bit width and signedness of a `RawArray` integer element type
+/// (`"UnsignedInteger16"` → `(16, false)`), or `None` for a non-integer one.
+fn raw_array_integer_type(ty: &str) -> Option<(u32, bool)> {
+  let (signed, bits) = match ty.strip_prefix("Unsigned") {
+    Some(rest) => (false, rest.strip_prefix("Integer")?),
+    None => (true, ty.strip_prefix("Integer")?),
+  };
+  let bits: u32 = bits.parse().ok()?;
+  matches!(bits, 8 | 16 | 32 | 64).then_some((bits, signed))
+}
+
+/// Reinterpret every integer leaf as a `bits`-wide integer of the given
+/// signedness. The packed-array tokens fix their own signedness (`h` and `n`
+/// sign-extend, `b` does not), while a `RawArray` declares the element type
+/// its payload holds, so an `"UnsignedInteger16"` pixel of 40000 that the
+/// `h` token read as -25536 comes back as 40000.
+fn wrap_integers(e: &Expr, bits: u32, signed: bool) -> Expr {
+  match e {
+    Expr::List(items) => Expr::List(
+      items
+        .iter()
+        .map(|x| wrap_integers(x, bits, signed))
+        .collect(),
+    ),
+    Expr::Integer(n) => {
+      let modulus = 1i128 << bits;
+      let mut v = n.rem_euclid(modulus);
+      if signed && v >= modulus / 2 {
+        v -= modulus;
+      }
+      Expr::Integer(v)
+    }
+    other => other.clone(),
   }
 }
 
@@ -449,6 +496,24 @@ mod tests {
     let data = b"!boRh\x02\x00\x00\x00\x02\x00\x00\x00\x03\x00\x00\x00\
 \x01\x00\x02\x00\x03\x00\x2c\x01\xff\xff\x00\x00";
     assert_eq!(render(data), "{{1, 2, 3}, {300, -1, 0}}");
+  }
+
+  #[test]
+  fn raw_array_reads_values_as_its_element_type() {
+    // RawArray["UnsignedInteger16", …] packed as an `h` token: the high
+    // half of the range must not come back negative.
+    let data = b"!boRf\x02\x00\x00\x00s\x08\x00\x00\x00RawArray\
+S\x11\x00\x00\x00UnsignedInteger16h\x01\x00\x00\x00\x03\x00\x00\x00\
+\x12\x17\x40\x9c\xff\xff";
+    assert_eq!(
+      render(data),
+      "RawArray[\"UnsignedInteger16\", {5906, 40000, 65535}]"
+    );
+    // RawArray["Integer8", …] packed as a `b` token: a high-bit byte is
+    // negative.
+    let data = b"!boRf\x02\x00\x00\x00s\x08\x00\x00\x00RawArray\
+S\x08\x00\x00\x00Integer8b\x01\x00\x00\x00\x03\x00\x00\x00\x05\x80\xff";
+    assert_eq!(render(data), "RawArray[\"Integer8\", {5, -128, -1}]");
   }
 
   #[test]
