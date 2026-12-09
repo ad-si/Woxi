@@ -201,7 +201,7 @@ fn compile_spec_declares(spec: &Expr, ty: &str) -> bool {
 /// The (name, type, rank) of each `Compile` argument for the machine
 /// evaluator: the declared type, or for an undeclared one the type
 /// `compile_arg_spec` infers.
-fn compile_vm_params(
+pub(crate) fn compile_vm_params(
   specs: &[&Expr],
   body: &Expr,
 ) -> Option<Vec<(String, crate::functions::compile_vm::Ty, usize)>> {
