@@ -56731,7 +56731,8 @@ fn wrap_list_text_in(
     new_args.extend(args[1..].iter().cloned());
     call(name, new_args)
   };
-  let no_graphic = |items: &[Expr]| items.iter().all(|item| !is_picture_cell(item));
+  let no_graphic =
+    |items: &[Expr]| items.iter().all(|item| !is_picture_cell(item));
   match expr {
     // The caption of a `Labeled` is left as it is.
     Expr::FunctionCall { name, args }
@@ -56813,7 +56814,8 @@ fn wrap_list_text_in(
         if !items.iter().all(row_piece_is_text) {
           return None;
         }
-      } else if !no_graphic(items) || !items.iter().any(|i| holds_breakable_list(i, false))
+      } else if !no_graphic(items)
+        || !items.iter().any(|i| holds_breakable_list(i, false))
       {
         return None;
       }

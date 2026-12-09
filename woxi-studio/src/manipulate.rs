@@ -15173,7 +15173,10 @@ mod repeated_option_tests {
     assert!(svg.contains(">7<"), "{svg}");
     // The colors are swatches and the legend's `Row` is its text, not the
     // source of their boxes.
-    assert!(svg.contains("<rect") && svg.contains("rgb(255,0,0)"), "{svg}");
+    assert!(
+      svg.contains("<rect") && svg.contains("rgb(255,0,0)"),
+      "{svg}"
+    );
     assert!(!svg.contains("TemplateBox"), "{svg}");
     assert!(svg.contains("{a b}"), "{svg}");
     // The `Null` left by the `If` around the row's second piece is not

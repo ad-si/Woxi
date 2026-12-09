@@ -80514,8 +80514,10 @@ mod highlighted_list_plot {
       .unwrap();
       assert_eq!(r.result, head);
       assert!(
-        r.warnings.iter().any(|w| w.starts_with(&format!("{head}::lpn: "))
-          && w.ends_with(" is not a list of numbers or pairs of numbers.")),
+        r.warnings
+          .iter()
+          .any(|w| w.starts_with(&format!("{head}::lpn: "))
+            && w.ends_with(" is not a list of numbers or pairs of numbers.")),
         "{head}: {:?}",
         r.warnings
       );
@@ -80557,7 +80559,10 @@ mod displayed_color_swatch_boxes {
          ToBoxes[{color}], \",\", ToBoxes[GrayLevel[0.5]]}}]]}}, Left], \"SVG\"]"
       ))
       .unwrap();
-      assert!(svg.contains("<rect") && svg.contains("rgb(255,0,0)"), "{svg}");
+      assert!(
+        svg.contains("<rect") && svg.contains("rgb(255,0,0)"),
+        "{svg}"
+      );
       assert!(svg.contains("rgb(128,128,128)"), "{svg}");
       assert!(!svg.contains("TemplateBox"), "{svg}");
       assert!(!svg.contains("SwatchTemplate"), "{svg}");
@@ -80577,9 +80582,11 @@ mod displayed_color_swatch_boxes {
     assert!(svg.contains(">b, x y<"), "{svg}");
     assert!(!svg.contains("TemplateBox"), "{svg}");
     let width = woxi::functions::graphics::estimate_box_display_width(
-      &woxi::interpret_to_expr("RowBox[{\"\\\"b\\\"\", \"\u{2192}\", \
-        TemplateBox[{\"\\\"x\\\"\", \"\\\" y\\\"\"}, \"RowDefault\"]}]")
-        .unwrap(),
+      &woxi::interpret_to_expr(
+        "RowBox[{\"\\\"b\\\"\", \"\u{2192}\", \
+        TemplateBox[{\"\\\"x\\\"\", \"\\\" y\\\"\"}, \"RowDefault\"]}]",
+      )
+      .unwrap(),
     );
     assert_eq!(width, 5.0);
   }

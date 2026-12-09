@@ -463,9 +463,9 @@ pub fn datasets_mixed_with_atoms(data: &Expr) -> bool {
   let is_point_list = |e: &Expr| match strip_plot_data_display_wrapper(e) {
     Expr::List(ref points) => {
       !points.is_empty()
-        && points.iter().all(|p| {
-          matches!(strip_plot_data_display_wrapper(p), Expr::List(_))
-        })
+        && points
+          .iter()
+          .all(|p| matches!(strip_plot_data_display_wrapper(p), Expr::List(_)))
     }
     _ => false,
   };
