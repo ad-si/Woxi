@@ -8080,10 +8080,23 @@ The order in fact does not depend on the graph alone. `Graph[{4,1,2,7,3,6,5},
 `VertexList` order is mostly ignored; but `Graph[{7,6,5,4,3,2,1}, {6->7}]`
 gives `{3,6,7,1,5,2,4}`, and relabeling the same graph to the matching
 strings gives `{c,d,e,f,g,b,a}`. That is WL's internal vertex hashing showing
-through, and it is deterministic per run but not derivable. Woxi always
-returns the lexicographically smallest topological order (Kahn's algorithm,
-ties broken by `VertexList` index) — a valid ordering, just not always WL's.
-**Not reproducible.**
+through, and it is deterministic per run but not derivable.
+
+All of WL's orders above are depth-first, though: a vertex whose only
+successor has no other predecessor is always directly followed by it (`6, 7`
+above), and code relies on that (pairing each vertex of a bipartite
+equation/variable graph with the next one in the order). Woxi returns the
+reverse postorder of a DFS that starts from the vertices in `VertexList` order
+and follows edges in edge-list order. That matches WL on `{1->2, 1->3, 2->4,
+3->4}` and `{1->2, 3->4}`, but gives `{2,1,3}` for `{1->3, 2->3}` and for
+`Graph[{1,2,3}, {1->3}]`. **Not reproducible.**
+
+### `FindIndependentEdgeSet` choice
+
+Woxi starts from a greedy matching in edge-list order, enlarges it along
+augmenting paths (Edmonds' blossom algorithm) and lists the chosen edges in
+edge-list order. The result is always a maximum matching, but when several
+exist WL's choice and order have not been verified against `wolframscript`.
 
 ### `FindHamiltonianPath` choice
 

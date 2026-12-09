@@ -19005,6 +19005,18 @@ fn substitute_variable_impl(
           func: Box::new(value.clone()),
           args: new_args,
         }
+      } else if rename_heads
+        && let Expr::Identifier(new_name) = value
+        && let Some(renamed) =
+          rename_head_pattern_name(name, var_name, new_name)
+      {
+        // A pattern standing as the head (`a_[i_]`) is stored in the
+        // call's name; its pattern name (or head) follows the rename,
+        // as for `Expr::Pattern`.
+        Expr::FunctionCall {
+          name: renamed,
+          args: new_args.into(),
+        }
       } else {
         Expr::FunctionCall {
           name: name.clone(),
@@ -19328,6 +19340,30 @@ fn substitute_variable_impl(
     // Atoms that don't contain the variable
     _ => expr.clone(),
   }
+}
+
+/// The renamed name of a call whose head is a pattern (`a_`, `a__`,
+/// `a_h`, `_a`), when its pattern name or head is `var_name`.
+fn rename_head_pattern_name(
+  name: &str,
+  var_name: &str,
+  new_name: &str,
+) -> Option<String> {
+  let start = name.find('_')?;
+  let (var, rest) = name.split_at(start);
+  let blanks = rest.len() - rest.trim_start_matches('_').len();
+  let (underscores, head) = rest.split_at(blanks);
+  let var_hit = var == var_name;
+  let head_hit = head == var_name;
+  if !var_hit && !head_hit {
+    return None;
+  }
+  Some(format!(
+    "{}{}{}",
+    if var_hit { new_name } else { var },
+    underscores,
+    if head_hit { new_name } else { head }
+  ))
 }
 
 /// Shared by the `PatternOptional`/`PatternTest` substitution arms: in
