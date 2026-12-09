@@ -14854,6 +14854,31 @@ mod repeated_option_tests {
     }
   }
 
+  /// A city entity, whose canonical name is a `{city, region, country}`
+  /// list, is listed under its display name as well.
+  #[test]
+  fn city_entity_choices_are_listed_by_their_display_names() {
+    use woxi::functions::entity_ast::register_entity_expr_label;
+    let name =
+      woxi::interpret_to_expr(r#"{"Lakeby", "WestShire", "Ruritania"}"#)
+        .expect("parse city name");
+    register_entity_expr_label("City", &name, "Lakeby-on-Sea", "city");
+    let code = r#"Manipulate[place,
+      {place, {Entity["City", {"Lakeby", "WestShire", "Ruritania"}],
+        Entity["City", {"Lakeby", "EastShire", "Ruritania"}]}}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert_eq!(state.error, None);
+    match &state.controls[0] {
+      ControlState::Discrete { value_labels, .. } => {
+        assert_eq!(value_labels[0], "Lakeby-on-Sea");
+        assert_ne!(value_labels[1], "Lakeby-on-Sea");
+      }
+      other => panic!("expected a discrete control, got {other:?}"),
+    }
+  }
+
   /// A `Pane[list, ImageSize -> {w, h}]` body is text laid out in a box `w`
   /// wide: a list too long for one line breaks into lines there, and the
   /// entities in it are drawn as their framed icons, not as `[name]` text.

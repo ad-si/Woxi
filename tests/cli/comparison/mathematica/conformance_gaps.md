@@ -5495,6 +5495,17 @@ value that is not worth reproducing, so Woxi's width check is silent).
 `Variance[Dataset[{1., 2., 3.}]]` is `1` against WL's `1.0000000000000002` —
 the float-noise class above.
 
+### GeoGraphics has no map tiles and no landmark positions
+
+Woxi draws GeoGraphics over a bundled low-resolution (1:110m) country
+outline. A `GeoStyling["StreetMap"]` or `GeoStyling["Satellite"]` background
+needs Wolfram's online map tiles, so a zoomed-in map (e.g. a disk of a few
+kilometers) shows plain land. Only countries, divisions and the bundled
+cities have coordinates: a landmark entity such as `Entity["Building", …]`,
+`Entity["Mountain", …]` or `Entity["Castle", …]` has no position, so a
+`GeoDisk` around one draws nothing and the map falls back to the whole
+world.
+
 ### `EntityValue` with an unknown association form
 
 With a store registered by `EntityRegister[EntityStore[…]]`,

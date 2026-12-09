@@ -805,12 +805,11 @@ fn remember_entity_icon_label(source: &str, parts: &[&str]) {
   if let Expr::FunctionCall { name, args } = &entity
     && name == "Entity"
     && args.len() == 2
-    && let (Expr::String(type_name), Expr::String(entity_name)) =
-      (&args[0], &args[1])
+    && let Expr::String(type_name) = &args[0]
   {
-    crate::functions::entity_ast::register_entity_label(
+    crate::functions::entity_ast::register_entity_expr_label(
       type_name,
-      entity_name,
+      &args[1],
       &label,
       &string_slot(3).unwrap_or_default(),
     );
@@ -8232,6 +8231,31 @@ Cell["Chapter 2", "Chapter"]
       crate::syntax::string_to_expr(r#"Entity["PantryItem", "NeverShownJar"]"#)
         .unwrap();
     assert_eq!(crate::functions::entity_ast::entity_label(&unseen), None);
+  }
+
+  #[test]
+  fn test_city_entity_template_box_keeps_its_display_name() {
+    // A city's canonical name is a `{city, region, country}` list; its icon's
+    // display name is kept for it all the same.
+    let s = r#"TemplateBox[{"\"Pal\[EAcute]town\"", RowBox[{"Entity", "[", RowBox[{"\"City\"", ",", RowBox[{"{", RowBox[{"\"Paletown\"", ",", "\"NorthRegion\"", ",", "\"Freedonia\""}], "}"}]}], "]"}], "\"Entity[\\\"City\\\", {\\\"Paletown\\\", \\\"NorthRegion\\\", \\\"Freedonia\\\"}]\"", "\"city\""}, "Entity"]"#;
+    assert_eq!(
+      extract_cell_content(s),
+      r#"Entity["City",{"Paletown","NorthRegion","Freedonia"}]"#
+    );
+    let entity = crate::syntax::string_to_expr(
+      r#"Entity["City", {"Paletown", "NorthRegion", "Freedonia"}]"#,
+    )
+    .unwrap();
+    assert_eq!(
+      crate::functions::entity_ast::entity_label(&entity),
+      Some(("Pal\u{e9}town".to_string(), "city".to_string()))
+    );
+    // Another city of the same name and country isn't labeled by it.
+    let other = crate::syntax::string_to_expr(
+      r#"Entity["City", {"Paletown", "SouthRegion", "Freedonia"}]"#,
+    )
+    .unwrap();
+    assert_eq!(crate::functions::entity_ast::entity_label(&other), None);
   }
 
   #[test]
