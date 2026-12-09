@@ -14372,6 +14372,50 @@ mod bigfloat_exp_log {
     );
   }
 
+  // An arbitrary-precision argument below the machine range (1.*^-330)
+  // read as `0.` as an f64 and was treated as zero, leaving Log unevaluated.
+  #[test]
+  fn log_of_bigfloat_below_the_machine_range() {
+    assert_eq!(interpret("Floor[Log[N[10^-330/3, 20]]]").unwrap(), "-761");
+    assert_eq!(
+      interpret("Floor[Abs[Log[10, N[10^-1433/7, 40]]]]").unwrap(),
+      "1433"
+    );
+    assert_eq!(
+      interpret("Round[Log[2, N[10^-500, 30]], 10^-6]").unwrap(),
+      "-1660964047/1000000"
+    );
+    assert_eq!(
+      interpret("Round[Re[Log[N[-10^-400, 20]]], 10^-6]").unwrap(),
+      "-921034037/1000000"
+    );
+    // Precision rises to 20 + log10(|ln x|).
+    assert_eq!(
+      interpret("Round[Precision[Log[N[10^-330/3, 20]]], 10^-6]").unwrap(),
+      "22881357/1000000"
+    );
+  }
+
+  // `Log[1.`p]` is the zero `0``p`; a value that merely rounds to 1. as an
+  // f64 must still get its own (tiny) logarithm.
+  #[test]
+  fn log_of_bigfloat_one() {
+    assert_eq!(interpret("Log[N[1, 20]]").unwrap(), "0``20.");
+    assert_eq!(interpret("Re[Log[N[-1, 20]]]").unwrap(), "0");
+    assert_eq!(
+      interpret("Round[Log[1.0000000000000000001`30] 10^19, 10^-6]").unwrap(),
+      "1"
+    );
+    assert_eq!(
+      interpret("Round[Precision[Log[1.0000000000000000001`30]]]").unwrap(),
+      "11"
+    );
+    assert_eq!(
+      interpret("Log[N[10, 20]]").unwrap(),
+      "2.3025850929940456840179914546843642076`20.362215688699465"
+    );
+  }
+
   #[test]
   fn exp_tracks_precision() {
     // Exp[N[10,30]] precision drops to 30 - log10(10) = 29.

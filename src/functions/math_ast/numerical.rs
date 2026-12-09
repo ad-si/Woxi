@@ -977,17 +977,32 @@ pub fn bigfloat_exp(
 /// `Log[x]` (natural log) for a precision-tagged BigFloat `x > 0`. Computes
 /// ln(x) in astro-float and tracks precision as `input_prec + log10(|ln x|)`
 /// (matching wolframscript: Log[N[2,30]] has precision 30 + log10(ln 2)).
-/// Returns None for non-positive `x` (complex/zero result — deferred) or when
-/// `x == 1` (ln = 0, special-cased by the caller).
+/// `Log[1.`p]` is the zero `0``p`, and a negative `x` gives
+/// `Log[-x] + I Pi`. Returns None for `x == 0`.
 pub fn bigfloat_log(
   digits: &str,
   prec: f64,
 ) -> Option<Result<Expr, InterpreterError>> {
   use astro_float::RoundingMode;
   let x_val: f64 = digits.parse().ok()?;
+  // Sign and zero-ness come from the digits themselves: a value past the
+  // machine range (`0.000…0333` with 330 zeros) reads as `0.` or `inf` as
+  // an f64, which must not be mistaken for zero.
+  let mantissa =
+    split_compact_digits(digits).map_or(digits, |(mantissa, _)| mantissa);
+  let is_zero = !mantissa.bytes().any(|b| (b'1'..=b'9').contains(&b));
+  // Exactly ±1 (`1.0000000000000000001` would read as `1.` as an f64).
+  let is_unit = {
+    let abs = digits.strip_prefix('-').unwrap_or(digits);
+    abs.strip_prefix('1').is_some_and(|rest| {
+      rest
+        .strip_prefix('.')
+        .map_or(rest.is_empty(), |frac| frac.bytes().all(|b| b == b'0'))
+    })
+  };
   // Log[-x] = Log[x] + I Pi, both parts known to the same accuracy.
   if let Some(abs_digits) = digits.strip_prefix('-')
-    && x_val < 0.0
+    && !is_zero
   {
     let im_prec = prec + std::f64::consts::PI.log10();
     let rm = RoundingMode::ToEven;
@@ -999,15 +1014,19 @@ pub fn bigfloat_log(
       Ok(s) => times(vec![Expr::BigFloat(s, im_prec), id_expr("I")]),
       Err(e) => return Some(Err(e)),
     };
-    if x_val == -1.0 {
+    if is_unit {
       return Some(Ok(im_term));
     }
     return Some(
       bigfloat_log(abs_digits, prec)?.map(|re| plus(vec![re, im_term])),
     );
   }
-  if x_val <= 0.0 || x_val == 1.0 {
+  if is_zero {
     return None;
+  }
+  // Log[1.`p] is a zero known to accuracy p (wolframscript: `0``p`).
+  if is_unit {
+    return Some(Ok(Expr::BigFloat("0".to_string(), prec)));
   }
   let rm = RoundingMode::ToEven;
   let bits = nominal_bits(prec.ceil() as usize);
