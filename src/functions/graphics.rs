@@ -26199,6 +26199,12 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
         if let Some(brace) = stretchy_brace_script(&args[1], true, font_size) {
           return brace.attach(&base, true);
         }
+        // A dot, diaeresis or tilde over a single character sits on it the
+        // way the FrontEnd sets `OverscriptBox["o", "\[DoubleDot]"]` (ö) —
+        // the composed letter — not a script line above it.
+        if let Some(letter) = composed_accent_letter(&args[0], &args[1]) {
+          return layout_box(&Expr::String(letter), font_size);
+        }
         let over = layout_box_nested(&args[1], font_size * 0.7);
         let base_y = over.height;
         let elements = format!(
@@ -33841,14 +33847,31 @@ fn combining_accent(accent: &str, over: bool) -> Option<(char, bool)> {
       ('\u{0305}', true)
     }
     ("_" | "\u{203E}" | "\u{00AF}", false) => ('\u{0332}', true),
-    (".", true) => ('\u{0307}', false),
-    ("..", true) => ('\u{0308}', false),
+    ("." | "\u{02D9}", true) => ('\u{0307}', false),
+    (".." | "\u{00A8}", true) => ('\u{0308}', false),
     ("...", true) => ('\u{20DB}', false),
     ("^" | "\u{02C6}", true) => ('\u{0302}', false),
     ("~" | "\u{02DC}", true) => ('\u{0303}', false),
     ("\u{2192}" | "\u{21C0}", true) => ('\u{20D7}', false),
     _ => return None,
   })
+}
+
+/// The single precomposed letter an accent over a one-character base
+/// spells (`o` under `¨` or `..` is `ö`), when Unicode has one.
+fn composed_accent_letter(base: &Expr, accent: &Expr) -> Option<String> {
+  use unicode_normalization::UnicodeNormalization;
+  let base = plain_accent_text(base)?;
+  let mut chars = base.chars();
+  let (Some(c), None) = (chars.next(), chars.next()) else {
+    return None;
+  };
+  let (mark, false) = combining_accent(plain_accent_text(accent)?, true)?
+  else {
+    return None;
+  };
+  let composed: String = [c, mark].iter().collect::<String>().nfc().collect();
+  (composed.chars().count() == 1).then_some(composed)
 }
 
 /// Plain-text projection of a box-notation Expr, used for layout width
@@ -51268,7 +51291,7 @@ fn nested_layout_svg(expr: &Expr) -> Option<String> {
       "Underoverscript" | "Overscript" | "Underscript"
         if (name == "Underoverscript" && args.len() == 3)
           || (args.len() == 2
-            && !matches!(strip_style_wrappers(&args[1]), Expr::String(s) if matches!(s.as_str(), "~" | "^" | "." | ".." | "_" | "-" | "\u{00AF}" | "\u{02C6}" | "\u{02DC}"))) =>
+            && !matches!(strip_style_wrappers(&args[1]), Expr::String(s) if matches!(s.as_str(), "~" | "^" | "." | ".." | "_" | "-" | "\u{00AF}" | "\u{02C6}" | "\u{02DC}" | "\u{00A8}" | "\u{02D9}"))) =>
       {
         let script =
           |e: &Expr| call("Style", vec![e.clone(), Expr::Real(10.0)]);

@@ -61313,6 +61313,27 @@ mod manipulate {
     );
   }
 
+  /// A diaeresis (`\[DoubleDot]`, U+00A8) or dot accent over a single
+  /// letter in a label (`Schr\!\(\*OverscriptBox[\(o\), \(\[DoubleDot]\)]\)dinger`)
+  /// was stacked a full script line above the letter, so it floated off the
+  /// word; it sits on the letter as the composed character (ö, ẋ, ñ).
+  #[test]
+  fn dot_accent_overscript_composes_with_its_letter() {
+    for (code, letter) in [
+      (r"o\), \(\[DoubleDot]\)", "\u{F6}"),
+      (r"x\), \(.\)", "\u{1E8B}"),
+      (r"n\), \(~\)", "\u{F1}"),
+      (r"u\), \(..\)", "\u{FC}"),
+    ] {
+      let svg = interpret(&format!(
+        "ExportString[Graphics[Text[Style[\"ab\\!\\(\\*OverscriptBox[\\({code}]\\)cd\", 14]]], \"SVG\"]"
+      ))
+      .unwrap();
+      assert!(svg.contains(&format!(">{letter}</text>")), "{code}: {svg}");
+      assert!(!svg.contains("font-size=\"9.8\""), "{code}: {svg}");
+    }
+  }
+
   /// A control's custom appearance function (`Button[label, action] &`, the
   /// way a Demonstration draws its own "advance" button) often wraps live
   /// content — a step counter — in its own `Dynamic[…]`. The label used to
