@@ -3851,6 +3851,12 @@ fn format_top_level_result(result_expr: syntax::Expr, depth: usize) -> String {
   } else {
     result_expr
   };
+  // A `Sound` nested in a layout (`Column[{…, Play[…]}]`, a `Panel`, a list,
+  // …) is drawn as its sound box inside the picture; capture its audio too so
+  // the visual hosts can play it, as the notebook's sound box does.
+  if VISUAL_MODE.with(|v| *v.borrow()) && get_captured_sound().is_none() {
+    capture_nested_sound(&result_expr);
+  }
   // If the result is an Audio object (file-backed or from sample data),
   // capture it as playable audio so the visual hosts render a graphical
   // audio player (CLI mode keeps the symbolic Audio[...] expression).
@@ -4887,6 +4893,35 @@ fn render_sound_if_needed(expr: syntax::Expr) -> syntax::Expr {
     return helpers::id_expr("-Sound-");
   }
   expr
+}
+
+/// Capture the audio of the first playable `Sound` found inside `expr` (in
+/// depth-first order), so a sound drawn as an item of a layout can be played.
+/// Returns whether one was captured.
+fn capture_nested_sound(expr: &syntax::Expr) -> bool {
+  use syntax::Expr;
+  match expr {
+    Expr::FunctionCall { name, .. } if name == "Sound" => {
+      match functions::sound::sound_to_wav_base64(expr) {
+        Some(wav_base64) => {
+          capture_sound(&wav_base64);
+          true
+        }
+        None => false,
+      }
+    }
+    Expr::FunctionCall { args, .. } => args.iter().any(capture_nested_sound),
+    Expr::List(items) => items.iter().any(capture_nested_sound),
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } => capture_nested_sound(pattern) || capture_nested_sound(replacement),
+    _ => false,
+  }
 }
 
 /// If `expr` is a ComputationalMusic object (MusicNote, MusicChord,

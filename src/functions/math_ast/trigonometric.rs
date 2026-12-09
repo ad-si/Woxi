@@ -1152,6 +1152,26 @@ mod cr {
   pub(super) fn cosh(x: f64) -> f64 {
     eval(x, |v, cc| v.cosh(192, RoundingMode::ToEven, cc), f64::cosh)
   }
+  /// `atan2(y, x)` for `y > 0` and `x != 0`.
+  pub(super) fn atan2_upper(y: f64, x: f64) -> f64 {
+    const BITS: usize = 192;
+    let rm = RoundingMode::ToEven;
+    let Ok(mut cc) = crate::functions::math_ast::numerical::astro_consts()
+    else {
+      return y.atan2(x);
+    };
+    let big = |v: f64| {
+      crate::functions::math_ast::numerical::bigfloat_from_f64(v, BITS)
+    };
+    let angle = big(y).div(&big(x.abs()), BITS, rm).atan(BITS, rm, &mut cc);
+    let angle = if x < 0.0 {
+      cc.pi(BITS, rm).sub(&angle, BITS, rm)
+    } else {
+      angle
+    };
+    super::super::numerical::bigfloat_to_f64_approx(&angle)
+      .unwrap_or(y.atan2(x))
+  }
 }
 
 /// Evaluate the whole sinc quotient before rounding to machine precision.

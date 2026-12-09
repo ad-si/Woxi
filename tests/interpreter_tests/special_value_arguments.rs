@@ -1062,6 +1062,13 @@ mod differential_sweep {
        Indeterminate}",
       &[],
     );
+    // ArcCoth of a machine real is correctly rounded like ArcTanh of its
+    // reciprocal, independent of the platform's libm.
+    check(
+      "{ArcCoth[2.], ArcTanh[0.5], ArcCoth[-2.]}",
+      "{0.5493061443340549, 0.5493061443340549, -0.5493061443340549}",
+      &[],
+    );
     // ArcCosh of a real in [-1, 1) has the same imaginary part as of that
     // real as a complex argument, to the last digit (ArcSech[2.] above goes
     // the real way, ArcCosh[Complex[0.5, 0.]] the complex one).

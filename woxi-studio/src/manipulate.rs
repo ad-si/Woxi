@@ -6621,6 +6621,27 @@ mod tests {
     }
   }
 
+  /// A body that lays a `Play[…]` out next to other items (a `Column` of a
+  /// `Panel` and the tone) draws the sound box inside the picture and still
+  /// exposes the tone as playable audio that follows the controls.
+  #[test]
+  fn sound_nested_in_a_layout_body_is_playable() {
+    let code = r#"Manipulate[
+      Column[{Panel[n, "frequency:"], Play[Sin[2 Pi n x], {x, 0, 0.5}]},
+        Center, ItemSize -> 30],
+      {{n, 440, "tone"}, 220, 880, 1, Appearance -> "Labeled"}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert_eq!(state.error, None, "build must not report an error");
+    assert!(state.graphics_handle.is_some(), "the layout is drawn");
+    let first = state.body_sound.clone().expect("nested tone is playable");
+    assert!(state.slide_continuous(0, 660.0));
+    state.reevaluate();
+    let moved = state.body_sound.clone().expect("tone after moving n");
+    assert_ne!(first.base64, moved.base64, "audio follows the control");
+  }
+
   /// Regression: `Item[Button[…], Alignment -> Center]` in a Manipulate's
   /// control list is a pressable button, not a static annotation row that
   /// shows the button's source text as a heading.
