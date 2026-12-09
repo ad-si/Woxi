@@ -3874,6 +3874,45 @@ mod smooth_shading {
       );
     }
   }
+
+  /// A faceted solid given as a `GraphicsComplex` and squashed almost flat
+  /// by an anisotropic `GeometricTransformation` (a relief embossed on a
+  /// coin) keeps its facets lit apart: which facets blend is settled on the
+  /// solid as given, not on its flattened image, whose folds have all but
+  /// vanished. Regression: the flattened facets fell within the crease
+  /// angle of one another, were averaged into one smooth blob, and the
+  /// far side, too thin to be depth-sorted behind the near one, showed
+  /// through along the edges in dark slivers.
+  #[test]
+  fn squashed_faceted_complex_keeps_its_facets() {
+    let scene = |transform: &str| {
+      svg(&format!(
+        "Graphics3D[{{EdgeForm[None], GeometricTransformation[\
+         GraphicsComplex[{{{{1, 0, 0}}, {{-1, 0, 0}}, {{0, 1, 0}}, \
+         {{0, -1, 0}}, {{0, 0, 1}}, {{0, 0, -1}}}}, Polygon[{{{{1, 3, 5}}, \
+         {{3, 2, 5}}, {{2, 4, 5}}, {{4, 1, 5}}, {{3, 1, 6}}, {{2, 3, 6}}, \
+         {{4, 2, 6}}, {{1, 4, 6}}}}]], {transform}]}}, Boxed -> False, \
+         ViewPoint -> {{0.4, 0.3, 3}}, PlotRange -> 1.2, \
+         Lighting -> {{{{\"Ambient\", GrayLevel[0.3]}}, \
+         {{\"Directional\", GrayLevel[0.5], {{0.3, 0.2, 1}}}}}}]"
+      ))
+    };
+    for factor in ["0.05", "0.2", "0.999"] {
+      for axis in ["{0, 0, 1}", "{0.1, 0.2, 1}"] {
+        let s = scene(&format!("ScalingTransform[{factor}, {axis}]"));
+        // Only the four facets turned to the viewer are drawn …
+        assert_eq!(polygon_count(&s), 4, "{factor} {axis}: {s}");
+        // … each flat in its own shade.
+        assert!(!s.contains("<linearGradient"), "{factor} {axis}: {s}");
+        let shades: std::collections::BTreeSet<String> = s
+          .lines()
+          .filter(|l| l.starts_with("<polygon"))
+          .flat_map(fills)
+          .collect();
+        assert_eq!(shades.len(), 4, "{factor} {axis}: {shades:?}");
+      }
+    }
+  }
 }
 
 mod edge_form_3d {
