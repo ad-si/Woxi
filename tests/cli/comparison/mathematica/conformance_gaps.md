@@ -12099,6 +12099,13 @@ machine evaluation gives `0.20532419573331032`, and Wolfram's
 `N[PolyLog[3,SetPrecision[0.2,60]]]` agrees with Woxi.
 These direct machine-evaluation differences remain unresolved.
 
+Since 2026-12-09, machine `PolyLog[n, x]` for an integer order and a real
+argument is rounded from an arbitrary-precision core, so Woxi returns the
+correctly rounded double. Wolfram's machine value is still off by one ulp
+at some points: `PolyLog[2, 0.2]` is `0.21100377543970478` in Woxi and
+`0.2110037754397048` in Wolfram, where the true value at that double is
+0.211003775439704784998….
+
 ### Symbolic and machine NullSpace basis conventions
 
 Verified on 2026-11-06 while investigating diff-fuzz seed
@@ -13232,3 +13239,21 @@ A global "return the input unless strictly simpler" guard was tried and
 rejected. Woxi's `wl_simplify_count` disagrees with `Simplify`SimplifyCount`
 on several decoded ties, such as `(-2 - 4 x)/(1 + 5 x)`, which is 16 for
 both forms in Wolfram.
+
+## Integrate of a polynomial over a linear denominator: expanded or combined
+
+Found by the differential fuzzer (seed 1796841264664599000, 2026-12-09).
+Wolfram sometimes returns such an antiderivative as an expanded sum and
+sometimes over a common denominator, and the choice depends on the
+numerator. LeafCount does not explain it:
+
+```text
+Integrate[(-5 + 2 x - 5 x^2 - 3 x^3)/(2 - 3 x), x]
+  Wolfram: -98/81 + (8*x)/9 + (7*x^2)/6 + x^3/3 + (61*Log[-2 + 3*x])/27
+  Woxi:    (-196 + 144*x + 189*x^2 + 54*x^3 + 366*Log[-2 + 3*x])/162
+Integrate[(1 + x^2 + x^3)/(2 - 3 x), x]
+  Both:    (196 - 180*x - 135*x^2 - 54*x^3 - 282*Log[2 - 3*x])/486
+```
+
+The expanded form has LeafCount 33 and the combined form 27 in both
+cases. Woxi always combines.
