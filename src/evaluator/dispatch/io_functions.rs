@@ -1443,6 +1443,13 @@ pub fn dispatch_io_functions(
       crate::capture_sound(&crate::functions::sound::beep_wav_base64());
       return Some(Ok(null_expr()));
     }
+    // Speak[expr] / Speak[expr, opts] — speak a spoken rendering of expr.
+    // Woxi has no speech synthesizer, so nothing is heard, but the call
+    // returns Null like in Wolfram, so code that speaks while it computes
+    // (e.g. inside a `Column` or a button action) keeps working.
+    "Speak" if !args.is_empty() => {
+      return Some(Ok(null_expr()));
+    }
     // HTTPRequest[url] / HTTPRequest[url, assoc] / HTTPRequest[assoc] —
     // symbolic HTTP request object; no network access is performed.
     // The one-argument URL form canonicalizes to HTTPRequest[url, <||>],
@@ -6018,7 +6025,10 @@ fn is_inline_graphic(expr: &Expr) -> bool {
 /// separator, a quarter in a `Row` of several items set side by side.
 /// `None` (the surrounding context decides) for a one-item `Row` and for
 /// `Labeled`, which show their content as it would be shown alone.
-fn layout_image_size_multiplier(name: &str, args: &[Expr]) -> Option<f64> {
+pub(crate) fn layout_image_size_multiplier(
+  name: &str,
+  args: &[Expr],
+) -> Option<f64> {
   use crate::functions::container_layout::{LIST_MULTIPLIER, ROW_MULTIPLIER};
   match name {
     "Grid" | "Column" => Some(LIST_MULTIPLIER),
@@ -6180,6 +6190,15 @@ pub(crate) fn lays_out_a_graphic(expr: &Expr) -> bool {
   // drawn inside a layout shows the item it holds (see
   // `popup_menu_cell_svg`), so it is a picture.
   if is_popup_menu_item(expr) {
+    return true;
+  }
+  // A sound is drawn as its sound box (play button and waveform), so it is
+  // a picture too — also under a `Style`/`Text` wrapper, which would
+  // otherwise print it as the source text of its samples.
+  if matches!(expr, Expr::FunctionCall { name, args }
+    if (name == "Sound" || name == "Play") && !args.is_empty())
+    && crate::functions::sound::sound_svg(expr).is_some()
+  {
     return true;
   }
   // A bare `LineLegend[…]` is a picture too — a Demonstration placing a
@@ -8805,6 +8824,13 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
   if let Some(merged) = traditional_style_merged(expr) {
     return expr_to_svg(&merged);
   }
+  // A text `Row[…, ImageSize -> w]` is a paragraph `w` points wide, its
+  // text flowing across the items and wrapping at that width.
+  if let Some(paragraph) =
+    crate::functions::graphics::fixed_width_row_cell(expr, false)
+  {
+    return expr_to_svg(&paragraph);
+  }
   // A volume is drawn as its perspective volume rendering.
   if matches!(expr, Expr::FunctionCall { name, .. } if name == "Image3D")
     && let Some(image) =
@@ -9396,7 +9422,9 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
     {
       expr_to_svg(&applied)
     }
-    // `Style[Style[MatrixForm[m], Red], 17]` — a grid (or a typeset
+    // `Style[Style[MatrixForm[m], Red], 17]` (or `Style[Style[Grid[…],
+    // White], FontFamily -> …]`, how a graphic insets a colored grid in its
+    // text face) — a grid (or a typeset
     // `TraditionalForm` formula) styled at two levels (an outer label size
     // around an inner color) takes both: merge them into one `Style`, the
     // inner directives after (so overriding) the outer ones.
@@ -9407,6 +9435,7 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
           if inner == "Style"
             && inner_args.len() >= 2
             && (styled_table_core(&inner_args[0])
+              || styled_grid_core(&inner_args[0])
               || matches!(&inner_args[0], Expr::FunctionCall { name: tf, args: tf_args }
                 if tf == "TraditionalForm" && tf_args.len() == 1))) =>
     {
@@ -10475,6 +10504,20 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
 
 /// Whether `expr` is a table layout a `Style` draws as a styled grid,
 /// possibly under further `Style` wrappers.
+/// Whether `expr` is a `Grid`/`TextGrid`, possibly under further `Style`s:
+/// the table renderer takes the directives of every level around it.
+fn styled_grid_core(expr: &Expr) -> bool {
+  match expr {
+    Expr::FunctionCall { name, args } if name == "Style" && args.len() >= 2 => {
+      styled_grid_core(&args[0])
+    }
+    Expr::FunctionCall { name, args } => {
+      matches!(name.as_str(), "Grid" | "TextGrid") && !args.is_empty()
+    }
+    _ => false,
+  }
+}
+
 pub(crate) fn styled_table_core(expr: &Expr) -> bool {
   match expr {
     Expr::FunctionCall { name, args } if name == "Style" && args.len() >= 2 => {

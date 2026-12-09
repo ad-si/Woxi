@@ -3682,6 +3682,46 @@ mod interpreter_tests {
   }
 
   #[test]
+  fn test_sound_nested_in_a_layout_is_playable_in_visual_mode() {
+    // A Play[…] drawn as an item of a layout (a Column, a Panel, a list, a
+    // rule's value) still exposes its audio, so the visual hosts can play it
+    // like the notebook's sound box.
+    for code in [
+      "Column[{Panel[440., \"frequency:\"], Play[Sin[2 Pi 440 x], {x, 0, 0.5}]}, Center]",
+      "{1, Panel[Play[Sin[2 Pi 330 x], {x, 0, 0.5}]]}",
+      "Row[{\"tone\" -> Play[Sin[2 Pi 220 x], {x, 0, 0.5}]}]",
+    ] {
+      clear_state();
+      let r = interpret_with_stdout(code).unwrap();
+      let audio = r.sound.unwrap_or_else(|| panic!("no audio for {code}"));
+      assert!(!audio.embedded, "{code}");
+      let bytes = base64::engine::Engine::decode(
+        &base64::engine::general_purpose::STANDARD,
+        &audio.base64,
+      )
+      .expect("sound should be valid base64");
+      // 0.5 s at 8000 Hz, 16-bit mono.
+      assert_eq!(bytes.len(), 44 + 4000 * 2, "{code}");
+    }
+    // The first of several nested sounds is the one exposed.
+    clear_state();
+    let r = interpret_with_stdout(
+      "Column[{Play[Sin[x], {x, 0, 0.25}], Play[Sin[x], {x, 0, 1}]}]",
+    )
+    .unwrap();
+    let bytes = base64::engine::Engine::decode(
+      &base64::engine::general_purpose::STANDARD,
+      &r.sound.expect("nested sound").base64,
+    )
+    .unwrap();
+    assert_eq!(bytes.len(), 44 + 2000 * 2);
+    // A layout without a sound captures no audio.
+    clear_state();
+    let r = interpret_with_stdout("Column[{1, Panel[2]}]").unwrap();
+    assert!(r.sound.is_none());
+  }
+
+  #[test]
   fn test_sound_list_of_plays_synthesizes_audio_in_visual_mode() {
     // Sound[{Play[…], Play[…]}] concatenates its segments into one WAV.
     clear_state();
@@ -5166,6 +5206,40 @@ font-size=\"90%\">i</tspan>"
     .unwrap();
     assert!(!svg.contains("Column["), "Column source leaked: {svg}");
     assert!(svg.contains("one") && svg.contains("two"));
+  }
+
+  #[test]
+  fn test_graphics_inset_spanned_grid_measures_text_proportionally() {
+    // Regression: an `Inset[Grid[…]]` with a merged heading
+    // (`SpanFromLeft`) sized its columns at the fixed advance of output
+    // text, although a graphic sets its insets in the proportional text
+    // face, so a column of narrow glyphs was as wide as one of broad
+    // glyphs and the cells sat far apart.
+    // The same holds for a grid in a `Style` of its own (a colored
+    // caption), whose directives and the graphic's face both apply.
+    for grid in [
+      "Grid[{{\"title\", SpanFromLeft}, {\"iiii\", \"WWWW\"}}]",
+      "Style[Grid[{{\"title\", SpanFromLeft}, {\"iiii\", \"WWWW\"}}], Red]",
+    ] {
+      clear_state();
+      let svg = interpret(&format!(
+        "ExportString[Graphics[Inset[{grid}, {{0, 0}}]], \"SVG\"]"
+      ))
+      .unwrap();
+      let center_x = |label: &str| -> f64 {
+        let end = svg.find(&format!(">{label}</text>")).unwrap();
+        let tag = &svg[svg[..end].rfind("<text").unwrap()..end];
+        let start = tag.find(" x=\"").unwrap() + 4;
+        let len = tag[start..].find('"').unwrap();
+        tag[start..start + len].parse().unwrap()
+      };
+      let narrow = 2.0 * center_x("iiii");
+      let broad = 2.0 * (center_x("WWWW") - narrow);
+      assert!(
+        broad > 1.5 * narrow,
+        "{grid}: narrow column {narrow} vs broad column {broad}: {svg}"
+      );
+    }
   }
 
   #[test]
@@ -6745,6 +6819,99 @@ font-size=\"90%\">i</tspan>"
       !svg.contains("Labeled["),
       "Inset[Labeled[…]] fell back to printing the call as text: {svg}"
     );
+  }
+
+  #[test]
+  fn test_inset_tooltip_graphic_embeds_picture() {
+    // `Inset[Tooltip[g, tip], pos, opos]` draws `g` with `tip` shown on
+    // hover. Regression: `Tooltip[…]` was not peeled off the inset object,
+    // so the whole wrapper fell through to the text path and printed
+    // `-Graphics-` instead of the picture.
+    clear_state();
+    let svg = interpret(
+      "ExportString[Graphics[Inset[Tooltip[Graphics[Disk[]], \"tip text\"], \
+       ImageScaled[{1, 1}], {Right, Top}], PlotRange -> {{0, 1}, {0, 1}}], \
+       \"SVG\"]",
+    )
+    .unwrap();
+    assert!(
+      svg.contains("ellipse"),
+      "Inset[Tooltip[…]] did not draw the nested disk: {svg}"
+    );
+    assert!(
+      !svg.contains("-Graphics-"),
+      "Inset[Tooltip[…]] fell back to printing the object as text: {svg}"
+    );
+    assert!(
+      !svg.contains(">tip text<"),
+      "the tooltip text must not be drawn into the picture: {svg}"
+    );
+  }
+
+  #[test]
+  fn test_inset_mouseover_graphic_embeds_picture() {
+    clear_state();
+    let svg = interpret(
+      "ExportString[Graphics[Inset[Mouseover[Graphics[Disk[]], \
+       Graphics[Circle[]]], {0.5, 0.5}], PlotRange -> {{0, 1}, {0, 1}}], \
+       \"SVG\"]",
+    )
+    .unwrap();
+    assert!(svg.contains("ellipse"), "{svg}");
+    assert!(!svg.contains("-Graphics-"), "{svg}");
+  }
+
+  #[test]
+  fn test_graphics3d_epilog_inset_tooltip_chart() {
+    // A `Graphics3D` whose `Epilog` insets a `Tooltip`-wrapped chart in a
+    // corner: the chart must be drawn over the 3-D scene, not `-Graphics-`.
+    clear_state();
+    let svg = interpret(
+      "ExportString[Graphics3D[Cuboid[], Epilog -> Inset[Tooltip[\
+       BarChart[{1, 2, 3}, BarOrigin -> Left, ImageSize -> 100], \"tip\"], \
+       ImageScaled[{1, 1}], {Right, Top}]], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(!svg.contains("-Graphics-"), "{svg}");
+    assert!(
+      svg.matches("<svg").count() >= 3,
+      "chart not embedded: {svg}"
+    );
+  }
+
+  #[test]
+  fn test_graphics3d_epilog_spans_whole_picture() {
+    // `Epilog` coordinates run from `{0, 0}` to `{1, 1}` across the whole
+    // (non-square) picture. Regression: the overlay kept a square aspect
+    // ratio, so it was centered and clipped to a square, cutting off
+    // anything inset at the right edge of a wide picture.
+    clear_state();
+    let svg = interpret(
+      "ExportString[Graphics3D[Cuboid[], ImageSize -> {500, 250}, \
+       Epilog -> Disk[{0.9, 0.5}, 0.05]], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(
+      !svg.contains("plotClip_499x249_"),
+      "Epilog overlay clipped to a centered square: {svg}"
+    );
+    let i = svg.rfind("<ellipse cx=\"").unwrap() + 13;
+    let cx: f64 = svg[i..i + svg[i..].find('"').unwrap()].parse().unwrap();
+    assert!((cx - 450.0).abs() < 2.0, "cx = {cx}: {svg}");
+  }
+
+  #[test]
+  fn test_tooltip_label_text_fills_string_form() {
+    // A `StringForm` tooltip shows its filled-in template, not the
+    // `StringForm[…]` call.
+    clear_state();
+    let svg = interpret(
+      "ExportString[Graphics[Tooltip[Disk[], \
+       StringForm[\"value = ``\", 42]]], \"SVG\"]",
+    )
+    .unwrap();
+    // The tip is stored hex-encoded: "value = 42".
+    assert!(svg.contains("76616c7565203d203432"), "{svg}");
   }
 
   #[test]

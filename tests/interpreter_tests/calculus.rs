@@ -1,5 +1,152 @@
 use super::*;
 
+mod integrate_piecewise_abs_conditions {
+  use super::*;
+
+  // `Abs[t] < c` and `Abs[t] > c` conditions split the range at `±c`, also
+  // when a piece is an inexact zero (which keeps the piece from being
+  // dropped and used to make the whole integral collapse to `0.`).
+  #[test]
+  fn split_at_both_levels() {
+    for (input, expected) in [
+      (
+        "Integrate[Piecewise[{{1, Abs[t] < 1/2}, {0., Abs[t] > 1/2}}], \
+         {t, -Infinity, Infinity}]",
+        "1.",
+      ),
+      (
+        "Integrate[Piecewise[{{1, Abs[t] < 1/2}, {0., Abs[t] > 1/2}}], \
+         {t, -1, 1}]",
+        "1.",
+      ),
+      (
+        "Integrate[Piecewise[{{1, Abs[t] < 1/2}, {0., Abs[t] > 1/2}}]^2, \
+         {t, -Infinity, Infinity}]",
+        "1.",
+      ),
+      (
+        "Integrate[Piecewise[{{1, Abs[t] > 1/2}}, 0], {t, -1, 1}]",
+        "1",
+      ),
+      (
+        "Integrate[Piecewise[{{x, Abs[x - 1] < 2}}], {x, -5, 5}]",
+        "4",
+      ),
+      (
+        "Integrate[Piecewise[{{t^2, Abs[t] > 1}}, 0], {t, -2, 2}]",
+        "14/3",
+      ),
+    ] {
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  // A switching condition that is not read off directly (`t^2 < 1/4`)
+  // has a jumping piecewise antiderivative: the integral stays unevaluated
+  // instead of subtracting it at the bounds.
+  #[test]
+  fn unsplittable_condition_stays_unevaluated() {
+    assert_eq!(
+      interpret("Integrate[Piecewise[{{1, t^2 < 1/4}}, 0.], {t, -1, 1}]")
+        .unwrap(),
+      "Integrate[Piecewise[{{1, t^2 < 1/4}}, 0.], {t, -1, 1}]"
+    );
+  }
+}
+
+mod integrate_sign_switch {
+  use super::*;
+
+  // `Sign[u]` of a linear `u` splits the range at the zero of `u`.
+  #[test]
+  fn split_at_the_zero() {
+    for (input, expected) in [
+      ("Integrate[Sign[t]^2, {t, -1, 1}]", "2"),
+      ("Integrate[Sign[t], {t, -1, 2}]", "1"),
+      ("Integrate[t Sign[t - 1], {t, 0, 2}]", "1"),
+    ] {
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+}
+
+mod integrate_sinc_type {
+  use super::*;
+
+  #[test]
+  fn improper_integrals() {
+    for (input, expected) in [
+      ("Integrate[Sinc[t]^2, {t, -Infinity, Infinity}]", "Pi"),
+      ("Integrate[Sinc[t]^2, {t, 0, Infinity}]", "Pi/2"),
+      ("Integrate[Sinc[t], {t, 0, Infinity}]", "Pi/2"),
+      ("Integrate[Sinc[-3 t], {t, -Infinity, Infinity}]", "Pi/3"),
+      (
+        "Integrate[5 Sinc[t/2]^2, {t, -Infinity, Infinity}]",
+        "10*Pi",
+      ),
+      ("Integrate[Sin[2 t]^2/t^2, {t, 0, Infinity}]", "Pi"),
+      ("Integrate[Sin[t]^2/t^2, {t, -Infinity, Infinity}]", "Pi"),
+      (
+        "Integrate[Sinc[2. t]^2, {t, 0, Infinity}]",
+        "0.7853981633974483",
+      ),
+    ] {
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+}
+
+mod limit_of_unevaluated_operations {
+  use super::*;
+
+  // Nothing is known about an unevaluated integral or sum near the limit
+  // point, so the limit stays unevaluated instead of a numeric guess.
+  #[test]
+  fn stays_unevaluated() {
+    for input in [
+      "Limit[Integrate[f[t], {t, 0, T}]/T, T -> Infinity]",
+      "Limit[Sum[f[k], {k, 1, n}]/n, n -> Infinity]",
+    ] {
+      assert_eq!(interpret(input).unwrap(), input);
+    }
+  }
+
+  // Putting the limit point into a bound of a divergent integral used to
+  // read `(1/T) Integrate[…, {t, -T/2, T/2}]` as `0 · Integrate[…]` = 0.
+  #[test]
+  fn divergent_integral_bounds_are_not_multiplied_away() {
+    for (input, expected) in [
+      (
+        "Limit[Integrate[t^2 UnitStep[t], {t, -T, T}]/T, T -> Infinity]",
+        "Infinity",
+      ),
+      (
+        "Limit[Integrate[Sign[t]^2, {t, -T/2, T/2}]/T, T -> Infinity]",
+        "1",
+      ),
+      (
+        "Limit[Integrate[Piecewise[{{0, t < 0}, {1, t >= 0}}], \
+         {t, -T/2, T/2}]/T, T -> Infinity]",
+        "1/2",
+      ),
+      (
+        "Limit[Integrate[Sinc[t]^2, {t, -T/2, T/2}]/T, T -> Infinity]",
+        "0",
+      ),
+    ] {
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn evaluated_sums_still_resolve() {
+    assert_eq!(
+      interpret("Limit[Sum[1/k^2, {k, 1, n}], n -> Infinity]").unwrap(),
+      "Pi^2/6"
+    );
+  }
+}
+
 mod integrate_times_step {
   use super::*;
 
@@ -32884,5 +33031,25 @@ mod series_of_square_root_arguments {
       .unwrap(),
       "xx/2 + xx^2/6 + xx^3/12 + xx^4/20"
     );
+  }
+}
+
+mod inverse_hyperbolic_machine_rounding {
+  use super::*;
+
+  // The machine values do not depend on the platform libm: `ArcCoth`
+  // rounds `ArcTanh[1/x]` correctly, and `ArcSech[x]` for `x > 1` is
+  // `I ArcTan[Sqrt[x^2 - 1]]`, as wolframscript rounds it.
+  #[test]
+  fn reals_and_real_axis_complexes() {
+    for (input, expected) in [
+      ("ArcCoth[2.]", "0.5493061443340549"),
+      ("ArcCoth[Complex[2., 0.]]", "0.5493061443340549 + 0.*I"),
+      ("ArcSech[2.]", "0. + 1.0471975511965976*I"),
+      ("ArcSech[Complex[2., 0.]]", "0. + 1.0471975511965976*I"),
+      ("ArcSech[4.]", "0. + 1.318116071652818*I"),
+    ] {
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
   }
 }

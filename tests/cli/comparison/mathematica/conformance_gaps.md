@@ -25,6 +25,15 @@ braced `GridBox` (tagged `"Piecewise"`, the default in a
 in TraditionalForm, and wraps a held one in `TagBox[…, HoldForm]`. Only the
 TraditionalForm boxes are implemented.
 
+### A row of pictures does not wrap at a fixed-width `Pane`
+
+The front end breaks a `Row` wider than the `Pane` (or window) it is set in
+onto further lines, pictures included:
+`Pane[Row[Table[Graphics[Disk[]], {12}]], {300, 200}]` shows its disks on
+several lines. Woxi re-flows text to a fixed width, but keeps a row of
+pictures on one line, so the pictures past the pane's right edge are
+clipped.
+
 ### `DownValues` shows a named list pattern as `name_List`
 
 A definition such as `h[g : {__}, n_] := …` matches exactly like Wolfram's
@@ -1035,6 +1044,32 @@ woxi eval 'TrigExpand[1 + Tan[2 x]]'
 
 Found by the differential fuzzer (2026-11-12). WL puts the whole sum over
 the common denominator and splits it by the numerator's monomials.
+
+Decoded 2026-12-09 (diff-fuzz seed 1796823970367173000,
+`TrigExpand[Tan[2 x]^3 - Cos[3 x]]`): WL's `TrigExpand` is its
+`TrigReduce` followed by angle expansion, and both merge terms over a
+common denominator only **within a parity class**. With `z = E^(I x)`
+per angle symbol, a term's class is the parity of its degree in each
+angle symbol (`Tan`, `Sec[2 x]`, `Sin[x]^2`, `a`, `x` are even;
+`Sin[x]`, `Cos[3 x]`, `Sec[3 x]`, `1/(Cos[x] + Sin[x])` are odd in `x`;
+`Sin[x] Sin[y]` and `Sec[x + y]` share a class, `Sin[y]` and
+`Sec[x + y]` do not). So:
+
+```sh
+wolframscript -code 'TrigExpand[a + Tan[2 x]]'      # a merged over Cos[x]^2 - Sin[x]^2
+wolframscript -code 'TrigExpand[Cos[3 x] + Tan[2 x]]' # Cos[x]^3 - 3*Cos[x]*Sin[x]^2 kept apart
+wolframscript -code 'TrigReduce[Sin[x] + Sec[3 x]]' # (2*Sec[3*x] - Sec[3*x]*Sin[2*x] + Sec[3*x]*Sin[4*x])/2
+wolframscript -code 'TrigReduce[Tan[x] + Tan[2 x]]' # Sec[x]*Sec[2*x]*Sin[3*x]
+wolframscript -code 'TrigReduce[Sin[x]^2/Cos[2 x]]' # ((1 - Cos[2*x])*Sec[2*x])/2
+```
+
+`TrigReduce` writes the class's denominator as `Sec`/`Csc` factors on
+each linearized numerator term; `TrigExpand[Tan[2 x]^3 - Tan[3 x]]`
+then equals the angle expansion of
+`-(3 Sin[x] + Sin[9 x]) Sec[2 x]^3 Sec[3 x]/4`. Woxi's `TrigReduce`
+neither treats `Sec`/`Tan` as denominators when merging nor separates
+the classes, and `TrigExpand` Together-merges across classes after
+its reduction pass.
 
 ### `Series` leading terms and coefficient forms
 
@@ -5495,6 +5530,17 @@ value that is not worth reproducing, so Woxi's width check is silent).
 `Variance[Dataset[{1., 2., 3.}]]` is `1` against WL's `1.0000000000000002` —
 the float-noise class above.
 
+### GeoGraphics has no map tiles and no landmark positions
+
+Woxi draws GeoGraphics over a bundled low-resolution (1:110m) country
+outline. A `GeoStyling["StreetMap"]` or `GeoStyling["Satellite"]` background
+needs Wolfram's online map tiles, so a zoomed-in map (e.g. a disk of a few
+kilometers) shows plain land. Only countries, divisions and the bundled
+cities have coordinates: a landmark entity such as `Entity["Building", …]`,
+`Entity["Mountain", …]` or `Entity["Castle", …]` has no position, so a
+`GeoDisk` around one draws nothing and the map falls back to the whole
+world.
+
 ### `EntityValue` with an unknown association form
 
 With a store registered by `EntityRegister[EntityStore[…]]`,
@@ -8311,8 +8357,19 @@ puts carbon-12 at 98.93 %, WL at 98.94 % (the difference between the
 tabulated representative composition and the best-measurement range it sits
 in).
 
+`IsotopeData[…, "DecayEnergies"]` is not looked up either — each mode's
+Q-value is computed from the atomic masses of parent, daughter and emitted
+particles (`Q = (M(parent) − M(daughter) − ΣM(emitted))·c²`, minus two
+electron masses for a positron emission) and rounded to the eV. Fissions and
+the β-delayed multi-step modes have no single Q-value and give
+`Missing["NotAvailable"]`; WL's curated values may list some of them.
+`"DecayModeSymbols"` spells NUBASE's decay codes with Greek letters (`α`,
+`β-`, `β+`, `2β-`, `β-n`, …) and keeps a cluster as NUBASE writes it
+(`14C`), which may differ from WL's symbols in typography. `"FullSymbol"` is
+`Row[{Subsuperscript["", Z, A], symbol}]`.
+
 `IsotopeData["Properties"]` lists the `EntityProperty["Isotope", …]` objects
-Woxi answers — fourteen, against the roughly sixty of Wolfram's curated
+Woxi answers — eighteen, against the roughly sixty of Wolfram's curated
 chart (magnetic moments, medical applications, …). Same story as
 `ElementData["Properties"]`.
 
@@ -11353,6 +11410,11 @@ Found by the visual Graphics-Tests comparison; not fixed yet.
 - An automatically sized `GraphicsRow` of several pictures fits them into
   640 points; a row of variables holding already-rendered plots is not
   re-laid out at the cell width.
+- `GraphicsRow[{GraphicsColumn[{g, Plot[…, ImageSize -> {150, 100}]}], …}]`
+  (two columns of an unsized picture over a sized plot), read off a
+  notebook front end snapshot, no wolframscript at hand: Wolfram's row is
+  about 640 points wide, Woxi's 756 (each column takes the full 360-point
+  width of its unsized picture).
 - A negative numeric `Spacings` of a `GraphicsRow`/`GraphicsColumn`/
   `GraphicsGrid` overlaps the cells by that share of a 360-point cell
   (`Spacings -> -180`: half a cell apart), decoded from a rendered
@@ -12727,9 +12789,11 @@ For matrix data, `ListDensityPlot` and `ListContourPlot` draw `Mesh -> All`
 as the edges of the interpolation triangles (every data row and column plus
 each cell's lower-left to upper-right diagonal) and `Mesh -> Full` as the
 lines through the data only. For `{x, y, z}` triples that do not lie on a
-grid, WL draws the edges of their Delaunay triangulation; Woxi still draws
-ten evenly spaced lines per axis there. No wolframscript was available to
-check the exact line styling.
+grid, Woxi draws the edges of their Delaunay triangulation, and with
+`InterpolationOrder -> 0` the borders between the samples' Voronoi cells
+(as a published Demonstration's rendering shows). No wolframscript was
+available to check the exact line styling, nor `ColorFunction -> None`,
+which Woxi draws as a flat `GrayLevel[0.8]` as that rendering does.
 
 ## Lighting of a `RegionPlot3D` box face re-drawn from its `GraphicsComplex` (unverified)
 
@@ -12940,6 +13004,25 @@ correctly rounded `3.141593438987837*^6` and `62831.06767562193`.
 `DirichletBeta[39.]` and `DirichletBeta[41.]` likewise are
 `1.0000000000000155` and `0.9999999999999887` in wolframscript, where
 Woxi gives `1.`.
+
+## Machine ArcSech of a real-axis complex number
+
+`ArcSech[Complex[2., 0.]]` is `0. + 1.0471975511965976*I` in wolframscript
+(the value its complex-argument formula rounds to), while Woxi evaluates the
+real `ArcSech[2.]` = `I ArcCos[0.5]` and gets the correctly rounded
+`0. + 1.0471975511965979*I`. Pi/3 lies almost exactly halfway between these
+two doubles. The `special_value_arguments` test
+`reciprocal_inverse_trig_on_the_real_axis` records wolframscript's value.
+
+## Height of a two-line `Text[Column[…]]` in a short `Pane` (unverified)
+
+`Pane[Text[Row[{Style["label: ", "Label"], Column[{a, b}]}]], {250, 30}]`
+sets the column's two lines 36 points tall in Woxi (two lines at the text
+face's 1.28 em pitch at size 14), so the 30-point Pane clips the bottom of
+the second line. A Wolfram front-end snapshot of the same layout shows both
+lines whole inside the Pane, which points to a smaller text size or tighter
+row spacing for `Text` output. Not measured against `wolframscript` yet
+(e.g. with `Rasterize[Text[Column[{"a", "b"}]], "RasterSize"]`).
 
 ## Machine values whose last digits differ
 

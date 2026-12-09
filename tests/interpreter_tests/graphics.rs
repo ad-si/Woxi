@@ -2769,6 +2769,38 @@ mod graphics {
       assert!(t.contains("font-weight=\"normal\""), "{t}");
     }
 
+    /// `Inset[obj, {Center, Bottom}]` with no `opos` puts the label's own
+    /// bottom center on the bottom edge of the picture, so the whole label
+    /// stays inside it (in a 3-D picture's `Epilog` too), rather than
+    /// centering it on the edge with its lower half cut off.
+    #[test]
+    fn a_label_inset_at_a_named_side_stays_inside_the_picture() {
+      for code in [
+        "Graphics[Circle[], Epilog -> Inset[Framed[\"zzside\"], \
+         {Center, Bottom}], ImageSize -> {200, 200}]",
+        "Graphics3D[Sphere[], Epilog -> Inset[Framed[\"zzside\"], \
+         {Center, Bottom}], ImageSize -> {200, 200}]",
+      ] {
+        let svg = export_svg(code);
+        let label = svg.find(">zzside</text>").expect(&svg);
+        let start = svg[..label].rfind("<svg x=").expect(&svg);
+        let tag = &svg[start..start + svg[start..].find('>').unwrap()];
+        let attr = |name: &str| -> f64 {
+          let key = format!("{name}=\"");
+          let i = tag.find(&key).expect(tag) + key.len();
+          tag[i..i + tag[i..].find('"').unwrap()].parse().unwrap()
+        };
+        // The label itself is drawn at the top of the placed box: its
+        // bottom sits on the bottom edge, not below it.
+        let inner = &svg[start + tag.len()..label];
+        let i = inner.find("height=\"").expect(inner) + 8;
+        let label_h: f64 =
+          inner[i..i + inner[i..].find('"').unwrap()].parse().unwrap();
+        let bottom = attr("y") + label_h;
+        assert!((bottom - 200.0).abs() < 1.5, "{code}: {tag} {bottom}");
+      }
+    }
+
     /// A `Framed` label's border takes the thickness and the corner radius
     /// its `FrameStyle` and `RoundingRadius` ask for, and turns with the
     /// label when the label runs along a direction.
@@ -6237,6 +6269,38 @@ mod graphics {
         frame.contains("<tspan font-style=\"italic\">y</tspan>"),
         "{frame}"
       );
+    }
+
+    /// A label holding a `Piecewise` — alone, in a `Row` under
+    /// `TraditionalForm`, or as a line of a plot's `Column` title — sets
+    /// its cases as a grid behind a stretched brace, in the text face,
+    /// instead of tab-separated lines of text.
+    #[test]
+    fn plot_label_piecewise_is_braced() {
+      let pw = "Piecewise[{{0, t < -1}, {2, -1 < t < 0}}]";
+      for code in [
+        format!("Graphics[{{}}, PlotLabel -> TraditionalForm[{pw}]]"),
+        format!(
+          "Graphics[{{}}, PlotLabel -> \
+           Text[TraditionalForm[Row[{{\"g(t) = \", {pw}}}]]]]"
+        ),
+        format!(
+          "Plot[t, {{t, 0, 1}}, PlotLabel -> Column[{{\
+           Style[\"energy = 8\", 14, RGBColor[0, 0.5, 0]], \
+           Text[TraditionalForm[Row[{{\"g(t) = \", {pw}}}]]]}}, Center]]"
+        ),
+      ] {
+        let svg = export_svg(&code);
+        // The brace is a stretched path, the cases separate text runs.
+        assert!(svg.contains("<path d=\"M 4.32 0 Q"), "{code}: {svg}");
+        assert!(!svg.contains("\t0\t"), "{code}: {svg}");
+        assert!(!svg.contains("Hyperlegible Mono"), "{code}: {svg}");
+      }
+      let titled = export_svg(&format!(
+        "Plot[t, {{t, 0, 1}}, PlotLabel -> Column[{{\
+         Style[\"energy = 8\", RGBColor[0, 0.5, 0]], {pw}}}, Center]]"
+      ));
+      assert!(titled.contains("energy = 8"), "{titled}");
     }
 
     /// A `Labeled` plot title stacks its label above (`Top`) or below (the
@@ -22511,6 +22575,37 @@ mod plot3d {
       assert!(!svg.contains("{fl"), "{svg}");
     }
 
+    /// Regression: `Histogram` ignored a per-edge `FrameTicks` setting and
+    /// kept its automatic labels on every edge: an explicit bottom list
+    /// must replace the automatic x ticks and a `None` left edge must drop
+    /// the y ticks. As for any option, the first `FrameTicks` given wins.
+    #[test]
+    fn histogram_per_edge_frame_ticks() {
+      let svg = export_svg(
+        "Histogram[{1, 2, 2, 3, 3, 3}, Frame -> True, \
+         FrameTicks -> {{None, None}, {{{1, \"a\"}, {3, \"b\"}}, None}}, \
+         FrameTicks -> {{Automatic, None}, {Automatic, None}}]",
+      );
+      assert_eq!(x_tick_labels(&svg), vec!["a", "b"], "{svg}");
+      assert!(y_tick_labels(&svg).is_empty(), "{svg}");
+
+      // `None` on the bottom edge keeps the automatic left ticks only.
+      let svg = export_svg(
+        "Histogram[{1, 2, 2, 3, 3, 3}, Frame -> True, \
+         FrameTicks -> {{Automatic, None}, {None, None}}]",
+      );
+      assert!(x_tick_labels(&svg).is_empty(), "{svg}");
+      assert!(!y_tick_labels(&svg).is_empty(), "{svg}");
+
+      // The `{xspec, yspec}` form lists the ticks of both labeled edges.
+      let svg = export_svg(
+        "Histogram[{1, 2, 2, 3, 3, 3}, Frame -> True, \
+         FrameTicks -> {{1, 2}, {1, 2}}]",
+      );
+      assert_eq!(x_tick_labels(&svg), vec!["1", "2"], "{svg}");
+      assert_eq!(y_tick_labels(&svg), vec!["2", "1"], "{svg}");
+    }
+
     /// Regression: the flat `{bottom, left, top, right}` form of
     /// `FrameLabel` dropped its top and right captions.
     #[test]
@@ -25488,6 +25583,50 @@ mod plot3d {
       assert!(!fills.is_empty(), "{svg}");
       assert!(fills.iter().all(|f| *f == "rgb(255,0,0)"), "{svg}");
       assert!(svg.contains("stroke=\"rgb(0,0,255)\""), "{svg}");
+    }
+
+    /// A `Directive` nested in a `LabelStyle` list styles the labels just
+    /// like its bare directives: `{Directive[Medium]}` is `Medium`, and
+    /// `{Directive[Red, Bold], 14}` is `{Red, Bold, 14}`.
+    #[test]
+    fn label_style_list_of_directive_styles_the_labels() {
+      let label_attrs = |code: &str| -> Vec<String> {
+        export_svg(code)
+          .lines()
+          .filter(|l| l.contains("font-size="))
+          .map(|l| {
+            let size = l.split("font-size=\"").nth(1).unwrap();
+            let size = size.split('"').next().unwrap().to_string();
+            let fill = l.split("fill=\"").nth(1).unwrap();
+            let fill = fill.split('"').next().unwrap();
+            let bold = l.contains("font-weight=\"bold\"");
+            format!("{size} {fill} {bold}")
+          })
+          .collect()
+      };
+      for (nested, flat) in [
+        (
+          "ListPlot[{1, 2, 3}, Frame -> True, \
+           LabelStyle -> {Directive[Medium]}]",
+          "ListPlot[{1, 2, 3}, Frame -> True, LabelStyle -> Medium]",
+        ),
+        (
+          "Plot[x, {x, 0, 1}, LabelStyle -> {Directive[Red, Bold], 14}]",
+          "Plot[x, {x, 0, 1}, LabelStyle -> {Red, Bold, 14}]",
+        ),
+      ] {
+        let nested_attrs = label_attrs(nested);
+        assert!(!nested_attrs.is_empty(), "{nested}");
+        assert_eq!(nested_attrs, label_attrs(flat), "{nested}");
+      }
+      // The nested directive really does style them (not both unstyled).
+      assert_ne!(
+        label_attrs(
+          "ListPlot[{1, 2, 3}, Frame -> True, \
+           LabelStyle -> {Directive[Medium]}]"
+        ),
+        label_attrs("ListPlot[{1, 2, 3}, Frame -> True]")
+      );
     }
 
     /// An `AxesStyle` of only `Opacity[0]` (no color) hides the axis lines
@@ -32454,6 +32593,91 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert!((b[0].0 + b[0].2 - b[1].0).abs() < 0.01);
       assert!((b[1].2 - 3.0 * b[0].2).abs() < 0.5);
       assert!(svg.contains(">100</text>"), "{svg}");
+    }
+
+    /// `PlotRange -> {min, max}` on a horizontal bar chart is the range of
+    /// its (horizontal) value axis. Regression: only the `{xrange, yrange}`
+    /// form reached the horizontal chart, so `{0, 5.3}` was ignored and the
+    /// axis stopped at the bars' own extent.
+    #[test]
+    fn horizontal_bar_chart_plot_range_sets_value_axis() {
+      let svg = export_svg(
+        "BarChart[{1, 2, 3}, BarOrigin -> Left, PlotRange -> {0, 5.3}]",
+      );
+      assert!(svg.contains(">5</text>"), "{svg}");
+      let b = horizontal_bars(&svg);
+      // The longest bar (3) spans well under the full value range.
+      let longest = b.iter().map(|r| r.2).fold(0.0, f64::max);
+      let without =
+        horizontal_bars(&export_svg("BarChart[{1, 2, 3}, BarOrigin -> Left]"));
+      let longest_without = without.iter().map(|r| r.2).fold(0.0, f64::max);
+      assert!(
+        longest < 0.7 * longest_without,
+        "{longest} vs {longest_without}"
+      );
+    }
+
+    /// `GridLines -> {{x}, None}` on a horizontal bar chart draws a vertical
+    /// line at the value `x`, styled by `GridLinesStyle`, under the bars, or
+    /// over them with `Method -> {"GridLinesInFront" -> True}`.
+    #[test]
+    fn horizontal_bar_chart_explicit_value_grid_lines() {
+      let svg = export_svg(
+        "BarChart[{1, 2, 3}, BarOrigin -> Left, PlotRange -> {0, 4}, \
+         GridLines -> {{2}, None}, GridLinesStyle -> Thick]",
+      );
+      let grid: Vec<&str> = svg
+        .split("<line ")
+        .skip(1)
+        .filter(|l| l.contains("stroke-opacity=\"0.4\""))
+        .collect();
+      assert_eq!(grid.len(), 1, "{svg}");
+      // Halfway along the value axis: between the 0 and 4 tick marks.
+      let x = |s: &str| -> f64 {
+        let i = s.find("x1=\"").unwrap() + 4;
+        s[i..i + s[i..].find('"').unwrap()].parse().unwrap()
+      };
+      let tick = |label: &str| -> f64 {
+        let end = svg.find(&format!(">{label}</text>")).unwrap();
+        let start = svg[..end].rfind("<text x=\"").unwrap() + 9;
+        svg[start..start + svg[start..].find('"').unwrap()]
+          .parse()
+          .unwrap()
+      };
+      assert!((x(grid[0]) - f64::midpoint(tick("0"), tick("4"))).abs() < 1.0);
+      // Thick: wider than the default hairline grid line.
+      assert!(!grid[0].contains("stroke-width=\"2\""), "{svg}");
+      // Under the bars by default…
+      assert!(
+        svg.find("stroke-opacity=\"0.4\"").unwrap()
+          < svg.find("<title>").unwrap()
+      );
+      // …and over them in front.
+      let front = export_svg(
+        "BarChart[{1, 2, 3}, BarOrigin -> Left, GridLines -> {{2}, None}, \
+         Method -> {\"GridLinesInFront\" -> True}]",
+      );
+      assert!(
+        front.rfind("stroke-opacity=\"0.4\"").unwrap()
+          > front.rfind("<title>").unwrap()
+      );
+    }
+
+    /// `AxesLabel -> Automatic` labels a chart's value axis with the unit
+    /// of its quantity data, and draws nothing for unitless data.
+    /// Regression: the word "Automatic" was drawn as the label.
+    #[test]
+    fn bar_chart_automatic_axes_label_shows_unit() {
+      let svg = export_svg(
+        r#"BarChart[Quantity[{1, 2, 3}, "Meters"], AxesLabel -> Automatic]"#,
+      );
+      assert!(svg.contains(">m</text>"), "{svg}");
+      let svg = export_svg(
+        r#"BarChart[{Quantity[1.2, "Nanometers"], Quantity[2, "Nanometers"]}, AxesLabel -> Automatic, BarOrigin -> Left]"#,
+      );
+      assert!(svg.contains(">nm</text>"), "{svg}");
+      let svg = export_svg("BarChart[{1, 2, 3}, AxesLabel -> Automatic]");
+      assert!(!svg.contains("Automatic"), "{svg}");
     }
 
     /// A horizontal `"Stacked"` chart of groups piles each group's values
@@ -42460,30 +42684,176 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert_eq!((img.width(), img.height()), (384, 384));
     }
 
+    /// The fill colors of the cell paths of a nearest-sample plot.
+    fn cell_fills(svg: &str) -> Vec<String> {
+      svg
+        .split("<path ")
+        .skip(1)
+        .filter_map(|p| p.split("fill=\"").nth(1)?.split('"').next())
+        .filter(|f| f.starts_with("rgb("))
+        .map(str::to_string)
+        .collect()
+    }
+
     /// `InterpolationOrder -> 0` shades scattered data by the nearest
-    /// sample, giving flat Voronoi cells with sharp borders.
+    /// sample, giving flat Voronoi cells with sharp borders, drawn as one
+    /// polygon per sample.
     #[test]
     fn list_density_plot_interpolation_order_zero_is_nearest() {
       let svg = export_svg(
-        "ListDensityPlot[{{0, 0, 0}, {4, 0, 1}, {0, 4, 0}, {4, 4, 1}}, InterpolationOrder -> 0]",
+        "ListDensityPlot[{{0, 0, 0}, {4, 0, 1}, {0, 4, 0}, {4, 4, 1}}, \
+         InterpolationOrder -> 0, ColorFunction -> GrayLevel]",
       );
-      let b64 = svg
-        .split("data:image/png;base64,")
-        .nth(1)
-        .expect("embedded image")
+      assert!(!svg.contains("data:image/png"), "cells are vector polygons");
+      let fills = cell_fills(&svg);
+      assert_eq!(
+        fills,
+        [
+          "rgb(0,0,0)",
+          "rgb(255,255,255)",
+          "rgb(0,0,0)",
+          "rgb(255,255,255)"
+        ]
+      );
+      // The left samples' cells end halfway across, at x = 2.
+      let first = svg.split("<path d=\"").nth(1).unwrap();
+      let xs: Vec<f64> = first
         .split('"')
         .next()
+        .unwrap()
+        .split(['M', 'L', 'Z'])
+        .filter(|c| !c.is_empty())
+        .map(|c| c.split(' ').next().unwrap().parse().unwrap())
+        .collect();
+      let (lo, hi) = xs
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &x| {
+          (a.min(x), b.max(x))
+        });
+      let svg_width: f64 = svg
+        .split("viewBox=\"0 0 ")
+        .nth(1)
+        .unwrap()
+        .split(' ')
+        .next()
+        .unwrap()
+        .parse()
         .unwrap();
-      use base64::Engine as _;
-      let bytes = base64::engine::general_purpose::STANDARD
-        .decode(b64)
-        .unwrap();
-      let img = ::image::load_from_memory(&bytes).unwrap().to_rgba8();
-      let (w, h) = img.dimensions();
-      let left = img.get_pixel(w * 45 / 100, h / 2);
-      let right = img.get_pixel(w * 55 / 100, h / 2);
-      assert!(left[1] < 100, "expected a dark cell left of the border");
-      assert!(right[1] > 200, "expected a bright cell right of the border");
+      assert!(hi - lo < svg_width * 0.55, "left cell spans {lo}..{hi}");
+    }
+
+    /// `Mesh -> All` with `InterpolationOrder -> 0` draws the borders of
+    /// the Voronoi cells of scattered data: for four corners of a square,
+    /// the two lines through its center (as four half-segments meeting at
+    /// the center), with no line along the plot's outer edge.
+    #[test]
+    fn list_density_plot_nearest_mesh_all_draws_voronoi_borders() {
+      let svg = export_svg(
+        "ListDensityPlot[{{0, 0, 0}, {4, 0, 1}, {0, 4, 2}, {4, 4, 3}}, \
+         InterpolationOrder -> 0, Mesh -> All, Frame -> False]",
+      );
+      let mesh = svg
+        .split("<path d=\"")
+        .skip(1)
+        .find(|p| p.split('>').next().unwrap().contains("fill=\"none\""))
+        .expect("mesh path");
+      let d = mesh.split('"').next().unwrap();
+      assert_eq!(d.matches('M').count(), 4, "{d}");
+      // Every segment ends at the center of the square.
+      let points: Vec<(f64, f64)> = d
+        .split(['M', 'L'])
+        .filter(|c| !c.is_empty())
+        .map(|c| {
+          let mut it = c.split(' ').map(|v| v.parse::<f64>().unwrap());
+          (it.next().unwrap(), it.next().unwrap())
+        })
+        .collect();
+      let center = points
+        .iter()
+        .copied()
+        .find(|p| points.iter().filter(|q| *q == p).count() == 4)
+        .expect("all four borders meet at the center");
+      for pair in points.chunks(2) {
+        assert!(pair.contains(&center), "{pair:?} misses {center:?}");
+      }
+    }
+
+    /// Without `InterpolationOrder -> 0`, `Mesh -> All` on scattered data
+    /// draws the edges of the samples' Delaunay triangulation: the four
+    /// sides of a square plus one diagonal.
+    #[test]
+    fn list_density_plot_scattered_mesh_all_draws_delaunay_edges() {
+      let svg = export_svg(
+        "ListDensityPlot[{{0, 0, 0}, {4, 0, 1}, {0, 4, 2}, {4.5, 4.5, 3}}, \
+         Mesh -> All]",
+      );
+      let mesh = svg
+        .split("<path d=\"")
+        .skip(1)
+        .find(|p| p.split('>').next().unwrap().contains("fill=\"none\""))
+        .expect("mesh path");
+      let d = mesh.split('"').next().unwrap();
+      assert_eq!(d.matches('M').count(), 5, "{d}");
+    }
+
+    /// `ListContourPlot` draws the same `Mesh -> All` lines over
+    /// scattered data: the Delaunay edges of the samples, or with
+    /// `InterpolationOrder -> 0` the borders of their Voronoi cells.
+    #[test]
+    fn list_contour_plot_scattered_mesh_all() {
+      let mesh_segments = |code: &str| {
+        let svg = export_svg(code);
+        let mesh = svg
+          .split("<path d=\"")
+          .skip(1)
+          .find(|p| p.split('>').next().unwrap().contains("fill=\"none\""))
+          .expect("mesh path")
+          .split('"')
+          .next()
+          .unwrap()
+          .to_string();
+        mesh.matches('M').count()
+      };
+      let data = "{{0, 0, 0}, {4, 0, 1}, {0, 4, 2}, {4.5, 4.5, 3}}";
+      assert_eq!(
+        mesh_segments(&format!("ListContourPlot[{data}, Mesh -> All]")),
+        5
+      );
+      assert_eq!(
+        mesh_segments(&format!(
+          "ListContourPlot[{data}, Mesh -> All, InterpolationOrder -> 0]"
+        )),
+        // Two of the borders meet the third cell's border at one point.
+        5
+      );
+    }
+
+    /// `ColorFunction -> None` does not color the cells by value: they
+    /// are all a flat light gray.
+    #[test]
+    fn list_density_plot_color_function_none_is_flat_gray() {
+      let svg = export_svg(
+        "ListDensityPlot[{{0, 0, 0}, {4, 0, 1}, {0, 4, 2}, {4, 4, 3}}, \
+         InterpolationOrder -> 0, ColorFunction -> None]",
+      );
+      assert_eq!(cell_fills(&svg), vec!["rgb(204,204,204)"; 4]);
+    }
+
+    /// A Voronoi cell is cut by every sample near it, also when thousands
+    /// of samples are bucketed: each cell holds its own sample.
+    #[test]
+    fn list_density_plot_many_nearest_cells_hold_their_samples() {
+      let svg = export_svg(
+        "ListDensityPlot[Flatten[Table[{i + Sin[7 i j]/3, j + Cos[5 i j]/3, \
+         Mod[i + j, 2]}, {i, 40}, {j, 40}], 1], InterpolationOrder -> 0, \
+         ColorFunction -> GrayLevel]",
+      );
+      let fills = cell_fills(&svg);
+      assert_eq!(fills.len(), 1600);
+      // Neighboring samples alternate in value, so do their cells.
+      assert_eq!(fills[0], "rgb(0,0,0)");
+      assert_eq!(fills[1], "rgb(255,255,255)");
+      assert_eq!(fills[40], "rgb(255,255,255)");
     }
   }
 
@@ -48621,6 +48991,55 @@ mod graphics_row {
     assert_eq!(widths, vec!["150".to_string(), "100".to_string()]);
   }
 
+  /// Regression: every plot of a `GraphicsRow` was drawn on an opaque
+  /// white plate, so with a negative `Spacings` the next plot covered
+  /// the end of the previous one's curve, frame and epilog. Cells are
+  /// transparent like any graphic; only an explicit `Background` paints.
+  #[test]
+  fn row_cells_are_transparent_unless_they_set_a_background() {
+    clear_state();
+    let plate = "fill=\"#FFFFFF\" stroke=\"none\"";
+    let count = |code: &str| {
+      interpret_with_stdout(code)
+        .unwrap()
+        .graphics
+        .unwrap()
+        .matches(plate)
+        .count()
+    };
+    // Inline plots, re-rendered at the cell size.
+    assert_eq!(
+      count(
+        "GraphicsRow[{ListLinePlot[{1, 3, 2}, ImageSize -> 300], \
+         ListLinePlot[{2, 1, 3}, ImageSize -> 300]}, Spacings -> -20]"
+      ),
+      0
+    );
+    // Finished plots held in variables, and a grid of them.
+    assert_eq!(
+      count(
+        "p = Plot[Sin[x], {x, 0, 3}]; q = Plot[Cos[x], {x, 0, 3}]; \
+         GraphicsRow[{p, q}]"
+      ),
+      0
+    );
+    assert_eq!(
+      count(
+        "GraphicsGrid[{{Plot[x, {x, 0, 1}], Plot[x^2, {x, 0, 1}]}}, \
+         Spacings -> -30]"
+      ),
+      0
+    );
+    // A plot with its own `Background` keeps its plate.
+    assert_eq!(
+      count(
+        "GraphicsRow[{ListLinePlot[{1, 3, 2}, Background -> White], \
+         ListLinePlot[{2, 1, 3}]}]"
+      ),
+      1
+    );
+  }
+
   /// Regression: a `GraphicsRow` with an `ImageSize` of its own split its
   /// width evenly among pictures that each fix their `ImageSize -> {w, h}`,
   /// so a 100 x 200 chart beside a 175 x 200 plot was drawn as large as the
@@ -50647,6 +51066,49 @@ mod graphics_grid {
     .unwrap();
     assert!(!svg.contains("Play["), "{svg}");
     assert!(svg.contains("<polygon"), "{svg}");
+  }
+
+  /// Regression: a sound under a `Text[…]` or `Style[…]` wrapper (on its
+  /// own, or as an item of a nested layout) is drawn as its sound box too,
+  /// rather than printed as the source text of its segments.
+  #[test]
+  fn sound_under_text_or_style_draws_a_sound_box() {
+    for code in [
+      "Style[Column[{\"tone\", Sound[Play[Sin[1000 t], {t, 0, 1}]]}], Red]",
+      "Text[Column[{\"a\", Column[{\"b\", Sound[{
+        Sound[Play[Sin[1000 t], {t, 0, 1}], {0, 1}],
+        Sound[Play[Sin[1500 t], {t, 0, 1}], {1, 2}]}]}]}]]",
+    ] {
+      clear_state();
+      let svg = interpret_with_stdout(code)
+        .unwrap()
+        .graphics
+        .unwrap_or_else(|| panic!("no graphics for {code}"));
+      assert!(!svg.contains("Sound["), "{code}: {svg}");
+      assert!(!svg.contains("Play["), "{code}: {svg}");
+      assert!(svg.contains("<polygon"), "{code}: play button in {svg}");
+    }
+  }
+
+  /// A sound shown on its own under a `Text[…]` or `Style[…]` wrapper
+  /// plays like the bare sound, instead of printing its `Sound[…]` source.
+  #[test]
+  fn sound_under_text_or_style_alone_is_playable_audio() {
+    for code in [
+      "Text[Sound[Play[Sin[1000 t], {t, 0, 1/2}]]]",
+      "Style[Sound[Play[Sin[1000 t], {t, 0, 1/2}]], 14]",
+    ] {
+      clear_state();
+      let r = interpret_with_stdout(code).unwrap();
+      let audio = r.sound.unwrap_or_else(|| panic!("no audio for {code}"));
+      let bytes = base64::engine::Engine::decode(
+        &base64::engine::general_purpose::STANDARD,
+        &audio.base64,
+      )
+      .expect("valid base64");
+      // 0.5 s at 8000 Hz, 16-bit mono.
+      assert_eq!(bytes.len(), 44 + 4000 * 2, "{code}");
+    }
   }
 
   /// An `Invisible[…]` cell is laid out like any other but painted with no
@@ -59750,6 +60212,44 @@ mod manipulate {
       })
       .collect();
     assert_eq!(labels, vec!["k = 42 N/m"]);
+  }
+
+  // As part of a scheduled QA routine, Woxi Studio was tested against a
+  // randomly sampled Wolfram Demonstration notebook. Its control panel shows
+  // `Style[TraditionalForm[f["x", "a"]], …]` for a function `f` the notebook
+  // defines; Wolfram evaluates such a static annotation row, so it reads as
+  // the formula `f` expands to, not as the call `f(x, a)`. The control
+  // variables stay symbolic while it evaluates. This is a self-authored,
+  // construct-equivalent example.
+  #[test]
+  fn static_annotation_row_is_evaluated_with_controls_kept_symbolic() {
+    clear_state();
+    interpret("annotFn[x_, a_] := a x^2 + Sin[x]").unwrap();
+    let expr = interpret_to_expr(
+      "Manipulate[annotFn[t, k], \
+       Style[TraditionalForm[annotFn[\"x\", \"a\"]], 10], \
+       Style[Row[{\"k = \", k}], Bold], {{k, 3}, 0, 5}]",
+    )
+    .unwrap();
+    let spec = extract_manipulate_spec(&expr).expect("a Manipulate spec");
+    let labels: Vec<String> = spec
+      .controls
+      .iter()
+      .filter_map(|c| match c {
+        ManipulateControl::Heading { label, .. } => Some(
+          label
+            .chars()
+            .filter(|c| !('\u{e000}'..='\u{f8ff}').contains(c))
+            .collect(),
+        ),
+        _ => None,
+      })
+      .collect();
+    assert_eq!(labels.len(), 2, "{labels:?}");
+    assert!(!labels[0].contains("annotFn"), "{}", labels[0]);
+    assert!(labels[0].contains("sin(x)"), "{}", labels[0]);
+    // `k` is a control: the row names it rather than its value.
+    assert_eq!(labels[1], "k = k");
   }
 
   // Blank `""` cells only pad a control-panel `Grid` (the empty corners
@@ -72901,6 +73401,52 @@ mod list_plot_markers_and_epilog {
     assert_ne!(by_rule, font_size(&svg), "{svg}");
   }
 
+  // The pieces of a `Row` marker, and a bare number-format marker, read
+  // as they typeset in a picture, not as their InputForm.
+  #[test]
+  fn row_and_number_form_markers_show_their_formatted_text() {
+    clear_state();
+    for (marker, expected) in [
+      (
+        "Text[Row[{\"area = \", NumberForm[2.6521, {5, 2}]}]]",
+        "area = 2.65",
+      ),
+      ("Row[{x, \" = \", NumberForm[3.14159, {4, 2}]}]", "x = 3.14"),
+      ("Text[NumberForm[2.6521, {5, 2}]]", "2.65"),
+      ("PaddedForm[7.5, {4, 2}]", "7.50"),
+      ("ScientificForm[123456.]", "1.23456×10⁵"),
+    ] {
+      let svg = export_svg(&format!(
+        "ListPlot[{{{{0, 1.}}}}, PlotMarkers -> {marker}]"
+      ));
+      let glyphs: Vec<String> =
+        marker_glyphs(&svg).into_iter().map(|(t, _)| t).collect();
+      assert!(
+        glyphs.iter().any(|t| t == expected),
+        "{marker} should draw {expected:?}: {glyphs:?}"
+      );
+      assert!(!svg.contains("Form["), "{marker}: {svg}");
+    }
+  }
+
+  // A marker padded with spaces keeps them, so it sits off center: as
+  // no-break spaces in a plot of its own, and kept by `xml:space` once
+  // `Show` sets it on another plot.
+  #[test]
+  fn a_space_padded_marker_keeps_its_spaces() {
+    clear_state();
+    let svg = export_svg("ListPlot[{{0, 1.}}, PlotMarkers -> \"   ab \"]");
+    assert!(svg.contains("\u{a0}\u{a0}\u{a0}ab\u{a0}"), "{svg}");
+    let svg = export_svg(
+      "Show[Plot[x, {x, 0, 1}], ListPlot[{{0.5, 0.5}}, PlotMarkers -> Text[\"   ab\"]]]",
+    );
+    let tag = svg
+      .split("<text ")
+      .find(|t| t.contains(">   ab<"))
+      .unwrap_or_else(|| panic!("padded marker text missing: {svg}"));
+    assert!(tag.contains("xml:space=\"preserve\""), "{tag}");
+  }
+
   #[test]
   fn a_marker_list_is_cycled_over_the_series() {
     clear_state();
@@ -80383,6 +80929,37 @@ mod generalized_bar_chart {
     );
   }
 
+  // The legacy chart keeps the old Graphics default aspect ratio rather
+  // than following its plot range (which would flatten wide, low bars).
+  #[test]
+  fn aspect_ratio_defaults_to_inverse_golden_ratio() {
+    assert_eq!(
+      interpret(
+        "Needs[\"BarCharts`\"]; AspectRatio /. Options[BarCharts`GeneralizedBarChart[{{0, 0.5, 1}, {1, 0.25, 1}, {2, 0.5, 1}}]]"
+      )
+      .unwrap(),
+      "GoldenRatio^(-1)"
+    );
+    assert_eq!(
+      interpret(
+        "Needs[\"BarCharts`\"]; AspectRatio /. Options[Show[BarCharts`GeneralizedBarChart[{{0, 3, 1}}], BarCharts`GeneralizedBarChart[{{1, 2, 1}}], ImageSize -> {460, 260}]]"
+      )
+      .unwrap(),
+      "GoldenRatio^(-1)"
+    );
+  }
+
+  #[test]
+  fn explicit_aspect_ratio_is_kept() {
+    assert_eq!(
+      interpret(
+        "Needs[\"BarCharts`\"]; Cases[Options[BarCharts`GeneralizedBarChart[{{0, 3, 1}}, AspectRatio -> 2]], HoldPattern[AspectRatio -> _]]"
+      )
+      .unwrap(),
+      "{AspectRatio -> 2}"
+    );
+  }
+
   /// Regression: `Underscript` over a picture in a `Row` printed
   /// `-Graphics-` text; it stacks the picture and its caption instead.
   #[test]
@@ -85436,6 +86013,44 @@ mod surface_default_mesh {
     let with = mesh("");
     let without = mesh(", Mesh -> None");
     assert!(with > without + 100, "{with} vs {without}");
+  }
+
+  /// `BoundaryStyle -> {color, thickness}` outlines the edge of the
+  /// (theta, phi) domain in that style. On a closed sphere that edge is
+  /// the seam where phi = 0 meets phi = 2 Pi, a meridian in the x-z plane.
+  /// Regression: a style list was ignored (and, kept as a list, would
+  /// scope its directives away from the outline), and the seam (whose
+  /// points the two sides share) was never seen as an edge.
+  #[test]
+  fn spherical_plot3d_boundary_style_outlines_the_seam() {
+    let plot = "SphericalPlot3D[1, {u, 0, Pi}, {v, 0, 2 Pi}, Mesh -> None, \
+                BoundaryStyle -> {Blue, Thin}]";
+    assert_eq!(
+      interpret(&format!(
+        "Length[Cases[{plot}, {{___, Directive[Blue, Thin], _Line}}, \
+         Infinity]]"
+      ))
+      .unwrap(),
+      "1"
+    );
+    // Every outline point lies on the phi = 0 meridian: y = 0, x >= 0.
+    assert_eq!(
+      interpret(&format!(
+        "With[{{g = First[Cases[{plot}, _GraphicsComplex, Infinity]]}}, \
+         AllTrue[Union[Flatten[Cases[g, Line[l_] :> l, Infinity]]], \
+         Abs[g[[1, #, 2]]] < 10^-9 && g[[1, #, 1]] > -10^-9 &]]"
+      ))
+      .unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret(
+        "Length[Cases[SphericalPlot3D[1, {u, 0, Pi}, {v, 0, 2 Pi}, \
+         Mesh -> None, BoundaryStyle -> None], _Line, Infinity]]"
+      )
+      .unwrap(),
+      "0"
+    );
   }
 
   #[test]
@@ -94871,6 +95486,52 @@ fn unboxed_pinned_scene_from_a_distant_view_point_fits_its_outline() {
   assert_eq!(boxed, boxed_sphere);
 }
 
+/// Regression: an unboxed `Graphics3D` pinned to a `PlotRange` and seen
+/// from a distant `ViewPoint` straight down a coordinate axis is framed by
+/// the sphere around its box, also inside a `Manipulate` frame: Wolfram's
+/// snapshot of a Demonstration's folding prism in a 4 × 5 × 2 box seen from
+/// `ViewPoint -> {0, 0, 8}` maps 1.345 box sides onto the 400 px height, as
+/// the sphere framing does. Woxi fitted the box outline instead, drawing
+/// the scene about 1.3× too large.
+#[test]
+fn unboxed_pinned_scene_seen_down_an_axis_is_sphere_framed() {
+  let svg = |view_point: &str, extra: &str| {
+    woxi::interpret(&format!(
+      "ExportString[Graphics3D[{{Polygon[{{{{0, 1, 0}}, {{0, 0, 0}}, \
+       {{1, -1, 0}}}}], Polygon[{{{{0, 0, 0}}, {{1, 1, 1}}, {{-1, 2, 0}}}}]}}, \
+       PlotRange -> {{{{-2, 2}}, {{-2, 3}}, {{-1, 1}}}}, Boxed -> False, \
+       ViewPoint -> {view_point}, ImageSize -> {{400, 400}}{extra}], \"SVG\"]"
+    ))
+    .unwrap()
+  };
+  for framed in [false, true] {
+    let draw = |view_point: &str, extra: &str| {
+      if framed {
+        woxi::with_manipulate_frame(|| svg(view_point, extra))
+      } else {
+        svg(view_point, extra)
+      }
+    };
+    for (view_point, vertical) in [
+      ("{0, 0, 8}", ", ViewVertical -> {0, 1, 0}"),
+      ("{0, -8, 0}", ""),
+      ("{9, 0, 0}", ""),
+    ] {
+      let automatic = draw(view_point, vertical);
+      assert_eq!(
+        automatic,
+        draw(view_point, &format!("{vertical}, SphericalRegion -> True")),
+        "framed: {framed}, view point: {view_point}"
+      );
+      assert_ne!(
+        automatic,
+        draw(view_point, &format!("{vertical}, SphericalRegion -> False")),
+        "framed: {framed}, view point: {view_point}"
+      );
+    }
+  }
+}
+
 /// A vector arrow set over a label (`Overscript[v + w, "\[RightVector]"]`)
 /// is drawn as one stretched arrow spanning the whole base, not as a
 /// combining arrow on the base's last letter.
@@ -94976,4 +95637,47 @@ fn traditional_form_label_shows_machine_reals_at_display_width() {
      {0, 0}]]",
   );
   assert!(svg.contains("0.157498386"), "{svg}");
+}
+
+/// A `Text` offset moves a stacked fraction label by its compact stacked
+/// box — numerator, bar and denominator set close together — not by the
+/// height of three full text lines, so `{0, 1.5}` hangs the fraction just
+/// below its anchor as in Wolfram (about 24 pt at 14 pt, not 38 pt).
+#[test]
+fn text_offset_moves_a_stacked_fraction_by_its_compact_box() {
+  // The fraction bar's center `(x, y)` of a label `Text[label, {0, 0}, o]`.
+  let bar_center = |label: &str, offset: &str| -> (f64, f64) {
+    let svg = export_svg(&format!(
+      "Graphics[{{Text[{label}, {{0, 0}}, {offset}]}}, \
+       PlotRange -> {{{{-1, 1}}, {{-1, 1}}}}, ImageSize -> 300]"
+    ));
+    let attr = |name: &str| -> f64 {
+      let line = &svg[svg.find("<line").expect(&svg)..];
+      let start = line.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+      let len = line[start..].find('"').unwrap();
+      line[start..start + len].parse().unwrap()
+    };
+    (f64::midpoint(attr("x1"), attr("x2")), attr("y1"))
+  };
+  for (label, fs) in [
+    ("Style[3/2, 14]", 14.0),
+    ("Style[11/2, 20]", 20.0),
+    ("Style[-7/3, 14]", 14.0),
+    ("Style[1/2, 9]", 9.0),
+  ] {
+    let (x0, y0) = bar_center(label, "{0, 0}");
+    let half_h = f64::midpoint(2.0 * 0.6 * fs, fs * 2288.0 / 2048.0);
+    for (dy, sign) in [("1.5", 1.0), ("-1.5", -1.0), ("1", 1.0)] {
+      let (_, y) = bar_center(label, &format!("{{0, {dy}}}"));
+      let want =
+        y0 + sign * dy.trim_start_matches('-').parse::<f64>().unwrap() * half_h;
+      assert!((y - want).abs() < 0.05, "{label} {dy}: {y} vs {want}");
+    }
+    // Horizontally the box is the width of the fraction itself.
+    let (x_left, _) = bar_center(label, "{-1.5, 0}");
+    let (x_right, _) = bar_center(label, "{1.5, 0}");
+    assert!(x_left > x0 && x_right < x0, "{label}");
+    assert!((x_left - x0) - (x0 - x_right) < 0.05, "{label}");
+    assert!(x_left - x0 < 1.5 * fs, "{label}: {x_left} vs {x0}");
+  }
 }

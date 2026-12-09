@@ -1007,6 +1007,48 @@ mod solids {
     );
   }
 
+  /// `Arrow[Tube[BSplineCurve[…], r]]` runs the tube along the sampled
+  /// spline and caps it with a solid head at the curve's end, like an
+  /// arrow along an explicit point list. Regression: the spline fell
+  /// through to a plain `Tube`, so the curved arrow had no head.
+  #[test]
+  fn arrow_tube_along_a_bspline_curve_has_a_head() {
+    let range = "PlotRange -> {{-2, 2}, {-2, 2}, {-2, 2}}";
+    let pts = "{{1, 0, 0}, {0, 1, 0}, {-1, 0, 0}, {0, -1, 0}}";
+    let arrow = svg(&format!(
+      "Graphics3D[Arrow[Tube[BSplineCurve[{pts}], 0.02]], {range}]"
+    ));
+    let tube = svg(&format!(
+      "Graphics3D[Tube[BSplineCurve[{pts}], 0.02], {range}]"
+    ));
+    assert_ne!(arrow, tube);
+    // A radius written in the curve (`BSplineCurve[pts, r]`) is the
+    // tube's radius, as for a plain `Tube`.
+    assert_eq!(
+      arrow,
+      svg(&format!(
+        "Graphics3D[Arrow[Tube[BSplineCurve[{pts}, 0.02]]], {range}]"
+      ))
+    );
+  }
+
+  /// `Text[expr, {p1, p2, …}]` with a list of points as its position
+  /// labels the first point. Regression: the label was dropped.
+  #[test]
+  fn text_at_a_point_list_is_anchored_at_the_first_point() {
+    let range = "PlotRange -> {{-2, 2}, {-2, 2}, {-2, 2}}";
+    let at_list = svg(&format!(
+      "Graphics3D[{{Sphere[], Text[\"F\", {{{{1, 0, 1}}, {{2, 1, 0}}}}, \
+       {{0, -2}}]}}, {range}]"
+    ));
+    let at_point = svg(&format!(
+      "Graphics3D[{{Sphere[], Text[\"F\", {{1, 0, 1}}, {{0, -2}}]}}, \
+       {range}]"
+    ));
+    assert!(at_list.contains(">F<"), "{at_list}");
+    assert_eq!(at_list, at_point);
+  }
+
   /// `Style[Text[…], Italic]` (the style outside the `Text`) slants the
   /// label, as `Style[…, Bold]` makes it bold.
   #[test]
@@ -1475,6 +1517,63 @@ mod framing {
     let hi = ys.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     // The unit-high slab fills nearly the whole height, not a quarter.
     assert!(hi - lo > 300.0, "{lo}..{hi}\n{s}");
+  }
+
+  /// Regression: `ImageSize -> {w, h}` with an explicit `AspectRatio` of a
+  /// different shape grew the picture to `w × (w r)`. The picture keeps the
+  /// requested size and the scene, at ratio `r`, is centered inside it.
+  #[test]
+  fn explicit_image_size_letterboxes_a_different_aspect_ratio() {
+    let wide = svg(
+      "Graphics3D[Sphere[], ImageSize -> {500, 300}, AspectRatio -> 1, \
+       Background -> Black]",
+    );
+    assert_eq!(size(&wide), (500.0, 300.0));
+    // The whole frame takes the scene's background.
+    assert!(
+      wide.contains("<rect width=\"500\" height=\"300\" fill=\"rgb(0,0,0)\"/>"),
+      "{wide}"
+    );
+    // The square scene sits in the middle, as tall as the picture.
+    assert!(
+      wide.contains("<svg x=\"100\" y=\"0\" width=\"300\" height=\"300\""),
+      "{wide}"
+    );
+
+    let tall =
+      svg("Graphics3D[Sphere[], ImageSize -> {200, 400}, AspectRatio -> 1/2]");
+    assert_eq!(size(&tall), (200.0, 400.0));
+    assert!(
+      tall.contains("<svg x=\"0\" y=\"150\" width=\"200\" height=\"100\""),
+      "{tall}"
+    );
+
+    // `Show` adds the size to a scene that carries its own `AspectRatio`.
+    let shown = svg(
+      "Show[Graphics3D[Sphere[], AspectRatio -> 1], ImageSize -> {500, 300}]",
+    );
+    assert_eq!(size(&shown), (500.0, 300.0));
+
+    // A matching shape is drawn directly, without a frame.
+    let matching =
+      svg("Graphics3D[Sphere[], ImageSize -> {300, 300}, AspectRatio -> 1]");
+    assert_eq!(size(&matching), (300.0, 300.0));
+    assert_eq!(matching.matches("<svg").count(), 1, "{matching}");
+  }
+
+  /// Regression: the letterboxed picture keeps the `ImageSize` it was
+  /// given in its symbolic form.
+  #[test]
+  fn letterboxed_graphics3d_keeps_its_image_size_option() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "Options[Graphics3D[Sphere[], ImageSize -> {500, 300}, \
+         AspectRatio -> 1], ImageSize]"
+      )
+      .unwrap(),
+      "{ImageSize -> {500, 300}}"
+    );
   }
 
   /// The y range of the drawn `<polygon>` vertices in an SVG.
@@ -4458,6 +4557,58 @@ mod box_and_label_options {
     assert!(s.contains("stroke=\"rgb(255,0,0)\" stroke-width=\"2"));
     let s = svg("Graphics3D[Cuboid[], BoxStyle -> Blue]");
     assert!(s.contains("stroke=\"rgb(0,0,255)\""));
+  }
+
+  /// The box `<line>`s an SVG draws in `stroke`: whether there are any,
+  /// and whether every one of them carries `opacity`.
+  fn lines_with_opacity(s: &str, stroke: &str, opacity: &str) -> bool {
+    let lines: Vec<&str> = s
+      .split("<line ")
+      .skip(1)
+      .filter_map(|l| l.split('>').next())
+      .filter(|l| l.contains(&format!("stroke=\"{stroke}\"")))
+      .collect();
+    !lines.is_empty()
+      && lines
+        .iter()
+        .all(|l| l.contains(&format!("opacity=\"{opacity}\"")))
+  }
+
+  #[test]
+  fn translucent_box_style_fades_the_box_edges() {
+    for expr in [
+      format!("{SURFACE}, BoxStyle -> RGBColor[0, 0, 1, 0.3]]"),
+      format!("{SURFACE}, BoxStyle -> Directive[Blue, Opacity[0.3]]]"),
+      "Graphics3D[Cuboid[], BoxStyle -> RGBColor[0, 0, 1, 0.3]]".to_string(),
+      "Graphics3D[Cuboid[], BoxStyle -> {Blue, Opacity[0.3]}]".to_string(),
+    ] {
+      assert!(
+        lines_with_opacity(&svg(&expr), "rgb(0,0,255)", "0.3"),
+        "box edges not translucent for {expr}"
+      );
+    }
+  }
+
+  #[test]
+  fn translucent_axes_style_fades_the_axis_lines_and_ticks() {
+    for expr in [
+      format!("{SURFACE}, AxesStyle -> RGBColor[1, 0, 0, 0.2]]"),
+      "Graphics3D[Cuboid[], Axes -> True, AxesStyle -> RGBColor[1, 0, 0, 0.2]]"
+        .to_string(),
+      "Graphics3D[Cuboid[], Axes -> True, AxesStyle -> Directive[Red, \
+       Opacity[0.2]]]"
+        .to_string(),
+    ] {
+      // The alpha is applied once, not squared.
+      assert!(
+        lines_with_opacity(&svg(&expr), "rgb(255,0,0)", "0.2"),
+        "axes not translucent for {expr}"
+      );
+    }
+    // An opaque axis color adds no opacity.
+    let s = svg("Graphics3D[Cuboid[], Axes -> True, AxesStyle -> Red]");
+    assert!(s.contains("stroke=\"rgb(255,0,0)\""));
+    assert!(!s.contains("opacity=\""));
   }
 
   #[test]

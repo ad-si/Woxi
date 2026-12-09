@@ -1004,6 +1004,159 @@ fn country_shape(geo_name: &str, property: &str) -> Expr {
   }
 }
 
+/// What `CountryData[country, property, "Description"]` answers:
+/// wolframscript's own name for the property, independent of the country.
+/// Sorted by property, for the binary search in `property_description`.
+static PROPERTY_DESCRIPTIONS: &[(&str, &str)] = &[
+  ("AMRadioStations", "AM radio stations"),
+  ("AdultPopulation", "adult population"),
+  ("AgriculturalValueAdded", "agricultural value added"),
+  ("Airports", "airports"),
+  ("AnnualBirths", "annual births"),
+  ("AnnualDeaths", "annual deaths"),
+  ("AnnualHIVAIDSDeaths", "annual HIVAIDS deaths"),
+  ("ArableLandArea", "arable land area"),
+  ("ArableLandFraction", "arable land fraction"),
+  ("Area", "area"),
+  ("BirthRateFraction", "birth rate fraction"),
+  ("BoundaryLength", "boundary length"),
+  ("CallingCode", "calling code"),
+  ("CellularPhones", "cellular phones"),
+  ("ChildPopulation", "child population"),
+  ("CoastlineLength", "coastline length"),
+  ("ConstructionValueAdded", "construction value added"),
+  ("CropsLandArea", "crops land area"),
+  ("CropsLandFraction", "crops land fraction"),
+  ("CurrentAccountBalance", "current account balance"),
+  ("DeathRateFraction", "death rate fraction"),
+  ("EconomicAid", "economic aid"),
+  ("ElderlyPopulation", "elderly population"),
+  ("ElectricityConsumption", "electricity consumption"),
+  ("ElectricityExports", "electricity exports"),
+  ("ElectricityImports", "electricity imports"),
+  ("ElectricityProduction", "electricity production"),
+  ("ExchangeRate", "exchange rate"),
+  ("ExportValue", "export value"),
+  ("ExternalDebt", "external debt"),
+  ("FMRadioStations", "FM radio stations"),
+  ("FemaleAdultPopulation", "female adult population"),
+  ("FemaleChildPopulation", "female child population"),
+  ("FemaleElderlyPopulation", "female elderly population"),
+  (
+    "FemaleInfantMortalityFraction",
+    "female infant mortality fraction",
+  ),
+  ("FemaleLifeExpectancy", "female life expectancy"),
+  ("FemaleLiteracyFraction", "female literacy fraction"),
+  ("FemaleMedianAge", "female median age"),
+  ("FemalePopulation", "female population"),
+  ("FixedInvestment", "fixed investment"),
+  ("ForeignExchangeReserves", "foreign exchange reserves"),
+  ("GDP", "GDP"),
+  ("GDPAtParity", "GDP at parity"),
+  ("GDPPerCapita", "GDP per capita"),
+  ("GDPRealGrowth", "GDP real growth"),
+  ("GiniIndex", "gini index"),
+  ("GovernmentConsumption", "government consumption"),
+  ("GovernmentDebt", "government debt"),
+  ("GovernmentExpenditures", "government expenditures"),
+  ("GovernmentReceipts", "government receipts"),
+  ("GovernmentSurplus", "government surplus"),
+  ("GrossInvestment", "gross investment"),
+  ("HIVAIDSDeathRateFraction", "HIVAIDS death rate fraction"),
+  ("HIVAIDSFraction", "HIVAIDS fraction"),
+  ("HIVAIDSPopulation", "HIVAIDSPopulation"),
+  ("HighestElevation", "highest elevation"),
+  ("HouseholdConsumption", "household consumption"),
+  ("ImportValue", "import value"),
+  ("IndependenceYear", "independence year"),
+  ("IndustrialProductionGrowth", "industrial production growth"),
+  ("IndustrialValueAdded", "industrial value added"),
+  ("InfantMortalityFraction", "infant mortality fraction"),
+  ("InflationRate", "inflation rate"),
+  ("InternetHosts", "internet hosts"),
+  ("InternetUsers", "internet users"),
+  ("InventoryChange", "inventory change"),
+  ("IrrigatedLandArea", "irrigated land area"),
+  ("IrrigatedLandFraction", "irrigated land fraction"),
+  ("LaborForce", "labor force"),
+  ("LandArea", "land area"),
+  ("LifeExpectancy", "life expectancy"),
+  ("LiteracyFraction", "literacy fraction"),
+  ("LowestElevation", "lowest elevation"),
+  ("MaleAdultPopulation", "male adult population"),
+  ("MaleChildPopulation", "male child population"),
+  ("MaleElderlyPopulation", "male elderly population"),
+  (
+    "MaleInfantMortalityFraction",
+    "male infant mortality fraction",
+  ),
+  ("MaleLifeExpectancy", "male life expectancy"),
+  ("MaleLiteracyFraction", "male literacy fraction"),
+  ("MaleMedianAge", "male median age"),
+  ("MalePopulation", "male population"),
+  ("ManufacturingValueAdded", "manufacturing value added"),
+  ("MedianAge", "median age"),
+  ("MerchantShips", "merchant ships"),
+  ("MerchantShipsDeadWeight", "merchant ships dead weight"),
+  ("MerchantShipsGross", "merchant ships gross"),
+  ("MigrationRateFraction", "migration rate fraction"),
+  ("MilitaryAgeFemales", "military age females"),
+  ("MilitaryAgeMales", "military age males"),
+  ("MilitaryAgePopulation", "military age population"),
+  ("MilitaryAgeRate", "military age rate"),
+  (
+    "MilitaryExpenditureFraction",
+    "military expenditure fraction",
+  ),
+  ("MilitaryExpenditures", "military expenditures"),
+  ("MilitaryFitFemales", "military fit females"),
+  ("MilitaryFitMales", "military fit males"),
+  ("MilitaryFitPopulation", "military fit population"),
+  ("MiscellaneousValueAdded", "miscellaneous value added"),
+  ("NationalIncome", "national income"),
+  ("NaturalGasConsumption", "natural gas consumption"),
+  ("NaturalGasExports", "natural gas exports"),
+  ("NaturalGasImports", "natural gas imports"),
+  ("NaturalGasProduction", "natural gas production"),
+  ("NaturalGasReserves", "natural gas reserves"),
+  ("OilConsumption", "oil consumption"),
+  ("OilExports", "oil exports"),
+  ("OilImports", "oil imports"),
+  ("OilProduction", "oil production"),
+  ("OilReserves", "oil reserves"),
+  ("PavedAirports", "paved airports"),
+  ("PavedRoadLength", "paved road length"),
+  ("PhoneLines", "phone lines"),
+  ("Population", "population"),
+  ("PopulationGrowth", "population growth"),
+  ("PovertyFraction", "poverty fraction"),
+  ("RadioStations", "radio stations"),
+  ("RailwayLength", "railway length"),
+  ("RoadLength", "road length"),
+  ("ShortWaveRadioStations", "short wave radio stations"),
+  ("TelevisionStations", "television stations"),
+  ("TotalConsumption", "total consumption"),
+  ("TotalFertilityRate", "total fertility rate"),
+  ("TradeValueAdded", "trade value added"),
+  ("TransportationValueAdded", "transportation value added"),
+  ("UNNumber", "UN number"),
+  ("UnemploymentFraction", "unemployment fraction"),
+  ("UnpavedAirports", "unpaved airports"),
+  ("UnpavedRoadLength", "unpaved road length"),
+  ("WaterArea", "water area"),
+  ("WaterwayLength", "waterway length"),
+];
+
+/// `CountryData[_, property, "Description"]`, or `None` for a property
+/// wolframscript does not know.
+fn property_description(property: &str) -> Option<Expr> {
+  PROPERTY_DESCRIPTIONS
+    .binary_search_by(|(p, _)| (*p).cmp(property))
+    .ok()
+    .map(|i| str_expr(PROPERTY_DESCRIPTIONS[i].1))
+}
+
 /// `CountryData[name, property]` — `"Population"`, `"Name"`, `"FullName"`,
 /// `"Polygon"` and the `"<Language>Speaking"` flags. `CountryData[class]`
 /// (`"EU"`, `"Europe"`) lists the member countries.
@@ -1165,6 +1318,20 @@ pub fn country_data_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         None => unevaluated("CountryData", args),
       })
     }
+    // `CountryData[country, property, "Description"]` — an annotation
+    // *about* the property itself, so the country is not looked at.
+    [_, Expr::String(prop), Expr::String(annotation)]
+      if annotation == "Description" =>
+    {
+      Ok(property_description(prop).unwrap_or_else(|| {
+        crate::emit_message(&format!(
+          "CountryData::notprop: {prop} is not a known property for \
+           CountryData. Use CountryData[\"Properties\"] for a list of \
+           properties."
+        ));
+        unevaluated("CountryData", args)
+      }))
+    }
     _ => Ok(unevaluated("CountryData", args)),
   }
 }
@@ -1278,6 +1445,11 @@ pub fn apply_interpreter(
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn property_descriptions_are_sorted() {
+    assert!(PROPERTY_DESCRIPTIONS.windows(2).all(|w| w[0].0 < w[1].0));
+  }
 
   #[test]
   fn language_tables_use_canonical_names() {

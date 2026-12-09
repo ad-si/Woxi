@@ -3204,6 +3204,9 @@ struct BoxEdgeStyle {
   color: String,
   width: f64,
   dashing: Option<Vec<f64>>,
+  /// The alpha of a translucent color (`RGBColor[0, 0, 0, .2]`) or an
+  /// `Opacity[a]` in the spec; 1 for an opaque box.
+  opacity: f64,
 }
 
 /// `BoxStyle -> spec` (a color, `Dashed`, `Thickness[…]`, or a list /
@@ -3234,6 +3237,7 @@ fn box_edge_style(opts: &[Expr], default_color: &str) -> BoxEdgeStyle {
     ),
     width: style.thickness.unwrap_or(0.5),
     dashing: style.dashing,
+    opacity: style.opacity.clamp(0.0, 1.0),
   }
 }
 
@@ -6046,9 +6050,14 @@ fn generate_svg(
                       (x0, y0): (f64, f64),
                       (x1, y1): (f64, f64)| {
     format!(
-      "<line x1=\"{x0:.1}\" y1=\"{y0:.1}\" x2=\"{x1:.1}\" y2=\"{y1:.1}\" stroke=\"{}\" stroke-width=\"{}\"{}/>\n",
+      "<line x1=\"{x0:.1}\" y1=\"{y0:.1}\" x2=\"{x1:.1}\" y2=\"{y1:.1}\" stroke=\"{}\" stroke-width=\"{}\"{}{}/>\n",
       edge_style.color,
       edge_style.width,
+      if edge_style.opacity < 1.0 {
+        format!(" opacity=\"{}\"", edge_style.opacity)
+      } else {
+        String::new()
+      },
       dash3d_attr(
         edge_style.dashing.as_ref(),
         f64::from(svg_width),
@@ -7092,6 +7101,17 @@ fn draw_axes_on_box_with_ticks(
     let axis_color = look.axis_colors[ai].as_deref().unwrap_or(&axis_color);
     let font_size = look.axis_sizes[ai].map_or(font_size, |s| s.round() as i32);
     let tick_color = look.tick_colors[ai].as_deref().unwrap_or(axis_color);
+    // A translucent `AxesStyle` color fades the axis line and, unless
+    // `TicksStyle` recolors them, its tick marks.
+    let axis_opacity = match look.axis_opacities[ai] {
+      a if a < 1.0 => format!(" opacity=\"{a}\""),
+      _ => String::new(),
+    };
+    let tick_opacity = if look.tick_colors[ai].is_some() {
+      ""
+    } else {
+      axis_opacity.as_str()
+    };
     let tick_font_size = look.tick_sizes[ai]
       .or(look.axis_sizes[ai])
       .map_or(tick_font_size, |s| s.round() as i32);
@@ -7103,7 +7123,7 @@ fn draw_axes_on_box_with_ticks(
 
     // Axis line
     svg.push_str(&format!(
-            "<line x1=\"{sx0:.1}\" y1=\"{sy0:.1}\" x2=\"{sx1:.1}\" y2=\"{sy1:.1}\" stroke=\"{axis_color}\" stroke-width=\"1\"/>\n"
+            "<line x1=\"{sx0:.1}\" y1=\"{sy0:.1}\" x2=\"{sx1:.1}\" y2=\"{sy1:.1}\" stroke=\"{axis_color}\" stroke-width=\"1\"{axis_opacity}/>\n"
         ));
     extent.add(sx0, sy0);
     extent.add(sx1, sy1);
@@ -7266,7 +7286,7 @@ fn draw_axes_on_box_with_ticks(
             let (x, y) = project(p, camera);
             let (x, y) = to_svg(x, y);
             let (ex, ey) = tick_end(x, y, MINOR_TICK_PX);
-            svg.push_str(&format!("<line x1=\"{x:.1}\" y1=\"{y:.1}\" x2=\"{ex:.1}\" y2=\"{ey:.1}\" stroke=\"{tick_color}\" stroke-width=\"0.5\"/>\n"));
+            svg.push_str(&format!("<line x1=\"{x:.1}\" y1=\"{y:.1}\" x2=\"{ex:.1}\" y2=\"{ey:.1}\" stroke=\"{tick_color}\" stroke-width=\"0.5\"{tick_opacity}/>\n"));
           }
         }
       }
@@ -7304,7 +7324,7 @@ fn draw_axes_on_box_with_ticks(
 
         let (ex, ey) = tick_end(tx, ty, MAJOR_TICK_PX);
         svg.push_str(&format!(
-                    "<line x1=\"{tx:.1}\" y1=\"{ty:.1}\" x2=\"{ex:.1}\" y2=\"{ey:.1}\" stroke=\"{tick_color}\" stroke-width=\"0.5\"/>\n"
+                    "<line x1=\"{tx:.1}\" y1=\"{ty:.1}\" x2=\"{ex:.1}\" y2=\"{ey:.1}\" stroke=\"{tick_color}\" stroke-width=\"0.5\"{tick_opacity}/>\n"
                 ));
 
         // A label pushed sideways is aligned on its near end, so it grows
@@ -7392,6 +7412,9 @@ pub(crate) struct AxesLook {
   /// The color `AxesStyle` gives each axis: its line and label, and its
   /// tick marks and tick labels unless `TicksStyle` recolors them.
   pub axis_colors: [Option<String>; 3],
+  /// The opacity `AxesStyle` gives each axis's line and tick marks: an
+  /// `Opacity[a]`, or the alpha of its color (`RGBColor[0, 0, 0, .2]`).
+  pub axis_opacities: [f64; 3],
   /// The font size `AxesStyle` gives each axis's label and tick labels
   /// (over any `LabelStyle` size).
   pub axis_sizes: [Option<f64>; 3],
@@ -7412,6 +7435,7 @@ impl Default for AxesLook {
       tick_sizes: [None, None, None],
       label_size: None,
       axis_colors: [None, None, None],
+      axis_opacities: [1.0; 3],
       axis_sizes: [None, None, None],
       label_faces: [(false, false); 3],
       tick_faces: [(false, false); 3],
@@ -7432,6 +7456,15 @@ impl AxesLook {
         .and_then(|style| style.color)
         .map(super::graphics::Color::to_svg_rgb)
     };
+    let opacity = |e: &Expr| {
+      crate::functions::plot::parse_style_directives_with(e, true)
+        .map_or(1.0, |style| {
+          style
+            .opacity
+            .unwrap_or_else(|| style.color.map_or(1.0, |c| c.a))
+        })
+        .clamp(0.0, 1.0)
+    };
     let size = |e: &Expr| {
       crate::functions::plot::LabelStyleSpec::parse(e)
         .and_then(|spec| spec.font_size)
@@ -7441,6 +7474,7 @@ impl AxesLook {
       tick_sizes,
       label_size: label_font_size(opts),
       axis_colors: axes.each_ref().map(|s| s.as_ref().and_then(color)),
+      axis_opacities: axes.each_ref().map(|s| s.as_ref().map_or(1.0, opacity)),
       axis_sizes: axes.each_ref().map(|s| s.as_ref().and_then(size)),
       label_faces,
       tick_faces,
@@ -14038,6 +14072,45 @@ fn collect_3d_primitives_styled(
           let Expr::FunctionCall { args: ta, .. } = &args[0] else {
             unreachable!()
           };
+          let mut ta = ta.to_vec();
+          // `Arrow[Tube[BSplineCurve[pts, …], r]]` runs along the sampled
+          // spline, so its head points along the curve's end. A radius the
+          // curve carries itself (`BSplineCurve[pts, r]`) moves to the tube;
+          // one radius per control point is left to the plain `Tube`.
+          let is_option = |a: &Expr| {
+            matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+          };
+          let spline_radius = match &ta[0] {
+            Expr::FunctionCall {
+              name: n,
+              args: inner,
+            } if n == "BSplineCurve" && !inner.is_empty() => {
+              Some(inner.get(1).filter(|a| !is_option(a)).cloned())
+            }
+            _ => None,
+          };
+          let spline_pts = match (&ta[0], &spline_radius) {
+            (Expr::FunctionCall { args: inner, .. }, Some(radius))
+              if !matches!(radius, Some(Expr::List(_))) =>
+            {
+              bspline_curve_points(inner)
+            }
+            _ => None,
+          };
+          if let Some(pts) = spline_pts {
+            ta[0] = Expr::List(
+              pts
+                .iter()
+                .map(|p| point3d_expr([p.x, p.y, p.z]))
+                .collect::<Vec<_>>()
+                .into(),
+            );
+            if let Some(Some(radius)) = spline_radius
+              && ta.get(1).is_none_or(is_option)
+            {
+              ta.insert(1, radius);
+            }
+          }
           let curve = match &ta[0] {
             Expr::FunctionCall {
               name: n,
@@ -14113,7 +14186,7 @@ fn collect_3d_primitives_styled(
             });
           match head {
             Some((shaft, base, tip, len)) => {
-              let mut tube_args = ta.to_vec();
+              let mut tube_args = ta.clone();
               tube_args[0] = Expr::List(
                 shaft
                   .iter()
@@ -14182,8 +14255,15 @@ fn collect_3d_primitives_styled(
             collect_3d_primitives(content, style, prims);
           }
         }
+        // A list of points as the position (`Text[expr, {p1, p2, …}]`)
+        // anchors the label at the first one, as Wolfram's snapshots of
+        // a force arrow labeled at its `{start, end}` pair show.
         "Text" if args.len() >= 2 => {
-          if let Some(pos) = parse_point3d(&args[1]) {
+          let anchor = parse_point3d(&args[1]).or_else(|| {
+            parse_point3d_list_strict(&args[1])
+              .and_then(|pts| pts.first().copied())
+          });
+          if let Some(pos) = anchor {
             let offset = args
               .get(2)
               .and_then(parse_text3d_offset)
@@ -18694,6 +18774,125 @@ pub fn render_graphics3d_call(expr: Expr) -> Result<Expr, InterpreterError> {
   }
 }
 
+/// `ImageSize -> {w, h}` together with an explicit `AspectRatio -> r` of a
+/// different shape: the picture keeps the requested `w × h`, and the scene,
+/// drawn at ratio `r` as large as fits, is centered in it with empty space
+/// on the two sides that are left over (as `Graphics` does). `args` are the
+/// deduplicated `Graphics3D` arguments; `None` when the case does not apply.
+fn letterboxed_graphics3d(
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  let option =
+    |wanted: &str| {
+      args.iter().enumerate().skip(1).find_map(|(i, arg)| match arg {
+      Expr::Rule {
+        pattern,
+        replacement,
+      }
+      | Expr::RuleDelayed {
+        pattern,
+        replacement,
+      } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == wanted) => {
+        Some((i, evaluate_expr_to_expr(replacement).ok()?))
+      }
+      _ => None,
+    })
+    };
+  let positive =
+    |e: &Expr| try_eval_to_f64(e).filter(|v| v.is_finite() && *v > 0.0);
+  let (size_index, size) = option("ImageSize")?;
+  let Expr::List(dims) = &size else {
+    return None;
+  };
+  let [w, h] = dims.as_ref() else {
+    return None;
+  };
+  let (w, h) = (positive(w)?, positive(h)?);
+  let (_, ratio) = option("AspectRatio")?;
+  let r = positive(&ratio)?;
+  let inner_w = w.min(h / r).round().max(1.0);
+  let inner_h = (inner_w * r).round().max(1.0);
+  let (outer_w, outer_h) = (w.round(), h.round());
+  // The requested shape already has the ratio (up to a rounded pixel).
+  if (outer_w - inner_w).abs() <= 1.0 && (outer_h - inner_h).abs() <= 1.0 {
+    return None;
+  }
+  let mut inner_args = args.to_vec();
+  inner_args[size_index] = Expr::Rule {
+    pattern: Box::new(Expr::Identifier("ImageSize".to_string())),
+    replacement: Box::new(Expr::List(
+      vec![
+        Expr::Integer(inner_w as i128),
+        Expr::Integer(inner_h as i128),
+      ]
+      .into(),
+    )),
+  };
+  let inner = match graphics3d_ast(&inner_args) {
+    Ok(inner) => inner,
+    Err(e) => return Some(Err(e)),
+  };
+  let Expr::Graphics { svg, structure, .. } = &inner else {
+    return Some(Ok(inner));
+  };
+  // Only a picture drawn at a fixed pixel size can be placed in the frame.
+  let Some(rest) = svg.strip_prefix("<svg width=\"") else {
+    return Some(Ok(inner));
+  };
+  // The scene's own background fills the whole frame.
+  let fill = svg.find('>').and_then(|open_end| {
+    let after = svg[open_end + 1..].trim_start();
+    let tag = &after[..after.find('>')?];
+    let tag = tag.strip_prefix("<rect ")?;
+    let start = tag.find("fill=\"")? + 6;
+    let end = tag[start..].find('"')? + start;
+    Some(tag[start..end].to_string())
+  });
+  let x = ((outer_w - inner_w) / 2.0).round();
+  let y = ((outer_h - inner_h) / 2.0).round();
+  let mut framed = format!(
+    "<svg width=\"{outer_w}\" height=\"{outer_h}\" viewBox=\"0 0 {outer_w} {outer_h}\" xmlns=\"http://www.w3.org/2000/svg\">\n"
+  );
+  if let Some(fill) = fill {
+    framed.push_str(&format!(
+      "<rect width=\"{outer_w}\" height=\"{outer_h}\" fill=\"{fill}\"/>\n"
+    ));
+  }
+  framed.push_str(&format!("<svg x=\"{x}\" y=\"{y}\" width=\"{rest}"));
+  framed.push_str("\n</svg>");
+  // The symbolic form keeps the `ImageSize` that was asked for.
+  let structure = structure.as_ref().map(|s| match s.as_ref() {
+    Expr::FunctionCall { name, args: s_args } if s_args.len() > size_index => {
+      let mut s_args = s_args.to_vec();
+      s_args[size_index] = args[size_index].clone();
+      Box::new(Expr::FunctionCall {
+        name: name.clone(),
+        args: s_args.into(),
+      })
+    }
+    other => Box::new(other.clone()),
+  });
+  // The framed picture is the output, not the scene drawn inside it.
+  crate::remove_captured_graphics(svg);
+  crate::capture_graphics(&framed);
+  let Expr::Graphics {
+    is_3d,
+    source,
+    head,
+    ..
+  } = &inner
+  else {
+    unreachable!("matched as `Graphics` above");
+  };
+  Some(Ok(Expr::Graphics {
+    svg: framed,
+    is_3d: *is_3d,
+    source: source.clone(),
+    head: head.clone(),
+    structure,
+  }))
+}
+
 pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Math inside a picture keeps its italics even when the picture is drawn
   // as part of an SVG export of a larger expression.
@@ -18704,6 +18903,9 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     );
   }
   let args = &crate::functions::graphics::graphics_option_args(args)[..];
+  if let Some(result) = letterboxed_graphics3d(args) {
+    return result;
+  }
   let content = evaluate_expr_to_expr(&args[0])?;
 
   // Parse options
@@ -18766,6 +18968,9 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Whether an explicit `ViewPoint` option was given (a camera the scene's
   // author picked, rather than the default one).
   let mut explicit_view_point = false;
+  // Whether that `ViewPoint` looks straight down a coordinate axis (two of
+  // its components are zero).
+  let mut axis_view_point = false;
   let mut orthographic = false;
   let mut show_axes = false;
   let mut axes_look = AxesLook::from_options(&args[1..]);
@@ -18869,6 +19074,7 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           view_point_at_infinity = at_infinity;
           explicit_view_point = true;
           if let Some(vp) = view_point {
+            axis_view_point = vp.iter().filter(|c| **c == 0.0).count() == 2;
             camera.azimuth = vp[1].atan2(vp[0]);
             camera.elevation = vp[2].atan2(vp[0].hypot(vp[1]));
             view_distance =
@@ -19426,7 +19632,14 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // 400 px tall, as the outline fit does (sphere framing would draw it
   // about 325 px tall).
   // An automatic range seen from afar keeps the rules above.
+  // A view straight down a coordinate axis is sphere-framed nonetheless:
+  // Wolfram's snapshot of a Demonstration's unboxed folding prism pinned to
+  // a 4 × 5 × 2 `PlotRange` at `ImageSize -> {400, 400}` inside a
+  // `Manipulate`, seen from `ViewPoint -> {0, 0, 8}` (8 box sides away),
+  // maps 1.345 box sides onto the picture's height, as the sphere framing
+  // does (1.347; the outline fit would map 1.03).
   let distant_unboxed_view = explicit_view_point
+    && !axis_view_point
     && plot_range.is_some()
     && !view_point_at_infinity
     && !show_box
@@ -20937,7 +21150,7 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           depth: depth(lerp(tm), &camera) + depth_shift,
           color: edge_style.color.clone(),
           width: edge_style.width,
-          opacity: 1.0,
+          opacity: edge_style.opacity,
           dashing: edge_style.dashing.clone(),
           dash_offset: t0 * edge_px,
           dot_radius: None,
@@ -22027,6 +22240,9 @@ fn with_prolog_epilog(
       content,
       rule("PlotRange", Expr::List(vec![unit.clone(), unit].into())),
       rule("PlotRangePadding", Expr::Identifier("None".to_string())),
+      // The unit square is stretched over the whole picture, however wide:
+      // `{1, 1}` is its upper-right corner, not that of a centered square.
+      rule("AspectRatio", Expr::Identifier("Full".to_string())),
       rule(
         "ImageSize",
         Expr::List(
@@ -29022,8 +29238,9 @@ pub fn spherical_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // clipped to it.
   let mut region_fn: Option<Expr> = None;
   // `BoundaryStyle -> style`: draw the boundary edges of the (possibly
-  // region-clipped) surface with this color.
-  let mut boundary_color: Option<(u8, u8, u8)> = None;
+  // region-clipped) surface in this style (a color, or a list or
+  // `Directive` of color, thickness, dashing, ...).
+  let mut boundary_style: Option<Expr> = None;
   let mut plot_style_expr: Option<&Expr> = None;
   // `TextureCoordinateFunction -> f`: maps a facet to the point of a
   // `Texture` image painted there.
@@ -29101,15 +29318,8 @@ pub fn spherical_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           );
         }
         Expr::Identifier(name) if name == "BoundaryStyle" => {
-          if !matches!(replacement.as_ref(), Expr::Identifier(n) if n == "None")
-            && let Some(color) = parse_background_color(replacement)
-          {
-            boundary_color = Some((
-              (color.r.clamp(0.0, 1.0) * 255.0).round() as u8,
-              (color.g.clamp(0.0, 1.0) * 255.0).round() as u8,
-              (color.b.clamp(0.0, 1.0) * 255.0).round() as u8,
-            ));
-          }
+          boundary_style =
+            parse_surface_boundary_style(replacement).map(|(expr, _)| expr);
         }
         _ => {}
       }
@@ -29615,23 +29825,40 @@ pub fn spherical_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
 
       // Boundary edges (used by BoundaryStyle): edges belonging to exactly
-      // one triangle of the mesh.
-      let mut edge_count: std::collections::HashMap<(usize, usize), usize> =
-        std::collections::HashMap::new();
-      for tri in &tri_indices {
+      // one triangle of the (theta, phi) parameter domain. They are counted
+      // by their parameters, not by their welded 3D points, so the seam
+      // where phi = 0 meets phi = 2 Pi on a closed sphere is outlined, as
+      // in Wolfram. Edges collapsed to a pole draw nothing.
+      type ParamKey = (i64, i64);
+      let param_key = |(theta, phi): (f64, f64)| -> ParamKey {
+        ((theta * 1e9).round() as i64, (phi * 1e9).round() as i64)
+      };
+      let mut edge_count: std::collections::HashMap<
+        (ParamKey, ParamKey),
+        (usize, (usize, usize)),
+      > = std::collections::HashMap::new();
+      for (tri_idx, tri) in tri_indices.iter().enumerate() {
+        let vparams = surface_tri_vparams[surface_idx][tri_idx];
         for k in 0..3 {
-          let (a, b) = (tri[k], tri[(k + 1) % 3]);
-          if a != b {
-            *edge_count.entry((a.min(b), a.max(b))).or_insert(0) += 1;
+          let (ka, kb) =
+            (param_key(vparams[k]), param_key(vparams[(k + 1) % 3]));
+          if ka == kb {
+            continue;
           }
+          let (a, b) = (tri[k], tri[(k + 1) % 3]);
+          edge_count
+            .entry((ka.min(kb), ka.max(kb)))
+            .or_insert((0, (a.min(b), a.max(b))))
+            .0 += 1;
         }
       }
       let mut boundary_edges: Vec<(usize, usize)> = edge_count
-        .iter()
-        .filter(|&(_, &count)| count == 1)
-        .map(|(&edge, _)| edge)
+        .values()
+        .filter(|&&(count, (a, b))| count == 1 && a != b)
+        .map(|&(_, edge)| edge)
         .collect();
       boundary_edges.sort_unstable();
+      boundary_edges.dedup();
 
       let point_exprs: Vec<Expr> = points
         .iter()
@@ -29722,7 +29949,7 @@ pub fn spherical_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if !matches!(mesh_mode, MeshMode::All) {
         gc_content.insert(0, call0("EdgeForm"));
       }
-      if let Some((r, g, b)) = boundary_color
+      if let Some(style_expr) = &boundary_style
         && !boundary_edges.is_empty()
       {
         let line_expr = call1(
@@ -29743,16 +29970,8 @@ pub fn spherical_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
               .into(),
           ),
         );
-        let color_expr = call(
-          "RGBColor",
-          vec![
-            Expr::Real(r as f64 / 255.0),
-            Expr::Real(g as f64 / 255.0),
-            Expr::Real(b as f64 / 255.0),
-          ],
-        );
         gc_content.push(Expr::List(
-          vec![boundary_thickness_expr(), color_expr, line_expr].into(),
+          vec![boundary_thickness_expr(), style_expr.clone(), line_expr].into(),
         ));
       }
       // The mesh: thin dark gray lines (the edges drawn alike).
@@ -32140,6 +32359,13 @@ fn parse_surface_boundary_style(
         ..StyleState3D::default()
       };
       apply_3d_directive(&other, &mut style);
+      // A list of directives (`{Blue, Thin}`) is one `Directive`: drawn as
+      // a list ahead of the outline it would scope its directives to
+      // itself, leaving the outline in the default style.
+      let other = match other {
+        Expr::List(ref items) => call("Directive", items.to_vec()),
+        other => other,
+      };
       // A style naming no color (`AbsoluteThickness[3]`) draws the outline
       // black, in the extracted complex too — otherwise it would take on
       // the surface's color there.

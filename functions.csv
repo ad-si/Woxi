@@ -228,7 +228,7 @@ NDSolve,"Solves ordinary differential equations numerically (including vector-va
 Integers,"Domain symbol representing the set of integers",✅,pure,4.0,158
 Large,"Named size symbol used as option value for ImageSize and Style",✅,pure,6.0,159
 Limit,"Computes the limit of an expression",✅,pure,1.0,160
-CountryData,"Returns properties (Population/GDP/Area/FullName/Continent/BorderingCountries/Polygon/yearly series as TimeSeries, plus demographic, health, social and economic indicators like BirthRateFraction/LifeExpectancy/PovertyFraction) of countries or the members of a class (continents or EU) from bundled World Bank and Natural Earth data",✅,pure,6.0,161
+CountryData,"Returns properties (Population/GDP/Area/FullName/Continent/BorderingCountries/Polygon/yearly series as TimeSeries, plus demographic, health, social and economic indicators like BirthRateFraction/LifeExpectancy/PovertyFraction) of countries or the members of a class (continents or EU) from bundled World Bank and Natural Earth data; CountryData[c, prop, ""Description""] names a property",✅,pure,6.0,161
 AstronomicalData,"Classic (pre-Entity) solar-system data: an index 1-9 names a major body Mercury..Pluto; the ""Position"" property (with an optional date) gives its heliocentric position from two-body Keplerian elements",✅,pure,6.0,161
 Sequence,"Represents a sequence of arguments that are automatically spliced into any function",✅,pure,3.0,162
 Optional,"Represents a pattern with an optional default value — present arguments fill the slots from the left",✅,pure,1.0,164
@@ -840,7 +840,7 @@ PopupMenu,"Interactive popup menu control",✅,none,6.0,792
 CharacteristicPolynomial,"Compute the characteristic polynomial of a matrix",✅,pure,5.0,793
 MatrixMinimalPolynomial,"Monic polynomial of least degree that annihilates a matrix",✅,pure,14.3,
 NMaximize,"Numerical global maximization with constraints using sampling and gradient refinement",✅,pure,5.0,794
-IsotopeData,"The NUBASE2020 nuclide chart (3557 ground states) with NIST atomic masses and abundances: IsotopeData[] IsotopeData[element] and IsotopeData[isotope property] (MassNumber/AtomicNumber/NeutronNumber/AtomicMass/IsotopeAbundance/BindingEnergy/HalfLife/Lifetime/DecayModes/BranchingRatios/DaughterNuclides/Stable/Symbol/StandardName)",✅,pure,6.0,795
+IsotopeData,"The NUBASE2020 nuclide chart (3557 ground states) with NIST atomic masses and abundances: IsotopeData[] IsotopeData[element] and IsotopeData[isotope property] (MassNumber/AtomicNumber/NeutronNumber/AtomicMass/IsotopeAbundance/BindingEnergy/HalfLife/Lifetime/DecayModes/DecayModeSymbols/DecayEnergies/BranchingRatios/DaughterNuclides/Stable/Symbol/FullSymbol/StandardName)",✅,pure,6.0,795
 CharacterRange,"Returns a list of characters in a range given by single-character strings or by integer character codes (both endpoints must be the same kind)",✅,pure,3.0,796
 TensorProduct,"Tensor product of arrays and symbolic factors",✅,pure,9.0,797
 Sinc,"Sinc function (Sin[x]/x with Sinc[0]=1)",✅,pure,6.0,798
@@ -1438,7 +1438,7 @@ ListLogLinearPlot,"Plots data with logarithmic x-axis",✅,pure,6.0,1399
 ParametricRegion,"Represent a parametric region",✅,pure,10.0,1400
 DialogReturn,"Return from a dialog",🚫,io,6.0,1401
 Skewness,"Computes the skewness of a list or distribution",✅,pure,6.0,1402
-Speak,"Text-to-speech output",🚫,io,7.0,1405
+Speak,"Speaks a spoken rendering of an expression (silent in Woxi; returns Null)",✅,io,7.0,1405
 StreamColorFunction,"Color function for stream plots",✅,none,7.0,1405
 TreePlot,"Draws a tree in layers by distance from its roots",✅,pure,6.0,1405
 Audio,"Audio object from sample data or files (symbolic in the CLI; visual hosts render a graphical audio player)",✅,unevaluated,11.0,1406
@@ -3600,7 +3600,7 @@ AudioNormalize,"Scales audio so its loudest sample sits at full scale — the sc
 CombinerFunction,"",,,10.0,3656
 CompatibleUnitQ,"Tests if two quantities have compatible units",✅,pure,9.0,3656
 GaussianOrthogonalMatrixDistribution,"represents the Gaussian orthogonal ensemble of random real symmetric matrices (sampled by RandomVariate)",✅,none,10.3,3656
-GeoScaleBar,"",🚫,,10.0,3656
+GeoScaleBar,"GeoGraphics option drawing metric and/or imperial scale bars in the lower-left corner of the map",✅,pure,10.0,3656
 HTTPResponse,"Symbolic HTTP response object produced by URLRead; stays unevaluated",✅,unevaluated,10.0,3656
 HilbertFilter,"",,,9.0,3656
 HoytDistribution,"Hoyt fading amplitude distribution",✅,pure,8.0,3656
