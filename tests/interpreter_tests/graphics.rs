@@ -86270,6 +86270,36 @@ mod overscript_bar_accent {
     );
   }
 
+  /// A barred letter in a string of a `Row` label that also holds a
+  /// subscript and a number (`ρ_c / ρ̄ = 3.29`) is typeset with the bar
+  /// drawn as a rule, as for the string standing alone. Regression: the
+  /// `Row` was folded into one line of text with the bar as a combining
+  /// macron after the subscript's `<tspan>`, which resvg (the Studio's
+  /// rasterizer) mis-shapes, dropping the `ρ` and the ` = ` after it.
+  #[test]
+  fn bar_overscript_string_in_a_row_with_a_subscript_draws_a_rule() {
+    for content in [
+      r#"Row[{Subscript["ρ", Style["c", Italic]], "/ \!\(\*OverscriptBox[\(ρ\), \(_\)]\) = ", 3.28987}]"#,
+      r#"Row[{Subscript[x, 1], "\!\(\*OverscriptBox[\(y\), \(_\)]\)", " = ", 2.5}]"#,
+    ] {
+      clear_state();
+      let svg = export_svg(&format!("Graphics[Text[{content}, {{0, 0}}]]"));
+      assert!(
+        svg.contains("<path d=\"M 0.00 "),
+        "the bar must be drawn as a rule: {svg}"
+      );
+      assert!(
+        !svg.contains('\u{0304}') && !svg.contains('\u{0305}'),
+        "no combining bar after a styled run: {svg}"
+      );
+      assert!(
+        svg.contains(">ρ</text>") || svg.contains(">y</text>"),
+        "the barred base is drawn: {svg}"
+      );
+      assert!(svg.contains(" = "), "the text after the bar is kept: {svg}");
+    }
+  }
+
   /// A tilde (or hat, dot, …) overscript in a label string is drawn as
   /// the combining mark on its base, `ψ̃`, not as a raised `~` beside it.
   #[test]
