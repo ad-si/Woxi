@@ -6536,6 +6536,26 @@ pub(crate) fn column_svg_with_rendered_items(
       .iter()
       .map(|item| {
         let rendered = render_inline_display_wrapper(item);
+        // The column still places an `Item[…, opts]` by its own
+        // `Alignment`, so the options stay on the drawn item.
+        let rendered = match item {
+          syntax::Expr::FunctionCall { name, args }
+            if name == "Item"
+              && args.len() > 1
+              && !matches!(
+                &rendered,
+                syntax::Expr::FunctionCall { name, .. } if name == "Item"
+              ) =>
+          {
+            let mut kept = vec![rendered];
+            kept.extend(args[1..].iter().cloned());
+            syntax::Expr::FunctionCall {
+              name: "Item".to_string(),
+              args: kept.into(),
+            }
+          }
+          _ => rendered,
+        };
         match (item, &rendered) {
           (
             syntax::Expr::Graphics { svg: before, .. },
