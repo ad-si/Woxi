@@ -8365,8 +8365,7 @@ the β-delayed multi-step modes have no single Q-value and give
 `Missing["NotAvailable"]`; WL's curated values may list some of them.
 `"DecayModeSymbols"` spells NUBASE's decay codes with Greek letters (`α`,
 `β-`, `β+`, `2β-`, `β-n`, …) and keeps a cluster as NUBASE writes it
-(`14C`), which may differ from WL's symbols in typography. `"FullSymbol"` is
-`Row[{Subsuperscript["", Z, A], symbol}]`.
+(`14C`), which may differ from WL's symbols in typography.
 
 `IsotopeData["Properties"]` lists the `EntityProperty["Isotope", …]` objects
 Woxi answers — eighteen, against the roughly sixty of Wolfram's curated

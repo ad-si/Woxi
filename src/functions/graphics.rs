@@ -39296,7 +39296,14 @@ pub(crate) fn peel_invisible(expr: &Expr) -> Option<&Expr> {
 pub(crate) struct CellTextStyle<'a> {
   /// The styled content, with the `Style`/`Invisible` wrappers peeled off.
   pub content: &'a Expr,
+  /// The size the cell asks for. A purely relative one (`Smaller`,
+  /// `Larger`) is resolved against the 14 pt default cell size here; use
+  /// [`CellTextStyle::size_in`] to resolve it against the size actually in
+  /// force around the cell.
   pub font_size: Option<f64>,
+  /// The factor a purely relative size (`Smaller`, `Larger`, with no
+  /// absolute size beneath it) scales the surrounding size by.
+  pub relative_size: Option<f64>,
   pub font_weight: &'static str,
   pub font_style: &'static str,
   /// The font family a `FontFamily -> "…"` directive asks for.
@@ -39308,6 +39315,24 @@ pub(crate) struct CellTextStyle<'a> {
   pub decoration: TextDecoration,
   /// `Background -> color`: the panel painted behind the text.
   pub background: Option<Color>,
+}
+
+impl CellTextStyle<'_> {
+  /// The cell's font size where `base` is the size in force around it: a
+  /// relative size (`Style[x, Smaller]`) scales `base`, an absolute one
+  /// replaces it, and no size keeps it.
+  pub(crate) fn size_in(&self, base: f64) -> f64 {
+    match self.relative_size {
+      Some(factor) => base * factor,
+      None => self.font_size.unwrap_or(base),
+    }
+  }
+}
+
+/// Whether a named font size scales the size in force (`Larger`,
+/// `Smaller`) rather than setting an absolute one.
+fn is_relative_font_size_name(name: &str) -> bool {
+  matches!(name, "Larger" | "Smaller")
 }
 
 /// Extract style info from a Style[content, directives...] cell.
@@ -39330,6 +39355,7 @@ fn extract_cell_style(cell: &Expr) -> CellTextStyle<'_> {
       None => (&args[0], false),
     };
     let mut fs: Option<f64> = None;
+    let mut rel: Option<f64> = None;
     let mut fw = "normal";
     let mut fst = "normal";
     let mut ff: Option<String> = None;
@@ -39345,13 +39371,28 @@ fn extract_cell_style(cell: &Expr) -> CellTextStyle<'_> {
       match directive {
         Expr::Identifier(s) if s == "Bold" => fw = "bold",
         Expr::Identifier(s) if s == "Italic" => fst = "italic",
-        Expr::Integer(n) => fs = Some(*n as f64),
-        Expr::Real(f) => fs = Some(*f),
+        Expr::Integer(n) => {
+          fs = Some(*n as f64);
+          rel = None;
+        }
+        Expr::Real(f) => {
+          fs = Some(*f);
+          rel = None;
+        }
         // `Style[x, Small]` — a named size, relative ones scaling the
         // size already set (or the default cell size).
         Expr::Identifier(s) | Expr::Constant(s)
           if named_font_size(s, 0.0).is_some() =>
         {
+          // A relative size with no absolute one beneath it scales
+          // whatever size surrounds the cell.
+          if is_relative_font_size_name(s) {
+            if fs.is_none() || rel.is_some() {
+              rel = named_font_size(s, rel.unwrap_or(1.0));
+            }
+          } else {
+            rel = None;
+          }
           fs = named_font_size(s, fs.unwrap_or(14.0));
         }
         // `Style[x, "Label"]` — the stylesheet entry's size, color and
@@ -39359,6 +39400,7 @@ fn extract_cell_style(cell: &Expr) -> CellTextStyle<'_> {
         Expr::String(name) if named_style_appearance(name).is_some() => {
           let (size, rgb) = named_style_appearance(name).unwrap();
           fs = Some(size);
+          rel = None;
           if let Some(family) = named_style_font_family(name) {
             ff = Some(family.to_string());
           }
@@ -39382,8 +39424,14 @@ fn extract_cell_style(cell: &Expr) -> CellTextStyle<'_> {
           };
           match k.as_str() {
             "FontSize" => match replacement.as_ref() {
-              Expr::Integer(n) => fs = Some(*n as f64),
-              Expr::Real(f) => fs = Some(*f),
+              Expr::Integer(n) => {
+                fs = Some(*n as f64);
+                rel = None;
+              }
+              Expr::Real(f) => {
+                fs = Some(*f);
+                rel = None;
+              }
               _ => {}
             },
             "FontWeight" => {
@@ -39427,6 +39475,7 @@ fn extract_cell_style(cell: &Expr) -> CellTextStyle<'_> {
     let outer = CellTextStyle {
       content,
       font_size: fs,
+      relative_size: rel,
       font_weight: fw,
       font_style: fst,
       font_family: ff,
@@ -39441,9 +39490,23 @@ fn extract_cell_style(cell: &Expr) -> CellTextStyle<'_> {
       if is_style_wrapper(name) && !args.is_empty())
     {
       let inner = extract_cell_style(content);
+      // A relative inner size scales the outer one.
+      let (font_size, relative_size) =
+        match (inner.relative_size, outer.relative_size) {
+          (Some(f), Some(g)) => (inner.font_size.map(|s| s * g), Some(f * g)),
+          (Some(f), None) => match outer.font_size {
+            Some(size) => (Some(size * f), None),
+            None => (inner.font_size, Some(f)),
+          },
+          (None, _) => match inner.font_size {
+            Some(size) => (Some(size), None),
+            None => (outer.font_size, outer.relative_size),
+          },
+        };
       return CellTextStyle {
         content: inner.content,
-        font_size: inner.font_size.or(outer.font_size),
+        font_size,
+        relative_size,
         font_weight: if inner.font_weight == "normal" {
           outer.font_weight
         } else {
@@ -39466,6 +39529,7 @@ fn extract_cell_style(cell: &Expr) -> CellTextStyle<'_> {
   CellTextStyle {
     content: cell,
     font_size: None,
+    relative_size: None,
     font_weight: "normal",
     font_style: "normal",
     font_family: None,
@@ -39885,7 +39949,7 @@ fn traditional_inline_box_cell_svg(cell: &Expr) -> Option<String> {
         let style = extract_cell_style(content);
         // `Style[Invisible[…], …]`: the style peels the wrapper.
         hidden |= style.hidden;
-        size = style.font_size.unwrap_or(size);
+        size = style.size_in(size);
         // The innermost `FontFamily` wins, as it is nearest the text.
         if style.font_family.is_some() {
           family.clone_from(&style.font_family);
@@ -43551,9 +43615,7 @@ fn grid_svg_styled_internal_reporting(
   // A cell's own `Style[…, size]` sets its text larger or smaller than the
   // grid's font; its column and row grow or shrink with it.
   let cell_text_scale = |cell: &Expr| -> f64 {
-    extract_cell_style(cell)
-      .font_size
-      .map_or(1.0, |fs| fs / font_size)
+    extract_cell_style(cell).size_in(font_size) / font_size
   };
 
   // The fixed size `ItemSize` gives position `pos` (0-based) of `n`: a
@@ -43834,7 +43896,7 @@ fn grid_svg_styled_internal_reporting(
         let style = extract_cell_style(cell);
         let markup = expr_to_svg_markup(style.content);
         let markup = without_trailing_line_break(&markup);
-        let base = style.font_size.unwrap_or(font_size);
+        let base = style.size_in(font_size);
         if markup.contains('\n') {
           let lines = markup.split('\n').count() as f64;
           cell_h = cell_h.max(pad_y + lines * markup_line_height(markup, base));
@@ -44392,6 +44454,7 @@ fn grid_svg_styled_internal_reporting(
         let CellTextStyle {
           content,
           font_size: cell_fs,
+          relative_size: cell_rel,
           font_weight: cell_fw,
           font_style: cell_fst,
           font_family: cell_ff,
@@ -44408,7 +44471,11 @@ fn grid_svg_styled_internal_reporting(
         let (text_content, link_href): (&Expr, Option<&str>) =
           hyperlink_parts(content).unwrap_or((content, None));
 
-        let fs = cell_fs.or(default_style.font_size).unwrap_or(font_size);
+        let surrounding = default_style.font_size.unwrap_or(font_size);
+        let fs = match cell_rel {
+          Some(factor) => surrounding * factor,
+          None => cell_fs.unwrap_or(surrounding),
+        };
         // Cell style overrides default style; default style overrides "normal"
         let eff_fw = if cell_fw == "normal" {
           default_style.font_weight.unwrap_or("normal")
@@ -51592,7 +51659,7 @@ fn inline_box_svg_where(
       let style = extract_cell_style(expr);
       (
         style.content,
-        style.font_size.unwrap_or(default_size),
+        style.size_in(default_size),
         style.color,
         style.font_family,
       )
@@ -53198,7 +53265,7 @@ fn column_layout_svg(
   // both the cell's width and the row's height.
   fn text_style(e: &Expr, default_size: f64) -> (CellTextStyle<'_>, f64) {
     let style = extract_cell_style(e);
-    let size = style.font_size.unwrap_or(default_size);
+    let size = style.size_in(default_size);
     (style, size)
   }
 
@@ -53805,7 +53872,7 @@ fn line_spacing_pitch(item: &Expr) -> Option<f64> {
     .filter(|(c, n)| *c >= 0.0 && *n >= 0.0);
   match own {
     Some((c, n)) => {
-      let size = extract_cell_style(item).font_size.unwrap_or(14.0);
+      let size = extract_cell_style(item).size_in(14.0);
       Some(c * size + n)
     }
     None => line_spacing_pitch(&args[0]),
@@ -54571,7 +54638,7 @@ fn row_layout_svg(args: &[Expr]) -> Option<String> {
       if explicit_pitch.is_some() {
         return call1("Row", Expr::List(vec![with_text(item, " ")].into()));
       }
-      let size = extract_cell_style(item).font_size.unwrap_or(14.0);
+      let size = extract_cell_style(item).size_in(14.0);
       let h = size.ceil();
       Expr::Graphics {
         svg: format!(
@@ -55738,7 +55805,7 @@ fn framed_box_to_svg(
     // (`Framed[Style[Text[s], 24]]`), which would otherwise print as source.
     let content = unwrapped;
     let style = extract_cell_style(&content);
-    let size = style.font_size.unwrap_or(14.0);
+    let size = style.size_in(14.0);
     let boxes =
       crate::evaluator::dispatch::complex_and_special::expr_to_box_form(
         style.content,

@@ -95655,3 +95655,56 @@ fn text_offset_moves_a_stacked_fraction_by_its_compact_box() {
     assert!(x_left - x0 < 1.5 * fs, "{label}: {x_left} vs {x0}");
   }
 }
+
+/// The font size each cell of a `Grid` is drawn at, in cell order.
+fn grid_cell_font_sizes(svg: &str) -> Vec<(String, f64)> {
+  svg
+    .split("<text ")
+    .skip(1)
+    .filter_map(|t| {
+      let start = t.find("font-size=\"")? + 11;
+      let size = t[start..start + t[start..].find('"')?].parse().ok()?;
+      let body = &t[t.find('>')? + 1..t.find("</text>")?];
+      (!body.is_empty()).then(|| (body.to_string(), size))
+    })
+    .collect()
+}
+
+/// `Style[x, Smaller]` (and `Larger`) in a `Grid` cell scales the size in
+/// force around the grid — the 10 pt of a graphics `Text` label, the 14 pt
+/// of an output cell — rather than always the 14 pt cell default, and an
+/// inner relative size scales an outer absolute one.
+#[test]
+fn grid_cell_relative_font_size_scales_the_surrounding_size() {
+  clear_state();
+  let in_text = interpret(
+    "ExportString[Graphics[Text[Grid[{{Style[\"a\", Smaller], \"b\", \
+     Style[\"c\", Larger]}}], {0, 0}]], \"SVG\"]",
+  )
+  .unwrap();
+  let sizes = grid_cell_font_sizes(&in_text);
+  assert_eq!(
+    sizes
+      .iter()
+      .map(|(t, s)| (t.as_str(), (s * 100.0).round() / 100.0))
+      .collect::<Vec<_>>(),
+    vec![("a", 8.0), ("b", 10.0), ("c", 12.5)],
+    "{in_text}"
+  );
+
+  let output =
+    interpret("ExportString[Grid[{{Style[\"a\", Smaller], \"b\"}}], \"SVG\"]")
+      .unwrap();
+  let sizes = grid_cell_font_sizes(&output);
+  assert!((sizes[0].1 - 11.2).abs() < 1e-9, "{output}");
+  assert!((sizes[1].1 - 14.0).abs() < 1e-9, "{output}");
+
+  let nested = interpret(
+    "ExportString[Graphics[Text[Grid[{{Style[Style[\"a\", Smaller], 20], \
+     Style[\"c\", Smaller, Smaller]}}], {0, 0}]], \"SVG\"]",
+  )
+  .unwrap();
+  let sizes = grid_cell_font_sizes(&nested);
+  assert!((sizes[0].1 - 16.0).abs() < 1e-9, "{nested}");
+  assert!((sizes[1].1 - 6.4).abs() < 1e-9, "{nested}");
+}
