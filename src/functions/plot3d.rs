@@ -34626,8 +34626,8 @@ mod cylinder_sides_tests {
             .find(|(u, v)| (u.z - v.z).abs() < 1e-12)
             .unwrap();
           let mid = Point3D {
-            x: (around.0.x + around.1.x) / 2.0,
-            y: (around.0.y + around.1.y) / 2.0,
+            x: f64::midpoint(around.0.x, around.1.x),
+            y: f64::midpoint(around.0.y, around.1.y),
             z: around.0.z,
           };
           assert!((r(&mid) - radius).abs() < 1e-12, "midline at {}", r(&mid));
