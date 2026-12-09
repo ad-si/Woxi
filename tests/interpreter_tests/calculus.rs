@@ -32805,3 +32805,23 @@ mod series_of_square_root_arguments {
     );
   }
 }
+
+mod inverse_hyperbolic_machine_rounding {
+  use super::*;
+
+  // The machine values do not depend on the platform libm: `ArcCoth`
+  // rounds `ArcTanh[1/x]` correctly, and `ArcSech[x]` for `x > 1` is
+  // `I ArcTan[Sqrt[x^2 - 1]]`, as wolframscript rounds it.
+  #[test]
+  fn reals_and_real_axis_complexes() {
+    for (input, expected) in [
+      ("ArcCoth[2.]", "0.5493061443340549"),
+      ("ArcCoth[Complex[2., 0.]]", "0.5493061443340549 + 0.*I"),
+      ("ArcSech[2.]", "0. + 1.0471975511965976*I"),
+      ("ArcSech[Complex[2., 0.]]", "0. + 1.0471975511965976*I"),
+      ("ArcSech[4.]", "0. + 1.318116071652818*I"),
+    ] {
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+}
