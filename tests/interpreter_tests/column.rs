@@ -1027,6 +1027,43 @@ mod column_visual_mode {
   }
 
   #[test]
+  fn graphics_layouts_keep_their_size_in_containers() {
+    // A `GraphicsRow`/`GraphicsColumn`/`GraphicsGrid` fixes the size of
+    // the picture it lays out, so a `Column`, list or `Grid` shows it at
+    // that size instead of halving it like an automatically sized picture
+    // (which would squeeze its sized plots and their labels together).
+    let outer_width = |code: &str| -> String {
+      clear_state();
+      let svg = interpret_with_stdout(code).unwrap().graphics.unwrap();
+      let w = svg.find("width=\"").unwrap() + 7;
+      svg[w..w + svg[w..].find('"').unwrap()].to_string()
+    };
+    let plot = "Plot[Sin[x], {x, 0, 1}, ImageSize -> {150, 100}]";
+    for layout in [
+      format!("GraphicsRow[{{{plot}, {plot}}}, Spacings -> {{30, 0}}]"),
+      format!("GraphicsColumn[{{Graphics[Disk[]], Graphics[Circle[]]}}]"),
+      format!("GraphicsGrid[{{{{{plot}, Graphics[Disk[]]}}}}]"),
+    ] {
+      let standalone = outer_width(&layout);
+      assert_eq!(outer_width(&format!("Column[{{{layout}}}]")), standalone);
+      assert_eq!(
+        outer_width(&format!("Column[{{{layout}}}, Alignment -> Center]")),
+        standalone
+      );
+      assert_eq!(outer_width(&format!("Grid[{{{{{layout}}}}}]")), standalone);
+    }
+    // The sized plots of the row keep their own 150-point width.
+    clear_state();
+    let svg = interpret_with_stdout(&format!(
+      "Column[{{GraphicsRow[{{{plot}, {plot}}}, Spacings -> {{30, 0}}]}}]"
+    ))
+    .unwrap()
+    .graphics
+    .unwrap();
+    assert_eq!(svg.matches("viewBox=\"0 0 1500 1000\"").count(), 2);
+  }
+
+  #[test]
   fn column_spacing_with_center_alignment() {
     clear_state();
     let result =

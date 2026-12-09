@@ -11287,6 +11287,11 @@ Found by the visual Graphics-Tests comparison; not fixed yet.
 - An automatically sized `GraphicsRow` of several pictures fits them into
   640 points; a row of variables holding already-rendered plots is not
   re-laid out at the cell width.
+- `GraphicsRow[{GraphicsColumn[{g, Plot[…, ImageSize -> {150, 100}]}], …}]`
+  (two columns of an unsized picture over a sized plot), read off a
+  notebook front end snapshot, no wolframscript at hand: Wolfram's row is
+  about 640 points wide, Woxi's 756 (each column takes the full 360-point
+  width of its unsized picture).
 - A negative numeric `Spacings` of a `GraphicsRow`/`GraphicsColumn`/
   `GraphicsGrid` overlaps the cells by that share of a 360-point cell
   (`Spacings -> -180`: half a cell apart), decoded from a rendered
