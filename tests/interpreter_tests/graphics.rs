@@ -4564,6 +4564,79 @@ mod graphics {
       );
     }
 
+    /// `StrokeForm[…]` colors only the curves that follow it (here a
+    /// `Line`), overriding the general color, while area primitives keep
+    /// the general color. A later plain color takes the curves over again.
+    #[test]
+    fn stroke_form_colors_only_curves() {
+      let svg = export_svg(
+        "Graphics[{Red, StrokeForm[{Blue, Opacity[0.5]}], \
+         Line[{{0, 0}, {1, 1}}], Disk[{2, 2}], Green, \
+         Line[{{0, 1}, {1, 0}}]}, ImageSize -> 200]",
+      );
+      let lines: Vec<&str> =
+        svg.lines().filter(|l| l.starts_with("<polyline")).collect();
+      assert_eq!(lines.len(), 2, "{svg}");
+      assert!(
+        lines[0].contains("stroke=\"rgb(0,0,255)\"")
+          && lines[0].contains("opacity=\"0.5\""),
+        "the line takes StrokeForm's color and opacity: {}",
+        lines[0]
+      );
+      assert!(
+        lines[1].contains("stroke=\"rgb(0,255,0)\""),
+        "a later plain color recolors the curves: {}",
+        lines[1]
+      );
+      let disk = svg
+        .lines()
+        .find(|l| l.starts_with("<ellipse"))
+        .expect("a disk");
+      assert!(
+        disk.contains("fill=\"rgb(255,0,0)\"") && !disk.contains("opacity"),
+        "a disk keeps the general color: {disk}"
+      );
+    }
+
+    /// A `Thickness` inside an inset picture is a fraction of that
+    /// picture's width, not of the enclosing picture's: a 2-unit-wide
+    /// inset in a 10-unit, 200-pixel-wide picture is 40 pixels wide, so
+    /// `Thickness[0.1]` in it is 4 pixels.
+    #[test]
+    fn thickness_in_inset_is_relative_to_the_inset() {
+      let svg = export_svg(
+        "Graphics[{Inset[Graphics[{Thickness[0.1], Line[{{0, 0}, {1, 0}}]}, \
+         PlotRange -> {{0, 1}, {-1, 1}}], {5, 5}, Automatic, {2, 4}], \
+         Point[{0, 0}], Point[{10, 10}]}, ImageSize -> 200, \
+         PlotRangePadding -> None]",
+      );
+      let line = svg
+        .lines()
+        .find(|l| l.starts_with("<polyline"))
+        .expect("a line");
+      assert!(line.contains("stroke-width=\"3.98\""), "{line}");
+    }
+
+    /// `GeometricTransformationBox` written into a `Graphics` maps its
+    /// content like `GeometricTransformation`: a tall ellipse turned a
+    /// quarter turn is wide.
+    #[test]
+    fn geometric_transformation_box_transforms_its_content() {
+      let boxed = export_svg(
+        "Graphics[GeometricTransformationBox[Disk[{0, 0}, {1, 3}], \
+         {{{{0, -1}, {1, 0}}, {0, 0}}}]]",
+      );
+      let plain = export_svg(
+        "Graphics[GeometricTransformation[Disk[{0, 0}, {1, 3}], \
+         {{{0, -1}, {1, 0}}, {0, 0}}]]",
+      );
+      assert_eq!(boxed, plain);
+      assert!(
+        boxed.starts_with("<svg width=\"360\" height=\"130\""),
+        "{boxed}"
+      );
+    }
+
     /// `FaceForm[Opacity[a]]` makes only area primitives translucent: the
     /// current color is kept, a `Text` after it stays opaque, and a later
     /// general `Opacity` directive supersedes it. Hit by the Quotients and
