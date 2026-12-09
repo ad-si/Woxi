@@ -1151,6 +1151,26 @@ mod cr {
   pub(super) fn cosh(x: f64) -> f64 {
     eval(x, |v, cc| v.cosh(192, RoundingMode::ToEven, cc), f64::cosh)
   }
+  /// The correctly rounded angle of the point `(x, y)` with `y >= 0` and
+  /// `x != 0`, in `[0, Pi]`.
+  pub(super) fn atan2_upper(y: f64, x: f64) -> f64 {
+    const BITS: usize = 192;
+    let rm = RoundingMode::ToEven;
+    let Ok(mut cc) = crate::functions::math_ast::numerical::astro_consts()
+    else {
+      return y.atan2(x);
+    };
+    let from =
+      |v| crate::functions::math_ast::numerical::bigfloat_from_f64(v, BITS);
+    let angle = from(y).div(&from(x), BITS, rm).atan(BITS, rm, &mut cc);
+    let angle = if x < 0.0 {
+      angle.add(&cc.pi(BITS, rm), BITS, rm)
+    } else {
+      angle
+    };
+    super::super::numerical::bigfloat_to_f64_approx(&angle)
+      .unwrap_or_else(|| y.atan2(x))
+  }
 }
 
 /// Evaluate the whole sinc quotient before rounding to machine precision.
@@ -5686,21 +5706,21 @@ pub fn arcsech_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "ArcSech expects 1 argument".into(),
     ));
   }
-  // On the real axis past 1 (or below 0) the value is `ArcCosh` of the
-  // reciprocal on its branch cut, approached from above, as the complex
-  // formula gives it (`ArcSech[Complex[2., 0.]]` is `0. + 1.0471975511965976*I`).
+  // On the real axis past 1 (or at -1 and below) the value is `ArcCosh` of
+  // the reciprocal x in [-1, 1) on its branch cut, approached from above:
+  // I ArcCos[x], the angle of x + I Sqrt[1 - x^2], with an exact 0. real
+  // part, as wolframscript gives it (`ArcSech[Complex[2., 0.]]` is
+  // `0. + 1.0471975511965976*I`). It is computed correctly rounded, so it
+  // does not depend on the platform's math library.
   if let Some((re, 0.0)) = inexact_complex_argument(&args[0])
     && !matches!(&args[0], Expr::Real(_))
-    && re != 0.0
-    && !(re > 0.0 && re <= 1.0)
+    && (re > 1.0 || re <= -1.0)
   {
-    return crate::evaluator::evaluate_function_call_ast(
-      "Complex",
-      &[Expr::Real(1.0 / re), Expr::Real(0.0)],
-    )
-    .and_then(|w| {
-      crate::evaluator::evaluate_function_call_ast("ArcCosh", &[w])
-    });
+    let x = 1.0 / re;
+    return build_complex_float_result(
+      0.0,
+      cr::atan2_upper((1.0 - x * x).sqrt(), x),
+    );
   }
   if let Some(r) = on_real_axis_as_complex("ArcSech", &args[0]) {
     return r;

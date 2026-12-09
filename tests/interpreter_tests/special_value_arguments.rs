@@ -1068,12 +1068,13 @@ mod differential_sweep {
   fn reciprocal_inverse_trig_does_not_depend_on_the_platform_libm() {
     // ArcCoth[x] past 1 is the correctly rounded ArcTanh[1/x] (the platform's
     // atanh is an ulp off on some systems), and ArcSech of a complex number
-    // on the real axis past 1 is ArcCosh of the reciprocal on its branch cut.
+    // on the real axis past 1 (or at -1 and below) is I ArcCos of the
+    // reciprocal, computed correctly rounded with an exact 0. real part.
     check(
       "{ArcCoth[2.] == ArcTanh[0.5], ArcCoth[-3.] == ArcTanh[-1/3.], \
-       ArcCoth[2.] - ArcTanh[0.5], \
-       ArcSech[Complex[-2., 0.]] == ArcCosh[Complex[-0.5, 0.]]}",
-      "{True, True, 0., True}",
+       ArcCoth[2.] - ArcTanh[0.5], ArcSech[Complex[-2., 0.]], \
+       ArcSech[Complex[-1., 0.]]}",
+      "{True, True, 0., 0. + 2.0943951023931957*I, 0. + 3.141592653589793*I}",
       &[],
     );
   }
