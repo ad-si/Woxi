@@ -2512,6 +2512,10 @@ pub fn permanent_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
     Ok(unevaluated("Permanent", args))
   };
+  // wolframscript gives 0 for the empty list (but matsq for {{}}).
+  if matches!(&args[0], Expr::List(items) if items.is_empty()) {
+    return Ok(Expr::Integer(0));
+  }
   let Some(matrix) = expr_to_matrix(&args[0]) else {
     return matsq();
   };
@@ -3900,33 +3904,6 @@ pub fn diagonal_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   Ok(Expr::List(matrix.into()))
 }
 
-/// DiamondMatrix[n] - creates (2n+1)x(2n+1) matrix where entry (i,j) is 1 if
-/// the Manhattan distance from center <= n.
-pub fn diamond_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  let n = match expr_to_i128(&args[0]) {
-    Some(n) if n >= 0 => n as usize,
-    _ => {
-      return Ok(unevaluated("DiamondMatrix", args));
-    }
-  };
-  let size = 2 * n + 1;
-  let mut matrix = Vec::with_capacity(size);
-  for i in 0..size {
-    let mut row = Vec::with_capacity(size);
-    for j in 0..size {
-      let dist = (i as i128 - n as i128).unsigned_abs()
-        + (j as i128 - n as i128).unsigned_abs();
-      row.push(if dist <= n as u128 {
-        Expr::Integer(1)
-      } else {
-        Expr::Integer(0)
-      });
-    }
-    matrix.push(Expr::List(row.into()));
-  }
-  Ok(Expr::List(matrix.into()))
-}
-
 /// Cross[{x, y}] - 2D cross product (perpendicular vector)
 /// Cross[a, b] - cross product of two 3-vectors
 pub fn cross_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -4098,7 +4075,29 @@ pub fn projection_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Hermitian projection formula
   //   (Conjugate[v] . u / Conjugate[v] . v) * v
   // matching Wolfram, which prints it as `(v*Conjugate[v] . u)/Conjugate[v] . v`.
-  if !matches!(&args[0], Expr::List(_)) && !matches!(&args[1], Expr::List(_)) {
+  let is_list = |e: &Expr| matches!(e, Expr::List(_));
+  // A number has no inner product with anything.
+  if !is_list(&args[0])
+    && !is_list(&args[1])
+    && args
+      .iter()
+      .any(crate::functions::predicate_ast::is_numeric_q)
+  {
+    crate::emit_message(
+      "Projection::prnip: The inner product seems to be incorrect for the \
+       given two expressions/vectors. It cannot provide a reasonable result.",
+    );
+    return Ok(unevaluated("Projection", args));
+  }
+  // A vector and a non-vector.
+  if is_list(&args[0]) != is_list(&args[1]) {
+    crate::emit_message(
+      "Projection::prnv: The first or second argument or both are not \
+       vectors, or they are not vectors of equal length.",
+    );
+    return Ok(unevaluated("Projection", args));
+  }
+  if !is_list(&args[0]) && !is_list(&args[1]) {
     let u = args[0].clone();
     let v = args[1].clone();
     let conj_v = call1("Conjugate", v.clone());
@@ -4156,9 +4155,11 @@ pub fn projection_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(total);
   }
   if u.len() != v.len() {
-    return Err(InterpreterError::EvaluationError(
-      "Projection: vectors have incompatible lengths".into(),
-    ));
+    crate::emit_message(
+      "Projection::prnv: The first or second argument or both are not \
+       vectors, or they are not vectors of equal length.",
+    );
+    return Ok(unevaluated("Projection", args));
   }
   let conj_v: Vec<Expr> = v
     .iter()
@@ -4187,11 +4188,45 @@ pub fn projection_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 ///   - `{{x1, y1}, {x2, y2}, …}` with explicit x-y pairs
 ///
 /// Returns `c1*f1 + c2*f2 + … + cm*fm`.
+/// `{head}::fitd` for data that is not a list.
+fn emit_fit_data_failure(head: &str, data: &Expr) {
+  use crate::syntax::MessagePiece;
+  crate::emit_message(&crate::syntax::format_message_pieces(&[
+    MessagePiece::Text(format!("{head}::fitd: The first argument ")),
+    MessagePiece::Expr(data),
+    MessagePiece::Text(format!(
+      " in {head} is not a list or a rectangular array."
+    )),
+  ]));
+}
+
+/// The first of a fit's variables (one, or a list of them) that is none.
+fn first_invalid_fit_variable(vars: &Expr) -> Option<&Expr> {
+  let invalid = crate::functions::calculus_ast::is_invalid_variable;
+  match vars {
+    Expr::List(items) => items.iter().find(|v| invalid(v)),
+    single => invalid(single).then_some(single),
+  }
+}
+
 pub fn fit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 3 {
     return Err(InterpreterError::EvaluationError(
       "Fit expects exactly 3 arguments".into(),
     ));
+  }
+
+  if !matches!(&args[0], Expr::List(_)) {
+    emit_fit_data_failure("Fit", &args[0]);
+    return Ok(unevaluated("Fit", args));
+  }
+  if let Some(bad) = first_invalid_fit_variable(&args[2]) {
+    crate::functions::calculus_ast::emit_invalid_variable("General", bad);
+    return Ok(unevaluated("Fit", args));
+  }
+  // No basis functions: nothing to fit (wolframscript never returns).
+  if matches!(&args[1], Expr::List(b) if b.is_empty()) {
+    return Ok(unevaluated("Fit", args));
   }
 
   // A variable need not be a symbol (`#`, `Subscript[x, 1]`): each other
@@ -4237,14 +4272,10 @@ pub fn fit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }));
   }
 
-  // Extract basis functions
+  // Extract basis functions; a single one need not be in a list.
   let basis = match &args[1] {
     Expr::List(items) => items.clone(),
-    _ => {
-      return Err(InterpreterError::EvaluationError(
-        "Fit: second argument must be a list of basis functions".into(),
-      ));
-    }
+    single => vec![single.clone()].into(),
   };
 
   // The variable, or a list of them for rows `{x1, …, xn, f}`.
@@ -4262,10 +4293,14 @@ pub fn fit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         })
         .collect()
     }
+    // Anything else reads as Fit's {designMatrix, response} form, which
+    // takes only two arguments.
     _ => {
-      return Err(InterpreterError::EvaluationError(
-        "Fit: third argument must be a variable".into(),
-      ));
+      crate::emit_message(
+        "Fit::dmrv: If the number of argument to Fit is fewer than 3, the \
+         first argument should be a list {designMatrix, response}.",
+      );
+      return Ok(unevaluated("Fit", args));
     }
   };
 
@@ -4334,6 +4369,9 @@ pub fn fit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Check if basis function is just the constant 1
     if matches!(&basis[j], Expr::Integer(1)) {
       terms.push(coeff_expr);
+    } else if let Some(value) = try_eval_to_f64(&basis[j]) {
+      // A numeric basis function (`Fit[data, {2}, x]`) multiplies out.
+      terms.push(Expr::Real(*c * value));
     } else {
       terms.push(times(vec![coeff_expr, basis[j].clone()]));
     }
@@ -5818,14 +5856,50 @@ pub fn eigenvalues_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         Ok(v)
       }
     };
-    let lm = finish(&lambda_minus)?;
-    let lp = finish(&lambda_plus)?;
+    let exact_numeric = matrix.iter().flatten().all(|e| {
+      crate::functions::predicate_ast::is_numeric_q(e)
+        && !crate::functions::math_ast::contains_inexact_real(e)
+    });
+    // An exact numeric matrix: a halving that cancels completely is carried
+    // out, `(2 - 2*(-1)^(1/4)*Sqrt[6])/2` is `1 - (-1)^(1/4)*Sqrt[6]`, while
+    // `((2 - I) - Sqrt[7 + 8*I])/2` stays.
+    let cancel_half = |v: Expr| -> Result<Expr, InterpreterError> {
+      if halve || !exact_numeric {
+        return Ok(v);
+      }
+      let expanded =
+        crate::evaluator::evaluate_expr_to_expr(&call1("Expand", v.clone()))?;
+      // A rational coefficient, not counting exponents ((-1)^(1/4)).
+      fn has_rational(e: &Expr) -> bool {
+        match e {
+          Expr::FunctionCall { name, args } if name == "Power" => {
+            args.first().is_some_and(has_rational)
+          }
+          Expr::FunctionCall { name, args } => {
+            name == "Rational" || args.iter().any(has_rational)
+          }
+          Expr::BinaryOp {
+            op: BinaryOperator::Power,
+            left,
+            ..
+          } => has_rational(left),
+          Expr::BinaryOp { left, right, .. } => {
+            has_rational(left) || has_rational(right)
+          }
+          Expr::UnaryOp { operand, .. } => has_rational(operand),
+          _ => false,
+        }
+      }
+      Ok(if has_rational(&expanded) { v } else { expanded })
+    };
+    let lm = cancel_half(finish(&lambda_minus)?)?;
+    let lp = cancel_half(finish(&lambda_plus)?)?;
     let mut result = vec![lm, lp];
-    // When both eigenvalues are real numbers (a complex Hermitian matrix whose
-    // diagonal differs, e.g. {{4, I}, {-I, 1}}), order them like wolframscript
-    // — decreasing magnitude. Symbolic matrices and genuinely complex
-    // eigenvalues keep the closed `minus, plus` branch order.
-    if result.iter().all(is_real_numeric_value) {
+    // When both eigenvalues are numbers (a complex Hermitian matrix whose
+    // diagonal differs, e.g. {{4, I}, {-I, 1}}, or an exact complex matrix),
+    // order them like wolframscript — decreasing magnitude. Symbolic
+    // matrices keep the closed `minus, plus` branch order.
+    if result.iter().all(is_real_numeric_value) || exact_numeric {
       sort_eigenvalues(&mut result);
     } else {
       machine_conjugate_pair_upper_first(&matrix, &mut result);
@@ -6834,6 +6908,51 @@ fn eigenvectors_impl(
   args: &[Expr],
   wanted: Option<usize>,
 ) -> Result<Expr, InterpreterError> {
+  let result = eigenvectors_direct(args, wanted)?;
+  let unresolved = |r: &Expr| matches!(r, Expr::FunctionCall { name, .. } if name == "Eigenvectors");
+  if !unresolved(&result) || args.len() != 1 {
+    return Ok(result);
+  }
+  // A rational matrix the direct route cannot resolve is cleared to integers
+  // (common denominators don't change the eigenvectors). Only as a
+  // fallback: a resolved rational matrix keeps wolframscript's normalization
+  // (Eigenvectors[{{1/2, 0}, {1/3, 1/4}}] has {3/4, 1}, not {3, 4}).
+  if !crate::functions::math_ast::contains_inexact_real(&args[0])
+    && let Some(matrix) = expr_to_matrix(&args[0])
+  {
+    let mut lcm: i128 = 1;
+    let mut rational = false;
+    for e in matrix.iter().flatten() {
+      if let Expr::FunctionCall { name, args: r } = e
+        && name == "Rational"
+        && let Expr::Integer(d) = &r[1]
+      {
+        rational = true;
+        lcm = crate::functions::math_ast::lcm_i128(lcm, *d);
+        if lcm > 1_000_000_000_000 {
+          rational = false;
+          break;
+        }
+      }
+    }
+    if rational {
+      let scaled = crate::evaluator::evaluate_expr_to_expr(&call(
+        "Times",
+        vec![Expr::Integer(lcm), args[0].clone()],
+      ))?;
+      let scaled_result = eigenvectors_direct(&[scaled], wanted)?;
+      if !unresolved(&scaled_result) {
+        return Ok(scaled_result);
+      }
+    }
+  }
+  Ok(result)
+}
+
+fn eigenvectors_direct(
+  args: &[Expr],
+  wanted: Option<usize>,
+) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
     return Err(InterpreterError::EvaluationError(
       "Eigenvectors expects exactly 1 argument".into(),
@@ -6912,6 +7031,24 @@ fn eigenvectors_impl(
       return Ok(result);
     }
     return Ok(real_vectors);
+  }
+
+  // A rational (not all-integer) matrix with rational eigenvectors: null
+  // spaces of A - l I, each vector ending in 1
+  // (Eigenvectors[{{1/2, 0}, {1/3, 1/4}}] has {3/4, 1}, not {3, 4}).
+  let is_rational = |e: &Expr| {
+    matches!(e, Expr::Integer(_))
+      || matches!(e, Expr::FunctionCall { name, .. } if name == "Rational")
+  };
+  if !has_real
+    && matrix_to_i128(&matrix).is_none()
+    && matrix.iter().flatten().all(is_rational)
+    && let Some(result) = exact_nullspace_eigenvectors(args, &matrix)?
+    && matches!(&result, Expr::List(vs) if vs.iter().all(|v| {
+      matches!(v, Expr::List(xs) if xs.iter().all(is_rational))
+    }))
+  {
+    return Ok(result);
   }
 
   // Try integer matrix path
@@ -7228,6 +7365,13 @@ fn complex_2x2_eigenvectors(
         plus(vec![num_minuend.clone(), neg(num_subtrahend.clone())]),
         den.clone(),
       ))?;
+      // A radical component over one denominator:
+      // (2 + (-5 - I Sqrt[143])/2)/6 is (-1 - I Sqrt[143])/12.
+      let x = if expr_to_gq(&x).is_none() {
+        evaluate_expr_to_expr(&call1("Together", x))?
+      } else {
+        x
+      };
       if let Some(gq) = expr_to_gq(&x) {
         let q = (gq.re.d / gcd_i128(gq.re.d, gq.im.d)).checked_mul(gq.im.d);
         if let Some(q) = q
@@ -8943,7 +9087,25 @@ pub fn matrix_rank_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "MatrixRank expects exactly 1 argument".into(),
     ));
   }
-  let Some(matrix) = expr_to_matrix(&args[0]) else {
+  let is_matrix = matches!(
+    crate::functions::list_helpers_ast::matrix_q_ast(&args[0]),
+    Ok(Expr::Identifier(ref t)) if t == "True"
+  );
+  let matrix = if is_matrix {
+    expr_to_matrix(&args[0])
+  } else {
+    None
+  };
+  let Some(matrix) = matrix else {
+    // A list that is no matrix (`{}`, `{{{1}}}`) or a number is reported;
+    // a symbol is left alone.
+    if is_matsq_subject(&args[0]) {
+      crate::emit_message(&format!(
+        "MatrixRank::matrix: Argument {} at position 1 is not a nonempty \
+         rectangular matrix.",
+        crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
+      ));
+    }
     return Ok(unevaluated("MatrixRank", args));
   };
   let rref = row_reduce_impl(&matrix);
@@ -10262,9 +10424,12 @@ pub fn lattice_reduce_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Verify all vectors have the same dimension
   let dim = basis[0].len();
   if basis.iter().any(|v| v.len() != dim) {
-    return Err(InterpreterError::EvaluationError(
-      "LatticeReduce: all vectors must have the same dimension".into(),
+    crate::emit_message(&format!(
+      "LatticeReduce::matrix: Argument {} at position 1 is not a nonempty \
+       rectangular matrix.",
+      crate::syntax::expr_to_string(&args[0])
     ));
+    return Ok(unevaluated("LatticeReduce", args));
   }
 
   // Run LLL algorithm
@@ -13673,31 +13838,34 @@ fn linear_model_fit_design_matrix_form(
   // Expect data = `{X, y}` where X is an n×k matrix and y is an n-vector.
   let (x_rows, y_items) = match data {
     Expr::List(items) if items.len() == 2 => (&items[0], &items[1]),
-    _ => {
-      return Err(InterpreterError::EvaluationError(
-        "LinearModelFit: 1-arg form expects {designMatrix, response}".into(),
-      ));
-    }
+    // wolframscript leaves any other single argument alone, silently.
+    _ => return Ok(unevaluated("LinearModelFit", std::slice::from_ref(data))),
   };
-  let x_matrix = match x_rows {
-    Expr::List(rows) if !rows.is_empty() => rows,
-    _ => {
-      return Err(InterpreterError::EvaluationError(
-        "LinearModelFit: design matrix must be a non-empty list of rows".into(),
-      ));
-    }
+  // Malformed data is a message and the unevaluated call, as in
+  // wolframscript.
+  let fail = |message: String| {
+    crate::emit_message(&format!("LinearModelFit::{message}"));
+    Ok(unevaluated("LinearModelFit", std::slice::from_ref(data)))
   };
-  let Expr::List(y_list) = y_items else {
-    return Err(InterpreterError::EvaluationError(
-      "LinearModelFit: response must be a list".into(),
-    ));
+  const NOTDATA: &str = "notdata: The first argument is not a vector, a \
+                         matrix or a list containing a design matrix and \
+                         response vector.";
+  const FITM: &str = "fitm: Unable to solve for the fit parameters; the \
+                      design matrix is nonrectangular, non-numerical or \
+                      could not be inverted.";
+  let (Expr::List(x_matrix), Expr::List(y_list)) = (x_rows, y_items) else {
+    return fail(NOTDATA.into());
   };
+  if x_matrix.is_empty() {
+    return fail(NOTDATA.into());
+  }
   if x_matrix.len() != y_list.len() {
-    return Err(InterpreterError::EvaluationError(format!(
-      "LinearModelFit: design matrix has {} rows but response has {} entries",
+    return fail(format!(
+      "mvdims: The number of rows {} in the design matrix is not the same \
+       as the length of the {} of the response vector.",
       x_matrix.len(),
       y_list.len()
-    )));
+    ));
   }
   // Convert X to f64 rows; require all rows to be lists with the same width.
   let n = x_matrix.len();
@@ -13705,52 +13873,38 @@ fn linear_model_fit_design_matrix_form(
   let mut k: Option<usize> = None;
   for row in x_matrix {
     let Expr::List(row_items) = row else {
-      return Err(InterpreterError::EvaluationError(
-        "LinearModelFit: each design-matrix row must be a list".into(),
-      ));
+      return fail(FITM.into());
     };
     let width = row_items.len();
     match k {
-      Some(prev) if prev != width => {
-        return Err(InterpreterError::EvaluationError(
-          "LinearModelFit: design-matrix rows must all have the same width"
-            .into(),
-        ));
-      }
+      Some(prev) if prev != width => return fail(FITM.into()),
       None => k = Some(width),
       _ => {}
     }
-    let mut row_f: Vec<f64> = Vec::with_capacity(width);
-    for v in row_items {
-      match try_eval_to_f64(v) {
-        Some(x) => row_f.push(x),
-        None => {
-          return Err(InterpreterError::EvaluationError(
-            "LinearModelFit: design-matrix entries must be numeric".into(),
-          ));
-        }
-      }
-    }
+    let Some(row_f) = row_items
+      .iter()
+      .map(try_eval_to_f64)
+      .collect::<Option<Vec<f64>>>()
+    else {
+      return fail(FITM.into());
+    };
     a_matrix.push(row_f);
   }
   let m = k.unwrap_or(0);
   if m == 0 {
-    return Err(InterpreterError::EvaluationError(
-      "LinearModelFit: design matrix has zero columns".into(),
-    ));
+    return fail(NOTDATA.into());
   }
   // Convert y to f64.
-  let mut y_vals: Vec<f64> = Vec::with_capacity(n);
-  for v in y_list {
-    match try_eval_to_f64(v) {
-      Some(y) => y_vals.push(y),
-      None => {
-        return Err(InterpreterError::EvaluationError(
-          "LinearModelFit: response entries must be numeric".into(),
-        ));
-      }
-    }
-  }
+  let Some(y_vals) = y_list
+    .iter()
+    .map(try_eval_to_f64)
+    .collect::<Option<Vec<f64>>>()
+  else {
+    return fail(
+      "resp: The response vector is expected to be a list of real numbers."
+        .into(),
+    );
+  };
 
   // Solve via QR (same path the 3-arg form uses).
   let coeffs = solve_least_squares_qr(&a_matrix, &y_vals)?;
@@ -15746,19 +15900,34 @@ pub fn principal_components_ast(
       "PrincipalComponents expects exactly 1 argument".into(),
     ));
   }
+  let not_matrix = || {
+    crate::emit_message(&format!(
+      "PrincipalComponents::matrix: Argument {} at position 1 is not a \
+       nonempty rectangular matrix.",
+      crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
+    ));
+    Ok(unevaluated("PrincipalComponents", args))
+  };
+  // Rows that are all empty have no components: {}.
+  if let Expr::List(rows) = &args[0]
+    && !rows.is_empty()
+    && rows
+      .iter()
+      .all(|r| matches!(r, Expr::List(c) if c.is_empty()))
+  {
+    return Ok(Expr::List(vec![].into()));
+  }
   let Some(data) = expr_to_matrix(&args[0]) else {
-    return Ok(unevaluated("PrincipalComponents", args));
+    return not_matrix();
   };
 
   let nrows = data.len();
   if nrows == 0 {
-    return Ok(Expr::List(vec![].into()));
+    return not_matrix();
   }
   let ncols = data[0].len();
   if ncols == 0 || data.iter().any(|r| r.len() != ncols) {
-    return Err(InterpreterError::EvaluationError(
-      "PrincipalComponents: argument must be a rectangular matrix".into(),
-    ));
+    return not_matrix();
   }
 
   // Single row: centered data is all zeros
@@ -16173,14 +16342,58 @@ pub fn design_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   let Expr::List(data) = &args[0] else {
-    return Err(InterpreterError::EvaluationError(
-      "DesignMatrix: first argument must be a list of data points".into(),
-    ));
+    emit_fit_data_failure("DesignMatrix", &args[0]);
+    return Ok(unevaluated("DesignMatrix", args));
   };
+  if let Some(bad) = first_invalid_fit_variable(&args[2]) {
+    crate::functions::calculus_ast::emit_invalid_variable("General", bad);
+    return Ok(unevaluated("DesignMatrix", args));
+  }
+  // No data: no design matrix.
+  if data.is_empty() {
+    return Ok(Expr::Integer(0));
+  }
+
+  // Every data point needs one coordinate per variable (a 1-D list has
+  // one, its position) besides the response.
+  let var_count = match &args[2] {
+    Expr::List(vs) => vs.len(),
+    _ => 1,
+  };
+  let one_dimensional =
+    !data.is_empty() && data.iter().all(|d| !matches!(d, Expr::List(_)));
+  let coordinates = if one_dimensional {
+    Some(1)
+  } else {
+    data.iter().find_map(|d| match d {
+      Expr::List(items)
+        if items.len() != var_count + 1 && !items.is_empty() =>
+      {
+        Some(items.len() - 1)
+      }
+      _ => None,
+    })
+  };
+  if let Some(coordinates) = coordinates
+    && coordinates != var_count
+  {
+    crate::emit_message(&format!(
+      "DesignMatrix::fitc: The number of coordinates ({coordinates}) is not \
+       equal to the number of variables ({var_count})."
+    ));
+    return Ok(Expr::FunctionCall {
+      name: "DesignMatrix".to_string(),
+      args: args.to_vec().into(),
+    });
+  }
+  // No basis functions: no columns at all.
+  if matches!(&args[1], Expr::List(fs) if fs.is_empty()) {
+    return Ok(Expr::List(vec![].into()));
+  }
 
   // 1-D data {y1, y2, …} stands for {{1, y1}, {2, y2}, …} (machine-number
   // positions for machine data).
-  if !data.is_empty() && data.iter().all(|d| !matches!(d, Expr::List(_))) {
+  if one_dimensional {
     let inexact = data.iter().any(crate::syntax::contains_inexact);
     let rows: Vec<Expr> = data
       .iter()

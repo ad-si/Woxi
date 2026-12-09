@@ -2142,13 +2142,173 @@ fn painter_sorted(
   let projected: Vec<_> = triangles.iter().map(|t| t.projected).collect();
   let depths: Vec<_> = triangles.iter().map(|t| t.depth).collect();
   let opacities: Vec<_> = triangles.iter().map(|t| t.opacity).collect();
-  let order =
-    painter_order(&worlds, &projected, &depths, &opacities, camera, edges);
+  let faces = translucent_faces(&triangles, &worlds);
+  let order = painter_order(
+    &worlds,
+    &projected,
+    &depths,
+    &opacities,
+    camera,
+    edges,
+    Some(&faces),
+  );
   let mut slots: Vec<Option<Triangle>> =
     triangles.into_iter().map(Some).collect();
   let worlds = order.iter().map(|&i| worlds[i]).collect();
   let triangles = order.into_iter().filter_map(|i| slots[i].take()).collect();
   (triangles, worlds)
+}
+
+/// The translucent flat polygon each triangle is a piece of, as an id shared
+/// by its pieces: triangles that are cuts of one triangulated face (not
+/// outlined on every edge), share a corner-exact edge, lie in one plane and
+/// are styled alike belong together. Every other triangle is its own face.
+fn translucent_faces(
+  triangles: &[Triangle],
+  worlds: &[[Point3D; 3]],
+) -> Vec<usize> {
+  use std::collections::HashMap;
+  let n = triangles.len();
+  let mut parent: Vec<usize> = (0..n).collect();
+  fn find(parent: &mut [usize], mut k: usize) -> usize {
+    while parent[k] != k {
+      parent[k] = parent[parent[k]];
+      k = parent[k];
+    }
+    k
+  }
+  let piece = |t: &Triangle| {
+    t.opacity > 0.0
+      && t.opacity < 1.0
+      && paints_flat(t)
+      && t.texture.is_none()
+      && t.boundary != [true; 3]
+  };
+  let alike = |a: &Triangle, b: &Triangle| {
+    a.color == b.color
+      && a.opacity == b.opacity
+      && a.edge_color == b.edge_color
+      && a.edge_opacity == b.edge_opacity
+      && a.edge_width == b.edge_width
+      && a.edge_dashing == b.edge_dashing
+  };
+  let key = |p: Point3D| (p.x.to_bits(), p.y.to_bits(), p.z.to_bits());
+  let tolerance = near_coplanar_tolerance(worlds);
+  let mut by_edge: HashMap<_, Vec<usize>> = HashMap::new();
+  for (k, t) in triangles.iter().enumerate() {
+    if !piece(t) {
+      continue;
+    }
+    for e in 0..3 {
+      // Only an internal cut joins two pieces of one polygon.
+      if t.boundary[e] {
+        continue;
+      }
+      let (a, b) = (key(worlds[k][e]), key(worlds[k][(e + 1) % 3]));
+      by_edge
+        .entry(if a <= b { (a, b) } else { (b, a) })
+        .or_default()
+        .push(k);
+    }
+  }
+  for sharing in by_edge.values() {
+    for (x, &i) in sharing.iter().enumerate() {
+      for &j in &sharing[x + 1..] {
+        if alike(&triangles[i], &triangles[j])
+          && coplanar(&worlds[i], &worlds[j], tolerance)
+        {
+          let (ri, rj) = (find(&mut parent, i), find(&mut parent, j));
+          parent[ri.max(rj)] = ri.min(rj);
+        }
+      }
+    }
+  }
+  (0..n).map(|k| find(&mut parent, k)).collect()
+}
+
+/// Back-to-front order of the triangles under the draw-order constraints
+/// `after` (lowest `rank` first among those free to go), with the pieces of
+/// each translucent face (`faces`, see [`translucent_faces`]) drawn one
+/// after another: a face is ordered as one node carrying all its pieces'
+/// constraints. Painted in a row, the pieces are filled as one shape, so no
+/// anti-aliasing seam traces the triangulation across the face (the two
+/// caps of a thin translucent disk otherwise interleave by depth). A face
+/// whose node would close a cycle of constraints, so that no order draws
+/// it in one go, is ordered piece by piece.
+fn order_keeping_faces_together(
+  after: &[Vec<usize>],
+  rank: &[usize],
+  faces: &[usize],
+) -> Vec<usize> {
+  let n = after.len();
+  let mut size = vec![0usize; n];
+  for &f in faces {
+    size[f] += 1;
+  }
+  let mut whole: Vec<bool> = size.iter().map(|&c| c > 1).collect();
+  if !whole.iter().any(|&w| w) {
+    return topological_order_breaking_cycles(after, rank);
+  }
+  loop {
+    // Node of each triangle: its face's, while the face is kept whole.
+    let mut node_of = vec![usize::MAX; n];
+    let mut members: Vec<Vec<usize>> = Vec::new();
+    let mut face_node = vec![usize::MAX; n];
+    for k in 0..n {
+      let f = faces[k];
+      let node = if whole[f] {
+        if face_node[f] == usize::MAX {
+          face_node[f] = members.len();
+          members.push(Vec::new());
+        }
+        face_node[f]
+      } else {
+        members.push(Vec::new());
+        members.len() - 1
+      };
+      node_of[k] = node;
+      members[node].push(k);
+    }
+    let mut node_after: Vec<Vec<usize>> = vec![Vec::new(); members.len()];
+    for k in 0..n {
+      for &j in &after[k] {
+        if node_of[j] != node_of[k] {
+          node_after[node_of[k]].push(node_of[j]);
+        }
+      }
+    }
+    for list in &mut node_after {
+      list.sort_unstable();
+      list.dedup();
+    }
+    let (component, count) = strongly_connected_components(&node_after);
+    let mut in_component = vec![0usize; count];
+    for &c in &component {
+      in_component[c] += 1;
+    }
+    let mut split_any = false;
+    for (node, group) in members.iter().enumerate() {
+      if group.len() > 1 && in_component[component[node]] > 1 {
+        whole[faces[group[0]]] = false;
+        split_any = true;
+      }
+    }
+    if split_any {
+      continue;
+    }
+    let node_rank: Vec<usize> = members
+      .iter()
+      .map(|m| m.iter().map(|&k| rank[k]).min().unwrap_or(usize::MAX))
+      .collect();
+    return topological_order_breaking_cycles(&node_after, &node_rank)
+      .into_iter()
+      .flat_map(|node| {
+        let mut group = members[node].clone();
+        group.sort_unstable_by_key(|&k| rank[k]);
+        group
+      })
+      .collect();
+  }
 }
 
 /// Back-to-front draw order for the triangles. A centroid sort alone draws a
@@ -2164,6 +2324,7 @@ fn painter_order(
   opacities: &[f64],
   camera: &Camera,
   edges: Option<Vec<Vec<usize>>>,
+  faces: Option<&[usize]>,
 ) -> Vec<usize> {
   let n = verts.len();
   // Depths that agree to within rounding noise are ties, kept in the order
@@ -2194,7 +2355,10 @@ fn painter_order(
   for (r, &k) in by_depth.iter().enumerate() {
     rank[k] = r;
   }
-  topological_order_breaking_cycles(&after, &rank)
+  match faces {
+    Some(faces) => order_keeping_faces_together(&after, &rank, faces),
+    None => topological_order_breaking_cycles(&after, &rank),
+  }
 }
 
 /// The pairwise draw-order constraints of `painter_order`: `after[i]` lists
@@ -2625,7 +2789,56 @@ fn parameter_grid_mesh_lines(
   at: &dyn Fn(usize, usize) -> Option<Point3D>,
   segment: &dyn Fn(Point3D, Point3D, usize) -> MeshLine,
 ) -> Vec<MeshLine> {
-  parameter_grid_mesh_lines_split(grid_u, grid_v, n, at, &|_, _| 0, segment)
+  parameter_grid_mesh_lines_split(
+    grid_u,
+    grid_v,
+    &even_mesh_levels(n),
+    at,
+    &|_, _| 0,
+    segment,
+  )
+}
+
+/// The levels of a parameter-grid mesh in each direction, as `(a, b)`
+/// pairs placing a line at the fraction `a / b` of the parameter's range
+/// (kept as a ratio so evenly spaced levels land exactly on grid rows).
+/// `0` and `1` are the surface's edges.
+type ParameterMeshLevels = [Vec<(f64, f64)>; 2];
+
+/// `n[axis]` evenly spaced mesh lines in each direction, plus the edges.
+fn even_mesh_levels(n: [usize; 2]) -> ParameterMeshLevels {
+  n.map(|n| (0..=n + 1).map(|m| (m as f64, (n + 1) as f64)).collect())
+}
+
+/// The mesh of one parameter direction for its `Mesh` entry: a count of
+/// evenly spaced lines, or explicit parameter values between `lo` and `hi`
+/// (those outside the range are dropped). The edges are always included.
+fn mesh_direction_levels(
+  spec: &MeshLevels,
+  lo: f64,
+  hi: f64,
+) -> Option<Vec<(f64, f64)>> {
+  match spec {
+    MeshLevels::Count(n) => Some({
+      let [levels, _] = even_mesh_levels([*n, 0]);
+      levels
+    }),
+    MeshLevels::Values(values) => {
+      let span = hi - lo;
+      if !(span.is_finite() && span > 0.0) {
+        return None;
+      }
+      let mut fractions: Vec<f64> = values
+        .iter()
+        .map(|level| (level.value - lo) / span)
+        .filter(|f| *f > 1e-12 && *f < 1.0 - 1e-12)
+        .chain([0.0, 1.0])
+        .collect();
+      fractions.sort_by(f64::total_cmp);
+      fractions.dedup_by(|a, b| (*a - *b).abs() < 1e-12);
+      Some(fractions.into_iter().map(|f| (f, 1.0)).collect())
+    }
+  }
 }
 
 /// `parameter_grid_mesh_lines`, with each line broken where it crosses
@@ -2634,7 +2847,7 @@ fn parameter_grid_mesh_lines(
 fn parameter_grid_mesh_lines_split(
   grid_u: usize,
   grid_v: usize,
-  n: [usize; 2],
+  levels: &ParameterMeshLevels,
   at: &dyn Fn(usize, usize) -> Option<Point3D>,
   side: &dyn Fn(usize, usize) -> u64,
   segment: &dyn Fn(Point3D, Point3D, usize) -> MeshLine,
@@ -2648,7 +2861,7 @@ fn parameter_grid_mesh_lines_split(
   for (axis, polyline) in parameter_grid_mesh_polylines_bent(
     grid_u,
     grid_v,
-    n,
+    levels,
     at,
     &interpolate,
     true,
@@ -2662,10 +2875,10 @@ fn parameter_grid_mesh_lines_split(
 }
 
 /// The mesh lines of a surface sampled on a `(grid_u + 1) × (grid_v + 1)`
-/// parameter grid, as polylines of samples: for each `m` in `0..=n + 1`
-/// the line of constant first (`axis == 0`) or second (`axis == 1`)
-/// parameter at the fraction `m / (n + 1)` of its range, so `m == 0` and
-/// `m == n + 1` are the surface's edges. Mesh levels are independent of
+/// parameter grid, as polylines of samples: for each level `(a, b)` of
+/// `levels[axis]` the line of constant first (`axis == 0`) or second
+/// (`axis == 1`) parameter at the fraction `a / b` of its range, where `0`
+/// and `1` are the surface's edges. Mesh levels are independent of
 /// `PlotPoints`: a level between two grid rows is interpolated between
 /// them (`interpolate(a, b, f)`) rather than snapped to one, which would
 /// lose levels on coarse surfaces. A line is split where the surface has a
@@ -2677,7 +2890,7 @@ fn parameter_grid_mesh_lines_split(
 fn parameter_grid_mesh_polylines_split<P: Copy>(
   grid_u: usize,
   grid_v: usize,
-  n: [usize; 2],
+  levels: &ParameterMeshLevels,
   at: &dyn Fn(usize, usize) -> Option<P>,
   interpolate: &dyn Fn(P, P, f64) -> P,
   side: &dyn Fn(usize, usize) -> u64,
@@ -2685,7 +2898,7 @@ fn parameter_grid_mesh_polylines_split<P: Copy>(
   parameter_grid_mesh_polylines_bent(
     grid_u,
     grid_v,
-    n,
+    levels,
     at,
     interpolate,
     false,
@@ -2700,25 +2913,27 @@ fn parameter_grid_mesh_polylines_split<P: Copy>(
 fn parameter_grid_mesh_polylines_bent<P: Copy>(
   grid_u: usize,
   grid_v: usize,
-  n: [usize; 2],
+  levels: &ParameterMeshLevels,
   at: &dyn Fn(usize, usize) -> Option<P>,
   interpolate: &dyn Fn(P, P, f64) -> P,
   bend: bool,
   side: &dyn Fn(usize, usize) -> u64,
 ) -> Vec<(usize, Vec<P>)> {
   let mut polylines = Vec::new();
-  for m in 0..=n[0].max(n[1]) + 1 {
+  for m in 0..levels[0].len().max(levels[1].len()) {
     for axis in 0..2 {
       let (across, along) = if axis == 0 {
         (grid_u, grid_v)
       } else {
         (grid_v, grid_u)
       };
-      let n = n[axis];
-      if across == 0 || m > n + 1 {
+      let Some(&(a, b)) = levels[axis].get(m) else {
+        continue;
+      };
+      if across == 0 {
         continue;
       }
-      let level = across as f64 * m as f64 / (n + 1) as f64;
+      let level = across as f64 * a / b;
       let k = (level.floor() as usize).min(across - 1);
       let f = level - k as f64;
       // The side of the `Exclusions` a point of the line lies on; `None`
@@ -5272,11 +5487,14 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   Ok(crate::plot3d_result_with_structure(svg, structure))
 }
 
-#[allow(clippy::too_many_arguments)]
-/// The SVG paint a triangle is filled with: a gradient between its lit
-/// corner colors when it is smoothly shaded, else its flat color. A
-/// gradient's definition is written to `svg` (once) before the polygon
-/// that uses it.
+/// Whether a triangle is filled in its one `color`: it has no corner
+/// colors, or (the flat cap of a smoothly shaded solid) all of them are
+/// that color.
+pub(crate) fn paints_flat(t: &Triangle) -> bool {
+  t.vertex_colors
+    .is_none_or(|corners| corners.iter().all(|&c| c == t.color))
+}
+
 /// The triangles from `tris[start]` on that are painted as one translucent
 /// flat face: each next triangle in the draw order has the same color,
 /// opacity and outline style, carries no gradient or texture, and shares
@@ -5290,7 +5508,7 @@ pub(crate) fn translucent_face_run(
   let flat = |t: &Triangle| {
     t.opacity > 0.0
       && t.opacity < 1.0
-      && t.vertex_colors.is_none()
+      && paints_flat(t)
       && t.texture.is_none()
       && t.boundary != [true; 3]
   };
@@ -5323,6 +5541,10 @@ pub(crate) fn translucent_face_run(
   &tris[start..end]
 }
 
+/// The SVG paint a triangle is filled with: a gradient between its lit
+/// corner colors when it is smoothly shaded, else its flat color. A
+/// gradient's definition is written to `svg` (once) before the polygon
+/// that uses it.
 pub(crate) fn triangle_paint(
   tri: &Triangle,
   corners: [(f64, f64); 3],
@@ -6834,7 +7056,17 @@ fn draw_axes_on_box_with_ticks(
           .iter()
           .map(|(_, label)| tick_label_width_3d(label, tick_font_size))
           .fold(f64::from(tick_font_size) * 0.45, f64::max);
-        let half_h = font_size as f64 * 0.5;
+        // A typeset label (a stacked fraction, `1/a`) is a picture set at
+        // the label font; its size in pixels at this axis's font.
+        let picture = crate::functions::graphics::axes_label_picture_size(
+          label,
+        )
+        .map(|(w, h)| {
+          let k =
+            f64::from(font_size) / crate::functions::plot_padding::LABEL_FONT;
+          (w * k, h * k)
+        });
+        let half_h = picture.map_or(font_size as f64 * 0.5, |(_, h)| h * 0.5);
         // A label string holding newlines (`"rate\n(units)"`) is set as
         // a block of lines centered on its anchor.
         let lines: Vec<String> = if label.contains('\n') {
@@ -6849,10 +7081,15 @@ fn draw_axes_on_box_with_ticks(
         // past them. The width is that of the label as set, a styled
         // `Style[…, Large]` label's at its own font size. Wolfram sets
         // every axis label upright, the z axis's too.
-        let own_w = lines
-          .iter()
-          .map(|line| label_half_width(line, font_size))
-          .fold(0.0_f64, f64::max);
+        let own_w = picture.map_or_else(
+          || {
+            lines
+              .iter()
+              .map(|line| label_half_width(line, font_size))
+              .fold(0.0_f64, f64::max)
+          },
+          |(w, _)| w * 0.5,
+        );
         let side = TICK_LABEL_OFFSET * 0.6 + tick_w + own_w;
         let below = TICK_LABEL_OFFSET
           + half_h
@@ -6875,29 +7112,43 @@ fn draw_axes_on_box_with_ticks(
         } else {
           (mid_x + perpx * offset * sign, mid_y + perpy * offset * sign)
         };
-        let content = if lines.len() == 1 {
-          lines[0].clone()
-        } else {
-          use std::fmt::Write;
-          let mut out = String::new();
-          for (i, line) in lines.iter().enumerate() {
-            let dy = if i == 0 { -block_shift } else { pitch };
-            let _ = write!(
-              out,
-              "<tspan x=\"{lx:.1}\" dy=\"{dy:.1}\">{}</tspan>",
-              crate::functions::graphics::tspan_line(line)
-            );
+        if let Some((w, h)) = picture {
+          if let Some(markup) = crate::functions::plot::tick_label_picture_svg(
+            label,
+            (lx, ly),
+            (0.5, 0.5),
+            f64::from(font_size),
+            axis_color,
+          ) {
+            svg.push_str(&markup);
+            extent.add(lx - w / 2.0, ly - h / 2.0);
+            extent.add(lx + w / 2.0, ly + h / 2.0);
           }
-          out
-        };
-        svg.push_str(&format!(
+        } else {
+          let content = if lines.len() == 1 {
+            lines[0].clone()
+          } else {
+            use std::fmt::Write;
+            let mut out = String::new();
+            for (i, line) in lines.iter().enumerate() {
+              let dy = if i == 0 { -block_shift } else { pitch };
+              let _ = write!(
+                out,
+                "<tspan x=\"{lx:.1}\" dy=\"{dy:.1}\">{}</tspan>",
+                crate::functions::graphics::tspan_line(line)
+              );
+            }
+            out
+          };
+          svg.push_str(&format!(
           "<text x=\"{lx:.1}\" y=\"{ly:.1}\" font-size=\"{font_size}\" fill=\"{axis_color}\" text-anchor=\"middle\" dominant-baseline=\"middle\"{}>{content}</text>\n",
           font_face_attrs(look.label_faces[ai]),
         ));
-        for (i, line) in lines.iter().enumerate() {
-          let line_y = ly - block_shift + i as f64 * pitch;
-          let (line_w, line_h) = markup_text_size(line, font_size as f64);
-          extent.add_box(lx, line_y, line_w, line_h, "middle");
+          for (i, line) in lines.iter().enumerate() {
+            let line_y = ly - block_shift + i as f64 * pitch;
+            let (line_w, line_h) = markup_text_size(line, font_size as f64);
+            extent.add_box(lx, line_y, line_w, line_h, "middle");
+          }
         }
       }
     }
@@ -8531,7 +8782,8 @@ pub fn stream_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let count = match option("StreamPoints")
     .map(|e| evaluate_expr_to_expr(e).unwrap_or(e.clone()))
   {
-    Some(Expr::Integer(n)) if n > 0 => n as usize,
+    // Capped where the streamlines already fill the box.
+    Some(Expr::Integer(n)) if n > 0 => n.min(20_000) as usize,
     _ => 64,
   };
   let lattice = |k: usize| -> Vec<[f64; 3]> {
@@ -13157,6 +13409,66 @@ fn collect_3d_primitives(
   }
 }
 
+/// The options of each polygon of a multi-polygon `Polygon[{p1, p2, …},
+/// opts]` whose vertex options are given per polygon: a
+/// `VertexTextureCoordinates`, `VertexNormals` or `VertexColors` value with
+/// one list of per-vertex entries for each of the `count` polygons. `None`
+/// when no option is given that way.
+fn split_per_polygon_options(
+  options: &[Expr],
+  count: usize,
+) -> Option<Vec<Vec<Expr>>> {
+  let per_polygon = |value: &Expr| {
+    match value {
+    Expr::List(items) if items.len() == count => items.iter().all(|item| {
+      matches!(item, Expr::List(entries) if entries.iter().all(|e| {
+        !matches!(e, Expr::Integer(_) | Expr::Real(_) | Expr::BigInteger(_) | Expr::BigFloat(..))
+      }))
+    }),
+    _ => false,
+  }
+  };
+  let is_split = |opt: &Expr| match opt {
+    Expr::Rule {
+      pattern,
+      replacement,
+    } => {
+      matches!(pattern.as_ref(), Expr::Identifier(k)
+        if matches!(k.as_str(),
+          "VertexTextureCoordinates" | "VertexNormals" | "VertexColors"))
+        && per_polygon(replacement)
+    }
+    _ => false,
+  };
+  if count == 0 || !options.iter().any(is_split) {
+    return None;
+  }
+  Some(
+    (0..count)
+      .map(|i| {
+        options
+          .iter()
+          .map(|opt| match opt {
+            Expr::Rule {
+              pattern,
+              replacement,
+            } if is_split(opt) => {
+              let Expr::List(items) = replacement.as_ref() else {
+                unreachable!()
+              };
+              Expr::Rule {
+                pattern: pattern.clone(),
+                replacement: Box::new(items[i].clone()),
+              }
+            }
+            other => other.clone(),
+          })
+          .collect()
+      })
+      .collect(),
+  )
+}
+
 /// [`collect_3d_primitives`] before the non-face primitives drop the
 /// `FaceForm` part of their style.
 fn collect_3d_primitives_styled(
@@ -13395,6 +13707,26 @@ fn collect_3d_primitives_styled(
           } else if let Expr::List(poly_exprs) = &args[0] {
             // Polygon[{{p1, p2, …}, {q1, q2, …}, …}]: a collection of
             // polygons in one primitive.
+            let options = &args[1..];
+            if let Some(split) =
+              split_per_polygon_options(options, poly_exprs.len())
+            {
+              // Vertex options given per polygon (`VertexTextureCoordinates
+              // -> {{uv…}, {uv…}, …}`): each polygon is drawn with its own.
+              for (poly, opts) in poly_exprs.iter().zip(split) {
+                let mut sub = vec![poly.clone()];
+                sub.extend(opts);
+                collect_3d_primitives(
+                  &Expr::FunctionCall {
+                    name: "Polygon".to_string(),
+                    args: sub.into(),
+                  },
+                  style,
+                  prims,
+                );
+              }
+              return;
+            }
             for poly in poly_exprs {
               if let Some(pts) = parse_point3d_list(poly) {
                 prims.push(Primitive3D::Polygon3D {
@@ -21605,6 +21937,13 @@ fn axis_label_markup(expr: &Expr, default: Option<&str>) -> Option<String> {
     Expr::String(_) => {
       let markup = crate::functions::graphics::expr_to_svg_markup(expr);
       (!markup.is_empty()).then_some(markup)
+    }
+    // An expression TraditionalForm stacks (`1/a`) is typeset as a
+    // picture, as on a 2-D plot.
+    _ if let Some(picture) =
+      crate::functions::graphics::axes_label_fraction_picture(expr) =>
+    {
+      Some(picture)
     }
     _ => {
       use crate::functions::graphics::{
@@ -31579,6 +31918,9 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // `Mesh -> {nu, nv}` gives each direction its own count.
   let mut mesh_count: Option<[usize; 2]> = None;
   let mut mesh_counts_per_direction: Option<[usize; 2]> = None;
+  // `Mesh -> {spec_u, spec_v}` with explicit parameter values for at least
+  // one direction.
+  let mut mesh_direction_specs: Option<Vec<MeshLevels>> = None;
   let mut show_axes = true;
   let mut plot_style_expr: Option<&Expr> = None;
   // `MeshFunctions -> {f}` / `Mesh -> {{v1, v2, ...}}` / `MeshShading ->
@@ -31750,7 +32092,10 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           }
         }
         Expr::Identifier(name) if name == "Mesh" => {
-          match replacement.as_ref() {
+          // The value is often computed (`Mesh -> {Range[-q, q]/q, ...}`).
+          let mesh_value = evaluate_expr_to_expr(replacement)
+            .unwrap_or_else(|_| replacement.as_ref().clone());
+          match &mesh_value {
             Expr::Identifier(n) if n == "None" || n == "False" => {
               mesh_mode = MeshMode::None;
             }
@@ -31759,6 +32104,13 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
               mesh_count = Some([*n as usize, *n as usize]);
             }
             Expr::List(items) => {
+              // `{spec_u, spec_v}`: each direction's count or explicit
+              // parameter values (`{{u1, u2, ...}, {v1, ...}}`).
+              if items.len() == 2
+                && items.iter().any(|it| matches!(it, Expr::List(_)))
+              {
+                mesh_direction_specs = parse_mesh_levels(&mesh_value);
+              }
               // `{nu, nv}`: a count of lines for each of the default mesh
               // functions (the two parameters). With `MeshFunctions` the
               // entries are read as break values instead (below).
@@ -31861,6 +32213,26 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && !mesh_shading.is_empty();
   if mesh_function.is_none() && mesh_counts_per_direction.is_some() {
     mesh_count = mesh_counts_per_direction;
+  }
+  // The levels of the default (parameter-line) mesh. Explicit values of a
+  // parameter whose range depends on the other one are not supported, so
+  // that direction keeps the default count.
+  let mut mesh_levels = even_mesh_levels(mesh_count.unwrap_or([15, 15]));
+  if mesh_function.is_none()
+    && let Some(specs) = &mesh_direction_specs
+  {
+    let v_range = match (&v_lo_expr, &v_hi_expr) {
+      (Expr::Real(lo), Expr::Real(hi)) => Some((*lo, *hi)),
+      _ => None,
+    };
+    let ranges = [Some((u_min, u_max)), v_range];
+    for axis in 0..2 {
+      if let Some((lo, hi)) = ranges[axis]
+        && let Some(levels) = mesh_direction_levels(&specs[axis], lo, hi)
+      {
+        mesh_levels[axis] = levels;
+      }
+    }
   }
 
   // Parse parametric surfaces: body must be {fx, fy, fz} or {{fx1, fy1, fz1}, ...}
@@ -32646,7 +33018,7 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           let polylines = parameter_grid_mesh_polylines_split(
             grid_u,
             grid_v,
-            mesh_count.unwrap_or([15, 15]),
+            &mesh_levels,
             &at,
             &interpolate,
             &|i, j| exclusion_side_or_zero(sides, i, j),
@@ -33026,7 +33398,6 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut mesh_lines: Vec<MeshLine> = Vec::new();
   if mesh_mode == MeshMode::Default && !mesh_style_none && !mesh_shading_active
   {
-    let n = mesh_count.unwrap_or([15, 15]);
     // The depth pull that keeps a line in front of the facets it lies on
     // grows with the box (normalized to ±box_ratios) and with the facets.
     let extra_bias = MESH_DEPTH_BIAS
@@ -33054,7 +33425,7 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       mesh_lines.extend(parameter_grid_mesh_lines_split(
         grid_u,
         grid_v,
-        n,
+        &mesh_levels,
         &|i, j| sg[i][j].map(normalize),
         &|i, j| exclusion_side_or_zero(sides, i, j),
         &segment,
@@ -33861,8 +34232,9 @@ mod painter_order_tests {
       .collect();
     let projected: Vec<_> = tris.iter().map(|t| t.projected).collect();
     let opacities: Vec<_> = tris.iter().map(|t| t.opacity).collect();
-    let order =
-      painter_order(&verts, &projected, &depths, &opacities, &camera, None);
+    let order = painter_order(
+      &verts, &projected, &depths, &opacities, &camera, None, None,
+    );
     let covers = |t: &[Point3D; 3], (x, y): (f64, f64)| {
       let side = |a: Point3D, b: Point3D| {
         (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x)
@@ -34242,6 +34614,7 @@ mod painter_order_tests {
       &depths,
       &vec![1.0; verts.len()],
       &camera,
+      None,
       None,
     );
     assert_eq!(order.len(), verts.len());

@@ -17,6 +17,10 @@ fn carlson_rc(x: f64, y: f64) -> f64 {
   const C2: f64 = 1.0 / 7.0;
   const C3: f64 = 0.375;
   const C4: f64 = 9.0 / 22.0;
+  // The closed form R_C(0, y) = Pi/(2 Sqrt[y]) is exact to the last bit.
+  if x == 0.0 && y > 0.0 {
+    return std::f64::consts::PI / (2.0 * y.sqrt());
+  }
   let (mut xt, mut yt, w) = if y > 0.0 {
     (x, y, 1.0)
   } else {
@@ -386,6 +390,24 @@ fn pi_over_2sqrt(y: &Expr) -> Result<Expr, InterpreterError> {
 }
 
 fn rc_exact(x: &Expr, y: &Expr) -> Option<Result<Expr, InterpreterError>> {
+  // R_C(x, 0) diverges whatever x is, symbolic included.
+  if matches!(y, Expr::Integer(0)) {
+    return Some(Ok(cinf()));
+  }
+  // R_C(0, y) = Pi/(2 Sqrt[y]) for any numeric y; a negative y takes the
+  // Cauchy principal value 0.
+  if matches!(x, Expr::Integer(0))
+    && !matches!(y, Expr::Integer(0))
+    && matches!(
+      crate::evaluator::evaluate_function_call_ast("NumericQ", std::slice::from_ref(y)),
+      Ok(Expr::Identifier(ref t)) if t == "True"
+    )
+  {
+    if crate::functions::math_ast::try_eval_to_f64(y).is_some_and(|v| v < 0.0) {
+      return Some(Ok(Expr::Integer(0)));
+    }
+    return Some(pi_over_2sqrt(y));
+  }
   if !(is_exact_num(x) && is_exact_num(y)) {
     return None;
   }

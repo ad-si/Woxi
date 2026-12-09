@@ -204,7 +204,7 @@ pub fn dispatch_boolean_functions(
     "BooleanFunction" if args.len() == 2 || args.len() == 3 => {
       return Some(crate::functions::boolean_ast::boolean_function_ast(args));
     }
-    "BooleanMinimize" if args.len() == 1 || args.len() == 2 => {
+    "BooleanMinimize" if !args.is_empty() && args.len() <= 3 => {
       return Some(crate::functions::boolean_ast::boolean_minimize_ast(args));
     }
     "BooleanCountingFunction" if args.len() == 2 || args.len() == 3 => {
