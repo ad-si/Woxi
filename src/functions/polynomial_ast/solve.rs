@@ -3665,6 +3665,25 @@ fn contains_inequality_call(e: &Expr) -> bool {
 }
 
 pub fn solve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // A number is no variable to solve for: `Solve[x == 1, {1}]` reports
+  // ::ivar and stays as written.
+  if let Some(vars) = args.get(1) {
+    let candidates: Vec<&Expr> = match vars {
+      Expr::List(items) => items.iter().collect(),
+      v => vec![v],
+    };
+    if let Some(bad) = candidates
+      .into_iter()
+      .find(|v| crate::functions::predicate_ast::is_numeric_q(v))
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Solve::ivar: ",
+        bad,
+        " is not a valid variable.",
+      ));
+      return Ok(unevaluated("Solve", args));
+    }
+  }
   // In a list, a `True` constrains nothing and a `False` rules out
   // everything: `Solve[{True}]` is `{{}}`, `Solve[{x == 1, True}, x]` solves
   // `x == 1` (equations like `0 == 0` evaluate to `True` before Solve sees
