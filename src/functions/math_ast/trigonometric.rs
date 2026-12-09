@@ -1099,8 +1099,8 @@ fn build_complex_float_result(
   )
 }
 
-/// Correctly rounded `sin`/`cos`/`sinh`/`cosh` (and the inverse `atanh` and
-/// `acosh`) of a machine real. The
+/// Correctly rounded `sin`/`cos`/`sinh`/`cosh` (and the inverse `atan`,
+/// `atanh` and `acosh`) of a machine real. The
 /// platform libm's versions differ by ULPs between macOS, glibc and MSVC, which
 /// would move the last digit of the complex machine values built from them.
 mod cr {
@@ -1151,6 +1151,9 @@ mod cr {
   }
   pub(super) fn cosh(x: f64) -> f64 {
     eval(x, |v, cc| v.cosh(192, RoundingMode::ToEven, cc), f64::cosh)
+  }
+  pub(super) fn atan(x: f64) -> f64 {
+    eval(x, |v, cc| v.atan(192, RoundingMode::ToEven, cc), f64::atan)
   }
   pub(super) fn acosh(x: f64) -> f64 {
     eval(
@@ -5775,6 +5778,14 @@ pub fn arcsech_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // 1/x + I Sqrt[1 - 1/x^2] rather than with the platform's `acos`,
       // which can be an ulp off wolframscript's (ArcSech[2.] = I Pi/3), and
       // the real part is exactly 0.
+      // For x > 1 the angle is ArcTan[Sqrt[x^2 - 1]], which stays accurate
+      // near the branch point x = 1, where `1 - 1/x^2` cancels.
+      if x > 1.0 {
+        return build_complex_float_result(
+          0.0,
+          cr::atan(((x - 1.0) * (x + 1.0)).sqrt()),
+        );
+      }
       let y = 1.0 / x;
       if y.abs() < 1.0 {
         return build_complex_float_result(0.0, (1.0 - y * y).sqrt().atan2(y));
