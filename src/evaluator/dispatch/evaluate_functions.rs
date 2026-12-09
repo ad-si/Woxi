@@ -4239,6 +4239,16 @@ fn evaluate_function_call_ast_inner(
       )
       .is_none()
     {
+      // A list holding anything but integers is no permutation at all.
+      if matches!(&args[0], Expr::List(items)
+        if items.iter().any(|i| !matches!(i, Expr::Integer(_))))
+      {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "PermutationCycles::perm: ",
+          &args[0],
+          " is not a valid permutation.",
+        ));
+      }
       return Ok(unevaluated(name, args));
     }
     if let Expr::List(perm) = &args[0] {

@@ -628,30 +628,71 @@ pub fn dispatch_predicate_functions(
       ]));
     }
     // SquareFreeQ[poly, x]: no repeated factor in x — the gcd of poly and
-    // its derivative in x is free of x.
+    // its derivative in x is free of x; for a list of variables, in each.
+    // A number in place of the variables is read as a malformed option.
+    "SquareFreeQ"
+      if args.len() == 2
+        && !matches!(&args[1], Expr::List(_) | Expr::Rule { .. })
+        && crate::functions::predicate_ast::is_numeric_q(&args[1]) =>
+    {
+      use crate::syntax::MessagePiece;
+      let held = unevaluated("SquareFreeQ", args);
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        MessagePiece::Text(
+          "SquareFreeQ::nonopt: Options expected (instead of ".into(),
+        ),
+        MessagePiece::Expr(&args[1]),
+        MessagePiece::Text(") beyond position 1 in ".into()),
+        MessagePiece::Expr(&held),
+        MessagePiece::Text(
+          ". An option must be a rule or a list of rules.".into(),
+        ),
+      ]));
+      return Some(Ok(held));
+    }
     "SquareFreeQ" if args.len() == 2 => {
-      let x = &args[1];
-      let derivative = match crate::evaluator::evaluate_function_call_ast(
-        "D",
-        &[args[0].clone(), x.clone()],
-      ) {
-        Ok(d) => d,
-        Err(e) => return Some(Err(e)),
-      };
-      let gcd = match crate::evaluator::evaluate_function_call_ast(
-        "PolynomialGCD",
-        &[args[0].clone(), derivative],
-      ) {
-        Ok(Expr::FunctionCall { ref name, .. }) if name == "PolynomialGCD" => {
+      let vars: Vec<Expr> = match &args[1] {
+        Expr::List(vs) if vs.is_empty() => {
           return Some(Ok(unevaluated("SquareFreeQ", args)));
         }
-        Ok(g) => g,
-        Err(e) => return Some(Err(e)),
+        Expr::List(vs) => vs.to_vec(),
+        x => vec![x.clone()],
       };
-      return Some(crate::evaluator::evaluate_function_call_ast(
-        "FreeQ",
-        &[gcd, x.clone()],
-      ));
+      for x in &vars {
+        let derivative = match crate::evaluator::evaluate_function_call_ast(
+          "D",
+          &[args[0].clone(), x.clone()],
+        ) {
+          Ok(d) => d,
+          Err(e) => return Some(Err(e)),
+        };
+        // No variable to differentiate in (D::ivar): nothing repeats in it.
+        if matches!(&derivative, Expr::FunctionCall { name, .. } if name == "D")
+        {
+          continue;
+        }
+        let gcd = match crate::evaluator::evaluate_function_call_ast(
+          "PolynomialGCD",
+          &[args[0].clone(), derivative],
+        ) {
+          Ok(Expr::FunctionCall { ref name, .. })
+            if name == "PolynomialGCD" =>
+          {
+            return Some(Ok(unevaluated("SquareFreeQ", args)));
+          }
+          Ok(g) => g,
+          Err(e) => return Some(Err(e)),
+        };
+        match crate::evaluator::evaluate_function_call_ast(
+          "FreeQ",
+          &[gcd, x.clone()],
+        ) {
+          Ok(Expr::Identifier(ref t)) if t == "True" => {}
+          Ok(other) => return Some(Ok(other)),
+          Err(e) => return Some(Err(e)),
+        }
+      }
+      return Some(Ok(bool_expr(true)));
     }
     "SquareFreeQ" if args.len() == 1 => {
       return Some(crate::functions::predicate_ast::square_free_q_ast(args));

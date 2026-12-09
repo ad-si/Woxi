@@ -8846,6 +8846,17 @@ pub fn dispatch_list_operations(
         }
       }
     }
+    // A list that is no permutation of 1..n has no length, support or
+    // extremes.
+    "PermutationLength" | "PermutationSupport" | "PermutationMax"
+    | "PermutationMin"
+      if args.len() == 1
+        && matches!(&args[0], Expr::List(_))
+        && permutation_list_indices(name, &args[0], false).is_none() =>
+    {
+      emit_permlist(name, &args[0]);
+      return Some(Ok(unevaluated(name, args)));
+    }
     // PermutationLength[perm] — number of non-fixed points
     // Of a permutation group: the union of its generators' supports.
     "PermutationLength" | "PermutationSupport" | "PermutationMax"
@@ -12106,6 +12117,15 @@ fn build_inner_sparse(
   build_sparse_array_csr(&sa.dims, &new_default, &new_entries)
 }
 
+/// `<head>::permlist` for a list that is no permutation.
+fn emit_permlist(head: &str, list: &Expr) {
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    &format!("{head}::permlist: Invalid permutation list "),
+    list,
+    ".",
+  ));
+}
+
 /// The zero-based images of a permutation list, or `None` for an argument
 /// that names no permutation. A permutation list has to be a
 /// rearrangement of `1..n`; a repeat, a zero or a value past the end used
@@ -12136,10 +12156,7 @@ pub fn permutation_list_indices(
     .any(|(i, &value)| value != i as i128 + 1)
   {
     if report {
-      crate::emit_message(&format!(
-        "{head}::permlist: Invalid permutation list {}.",
-        crate::syntax::format_expr(expr, crate::syntax::ExprForm::Output)
-      ));
+      emit_permlist(head, expr);
     }
     return None;
   }

@@ -4145,3 +4145,117 @@ mod differential_sweep_argument_validation {
     check("GroebnerBasis[{x - 1, y - 2}, {x}, {x, y}]", "{}", &[]);
   }
 }
+
+mod differential_sweep_waves_and_patterns {
+  use super::*;
+
+  #[test]
+  fn square_free_q_variables() {
+    check(
+      "SquareFreeQ[12, 2]",
+      "SquareFreeQ[12, 2]",
+      &[
+        "SquareFreeQ::nonopt: Options expected (instead of 2) beyond \
+         position 1 in SquareFreeQ[12, 2]. An option must be a rule or a \
+         list of rules.",
+      ],
+    );
+    check("SquareFreeQ[x^2, {x}]", "False", &[]);
+    check("SquareFreeQ[x^2 y, {x, y}]", "False", &[]);
+    check("SquareFreeQ[x y, {x, y}]", "True", &[]);
+    check("SquareFreeQ[x^2 y, {y}]", "True", &[]);
+    check("SquareFreeQ[x^2, {}]", "SquareFreeQ[x^2, {}]", &[]);
+    check(
+      "SquareFreeQ[x^2, \"a\"]",
+      "True",
+      &["D::ivar: a is not a valid variable."],
+    );
+  }
+
+  #[test]
+  fn triangle_wave_rounds_like_wolframscript() {
+    // f = t - Round[t - 1/4], then 1 - |4 f - 1|.
+    check(
+      "{TriangleWave[0.3], TriangleWave[0.4], TriangleWave[-7.85326792782739]}",
+      "{0.8, 0.3999999999999999, 0.5869282886904408}",
+      &[],
+    );
+    check(
+      "TriangleWave[{-1.5, 2.3}, -25.551786835403387]",
+      "0.7935799490657429",
+      &[],
+    );
+  }
+
+  #[test]
+  fn waves_with_ranges() {
+    check(
+      "{TriangleWave[{1, 3}, 1/3], SawtoothWave[{1, 3}, 1/3], \
+       SquareWave[{1, 3}, 1/3]}",
+      "{8/3, 5/3, 3}",
+      &[],
+    );
+    check(
+      "{TriangleWave[{0, Pi}, 1/8], SquareWave[{0, Pi}, 0.2], \
+       SquareWave[{1, 2, 3}, 0.5], SquareWave[{a, b}, 0.2]}",
+      "{TriangleWave[{0, Pi}, 1/8], SquareWave[{0, Pi}, 0.2], \
+       SquareWave[{1, 2, 3}, 0.5], SquareWave[{a, b}, 0.2]}",
+      &[],
+    );
+    check(
+      "{SquareWave[{1, 2.5}, 0.7], SquareWave[{1, 2}, Pi], SquareWave[Pi], \
+       SquareWave[E]}",
+      "{1., 2, 1, -1}",
+      &[],
+    );
+    // Only a {min, max} pair threads over a list of points.
+    check(
+      "{SawtoothWave[2, {0.3, 0.4}], SawtoothWave[{1, 2}, {0.3, 0.4}]}",
+      "{SawtoothWave[2, {0.3, 0.4}], {1.3, 1.4}}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn activate_takes_symbol_patterns() {
+    check("Activate[Inactive[f][1], _]", "f[1]", &[]);
+    check("Activate[Inactive[f][1], _f]", "Inactive[f][1]", &[]);
+    check(
+      "Activate[Inactive[f][1] + Inactive[g][2], f | g]",
+      "f[1] + g[2]",
+      &[],
+    );
+    check(
+      "Activate[Inactive[f][1], f | 1]",
+      "Activate[Inactive[f][1], f | 1]",
+      &[
+        "Activate::sympatt: Symbol or symbol pattern expected at position 2 \
+         in Activate[Inactive[f][1], f | 1].",
+      ],
+    );
+  }
+
+  #[test]
+  fn permutation_properties_need_a_permutation() {
+    check(
+      "PermutationLength[{a, b}]",
+      "PermutationLength[{a, b}]",
+      &["PermutationLength::permlist: Invalid permutation list {a, b}."],
+    );
+    check(
+      "PermutationMax[{1, 1}]",
+      "PermutationMax[{1, 1}]",
+      &["PermutationMax::permlist: Invalid permutation list {1, 1}."],
+    );
+    check(
+      "PermutationCycles[{a}]",
+      "PermutationCycles[{a}]",
+      &["PermutationCycles::perm: {a} is not a valid permutation."],
+    );
+    check(
+      "{PermutationLength[{}], PermutationMax[{2, 1}]}",
+      "{0, 2}",
+      &[],
+    );
+  }
+}

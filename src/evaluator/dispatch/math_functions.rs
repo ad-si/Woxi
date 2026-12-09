@@ -4011,9 +4011,12 @@ pub fn dispatch_math_functions(
       return Some(crate::functions::math_ast::trig_reduce_ast(args));
     }
     // The wave functions thread over a list of points: SquareWave[{0.4,
-    // 1.2}] and SquareWave[{min, max}, {0.4, 1.2}] are lists of values.
+    // 1.2}] and SquareWave[{min, max}, {0.4, 1.2}] are lists of values (a
+    // first argument that is no {min, max} pair leaves the call alone).
     "SquareWave" | "TriangleWave" | "SawtoothWave"
-      if (args.len() == 1 || args.len() == 2)
+      if (args.len() == 1
+        || args.len() == 2
+          && matches!(&args[0], Expr::List(range) if range.len() == 2))
         && matches!(args.last(), Some(Expr::List(_))) =>
     {
       let Some(Expr::List(points)) = args.last() else {
