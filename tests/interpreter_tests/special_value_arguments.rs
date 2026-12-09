@@ -2322,3 +2322,96 @@ mod big_argument_hangs {
     check("Length[DistanceMatrix[Table[0, 3000]]]", "3000", &[]);
   }
 }
+
+mod hard_errors_as_messages_2 {
+  use super::*;
+
+  #[test]
+  fn plot_variable_that_is_a_number() {
+    for e in [
+      "Plot[x, {\"a\", 0, 1}]",
+      "Plot[x, {1/2, 0, 1}]",
+      "Plot[{1, 2, 3}, {1, 2, 3}]",
+      "ParametricPlot[{1, 2, 3}, {1, 2, 3}]",
+      "LogPlot[{1, 2, 3}, {1, 2, 3}]",
+    ] {
+      let (r, _) = eval(e);
+      assert_eq!(r, "$Failed", "{e}");
+    }
+    check(
+      "ComplexPlot[z, {1, 0, 1 + I}]",
+      "ComplexPlot[z, {1, 0, 1 + I}]",
+      &[],
+    );
+  }
+
+  #[test]
+  fn curl_fit_string_insert_turing_machine_image_compose() {
+    check(
+      "Curl[{x, y, z}, {1, 2, 3}]",
+      "Curl[{x, y, z}, {1, 2, 3}]",
+      &[],
+    );
+    check(
+      "Fit[{1, 2}, {x}, {}]",
+      "Fit[{1, 2}, {x}, {}]",
+      &[
+        "Fit::dmrv: If the number of argument to Fit is fewer than 3, the \
+         first argument should be a list {designMatrix, response}.",
+      ],
+    );
+    let psl = |what: &str, place: &str| {
+      format!(
+        "StringInsert::psl: Position specification {what} in {place} is not \
+         a machine-sized integer or a list of machine-sized integers."
+      )
+    };
+    check(
+      "StringInsert[\"abc\", \"x\", 1.5]",
+      "StringInsert[abc, x, 1.5]",
+      &[&psl("1.5", "StringInsert[abc, x, 1.5]")],
+    );
+    check(
+      "StringInsert[\"abc\", \"x\", {1, \"a\"}]",
+      "StringInsert[abc, x, {1, a}]",
+      &[&psl("2", "{1, a}")],
+    );
+    check(
+      "{StringInsert[\"abc\", \"x\", {1, 2}], \
+       StringInsert[{\"abc\", \"de\"}, \"x\", 2]}",
+      "{xaxbc, {axbc, dxe}}",
+      &[],
+    );
+    let nspec = |r: &str| {
+      format!(
+        "TuringMachine::nspec: The rule specification {r} must be a list of \
+         rules of the form {{si, ai}} -> {{sn, kn, off}} or of the form n, \
+         {{n}}, {{n, s}}, {{n, s, k}} or {{n, s, k, r}} where n, s and k are \
+         integers and r is an integer, list of integers or list of offsets."
+      )
+    };
+    check(
+      "TuringMachine[{1, x}, {{1, 2}, {3, 4}}]",
+      "TuringMachine[{1, x}, {{1, 2}, {3, 4}}]",
+      &[&nspec("{1, x}")],
+    );
+    check(
+      "TuringMachine[x, {1, {0}}, 2]",
+      "TuringMachine[x, {1, {0}}, 2]",
+      &[&nspec("x")],
+    );
+    check(
+      "TuringMachine[{2506}, {1, {0, 0, 0}}, 1]",
+      "{{{1, 1, 0}, {0, 0, 0}}, {{2, 2, 1}, {1, 0, 0}}}",
+      &[],
+    );
+    check(
+      "ImageCompose[{1, 2, 3}, {{1, 2}, {3}}]",
+      "ImageCompose[{1, 2, 3}, {{1, 2}, {3}}]",
+      &[
+        "ImageCompose::imginv: Expecting an image or graphics instead of \
+         {1, 2, 3}.",
+      ],
+    );
+  }
+}

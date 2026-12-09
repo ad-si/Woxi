@@ -67,7 +67,9 @@ pub fn turing_machine_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return turing_machine_infinite(args);
   }
 
-  let rule = parse_rule(&args[0])?;
+  let Some(rule) = parse_rule(&args[0]) else {
+    return Ok(unevaluated("TuringMachine", args));
+  };
   let (state, start_pos, tape) = parse_init(&args[1])?;
   rule.warn_initial_state(&args[1], &state);
   let steps = match &args[2] {
@@ -211,16 +213,18 @@ fn is_rule(e: &Expr) -> bool {
       if (name == "Rule" || name == "RuleDelayed") && args.len() == 2)
 }
 
-fn parse_rule(expr: &Expr) -> Result<MachineRule, InterpreterError> {
+/// The machine a rule specification names, or None (after
+/// `TuringMachine::nspec` for a malformed one) to stay unevaluated.
+fn parse_rule(expr: &Expr) -> Option<MachineRule> {
   let explicit = match expr {
     Expr::List(items) => !items.is_empty() && items.iter().all(is_rule),
     e => is_rule(e),
   };
   if explicit {
-    return Ok(MachineRule::Rules(expr.clone()));
+    return Some(MachineRule::Rules(expr.clone()));
   }
   let (rule_num, num_states, num_colors) = parse_rule_spec(expr)?;
-  Ok(MachineRule::Numbered {
+  Some(MachineRule::Numbered {
     rule_num,
     transitions: decode_rule(rule_num, num_states, num_colors),
     num_states,
@@ -228,50 +232,40 @@ fn parse_rule(expr: &Expr) -> Result<MachineRule, InterpreterError> {
   })
 }
 
-/// Parse rule: integer n or {n, s, k}
-fn parse_rule_spec(
-  expr: &Expr,
-) -> Result<(u64, usize, usize), InterpreterError> {
-  match expr {
-    Expr::Integer(n) => Ok((*n as u64, 2, 2)),
-    // `{n, s}`: two colors.
-    Expr::List(items) if items.len() == 2 => {
-      let (Expr::Integer(n), Expr::Integer(s)) = (&items[0], &items[1]) else {
-        return Err(InterpreterError::EvaluationError(
-          "TuringMachine: rule number and states must be integers".into(),
-        ));
-      };
-      Ok((*n as u64, *s as usize, 2))
+/// A numbered rule `n`, `{n}`, `{n, s}` or `{n, s, k}` as (n, s, k).
+fn parse_rule_spec(expr: &Expr) -> Option<(u64, usize, usize)> {
+  let int = |e: &Expr| match e {
+    Expr::Integer(n) => u64::try_from(*n).ok(),
+    _ => None,
+  };
+  let parsed = match expr {
+    Expr::List(items) => {
+      let ns: Option<Vec<u64>> = items.iter().map(int).collect();
+      match ns.as_deref() {
+        Some([n]) => Some((*n, 2, 2)),
+        Some([n, s]) => Some((*n, *s as usize, 2)),
+        Some([n, s, k]) => Some((*n, *s as usize, *k as usize)),
+        // `{n, s, k, r}` (neighborhood) is a valid form Woxi does not run.
+        _ if items.len() == 4
+          && items[..3].iter().all(|e| int(e).is_some()) =>
+        {
+          return None;
+        }
+        _ => None,
+      }
     }
-    Expr::List(items) if items.len() == 3 => {
-      let n = match &items[0] {
-        Expr::Integer(n) => *n as u64,
-        _ => {
-          return Err(InterpreterError::EvaluationError(
-            "TuringMachine: rule number must be an integer".into(),
-          ));
-        }
-      };
-      let s = match &items[1] {
-        Expr::Integer(s) => *s as usize,
-        _ => {
-          return Err(InterpreterError::EvaluationError(
-            "TuringMachine: number of states must be an integer".into(),
-          ));
-        }
-      };
-      let k = match &items[2] {
-        Expr::Integer(k) => *k as usize,
-        _ => {
-          return Err(InterpreterError::EvaluationError(
-            "TuringMachine: number of colors must be an integer".into(),
-          ));
-        }
-      };
-      Ok((n, s, k))
-    }
-    _ => Ok((0, 2, 2)), // fallback
+    other => int(other).map(|n| (n, 2, 2)),
+  };
+  if parsed.is_none() {
+    crate::emit_message(&format!(
+      "TuringMachine::nspec: The rule specification {} must be a list of \
+       rules of the form {{si, ai}} -> {{sn, kn, off}} or of the form n, \
+       {{n}}, {{n, s}}, {{n, s, k}} or {{n, s, k, r}} where n, s and k are \
+       integers and r is an integer, list of integers or list of offsets.",
+      expr_to_string(expr)
+    ));
   }
+  parsed
 }
 
 /// Parse init: `{state_spec, tape}` where state_spec is `s`, `{s}` or
@@ -396,7 +390,9 @@ fn background_pattern(bg: &Expr) -> Option<Vec<Expr>> {
 /// rest come from the initial content or the background. Wolfram reports the
 /// window spanning every offset the head reached plus the initial content.
 fn turing_machine_infinite(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  let rule = parse_rule(&args[0])?;
+  let Some(rule) = parse_rule(&args[0]) else {
+    return Ok(unevaluated("TuringMachine", args));
+  };
   let steps = match &args[2] {
     Expr::Integer(n) => *n as usize,
     _ => return Ok(unevaluated("TuringMachine", args)),

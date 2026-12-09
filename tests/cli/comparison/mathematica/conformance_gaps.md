@@ -6171,6 +6171,14 @@ instruction number has no counterpart in Woxi.
 
 ## Graphics and plotting
 
+### A plot variable that is a number
+
+`LogPlot`, `LogLinearPlot`, `LogLogPlot` and `PolarPlot` with a number as
+the variable (`LogPlot[f, {1, 2, 3}]`) print wolframscript's internal
+`StringForm::sfr` and ``Internal`LocalizedBlock::novar`` messages before
+returning `$Failed`; Woxi returns `$Failed` silently, as `Plot` and
+`ParametricPlot` do in both.
+
 ### `Attributes[GraphicsComplex]` (unverified)
 
 Woxi gives `GraphicsComplex` `NHoldRest`, so `N` leaves the primitives'

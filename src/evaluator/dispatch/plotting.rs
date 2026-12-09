@@ -753,6 +753,39 @@ pub fn dispatch_plotting(
     ]));
     return Some(Ok(call(name, args.to_vec())));
   }
+  // A one-range plot whose variable is a number or a string gives up:
+  // `$Failed` for the real plots, unevaluated for the complex ones.
+  if matches!(
+    name,
+    "Plot"
+      | "LogPlot"
+      | "LogLinearPlot"
+      | "LogLogPlot"
+      | "PolarPlot"
+      | "ParametricPlot"
+      | "ComplexPlot"
+      | "ComplexPlot3D"
+  ) && let Some(Expr::List(range)) = args.get(1)
+    && range.len() == 3
+    // A symbol is the variable even when it has a value (plots hold it).
+    && !matches!(&range[0], Expr::Identifier(_))
+    && let Ok(var) = crate::evaluator::evaluate_expr_to_expr(&range[0])
+    && (matches!(
+      var,
+      Expr::Integer(_)
+        | Expr::BigInteger(_)
+        | Expr::Real(_)
+        | Expr::BigFloat(..)
+        | Expr::String(_)
+    ) || matches!(&var, Expr::FunctionCall { name, .. }
+        if name == "Rational" || name == "Complex"))
+  {
+    return Some(Ok(if name.starts_with("Complex") {
+      call(name, args.to_vec())
+    } else {
+      fail_expr()
+    }));
+  }
   // A complex plot's two corners must differ in both their real and their
   // imaginary part, or they span no rectangle.
   if matches!(name, "ComplexPlot" | "ComplexPlot3D")

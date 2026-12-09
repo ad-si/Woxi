@@ -26075,15 +26075,17 @@ pub fn curl_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     crate::evaluator::evaluate_expr_to_expr(&result)
   } else if field.len() == 3 && vars.len() == 3 {
     // 3D curl: {dF3/dx2 - dF2/dx3, dF1/dx3 - dF3/dx1, dF2/dx1 - dF1/dx2}
-    let var_names: Vec<&str> = vars
+    // Anything but symbols leaves the curl unevaluated.
+    let Some(var_names) = vars
       .iter()
       .map(|v| match v {
-        Expr::Identifier(s) => Ok(s.as_str()),
-        _ => Err(InterpreterError::EvaluationError(
-          "Curl: variables must be symbols".into(),
-        )),
+        Expr::Identifier(s) => Some(s.as_str()),
+        _ => None,
       })
-      .collect::<Result<Vec<_>, _>>()?;
+      .collect::<Option<Vec<_>>>()
+    else {
+      return Ok(unevaluated());
+    };
 
     let mut components = Vec::new();
     // Curl component i = dF_{(i+2)%3}/dx_{(i+1)%3} - dF_{(i+1)%3}/dx_{(i+2)%3}

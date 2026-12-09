@@ -12776,6 +12776,30 @@ pub fn string_insert_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(call);
   }
 
+  // Positions are machine integers, alone or in a list; a list names its
+  // offending element by index.
+  let machine =
+    |e: &Expr| matches!(e, Expr::Integer(n) if i64::try_from(*n).is_ok());
+  let bad = match &args[2] {
+    Expr::List(ps) => ps
+      .iter()
+      .position(|p| !machine(p))
+      .map(|i| (Expr::Integer(i as i128 + 1), args[2].clone())),
+    p if !machine(p) => Some((p.clone(), unevaluated("StringInsert", args))),
+    _ => None,
+  };
+  if let Some((what, place)) = bad {
+    let show =
+      |e: &Expr| crate::syntax::format_expr(e, crate::syntax::ExprForm::Output);
+    crate::emit_message(&format!(
+      "StringInsert::psl: Position specification {} in {} is not a \
+       machine-sized integer or a list of machine-sized integers.",
+      show(&what),
+      show(&place)
+    ));
+    return Ok(unevaluated("StringInsert", args));
+  }
+
   // Handle list of strings as first argument
   if let Expr::List(strings) = &args[0] {
     let mut results = Vec::new();

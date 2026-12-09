@@ -4290,10 +4290,14 @@ pub fn fit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         })
         .collect()
     }
+    // Anything else reads as Fit's {designMatrix, response} form, which
+    // takes only two arguments.
     _ => {
-      return Err(InterpreterError::EvaluationError(
-        "Fit: third argument must be a variable".into(),
-      ));
+      crate::emit_message(
+        "Fit::dmrv: If the number of argument to Fit is fewer than 3, the \
+         first argument should be a list {designMatrix, response}.",
+      );
+      return Ok(unevaluated("Fit", args));
     }
   };
 

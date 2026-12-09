@@ -6332,8 +6332,11 @@ pub fn image_compose_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Parse the overlay spec: either an Image, or {Image, α}.
   let (overlay_expr, alpha) = match &args[1] {
-    Expr::List(items) if items.len() == 2 => {
-      let a = expr_to_f64(&items[1])?;
+    Expr::List(items)
+      if items.len() == 2
+        && let Some(a) =
+          crate::functions::math_ast::try_eval_to_f64(&items[1]) =>
+    {
       (&items[0], Some(a))
     }
     _ => (&args[1], None),
