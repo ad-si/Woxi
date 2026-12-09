@@ -7396,6 +7396,23 @@ mod graphics {
     }
 
     #[test]
+    fn graphics_text_matrix_form_with_options_is_laid_out() {
+      // Regression: a `MatrixForm` carrying options (`TableSpacing -> 3`)
+      // in a graphics `Text` printed its raw `MatrixForm[…, TableSpacing ->
+      // 3]` source instead of the matrix's rows.
+      for text in [
+        "MatrixForm[{{1, 2}, {3, 4}}, TableSpacing -> 3]",
+        "Row[{MatrixForm[{{1, 2}, {3, 4}}, TableSpacing -> 3], \" = \", \
+         MatrixForm[{{5, 6}, {7, 8}}, TableSpacing -> {1, 2}]}]",
+      ] {
+        let svg = export_svg(&format!("Graphics[Text[{text}]]"));
+        assert!(!svg.contains("MatrixForm"), "{text}: {svg}");
+        assert!(!svg.contains("TableSpacing"), "{text}: {svg}");
+        assert!(svg.contains(">1   2<"), "{text}: {svg}");
+      }
+    }
+
+    #[test]
     fn traditional_form_padded_form_complex_label() {
       // Regression: `Text[TraditionalForm[PaddedForm[z, {4, 3}]]]` (the Argand
       // Diagram readout) printed the raw `PaddedForm(…)` call with unrounded

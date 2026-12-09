@@ -29456,7 +29456,8 @@ pub fn expr_to_svg_markup(expr: &Expr) -> String {
         // row-wise listing (`(a b; c d)`) with every entry typeset, instead
         // of printing the wrapper's own source.
         "MatrixForm"
-          if args.len() == 1
+          if !args.is_empty()
+            && args[1..].iter().all(crate::syntax::is_rule_expr)
             && matches!(&args[0], Expr::List(rows)
               if !rows.is_empty()
                 && rows.iter().all(|r| matches!(r, Expr::List(_)))) =>

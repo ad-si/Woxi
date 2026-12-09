@@ -20335,12 +20335,11 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
     // numerator) keeps its text grid instead of the literal head.
     Expr::FunctionCall { name, args }
       if name == "MatrixForm"
-        && args.len() == 1
-        && crate::functions::string_ast::matrix_form_to_string(&args[0])
+        && crate::functions::string_ast::matrix_form_to_string(args)
           .is_some() =>
     {
       let text =
-        crate::functions::string_ast::matrix_form_to_string(&args[0]).unwrap();
+        crate::functions::string_ast::matrix_form_to_string(args).unwrap();
       let lines: Vec<String> =
         text.lines().map(std::string::ToString::to_string).collect();
       let baseline = lines.len().saturating_sub(1) / 2;
