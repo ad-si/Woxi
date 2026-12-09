@@ -200,8 +200,12 @@ impl Color {
   }
 
   pub(crate) fn from_hue(h: f64, s: f64, b: f64) -> Self {
-    // HSB to RGB conversion
+    // HSB to RGB conversion. The hue wraps around, while the saturation
+    // and brightness are clipped to `0..=1` (`Hue[.5, .5, 5]` is
+    // `Hue[.5, .5, 1]`, not white).
     let h = ((h % 1.0) + 1.0) % 1.0;
+    let s = s.clamp(0.0, 1.0);
+    let b = b.clamp(0.0, 1.0);
     let i = (h * 6.0).floor() as i32;
     let f = h * 6.0 - i as f64;
     let p = b * (1.0 - s);
@@ -1733,6 +1737,12 @@ thread_local! {
   /// cut off there: an automatic range grows to hold its labels.
   static EXPLICIT_X_RANGE: std::cell::Cell<bool> =
     const { std::cell::Cell::new(false) };
+  /// The picture's own range while its primitives are drawn, when it was
+  /// widened to fill a letterboxing `ImageSize -> {w, h}` box. Unbounded
+  /// primitives (`InfiniteLine`, `HalfLine`) end at the edges of this
+  /// range, not in the spare room beside the picture.
+  static LETTERBOXED_RANGE: std::cell::Cell<Option<BBox>> =
+    const { std::cell::Cell::new(None) };
 }
 
 /// The width relative sizes are measured against on a canvas `svg_w` wide.
@@ -15951,8 +15961,11 @@ fn clip_infinite_line_to_box(
   half: bool,
   bb: &BBox,
 ) -> Option<((f64, f64), (f64, f64))> {
-  // The same region `HalfPlane`s are cut to (see `unbounded_draw_box`).
-  let bx = unbounded_draw_box(bb);
+  // The same region `HalfPlane`s are cut to (see `unbounded_draw_box`);
+  // a letterboxed picture's line ends at the edges of its own range.
+  let bx = LETTERBOXED_RANGE
+    .with(std::cell::Cell::get)
+    .unwrap_or_else(|| unbounded_draw_box(bb));
   let (x0, x1) = (bx.x_min, bx.x_max);
   let (y0, y1) = (bx.y_min, bx.y_max);
   let (mut t_lo, mut t_hi) =
@@ -23726,6 +23739,16 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let saved_relative_width = RELATIVE_WIDTH.with(|c| c.replace(drawing_width));
   let saved_explicit_x_range =
     EXPLICIT_X_RANGE.with(|c| c.replace(plot_range_x.is_some()));
+  // Widened by more than half a pixel in either direction.
+  let widened =
+    |full: f64, own: f64, px: f64| full > 0.0 && (full - own) / full * px > 0.5;
+  let letterboxed_range = (requested_bb.width() > 0.0
+    && requested_bb.height() > 0.0
+    && (widened(bb.width(), requested_bb.width(), svg_w)
+      || widened(bb.height(), requested_bb.height(), svg_h)))
+  .then_some(requested_bb);
+  let saved_letterboxed_range =
+    LETTERBOXED_RANGE.with(|c| c.replace(letterboxed_range));
   let mut prim_index = 0;
   while prim_index < primitives.len() {
     let end = emit_polygon_seam_run(
@@ -23777,6 +23800,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   RELATIVE_WIDTH.with(|c| c.set(saved_relative_width));
   EXPLICIT_X_RANGE.with(|c| c.set(saved_explicit_x_range));
+  LETTERBOXED_RANGE.with(|c| c.set(saved_letterboxed_range));
   svg.push_str("</g>\n");
 
   // Wolfram paints axes after the primitives with a thin default stroke.
@@ -41386,6 +41410,12 @@ fn item_style_entry_directives(entry: &Expr, out: &mut Vec<Expr>) {
 pub(crate) fn item_size_dims(spec: &Expr) -> (&Expr, Option<&Expr>) {
   match spec {
     Expr::List(dims) if dims.len() >= 2 => (&dims[0], Some(&dims[1])),
+    // `{w}` gives only the width, for every column, like `{w, Automatic}`.
+    Expr::List(dims)
+      if dims.len() == 1 && !matches!(dims[0], Expr::List(_)) =>
+    {
+      (&dims[0], None)
+    }
     other => (other, None),
   }
 }
@@ -77376,10 +77406,7 @@ impl DisplayGridLayout {
       match key.as_str() {
         // `ItemSize -> w`, `{w, h}` or `{{w1, w2, …}, h}`.
         "ItemSize" => {
-          let widths = match replacement.as_ref() {
-            Expr::List(items) if items.len() == 2 => &items[0],
-            other => other,
-          };
+          let widths = item_size_dims(replacement).0;
           layout.column_widths = (0..n_cols)
             .map(|j| item_size_entry_at(Some(widths), j, n_cols))
             .collect();
