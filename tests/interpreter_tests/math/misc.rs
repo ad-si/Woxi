@@ -1070,6 +1070,22 @@ mod inverse_trig_identities {
     assert_eq!(interpret("ArcCoth[-1]").unwrap(), "-Infinity");
   }
 
+  // ArcCoth[x] outside [-1, 1] is the correctly rounded ArcTanh[1/x], to the
+  // last digit on every platform (the platform's `atanh` is one ULP low on
+  // glibc for x = 2).
+  #[test]
+  fn arccoth_real_matches_arctanh_of_reciprocal() {
+    assert_eq!(interpret("ArcCoth[2.]").unwrap(), "0.5493061443340549");
+    assert_eq!(interpret("ArcTanh[0.5]").unwrap(), "0.5493061443340549");
+    assert_eq!(
+      interpret(
+        "Table[ArcCoth[x] == ArcTanh[1/x], {x, {-7.5, -3., 1.25, 2., 9.}}]"
+      )
+      .unwrap(),
+      "{True, True, True, True, True}"
+    );
+  }
+
   #[test]
   fn arccsch_zero_real_is_complex_infinity() {
     assert_eq!(interpret("ArcCsch[0.0]").unwrap(), "ComplexInfinity");
@@ -1079,9 +1095,11 @@ mod inverse_trig_identities {
   // The non-singular real branches are unchanged.
   #[test]
   fn arccoth_arccsch_real_branches_unchanged() {
-    // Round to avoid a last-ULP libm divergence between platforms
-    // (macOS ...549 vs Linux ...548).
-    assert_eq!(interpret("Round[ArcCoth[2.0], 0.001]").unwrap(), "0.549");
+    // Correctly rounded on every platform (glibc's atanh gave ...548).
+    assert_eq!(
+      interpret("ToString[ArcCoth[2.0], InputForm]").unwrap(),
+      "0.5493061443340549"
+    );
     assert_eq!(
       interpret("Round[ArcCoth[0.5], 0.0001]").unwrap(),
       "0.5493 - 1.5708*I"

@@ -2751,6 +2751,25 @@ fn chart_property(iso: &Isotope, property: &str) -> Option<Expr> {
         .collect::<Vec<_>>()
         .into(),
     ),
+    "DecayModeSymbols" if row.half_life.is_none() => missing("NotApplicable"),
+    "DecayModeSymbols" => Expr::List(
+      modes
+        .iter()
+        .map(|(c, _, m)| str_expr(&decay_mode_symbol(c, *m)))
+        .collect::<Vec<_>>()
+        .into(),
+    ),
+    "DecayEnergies" if row.half_life.is_none() => missing("NotApplicable"),
+    "DecayEnergies" => Expr::List(
+      modes
+        .iter()
+        .map(|(c, _, m)| match decay_q_value_kev(iso, c, *m) {
+          Some(q) => quantity(Expr::Real(q), "Kiloelectronvolts"),
+          None => missing("NotAvailable"),
+        })
+        .collect::<Vec<_>>()
+        .into(),
+    ),
     "DaughterNuclides" => Expr::List(
       modes
         .iter()
@@ -2772,6 +2791,64 @@ fn chart_property(iso: &Isotope, property: &str) -> Option<Expr> {
     ),
     _ => return None,
   })
+}
+
+/// The short symbol of a NUBASE decay code: `α`, `β-`, `β+`, `EC`, `SF`,
+/// `2β-`, `β-n`, … — the Greek letters spelled out, everything else (the
+/// emitted nucleons, a cluster's `14C`) kept as NUBASE writes it.
+fn decay_mode_symbol(
+  code: &str,
+  mode: Option<(&'static str, Option<(i128, i128)>)>,
+) -> String {
+  if matches!(mode, Some(("cluster emission", _))) {
+    return code.to_string();
+  }
+  match code {
+    "e+" => "β+".to_string(),
+    _ => code.replace('B', "β").replace('A', "α"),
+  }
+}
+
+/// Atomic mass (in u) of the bundled isotope `(z, a)`.
+fn isotope_mass(z: i128, a: i128) -> Option<f64> {
+  ALL_ISOTOPES
+    .iter()
+    .find(|i| i.atomic_number == z && i.mass_number == a)
+    .map(|i| i.atomic_mass)
+}
+
+/// Electron mass in u (CODATA 2018).
+const ELECTRON_MASS_U: f64 = 5.485_799_090_65e-4;
+
+/// The energy a decay releases (its Q-value) in keV, from the atomic masses
+/// of parent, daughter and emitted particles:
+/// `Q = (M(parent) − M(daughter) − Σ M(emitted))·c²`, with the two extra
+/// electron masses a positron emission leaves behind. Fissions and the
+/// β-delayed multi-step modes have no single Q-value and give `None`.
+fn decay_q_value_kev(
+  iso: &Isotope,
+  code: &str,
+  mode: Option<(&'static str, Option<(i128, i128)>)>,
+) -> Option<f64> {
+  let (_, Some((dz, da))) = mode? else {
+    return None;
+  };
+  let daughter = isotope_mass(iso.atomic_number + dz, iso.mass_number + da)?;
+  let emitted = match code {
+    "B-" | "EC" | "2B-" | "2EC" => 0.0,
+    "B+" | "e+" => 2.0 * ELECTRON_MASS_U,
+    "2B+" => 4.0 * ELECTRON_MASS_U,
+    "n" | "2n" | "3n" => -da as f64 * NEUTRON_MASS_U,
+    "p" | "2p" => -dz as f64 * isotope_mass(1, 1)?,
+    "A" => isotope_mass(2, 4)?,
+    _ if code.starts_with('B') => return None,
+    // A cluster emission: the cluster is the (ΔZ, ΔA) the decay removes.
+    _ => isotope_mass(-dz, -da)?,
+  };
+  // Rounded to the eV: the masses themselves are only known to a few eV, and
+  // the subtraction would otherwise show its binary noise.
+  let kev = (iso.atomic_mass - daughter - emitted) * U_TO_MEV * 1000.0;
+  Some((kev * 1000.0).round() / 1000.0)
 }
 
 /// Canonical isotope name Woxi's entity uses: the parent element's standard
@@ -2872,7 +2949,10 @@ static SUPPORTED_PROPERTIES: &[&str] = &[
   "BindingEnergy",
   "BranchingRatios",
   "DaughterNuclides",
+  "DecayEnergies",
+  "DecayModeSymbols",
   "DecayModes",
+  "FullSymbol",
   "HalfLife",
   "IsotopeAbundance",
   "Lifetime",
@@ -2944,6 +3024,32 @@ fn get_isotope_property(iso: &Isotope, property: &str) -> Expr {
       ),
       None => missing_not_available(),
     },
+    // `Row[{Subsuperscript["", 90, 209], "Th"}]`, the atomic number below
+    // and the mass number above as prescripts.
+    "FullSymbol" => {
+      match crate::functions::element_data::element_symbol_and_name(
+        iso.atomic_number,
+      ) {
+        Some((sym, _)) => call(
+          "Row",
+          vec![Expr::List(
+            vec![
+              call(
+                "Subsuperscript",
+                vec![
+                  str_expr(""),
+                  Expr::Integer(iso.atomic_number),
+                  Expr::Integer(iso.mass_number),
+                ],
+              ),
+              str_expr(sym),
+            ]
+            .into(),
+          )],
+        ),
+        None => missing_not_available(),
+      }
+    }
     _ => chart_property(iso, property).unwrap_or_else(missing_not_available),
   }
 }

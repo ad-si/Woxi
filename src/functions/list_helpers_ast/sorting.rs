@@ -1092,10 +1092,14 @@ pub fn position_extreme_ast(
     return Ok(result);
   }
   let Some(Expr::List(items)) = args.first() else {
+    if args.first().is_some_and(is_atomic_arg) {
+      emit_nonatomic_normal_message(name, args);
+    }
     return unevaluated();
   };
+  // No elements have no positions.
   if items.is_empty() {
-    return unevaluated();
+    return Ok(Expr::List(vec![].into()));
   }
   // `PositionLargest[list, n, p]` orders the elements with the ordering
   // function p (p[a, b] is 1 when a sorts before b, 0 when they tie).
@@ -1159,9 +1163,15 @@ pub fn position_extreme_ast(
       }
       _ => crate::functions::math_ast::try_eval_to_f64(it),
     };
-    match value {
-      Some(v) => vals.push(v),
-      None => return unevaluated(),
+    if let Some(v) = value {
+      vals.push(v);
+    } else {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{name}::rvec2: Input "),
+        &args[0],
+        " is not a real-valued vector.",
+      ));
+      return unevaluated();
     }
   }
   // `PositionLargest[list, n]` groups the positions by value and keeps the n
