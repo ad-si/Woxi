@@ -6658,9 +6658,8 @@ font-size=\"90%\">i</tspan>"
        StringForm[\"value = ``\", 42]]], \"SVG\"]",
     )
     .unwrap();
-    let hex: String =
-      "value = 42".bytes().map(|b| format!("{b:02x}")).collect();
-    assert!(svg.contains(&hex), "{svg}");
+    // The tip is stored hex-encoded: "value = 42".
+    assert!(svg.contains("76616c7565203d203432"), "{svg}");
   }
 
   #[test]
