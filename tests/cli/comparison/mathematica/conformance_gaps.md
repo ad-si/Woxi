@@ -11946,15 +11946,22 @@ counterparts. This resolves the mixed sine/tangent/cosine-product case
 from seed 1794079366620147000 (2026-11-07). Higher-degree products and
 products of unrelated angles retain their exponential grouping.
 
-Some ordering differences remain. For
-`TrigToExp[Tan[x*y]*Cos[x]-Cos[3*x]+Cos[x+y]]`, the transformed product
-comes before the shifted cosine pair in Woxi and after it in Wolfram.
-For `TrigToExp[(Sin[x]^3-Tan[x+y]^2)*Sin[2*x]^2*Tan[x*y]]`, Woxi
-places the sum factor before the tangent numerator; Wolfram places it
-afterward. Expanding the difference of the two outputs gives zero.
-The minimized `TrigToExp[x-Tan[x]]` also puts `x` first in Woxi rather
-than last in Wolfram; the corresponding example with a separate `z`
-orders correctly.
+The ordering differences of `TrigToExp[Tan[x*y]*Cos[x]-Cos[3*x]+Cos[x+y]]`,
+`TrigToExp[(Sin[x]^3-Tan[x+y]^2)*Sin[2*x]^2*Tan[x*y]]` and
+`TrigToExp[x-Tan[x]]` are resolved (2026-12-09): a sum, or a power or
+product ending in one, now meets a symbol through the sum's greatest term
+(`E^(I x)` before `x`).
+
+When to expand remains undecoded. `TrigToExp[Tan[x]^2 - Sin[3x]]` and
+`TrigToExp[Tan[x]^2 + Sin[x]]` keep the grouped
+`-((E^(-I*x) - E^(I*x))^2/(E^(-I*x) + E^(I*x))^2)`, and Woxi matches.
+`TrigToExp[Tan[x]^2 - Sin[3x] + Sin[x]]` expands every term in Wolfram,
+including the tangent square:
+`I/2/E^(I*x) - I/2*E^(I*x) - I/2/E^((3*I)*x) + I/2*E^((3*I)*x) +
+2/(E^(-I*x) + E^(I*x))^2 - 1/(E^((2*I)*x)*(E^(-I*x) + E^(I*x))^2) -
+E^((2*I)*x)/(E^(-I*x) + E^(I*x))^2`. Woxi keeps the grouped form. The
+expanded form is not the smaller one (LeafCount 124 against 85), so a
+leaf-count rule does not explain it.
 
 Higher circular/hyperbolic powers now preserve grouping inside sums
 (seed 1794036713376450000, 2026-11-07). This resolves
