@@ -1045,6 +1045,32 @@ woxi eval 'TrigExpand[1 + Tan[2 x]]'
 Found by the differential fuzzer (2026-11-12). WL puts the whole sum over
 the common denominator and splits it by the numerator's monomials.
 
+Decoded 2026-12-09 (diff-fuzz seed 1796823970367173000,
+`TrigExpand[Tan[2 x]^3 - Cos[3 x]]`): WL's `TrigExpand` is its
+`TrigReduce` followed by angle expansion, and both merge terms over a
+common denominator only **within a parity class**. With `z = E^(I x)`
+per angle symbol, a term's class is the parity of its degree in each
+angle symbol (`Tan`, `Sec[2 x]`, `Sin[x]^2`, `a`, `x` are even;
+`Sin[x]`, `Cos[3 x]`, `Sec[3 x]`, `1/(Cos[x] + Sin[x])` are odd in `x`;
+`Sin[x] Sin[y]` and `Sec[x + y]` share a class, `Sin[y]` and
+`Sec[x + y]` do not). So:
+
+```sh
+wolframscript -code 'TrigExpand[a + Tan[2 x]]'      # a merged over Cos[x]^2 - Sin[x]^2
+wolframscript -code 'TrigExpand[Cos[3 x] + Tan[2 x]]' # Cos[x]^3 - 3*Cos[x]*Sin[x]^2 kept apart
+wolframscript -code 'TrigReduce[Sin[x] + Sec[3 x]]' # (2*Sec[3*x] - Sec[3*x]*Sin[2*x] + Sec[3*x]*Sin[4*x])/2
+wolframscript -code 'TrigReduce[Tan[x] + Tan[2 x]]' # Sec[x]*Sec[2*x]*Sin[3*x]
+wolframscript -code 'TrigReduce[Sin[x]^2/Cos[2 x]]' # ((1 - Cos[2*x])*Sec[2*x])/2
+```
+
+`TrigReduce` writes the class's denominator as `Sec`/`Csc` factors on
+each linearized numerator term; `TrigExpand[Tan[2 x]^3 - Tan[3 x]]`
+then equals the angle expansion of
+`-(3 Sin[x] + Sin[9 x]) Sec[2 x]^3 Sec[3 x]/4`. Woxi's `TrigReduce`
+neither treats `Sec`/`Tan` as denominators when merging nor separates
+the classes, and `TrigExpand` Together-merges across classes after
+its reduction pass.
+
 ### `Series` leading terms and coefficient forms
 
 ```sh
