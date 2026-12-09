@@ -166,6 +166,22 @@ pub(crate) fn times_width_em(c: char) -> f64 {
   }
 }
 
+/// Advance of a double-struck capital (`ℤ`, `ℝ`, …) in the fallback faces
+/// that draw it.
+const DOUBLE_STRUCK_CAPITAL_EM: f64 = 0.8;
+
+/// How many advances of the monospace estimate (0.6 em) a character takes
+/// up. A character the embedded face lacks is drawn by a fallback face, at
+/// that face's own advance, so one that runs wider than a character advance
+/// (a double-struck letter, an arrow, a wide ideograph) counts as wider.
+pub(crate) fn display_char_units(c: char) -> f64 {
+  if c.is_ascii() || atkinson_has_glyph(c) {
+    1.0
+  } else {
+    (char_width_em(c) / 0.6).max(1.0)
+  }
+}
+
 pub(crate) fn char_width_em(c: char) -> f64 {
   match c {
     ' '..='~' => ARIAL_ASCII[c as usize - 0x20] as f64 / 2048.0,
@@ -184,6 +200,13 @@ pub(crate) fn char_width_em(c: char) -> f64 {
     '\u{2212}' => 1196.0 / 2048.0,
     '\u{00D7}' => 1196.0 / 2048.0,
     '\u{00B7}' => 683.0 / 2048.0,
+    // The double-struck letters (`ℂ`, `ℝ`, `ℤ`, and the mathematical
+    // alphanumeric block) are not in the embedded face; the fallback faces
+    // that carry them draw the capitals up to 0.8 em wide, far wider than
+    // the generic advance.
+    '\u{2102}' | '\u{210D}' | '\u{2115}' | '\u{2119}' | '\u{211A}'
+    | '\u{211D}' | '\u{2124}' => DOUBLE_STRUCK_CAPITAL_EM,
+    '\u{1D538}'..='\u{1D551}' => DOUBLE_STRUCK_CAPITAL_EM,
     // Narrow combining marks and zero-width characters.
     '\u{200B}'..='\u{200D}' | '\u{2061}'..='\u{2063}' => 0.0,
     // The thin space between digit blocks (`10 000`).

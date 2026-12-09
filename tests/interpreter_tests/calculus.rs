@@ -1,5 +1,152 @@
 use super::*;
 
+mod integrate_piecewise_abs_conditions {
+  use super::*;
+
+  // `Abs[t] < c` and `Abs[t] > c` conditions split the range at `±c`, also
+  // when a piece is an inexact zero (which keeps the piece from being
+  // dropped and used to make the whole integral collapse to `0.`).
+  #[test]
+  fn split_at_both_levels() {
+    for (input, expected) in [
+      (
+        "Integrate[Piecewise[{{1, Abs[t] < 1/2}, {0., Abs[t] > 1/2}}], \
+         {t, -Infinity, Infinity}]",
+        "1.",
+      ),
+      (
+        "Integrate[Piecewise[{{1, Abs[t] < 1/2}, {0., Abs[t] > 1/2}}], \
+         {t, -1, 1}]",
+        "1.",
+      ),
+      (
+        "Integrate[Piecewise[{{1, Abs[t] < 1/2}, {0., Abs[t] > 1/2}}]^2, \
+         {t, -Infinity, Infinity}]",
+        "1.",
+      ),
+      (
+        "Integrate[Piecewise[{{1, Abs[t] > 1/2}}, 0], {t, -1, 1}]",
+        "1",
+      ),
+      (
+        "Integrate[Piecewise[{{x, Abs[x - 1] < 2}}], {x, -5, 5}]",
+        "4",
+      ),
+      (
+        "Integrate[Piecewise[{{t^2, Abs[t] > 1}}, 0], {t, -2, 2}]",
+        "14/3",
+      ),
+    ] {
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  // A switching condition that is not read off directly (`t^2 < 1/4`)
+  // has a jumping piecewise antiderivative: the integral stays unevaluated
+  // instead of subtracting it at the bounds.
+  #[test]
+  fn unsplittable_condition_stays_unevaluated() {
+    assert_eq!(
+      interpret("Integrate[Piecewise[{{1, t^2 < 1/4}}, 0.], {t, -1, 1}]")
+        .unwrap(),
+      "Integrate[Piecewise[{{1, t^2 < 1/4}}, 0.], {t, -1, 1}]"
+    );
+  }
+}
+
+mod integrate_sign_switch {
+  use super::*;
+
+  // `Sign[u]` of a linear `u` splits the range at the zero of `u`.
+  #[test]
+  fn split_at_the_zero() {
+    for (input, expected) in [
+      ("Integrate[Sign[t]^2, {t, -1, 1}]", "2"),
+      ("Integrate[Sign[t], {t, -1, 2}]", "1"),
+      ("Integrate[t Sign[t - 1], {t, 0, 2}]", "1"),
+    ] {
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+}
+
+mod integrate_sinc_type {
+  use super::*;
+
+  #[test]
+  fn improper_integrals() {
+    for (input, expected) in [
+      ("Integrate[Sinc[t]^2, {t, -Infinity, Infinity}]", "Pi"),
+      ("Integrate[Sinc[t]^2, {t, 0, Infinity}]", "Pi/2"),
+      ("Integrate[Sinc[t], {t, 0, Infinity}]", "Pi/2"),
+      ("Integrate[Sinc[-3 t], {t, -Infinity, Infinity}]", "Pi/3"),
+      (
+        "Integrate[5 Sinc[t/2]^2, {t, -Infinity, Infinity}]",
+        "10*Pi",
+      ),
+      ("Integrate[Sin[2 t]^2/t^2, {t, 0, Infinity}]", "Pi"),
+      ("Integrate[Sin[t]^2/t^2, {t, -Infinity, Infinity}]", "Pi"),
+      (
+        "Integrate[Sinc[2. t]^2, {t, 0, Infinity}]",
+        "0.7853981633974483",
+      ),
+    ] {
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+}
+
+mod limit_of_unevaluated_operations {
+  use super::*;
+
+  // Nothing is known about an unevaluated integral or sum near the limit
+  // point, so the limit stays unevaluated instead of a numeric guess.
+  #[test]
+  fn stays_unevaluated() {
+    for input in [
+      "Limit[Integrate[f[t], {t, 0, T}]/T, T -> Infinity]",
+      "Limit[Sum[f[k], {k, 1, n}]/n, n -> Infinity]",
+    ] {
+      assert_eq!(interpret(input).unwrap(), input);
+    }
+  }
+
+  // Putting the limit point into a bound of a divergent integral used to
+  // read `(1/T) Integrate[…, {t, -T/2, T/2}]` as `0 · Integrate[…]` = 0.
+  #[test]
+  fn divergent_integral_bounds_are_not_multiplied_away() {
+    for (input, expected) in [
+      (
+        "Limit[Integrate[t^2 UnitStep[t], {t, -T, T}]/T, T -> Infinity]",
+        "Infinity",
+      ),
+      (
+        "Limit[Integrate[Sign[t]^2, {t, -T/2, T/2}]/T, T -> Infinity]",
+        "1",
+      ),
+      (
+        "Limit[Integrate[Piecewise[{{0, t < 0}, {1, t >= 0}}], \
+         {t, -T/2, T/2}]/T, T -> Infinity]",
+        "1/2",
+      ),
+      (
+        "Limit[Integrate[Sinc[t]^2, {t, -T/2, T/2}]/T, T -> Infinity]",
+        "0",
+      ),
+    ] {
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  #[test]
+  fn evaluated_sums_still_resolve() {
+    assert_eq!(
+      interpret("Limit[Sum[1/k^2, {k, 1, n}], n -> Infinity]").unwrap(),
+      "Pi^2/6"
+    );
+  }
+}
+
 mod integrate_times_step {
   use super::*;
 
@@ -8285,6 +8432,69 @@ mod find_minimum {
     assert_eq!(result, "{1., {x -> 2.}}");
   }
 
+  // `Method -> "Newton"` takes trust-region steps. Started next to the
+  // saddle at the origin, where the Hessian is indefinite, the search must
+  // reach the nearby minimum at x = 1 — a line search along the Newton
+  // direction overshot to the minimum on the far side.
+  #[test]
+  fn newton_trust_region_from_an_indefinite_hessian() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "Round[FindArgMin[(x^2 - 1)^2 + y^2, {{x, 0.1}, {y, 0.5}}, \
+         Method -> \"Newton\"]]"
+      )
+      .unwrap(),
+      "{1, 0}"
+    );
+    assert_eq!(
+      interpret(
+        "Round[FindArgMin[(x^2 - 1)^2, {x, 0.1}, Method -> \"Newton\"]]"
+      )
+      .unwrap(),
+      "{1}"
+    );
+  }
+
+  // Regression: an objective whose zero set is a family of lines through a
+  // decaying Gaussian (a Demonstration's density minima) was flung far from
+  // the start by a steepest-descent step and then crept along a valley
+  // toward infinity. The trust-region Newton search stays near the start
+  // and lands on the zero lines y = ±1/√2, z = ±1/√2.
+  #[test]
+  fn newton_trust_region_stays_near_the_start() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "f = 16 E^(-x^2 - y^2 - z^2) (x^2 (1 - 2 y^2)^2 + y^2 (1 - 2 z^2)^2 \
+           + 2 x y (-1 + 2 y^2) (-1 + 2 z^2) Cos[0.4]); \
+         p = FindArgMin[Chop[f], {{x, 1}, {y, 1}, {z, 1}}, \
+           Method -> \"Newton\", MaxIterations -> 50, \
+           AccuracyGoal -> 2, PrecisionGoal -> 2]; \
+         {Norm[p] < 1.5, Round[Abs[Rest[p]], 0.01]}"
+      )
+      .unwrap(),
+      "{True, {0.71, 0.71}}"
+    );
+  }
+
+  // Explicit `AccuracyGoal` / `PrecisionGoal` settings end the search once
+  // the gradient and the step are within them, instead of iterating on to
+  // machine precision.
+  #[test]
+  fn accuracy_and_precision_goals_end_the_search() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "{(x /. Last[FindMinimum[x^4 + y^4, {{x, 1}, {y, 1}}, \
+           AccuracyGoal -> 2, PrecisionGoal -> 2]]) > 0.001, \
+         (x /. Last[FindMinimum[x^4 + y^4, {{x, 1}, {y, 1}}]]) < 0.001}"
+      )
+      .unwrap(),
+      "{True, True}"
+    );
+  }
+
   // The Newton iteration used to keep going once it sat at the rounding
   // floor of a large-magnitude root (the line search could no longer move,
   // so every remaining iteration repeated the last one), which made
@@ -11254,6 +11464,54 @@ mod ndsolve {
       )
       .unwrap(),
       "{1., 0.}"
+    );
+  }
+
+  // A test particle in elliptic coordinates between two attracting centers:
+  // it shoots away fast at first and falls into the second center at
+  // t ≈ 1564.07. With a domain of length 16000 the fixed grid's first step
+  // is far longer than that initial transient, so it must not be accepted
+  // as a jump in the right-hand side, and the solution must end at the
+  // singularity rather than run on with the grid's diverging steps.
+  const TWO_CENTERS: &str = "cp = Cosh[a[t]] - Cos[b[t]]; \
+     cm = Cosh[a[t]] + Cos[b[t]]; u = 1 + 1/cp + (3/10)/cm; \
+     q = Sinh[a[t]]^2 + Sin[b[t]]^2; \
+     eqs = {a'[t] == pa[t]/(u^2 q), b'[t] == pb[t]/(u^2 q), \
+     pa'[t] == 2 u (-Sinh[a[t]]/cp^2 - (3/10) Sinh[a[t]]/cm^2) \
+       - u^2 Sinh[a[t]] Cosh[a[t]]/q, \
+     pb'[t] == 2 u (-Sin[b[t]]/cp^2 + (3/10) Sin[b[t]]/cm^2) \
+       - u^2 Sin[b[t]] Cos[b[t]]/q, \
+     a[0] == 0.7, b[0] == 0.3, pa[0] == 400, pb[0] == 300}; ";
+
+  #[test]
+  fn long_domain_resolves_initial_transient() {
+    for span in ["2000", "16000"] {
+      assert_eq!(
+        interpret(&format!(
+          "{TWO_CENTERS} s = First[NDSolve[eqs, {{a, b, pa, pb}}, \
+           {{t, 0, {span}}}]]; \
+           {{Round[100 (a /. s)[\"Domain\"][[1, 2]]], \
+           Round[1000 {{a[1], pa[1], a[100], pa[100]}} /. s]}}"
+        ))
+        .unwrap(),
+        "{156407, {3934, 397989, 6257, 295492}}",
+        "span {span}"
+      );
+    }
+  }
+
+  #[test]
+  fn event_before_singularity_after_initial_transient() {
+    assert_eq!(
+      interpret(&format!(
+        "{TWO_CENTERS} s = First[NDSolve[eqs, {{a, b, pa, pb}}, \
+         {{t, 0, 16000}}, Method -> {{\"EventLocator\", \
+         \"Event\" :> Abs[pa[t]] > 500, \
+         \"EventAction\" :> Throw[stop = t, \"StopIntegration\"]}}]]; \
+         {{Round[100 stop], Round[pa[stop] /. s]}}"
+      ))
+      .unwrap(),
+      "{156407, 500}"
     );
   }
 
@@ -26110,6 +26368,19 @@ mod ndsolve_delay_equations {
     let code = "s = NDSolve[{x'[t] == -x[t - 37/100], x[t /; t <= 0] == 1},        x, {t, 0, 2}]; Round[{x[0.7], x[1.]} /. First[s], 10^-7]";
     assert_eq!(interpret(code).unwrap(), "{7089/20000, 1955207/10000000}");
   }
+
+  /// An algebraic equation `y[t] == x[t - 1]` defines a delayed copy of an
+  /// integrated function: `x'[t] == -y[t]` is `x'[t] == -x[t - 1]` (exact
+  /// method-of-steps values x(2) == -1/2, x(3) == -1/6), and `y`, returned
+  /// as a solution of its own, reads the delay history (it used to come
+  /// back Indeterminate).
+  #[test]
+  fn algebraic_equation_for_a_delayed_copy() {
+    let code = "s = First[NDSolve[{x'[t] == -y[t], y[t] == x[t - 1], \
+       x[t /; t <= 0] == 1, y[t /; t <= 0] == 1}, {x, y}, {t, 0, 3}]]; \
+       Round[{x[2], x[3], y[3], y[1/2]} /. s, 10^-4]";
+    assert_eq!(interpret(code).unwrap(), "{-1/2, -1667/10000, -1/2, 1}");
+  }
 }
 
 mod integrate_piecewise_disjunction {
@@ -31682,6 +31953,110 @@ mod ndsolve_finite_element_region {
     assert!(v[4] > 0.8, "dragged along under the lid: {}", v[4]);
   }
 
+  /// A `NeumannValue` on the right-hand side is the outward flux
+  /// `n·(c ∇u)` of the operator written as `∇·(-c ∇u)`: `-Laplacian[u] ==
+  /// NeumannValue[1, x == 0]` has `∂u/∂n = 1` there, so with `u == 0` at
+  /// `x == 1` (and no flux elsewhere) `u = 1 - x`; the same value on the
+  /// side of `Laplacian[u]` flips the flux, `u = x - 1`, whichever side of
+  /// the equation it is written on.
+  #[test]
+  fn neumann_value_flux_and_its_sign() {
+    for (eq, at0) in [
+      (
+        "-Laplacian[u[x, y], {x, y}] == NeumannValue[1, x == 0]",
+        1.0,
+      ),
+      (
+        "Laplacian[u[x, y], {x, y}] == NeumannValue[1, x == 0]",
+        -1.0,
+      ),
+      (
+        "NeumannValue[1, x == 0] == Laplacian[u[x, y], {x, y}]",
+        -1.0,
+      ),
+      (
+        "Laplacian[u[x, y], {x, y}] == -NeumannValue[1, x == 0]",
+        1.0,
+      ),
+      (
+        "-Laplacian[u[x, y], {x, y}] == 2 NeumannValue[1/2, x == 0]",
+        1.0,
+      ),
+    ] {
+      let v = values(&format!(
+        "s = NDSolve[{{{eq}, DirichletCondition[u[x, y] == 0, x == 1]}}, \
+         u, Element[{{x, y}}, Rectangle[]]]; {{u[0, 0.5], u[0.5, 0.2], \
+         u[0.25, 0.9]}} /. First[s]"
+      ));
+      assert_near(v[0], at0, 1e-6, eq);
+      assert_near(v[1], at0 / 2.0, 1e-6, eq);
+      assert_near(v[2], at0 * 0.75, 1e-6, eq);
+    }
+  }
+
+  /// A `NeumannValue` varying along the boundary, next to a source:
+  /// `-Laplacian[u] == 1 + NeumannValue[y, x == 0]` with `u == 0` at `x ==
+  /// 1` and no flux elsewhere. Everything fed in (the source and the
+  /// boundary flux `∫ y dy = 1/2`) leaves through `x == 1`, so `∫ ∂x u`
+  /// over that side is `-(1 + 1/2)`.
+  #[test]
+  fn neumann_value_varying_along_the_boundary() {
+    let v = values(
+      "s = NDSolve[{-Laplacian[u[x, y], {x, y}] == 1 + NeumannValue[y, \
+       x == 0], DirichletCondition[u[x, y] == 0, x == 1]}, u, \
+       Element[{x, y}, Rectangle[]]]; f = u /. First[s]; \
+       {NIntegrate[(f[1, y] - f[0.99, y])/0.01, {y, 0, 1}], \
+       f[0, 0.9] - f[0, 0.1]}",
+    );
+    assert_near(v[0], -1.5, 2e-2, "outflow at x == 1");
+    assert!(v[1] > 0.05, "more fed in where y is large: {}", v[1]);
+  }
+
+  /// A `NeumannValue` linear in the unknown is a Robin condition:
+  /// `∂u/∂n = -u` at `x == 0` and `u == 1` at `x == 1` give `u = (1 +
+  /// x)/2`.
+  #[test]
+  fn neumann_value_robin_condition() {
+    let v = values(
+      "s = NDSolve[{-Laplacian[u[x, y], {x, y}] == NeumannValue[-u[x, y], \
+       x == 0], DirichletCondition[u[x, y] == 1, x == 1]}, u, \
+       Element[{x, y}, Rectangle[]]]; {u[0, 0.5], u[0.5, 0.2]} /. First[s]",
+    );
+    assert_near(v[0], 0.5, 1e-6, "x = 0");
+    assert_near(v[1], 0.75, 1e-6, "x = 0.5");
+  }
+
+  /// The flow through a rectangular duct: `Laplacian[u] + 10 ==
+  /// NeumannValue[0, x == 0 || y == 0]` on a quarter of the section (the
+  /// symmetry lines without flux), with the conditions given as a nested
+  /// list and the region a `DiscretizeRegion` mesh of an `ImplicitRegion`,
+  /// matches the series solution.
+  #[test]
+  fn neumann_value_on_a_discretized_mesh() {
+    let v = values(
+      "m = DiscretizeRegion[ImplicitRegion[0 <= x <= 1 && 0 <= y <= 1, \
+       {x, y}], MaxCellMeasure -> {\"Length\" -> 0.1}]; \
+       s = NDSolve[{Laplacian[u[x, y], {x, y}] + 10 == NeumannValue[0, \
+       x == 0 || y == 0], {DirichletCondition[u[x, y] == 0, x == 1], \
+       DirichletCondition[u[x, y] == 0, y == 1]}}, u, \
+       Element[{x, y}, m]]; {u[0, 0], u[0.5, 0.3]} /. First[s]",
+    );
+    // 20 Σ (-1)^n / k^3 (1 - Cosh[k y]/Cosh[k]) Cos[k x], k = (n + 1/2) π.
+    let exact = |x: f64, y: f64| {
+      (0..200)
+        .map(|n| {
+          let k = (n as f64 + 0.5) * std::f64::consts::PI;
+          let sign = if n % 2 == 0 { 1.0 } else { -1.0 };
+          20.0 * sign / k.powi(3)
+            * (1.0 - (k * y).cosh() / k.cosh())
+            * (k * x).cos()
+        })
+        .sum::<f64>()
+    };
+    assert_near(v[0], exact(0.0, 0.0), 1e-4, "corner");
+    assert_near(v[1], exact(0.5, 0.3), 1e-4, "interior");
+  }
+
   /// Unknowns given applied to the variables give rules for the applied
   /// forms, as for any other `NDSolve`.
   #[test]
@@ -32656,5 +33031,25 @@ mod series_of_square_root_arguments {
       .unwrap(),
       "xx/2 + xx^2/6 + xx^3/12 + xx^4/20"
     );
+  }
+}
+
+mod inverse_hyperbolic_machine_rounding {
+  use super::*;
+
+  // The machine values do not depend on the platform libm: `ArcCoth`
+  // rounds `ArcTanh[1/x]` correctly, and `ArcSech[x]` for `x > 1` is
+  // `I ArcTan[Sqrt[x^2 - 1]]`, as wolframscript rounds it.
+  #[test]
+  fn reals_and_real_axis_complexes() {
+    for (input, expected) in [
+      ("ArcCoth[2.]", "0.5493061443340549"),
+      ("ArcCoth[Complex[2., 0.]]", "0.5493061443340549 + 0.*I"),
+      ("ArcSech[2.]", "0. + 1.0471975511965976*I"),
+      ("ArcSech[Complex[2., 0.]]", "0. + 1.0471975511965976*I"),
+      ("ArcSech[4.]", "0. + 1.318116071652818*I"),
+    ] {
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
   }
 }

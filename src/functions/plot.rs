@@ -4184,11 +4184,31 @@ fn fill_between_polygons_by_side(
   );
   xs.sort_by(|a, b| a.partial_cmp(b).unwrap());
   xs.dedup();
-  // (x, source y, target y) on the merged grid.
+  // Every y a curve takes at `x`: the samples sitting exactly there (in
+  // data order, so a vertical step contributes both of its ends), or the
+  // interpolated value between samples.
+  let ys_at = |pts: &[(f64, f64)], x: f64| -> Vec<f64> {
+    let exact: Vec<f64> =
+      pts.iter().filter(|p| p.0 == x).map(|p| p.1).collect();
+    if exact.is_empty() {
+      interp_polyline_y(pts, x).into_iter().collect()
+    } else {
+      exact
+    }
+  };
+  // (x, source y, target y) on the merged grid. A vertical step of either
+  // curve yields several rows at the same x, so the boundary follows the
+  // step instead of cutting straight to the next sample.
   let rows: Vec<(f64, f64, f64)> = xs
     .iter()
-    .filter_map(|&x| {
-      Some((x, interp_polyline_y(&src, x)?, interp_polyline_y(&tgt, x)?))
+    .flat_map(|&x| {
+      let (s, t) = (ys_at(&src, x), ys_at(&tgt, x));
+      let n = if s.is_empty() || t.is_empty() {
+        0
+      } else {
+        s.len().max(t.len())
+      };
+      (0..n).map(move |k| (x, s[k.min(s.len() - 1)], t[k.min(t.len() - 1)]))
     })
     .collect();
   let mut out: Vec<(bool, Vec<(f64, f64)>)> = Vec::new();
@@ -5423,7 +5443,8 @@ fn render_curve_tooltip_areas(
   let (x_min, x_max) = (to_axis(x_min, log_x), to_axis(x_max, log_x));
   let (y_min, y_max) = (to_axis(y_min, log_y), to_axis(y_max, log_y));
   let (xr, yr) = (x_max - x_min, y_max - y_min);
-  if !xr.is_finite() || !yr.is_finite() || xr.abs() < 1e-12 || yr.abs() < 1e-12
+  if !crate::functions::plot_epilog::span_is_drawable(x_min, x_max)
+    || !crate::functions::plot_epilog::span_is_drawable(y_min, y_max)
   {
     return String::new();
   }
@@ -5528,7 +5549,8 @@ fn render_dash_overlays(
   let (y_min, y_max) = (to_axis(y_min, log_y), to_axis(y_max, log_y));
   let xr = x_max - x_min;
   let yr = y_max - y_min;
-  if !xr.is_finite() || !yr.is_finite() || xr.abs() < 1e-12 || yr.abs() < 1e-12
+  if !crate::functions::plot_epilog::span_is_drawable(x_min, x_max)
+    || !crate::functions::plot_epilog::span_is_drawable(y_min, y_max)
   {
     return vec![String::new(); overlays.len()];
   }
@@ -5639,7 +5661,7 @@ const DEFAULT_GRID_THICKNESS: f64 = 0.2;
 /// precedence over the evenly spaced automatic lines that `GridLines ->
 /// Automatic` draws at `step` intervals. Lines that carry no style of their
 /// own inherit `default_style` (the plot's `GridLinesStyle`).
-fn resolve_grid_lines(
+pub(crate) fn resolve_grid_lines(
   explicit: &[GridLine],
   automatic: bool,
   min: f64,
@@ -13377,10 +13399,12 @@ pub(crate) fn generate_horizontal_bar_svg(
   axes_label: Option<(&str, &str)>,
   chart_style: &[WoxiColor],
   chart_legends: &[String],
-  plot_range_x: Option<(f64, f64)>,
+  value_range: Option<(f64, f64)>,
   bar_labels: &[String],
   aspect_ratio: Option<f64>,
   label_style: Option<LabelStyleSpec>,
+  value_grid: &[(f64, SeriesStyle)],
+  grid_in_front: bool,
 ) -> std::string::String {
   let sf = RESOLUTION_SCALE as f64;
   let render_width = svg_width * RESOLUTION_SCALE;
@@ -13400,7 +13424,7 @@ pub(crate) fn generate_horizontal_bar_svg(
   // Value axis (horizontal): anchored at 0 with 10% headroom past the
   // drawn bars (a stack's total, a percentile stack's 100) unless an
   // explicit PlotRange overrides it.
-  let (x_min, x_max) = if let Some((a, b)) = plot_range_x {
+  let (x_min, x_max) = if let Some((a, b)) = value_range {
     (a, b)
   } else {
     let m = rects
@@ -13547,6 +13571,41 @@ pub(crate) fn generate_horizontal_bar_svg(
     "<rect width=\"{render_width}\" height=\"{render_height}\" fill=\"{bg_fill}\"/>\n"
   ));
 
+  // `GridLines -> {xs, …}`: vertical lines at the values `xs`, across the
+  // whole plotting area, under the bars unless `"GridLinesInFront"` asks
+  // for them on top.
+  let grid_svg = {
+    let mut out = String::new();
+    let tol = (x_max - x_min).abs() * 1e-9;
+    for (gx, style) in value_grid {
+      if !gx.is_finite() || *gx < x_min - tol || *gx > x_max + tol {
+        continue;
+      }
+      let (rgb, stroke_w, dash) = grid_line_props(style);
+      // WL 15: `GridLinesStyle -> Directive[GrayLevel[0.5, 0.4]]`; a color
+      // of its own keeps that opacity.
+      let (r, g, b) = rgb.unwrap_or((128, 128, 128));
+      let alpha = style.opacity.unwrap_or(0.4);
+      let dash_attr = dash.map_or_default(|d| {
+        let parts: Vec<String> = d
+          .iter()
+          .map(|f| format!("{:.2}", f * plot_w.max(1.0)))
+          .collect();
+        format!(" stroke-dasharray=\"{}\"", parts.join(","))
+      });
+      let gxp = plot_x0 + (gx - x_min) / (x_max - x_min) * plot_w;
+      out.push_str(&format!(
+        "<line x1=\"{gxp:.2}\" y1=\"{plot_y0:.2}\" x2=\"{gxp:.2}\" \
+         y2=\"{axis_bottom:.2}\" stroke=\"rgb({r},{g},{b})\" \
+         stroke-opacity=\"{alpha}\" stroke-width=\"{stroke_w}\"{dash_attr}/>\n"
+      ));
+    }
+    out
+  };
+  if !grid_in_front {
+    svg.push_str(&grid_svg);
+  }
+
   // Bars. Category index 0 sits at the bottom band. They are edged like a
   // vertical chart's (see `add_bar_borders`).
   let edge = if crate::is_dark_mode() {
@@ -13608,6 +13667,10 @@ pub(crate) fn generate_horizontal_bar_svg(
          stroke-width=\"{:.2}\"><title>{tooltip}</title></rect>\n",
         0.75 * sf
       ));
+  }
+
+  if grid_in_front {
+    svg.push_str(&grid_svg);
   }
 
   // Axis lines: left (categories) and bottom (values), hairlines like a
@@ -15179,6 +15242,9 @@ pub enum BinSpec {
   Width(f64),
   /// Explicit bin edges (must be sorted, at least 2 elements).
   Edges(Vec<f64>),
+  /// A named bin-width rule (`"Sturges"`, `"Scott"`, `"FreedmanDiaconis"`,
+  /// `"Wand"`, `"Knuth"`).
+  Method(String),
 }
 
 /// Histogram bar-height specification (Wolfram's `hspec`).
@@ -15235,8 +15301,15 @@ pub(crate) fn histogram_bin_edges(
   if all_values.is_empty() {
     return vec![0.0, 1.0];
   }
-  // Automatic bins and a bin width `{w}` are placed exactly as
-  // `HistogramList` places them.
+  // Automatic bins, named bin-width rules and a bin width `{w}` are placed
+  // exactly as `HistogramList` places them.
+  if let Some(BinSpec::Method(method)) = bin_spec
+    && let Some((lo, hi, dx, _)) =
+      crate::functions::list_helpers_ast::wl_named_bin_spec(all_values, method)
+  {
+    let n_bins = (((hi - lo) / dx + 1e-9).floor() as usize).max(1);
+    return (0..=n_bins).map(|i| lo + i as f64 * dx).collect();
+  }
   let width = match bin_spec {
     Some(BinSpec::Width(w)) if *w > 0.0 => Some(*w),
     _ => None,
@@ -15427,8 +15500,8 @@ fn histogram_padded_range(
 }
 
 /// The frame `Frame -> True` closes a histogram's plotting area with: its
-/// four edges, and the ticks the bottom and left edges carry mirrored,
-/// unlabeled and pointing into the plot, on the top and right edges.
+/// four edges, and the given `(top, right)` tick marks, unlabeled and
+/// pointing into the plot, on the top and right edges.
 fn histogram_frame_svg(
   (x0, y0, w, h): (f64, f64, f64, f64),
   (x_scale, y_scale): (
@@ -15653,16 +15726,23 @@ pub(crate) fn generate_histogram_svg(
       log: false,
     }
   };
-  let x_ticks = crate::functions::plot_axes::AxisTicks::new(
-    x_scale,
-    false,
-    opts.ticks_x.as_ref(),
-  );
-  let y_ticks = crate::functions::plot_axes::AxisTicks::new(
-    y_scale,
-    false,
-    opts.ticks_y.as_ref(),
-  );
+  // On a frame, `FrameTicks` decides each edge's ticks: an explicit list
+  // replaces the automatic ones and `None` leaves the edge bare. The
+  // bottom and left edges carry the labeled ticks, the top and right ones
+  // their marks only.
+  let frame_edges = opts.frame_edges.as_ref().filter(|_| opts.frame);
+  let edge_ticks = |edge: usize, scale, auto: Option<&Vec<(f64, String)>>| {
+    let explicit = match frame_edges.map(|e| &e[edge]) {
+      Some(FrameEdgeTicks::None) => Some(Vec::new()),
+      Some(e @ FrameEdgeTicks::Explicit(_)) => e.explicit_labels(),
+      _ => auto.cloned(),
+    };
+    crate::functions::plot_axes::AxisTicks::new(scale, false, explicit.as_ref())
+  };
+  let x_ticks = edge_ticks(0, x_scale, opts.ticks_x.as_ref());
+  let y_ticks = edge_ticks(1, y_scale, opts.ticks_y.as_ref());
+  let top_ticks = edge_ticks(2, x_scale, opts.ticks_x.as_ref());
+  let right_ticks = edge_ticks(3, y_scale, opts.ticks_y.as_ref());
   let tick_room = |ticks: &crate::functions::plot_axes::AxisTicks| {
     ticks
       .majors
@@ -15980,7 +16060,7 @@ pub(crate) fn generate_histogram_svg(
       axes_svg.push_str(&histogram_frame_svg(
         (plot_x0, plot_y0, plot_w, plot_h),
         (x_scale, y_scale),
-        show_ticks.then_some((&x_ticks, &y_ticks)),
+        show_ticks.then_some((&top_ticks, &right_ticks)),
         theme_mark_stroke(label_fill),
         sf,
       ));
@@ -17256,17 +17336,29 @@ where
       plotters::style::text_anchor::VPos::Top,
     ));
   let dy = px((TEXT_MARKER_BASELINE - 0.76) * marker.size);
+  // SVG collapses blanks, and plotters cannot mark the text to keep
+  // them, so the leading and trailing spaces a glyph is padded with
+  // (`"   label"`, which sits off center) are set as no-break spaces.
+  let glyph = preserve_edge_spaces(&marker.glyph);
   chart
     .draw_series(points.iter().map(|&p| {
       EmptyElement::at(p)
-        + plotters::element::Text::new(
-          marker.glyph.clone(),
-          (0, dy),
-          style.clone(),
-        )
+        + plotters::element::Text::new(glyph.clone(), (0, dy), style.clone())
     }))
     .map_err(err)?;
   Ok(())
+}
+
+/// `s` with its leading and trailing spaces turned into no-break spaces,
+/// which SVG text does not collapse.
+fn preserve_edge_spaces(s: &str) -> String {
+  let body = s.trim_matches(' ');
+  if body.is_empty() {
+    return "\u{a0}".repeat(s.len());
+  }
+  let lead = s.len() - s.trim_start_matches(' ').len();
+  let trail = s.len() - s.trim_end_matches(' ').len();
+  format!("{}{body}{}", "\u{a0}".repeat(lead), "\u{a0}".repeat(trail))
 }
 
 /// Read one `PlotMarkers` entry: a glyph, optionally wrapped in `Style`
@@ -17298,7 +17390,9 @@ fn parse_one_marker(expr: &Expr) -> Option<PlotMarker> {
         .iter()
         .map(|item| match item {
           Expr::String(s) => s.clone(),
-          other => crate::syntax::expr_to_string(other),
+          // Pieces read as they typeset in a picture, so a
+          // `NumberForm[x, {5, 2}]` shows `2.65`, not its InputForm.
+          other => crate::functions::graphics::graphics_text_content(other),
         })
         .collect();
       Some(PlotMarker {
@@ -17313,6 +17407,29 @@ fn parse_one_marker(expr: &Expr) -> Option<PlotMarker> {
     // `Text[marker]` — the same glyph as `marker` itself.
     Expr::FunctionCall { name, args } if name == "Text" && args.len() == 1 => {
       parse_one_marker(&args[0])
+    }
+    // A number-format wrapper (`NumberForm[x, {5, 2}]`, …) is a text
+    // glyph showing the number as the wrapper formats it.
+    Expr::FunctionCall { name, args }
+      if !args.is_empty()
+        && matches!(
+          name.as_str(),
+          "NumberForm"
+            | "ScientificForm"
+            | "EngineeringForm"
+            | "AccountingForm"
+            | "PaddedForm"
+            | "BaseForm"
+        ) =>
+    {
+      Some(PlotMarker {
+        glyph: crate::functions::graphics::graphics_text_content(&val),
+        size: DEFAULT_MARKER_SIZE,
+        color: None,
+        open: false,
+        automatic: false,
+        graphics: None,
+      })
     }
     // `Style[marker, directives…]` — a color and/or a font size.
     Expr::FunctionCall { name, args }
@@ -18284,7 +18401,7 @@ pub(crate) fn parse_style_directives(value: &Expr) -> Option<SeriesStyle> {
 
 /// [`parse_style_directives`], optionally also keeping a style that sets
 /// only an `Opacity` (an axis's `Opacity[0]` hides its line).
-fn parse_style_directives_with(
+pub(crate) fn parse_style_directives_with(
   value: &Expr,
   keep_opacity: bool,
 ) -> Option<SeriesStyle> {

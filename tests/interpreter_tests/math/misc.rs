@@ -1049,6 +1049,29 @@ mod inverse_trig_identities {
     assert_eq!(interpret("ArcSec[2]").unwrap(), "Pi/3");
   }
 
+  // Regression: ArcCoth[x] for |x| > 1 used the platform's atanh and
+  // ArcSech[x] for x > 1 the platform's acos, so the last digit depended
+  // on the libm (Linux gave ...548 and ...979). Both now give
+  // wolframscript's digits on every platform.
+  #[test]
+  fn arccoth_arcsech_outside_unit_interval_last_digit() {
+    assert_eq!(
+      interpret("{ArcCoth[2.], ArcCoth[2.] == ArcTanh[0.5], ArcCoth[-2.]}")
+        .unwrap(),
+      "{0.5493061443340549, True, -0.5493061443340549}"
+    );
+    assert_eq!(
+      interpret("ArcSech[2.]").unwrap(),
+      "0. + 1.0471975511965976*I"
+    );
+    // Accurate close to the branch point x = 1.
+    assert_eq!(
+      interpret("Abs[Im[ArcSech[1.0000001]] - 0.000447213576996616] < 1*^-18")
+        .unwrap(),
+      "True"
+    );
+  }
+
   // A zero real argument: ArcSec/ArcCsc diverge to ComplexInfinity, ArcSech
   // to Indeterminate. Per wolframscript.
   #[test]
@@ -1070,6 +1093,22 @@ mod inverse_trig_identities {
     assert_eq!(interpret("ArcCoth[-1]").unwrap(), "-Infinity");
   }
 
+  // ArcCoth[x] outside [-1, 1] is the correctly rounded ArcTanh[1/x], to the
+  // last digit on every platform (the platform's `atanh` is one ULP low on
+  // glibc for x = 2).
+  #[test]
+  fn arccoth_real_matches_arctanh_of_reciprocal() {
+    assert_eq!(interpret("ArcCoth[2.]").unwrap(), "0.5493061443340549");
+    assert_eq!(interpret("ArcTanh[0.5]").unwrap(), "0.5493061443340549");
+    assert_eq!(
+      interpret(
+        "Table[ArcCoth[x] == ArcTanh[1/x], {x, {-7.5, -3., 1.25, 2., 9.}}]"
+      )
+      .unwrap(),
+      "{True, True, True, True, True}"
+    );
+  }
+
   #[test]
   fn arccsch_zero_real_is_complex_infinity() {
     assert_eq!(interpret("ArcCsch[0.0]").unwrap(), "ComplexInfinity");
@@ -1079,9 +1118,11 @@ mod inverse_trig_identities {
   // The non-singular real branches are unchanged.
   #[test]
   fn arccoth_arccsch_real_branches_unchanged() {
-    // Round to avoid a last-ULP libm divergence between platforms
-    // (macOS ...549 vs Linux ...548).
-    assert_eq!(interpret("Round[ArcCoth[2.0], 0.001]").unwrap(), "0.549");
+    // Correctly rounded on every platform, like ArcTanh[0.5] (the platform
+    // `atanh` gave ...548 on Linux but ...549 on macOS and in wolframscript).
+    assert_eq!(interpret("ArcCoth[2.0]").unwrap(), "0.5493061443340549");
+    assert_eq!(interpret("ArcCoth[-2.0]").unwrap(), "-0.5493061443340549");
+    assert_eq!(interpret("ArcTanh[0.5]").unwrap(), "0.5493061443340549");
     assert_eq!(
       interpret("Round[ArcCoth[0.5], 0.0001]").unwrap(),
       "0.5493 - 1.5708*I"
