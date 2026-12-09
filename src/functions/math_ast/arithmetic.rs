@@ -4486,35 +4486,32 @@ fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
         matches!(exp, Expr::Integer(1))
           && (matches!(base, Expr::Identifier(_)) || is_sum(base))
       };
-      // Whether the two mention a common symbol, also inside exponents
-      // (`E^(I x)`), which polynomial `Variables` would not report.
-      let common_variable = |p: &Expr, q: &Expr| {
-        fn symbols(e: &Expr, out: &mut Vec<String>) {
-          match e {
-            Expr::Identifier(name) => {
-              if !crate::functions::predicate_ast::is_numeric_q(e) {
-                out.push(name.clone());
-              }
-            }
-            _ => crate::syntax::expr_children(e)
-              .into_iter()
-              .for_each(|c| symbols(c, out)),
-          }
-        }
-        let (mut sp, mut sq) = (Vec::new(), Vec::new());
-        symbols(p, &mut sp);
-        symbols(q, &mut sq);
-        sq.iter().any(|v| sp.contains(v))
-      };
-      if ((power_of_sum(base_a, &exp_a) && plain(base_b, &exp_b))
-        || (power_of_sum(base_b, &exp_b) && plain(base_a, &exp_a)))
-        && common_variable(base_a, base_b)
+      if (power_of_sum(base_a, &exp_a) && plain(base_b, &exp_b))
+        || (power_of_sum(base_b, &exp_b) && plain(base_a, &exp_a))
       {
         let ord =
           crate::functions::list_helpers_ast::sorting::canonical_cmp(pa, pb);
         if ord != std::cmp::Ordering::Equal {
           return ord;
         }
+      }
+    }
+    // The same for a product ending in such a power against a symbol:
+    // `a (1 + E^y)^2 + x`, `-((1 + E^y)^2/(2 + E^y)) + x`.
+    let sum_power = |f: &Expr| {
+      let (base, exp) = wl_base_exp(f);
+      matches!(base, Expr::FunctionCall { name, .. } if name == "Plus")
+        && !matches!(exp.as_ref(), Expr::Integer(1))
+    };
+    let symbol = |f: &[std::borrow::Cow<Expr>]| matches!(f, [x] if matches!(x.as_ref(), Expr::Identifier(_)));
+    let product_led = |f: &[std::borrow::Cow<Expr>]| {
+      f.len() >= 2 && f.last().is_some_and(|l| sum_power(l))
+    };
+    if (product_led(&fa) && symbol(&fb)) || (product_led(&fb) && symbol(&fa)) {
+      let ord =
+        crate::functions::list_helpers_ast::sorting::canonical_cmp(a, b);
+      if ord != std::cmp::Ordering::Equal {
+        return ord;
       }
     }
   }

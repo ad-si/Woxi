@@ -18389,3 +18389,50 @@ mod machine_times_arbitrary_precision_complex {
     }
   }
 }
+
+/// A sum, or a power of one, meets a symbol through its greatest term:
+/// `E^y` and `a b` order before `x`, and a named constant orders like a
+/// symbol (`Pi` before `q`, after `a`).
+mod sum_against_symbol_by_greatest_term {
+  use super::*;
+
+  #[test]
+  fn sort() {
+    for (code, expected) in [
+      ("Sort[{x, 1 + E^x}]", "{1 + E^x, x}"),
+      ("Sort[{x, -1 + E^x}]", "{-1 + E^x, x}"),
+      ("Sort[{z, 1 + y^x}]", "{1 + y^x, z}"),
+      ("Sort[{y, 1 + y^x}]", "{y, 1 + y^x}"),
+      ("Sort[{E^x, 1 + E^x}]", "{E^x, 1 + E^x}"),
+      ("Sort[{x, 1 + a b}]", "{1 + a*b, x}"),
+      ("Sort[{x^2, 1 + a b}]", "{1 + a*b, x^2}"),
+      ("Sort[{b, 1 + a b}]", "{b, 1 + a*b}"),
+      ("Sort[{x, 1 + x y}]", "{x, 1 + x*y}"),
+      ("Sort[{x, 1 + Sin[x]}]", "{x, 1 + Sin[x]}"),
+      ("Sort[{q, 1 + Pi}]", "{1 + Pi, q}"),
+      ("Sort[{a, 1 + Pi}]", "{a, 1 + Pi}"),
+      ("Sort[{x, (1 + Pi)^2}]", "{(1 + Pi)^2, x}"),
+      ("Sort[{x, (1 + E^x)^2}]", "{(1 + E^x)^2, x}"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn plus() {
+    for (code, expected) in [
+      ("x + (1 + E^y)^2", "(1 + E^y)^2 + x"),
+      ("x + (1 + Pi)^2", "(1 + Pi)^2 + x"),
+      ("x + a (1 + E^y)^2", "a*(1 + E^y)^2 + x"),
+      ("x - (1 + E^y)^2/(2 + E^y)", "-((1 + E^y)^2/(2 + E^y)) + x"),
+      ("x + a (1 + y)^2", "x + a*(1 + y)^2"),
+      ("z - (1 + y)^2/(2 + y)", "-((1 + y)^2/(2 + y)) + z"),
+      (
+        "TrigToExp[Tan[x]^2 + x]",
+        "-((E^(-I*x) - E^(I*x))^2/(E^(-I*x) + E^(I*x))^2) + x",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
