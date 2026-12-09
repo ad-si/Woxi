@@ -1062,6 +1062,16 @@ mod differential_sweep {
        Indeterminate}",
       &[],
     );
+    // The same values on the real axis do not depend on the platform libm,
+    // whose `atanh(0.5)` and `acos(0.5)` are an ULP off on glibc.
+    check(
+      "{ArcCoth[2.], ArcCoth[-2.], ArcSech[2.], ArcCosh[0.5], \
+       ArcCosh[-0.5], ArcCosh[0.], ArcCosh[-1.]}",
+      "{0.5493061443340549, -0.5493061443340549, 0. + 1.0471975511965976*I, \
+       0. + 1.0471975511965976*I, 0. + 2.0943951023931957*I, \
+       0. + 1.5707963267948966*I, 0. + 3.141592653589793*I}",
+      &[],
+    );
     // The machine reals themselves give the same last digits on every
     // platform, independent of the libm's `acos`/`atanh` rounding.
     check(
