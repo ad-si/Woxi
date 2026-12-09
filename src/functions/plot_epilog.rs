@@ -1541,6 +1541,8 @@ fn render_item(
               text_w + m_left + m_right,
             ));
           }
+          // Blanks are kept (`xml:space="preserve"`), as `Graphics` text
+          // keeps them: a label padded with leading spaces sits off center.
           // resvg shifts a nested `tspan` once more per level unless it
           // names the baseline itself, which lifted the styled parts of a
           // row (`Row[{Style[Subscript[…], 12], " = ", …}]`) off its line.
@@ -1550,7 +1552,8 @@ fn render_item(
           out.push_str(&format!(
             "<text x=\"{line_x:.1}\" y=\"{py:.1}\" text-anchor=\"{text_anchor}\" \
              dominant-baseline=\"middle\" font-family=\"sans-serif\" \
-             font-size=\"{font_size:.0}\"{font_attrs} {fill}{rotate_attr}>{label}</text>\n",
+             font-size=\"{font_size:.0}\"{font_attrs} xml:space=\"preserve\" \
+             {fill}{rotate_attr}>{label}</text>\n",
           ));
         }
       }

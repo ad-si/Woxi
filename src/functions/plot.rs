@@ -17256,17 +17256,29 @@ where
       plotters::style::text_anchor::VPos::Top,
     ));
   let dy = px((TEXT_MARKER_BASELINE - 0.76) * marker.size);
+  // SVG collapses blanks, and plotters cannot mark the text to keep
+  // them, so the leading and trailing spaces a glyph is padded with
+  // (`"   label"`, which sits off center) are set as no-break spaces.
+  let glyph = preserve_edge_spaces(&marker.glyph);
   chart
     .draw_series(points.iter().map(|&p| {
       EmptyElement::at(p)
-        + plotters::element::Text::new(
-          marker.glyph.clone(),
-          (0, dy),
-          style.clone(),
-        )
+        + plotters::element::Text::new(glyph.clone(), (0, dy), style.clone())
     }))
     .map_err(err)?;
   Ok(())
+}
+
+/// `s` with its leading and trailing spaces turned into no-break spaces,
+/// which SVG text does not collapse.
+fn preserve_edge_spaces(s: &str) -> String {
+  let body = s.trim_matches(' ');
+  if body.is_empty() {
+    return "\u{a0}".repeat(s.len());
+  }
+  let lead = s.len() - s.trim_start_matches(' ').len();
+  let trail = s.len() - s.trim_end_matches(' ').len();
+  format!("{}{body}{}", "\u{a0}".repeat(lead), "\u{a0}".repeat(trail))
 }
 
 /// Read one `PlotMarkers` entry: a glyph, optionally wrapped in `Style`
@@ -17298,7 +17310,9 @@ fn parse_one_marker(expr: &Expr) -> Option<PlotMarker> {
         .iter()
         .map(|item| match item {
           Expr::String(s) => s.clone(),
-          other => crate::syntax::expr_to_string(other),
+          // Pieces read as they typeset in a picture, so a
+          // `NumberForm[x, {5, 2}]` shows `2.65`, not its InputForm.
+          other => crate::functions::graphics::graphics_text_content(other),
         })
         .collect();
       Some(PlotMarker {
@@ -17313,6 +17327,29 @@ fn parse_one_marker(expr: &Expr) -> Option<PlotMarker> {
     // `Text[marker]` — the same glyph as `marker` itself.
     Expr::FunctionCall { name, args } if name == "Text" && args.len() == 1 => {
       parse_one_marker(&args[0])
+    }
+    // A number-format wrapper (`NumberForm[x, {5, 2}]`, …) is a text
+    // glyph showing the number as the wrapper formats it.
+    Expr::FunctionCall { name, args }
+      if !args.is_empty()
+        && matches!(
+          name.as_str(),
+          "NumberForm"
+            | "ScientificForm"
+            | "EngineeringForm"
+            | "AccountingForm"
+            | "PaddedForm"
+            | "BaseForm"
+        ) =>
+    {
+      Some(PlotMarker {
+        glyph: crate::functions::graphics::graphics_text_content(&val),
+        size: DEFAULT_MARKER_SIZE,
+        color: None,
+        open: false,
+        automatic: false,
+        graphics: None,
+      })
     }
     // `Style[marker, directives…]` — a color and/or a font size.
     Expr::FunctionCall { name, args }

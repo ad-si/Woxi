@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- A `PlotMarkers` marker shows a `NumberForm` (or other number-format
+    wrapper), alone or as part of a `Row`, as its formatted number
+    (`area = 2.65`) instead of `NumberForm[2.6521, {5, 2}]`.
+    Leading and trailing spaces in a marker or plot text label are kept,
+    so a space-padded label sits off center as in Wolfram.
 - `Histogram` honors `ChartElementFunction -> "GlassRectangle"` and
     `"FadingRectangle"`, shading its bins like `BarChart`'s bars.
 - A plot legend shows each series' `PlotMarkers` shape, drawn over the
