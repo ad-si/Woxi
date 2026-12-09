@@ -1242,15 +1242,63 @@ pub fn prime_power_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let abs_n = n.abs();
       // Check if it's a prime power via factorization
       // For BigInteger, convert to u128 if possible
-      match abs_n.clone().try_into() {
-        Ok(v) => v,
-        Err(_) => {
-          // Too large, check if it's prime itself
-          return Ok(bool_expr(crate::functions::math_ast::is_prime_bigint(
-            &abs_n,
-          )));
+      if let Ok(v) = abs_n.clone().try_into() {
+        v
+      } else {
+        // Too large to trial-divide: n is a prime power iff some exact
+        // k-th root of it is prime.
+        let bits = abs_n.bits() as u32;
+        for k in 1..=bits {
+          let r = abs_n.nth_root(k);
+          if r.pow(k) == abs_n
+            && crate::functions::math_ast::is_prime_bigint(&r)
+          {
+            return Ok(bool_expr(true));
+          }
         }
+        return Ok(bool_expr(false));
       }
+    }
+    // A machine number is not an exact number.
+    other
+      if crate::syntax::contains_inexact(other)
+        && matches!(
+          crate::evaluator::evaluate_function_call_ast("NumberQ", args),
+          Ok(Expr::Identifier(ref t)) if t == "True"
+        ) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "PrimePowerQ::exact: Argument ",
+        other,
+        " in PrimePowerQ is not an exact number.",
+      ));
+      return Ok(unevaluated("PrimePowerQ", args));
+    }
+    // A Gaussian integer is tested over the Gaussian integers.
+    other if is_complex_number(other) => {
+      let gaussian = matches!(
+        (
+          crate::evaluator::evaluate_function_call_ast("Re", args),
+          crate::evaluator::evaluate_function_call_ast("Im", args),
+        ),
+        (
+          Ok(Expr::Integer(_) | Expr::BigInteger(_)),
+          Ok(Expr::Integer(_) | Expr::BigInteger(_))
+        )
+      );
+      if !gaussian {
+        return Ok(bool_expr(false));
+      }
+      return crate::evaluator::evaluate_function_call_ast(
+        "PrimePowerQ",
+        &[
+          other.clone(),
+          Expr::Rule {
+            pattern: Box::new(Expr::Identifier("GaussianIntegers".into())),
+            replacement: Box::new(Expr::Identifier("True".into())),
+          },
+        ],
+      );
     }
     _ => return Ok(bool_expr(false)),
   };

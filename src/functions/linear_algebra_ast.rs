@@ -5861,14 +5861,50 @@ pub fn eigenvalues_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         Ok(v)
       }
     };
-    let lm = finish(&lambda_minus)?;
-    let lp = finish(&lambda_plus)?;
+    let exact_numeric = matrix.iter().flatten().all(|e| {
+      crate::functions::predicate_ast::is_numeric_q(e)
+        && !crate::functions::math_ast::contains_inexact_real(e)
+    });
+    // An exact numeric matrix: a halving that cancels completely is carried
+    // out, `(2 - 2*(-1)^(1/4)*Sqrt[6])/2` is `1 - (-1)^(1/4)*Sqrt[6]`, while
+    // `((2 - I) - Sqrt[7 + 8*I])/2` stays.
+    let cancel_half = |v: Expr| -> Result<Expr, InterpreterError> {
+      if halve || !exact_numeric {
+        return Ok(v);
+      }
+      let expanded =
+        crate::evaluator::evaluate_expr_to_expr(&call1("Expand", v.clone()))?;
+      // A rational coefficient, not counting exponents ((-1)^(1/4)).
+      fn has_rational(e: &Expr) -> bool {
+        match e {
+          Expr::FunctionCall { name, args } if name == "Power" => {
+            args.first().is_some_and(has_rational)
+          }
+          Expr::FunctionCall { name, args } => {
+            name == "Rational" || args.iter().any(has_rational)
+          }
+          Expr::BinaryOp {
+            op: BinaryOperator::Power,
+            left,
+            ..
+          } => has_rational(left),
+          Expr::BinaryOp { left, right, .. } => {
+            has_rational(left) || has_rational(right)
+          }
+          Expr::UnaryOp { operand, .. } => has_rational(operand),
+          _ => false,
+        }
+      }
+      Ok(if has_rational(&expanded) { v } else { expanded })
+    };
+    let lm = cancel_half(finish(&lambda_minus)?)?;
+    let lp = cancel_half(finish(&lambda_plus)?)?;
     let mut result = vec![lm, lp];
-    // When both eigenvalues are real numbers (a complex Hermitian matrix whose
-    // diagonal differs, e.g. {{4, I}, {-I, 1}}), order them like wolframscript
-    // — decreasing magnitude. Symbolic matrices and genuinely complex
-    // eigenvalues keep the closed `minus, plus` branch order.
-    if result.iter().all(is_real_numeric_value) {
+    // When both eigenvalues are numbers (a complex Hermitian matrix whose
+    // diagonal differs, e.g. {{4, I}, {-I, 1}}, or an exact complex matrix),
+    // order them like wolframscript — decreasing magnitude. Symbolic
+    // matrices keep the closed `minus, plus` branch order.
+    if result.iter().all(is_real_numeric_value) || exact_numeric {
       sort_eigenvalues(&mut result);
     } else {
       machine_conjugate_pair_upper_first(&matrix, &mut result);
@@ -6877,6 +6913,51 @@ fn eigenvectors_impl(
   args: &[Expr],
   wanted: Option<usize>,
 ) -> Result<Expr, InterpreterError> {
+  let result = eigenvectors_direct(args, wanted)?;
+  let unresolved = |r: &Expr| matches!(r, Expr::FunctionCall { name, .. } if name == "Eigenvectors");
+  if !unresolved(&result) || args.len() != 1 {
+    return Ok(result);
+  }
+  // A rational matrix the direct route cannot resolve is cleared to integers
+  // (common denominators don't change the eigenvectors). Only as a
+  // fallback: a resolved rational matrix keeps wolframscript's normalization
+  // (Eigenvectors[{{1/2, 0}, {1/3, 1/4}}] has {3/4, 1}, not {3, 4}).
+  if !crate::functions::math_ast::contains_inexact_real(&args[0])
+    && let Some(matrix) = expr_to_matrix(&args[0])
+  {
+    let mut lcm: i128 = 1;
+    let mut rational = false;
+    for e in matrix.iter().flatten() {
+      if let Expr::FunctionCall { name, args: r } = e
+        && name == "Rational"
+        && let Expr::Integer(d) = &r[1]
+      {
+        rational = true;
+        lcm = crate::functions::math_ast::lcm_i128(lcm, *d);
+        if lcm > 1_000_000_000_000 {
+          rational = false;
+          break;
+        }
+      }
+    }
+    if rational {
+      let scaled = crate::evaluator::evaluate_expr_to_expr(&call(
+        "Times",
+        vec![Expr::Integer(lcm), args[0].clone()],
+      ))?;
+      let scaled_result = eigenvectors_direct(&[scaled], wanted)?;
+      if !unresolved(&scaled_result) {
+        return Ok(scaled_result);
+      }
+    }
+  }
+  Ok(result)
+}
+
+fn eigenvectors_direct(
+  args: &[Expr],
+  wanted: Option<usize>,
+) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
     return Err(InterpreterError::EvaluationError(
       "Eigenvectors expects exactly 1 argument".into(),
@@ -6955,6 +7036,24 @@ fn eigenvectors_impl(
       return Ok(result);
     }
     return Ok(real_vectors);
+  }
+
+  // A rational (not all-integer) matrix with rational eigenvectors: null
+  // spaces of A - l I, each vector ending in 1
+  // (Eigenvectors[{{1/2, 0}, {1/3, 1/4}}] has {3/4, 1}, not {3, 4}).
+  let is_rational = |e: &Expr| {
+    matches!(e, Expr::Integer(_))
+      || matches!(e, Expr::FunctionCall { name, .. } if name == "Rational")
+  };
+  if !has_real
+    && matrix_to_i128(&matrix).is_none()
+    && matrix.iter().flatten().all(is_rational)
+    && let Some(result) = exact_nullspace_eigenvectors(args, &matrix)?
+    && matches!(&result, Expr::List(vs) if vs.iter().all(|v| {
+      matches!(v, Expr::List(xs) if xs.iter().all(is_rational))
+    }))
+  {
+    return Ok(result);
   }
 
   // Try integer matrix path
@@ -7271,6 +7370,13 @@ fn complex_2x2_eigenvectors(
         plus(vec![num_minuend.clone(), neg(num_subtrahend.clone())]),
         den.clone(),
       ))?;
+      // A radical component over one denominator:
+      // (2 + (-5 - I Sqrt[143])/2)/6 is (-1 - I Sqrt[143])/12.
+      let x = if expr_to_gq(&x).is_none() {
+        evaluate_expr_to_expr(&call1("Together", x))?
+      } else {
+        x
+      };
       if let Some(gq) = expr_to_gq(&x) {
         let q = (gq.re.d / gcd_i128(gq.re.d, gq.im.d)).checked_mul(gq.im.d);
         if let Some(q) = q
@@ -15799,19 +15905,34 @@ pub fn principal_components_ast(
       "PrincipalComponents expects exactly 1 argument".into(),
     ));
   }
+  let not_matrix = || {
+    crate::emit_message(&format!(
+      "PrincipalComponents::matrix: Argument {} at position 1 is not a \
+       nonempty rectangular matrix.",
+      crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
+    ));
+    Ok(unevaluated("PrincipalComponents", args))
+  };
+  // Rows that are all empty have no components: {}.
+  if let Expr::List(rows) = &args[0]
+    && !rows.is_empty()
+    && rows
+      .iter()
+      .all(|r| matches!(r, Expr::List(c) if c.is_empty()))
+  {
+    return Ok(Expr::List(vec![].into()));
+  }
   let Some(data) = expr_to_matrix(&args[0]) else {
-    return Ok(unevaluated("PrincipalComponents", args));
+    return not_matrix();
   };
 
   let nrows = data.len();
   if nrows == 0 {
-    return Ok(Expr::List(vec![].into()));
+    return not_matrix();
   }
   let ncols = data[0].len();
   if ncols == 0 || data.iter().any(|r| r.len() != ncols) {
-    return Err(InterpreterError::EvaluationError(
-      "PrincipalComponents: argument must be a rectangular matrix".into(),
-    ));
+    return not_matrix();
   }
 
   // Single row: centered data is all zeros

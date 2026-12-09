@@ -1421,6 +1421,61 @@ pub fn lerch_phi_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  // A negative integer s = -k and a non-integer a: the series
+  // sum (n + a)^k z^n is rational in z,
+  //   a^k + (sum_{j=1}^{k+1} c_j z^j) / (1 - z)^(k+1),
+  //   c_j = Expand[sum_{i<j} (-1)^i Binomial[k+1, i] (j - i + a)^k].
+  if let Expr::Integer(neg_k) = s
+    && (-200..0).contains(neg_k)
+    && !matches!(a, Expr::Integer(_) | Expr::BigInteger(_))
+    && !contains_float(z)
+    && !contains_float(a)
+  {
+    use crate::evaluator::evaluate_function_call_ast as ev;
+    // The series diverges at z = 1.
+    if matches!(z, Expr::Integer(1)) {
+      return Ok(Expr::Identifier("ComplexInfinity".to_string()));
+    }
+    let k = -*neg_k;
+    let mut terms = Vec::new();
+    for j in 1..=k + 1 {
+      let mut c = Vec::new();
+      for i in 0..j {
+        let binom = ev("Binomial", &[Expr::Integer(k + 1), Expr::Integer(i)])?;
+        let sign = if i % 2 == 0 { 1 } else { -1 };
+        let base = ev("Plus", &[Expr::Integer(j - i), a.clone()])?;
+        c.push(ev(
+          "Times",
+          &[
+            Expr::Integer(sign),
+            binom,
+            ev("Power", &[base, Expr::Integer(k)])?,
+          ],
+        )?);
+      }
+      let c = ev("Expand", &[ev("Plus", &c)?])?;
+      terms.push(ev(
+        "Times",
+        &[c, ev("Power", &[z.clone(), Expr::Integer(j)])?],
+      )?);
+    }
+    let numerator = ev("Plus", &terms)?;
+    let denominator = ev(
+      "Power",
+      &[
+        ev("Subtract", &[Expr::Integer(1), z.clone()])?,
+        Expr::Integer(k + 1),
+      ],
+    )?;
+    return ev(
+      "Plus",
+      &[
+        ev("Power", &[a.clone(), Expr::Integer(k)])?,
+        ev("Divide", &[numerator, denominator])?,
+      ],
+    );
+  }
+
   // LerchPhi[z, 0, a] = 1/(1 - z): the series Σ_k z^k/(k+a)^0 is the geometric
   // series, independent of a. z = 0 is handled above.
   if is_expr_zero(s) {

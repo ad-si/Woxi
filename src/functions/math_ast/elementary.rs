@@ -2132,6 +2132,17 @@ pub fn floor_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(result) = exact_floor_ceil(&args[0], true) {
     return Ok(result);
   }
+  // An exact complex number rounds its parts exactly (the machine path
+  // below would lose digits past 2^53).
+  if !crate::syntax::contains_inexact(&args[0])
+    && crate::functions::predicate_ast::is_numeric_q(&args[0])
+    && let Some((re, im)) = complex_parts_for_rounding(&args[0])
+  {
+    let f = if true { floor_ast } else { ceiling_ast };
+    let re_r = f(&[re])?;
+    let im_r = f(&[im])?;
+    return build_complex_result(re_r, im_r);
+  }
   if let Some(n) = try_eval_to_f64(&args[0]) {
     // i128 fits ~38 decimal digits; beyond that, `.floor() as i128` saturates
     // at i128::MAX, mis-computing Floor for large symbolic products like
@@ -2211,6 +2222,17 @@ pub fn ceiling_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if let Some(result) = exact_floor_ceil(&args[0], false) {
     return Ok(result);
+  }
+  // An exact complex number rounds its parts exactly (the machine path
+  // below would lose digits past 2^53).
+  if !crate::syntax::contains_inexact(&args[0])
+    && crate::functions::predicate_ast::is_numeric_q(&args[0])
+    && let Some((re, im)) = complex_parts_for_rounding(&args[0])
+  {
+    let f = if false { floor_ast } else { ceiling_ast };
+    let re_r = f(&[re])?;
+    let im_r = f(&[im])?;
+    return build_complex_result(re_r, im_r);
   }
   if let Some(n) = try_eval_to_f64(&args[0]) {
     // f64 has ~15-16 digits of integer precision, so any magnitude beyond
@@ -2351,6 +2373,28 @@ fn floor_ceil_two_arg(
   a: &Expr,
   is_floor: bool,
 ) -> Result<Expr, InterpreterError> {
+  // A complex step and a numeric x: a Floor[x/a], rounding the Gaussian
+  // quotient.
+  if is_complex_number(a)
+    && matches!(
+      crate::evaluator::evaluate_function_call_ast("NumericQ", std::slice::from_ref(x)),
+      Ok(Expr::Identifier(ref t)) if t == "True"
+    )
+  {
+    let quotient = crate::evaluator::evaluate_function_call_ast(
+      "Divide",
+      &[x.clone(), a.clone()],
+    )?;
+    let rounded = if is_floor {
+      floor_ast(&[quotient])?
+    } else {
+      ceiling_ast(&[quotient])?
+    };
+    return crate::evaluator::evaluate_function_call_ast(
+      "Times",
+      &[a.clone(), rounded],
+    );
+  }
   // Complex x: apply componentwise to the real and imaginary parts, e.g.
   // Floor[a + b I, c] = Floor[a, c] + Floor[b, c] I.
   if let Some((re, im)) = complex_parts_for_rounding(x) {

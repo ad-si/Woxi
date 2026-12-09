@@ -12875,3 +12875,31 @@ wolframscript; Woxi keeps it unevaluated (a centered
 wolframscript gives `MinMax[Interval[{a, b}]]` as
 `{{Interval[{a, b}]}, {Interval[{a, b}]}}` (and `{1, 2}` for
 `Interval[{1, 2}]`); Woxi keeps the symbolic call unevaluated.
+
+## Machine AlternatingHarmonicNumber and KleinInvariantJ digits
+
+Woxi evaluates `AlternatingHarmonicNumber[x]` for a machine real through
+digamma, agreeing with wolframscript to about 1e-15 relative:
+`AlternatingHarmonicNumber[-7.3]` is
+`1.7750034305690359 - 1.4890473830612456*I` in Woxi and
+`1.7750034305690372 - 1.4890473830612476*I` in wolframscript.
+`KleinInvariantJ[1 + 2.5 I]` is
+`3840.490757530314 + 2.1316770428338447*^-12*I` in Woxi, while
+wolframscript reduces the argument to `2.5 I` and gives
+`3840.4907575303178 + 0.*I`.
+
+## Messages of malformed bit shifts and harmonic numbers
+
+wolframscript reports `BitShiftLeft::intm` for `BitShiftLeft[2.5, 1/2]`,
+and both `MultipleHarmonicNumber::list` and `MultipleHarmonicNumber::intarg`
+for `MultipleHarmonicNumber[{2}, 5]`; Woxi returns both calls unevaluated
+without a message.
+
+## LerchPhi with a negative integer order and an integer shift
+
+Woxi writes `LerchPhi[z, -k, a]` in closed form for a non-integer `a` only,
+matching wolframscript. wolframscript also evaluates an integer `a`, but
+each in its own shape: `LerchPhi[z, -1, 2]` is
+`(-1 + (1 - z)^(-2))/z`, `LerchPhi[z, -2, 1]` is
+`(z + z^2)/((1 - z)^3*z)` and `LerchPhi[z, -1, -2]` is
+`2 + z + z^3/(1 - z)^2`. Woxi keeps those unevaluated.

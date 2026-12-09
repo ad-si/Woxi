@@ -2080,6 +2080,48 @@ fn machine_int_position(
 /// needs a machine integer (a size, a count, an index): emit its message
 /// and leave the call unevaluated. Unchecked, such a value reached the
 /// implementation as a truncated or wrapped-around `usize`/`i64`.
+/// List functions whose subject is an atom (a number, string or symbol,
+/// and Rational/Complex too, which are atoms despite their storage) report
+/// `::normal` (`::npart` for Partition) and stay unevaluated instead of
+/// operating on the atom's internal parts.
+pub fn check_atomic_subject(
+  name: &str,
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  let pos = match (name, args.len()) {
+    ("Select", 2 | 3) | ("Append" | "Prepend", 2) | ("Split", 1 | 2) => 1,
+    ("Fold" | "FoldList", 2) => 2,
+    ("Fold" | "FoldList", 3) => 3,
+    ("Partition", 2..=6) => 1,
+    _ => return None,
+  };
+  let subject = &args[pos - 1];
+  if !crate::functions::list_helpers_ast::sorting::is_atomic_arg(subject) {
+    return None;
+  }
+  let call = Expr::FunctionCall {
+    name: name.to_string(),
+    args: args.to_vec().into(),
+  };
+  let message = if name == "Partition" {
+    crate::syntax::format_message_with_expr(
+      "Partition::npart: The expression ",
+      subject,
+      " cannot be partitioned.",
+    )
+  } else {
+    crate::syntax::format_message_with_expr(
+      &format!(
+        "{name}::normal: Nonatomic expression expected at position {pos} in "
+      ),
+      &call,
+      ".",
+    )
+  };
+  crate::emit_message(&message);
+  Some(Ok(call))
+}
+
 pub fn check_machine_int_args(
   name: &str,
   args: &[Expr],

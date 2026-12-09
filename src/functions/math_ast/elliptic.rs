@@ -1472,6 +1472,38 @@ pub fn klein_invariant_j_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
   let unevaluated = || Ok(unevaluated("KleinInvariantJ", args));
+  // J is periodic with period 1: an exact integer term drops out, whether
+  // it is the real part of a complex number or a summand of a symbolic sum.
+  if !crate::syntax::contains_inexact(&args[0])
+    && !matches!(&args[0], Expr::Integer(_) | Expr::BigInteger(_))
+  {
+    let integer_term = match &args[0] {
+      Expr::FunctionCall { name, args: terms } if name == "Plus" => terms
+        .iter()
+        .find(|t| matches!(t, Expr::Integer(n) if *n != 0))
+        .cloned(),
+      _ => None,
+    }
+    .or_else(|| {
+      match crate::evaluator::evaluate_function_call_ast(
+        "Re",
+        std::slice::from_ref(&args[0]),
+      ) {
+        Ok(Expr::Integer(n)) if n != 0 => Some(Expr::Integer(n)),
+        _ => None,
+      }
+    });
+    if let Some(n) = integer_term {
+      let shifted = crate::evaluator::evaluate_function_call_ast(
+        "Subtract",
+        &[args[0].clone(), n],
+      )?;
+      return crate::evaluator::evaluate_function_call_ast(
+        "KleinInvariantJ",
+        &[shifted],
+      );
+    }
+  }
   // Exact value at the lemniscatic point: J(i) = 1.
   if matches!(&args[0], Expr::Identifier(s) if s == "I") {
     return Ok(Expr::Integer(1));

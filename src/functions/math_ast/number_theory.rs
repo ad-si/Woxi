@@ -915,6 +915,12 @@ pub fn subfactorial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if n < 0 {
       return Ok(unevaluated("Subfactorial", args));
     }
+    // !n has about n log2(n) bits.
+    if n > 1_000_000 {
+      crate::evaluator::reserve_memory(
+        (n as u128).saturating_mul(128 - n.leading_zeros() as u128) / 8,
+      )?;
+    }
     let result = if n == 0 {
       Expr::Integer(1)
     } else if n == 1 {
@@ -951,6 +957,32 @@ pub fn subfactorial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// a non-negative integer; series-expansion is wired up in
 /// `series_ast` for non-integer n via the closed form
 /// `((x + Sqrt[x^2 + 4])/2)^n`.
+
+/// Whether `x` is a numeric quantity that is not an explicit number
+/// (`Pi`, `Sqrt[2]`): wolframscript writes Fibonacci and Lucas
+/// polynomials out at such a point only for the lowest degrees.
+fn numeric_non_number(x: &Expr) -> bool {
+  let q = |f: &str| {
+    matches!(
+      crate::evaluator::evaluate_function_call_ast(f, std::slice::from_ref(x)),
+      Ok(Expr::Identifier(ref t)) if t == "True"
+    )
+  };
+  q("NumericQ") && !q("NumberQ")
+}
+
+/// A degree-n Fibonacci/Lucas polynomial value holds O(n) terms or digits:
+/// past 10^7 it is reported as out of memory rather than built.
+fn reserve_polynomial_degree(n: i128) -> Result<(), InterpreterError> {
+  if n.unsigned_abs() > 10_000_000 {
+    crate::evaluator::reserve_memory(
+      n.unsigned_abs()
+        .saturating_mul(std::mem::size_of::<Expr>() as u128),
+    )?;
+  }
+  Ok(())
+}
+
 pub fn lucas_l_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() || args.len() > 2 {
     return Err(InterpreterError::EvaluationError(
@@ -964,6 +996,10 @@ pub fn lucas_l_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let Some(n_raw) = expr_to_i128(&args[0]) else {
       return Ok(unevaluated("LucasL", args));
     };
+    if n_raw.unsigned_abs() > 2 && numeric_non_number(&args[1]) {
+      return Ok(unevaluated("LucasL", args));
+    }
+    reserve_polynomial_degree(n_raw)?;
     let negate = n_raw < 0 && n_raw % 2 != 0;
     let n = n_raw.unsigned_abs() as usize;
     let x = &args[1];
@@ -2328,10 +2364,28 @@ pub fn multiple_harmonic_number_ast(
   if args.is_empty() || args.len() > 3 {
     return Ok(unevaluated());
   }
-  // `n` must be a non-negative integer.
+  // `n` must be a non-negative integer; otherwise a single weight r makes
+  // it HarmonicNumber[n, r] (HarmonicNumber[n] for r = 1).
   let n = match expr_to_i128(&args[0]) {
     Some(n) if n >= 0 => n,
-    _ => return Ok(unevaluated()),
+    _ => {
+      let weight = match args {
+        [_] => Some(Expr::Integer(1)),
+        [_, Expr::List(w)] if w.len() == 1 => Some(w[0].clone()),
+        _ => None,
+      };
+      return match weight {
+        Some(Expr::Integer(1)) => crate::evaluator::evaluate_function_call_ast(
+          "HarmonicNumber",
+          &args[..1],
+        ),
+        Some(r) => crate::evaluator::evaluate_function_call_ast(
+          "HarmonicNumber",
+          &[args[0].clone(), r],
+        ),
+        None => Ok(unevaluated()),
+      };
+    }
   };
   // Weight list: {1} for the one-argument form, otherwise a list of
   // positive integers.
@@ -2543,6 +2597,43 @@ pub fn alternating_harmonic_number_ast(
         return crate::evaluator::evaluate_expr_to_expr(&poly_log);
       }
     }
+  }
+
+  // A machine real index: AlternatingHarmonicNumber[x] =
+  // Log[2] - (-1)^x LerchPhi[-1, 1, x + 1], with
+  // LerchPhi[-1, 1, a] = (Digamma[(a + 1)/2] - Digamma[a/2])/2 (a > 0). A negative
+  // integer -n gives -AlternatingHarmonicNumber[n - 1], as in wolframscript.
+  if args.len() == 1
+    && let Expr::Real(x) = &args[0]
+    && x.is_finite()
+  {
+    let x = *x;
+    if x == x.round() && x.abs() < 1e6 {
+      let m = if x >= 0.0 { x } else { -x - 1.0 };
+      let mut sum = 0.0;
+      for k in 1..=(m as i64) {
+        let t = 1.0 / k as f64;
+        sum += if k % 2 == 0 { -t } else { t };
+      }
+      return Ok(Expr::Real(if x >= 0.0 { sum } else { -sum }));
+    }
+    let a = x + 1.0;
+    let mut phi = (digamma(f64::midpoint(a, 1.0)) - digamma(a / 2.0)) / 2.0;
+    // wolframscript's LerchPhi divides by |a + n| (it uses
+    // ((a + n)^2)^(s/2)), so the terms with a + n < 0 change sign.
+    let mut n = 0.0;
+    while a + n < 0.0 && n < 1e6 {
+      let sign = if (n as i64) % 2 == 0 { 1.0 } else { -1.0 };
+      phi -= 2.0 * sign / (a + n);
+      n += 1.0;
+    }
+    let (c, s) = (
+      (std::f64::consts::PI * x).cos(),
+      (std::f64::consts::PI * x).sin(),
+    );
+    let re = std::f64::consts::LN_2 - c * phi;
+    let im = -s * phi;
+    return Ok(crate::functions::math_ast::build_complex_float_expr(re, im));
   }
 
   let n = match expr_to_i128(&args[0]) {
@@ -2871,6 +2962,10 @@ fn fibonacci_polynomial_ast(
     }
     return Ok(call("Fibonacci", args.to_vec()));
   };
+  if n.unsigned_abs() > 1 && numeric_non_number(x) {
+    return Ok(call("Fibonacci", vec![n_arg.clone(), x.clone()]));
+  }
+  reserve_polynomial_degree(n)?;
 
   // Negative index: F_{-n}(x) = (-1)^{n+1} F_n(x)
   if n < 0 {
@@ -6400,6 +6495,28 @@ pub fn bit_not_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 }
 
 /// BitShiftRight[n, k] - shift n right by k bits (default k=1)
+/// A non-integer number shifts exactly: BitShiftLeft[3/4, 2] is 3 and
+/// BitShiftRight[2.5, 1] is 1.25, the number times 2^k.
+fn scale_by_power_of_two(
+  n: &Expr,
+  k: i64,
+) -> Option<Result<Expr, InterpreterError>> {
+  let is_number = matches!(
+    crate::evaluator::evaluate_function_call_ast("NumberQ", std::slice::from_ref(n)),
+    Ok(Expr::Identifier(ref t)) if t == "True"
+  );
+  if !is_number || k.unsigned_abs() > 1_000_000 {
+    return None;
+  }
+  let factor = crate::evaluator::evaluate_function_call_ast(
+    "Power",
+    &[Expr::Integer(2), Expr::Integer(k as i128)],
+  );
+  Some(factor.and_then(|f| {
+    crate::evaluator::evaluate_function_call_ast("Times", &[n.clone(), f])
+  }))
+}
+
 pub fn bit_shift_right_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let (n_expr, k) = match args.len() {
     1 => (&args[0], 1i64),
@@ -6423,7 +6540,8 @@ pub fn bit_shift_right_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   match expr_to_bigint(n_expr) {
     Some(n) => shift_left_bits(n, k.checked_neg().unwrap_or(i64::MAX)),
-    None => Ok(unevaluated("BitShiftRight", args)),
+    None => scale_by_power_of_two(n_expr, k.checked_neg().unwrap_or(i64::MAX))
+      .unwrap_or_else(|| Ok(unevaluated("BitShiftRight", args))),
   }
 }
 
@@ -6462,7 +6580,8 @@ pub fn bit_shift_left_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Negative shifts are truncating right shifts (see
     // truncating_shift_right): BitShiftLeft[-7, -1] is -3.
     Some(n) => shift_left_bits(n, k),
-    None => Ok(unevaluated("BitShiftLeft", args)),
+    None => scale_by_power_of_two(n_expr, k)
+      .unwrap_or_else(|| Ok(unevaluated("BitShiftLeft", args))),
   }
 }
 
@@ -6775,6 +6894,14 @@ pub fn partitions_p_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if n < 0 {
         return Ok(Expr::Integer(0));
       }
+      // The table up to n holds n values of about π√(2n/3)/ln 2 bits.
+      if n > 100_000 {
+        let bits = std::f64::consts::PI * (2.0 * n as f64 / 3.0).sqrt()
+          / std::f64::consts::LN_2;
+        crate::evaluator::reserve_memory(
+          (n as u128).saturating_mul((bits / 8.0) as u128 + 16),
+        )?;
+      }
       let n = n as usize;
       let result = partitions_p(n);
       Ok(bigint_to_expr(result))
@@ -6857,6 +6984,14 @@ pub fn partitions_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Some(n) => {
       if n < 0 {
         return Ok(Expr::Integer(0));
+      }
+      // The table up to n holds n values of about π√(2n/3)/ln 2 bits.
+      if n > 100_000 {
+        let bits = std::f64::consts::PI * (2.0 * n as f64 / 3.0).sqrt()
+          / std::f64::consts::LN_2;
+        crate::evaluator::reserve_memory(
+          (n as u128).saturating_mul((bits / 8.0) as u128 + 16),
+        )?;
       }
       let n = n as usize;
       let result = partitions_q(n);

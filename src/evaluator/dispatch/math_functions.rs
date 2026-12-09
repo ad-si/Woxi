@@ -4928,37 +4928,59 @@ pub fn dispatch_math_functions(
       }
     }
     // NormalizedSquaredEuclideanDistance[u, v]
-    // = (1/2) * Total[(u-v)^2] / (Total[(u-Mean[u])^2] + Total[(v-Mean[v])^2])
+    // = (1/2) Norm[cu - cv]^2 / (Norm[cu]^2 + Norm[cv]^2), with the centered
+    // vectors cu = u - Mean[u] and cv = v - Mean[v]. Vanishing spreads (a
+    // single entry, constant vectors, two numbers) give 0.
     "NormalizedSquaredEuclideanDistance" if args.len() == 2 => {
+      let is_number = |e: &Expr| {
+        matches!(
+          evaluate_function_call_ast("NumberQ", std::slice::from_ref(e)),
+          Ok(Expr::Identifier(ref t)) if t == "True"
+        )
+      };
+      if is_number(&args[0]) && is_number(&args[1]) {
+        return Some(Ok(Expr::Integer(0)));
+      }
       if let (Expr::List(u), Expr::List(v)) = (&args[0], &args[1]) {
         if u.len() != v.len() || u.is_empty() {
           return None;
         }
-        // Build expression: Divide[Total[Power[Subtract[u,v], 2]], 2 * Plus[Total[...], Total[...]]]
-        let diff_sq: Vec<Expr> = u
+        let mean_u = call1("Mean", Expr::List(u.clone()));
+        let mean_v = call1("Mean", Expr::List(v.clone()));
+        let abs_sq = |e: Expr| pow(call1("Abs", e), Expr::Integer(2));
+        let diff: Vec<Expr> = u
           .iter()
           .zip(v.iter())
           .map(|(ui, vi)| {
-            pow(plus(vec![ui.clone(), neg(vi.clone())]), Expr::Integer(2))
+            abs_sq(plus(vec![
+              ui.clone(),
+              neg(mean_u.clone()),
+              neg(vi.clone()),
+              mean_v.clone(),
+            ]))
           })
           .collect();
-        let numerator = call1("Total", Expr::List(diff_sq.into()));
-        // Variance-like terms
-        let mean_u = call1("Mean", Expr::List(u.clone()));
-        let mean_v = call1("Mean", Expr::List(v.clone()));
-        let sq =
-          |x: Expr, m: Expr| pow(plus(vec![x, neg(m)]), Expr::Integer(2));
-        let var_u: Vec<Expr> =
-          u.iter().map(|ui| sq(ui.clone(), mean_u.clone())).collect();
-        let var_v: Vec<Expr> =
-          v.iter().map(|vi| sq(vi.clone(), mean_v.clone())).collect();
-        let denominator = plus(vec![
-          call1("Total", Expr::List(var_u.into())),
-          call1("Total", Expr::List(var_v.into())),
-        ]);
+        let spread: Vec<Expr> = u
+          .iter()
+          .map(|ui| abs_sq(plus(vec![ui.clone(), neg(mean_u.clone())])))
+          .chain(
+            v.iter()
+              .map(|vi| abs_sq(plus(vec![vi.clone(), neg(mean_v.clone())]))),
+          )
+          .collect();
+        let denominator = match evaluate_expr_to_expr(&plus(spread)) {
+          Ok(d) => d,
+          Err(e) => return Some(Err(e)),
+        };
+        if matches!(denominator, Expr::Integer(0))
+          || matches!(denominator, Expr::Real(f) if f == 0.0)
+        {
+          return Some(Ok(Expr::Integer(0)));
+        }
         let result = times(vec![
           call("Rational", vec![Expr::Integer(1), Expr::Integer(2)]),
-          times(vec![numerator, pow(denominator, Expr::Integer(-1))]),
+          plus(diff),
+          pow(denominator, Expr::Integer(-1)),
         ]);
         return Some(evaluate_expr_to_expr(&result));
       }
@@ -5294,22 +5316,22 @@ pub fn dispatch_math_functions(
         if n < 0 {
           return None;
         }
-        let n = n as u64;
-        // Compute iteratively: af(0) = 0, af(k) = k! - af(k-1)
-        let mut factorials: Vec<BigInt> = vec![BigInt::from(1u64)];
-        for k in 1..=n {
-          factorials.push(factorials.last().unwrap() * BigInt::from(k));
+        // The result has about n log2(n) bits.
+        if n > 1_000_000
+          && let Err(e) = crate::evaluator::reserve_memory(
+            (n as u128).saturating_mul(128 - n.leading_zeros() as u128) / 8,
+          )
+        {
+          return Some(Err(e));
         }
-        let mut af = BigInt::from(0);
-        for k in 1..=n {
-          af = &factorials[k as usize] - &af;
+        // af(0) = 0, af(k) = k! - af(k-1), with a running factorial.
+        let mut fact = BigInt::from(1u64);
+        let mut af = BigInt::from(0u64);
+        for k in 1..=n as u64 {
+          fact *= BigInt::from(k);
+          af = &fact - &af;
         }
-        let result_str = af.to_string();
-        if let Ok(v) = result_str.parse::<i128>() {
-          return Some(Ok(Expr::Integer(v)));
-        }
-        // For very large values, return as string
-        return Some(Ok(Expr::Integer(result_str.parse().unwrap_or(0))));
+        return Some(Ok(crate::functions::math_ast::bigint_to_expr(af)));
       }
     }
     // AlphabeticOrder[] and AlphabeticOrder[lang] are operator forms.

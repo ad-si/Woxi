@@ -2442,6 +2442,9 @@ fn evaluate_function_call_ast_inner(
   if let Some(result) = arg_count::check_machine_int_args(name, args) {
     return result;
   }
+  if let Some(result) = arg_count::check_atomic_subject(name, args) {
+    return result;
+  }
   if arg_count::stays_unevaluated_past_machine_ints(name, args) {
     return Ok(Expr::FunctionCall {
       name: name.to_string(),

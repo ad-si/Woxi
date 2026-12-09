@@ -5095,8 +5095,35 @@ fn kronecker_product_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
 /// Binary dissimilarity functions for binary (0/1) vectors.
 fn binary_dissimilarity_ast(name: &str, a: &Expr, b: &Expr) -> Expr {
+  // Accept 0/1 or Boolean (True/False); other entries keep the call
+  // symbolic.
+  fn as_bool(e: &Expr) -> Option<bool> {
+    match e {
+      Expr::Integer(0) => Some(false),
+      Expr::Integer(1) => Some(true),
+      Expr::Identifier(s) if s == "True" => Some(true),
+      Expr::Identifier(s) if s == "False" => Some(false),
+      _ => None,
+    }
+  }
+  // Two bits compare as one-element vectors, except RussellRao, which
+  // wolframscript gives 0 for any pair of bits.
+  if as_bool(a).is_some() && as_bool(b).is_some() {
+    if name == "RussellRaoDissimilarity" {
+      return Expr::Integer(0);
+    }
+    return binary_dissimilarity_ast(
+      name,
+      &Expr::List(vec![a.clone()].into()),
+      &Expr::List(vec![b.clone()].into()),
+    );
+  }
   let (list_a, list_b) = match (a, b) {
-    (Expr::List(la), Expr::List(lb)) if la.len() == lb.len() => (la, lb),
+    (Expr::List(la), Expr::List(lb))
+      if la.len() == lb.len() && !la.is_empty() =>
+    {
+      (la, lb)
+    }
     _ => {
       return call(name, vec![a.clone(), b.clone()]);
     }
@@ -5108,16 +5135,6 @@ fn binary_dissimilarity_ast(name: &str, a: &Expr, b: &Expr) -> Expr {
   let mut n01: i128 = 0;
   let mut n00: i128 = 0;
 
-  // Accept Integer (0/1) or Boolean (True/False); other entries keep the
-  // call symbolic.
-  fn as_bool(e: &Expr) -> Option<bool> {
-    match e {
-      Expr::Integer(v) => Some(*v != 0),
-      Expr::Identifier(s) if s == "True" => Some(true),
-      Expr::Identifier(s) if s == "False" => Some(false),
-      _ => None,
-    }
-  }
   for (ai, bi) in list_a.iter().zip(list_b.iter()) {
     let (Some(av), Some(bv)) = (as_bool(ai), as_bool(bi)) else {
       return call(name, vec![a.clone(), b.clone()]);
@@ -5145,8 +5162,9 @@ fn binary_dissimilarity_ast(name: &str, a: &Expr, b: &Expr) -> Expr {
     }
   };
 
+  // No differing and no agreeing positions counted: no dissimilarity.
   if den == 0 {
-    return id_expr("Indeterminate");
+    return Expr::Integer(0);
   }
 
   crate::functions::math_ast::make_rational(num, den)

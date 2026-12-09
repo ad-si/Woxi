@@ -9057,7 +9057,7 @@ pub fn dispatch_list_operations(
         if let Some(m) = min_val {
           return Some(Ok(Expr::Integer(m)));
         }
-        return Some(Ok(call0("Infinity")));
+        return Some(Ok(id_expr("Infinity")));
       }
     }
     // Splice[list] and Splice[list, head] — stay unevaluated; splicing is done
