@@ -4,16 +4,38 @@ use super::*;
 /// Returns Some((k, n)) in lowest terms, None if not recognized.
 /// Handles patterns: Pi, n*Pi, Pi/d, n*Pi/d, n*Degree, Degree, and FunctionCall variants.
 fn try_symbolic_pi_fraction(expr: &Expr) -> Option<(i64, i64)> {
-  // Helper to extract an integer value
-  fn as_int(e: &Expr) -> Option<i64> {
+  let (k, n) = pi_fraction_wide(expr)?;
+  // The exact-value tables work in i64 and double n, so n has to stay well
+  // inside it; nothing past that has a closed form anyway (`Sin[Pi/2^63]`
+  // stays unevaluated). Every caller is 2π-periodic or bounded, so a large
+  // k is reduced mod 2n rather than truncated.
+  const LIMIT: i128 = (i64::MAX / 4) as i128;
+  if n.abs() > LIMIT {
+    return None;
+  }
+  let k = if k.abs() > LIMIT {
+    k.rem_euclid(2 * n.abs())
+  } else {
+    k
+  };
+  Some((k as i64, n as i64))
+}
+
+/// `try_symbolic_pi_fraction` before its narrowing to i64.
+fn pi_fraction_wide(expr: &Expr) -> Option<(i128, i128)> {
+  // Helper to extract an integer value; the i128 range is quartered so
+  // reducing and scaling by 180 (Degree) cannot overflow.
+  fn as_int(e: &Expr) -> Option<i128> {
     match e {
-      Expr::Integer(n) => Some(*n as i64),
+      Expr::Integer(n) if n.unsigned_abs() <= i128::MAX as u128 / 1024 => {
+        Some(*n)
+      }
       _ => None,
     }
   }
 
   // Helper to extract a rational value (k, n) from Rational[k, n]
-  fn as_rational(e: &Expr) -> Option<(i64, i64)> {
+  fn as_rational(e: &Expr) -> Option<(i128, i128)> {
     if let Expr::FunctionCall { name, args } = e
       && name == "Rational"
       && args.len() == 2
@@ -36,12 +58,11 @@ fn try_symbolic_pi_fraction(expr: &Expr) -> Option<(i64, i64)> {
   }
 
   // Helper to reduce fraction
-  fn reduce(k: i64, n: i64) -> (i64, i64) {
+  fn reduce(k: i128, n: i128) -> (i128, i128) {
     if k == 0 {
       return (0, 1);
     }
-    let (k, n) = rat_reduce(k as i128, n as i128);
-    (k as i64, n as i64)
+    rat_reduce(k, n)
   }
 
   match expr {
@@ -5416,6 +5437,9 @@ pub fn arctanh_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "ArcTanh expects 1 argument".into(),
     ));
   }
+  if let Some(r) = on_real_axis_as_complex("ArcTanh", &args[0]) {
+    return r;
+  }
   if let Some(r) = imaginary_inverse_reduction("ArcTanh", &args[0]) {
     return r;
   }
@@ -5496,11 +5520,37 @@ fn inexact_complex_via_reciprocal(
   )
 }
 
+/// `head[Complex[x, 0.]]` for a machine complex argument on the real axis:
+/// the value at the real `x`, kept complex (`0.5493… + 0.*I`), as
+/// wolframscript gives it. `Indeterminate` and `ComplexInfinity` stay.
+fn on_real_axis_as_complex(
+  head: &str,
+  z: &Expr,
+) -> Option<Result<Expr, InterpreterError>> {
+  if matches!(z, Expr::Real(_)) {
+    return None;
+  }
+  let (re, im) = inexact_complex_argument(z)?;
+  if im != 0.0 {
+    return None;
+  }
+  Some(
+    crate::evaluator::evaluate_function_call_ast(head, &[Expr::Real(re)])
+      .and_then(|value| match value {
+        Expr::Real(v) => build_complex_float_result(v, 0.0),
+        other => Ok(other),
+      }),
+  )
+}
+
 pub fn arccoth_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
     return Err(InterpreterError::EvaluationError(
       "ArcCoth expects 1 argument".into(),
     ));
+  }
+  if let Some(r) = on_real_axis_as_complex("ArcCoth", &args[0]) {
+    return r;
   }
   if let Some(r) = imaginary_inverse_reduction("ArcCoth", &args[0]) {
     return r;
@@ -5634,6 +5684,9 @@ pub fn arcsech_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "ArcSech expects 1 argument".into(),
     ));
   }
+  if let Some(r) = on_real_axis_as_complex("ArcSech", &args[0]) {
+    return r;
+  }
   if let Some(r) = inexact_complex_via_reciprocal("ArcCosh", &args[0]) {
     return r;
   }
@@ -5668,6 +5721,9 @@ pub fn arccot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "ArcCot expects 1 argument".into(),
     ));
   }
+  if let Some(r) = on_real_axis_as_complex("ArcCot", &args[0]) {
+    return r;
+  }
   if let Some(r) = imaginary_inverse_reduction("ArcCot", &args[0]) {
     return r;
   }
@@ -5690,6 +5746,10 @@ pub fn arccot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Only inexact arguments evaluate numerically; exact ones stay symbolic
   // unless they reduce to a closed form below (e.g. ArcCot[2] = ArcCot[2]).
   if let Expr::Real(f) = x {
+    // 1/-0. is -Infinity, but ArcCot[-0.] is Pi/2 like ArcCot[0.].
+    if *f == 0.0 {
+      return Ok(Expr::Real(std::f64::consts::FRAC_PI_2));
+    }
     return Ok(Expr::Real((1.0 / f).atan()));
   }
   // Odd function: ArcCot[-x] = -ArcCot[x].
@@ -5837,6 +5897,9 @@ pub fn arccsch_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Err(InterpreterError::EvaluationError(
       "ArcCsch expects 1 argument".into(),
     ));
+  }
+  if let Some(r) = on_real_axis_as_complex("ArcCsch", &args[0]) {
+    return r;
   }
   if let Some(r) = imaginary_inverse_reduction("ArcCsch", &args[0]) {
     return r;
@@ -6467,6 +6530,46 @@ pub fn trig_expand_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .into(),
     ));
   }
+  // A multiple angle n·x expands to a polynomial of degree n, so an n past
+  // the machine integers is out of bounds, as an exponent is for Expand.
+  fn has_huge_multiple_angle(expr: &Expr) -> bool {
+    if let Expr::FunctionCall { name, args } = expr
+      && args.len() == 1
+      && matches!(
+        name.as_str(),
+        "Sin"
+          | "Cos"
+          | "Tan"
+          | "Cot"
+          | "Sec"
+          | "Csc"
+          | "Sinh"
+          | "Cosh"
+          | "Tanh"
+          | "Coth"
+          | "Sech"
+          | "Csch"
+      )
+      && crate::functions::collect_multiplicative_factors(&args[0])
+        .iter()
+        .any(|f| match f {
+          Expr::Integer(n) => i64::try_from(*n).is_err(),
+          Expr::BigInteger(_) => true,
+          _ => false,
+        })
+    {
+      return true;
+    }
+    crate::syntax::expr_children(expr)
+      .into_iter()
+      .any(has_huge_multiple_angle)
+  }
+  if has_huge_multiple_angle(&args[0]) {
+    crate::emit_message(
+      "Expand::lrgexp: Exponent is out of bounds for function Expand.",
+    );
+    return Ok(unevaluated("TrigExpand", args));
+  }
   // Combined trig terms and powers with expandable angles are linearized
   // first. A lone power such as Sin[x]^3 retains its polynomial form.
   fn trig_terms(expr: &Expr) -> usize {
@@ -6983,14 +7086,13 @@ pub(crate) fn expand_sin_multiple(n: usize, x: &Expr) -> Expr {
   let mut terms = Vec::new();
 
   for k in 0..=(n - 1) / 2 {
-    let sign = if k % 2 == 0 { 1i128 } else { -1 };
     let binom =
-      crate::functions::binomial_coeff(n as i128, (2 * k + 1) as i128);
-    let coeff = sign * binom;
+      crate::functions::binomial_coeff_big(n as i128, (2 * k + 1) as i128);
+    let coeff = if k % 2 == 0 { binom } else { -binom };
     let cos_pow = n - 2 * k - 1;
     let sin_pow = 2 * k + 1;
 
-    let mut term = Expr::Integer(coeff);
+    let mut term = crate::functions::math_ast::bigint_to_expr(coeff);
     if cos_pow > 0 {
       term = make_times(&term, &make_power(&cos_x, cos_pow as i128));
     }
@@ -7011,13 +7113,13 @@ fn expand_cos_multiple(n: usize, x: &Expr) -> Expr {
   let mut terms = Vec::new();
 
   for k in 0..=n / 2 {
-    let sign = if k % 2 == 0 { 1i128 } else { -1 };
-    let binom = crate::functions::binomial_coeff(n as i128, (2 * k) as i128);
-    let coeff = sign * binom;
+    let binom =
+      crate::functions::binomial_coeff_big(n as i128, (2 * k) as i128);
+    let coeff = if k % 2 == 0 { binom } else { -binom };
     let cos_pow = n - 2 * k;
     let sin_pow = 2 * k;
 
-    let mut term = Expr::Integer(coeff);
+    let mut term = crate::functions::math_ast::bigint_to_expr(coeff);
     if cos_pow > 0 {
       term = make_times(&term, &make_power(&cos_x, cos_pow as i128));
     }
@@ -7070,11 +7172,11 @@ pub(crate) fn expand_sinh_multiple(n: usize, x: &Expr) -> Expr {
   // (same as sin but without (-1)^k)
   for k in 0..=(n - 1) / 2 {
     let binom =
-      crate::functions::binomial_coeff(n as i128, (2 * k + 1) as i128);
+      crate::functions::binomial_coeff_big(n as i128, (2 * k + 1) as i128);
     let cosh_pow = n - 2 * k - 1;
     let sinh_pow = 2 * k + 1;
 
-    let mut term = Expr::Integer(binom);
+    let mut term = crate::functions::math_ast::bigint_to_expr(binom);
     if cosh_pow > 0 {
       term = make_times(&term, &make_power(&cosh_x, cosh_pow as i128));
     }
@@ -7096,11 +7198,12 @@ fn expand_cosh_multiple(n: usize, x: &Expr) -> Expr {
   // Cosh[n*x] = Sum_{k} C(n, 2k) * cosh(x)^(n-2k) * sinh(x)^(2k)
   // (same as cos but without (-1)^k)
   for k in 0..=n / 2 {
-    let binom = crate::functions::binomial_coeff(n as i128, (2 * k) as i128);
+    let binom =
+      crate::functions::binomial_coeff_big(n as i128, (2 * k) as i128);
     let cosh_pow = n - 2 * k;
     let sinh_pow = 2 * k;
 
-    let mut term = Expr::Integer(binom);
+    let mut term = crate::functions::math_ast::bigint_to_expr(binom);
     if cosh_pow > 0 {
       term = make_times(&term, &make_power(&cosh_x, cosh_pow as i128));
     }

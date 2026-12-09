@@ -5269,8 +5269,18 @@ fn render_manipulate_widget<'a>(
         // A shared variable can have several disjoint SetterBar rows (see
         // `ControlState::Discrete::overflow`'s doc comment); while the true
         // value is one none of *this* row's own choices represent, no
-        // button/checkbox/dropdown entry here should show as selected.
-        let has_overflow = overflow.is_some();
+        // button/checkbox/dropdown entry here should show as selected —
+        // unless that value is numerically equal to one of them (the exact
+        // `0` a `0.` setter starts at), which then shows as selected while
+        // the variable keeps its own value; see
+        // `manipulate::discrete_lit_index`.
+        let lit_index = manipulate::discrete_lit_index(
+          values,
+          *current_index,
+          overflow.as_deref(),
+        );
+        let has_overflow = lit_index.is_none();
+        let current_index = &lit_index.unwrap_or(*current_index);
         let label_widget = match state.label_svg(name) {
           Some(icon) => manipulate_label_icon(icon, label_col_width),
           None => {
@@ -5819,7 +5829,13 @@ fn render_manipulate_widget<'a>(
         let label_widget =
           manipulate_label_widget(&[], label, label_col_width, enabled);
         let mut points_col = Column::new().spacing(4);
-        for (point_idx, (x, y)) in points.iter().enumerate() {
+        // A pane dragging only part of the list offers just those points.
+        let shown = state.locator_shown.get(ctrl_idx).and_then(Option::as_ref);
+        for (point_idx, (x, y)) in points
+          .iter()
+          .enumerate()
+          .filter(|(i, _)| shown.is_none_or(|s| s.contains(i)))
+        {
           let mut x_slider = slider(*x_min..=*x_max, *x, move |v| {
             if enabled {
               Message::ManipulateLocatorChanged(
@@ -11639,6 +11655,72 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
   /// Now fixed by routing the click through `ManipulateState::select_discrete`,
   /// which clears `overflow` — the same method the app's
   /// `Message::ManipulateDiscreteChanged` handler calls.
+  /// A setter row over machine reals (`Range[0, 1, .1]`) whose variable
+  /// starts at the exact `0` lights its `0.` button, as the stored Wolfram
+  /// snapshots of such a Demonstration show, while the variable keeps its
+  /// exact initial value. Regression: the exact `0` matched none of the
+  /// choices' source forms, so no button was lit at all.
+  #[test]
+  fn manipulate_setter_lights_choice_numerically_equal_to_exact_initial() {
+    let code = "Manipulate[t, \
+      Control@{{t, 0, \"level\"}, Range[0, 1, .1], Setter}]";
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state =
+      manipulate::ManipulateState::from_expr(&expr).expect("build widget");
+    let idx = state
+      .controls
+      .iter()
+      .position(|c| c.name() == "t")
+      .expect("t setter control");
+    match &state.controls[idx] {
+      manipulate::ControlState::Discrete {
+        values,
+        current_index,
+        overflow,
+        ..
+      } => {
+        assert_eq!(values[0], "0.");
+        // The variable is still the exact 0 ...
+        assert_eq!(overflow.as_deref(), Some("0"));
+        assert_eq!(state.text_output.as_deref(), Some("0"));
+        // ... yet the `0.` button shows as selected.
+        assert_eq!(
+          manipulate::discrete_lit_index(
+            values,
+            *current_index,
+            overflow.as_deref()
+          ),
+          Some(0)
+        );
+      }
+      other => panic!("expected a Discrete control, got {other:?}"),
+    }
+  }
+
+  /// `discrete_lit_index` matches an out-of-choice value to the choice it
+  /// is numerically equal to — integers, rationals, negatives and machine
+  /// reals alike — and never lights a choice for a symbolic or unequal
+  /// value.
+  #[test]
+  fn discrete_lit_index_matches_numerically_equal_choices() {
+    let values: Vec<String> = ["-1.", "-0.5", "0.", "0.75", "1.5", "Pi", "x"]
+      .iter()
+      .map(|s| (*s).to_string())
+      .collect();
+    let lit = |overflow: Option<&str>| {
+      manipulate::discrete_lit_index(&values, 3, overflow)
+    };
+    assert_eq!(lit(None), Some(3));
+    assert_eq!(lit(Some("-1")), Some(0));
+    assert_eq!(lit(Some("-1/2")), Some(1));
+    assert_eq!(lit(Some("0")), Some(2));
+    assert_eq!(lit(Some("3/4")), Some(3));
+    assert_eq!(lit(Some("3/2")), Some(4));
+    assert_eq!(lit(Some("2")), None);
+    assert_eq!(lit(Some("Pi")), None);
+    assert_eq!(lit(Some("y")), None);
+  }
+
   #[test]
   fn manipulate_discrete_click_clears_stale_overflow_from_initial_default() {
     let code = "Manipulate[\
@@ -40291,5 +40373,30 @@ mod locator_drag_stage_tests {
     assert_eq!(variable(&state, "drops"), "{6, 3}");
     // Releasing with no drag in progress does nothing.
     assert!(!state.slider2d_release());
+  }
+}
+
+#[cfg(test)]
+mod rotated_text_body_tests {
+  use super::*;
+
+  /// A Manipulate body that falls back to a rotated warning message
+  /// (`Rotate[Style["…", Bold, 20], Pi/4]`) when its parameters leave the
+  /// valid range must draw that message turned by 45°, as the FrontEnd
+  /// does, rather than print the source `Rotate[…, Pi/4]`.
+  #[test]
+  fn manipulate_body_rotated_text_is_drawn() {
+    let expr = woxi::interpret_to_expr(
+      r#"Manipulate[If[n > 3, Rotate[Style["too many", Bold, 20], Pi/4],
+        Graphics[Table[Disk[{i, 0}, 0.4], {i, n}]]], {{n, 5}, 1, 6, 1}]"#,
+    )
+    .expect("parse Manipulate expr");
+    let state =
+      manipulate::ManipulateState::from_expr(&expr).expect("build widget");
+    assert_eq!(state.error, None);
+    let result = state.check_render().unwrap();
+    let svg = result.graphics.expect("rotated text should be drawn");
+    assert!(svg.contains("rotate(-45.000"), "got:\n{svg}");
+    assert!(svg.contains(">too many</text>"), "got:\n{svg}");
   }
 }

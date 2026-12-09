@@ -184,6 +184,14 @@ pub fn dispatch_complex_and_special(
       {
         return None;
       }
+      // Only numbers make a complex number: `Complex[Pi, 0]` and
+      // `Complex[x, 1]` stay as they are.
+      if !args
+        .iter()
+        .all(crate::functions::predicate_ast::is_numeric_expr)
+      {
+        return Some(Ok(unevaluated("Complex", args)));
+      }
       // Complex[a, b] -> a + b*I, evaluated to simplify iterated Complex
       let real = &args[0];
       let imag = &args[1];
@@ -2013,13 +2021,21 @@ pub fn dispatch_complex_and_special(
     }
     // Activate[expr] — replace Inactive[f][args...] with f[args...] and evaluate
     "Activate" if args.len() == 1 || args.len() == 2 => {
-      let filter: Option<Vec<String>> = if args.len() == 2 {
-        // Activate[expr, f] or Activate[expr, f1 | f2 | ...]
-        Some(extract_activate_filter(&args[1]))
-      } else {
-        None
-      };
-      let activated = activate_expr(&args[0], filter.as_ref());
+      // Activate[expr, patt]: only heads that match the symbol pattern
+      // (f, f | g, _, …) are activated.
+      let filter = args.get(1);
+      if let Some(patt) = filter
+        && !is_symbol_pattern(patt)
+      {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Activate::sympatt: Symbol or symbol pattern expected at position 2 \
+           in ",
+          &unevaluated("Activate", args),
+          ".",
+        ));
+        return Some(Ok(unevaluated("Activate", args)));
+      }
+      let activated = activate_expr(&args[0], filter);
       return Some(crate::evaluator::evaluate_expr_to_expr(&activated));
     }
     // Inactivate[expr] wraps every head H in `expr` with Inactive[H];
@@ -4616,7 +4632,7 @@ fn root_approximation_box(name: &str, args: &[Expr]) -> Option<Expr> {
   if name != "Root"
     || !(args.len() == 2 || args.len() == 3)
     || !matches!(&args[0], Expr::Function { .. })
-    || !matches!(&args[1], Expr::Integer(_))
+    || !matches!(&args[1], Expr::Integer(k) if *k >= 1)
   {
     return None;
   }
@@ -4624,12 +4640,18 @@ fn root_approximation_box(name: &str, args: &[Expr]) -> Option<Expr> {
     name: name.to_string(),
     args: args.to_vec().into(),
   };
+  // Typesetting shows the value; it must not repeat the messages the
+  // evaluation of the `Root` already printed.
   let part = |f: &str| -> Option<f64> {
+    let snapshot = crate::snapshot_warnings();
+    crate::push_quiet();
     let value = crate::evaluator::evaluate_expr_to_expr(&call1(
       f,
       call1("N", root.clone()),
-    ))
-    .ok()?;
+    ));
+    crate::pop_quiet();
+    crate::restore_warnings(snapshot);
+    let value = value.ok()?;
     match value {
       Expr::Real(r) if r.is_finite() => Some(r),
       Expr::Integer(n) => Some(n as f64),
@@ -10925,28 +10947,21 @@ fn box_as_output_string(expr: &Expr) -> Expr {
   }
 }
 
-/// Extract function names from an Activate filter (second argument).
-/// Handles: single identifier, or Alternatives (f1 | f2 | ...).
-fn extract_activate_filter(filter: &Expr) -> Vec<String> {
-  match filter {
-    Expr::Identifier(name) => vec![name.clone()],
-    Expr::FunctionCall { name, args } if name == "Alternatives" => args
-      .iter()
-      .filter_map(|a| {
-        if let Expr::Identifier(n) = a {
-          Some(n.clone())
-        } else {
-          None
-        }
-      })
-      .collect(),
-    _ => vec![],
+/// A symbol, a pattern, or alternatives of those: what Activate and
+/// Inactivate take to pick heads.
+fn is_symbol_pattern(e: &Expr) -> bool {
+  match e {
+    Expr::Identifier(_) => true,
+    Expr::FunctionCall { name, args } if name == "Alternatives" => {
+      args.iter().all(is_symbol_pattern)
+    }
+    other => crate::evaluator::pattern_matching::contains_pattern(other),
   }
 }
 
 /// Recursively replace Inactive[f][args...] with f[args...] in an expression.
 /// If `filter` is Some, only activate the specified functions.
-fn activate_expr(expr: &Expr, filter: Option<&Vec<String>>) -> Expr {
+fn activate_expr(expr: &Expr, filter: Option<&Expr>) -> Expr {
   match expr {
     // CurriedCall where func is Inactive[f] → f[args...]
     Expr::CurriedCall { func, args } => {
@@ -10960,7 +10975,7 @@ fn activate_expr(expr: &Expr, filter: Option<&Vec<String>>) -> Expr {
       {
         // Check filter
         let should_activate = match filter {
-          Some(allowed) => allowed.contains(func_name),
+          Some(_) => inactivate_wants(filter, func_name),
           None => true,
         };
         if should_activate {
@@ -11077,6 +11092,8 @@ fn collect_plus_terms(expr: &Expr, out: &mut Vec<Expr>, filter: Option<&Expr>) {
 }
 
 /// Whether the head symbol `head` matches the `Inactivate` filter pattern.
+/// Whether `head` matches the head pattern of Activate or Inactivate (any
+/// head without one).
 fn inactivate_wants(filter: Option<&Expr>, head: &str) -> bool {
   filter.is_none_or(|patt| {
     crate::functions::list_helpers_ast::matches_pattern_ast(

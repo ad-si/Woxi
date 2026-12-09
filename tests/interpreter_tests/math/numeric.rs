@@ -2208,10 +2208,11 @@ mod subdivide {
       "Subdivide::sdmint: The number of subdivisions given in position 3 of Subdivide[0, 10, 2.5] should be a positive machine-sized integer."
     )));
 
+    // The call is laid out two-dimensionally, with 1/2 as a fraction.
     let r = woxi::interpret_with_stdout("Subdivide[10, 1/2]").unwrap();
     assert_eq!(r.result, "Subdivide[10, 1/2]");
     assert!(r.warnings.iter().any(|w| w.contains(
-      "Subdivide::sdmint: The number of subdivisions given in position 2 of Subdivide[10, 1/2] should be a positive machine-sized integer."
+      "Subdivide::sdmint: The number of subdivisions given in position 2 of Subdivide[10, -] should be a positive machine-sized integer."
     )));
 
     let r = woxi::interpret_with_stdout("Subdivide[0]").unwrap();

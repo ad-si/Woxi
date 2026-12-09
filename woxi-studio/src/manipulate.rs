@@ -329,6 +329,77 @@ pub enum ControlState {
   },
 }
 
+/// The choice of a discrete control (SetterBar, checkbox, popup, …) shown
+/// as selected. Normally that is `current_index`; while the variable holds
+/// a value none of the choices spell (`overflow`), it is the choice that
+/// value is numerically `Equal` to, if any. Wolfram lights a `0.` setter
+/// while its variable is the exact `0` it was initialized to (`{{t, 0},
+/// Range[0, 1, .1], Setter}`) without changing the variable's value, so
+/// the overflow value is kept and only the highlight follows the number.
+pub fn discrete_lit_index(
+  values: &[String],
+  current_index: usize,
+  overflow: Option<&str>,
+) -> Option<usize> {
+  let Some(code) = overflow else {
+    return Some(current_index);
+  };
+  /// The value of a number literal (integer, rational, real, possibly
+  /// negated); `None` for anything else, so a symbolic choice such as `Pi`
+  /// or `x` never counts as a number here.
+  fn literal(expr: &woxi::syntax::Expr) -> Option<f64> {
+    use woxi::syntax::{Expr, UnaryOperator};
+    match expr {
+      Expr::Integer(_)
+      | Expr::BigInteger(_)
+      | Expr::Real(_)
+      | Expr::BigFloat(..) => woxi::functions::math_ast::try_eval_to_f64(expr),
+      Expr::FunctionCall { name, args }
+        if name == "Rational"
+          && args.len() == 2
+          && args.iter().all(|a| matches!(a, Expr::Integer(_))) =>
+      {
+        woxi::functions::math_ast::try_eval_to_f64(expr)
+      }
+      Expr::UnaryOp {
+        op: UnaryOperator::Minus,
+        operand,
+      } => literal(operand).map(|v| -v),
+      Expr::FunctionCall { name, args }
+        if name == "Times"
+          && args.len() == 2
+          && matches!(args[0], Expr::Integer(-1)) =>
+      {
+        literal(&args[1]).map(|v| -v)
+      }
+      // An exact fraction written `3/4`.
+      Expr::BinaryOp {
+        op: woxi::syntax::BinaryOperator::Divide,
+        left,
+        right,
+      } if matches!(**left, Expr::Integer(_))
+        && matches!(**right, Expr::Integer(n) if n != 0) =>
+      {
+        Some(literal(left)? / literal(right)?)
+      }
+      _ => None,
+    }
+  }
+  fn number(code: &str) -> Option<f64> {
+    literal(&woxi::syntax::string_to_expr(code).ok()?)
+  }
+  let target = number(code)?;
+  values.iter().position(|value| {
+    number(value).is_some_and(|v| {
+      v == target
+        || (v.is_finite()
+          && target.is_finite()
+          && (v - target).abs()
+            <= 8.0 * f64::EPSILON * v.abs().max(target.abs()))
+    })
+  })
+}
+
 /// Whether two expressions are the same up to rounding in their machine
 /// reals: equal structure, with every pair of machine reals within a few
 /// units in the last place of each other. Everything else (exact numbers,
@@ -1977,6 +2048,15 @@ pub struct ManipulateState {
   /// Whether each control is currently on screen, recomputed on every
   /// re-evaluation from `control_visible` against the live bindings.
   pub control_is_visible: Vec<bool>,
+  /// `(control index, part specification code)` for each multi-point
+  /// Locator whose list a `LocatorPane[Dynamic[var[[spec]]], …]` drags only
+  /// a part of (see
+  /// `woxi::functions::graphics::ManipulateSpec::locator_point_parts`).
+  locator_point_parts: Vec<(usize, String)>,
+  /// The 0-based points each control offers for dragging, parallel to
+  /// `controls`, recomputed on every re-evaluation from
+  /// `locator_point_parts`. `None` offers every point of the list.
+  pub locator_shown: Vec<Option<Vec<usize>>>,
   /// Generation of the most recent control change. Bumped on every
   /// slider/picklist move so the throttled re-evaluation can tell whether a
   /// newer change has superseded a queued one.
@@ -2369,6 +2449,17 @@ impl ManipulateState {
         &spec.control_visible,
       );
     let control_is_visible = vec![true; controls.len()];
+    let locator_point_parts: Vec<(usize, String)> = spec
+      .locator_point_parts
+      .iter()
+      .filter_map(|(var, part)| {
+        let idx = controls.iter().position(
+          |c| matches!(c, ControlState::Locator { name, .. } if name == var),
+        )?;
+        Some((idx, part.clone()))
+      })
+      .collect();
+    let locator_shown = vec![None; controls.len()];
     // The studio installs control values as globals (see
     // `with_scoped_globals`), not lexically like Wolfram, so a rule in the
     // body that rebinds a control name gets its own variables first.
@@ -2472,6 +2563,8 @@ impl ManipulateState {
       list_elements: spec.list_elements,
       bookmarks: spec.bookmarks,
       control_is_visible,
+      locator_point_parts,
+      locator_shown,
       reeval_pending: 0,
       reeval_applied: 0,
       reeval_scheduled: false,
@@ -4069,6 +4162,11 @@ impl ManipulateState {
     let control_enabled = self.control_enabled.clone();
     let control_background = self.control_background.clone();
     let control_visible = self.control_visible.clone();
+    let locator_point_parts = self.locator_point_parts.clone();
+    let locator_names: Vec<String> = locator_point_parts
+      .iter()
+      .map(|(idx, _)| self.controls[*idx].name().to_string())
+      .collect();
     let dynamic_bounds = self.dynamic_bounds.clone();
     let dynamic_values = self.dynamic_values.clone();
     let dynamic_labels = self.dynamic_labels.clone();
@@ -4089,7 +4187,7 @@ impl ManipulateState {
       updated_bindings,
       display_trees,
       (enabled, faces),
-      visible,
+      (visible, shown_parts),
       (resolved_bounds, resolved_corners),
       resolved_values,
       resolved_labels,
@@ -4222,6 +4320,19 @@ impl ManipulateState {
           None => true,
         })
         .collect();
+      // The points a pane dragging part of a point list offers.
+      let shown_parts: Vec<(usize, Option<Vec<usize>>)> = locator_point_parts
+        .iter()
+        .zip(&locator_names)
+        .map(|((idx, part), var)| {
+          (
+            *idx,
+            woxi::functions::graphics::manipulate_locator_shown_indices(
+              var, part,
+            ),
+          )
+        })
+        .collect();
       // Re-resolve bounds that follow another control's variable (e.g. a
       // time slider capped by the orbital period) against these bindings.
       let resolved: Vec<ResolvedBound> = dynamic_bounds
@@ -4285,7 +4396,7 @@ impl ManipulateState {
         updated_bindings,
         trees,
         (enabled, faces),
-        visible,
+        (visible, shown_parts),
         (resolved, corners),
         values,
         labels,
@@ -4367,6 +4478,11 @@ impl ManipulateState {
     self.control_is_enabled = enabled;
     self.control_face = faces;
     self.control_is_visible = visible;
+    for (idx, shown) in shown_parts {
+      if let Some(slot) = self.locator_shown.get_mut(idx) {
+        *slot = shown;
+      }
+    }
     self.apply_dynamic_bounds(&resolved_bounds);
     self.apply_dynamic_corners(&resolved_corners);
     self.apply_dynamic_labels(resolved_labels);
@@ -16154,5 +16270,63 @@ mod framed_group_tests {
       backgrounds,
       vec![None, Some((1.0, 0.0, 0.0)), Some((0.0, 0.0, 1.0))]
     );
+  }
+}
+
+#[cfg(test)]
+mod locator_pane_part_tests {
+  use super::*;
+
+  /// A `LocatorPane[Dynamic[pts[[Range[k]]]], …]` drags only the first `k`
+  /// points of a hidden list, `k` set by a slider: the Locator offers those
+  /// points alone, follows the slider, and a drag still writes into the
+  /// whole list (the points past `k` keep their places).
+  #[test]
+  fn locator_pane_over_a_part_offers_only_those_points() {
+    let code = r#"Manipulate[
+      LocatorPane[Dynamic[pts[[Range[k]]]],
+        Dynamic[Graphics[{Disk[#, .5] & /@ Take[pts, k]},
+          PlotRange -> {{0, 9}, {0, 9}}]],
+        Appearance -> ""],
+      {{k, 3, "count"}, 2, 8, 1},
+      {{pts, Table[{i, i/2.}, {i, 8}]}, {0, 0}, {9, 9}, None}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse");
+    let mut state = ManipulateState::from_expr(&expr).expect("build");
+    assert_eq!(state.error, None);
+    let loc = state
+      .controls
+      .iter()
+      .position(|c| matches!(c, ControlState::Locator { .. }))
+      .expect("the hidden list must become a Locator");
+    assert_eq!(state.locator_shown[loc], Some(vec![0, 1, 2]));
+
+    let k = state.controls.iter().position(|c| c.name() == "k").unwrap();
+    state.slide_continuous(k, 5.0);
+    state.reevaluate();
+    assert_eq!(state.error, None);
+    assert_eq!(state.locator_shown[loc], Some(vec![0, 1, 2, 3, 4]));
+
+    assert!(state.controls[loc].move_locator_point(1, 0, 6.5));
+    state.reevaluate();
+    assert_eq!(state.error, None);
+    assert_eq!(
+      state.controls[loc].current_code(),
+      "{{1, 0.5}, {6.5, 1.}, {3, 1.5}, {4, 2.}, {5, 2.5}, {6, 3.}, \
+       {7, 3.5}, {8, 4.}}"
+    );
+  }
+
+  /// A single-point part (`pts[[2]]`) or a whole-list pane offers every
+  /// point of the list, as before.
+  #[test]
+  fn locator_pane_over_the_whole_list_offers_every_point() {
+    let code = r#"Manipulate[
+      LocatorPane[Dynamic[pts], Graphics[Point[pts], PlotRange -> 5]],
+      {{pts, {{1, 1}, {2, 2}, {3, 3}}}, None}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse");
+    let state = ManipulateState::from_expr(&expr).expect("build");
+    assert!(state.locator_shown.iter().all(Option::is_none));
   }
 }

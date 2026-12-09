@@ -2226,6 +2226,17 @@ pub(crate) fn recursion_limit_exceeded(limit: usize) -> InterpreterError {
   start_termination("RecursionLimit")
 }
 
+thread_local! {
+  static NO_RESULT: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether the last top-level evaluation ended without any result, not
+/// even `Null` — an uncaught `SystemException` (out of memory), after which
+/// wolframscript prints nothing. Reading it clears it.
+pub fn take_no_result() -> bool {
+  NO_RESULT.with(Cell::take)
+}
+
 /// Begin unwinding the current evaluation with a `TerminatedEvaluation[tag]`.
 ///
 /// The signal is latched rather than merely returned: plenty of evaluation
@@ -3602,6 +3613,17 @@ fn interpret_on_stack(input: &str) -> Result<String, InterpreterError> {
             Err(InterpreterError::Abort) => {
               return Ok("$Aborted".to_string());
             }
+            // A failed memory reservation already printed `nomem`; its
+            // uncaught SystemException leaves no result, as wolframscript
+            // does.
+            Err(InterpreterError::Terminated(
+              evaluator::resource_limits::OUT_OF_MEMORY,
+            )) => {
+              take_termination();
+              evaluator::resource_limits::report_uncaught_system_exception();
+              NO_RESULT.with(|n| n.set(true));
+              return Ok("\0".to_string());
+            }
             Err(InterpreterError::Terminated(tag)) => {
               take_termination();
               return Ok(format!("TerminatedEvaluation[{tag}]"));
@@ -3653,6 +3675,11 @@ fn interpret_on_stack(input: &str) -> Result<String, InterpreterError> {
         // terminates the statement: the latch outlives the signal, so the
         // value that came back instead is not one wolframscript would give.
         if let Some(tag) = take_termination() {
+          if tag == evaluator::resource_limits::OUT_OF_MEMORY {
+            evaluator::resource_limits::report_uncaught_system_exception();
+            NO_RESULT.with(|n| n.set(true));
+            return Ok("\0".to_string());
+          }
           return Ok(format!("TerminatedEvaluation[{tag}]"));
         }
         // Multi-statement input behaves like CompoundExpression: a
@@ -4009,9 +4036,10 @@ fn is_display_wrapper(expr: &syntax::Expr) -> bool {
   }
 }
 
-/// `Style[Labeled[…], dirs…]` and `TraditionalForm[Labeled[…]]` (in any
-/// nesting) style the whole captioned picture: the directives and the form
-/// reach the text inside the content and every label. Rewrites such a
+/// `Style[Labeled[…], dirs…]`, `TraditionalForm[Labeled[…]]` and
+/// `Text[Labeled[…]]` (in any nesting) style the whole captioned picture:
+/// the directives, the form and the text face reach the text inside the
+/// content and every label. Rewrites such a
 /// wrapper into the `Labeled` with the wrapper moved onto that text, which
 /// the `Labeled` composition can draw; `None` for anything else.
 fn distribute_wrapper_into_labeled(
@@ -4036,6 +4064,16 @@ fn distribute_wrapper_into_labeled(
     return None;
   };
   let wrap: Box<dyn Fn(&syntax::Expr) -> syntax::Expr> = match name.as_str() {
+    // `Text[Labeled[…]]` sets the content and every caption in the text
+    // face.
+    "Text" if args.len() == 1 => Box::new(|e: &syntax::Expr| match e {
+      syntax::Expr::FunctionCall { name, args }
+        if name == "Text" && args.len() == 1 =>
+      {
+        e.clone()
+      }
+      _ => helpers::call1("Text", e.clone()),
+    }),
     "TraditionalForm" if args.len() == 1 => {
       Box::new(|e: &syntax::Expr| push_form_to_text(e, "TraditionalForm"))
     }
@@ -4310,6 +4348,15 @@ fn render_grid_if_needed(expr: syntax::Expr) -> syntax::Expr {
     syntax::Expr::FunctionCall { name, args }
       if name == "Text" && args.len() == 1 =>
     {
+      // `Text[Labeled[table, caption]]`: the caption is text too, so it is
+      // set in the text face along with the table it labels rather than in
+      // the monospace face of a bare layout.
+      if let Some(labeled) = distribute_wrapper_into_labeled(&expr)
+        && let graphics @ syntax::Expr::Graphics { .. } =
+          render_grid_if_needed(labeled)
+      {
+        return graphics;
+      }
       // `Text[Pane[Grid[…], size]]`: the pane only sizes the table, so it
       // is drawn as the table it wraps.
       let mut content = args[0].clone();
@@ -6916,7 +6963,8 @@ fn render_framed_if_needed(expr: syntax::Expr) -> syntax::Expr {
 }
 
 /// In visual (notebook) display mode, `Rotate[g, θ]` / `Rotate[g, θ, {x,
-/// y}]` displays as the whole picture `g` rotated by `θ` radians — the
+/// y}]` displays as the whole picture `g` rotated by `θ` radians (and
+/// `Rotate[text, θ]` as the typeset text, turned) — the
 /// shape an animated Demonstration's `Manipulate` body evaluates to for a
 /// spinning picture, e.g. `Rotate[Graphics[…], 2 Pi t]`. Without this a
 /// Manipulate body that rotates its whole picture showed only the
@@ -6924,9 +6972,7 @@ fn render_framed_if_needed(expr: syntax::Expr) -> syntax::Expr {
 fn render_rotate_if_needed(expr: syntax::Expr) -> syntax::Expr {
   match &expr {
     syntax::Expr::FunctionCall { name, args }
-      if name == "Rotate"
-        && args.len() >= 2
-        && evaluator::lays_out_a_graphic(&args[0]) =>
+      if evaluator::dispatch::io_functions::is_display_rotate(name, args) =>
     {
       let svg = evaluator::dispatch::io_functions::rotate_graphic_svg(
         &args[0],
@@ -8073,7 +8119,7 @@ fn round_machine_real_display(f: f64) -> f64 {
 /// the backtick precision marker dropped and the mantissa rounded to that
 /// precision (`` 3.14159265358979323846…`20. `` → `3.1415926535897932385`).
 /// Any `*^exp` scientific suffix is preserved.
-fn bigfloat_display(digits: &str, prec: f64) -> String {
+pub(crate) fn bigfloat_display(digits: &str, prec: f64) -> String {
   let full = syntax::format_bigfloat(digits, prec);
   let (sign, body) = match full.strip_prefix('-') {
     Some(rest) => ("-", rest),

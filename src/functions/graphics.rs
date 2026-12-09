@@ -15576,7 +15576,9 @@ fn symbolic_thickness_arg(arg: &Expr) -> Option<f64> {
 ///
 /// An `EdgeForm` without an opacity of its own is drawn at the `Opacity`
 /// in force (`{Opacity[0.2], EdgeForm[Blue], Polygon[…]}` has a faint
-/// blue outline), whichever of the two directives comes first.
+/// blue outline), whichever of the two directives comes first. Only a
+/// fully transparent face (`Opacity[0]`) keeps its edge opaque, so
+/// `{Opacity[0], EdgeForm[Black], Polygon[…]}` draws just the outline.
 fn edge_stroke(
   style: &StyleState,
   bb: &BBox,
@@ -15587,7 +15589,10 @@ fn edge_stroke(
     return None;
   }
   let color = ef.color.unwrap_or(Color::new(0.0, 0.0, 0.0));
-  let color = if ef.opacity_set || style.opacity >= 1.0 {
+  // A fully transparent face (`Opacity[0]`) is the usual way to draw an
+  // outline only, and Wolfram keeps such an edge at full strength.
+  let color = if ef.opacity_set || style.opacity >= 1.0 || style.opacity <= 0.0
+  {
     color
   } else {
     color.with_alpha(style.opacity)
@@ -32053,7 +32058,9 @@ fn plot_label_layout_svg(expr: &Expr) -> Option<(String, f64, f64)> {
 /// `w` ems wide (`ItemSize -> All` makes every column as wide as the
 /// widest). `Spacings -> w` (or `{w, h}`) sets the column gap to `w` ems.
 pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
-  use crate::functions::plot_padding::{ascent, line_pitch, text_width};
+  use crate::functions::plot_padding::{
+    ascent, line_pitch, markup_font_size, text_width,
+  };
   let expr = match expr {
     Expr::FunctionCall { name, args } if name == "Text" && args.len() == 1 => {
       &args[0]
@@ -32260,10 +32267,13 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
       _ => "Left",
     }
   };
+  // A cell set in its own size (`Style[title, 18]`) is measured, and its
+  // row spaced, at that size instead of the title's.
+  let font_of = |markup: &str| markup_font_size(markup).unwrap_or(size);
   let block_width = |lines: &[String]| {
     lines
       .iter()
-      .map(|l| text_width(l, size))
+      .map(|l| text_width(l, font_of(l)))
       .fold(0.0, f64::max)
   };
   // The single-line text of a cell, or `""` for a stacked block, which
@@ -32331,7 +32341,7 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
       if span > 1 && !cell.is_empty() {
         let have =
           col_w[j..j + span].iter().sum::<f64>() + gap * (span - 1) as f64;
-        let need = text_width(cell, size);
+        let need = text_width(cell, font_of(cell));
         if need > have {
           col_w[j + span - 1] += need - have;
         }
@@ -32345,16 +32355,21 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
   let pad = if ruled { gap / 2.0 } else { 0.0 };
   let width =
     col_w.iter().sum::<f64>() + gap * (num_cols - 1) as f64 + 2.0 * pad;
-  let pitch = line_pitch(size);
-  // Each row is as tall as its tallest stacked cell; `row_tops` holds the
-  // top of every row and, last, the bottom of the grid.
+  // Each row is as tall as its tallest stacked cell, its lines pitched for
+  // the largest size set in it; `row_tops` holds the top of every row and,
+  // last, the bottom of the grid.
   let row_lines: Vec<usize> = cell_lines
     .iter()
     .map(|r| r.iter().map(Vec::len).max().unwrap_or(1).max(1))
     .collect();
+  let row_font: Vec<f64> = cell_lines
+    .iter()
+    .map(|r| r.iter().flatten().map(|l| font_of(l)).fold(size, f64::max))
+    .collect();
+  let row_pitch: Vec<f64> = row_font.iter().map(|&f| line_pitch(f)).collect();
   let row_tops: Vec<f64> = std::iter::once(0.0)
-    .chain(row_lines.iter().scan(0.0, |y, &n| {
-      *y += n as f64 * pitch;
+    .chain(row_lines.iter().zip(&row_pitch).scan(0.0, |y, (&n, &p)| {
+      *y += n as f64 * p;
       Some(*y)
     }))
     .collect();
@@ -32417,6 +32432,7 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
         "Right" => (left + block_w, "end"),
         _ => (left, "start"),
       };
+      let pitch = row_pitch[i];
       let spare = (row_lines[i] - lines.len()) as f64 * pitch;
       let top = row_tops[i]
         + match v_align {
@@ -32425,7 +32441,7 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
           _ => spare / 2.0,
         };
       for (k, line) in lines.iter().enumerate() {
-        let y = top + k as f64 * pitch + ascent(size);
+        let y = top + k as f64 * pitch + ascent(row_font[i]);
         let line = if anchor == "start" {
           line.clone()
         } else {
@@ -32439,14 +32455,14 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
     }
   }
   for (i, row) in markup.iter().enumerate() {
-    let spare = (row_lines[i] - 1) as f64 * pitch;
+    let spare = (row_lines[i] - 1) as f64 * row_pitch[i];
     let y = row_tops[i]
       + match v_align {
         "Top" => 0.0,
         "Bottom" => spare,
         _ => spare / 2.0,
       }
-      + ascent(size);
+      + ascent(row_font[i]);
     for (j, cell) in row.iter().enumerate() {
       if cell.is_empty() {
         continue;
@@ -34532,8 +34548,15 @@ pub(crate) fn mesh_region_to_graphics_prims(
   };
 
   let mut result = Vec::new();
-  // Add default styling
-  result.push(call1("EdgeForm", Color::gray(0.4).to_expr()));
+  // Add default styling: WL draws the edges of a mesh region in
+  // `Hue[0.6, 0.3, 0.75]`, a muted blue.
+  result.push(call1(
+    "EdgeForm",
+    call(
+      "Hue",
+      vec![Expr::Real(0.6), Expr::Real(0.3), Expr::Real(0.75)],
+    ),
+  ));
   result.push(call1("FaceForm", Color::new(0.626, 0.836, 0.919).to_expr()));
   // `MeshCellStyle` on edges and faces.
   let [point_style, edge_style, face_style] = mesh_cell_styles(opts);
@@ -58539,6 +58562,13 @@ pub struct ManipulateSpec {
   /// its own next re-render) and replayed here — by the frontend, against
   /// the live bindings — only when a control other than this one changes.
   pub dynamic_locator_defaults: Vec<(String, String)>,
+  /// `(control name, part specification code)` for a multi-point `Locator`
+  /// control whose list a body `LocatorPane[Dynamic[var[[spec]]], …]`
+  /// drags only a part of: `LocatorPane[Dynamic[pts[[Range[k]]]], …]`
+  /// shows the first `k` points of `pts`, a count a slider may change. The
+  /// frontend re-resolves `spec` against the live bindings (see
+  /// [`manipulate_locator_shown_indices`]) and offers only those points.
+  pub locator_point_parts: Vec<(String, String)>,
   /// The variable animated by a `ControlType -> Trigger`/`Animator` control
   /// spec. Wolfram renders those as play buttons that sweep the variable
   /// over its range; the widget's animation targets this variable instead
@@ -61698,6 +61728,17 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     }
   }
 
+  // A pane dragging only a part of a point list (`LocatorPane[Dynamic[
+  // pts[[Range[k]]]], …]`) offers just the points that part selects.
+  let locator_point_parts: Vec<(String, String)> =
+    collect_locator_pane_part_specs(&args[0])
+      .into_iter()
+      .filter(|(var, _)| {
+        controls.iter().any(|c| {
+          matches!(c, ManipulateControl::Locator { name, .. } if name == var)
+        })
+      })
+      .collect();
   Some(ManipulateSpec {
     module_locals,
     body_wrapper,
@@ -61722,6 +61763,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     column_stacked_controls,
     framed_control_groups,
     dynamic_locator_defaults,
+    locator_point_parts,
     animation_var,
     animated,
     animation_rate,
@@ -62376,6 +62418,76 @@ fn collect_dynamic_module_proxies(
       }
     }
     _ => {}
+  }
+}
+
+/// `(variable, part specification code)` of every `LocatorPane[Dynamic[
+/// var[[spec]]], …]` in `expr` whose `spec` selects several points rather
+/// than one (a bare integer or a symbol, such as a `Table` iterator, picks
+/// a single point and leaves the whole list draggable). The first pane for
+/// a variable wins.
+fn collect_locator_pane_part_specs(expr: &Expr) -> Vec<(String, String)> {
+  fn walk(expr: &Expr, found: &mut Vec<(String, String)>) {
+    match expr {
+      Expr::FunctionCall { name, args } => {
+        if name == "LocatorPane"
+          && let Some(Expr::FunctionCall {
+            name: dname,
+            args: dargs,
+          }) = args.first()
+          && dname == "Dynamic"
+          && let Some(Expr::Part { expr: base, index }) = dargs.first()
+          && let Expr::Identifier(var) = base.as_ref()
+          && !matches!(
+            index.as_ref(),
+            Expr::Integer(_) | Expr::Identifier(_) | Expr::Part { .. }
+          )
+          && !found.iter().any(|(n, _)| n == var)
+        {
+          found.push((var.clone(), crate::syntax::expr_to_source_form(index)));
+        }
+        for a in args {
+          walk(a, found);
+        }
+      }
+      Expr::List(items) => {
+        for it in items {
+          walk(it, found);
+        }
+      }
+      Expr::CompoundExpr(items) => {
+        for it in items {
+          walk(it, found);
+        }
+      }
+      _ => {}
+    }
+  }
+  let mut found = Vec::new();
+  walk(expr, &mut found);
+  found
+}
+
+/// The 0-based positions of the points of the list `var` that the part
+/// specification `spec` selects (see
+/// [`ManipulateSpec::locator_point_parts`]), resolved against the globals
+/// currently installed. `None` when the specification does not resolve to
+/// positions of the list.
+pub fn manipulate_locator_shown_indices(
+  var: &str,
+  spec: &str,
+) -> Option<Vec<usize>> {
+  let code = format!("Flatten[{{Range[Length[{var}]][[{spec}]]}}]");
+  let expr = crate::interpret_to_expr(&code).ok()?;
+  match &evaluate_expr_to_expr(&expr).ok()? {
+    Expr::List(items) => items
+      .iter()
+      .map(|it| match it {
+        Expr::Integer(i) if *i >= 1 => Some(*i as usize - 1),
+        _ => None,
+      })
+      .collect(),
+    _ => None,
   }
 }
 
@@ -68190,6 +68302,7 @@ pub fn extract_list_animate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     column_stacked_controls: Vec::new(),
     framed_control_groups: Vec::new(),
     dynamic_locator_defaults: Vec::new(),
+    locator_point_parts: Vec::new(),
     animation_var: None,
     animation_rate: None,
     animation_rate_code: None,
@@ -68287,6 +68400,7 @@ pub fn extract_slide_view_spec(expr: &Expr) -> Option<ManipulateSpec> {
     column_stacked_controls: Vec::new(),
     framed_control_groups: Vec::new(),
     dynamic_locator_defaults: Vec::new(),
+    locator_point_parts: Vec::new(),
     animation_var: None,
     animation_rate: None,
     animation_rate_code: None,
@@ -68395,6 +68509,7 @@ pub fn extract_animator_spec(expr: &Expr) -> Option<ManipulateSpec> {
     column_stacked_controls: Vec::new(),
     framed_control_groups: Vec::new(),
     dynamic_locator_defaults: Vec::new(),
+    locator_point_parts: Vec::new(),
     animation_var: None,
     animation_rate: None,
     animation_rate_code: None,
@@ -68718,6 +68833,7 @@ pub fn extract_locator_pane_spec(expr: &Expr) -> Option<ManipulateSpec> {
     column_stacked_controls: Vec::new(),
     framed_control_groups: Vec::new(),
     dynamic_locator_defaults: Vec::new(),
+    locator_point_parts: Vec::new(),
     animation_var: None,
     animation_rate: None,
     animation_rate_code: None,
@@ -68796,6 +68912,7 @@ pub fn extract_click_pane_spec(expr: &Expr) -> Option<ManipulateSpec> {
     column_stacked_controls: Vec::new(),
     framed_control_groups: Vec::new(),
     dynamic_locator_defaults: Vec::new(),
+    locator_point_parts: Vec::new(),
     animation_var: None,
     animation_rate: None,
     animation_rate_code: None,
@@ -68883,6 +69000,7 @@ pub fn extract_control_spec(expr: &Expr) -> Option<ManipulateSpec> {
     column_stacked_controls: Vec::new(),
     framed_control_groups: Vec::new(),
     dynamic_locator_defaults: Vec::new(),
+    locator_point_parts: Vec::new(),
     animation_var,
     animation_rate: animate.and_then(|_| control_spec_animation_rate(&args[0])),
     animation_rate_code: animate
@@ -79479,6 +79597,37 @@ mod manipulate_dynamic_control_list_tests {
 
   fn names(spec: &ManipulateSpec) -> Vec<&str> {
     spec.controls.iter().map(ManipulateControl::name).collect()
+  }
+
+  /// `LocatorPane[Dynamic[pts[[Range[k]]]], …]` records the part it drags,
+  /// which resolves to the first `k` positions of the list; a pane over a
+  /// single element (`pts[[2]]`) records none.
+  #[test]
+  fn locator_pane_over_a_part_records_its_point_selection() {
+    let s = spec(
+      "Manipulate[LocatorPane[Dynamic[pts[[Range[k]]]], \
+       Graphics[Point[pts], PlotRange -> 9]], {k, 2, 6, 1}, \
+       {{pts, {{1, 1}, {2, 2}, {3, 3}, {4, 4}}}, {0, 0}, {9, 9}, None}]",
+    );
+    assert_eq!(
+      s.locator_point_parts,
+      vec![("pts".to_string(), "Range[k]".to_string())]
+    );
+    crate::interpret("pts = {{1, 1}, {2, 2}, {3, 3}, {4, 4}}; k = 3;").unwrap();
+    assert_eq!(
+      manipulate_locator_shown_indices("pts", "Range[k]"),
+      Some(vec![0, 1, 2])
+    );
+    assert_eq!(
+      manipulate_locator_shown_indices("pts", "2 ;; -1"),
+      Some(vec![1, 2, 3])
+    );
+    let single = spec(
+      "Manipulate[LocatorPane[Dynamic[pts[[2]]], \
+       Graphics[Point[pts], PlotRange -> 9]], \
+       {{pts, {{1, 1}, {2, 2}}}, {0, 0}, {9, 9}, None}]",
+    );
+    assert_eq!(single.locator_point_parts, Vec::<(String, String)>::new());
   }
 
   /// The whole control-spec list wrapped in `Dynamic[…]` (the
