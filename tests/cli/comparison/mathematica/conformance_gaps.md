@@ -11415,10 +11415,11 @@ a unit sphere's by 0.5, as in wolframscript. What still differs:
   50 x 50 Plot3D ~1.6 MB (0.8 MB), ContourPlot3D with its mesh ~2 MB.
 - The painter's sort splits only triangles that pass through each other;
   a cycle of three or more mutually overlapping, non-intersecting
-  triangles is broken by centroid depth. Plot3D/ListPlot3D/ContourPlot3D
-  surfaces still sort by centroid depth (their mesh lines are merged in
-  by depth), and axis lines are drawn over the scene rather than hidden
-  behind it.
+  triangles is broken by centroid depth. Plot3D/ContourPlot3D surfaces
+  and scattered-point ListPlot3D surfaces still sort by centroid depth
+  (their mesh lines are merged in by depth); a gridded ListPlot3D draws
+  its cells from the far side of the grid to the near one. Axis lines are
+  drawn over the scene rather than hidden behind it.
 - StreamPlot3D seeds: wolframscript starts from a lattice 10% inside the
   box and tops it up from the twice-as-fine lattice, nearest the center
   first, whatever the field — as Woxi does. Among the points equally far

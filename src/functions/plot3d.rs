@@ -3319,6 +3319,77 @@ pub(crate) fn depth(p: Point3D, cam: &Camera) -> f64 {
   -(p.x * ce * ca + p.y * ce * sa + p.z * se)
 }
 
+/// A back-to-front order for the cells of a height field `z = f(x, y)`
+/// sampled on a grid: a line of sight moves steadily away from the eye
+/// in `x` and in `y` alike, so a cell can only hide the cells at least as
+/// far from the eye in both, and drawing the cells by their distance in
+/// `x`, then in `y` (farthest first), draws every cell before those in
+/// front of it — also where the facets are too long and thin for their
+/// centroid depths to tell which lies in front.
+pub(crate) struct HeightFieldOrder {
+  /// The eye's `(x, y)` for a perspective camera, else the horizontal
+  /// direction toward the viewer.
+  toward: [f64; 2],
+  perspective: bool,
+}
+
+impl HeightFieldOrder {
+  pub(crate) fn new(camera: &Camera) -> Self {
+    let origin = Point3D {
+      x: 0.0,
+      y: 0.0,
+      z: 0.0,
+    };
+    let t = camera.toward_viewer(origin);
+    HeightFieldOrder {
+      toward: [t[0], t[1]],
+      perspective: camera.perspective.is_some(),
+    }
+  }
+
+  /// The sort key of a triangle of the grid cell spanning `(x0, y0)` to
+  /// `(x1, y1)`, cut along its diagonal from `(x0, y0)` to `(x1, y1)`:
+  /// `lower` is the half holding corner `(x1, y0)`. Triangles are drawn
+  /// by decreasing farness in `x`, then in `y`, the cell's far half
+  /// (`false`) before its near one.
+  pub(crate) fn key(
+    &self,
+    [(x0, y0), (x1, y1)]: [(f64, f64); 2],
+    lower: bool,
+  ) -> (f64, f64, bool) {
+    let nearer = self.on_eye_side([(x0, y0), (x1, y1)], (x1, y0)) == lower;
+    (
+      self.farness(0, f64::midpoint(x0, x1)),
+      self.farness(1, f64::midpoint(y0, y1)),
+      nearer,
+    )
+  }
+
+  /// How far coordinate `c` along axis `k` (0 for `x`, 1 for `y`) lies
+  /// from the eye, larger for farther.
+  fn farness(&self, k: usize, c: f64) -> f64 {
+    if self.perspective {
+      (c - self.toward[k]).abs()
+    } else {
+      -c * self.toward[k]
+    }
+  }
+
+  /// Whether `point` lies on the eye's side of the line through
+  /// `diagonal` (the half of a cell cut along it that is nearer the eye).
+  fn on_eye_side(&self, diagonal: [(f64, f64); 2], point: (f64, f64)) -> bool {
+    let [(ax, ay), (bx, by)] = diagonal;
+    let (dx, dy) = (bx - ax, by - ay);
+    let cross = |vx: f64, vy: f64| dx * vy - dy * vx;
+    let eye = if self.perspective {
+      cross(self.toward[0] - ax, self.toward[1] - ay)
+    } else {
+      cross(self.toward[0], self.toward[1])
+    };
+    eye * cross(point.0 - ax, point.1 - ay) > 0.0
+  }
+}
+
 /// The centroid of a triangle.
 pub(crate) fn tri_center(a: Point3D, b: Point3D, c: Point3D) -> Point3D {
   Point3D {
@@ -23168,6 +23239,10 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut all_triangles: Vec<Triangle> = Vec::new();
   let mut mesh_world = Vec::new();
   let mut facets: Vec<SmoothFacet> = Vec::new();
+  // The painter's place of each triangle of a gridded surface (see
+  // `HeightFieldOrder`), parallel to `all_triangles`.
+  let height_field_order = HeightFieldOrder::new(&camera);
+  let mut grid_keys: Vec<(f64, f64, bool)> = Vec::new();
   // A scattered point's fractional grid position.
   let frac = |x: f64, y: f64| {
     let fx = if x_max > x_min {
@@ -23366,6 +23441,10 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           plot_style: None,
         });
         let center = tri_center(v0, v1, v2);
+        grid_keys.push(height_field_order.key(
+          [(nx(i), ny(j)), (nx(i + 1), ny(j + 1))],
+          corners[1] == (i + 1, j),
+        ));
         mesh_world.push([v0, v1, v2]);
         all_triangles.push(Triangle {
           boundary: [true; 3],
@@ -23445,12 +23524,31 @@ pub fn list_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     (z_lo, z_hi)
   };
 
-  // A height field seen from above sorts well by centroid depth, which
-  // also keeps the mesh lines (merged in by depth) on their facets.
-  let mut ordered: Vec<_> = all_triangles.into_iter().zip(mesh_world).collect();
-  ordered.sort_by(|a, b| b.0.depth.total_cmp(&a.0.depth));
+  // A gridded height field is drawn cell by cell from the far side of the
+  // grid to the near one (see `HeightFieldOrder`): sorted by centroid
+  // depth, the long thin facets of a grid much finer along one axis than
+  // the other (`ListPlot3D` of a few rows of many samples) overlap out of
+  // order and the far sides of its folds showed through as dark fans.
+  // Scattered data, triangulated irregularly, sorts by centroid depth.
   let (all_triangles, mesh_world): (Vec<_>, Vec<_>) =
-    ordered.into_iter().unzip();
+    if grid_keys.len() == all_triangles.len() && scattered.is_none() {
+      let mut ordered: Vec<_> = grid_keys
+        .into_iter()
+        .zip(all_triangles.into_iter().zip(mesh_world))
+        .collect();
+      ordered.sort_by(|(a, _), (b, _)| {
+        b.0
+          .total_cmp(&a.0)
+          .then(b.1.total_cmp(&a.1))
+          .then(a.2.cmp(&b.2))
+      });
+      ordered.into_iter().map(|(_, pair)| pair).unzip()
+    } else {
+      let mut ordered: Vec<_> =
+        all_triangles.into_iter().zip(mesh_world).collect();
+      ordered.sort_by(|a, b| b.0.depth.total_cmp(&a.0.depth));
+      ordered.into_iter().unzip()
+    };
 
   // `Mesh -> Automatic`: as in WL, 15 lines across each direction of the
   // data plus its outline, whatever the size of the data.
@@ -33516,6 +33614,128 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let svg = with_plot_label(svg, args, svg_width, svg_height);
 
   Ok(crate::plot3d_result_with_structure(svg, structure))
+}
+
+#[cfg(test)]
+mod height_field_order_tests {
+  use super::*;
+
+  /// Draws the triangles of a height field sampled on a grid far finer
+  /// along y than along x in `HeightFieldOrder`, then checks at many
+  /// points of the picture that the triangle drawn last there is the one
+  /// nearest the eye.
+  fn last_drawn_is_nearest(camera: &Camera) {
+    let (rows, cols) = (8, 201);
+    let at = |i: usize, j: usize| {
+      let (x, y) = (
+        i as f64 / (rows - 1) as f64 * 2.0 - 1.0,
+        j as f64 / (cols - 1) as f64 * 2.0 - 1.0,
+      );
+      Point3D {
+        x,
+        y,
+        z: 0.4 * (j as f64 / 10.0 + i as f64).sin(),
+      }
+    };
+    let order = HeightFieldOrder::new(camera);
+    let mut tris = Vec::new();
+    for i in 0..rows - 1 {
+      for j in 0..cols - 1 {
+        for corners in [
+          [(i, j), (i + 1, j), (i + 1, j + 1)],
+          [(i, j), (i + 1, j + 1), (i, j + 1)],
+        ] {
+          let world = corners.map(|(a, b)| at(a, b));
+          let (p0, p1) = (at(i, j), at(i + 1, j + 1));
+          let key =
+            order.key([(p0.x, p0.y), (p1.x, p1.y)], corners[1] == (i + 1, j));
+          tris.push((key, world));
+        }
+      }
+    }
+    tris.sort_by(|(a, _), (b, _)| {
+      b.0
+        .total_cmp(&a.0)
+        .then(b.1.total_cmp(&a.1))
+        .then(a.2.cmp(&b.2))
+    });
+    let projected: Vec<[(f64, f64); 3]> = tris
+      .iter()
+      .map(|(_, w)| w.map(|p| project(p, camera)))
+      .collect();
+    let (lo, hi) = projected.iter().flatten().fold(
+      ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN)),
+      |(lo, hi), &(x, y)| {
+        ((lo.0.min(x), lo.1.min(y)), (hi.0.max(x), hi.1.max(y)))
+      },
+    );
+    let distance = |p: Point3D| {
+      let t = camera.toward_viewer(p);
+      if camera.perspective.is_some() {
+        (t[0] * t[0] + t[1] * t[1] + t[2] * t[2]).sqrt()
+      } else {
+        -(p.x * t[0] + p.y * t[1] + p.z * t[2])
+      }
+    };
+    let mut misses = 0;
+    let n = 120;
+    for a in 1..n {
+      for b in 1..n {
+        let s = (
+          lo.0 + (hi.0 - lo.0) * a as f64 / n as f64,
+          lo.1 + (hi.1 - lo.1) * b as f64 / n as f64,
+        );
+        // The distance of every triangle covering `s`, in draw order.
+        let hits: Vec<f64> = projected
+          .iter()
+          .zip(&tris)
+          .filter_map(|(q, (_, w))| {
+            let d = (q[1].0 - q[0].0) * (q[2].1 - q[0].1)
+              - (q[2].0 - q[0].0) * (q[1].1 - q[0].1);
+            if d.abs() < 1e-14 {
+              return None;
+            }
+            let u = ((s.0 - q[0].0) * (q[2].1 - q[0].1)
+              - (q[2].0 - q[0].0) * (s.1 - q[0].1))
+              / d;
+            let v = ((q[1].0 - q[0].0) * (s.1 - q[0].1)
+              - (s.0 - q[0].0) * (q[1].1 - q[0].1))
+              / d;
+            (u >= 0.0 && v >= 0.0 && u + v <= 1.0).then(|| {
+              let lerp = |c: fn(&Point3D) -> f64| {
+                c(&w[0]) + u * (c(&w[1]) - c(&w[0])) + v * (c(&w[2]) - c(&w[0]))
+              };
+              distance(Point3D {
+                x: lerp(|p| p.x),
+                y: lerp(|p| p.y),
+                z: lerp(|p| p.z),
+              })
+            })
+          })
+          .collect();
+        if let Some(&last) = hits.last() {
+          let nearest = hits.iter().copied().fold(f64::MAX, f64::min);
+          if last > nearest + 1e-2 {
+            misses += 1;
+          }
+        }
+      }
+    }
+    assert_eq!(misses, 0, "points showing a triangle behind another");
+  }
+
+  #[test]
+  fn thin_grid_cells_draw_back_to_front_in_perspective() {
+    last_drawn_is_nearest(&Camera::default());
+  }
+
+  #[test]
+  fn thin_grid_cells_draw_back_to_front_orthographically() {
+    last_drawn_is_nearest(&Camera {
+      perspective: None,
+      ..Camera::default()
+    });
+  }
 }
 
 #[cfg(test)]
