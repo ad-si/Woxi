@@ -2901,6 +2901,23 @@ and not to `Integrate[Sin[2*x + 1], x]`, which it leaves as
 applies to `Integrate[Log[2*x + 3], x]` and `Integrate[ArcTan[2*x + 1], x]`,
 where wolframscript expands the product and drops the resulting constant.
 
+A 2026-12-09 probe (diff-fuzz seed 16018398619773977965) did not find a
+rule. Each integrand below is integrated in `x`:
+
+- Expanded: `Sin[x + 1]`, `Sin[x + 1/2]`, `Sin[1 - x]`, `Sin[1 - 2 x]`,
+  `Sin[3 - 2 x]`, `Sin[2 x + y]`, `Sin[3 x + y]`, `Sin[x + y/2]`,
+  `Sin[a x + b]`, `Sin[a x + 2/3]`, `Sin[2 x + Sqrt[3]]`, `Sin[2 x + E]`,
+  `Sin[2 x + Log[2]]`, `Sin[2 x + 1/Pi]`, `Sin[2 x + 1 + y]`.
+- Kept as `-Cos[u]/a`: `Sin[2 x + 1]`, `Sin[2 x + 2/3]`, `Sin[3 x + 1]`,
+  `Sin[2 x - y]`, `Sin[3 x - y]`, `Sin[x/2 + y]`, `Sin[3 x/2 + y]`,
+  `Sin[2 x + y/2]`, `Sin[Sqrt[2] x + 1]`, `Sin[Sqrt[2] x + y]`,
+  `Sin[2 x + 2]` (written `Cos[2*(1 + x)]`).
+
+`Sin[x + Pi/7]` comes back with `(-1)^(1/7)` factors. This suggests that
+WL goes through exponentials and converts back, so the shape depends on
+how the exponent is factored. That would explain why `2 x + y` and
+`2 x - y` differ.
+
 ### The rise of a step primitive is not simplified like WL's
 
 `Integrate[g[x] UnitStep[x - r], x]` is `(G[x] - G[r]) UnitStep[x - r]` in
