@@ -22,6 +22,7 @@ pub(crate) mod canonical_polynomial;
 mod carlson;
 pub(crate) mod categorical;
 pub mod complex;
+pub(crate) mod complex_bigfloat;
 mod coordinate_arrays;
 pub(crate) mod digits;
 mod discrete_asymptotic;
@@ -53,6 +54,7 @@ mod triangles;
 mod trigonometric;
 mod weierstrass;
 mod weierstrass_lattice;
+pub(crate) mod zero_test;
 mod zeta_functions;
 
 pub use airy::*;

@@ -1347,6 +1347,113 @@ mod possible_zero_q {
     assert_eq!(interpret("PossibleZeroQ[x^2 + 1]").unwrap(), "False");
   }
 
+  fn pzq(expr: &str) -> String {
+    interpret(&format!("PossibleZeroQ[{expr}]")).unwrap()
+  }
+
+  // Regression for #3692: identities with free symbols are tested at
+  // sample points instead of answering False.
+  #[test]
+  fn symbolic_identities_are_zero() {
+    for expr in [
+      "Sin[2x] - 2 Sin[x] Cos[x]",
+      "Sin[x]^2 + Cos[x]^2 - 1",
+      "(x + y)^2 - x^2 - 2 x y - y^2",
+      "Exp[x + y] - Exp[x] Exp[y]",
+      "Cosh[x]^2 - Sinh[x]^2 - 1",
+      "Tan[x] - Sin[x]/Cos[x]",
+      "Sec[x] - 1/Cos[x]",
+      "ArcSinh[x] - Log[x + Sqrt[x^2 + 1]]",
+      "ArcTanh[x] - (Log[1 + x] - Log[1 - x])/2",
+      "Cos[x] - (Exp[I x] + Exp[-I x])/2",
+      "Sin[x + y] - Sin[x] Cos[y] - Cos[x] Sin[y]",
+      "x^y x^z - x^(y + z)",
+      "Sinc[x] - Sin[x]/x",
+      "(x^2 - 1)/(x - 1) - x - 1",
+      "1/(x - 1) - 1/(x + 1) - 2/(x^2 - 1)",
+      "(1 + x)^20 - Expand[(1 + x)^20]",
+      "Exp[1000 x] - Exp[1000 x] (Sin[x]^2 + Cos[x]^2)",
+      "EulerGamma (Sin[x]^2 + Cos[x]^2 - 1)",
+    ] {
+      assert_eq!(pzq(expr), "True", "PossibleZeroQ[{expr}]");
+    }
+  }
+
+  // Identities that hold only on part of the complex plane: the sample
+  // points are complex, real beyond 1 and negative.
+  #[test]
+  fn branch_dependent_identities_are_not_zero() {
+    for expr in [
+      "Sqrt[x^2] - x",
+      "Sqrt[x] Sqrt[y] - Sqrt[x y]",
+      "Log[x y] - Log[x] - Log[y]",
+      "Log[Exp[x]] - x",
+      "Log[2^x] - x Log[2]",
+      "Log[x^2] - 2 Log[x]",
+      "x^(y z) - (x^y)^z",
+      "ArcSin[Sin[x]] - x",
+      "ArcTan[x] + ArcTan[1/x] - Pi/2",
+      "Log[(1 + x)/(1 - x)] - Log[1 + x] + Log[1 - x]",
+      "ArcSin[x] - ArcTan[x/Sqrt[1 - x^2]]",
+      "x^(1/3) - Surd[x, 3]",
+    ] {
+      assert_eq!(pzq(expr), "False", "PossibleZeroQ[{expr}]");
+    }
+  }
+
+  // Non-elementary subexpressions are independent variables; z! and
+  // Gamma[1 + z] are the same one.
+  #[test]
+  fn opaque_subexpressions_are_variables() {
+    assert_eq!(pzq("Sin[2 f[x]] - 2 Sin[f[x]] Cos[f[x]]"), "True");
+    assert_eq!(pzq("Gamma[x + 1] - x Gamma[x]"), "False");
+    assert_eq!(pzq("Erf[x] + Erfc[x] - 1"), "False");
+    assert_eq!(pzq("Abs[x]^2 - x Conjugate[x]"), "False");
+    assert_eq!(pzq("Gamma[x + 1] - x!"), "True");
+    assert_eq!(pzq("Gamma[x + 2] - (x + 1)!"), "True");
+    assert_eq!(pzq("x! - x (x - 1)!"), "False");
+    assert_eq!(pzq("f[x] - f[x] + g[y]"), "False");
+  }
+
+  // Exact input is decided exactly, however small the value.
+  #[test]
+  fn tiny_exact_values_are_not_zero() {
+    assert_eq!(pzq("x 10^-20"), "False");
+    assert_eq!(pzq("Pi/10^20"), "False");
+    assert_eq!(pzq("Sin[x]^2 + Cos[x]^2 - 1 + 10^-30"), "False");
+    assert_eq!(pzq("Sin[x]^2 + Cos[x]^2 - 1 + 10^-300"), "False");
+    assert_eq!(pzq("Sin[x]^2 + Cos[x]^2 - 1 + 10^-15 x"), "False");
+  }
+
+  // Approximate numbers are zero to within their own precision.
+  #[test]
+  fn approximate_input_tolerance() {
+    assert_eq!(pzq("Sin[0.1 x] - Sin[x/10]"), "True");
+    assert_eq!(pzq("Sin[0.1 x] - Sin[x/10] + 10^-12"), "False");
+    assert_eq!(pzq("Sin[x]^2 + Cos[x]^2 - 1.000000000000001"), "True");
+    assert_eq!(pzq("Sin[x]^2 + Cos[x]^2 - 1 + 1.*^-20"), "True");
+    assert_eq!(pzq("1.5`30 x - 3/2 x + Sin[x]^2 + Cos[x]^2 - 1"), "True");
+    assert_eq!(pzq("1.5`30 x - 3/2 x + 10^-20"), "False");
+  }
+
+  #[test]
+  fn numeric_constants() {
+    assert_eq!(pzq("Sqrt[2] + Sqrt[3] - Sqrt[5 + 2 Sqrt[6]]"), "True");
+    assert_eq!(pzq("Gamma[1/3] Gamma[2/3] - 2 Pi/Sqrt[3]"), "True");
+    assert_eq!(
+      pzq("ArcSin[23/10] - ArcTan[(23/10)/Sqrt[1 - (23/10)^2]]"),
+      "False"
+    );
+  }
+
+  #[test]
+  fn threads_over_lists() {
+    assert_eq!(
+      pzq("{x - x, Sin[x]^2 + Cos[x]^2 - 1, x}"),
+      "{True, True, False}"
+    );
+  }
+
   #[test]
   fn wrong_arg_count_unevaluated() {
     assert_eq!(interpret("PossibleZeroQ[]").unwrap(), "PossibleZeroQ[]");
