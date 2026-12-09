@@ -1916,10 +1916,14 @@ fn graph_render(
       .find(|(target, _)| vertex_matches_rule(&vertices[i], target))
       .map(|(_, s)| s.clone())
       .or_else(|| vertex_shape_default.clone());
+    // How far from its center the vertex's drawing reaches, which is where
+    // its label goes.
+    let mut radius = vertex_radii[i];
     if let Some(shape) = shape
-      && let Some(inset) =
+      && let Some((inset, half_size)) =
         vertex_shape_inset(&shape, x, y, vertex_radii[i], explicit_vertex_size)
     {
+      radius = half_size;
       // A sized picture takes up its vertex's whole square in the drawing,
       // however much of that square the picture itself leaves blank.
       if explicit_vertex_size {
@@ -1939,31 +1943,36 @@ fn graph_render(
           .into(),
         ));
       }
+      // The picture stands in for the marker only: the vertex keeps its
+      // label.
       primitives.push(inset);
-      continue;
-    }
+    } else {
+      // Emit this vertex's fill color: per-vertex Style[] override wins over
+      // the VertexStyle option, which itself wins over the Wolfram default.
+      let fill_for_v: &Color = v_fill.as_ref().unwrap_or(&default_fill);
+      let vertex_start = primitives.len();
+      primitives.push(fill_for_v.to_expr());
+      // The vertex's own `Style[…]` directives apply to its marker only.
+      let own_style = style_directives(&vertices[i]);
+      if !own_style.is_empty() {
+        primitives.extend(own_style.iter().cloned());
+      }
 
-    // Emit this vertex's fill color: per-vertex Style[] override wins over
-    // the VertexStyle option, which itself wins over the Wolfram default.
-    let fill_for_v: &Color = v_fill.as_ref().unwrap_or(&default_fill);
-    let vertex_start = primitives.len();
-    primitives.push(fill_for_v.to_expr());
-    // The vertex's own `Style[…]` directives apply to its marker only.
-    let own_style = style_directives(&vertices[i]);
-    if !own_style.is_empty() {
-      primitives.extend(own_style.iter().cloned());
-    }
-
-    let shape_name = vertex_shape_name_rules
-      .iter()
-      .find(|(target, _)| vertex_matches_rule(&vertices[i], target))
-      .map(|(_, s)| s.as_str())
-      .or(vertex_shape.as_deref());
-    let radius = vertex_radii[i];
-    primitives.push(vertex_shape_primitive(shape_name, x, y, radius));
-    if !own_style.is_empty() {
-      let scoped: Vec<Expr> = primitives.drain(vertex_start..).collect();
-      primitives.push(Expr::List(scoped.into()));
+      let shape_name = vertex_shape_name_rules
+        .iter()
+        .find(|(target, _)| vertex_matches_rule(&vertices[i], target))
+        .map(|(_, s)| s.as_str())
+        .or(vertex_shape.as_deref());
+      primitives.push(vertex_shape_primitive(
+        shape_name,
+        x,
+        y,
+        vertex_radii[i],
+      ));
+      if !own_style.is_empty() {
+        let scoped: Vec<Expr> = primitives.drain(vertex_start..).collect();
+        primitives.push(Expr::List(scoped.into()));
+      }
     }
 
     let label_spec = vertex_label_rules
@@ -5631,14 +5640,14 @@ pub(crate) fn bare_vertex(mut expr: &Expr) -> &Expr {
 /// commonly restored from a stored `Uncompress[…]` blob, whose nested
 /// `Graph[…]` calls are themselves unevaluated ASTs. `None` when the value
 /// doesn't evaluate to a picture, so the caller falls back to the default
-/// disk marker.
+/// disk marker. Also returns the half side of the picture's square.
 fn vertex_shape_inset(
   shape: &Expr,
   x: f64,
   y: f64,
   radius: f64,
   explicit_size: bool,
-) -> Option<Expr> {
+) -> Option<(Expr, f64)> {
   let evaluated = crate::evaluator::evaluate_expr_to_expr(shape).ok()?;
   // `Graph[…]`/`Graphics[…]` stay symbolic under ordinary evaluation (the
   // same way a bare `Graph[…]` typed at top level does) — rendering them
@@ -5647,6 +5656,9 @@ fn vertex_shape_inset(
   // graph's `VertexShape` needs that same step taken here.
   let rendered = match &evaluated {
     Expr::Graphics { .. } => evaluated,
+    // A raster `Image` is inset as is: `Inset` fits it into the vertex's
+    // square keeping its aspect ratio.
+    Expr::Image { .. } => evaluated,
     Expr::FunctionCall { name, args } if name == "Graph" && args.len() >= 2 => {
       graph_ast(args).ok()?
     }
@@ -5655,7 +5667,7 @@ fn vertex_shape_inset(
     }
     _ => return None,
   };
-  if !matches!(rendered, Expr::Graphics { .. }) {
+  if !matches!(rendered, Expr::Graphics { .. } | Expr::Image { .. }) {
     return None;
   }
   let evaluated = rendered;
@@ -5670,7 +5682,7 @@ fn vertex_shape_inset(
   } else {
     radius * 12.0
   };
-  Some(call(
+  let inset = call(
     "Inset",
     vec![
       evaluated,
@@ -5678,7 +5690,8 @@ fn vertex_shape_inset(
       id_expr("Center"),
       Expr::List(vec![Expr::Real(size), Expr::Real(size)].into()),
     ],
-  ))
+  );
+  Some((inset, size / 2.0))
 }
 
 // ---------------------------------------------------------------------------

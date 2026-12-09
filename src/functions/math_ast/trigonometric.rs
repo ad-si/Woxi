@@ -5591,7 +5591,7 @@ pub fn arccoth_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         return Ok(id_expr("Indeterminate"));
       }
       if x.abs() > 1.0 {
-        return Ok(Expr::Real((1.0 / x).atanh()));
+        return Ok(Expr::Real(cr::atanh(1.0 / x)));
       } else if x == 0.0 {
         return crate::evaluator::evaluate_function_call_ast(
           "Complex",
@@ -5683,6 +5683,22 @@ pub fn arcsech_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Err(InterpreterError::EvaluationError(
       "ArcSech expects 1 argument".into(),
     ));
+  }
+  // On the real axis a machine complex argument goes through the complex
+  // `ArcCosh[1/z]`, as wolframscript computes it: the real `ArcSech[x]`
+  // path's platform `acos` can be an ULP off its value.
+  if !matches!(&args[0], Expr::Real(_))
+    && let Some((re, im)) = inexact_complex_argument(&args[0])
+    && im == 0.0
+    && re != 0.0
+  {
+    return crate::evaluator::evaluate_function_call_ast(
+      "Complex",
+      &[Expr::Real(1.0 / re), Expr::Real(0.0)],
+    )
+    .and_then(|w| {
+      crate::evaluator::evaluate_function_call_ast("ArcCosh", &[w])
+    });
   }
   if let Some(r) = on_real_axis_as_complex("ArcSech", &args[0]) {
     return r;
