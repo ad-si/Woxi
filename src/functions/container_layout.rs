@@ -33,8 +33,18 @@ pub fn image_size_multiplier() -> f64 {
   IMAGE_SIZE_MULTIPLIER.with(Cell::get)
 }
 
-/// Runs `f` with `multiplier` in effect. The innermost container decides:
-/// a `Row` inside a list draws its pictures at a quarter, not an eighth.
+/// The multiplier a container that reduces its pictures by `multiplier`
+/// puts in effect inside the current context. Multipliers do not compound,
+/// but a nested container never enlarges what an outer one reduced: a `Row`
+/// inside a list draws its pictures at a quarter (not an eighth), and so
+/// does a `Column` or `Grid` inside such a `Row` (not a half).
+pub fn nested_image_size_multiplier(multiplier: f64) -> f64 {
+  multiplier.min(image_size_multiplier())
+}
+
+/// Runs `f` with `multiplier` in effect (a container passes
+/// [`nested_image_size_multiplier`]; a context that lays pictures out at
+/// their own size again, such as a fixed-size `Pane`, passes 1).
 pub fn with_image_size_multiplier<R>(
   multiplier: f64,
   f: impl FnOnce() -> R,

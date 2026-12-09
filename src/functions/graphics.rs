@@ -42316,7 +42316,9 @@ fn grid_svg_styled_internal(
   // A grid (also a styled one, a `TableForm` or a `MatrixForm`) draws its
   // automatically sized pictures at the reduced size of a list.
   crate::functions::container_layout::with_image_size_multiplier(
-    crate::functions::container_layout::LIST_MULTIPLIER,
+    crate::functions::container_layout::nested_image_size_multiplier(
+      crate::functions::container_layout::LIST_MULTIPLIER,
+    ),
     || {
       grid_svg_with_message_policy(args, group_gaps, parens, outer_style, loud)
     },
@@ -51487,6 +51489,23 @@ pub(crate) fn style_pushed_into_layout(
     .collect();
   let mut new_args = vec![Expr::List(styled.into())];
   new_args.extend(args[1..].iter().cloned());
+  // A `Column`'s spacings are ems of its own font, which the directives
+  // set: `Style[Column[…, Spacings -> 3], 20]` puts 3 ems of 20 pt text
+  // between its items. The column renderer measures ems at 14 pt, so the
+  // spacings are restated in those.
+  if name == "Column"
+    && let Some(size) = extract_cell_style(&call(
+      "Style",
+      std::iter::once(Expr::String(String::new()))
+        .chain(directives.iter().cloned())
+        .collect(),
+    ))
+    .font_size
+    && size > 0.0
+    && (size - 14.0).abs() > f64::EPSILON
+  {
+    rescale_column_spacings(&mut new_args, size / 14.0);
+  }
   // A `Row`'s separator is set in the same style as its items:
   // `Style[Row[{a, b}, "="], Orange]` draws an orange `=`.
   if name == "Row"
@@ -51496,6 +51515,50 @@ pub(crate) fn style_pushed_into_layout(
     *separator = restyle(separator);
   }
   Some(call(name.as_str(), new_args))
+}
+
+/// Multiply the em-valued spacings of a `Column[items, alignment, s, opts…]`
+/// call's arguments by `factor`: the positional `s` and the `Spacings`
+/// option, a number, a `{h, v}` pair or a list of position spacings
+/// (`{s1, s2, …}`, `{i -> s, …}`). Absolute (`Offset[…]`) and relative
+/// (`Scaled[…]`) spacings are left as they are.
+fn rescale_column_spacings(args: &mut [Expr], factor: f64) {
+  fn scale(spec: &Expr, factor: f64) -> Expr {
+    match spec {
+      Expr::Integer(_) | Expr::Real(_) => expr_to_f64(spec)
+        .map_or_else(|| spec.clone(), |v| Expr::Real(v * factor)),
+      Expr::FunctionCall { name, .. } if name == "Rational" => {
+        expr_to_f64(spec)
+          .map_or_else(|| spec.clone(), |v| Expr::Real(v * factor))
+      }
+      Expr::List(items) => {
+        Expr::List(items.iter().map(|i| scale(i, factor)).collect())
+      }
+      Expr::Rule {
+        pattern,
+        replacement,
+      } => Expr::Rule {
+        pattern: pattern.clone(),
+        replacement: Box::new(scale(replacement, factor)),
+      },
+      other => other.clone(),
+    }
+  }
+  if let Some(positional) = args.get_mut(2)
+    && option_kv(positional).is_none()
+  {
+    *positional = scale(positional, factor);
+  }
+  for arg in args.iter_mut().skip(1) {
+    if let Expr::Rule {
+      pattern,
+      replacement,
+    } = arg
+      && matches!(pattern.as_ref(), Expr::Identifier(n) if n == "Spacings")
+    {
+      **replacement = scale(replacement, factor);
+    }
+  }
 }
 
 /// Typeset `expr` in TraditionalForm as a standalone SVG, through the same

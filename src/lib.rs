@@ -6607,7 +6607,9 @@ pub(crate) fn column_svg_with_rendered_items(
   // pictures are drawn at the reduced size of a list, also when the
   // column is the whole displayed result (a notebook output or a
   // `Manipulate` pane) rather than nested in another layout.
-  let multiplier = functions::container_layout::LIST_MULTIPLIER;
+  let multiplier = functions::container_layout::nested_image_size_multiplier(
+    functions::container_layout::LIST_MULTIPLIER,
+  );
   if functions::container_layout::image_size_multiplier() != multiplier {
     return functions::container_layout::with_image_size_multiplier(
       multiplier,
@@ -6869,6 +6871,7 @@ pub(crate) fn row_svg_with_rendered_items(
     Some(1.0)
   } else {
     evaluator::layout_image_size_multiplier("Row", args)
+      .map(functions::container_layout::nested_image_size_multiplier)
   };
   if let Some(m) = multiplier
     && m != functions::container_layout::image_size_multiplier()
