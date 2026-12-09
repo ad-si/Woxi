@@ -10627,6 +10627,15 @@ from a stated rule or needs missing machinery:
   Woxi's plain triangle, not WL's curved-back head. The legacy 2D
   `VectorScale -> s` follows a snapshot only (see the section on
   `VectorScale` arrow lengths).
+- `VectorPlot`: `VectorRange -> Automatic` is not implemented. Woxi colors
+  (and, under `VectorScaling -> Automatic`, sizes) the arrows over the full
+  magnitude range of the samples. WL leaves out outliers, so a field with
+  poles gets its full gradient on the ordinary arrows and clamps the ones
+  next to a pole to the top color. A front-end snapshot of a two-charge
+  field on a 12-across lattice (115 magnitudes, 0.18 to 4.59) put the top
+  at the sixth-largest magnitude, 2.42, so the cutoff lies between 2.42 and
+  2.675. Both `hi + (hi - lo)` over the 17.5 %/82.5 % quantiles (2.57) and
+  `Mean + 2 StandardDeviation` (2.48) fit that, so the rule is still unknown.
 - `TimelinePlot`: WL widens the date range so callout boxes fit; Woxi
   keeps the 6% padding. Overlapping callout boxes are not stacked into
   further rows.
