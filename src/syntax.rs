@@ -208,6 +208,12 @@ pub struct PlotSource {
   /// the renderer then draws those rather than computing new ones from the
   /// `Mesh` option among `options`.
   pub mesh_baked: bool,
+  /// The low end of each axis's unpadded range when the plot lets the
+  /// other axis cross there rather than at the padded edge (an
+  /// all-positive `Plot` puts its x axis at the lowest point of the curve).
+  /// A redraw at another size (`Show[plot, ImageSize -> …]`, a cell of a
+  /// `GraphicsRow`) keeps the axes crossing at the same place.
+  pub axes_origin_low: (Option<f64>, Option<f64>),
 }
 
 /// One mesh point a plot drew, in data coordinates.

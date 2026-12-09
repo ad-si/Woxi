@@ -35490,6 +35490,34 @@ pub(crate) fn plot_source_aspect_ratio(
   }
 }
 
+/// Where the axes of several plots shown together cross when no axis
+/// range is pinned: at the lowest of the points each plot would put its
+/// own crossing, on an axis where every plot crosses inside its padding.
+/// A range `All` collects from other graphics reaching below them puts
+/// the crossing back at the padded edge.
+fn merged_axes_origin_low(
+  plot_sources: &[crate::syntax::PlotSource],
+  all_range: Option<((f64, f64), (f64, f64))>,
+) -> (Option<f64>, Option<f64>) {
+  let low = |axis: fn(&crate::syntax::PlotSource) -> Option<f64>,
+             union_low: Option<f64>| {
+    let low = plot_sources
+      .iter()
+      .filter(|ps| !ps.series.is_empty())
+      .map(axis)
+      .try_fold(f64::INFINITY, |acc, l| l.map(|l| acc.min(l)))
+      .filter(|l| l.is_finite())?;
+    match union_low {
+      Some(u) if u < low => None,
+      _ => Some(low),
+    }
+  };
+  (
+    low(|ps| ps.axes_origin_low.0, all_range.map(|(x, _)| x.0)),
+    low(|ps| ps.axes_origin_low.1, all_range.map(|(_, y)| y.0)),
+  )
+}
+
 /// A plot source in the coordinates its primitives live in. The series of
 /// a `LogPlot` (or any plot with a log axis) are kept in data space for the
 /// plot renderer, but Wolfram's graphic draws them at `Log` of those
@@ -35530,6 +35558,8 @@ pub(crate) fn log_scaled_plot_source(
   scaled.y_range = range_y(ps.y_range);
   scaled.plot_range = ps.plot_range.map(|(x, y)| (range_x(x), range_y(y)));
   scaled.data_x_range = ps.data_x_range.map(range_x);
+  scaled.axes_origin_low =
+    (ps.axes_origin_low.0.map(fx), ps.axes_origin_low.1.map(fy));
   scaled.log_x = false;
   scaled.log_y = false;
   std::borrow::Cow::Owned(scaled)
@@ -38151,6 +38181,7 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
       data_x_range,
       legends,
       legend_positions,
+      axes_origin_low: merged_axes_origin_low(&plot_sources, all_range),
       // The reported range is the first plot's too (or spans them all).
       plot_range: all_range.or_else(|| {
         plot_sources
