@@ -752,6 +752,16 @@ pub(crate) fn nth_iterator_value(
   {
     return Ok(Expr::Real((k as f64).mul_add(step, min)));
   }
+  // Machine integers: `min + k*step` directly, without going through the
+  // evaluator twice per value (`{i, 1, 1100000.}` steps a million times).
+  if let (Expr::Integer(min), Expr::Integer(step)) = (min_expr, step_expr)
+    && let Some(value) = i128::try_from(k)
+      .ok()
+      .and_then(|k| k.checked_mul(*step))
+      .and_then(|offset| offset.checked_add(*min))
+  {
+    return Ok(Expr::Integer(value));
+  }
   // The start itself (an infinite step would make it 0*Infinity).
   if k == 0 {
     return crate::evaluator::evaluate_expr_to_expr(min_expr);
