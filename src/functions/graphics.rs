@@ -37841,10 +37841,12 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // The result keeps the leading plot's options, its `PlotRangePadding`
   // (`Scaled[0.02]` and `Scaled[0.05]` around an automatic range) among
   // them, so a `PlotRange` given to `Show` is padded by the fractions that
-  // plot left around its own data.
+  // plot left around its own data. A plot shown after a primitive
+  // `Graphics` lends no options, so that graphic's range stays unpadded.
   // An axis `Show` leaves alone keeps the range that plot drew, which is
   // padded already.
   if show_sets_plot_range
+    && first_graphic_is_plot == Some(true)
     && !merged_options
       .iter()
       .any(|o| matches!(option_name_value(o), Some(("PlotRangePadding", _))))
@@ -38409,6 +38411,7 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
           if matches!(v.as_ref(), Expr::Identifier(s) if s == "All"))
       });
       if spans_all
+        && first_graphic_is_plot == Some(true)
         && !has_option(&merged_options, "PlotRangePadding")
         && let Some(ps) = plot_sources.first()
         && let Some(padding) = plot_source_range_padding(ps)
