@@ -97,6 +97,15 @@ mod iterators {
     check("Table[t, {t, 1, 0, 0.5}]", "{}", &[]);
     check("Table[t, {t, E, 5}]", "{E, 1 + E, 2 + E}", &[]);
   }
+
+  // An integer start and step stay exact integers under a real bound, in
+  // either direction.
+  #[test]
+  fn integer_steps_under_a_real_bound() {
+    check("Table[i, {i, -3, 10.5, 4}]", "{-3, 1, 5, 9}", &[]);
+    check("Table[i, {i, 10, 1.5, -3}]", "{10, 7, 4}", &[]);
+    check("Table[i, {i, 1, 2, 1.}]", "{1., 2.}", &[]);
+  }
 }
 
 mod number_theory {

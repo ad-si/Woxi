@@ -5591,7 +5591,8 @@ pub fn arccoth_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         return Ok(id_expr("Indeterminate"));
       }
       if x.abs() > 1.0 {
-        return Ok(Expr::Real((1.0 / x).atanh()));
+        // The correctly rounded ArcTanh, so ArcCoth[x] == ArcTanh[1/x].
+        return Ok(Expr::Real(cr::atanh(1.0 / x)));
       } else if x == 0.0 {
         return crate::evaluator::evaluate_function_call_ast(
           "Complex",
@@ -5703,6 +5704,13 @@ pub fn arcsech_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       if x > 0.0 && x <= 1.0 {
         return Ok(Expr::Real((1.0 / x).acosh()));
+      }
+      // x > 1: ArcSech[x] = Log[(1 + Sqrt[1 - x^2])/x], a point on the
+      // unit circle, so the value is I times its argument. Written with
+      // (x - 1)(x + 1) to keep the accuracy near x = 1.
+      if x > 1.0 {
+        let im = ((x - 1.0) * (x + 1.0)).sqrt() / x;
+        return build_complex_float_result(0.0, im.atan2(1.0 / x));
       }
       // Out of domain (x < 0 or x > 1): delegate for the complex result.
       return crate::evaluator::evaluate_function_call_ast(
