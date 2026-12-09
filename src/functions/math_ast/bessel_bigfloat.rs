@@ -42,7 +42,9 @@ fn with_guard<T>(
   mut eval: impl FnMut(usize) -> (T, i32),
 ) -> T {
   let cap = 16 * bits + 8192;
-  let mut guard = 32 + expected_loss.max(0.0).ceil() as usize;
+  // The guard never grows past the cap anyway; an anticipated loss beyond
+  // it (an order like 10^20) starts there instead of overflowing.
+  let mut guard = 32 + expected_loss.max(0.0).ceil().min(cap as f64) as usize;
   loop {
     let (value, lost) = eval(bits + guard);
     let lost = lost.max(0) as usize;
@@ -76,6 +78,13 @@ pub(crate) fn bessel_bigfloat(
     return None;
   }
   let zero = BigFloat::from_i32(0, bits);
+  // An order below the working precision changes the value by O(ν), past
+  // its last bit: it is the order-0 function. Kept as a non-integer it
+  // makes Y's and K's reflection formulas cancel to an exact zero, which
+  // reads as an unbounded loss and drives the guard to its cap.
+  if !nu.is_zero() && bf_exp(nu) < -(bits as i32 + 64) {
+    return bessel_bigfloat(kind, &zero, x, bits, rm, cc);
+  }
   // Integer orders reduce to non-negative ones:
   // J_{−n} = (−1)^n J_n, Y_{−n} = (−1)^n Y_n, I_{−n} = I_n, K_{−ν} = K_ν.
   let n_int = small_integer(nu);
@@ -95,11 +104,16 @@ pub(crate) fn bessel_bigfloat(
 
   let xf = crate::functions::math_ast::bigfloat_to_f64_approx(x)?;
   let nuf = crate::functions::math_ast::bigfloat_to_f64_approx(nu)?;
+  // Order and argument both past 2^53: no series or expansion here
+  // converges in reasonable time.
+  if nuf.abs() > 9.0e15 && xf > 9.0e15 {
+    return None;
+  }
   // Hankel's expansion is usable once its smallest term, about e^(−2x),
   // is below the precision and the order is small next to the argument.
   let asymptotic = xf > 0.35 * (bits as f64 + 20.0) && xf > 1.5 * nuf * nuf;
   if asymptotic {
-    let w = bits + 64 + (xf.log2().max(0.0) as usize);
+    let w = bits + 64 + bf_exp(x).max(0) as usize;
     return Some(
       hankel_asymptotic(kind, nu, x, w, rm, cc).add(&zero, bits, rm),
     );
@@ -500,9 +514,13 @@ pub(crate) fn struve_bigfloat(
   let zero = BigFloat::from_i32(0, bits);
   let xf = crate::functions::math_ast::bigfloat_to_f64_approx(x)?;
   let nuf = crate::functions::math_ast::bigfloat_to_f64_approx(nu)?;
+  // The power series needs O(ν) terms before they shrink.
+  if nuf.abs() > 1.0e7 {
+    return None;
+  }
   // The asymptotic sum's smallest term is about e^(−x).
   if xf > 0.7 * (bits as f64 + 20.0) && xf > 1.5 * nuf * nuf {
-    let w = bits + 64 + (xf.log2().max(0.0) as usize);
+    let w = bits + 64 + bf_exp(x).max(0) as usize;
     let half = crate::functions::math_ast::numerical::bigfloat_from_f64(0.5, w);
     let pi = cc.pi(w, rm);
     let half_x = x.div(&BigFloat::from_i32(2, w), w, rm);

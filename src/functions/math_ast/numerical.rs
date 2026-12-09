@@ -612,9 +612,10 @@ pub fn nominal_bits(precision: usize) -> usize {
   // We keep a 128-bit minimum because astro-float's 64-bit operations
   // are unstable for some inputs (e.g. division produces convert_to_radix
   // errors).
-  let base_bits =
-    (precision as f64 * std::f64::consts::LOG2_10).ceil() as usize + 36;
-  let bits = (base_bits + 63) & !63;
+  let base_bits = ((precision as f64 * std::f64::consts::LOG2_10).ceil()
+    as usize)
+    .saturating_add(36);
+  let bits = base_bits.saturating_add(63) & !63;
   bits.max(128)
 }
 
@@ -1202,8 +1203,31 @@ pub fn hurwitz_zeta_bigfloat(
   if s.sub(&one, wp, rm).is_zero() {
     return None;
   }
-  let s_int = s.fract().is_zero().then_some(s_f64 as i128);
   let neg_s = s.neg();
+  // A huge exponent leaves the first terms only: (a + k)^-s falls below
+  // a^-s 2^-wp within a few k. Summed directly, through Exp[-s Log[x]].
+  if s_f64 > 4.0 * wp as f64 && a_f64 > 0.0 {
+    let mut sum = BigFloat::from_i32(0, wp);
+    let mut x = a.clone();
+    let first = neg_s
+      .mul(&ln_above_integer(&x, wp, rm, cc), wp, rm)
+      .exp(wp, rm, cc);
+    for _ in 0..64 {
+      let term = neg_s
+        .mul(&ln_above_integer(&x, wp, rm, cc), wp, rm)
+        .exp(wp, rm, cc);
+      if term.is_zero()
+        || (!first.is_zero()
+          && bf_exponent(&first) - bf_exponent(&term) > wp as i64)
+      {
+        break;
+      }
+      sum = sum.add(&term, wp, rm);
+      x = x.add(&one, wp, rm);
+    }
+    return Some(sum);
+  }
+  let s_int = s.fract().is_zero().then_some(s_f64 as i128);
   // x^(-s), exact repeated multiplication for an integer `s`.
   let pow_neg_s = |x: &BigFloat, cc: &mut astro_float::Consts| match s_int {
     Some(n) => bigfloat_powi(x, -n, wp, rm),
@@ -1905,6 +1929,9 @@ pub fn set_precision_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       InterpreterError::EvaluationError(format!("BigFloat init error: {e}"))
     })?;
   let rm = RoundingMode::ToEven;
+  crate::evaluator::reserve_memory(
+    (precision_f64 * std::f64::consts::LOG2_10 / 8.0) as u128,
+  )?;
   let prec_usize = precision_f64.floor().max(1.0) as usize;
   let bits = nominal_bits(prec_usize) + 64;
 
@@ -2195,11 +2222,25 @@ fn leaf_to_bigfloat_at_accuracy(
     InterpreterError::EvaluationError("non-numeric leaf".to_string())
   })?;
   if v == 0.0 {
+    // A zero more accurate than the largest exponent a number can have
+    // underflows.
+    if accuracy > 1.3557185762996092e15 {
+      crate::emit_message("General::unfl: Underflow occurred in computation.");
+      return Ok(Expr::FunctionCall {
+        name: "Underflow".to_string(),
+        args: vec![].into(),
+      });
+    }
     // Zero has no relative precision; it carries the accuracy directly in the
     // `0``accuracy` form (stored as BigFloat with digits "0").
     return Ok(Expr::BigFloat("0".to_string(), accuracy));
   }
   let precision = accuracy + v.abs().log10();
+  // A precision no memory can hold fails before the bignum library is
+  // asked for it, as in SetPrecision.
+  crate::evaluator::reserve_memory(
+    (precision.max(0.0) * std::f64::consts::LOG2_10 / 8.0) as u128,
+  )?;
   let prec_usize = precision.floor().max(1.0) as usize;
   let bits = nominal_bits(prec_usize) + 64;
   leaf_to_bigfloat(expr, precision, bits, rm, cc)
@@ -2426,6 +2467,11 @@ pub fn n_eval_arbitrary(
   expr: &Expr,
   precision: f64,
 ) -> Result<Expr, InterpreterError> {
+  // A precision no memory can hold (`WorkingPrecision -> 10^100`) fails
+  // before the bignum library is asked for it.
+  crate::evaluator::reserve_memory(
+    (precision * std::f64::consts::LOG2_10 / 8.0) as u128,
+  )?;
   // Handle List recursively at the Expr level
   if let Expr::List(items) = expr {
     let results: Result<Vec<Expr>, _> = items
@@ -4513,6 +4559,12 @@ pub fn norm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     );
     return Ok(unevaluated("Norm", args));
   }
+  // A matrix of empty rows has no norm either, silently.
+  if matches!(&args[0], Expr::List(rows)
+    if rows.iter().all(|r| matches!(r, Expr::List(c) if c.is_empty())))
+  {
+    return Ok(unevaluated("Norm", args));
+  }
   // Determine the norm parameter p
   let p_expr = if args.len() == 2 {
     Some(args[1].clone())
@@ -6042,6 +6094,80 @@ pub fn warping_distance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   Ok(unevaluated("WarpingDistance", args))
 }
 
+/// A distance between vectors of different lengths: wolframscript's
+/// `bldim` message, and the call stays unevaluated.
+pub(crate) fn distance_bldim(head: &str, args: &[Expr]) -> Expr {
+  use crate::syntax::MessagePiece;
+  crate::emit_message(&crate::syntax::format_message_pieces(&[
+    MessagePiece::Text(format!("{head}::bldim: The arguments ")),
+    MessagePiece::Expr(&args[0]),
+    MessagePiece::Text(" and ".to_string()),
+    MessagePiece::Expr(&args[1]),
+    MessagePiece::Text(" do not have compatible dimensions.".to_string()),
+  ]));
+  crate::helpers::unevaluated(head, args)
+}
+
+/// The norm distances (Euclidean, squared Euclidean, Manhattan,
+/// Chessboard) between a scalar and a list, two nested lists or two empty
+/// ones are `Norm[u - v, p]` (squared when asked), as in wolframscript; a
+/// norm that stays unevaluated (`Norm::nvm`) leaves the call unevaluated.
+/// `None` for two scalars or two flat vectors of equal length.
+pub(crate) fn norm_distance_fallback(
+  head: &str,
+  args: &[Expr],
+  p: Option<Expr>,
+  squared: bool,
+) -> Option<Result<Expr, InterpreterError>> {
+  match (&args[0], &args[1]) {
+    (Expr::List(u), Expr::List(v)) => {
+      if u.len() != v.len() {
+        return Some(Ok(distance_bldim(head, args)));
+      }
+      if !u.is_empty()
+        && !u.iter().chain(v.iter()).any(|e| matches!(e, Expr::List(_)))
+      {
+        return None;
+      }
+    }
+    (Expr::List(_), _) | (_, Expr::List(_)) => {}
+    _ => return None,
+  }
+  Some(nested_distance(head, args, p, squared))
+}
+
+/// A distance between nested lists is the matrix norm of their difference,
+/// as in wolframscript: `Norm[u - v]` (the 2-norm, squared for
+/// `SquaredEuclideanDistance`) or `Norm[u - v, 1]` for `ManhattanDistance`.
+fn nested_distance(
+  head: &str,
+  args: &[Expr],
+  p: Option<Expr>,
+  squared: bool,
+) -> Result<Expr, InterpreterError> {
+  let diff = Expr::FunctionCall {
+    name: "Subtract".to_string(),
+    args: vec![args[0].clone(), args[1].clone()].into(),
+  };
+  let mut norm_args = vec![diff];
+  norm_args.extend(p);
+  let mut result = Expr::FunctionCall {
+    name: "Norm".to_string(),
+    args: norm_args.into(),
+  };
+  result = crate::evaluator::evaluate_expr_to_expr(&result)?;
+  if matches!(&result, Expr::FunctionCall { name, .. } if name == "Norm") {
+    return Ok(crate::helpers::unevaluated(head, args));
+  }
+  if squared {
+    result = crate::evaluator::evaluate_function_call_ast(
+      "Power",
+      &[result, Expr::Integer(2)],
+    )?;
+  }
+  Ok(result)
+}
+
 pub fn euclidean_distance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 2 {
     return Err(InterpreterError::EvaluationError(
@@ -6049,12 +6175,12 @@ pub fn euclidean_distance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  if let Some(result) =
+    norm_distance_fallback("EuclideanDistance", args, None, false)
+  {
+    return result;
+  }
   if let (Expr::List(u), Expr::List(v)) = (&args[0], &args[1]) {
-    if u.len() != v.len() {
-      return Err(InterpreterError::EvaluationError(
-        "EuclideanDistance: vectors must have the same length".into(),
-      ));
-    }
     // Build Sqrt[Sum[Abs[u_i - v_i]^2]]
     let mut sum_args = Vec::new();
     for (ui, vi) in u.iter().zip(v.iter()) {
@@ -6092,12 +6218,12 @@ pub fn squared_euclidean_distance_ast(
     ));
   }
 
+  if let Some(result) =
+    norm_distance_fallback("SquaredEuclideanDistance", args, None, true)
+  {
+    return result;
+  }
   if let (Expr::List(u), Expr::List(v)) = (&args[0], &args[1]) {
-    if u.len() != v.len() {
-      return Err(InterpreterError::EvaluationError(
-        "SquaredEuclideanDistance: vectors must have the same length".into(),
-      ));
-    }
     let mut sum_args = Vec::new();
     for (ui, vi) in u.iter().zip(v.iter()) {
       let diff = crate::evaluator::evaluate_function_call_ast(
@@ -6347,6 +6473,21 @@ fn fourier_impl(
       return Ok(unevaluated(func_name, args));
     }
   };
+
+  // A FourierParameters setting that is no pair of numbers.
+  if parse_fourier_parameters(&args[1..]).is_err()
+    && let Some(rule) = args[1..].iter().find(|a| {
+      matches!(a, Expr::Rule { pattern, .. }
+        if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "FourierParameters"))
+    })
+  {
+    crate::emit_message(&format!(
+      "{func_name}::fpopt: The value of the option {} should be a length-2 \
+       list.",
+      expr_to_string(rule)
+    ));
+    return Ok(unevaluated(func_name, args));
+  }
 
   // Rectangular arrays of rank >= 2 are transformed along every axis.
   if matches!(items[0], Expr::List(_)) {
@@ -7549,12 +7690,15 @@ pub fn manhattan_distance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  if let Some(result) = norm_distance_fallback(
+    "ManhattanDistance",
+    args,
+    Some(Expr::Integer(1)),
+    false,
+  ) {
+    return result;
+  }
   if let (Expr::List(u), Expr::List(v)) = (&args[0], &args[1]) {
-    if u.len() != v.len() {
-      return Err(InterpreterError::EvaluationError(
-        "ManhattanDistance: vectors must have the same length".into(),
-      ));
-    }
     let mut abs_diffs = Vec::new();
     for (ui, vi) in u.iter().zip(v.iter()) {
       let diff = crate::evaluator::evaluate_function_call_ast(
@@ -7789,6 +7933,11 @@ pub(crate) fn owen_t_bigfloat(
     return Some(owen_t_bigfloat(h, &a.neg(), bits, rm, cc)?.neg());
   }
   let h = h.abs();
+  // Past |h| = 2^17, T < e^(-h^2/2) is below the smallest representable
+  // number.
+  if exp(&h) > 17 {
+    return Some(BigFloat::from_i32(0, bits));
+  }
   let one = BigFloat::from_i32(1, bits);
   if a.cmp(&one)? > 0 {
     return owen_t_bigfloat_split(&h, a, bits, 64, rm, cc);
@@ -7841,7 +7990,9 @@ pub(crate) fn owen_t_bigfloat(
     if lost + 16 <= guard || guard > 16 * bits + 4096 {
       return Some(v);
     }
-    guard = lost + 64;
+    // An underflowed e^-x reads as a near-infinite loss: one more pass at
+    // the largest guard is all there is.
+    guard = (lost + 64).min(16 * bits + 4097);
   }
 }
 
@@ -7880,7 +8031,8 @@ fn owen_t_bigfloat_split(
   // The difference cancels for large h: redo with the lost bits added.
   let lost = (exp(&p).max(exp(&t)) - exp(&v)).max(0) as usize;
   if lost + 16 > guard && guard <= 16 * bits + 4096 {
-    return owen_t_bigfloat_split(h, a, bits, guard + lost + 32, rm, cc);
+    let next = (guard + lost + 32).min(16 * bits + 4097);
+    return owen_t_bigfloat_split(h, a, bits, next, rm, cc);
   }
   Some(v)
 }
@@ -11474,4 +11626,9 @@ mod compiled_complex_sum_tests {
     let probe = (1, complex_value_at(&f, "k", &Expr::Integer(1)).unwrap());
     assert_eq!(compiled_complex_sum(&f, "k", 1, 3, probe), None);
   }
+}
+
+/// The binary exponent of a BigFloat (0 for zero).
+fn bf_exponent(x: &astro_float::BigFloat) -> i64 {
+  x.exponent().map_or(0, i64::from)
 }

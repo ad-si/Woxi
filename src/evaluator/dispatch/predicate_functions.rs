@@ -524,30 +524,6 @@ pub fn dispatch_predicate_functions(
         _ => unevaluated("Boole", args),
       }));
     }
-    "DigitQ" if args.len() == 1 => {
-      return Some(Ok(match &args[0] {
-        Expr::String(s) => {
-          if !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()) {
-            bool_expr(true)
-          } else {
-            bool_expr(false)
-          }
-        }
-        _ => bool_expr(false),
-      }));
-    }
-    "LetterQ" if args.len() == 1 => {
-      return Some(Ok(match &args[0] {
-        Expr::String(s) => {
-          if !s.is_empty() && s.chars().all(char::is_alphabetic) {
-            bool_expr(true)
-          } else {
-            bool_expr(false)
-          }
-        }
-        _ => bool_expr(false),
-      }));
-    }
     // `Internal`EffectivePrecision` (used by packages such as
     // ComputationalGeometry`) reports what Precision does.
     "Precision" | "Internal`EffectivePrecision" if args.len() == 1 => {
@@ -652,30 +628,71 @@ pub fn dispatch_predicate_functions(
       ]));
     }
     // SquareFreeQ[poly, x]: no repeated factor in x — the gcd of poly and
-    // its derivative in x is free of x.
+    // its derivative in x is free of x; for a list of variables, in each.
+    // A number in place of the variables is read as a malformed option.
+    "SquareFreeQ"
+      if args.len() == 2
+        && !matches!(&args[1], Expr::List(_) | Expr::Rule { .. })
+        && crate::functions::predicate_ast::is_numeric_q(&args[1]) =>
+    {
+      use crate::syntax::MessagePiece;
+      let held = unevaluated("SquareFreeQ", args);
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        MessagePiece::Text(
+          "SquareFreeQ::nonopt: Options expected (instead of ".into(),
+        ),
+        MessagePiece::Expr(&args[1]),
+        MessagePiece::Text(") beyond position 1 in ".into()),
+        MessagePiece::Expr(&held),
+        MessagePiece::Text(
+          ". An option must be a rule or a list of rules.".into(),
+        ),
+      ]));
+      return Some(Ok(held));
+    }
     "SquareFreeQ" if args.len() == 2 => {
-      let x = &args[1];
-      let derivative = match crate::evaluator::evaluate_function_call_ast(
-        "D",
-        &[args[0].clone(), x.clone()],
-      ) {
-        Ok(d) => d,
-        Err(e) => return Some(Err(e)),
-      };
-      let gcd = match crate::evaluator::evaluate_function_call_ast(
-        "PolynomialGCD",
-        &[args[0].clone(), derivative],
-      ) {
-        Ok(Expr::FunctionCall { ref name, .. }) if name == "PolynomialGCD" => {
+      let vars: Vec<Expr> = match &args[1] {
+        Expr::List(vs) if vs.is_empty() => {
           return Some(Ok(unevaluated("SquareFreeQ", args)));
         }
-        Ok(g) => g,
-        Err(e) => return Some(Err(e)),
+        Expr::List(vs) => vs.to_vec(),
+        x => vec![x.clone()],
       };
-      return Some(crate::evaluator::evaluate_function_call_ast(
-        "FreeQ",
-        &[gcd, x.clone()],
-      ));
+      for x in &vars {
+        let derivative = match crate::evaluator::evaluate_function_call_ast(
+          "D",
+          &[args[0].clone(), x.clone()],
+        ) {
+          Ok(d) => d,
+          Err(e) => return Some(Err(e)),
+        };
+        // No variable to differentiate in (D::ivar): nothing repeats in it.
+        if matches!(&derivative, Expr::FunctionCall { name, .. } if name == "D")
+        {
+          continue;
+        }
+        let gcd = match crate::evaluator::evaluate_function_call_ast(
+          "PolynomialGCD",
+          &[args[0].clone(), derivative],
+        ) {
+          Ok(Expr::FunctionCall { ref name, .. })
+            if name == "PolynomialGCD" =>
+          {
+            return Some(Ok(unevaluated("SquareFreeQ", args)));
+          }
+          Ok(g) => g,
+          Err(e) => return Some(Err(e)),
+        };
+        match crate::evaluator::evaluate_function_call_ast(
+          "FreeQ",
+          &[gcd, x.clone()],
+        ) {
+          Ok(Expr::Identifier(ref t)) if t == "True" => {}
+          Ok(other) => return Some(Ok(other)),
+          Err(e) => return Some(Err(e)),
+        }
+      }
+      return Some(Ok(bool_expr(true)));
     }
     "SquareFreeQ" if args.len() == 1 => {
       return Some(crate::functions::predicate_ast::square_free_q_ast(args));
@@ -692,37 +709,32 @@ pub fn dispatch_predicate_functions(
         ),
       );
     }
+    // Even perfect numbers are 2^(p-1) (2^p - 1) with 2^p - 1 prime
+    // (Euclid–Euler); no odd one is known, and anything but a positive
+    // integer is not perfect.
     "PerfectNumberQ" if args.len() == 1 => {
-      if let Expr::Integer(n) = &args[0] {
-        if *n <= 0 {
-          return Some(Ok(bool_expr(false)));
-        }
-        let n_val = *n;
-        // Sum of proper divisors
-        let mut sum: i128 = 1;
-        let mut i: i128 = 2;
-        while i * i <= n_val {
-          if n_val % i == 0 {
-            sum += i;
-            if i != n_val / i {
-              sum += n_val / i;
-            }
-          }
-          i += 1;
-        }
-        if n_val == 1 {
-          sum = 0;
-        }
-        return Some(Ok(bool_expr(sum == n_val)));
+      use num_bigint::BigInt;
+      let n = match &args[0] {
+        Expr::Integer(n) => BigInt::from(*n),
+        Expr::BigInteger(n) => n.clone(),
+        _ => return Some(Ok(bool_expr(false))),
+      };
+      if n <= BigInt::from(0) {
+        return Some(Ok(bool_expr(false)));
       }
-      // wolframscript reports any non-(positive-integer) argument as not a
-      // perfect number: PerfectNumberQ of a Real, rational, constant, or
-      // symbol is False. A BigInteger is left unevaluated so a genuine large
-      // perfect number is never misreported.
-      if matches!(&args[0], Expr::BigInteger(_)) {
-        return Some(Ok(unevaluated("PerfectNumberQ", args)));
+      let Some(k) = n.trailing_zeros().filter(|k| *k > 0) else {
+        return Some(Ok(bool_expr(false)));
+      };
+      let odd = &n >> k;
+      let mersenne = (BigInt::from(1) << (k + 1)) - 1;
+      if odd != mersenne {
+        return Some(Ok(bool_expr(false)));
       }
-      return Some(Ok(bool_expr(false)));
+      let prime = crate::evaluator::evaluate_function_call_ast(
+        "PrimeQ",
+        &[crate::functions::math_ast::bigint_to_expr(odd)],
+      );
+      return Some(prime);
     }
     "ListQ" if args.len() == 1 => {
       return Some(crate::functions::predicate_ast::list_q_ast(args));
@@ -1584,7 +1596,7 @@ pub fn dispatch_predicate_functions(
       )));
     }
     "UpValues" if args.len() == 1 => {
-      if let Expr::Identifier(sym) = &args[0] {
+      if let Expr::Identifier(sym) | Expr::Constant(sym) = &args[0] {
         let up_defs = crate::UPVALUES
           .with(|m| m.borrow().get(sym).cloned().unwrap_or_default());
         if up_defs.is_empty() {
@@ -2285,55 +2297,6 @@ pub fn dispatch_predicate_functions(
     // Share[expr] - memory optimization, returns 0 (no-op in Woxi)
     "Share" => {
       return Some(Ok(Expr::Integer(0)));
-    }
-    // Operator forms: EqualTo[y][x] → x == y, etc.
-    "EqualTo" if args.len() == 1 => {
-      return Some(Ok(Expr::Function {
-        body: Box::new(Expr::Comparison {
-          operands: vec![Expr::Slot(1), args[0].clone()],
-          operators: vec![ComparisonOp::Equal],
-        }),
-      }));
-    }
-    "UnequalTo" if args.len() == 1 => {
-      return Some(Ok(Expr::Function {
-        body: Box::new(Expr::Comparison {
-          operands: vec![Expr::Slot(1), args[0].clone()],
-          operators: vec![ComparisonOp::NotEqual],
-        }),
-      }));
-    }
-    "GreaterThan" if args.len() == 1 => {
-      return Some(Ok(Expr::Function {
-        body: Box::new(Expr::Comparison {
-          operands: vec![Expr::Slot(1), args[0].clone()],
-          operators: vec![ComparisonOp::Greater],
-        }),
-      }));
-    }
-    "LessThan" if args.len() == 1 => {
-      return Some(Ok(Expr::Function {
-        body: Box::new(Expr::Comparison {
-          operands: vec![Expr::Slot(1), args[0].clone()],
-          operators: vec![ComparisonOp::Less],
-        }),
-      }));
-    }
-    "GreaterEqualThan" if args.len() == 1 => {
-      return Some(Ok(Expr::Function {
-        body: Box::new(Expr::Comparison {
-          operands: vec![Expr::Slot(1), args[0].clone()],
-          operators: vec![ComparisonOp::GreaterEqual],
-        }),
-      }));
-    }
-    "LessEqualThan" if args.len() == 1 => {
-      return Some(Ok(Expr::Function {
-        body: Box::new(Expr::Comparison {
-          operands: vec![Expr::Slot(1), args[0].clone()],
-          operators: vec![ComparisonOp::LessEqual],
-        }),
-      }));
     }
     _ => {}
   }

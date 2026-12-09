@@ -4176,6 +4176,29 @@ pub fn factor_terms_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  // A list is no polynomial: a vector says so, a matrix stays quietly.
+  if let Expr::List(items) = &args[0] {
+    if !items.iter().any(|i| matches!(i, Expr::List(_))) {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "General::poly: ",
+        &args[0],
+        " is not a polynomial.",
+      ));
+    }
+    return Ok(Expr::FunctionCall {
+      name: "FactorTermsList".to_string(),
+      args: args.to_vec().into(),
+    });
+  }
+  // A number is all content: {n, 1}, machine and complex numbers included.
+  if matches!(
+    crate::evaluator::evaluate_function_call_ast("NumberQ", &args[..1]),
+    Ok(Expr::Identifier(ref t)) if t == "True"
+  ) && !matches!(&args[0], Expr::Integer(0))
+  {
+    return Ok(Expr::List(vec![args[0].clone(), Expr::Integer(1)].into()));
+  }
+
   let expanded = expand_and_combine(&args[0]);
 
   // Handle zero

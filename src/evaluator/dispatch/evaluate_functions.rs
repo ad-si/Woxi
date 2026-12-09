@@ -59,6 +59,8 @@ fn graph_family_size_message(name: &str, args: &[Expr]) -> Option<String> {
       let valid = |e: &Expr| machine(e).is_some_and(|n| n >= 1);
       let bad = match size {
         Expr::List(items) => items.iter().any(|e| numeric(e) && !valid(e)),
+        // CompleteGraph[0] is the graph without vertices.
+        Expr::Integer(0) if name == "CompleteGraph" => false,
         e => numeric(e) && !valid(e),
       };
       bad.then(|| {
@@ -2146,6 +2148,12 @@ fn evaluate_function_call_ast_inner(
   // into `{a} + {b, c} + {d, e, f}` rather than be broadcast as a scalar.
   let is_listable = is_builtin_listable(name)
     || crate::func_attrs_contains(name, Attributes::Listable);
+  if name == "DigitCount"
+    && (crate::functions::math_ast::digits::digit_count_base_too_large(args)
+      || crate::functions::math_ast::digits::digit_count_bad_base(args))
+  {
+    return Ok(unevaluated(name, args));
+  }
   if is_listable && let Some(result) = thread_listable(name, args)? {
     return Ok(result);
   }
@@ -2434,6 +2442,21 @@ fn evaluate_function_call_ast_inner(
   }
   if let Some(result) = arg_count::check_machine_int_args(name, args) {
     return result;
+  }
+  if let Some(result) = arg_count::check_atomic_subject(name, args) {
+    return result;
+  }
+  if let Some(result) = arg_count::check_symbol_argument(name, args) {
+    return result;
+  }
+  if let Some(result) = arg_count::list_function_on_call_form(name, args) {
+    return result;
+  }
+  if arg_count::stays_unevaluated_past_machine_ints(name, args) {
+    return Ok(Expr::FunctionCall {
+      name: name.to_string(),
+      args: args.to_vec().into(),
+    });
   }
 
   // `All` as a level specification means every level, `{0, Infinity}`.
@@ -4076,10 +4099,25 @@ fn evaluate_function_call_ast_inner(
           }
         }
       }
-      // Allow explicit length via second argument
+      // Allow explicit length via second argument, which must cover the
+      // support.
       if args.len() == 2
         && let Expr::Integer(n) = &args[1]
       {
+        if *n < max_elem as i128 {
+          crate::emit_message(&format!(
+            "PermutationList::lowlen: Required length {n} is smaller than \
+             maximum {max_elem} of support of {}.",
+            crate::syntax::expr_to_string(&args[0])
+          ));
+          return Ok(Expr::FunctionCall {
+            name: name.into(),
+            args: args.to_vec().into(),
+          });
+        }
+        crate::evaluator::reserve_memory(
+          n.unsigned_abs() * std::mem::size_of::<Expr>() as u128,
+        )?;
         max_elem = *n as usize;
       }
       // Build identity permutation
@@ -4201,6 +4239,16 @@ fn evaluate_function_call_ast_inner(
       )
       .is_none()
     {
+      // A list holding anything but integers is no permutation at all.
+      if matches!(&args[0], Expr::List(items)
+        if items.iter().any(|i| !matches!(i, Expr::Integer(_))))
+      {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "PermutationCycles::perm: ",
+          &args[0],
+          " is not a valid permutation.",
+        ));
+      }
       return Ok(unevaluated(name, args));
     }
     if let Expr::List(perm) = &args[0] {
@@ -13373,6 +13421,34 @@ fn evaluate_function_call_ast_inner(
   if matches!(name, "Opening" | "Closing" | "Erosion" | "Dilation")
     && args.len() == 2
   {
+    // Erosion and Dilation of an array build their structuring element as
+    // BoxMatrix[{r, …}], one r per array level, so a non-machine radius
+    // fails there and leaves a kernel that cannot match the array.
+    if matches!(name, "Erosion" | "Dilation")
+      && let Expr::List(_) = &args[0]
+      && (matches!(&args[1], Expr::Integer(r) if i64::try_from(*r).is_err())
+        || matches!(&args[1], Expr::BigInteger(_)))
+    {
+      let depth =
+        match crate::functions::list_helpers_ast::array_depth_ast(&args[0])? {
+          Expr::Integer(d) => d.max(1) as usize,
+          _ => 1,
+        };
+      let radii = Expr::List(vec![args[1].clone(); depth].into());
+      if crate::evaluator::dispatch::linear_algebra_functions::check_kernel_size(
+        "BoxMatrix",
+        std::slice::from_ref(&radii),
+        &radii,
+      )
+      .is_some()
+      {
+        crate::emit_message(&format!(
+          "{name}::knlinv: The dimensions of the input and the kernel do not \
+           match."
+        ));
+        return Ok(unevaluated(name, args));
+      }
+    }
     if let Some(result) = morphological_op(name, &args[0], &args[1]) {
       return result;
     }
@@ -13737,6 +13813,11 @@ fn evaluate_function_call_ast_inner(
         // `evaluate_fitted_model` in `function_application.rs`), so it is
         // not "unimplemented" — same pattern as AssessmentFunction above.
         | "FittedModel"
+        // SurvivalModel[<|…|>] (from SurvivalModelFit) and its EventData
+        // input are likewise inert objects, queried through
+        // `apply_survival_model`.
+        | "SurvivalModel"
+        | "EventData"
         // More notation/display wrapper heads. Like Subscript/Framed, these
         // describe layout rather than a value to compute, so wolframscript
         // leaves them unevaluated as their canonical form.
@@ -14841,7 +14922,9 @@ fn morphological_op(
 
   let radius = match &kernel_matrix {
     Some(_) => 0,
-    None => crate::functions::math_ast::try_eval_to_f64(radius_expr)? as usize,
+    None => crate::functions::image_ast::clamp_radius(
+      crate::functions::math_ast::try_eval_to_f64(radius_expr)?,
+    ),
   };
 
   if let Expr::Image {

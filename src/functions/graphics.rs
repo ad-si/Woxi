@@ -6785,33 +6785,49 @@ fn floor_script_sizes(markup: &str, font_size: Option<f64>) -> String {
 /// the next line's ascenders.
 const LABEL_LINE_PITCH_EM: f64 = 4.0 / 3.0;
 
-/// The height (in ems of the surrounding text) a line needs so that its
-/// raised and lowered scripts stay inside it when it is centered on its
-/// row (`dominant-baseline="central"`).
+/// How far (in ems of the surrounding text) a line's raised and lowered
+/// scripts reach past its own glyphs: `(above, below)`.
 ///
-/// The middle of the em box sits about 0.3 em above the baseline; glyphs
-/// reach about 0.75 em above it (ascenders) and 0.2 em below it
-/// (descenders) — the ascent is taken as 0.8 em to leave a hairline of
-/// room for renderers that place `central` a little lower. A script is shifted by `SCRIPT_SHIFT_EM` and drawn at
-/// `SCRIPT_SCALE`, so a superscript's top lands only a little above the
-/// line's own glyphs, while a subscript's bottom reaches further down.
-/// The row stays centered, so it grows by the larger overshoot on both
-/// sides — and never shrinks below one em.
-fn scripted_line_height_em(has_super: bool, has_sub: bool) -> f64 {
-  const CENTER: f64 = 0.3;
+/// Glyphs reach about 0.8 em above the baseline (ascenders, with a hairline
+/// of room for renderers) and 0.2 em below it (descenders). A script is
+/// shifted by `SCRIPT_SHIFT_EM` and drawn at `SCRIPT_SCALE`, so a
+/// superscript's top lands only a little above the line's own glyphs, while
+/// a subscript's bottom reaches further down. The front end grows a row by
+/// just these overshoots (a framed column of 18 pt `Subscript`s or
+/// `BaseForm`s is about 26 px per row, not the 30 px that growing it by the
+/// larger overshoot on both sides gave), and sets the line off center by
+/// half their difference; see [`scripted_line_center_offset_em`].
+fn scripted_line_overshoot_em(has_super: bool, has_sub: bool) -> (f64, f64) {
   const ASCENT: f64 = 0.8;
   const DESCENT: f64 = 0.2;
   let above = if has_super {
-    SCRIPT_SHIFT_EM + SCRIPT_SCALE * ASCENT - CENTER
+    (SCRIPT_SHIFT_EM + SCRIPT_SCALE * ASCENT - ASCENT).max(0.0)
   } else {
     0.0
   };
   let below = if has_sub {
-    SCRIPT_SHIFT_EM + SCRIPT_SCALE * DESCENT + CENTER
+    (SCRIPT_SHIFT_EM + SCRIPT_SCALE * DESCENT - DESCENT).max(0.0)
   } else {
     0.0
   };
-  (2.0 * above.max(below)).max(1.0)
+  (above, below)
+}
+
+/// The height (in ems of the surrounding text) a line needs so that its
+/// raised and lowered scripts stay inside it: one em plus the overshoots
+/// of [`scripted_line_overshoot_em`].
+fn scripted_line_height_em(has_super: bool, has_sub: bool) -> f64 {
+  let (above, below) = scripted_line_overshoot_em(has_super, has_sub);
+  1.0 + above + below
+}
+
+/// How far (in ems, positive downwards) the center of a scripted line's em
+/// box sits from the center of the whole line, scripts included: a line
+/// with a subscript is raised so that its subscript, too, stays inside a
+/// row grown by [`scripted_line_height_em`].
+fn scripted_line_center_offset_em(has_super: bool, has_sub: bool) -> f64 {
+  let (above, below) = scripted_line_overshoot_em(has_super, has_sub);
+  (above - below) / 2.0
 }
 
 /// The text of a `Grid` item without the line break it ends in: the front
@@ -11185,7 +11201,8 @@ pub(crate) fn stacked_label_picture(
     _ if label_typesets_fraction(content)
       || formula_has_graphics_operand(content)
       || label_has_large_operator_script(content)
-      || label_has_vector_overscript(content) =>
+      || label_has_vector_overscript(content)
+      || label_has_stacked_inline_box_string(content) =>
     {
       Some(crate::strip_number_precision_markers(
         &crate::evaluator::dispatch::complex_and_special::expr_to_box_form(
@@ -11236,6 +11253,31 @@ fn label_has_vector_overscript(e: &Expr) -> bool {
     Expr::List(items) => items.iter().any(label_has_vector_overscript),
     _ => false,
   }
+}
+
+/// Whether a composite label (a `Row`, a styled item, a list) holds a
+/// string whose inline box notation stacks material, like the barred
+/// `\!\(\*OverscriptBox[\(ρ\), \(_\)]\)` of `Row[{Subscript["ρ", "c"],
+/// "/ …", 3.3}]`. The box layout draws that bar (or fraction) itself, as it
+/// does for such a string standing alone; folded into one line of text with
+/// styled runs it becomes a base letter followed by a combining mark, which
+/// resvg mis-shapes after a `<tspan>`, dropping the letters that follow.
+fn label_has_stacked_inline_box_string(e: &Expr) -> bool {
+  fn walk(e: &Expr) -> bool {
+    match e {
+      Expr::String(s) => has_stacked_inline_box(s),
+      Expr::FunctionCall { name, args }
+        if (name == "Row" || is_style_wrapper(name)) && !args.is_empty() =>
+      {
+        walk(&args[0])
+      }
+      Expr::List(items) => items.iter().any(walk),
+      _ => false,
+    }
+  }
+  // A lone string is laid out through its own arm of
+  // `stacked_label_picture`.
+  !matches!(e, Expr::String(_)) && walk(e)
 }
 
 /// A picture of natural size `w`×`h` turned `angle` radians
@@ -15576,7 +15618,9 @@ fn symbolic_thickness_arg(arg: &Expr) -> Option<f64> {
 ///
 /// An `EdgeForm` without an opacity of its own is drawn at the `Opacity`
 /// in force (`{Opacity[0.2], EdgeForm[Blue], Polygon[…]}` has a faint
-/// blue outline), whichever of the two directives comes first.
+/// blue outline), whichever of the two directives comes first. Only a
+/// fully transparent face (`Opacity[0]`) keeps its edge opaque, so
+/// `{Opacity[0], EdgeForm[Black], Polygon[…]}` draws just the outline.
 fn edge_stroke(
   style: &StyleState,
   bb: &BBox,
@@ -15587,7 +15631,10 @@ fn edge_stroke(
     return None;
   }
   let color = ef.color.unwrap_or(Color::new(0.0, 0.0, 0.0));
-  let color = if ef.opacity_set || style.opacity >= 1.0 {
+  // A fully transparent face (`Opacity[0]`) is the usual way to draw an
+  // outline only, and Wolfram keeps such an edge at full strength.
+  let color = if ef.opacity_set || style.opacity >= 1.0 || style.opacity <= 0.0
+  {
     color
   } else {
     color.with_alpha(style.opacity)
@@ -32053,7 +32100,9 @@ fn plot_label_layout_svg(expr: &Expr) -> Option<(String, f64, f64)> {
 /// `w` ems wide (`ItemSize -> All` makes every column as wide as the
 /// widest). `Spacings -> w` (or `{w, h}`) sets the column gap to `w` ems.
 pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
-  use crate::functions::plot_padding::{ascent, line_pitch, text_width};
+  use crate::functions::plot_padding::{
+    ascent, line_pitch, markup_font_size, text_width,
+  };
   let expr = match expr {
     Expr::FunctionCall { name, args } if name == "Text" && args.len() == 1 => {
       &args[0]
@@ -32260,10 +32309,13 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
       _ => "Left",
     }
   };
+  // A cell set in its own size (`Style[title, 18]`) is measured, and its
+  // row spaced, at that size instead of the title's.
+  let font_of = |markup: &str| markup_font_size(markup).unwrap_or(size);
   let block_width = |lines: &[String]| {
     lines
       .iter()
-      .map(|l| text_width(l, size))
+      .map(|l| text_width(l, font_of(l)))
       .fold(0.0, f64::max)
   };
   // The single-line text of a cell, or `""` for a stacked block, which
@@ -32331,7 +32383,7 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
       if span > 1 && !cell.is_empty() {
         let have =
           col_w[j..j + span].iter().sum::<f64>() + gap * (span - 1) as f64;
-        let need = text_width(cell, size);
+        let need = text_width(cell, font_of(cell));
         if need > have {
           col_w[j + span - 1] += need - have;
         }
@@ -32345,16 +32397,21 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
   let pad = if ruled { gap / 2.0 } else { 0.0 };
   let width =
     col_w.iter().sum::<f64>() + gap * (num_cols - 1) as f64 + 2.0 * pad;
-  let pitch = line_pitch(size);
-  // Each row is as tall as its tallest stacked cell; `row_tops` holds the
-  // top of every row and, last, the bottom of the grid.
+  // Each row is as tall as its tallest stacked cell, its lines pitched for
+  // the largest size set in it; `row_tops` holds the top of every row and,
+  // last, the bottom of the grid.
   let row_lines: Vec<usize> = cell_lines
     .iter()
     .map(|r| r.iter().map(Vec::len).max().unwrap_or(1).max(1))
     .collect();
+  let row_font: Vec<f64> = cell_lines
+    .iter()
+    .map(|r| r.iter().flatten().map(|l| font_of(l)).fold(size, f64::max))
+    .collect();
+  let row_pitch: Vec<f64> = row_font.iter().map(|&f| line_pitch(f)).collect();
   let row_tops: Vec<f64> = std::iter::once(0.0)
-    .chain(row_lines.iter().scan(0.0, |y, &n| {
-      *y += n as f64 * pitch;
+    .chain(row_lines.iter().zip(&row_pitch).scan(0.0, |y, (&n, &p)| {
+      *y += n as f64 * p;
       Some(*y)
     }))
     .collect();
@@ -32417,6 +32474,7 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
         "Right" => (left + block_w, "end"),
         _ => (left, "start"),
       };
+      let pitch = row_pitch[i];
       let spare = (row_lines[i] - lines.len()) as f64 * pitch;
       let top = row_tops[i]
         + match v_align {
@@ -32425,7 +32483,7 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
           _ => spare / 2.0,
         };
       for (k, line) in lines.iter().enumerate() {
-        let y = top + k as f64 * pitch + ascent(size);
+        let y = top + k as f64 * pitch + ascent(row_font[i]);
         let line = if anchor == "start" {
           line.clone()
         } else {
@@ -32439,14 +32497,14 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
     }
   }
   for (i, row) in markup.iter().enumerate() {
-    let spare = (row_lines[i] - 1) as f64 * pitch;
+    let spare = (row_lines[i] - 1) as f64 * row_pitch[i];
     let y = row_tops[i]
       + match v_align {
         "Top" => 0.0,
         "Bottom" => spare,
         _ => spare / 2.0,
       }
-      + ascent(size);
+      + ascent(row_font[i]);
     for (j, cell) in row.iter().enumerate() {
       if cell.is_empty() {
         continue;
@@ -34556,8 +34614,15 @@ pub(crate) fn mesh_region_to_graphics_prims(
   };
 
   let mut result = Vec::new();
-  // Add default styling
-  result.push(call1("EdgeForm", Color::gray(0.4).to_expr()));
+  // Add default styling: WL draws the edges of a mesh region in
+  // `Hue[0.6, 0.3, 0.75]`, a muted blue.
+  result.push(call1(
+    "EdgeForm",
+    call(
+      "Hue",
+      vec![Expr::Real(0.6), Expr::Real(0.3), Expr::Real(0.75)],
+    ),
+  ));
   result.push(call1("FaceForm", Color::new(0.626, 0.836, 0.919).to_expr()));
   // `MeshCellStyle` on edges and faces.
   let [point_style, edge_style, face_style] = mesh_cell_styles(opts);
@@ -42980,7 +43045,15 @@ fn grid_svg_styled_internal_reporting(
   // wraps to a fixed `ItemSize` width, but a picture cannot, so such a
   // column still grows to hold it.
   let mut rigid_widths: Vec<f64> = vec![0.0; num_cols];
-  for row in &rows {
+  // A `BaseForm` cell shows its digits in the fixed-width face, unless a
+  // `Text[…]` wrapper (on it, or on the whole grid) sets it in the
+  // proportional text face as it does any other text.
+  let mono_base_form = |i: usize, j: usize, cell: &Expr| {
+    contains_base_form(cell)
+      && !text_face_grid
+      && !text_face_cells.contains(&(i, j))
+  };
+  for (i, row) in rows.iter().enumerate() {
     for (j, cell) in row.iter().enumerate() {
       if is_span_placeholder(cell) {
         continue;
@@ -42996,7 +43069,7 @@ fn grid_svg_styled_internal_reporting(
       let w = if let Some(w) = rigid_w {
         w + col_pad(j)
       } else {
-        let advance = if contains_base_form(cell) {
+        let advance = if mono_base_form(i, j, cell) {
           font_size * MONO_ADVANCE
         } else {
           char_width
@@ -43116,6 +43189,11 @@ fn grid_svg_styled_internal_reporting(
   // added afterwards, so one tall picture does not stretch a single row.
   let mut row_spans: Vec<(usize, usize, f64)> = Vec::new();
   let mut row_heights: Vec<f64> = Vec::with_capacity(num_rows);
+  // How far (in px, positive downwards) the single lines of each row are
+  // set off its center, so that a lowered (or raised) script stays inside
+  // the row grown for it; every line of the row moves alike, keeping their
+  // baselines level.
+  let mut row_script_offsets: Vec<f64> = vec![0.0; num_rows];
   for (i, row) in rows.iter().enumerate() {
     let mut max_h = base_row_height;
     for (j, cell) in row.iter().enumerate() {
@@ -43150,6 +43228,11 @@ fn grid_svg_styled_internal_reporting(
           if has_super || has_sub {
             cell_h = cell_h
               .max(pad_y + base * scripted_line_height_em(has_super, has_sub));
+            let offset =
+              base * scripted_line_center_offset_em(has_super, has_sub);
+            if offset.abs() > row_script_offsets[i].abs() {
+              row_script_offsets[i] = offset;
+            }
           }
         }
       }
@@ -43745,7 +43828,7 @@ fn grid_svg_styled_internal_reporting(
         let ff = cell_ff
           .as_deref()
           .or(default_style.font_family.as_deref())
-          .unwrap_or(if contains_base_form(content) {
+          .unwrap_or(if mono_base_form(i, j, content) {
             "monospace"
           } else {
             "sans-serif"
@@ -43864,14 +43947,15 @@ fn grid_svg_styled_internal_reporting(
             "central",
           );
           (
-            aligned_top(lh).map_or(cy, |t| first_line_center(t, lh)),
+            aligned_top(lh)
+              .map_or(cy + row_script_offsets[i], |t| first_line_center(t, lh)),
             markup,
           )
         };
         // `Style[…, Background -> c]` paints a panel just behind the text
         // (not the whole cell, which `Item[…, Background -> c]` fills).
         if let Some(bg) = cell_background.filter(|_| !cell_hidden) {
-          let advance = if contains_base_form(cell) {
+          let advance = if mono_base_form(i, j, cell) {
             font_size * MONO_ADVANCE
           } else {
             char_width
@@ -58120,6 +58204,10 @@ pub enum ManipulateControl {
     /// Which coordinates of each point are still exact integers: Wolfram
     /// binds `{{-10, 0}, …}` as written until a point is first dragged.
     exact: Vec<[bool; 2]>,
+    /// The `{dx, dy}` grid a dragged point snaps to, counted from the lower
+    /// corner `{x_min, y_min}` (a `LocatorPane` range
+    /// `{{xmin, ymin}, {xmax, ymax}, {dx, dy}}`); `None` moves freely.
+    step: Option<(f64, f64)>,
   },
   /// A `ControlType -> Trigger` control: a play/pause button pair that
   /// sweeps its variable from `min` toward `max` in `step` increments
@@ -58563,6 +58651,13 @@ pub struct ManipulateSpec {
   /// its own next re-render) and replayed here — by the frontend, against
   /// the live bindings — only when a control other than this one changes.
   pub dynamic_locator_defaults: Vec<(String, String)>,
+  /// `(control name, part specification code)` for a multi-point `Locator`
+  /// control whose list a body `LocatorPane[Dynamic[var[[spec]]], …]`
+  /// drags only a part of: `LocatorPane[Dynamic[pts[[Range[k]]]], …]`
+  /// shows the first `k` points of `pts`, a count a slider may change. The
+  /// frontend re-resolves `spec` against the live bindings (see
+  /// [`manipulate_locator_shown_indices`]) and offers only those points.
+  pub locator_point_parts: Vec<(String, String)>,
   /// The variable animated by a `ControlType -> Trigger`/`Animator` control
   /// spec. Wolfram renders those as play buttons that sweep the variable
   /// over its range; the widget's animation targets this variable instead
@@ -61377,18 +61472,29 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
       // such statement — e.g. a `DynamicModule` local holding several
       // independent Locators serving different roles — has no single reset
       // expression to replay, so it's left alone as before.
-      let Some(reset_expr) = find_body_var_reset(&args[0], &var) else {
+      // A `DynamicModule[{var = init}, …]` local is likewise re-created
+      // from `init` whenever an actual control re-runs the body.
+      let Some(reset_expr) = dynamic_module_local_reset(&args[0], &var)
+        .or_else(|| find_body_var_reset(&args[0], &var))
+      else {
         continue;
       };
       let reset_code = crate::syntax::expr_to_source_form(&reset_expr);
       let initial_points = crate::with_scoped_globals(
         &initial_bindings,
-        || -> Option<Vec<(f64, f64)>> {
+        || -> Option<(Vec<(f64, f64)>, Vec<[bool; 2]>)> {
           let expr = crate::interpret_to_expr(&reset_code).ok()?;
-          point_list_f64(&evaluate_expr_to_expr(&expr).ok()?)
+          let value = evaluate_expr_to_expr(&expr).ok()?;
+          let exact = match &value {
+            Expr::List(items) => {
+              items.iter().map(exact_pair_components).collect()
+            }
+            _ => Vec::new(),
+          };
+          Some((point_list_f64(&value)?, exact))
         },
       );
-      let Some(points) = initial_points else {
+      let Some((points, exact)) = initial_points else {
         continue;
       };
       let ((x_min, y_min), (x_max, y_max)) =
@@ -61405,7 +61511,8 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
         label: var.clone(),
         derived: None,
         single: false,
-        exact: Vec::new(),
+        exact,
+        step: pane_step(range_arg.as_ref()),
       });
       dynamic_locator_defaults.push((var.clone(), reset_code));
       locator_reset_vars.push(var);
@@ -61722,6 +61829,17 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     }
   }
 
+  // A pane dragging only a part of a point list (`LocatorPane[Dynamic[
+  // pts[[Range[k]]]], …]`) offers just the points that part selects.
+  let locator_point_parts: Vec<(String, String)> =
+    collect_locator_pane_part_specs(&args[0])
+      .into_iter()
+      .filter(|(var, _)| {
+        controls.iter().any(|c| {
+          matches!(c, ManipulateControl::Locator { name, .. } if name == var)
+        })
+      })
+      .collect();
   Some(ManipulateSpec {
     module_locals,
     body_wrapper,
@@ -61746,6 +61864,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     column_stacked_controls,
     framed_control_groups,
     dynamic_locator_defaults,
+    locator_point_parts,
     animation_var,
     animated,
     animation_rate,
@@ -62227,6 +62346,18 @@ fn unwrap_dynamic_control(expr: &Expr) -> &Expr {
   }
 }
 
+/// The arguments Manipulate applies a custom control function to: the
+/// variable's `Dynamic` alone for a `{u, func}` spec, and `Dynamic[u]` plus
+/// the list of the values preceding the function for `{u, umin, umax, …,
+/// func}` — so a builder written `f[Dynamic[v_], {a_, b_}]` sees the range.
+fn custom_control_builder_args(var: &str, preceding: Vec<Expr>) -> Vec<Expr> {
+  let mut args = vec![call1("Dynamic", Expr::Identifier(var.to_string()))];
+  if !preceding.is_empty() {
+    args.push(Expr::List(preceding.into()));
+  }
+  args
+}
+
 fn custom_locator_pane_options(items: &[Expr]) -> Option<Vec<Expr>> {
   fn find(expr: &Expr, var: &str) -> Option<Vec<Expr>> {
     match expr {
@@ -62249,7 +62380,7 @@ fn custom_locator_pane_options(items: &[Expr]) -> Option<Vec<Expr>> {
     }
   }
   let var = manipulate_spec_var_name(items)?;
-  items[1..].iter().find_map(|it| {
+  items[1..].iter().enumerate().find_map(|(i, it)| {
     // The echo holds a custom control function inside `Dynamic[…]`.
     let it = unwrap_dynamic_control(it);
     let Expr::Function { body } = it else {
@@ -62265,7 +62396,18 @@ fn custom_locator_pane_options(items: &[Expr]) -> Option<Vec<Expr>> {
         vec![
           it.clone(),
           Expr::List(
-            vec![call("Dynamic", vec![Expr::Identifier(var.clone())])].into(),
+            custom_control_builder_args(
+              &var,
+              items[1..=i]
+                .iter()
+                .filter(|b| {
+                  !matches!(b, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+                    && !matches!(b, Expr::Identifier(s) if is_control_type_name(s))
+                })
+                .map(|b| manipulate_bound_expr(b).0.clone())
+                .collect(),
+            )
+            .into(),
           ),
         ],
       );
@@ -62400,6 +62542,76 @@ fn collect_dynamic_module_proxies(
       }
     }
     _ => {}
+  }
+}
+
+/// `(variable, part specification code)` of every `LocatorPane[Dynamic[
+/// var[[spec]]], …]` in `expr` whose `spec` selects several points rather
+/// than one (a bare integer or a symbol, such as a `Table` iterator, picks
+/// a single point and leaves the whole list draggable). The first pane for
+/// a variable wins.
+fn collect_locator_pane_part_specs(expr: &Expr) -> Vec<(String, String)> {
+  fn walk(expr: &Expr, found: &mut Vec<(String, String)>) {
+    match expr {
+      Expr::FunctionCall { name, args } => {
+        if name == "LocatorPane"
+          && let Some(Expr::FunctionCall {
+            name: dname,
+            args: dargs,
+          }) = args.first()
+          && dname == "Dynamic"
+          && let Some(Expr::Part { expr: base, index }) = dargs.first()
+          && let Expr::Identifier(var) = base.as_ref()
+          && !matches!(
+            index.as_ref(),
+            Expr::Integer(_) | Expr::Identifier(_) | Expr::Part { .. }
+          )
+          && !found.iter().any(|(n, _)| n == var)
+        {
+          found.push((var.clone(), crate::syntax::expr_to_source_form(index)));
+        }
+        for a in args {
+          walk(a, found);
+        }
+      }
+      Expr::List(items) => {
+        for it in items {
+          walk(it, found);
+        }
+      }
+      Expr::CompoundExpr(items) => {
+        for it in items {
+          walk(it, found);
+        }
+      }
+      _ => {}
+    }
+  }
+  let mut found = Vec::new();
+  walk(expr, &mut found);
+  found
+}
+
+/// The 0-based positions of the points of the list `var` that the part
+/// specification `spec` selects (see
+/// [`ManipulateSpec::locator_point_parts`]), resolved against the globals
+/// currently installed. `None` when the specification does not resolve to
+/// positions of the list.
+pub fn manipulate_locator_shown_indices(
+  var: &str,
+  spec: &str,
+) -> Option<Vec<usize>> {
+  let code = format!("Flatten[{{Range[Length[{var}]][[{spec}]]}}]");
+  let expr = crate::interpret_to_expr(&code).ok()?;
+  match &evaluate_expr_to_expr(&expr).ok()? {
+    Expr::List(items) => items
+      .iter()
+      .map(|it| match it {
+        Expr::Integer(i) if *i >= 1 => Some(*i as usize - 1),
+        _ => None,
+      })
+      .collect(),
+    _ => None,
   }
 }
 
@@ -62873,6 +63085,93 @@ fn collect_display_slider2d_vars(
   found
 }
 
+/// The local list and body of a `DynamicModule[{locals…}, body, …]` call.
+fn dynamic_module_parts(expr: &Expr) -> Option<(&[Expr], &Expr)> {
+  match expr {
+    Expr::FunctionCall { name, args }
+      if name == "DynamicModule" && args.len() >= 2 =>
+    {
+      match &args[0] {
+        Expr::List(locals) => Some((locals.as_slice(), &args[1])),
+        _ => None,
+      }
+    }
+    _ => None,
+  }
+}
+
+/// Whether `local` (an entry of a `DynamicModule` local list) declares
+/// `var`, bare or as `var = init`.
+fn declares_local(local: &Expr, var: &str) -> bool {
+  match local {
+    Expr::Identifier(v) => v == var,
+    Expr::FunctionCall { name, args } if name == "Set" && args.len() == 2 => {
+      matches!(&args[0], Expr::Identifier(v) if v == var)
+    }
+    _ => false,
+  }
+}
+
+/// Code recomputing the initial value of a `DynamicModule[{…, var = init,
+/// …}, …]` local somewhere in a Manipulate body: the body itself, with that
+/// `DynamicModule` replaced by `Throw[init, tag]` and the whole wrapped in
+/// `Catch[…, tag]`. Running it re-runs everything the body does before the
+/// module is created (`SeedRandom[n]`, enclosing `With` bindings the
+/// initializer refers to, …) and yields the value the module would start
+/// `var` from. `None` when no such module initializes `var`.
+fn dynamic_module_local_reset(body: &Expr, var: &str) -> Option<Expr> {
+  let tag = || Expr::String("WoxiDynamicModuleLocal".to_string());
+  fn replace(expr: &Expr, var: &str, found: &mut bool) -> Expr {
+    if *found {
+      return expr.clone();
+    }
+    if let Some((locals, _)) = dynamic_module_parts(expr)
+      && let Some(init) = locals.iter().find_map(|l| match l {
+        Expr::FunctionCall { name, args }
+          if name == "Set"
+            && args.len() == 2
+            && matches!(&args[0], Expr::Identifier(v) if v == var) =>
+        {
+          Some(&args[1])
+        }
+        _ => None,
+      })
+    {
+      *found = true;
+      return call(
+        "Throw",
+        vec![
+          init.clone(),
+          Expr::String("WoxiDynamicModuleLocal".to_string()),
+        ],
+      );
+    }
+    match expr {
+      Expr::FunctionCall { name, args } => call(
+        name.as_str(),
+        args.iter().map(|a| replace(a, var, found)).collect(),
+      ),
+      Expr::List(items) => Expr::List(
+        items
+          .iter()
+          .map(|it| replace(it, var, found))
+          .collect::<Vec<_>>()
+          .into(),
+      ),
+      Expr::CompoundExpr(items) => Expr::CompoundExpr(
+        items.iter().map(|it| replace(it, var, found)).collect(),
+      ),
+      other => other.clone(),
+    }
+  }
+  let mut found = false;
+  let replaced = replace(body, var, &mut found);
+  if !found {
+    return None;
+  }
+  Some(call("Catch", vec![replaced, tag()]))
+}
+
 /// The right-hand side of a plain `var = expr` assignment anywhere inside a
 /// Manipulate body, if one exists. Used to recompute a promoted
 /// `LocatorPane` variable's default whenever another control changes (see
@@ -62953,6 +63252,35 @@ pub fn manipulate_refresh_interval_seconds(code: &str) -> Option<f64> {
 /// only when a genuine control changes.
 fn strip_body_locator_resets(expr: &Expr, vars: &[String]) -> Expr {
   match expr {
+    // A promoted variable declared as a `DynamicModule` local is dropped
+    // from the local list, so the module reads (and its `Dynamic`s write)
+    // the control's binding instead of a fresh local reset to its
+    // initializer on every re-evaluation.
+    Expr::FunctionCall { name, args }
+      if dynamic_module_parts(expr).is_some_and(|(locals, _)| {
+        locals
+          .iter()
+          .any(|l| vars.iter().any(|v| declares_local(l, v)))
+      }) =>
+    {
+      let locals: &[Expr] = match &args[0] {
+        Expr::List(locals) => locals,
+        _ => &[],
+      };
+      let kept: Vec<Expr> = locals
+        .iter()
+        .filter(|l| !vars.iter().any(|v| declares_local(l, v)))
+        .cloned()
+        .collect();
+      let mut new_args = vec![Expr::List(kept.into())];
+      new_args.extend(
+        args
+          .iter()
+          .skip(1)
+          .map(|a| strip_body_locator_resets(a, vars)),
+      );
+      call(name.as_str(), new_args)
+    }
     Expr::FunctionCall { name, args }
       if name == "Set"
         && args.len() == 2
@@ -68214,6 +68542,7 @@ pub fn extract_list_animate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     column_stacked_controls: Vec::new(),
     framed_control_groups: Vec::new(),
     dynamic_locator_defaults: Vec::new(),
+    locator_point_parts: Vec::new(),
     animation_var: None,
     animation_rate: None,
     animation_rate_code: None,
@@ -68311,6 +68640,7 @@ pub fn extract_slide_view_spec(expr: &Expr) -> Option<ManipulateSpec> {
     column_stacked_controls: Vec::new(),
     framed_control_groups: Vec::new(),
     dynamic_locator_defaults: Vec::new(),
+    locator_point_parts: Vec::new(),
     animation_var: None,
     animation_rate: None,
     animation_rate_code: None,
@@ -68419,6 +68749,7 @@ pub fn extract_animator_spec(expr: &Expr) -> Option<ManipulateSpec> {
     column_stacked_controls: Vec::new(),
     framed_control_groups: Vec::new(),
     dynamic_locator_defaults: Vec::new(),
+    locator_point_parts: Vec::new(),
     animation_var: None,
     animation_rate: None,
     animation_rate_code: None,
@@ -68443,6 +68774,23 @@ pub fn extract_animator_spec(expr: &Expr) -> Option<ManipulateSpec> {
 /// wraps, so `graphic` is searched for the first one before giving up and
 /// falling back to the unit square. Shared by the `LocatorPane`/`ClickPane`
 /// pane extractors.
+/// The `{dx, dy}` step a `LocatorPane` range `{{xmin, ymin}, {xmax, ymax},
+/// step}` snaps its points to; a scalar step applies to both coordinates.
+/// `None` when the range names no positive numeric step.
+fn pane_step(arg: Option<&Expr>) -> Option<(f64, f64)> {
+  let Some(Expr::List(parts)) = arg else {
+    return None;
+  };
+  let [_, _, step] = parts.as_slice() else {
+    return None;
+  };
+  let step = evaluate_expr_to_expr(step).ok()?;
+  let (dx, dy) = list2_f64(&step).or_else(|| {
+    crate::functions::math_ast::try_eval_to_f64(&step).map(|d| (d, d))
+  })?;
+  (dx > 0.0 && dy > 0.0 && dx.is_finite() && dy.is_finite()).then_some((dx, dy))
+}
+
 fn pane_range(arg: Option<&Expr>, graphic: &Expr) -> ((f64, f64), (f64, f64)) {
   // The corners may be followed by a `{dx, dy}` step.
   if let Some(Expr::List(corners)) = arg
@@ -68742,6 +69090,7 @@ pub fn extract_locator_pane_spec(expr: &Expr) -> Option<ManipulateSpec> {
     column_stacked_controls: Vec::new(),
     framed_control_groups: Vec::new(),
     dynamic_locator_defaults: Vec::new(),
+    locator_point_parts: Vec::new(),
     animation_var: None,
     animation_rate: None,
     animation_rate_code: None,
@@ -68820,6 +69169,7 @@ pub fn extract_click_pane_spec(expr: &Expr) -> Option<ManipulateSpec> {
     column_stacked_controls: Vec::new(),
     framed_control_groups: Vec::new(),
     dynamic_locator_defaults: Vec::new(),
+    locator_point_parts: Vec::new(),
     animation_var: None,
     animation_rate: None,
     animation_rate_code: None,
@@ -68907,6 +69257,7 @@ pub fn extract_control_spec(expr: &Expr) -> Option<ManipulateSpec> {
     column_stacked_controls: Vec::new(),
     framed_control_groups: Vec::new(),
     dynamic_locator_defaults: Vec::new(),
+    locator_point_parts: Vec::new(),
     animation_var,
     animation_rate: animate.and_then(|_| control_spec_animation_rate(&args[0])),
     animation_rate_code: animate
@@ -70308,6 +70659,44 @@ fn manipulate_label_runs_inner(expr: &Expr, italic: bool) -> Vec<LabelRun> {
         runs.extend(manipulate_label_runs(item, italic));
       }
       runs.push(plain("}"));
+      runs
+    }
+    // A rule typesets with its arrow glyph (`f → g`, `f ⧴ g`), as the
+    // notebook shows it, not the ASCII `->` of its OutputForm; each side
+    // is set the way it would be on its own (strings without quotes).
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } => {
+      let arrow = if matches!(expr, Expr::Rule { .. }) {
+        " \u{2192} "
+      } else {
+        " \u{29F4} "
+      };
+      let plain = |text: &str| LabelRun {
+        text: text.to_string(),
+        italic: false,
+        ..Default::default()
+      };
+      // Rules associate to the right, so a rule on the left is grouped.
+      let nested_lhs = matches!(
+        pattern.as_ref(),
+        Expr::Rule { .. } | Expr::RuleDelayed { .. }
+      );
+      let mut runs = Vec::new();
+      if nested_lhs {
+        runs.push(plain("("));
+      }
+      runs.extend(manipulate_label_runs(pattern, italic));
+      if nested_lhs {
+        runs.push(plain(")"));
+      }
+      runs.push(plain(arrow));
+      runs.extend(manipulate_label_runs(replacement, italic));
       runs
     }
     // A label is typeset in StandardForm, which draws the named constants
@@ -72123,6 +72512,7 @@ fn parse_manipulate_control(
           derived: Some(derived),
           single: false,
           exact: Vec::new(),
+          step: None,
         },
         enabled,
         min_code: None,
@@ -72188,6 +72578,7 @@ fn parse_manipulate_control(
             }
             _ => Vec::new(),
           },
+          step: None,
         },
         enabled,
         min_code: min_corner_code,
@@ -72218,6 +72609,7 @@ fn parse_manipulate_control(
           derived: None,
           single: !auto_create,
           exact: Vec::new(),
+          step: None,
         },
         enabled,
         min_code: None,
@@ -72312,19 +72704,6 @@ fn parse_manipulate_control(
     && let Some(restated) = restate_list_picker(items, &bounds)
   {
     return parse_manipulate_control(&restated, siblings);
-  }
-
-  // `{{v, {a, b, …}, label}, lo, hi, MultiSlider[##] &}`: an N-handle slider
-  // binding `v` to a *list*. Woxi has no multi-handle widget, so the list
-  // stays a live binding at its initial value rather than collapsing into
-  // a single scalar slider that would reset it to a number.
-  if let Some(init @ Expr::List(_)) = explicit_initial.as_ref()
-    && items[1..]
-      .iter()
-      .any(|it| crate::syntax::expr_to_source_form(it).contains("MultiSlider["))
-  {
-    let value = manipulate_value_to_input_form(init);
-    return Some(ParsedControl::Fixed { name, value });
   }
 
   // `Appearance -> "Vertical"` (or the bare symbol `Vertical`) stacks a
@@ -72936,9 +73315,13 @@ fn parse_manipulate_control(
   // its action, and evaluating here would *run* the reset instead of
   // storing it.
   let built = if let Some(Expr::Function { body }) = custom_builder {
+    let preceding: Vec<Expr> = bounds[..bounds.len() - 1]
+      .iter()
+      .map(|b| (*b).clone())
+      .collect();
     Some(crate::syntax::substitute_slots(
       body,
-      &[call1("Dynamic", Expr::Identifier(name.clone()))],
+      &custom_control_builder_args(&name, preceding),
     ))
   } else {
     None
@@ -73132,6 +73515,18 @@ fn parse_manipulate_control(
         crate::syntax::expr_to_source_form(built),
       ),
     });
+  }
+
+  // A builder that none of the forms above recognizes (an undefined
+  // `multiHandle[##] &` for a list-valued variable) leaves no widget to
+  // drive the variable, so a list value stays a live binding at its
+  // initial value rather than collapsing into a scalar slider over the
+  // range that would reset it to a number.
+  if built.is_some()
+    && let Some(init @ Expr::List(_)) = explicit_initial.as_ref()
+  {
+    let value = manipulate_value_to_input_form(init);
+    return Some(ParsedControl::Fixed { name, value });
   }
 
   // Color form:`{{u, uinit, ulbl}, color}` or the bare `{u, color}` —
@@ -79503,6 +79898,37 @@ mod manipulate_dynamic_control_list_tests {
 
   fn names(spec: &ManipulateSpec) -> Vec<&str> {
     spec.controls.iter().map(ManipulateControl::name).collect()
+  }
+
+  /// `LocatorPane[Dynamic[pts[[Range[k]]]], …]` records the part it drags,
+  /// which resolves to the first `k` positions of the list; a pane over a
+  /// single element (`pts[[2]]`) records none.
+  #[test]
+  fn locator_pane_over_a_part_records_its_point_selection() {
+    let s = spec(
+      "Manipulate[LocatorPane[Dynamic[pts[[Range[k]]]], \
+       Graphics[Point[pts], PlotRange -> 9]], {k, 2, 6, 1}, \
+       {{pts, {{1, 1}, {2, 2}, {3, 3}, {4, 4}}}, {0, 0}, {9, 9}, None}]",
+    );
+    assert_eq!(
+      s.locator_point_parts,
+      vec![("pts".to_string(), "Range[k]".to_string())]
+    );
+    crate::interpret("pts = {{1, 1}, {2, 2}, {3, 3}, {4, 4}}; k = 3;").unwrap();
+    assert_eq!(
+      manipulate_locator_shown_indices("pts", "Range[k]"),
+      Some(vec![0, 1, 2])
+    );
+    assert_eq!(
+      manipulate_locator_shown_indices("pts", "2 ;; -1"),
+      Some(vec![1, 2, 3])
+    );
+    let single = spec(
+      "Manipulate[LocatorPane[Dynamic[pts[[2]]], \
+       Graphics[Point[pts], PlotRange -> 9]], \
+       {{pts, {{1, 1}, {2, 2}}}, {0, 0}, {9, 9}, None}]",
+    );
+    assert_eq!(single.locator_point_parts, Vec::<(String, String)>::new());
   }
 
   /// The whole control-spec list wrapped in `Dynamic[…]` (the

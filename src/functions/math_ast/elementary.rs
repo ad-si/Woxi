@@ -2132,6 +2132,17 @@ pub fn floor_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(result) = exact_floor_ceil(&args[0], true) {
     return Ok(result);
   }
+  // An exact complex number rounds its parts exactly (the machine path
+  // below would lose digits past 2^53).
+  if !crate::syntax::contains_inexact(&args[0])
+    && crate::functions::predicate_ast::is_numeric_q(&args[0])
+    && let Some((re, im)) = complex_parts_for_rounding(&args[0])
+  {
+    let f = if true { floor_ast } else { ceiling_ast };
+    let re_r = f(&[re])?;
+    let im_r = f(&[im])?;
+    return build_complex_result(re_r, im_r);
+  }
   if let Some(n) = try_eval_to_f64(&args[0]) {
     // i128 fits ~38 decimal digits; beyond that, `.floor() as i128` saturates
     // at i128::MAX, mis-computing Floor for large symbolic products like
@@ -2211,6 +2222,17 @@ pub fn ceiling_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if let Some(result) = exact_floor_ceil(&args[0], false) {
     return Ok(result);
+  }
+  // An exact complex number rounds its parts exactly (the machine path
+  // below would lose digits past 2^53).
+  if !crate::syntax::contains_inexact(&args[0])
+    && crate::functions::predicate_ast::is_numeric_q(&args[0])
+    && let Some((re, im)) = complex_parts_for_rounding(&args[0])
+  {
+    let f = if false { floor_ast } else { ceiling_ast };
+    let re_r = f(&[re])?;
+    let im_r = f(&[im])?;
+    return build_complex_result(re_r, im_r);
   }
   if let Some(n) = try_eval_to_f64(&args[0]) {
     // f64 has ~15-16 digits of integer precision, so any magnitude beyond
@@ -2351,6 +2373,28 @@ fn floor_ceil_two_arg(
   a: &Expr,
   is_floor: bool,
 ) -> Result<Expr, InterpreterError> {
+  // A complex step and a numeric x: a Floor[x/a], rounding the Gaussian
+  // quotient.
+  if is_complex_number(a)
+    && matches!(
+      crate::evaluator::evaluate_function_call_ast("NumericQ", std::slice::from_ref(x)),
+      Ok(Expr::Identifier(ref t)) if t == "True"
+    )
+  {
+    let quotient = crate::evaluator::evaluate_function_call_ast(
+      "Divide",
+      &[x.clone(), a.clone()],
+    )?;
+    let rounded = if is_floor {
+      floor_ast(&[quotient])?
+    } else {
+      ceiling_ast(&[quotient])?
+    };
+    return crate::evaluator::evaluate_function_call_ast(
+      "Times",
+      &[a.clone(), rounded],
+    );
+  }
   // Complex x: apply componentwise to the real and imaginary parts, e.g.
   // Floor[a + b I, c] = Floor[a, c] + Floor[b, c] I.
   if let Some((re, im)) = complex_parts_for_rounding(x) {
@@ -3728,6 +3772,10 @@ pub fn mixed_fraction_parts_ast(
       "MixedFractionParts expects exactly 1 argument".into(),
     ));
   }
+  // Only a number splits into its parts.
+  if !crate::functions::predicate_ast::is_numeric_q(&args[0]) {
+    return Ok(unevaluated("MixedFractionParts", args));
+  }
   let int_part = integer_part_ast(args)?;
   let frac_part = fractional_part_ast(args)?;
   Ok(Expr::List(vec![int_part, frac_part].into()))
@@ -3869,6 +3917,21 @@ pub fn cube_root_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
 // ─── Subdivide ─────────────────────────────────────────────────────
 
+/// `Subdivide::sdmint` for the subdivision count, always the last argument;
+/// the call is laid out two-dimensionally (1.5*^300 as 1.5 10^300).
+fn subdivide_sdmint(args: &[Expr]) {
+  use crate::syntax::MessagePiece;
+  crate::emit_message(&crate::syntax::format_message_pieces(&[
+    MessagePiece::Text(format!(
+      "Subdivide::sdmint: The number of subdivisions given in position {} \
+       of ",
+      args.len()
+    )),
+    MessagePiece::Expr(&unevaluated("Subdivide", args)),
+    MessagePiece::Text(" should be a positive machine-sized integer.".into()),
+  ]));
+}
+
 /// Subdivide[n] - subdivide [0,1] into n equal parts
 /// Subdivide[xmax, n] - subdivide [0, xmax] into n equal parts
 /// Subdivide[xmin, xmax, n] - subdivide [xmin, xmax] into n equal parts
@@ -3894,37 +3957,38 @@ pub fn subdivide_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // left unevaluated silently.
   let uneval = || unevaluated("Subdivide", args);
   let n_val = match &n_expr {
-    Expr::Integer(n) if *n > 0 => *n,
+    Expr::Integer(n) if *n > 0 && i64::try_from(*n).is_ok() => *n,
     Expr::BigInteger(b) => {
       use num_traits::ToPrimitive;
-      match b.to_i128() {
-        Some(n) if n > 0 => n,
+      match b.to_i64() {
+        Some(n) if n > 0 => n as i128,
         _ => {
-          crate::emit_message(&format!(
-            "Subdivide::sdmint: The number of subdivisions given in position {} of {} should be a positive machine-sized integer.",
-            args.len(),
-            crate::syntax::format_expr(&uneval(), ExprForm::Output)
-          ));
+          subdivide_sdmint(args);
           return Ok(uneval());
         }
       }
     }
-    Expr::Real(r) if r.is_finite() && *r > 0.0 && r.fract() == 0.0 => {
+    Expr::Real(r)
+      if r.is_finite()
+        && *r > 0.0
+        && r.fract() == 0.0
+        && *r < i64::MAX as f64 =>
+    {
       *r as i128
     }
     // Any other concrete number (a non-positive integer, a non-integral Real,
     // or a Rational) is invalid.
     _ if is_concrete_number(&n_expr) => {
-      crate::emit_message(&format!(
-        "Subdivide::sdmint: The number of subdivisions given in position {} of {} should be a positive machine-sized integer.",
-        args.len(),
-        crate::syntax::format_expr(&uneval(), ExprForm::Output)
-      ));
+      subdivide_sdmint(args);
       return Ok(uneval());
     }
     // Symbolic n: leave unevaluated without a message.
     _ => return Ok(uneval()),
   };
+
+  crate::evaluator::reserve_memory(
+    (n_val as u128 + 1) * std::mem::size_of::<Expr>() as u128,
+  )?;
 
   // Fast path: both endpoints are integers
   if let (Expr::Integer(xmin_i), Expr::Integer(xmax_i)) = (&xmin, &xmax) {
