@@ -9975,8 +9975,21 @@ fn poly_system_solutions(
       reduced.push(poly.clone());
     }
   }
-  // Nothing left to pin `var` down: the system is underdetermined.
-  let solved_for_var = solved_for_var?;
+  // Nothing left to pin `var` down: the system is underdetermined —
+  // unless the equations left in the other variables already contradict
+  // each other (three collinear centers equidistant from one point), when
+  // there is no solution at all. Inexact coefficients hide that
+  // contradiction from the Gröbner-basis check further up.
+  let Some(solved_for_var) = solved_for_var else {
+    if !outer_vars.is_empty()
+      && !reduced.is_empty()
+      && poly_system_solutions(&reduced, outer_vars, coupled)
+        .is_some_and(|s| s.is_empty())
+    {
+      return Some(Vec::new());
+    }
+    return None;
+  };
 
   if outer_vars.is_empty() {
     // A leftover equation in no variable at all is either the trivial
