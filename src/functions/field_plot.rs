@@ -841,7 +841,15 @@ fn parse_density_contour_options(
         "ColorFunction" => {
           if let Some(s) = color_function_scheme_name(replacement) {
             color_function = Some(s);
-          } else if !matches!(replacement, Expr::Identifier(v) if v == "Automatic" || v == "None")
+          } else if matches!(replacement, Expr::Identifier(v) if v == "None") {
+            // No coloring by value: the surface is a flat light gray.
+            color_function_expr = Some(Expr::Function {
+              body: Box::new(Expr::FunctionCall {
+                name: "GrayLevel".to_string(),
+                args: vec![Expr::Real(0.8)].into(),
+              }),
+            });
+          } else if !matches!(replacement, Expr::Identifier(v) if v == "Automatic")
           {
             color_function_expr = Some(replacement.clone());
           }
@@ -8817,6 +8825,13 @@ pub fn list_density_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let mut opts = parse_density_contour_options(args, 1);
   let nearest = interpolation_order_is_zero(&args[1..]);
+  let triples = is_triples_data(rows);
+  if nearest && triples {
+    return Ok(crate::graphics_result(nearest_sample_density_svg(
+      &parse_triple_points(rows),
+      &mut opts,
+    )));
+  }
   let (grid, x_min, x_max, y_min, y_max, v_min, v_max, _n_rows, _n_cols) =
     parse_list_data_to_grid(rows, "ListDensityPlot", nearest);
   let ((x_min, x_max), (y_min, y_max)) =
@@ -8845,7 +8860,7 @@ pub fn list_density_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // sharp bands of the triangle interpolation survive the image's scaling.
   // `InterpolationOrder -> 0` keeps the data's cells as flat blocks, at
   // any grid size.
-  let grid = if nearest && !is_triples_data(rows) {
+  let grid = if nearest {
     lower_node_cell_grid(&grid, 256)
   } else if grid.len() < 64 || grid[0].len() < 64 {
     let out = |n: usize| (8 * n.saturating_sub(1)).clamp(256, 512);
@@ -8868,8 +8883,11 @@ pub fn list_density_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     opts.cf_expr(),
   );
   match opts.data_mesh {
-    Some(kind) if !is_triples_data(rows) => {
+    Some(kind) if !triples => {
       push_data_mesh(&mut svg, kind, data_dims, &area, &opts);
+    }
+    Some(DataMesh::All) => {
+      push_delaunay_mesh(&mut svg, &parse_triple_points(rows), &area, &opts);
     }
     _ => push_list_sample_mesh(
       &mut svg,
@@ -8884,6 +8902,71 @@ pub fn list_density_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   svg.push_str("</svg>");
   Ok(crate::graphics_result(svg))
+}
+
+/// The SVG of `ListDensityPlot` for scattered `samples` with
+/// `InterpolationOrder -> 0`: every point of the data's bounding rectangle
+/// takes the value of its nearest sample, so the plot is the samples'
+/// Voronoi cells, each one flat in its sample's color. `Mesh -> All` draws
+/// the borders between the cells.
+fn nearest_sample_density_svg(
+  samples: &[(f64, f64, f64)],
+  opts: &mut DensityContourOptions,
+) -> String {
+  let bounds = |f: fn(&(f64, f64, f64)) -> f64| {
+    samples
+      .iter()
+      .map(f)
+      .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
+        (lo.min(v), hi.max(v))
+      })
+  };
+  let (x_range, y_range, (v_min, v_max)) =
+    (bounds(|p| p.0), bounds(|p| p.1), bounds(|p| p.2));
+  if samples.is_empty() {
+    return "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>".to_string();
+  }
+  let mut area = field_plot_axes(x_range, y_range, opts);
+  let mut svg = std::mem::take(&mut area.svg);
+  if let Some(pos) = svg.rfind("</svg>") {
+    svg.truncate(pos);
+  }
+  let cells = VoronoiCells::new(
+    samples,
+    (area.x_min, area.x_max),
+    (area.y_min, area.y_max),
+  )
+  .all();
+  push_voronoi_cells(&mut svg, samples, &cells, &area, |v| {
+    scaled_color(
+      scale_value(v, v_min, v_max),
+      v,
+      opts.color_function.as_deref(),
+      opts.cf_expr(),
+    )
+  });
+  if let Some(DataMesh::All) = opts.data_mesh {
+    push_voronoi_mesh(&mut svg, &cells, &area, opts);
+  } else {
+    let mask = vec![vec![0.0; 2]; 2];
+    let mesh = sample_mesh_grids(
+      opts,
+      "x",
+      "y",
+      x_range,
+      y_range,
+      RegionMask {
+        grid: &mask,
+        cell_centered: false,
+        value_range: None,
+      },
+    );
+    push_mesh_grids(&mut svg, &mesh, &area, opts);
+  }
+  push_field_frame(&mut svg, &area, opts);
+  push_field_plot_overlays(&mut svg, &area, opts);
+  svg.push_str("</svg>");
+  svg
 }
 
 /// The `Mesh -> n` lines of a list plot, the level curves of its mesh
@@ -9790,61 +9873,176 @@ fn grid_node_samples(
   samples
 }
 
-/// Clip a convex polygon to the half-plane `n · p <= c`.
+/// A convex polygon as its vertices, each paired with the sample whose
+/// perpendicular bisector the edge from that vertex to the next one lies
+/// on (`None` for an edge on the bounding rectangle).
+type LabeledPolygon = Vec<((f64, f64), Option<usize>)>;
+
+/// Clip a convex labeled polygon to the half-plane `n · p <= c`, labeling
+/// the new edge along the cut with `label`.
 fn clip_polygon_half_plane(
-  polygon: &[(f64, f64)],
+  polygon: &[((f64, f64), Option<usize>)],
   (nx, ny): (f64, f64),
   c: f64,
-) -> Vec<(f64, f64)> {
+  label: usize,
+) -> LabeledPolygon {
   let side = |&(x, y): &(f64, f64)| nx * x + ny * y - c;
   let mut out = Vec::with_capacity(polygon.len() + 1);
-  for (k, p) in polygon.iter().enumerate() {
-    let q = &polygon[(k + 1) % polygon.len()];
-    let (sp, sq) = (side(p), side(q));
-    if sp <= 0.0 {
-      out.push(*p);
-    }
-    if (sp < 0.0 && sq > 0.0) || (sp > 0.0 && sq < 0.0) {
-      let t = sp / (sp - sq);
-      out.push((p.0 + t * (q.0 - p.0), p.1 + t * (q.1 - p.1)));
+  for (k, &(p, edge)) in polygon.iter().enumerate() {
+    let q = polygon[(k + 1) % polygon.len()].0;
+    let (sp, sq) = (side(&p), side(&q));
+    let cut = |t: f64| (p.0 + t * (q.0 - p.0), p.1 + t * (q.1 - p.1));
+    if sp < 0.0 && sq > 0.0 {
+      // Leaving the half-plane: the rest of this edge is cut off and the
+      // cut line continues from the crossing.
+      out.push((p, edge));
+      out.push((cut(sp / (sp - sq)), Some(label)));
+    } else if sp <= 0.0 {
+      out.push((p, if sq > 0.0 { Some(label) } else { edge }));
+    } else if sq < 0.0 {
+      // Re-entering: the edge resumes at the crossing.
+      out.push((cut(sp / (sp - sq)), edge));
     }
   }
   out
 }
 
-/// The Voronoi cell of `samples[index]` within the rectangle
-/// `[x_min, x_max] × [y_min, y_max]`: the points of the rectangle at least
-/// as close to that sample as to any other one.
-fn voronoi_cell(
-  samples: &[(f64, f64, f64)],
-  index: usize,
-  (x_min, x_max): (f64, f64),
-  (y_min, y_max): (f64, f64),
-) -> Vec<(f64, f64)> {
-  let (px, py, _) = samples[index];
-  let mut cell = vec![
-    (x_min, y_min),
-    (x_max, y_min),
-    (x_max, y_max),
-    (x_min, y_max),
-  ];
-  for (k, &(qx, qy, _)) in samples.iter().enumerate() {
-    if cell.is_empty() {
-      break;
+/// The Voronoi cells of a set of samples within the rectangle
+/// `[x_min, x_max] × [y_min, y_max]`. The samples are bucketed so each
+/// cell is cut only by the bisectors of samples near enough to matter.
+struct VoronoiCells<'a> {
+  samples: &'a [(f64, f64, f64)],
+  x_range: (f64, f64),
+  y_range: (f64, f64),
+  buckets: Vec<Vec<usize>>,
+  bucket_cols: usize,
+  bucket_rows: usize,
+}
+
+impl<'a> VoronoiCells<'a> {
+  fn new(
+    samples: &'a [(f64, f64, f64)],
+    x_range: (f64, f64),
+    y_range: (f64, f64),
+  ) -> Self {
+    let side = ((samples.len() as f64).sqrt().ceil() as usize).max(1);
+    let mut cells = VoronoiCells {
+      samples,
+      x_range,
+      y_range,
+      buckets: vec![Vec::new(); side * side],
+      bucket_cols: side,
+      bucket_rows: side,
+    };
+    for (k, &(x, y, _)) in samples.iter().enumerate() {
+      let (i, j) = cells.bucket_of(x, y);
+      cells.buckets[j * side + i].push(k);
     }
-    let (nx, ny) = (qx - px, qy - py);
-    if k == index || (nx == 0.0 && ny == 0.0) {
-      // A repeated sample shares its cell with the first one of its spot.
-      if k < index && nx == 0.0 && ny == 0.0 {
-        return Vec::new();
-      }
-      continue;
-    }
-    // The perpendicular bisector of the two samples bounds the cell.
-    let c = nx * (px + qx) / 2.0 + ny * (py + qy) / 2.0;
-    cell = clip_polygon_half_plane(&cell, (nx, ny), c);
+    cells
   }
-  cell
+
+  fn bucket_size(&self) -> (f64, f64) {
+    let span = |(lo, hi): (f64, f64)| (hi - lo).max(f64::MIN_POSITIVE);
+    (
+      span(self.x_range) / self.bucket_cols as f64,
+      span(self.y_range) / self.bucket_rows as f64,
+    )
+  }
+
+  fn bucket_of(&self, x: f64, y: f64) -> (usize, usize) {
+    let (w, h) = self.bucket_size();
+    let index = |t: f64, n: usize| {
+      if t.is_finite() {
+        (t.floor().max(0.0) as usize).min(n - 1)
+      } else {
+        0
+      }
+    };
+    (
+      index((x - self.x_range.0) / w, self.bucket_cols),
+      index((y - self.y_range.0) / h, self.bucket_rows),
+    )
+  }
+
+  /// The cell of `samples[index]`: the points of the rectangle at least
+  /// as close to that sample as to any other one. A repeated sample
+  /// shares its cell with the first one of its spot, so it has none.
+  fn cell(&self, index: usize) -> LabeledPolygon {
+    let (px, py, _) = self.samples[index];
+    let (x_min, x_max) = self.x_range;
+    let (y_min, y_max) = self.y_range;
+    let mut cell: LabeledPolygon = vec![
+      ((x_min, y_min), None),
+      ((x_max, y_min), None),
+      ((x_max, y_max), None),
+      ((x_min, y_max), None),
+    ];
+    let (bi, bj) = self.bucket_of(px, py);
+    let (bw, bh) = self.bucket_size();
+    let max_ring = self.bucket_cols.max(self.bucket_rows);
+    for ring in 0..=max_ring {
+      let (i0, i1) = (bi.saturating_sub(ring), bi + ring);
+      let (j0, j1) = (bj.saturating_sub(ring), bj + ring);
+      for j in j0..=j1.min(self.bucket_rows - 1) {
+        for i in i0..=i1.min(self.bucket_cols - 1) {
+          // Only the buckets on the ring's border are new.
+          if i != i0 && i != i1 && j != j0 && j != j1 {
+            continue;
+          }
+          for &k in &self.buckets[j * self.bucket_cols + i] {
+            let (qx, qy, _) = self.samples[k];
+            let (nx, ny) = (qx - px, qy - py);
+            if k == index {
+              continue;
+            }
+            if nx == 0.0 && ny == 0.0 {
+              if k < index {
+                return Vec::new();
+              }
+              continue;
+            }
+            if cell.is_empty() {
+              continue;
+            }
+            // The perpendicular bisector of the two samples bounds the
+            // cell.
+            let c = nx * (px + qx) / 2.0 + ny * (py + qy) / 2.0;
+            cell = clip_polygon_half_plane(&cell, (nx, ny), c, k);
+          }
+        }
+      }
+      // A sample farther away than twice the cell's farthest vertex
+      // cannot cut it any more; every sample beyond this ring is at
+      // least `ring` whole buckets away.
+      let reach = cell
+        .iter()
+        .map(|&((x, y), _)| (x - px).hypot(y - py))
+        .fold(0.0, f64::max);
+      if ring as f64 * bw.min(bh) > 2.0 * reach && !cell.is_empty() {
+        break;
+      }
+    }
+    cell
+  }
+  /// Every sample's cell, in sample order.
+  fn all(&self) -> Vec<LabeledPolygon> {
+    (0..self.samples.len()).map(|k| self.cell(k)).collect()
+  }
+}
+
+/// The map from data coordinates to the SVG coordinates of `area`.
+fn plot_device(
+  area: &crate::functions::plot::PlotArea,
+) -> impl Fn((f64, f64)) -> (f64, f64) + '_ {
+  let span = |lo: f64, hi: f64| if hi > lo { hi - lo } else { 1.0 };
+  let (x_span, y_span) =
+    (span(area.x_min, area.x_max), span(area.y_min, area.y_max));
+  move |(x, y)| {
+    (
+      area.plot_x0 + (x - area.x_min) / x_span * area.plot_w,
+      area.plot_y0 + (area.y_max - y) / y_span * area.plot_h,
+    )
+  }
 }
 
 /// Shade the Voronoi cells of `samples` (clipped to the data rectangle of
@@ -9857,31 +10055,41 @@ fn render_voronoi_bands(
   area: &crate::functions::plot::PlotArea,
   coloring: &BandColoring,
 ) {
-  let (x_range, y_range) = ((area.x_min, area.x_max), (area.y_min, area.y_max));
-  let span = |lo: f64, hi: f64| if hi > lo { hi - lo } else { 1.0 };
-  let (x_span, y_span) =
-    (span(x_range.0, x_range.1), span(y_range.0, y_range.1));
-  let device = |(x, y): (f64, f64)| {
-    (
-      area.plot_x0 + (x - x_range.0) / x_span * area.plot_w,
-      area.plot_y0 + (y_range.1 - y) / y_span * area.plot_h,
-    )
-  };
-  // A stroke in the fill color hides antialiasing seams between cells.
-  let seam = RESOLUTION_SCALE as f64;
-  for (index, &(_, _, value)) in samples.iter().enumerate() {
-    let cell = voronoi_cell(samples, index, x_range, y_range);
-    if cell.len() < 3 {
-      continue;
-    }
+  let cells = VoronoiCells::new(
+    samples,
+    (area.x_min, area.x_max),
+    (area.y_min, area.y_max),
+  )
+  .all();
+  push_voronoi_cells(svg, samples, &cells, area, |value| {
     let band = levels
       .iter()
       .position(|&l| value < l)
       .unwrap_or(levels.len());
-    let (r, g, b) = band_color(band, levels, v_min, v_max, coloring);
+    band_color(band, levels, v_min, v_max, coloring)
+  });
+}
+
+/// Fill each of the Voronoi `cells` of `samples` in the color `color`
+/// gives its sample's value.
+fn push_voronoi_cells(
+  svg: &mut String,
+  samples: &[(f64, f64, f64)],
+  cells: &[LabeledPolygon],
+  area: &crate::functions::plot::PlotArea,
+  color: impl Fn(f64) -> (u8, u8, u8),
+) {
+  let device = plot_device(area);
+  // A stroke in the fill color hides antialiasing seams between cells.
+  let seam = RESOLUTION_SCALE as f64;
+  for (cell, &(_, _, value)) in cells.iter().zip(samples) {
+    if cell.len() < 3 {
+      continue;
+    }
+    let (r, g, b) = color(value);
     let fill = format!("rgb({r},{g},{b})");
     let mut d = String::new();
-    for (k, &pt) in cell.iter().enumerate() {
+    for (k, &(pt, _)) in cell.iter().enumerate() {
       let (x, y) = device(pt);
       d.push_str(&format!("{}{x:.1} {y:.1}", if k == 0 { "M" } else { "L" }));
     }
@@ -9890,6 +10098,76 @@ fn render_voronoi_bands(
       "<path d=\"{d}\" fill=\"{fill}\" stroke=\"{fill}\" stroke-width=\"{seam:.1}\" stroke-linejoin=\"round\"/>\n"
     ));
   }
+}
+
+/// The `Mesh -> All` lines of nearest-sample (`InterpolationOrder -> 0`)
+/// shading: the borders between the Voronoi `cells`, each drawn once.
+fn push_voronoi_mesh(
+  svg: &mut String,
+  cells: &[LabeledPolygon],
+  area: &crate::functions::plot::PlotArea,
+  opts: &DensityContourOptions,
+) {
+  let device = plot_device(area);
+  let mut d = String::new();
+  for (index, cell) in cells.iter().enumerate() {
+    for (k, &(p, edge)) in cell.iter().enumerate() {
+      // The border to a later sample's cell; the rectangle's own edges
+      // are no cell borders.
+      if edge.is_none_or(|other| other <= index) {
+        continue;
+      }
+      let ((x1, y1), (x2, y2)) =
+        (device(p), device(cell[(k + 1) % cell.len()].0));
+      d.push_str(&format!("M{x1:.1} {y1:.1}L{x2:.1} {y2:.1}"));
+    }
+  }
+  push_mesh_path(svg, &d, area, opts);
+}
+
+/// The `Mesh -> All` lines of interpolated scattered data: the edges of
+/// the samples' Delaunay triangulation, each drawn once.
+fn push_delaunay_mesh(
+  svg: &mut String,
+  samples: &[(f64, f64, f64)],
+  area: &crate::functions::plot::PlotArea,
+  opts: &DensityContourOptions,
+) {
+  let points: Vec<[f64; 2]> = samples.iter().map(|&(x, y, _)| [x, y]).collect();
+  let Ok(Some((adjacency, _))) =
+    crate::functions::computational_geometry::delaunay_triangulation(&points)
+  else {
+    return;
+  };
+  let device = plot_device(area);
+  let mut d = String::new();
+  // The triangulation labels points by their 1-based position.
+  for (label, neighbors) in &adjacency {
+    for &other in neighbors.iter().filter(|&&n| n > *label) {
+      let at = |l: usize| device((points[l - 1][0], points[l - 1][1]));
+      let ((x1, y1), (x2, y2)) = (at(*label), at(other));
+      d.push_str(&format!("M{x1:.1} {y1:.1}L{x2:.1} {y2:.1}"));
+    }
+  }
+  push_mesh_path(svg, &d, area, opts);
+}
+
+/// Stroke the path data `d` in the plot's mesh style, as one path so
+/// lines meeting at a point do not darken it with overlapping opacity.
+fn push_mesh_path(
+  svg: &mut String,
+  d: &str,
+  area: &crate::functions::plot::PlotArea,
+  opts: &DensityContourOptions,
+) {
+  if d.is_empty() {
+    return;
+  }
+  let (color, weight, attrs) = opts.mesh_stroke();
+  let stroke_w = area.render_width as f64 / 1000.0 * weight;
+  svg.push_str(&format!(
+    "<path d=\"{d}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"{stroke_w:.1}\" stroke-linejoin=\"round\"{attrs}/>\n"
+  ));
 }
 
 /// ListContourPlot[data] - contour plot from data
@@ -10127,6 +10405,19 @@ pub fn list_contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   match opts.data_mesh {
     Some(kind) if !is_triples_data(rows) => {
       push_data_mesh(&mut svg, kind, data_dims, &area, &opts);
+    }
+    Some(DataMesh::All) if nearest => {
+      let samples = parse_triple_points(rows);
+      let cells = VoronoiCells::new(
+        &samples,
+        (area.x_min, area.x_max),
+        (area.y_min, area.y_max),
+      )
+      .all();
+      push_voronoi_mesh(&mut svg, &cells, &area, &opts);
+    }
+    Some(DataMesh::All) => {
+      push_delaunay_mesh(&mut svg, &parse_triple_points(rows), &area, &opts);
     }
     _ => push_list_sample_mesh(
       &mut svg,

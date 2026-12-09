@@ -1115,6 +1115,18 @@ mod differential_sweep {
     );
   }
 
+  /// The real-argument values agree in the last digit with their complex
+  /// counterparts above, whatever the platform's `atanh` and `acos` give.
+  #[test]
+  fn reciprocal_inverse_hyperbolic_of_reals() {
+    check(
+      "{ArcCoth[2.], ArcCoth[-2.], ArcCosh[0.5], ArcSech[2.]}",
+      "{0.5493061443340549, -0.5493061443340549, \
+       0. + 1.0471975511965976*I, 0. + 1.0471975511965976*I}",
+      &[],
+    );
+  }
+
   #[test]
   fn boolean_minimize_under_a_condition() {
     check(
