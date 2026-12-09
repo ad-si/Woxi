@@ -1412,6 +1412,61 @@ pub fn ndsolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   ndsolve_ast_with_head(args, "NDSolve")
 }
 
+/// `a == b && c == d` (or a list with such conjunctions in it) as the
+/// flat list of equations `{a == b, c == d}`.
+fn split_conjoined_equations(equations: &Expr) -> Expr {
+  fn push(e: &Expr, out: &mut Vec<Expr>) {
+    match e {
+      Expr::FunctionCall { name, args } if name == "And" => {
+        args.iter().for_each(|a| push(a, out));
+      }
+      other => out.push(other.clone()),
+    }
+  }
+  let is_and =
+    |e: &Expr| matches!(e, Expr::FunctionCall { name, .. } if name == "And");
+  match equations {
+    Expr::List(items) if items.iter().any(is_and) => {
+      let mut out = Vec::new();
+      items.iter().for_each(|e| push(e, &mut out));
+      Expr::List(out.into())
+    }
+    e if is_and(e) => {
+      let mut out = Vec::new();
+      push(e, &mut out);
+      Expr::List(out.into())
+    }
+    other => other.clone(),
+  }
+}
+
+/// The first entry of NDSolve's equations (lists of them nest freely) that
+/// is not an equation, an event or a boundary condition.
+fn first_non_equation(e: &Expr) -> Option<&Expr> {
+  match e {
+    Expr::List(items) => items.iter().find_map(first_non_equation),
+    other => (!is_ndsolve_equation(other)).then_some(other),
+  }
+}
+
+/// What NDSolve takes in its first argument: an equation, an event, or a
+/// boundary condition.
+fn is_ndsolve_equation(e: &Expr) -> bool {
+  match e {
+    Expr::Comparison { operators, .. } => operators
+      .iter()
+      .all(|op| matches!(op, crate::syntax::ComparisonOp::Equal)),
+    Expr::FunctionCall { name, .. } => matches!(
+      name.as_str(),
+      "Equal"
+        | "WhenEvent"
+        | "DirichletCondition"
+        | "PeriodicBoundaryCondition"
+    ),
+    _ => false,
+  }
+}
+
 /// Same as [`ndsolve_ast`], but an unevaluated result is returned under
 /// `head`, so `NDSolveValue` keeps its own head instead of the `NDSolve` it
 /// delegates to.
@@ -1459,11 +1514,42 @@ pub fn ndsolve_ast_with_head(
   if let Some(domain) = spanned {
     evaluated[2] = domain;
   }
-  let evaluated: Vec<Expr> = evaluated
+  let mut evaluated: Vec<Expr> = evaluated
     .iter()
     .map(total_derivative_to_derivative)
     .map(|e| expand_defined_derivatives(&e))
     .collect();
+  let written_equations = evaluated[0].clone();
+  // Equations joined by `&&` are a list of them.
+  if let Some(equations) = evaluated.first_mut() {
+    *equations = split_conjoined_equations(equations);
+  }
+  // Each one must be an equation (or an event or boundary condition).
+  if let Some(bad) = first_non_equation(&evaluated[0]) {
+    let shown = |e: &Expr| match e {
+      Expr::String(text) => text.clone(),
+      other => crate::syntax::expr_to_string(other),
+    };
+    crate::emit_message(&format!(
+      "{head}::deqn: Equation or list of equations expected instead of {} \
+       in the first argument {}.",
+      shown(bad),
+      shown(&written_equations)
+    ));
+    let mut held = args.to_vec();
+    held[0] = written_equations;
+    return Ok(Expr::FunctionCall {
+      name: head.to_string(),
+      args: held.into(),
+    });
+  }
+  // An empty domain has no variable to integrate over.
+  if matches!(evaluated.get(2), Some(Expr::List(domain)) if domain.is_empty()) {
+    return Ok(Expr::FunctionCall {
+      name: head.to_string(),
+      args: args.to_vec().into(),
+    });
+  }
   // While a plot samples its function, the same NDSolve call (held in the
   // plotted expression, re-run at every point) is solved once.
   let memo_key = (NDSOLVE_MEMO_DEPTH.with(std::cell::Cell::get) > 0

@@ -5820,6 +5820,49 @@ fn q_one(q_expr: &Expr) -> Expr {
   }
 }
 
+/// `QGamma[z, q]` (`factorial` false) or `QFactorial[z, q]` at `q = 0` or
+/// `q = 1`, exact or machine. At 1 they are `Gamma[z]` and `z!`, exact even
+/// for `q = 1.`; at 0 every factor is 1, so the value is 1 (`1.` with a
+/// machine argument), but for the poles at the non-positive integers
+/// (QGamma) or the negative ones (QFactorial). `None` for another `q`, or a
+/// symbolic `z` at 0.
+fn q_function_at_zero_or_one(
+  z: &Expr,
+  q: &Expr,
+  factorial: bool,
+) -> Option<Result<Expr, InterpreterError>> {
+  let q_value = match q {
+    Expr::Integer(v) => *v as f64,
+    Expr::Real(v) => *v,
+    _ => return None,
+  };
+  if q_value == 1.0 {
+    let head = if factorial { "Factorial" } else { "Gamma" };
+    return Some(crate::evaluator::evaluate_function_call_ast(
+      head,
+      std::slice::from_ref(z),
+    ));
+  }
+  if q_value != 0.0 {
+    return None;
+  }
+  let numeric = crate::functions::math_ast::try_eval_to_f64(z)
+    .map(|v| (v, 0.0))
+    .or_else(|| crate::functions::math_ast::try_extract_complex_f64(z));
+  let (re, im) = numeric?;
+  let pole = if factorial { -1.0 } else { 0.0 };
+  if im == 0.0 && re.fract() == 0.0 && re <= pole {
+    return Some(Ok(id_expr("ComplexInfinity")));
+  }
+  let inexact = matches!(q, Expr::Real(_))
+    || crate::functions::math_ast::contains_inexact_real(z);
+  Some(Ok(if inexact {
+    Expr::Real(1.0)
+  } else {
+    Expr::Integer(1)
+  }))
+}
+
 /// QGamma[z, q] — the q-gamma function. For a positive integer first argument
 /// `n`, `QGamma[n, q] = QFactorial[n-1, q] = ∏_{i=1}^{n-1} [i]_q`. Non-positive
 /// integers are poles (ComplexInfinity). With a numeric `q` the exact value is
@@ -5830,6 +5873,9 @@ fn qgamma_ast(z_expr: &Expr, q_expr: &Expr) -> Result<Expr, InterpreterError> {
   use crate::functions::math_ast::{expr_to_f64, expr_to_i128};
 
   let unevaluated = || Ok(call("QGamma", vec![z_expr.clone(), q_expr.clone()]));
+  if let Some(value) = q_function_at_zero_or_one(z_expr, q_expr, false) {
+    return value;
+  }
 
   let Some(n) = expr_to_i128(z_expr) else {
     return unevaluated();
@@ -6054,6 +6100,9 @@ fn qfactorial_ast(
   n_expr: &Expr,
   q_expr: &Expr,
 ) -> Result<Expr, InterpreterError> {
+  if let Some(value) = q_function_at_zero_or_one(n_expr, q_expr, true) {
+    return value;
+  }
   let n = match crate::functions::math_ast::expr_to_i128(n_expr) {
     // Past the machine integers it stays as it is.
     Some(n) if (0..=i64::MAX as i128).contains(&n) => n as usize,

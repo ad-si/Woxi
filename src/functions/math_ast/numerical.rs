@@ -2199,11 +2199,25 @@ fn leaf_to_bigfloat_at_accuracy(
     InterpreterError::EvaluationError("non-numeric leaf".to_string())
   })?;
   if v == 0.0 {
+    // A zero more accurate than the largest exponent a number can have
+    // underflows.
+    if accuracy > 1.3557185762996092e15 {
+      crate::emit_message("General::unfl: Underflow occurred in computation.");
+      return Ok(Expr::FunctionCall {
+        name: "Underflow".to_string(),
+        args: vec![].into(),
+      });
+    }
     // Zero has no relative precision; it carries the accuracy directly in the
     // `0``accuracy` form (stored as BigFloat with digits "0").
     return Ok(Expr::BigFloat("0".to_string(), accuracy));
   }
   let precision = accuracy + v.abs().log10();
+  // A precision no memory can hold fails before the bignum library is
+  // asked for it, as in SetPrecision.
+  crate::evaluator::reserve_memory(
+    (precision.max(0.0) * std::f64::consts::LOG2_10 / 8.0) as u128,
+  )?;
   let prec_usize = precision.floor().max(1.0) as usize;
   let bits = nominal_bits(prec_usize) + 64;
   leaf_to_bigfloat(expr, precision, bits, rm, cc)

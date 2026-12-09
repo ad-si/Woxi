@@ -1190,3 +1190,130 @@ mod differential_sweep {
     check("f[x:a_:1] := x; f[]", "1", &[]);
   }
 }
+
+// Big integers, empty lists and degenerate parameters found by fuzzing.
+mod big_and_degenerate_arguments {
+  use super::*;
+
+  #[test]
+  fn q_functions_at_zero_and_one() {
+    // At q = 0 every factor is 1, so QFactorial[3, 0] no longer runs out
+    // of memory; at q = 1 they are Gamma and Factorial, exactly.
+    check(
+      "{QGamma[3, 0], QGamma[-1/2, 0], QGamma[0, 0], QGamma[2.5, 0], \
+       QFactorial[5, 0], QFactorial[-1, 0], QFactorial[x, 0]}",
+      "{1, 1, ComplexInfinity, 1., 1, ComplexInfinity, QFactorial[x, 0]}",
+      &[],
+    );
+    check(
+      "{QGamma[x, 1], QGamma[3, 1.], QFactorial[3, 1], QFactorial[x, 1.], \
+       QFactorial[2.5, 1]}",
+      "{Gamma[x], 2, 6, x!, 3.3233509704478426}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn padding_sizes_past_the_machine_integers() {
+    check(
+      "PadLeft[{1, 2, 3}, 10^30, 1]",
+      "PadLeft[{1, 2, 3}, 1000000000000000000000000000000, 1]",
+      &[
+        "PadLeft::ilsm: List of machine-sized integers expected at position \
+         2 in PadLeft[{1, 2, 3}, 1000000000000000000000000000000, 1].",
+      ],
+    );
+    check(
+      "Upsample[{1, 2, 3}, 10^30, 1]",
+      "Upsample[{1, 2, 3}, 1000000000000000000000000000000, 1]",
+      &[
+        "Upsample::factor: 1000000000000000000000000000000 is not a \
+         positive machine integer or a vector of such numbers of length 1.",
+      ],
+    );
+  }
+
+  #[test]
+  fn laguerre_integer_order() {
+    // An order past the machine products is exact.
+    check(
+      "LaguerreL[2, 10^30, 1]",
+      "1000000000000000000000000000000999999999999999999999999999999/2",
+      &[],
+    );
+    // A negative order -n <= a <= -1 used to give 0.
+    check(
+      "{LaguerreL[4, -3, x], LaguerreL[3, -1, x], LaguerreL[2, -2, x], \
+       LaguerreL[6, -6, x]}",
+      "{(-4*x^3 + x^4)/24, (-6*x + 6*x^2 - x^3)/6, x^2/2, x^6/720}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn set_accuracy_past_memory() {
+    check("SetAccuracy[2, 10^30]", "\0", &[NOMEM, SYSEXC]);
+    check(
+      "SetAccuracy[0, 10^16]",
+      "Underflow[]",
+      &["General::unfl: Underflow occurred in computation."],
+    );
+    check("SetAccuracy[x, 10^30]", "x", &[]);
+  }
+
+  #[test]
+  fn design_matrix_coordinate_count() {
+    check(
+      "DesignMatrix[{{1, 2}, {3, 4}}, {}, {}]",
+      "DesignMatrix[{{1, 2}, {3, 4}}, {}, {}]",
+      &[
+        "DesignMatrix::fitc: The number of coordinates (1) is not equal to \
+         the number of variables (0).",
+      ],
+    );
+    check(
+      "DesignMatrix[{{1, 2, 3}, {4, 5, 6}}, x, {x}]",
+      "DesignMatrix[{{1, 2, 3}, {4, 5, 6}}, x, {x}]",
+      &[
+        "DesignMatrix::fitc: The number of coordinates (2) is not equal to \
+         the number of variables (1).",
+      ],
+    );
+    check("DesignMatrix[{1, 2, 3}, {}, x]", "{}", &[]);
+  }
+
+  #[test]
+  fn ndsolve_non_equations() {
+    check(
+      "NDSolve[{1, 2, 3}, y, {x, 0, 1}]",
+      "NDSolve[{1, 2, 3}, y, {x, 0, 1}]",
+      &[
+        "NDSolve::deqn: Equation or list of equations expected instead of 1 \
+         in the first argument {1, 2, 3}.",
+      ],
+    );
+    check(
+      "NDSolveValue[{1, 2, 3}, {}, {}]",
+      "NDSolveValue[{1, 2, 3}, {}, {}]",
+      &[
+        "NDSolveValue::deqn: Equation or list of equations expected instead \
+         of 1 in the first argument {1, 2, 3}.",
+      ],
+    );
+    check(
+      "NDSolve[y[x] + 1, y, {x, 0, 1}]",
+      "NDSolve[1 + y[x], y, {x, 0, 1}]",
+      &[
+        "NDSolve::deqn: Equation or list of equations expected instead of \
+         1 + y[x] in the first argument 1 + y[x].",
+      ],
+    );
+    // Equations joined by && are solved like a list of them.
+    check(
+      "Abs[NDSolveValue[{y'[x] == y[x] && y[0] == 1}, y, {x, 0, 1}][1.] - \
+       E] < 10^-6",
+      "True",
+      &[],
+    );
+  }
+}

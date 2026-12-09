@@ -16169,9 +16169,46 @@ pub fn design_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   };
 
+  // Every data point needs one coordinate per variable (a 1-D list has
+  // one, its position) besides the response.
+  let var_count = match &args[2] {
+    Expr::List(vs) => vs.len(),
+    _ => 1,
+  };
+  let one_dimensional =
+    !data.is_empty() && data.iter().all(|d| !matches!(d, Expr::List(_)));
+  let coordinates = if one_dimensional {
+    Some(1)
+  } else {
+    data.iter().find_map(|d| match d {
+      Expr::List(items)
+        if items.len() != var_count + 1 && !items.is_empty() =>
+      {
+        Some(items.len() - 1)
+      }
+      _ => None,
+    })
+  };
+  if let Some(coordinates) = coordinates
+    && coordinates != var_count
+  {
+    crate::emit_message(&format!(
+      "DesignMatrix::fitc: The number of coordinates ({coordinates}) is not \
+       equal to the number of variables ({var_count})."
+    ));
+    return Ok(Expr::FunctionCall {
+      name: "DesignMatrix".to_string(),
+      args: args.to_vec().into(),
+    });
+  }
+  // No basis functions: no columns at all.
+  if matches!(&args[1], Expr::List(fs) if fs.is_empty()) {
+    return Ok(Expr::List(vec![].into()));
+  }
+
   // 1-D data {y1, y2, …} stands for {{1, y1}, {2, y2}, …} (machine-number
   // positions for machine data).
-  if !data.is_empty() && data.iter().all(|d| !matches!(d, Expr::List(_))) {
+  if one_dimensional {
     let inexact = data.iter().any(crate::syntax::contains_inexact);
     let rows: Vec<Expr> = data
       .iter()

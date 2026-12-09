@@ -12740,3 +12740,9 @@ stay unevaluated for a complex one, where wolframscript gives
 
 wolframscript threads `BooleanMinimize[x, {y}]` into `{x}`; Woxi keeps it
 unevaluated.
+
+## NDSolveValue with a value of the solution as the target
+
+`NDSolveValue[{y'[x] == y[x], y[0] == 1}, y[1], {x, 0, 1}]` gives
+`2.718281828459045` in wolframscript; Woxi keeps it unevaluated. Targets `y`
+and `y[x]` work.

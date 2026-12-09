@@ -2809,90 +2809,39 @@ fn generalized_laguerre_l_ast(
 
   // For integer a, compute exact polynomial via the sum formula
   if let Some(a) = expr_to_i128(a_expr) {
-    // L_n^(a)(x) = sum_{k=0}^{n} C(n+a, n-k) * (-1)^k * x^k / k!
-    // Build polynomial coefficients as rationals (num, den)
-    let mut coeffs: Vec<(i128, i128)> = Vec::with_capacity(n + 1);
-
-    // C(n+a, n) and iterate: C(n+a, n-k) = C(n+a, n-(k-1)) * (n-k+1) / (a+k)
-    // Start: C(n+a, n) = (n+a)! / (n! * a!) — but for negative a this needs care
-    // Use the product formula: C(n+a, n) = prod_{i=1}^{n} (a + i) / i
-    let mut binom_num = 1i128;
-    let mut binom_den = 1i128;
-    for i in 1..=n as i128 {
-      binom_num *= a + i;
-      binom_den *= i;
-    }
-    // Simplify
-    (binom_num, binom_den) = rat_reduce(binom_num, binom_den);
-
-    // k = 0: coeff = C(n+a, n) / 0! = binom
-    let mut factorial_k = 1i128;
-    let mut cur_binom_n = binom_num;
-    let mut cur_binom_d = binom_den;
-    coeffs.push((cur_binom_n, cur_binom_d));
-
-    for k in 1..=n {
-      let kf = k as i128;
-      factorial_k *= kf;
-      // C(n+a, n-k) = C(n+a, n-k+1) * (n - k + 1) / (a + k)
-      // But it's easier: C(n+a, n-k) = C(n+a, n) * prod_{j=1}^{k} (n-j+1)/(a+j)... no.
-      // Actually: C(n+a, n-k) / C(n+a, n-(k-1)) = (n - k + 1) / (n + a - (n - k)) = (n-k+1)/(a+k)
-      let nf = n as i128;
-      cur_binom_n *= nf - kf + 1;
-      cur_binom_d *= a + kf;
-      (cur_binom_n, cur_binom_d) = rat_reduce(cur_binom_n, cur_binom_d);
-
-      // coeff[k] = (-1)^k * C(n+a, n-k) / k!
-      let sign = if k % 2 == 0 { 1i128 } else { -1i128 };
-      let cn = sign * cur_binom_n;
-      let cd = cur_binom_d * factorial_k;
-      let (cn, cd) = rat_reduce(cn, cd);
-      coeffs.push((cn, cd));
-    }
-
-    // Combine over a common denominator so the result displays as
-    // `(c_0 + c_1*x + …)/D`, matching Wolfram's `LaguerreL[5, 2, x]`
-    // output `(2520 - 4200*x + 2100*x^2 - 420*x^3 + 35*x^4 - x^5)/120`.
-    // (Per-term rendering would otherwise give `21 - 35*x + (35*x^2)/2
-    // - (7*x^3)/2 + …`, which is mathematically equal but not what
-    // wolframscript prints.)
-    let common_denom = coeffs
-      .iter()
-      .filter(|(n, _)| *n != 0)
-      .map(|(_, d)| *d)
-      .fold(1i128, |acc, d| {
-        let g = gcd_i128(acc, d);
-        if g == 0 { acc * d } else { acc / g * d }
-      });
+    // L_n^(a)(x) = sum_{k=0}^{n} C(n+a, n-k) * (-1)^k * x^k / k!, each
+    // coefficient scaled to a common denominator. Machine arithmetic, or
+    // the evaluator's exact numbers once that overflows (a huge order).
+    let (scaled, common_denom) = match laguerre_integer_order_coefficients(n, a)
+    {
+      Some((scaled, denom)) => (
+        scaled.into_iter().map(Expr::Integer).collect::<Vec<_>>(),
+        Expr::Integer(denom),
+      ),
+      None => laguerre_integer_order_coefficients_exact(n, a_expr)?,
+    };
 
     let mut terms = Vec::new();
-    for (k, &(cn, cd)) in coeffs.iter().enumerate() {
-      if cn == 0 {
+    for (k, scaled) in scaled.into_iter().enumerate() {
+      if matches!(scaled, Expr::Integer(0)) {
         continue;
       }
-      // Scale the numerator so every term sits over the common
-      // denominator: c_k_scaled = cn * (D / cd).
-      let scaled = cn * (common_denom / cd);
-      let coeff_expr = Expr::Integer(scaled);
       let term = if k == 0 {
-        coeff_expr
+        scaled
       } else {
         let power = if k == 1 {
           x_expr.clone()
         } else {
           pow2(x_expr.clone(), Expr::Integer(k as i128))
         };
-        if scaled == 1 {
-          power
-        } else if scaled == -1 {
-          times2(Expr::Integer(-1), power)
-        } else {
-          times2(coeff_expr, power)
+        match scaled {
+          Expr::Integer(1) => power,
+          Expr::Integer(-1) => times2(Expr::Integer(-1), power),
+          other => times2(other, power),
         }
       };
       terms.push(term);
     }
-
     if terms.is_empty() {
       return Ok(Expr::Integer(0));
     }
@@ -2901,10 +2850,10 @@ fn generalized_laguerre_l_ast(
     for term in &terms[1..] {
       numer = plus2(numer, term.clone());
     }
-    let result = if common_denom == 1 {
+    let result = if matches!(common_denom, Expr::Integer(1)) {
       numer
     } else {
-      div2(numer, Expr::Integer(common_denom))
+      div2(numer, common_denom)
     };
     return crate::evaluator::evaluate_expr_to_expr(&result);
   }
@@ -3720,4 +3669,98 @@ fn zernike_r_polynomial_symbolic(
   };
 
   times2(x_m, inner_sum)
+}
+
+/// The coefficients of `n! L_n^(a)(x)`-style integer-order Laguerre
+/// polynomials over their common denominator, `(c_0 … c_n, D)` with
+/// `L = Σ c_k x^k / D`, in machine integers; `None` on overflow.
+fn laguerre_integer_order_coefficients(
+  n: usize,
+  a: i128,
+) -> Option<(Vec<i128>, i128)> {
+  let reduce = |num: i128, den: i128| rat_reduce(num, den);
+  // c_k = Binomial[n + a, n - k] (-1)^k / k!, each binomial taken on its
+  // own: a recurrence over k would divide by the zero factor that a
+  // negative order -n <= a <= -1 brings (the binomials below it vanish).
+  let m = (n as i128).checked_add(a)?;
+  let mut coeffs = Vec::with_capacity(n + 1);
+  let mut factorial_k = 1i128;
+  for k in 0..=n as i128 {
+    if k > 0 {
+      factorial_k = factorial_k.checked_mul(k)?;
+    }
+    let j = n as i128 - k;
+    // Binomial[m, j] = m (m - 1) … (m - j + 1) / j!
+    let (mut num, mut den) = (1i128, 1i128);
+    for i in 0..j {
+      num = num.checked_mul(m - i)?;
+      den = den.checked_mul(i + 1)?;
+      (num, den) = reduce(num, den);
+    }
+    let sign = if k % 2 == 0 { 1 } else { -1 };
+    coeffs.push(if num == 0 {
+      (0, 1)
+    } else {
+      reduce(sign * num, den.checked_mul(factorial_k)?)
+    });
+  }
+  let mut denom = 1i128;
+  for &(cn, cd) in &coeffs {
+    if cn != 0 {
+      let g = gcd_i128(denom, cd);
+      denom = if g == 0 {
+        denom.checked_mul(cd)?
+      } else {
+        (denom / g).checked_mul(cd)?
+      };
+    }
+  }
+  let scaled = coeffs
+    .iter()
+    .map(|&(cn, cd)| {
+      if cn == 0 {
+        Some(0)
+      } else {
+        cn.checked_mul(denom / cd)
+      }
+    })
+    .collect::<Option<Vec<_>>>()?;
+  Some((scaled, denom))
+}
+
+/// `laguerre_integer_order_coefficients` in exact arbitrary-size numbers,
+/// for an order past the machine integers' reach.
+fn laguerre_integer_order_coefficients_exact(
+  n: usize,
+  a: &Expr,
+) -> Result<(Vec<Expr>, Expr), InterpreterError> {
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e);
+  let n_expr = Expr::Integer(n as i128);
+  let coeffs = (0..=n)
+    .map(|k| {
+      let k = Expr::Integer(k as i128);
+      eval(times(vec![
+        call(
+          "Binomial",
+          vec![
+            plus(vec![n_expr.clone(), a.clone()]),
+            minus2(n_expr.clone(), k.clone()),
+          ],
+        ),
+        pow2(Expr::Integer(-1), k.clone()),
+        pow2(call1("Factorial", k), Expr::Integer(-1)),
+      ]))
+    })
+    .collect::<Result<Vec<_>, _>>()?;
+  let denominators = coeffs
+    .iter()
+    .filter(|c| !matches!(c, Expr::Integer(0)))
+    .map(|c| call1("Denominator", c.clone()))
+    .collect::<Vec<_>>();
+  let denom = eval(call("LCM", denominators))?;
+  let scaled = coeffs
+    .into_iter()
+    .map(|c| eval(times2(c, denom.clone())))
+    .collect::<Result<Vec<_>, _>>()?;
+  Ok((scaled, denom))
 }
