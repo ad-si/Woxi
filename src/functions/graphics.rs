@@ -57642,6 +57642,12 @@ fn holds_breakable_list(expr: &Expr, in_call: bool) -> bool {
   }
   match expr {
     Expr::List(items) => !items.is_empty(),
+    // A `Tooltip` shows only its content; its tip appears on hovering.
+    Expr::FunctionCall { name, args }
+      if name == "Tooltip" && !args.is_empty() =>
+    {
+      holds_breakable_list(&args[0], in_call)
+    }
     Expr::FunctionCall { args, .. } => {
       args.iter().any(|a| holds_breakable_list(a, true))
     }
