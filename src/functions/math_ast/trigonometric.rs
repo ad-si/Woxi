@@ -1100,7 +1100,7 @@ fn build_complex_float_result(
 }
 
 /// Correctly rounded `sin`/`cos`/`sinh`/`cosh` (and the inverse `atan`,
-/// `atanh` and `acosh`) of a machine real. The
+/// `atanh`, `acos` and `acosh`) of a machine real. The
 /// platform libm's versions differ by ULPs between macOS, glibc and MSVC, which
 /// would move the last digit of the complex machine values built from them.
 mod cr {
@@ -1151,6 +1151,12 @@ mod cr {
   }
   pub(super) fn cosh(x: f64) -> f64 {
     eval(x, |v, cc| v.cosh(192, RoundingMode::ToEven, cc), f64::cosh)
+  }
+  pub(super) fn atan(x: f64) -> f64 {
+    eval(x, |v, cc| v.atan(192, RoundingMode::ToEven, cc), f64::atan)
+  }
+  pub(super) fn acos(x: f64) -> f64 {
+    eval(x, |v, cc| v.acos(192, RoundingMode::ToEven, cc), f64::acos)
   }
   pub(super) fn acosh(x: f64) -> f64 {
     eval(
@@ -5776,9 +5782,17 @@ pub fn arcsech_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // I 0.0004472135770144862 and ArcSech[1.3] I 0.6931599075767539,
       // not the accurate ArcTan[Sqrt[x^2 - 1]] (…661603, …538). The real
       // part is exactly 0.
+      // For a positive reciprocal the angle is taken as
+      // 2 ArcTan[Sqrt[(1 - y)/(1 + y)]], which gives wolframscript's last
+      // digit where the correctly rounded ArcCos is an ULP away
+      // (ArcSech[2.] is I 1.0471975511965976, as ArcCosh[0.5] is).
       let y = 1.0 / x;
+      if y > 0.0 && y < 1.0 {
+        let half = cr::atan(((1.0 - y) / (1.0 + y)).sqrt());
+        return build_complex_float_result(0.0, 2.0 * half);
+      }
       if y.abs() < 1.0 {
-        return build_complex_float_result(0.0, y.acos());
+        return build_complex_float_result(0.0, cr::acos(y));
       }
       // -1 <= x < 0: delegate for the complex result.
       return crate::evaluator::evaluate_function_call_ast(

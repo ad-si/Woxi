@@ -9697,6 +9697,27 @@ mod graphics {
         assert!(svg.contains("opacity=\"0.5\""), "{svg}");
       }
 
+      // A picture letterboxed inside an `ImageSize -> {w, h}` box of
+      // another shape ends its `InfiniteLine`s at the edges of its own
+      // range, not in the spare room beside it.
+      #[test]
+      fn infinite_line_in_a_letterboxed_picture_ends_at_its_range() {
+        let svg = export_svg(
+          "Graphics[{InfiniteLine[{{0, 0}, {1, 1}}], \
+           Point[{{0, 0}, {1, 1/2}}]}, ImageSize -> {400, 100}]",
+        );
+        let lines = svg_line_coords(&svg);
+        assert_eq!(lines.len(), 1, "{svg}");
+        let [x1, y1, x2, y2] = lines[0];
+        // The picture spans about 100 pixels in the middle of the box.
+        for x in [x1, x2] {
+          assert!((140.0..=260.0).contains(&x), "{:?} in {svg}", lines[0]);
+        }
+        for y in [y1, y2] {
+          assert!((-1.0..=101.0).contains(&y), "{:?} in {svg}", lines[0]);
+        }
+      }
+
       // An `InfiniteLine` that misses the area around the plot range
       // entirely draws nothing.
       #[test]
@@ -10355,6 +10376,24 @@ mod graphics {
       insta::assert_snapshot!(export_svg(
         "Graphics[Table[{Hue[h, s], Disk[{12h, 8s}]}, {h, 0, 1, 1/6}, {s, 0, 1, 1/4}]]"
       ));
+    }
+
+    // `Hue` clips its saturation and brightness to `0..=1` (a brightness
+    // past 1 is full brightness, not white).
+    #[test]
+    fn hue_clips_saturation_and_brightness() {
+      assert_eq!(
+        export_svg("Graphics[{Hue[0.5, 0.5, 5], Disk[]}]"),
+        export_svg("Graphics[{Hue[0.5, 0.5, 1], Disk[]}]")
+      );
+      assert_eq!(
+        export_svg("Graphics[{Hue[0.2, 3, -1], Disk[]}]"),
+        export_svg("Graphics[{Hue[0.2, 1, 0], Disk[]}]")
+      );
+      assert!(
+        export_svg("Graphics[{Hue[0.5, 0.5, 5], Disk[]}]")
+          .contains("rgb(128,255,255)")
+      );
     }
 
     #[test]

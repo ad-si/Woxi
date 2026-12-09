@@ -956,6 +956,20 @@ mod layout_display {
     assert!(width(&wide) > 4.0 * width(&plain), "{wide}");
   }
 
+  /// `ItemSize -> {w}` gives every column the width `w`, like
+  /// `ItemSize -> w`, rather than only the first one.
+  #[test]
+  fn grid_single_element_item_size_applies_to_every_column() {
+    let grid = |size: &str| {
+      svg_of(&format!(
+        "Grid[{{{{\"abcdefgh\", \"x\"}}, {{1, 2}}}}, Frame -> All, \
+         ItemSize -> {size}]"
+      ))
+    };
+    assert_eq!(grid("{12.5}"), grid("12.5"));
+    assert_eq!(grid("{12.5}"), grid("{12.5, Automatic}"));
+  }
+
   /// Regression: a fixed `ItemSize` column was `w` full font sizes plus the
   /// whole cell padding wide, about a third wider than the front end draws
   /// it. Front-end snapshots measure 4, 5 and 8 units at 49.5, 60.5 and
