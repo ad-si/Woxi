@@ -9412,7 +9412,9 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
     {
       expr_to_svg(&applied)
     }
-    // `Style[Style[MatrixForm[m], Red], 17]` — a grid (or a typeset
+    // `Style[Style[MatrixForm[m], Red], 17]` (or `Style[Style[Grid[…],
+    // White], FontFamily -> …]`, how a graphic insets a colored grid in its
+    // text face) — a grid (or a typeset
     // `TraditionalForm` formula) styled at two levels (an outer label size
     // around an inner color) takes both: merge them into one `Style`, the
     // inner directives after (so overriding) the outer ones.
@@ -9423,6 +9425,7 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
           if inner == "Style"
             && inner_args.len() >= 2
             && (styled_table_core(&inner_args[0])
+              || styled_grid_core(&inner_args[0])
               || matches!(&inner_args[0], Expr::FunctionCall { name: tf, args: tf_args }
                 if tf == "TraditionalForm" && tf_args.len() == 1))) =>
     {
@@ -10491,6 +10494,20 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
 
 /// Whether `expr` is a table layout a `Style` draws as a styled grid,
 /// possibly under further `Style` wrappers.
+/// Whether `expr` is a `Grid`/`TextGrid`, possibly under further `Style`s:
+/// the table renderer takes the directives of every level around it.
+fn styled_grid_core(expr: &Expr) -> bool {
+  match expr {
+    Expr::FunctionCall { name, args } if name == "Style" && args.len() >= 2 => {
+      styled_grid_core(&args[0])
+    }
+    Expr::FunctionCall { name, args } => {
+      matches!(name.as_str(), "Grid" | "TextGrid") && !args.is_empty()
+    }
+    _ => false,
+  }
+}
+
 pub(crate) fn styled_table_core(expr: &Expr) -> bool {
   match expr {
     Expr::FunctionCall { name, args } if name == "Style" && args.len() >= 2 => {

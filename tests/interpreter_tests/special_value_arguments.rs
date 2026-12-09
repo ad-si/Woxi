@@ -1062,6 +1062,15 @@ mod differential_sweep {
        Indeterminate}",
       &[],
     );
+    // ArcCosh of a real in [-1, 1) has the same imaginary part as of that
+    // real as a complex argument, to the last digit (ArcSech[2.] above goes
+    // the real way, ArcCosh[Complex[0.5, 0.]] the complex one).
+    check(
+      "And @@ Table[Im[ArcCosh[x]] === Im[ArcCosh[Complex[x, 0.]]], \
+         {x, -1., 0.95, 0.05}]",
+      "True",
+      &[],
+    );
     // ArcCosh on [-1, 1] of the real axis is purely imaginary: no rounding
     // residue in the real part, whatever the platform's libm.
     check(
