@@ -3321,9 +3321,11 @@ pub fn seed_random_with_method(
         crate::seed_rng(mix(hash_string_to_u64(s)));
         Ok(null_expr())
       }
-      _ => Err(InterpreterError::EvaluationError(
-        "SeedRandom: seed must be an integer or string".into(),
-      )),
+      Expr::BigInteger(n) => {
+        crate::seed_rng(mix(hash_string_to_u64(&n.to_string())));
+        Ok(null_expr())
+      }
+      _ => Ok(seed_random_invalid(args)),
     },
     _ => Err(InterpreterError::EvaluationError(
       "SeedRandom expects 0 or 1 arguments".into(),
@@ -3397,9 +3399,7 @@ fn seed_quasi_random(
   (kind, dimension): (super::QuasiKind, Option<usize>),
 ) -> Result<Expr, InterpreterError> {
   if !matches!(args, [Expr::Integer(_) | Expr::String(_)]) {
-    return Err(InterpreterError::EvaluationError(
-      "SeedRandom: seed must be an integer or string".into(),
-    ));
+    return Ok(seed_random_invalid(args));
   }
   match dimension.and_then(|d| super::QuasiRng::new(kind, d)) {
     Some(generator) => {
@@ -3893,6 +3893,19 @@ pub fn random_graph_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// Deterministically derive a 64-bit seed from a string. The same string
 /// always maps to the same seed, so `SeedRandom["foo"]` is reproducible
 /// across runs and across platforms.
+/// `SeedRandom::seed` for a seed that is no integer or string; the call
+/// stays unevaluated.
+fn seed_random_invalid(args: &[Expr]) -> Expr {
+  let call = crate::helpers::unevaluated("SeedRandom", args);
+  crate::emit_message(&format!(
+    "SeedRandom::seed: Argument {} in {} should be an integer, string or \
+     valid RandomGeneratorState expression.",
+    expr_to_string(&args[0]),
+    expr_to_string(&call)
+  ));
+  call
+}
+
 fn hash_string_to_u64(s: &str) -> u64 {
   // FNV-1a 64-bit — stable, simple, not dependent on Rust's std hasher
   // (whose output may differ between versions/platforms).

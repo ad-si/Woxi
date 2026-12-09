@@ -47,6 +47,15 @@ impl PlotArea {
   }
 }
 
+/// Whether the axis range `lo..hi` can be mapped onto pixels: its span is
+/// finite and not lost to rounding against its endpoints. The test is
+/// relative, so a plot whose values are all tiny (a free energy of order
+/// 10^-14 J, say) still maps its range like any other.
+pub(crate) fn span_is_drawable(lo: f64, hi: f64) -> bool {
+  let span = (hi - lo).abs();
+  span.is_finite() && span > f64::EPSILON * lo.abs().max(hi.abs())
+}
+
 /// The thinnest stroke drawn, in display pixels.
 const MIN_STROKE_PX: f64 = 0.5;
 
@@ -227,8 +236,8 @@ pub(crate) fn render_overlay_svg(
   kind: &str,
   clip: bool,
 ) -> String {
-  if (area.x_max - area.x_min).abs() < 1e-12
-    || (area.y_max - area.y_min).abs() < 1e-12
+  if !span_is_drawable(area.x_min, area.x_max)
+    || !span_is_drawable(area.y_min, area.y_max)
   {
     return String::new();
   }
@@ -1293,7 +1302,7 @@ fn render_item(
             .as_ref()
             .and_then(|s| s.font_size)
             .or(style.font_size)
-            .unwrap_or(13.0)
+            .unwrap_or(crate::functions::graphics::GRAPHICS_TEXT_FONT_SIZE)
             * area.scale;
           let bold = style.bold || styled.as_ref().is_some_and(|s| s.bold);
           let italic =
@@ -1808,7 +1817,7 @@ fn stacked_label_svg(
     .as_ref()
     .and_then(|s| s.font_size)
     .or(style.font_size)
-    .unwrap_or(13.0);
+    .unwrap_or(crate::functions::graphics::GRAPHICS_TEXT_FONT_SIZE);
   let (svg, w, h) = crate::functions::graphics::stacked_label_picture(
     &label,
     font_size,
@@ -2004,4 +2013,21 @@ fn render_circle_like(
 /// Escape text content for inclusion in an SVG text element.
 fn svg_escape_text(s: &str) -> String {
   crate::functions::plot::html_escape(s)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::span_is_drawable;
+
+  #[test]
+  fn span_is_drawable_is_relative_to_the_range() {
+    assert!(span_is_drawable(0.0, 1.0));
+    assert!(span_is_drawable(-3e-14, 2e-14));
+    assert!(span_is_drawable(1e-300, 2e-300));
+    assert!(span_is_drawable(1e6, 1e6 + 1e-3));
+    assert!(!span_is_drawable(0.0, 0.0));
+    assert!(!span_is_drawable(1.0, 1.0 + f64::EPSILON / 2.0));
+    assert!(!span_is_drawable(0.0, f64::INFINITY));
+    assert!(!span_is_drawable(f64::NAN, 1.0));
+  }
 }

@@ -1165,10 +1165,10 @@ pub fn min_max_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// the unevaluated call (Gather/GatherBy/Tally require a List subject).
 fn list_expected_message(fname: &str, args: Vec<Expr>) -> Expr {
   let call = call(fname, args);
-  crate::emit_message(&format!(
-    "{}::list: List expected at position 1 in {}.",
-    fname,
-    crate::syntax::format_expr(&call, crate::syntax::ExprForm::Output)
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    &format!("{fname}::list: List expected at position 1 in "),
+    &call,
+    ".",
   ));
   call
 }
