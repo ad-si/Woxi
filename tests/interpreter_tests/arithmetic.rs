@@ -18448,3 +18448,42 @@ mod sum_against_symbol_by_greatest_term {
     }
   }
 }
+
+/// Two reciprocal powers in a product, one of a sum and one of a symbol,
+/// order by their bases as Sort does: the sum's greatest term `y^-1` puts
+/// `(1 + y^-1)^-1` first.
+mod reciprocal_sum_power_against_reciprocal_symbol {
+  use super::*;
+
+  #[test]
+  fn times_order() {
+    for (code, expected) in [
+      ("2/(y*(1 + 1/y))", "2/((1 + y^(-1))*y)"),
+      ("1/(y^2 (1 + 1/y)^2)", "1/((1 + y^(-1))^2*y^2)"),
+      ("1/(y (1 + a/y))", "1/((1 + a/y)*y)"),
+      ("1/(x Sqrt[1 + 1/x])", "1/(Sqrt[1 + x^(-1)]*x)"),
+      (
+        "4.4/(y*(1 + Pi^2 + 10/(21*y)))",
+        "4.4/((1 + Pi^2 + 10/(21*y))*y)",
+      ),
+      ("1/(y (1 + y))", "1/(y*(1 + y))"),
+      ("1/(x (-1 + x))", "1/((-1 + x)*x)"),
+      ("1/(x (y + 1/x))", "1/(x*(x^(-1) + y))"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  /// A product holding a sum has no polynomial degree, so a sum led by
+  /// one is no early-class sum.
+  #[test]
+  fn sort_product_with_sum_factor() {
+    for (code, expected) in [
+      ("Sort[{x, -2 + x (3 + x)}]", "{x, -2 + x*(3 + x)}"),
+      ("Sort[{x, -2 + x (3 + y)}]", "{x, -2 + x*(3 + y)}"),
+      ("Sort[{y, -2 + x (3 + x)}]", "{-2 + x*(3 + x), y}"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}

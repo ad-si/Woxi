@@ -2777,9 +2777,9 @@ fn term_exponent(t: &Expr) -> Option<f64> {
         }
       })
       .collect();
-    if let Some(degrees) = degrees {
-      return Some(degrees.iter().sum());
-    }
+    // A product with a factor that is no power of a symbol (`x (3 + y)`)
+    // has no degree: `Sort[{x, -2 + x (3 + y)}]` puts `x` first.
+    return degrees.map(|degrees| degrees.iter().sum());
   }
   if let Some((_, exp)) = power_parts(rest) {
     crate::functions::math_ast::try_eval_to_f64(&exp)

@@ -8485,6 +8485,38 @@ pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
       return if reverse { order.reverse() } else { order };
     }
   }
+  // Two reciprocal powers, one of a sum and one of a symbol, compare as
+  // Sort compares them, by their bases: the sum's greatest term `y^-1`
+  // puts `(1 + y^-1)^-1` before `y^-1`.
+  {
+    let negative_power = |e: &Expr| {
+      (matches!(e, Expr::FunctionCall { name, .. } if name == "Power")
+        || matches!(
+          e,
+          Expr::BinaryOp {
+            op: BinaryOperator::Power,
+            ..
+          }
+        ))
+        && times_term_base_exp(e).1.is_some_and(|x| x < 0.0)
+    };
+    let sum_base = |e: &Expr| {
+      plus_call_args(extract_base_exponent_ref(e).0.as_ref()).is_some()
+    };
+    let symbol_base = |e: &Expr| {
+      matches!(extract_base_exponent_ref(e).0.as_ref(), Expr::Identifier(_))
+    };
+    if negative_power(a)
+      && negative_power(b)
+      && ((sum_base(a) && symbol_base(b)) || (sum_base(b) && symbol_base(a)))
+    {
+      let ord =
+        crate::functions::list_helpers_ast::sorting::canonical_cmp(a, b);
+      if ord != std::cmp::Ordering::Equal {
+        return ord;
+      }
+    }
+  }
   // Calls and powers of calls use the same argument-first comparison
   // as call-led Plus terms; an exponent does not precede the base call.
   if let (Some(a), Some(b)) = (call_factor_parts(a), call_factor_parts(b)) {
