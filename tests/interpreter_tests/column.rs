@@ -1041,7 +1041,7 @@ mod column_visual_mode {
     let plot = "Plot[Sin[x], {x, 0, 1}, ImageSize -> {150, 100}]";
     for layout in [
       format!("GraphicsRow[{{{plot}, {plot}}}, Spacings -> {{30, 0}}]"),
-      format!("GraphicsColumn[{{Graphics[Disk[]], Graphics[Circle[]]}}]"),
+      "GraphicsColumn[{Graphics[Disk[]], Graphics[Circle[]]}]".to_string(),
       format!("GraphicsGrid[{{{{{plot}, Graphics[Disk[]]}}}}]"),
     ] {
       let standalone = outer_width(&layout);
