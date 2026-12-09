@@ -258,6 +258,59 @@ mod column_visual_mode {
     );
   }
 
+  // Regression: the lines a fixed-width `Grid` column broke a `Row` cell
+  // into were always flush left, though the front end lines them up the
+  // way the cell is aligned (centered by default), as it does the lines
+  // of a wrapped string.
+  #[test]
+  fn fixed_width_grid_column_aligns_wrapped_row_lines_like_the_cell() {
+    let attr = |tag: &str, name: &str| -> f64 {
+      let tail = tag.split(&format!(" {name}=\"")).nth(1).unwrap();
+      tail.split('"').next().unwrap().parse().unwrap()
+    };
+    // The nested line boxes of the wrapped cell (the ones placed below its
+    // first line), as `(x, width)`, and the width of the whole stack.
+    let wrapped_lines = |alignment: &str| -> (Vec<(f64, f64)>, f64) {
+      clear_state();
+      let svg = export_svg(&format!(
+        "Grid[{{{{Row[{{\"abcdefgh\", \" = \", 4.62451}}], \"x\"}}, \
+         {{\"ab\", \"y\"}}}}, ItemSize -> {{{{5, 10}}}}, \
+         Frame -> All{alignment}]"
+      ));
+      let svg = svg.replace("><", ">\n<");
+      let stack = svg
+        .lines()
+        .skip(1)
+        .find(|l| l.starts_with("<svg x="))
+        .unwrap_or_else(|| panic!("{svg}"));
+      let lines: Vec<(f64, f64)> = svg
+        .lines()
+        .filter(|l| {
+          l.starts_with("<svg x=")
+            && l.contains("overflow=\"visible\"")
+            && attr(l, "y") > 0.0
+        })
+        .map(|l| (attr(l, "x"), attr(l, "width")))
+        .collect();
+      assert!(lines.len() >= 2, "{svg}");
+      (lines, attr(stack, "width"))
+    };
+
+    // Centered by default: every line's middle is the stack's middle.
+    let (lines, stack_w) = wrapped_lines("");
+    for (x, w) in &lines {
+      assert!((x + w / 2.0 - stack_w / 2.0).abs() < 0.6, "{lines:?}");
+    }
+    // `Alignment -> Left` keeps the lines flush left …
+    let (lines, _) = wrapped_lines(", Alignment -> Left");
+    assert!(lines.iter().all(|(x, _)| *x == 0.0), "{lines:?}");
+    // … and `Alignment -> Right` flush right.
+    let (lines, stack_w) = wrapped_lines(", Alignment -> Right");
+    for (x, w) in &lines {
+      assert!((x + w - stack_w).abs() < 1.1, "{lines:?}");
+    }
+  }
+
   // A typeset formula beside a wrapped `Row` shares the baseline of its
   // first line, as a text label does, rather than the middle of the stack.
   #[test]

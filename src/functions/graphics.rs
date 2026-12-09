@@ -42207,13 +42207,16 @@ fn grid_svg_with_message_policy(
 /// than across the next column. Each line takes as many items as fit (at
 /// least one). With `split_words`, any row (under `Style` or `Text`
 /// wrappers) is broken this way, and its strings also between their
-/// words, as the front end flows a row of text and typeset items. `None`
-/// when the cell is no such row or already fits.
+/// words, as the front end flows a row of text and typeset items. The
+/// lines line up by `align` (`"Left"`, `"Center"` or `"Right"`), the
+/// horizontal alignment of the item they continue. `None` when the cell
+/// is no such row or already fits.
 fn wrap_row_cell_to_width(
   cell: &Expr,
   max_w: f64,
   split_words: bool,
   in_text_face: bool,
+  align: &str,
 ) -> Option<Expr> {
   let (row, layers) = column_item_layers(cell);
   if !split_words && layers.iter().any(|(name, _)| *name == "Text") {
@@ -42271,6 +42274,7 @@ fn wrap_row_cell_to_width(
     lines,
     &layers,
     split_words.then_some(max_w),
+    align,
   ))
 }
 
@@ -42376,16 +42380,18 @@ fn break_row_items_into_lines(
   Some(lines)
 }
 
-/// The lines of a broken row stacked flush left in a `Column` under the
-/// wrappers `layers`; `width` (pixels) makes the column that wide.
+/// The lines of a broken row stacked in a `Column` under the wrappers
+/// `layers`, lined up by `align` (`"Left"`, `"Center"` or `"Right"`);
+/// `width` (pixels) makes the column that wide.
 fn wrapped_row_lines_column(
   lines: Vec<Expr>,
   layers: &[(&str, &[Expr])],
   width: Option<f64>,
+  align: &str,
 ) -> Expr {
   let mut column_args = vec![
     Expr::List(lines.into()),
-    Expr::Identifier("Left".to_string()),
+    Expr::Identifier(align.to_string()),
   ];
   // Like any text broken over several lines, the wrapped row sits on the
   // baseline of its first line, so the other items of a `Grid` row line
@@ -42540,7 +42546,13 @@ pub(crate) fn fixed_width_row_cell(
     }
     lines.extend(broken);
   }
-  Some(wrapped_row_lines_column(lines, &layers, Some(width)))
+  // A `Row[…, ImageSize -> w]` paragraph is set flush left.
+  Some(wrapped_row_lines_column(
+    lines,
+    &layers,
+    Some(width),
+    "Left",
+  ))
 }
 
 fn grid_svg_styled_internal_reporting(
@@ -43605,6 +43617,40 @@ fn grid_svg_styled_internal_reporting(
         .1,
     )
   };
+  // Expand repeating column alignment pattern (before the wrapping and the
+  // decimal pass below, which need to know how each column aligns)
+  if col_align_has_repeating && !col_align_repeating.is_empty() {
+    let start_len = col_align_explicit_start.len();
+    let rep_len = col_align_repeating.len();
+    col_alignments = Vec::with_capacity(num_cols);
+    col_align_chars = Vec::with_capacity(num_cols);
+    for j in 0..num_cols {
+      if j < start_len {
+        col_alignments.push(col_align_explicit_start[j]);
+        col_align_chars.push(col_align_chars_start[j]);
+      } else {
+        let rep_idx = (j - start_len) % rep_len;
+        col_alignments.push(col_align_repeating[rep_idx]);
+        col_align_chars.push(col_align_chars_repeating[rep_idx]);
+      }
+    }
+  }
+  // The horizontal alignment of cell `(i, j)`, as a `Column` alignment:
+  // the lines a fixed-width column breaks a `Row` cell into line up the way
+  // the cell itself is aligned, as those of a wrapped string do.
+  let cell_column_align = |i: usize, j: usize| -> &'static str {
+    let anchor = item_aligns
+      .iter()
+      .find(|(pos, _)| *pos == (i, j))
+      .map(|(_, a)| *a)
+      .or_else(|| col_alignments.get(j).copied())
+      .unwrap_or(alignment_h);
+    match anchor {
+      "start" => "Left",
+      "end" => "Right",
+      _ => "Center",
+    }
+  };
   // A `Row[…, ImageSize -> w]` cell is a paragraph `w` points wide.
   for (i, row) in rows.iter_mut().enumerate() {
     for (j, cell) in row.iter_mut().enumerate() {
@@ -43646,6 +43692,7 @@ fn grid_svg_styled_internal_reporting(
             w * item_em * font_size,
             true,
             text_face_grid || text_face_cells.contains(&(i, j)),
+            cell_column_align(i, j),
           )
         {
           *cell = wrapped;
@@ -43716,24 +43763,6 @@ fn grid_svg_styled_internal_reporting(
     }
   }
 
-  // Expand repeating column alignment pattern (before the decimal pass below,
-  // which needs to know which columns align on ".")
-  if col_align_has_repeating && !col_align_repeating.is_empty() {
-    let start_len = col_align_explicit_start.len();
-    let rep_len = col_align_repeating.len();
-    col_alignments = Vec::with_capacity(num_cols);
-    col_align_chars = Vec::with_capacity(num_cols);
-    for j in 0..num_cols {
-      if j < start_len {
-        col_alignments.push(col_align_explicit_start[j]);
-        col_align_chars.push(col_align_chars_start[j]);
-      } else {
-        let rep_idx = (j - start_len) % rep_len;
-        col_alignments.push(col_align_repeating[rep_idx]);
-        col_align_chars.push(col_align_chars_repeating[rep_idx]);
-      }
-    }
-  }
   let col_char =
     |j: usize| col_align_chars.get(j).copied().unwrap_or(align_char);
 
@@ -52754,7 +52783,8 @@ pub(crate) fn wrap_fixed_width_column_text(args: &[Expr]) -> Option<Vec<Expr>> {
             .collect::<Vec<_>>();
           rewrap_column_item(call1("Column", Expr::List(lines.into())), &layers)
         }
-        None => match wrap_row_cell_to_width(item, max_px, true, false) {
+        None => match wrap_row_cell_to_width(item, max_px, true, false, "Left")
+        {
           Some(wrapped) => {
             changed = true;
             wrapped
