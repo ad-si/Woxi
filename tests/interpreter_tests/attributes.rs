@@ -609,6 +609,27 @@ mod protect_unprotect {
   }
 
   #[test]
+  fn set_write_names_sorted_unmultiplied_factors() {
+    // The factors of the refused Times are evaluated and sorted, but not
+    // multiplied together.
+    for (code, shown) in [
+      ("8 50. Sin[x] = 3", "8*50.*Sin[x]"),
+      ("x 50. Sin[x] 2 = 1", "2*50.*x*Sin[x]"),
+      ("b a = 1", "a*b"),
+      ("2 3 = 3", "2*3"),
+    ] {
+      clear_state();
+      let result = interpret_with_stdout(code).unwrap();
+      let expected = format!("Set::write: Tag Times in {shown} is Protected.");
+      assert!(
+        result.warnings.iter().any(|w| w.contains(&expected)),
+        "{code}: unexpected warnings: {:?}",
+        result.warnings
+      );
+    }
+  }
+
+  #[test]
   fn set_after_null_statement_without_semicolon_leaves_target_unassigned() {
     // A `While`/`For`/etc. statement followed by another statement with no
     // separating `;` parses as implicit multiplication: `While[...] y = v`

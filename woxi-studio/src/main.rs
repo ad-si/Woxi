@@ -2334,7 +2334,9 @@ impl WoxiStudio {
           .get_mut(cell_idx)
           .and_then(|e| e.manipulate_state.as_mut())
         {
-          if !state.press_picture_button() {
+          // A locator handle is drawn over the shapes it moves, so it takes
+          // the press first.
+          if !state.handle_press() && !state.press_picture_button() {
             state.apply_pane_click();
             state.slider_press();
             state.mouse_down();
@@ -4583,7 +4585,11 @@ fn renders_as_checkbox(values: &[String], value_labels: &[String]) -> bool {
 /// draws it. An explicit `ControlType -> Checkbox` over any other two
 /// choices (`{1, 0}`, `{None, All}`) follows `Checkbox[x, {v1, v2}]`: the
 /// first choice is unchecked and the second checked. While the bound value
-/// is none of the choices (`has_overflow`) the box shows unchecked.
+/// is none of the choices (`has_overflow`) the box is indeterminate, as
+/// the FrontEnd draws `Checkbox[x, {v1, v2}]` for any other `x` — e.g. a
+/// Demonstration whose saved state binds its `{True, False}` variable to a
+/// matrix shows a dashed box in its stored snapshots. Clicking such a box
+/// binds the checked choice.
 fn discrete_checkbox_state(
   values: &[String],
   value_labels: &[String],
@@ -4591,13 +4597,25 @@ fn discrete_checkbox_state(
   forced_checkbox: bool,
   other_type: bool,
   has_overflow: bool,
-) -> Option<(bool, Option<String>)> {
+) -> Option<(CheckboxMark, Option<String>)> {
+  let mark = |checked: bool| {
+    if has_overflow {
+      CheckboxMark::Indeterminate
+    } else if checked {
+      CheckboxMark::Checked
+    } else {
+      CheckboxMark::Unchecked
+    }
+  };
   if forced_checkbox
     && value_labels.len() == 2
     && !renders_as_checkbox(values, value_labels)
   {
     let checked = !has_overflow && current_index == 1;
-    return Some((checked, value_labels.get(usize::from(!checked)).cloned()));
+    return Some((
+      mark(checked),
+      value_labels.get(usize::from(!checked)).cloned(),
+    ));
   }
   if other_type || !renders_as_checkbox(values, value_labels) {
     return None;
@@ -4610,7 +4628,28 @@ fn discrete_checkbox_state(
     .zip(values)
     .find(|(_, v)| (*v == on) != checked)
     .map(|(l, _)| l.clone());
-  Some((checked, other_label))
+  Some((mark(checked), other_label))
+}
+
+/// What a two-state control's checkbox shows (see
+/// `discrete_checkbox_state`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CheckboxMark {
+  Unchecked,
+  Checked,
+  /// The bound value is neither choice: a filled box with a dash.
+  Indeterminate,
+}
+
+/// The dash an indeterminate checkbox draws in place of its check mark.
+fn indeterminate_checkbox_icon() -> iced::widget::checkbox::Icon<Font> {
+  iced::widget::checkbox::Icon {
+    font: Font::DEFAULT,
+    code_point: '\u{2212}',
+    size: None,
+    line_height: iced::widget::text::LineHeight::default(),
+    shaping: iced::widget::text::Shaping::Basic,
+  }
 }
 
 /// Whether a discrete control's choices render as a segmented SetterBar (a row
@@ -5058,6 +5097,9 @@ fn render_manipulate_widget<'a>(
     // join that line (a live caption written in one `Row` with the control,
     // see `ManipulateState::joins_previous_control`).
     for (d, tree) in panel_trees_at(ctrl_idx) {
+      if state.control_picture_is_hidden(d) {
+        continue;
+      }
       // A live caption written after a control in one `Row` stays on that
       // control's line (`solution [0] of 2`).
       if line.is_empty() || !state.display_joins_previous_control(d) {
@@ -5269,8 +5311,18 @@ fn render_manipulate_widget<'a>(
         // A shared variable can have several disjoint SetterBar rows (see
         // `ControlState::Discrete::overflow`'s doc comment); while the true
         // value is one none of *this* row's own choices represent, no
-        // button/checkbox/dropdown entry here should show as selected.
-        let has_overflow = overflow.is_some();
+        // button/checkbox/dropdown entry here should show as selected —
+        // unless that value is numerically equal to one of them (the exact
+        // `0` a `0.` setter starts at), which then shows as selected while
+        // the variable keeps its own value; see
+        // `manipulate::discrete_lit_index`.
+        let lit_index = manipulate::discrete_lit_index(
+          values,
+          *current_index,
+          overflow.as_deref(),
+        );
+        let has_overflow = lit_index.is_none();
+        let current_index = &lit_index.unwrap_or(*current_index);
         let label_widget = match state.label_svg(name) {
           Some(icon) => manipulate_label_icon(icon, label_col_width),
           None => {
@@ -5321,7 +5373,7 @@ fn render_manipulate_widget<'a>(
         // A bare boolean domain, or any two choices under an explicit
         // `ControlType -> Checkbox`, renders as a checkbox; see
         // `discrete_checkbox_state`.
-        if let Some((checked, other_label)) = discrete_checkbox_state(
+        if let Some((mark, other_label)) = discrete_checkbox_state(
           values,
           value_labels,
           *current_index,
@@ -5329,7 +5381,10 @@ fn render_manipulate_widget<'a>(
           *popup || *force_setter_bar,
           has_overflow,
         ) {
-          let mut cb = checkbox(checked);
+          let mut cb = checkbox(mark != CheckboxMark::Unchecked);
+          if mark == CheckboxMark::Indeterminate {
+            cb = cb.icon(indeterminate_checkbox_icon());
+          }
           if enabled && let Some(target) = other_label {
             cb = cb.on_toggle(move |_| {
               Message::ManipulateDiscreteChanged(
@@ -5808,18 +5863,28 @@ fn render_manipulate_widget<'a>(
         derived: _,
         single: _,
         exact: _,
+        step,
       } => {
         // A list of draggable 2D points (e.g. polygon vertices): one X/Y
         // slider pair per point, plus add/remove buttons when the spec
-        // allows `LocatorAutoCreate`.
+        // allows `LocatorAutoCreate`. A pane grid (`step`) is the sliders'
+        // step too.
         let x_span = (*x_max - *x_min).abs();
         let y_span = (*y_max - *y_min).abs();
-        let x_step = if x_span > 0.0 { x_span / 100.0 } else { 1.0 };
-        let y_step = if y_span > 0.0 { y_span / 100.0 } else { 1.0 };
+        let (x_step, y_step) = step.unwrap_or((
+          if x_span > 0.0 { x_span / 100.0 } else { 1.0 },
+          if y_span > 0.0 { y_span / 100.0 } else { 1.0 },
+        ));
         let label_widget =
           manipulate_label_widget(&[], label, label_col_width, enabled);
         let mut points_col = Column::new().spacing(4);
-        for (point_idx, (x, y)) in points.iter().enumerate() {
+        // A pane dragging only part of the list offers just those points.
+        let shown = state.locator_shown.get(ctrl_idx).and_then(Option::as_ref);
+        for (point_idx, (x, y)) in points
+          .iter()
+          .enumerate()
+          .filter(|(i, _)| shown.is_none_or(|s| s.contains(i)))
+        {
           let mut x_slider = slider(*x_min..=*x_max, *x, move |v| {
             if enabled {
               Message::ManipulateLocatorChanged(
@@ -6241,6 +6306,7 @@ fn render_manipulate_widget<'a>(
     let picture: Element<'_, Message> = if state.click_regions.is_empty()
       && state.slider_regions.is_empty()
       && state.button_regions.is_empty()
+      && state.handle_regions.is_empty()
       && state.mouse_region.is_none()
     {
       picture
@@ -6724,13 +6790,27 @@ fn render_display_node<'a>(
         )
         .into()
     }
-    DisplayNode::Button { label, action } => {
+    DisplayNode::Button {
+      label,
+      action,
+      background,
+    } => {
       // A caption button (`Button["→", n++]`): pressing it runs the held
-      // action against the widget's live bindings and re-renders.
-      button(render_display_node(cell_idx, label))
+      // action against the widget's live bindings and re-renders. Its
+      // `Background -> color` paints the face (a palette of buttons that
+      // highlights the current choice).
+      let face = *background;
+      let b = button(render_display_node(cell_idx, label))
         .padding([2, 10])
-        .on_press(Message::ManipulateDisplayAction(cell_idx, action.clone()))
-        .into()
+        .on_press(Message::ManipulateDisplayAction(cell_idx, action.clone()));
+      match face {
+        Some(rgb) => b
+          .style(move |_theme: &iced::Theme, status| {
+            colored_button_style(rgb, status)
+          })
+          .into(),
+        None => b.into(),
+      }
     }
     DisplayNode::ActionMenu { label, items } => {
       // A menu button (`ActionMenu["rotate", {"piece 1" :> …, …}]`): always
@@ -11639,6 +11719,72 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
   /// Now fixed by routing the click through `ManipulateState::select_discrete`,
   /// which clears `overflow` — the same method the app's
   /// `Message::ManipulateDiscreteChanged` handler calls.
+  /// A setter row over machine reals (`Range[0, 1, .1]`) whose variable
+  /// starts at the exact `0` lights its `0.` button, as the stored Wolfram
+  /// snapshots of such a Demonstration show, while the variable keeps its
+  /// exact initial value. Regression: the exact `0` matched none of the
+  /// choices' source forms, so no button was lit at all.
+  #[test]
+  fn manipulate_setter_lights_choice_numerically_equal_to_exact_initial() {
+    let code = "Manipulate[t, \
+      Control@{{t, 0, \"level\"}, Range[0, 1, .1], Setter}]";
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state =
+      manipulate::ManipulateState::from_expr(&expr).expect("build widget");
+    let idx = state
+      .controls
+      .iter()
+      .position(|c| c.name() == "t")
+      .expect("t setter control");
+    match &state.controls[idx] {
+      manipulate::ControlState::Discrete {
+        values,
+        current_index,
+        overflow,
+        ..
+      } => {
+        assert_eq!(values[0], "0.");
+        // The variable is still the exact 0 ...
+        assert_eq!(overflow.as_deref(), Some("0"));
+        assert_eq!(state.text_output.as_deref(), Some("0"));
+        // ... yet the `0.` button shows as selected.
+        assert_eq!(
+          manipulate::discrete_lit_index(
+            values,
+            *current_index,
+            overflow.as_deref()
+          ),
+          Some(0)
+        );
+      }
+      other => panic!("expected a Discrete control, got {other:?}"),
+    }
+  }
+
+  /// `discrete_lit_index` matches an out-of-choice value to the choice it
+  /// is numerically equal to — integers, rationals, negatives and machine
+  /// reals alike — and never lights a choice for a symbolic or unequal
+  /// value.
+  #[test]
+  fn discrete_lit_index_matches_numerically_equal_choices() {
+    let values: Vec<String> = ["-1.", "-0.5", "0.", "0.75", "1.5", "Pi", "x"]
+      .iter()
+      .map(|s| (*s).to_string())
+      .collect();
+    let lit = |overflow: Option<&str>| {
+      manipulate::discrete_lit_index(&values, 3, overflow)
+    };
+    assert_eq!(lit(None), Some(3));
+    assert_eq!(lit(Some("-1")), Some(0));
+    assert_eq!(lit(Some("-1/2")), Some(1));
+    assert_eq!(lit(Some("0")), Some(2));
+    assert_eq!(lit(Some("3/4")), Some(3));
+    assert_eq!(lit(Some("3/2")), Some(4));
+    assert_eq!(lit(Some("2")), None);
+    assert_eq!(lit(Some("Pi")), None);
+    assert_eq!(lit(Some("y")), None);
+  }
+
   #[test]
   fn manipulate_discrete_click_clears_stale_overflow_from_initial_default() {
     let code = "Manipulate[\
@@ -12156,7 +12302,7 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
         .iter()
         .find_map(|t| match t {
           DisplayNode::Row(items) => items.iter().find_map(|i| match i {
-            DisplayNode::Button { label, action } => {
+            DisplayNode::Button { label, action, .. } => {
               Some((display_node_plain_text(label), action.clone()))
             }
             _ => None,
@@ -14049,6 +14195,66 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
     }
     state.reevaluate();
     assert!(!state.control_is_visible[w_idx]);
+  }
+
+  /// The same histogram bin explorer with its boundary control defined the
+  /// way the notebook does: a user-defined `strip[Dynamic[v_], {a_, b_}]`
+  /// drawing a `LocatorPane` of markers whose callback writes their x
+  /// positions into `v`. Wolfram hands the function the spec's `{min, max}`
+  /// range, so the boundaries become a draggable Locator row (with the
+  /// strip as its picture) that shows only in its own mode and drives the
+  /// body when a marker moves.
+  #[test]
+  fn ranged_custom_locator_strip_follows_its_mode() {
+    let expr = woxi::interpret_to_expr(
+      "Manipulate[{mode, cuts}, Grid[{{\
+       Control[{{mode, \"a\", \"mode\"}, {\"a\", \"b\"}}], \" \", \
+       Dynamic[If[mode === \"a\", Control[{{w, 1, \"w\"}, 0.1, 6}], \
+       Control[{{cuts, {2, 6}, \"cuts\"}, 0, 8, strip[##] &}]]]}}], \
+       Initialization :> (strip[Dynamic[v_], {a_, b_}] := \
+         DynamicModule[{q = {{a + 2, 0}, {b - 2, 0}}}, \
+           LocatorPane[Dynamic[q, Function[{val, u}, \
+             v = First /@ val; u = {#, 0} & /@ v, HoldAll]], \
+             Graphics[{}, PlotRange -> {{a, b}, {-1, 1}}], \
+             {{a, 0}, {b, 0}}, LocatorAutoCreate -> {2, 5}]])]",
+    )
+    .unwrap();
+    let mut state = manipulate::ManipulateState::from_expr(&expr).unwrap();
+    assert!(state.error.is_none(), "{:?}", state.error);
+    let cuts = state
+      .controls
+      .iter()
+      .position(|c| c.name() == "cuts")
+      .expect("the strip is a control row");
+    assert!(matches!(
+      state.controls[cuts],
+      manipulate::ControlState::Locator { .. }
+    ));
+    assert_eq!(state.control_pictures.len(), 1, "the strip is its picture");
+    let picture = state.control_pictures[0];
+    // Mode "a" shows the width slider, not the strip.
+    assert!(!state.control_is_visible[cuts]);
+    assert!(state.control_picture_is_hidden(picture));
+
+    if let manipulate::ControlState::Discrete { current_index, .. } =
+      &mut state.controls[0]
+    {
+      *current_index = 1;
+    }
+    state.reevaluate();
+    assert!(state.control_is_visible[cuts]);
+    assert!(!state.control_picture_is_hidden(picture));
+
+    // Dragging a marker moves the boundary the body reads.
+    if let manipulate::ControlState::Locator { points, .. } =
+      &mut state.controls[cuts]
+    {
+      points[0].0 = 3.5;
+    }
+    state.reevaluate();
+    assert!(state.error.is_none(), "{:?}", state.error);
+    let rendered = state.check_render().unwrap();
+    assert_eq!(rendered.result, "{b, {3.5, 6.}}");
   }
 
   /// A `Dynamic[ButtonBar[Which[n == 1, {…}, n == 2, {…}]]]` in a control
@@ -17816,10 +18022,12 @@ Cell[BoxData[
 
     // Turning the checkbox on adds the green plane, clipped to the box.
     let open = render("True");
+    // Faces of one color may be batched into a single `<path>`, so count
+    // both element kinds.
     let greens = |svg: &str| {
       svg
-        .split("<polygon")
-        .skip(1)
+        .split('<')
+        .filter(|t| t.starts_with("polygon") || t.starts_with("path"))
         .filter(|t| {
           t.split_once("fill=\"rgb(")
             .and_then(|(_, r)| r.split_once(')'))
@@ -19728,7 +19936,9 @@ p \\[LessEqual] \\!\\(\\*SubscriptBox[\\(p\\), \\(0\\)]\\)\"}]}, \
     );
 
     // Both controls come out of the `Row[…]` they are wrapped in: the
-    // grid-lines checkbox and the random-seed slider.
+    // grid-lines checkbox and the random-seed slider. The vertices, a
+    // `DynamicModule` local dragged through the `LocatorPane`, become a
+    // Locator snapping to the pane's integer grid.
     match &state.controls[..] {
       [
         manipulate::ControlState::Discrete { label, values, .. },
@@ -19739,13 +19949,21 @@ p \\[LessEqual] \\!\\(\\*SubscriptBox[\\(p\\), \\(0\\)]\\)\"}]}, \
           current,
           ..
         },
+        manipulate::ControlState::Locator {
+          name, points, step, ..
+        },
       ] => {
         assert_eq!(label, "show grid lines");
         assert_eq!(values, &["False".to_string(), "True".to_string()]);
         assert_eq!(seed_label, "random seed");
         assert_eq!((*current, *min, *max), (1.0, 1.0, 100000.0));
+        assert_eq!(name, "nn");
+        assert_eq!(points.len(), 3);
+        assert_eq!(*step, Some((1.0, 1.0)));
       }
-      other => panic!("expected a checkbox and a slider, got {other:?}"),
+      other => {
+        panic!("expected a checkbox, a slider and a Locator, got {other:?}")
+      }
     }
 
     // Turning the grid lines on and reseeding both re-render.
@@ -20781,7 +20999,7 @@ p \\[LessEqual] \\!\\(\\*SubscriptBox[\\(p\\), \\(0\\)]\\)\"}]}, \
     }
     fn walk(node: &DisplayNode, out: &mut Vec<(String, String)>) {
       match node {
-        DisplayNode::Button { label, action } => {
+        DisplayNode::Button { label, action, .. } => {
           out.push((action.clone(), label_of(label)))
         }
         DisplayNode::Panel(child)
@@ -27012,9 +27230,15 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k$$ = 1, $CellContext`kind$$ = \"li
       other => panic!("unexpected controls: {other:?}"),
     };
     // Starts unchecked on the first choice; a toggle sends the second.
-    assert_eq!(state_of(&state), (false, Some("0".to_string())));
+    assert_eq!(
+      state_of(&state),
+      (CheckboxMark::Unchecked, Some("0".to_string()))
+    );
     assert!(state.select_discrete(0, "0"));
-    assert_eq!(state_of(&state), (true, Some("1".to_string())));
+    assert_eq!(
+      state_of(&state),
+      (CheckboxMark::Checked, Some("1".to_string()))
+    );
 
     // The reversed `{0, 1}` order checks on `1`.
     let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
@@ -27027,7 +27251,7 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k$$ = 1, $CellContext`kind$$ = \"li
         false,
         false
       ),
-      Some((true, Some("0".to_string())))
+      Some((CheckboxMark::Checked, Some("0".to_string())))
     );
     // Without the explicit type a numeric pair is no checkbox.
     assert_eq!(
@@ -27091,8 +27315,8 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k$$ = 1, $CellContext`kind$$ = \"li
     assert_eq!(
       states(&state),
       vec![
-        (true, Some("False".to_string())),
-        (false, Some("All".to_string()))
+        (CheckboxMark::Checked, Some("False".to_string())),
+        (CheckboxMark::Unchecked, Some("All".to_string()))
       ]
     );
     assert!(state.select_discrete(0, "False"));
@@ -27100,8 +27324,8 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k$$ = 1, $CellContext`kind$$ = \"li
     assert_eq!(
       states(&state),
       vec![
-        (false, Some("True".to_string())),
-        (true, Some("None".to_string()))
+        (CheckboxMark::Unchecked, Some("True".to_string())),
+        (CheckboxMark::Checked, Some("None".to_string()))
       ]
     );
 
@@ -27116,7 +27340,7 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k$$ = 1, $CellContext`kind$$ = \"li
         false,
         false
       ),
-      Some((true, Some("False".to_string())))
+      Some((CheckboxMark::Checked, Some("False".to_string())))
     );
   }
 
@@ -27188,6 +27412,77 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k$$ = 1, $CellContext`kind$$ = \"li
     }
   }
 
+  /// A two-state control whose bound value is neither choice draws an
+  /// indeterminate (dashed) checkbox, as the FrontEnd draws `Checkbox[x,
+  /// {v1, v2}]` for any other `x`: a Demonstration whose saved widget state
+  /// binds its `{True, False}` variable to a matrix shows that dashed box in
+  /// its stored snapshots. Clicking it binds the checked choice, after which
+  /// the box is an ordinary two-state checkbox again. Regression: the box
+  /// was drawn plainly unchecked, as if the variable were `False`.
+  #[test]
+  fn checkbox_bound_to_neither_choice_is_indeterminate() {
+    let expr = woxi::interpret_to_expr(
+      "Manipulate[{flag, pick}, {{flag, False, \"flag\"}, {True, False}}, \
+       {{pick, 1, \"pick\"}, {1, 2}, ControlType -> Checkbox}]",
+    )
+    .unwrap();
+    let mut state = manipulate::ManipulateState::from_expr(&expr).unwrap();
+    let marks = |state: &manipulate::ManipulateState| {
+      state
+        .controls
+        .iter()
+        .map(|control| match control {
+          manipulate::ControlState::Discrete {
+            values,
+            value_labels,
+            current_index,
+            checkbox,
+            popup,
+            setter_bar,
+            overflow,
+            ..
+          } => discrete_checkbox_state(
+            values,
+            value_labels,
+            *current_index,
+            *checkbox,
+            *popup || *setter_bar,
+            overflow.is_some(),
+          )
+          .expect("draws as a checkbox"),
+          other => panic!("unexpected control: {other:?}"),
+        })
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(
+      marks(&state),
+      vec![
+        (CheckboxMark::Unchecked, Some("True".to_string())),
+        (CheckboxMark::Unchecked, Some("2".to_string())),
+      ]
+    );
+    state.apply_saved_variables(&[
+      ("flag".to_string(), "{{-1, 0}, {0, -1}}".to_string()),
+      ("pick".to_string(), "x".to_string()),
+    ]);
+    assert_eq!(
+      marks(&state),
+      vec![
+        (CheckboxMark::Indeterminate, Some("True".to_string())),
+        (CheckboxMark::Indeterminate, Some("2".to_string())),
+      ]
+    );
+    assert!(state.select_discrete(0, "True"));
+    assert!(state.select_discrete(1, "2"));
+    assert_eq!(
+      marks(&state),
+      vec![
+        (CheckboxMark::Checked, Some("False".to_string())),
+        (CheckboxMark::Checked, Some("1".to_string())),
+      ]
+    );
+  }
+
   /// A bare `{0, 1}` domain is the off/on pair `Checkbox[x, {0, 1}]` takes,
   /// and the FrontEnd draws it as a checkbox checked on `1` — the stored
   /// snapshots of the Demonstrations that switch a cellular automaton's
@@ -27228,9 +27523,15 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`k$$ = 1, $CellContext`kind$$ = \"li
       )
     };
     // `init = 1` is the checked state, and clearing the box binds `0`.
-    assert_eq!(kind(&state, 0), Some((true, Some("0".to_string()))));
+    assert_eq!(
+      kind(&state, 0),
+      Some((CheckboxMark::Checked, Some("0".to_string())))
+    );
     assert!(state.select_discrete(0, "0"));
-    assert_eq!(kind(&state, 0), Some((false, Some("1".to_string()))));
+    assert_eq!(
+      kind(&state, 0),
+      Some((CheckboxMark::Unchecked, Some("1".to_string())))
+    );
 
     // The neighboring controls keep their buttons: five numeric choices are
     // a setter bar, a labeled `{0, 1}` pair must show its own labels, and
@@ -40291,5 +40592,30 @@ mod locator_drag_stage_tests {
     assert_eq!(variable(&state, "drops"), "{6, 3}");
     // Releasing with no drag in progress does nothing.
     assert!(!state.slider2d_release());
+  }
+}
+
+#[cfg(test)]
+mod rotated_text_body_tests {
+  use super::*;
+
+  /// A Manipulate body that falls back to a rotated warning message
+  /// (`Rotate[Style["…", Bold, 20], Pi/4]`) when its parameters leave the
+  /// valid range must draw that message turned by 45°, as the FrontEnd
+  /// does, rather than print the source `Rotate[…, Pi/4]`.
+  #[test]
+  fn manipulate_body_rotated_text_is_drawn() {
+    let expr = woxi::interpret_to_expr(
+      r#"Manipulate[If[n > 3, Rotate[Style["too many", Bold, 20], Pi/4],
+        Graphics[Table[Disk[{i, 0}, 0.4], {i, n}]]], {{n, 5}, 1, 6, 1}]"#,
+    )
+    .expect("parse Manipulate expr");
+    let state =
+      manipulate::ManipulateState::from_expr(&expr).expect("build widget");
+    assert_eq!(state.error, None);
+    let result = state.check_render().unwrap();
+    let svg = result.graphics.expect("rotated text should be drawn");
+    assert!(svg.contains("rotate(-45.000"), "got:\n{svg}");
+    assert!(svg.contains(">too many</text>"), "got:\n{svg}");
   }
 }

@@ -869,6 +869,26 @@ mod graph_plot_labeled_edges {
     assert!((small - 0.1).abs() < 0.02, "0.1: {small}");
     assert!((large - 0.3).abs() < 0.05, "0.3: {large}");
   }
+
+  /// The number of edge curves drawn for a graph with two self-loops and
+  /// two ordinary edges, under a `SelfLoopStyle` setting.
+  fn drawn_edges(self_loop_style: &str) -> String {
+    interpret(&format!(
+      "Length[Cases[GraphPlot[{{a -> a, a -> b, b -> b, b -> c}}, \
+       VertexLabeling -> True{self_loop_style}], \
+       _Line | _BezierCurve | _Arrow, Infinity]]"
+    ))
+    .unwrap()
+  }
+
+  /// Regression: `SelfLoopStyle -> None` was ignored, so every self-loop
+  /// was still drawn as a circle next to its vertex.
+  #[test]
+  fn self_loop_style_none_hides_self_loops() {
+    assert_eq!(drawn_edges(""), "4");
+    assert_eq!(drawn_edges(", SelfLoopStyle -> Automatic"), "4");
+    assert_eq!(drawn_edges(", SelfLoopStyle -> None"), "2");
+  }
 }
 
 /// Regression: the automatic layout drew every tree in layers, so a large
@@ -2182,6 +2202,42 @@ mod graph_rendering {
       3,
       "expected vertex 1's nested graph (2 vertices) plus vertex 2's default disk: {result}"
     );
+  }
+
+  #[test]
+  fn graph_vertex_shape_insets_image() {
+    // A raster `Image` as a vertex's `VertexShape` is drawn in place of the
+    // default disk; vertices without a shape keep their disk.
+    let result = interpret(
+      "ExportString[Graph[{1 -> 2, 2 -> 3}, VertexShape -> {1 -> Image[{{0, 1}, {1, 0}}], 3 -> Image[{{1, 0, 1}}]}], \"SVG\"]"
+    ).unwrap();
+    assert_eq!(
+      result.matches("<image").count(),
+      2,
+      "expected one picture each for vertices 1 and 3: {result}"
+    );
+    assert_eq!(
+      result.matches("<ellipse").count(),
+      1,
+      "expected only vertex 2's default disk: {result}"
+    );
+  }
+
+  #[test]
+  fn graph_vertex_shape_keeps_vertex_labels() {
+    // A picture replaces only the vertex's marker: its label is still set
+    // next to it.
+    for shape in ["Image[{{0, 1}, {1, 0}}]", "Graphics[Disk[]]"] {
+      let result = interpret(&format!(
+        "ExportString[Graph[{{\"a\" -> \"b\"}}, VertexShape -> {shape}, \
+         VertexLabels -> \"Name\"], \"SVG\"]"
+      ))
+      .unwrap();
+      assert!(
+        result.contains(">a</text>") && result.contains(">b</text>"),
+        "expected both vertex labels with VertexShape -> {shape}: {result}"
+      );
+    }
   }
 
   #[test]
@@ -8853,23 +8909,38 @@ mod topological_sort {
     let result =
       interpret("TopologicalSort[Graph[{1 -> 2, 1 -> 3, 2 -> 4, 3 -> 4}]]")
         .unwrap();
-    assert_eq!(result, "{1, 2, 3, 4}");
+    assert_eq!(result, "{1, 3, 2, 4}");
   }
 
   #[test]
-  fn independent_vertices_break_ties_lexicographically() {
-    // 1 and 2 both have no incoming edges; Woxi always picks the lower
-    // index first (Kahn's algorithm), giving the lexicographically
-    // smallest valid order.
-    let result = interpret("TopologicalSort[Graph[{1 -> 3, 2 -> 3}]]").unwrap();
-    assert_eq!(result, "{1, 2, 3}");
+  fn independent_chains_in_depth_first_order() {
+    let result = interpret("TopologicalSort[Graph[{1 -> 2, 3 -> 4}]]").unwrap();
+    assert_eq!(result, "{3, 4, 1, 2}");
+  }
+
+  #[test]
+  fn sole_successor_follows_directly() {
+    // A vertex whose only successor has no other predecessor is directly
+    // followed by it, as in every order wolframscript gives.
+    let result = interpret(
+      "TopologicalSort[Graph[{a, b, c, x, y, z}, \
+       {a -> x, b -> y, c -> z, x -> b, y -> c}]]",
+    )
+    .unwrap();
+    assert_eq!(result, "{a, x, b, y, c, z}");
+    let result = interpret(
+      "Partition[TopologicalSort[Graph[{n1, n2, n3, v1, v2, v3}, \
+       {n1 -> v1, n2 -> v2, n3 -> v3, v1 -> n3, v2 -> n3}]], 2]",
+    )
+    .unwrap();
+    assert_eq!(result, "{{n2, v2}, {n1, v1}, {n3, v3}}");
   }
 
   #[test]
   fn isolated_vertex_included() {
     let result =
       interpret("TopologicalSort[Graph[{1, 2, 3}, {1 -> 3}]]").unwrap();
-    assert_eq!(result, "{1, 2, 3}");
+    assert_eq!(result, "{2, 1, 3}");
   }
 
   #[test]
@@ -9354,6 +9425,41 @@ mod graph_data {
       )
       .unwrap(),
       "{18, {3, 3, 5, 3, 4, 5, 4, 4, 5}, {1, 0}}"
+    );
+  }
+
+  // Heptahedral graphs (the polyhedral graphs on 7 vertices) keep the
+  // Knowledgebase's vertex numbering, so per-pair quantities such as the
+  // effective resistance (read off the Laplacian's pseudoinverse) come out
+  // exactly as wolframscript's.
+  #[test]
+  fn heptahedral_graphs() {
+    assert_eq!(
+      interpret(
+        "{GraphData[{\"Heptahedral\", 6}, \"Name\"], \
+          GraphData[{\"Heptahedral\", 6}, \"EdgeCount\"], \
+          VertexDegree[GraphData[{\"Heptahedral\", 6}]], \
+          GraphData[{\"Heptahedral\", 26}, \"Name\"], \
+          GraphData[{\"Heptahedral\", 26}, \"EdgeList\"], \
+          GraphData[{\"Heptahedral\", 26}, \"StandardName\"]}"
+      )
+      .unwrap(),
+      "{heptahedral graph 6, 14, {3, 3, 3, 4, 4, 5, 6}, \
+       heptahedral graph 26, {1 \u{f3d4} 3, 1 \u{f3d4} 5, 1 \u{f3d4} 6, \
+       1 \u{f3d4} 7, 2 \u{f3d4} 4, 2 \u{f3d4} 5, 2 \u{f3d4} 6, \
+       2 \u{f3d4} 7, 3 \u{f3d4} 5, 3 \u{f3d4} 7, 4 \u{f3d4} 6, \
+       4 \u{f3d4} 7, 5 \u{f3d4} 7}, {Heptahedral, 26}}"
+    );
+    assert_eq!(
+      interpret(
+        "Table[With[{m = Normal[GraphData[{\"Heptahedral\", k}, \
+           \"AdjacencyMatrix\"]]}, \
+           With[{p = PseudoInverse[DiagonalMatrix[Total[m]] - m]}, \
+             {p[[1, 1]] + p[[2, 2]] - 2 p[[1, 2]], \
+              p[[6, 6]] + p[[7, 7]] - 2 p[[6, 7]]}]], {k, {6, 26}}]"
+      )
+      .unwrap(),
+      "{{133/187, 27/85}, {335/608, 11/19}}"
     );
   }
 
@@ -12612,4 +12718,201 @@ fn self_loops_stay_small_in_large_graphs() {
   let step = (edges[1][0].0 - edges[0][0].0).abs();
   assert!(step > 0.0, "{svg}");
   assert!(span(|p| p.0).max(span(|p| p.1)) < 0.5 * step, "{svg}");
+}
+
+/// Regression: every component of at most 8 vertices and edges was put
+/// on a circle in the order its vertices were found, so a small tree
+/// (the component of 0 in `GraphPlot[Table[i -> Mod[2 i, 40], …]]`) and
+/// a cycle met out of order (4 -> 12 -> 16 -> 8 in the mod-20 map
+/// n -> 3 n) came out with crossed edges. Like Wolfram, only a single
+/// cycle is a regular polygon, in cycle order; other small components get
+/// a spring embedding.
+mod small_component_layout {
+  use super::*;
+
+  #[test]
+  fn small_tree_component_has_no_crossed_edges() {
+    assert_eq!(
+      interpret(
+        "edges = Table[i -> Mod[2 i, 40], {i, 0, 39}]; \
+         pts = GraphPlot[edges][[1, 1]]; \
+         idx = First /@ PositionIndex[DeleteDuplicates[Flatten[List @@@ edges]]]; \
+         seg = {pts[[idx[#1]]], pts[[idx[#2]]]} & @@@ \
+           Select[List @@@ edges, Divisible[#[[1]], 5] && #[[1]] != #[[2]] &]; \
+         o[p_, q_, r_] := Sign[(q - p)[[1]] (r - p)[[2]] - (q - p)[[2]] (r - p)[[1]]]; \
+         cross[{p_, q_}, {r_, s_}] := \
+           o[p, q, r] o[p, q, s] < 0 && o[r, s, p] o[r, s, q] < 0; \
+         Count[Subsets[seg, {2}], {a_, b_} /; cross[a, b]]"
+      )
+      .unwrap(),
+      "0"
+    );
+  }
+
+  #[test]
+  fn cycle_component_is_a_regular_polygon_in_cycle_order() {
+    assert_eq!(
+      interpret(
+        "edges = Table[i -> Mod[3 i, 20], {i, 0, 19}]; \
+         pts = GraphPlot[edges][[1, 1]]; \
+         idx = First /@ PositionIndex[DeleteDuplicates[Flatten[List @@@ edges]]]; \
+         Length[Union[Round[EuclideanDistance[pts[[idx[#1]]], pts[[idx[#2]]]] & @@@ \
+           {{4, 12}, {12, 16}, {16, 8}, {8, 4}}, 0.001]]]"
+      )
+      .unwrap(),
+      "1"
+    );
+  }
+}
+
+mod find_independent_edge_set {
+  use super::*;
+
+  #[test]
+  fn path_takes_alternate_edges() {
+    assert_eq!(
+      interpret("FindIndependentEdgeSet[Graph[{1 <-> 2, 2 <-> 3, 3 <-> 4}]]")
+        .unwrap(),
+      "{1 \u{f3d4} 2, 3 \u{f3d4} 4}"
+    );
+  }
+
+  #[test]
+  fn greedy_choice_is_improved_by_augmenting_paths() {
+    // Taking 2 <-> 3 first blocks both other edges; the maximum matching
+    // uses the two outer edges instead, listed in edge-list order.
+    assert_eq!(
+      interpret("FindIndependentEdgeSet[Graph[{2 <-> 3, 1 <-> 2, 3 <-> 4}]]")
+        .unwrap(),
+      "{1 \u{f3d4} 2, 3 \u{f3d4} 4}"
+    );
+  }
+
+  #[test]
+  fn odd_cycles_need_blossoms() {
+    // A triangle with a pendant edge at each corner, listed so that the
+    // greedy start matches the triangle edge 1 <-> 2 first.
+    assert_eq!(
+      interpret(
+        "Length[FindIndependentEdgeSet[Graph[{1 <-> 2, 2 <-> 3, 3 <-> 1, \
+         1 <-> 4, 2 <-> 5, 3 <-> 6}]]]"
+      )
+      .unwrap(),
+      "3"
+    );
+    assert_eq!(
+      interpret("Length[FindIndependentEdgeSet[PetersenGraph[]]]").unwrap(),
+      "5"
+    );
+    assert_eq!(
+      interpret("Length[FindIndependentEdgeSet[CompleteGraph[7]]]").unwrap(),
+      "3"
+    );
+  }
+
+  #[test]
+  fn directed_edges_keep_their_orientation() {
+    assert_eq!(
+      interpret("FindIndependentEdgeSet[{1 -> 2, 3 -> 2, 3 -> 4}]").unwrap(),
+      "{1 \u{f3d5} 2, 3 \u{f3d5} 4}"
+    );
+  }
+
+  #[test]
+  fn result_is_a_matching() {
+    assert_eq!(
+      interpret(
+        "With[{m = FindIndependentEdgeSet[GridGraph[{3, 5}]]}, \
+         {Length[m], DuplicateFreeQ[Flatten[List @@@ m]]}]"
+      )
+      .unwrap(),
+      "{7, True}"
+    );
+  }
+
+  #[test]
+  fn self_loops_and_edgeless_graphs() {
+    assert_eq!(
+      interpret("FindIndependentEdgeSet[Graph[{1 <-> 1, 1 <-> 2}]]").unwrap(),
+      "{1 \u{f3d4} 2}"
+    );
+    assert_eq!(
+      interpret("FindIndependentEdgeSet[Graph[{1, 2}, {}]]").unwrap(),
+      "{}"
+    );
+    assert_eq!(
+      interpret("FindIndependentEdgeSet[x]").unwrap(),
+      "FindIndependentEdgeSet[x]"
+    );
+  }
+}
+
+mod acyclic_graph_q {
+  use super::*;
+
+  #[test]
+  fn directed_graphs() {
+    assert_eq!(
+      interpret("AcyclicGraphQ[Graph[{1 -> 2, 2 -> 3, 1 -> 3}]]").unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret("AcyclicGraphQ[Graph[{1 -> 2, 2 -> 3, 3 -> 1}]]").unwrap(),
+      "False"
+    );
+    // Many edges but no directed cycle
+    assert_eq!(
+      interpret(
+        "AcyclicGraphQ[Graph[Flatten[Table[i -> j, {i, 5}, {j, i + 1, 5}]]]]"
+      )
+      .unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret("AcyclicGraphQ[Graph[{1 -> 1}]]").unwrap(),
+      "False"
+    );
+  }
+
+  #[test]
+  fn undirected_graphs() {
+    assert_eq!(
+      interpret("AcyclicGraphQ[PathGraph[Range[5]]]").unwrap(),
+      "True"
+    );
+    assert_eq!(interpret("AcyclicGraphQ[CycleGraph[4]]").unwrap(), "False");
+    // Fewer edges than vertices, but still a triangle
+    assert_eq!(
+      interpret("AcyclicGraphQ[Graph[Range[6], {1 <-> 2, 2 <-> 3, 3 <-> 1}]]")
+        .unwrap(),
+      "False"
+    );
+  }
+
+  #[test]
+  fn non_graphs_are_not_acyclic() {
+    assert_eq!(interpret("AcyclicGraphQ[x]").unwrap(), "False");
+  }
+}
+
+mod graph_vertices_from_edges {
+  use super::*;
+
+  #[test]
+  fn edge_endpoints_missing_from_the_vertex_list_are_added() {
+    assert_eq!(
+      interpret("VertexList[Graph[{1, 2}, {1 -> 2, 3 -> 1, 4 -> 3}]]").unwrap(),
+      "{1, 2, 3, 4}"
+    );
+    // Annotated vertices are the vertices they wrap
+    assert_eq!(
+      interpret("VertexList[Graph[{Tooltip[1, a], Style[2, Red]}, {1 -> 3}]]")
+        .unwrap(),
+      "{1, 2, 3}"
+    );
+    assert_eq!(
+      interpret("AcyclicGraphQ[Graph[{1, 2}, {1 -> 2, 3 -> 1}]]").unwrap(),
+      "True"
+    );
+  }
 }

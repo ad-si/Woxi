@@ -4199,6 +4199,35 @@ mod beep {
   }
 }
 
+mod speak {
+  use super::*;
+
+  #[test]
+  fn returns_null_for_any_expression() {
+    assert_eq!(interpret("Speak[\"hello\"] === Null").unwrap(), "True");
+    assert_eq!(interpret("Speak[7] === Null").unwrap(), "True");
+    assert_eq!(interpret("Speak[x^2 + 1] === Null").unwrap(), "True");
+  }
+
+  #[test]
+  fn accepts_options() {
+    assert_eq!(
+      interpret("Speak[\"hi\", SpeechSynthesisOptions -> {}] === Null")
+        .unwrap(),
+      "True"
+    );
+  }
+
+  #[test]
+  fn runs_inside_compound_expressions() {
+    assert_eq!(interpret("n = 3; Speak[n]; n + 1").unwrap(), "4");
+    assert_eq!(
+      interpret("Column[{a, Speak[2], b}] === Column[{a, Null, b}]").unwrap(),
+      "True"
+    );
+  }
+}
+
 mod sound_volume {
   use super::*;
 

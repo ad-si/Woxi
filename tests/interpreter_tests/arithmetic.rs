@@ -3528,9 +3528,11 @@ mod infinity_arithmetic {
 
   #[test]
   fn machine_overflow_in_products_sums_and_powers() {
+    // `/` binds tighter than `*`: this is `1.*^200 (1.*^200/1.*^400)`,
+    // whose quotient underflows to 0. in wolframscript as well.
     assert_eq!(
       interpret("1.*^200 * 1.*^200 / (1.*^300 * 1.*^100) // N").unwrap(),
-      "1."
+      "0."
     );
     assert_eq!(
       interpret("(10.^400 + 10.^400) / 10.^399 // N").unwrap(),
@@ -3771,6 +3773,51 @@ mod infinity_comparisons {
     );
     // ... while a real direction is an ordinary -Infinity.
     assert_eq!(interpret("1 < DirectedInfinity[-1]").unwrap(), "False");
+  }
+
+  // A false numeric pair decides a chain before a complex infinity is
+  // reported (found by the differential fuzzer: `55 < -70.7 <
+  // ComplexInfinity` stayed unevaluated with a nord message).
+  #[test]
+  fn false_pair_decides_chain_with_complex_infinity() {
+    for input in [
+      "55 < -70.7 < ComplexInfinity",
+      "Less[ComplexInfinity, 2, 1]",
+      "LessEqual[2, 1, ComplexInfinity]",
+    ] {
+      let result = woxi::interpret_with_stdout(input).unwrap();
+      assert_eq!(result.result, "False", "{input}");
+      assert!(result.warnings.is_empty(), "{input}: {:?}", result.warnings);
+    }
+    let result =
+      woxi::interpret_with_stdout("1 < 2 < ComplexInfinity").unwrap();
+    assert_eq!(result.result, "2 < ComplexInfinity");
+  }
+}
+
+mod chained_order_comparisons {
+  use super::*;
+
+  // Holding numeric pairs drop out of a chain; a numeric run keeps only
+  // the ends next to a symbolic operand.
+  #[test]
+  fn numeric_runs_shrink_to_bounding_ends() {
+    for (input, expected) in [
+      ("Less[1, 2, a]", "2 < a"),
+      ("Less[1, 2, 3, a]", "3 < a"),
+      ("Less[a, 1, 2, 3]", "a < 1"),
+      ("Less[a, 1, 2, b]", "a < 1 < 2 < b"),
+      ("Less[a, 1, 2, 3, b]", "a < 1 < 3 < b"),
+      ("Less[a, b, 1, 2]", "a < b < 1"),
+      ("Less[1, 2, a, b, 3, 4]", "2 < a < b < 3"),
+      ("LessEqual[a, 1, 1, b]", "a <= 1 <= 1 <= b"),
+      ("Less[a, 1, Pi, b]", "a < 1 < Pi < b"),
+      ("Less[1.5, 2, a]", "2 < a"),
+      ("Greater[3, 2, a, 1]", "2 > a > 1"),
+      ("Less[1, 2, a, 0]", "False"),
+    ] {
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
   }
 
   // Ordering a non-real number against another number gives ::nord naming
@@ -6205,6 +6252,23 @@ mod expand_threading {
     assert!((val - 1.3169578969248166).abs() < 1e-12);
   }
 
+  /// Regression: the real ArcCoth outside [-1, 1] and ArcCosh inside it
+  /// came from the platform libm's `atanh` and `acos`, which put the last
+  /// digit off wolframscript's on Linux.
+  #[test]
+  fn arccoth_and_arccosh_last_digit_is_platform_independent() {
+    assert_eq!(interpret("ArcCoth[2.]").unwrap(), "0.5493061443340549");
+    assert_eq!(interpret("ArcCoth[-2.]").unwrap(), "-0.5493061443340549");
+    assert_eq!(
+      interpret("ArcCosh[0.5]").unwrap(),
+      "0. + 1.0471975511965976*I"
+    );
+    assert_eq!(
+      interpret("ArcSech[2.]").unwrap(),
+      "0. + 1.0471975511965976*I"
+    );
+  }
+
   #[test]
   fn arccoth_half() {
     // Round to avoid a last-ULP libm divergence between platforms in the real
@@ -6212,6 +6276,32 @@ mod expand_threading {
     assert_eq!(
       interpret("Round[ArcCoth[0.5], 0.0001]").unwrap(),
       "0.5493 - 1.5708*I"
+    );
+  }
+
+  #[test]
+  fn arccoth_machine_real_outside_unit_interval_is_correctly_rounded() {
+    // ArcCoth[x] = ArcTanh[1/x] is correctly rounded on every platform (a
+    // platform libm's atanh gave ...548 on Linux), matching both ArcTanh
+    // and the complex argument on the real axis.
+    assert_eq!(
+      interpret("{ArcCoth[2.], ArcTanh[0.5], ArcCoth[-2.]}").unwrap(),
+      "{0.5493061443340549, 0.5493061443340549, -0.5493061443340549}"
+    );
+  }
+
+  #[test]
+  fn arcsech_machine_complex_on_the_real_axis_is_i_arccos_of_reciprocal() {
+    // ArcSech[z] = I ArcCos[1/z] for a machine complex on the real axis
+    // with |z| >= 1, correctly rounded on every platform.
+    assert_eq!(
+      interpret(
+        "{ArcSech[Complex[2., 0.]], ArcSech[Complex[-2., 0.]], \
+         ArcSech[Complex[1., 0.]], ArcSech[Complex[-1., 0.]]}"
+      )
+      .unwrap(),
+      "{0. + 1.0471975511965976*I, 0. + 2.0943951023931957*I, \
+       0. + 0.*I, 0. + 3.141592653589793*I}"
     );
   }
 
@@ -8913,6 +9003,21 @@ mod cases {
     assert_case(
       r#"ToBoxes[TraditionalForm[HoldForm[x Subscript[k, 1]]]]"#,
       r#"TagBox[FormBox[TagBox[RowBox[{x,  , SubscriptBox[k, 1]}], HoldForm], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+  }
+
+  /// A subscripted variable `Subscript[x, n]` has degree 1 like a bare
+  /// symbol, so the terms of a sum in it go by descending power:
+  /// `x_n^2` ahead of `x_n` (as Wolfram sets a recurrence's right-hand side).
+  #[test]
+  fn traditional_form_sum_orders_subscripted_powers_by_degree() {
+    assert_case(
+      r#"ToBoxes[TraditionalForm[1 + Subscript[x, n] + Subscript[x, n]^2 + Subscript[x, n]^3]]"#,
+      r#"TagBox[FormBox[RowBox[{SubsuperscriptBox[x, n, 3], +, SubsuperscriptBox[x, n, 2], +, SubscriptBox[x, n], +, 1}], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+    assert_case(
+      r#"ToBoxes[TraditionalForm[-0.35 - 0.48 Subscript[x, n] + 0.28 Subscript[y, n] + 1. Subscript[x, n]^2 - 0.04 Subscript[y, n]^2 + 0.63 Subscript[x, n] Subscript[y, n]]]"#,
+      r#"TagBox[FormBox[RowBox[{RowBox[{0.63`,  , SubscriptBox[x, n],  , SubscriptBox[y, n]}], +, RowBox[{1.`,  , SubsuperscriptBox[x, n, 2]}], -, RowBox[{0.48`,  , SubscriptBox[x, n]}], -, RowBox[{0.04`,  , SubsuperscriptBox[y, n, 2]}], +, RowBox[{0.28`,  , SubscriptBox[y, n]}], -, 0.35`}], TraditionalForm], TraditionalForm, Editable -> True]"#,
     );
   }
 
@@ -14401,6 +14506,50 @@ mod bigfloat_exp_log {
     );
   }
 
+  // An arbitrary-precision argument below the machine range (1.*^-330)
+  // read as `0.` as an f64 and was treated as zero, leaving Log unevaluated.
+  #[test]
+  fn log_of_bigfloat_below_the_machine_range() {
+    assert_eq!(interpret("Floor[Log[N[10^-330/3, 20]]]").unwrap(), "-761");
+    assert_eq!(
+      interpret("Floor[Abs[Log[10, N[10^-1433/7, 40]]]]").unwrap(),
+      "1433"
+    );
+    assert_eq!(
+      interpret("Round[Log[2, N[10^-500, 30]], 10^-6]").unwrap(),
+      "-1660964047/1000000"
+    );
+    assert_eq!(
+      interpret("Round[Re[Log[N[-10^-400, 20]]], 10^-6]").unwrap(),
+      "-921034037/1000000"
+    );
+    // Precision rises to 20 + log10(|ln x|).
+    assert_eq!(
+      interpret("Round[Precision[Log[N[10^-330/3, 20]]], 10^-6]").unwrap(),
+      "22881357/1000000"
+    );
+  }
+
+  // `Log[1.`p]` is the zero `0``p`; a value that merely rounds to 1. as an
+  // f64 must still get its own (tiny) logarithm.
+  #[test]
+  fn log_of_bigfloat_one() {
+    assert_eq!(interpret("Log[N[1, 20]]").unwrap(), "0``20.");
+    assert_eq!(interpret("Re[Log[N[-1, 20]]]").unwrap(), "0");
+    assert_eq!(
+      interpret("Round[Log[1.0000000000000000001`30] 10^19, 10^-6]").unwrap(),
+      "1"
+    );
+    assert_eq!(
+      interpret("Round[Precision[Log[1.0000000000000000001`30]]]").unwrap(),
+      "11"
+    );
+    assert_eq!(
+      interpret("Log[N[10, 20]]").unwrap(),
+      "2.3025850929940456840179914546843642076`20.362215688699465"
+    );
+  }
+
   #[test]
   fn exp_tracks_precision() {
     // Exp[N[10,30]] precision drops to 30 - log10(10) = 29.
@@ -16725,6 +16874,20 @@ mod machine_real_ordering_tolerance {
     assert_eq!(interpret("Equal[1, 1 + 10^-17]").unwrap(), "False");
   }
 
+  // The machine values of exact sums that cancel heavily are off by far
+  // more than a few ulps; the comparison must not reject on them.
+  #[test]
+  fn exact_operands_survive_machine_cancellation() {
+    assert_eq!(
+      interpret(
+        "e = (10^4 + Cos[Pi/7])^2 - 10^8 - 2 10^4 Cos[Pi/7]; \
+         {e == Cos[Pi/7]^2, e != Cos[Pi/7]^2, e == Cos[Pi/7]^2 + 10^-30}"
+      )
+      .unwrap(),
+      "{True, False, False}"
+    );
+  }
+
   #[test]
   fn inequality_shares_the_tolerance() {
     assert_eq!(
@@ -18137,5 +18300,236 @@ mod polynomial_form_typesetting {
       interpret("PolynomialForm[1 + 3 x + x^2]").unwrap(),
       "PolynomialForm[1 + 3*x + x^2]"
     );
+  }
+}
+
+/// A bracketed product or sum on the right of an operator is a nested
+/// `Times`/`Plus` that is evaluated before the outer one, so a machine
+/// quotient rounds on its own first (found by the differential fuzzer:
+/// `-12*(Pi/-3.7)` gave the flat `-12*Pi/-3.7`'s last digit).
+mod bracketed_chain_operand {
+  use super::*;
+
+  #[test]
+  fn bracketed_right_operand_is_evaluated_first() {
+    for (input, expected) in [
+      ("-12*(Pi/-3.7)", "10.188949146777706"),
+      ("-12*Pi/-3.7", "10.188949146777706"),
+      ("Times[-12, Pi, Power[-3.7, -1]]", "10.188949146777707"),
+      ("7*(Pi/3.3)", "6.663984416705622"),
+      ("Times[7, Times[Pi, Power[3.3, -1]]]", "6.663984416705622"),
+      ("x = -12; x*(Pi/-3.7)", "10.188949146777706"),
+      ("0.1 + (0.2 + Pi)", "3.4415926535897934"),
+      ("a - (b - c)", "a - b + c"),
+      ("x/(y/z)", "(x*z)/y"),
+      ("10/(4/3.)", "7.5"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+}
+
+mod power_of_sum_against_symbol_order {
+  use super::*;
+
+  #[test]
+  fn fractional_and_negative_exponents_order_by_the_base() {
+    for (code, expected) in [
+      ("y - Sqrt[x - y]", "-Sqrt[x - y] + y"),
+      ("y + Sqrt[x - y]", "Sqrt[x - y] + y"),
+      ("y - (x - y)^(3/2)", "-(x - y)^(3/2) + y"),
+      ("y - 1/(x - y)", "-(x - y)^(-1) + y"),
+      ("y + Sqrt[x - 2 y]", "Sqrt[x - 2*y] + y"),
+      ("y + Sqrt[x + y]", "y + Sqrt[x + y]"),
+      ("y + Sqrt[x - y + z]", "y + Sqrt[x - y + z]"),
+      ("b - Sqrt[a + b]", "b - Sqrt[a + b]"),
+      ("z + Sqrt[1 - z^2]", "z + Sqrt[1 - z^2]"),
+      ("x + 1/(1 + x)", "x + (1 + x)^(-1)"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+mod listable_scalar_numbers_fold_first {
+  use super::*;
+
+  #[test]
+  fn numbers_outside_the_lists_combine_before_threading() {
+    for (code, expected) in [
+      (
+        "Plus[-3.4, {6, -1}, 159/49]",
+        "{5.844897959183673, -1.1551020408163266}",
+      ),
+      (
+        "Plus[{6, -1}, -3.4, 159/49, {1/3, 2.1}]",
+        "{6.178231292517006, 0.9448979591836735}",
+      ),
+      ("Plus[{0.1}, 0.2, 0.3]", "{0.6}"),
+      ("Plus[{{0.1}}, 0.2, 0.3]", "{{0.6}}"),
+      ("Plus[0.1, {0.2}, 0.3]", "{0.6000000000000001}"),
+      ("Times[0.1, {3.}, 0.7]", "{0.20999999999999996}"),
+      ("Plus[1, {a}, 2, b]", "{3 + a + b}"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn unequal_lengths_report_the_folded_numbers() {
+    clear_state();
+    let result = interpret_with_stdout("Plus[{1, 2}, {3}, 1, 2]").unwrap();
+    assert_eq!(result.result, "3 + {3} + {1, 2}");
+    assert!(
+      result.warnings.iter().any(|w| w.contains(
+        "Thread::tdlen: Objects of unequal length in 3 + {1, 2} + {3} \
+         cannot be combined."
+      )),
+      "{:?}",
+      result.warnings
+    );
+  }
+}
+
+mod machine_times_arbitrary_precision_complex {
+  use super::*;
+
+  #[test]
+  fn machine_factor_makes_the_product_machine_precision() {
+    for (code, expected) in [
+      ("2.*(0.5`30 + 1.1`30*^-7*I)", "1. + 2.2*^-7*I"),
+      (
+        "(1.5 - 2.*I)*(0.5`30 + 1.1`30*^-7*I)",
+        "0.75000022 - 0.999999835*I",
+      ),
+      ("x*(0.5`30 + 0.25`30*I)*2.", "(1. + 0.5*I)*x"),
+      (
+        "(1.5 - 2.*I)/(0.5`30 + 0.25`30*I)",
+        "0.8000000000000003 - 4.4*I",
+      ),
+      // Without a machine factor the product keeps its precision.
+      (
+        "(0.5`30 + 0.25`30*I)*(0.5`30 + 0.25`30*I)",
+        "0.1875`30. + 0.25`30.*I",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+/// A sum, or a power of one, meets a symbol through its greatest term:
+/// `E^y` and `a b` order before `x`, and a named constant orders like a
+/// symbol (`Pi` before `q`, after `a`).
+mod sum_against_symbol_by_greatest_term {
+  use super::*;
+
+  #[test]
+  fn sort() {
+    for (code, expected) in [
+      ("Sort[{x, 1 + E^x}]", "{1 + E^x, x}"),
+      ("Sort[{x, -1 + E^x}]", "{-1 + E^x, x}"),
+      ("Sort[{z, 1 + y^x}]", "{1 + y^x, z}"),
+      ("Sort[{y, 1 + y^x}]", "{y, 1 + y^x}"),
+      ("Sort[{E^x, 1 + E^x}]", "{E^x, 1 + E^x}"),
+      ("Sort[{x, 1 + a b}]", "{1 + a*b, x}"),
+      ("Sort[{x^2, 1 + a b}]", "{1 + a*b, x^2}"),
+      ("Sort[{b, 1 + a b}]", "{b, 1 + a*b}"),
+      ("Sort[{x, 1 + x y}]", "{x, 1 + x*y}"),
+      ("Sort[{x, 1 + Sin[x]}]", "{x, 1 + Sin[x]}"),
+      ("Sort[{q, 1 + Pi}]", "{1 + Pi, q}"),
+      ("Sort[{a, 1 + Pi}]", "{a, 1 + Pi}"),
+      ("Sort[{x, (1 + Pi)^2}]", "{(1 + Pi)^2, x}"),
+      ("Sort[{x, (1 + E^x)^2}]", "{(1 + E^x)^2, x}"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn plus() {
+    for (code, expected) in [
+      ("x + (1 + E^y)^2", "(1 + E^y)^2 + x"),
+      ("x + (1 + Pi)^2", "(1 + Pi)^2 + x"),
+      ("x + a (1 + E^y)^2", "a*(1 + E^y)^2 + x"),
+      ("x - (1 + E^y)^2/(2 + E^y)", "-((1 + E^y)^2/(2 + E^y)) + x"),
+      ("x + a (1 + y)^2", "x + a*(1 + y)^2"),
+      ("z - (1 + y)^2/(2 + y)", "-((1 + y)^2/(2 + y)) + z"),
+      (
+        "TrigToExp[Tan[x]^2 + x]",
+        "-((E^(-I*x) - E^(I*x))^2/(E^(-I*x) + E^(I*x))^2) + x",
+      ),
+      // Two terms ending in sums, one in a power of a sum.
+      (
+        "a (c + E^(3 y)) + (b + E^y)^2",
+        "(b + E^y)^2 + a*(c + E^(3*y))",
+      ),
+      ("a (1 + x) + (1 + x)^2", "a*(1 + x) + (1 + x)^2"),
+      ("a (2 + x) + (1 + x)^2", "(1 + x)^2 + a*(2 + x)"),
+      (
+        "TrigToExp[Tan[x]^2 - Sin[3 x]]",
+        "-((E^(-I*x) - E^(I*x))^2/(E^(-I*x) + E^(I*x))^2) - \
+         I/2*(E^((-3*I)*x) - E^((3*I)*x))",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+/// Two reciprocal powers in a product, one of a sum and one of a symbol,
+/// order by their bases as Sort does: the sum's greatest term `y^-1` puts
+/// `(1 + y^-1)^-1` first.
+mod reciprocal_sum_power_against_reciprocal_symbol {
+  use super::*;
+
+  #[test]
+  fn times_order() {
+    for (code, expected) in [
+      ("2/(y*(1 + 1/y))", "2/((1 + y^(-1))*y)"),
+      ("1/(y^2 (1 + 1/y)^2)", "1/((1 + y^(-1))^2*y^2)"),
+      ("1/(y (1 + a/y))", "1/((1 + a/y)*y)"),
+      ("1/(x Sqrt[1 + 1/x])", "1/(Sqrt[1 + x^(-1)]*x)"),
+      (
+        "4.4/(y*(1 + Pi^2 + 10/(21*y)))",
+        "4.4/((1 + Pi^2 + 10/(21*y))*y)",
+      ),
+      ("1/(y (1 + y))", "1/(y*(1 + y))"),
+      ("1/(x (-1 + x))", "1/((-1 + x)*x)"),
+      ("1/(x (y + 1/x))", "1/(x*(x^(-1) + y))"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  /// A product holding a sum has no polynomial degree, so a sum led by
+  /// one is no early-class sum.
+  #[test]
+  fn sort_product_with_sum_factor() {
+    for (code, expected) in [
+      ("Sort[{x, -2 + x (3 + x)}]", "{x, -2 + x*(3 + x)}"),
+      ("Sort[{x, -2 + x (3 + y)}]", "{x, -2 + x*(3 + y)}"),
+      ("Sort[{y, -2 + x (3 + x)}]", "{-2 + x*(3 + x), y}"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+/// A symbol against a power of a sum holding its negation orders by the
+/// sum's top term too: `x*(-1 - x + x^2)^2`, but `(1 - x)^2*x`.
+#[test]
+fn symbol_against_power_of_sum_with_negated_symbol() {
+  for (code, expected) in [
+    ("x*(-1 - x + x^2)^2", "x*(-1 - x + x^2)^2"),
+    ("x^2 (2 - 3x + x^2)^3", "x^2*(2 - 3*x + x^2)^3"),
+    ("x (a - x + x^2)^2", "x*(a - x + x^2)^2"),
+    ("x*(1 - x)^2", "(1 - x)^2*x"),
+    ("y (x - y)^2", "(x - y)^2*y"),
+    ("x Sqrt[1 - x]", "Sqrt[1 - x]*x"),
+    ("(x - y)^-1/y", "1/((x - y)*y)"),
+  ] {
+    assert_eq!(interpret(code).unwrap(), expected, "{code}");
   }
 }

@@ -33,8 +33,18 @@ pub fn image_size_multiplier() -> f64 {
   IMAGE_SIZE_MULTIPLIER.with(Cell::get)
 }
 
-/// Runs `f` with `multiplier` in effect. The innermost container decides:
-/// a `Row` inside a list draws its pictures at a quarter, not an eighth.
+/// The multiplier a container that reduces its pictures by `multiplier`
+/// puts in effect inside the current context. Multipliers do not compound,
+/// but a nested container never enlarges what an outer one reduced: a `Row`
+/// inside a list draws its pictures at a quarter (not an eighth), and so
+/// does a `Column` or `Grid` inside such a `Row` (not a half).
+pub fn nested_image_size_multiplier(multiplier: f64) -> f64 {
+  multiplier.min(image_size_multiplier())
+}
+
+/// Runs `f` with `multiplier` in effect (a container passes
+/// [`nested_image_size_multiplier`]; a context that lays pictures out at
+/// their own size again, such as a fixed-size `Pane`, passes 1).
 pub fn with_image_size_multiplier<R>(
   multiplier: f64,
   f: impl FnOnce() -> R,
@@ -385,7 +395,11 @@ pub fn remember_plot_call(name: &str, args: &[Expr], result: &Expr) {
   let Some(svg) = plot_svg(result) else {
     return;
   };
+  // A graphics layout fixes the size of the picture it lays out (its result
+  // carries an `ImageSize` of its own), so a list or `Column` it is shown in
+  // draws it at that size rather than reducing it.
   if args.is_empty()
+    || is_graphics_layout(name)
     || has_explicit_image_size(&args[1..])
     || args.iter().any(has_side_effects)
   {
@@ -403,6 +417,12 @@ pub fn remember_plot_call(name: &str, args: &[Expr], result: &Expr) {
     }
     calls.push_back((key, name.to_string(), args));
   });
+}
+
+/// Whether `name` lays pictures out as one picture (`GraphicsRow`,
+/// `GraphicsColumn`, `GraphicsGrid`).
+fn is_graphics_layout(name: &str) -> bool {
+  matches!(name, "GraphicsRow" | "GraphicsColumn" | "GraphicsGrid")
 }
 
 fn recalled_plot_call(svg: &str) -> Option<(String, Vec<Expr>)> {

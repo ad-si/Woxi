@@ -899,8 +899,9 @@ pub(crate) fn register_standard_context_symbols(ctx: &str) {
     crate::prepend_to_context_path(ctx);
   }
   if ctx == "BarCharts`" {
-    // Its exports that are not System symbols (its own `BarChart` would
-    // shadow the System one, which Woxi keeps).
+    // Its exports that are not System symbols. Its own `BarChart` shadows
+    // the System one while the package is on `$ContextPath`; dispatch
+    // redirects the bare name (see `evaluate_function_call_ast_inner`).
     for name in [
       "BarEdgeStyle",
       "BarEdges",
@@ -1434,7 +1435,17 @@ fn evaluate_function_call_ast_inner(
   }
 
   // Big numeric arrays (simulation grids) are combined elementwise in one
-  // pass instead of threading the Listable head over every element.
+  // pass instead of threading the Listable head over every element. The
+  // numbers outside the lists are combined first, as threading does.
+  let folded_scalars = if name == "Plus"
+    && args.len() >= 3
+    && args.iter().any(|a| matches!(a, Expr::List(_)))
+  {
+    crate::evaluator::listable::fold_scalar_numbers(name, args)?
+  } else {
+    None
+  };
+  let args = folded_scalars.as_deref().unwrap_or(args);
   if let Some(op) = match name {
     "Plus" => Some((|a, b| a + b) as fn(f64, f64) -> f64),
     "Times" if args.len() == 2 => Some((|a, b| a * b) as fn(f64, f64) -> f64),
@@ -1807,6 +1818,12 @@ fn evaluate_function_call_ast_inner(
     // Combinatorica's permutation inverse is the built-in one.
     "Combinatorica`InversePermutation" => "InversePermutation",
     "PieCharts`PieChart" => "PieChart",
+    // The legacy `BarCharts`` package exports a `BarChart` of its own; with
+    // the package on `$ContextPath` (ahead of `System``) that is the one a
+    // bare `BarChart` names, as a printed `BarCharts`BarChart[…]` reads back.
+    "BarChart" if crate::context_path_contains("BarCharts`") => {
+      "BarCharts`BarChart"
+    }
     "Derangements" if combinatorica_active() => "Combinatorica`Derangements",
     "NextPermutation" if combinatorica_active() => {
       "Combinatorica`NextPermutation"
@@ -1995,6 +2012,7 @@ fn evaluate_function_call_ast_inner(
     "EdgeTags",
     "EigenvectorCentrality",
     "EulerianGraphQ",
+    "FindIndependentEdgeSet",
     "FindIndependentVertexSet",
     "FindMaximumFlow",
     "FindMinimumCostFlow",
@@ -2516,9 +2534,13 @@ fn evaluate_function_call_ast_inner(
   }
 
   if matches!(name, "Table" | "ParallelTable" | "Do" | "ParallelDo")
-    && let Some(rewritten) = crate::evaluator::rename_compound_iterators(args)
+    && let Some((rewritten, renamed)) =
+      crate::evaluator::rename_compound_iterators(args)
   {
-    return evaluate_function_call_ast(name, &rewritten);
+    return crate::evaluator::evaluate_with_compound_iterators(
+      &renamed,
+      || evaluate_function_call_ast(name, &rewritten),
+    );
   }
 
   // Several statistics functions operate on an association's values: replace
@@ -6847,17 +6869,50 @@ fn evaluate_function_call_ast_inner(
           other => other.clone(),
         }
       }
+      let mut new_args = args.to_vec();
       if edges.iter().any(|e| {
         matches!(e, Expr::Rule { .. })
           || matches!(e, Expr::FunctionCall { name, args }
             if name == "Labeled" && args.len() == 2
               && matches!(&args[0], Expr::Rule { .. }))
       }) {
-        let mut new_args = args.to_vec();
         new_args[1] = Expr::List(edges.iter().map(rule_to_directed).collect());
-        return Ok(unevaluated(name, &new_args));
       }
-      return Ok(unevaluated(name, args));
+      // Edge endpoints missing from the vertex list become vertices too,
+      // appended in the order the edges first name them.
+      if let (Expr::List(vertices), Expr::List(edges)) =
+        (&new_args[0], &new_args[1])
+      {
+        let vertex_name = |v: &Expr| {
+          let v = match v {
+            Expr::FunctionCall { name, args }
+              if name == "Property" && args.len() == 2 =>
+            {
+              &args[0]
+            }
+            other => other,
+          };
+          crate::syntax::expr_to_string(crate::functions::graph::bare_vertex(v))
+        };
+        let mut known: std::collections::HashSet<String> =
+          vertices.iter().map(vertex_name).collect();
+        let mut extra: Vec<Expr> = Vec::new();
+        for e in edges.iter().filter(|e| is_graph_edge(e)) {
+          if let Some((u, v)) = edge_vertices(e) {
+            for w in [u, v] {
+              if known.insert(crate::syntax::expr_to_string(w)) {
+                extra.push(w.clone());
+              }
+            }
+          }
+        }
+        if !extra.is_empty() {
+          let mut all = vertices.to_vec();
+          all.extend(extra);
+          new_args[0] = Expr::List(all.into());
+        }
+      }
+      return Ok(unevaluated(name, &new_args));
     }
 
     // Fall through: return as inert
@@ -7140,6 +7195,11 @@ fn evaluate_function_call_ast_inner(
   // Kirchhoff (Laplacian) matrix; trailing Graph options pass through
   if name == "KirchhoffGraph" && !args.is_empty() {
     return crate::functions::graph::kirchhoff_graph_ast(args);
+  }
+
+  // FindIndependentEdgeSet[graph] → maximum independent edge set
+  if name == "FindIndependentEdgeSet" && args.len() == 1 {
+    return crate::functions::graph::find_independent_edge_set_ast(args);
   }
 
   // FindIndependentVertexSet[graph] → {maximum independent vertex set}
@@ -8131,21 +8191,9 @@ fn evaluate_function_call_ast_inner(
 
   // AcyclicGraphQ[graph] — True if graph has no cycles
   if name == "AcyclicGraphQ" && args.len() == 1 {
-    if let Expr::FunctionCall {
-      name: gname,
-      args: gargs,
-    } = &args[0]
-      && gname == "Graph"
-      && gargs.len() >= 2
-      && let (Expr::List(vertices), Expr::List(edges)) = (&gargs[0], &gargs[1])
-    {
-      let n = vertices.len();
-      // For undirected: acyclic iff edges < n and connected components have tree structure
-      // Simple check: edges < n (forest)
-      let is_acyclic = edges.len() < n;
-      return Ok(bool_expr(is_acyclic));
-    }
-    return Ok(bool_expr(false));
+    return Ok(bool_expr(crate::functions::graph::acyclic_graph_q(
+      &args[0],
+    )));
   }
 
   // EulerianGraphQ[graph] — True if graph has an Eulerian circuit
@@ -9991,11 +10039,13 @@ fn evaluate_function_call_ast_inner(
   // TopologicalSort[graph] — a topological ordering of a directed acyclic
   // graph's vertices: every directed edge u -> v has u appear before v.
   // WL's tie-break among simultaneously-ready vertices is not reproducible
-  // (see conformance_gaps.md — Kahn-min, Kahn-max and DFS reverse-postorder
-  // each fit some probes and contradict others), so Woxi picks the
-  // lexicographically smallest order via Kahn's algorithm on VertexList
-  // order. A cyclic graph has no topological order, so the call stays
-  // unevaluated, same as any other unmatched pattern.
+  // (see conformance_gaps.md), but its orders are those of a depth-first
+  // search: a vertex whose only successor has no other predecessor is
+  // always directly followed by it (code that pairs each vertex with the
+  // next one relies on this). Woxi gives the reverse postorder of a DFS
+  // that starts from the vertices in VertexList order and follows edges
+  // in edge-list order. A cyclic graph has no topological order, so the
+  // call stays unevaluated, same as any other unmatched pattern.
   if name == "TopologicalSort" && args.len() == 1 {
     if let Expr::FunctionCall {
       name: gname,
@@ -10015,32 +10065,46 @@ fn evaluate_function_call_ast_inner(
       if pg_digraph.raw_edges().iter().any(|edge| !edge.weight) {
         return Ok(unevaluated(name, args));
       }
-      let mut indeg = vec![0usize; n];
       let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
       for edge in pg_digraph.raw_edges() {
-        let u = edge.source().index();
-        let v = edge.target().index();
-        adj[u].push(v);
-        indeg[v] += 1;
+        adj[edge.source().index()].push(edge.target().index());
       }
-      use std::cmp::Reverse;
-      use std::collections::BinaryHeap;
-      let mut ready: BinaryHeap<Reverse<usize>> = indeg
-        .iter()
-        .enumerate()
-        .filter(|&(_, &d)| d == 0)
-        .map(|(i, _)| Reverse(i))
-        .collect();
-      let mut order = Vec::with_capacity(n);
-      while let Some(Reverse(u)) = ready.pop() {
-        order.push(u);
-        for &v in &adj[u] {
-          indeg[v] -= 1;
-          if indeg[v] == 0 {
-            ready.push(Reverse(v));
+      // 0 = unvisited, 1 = on the DFS stack, 2 = finished
+      let mut state = vec![0u8; n];
+      let mut postorder = Vec::with_capacity(n);
+      let mut acyclic = true;
+      'roots: for start in 0..n {
+        if state[start] != 0 {
+          continue;
+        }
+        state[start] = 1;
+        let mut stack: Vec<(usize, usize)> = vec![(start, 0)];
+        while let Some(&mut (u, ref mut next)) = stack.last_mut() {
+          if let Some(&v) = adj[u].get(*next) {
+            *next += 1;
+            match state[v] {
+              0 => {
+                state[v] = 1;
+                stack.push((v, 0));
+              }
+              1 => {
+                acyclic = false;
+                break 'roots;
+              }
+              _ => {}
+            }
+          } else {
+            state[u] = 2;
+            postorder.push(u);
+            stack.pop();
           }
         }
       }
+      let order: Vec<usize> = if acyclic {
+        postorder.into_iter().rev().collect()
+      } else {
+        Vec::new()
+      };
       if order.len() == n {
         return Ok(Expr::List(
           order.into_iter().map(|i| vertices[i].clone()).collect(),
@@ -13813,6 +13877,11 @@ fn evaluate_function_call_ast_inner(
         // `evaluate_fitted_model` in `function_application.rs`), so it is
         // not "unimplemented" — same pattern as AssessmentFunction above.
         | "FittedModel"
+        // SurvivalModel[<|…|>] (from SurvivalModelFit) and its EventData
+        // input are likewise inert objects, queried through
+        // `apply_survival_model`.
+        | "SurvivalModel"
+        | "EventData"
         // More notation/display wrapper heads. Like Subscript/Framed, these
         // describe layout rather than a value to compute, so wolframscript
         // leaves them unevaluated as their canonical form.

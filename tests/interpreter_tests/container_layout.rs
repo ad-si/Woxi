@@ -170,6 +170,41 @@ mod container_layout {
     assert_eq!(root_size(&svg).0, "300");
   }
 
+  /// The pictures of a `Row` (and a lone picture) stacked in a `Column`
+  /// given options are drawn at the size the innermost layout gives them,
+  /// as in the same `Column` without options: a quarter of the default
+  /// width side by side in the row, half of it on its own.
+  #[test]
+  fn column_with_options_sizes_the_pictures_of_its_rows() {
+    let g = "Graphics[{Disk[{0, 0}, 1, {0, Pi}]}]";
+    for opts in [
+      "",
+      ", Left",
+      ", Spacings -> 1",
+      ", BaseStyle -> {FontSize -> 12}",
+    ] {
+      let svg =
+        export_svg(&format!("Column[{{\"n\", Row[{{{g}, {g}, {g}}}]}}{opts}]"));
+      let widths: Vec<f64> = cell_widths(&svg)
+        .iter()
+        .filter_map(|w| w.parse().ok())
+        .collect();
+      assert_eq!(
+        widths.iter().filter(|w| **w == 90.0).count(),
+        3,
+        "{opts}: {widths:?}"
+      );
+      assert!(widths.iter().all(|w| *w <= 270.0), "{opts}: {widths:?}");
+      let svg = export_svg(&format!("Column[{{\"n\", {g}}}{opts}]"));
+      let widths: Vec<f64> = cell_widths(&svg)
+        .iter()
+        .filter_map(|w| w.parse().ok())
+        .collect();
+      assert!(widths.contains(&180.0), "{opts}: {widths:?}");
+      assert!(widths.iter().all(|w| *w <= 180.0), "{opts}: {widths:?}");
+    }
+  }
+
   /// The font family of the `<text>` element showing `label`.
   fn label_font(svg: &str, label: &str) -> String {
     let end = svg.find(&format!(">{label}<")).expect("label is drawn");
@@ -230,6 +265,50 @@ mod container_layout {
     .expect("the pane is a graphic");
     assert_eq!(root_size(&pane), ("450".to_string(), "200".to_string()));
     assert!(!pane.contains("clip-path=\"url(#paneClip"), "{pane}");
+  }
+
+  /// A fixed-size `Pane[Text[Row[{…, Column[…]}]], {w, h}]` cell of a grid
+  /// stacks the column's lines at the `Text` face's pitch, as it does on
+  /// its own: the grid's default face no longer replaces the `Text` face,
+  /// which spaced the lines a third wider and clipped the second one.
+  /// Inside the `Text`, a `Dynamic[Column[…]]` is set in the text face too.
+  #[test]
+  fn grid_pane_cell_keeps_text_column_line_pitch() {
+    let pane = "Pane[Text[Row[{Style[\"E: \", \"Label\"], \
+                Column[{1.5, 2.5}]}]], {250, 30}]";
+    let column_height = |svg: &str| {
+      let i = svg.rfind("<svg x=").unwrap();
+      let tag = &svg[i..i + svg[i..].find('>').unwrap()];
+      let start = tag.find(" height=\"").unwrap() + 9;
+      tag[start..start + tag[start..].find('"').unwrap()]
+        .parse::<f64>()
+        .unwrap()
+    };
+    let alone = export_svg(pane);
+    for code in [
+      format!("Grid[{{{{{pane}}}}}]"),
+      format!("Grid[{{{{{pane}, SpanFromLeft}}}}]"),
+    ] {
+      let in_grid = export_svg(&code);
+      assert_eq!(column_height(&in_grid), column_height(&alone), "{in_grid}");
+      assert_eq!(column_height(&in_grid), 36.0, "{in_grid}");
+      // The displayed output (what a notebook shows) is set the same way,
+      // also when a `Dynamic` shows the column (a `Manipulate` readout).
+      for code in [
+        code.clone(),
+        code
+          .replace("Column[", "Dynamic[Column[")
+          .replace("2.5}]", "2.5}]]"),
+      ] {
+        clear_state();
+        let shown = woxi::interpret_with_stdout(&code)
+          .unwrap()
+          .graphics
+          .expect("the grid is a graphic");
+        assert_eq!(column_height(&shown), 36.0, "{code}: {shown}");
+        assert!(!shown.contains("monospace"), "{code}: {shown}");
+      }
+    }
   }
 
   /// A `Style[Column[…], size]` cell of a grid is set in the grid's text
@@ -506,6 +585,43 @@ mod container_layout {
     assert!(narrow < 80.0, "narrow run: {narrow}");
     assert!(wide > 160.0, "wide run: {wide}");
   }
+
+  #[test]
+  fn column_or_grid_in_a_row_keeps_the_rows_quarter_size() {
+    // A nested container never enlarges what an outer one reduced: a
+    // `Column` or `Grid` that is an item of a `Row` of several items draws
+    // its automatically sized pictures at the row's quarter size (90 wide).
+    for expr in [
+      "Row[{Column[{Graphics[Disk[]], Graphics[Disk[]]}], \"x\"}]",
+      "Row[{Grid[{{Graphics[Disk[]], Graphics[Disk[]]}}], \"x\"}]",
+      "Row[{Column[{Graphics3D[Sphere[]]}], \"x\"}]",
+    ] {
+      let svg = export_svg(expr);
+      let widths = cell_widths(&svg);
+      assert!(!widths.is_empty(), "{expr}: {svg}");
+      // No picture at the half size of a lone `Column`/`Grid`.
+      assert!(
+        !widths.iter().any(|w| w.parse::<f64>().unwrap() == 180.0),
+        "{expr}: {widths:?}"
+      );
+      assert!(
+        widths
+          .iter()
+          .any(|w| (w.parse::<f64>().unwrap() - 90.0).abs() < 0.5),
+        "{expr}: {widths:?}"
+      );
+    }
+    // Alone, a `Column` still draws them at half size.
+    let svg = export_svg("Column[{Graphics[Disk[]]}]");
+    assert_eq!(root_size(&svg).0, "180");
+    // A picture with its own size keeps it.
+    let svg =
+      export_svg("Row[{Column[{Graphics[Disk[], ImageSize -> 60]}], \"x\"}]");
+    assert!(
+      cell_widths(&svg).iter().any(|w| w.starts_with("60")),
+      "{svg}"
+    );
+  }
 }
 
 mod linear_syntax_string_cells {
@@ -642,5 +758,61 @@ mod layout_background {
     );
     let rect = svg.find("fill=\"rgb(255,255,0)\"").unwrap();
     assert_eq!(svg[..rect].matches("<svg").count(), 1, "{svg}");
+  }
+
+  /// The text of every `<text>` element, in drawing order.
+  fn texts(svg: &str) -> Vec<String> {
+    svg
+      .match_indices("<text")
+      .map(|(i, _)| {
+        let start = i + svg[i..].find('>').unwrap() + 1;
+        svg[start..start + svg[start..].find("</text>").unwrap()].to_string()
+      })
+      .collect()
+  }
+
+  #[test]
+  fn fixed_width_row_cell_wraps_its_text_to_the_image_size() {
+    // A `Row[…, ImageSize -> w]` grid cell is a paragraph `w` points wide:
+    // its text breaks between words at that width.
+    let svg = export_svg(
+      "Grid[{{Graphics[Disk[], ImageSize -> 50], Text[Style[Row[{\"one two \
+       three four five six seven eight nine ten eleven twelve thirteen \
+       fourteen fifteen sixteen\"}, ImageSize -> 120], 12]]}}]",
+    );
+    assert!(svg.contains("width=\"120"), "{svg}");
+    let lines = texts(&svg);
+    assert!(lines.len() >= 3, "{lines:?}");
+    assert_eq!(
+      lines.concat().replace(' ', ""),
+      "onetwothreefourfivesixseveneightnineteneleventwelvethirteenfourteenfifteensixteen"
+    );
+  }
+
+  #[test]
+  fn fixed_width_row_breaks_lines_inside_styled_strings_and_flows_nested_rows()
+  {
+    // A line break inside a styled string ends the line within the flowing
+    // paragraph (rather than stacking the string as a block of its own),
+    // and a nested plain `Row` continues the same paragraph.
+    let svg = export_svg(
+      "Grid[{{Text[Style[Row[{\"aa \", Style[\"bb\\ncc\", Italic], \" dd \", \
+       Row[{\"ee \"}], \"ff\"}, ImageSize -> 300], 12]]}}]",
+    );
+    let lines = texts(&svg);
+    assert_eq!(
+      lines,
+      vec!["aa ", "bb", "cc", " dd ee ff"]
+        .into_iter()
+        .map(String::from)
+        .collect::<Vec<_>>(),
+      "{svg}"
+    );
+    // Two lines, each flush left at the paragraph's edge.
+    let row_starts: Vec<&str> = svg
+      .match_indices("<svg x=\"0.0\" y=")
+      .map(|(i, _)| &svg[i..i + 30])
+      .collect();
+    assert_eq!(row_starts.len(), 2, "{svg}");
   }
 }

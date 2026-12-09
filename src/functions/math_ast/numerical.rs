@@ -978,23 +978,33 @@ pub fn bigfloat_exp(
 /// `Log[x]` (natural log) for a precision-tagged BigFloat `x > 0`. Computes
 /// ln(x) in astro-float and tracks precision as `input_prec + log10(|ln x|)`
 /// (matching wolframscript: Log[N[2,30]] has precision 30 + log10(ln 2)).
-/// Returns None for non-positive `x` (complex/zero result — deferred) or when
-/// `x == 1` (ln = 0, special-cased by the caller).
+/// `Log[1.`p]` is the zero `0``p`, and a negative `x` gives
+/// `Log[-x] + I Pi`. Returns None for `x == 0`.
 pub fn bigfloat_log(
   digits: &str,
   prec: f64,
 ) -> Option<Result<Expr, InterpreterError>> {
   use astro_float::RoundingMode;
   let x_val: f64 = digits.parse().ok()?;
-  // Read the sign and zero-ness off the digits: a value below the machine
-  // range (`4.7`20*^-400`) underflows to 0. as an f64 but still has a
-  // logarithm.
-  let mantissa = split_compact_digits(digits).map_or(digits, |(m, _)| m);
-  if !mantissa.bytes().any(|b| matches!(b, b'1'..=b'9')) {
-    return None;
-  }
+  // Sign and zero-ness come from the digits themselves: a value past the
+  // machine range (`0.000…0333` with 330 zeros) reads as `0.` or `inf` as
+  // an f64, which must not be mistaken for zero.
+  let mantissa =
+    split_compact_digits(digits).map_or(digits, |(mantissa, _)| mantissa);
+  let is_zero = !mantissa.bytes().any(|b| (b'1'..=b'9').contains(&b));
+  // Exactly ±1 (`1.0000000000000000001` would read as `1.` as an f64).
+  let is_unit = {
+    let abs = digits.strip_prefix('-').unwrap_or(digits);
+    abs.strip_prefix('1').is_some_and(|rest| {
+      rest
+        .strip_prefix('.')
+        .map_or(rest.is_empty(), |frac| frac.bytes().all(|b| b == b'0'))
+    })
+  };
   // Log[-x] = Log[x] + I Pi, both parts known to the same accuracy.
-  if let Some(abs_digits) = digits.strip_prefix('-') {
+  if let Some(abs_digits) = digits.strip_prefix('-')
+    && !is_zero
+  {
     let im_prec = prec + std::f64::consts::PI.log10();
     let rm = RoundingMode::ToEven;
     let bits = nominal_bits(im_prec.ceil() as usize);
@@ -1005,15 +1015,19 @@ pub fn bigfloat_log(
       Ok(s) => times(vec![Expr::BigFloat(s, im_prec), id_expr("I")]),
       Err(e) => return Some(Err(e)),
     };
-    if x_val == -1.0 {
+    if is_unit {
       return Some(Ok(im_term));
     }
     return Some(
       bigfloat_log(abs_digits, prec)?.map(|re| plus(vec![re, im_term])),
     );
   }
-  if x_val == 1.0 {
+  if is_zero {
     return None;
+  }
+  // Log[1.`p] is a zero known to accuracy p (wolframscript: `0``p`).
+  if is_unit {
+    return Some(Ok(Expr::BigFloat("0".to_string(), prec)));
   }
   let rm = RoundingMode::ToEven;
   let bits = nominal_bits(prec.ceil() as usize);
@@ -3342,7 +3356,7 @@ pub fn expr_to_bigfloat(
         }
         // The real-valued cases of the exponential-integral family; a
         // complex value (negative argument) goes through the complex path.
-        "ExpIntegralE" | "LogIntegral" | "Gamma" => {
+        "ExpIntegralE" | "LogIntegral" | "Gamma" | "PolyLog" => {
           let (re, im) =
             exp_integral_family_bigfloat(name, args, bits, rm, cc)?;
           if im.is_zero() {
@@ -4001,7 +4015,7 @@ fn expr_to_complex_bigfloat(
         let (a, b) = expr_to_complex_bigfloat(&args[0], bits, rm, cc)?;
         Ok(complex_exp_integral_ei(&a, &b, bits, rm, cc))
       }
-      "ExpIntegralE" | "LogIntegral" | "Gamma" => {
+      "ExpIntegralE" | "LogIntegral" | "Gamma" | "PolyLog" => {
         exp_integral_family_bigfloat(name, args, bits, rm, cc)
       }
       "BesselJ" | "BesselI" if args.len() == 2 => {
@@ -8170,6 +8184,17 @@ fn exp_integral_family_bigfloat(
       let z = expr_to_bigfloat(z, bits, rm, cc)?;
       m::exp_integral_e_bigfloat(&nu, &z, bits, rm, cc).ok_or_else(fail)
     }
+    ("PolyLog", [Expr::Integer(n), x]) if (2..=200).contains(n) => {
+      let x = expr_to_bigfloat(x, bits, rm, cc)?;
+      crate::functions::math_ast::polylog::polylog_integer_real_bigfloat(
+        *n as usize,
+        &x,
+        bits,
+        rm,
+        cc,
+      )
+      .ok_or_else(fail)
+    }
     ("LogIntegral", [x]) => {
       let x = expr_to_bigfloat(x, bits, rm, cc)?;
       if x.is_positive() {
@@ -10167,7 +10192,7 @@ fn bigint_coeffs_to_f64(coeffs: &[num_bigint::BigInt]) -> Option<Vec<f64>> {
 }
 
 /// An integer coefficient as a `bits`-precision BigFloat.
-fn bigint_to_bigfloat(
+pub(crate) fn bigint_to_bigfloat(
   c: &num_bigint::BigInt,
   bits: usize,
   rm: astro_float::RoundingMode,
