@@ -29129,6 +29129,22 @@ pub fn expr_to_svg_markup(expr: &Expr) -> String {
               num_factors.push(a.clone());
             }
           }
+          // A rational coefficient beside a reciprocal factor splits into
+          // both parts of the fraction — `C/(2 r)`, never `C/2/r`.
+          if !den_factors.is_empty()
+            && let Some(pos) = num_factors.iter().position(|f| {
+              matches!(f, Expr::FunctionCall { name, args }
+                if name == "Rational" && args.len() == 2)
+            })
+            && let Expr::FunctionCall { args: nd, .. } = &num_factors[pos]
+          {
+            let nd: Vec<Expr> = nd.to_vec();
+            num_factors.remove(pos);
+            if !matches!(nd[0], Expr::Integer(1)) {
+              num_factors.insert(pos, nd[0].clone());
+            }
+            den_factors.insert(0, nd[1].clone());
+          }
           if !den_factors.is_empty() {
             // A leading `-1` numerator factor becomes a sign on the whole
             // fraction rather than a literal `-1` multiplied into it.
@@ -32016,6 +32032,7 @@ fn plot_label_picture_svg_impl(expr: &Expr) -> Option<(String, f64, f64)> {
     .or_else(|| plot_label_inline_frame_svg(expr))
     .or_else(|| plot_label_column_row_svg(expr))
     .or_else(|| plot_label_inline_picture_svg(expr))
+    .or_else(|| plot_label_formula_column_svg(expr))
 }
 
 /// A `PlotLabel` running text around inline pictures — a `Row` that leads
@@ -32921,24 +32938,51 @@ fn layout_box_at_script_level_one(expr: &Expr, font_size: f64) -> BoxLayout {
 /// set line by line (see `row_box_lines`), so a fraction standing in one of
 /// its lines stacks just as it does in a one-line title. A multi-line `Row`
 /// of plain text parts stays a block of text lines.
-pub(crate) fn label_sets_one_picture(expr: &Expr) -> bool {
-  fn stacks(part: &Expr) -> bool {
-    if matches!(part, Expr::String(_)) {
-      return false;
-    }
-    let boxes = crate::evaluator::dispatch::complex_and_special::expr_to_box_form_traditional_quoted(part);
-    let source = crate::syntax::expr_to_string(&boxes);
-    [
-      "FractionBox[",
-      "SqrtBox[",
-      "RadicalBox[",
-      "UnderoverscriptBox[",
-      "OverscriptBox[",
-      "UnderscriptBox[",
-    ]
-    .iter()
-    .any(|head| source.contains(head))
+/// Whether a (non-string) label part's `TraditionalForm` boxes stack
+/// material: a fraction, a radical, an over- or underscript.
+fn label_part_stacks(part: &Expr) -> bool {
+  if matches!(part, Expr::String(_)) {
+    return false;
   }
+  let boxes = crate::evaluator::dispatch::complex_and_special::expr_to_box_form_traditional_quoted(part);
+  let source = crate::syntax::expr_to_string(&boxes);
+  [
+    "FractionBox[",
+    "SqrtBox[",
+    "RadicalBox[",
+    "UnderoverscriptBox[",
+    "OverscriptBox[",
+    "UnderscriptBox[",
+  ]
+  .iter()
+  .any(|head| source.contains(head))
+}
+
+/// A `Column` title one of whose lines holds a built-up fraction (or a
+/// radical, an over- or underscript) — `Column[{p == C/(2 r), "r = 1"}]`
+/// — typeset whole as a picture in the graphic's text face, the way
+/// Wolfram sets it in `TraditionalForm`, so the fraction stacks on its own
+/// line instead of being flattened to `C/(2 r)` in a line of text.
+pub(crate) fn plot_label_formula_column_svg(
+  expr: &Expr,
+) -> Option<(String, f64, f64)> {
+  let Expr::FunctionCall { name, args } = expr else {
+    return None;
+  };
+  if name != "Column" {
+    return None;
+  }
+  let Some(Expr::List(items)) = args.first() else {
+    return None;
+  };
+  if !items.iter().any(label_part_stacks) {
+    return None;
+  }
+  inline_frame_layout(expr)
+}
+
+pub(crate) fn label_sets_one_picture(expr: &Expr) -> bool {
+  let stacks = label_part_stacks;
   matches!(
     peel_style_wrapper(expr),
     Expr::FunctionCall { name, args }

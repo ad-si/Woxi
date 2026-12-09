@@ -28927,6 +28927,10 @@ pub fn spherical_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut svg_width = DEFAULT_SIZE;
   let mut svg_height = DEFAULT_SIZE;
   let mut mesh_mode = MeshMode::Default;
+  // `Mesh -> n`, `{nθ, nφ}` or `{{θ1, …}, {φ1, …}}` (counts and explicit
+  // levels mixed freely): the interior lines of constant θ and of
+  // constant φ, drawn instead of the default 15 of each.
+  let mut mesh_levels: Option<Vec<MeshLevels>> = None;
   // `PlotPoints -> n`: number of samples per direction (n - 1 grid cells),
   // as in Wolfram. Low values matter: Demonstrations use PlotPoints -> 2
   // with MaxRecursion -> 0 to get intentionally flat facets.
@@ -28986,7 +28990,7 @@ pub fn spherical_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
               mesh_mode = MeshMode::None;
             }
             Expr::Identifier(n) if n == "All" => mesh_mode = MeshMode::All,
-            _ => {}
+            other => mesh_levels = parse_mesh_levels(other),
           }
         }
         Expr::Identifier(name) if name == "MaxRecursion" => {
@@ -29247,7 +29251,8 @@ pub fn spherical_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
     // `Mesh -> Automatic`: 15 lines of constant θ and of constant φ,
     // snapped to the sampling grid, plus the surface's edges — the
-    // `ParametricPlot3D` mesh. A region-clipped surface keeps none.
+    // `ParametricPlot3D` mesh; an explicit `Mesh` spec replaces the
+    // interior lines. A region-clipped surface keeps none.
     let mut mesh: (Vec<Vec<Point3D>>, Vec<Vec<Point3D>>) = Default::default();
     if mesh_mode == MeshMode::Default && region_fn.is_none() {
       let n = 15;
@@ -29263,18 +29268,63 @@ pub fn spherical_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           }
         }
       };
-      let (mut ku_seen, mut kv_seen) = (Vec::new(), Vec::new());
-      for m in 0..=n + 1 {
-        let edge = m == 0 || m == n + 1;
-        let ku = (n_theta * m + n.div_ceil(2)) / (n + 1);
-        let kv = (n_phi * m + n.div_ceil(2)) / (n + 1);
-        if !kv_seen.contains(&kv) {
-          kv_seen.push(kv);
-          runs((0..=n_theta).map(|i| grid_pts[i][kv]).collect(), edge);
+      if let Some(specs) = &mesh_levels {
+        // The edges of the parameter domain, then each requested level
+        // traced exactly across the other parameter's samples.
+        runs((0..=n_theta).map(|i| grid_pts[i][0]).collect(), true);
+        runs((0..=n_theta).map(|i| grid_pts[i][n_phi]).collect(), true);
+        runs(grid_pts[0].clone(), true);
+        runs(grid_pts[n_theta].clone(), true);
+        let spec = |k: usize| {
+          specs
+            .get(k)
+            .or_else(|| specs.first().filter(|_| specs.len() == 1))
+        };
+        let levels = |k: usize, lo: f64, hi: f64| -> Vec<f64> {
+          mesh_level_values(spec(k), &[lo, hi])
+            .into_iter()
+            .filter(|v| {
+              let tol = 1e-12 * (hi - lo).abs().max(1.0);
+              v.is_finite() && *v >= lo.min(hi) - tol && *v <= lo.max(hi) + tol
+            })
+            .collect()
+        };
+        let trace = |theta: Option<f64>, phi: Option<f64>| {
+          let count = if theta.is_some() { n_phi } else { n_theta };
+          (0..=count)
+            .map(|j| {
+              let (t, f) = match (theta, phi) {
+                (Some(t), _) => (t, param_at(0, j).1),
+                (_, Some(f)) => (param_at(j, 0).0, f),
+                _ => unreachable!(),
+              };
+              inside_at(t, f)
+                .then(|| surface_at(t, f))
+                .flatten()
+                .map(|s| s.0)
+            })
+            .collect::<Vec<_>>()
+        };
+        for theta in levels(0, theta_min, theta_max) {
+          runs(trace(Some(theta), None), false);
         }
-        if !ku_seen.contains(&ku) {
-          ku_seen.push(ku);
-          runs(grid_pts[ku].clone(), edge);
+        for phi in levels(1, phi_min, phi_max) {
+          runs(trace(None, Some(phi)), false);
+        }
+      } else {
+        let (mut ku_seen, mut kv_seen) = (Vec::new(), Vec::new());
+        for m in 0..=n + 1 {
+          let edge = m == 0 || m == n + 1;
+          let ku = (n_theta * m + n.div_ceil(2)) / (n + 1);
+          let kv = (n_phi * m + n.div_ceil(2)) / (n + 1);
+          if !kv_seen.contains(&kv) {
+            kv_seen.push(kv);
+            runs((0..=n_theta).map(|i| grid_pts[i][kv]).collect(), edge);
+          }
+          if !ku_seen.contains(&ku) {
+            ku_seen.push(ku);
+            runs(grid_pts[ku].clone(), edge);
+          }
         }
       }
     }
