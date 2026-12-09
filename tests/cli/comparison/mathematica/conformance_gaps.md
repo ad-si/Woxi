@@ -67,6 +67,22 @@ upright. `Graphics[Text[TraditionalForm[x^2]]]` (an expression, not a box
 string) is italic as in Wolfram. Exported on its own (not inside graphics),
 the same math is upright in both.
 
+### A typeset sum in a graphics label is drawn without operator spacing
+
+`ListLinePlot[…, PlotLabel -> TraditionalForm[σ[n] - n]]` shows
+`σ(n) − n` in a published Demonstration snapshot: the binary `+`/`−` of a
+sum gets space on both sides, as relations (`x = 5`) already do in Woxi.
+Woxi draws the label as `σ(n)-n`, and its unit tests assert the unspaced
+form (`(x-4)`) for TraditionalForm labels. Changing it shifts the width and
+placement of many typeset labels, so it waits for a wolframscript check.
+
+### `Sum` does not give its index a value seen by other definitions
+
+`f[] := k; Sum[f[], {k, 4}]` is `10` in Wolfram, whose `Sum` gives `k`
+each value in turn (as `Do` and `Table` do in Woxi too). Woxi's `Sum`
+substitutes the index into the summand as written, so `f[]` is evaluated
+once with `k` unset and the result is `4*k`.
+
 ### Displaying held `Graphics[…]` evaluates its primitives
 
 A front end draws a typeset `GraphicsBox` as it stands. Woxi's typeset
@@ -1520,6 +1536,14 @@ woxi eval 'Sign[10^-400]'                 # 0
 `Power` and the comparison operators compare such values exactly, but
 `Positive`, `Negative` and `Sign` still route through `f64`, where the value
 underflows to `0.0`.
+
+### Arithmetic on an accuracy zero `0``a` loses the accuracy form
+
+`Log[N[1, 20]]` is `0``20.` in both engines, but further arithmetic on such a
+zero diverges: Woxi gives `0.`20.` for `0``20 * 2` and `0``20 / Log[10]`
+(wolframscript: `0``19.69897000433602` and `0``20.36221568869946`),
+and `1.`20.` for `0``20 + 1` (wolframscript: `1.0000000000000000000`20.`). So `Log[10, N[1, 20]]` prints `0.`20.`
+instead of `0``20.36221568869946`.
 
 ### An accuracy-form literal's precision differs in the last digit
 
@@ -4723,6 +4747,24 @@ Woxi has only the recursion limit in general (`$IterationLimit` is honored
 for a few rules that rewrite to themselves), so both kinds end with
 `RecursionLimit`.
 
+### A stored value is evaluated again when a condition's symbol changes
+
+```sh
+wolframscript -code 'f[n_] /; a > 0 := n; r = Table[f[i], {i, 20}]; a = 0; r; a = 1; r[[2]]'   # f[2]
+woxi eval 'f[n_] /; a > 0 := n; r = Table[f[i], {i, 20}]; a = 0; r; a = 1; r[[2]]'             # 2
+wolframscript -code 'x /: Power[x, n_] /; a > 0 := 1; r = Table[x^i, {i, 20}]; a = 0; r; a = 1; r[[2]]'   # x^2
+woxi eval 'x /: Power[x, n_] /; a > 0 := 1; r = Table[x^i, {i, 20}]; a = 0; r; a = 1; r[[2]]'             # 1
+```
+
+WL keeps a stored value that evaluated to itself until a symbol it
+mentions changes, so a definition whose condition reads another symbol
+(`a`) does not apply when that symbol changes later. Woxi reuses such a
+value across assignments only when its evaluation can depend on nothing
+but the own values of the symbols it mentions: every head it calls is
+protected and no symbol it mentions has upvalues. Otherwise any own-value
+assignment makes the next read evaluate it again, and the condition is
+tested anew.
+
 ### SameQ of reals nested more than 256 levels deep
 
 ```sh
@@ -5115,6 +5157,16 @@ unevaluated, because the package is not loaded. Woxi has no package system for
 `Needs` to load into, so the qualified names are always live. With the package
 loaded the results agree.
 
+The legacy ``BarCharts`BarChart`` (with the package loaded, also a bare
+`BarChart`) draws only one list of heights with `BarLabels` and `BarSpacing`; several
+datasets, `BarValues`, `BarOrientation` and the edge options leave it
+unevaluated, and loading the package prints no `BarChart::shdw`. Unverified
+against wolframscript: the drawing follows the package's 14.1 snapshots
+(`1/GoldenRatio` high, bars `0.8` wide in the `GeneralizedBarChart` style).
+`Get` finds a shipped package named in another letter case
+(`Get["Barcharts`"]`) as on macOS and Windows; on Linux wolframscript reports
+`Get::noopen`.
+
 `PolyhedronOperations`Truncate` of a closed solid appends one cap face per
 cut-off vertex after the corner-cut faces (as `{cutFaces, {caps…}}`); the
 geometry is that of a truncation, but the order and nesting of those faces
@@ -5442,6 +5494,17 @@ value that is not worth reproducing, so Woxi's width check is silent).
 
 `Variance[Dataset[{1., 2., 3.}]]` is `1` against WL's `1.0000000000000002` —
 the float-noise class above.
+
+### GeoGraphics has no map tiles and no landmark positions
+
+Woxi draws GeoGraphics over a bundled low-resolution (1:110m) country
+outline. A `GeoStyling["StreetMap"]` or `GeoStyling["Satellite"]` background
+needs Wolfram's online map tiles, so a zoomed-in map (e.g. a disk of a few
+kilometers) shows plain land. Only countries, divisions and the bundled
+cities have coordinates: a landmark entity such as `Entity["Building", …]`,
+`Entity["Mountain", …]` or `Entity["Castle", …]` has no position, so a
+`GeoDisk` around one draws nothing and the map falls back to the whole
+world.
 
 ### `EntityValue` with an unknown association form
 
@@ -7504,13 +7567,17 @@ lie on the circle only to about `5e-5` for the same reason.
 ### `Image3D` volume rendering is an approximation
 
 Wolfram draws an `Image3D` as a translucent volume in a 3-D box. Woxi's
-visual hosts ray-cast the voxels in perspective from the default
-`ViewPoint` onto a canvas of the `ImageSize`, every voxel absorbing a
-faint gray haze and bright voxels glowing in their own color. The
-transfer function, the axis orientation of slices/rows/columns, the
-padding and the lighting are Woxi's own, so the picture resembles but
-does not match Wolfram's; options such as `ViewPoint`, `ColorFunction`
-and `Boxed` are ignored. The CLI still prints the `Image3D[…]` expression.
+visual hosts ray-cast the voxels in perspective from the `ViewPoint`
+(with the `ViewVertical` up) onto a canvas of the `ImageSize`, in
+Wolfram's image coordinates (the first slice is the top layer, the first
+row lies at the largest y). `ClipRange` cuts its box out of the volume,
+`SphericalRegion`, `Method -> {"InterpolateValues" -> True}`, `Axes`,
+`AxesEdge` and `AxesLabel` are honored. The transfer function (black
+voxels as a dark haze, bright ones nearly opaque), the padding, the tick
+and label placement and the absence of lighting are Woxi's own, so the
+picture resembles but does not match Wolfram's; `ColorFunction` and
+`Boxed -> True` are ignored. The CLI still prints the `Image3D[…]`
+expression.
 
 ### `ImageEffect[img, {"Comics", {t1, t2}}]` and `ListDeconvolve` are unimplemented
 
@@ -7874,7 +7941,8 @@ the returned `Graph`) are carried, exact as wolframscript 15 stores them, for
 `{"Barbell", n}`, `{"Circulant", {n, jumps}}`, `{"Complete", n}` with n = 1
 or n ≥ 4, `{"CompleteBipartite", {m, k}}`, `"BislitCube"` and
 `{"Configuration", {{9, 3}, 1}}`. The others (`{"Cycle", n}`, `{"Star", n}`,
-`{"Wheel", n}`, `{"Path", n}`, …) fall back to Woxi's own `GraphEmbedding`
+`{"Wheel", n}`, `{"Path", n}`, the tabulated `{"Heptahedral", 6}` and
+`{"Heptahedral", 26}`, …) fall back to Woxi's own `GraphEmbedding`
 layout and the `Graph` carries no coordinates. The stored embeddings are
 curated per entity, so not every one is reproduced:
 
@@ -8254,8 +8322,19 @@ puts carbon-12 at 98.93 %, WL at 98.94 % (the difference between the
 tabulated representative composition and the best-measurement range it sits
 in).
 
+`IsotopeData[…, "DecayEnergies"]` is not looked up either — each mode's
+Q-value is computed from the atomic masses of parent, daughter and emitted
+particles (`Q = (M(parent) − M(daughter) − ΣM(emitted))·c²`, minus two
+electron masses for a positron emission) and rounded to the eV. Fissions and
+the β-delayed multi-step modes have no single Q-value and give
+`Missing["NotAvailable"]`; WL's curated values may list some of them.
+`"DecayModeSymbols"` spells NUBASE's decay codes with Greek letters (`α`,
+`β-`, `β+`, `2β-`, `β-n`, …) and keeps a cluster as NUBASE writes it
+(`14C`), which may differ from WL's symbols in typography. `"FullSymbol"` is
+`Row[{Subsuperscript["", Z, A], symbol}]`.
+
 `IsotopeData["Properties"]` lists the `EntityProperty["Isotope", …]` objects
-Woxi answers — fourteen, against the roughly sixty of Wolfram's curated
+Woxi answers — eighteen, against the roughly sixty of Wolfram's curated
 chart (magnetic moments, medical applications, …). Same story as
 `ElementData["Properties"]`.
 
@@ -11381,10 +11460,11 @@ a unit sphere's by 0.5, as in wolframscript. What still differs:
   50 x 50 Plot3D ~1.6 MB (0.8 MB), ContourPlot3D with its mesh ~2 MB.
 - The painter's sort splits only triangles that pass through each other;
   a cycle of three or more mutually overlapping, non-intersecting
-  triangles is broken by centroid depth. Plot3D/ListPlot3D/ContourPlot3D
-  surfaces still sort by centroid depth (their mesh lines are merged in
-  by depth), and axis lines are drawn over the scene rather than hidden
-  behind it.
+  triangles is broken by centroid depth. Plot3D/ContourPlot3D surfaces
+  and scattered-point ListPlot3D surfaces still sort by centroid depth
+  (their mesh lines are merged in by depth); a gridded ListPlot3D draws
+  its cells from the far side of the grid to the near one. Axis lines are
+  drawn over the scene rather than hidden behind it.
 - StreamPlot3D seeds: wolframscript starts from a lattice 10% inside the
   box and tops it up from the twice-as-fine lattice, nearest the center
   first, whatever the field — as Woxi does. Among the points equally far
@@ -12703,6 +12783,29 @@ lights only the other primitives. Whether WL's own symbolic output spells
 those lights out, writes `Lighting -> Automatic`, or keeps them elsewhere was
 not checked, since no wolframscript was available.
 
+## `SurvivalModel` internals and `EventMatrixPlot` styling (unverified)
+
+```wolfram
+s = SurvivalModelFit[EventData[{2., 3., 3., 5.}, {0, 0, 1, 0}]];
+{s[4.], s["PointwiseBands"][4.], s["EventMatrixPlot"]}
+```
+
+Woxi's `SurvivalModelFit` fits the Kaplan–Meier estimate and computes
+`"PointwiseBands"` from Greenwood's variance on the log-log scale (the
+documented default `ConfidenceTransform -> "LogLog"`). The `SurvivalModel`
+it returns holds an association of the data and confidence level, which is
+not WL's internal form, and `"EventMatrixPlot"` draws one line per
+observation ending in a filled point (event) or an open circle (censored),
+whose styling was not compared with WL's. No wolframscript was available to
+check the band values, the object's `InputForm`, or the plot.
+
+## Points of a `RegionPlot`'s `GraphicsComplex` (unverified)
+
+`RegionPlot[…][[1]]` is a `GraphicsComplex`, as in WL, but its points are
+only the vertices of the traced region boundary (and mesh lines), not every
+sample of WL's triangulated interior. The extreme coordinates of
+`RegionPlot[…][[1, 1]]` agree; its length does not.
+
 ## Edge-value arguments found by fuzzing (2026-12-08)
 
 An edge-value sweep over every builtin (arguments `-2`, `10^30`, `2^64`,
@@ -12852,3 +12955,95 @@ correctly rounded `3.141593438987837*^6` and `62831.06767562193`.
 `DirichletBeta[39.]` and `DirichletBeta[41.]` likewise are
 `1.0000000000000155` and `0.9999999999999887` in wolframscript, where
 Woxi gives `1.`.
+
+## Machine values whose last digits differ
+
+Woxi computes these to (or within an ulp of) the correctly rounded value,
+where wolframscript's machine value is a few ulps away:
+`InverseEllipticNomeQ[-0.5]` is `-95438.31139616242` in Woxi and
+`-95438.31139616245` in wolframscript (true value `-95438.3113961624805…`),
+`InverseEllipticNomeQ[-0.9]` `-3.007757964255763*^39`
+(wolframscript `-3.007757624705116*^39`, true `-3.0077579642557462…*^39`),
+`Binomial[7.5, 2.5]` `35.19140625` (wolframscript `35.19140625000006`),
+and `LogGamma[-2.5 + 0. I]` `-0.05624371649767412 - 9.42477796076938*I`
+(wolframscript `-0.05624371649767457 - …`).
+
+## Raw moments of a LaplaceDistribution off center
+
+`Moment[LaplaceDistribution[m, b], 3]` is
+`(-((b^3*Gamma[4, -(m/b)])/E^(m/b)) + b^3*E^(m/b)*Gamma[4, m/b])/2` in
+wolframscript; Woxi keeps it unevaluated (a centered
+`LaplaceDistribution[0, b]` has its raw moments).
+
+## MinMax of an Interval
+
+wolframscript gives `MinMax[Interval[{a, b}]]` as
+`{{Interval[{a, b}]}, {Interval[{a, b}]}}` (and `{1, 2}` for
+`Interval[{1, 2}]`); Woxi keeps the symbolic call unevaluated.
+
+## Machine AlternatingHarmonicNumber and KleinInvariantJ digits
+
+Woxi evaluates `AlternatingHarmonicNumber[x]` for a machine real through
+digamma, agreeing with wolframscript to about 1e-15 relative:
+`AlternatingHarmonicNumber[-7.3]` is
+`1.7750034305690359 - 1.4890473830612456*I` in Woxi and
+`1.7750034305690372 - 1.4890473830612476*I` in wolframscript.
+`KleinInvariantJ[1 + 2.5 I]` is
+`3840.490757530314 + 2.1316770428338447*^-12*I` in Woxi, while
+wolframscript reduces the argument to `2.5 I` and gives
+`3840.4907575303178 + 0.*I`.
+
+## Messages of malformed bit shifts and harmonic numbers
+
+wolframscript reports `BitShiftLeft::intm` for `BitShiftLeft[2.5, 1/2]`,
+and both `MultipleHarmonicNumber::list` and `MultipleHarmonicNumber::intarg`
+for `MultipleHarmonicNumber[{2}, 5]`; Woxi returns both calls unevaluated
+without a message.
+
+## LerchPhi with a negative integer order and an integer shift
+
+Woxi writes `LerchPhi[z, -k, a]` in closed form for a non-integer `a` only,
+matching wolframscript. wolframscript also evaluates an integer `a`, but
+each in its own shape: `LerchPhi[z, -1, 2]` is
+`(-1 + (1 - z)^(-2))/z`, `LerchPhi[z, -2, 1]` is
+`(z + z^2)/((1 - z)^3*z)` and `LerchPhi[z, -1, -2]` is
+`2 + z + z^3/(1 - z)^2`. Woxi keeps those unevaluated.
+
+## TensorProduct with a zero factor
+
+wolframscript collapses a tensor product to `0` when a factor is a zero
+array or an empty matrix: `TensorProduct[{0}, 2.5]`,
+`TensorProduct[{0}, x]` and `TensorProduct[{{}}, {0}]` are all `0`, while
+`TensorProduct[{0, 1}, 2.5]` is `{0., 2.5}`. Woxi multiplies the entries
+out and gives `{0.}`, `{0} ⊗ x` and `{{}}`.
+
+## OperatorApplied with a list of arguments
+
+wolframscript applies `OperatorApplied[f, {}]` as `f[]` and
+`OperatorApplied[f, {{}}]` as `f[{}]` (also for a non-symbol head:
+`OperatorApplied[-7, {{}}]` is `(-7)[{}]`), but keeps
+`OperatorApplied[f, {1}]`. Woxi keeps all of them unevaluated.
+
+## LocationTest of a multivariate sample
+
+wolframscript runs a Hotelling test on a matrix with more rows than
+columns: `LocationTest[{{1, 2}, {3, 5}, {2, 2}}]` is `0.3779644730092273`.
+Woxi reports `LocationTest::rctndm1` and keeps the call unevaluated.
+Its one-sample statistics can also differ in the last digit:
+`LocationTest[{1, 2, 3, 4}, 2, "TestStatistic"]` is `0.7745966692414834`
+in Woxi and `0.7745966692414833` in wolframscript.
+
+## Conjunction of a disjunction with a non-Boolean term
+
+`Conjunction[a || f[b], {a}]` is `b` in wolframscript, although the
+substituted conjunction `(True || f[b]) && (False || f[b])` is `f[b]`,
+which is what Woxi gives.
+
+## DistributionFitTest p-values
+
+wolframscript chooses the Kolmogorov–Smirnov test automatically and
+estimates parameters for a bare sample: `DistributionFitTest[{1, 2, 3, 4,
+5.}]` (also with `Automatic`) is `0.9694831547540703`. Woxi keeps the call
+unevaluated. Against a fixed distribution the p-values disagree:
+`DistributionFitTest[{1, 2, 3, 4, 5.}, NormalDistribution[3, 1.5]]` is
+`0.9981711790526621` in wolframscript and `0.999561524655198` in Woxi.

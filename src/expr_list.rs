@@ -49,6 +49,54 @@ use std::sync::{Arc, OnceLock};
 
 use crate::syntax::Expr;
 
+/// The symbols an expression mentions (see `cached_mentions`): each name
+/// once, flagged when it occurs as the head of a call. `None` when the
+/// expression holds something whose dependencies are not just its symbols
+/// (a pure function, a rule, a curried call, …).
+pub type Mentions = Option<Arc<Vec<(String, bool)>>>;
+
+/// When an expression holding a list was last found to evaluate to itself
+/// (see `ExprList::mark_evaluated`): the epoch it was marked with, and the
+/// protected epoch and own-value sequence number current at the time, so a
+/// later read can tell which own values were assigned since.
+#[derive(Debug, Default)]
+struct EvalMark {
+  epoch: AtomicU64,
+  protected_epoch: AtomicU64,
+  own_value_seq: AtomicU64,
+}
+
+impl EvalMark {
+  fn store(&self, epoch: u64) {
+    self.epoch.store(epoch, Ordering::Relaxed);
+    self
+      .protected_epoch
+      .store(crate::epoch::current_protected_epoch(), Ordering::Relaxed);
+    self
+      .own_value_seq
+      .store(crate::epoch::own_value_seq(), Ordering::Relaxed);
+  }
+
+  fn load(&self) -> EvaluatedMark {
+    EvaluatedMark {
+      epoch: self.epoch.load(Ordering::Relaxed),
+      protected_epoch: self.protected_epoch.load(Ordering::Relaxed),
+      own_value_seq: self.own_value_seq.load(Ordering::Relaxed),
+    }
+  }
+}
+
+/// A snapshot of a list's evaluated mark (see `ExprList::evaluated_mark`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EvaluatedMark {
+  /// The epoch the list was marked with; 0 when it never was.
+  pub epoch: u64,
+  /// The protected epoch current when the mark was set.
+  pub protected_epoch: u64,
+  /// The own-value sequence number current when the mark was set.
+  pub own_value_seq: u64,
+}
+
 #[derive(Debug)]
 struct TreeData {
   data: imbl::Vector<Expr>,
@@ -57,7 +105,9 @@ struct TreeData {
   /// elements, so they share it; any mutation gives the tree a fresh one.
   flag: Arc<OnceLock<bool>>,
   /// The epoch mark of `evaluated_at`, shared and reset like `flag`.
-  evaluated_at: Arc<AtomicU64>,
+  evaluated_at: Arc<EvalMark>,
+  /// The memo of `cached_mentions`, shared and reset like `flag`.
+  mentions: Arc<OnceLock<Mentions>>,
 }
 
 /// Payload of the shared representation: the elements plus a lazily computed
@@ -69,7 +119,9 @@ struct TreeData {
 struct SharedList {
   items: Vec<Expr>,
   flag: OnceLock<bool>,
-  evaluated_at: AtomicU64,
+  evaluated_at: EvalMark,
+  /// The memo of `cached_mentions`.
+  mentions: OnceLock<Mentions>,
   /// The list's text in each form (see `cached_rendering`), `None` when its
   /// rendering depends on more than the elements.
   rendered: [OnceLock<Option<Arc<str>>>; 2],
@@ -83,7 +135,8 @@ impl Clone for SharedList {
     Self {
       items: self.items.clone(),
       flag: self.flag.clone(),
-      evaluated_at: AtomicU64::new(0),
+      evaluated_at: EvalMark::default(),
+      mentions: self.mentions.clone(),
       rendered: Default::default(),
       numeric: self.numeric.clone(),
     }
@@ -140,7 +193,8 @@ impl ExprList {
       Inner::Shared(s) => {
         let s = Arc::make_mut(s);
         s.flag = OnceLock::new();
-        *s.evaluated_at.get_mut() = 0;
+        s.evaluated_at = EvalMark::default();
+        s.mentions = OnceLock::new();
         s.rendered = Default::default();
         s.numeric = OnceLock::new();
         ReprMut::Vec(&mut s.items)
@@ -148,6 +202,7 @@ impl ExprList {
       Inner::Tree(t) => {
         t.flag = Arc::default();
         t.evaluated_at = Arc::default();
+        t.mentions = Arc::default();
         ReprMut::Tree(t)
       }
     }
@@ -161,7 +216,8 @@ impl ExprList {
       self.inner = Inner::Shared(Arc::new(SharedList {
         items,
         flag: OnceLock::new(),
-        evaluated_at: AtomicU64::new(0),
+        evaluated_at: EvalMark::default(),
+        mentions: OnceLock::new(),
         rendered: Default::default(),
         numeric: OnceLock::new(),
       }));
@@ -232,10 +288,19 @@ impl ExprList {
   /// list as its elements or arguments was last found to evaluate to
   /// itself; 0 when it never was, or the list is a plain `Vec`.
   pub fn evaluated_at(&self) -> u64 {
+    self.evaluated_mark().epoch
+  }
+
+  /// The full mark behind `evaluated_at`.
+  pub fn evaluated_mark(&self) -> EvaluatedMark {
     match &self.inner {
-      Inner::Shared(s) => s.evaluated_at.load(Ordering::Relaxed),
-      Inner::Tree(t) => t.evaluated_at.load(Ordering::Relaxed),
-      Inner::Vec(_) => 0,
+      Inner::Shared(s) => s.evaluated_at.load(),
+      Inner::Tree(t) => t.evaluated_at.load(),
+      Inner::Vec(_) => EvaluatedMark {
+        epoch: 0,
+        protected_epoch: 0,
+        own_value_seq: 0,
+      },
     }
   }
 
@@ -244,10 +309,38 @@ impl ExprList {
   /// is dropped by the next mutation. No-op for a plain `Vec` list.
   pub fn mark_evaluated(&self, epoch: u64) {
     match &self.inner {
-      Inner::Shared(s) => s.evaluated_at.store(epoch, Ordering::Relaxed),
-      Inner::Tree(t) => t.evaluated_at.store(epoch, Ordering::Relaxed),
+      Inner::Shared(s) => s.evaluated_at.store(epoch),
+      Inner::Tree(t) => t.evaluated_at.store(epoch),
       Inner::Vec(_) => {}
     }
+  }
+
+  /// The symbols the elements mention, computed by `compute` once until
+  /// the next mutation of a shared or tree-backed list (every time for a
+  /// plain `Vec`). `compute` must answer from the elements alone.
+  pub fn cached_mentions(
+    &self,
+    compute: impl FnOnce(&mut dyn Iterator<Item = &Expr>) -> Mentions,
+  ) -> Mentions {
+    match &self.inner {
+      Inner::Shared(s) => s
+        .mentions
+        .get_or_init(|| compute(&mut s.items.iter()))
+        .clone(),
+      Inner::Tree(t) => t
+        .mentions
+        .get_or_init(|| match t.cache.get() {
+          Some(slice) => compute(&mut slice.iter()),
+          None => compute(&mut t.data.iter()),
+        })
+        .clone(),
+      Inner::Vec(v) => compute(&mut v.iter()),
+    }
+  }
+
+  /// Whether `cached_mentions` answers from a memo.
+  pub fn memoizes(&self) -> bool {
+    !matches!(self.inner, Inner::Vec(_))
   }
 
   /// Whether `self` and `other` are clones of one shared list.
@@ -353,6 +446,7 @@ impl ExprList {
         cache: OnceLock::new(),
         flag: Arc::default(),
         evaluated_at: Arc::default(),
+        mentions: Arc::default(),
       }));
     }
   }
@@ -414,6 +508,7 @@ impl ExprList {
     if let Inner::Tree(t) = &mut self.inner {
       t.flag = Arc::default();
       t.evaluated_at = Arc::default();
+      t.mentions = Arc::default();
       t.data.push_front(e);
     }
   }
@@ -539,6 +634,7 @@ impl ExprList {
             cache: OnceLock::new(),
             flag: Arc::default(),
             evaluated_at: Arc::default(),
+            mentions: Arc::default(),
           })),
         }
       }
@@ -641,6 +737,7 @@ impl ExprList {
               cache: OnceLock::new(),
               flag: Arc::default(),
               evaluated_at: Arc::default(),
+              mentions: Arc::default(),
             })),
           }
         }
@@ -738,6 +835,7 @@ impl Clone for ExprList {
           cache: OnceLock::new(),
           flag: Arc::clone(&t.flag),
           evaluated_at: Arc::clone(&t.evaluated_at),
+          mentions: Arc::clone(&t.mentions),
         })),
       },
     }

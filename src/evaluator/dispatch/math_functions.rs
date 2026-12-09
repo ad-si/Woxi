@@ -150,6 +150,39 @@ fn flatten_coordinate_points(expr: &Expr, out: &mut Vec<Vec<Expr>>) {
   }
 }
 
+/// The shape rules of the correlation-like distances: an argument deeper
+/// than a vector is `::nv`, two vectors of different lengths `::bldim`.
+/// The refused call, unevaluated, or `None`.
+fn vector_distance_shape_check(name: &str, args: &[Expr]) -> Option<Expr> {
+  use crate::syntax::MessagePiece;
+  {
+    for (i, a) in args.iter().enumerate() {
+      if let Expr::List(items) = a
+        && items.iter().any(|x| matches!(x, Expr::List(_)))
+      {
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          MessagePiece::Text(format!("{name}::nv: The argument ")),
+          MessagePiece::Expr(a),
+          MessagePiece::Text(format!(" at position {} of ", i + 1)),
+          MessagePiece::Expr(&unevaluated(name, args)),
+          MessagePiece::Text(" should be a number or vector.".to_string()),
+        ]));
+        return Some(unevaluated(name, args));
+      }
+    }
+  }
+  if let (Expr::List(u), Expr::List(v)) = (&args[0], &args[1])
+    && !u.is_empty()
+    && !v.is_empty()
+    && u.len() != v.len()
+  {
+    return Some(crate::functions::math_ast::numerical::distance_bldim(
+      name, args,
+    ));
+  }
+  None
+}
+
 pub fn dispatch_math_functions(
   name: &str,
   args: &[Expr],
@@ -169,6 +202,9 @@ pub fn dispatch_math_functions(
     crate::functions::math_ast::infinite_argument_value(name, args)
   {
     return Some(Ok(value));
+  }
+  if let Some(result) = parity_reflection(name, args) {
+    return Some(result);
   }
   match name {
     // AST-native math functions
@@ -571,6 +607,13 @@ pub fn dispatch_math_functions(
           ));
         }
         return Some(Ok(call));
+      }
+      // Only numbers have a quotient and a remainder.
+      if !args
+        .iter()
+        .all(crate::functions::predicate_ast::is_numeric_q)
+      {
+        return Some(Ok(unevaluated("QuotientRemainder", args)));
       }
       let q = match crate::functions::math_ast::quotient_ast(args) {
         Ok(v) => v,
@@ -1013,6 +1056,11 @@ pub fn dispatch_math_functions(
     }
     "EffectiveInterest" if args.len() == 1 || args.len() == 2 => {
       return Some(crate::functions::math_ast::effective_interest_ast(args));
+    }
+    "SurvivalModelFit" if !args.is_empty() => {
+      return Some(crate::functions::survival_ast::survival_model_fit_ast(
+        args,
+      ));
     }
     "Likelihood" if args.len() == 2 => {
       return Some(crate::functions::math_ast::likelihood_ast(args));
@@ -3968,9 +4016,12 @@ pub fn dispatch_math_functions(
       return Some(crate::functions::math_ast::trig_reduce_ast(args));
     }
     // The wave functions thread over a list of points: SquareWave[{0.4,
-    // 1.2}] and SquareWave[{min, max}, {0.4, 1.2}] are lists of values.
+    // 1.2}] and SquareWave[{min, max}, {0.4, 1.2}] are lists of values (a
+    // first argument that is no {min, max} pair leaves the call alone).
     "SquareWave" | "TriangleWave" | "SawtoothWave"
-      if (args.len() == 1 || args.len() == 2)
+      if (args.len() == 1
+        || args.len() == 2
+          && matches!(&args[0], Expr::List(range) if range.len() == 2))
         && matches!(args.last(), Some(Expr::List(_))) =>
     {
       let Some(Expr::List(points)) = args.last() else {
@@ -3998,6 +4049,16 @@ pub fn dispatch_math_functions(
     }
     "ParabolicCylinderD" if args.len() == 2 => {
       return Some(crate::functions::math_ast::parabolic_cylinder_d_ast(args));
+    }
+    // No coordinates convert to none.
+    "FromPolarCoordinates"
+    | "ToPolarCoordinates"
+    | "FromSphericalCoordinates"
+    | "ToSphericalCoordinates"
+      if args.len() == 1
+        && matches!(&args[0], Expr::List(v) if v.is_empty()) =>
+    {
+      return Some(Ok(args[0].clone()));
     }
     // An array of points (`{{x1, y1}, {x2, y2}, …}`) is converted along its
     // last dimension: each point on its own.
@@ -4609,6 +4670,17 @@ pub fn dispatch_math_functions(
       return Some(Ok(unevaluated("CoordinateBoundingBox", args)));
     }
     "ChessboardDistance" | "ChebyshevDistance" if args.len() == 2 => {
+      let infinity = Expr::Identifier("Infinity".to_string());
+      if let Some(result) =
+        crate::functions::math_ast::numerical::norm_distance_fallback(
+          name,
+          args,
+          Some(infinity),
+          false,
+        )
+      {
+        return Some(result);
+      }
       // ChessboardDistance[{a1,...,an}, {b1,...,bn}] = Max[Abs[a1-b1], ..., Abs[an-bn]]
       if let (Expr::List(a), Expr::List(b)) = (&args[0], &args[1])
         && a.len() == b.len()
@@ -4704,6 +4776,9 @@ pub fn dispatch_math_functions(
       }
     }
     "CosineDistance" if args.len() == 2 => {
+      if let Some(refused) = vector_distance_shape_check(name, args) {
+        return Some(Ok(refused));
+      }
       // CosineDistance[u, v] = 1 - (u . Conjugate[v]) / (Norm[u] * Norm[v])
       // Scalar form: CosineDistance[x, y] = 1 - (x * Conjugate[y]) / (|x| * |y|).
       let is_scalar = |e: &Expr| !matches!(e, Expr::List(_));
@@ -4925,43 +5000,86 @@ pub fn dispatch_math_functions(
       }
     }
     // NormalizedSquaredEuclideanDistance[u, v]
-    // = (1/2) * Total[(u-v)^2] / (Total[(u-Mean[u])^2] + Total[(v-Mean[v])^2])
+    // = (1/2) Norm[cu - cv]^2 / (Norm[cu]^2 + Norm[cv]^2), with the centered
+    // vectors cu = u - Mean[u] and cv = v - Mean[v]. Vanishing spreads (a
+    // single entry, constant vectors, two numbers) give 0.
     "NormalizedSquaredEuclideanDistance" if args.len() == 2 => {
+      let is_number = |e: &Expr| {
+        matches!(
+          evaluate_function_call_ast("NumberQ", std::slice::from_ref(e)),
+          Ok(Expr::Identifier(ref t)) if t == "True"
+        )
+      };
+      if is_number(&args[0]) && is_number(&args[1]) {
+        return Some(Ok(Expr::Integer(0)));
+      }
       if let (Expr::List(u), Expr::List(v)) = (&args[0], &args[1]) {
         if u.len() != v.len() || u.is_empty() {
           return None;
         }
-        // Build expression: Divide[Total[Power[Subtract[u,v], 2]], 2 * Plus[Total[...], Total[...]]]
-        let diff_sq: Vec<Expr> = u
+        let mean_u = call1("Mean", Expr::List(u.clone()));
+        let mean_v = call1("Mean", Expr::List(v.clone()));
+        let abs_sq = |e: Expr| pow(call1("Abs", e), Expr::Integer(2));
+        let diff: Vec<Expr> = u
           .iter()
           .zip(v.iter())
           .map(|(ui, vi)| {
-            pow(plus(vec![ui.clone(), neg(vi.clone())]), Expr::Integer(2))
+            abs_sq(plus(vec![
+              ui.clone(),
+              neg(mean_u.clone()),
+              neg(vi.clone()),
+              mean_v.clone(),
+            ]))
           })
           .collect();
-        let numerator = call1("Total", Expr::List(diff_sq.into()));
-        // Variance-like terms
-        let mean_u = call1("Mean", Expr::List(u.clone()));
-        let mean_v = call1("Mean", Expr::List(v.clone()));
-        let sq =
-          |x: Expr, m: Expr| pow(plus(vec![x, neg(m)]), Expr::Integer(2));
-        let var_u: Vec<Expr> =
-          u.iter().map(|ui| sq(ui.clone(), mean_u.clone())).collect();
-        let var_v: Vec<Expr> =
-          v.iter().map(|vi| sq(vi.clone(), mean_v.clone())).collect();
-        let denominator = plus(vec![
-          call1("Total", Expr::List(var_u.into())),
-          call1("Total", Expr::List(var_v.into())),
-        ]);
+        let spread: Vec<Expr> = u
+          .iter()
+          .map(|ui| abs_sq(plus(vec![ui.clone(), neg(mean_u.clone())])))
+          .chain(
+            v.iter()
+              .map(|vi| abs_sq(plus(vec![vi.clone(), neg(mean_v.clone())]))),
+          )
+          .collect();
+        let denominator = match evaluate_expr_to_expr(&plus(spread)) {
+          Ok(d) => d,
+          Err(e) => return Some(Err(e)),
+        };
+        if matches!(denominator, Expr::Integer(0))
+          || matches!(denominator, Expr::Real(f) if f == 0.0)
+        {
+          return Some(Ok(Expr::Integer(0)));
+        }
         let result = times(vec![
           call("Rational", vec![Expr::Integer(1), Expr::Integer(2)]),
-          times(vec![numerator, pow(denominator, Expr::Integer(-1))]),
+          plus(diff),
+          pow(denominator, Expr::Integer(-1)),
         ]);
         return Some(evaluate_expr_to_expr(&result));
       }
     }
     // CorrelationDistance[u, v] — 1 - Correlation[u, v]
     "CorrelationDistance" if args.len() == 2 => {
+      if let Some(refused) = vector_distance_shape_check(name, args) {
+        return Some(Ok(refused));
+      }
+      match (&args[0], &args[1]) {
+        // Two numbers are perfectly correlated.
+        (a, b)
+          if crate::functions::predicate_ast::is_numeric_q(a)
+            && crate::functions::predicate_ast::is_numeric_q(b) =>
+        {
+          let inexact = crate::functions::math_ast::numeric_utils::contains_inexact_real(a)
+            || crate::functions::math_ast::numeric_utils::contains_inexact_real(b);
+          return Some(Ok(if inexact {
+            Expr::Real(0.0)
+          } else {
+            Expr::Integer(0)
+          }));
+        }
+        (Expr::List(u), Expr::List(v))
+          if !u.is_empty() && u.len() == v.len() => {}
+        _ => return Some(Ok(unevaluated("CorrelationDistance", args))),
+      }
       // Build 1 - Correlation[u, v] and evaluate
       let corr_expr =
         call("Correlation", vec![args[0].clone(), args[1].clone()]);
@@ -5291,22 +5409,22 @@ pub fn dispatch_math_functions(
         if n < 0 {
           return None;
         }
-        let n = n as u64;
-        // Compute iteratively: af(0) = 0, af(k) = k! - af(k-1)
-        let mut factorials: Vec<BigInt> = vec![BigInt::from(1u64)];
-        for k in 1..=n {
-          factorials.push(factorials.last().unwrap() * BigInt::from(k));
+        // The result has about n log2(n) bits.
+        if n > 1_000_000
+          && let Err(e) = crate::evaluator::reserve_memory(
+            (n as u128).saturating_mul(128 - n.leading_zeros() as u128) / 8,
+          )
+        {
+          return Some(Err(e));
         }
-        let mut af = BigInt::from(0);
-        for k in 1..=n {
-          af = &factorials[k as usize] - &af;
+        // af(0) = 0, af(k) = k! - af(k-1), with a running factorial.
+        let mut fact = BigInt::from(1u64);
+        let mut af = BigInt::from(0u64);
+        for k in 1..=n as u64 {
+          fact *= BigInt::from(k);
+          af = &fact - &af;
         }
-        let result_str = af.to_string();
-        if let Ok(v) = result_str.parse::<i128>() {
-          return Some(Ok(Expr::Integer(v)));
-        }
-        // For very large values, return as string
-        return Some(Ok(Expr::Integer(result_str.parse().unwrap_or(0))));
+        return Some(Ok(crate::functions::math_ast::bigint_to_expr(af)));
       }
     }
     // AlphabeticOrder[] and AlphabeticOrder[lang] are operator forms.
@@ -5563,8 +5681,8 @@ pub fn dispatch_math_functions(
           let result = plus(vec![d, scale(m, 60), scale(s, 3600)]);
           return Some(evaluate_expr_to_expr(&result));
         }
-        // FromDMS[n] where n is just degrees
-        Expr::Integer(_) | Expr::Real(_) => {
+        // FromDMS[n] where n is just degrees, a numeric constant included.
+        other if crate::functions::predicate_ast::is_numeric_q(other) => {
           return Some(Ok(args[0].clone()));
         }
         // `FromDMS["30°15'50\""]`, `FromDMS["30d15m50s"]`.
@@ -9512,6 +9630,76 @@ fn random_variate_working_precision(
   ))
 }
 
+/// `f[..., -x, ...]` → `±f[..., x, ...]` for the special functions that
+/// are odd or even in one argument, as wolframscript rewrites them for a
+/// negated symbolic argument and a negative exact number alike
+/// (`JacobiDS[-3/2, m]` → `-JacobiDS[3/2, m]`, `CosDegrees[-1]` →
+/// `CosDegrees[1]`). Inexact arguments keep their numeric paths. The
+/// Kelvin functions of an integer order n reflect the order with sign
+/// (-1)^n, and Ber/Bei and ParabolicCylinderD of an integer order n ≥ 0
+/// reflect the argument with sign (-1)^n.
+fn parity_reflection(
+  name: &str,
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  let int_arg = |e: &Expr| match e {
+    Expr::Integer(n) => Some(*n),
+    _ => None,
+  };
+  let (idx, odd) = match (name, args.len()) {
+    (
+      "JacobiSN" | "JacobiSD" | "JacobiSC" | "JacobiNS" | "JacobiDS"
+      | "JacobiCS" | "JacobiEpsilon" | "JacobiAmplitude" | "JacobiZeta"
+      | "InverseJacobiSN" | "InverseJacobiSD" | "InverseJacobiSC"
+      | "InverseJacobiNS" | "InverseJacobiDS" | "InverseJacobiCS",
+      2,
+    ) => (0, true),
+    (
+      "JacobiCN" | "JacobiDN" | "JacobiCD" | "JacobiDC" | "JacobiNC"
+      | "JacobiND",
+      2,
+    ) => (0, false),
+    (
+      "SinDegrees" | "TanDegrees" | "CscDegrees" | "CotDegrees" | "DawsonF"
+      | "FresnelC" | "FresnelS",
+      1,
+    ) => (0, true),
+    ("CosDegrees" | "SecDegrees" | "KelvinBer" | "KelvinBei", 1) => (0, false),
+    // (Not at 0, where only the negative orders are poles.)
+    ("KelvinBer" | "KelvinBei" | "KelvinKer" | "KelvinKei", 2)
+      if int_arg(&args[0]).is_some_and(|n| n < 0)
+        && !matches!(&args[1], Expr::Integer(0)) =>
+    {
+      (0, int_arg(&args[0]).unwrap() % 2 != 0)
+    }
+    ("KelvinBer" | "KelvinBei" | "ParabolicCylinderD", 2)
+      if int_arg(&args[0]).is_some_and(|n| n >= 0) =>
+    {
+      (1, int_arg(&args[0]).unwrap() % 2 != 0)
+    }
+    _ => return None,
+  };
+  let arg = &args[idx];
+  if crate::syntax::contains_inexact(arg) {
+    return None;
+  }
+  let pos = crate::functions::math_ast::strip_negation(arg)?;
+  let mut new_args = args.to_vec();
+  new_args[idx] = pos;
+  let inner =
+    match crate::evaluator::evaluate_function_call_ast(name, &new_args) {
+      Ok(e) => e,
+      Err(e) => return Some(Err(e)),
+    };
+  if !odd {
+    return Some(Ok(inner));
+  }
+  Some(crate::evaluator::evaluate_function_call_ast(
+    "Times",
+    &[Expr::Integer(-1), inner],
+  ))
+}
+
 /// `f[-x]` → `-f[x]` for the odd one-argument functions `Round`,
 /// `IntegerPart` and `FractionalPart` on a symbolic negated argument (`-x`,
 /// `-2 x`, `-x/3`). Number literals keep their direct numeric paths.
@@ -9702,11 +9890,7 @@ fn primitive_root_data(
   let odd: Vec<&(BigInt, u32)> =
     factors.iter().filter(|(p, _)| *p != two).collect();
   let twos = factors.iter().find(|(p, _)| *p == two).map_or(0, |f| f.1);
-  let cyclic = match (odd.len(), twos) {
-    (0, 1 | 2) => true,
-    (1, 0 | 1) => true,
-    _ => false,
-  };
+  let cyclic = matches!((odd.len(), twos), (0, 1 | 2) | (1, 0 | 1));
   if !cyclic {
     return None;
   }
