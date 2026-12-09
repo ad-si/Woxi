@@ -8432,6 +8432,69 @@ mod find_minimum {
     assert_eq!(result, "{1., {x -> 2.}}");
   }
 
+  // `Method -> "Newton"` takes trust-region steps. Started next to the
+  // saddle at the origin, where the Hessian is indefinite, the search must
+  // reach the nearby minimum at x = 1 — a line search along the Newton
+  // direction overshot to the minimum on the far side.
+  #[test]
+  fn newton_trust_region_from_an_indefinite_hessian() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "Round[FindArgMin[(x^2 - 1)^2 + y^2, {{x, 0.1}, {y, 0.5}}, \
+         Method -> \"Newton\"]]"
+      )
+      .unwrap(),
+      "{1, 0}"
+    );
+    assert_eq!(
+      interpret(
+        "Round[FindArgMin[(x^2 - 1)^2, {x, 0.1}, Method -> \"Newton\"]]"
+      )
+      .unwrap(),
+      "{1}"
+    );
+  }
+
+  // Regression: an objective whose zero set is a family of lines through a
+  // decaying Gaussian (a Demonstration's density minima) was flung far from
+  // the start by a steepest-descent step and then crept along a valley
+  // toward infinity. The trust-region Newton search stays near the start
+  // and lands on the zero lines y = ±1/√2, z = ±1/√2.
+  #[test]
+  fn newton_trust_region_stays_near_the_start() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "f = 16 E^(-x^2 - y^2 - z^2) (x^2 (1 - 2 y^2)^2 + y^2 (1 - 2 z^2)^2 \
+           + 2 x y (-1 + 2 y^2) (-1 + 2 z^2) Cos[0.4]); \
+         p = FindArgMin[Chop[f], {{x, 1}, {y, 1}, {z, 1}}, \
+           Method -> \"Newton\", MaxIterations -> 50, \
+           AccuracyGoal -> 2, PrecisionGoal -> 2]; \
+         {Norm[p] < 1.5, Round[Abs[Rest[p]], 0.01]}"
+      )
+      .unwrap(),
+      "{True, {0.71, 0.71}}"
+    );
+  }
+
+  // Explicit `AccuracyGoal` / `PrecisionGoal` settings end the search once
+  // the gradient and the step are within them, instead of iterating on to
+  // machine precision.
+  #[test]
+  fn accuracy_and_precision_goals_end_the_search() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "{(x /. Last[FindMinimum[x^4 + y^4, {{x, 1}, {y, 1}}, \
+           AccuracyGoal -> 2, PrecisionGoal -> 2]]) > 0.001, \
+         (x /. Last[FindMinimum[x^4 + y^4, {{x, 1}, {y, 1}}]]) < 0.001}"
+      )
+      .unwrap(),
+      "{True, True}"
+    );
+  }
+
   // The Newton iteration used to keep going once it sat at the rounding
   // floor of a large-magnitude root (the line search could no longer move,
   // so every remaining iteration repeated the last one), which made
@@ -11401,6 +11464,54 @@ mod ndsolve {
       )
       .unwrap(),
       "{1., 0.}"
+    );
+  }
+
+  // A test particle in elliptic coordinates between two attracting centers:
+  // it shoots away fast at first and falls into the second center at
+  // t ≈ 1564.07. With a domain of length 16000 the fixed grid's first step
+  // is far longer than that initial transient, so it must not be accepted
+  // as a jump in the right-hand side, and the solution must end at the
+  // singularity rather than run on with the grid's diverging steps.
+  const TWO_CENTERS: &str = "cp = Cosh[a[t]] - Cos[b[t]]; \
+     cm = Cosh[a[t]] + Cos[b[t]]; u = 1 + 1/cp + (3/10)/cm; \
+     q = Sinh[a[t]]^2 + Sin[b[t]]^2; \
+     eqs = {a'[t] == pa[t]/(u^2 q), b'[t] == pb[t]/(u^2 q), \
+     pa'[t] == 2 u (-Sinh[a[t]]/cp^2 - (3/10) Sinh[a[t]]/cm^2) \
+       - u^2 Sinh[a[t]] Cosh[a[t]]/q, \
+     pb'[t] == 2 u (-Sin[b[t]]/cp^2 + (3/10) Sin[b[t]]/cm^2) \
+       - u^2 Sin[b[t]] Cos[b[t]]/q, \
+     a[0] == 0.7, b[0] == 0.3, pa[0] == 400, pb[0] == 300}; ";
+
+  #[test]
+  fn long_domain_resolves_initial_transient() {
+    for span in ["2000", "16000"] {
+      assert_eq!(
+        interpret(&format!(
+          "{TWO_CENTERS} s = First[NDSolve[eqs, {{a, b, pa, pb}}, \
+           {{t, 0, {span}}}]]; \
+           {{Round[100 (a /. s)[\"Domain\"][[1, 2]]], \
+           Round[1000 {{a[1], pa[1], a[100], pa[100]}} /. s]}}"
+        ))
+        .unwrap(),
+        "{156407, {3934, 397989, 6257, 295492}}",
+        "span {span}"
+      );
+    }
+  }
+
+  #[test]
+  fn event_before_singularity_after_initial_transient() {
+    assert_eq!(
+      interpret(&format!(
+        "{TWO_CENTERS} s = First[NDSolve[eqs, {{a, b, pa, pb}}, \
+         {{t, 0, 16000}}, Method -> {{\"EventLocator\", \
+         \"Event\" :> Abs[pa[t]] > 500, \
+         \"EventAction\" :> Throw[stop = t, \"StopIntegration\"]}}]]; \
+         {{Round[100 stop], Round[pa[stop] /. s]}}"
+      ))
+      .unwrap(),
+      "{156407, 500}"
     );
   }
 
@@ -26257,6 +26368,19 @@ mod ndsolve_delay_equations {
     let code = "s = NDSolve[{x'[t] == -x[t - 37/100], x[t /; t <= 0] == 1},        x, {t, 0, 2}]; Round[{x[0.7], x[1.]} /. First[s], 10^-7]";
     assert_eq!(interpret(code).unwrap(), "{7089/20000, 1955207/10000000}");
   }
+
+  /// An algebraic equation `y[t] == x[t - 1]` defines a delayed copy of an
+  /// integrated function: `x'[t] == -y[t]` is `x'[t] == -x[t - 1]` (exact
+  /// method-of-steps values x(2) == -1/2, x(3) == -1/6), and `y`, returned
+  /// as a solution of its own, reads the delay history (it used to come
+  /// back Indeterminate).
+  #[test]
+  fn algebraic_equation_for_a_delayed_copy() {
+    let code = "s = First[NDSolve[{x'[t] == -y[t], y[t] == x[t - 1], \
+       x[t /; t <= 0] == 1, y[t /; t <= 0] == 1}, {x, y}, {t, 0, 3}]]; \
+       Round[{x[2], x[3], y[3], y[1/2]} /. s, 10^-4]";
+    assert_eq!(interpret(code).unwrap(), "{-1/2, -1667/10000, -1/2, 1}");
+  }
 }
 
 mod integrate_piecewise_disjunction {
@@ -31827,6 +31951,110 @@ mod ndsolve_finite_element_region {
     assert!(v[2] > 0.1, "upward flow on the left: {}", v[2]);
     assert_near(v[3], -v[2], 5e-3, "mirrored downward flow on the right");
     assert!(v[4] > 0.8, "dragged along under the lid: {}", v[4]);
+  }
+
+  /// A `NeumannValue` on the right-hand side is the outward flux
+  /// `n·(c ∇u)` of the operator written as `∇·(-c ∇u)`: `-Laplacian[u] ==
+  /// NeumannValue[1, x == 0]` has `∂u/∂n = 1` there, so with `u == 0` at
+  /// `x == 1` (and no flux elsewhere) `u = 1 - x`; the same value on the
+  /// side of `Laplacian[u]` flips the flux, `u = x - 1`, whichever side of
+  /// the equation it is written on.
+  #[test]
+  fn neumann_value_flux_and_its_sign() {
+    for (eq, at0) in [
+      (
+        "-Laplacian[u[x, y], {x, y}] == NeumannValue[1, x == 0]",
+        1.0,
+      ),
+      (
+        "Laplacian[u[x, y], {x, y}] == NeumannValue[1, x == 0]",
+        -1.0,
+      ),
+      (
+        "NeumannValue[1, x == 0] == Laplacian[u[x, y], {x, y}]",
+        -1.0,
+      ),
+      (
+        "Laplacian[u[x, y], {x, y}] == -NeumannValue[1, x == 0]",
+        1.0,
+      ),
+      (
+        "-Laplacian[u[x, y], {x, y}] == 2 NeumannValue[1/2, x == 0]",
+        1.0,
+      ),
+    ] {
+      let v = values(&format!(
+        "s = NDSolve[{{{eq}, DirichletCondition[u[x, y] == 0, x == 1]}}, \
+         u, Element[{{x, y}}, Rectangle[]]]; {{u[0, 0.5], u[0.5, 0.2], \
+         u[0.25, 0.9]}} /. First[s]"
+      ));
+      assert_near(v[0], at0, 1e-6, eq);
+      assert_near(v[1], at0 / 2.0, 1e-6, eq);
+      assert_near(v[2], at0 * 0.75, 1e-6, eq);
+    }
+  }
+
+  /// A `NeumannValue` varying along the boundary, next to a source:
+  /// `-Laplacian[u] == 1 + NeumannValue[y, x == 0]` with `u == 0` at `x ==
+  /// 1` and no flux elsewhere. Everything fed in (the source and the
+  /// boundary flux `∫ y dy = 1/2`) leaves through `x == 1`, so `∫ ∂x u`
+  /// over that side is `-(1 + 1/2)`.
+  #[test]
+  fn neumann_value_varying_along_the_boundary() {
+    let v = values(
+      "s = NDSolve[{-Laplacian[u[x, y], {x, y}] == 1 + NeumannValue[y, \
+       x == 0], DirichletCondition[u[x, y] == 0, x == 1]}, u, \
+       Element[{x, y}, Rectangle[]]]; f = u /. First[s]; \
+       {NIntegrate[(f[1, y] - f[0.99, y])/0.01, {y, 0, 1}], \
+       f[0, 0.9] - f[0, 0.1]}",
+    );
+    assert_near(v[0], -1.5, 2e-2, "outflow at x == 1");
+    assert!(v[1] > 0.05, "more fed in where y is large: {}", v[1]);
+  }
+
+  /// A `NeumannValue` linear in the unknown is a Robin condition:
+  /// `∂u/∂n = -u` at `x == 0` and `u == 1` at `x == 1` give `u = (1 +
+  /// x)/2`.
+  #[test]
+  fn neumann_value_robin_condition() {
+    let v = values(
+      "s = NDSolve[{-Laplacian[u[x, y], {x, y}] == NeumannValue[-u[x, y], \
+       x == 0], DirichletCondition[u[x, y] == 1, x == 1]}, u, \
+       Element[{x, y}, Rectangle[]]]; {u[0, 0.5], u[0.5, 0.2]} /. First[s]",
+    );
+    assert_near(v[0], 0.5, 1e-6, "x = 0");
+    assert_near(v[1], 0.75, 1e-6, "x = 0.5");
+  }
+
+  /// The flow through a rectangular duct: `Laplacian[u] + 10 ==
+  /// NeumannValue[0, x == 0 || y == 0]` on a quarter of the section (the
+  /// symmetry lines without flux), with the conditions given as a nested
+  /// list and the region a `DiscretizeRegion` mesh of an `ImplicitRegion`,
+  /// matches the series solution.
+  #[test]
+  fn neumann_value_on_a_discretized_mesh() {
+    let v = values(
+      "m = DiscretizeRegion[ImplicitRegion[0 <= x <= 1 && 0 <= y <= 1, \
+       {x, y}], MaxCellMeasure -> {\"Length\" -> 0.1}]; \
+       s = NDSolve[{Laplacian[u[x, y], {x, y}] + 10 == NeumannValue[0, \
+       x == 0 || y == 0], {DirichletCondition[u[x, y] == 0, x == 1], \
+       DirichletCondition[u[x, y] == 0, y == 1]}}, u, \
+       Element[{x, y}, m]]; {u[0, 0], u[0.5, 0.3]} /. First[s]",
+    );
+    // 20 Σ (-1)^n / k^3 (1 - Cosh[k y]/Cosh[k]) Cos[k x], k = (n + 1/2) π.
+    let exact = |x: f64, y: f64| {
+      (0..200)
+        .map(|n| {
+          let k = (n as f64 + 0.5) * std::f64::consts::PI;
+          let sign = if n % 2 == 0 { 1.0 } else { -1.0 };
+          20.0 * sign / k.powi(3)
+            * (1.0 - (k * y).cosh() / k.cosh())
+            * (k * x).cos()
+        })
+        .sum::<f64>()
+    };
+    assert_near(v[0], exact(0.0, 0.0), 1e-4, "corner");
+    assert_near(v[1], exact(0.5, 0.3), 1e-4, "interior");
   }
 
   /// Unknowns given applied to the variables give rules for the applied

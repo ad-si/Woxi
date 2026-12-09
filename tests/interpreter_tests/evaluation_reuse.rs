@@ -29,6 +29,33 @@ mod evaluation_reuse {
       );
     }
 
+    // A nest grown in a loop is reused across the loop's assignments, but
+    // not across one to a symbol it mentions.
+    #[test]
+    fn new_own_value_reaches_a_nested_accumulator() {
+      clear_state();
+      assert_eq!(
+        interpret(
+          "r = {}; Do[r = {r, x^i}, {i, 20}]; r; x = 2; Total[Flatten[r]]"
+        )
+        .unwrap(),
+        "2097150"
+      );
+    }
+
+    #[test]
+    fn block_reaches_a_nested_accumulator() {
+      clear_state();
+      assert_eq!(
+        interpret(
+          "r = {}; Do[r = {r, x^i}, {i, 20}]; r; \
+           {Block[{x = 2}, Total[Flatten[r]]], Last[r]}"
+        )
+        .unwrap(),
+        "{2097150, x^20}"
+      );
+    }
+
     #[test]
     fn unset_reaches_a_stored_value() {
       clear_state();
@@ -421,6 +448,35 @@ mod evaluation_reuse {
       assert_eq!(
         interpret("{Depth[r], Flatten[r] === Range[20000]^2}").unwrap(),
         "{20002, True}"
+      );
+    }
+
+    // The same with a symbolic element: the value mentions `x`, which is
+    // unprotected, yet assigning the loop variable `i` cannot change it,
+    // so each step evaluates only the new level. Evaluating the whole nest
+    // again on every step was quadratic and recursed once per level, past
+    // `$RecursionLimit` at 1024 levels.
+    #[test]
+    fn growing_a_symbolic_nested_list_in_a_loop_is_linear() {
+      clear_state();
+      let start = std::time::Instant::now();
+      interpret("r = {}; Do[r = {r, x^i}, {i, 20000}]").unwrap();
+      let elapsed = start.elapsed();
+      assert!(elapsed.as_secs() < 2, "20000 steps took {elapsed:?}");
+      assert_eq!(
+        interpret("{Depth[r], Last[r], Length[Flatten[r]]}").unwrap(),
+        "{20002, x^20000, 20000}"
+      );
+    }
+
+    // A call nested in itself by `Nest` is not evaluated all the way down
+    // on each step either.
+    #[test]
+    fn nesting_a_call_past_the_recursion_limit() {
+      clear_state();
+      assert_eq!(
+        interpret("Depth[Nest[g[#, y] &, 0, 3000]]").unwrap(),
+        "3001"
       );
     }
 

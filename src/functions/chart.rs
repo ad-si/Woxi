@@ -855,11 +855,16 @@ pub(crate) fn parse_style_directive_args(
   let mut font_size = None;
   let mut named = None;
   // A list of directives applies each of them in turn, so
-  // `Style[expr, {Orange, 18}]` is the same as `Style[expr, Orange, 18]`.
+  // `Style[expr, {Orange, 18}]` is the same as `Style[expr, Orange, 18]`;
+  // a `Directive[…]` groups them the same way, at any depth, so
+  // `LabelStyle -> {Directive[Medium]}` is the same as `LabelStyle -> Medium`.
   fn flatten_directives<'a>(args: &'a [Expr], out: &mut Vec<&'a Expr>) {
     for arg in args {
       match arg {
         Expr::List(items) => flatten_directives(items, out),
+        Expr::FunctionCall { name, args } if name == "Directive" => {
+          flatten_directives(args, out);
+        }
         other => out.push(other),
       }
     }
@@ -1085,11 +1090,22 @@ pub(crate) fn column_line_alignment(expr: &Expr) -> ColumnAlignment {
 /// larger legend size, and so is a title holding a `Piecewise`, whose cases
 /// stack behind a brace; any other title as `parse_styled_label` reads it.
 pub(crate) fn parse_plot_title_label(expr: &Expr) -> Option<StyledLabel> {
+  // A picture (`Graphics[…]`, possibly styled) titles the plot as itself at
+  // its own size. Its primitives are not read as text, which would size the
+  // title by the picture's InputForm.
+  if let Some((svg, w, h)) =
+    crate::functions::graphics::plot_label_graphic_svg(expr)
+  {
+    return Some(picture_label(svg, w, h, ""));
+  }
   if let Some((svg, w, h)) =
     crate::functions::graphics::plot_label_grid_svg(expr)
       .or_else(|| crate::functions::graphics::plot_label_legend_svg(expr))
       .or_else(|| crate::functions::graphics::plot_title_formula_svg(expr))
       .or_else(|| crate::functions::graphics::plot_label_piecewise_svg(expr))
+      .or_else(|| {
+        crate::functions::graphics::plot_label_formula_column_svg(expr)
+      })
   {
     let text = crate::functions::graphics::expr_to_svg_markup_lines(expr)
       .iter()
@@ -1572,6 +1588,13 @@ pub(crate) struct ChartOptions {
   pub legend_layout: LegendLayout,
   pub plot_range_x: Option<(f64, f64)>,
   pub plot_range_y: Option<(f64, f64)>,
+  /// `GridLines -> {xs, ys}`: the explicit vertical (`xs`) lines, styled by
+  /// `GridLinesStyle`. On a horizontal bar chart (`BarOrigin -> Left`) the
+  /// horizontal axis is the value axis, so these mark values.
+  pub grid_x_lines: Vec<(f64, crate::functions::plot::SeriesStyle)>,
+  /// `Method -> {"GridLinesInFront" -> True}`: grid lines drawn over the
+  /// bars instead of under them.
+  pub grid_lines_in_front: bool,
   /// `PlotRange -> s` (a bare number), whose value range `{-s, s}` a bar
   /// chart of nonnegative values starts at its bar origin `0` instead.
   pub plot_range_scalar: bool,
@@ -1597,6 +1620,11 @@ pub(crate) struct ChartOptions {
   /// `FrameTicks -> None | False`: a framed chart keeps its border but
   /// loses the tick marks and labels on it.
   pub frame_ticks: bool,
+  /// `FrameTicks -> spec`: what each frame edge (bottom, left, top, right)
+  /// carries, `None` when the option is not given. Currently consumed by
+  /// `Histogram`, whose explicit or `None` edges replace its automatic
+  /// frame ticks.
+  pub frame_edges: Option<[crate::functions::plot::FrameEdgeTicks; 4]>,
   /// `Frame -> True`: the plotting area is closed by a frame whose bottom
   /// and left edges carry the labeled ticks. Currently consumed by
   /// `Histogram` (`BarChart` reads its own frame sides).
@@ -3903,6 +3931,34 @@ pub(crate) fn chart_option_alias(name: &str) -> &str {
   }
 }
 
+/// Chart data with a `Quantity[{v1, v2, …}, unit]` (a quantity array)
+/// spelled out as `{Quantity[v1, unit], …}`, so the unit of its values can
+/// be read off the first one.
+fn quantity_list_items(data: &Expr) -> Expr {
+  match data {
+    Expr::FunctionCall { name, args }
+      if name == "Quantity"
+        && args.len() == 2
+        && matches!(&args[0], Expr::List(_)) =>
+    {
+      let Expr::List(items) = &args[0] else {
+        unreachable!()
+      };
+      Expr::List(
+        items
+          .iter()
+          .map(|v| Expr::FunctionCall {
+            name: "Quantity".to_string(),
+            args: vec![v.clone(), args[1].clone()].into(),
+          })
+          .collect::<Vec<_>>()
+          .into(),
+      )
+    }
+    other => other.clone(),
+  }
+}
+
 fn parse_chart_options(args: &[Expr]) -> ChartOptions {
   let mut opts = ChartOptions {
     svg_width: DEFAULT_WIDTH,
@@ -3922,6 +3978,8 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
     legend_layout: LegendLayout::Column,
     plot_range_x: None,
     plot_range_y: None,
+    grid_x_lines: Vec::new(),
+    grid_lines_in_front: false,
     plot_range_scalar: false,
     axes_origin: (None, None),
     bar_origin_left: false,
@@ -3930,6 +3988,7 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
     ticks_y: None,
     ticks: true,
     frame_ticks: true,
+    frame_edges: None,
     frame: false,
     layout: crate::functions::plot::BarLayout::Grouped,
     grid_layout: false,
@@ -3951,6 +4010,8 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
   // All` keeps the explicit range).
   let mut seen: std::collections::HashSet<&str> =
     std::collections::HashSet::new();
+  let mut grid_x_explicit: Vec<crate::functions::plot::GridLine> = Vec::new();
+  let mut grid_x_style: Option<crate::functions::plot::SeriesStyle> = None;
   for opt in &args[1..] {
     if let Some((name, replacement)) =
       crate::functions::graphics::option_name_value(opt)
@@ -4085,6 +4146,9 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
             } else {
               opts.axes_label = Some((x, y));
             }
+          } else if matches!(&val, Expr::Identifier(n) if n == "Automatic") {
+            // `Automatic` on unitless data draws no label (quantity data
+            // has it replaced by its unit in `chart_data_args`).
           } else if !matches!(&val, Expr::Identifier(n) if n == "None")
             && let Some(y) = label_text(&val)
           {
@@ -4198,6 +4262,8 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
             replacement,
             Expr::Identifier(s) if s == "None" || s == "False"
           );
+          opts.frame_edges =
+            Some(crate::functions::plot::parse_frame_ticks(replacement));
         }
         "BarOrigin" => {
           // Left/Right give horizontal bars; Bottom/Top stay vertical.
@@ -4295,10 +4361,55 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
           };
           opts.log_y = matches!(y_spec, Expr::String(s) if s == "Log");
         }
+        "GridLines" => {
+          let val = evaluate_expr_to_expr(replacement)
+            .unwrap_or_else(|_| replacement.clone());
+          if let crate::functions::plot::GridSide::Explicit(lines) =
+            crate::functions::plot::parse_grid_lines_spec(&val).0
+          {
+            grid_x_explicit = lines;
+          }
+        }
+        "GridLinesStyle" => {
+          grid_x_style =
+            crate::functions::plot::parse_grid_lines_style(replacement).0;
+        }
+        "Method" => {
+          let val = evaluate_expr_to_expr(replacement)
+            .unwrap_or_else(|_| replacement.clone());
+          let entries = match &val {
+            Expr::List(items) => items.to_vec(),
+            other => vec![other.clone()],
+          };
+          for entry in &entries {
+            if let Expr::Rule {
+              pattern,
+              replacement: v,
+            }
+            | Expr::RuleDelayed {
+              pattern,
+              replacement: v,
+            } = entry
+              && matches!(pattern.as_ref(),
+                Expr::String(k) if k == "GridLinesInFront")
+            {
+              opts.grid_lines_in_front =
+                matches!(v.as_ref(), Expr::Identifier(b) if b == "True");
+            }
+          }
+        }
         _ => {}
       }
     }
   }
+  opts.grid_x_lines = crate::functions::plot::resolve_grid_lines(
+    &grid_x_explicit,
+    false,
+    0.0,
+    0.0,
+    0.0,
+    grid_x_style.as_ref(),
+  );
   opts
 }
 
@@ -4383,6 +4494,29 @@ pub(crate) fn chart_data_args(
     return rewritten;
   }
   let mut new_args = rewritten.unwrap_or_else(|| args.to_vec());
+  // `AxesLabel -> Automatic` / `FrameLabel -> Automatic` label the value
+  // axis with the data's unit (`nm` for `Quantity[…, "Nanometers"]`), which
+  // is lost once the magnitudes are taken.
+  if let Some((_, unit)) =
+    crate::functions::list_plot::automatic_unit_axes_label(
+      &quantity_list_items(&data),
+    )
+    .filter(|(_, y)| !y.is_empty())
+  {
+    for opt in new_args.iter_mut().skip(1) {
+      if let Expr::Rule {
+        pattern,
+        replacement,
+      } = opt
+        && matches!(pattern.as_ref(),
+          Expr::Identifier(n) if n == "AxesLabel" || n == "FrameLabel")
+        && matches!(replacement.as_ref(),
+          Expr::Identifier(a) if a == "Automatic")
+      {
+        **replacement = Expr::String(unit.clone());
+      }
+    }
+  }
   new_args[0] = strip_quantities(&data);
   Some(new_args)
 }
@@ -4675,10 +4809,16 @@ pub fn bar_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .map(|(x, y)| (x.as_str(), y.as_str())),
       &opts.chart_style,
       &opts.chart_legends,
-      opts.plot_range_x,
+      // The chart is turned on its side, so the value axis runs along the
+      // picture's horizontal axis: an explicit `{xrange, yrange}` gives it
+      // the `xrange`, and the bare `{min, max}` form — the value range of
+      // any bar chart — applies to it as well.
+      opts.plot_range_x.or(opts.plot_range_y),
       &bar_labels,
       opts.aspect_ratio.filter(|_| !opts.fixed_height),
       bar_chart_look(args).label_style,
+      &opts.grid_x_lines,
+      opts.grid_lines_in_front,
     );
     return Ok(crate::graphics_result(svg));
   }
@@ -8941,10 +9081,16 @@ fn is_chart_only_option(name: &str) -> bool {
 }
 
 /// Parse a Histogram bin specification (`bspec`): an integer bin count,
-/// `{w}` (bin width), or `{{e1, e2, ...}}` (explicit bin edges). Anything
-/// else (e.g. `Automatic`) yields `None` (automatic binning).
+/// `{w}` (bin width), `{{e1, e2, ...}}` (explicit bin edges) or the name
+/// of a bin-width rule (`"Scott"`, …). Anything else (e.g. `Automatic`)
+/// yields `None` (automatic binning).
 fn parse_bin_spec(arg: &Expr) -> Option<BinSpec> {
   let evaluated = evaluate_expr_to_expr(arg).unwrap_or_else(|_| arg.clone());
+  if let Expr::String(name) = &evaluated
+    && crate::functions::list_helpers_ast::is_binning_method(name)
+  {
+    return Some(BinSpec::Method(name.clone()));
+  }
   if let Expr::List(outer) = &evaluated {
     // {{e1, e2, ...}} — a list wrapping the explicit bin edges.
     if outer.len() == 1

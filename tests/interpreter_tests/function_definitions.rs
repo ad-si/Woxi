@@ -939,6 +939,93 @@ mod default_values {
 mod compile {
   use super::*;
 
+  // A compiled function that calls itself (through the global symbol that
+  // holds it) recurses with its arguments bound at their declared types:
+  // integer arrays stay integer arrays and a real signature gives reals.
+  #[test]
+  fn self_recursive_compiled_function() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "g = Compile[{{c, _Integer, 1}, {n, _Integer}}, \
+         If[Length[c] >= n, c, g[Append[c, Length[c]^2], n]]]; g[{1}, 6]"
+      )
+      .unwrap(),
+      "{1, 1, 4, 9, 16, 25}"
+    );
+    assert_eq!(
+      interpret(
+        "h = Compile[{{x, _Real}, {k, _Integer}}, \
+         If[k == 0, x, h[x/2, k - 1]]]; {h[8, 3], h[8., 0]}"
+      )
+      .unwrap(),
+      "{1., 8.}"
+    );
+  }
+
+  // Each external call in a recursive compiled function runs once per
+  // level: a self-call must not make the whole run start over.
+  #[test]
+  fn self_recursive_compiled_function_calls_out_once_per_level() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "cnt = 0; p[a_List] := (cnt++; Total[a]); \
+         s = Compile[{{v, _Integer, 1}, {k, _Integer}}, \
+         If[k == 0, 0, p[v] + s[v, k - 1]]]; {s[Range[100], 5], cnt}"
+      )
+      .unwrap(),
+      "{25250, 5}"
+    );
+  }
+
+  // External calls on a large array see its current contents, also after
+  // the array was changed in place between two calls.
+  #[test]
+  fn external_calls_on_a_changed_array() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "q[a_] := Total[a]; t = Compile[{{v, _Integer, 1}}, \
+         Module[{w = v, a}, a = q[w]; w[[1]] = 1000; {a, q[w], q[v]}]]; \
+         t[Range[100]]"
+      )
+      .unwrap(),
+      "{5050, 6049, 5050}"
+    );
+    assert_eq!(
+      interpret(
+        "q[a_] := Total[a]; t = Compile[{{v, _Integer, 1}}, \
+         Module[{w = v, a}, a = q[w]; AppendTo[w, 7]; {a, q[w]}]]; \
+         t[Range[100]]"
+      )
+      .unwrap(),
+      "{5050, 5057}"
+    );
+  }
+
+  // A random walk that retries through a recursive compiled step keeps
+  // growing a set of distinct lattice points.
+  #[test]
+  fn recursive_compiled_random_growth() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "nb[a_List] := RandomChoice[a] + \
+         RandomChoice[{{1, 0}, {0, 1}, {-1, 0}, {0, -1}}]; \
+         grow = Compile[{{c, _Integer, 2}}, \
+         (If[!MemberQ[c, #], Append[c, #], grow[c]] &)[nb[c]], \
+         {{nb[_], _Integer, 1}}]; SeedRandom[7]; \
+         pts = Nest[grow, {{0, 0}}, 200]; \
+         {Length[pts], Length[Union[pts]], \
+          AllTrue[Rest[pts], Function[pt, \
+           MemberQ[Total[Abs[# - pt]] & /@ pts, 1]]]}"
+      )
+      .unwrap(),
+      "{201, 201, True}"
+    );
+  }
+
   // An exact argument at a machine-number position becomes a machine
   // number, complex ones included, so a compiled Newton iteration started
   // at an exact grid point does not build up huge exact rationals.

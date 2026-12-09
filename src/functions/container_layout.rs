@@ -385,7 +385,11 @@ pub fn remember_plot_call(name: &str, args: &[Expr], result: &Expr) {
   let Some(svg) = plot_svg(result) else {
     return;
   };
+  // A graphics layout fixes the size of the picture it lays out (its result
+  // carries an `ImageSize` of its own), so a list or `Column` it is shown in
+  // draws it at that size rather than reducing it.
   if args.is_empty()
+    || is_graphics_layout(name)
     || has_explicit_image_size(&args[1..])
     || args.iter().any(has_side_effects)
   {
@@ -403,6 +407,12 @@ pub fn remember_plot_call(name: &str, args: &[Expr], result: &Expr) {
     }
     calls.push_back((key, name.to_string(), args));
   });
+}
+
+/// Whether `name` lays pictures out as one picture (`GraphicsRow`,
+/// `GraphicsColumn`, `GraphicsGrid`).
+fn is_graphics_layout(name: &str) -> bool {
+  matches!(name, "GraphicsRow" | "GraphicsColumn" | "GraphicsGrid")
 }
 
 fn recalled_plot_call(svg: &str) -> Option<(String, Vec<Expr>)> {
