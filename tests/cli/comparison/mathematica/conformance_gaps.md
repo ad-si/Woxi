@@ -13191,3 +13191,44 @@ estimates parameters for a bare sample: `DistributionFitTest[{1, 2, 3, 4,
 unevaluated. Against a fixed distribution the p-values disagree:
 `DistributionFitTest[{1, 2, 3, 4, 5.}, NormalDistribution[3, 1.5]]` is
 `0.9981711790526621` in wolframscript and `0.999561524655198` in Woxi.
+
+## Simplify of a quotient whose numerator is divisible by the variable
+
+Found while decoding the logarithm orientation of
+`Integrate[p/(a + b x)]` (2026-12-09). Wolfram orients that logarithm by
+the denominator sign that `Simplify[p/(a + b x)]` shows (124 of 124
+probes). Woxi does the same when `p` has a constant term or is a monomial,
+and there its `Simplify` agrees with Wolfram.
+
+For a sum divisible by the variable, Wolfram's `Simplify` factors the
+numerator and picks the orientation by a `SimplifyCount` contest that
+Woxi does not reproduce. Woxi differs on 27 of 74 probes of
+`Simplify[(d x + e x^2 + f x^3)/(2 - 3 x)]`:
+
+```text
+Simplify[(-x + x^2)/(2 - 3 x)]   Wolfram: -(((-1 + x)*x)/(-2 + 3*x))
+                                 Woxi:    (x - x^2)/(-2 + 3*x)
+Simplify[(x - 2 x^2)/(2 - 3 x)]  Wolfram: (x*(-1 + 2*x))/(-2 + 3*x)
+                                 Woxi:    (x - 2*x^2)/(2 - 3*x)
+```
+
+No simple sign rule fits those orientations. `Integrate` therefore keeps
+its previous logarithm for such numerators.
+
+Two related `Simplify` ties remain:
+
+- A factored input with a lower `SimplifyCount` is kept by Wolfram and
+  expanded by Woxi: `Simplify[4 (x - 1)/(2 - 3 x)]` is
+  `(4*(-1 + x))/(2 - 3*x)` in Wolfram and `(-4*(-1 + x))/(-2 + 3*x)` in
+  Woxi. Through it, `Integrate[4 (x - 1)/(2 - 3 x), x]` takes the other
+  logarithm.
+- A quotient that `Cancel` produced loses a tie to its flip in Wolfram,
+  while the literal input wins one: `Simplify[-2 x/(-2 + 2 x)]` is
+  `x/(1 - x)`, but `Simplify[-x/(-2 + x)]` stays `-(x/(-2 + x))`. Woxi's
+  candidate selection does not see the pre-`Cancel` input, so it keeps
+  `-(x/(-1 + x))` for the first.
+
+A global "return the input unless strictly simpler" guard was tried and
+rejected. Woxi's `wl_simplify_count` disagrees with `Simplify`SimplifyCount`
+on several decoded ties, such as `(-2 - 4 x)/(1 + 5 x)`, which is 16 for
+both forms in Wolfram.

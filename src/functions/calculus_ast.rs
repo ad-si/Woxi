@@ -8596,8 +8596,94 @@ fn try_integrate_rational(
   den_expr: &Expr,
   var: &str,
 ) -> Option<Expr> {
-  try_integrate_rational_by_factors(num_expr, den_expr, var)
-    .or_else(|| integrate_rational_hermite(num_expr, den_expr, var))
+  let result = try_integrate_rational_by_factors(num_expr, den_expr, var)
+    .or_else(|| integrate_rational_hermite(num_expr, den_expr, var))?;
+  Some(
+    match simplified_linear_log_orientation(num_expr, den_expr, var) {
+      Some(orientation) => orient_linear_logs(result, var, orientation),
+      None => result,
+    },
+  )
+}
+
+/// The orientation Wolfram gives the logarithm of a linear denominator of
+/// mixed signs: the sign that denominator takes in `Simplify` of the
+/// integrand. `(-5 + 2 x)/(2 - 3 x)` integrates with `Log[-2 + 3 x]` and
+/// `(5 + 2 x)/(2 - 3 x)` with `Log[2 - 3 x]`, whichever way the
+/// denominator is typed. The primitive coefficients `[c0, c1]` of the
+/// oriented denominator, or `None` when the denominator is no such factor.
+fn simplified_linear_log_orientation(
+  num_expr: &Expr,
+  den_expr: &Expr,
+  var: &str,
+) -> Option<[i128; 2]> {
+  use crate::functions::polynomial_ast::{
+    expand_and_combine, extract_poly_coeffs,
+  };
+  // Not for a sum divisible by the variable: Simplify factors it and
+  // picks its orientation by a SimplifyCount contest that Woxi does not
+  // yet reproduce (see conformance_gaps.md).
+  let num = extract_poly_coeffs(&expand_and_combine(num_expr), var)?;
+  if num.first().is_none_or(|c| *c == 0)
+    && num.iter().filter(|c| **c != 0).count() > 1
+  {
+    return None;
+  }
+  let integrand = div2(num_expr.clone(), den_expr.clone());
+  let den = extract_poly_coeffs(&expand_and_combine(den_expr), var)?;
+  let [d0, d1] = den.as_slice() else {
+    return None;
+  };
+  if *d0 == 0 || (*d0 < 0) == (*d1 < 0) {
+    return None;
+  }
+  let g = gcd_i128(d0.abs(), d1.abs());
+  let primitive = [d0 / g, d1 / g];
+  let simplified = crate::evaluator::evaluate_function_call_ast(
+    "Simplify",
+    std::slice::from_ref(&integrand),
+  )
+  .ok()?;
+  let mut found = None;
+  rewrite_subexprs(&simplified, &mut |e| {
+    if found.is_none()
+      && let Some(c) = extract_poly_coeffs(&expand_and_combine(e), var)
+      && let [c0, c1] = c.as_slice()
+      && *c1 != 0
+    {
+      let h = gcd_i128(c0.abs(), c1.abs());
+      let p = [c0 / h, c1 / h];
+      if p == primitive || p == [-primitive[0], -primitive[1]] {
+        found = Some(p);
+        return Some(Some(e.clone()));
+      }
+    }
+    Some(None)
+  })?;
+  found
+}
+
+/// `result` with every logarithm of `±(c0 + c1 var)` written as the
+/// logarithm of `orientation` (primitive coefficients).
+fn orient_linear_logs(result: Expr, var: &str, orientation: [i128; 2]) -> Expr {
+  use crate::functions::polynomial_ast::{
+    coeffs_to_expr, expand_and_combine, extract_poly_coeffs,
+  };
+  let opposite = [-orientation[0], -orientation[1]];
+  let rewritten = rewrite_subexprs(&result, &mut |e| {
+    if let Expr::FunctionCall { name, args } = e
+      && name == "Log"
+      && let [arg] = args.as_slice()
+      && let Some(c) = extract_poly_coeffs(&expand_and_combine(arg), var)
+      && c.as_slice() == opposite
+    {
+      return Some(Some(call1("Log", coeffs_to_expr(&orientation, var))));
+    }
+    Some(None)
+  });
+  rewritten
+    .and_then(|r| crate::evaluator::evaluate_expr_to_expr(&r).ok())
+    .unwrap_or(result)
 }
 
 /// ∫ P/Q dx for a denominator with repeated factors the factor-based rules
@@ -12654,6 +12740,66 @@ fn integrate_by_rules(expr: &Expr, var: &str) -> Option<Expr> {
                   var,
                 )
               };
+              // A linear denominator of mixed signs takes the orientation
+              // `Simplify` gives the whole integrand, and an integer
+              // constant stays outside: Wolfram integrates `-2 x/(2 - 3 x)`
+              // as `2 ∫ x/(-2 + 3 x)`, to `(2 (-2 + 3 x + 2 Log[-2 + 3 x]))/9`.
+              let integer_const = match const_factors.as_slice() {
+                [] => None,
+                [c] => Some((*c).clone()),
+                cs => crate::evaluator::evaluate_expr_to_expr(&times(
+                  cs.iter().map(|e| (*e).clone()).collect(),
+                ))
+                .ok(),
+              }
+              .filter(|c| matches!(c, Expr::Integer(_)));
+              let shares_content =
+                poly_coeffs(&denominator).is_some_and(|den| {
+                  poly_coeffs(&apply_const(numerator.clone())).is_some_and(
+                    |num| {
+                      num.iter().chain(den.iter()).copied().fold(0, gcd_i128)
+                        > 1
+                        || crate::functions::polynomial_ast::poly_gcd(
+                          &num, &den,
+                        )
+                        .is_some_and(|common| common.len() > 1)
+                    },
+                  )
+                });
+              if let Some(Expr::Integer(k)) = integer_const
+                && !shares_content
+                && let Some(den) = poly_coeffs(&denominator)
+                && let [d0, d1] = den.as_slice()
+                && *d0 != 0
+                && (*d0 < 0) != (*d1 < 0)
+              {
+                let orientation = simplified_linear_log_orientation(
+                  &apply_const(numerator.clone()),
+                  &denominator,
+                  var,
+                );
+                let flip = orientation.is_some_and(|o| (o[0] < 0) != (*d0 < 0));
+                let (den_expr, k) = if flip {
+                  (
+                    crate::functions::polynomial_ast::coeffs_to_expr(
+                      &[d0.checked_neg()?, d1.checked_neg()?],
+                      var,
+                    ),
+                    k.checked_neg()?,
+                  )
+                } else {
+                  (denominator.clone(), k)
+                };
+                if let Some(result) =
+                  try_integrate_rational(&numerator, &den_expr, var)
+                {
+                  let result = match orientation {
+                    Some(o) => orient_linear_logs(result, var, o),
+                    None => result,
+                  };
+                  return Some(times2(Expr::Integer(k), result));
+                }
+              }
               let include_constants = !const_factors.is_empty()
                 && poly_coeffs(&denominator).is_some_and(|den| {
                   (den.len() == 2 && den[1].abs() != 1)

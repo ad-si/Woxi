@@ -33195,3 +33195,78 @@ mod integrate_collected_linear_argument {
     }
   }
 }
+
+/// The logarithm of a linear denominator of mixed signs takes the
+/// orientation `Simplify` gives the integrand, and an integer factor of the
+/// integrand stays outside the antiderivative.
+mod linear_denominator_log_orientation {
+  use super::*;
+
+  #[test]
+  fn orientation_follows_simplify() {
+    for (code, expected) in [
+      (
+        "Integrate[(-5 + 2 x)/(2 - 3 x), x]",
+        "(4 - 6*x + 11*Log[-2 + 3*x])/9",
+      ),
+      (
+        "Integrate[(5 + 2 x)/(2 - 3 x), x]",
+        "(4 - 6*x - 19*Log[2 - 3*x])/9",
+      ),
+      (
+        "Integrate[(-1 + 2 x)/(2 - 3 x), x]",
+        "(4 - 6*x - Log[-2 + 3*x])/9",
+      ),
+      (
+        "Integrate[(1 - 2 x)/(2 - 3 x), x]",
+        "(-4 + 6*x + Log[2 - 3*x])/9",
+      ),
+      (
+        "Integrate[(3 - x)/(2 - 3 x), x]",
+        "(-2 + 3*x - 7*Log[-2 + 3*x])/9",
+      ),
+      (
+        "Integrate[(-5 + 2 x)/(-2 + 3 x), x]",
+        "(-4 + 6*x - 11*Log[2 - 3*x])/9",
+      ),
+      (
+        "Integrate[(-5 + 2 x)/(1 - 3 x), x]",
+        "(2 - 6*x + 13*Log[-1 + 3*x])/9",
+      ),
+      (
+        "Integrate[(-5 + 2 x - 5 x^2 - 3 x^3)/(2 - 3 x), x]",
+        "(-196 + 144*x + 189*x^2 + 54*x^3 + 366*Log[-2 + 3*x])/162",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn integer_factor_stays_outside() {
+    for (code, expected) in [
+      (
+        "Integrate[2 x/(1 - 3 x), x]",
+        "(2*(1 - 3*x - Log[1 - 3*x]))/9",
+      ),
+      (
+        "Integrate[2 x/(2 - 3 x), x]",
+        "(2*(2 - 3*x - 2*Log[2 - 3*x]))/9",
+      ),
+      (
+        "Integrate[-2 x/(2 - 3 x), x]",
+        "(2*(-2 + 3*x + 2*Log[-2 + 3*x]))/9",
+      ),
+      (
+        "Integrate[-2 x/(2 + 3 x), x]",
+        "(-2*(2 + 3*x - 2*Log[2 + 3*x]))/9",
+      ),
+      (
+        "Integrate[3 (1 + 2 x)/(2 - 3 x), x]",
+        "(4 - 6*x - 7*Log[2 - 3*x])/3",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
