@@ -26110,6 +26110,19 @@ mod ndsolve_delay_equations {
     let code = "s = NDSolve[{x'[t] == -x[t - 37/100], x[t /; t <= 0] == 1},        x, {t, 0, 2}]; Round[{x[0.7], x[1.]} /. First[s], 10^-7]";
     assert_eq!(interpret(code).unwrap(), "{7089/20000, 1955207/10000000}");
   }
+
+  /// An algebraic equation `y[t] == x[t - 1]` defines a delayed copy of an
+  /// integrated function: `x'[t] == -y[t]` is `x'[t] == -x[t - 1]` (exact
+  /// method-of-steps values x(2) == -1/2, x(3) == -1/6), and `y`, returned
+  /// as a solution of its own, reads the delay history (it used to come
+  /// back Indeterminate).
+  #[test]
+  fn algebraic_equation_for_a_delayed_copy() {
+    let code = "s = First[NDSolve[{x'[t] == -y[t], y[t] == x[t - 1], \
+       x[t /; t <= 0] == 1, y[t /; t <= 0] == 1}, {x, y}, {t, 0, 3}]]; \
+       Round[{x[2], x[3], y[3], y[1/2]} /. s, 10^-4]";
+    assert_eq!(interpret(code).unwrap(), "{-1/2, -1667/10000, -1/2, 1}");
+  }
 }
 
 mod integrate_piecewise_disjunction {

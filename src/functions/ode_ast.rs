@@ -7293,6 +7293,21 @@ fn ndsolve_system(
   // initial point those are the (constant) history conditions, afterwards
   // the steps the integrator has accepted so far.
   let _dde_guard = DdeGuard;
+  // An eliminated function defined as a delayed copy (`y[t] == x[t - c]`)
+  // reads the delay history as the equations do, even when no equation
+  // reads it.
+  let eliminated_delayed: Vec<Expr> = eliminated
+    .iter()
+    .map(|(_, solved)| {
+      replace_delayed_values(
+        solved,
+        &funcs,
+        &state_offset,
+        x_name,
+        &delay_found,
+      )
+    })
+    .collect();
   if !delay_found.borrow().is_empty() {
     if !matches!(kind, ProblemKind::Initial { .. }) || !time_events_empty {
       return Ok(None);
@@ -7932,7 +7947,7 @@ fn ndsolve_system(
 
   // An eliminated function is sampled from its constraint solution at the
   // same grid, so it comes back as an InterpolatingFunction like the rest.
-  for (f, solved) in &eliminated {
+  for ((f, _), solved) in eliminated.iter().zip(&eliminated_delayed) {
     // The solution may be written with the numerically-eliminated unknowns,
     // which are read from the extra slots past the placeholders.
     let rewritten = substitute_function_values(solved, &implicit_funcs, x_name);
