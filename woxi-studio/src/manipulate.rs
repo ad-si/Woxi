@@ -11232,6 +11232,53 @@ mod tests {
     );
   }
 
+  /// A `TraditionalForm` caption of a `HoldForm`-held formula typesets the
+  /// formula in conventional notation, keeping the written term order, and
+  /// a formula whose only presentation pieces are subscripts (including a
+  /// subscripted function head) does too, rather than leaking the source
+  /// `p[Q] == b - a Q` or `Subscript[f, k][x, y]`.
+  #[test]
+  fn control_label_typesets_held_and_subscripted_traditional_formula() {
+    for (label, expected) in [
+      ("TraditionalForm@HoldForm[g[u]]", "g(u)"),
+      (
+        "TraditionalForm@HoldForm[g[u] == s - r u]",
+        "g(u) = s - r\u{2009}u",
+      ),
+      (
+        "TraditionalForm[HoldForm[w == (s - r) u]]",
+        "w = (s - r)\u{2009}u",
+      ),
+      (
+        "TraditionalForm@HoldForm[Subscript[f, 2][x, y] = (g[u] - Subscript[k, 1]) y]",
+        "f₂(x, y) = (g(u) - k₁)\u{2009}y",
+      ),
+      (
+        "TraditionalForm[Subscript[w, 1] == 2 Subscript[k, 2]]",
+        "w₁ = 2\u{2009}k₂",
+      ),
+    ] {
+      let code = format!(
+        "Manipulate[a, Text@Row[{{\"cap \", {label}}}], {{{{a, 0, {label}}}, 0, 1}}]"
+      );
+      let expr = woxi::interpret_to_expr(&code)
+        .expect("Manipulate should parse and hold");
+      let state =
+        ManipulateState::from_expr(&expr).expect("widget should build");
+      let dump = format!("{:?}", state.controls);
+      assert!(
+        dump.contains(&format!("label: {:?}", format!("cap {expected}"))),
+        "{label}: {dump}"
+      );
+      let c = state.controls.iter().find(|c| c.name() == "a").unwrap();
+      let dump = format!("{c:?}");
+      assert!(
+        dump.contains(&format!("label: {expected:?}")),
+        "{label}: {dump}"
+      );
+    }
+  }
+
   /// A caption that writes a sample mean as `Subscript[OverBar[X], 1]` must
   /// typeset the bar over the letter, not leak the raw `OverBar[X]` source.
   #[test]

@@ -69533,9 +69533,14 @@ pub(crate) fn italicize_label_greek(runs: &mut Vec<LabelRun>) {
 /// notation inside a caption.
 fn is_traditional_math(expr: &Expr) -> bool {
   match expr {
+    // A scripted symbol (`Subscript[c, 1]`) is a mathematical quantity too.
     Expr::FunctionCall { name, .. } => {
       crate::functions::predicate_ast::is_numeric_function(name)
         || !crate::evaluator::functions::is_builtin_symbol(name)
+        || matches!(
+          name.as_str(),
+          "Subscript" | "Superscript" | "Subsuperscript"
+        )
     }
     Expr::BinaryOp { op, .. } => matches!(
       op,
@@ -69545,6 +69550,9 @@ fn is_traditional_math(expr: &Expr) -> bool {
         | crate::syntax::BinaryOperator::Divide
         | crate::syntax::BinaryOperator::Power
     ),
+    // A call through a compound head — `Subscript[π, 1][q, r]` — is a
+    // function application like `f[x]`, set as `π₁(q, r)`.
+    Expr::CurriedCall { func, .. } => is_traditional_math(func),
     _ => false,
   }
 }
@@ -69583,6 +69591,8 @@ fn is_traditional_relation(expr: &Expr) -> bool {
         "Equal" | "Unequal" | "Less" | "LessEqual" | "Greater" | "GreaterEqual"
       ) && args.len() >= 2
         && args.iter().all(operand_ok)
+        // A held definition `f[x] = rhs` reads as the equation `f(x) = rhs`.
+        || name == "Set" && args.len() == 2 && args.iter().all(operand_ok)
     }
     _ => false,
   }
@@ -69736,6 +69746,35 @@ fn manipulate_label_runs_inner(expr: &Expr, italic: bool) -> Vec<LabelRun> {
         ..Default::default()
       }]
     };
+  }
+  // A `TraditionalForm` formula whose only presentation pieces are scripts
+  // (`π₁(q₁, q₂) = (p(Q) - c₁) q₁`, a subscripted cost in a price
+  // equation), or that is held unevaluated by `HoldForm`/`Defer`, typesets
+  // in conventional notation like a plain one, as long as one line of text
+  // can show all of it. A held formula keeps its terms in the order written.
+  if let Expr::FunctionCall { name, args } = expr
+    && name == "TraditionalForm"
+    && args.len() == 1
+    && contains_presentation_head(&args[0])
+    && let formula = match &args[0] {
+      Expr::FunctionCall { name: hold, args: held }
+        if matches!(hold.as_str(), "HoldForm" | "Defer") && held.len() == 1 =>
+      {
+        &held[0]
+      }
+      other => other,
+    }
+    && (is_traditional_math(formula) || is_traditional_relation(formula))
+    && !contains_non_script_presentation_head(formula)
+    && let Some(mut runs) = traditional_box_runs(
+      &crate::evaluator::dispatch::complex_and_special::
+        expr_to_box_form_traditional(&args[0]),
+    )
+  {
+    for run in &mut runs {
+      run.italic |= italic;
+    }
+    return runs;
   }
   match expr {
     // `Null` — what a trailing comma in a `Row`/`Column` item list leaves
@@ -70547,34 +70586,67 @@ fn joined_label_runs(
 /// renderer sets properly — a layout, a style, or a script. Arithmetic over
 /// pieces that have none of these gains nothing from recursing, so it stays
 /// on the OutputForm path that already handles precedence and signs.
+/// Whether `expr` holds a presentation head (see
+/// `contains_presentation_head`) other than a sub- or superscript.
+fn contains_non_script_presentation_head(expr: &Expr) -> bool {
+  match expr {
+    Expr::FunctionCall { name, args } => {
+      (is_presentation_head(name)
+        && !matches!(
+          name.as_str(),
+          "Subscript" | "Superscript" | "Subsuperscript"
+        ))
+        || args.iter().any(contains_non_script_presentation_head)
+    }
+    Expr::BinaryOp { left, right, .. } => {
+      contains_non_script_presentation_head(left)
+        || contains_non_script_presentation_head(right)
+    }
+    Expr::CurriedCall { func, args } => {
+      contains_non_script_presentation_head(func)
+        || args.iter().any(contains_non_script_presentation_head)
+    }
+    Expr::List(items) => {
+      items.iter().any(contains_non_script_presentation_head)
+    }
+    _ => false,
+  }
+}
+
+/// Whether `name` is a head that lays out or styles its content rather
+/// than standing for mathematics.
+fn is_presentation_head(name: &str) -> bool {
+  matches!(
+    name,
+    "Row"
+      | "Column"
+      | "Grid"
+      | "GraphicsRow"
+      | "GraphicsColumn"
+      | "GraphicsGrid"
+      | "Style"
+      | "StyleForm"
+      | "Invisible"
+      | "Text"
+      | "Tooltip"
+      | "HoldForm"
+      | "Defer"
+      | "DisplayForm"
+      | "TraditionalForm"
+      | "Subscript"
+      | "Superscript"
+      | "Subsuperscript"
+      | "Overscript"
+      | "Underscript"
+      | "DifferentialD"
+      | "Spacer"
+  )
+}
+
 fn contains_presentation_head(expr: &Expr) -> bool {
   match expr {
     Expr::FunctionCall { name, args } => {
-      matches!(
-        name.as_str(),
-        "Row"
-          | "Column"
-          | "Grid"
-          | "GraphicsRow"
-          | "GraphicsColumn"
-          | "GraphicsGrid"
-          | "Style"
-          | "StyleForm"
-          | "Invisible"
-          | "Text"
-          | "Tooltip"
-          | "HoldForm"
-          | "Defer"
-          | "DisplayForm"
-          | "TraditionalForm"
-          | "Subscript"
-          | "Superscript"
-          | "Subsuperscript"
-          | "Overscript"
-          | "Underscript"
-          | "DifferentialD"
-          | "Spacer"
-      ) || args.iter().any(contains_presentation_head)
+      is_presentation_head(name) || args.iter().any(contains_presentation_head)
     }
     Expr::BinaryOp { left, right, .. } => {
       contains_presentation_head(left) || contains_presentation_head(right)
