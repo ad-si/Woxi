@@ -1219,6 +1219,12 @@ pub fn map_indexed_ast(
   func: &Expr,
   list: &Expr,
 ) -> Result<Expr, InterpreterError> {
+  // A Rational, Complex or other atomic object has no parts to thread over.
+  if crate::functions::predicate_ast::is_atomic_number(list)
+    || crate::functions::predicate_ast::is_fully_atomic_object(list)
+  {
+    return Ok(list.clone());
+  }
   // MapIndexed threads over any non-atomic head, keeping it: List gives a
   // List, and a general head[...] gives head[f[e1, {1}], f[e2, {2}], ...].
   let (head, items): (Option<&String>, &[Expr]) = match list {
@@ -1243,8 +1249,23 @@ pub fn map_indexed_ast(
     | Expr::Real(_)
     | Expr::BigFloat(_, _)
     | Expr::String(_) => return Ok(list.clone()),
+    // Any other compound expression (a rule, a pattern, …) is taken apart
+    // into its head and parts like Map does: `MapIndexed[f, a -> b]` is
+    // `f[a, {1}] -> f[b, {2}]`.
     _ => {
-      return Ok(call("MapIndexed", vec![func.clone(), list.clone()]));
+      use crate::functions::expr_form::{ExprForm, decompose_expr};
+      let ExprForm::Composite { head, children } = decompose_expr(list) else {
+        return Ok(list.clone());
+      };
+      let mapped: Result<Vec<Expr>, _> = children
+        .iter()
+        .enumerate()
+        .map(|(i, child)| {
+          let index = Expr::List(vec![Expr::Integer((i + 1) as i128)].into());
+          apply_func_to_two_args(func, child, &index)
+        })
+        .collect();
+      return crate::evaluator::evaluate_function_call_ast(&head, &mapped?);
     }
   };
 

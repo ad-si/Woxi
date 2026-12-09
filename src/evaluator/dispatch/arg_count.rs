@@ -176,7 +176,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "BondQ" => Some((2, 2)),
     "BooleanConvert" => Some((1, 2)),
     "BooleanCountingFunction" => Some((2, 3)),
-    "BooleanMinimize" => Some((1, 2)),
+    "BooleanMinimize" => Some((1, 3)),
     "BooleanQ" => Some((1, 1)),
     "BooleanMinterms" => Some((1, 3)),
     // BooleanTable checks its own count: the 1-argument form is valid even
@@ -252,10 +252,9 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Commonest" => Some((1, 2)),
     "Compile" => Some((2, usize::MAX)),
     "Complex" => Some((2, 2)),
-    "ComplexExpand" => Some((1, 3)),
+    "ComplexExpand" => Some((1, 2)),
     "ComplexListPlot" => Some((1, usize::MAX)),
-    "ComplexPlot" => Some((2, usize::MAX)),
-    "ComplexPlot3D" => Some((2, usize::MAX)),
+    "ComplexPlot" => Some((2, 2)),
     "ComplexRegionPlot" => Some((2, usize::MAX)),
     "ComposeList" => Some((2, 2)),
     "CompositeQ" => Some((1, 1)),
@@ -283,8 +282,6 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Context" => Some((0, 1)),
     "ContinuedFraction" => Some((1, 2)),
     "ContinuedFractionK" => Some((2, 3)),
-    "ContourPlot" => Some((3, usize::MAX)),
-    "ContourPlot3D" => Some((4, usize::MAX)),
     "Convergents" => Some((1, 2)),
     "Convolve" => Some((4, usize::MAX)),
     "CoordinateBounds" => Some((1, 2)),
@@ -387,7 +384,6 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "DeleteDuplicates" => Some((1, 2)),
     "DeleteDuplicatesBy" => Some((1, 2)),
     "Denominator" => Some((1, 2)),
-    "DensityPlot" => Some((3, usize::MAX)),
     "Depth" => Some((1, 1)),
     "Derivative" => Some((1, usize::MAX)),
     "DesignMatrix" => Some((3, 3)),
@@ -421,10 +417,10 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "DiscreteAsymptotic" => Some((2, 3)),
     "DiscreteConvolve" => Some((4, 4)),
     "DiscreteHilbertTransform" => Some((1, 1)),
-    "DiscretePlot" => Some((2, usize::MAX)),
+    "DiscretePlot" => Some((2, 2)),
     "DiscreteIndicator" => Some((3, 3)),
     "DiscreteUniformDistribution" => Some((1, 1)),
-    "Discriminant" => Some((2, 3)),
+    "Discriminant" => Some((2, 2)),
     "DisjointQ" => Some((2, 3)),
     "DiskMatrix" => Some((1, 2)),
     "Distribute" => Some((1, 5)),
@@ -916,19 +912,38 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "ListQ" => Some((1, 1)),
     "ListZTransform" => Some((2, 3)),
     "LocationTest" => Some((1, usize::MAX)),
-    "DistributionFitTest" => Some((2, 3)),
+    // Function plots: exactly their iterators (or a `vars ∈ region`
+    // pair, see `is_region_plot_form`), then options.
+    "VectorPlot" => Some((3, 3)),
+    "StreamPlot" => Some((3, 3)),
+    "VectorDensityPlot" => Some((3, 3)),
+    "StreamDensityPlot" => Some((3, 3)),
+    "VectorPlot3D" => Some((4, 4)),
+    "StreamPlot3D" => Some((4, 4)),
+    "RegionPlot3D" => Some((4, 4)),
+    "RegionPlot" => Some((3, 3)),
+    "Plot3D" => Some((3, 3)),
+    "ContourPlot" => Some((3, 3)),
+    "DensityPlot" => Some((3, 3)),
+    "ContourPlot3D" => Some((4, 4)),
+    "SphericalPlot3D" => Some((3, 3)),
+    "ComplexPlot3D" => Some((2, 2)),
+    "LineIntegralConvolutionPlot" => Some((3, 3)),
+    "StackedListPlot" => Some((1, 1)),
+    "TernaryListPlot" => Some((1, 1)),
+    "DistributionFitTest" => Some((1, 3)),
     "Log" => Some((1, 2)),
     "LogGamma" => Some((1, 1)),
     "LogicalExpand" => Some((1, 1)),
     "LogIntegral" => Some((1, 1)),
     "LogisticSigmoid" => Some((1, 1)),
     "LogitModelFit" => Some((3, 3)),
-    "LogLinearPlot" => Some((2, usize::MAX)),
-    "LogLogPlot" => Some((2, usize::MAX)),
+    "LogLinearPlot" => Some((2, 2)),
+    "LogLogPlot" => Some((2, 2)),
     "LogLogisticDistribution" => Some((2, 2)),
     "LogNormalDistribution" => Some((2, 2)),
     "LogSeriesDistribution" => Some((1, 1)),
-    "LogPlot" => Some((2, usize::MAX)),
+    "LogPlot" => Some((2, 2)),
     "LongestCommonSequence" => Some((2, 2)),
     "LongestCommonSequencePositions" => Some((2, 2)),
     "LongestCommonSubsequence" => Some((2, 2)),
@@ -1119,7 +1134,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "ParallelSelect" => Some((1, 3)),
     "PalindromeQ" => Some((1, 1)),
     "ParabolicCylinderD" => Some((2, 2)),
-    "ParametricPlot" => Some((2, usize::MAX)),
+    "ParametricPlot" => Some((2, 3)),
     "ParetoDistribution" => Some((2, 4)),
     "Part" => Some((1, usize::MAX)),
     "Partition" => Some((2, 6)),
@@ -1168,7 +1183,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "PlanarAngle" => Some((1, 2)),
     "PolygonAngle" => Some((1, 2)),
     "PolygonCoordinates" => Some((1, 1)),
-    "Plot" => Some((2, usize::MAX)),
+    "Plot" => Some((2, 2)),
     "Pochhammer" => Some((2, 2)),
     // Unrestricted, like the other graphics primitive heads (`Line`,
     // `Polygon`, `Arrow`, …) that also carry no entry here: a Demonstrations
@@ -1180,7 +1195,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     // message and staying unevaluated.
     "PoissonDistribution" => Some((1, 1)),
     "PoissonProcess" => Some((1, 1)),
-    "PolarPlot" => Some((2, usize::MAX)),
+    "PolarPlot" => Some((2, 2)),
     "PolyGamma" => Some((1, 2)),
     "PolyLog" => Some((2, 3)),
     "PolynomialExtendedGCD" => Some((3, 4)),
@@ -1296,7 +1311,6 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "SignedRegionDistance" => Some((1, 2)),
     "FindShortestCurve" => Some((3, 3)),
     "ShortestCurveDistance" => Some((3, 3)),
-    "RegionPlot" => Some((3, usize::MAX)),
     "RegionWithin" => Some((2, 2)),
     "RegularExpression" => Some((1, 1)),
     "ReIm" => Some((1, 1)),
@@ -1318,7 +1332,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "ReplaceRepeated" => Some((1, 3)),
     "Rescale" => Some((1, 3)),
     "Rest" => Some((1, 1)),
-    "Resultant" => Some((3, 4)),
+    "Resultant" => Some((3, 3)),
     "Reverse" => Some((1, 2)),
     "ReverseGraph" => Some((1, 2)),
     "DirectedGraph" => Some((1, usize::MAX)),
@@ -1364,7 +1378,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Sec" => Some((1, 1)),
     "SecDegrees" => Some((1, 1)),
     "Sech" => Some((1, 1)),
-    "SeedRandom" => Some((0, 2)),
+    "SeedRandom" => Some((0, 1)),
     "Select" => Some((1, 3)),
     "SelectFirst" => Some((1, 3)),
     "SequenceAlignment" => Some((2, 3)),
@@ -1438,9 +1452,6 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "SSSTriangle" => Some((3, 3)),
     "StandardDeviation" => Some((1, 1)),
     "Standardize" => Some((1, 3)),
-    "StreamDensityPlot" => Some((3, usize::MAX)),
-    "VectorDensityPlot" => Some((3, usize::MAX)),
-    "StreamPlot" => Some((2, usize::MAX)),
     "StreamPosition" => Some((1, 1)),
     "Streams" => Some((0, 1)),
     "StringCases" => Some((1, usize::MAX)),
@@ -1690,7 +1701,6 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "VectorGreaterEqual" => Some((1, 2)),
     "VectorLess" => Some((1, 2)),
     "VectorLessEqual" => Some((1, 2)),
-    "VectorPlot" => Some((3, usize::MAX)),
     "VectorQ" => Some((1, 2)),
     "VertexEccentricity" => Some((2, 2)),
     "VertexInDegree" => Some((1, 2)),
@@ -1771,16 +1781,45 @@ const COUNT_BEFORE_OPTIONS: &[&str] = &[
   "Volume",
 ];
 
+/// Plots of functions over iterators, which take exactly their iterators
+/// (the counts in the table above) or a `vars ∈ region` pair.
+const FUNCTION_PLOTS: &[&str] = &[
+  "Plot",
+  "LogPlot",
+  "LogLinearPlot",
+  "LogLogPlot",
+  "PolarPlot",
+  "ParametricPlot",
+  "ComplexPlot",
+  "DiscretePlot",
+  "VectorPlot",
+  "StreamPlot",
+  "VectorDensityPlot",
+  "StreamDensityPlot",
+  "VectorPlot3D",
+  "StreamPlot3D",
+  "RegionPlot3D",
+  "RegionPlot",
+  "Plot3D",
+  "ContourPlot",
+  "DensityPlot",
+  "ContourPlot3D",
+  "SphericalPlot3D",
+  "ComplexPlot3D",
+  "LineIntegralConvolutionPlot",
+];
+
 /// Whether the built-in `name` takes options at all.
 pub fn takes_options(name: &str) -> bool {
   FUNCTIONS_WITH_OPTIONS.contains(name)
 }
 
-/// Whether `e` can be an option argument: a rule, or a list of them.
+/// Whether `e` can be an option argument: a rule, or a list of them (`{}`
+/// among them, as `MatchQ[{}, OptionsPattern[]]` is True).
 fn is_option_arg(e: &Expr) -> bool {
   match e {
     Expr::Rule { .. } | Expr::RuleDelayed { .. } => true,
-    Expr::List(items) => !items.is_empty() && items.iter().all(is_option_arg),
+    Expr::List(items) => items.iter().all(is_option_arg),
     _ => false,
   }
 }
@@ -1801,12 +1840,15 @@ pub fn check_arg_count(
   args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
   if let Some(counts) = discrete_arg_counts(name) {
-    // Trailing options (`AccuracyGoal -> 8`, …) are not arguments.
+    // Trailing options (`AccuracyGoal -> 8`, …) are not arguments; an
+    // empty list is (`BellY[0, 0, {}]`).
     let n = args.len()
       - args[1.min(args.len())..]
         .iter()
         .rev()
-        .take_while(|a| is_option_arg(a))
+        .take_while(|a| {
+          is_option_arg(a) && !matches!(a, Expr::List(l) if l.is_empty())
+        })
         .count();
     if counts.contains(&n) {
       return None;
@@ -1821,10 +1863,34 @@ pub fn check_arg_count(
     return Some(Ok(unevaluated(name, args)));
   }
   let (min, max) = get_arg_count_range(name)?;
+  // A function plot takes no rule as an argument: all its trailing rules
+  // are options, and `f, vars ∈ region` stands for the iterators.
+  if FUNCTION_PLOTS.contains(&name) {
+    let n = args.len()
+      - args[1.min(args.len())..]
+        .iter()
+        .rev()
+        .take_while(|a| is_option_arg(a))
+        .count();
+    let region_form = n == 2
+      && matches!(&args[1], Expr::FunctionCall { name, .. } if name == "Element");
+    if n == min || region_form {
+      return None;
+    }
+  }
   // A function that takes options counts only the arguments before its
   // trailing options, as wolframscript does: `Fit[data, f, x,
   // WorkingPrecision -> 20]` has three arguments.
-  let n = if FUNCTIONS_WITH_OPTIONS.contains(name) {
+  let n = if FUNCTIONS_WITH_OPTIONS.contains(name)
+    && FUNCTION_PLOTS.contains(&name)
+  {
+    args.len()
+      - args[1.min(args.len())..]
+        .iter()
+        .rev()
+        .take_while(|a| is_option_arg(a))
+        .count()
+  } else if FUNCTIONS_WITH_OPTIONS.contains(name) {
     let trailing = args.iter().rev().take_while(|a| is_option_arg(a)).count();
     // A rule may also be a positional argument (`ReplaceAll`-style or a
     // data rule), so only discount options beyond what the minimum needs.
@@ -1846,14 +1912,32 @@ pub fn check_arg_count(
     && !COUNT_BEFORE_OPTIONS.contains(&name)
     && let Some(culprit) = args.iter().rev().find(|a| !is_option_arg(a))
   {
-    crate::emit_message(&format!(
-      "{name}::nonopt: Options expected (instead of {}) beyond position \
-       {max} in {}. An option must be a rule or a list of rules.",
-      crate::syntax::format_expr(culprit, crate::syntax::ExprForm::Output),
-      crate::syntax::format_expr(
-        &unevaluated(name, args),
-        crate::syntax::ExprForm::Output
+    use crate::syntax::MessagePiece;
+    let held = unevaluated(name, args);
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      MessagePiece::Text(format!(
+        "{name}::nonopt: Options expected (instead of "
+      )),
+      MessagePiece::Expr(culprit),
+      MessagePiece::Text(format!(") beyond position {max} in ")),
+      MessagePiece::Expr(&held),
+      MessagePiece::Text(
+        ". An option must be a rule or a list of rules.".to_string(),
       ),
+    ]));
+    return Some(Ok(unevaluated(name, args)));
+  }
+
+  // A few functions answer any wrong count with the short `argct` form,
+  // under their own name or `General`.
+  let argct_tag = match name {
+    "CharacterRange" => Some("General"),
+    "ComplexExpand" => Some("ComplexExpand"),
+    _ => None,
+  };
+  if let Some(tag) = argct_tag {
+    crate::emit_message(&format!(
+      "{tag}::argct: {name} called with {n} arguments."
     ));
     return Some(Ok(unevaluated(name, args)));
   }
@@ -1966,16 +2050,16 @@ fn machine_int_position(
     ("DeBruijnSequence", 2) => (2, Positive),
     ("HankelMatrix", 1) => (1, Positive),
     ("DiagonalMatrix" | "BitShiftLeft" | "BitShiftRight", 2) => (2, Machine),
-    ("PadLeft" | "PadRight", 2) => (2, MachineList),
+    ("PadLeft" | "PadRight", 2..=4) => (2, MachineList),
     ("HilbertMatrix" | "IdentityMatrix", 1) => (1, Dims),
     ("FourierDCTMatrix" | "FourierDSTMatrix", 1 | 2) => (1, Arg1),
     ("HighpassFilter" | "LowpassFilter", 3) => (3, Length),
-    ("ArrayPad", 2) => (2, PadAmount),
-    ("ArrayReshape", 2) => (2, ReshapeDims),
+    ("ArrayPad", 2 | 3) => (2, PadAmount),
+    ("ArrayReshape", 2 | 3) => (2, ReshapeDims),
     ("PerfectNumber", 1) => (1, TooLarge),
     ("Groupings", 2) => (1, GroupingsSpec),
     ("CenterArray", 1 | 2) => (argc, ArrayDimension),
-    ("Downsample" | "Upsample", 2) => (2, DownsampleFactor),
+    ("Downsample" | "Upsample", 2 | 3) => (2, DownsampleFactor),
     ("StringPadLeft" | "StringPadRight", 2 | 3) => (2, NonNegative),
     ("NumberExpand", 3) => (3, Positive),
     ("ToeplitzMatrix", 1) | ("UnitVector", 2) => (1, Positive),
@@ -2017,13 +2101,13 @@ pub fn check_machine_int_args(
   let non_machine = match arg {
     Expr::Integer(n) => i64::try_from(*n).is_err(),
     Expr::BigInteger(_) => true,
-    // IntegerString rounds a Real length, which must still be machine-sized.
-    Expr::Real(r) => name == "IntegerString" && r.abs() >= i64::MAX as f64,
     _ => false,
   };
-  // IntegerString's length must also be non-negative.
-  let negative_length =
-    name == "IntegerString" && matches!(arg, Expr::Integer(n) if *n < 0);
+  // IntegerString's length must be a non-negative integer, not a Real or a
+  // symbol (a list of lengths is threaded over).
+  let negative_length = name == "IntegerString"
+    && !matches!(arg, Expr::List(_))
+    && !matches!(arg, Expr::Integer(n) if *n >= 0);
   if !non_machine && !negative_length {
     return None;
   }
@@ -2119,4 +2203,39 @@ pub fn check_machine_int_args(
   pieces.push(crate::syntax::MessagePiece::Text(rest.to_string()));
   crate::emit_message(&crate::syntax::format_message_pieces(&pieces));
   Some(Ok(call_expr))
+}
+
+/// A builtin whose exact value at an integer past the machine integers
+/// wolframscript leaves alone (`Gamma[10^30]`, `HermiteH[10^30, 2]`): the
+/// call stays unevaluated, with no message, rather than starting a
+/// computation that cannot finish. `positive_only`: a huge negative
+/// integer still evaluates (`CatalanNumber[-10^30]` is 0).
+pub fn stays_unevaluated_past_machine_ints(name: &str, args: &[Expr]) -> bool {
+  let (pos, positive_only) = match (name, args.len()) {
+    (
+      "Gamma"
+      | "LogGamma"
+      | "Hyperfactorial"
+      | "BarnesG"
+      | "LogBarnesG"
+      | "AlternatingHarmonicNumber"
+      | "PrimitiveRoot",
+      1,
+    ) => (0, false),
+    ("CatalanNumber", 1) => (0, true),
+    (
+      "HermiteH" | "ChebyshevT" | "ChebyshevU" | "LegendreP" | "LegendreQ",
+      2,
+    ) => (0, false),
+    _ => return false,
+  };
+  match &args[pos] {
+    Expr::Integer(n) => {
+      i64::try_from(*n).is_err() && !(positive_only && *n < 0)
+    }
+    Expr::BigInteger(n) => {
+      !(positive_only && n.sign() == num_bigint::Sign::Minus)
+    }
+    _ => false,
+  }
 }

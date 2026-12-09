@@ -919,7 +919,20 @@ fn automatic_opacity_bands(values: &[f64]) -> Vec<(usize, usize, usize)> {
 pub fn density_plot3d_ast(
   args: &[Expr],
 ) -> Result<Option<Expr>, InterpreterError> {
-  if args.len() < 4 {
+  // Fewer than three iterators, and no `vars ∈ region`.
+  let positional = args
+    .iter()
+    .take_while(|a| !matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
+    .count();
+  if positional < 4 {
+    if (2..4).contains(&positional)
+      && !matches!(&args[1], Expr::FunctionCall { name, .. } if name == "Element")
+    {
+      crate::emit_message(
+        "DensityPlot3D::invlvar: A sequence of variables of the form {x, \
+         xmin, xmax} or vars ∈ region is expected beyond position 1.",
+      );
+    }
     return Ok(None);
   }
   reset_scalar_3d_cache();

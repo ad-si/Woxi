@@ -4983,9 +4983,14 @@ pub fn factorial_moment_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 pub fn mean_deviation_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Expr::List(items) = &args[0] {
     if items.is_empty() {
-      return Err(InterpreterError::EvaluationError(
-        "MeanDeviation: list must not be empty".into(),
-      ));
+      crate::emit_message(
+        "MeanDeviation::vecmat1: Argument {} is neither a nonempty vector nor a \
+         nonempty matrix.",
+      );
+      return Ok(Expr::FunctionCall {
+        name: "MeanDeviation".to_string(),
+        args: args.to_vec().into(),
+      });
     }
     if let Some(xs) = machine_real_values(items) {
       let mean = machine_real_mean(&xs);
@@ -5017,9 +5022,14 @@ pub fn mean_deviation_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 pub fn median_deviation_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Expr::List(items) = &args[0] {
     if items.is_empty() {
-      return Err(InterpreterError::EvaluationError(
-        "MedianDeviation: list must not be empty".into(),
-      ));
+      crate::emit_message(
+        "MedianDeviation::vecmat1: Argument {} is neither a nonempty vector nor a \
+         nonempty matrix.",
+      );
+      return Ok(Expr::FunctionCall {
+        name: "MedianDeviation".to_string(),
+        args: args.to_vec().into(),
+      });
     }
     // Compute median
     let median_expr = crate::functions::list_helpers_ast::median_ast(&args[0])?;
@@ -5054,10 +5064,18 @@ pub fn location_test_ast(full_args: &[Expr]) -> Result<Expr, InterpreterError> {
     .position(|a| crate::functions::expr_form::rule_parts(a).is_some())
     .unwrap_or(full_args.len());
   let args = &full_args[..positional];
-  if args.is_empty() || args.len() > 3 {
-    return Err(InterpreterError::EvaluationError(
-      "LocationTest expects 1 to 3 arguments".into(),
+  if args.is_empty() {
+    // A rule alone is the data, and no sample.
+    crate::emit_message(&format!(
+      "LocationTest::rctndm1: The argument {} at position 1 should be a \
+       rectangular array of real numbers with length greater than the \
+       dimension of the array or two such arrays of equal dimensionality.",
+      expr_to_string(&full_args[0])
     ));
+    return Ok(unevaluated("LocationTest", full_args));
+  }
+  if args.len() > 3 {
+    return Ok(unevaluated("LocationTest", full_args));
   }
   let (_, opts) = crate::evaluator::dispatch::split_trailing_options(
     &full_args[positional..],
@@ -5096,49 +5114,41 @@ pub fn location_test_ast(full_args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Determine one-sample vs two-sample
   let data = &args[0];
-  match data {
-    Expr::List(items) if !items.is_empty() => {
-      // Check if it's a two-sample test: {{...}, {...}}
+  let sample = |items: &[Expr]| -> Option<Vec<f64>> {
+    let vals = extract_numeric_list_flat(items).ok()?;
+    (vals.len() >= 2).then_some(vals)
+  };
+  let statistic = match data {
+    // Two-sample t-test: {{...}, {...}}
+    Expr::List(items)
       if items.len() == 2
         && matches!(&items[0], Expr::List(_))
-        && matches!(&items[1], Expr::List(_))
-      {
-        // Two-sample t-test
-        let vals1 = extract_numeric_list(&items[0])?;
-        let vals2 = extract_numeric_list(&items[1])?;
-        if vals1.len() < 2 || vals2.len() < 2 {
-          return Err(InterpreterError::EvaluationError(
-            "LocationTest: each sample needs at least 2 elements".into(),
-          ));
-        }
-        let (t_stat, df) = two_sample_t_test(&vals1, &vals2, mu0);
-        return Ok(format_location_test_result(
-          t_stat, df, &property, "T", &settings,
-        ));
-      }
-      // One-sample t-test
-      let vals = extract_numeric_list_flat(items)?;
-      if vals.len() < 2 {
-        return Err(InterpreterError::EvaluationError(
-          "LocationTest: need at least 2 elements".into(),
-        ));
-      }
-      let (t_stat, df) = one_sample_t_test(&vals, mu0);
-      Ok(format_location_test_result(
-        t_stat, df, &property, "T", &settings,
-      ))
+        && matches!(&items[1], Expr::List(_)) =>
+    {
+      let (Expr::List(a), Expr::List(b)) = (&items[0], &items[1]) else {
+        unreachable!()
+      };
+      sample(a)
+        .zip(sample(b))
+        .map(|(v1, v2)| two_sample_t_test(&v1, &v2, mu0))
     }
-    _ => Ok(unevaluated("LocationTest", full_args)),
-  }
-}
-
-fn extract_numeric_list(expr: &Expr) -> Result<Vec<f64>, InterpreterError> {
-  match expr {
-    Expr::List(items) => extract_numeric_list_flat(items),
-    _ => Err(InterpreterError::EvaluationError(
-      "LocationTest: expected a list of numbers".into(),
-    )),
-  }
+    // One-sample t-test
+    Expr::List(items) => sample(items).map(|v| one_sample_t_test(&v, mu0)),
+    _ => None,
+  };
+  let Some((t_stat, df)) = statistic else {
+    // Data that is no sample of real numbers, or too short a one.
+    crate::emit_message(&format!(
+      "LocationTest::rctndm1: The argument {} at position 1 should be a \
+       rectangular array of real numbers with length greater than the \
+       dimension of the array or two such arrays of equal dimensionality.",
+      expr_to_string(data)
+    ));
+    return Ok(unevaluated("LocationTest", full_args));
+  };
+  Ok(format_location_test_result(
+    t_stat, df, &property, "T", &settings,
+  ))
 }
 
 fn extract_numeric_list_flat(
@@ -6144,6 +6154,12 @@ pub fn pearson_chi_square_test_ast(
   let (args, opts) =
     crate::evaluator::dispatch::split_trailing_options(all_args);
   if args.is_empty() || args.len() > 3 {
+    return Ok(unevaluated("PearsonChiSquareTest", all_args));
+  }
+  if super::distribution_fit_test::invalid_test_data(
+    "PearsonChiSquareTest",
+    &args[0],
+  ) {
     return Ok(unevaluated("PearsonChiSquareTest", all_args));
   }
   if args.len() >= 2

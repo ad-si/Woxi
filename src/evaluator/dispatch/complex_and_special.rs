@@ -4616,7 +4616,7 @@ fn root_approximation_box(name: &str, args: &[Expr]) -> Option<Expr> {
   if name != "Root"
     || !(args.len() == 2 || args.len() == 3)
     || !matches!(&args[0], Expr::Function { .. })
-    || !matches!(&args[1], Expr::Integer(_))
+    || !matches!(&args[1], Expr::Integer(k) if *k >= 1)
   {
     return None;
   }
@@ -4624,12 +4624,18 @@ fn root_approximation_box(name: &str, args: &[Expr]) -> Option<Expr> {
     name: name.to_string(),
     args: args.to_vec().into(),
   };
+  // Typesetting shows the value; it must not repeat the messages the
+  // evaluation of the `Root` already printed.
   let part = |f: &str| -> Option<f64> {
+    let snapshot = crate::snapshot_warnings();
+    crate::push_quiet();
     let value = crate::evaluator::evaluate_expr_to_expr(&call1(
       f,
       call1("N", root.clone()),
-    ))
-    .ok()?;
+    ));
+    crate::pop_quiet();
+    crate::restore_warnings(snapshot);
+    let value = value.ok()?;
     match value {
       Expr::Real(r) if r.is_finite() => Some(r),
       Expr::Integer(n) => Some(n as f64),

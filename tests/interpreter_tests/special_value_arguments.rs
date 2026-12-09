@@ -1,0 +1,2577 @@
+// Special values (Infinity, Indeterminate, complex numbers, rationals and
+// arbitrary-precision reals where an integer is expected, tiny rationals)
+// passed to every builtin, found by fuzzing. Each used to crash, hang or
+// abort the evaluation with a hard error. The expected results and messages
+// are wolframscript's.
+
+use super::*;
+
+/// The result of `input` and the messages it printed, in order.
+fn eval(input: &str) -> (String, Vec<String>) {
+  let r = interpret_with_stdout(input).unwrap();
+  (r.result, r.warnings)
+}
+
+fn check(input: &str, result: &str, messages: &[&str]) {
+  let (r, w) = eval(input);
+  assert_eq!(r, result, "result of {input}");
+  assert_eq!(w, messages, "messages of {input}");
+}
+
+const OVFL: &str = "General::ovfl: Overflow occurred in computation.";
+const NOMEM: &str = "General::nomem: The current computation was aborted \
+                     because there was insufficient memory available to \
+                     complete the computation.";
+const SYSEXC: &str = "Throw::sysexc: Uncaught SystemException returned to \
+                      top level. Can be caught with Catch[..., \
+                      _SystemException].";
+
+mod iterators {
+  use super::*;
+
+  #[test]
+  fn bare_count_is_the_iterator_n() {
+    // A real, rational or arbitrary-precision count truncates.
+    check("Table[3, 2.5]", "{3, 3}", &[]);
+    check("Table[3, 5/2]", "{3, 3}", &[]);
+    check("Table[3, 1.5`30]", "{3}", &[]);
+    check("Table[{1, 2, 3}, 1/2]", "{}", &[]);
+    // A negative count gives no elements.
+    check("Table[3, -1]", "{}", &[]);
+    check("Table[x, -1.5]", "{}", &[]);
+    check("n = 0; Do[n++, 5/2]; n", "2", &[]);
+    check("n = 0; Do[n++, 2.9]; n", "2", &[]);
+    check("n = 0; Do[n++, -2]; n", "0", &[]);
+    check("n = 0; Do[n++, {i, 2}, 1.5]; n", "2", &[]);
+    check("Table[i, {i, 2}, 2.5]", "{{1, 1}, {2, 2}}", &[]);
+  }
+
+  #[test]
+  fn bare_infinity() {
+    // Do runs until a Break[].
+    check("n = 0; Do[n++; If[n > 4, Break[]], Infinity]; n", "5", &[]);
+    // Table reads it as {Infinity}, reported twice.
+    let iterb =
+      "Table::iterb: Iterator {Infinity} does not have appropriate bounds.";
+    check(
+      "Table[3, Infinity]",
+      "Table[3, {Infinity}]",
+      &[iterb, iterb],
+    );
+    // Any other non-real count is a nonlist iterator.
+    check(
+      "Table[3, -Infinity]",
+      "Table[3, -Infinity]",
+      &[
+        "Table::nliter: Nonlist iterator -Infinity at position 2 does not \
+         evaluate to a real numeric value.",
+      ],
+    );
+    check(
+      "Do[1, I]",
+      "Do[1, I]",
+      &[
+        "Do::nliter: Nonlist iterator I at position 2 does not evaluate to \
+         a real numeric value.",
+      ],
+    );
+  }
+
+  #[test]
+  fn real_bounds_past_a_million_steps() {
+    check("Length[Table[i, {i, 1, 1100000.}]]", "1100000", &[]);
+    check("Length[Table[i, {i, 1100000., 1, -1}]]", "1100000", &[]);
+    check("n = 0; Do[n++, {i, 1, 1100000.}]; n", "1100000", &[]);
+    check(
+      "Table[t, {t, 0.25, 0.95, 0.05}]",
+      "{0.25, 0.3, 0.35, 0.4, 0.45, 0.5, 0.55, 0.6, 0.65, \
+       0.7000000000000001, 0.75, 0.8, 0.8500000000000001, 0.9, \
+       0.9500000000000001}",
+      &[],
+    );
+    check(
+      "Table[t, {t, 1, 0, -0.25}]",
+      "{1., 0.75, 0.5, 0.25, 0.}",
+      &[],
+    );
+    check("Table[t, {t, 1, 0, 0.5}]", "{}", &[]);
+    check("Table[t, {t, E, 5}]", "{E, 1 + E, 2 + E}", &[]);
+  }
+}
+
+mod number_theory {
+  use super::*;
+
+  #[test]
+  fn algebraic_number_denominator_of_a_tiny_rational() {
+    // Used to search d = 1, 2, ... up to the leading coefficient.
+    check(
+      "AlgebraicNumberDenominator[-10^-30]",
+      "1000000000000000000000000000000",
+      &[],
+    );
+    check("AlgebraicNumberDenominator[Sqrt[2]/6]", "6", &[]);
+    check("AlgebraicNumberDenominator[(1 + Sqrt[5])/12]", "6", &[]);
+    check(
+      "AlgebraicNumberDenominator[Root[8 #^3 + 4 # + 1 &, 1]]",
+      "2",
+      &[],
+    );
+    check(
+      "AlgebraicNumberDenominator[Root[12 #^3 + 18 #^2 + 5 &, 1]]",
+      "6",
+      &[],
+    );
+    check(
+      "AlgebraicNumberDenominator[Root[72 #^2 - 2 &, 1]]",
+      "6",
+      &[],
+    );
+  }
+
+  #[test]
+  fn minkowski_question_mark_past_max_number() {
+    // A term 2^(1 - s) past $MaxNumber used to be allocated.
+    check("MinkowskiQuestionMark[-10^-30]", "Overflow[]", &[OVFL]);
+    check("MinkowskiQuestionMark[10^-30]", "Underflow[]", &[OVFL]);
+    check(
+      "MinkowskiQuestionMark[1 + 1/2^53]",
+      "Underflow[] + 1",
+      &[OVFL],
+    );
+    check("MinkowskiQuestionMark[1/1000] == 2^-999", "True", &[]);
+    check(
+      "MemoryConstrained[MinkowskiQuestionMark[1/10^12], 10^6, mem]",
+      "mem",
+      &[],
+    );
+  }
+
+  #[test]
+  fn minkowski_question_mark_maps_over_lists() {
+    check("MinkowskiQuestionMark[{1/2, 1/3}]", "{1/2, 1/4}", &[]);
+    check(
+      "MinkowskiQuestionMark[{{1/2}, x}]",
+      "{{1/2}, MinkowskiQuestionMark[x]}",
+      &[],
+    );
+    check(
+      "MinkowskiQuestionMark[a -> 1/2]",
+      "MinkowskiQuestionMark[a -> 1/2]",
+      &[],
+    );
+  }
+
+  #[test]
+  fn exact_power_past_physical_memory() {
+    check("MemoryConstrained[2^(10^12), 10^6, mem]", "mem", &[]);
+    check("MemoryConstrained[(1/3)^(10^12), 10^6, mem]", "mem", &[]);
+    let r = interpret_with_stdout("2^(10^12)").unwrap();
+    assert_eq!(r.warnings, [NOMEM, SYSEXC]);
+    // Below the bookkeeping threshold nothing changes.
+    check("Length[IntegerDigits[2^(10^5)]]", "30103", &[]);
+  }
+}
+
+mod iterator_messages {
+  use super::*;
+
+  #[test]
+  fn negative_infinite_repeat_count() {
+    check(
+      "Do[1, -Infinity]",
+      "Do[1, -Infinity]",
+      &[
+        "Do::nliter: Nonlist iterator -Infinity at position 2 does not \
+         evaluate to a real numeric value.",
+      ],
+    );
+    check(
+      "Do[1, {-Infinity}]",
+      "Do[1, {-Infinity}]",
+      &["Do::iterb: Iterator {-Infinity} does not have appropriate bounds."],
+    );
+  }
+}
+
+mod plot_ranges {
+  use super::*;
+
+  #[test]
+  fn range_that_is_no_x_xmin_xmax() {
+    let pllim = |head: &str, range: &str| {
+      format!(
+        "{head}::pllim: Range specification {range} is not of the form {{x, \
+         xmin, xmax}}."
+      )
+    };
+    for head in [
+      "Plot",
+      "LogPlot",
+      "LogLogPlot",
+      "LogLinearPlot",
+      "PolarPlot",
+    ] {
+      let input = format!("{head}[x, Infinity]");
+      check(&input, &input, &[&pllim(head, "Infinity")]);
+    }
+    check(
+      "ParametricPlot[{t, t}, a]",
+      "ParametricPlot[{t, t}, a]",
+      &[&pllim("ParametricPlot", "a")],
+    );
+    // The range is shown as written, in 2D.
+    check(
+      "ComplexPlot[z, 1/2]",
+      "ComplexPlot[z, 1/2]",
+      &["                                        1\n\
+         ComplexPlot::pllim: Range specification - is not of the form \
+         {x, xmin, xmax}.\n                                        2"],
+    );
+    check(
+      "DiscretePlot[2, {Infinity}]",
+      "DiscretePlot[2, {Infinity}]",
+      &[&pllim("DiscretePlot", "{Infinity}")],
+    );
+    check(
+      "Plot[x, {x, 1}]",
+      "Plot[x, {x, 1}]",
+      &[&pllim("Plot", "{x, 1}")],
+    );
+    check(
+      "Plot3D[x, 2, 3]",
+      "Plot3D[x, 2, 3]",
+      &[&pllim("Plot3D", "2")],
+    );
+    check(
+      "ContourPlot[x, 2, {y, 0, 1}]",
+      "ContourPlot[x, 2, {y, 0, 1}]",
+      &[&pllim("ContourPlot", "2")],
+    );
+    // A range held in a symbol is still read.
+    check("r = {x, 0, 1}; Head[Plot[x, r]]", "Graphics", &[]);
+    check("Head[DiscretePlot[n, {n, 5}]]", "Graphics", &[]);
+  }
+
+  #[test]
+  fn complex_list_plot_of_no_data() {
+    check(
+      "ComplexListPlot[Indeterminate]",
+      "ComplexListPlot[Indeterminate]",
+      &[
+        "ComplexListPlot::ldata: Indeterminate is not a valid dataset or \
+         list of datasets.",
+      ],
+    );
+  }
+}
+
+mod argument_messages {
+  use super::*;
+
+  #[test]
+  fn seed_random() {
+    check(
+      "SeedRandom[I]",
+      "SeedRandom[I]",
+      &[
+        "SeedRandom::seed: Argument I in SeedRandom[I] should be an \
+         integer, string or valid RandomGeneratorState expression.",
+      ],
+    );
+    check(
+      "SeedRandom[1.5]",
+      "SeedRandom[1.5]",
+      &[
+        "SeedRandom::seed: Argument 1.5 in SeedRandom[1.5] should be an \
+         integer, string or valid RandomGeneratorState expression.",
+      ],
+    );
+    check(
+      "SeedRandom[{1, 2, 3}, Infinity]",
+      "SeedRandom[{1, 2, 3}, Infinity]",
+      &[
+        "SeedRandom::nonopt: Options expected (instead of Infinity) beyond \
+         position 1 in SeedRandom[{1, 2, 3}, Infinity]. An option must be a \
+         rule or a list of rules.",
+      ],
+    );
+    // A big seed and a Method option still seed.
+    check("SeedRandom[10^30]; Head[RandomReal[]]", "Real", &[]);
+    check(
+      "SeedRandom[5, Method -> \"Rule30CA\"]; Head[RandomReal[]]",
+      "Real",
+      &[],
+    );
+  }
+
+  #[test]
+  fn piecewise_without_pairs() {
+    for (input, first) in [
+      ("Piecewise[Infinity]", "Infinity"),
+      ("Piecewise[{1, 2}]", "{1, 2}"),
+      ("Piecewise[{{1, x > 0}, p}]", "{{1, x > 0}, p}"),
+    ] {
+      check(
+        input,
+        &format!("Piecewise[{first}]"),
+        &[&format!(
+          "Piecewise::pairs: The first argument {first} of Piecewise is not \
+           a list of pairs."
+        )],
+      );
+    }
+    check("Piecewise[{{1, x > 0}}, 3] /. x -> 1", "1", &[]);
+  }
+
+  #[test]
+  fn turing_machine_initial_condition() {
+    check(
+      "TuringMachine[{1, 2, 3}, Infinity]",
+      "TuringMachine[{1, 2, 3}, Infinity]",
+      &[
+        "TuringMachine::init: The initial condition Infinity must take the \
+         form {statespec, tapespec}.",
+      ],
+    );
+  }
+
+  #[test]
+  fn string_functions() {
+    check(
+      "StringToStream[Infinity]",
+      "$Failed",
+      &["StringToStream::string: String expected at position 1 in \
+         StringToStream[Infinity]."],
+    );
+    check(
+      "StringReplace[\"abc\", Infinity]",
+      "StringReplace[abc, Infinity]",
+      &[
+        "StringReplace::srep: Infinity is not a valid string replacement \
+         rule.",
+      ],
+    );
+    check(
+      "StringReplace[\"abc\", {\"a\" -> \"b\", 3}]",
+      "StringReplace[abc, {a -> b, 3}]",
+      &["StringReplace::srep: 3 is not a valid string replacement rule."],
+    );
+    check(
+      "Uncompress[\"abc\"]",
+      "Uncompress[abc]",
+      &[
+        "Uncompress::corrupt: Compressed data \"abc\" is corrupt and does \
+         not represent an expression.",
+      ],
+    );
+    check(
+      "Uncompress[\"abc\", Infinity]",
+      "Uncompress[abc, Infinity]",
+      &[
+        "Uncompress::corrupt: Compressed data \"abc\" is corrupt and does \
+         not represent an expression.",
+      ],
+    );
+    check(
+      "AssociationThread[{x, y}]",
+      "AssociationThread[{x, y}]",
+      &["AssociationThread::invrk: The argument {x, y} is not a valid rule."],
+    );
+  }
+
+  #[test]
+  fn word_counts() {
+    check(
+      "WordCounts[{1, 2, 3}, Infinity]",
+      "WordCounts[{1, 2, 3}, Infinity]",
+      &[
+        "WordCounts::arg1: String or list of strings expected in position 1.",
+        "WordCounts::arg2: Positive integer expected in position 2.",
+      ],
+    );
+    check(
+      "WordCounts[\"a b a\", 1/2]",
+      "WordCounts[a b a, 1/2]",
+      &["WordCounts::arg2: Positive integer expected in position 2."],
+    );
+    // A list of strings is counted string by string, and single words are
+    // counted as words.
+    check(
+      "WordCounts[{\"a b\", \"b\"}, 1]",
+      "{<|b -> 1, a -> 1|>, <|b -> 1|>}",
+      &[],
+    );
+    check(
+      "WordCounts[\"a b a b\", 2]",
+      "<|{a, b} -> 2, {b, a} -> 1|>",
+      &[],
+    );
+  }
+
+  #[test]
+  fn invalid_variables() {
+    check(
+      "NMinimize[{1, 2, 3}, Infinity]",
+      "NMinimize[{1, 2, 3}, Infinity]",
+      &["NMinimize::ivar: Infinity is not a valid variable."],
+    );
+    check(
+      "NMaximize[x^2, {2, y}]",
+      "NMaximize[x^2, {2, y}]",
+      &["NMaximize::ivar: 2 is not a valid variable."],
+    );
+    check(
+      "ArcCurvature[Infinity, 2]",
+      "ArcCurvature[Infinity, 2]",
+      &["ArcCurvature::ivar: 2 is not a valid variable."],
+    );
+    check(
+      "FrenetSerretSystem[{t, t^2}, 2]",
+      "FrenetSerretSystem[{t, t^2}, 2]",
+      &["FrenetSerretSystem::ivar: 2 is not a valid variable."],
+    );
+    // A variable with the region its search starts in.
+    check("NMinimize[(x - 1)^2, {{x, -1, 2}}]", "{0., {x -> 1.}}", &[]);
+  }
+
+  #[test]
+  fn root_numbers() {
+    check(
+      "Root[#^2 - 2 &, 0]",
+      "Root[#1^2 - 2 & , 0]",
+      &["Root::rnum: 0 is not a valid root number."],
+    );
+    check(
+      "Root[x^2 - 2, -1]",
+      "Root[-2 + x^2, -1]",
+      &["Root::rnum: -1 is not a valid root number."],
+    );
+    check(
+      "Root[3, 1]",
+      "Root[3, 1]",
+      &["Root::nup: 3 is not a univariate polynomial."],
+    );
+    check(
+      "NumberFieldSignature[0., 0]",
+      "NumberFieldSignature[0., 0]",
+      &[
+        "NumberFieldSignature::nalg: Root[0., 0] is not an explicit \
+         algebraic number.",
+      ],
+    );
+  }
+
+  #[test]
+  fn statistics() {
+    for data in ["{Infinity}", "{{1, 2}, {3, I}}", "{1, 2, x}", "x"] {
+      check(
+        &format!("LocationTest[{data}]"),
+        &format!("LocationTest[{data}]"),
+        &[&format!(
+          "LocationTest::rctndm1: The argument {data} at position 1 should \
+           be a rectangular array of real numbers with length greater than \
+           the dimension of the array or two such arrays of equal \
+           dimensionality."
+        )],
+      );
+    }
+    check("LinearModelFit[Infinity]", "LinearModelFit[Infinity]", &[]);
+    check(
+      "LinearModelFit[{1, 2}]",
+      "LinearModelFit[{1, 2}]",
+      &[
+        "LinearModelFit::notdata: The first argument is not a vector, a \
+         matrix or a list containing a design matrix and response vector.",
+      ],
+    );
+    check(
+      "LinearModelFit[{{{1}, {2}}, {1, 2, 3}}]",
+      "LinearModelFit[{{{1}, {2}}, {1, 2, 3}}]",
+      &[
+        "LinearModelFit::mvdims: The number of rows 2 in the design matrix \
+         is not the same as the length of the 3 of the response vector.",
+      ],
+    );
+    check(
+      "LinearModelFit[{{{a}, {2}}, {1, 2}}]",
+      "LinearModelFit[{{{a}, {2}}, {1, 2}}]",
+      &[
+        "LinearModelFit::fitm: Unable to solve for the fit parameters; the \
+         design matrix is nonrectangular, non-numerical or could not be \
+         inverted.",
+      ],
+    );
+    check(
+      "LinearModelFit[{{{1}, {2}}, {1, b}}]",
+      "LinearModelFit[{{{1}, {2}}, {1, b}}]",
+      &[
+        "LinearModelFit::resp: The response vector is expected to be a list \
+         of real numbers.",
+      ],
+    );
+  }
+
+  #[test]
+  fn images() {
+    check(
+      "ConstantImage[x]",
+      "ConstantImage[x]",
+      &[
+        "ConstantImage::bdarg: The argument x should be a machine-sized \
+         number, a list of machine-sized numbers or a valid color \
+         directive.",
+      ],
+    );
+    check("ImageDimensions[ConstantImage[Red, 2]]", "{2, 2}", &[]);
+    check(
+      "ImageCrop[Infinity]",
+      "ImageCrop[Infinity]",
+      &[
+        "ImageCrop::imgvinv: Expecting an image, graphics or video instead \
+         of Infinity.",
+      ],
+    );
+    check(
+      "ImageCollage[Infinity]",
+      "ImageCollage[Infinity]",
+      &[
+        "ImageCollage::invarg: Infinity should be a list of images, a list \
+         of rules weight -> image or a rule weights -> images.",
+      ],
+    );
+    check(
+      "ImageCollage[{Infinity}]",
+      "ImageCollage[{Infinity}]",
+      &[
+        "ImageCollage::invimg: Expecting a list of images or graphics \
+         instead of {Infinity}.",
+      ],
+    );
+    check(
+      "ImageAssemble[{1, 2, 3}, Infinity]",
+      "ImageAssemble[{1, 2, 3}, Infinity]",
+      &[
+        "ImageAssemble::imginv: Expecting an image or graphics or an array \
+         of images or graphics instead of {1, 2, 3}.",
+      ],
+    );
+    check(
+      "ImageApply[f, Infinity]",
+      "ImageApply[f, Infinity]",
+      &[
+        "ImageApply::arg2: The argument Infinity should be an image or a \
+         list of commensurate images.",
+      ],
+    );
+    check(
+      "RandomImage[Indeterminate]",
+      "RandomImage[Indeterminate]",
+      &["RandomImage::bddist: The specified random distribution \
+         Indeterminate should generate a real number or a list of real \
+         numbers."],
+    );
+    // `weights -> images` is a weighted collage.
+    check(
+      "Head[ImageCollage[{1, 2} -> {ConstantImage[Red, 4], \
+       ConstantImage[Blue, 4]}]]",
+      "Image",
+      &[],
+    );
+  }
+}
+
+// Structural values (empty lists, nested lists, denormal reals) in place of
+// numbers, dates and data.
+mod structural_arguments {
+  use super::*;
+
+  #[test]
+  fn sub_precision_bessel_order_is_order_zero() {
+    // An order below the working precision used to drive the reflection
+    // formulas of Y and K into an endless precision escalation.
+    check("BesselK[1.*^-320, 2]", "0.11389387274953344", &[]);
+    check("BesselK[10^-200., 2]", "0.11389387274953344", &[]);
+    check("BesselY[1.*^-320, 2]", "0.5103756726497451", &[]);
+    check("BesselYZero[1.*^-320, 2]", "3.957678419314858", &[]);
+    check(
+      "HankelH1[1.*^-320, 2]",
+      "0.22389077914123567 + 0.5103756726497451*I",
+      &[],
+    );
+  }
+
+  #[test]
+  fn mittag_leffler_small_order() {
+    check("MittagLefflerE[1.*^-320, 2]", "Overflow[]", &[OVFL]);
+    check("MittagLefflerE[0.01, 2]", "Overflow[]", &[OVFL]);
+    check("MittagLefflerE[0., 2]", "-1.", &[]);
+    check(
+      "Precision[MittagLefflerE[0.1, 2]]",
+      "15.954589770191005",
+      &[],
+    );
+    check(
+      "N[MittagLefflerE[0.1, 2]/Exp[1024.] - 10, 5] // Abs // # < 10^-12 &",
+      "True",
+      &[],
+    );
+  }
+
+  #[test]
+  fn machine_arithmetic_past_the_machine_range() {
+    // A machine operand keeps the result machine precision even past the
+    // machine range; an exact one keeps the other operand's precision.
+    check("Precision[2. Exp[1000.]]", "15.954589770191005", &[]);
+    check("Precision[Exp[1000.] + 1.]", "15.954589770191005", &[]);
+    check("Precision[Exp[1000.]/0.1]", "15.954589770191005", &[]);
+    check("Precision[2 Exp[1000.]]", "12.954589770191003", &[]);
+    check("Precision[Exp[1000.]^2]", "12.653559774527022", &[]);
+  }
+
+  #[test]
+  fn empty_date_lists() {
+    let date = |h: &str, e: &str| {
+      format!(
+        "{h}::date: Expression {e} cannot be interpreted as a date \
+         specification."
+      )
+    };
+    // A second `{}` is an empty list of units, so only the first argument
+    // is a date.
+    check(
+      "DateDifference[{}, {}]",
+      "DateDifference[{}, {}]",
+      &[&date("DateDifference", "{}")],
+    );
+    check(
+      "DateDifference[{}, {1, 2, 3}]",
+      "DateDifference[{}, {1, 2, 3}]",
+      &[&date("DateDifference", "{}")],
+    );
+    check(
+      "DateDifference[{}, {}, \"Day\"]",
+      "DateDifference[{}, {}, Day]",
+      &[&date("DateDifference", "{}"), &date("DateDifference", "{}")],
+    );
+    // Every argument that is no date is reported.
+    check(
+      "DayCount[{}, {}]",
+      "DayCount[{}, {}]",
+      &[&date("DayCount", "{}"), &date("DayCount", "{}")],
+    );
+    check(
+      "DateDifference[x, y]",
+      "DateDifference[x, y]",
+      &[&date("DateDifference", "x"), &date("DateDifference", "y")],
+    );
+  }
+
+  #[test]
+  fn divisible_by_zero() {
+    check(
+      "Divisible[{1, 2, 3}, SparseArray[{1 -> 1}, {3}]]",
+      "{True, Divisible[2, 0], Divisible[3, 0]}",
+      &[
+        "Divisible::divz: The argument 0 in Divisible[2, 0] should be \
+         nonzero.",
+        "Divisible::divz: The argument 0 in Divisible[3, 0] should be \
+         nonzero.",
+      ],
+    );
+    check(
+      "Divisible[2 + I, 0]",
+      "Divisible[2 + I, 0]",
+      &[
+        "Divisible::divz: The argument 0 in Divisible[2 + I, 0] should be \
+         nonzero.",
+      ],
+    );
+  }
+
+  #[test]
+  fn distances() {
+    for h in [
+      "EuclideanDistance",
+      "SquaredEuclideanDistance",
+      "ManhattanDistance",
+    ] {
+      for v in ["{}", "{{}}"] {
+        let input = format!("{h}[{{1, 2, 3}}, {v}]");
+        check(
+          &input,
+          &input,
+          &[&format!(
+            "{h}::bldim: The arguments {{1, 2, 3}} and {v} do not have \
+             compatible dimensions."
+          )],
+        );
+      }
+    }
+    // Nested lists are measured by the matrix norm of their difference.
+    check(
+      "EuclideanDistance[{1, 2}, {{3, 4}, {5, 6}}]",
+      "Sqrt[19 + 6*Sqrt[10]]",
+      &[],
+    );
+    check(
+      "SquaredEuclideanDistance[{1, 2}, {{3, 4}, {5, 6}}]",
+      "19 + 6*Sqrt[10]",
+      &[],
+    );
+    check("ManhattanDistance[{1, 2}, {{3, 4}, {5, 6}}]", "7", &[]);
+    check("EuclideanDistance[{{1, 2}}, {{3, 4}}]", "2*Sqrt[2]", &[]);
+    check("ManhattanDistance[{{1, 2}}, {{3, 4}}]", "2", &[]);
+  }
+
+  #[test]
+  fn projection_lengths() {
+    check(
+      "Projection[{1, 2, 3}, {}]",
+      "Projection[{1, 2, 3}, {}]",
+      &[
+        "Projection::prnv: The first or second argument or both are not \
+         vectors, or they are not vectors of equal length.",
+      ],
+    );
+  }
+
+  #[test]
+  fn empty_images() {
+    check(
+      "ImageAssemble[{}, {}]",
+      "ImageAssemble[{}, {}]",
+      &[
+        "ImageAssemble::imginv: Expecting an image or graphics or an array \
+         of images or graphics instead of {}.",
+      ],
+    );
+    check(
+      "ImageCollage[{}]",
+      "ImageCollage[{}]",
+      &[
+        "ImageCollage::invarg: {} should be a list of images, a list of \
+         rules weight -> image or a rule weights -> images.",
+      ],
+    );
+  }
+
+  #[test]
+  fn fit_test_data() {
+    let msg = |h: &str, e: &str| {
+      format!(
+        "{h}::rctnln: The argument {e} at position 1 should be a \
+         rectangular array of real numbers with length greater than the \
+         dimension of the array."
+      )
+    };
+    check(
+      "DistributionFitTest[{}, {}]",
+      "DistributionFitTest[{}, {}]",
+      &[&msg("DistributionFitTest", "{}")],
+    );
+    check(
+      "DistributionFitTest[{x, y, z}, NormalDistribution[]]",
+      "DistributionFitTest[{x, y, z}, NormalDistribution[0, 1]]",
+      &[&msg("DistributionFitTest", "{x, y, z}")],
+    );
+    // A matrix sample needs more rows than columns.
+    check(
+      "DistributionFitTest[{{1, 2}, {3, 4}}, BinormalDistribution[0]]",
+      "DistributionFitTest[{{1, 2}, {3, 4}}, BinormalDistribution[0]]",
+      &[&msg("DistributionFitTest", "{{1, 2}, {3, 4}}")],
+    );
+    check(
+      "KuiperTest[{1}, NormalDistribution[]]",
+      "KuiperTest[{1}, NormalDistribution[0, 1]]",
+      &[&msg("KuiperTest", "{1}")],
+    );
+    check(
+      "KolmogorovSmirnovTest[{1}, {2, 3}]",
+      "KolmogorovSmirnovTest[{1}, {2, 3}]",
+      &[&msg("KolmogorovSmirnovTest", "{1}")],
+    );
+    check(
+      "PearsonChiSquareTest[{1.}]",
+      "PearsonChiSquareTest[{1.}]",
+      &[&msg("PearsonChiSquareTest", "{1.}")],
+    );
+  }
+
+  #[test]
+  fn empty_optimization_problems() {
+    check(
+      "Minimize[{}, {}]",
+      "Minimize[{}, {}]",
+      &["Minimize::noobj: No objective function specified."],
+    );
+    check(
+      "Minimize[{}, x]",
+      "Minimize[{}, x]",
+      &["Minimize::noobj: No objective function specified."],
+    );
+    check(
+      "Maximize[{x^2}, {}]",
+      "Maximize[{x^2}, {}]",
+      &["Maximize::vlist: The variable list {} should be nonempty."],
+    );
+  }
+}
+
+// Invalid option values and plots called with the wrong iterators.
+mod option_values {
+  use super::*;
+
+  #[test]
+  fn function_plot_argument_counts() {
+    // Trailing rules of a function plot are options, not arguments.
+    check(
+      "VectorDensityPlot[Sin[x], {x, 0, 1}, Evaluated -> True]",
+      "VectorDensityPlot[Sin[x], {x, 0, 1}, Evaluated -> True]",
+      &["VectorDensityPlot::argrx: VectorDensityPlot called with 2 \
+         arguments; 3 arguments are expected."],
+    );
+    check(
+      "VectorPlot[Sin[x]]",
+      "VectorPlot[Sin[x]]",
+      &[
+        "VectorPlot::argr: VectorPlot called with 1 argument; 3 arguments \
+         are expected.",
+      ],
+    );
+    check(
+      "RegionPlot3D[x y, {x, 0, 1}]",
+      "RegionPlot3D[x*y, {x, 0, 1}]",
+      &[
+        "RegionPlot3D::argrx: RegionPlot3D called with 2 arguments; 4 \
+         arguments are expected.",
+      ],
+    );
+    check(
+      "VectorDensityPlot[{x, y}, {x, 0, 1}, {y, 0, 1}, {z, 0, 1}]",
+      "VectorDensityPlot[{x, y}, {x, 0, 1}, {y, 0, 1}, {z, 0, 1}]",
+      &[
+        "VectorDensityPlot::nonopt: Options expected (instead of {z, 0, \
+         1}) beyond position 3 in VectorDensityPlot[{x, y}, {x, 0, 1}, {y, \
+         0, 1}, {z, 0, 1}]. An option must be a rule or a list of rules.",
+      ],
+    );
+    check(
+      "StackedListPlot[Sin[x], {x, 0, 1}]",
+      "StackedListPlot[Sin[x], {x, 0, 1}]",
+      &[
+        "StackedListPlot::nonopt: Options expected (instead of {x, 0, 1}) \
+         beyond position 1 in StackedListPlot[Sin[x], {x, 0, 1}]. An option \
+         must be a rule or a list of rules.",
+      ],
+    );
+    let invlvar = "DensityPlot3D::invlvar: A sequence of variables of the \
+                   form {x, xmin, xmax} or vars ∈ region is expected beyond \
+                   position 1.";
+    check(
+      "DensityPlot3D[x y, {x, 0, 1}, {y, 0, 1}]",
+      "DensityPlot3D[x*y, {x, 0, 1}, {y, 0, 1}]",
+      &[invlvar],
+    );
+    check(
+      "DensityPlot3D[x y, {x, 0, 1}, {y, 0, 1}, OpacityFunction -> {}]",
+      "DensityPlot3D[x*y, {x, 0, 1}, {y, 0, 1}, OpacityFunction -> {}]",
+      &[invlvar],
+    );
+    check(
+      "Head[StreamPlot[{x, -y}, {x, 0, 1}, {y, 0, 1}]]",
+      "Graphics",
+      &[],
+    );
+  }
+
+  #[test]
+  fn huge_point_counts() {
+    check(
+      "Head[StreamPlot[{x, y}, {x, 0, 1}, {y, 0, 1}, StreamPoints -> \
+       10^100]]",
+      "Graphics",
+      &[],
+    );
+    check(
+      "Head[ListVectorPlot[{{1, 2}, {3, 4}}, VectorPoints -> 10^100]]",
+      "Graphics",
+      &[],
+    );
+  }
+
+  #[test]
+  fn fourier_parameters() {
+    check(
+      "Fourier[{1, 2, 3}, FourierParameters -> Infinity]",
+      "Fourier[{1, 2, 3}, FourierParameters -> Infinity]",
+      &[
+        "Fourier::fpopt: The value of the option FourierParameters -> \
+         Infinity should be a length-2 list.",
+      ],
+    );
+    check(
+      "InverseFourier[{1, 2, 3}, FourierParameters -> {x, 1}]",
+      "InverseFourier[{1, 2, 3}, FourierParameters -> {x, 1}]",
+      &[
+        "InverseFourier::fpopt: The value of the option FourierParameters \
+         -> {x, 1} should be a length-2 list.",
+      ],
+    );
+  }
+
+  #[test]
+  fn log_plot_from_zero() {
+    check("Head[LogLogPlot[Sin[x], {x, 0, 1}]]", "Graphics", &[]);
+    check("Head[LogLinearPlot[Sin[x], {x, -1, 1}]]", "Graphics", &[]);
+  }
+
+  #[test]
+  fn rasterize_nonpositive_resolution() {
+    check(
+      "ImageDimensions[Rasterize[{1, 2, 3}, ImageResolution -> -1]]",
+      "{1, 1}",
+      &[],
+    );
+  }
+}
+
+// Huge generic option values and the out-of-memory exception they raise.
+mod generic_option_values {
+  use super::*;
+
+  fn svg_size(e: &str) -> String {
+    eval(&format!(
+      "StringCases[ExportString[{e}, \"SVG\"], RegularExpression[\
+       \"width=\\\"[^\\\"]*\\\" height=\\\"[^\\\"]*\\\"\"], 1]"
+    ))
+    .0
+  }
+
+  #[test]
+  fn tall_plots_are_432_points_high() {
+    // Narrowed to keep the frame's shape, as in wolframscript.
+    assert_eq!(
+      svg_size("ContourPlot[x y, {x, 0, 1}, {y, 0, 1}, AspectRatio -> 2]"),
+      "{width=\"229\" height=\"432\"}"
+    );
+    assert_eq!(
+      svg_size("DensityPlot[x y, {x, 0, 1}, {y, 0, 1}, AspectRatio -> 3]"),
+      "{width=\"161\" height=\"432\"}"
+    );
+    assert_eq!(
+      svg_size("Histogram[{1, 2, 2, 3}, AspectRatio -> 2]"),
+      "{width=\"233\" height=\"432\"}"
+    );
+    assert_eq!(
+      svg_size("ListPlot[{1, 2, 3}, AspectRatio -> 1.3]"),
+      "{width=\"339\" height=\"432\"}"
+    );
+    // An explicit width keeps the picture as tall as its shape needs.
+    assert_eq!(
+      svg_size(
+        "ContourPlot[x y, {x, 0, 1}, {y, 0, 1}, AspectRatio -> 2, \
+         ImageSize -> 300]"
+      ),
+      "{width=\"300\" height=\"577\"}"
+    );
+    // A ratio of 10^100 no longer overflows.
+    check(
+      "Head[ContourPlot[x y, {x, 0, 1}, {y, 0, 1}, AspectRatio -> 10^100]]",
+      "Graphics",
+      &[],
+    );
+    check(
+      "Head[DensityPlot[x y, {x, 0, 1}, {y, 0, 1}, BaseStyle -> 10^100]]",
+      "Graphics",
+      &[],
+    );
+  }
+
+  #[test]
+  fn working_precision_past_memory() {
+    check(
+      "Head[Plot[Sin[x], {x, 0, 1}, WorkingPrecision -> 10^100]]",
+      "\0",
+      &[NOMEM, SYSEXC],
+    );
+  }
+
+  #[test]
+  fn system_exception_outside_quiet() {
+    // Quiet silences General::nomem but not the uncaught exception.
+    check("Quiet[SetPrecision[1, 10^100]]", "\0", &[SYSEXC]);
+    check(
+      "Catch[SetPrecision[1, 10^100], _SystemException]",
+      "SystemException[MemoryAllocationFailure]",
+      &[NOMEM],
+    );
+  }
+}
+
+// Divergences from wolframscript found by a differential sweep.
+mod differential_sweep {
+  use super::*;
+
+  #[test]
+  fn kelvin_functions_at_zero() {
+    check(
+      "Table[{KelvinBer[n, 0], KelvinBei[n, 0], KelvinKer[n, 0], \
+       KelvinKei[n, 0]}, {n, {-2, -1/2, 0, 1, 2, 5/2}}]",
+      "{{ComplexInfinity, ComplexInfinity, 1/2, ComplexInfinity}, \
+       {ComplexInfinity, ComplexInfinity, ComplexInfinity, ComplexInfinity}, \
+       {1, 0, Infinity, -1/4*Pi}, \
+       {0, 0, ComplexInfinity, ComplexInfinity}, \
+       {0, 0, 1/2, ComplexInfinity}, \
+       {0, 0, ComplexInfinity, ComplexInfinity}}",
+      &[],
+    );
+    // A machine argument gives a machine number, but an exact 0 stays.
+    check(
+      "{KelvinBer[0, 0.], KelvinBei[0, 0.], KelvinBer[2.5, 0.], \
+       KelvinKer[2., 0], KelvinKei[0.], KelvinKer[0.]}",
+      "{1., 0., 0, 0.5, -0.7853981633974483, Infinity}",
+      &[],
+    );
+    check(
+      "{KelvinBer[0], KelvinKei[0], KelvinKer[x, 0], KelvinKei[x, 0]}",
+      "{1, -1/4*Pi, KelvinKer[x, 0], Indeterminate}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn reciprocal_inverse_trig_on_the_real_axis() {
+    // ArcCot[-0.] is Pi/2 like ArcCot[0.], not the -Pi/2 of ArcTan[1/-0.].
+    check(
+      "{ArcCot[-0.], ArcCotDegrees[-0.]}",
+      "{1.5707963267948966, 90.}",
+      &[],
+    );
+    // A complex argument with a zero imaginary part keeps the value at the
+    // real number, as a complex one.
+    check(
+      "{ArcCot[Complex[1., 0.]], ArcCot[Complex[0., 0.]], \
+       ArcCoth[Complex[2., 0.]], ArcTanh[Complex[0.5, 0.]], \
+       ArcTanh[Complex[2., 0.]], ArcCsch[Complex[-2., 0.]], \
+       ArcSech[Complex[2., 0.]], ArcTanh[Complex[1., 0.]]}",
+      "{0.7853981633974483 + 0.*I, 1.5707963267948966 + 0.*I, \
+       0.5493061443340549 + 0.*I, 0.5493061443340549 + 0.*I, \
+       0.5493061443340549 - 1.5707963267948966*I, \
+       -0.48121182505960347 + 0.*I, 0. + 1.0471975511965976*I, \
+       Indeterminate}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn boolean_minimize_under_a_condition() {
+    check(
+      "{BooleanMinimize[x, x], BooleanMinimize[x || y, !x], \
+       BooleanMinimize[x && y, z], BooleanMinimize[x && y, x && !y], \
+       BooleanMinimize[Xor[a, b], a || b], \
+       BooleanMinimize[x || y, \"CNF\", !x], BooleanMinimize[x, \"DNF\", 1]}",
+      "{True, y, x && y, False,  !a ||  !b, y, x}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn boolean_minimize_forms() {
+    check(
+      "Table[BooleanMinimize[(a || b) && (c || !a), f], \
+       {f, {\"ANF\", \"NAND\", \"NOR\", \"AND\", \"OR\", \"dnf\"}}]",
+      "{Xor[b, a && b, a && c], Nand[Nand[a, c], Nand[ !a, b]], \
+       Nor[Nor[ !a, c], Nor[a, b]],  !(a &&  !c) &&  !( !a &&  !b),  \
+       !( !a ||  !c) ||  !(a ||  !b), (a && c) || ( !a && b)}",
+      &[],
+    );
+    check(
+      "BooleanMinimize[x, \"foo\"]",
+      "BooleanMinimize[x, foo]",
+      &[
+        "BooleanMinimize::bform: foo is not a valid Boolean expression form \
+         specification.",
+      ],
+    );
+    check(
+      "BooleanMinimize[x, y, z]",
+      "BooleanMinimize[x, y, z]",
+      &[
+        "BooleanMinimize::bform: y is not a valid Boolean expression form \
+         specification.",
+      ],
+    );
+  }
+
+  #[test]
+  fn logical_expand_of_a_list() {
+    let elist = |l: &str| {
+      format!(
+        "LogicalExpand::elist: List encountered during logical expansion \
+         of {l}."
+      )
+    };
+    check(
+      "LogicalExpand[{a -> 1}]",
+      "LogicalExpand[{a -> 1}]",
+      &[&elist("{a -> 1}")],
+    );
+    check(
+      "LogicalExpand[a || (b && {c})]",
+      "LogicalExpand[a || (b && {c})]",
+      &[&elist("{c}")],
+    );
+    // A negated list, or one inside another head, is left alone.
+    check(
+      "{LogicalExpand[Nand[a, {b}]], LogicalExpand[Implies[{a}, b]], \
+       LogicalExpand[(a && b) || f[{c}]]}",
+      "{ !a ||  !{b}, b ||  !{a}, (a && b) || f[{c}]}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn character_counts_of_a_non_string() {
+    let arg1 = |h: &str| {
+      format!("{h}::arg1: String or list of strings expected in position 1.")
+    };
+    check(
+      "CharacterCounts[5]",
+      "CharacterCounts[5]",
+      &[&arg1("CharacterCounts")],
+    );
+    check(
+      "CharacterCounts[{\"ab\", 5}, 2]",
+      "CharacterCounts[{ab, 5}, 2]",
+      &[&arg1("CharacterCounts")],
+    );
+    check(
+      "LetterCounts[5, \"x\"]",
+      "LetterCounts[5, x]",
+      &[
+        &arg1("LetterCounts"),
+        "LetterCounts::arg2: Positive integer expected in position 2.",
+      ],
+    );
+    check("CharacterCounts[{{\"ab\"}}]", "{{<|b -> 1, a -> 1|>}}", &[]);
+  }
+
+  #[test]
+  fn map_indexed_over_rules_and_patterns() {
+    check(
+      "{MapIndexed[f, a -> b], MapIndexed[f, a :> b], MapIndexed[f, x_], \
+       MapIndexed[f, 1/2]}",
+      "{f[a, {1}] -> f[b, {2}], f[a, {1}] :> f[b, {2}], \
+       Pattern[f[x, {1}], f[_, {2}]], 1/2}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn pattern_and_optional_display() {
+    check(
+      "{Pattern[f[x], _], Pattern[x, a_], Pattern[x, a:b:c], \
+       Optional[a, 1], Optional[f[a_], 1], Optional[_h, 1], \
+       Pattern[x, Optional[a_, 1]]}",
+      "{Pattern[f[x], _], x:(a_), x:(a:b:c), Optional[a, 1], \
+       Optional[f[a_], 1], _h:1, x:(a_:1)}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn named_pattern_with_a_default_chain() {
+    // `x:a_:1` closes the whole named pattern with the default.
+    check(
+      "ToString[FullForm[Hold[x:a_:1, x:a_h:1, x:(a_:1)]]]",
+      "Hold[Optional[Pattern[x, Pattern[a, Blank[]]], 1], \
+       Optional[Pattern[x, Pattern[a, Blank[h]]], 1], \
+       Pattern[x, Optional[Pattern[a, Blank[]], 1]]]",
+      &[],
+    );
+    check("f[x:a_:1] := x; f[]", "1", &[]);
+  }
+}
+
+// Big integers, empty lists and degenerate parameters found by fuzzing.
+mod big_and_degenerate_arguments {
+  use super::*;
+
+  #[test]
+  fn q_functions_at_zero_and_one() {
+    // At q = 0 every factor is 1, so QFactorial[3, 0] no longer runs out
+    // of memory; at q = 1 they are Gamma and Factorial, exactly.
+    check(
+      "{QGamma[3, 0], QGamma[-1/2, 0], QGamma[0, 0], QGamma[2.5, 0], \
+       QFactorial[5, 0], QFactorial[-1, 0], QFactorial[x, 0]}",
+      "{1, 1, ComplexInfinity, 1., 1, ComplexInfinity, QFactorial[x, 0]}",
+      &[],
+    );
+    check(
+      "{QGamma[x, 1], QGamma[3, 1.], QFactorial[3, 1], QFactorial[x, 1.], \
+       QFactorial[2.5, 1]}",
+      "{Gamma[x], 2, 6, x!, 3.3233509704478426}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn padding_sizes_past_the_machine_integers() {
+    check(
+      "PadLeft[{1, 2, 3}, 10^30, 1]",
+      "PadLeft[{1, 2, 3}, 1000000000000000000000000000000, 1]",
+      &[
+        "PadLeft::ilsm: List of machine-sized integers expected at position \
+         2 in PadLeft[{1, 2, 3}, 1000000000000000000000000000000, 1].",
+      ],
+    );
+    check(
+      "Upsample[{1, 2, 3}, 10^30, 1]",
+      "Upsample[{1, 2, 3}, 1000000000000000000000000000000, 1]",
+      &[
+        "Upsample::factor: 1000000000000000000000000000000 is not a \
+         positive machine integer or a vector of such numbers of length 1.",
+      ],
+    );
+  }
+
+  #[test]
+  fn laguerre_integer_order() {
+    // An order past the machine products is exact.
+    check(
+      "LaguerreL[2, 10^30, 1]",
+      "1000000000000000000000000000000999999999999999999999999999999/2",
+      &[],
+    );
+    // A negative order -n <= a <= -1 used to give 0.
+    check(
+      "{LaguerreL[4, -3, x], LaguerreL[3, -1, x], LaguerreL[2, -2, x], \
+       LaguerreL[6, -6, x]}",
+      "{(-4*x^3 + x^4)/24, (-6*x + 6*x^2 - x^3)/6, x^2/2, x^6/720}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn set_accuracy_past_memory() {
+    check("SetAccuracy[2, 10^30]", "\0", &[NOMEM, SYSEXC]);
+    check(
+      "SetAccuracy[0, 10^16]",
+      "Underflow[]",
+      &["General::unfl: Underflow occurred in computation."],
+    );
+    check("SetAccuracy[x, 10^30]", "x", &[]);
+  }
+
+  #[test]
+  fn design_matrix_coordinate_count() {
+    check(
+      "DesignMatrix[{{1, 2}, {3, 4}}, {}, {}]",
+      "DesignMatrix[{{1, 2}, {3, 4}}, {}, {}]",
+      &[
+        "DesignMatrix::fitc: The number of coordinates (1) is not equal to \
+         the number of variables (0).",
+      ],
+    );
+    check(
+      "DesignMatrix[{{1, 2, 3}, {4, 5, 6}}, x, {x}]",
+      "DesignMatrix[{{1, 2, 3}, {4, 5, 6}}, x, {x}]",
+      &[
+        "DesignMatrix::fitc: The number of coordinates (2) is not equal to \
+         the number of variables (1).",
+      ],
+    );
+    check("DesignMatrix[{1, 2, 3}, {}, x]", "{}", &[]);
+  }
+
+  #[test]
+  fn ndsolve_non_equations() {
+    check(
+      "NDSolve[{1, 2, 3}, y, {x, 0, 1}]",
+      "NDSolve[{1, 2, 3}, y, {x, 0, 1}]",
+      &[
+        "NDSolve::deqn: Equation or list of equations expected instead of 1 \
+         in the first argument {1, 2, 3}.",
+      ],
+    );
+    check(
+      "NDSolveValue[{1, 2, 3}, {}, {}]",
+      "NDSolveValue[{1, 2, 3}, {}, {}]",
+      &[
+        "NDSolveValue::deqn: Equation or list of equations expected instead \
+         of 1 in the first argument {1, 2, 3}.",
+      ],
+    );
+    check(
+      "NDSolve[y[x] + 1, y, {x, 0, 1}]",
+      "NDSolve[1 + y[x], y, {x, 0, 1}]",
+      &[
+        "NDSolve::deqn: Equation or list of equations expected instead of \
+         1 + y[x] in the first argument 1 + y[x].",
+      ],
+    );
+    // Equations joined by && are solved like a list of them.
+    check(
+      "Abs[NDSolveValue[{y'[x] == y[x] && y[0] == 1}, y, {x, 0, 1}][1.] - \
+       E] < 10^-6",
+      "True",
+      &[],
+    );
+  }
+}
+
+mod hard_errors_as_messages {
+  use super::*;
+
+  #[test]
+  fn integers_past_the_machine_integers_stay_unevaluated() {
+    for call in [
+      "Gamma[10^30]",
+      "LogGamma[10^30]",
+      "Hyperfactorial[10^30]",
+      "BarnesG[10^30]",
+      "LogBarnesG[10^30]",
+      "AlternatingHarmonicNumber[10^30]",
+      "PrimitiveRoot[10^30]",
+      "CatalanNumber[10^30]",
+      "HermiteH[10^30, 2]",
+      "ChebyshevT[-10^30, 2]",
+      "LegendreP[10^30, x]",
+    ] {
+      let (r, w) = eval(call);
+      assert!(
+        r.contains("1000000000000000000000000000000"),
+        "{call} gave {r}"
+      );
+      assert!(w.is_empty(), "{call} printed {w:?}");
+    }
+    // A negative Catalan number is 0 at any size.
+    check("CatalanNumber[-10^30]", "0", &[]);
+    // A machine-size Gamma that cannot fit in memory.
+    let r = interpret_with_stdout("Gamma[2^40]").unwrap();
+    assert_eq!(r.warnings, [NOMEM, SYSEXC]);
+  }
+
+  #[test]
+  fn next_prime_step_past_the_machine_integers() {
+    check(
+      "NextPrime[2, 10^30]",
+      "NextPrime[2, 1000000000000000000000000000000]",
+      &[
+        "Nest::intnm: Non-negative machine-sized integer expected at \
+         position 3 in Nest[NextPrime, 2, 1000000000000000000000000000000].",
+      ],
+    );
+    check(
+      "NextPrime[2, -10^30]",
+      "NextPrime[2, -1000000000000000000000000000000]",
+      &[
+        "Nest::intnm: Non-negative machine-sized integer expected at \
+         position 3 in Nest[NumberTheory`NextPrimeDump`PreviousPrime, 2, \
+         1000000000000000000000000000000].",
+      ],
+    );
+  }
+
+  #[test]
+  fn from_character_code_outside_unicode() {
+    let notunicode = |pos: usize, list: &str| {
+      format!(
+        "FromCharacterCode::notunicode: A character code, which should be \
+         a non-negative integer less than 1114112, is expected at position \
+         {pos} in {list}."
+      )
+    };
+    check(
+      "FromCharacterCode[-5]",
+      "FromCharacterCode[-5]",
+      &[
+        "FromCharacterCode::intnm: Non-negative machine-sized integer \
+         expected at position 1 in FromCharacterCode[-5].",
+      ],
+    );
+    check(
+      "FromCharacterCode[2^40]",
+      "FromCharacterCode[1099511627776]",
+      &[&notunicode(1, "{1099511627776}")],
+    );
+    check(
+      "FromCharacterCode[{65, -1}]",
+      "FromCharacterCode[{65, -1}]",
+      &[&notunicode(2, "{65, -1}")],
+    );
+    check(
+      "FromCharacterCode[10^30]",
+      "FromCharacterCode[1000000000000000000000000000000]",
+      &[
+        "FromCharacterCode::intnm: Non-negative machine-sized integer \
+         expected at position 1 in \
+         FromCharacterCode[1000000000000000000000000000000].",
+      ],
+    );
+    // A flat list with a code that is no integer stays silent; a sublist
+    // reports it.
+    check(
+      "FromCharacterCode[{65, x}]",
+      "FromCharacterCode[{65, x}]",
+      &[],
+    );
+    check(
+      "FromCharacterCode[{{65}, {x}}]",
+      "FromCharacterCode[{{65}, {x}}]",
+      &[&notunicode(1, "{x}")],
+    );
+    check("FromCharacterCode[{{72}, {105}}]", "{H, i}", &[]);
+  }
+
+  #[test]
+  fn negative_or_empty_arguments() {
+    check(
+      "Cyclotomic[-5, 3]",
+      "Cyclotomic[-5, 3]",
+      &[
+        "Cyclotomic::intnm: Non-negative machine-sized integer expected at \
+         position 1 in Cyclotomic[-5, 3].",
+      ],
+    );
+    for head in ["MeanDeviation", "MedianDeviation"] {
+      check(
+        &format!("{head}[{{}}]"),
+        &format!("{head}[{{}}]"),
+        &[&format!(
+          "{head}::vecmat1: Argument {{}} is neither a nonempty vector nor \
+           a nonempty matrix."
+        )],
+      );
+    }
+    check(
+      "MersennePrimeExponent[0]",
+      "MersennePrimeExponent[0]",
+      &[
+        "MersennePrimeExponent::pintprm: Parameter 0 at position 1 in \
+         MersennePrimeExponent[0] is expected to be a positive integer.",
+      ],
+    );
+    for head in ["LUDecomposition", "LatticeReduce"] {
+      check(
+        &format!("{head}[{{{{1, 2}}, {{3}}}}]"),
+        &format!("{head}[{{{{1, 2}}, {{3}}}}]"),
+        &[&format!(
+          "{head}::matrix: Argument {{{{1, 2}}, {{3}}}} at position 1 is not \
+           a nonempty rectangular matrix."
+        )],
+      );
+    }
+  }
+
+  #[test]
+  fn range_past_the_machine_integers() {
+    let range = |call: &str| {
+      format!(
+        "Range::range: Range specification in {call} does not have \
+         appropriate bounds."
+      )
+    };
+    check(
+      "Range[2^64]",
+      "Range[18446744073709551616]",
+      &[&range("Range[18446744073709551616]")],
+    );
+    check(
+      "Range[1, -2^64]",
+      "Range[1, -18446744073709551616]",
+      &[&range("Range[1, -18446744073709551616]")],
+    );
+    // A machine-size count that cannot fit in memory.
+    let r = interpret_with_stdout("Range[10^12]").unwrap();
+    assert_eq!(r.warnings, [NOMEM, SYSEXC]);
+    check("Length[Range[1, 10^6]]", "1000000", &[]);
+  }
+
+  #[test]
+  fn inner_with_an_atomic_tensor() {
+    check(
+      "Inner[f, {1, 2}, x, g]",
+      "Inner[f, {1, 2}, x, g]",
+      &[
+        "Inner::normal: Nonatomic expression expected at position 3 in \
+         Inner[f, {1, 2}, x, g].",
+      ],
+    );
+    // The three-argument form keeps its shape.
+    check(
+      "Inner[f, x, {1, 2}]",
+      "Inner[f, x, {1, 2}]",
+      &[
+        "Inner::normal: Nonatomic expression expected at position 2 in \
+         Inner[f, x, {1, 2}].",
+      ],
+    );
+    check(
+      "Inner[f, {1, 2}, {1, 2, 3}]",
+      "Inner[f, {1, 2}, {1, 2, 3}]",
+      &[
+        "Inner::incom: Length 2 of dimension 1 in {1, 2} is incommensurate \
+         with length 3 of dimension 1 in {1, 2, 3}.",
+      ],
+    );
+  }
+
+  #[test]
+  fn dsolve_without_equations() {
+    check(
+      "DSolve[x, x, x]",
+      "DSolve[x, x, x]",
+      &[
+        "DSolve::deqn: Equation or list of equations expected instead of x \
+         in the first argument x.",
+      ],
+    );
+    check(
+      "DSolve[{y[x] + 1}, y, x]",
+      "DSolve[{1 + y[x]}, y, x]",
+      &[
+        "DSolve::deqn: Equation or list of equations expected instead of \
+         1 + y[x] in the first argument {1 + y[x]}.",
+      ],
+    );
+    check(
+      "DSolveValue[x, x, x]",
+      "DSolveValue[x, x, x]",
+      &[
+        "DSolveValue::deqn: Equation or list of equations expected in the \
+         first argument.",
+      ],
+    );
+  }
+
+  #[test]
+  fn iterators_of_the_wrong_length() {
+    let itform = |head: &str, iter: &str, pos: usize| {
+      format!(
+        "{head}::itform: Argument {iter} at position {pos} does not have the \
+         correct form for an iterator."
+      )
+    };
+    check("Do[1, {}]", "Do[1, {}]", &[&itform("Do", "{}", 2)]);
+    check(
+      "Do[1, {x, 2}, {}]",
+      "Do[1, {x, 2}, {}]",
+      &[&itform("Do", "{}", 3)],
+    );
+    check("Table[1, {}]", "Table[1, {}]", &[&itform("Table", "{}", 2)]);
+    check(
+      "Table[1, {x, 1, 2, 3, 4}]",
+      "Table[1, {x, 1, 2, 3, 4}]",
+      &[&itform("Table", "{x, 1, 2, 3, 4}", 2)],
+    );
+    check("Sum[1, {}]", "Sum[1, {}]", &[&itform("Sum", "{}", 2)]);
+    check(
+      "Product[x, {x, 1, 2, 3, 4}]",
+      "Product[x, {x, 1, 2, 3, 4}]",
+      &[&itform("Product", "{x, 1, 2, 3, 4}", 2)],
+    );
+    check(
+      "Sum[i, {i, 3}, {}, {j, 2}]",
+      "Sum[i, {i, 3}, {}, {j, 2}]",
+      &[&itform("Sum", "{}", 3)],
+    );
+    // A trailing {} after another iterator is dropped.
+    check("Sum[i, {i, 3}, {}]", "6", &[]);
+    check("Sum[i, {i, 3}, {j, 2}, {}]", "12", &[]);
+    check(
+      "NSum[1, {}]",
+      "NSum[1, {}]",
+      &["NSum::itfn: {} does not have the correct form for an iterator."],
+    );
+  }
+
+  #[test]
+  fn integer_string_length_must_be_a_machine_integer() {
+    for (length, shown) in [
+      ("Infinity", "Infinity"),
+      ("x", "x"),
+      ("3.", "3."),
+      ("-1", "-1"),
+    ] {
+      check(
+        &format!("IntegerString[5, 2, {length}]"),
+        &format!("IntegerString[5, 2, {shown}]"),
+        &[&format!(
+          "IntegerString::intnm: Non-negative machine-sized integer \
+           expected at position 3 in IntegerString[5, 2, {shown}]."
+        )],
+      );
+    }
+    check("IntegerString[5, 2, {3, 4}]", "{101, 0101}", &[]);
+  }
+
+  #[test]
+  fn invalid_variables() {
+    check(
+      "Fit[{1, 2, 3}, {1, x}, 2]",
+      "Fit[{1, 2, 3}, {1, x}, 2]",
+      &["General::ivar: 2 is not a valid variable."],
+    );
+    check(
+      "Fit[{1, 2, 3}, {1, x}, Pi]",
+      "Fit[{1, 2, 3}, {1, x}, Pi]",
+      &["General::ivar: Pi is not a valid variable."],
+    );
+    check(
+      "DesignMatrix[{1, 2}, {1, x}, {x, 2}]",
+      "DesignMatrix[{1, 2}, {1, x}, {x, 2}]",
+      &["General::ivar: 2 is not a valid variable."],
+    );
+    check(
+      "Resultant[x, x^2, 2]",
+      "Resultant[x, x^2, 2]",
+      &["Resultant::ivar: 2 is not a valid variable."],
+    );
+    check(
+      "Discriminant[x^2, 2]",
+      "Discriminant[x^2, 2]",
+      &["Discriminant::ivar: 2 is not a valid variable."],
+    );
+    // A single basis function need not be in a list.
+    check("Fit[{1, 2, 3}, 2, x]", "2.", &[]);
+    check("DesignMatrix[{}, {1, x}, x]", "0", &[]);
+  }
+
+  #[test]
+  fn data_that_is_no_list() {
+    check(
+      "Fit[x, {1, x}, x]",
+      "Fit[x, {1, x}, x]",
+      &["Fit::fitd: The first argument x in Fit is not a list or a \
+         rectangular array."],
+    );
+    check(
+      "DesignMatrix[x, {1, x}, x]",
+      "DesignMatrix[x, {1, x}, x]",
+      &[
+        "DesignMatrix::fitd: The first argument x in DesignMatrix is not a \
+         list or a rectangular array.",
+      ],
+    );
+    // Shown numerically at 16 digits.
+    check(
+      "Head[ListPlot[5]]",
+      "ListPlot",
+      &[
+        "ListPlot::lpn: 5.000000000000000 is not a list of numbers or pairs \
+         of numbers.",
+      ],
+    );
+    check(
+      "Head[StackedListPlot[x]]",
+      "StackedListPlot",
+      &[
+        "StackedListPlot::lpn: {x} is not a list of numbers or pairs of \
+         numbers.",
+      ],
+    );
+    check(
+      "Head[TernaryListPlot[5]]",
+      "TernaryListPlot",
+      &[
+        "TernaryListPlot::ldata: 5 is not a valid dataset or list of \
+         datasets.",
+      ],
+    );
+  }
+
+  #[test]
+  fn surplus_arguments_to_options_functions() {
+    let nonopt = |head: &str, culprit: &str, pos: usize, call: &str| {
+      format!(
+        "{head}::nonopt: Options expected (instead of {culprit}) beyond \
+         position {pos} in {call}. An option must be a rule or a list of \
+         rules."
+      )
+    };
+    check(
+      "Head[Plot[x, {x, 0, 1}, {y, 0, 1}]]",
+      "Plot",
+      &[&nonopt(
+        "Plot",
+        "{y, 0, 1}",
+        2,
+        "Plot[x, {x, 0, 1}, {y, 0, 1}]",
+      )],
+    );
+    check(
+      "Head[Plot[x, {x, 0, 1}, 2, PlotRange -> All]]",
+      "Plot",
+      &[&nonopt(
+        "Plot",
+        "2",
+        2,
+        "Plot[x, {x, 0, 1}, 2, PlotRange -> All]",
+      )],
+    );
+    check(
+      "Head[ParametricPlot[{u, v}, {u, 0, 1}, {v, 0, 1}, 3]]",
+      "ParametricPlot",
+      &[&nonopt(
+        "ParametricPlot",
+        "3",
+        3,
+        "ParametricPlot[{u, v}, {u, 0, 1}, {v, 0, 1}, 3]",
+      )],
+    );
+    check(
+      "Resultant[x, x + 1, x, 3]",
+      "Resultant[x, 1 + x, x, 3]",
+      &[&nonopt("Resultant", "3", 3, "Resultant[x, 1 + x, x, 3]")],
+    );
+    // The exponent of x^3 sits on the line above, over the x.
+    let line = "Discriminant::nonopt: Options expected (instead of 3) beyond \
+                position 2 in Discriminant[x , x, Modulus -> 2, 3]. An \
+                option must be a rule or a list of rules.";
+    let column = line.find("[x ").unwrap() + 2;
+    check(
+      "Discriminant[x^3, x, Modulus -> 2, 3]",
+      "Discriminant[x^3, x, Modulus -> 2, 3]",
+      &[&format!("{}3\n{line}", " ".repeat(column))],
+    );
+    check("Discriminant[x^3 + a x + 1, x, Modulus -> 3]", "2*a^3", &[]);
+  }
+
+  #[test]
+  fn plot_ranges_that_are_no_ranges() {
+    let pllim = |head: &str, spec: &str| {
+      format!(
+        "{head}::pllim: Range specification {spec} is not of the form {{x, \
+         xmin, xmax}}."
+      )
+    };
+    for (call, head, spec) in [
+      ("RegionPlot[x > 0, {x, 0, 1}, 2]", "RegionPlot", "2"),
+      ("VectorPlot[{x, y}, {x, 0, 1}, 2]", "VectorPlot", "2"),
+      ("StreamPlot[{x, y}, 2, {y, 0, 1}]", "StreamPlot", "2"),
+      ("SphericalPlot3D[1, {t, 0, Pi}, 2]", "SphericalPlot3D", "2"),
+      ("ParametricPlot3D[{x, x, x}, 2]", "ParametricPlot3D", "2"),
+      ("DiscretePlot[x, {1, 2, 3}]", "DiscretePlot", "{1, 2, 3}"),
+      (
+        "ContourPlot3D[x, {x, 0, 1}, {y, 0, 1}, 2]",
+        "ContourPlot3D",
+        "2",
+      ),
+    ] {
+      check(&format!("Head[{call}]"), head, &[&pllim(head, spec)]);
+    }
+  }
+}
+
+mod differential_sweep_2 {
+  use super::*;
+
+  #[test]
+  fn matrix_predicates_of_non_matrices() {
+    // `{}` is an empty option list; anything that is no matrix is False.
+    check(
+      "{AntisymmetricMatrixQ[x_], AntisymmetricMatrixQ[x], \
+       UpperTriangularMatrixQ[{}, {}], SymmetricMatrixQ[{}, {}], \
+       SymmetricMatrixQ[{{1}}, {}], SymmetricMatrixQ[{{1}}, \
+       {Tolerance -> 1}], DiagonalMatrixQ[{{}}], SymmetricMatrixQ[{{}}]}",
+      "{False, False, False, False, True, True, True, False}",
+      &[],
+    );
+    check(
+      "SymmetricMatrixQ[{{1}}, Foo -> 1]",
+      "SymmetricMatrixQ[{{1}}, Foo -> 1]",
+      &["SymmetricMatrixQ::optx: Unknown option Foo in \
+         SymmetricMatrixQ[{{1}}, Foo -> 1]."],
+    );
+    // The option is checked before the matrix.
+    check(
+      "DiagonalMatrixQ[x, Foo -> 1]",
+      "DiagonalMatrixQ[x, Foo -> 1]",
+      &["DiagonalMatrixQ::optx: Unknown option Foo in \
+         DiagonalMatrixQ[x, Foo -> 1]."],
+    );
+    check(
+      "{MatrixQ[{}], MatrixQ[{{}}], MatrixQ[{}, NumberQ]}",
+      "{False, True, False}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn array_q_depth_is_a_pattern() {
+    check(
+      "{ArrayQ[{1, 2}, x], ArrayQ[{1, 2}, 1], ArrayQ[{1, 2}, _], \
+       ArrayQ[{1, 2}, 1 | 2], ArrayQ[{1, 2}, 1.], ArrayQ[{1, 2}, _Integer], \
+       ArrayQ[{{1}}, x, NumberQ], ArrayQ[{1, 2}, Infinity]}",
+      "{False, True, True, True, False, True, False, False}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn inverse_jacobi_at_quarter_periods_and_limits() {
+    check(
+      "{InverseJacobiSN[1, 1], InverseJacobiSN[-1, 1], InverseJacobiCN[0, 1], \
+       InverseJacobiNS[1, m], InverseJacobiNS[-1, m], InverseJacobiSN[-1, m], \
+       InverseJacobiCN[-1, m], InverseJacobiNS[1, 1], InverseJacobiNS[-1, 1], \
+       InverseJacobiSN[1, 1.], InverseJacobiSN[1., 1], \
+       InverseJacobiSN[0.5, 1.]}",
+      "{Infinity, -Infinity, Infinity, EllipticK[m], -EllipticK[m], \
+       -EllipticK[m], 2*EllipticK[m], Infinity, -Infinity, Infinity, \
+       Indeterminate, 0.5493061443340549}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn legendre_q_singular_points() {
+    check(
+      "{LegendreQ[2, 1], LegendreQ[2, -1], LegendreQ[2, 1.], \
+       LegendreQ[1/2, 1], LegendreQ[-2, x], LegendreQ[-2, 0.3], \
+       LegendreQ[2, 1, 1], LegendreQ[2, 0, -1], LegendreQ[1/3, -1], \
+       LegendreQ[n, 1]}",
+      "{ComplexInfinity, ComplexInfinity, ComplexInfinity, ComplexInfinity, \
+       ComplexInfinity, ComplexInfinity, ComplexInfinity, ComplexInfinity, \
+       ComplexInfinity, LegendreQ[n, 1]}",
+      &[],
+    );
+    // A half-integer degree is finite at -1.
+    check(
+      "{LegendreQ[3/2, -1], LegendreQ[1/2, -1], LegendreQ[2.5, -1], \
+       LegendreQ[1/2, 0, -1]}",
+      "{Pi/2, -1/2*Pi, -1.5707963267948966, -1/2*Pi}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn elliptic_pi_at_n_one() {
+    check(
+      "{EllipticPi[1, m], EllipticPi[1, 0], EllipticPi[1, 0.5], \
+       EllipticPi[1., m]}",
+      "{ComplexInfinity, ComplexInfinity, ComplexInfinity, ComplexInfinity}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn string_functions_refuse_non_strings() {
+    let strse = |call: &str| {
+      format!(
+        "{}::strse: A string or list of strings is expected at position 1 \
+         in {call}.",
+        &call[..call.find('[').unwrap()]
+      )
+    };
+    check("Capitalize[x]", "Capitalize[x]", &[&strse("Capitalize[x]")]);
+    check(
+      "Decapitalize[1]",
+      "Decapitalize[1]",
+      &[&strse("Decapitalize[1]")],
+    );
+    check(
+      "Capitalize[{\"ab\", x}]",
+      "Capitalize[{ab, x}]",
+      &[&strse("Capitalize[{ab, x}]")],
+    );
+    // Two sequences must both be strings or both lists.
+    check(
+      "{EditDistance[x, y], EditDistance[\"a\", x], EditDistance[{1}, \"a\"], \
+       DamerauLevenshteinDistance[x, y], NeedlemanWunschSimilarity[x, y], \
+       SmithWatermanSimilarity[\"a\", x], LongestCommonSubsequence[x, y], \
+       LongestCommonSequence[x, y]}",
+      "{EditDistance[x, y], EditDistance[a, x], EditDistance[{1}, a], \
+       DamerauLevenshteinDistance[x, y], NeedlemanWunschSimilarity[x, y], \
+       SmithWatermanSimilarity[a, x], LongestCommonSubsequence[x, y], \
+       LongestCommonSequence[x, y]}",
+      &[],
+    );
+    check(
+      "{EditDistance[{1, 2}, {1, 3}], EditDistance[\"kitten\", \"sitting\"]}",
+      "{1, 3}",
+      &[],
+    );
+    check("StringTrim[\" a \", {}]", " a ", &[]);
+  }
+
+  #[test]
+  fn to_expression_of_non_strings() {
+    let notstrbox = |e: &str| {
+      format!(
+        "ToExpression::notstrbox: {e} is not a string or a box. ToExpression \
+         can only interpret strings or boxes as Wolfram Language input."
+      )
+    };
+    check(
+      "ToExpression[Missing[]]",
+      "$Failed",
+      &[&notstrbox("Missing[]")],
+    );
+    check("ToExpression[x -> y]", "$Failed", &[&notstrbox("x -> y")]);
+    check(
+      "ToExpression[f[x], StandardForm]",
+      "$Failed",
+      &[&notstrbox("f[x]")],
+    );
+    check(
+      "ToExpression[5, InputForm]",
+      "ToExpression[5, InputForm]",
+      &[
+        "ToExpression::notstr: The format type InputForm is valid only for \
+         string input.",
+      ],
+    );
+    // Atoms read as themselves; box wrappers as their boxes.
+    check(
+      "{ToExpression[5], ToExpression[x], ToExpression[TagBox[\"x\", f]], \
+       ToExpression[StyleBox[\"x\", Bold]], ToExpression[BoxData[\"1\"]], \
+       ToExpression[RowBox[{\"1\", \"+\", \"1\"}]]}",
+      "{5, x, f[x], x, 1, 2}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn association_thread_of_a_single_key() {
+    check(
+      "{AssociationThread[x, y], AssociationThread[x, {1, 2}], \
+       AssociationThread[f[a], f[1]], AssociationThread[1, 2], \
+       AssociationThread[{a, b}, 1]}",
+      "{<|x -> y|>, <|x -> 2|>, <|f[a] -> f[1]|>, <|1 -> 2|>, \
+       <|a -> 1, b -> 1|>}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn character_range_endpoints() {
+    let argtype = |a: &str, b: &str| {
+      format!(
+        "CharacterRange::argtype: Arguments {a} and {b} of CharacterRange \
+         should be either non-negative integers or one-character strings."
+      )
+    };
+    for (call, a, b) in [
+      ("CharacterRange[97, \"c\"]", "97", "c"),
+      ("CharacterRange[x, y]", "x", "y"),
+      ("CharacterRange[\"ab\", \"c\"]", "ab", "c"),
+      ("CharacterRange[-1, 3]", "-1", "3"),
+      ("CharacterRange[1.5, 3]", "1.5", "3"),
+    ] {
+      let (r, w) = eval(call);
+      assert!(r.starts_with("CharacterRange["), "{call} gave {r}");
+      assert_eq!(w, [argtype(a, b)], "messages of {call}");
+    }
+    check(
+      "CharacterRange[\"a\"]",
+      "CharacterRange[a]",
+      &["General::argct: CharacterRange called with 1 arguments."],
+    );
+    check(
+      "ComplexExpand[x, {x}, 3]",
+      "ComplexExpand[x, {x}, 3]",
+      &["ComplexExpand::argct: ComplexExpand called with 3 arguments."],
+    );
+    check(
+      "{CharacterRange[97, 99], CharacterRange[\"c\", \"a\"]}",
+      "{{a, b, c}, {}}",
+      &[],
+    );
+    check(
+      "CharacterRange[2^70, 2^70 + 1]",
+      "{FromCharacterCode[1180591620717411303424], \
+       FromCharacterCode[1180591620717411303425]}",
+      &[
+        "FromCharacterCode::intnm: Non-negative machine-sized integer \
+         expected at position 1 in \
+         FromCharacterCode[1180591620717411303424].",
+        "FromCharacterCode::intnm: Non-negative machine-sized integer \
+         expected at position 1 in \
+         FromCharacterCode[1180591620717411303425].",
+      ],
+    );
+  }
+
+  #[test]
+  fn matrix_rank_and_array_rules_of_non_arrays() {
+    let matrix = |m: &str| {
+      format!(
+        "MatrixRank::matrix: Argument {m} at position 1 is not a nonempty \
+         rectangular matrix."
+      )
+    };
+    check(
+      "MatrixRank[{{{}}}]",
+      "MatrixRank[{{{}}}]",
+      &[&matrix("{{{}}}")],
+    );
+    check("MatrixRank[{}]", "MatrixRank[{}]", &[&matrix("{}")]);
+    check("MatrixRank[x]", "MatrixRank[x]", &[]);
+    check("MatrixRank[{{}}]", "0", &[]);
+    let rect = "ArrayRules::rect: Nonrectangular array encountered.";
+    check("ArrayRules[x]", "ArrayRules[x]", &[rect]);
+    check("ArrayRules[{1, {2}}]", "ArrayRules[{1, {2}}]", &[rect]);
+    check(
+      "ArrayRules[{1, 0, 2}]",
+      "{{1} -> 1, {3} -> 2, {_} -> 0}",
+      &[],
+    );
+  }
+}
+
+mod big_argument_hangs {
+  use super::*;
+
+  #[test]
+  fn subsets_too_many_and_out_of_memory() {
+    let (r, w) = eval("Subsets[Range[100]]");
+    assert!(r.starts_with("Subsets[{1, 2, 3"), "{r}");
+    assert_eq!(
+      w,
+      [format!(
+        "Subsets::toomany: The number of subsets \
+         (1267650600228229401496703205376) indicated by {r} is too large; \
+         it must be a machine integer."
+      )]
+    );
+    // The take spec enumerates lazily.
+    check("Subsets[Range[70], All, 3]", "{{}, {1}, {2}}", &[]);
+    check("Length[Subsets[Range[12]]]", "4096", &[]);
+    check("Subsets[Range[30]]", "\0", &[NOMEM, SYSEXC]);
+    check("Subsequences[Range[3000]]", "\0", &[NOMEM, SYSEXC]);
+    check("Length[Subsequences[Range[300]]]", "45151", &[]);
+  }
+
+  #[test]
+  fn reflections_of_a_zero_direction() {
+    check(
+      "ReflectionMatrix[{0., 0}]",
+      "ReflectionMatrix[{0., 0}]",
+      &["ReflectionMatrix::idir: Direction vector {0., 0} has zero \
+         magnitude."],
+    );
+    check(
+      "ReflectionTransform[{0, 0}, {1, 2}]",
+      "ReflectionTransform[{0, 0}, {1, 2}]",
+      &[
+        "ReflectionTransform::idir: Direction vector {0, 0} has zero \
+         magnitude.",
+      ],
+    );
+    check("ReflectionMatrix[{}]", "{{}}", &[]);
+    check(
+      "ReflectionMatrix[{x, 0}]",
+      "{{1 - (2*x*Conjugate[x])/Abs[x]^2, 0}, {0, 1}}",
+      &[],
+    );
+    check("ReflectionMatrix[{I, 1}]", "{{0, -I}, {I, 0}}", &[]);
+    check(
+      "ReflectionTransform[{a, b}, {p, q}]",
+      "TransformationFunction[{{(Abs[a]^2 + Abs[b]^2 - \
+       2*a*Conjugate[a])/(Abs[a]^2 + Abs[b]^2), \
+       (-2*a*Conjugate[b])/(Abs[a]^2 + Abs[b]^2), (2*(a*p*Conjugate[a] + \
+       a*q*Conjugate[b]))/(Abs[a]^2 + Abs[b]^2)}, \
+       {(-2*b*Conjugate[a])/(Abs[a]^2 + Abs[b]^2), (Abs[a]^2 + Abs[b]^2 - \
+       2*b*Conjugate[b])/(Abs[a]^2 + Abs[b]^2), (2*(b*p*Conjugate[a] + \
+       b*q*Conjugate[b]))/(Abs[a]^2 + Abs[b]^2)}, {0, 0, 1}}]",
+      &[],
+    );
+    check(
+      "ReflectionTransform[{1, 2}, {3, 4}]",
+      "TransformationFunction[{{3/5, -4/5, 22/5}, {-4/5, -3/5, 44/5}, \
+       {0, 0, 1}}]",
+      &[],
+    );
+  }
+
+  #[test]
+  fn hadamard_matrix_sizes() {
+    let arg1 = |n: &str| {
+      format!("HadamardMatrix::arg1: {n} is not a positive machine integer.")
+    };
+    for n in ["0", "x", "2.", "-9223372036854775808"] {
+      let (r, w) = eval(&format!("HadamardMatrix[{n}]"));
+      assert_eq!(r, format!("HadamardMatrix[{n}]"));
+      assert_eq!(w, [arg1(n)]);
+    }
+    check(
+      "HadamardMatrix[12]",
+      "HadamardMatrix[12]",
+      &["HadamardMatrix::size: Matrix dimensions must be a power of 2."],
+    );
+  }
+
+  #[test]
+  fn invalid_string_patterns() {
+    let invld = |e: &str, top: &str| {
+      format!(
+        "StringExpression::invld: Element {e} is not a valid string or \
+         pattern element in {top}."
+      )
+    };
+    check(
+      "StringMatchQ[\"ab\", \"a\" ~~ f[x]]",
+      "StringMatchQ[ab, StringExpression[a, f[x]]]",
+      &[&invld("f[x]", "a~~f[x]")],
+    );
+    check(
+      "StringMatchQ[\"a\", (\"a\" ~~ 5) | \"b\"]",
+      "StringMatchQ[a, StringExpression[a, 5] | b]",
+      &[&invld("5", "(a~~5) | b")],
+    );
+    check(
+      "StringCases[\"ab\", {\"a\", 3}]",
+      "StringCases[ab, {a, 3}]",
+      &[&invld("3", "3")],
+    );
+    check(
+      "StringReplace[\"ab\", {\"a\" -> \"b\", f[x] -> \"c\"}]",
+      "StringReplace[ab, {a -> b, f[x] -> c}]",
+      &[&invld("f[x]", "f[x] -> c")],
+    );
+    check(
+      "StringMatchQ[\"a\", Except[f[x]]]",
+      "StringMatchQ[a, Except[f[x]]]",
+      &[&invld("Except[f[x]]", "Except[f[x]]")],
+    );
+    check(
+      "StringMatchQ[\"a\", _String]",
+      "StringMatchQ[a, _String]",
+      &[&invld("_String", "_String")],
+    );
+    check(
+      "StringMatchQ[\"a\", Optional[\"a\"]]",
+      "StringMatchQ[a, Optional[a]]",
+      &[&invld("Optional[a]", "Optional[a]")],
+    );
+    check(
+      "{StringMatchQ[\"a\", x_?LetterQ], StringMatchQ[\"a\", \"a\"..], \
+       StringMatchQ[\"a\", Verbatim[\"a\"]], StringMatchQ[\"a\", Blank[]], \
+       StringMatchQ[\"a\", Whitespace | \"a\"], \
+       StringMatchQ[\"a\", x_ /; x == \"a\"]}",
+      "{True, True, True, True, True, True}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn dictionary_lookup_arguments() {
+    let novalid = |e: &str| {
+      format!(
+        "DictionaryLookup::novalid: Element {e} is not a valid string or \
+         pattern element in DictionaryLookup[]"
+      )
+    };
+    check(
+      "DictionaryLookup[5]",
+      "DictionaryLookup[5]",
+      &[&novalid("5")],
+    );
+    check(
+      "DictionaryLookup[{\"a\", 5}]",
+      "DictionaryLookup[{a, 5}]",
+      &[&novalid("{a, 5}")],
+    );
+    check(
+      "DictionaryLookup[{\"cat\", \"dog\"}]",
+      "{}",
+      &["DictionaryLookup::nodict: The dictionary cat is not available."],
+    );
+    check(
+      "DictionaryLookup[f[x]]",
+      "DictionaryLookup[f[x]]",
+      &[
+        "StringExpression::invld: Element f[x] is not a valid string or \
+         pattern element in f[x].",
+      ],
+    );
+    check("DictionaryLookup[{\"English\", \"cat\"}, 1]", "{cat}", &[]);
+    check("Length[DictionaryLookup[{}]] > 90000", "True", &[]);
+  }
+
+  #[test]
+  fn q_pochhammer_stays_symbolic() {
+    check(
+      "{QPochhammer[x, x, 3], QPochhammer[x, 1, 3], QPochhammer[2, 3, 3], \
+       QPochhammer[x, 0, 5], QPochhammer[0., x, 3], QPochhammer[2, 3, -1], \
+       QPochhammer[x, y, -1], QPochhammer[x, y, 1], QPochhammer[2 + I, 3, 2], \
+       QPochhammer[Sqrt[2], 3, 2], QPochhammer[x, 0, 10^30], \
+       QPochhammer[0, x, 2^70], QPochhammer[2, 3, -3]}",
+      "{QPochhammer[x, x, 3], QPochhammer[x, 1, 3], -85, 1 - x, 1., 3, \
+       (1 - x/y)^(-1), 1 - x, 2 + 8*I, QPochhammer[Sqrt[2], 3, 2], 1 - x, \
+       1, 729/175}",
+      &[],
+    );
+    check(
+      "QPochhammer[2, 1/2, 10^30]",
+      "QPochhammer[2, 1/2, 1000000000000000000000000000000]",
+      &[],
+    );
+  }
+
+  #[test]
+  fn degrees_and_indices_past_machine_integers() {
+    for e in [
+      "LaguerreL[10^30, x]",
+      "LaguerreL[10^30, 1, 2]",
+      "GegenbauerC[10^30, 2, 1/2]",
+      "AlternatingHarmonicNumber[10^30, 2]",
+      "Fibonorial[10^30]",
+      "MathieuS[1, 10^30, 1]",
+      "MathieuCPrime[2, 10^30, 1]",
+      "PrimitiveRoot[10^30, 2]",
+    ] {
+      let (r, w) = eval(e);
+      assert!(
+        r.contains("1000000000000000000000000000000"),
+        "{e} gave {r}"
+      );
+      assert!(w.is_empty(), "{e}: {w:?}");
+    }
+    check("LaguerreL[10^30, 0]", "1", &[]);
+    check(
+      "Hyperfactorial[-2^63]",
+      "Hyperfactorial[-9223372036854775808]",
+      &[],
+    );
+    check("Hyperfactorial[10^7]", "\0", &[NOMEM, SYSEXC]);
+    check("Fibonorial[10^7]", "\0", &[NOMEM, SYSEXC]);
+    check(
+      "HyperHarmonicNumber[10^30, 2]",
+      "500000000000000000000000000000500000000000000000000000000000*\
+       (-HarmonicNumber[999999999999999999999999999999] + \
+       HarmonicNumber[1000000000000000000000000000001])",
+      &[],
+    );
+  }
+
+  #[test]
+  fn primitive_roots_of_big_moduli() {
+    check(
+      "{PrimitiveRoot[10^30 + 57, 2], PrimitiveRoot[2*7^2, 10], \
+       PrimitiveRoot[10^9 + 7, 3], PrimitiveRootList[10^30], \
+       PrimitiveRoot /@ {2, 3, 4, 8, 10, 18, 50, 1000000007}}",
+      "{5, 17, 5, {}, {1, 2, 3, PrimitiveRoot[8], 7, 11, 27, 5}}",
+      &[],
+    );
+    check(
+      "PrimitiveRootList[10^20 + 39]",
+      "PrimitiveRootList[100000000000000000039]",
+      &["Range::range: Range specification in \
+         Range[100000000000000000038] does not have appropriate bounds."],
+    );
+  }
+
+  #[test]
+  fn perfect_numbers_by_mersenne_primes() {
+    check(
+      "{Select[Range[10000], PerfectNumberQ], \
+       PerfectNumberQ[2^126 (2^127 - 1)], PerfectNumberQ[2^10 (2^11 - 1)], \
+       PerfectNumberQ[2^64], PerfectNumberQ[10^30], PerfectNumberQ[6.]}",
+      "{{6, 28, 496, 8128}, True, False, False, False, False}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn overflow_against_underflow() {
+    check(
+      "{Overflow[] Underflow[], Underflow[]/Underflow[], \
+       Overflow[]/Overflow[], Overflow[] + Underflow[], \
+       Overflow[] Overflow[], 2 Overflow[], Underflow[] + 1}",
+      "{Indeterminate, Indeterminate, Indeterminate, Overflow[], \
+       Overflow[], Overflow[], Underflow[] + 1}",
+      &[],
+    );
+    let (r, _) = eval("DivisorSigma[10^30, 2]");
+    assert_eq!(r, "Indeterminate");
+  }
+
+  #[test]
+  fn nearest_neighbor_graph_merges_repeated_points() {
+    check(
+      "{VertexList[#], EdgeList[#]} & /@ {NearestNeighborGraph[{0, 0, 1}], \
+       NearestNeighborGraph[{1, 2, 3, 3}, 2]} === {{{0, 1}, \
+       {UndirectedEdge[0, 1]}}, {{1, 2, 3}, {UndirectedEdge[1, 2], \
+       UndirectedEdge[1, 3], UndirectedEdge[2, 3]}}}",
+      "True",
+      &[],
+    );
+    check(
+      "NearestNeighborGraph[Table[0, 3000]]",
+      "Graph[<1>, <0>]",
+      &[],
+    );
+  }
+
+  #[test]
+  fn distance_matrix_symmetry_and_custom_functions() {
+    check(
+      "{DistanceMatrix[{1., 5, 2}], \
+       DistanceMatrix[{1, 2}, DistanceFunction -> (#1 - #2 &)], \
+       DistanceMatrix[{a, b}, DistanceFunction -> f], \
+       DistanceMatrix[{a, b}, {c}, DistanceFunction -> (f[#1, #2] &)], \
+       DistanceMatrix[{1, 3}, DistanceFunction -> (#1 + #2 &)]}",
+      "{{{0., 4., 1.}, {4., 0., 3.}, {1., 3., 0.}}, {{0, 1}, {1, 0}}, \
+       {{Abs[f[a, a]], Abs[f[a, b]]}, {Abs[f[a, b]], Abs[f[b, b]]}}, \
+       {{Abs[f[a, c]]}, {Abs[f[b, c]]}}, {{2, 4}, {4, 6}}}",
+      &[],
+    );
+    check("Length[DistanceMatrix[Table[0, 3000]]]", "3000", &[]);
+  }
+}
+
+mod hard_errors_as_messages_2 {
+  use super::*;
+
+  #[test]
+  fn plot_variable_that_is_a_number() {
+    for e in [
+      "Plot[x, {\"a\", 0, 1}]",
+      "Plot[x, {1/2, 0, 1}]",
+      "Plot[{1, 2, 3}, {1, 2, 3}]",
+      "ParametricPlot[{1, 2, 3}, {1, 2, 3}]",
+      "LogPlot[{1, 2, 3}, {1, 2, 3}]",
+    ] {
+      let (r, _) = eval(e);
+      assert_eq!(r, "$Failed", "{e}");
+    }
+    check(
+      "ComplexPlot[z, {1, 0, 1 + I}]",
+      "ComplexPlot[z, {1, 0, 1 + I}]",
+      &[],
+    );
+  }
+
+  #[test]
+  fn curl_fit_string_insert_turing_machine_image_compose() {
+    check(
+      "Curl[{x, y, z}, {1, 2, 3}]",
+      "Curl[{x, y, z}, {1, 2, 3}]",
+      &[],
+    );
+    check(
+      "Fit[{1, 2}, {x}, {}]",
+      "Fit[{1, 2}, {x}, {}]",
+      &[
+        "Fit::dmrv: If the number of argument to Fit is fewer than 3, the \
+         first argument should be a list {designMatrix, response}.",
+      ],
+    );
+    let psl = |what: &str, place: &str| {
+      format!(
+        "StringInsert::psl: Position specification {what} in {place} is not \
+         a machine-sized integer or a list of machine-sized integers."
+      )
+    };
+    check(
+      "StringInsert[\"abc\", \"x\", 1.5]",
+      "StringInsert[abc, x, 1.5]",
+      &[&psl("1.5", "StringInsert[abc, x, 1.5]")],
+    );
+    check(
+      "StringInsert[\"abc\", \"x\", {1, \"a\"}]",
+      "StringInsert[abc, x, {1, a}]",
+      &[&psl("2", "{1, a}")],
+    );
+    check(
+      "{StringInsert[\"abc\", \"x\", {1, 2}], \
+       StringInsert[{\"abc\", \"de\"}, \"x\", 2]}",
+      "{xaxbc, {axbc, dxe}}",
+      &[],
+    );
+    let nspec = |r: &str| {
+      format!(
+        "TuringMachine::nspec: The rule specification {r} must be a list of \
+         rules of the form {{si, ai}} -> {{sn, kn, off}} or of the form n, \
+         {{n}}, {{n, s}}, {{n, s, k}} or {{n, s, k, r}} where n, s and k are \
+         integers and r is an integer, list of integers or list of offsets."
+      )
+    };
+    check(
+      "TuringMachine[{1, x}, {{1, 2}, {3, 4}}]",
+      "TuringMachine[{1, x}, {{1, 2}, {3, 4}}]",
+      &[&nspec("{1, x}")],
+    );
+    check(
+      "TuringMachine[x, {1, {0}}, 2]",
+      "TuringMachine[x, {1, {0}}, 2]",
+      &[&nspec("x")],
+    );
+    check(
+      "TuringMachine[{2506}, {1, {0, 0, 0}}, 1]",
+      "{{{1, 1, 0}, {0, 0, 0}}, {{2, 2, 1}, {1, 0, 0}}}",
+      &[],
+    );
+    check(
+      "ImageCompose[{1, 2, 3}, {{1, 2}, {3}}]",
+      "ImageCompose[{1, 2, 3}, {{1, 2}, {3}}]",
+      &[
+        "ImageCompose::imginv: Expecting an image or graphics instead of \
+         {1, 2, 3}.",
+      ],
+    );
+  }
+}
+
+mod differential_sweep_7 {
+  use super::*;
+
+  #[test]
+  fn plots_without_a_range_count_only_positional_arguments() {
+    check(
+      "LogPlot[{1,2,3}, a -> b]",
+      "LogPlot[{1, 2, 3}, a -> b]",
+      &[
+        "LogPlot::argr: LogPlot called with 1 argument; 2 arguments are \
+         expected.",
+      ],
+    );
+    check(
+      "ParametricPlot[{1,2,3}, a -> b]",
+      "ParametricPlot[{1, 2, 3}, a -> b]",
+      &[
+        "ParametricPlot::argtu: ParametricPlot called with 1 argument; 2 or \
+         3 arguments are expected.",
+      ],
+    );
+    check(
+      "Plot[{1,2,3}, {a->1}]",
+      "Plot[{1, 2, 3}, {a -> 1}]",
+      &["Plot::argr: Plot called with 1 argument; 2 arguments are expected."],
+    );
+  }
+
+  #[test]
+  fn inner_with_different_heads() {
+    check(
+      "Inner[f, {1,2}, g[3,4], h]",
+      "Inner[f, {1, 2}, g[3, 4], h]",
+      &[
+        "Inner::heads: Heads g and List at positions 3 and 2 are expected to \
+         be the same.",
+      ],
+    );
+  }
+
+  #[test]
+  fn only_an_option_as_the_data() {
+    check(
+      "ImageCrop[a -> b]",
+      "ImageCrop[a -> b]",
+      &[
+        "ImageCrop::imgvinv: Expecting an image, graphics or video instead \
+         of a -> b.",
+      ],
+    );
+    check(
+      "LocationTest[a -> b]",
+      "LocationTest[a -> b]",
+      &[
+        "LocationTest::rctndm1: The argument a -> b at position 1 should be \
+         a rectangular array of real numbers with length greater than the \
+         dimension of the array or two such arrays of equal dimensionality.",
+      ],
+    );
+    check(
+      "TernaryListPlot[a -> b]",
+      "TernaryListPlot[a -> b]",
+      &["TernaryListPlot::optx: Unknown option a -> b in \
+         TernaryListPlot[a -> b]."],
+    );
+  }
+
+  #[test]
+  fn fit_without_basis_functions() {
+    check("Fit[{1,2,3}, {}, f]", "Fit[{1, 2, 3}, {}, f]", &[]);
+  }
+}
+
+mod huge_machine_parameters {
+  use super::*;
+
+  const OVFL: &str = "General::ovfl: Overflow occurred in computation.";
+
+  fn real(input: &str) -> f64 {
+    let (out, msgs) = eval(input);
+    assert!(msgs.is_empty(), "{input}: {msgs:?}");
+    out
+      .replace("*^", "e")
+      .parse::<f64>()
+      .unwrap_or_else(|_| panic!("{input} gave {out}"))
+  }
+
+  fn close(input: &str, expected: f64, rel: f64) {
+    let v = real(input);
+    assert!(
+      ((v - expected) / expected).abs() <= rel,
+      "{input}: {v} vs {expected}"
+    );
+  }
+
+  #[test]
+  fn stay_unevaluated_instead_of_panicking_or_hanging() {
+    for input in [
+      "MathieuS[1.*^300, 1.*^300, 1.*^300]",
+      "MathieuC[1, 1.*^300, 1]",
+      "WhittakerW[1.*^300, 1, 1]",
+      "WhittakerW[1, 1.*^300, 1]",
+      "SphericalHankelH1[1.*^300, 1.*^300]",
+      "HankelH1[1.*^300, 1.*^300]",
+      "StruveH[1.*^300, 2.]",
+      "StruveL[1.*^300, 1.*^300]",
+      "LegendreQ[1.*^300, 0.5]",
+      "RiemannSiegelZ[1.*^300]",
+      "Gamma[1.*^20, 1.*^30]",
+      "MittagLefflerE[3, -1.*^300]",
+      "MittagLefflerE[1.*^300, 1.*^300, 1.*^300]",
+      "BesselJZero[1.*^300, 1.*^300]",
+    ] {
+      check(input, input, &[]);
+    }
+  }
+
+  #[test]
+  fn overflow_like_wolframscript() {
+    check("Gamma[1.*^20, 2]", "Overflow[]", &[OVFL]);
+    check("Gamma[1.*^300, 1.*^300]", "Overflow[]", &[OVFL]);
+    check("BarnesG[1.*^20]", "Overflow[]", &[OVFL]);
+    check("Hyperfactorial[1.*^20]", "Overflow[]", &[OVFL]);
+    check("MittagLefflerE[2, 1.*^300]", "Overflow[]", &[OVFL]);
+    check("MittagLefflerE[1, 1.*^300]", "Overflow[]", &[OVFL]);
+  }
+
+  #[test]
+  fn barnes_g_asymptotic_expansion() {
+    // wolframscript: 2.601729029761499*^13 and 7.309046405563505*^14.
+    close("LogBarnesG[2.*^6]", 2.601729029761499e13, 1e-15);
+    close("LogBarnesG[1.*^7]", 7.309046405563505e14, 1e-15);
+    close("LogBarnesG[250.25]", 125052.85252734109, 1e-15);
+    close("LogBarnesG[60.5]", 4631.672242634442, 1e-15);
+  }
+
+  #[test]
+  fn dirichlet_beta_of_a_large_order_is_a_machine_real() {
+    check("DirichletBeta[300.]", "1.", &[]);
+    check("DirichletBeta[1.*^300]", "1.", &[]);
+    close("DirichletBeta[2.5]", 0.948622174037055, 1e-15);
+  }
+
+  #[test]
+  fn zeta_of_a_huge_exponent() {
+    check("HarmonicNumber[1.*^300, 1.*^300]", "1.", &[]);
+    check("Zeta[1.*^300]", "1.", &[]);
+    close("HurwitzZeta[400., 2.5]", 6.668014432879854e-160, 1e-14);
+  }
+
+  #[test]
+  fn bessel_zeros_of_a_large_index() {
+    // N[BesselJZero[1, 10^6], 25] = 3.141593438987837269733475…*^6
+    close("BesselJZero[1, 1.*^6]", 3.141593438987837e6, 2e-16);
+    close("BesselJZero[0, 20000.]", 62831.06767562193, 2e-16);
+    check("BesselJZero[1, 1.*^20]", "3.1415926535897933*^20", &[]);
+    check("BesselYZero[1, 1.*^300]", "3.141592653589793*^300", &[]);
+  }
+}

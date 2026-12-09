@@ -223,17 +223,21 @@ fn table_iterator_failure_message(
   let mut bound_vars: Vec<String> = Vec::new();
   // A bound "resolves" if it is already numeric or references an earlier
   // iterator variable.
-  let resolves = |e: &Expr, vars: &[String]| -> bool {
+  // A repeat count (`count`) may be `Infinity` in `Do`, never `-Infinity`.
+  let resolves_as = |e: &Expr, vars: &[String], count: bool| -> bool {
     if expr_references_any(e, vars) {
       return true;
     }
     let ev =
       crate::evaluator::evaluate_expr_to_expr(e).unwrap_or_else(|_| e.clone());
     match crate::functions::math_ast::try_eval_to_f64_with_infinity(&ev) {
+      Some(f) if count && f == f64::NEG_INFINITY => false,
       Some(f) => allow_infinite || f.is_finite(),
       None => false,
     }
   };
+  let resolves = |e: &Expr, vars: &[String]| resolves_as(e, vars, false);
+  let resolves_count = |e: &Expr, vars: &[String]| resolves_as(e, vars, true);
   for (idx, iter) in iters.iter().enumerate() {
     *failing = idx;
     let position = idx + 2; // the body is argument 1
@@ -242,13 +246,22 @@ fn table_iterator_failure_message(
     }
     match iter {
       // A bare count `Table[expr, n]`: valid when it resolves.
-      _ if !matches!(iter, Expr::List(_)) && resolves(iter, &bound_vars) => {}
+      _ if !matches!(iter, Expr::List(_))
+        && resolves_count(iter, &bound_vars) => {}
       Expr::List(items) => {
-        if items.is_empty() {
-          continue;
+        if items.is_empty() || items.len() > 4 {
+          use crate::syntax::MessagePiece;
+          return Some(crate::syntax::format_message_pieces(&[
+            MessagePiece::Text(format!("{name}::itform: Argument ")),
+            MessagePiece::Expr(iter),
+            MessagePiece::Text(format!(
+              " at position {position} does not have the correct form for \
+               an iterator."
+            )),
+          ]));
         }
         if items.len() == 1 {
-          if !resolves(&items[0], &bound_vars) {
+          if !resolves_count(&items[0], &bound_vars) {
             return iterb(iter);
           }
           continue;
@@ -439,22 +452,17 @@ pub fn table_ast(
     &resolved_spec
   };
   match iter_spec {
-    Expr::Integer(_) | Expr::BigInteger(_) => {
-      // Simple form: Table[expr, n]
-      let n = expr_to_i128(iter_spec).ok_or_else(|| {
-        InterpreterError::EvaluationError("Table: count too large".into())
-      })?;
-      if n < 0 {
-        return Err(InterpreterError::EvaluationError(
-          "Table: count must be non-negative".into(),
-        ));
-      }
-      let mut results = Vec::new();
-      for _ in 0..n {
-        let val = crate::evaluator::evaluate_value(body)?;
-        crate::evaluator::listable::push_list_element(&mut results, val);
-      }
-      Ok(Expr::List(results.into()))
+    // A bare count `Table[expr, n]` is the iterator `{n}`: a real or
+    // rational count truncates (`Table[x, 5/2]` has two elements) and a
+    // negative one gives `{}`.
+    Expr::Integer(_)
+    | Expr::BigInteger(_)
+    | Expr::Real(_)
+    | Expr::BigFloat(..) => {
+      table_ast(body, &Expr::List(vec![iter_spec.clone()].into()))
+    }
+    Expr::FunctionCall { name, .. } if name == "Rational" => {
+      table_ast(body, &Expr::List(vec![iter_spec.clone()].into()))
     }
     Expr::List(items) => {
       if items.is_empty() {
@@ -689,65 +697,25 @@ fn table_over_iterator(
       ));
     }
 
-    let mut results = Vec::new();
-    // `min + 0*step`: a machine-real step makes even the first value a
-    // machine real (`{i, 1, 2, 1.}` starts at `1.`).
-    let mut current_expr = nth_iterator_value(&min_expr, &step_expr, 0)?;
-    let mut safety_counter: usize = 0;
-    // Accumulated rounding (0.25 + 14 * 0.05 = 0.9500000000000003) must not
-    // push the last value past `max`, so compare with a slack proportional
-    // to the step rather than to machine epsilon.
-    let slack = 1e-9 * step_num.abs();
-    if step_num > 0.0 {
-      loop {
-        let current_num =
-          crate::functions::math_ast::try_eval_to_f64_with_infinity(
-            &current_expr,
-          )
-          .ok_or_else(|| {
-            InterpreterError::EvaluationError(
-              "Table: iterator value became non-numeric".into(),
-            )
-          })?;
-        if current_num > max_num + slack {
-          break;
-        }
-        let val = eval_at(&current_expr)?;
-        crate::evaluator::listable::push_list_element(&mut results, val);
-        safety_counter += 1;
-        current_expr =
-          nth_iterator_value(&min_expr, &step_expr, safety_counter)?;
-        if safety_counter > 1_000_000 {
-          return Err(InterpreterError::EvaluationError(
-            "Table: iterator exceeded maximum iterations".into(),
-          ));
-        }
-      }
+    // As many values as Range gives, counted up front like Do's iterator:
+    // the dispatch has already refused a count past the machine integers.
+    let Some(min_num) = crate::functions::math_ast::try_eval_to_f64(&min_expr)
+    else {
+      return Ok(table_unevaluated(body, iter_spec));
+    };
+    let ratio = (max_num - min_num) / step_num;
+    let count = if ratio.is_finite() {
+      (range_step_count(ratio) + 1).max(0)
     } else {
-      loop {
-        let current_num =
-          crate::functions::math_ast::try_eval_to_f64_with_infinity(
-            &current_expr,
-          )
-          .ok_or_else(|| {
-            InterpreterError::EvaluationError(
-              "Table: iterator value became non-numeric".into(),
-            )
-          })?;
-        if current_num < max_num - slack {
-          break;
-        }
-        let val = eval_at(&current_expr)?;
-        crate::evaluator::listable::push_list_element(&mut results, val);
-        safety_counter += 1;
-        current_expr =
-          nth_iterator_value(&min_expr, &step_expr, safety_counter)?;
-        if safety_counter > 1_000_000 {
-          return Err(InterpreterError::EvaluationError(
-            "Table: iterator exceeded maximum iterations".into(),
-          ));
-        }
-      }
+      0
+    };
+    let mut results = Vec::new();
+    for k in 0..count {
+      // `min + k*step`: a machine-real step makes even the first value a
+      // machine real (`{i, 1, 2, 1.}` starts at `1.`).
+      let current_expr = nth_iterator_value(&min_expr, &step_expr, k as usize)?;
+      let val = eval_at(&current_expr)?;
+      crate::evaluator::listable::push_list_element(&mut results, val);
     }
     return Ok(Expr::List(results.into()));
   }
@@ -840,6 +808,35 @@ pub fn range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  // A bound past the machine integers, or more elements than a machine
+  // integer counts, is no range; fewer that still cannot fit in memory
+  // fail like any other allocation.
+  if args.iter().any(|a| match a {
+    Expr::Integer(n) => i64::try_from(*n).is_err(),
+    Expr::BigInteger(_) => true,
+    _ => false,
+  }) {
+    return Ok(range_bounds_failure(args));
+  }
+  let numeric: Option<Vec<f64>> = args.iter().map(try_eval_to_f64).collect();
+  if let Some(v) = numeric {
+    let (min, max, step) = match v.as_slice() {
+      [max] => (1.0, *max, 1.0),
+      [min, max] => (*min, *max, 1.0),
+      [min, max, step] => (*min, *max, *step),
+      _ => unreachable!("Range takes 1 to 3 arguments"),
+    };
+    let count = ((max - min) / step).floor() + 1.0;
+    if step != 0.0 && count.is_finite() && count > 0.0 {
+      if count > i64::MAX as f64 {
+        return Ok(range_bounds_failure(args));
+      }
+      crate::evaluator::reserve_memory(
+        (count * std::mem::size_of::<Expr>() as f64) as u128,
+      )?;
+    }
+  }
+
   // Try exact rational arithmetic first
   let all_rational = args.iter().all(|a| expr_to_rational(a).is_some());
 
@@ -903,9 +900,7 @@ pub fn range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       (cur_n, cur_d) = rat_reduce(cur_n, cur_d);
 
       if results.len() > MAX_RANGE_LENGTH {
-        return Err(InterpreterError::EvaluationError(
-          "Range: result too large".into(),
-        ));
+        return Err(crate::evaluator::reserve_memory(u128::MAX).unwrap_err());
       }
       // A long range can exceed a MemoryConstrained budget on its way.
       if results.len() % 4096 == 0 {
@@ -1009,9 +1004,7 @@ pub fn range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           return Ok(Expr::List(vec![].into()));
         }
         if count > MAX_RANGE_LENGTH as i128 {
-          return Err(InterpreterError::EvaluationError(
-            "Range: result too large".into(),
-          ));
+          return Err(crate::evaluator::reserve_memory(u128::MAX).unwrap_err());
         }
         let mut results = Vec::with_capacity(count as usize);
         // Reserving the elements can already exceed a MemoryConstrained budget.
@@ -1044,9 +1037,7 @@ pub fn range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         return Ok(Expr::List(vec![].into()));
       }
       if count > MAX_RANGE_LENGTH as i128 {
-        return Err(InterpreterError::EvaluationError(
-          "Range: result too large".into(),
-        ));
+        return Err(crate::evaluator::reserve_memory(u128::MAX).unwrap_err());
       }
       let mut results = Vec::with_capacity(count as usize);
       // Reserving the elements can already exceed a MemoryConstrained budget.
@@ -1101,9 +1092,7 @@ pub fn range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::List(vec![].into()));
   }
   if steps >= MAX_RANGE_LENGTH as f64 {
-    return Err(InterpreterError::EvaluationError(
-      "Range: result too large".into(),
-    ));
+    return Err(crate::evaluator::reserve_memory(u128::MAX).unwrap_err());
   }
   let count = steps as usize + 1;
   let mut results = Vec::with_capacity(count);
@@ -1416,18 +1405,10 @@ pub fn do_ast(body: &Expr, iter_spec: &Expr) -> Result<Expr, InterpreterError> {
     &resolved_spec
   };
   match iter_spec {
-    Expr::Integer(_) | Expr::BigInteger(_) => {
-      let n = expr_to_i128(iter_spec).unwrap_or(0);
-      for _ in 0..n {
-        match crate::evaluator::evaluate_expr_to_expr(body) {
-          Ok(_) => {}
-          Err(InterpreterError::BreakSignal) => break,
-          Err(InterpreterError::ContinueSignal) => {}
-          Err(InterpreterError::ReturnValue(val)) => return Ok(*val),
-          Err(e) => return Err(e),
-        }
-      }
-      Ok(null_expr())
+    // A bare count `Do[expr, n]` is the iterator `{n}`: a real count
+    // truncates and `Infinity` runs until a `Break[]`.
+    _ if !matches!(iter_spec, Expr::List(_)) => {
+      do_ast(body, &Expr::List(vec![iter_spec.clone()].into()))
     }
     Expr::List(items) if items.len() == 1 => {
       // Do[body, {n}] — repeat n times without iterator variable
@@ -1745,13 +1726,7 @@ where
   F: FnMut(usize) -> Result<(), InterpreterError>,
 {
   match iter_spec {
-    Expr::Integer(_) | Expr::BigInteger(_) => {
-      let n = expr_to_i128(iter_spec).unwrap_or(0);
-      for i in 0..n {
-        step(i as usize)?;
-      }
-      Ok(())
-    }
+    // A bare count is the iterator `{n}`.
     Expr::List(items) if items.len() == 1 => {
       let n_expr = crate::evaluator::evaluate_expr_to_expr(&items[0])?;
       let n = repeat_count(&n_expr)?;
@@ -1843,9 +1818,7 @@ where
       result?;
       Ok(())
     }
-    _ => Err(InterpreterError::EvaluationError(
-      "Do: invalid iterator specification".into(),
-    )),
+    _ => iterate_spec(&Expr::List(vec![iter_spec.clone()].into()), step),
   }
 }
 
@@ -4578,6 +4551,64 @@ pub fn distance_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       _ => return unevaluated(),
     }
   }
+  // Machine numbers anywhere make all the data machine numbers.
+  let numericalize = |items: Vec<Expr>| -> Result<Vec<Expr>, InterpreterError> {
+    items
+      .into_iter()
+      .map(|e| crate::evaluator::evaluate_function_call_ast("N", &[e]))
+      .collect()
+  };
+  let inexact = dist_fn.is_none()
+    && us
+      .iter()
+      .chain(vs.iter().flatten())
+      .any(crate::syntax::contains_inexact);
+  let (us, vs) = if inexact {
+    (numericalize(us)?, vs.map(numericalize).transpose()?)
+  } else {
+    (us, vs)
+  };
+  // A distance function of one's own is taken as symmetric, its value as
+  // a magnitude: Abs[f[u_i, u_j]] for i <= j, diagonal included.
+  let custom = dist_fn.as_ref().is_some_and(|f| {
+    !matches!(f, Expr::Identifier(name) if name.ends_with("Distance")
+      || name.ends_with("Dissimilarity"))
+  });
+  if custom {
+    let f = dist_fn.unwrap();
+    let entry = |u: &Expr, v: &Expr| -> Result<Expr, InterpreterError> {
+      let d = apply_func_to_two_args(&f, u, v)?;
+      crate::evaluator::evaluate_function_call_ast("Abs", &[d])
+    };
+    let rows: Vec<Expr> = if let Some(vs) = &vs {
+      us.iter()
+        .map(|u| {
+          vs.iter()
+            .map(|v| entry(u, v))
+            .collect::<Result<Vec<_>, _>>()
+            .map(|r| Expr::List(r.into()))
+        })
+        .collect::<Result<_, _>>()?
+    } else {
+      let n = us.len();
+      crate::evaluator::reserve_memory(
+        (n as u128).pow(2) * std::mem::size_of::<Expr>() as u128,
+      )?;
+      let mut rows: Vec<Vec<Expr>> = vec![Vec::with_capacity(n); n];
+      for i in 0..n {
+        for j in 0..n {
+          let e = if j < i {
+            rows[j][i].clone()
+          } else {
+            entry(&us[i], &us[j])?
+          };
+          rows[i].push(e);
+        }
+      }
+      rows.into_iter().map(|r| Expr::List(r.into())).collect()
+    };
+    return Ok(Expr::List(rows.into()));
+  }
   let dist_fn = if let Some(f) = dist_fn {
     f
   } else {
@@ -4603,19 +4634,40 @@ pub fn distance_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     } else {
       Expr::Integer(0)
     };
-    let mut rows = Vec::with_capacity(n);
-    for i in 0..n {
-      let mut row: Vec<Expr> = Vec::with_capacity(n);
-      for j in 0..n {
-        if i == j {
-          row.push(zero.clone());
-          continue;
-        }
-        row.push(apply_func_to_two_args(&dist_fn, &us[i], &us[j])?);
+    crate::evaluator::reserve_memory(
+      (n as u128).pow(2) * std::mem::size_of::<Expr>() as u128,
+    )?;
+    // The default distances are symmetric: each pair is computed once.
+    // Scalar machine data takes |u - v| directly.
+    let symmetric = matches!(&dist_fn, Expr::Identifier(_));
+    let scalar_distance = |a: &Expr, b: &Expr| -> Option<Expr> {
+      if !matches!(&dist_fn, Expr::Identifier(f) if f == "EuclideanDistance") {
+        return None;
       }
-      rows.push(Expr::List(row.into()));
+      match (a, b) {
+        (Expr::Integer(x), Expr::Integer(y)) => {
+          x.checked_sub(*y).map(|d| Expr::Integer(d.abs()))
+        }
+        (Expr::Real(x), Expr::Real(y)) => Some(Expr::Real((x - y).abs())),
+        _ => None,
+      }
+    };
+    let mut rows: Vec<Vec<Expr>> = vec![Vec::with_capacity(n); n];
+    for i in 0..n {
+      for j in 0..n {
+        let entry = if i == j {
+          zero.clone()
+        } else if symmetric && j < i {
+          rows[j][i].clone()
+        } else if let Some(d) = scalar_distance(&us[i], &us[j]) {
+          d
+        } else {
+          apply_func_to_two_args(&dist_fn, &us[i], &us[j])?
+        };
+        rows[i].push(entry);
+      }
     }
-    rows
+    rows.into_iter().map(|r| Expr::List(r.into())).collect()
   };
 
   Ok(Expr::List(rows.into()))

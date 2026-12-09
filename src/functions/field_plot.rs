@@ -447,6 +447,9 @@ struct DensityContourOptions {
   aspect_automatic: bool,
   /// `ImageSize -> {w, h}` fixes the picture's height too.
   explicit_height: bool,
+  /// No `ImageSize` (or `Automatic`): a picture taller than 1.2 times its
+  /// width is narrowed to that height.
+  automatic_size: bool,
   color_function: Option<String>,
   /// `ColorFunction -> f` for an `f` that isn't a recognized named gradient
   /// (a pure function, a user-defined symbol, …): applied per-cell via the
@@ -747,6 +750,11 @@ fn parse_density_contour_options(
       if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "ImageSize")
         && matches!(replacement.as_ref(), Expr::List(wh)
           if wh.len() == 2 && try_eval_to_f64(&wh[1]).is_some()))
+  });
+  let automatic_size = !args[start..].iter().any(|opt| {
+    matches!(opt, Expr::Rule { pattern, replacement }
+      if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "ImageSize")
+        && !matches!(replacement.as_ref(), Expr::Identifier(v) if v == "Automatic"))
   });
   let mut aspect_ratio = 1.0;
   let mut aspect_automatic = false;
@@ -1056,6 +1064,7 @@ fn parse_density_contour_options(
     aspect_ratio,
     aspect_automatic,
     explicit_height,
+    automatic_size,
     color_function,
     color_function_expr,
     color_function_scaling,
@@ -1485,6 +1494,8 @@ impl FieldEdgeTicks {
 /// Where a framed density or contour plot puts things, in display points:
 /// the picture size, the frame rectangle and the ticks along its edges.
 struct FieldFrameLayout {
+  /// The picture's width: `ImageSize`'s, or less for a tall picture.
+  width: f64,
   height: f64,
   /// `(x0, y0, w, h)` of the frame, `y0` measured down from the top.
   frame: (f64, f64, f64, f64),
@@ -1678,17 +1689,32 @@ fn field_frame_layout(
       top = top.max(FRAME_TICK_LABEL_BOX * scale / 2.0 - top_y_frac * fh);
     }
   }
-  let (fw, fh) = frame_size(left, right, top, bottom);
-  let height = if opts.explicit_height {
+  let (mut fw, mut fh) = frame_size(left, right, top, bottom);
+  let mut width = width;
+  let mut height = if opts.explicit_height {
     opts.svg_height as f64
   } else {
     fh + top + bottom + title
   };
+  // A picture of automatic size taller than 1.2 times its width is drawn
+  // that tall, its frame narrowed to keep its shape and the margins kept.
+  let max_height = (1.2 * width).round();
+  if opts.automatic_size && !opts.explicit_height && height > max_height {
+    height = max_height;
+    fh = (height - top - bottom - title).max(1.0);
+    fw = (fh / aspect).max(1.0);
+    // The last x label reaches further past the narrower frame.
+    if !x_edge.labels.is_empty() && pr.is_none() {
+      right = right.max(last_x_half - last_x_frac * fw + 1.0);
+    }
+    width = (fw + left + right).round();
+  }
   // A frame narrower than the room it was given (an explicit height) is
   // centered in it.
   let x0 = left + ((width - left - right) - fw).max(0.0) / 2.0;
   let y0 = top + title + ((height - top - bottom - title) - fh).max(0.0) / 2.0;
   FieldFrameLayout {
+    width,
     height,
     frame: (x0, y0, fw, fh),
     x_span,
@@ -1709,8 +1735,15 @@ fn field_plot_axes(
 ) -> crate::functions::plot::PlotArea {
   let layout = field_frame_layout(x_range, y_range, opts);
   let sf = f64::from(RESOLUTION_SCALE);
+  // The narrowed width is the picture's from here on: the later layouts
+  // (frame, axes, labels) start from it, with nothing left to cap.
+  // A picture no SVG viewer could show (a margin of `10^100` points) is
+  // kept to the largest size the plots draw.
+  let max = crate::functions::plot::MAX_SVG_DIMENSION;
+  opts.svg_width = (layout.width as u32).clamp(1, max);
+  opts.automatic_size = false;
   let svg_width = opts.svg_width;
-  let svg_height = (layout.height.round() as u32).max(1);
+  let svg_height = (layout.height.round() as u32).clamp(1, max);
   opts.svg_height = svg_height;
   let (render_width, render_height) =
     (svg_width * RESOLUTION_SCALE, svg_height * RESOLUTION_SCALE);
@@ -7105,6 +7138,11 @@ fn parse_vector_arrow_style(args: &[Expr], start: usize) -> VectorArrowStyle {
   style
 }
 
+/// The most streamlines across a stream plot and arrows along a vector
+/// plot's axis that make a difference to the drawing.
+const MAX_LINES_ACROSS: f64 = 400.0;
+const MAX_VECTOR_POINTS: f64 = 400.0;
+
 /// `VectorPoints`: where a vector plot puts its arrows.
 #[derive(Clone, Debug, PartialEq)]
 enum VectorPoints {
@@ -7130,9 +7168,10 @@ enum VectorPointsSpec {
 /// points, `Coarse` 10, `Fine` 25, as in Wolfram; a list of points places
 /// the arrows exactly there).
 fn parse_vector_points(args: &[Expr], start: usize) -> VectorPoints {
+  // More arrows than pixels draw nothing more: a count is capped there.
   let count = |e: &Expr| -> Option<usize> {
     let n = try_eval_to_f64(&evaluate_expr_to_expr(e).ok()?)?;
-    (n >= 1.0).then(|| n.round() as usize)
+    (n >= 1.0).then(|| n.min(MAX_VECTOR_POINTS).round() as usize)
   };
   let point = |e: &Expr| match e {
     Expr::List(xy) if xy.len() == 2 => {
@@ -8262,9 +8301,11 @@ fn stream_primitives(
     Some(Expr::Identifier(s)) if s == "Coarse" => 11.0,
     Some(Expr::Identifier(s)) if s == "Medium" => 16.0,
     Some(Expr::Identifier(s)) if s == "Fine" => 26.0,
+    // Past a few hundred lines across, the separation is below a pixel:
+    // a larger setting (`10^100`) draws the same plot.
     Some(e) => try_eval_to_f64(e)
       .filter(|n| *n >= 1.0)
-      .map_or(22.0, |n| 2.2 * n.sqrt()),
+      .map_or(22.0, |n| (2.2 * n.sqrt()).min(MAX_LINES_ACROSS)),
     None => 22.0,
   };
 
