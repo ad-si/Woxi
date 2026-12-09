@@ -1180,6 +1180,18 @@ pub fn dispatch_plotting(
     "SphericalPlot3D" if args.len() >= 3 => Some(quiet_plot(|| {
       crate::functions::plot3d::spherical_plot3d_ast(args)
     })),
+    // A list of datasets that also holds a bare atom (`Null` from an `If`
+    // without an else branch) is no valid data: unevaluated with
+    // `head::lpn`, as in wolframscript.
+    "ListPlot" | "ListLinePlot" | "ListLogPlot" | "ListLogLogPlot"
+    | "ListLogLinearPlot"
+      if !args.is_empty()
+        && crate::functions::list_plot::datasets_mixed_with_atoms(&args[0]) =>
+    {
+      invalid_plot_range_message(args);
+      emit_lpn(name, &args[0]);
+      Some(Ok(unevaluated(name, args)))
+    }
     "ListPlot" | "ListLinePlot"
       if !args.is_empty()
         && let Some(rewritten) =

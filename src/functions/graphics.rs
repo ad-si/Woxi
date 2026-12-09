@@ -12394,7 +12394,7 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
     } = content
     && is_box_display_wrapper(wrapper, wargs)
     && let boxes = box_display_content(wrapper, wargs)
-    && box_has_fraction(&boxes)
+    && box_needs_typesetting(&boxes)
     && let Some((x, y, scaled)) = match args.get(1) {
       Some(pos) => expr_to_anchor(pos),
       None => Some((0.0, 0.0, false)),
@@ -27356,6 +27356,41 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
         BoxLayout::text(&text, font_size)
       }
 
+      // `TemplateBox[<|"color" -> c|>, "RGBColorSwatchTemplate"]` (likewise
+      // `GrayLevel…`, `Hue…`, `CMYKColor…`): the box form of a color
+      // directive, which the front end shows as a small square of the color
+      // with a darker edge.
+      "TemplateBox"
+        if args.len() == 2
+          && matches!(&args[1], Expr::String(t)
+            if t.trim_matches('"').ends_with("ColorSwatchTemplate"))
+          && let Some(color) = color_swatch_box_color(&args[0]) =>
+      {
+        let side = font_size * 0.8;
+        let edge = (font_size * 0.05).max(0.6);
+        let descent = font_size * 0.12;
+        let darker = Color {
+          r: color.r * 0.67,
+          g: color.g * 0.67,
+          b: color.b * 0.67,
+          a: 1.0,
+        };
+        let pad = font_size * 0.08;
+        let elements = format!(
+          "<rect x=\"{x:.2}\" y=\"{y:.2}\" width=\"{side:.2}\" height=\"{side:.2}\" fill=\"{fill}\" stroke=\"{stroke}\" stroke-width=\"{edge:.2}\"/>",
+          x = pad,
+          y = edge / 2.0,
+          fill = color.to_svg_rgb(),
+          stroke = darker.to_svg_rgb(),
+        );
+        BoxLayout {
+          width: side + 2.0 * pad,
+          height: side + edge,
+          baseline: side - descent + edge / 2.0,
+          elements,
+        }
+      }
+
       // A picture typeset among other boxes (`1/6 (g1 + 2 g2) == g3` with
       // graphics as operands) is drawn inline at its own size, centered on
       // the math axis like an operand, instead of showing its box source.
@@ -31563,6 +31598,21 @@ pub fn boxes_to_svg(expr: &Expr) -> String {
         }
       }
 
+      // `TemplateBox[{…}, "RowDefault"]`, the box text of a `Row`, is its
+      // parts one after another, as in the box layout.
+      "TemplateBox"
+        if args.len() == 2
+          && matches!(&args[1], Expr::String(t)
+            if t.trim_matches('"') == "RowDefault")
+          && template_box_items(&args[0]).is_some() =>
+      {
+        template_box_items(&args[0])
+          .unwrap()
+          .iter()
+          .map(boxes_to_svg)
+          .collect()
+      }
+
       // An ordinary expression inside a box tree (`Row`, `Style`, `Short`
       // around the cells of a `FractionBox`) is typeset as itself.
       n if !n.ends_with("Box") => expr_to_svg_markup(expr),
@@ -34874,8 +34924,16 @@ pub fn estimate_box_display_width(expr: &Expr) -> f64 {
     return estimate_box_display_width(&plain_box);
   }
   match expr {
-    Expr::String(s) => s.len() as f64,
-    Expr::Identifier(s) => s.len() as f64,
+    // A string box is drawn without its quotes, one advance per character
+    // (`→` is one glyph, not its three UTF-8 bytes).
+    Expr::String(s) => {
+      let unquoted = s
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+        .unwrap_or(s);
+      unquoted.chars().count() as f64
+    }
+    Expr::Identifier(s) => s.chars().count() as f64,
     Expr::Integer(n) => {
       let s = n.to_string();
       let digit_count = s.trim_start_matches('-').len();
@@ -34950,6 +35008,19 @@ pub fn estimate_box_display_width(expr: &Expr) -> f64 {
       "PaneBox" if !args.is_empty() => estimate_box_display_width(&args[0]),
       "InterpretationBox" if args.len() >= 2 => {
         estimate_box_display_width(&args[0])
+      }
+      // The box text of a `Row` is as wide as its parts together.
+      "TemplateBox"
+        if args.len() == 2
+          && matches!(&args[1], Expr::String(t)
+            if t.trim_matches('"') == "RowDefault")
+          && template_box_items(&args[0]).is_some() =>
+      {
+        template_box_items(&args[0])
+          .unwrap()
+          .iter()
+          .map(estimate_box_display_width)
+          .sum()
       }
       // A presentation expression embedded in a box (`Style["L", Italic]`
       // inside a `SuperscriptBox`) displays as what it types out, not as its
@@ -35034,6 +35105,27 @@ fn expand_stacked_inline_box_strings(boxes: &Expr) -> Expr {
         .collect(),
     ),
     other => other.clone(),
+  }
+}
+
+/// Whether a box tree holds a part that has to be drawn rather than
+/// spelled as text: a stacked fraction, or the swatch of a color
+/// (`TemplateBox[<|"color" -> c|>, "RGBColorSwatchTemplate"]`).
+pub fn box_needs_typesetting(expr: &Expr) -> bool {
+  match expr {
+    Expr::FunctionCall { name, args }
+      if name == "TemplateBox"
+        && args.len() == 2
+        && matches!(&args[1], Expr::String(t)
+          if t.trim_matches('"').ends_with("ColorSwatchTemplate"))
+        && color_swatch_box_color(&args[0]).is_some() =>
+    {
+      true
+    }
+    Expr::FunctionCall { name, .. } if name == "FractionBox" => true,
+    Expr::FunctionCall { args, .. } => args.iter().any(box_needs_typesetting),
+    Expr::List(items) => items.iter().any(box_needs_typesetting),
+    _ => false,
   }
 }
 
@@ -40088,7 +40180,7 @@ fn box_has_stacked_math(boxes: &Expr) -> bool {
       _ => false,
     }
   }
-  box_has_fraction(boxes) || has_radical(boxes)
+  box_needs_typesetting(boxes) || has_radical(boxes)
 }
 
 /// Whether a label holds inline box notation that hangs limits on a large
@@ -40372,7 +40464,7 @@ fn traditional_inline_box_content_svg(
     // (`Row[{"2 d + ", "\!\(\*FractionBox[…]\)"}]`) is drawn as its boxes,
     // so its fraction stacks like a quotient item's would.
     let boxes = expand_stacked_inline_box_strings(&boxes);
-    if !box_has_fraction(&boxes) {
+    if !box_needs_typesetting(&boxes) {
       return None;
     }
     let boxes = crate::strip_number_precision_markers(&boxes);
@@ -40531,7 +40623,7 @@ fn standard_fraction_cell_svg(cell: &Expr, size: f64) -> Option<String> {
     if items.iter().any(|i| matches!(i, Expr::FunctionCall { name, .. }
       if name == "TraditionalForm")));
   if !holds_traditional_form
-    && !box_has_fraction(&boxes)
+    && !box_needs_typesetting(&boxes)
     && !crate::syntax::expr_to_string(&boxes).contains("SqrtBox[")
     && !crate::syntax::expr_to_string(&boxes).contains("RadicalBox[")
   {
@@ -51807,7 +51899,7 @@ pub(crate) fn fraction_label_svg(expr: &Expr, size: f64) -> Option<String> {
     crate::evaluator::dispatch::complex_and_special::expr_to_box_form_traditional(
       expr,
     );
-  if !box_has_fraction(&boxes) {
+  if !box_needs_typesetting(&boxes) {
     return None;
   }
   let boxes = crate::strip_number_precision_markers(&boxes);
@@ -51975,7 +52067,7 @@ fn box_text_runs_tokenized(boxes: &Expr) -> Expr {
 /// Whether a box tree holds a fraction or a frame, either of which needs the
 /// box layout (a framed box to have its frame drawn).
 fn box_has_fraction_or_frame(boxes: &Expr) -> bool {
-  box_has_fraction(boxes) || box_has_frame(boxes)
+  box_needs_typesetting(boxes) || box_has_frame(boxes)
 }
 
 /// Whether a box tree holds an over- or underscript that has to be stacked
@@ -52088,7 +52180,7 @@ fn inline_box_svg_where(
 fn label_holds_displayed_fraction_box(expr: &Expr) -> bool {
   match expr {
     Expr::FunctionCall { name, args } if is_box_display_wrapper(name, args) => {
-      box_has_fraction(&box_display_content(name, args))
+      box_needs_typesetting(&box_display_content(name, args))
     }
     Expr::FunctionCall { name, args }
       if is_style_wrapper(name)
@@ -57078,7 +57170,7 @@ fn wrap_list_text_in(
     call(name, new_args)
   };
   let no_graphic =
-    |items: &[Expr]| items.iter().all(|item| grid_cell_graphic(item).is_none());
+    |items: &[Expr]| items.iter().all(|item| !is_picture_cell(item));
   match expr {
     // The caption of a `Labeled` is left as it is.
     Expr::FunctionCall { name, args }
@@ -57141,6 +57233,15 @@ fn wrap_list_text_in(
       list_text_segments(expr, traditional, &mut segments);
       flow_text_segments(segments, width, styles, cell_width)
     }
+    // A call holding a list (an unevaluated `ListLinePlot[{…}, …]`) breaks
+    // between its arguments and inside the lists they hold.
+    Expr::FunctionCall { name, .. }
+      if !prose && name != "Row" && holds_breakable_list(expr, false) =>
+    {
+      let mut segments: Vec<Vec<Expr>> = vec![Vec::new()];
+      list_text_segments(expr, traditional, &mut segments);
+      flow_text_segments(segments, width, styles, cell_width)
+    }
     // A `Row` without a separator whose pieces include a list: the pieces
     // follow one another on the lines, the list breaking between elements.
     Expr::FunctionCall { name, args } if name == "Row" && args.len() == 1 => {
@@ -57152,14 +57253,17 @@ fn wrap_list_text_in(
           return None;
         }
       } else if !no_graphic(items)
-        || !items
-          .iter()
-          .any(|item| matches!(item, Expr::List(l) if !l.is_empty()))
+        || !items.iter().any(|i| holds_breakable_list(i, false))
       {
         return None;
       }
       let mut segments: Vec<Vec<Expr>> = vec![Vec::new()];
       for item in items {
+        // `Row` draws nothing for a `Null` piece (an `If` without an else
+        // branch).
+        if matches!(item, Expr::Identifier(s) if s == "Null") {
+          continue;
+        }
         if prose {
           row_text_segments(item, traditional, &mut segments);
         } else {
@@ -57329,6 +57433,17 @@ fn list_text_segments(
   traditional: bool,
   segments: &mut Vec<Vec<Expr>>,
 ) {
+  list_text_segments_in(expr, traditional, segments, false);
+}
+
+/// [`list_text_segments`], `in_call` once inside the arguments of a call
+/// shown as its text (see [`holds_breakable_list`]).
+fn list_text_segments_in(
+  expr: &Expr,
+  traditional: bool,
+  segments: &mut Vec<Vec<Expr>>,
+  in_call: bool,
+) {
   let push = |segments: &mut Vec<Vec<Expr>>, piece: Expr| {
     if let Some(last) = segments.last_mut() {
       last.push(piece);
@@ -57337,7 +57452,7 @@ fn list_text_segments(
   match expr {
     Expr::List(items)
       if !items.is_empty()
-        && items.iter().all(|item| grid_cell_graphic(item).is_none()) =>
+        && items.iter().all(|item| !is_picture_in(item, in_call)) =>
     {
       push(segments, str_expr("{"));
       for (i, item) in items.iter().enumerate() {
@@ -57345,7 +57460,7 @@ fn list_text_segments(
           push(segments, str_expr(","));
           segments.push(Vec::new());
         }
-        list_text_segments(item, traditional, segments);
+        list_text_segments_in(item, traditional, segments, in_call);
       }
       push(segments, str_expr("}"));
     }
@@ -57359,6 +57474,50 @@ fn list_text_segments(
       } else {
         expr_to_box_form(expr)
       };
+      let children = match &boxes {
+        Expr::FunctionCall { name, args } if name == "RowBox" => {
+          match args.as_slice() {
+            [Expr::List(children)] => Some(children),
+            _ => None,
+          }
+        }
+        _ => None,
+      };
+      // A call holding a list (`f[{…}, opt -> {…}]`, an unevaluated plot)
+      // breaks after the commas between its arguments, as a list does.
+      if let Expr::FunctionCall { args, .. } = expr
+        && holds_breakable_list(expr, in_call)
+        && let Some(children) = children
+        && let [head, Expr::String(open), _, Expr::String(close)] =
+          children.as_slice()
+        && open == "["
+        && close == "]"
+      {
+        push(segments, head.clone());
+        push(segments, str_expr("["));
+        for (i, arg) in args.iter().enumerate() {
+          if i > 0 {
+            push(segments, str_expr(","));
+            segments.push(Vec::new());
+          }
+          list_text_segments_in(arg, traditional, segments, true);
+        }
+        push(segments, str_expr("]"));
+        return;
+      }
+      // So does the right side of a rule (`opt -> {…}`), the rule's left
+      // side and arrow starting its first line.
+      if let Expr::Rule { replacement, .. }
+      | Expr::RuleDelayed { replacement, .. } = expr
+        && holds_breakable_list(replacement, in_call)
+        && let Some(children) = children
+        && let [lhs, arrow, _] = children.as_slice()
+      {
+        push(segments, lhs.clone());
+        push(segments, arrow.clone());
+        list_text_segments_in(replacement, traditional, segments, in_call);
+        return;
+      }
       // The terms of a sum may go on separate lines, the operator ending
       // the line it breaks.
       if let Expr::FunctionCall { name, args } = &boxes
@@ -57383,6 +57542,72 @@ fn list_text_segments(
         push(segments, boxes);
       }
     }
+  }
+}
+
+/// Whether `cell` is drawn as a picture rather than as typeset text: a
+/// formula that is only typeset as an SVG for its stacked fractions or
+/// radicals (`{1, 381/5000}`) is still text, which may break into lines.
+/// So is a plot call its data left unevaluated
+/// (`ListLinePlot[{{…}, Null}]`): it shows as the call's typeset text.
+fn is_picture_cell(cell: &Expr) -> bool {
+  if let Expr::FunctionCall { name, .. } = cell
+    && is_graphics_producing_head(name)
+    && !matches!(
+      name.as_str(),
+      "Graphics" | "Graphics3D" | "Image" | "Graph" | "Graph3D" | "TreeForm"
+    )
+    && matches!(
+      crate::evaluator::evaluate_expr_to_expr(&call1("Quiet", cell.clone())),
+      Ok(Expr::FunctionCall { name: ref head, .. }) if head == name
+    )
+  {
+    return false;
+  }
+  grid_cell_graphic(cell).is_some()
+    && traditional_inline_box_cell_svg(cell).is_none()
+}
+
+/// The color a swatch template box's `<|"color" -> c|>` argument holds.
+fn color_swatch_box_color(assoc: &Expr) -> Option<Color> {
+  let Expr::Association(entries) = assoc else {
+    return None;
+  };
+  entries.iter().find_map(|(key, value)| {
+    matches!(key, Expr::String(k) if k.trim_matches('"') == "color")
+      .then(|| parse_color(value))
+      .flatten()
+  })
+}
+
+/// Whether `expr` is a non-empty list of text, or a call or rule holding
+/// one among its arguments: [`list_text_segments`] can break it after the
+/// commas of that list. A picture is kept whole; `in_call` once inside the
+/// arguments of a call shown as its text, where only a rendered graphic
+/// is still a picture (a `LineLegend[…]` option is its text there).
+fn holds_breakable_list(expr: &Expr, in_call: bool) -> bool {
+  if is_picture_in(expr, in_call) {
+    return false;
+  }
+  match expr {
+    Expr::List(items) => !items.is_empty(),
+    Expr::FunctionCall { args, .. } => {
+      args.iter().any(|a| holds_breakable_list(a, true))
+    }
+    Expr::Rule { replacement, .. } | Expr::RuleDelayed { replacement, .. } => {
+      holds_breakable_list(replacement, in_call)
+    }
+    _ => false,
+  }
+}
+
+/// [`is_picture_cell`], or with `in_call` (inside the arguments of a call
+/// shown as its text) only a rendered graphic or image.
+fn is_picture_in(expr: &Expr, in_call: bool) -> bool {
+  if in_call {
+    matches!(expr, Expr::Graphics { .. } | Expr::Image { .. })
+  } else {
+    is_picture_cell(expr)
   }
 }
 

@@ -4847,7 +4847,11 @@ pub fn display_form_boxes_in(expr: &Expr, traditional: bool) -> Expr {
       Expr::List(items) => {
         Expr::List(items.iter().map(|a| box_arg(a, traditional)).collect())
       }
-      Expr::Rule { .. } | Expr::RuleDelayed { .. } => arg.clone(),
+      // So does the association of a `TemplateBox`'s slots
+      // (`TemplateBox[<|"color" -> RGBColor[…]|>, "RGBColorSwatchTemplate"]`).
+      Expr::Rule { .. } | Expr::RuleDelayed { .. } | Expr::Association(_) => {
+        arg.clone()
+      }
       Expr::Identifier(_) if !is_box_call(arg) => arg.clone(),
       other => display_form_boxes_in(other, traditional),
     }
