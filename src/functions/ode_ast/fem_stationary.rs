@@ -13,7 +13,13 @@
 //! Taylor–Hood pair `{u -> 2, v -> 2, p -> 1}` of a Stokes flow), on a
 //! triangle mesh of the region. Second derivatives are integrated by parts,
 //! so a boundary without a `DirichletCondition` gets the zero natural flux
-//! of the finite element method. A `DirichletCondition[u == g, pred]`
+//! of the finite element method. A term `κ NeumannValue[g, pred]` of an
+//! equation `op == κ NeumannValue[g, pred]` is a load `∮ κ g φ` on the
+//! boundary edges where `pred` holds — the flux `n·(c ∇u) = g` of the
+//! operator written as `∇·(-c ∇u) + …`, so `-Laplacian[u] ==
+//! NeumannValue[g]` has `∂u/∂n = g` and `Laplacian[u] == NeumannValue[g]`
+//! has `∂u/∂n = -g` — and a `g` linear in the unknowns (a Robin condition)
+//! couples them on that boundary. A `DirichletCondition[u == g, pred]`
 //! replaces the equation rows of the boundary nodes where `pred` holds (a
 //! later condition for the same unknown wins at a node both reach).
 //!
@@ -69,7 +75,23 @@ impl Block {
   }
 }
 
-/// Where a `DirichletCondition` holds on the boundary.
+/// A boundary load `∮ (load + Σ_j robin_j u_j) φ` of an equation, on the
+/// boundary edges where `pred` holds.
+struct Neumann {
+  load: Coef,
+  robin: Vec<Coef>,
+  pred: Pred,
+}
+
+/// One equation: its blocks coupling it to each unknown, its source term
+/// and its `NeumannValue` loads.
+struct Operator {
+  blocks: Vec<Block>,
+  source: Coef,
+  neumann: Vec<Neumann>,
+}
+
+/// Where a `DirichletCondition` or a `NeumannValue` holds on the boundary.
 enum Pred {
   Const(bool),
   /// `g == 0`, with a tolerance on the distance to the curve `g == 0`.
@@ -275,13 +297,77 @@ fn with_placeholders(
   ok.get().then_some(out)
 }
 
-/// The blocks coupling one equation to each unknown, and its source term.
+/// The placeholder standing for the `k`-th `NeumannValue` of an equation.
+fn neumann_placeholder(k: usize) -> String {
+  format!("NDSolve$FEnv{k}")
+}
+
+/// `expr` with every `NeumannValue[g, pred]` replaced by its placeholder,
+/// collecting `(g, pred)`.
+fn extract_neumann(expr: &Expr, found: &mut Vec<(Expr, Expr)>) -> Expr {
+  if let Expr::FunctionCall { name, args } = expr
+    && name == "NeumannValue"
+    && args.len() == 2
+  {
+    found.push((args[0].clone(), args[1].clone()));
+    return ident(&neumann_placeholder(found.len() - 1));
+  }
+  let cell = std::cell::RefCell::new(std::mem::take(found));
+  let out =
+    map_children(expr, &|c: &Expr| extract_neumann(c, &mut cell.borrow_mut()));
+  *found = cell.into_inner();
+  out
+}
+
+/// The boundary load `κ g` of a `κ NeumannValue[g, pred]` term, with `g`
+/// linear in the unknowns (not in their derivatives).
+fn read_neumann(
+  kappa: &Expr,
+  g: &Expr,
+  pred: &Expr,
+  names: &[String],
+  x: &str,
+  y: &str,
+) -> Result<Option<Neumann>, InterpreterError> {
+  let Some(pred) = read_pred(pred, x, y)? else {
+    return Ok(None);
+  };
+  let Some(replaced) = with_placeholders(g, names, x, y) else {
+    return Ok(None);
+  };
+  let value = ev(&fcall("Times", vec![kappa.clone(), replaced]))?;
+  let mut rest = value.clone();
+  let mut robin = Vec::new();
+  for j in 0..names.len() {
+    let p = placeholder(j, 0, 0);
+    let r = ev(&fcall("D", vec![value.clone(), ident(&p)]))?;
+    rest = ev(&fcall(
+      "Plus",
+      vec![
+        rest,
+        fcall("Times", vec![Expr::Integer(-1), r.clone(), ident(&p)]),
+      ],
+    ))?;
+    let Some(r) = coef(&r, x, y) else {
+      return Ok(None);
+    };
+    robin.push(r);
+  }
+  let rest = ev(&fcall("Expand", vec![rest]))?;
+  let Some(load) = coef(&rest, x, y) else {
+    return Ok(None);
+  };
+  Ok(Some(Neumann { load, robin, pred }))
+}
+
+/// The blocks coupling one equation to each unknown, its source term and
+/// its `NeumannValue` loads.
 fn read_equation(
   eq: &Expr,
   names: &[String],
   x: &str,
   y: &str,
-) -> Result<Option<(Vec<Block>, Coef)>, InterpreterError> {
+) -> Result<Option<Operator>, InterpreterError> {
   let Some((lhs, rhs)) = as_equal_pair(eq) else {
     return Ok(None);
   };
@@ -292,6 +378,8 @@ fn read_equation(
       fcall("Times", vec![Expr::Integer(-1), rhs.clone()]),
     ],
   ))?;
+  let mut neumann_terms = Vec::new();
+  let residual = extract_neumann(&residual, &mut neumann_terms);
   let Some(replaced) = with_placeholders(&residual, names, x, y) else {
     return Ok(None);
   };
@@ -328,6 +416,39 @@ fn read_equation(
   ))?;
   if !free(&rest) {
     return Ok(None);
+  }
+  // `residual == 0` with `residual = op + rest0 + Σ κ_k nv_k`: the
+  // equation `op == -rest0 - Σ κ_k nv_k` loads the boundary by `-κ_k g_k`.
+  let mut rest = rest;
+  let mut neumann = Vec::new();
+  for (k, (g, pred)) in neumann_terms.iter().enumerate() {
+    let q = neumann_placeholder(k);
+    let kappa = ev(&fcall("D", vec![rest.clone(), ident(&q)]))?;
+    if !free(&kappa)
+      || (0..neumann_terms.len()).any(|m| {
+        !crate::functions::calculus_ast::is_constant_wrt(
+          &kappa,
+          &neumann_placeholder(m),
+        )
+      })
+    {
+      return Ok(None);
+    }
+    rest = ev(&fcall(
+      "Expand",
+      vec![fcall(
+        "Plus",
+        vec![
+          rest,
+          fcall("Times", vec![Expr::Integer(-1), kappa.clone(), ident(&q)]),
+        ],
+      )],
+    ))?;
+    let minus_kappa = ev(&fcall("Times", vec![Expr::Integer(-1), kappa]))?;
+    match read_neumann(&minus_kappa, g, pred, names, x, y)? {
+      Some(nv) => neumann.push(nv),
+      None => return Ok(None),
+    }
   }
   let source = ev(&fcall("Times", vec![Expr::Integer(-1), rest]))?;
   let Some(source) = coef(&source, x, y) else {
@@ -391,7 +512,11 @@ fn read_equation(
       c: c0,
     });
   }
-  Ok(Some((blocks, source)))
+  Ok(Some(Operator {
+    blocks,
+    source,
+    neumann,
+  }))
 }
 
 /// A Dirichlet condition: the unknown, its value and where it holds.
@@ -522,6 +647,13 @@ fn read_options(opts: &[Expr]) -> FemOptions {
   }
   out
 }
+
+/// Three-point Gauss quadrature on `[0, 1]`: the points and weights.
+const EDGE_QUADRATURE: [(f64, f64); 3] = [
+  (0.112_701_665_379_258_3, 5.0 / 18.0),
+  (0.5, 8.0 / 18.0),
+  (0.887_298_334_620_741_7, 5.0 / 18.0),
+];
 
 /// The six-point quadrature of degree 4 on a triangle: barycentric
 /// coordinates and weights (summing to 1).
@@ -790,7 +922,7 @@ fn edges(triangles: &[[usize; 3]]) -> Edges {
 /// unknown (vertices, then edge midpoints for a quadratic one).
 fn solve(
   mesh: &TriMesh,
-  operators: &[(Vec<Block>, Coef)],
+  operators: &[Operator],
   dirichlet: &[Dirichlet],
   orders: &[usize],
 ) -> Option<Vec<Vec<f64>>> {
@@ -857,6 +989,22 @@ fn solve(
   if n.saturating_mul(3 * bw + 1) > 60_000_000 {
     return None;
   }
+  // The boundary nodes: the vertices and midpoints of the edges on the
+  // boundary.
+  let mut boundary: Vec<usize> = Vec::new();
+  let mut edge_length = 0.0;
+  let mut boundary_edges = 0usize;
+  for (e, &(a, b)) in edges.ends.iter().enumerate() {
+    if edges.count[e] == 1 {
+      boundary.extend([a, b, nv + e]);
+      let (pa, pb) = (mesh.nodes[a], mesh.nodes[b]);
+      edge_length += (pa.0 - pb.0).hypot(pa.1 - pb.1);
+      boundary_edges += 1;
+    }
+  }
+  boundary.sort_unstable();
+  boundary.dedup();
+  let tol = 0.1 * edge_length / boundary_edges.max(1) as f64;
   let mut band = Band::new(n, bw, bw);
   let mut rhs = vec![0.0; n];
   for t in 0..triangles.len() {
@@ -881,9 +1029,9 @@ fn solve(
       let weight = w * area;
       let shapes: Vec<Vec<(f64, P)>> =
         orders.iter().map(|&o| shape(o, bary, &grad_l)).collect();
-      for (i, (blocks, source)) in operators.iter().enumerate() {
-        let test = &shapes[i];
-        let f = source.at(p);
+      for (i, op) in operators.iter().enumerate() {
+        let (blocks, test) = (&op.blocks, &shapes[i]);
+        let f = op.source.at(p);
         if f != 0.0 {
           for (k, (phi, _)) in test.iter().enumerate() {
             rhs[dof[i][l[k]]] += weight * f * phi;
@@ -912,23 +1060,49 @@ fn solve(
         }
       }
     }
-  }
-  // The boundary nodes: the vertices and midpoints of the edges on the
-  // boundary.
-  let mut boundary: Vec<usize> = Vec::new();
-  let mut edge_length = 0.0;
-  let mut boundary_edges = 0usize;
-  for (e, &(a, b)) in edges.ends.iter().enumerate() {
-    if edges.count[e] == 1 {
-      boundary.extend([a, b, nv + e]);
-      let (pa, pb) = (mesh.nodes[a], mesh.nodes[b]);
-      edge_length += (pa.0 - pb.0).hypot(pa.1 - pb.1);
-      boundary_edges += 1;
+    // The `NeumannValue` loads on the triangle's boundary edges, by
+    // three-point Gauss quadrature along the edge.
+    for (side, (s0, s1)) in [(0, 1), (1, 2), (2, 0)].into_iter().enumerate() {
+      if edges.count[edges.of_triangle[t][side]] != 1 {
+        continue;
+      }
+      let (pa, pb) = ([p0, p1, p2][s0], [p0, p1, p2][s1]);
+      let length = (pb.0 - pa.0).hypot(pb.1 - pa.1);
+      let middle = (f64::midpoint(pa.0, pb.0), f64::midpoint(pa.1, pb.1));
+      for (i, op) in operators.iter().enumerate() {
+        for nv in &op.neumann {
+          if !nv.pred.holds(middle, tol) {
+            continue;
+          }
+          for (s, w) in EDGE_QUADRATURE {
+            let mut bary = [0.0; 3];
+            bary[s0] = 1.0 - s;
+            bary[s1] = s;
+            let p = (pa.0 + s * (pb.0 - pa.0), pa.1 + s * (pb.1 - pa.1));
+            let weight = w * length;
+            let test = shape(orders[i], bary, &grad_l);
+            let load = nv.load.at(p);
+            for (k, (phi, _)) in test.iter().enumerate() {
+              let row = dof[i][l[k]];
+              if load != 0.0 {
+                rhs[row] += weight * load * phi;
+              }
+              for (j, r) in nv.robin.iter().enumerate() {
+                let r = r.at(p);
+                if r == 0.0 {
+                  continue;
+                }
+                let trial = shape(orders[j], bary, &grad_l);
+                for (lt, (psi, _)) in trial.iter().enumerate() {
+                  band.add(row, dof[j][l[lt]], -weight * r * psi * phi);
+                }
+              }
+            }
+          }
+        }
+      }
     }
   }
-  boundary.sort_unstable();
-  boundary.dedup();
-  let tol = 0.1 * edge_length / boundary_edges.max(1) as f64;
   // Later conditions win at a node several of them reach.
   let mut fixed: HashMap<usize, f64> = HashMap::new();
   for cond in dirichlet {

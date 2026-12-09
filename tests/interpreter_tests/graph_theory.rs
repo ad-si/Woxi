@@ -869,6 +869,26 @@ mod graph_plot_labeled_edges {
     assert!((small - 0.1).abs() < 0.02, "0.1: {small}");
     assert!((large - 0.3).abs() < 0.05, "0.3: {large}");
   }
+
+  /// The number of edge curves drawn for a graph with two self-loops and
+  /// two ordinary edges, under a `SelfLoopStyle` setting.
+  fn drawn_edges(self_loop_style: &str) -> String {
+    interpret(&format!(
+      "Length[Cases[GraphPlot[{{a -> a, a -> b, b -> b, b -> c}}, \
+       VertexLabeling -> True{self_loop_style}], \
+       _Line | _BezierCurve | _Arrow, Infinity]]"
+    ))
+    .unwrap()
+  }
+
+  /// Regression: `SelfLoopStyle -> None` was ignored, so every self-loop
+  /// was still drawn as a circle next to its vertex.
+  #[test]
+  fn self_loop_style_none_hides_self_loops() {
+    assert_eq!(drawn_edges(""), "4");
+    assert_eq!(drawn_edges(", SelfLoopStyle -> Automatic"), "4");
+    assert_eq!(drawn_edges(", SelfLoopStyle -> None"), "2");
+  }
 }
 
 /// Regression: the automatic layout drew every tree in layers, so a large
@@ -9393,6 +9413,41 @@ mod graph_data {
     );
   }
 
+  // Heptahedral graphs (the polyhedral graphs on 7 vertices) keep the
+  // Knowledgebase's vertex numbering, so per-pair quantities such as the
+  // effective resistance (read off the Laplacian's pseudoinverse) come out
+  // exactly as wolframscript's.
+  #[test]
+  fn heptahedral_graphs() {
+    assert_eq!(
+      interpret(
+        "{GraphData[{\"Heptahedral\", 6}, \"Name\"], \
+          GraphData[{\"Heptahedral\", 6}, \"EdgeCount\"], \
+          VertexDegree[GraphData[{\"Heptahedral\", 6}]], \
+          GraphData[{\"Heptahedral\", 26}, \"Name\"], \
+          GraphData[{\"Heptahedral\", 26}, \"EdgeList\"], \
+          GraphData[{\"Heptahedral\", 26}, \"StandardName\"]}"
+      )
+      .unwrap(),
+      "{heptahedral graph 6, 14, {3, 3, 3, 4, 4, 5, 6}, \
+       heptahedral graph 26, {1 \u{f3d4} 3, 1 \u{f3d4} 5, 1 \u{f3d4} 6, \
+       1 \u{f3d4} 7, 2 \u{f3d4} 4, 2 \u{f3d4} 5, 2 \u{f3d4} 6, \
+       2 \u{f3d4} 7, 3 \u{f3d4} 5, 3 \u{f3d4} 7, 4 \u{f3d4} 6, \
+       4 \u{f3d4} 7, 5 \u{f3d4} 7}, {Heptahedral, 26}}"
+    );
+    assert_eq!(
+      interpret(
+        "Table[With[{m = Normal[GraphData[{\"Heptahedral\", k}, \
+           \"AdjacencyMatrix\"]]}, \
+           With[{p = PseudoInverse[DiagonalMatrix[Total[m]] - m]}, \
+             {p[[1, 1]] + p[[2, 2]] - 2 p[[1, 2]], \
+              p[[6, 6]] + p[[7, 7]] - 2 p[[6, 7]]}]], {k, {6, 26}}]"
+      )
+      .unwrap(),
+      "{{133/187, 27/85}, {335/608, 11/19}}"
+    );
+  }
+
   // The embedding travels with the graph, so a vertex's coordinates can be
   // read back with PropertyValue (as Demonstrations that place Locators on
   // a named graph's vertices do).
@@ -12648,4 +12703,49 @@ fn self_loops_stay_small_in_large_graphs() {
   let step = (edges[1][0].0 - edges[0][0].0).abs();
   assert!(step > 0.0, "{svg}");
   assert!(span(|p| p.0).max(span(|p| p.1)) < 0.5 * step, "{svg}");
+}
+
+/// Regression: every component of at most 8 vertices and edges was put
+/// on a circle in the order its vertices were found, so a small tree
+/// (the component of 0 in `GraphPlot[Table[i -> Mod[2 i, 40], …]]`) and
+/// a cycle met out of order (4 -> 12 -> 16 -> 8 in the mod-20 map
+/// n -> 3 n) came out with crossed edges. Like Wolfram, only a single
+/// cycle is a regular polygon, in cycle order; other small components get
+/// a spring embedding.
+mod small_component_layout {
+  use super::*;
+
+  #[test]
+  fn small_tree_component_has_no_crossed_edges() {
+    assert_eq!(
+      interpret(
+        "edges = Table[i -> Mod[2 i, 40], {i, 0, 39}]; \
+         pts = GraphPlot[edges][[1, 1]]; \
+         idx = First /@ PositionIndex[DeleteDuplicates[Flatten[List @@@ edges]]]; \
+         seg = {pts[[idx[#1]]], pts[[idx[#2]]]} & @@@ \
+           Select[List @@@ edges, Divisible[#[[1]], 5] && #[[1]] != #[[2]] &]; \
+         o[p_, q_, r_] := Sign[(q - p)[[1]] (r - p)[[2]] - (q - p)[[2]] (r - p)[[1]]]; \
+         cross[{p_, q_}, {r_, s_}] := \
+           o[p, q, r] o[p, q, s] < 0 && o[r, s, p] o[r, s, q] < 0; \
+         Count[Subsets[seg, {2}], {a_, b_} /; cross[a, b]]"
+      )
+      .unwrap(),
+      "0"
+    );
+  }
+
+  #[test]
+  fn cycle_component_is_a_regular_polygon_in_cycle_order() {
+    assert_eq!(
+      interpret(
+        "edges = Table[i -> Mod[3 i, 20], {i, 0, 19}]; \
+         pts = GraphPlot[edges][[1, 1]]; \
+         idx = First /@ PositionIndex[DeleteDuplicates[Flatten[List @@@ edges]]]; \
+         Length[Union[Round[EuclideanDistance[pts[[idx[#1]]], pts[[idx[#2]]]] & @@@ \
+           {{4, 12}, {12, 16}, {16, 8}, {8, 4}}, 0.001]]]"
+      )
+      .unwrap(),
+      "1"
+    );
+  }
 }

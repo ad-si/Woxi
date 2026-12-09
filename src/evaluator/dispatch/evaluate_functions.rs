@@ -899,8 +899,9 @@ pub(crate) fn register_standard_context_symbols(ctx: &str) {
     crate::prepend_to_context_path(ctx);
   }
   if ctx == "BarCharts`" {
-    // Its exports that are not System symbols (its own `BarChart` would
-    // shadow the System one, which Woxi keeps).
+    // Its exports that are not System symbols. Its own `BarChart` shadows
+    // the System one while the package is on `$ContextPath`; dispatch
+    // redirects the bare name (see `evaluate_function_call_ast_inner`).
     for name in [
       "BarEdgeStyle",
       "BarEdges",
@@ -1807,6 +1808,12 @@ fn evaluate_function_call_ast_inner(
     // Combinatorica's permutation inverse is the built-in one.
     "Combinatorica`InversePermutation" => "InversePermutation",
     "PieCharts`PieChart" => "PieChart",
+    // The legacy `BarCharts`` package exports a `BarChart` of its own; with
+    // the package on `$ContextPath` (ahead of `System``) that is the one a
+    // bare `BarChart` names, as a printed `BarCharts`BarChart[…]` reads back.
+    "BarChart" if crate::context_path_contains("BarCharts`") => {
+      "BarCharts`BarChart"
+    }
     "Derangements" if combinatorica_active() => "Combinatorica`Derangements",
     "NextPermutation" if combinatorica_active() => {
       "Combinatorica`NextPermutation"
@@ -2516,9 +2523,13 @@ fn evaluate_function_call_ast_inner(
   }
 
   if matches!(name, "Table" | "ParallelTable" | "Do" | "ParallelDo")
-    && let Some(rewritten) = crate::evaluator::rename_compound_iterators(args)
+    && let Some((rewritten, renamed)) =
+      crate::evaluator::rename_compound_iterators(args)
   {
-    return evaluate_function_call_ast(name, &rewritten);
+    return crate::evaluator::evaluate_with_compound_iterators(
+      &renamed,
+      || evaluate_function_call_ast(name, &rewritten),
+    );
   }
 
   // Several statistics functions operate on an association's values: replace
@@ -13813,6 +13824,11 @@ fn evaluate_function_call_ast_inner(
         // `evaluate_fitted_model` in `function_application.rs`), so it is
         // not "unimplemented" — same pattern as AssessmentFunction above.
         | "FittedModel"
+        // SurvivalModel[<|…|>] (from SurvivalModelFit) and its EventData
+        // input are likewise inert objects, queried through
+        // `apply_survival_model`.
+        | "SurvivalModel"
+        | "EventData"
         // More notation/display wrapper heads. Like Subscript/Framed, these
         // describe layout rather than a value to compute, so wolframscript
         // leaves them unevaluated as their canonical form.

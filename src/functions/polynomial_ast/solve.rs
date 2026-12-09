@@ -8076,6 +8076,11 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // 8/(a^3 b^2) == 0` is the polynomial `-19 b^2 + 31 a^2 b^2 - 8 a^2`
       // over `a^5 b^2`, so a == 0 is no solution.
       if let Some(result) =
+        solve_equalities_then_filter_constraints(eqs, &args[1], &var_names)?
+      {
+        return Ok(result);
+      }
+      if let Some(result) =
         solve_rational_system(eqs, vars_exprs, &var_names, &args[2..])?
       {
         return Ok(result);
@@ -8236,26 +8241,9 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
               let Expr::List(rules) = sol else {
                 return true;
               };
-              !ineqs.iter().any(|ineq| {
-                let substituted =
-                  rules.iter().fold(ineq.clone(), |acc, rule| {
-                    let Expr::Rule {
-                      pattern,
-                      replacement,
-                    } = rule
-                    else {
-                      return acc;
-                    };
-                    let Expr::Identifier(name) = pattern.as_ref() else {
-                      return acc;
-                    };
-                    crate::syntax::substitute_variable(&acc, name, replacement)
-                  });
-                matches!(
-                  crate::evaluator::evaluate_expr_to_expr(&substituted),
-                  Ok(Expr::Identifier(ref s)) if s == "False"
-                )
-              })
+              !ineqs
+                .iter()
+                .any(|ineq| constraint_truth_at(ineq, rules) == Some(false))
             })
             .cloned()
             .collect(),
@@ -18849,7 +18837,7 @@ fn substitute_calls(expr: &Expr, pairs: &[(Expr, Expr)]) -> Expr {
         func: Box::new(sub(func)),
         args: args.iter().map(sub).collect(),
       },
-      _ => e.clone(),
+      _ => crate::syntax::map_children(e, &sub),
     }
   }
   walk(expr, &heads, &table)
@@ -18967,7 +18955,10 @@ fn substitute_expr_with(
       func: Box::new(sub(func)),
       args: args.iter().map(sub).collect(),
     },
-    _ => expr.clone(),
+    // Every other compound node (`data[[i[1]]]`, `a :> b`, `f /@ x`, …)
+    // is walked as well, so a compound iterator variable is renamed
+    // wherever it occurs.
+    _ => crate::syntax::map_children(expr, &sub),
   }
 }
 
@@ -20245,6 +20236,93 @@ fn minimize_multi_var(
 }
 
 /// Flatten And[a, b, c, ...] recursively into a flat list of constraints.
+/// The truth value of a constraint (`r > 0`, `x != 1`) at a solution, or
+/// `None` when it does not evaluate to `True` or `False` there.
+fn constraint_truth_at(constraint: &Expr, rules: &[Expr]) -> Option<bool> {
+  let substituted = rules.iter().fold(constraint.clone(), |acc, rule| {
+    let Expr::Rule {
+      pattern,
+      replacement,
+    } = rule
+    else {
+      return acc;
+    };
+    let Expr::Identifier(name) = pattern.as_ref() else {
+      return acc;
+    };
+    crate::syntax::substitute_variable(&acc, name, replacement)
+  });
+  match crate::evaluator::evaluate_expr_to_expr(&substituted) {
+    Ok(Expr::Identifier(ref s)) if s == "True" => Some(true),
+    Ok(Expr::Identifier(ref s)) if s == "False" => Some(false),
+    _ => None,
+  }
+}
+
+/// A system of two or more equations narrowed by inequalities
+/// (`{eq1, eq2, eq3, r > 0}`) whose equations alone have finitely many real
+/// solutions: those solutions, minus the ones an inequality rules out. An
+/// inequality makes the unknowns real, so the equations are solved over the
+/// reals. Solving the equations first avoids the cylindrical elimination of
+/// the whole system, which takes seconds for a few circles and a line.
+/// `None` (leave it to the general path) when the equations leave an
+/// unknown free or some inequality is undecided at a solution.
+fn solve_equalities_then_filter_constraints(
+  constraints: &[Expr],
+  vars: &Expr,
+  var_names: &[String],
+) -> Result<Option<Expr>, InterpreterError> {
+  let is_equality = |e: &Expr| -> bool {
+    matches!(e, Expr::Comparison { operators, .. }
+        if operators.len() == 1 && operators[0] == ComparisonOp::Equal)
+      || matches!(e, Expr::FunctionCall { name, args } if name == "Equal" && args.len() == 2)
+  };
+  let (equalities, others): (Vec<Expr>, Vec<Expr>) =
+    constraints.iter().cloned().partition(|e| is_equality(e));
+  if equalities.len() < 2 || others.is_empty() {
+    return Ok(None);
+  }
+  let solved = solve_ast(&[
+    Expr::List(equalities.into()),
+    vars.clone(),
+    Expr::Identifier("Reals".into()),
+  ])?;
+  let Expr::List(solutions) = &solved else {
+    return Ok(None);
+  };
+  let mut kept = Vec::new();
+  for solution in solutions {
+    let Expr::List(rules) = solution else {
+      return Ok(None);
+    };
+    let determined = rules.len() == var_names.len()
+      && rules.iter().all(|rule| {
+        matches!(rule, Expr::Rule { replacement, .. }
+        if var_names.iter().all(|v| {
+          !super::eliminate::contains_var(
+            replacement,
+            v,
+          )
+        }))
+      });
+    if !determined {
+      return Ok(None);
+    }
+    let mut holds = true;
+    for constraint in &others {
+      match constraint_truth_at(constraint, rules) {
+        Some(true) => {}
+        Some(false) => holds = false,
+        None => return Ok(None),
+      }
+    }
+    if holds {
+      kept.push(solution.clone());
+    }
+  }
+  Ok(Some(Expr::List(kept.into())))
+}
+
 fn flatten_and_constraints(constraints: &[Expr]) -> Vec<Expr> {
   let mut result = Vec::new();
   for c in constraints {
@@ -21989,6 +22067,81 @@ fn solve_dense_linear_system(a: &[Vec<f64>], b: &[f64]) -> Option<Vec<f64>> {
   Some(x)
 }
 
+/// Solve `(h + shift·I)·d = -g` by a Cholesky factorization; None when the
+/// shifted matrix is not (numerically) positive definite.
+fn shifted_cholesky_solve(
+  h: &[Vec<f64>],
+  shift: f64,
+  g: &[f64],
+) -> Option<Vec<f64>> {
+  let n = g.len();
+  let mut l = vec![vec![0.0; n]; n];
+  for i in 0..n {
+    for j in 0..=i {
+      let a = h[i][j] + if i == j { shift } else { 0.0 };
+      let s = a - (0..j).map(|k| l[i][k] * l[j][k]).sum::<f64>();
+      if i == j {
+        if !(s > 0.0 && s.is_finite()) {
+          return None;
+        }
+        l[i][i] = s.sqrt();
+      } else {
+        l[i][j] = s / l[j][j];
+      }
+    }
+  }
+  let mut y = vec![0.0; n];
+  for i in 0..n {
+    y[i] = (-g[i] - (0..i).map(|k| l[i][k] * y[k]).sum::<f64>()) / l[i][i];
+  }
+  let mut d = vec![0.0; n];
+  for i in (0..n).rev() {
+    d[i] = (y[i] - ((i + 1)..n).map(|k| l[k][i] * d[k]).sum::<f64>()) / l[i][i];
+  }
+  d.iter().all(|v| v.is_finite()).then_some(d)
+}
+
+/// The trust-region Newton step: the minimizer of the quadratic model
+/// `g·d + d·h·d/2` over `|d| <= radius`. That is the plain Newton step when
+/// the Hessian is positive definite and the step fits; otherwise it is
+/// `-(h + λ·I)⁻¹·g` for the smallest shift `λ` that makes the shifted
+/// Hessian positive definite and the step fit, found by bisection (the
+/// Gershgorin bound plus `|g|/radius` is always large enough). Works for an
+/// indefinite Hessian too, where it follows the negative curvature to the
+/// trust-region boundary.
+fn trust_region_step(
+  h: &[Vec<f64>],
+  g: &[f64],
+  radius: f64,
+) -> Option<Vec<f64>> {
+  let norm = |v: &[f64]| v.iter().map(|x| x * x).sum::<f64>().sqrt();
+  if let Some(d) = shifted_cholesky_solve(h, 0.0, g)
+    && norm(&d) <= radius
+  {
+    return Some(d);
+  }
+  let gershgorin = h
+    .iter()
+    .map(|row| row.iter().map(|v| v.abs()).sum::<f64>())
+    .fold(0.0, f64::max);
+  let (mut lo, mut hi) = (0.0, gershgorin + norm(g) / radius + 1e-12);
+  let mut best = shifted_cholesky_solve(h, hi, g)?;
+  for _ in 0..200 {
+    let mid = f64::midpoint(lo, hi);
+    if mid <= lo || mid >= hi {
+      break;
+    }
+    match shifted_cholesky_solve(h, mid, g) {
+      Some(d) if norm(&d) <= radius => {
+        hi = mid;
+        best = d;
+      }
+      _ => lo = mid,
+    }
+  }
+  Some(best)
+}
+
 /// FindMinValue / FindMaxValue — like FindMinimum / FindMaximum, but
 /// return only the extremum value (first element of the result pair).
 pub fn find_min_value_ast(
@@ -23613,6 +23766,35 @@ fn find_minimum_inner(
     _ => 200,
   };
   let tol = 1e-15;
+  // Explicit `AccuracyGoal` / `PrecisionGoal` settings end the Newton
+  // iterations once the gradient is within the accuracy goal and the next
+  // step within `max(accuracy, |x| precision)`; without them the search
+  // runs on to machine precision.
+  let opts = &args[2..];
+  let goals = (find_option(opts, "AccuracyGoal").is_some()
+    || find_option(opts, "PrecisionGoal").is_some())
+  .then(|| find_root_goal_tolerances(opts));
+  // An explicit `Method -> "Newton"` (unless it asks for a line search)
+  // takes trust-region steps; see the multivariable search below.
+  let newton_trust_region = match find_option(opts, "Method") {
+    Some(Expr::String(m)) => m == "Newton",
+    Some(Expr::List(items)) => {
+      matches!(items.first(), Some(Expr::String(m)) if m == "Newton")
+        && !items[1..].iter().any(|o| {
+          matches!(o, Expr::Rule { pattern, replacement }
+            if matches!(pattern.as_ref(), Expr::String(k) if k == "StepControl")
+              && matches!(replacement.as_ref(),
+                Expr::String(v) if v == "LineSearch"))
+        })
+    }
+    _ => false,
+  };
+  let goals_met = |grad_norm: f64, step_norm: f64, point: &[f64]| {
+    goals.is_some_and(|(accuracy, precision)| {
+      let x_norm = point.iter().map(|v| v * v).sum::<f64>().sqrt();
+      grad_norm <= accuracy && step_norm <= accuracy.max(x_norm * precision)
+    })
+  };
 
   if let Some(node) = &compiled_objective {
     let phi = |z: &[f64]| -> f64 {
@@ -23650,7 +23832,7 @@ fn find_minimum_inner(
       eval_obj(f, &p).map_or(f64::INFINITY, |v| v * sign)
     };
     x = nelder_mead_minimize(&signed_eval_clamped, &clamp, &x, max_iter);
-  } else if n == 1 {
+  } else if n == 1 && !newton_trust_region {
     // Single variable: damped Newton's method on the derivative
     // Uses line search to ensure we actually decrease/increase the function
     'newton: for _ in 0..max_iter {
@@ -23681,7 +23863,9 @@ fn find_minimum_inner(
       // The threshold scales with the iterate: near a large `x` the step
       // is stuck at rounding noise (a few ulps) and would otherwise never
       // drop below the absolute tolerance, burning every iteration.
-      if step.abs() < tol * (1.0 + x[0].abs()) {
+      if step.abs() < tol * (1.0 + x[0].abs())
+        || goals_met(gval.abs(), step.abs(), &x)
+      {
         break;
       }
 
@@ -23722,34 +23906,25 @@ fn find_minimum_inner(
       fire_step_monitor(step_monitor, &vars, &x);
     }
   } else {
-    // Multivariable: damped Newton on sign*f using the symbolic Hessian.
-    // Falls back to steepest descent when the Newton system is singular
-    // or its direction is not a descent direction (e.g. near a saddle).
-    // Plain gradient descent only converges linearly and used to stall
-    // short of the optimum within the iteration budget.
-    'newton: for _ in 0..max_iter {
-      // Signed gradient (of sign*f, so "descent" always means improvement)
+    // The gradient and Hessian of sign*f (so "descent" always means
+    // improvement) at a point; None when the gradient is not real there.
+    let signed_derivatives = |x: &[f64]| -> Result<
+      Option<(Vec<f64>, Vec<Vec<f64>>)>,
+      InterpreterError,
+    > {
       let mut grad = vec![0.0; n];
       for i in 0..n {
-        let Ok(g) = eval_at(&grad_exprs[i], &x) else {
-          report_nonreal(&x);
-          break 'newton;
+        let Ok(g) = eval_at(&grad_exprs[i], x) else {
+          return Ok(None);
         };
         grad[i] = g * sign;
       }
-
-      let grad_norm: f64 = grad.iter().map(|g| g * g).sum::<f64>().sqrt();
-      if grad_norm < tol {
-        break;
-      }
-
-      // Signed Hessian
       let mut hess = vec![vec![0.0; n]; n];
       if hess_exprs.is_empty() {
         // Forward differences of the symbolic gradient, symmetrized.
         for j in 0..n {
           let step = 1e-6 * (1.0 + x[j].abs());
-          let mut shifted = x.clone();
+          let mut shifted = x.to_vec();
           shifted[j] += step;
           for (i, row) in hess.iter_mut().enumerate() {
             let g = eval_at(&grad_exprs[i], &shifted)? * sign;
@@ -23766,52 +23941,132 @@ fn find_minimum_inner(
       } else {
         for (i, row) in hess.iter_mut().enumerate() {
           for (j, h) in row.iter_mut().enumerate() {
-            *h = eval_at(&hess_exprs[i][j], &x)? * sign;
+            *h = eval_at(&hess_exprs[i][j], x)? * sign;
           }
         }
       }
+      Ok(Some((grad, hess)))
+    };
+    let norm = |v: &[f64]| v.iter().map(|g| g * g).sum::<f64>().sqrt();
 
-      // Newton direction: hess * d = -grad
-      let neg_grad: Vec<f64> = grad.iter().map(|g| -g).collect();
-      let dir = match solve_dense_linear_system(&hess, &neg_grad) {
-        Some(d)
-          if grad.iter().zip(d.iter()).map(|(g, di)| g * di).sum::<f64>()
-            < 0.0 =>
-        {
-          d
-        }
-        _ => neg_grad,
-      };
-
-      let step_norm: f64 = dir.iter().map(|d| d * d).sum::<f64>().sqrt();
-      if step_norm < tol {
-        break;
-      }
-
-      // Backtracking line search (Armijo condition on sign*f)
-      let c = 1e-4;
-      let current_f = eval_obj(f, &x)? * sign;
-      let decrease: f64 =
-        grad.iter().zip(dir.iter()).map(|(g, d)| g * d).sum::<f64>();
-      let mut alpha = 1.0;
-
-      for _ in 0..50 {
-        let mut x_new: Vec<f64> = x
-          .iter()
-          .zip(dir.iter())
-          .map(|(xi, di)| xi + alpha * di)
-          .collect();
-        clamp(&mut x_new);
-        let Ok(new_f) = eval_obj(f, &x_new).map(|v| v * sign) else {
-          report_nonreal(&x_new);
-          break 'newton;
+    if newton_trust_region && bounds.iter().all(Option::is_none) {
+      // `Method -> "Newton"` controls its steps with a trust region (the
+      // default "StepControl" of Wolfram's Newton method): each step
+      // minimizes the quadratic model within a radius that grows while the
+      // model predicts the objective well and shrinks when it does not.
+      // Unlike a line search along a steepest-descent fallback, a start
+      // near a saddle or a maximum then moves a bounded distance along the
+      // negative curvature instead of being flung far away.
+      let mut radius = 1.0f64;
+      let mut current_f = eval_obj(f, &x)? * sign;
+      for _ in 0..max_iter {
+        let Some((grad, hess)) = signed_derivatives(&x)? else {
+          report_nonreal(&x);
+          break;
         };
-        if new_f <= current_f + c * alpha * decrease || alpha < 1e-15 {
-          x = x_new;
-          fire_step_monitor(step_monitor, &vars, &x);
+        let grad_norm = norm(&grad);
+        if grad_norm < tol {
           break;
         }
-        alpha *= 0.5;
+        let Some(step) = trust_region_step(&hess, &grad, radius) else {
+          break;
+        };
+        let step_norm = norm(&step);
+        if step_norm < tol * (1.0 + norm(&x))
+          || goals_met(grad_norm, step_norm, &x)
+        {
+          break;
+        }
+        let predicted = -(0..n)
+          .map(|i| {
+            step[i]
+              * (grad[i]
+                + 0.5 * (0..n).map(|j| hess[i][j] * step[j]).sum::<f64>())
+          })
+          .sum::<f64>();
+        let trial: Vec<f64> =
+          x.iter().zip(&step).map(|(xi, si)| xi + si).collect();
+        let Ok(trial_f) = eval_obj(f, &trial).map(|v| v * sign) else {
+          report_nonreal(&trial);
+          break;
+        };
+        let ratio = if predicted > 0.0 {
+          (current_f - trial_f) / predicted
+        } else {
+          -1.0
+        };
+        if ratio < 0.25 {
+          radius = 0.25 * step_norm;
+        } else if ratio > 0.75 && step_norm >= 0.99 * radius {
+          radius *= 2.0;
+        }
+        if ratio > 1e-4 {
+          x = trial;
+          current_f = trial_f;
+          fire_step_monitor(step_monitor, &vars, &x);
+        }
+        if radius.is_nan() || radius <= tol {
+          break;
+        }
+      }
+    } else {
+      // Multivariable: damped Newton on sign*f using the symbolic Hessian.
+      // Falls back to steepest descent when the Newton system is singular
+      // or its direction is not a descent direction (e.g. near a saddle).
+      // Plain gradient descent only converges linearly and used to stall
+      // short of the optimum within the iteration budget.
+      'newton: for _ in 0..max_iter {
+        let Some((grad, hess)) = signed_derivatives(&x)? else {
+          report_nonreal(&x);
+          break 'newton;
+        };
+        let grad_norm = norm(&grad);
+        if grad_norm < tol {
+          break;
+        }
+
+        // Newton direction: hess * d = -grad
+        let neg_grad: Vec<f64> = grad.iter().map(|g| -g).collect();
+        let dir = match solve_dense_linear_system(&hess, &neg_grad) {
+          Some(d)
+            if grad.iter().zip(d.iter()).map(|(g, di)| g * di).sum::<f64>()
+              < 0.0 =>
+          {
+            d
+          }
+          _ => neg_grad,
+        };
+
+        let step_norm: f64 = dir.iter().map(|d| d * d).sum::<f64>().sqrt();
+        if step_norm < tol || goals_met(grad_norm, step_norm, &x) {
+          break;
+        }
+
+        // Backtracking line search (Armijo condition on sign*f)
+        let c = 1e-4;
+        let current_f = eval_obj(f, &x)? * sign;
+        let decrease: f64 =
+          grad.iter().zip(dir.iter()).map(|(g, d)| g * d).sum::<f64>();
+        let mut alpha = 1.0;
+
+        for _ in 0..50 {
+          let mut x_new: Vec<f64> = x
+            .iter()
+            .zip(dir.iter())
+            .map(|(xi, di)| xi + alpha * di)
+            .collect();
+          clamp(&mut x_new);
+          let Ok(new_f) = eval_obj(f, &x_new).map(|v| v * sign) else {
+            report_nonreal(&x_new);
+            break 'newton;
+          };
+          if new_f <= current_f + c * alpha * decrease || alpha < 1e-15 {
+            x = x_new;
+            fire_step_monitor(step_monitor, &vars, &x);
+            break;
+          }
+          alpha *= 0.5;
+        }
       }
     }
   }

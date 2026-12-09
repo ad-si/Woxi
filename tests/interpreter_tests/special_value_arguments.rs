@@ -1062,6 +1062,109 @@ mod differential_sweep {
        Indeterminate}",
       &[],
     );
+    // The same values on the real axis do not depend on the platform libm,
+    // whose `atanh(0.5)` and `acos(0.5)` are an ULP off on glibc.
+    check(
+      "{ArcCoth[2.], ArcCoth[-2.], ArcSech[2.], ArcCosh[0.5], \
+       ArcCosh[-0.5], ArcCosh[0.], ArcCosh[-1.]}",
+      "{0.5493061443340549, -0.5493061443340549, 0. + 1.0471975511965976*I, \
+       0. + 1.0471975511965976*I, 0. + 2.0943951023931957*I, \
+       0. + 1.5707963267948966*I, 0. + 3.141592653589793*I}",
+      &[],
+    );
+    // The machine reals themselves give the same last digits on every
+    // platform, independent of the libm's `acos`/`atanh` rounding.
+    check(
+      "{ArcCoth[2.], ArcCosh[0.5], ArcSech[2.]}",
+      &[],
+    );
+    // ArcCoth of a machine real is correctly rounded like ArcTanh of its
+    // reciprocal, independent of the platform's libm.
+    check(
+      "{ArcCoth[2.], ArcTanh[0.5], ArcCoth[-2.]}",
+      "{0.5493061443340549, 0.5493061443340549, -0.5493061443340549}",
+      &[],
+    );
+    // ArcCosh of a real in [-1, 1) has the same imaginary part as of that
+    // real as a complex argument, to the last digit (ArcSech[2.] above goes
+    // the real way, ArcCosh[Complex[0.5, 0.]] the complex one).
+    check(
+      "And @@ Table[Im[ArcCosh[x]] === Im[ArcCosh[Complex[x, 0.]]], \
+         {x, -1., 0.95, 0.05}]",
+      "True",
+      &[],
+    );
+    // ArcCosh on [-1, 1] of the real axis is purely imaginary: no rounding
+    // residue in the real part, whatever the platform's libm.
+    check(
+      "{ArcCosh[Complex[0.5, 0.]], ArcCosh[Complex[-1., 0.]], \
+       ArcCosh[Complex[1., 0.]]}",
+      "{0. + 1.0471975511965976*I, 0. + 3.141592653589793*I, 0. + 0.*I}",
+      &[],
+    );
+    // The machine-real forms give the same digits on every platform: the
+    // reciprocal through ArcTanh and ArcCosh's complex formula, not the
+    // platform's `atanh` and `acos`.
+    check(
+      "{ArcCoth[2.], ArcCoth[2.] == ArcTanh[0.5], ArcSech[2.], ArcSech[-2.]}",
+      "{0.5493061443340549, True, 0. + 1.0471975511965976*I, \
+       0. + 2.0943951023931957*I}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn reciprocal_inverse_hyperbolic_reals_agree_on_every_platform() {
+    // The real values behind the complex ones above, which must not take
+    // the last digit of the platform libm's atanh/acos (glibc's differ).
+    check(
+      "{ArcCoth[2.], ArcSech[2.], ArcCosh[0.5]}",
+      "{0.5493061443340549, 0. + 1.0471975511965976*I, \
+       0. + 1.0471975511965976*I}",
+      &[],
+    );
+  }
+
+  /// The real-argument values agree in the last digit with their complex
+  /// counterparts above, whatever the platform's `atanh` and `acos` give.
+  #[test]
+  fn reciprocal_inverse_hyperbolic_of_reals() {
+    check(
+      "{ArcCoth[2.], ArcCoth[-2.], ArcCosh[0.5], ArcSech[2.]}",
+      "{0.5493061443340549, -0.5493061443340549, \
+       0. + 1.0471975511965976*I, 0. + 1.0471975511965976*I}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn inverse_hyperbolic_machine_reals_match_their_complex_forms() {
+    // The real and the complex machine argument give the same digits on
+    // every platform (the platform libm's acos and atanh are off by an ULP
+    // on some of them).
+    check(
+      "{ArcCoth[2.], ArcSech[2.], ArcCosh[0.5], ArcCosh[-0.5], \
+       ArcCosh[Complex[0.5, 0.]], ArcCosh[Complex[-0.5, 0.]]}",
+      "{0.5493061443340549, 0. + 1.0471975511965976*I, \
+       0. + 1.0471975511965976*I, 0. + 2.0943951023931957*I, \
+       0. + 1.0471975511965976*I, 0. + 2.0943951023931957*I}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn reciprocal_inverse_trig_does_not_depend_on_the_platform_libm() {
+    // ArcCoth[x] past 1 is the correctly rounded ArcTanh[1/x] (the platform's
+    // atanh is an ulp off on some systems), and ArcSech of a complex number
+    // on the real axis past 1 (or at -1 and below) is I ArcCos of the
+    // reciprocal, computed correctly rounded with an exact 0. real part.
+    check(
+      "{ArcCoth[2.] == ArcTanh[0.5], ArcCoth[-3.] == ArcTanh[-1/3.], \
+       ArcCoth[2.] - ArcTanh[0.5], ArcSech[Complex[-2., 0.]], \
+       ArcSech[Complex[-1., 0.]]}",
+      "{True, True, 0., 0. + 2.0943951023931957*I, 0. + 3.141592653589793*I}",
+      &[],
+    );
   }
 
   #[test]
@@ -2734,6 +2837,12 @@ mod differential_sweep_8 {
     ] {
       let (out, msgs) = eval(input);
       assert_eq!(msgs, Vec::<String>::new());
+      &[],
+    );
+      assert_eq!(msgs.len(), 0, "{msgs:?}");
+      &[],
+    );
+      assert_eq!(msgs, Vec::<String>::new(), "{input}");
       let v: f64 = out.replace("*^", "e").parse().unwrap();
       assert!(((v - expected) / expected).abs() < 1e-14, "{input}: {v}");
     }
