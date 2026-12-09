@@ -1065,6 +1065,21 @@ mod differential_sweep {
   }
 
   #[test]
+  fn inverse_hyperbolic_machine_reals_match_their_complex_forms() {
+    // The real and the complex machine argument give the same digits on
+    // every platform (the platform libm's acos and atanh are off by an ULP
+    // on some of them).
+    check(
+      "{ArcCoth[2.], ArcSech[2.], ArcCosh[0.5], ArcCosh[-0.5], \
+       ArcCosh[Complex[0.5, 0.]], ArcCosh[Complex[-0.5, 0.]]}",
+      "{0.5493061443340549, 0. + 1.0471975511965976*I, \
+       0. + 1.0471975511965976*I, 0. + 2.0943951023931957*I, \
+       0. + 1.0471975511965976*I, 0. + 2.0943951023931957*I}",
+      &[],
+    );
+  }
+
+  #[test]
   fn boolean_minimize_under_a_condition() {
     check(
       "{BooleanMinimize[x, x], BooleanMinimize[x || y, !x], \

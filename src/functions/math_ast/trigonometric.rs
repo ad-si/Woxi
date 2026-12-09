@@ -1099,7 +1099,8 @@ fn build_complex_float_result(
   )
 }
 
-/// Correctly rounded `sin`/`cos`/`sinh`/`cosh` of a machine real. The
+/// Correctly rounded `sin`/`cos`/`sinh`/`cosh` (and the inverse `acosh`,
+/// `atanh`) of a machine real. The
 /// platform libm's versions differ by ULPs between macOS, glibc and MSVC, which
 /// would move the last digit of the complex machine values built from them.
 mod cr {
@@ -1150,6 +1151,13 @@ mod cr {
   }
   pub(super) fn cosh(x: f64) -> f64 {
     eval(x, |v, cc| v.cosh(192, RoundingMode::ToEven, cc), f64::cosh)
+  }
+  pub(super) fn acosh(x: f64) -> f64 {
+    eval(
+      x,
+      |v, cc| v.acosh(192, RoundingMode::ToEven, cc),
+      f64::acosh,
+    )
   }
 }
 
@@ -5359,13 +5367,18 @@ pub fn arccosh_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::Real(f) => {
       let x = *f;
       if x >= 1.0 {
-        return Ok(Expr::Real(x.acosh()));
+        return Ok(Expr::Real(cr::acosh(x)));
       } else if x >= -1.0 {
-        // ArcCosh[x] = I*ArcCos[x] for real x in [-1, 1].
-        return build_complex_float_result(0.0, x.acos());
+        // ArcCosh[x] = I*ArcCos[x] for real x in [-1, 1], with the angle
+        // taken the way the complex formula `Log[x + Sqrt[x + 1] Sqrt[x -
+        // 1]]` takes it (as the argument of `x + I Sqrt[1 - x^2]`), so
+        // `ArcCosh[0.5]` and `ArcCosh[Complex[0.5, 0.]]` (and `ArcSech[2.]`)
+        // agree with wolframscript to the last digit.
+        let angle = ((1.0 + x).sqrt() * (1.0 - x).sqrt()).atan2(x);
+        return build_complex_float_result(0.0, angle);
       }
       // x < -1: ArcCosh[x] = ArcCosh[|x|] + I*Pi. (x.acos() would be NaN.)
-      return build_complex_float_result((-x).acosh(), std::f64::consts::PI);
+      return build_complex_float_result(cr::acosh(-x), std::f64::consts::PI);
     }
     // ArcCosh[0``α] = (Pi/2 at α-digit accuracy) * I
     Expr::BigFloat(s, prec) if s == "0" => {
@@ -5591,7 +5604,7 @@ pub fn arccoth_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         return Ok(id_expr("Indeterminate"));
       }
       if x.abs() > 1.0 {
-        return Ok(Expr::Real((1.0 / x).atanh()));
+        return Ok(Expr::Real(cr::atanh(1.0 / x)));
       } else if x == 0.0 {
         return crate::evaluator::evaluate_function_call_ast(
           "Complex",
@@ -5702,7 +5715,7 @@ pub fn arcsech_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         return Ok(id_expr("Indeterminate"));
       }
       if x > 0.0 && x <= 1.0 {
-        return Ok(Expr::Real((1.0 / x).acosh()));
+        return Ok(Expr::Real(cr::acosh(1.0 / x)));
       }
       // Out of domain (x < 0 or x > 1): delegate for the complex result.
       return crate::evaluator::evaluate_function_call_ast(
