@@ -23872,7 +23872,7 @@ fn find_minimum_inner(
           current_f = trial_f;
           fire_step_monitor(step_monitor, &vars, &x);
         }
-        if !(radius > tol) {
+        if radius.is_nan() || radius <= tol {
           break;
         }
       }
