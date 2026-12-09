@@ -5361,8 +5361,12 @@ pub fn arccosh_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if x >= 1.0 {
         return Ok(Expr::Real(x.acosh()));
       } else if x >= -1.0 {
-        // ArcCosh[x] = I*ArcCos[x] for real x in [-1, 1].
-        return build_complex_float_result(0.0, x.acos());
+        // ArcCosh[x] = I*ArcCos[x] for real x in [-1, 1], with the angle
+        // taken as the argument of x + I*Sqrt[1 - x^2] like wolframscript
+        // does: ArcCosh[0.5] is 1.0471975511965976*I, one ULP below the
+        // correctly rounded `acos(0.5)`.
+        let y = ((1.0 - x) * (1.0 + x)).sqrt();
+        return build_complex_float_result(0.0, y.atan2(x));
       }
       // x < -1: ArcCosh[x] = ArcCosh[|x|] + I*Pi. (x.acos() would be NaN.)
       return build_complex_float_result((-x).acosh(), std::f64::consts::PI);
@@ -5591,7 +5595,7 @@ pub fn arccoth_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         return Ok(id_expr("Indeterminate"));
       }
       if x.abs() > 1.0 {
-        return Ok(Expr::Real((1.0 / x).atanh()));
+        return Ok(Expr::Real(cr::atanh(1.0 / x)));
       } else if x == 0.0 {
         return crate::evaluator::evaluate_function_call_ast(
           "Complex",
