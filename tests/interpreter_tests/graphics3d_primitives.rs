@@ -22,6 +22,74 @@ fn fills(svg: &str) -> std::collections::BTreeSet<String> {
 mod solids {
   use super::*;
 
+  /// A surface lying on a `Cylinder`'s side (a band of quads inscribed in
+  /// the same circle) stays behind it: Wolfram draws the cylinder as its
+  /// exact round surface, which lies outside every inscribed polygon.
+  /// Regression: the cylinder was tessellated as an inscribed 48-gon, so a
+  /// finer band on it (an Oldham coupling's rings around a disk) lay
+  /// outside it and hid it.
+  #[test]
+  fn a_band_inscribed_in_a_cylinder_stays_behind_it() {
+    let s = svg(
+      "Graphics3D[{Red, Cylinder[{{0, 0, 0}, {0, 0, 1}}, 1], Blue, \
+       Polygon[Table[{{Cos[t], Sin[t], 0.2}, \
+       {Cos[t + Pi/60], Sin[t + Pi/60], 0.2}, \
+       {Cos[t + Pi/60], Sin[t + Pi/60], 0.8}, {Cos[t], Sin[t], 0.8}}, \
+       {t, Pi, 2 Pi - Pi/60, Pi/60}]]}, \
+       Lighting -> {{\"Ambient\", White}}, ViewPoint -> {0, -10, 1}, \
+       Boxed -> False]",
+    );
+    // Each polygon's corners on the page and its fill, in drawing order.
+    let polys: Vec<(Vec<(f64, f64)>, &str)> = s
+      .split("<polygon points=\"")
+      .skip(1)
+      .map(|p| {
+        let pts = p
+          .split('"')
+          .next()
+          .unwrap()
+          .split_whitespace()
+          .map(|xy| {
+            let (x, y) = xy.split_once(',').unwrap();
+            (x.parse().unwrap(), y.parse().unwrap())
+          })
+          .collect();
+        let fill = p.split("fill=\"").nth(1).unwrap().split('"').next();
+        (pts, fill.unwrap())
+      })
+      .collect();
+    let inside = |(x, y): (f64, f64), poly: &[(f64, f64)]| {
+      let mut odd = false;
+      for k in 0..poly.len() {
+        let ((x1, y1), (x2, y2)) =
+          (poly[k], poly[(k + poly.len() - 1) % poly.len()]);
+        if (y1 > y) != (y2 > y) && x < (x2 - x1) * (y - y1) / (y2 - y1) + x1 {
+          odd = !odd;
+        }
+      }
+      odd
+    };
+    let mut blue = 0;
+    for (i, (pts, fill)) in polys.iter().enumerate() {
+      if *fill != "rgb(0,0,255)" {
+        continue;
+      }
+      blue += 1;
+      let n = pts.len() as f64;
+      let center = (
+        pts.iter().map(|p| p.0).sum::<f64>() / n,
+        pts.iter().map(|p| p.1).sum::<f64>() / n,
+      );
+      assert!(
+        polys[i + 1..]
+          .iter()
+          .any(|(q, f)| *f == "rgb(255,0,0)" && inside(center, q)),
+        "band face {i} at {center:?} is drawn over the cylinder"
+      );
+    }
+    assert!(blue > 20, "{blue} band faces");
+  }
+
   /// Round solids stacked exactly on one another are drawn once: the one
   /// given last hides the others. Regression: every copy was tessellated,
   /// and the facets of the copies underneath were painted over the rim
@@ -452,6 +520,30 @@ mod solids {
         "Graphics3D[Polygon[{{2, 3, -2}, {4, 3, -2}, {2, 7, 2}}], PlotRange -> {{2, 4}, {3, 7}, {-2, 2}}, Lighting -> None]"
       )
     );
+  }
+
+  /// `EdgeForm[{}]` gives an empty list of edge directives, which draws
+  /// the faces without outlines just like `EdgeForm[]`. Regression: the
+  /// empty list kept the default dark edges around translucent faces.
+  #[test]
+  fn edge_form_with_empty_directive_list_draws_no_edges() {
+    for prims in [
+      "Polygon[{{0, 0, 0}, {1, 0, 0}, {0, 1, 1}}]",
+      "Opacity[0.3], LightGray, Polygon[{{{0, 0, 0}, {1, 0, 0}, {1, 1, 0}}, {{0, 0, 1}, {1, 0, 1}, {1, 1, 1}}}]",
+      "Cuboid[{0, 0, 0}, {1, 2, 3}]",
+    ] {
+      let no_edges = svg(&format!("Graphics3D[{{EdgeForm[], {prims}}}]"));
+      assert_eq!(
+        svg(&format!("Graphics3D[{{EdgeForm[{{}}], {prims}}}]")),
+        no_edges,
+        "{prims}"
+      );
+      assert_ne!(
+        svg(&format!("Graphics3D[{{{prims}}}]")),
+        no_edges,
+        "{prims}"
+      );
+    }
   }
 
   #[test]
@@ -1385,6 +1477,63 @@ mod framing {
     assert!(hi - lo > 300.0, "{lo}..{hi}\n{s}");
   }
 
+  /// Regression: `ImageSize -> {w, h}` with an explicit `AspectRatio` of a
+  /// different shape grew the picture to `w × (w r)`. The picture keeps the
+  /// requested size and the scene, at ratio `r`, is centered inside it.
+  #[test]
+  fn explicit_image_size_letterboxes_a_different_aspect_ratio() {
+    let wide = svg(
+      "Graphics3D[Sphere[], ImageSize -> {500, 300}, AspectRatio -> 1, \
+       Background -> Black]",
+    );
+    assert_eq!(size(&wide), (500.0, 300.0));
+    // The whole frame takes the scene's background.
+    assert!(
+      wide.contains("<rect width=\"500\" height=\"300\" fill=\"rgb(0,0,0)\"/>"),
+      "{wide}"
+    );
+    // The square scene sits in the middle, as tall as the picture.
+    assert!(
+      wide.contains("<svg x=\"100\" y=\"0\" width=\"300\" height=\"300\""),
+      "{wide}"
+    );
+
+    let tall =
+      svg("Graphics3D[Sphere[], ImageSize -> {200, 400}, AspectRatio -> 1/2]");
+    assert_eq!(size(&tall), (200.0, 400.0));
+    assert!(
+      tall.contains("<svg x=\"0\" y=\"150\" width=\"200\" height=\"100\""),
+      "{tall}"
+    );
+
+    // `Show` adds the size to a scene that carries its own `AspectRatio`.
+    let shown = svg(
+      "Show[Graphics3D[Sphere[], AspectRatio -> 1], ImageSize -> {500, 300}]",
+    );
+    assert_eq!(size(&shown), (500.0, 300.0));
+
+    // A matching shape is drawn directly, without a frame.
+    let matching =
+      svg("Graphics3D[Sphere[], ImageSize -> {300, 300}, AspectRatio -> 1]");
+    assert_eq!(size(&matching), (300.0, 300.0));
+    assert_eq!(matching.matches("<svg").count(), 1, "{matching}");
+  }
+
+  /// Regression: the letterboxed picture keeps the `ImageSize` it was
+  /// given in its symbolic form.
+  #[test]
+  fn letterboxed_graphics3d_keeps_its_image_size_option() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "Options[Graphics3D[Sphere[], ImageSize -> {500, 300}, \
+         AspectRatio -> 1], ImageSize]"
+      )
+      .unwrap(),
+      "{ImageSize -> {500, 300}}"
+    );
+  }
+
   /// The y range of the drawn `<polygon>` vertices in an SVG.
   fn polygon_y_extent(svg: &str) -> (f64, f64) {
     svg
@@ -2162,6 +2311,44 @@ mod outlines {
     );
     assert!(!s.contains("<path d=\"M"), "{s}");
   }
+
+  // The fan pieces of each translucent cap of a solid are drawn one after
+  // another and filled as one path, even where the depth sort would
+  // interleave the two caps of a thin disk (their pieces at alternating
+  // depths), so no seams radiate from the cap's center.
+  #[test]
+  fn translucent_caps_are_one_fill_each() {
+    let pieces = |path: &str| path.matches('M').count();
+    for (prims, view) in [
+      (
+        "Opacity[0.8], Red, Cylinder[{{0, 0, 0}, {0, 0, 0.2}}, 5]",
+        "{0, -3, 1.8}",
+      ),
+      (
+        "Opacity[0.5], Red, Cylinder[{{0, 0, 0}, {0, 0, 1}}, 3]",
+        "{1.3, -2.4, 2}",
+      ),
+    ] {
+      let s = svg(&format!(
+        "Graphics3D[{{{prims}}}, ViewPoint -> {view}, Boxed -> False]"
+      ));
+      let cap_paths = s
+        .split("<path d=\"")
+        .skip(1)
+        .filter(|p| pieces(p.split('"').next().unwrap()) > 4)
+        .count();
+      assert_eq!(cap_paths, 2, "{prims}: {s}");
+      // No cap piece is left over as a polygon of its own.
+      assert!(
+        !s.split("<polygon ").skip(1).any(|p| p
+          .split("/>")
+          .next()
+          .unwrap()
+          .contains("rgb(255,0,0)")),
+        "{prims}: {s}"
+      );
+    }
+  }
 }
 
 mod ticks {
@@ -2854,6 +3041,35 @@ mod plot3d_family {
     assert_eq!(lines(", Mesh -> {2, 4}"), "{10}");
     assert_eq!(lines(", Mesh -> None"), "{}");
     assert_eq!(lines(", MeshStyle -> None"), "{}");
+  }
+
+  // `Mesh -> {{u1, ...}, {v1, ...}}` draws the parameter lines at those
+  // values (plus the edges), dropping values outside the ranges, and the
+  // value may be computed.
+  #[test]
+  fn parametric_surface_mesh_at_explicit_parameter_values() {
+    let surface = "ParametricPlot3D[{u, v, u v}, {u, 0, 1}, {v, 0, 2}";
+    // The constant first and second coordinates of the mesh lines.
+    let levels = |mesh: &str| {
+      interpret(&format!(
+        "With[{{g = {surface}, Mesh -> {mesh}]}}, \
+           With[{{pts = First[Cases[g, GraphicsComplex[p_, ___] :> p, \
+             Infinity]], ls = Cases[g, Line[l_] :> l, Infinity][[1]]}}, \
+           Table[Union[Flatten[Select[Map[Union[Chop[pts[[#, a]] & /@ #]] &, \
+             ls], Length[#] == 1 &]]], {{a, 2}}]]]"
+      ))
+      .unwrap()
+    };
+    assert_eq!(
+      levels("{{1/2}, {1/4, 3/4}}"),
+      "{{0, 0.5, 1.}, {0, 0.25, 0.75, 2.}}"
+    );
+    assert_eq!(
+      levels("{Range[-2, 2]/2, Range[0, 4]/2}"),
+      "{{0, 0.5, 1.}, {0, 0.5, 1., 1.5, 2.}}"
+    );
+    // A count and explicit values can be mixed.
+    assert_eq!(levels("{1, {1}}"), "{{0, 0.5, 1.}, {0, 1., 2.}}");
   }
 
   #[test]
@@ -3750,8 +3966,9 @@ mod smooth_shading {
       // The face on top lets the lower one show through.
       format!("{{Cyan, {quad}, Opacity[0.5], Yellow, {quad}}}"),
     ] {
-      let n =
-        polygon_count(&svg(&format!("Graphics3D[{scene}, Boxed -> False]")));
+      // A translucent face is filled as one `<path>` of its pieces.
+      let drawn = svg(&format!("Graphics3D[{scene}, Boxed -> False]"));
+      let n = polygon_count(&drawn) + drawn.matches("<path d=\"M").count();
       assert!(n > one, "{scene}: {n} vs {one}");
     }
     let outlined = svg(&format!(
@@ -3780,6 +3997,45 @@ mod smooth_shading {
         !polys.last().unwrap().contains("fill-opacity"),
         "the opaque face must be drawn last: {s}"
       );
+    }
+  }
+
+  /// A faceted solid given as a `GraphicsComplex` and squashed almost flat
+  /// by an anisotropic `GeometricTransformation` (a relief embossed on a
+  /// coin) keeps its facets lit apart: which facets blend is settled on the
+  /// solid as given, not on its flattened image, whose folds have all but
+  /// vanished. Regression: the flattened facets fell within the crease
+  /// angle of one another, were averaged into one smooth blob, and the
+  /// far side, too thin to be depth-sorted behind the near one, showed
+  /// through along the edges in dark slivers.
+  #[test]
+  fn squashed_faceted_complex_keeps_its_facets() {
+    let scene = |transform: &str| {
+      svg(&format!(
+        "Graphics3D[{{EdgeForm[None], GeometricTransformation[\
+         GraphicsComplex[{{{{1, 0, 0}}, {{-1, 0, 0}}, {{0, 1, 0}}, \
+         {{0, -1, 0}}, {{0, 0, 1}}, {{0, 0, -1}}}}, Polygon[{{{{1, 3, 5}}, \
+         {{3, 2, 5}}, {{2, 4, 5}}, {{4, 1, 5}}, {{3, 1, 6}}, {{2, 3, 6}}, \
+         {{4, 2, 6}}, {{1, 4, 6}}}}]], {transform}]}}, Boxed -> False, \
+         ViewPoint -> {{0.4, 0.3, 3}}, PlotRange -> 1.2, \
+         Lighting -> {{{{\"Ambient\", GrayLevel[0.3]}}, \
+         {{\"Directional\", GrayLevel[0.5], {{0.3, 0.2, 1}}}}}}]"
+      ))
+    };
+    for factor in ["0.05", "0.2", "0.999"] {
+      for axis in ["{0, 0, 1}", "{0.1, 0.2, 1}"] {
+        let s = scene(&format!("ScalingTransform[{factor}, {axis}]"));
+        // Only the four facets turned to the viewer are drawn …
+        assert_eq!(polygon_count(&s), 4, "{factor} {axis}: {s}");
+        // … each flat in its own shade.
+        assert!(!s.contains("<linearGradient"), "{factor} {axis}: {s}");
+        let shades: std::collections::BTreeSet<String> = s
+          .lines()
+          .filter(|l| l.starts_with("<polygon"))
+          .flat_map(fills)
+          .collect();
+        assert_eq!(shades.len(), 4, "{factor} {axis}: {shades:?}");
+      }
     }
   }
 }

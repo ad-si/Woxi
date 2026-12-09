@@ -975,7 +975,9 @@ fn data_units(data: &Expr) -> (Option<String>, Option<String>) {
 
 /// `AxesLabel -> Automatic` on quantity data: each axis labeled with the
 /// abbreviation of its unit (`QuantityForm[unit, "PlotLabel"]`).
-fn automatic_unit_axes_label(data: &Expr) -> Option<(String, String)> {
+pub(crate) fn automatic_unit_axes_label(
+  data: &Expr,
+) -> Option<(String, String)> {
   let (x, y) = data_units(data);
   if x.is_none() && y.is_none() {
     return None;

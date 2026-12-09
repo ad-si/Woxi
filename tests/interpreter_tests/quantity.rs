@@ -280,6 +280,23 @@ fn dimensionless_quantity_compares_with_a_number() {
   );
 }
 
+/// Next to plain numbers, a dimensionless Quantity joins their sum as the
+/// number it stands for; with only quantities (or symbols) it stays one.
+#[test]
+fn dimensionless_quantity_adds_to_a_number() {
+  assert_eq!(
+    interpret(
+      "{1 - Quantity[25, \"Percent\"], 1 - Quantity[0, \"Percent\"], \
+       Quantity[50, \"Percent\"] + 0.5, \
+       Quantity[50, \"Percent\"] + Quantity[10, \"Percent\"], \
+       x + Quantity[50, \"Percent\"], 1 + Quantity[2, \"Meters\"]}"
+    )
+    .unwrap(),
+    "{3/4, 1, 1., Quantity[60, Percent], x + Quantity[50, Percent], \
+     1 + Quantity[2, Meters]}"
+  );
+}
+
 // ─── Scalar multiplication ──────────────────────────────────────────────────
 
 #[test]
@@ -1384,11 +1401,11 @@ fn speed_of_light_times_unit_keeps_constant() {
 fn unit_convert_exact_si_constants() {
   assert_eq!(
     interpret("UnitConvert[Quantity[1, \"AvogadroConstant\"]]").unwrap(),
-    "Quantity[602214076000000000000000, Moles^-1]"
+    "Quantity[602214076000000000000000, Moles^(-1)]"
   );
   assert_eq!(
     interpret("UnitConvert[Quantity[1., \"AvogadroConstant\"]]").unwrap(),
-    "Quantity[6.02214076*^23, Moles^-1]"
+    "Quantity[6.02214076*^23, Moles^(-1)]"
   );
   assert_eq!(
     interpret("UnitConvert[Quantity[1, \"BoltzmannConstant\"]]").unwrap(),

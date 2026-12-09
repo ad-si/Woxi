@@ -1079,9 +1079,11 @@ mod inverse_trig_identities {
   // The non-singular real branches are unchanged.
   #[test]
   fn arccoth_arccsch_real_branches_unchanged() {
-    // Round to avoid a last-ULP libm divergence between platforms
-    // (macOS ...549 vs Linux ...548).
-    assert_eq!(interpret("Round[ArcCoth[2.0], 0.001]").unwrap(), "0.549");
+    // Correctly rounded on every platform (glibc's atanh gave ...548).
+    assert_eq!(
+      interpret("ToString[ArcCoth[2.0], InputForm]").unwrap(),
+      "0.5493061443340549"
+    );
     assert_eq!(
       interpret("Round[ArcCoth[0.5], 0.0001]").unwrap(),
       "0.5493 - 1.5708*I"

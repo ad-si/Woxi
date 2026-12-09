@@ -430,6 +430,22 @@ pub fn dispatch_calculus_functions(
     "D" if args.len() >= 2 => {
       return Some(crate::functions::calculus_ast::d_ast(args));
     }
+    // Dt threads over a list in its first argument.
+    "Dt" if matches!(args.first(), Some(Expr::List(_))) => {
+      let Expr::List(items) = &args[0] else {
+        unreachable!()
+      };
+      let mut out = Vec::with_capacity(items.len());
+      for item in items {
+        let mut call = vec![item.clone()];
+        call.extend(args[1..].iter().cloned());
+        match crate::evaluator::evaluate_function_call_ast("Dt", &call) {
+          Ok(r) => out.push(r),
+          Err(e) => return Some(Err(e)),
+        }
+      }
+      return Some(Ok(Expr::List(out.into())));
+    }
     "Dt" if args.len() == 1 => {
       return Some(crate::functions::calculus_ast::dt_total_differential_ast(
         args,

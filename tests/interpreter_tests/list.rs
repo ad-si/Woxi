@@ -25202,22 +25202,24 @@ mod atomic_numbers_have_no_parts {
       interpret("ReplacePart[3 + 4 I, 1 -> 9]").unwrap(),
       "3 + 4*I"
     );
+    // A rational renders in 2D in the message, as in wolframscript: the
+    // message line holds the fraction bar.
     for (input, message) in [
       (
         "Delete[1/2, 1]",
-        "Delete::partw: Part 1 of 1/2 does not exist.",
+        "Delete::partw: Part 1 of - does not exist.",
       ),
       (
         "Take[1/2, 1]",
-        "Take::take: Cannot take positions 1 through 1 in 1/2.",
+        "Take::take: Cannot take positions 1 through 1 in -.",
       ),
       (
         "Drop[1/2, 1]",
-        "Drop::drop: Cannot drop positions 1 through 1 in 1/2.",
+        "Drop::drop: Cannot drop positions 1 through 1 in -.",
       ),
       (
         "Insert[1/2, 9, 1]",
-        "Insert::ins: Cannot insert at position {1} in 1/2",
+        "Insert::ins: Cannot insert at position {1} in -",
       ),
       (
         "Extract[1/2, 1]",
@@ -25225,11 +25227,11 @@ mod atomic_numbers_have_no_parts {
       ),
       (
         "MapAt[f, 1/2, 1]",
-        "MapAt::partw: Part {1} of 1/2 does not exist.",
+        "MapAt::partw: Part {1} of - does not exist.",
       ),
       (
         "Delete[3 + 4 I, 1]",
-        "Delete::partw: Part 1 of 3 + 4*I does not exist.",
+        "Delete::partw: Part 1 of 3 + 4 I does not exist.",
       ),
     ] {
       let result = interpret_with_stdout(input).unwrap();
