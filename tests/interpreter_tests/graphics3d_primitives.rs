@@ -4261,6 +4261,58 @@ mod box_and_label_options {
     assert!(s.contains("stroke=\"rgb(0,0,255)\""));
   }
 
+  /// The box `<line>`s an SVG draws in `stroke`: whether there are any,
+  /// and whether every one of them carries `opacity`.
+  fn lines_with_opacity(s: &str, stroke: &str, opacity: &str) -> bool {
+    let lines: Vec<&str> = s
+      .split("<line ")
+      .skip(1)
+      .filter_map(|l| l.split('>').next())
+      .filter(|l| l.contains(&format!("stroke=\"{stroke}\"")))
+      .collect();
+    !lines.is_empty()
+      && lines
+        .iter()
+        .all(|l| l.contains(&format!("opacity=\"{opacity}\"")))
+  }
+
+  #[test]
+  fn translucent_box_style_fades_the_box_edges() {
+    for expr in [
+      format!("{SURFACE}, BoxStyle -> RGBColor[0, 0, 1, 0.3]]"),
+      format!("{SURFACE}, BoxStyle -> Directive[Blue, Opacity[0.3]]]"),
+      "Graphics3D[Cuboid[], BoxStyle -> RGBColor[0, 0, 1, 0.3]]".to_string(),
+      "Graphics3D[Cuboid[], BoxStyle -> {Blue, Opacity[0.3]}]".to_string(),
+    ] {
+      assert!(
+        lines_with_opacity(&svg(&expr), "rgb(0,0,255)", "0.3"),
+        "box edges not translucent for {expr}"
+      );
+    }
+  }
+
+  #[test]
+  fn translucent_axes_style_fades_the_axis_lines_and_ticks() {
+    for expr in [
+      format!("{SURFACE}, AxesStyle -> RGBColor[1, 0, 0, 0.2]]"),
+      "Graphics3D[Cuboid[], Axes -> True, AxesStyle -> RGBColor[1, 0, 0, 0.2]]"
+        .to_string(),
+      "Graphics3D[Cuboid[], Axes -> True, AxesStyle -> Directive[Red, \
+       Opacity[0.2]]]"
+        .to_string(),
+    ] {
+      // The alpha is applied once, not squared.
+      assert!(
+        lines_with_opacity(&svg(&expr), "rgb(255,0,0)", "0.2"),
+        "axes not translucent for {expr}"
+      );
+    }
+    // An opaque axis color adds no opacity.
+    let s = svg("Graphics3D[Cuboid[], Axes -> True, AxesStyle -> Red]");
+    assert!(s.contains("stroke=\"rgb(255,0,0)\""));
+    assert!(!s.contains("opacity=\""));
+  }
+
   #[test]
   fn label_style_font_size_sizes_the_tick_labels() {
     for expr in [

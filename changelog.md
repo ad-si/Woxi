@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- A translucent `AxesStyle` or `BoxStyle` color in a 3D graphic
+    (`RGBColor[0, 0, 0, 0.2]`, `Directive[Blue, Opacity[0.3]]`) fades the
+    axis lines and tick marks or the box edges, which used to be drawn
+    opaque.
 - `Histogram` honors `ChartElementFunction -> "GlassRectangle"` and
     `"FadingRectangle"`, shading its bins like `BarChart`'s bars.
 - A plot legend shows each series' `PlotMarkers` shape, drawn over the
