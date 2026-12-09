@@ -20225,6 +20225,20 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           }
         })
       }
+      // Any other opaque closed surface whose facets are wound alike (a
+      // `Tube`, closed by its caps) hides its far side as well, convex or
+      // not. Left in, the far facets of a thin tube, whose depths nearly
+      // match the near ones', were painted over them in a sawtooth along
+      // its whole length.
+      Primitive3D::Surface3D {
+        tris: surface,
+        smooth: true,
+        ..
+      } if prim_opacity >= 1.0 && closed_center.is_none() => {
+        let corners: Vec<[Point3D; 3]> =
+          surface.iter().map(|&(a, b, c)| [a, b, c]).collect();
+        crate::functions::smooth_shading::closed_coherent_side(&corners)
+      }
       _ => None,
     };
     // Whether a facet of a convex solid is wound with its normal pointing
@@ -35862,6 +35876,48 @@ mod tube_tessellation_tests {
         v_len([rel[0] - t * d[0], rel[1] - t * d[1], rel[2] - t * d[2]])
       })
       .fold(f64::INFINITY, f64::min)
+  }
+
+  /// A round-capped tube swept along a winding (non-convex) curve is a
+  /// closed surface wound alike all over, facing out, so the renderer can
+  /// drop its far side.
+  #[test]
+  fn capped_tube_is_closed_and_faces_out() {
+    let pts: Vec<Point3D> = (0..40)
+      .map(|i| {
+        let t = i as f64 * 0.2;
+        Point3D {
+          x: t.cos(),
+          y: t.sin(),
+          z: t / 4.0,
+        }
+      })
+      .collect();
+    let radii = vec![0.1; pts.len()];
+    let detail = TubeDetail {
+      rings: 2,
+      cap_rings: 6,
+      sides: 24,
+    };
+    let tris: Vec<[Point3D; 3]> =
+      tessellate_tube(&pts, &radii, (TubeCaps::Round, TubeCaps::Round), detail)
+        .into_iter()
+        .map(|(a, b, c)| [a, b, c])
+        .collect();
+    assert_eq!(
+      crate::functions::smooth_shading::closed_coherent_side(&tris),
+      Some(1.0)
+    );
+    // Turning every facet over flips the side; dropping one opens it.
+    let flipped: Vec<_> = tris.iter().map(|t| [t[0], t[2], t[1]]).collect();
+    assert_eq!(
+      crate::functions::smooth_shading::closed_coherent_side(&flipped),
+      Some(-1.0)
+    );
+    assert_eq!(
+      crate::functions::smooth_shading::closed_coherent_side(&tris[1..]),
+      None
+    );
   }
 
   /// Every vertex of an open tube swept through sharp bends keeps the
