@@ -4740,16 +4740,17 @@ fn evaluate_expr_to_expr_uncached(
         // shrinks to the ends that still bound a symbolic neighbor:
         // `1 < 2 < 3 < a` is `3 < a`, `a < 1 < 2 < 3` is `a < 1` and
         // `a < 1 < 2 < 3 < b` is `a < 1 < 3 < b`.
-        // A non-real numeric operand (`1 + I`) is no symbolic neighbor: the
-        // chain is left to the pairwise scan below, which reports it with
-        // `::nord` before dropping the prefix that held.
+        // A non-real numeric operand (`1 < 2 < 1 + I`) is left to the
+        // `::nord` handling below, which reports the whole chain before
+        // its remainder is evaluated (and reported) again.
         let numeric: Vec<bool> = (0..values.len())
           .map(|i| nums.iter().any(|(j, _)| *j == i))
           .collect();
-        let others_symbolic = values.iter().enumerate().all(|(i, e)| {
-          numeric[i] || !crate::functions::predicate_ast::is_numeric_q(e)
+        let has_non_real_number = values.iter().enumerate().any(|(i, e)| {
+          !numeric[i] && crate::functions::predicate_ast::is_numeric_q(e)
         });
-        if !nums.is_empty() && nums.len() < values.len() && others_symbolic {
+        if !nums.is_empty() && nums.len() < values.len() && !has_non_real_number
+        {
           let last = values.len() - 1;
           let kept: Vec<Expr> = values
             .iter()
