@@ -47848,6 +47848,55 @@ mod graphics_row {
     assert_eq!(widths, vec!["150".to_string(), "100".to_string()]);
   }
 
+  /// Regression: every plot of a `GraphicsRow` was drawn on an opaque
+  /// white plate, so with a negative `Spacings` the next plot covered
+  /// the end of the previous one's curve, frame and epilog. Cells are
+  /// transparent like any graphic; only an explicit `Background` paints.
+  #[test]
+  fn row_cells_are_transparent_unless_they_set_a_background() {
+    clear_state();
+    let plate = "fill=\"#FFFFFF\" stroke=\"none\"";
+    let count = |code: &str| {
+      interpret_with_stdout(code)
+        .unwrap()
+        .graphics
+        .unwrap()
+        .matches(plate)
+        .count()
+    };
+    // Inline plots, re-rendered at the cell size.
+    assert_eq!(
+      count(
+        "GraphicsRow[{ListLinePlot[{1, 3, 2}, ImageSize -> 300], \
+         ListLinePlot[{2, 1, 3}, ImageSize -> 300]}, Spacings -> -20]"
+      ),
+      0
+    );
+    // Finished plots held in variables, and a grid of them.
+    assert_eq!(
+      count(
+        "p = Plot[Sin[x], {x, 0, 3}]; q = Plot[Cos[x], {x, 0, 3}]; \
+         GraphicsRow[{p, q}]"
+      ),
+      0
+    );
+    assert_eq!(
+      count(
+        "GraphicsGrid[{{Plot[x, {x, 0, 1}], Plot[x^2, {x, 0, 1}]}}, \
+         Spacings -> -30]"
+      ),
+      0
+    );
+    // A plot with its own `Background` keeps its plate.
+    assert_eq!(
+      count(
+        "GraphicsRow[{ListLinePlot[{1, 3, 2}, Background -> White], \
+         ListLinePlot[{2, 1, 3}]}]"
+      ),
+      1
+    );
+  }
+
   /// Regression: a `GraphicsRow` with an `ImageSize` of its own split its
   /// width evenly among pictures that each fix their `ImageSize -> {w, h}`,
   /// so a 100 x 200 chart beside a 175 x 200 plot was drawn as large as the
