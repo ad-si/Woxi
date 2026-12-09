@@ -11257,6 +11257,54 @@ mod ndsolve {
     );
   }
 
+  // A test particle in elliptic coordinates between two attracting centers:
+  // it shoots away fast at first and falls into the second center at
+  // t ≈ 1564.07. With a domain of length 16000 the fixed grid's first step
+  // is far longer than that initial transient, so it must not be accepted
+  // as a jump in the right-hand side, and the solution must end at the
+  // singularity rather than run on with the grid's diverging steps.
+  const TWO_CENTERS: &str = "cp = Cosh[a[t]] - Cos[b[t]]; \
+     cm = Cosh[a[t]] + Cos[b[t]]; u = 1 + 1/cp + (3/10)/cm; \
+     q = Sinh[a[t]]^2 + Sin[b[t]]^2; \
+     eqs = {a'[t] == pa[t]/(u^2 q), b'[t] == pb[t]/(u^2 q), \
+     pa'[t] == 2 u (-Sinh[a[t]]/cp^2 - (3/10) Sinh[a[t]]/cm^2) \
+       - u^2 Sinh[a[t]] Cosh[a[t]]/q, \
+     pb'[t] == 2 u (-Sin[b[t]]/cp^2 + (3/10) Sin[b[t]]/cm^2) \
+       - u^2 Sin[b[t]] Cos[b[t]]/q, \
+     a[0] == 0.7, b[0] == 0.3, pa[0] == 400, pb[0] == 300}; ";
+
+  #[test]
+  fn long_domain_resolves_initial_transient() {
+    for span in ["2000", "16000"] {
+      assert_eq!(
+        interpret(&format!(
+          "{TWO_CENTERS} s = First[NDSolve[eqs, {{a, b, pa, pb}}, \
+           {{t, 0, {span}}}]]; \
+           {{Round[100 (a /. s)[\"Domain\"][[1, 2]]], \
+           Round[1000 {{a[1], pa[1], a[100], pa[100]}} /. s]}}"
+        ))
+        .unwrap(),
+        "{156407, {3934, 397989, 6257, 295492}}",
+        "span {span}"
+      );
+    }
+  }
+
+  #[test]
+  fn event_before_singularity_after_initial_transient() {
+    assert_eq!(
+      interpret(&format!(
+        "{TWO_CENTERS} s = First[NDSolve[eqs, {{a, b, pa, pb}}, \
+         {{t, 0, 16000}}, Method -> {{\"EventLocator\", \
+         \"Event\" :> Abs[pa[t]] > 500, \
+         \"EventAction\" :> Throw[stop = t, \"StopIntegration\"]}}]]; \
+         {{Round[100 stop], Round[pa[stop] /. s]}}"
+      ))
+      .unwrap(),
+      "{156407, 500}"
+    );
+  }
+
   // Derivatives can be asked for as unknowns; each gets its own rule.
   #[test]
   fn derivative_unknowns() {

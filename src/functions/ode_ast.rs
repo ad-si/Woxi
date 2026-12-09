@@ -9514,6 +9514,61 @@ fn integrate_leg(
       } else if let Some(done) = adaptive_with_events(&mut points, &state, x)? {
         return Ok(Some(done));
       }
+      // Every adaptive method gave up short of the leg's end: the solution
+      // runs into a singularity there (a particle falling into an
+      // attracting center). The adaptive steps up to it are the solution,
+      // while the grid's diverging steps would carry on past it with a
+      // state that has nothing to do with it.
+      if diverging && stepped.is_some() {
+        let from_grid = !state_events.events.is_empty() && event_fired;
+        let (from_state, from_x) = if from_grid {
+          (state.clone(), x)
+        } else {
+          (points[0].1.clone(), x_from)
+        };
+        let (leg, end) = stiff::dormand_prince_leg_until(
+          &rhs,
+          &from_state,
+          from_x,
+          x_to,
+          false,
+          &|_, _, _, _| false,
+          0,
+        )?;
+        if end == stiff::LegEnd::Failed && leg.len() > 1 {
+          let reached = leg.last().map_or(from_x, |p| p.0);
+          let (leg, stopped) = if state_events.events.is_empty() {
+            (leg, false)
+          } else {
+            state_events_on_points_flagged(
+              leg,
+              &state_events,
+              funcs,
+              state_offset,
+              x_name,
+              reached,
+              &adaptive,
+            )?
+            .unwrap_or_default()
+          };
+          let mut done = if from_grid {
+            std::mem::take(&mut points)
+          } else {
+            Vec::new()
+          };
+          let skip = usize::from(!done.is_empty());
+          done.extend(leg.into_iter().skip(skip));
+          if !stopped {
+            let lx = done.last().map_or(from_x, |p| p.0);
+            crate::emit_message(&format!(
+              "NDSolve::ndsz: At {x_name} == {}, step size is effectively \
+               zero; singularity or stiff system suspected.",
+              crate::syntax::expr_to_string(&Expr::Real(lx))
+            ));
+          }
+          return Ok(Some(done));
+        }
+      }
     }
     while stepped.is_none()
       && creeps
@@ -9753,15 +9808,30 @@ const MAX_STALLED_BISECTIONS: u32 = 4;
 /// right-hand side (see [`Refinement::run_error`]).
 const DIVERGING_STALL_ERROR: f64 = 1e4;
 
+/// A bisection that shrinks the error estimate by less than this factor
+/// leaves it flat (see [`Refinement::flat`]).
+const FLAT_BISECTION_RATIO: f64 = 1.25;
+
+/// How many flat bisections in a stalled run mark a step far too long for
+/// the solution rather than a jump in the right-hand side.
+const MAX_FLAT_BISECTIONS: u32 = 2;
+
 /// Where a step-doubling refinement stands: its bisection depth, the error
 /// estimate of the enclosing step (relative to the tolerance), how many
-/// bisections in a row barely reduced it, and the error estimate when that
-/// run of stalled bisections began.
+/// bisections in a row barely reduced it, the error estimate when that
+/// run of stalled bisections began, and how many of its bisections left the
+/// estimate all but unchanged.
 #[derive(Clone, Copy)]
 struct Refinement {
   depth: u32,
   error: f64,
   stalls: u32,
+  /// A step far longer than a transient it straddles (a particle sent off
+  /// at speed in a domain of length 16000) leaves both the whole step and
+  /// its halves meaningless, and the estimate of their difference saturates
+  /// at the size of the solution: bisections then barely change it at all,
+  /// while a jump inside the step still shrinks it about twofold each.
+  flat: u32,
   /// A jump in the right-hand side inside the step (dry friction sticking
   /// at a belt speed) still shrinks the error estimate over a whole run of
   /// stalled bisections, by threefold or more. An estimate that not even
@@ -9776,6 +9846,7 @@ impl Refinement {
     error: f64::INFINITY,
     stalls: 0,
     run_error: f64::INFINITY,
+    flat: 0,
   };
 }
 
@@ -9871,8 +9942,14 @@ fn rk4_step_refined(
     1 => level.error,
     _ => level.run_error,
   };
+  let flat = match stalls {
+    0 => 0,
+    _ => level.flat + u32::from(error > level.error / FLAT_BISECTION_RATIO),
+  };
   if stalls >= MAX_STALLED_BISECTIONS {
-    if error > DIVERGING_STALL_ERROR && error > run_error / 2.0 {
+    if error > DIVERGING_STALL_ERROR
+      && (error > run_error / 2.0 || flat >= MAX_FLAT_BISECTIONS)
+    {
       diverged.set(true);
     }
     return accept(full, out);
@@ -9882,6 +9959,7 @@ fn rk4_step_refined(
     error,
     stalls,
     run_error,
+    flat,
   };
 
   let Some(mid) = rk4_step_refined(
