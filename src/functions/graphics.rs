@@ -58389,6 +58389,7 @@ pub enum BodyWrapper {
 
 /// A parsed Manipulate expression ready for interactive rendering.
 #[derive(Debug, Clone)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct ManipulateSpec {
   /// Names of the locals hoisted out of a `DynamicModule` wrapping the body.
   /// A body that rewrites one of them (`s = s + step` inside its own
