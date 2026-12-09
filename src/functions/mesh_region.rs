@@ -382,18 +382,46 @@ impl Mesh {
           .collect(),
       );
     }
-    // A boundary mesh fills its interior: the loop is its single 2-cell.
+    // A boundary mesh fills its interior: each loop bounds one 2-cell (as
+    // long as no loop is a hole in another).
     if d == 2 && self.cells[2].is_empty() && self.boundary {
-      let loop_indices = self.boundary_loop()?;
-      return Some(vec![call1(
-        "Polygon",
-        Expr::List(
-          loop_indices
-            .into_iter()
-            .map(|i| Expr::Integer(i as i128))
-            .collect(),
-        ),
-      )]);
+      let loops = self.boundary_loops()?;
+      if loops.len() > 1 {
+        let pts = self.planar_points()?;
+        let rings: Vec<Vec<(f64, f64)>> = loops
+          .iter()
+          .map(|l| {
+            l.iter()
+              .map(|&i| pts.get(i.checked_sub(1)?).copied())
+              .collect()
+          })
+          .collect::<Option<_>>()?;
+        let nested = rings.iter().enumerate().any(|(k, r)| {
+          rings.iter().enumerate().any(|(j, other)| {
+            j != k
+              && crate::functions::polygon_boolean::inside(
+                std::slice::from_ref(other),
+                r[0],
+              )
+          })
+        });
+        if nested {
+          return None;
+        }
+      }
+      return Some(
+        loops
+          .into_iter()
+          .map(|l| {
+            call1(
+              "Polygon",
+              Expr::List(
+                l.into_iter().map(|i| Expr::Integer(i as i128)).collect(),
+              ),
+            )
+          })
+          .collect(),
+      );
     }
     Some(
       self.cells[d]
@@ -1251,6 +1279,38 @@ pub fn mesh_boolean(name: &str, a: &Expr, b: &Expr) -> Option<Expr> {
     return Some(call1("EmptyRegion", Expr::Integer(2)));
   }
   Some(mesh_from_rings_expr(&rings, ma.boundary || mb.boundary))
+}
+
+/// `BoundaryDiscretizeRegion[region]`: a planar region as the
+/// `BoundaryMeshRegion` of its boundary loops (outer boundaries
+/// counter-clockwise, holes clockwise). A multi-polygon becomes the
+/// boundary of the union of its polygons.
+pub fn boundary_discretize_region_ast(
+  args: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  let original = || unevaluated("BoundaryDiscretizeRegion", args);
+  // Only the bounds of an unbounded region may follow the region.
+  if !(args.len() == 1 || (args.len() == 2 && matches!(args[1], Expr::List(_))))
+  {
+    return Ok(original());
+  }
+  let region = &args[0];
+  if matches!(region, Expr::FunctionCall { name, .. } if name == "BoundaryMeshRegion")
+  {
+    return Ok(region.clone());
+  }
+  let rings = match parse_mesh(region) {
+    Some(mesh) if mesh.dimension() == 2 => mesh.planar_rings(),
+    Some(_) => None,
+    None => crate::functions::fem2d::region_rings(region),
+  };
+  let rings = rings
+    .map(|r| crate::functions::polygon_boolean::orient(&r))
+    .filter(|r| !r.is_empty());
+  Ok(match rings {
+    Some(rings) => mesh_from_rings_expr(&rings, true),
+    None => original(),
+  })
 }
 
 /// The value of a `MaxCellMeasure -> spec` option among `opts`.
