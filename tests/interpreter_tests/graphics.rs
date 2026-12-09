@@ -15429,6 +15429,38 @@ mod plot3d {
       );
     }
 
+    /// Regression: a multi-column `Grid` title whose cell sets its own
+    /// `FontSize` was measured at the title's default size, so its column
+    /// was too narrow and the enlarged text was clipped at both ends.
+    #[test]
+    fn plot_label_grid_cell_with_own_font_size_fits() {
+      let svg = export_svg(
+        "Plot[x, {x, 0, 1}, PlotLabel -> Grid[{{Style[\"membrane potential\", \
+          FontSize -> 18]}, {\"\", \"\"}}]]",
+      );
+      let end = svg.find(">membrane potential</tspan>").expect(&svg);
+      let start = svg[..end].rfind("<svg ").unwrap();
+      let attr = |tag: &str, name: &str| -> String {
+        let at = tag.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+        tag[at..at + tag[at..].find('"').unwrap()].to_string()
+      };
+      let grid = &svg[start..end];
+      let view_w: f64 = attr(grid, "viewBox")
+        .split(' ')
+        .nth(2)
+        .unwrap()
+        .parse()
+        .unwrap();
+      let text = &grid[grid.rfind("<text").unwrap()..];
+      let x: f64 = attr(text, "x").parse().unwrap();
+      let y: f64 = attr(text, "y").parse().unwrap();
+      // 18 characters at 18 pt are well over 150 pt wide: the centered
+      // text keeps half of that on either side of its anchor inside the
+      // grid, and the row is tall enough for the 18 pt ascent.
+      assert!(x > 75.0 && view_w - x > 75.0, "{grid}");
+      assert!(y > 15.0, "{grid}");
+    }
+
     #[test]
     fn graphics3d_plot_label_grid_stacks_lines() {
       let svg = export_svg(

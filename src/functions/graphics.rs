@@ -32058,7 +32058,9 @@ fn plot_label_layout_svg(expr: &Expr) -> Option<(String, f64, f64)> {
 /// `w` ems wide (`ItemSize -> All` makes every column as wide as the
 /// widest). `Spacings -> w` (or `{w, h}`) sets the column gap to `w` ems.
 pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
-  use crate::functions::plot_padding::{ascent, line_pitch, text_width};
+  use crate::functions::plot_padding::{
+    ascent, line_pitch, markup_font_size, text_width,
+  };
   let expr = match expr {
     Expr::FunctionCall { name, args } if name == "Text" && args.len() == 1 => {
       &args[0]
@@ -32265,10 +32267,13 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
       _ => "Left",
     }
   };
+  // A cell set in its own size (`Style[title, 18]`) is measured, and its
+  // row spaced, at that size instead of the title's.
+  let font_of = |markup: &str| markup_font_size(markup).unwrap_or(size);
   let block_width = |lines: &[String]| {
     lines
       .iter()
-      .map(|l| text_width(l, size))
+      .map(|l| text_width(l, font_of(l)))
       .fold(0.0, f64::max)
   };
   // The single-line text of a cell, or `""` for a stacked block, which
@@ -32336,7 +32341,7 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
       if span > 1 && !cell.is_empty() {
         let have =
           col_w[j..j + span].iter().sum::<f64>() + gap * (span - 1) as f64;
-        let need = text_width(cell, size);
+        let need = text_width(cell, font_of(cell));
         if need > have {
           col_w[j + span - 1] += need - have;
         }
@@ -32350,16 +32355,21 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
   let pad = if ruled { gap / 2.0 } else { 0.0 };
   let width =
     col_w.iter().sum::<f64>() + gap * (num_cols - 1) as f64 + 2.0 * pad;
-  let pitch = line_pitch(size);
-  // Each row is as tall as its tallest stacked cell; `row_tops` holds the
-  // top of every row and, last, the bottom of the grid.
+  // Each row is as tall as its tallest stacked cell, its lines pitched for
+  // the largest size set in it; `row_tops` holds the top of every row and,
+  // last, the bottom of the grid.
   let row_lines: Vec<usize> = cell_lines
     .iter()
     .map(|r| r.iter().map(Vec::len).max().unwrap_or(1).max(1))
     .collect();
+  let row_font: Vec<f64> = cell_lines
+    .iter()
+    .map(|r| r.iter().flatten().map(|l| font_of(l)).fold(size, f64::max))
+    .collect();
+  let row_pitch: Vec<f64> = row_font.iter().map(|&f| line_pitch(f)).collect();
   let row_tops: Vec<f64> = std::iter::once(0.0)
-    .chain(row_lines.iter().scan(0.0, |y, &n| {
-      *y += n as f64 * pitch;
+    .chain(row_lines.iter().zip(&row_pitch).scan(0.0, |y, (&n, &p)| {
+      *y += n as f64 * p;
       Some(*y)
     }))
     .collect();
@@ -32422,6 +32432,7 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
         "Right" => (left + block_w, "end"),
         _ => (left, "start"),
       };
+      let pitch = row_pitch[i];
       let spare = (row_lines[i] - lines.len()) as f64 * pitch;
       let top = row_tops[i]
         + match v_align {
@@ -32430,7 +32441,7 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
           _ => spare / 2.0,
         };
       for (k, line) in lines.iter().enumerate() {
-        let y = top + k as f64 * pitch + ascent(size);
+        let y = top + k as f64 * pitch + ascent(row_font[i]);
         let line = if anchor == "start" {
           line.clone()
         } else {
@@ -32444,14 +32455,14 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
     }
   }
   for (i, row) in markup.iter().enumerate() {
-    let spare = (row_lines[i] - 1) as f64 * pitch;
+    let spare = (row_lines[i] - 1) as f64 * row_pitch[i];
     let y = row_tops[i]
       + match v_align {
         "Top" => 0.0,
         "Bottom" => spare,
         _ => spare / 2.0,
       }
-      + ascent(size);
+      + ascent(row_font[i]);
     for (j, cell) in row.iter().enumerate() {
       if cell.is_empty() {
         continue;
