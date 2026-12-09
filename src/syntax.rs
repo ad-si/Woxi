@@ -1811,6 +1811,15 @@ pub(crate) fn mentions_symbol(expr: &Expr, name: &str) -> bool {
   match expr {
     Expr::Identifier(n) => n == name,
     Expr::FunctionCall { name: head, .. } if head == name => true,
+    // A shared or tree-backed list with a memo of the symbols it mentions
+    // answers from it, without walking the elements.
+    Expr::List(items) | Expr::FunctionCall { args: items, .. }
+      if items.memoizes()
+        && crate::evaluator::list_mentions(items)
+          .is_some_and(|names| names.iter().all(|(n, _)| n != name)) =>
+    {
+      false
+    }
     _ => expr_children(expr)
       .into_iter()
       .any(|child| mentions_symbol(child, name)),

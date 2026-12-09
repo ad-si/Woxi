@@ -6,7 +6,7 @@
 use super::*;
 use crate::functions::calculus_ast::differentiate_expr;
 use crate::functions::math_ast::{make_sqrt, rat_reduce};
-use crate::syntax::{expr_children, map_children};
+use crate::syntax::{expr_children, map_children, mentions_symbol};
 use std::cell::Cell;
 
 mod complex_ode;
@@ -3897,16 +3897,6 @@ fn derivative_unknown_base(u: &Expr) -> Option<Expr> {
       }
     }
     _ => None,
-  }
-}
-
-/// Whether `name` occurs in `expr` as a symbol or as the head of a call
-/// (`w`, `w[t]`, `w'[t]`).
-fn mentions_symbol(expr: &Expr, name: &str) -> bool {
-  match expr {
-    Expr::Identifier(n) => n == name,
-    Expr::FunctionCall { name: head, .. } if head == name => true,
-    _ => expr_children(expr).iter().any(|c| mentions_symbol(c, name)),
   }
 }
 

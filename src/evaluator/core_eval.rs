@@ -452,8 +452,31 @@ pub(super) fn needs_reevaluation(expr: &Expr, self_name: &str) -> bool {
       n == self_name || ENV.with(|e| e.borrow().contains_key(n))
     }
     Expr::List(items) => {
-      !is_shared_inert_list(items)
-        && items.iter().any(|a| needs_reevaluation(a, self_name))
+      if is_shared_inert_list(items) {
+        return false;
+      }
+      // Without calls, the answer is whether a mentioned symbol is bound,
+      // read off the memo of a shared or tree-backed list.
+      if items.memoizes()
+        && let Some(names) = list_mentions(items)
+        && names.iter().all(|(_, head)| !head)
+      {
+        return names.iter().any(|(n, _)| {
+          n == self_name || ENV.with(|e| e.borrow().contains_key(n))
+        });
+      }
+      // Elements other than lists first: a call answers at once, before a
+      // value nested in itself step by step (`r = {r, x^i}`) is walked all
+      // the way down.
+      let is_list = |a: &&Expr| matches!(a, Expr::List(_));
+      items
+        .iter()
+        .filter(|a| !is_list(a))
+        .any(|a| needs_reevaluation(a, self_name))
+        || items
+          .iter()
+          .filter(is_list)
+          .any(|a| needs_reevaluation(a, self_name))
     }
     // FunctionCall / BinaryOp / UnaryOp / CurriedCall stored via SetDelayed
     // (`x := expr`) must be re-evaluated on each lookup — that is the whole
@@ -1502,7 +1525,41 @@ fn evaluate_expr_to_expr_impl(expr: &Expr) -> Result<Expr, InterpreterError> {
     }
     result => result,
   }?;
-  reevaluate_after_own_value_change(expr, result, assign_seq)
+  let result = reevaluate_after_own_value_change(expr, result, assign_seq)?;
+  Ok(share_nested_result(result))
+}
+
+/// Switch the arguments of a result nested at least three calls or lists
+/// deep to the shared representation, so they can carry the mark of a
+/// verified fixed point (see `evaluate_reusing_fixed_point`). Wrapping an
+/// evaluated value one level deeper, as in `Nest[g[#, y] &, 0, 3000]` or
+/// `FixedPoint`, then evaluates only the new level instead of the whole
+/// value, which also kept such nests under `$RecursionLimit`.
+fn share_nested_result(mut result: Expr) -> Expr {
+  let nested = |e: &Expr| match e {
+    Expr::List(items) | Expr::FunctionCall { args: items, .. } => {
+      items.memoizes()
+        || items
+          .iter()
+          .any(|a| matches!(a, Expr::List(_) | Expr::FunctionCall { .. }))
+    }
+    _ => false,
+  };
+  if let Expr::List(items) | Expr::FunctionCall { args: items, .. } = &result
+    && !items.memoizes()
+    && items.iter().any(nested)
+  {
+    // Large lists inside are shared first: `share_large_lists` stops at a
+    // shared list, so a stored value holding this one would otherwise keep
+    // them as plain vectors, copied whole by every read of a part.
+    share_large_lists(&mut result, 0);
+    if let Expr::List(items) | Expr::FunctionCall { args: items, .. } =
+      &mut result
+    {
+      items.share();
+    }
+  }
+  result
 }
 
 /// Heads that hold their arguments by name in the evaluator rather than
@@ -1706,8 +1763,11 @@ fn evaluate_reusing_fixed_point(
 ) -> Result<Expr, InterpreterError> {
   let epoch = crate::epoch::current_epoch();
   let protected_epoch = crate::epoch::current_protected_epoch();
-  let mark = items.evaluated_at();
-  if mark == epoch || mark == protected_epoch {
+  let mark = items.evaluated_mark();
+  if mark.epoch == epoch
+    || mark.epoch == protected_epoch
+    || mark_survives_own_values(expr, items, mark)
+  {
     return Ok(expr.clone());
   }
   let effects = crate::epoch::side_effect_count();
@@ -1729,6 +1789,131 @@ fn evaluate_reusing_fixed_point(
   Ok(result)
 }
 
+/// A mark set at an epoch that has moved on still holds when only own
+/// values of symbols the expression cannot depend on were assigned since
+/// (the loop variable of `Do[r = {r, x^i}, …]` for the value of `r`), so
+/// reading the value does not evaluate it all the way down again.
+///
+/// The expression must depend on own values alone: every head it calls is
+/// protected (a user function's rules could read any symbol), and no
+/// unprotected symbol it mentions has upvalues (their conditions could).
+/// Every other kind of change advances the protected epoch too, and the
+/// log of recent assignments names the symbols whose own values changed.
+fn mark_survives_own_values(
+  expr: &Expr,
+  items: &crate::ExprList,
+  mark: crate::expr_list::EvaluatedMark,
+) -> bool {
+  use crate::epoch::{
+    AssignedSince, assigned_symbol, own_values_assigned_since,
+  };
+  if mark.epoch == 0
+    || mark.protected_epoch != crate::epoch::current_protected_epoch()
+  {
+    return false;
+  }
+  let assigned = match own_values_assigned_since(mark.own_value_seq) {
+    AssignedSince::Any => return false,
+    assigned => assigned,
+  };
+  let Some(mentions) = list_mentions(items) else {
+    return false;
+  };
+  let head = match expr {
+    Expr::FunctionCall { name, .. } => Some((name, true)),
+    _ => None,
+  };
+  let independent = |name: &String, as_head: bool| {
+    if !name.starts_with('$')
+      && crate::evaluator::pattern_matching::is_symbol_protected(name)
+    {
+      return true;
+    }
+    !as_head
+      && !assigned_symbol(&assigned, name)
+      && !crate::UPVALUES.with(|m| m.borrow().contains_key(name))
+  };
+  head.into_iter().all(|(n, h)| independent(n, h))
+    && mentions.iter().all(|(n, h)| independent(n, *h))
+}
+
+/// The most distinct symbols a memo of `list_mentions` records; an
+/// expression mentioning more is not memoized (`None`), so the memo stays
+/// small.
+const MENTIONS_CAP: usize = 32;
+
+/// The symbols the elements of `items` mention (see
+/// `crate::expr_list::Mentions`), memoized on a shared or tree-backed list:
+/// a list nested in itself step by step (`r = {r, x}` in a loop) answers
+/// from the memo of the previous step instead of being walked whole.
+pub(crate) fn list_mentions(
+  items: &crate::ExprList,
+) -> crate::expr_list::Mentions {
+  items.cached_mentions(|elements| {
+    let mut acc = Vec::new();
+    for e in elements {
+      if !add_mentions(e, &mut acc) {
+        return None;
+      }
+    }
+    Some(std::sync::Arc::new(acc))
+  })
+}
+
+fn add_mention(acc: &mut Vec<(String, bool)>, name: &str, head: bool) -> bool {
+  if let Some(entry) = acc.iter_mut().find(|(n, _)| n == name) {
+    entry.1 |= head;
+    true
+  } else if acc.len() < MENTIONS_CAP {
+    acc.push((name.to_string(), head));
+    true
+  } else {
+    false
+  }
+}
+
+fn add_list_mentions(
+  items: &crate::ExprList,
+  acc: &mut Vec<(String, bool)>,
+) -> bool {
+  if !items.memoizes() {
+    return items.iter().all(|e| add_mentions(e, acc));
+  }
+  match list_mentions(items) {
+    Some(names) => names.iter().all(|(n, h)| add_mention(acc, n, *h)),
+    None => false,
+  }
+}
+
+/// Add the symbols `expr` mentions to `acc`; false when it holds something
+/// that is not only numbers, strings, symbols, lists, calls and operators,
+/// or too many symbols.
+fn add_mentions(expr: &Expr, acc: &mut Vec<(String, bool)>) -> bool {
+  match expr {
+    Expr::Integer(_)
+    | Expr::BigInteger(_)
+    | Expr::Real(_)
+    | Expr::BigFloat(..)
+    | Expr::String(_) => true,
+    Expr::Identifier(name) | Expr::Constant(name) => {
+      add_mention(acc, name, false)
+    }
+    Expr::List(items) => add_list_mentions(items, acc),
+    Expr::FunctionCall { name, args } => {
+      add_mention(acc, name, true) && add_list_mentions(args, acc)
+    }
+    // Operators stand for built-in, protected heads.
+    Expr::BinaryOp { left, right, .. } => {
+      add_mentions(left, acc) && add_mentions(right, acc)
+    }
+    Expr::UnaryOp { operand, .. } => add_mentions(operand, acc),
+    Expr::Comparison { operands, .. } => {
+      operands.iter().all(|o| add_mentions(o, acc))
+    }
+    _ => false,
+  }
+}
+
 /// Whether every symbol `expr` mentions, heads included, is protected, and
 /// it is built only from numbers, strings, symbols, lists, calls and
 /// operators.
@@ -1743,6 +1928,16 @@ pub(crate) fn mentions_only_protected_symbols(expr: &Expr) -> bool {
             true
           }
     };
+    // A shared or tree-backed list answers from its memo when it has one,
+    // so a value nested in itself step by step is not walked whole on
+    // every step.
+    let memoized = |items: &crate::ExprList| {
+      if items.memoizes() {
+        list_mentions(items)
+      } else {
+        None
+      }
+    };
     match e {
       Expr::Integer(_)
       | Expr::BigInteger(_)
@@ -1750,13 +1945,16 @@ pub(crate) fn mentions_only_protected_symbols(expr: &Expr) -> bool {
       | Expr::BigFloat(..)
       | Expr::String(_) => true,
       Expr::Identifier(name) | Expr::Constant(name) => check(name),
-      // Inert data mentions no symbol at all. Answered from the memo of a
-      // shared or tree-backed list, so a value nested in itself step by
-      // step (`r = {r, x}` in a loop) is not walked whole on every step.
-      Expr::List(items) if is_shared_inert_list(items) => true,
-      Expr::List(items) => items.iter().all(|i| go(i, seen)),
+      Expr::List(items) => match memoized(items) {
+        Some(names) => names.iter().all(|(n, _)| check(n)),
+        None => items.iter().all(|i| go(i, seen)),
+      },
       Expr::FunctionCall { name, args } => {
-        check(name) && args.iter().all(|a| go(a, seen))
+        check(name)
+          && match memoized(args) {
+            Some(names) => names.iter().all(|(n, _)| check(n)),
+            None => args.iter().all(|a| go(a, seen)),
+          }
       }
       // Operators stand for built-in, protected heads.
       Expr::BinaryOp { left, right, .. } => go(left, seen) && go(right, seen),

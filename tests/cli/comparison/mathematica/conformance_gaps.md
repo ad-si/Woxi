@@ -4739,22 +4739,23 @@ Woxi has only the recursion limit in general (`$IterationLimit` is honored
 for a few rules that rewrite to themselves), so both kinds end with
 `RecursionLimit`.
 
-### Re-reading a symbolic expression nested over 1024 levels deep
+### A stored value is evaluated again when a condition's symbol changes
 
 ```sh
-wolframscript -code 'Depth[Nest[g[#, y] &, 0, 3000]]'                 # 3001
-woxi eval 'Depth[Nest[g[#, y] &, 0, 3000]]'                           # $RecursionLimit::reclim … TerminatedEvaluation[RecursionLimit]
-wolframscript -code 'r = {}; Do[r = {r, x^i}, {i, 2000}]; Depth[r]'   # 2002
-woxi eval 'r = {}; Do[r = {r, x^i}, {i, 2000}]; Depth[r]'             # $RecursionLimit::reclim
+wolframscript -code 'f[n_] /; a > 0 := n; r = Table[f[i], {i, 20}]; a = 0; r; a = 1; r[[2]]'   # f[2]
+woxi eval 'f[n_] /; a > 0 := n; r = Table[f[i], {i, 20}]; a = 0; r; a = 1; r[[2]]'             # 2
+wolframscript -code 'x /: Power[x, n_] /; a > 0 := 1; r = Table[x^i, {i, 20}]; a = 0; r; a = 1; r[[2]]'   # x^2
+woxi eval 'x /: Power[x, n_] /; a > 0 := 1; r = Table[x^i, {i, 20}]; a = 0; r; a = 1; r[[2]]'             # 1
 ```
 
-WL marks every evaluated subexpression, so wrapping an already evaluated
-value one level deeper only evaluates the new level. Woxi marks only shared
-stored lists, and only until an unprotected symbol is assigned (the loop
-variable here): an expression that mentions an unprotected symbol is
-evaluated all the way down again on every step. That costs one recursion
-level per nesting level and quadratic time. A nest of inert data
-(`r = {r, i^2}`) is not affected.
+WL keeps a stored value that evaluated to itself until a symbol it
+mentions changes, so a definition whose condition reads another symbol
+(`a`) does not apply when that symbol changes later. Woxi reuses such a
+value across assignments only when its evaluation can depend on nothing
+but the own values of the symbols it mentions: every head it calls is
+protected and no symbol it mentions has upvalues. Otherwise any own-value
+assignment makes the next read evaluate it again, and the condition is
+tested anew.
 
 ### SameQ of reals nested more than 256 levels deep
 
