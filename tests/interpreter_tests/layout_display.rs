@@ -3729,4 +3729,24 @@ mod pane_fitting_and_label_faces {
       assert!(texts_of(&svg).iter().any(|t| t == label), "{expr}: {svg}");
     }
   }
+
+  /// Regression: `Text[Labeled[table, Column[{…}]]]` set the caption
+  /// column's typeset items (a `TraditionalForm` call, a symbolic
+  /// expression) in the monospace face while the table itself took the
+  /// proportional text face that `Text` gives all of its content.
+  #[test]
+  fn text_labeled_sets_column_caption_in_text_face() {
+    for code in [
+      "Text[Labeled[Grid[{{1, 2}}], Column[{f[x]}], Top]]",
+      "Text[Labeled[Grid[{{1, 2}}], \
+       Column[{Row[{TraditionalForm[g[3, 4]], \" = \", 5}], \"b\"}], Top]]",
+      "Text[Labeled[Grid[{{1, 2}}], Column[{a + b, c}], Bottom]]",
+    ] {
+      clear_state();
+      let svg = interpret_with_stdout(code).unwrap().graphics.unwrap();
+      for t in texts(&svg) {
+        assert!(!t.contains("monospace"), "{code}: {t}");
+      }
+    }
+  }
 }

@@ -279,6 +279,23 @@ pub fn context_segments(name: &str) -> Option<Vec<&str>> {
   segments.iter().all(is_symbol).then_some(segments)
 }
 
+/// The context a `Get` of `name` loads when `name` spells a package that
+/// ships with the Wolfram Language in another letter case — `"Barcharts\`"`
+/// for `"BarCharts\`"`. Package files are found through the file system,
+/// which ignores case on macOS and Windows, and the package's own
+/// `BeginPackage` then sets up the context under its proper name. `None`
+/// when `name` is not such a context (an exact spelling included).
+pub fn standard_context_ignoring_case(name: &str) -> Option<String> {
+  let segments = context_segments(name)?;
+  let first = segments[0];
+  let canonical = STANDARD_DISTRIBUTION_CONTEXTS
+    .iter()
+    .find(|c| **c != first && c.eq_ignore_ascii_case(first))?;
+  let mut fixed = vec![*canonical];
+  fixed.extend_from_slice(&segments[1..]);
+  Some(format!("{}`", fixed.join("`")))
+}
+
 /// Whether `name` is a context name — `Foo\`` or `Foo\`Bar\`` — belonging to
 /// a package that ships with the Wolfram Language.
 pub fn is_standard_distribution_context(name: &str) -> bool {

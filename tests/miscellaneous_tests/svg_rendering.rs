@@ -1381,6 +1381,52 @@ mod tests {
       );
     }
 
+    #[test]
+    fn hyperlink_in_column_is_a_link_blue_anchor() {
+      // A `Hyperlink` item of a `Column` (here below a graphic, as in a
+      // `Manipulate` caption) shows its label in the link color and links
+      // to its target, instead of being drawn as plain black text.
+      for code in [
+        r#"ExportString[Column[{"a", Hyperlink["see more", "https://x.org/p?a&b"]}], "SVG"]"#,
+        r#"ExportString[Column[{Graphics[Disk[]], Hyperlink["see more", "https://x.org/p?a&b"]}, Center], "SVG"]"#,
+      ] {
+        let svg = woxi::interpret(code).expect("interpret should succeed");
+        assert!(
+          svg.contains(
+            "<a href=\"https://x.org/p?a&amp;b\" target=\"_blank\" rel=\"noopener\">"
+          ),
+          "expected an escaped anchor for {code}: got '{svg}'"
+        );
+        let label = svg
+          .split("<text")
+          .find(|t| t.contains(">see more<"))
+          .expect("label text");
+        assert!(
+          label.contains("fill=\"#1a73e8\""),
+          "expected link-blue label for {code}: got '{label}'"
+        );
+        assert!(!svg.contains("Hyperlink"), "no raw call: got '{svg}'");
+      }
+    }
+
+    #[test]
+    fn hyperlink_in_column_keeps_style_color_and_uri_label() {
+      // An explicit `Style` color wins over the link color, and a one-argument
+      // `Hyperlink[uri]` shows the uri itself.
+      let svg = woxi::interpret(
+        r#"ExportString[Column[{Style[Hyperlink["red link", "https://r.org"], Red], Hyperlink["https://u.org"]}], "SVG"]"#,
+      )
+      .expect("interpret should succeed");
+      let red = svg
+        .split("<text")
+        .find(|t| t.contains(">red link<"))
+        .expect("red label");
+      assert!(red.contains("fill=\"rgb(255,0,0)\""), "got '{red}'");
+      assert!(svg.contains("<a href=\"https://r.org\""), "got '{svg}'");
+      assert!(svg.contains("<a href=\"https://u.org\""), "got '{svg}'");
+      assert!(svg.contains(">https://u.org<"), "got '{svg}'");
+    }
+
     // ── Number-display forms (ScientificForm / EngineeringForm / NumberForm) ──
     //
     // These render in the Playground/Studio as 2D `mantissa × 10^exp` notation
@@ -6004,6 +6050,69 @@ mod tests {
         !svg.contains("x=\"1000"),
         "text is wrapped within the pane width"
       );
+    }
+
+    /// `Row[{Text[…]}, ImageSize -> {w, h}]` sets its text in a `w` × `h`
+    /// box, broken into lines that fit the width, as a `Pane` of that size
+    /// does, rather than as one line running far past the box.
+    #[test]
+    fn a_sized_row_of_text_wraps_at_its_width() {
+      let svg = woxi::interpret(
+        r#"ExportString[Row[{Text[Style["one two three four five six seven eight nine ten", 12]]}, ImageSize -> {100, 80}], "SVG"]"#,
+      )
+      .unwrap();
+      assert!(
+        svg.starts_with("<svg width=\"100\" height=\"80\""),
+        "the row takes its box: {svg}"
+      );
+      for line in ["one two three four", "five six seven", "eight nine ten"] {
+        assert!(svg.contains(&format!(">{line}</text>")), "{line}: {svg}");
+      }
+    }
+
+    /// A list of rules shown under `Text` in a sized `Row` breaks between
+    /// its rules, never between a rule's sides and its arrow.
+    #[test]
+    fn a_sized_row_of_a_rule_list_breaks_between_rules() {
+      let svg = woxi::interpret(
+        r#"ExportString[Row[{Text[Style[{"a" -> "b", "c" -> "d", "e" -> "f", "g" -> "h", "i" -> "j"}, 10]]}, ImageSize -> 60], "SVG"]"#,
+      )
+      .unwrap();
+      for line in [
+        "{a\u{a0}→\u{a0}b,",
+        "c\u{a0}→\u{a0}d,",
+        "e\u{a0}→\u{a0}f,",
+        "g\u{a0}→\u{a0}h,",
+        "i\u{a0}→\u{a0}j}",
+      ] {
+        assert!(svg.contains(&format!(">{line}</text>")), "{line}: {svg}");
+      }
+    }
+
+    /// A trailing `"\n"` beside smaller `Text` in a sized `Row` draws no
+    /// glyph, so it does not make the lines break at its larger default
+    /// font size: the text breaks the same as without it.
+    #[test]
+    fn a_trailing_newline_does_not_shorten_the_lines_of_a_sized_row() {
+      let lines = |code: &str| -> Vec<String> {
+        let svg = woxi::interpret(code).unwrap();
+        svg
+          .split("<text")
+          .skip(1)
+          .filter_map(|t| {
+            let body = &t[t.find('>')? + 1..t.find("</text>")?];
+            (!body.trim().is_empty()).then(|| body.to_string())
+          })
+          .collect()
+      };
+      let with_newline = lines(
+        r#"ExportString[Row[{Text[Style["one two three four five six seven eight nine ten", 10]], "\n"}, ImageSize -> 100], "SVG"]"#,
+      );
+      let without = lines(
+        r#"ExportString[Row[{Text[Style["one two three four five six seven eight nine ten", 10]]}, ImageSize -> 100], "SVG"]"#,
+      );
+      assert!(without.len() > 1, "the text wraps: {without:?}");
+      assert_eq!(with_newline, without);
     }
 
     /// `Pane[content, {width, height}]` reserves a fixed box in the

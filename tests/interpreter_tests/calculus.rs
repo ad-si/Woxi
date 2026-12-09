@@ -26110,6 +26110,19 @@ mod ndsolve_delay_equations {
     let code = "s = NDSolve[{x'[t] == -x[t - 37/100], x[t /; t <= 0] == 1},        x, {t, 0, 2}]; Round[{x[0.7], x[1.]} /. First[s], 10^-7]";
     assert_eq!(interpret(code).unwrap(), "{7089/20000, 1955207/10000000}");
   }
+
+  /// An algebraic equation `y[t] == x[t - 1]` defines a delayed copy of an
+  /// integrated function: `x'[t] == -y[t]` is `x'[t] == -x[t - 1]` (exact
+  /// method-of-steps values x(2) == -1/2, x(3) == -1/6), and `y`, returned
+  /// as a solution of its own, reads the delay history (it used to come
+  /// back Indeterminate).
+  #[test]
+  fn algebraic_equation_for_a_delayed_copy() {
+    let code = "s = First[NDSolve[{x'[t] == -y[t], y[t] == x[t - 1], \
+       x[t /; t <= 0] == 1, y[t /; t <= 0] == 1}, {x, y}, {t, 0, 3}]]; \
+       Round[{x[2], x[3], y[3], y[1/2]} /. s, 10^-4]";
+    assert_eq!(interpret(code).unwrap(), "{-1/2, -1667/10000, -1/2, 1}");
+  }
 }
 
 mod integrate_piecewise_disjunction {
@@ -31680,6 +31693,110 @@ mod ndsolve_finite_element_region {
     assert!(v[2] > 0.1, "upward flow on the left: {}", v[2]);
     assert_near(v[3], -v[2], 5e-3, "mirrored downward flow on the right");
     assert!(v[4] > 0.8, "dragged along under the lid: {}", v[4]);
+  }
+
+  /// A `NeumannValue` on the right-hand side is the outward flux
+  /// `n·(c ∇u)` of the operator written as `∇·(-c ∇u)`: `-Laplacian[u] ==
+  /// NeumannValue[1, x == 0]` has `∂u/∂n = 1` there, so with `u == 0` at
+  /// `x == 1` (and no flux elsewhere) `u = 1 - x`; the same value on the
+  /// side of `Laplacian[u]` flips the flux, `u = x - 1`, whichever side of
+  /// the equation it is written on.
+  #[test]
+  fn neumann_value_flux_and_its_sign() {
+    for (eq, at0) in [
+      (
+        "-Laplacian[u[x, y], {x, y}] == NeumannValue[1, x == 0]",
+        1.0,
+      ),
+      (
+        "Laplacian[u[x, y], {x, y}] == NeumannValue[1, x == 0]",
+        -1.0,
+      ),
+      (
+        "NeumannValue[1, x == 0] == Laplacian[u[x, y], {x, y}]",
+        -1.0,
+      ),
+      (
+        "Laplacian[u[x, y], {x, y}] == -NeumannValue[1, x == 0]",
+        1.0,
+      ),
+      (
+        "-Laplacian[u[x, y], {x, y}] == 2 NeumannValue[1/2, x == 0]",
+        1.0,
+      ),
+    ] {
+      let v = values(&format!(
+        "s = NDSolve[{{{eq}, DirichletCondition[u[x, y] == 0, x == 1]}}, \
+         u, Element[{{x, y}}, Rectangle[]]]; {{u[0, 0.5], u[0.5, 0.2], \
+         u[0.25, 0.9]}} /. First[s]"
+      ));
+      assert_near(v[0], at0, 1e-6, eq);
+      assert_near(v[1], at0 / 2.0, 1e-6, eq);
+      assert_near(v[2], at0 * 0.75, 1e-6, eq);
+    }
+  }
+
+  /// A `NeumannValue` varying along the boundary, next to a source:
+  /// `-Laplacian[u] == 1 + NeumannValue[y, x == 0]` with `u == 0` at `x ==
+  /// 1` and no flux elsewhere. Everything fed in (the source and the
+  /// boundary flux `∫ y dy = 1/2`) leaves through `x == 1`, so `∫ ∂x u`
+  /// over that side is `-(1 + 1/2)`.
+  #[test]
+  fn neumann_value_varying_along_the_boundary() {
+    let v = values(
+      "s = NDSolve[{-Laplacian[u[x, y], {x, y}] == 1 + NeumannValue[y, \
+       x == 0], DirichletCondition[u[x, y] == 0, x == 1]}, u, \
+       Element[{x, y}, Rectangle[]]]; f = u /. First[s]; \
+       {NIntegrate[(f[1, y] - f[0.99, y])/0.01, {y, 0, 1}], \
+       f[0, 0.9] - f[0, 0.1]}",
+    );
+    assert_near(v[0], -1.5, 2e-2, "outflow at x == 1");
+    assert!(v[1] > 0.05, "more fed in where y is large: {}", v[1]);
+  }
+
+  /// A `NeumannValue` linear in the unknown is a Robin condition:
+  /// `∂u/∂n = -u` at `x == 0` and `u == 1` at `x == 1` give `u = (1 +
+  /// x)/2`.
+  #[test]
+  fn neumann_value_robin_condition() {
+    let v = values(
+      "s = NDSolve[{-Laplacian[u[x, y], {x, y}] == NeumannValue[-u[x, y], \
+       x == 0], DirichletCondition[u[x, y] == 1, x == 1]}, u, \
+       Element[{x, y}, Rectangle[]]]; {u[0, 0.5], u[0.5, 0.2]} /. First[s]",
+    );
+    assert_near(v[0], 0.5, 1e-6, "x = 0");
+    assert_near(v[1], 0.75, 1e-6, "x = 0.5");
+  }
+
+  /// The flow through a rectangular duct: `Laplacian[u] + 10 ==
+  /// NeumannValue[0, x == 0 || y == 0]` on a quarter of the section (the
+  /// symmetry lines without flux), with the conditions given as a nested
+  /// list and the region a `DiscretizeRegion` mesh of an `ImplicitRegion`,
+  /// matches the series solution.
+  #[test]
+  fn neumann_value_on_a_discretized_mesh() {
+    let v = values(
+      "m = DiscretizeRegion[ImplicitRegion[0 <= x <= 1 && 0 <= y <= 1, \
+       {x, y}], MaxCellMeasure -> {\"Length\" -> 0.1}]; \
+       s = NDSolve[{Laplacian[u[x, y], {x, y}] + 10 == NeumannValue[0, \
+       x == 0 || y == 0], {DirichletCondition[u[x, y] == 0, x == 1], \
+       DirichletCondition[u[x, y] == 0, y == 1]}}, u, \
+       Element[{x, y}, m]]; {u[0, 0], u[0.5, 0.3]} /. First[s]",
+    );
+    // 20 Σ (-1)^n / k^3 (1 - Cosh[k y]/Cosh[k]) Cos[k x], k = (n + 1/2) π.
+    let exact = |x: f64, y: f64| {
+      (0..200)
+        .map(|n| {
+          let k = (n as f64 + 0.5) * std::f64::consts::PI;
+          let sign = if n % 2 == 0 { 1.0 } else { -1.0 };
+          20.0 * sign / k.powi(3)
+            * (1.0 - (k * y).cosh() / k.cosh())
+            * (k * x).cos()
+        })
+        .sum::<f64>()
+    };
+    assert_near(v[0], exact(0.0, 0.0), 1e-4, "corner");
+    assert_near(v[1], exact(0.5, 0.3), 1e-4, "interior");
   }
 
   /// Unknowns given applied to the variables give rules for the applied

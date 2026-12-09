@@ -23,6 +23,11 @@
 //! promoted `Locator`) bound to `p` to that point and release it, then `q`;
 //! the variables (and, with `svg-out-dir`, the picture as
 //! `widget-<n>-drag-<k>.svg`) are dumped after each release.
+//! Set `HANDLE="3=1.5,2.5;0=9.5,2.5"` to press the k-th marker of a
+//! `Locator[Dynamic[pos, setter]]` drawn in the picture, drag it to that
+//! graphics point and release it, in turn; the variables (and, with
+//! `svg-out-dir`, the picture as `widget-<n>-handle-<k>.svg`) are dumped
+//! after each release.
 //! Set `TICKS=40` to press play and advance the animation that many ticks;
 //! the control values (and, with `svg-out-dir`, the picture as
 //! `widget-<n>-ticks.svg`) are dumped afterwards.
@@ -393,6 +398,9 @@ fn main() {
       if let Ok(presses) = std::env::var("MOUSE") {
         press_mouse(&mut state, &presses, widget_count, svg_out_dir.as_deref());
       }
+      if let Ok(drags) = std::env::var("HANDLE") {
+        drag_handles(&mut state, &drags, widget_count, svg_out_dir.as_deref());
+      }
       if let Ok(drags) = std::env::var("DRAG") {
         drag_locators(&mut state, &drags, widget_count, svg_out_dir.as_deref());
       }
@@ -610,6 +618,57 @@ fn click_pane(
 /// Press and release the pointer over the picture's mouse `EventHandler` at
 /// each `;`-separated `x,y` graphics coordinate of `presses`, dumping the
 /// variables after every press.
+/// Drag each `k=x,y` locator handle of the picture to that graphics point
+/// and release it.
+fn drag_handles(
+  state: &mut manipulate::ManipulateState,
+  drags: &str,
+  widget: usize,
+  svg_out_dir: Option<&std::path::Path>,
+) {
+  for (n, drag) in drags.split(';').enumerate() {
+    let Some((k, point)) = drag.split_once('=') else {
+      continue;
+    };
+    let Some(region) = k
+      .trim()
+      .parse::<usize>()
+      .ok()
+      .and_then(|k| state.handle_regions.get(k).cloned())
+    else {
+      println!("handle {k}: no such locator handle");
+      continue;
+    };
+    let Some((gx, gy)) = point.split_once(',').and_then(|(x, y)| {
+      Some((x.trim().parse::<f64>().ok()?, y.trim().parse::<f64>().ok()?))
+    }) else {
+      continue;
+    };
+    state.mouse_moved(
+      region.x + region.width / 2.0,
+      region.y + region.height / 2.0,
+    );
+    if !state.handle_press() {
+      println!("handle {k}: the press missed it");
+      continue;
+    }
+    if let Some((px, py)) = region.pixel_at(gx, gy) {
+      state.mouse_moved(px, py);
+    }
+    state.mouse_up();
+    println!("after dragging handle {drag}: error={:?}", state.error);
+    for (name, v) in &state.state {
+      let snippet: String = v.chars().take(200).collect();
+      println!("  {name} = {snippet}");
+    }
+    if let (Some(dir), Some(svg)) = (svg_out_dir, state.current_svg()) {
+      let out = dir.join(format!("widget-{widget}-handle-{}.svg", n + 1));
+      std::fs::write(&out, svg).expect("write svg");
+      println!("wrote {}", out.display());
+    }
+  }
+}
+
 /// Drag each `name=x,y` 2D control to its point and release it.
 fn drag_locators(
   state: &mut manipulate::ManipulateState,
