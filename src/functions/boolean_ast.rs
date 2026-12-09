@@ -898,8 +898,12 @@ fn exact_numbers_coincide(a: &Expr, b: &Expr, fa: f64, fb: f64) -> bool {
   let scale = fa.abs().max(fb.abs());
   // Against zero the machine values carry only rounding noise (an exact
   // zero written as `-g + g (2 + g)/(2 + g)` evaluates to `-1.1*^-16`), so
-  // the quick rejection measures the difference absolutely there.
-  if (fa - fb).abs() > scale.max(1.0) * 1e-12 {
+  // the quick rejection measures the difference absolutely there. It is
+  // generous: the machine values of large canceling sums of radicals and
+  // trig values (the back-substituted root of a radical system) can be off
+  // by far more than a few ulps, so only a clear gap is rejected on them;
+  // anything closer is decided by the high-precision difference below.
+  if (fa - fb).abs() > scale.max(1.0) * 1e-6 {
     return false;
   }
   let difference = crate::helpers::call(

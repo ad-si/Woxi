@@ -16696,6 +16696,20 @@ mod machine_real_ordering_tolerance {
     assert_eq!(interpret("Equal[1, 1 + 10^-17]").unwrap(), "False");
   }
 
+  // The machine values of exact sums that cancel heavily are off by far
+  // more than a few ulps; the comparison must not reject on them.
+  #[test]
+  fn exact_operands_survive_machine_cancellation() {
+    assert_eq!(
+      interpret(
+        "e = (10^4 + Cos[Pi/7])^2 - 10^8 - 2 10^4 Cos[Pi/7]; \
+         {e == Cos[Pi/7]^2, e != Cos[Pi/7]^2, e == Cos[Pi/7]^2 + 10^-30}"
+      )
+      .unwrap(),
+      "{True, False, False}"
+    );
+  }
+
   #[test]
   fn inequality_shares_the_tolerance() {
     assert_eq!(
