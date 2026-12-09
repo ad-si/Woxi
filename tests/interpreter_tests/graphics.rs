@@ -85957,6 +85957,44 @@ mod surface_default_mesh {
     assert!(with > without + 100, "{with} vs {without}");
   }
 
+  /// `BoundaryStyle -> {color, thickness}` outlines the edge of the
+  /// (theta, phi) domain in that style. On a closed sphere that edge is
+  /// the seam where phi = 0 meets phi = 2 Pi, a meridian in the x-z plane.
+  /// Regression: a style list was ignored (and, kept as a list, would
+  /// scope its directives away from the outline), and the seam (whose
+  /// points the two sides share) was never seen as an edge.
+  #[test]
+  fn spherical_plot3d_boundary_style_outlines_the_seam() {
+    let plot = "SphericalPlot3D[1, {u, 0, Pi}, {v, 0, 2 Pi}, Mesh -> None, \
+                BoundaryStyle -> {Blue, Thin}]";
+    assert_eq!(
+      interpret(&format!(
+        "Length[Cases[{plot}, {{___, Directive[Blue, Thin], _Line}}, \
+         Infinity]]"
+      ))
+      .unwrap(),
+      "1"
+    );
+    // Every outline point lies on the phi = 0 meridian: y = 0, x >= 0.
+    assert_eq!(
+      interpret(&format!(
+        "With[{{g = First[Cases[{plot}, _GraphicsComplex, Infinity]]}}, \
+         AllTrue[Union[Flatten[Cases[g, Line[l_] :> l, Infinity]]], \
+         Abs[g[[1, #, 2]]] < 10^-9 && g[[1, #, 1]] > -10^-9 &]]"
+      ))
+      .unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret(&format!(
+        "Length[Cases[SphericalPlot3D[1, {{u, 0, Pi}}, {{v, 0, 2 Pi}}, \
+         Mesh -> None, BoundaryStyle -> None], _Line, Infinity]]"
+      ))
+      .unwrap(),
+      "0"
+    );
+  }
+
   #[test]
   fn revolution_plot3d_mesh_style_none_hides_the_mesh() {
     // `MeshStyle -> None` draws no mesh lines, in the plot's own picture

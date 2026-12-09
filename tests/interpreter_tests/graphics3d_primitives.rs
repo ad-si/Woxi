@@ -1007,6 +1007,48 @@ mod solids {
     );
   }
 
+  /// `Arrow[Tube[BSplineCurve[…], r]]` runs the tube along the sampled
+  /// spline and caps it with a solid head at the curve's end, like an
+  /// arrow along an explicit point list. Regression: the spline fell
+  /// through to a plain `Tube`, so the curved arrow had no head.
+  #[test]
+  fn arrow_tube_along_a_bspline_curve_has_a_head() {
+    let range = "PlotRange -> {{-2, 2}, {-2, 2}, {-2, 2}}";
+    let pts = "{{1, 0, 0}, {0, 1, 0}, {-1, 0, 0}, {0, -1, 0}}";
+    let arrow = svg(&format!(
+      "Graphics3D[Arrow[Tube[BSplineCurve[{pts}], 0.02]], {range}]"
+    ));
+    let tube = svg(&format!(
+      "Graphics3D[Tube[BSplineCurve[{pts}], 0.02], {range}]"
+    ));
+    assert_ne!(arrow, tube);
+    // A radius written in the curve (`BSplineCurve[pts, r]`) is the
+    // tube's radius, as for a plain `Tube`.
+    assert_eq!(
+      arrow,
+      svg(&format!(
+        "Graphics3D[Arrow[Tube[BSplineCurve[{pts}, 0.02]]], {range}]"
+      ))
+    );
+  }
+
+  /// `Text[expr, {p1, p2, …}]` with a list of points as its position
+  /// labels the first point. Regression: the label was dropped.
+  #[test]
+  fn text_at_a_point_list_is_anchored_at_the_first_point() {
+    let range = "PlotRange -> {{-2, 2}, {-2, 2}, {-2, 2}}";
+    let at_list = svg(&format!(
+      "Graphics3D[{{Sphere[], Text[\"F\", {{{{1, 0, 1}}, {{2, 1, 0}}}}, \
+       {{0, -2}}]}}, {range}]"
+    ));
+    let at_point = svg(&format!(
+      "Graphics3D[{{Sphere[], Text[\"F\", {{1, 0, 1}}, {{0, -2}}]}}, \
+       {range}]"
+    ));
+    assert!(at_list.contains(">F<"), "{at_list}");
+    assert_eq!(at_list, at_point);
+  }
+
   /// `Style[Text[…], Italic]` (the style outside the `Text`) slants the
   /// label, as `Style[…, Bold]` makes it bold.
   #[test]
