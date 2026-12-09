@@ -2732,6 +2732,25 @@ pub fn try_quantity_plus(
     return None;
   }
 
+  // A dimensionless quantity is the pure number it stands for, so next to
+  // plain numbers it joins their sum: `1 - Quantity[25, "Percent"]` is
+  // `3/4`, not `1 + Quantity[-25, "Percent"]`.
+  if !other_args.is_empty()
+    && other_args
+      .iter()
+      .all(|a| crate::functions::math_ast::try_eval_to_f64(a).is_some())
+  {
+    let numbers: Option<Vec<Expr>> = quantity_args
+      .iter()
+      .map(|q| dimensionless_quantity_number(q))
+      .collect();
+    if let Some(numbers) = numbers {
+      let mut terms = other_args.clone();
+      terms.extend(numbers);
+      return Some(crate::evaluator::evaluate_expr_to_expr(&plus(terms)));
+    }
+  }
+
   // Use the first quantity's unit as a reference for compatibility checks.
   let (_ref_mag, ref_unit) = is_quantity(quantity_args[0]).unwrap();
 
@@ -3266,6 +3285,18 @@ fn dimensionless_quantity_value(q: &Expr) -> Option<f64> {
     crate::functions::math_ast::try_eval_to_f64(mag)?
       * crate::functions::math_ast::try_eval_to_f64(&factor)?,
   )
+}
+
+/// The exact pure number a dimensionless quantity stands for:
+/// `Quantity[25, "Percent"]` is `1/4`, `Quantity[12.5, "Percent"]` is
+/// `0.125`. `None` for a dimensioned unit.
+fn dimensionless_quantity_number(q: &Expr) -> Option<Expr> {
+  let (mag, unit) = is_quantity(q)?;
+  let info = decompose_unit_expr(unit)?;
+  if info.dimensions.values().any(|&e| e != 0) {
+    return None;
+  }
+  multiply_magnitude_by_si(mag, &info.si).ok()
 }
 
 /// Whether `e` is an exact (integer) zero, which Wolfram treats as

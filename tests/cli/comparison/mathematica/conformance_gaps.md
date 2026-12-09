@@ -8153,8 +8153,19 @@ puts carbon-12 at 98.93 %, WL at 98.94 % (the difference between the
 tabulated representative composition and the best-measurement range it sits
 in).
 
+`IsotopeData[…, "DecayEnergies"]` is not looked up either — each mode's
+Q-value is computed from the atomic masses of parent, daughter and emitted
+particles (`Q = (M(parent) − M(daughter) − ΣM(emitted))·c²`, minus two
+electron masses for a positron emission) and rounded to the eV. Fissions and
+the β-delayed multi-step modes have no single Q-value and give
+`Missing["NotAvailable"]`; WL's curated values may list some of them.
+`"DecayModeSymbols"` spells NUBASE's decay codes with Greek letters (`α`,
+`β-`, `β+`, `2β-`, `β-n`, …) and keeps a cluster as NUBASE writes it
+(`14C`), which may differ from WL's symbols in typography. `"FullSymbol"` is
+`Row[{Subsuperscript["", Z, A], symbol}]`.
+
 `IsotopeData["Properties"]` lists the `EntityProperty["Isotope", …]` objects
-Woxi answers — fourteen, against the roughly sixty of Wolfram's curated
+Woxi answers — eighteen, against the roughly sixty of Wolfram's curated
 chart (magnetic moments, medical applications, …). Same story as
 `ElementData["Properties"]`.
 

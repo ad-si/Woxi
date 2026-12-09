@@ -6724,13 +6724,27 @@ fn render_display_node<'a>(
         )
         .into()
     }
-    DisplayNode::Button { label, action } => {
+    DisplayNode::Button {
+      label,
+      action,
+      background,
+    } => {
       // A caption button (`Button["→", n++]`): pressing it runs the held
-      // action against the widget's live bindings and re-renders.
-      button(render_display_node(cell_idx, label))
+      // action against the widget's live bindings and re-renders. Its
+      // `Background -> color` paints the face (a palette of buttons that
+      // highlights the current choice).
+      let face = *background;
+      let b = button(render_display_node(cell_idx, label))
         .padding([2, 10])
-        .on_press(Message::ManipulateDisplayAction(cell_idx, action.clone()))
-        .into()
+        .on_press(Message::ManipulateDisplayAction(cell_idx, action.clone()));
+      match face {
+        Some(rgb) => b
+          .style(move |_theme: &iced::Theme, status| {
+            colored_button_style(rgb, status)
+          })
+          .into(),
+        None => b.into(),
+      }
     }
     DisplayNode::ActionMenu { label, items } => {
       // A menu button (`ActionMenu["rotate", {"piece 1" :> …, …}]`): always
@@ -12156,7 +12170,7 @@ Cell[BoxData["DynamicModuleBox[{$CellContext`r$$ = 1}, \"\\[Ellipsis]\"]"], "Out
         .iter()
         .find_map(|t| match t {
           DisplayNode::Row(items) => items.iter().find_map(|i| match i {
-            DisplayNode::Button { label, action } => {
+            DisplayNode::Button { label, action, .. } => {
               Some((display_node_plain_text(label), action.clone()))
             }
             _ => None,
@@ -20781,7 +20795,7 @@ p \\[LessEqual] \\!\\(\\*SubscriptBox[\\(p\\), \\(0\\)]\\)\"}]}, \
     }
     fn walk(node: &DisplayNode, out: &mut Vec<(String, String)>) {
       match node {
-        DisplayNode::Button { label, action } => {
+        DisplayNode::Button { label, action, .. } => {
           out.push((action.clone(), label_of(label)))
         }
         DisplayNode::Panel(child)

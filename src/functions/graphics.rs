@@ -56921,6 +56921,7 @@ pub fn manipulate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       && is_initialization_option(pattern, replacement)
     {
       let _ = evaluate_expr_to_expr(replacement);
+      record_initialization_run(replacement);
       true
     } else {
       false
@@ -56974,6 +56975,7 @@ pub fn manipulate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           && is_initialization_option(pattern, replacement)
         {
           let _ = evaluate_expr_to_expr(replacement);
+          record_initialization_run(replacement);
         }
         out_args.push(spec.clone());
       }
@@ -58438,6 +58440,14 @@ pub struct ManipulateSpec {
   /// `d[t_] := …`) are in scope. `None` when the Manipulate has no
   /// `Initialization` option.
   pub initialization: Option<String>,
+  /// Whether `initialization` already ran: evaluating the `Manipulate`
+  /// runs it (see [`manipulate_ast`]), and parsing a spec that was never
+  /// evaluated (a stored output) runs it early when a control's choices or
+  /// bounds are `Dynamic[…]` and need its definitions. A frontend should not
+  /// run it again where the control values cannot matter: code such as
+  /// `f[x] = {f[x], y}` is not idempotent, and every extra run nests each
+  /// such value one level deeper.
+  pub initialization_already_ran: bool,
   /// Per-control `Enabled -> Dynamic[cond]` gating, as `(control name,
   /// condition code)`. Each condition is a boolean expression in the control
   /// variables, re-evaluated against the live bindings so a control can gray
@@ -58776,6 +58786,51 @@ fn peel_manipulate_wrapper(expr: &Expr) -> &Expr {
     cur = first;
   }
   cur
+}
+
+thread_local! {
+  /// The source of every `Initialization` code a `Manipulate` evaluation
+  /// (or an early spec parse) has run in this session.
+  static RAN_INITIALIZATIONS: std::cell::RefCell<std::collections::HashSet<String>> =
+    std::cell::RefCell::new(std::collections::HashSet::new());
+}
+
+/// Remember that the `Initialization` code `init` has run.
+fn record_initialization_run(init: &Expr) {
+  let code = crate::syntax::expr_to_source_form(init);
+  RAN_INITIALIZATIONS.with(|ran| ran.borrow_mut().insert(code));
+}
+
+/// Whether the `Initialization` code `init` has already run in this session,
+/// so its definitions are in place.
+fn initialization_ran(init: &Expr) -> bool {
+  let code = crate::syntax::expr_to_source_form(init);
+  RAN_INITIALIZATIONS.with(|ran| ran.borrow().contains(&code))
+}
+
+/// Whether the code `code` names any of the symbols `names` other than as
+/// one of `except` (e.g. its own pattern variables): an `Initialization`
+/// that reads no control variable does the same whatever the controls hold.
+pub fn code_mentions_any_symbol(
+  code: &str,
+  names: &[String],
+  except: &[String],
+) -> bool {
+  fn walk(e: &Expr, names: &[String], except: &[String]) -> bool {
+    match e {
+      Expr::Identifier(s) => {
+        names.iter().any(|n| n == s) && !except.iter().any(|n| n == s)
+      }
+      _ => crate::syntax::expr_children(e)
+        .into_iter()
+        .any(|c| walk(c, names, except)),
+    }
+  }
+  match crate::syntax::string_to_expr(code) {
+    Ok(e) => walk(&e, names, except),
+    // Unparsable code is assumed to read the controls.
+    Err(_) => true,
+  }
 }
 
 /// Whether a `Manipulate[…]`/`Animate[…]` call carries its own
@@ -59691,6 +59746,8 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
   let mut display_placements: Vec<(usize, ControlPlacement)> = inner
     .as_ref()
     .map_or_default(|i| i.display_placements.clone());
+  let mut initialization_already_ran =
+    inner.as_ref().is_some_and(|i| i.initialization_already_ran);
   let mut module_locals: Vec<String> = Vec::new();
   let body_wrapper = match &args[0] {
     Expr::FunctionCall { name, args }
@@ -60157,19 +60214,26 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
   // blindness test" pattern) — needs the same head start, or its choices
   // never resolve to a list and the whole control is silently dropped.
   // Nothing else needs it, so nothing else pays for it.
-  if arg_items.iter().any(needs_early_initialization) {
-    for spec in &arg_items {
-      if let Expr::Rule {
-        pattern,
-        replacement,
-      }
-      | Expr::RuleDelayed {
-        pattern,
-        replacement,
-      } = spec
-        && is_initialization_option(pattern, replacement)
-      {
+  // An Initialization the evaluation of this very `Manipulate` already ran
+  // has its definitions in place and is not run a second time.
+  let needs_early = arg_items.iter().any(needs_early_initialization);
+  for spec in &arg_items {
+    if let Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } = spec
+      && is_initialization_option(pattern, replacement)
+    {
+      if initialization_ran(replacement) {
+        initialization_already_ran = true;
+      } else if needs_early {
         let _ = evaluate_expr_to_expr(replacement);
+        record_initialization_run(replacement);
+        initialization_already_ran = true;
       }
     }
   }
@@ -61709,6 +61773,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     control_pictures,
     display_placements,
     initialization,
+    initialization_already_ran,
     control_enabled,
     control_visible,
     dynamic_bounds,
@@ -68177,6 +68242,7 @@ pub fn extract_list_animate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     control_pictures: Vec::new(),
     display_placements: Vec::new(),
     initialization: None,
+    initialization_already_ran: false,
     control_enabled: Vec::new(),
     control_visible: Vec::new(),
     dynamic_bounds: Vec::new(),
@@ -68274,6 +68340,7 @@ pub fn extract_slide_view_spec(expr: &Expr) -> Option<ManipulateSpec> {
     control_pictures: Vec::new(),
     display_placements: Vec::new(),
     initialization: None,
+    initialization_already_ran: false,
     control_enabled: Vec::new(),
     control_visible: Vec::new(),
     dynamic_bounds: Vec::new(),
@@ -68382,6 +68449,7 @@ pub fn extract_animator_spec(expr: &Expr) -> Option<ManipulateSpec> {
     control_pictures: Vec::new(),
     display_placements: Vec::new(),
     initialization: None,
+    initialization_already_ran: false,
     control_enabled: Vec::new(),
     control_visible: Vec::new(),
     dynamic_bounds: Vec::new(),
@@ -68705,6 +68773,7 @@ pub fn extract_locator_pane_spec(expr: &Expr) -> Option<ManipulateSpec> {
     control_pictures: Vec::new(),
     display_placements: Vec::new(),
     initialization: None,
+    initialization_already_ran: false,
     control_enabled: Vec::new(),
     control_visible: Vec::new(),
     dynamic_bounds: Vec::new(),
@@ -68783,6 +68852,7 @@ pub fn extract_click_pane_spec(expr: &Expr) -> Option<ManipulateSpec> {
     control_pictures: Vec::new(),
     display_placements: Vec::new(),
     initialization: None,
+    initialization_already_ran: false,
     control_enabled: Vec::new(),
     control_visible: Vec::new(),
     dynamic_bounds: Vec::new(),
@@ -68870,6 +68940,7 @@ pub fn extract_control_spec(expr: &Expr) -> Option<ManipulateSpec> {
     control_pictures: Vec::new(),
     display_placements: Vec::new(),
     initialization: None,
+    initialization_already_ran: false,
     control_enabled,
     control_visible: Vec::new(),
     dynamic_bounds: Vec::new(),
@@ -75607,7 +75678,15 @@ pub enum DisplayNode {
   /// against the live bindings, exactly like a `Button` written as a
   /// Manipulate control argument. Demonstrations use these inside a
   /// `Dynamic[…]` caption to step a variable (`n++`, `n = 1`, …).
-  Button { label: Box<Self>, action: String },
+  /// `background` is the face color of a `Background -> color` option
+  /// (evaluated against the live bindings, so `If[z == 92, Yellow, …]`
+  /// highlights the current choice), as an `(r, g, b)` triple in
+  /// `0.0..=1.0`; `None` (also for `Automatic`) keeps the default look.
+  Button {
+    label: Box<Self>,
+    action: String,
+    background: Option<(f64, f64, f64)>,
+  },
   /// An `ActionMenu[label, {"item" :> action, …}]`: a dropdown button
   /// always showing `label` (never a chosen item, unlike `Popup`); picking
   /// an item evaluates that item's own held `action` (InputForm) against
@@ -76308,6 +76387,7 @@ fn display_expr_to_node(
       "Button" if args.len() >= 2 => DisplayNode::Button {
         label: Box::new(display_expr_to_node(&args[0], bindings, probes, ons)),
         action: crate::syntax::expr_to_source_form(&args[1]),
+        background: display_button_background(&args[2..], bindings),
       },
       // `ButtonBar[{label :> action, …}]` written inside a display element
       // (a `Grid` cell next to its caption): a row of pressable buttons,
@@ -76340,6 +76420,7 @@ fn display_expr_to_node(
                     pattern, bindings, probes, ons,
                   )),
                   action: crate::syntax::expr_to_source_form(replacement),
+                  background: None,
                 }
               })
               .collect(),
@@ -77483,6 +77564,31 @@ fn appearance_bar_grid(items: &[Expr], count: usize) -> Option<(usize, usize)> {
 /// The color is evaluated first, so a computed one (`Lighter[Red]`) works
 /// as well as a named one. Anything that is not a color (`None`,
 /// `Automatic`, …) leaves the default button look.
+/// The face color of a display `Button`'s `Background -> color` option,
+/// evaluated against the live `bindings` (`If[z == #, Yellow, Automatic]`
+/// highlights the current choice); `None` for `Automatic` or no option.
+fn display_button_background(
+  options: &[Expr],
+  bindings: &[(String, String)],
+) -> Option<(f64, f64, f64)> {
+  options.iter().find_map(|it| match it {
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(s) if s == "Background") =>
+    {
+      let color = eval_display_in_scope(replacement, bindings)
+        .unwrap_or_else(|| replacement.as_ref().clone());
+      parse_color(&color).map(|c| (c.r, c.g, c.b))
+    }
+    _ => None,
+  })
+}
+
 fn extract_button_background(items: &[Expr]) -> Option<(f64, f64, f64)> {
   items.iter().find_map(|it| match it {
     Expr::Rule {
@@ -77983,6 +78089,7 @@ fn toggler_node(
       crate::syntax::expr_to_source_form(lval),
       crate::syntax::expr_to_source_form(next)
     ),
+    background: None,
   })
 }
 
@@ -78591,10 +78698,23 @@ fn display_node_to_json(node: &DisplayNode) -> String {
         None => "null".to_string(),
       },
     ),
-    DisplayNode::Button { label, action } => format!(
-      r#"{{"kind":"button","label":{},"action":"{}"}}"#,
+    DisplayNode::Button {
+      label,
+      action,
+      background,
+    } => format!(
+      r#"{{"kind":"button","label":{},"action":"{}","background":{}}}"#,
       display_node_to_json(label),
       json_escape_manipulate(action),
+      match background {
+        Some((r, g, b)) => format!(
+          r#""rgb({}, {}, {})""#,
+          (r * 255.0).round(),
+          (g * 255.0).round(),
+          (b * 255.0).round()
+        ),
+        None => "null".to_string(),
+      },
     ),
     DisplayNode::ActionMenu { label, items } => {
       let items_json: Vec<String> = items
@@ -80621,6 +80741,36 @@ mod manipulate_display_table_headings_tests {
         .collect(),
       other => panic!("expected a grid, got {other:?}"),
     }
+  }
+
+  /// A display `Button[…, Background -> color]` keeps its face color,
+  /// evaluated against the live bindings: a palette of buttons highlights
+  /// the current choice (`If[z == #, Yellow, Automatic]`) and `Automatic`
+  /// keeps the default look. The color also reaches the Playground's JSON.
+  #[test]
+  fn display_button_keeps_its_background() {
+    let code = r#"Row[Map[Button[#, z = #, Appearance -> "Palette",
+      Background -> If[z == #, Yellow, Automatic]] &, {1, 2, 3}]]"#;
+    let node = build_manipulate_display(code, &[("z".into(), "2".into())]);
+    let DisplayNode::Row(items) = &node else {
+      panic!("expected a row of buttons, got {node:?}");
+    };
+    let backgrounds: Vec<_> = items
+      .iter()
+      .map(|item| match item {
+        DisplayNode::Button { background, .. } => *background,
+        other => panic!("expected a button, got {other:?}"),
+      })
+      .collect();
+    assert_eq!(backgrounds, vec![None, Some((1.0, 1.0, 0.0)), None]);
+    let json = render_manipulate_display(
+      r#"Button["a", z = 1, Background -> RGBColor[0, 1, 0]]"#,
+      &[],
+    );
+    assert!(
+      json.contains(r#""background":"rgb(0, 255, 0)""#),
+      "background missing from {json}"
+    );
   }
 
   /// A `TableForm` display with `TableHeadings -> {rows, cols}` shows the
