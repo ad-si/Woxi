@@ -21,9 +21,34 @@ pub fn q_pochhammer_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let q = &args[1];
   let n_expr = &args[2];
 
-  // n must be a non-negative integer
-  let n = match expr_to_i128(n_expr) {
-    Some(n) if n >= 0 => n as usize,
+  let is_zero = |e: &Expr| match e {
+    Expr::Integer(0) => true,
+    Expr::Real(f) => *f == 0.0,
+    _ => false,
+  };
+  let number = |e: &Expr| {
+    matches!(
+      crate::evaluator::evaluate_function_call_ast("NumberQ", std::slice::from_ref(e)),
+      Ok(Expr::Identifier(ref t)) if t == "True"
+    )
+  };
+  let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e);
+
+  // An integer count past a machine integer only has the trivial values.
+  let n = match n_expr {
+    Expr::Integer(n) if i64::try_from(*n).is_ok() => *n as i64,
+    Expr::Integer(_) | Expr::BigInteger(_) => {
+      return if is_zero(a) {
+        eval(plus(vec![
+          Expr::Integer(1),
+          times(vec![Expr::Integer(0), a.clone()]),
+        ]))
+      } else if is_zero(q) {
+        eval(plus(vec![Expr::Integer(1), neg(a.clone())]))
+      } else {
+        Ok(unevaluated("QPochhammer", args))
+      };
+    }
     _ => {
       // A non-integer count is (a; q)_∞ / (a q^n; q)_∞, numerically.
       if let Some(v) =
@@ -38,37 +63,55 @@ pub fn q_pochhammer_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
 
-  // QPochhammer[a, q, 0] = 1
+  // (a; q)_0 = 1, and (a; q)_1 = 1 - a, as is every count when q = 0.
   if n == 0 {
     return Ok(Expr::Integer(1));
   }
-
-  // Compute the product symbolically: Product[(1 - a*q^k), {k, 0, n-1}]
-  // Build each factor and multiply using the evaluator
-  let mut result = Expr::Integer(1);
-  for k in 0..n {
-    // Compute q^k
-    let qk = if k == 0 {
-      Expr::Integer(1)
-    } else {
-      crate::evaluator::evaluate_expr_to_expr(&pow(
-        q.clone(),
-        Expr::Integer(k as i128),
-      ))?
-    };
-    // Compute a * q^k
-    let aqk =
-      crate::evaluator::evaluate_expr_to_expr(&times(vec![a.clone(), qk]))?;
-    // Compute 1 - a*q^k
-    let factor = crate::evaluator::evaluate_expr_to_expr(&plus(vec![
+  if n > 0 && is_zero(a) {
+    return eval(plus(vec![
       Expr::Integer(1),
-      neg(aqk),
-    ]))?;
-    // Multiply into result
-    result =
-      crate::evaluator::evaluate_expr_to_expr(&times(vec![result, factor]))?;
+      times(vec![Expr::Integer(0), a.clone()]),
+    ]));
   }
-
+  if n == 1 || (n > 0 && is_zero(q)) {
+    return eval(plus(vec![Expr::Integer(1), neg(a.clone())]));
+  }
+  if n == -1 {
+    // (a; q)_-1 = 1 / (1 - a/q).
+    return eval(pow(
+      plus(vec![
+        Expr::Integer(1),
+        neg(times(vec![a.clone(), pow(q.clone(), Expr::Integer(-1))])),
+      ]),
+      Expr::Integer(-1),
+    ));
+  }
+  // Longer products are only multiplied out for numbers.
+  if !number(a) || !number(q) {
+    return Ok(unevaluated("QPochhammer", args));
+  }
+  // (a; q)_n = Π_{k<n} (1 - a q^k); (a; q)_-n = Π_{k=1..n} 1/(1 - a q^-k).
+  let mut result = Expr::Integer(1);
+  let ks: Box<dyn Iterator<Item = i64>> = if n > 0 {
+    Box::new(0..n)
+  } else {
+    Box::new((1..=-n).map(|k| -k))
+  };
+  for k in ks {
+    let factor = plus(vec![
+      Expr::Integer(1),
+      neg(times(vec![
+        a.clone(),
+        pow(q.clone(), Expr::Integer(k as i128)),
+      ])),
+    ]);
+    let factor = if n > 0 {
+      factor
+    } else {
+      pow(factor, Expr::Integer(-1))
+    };
+    result = eval(times(vec![result, factor]))?;
+  }
   Ok(result)
 }
 
@@ -82,6 +125,21 @@ fn q_pochhammer_infinite(a: &Expr, q: &Expr) -> Result<Expr, InterpreterError> {
   // QPochhammer[0, q] = 1 (every factor is 1).
   if matches!(a, Expr::Integer(0)) {
     return Ok(Expr::Integer(1));
+  }
+  // a = 1 with an explicit number q: the first factor 1 - a is 0.
+  if (matches!(a, Expr::Integer(1)) || matches!(a, Expr::Real(f) if *f == 1.0))
+    && matches!(
+      crate::evaluator::evaluate_function_call_ast("NumberQ", std::slice::from_ref(q)),
+      Ok(Expr::Identifier(ref t)) if t == "True"
+    )
+  {
+    let inexact = super::elliptic::expr_is_inexact(a)
+      || super::elliptic::expr_is_inexact(q);
+    return Ok(if inexact {
+      Expr::Real(0.0)
+    } else {
+      Expr::Integer(0)
+    });
   }
 
   // Only evaluate numerically when at least one argument is inexact, exactly
@@ -210,6 +268,13 @@ fn mittag_leffler_two_arg(
         _ if *zv >= 0.0 => zv.sqrt().cosh(),
         _ => (-zv).sqrt().cos(),
       };
+      // E^w past even arbitrary-precision range ($MaxNumber is about
+      // 10^(1.6 10^15)) is wolframscript's Overflow[].
+      let w = if a == 1 { *zv } else { zv.sqrt() };
+      if v.is_infinite() && a > 0 && w > 3.6e15 {
+        crate::emit_message("General::ovfl: Overflow occurred in computation.");
+        return Ok(crate::helpers::call0("Overflow"));
+      }
       return Ok(Expr::Real(v));
     }
     match a {
@@ -291,6 +356,16 @@ fn mittag_leffler_inexact(args: &[Expr]) -> Option<Expr> {
         [a, b, z] => (*a, *b, *z),
         _ => return None,
       };
+      if b == 1.0
+        && let Some(v) = mittag_leffler_small_order(a, z)
+      {
+        return Some(v);
+      }
+      // Past 10^15 every series and quadrature here runs for hours:
+      // such arguments stay unevaluated.
+      if [a, b, z].iter().any(|x| x.abs() > 1.0e15) {
+        return None;
+      }
       // Without cancellation the machine series is exact enough; otherwise
       // the arbitrary-precision one absorbs it.
       if b == 1.0
@@ -324,6 +399,36 @@ fn mittag_leffler_inexact(args: &[Expr]) -> Option<Expr> {
   };
   let (re, im) = mittag_leffler_complex_f64(a, b, z, 1e6)?;
   Some(build_complex_float_expr(re, im))
+}
+
+/// `E_α(z)` for a machine order `0 ≤ α < 1` where the series is hopeless:
+/// `E_0(z) = 1/(1 − z)`, and for `z > 1` with `z^(1/α)` past the machine
+/// exponent range the leading asymptotic term `Exp[z^(1/α)]/α` (the
+/// algebraic tail is far below its last digit), which is how wolframscript
+/// evaluates it — an arbitrary-precision number past the machine range, and
+/// `Overflow[]` past `$MaxNumber`. The series would need about `z^(1/α)`
+/// terms: `MittagLefflerE[0.01, 2.]` never finished.
+fn mittag_leffler_small_order(a: f64, z: f64) -> Option<Expr> {
+  if a == 0.0 {
+    return Some(Expr::Real(1.0 / (1.0 - z)));
+  }
+  if !(a > 0.0 && a < 1.0 && z > 1.0) {
+    return None;
+  }
+  let t = z.powf(1.0 / a);
+  if t < 700.0 {
+    return None;
+  }
+  // log10 of $MaxNumber, as in Power's overflow check.
+  if t * std::f64::consts::LOG10_E > 1.3557185762996092e15 {
+    crate::emit_message("General::ovfl: Overflow occurred in computation.");
+    return Some(call0("Overflow"));
+  }
+  crate::evaluator::evaluate_expr_to_expr(&times(vec![
+    call1("Exp", Expr::Real(t)),
+    Expr::Real(1.0 / a),
+  ]))
+  .ok()
 }
 
 /// `E_α(-x)` for `0 < α < 1`, `x > 0`, where the power series cancels:
@@ -1452,7 +1557,8 @@ pub fn struve_h_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   // Numeric evaluation when both args are numeric and at least one is Real
-  let is_numeric_eval = n_val.is_some()
+  // Orders past 10^7 are beyond the series: they stay unevaluated.
+  let is_numeric_eval = n_val.is_some_and(|n| n.abs() <= 1.0e7)
     && z_val.is_some()
     && (matches!(z_expr, Expr::Real(_)) || matches!(n_expr, Expr::Real(_)));
 
@@ -1583,7 +1689,8 @@ pub fn struve_l_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   // Numeric evaluation when both args are numeric and at least one is Real
-  let is_numeric_eval = n_val.is_some()
+  // Orders past 10^7 are beyond the series: they stay unevaluated.
+  let is_numeric_eval = n_val.is_some_and(|n| n.abs() <= 1.0e7)
     && z_val.is_some()
     && (matches!(z_expr, Expr::Real(_)) || matches!(n_expr, Expr::Real(_)));
 
@@ -1645,21 +1752,49 @@ pub fn square_wave_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
         return Ok(Expr::Integer(-1));
       }
+      // An exact real constant (Pi, Sqrt[2]) by its numeric value.
+      if crate::functions::predicate_ast::is_numeric_q(&args[0])
+        && let Some(t) = crate::functions::math_ast::try_eval_to_f64(&args[0])
+      {
+        let frac = t - t.floor();
+        return Ok(Expr::Integer(if frac < 0.5 { 1 } else { -1 }));
+      }
       Ok(unevaluated("SquareWave", args))
     }
     2 => {
-      // SquareWave[{d1, d2, ...}, t]
-      if let Expr::List(levels) = &args[0]
-        && let Some(t) = expr_to_f64(&args[1])
-      {
-        let n = levels.len();
-        if n == 0 {
-          return Ok(Expr::Integer(0));
+      // SquareWave[{min, max}, t]: max for the first half of each period,
+      // min for the second; the levels are explicit numbers, and a real
+      // one makes the result real.
+      let number = |e: &Expr| match e {
+        Expr::Integer(_)
+        | Expr::BigInteger(_)
+        | Expr::Real(_)
+        | Expr::BigFloat(..) => true,
+        Expr::FunctionCall { name, args } => {
+          name == "Rational"
+            && args.iter().all(|a| matches!(a, Expr::Integer(_)))
         }
-        let frac = t - t.floor();
-        let idx_raw = (frac * n as f64).floor() as usize;
-        let idx = (n - 1).saturating_sub(idx_raw.min(n - 1));
-        return Ok(levels[idx].clone());
+        _ => false,
+      };
+      if let Expr::List(levels) = &args[0]
+        && levels.len() == 2
+        && levels.iter().all(number)
+        && crate::functions::predicate_ast::is_numeric_q(&args[1])
+      {
+        let high = match square_wave_ast(&args[1..])? {
+          Expr::Integer(s) => s > 0,
+          Expr::Real(s) => s > 0.0,
+          _ => match expr_to_f64(&args[1]) {
+            Some(t) => t - t.floor() < 0.5,
+            None => return Ok(unevaluated("SquareWave", args)),
+          },
+        };
+        let level = &levels[usize::from(high)];
+        let real = levels.iter().any(|l| matches!(l, Expr::Real(_)));
+        return Ok(match (real, expr_to_f64(level)) {
+          (true, Some(v)) => Expr::Real(v),
+          _ => level.clone(),
+        });
       }
       Ok(unevaluated("SquareWave", args))
     }
@@ -1714,11 +1849,11 @@ pub fn triangle_wave_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         ));
       }
       // Float input
+      // wolframscript's rounding: f = t - Round[t - 1/4] (ties to even),
+      // then 1 - |4 f - 1|, bit for bit.
       if let Some(t) = expr_to_f64(&args[0]) {
-        let shifted = t + 0.75;
-        let frac = shifted - shifted.floor();
-        let val = 4.0 * (frac - 0.5).abs() - 1.0;
-        return Ok(Expr::Real(val));
+        let f = t - (t - 0.25).round_ties_even();
+        return Ok(Expr::Real(1.0 - (4.0 * f - 1.0).abs()));
       }
       Ok(unevaluated("TriangleWave", args))
     }
@@ -1730,12 +1865,19 @@ pub fn triangle_wave_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         // First compute base triangle wave value
         let base_args = [args[1].clone()];
         let base = triangle_wave_ast(&base_args)?;
+        // Exact bounds and value scale exactly about the midpoint.
+        if let Some(exact) =
+          exact_wave_rescale(&bounds[0], &bounds[1], &base, true)
+        {
+          return exact;
+        }
         if let Some(v) = expr_to_f64(&base)
           && let (Some(lo), Some(hi)) =
             (expr_to_f64(&bounds[0]), expr_to_f64(&bounds[1]))
         {
-          // Scale from [-1,1] to [min,max]: result = min + (max-min)*(v+1)/2
-          let result = lo + (hi - lo) * (v + 1.0) / 2.0;
+          // Scale from [-1, 1] to [min, max] about the midpoint, rounding
+          // as wolframscript does.
+          let result = f64::midpoint(lo, hi) + (hi - lo) / 2.0 * v;
           return Ok(Expr::Real(result));
         }
       }
@@ -1747,7 +1889,48 @@ pub fn triangle_wave_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 }
 
-/// SawtoothWave[x] - periodic sawtooth wave, fractional part of x
+/// A wave value rescaled to `{lo, hi}` exactly when all three are
+/// rational: `lo + (hi - lo) v` for a value in [0, 1], or about the
+/// midpoint, `(lo + hi)/2 + (hi - lo)/2 v`, for one in [-1, 1].
+fn exact_wave_rescale(
+  lo: &Expr,
+  hi: &Expr,
+  v: &Expr,
+  symmetric: bool,
+) -> Option<Result<Expr, InterpreterError>> {
+  let exact = |e: &Expr| match e {
+    Expr::Integer(_) | Expr::BigInteger(_) => true,
+    Expr::FunctionCall { name, args } => {
+      name == "Rational" && args.iter().all(|a| matches!(a, Expr::Integer(_)))
+    }
+    _ => false,
+  };
+  if !(exact(lo) && exact(hi) && exact(v)) {
+    return None;
+  }
+  let neg = |e: &Expr| call("Times", vec![Expr::Integer(-1), e.clone()]);
+  let width = call("Plus", vec![hi.clone(), neg(lo)]);
+  let half = call("Rational", vec![Expr::Integer(1), Expr::Integer(2)]);
+  let scaled = if symmetric {
+    call(
+      "Plus",
+      vec![
+        call(
+          "Times",
+          vec![half.clone(), call("Plus", vec![lo.clone(), hi.clone()])],
+        ),
+        call("Times", vec![half, width, v.clone()]),
+      ],
+    )
+  } else {
+    call(
+      "Plus",
+      vec![lo.clone(), call("Times", vec![width, v.clone()])],
+    )
+  };
+  Some(crate::evaluator::evaluate_expr_to_expr(&scaled))
+}
+
 pub fn sawtooth_wave_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   match args.len() {
     1 => {
@@ -1793,6 +1976,12 @@ pub fn sawtooth_wave_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       {
         let base_args = [args[1].clone()];
         let base = sawtooth_wave_ast(&base_args)?;
+        // Exact bounds and value scale exactly: min + (max - min) v.
+        if let Some(exact) =
+          exact_wave_rescale(&bounds[0], &bounds[1], &base, false)
+        {
+          return exact;
+        }
         if let Some(v) = expr_to_f64(&base)
           && let (Some(lo), Some(hi)) =
             (expr_to_f64(&bounds[0]), expr_to_f64(&bounds[1]))
@@ -3260,13 +3449,29 @@ pub fn perfect_number_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let n = match &args[0] {
     Expr::Integer(n) if *n >= 1 => *n as usize,
-    _ => {
-      crate::emit_message(&format!(
-        "PerfectNumber::pintprm: Parameter {} at position 1 in PerfectNumber[{}] is expected to be a positive integer.",
-        expr_to_string(&args[0]),
-        expr_to_string(&args[0])
+    // A list threads (PerfectNumber is not Listable, but maps over one).
+    Expr::List(items) => {
+      return Ok(Expr::List(
+        items
+          .iter()
+          .map(|item| perfect_number_ast(std::slice::from_ref(item)))
+          .collect::<Result<Vec<_>, _>>()?
+          .into(),
       ));
-      return Ok(unevaluated("PerfectNumber", args));
+    }
+    _ => {
+      use crate::syntax::MessagePiece;
+      let call = unevaluated("PerfectNumber", args);
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        MessagePiece::Text("PerfectNumber::pintprm: Parameter ".to_string()),
+        MessagePiece::Expr(&args[0]),
+        MessagePiece::Text(" at position 1 in ".to_string()),
+        MessagePiece::Expr(&call),
+        MessagePiece::Text(
+          " is expected to be a positive integer.".to_string(),
+        ),
+      ]));
+      return Ok(call);
     }
   };
 

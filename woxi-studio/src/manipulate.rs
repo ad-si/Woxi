@@ -249,6 +249,9 @@ pub enum ControlState {
     /// Which coordinates of each point are still exact integers: Wolfram
     /// binds `{{-10, 0}, …}` as written until a point is first dragged.
     exact: Vec<[bool; 2]>,
+    /// The `{dx, dy}` grid a dragged point snaps to, counted from
+    /// `{x_min, y_min}` (see `woxi::functions::graphics::ManipulateControl`).
+    step: Option<(f64, f64)>,
   },
   /// A `ControlType -> Trigger` control: a play/pause pair sweeping its
   /// variable from `min` toward `max` in `step` increments while the
@@ -327,6 +330,77 @@ pub enum ControlState {
     /// affecting `current`.
     position: f64,
   },
+}
+
+/// The choice of a discrete control (SetterBar, checkbox, popup, …) shown
+/// as selected. Normally that is `current_index`; while the variable holds
+/// a value none of the choices spell (`overflow`), it is the choice that
+/// value is numerically `Equal` to, if any. Wolfram lights a `0.` setter
+/// while its variable is the exact `0` it was initialized to (`{{t, 0},
+/// Range[0, 1, .1], Setter}`) without changing the variable's value, so
+/// the overflow value is kept and only the highlight follows the number.
+pub fn discrete_lit_index(
+  values: &[String],
+  current_index: usize,
+  overflow: Option<&str>,
+) -> Option<usize> {
+  let Some(code) = overflow else {
+    return Some(current_index);
+  };
+  /// The value of a number literal (integer, rational, real, possibly
+  /// negated); `None` for anything else, so a symbolic choice such as `Pi`
+  /// or `x` never counts as a number here.
+  fn literal(expr: &woxi::syntax::Expr) -> Option<f64> {
+    use woxi::syntax::{Expr, UnaryOperator};
+    match expr {
+      Expr::Integer(_)
+      | Expr::BigInteger(_)
+      | Expr::Real(_)
+      | Expr::BigFloat(..) => woxi::functions::math_ast::try_eval_to_f64(expr),
+      Expr::FunctionCall { name, args }
+        if name == "Rational"
+          && args.len() == 2
+          && args.iter().all(|a| matches!(a, Expr::Integer(_))) =>
+      {
+        woxi::functions::math_ast::try_eval_to_f64(expr)
+      }
+      Expr::UnaryOp {
+        op: UnaryOperator::Minus,
+        operand,
+      } => literal(operand).map(|v| -v),
+      Expr::FunctionCall { name, args }
+        if name == "Times"
+          && args.len() == 2
+          && matches!(args[0], Expr::Integer(-1)) =>
+      {
+        literal(&args[1]).map(|v| -v)
+      }
+      // An exact fraction written `3/4`.
+      Expr::BinaryOp {
+        op: woxi::syntax::BinaryOperator::Divide,
+        left,
+        right,
+      } if matches!(**left, Expr::Integer(_))
+        && matches!(**right, Expr::Integer(n) if n != 0) =>
+      {
+        Some(literal(left)? / literal(right)?)
+      }
+      _ => None,
+    }
+  }
+  fn number(code: &str) -> Option<f64> {
+    literal(&woxi::syntax::string_to_expr(code).ok()?)
+  }
+  let target = number(code)?;
+  values.iter().position(|value| {
+    number(value).is_some_and(|v| {
+      v == target
+        || (v.is_finite()
+          && target.is_finite()
+          && (v - target).abs()
+            <= 8.0 * f64::EPSILON * v.abs().max(target.abs()))
+    })
+  })
 }
 
 /// Whether two expressions are the same up to rounding in their machine
@@ -423,18 +497,41 @@ impl ControlState {
   }
 
   /// Moves one coordinate (`axis` 0 or 1) of a Locator's point, which from
-  /// then on binds as a machine real. Returns whether the point exists.
+  /// then on binds as a machine real. A Locator with a `step` snaps the
+  /// coordinate to its grid instead, as `lo + Round[value - lo, step]`,
+  /// which stays exact when the corner and the step are integers. Returns
+  /// whether the point exists.
   pub fn move_locator_point(
     &mut self,
     point_idx: usize,
     axis: u8,
     value: f64,
   ) -> bool {
-    let ControlState::Locator { points, exact, .. } = self else {
+    let ControlState::Locator {
+      points,
+      exact,
+      step,
+      x_min,
+      y_min,
+      ..
+    } = self
+    else {
       return false;
     };
     let Some(point) = points.get_mut(point_idx) else {
       return false;
+    };
+    let (lo, step) = match (axis, *step) {
+      (0, Some((dx, _))) => (*x_min, Some(dx)),
+      (_, Some((_, dy))) => (*y_min, Some(dy)),
+      _ => (0.0, None),
+    };
+    let (value, integral) = match step {
+      Some(d) => (
+        lo + ((value - lo) / d).round() * d,
+        lo.fract() == 0.0 && d.fract() == 0.0,
+      ),
+      None => (value, false),
     };
     if axis == 0 {
       point.0 = value;
@@ -442,7 +539,7 @@ impl ControlState {
       point.1 = value;
     }
     if let Some(flags) = exact.get_mut(point_idx) {
-      flags[usize::from(axis.min(1))] = false;
+      flags[usize::from(axis.min(1))] = integral;
     }
     true
   }
@@ -1021,6 +1118,89 @@ pub fn button_regions_of(svg: &str) -> Vec<ButtonRegion> {
           }
         }
         _ => {}
+      }
+    }
+  }
+  let mut regions = Vec::new();
+  walk(tree.root(), &mut regions);
+  regions
+}
+
+/// The marker of a `Locator[Dynamic[pos, setter]]` drawn inside a rendered
+/// picture: its rectangle in the picture's pixel coordinates, its setter
+/// and the map from picture pixels back to the marker group's own SVG
+/// coordinates.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HandleRegion {
+  pub x: f32,
+  pub y: f32,
+  pub width: f32,
+  pub height: f32,
+  pub handle: woxi::functions::graphics::LocatorHandle,
+  /// Picture pixels to the group's SVG coordinates.
+  to_local: resvg::usvg::Transform,
+}
+
+impl HandleRegion {
+  fn contains(&self, px: f32, py: f32) -> bool {
+    px >= self.x
+      && px <= self.x + self.width
+      && py >= self.y
+      && py <= self.y + self.height
+  }
+
+  /// The picture pixel showing the graphics point `(gx, gy)`.
+  pub fn pixel_at(&self, gx: f64, gy: f64) -> Option<(f32, f32)> {
+    let (a, b, c, d) = self.handle.map;
+    let mut pt = resvg::usvg::tiny_skia_path::Point::from_xy(
+      (a + b * gx) as f32,
+      (c + d * gy) as f32,
+    );
+    self.to_local.invert()?.map_point(&mut pt);
+    Some((pt.x, pt.y))
+  }
+
+  /// The action dragging the handle to picture pixel `(px, py)` runs.
+  pub fn drag_action(&self, px: f32, py: f32) -> Option<String> {
+    let mut pt = resvg::usvg::tiny_skia_path::Point::from_xy(px, py);
+    self.to_local.map_point(&mut pt);
+    let (gx, gy) = self
+      .handle
+      .graphics_point(f64::from(pt.x), f64::from(pt.y))?;
+    Some(self.handle.drag_action(gx, gy))
+  }
+}
+
+/// Find the marker of every `Locator` with a setter function the renderer
+/// drew in `svg` (see `woxi::functions::graphics::LOCATOR_HANDLE_ID_PREFIX`).
+pub fn locator_handle_regions_of(svg: &str) -> Vec<HandleRegion> {
+  use resvg::usvg;
+  use woxi::functions::graphics::{
+    LOCATOR_HANDLE_ID_PREFIX, locator_handle_from_hit_id,
+  };
+  if !svg.contains(LOCATOR_HANDLE_ID_PREFIX) {
+    return Vec::new();
+  }
+  let Ok(tree) = usvg::Tree::from_str(svg, &usvg::Options::default()) else {
+    return Vec::new();
+  };
+  fn walk(group: &usvg::Group, out: &mut Vec<HandleRegion>) {
+    for node in group.children() {
+      if let usvg::Node::Group(g) = node {
+        if let Some(handle) = locator_handle_from_hit_id(g.id())
+          && let Some(to_local) = g.abs_transform().invert()
+        {
+          let r = g.abs_bounding_box();
+          out.push(HandleRegion {
+            x: r.x(),
+            y: r.y(),
+            width: r.width(),
+            height: r.height(),
+            handle,
+            to_local,
+          });
+        }
+        walk(g, out);
       }
     }
   }
@@ -1719,6 +1899,11 @@ pub struct ManipulateState {
   /// game's clickable squares in a `GraphicsGrid`), in the picture's pixel
   /// coordinates. The view overlays a real clickable area on each.
   pub button_regions: Vec<ButtonRegion>,
+  /// The markers of the `Locator[Dynamic[pos, setter]]`s drawn in the
+  /// picture; dragging one runs its setter at the pointer.
+  pub handle_regions: Vec<HandleRegion>,
+  /// The locator handle the pointer was pressed on and not yet released.
+  handle_drag: Option<HandleRegion>,
   /// `Tooltip`-wrapped shapes drawn in the picture; the view shows a
   /// region's label while the pointer is over it.
   pub tooltip_regions: Vec<TooltipRegion>,
@@ -1880,6 +2065,13 @@ pub struct ManipulateState {
   /// is currently running from its end back to its start. (A Trigger row
   /// tracks this in its own `backward` flag.)
   animation_backward: bool,
+  /// The unrounded position of an exactly stepped continuous control that
+  /// an `AnimationRate` moves by less than one step a tick (see
+  /// [`ManipulateState::advance_animation`]). The variable itself only ever
+  /// takes the step-grid values, as in Wolfram; this keeps the fractional
+  /// progress in between. Ignored once it no longer rounds to the control's
+  /// value (e.g. after the user dragged the slider).
+  animation_position: Option<f64>,
   /// Per-control `TrackingFunction -> f` callback (InputForm code), as
   /// `(control name, function code)`. Run against the control's new value
   /// whenever the user moves it (see [`apply_tracking`]), so a Demonstration
@@ -1984,6 +2176,15 @@ pub struct ManipulateState {
   /// Whether each control is currently on screen, recomputed on every
   /// re-evaluation from `control_visible` against the live bindings.
   pub control_is_visible: Vec<bool>,
+  /// `(control index, part specification code)` for each multi-point
+  /// Locator whose list a `LocatorPane[Dynamic[var[[spec]]], …]` drags only
+  /// a part of (see
+  /// `woxi::functions::graphics::ManipulateSpec::locator_point_parts`).
+  locator_point_parts: Vec<(usize, String)>,
+  /// The 0-based points each control offers for dragging, parallel to
+  /// `controls`, recomputed on every re-evaluation from
+  /// `locator_point_parts`. `None` offers every point of the list.
+  pub locator_shown: Vec<Option<Vec<usize>>>,
   /// Generation of the most recent control change. Bumped on every
   /// slider/picklist move so the throttled re-evaluation can tell whether a
   /// newer change has superseded a queued one.
@@ -2168,6 +2369,21 @@ impl ManipulateState {
   /// Whether the panel display with index `display` (a live caption like
   /// the `" of ", Dynamic[r]` of `Row[{Control[…], " of ", Dynamic[r]}]`)
   /// stays on the line of the control drawn before it.
+  /// Whether the display at `display` is the picture a custom control
+  /// function draws for its own control (a `LocatorPane` strip) while that
+  /// control is hidden: the picture is part of the control, so it leaves the
+  /// panel along with it.
+  pub fn control_picture_is_hidden(&self, display: usize) -> bool {
+    self.control_pictures.contains(&display)
+      && self
+        .panel_displays
+        .iter()
+        .find(|(d, _)| *d == display)
+        .is_some_and(|(_, ctrl)| {
+          !self.control_is_visible.get(*ctrl).copied().unwrap_or(true)
+        })
+  }
+
   pub fn display_joins_previous_control(&self, display: usize) -> bool {
     let key = woxi::functions::graphics::row_joined_display_key(display);
     self.row_joined_controls.contains(&key)
@@ -2376,6 +2592,17 @@ impl ManipulateState {
         &spec.control_visible,
       );
     let control_is_visible = vec![true; controls.len()];
+    let locator_point_parts: Vec<(usize, String)> = spec
+      .locator_point_parts
+      .iter()
+      .filter_map(|(var, part)| {
+        let idx = controls.iter().position(
+          |c| matches!(c, ControlState::Locator { name, .. } if name == var),
+        )?;
+        Some((idx, part.clone()))
+      })
+      .collect();
+    let locator_shown = vec![None; controls.len()];
     // The studio installs control values as globals (see
     // `with_scoped_globals`), not lexically like Wolfram, so a rule in the
     // body that rebinds a control name gets its own variables first.
@@ -2410,6 +2637,8 @@ impl ManipulateState {
       graphics_handle: None,
       scroll_viewport: None,
       button_regions: Vec::new(),
+      handle_regions: Vec::new(),
+      handle_drag: None,
       tooltip_regions: Vec::new(),
       click_regions: Vec::new(),
       slider_regions: Vec::new(),
@@ -2451,6 +2680,7 @@ impl ManipulateState {
       animation_rate_code: spec.animation_rate_code,
       animation_direction: spec.animation_direction,
       animation_backward: spec.animation_direction.starts_backward(),
+      animation_position: None,
       module_locals: spec.module_locals,
       self_refreshing: false,
       dynamic_feedback_vars,
@@ -2480,6 +2710,8 @@ impl ManipulateState {
       list_elements: spec.list_elements,
       bookmarks: spec.bookmarks,
       control_is_visible,
+      locator_point_parts,
+      locator_shown,
       reeval_pending: 0,
       reeval_applied: 0,
       reeval_scheduled: false,
@@ -2784,9 +3016,25 @@ impl ManipulateState {
     self.apply_button_action(&action);
   }
 
+  /// The pointer was pressed at the last pointer position: on the marker
+  /// of a `Locator` with a setter (the topmost one under it), start
+  /// dragging that handle. Returns whether one was grabbed.
+  pub fn handle_press(&mut self) -> bool {
+    let (px, py) = self.pointer;
+    self.handle_drag = self
+      .handle_regions
+      .iter()
+      .rev()
+      .find(|r| r.contains(px, py))
+      .cloned();
+    self.handle_drag.is_some()
+  }
+
   /// Whether a press begun over the picture is still held.
   pub fn pointer_held(&self) -> bool {
-    self.mouse_pressed || self.slider_drag.is_some()
+    self.mouse_pressed
+      || self.slider_drag.is_some()
+      || self.handle_drag.is_some()
   }
 
   /// Press the play button of the picture `Animator` driving `slider`:
@@ -2890,6 +3138,12 @@ impl ManipulateState {
   pub fn mouse_moved(&mut self, px: f32, py: f32) {
     self.pointer = (px, py);
     self.pointer_over = true;
+    if let Some(region) = &self.handle_drag {
+      if let Some(action) = region.drag_action(px, py) {
+        self.apply_button_action(&action);
+      }
+      return;
+    }
     if self.slider_drag.is_some() {
       self.drag_picture_slider();
       return;
@@ -2925,6 +3179,7 @@ impl ManipulateState {
   /// with its `"MouseUp"` and then `"MouseClicked"` actions.
   pub fn mouse_up(&mut self) {
     self.slider_drag = None;
+    self.handle_drag = None;
     if !std::mem::take(&mut self.mouse_pressed) {
       return;
     }
@@ -3761,17 +4016,47 @@ impl ManipulateState {
         max,
         step,
         current,
+        is_real,
         ..
       } => {
         let increment = rate_increment.unwrap_or(*step);
         let eps = *step * 1e-6;
+        // An exactly stepped range (`{i, 0, 119, 1}`) only ever binds the
+        // values on its step grid, also while an `AnimationRate` moves it
+        // by a fraction of a step per tick: the rate sets how long each
+        // grid value is shown. The fractional progress is kept aside and
+        // the variable rounded down onto the grid in the direction of
+        // travel.
+        let grid = (!*is_real && rate_increment.is_some() && *step > 0.0)
+          .then_some((*min, *step));
+        let on_grid = |v: f64, forward: bool| match grid {
+          Some((origin, dx)) if origin.is_finite() => {
+            let k = (v - origin) / dx;
+            let k = if forward {
+              (k + 1e-6).floor()
+            } else {
+              (k - 1e-6).ceil()
+            };
+            origin + k * dx
+          }
+          _ => v,
+        };
+        let back_now = if direction.bounces() {
+          self.animation_backward
+        } else {
+          direction.starts_backward()
+        };
+        let mut position = self
+          .animation_position
+          .filter(|p| grid.is_some() && on_grid(*p, !back_now) == *current)
+          .unwrap_or(*current);
         if direction.bounces() {
           // Run to one end, stop on it, and turn around from there.
           let back = &mut self.animation_backward;
           let mut v = if *back {
-            *current - increment
+            position - increment
           } else {
-            *current + increment
+            position + increment
           };
           if !*back && max.is_finite() && v >= *max - eps {
             v = *max;
@@ -3780,23 +4065,40 @@ impl ManipulateState {
             v = *min;
             *back = false;
           }
-          *current = v;
+          position = v;
         } else if direction.starts_backward() {
-          let mut v = *current - increment;
-          if min.is_finite() && v < *min - eps {
+          let mut v = position - increment;
+          // On a step grid the first value is held for a whole step, like
+          // every other one, before the sweep starts over.
+          let past_start = match grid {
+            Some((_, dx)) => v <= *min - dx + eps,
+            None => v < *min - eps,
+          };
+          if min.is_finite() && past_start {
             v = if max.is_finite() { *max } else { *min };
           }
-          *current = v;
+          position = v;
         } else {
-          let mut v = *current + increment;
+          let mut v = position + increment;
           // Loop back to the start once we step past the end (small
-          // epsilon so floating-point drift doesn't skip the final frame).
+          // epsilon so floating-point drift doesn't skip the final frame;
+          // on a step grid, once the last value was held for a whole step).
           // An infinite end (`{time, 0, Infinity, 1}`) never wraps.
-          if max.is_finite() && v > *max + eps {
+          let past_end = match grid {
+            Some((_, dx)) => v >= *max + dx - eps,
+            None => v > *max + eps,
+          };
+          if max.is_finite() && past_end {
             v = *min;
           }
-          *current = v;
+          position = v;
         }
+        *current = if grid.is_some() && min <= max {
+          on_grid(position, !back_now).clamp(*min, *max)
+        } else {
+          position
+        };
+        self.animation_position = grid.map(|_| position);
       }
       ControlState::Trigger {
         min,
@@ -4093,6 +4395,11 @@ impl ManipulateState {
     let control_enabled = self.control_enabled.clone();
     let control_background = self.control_background.clone();
     let control_visible = self.control_visible.clone();
+    let locator_point_parts = self.locator_point_parts.clone();
+    let locator_names: Vec<String> = locator_point_parts
+      .iter()
+      .map(|(idx, _)| self.controls[*idx].name().to_string())
+      .collect();
     let dynamic_bounds = self.dynamic_bounds.clone();
     let dynamic_values = self.dynamic_values.clone();
     let dynamic_labels = self.dynamic_labels.clone();
@@ -4113,7 +4420,7 @@ impl ManipulateState {
       updated_bindings,
       display_trees,
       (enabled, faces),
-      visible,
+      (visible, shown_parts),
       (resolved_bounds, resolved_corners),
       resolved_values,
       resolved_labels,
@@ -4246,6 +4553,19 @@ impl ManipulateState {
           None => true,
         })
         .collect();
+      // The points a pane dragging part of a point list offers.
+      let shown_parts: Vec<(usize, Option<Vec<usize>>)> = locator_point_parts
+        .iter()
+        .zip(&locator_names)
+        .map(|((idx, part), var)| {
+          (
+            *idx,
+            woxi::functions::graphics::manipulate_locator_shown_indices(
+              var, part,
+            ),
+          )
+        })
+        .collect();
       // Re-resolve bounds that follow another control's variable (e.g. a
       // time slider capped by the orbital period) against these bindings.
       let resolved: Vec<ResolvedBound> = dynamic_bounds
@@ -4309,7 +4629,7 @@ impl ManipulateState {
         updated_bindings,
         trees,
         (enabled, faces),
-        visible,
+        (visible, shown_parts),
         (resolved, corners),
         values,
         labels,
@@ -4391,6 +4711,11 @@ impl ManipulateState {
     self.control_is_enabled = enabled;
     self.control_face = faces;
     self.control_is_visible = visible;
+    for (idx, shown) in shown_parts {
+      if let Some(slot) = self.locator_shown.get_mut(idx) {
+        *slot = shown;
+      }
+    }
     self.apply_dynamic_bounds(&resolved_bounds);
     self.apply_dynamic_corners(&resolved_corners);
     self.apply_dynamic_labels(resolved_labels);
@@ -4474,6 +4799,7 @@ impl ManipulateState {
           let svg = scroll_pane.map_or(svg, |pane| pane.content_svg);
           let handle = text_svg_handle(&svg);
           self.button_regions = button_regions_of(&svg);
+          self.handle_regions = locator_handle_regions_of(&svg);
           self.tooltip_regions = tooltip_regions_of(&svg);
           self.click_regions = click_regions_of(&svg);
           (self.slider_regions, self.play_regions) = slider_regions_of(&svg);
@@ -4492,6 +4818,7 @@ impl ManipulateState {
           self.graphics_handle = None;
           self.scroll_viewport = None;
           self.button_regions.clear();
+          self.handle_regions.clear();
           self.tooltip_regions.clear();
           self.click_regions.clear();
           self.slider_regions.clear();
@@ -4517,6 +4844,7 @@ impl ManipulateState {
         self.graphics_handle = None;
         self.scroll_viewport = None;
         self.button_regions.clear();
+        self.handle_regions.clear();
         self.tooltip_regions.clear();
         self.click_regions.clear();
         self.slider_regions.clear();
@@ -5023,6 +5351,7 @@ fn controls_from_spec(spec: &ManipulateSpec) -> Vec<ControlState> {
         derived,
         single,
         exact,
+        step,
       } => ControlState::Locator {
         name: name.clone(),
         label: label.clone(),
@@ -5036,6 +5365,7 @@ fn controls_from_spec(spec: &ManipulateSpec) -> Vec<ControlState> {
         derived: derived.clone(),
         single: *single,
         exact: exact.clone(),
+        step: *step,
       },
       ManipulateControl::Trigger {
         name,
@@ -11256,6 +11586,53 @@ mod tests {
     );
   }
 
+  /// A `TraditionalForm` caption of a `HoldForm`-held formula typesets the
+  /// formula in conventional notation, keeping the written term order, and
+  /// a formula whose only presentation pieces are subscripts (including a
+  /// subscripted function head) does too, rather than leaking the source
+  /// `p[Q] == b - a Q` or `Subscript[f, k][x, y]`.
+  #[test]
+  fn control_label_typesets_held_and_subscripted_traditional_formula() {
+    for (label, expected) in [
+      ("TraditionalForm@HoldForm[g[u]]", "g(u)"),
+      (
+        "TraditionalForm@HoldForm[g[u] == s - r u]",
+        "g(u) = s - r\u{2009}u",
+      ),
+      (
+        "TraditionalForm[HoldForm[w == (s - r) u]]",
+        "w = (s - r)\u{2009}u",
+      ),
+      (
+        "TraditionalForm@HoldForm[Subscript[f, 2][x, y] = (g[u] - Subscript[k, 1]) y]",
+        "f₂(x, y) = (g(u) - k₁)\u{2009}y",
+      ),
+      (
+        "TraditionalForm[Subscript[w, 1] == 2 Subscript[k, 2]]",
+        "w₁ = 2\u{2009}k₂",
+      ),
+    ] {
+      let code = format!(
+        "Manipulate[a, Text@Row[{{\"cap \", {label}}}], {{{{a, 0, {label}}}, 0, 1}}]"
+      );
+      let expr = woxi::interpret_to_expr(&code)
+        .expect("Manipulate should parse and hold");
+      let state =
+        ManipulateState::from_expr(&expr).expect("widget should build");
+      let dump = format!("{:?}", state.controls);
+      assert!(
+        dump.contains(&format!("label: {:?}", format!("cap {expected}"))),
+        "{label}: {dump}"
+      );
+      let c = state.controls.iter().find(|c| c.name() == "a").unwrap();
+      let dump = format!("{c:?}");
+      assert!(
+        dump.contains(&format!("label: {expected:?}")),
+        "{label}: {dump}"
+      );
+    }
+  }
+
   /// A caption that writes a sample mean as `Subscript[OverBar[X], 1]` must
   /// typeset the bar over the letter, not leak the raw `OverBar[X]` source.
   #[test]
@@ -12030,6 +12407,87 @@ mod tests {
   /// must run the actions with `MousePosition["Graphics"]` at the pointer,
   /// and redraw only the `Dynamic` content — the body's leading
   /// `pos = start` must not undo the move.
+  /// A rotation handle: `Locator[Dynamic[centers[[k]], setter]]` drawn over
+  /// a clickable shape at its center. Dragging the handle must run the
+  /// setter at the pointer (turning the shape) without moving the center
+  /// or pressing the shape under it, and releasing must end the drag.
+  #[test]
+  fn locator_handle_drag_runs_its_setter() {
+    let code = r#"Manipulate[
+      Graphics[{
+        Table[With[{k = k},
+          EventHandler[Rotate[Rectangle[centers[[k]] - {1, 0.2}, centers[[k]] + {1, 0.2}], turn[[k]]],
+            {"MouseClicked" :> (clicks = clicks + 1)}]], {k, 2}],
+        Table[With[{k = k},
+          Locator[Dynamic[centers[[k]], (turn[[k]] = ArcTan @@ (#1 - centers[[k]])) &]]], {k, 2}]},
+        PlotRange -> {{0, 10}, {0, 6}}, ImageSize -> 300],
+      {{centers, {{2, 3}, {7, 3}}}, ControlType -> None},
+      {{turn, {0, 0}}, ControlType -> None},
+      {{clicks, 0}, ControlType -> None}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    assert!(state.error.is_none(), "body failed: {:?}", state.error);
+    assert_eq!(state.handle_regions.len(), 2, "one handle per locator");
+    let var = |state: &ManipulateState, name: &str| {
+      state
+        .state
+        .iter()
+        .find(|(n, _)| n == name)
+        .map(|(_, v)| v.clone())
+        .unwrap_or_default()
+    };
+    let handle = state.handle_regions[1].clone();
+    assert_eq!(
+      handle
+        .pixel_at(7.0, 3.0)
+        .map(|(x, y)| (x.round(), y.round())),
+      {
+        let (x, y) = (
+          handle.x + handle.width / 2.0,
+          handle.y + handle.height / 2.0,
+        );
+        Some((x.round(), y.round()))
+      }
+    );
+    let svg_before = state.current_svg().unwrap().to_string();
+
+    // Press on the second handle and drag it straight up from its center.
+    state.mouse_moved(
+      handle.x + handle.width / 2.0,
+      handle.y + handle.height / 2.0,
+    );
+    assert!(state.handle_press(), "the press grabs the handle");
+    assert!(state.pointer_held());
+    let (px, py) = handle.pixel_at(7.0, 5.0).unwrap();
+    state.mouse_moved(px, py);
+    assert!(state.error.is_none(), "drag failed: {:?}", state.error);
+    let turn = var(&state, "turn");
+    assert!(turn.starts_with("{0, 1.57"), "turned a quarter: {turn}");
+    assert_ne!(state.current_svg().unwrap(), svg_before, "redrawn");
+    state.mouse_up();
+    assert!(!state.pointer_held(), "the release ends the drag");
+    // `centers` is driven by the locators, so it is a (promoted) control.
+    let centers = state
+      .controls
+      .iter()
+      .find(|c| c.name() == "centers")
+      .map(|c| c.current_code());
+    assert_eq!(centers.as_deref(), Some("{{2, 3}, {7, 3}}"), "not moved");
+    assert_eq!(var(&state, "clicks"), "0", "the shape is not pressed");
+
+    // Moving the pointer after the release turns nothing.
+    let (px, py) = handle.pixel_at(9.0, 3.0).unwrap();
+    state.mouse_moved(px, py);
+    assert_eq!(var(&state, "turn"), turn);
+
+    // Away from the handles a press reaches the shape again.
+    let away = handle.pixel_at(7.8, 3.0).unwrap();
+    state.mouse_moved(away.0, away.1);
+    assert!(!state.handle_press());
+  }
+
   #[test]
   fn event_handler_mouse_drag_moves_a_token() {
     let code = r#"Manipulate[
@@ -15791,6 +16249,54 @@ mod picture_slider_tests {
     assert!(state.slider_regions.is_empty());
   }
 
+  /// An exactly stepped `ControlType -> Animator` row whose
+  /// `AnimationRate` moves it by less than one step a tick still binds only
+  /// the values on its step grid, holding each one for `step / rate`
+  /// seconds. It used to bind the fractional positions in between
+  /// (`3/5`, `6/5`, …), so a body indexing a frame list with the variable
+  /// failed with `Part::pkspec1` and drew nothing.
+  #[test]
+  fn stepped_animator_with_rate_binds_grid_values() {
+    let mut state = build(
+      "Manipulate[Part[{a, b, c, d, e, f}, i + 1], \
+        {{i, 0}, 0, 5, 1, ControlType -> Animator, AnimationRate -> 4}]",
+    );
+    assert_eq!(state.error, None);
+    state.toggle_play();
+    // Four units a second: one frame every 250 ms of ticks.
+    let ticks = (1000 * 8 / 4) / ANIM_INTERVAL_MS as usize;
+    let mut seen = vec![state.controls[0].current_code()];
+    for _ in 0..ticks {
+      state.advance_animation();
+      assert_eq!(state.error, None);
+      let now = state.controls[0].current_code();
+      assert!(now.parse::<i64>().is_ok(), "bound off the grid: {now}");
+      if seen.last() != Some(&now) {
+        seen.push(now);
+      }
+    }
+    assert_eq!(seen, ["0", "1", "2", "3", "4", "5", "0", "1"]);
+  }
+
+  /// Run backward, the stepped animator also only lands on the grid.
+  #[test]
+  fn stepped_animator_with_rate_runs_backward_on_grid() {
+    let mut state = build(
+      "Manipulate[i, {{i, 2}, 0, 3, 1/2, ControlType -> Animator, \
+        AnimationRate -> 1, AnimationDirection -> Backward}]",
+    );
+    state.toggle_play();
+    let mut seen = vec![state.controls[0].current_code()];
+    for _ in 0..(3000 / ANIM_INTERVAL_MS as usize) {
+      state.advance_animation();
+      let now = state.controls[0].current_code();
+      if seen.last() != Some(&now) {
+        seen.push(now);
+      }
+    }
+    assert_eq!(seen, ["2", "3/2", "1", "1/2", "0", "3"]);
+  }
+
   /// An `Animator[Dynamic[v], …]` in one branch of the body gets a track
   /// and a play button; playing sweeps the variable at its
   /// `AnimationRate`, starts over past the end and stops once the branch
@@ -16210,5 +16716,141 @@ mod initialization_tests {
       "1",
       "the Initialization ran more than once"
     );
+  }
+}
+
+#[cfg(test)]
+mod dynamic_module_locator_tests {
+  use super::*;
+
+  /// As part of a scheduled QA routine, Woxi Studio was tested against a
+  /// randomly sampled Wolfram Demonstration notebook (polygon vertices
+  /// dragged on an integer lattice). Its body creates the dragged point
+  /// list as a `DynamicModule` local initialized from an enclosing `With`
+  /// (`With[{start = …}, DynamicModule[{pts = start}, LocatorPane[…]]]`),
+  /// which used to leave the points undraggable. This is a self-authored,
+  /// construct-equivalent example: the list becomes a Locator control that
+  /// snaps to the pane's `{1, 1}` grid, keeps exact integers, and is reset
+  /// from its initializer whenever a real control re-runs the body.
+  #[test]
+  fn dynamic_module_local_dragged_through_locator_pane_is_a_locator() {
+    let code = r#"Manipulate[
+      SeedRandom[k];
+      With[{start = Take[{{0, 0}, {4, 0}, {4, 3}, {0, 3}}, k]},
+        DynamicModule[{pts = start, other = 1},
+          Column[{
+            LocatorPane[Dynamic[pts],
+              Graphics[Line[Dynamic[pts]], PlotRange -> {{-1, 5}, {-1, 5}}],
+              {{-5, -5}, {5, 5}, {1, 1}}],
+            Dynamic[Total[pts] + other]}]]],
+      {{k, 4}, {3, 4}}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state = ManipulateState::from_expr(&expr).expect("build widget");
+    assert_eq!(state.error, None);
+    let pts = state
+      .controls
+      .iter()
+      .position(|c| c.name() == "pts")
+      .unwrap_or_else(|| panic!("no pts control: {:?}", state.controls));
+    assert!(matches!(
+      &state.controls[pts],
+      ControlState::Locator { step: Some((1.0, 1.0)), x_min, .. } if *x_min == -5.0
+    ));
+    assert_eq!(
+      state.controls[pts].current_code(),
+      "{{0, 0}, {4, 0}, {4, 3}, {0, 3}}"
+    );
+
+    let before = state.current_svg().map(str::to_owned);
+    assert!(before.is_some());
+    // A drag snaps to the grid and stays exact.
+    assert!(state.controls[pts].move_locator_point(0, 0, 1.4));
+    assert!(state.controls[pts].move_locator_point(0, 1, -2.6));
+    assert_eq!(
+      state.controls[pts].current_code(),
+      "{{1, -3}, {4, 0}, {4, 3}, {0, 3}}"
+    );
+    // Re-running the body for the drag keeps the dragged point: the
+    // module no longer re-creates its own local from the initializer.
+    if state.request_reeval(pts) {
+      state.run_scheduled_reeval();
+    }
+    assert_eq!(state.error, None);
+    assert_eq!(
+      state.controls[pts].current_code(),
+      "{{1, -3}, {4, 0}, {4, 3}, {0, 3}}"
+    );
+    assert_ne!(state.current_svg().map(str::to_owned), before);
+
+    // Another control re-runs the body and so re-creates the points.
+    let k = state.controls.iter().position(|c| c.name() == "k").unwrap();
+    assert!(state.select_discrete(k, "3"));
+    state.apply_tracking(k);
+    if state.request_reeval(k) {
+      state.run_scheduled_reeval();
+    }
+    assert_eq!(state.error, None);
+    assert_eq!(
+      state.controls[pts].current_code(),
+      "{{0, 0}, {4, 0}, {4, 3}}"
+    );
+  }
+}
+
+#[cfg(test)]
+mod locator_pane_part_tests {
+  use super::*;
+
+  /// A `LocatorPane[Dynamic[pts[[Range[k]]]], …]` drags only the first `k`
+  /// points of a hidden list, `k` set by a slider: the Locator offers those
+  /// points alone, follows the slider, and a drag still writes into the
+  /// whole list (the points past `k` keep their places).
+  #[test]
+  fn locator_pane_over_a_part_offers_only_those_points() {
+    let code = r#"Manipulate[
+      LocatorPane[Dynamic[pts[[Range[k]]]],
+        Dynamic[Graphics[{Disk[#, .5] & /@ Take[pts, k]},
+          PlotRange -> {{0, 9}, {0, 9}}]],
+        Appearance -> ""],
+      {{k, 3, "count"}, 2, 8, 1},
+      {{pts, Table[{i, i/2.}, {i, 8}]}, {0, 0}, {9, 9}, None}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse");
+    let mut state = ManipulateState::from_expr(&expr).expect("build");
+    assert_eq!(state.error, None);
+    let loc = state
+      .controls
+      .iter()
+      .position(|c| matches!(c, ControlState::Locator { .. }))
+      .expect("the hidden list must become a Locator");
+    assert_eq!(state.locator_shown[loc], Some(vec![0, 1, 2]));
+
+    let k = state.controls.iter().position(|c| c.name() == "k").unwrap();
+    state.slide_continuous(k, 5.0);
+    state.reevaluate();
+    assert_eq!(state.error, None);
+    assert_eq!(state.locator_shown[loc], Some(vec![0, 1, 2, 3, 4]));
+
+    assert!(state.controls[loc].move_locator_point(1, 0, 6.5));
+    state.reevaluate();
+    assert_eq!(state.error, None);
+    assert_eq!(
+      state.controls[loc].current_code(),
+      "{{1, 0.5}, {6.5, 1.}, {3, 1.5}, {4, 2.}, {5, 2.5}, {6, 3.}, \
+       {7, 3.5}, {8, 4.}}"
+    );
+  }
+
+  /// A single-point part (`pts[[2]]`) or a whole-list pane offers every
+  /// point of the list, as before.
+  #[test]
+  fn locator_pane_over_the_whole_list_offers_every_point() {
+    let code = r#"Manipulate[
+      LocatorPane[Dynamic[pts], Graphics[Point[pts], PlotRange -> 5]],
+      {{pts, {{1, 1}, {2, 2}, {3, 3}}}, None}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse");
+    let state = ManipulateState::from_expr(&expr).expect("build");
+    assert!(state.locator_shown.iter().all(Option::is_none));
   }
 }

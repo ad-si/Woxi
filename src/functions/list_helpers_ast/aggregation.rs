@@ -1165,10 +1165,10 @@ pub fn min_max_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// the unevaluated call (Gather/GatherBy/Tally require a List subject).
 fn list_expected_message(fname: &str, args: Vec<Expr>) -> Expr {
   let call = call(fname, args);
-  crate::emit_message(&format!(
-    "{}::list: List expected at position 1 in {}.",
-    fname,
-    crate::syntax::format_expr(&call, crate::syntax::ExprForm::Output)
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    &format!("{fname}::list: List expected at position 1 in "),
+    &call,
+    ".",
   ));
   call
 }
@@ -1890,17 +1890,38 @@ pub(crate) fn wl_bin_spec(
     let iqr = interquartile_range(&sorted);
     let dx = if iqr > 0.0 {
       wl_nice_bin_width(2.0 * iqr / n.cbrt(), &sorted)
-    } else if data_max > data_min {
-      // Fallback: use range / Sturges' rule
-      let sturges_bins = (n.log2() + 1.0).ceil().max(1.0);
-      wl_nice_bin_width((data_max - data_min) / sturges_bins, &sorted)
     } else {
-      // All values identical
-      let v = data_min.abs();
-      if v == 0.0 { 1.0 } else { nice_number(v) }
+      fallback_bin_width(&sorted)
     };
     (data_min, data_max, dx)
   };
+  place_bins(values, data_min, data_max, dx)
+}
+
+/// The bin width used when a rule's estimate degenerates (zero spread):
+/// Sturges' rule over the range, or a nice width around the common value
+/// of all-identical data. `sorted` must be non-empty and sorted.
+fn fallback_bin_width(sorted: &[f64]) -> f64 {
+  let data_min = sorted[0];
+  let data_max = sorted[sorted.len() - 1];
+  if data_max > data_min {
+    let sturges_bins = ((sorted.len() as f64).log2() + 1.0).ceil().max(1.0);
+    wl_nice_bin_width((data_max - data_min) / sturges_bins, sorted)
+  } else {
+    let v = data_min.abs();
+    if v == 0.0 { 1.0 } else { nice_number(v) }
+  }
+}
+
+/// Place bins of width `dx` over `[data_min, data_max]`: centered on the
+/// values when the data is commensurate with `dx`, else aligned to the
+/// multiples of `dx`. Returns `(min_edge, max_edge, dx, centered)`.
+fn place_bins(
+  values: &[f64],
+  data_min: f64,
+  data_max: f64,
+  dx: f64,
+) -> (f64, f64, f64, bool) {
   if data_max > data_min && all_multiples_of(values, dx) {
     // Center bins on the values: edges at value ± dx/2.
     (data_min - dx / 2.0, data_max + dx / 2.0, dx, true)
@@ -1913,6 +1934,168 @@ pub(crate) fn wl_bin_spec(
     }
     (lo, hi, dx, false)
   }
+}
+
+/// True for the names of the bin-width rules a Histogram `bspec` string can
+/// select.
+pub(crate) fn is_binning_method(name: &str) -> bool {
+  matches!(
+    name,
+    "FreedmanDiaconis" | "Knuth" | "Scott" | "Sturges" | "Wand"
+  )
+}
+
+/// The sample standard deviation (n - 1 denominator) of `values`.
+fn sample_std_dev(values: &[f64]) -> f64 {
+  let n = values.len();
+  if n < 2 {
+    return 0.0;
+  }
+  let mean = values.iter().sum::<f64>() / n as f64;
+  let ss: f64 = values.iter().map(|v| (v - mean) * (v - mean)).sum();
+  (ss / (n - 1) as f64).sqrt()
+}
+
+/// Wand's kernel estimate of the density functional `psi_r` (r = 2 or 4)
+/// with a Gaussian kernel of bandwidth `g`:
+/// `psi_r = 1/(n^2 g^(r+1)) Sum_i Sum_j phi^(r)((x_i - x_j)/g)`.
+/// Large samples are binned onto a fine linear grid first, which keeps the
+/// double sum cheap without changing the estimate noticeably.
+fn wand_psi(sorted: &[f64], r: u32, g: f64) -> f64 {
+  let phi = |z: f64| (-z * z / 2.0).exp() / (2.0 * std::f64::consts::PI).sqrt();
+  let deriv = |z: f64| match r {
+    2 => (z * z - 1.0) * phi(z),
+    _ => (z.powi(4) - 6.0 * z * z + 3.0) * phi(z),
+  };
+  let n = sorted.len() as f64;
+  const GRID: usize = 401;
+  let (points, weights): (Vec<f64>, Vec<f64>) = if sorted.len() <= GRID {
+    (sorted.to_vec(), vec![1.0; sorted.len()])
+  } else {
+    // Linear binning onto an equally spaced grid over the data range.
+    let lo = sorted[0];
+    let hi = sorted[sorted.len() - 1];
+    let delta = (hi - lo) / (GRID - 1) as f64;
+    let mut w = vec![0.0; GRID];
+    for &x in sorted {
+      let pos = (x - lo) / delta;
+      let i = (pos.floor() as usize).min(GRID - 2);
+      let frac = pos - i as f64;
+      w[i] += 1.0 - frac;
+      w[i + 1] += frac;
+    }
+    ((0..GRID).map(|i| lo + i as f64 * delta).collect(), w)
+  };
+  let mut sum = 0.0;
+  for (i, (&xi, &wi)) in points.iter().zip(&weights).enumerate() {
+    if wi == 0.0 {
+      continue;
+    }
+    // Diagonal term once, symmetric off-diagonal pairs twice.
+    sum += wi * wi * deriv(0.0);
+    for (&xj, &wj) in points[i + 1..].iter().zip(&weights[i + 1..]) {
+      sum += 2.0 * wi * wj * deriv((xi - xj) / g);
+    }
+  }
+  sum / (n * n * g.powi(r as i32 + 1))
+}
+
+/// Knuth's Bayesian rule: the number of equal-width bins over the data
+/// range that maximizes the log posterior
+/// `n Log[M] + LogGamma[M/2] - M LogGamma[1/2] - LogGamma[n + M/2]
+///  + Sum_k LogGamma[n_k + 1/2]`.
+fn knuth_bin_count(sorted: &[f64]) -> usize {
+  use crate::functions::math_ast::numeric_utils::ln_gamma;
+  let n = sorted.len();
+  let lo = sorted[0];
+  let hi = sorted[n - 1];
+  let max_bins = n.clamp(1, 1000);
+  let mut best = (1usize, f64::NEG_INFINITY);
+  for m in 1..=max_bins {
+    let mf = m as f64;
+    let mut counts = vec![0usize; m];
+    for &x in sorted {
+      let k = (((x - lo) / (hi - lo)) * mf).floor() as usize;
+      counts[k.min(m - 1)] += 1;
+    }
+    let posterior = n as f64 * mf.ln() + ln_gamma(mf / 2.0)
+      - mf * ln_gamma(0.5)
+      - ln_gamma(n as f64 + mf / 2.0)
+      + counts
+        .iter()
+        .map(|&c| ln_gamma(c as f64 + 0.5))
+        .sum::<f64>();
+    if posterior > best.1 {
+      best = (m, posterior);
+    }
+  }
+  best.0
+}
+
+/// The raw (not yet rounded) bin width a named binning rule estimates for
+/// `sorted` (non-empty, sorted). `None` for an unknown rule name.
+fn binning_method_width(sorted: &[f64], method: &str) -> Option<f64> {
+  let n = sorted.len() as f64;
+  let range = sorted[sorted.len() - 1] - sorted[0];
+  Some(match method {
+    "FreedmanDiaconis" => 2.0 * interquartile_range(sorted) / n.cbrt(),
+    "Scott" => 3.49 * sample_std_dev(sorted) / n.cbrt(),
+    "Sturges" => range / (n.log2().ceil() + 1.0),
+    "Knuth" => {
+      if range > 0.0 {
+        range / knuth_bin_count(sorted) as f64
+      } else {
+        0.0
+      }
+    }
+    "Wand" => {
+      // Wand's two-stage direct plug-in rule: estimate psi_4 with a
+      // normal-reference bandwidth, use it for the bandwidth of psi_2, and
+      // take h = (6 / (-psi_2 n))^(1/3).
+      let sd = sample_std_dev(sorted);
+      let iqr_scale = interquartile_range(sorted) / 1.349;
+      let scale = if iqr_scale > 0.0 {
+        sd.min(iqr_scale)
+      } else {
+        sd
+      };
+      if scale <= 0.0 {
+        return Some(0.0);
+      }
+      let g4 = (2.0 / (5.0 * n)).powf(1.0 / 7.0) * 2f64.sqrt() * scale;
+      let psi4 = wand_psi(sorted, 4, g4);
+      if psi4 <= 0.0 {
+        return Some(0.0);
+      }
+      let g2 = ((2.0 / std::f64::consts::PI).sqrt() / (psi4 * n)).powf(0.2);
+      let psi2 = wand_psi(sorted, 2, g2);
+      if psi2 >= 0.0 {
+        return Some(0.0);
+      }
+      (6.0 / (-psi2 * n)).cbrt()
+    }
+    _ => return None,
+  })
+}
+
+/// Bin placement for a named binning rule (`"Sturges"`, `"Scott"`,
+/// `"FreedmanDiaconis"`, `"Wand"`, `"Knuth"`): the rule's width estimate
+/// rounded to a nice width exactly as automatic binning rounds its own,
+/// then placed like `wl_bin_spec`. `None` for an unknown rule name.
+/// `values` must be non-empty.
+pub(crate) fn wl_named_bin_spec(
+  values: &[f64],
+  method: &str,
+) -> Option<(f64, f64, f64, bool)> {
+  let mut sorted = values.to_vec();
+  sorted.sort_by(f64::total_cmp);
+  let est = binning_method_width(&sorted, method)?;
+  let dx = if est > 0.0 && est.is_finite() {
+    wl_nice_bin_width(est, &sorted)
+  } else {
+    fallback_bin_width(&sorted)
+  };
+  Some(place_bins(values, sorted[0], sorted[sorted.len() - 1], dx))
 }
 
 /// Bin edges for the `HistogramList[data, n]` bin-count spec, both as exact
@@ -2278,6 +2461,11 @@ pub fn histogram_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           return Ok(unevaluated("HistogramList", args));
         }
       }
+      // HistogramList[data, "Scott"] etc. — a named bin-width rule
+      Expr::String(method) => match wl_named_bin_spec(&values, method) {
+        Some(spec) => spec,
+        None => return Ok(unevaluated("HistogramList", args)),
+      },
       // HistogramList[data, {dx}]
       Expr::List(spec) if spec.len() == 1 => {
         let dx = match numeric_expr_to_f64(&spec[0]) {

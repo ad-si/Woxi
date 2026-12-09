@@ -1401,11 +1401,11 @@ fn speed_of_light_times_unit_keeps_constant() {
 fn unit_convert_exact_si_constants() {
   assert_eq!(
     interpret("UnitConvert[Quantity[1, \"AvogadroConstant\"]]").unwrap(),
-    "Quantity[602214076000000000000000, Moles^-1]"
+    "Quantity[602214076000000000000000, Moles^(-1)]"
   );
   assert_eq!(
     interpret("UnitConvert[Quantity[1., \"AvogadroConstant\"]]").unwrap(),
-    "Quantity[6.02214076*^23, Moles^-1]"
+    "Quantity[6.02214076*^23, Moles^(-1)]"
   );
   assert_eq!(
     interpret("UnitConvert[Quantity[1, \"BoltzmannConstant\"]]").unwrap(),

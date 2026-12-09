@@ -439,6 +439,12 @@ pub fn ascii_character_escapes(s: &str) -> std::borrow::Cow<'_, str> {
   std::borrow::Cow::Owned(out)
 }
 
+/// Whether `s` holds a code point of the Unicode private use area, where
+/// Wolfram keeps many of its named characters.
+pub fn has_private_use_char(s: &str) -> bool {
+  s.chars().any(|c| ('\u{E000}'..='\u{F8FF}').contains(&c))
+}
+
 /// Wolfram keeps a large part of its character set in the Unicode private use
 /// area — `\[Rule]` is U+F522, `\[WarningSign]` is U+F725 — and only its own
 /// fonts draw those code points, so a label written with one comes out as a
@@ -450,7 +456,7 @@ pub fn ascii_character_escapes(s: &str) -> std::borrow::Cow<'_, str> {
 /// operators, the script-base placeholders, the `Grid` span fillers)
 /// substitute to the empty string, so they leave no artifact behind.
 pub fn substitute_private_use_glyphs(s: &str) -> std::borrow::Cow<'_, str> {
-  if !s.chars().any(|c| ('\u{E000}'..='\u{F8FF}').contains(&c)) {
+  if !has_private_use_char(s) {
     return std::borrow::Cow::Borrowed(s);
   }
   let mut out = String::with_capacity(s.len());
@@ -1805,6 +1811,15 @@ pub(crate) fn mentions_symbol(expr: &Expr, name: &str) -> bool {
   match expr {
     Expr::Identifier(n) => n == name,
     Expr::FunctionCall { name: head, .. } if head == name => true,
+    // A shared or tree-backed list with a memo of the symbols it mentions
+    // answers from it, without walking the elements.
+    Expr::List(items) | Expr::FunctionCall { args: items, .. }
+      if items.memoizes()
+        && crate::evaluator::list_mentions(items)
+          .is_some_and(|names| names.iter().all(|(n, _)| n != name)) =>
+    {
+      false
+    }
     _ => expr_children(expr)
       .into_iter()
       .any(|child| mentions_symbol(child, name)),
@@ -3702,7 +3717,36 @@ fn pair_to_expr_inner(pair: Pair<Rule>) -> Expr {
         .trim_start()
         .strip_prefix(':')
         .is_some_and(|body| body.trim_start().starts_with('('));
-      let mut body = pair_to_expr(inner.next().unwrap());
+      let body_pair = inner.next().unwrap();
+      // `x : a_:1` reads its default off the whole named pattern like
+      // `x : a : 1` does: `Optional[Pattern[x, a_], 1]` (the grammar takes
+      // `a_:1` as one term). A written `Optional[a_, 1]` stays the body.
+      let body_is_colon_optional =
+        !body_pair.as_str().trim_start().starts_with("Optional");
+      let mut body = pair_to_expr(body_pair);
+      if body_is_colon_optional
+        && !body_is_bracketed
+        && let Expr::PatternOptional {
+          name: inner_name,
+          head,
+          default: Some(default),
+        } = &body
+        && !inner_name.is_empty()
+      {
+        let blank = call(
+          "Blank",
+          head.iter().map(|h| Expr::Identifier(h.clone())).collect(),
+        );
+        let pattern =
+          call("Pattern", vec![Expr::Identifier(inner_name.clone()), blank]);
+        return call(
+          "Optional",
+          vec![
+            call("Pattern", vec![Expr::Identifier(name), pattern]),
+            *default.clone(),
+          ],
+        );
+      }
       let mut rest = inner.peekable();
       if rest
         .peek()
@@ -9206,16 +9250,15 @@ pub fn extract_neg_power_info(expr: &Expr) -> Option<(&Expr, i128)> {
 /// compound exponents like `Watts^(1+a)` and `Watts^(1/3)`. A Rational is
 /// displayed as the infix expression `n/d` in InputForm, so it needs parens.
 fn is_quantity_exp_atom(expr: &Expr) -> bool {
-  matches!(
-    expr,
-    Expr::Integer(_)
-      | Expr::BigInteger(_)
-      | Expr::Real(_)
-      | Expr::BigFloat(_, _)
-      | Expr::Identifier(_)
-      | Expr::Constant(_)
-      | Expr::String(_)
-  )
+  // A negative number is bracketed like any other: `Seconds^(-1)`.
+  match expr {
+    Expr::Integer(n) => *n >= 0,
+    Expr::BigInteger(n) => n.sign() != num_bigint::Sign::Minus,
+    Expr::Real(x) => *x >= 0.0,
+    Expr::BigFloat(digits, _) => !digits.starts_with('-'),
+    Expr::Identifier(_) | Expr::Constant(_) | Expr::String(_) => true,
+    _ => false,
+  }
 }
 
 /// Format a Quantity unit expression without quoting.
@@ -11450,6 +11493,13 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
       // name into the underscore form Wolfram prefers: `Pattern[x,
       // Blank[]]` → `x_`, `Pattern[x, Blank[Integer]]` → `x_Integer`,
       // and so on for `__`/`___`.
+      // A name that isn't a symbol has no `name:body` form.
+      if name == "Pattern"
+        && args.len() == 2
+        && !matches!(&args[0], Expr::Identifier(_))
+      {
+        return format!("Pattern[{}, {}]", fmt(&args[0]), fmt(&args[1]));
+      }
       if name == "Pattern" && args.len() == 2 {
         if let Expr::Identifier(nm) = &args[0]
           && let Expr::FunctionCall {
@@ -11507,6 +11557,9 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
                 | "ReplaceRepeated"
             )
         );
+        // A named pattern as the body is parenthesized: `x:(a_)`,
+        // `x:(a:b)`.
+        let needs_parens = needs_parens || is_named_pattern(&args[1]);
         let body_str = fmt(&args[1]);
         if needs_parens {
           return format!("{}:({})", fmt(&args[0]), body_str);
@@ -12012,6 +12065,14 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
         }
         let inner = fmt(&args[0]);
         return format!("Optional[{inner}]");
+      }
+      // Only a blank or a named pattern takes the `p:v` form;
+      // `Optional[a, 1]` and `Optional[f[a_], 1]` print in full.
+      if name == "Optional"
+        && args.len() == 2
+        && !is_colon_pattern_operand(&args[0])
+      {
+        return format!("Optional[{}, {}]", fmt(&args[0]), fmt(&args[1]));
       }
       if name == "Optional" && args.len() == 2 {
         // Parenthesize the default when it's itself an Optional —
@@ -16603,6 +16664,17 @@ fn expr_to_input_form_impl(expr: &Expr) -> String {
     // Blank/BlankSequence/BlankNullSequence, fold into Wolfram's
     // underscore form: `Pattern[x, Blank[]]` → `x_`, etc.
     Expr::FunctionCall { name, args }
+      if name == "Pattern"
+        && args.len() == 2
+        && !matches!(&args[0], Expr::Identifier(_)) =>
+    {
+      format!(
+        "Pattern[{}, {}]",
+        expr_to_input_form(&args[0]),
+        expr_to_input_form(&args[1])
+      )
+    }
+    Expr::FunctionCall { name, args }
       if name == "Pattern" && args.len() == 2 =>
     {
       if let Expr::Identifier(nm) = &args[0]
@@ -16661,6 +16733,7 @@ fn expr_to_input_form_impl(expr: &Expr) -> String {
               | "ReplaceRepeated"
           )
       );
+      let needs_parens = needs_parens || is_named_pattern(&args[1]);
       let body = expr_to_input_form(&args[1]);
       if needs_parens {
         format!("{}:({})", expr_to_input_form(&args[0]), body)
@@ -20335,12 +20408,11 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
     // numerator) keeps its text grid instead of the literal head.
     Expr::FunctionCall { name, args }
       if name == "MatrixForm"
-        && args.len() == 1
-        && crate::functions::string_ast::matrix_form_to_string(&args[0])
+        && crate::functions::string_ast::matrix_form_to_string(args)
           .is_some() =>
     {
       let text =
-        crate::functions::string_ast::matrix_form_to_string(&args[0]).unwrap();
+        crate::functions::string_ast::matrix_form_to_string(args).unwrap();
       let lines: Vec<String> =
         text.lines().map(std::string::ToString::to_string).collect();
       let baseline = lines.len().saturating_sub(1) / 2;
@@ -21195,6 +21267,32 @@ fn operator_call_node(expr: &Expr) -> Option<Expr> {
     ("RuleDelayed", 2) => {
       Some(rule_delayed_expr(args[0].clone(), args[1].clone()))
     }
+    ("ReplaceAll", 2) => Some(Expr::ReplaceAll {
+      expr: Box::new(args[0].clone()),
+      rules: Box::new(args[1].clone()),
+    }),
+    ("ReplaceRepeated", 2) => Some(Expr::ReplaceRepeated {
+      expr: Box::new(args[0].clone()),
+      rules: Box::new(args[1].clone()),
+    }),
+    // `Equal[a, b, c]` is the chain `a == b == c`.
+    (_, n) if n >= 2 => {
+      let op = match name.as_str() {
+        "Equal" => ComparisonOp::Equal,
+        "Unequal" => ComparisonOp::NotEqual,
+        "Less" => ComparisonOp::Less,
+        "LessEqual" => ComparisonOp::LessEqual,
+        "Greater" => ComparisonOp::Greater,
+        "GreaterEqual" => ComparisonOp::GreaterEqual,
+        "SameQ" => ComparisonOp::SameQ,
+        "UnsameQ" => ComparisonOp::UnsameQ,
+        _ => return None,
+      };
+      Some(Expr::Comparison {
+        operands: args.to_vec(),
+        operators: vec![op; n - 1],
+      })
+    }
     _ => None,
   }
 }
@@ -21594,7 +21692,16 @@ pub fn format_message_pieces(pieces: &[MessagePiece]) -> String {
     .map(|p| match p {
       MessagePiece::Text(t) => TextBox::atom(t),
       MessagePiece::Expr(e) => {
-        with_display_names(e, |e| with_complex_display(e, expr_to_textbox))
+        // An arbitrary-precision number shows its digits, as in OutputForm
+        // (`5.000000000000000`, not `` 5.`16. ``).
+        let shown =
+          crate::functions::string_ast::map_expr_tree(e, &|e| match e {
+            Expr::BigFloat(digits, prec) => {
+              Some(Expr::Raw(crate::bigfloat_display(digits, *prec)))
+            }
+            _ => None,
+          });
+        with_display_names(&shown, |e| with_complex_display(e, expr_to_textbox))
       }
     })
     .collect();
@@ -22492,4 +22599,42 @@ pub(crate) fn is_structured_bspline(name: &str, args: &[Expr]) -> bool {
   name == "BSplineFunction"
     && args.len() == 9
     && matches!(&args[8], Expr::String(s) if s == "Unevaluated")
+}
+
+/// `Pattern[sym, p]` with a symbol name, in either representation (`a_`,
+/// `a:b`), or an `Optional` written with a colon (`a_:1`, `a:b:c`): as the
+/// body of another named pattern it is parenthesized.
+fn is_named_pattern(e: &Expr) -> bool {
+  match e {
+    Expr::Pattern { name, .. } => !name.is_empty(),
+    Expr::PatternOptional { .. } => true,
+    Expr::FunctionCall { name, args }
+      if name == "Optional"
+        && args.len() == 2
+        && is_colon_pattern_operand(&args[0]) =>
+    {
+      true
+    }
+    Expr::FunctionCall { name, args } => {
+      name == "Pattern"
+        && args.len() == 2
+        && matches!(&args[0], Expr::Identifier(_))
+    }
+    _ => false,
+  }
+}
+
+/// A blank (`_`, `__h`, …) or a named pattern: the operands `Optional`
+/// writes as `p:v`.
+fn is_colon_pattern_operand(e: &Expr) -> bool {
+  match e {
+    Expr::Pattern { .. } => true,
+    Expr::FunctionCall { name, .. } => {
+      matches!(
+        name.as_str(),
+        "Blank" | "BlankSequence" | "BlankNullSequence"
+      ) || is_named_pattern(e)
+    }
+    _ => false,
+  }
 }
