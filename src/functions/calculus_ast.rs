@@ -1250,12 +1250,67 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .unwrap_or(evaluated);
       let primitive = factor_logarithmic_antiderivative(&evaluated, &var_name)
         .unwrap_or(evaluated);
+      let primitive = orient_arctan_arguments(primitive);
       if antiderivative_is_contradicted(&args[0], &primitive, &var_name) {
         return Ok(unevaluated("Integrate", args));
       }
       Ok(primitive)
     }
     None => Ok(unevaluated("Integrate", args)),
+  }
+}
+
+/// Wolfram writes an antiderivative's arctangent of a sum led by a
+/// negative term through the odd symmetry, as `-ArcTan[2 - x]` rather than
+/// `ArcTan[-2 + x]` (also `-ArcTan[a - x]` and `-ArcTan[2 - E^x]`); a
+/// scaled argument such as `ArcTan[(-2 + x)/3]` is left alone.
+fn orient_arctan_arguments(primitive: Expr) -> Expr {
+  let negative_lead = |term: &Expr| match term {
+    Expr::Integer(n) => *n < 0,
+    Expr::Real(r) => *r < 0.0,
+    Expr::FunctionCall { name, args } if name == "Rational" => {
+      matches!(args.first(), Some(Expr::Integer(n)) if *n < 0)
+    }
+    Expr::FunctionCall { name, args } if name == "Times" => {
+      matches!(
+        args.first(),
+        Some(Expr::Integer(n)) if *n < 0
+      ) || matches!(
+        args.first(),
+        Some(Expr::FunctionCall { name, args: r })
+          if name == "Rational"
+            && matches!(r.first(), Some(Expr::Integer(n)) if *n < 0)
+      )
+    }
+    _ => false,
+  };
+  let mut changed = false;
+  let rewritten = rewrite_subexprs(&primitive, &mut |sub| {
+    if let Expr::FunctionCall { name, args } = sub
+      && name == "ArcTan"
+      && args.len() == 1
+      && let Expr::FunctionCall {
+        name: plus,
+        args: terms,
+      } = &args[0]
+      && plus == "Plus"
+      && terms.first().is_some_and(negative_lead)
+    {
+      let flipped = crate::evaluator::evaluate_expr_to_expr(&call1(
+        "Expand",
+        times2(Expr::Integer(-1), args[0].clone()),
+      ))
+      .ok()?;
+      changed = true;
+      return Some(Some(times2(Expr::Integer(-1), call1("ArcTan", flipped))));
+    }
+    Some(None)
+  });
+  match rewritten {
+    Some(e) if changed => {
+      crate::evaluator::evaluate_expr_to_expr(&e).unwrap_or(primitive)
+    }
+    _ => primitive,
   }
 }
 
