@@ -3801,7 +3801,7 @@ fn extract_string_content(s: &str) -> String {
 /// ExpressionUUID->\"…\"]\)"` — otherwise ends its string at the first inner
 /// quote and leaves the rest of the option as stray tokens.
 fn string_literal_source(inner: &str) -> String {
-  let value = unescape_string(inner);
+  let value = unescape_string_literal(inner);
   match value.strip_prefix('"').and_then(|v| v.strip_suffix('"')) {
     Some(body) if body.contains('"') => {
       format!("\"{}\"", escape_unescaped_quotes(body))
@@ -3948,7 +3948,29 @@ fn escape_unescaped_quotes(body: &str) -> String {
 
 /// Unescape Wolfram-style string escapes.
 fn unescape_string(s: &str) -> String {
-  unescape_string_inner(s, false)
+  unescape_string_inner(s, Unescape::Prose)
+}
+
+/// Unescape the body of a string literal written in a code cell. It reads
+/// like prose, except that a named character Wolfram keeps in the private
+/// use area stays its `\[Name]` escape: the string must hold the code point
+/// the kernel gets, not a look-alike glyph. `PlotMarkers ->
+/// "\[FilledSmallCircle]"` draws a smaller dot than `"●"`
+/// (`\[FilledCircle]`), and `ToCharacterCode` must report Wolfram's code
+/// point. Drawing still substitutes a glyph a normal font has.
+fn unescape_string_literal(s: &str) -> String {
+  unescape_string_inner(s, Unescape::Literal)
+}
+
+/// How `unescape_string_inner` reads named characters.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Unescape {
+  /// Text to be drawn: private-use code points become normal glyphs.
+  Prose,
+  /// A string literal in code: private-use named characters stay escapes.
+  Literal,
+  /// Code: operators prefer their ASCII forms (`\[Rule]` → `->`).
+  Code,
 }
 
 /// Unescape a string from a code cell (BoxData/RowBox), preferring
@@ -3970,12 +3992,13 @@ fn unescape_code_outside_strings(s: &str) -> String {
       while let Some(d) = chars.next() {
         if d == '\\' {
           match chars.next() {
-            // A named character inside the literal draws as the glyph the
-            // cell's own source shows for it (`"air \[ShortRightArrow]
-            // disk"` reads `"air → disk"` there). Left as the escape, it
-            // would parse to Wolfram's private-use code point and never
-            // equal the source's string, so a control restored from the
-            // dump would match none of the body's `=== "air → disk"` tests.
+            // A named character inside the literal reads the way the
+            // cell's own source spells it (`string_literal_source`): a
+            // private-use one stays its escape, any other becomes its
+            // character (`"air \[RightArrow] disk"` reads `"air → disk"`).
+            // Spelled any other way it would never equal the source's
+            // string, so a control restored from the dump would match none
+            // of the body's `=== "air → disk"` tests.
             Some('[') => {
               let mut name = String::new();
               for ch in chars.by_ref() {
@@ -3985,9 +4008,10 @@ fn unescape_code_outside_strings(s: &str) -> String {
                 name.push(ch);
               }
               match crate::syntax::named_char_to_unicode(&name) {
-                Some(uni) => out
-                  .push_str(&crate::syntax::substitute_private_use_glyphs(uni)),
-                None => out.push_str(&format!("\\[{name}]")),
+                Some(uni) if !crate::syntax::has_private_use_char(uni) => {
+                  out.push_str(uni);
+                }
+                _ => out.push_str(&format!("\\[{name}]")),
               }
             }
             Some(e) => {
@@ -4012,10 +4036,11 @@ fn unescape_code_outside_strings(s: &str) -> String {
 }
 
 fn unescape_code_string(s: &str) -> String {
-  unescape_string_inner(s, true)
+  unescape_string_inner(s, Unescape::Code)
 }
 
-fn unescape_string_inner(s: &str, code: bool) -> String {
+fn unescape_string_inner(s: &str, mode: Unescape) -> String {
+  let code = mode == Unescape::Code;
   let mut result = String::with_capacity(s.len());
   let mut chars = s.chars();
   while let Some(c) = chars.next() {
@@ -4118,7 +4143,7 @@ fn unescape_string_inner(s: &str, code: bool) -> String {
           // multiplication sign is what a text cell means (`40 × 40`), which
           // is a narrower reading than the vector-product ⨯ every other
           // private-use glyph substitution settles on.
-          if !code && name == "Cross" {
+          if mode == Unescape::Prose && name == "Cross" {
             result.push('\u{00D7}');
             continue;
           }
@@ -4130,6 +4155,12 @@ fn unescape_string_inner(s: &str, code: bool) -> String {
             continue;
           }
           match crate::syntax::named_char_to_unicode(&name) {
+            Some(uni)
+              if mode == Unescape::Literal
+                && crate::syntax::has_private_use_char(uni) =>
+            {
+              result.push_str(&format!("\\[{name}]"));
+            }
             // Prose is text to be *drawn*, so the private-use code points
             // Wolfram stores give way to the glyphs a normal font has.
             Some(uni) if !code => result
@@ -7386,6 +7417,28 @@ Cell["Chapter 2", "Chapter"]
   }
 
   #[test]
+  fn test_string_literal_keeps_private_use_named_characters() {
+    // A string literal in an Input cell holds the code point Wolfram gives a
+    // named character. A private-use one (`\[FilledSmallCircle]`, U+F750)
+    // must not become a look-alike glyph (`●`, `\[FilledCircle]`), which is
+    // a different, larger plot marker.
+    let nb = parse_notebook(
+      r#"Notebook[{Cell[BoxData[RowBox[{"m", "=", RowBox[{"{", RowBox[{"\"\<\[FilledSmallCircle]\>\"", ",", "\"\<a \[Rule] \[Alpha]\>\""}], "}"}]}]], "Input"]}]"#,
+    )
+    .unwrap();
+    let CellEntry::Single(cell) = &nb.cells[0] else {
+      panic!("expected a single cell");
+    };
+    assert_eq!(cell.content, r#"m={"\[FilledSmallCircle]","a \[Rule] α"}"#);
+    // A dumped value reads back with the same spelling, so it still equals
+    // the literal from the cell's source.
+    assert_eq!(
+      unescape_code_outside_strings(r#"{"\[FilledSmallCircle]", "\[Alpha]"}"#),
+      r#"{"\[FilledSmallCircle]", "α"}"#
+    );
+  }
+
+  #[test]
   fn test_string_literal_source_preserves_already_escaped_quotes() {
     // A tooltip string containing an embedded quoted phrase (e.g. "Pareto
     // superior") round-trips through the front end as `\<...\\\"...\\\"...\>`:
@@ -9999,17 +10052,21 @@ yf4GL4DwC5VA4w
   fn test_extract_saved_manipulate_variables_decodes_named_characters_in_strings()
    {
     // A saved string choice written with a named character
-    // (`\[ShortRightArrow]`) must read back as the glyph the cell's own
-    // source shows for it, or the restored control equals none of the
-    // body's string comparisons and the widget renders nothing.
+    // (`\[RightArrow]`) must read back the way the cell's own source spells
+    // it, or the restored control equals none of the body's string
+    // comparisons and the widget renders nothing: as its character, or as
+    // its escape for a private-use one (`\[ShortRightArrow]`).
     // Other escapes inside the literal stay untouched.
     let dump = "DynamicModuleBox[{$CellContext`mode$$ = \
-      \"a \\[ShortRightArrow] b\", $CellContext`t$$ = \
+      \"a \\[RightArrow] \\[ShortRightArrow] b\", $CellContext`t$$ = \
       \"q\\\"\\[NoSuchName]\"}, DynamicBox[…]]";
     assert_eq!(
       extract_saved_manipulate_variables(dump),
       vec![
-        ("mode".to_string(), "\"a → b\"".to_string()),
+        (
+          "mode".to_string(),
+          "\"a → \\[ShortRightArrow] b\"".to_string()
+        ),
         ("t".to_string(), "\"q\\\"\\[NoSuchName]\"".to_string()),
       ]
     );
