@@ -6271,6 +6271,38 @@ mod graphics {
       );
     }
 
+    /// A label holding a `Piecewise` — alone, in a `Row` under
+    /// `TraditionalForm`, or as a line of a plot's `Column` title — sets
+    /// its cases as a grid behind a stretched brace, in the text face,
+    /// instead of tab-separated lines of text.
+    #[test]
+    fn plot_label_piecewise_is_braced() {
+      let pw = "Piecewise[{{0, t < -1}, {2, -1 < t < 0}}]";
+      for code in [
+        format!("Graphics[{{}}, PlotLabel -> TraditionalForm[{pw}]]"),
+        format!(
+          "Graphics[{{}}, PlotLabel -> \
+           Text[TraditionalForm[Row[{{\"g(t) = \", {pw}}}]]]]"
+        ),
+        format!(
+          "Plot[t, {{t, 0, 1}}, PlotLabel -> Column[{{\
+           Style[\"energy = 8\", 14, RGBColor[0, 0.5, 0]], \
+           Text[TraditionalForm[Row[{{\"g(t) = \", {pw}}}]]]}}, Center]]"
+        ),
+      ] {
+        let svg = export_svg(&code);
+        // The brace is a stretched path, the cases separate text runs.
+        assert!(svg.contains("<path d=\"M 4.32 0 Q"), "{code}: {svg}");
+        assert!(!svg.contains("\t0\t"), "{code}: {svg}");
+        assert!(!svg.contains("Hyperlegible Mono"), "{code}: {svg}");
+      }
+      let titled = export_svg(&format!(
+        "Plot[t, {{t, 0, 1}}, PlotLabel -> Column[{{\
+         Style[\"energy = 8\", RGBColor[0, 0.5, 0]], {pw}}}, Center]]"
+      ));
+      assert!(titled.contains("energy = 8"), "{titled}");
+    }
+
     /// A `Labeled` plot title stacks its label above (`Top`) or below (the
     /// default) the content instead of printing the raw `Labeled[…]` call.
     #[test]

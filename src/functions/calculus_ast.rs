@@ -987,6 +987,14 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(result);
     }
 
+    // A `Piecewise`/`If` switching in `var` that the paths above could not
+    // split has a piecewise antiderivative that may jump where a condition
+    // changes (`Piecewise[{{x, x^2 < 1}}, 0]` for `Piecewise[{{1, x^2 < 1}}]`),
+    // so F(hi) - F(lo) would be wrong: leave the integral unevaluated.
+    if has_piecewise_switch(&args[0], &var_name) {
+      return Ok(unevaluated("Integrate", args));
+    }
+
     // Fall back: compute indefinite integral and evaluate at bounds
     // An enclosing integral keeps the radicands noted so far, plus these.
     let outer = BRANCH_RADICANDS.with(|r| std::mem::take(&mut *r.borrow_mut()));
@@ -1969,6 +1977,10 @@ fn try_definite_integral(
     }
   }
 
+  if let Some(result) = sinc_type_improper_integral(integrand, var, lo, hi) {
+    return Some(result);
+  }
+
   // Linearity in constant factors: ∫ c·f(x) dx = c·∫ f(x) dx for any factor
   // c independent of the integration variable. Recursing on the var-dependent
   // part lets every known-integral rule above compose with constant
@@ -2197,6 +2209,95 @@ fn match_gaussian(expr: &Expr, var: &str) -> Option<Expr> {
 
   // Match -a*x^2 or -(x^2) forms in the exponent
   match_neg_a_x_squared(exponent, var)
+}
+
+/// The Dirichlet-type integrals over `(0, ∞)` and `(-∞, ∞)` of
+/// `Sinc[a x]`, `Sinc[a x]^2` and `Sin[a x]^2/x^2` for a real number
+/// `a ≠ 0`:
+///   ∫_0^∞ Sinc[a x] dx = ∫_0^∞ Sinc[a x]^2 dx = Pi/(2 |a|),
+///   ∫_0^∞ Sin[a x]^2/x^2 dx = Pi |a|/2,
+/// and twice those over the whole real line (the integrands are even).
+fn sinc_type_improper_integral(
+  integrand: &Expr,
+  var: &str,
+  lo: &Expr,
+  hi: &Expr,
+) -> Option<Expr> {
+  if !is_infinity(hi) {
+    return None;
+  }
+  let whole_line = is_negative_infinity(lo);
+  if !whole_line && !matches!(lo, Expr::Integer(0)) {
+    return None;
+  }
+  // The frequency `a` of a linear argument `a var`.
+  let frequency = |u: &Expr| -> Option<Expr> {
+    let at_zero = crate::evaluator::evaluate_expr_to_expr(
+      &crate::syntax::substitute_variable(u, var, &Expr::Integer(0)),
+    )
+    .ok()?;
+    if crate::functions::math_ast::try_eval_to_f64(&at_zero) != Some(0.0) {
+      return None;
+    }
+    let a = crate::evaluator::evaluate_expr_to_expr(&simplify(
+      differentiate(u, var).ok()?,
+    ))
+    .ok()?;
+    let a_f = crate::functions::math_ast::try_eval_to_f64(&a)?;
+    (a_f.is_finite() && a_f != 0.0 && !contains_var(&a, var)).then_some(a)
+  };
+  let unary = |e: &Expr, head: &str| -> Option<Expr> {
+    match e {
+      Expr::FunctionCall { name, args } if name == head && args.len() == 1 => {
+        Some(args[0].clone())
+      }
+      _ => None,
+    }
+  };
+  let squared = |e: &Expr| -> Option<Expr> {
+    let (b, n) = base_and_exponent(e)?;
+    matches!(n, Expr::Integer(2)).then_some(b)
+  };
+  let factors = flatten_times_factors(integrand);
+  // `(a, true)` for the Pi/(2|a|) family, `(a, false)` for Pi |a|/2.
+  let (a, reciprocal) = match factors.as_slice() {
+    [f] => {
+      if let Some(u) = unary(f, "Sinc") {
+        (frequency(&u)?, true)
+      } else {
+        (frequency(&unary(&squared(f)?, "Sinc")?)?, true)
+      }
+    }
+    [f, g] => {
+      let is_inverse_square = |e: &Expr| {
+        base_and_exponent(e).is_some_and(|(b, n)| {
+          matches!(&b, Expr::Identifier(v) if v == var)
+            && matches!(n, Expr::Integer(-2))
+        })
+      };
+      let sin_sq = if is_inverse_square(g) {
+        f
+      } else if is_inverse_square(f) {
+        g
+      } else {
+        return None;
+      };
+      (frequency(&unary(&squared(sin_sq)?, "Sin")?)?, false)
+    }
+    _ => return None,
+  };
+  let abs_a = call1("Abs", a);
+  let half_line = if reciprocal {
+    div2(id_expr("Pi"), times(vec![Expr::Integer(2), abs_a]))
+  } else {
+    div2(times(vec![id_expr("Pi"), abs_a]), Expr::Integer(2))
+  };
+  let value = if whole_line {
+    times(vec![Expr::Integer(2), half_line])
+  } else {
+    half_line
+  };
+  crate::evaluator::evaluate_expr_to_expr(&value).ok()
 }
 
 /// Flatten a (possibly nested) product into its individual factors. A
@@ -14540,7 +14641,7 @@ fn limit_at_infinity(
   // / Infinity and are rejected here, deferring to the heuristics below. This
   // also avoids the numeric fallback evaluating functions like HarmonicNumber
   // at n = 10^7, which would sum ten million terms.
-  {
+  if !operation_unresolved_at(expr, var_name, point) {
     let subst = crate::syntax::substitute_variable(expr, var_name, point);
     // The substitution is speculative — indeterminate forms like Inf/Inf emit
     // messages (e.g. Infinity::indet) we then discard, so suppress them.
@@ -15257,10 +15358,29 @@ fn linear_abs_switch<'a>(
   e: &'a Expr,
   var: &str,
 ) -> Option<(&'a Expr, f64, Expr)> {
+  linear_switch(e, var, &["Abs", "RealAbs"])
+}
+
+/// [`linear_abs_switch`] for `Sign[u]`: `-1` where `u < 0`, `1` where
+/// `u > 0`.
+fn linear_sign_switch<'a>(
+  e: &'a Expr,
+  var: &str,
+) -> Option<(&'a Expr, f64, Expr)> {
+  linear_switch(e, var, &["Sign"])
+}
+
+/// The argument `u` of a one-argument call to one of `heads`, when `u` is
+/// linear in `var` and vanishes at a real number, together with that zero.
+fn linear_switch<'a>(
+  e: &'a Expr,
+  var: &str,
+  heads: &[&str],
+) -> Option<(&'a Expr, f64, Expr)> {
   let Expr::FunctionCall { name, args } = e else {
     return None;
   };
-  if !matches!(name.as_str(), "Abs" | "RealAbs") || args.len() != 1 {
+  if !heads.contains(&name.as_str()) || args.len() != 1 {
     return None;
   }
   let u = &args[0];
@@ -15288,6 +15408,7 @@ fn linear_abs_switch<'a>(
 /// argument linear in `var`, occurs in `e`.
 fn has_var_switch(e: &Expr, var: &str) -> bool {
   linear_abs_switch(e, var).is_some()
+    || linear_sign_switch(e, var).is_some()
     || has_piecewise_switch(e, var)
     || crate::syntax::expr_children(e)
       .into_iter()
@@ -15314,6 +15435,24 @@ fn collect_switch_points(
   fn chain(operands: &[Expr], var: &str, out: &mut Vec<(f64, Expr)>) -> bool {
     let is_var = |e: &Expr| matches!(e, Expr::Identifier(n) if n == var);
     for pair in operands.windows(2) {
+      // `Abs[u] < c` (u linear in `var`) switches where `u` is `±c`.
+      let abs_side = if linear_abs_switch(&pair[0], var).is_some() {
+        Some((&pair[0], &pair[1]))
+      } else if linear_abs_switch(&pair[1], var).is_some() {
+        Some((&pair[1], &pair[0]))
+      } else {
+        None
+      };
+      if let Some((abs, other)) = abs_side {
+        if contains_var(other, var) {
+          return false;
+        }
+        let Some(points) = abs_level_points(abs, other, var) else {
+          return false;
+        };
+        out.extend(points);
+        continue;
+      }
       let other = if is_var(&pair[0]) {
         &pair[1]
       } else if is_var(&pair[1]) {
@@ -15366,12 +15505,51 @@ fn collect_switch_points(
   {
     return false;
   }
-  if let Some((_, x, root)) = linear_abs_switch(e, var) {
+  if let Some((_, x, root)) =
+    linear_abs_switch(e, var).or_else(|| linear_sign_switch(e, var))
+  {
     out.push((x, root));
   }
   crate::syntax::expr_children(e)
     .into_iter()
     .all(|c| collect_switch_points(c, var, out))
+}
+
+/// The points where `Abs[u]` (`u` linear in `var`) takes the level `c`:
+/// the solutions of `u == -c` and `u == c`, none for a negative level.
+/// `None` when `c` is not a real number.
+fn abs_level_points(
+  abs: &Expr,
+  level: &Expr,
+  var: &str,
+) -> Option<Vec<(f64, Expr)>> {
+  let (u, _, root) = linear_abs_switch(abs, var)?;
+  let c = crate::functions::math_ast::try_eval_to_f64(level)?;
+  if !c.is_finite() {
+    return None;
+  }
+  if c < 0.0 {
+    return Some(Vec::new());
+  }
+  let slope = crate::evaluator::evaluate_expr_to_expr(&simplify(
+    differentiate(u, var).ok()?,
+  ))
+  .ok()?;
+  let mut points = Vec::with_capacity(2);
+  for sign in [-1, 1] {
+    // u = slope (var - root), so u == ±c at root ± c/slope.
+    let at = crate::evaluator::evaluate_expr_to_expr(&plus(vec![
+      root.clone(),
+      times(vec![
+        Expr::Integer(sign),
+        div2(level.clone(), slope.clone()),
+      ]),
+    ]))
+    .ok()?;
+    let x = crate::functions::math_ast::try_eval_to_f64(&at)?;
+    points.push((x, at));
+  }
+  Some(points)
 }
 
 /// Replace every `Piecewise`/`If` switching in `var` by the branch that is
@@ -15425,6 +15603,21 @@ fn select_active_branches(e: &Expr, var: &str, at: &Expr) -> Option<Expr> {
     } else {
       return None;
     });
+  }
+  // `Sign[u]` is `1` where `u > 0` and `-1` where `u < 0`.
+  if let Some((u, _, _)) = linear_sign_switch(e, var) {
+    let value = crate::evaluator::evaluate_expr_to_expr(
+      &crate::syntax::substitute_variable(u, var, at),
+    )
+    .ok()?;
+    let v = crate::functions::math_ast::try_eval_to_f64(&value)?;
+    return Some(Expr::Integer(if v > 0.0 {
+      1
+    } else if v < 0.0 {
+      -1
+    } else {
+      return None;
+    }));
   }
   let failed = std::cell::Cell::new(false);
   let rebuilt = crate::syntax::map_children(e, &|c| {
@@ -15805,7 +15998,12 @@ fn piecewise_condition_intervals(
       left,
       right,
     } => vec![left.as_ref(), right.as_ref()],
-    _ => return Some(vec![piecewise_condition_bounds(cond, var)?]),
+    _ => {
+      if let Some(outside) = abs_outside_intervals(cond, var) {
+        return Some(outside);
+      }
+      return Some(vec![piecewise_condition_bounds(cond, var)?]);
+    }
   };
   let mut intervals = Vec::new();
   for alt in alternatives {
@@ -15825,6 +16023,49 @@ fn piecewise_condition_intervals(
     return None;
   }
   Some(order.into_iter().map(|i| intervals[i].clone()).collect())
+}
+
+/// `Abs[var] > c` (or `c < Abs[var]`, also non-strict) for a non-negative
+/// number `c`: the two rays `var < -c` and `var > c`.
+fn abs_outside_intervals(
+  cond: &Expr,
+  var: &str,
+) -> Option<Vec<(Option<Expr>, Option<Expr>)>> {
+  let Expr::Comparison {
+    operands,
+    operators,
+  } = cond
+  else {
+    return None;
+  };
+  if operators.len() != 1 || operands.len() != 2 {
+    return None;
+  }
+  let is_abs_var = |e: &Expr| {
+    matches!(e,
+    Expr::FunctionCall { name, args }
+      if name == "Abs"
+        && args.len() == 1
+        && matches!(&args[0], Expr::Identifier(n) if n == var))
+  };
+  let c = match operators[0] {
+    ComparisonOp::Greater | ComparisonOp::GreaterEqual
+      if is_abs_var(&operands[0]) =>
+    {
+      &operands[1]
+    }
+    ComparisonOp::Less | ComparisonOp::LessEqual
+      if is_abs_var(&operands[1]) =>
+    {
+      &operands[0]
+    }
+    _ => return None,
+  };
+  let c_f = crate::functions::math_ast::try_eval_to_f64(c)?;
+  if !(c_f.is_finite() && c_f >= 0.0) {
+    return None;
+  }
+  Some(vec![(None, Some(negate_bound(c))), (Some(c.clone()), None)])
 }
 
 /// Resolve a Piecewise condition into an interval `(lower, upper)` for `var`,
@@ -16890,6 +17131,64 @@ fn contains_unknown_function_of_var(expr: &Expr, var: &str) -> bool {
   }
 }
 
+/// Whether `expr` is an unevaluated `Integrate`, `Sum`, `Product` or
+/// `Limit`.
+fn is_unevaluated_operation(expr: &Expr) -> bool {
+  matches!(expr, Expr::FunctionCall { name, .. }
+    if matches!(name.as_str(), "Integrate" | "Sum" | "Product" | "Limit"))
+}
+
+/// The unevaluated `Integrate`s, `Sum`s, `Product`s and `Limit`s in `expr`
+/// that involve `var`.
+fn operations_of_var<'a>(expr: &'a Expr, var: &str, out: &mut Vec<&'a Expr>) {
+  if is_unevaluated_operation(expr) && contains_var(expr, var) {
+    out.push(expr);
+    return;
+  }
+  for c in crate::syntax::expr_children(expr) {
+    operations_of_var(c, var, out);
+  }
+}
+
+/// Whether `expr` applies a function that is not built in anywhere.
+fn contains_unknown_function(expr: &Expr) -> bool {
+  matches!(expr, Expr::FunctionCall { name, .. }
+    if !limit_head_is_continuous_safe(name))
+    || crate::syntax::expr_children(expr)
+      .into_iter()
+      .any(contains_unknown_function)
+}
+
+/// True when `expr` holds an unevaluated `Integrate`, `Sum`, `Product` or
+/// `Limit` of an unknown function that involves `var`
+/// (`Integrate[f[t], {t, 0, x}]`): nothing is known about how it behaves
+/// near the limit point, so the numeric fallbacks must not guess a value.
+fn contains_unevaluated_operation_of_var(expr: &Expr, var: &str) -> bool {
+  let mut ops = Vec::new();
+  operations_of_var(expr, var, &mut ops);
+  ops.into_iter().any(contains_unknown_function)
+}
+
+/// Whether some unevaluated `Integrate`, `Sum`, … of `var` in `expr` stays
+/// unevaluated (a divergent integral) once `var` is replaced by `point`:
+/// substituting the point into the whole expression could then multiply
+/// it away (`1/T Integrate[t^2, {t, 0, T}]` would read as `0 · Integrate[…]`).
+fn operation_unresolved_at(expr: &Expr, var: &str, point: &Expr) -> bool {
+  let mut ops = Vec::new();
+  operations_of_var(expr, var, &mut ops);
+  ops.into_iter().any(|op| {
+    let subst = crate::syntax::substitute_variable(op, var, point);
+    crate::push_quiet();
+    let value = crate::evaluator::evaluate_expr_to_expr(&subst);
+    crate::pop_quiet();
+    value.map_or(true, |v| {
+      ["Integrate", "Sum", "Product", "Limit"]
+        .iter()
+        .any(|head| expr_mentions_head(&v, head))
+    })
+  })
+}
+
 /// Whether the imaginary unit `I` occurs in `expr`.
 fn expr_contains_imaginary_unit(expr: &Expr) -> bool {
   matches!(expr, Expr::Identifier(s) | Expr::Constant(s) if s == "I")
@@ -17013,7 +17312,24 @@ pub fn limit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     return Ok(current);
   }
-  let result = limit_strategies(args)?;
+  // The strategies evaluate an integral of the limit variable again and
+  // again (at probe points, rewritten): its messages were reported when the
+  // argument was evaluated, so they are not repeated for each attempt.
+  let probes_operations = args.len() >= 2
+    && matches!(&args[1], Expr::Rule { pattern, .. }
+    if matches!(pattern.as_ref(), Expr::Identifier(v) if {
+      let mut ops = Vec::new();
+      operations_of_var(&args[0], v, &mut ops);
+      !ops.is_empty()
+    }));
+  if probes_operations {
+    crate::push_quiet();
+  }
+  let result = limit_strategies(args);
+  if probes_operations {
+    crate::pop_quiet();
+  }
+  let result = result?;
   // Several strategies recurse on a *rewritten* expression — a L'Hôpital
   // derivative ratio, an asymptotic expansion of HarmonicNumber or Gamma, a
   // reciprocal-trig rewrite — and hand back whatever the recursion returned.
@@ -17082,7 +17398,9 @@ fn limit_strategies(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // could be discontinuous at the point, so wolframscript does not substitute.
   // Limit[f[x], x -> 0] is kept, but Limit[f[0] + x, x -> 0] = f[0] (the f[0]
   // argument is a var-free constant, so only the `+ x` term is substituted).
-  if contains_unknown_function_of_var(&args[0], &var_name) {
+  if contains_unknown_function_of_var(&args[0], &var_name)
+    || contains_unevaluated_operation_of_var(&args[0], &var_name)
+  {
     return Ok(unevaluated("Limit", args));
   }
 

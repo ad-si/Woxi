@@ -32355,12 +32355,28 @@ pub(crate) fn plot_label_graphic_svg(
 /// `Row` — typeset as a picture with its natural size, the way Wolfram
 /// draws the label in `TraditionalForm`. A title stacked as a `Column` or
 /// `Grid` stays a block of text lines (see `expr_to_svg_markup_lines`).
+/// [`plot_label_layout_svg`] for a label holding a `Piecewise` but no
+/// matrix: the title of a plot, whose lines are otherwise set as text.
+pub(crate) fn plot_label_piecewise_svg(
+  expr: &Expr,
+) -> Option<(String, f64, f64)> {
+  (!label_sets_matrix(expr) && label_sets_piecewise(expr))
+    .then(|| plot_label_layout_svg(expr))
+    .flatten()
+}
+
 fn plot_label_layout_svg(expr: &Expr) -> Option<(String, f64, f64)> {
-  if !label_sets_matrix(expr) {
+  // A label holding a `Piecewise` (and no matrix) is typeset in the text
+  // face, like a label whose formula stacks a fraction.
+  let source = if label_sets_matrix(expr) {
+    expr.clone()
+  } else if label_sets_piecewise(expr) {
+    in_text_face(expr)
+  } else {
     return None;
-  }
+  };
   let boxes =
-    crate::evaluator::dispatch::complex_and_special::expr_to_box_form_traditional(expr);
+    crate::evaluator::dispatch::complex_and_special::expr_to_box_form_traditional(&source);
   let boxes = crate::strip_number_precision_markers(&boxes);
   let layout = layout_box(&boxes, TITLE_FONT);
   if layout.width <= 0.0 || layout.height <= 0.0 {
@@ -32896,6 +32912,26 @@ pub(crate) fn plot_label_grid_svg(expr: &Expr) -> Option<(String, f64, f64)> {
      font-size=\"{size}\">\n{body}</svg>"
   );
   (width > 0.0).then_some((svg, width, height))
+}
+
+/// Whether a label sets a `Piecewise` — its cases a grid behind a
+/// stretched brace — anywhere in its layout (`Text[TraditionalForm[Row[{
+/// "g(t) = ", Piecewise[…]}]]]`, possibly among the lines of a `Column`),
+/// so it is typeset as a picture instead of flattening the cases into
+/// tab-separated lines of text. Items of a `Grid` or `TableForm` are set
+/// as lines of text instead, so they are not searched.
+fn label_sets_piecewise(expr: &Expr) -> bool {
+  match expr {
+    Expr::FunctionCall { name, args } => match name.as_str() {
+      "Piecewise" => {
+        matches!(args.first(), Some(Expr::List(cases)) if !cases.is_empty())
+      }
+      "Grid" | "TableForm" | "Labeled" | "HoldForm" | "Defer" => false,
+      _ => args.iter().any(label_sets_piecewise),
+    },
+    Expr::List(items) => items.iter().any(label_sets_piecewise),
+    _ => false,
+  }
 }
 
 /// Whether a label sets a matrix inline: a `MatrixForm` of a list of rows,
