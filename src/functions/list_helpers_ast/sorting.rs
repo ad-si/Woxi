@@ -765,6 +765,12 @@ pub fn canonical_cmp(a: &Expr, b: &Expr) -> std::cmp::Ordering {
             {
               return ord.reverse();
             }
+            (Some(ta), None) if let Some(ord) = sum_lead_term_order(ta, b) => {
+              return ord;
+            }
+            (None, Some(tb)) if let Some(ord) = sum_lead_term_order(tb, a) => {
+              return ord.reverse();
+            }
             (Some(ta), None) => {
               return if sum_sorts_early(ta) || sum_precedes_call(ta, b) {
                 std::cmp::Ordering::Less
@@ -2771,9 +2777,9 @@ fn term_exponent(t: &Expr) -> Option<f64> {
         }
       })
       .collect();
-    if let Some(degrees) = degrees {
-      return Some(degrees.iter().sum());
-    }
+    // A product with a factor that is no power of a symbol (`x (3 + y)`)
+    // has no degree: `Sort[{x, -2 + x (3 + y)}]` puts `x` first.
+    return degrees.map(|degrees| degrees.iter().sum());
   }
   if let Some((_, exp)) = power_parts(rest) {
     crate::functions::math_ast::try_eval_to_f64(&exp)
@@ -2868,12 +2874,50 @@ fn sum_lead_variable_order(
       }
       None => core,
     };
-    matches!(base, Expr::Identifier(_)).then_some(base)
+    // A named constant orders like a symbol: `Sort[{q, 1 + Pi}]` puts the
+    // sum first, `Sort[{a, 1 + Pi}]` puts it last.
+    matches!(base, Expr::Identifier(_) | Expr::Constant(_)).then_some(base)
   };
   let lead = symbol_of(terms.last()?)?;
   let other = symbol_of(monomial)?;
   let ord = canonical_cmp(&lead, &other);
   (ord != std::cmp::Ordering::Equal).then_some(ord)
+}
+
+/// A sum whose greatest term is no monomial of a symbol (`E^x`, `y^x`) or
+/// a product free of the symbol (or power of one) it meets: that term
+/// against the
+/// other expression, which wins a tie. wolframscript-verified:
+/// `{1 + E^x, x}`, `{1 + y^x, z}`, `{y, 1 + y^x}`, `{1 + a b, x}`,
+/// `{x, 1 + x y}`, `{E^x, 1 + E^x}`. `None` for the other shapes, which
+/// the degree classes order.
+fn sum_lead_term_order(
+  terms: &[Expr],
+  other: &Expr,
+) -> Option<std::cmp::Ordering> {
+  let lead = terms.last()?;
+  let (_, rest) = numeric_coeff_and_rest_expr(lead);
+  let core = rest.as_deref().unwrap_or(lead);
+  let applies = if term_exponent(lead).is_none() {
+    true
+  } else if let Some(factors) = times_factors_for_order(core)
+    && let Expr::Identifier(sym) =
+      &power_parts(other).map_or_else(|| other.clone(), |(base, _)| base)
+  {
+    !factors.iter().any(|f| {
+      let base = power_parts(f).map_or_else(|| (*f).clone(), |(b, _)| b);
+      matches!(&base, Expr::Identifier(n) if n == sym)
+    })
+  } else {
+    false
+  };
+  if !applies {
+    return None;
+  }
+  Some(match canonical_cmp(lead, other) {
+    std::cmp::Ordering::Equal => std::cmp::Ordering::Greater,
+    ord => ord,
+  })
 }
 
 /// The terms below a sum's lead are all numbers and one is negative:

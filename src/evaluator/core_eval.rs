@@ -6153,27 +6153,33 @@ fn evaluate_flat_chain(
       && !numeric_tree(left)
   };
   let mut grouped = false;
-  let mut work: Vec<(&Expr, bool)> = vec![(root_right, root_op == inverse)];
+  // A parsed chain is left-deep, so a sum or product on the right of an
+  // operator was bracketed: `7*(Pi/3.3)` is `Times[7, Times[Pi, 3.3^-1]]`,
+  // whose inner product Wolfram evaluates first (to a machine number here,
+  // which then rounds differently from the flat `7*Pi/3.3`). It is one
+  // operand, flattened only after it is evaluated.
+  let mut work: Vec<(&Expr, bool, bool)> =
+    vec![(root_right, root_op == inverse, true)];
   if quotient_of_quotient(root_op, root_left) {
     operands.push((root_left, false));
     grouped = true;
   } else {
-    work.push((root_left, false));
+    work.push((root_left, false, false));
   }
-  while let Some((e, inverted)) = work.pop() {
+  while let Some((e, inverted, bracketed)) = work.pop() {
     match e {
       // An inverted `(a + b)` / `(a b)` stays one operand, inverted whole.
       Expr::BinaryOp { op, left, right }
-        if !inverted && (*op == plain || *op == inverse) =>
+        if !inverted && !bracketed && (*op == plain || *op == inverse) =>
       {
-        work.push((right, *op == inverse));
+        work.push((right, *op == inverse, true));
         if quotient_of_quotient(*op, left) {
           // Evaluated as a unit (see above); keeps left-to-right order since
           // `left` would be popped next anyway.
           operands.push((left, false));
           grouped = true;
         } else {
-          work.push((left, false));
+          work.push((left, false, false));
         }
       }
       _ => operands.push((e, inverted)),
@@ -6271,24 +6277,25 @@ fn fold_chain_pairwise(
   (plain, inverse): (BinaryOperator, BinaryOperator),
   mut values: impl Iterator<Item = Expr>,
 ) -> Result<Expr, InterpreterError> {
+  // A right operand is a bracketed unit, already evaluated as one value.
   enum Work<'a> {
-    Node(&'a Expr, bool),
+    Node(&'a Expr, bool, bool),
     Combine(BinaryOperator),
   }
   let mut work = vec![
     Work::Combine(root_op),
-    Work::Node(root_right, root_op == inverse),
-    Work::Node(root_left, false),
+    Work::Node(root_right, root_op == inverse, true),
+    Work::Node(root_left, false, false),
   ];
   let mut results: Vec<Expr> = Vec::new();
   while let Some(item) = work.pop() {
     match item {
-      Work::Node(Expr::BinaryOp { op, left, right }, false)
+      Work::Node(Expr::BinaryOp { op, left, right }, false, false)
         if *op == plain || *op == inverse =>
       {
         work.push(Work::Combine(*op));
-        work.push(Work::Node(right, *op == inverse));
-        work.push(Work::Node(left, false));
+        work.push(Work::Node(right, *op == inverse, true));
+        work.push(Work::Node(left, false, false));
       }
       Work::Node(..) => {
         results.push(values.next().expect("chain: missing operand"));

@@ -321,14 +321,23 @@ fn exact_algebraic_complex_abs(
   if !mentions_imaginary_unit(z) || !is_exact_algebraic(z) {
     return Ok(None);
   }
-  let re = crate::evaluator::evaluate_expr_to_expr(&call1("Re", z.clone()))?;
-  let im = crate::evaluator::evaluate_expr_to_expr(&call1("Im", z.clone()))?;
+  // Split a linear argument in one pass; otherwise ask Re and Im.
+  let (re, im) = match super::complex::linear_re_im(z) {
+    Some(parts) => parts,
+    None => (
+      crate::evaluator::evaluate_expr_to_expr(&call1("Re", z.clone()))?,
+      crate::evaluator::evaluate_expr_to_expr(&call1("Im", z.clone()))?,
+    ),
+  };
   if !is_clean_real_part(&re) || !is_clean_real_part(&im) {
     return Ok(None);
   }
+  // The parts are already evaluated: combine them with the arithmetic
+  // primitives rather than re-evaluating the whole (possibly large) tree.
   let two = Expr::Integer(2);
-  let sum = plus(vec![pow(re, two.clone()), pow(im, two)]);
-  crate::evaluator::evaluate_expr_to_expr(&call1("Sqrt", sum)).map(Some)
+  let sum =
+    plus_ast(&[power_ast(&[re, two.clone()])?, power_ast(&[im, two])?])?;
+  sqrt_ast(&[sum]).map(Some)
 }
 
 /// True iff `expr` mentions the imaginary unit `I` (either as the symbol

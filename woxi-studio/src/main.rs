@@ -18022,16 +18022,12 @@ Cell[BoxData[
 
     // Turning the checkbox on adds the green plane, clipped to the box.
     let open = render("True");
-    // A translucent face is drawn as one `<path>` of its triangles, an
-    // opaque one as `<polygon>`s: count the green ones of either kind.
+    // Faces of one color may be batched into a single `<path>`, so count
+    // both element kinds.
     let greens = |svg: &str| {
       svg
-        .replace("<path", "<polygon")
-        .split("<polygon")
-        .skip(1)
-        .map(str::to_string)
-        .collect::<Vec<_>>()
-        .into_iter()
+        .split('<')
+        .filter(|t| t.starts_with("polygon") || t.starts_with("path"))
         .filter(|t| {
           t.split_once("fill=\"rgb(")
             .and_then(|(_, r)| r.split_once(')'))

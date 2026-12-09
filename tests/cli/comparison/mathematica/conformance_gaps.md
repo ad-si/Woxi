@@ -2901,6 +2901,23 @@ and not to `Integrate[Sin[2*x + 1], x]`, which it leaves as
 applies to `Integrate[Log[2*x + 3], x]` and `Integrate[ArcTan[2*x + 1], x]`,
 where wolframscript expands the product and drops the resulting constant.
 
+A 2026-12-09 probe (diff-fuzz seed 16018398619773977965) did not find a
+rule. Each integrand below is integrated in `x`:
+
+- Expanded: `Sin[x + 1]`, `Sin[x + 1/2]`, `Sin[1 - x]`, `Sin[1 - 2 x]`,
+  `Sin[3 - 2 x]`, `Sin[2 x + y]`, `Sin[3 x + y]`, `Sin[x + y/2]`,
+  `Sin[a x + b]`, `Sin[a x + 2/3]`, `Sin[2 x + Sqrt[3]]`, `Sin[2 x + E]`,
+  `Sin[2 x + Log[2]]`, `Sin[2 x + 1/Pi]`, `Sin[2 x + 1 + y]`.
+- Kept as `-Cos[u]/a`: `Sin[2 x + 1]`, `Sin[2 x + 2/3]`, `Sin[3 x + 1]`,
+  `Sin[2 x - y]`, `Sin[3 x - y]`, `Sin[x/2 + y]`, `Sin[3 x/2 + y]`,
+  `Sin[2 x + y/2]`, `Sin[Sqrt[2] x + 1]`, `Sin[Sqrt[2] x + y]`,
+  `Sin[2 x + 2]` (written `Cos[2*(1 + x)]`).
+
+`Sin[x + Pi/7]` comes back with `(-1)^(1/7)` factors. This suggests that
+WL goes through exponentials and converts back, so the shape depends on
+how the exponent is factored. That would explain why `2 x + y` and
+`2 x - y` differ.
+
 ### The rise of a step primitive is not simplified like WL's
 
 `Integrate[g[x] UnitStep[x - r], x]` is `(G[x] - G[r]) UnitStep[x - r]` in
@@ -2930,16 +2947,75 @@ denominator WL sometimes expands the substituted primitive and sometimes
 keeps `(1 + x)^2/2`; the rule is not decoded. Non-monic denominators
 (`(1 + x^2)/(2 + 3 x)`) conform.
 
+### `Integrate` of an improper fraction over a non-monic denominator: common denominator or not
+
+```sh
+wolframscript -code 'Integrate[x^4/(3 x^2 + 1), x]'     # (-3*x + 3*x^3 + Sqrt[3]*ArcTan[Sqrt[3]*x])/27
+woxi eval 'Integrate[x^4/(3 x^2 + 1), x]'               # -1/9*x + x^3/9 + ArcTan[Sqrt[3]*x]/(9*Sqrt[3])
+wolframscript -code 'Integrate[(x^4 + x)/(3 x^3 - 3), x]' # (3*x^2 + 4*Sqrt[3]*ArcTan[(1 + 2*x)/Sqrt[3]] + 4*Log[1 - x] - 2*Log[1 + x + x^2])/18
+wolframscript -code 'Integrate[x^5/(2 x^2 + 1), x]'     # (-3 - 4*x^2 + 4*x^4 + 2*Log[1 + 2*x^2])/32
+```
+
+Found by the differential fuzzer (2026-12-09, seed
+1796826055619725000). For a denominator of degree two or more Woxi writes the reduced
+coefficients term by term, as WL does for `x^4/(2 x^2 + 1)`,
+`(1 + x^3)/(4 x^2 - 4 x)` or `(1 + x^3)/(3 x^2 + 3)`; the cases above keep
+one common denominator in WL. Neither the LeafCount of the two forms nor
+the pseudo-division scale decides it.
+
 ### `Integrate` of a product of cosines uses the product-to-sum form
 
 ```sh
 wolframscript -code 'Integrate[Cos[x y] Cos[x], x]'   # (-(Cos[x*y]*Sin[x]) + y*Cos[x]*Sin[x*y])/(-1 + y^2)
-woxi eval 'Integrate[Cos[x y] Cos[x], x]'             # Sin[x - x*y]/(2*(1 - y)) + Sin[x + x*y]/(2*(1 + y))
+woxi eval 'Integrate[Cos[x y] Cos[x], x]'             # Sin[x*(-1 + y)]/(2*(-1 + y)) + Sin[x*(1 + y)]/(2*(1 + y))
+wolframscript -code 'Integrate[Cos[x y] Sin[x], x]'   # (Cos[x]*Cos[x*y] + y*Sin[x]*Sin[x*y])/(-1 + y^2)
+wolframscript -code 'Integrate[2 Cos[x] Sin[x y], x]' # (2*(y*Cos[x]*Cos[x*y] + Sin[x]*Sin[x*y]))/(1 - y^2)
 ```
 
-The values are equal. Products with a `Tan` factor
+The values are equal. WL uses the product-to-sum form (which Woxi
+matches, angles collected and oriented as `x*(-2 + y)`) when the other
+angle is `2 x` or `a x`: `Integrate[Cos[x y] Sin[2 x], x]`,
+`Integrate[Cos[a x] Sin[b x], x]`. Only a unit coefficient of `x` takes
+the `-1 + y^2` form; the rule is not decoded further. WL also keeps the
+constant `2` of `Integrate[2 Sin[x] Cos[x] Cos[x y], x]` inside the sum,
+which Woxi leaves as `2*(...)`, while `Integrate[Tan[x] Sin[2 x], x]` is
+`2*(x/2 - Sin[2*x]/4)` in both. Products with a `Tan` factor
 (`Integrate[Sin[x y] Tan[x], x]`, a `Hypergeometric2F1` sum in WL) stay
 unevaluated.
+
+### `Integrate` of other functions of a linear argument with a sum coefficient
+
+```sh
+wolframscript -code 'Integrate[Tan[x - x y], x]'        # Log[Cos[x - x*y]]/(-1 + y)
+wolframscript -code 'Integrate[Sec[x - x y], x]'        # ArcCoth[Sin[x*(1 - y)]]/(1 - y)
+wolframscript -code 'Integrate[Sin[x - x y]^2, x]'      # (2*x + Sin[2*x - 2*x*y]/(-1 + y))/4
+wolframscript -code 'Integrate[Cosh[1 + x - x y], x]'   # (-((-1 + E^2)*Cosh[x*(-1 + y)]) + (1 + E^2)*Sinh[x*(-1 + y)])/(2*E*(-1 + y))
+woxi eval 'Integrate[Tan[x - x y], x]'                  # -(Log[Cos[x - x*y]]/(1 - y))
+```
+
+Found by the differential fuzzer (2026-12-09, seed 3329531292584329383).
+For `Sin`, `Cos`, `Exp`, and offset-free `Sinh`/`Cosh` of `b + c x`
+with a sum `c`, Woxi writes the argument collected (`x*(-1 + y)`) and,
+for the parity functions, oriented so the first symbolic term of `c`
+is positive, as WL does. The other heads differ per function in WL:
+`Tan` keeps the argument as written but orients the divisor, `Sec` and
+`Tanh` collect without orienting, powers reduce to multiple angles,
+and the hyperbolic pair with an offset expands into exponentials.
+
+### `Simplify` does not pick the factored argument on a leaf-count tie
+
+```sh
+wolframscript -code 'Simplify[Sin[x + x y]]'   # Sin[x*(1 + y)]
+wolframscript -code 'Simplify[f[x + x y]]'     # f[x + x*y]
+woxi eval 'Simplify[Sin[x + x y]]'             # Sin[x + x*y]
+wolframscript -code 'Simplify[f[x (1 + y)] - f[x + x y]]'  # 0
+```
+
+Woxi simplifies each function argument and keeps the result when it has
+fewer leaves (`g[2 x + 2 y]` → `g[2*(x + y)]`), so differently written
+equal arguments cancel when one of them shrinks. On a tie (`x + x y`
+versus `x*(1 + y)`, both 5 leaves) WL factors inside `Sin` but not
+inside an undefined `f`, and still cancels `f[x (1 + y)] - f[x + x y]`.
 
 ### `Decompose` picks the inner polynomial's sign by an undecoded rule
 
@@ -6236,6 +6312,26 @@ Packing the literal with ``Developer`ToPackedArray`` and unpacking the
 is how the rule was confirmed. The values agree — both engines return the
 `Part` expression unevaluated.
 
+### Machine sums with a packed list add the scalars first
+
+Found by the differential fuzzer (seed 1796849239012866000, 2026-12-09).
+Packedness also changes the order of machine additions. With a packed
+list, Wolfram combines the numeric scalars (here an exact `5/(23 Pi)`,
+which becomes a machine number) before adding each element. With an
+unpacked list it adds element by element. The two results differ in
+the last bits:
+
+```text
+a = 5/(23 Pi); p = Developer`ToPackedArray[{-8, -8}];
+Plus[a, p, -3.3]          (* {-11.230802198655697, …}: (a - 3.3) - 8 *)
+Plus[a, {-8, -8}, -3.3]   (* {-11.230802198655699, …}: Woxi, either way *)
+```
+
+`Dot`, `Range` and `Table` return packed arrays, so
+`5/(23 Pi) - {{-2, -1}, {-4, 0}} . {-2, -4} - 3.3` takes the packed order
+in Wolfram. Woxi has no packed storage and always gives the unpacked
+answer.
+
 ### `ArgMax` with an invalid constraint form
 
 `ArgMax[{list}, fn]` — WL emits `ArgMax::consf`, Woxi silently echoes.
@@ -8080,10 +8176,23 @@ The order in fact does not depend on the graph alone. `Graph[{4,1,2,7,3,6,5},
 `VertexList` order is mostly ignored; but `Graph[{7,6,5,4,3,2,1}, {6->7}]`
 gives `{3,6,7,1,5,2,4}`, and relabeling the same graph to the matching
 strings gives `{c,d,e,f,g,b,a}`. That is WL's internal vertex hashing showing
-through, and it is deterministic per run but not derivable. Woxi always
-returns the lexicographically smallest topological order (Kahn's algorithm,
-ties broken by `VertexList` index) — a valid ordering, just not always WL's.
-**Not reproducible.**
+through, and it is deterministic per run but not derivable.
+
+All of WL's orders above are depth-first, though: a vertex whose only
+successor has no other predecessor is always directly followed by it (`6, 7`
+above), and code relies on that (pairing each vertex of a bipartite
+equation/variable graph with the next one in the order). Woxi returns the
+reverse postorder of a DFS that starts from the vertices in `VertexList` order
+and follows edges in edge-list order. That matches WL on `{1->2, 1->3, 2->4,
+3->4}` and `{1->2, 3->4}`, but gives `{2,1,3}` for `{1->3, 2->3}` and for
+`Graph[{1,2,3}, {1->3}]`. **Not reproducible.**
+
+### `FindIndependentEdgeSet` choice
+
+Woxi starts from a greedy matching in edge-list order, enlarges it along
+augmenting paths (Edmonds' blossom algorithm) and lists the chosen edges in
+edge-list order. The result is always a maximum matching, but when several
+exist WL's choice and order have not been verified against `wolframscript`.
 
 ### `FindHamiltonianPath` choice
 
@@ -9317,17 +9426,50 @@ vertex and edge order may differ.
 
 ### `PolyhedronData[]` lists fewer entities than Wolfram, so positions differ
 
-`PolyhedronData[]` holds the 162 solids Woxi knows, while Wolfram's list
+`PolyhedronData[]` holds the 168 solids Woxi knows, while Wolfram's list
 has 195 (a Demonstration drives a `1`–`195` slider through
 `PolyhedronData[][[n]]`). Positions therefore name different solids: the
 stored snapshots of that Demonstration show the `Icosidodecahedron` at
-position `127` (Woxi: position `85`) and a nonconvex uniform star polyhedron
+position `127` (Woxi: position `87`) and a nonconvex uniform star polyhedron
 with octahedral symmetry at position `51`.
-Positions `163`–`195` are out of range in Woxi (`Part::partw`). The missing
-entities appear to be nonconvex uniform polyhedra and similar solids, but which
-ones, and how Wolfram sorts the family entries (`{"Antiprism", n}`,
-`{"Prism", n}`, …) among the names, could not be determined without
-`wolframscript`, so the catalog has not been extended.
+Positions `169`–`195` are out of range in Woxi (`Part::partw`).
+
+Another Demonstration stores a whole `PolyhedronData[]` list (as a popup
+menu's values) from some Wolfram version. It also has 195 entries, sorted
+like Woxi's (family entries such as `{"Antiprism", 4}` among the names by
+their first word), but with the `Icosidodecahedron` at position `102`, so
+the list changes between versions. Of its entries Woxi still lacks
+`{"CubeFourCompound", 1}`, `{"CubeFourCompound", 2}`,
+`CubeOctahedronCompound`, `CubeOctahedronFiveCompound`,
+`CubeOctahedronThreeCompound`, `CubeSixCompound`, `CubeTenCompound`,
+`DodecahedronFiveCompound`, `DodecahedronIcosahedronCompound`,
+`DodecahedronSixCompound`, `DodecahedronSmallTriambicIcosahedronCompound`,
+`Echidnahedron`, `ElongatedDodecahedron`, `EscherSolid`,
+`GreatRhombicTriacontahedron`, `IcosahedronFiveCompound`,
+`IcosahedronSixCompound`, `IcosahedronTwoCompound`,
+`{"OctahedronFourCompound", 1}`, `{"OctahedronFourCompound", 2}`,
+`OctahedronTenCompound`, `PentagonalPrismSixCompound`,
+`{"RhombicDodecahedronStellation", 2}`,
+`{"RhombicDodecahedronStellation", 3}`, `RhombicEnneacontahedron`,
+`SmallTriambicIcosahedron`, `{"TetrahedronFourCompound", 1}` to `3` and
+`TetrahedronSixCompound`. It names `DuererSolid`,
+`ElongatedSquareDipyramid` and `Gyrobifastigium` where Woxi's canonical
+names are `DuerersSolid`, `EquilateralElongatedSquareDipyramid` and
+`EquilateralGyrobifastigium` (the old names are aliases), lists a plain
+`CubeFourCompound` as the two numbered variants, and leaves out
+`BilinskiDodecahedron` and `Hemicube`, which Woxi lists.
+
+### `PolyhedronData` tetrahedron/octahedron compounds and cumulated solids are unverified
+
+`TetrahedronTwoCompound`, `TetrahedronFiveCompound`,
+`TetrahedronTenCompound`, `OctahedronFiveCompound`, `CumulatedTetrahedron`
+and `CumulatedDodecahedron` are built from Woxi's own tetrahedron,
+dodecahedron, icosidodecahedron and five-cube compound data without access to
+`wolframscript`. The five tetrahedra are one of the two mirror-image choices
+(which one Wolfram uses is unknown). The vertex order (the base solid's order,
+or sorted by coordinates for the cumulated solids), face order, the printed
+form of the exact coordinates and the `"Classes"` lists may differ from
+Wolfram's.
 
 ### `Solve` roots with a symbolic parameter keep the quadratic-formula form
 
@@ -10684,6 +10826,15 @@ from a stated rule or needs missing machinery:
   Woxi's plain triangle, not WL's curved-back head. The legacy 2D
   `VectorScale -> s` follows a snapshot only (see the section on
   `VectorScale` arrow lengths).
+- `VectorPlot`: `VectorRange -> Automatic` is not implemented. Woxi colors
+  (and, under `VectorScaling -> Automatic`, sizes) the arrows over the full
+  magnitude range of the samples. WL leaves out outliers, so a field with
+  poles gets its full gradient on the ordinary arrows and clamps the ones
+  next to a pole to the top color. A front-end snapshot of a two-charge
+  field on a 12-across lattice (115 magnitudes, 0.18 to 4.59) put the top
+  at the sixth-largest magnitude, 2.42, so the cutoff lies between 2.42 and
+  2.675. Both `hi + (hi - lo)` over the 17.5 %/82.5 % quantiles (2.57) and
+  `Mean + 2 StandardDeviation` (2.48) fit that, so the rule is still unknown.
 - `TimelinePlot`: WL widens the date range so callout boxes fit; Woxi
   keeps the 6% padding. Overlapping callout boxes are not stacked into
   further rows.
@@ -10991,8 +11142,10 @@ wolframscript's precision (`15.954589770191005`, or 52 bits for an integer
 power); wolframscript's software arithmetic carries its own rounding:
 `(10.^400 + 10.^400)/10.^399` is `19.999999999999925` and
 `1.5^3000/1.5^2999` is `1.5000000000000002` (Woxi `20.` and `1.5`), and
-`1.*^200 1.*^200/(1.*^300 1.*^100) // N` underflows with `General::munfl`
-to `0.` (Woxi `1.`). `N[(2 + I)^5, 20]` gives the two parts of a complex
+`1.*^200 1.*^200/(1.*^300 1.*^100) // N` (that is
+`1.*^200 (1.*^200/1.*^400)`) underflows to `0.` in both, but only
+wolframscript reports `General::munfl` for the arbitrary-precision quotient
+`1.*^200/1.*^400`. `N[(2 + I)^5, 20]` gives the two parts of a complex
 number different precisions (``-38.`19.98…``, ``41.`20.02…``) where Woxi
 keeps 20 for both.
 
@@ -11854,6 +12007,25 @@ short real trigonometric sum. The minimized `TrigReduce[Tan[x]-Sin[x]^2]`
 is `(-1+Cos[3*x]*Sec[x]+4*Tan[x])/4` in Wolfram, compared with
 `(-1+Cos[2*x]+2*Tan[x])/2` in Woxi. These are equivalent forms.
 
+Seed 1796848600546391000 (2026-12-09) found the same split through
+`TrigExpand`, which reduces a sum of several trigonometric terms first.
+Wolfram's `TrigReduce` keeps a secant factor for a square tangent beside
+another term, while Woxi reduces everything over a common cosine
+denominator:
+
+```text
+TrigReduce[Tan[x]^2 + Sin[x]]
+  Wolfram: (Sec[x]^2 - Cos[2*x]*Sec[x]^2 + 2*Sin[x])/2
+  Woxi:    (2 - 2*Cos[2*x] + Sin[x] + Sin[3*x])/(2*(1 + Cos[2*x]))
+TrigExpand[Tan[x]^2 - Cos[x]]
+  Wolfram: -1/2 - Cos[x] + Sec[x]^2/2 + Tan[x]^2/2
+  Woxi:    -1/2 - Cos[x]/4 - (3*Sec[x])/4 + Sec[x]^2/2 + (3*Sin[x]*Tan[x])/4 + Tan[x]^2/2
+```
+
+A lone square keeps the common denominator in both systems
+(`TrigReduce[Tan[x]^2]` is `(1 - Cos[2*x])/(1 + Cos[2*x])`). The two
+results are equal.
+
 ### TrigToExp retains ordering differences
 
 Isolated circular/hyperbolic sine and cosine squares, scalar multiples,
@@ -11868,15 +12040,22 @@ counterparts. This resolves the mixed sine/tangent/cosine-product case
 from seed 1794079366620147000 (2026-11-07). Higher-degree products and
 products of unrelated angles retain their exponential grouping.
 
-Some ordering differences remain. For
-`TrigToExp[Tan[x*y]*Cos[x]-Cos[3*x]+Cos[x+y]]`, the transformed product
-comes before the shifted cosine pair in Woxi and after it in Wolfram.
-For `TrigToExp[(Sin[x]^3-Tan[x+y]^2)*Sin[2*x]^2*Tan[x*y]]`, Woxi
-places the sum factor before the tangent numerator; Wolfram places it
-afterward. Expanding the difference of the two outputs gives zero.
-The minimized `TrigToExp[x-Tan[x]]` also puts `x` first in Woxi rather
-than last in Wolfram; the corresponding example with a separate `z`
-orders correctly.
+The ordering differences of `TrigToExp[Tan[x*y]*Cos[x]-Cos[3*x]+Cos[x+y]]`,
+`TrigToExp[(Sin[x]^3-Tan[x+y]^2)*Sin[2*x]^2*Tan[x*y]]` and
+`TrigToExp[x-Tan[x]]` are resolved (2026-12-09): a sum, or a power or
+product ending in one, now meets a symbol through the sum's greatest term
+(`E^(I x)` before `x`).
+
+When to expand remains undecoded. `TrigToExp[Tan[x]^2 - Sin[3x]]` and
+`TrigToExp[Tan[x]^2 + Sin[x]]` keep the grouped
+`-((E^(-I*x) - E^(I*x))^2/(E^(-I*x) + E^(I*x))^2)`, and Woxi matches.
+`TrigToExp[Tan[x]^2 - Sin[3x] + Sin[x]]` expands every term in Wolfram,
+including the tangent square:
+`I/2/E^(I*x) - I/2*E^(I*x) - I/2/E^((3*I)*x) + I/2*E^((3*I)*x) +
+2/(E^(-I*x) + E^(I*x))^2 - 1/(E^((2*I)*x)*(E^(-I*x) + E^(I*x))^2) -
+E^((2*I)*x)/(E^(-I*x) + E^(I*x))^2`. Woxi keeps the grouped form. The
+expanded form is not the smaller one (LeafCount 124 against 85), so a
+leaf-count rule does not explain it.
 
 Higher circular/hyperbolic powers now preserve grouping inside sums
 (seed 1794036713376450000, 2026-11-07). This resolves
@@ -12013,6 +12192,13 @@ Woxi. Seed 1794031960996514000 (2026-11-07) also found
 machine evaluation gives `0.20532419573331032`, and Wolfram's
 `N[PolyLog[3,SetPrecision[0.2,60]]]` agrees with Woxi.
 These direct machine-evaluation differences remain unresolved.
+
+Since 2026-12-09, machine `PolyLog[n, x]` for an integer order and a real
+argument is rounded from an arbitrary-precision core, so Woxi returns the
+correctly rounded double. Wolfram's machine value is still off by one ulp
+at some points: `PolyLog[2, 0.2]` is `0.21100377543970478` in Woxi and
+`0.2110037754397048` in Wolfram, where the true value at that double is
+0.211003775439704784998….
 
 ### Symbolic and machine NullSpace basis conventions
 
@@ -12346,6 +12532,9 @@ size but still in the default sans-serif upright face; Wolfram sets them in
 italic Times like the rest of the plot's text. `LabelStyleSpec` carries only
 the color, size, weight and slant, and the tick label writer applies none
 of the face or slant.
+The same holds for `LabelStyle -> {FontFamily -> "Times", …}`: a
+`ParametricPlot` or `Plot` frame's tick numbers stay sans-serif while
+Wolfram sets them in Times (seen in a Demonstration's color-bar insets).
 
 ### `"M10DefaultDensityGradient"` is not a known color scheme
 
@@ -13106,3 +13295,62 @@ estimates parameters for a bare sample: `DistributionFitTest[{1, 2, 3, 4,
 unevaluated. Against a fixed distribution the p-values disagree:
 `DistributionFitTest[{1, 2, 3, 4, 5.}, NormalDistribution[3, 1.5]]` is
 `0.9981711790526621` in wolframscript and `0.999561524655198` in Woxi.
+
+## Simplify of a quotient whose numerator is divisible by the variable
+
+Found while decoding the logarithm orientation of
+`Integrate[p/(a + b x)]` (2026-12-09). Wolfram orients that logarithm by
+the denominator sign that `Simplify[p/(a + b x)]` shows (124 of 124
+probes). Woxi does the same when `p` has a constant term or is a monomial,
+and there its `Simplify` agrees with Wolfram.
+
+For a sum divisible by the variable, Wolfram's `Simplify` factors the
+numerator and picks the orientation by a `SimplifyCount` contest that
+Woxi does not reproduce. Woxi differs on 27 of 74 probes of
+`Simplify[(d x + e x^2 + f x^3)/(2 - 3 x)]`:
+
+```text
+Simplify[(-x + x^2)/(2 - 3 x)]   Wolfram: -(((-1 + x)*x)/(-2 + 3*x))
+                                 Woxi:    (x - x^2)/(-2 + 3*x)
+Simplify[(x - 2 x^2)/(2 - 3 x)]  Wolfram: (x*(-1 + 2*x))/(-2 + 3*x)
+                                 Woxi:    (x - 2*x^2)/(2 - 3*x)
+```
+
+No simple sign rule fits those orientations. `Integrate` therefore keeps
+its previous logarithm for such numerators.
+
+Two related `Simplify` ties remain:
+
+- A factored input with a lower `SimplifyCount` is kept by Wolfram and
+  expanded by Woxi: `Simplify[4 (x - 1)/(2 - 3 x)]` is
+  `(4*(-1 + x))/(2 - 3*x)` in Wolfram and `(-4*(-1 + x))/(-2 + 3*x)` in
+  Woxi. Through it, `Integrate[4 (x - 1)/(2 - 3 x), x]` takes the other
+  logarithm.
+- A quotient that `Cancel` produced loses a tie to its flip in Wolfram,
+  while the literal input wins one: `Simplify[-2 x/(-2 + 2 x)]` is
+  `x/(1 - x)`, but `Simplify[-x/(-2 + x)]` stays `-(x/(-2 + x))`. Woxi's
+  candidate selection does not see the pre-`Cancel` input, so it keeps
+  `-(x/(-1 + x))` for the first.
+
+A global "return the input unless strictly simpler" guard was tried and
+rejected. Woxi's `wl_simplify_count` disagrees with `Simplify`SimplifyCount`
+on several decoded ties, such as `(-2 - 4 x)/(1 + 5 x)`, which is 16 for
+both forms in Wolfram.
+
+## Integrate of a polynomial over a linear denominator: expanded or combined
+
+Found by the differential fuzzer (seed 1796841264664599000, 2026-12-09).
+Wolfram sometimes returns such an antiderivative as an expanded sum and
+sometimes over a common denominator, and the choice depends on the
+numerator. LeafCount does not explain it:
+
+```text
+Integrate[(-5 + 2 x - 5 x^2 - 3 x^3)/(2 - 3 x), x]
+  Wolfram: -98/81 + (8*x)/9 + (7*x^2)/6 + x^3/3 + (61*Log[-2 + 3*x])/27
+  Woxi:    (-196 + 144*x + 189*x^2 + 54*x^3 + 366*Log[-2 + 3*x])/162
+Integrate[(1 + x^2 + x^3)/(2 - 3 x), x]
+  Both:    (196 - 180*x - 135*x^2 - 54*x^3 - 282*Log[2 - 3*x])/486
+```
+
+The expanded form has LeafCount 33 and the combined form 27 in both
+cases. Woxi always combines.

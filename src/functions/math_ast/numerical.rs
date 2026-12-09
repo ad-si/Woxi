@@ -3356,7 +3356,7 @@ pub fn expr_to_bigfloat(
         }
         // The real-valued cases of the exponential-integral family; a
         // complex value (negative argument) goes through the complex path.
-        "ExpIntegralE" | "LogIntegral" | "Gamma" => {
+        "ExpIntegralE" | "LogIntegral" | "Gamma" | "PolyLog" => {
           let (re, im) =
             exp_integral_family_bigfloat(name, args, bits, rm, cc)?;
           if im.is_zero() {
@@ -4015,7 +4015,7 @@ fn expr_to_complex_bigfloat(
         let (a, b) = expr_to_complex_bigfloat(&args[0], bits, rm, cc)?;
         Ok(complex_exp_integral_ei(&a, &b, bits, rm, cc))
       }
-      "ExpIntegralE" | "LogIntegral" | "Gamma" => {
+      "ExpIntegralE" | "LogIntegral" | "Gamma" | "PolyLog" => {
         exp_integral_family_bigfloat(name, args, bits, rm, cc)
       }
       "BesselJ" | "BesselI" if args.len() == 2 => {
@@ -8184,6 +8184,17 @@ fn exp_integral_family_bigfloat(
       let z = expr_to_bigfloat(z, bits, rm, cc)?;
       m::exp_integral_e_bigfloat(&nu, &z, bits, rm, cc).ok_or_else(fail)
     }
+    ("PolyLog", [Expr::Integer(n), x]) if (2..=200).contains(n) => {
+      let x = expr_to_bigfloat(x, bits, rm, cc)?;
+      crate::functions::math_ast::polylog::polylog_integer_real_bigfloat(
+        *n as usize,
+        &x,
+        bits,
+        rm,
+        cc,
+      )
+      .ok_or_else(fail)
+    }
     ("LogIntegral", [x]) => {
       let x = expr_to_bigfloat(x, bits, rm, cc)?;
       if x.is_positive() {
@@ -10181,7 +10192,7 @@ fn bigint_coeffs_to_f64(coeffs: &[num_bigint::BigInt]) -> Option<Vec<f64>> {
 }
 
 /// An integer coefficient as a `bits`-precision BigFloat.
-fn bigint_to_bigfloat(
+pub(crate) fn bigint_to_bigfloat(
   c: &num_bigint::BigInt,
   bits: usize,
   rm: astro_float::RoundingMode,

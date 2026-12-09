@@ -171,7 +171,7 @@ pub fn line_integral_convolution_plot_ast(
         }
       }
       Expr::Identifier(k) if k == "ColorFunctionScaling" => {
-        scaling = !matches!(value(), Expr::Identifier(ref v) if v == "False");
+        scaling = crate::functions::plot::color_function_scaling_on(&value());
       }
       Expr::Identifier(k) if k == "LineIntegralConvolutionScale" => {
         scale_px = try_eval_to_f64(&value()).filter(|s| *s >= 0.0);
