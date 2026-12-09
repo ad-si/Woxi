@@ -1100,7 +1100,7 @@ fn build_complex_float_result(
 }
 
 /// Correctly rounded `sin`/`cos`/`sinh`/`cosh` (and the inverse `atan`,
-/// `atanh` and `acosh`) of a machine real. The
+/// `asin`, `atan`, `atanh` and `acosh`) of a machine real. The
 /// platform libm's versions differ by ULPs between macOS, glibc and MSVC, which
 /// would move the last digit of the complex machine values built from them.
 mod cr {
@@ -1141,6 +1141,12 @@ mod cr {
   }
   pub(super) fn sinh(x: f64) -> f64 {
     eval(x, |v, cc| v.sinh(192, RoundingMode::ToEven, cc), f64::sinh)
+  }
+  pub(super) fn asin(x: f64) -> f64 {
+    eval(x, |v, cc| v.asin(192, RoundingMode::ToEven, cc), f64::asin)
+  }
+  pub(super) fn atan(x: f64) -> f64 {
+    eval(x, |v, cc| v.atan(192, RoundingMode::ToEven, cc), f64::atan)
   }
   pub(super) fn atanh(x: f64) -> f64 {
     eval(
@@ -3900,6 +3906,20 @@ fn try_complex_inverse_trig(
   Some(build_complex_float_result(rr, ri))
 }
 
+/// ArcCos of a machine real `y` in `(-1, 1)` the way wolframscript
+/// computes it for `ArcSech`: `Pi/2 - ArcSin[y]` for `|y| <= 1/2` and the
+/// half-angle `2 ArcTan[Sqrt[(1 - y)/(1 + y)]]` beyond, each from correctly
+/// rounded parts. This matches wolframscript's last digit where the
+/// platform's `acos` does not (`ArcSech[2.]` ends in …976, `acos(0.5)` in
+/// …979; `ArcSech[-2.]` in …957, the half-angle form in …953).
+fn machine_arccos(y: f64) -> f64 {
+  if y.abs() <= 0.5 {
+    std::f64::consts::FRAC_PI_2 - cr::asin(y)
+  } else {
+    2.0 * cr::atan(((1.0 - y) / (1.0 + y)).sqrt())
+  }
+}
+
 /// `ArcCosh[x] = I ArcCos[x]` for a machine real `x` in `[-1, 1]`: the
 /// angle, taken the way the complex formula `Log[x + Sqrt[x + 1] Sqrt[x -
 /// 1]]` takes it (as the argument of `x + I Sqrt[1 - x^2]`), so
@@ -5775,10 +5795,11 @@ pub fn arcsech_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // wolframscript does: ArcSech[1.0000001] is
       // I 0.0004472135770144862 and ArcSech[1.3] I 0.6931599075767539,
       // not the accurate ArcTan[Sqrt[x^2 - 1]] (…661603, …538). The real
-      // part is exactly 0.
+      // part is exactly 0. The angle is taken as `machine_arccos` takes it,
+      // to wolframscript's last digit on every platform.
       let y = 1.0 / x;
       if y.abs() < 1.0 {
-        return build_complex_float_result(0.0, y.acos());
+        return build_complex_float_result(0.0, machine_arccos(y));
       }
       // -1 <= x < 0: delegate for the complex result.
       return crate::evaluator::evaluate_function_call_ast(
