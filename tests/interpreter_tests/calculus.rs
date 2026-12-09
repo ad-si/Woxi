@@ -8285,6 +8285,69 @@ mod find_minimum {
     assert_eq!(result, "{1., {x -> 2.}}");
   }
 
+  // `Method -> "Newton"` takes trust-region steps. Started next to the
+  // saddle at the origin, where the Hessian is indefinite, the search must
+  // reach the nearby minimum at x = 1 — a line search along the Newton
+  // direction overshot to the minimum on the far side.
+  #[test]
+  fn newton_trust_region_from_an_indefinite_hessian() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "Round[FindArgMin[(x^2 - 1)^2 + y^2, {{x, 0.1}, {y, 0.5}}, \
+         Method -> \"Newton\"]]"
+      )
+      .unwrap(),
+      "{1, 0}"
+    );
+    assert_eq!(
+      interpret(
+        "Round[FindArgMin[(x^2 - 1)^2, {x, 0.1}, Method -> \"Newton\"]]"
+      )
+      .unwrap(),
+      "{1}"
+    );
+  }
+
+  // Regression: an objective whose zero set is a family of lines through a
+  // decaying Gaussian (a Demonstration's density minima) was flung far from
+  // the start by a steepest-descent step and then crept along a valley
+  // toward infinity. The trust-region Newton search stays near the start
+  // and lands on the zero lines y = ±1/√2, z = ±1/√2.
+  #[test]
+  fn newton_trust_region_stays_near_the_start() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "f = 16 E^(-x^2 - y^2 - z^2) (x^2 (1 - 2 y^2)^2 + y^2 (1 - 2 z^2)^2 \
+           + 2 x y (-1 + 2 y^2) (-1 + 2 z^2) Cos[0.4]); \
+         p = FindArgMin[Chop[f], {{x, 1}, {y, 1}, {z, 1}}, \
+           Method -> \"Newton\", MaxIterations -> 50, \
+           AccuracyGoal -> 2, PrecisionGoal -> 2]; \
+         {Norm[p] < 1.5, Round[Abs[Rest[p]], 0.01]}"
+      )
+      .unwrap(),
+      "{True, {0.71, 0.71}}"
+    );
+  }
+
+  // Explicit `AccuracyGoal` / `PrecisionGoal` settings end the search once
+  // the gradient and the step are within them, instead of iterating on to
+  // machine precision.
+  #[test]
+  fn accuracy_and_precision_goals_end_the_search() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "{(x /. Last[FindMinimum[x^4 + y^4, {{x, 1}, {y, 1}}, \
+           AccuracyGoal -> 2, PrecisionGoal -> 2]]) > 0.001, \
+         (x /. Last[FindMinimum[x^4 + y^4, {{x, 1}, {y, 1}}]]) < 0.001}"
+      )
+      .unwrap(),
+      "{True, True}"
+    );
+  }
+
   // The Newton iteration used to keep going once it sat at the rounding
   // floor of a large-magnitude root (the line search could no longer move,
   // so every remaining iteration repeated the last one), which made
