@@ -39914,6 +39914,14 @@ fn grid_cell_graphic(cell: &Expr) -> Option<(String, f64, f64)> {
   if let Some(svg) = traditional_inline_box_cell_svg(cell) {
     return parse_svg_dimensions(&svg).map(|d| (svg, d.nat_w, d.nat_h));
   }
+  // A list holding buttons (or other controls) draws them as pressable
+  // controls inside its braces, as it does as a `Column` item.
+  if matches!(cell, Expr::List(_))
+    && holds_control_item(cell)
+    && let Some(svg) = nested_layout_svg(cell)
+  {
+    return parse_svg_dimensions(&svg).map(|d| (svg, d.nat_w, d.nat_h));
+  }
   let svg = match cell {
     // `"label" -> Graphics[…]` is the idiom Wolfram demonstrations use for
     // a caption row with an inline swatch (e.g. a color-preview disk next
@@ -51084,6 +51092,19 @@ fn nested_layout_svg(expr: &Expr) -> Option<String> {
   if let Some(svg) = typeset_script_svg(expr) {
     return Some(svg);
   }
+  // A list holding a `Button` (or another control), however deeply nested
+  // and whatever `Style` it wears, is typeset as `{…, …}` with the control
+  // drawn as itself — a pressable button — rather than printed as its
+  // `Button[…]` source text.
+  if let Expr::List(items) = expr
+    && items.iter().any(holds_control_item)
+  {
+    let cells = items
+      .iter()
+      .map(control_list_cell)
+      .collect::<Option<Vec<_>>>()?;
+    return crate::functions::container_layout::list_layout_svg(cells);
+  }
   // `picture -> picture` is laid out the way a grid cell holding one is.
   if matches!(expr, Expr::Rule { .. })
     && crate::evaluator::lays_out_a_graphic(expr)
@@ -51425,6 +51446,50 @@ fn nested_layout_svg(expr: &Expr) -> Option<String> {
     }
   }
   None
+}
+
+/// Whether `expr` is, or (as a list) holds at any depth, a control that a
+/// layout draws as a widget — a `Button`, `Slider`, `Checkbox`, … — possibly
+/// under `Style[…]` wrappers. Box form has no picture for those, so a list
+/// holding one has to be laid out item by item (see `nested_layout_svg`).
+fn holds_control_item(expr: &Expr) -> bool {
+  match strip_style_wrappers(expr) {
+    Expr::List(items) => items.iter().any(holds_control_item),
+    Expr::FunctionCall { name, args } => match name.as_str() {
+      "Button" | "TogglerBar" | "Trigger" | "Slider" | "Manipulator"
+      | "Animator" | "PopupMenu" => args.len() >= 2,
+      "Checkbox" => !args.is_empty(),
+      _ => false,
+    },
+    _ => false,
+  }
+}
+
+/// The cell of a list item in a list laid out around its controls: a
+/// nested list keeps its own braces, a control or layout is drawn as a
+/// picture, and anything else is typeset from its box form, sitting on
+/// the line's baseline.
+fn control_list_cell(
+  item: &Expr,
+) -> Option<crate::functions::container_layout::ListCell> {
+  use crate::functions::container_layout::{ListCell, set_baseline_attr};
+  if let Expr::List(items) = item {
+    return items
+      .iter()
+      .map(control_list_cell)
+      .collect::<Option<Vec<_>>>()
+      .map(ListCell::List);
+  }
+  if let Some(svg) = nested_layout_svg(item) {
+    return Some(ListCell::Picture(svg));
+  }
+  let boxes =
+    crate::evaluator::dispatch::complex_and_special::expr_to_box_form(item);
+  let boxes = crate::strip_number_precision_markers(&boxes);
+  let layout = layout_box(&boxes, 14.0);
+  let mut svg = layout_to_svg(&layout, theme().text_primary);
+  set_baseline_attr(&mut svg, layout.baseline);
+  Some(ListCell::Picture(svg))
 }
 
 /// Whether a layout item is a framed box (`Framed[…]`, `Panel[…]`): it is
@@ -70652,6 +70717,17 @@ fn integral_label_runs(args: &[Expr], italic: bool) -> Option<Vec<LabelRun>> {
 /// Label runs for a piece sitting under a radical or on one side of a
 /// product or quotient, parenthesized when it is a compound piece so the
 /// grouping stays unambiguous: `√(eᶻ+1)`, not `√eᶻ+1`.
+/// Whether `expr` is a `Row`/`Column` layout (possibly under `Style`): a
+/// single box that a script attaches to without parentheses.
+fn is_layout_box_base(expr: &Expr) -> bool {
+  matches!(
+    strip_style_wrappers(expr),
+    Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "Row" | "Column")
+        && matches!(args.first(), Some(Expr::List(_)))
+  )
+}
+
 fn grouped_label_runs(expr: &Expr, italic: bool) -> Vec<LabelRun> {
   let runs = manipulate_label_runs(expr, italic);
   if !label_is_compound(expr) {
@@ -71329,9 +71405,11 @@ fn script_runs(
 ) -> Vec<LabelRun> {
   let marking = MARK_UNMAPPED_SUBSCRIPTS.with(std::cell::Cell::get);
   let mark = !superscript && marking;
-  // A compound base (`(r₁ r₂)^n`) keeps its parentheses.
+  // A compound base (`(r₁ r₂)^n`) keeps its parentheses. A `Row`/`Column`
+  // base is one box (`TemplateBox[…, "RowDefault"]`), which the front end
+  // raises a script on as it stands: `Row[{"a", "b"}]^2` reads `ab²`.
   let mut runs = args.first().map_or_default(|a| {
-    if superscript {
+    if superscript && !is_layout_box_base(a) {
       grouped_label_runs(a, italic)
     } else {
       manipulate_label_runs(a, italic)
