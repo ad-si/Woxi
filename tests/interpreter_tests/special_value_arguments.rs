@@ -1065,6 +1065,20 @@ mod differential_sweep {
   }
 
   #[test]
+  fn reciprocal_inverse_trig_does_not_depend_on_the_platform_libm() {
+    // ArcCoth[x] past 1 is the correctly rounded ArcTanh[1/x] (the platform's
+    // atanh is an ulp off on some systems), and ArcSech of a complex number
+    // on the real axis past 1 is ArcCosh of the reciprocal on its branch cut.
+    check(
+      "{ArcCoth[2.] == ArcTanh[0.5], ArcCoth[-3.] == ArcTanh[-1/3.], \
+       ArcCoth[2.] - ArcTanh[0.5], \
+       ArcSech[Complex[-2., 0.]] == ArcCosh[Complex[-0.5, 0.]]}",
+      "{True, True, 0., True}",
+      &[],
+    );
+  }
+
+  #[test]
   fn boolean_minimize_under_a_condition() {
     check(
       "{BooleanMinimize[x, x], BooleanMinimize[x || y, !x], \

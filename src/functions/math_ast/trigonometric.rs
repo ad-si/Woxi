@@ -5591,7 +5591,9 @@ pub fn arccoth_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         return Ok(id_expr("Indeterminate"));
       }
       if x.abs() > 1.0 {
-        return Ok(Expr::Real((1.0 / x).atanh()));
+        // The correctly rounded `ArcTanh` (as `ArcTanh[1/x]` gives it), not
+        // the platform's `atanh`, which is off by an ulp on some systems.
+        return Ok(Expr::Real(cr::atanh(1.0 / x)));
       } else if x == 0.0 {
         return crate::evaluator::evaluate_function_call_ast(
           "Complex",
@@ -5683,6 +5685,22 @@ pub fn arcsech_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Err(InterpreterError::EvaluationError(
       "ArcSech expects 1 argument".into(),
     ));
+  }
+  // On the real axis past 1 (or below 0) the value is `ArcCosh` of the
+  // reciprocal on its branch cut, approached from above, as the complex
+  // formula gives it (`ArcSech[Complex[2., 0.]]` is `0. + 1.0471975511965976*I`).
+  if let Some((re, 0.0)) = inexact_complex_argument(&args[0])
+    && !matches!(&args[0], Expr::Real(_))
+    && re != 0.0
+    && !(re > 0.0 && re <= 1.0)
+  {
+    return crate::evaluator::evaluate_function_call_ast(
+      "Complex",
+      &[Expr::Real(1.0 / re), Expr::Real(0.0)],
+    )
+    .and_then(|w| {
+      crate::evaluator::evaluate_function_call_ast("ArcCosh", &[w])
+    });
   }
   if let Some(r) = on_real_axis_as_complex("ArcSech", &args[0]) {
     return r;
