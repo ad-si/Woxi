@@ -10303,6 +10303,37 @@ fn inset_primitives(
   // is rendered here first (a Demonstration builds its little inset scene
   // inside the body and insets the variable), which is also what keeps it
   // from falling through to the text path and printing `-Graphics3D-`.
+  // `Inset[Tooltip[g, tip], …]` draws `g` exactly as `Inset[g, …]` does;
+  // the tip is recorded on a group around it (as for a `Tooltip` primitive)
+  // instead of the whole wrapper falling through to the text path and
+  // printing `-Graphics-`. `Mouseover[g, hover]` and `StatusArea[g, text]`
+  // likewise draw `g` as it is.
+  if let Expr::FunctionCall {
+    name: wrapper,
+    args: wargs,
+  } = &args[0]
+    && matches!(wrapper.as_str(), "Tooltip" | "Mouseover" | "StatusArea")
+    && !wargs.is_empty()
+  {
+    let mut inner_args = args.to_vec();
+    inner_args[0] = wargs[0].clone();
+    let inner = inset_primitives(&inner_args, errors)?;
+    let label = if wrapper == "Tooltip" {
+      wargs.get(1).map_or_default(tooltip_label_text)
+    } else {
+      String::new()
+    };
+    if label.trim().is_empty() {
+      return Some(inner);
+    }
+    let mut prims = Vec::with_capacity(inner.len() + 2);
+    prims.push(Primitive::TooltipGroupStart {
+      hex: hex_encode(&label),
+    });
+    prims.extend(inner);
+    prims.push(Primitive::TooltipGroupEnd);
+    return Some(prims);
+  }
   // `Inset[Labeled[g, label], …]` keeps its caption: the picture is
   // embedded as usual and the label text is stacked beneath it.
   if let Expr::FunctionCall {
@@ -46965,6 +46996,17 @@ pub fn tooltip_label_text(label: &Expr) -> String {
         "Text" | "Framed" | "Pane" | "Panel" | "Item" | "Tooltip"
         | "Labeled" => tooltip_label_text(&args[0]),
         wrapper if is_style_wrapper(wrapper) => tooltip_label_text(&args[0]),
+        // `StringForm["x = ``", v]` reads as its filled-in template.
+        "StringForm" if matches!(&args[0], Expr::String(_)) => {
+          let Expr::String(template) = &args[0] else {
+            unreachable!()
+          };
+          crate::functions::string_ast::format_string_form_with(
+            template,
+            &args[1..],
+            tooltip_label_text,
+          )
+        }
         _ => crate::syntax::expr_to_output(label),
       }
     }

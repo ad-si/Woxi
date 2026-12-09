@@ -6570,6 +6570,100 @@ font-size=\"90%\">i</tspan>"
   }
 
   #[test]
+  fn test_inset_tooltip_graphic_embeds_picture() {
+    // `Inset[Tooltip[g, tip], pos, opos]` draws `g` with `tip` shown on
+    // hover. Regression: `Tooltip[…]` was not peeled off the inset object,
+    // so the whole wrapper fell through to the text path and printed
+    // `-Graphics-` instead of the picture.
+    clear_state();
+    let svg = interpret(
+      "ExportString[Graphics[Inset[Tooltip[Graphics[Disk[]], \"tip text\"], \
+       ImageScaled[{1, 1}], {Right, Top}], PlotRange -> {{0, 1}, {0, 1}}], \
+       \"SVG\"]",
+    )
+    .unwrap();
+    assert!(
+      svg.contains("ellipse"),
+      "Inset[Tooltip[…]] did not draw the nested disk: {svg}"
+    );
+    assert!(
+      !svg.contains("-Graphics-"),
+      "Inset[Tooltip[…]] fell back to printing the object as text: {svg}"
+    );
+    assert!(
+      !svg.contains(">tip text<"),
+      "the tooltip text must not be drawn into the picture: {svg}"
+    );
+  }
+
+  #[test]
+  fn test_inset_mouseover_graphic_embeds_picture() {
+    clear_state();
+    let svg = interpret(
+      "ExportString[Graphics[Inset[Mouseover[Graphics[Disk[]], \
+       Graphics[Circle[]]], {0.5, 0.5}], PlotRange -> {{0, 1}, {0, 1}}], \
+       \"SVG\"]",
+    )
+    .unwrap();
+    assert!(svg.contains("ellipse"), "{svg}");
+    assert!(!svg.contains("-Graphics-"), "{svg}");
+  }
+
+  #[test]
+  fn test_graphics3d_epilog_inset_tooltip_chart() {
+    // A `Graphics3D` whose `Epilog` insets a `Tooltip`-wrapped chart in a
+    // corner: the chart must be drawn over the 3-D scene, not `-Graphics-`.
+    clear_state();
+    let svg = interpret(
+      "ExportString[Graphics3D[Cuboid[], Epilog -> Inset[Tooltip[\
+       BarChart[{1, 2, 3}, BarOrigin -> Left, ImageSize -> 100], \"tip\"], \
+       ImageScaled[{1, 1}], {Right, Top}]], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(!svg.contains("-Graphics-"), "{svg}");
+    assert!(
+      svg.matches("<svg").count() >= 3,
+      "chart not embedded: {svg}"
+    );
+  }
+
+  #[test]
+  fn test_graphics3d_epilog_spans_whole_picture() {
+    // `Epilog` coordinates run from `{0, 0}` to `{1, 1}` across the whole
+    // (non-square) picture. Regression: the overlay kept a square aspect
+    // ratio, so it was centered and clipped to a square, cutting off
+    // anything inset at the right edge of a wide picture.
+    clear_state();
+    let svg = interpret(
+      "ExportString[Graphics3D[Cuboid[], ImageSize -> {500, 250}, \
+       Epilog -> Disk[{0.9, 0.5}, 0.05]], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(
+      !svg.contains("plotClip_499x249_"),
+      "Epilog overlay clipped to a centered square: {svg}"
+    );
+    let i = svg.rfind("<ellipse cx=\"").unwrap() + 13;
+    let cx: f64 = svg[i..i + svg[i..].find('"').unwrap()].parse().unwrap();
+    assert!((cx - 450.0).abs() < 2.0, "cx = {cx}: {svg}");
+  }
+
+  #[test]
+  fn test_tooltip_label_text_fills_string_form() {
+    // A `StringForm` tooltip shows its filled-in template, not the
+    // `StringForm[…]` call.
+    clear_state();
+    let svg = interpret(
+      "ExportString[Graphics[Tooltip[Disk[], \
+       StringForm[\"value = ``\", 42]]], \"SVG\"]",
+    )
+    .unwrap();
+    let hex: String =
+      "value = 42".bytes().map(|b| format!("{b:02x}")).collect();
+    assert!(svg.contains(&hex), "{svg}");
+  }
+
+  #[test]
   fn test_graphics3d_inset_text_draws_label() {
     // `Inset[obj, {x, y, z}]` in `Graphics3D` — the Demonstrations gallery's
     // usual way to place a label, almost always as
