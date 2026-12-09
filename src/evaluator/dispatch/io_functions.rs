@@ -6084,7 +6084,12 @@ fn graphics_list_cell(
         .collect::<Option<Vec<_>>>()?,
     ))
   } else {
-    let svg = with_image_size_multiplier(LIST_MULTIPLIER, || expr_to_svg(expr));
+    let svg = with_image_size_multiplier(
+      crate::functions::container_layout::nested_image_size_multiplier(
+        LIST_MULTIPLIER,
+      ),
+      || expr_to_svg(expr),
+    );
     (!svg.is_empty()).then_some(ListCell::Picture(svg))
   }
 }
@@ -9689,6 +9694,7 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
       // The layout's automatically sized pictures are drawn at its reduced
       // size: lay it out again with that size in effect.
       if let Some(m) = layout_image_size_multiplier(name, args)
+        .map(crate::functions::container_layout::nested_image_size_multiplier)
         && m != crate::functions::container_layout::image_size_multiplier()
       {
         return crate::functions::container_layout::with_image_size_multiplier(
@@ -10651,7 +10657,9 @@ fn tableform_graphics_grid_svg(args: &[Expr]) -> Option<String> {
     for cell in cells {
       // A table draws its automatically sized pictures at half size.
       let svg = crate::functions::container_layout::with_image_size_multiplier(
-        crate::functions::container_layout::LIST_MULTIPLIER,
+        crate::functions::container_layout::nested_image_size_multiplier(
+          crate::functions::container_layout::LIST_MULTIPLIER,
+        ),
         || expr_to_svg(cell),
       );
       if svg.is_empty() {

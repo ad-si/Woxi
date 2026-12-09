@@ -982,6 +982,37 @@ mod column_visual_mode {
     );
   }
 
+  #[test]
+  fn column_spacing_is_in_ems_of_the_inherited_font_size() {
+    // A size set around the column (`Style`, or a `BaseStyle` of an
+    // enclosing layout) makes its ems larger too: at 20 pt, lines
+    // 3.93 em = 78.6 pt apart, not 3 ems of 14 pt text plus a taller line.
+    let pitch = |code: &str| {
+      let ys = text_ys(code);
+      ys[1] - ys[0]
+    };
+    let close = |a: f64, b: f64| (a - b).abs() < 0.6;
+    for code in [
+      "Style[Column[{\"a\", \"b\"}, Spacings -> 3], 20]",
+      "Style[Column[{\"a\", \"b\"}, Left, 3], 20]",
+      "Style[Column[{\"a\", \"b\"}, Spacings -> {1, 3}], FontSize -> 20]",
+    ] {
+      let p = pitch(code);
+      assert!(close(p, 3.93 * 20.0), "{code}: {p}");
+    }
+    let p = pitch("Style[Column[{\"a\", \"b\"}, Spacings -> 5], 10]");
+    assert!(close(p, 5.93 * 10.0), "{p}");
+    // A position spacing scales the same way.
+    let p =
+      pitch("Style[Column[{\"a\", \"b\"}, Spacings -> {1, {2 -> 3}}], 20]");
+    assert!(close(p, 3.93 * 20.0), "{p}");
+    // Without a size the 14 pt ems stay.
+    assert_eq!(
+      pitch("Style[Column[{\"a\", \"b\"}, Spacings -> 3], Red]"),
+      55.0
+    );
+  }
+
   fn text_ys(code: &str) -> Vec<f64> {
     clear_state();
     let svg = interpret_with_stdout(code).unwrap().graphics.unwrap();
