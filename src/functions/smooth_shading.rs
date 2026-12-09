@@ -471,7 +471,7 @@ pub(crate) fn coherent_flips(tris: &[[Point3D; 3]]) -> Vec<bool> {
 /// is shared by exactly two of them. Corners are matched to a millionth of
 /// the surface's extent, so a seam where the sampling wraps around (the
 /// meridian of a sphere at `t = 0` and `t = 2 π`) still closes.
-fn is_closed(tris: &[[Point3D; 3]]) -> bool {
+pub(crate) fn is_closed(tris: &[[Point3D; 3]]) -> bool {
   let extent = tris.iter().flatten().fold(0.0_f64, |m, p| {
     m.max(p.x.abs()).max(p.y.abs()).max(p.z.abs())
   });

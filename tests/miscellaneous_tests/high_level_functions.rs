@@ -3132,6 +3132,46 @@ mod high_level_functions {
     }
 
     #[test]
+    fn test_matrix_form_table_spacing() {
+      // `TableSpacing -> n` leaves n blank lines between rows and n spaces
+      // between columns of the text grid.
+      assert_eq!(
+        interpret("ToString[MatrixForm[{{1, 2}, {3, 4}}, TableSpacing -> 3]]")
+          .unwrap(),
+        "1   2\n\n\n\n3   4"
+      );
+      // `{rows, columns}` spaces the two levels separately.
+      assert_eq!(
+        interpret(
+          "ToString[MatrixForm[{{1, 22}, {3, 4}}, TableSpacing -> {0, 1}]]"
+        )
+        .unwrap(),
+        "1  22\n3  4"
+      );
+      assert_eq!(
+        interpret(
+          "ToString[MatrixForm[{{1, 2}, {3, 4}}, TableSpacing -> {2, Automatic}]]"
+        )
+        .unwrap(),
+        "1   2\n\n\n3   4"
+      );
+      // A vector is a single column spaced by the row gap.
+      assert_eq!(
+        interpret("ToString[MatrixForm[{1, 2, 3}, TableSpacing -> 2]]")
+          .unwrap(),
+        "1\n\n\n2\n\n\n3"
+      );
+      // Other options keep the default spacing.
+      assert_eq!(
+        interpret(
+          "ToString[MatrixForm[{{1, 2}, {3, 4}}, TableAlignments -> Right]]"
+        )
+        .unwrap(),
+        "1   2\n\n3   4"
+      );
+    }
+
+    #[test]
     fn test_number_form_digit_block() {
       // DigitBlock -> n groups integer-part digits into blocks of n from the
       // right, separated by commas by default.
