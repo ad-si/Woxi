@@ -899,8 +899,9 @@ pub(crate) fn register_standard_context_symbols(ctx: &str) {
     crate::prepend_to_context_path(ctx);
   }
   if ctx == "BarCharts`" {
-    // Its exports that are not System symbols (its own `BarChart` would
-    // shadow the System one, which Woxi keeps).
+    // Its exports that are not System symbols. Its own `BarChart` shadows
+    // the System one while the package is on `$ContextPath`; dispatch
+    // redirects the bare name (see `evaluate_function_call_ast_inner`).
     for name in [
       "BarEdgeStyle",
       "BarEdges",
@@ -1807,6 +1808,12 @@ fn evaluate_function_call_ast_inner(
     // Combinatorica's permutation inverse is the built-in one.
     "Combinatorica`InversePermutation" => "InversePermutation",
     "PieCharts`PieChart" => "PieChart",
+    // The legacy `BarCharts`` package exports a `BarChart` of its own; with
+    // the package on `$ContextPath` (ahead of `System``) that is the one a
+    // bare `BarChart` names, as a printed `BarCharts`BarChart[…]` reads back.
+    "BarChart" if crate::context_path_contains("BarCharts`") => {
+      "BarCharts`BarChart"
+    }
     "Derangements" if combinatorica_active() => "Combinatorica`Derangements",
     "NextPermutation" if combinatorica_active() => {
       "Combinatorica`NextPermutation"

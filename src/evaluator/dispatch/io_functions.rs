@@ -1873,6 +1873,10 @@ pub fn dispatch_io_functions(
           return Some(Ok(unevaluated("Get", args)));
         }
       };
+      // A shipped package named in another letter case is still found,
+      // as on the case-insensitive file systems of macOS and Windows.
+      let filename = crate::utils::standard_context_ignoring_case(&filename)
+        .unwrap_or(filename);
       // A package that ships with the Wolfram Language loads as a no-op:
       // Woxi keeps every built-in in one namespace, so there is nothing to
       // read. There may be something to put on `$ContextPath` though (see
