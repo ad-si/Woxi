@@ -1151,6 +1151,26 @@ mod cr {
   pub(super) fn cosh(x: f64) -> f64 {
     eval(x, |v, cc| v.cosh(192, RoundingMode::ToEven, cc), f64::cosh)
   }
+  /// `atan2(y, x)` for `y > 0` and `x != 0`.
+  pub(super) fn atan2_upper(y: f64, x: f64) -> f64 {
+    const BITS: usize = 192;
+    let rm = RoundingMode::ToEven;
+    let Ok(mut cc) = crate::functions::math_ast::numerical::astro_consts()
+    else {
+      return y.atan2(x);
+    };
+    let big = |v: f64| {
+      crate::functions::math_ast::numerical::bigfloat_from_f64(v, BITS)
+    };
+    let angle = big(y).div(&big(x.abs()), BITS, rm).atan(BITS, rm, &mut cc);
+    let angle = if x < 0.0 {
+      cc.pi(BITS, rm).sub(&angle, BITS, rm)
+    } else {
+      angle
+    };
+    super::super::numerical::bigfloat_to_f64_approx(&angle)
+      .unwrap_or(y.atan2(x))
+  }
 }
 
 /// Evaluate the whole sinc quotient before rounding to machine precision.
@@ -5685,21 +5705,20 @@ pub fn arcsech_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "ArcSech expects 1 argument".into(),
     ));
   }
-  // On the real axis of the complex plane, ArcSech[z] is ArcCosh[1/z] of the
-  // complex reciprocal, which is evaluated with complex arithmetic (giving
-  // wolframscript's last digit, e.g. ArcSech[Complex[2., 0.]]).
+  // On the real axis of the complex plane outside [-1, 1], ArcSech[z] is
+  // purely imaginary, computed the way wolframscript's complex arithmetic
+  // gives its last digit (ArcSech[Complex[2., 0.]] is 0. + 1.0471975511965976 I).
   if !matches!(&args[0], Expr::Real(_))
     && let Some((re, 0.0)) = inexact_complex_argument(&args[0])
-    && re != 0.0
+    && re.abs() > 1.0
+    && re.is_finite()
   {
-    let reciprocal = crate::evaluator::evaluate_function_call_ast(
-      "Complex",
-      &[Expr::Real(1.0 / re), Expr::Real(0.0)],
-    )?;
-    return crate::evaluator::evaluate_function_call_ast(
-      "ArcCosh",
-      &[reciprocal],
-    );
+    // For |w| < 1 (w = 1/z) ArcCosh[w] is I ArcCos[w], with ArcCos taken
+    // as the argument of w + I Sqrt[1 - w^2] (correctly rounded, so the
+    // value does not depend on the platform's libm).
+    let w = 1.0 / re;
+    let im = cr::atan2_upper((1.0 - w * w).sqrt(), w);
+    return build_complex_float_result(0.0, im);
   }
   if let Some(r) = on_real_axis_as_complex("ArcSech", &args[0]) {
     return r;
