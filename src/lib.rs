@@ -4036,9 +4036,10 @@ fn is_display_wrapper(expr: &syntax::Expr) -> bool {
   }
 }
 
-/// `Style[Labeled[…], dirs…]` and `TraditionalForm[Labeled[…]]` (in any
-/// nesting) style the whole captioned picture: the directives and the form
-/// reach the text inside the content and every label. Rewrites such a
+/// `Style[Labeled[…], dirs…]`, `TraditionalForm[Labeled[…]]` and
+/// `Text[Labeled[…]]` (in any nesting) style the whole captioned picture:
+/// the directives, the form and the text face reach the text inside the
+/// content and every label. Rewrites such a
 /// wrapper into the `Labeled` with the wrapper moved onto that text, which
 /// the `Labeled` composition can draw; `None` for anything else.
 fn distribute_wrapper_into_labeled(
@@ -4063,6 +4064,16 @@ fn distribute_wrapper_into_labeled(
     return None;
   };
   let wrap: Box<dyn Fn(&syntax::Expr) -> syntax::Expr> = match name.as_str() {
+    // `Text[Labeled[…]]` sets the content and every caption in the text
+    // face.
+    "Text" if args.len() == 1 => Box::new(|e: &syntax::Expr| match e {
+      syntax::Expr::FunctionCall { name, args }
+        if name == "Text" && args.len() == 1 =>
+      {
+        e.clone()
+      }
+      _ => helpers::call1("Text", e.clone()),
+    }),
     "TraditionalForm" if args.len() == 1 => {
       Box::new(|e: &syntax::Expr| push_form_to_text(e, "TraditionalForm"))
     }
@@ -4337,6 +4348,15 @@ fn render_grid_if_needed(expr: syntax::Expr) -> syntax::Expr {
     syntax::Expr::FunctionCall { name, args }
       if name == "Text" && args.len() == 1 =>
     {
+      // `Text[Labeled[table, caption]]`: the caption is text too, so it is
+      // set in the text face along with the table it labels rather than in
+      // the monospace face of a bare layout.
+      if let Some(labeled) = distribute_wrapper_into_labeled(&expr)
+        && let graphics @ syntax::Expr::Graphics { .. } =
+          render_grid_if_needed(labeled)
+      {
+        return graphics;
+      }
       // `Text[Pane[Grid[…], size]]`: the pane only sizes the table, so it
       // is drawn as the table it wraps.
       let mut content = args[0].clone();
