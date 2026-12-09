@@ -33270,3 +33270,56 @@ mod linear_denominator_log_orientation {
     }
   }
 }
+
+/// Wolfram writes an antiderivative's arctangent of a sum led by a negative
+/// term through the odd symmetry: `-ArcTan[2 - x]`, not `ArcTan[-2 + x]`.
+#[test]
+fn antiderivative_arctan_orientation() {
+  for (code, expected) in [
+    ("Integrate[1/(5 - 4 x + x^2), x]", "-ArcTan[2 - x]"),
+    ("Integrate[1/(5 + 4 x + x^2), x]", "ArcTan[2 + x]"),
+    ("Integrate[-1/(-5 + 4 x - x^2), x]", "-ArcTan[2 - x]"),
+    ("Integrate[1/(-5 + 4 x - x^2), x]", "ArcTan[2 - x]"),
+    ("Integrate[1/(2 x^2 - 2 x + 1), x]", "-ArcTan[1 - 2*x]"),
+    (
+      "Integrate[x/(5 - 4 x + x^2), x]",
+      "-2*ArcTan[2 - x] + Log[5 - 4*x + x^2]/2",
+    ),
+    ("Integrate[1/(13 - 4 x + x^2), x]", "ArcTan[(-2 + x)/3]/3"),
+    (
+      "Integrate[(-1 - 4 x^2)/(-5 + 4 x - x^2), x]",
+      "4*x - 13*ArcTan[2 - x] + 8*Log[5 - 4*x + x^2]",
+    ),
+  ] {
+    assert_eq!(interpret(code).unwrap(), expected, "{code}");
+  }
+}
+
+/// A quotient of polynomials with rational coefficients integrates with
+/// each polynomial's denominators cleared and the leftover scale kept
+/// outside the antiderivative, as Wolfram writes it.
+#[test]
+fn rational_coefficient_quotient() {
+  for (code, expected) in [
+    ("Integrate[1/(x^2 + x + 1/2), x]", "2*ArcTan[1 + 2*x]"),
+    ("Integrate[1/(x^2/2 - x + 1), x]", "-2*ArcTan[1 - x]"),
+    (
+      "Integrate[(3 + x)/(x^2/2 - x + 1), x]",
+      "2*(-4*ArcTan[1 - x] + Log[2 - 2*x + x^2]/2)",
+    ),
+    (
+      "Integrate[(x/3 + 1)/(x^2/2 + 1), x]",
+      "(2*((3*ArcTan[x/Sqrt[2]])/Sqrt[2] + Log[2 + x^2]/2))/3",
+    ),
+    (
+      "Integrate[(x/3 + 1)/(x^2 - 1), x]",
+      "(2*Log[1 - x] - Log[1 + x])/3",
+    ),
+    (
+      "Integrate[1/(x^2/3 + x/2 + 1), x]",
+      "4*Sqrt[3/13]*ArcTan[(3 + 4*x)/Sqrt[39]]",
+    ),
+  ] {
+    assert_eq!(interpret(code).unwrap(), expected, "{code}");
+  }
+}

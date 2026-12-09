@@ -8176,10 +8176,23 @@ The order in fact does not depend on the graph alone. `Graph[{4,1,2,7,3,6,5},
 `VertexList` order is mostly ignored; but `Graph[{7,6,5,4,3,2,1}, {6->7}]`
 gives `{3,6,7,1,5,2,4}`, and relabeling the same graph to the matching
 strings gives `{c,d,e,f,g,b,a}`. That is WL's internal vertex hashing showing
-through, and it is deterministic per run but not derivable. Woxi always
-returns the lexicographically smallest topological order (Kahn's algorithm,
-ties broken by `VertexList` index) — a valid ordering, just not always WL's.
-**Not reproducible.**
+through, and it is deterministic per run but not derivable.
+
+All of WL's orders above are depth-first, though: a vertex whose only
+successor has no other predecessor is always directly followed by it (`6, 7`
+above), and code relies on that (pairing each vertex of a bipartite
+equation/variable graph with the next one in the order). Woxi returns the
+reverse postorder of a DFS that starts from the vertices in `VertexList` order
+and follows edges in edge-list order. That matches WL on `{1->2, 1->3, 2->4,
+3->4}` and `{1->2, 3->4}`, but gives `{2,1,3}` for `{1->3, 2->3}` and for
+`Graph[{1,2,3}, {1->3}]`. **Not reproducible.**
+
+### `FindIndependentEdgeSet` choice
+
+Woxi starts from a greedy matching in edge-list order, enlarges it along
+augmenting paths (Edmonds' blossom algorithm) and lists the chosen edges in
+edge-list order. The result is always a maximum matching, but when several
+exist WL's choice and order have not been verified against `wolframscript`.
 
 ### `FindHamiltonianPath` choice
 
@@ -9413,17 +9426,50 @@ vertex and edge order may differ.
 
 ### `PolyhedronData[]` lists fewer entities than Wolfram, so positions differ
 
-`PolyhedronData[]` holds the 162 solids Woxi knows, while Wolfram's list
+`PolyhedronData[]` holds the 168 solids Woxi knows, while Wolfram's list
 has 195 (a Demonstration drives a `1`–`195` slider through
 `PolyhedronData[][[n]]`). Positions therefore name different solids: the
 stored snapshots of that Demonstration show the `Icosidodecahedron` at
-position `127` (Woxi: position `85`) and a nonconvex uniform star polyhedron
+position `127` (Woxi: position `87`) and a nonconvex uniform star polyhedron
 with octahedral symmetry at position `51`.
-Positions `163`–`195` are out of range in Woxi (`Part::partw`). The missing
-entities appear to be nonconvex uniform polyhedra and similar solids, but which
-ones, and how Wolfram sorts the family entries (`{"Antiprism", n}`,
-`{"Prism", n}`, …) among the names, could not be determined without
-`wolframscript`, so the catalog has not been extended.
+Positions `169`–`195` are out of range in Woxi (`Part::partw`).
+
+Another Demonstration stores a whole `PolyhedronData[]` list (as a popup
+menu's values) from some Wolfram version. It also has 195 entries, sorted
+like Woxi's (family entries such as `{"Antiprism", 4}` among the names by
+their first word), but with the `Icosidodecahedron` at position `102`, so
+the list changes between versions. Of its entries Woxi still lacks
+`{"CubeFourCompound", 1}`, `{"CubeFourCompound", 2}`,
+`CubeOctahedronCompound`, `CubeOctahedronFiveCompound`,
+`CubeOctahedronThreeCompound`, `CubeSixCompound`, `CubeTenCompound`,
+`DodecahedronFiveCompound`, `DodecahedronIcosahedronCompound`,
+`DodecahedronSixCompound`, `DodecahedronSmallTriambicIcosahedronCompound`,
+`Echidnahedron`, `ElongatedDodecahedron`, `EscherSolid`,
+`GreatRhombicTriacontahedron`, `IcosahedronFiveCompound`,
+`IcosahedronSixCompound`, `IcosahedronTwoCompound`,
+`{"OctahedronFourCompound", 1}`, `{"OctahedronFourCompound", 2}`,
+`OctahedronTenCompound`, `PentagonalPrismSixCompound`,
+`{"RhombicDodecahedronStellation", 2}`,
+`{"RhombicDodecahedronStellation", 3}`, `RhombicEnneacontahedron`,
+`SmallTriambicIcosahedron`, `{"TetrahedronFourCompound", 1}` to `3` and
+`TetrahedronSixCompound`. It names `DuererSolid`,
+`ElongatedSquareDipyramid` and `Gyrobifastigium` where Woxi's canonical
+names are `DuerersSolid`, `EquilateralElongatedSquareDipyramid` and
+`EquilateralGyrobifastigium` (the old names are aliases), lists a plain
+`CubeFourCompound` as the two numbered variants, and leaves out
+`BilinskiDodecahedron` and `Hemicube`, which Woxi lists.
+
+### `PolyhedronData` tetrahedron/octahedron compounds and cumulated solids are unverified
+
+`TetrahedronTwoCompound`, `TetrahedronFiveCompound`,
+`TetrahedronTenCompound`, `OctahedronFiveCompound`, `CumulatedTetrahedron`
+and `CumulatedDodecahedron` are built from Woxi's own tetrahedron,
+dodecahedron, icosidodecahedron and five-cube compound data without access to
+`wolframscript`. The five tetrahedra are one of the two mirror-image choices
+(which one Wolfram uses is unknown). The vertex order (the base solid's order,
+or sorted by coordinates for the cumulated solids), face order, the printed
+form of the exact coordinates and the `"Classes"` lists may differ from
+Wolfram's.
 
 ### `Solve` roots with a symbolic parameter keep the quadratic-formula form
 
@@ -10780,6 +10826,15 @@ from a stated rule or needs missing machinery:
   Woxi's plain triangle, not WL's curved-back head. The legacy 2D
   `VectorScale -> s` follows a snapshot only (see the section on
   `VectorScale` arrow lengths).
+- `VectorPlot`: `VectorRange -> Automatic` is not implemented. Woxi colors
+  (and, under `VectorScaling -> Automatic`, sizes) the arrows over the full
+  magnitude range of the samples. WL leaves out outliers, so a field with
+  poles gets its full gradient on the ordinary arrows and clamps the ones
+  next to a pole to the top color. A front-end snapshot of a two-charge
+  field on a 12-across lattice (115 magnitudes, 0.18 to 4.59) put the top
+  at the sixth-largest magnitude, 2.42, so the cutoff lies between 2.42 and
+  2.675. Both `hi + (hi - lo)` over the 17.5 %/82.5 % quantiles (2.57) and
+  `Mean + 2 StandardDeviation` (2.48) fit that, so the rule is still unknown.
 - `TimelinePlot`: WL widens the date range so callout boxes fit; Woxi
   keeps the 6% padding. Overlapping callout boxes are not stacked into
   further rows.
@@ -12477,6 +12532,9 @@ size but still in the default sans-serif upright face; Wolfram sets them in
 italic Times like the rest of the plot's text. `LabelStyleSpec` carries only
 the color, size, weight and slant, and the tick label writer applies none
 of the face or slant.
+The same holds for `LabelStyle -> {FontFamily -> "Times", …}`: a
+`ParametricPlot` or `Plot` frame's tick numbers stay sans-serif while
+Wolfram sets them in Times (seen in a Demonstration's color-bar insets).
 
 ### `"M10DefaultDensityGradient"` is not a known color scheme
 
