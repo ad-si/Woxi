@@ -7228,8 +7228,10 @@ fn bar_chart_3d_grid(
         .into(),
     )
   };
+  // Unlike the side-by-side layout, Wolfram stands a grid's vertical axis
+  // on the back-right edge, where the front rows of bars cannot hide it.
   let mut defaults =
-    bar_chart3d_options(&[], rows as f64, cols as f64, false, false);
+    bar_chart3d_options(&[], rows as f64, cols as f64, true, false);
   for d in &mut defaults {
     if let Expr::Rule { pattern, .. } = d
       && matches!(pattern.as_ref(), Expr::Identifier(n) if n == "Ticks")

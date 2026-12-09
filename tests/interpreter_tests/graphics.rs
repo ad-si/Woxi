@@ -35853,6 +35853,21 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
+    /// A grid's vertical axis stands on the back-right edge, so the front
+    /// row of bars does not cover its tick labels.
+    #[test]
+    fn bar_chart_3d_grid_layout_puts_vertical_axis_on_the_right() {
+      clear_state();
+      assert_eq!(
+        interpret(
+          "AxesEdge /. Options[BarChart3D[{{1, 2}, {3, 4}}, \
+             ChartLayout -> \"Grid\"]]"
+        )
+        .unwrap(),
+        "{{-1, -1}, {1, -1}, {1, 1}}"
+      );
+    }
+
     /// A grid's rows each take their own series color, and its floor axes
     /// are ticked at the integer row and column positions.
     #[test]
