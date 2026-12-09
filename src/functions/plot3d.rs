@@ -8953,6 +8953,12 @@ fn v_len(a: [f64; 3]) -> f64 {
   v_dot(a, a).sqrt()
 }
 
+/// `a` scaled to unit length (a zero vector stays zero).
+fn v_normalize(a: [f64; 3]) -> [f64; 3] {
+  let len = v_len(a);
+  if len > 0.0 { v_scale(a, 1.0 / len) } else { a }
+}
+
 fn point3d_expr(p: [f64; 3]) -> Expr {
   Expr::List(vec![Expr::Real(p[0]), Expr::Real(p[1]), Expr::Real(p[2])].into())
 }
@@ -10169,6 +10175,11 @@ struct StyleState3D {
   /// `VertexNormals` of the polygon being added: one normal per vertex,
   /// lighting each corner with its own normal so a mesh of flat facets
   /// shades as the smooth surface it samples.
+  ///
+  /// On a smooth `Surface3D` a non-similar `GeometricTransformation` has
+  /// mapped, it holds three normals per triangle (its corners in order):
+  /// the corner normals of the surface as it was before the map, carried
+  /// through it. See [`transform_primitive3d`].
   vertex_normals: Option<std::sync::Arc<Vec<[f64; 3]>>>,
   /// `Arrowheads[spec]`: the heads of the arrows that follow, as
   /// `(size, absolute, position)` (see
@@ -12608,7 +12619,40 @@ fn transform_primitive3d(prim: &mut Primitive3D, xf: &Affine3) {
       *p2 = xf.apply(*p2);
       *radius *= scale;
     }
-    Primitive3D::Surface3D { tris, .. } => {
+    Primitive3D::Surface3D {
+      tris,
+      style,
+      smooth,
+      ..
+    } => {
+      // Which facets of a smooth surface blend into one another (and
+      // which meet at a crease) is settled on the surface as given, not
+      // on its image: squashing a faceted solid flat (`ScalingTransform`
+      // by 0.05 along one axis, embossing it on a coin) folds every crease
+      // to almost nothing, yet Wolfram still lights its facets apart. So
+      // the corner normals are taken before the map and carried through it.
+      if *smooth && !xf.is_similarity() {
+        let normals = transformed_surface_normals(style, tris.len())
+          .unwrap_or_else(|| {
+            let corners: Vec<[Point3D; 3]> =
+              tris.iter().map(|&(a, b, c)| [a, b, c]).collect();
+            crate::functions::smooth_shading::vertex_normals(&corners)
+          });
+        style.vertex_normals = Some(std::sync::Arc::new(
+          normals
+            .iter()
+            .flatten()
+            .map(|&n| v_normalize(xf.apply_normal(n)))
+            .collect(),
+        ));
+      } else if let Some(normals) = &style.vertex_normals {
+        style.vertex_normals = Some(std::sync::Arc::new(
+          normals
+            .iter()
+            .map(|&n| v_normalize(xf.apply_normal(n)))
+            .collect(),
+        ));
+      }
       for (a, b, c) in tris {
         *a = xf.apply(*a);
         *b = xf.apply(*b);
@@ -12616,6 +12660,23 @@ fn transform_primitive3d(prim: &mut Primitive3D, xf: &Affine3) {
       }
     }
   }
+}
+
+/// The per-corner normals a transformed smooth `Surface3D` carries in its
+/// style (three per triangle), when they match its `tri_count` triangles.
+fn transformed_surface_normals(
+  style: &StyleState3D,
+  tri_count: usize,
+) -> Option<Vec<[[f64; 3]; 3]>> {
+  let normals = style.vertex_normals.as_ref()?;
+  (normals.len() == 3 * tri_count).then(|| {
+    normals
+      .as_chunks::<3>()
+      .0
+      .iter()
+      .map(|c| [c[0], c[1], c[2]])
+      .collect()
+  })
 }
 
 /// Replace the 1-based vertex indices inside a `GraphicsComplex` primitive
@@ -19433,6 +19494,32 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // So is the far side of any solid under `FaceForm[front, None]`.
     let closed_center =
       solid_interior.filter(|_| prim_opacity >= 1.0 || !prim_style.back_faces);
+    // A closed surface squashed by an anisotropic transform (a faceted
+    // solid embossed flat on a coin) is too thin for the depth order of its
+    // near and far facets to be told apart, so its far side is dropped the
+    // same way. Its facets, wound alike, say which side is out.
+    let closed_outward = match prim {
+      Primitive3D::Surface3D {
+        tris: surface,
+        style,
+        smooth: true,
+        ..
+      } if prim_opacity >= 1.0
+        && closed_center.is_none()
+        && transformed_surface_normals(style, surface.len()).is_some() =>
+      {
+        let corners: Vec<[Point3D; 3]> =
+          surface.iter().map(|&(a, b, c)| [a, b, c]).collect();
+        crate::functions::smooth_shading::is_closed(&corners).then(|| {
+          if crate::functions::smooth_shading::wound_inward(&corners) {
+            -1.0
+          } else {
+            1.0
+          }
+        })
+      }
+      _ => None,
+    };
     // Whether a facet of a convex solid is wound with its normal pointing
     // into the solid.
     let wound_inward = |a: Point3D, b: Point3D, c: Point3D| {
@@ -19463,12 +19550,15 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             Some(Box::new(round_solid_normal(*p1, *p2, *radius, true)))
           }
           // One patch of a surface split by style: its corners take the
-          // normals averaged over the whole surface.
+          // normals averaged over the whole surface. A surface an
+          // anisotropic transform has squashed keeps the corner normals it
+          // had before (mapped through the transform).
           Primitive3D::Surface3D { .. } => group_normals
             .get(&std::ptr::from_ref(prim))
             .filter(|normals| normals.len() == tris.len())
+            .cloned()
+            .or_else(|| transformed_surface_normals(prim_style, tris.len()))
             .map(|normals| {
-              let normals = normals.clone();
               let corners = tris.clone();
               Box::new(move |i: usize, p: Point3D, face, _| {
                 let (a, b, c) = corners[i];
@@ -19539,6 +19629,11 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         let sign = if v_dot(n, out) < 0.0 { -1.0 } else { 1.0 };
         let view = camera.toward_viewer(c);
         if sign * v_dot(n, view) < -1e-9 {
+          continue;
+        }
+      } else if let Some(sign) = closed_outward {
+        let view = camera.toward_viewer(tri_center(v0, v1, v2));
+        if sign * v_dot(triangle_normal(v0, v1, v2), view) < -1e-9 {
           continue;
         }
       } else if !prim_style.back_faces {
