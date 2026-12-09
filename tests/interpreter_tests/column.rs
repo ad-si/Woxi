@@ -2653,4 +2653,30 @@ mod double_struck_cell_width {
       assert!(w > p, "{wide}: {w} must be wider than {plain}: {p}");
     }
   }
+
+  /// Regression: an angle sign (`∠`, drawn by a fallback face about 0.9 em
+  /// wide) was sized like a plain letter, so a grid column labeled `∠DAC`
+  /// was too narrow and its text ran into the neighboring column.
+  #[test]
+  fn angle_signs_widen_a_grid_column() {
+    clear_state();
+    for (wide, plain) in [
+      (r#""∠DAC""#, r#""xDAC""#),
+      (r#""∡ABC""#, r#""xABC""#),
+      (r#""∢ABC""#, r#""xABC""#),
+    ] {
+      let w = svg_width(&format!(
+        "Style[Grid[{{{{{wide}, \"≈\"}}}}, Dividers -> All], 16]"
+      ));
+      let p = svg_width(&format!(
+        "Style[Grid[{{{{{plain}, \"≈\"}}}}, Dividers -> All], 16]"
+      ));
+      assert!(w > p, "{wide}: {w} must be wider than {plain}: {p}");
+    }
+    for (wide, plain) in [(r#""∠ABC""#, r#""xABC""#)] {
+      let w = svg_width(&format!("Style[TableForm[{{{{{wide}}}}}], 18]"));
+      let p = svg_width(&format!("Style[TableForm[{{{{{plain}}}}}], 18]"));
+      assert!(w > p, "{wide}: {w} must be wider than {plain}: {p}");
+    }
+  }
 }

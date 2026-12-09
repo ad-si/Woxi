@@ -218,6 +218,10 @@ pub(crate) fn char_width_em(c: char) -> f64 {
     // round sign wider than a letter (0.8 em in the math faces that carry
     // them), so the blanks around ` ⊕ ` keep it clear of its neighbors.
     '\u{2295}'..='\u{22A1}' => 0.8,
+    // The angle signs (`∠`, `∡`, `∢`) are not in the embedded face either;
+    // the fallback faces that carry them draw them about 0.9 em wide, so a
+    // grid cell reading `∠ABC` must not be sized like four plain letters.
+    '\u{2220}'..='\u{2222}' => 0.9,
     // East Asian wide characters (CJK ideographs, kana, Hangul syllables,
     // full-width forms) take up a whole em square.
     '\u{1100}'..='\u{115F}'
