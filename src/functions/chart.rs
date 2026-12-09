@@ -1082,12 +1082,14 @@ pub(crate) fn column_line_alignment(expr: &Expr) -> ColumnAlignment {
 /// (or a `Column` stacking one) is drawn as its entries, the way
 /// `Graphics` draws it; a formula whose boxes stack (a fraction, a radical)
 /// is typeset at the title size, as `Graphics` sets it, rather than at the
-/// larger legend size; any other title as `parse_styled_label` reads it.
+/// larger legend size, and so is a title holding a `Piecewise`, whose cases
+/// stack behind a brace; any other title as `parse_styled_label` reads it.
 pub(crate) fn parse_plot_title_label(expr: &Expr) -> Option<StyledLabel> {
   if let Some((svg, w, h)) =
     crate::functions::graphics::plot_label_grid_svg(expr)
       .or_else(|| crate::functions::graphics::plot_label_legend_svg(expr))
       .or_else(|| crate::functions::graphics::plot_title_formula_svg(expr))
+      .or_else(|| crate::functions::graphics::plot_label_piecewise_svg(expr))
   {
     let text = crate::functions::graphics::expr_to_svg_markup_lines(expr)
       .iter()
