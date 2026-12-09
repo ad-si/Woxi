@@ -2,6 +2,10 @@
 
 # Unreleased
 
+- Woxi Studio: a `LocatorPane[Dynamic[pts[[spec]]], …]` that drags only a
+    part of a point list (`pts[[Range[k]]]`) offers just the points that
+    part selects, following the controls `spec` depends on, instead of
+    every point of the list.
 - A 3D plot's `AxesLabel` that `TraditionalForm` writes as a fraction
     (`1/a`, `x/(y + 1)`) is typeset with the numerator stacked over a
     fraction bar, as on a 2D plot, instead of inline as "1/a".
