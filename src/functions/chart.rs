@@ -1088,6 +1088,9 @@ pub(crate) fn parse_plot_title_label(expr: &Expr) -> Option<StyledLabel> {
     crate::functions::graphics::plot_label_grid_svg(expr)
       .or_else(|| crate::functions::graphics::plot_label_legend_svg(expr))
       .or_else(|| crate::functions::graphics::plot_title_formula_svg(expr))
+      .or_else(|| {
+        crate::functions::graphics::plot_label_formula_column_svg(expr)
+      })
   {
     let text = crate::functions::graphics::expr_to_svg_markup_lines(expr)
       .iter()

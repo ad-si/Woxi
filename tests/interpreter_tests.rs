@@ -6274,6 +6274,46 @@ font-size=\"90%\">i</tspan>"
   }
 
   #[test]
+  fn test_plot_label_column_with_fraction_line_is_typeset() {
+    // A `Column` title with a quotient on one of its lines is set as one
+    // picture in which the quotient stacks, for `Plot` and `Graphics`.
+    for head in ["Plot[x, {x, 0, 1}, ", "Graphics[{}, "] {
+      clear_state();
+      let svg = interpret(&format!(
+        "ExportString[{head}PlotLabel -> Column[{{Row[{{Text[p == C/(2 r)], \
+         \" and \", q}}], \"bottom\"}}]], \"SVG\"]"
+      ))
+      .unwrap();
+      assert!(svg.contains("<svg x="), "{head}: no label picture: {svg}");
+      assert!(!svg.contains(">C/"), "{head}: fraction flattened");
+    }
+  }
+
+  #[test]
+  fn test_label_markup_rational_coefficient_over_symbol() {
+    // `C/(2 r)` is `Times[1/2, C, r^-1]`: the 2 joins `r` in the
+    // denominator of one stacked fraction, never the ambiguous `C/2/r`.
+    let texts = |expr: &str| -> Vec<String> {
+      clear_state();
+      let svg =
+        interpret(&format!("ExportString[Column[{{{expr}, b}}], \"SVG\"]"))
+          .unwrap();
+      svg
+        .split("<text")
+        .skip(1)
+        .filter_map(|t| {
+          Some(t.split_once('>')?.1.split('<').next()?.to_string())
+        })
+        .filter(|t| !t.trim().is_empty())
+        .collect()
+    };
+    assert_eq!(texts("C/(2 r)"), ["C", "2", "r", "b"]);
+    assert_eq!(texts("3 C/(2 r)"), ["3", "C", "2", "r", "b"]);
+    assert_eq!(texts("-C/(2 r)"), ["-", "C", "2", "r", "b"]);
+    assert_eq!(texts("C/(2 r s)"), ["C", "2", "r", "s", "b"]);
+  }
+
+  #[test]
   fn test_plot_label_column_stays_text_lines() {
     // A title stacked as a `Column` is still set as lines of text.
     clear_state();

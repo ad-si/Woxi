@@ -84318,6 +84318,39 @@ mod surface_default_mesh {
     assert!((30..=34).contains(&count), "{count}");
     assert_eq!(lines(", Mesh -> None"), "0");
   }
+
+  /// `Mesh -> n`, `{nθ, nφ}` and explicit levels (mixed with counts) set
+  /// the interior lines instead of falling back to the default 15 of each;
+  /// the four edges of the parameter domain stay.
+  #[test]
+  fn spherical_plot3d_explicit_mesh_specs() {
+    let lines = |opts: &str| -> usize {
+      interpret(&format!(
+        "Length[Cases[SphericalPlot3D[1, {{u, 0, 1}}, {{v, 0, 2 Pi}}{opts}], \
+         _Line, Infinity]]"
+      ))
+      .unwrap()
+      .parse()
+      .unwrap()
+    };
+    assert_eq!(lines(", Mesh -> 0"), 4);
+    assert_eq!(lines(", Mesh -> 3"), 4 + 3 + 3);
+    assert_eq!(lines(", Mesh -> {2, 5}"), 4 + 2 + 5);
+    assert_eq!(lines(", Mesh -> {0, {3 Pi/2}}"), 4 + 1);
+    assert_eq!(lines(", Mesh -> {{0.5}, {1, 2, 3}}"), 4 + 1 + 3);
+    // A level outside the parameter range draws nothing.
+    assert_eq!(lines(", Mesh -> {{5}, 0}"), 4);
+    // The explicit meridian runs at exactly φ = 3π/2: x = 0, y ≤ 0.
+    assert_eq!(
+      interpret(
+        "Max[Abs[#[[1]]] & /@ Last[Cases[SphericalPlot3D[1, {u, 0, 1}, \
+         {v, 0, 2 Pi}, Mesh -> {0, {3 Pi/2}}], Line[p_] :> p, Infinity]]] \
+         < 10^-9"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
 }
 
 mod stream_plot3d_seeds {
