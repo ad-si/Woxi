@@ -2,6 +2,8 @@
 
 # Unreleased
 
+- An unstyled `Text` in a plot's `Epilog` is set at 10 points, the size of
+    the tick labels and of a `Text` in plain `Graphics`, instead of 13.
 - Woxi Studio: a `LocatorPane[Dynamic[pts[[spec]]], …]` that drags only a
     part of a point list (`pts[[Range[k]]]`) offers just the points that
     part selects, following the controls `spec` depends on, instead of

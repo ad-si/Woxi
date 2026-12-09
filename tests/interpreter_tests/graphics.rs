@@ -20105,11 +20105,11 @@ mod plot3d {
           .unwrap_or_else(|| panic!("missing {name} in rect: {rect}"))
       };
       let (rect_y, rect_h) = (attr("y"), attr("height"));
-      // Default epilog font size (13pt) at the plot renderer's
+      // Default epilog font size (10pt) at the plot renderer's
       // RESOLUTION_SCALE (10), 3 lines (2 "extra" beyond the first)
       // stacked at 1.2x line height each.
       // `Framed`'s default 5pt `FrameMargins` pad it above and below.
-      let (font_size, line_height) = (13.0 * 10.0, 13.0 * 10.0 * 1.2);
+      let (font_size, line_height) = (10.0 * 10.0, 10.0 * 10.0 * 1.2);
       let margin = 5.0 * 10.0;
       let expected_h = 2.0 * line_height + font_size + 2.0 * margin;
       assert!(
@@ -72479,7 +72479,35 @@ mod list_plot_markers_and_epilog {
     let cc = epilog_text_tag(&svg, "cc");
     assert!(!cc.contains("font-weight"), "{cc}");
     assert!(!cc.contains("font-style"), "{cc}");
-    assert!(cc.contains("font-size=\"130\""), "{cc}");
+    assert!(cc.contains("font-size=\"100\""), "{cc}");
+  }
+
+  /// An unstyled epilog `Text` is set at the same 10 points as the tick
+  /// labels and as a `Text` in plain `Graphics`, also in a parametric plot
+  /// with an explicit image size and padding, and when its label is placed
+  /// outside the plot range by its offset.
+  #[test]
+  fn unstyled_epilog_text_matches_tick_label_size() {
+    clear_state();
+    for code in [
+      "Plot[x, {x, 0, 1}, Epilog -> {Text[\"lbl\", {0.5, 0.5}]}]",
+      "ParametricPlot[{t, t^2}, {t, 0, 1}, ImageSize -> {300, 300}, \
+       ImagePadding -> {{30, 30}, {20, 20}}, PlotRangeClipping -> False, \
+       Epilog -> {Text[\"lbl\", {-0.1, -0.05}, {-1, 0}]}]",
+    ] {
+      let svg = export_svg(code);
+      let label = epilog_text_tag(&svg, "lbl");
+      let tick = epilog_text_tag(&svg, "0.2");
+      let size = |tag: &str| {
+        tag
+          .split("font-size=\"")
+          .nth(1)
+          .and_then(|r| r.split('"').next())
+          .map(str::to_string)
+      };
+      assert_eq!(size(&label), size(&tick), "{code}: {label} vs {tick}");
+      assert!(label.contains("font-size=\"100\""), "{code}: {label}");
+    }
   }
 }
 
@@ -88812,14 +88840,15 @@ fn epilog_stacked_text_lines_sized_by_their_styles() {
   assert!(svg.contains("y=\"662.0\""), "{svg}");
 }
 
-/// Lines of one size keep the plain epilog line pitch.
+/// Lines of one size keep the plain epilog line pitch (1.2 times the
+/// 10-point default size).
 #[test]
 fn epilog_stacked_text_uniform_lines_keep_pitch() {
   let svg = export_svg(
     "ArrayPlot[{{0, 1}, {1, 0}}, Epilog -> Text[Column[{\"a\", \"b\"}], \
      {3/2, 1/2}]]",
   );
-  assert!(svg.contains("dy=\"156.0\">b</tspan>"), "{svg}");
+  assert!(svg.contains("dy=\"120.0\">b</tspan>"), "{svg}");
 }
 
 /// A multi-line `Graphics` `Text` whose lines are styled to different
