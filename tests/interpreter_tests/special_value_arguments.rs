@@ -1062,6 +1062,13 @@ mod differential_sweep {
        Indeterminate}",
       &[],
     );
+    // ArcCoth of a machine real is correctly rounded like ArcTanh of its
+    // reciprocal, independent of the platform's libm.
+    check(
+      "{ArcCoth[2.], ArcTanh[0.5], ArcCoth[-2.]}",
+      "{0.5493061443340549, 0.5493061443340549, -0.5493061443340549}",
+      &[],
+    );
   }
 
   #[test]

@@ -5591,7 +5591,8 @@ pub fn arccoth_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         return Ok(id_expr("Indeterminate"));
       }
       if x.abs() > 1.0 {
-        return Ok(Expr::Real((1.0 / x).atanh()));
+        // Correctly rounded, like ArcTanh: ArcCoth[2.] is ArcTanh[0.5].
+        return Ok(Expr::Real(cr::atanh(1.0 / x)));
       } else if x == 0.0 {
         return crate::evaluator::evaluate_function_call_ast(
           "Complex",
@@ -5683,6 +5684,22 @@ pub fn arcsech_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Err(InterpreterError::EvaluationError(
       "ArcSech expects 1 argument".into(),
     ));
+  }
+  // On the real axis of the complex plane, ArcSech[z] is ArcCosh[1/z] of the
+  // complex reciprocal, which is evaluated with complex arithmetic (giving
+  // wolframscript's last digit, e.g. ArcSech[Complex[2., 0.]]).
+  if !matches!(&args[0], Expr::Real(_))
+    && let Some((re, 0.0)) = inexact_complex_argument(&args[0])
+    && re != 0.0
+  {
+    let reciprocal = crate::evaluator::evaluate_function_call_ast(
+      "Complex",
+      &[Expr::Real(1.0 / re), Expr::Real(0.0)],
+    )?;
+    return crate::evaluator::evaluate_function_call_ast(
+      "ArcCosh",
+      &[reciprocal],
+    );
   }
   if let Some(r) = on_real_axis_as_complex("ArcSech", &args[0]) {
     return r;
