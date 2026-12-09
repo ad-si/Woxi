@@ -22127,6 +22127,37 @@ mod plot3d {
       assert!(!svg.contains("{fl"), "{svg}");
     }
 
+    /// Regression: `Histogram` ignored a per-edge `FrameTicks` setting and
+    /// kept its automatic labels on every edge: an explicit bottom list
+    /// must replace the automatic x ticks and a `None` left edge must drop
+    /// the y ticks. As for any option, the first `FrameTicks` given wins.
+    #[test]
+    fn histogram_per_edge_frame_ticks() {
+      let svg = export_svg(
+        "Histogram[{1, 2, 2, 3, 3, 3}, Frame -> True, \
+         FrameTicks -> {{None, None}, {{{1, \"a\"}, {3, \"b\"}}, None}}, \
+         FrameTicks -> {{Automatic, None}, {Automatic, None}}]",
+      );
+      assert_eq!(x_tick_labels(&svg), vec!["a", "b"], "{svg}");
+      assert!(y_tick_labels(&svg).is_empty(), "{svg}");
+
+      // `None` on the bottom edge keeps the automatic left ticks only.
+      let svg = export_svg(
+        "Histogram[{1, 2, 2, 3, 3, 3}, Frame -> True, \
+         FrameTicks -> {{Automatic, None}, {None, None}}]",
+      );
+      assert!(x_tick_labels(&svg).is_empty(), "{svg}");
+      assert!(!y_tick_labels(&svg).is_empty(), "{svg}");
+
+      // The `{xspec, yspec}` form lists the ticks of both labeled edges.
+      let svg = export_svg(
+        "Histogram[{1, 2, 2, 3, 3, 3}, Frame -> True, \
+         FrameTicks -> {{1, 2}, {1, 2}}]",
+      );
+      assert_eq!(x_tick_labels(&svg), vec!["1", "2"], "{svg}");
+      assert_eq!(y_tick_labels(&svg), vec!["2", "1"], "{svg}");
+    }
+
     /// Regression: the flat `{bottom, left, top, right}` form of
     /// `FrameLabel` dropped its top and right captions.
     #[test]

@@ -3440,6 +3440,7 @@ fn image_histogram_chart_options() -> crate::functions::chart::ChartOptions {
     ticks_y: None,
     ticks: true,
     frame_ticks: true,
+    frame_tick_edges: None,
     frame: false,
     layout: crate::functions::plot::BarLayout::Grouped,
     grid_layout: false,

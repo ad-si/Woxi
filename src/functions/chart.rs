@@ -1595,6 +1595,10 @@ pub(crate) struct ChartOptions {
   /// `FrameTicks -> None | False`: a framed chart keeps its border but
   /// loses the tick marks and labels on it.
   pub frame_ticks: bool,
+  /// The per-edge `FrameTicks` setting (bottom, left, top, right), when
+  /// one is given: explicit tick lists and `None` on single edges.
+  /// Currently consumed by `Histogram`.
+  pub frame_tick_edges: Option<[crate::functions::plot::FrameEdgeTicks; 4]>,
   /// `Frame -> True`: the plotting area is closed by a frame whose bottom
   /// and left edges carry the labeled ticks. Currently consumed by
   /// `Histogram` (`BarChart` reads its own frame sides).
@@ -3925,6 +3929,7 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
     ticks_y: None,
     ticks: true,
     frame_ticks: true,
+    frame_tick_edges: None,
     frame: false,
     layout: crate::functions::plot::BarLayout::Grouped,
     grid_layout: false,
@@ -4190,6 +4195,8 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
             replacement,
             Expr::Identifier(s) if s == "None" || s == "False"
           );
+          opts.frame_tick_edges =
+            Some(crate::functions::plot::parse_frame_ticks(replacement));
         }
         "BarOrigin" => {
           // Left/Right give horizontal bars; Bottom/Top stay vertical.

@@ -15457,6 +15457,33 @@ fn histogram_frame_svg(
   out
 }
 
+/// The ticks a histogram frame edge draws for its `FrameTicks` setting:
+/// exactly an explicit list, nothing for `None`, and otherwise the
+/// `automatic` ones (without their labels for an only-marked edge).
+fn histogram_edge_ticks(
+  edge: &FrameEdgeTicks,
+  automatic: &crate::functions::plot_axes::AxisTicks,
+  scale: crate::functions::plot_axes::AxisScale,
+) -> crate::functions::plot_axes::AxisTicks {
+  match edge {
+    FrameEdgeTicks::None => crate::functions::plot_axes::AxisTicks::default(),
+    FrameEdgeTicks::Explicit(_) => crate::functions::plot_axes::AxisTicks::new(
+      scale,
+      false,
+      edge.explicit_labels().as_ref(),
+    ),
+    FrameEdgeTicks::Marks => crate::functions::plot_axes::AxisTicks {
+      majors: automatic
+        .majors
+        .iter()
+        .map(|(v, _)| (*v, String::new()))
+        .collect(),
+      minors: automatic.minors.clone(),
+    },
+    FrameEdgeTicks::Labeled => automatic.clone(),
+  }
+}
+
 pub(crate) fn generate_histogram_svg(
   datasets: &[Vec<f64>],
   bin_spec: Option<&BinSpec>,
@@ -15629,6 +15656,19 @@ pub(crate) fn generate_histogram_svg(
     false,
     opts.ticks_y.as_ref(),
   );
+  // A frame draws each edge's own `FrameTicks` setting: the labeled
+  // bottom and left edges stand in for the axes, and the top and right
+  // ones carry their marks.
+  let (x_ticks, y_ticks, x_far_ticks, y_far_ticks) =
+    match opts.frame_tick_edges.as_ref().filter(|_| opts.frame) {
+      Some([bottom, left, top, right]) => (
+        histogram_edge_ticks(bottom, &x_ticks, x_scale),
+        histogram_edge_ticks(left, &y_ticks, y_scale),
+        histogram_edge_ticks(top, &x_ticks, x_scale),
+        histogram_edge_ticks(right, &y_ticks, y_scale),
+      ),
+      None => (x_ticks.clone(), y_ticks.clone(), x_ticks, y_ticks),
+    };
   let tick_room = |ticks: &crate::functions::plot_axes::AxisTicks| {
     ticks
       .majors
@@ -15930,7 +15970,7 @@ pub(crate) fn generate_histogram_svg(
       axes_svg.push_str(&histogram_frame_svg(
         (plot_x0, plot_y0, plot_w, plot_h),
         (x_scale, y_scale),
-        show_ticks.then_some((&x_ticks, &y_ticks)),
+        show_ticks.then_some((&x_far_ticks, &y_far_ticks)),
         theme_mark_stroke(label_fill),
         sf,
       ));
