@@ -11261,6 +11261,12 @@ pub(crate) fn layout_grid_picture(expr: &Expr) -> Option<(String, f64, f64)> {
   if !layout_holds_grid(expr) {
     return None;
   }
+  layout_picture(expr)
+}
+
+/// `expr` laid out as the picture it displays as outside a graphic, with
+/// its natural size — `None` when it does not render as a picture.
+pub(crate) fn layout_picture(expr: &Expr) -> Option<(String, f64, f64)> {
   let svg = crate::evaluator::expr_to_svg(expr);
   if !svg.starts_with("<svg") {
     return None;

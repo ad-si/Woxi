@@ -12346,6 +12346,9 @@ size but still in the default sans-serif upright face; Wolfram sets them in
 italic Times like the rest of the plot's text. `LabelStyleSpec` carries only
 the color, size, weight and slant, and the tick label writer applies none
 of the face or slant.
+The same holds for `LabelStyle -> {FontFamily -> "Times", …}`: a
+`ParametricPlot` or `Plot` frame's tick numbers stay sans-serif while
+Wolfram sets them in Times (seen in a Demonstration's color-bar insets).
 
 ### `"M10DefaultDensityGradient"` is not a known color scheme
 
