@@ -9988,6 +9988,7 @@ pub(crate) fn build_plot_source(
     axes_layout: crate::syntax::AxesLayout::Plot,
     mesh_marks: Vec::new(),
     mesh_baked: false,
+    axes_origin_low: (None, None),
   }
 }
 
@@ -10826,6 +10827,7 @@ pub(crate) fn line_legend_plot_source(
     axes_layout: crate::syntax::AxesLayout::default(),
     mesh_marks: Vec::new(),
     mesh_baked: false,
+    axes_origin_low: (None, None),
   })
 }
 
@@ -10949,6 +10951,15 @@ pub(crate) fn render_merged_plot_source(
       fill_range(overrides.x, source.x_range).unwrap_or(ux),
       pinned_y.unwrap_or(uy),
     ));
+  }
+
+  // The axes cross where the plot had them cross (an all-positive curve's
+  // lowest point, inside the padding), unless `Show` pins that range.
+  if overrides.x.is_none() {
+    opts.axes_origin_low.0 = source.axes_origin_low.0;
+  }
+  if overrides.y.is_none() && overrides.y_half_open.is_none() {
+    opts.axes_origin_low.1 = source.axes_origin_low.1;
   }
 
   // A chart's vertical axis stands at the left end of the range and keeps
@@ -15480,6 +15491,7 @@ pub(crate) fn histogram_plot_source(
     axes_layout: crate::syntax::AxesLayout::Chart,
     mesh_marks: Vec::new(),
     mesh_baked: false,
+    axes_origin_low: (None, None),
   })
 }
 
@@ -22062,6 +22074,7 @@ pub fn plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     crate::functions::plot::explicit_options(args),
   );
   source.plot_range = plot_opts.unpadded_range;
+  source.axes_origin_low = plot_opts.axes_origin_low;
   source.aspect_ratio = source
     .aspect_ratio
     .or_else(|| drawn_aspect_ratio(&plot_opts));

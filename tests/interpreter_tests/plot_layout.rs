@@ -2752,3 +2752,86 @@ mod show_resizes_layout {
     assert_eq!(svg_size(&svg).0, 300.0);
   }
 }
+
+/// A plot drawn again at another size (`Show[plot, ImageSize -> …]`, the
+/// cells of a `GraphicsRow`) keeps its axes crossing at the lowest point
+/// of an all-positive curve, inside the padding, as the plot itself does:
+/// the y axis runs on below the crossing, so the `0` x tick label and the
+/// lowest y tick label there are dropped.
+mod redrawn_plot_axes_crossing {
+  use super::*;
+
+  const PLOT: &str = "Plot[0.2 Exp[-t/5] + 0.1, {t, 0, 50}, PlotRange -> All]";
+
+  /// The texts of the top-level `<text>` labels of an SVG.
+  fn labels(svg: &str) -> Vec<String> {
+    svg
+      .split("<text ")
+      .skip(1)
+      .map(|t| {
+        let start = t.find('>').unwrap() + 1;
+        let end = start + t[start..].find('<').unwrap();
+        t[start..end].to_string()
+      })
+      .collect()
+  }
+
+  fn tick_labels(expr: &str) -> Vec<String> {
+    labels(&svg_of(expr))
+  }
+
+  #[test]
+  fn show_with_image_size_keeps_the_crossing() {
+    clear_state();
+    let own = tick_labels(&format!(
+      "Plot[0.2 Exp[-t/5] + 0.1, {{t, 0, 50}}, PlotRange -> All, \
+       ImageSize -> 274]"
+    ));
+    let shown = tick_labels(&format!("Show[{PLOT}, ImageSize -> 274]"));
+    assert_eq!(shown, own);
+    assert!(!shown.iter().any(|l| l == "0" || l == "0.10"), "{shown:?}");
+  }
+
+  #[test]
+  fn show_with_plot_label_keeps_the_crossing() {
+    clear_state();
+    let shown = tick_labels(&format!("Show[{PLOT}, PlotLabel -> \"x\"]"));
+    assert_eq!(
+      shown,
+      [
+        "10", "20", "30", "40", "50", "0.15", "0.20", "0.25", "0.30", "x"
+      ]
+    );
+  }
+
+  #[test]
+  fn graphics_row_cells_keep_the_crossing() {
+    clear_state();
+    interpret(
+      "p1 = Plot[0.2 Exp[-t/5] + 0.1, {t, 0, 50}, PlotRange -> All, \
+       AxesLabel -> {\"t\", \"s\"}]",
+    )
+    .unwrap();
+    interpret(
+      "p2 = Plot[0.2 Exp[-t/5] + 0.1, {t, 0, 50}, PlotRange -> All, \
+       PlotLabel -> \"x\"]",
+    )
+    .unwrap();
+    let row = tick_labels(
+      "GraphicsRow[{p1, p2}, ImageSize -> {550, 275}, Spacings -> 2]",
+    );
+    assert!(!row.iter().any(|l| l == "0" || l == "0.10"), "{row:?}");
+    assert_eq!(row.iter().filter(|l| *l == "0.30").count(), 2);
+  }
+
+  /// A range `Show` pins puts the crossing back where that range puts it.
+  #[test]
+  fn show_plot_range_still_moves_the_crossing() {
+    clear_state();
+    let shown = tick_labels(&format!("Show[{PLOT}, PlotRange -> {{0, 0.4}}]"));
+    assert_eq!(
+      shown,
+      ["10", "20", "30", "40", "50", "0.1", "0.2", "0.3", "0.4"]
+    );
+  }
+}

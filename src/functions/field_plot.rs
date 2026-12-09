@@ -5976,6 +5976,7 @@ fn contour_plot_equations(
     axes_layout: crate::syntax::AxesLayout::Plot,
     mesh_marks: Vec::new(),
     mesh_baked: false,
+    axes_origin_low: (None, None),
   };
   let mut result = crate::graphics_result_with_source(svg, source);
   if let Expr::Graphics {

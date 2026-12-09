@@ -4740,7 +4740,13 @@ fn evaluate_expr_to_expr_uncached(
         // shrinks to the ends that still bound a symbolic neighbor:
         // `1 < 2 < 3 < a` is `3 < a`, `a < 1 < 2 < 3` is `a < 1` and
         // `a < 1 < 2 < 3 < b` is `a < 1 < 3 < b`.
-        if !nums.is_empty() && nums.len() < values.len() {
+        // A non-real number among them (`1 < 2 < 1 + I`) is no symbolic
+        // bound: the whole chain is reported invalid first, below.
+        let non_real = values.iter().enumerate().any(|(i, e)| {
+          !nums.iter().any(|(j, _)| *j == i)
+            && crate::functions::predicate_ast::is_numeric_q(e)
+        });
+        if !non_real && !nums.is_empty() && nums.len() < values.len() {
           let numeric: Vec<bool> = (0..values.len())
             .map(|i| nums.iter().any(|(j, _)| *j == i))
             .collect();
