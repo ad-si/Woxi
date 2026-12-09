@@ -2512,19 +2512,6 @@ fn extract_row(s: &str, newline_ends_statement: bool) -> String {
       i += 2;
       continue;
     }
-    // `\[LeftBracketingBar] body \[RightBracketingBar]` is the typeset form
-    // of `Abs[body]` — the only thing that pair of glyphs ever brackets.
-    if i + 2 < parts.len()
-      && is_bare_named_char(part, "LeftBracketingBar")
-      && is_bare_named_char(parts[i + 2].trim(), "RightBracketingBar")
-    {
-      push_juxtaposed(
-        &mut result,
-        &format!("Abs[{}]", box_part_source(parts[i + 1].trim())),
-      );
-      i += 3;
-      continue;
-    }
     // A symbol immediately followed by a parenthesized, comma-separated
     // argument list — `RowBox[{"\[Psi]", "(", RowBox[{"x", ",", "0"}],
     // ")"}]` — is the FrontEnd's TraditionalForm-input rendering of function
@@ -7774,17 +7761,23 @@ Cell["Chapter 2", "Chapter"]
   }
 
   /// `\[LeftBracketingBar] body \[RightBracketingBar]` is the typeset form
-  /// of `Abs[body]` — the FrontEnd's only use for that glyph pair.
+  /// of `BracketingBar[body]` (which displays as `|body|`), not of `Abs`:
+  /// the cell keeps the bars and the parser reads them as `BracketingBar`.
   #[test]
-  fn test_bracketing_bars_become_abs() {
+  fn test_bracketing_bars_stay_bracketing_bars() {
     let s = r#"BoxData[RowBox[{"\[LeftBracketingBar]", "x", "\[RightBracketingBar]"}]]"#;
-    assert_eq!(extract_cell_content(s), "Abs[x]");
+    assert_eq!(extract_cell_content(s), "\u{F603}x\u{F604}");
     // The body can be a compound expression.
     let s = r#"BoxData[RowBox[{"\[LeftBracketingBar]", RowBox[{"x", "+", "y"}], "\[RightBracketingBar]"}]]"#;
-    assert_eq!(extract_cell_content(s), "Abs[x+y]");
+    assert_eq!(extract_cell_content(s), "\u{F603}x+y\u{F604}");
     // Juxtaposed with the rest of a row, like any other factor.
     let s = r#"BoxData[RowBox[{"2", RowBox[{"\[LeftBracketingBar]", "x", "\[RightBracketingBar]"}]}]]"#;
-    assert_eq!(extract_cell_content(s), "2Abs[x]");
+    assert_eq!(extract_cell_content(s), "2\u{F603}x\u{F604}");
+    // The cell evaluates like the FrontEnd's input: a product with an
+    // inert `BracketingBar`, not the number `Abs[x]` would collapse to.
+    let s = r#"BoxData[RowBox[{"\[LeftBracketingBar]", RowBox[{"-", "3"}], "\[RightBracketingBar]"}]]"#;
+    let code = format!("ToString[FullForm[{}]]", extract_cell_content(s));
+    assert_eq!(crate::interpret(&code).unwrap(), "BracketingBar[-3]");
   }
 
   /// Restyling part of a word does not split it: the FrontEnd reads

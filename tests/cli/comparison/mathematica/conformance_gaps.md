@@ -12850,3 +12850,12 @@ correctly rounded `3.141593438987837*^6` and `62831.06767562193`.
 `DirichletBeta[39.]` and `DirichletBeta[41.]` likewise are
 `1.0000000000000155` and `0.9999999999999887` in wolframscript, where
 Woxi gives `1.`.
+
+## Machine ArcSech of a real-axis complex number
+
+`ArcSech[Complex[2., 0.]]` is `0. + 1.0471975511965976*I` in wolframscript
+(the value its complex-argument formula rounds to), while Woxi evaluates the
+real `ArcSech[2.]` = `I ArcCos[0.5]` and gets the correctly rounded
+`0. + 1.0471975511965979*I`. Pi/3 lies almost exactly halfway between these
+two doubles. The `special_value_arguments` test
+`reciprocal_inverse_trig_on_the_real_axis` records wolframscript's value.
