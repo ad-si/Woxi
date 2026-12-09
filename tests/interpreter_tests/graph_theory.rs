@@ -2205,6 +2205,42 @@ mod graph_rendering {
   }
 
   #[test]
+  fn graph_vertex_shape_insets_image() {
+    // A raster `Image` as a vertex's `VertexShape` is drawn in place of the
+    // default disk; vertices without a shape keep their disk.
+    let result = interpret(
+      "ExportString[Graph[{1 -> 2, 2 -> 3}, VertexShape -> {1 -> Image[{{0, 1}, {1, 0}}], 3 -> Image[{{1, 0, 1}}]}], \"SVG\"]"
+    ).unwrap();
+    assert_eq!(
+      result.matches("<image").count(),
+      2,
+      "expected one picture each for vertices 1 and 3: {result}"
+    );
+    assert_eq!(
+      result.matches("<ellipse").count(),
+      1,
+      "expected only vertex 2's default disk: {result}"
+    );
+  }
+
+  #[test]
+  fn graph_vertex_shape_keeps_vertex_labels() {
+    // A picture replaces only the vertex's marker: its label is still set
+    // next to it.
+    for shape in ["Image[{{0, 1}, {1, 0}}]", "Graphics[Disk[]]"] {
+      let result = interpret(&format!(
+        "ExportString[Graph[{{\"a\" -> \"b\"}}, VertexShape -> {shape}, \
+         VertexLabels -> \"Name\"], \"SVG\"]"
+      ))
+      .unwrap();
+      assert!(
+        result.contains(">a</text>") && result.contains(">b</text>"),
+        "expected both vertex labels with VertexShape -> {shape}: {result}"
+      );
+    }
+  }
+
+  #[test]
   fn graph_with_per_vertex_style_color() {
     // Style[3, Red] inside the vertex list should color that vertex red
     // without losing the edges that reference `3`.

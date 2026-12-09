@@ -1142,6 +1142,9 @@ mod cr {
   pub(super) fn sinh(x: f64) -> f64 {
     eval(x, |v, cc| v.sinh(192, RoundingMode::ToEven, cc), f64::sinh)
   }
+  pub(super) fn asin(x: f64) -> f64 {
+    eval(x, |v, cc| v.asin(192, RoundingMode::ToEven, cc), f64::asin)
+  }
   pub(super) fn atanh(x: f64) -> f64 {
     eval(
       x,

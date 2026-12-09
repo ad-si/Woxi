@@ -6233,6 +6233,32 @@ mod expand_threading {
   }
 
   #[test]
+  fn arccoth_machine_real_outside_unit_interval_is_correctly_rounded() {
+    // ArcCoth[x] = ArcTanh[1/x] is correctly rounded on every platform (a
+    // platform libm's atanh gave ...548 on Linux), matching both ArcTanh
+    // and the complex argument on the real axis.
+    assert_eq!(
+      interpret("{ArcCoth[2.], ArcTanh[0.5], ArcCoth[-2.]}").unwrap(),
+      "{0.5493061443340549, 0.5493061443340549, -0.5493061443340549}"
+    );
+  }
+
+  #[test]
+  fn arcsech_machine_complex_on_the_real_axis_is_i_arccos_of_reciprocal() {
+    // ArcSech[z] = I ArcCos[1/z] for a machine complex on the real axis
+    // with |z| >= 1, correctly rounded on every platform.
+    assert_eq!(
+      interpret(
+        "{ArcSech[Complex[2., 0.]], ArcSech[Complex[-2., 0.]], \
+         ArcSech[Complex[1., 0.]], ArcSech[Complex[-1., 0.]]}"
+      )
+      .unwrap(),
+      "{0. + 1.0471975511965976*I, 0. + 2.0943951023931957*I, \
+       0. + 0.*I, 0. + 3.141592653589793*I}"
+    );
+  }
+
+  #[test]
   fn arccoth_arbitrary_precision_inside_unit_interval() {
     // Was left unevaluated: ArcCoth[x] = ArcTanh[x] ∓ I Pi/2 for |x| < 1.
     assert_eq!(interpret("Head[ArcCoth[N[1/3, 30]]]").unwrap(), "Complex");

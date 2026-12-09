@@ -2836,6 +2836,9 @@ mod differential_sweep_8 {
       ("InverseEllipticNomeQ[0.1]", 0.8024032982175762),
     ] {
       let (out, msgs) = eval(input);
+      assert_eq!(msgs, Vec::<String>::new());
+      &[],
+    );
       assert_eq!(msgs.len(), 0, "{msgs:?}");
       &[],
     );
