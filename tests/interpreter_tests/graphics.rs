@@ -4225,11 +4225,14 @@ mod graphics {
       insta::assert_snapshot!(export_svg("Graphics[{EdgeForm[Red], Disk[]}]"));
     }
 
-    /// An `EdgeForm` without an opacity of its own draws its edge at the
-    /// `Opacity` in force, whichever directive comes first, for every
-    /// filled primitive; an `Opacity` inside the `EdgeForm` wins.
+    /// The `Opacity` in force fades only the face of a filled primitive,
+    /// never its `EdgeForm` outline, whichever directive comes first (as in
+    /// the reference images of `{EdgeForm[Black], Opacity[0.2], …}`); only
+    /// an `Opacity` inside the `EdgeForm` makes the edge translucent. A
+    /// random Wolfram Demonstration styled a translucent `Triangle` with
+    /// `EdgeForm[{Thick, Blue}]` and showed a solid blue outline.
     #[test]
-    fn edge_form_inherits_opacity() {
+    fn edge_form_ignores_outer_opacity() {
       let stroke_opacity = |code: &str| -> Option<String> {
         let svg = export_svg(code);
         svg
@@ -4240,37 +4243,29 @@ mod graphics {
       };
       for prim in [
         "Polygon[{{0, 0}, {1, 0}, {0, 1}}]",
+        "Triangle[{{0, 0}, {1, 0}, {0, 1}}]",
         "Disk[]",
         "Rectangle[]",
         "Rotate[Polygon[{{0, 0}, {1, 0}, {0, 1}}], 1]",
       ] {
-        assert_eq!(
-          stroke_opacity(&format!(
+        for code in [
+          format!(
             "Graphics[{{Opacity[0.2], EdgeForm[{{Thin, Blue}}], {prim}}}]"
-          ))
-          .as_deref(),
-          Some("0.2"),
-          "{prim}"
-        );
-        assert_eq!(
-          stroke_opacity(&format!(
-            "Graphics[{{EdgeForm[Blue], Opacity[0.3], {prim}}}]"
-          ))
-          .as_deref(),
-          Some("0.3"),
-          "{prim}"
-        );
+          ),
+          format!("Graphics[{{EdgeForm[Blue], Opacity[0.3], {prim}}}]"),
+          format!(
+            "Graphics[Style[{prim}, Opacity[0.2], Brown, EdgeForm[{{Thick, Blue}}]]]"
+          ),
+          format!("Graphics[{{EdgeForm[Blue], {prim}}}]"),
+        ] {
+          assert_eq!(stroke_opacity(&code), None, "{code}");
+        }
         assert_eq!(
           stroke_opacity(&format!(
             "Graphics[{{Opacity[0.2], EdgeForm[{{Blue, Opacity[0.7]}}], {prim}}}]"
           ))
           .as_deref(),
           Some("0.7"),
-          "{prim}"
-        );
-        assert_eq!(
-          stroke_opacity(&format!("Graphics[{{EdgeForm[Blue], {prim}}}]")),
-          None,
           "{prim}"
         );
       }
