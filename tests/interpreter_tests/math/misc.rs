@@ -1049,6 +1049,29 @@ mod inverse_trig_identities {
     assert_eq!(interpret("ArcSec[2]").unwrap(), "Pi/3");
   }
 
+  // Regression: ArcCoth[x] for |x| > 1 used the platform's atanh and
+  // ArcSech[x] for x > 1 the platform's acos, so the last digit depended
+  // on the libm (Linux gave ...548 and ...979). Both now give
+  // wolframscript's digits on every platform.
+  #[test]
+  fn arccoth_arcsech_outside_unit_interval_last_digit() {
+    assert_eq!(
+      interpret("{ArcCoth[2.], ArcCoth[2.] == ArcTanh[0.5], ArcCoth[-2.]}")
+        .unwrap(),
+      "{0.5493061443340549, True, -0.5493061443340549}"
+    );
+    assert_eq!(
+      interpret("ArcSech[2.]").unwrap(),
+      "0. + 1.0471975511965976*I"
+    );
+    // Accurate close to the branch point x = 1.
+    assert_eq!(
+      interpret("Abs[Im[ArcSech[1.0000001]] - 0.000447213576996616] < 1*^-18")
+        .unwrap(),
+      "True"
+    );
+  }
+
   // A zero real argument: ArcSec/ArcCsc diverge to ComplexInfinity, ArcSech
   // to Indeterminate. Per wolframscript.
   #[test]
@@ -1068,6 +1091,22 @@ mod inverse_trig_identities {
     // Exact ±1 is a different limit and stays ±Infinity.
     assert_eq!(interpret("ArcCoth[1]").unwrap(), "Infinity");
     assert_eq!(interpret("ArcCoth[-1]").unwrap(), "-Infinity");
+  }
+
+  // ArcCoth[x] outside [-1, 1] is the correctly rounded ArcTanh[1/x], to the
+  // last digit on every platform (the platform's `atanh` is one ULP low on
+  // glibc for x = 2).
+  #[test]
+  fn arccoth_real_matches_arctanh_of_reciprocal() {
+    assert_eq!(interpret("ArcCoth[2.]").unwrap(), "0.5493061443340549");
+    assert_eq!(interpret("ArcTanh[0.5]").unwrap(), "0.5493061443340549");
+    assert_eq!(
+      interpret(
+        "Table[ArcCoth[x] == ArcTanh[1/x], {x, {-7.5, -3., 1.25, 2., 9.}}]"
+      )
+      .unwrap(),
+      "{True, True, True, True, True}"
+    );
   }
 
   #[test]

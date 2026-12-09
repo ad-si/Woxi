@@ -861,6 +861,26 @@ mod column_visual_mode {
     }
   }
 
+  /// A hidden `Grid` item keeps the room the grid is drawn with, rather
+  /// than the width of the grid's source text.
+  #[test]
+  fn an_invisible_grid_item_reserves_the_grids_room() {
+    clear_state();
+    let grid = "Grid[{{\"a\", \"b\"}, {\"c\", \"d\"}}, Frame -> All]";
+    let head = |src: String| {
+      interpret_with_stdout(&src)
+        .unwrap()
+        .graphics
+        .unwrap()
+        .split_once('>')
+        .map(|(head, _)| head.to_string())
+        .unwrap()
+    };
+    let hidden = head(format!("Column[{{{grid}, Invisible[{grid}], \"x\"}}]"));
+    let shown = head(format!("Column[{{{grid}, {grid}, \"x\"}}]"));
+    assert_eq!(hidden, shown);
+  }
+
   #[test]
   fn column_right_alignment_svg() {
     clear_state();
@@ -962,6 +982,50 @@ mod column_visual_mode {
     );
   }
 
+  fn text_ys(code: &str) -> Vec<f64> {
+    clear_state();
+    let svg = interpret_with_stdout(code).unwrap().graphics.unwrap();
+    let y_re = regex::Regex::new(r#"<text x="[^"]*" y="([\d.]+)""#).unwrap();
+    y_re
+      .captures_iter(&svg)
+      .map(|c| c[1].parse().unwrap())
+      .collect()
+  }
+
+  #[test]
+  fn column_spacings_pair_sets_the_vertical_gap() {
+    // `Spacings -> {h, v}`: `v` is the gap between the items.
+    assert_eq!(
+      text_ys("Column[{\"a\", \"b\", \"c\"}, Spacings -> {1, 3}]"),
+      text_ys("Column[{\"a\", \"b\", \"c\"}, Spacings -> 3]")
+    );
+  }
+
+  #[test]
+  fn column_spacings_per_position() {
+    // `{i -> s, …}` sets the gap at position `i` alone: position 1 is above
+    // the first item, position `n + 1` below the last.
+    let ys = text_ys(
+      "Column[{\"a\", \"b\", \"c\"}, Spacings -> {1, {2 -> 1, 3 -> 3}}]",
+    );
+    assert_eq!(ys.len(), 3);
+    assert_eq!((ys[1] - ys[0], ys[2] - ys[1]), (27.0, 55.0));
+    // The same gaps as a plain list of positions.
+    assert_eq!(
+      text_ys("Column[{\"a\", \"b\", \"c\"}, Spacings -> {1, {0, 1, 3}}]")[1..],
+      ys[1..]
+    );
+    // A leading position spacing moves the first item down, and a
+    // trailing one leaves space below the last.
+    let top = text_ys("Column[{\"a\", \"b\"}, Spacings -> {1, {1 -> 2}}]");
+    let plain = text_ys("Column[{\"a\", \"b\"}]");
+    assert!(top[0] > plain[0], "{top:?} vs {plain:?}");
+    assert_eq!(top[1] - top[0], plain[1] - plain[0]);
+    let bottom =
+      column_svg_height("Column[{\"a\", \"b\"}, Spacings -> {1, {3 -> 2}}]");
+    assert!(bottom > column_svg_height("Column[{\"a\", \"b\"}]"));
+  }
+
   #[test]
   fn column_spacing_of_rows_matches_spacing_of_strings() {
     // A `Row` of text items is a line of text too, even though the column
@@ -1024,6 +1088,43 @@ mod column_visual_mode {
       widths("Column[{Graphics[Disk[], ImageSize -> 300], Graphics[Disk[]]}]"),
       ["300", "300.0", "180.0"]
     );
+  }
+
+  #[test]
+  fn graphics_layouts_keep_their_size_in_containers() {
+    // A `GraphicsRow`/`GraphicsColumn`/`GraphicsGrid` fixes the size of
+    // the picture it lays out, so a `Column`, list or `Grid` shows it at
+    // that size instead of halving it like an automatically sized picture
+    // (which would squeeze its sized plots and their labels together).
+    let outer_width = |code: &str| -> String {
+      clear_state();
+      let svg = interpret_with_stdout(code).unwrap().graphics.unwrap();
+      let w = svg.find("width=\"").unwrap() + 7;
+      svg[w..w + svg[w..].find('"').unwrap()].to_string()
+    };
+    let plot = "Plot[Sin[x], {x, 0, 1}, ImageSize -> {150, 100}]";
+    for layout in [
+      format!("GraphicsRow[{{{plot}, {plot}}}, Spacings -> {{30, 0}}]"),
+      "GraphicsColumn[{Graphics[Disk[]], Graphics[Circle[]]}]".to_string(),
+      format!("GraphicsGrid[{{{{{plot}, Graphics[Disk[]]}}}}]"),
+    ] {
+      let standalone = outer_width(&layout);
+      assert_eq!(outer_width(&format!("Column[{{{layout}}}]")), standalone);
+      assert_eq!(
+        outer_width(&format!("Column[{{{layout}}}, Alignment -> Center]")),
+        standalone
+      );
+      assert_eq!(outer_width(&format!("Grid[{{{{{layout}}}}}]")), standalone);
+    }
+    // The sized plots of the row keep their own 150-point width.
+    clear_state();
+    let svg = interpret_with_stdout(&format!(
+      "Column[{{GraphicsRow[{{{plot}, {plot}}}, Spacings -> {{30, 0}}]}}]"
+    ))
+    .unwrap()
+    .graphics
+    .unwrap();
+    assert_eq!(svg.matches("viewBox=\"0 0 1500 1000\"").count(), 2);
   }
 
   #[test]
@@ -2351,5 +2452,121 @@ mod styled_matrix_cells {
     let svg = result.graphics.expect("the pane must be drawn");
     let sizes = font_sizes(&svg);
     assert_eq!(sizes.iter().filter(|s| *s == "11").count(), 4, "{sizes:?}");
+  }
+}
+
+mod item_alignment_in_column {
+  use super::*;
+
+  /// The `x`, `width` and full tag of every nested `<svg x="…">` item box.
+  fn item_boxes(svg: &str) -> Vec<(f64, f64, String)> {
+    let attr = |tag: &str, name: &str| -> Option<f64> {
+      let key = format!(" {name}=\"");
+      let start = tag.find(&key)? + key.len();
+      let end = start + tag[start..].find('"')?;
+      tag[start..end].parse().ok()
+    };
+    svg
+      .split("<svg x=")
+      .skip(1)
+      .filter_map(|rest| {
+        let tag = format!("<svg x={}", &rest[..rest.find('>')?]);
+        Some((attr(&tag, "x")?, attr(&tag, "width")?, tag))
+      })
+      .collect()
+  }
+
+  fn total_width(svg: &str) -> f64 {
+    let start = svg.find("width=\"").unwrap() + "width=\"".len();
+    let end = start + svg[start..].find('"').unwrap();
+    svg[start..end].parse().unwrap()
+  }
+
+  /// Regression: in visual mode (Woxi Studio) a column dropped the
+  /// `Alignment` of an `Item[…]` holding a table, so the table sat at the
+  /// column's left edge instead of centered under the heading.
+  #[test]
+  fn item_alignment_centers_a_table_in_visual_mode() {
+    clear_state();
+    let svg = interpret_with_stdout(
+      r#"Column[{Row[{"a long heading line ", 5, " here"}], Item[Style[TableForm[{{"x", "y"}}], 18], Alignment -> Center]}]"#,
+    )
+    .unwrap()
+    .graphics
+    .expect("the column must be drawn");
+    let total = total_width(&svg);
+    let (x, w, tag) = item_boxes(&svg)
+      .into_iter()
+      .last()
+      .expect("the table is a nested box");
+    assert!(x > 1.0, "the table must not sit at the left edge: {tag}");
+    assert!(
+      (x + w / 2.0 - total / 2.0).abs() < 1.0,
+      "the table must be centered in the {total}-wide column: {tag}"
+    );
+  }
+
+  /// A plain string `Item[…, Alignment -> Right]` is set against the
+  /// column's right edge, not at the column's own (left) alignment.
+  #[test]
+  fn item_alignment_places_a_text_item() {
+    clear_state();
+    let svg = interpret(
+      r#"ExportString[Column[{"a long heading line here", Item["x", Alignment -> Right]}], "SVG"]"#,
+    )
+    .unwrap();
+    let texts: Vec<&str> = svg.split("<text ").skip(1).collect();
+    assert_eq!(texts.len(), 2, "{svg}");
+    assert!(texts[0].contains("text-anchor=\"start\""), "{svg}");
+    assert!(texts[1].contains("text-anchor=\"end\""), "{svg}");
+  }
+
+  /// Typeset text is never cut off at its box: a table item of a column
+  /// keeps its glyphs when they run wider than measured (e.g. a letter
+  /// drawn by a wider fallback face).
+  #[test]
+  fn table_item_is_not_clipped_in_visual_mode() {
+    clear_state();
+    let svg = interpret_with_stdout(
+      r#"Column[{Row[{"heading ", 5}], Item[Style[TableForm[{{"x", "y"}}], 18], Alignment -> Center]}]"#,
+    )
+    .unwrap()
+    .graphics
+    .expect("the column must be drawn");
+    let (_, _, tag) = item_boxes(&svg)
+      .into_iter()
+      .last()
+      .expect("the table is a nested box");
+    assert!(tag.contains("overflow=\"visible\""), "{tag}");
+  }
+}
+
+mod double_struck_cell_width {
+  use super::*;
+
+  fn svg_width(code: &str) -> f64 {
+    let svg = interpret(&format!(r#"ExportString[{code}, "SVG"]"#)).unwrap();
+    let start = svg.find("width=\"").unwrap() + "width=\"".len();
+    let end = start + svg[start..].find('"').unwrap();
+    svg[start..end].parse().unwrap()
+  }
+
+  /// Regression: a table cell of double-struck letters (`ℤ`, drawn by a
+  /// fallback face about 0.8 em wide) was sized like plain letters, so the
+  /// column was too narrow and its last subscript got cut off.
+  #[test]
+  fn double_struck_letters_widen_a_table_column() {
+    clear_state();
+    for (wide, plain) in [
+      (
+        r#"Row[{Subscript["ℤ", 30], Subscript["ℤ", 6]}, "×"]"#,
+        r#"Row[{Subscript["Z", 30], Subscript["Z", 6]}, "×"]"#,
+      ),
+      (r#""ℝℝℝℝ""#, r#""RRRR""#),
+    ] {
+      let w = svg_width(&format!("Style[TableForm[{{{{{wide}}}}}], 18]"));
+      let p = svg_width(&format!("Style[TableForm[{{{{{plain}}}}}], 18]"));
+      assert!(w > p, "{wide}: {w} must be wider than {plain}: {p}");
+    }
   }
 }
