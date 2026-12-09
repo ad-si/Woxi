@@ -7222,6 +7222,19 @@ pub(crate) fn labeled_display_svg(expr: &Expr) -> Option<String> {
   is_labeled.then(|| expr_to_svg(expr))
 }
 
+/// Whether `name[args…]` is a `Rotate[expr, θ, …]` that displays as its
+/// content turned on the page: a picture rotated by any angle spec
+/// `rotate_graphic_svg` understands, or any other displayed expression
+/// (text, `Style[…]`, a `Row`/`Column` layout, …) rotated by a numeric
+/// angle — a front end shows `Rotate["text", Pi/4]` as the typeset text
+/// turned by 45°, not as the source of the call.
+pub(crate) fn is_display_rotate(name: &str, args: &[Expr]) -> bool {
+  name == "Rotate"
+    && args.len() >= 2
+    && (lays_out_a_graphic(&args[0])
+      || crate::functions::math_ast::try_eval_to_f64(&args[1]).is_some())
+}
+
 /// Render `Rotate[g, θ]` / `Rotate[g, θ, {x, y}]` used as a *display*
 /// wrapper: the whole picture `g`, rotated by `θ` radians counterclockwise
 /// about the center of its own bounding box, or about `{x, y}` (in `g`'s
@@ -9045,11 +9058,7 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
     // the whole picture `g` — the shape an animated Demonstration's
     // `Manipulate` body evaluates to for a spinning picture, e.g.
     // `Rotate[Graphics[…], 2 Pi t]`.
-    Expr::FunctionCall { name, args }
-      if name == "Rotate"
-        && args.len() >= 2
-        && lays_out_a_graphic(&args[0]) =>
-    {
+    Expr::FunctionCall { name, args } if is_display_rotate(name, args) => {
       rotate_graphic_svg(&args[0], &args[1..])
     }
     // A `Frameless` `Button[picture, …]` is just its picture; the action is

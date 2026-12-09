@@ -6943,7 +6943,8 @@ fn render_framed_if_needed(expr: syntax::Expr) -> syntax::Expr {
 }
 
 /// In visual (notebook) display mode, `Rotate[g, θ]` / `Rotate[g, θ, {x,
-/// y}]` displays as the whole picture `g` rotated by `θ` radians — the
+/// y}]` displays as the whole picture `g` rotated by `θ` radians (and
+/// `Rotate[text, θ]` as the typeset text, turned) — the
 /// shape an animated Demonstration's `Manipulate` body evaluates to for a
 /// spinning picture, e.g. `Rotate[Graphics[…], 2 Pi t]`. Without this a
 /// Manipulate body that rotates its whole picture showed only the
@@ -6951,9 +6952,7 @@ fn render_framed_if_needed(expr: syntax::Expr) -> syntax::Expr {
 fn render_rotate_if_needed(expr: syntax::Expr) -> syntax::Expr {
   match &expr {
     syntax::Expr::FunctionCall { name, args }
-      if name == "Rotate"
-        && args.len() >= 2
-        && evaluator::lays_out_a_graphic(&args[0]) =>
+      if evaluator::dispatch::io_functions::is_display_rotate(name, args) =>
     {
       let svg = evaluator::dispatch::io_functions::rotate_graphic_svg(
         &args[0],
