@@ -9404,6 +9404,13 @@ fn tf_call(name: &str, args: &[Expr]) -> Expr {
     // `DisplayForm[boxes]` shows its boxes typeset, just like `RawBoxes`:
     // `DisplayForm[RowBox[{"(", FractionBox["a", "2"], ")"}]]` is `(a/2)`.
     "RawBoxes" if args.len() == 1 => args[0].clone(),
+    // A picture is set as itself (`GraphicsBox`), in every form: its
+    // primitives are not typeset as math (`RGBColor[0, 2/3, 0]` is no
+    // fraction).
+    "Graphics" | "Graphics3D" => expr_to_box_form(&Expr::FunctionCall {
+      name: name.to_string(),
+      args: args.to_vec().into(),
+    }),
     "DisplayForm" if args.len() == 1 => display_form_boxes_in(&args[0], true),
     "And" | "Or" | "Xor" if args.len() > 1 => tf_logic(name, args),
     // `a | b | c` keeps its infix bar (`P(X | A)` for a conditional

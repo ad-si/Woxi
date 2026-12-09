@@ -1084,6 +1084,14 @@ pub(crate) fn column_line_alignment(expr: &Expr) -> ColumnAlignment {
 /// is typeset at the title size, as `Graphics` sets it, rather than at the
 /// larger legend size; any other title as `parse_styled_label` reads it.
 pub(crate) fn parse_plot_title_label(expr: &Expr) -> Option<StyledLabel> {
+  // A picture (`Graphics[…]`, possibly styled) titles the plot as itself at
+  // its own size. Its primitives are not read as text, which would size the
+  // title by the picture's InputForm.
+  if let Some((svg, w, h)) =
+    crate::functions::graphics::plot_label_graphic_svg(expr)
+  {
+    return Some(picture_label(svg, w, h, ""));
+  }
   if let Some((svg, w, h)) =
     crate::functions::graphics::plot_label_grid_svg(expr)
       .or_else(|| crate::functions::graphics::plot_label_legend_svg(expr))
