@@ -1070,6 +1070,22 @@ mod inverse_trig_identities {
     assert_eq!(interpret("ArcCoth[-1]").unwrap(), "-Infinity");
   }
 
+  // ArcCoth[x] outside [-1, 1] is the correctly rounded ArcTanh[1/x], to the
+  // last digit on every platform (the platform's `atanh` is one ULP low on
+  // glibc for x = 2).
+  #[test]
+  fn arccoth_real_matches_arctanh_of_reciprocal() {
+    assert_eq!(interpret("ArcCoth[2.]").unwrap(), "0.5493061443340549");
+    assert_eq!(interpret("ArcTanh[0.5]").unwrap(), "0.5493061443340549");
+    assert_eq!(
+      interpret(
+        "Table[ArcCoth[x] == ArcTanh[1/x], {x, {-7.5, -3., 1.25, 2., 9.}}]"
+      )
+      .unwrap(),
+      "{True, True, True, True, True}"
+    );
+  }
+
   #[test]
   fn arccsch_zero_real_is_complex_infinity() {
     assert_eq!(interpret("ArcCsch[0.0]").unwrap(), "ComplexInfinity");

@@ -2836,6 +2836,9 @@ mod differential_sweep_8 {
       ("InverseEllipticNomeQ[0.1]", 0.8024032982175762),
     ] {
       let (out, msgs) = eval(input);
+      assert_eq!(msgs.len(), 0, "{msgs:?}");
+      &[],
+    );
       assert_eq!(msgs, Vec::<String>::new(), "{input}");
       let v: f64 = out.replace("*^", "e").parse().unwrap();
       assert!(((v - expected) / expected).abs() < 1e-14, "{input}: {v}");

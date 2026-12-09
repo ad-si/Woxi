@@ -25,6 +25,15 @@ braced `GridBox` (tagged `"Piecewise"`, the default in a
 in TraditionalForm, and wraps a held one in `TagBox[…, HoldForm]`. Only the
 TraditionalForm boxes are implemented.
 
+### A row of pictures does not wrap at a fixed-width `Pane`
+
+The front end breaks a `Row` wider than the `Pane` (or window) it is set in
+onto further lines, pictures included:
+`Pane[Row[Table[Graphics[Disk[]], {12}]], {300, 200}]` shows its disks on
+several lines. Woxi re-flows text to a fixed width, but keeps a row of
+pictures on one line, so the pictures past the pane's right edge are
+clipped.
+
 ### `DownValues` shows a named list pattern as `name_List`
 
 A definition such as `h[g : {__}, n_] := …` matches exactly like Wolfram's

@@ -7608,6 +7608,26 @@ mod tests {
     assert!(svg.contains("tan"), "{svg}");
   }
 
+  /// The pictures of a `Row` stacked in a `Column` with options (here a
+  /// `BaseStyle`) are drawn at the reduced size a row gives its
+  /// automatically sized pictures, as in a `Column` without options, rather
+  /// than at the full default width.
+  #[test]
+  fn row_pictures_in_styled_column_take_the_row_size() {
+    let code = r#"Manipulate[
+      Pane[Column[{Row[{n}],
+        Row[Table[Graphics[{Darker[Green], Disk[{0, 0}, 1, {0, Pi}]}], {k, n}]]},
+        BaseStyle -> {FontSize -> 12}], {525, 300}],
+      {{n, 3}, 1, 9, 1}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert_eq!(state.error, None);
+    let svg = state.check_render().unwrap().graphics.unwrap();
+    assert!(svg.contains("width=\"90.0\""), "{svg}");
+    assert!(!svg.contains("width=\"360.0\""), "{svg}");
+  }
+
   /// A choice list `Dynamic[Range[top]]` that follows a free variable the
   /// body itself assigns (not a control): switching the mode makes the body
   /// assign a different `top`, and the offered choices must follow it.
