@@ -31507,6 +31507,24 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert!(svg.contains(">long text<"), "got: {svg}");
     }
 
+    /// The cells of a `Grid` title embedded in a `Plot` keep the size they
+    /// were laid out at: the grid sets its `font-size` once on its own root,
+    /// which the embedding replaces, so the nested picture carries it over.
+    /// Without it the text fell back to the viewer's default size and the
+    /// columns ran into one another.
+    #[test]
+    fn plot_label_grid_embedded_keeps_its_font_size() {
+      let svg = export_svg(
+        "Plot[x^2, {x, -1, 1}, PlotLabel -> Grid[{{\"fixed point\", 0.5}, \
+         {\"derivative\", -1.25}}]]",
+      );
+      let start = svg
+        .find("<svg x=")
+        .unwrap_or_else(|| panic!("the grid should be embedded: {svg}"));
+      let nested = &svg[start..start + svg[start..].find('>').unwrap()];
+      assert!(nested.contains("font-size=\"12\""), "got: {nested}");
+    }
+
     /// `Frame -> All` rules every cell of a `Grid` title: a vertical line
     /// at both edges and between each pair of columns, and a horizontal
     /// line above, between and below the rows, in the title's color.
