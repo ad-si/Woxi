@@ -13491,6 +13491,45 @@ fn collect_3d_primitives_styled(
           let Expr::FunctionCall { args: ta, .. } = &args[0] else {
             unreachable!()
           };
+          let mut ta = ta.to_vec();
+          // `Arrow[Tube[BSplineCurve[pts, …], r]]` runs along the sampled
+          // spline, so its head points along the curve's end. A radius the
+          // curve carries itself (`BSplineCurve[pts, r]`) moves to the tube;
+          // one radius per control point is left to the plain `Tube`.
+          let is_option = |a: &Expr| {
+            matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+          };
+          let spline_radius = match &ta[0] {
+            Expr::FunctionCall {
+              name: n,
+              args: inner,
+            } if n == "BSplineCurve" && !inner.is_empty() => {
+              Some(inner.get(1).filter(|a| !is_option(a)).cloned())
+            }
+            _ => None,
+          };
+          let spline_pts = match (&ta[0], &spline_radius) {
+            (Expr::FunctionCall { args: inner, .. }, Some(radius))
+              if !matches!(radius, Some(Expr::List(_))) =>
+            {
+              bspline_curve_points(inner)
+            }
+            _ => None,
+          };
+          if let Some(pts) = spline_pts {
+            ta[0] = Expr::List(
+              pts
+                .iter()
+                .map(|p| point3d_expr([p.x, p.y, p.z]))
+                .collect::<Vec<_>>()
+                .into(),
+            );
+            if let Some(Some(radius)) = spline_radius
+              && ta.get(1).is_none_or(|a| is_option(a))
+            {
+              ta.insert(1, radius);
+            }
+          }
           let curve = match &ta[0] {
             Expr::FunctionCall {
               name: n,
@@ -13566,7 +13605,7 @@ fn collect_3d_primitives_styled(
             });
           match head {
             Some((shaft, base, tip, len)) => {
-              let mut tube_args = ta.to_vec();
+              let mut tube_args = ta.clone();
               tube_args[0] = Expr::List(
                 shaft
                   .iter()
@@ -13635,8 +13674,15 @@ fn collect_3d_primitives_styled(
             collect_3d_primitives(content, style, prims);
           }
         }
+        // A list of points as the position (`Text[expr, {p1, p2, …}]`)
+        // anchors the label at the first one, as Wolfram's snapshots of
+        // a force arrow labeled at its `{start, end}` pair show.
         "Text" if args.len() >= 2 => {
-          if let Some(pos) = parse_point3d(&args[1]) {
+          let anchor = parse_point3d(&args[1]).or_else(|| {
+            parse_point3d_list_strict(&args[1])
+              .and_then(|pts| pts.first().copied())
+          });
+          if let Some(pos) = anchor {
             let offset = args
               .get(2)
               .and_then(parse_text3d_offset)
@@ -28370,8 +28416,9 @@ pub fn spherical_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // clipped to it.
   let mut region_fn: Option<Expr> = None;
   // `BoundaryStyle -> style`: draw the boundary edges of the (possibly
-  // region-clipped) surface with this color.
-  let mut boundary_color: Option<(u8, u8, u8)> = None;
+  // region-clipped) surface in this style (a color, or a list or
+  // `Directive` of color, thickness, dashing, ...).
+  let mut boundary_style: Option<Expr> = None;
   let mut plot_style_expr: Option<&Expr> = None;
   // `TextureCoordinateFunction -> f`: maps a facet to the point of a
   // `Texture` image painted there.
@@ -28449,15 +28496,8 @@ pub fn spherical_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           );
         }
         Expr::Identifier(name) if name == "BoundaryStyle" => {
-          if !matches!(replacement.as_ref(), Expr::Identifier(n) if n == "None")
-            && let Some(color) = parse_background_color(replacement)
-          {
-            boundary_color = Some((
-              (color.r.clamp(0.0, 1.0) * 255.0).round() as u8,
-              (color.g.clamp(0.0, 1.0) * 255.0).round() as u8,
-              (color.b.clamp(0.0, 1.0) * 255.0).round() as u8,
-            ));
-          }
+          boundary_style =
+            parse_surface_boundary_style(replacement).map(|(expr, _)| expr);
         }
         _ => {}
       }
@@ -28917,23 +28957,40 @@ pub fn spherical_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
 
       // Boundary edges (used by BoundaryStyle): edges belonging to exactly
-      // one triangle of the mesh.
-      let mut edge_count: std::collections::HashMap<(usize, usize), usize> =
-        std::collections::HashMap::new();
-      for tri in &tri_indices {
+      // one triangle of the (theta, phi) parameter domain. They are counted
+      // by their parameters, not by their welded 3D points, so the seam
+      // where phi = 0 meets phi = 2 Pi on a closed sphere is outlined, as
+      // in Wolfram. Edges collapsed to a pole draw nothing.
+      type ParamKey = (i64, i64);
+      let param_key = |(theta, phi): (f64, f64)| -> ParamKey {
+        ((theta * 1e9).round() as i64, (phi * 1e9).round() as i64)
+      };
+      let mut edge_count: std::collections::HashMap<
+        (ParamKey, ParamKey),
+        (usize, (usize, usize)),
+      > = std::collections::HashMap::new();
+      for (tri_idx, tri) in tri_indices.iter().enumerate() {
+        let vparams = surface_tri_vparams[surface_idx][tri_idx];
         for k in 0..3 {
-          let (a, b) = (tri[k], tri[(k + 1) % 3]);
-          if a != b {
-            *edge_count.entry((a.min(b), a.max(b))).or_insert(0) += 1;
+          let (ka, kb) =
+            (param_key(vparams[k]), param_key(vparams[(k + 1) % 3]));
+          if ka == kb {
+            continue;
           }
+          let (a, b) = (tri[k], tri[(k + 1) % 3]);
+          edge_count
+            .entry((ka.min(kb), ka.max(kb)))
+            .or_insert((0, (a.min(b), a.max(b))))
+            .0 += 1;
         }
       }
       let mut boundary_edges: Vec<(usize, usize)> = edge_count
-        .iter()
-        .filter(|&(_, &count)| count == 1)
-        .map(|(&edge, _)| edge)
+        .values()
+        .filter(|&&(count, (a, b))| count == 1 && a != b)
+        .map(|&(_, edge)| edge)
         .collect();
       boundary_edges.sort_unstable();
+      boundary_edges.dedup();
 
       let point_exprs: Vec<Expr> = points
         .iter()
@@ -29024,7 +29081,7 @@ pub fn spherical_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if !matches!(mesh_mode, MeshMode::All) {
         gc_content.insert(0, call0("EdgeForm"));
       }
-      if let Some((r, g, b)) = boundary_color
+      if let Some(style_expr) = &boundary_style
         && !boundary_edges.is_empty()
       {
         let line_expr = call1(
@@ -29045,16 +29102,8 @@ pub fn spherical_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
               .into(),
           ),
         );
-        let color_expr = call(
-          "RGBColor",
-          vec![
-            Expr::Real(r as f64 / 255.0),
-            Expr::Real(g as f64 / 255.0),
-            Expr::Real(b as f64 / 255.0),
-          ],
-        );
         gc_content.push(Expr::List(
-          vec![boundary_thickness_expr(), color_expr, line_expr].into(),
+          vec![boundary_thickness_expr(), style_expr.clone(), line_expr].into(),
         ));
       }
       // The mesh: thin dark gray lines (the edges drawn alike).
@@ -31424,6 +31473,13 @@ fn parse_surface_boundary_style(
         ..StyleState3D::default()
       };
       apply_3d_directive(&other, &mut style);
+      // A list of directives (`{Blue, Thin}`) is one `Directive`: drawn as
+      // a list ahead of the outline it would scope its directives to
+      // itself, leaving the outline in the default style.
+      let other = match other {
+        Expr::List(ref items) => call("Directive", items.to_vec()),
+        other => other,
+      };
       // A style naming no color (`AbsoluteThickness[3]`) draws the outline
       // black, in the extracted complex too — otherwise it would take on
       // the surface's color there.
