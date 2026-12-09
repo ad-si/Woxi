@@ -439,6 +439,12 @@ pub fn ascii_character_escapes(s: &str) -> std::borrow::Cow<'_, str> {
   std::borrow::Cow::Owned(out)
 }
 
+/// Whether `s` holds a code point of the Unicode private use area, where
+/// Wolfram keeps many of its named characters.
+pub fn has_private_use_char(s: &str) -> bool {
+  s.chars().any(|c| ('\u{E000}'..='\u{F8FF}').contains(&c))
+}
+
 /// Wolfram keeps a large part of its character set in the Unicode private use
 /// area — `\[Rule]` is U+F522, `\[WarningSign]` is U+F725 — and only its own
 /// fonts draw those code points, so a label written with one comes out as a
@@ -450,7 +456,7 @@ pub fn ascii_character_escapes(s: &str) -> std::borrow::Cow<'_, str> {
 /// operators, the script-base placeholders, the `Grid` span fillers)
 /// substitute to the empty string, so they leave no artifact behind.
 pub fn substitute_private_use_glyphs(s: &str) -> std::borrow::Cow<'_, str> {
-  if !s.chars().any(|c| ('\u{E000}'..='\u{F8FF}').contains(&c)) {
+  if !has_private_use_char(s) {
     return std::borrow::Cow::Borrowed(s);
   }
   let mut out = String::with_capacity(s.len());
@@ -1805,6 +1811,15 @@ pub(crate) fn mentions_symbol(expr: &Expr, name: &str) -> bool {
   match expr {
     Expr::Identifier(n) => n == name,
     Expr::FunctionCall { name: head, .. } if head == name => true,
+    // A shared or tree-backed list with a memo of the symbols it mentions
+    // answers from it, without walking the elements.
+    Expr::List(items) | Expr::FunctionCall { args: items, .. }
+      if items.memoizes()
+        && crate::evaluator::list_mentions(items)
+          .is_some_and(|names| names.iter().all(|(n, _)| n != name)) =>
+    {
+      false
+    }
     _ => expr_children(expr)
       .into_iter()
       .any(|child| mentions_symbol(child, name)),
@@ -20393,12 +20408,11 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
     // numerator) keeps its text grid instead of the literal head.
     Expr::FunctionCall { name, args }
       if name == "MatrixForm"
-        && args.len() == 1
-        && crate::functions::string_ast::matrix_form_to_string(&args[0])
+        && crate::functions::string_ast::matrix_form_to_string(args)
           .is_some() =>
     {
       let text =
-        crate::functions::string_ast::matrix_form_to_string(&args[0]).unwrap();
+        crate::functions::string_ast::matrix_form_to_string(args).unwrap();
       let lines: Vec<String> =
         text.lines().map(std::string::ToString::to_string).collect();
       let baseline = lines.len().saturating_sub(1) / 2;
