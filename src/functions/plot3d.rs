@@ -23936,6 +23936,7 @@ pub fn revolution_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut svg_height = DEFAULT_SIZE;
   let mut full_width = false;
   let mut mesh_mode = MeshMode::Default;
+  let mut mesh_style_none = false;
   let mut show_axes = true;
   let mut z_clip: Option<(f64, f64)> = None;
   // The horizontal extents a full `PlotRange -> {{x…}, {y…}, {z…}}` pins.
@@ -23989,6 +23990,14 @@ pub fn revolution_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             Expr::Identifier(n) if n == "All" => mesh_mode = MeshMode::All,
             _ => {}
           }
+        }
+        // `MeshStyle -> None` draws the mesh lines in no style at all, so
+        // the surface shows none, whatever `Mesh` asks for.
+        Expr::Identifier(name) if name == "MeshStyle" => {
+          mesh_style_none = matches!(
+            evaluate_expr_to_expr(replacement).as_ref(),
+            Ok(Expr::Identifier(n)) if n == "None"
+          );
         }
         Expr::Identifier(name) if name == "PlotRange" => {
           keep_z_outliers = plot_range_keeps_z_outliers(replacement);
@@ -24048,6 +24057,10 @@ pub fn revolution_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         _ => {}
       }
     }
+  }
+
+  if mesh_style_none {
+    mesh_mode = MeshMode::None;
   }
 
   // Determine if body is {r_expr, z_expr} (parametric), {fx_expr, fy_expr,

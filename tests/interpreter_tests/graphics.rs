@@ -84937,6 +84937,33 @@ mod surface_default_mesh {
   }
 
   #[test]
+  fn revolution_plot3d_mesh_style_none_hides_the_mesh() {
+    // `MeshStyle -> None` draws no mesh lines, in the plot's own picture
+    // and in the surface `Show` re-renders alike.
+    let svg_mesh = |code: &str| {
+      export_svg(code)
+        .matches("stroke=\"#000000a0\" stroke-width=\"0.5\"")
+        .count()
+    };
+    let plot = "RevolutionPlot3D[{Cos[t], Sin[t]}, {t, 0, Pi}, {u, 0, 2 Pi}";
+    assert!(svg_mesh(&format!("{plot}]")) > 100);
+    assert_eq!(svg_mesh(&format!("{plot}, MeshStyle -> None]")), 0);
+    assert_eq!(
+      svg_mesh(&format!(
+        "Show[{plot}, MeshStyle -> None], Graphics3D[Point[{{0, 0, 0}}]]]"
+      )),
+      0
+    );
+    assert_eq!(
+      interpret(&format!(
+        "Length[Cases[{plot}, MeshStyle -> None], _Line, Infinity]]"
+      ))
+      .unwrap(),
+      "0"
+    );
+  }
+
+  #[test]
   fn spherical_plot3d_carries_its_mesh_lines() {
     let lines = |opts: &str| {
       interpret(&format!(
