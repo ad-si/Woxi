@@ -13725,12 +13725,24 @@ fn parse_raster(args: &[Expr], opacity: f64, prims: &mut Vec<Primitive>) {
     })
   };
 
+  // A bare `ColorFunction -> RGBColor` over scaled channels colors an
+  // RGB/RGBA cell exactly as the default does, so such cells skip the
+  // evaluator: a sprite redrawn on every frame of an animation would
+  // otherwise evaluate `RGBColor` once per distinct pixel color each time.
+  let rgb_color_function = cf_scaling
+    && matches!(&color_function, Some(Expr::Identifier(n)) if n == "RGBColor");
   let mut grid: Vec<Vec<Color>> = Vec::with_capacity(rows.len());
   for row in rows {
     let Expr::List(cols) = row else { return };
     let mut row_colors: Vec<Color> = Vec::with_capacity(cols.len());
     for cell in cols {
-      if let Some(f) = &color_function {
+      let channel_cell = rgb_color_function
+        && matches!(cell, Expr::List(cs)
+          if (cs.len() == 3 || cs.len() == 4)
+            && cs.iter().all(|c| expr_to_f64(c).is_some()));
+      if let Some(f) = &color_function
+        && !channel_cell
+      {
         let cells: Vec<Expr> = match cell {
           Expr::List(cs) => cs.to_vec(),
           other => vec![other.clone()],
@@ -85455,6 +85467,12 @@ pub fn absolute_plot_range(g: &Expr) -> Option<((f64, f64), (f64, f64))> {
           half_open = plot_range_half_open_axes(replacement);
         }
       }
+      // A `PlotRange` that fixes both axes leaves nothing to measure, so
+      // the content (possibly large rasters, as in an inset sprite redrawn
+      // on every frame of an animation) is not evaluated or collected.
+      if let (Some(x), Some(y), [None, None]) = (x_range, y_range, half_open) {
+        return Some((x, y));
+      }
       let content = evaluate_expr_to_expr(&args[0]).ok()?;
       let mut style = StyleState::default();
       let mut primitives = Vec::new();
@@ -85494,6 +85512,54 @@ pub fn plot_range_expr(range: ((f64, f64), (f64, f64))) -> Expr {
   let pair =
     |(a, b): (f64, f64)| Expr::List(vec![Expr::Real(a), Expr::Real(b)].into());
   Expr::List(vec![pair(range.0), pair(range.1)].into())
+}
+
+#[cfg(test)]
+mod absolute_plot_range_tests {
+  use super::*;
+
+  fn range_of(code: &str) -> Option<((f64, f64), (f64, f64))> {
+    let g = crate::syntax::string_to_expr(code).unwrap();
+    absolute_plot_range(&g)
+  }
+
+  /// A `PlotRange` fixing both axes is the frame whatever the content
+  /// spans (an inset sprite's frame is taken from it on every frame of an
+  /// animation, so its raster is never collected just to be ignored); a
+  /// lone number fixes both axes too.
+  #[test]
+  fn explicit_plot_range_is_the_frame() {
+    assert_eq!(
+      range_of(
+        "Graphics[{Raster[{{{255, 0, 0}}}, {{0, 0}, {50, 9}}, {0, 255}, \
+         ColorFunction -> RGBColor], Disk[{100, 100}, 5]}, \
+         PlotRange -> {{0, 50}, {0, 9}}]"
+      ),
+      Some(((0.0, 50.0), (0.0, 9.0)))
+    );
+    assert_eq!(
+      range_of("Graphics[Disk[{5, 5}, 1], {PlotRange -> 2}]"),
+      Some(((-2.0, 2.0), (-2.0, 2.0)))
+    );
+  }
+
+  /// An axis left to the data — automatic or half-open — still measures
+  /// the content.
+  #[test]
+  fn data_axes_still_measure_the_content() {
+    assert_eq!(
+      range_of(
+        "Graphics[Rectangle[{1, 2}, {3, 7}], PlotRange -> {{0, 9}, All}]"
+      ),
+      Some(((0.0, 9.0), (2.0, 7.0)))
+    );
+    assert_eq!(
+      range_of(
+        "Graphics[Rectangle[{1, 2}, {3, 7}], PlotRange -> {{0, 9}, {0, All}}]"
+      ),
+      Some(((0.0, 9.0), (0.0, 7.0)))
+    );
+  }
 }
 
 #[cfg(test)]

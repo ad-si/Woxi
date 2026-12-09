@@ -250,6 +250,43 @@ mod graphics_primitives {
     assert!(!head.contains("rgb(255,255,255)"), "{head}");
   }
 
+  // `ColorFunction -> RGBColor` over byte channels scaled from `{0, 255}`
+  // (how sprites are stored) colors each RGB/RGBA cell as the equivalent
+  // pure function and the default channel coloring do, alpha included.
+  #[test]
+  fn raster_rgbcolor_color_function_matches_channel_coloring() {
+    let data = "{{{255, 0, 0, 128}, {0, 255, 0, 255}}, \
+                {{0, 0, 255, 0}, {10, 20, 30, 255}}}";
+    let with = |cf: &str| {
+      svg_of(&format!(
+        "Graphics[Raster[{data}, {{{{0, 0}}, {{2, 2}}}}, {{0, 255}}{cf}]]"
+      ))
+    };
+    let head = with(", ColorFunction -> RGBColor");
+    assert_eq!(head, with(", ColorFunction -> (RGBColor[##] &)"));
+    assert_eq!(head, with(""));
+    // Three-channel cells and an unscaled color function still evaluate.
+    let rgb = svg_of(
+      "Graphics[Raster[{{{1, 0, 0}, {0, 0.5, 1}}}, ColorFunction -> RGBColor]]",
+    );
+    assert_eq!(
+      rgb,
+      svg_of("Graphics[Raster[{{{1, 0, 0}, {0, 0.5, 1}}}]]"),
+      "{rgb}"
+    );
+    let unscaled = svg_of(
+      "Graphics[Raster[{{{0.2, 0.4, 0.6}}}, {{0, 0}, {1, 1}}, {0, 2}, \
+       ColorFunction -> RGBColor, ColorFunctionScaling -> False]]",
+    );
+    assert_eq!(
+      unscaled,
+      svg_of(
+        "Graphics[Raster[{{{0.2, 0.4, 0.6}}}, {{0, 0}, {1, 1}}, {0, 2}, \
+         ColorFunction -> (RGBColor[##] &), ColorFunctionScaling -> False]]"
+      )
+    );
+  }
+
   // A color scheme given by name colors the cells like the `ColorData`
   // gradient of that name, clipping values beyond the scheme's range.
   #[test]
