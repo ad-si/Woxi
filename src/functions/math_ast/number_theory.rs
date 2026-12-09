@@ -744,6 +744,24 @@ pub fn factorial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if n <= 1 {
       return Ok(Expr::Integer(1));
     }
+    // Past the machine integers n! stays as it is; below them, one with
+    // more than 2^52 bits is past $MaxNumber, and a smaller one still
+    // has to fit in memory.
+    if i64::try_from(n).is_err() {
+      return Ok(Expr::FunctionCall {
+        name: "Factorial".into(),
+        args: args.to_vec().into(),
+      });
+    }
+    let bits = n as f64 * (n as f64 / std::f64::consts::E).log2();
+    if bits > (1u64 << 52) as f64 {
+      crate::emit_message("General::ovfl: Overflow occurred in computation.");
+      return Ok(Expr::FunctionCall {
+        name: "Overflow".into(),
+        args: vec![].into(),
+      });
+    }
+    crate::evaluator::reserve_memory((bits / 8.0) as u128)?;
     let mut shift: u64 = 0;
     let result = kg_inner(n, 1, &mut shift);
     Ok(bigint_to_expr(result << shift))
@@ -897,6 +915,12 @@ pub fn subfactorial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if n < 0 {
       return Ok(unevaluated("Subfactorial", args));
     }
+    // !n has about n log2(n) bits.
+    if n > 1_000_000 {
+      crate::evaluator::reserve_memory(
+        (n as u128).saturating_mul(128 - n.leading_zeros() as u128) / 8,
+      )?;
+    }
     let result = if n == 0 {
       Expr::Integer(1)
     } else if n == 1 {
@@ -927,6 +951,31 @@ pub fn subfactorial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 }
 
+/// Whether `x` is a numeric quantity that is not an explicit number
+/// (`Pi`, `Sqrt[2]`): wolframscript writes Fibonacci and Lucas
+/// polynomials out at such a point only for the lowest degrees.
+fn numeric_non_number(x: &Expr) -> bool {
+  let q = |f: &str| {
+    matches!(
+      crate::evaluator::evaluate_function_call_ast(f, std::slice::from_ref(x)),
+      Ok(Expr::Identifier(ref t)) if t == "True"
+    )
+  };
+  q("NumericQ") && !q("NumberQ")
+}
+
+/// A degree-n Fibonacci/Lucas polynomial value holds O(n) terms or digits:
+/// past 10^7 it is reported as out of memory rather than built.
+fn reserve_polynomial_degree(n: i128) -> Result<(), InterpreterError> {
+  if n.unsigned_abs() > 10_000_000 {
+    crate::evaluator::reserve_memory(
+      n.unsigned_abs()
+        .saturating_mul(std::mem::size_of::<Expr>() as u128),
+    )?;
+  }
+  Ok(())
+}
+
 /// LucasL[n] - Lucas number L_n.
 /// LucasL[n, x] - Lucas polynomial: L_0(x) = 2, L_1(x) = x,
 /// L_{n+1}(x) = x * L_n(x) + L_{n-1}(x). Stays symbolic when n is not
@@ -946,6 +995,10 @@ pub fn lucas_l_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let Some(n_raw) = expr_to_i128(&args[0]) else {
       return Ok(unevaluated("LucasL", args));
     };
+    if n_raw.unsigned_abs() > 2 && numeric_non_number(&args[1]) {
+      return Ok(unevaluated("LucasL", args));
+    }
+    reserve_polynomial_degree(n_raw)?;
     let negate = n_raw < 0 && n_raw % 2 != 0;
     let n = n_raw.unsigned_abs() as usize;
     let x = &args[1];
@@ -1269,69 +1322,71 @@ pub fn bernoulli_big(n: usize) -> (BigInt, BigInt) {
   })
 }
 
+use crate::functions::math_ast::numeric_utils::BigRat;
+
 /// Compute the nth Bernoulli polynomial B_n(z) = sum_{k=0}^{n} C(n,k) * B_k * z^(n-k)
 fn bernoulli_polynomial(n: usize, z: &Expr) -> Result<Expr, InterpreterError> {
-  fn rat_add(a: (i128, i128), b: (i128, i128)) -> (i128, i128) {
-    rat_reduce(a.0 * b.1 + b.0 * a.1, a.1 * b.1)
-  }
-  fn rat_mul(a: (i128, i128), b: (i128, i128)) -> (i128, i128) {
-    rat_reduce(a.0 * b.0, a.1 * b.1)
-  }
+  use crate::functions::math_ast::numeric_utils::{big_rat_add, big_rat_mul};
+  let one = || BigInt::from(1);
+  let rat = |n: i128| (BigInt::from(n), one());
 
   // First compute all Bernoulli numbers B_0 through B_n as rationals
-  let mut b_nums: Vec<(i128, i128)> = Vec::with_capacity(n + 1);
-  b_nums.push((1, 1)); // B(0) = 1
+  let mut b_nums: Vec<BigRat> = Vec::with_capacity(n + 1);
+  b_nums.push(rat(1)); // B(0) = 1
   if n >= 1 {
-    b_nums.push((-1, 2)); // B(1) = -1/2
+    b_nums.push((BigInt::from(-1), BigInt::from(2))); // B(1) = -1/2
   }
   for m in 2..=n {
-    if m % 2 != 0 && m > 1 {
-      b_nums.push((0, 1));
+    if m % 2 != 0 {
+      b_nums.push(rat(0));
       continue;
     }
-    let mut sum: (i128, i128) = (0, 1);
-    let mut binom: i128 = 1;
-    for k in 0..m {
-      sum = rat_add(sum, rat_mul((binom, 1), b_nums[k]));
-      binom = binom * (m as i128 + 1 - k as i128) / (k as i128 + 1);
+    let mut sum = rat(0);
+    let mut binom = one();
+    for (k, b) in b_nums.iter().enumerate().take(m) {
+      sum = big_rat_add(&sum, &big_rat_mul(&(binom.clone(), one()), b));
+      binom = binom * BigInt::from(m + 1 - k) / BigInt::from(k + 1);
     }
-    b_nums.push(rat_mul((-1, m as i128 + 1), sum));
+    b_nums.push(big_rat_mul(&(BigInt::from(-1), BigInt::from(m + 1)), &sum));
   }
 
-  // Compute polynomial coefficients: coeff of z^(n-k) = C(n,k) * B_k
-  // We'll store as coeffs[j] = coefficient of z^j
-  let mut coeffs: Vec<(i128, i128)> = vec![(0, 1); n + 1];
-  let mut binom: i128 = 1; // C(n, k)
-  for k in 0..=n {
-    let j = n - k; // power of z
-    coeffs[j] = rat_mul((binom, 1), b_nums[k]);
-    if k < n {
-      binom = binom * (n as i128 - k as i128) / (k as i128 + 1);
+  // coeffs[j] = coefficient of z^j = C(n, n-j) * B_(n-j)
+  let mut coeffs: Vec<BigRat> = vec![rat(0); n + 1];
+  let mut binom = one(); // C(n, k)
+  for (k, b) in b_nums.iter().enumerate() {
+    coeffs[n - k] = big_rat_mul(&(binom.clone(), one()), b);
+    binom = binom * BigInt::from(n - k) / BigInt::from(k + 1);
+  }
+  polynomial_from_rational_coeffs(&coeffs, z)
+}
+
+/// `Σ coeffs[k] z^k`: an exact rational for an exact rational `z`,
+/// otherwise the evaluated polynomial in `z`.
+fn polynomial_from_rational_coeffs(
+  coeffs: &[BigRat],
+  z: &Expr,
+) -> Result<Expr, InterpreterError> {
+  use crate::functions::math_ast::numeric_utils::{
+    big_rat_add, big_rat_mul, expr_to_big_rational,
+  };
+  if let Some(z_val) = expr_to_big_rational(z) {
+    // Horner's method.
+    let mut result: BigRat = (BigInt::from(0), BigInt::from(1));
+    for c in coeffs.iter().rev() {
+      result = big_rat_add(&big_rat_mul(&result, &z_val), c);
     }
+    return Ok(make_rational_expr(&result.0, &result.1));
   }
 
-  // If z is numeric, evaluate directly
-  if let Some(z_val) = expr_to_rational(z) {
-    let (z_num, z_den) = z_val;
-    let mut result = (0i128, 1i128);
-    for k in (0..=n).rev() {
-      let (rn, rd) = rat_reduce(result.0 * z_num, result.1 * z_den);
-      result = rat_add((rn, rd), coeffs[k]);
-    }
-    return Ok(make_rational(result.0, result.1));
-  }
-
-  // Build symbolic polynomial
-  let mut terms = Vec::new();
-  for k in 0..=n {
-    let (cn, cd) = coeffs[k];
-    if cn == 0 {
-      continue;
-    }
-    let coeff_expr = make_rational(cn, cd);
-    let term = if k == 0 {
-      coeff_expr
-    } else {
+  let terms: Vec<Expr> = coeffs
+    .iter()
+    .enumerate()
+    .filter(|(_, (cn, _))| !cn.is_zero())
+    .map(|(k, (cn, cd))| {
+      let coeff_expr = make_rational_expr(cn, cd);
+      if k == 0 {
+        return coeff_expr;
+      }
       let power = if k == 1 {
         z.clone()
       } else {
@@ -1339,24 +1394,18 @@ fn bernoulli_polynomial(n: usize, z: &Expr) -> Result<Expr, InterpreterError> {
       };
       if cn == cd {
         power
-      } else if cn == -cd {
+      } else if *cn == -cd {
         times2(Expr::Integer(-1), power)
       } else {
         times2(coeff_expr, power)
       }
-    };
-    terms.push(term);
+    })
+    .collect();
+  match terms.len() {
+    0 => Ok(Expr::Integer(0)),
+    1 => crate::evaluator::evaluate_expr_to_expr(&terms[0]),
+    _ => crate::evaluator::evaluate_expr_to_expr(&plus(terms)),
   }
-
-  if terms.is_empty() {
-    return Ok(Expr::Integer(0));
-  }
-
-  let mut result = terms[0].clone();
-  for term in &terms[1..] {
-    result = plus2(result, term.clone());
-  }
-  crate::evaluator::evaluate_expr_to_expr(&result)
 }
 
 /// EulerE[n] - nth Euler number
@@ -1431,100 +1480,28 @@ pub fn euler_e_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
 /// Compute the nth Euler polynomial and either evaluate at a point or return symbolic expression
 fn euler_polynomial(n: usize, z: &Expr) -> Result<Expr, InterpreterError> {
-  fn rat_add(a: (i128, i128), b: (i128, i128)) -> (i128, i128) {
-    rat_reduce(a.0 * b.1 + b.0 * a.1, a.1 * b.1)
-  }
-
-  // Build polynomial coefficients using recurrence
-  // coeffs[k] = (numerator, denominator) for coefficient of x^k
-  let mut coeffs: Vec<(i128, i128)> = vec![(1, 1)]; // E_0(x) = 1
-
+  use crate::functions::math_ast::numeric_utils::{big_rat_add, big_rat_mul};
+  // coeffs[k] = coefficient of x^k; E_0(x) = 1.
+  let mut coeffs: Vec<BigRat> = vec![(BigInt::from(1), BigInt::from(1))];
   for degree in 1..=n {
-    // E_degree(x) = integral(degree * E_{degree-1}(x)) + C
-    // integral of degree * sum(a_k * x^k) = sum(degree * a_k / (k+1) * x^(k+1))
-    let prev_len = coeffs.len(); // should be `degree`
-    let mut new_coeffs: Vec<(i128, i128)> = Vec::with_capacity(degree + 1);
-    new_coeffs.push((0, 1)); // placeholder for constant term
-
-    for k in 0..prev_len {
-      // coefficient of x^(k+1) = degree * coeffs[k] / (k+1)
-      let (cn, cd) = coeffs[k];
-      let num = degree as i128 * cn;
-      let den = cd * (k as i128 + 1);
-      let (num, den) = rat_reduce(num, den);
-      new_coeffs.push((num, den));
+    // E_degree(x) = integral(degree * E_{degree-1}(x)) + C, with C fixed by
+    // E_n(0) + E_n(1) = 0, i.e. C = -1/2 * sum_{k>=1} new_coeffs[k].
+    let mut new_coeffs: Vec<BigRat> = Vec::with_capacity(degree + 1);
+    new_coeffs.push((BigInt::from(0), BigInt::from(1)));
+    for (k, c) in coeffs.iter().enumerate() {
+      new_coeffs
+        .push(big_rat_mul(c, &(BigInt::from(degree), BigInt::from(k + 1))));
     }
-
-    // Determine C such that E_n(0) + E_n(1) = 0
-    // E_n(0) = C
-    // E_n(1) = C + sum_{k=1}^{degree} new_coeffs[k]
-    // So 2C + sum_{k=1}^{degree} new_coeffs[k] = 0
-    // C = -1/2 * sum_{k=1}^{degree} new_coeffs[k]
-    let mut sum_at_1 = (0i128, 1i128);
-    for k in 1..=degree {
-      sum_at_1 = rat_add(sum_at_1, new_coeffs[k]);
-    }
-    // C = -sum_at_1 / 2
-    let c_num = -sum_at_1.0;
-    let c_den = sum_at_1.1 * 2;
-    let (c_num, c_den) = rat_reduce(c_num, c_den);
-    new_coeffs[0] = (c_num, c_den);
-
+    let sum_at_1 = new_coeffs[1..]
+      .iter()
+      .fold((BigInt::from(0), BigInt::from(1)), |acc, c| {
+        big_rat_add(&acc, c)
+      });
+    new_coeffs[0] =
+      big_rat_mul(&sum_at_1, &(BigInt::from(-1), BigInt::from(2)));
     coeffs = new_coeffs;
   }
-
-  // Now coeffs has the polynomial coefficients for E_n(z)
-  // Check if z is numeric - if so, evaluate directly
-  if let Some(z_val) = expr_to_rational(z) {
-    // Evaluate polynomial at z_val using Horner's method
-    let (z_num, z_den) = z_val;
-    let mut result = (0i128, 1i128);
-    for k in (0..=n).rev() {
-      // result = result * z + coeffs[k]
-      let (rn, rd) = rat_reduce(result.0 * z_num, result.1 * z_den);
-      result = rat_add((rn, rd), coeffs[k]);
-    }
-    return Ok(make_rational(result.0, result.1));
-  }
-
-  // Build symbolic polynomial expression
-  let mut terms = Vec::new();
-  for k in 0..=n {
-    let (cn, cd) = coeffs[k];
-    if cn == 0 {
-      continue;
-    }
-    let coeff_expr = make_rational(cn, cd);
-    let term = if k == 0 {
-      coeff_expr
-    } else {
-      let power = if k == 1 {
-        z.clone()
-      } else {
-        pow2(z.clone(), Expr::Integer(k as i128))
-      };
-      if cn == cd {
-        // coefficient is 1
-        power
-      } else if cn == -cd {
-        // coefficient is -1
-        times2(Expr::Integer(-1), power)
-      } else {
-        times2(coeff_expr, power)
-      }
-    };
-    terms.push(term);
-  }
-
-  if terms.is_empty() {
-    return Ok(Expr::Integer(0));
-  }
-
-  let mut result = terms[0].clone();
-  for term in &terms[1..] {
-    result = plus2(result, term.clone());
-  }
-  crate::evaluator::evaluate_expr_to_expr(&result)
+  polynomial_from_rational_coeffs(&coeffs, z)
 }
 
 /// BellB[n] - nth Bell number
@@ -1536,6 +1513,20 @@ pub fn bell_b_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  // Past the machine integers: wolframscript sums StirlingS2[n, k] over k,
+  // whose first terms refuse n (it then runs on without end); the call
+  // stays as it is.
+  if let Expr::Integer(n) = &args[0]
+    && *n > i64::MAX as i128
+  {
+    for k in 0..4 {
+      crate::emit_message(&format!(
+        "StirlingS2::intnm: Non-negative machine-sized integer expected at \
+         position 1 in StirlingS2[{n}, {k}]."
+      ));
+    }
+    return Ok(unevaluated("BellB", args));
+  }
   let n = match expr_to_i128(&args[0]) {
     Some(n) if n >= 0 => n as usize,
     _ => {
@@ -1694,6 +1685,16 @@ pub fn catalan_number_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Expr::Real(f) = &args[0] {
     use num_traits::ToPrimitive;
     if f.fract() == 0.0 {
+      // Past 2^20 the exact integer is too long to build: the value comes
+      // from Stirling's series instead. Past 10^16 wolframscript gives up
+      // (it overflows and runs into $RecursionLimit).
+      if *f > 1e16 {
+        crate::emit_message("General::ovfl: Overflow occurred in computation.");
+        return Ok(call("Overflow", vec![]));
+      }
+      if *f > 1_048_576.0 {
+        return catalan_number_stirling(*f);
+      }
       let m = *f as i128;
       let exact = if m >= 0 {
         let two_m = BigInt::from(2 * m);
@@ -1707,7 +1708,20 @@ pub fn catalan_number_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       } else {
         BigInt::from(0)
       };
-      return Ok(Expr::Real(exact.to_f64().unwrap_or(f64::INFINITY)));
+      // Past the machine range it becomes an arbitrary-precision number of
+      // machine precision, as wolframscript's machine overflow does.
+      return match exact.to_f64().filter(|v| v.is_finite()) {
+        Some(v) => Ok(Expr::Real(v)),
+        None => crate::evaluator::evaluate_function_call_ast(
+          "N",
+          &[
+            bigint_to_expr(exact),
+            // The precision wolframscript gives such a number, one ulp
+            // above $MachinePrecision.
+            Expr::Real(15.954589770191005),
+          ],
+        ),
+      };
     }
     let z = *f;
     let val = 4.0_f64.powf(z) * gamma_fn(z + 0.5)
@@ -1732,6 +1746,100 @@ pub fn catalan_number_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // (e.g. CatalanNumber[100], 57 digits) don't overflow i128.
   let result = binomial_coeff_big(2 * n, n) / BigInt::from(n + 1);
   Ok(bigint_to_expr(result))
+}
+
+/// CatalanNumber[m] for an integer-valued machine real m past 2^20, as a
+/// number of the precision wolframscript gives an overflowing machine
+/// result. ln C(m) = lnΓ(2m + 1) − lnΓ(m + 1) − lnΓ(m + 2) is summed from
+/// Stirling's series at 256 bits (ln C(m) ≈ 1.39 m needs ~140 bits for 30
+/// digits of C(m)), then split into a power of ten and its mantissa.
+fn catalan_number_stirling(m: f64) -> Result<Expr, InterpreterError> {
+  use astro_float::{BigFloat, RoundingMode};
+  const BITS: usize = 256;
+  let rm = RoundingMode::ToEven;
+  let big =
+    |v: f64| crate::functions::math_ast::numerical::bigfloat_from_f64(v, BITS);
+  crate::functions::math_ast::numerical::with_astro_consts(|cc| {
+    // lnΓ(z) = (z − ½) ln z − z + ½ ln 2π + Σ B₂ₖ / (2k (2k − 1) z^(2k−1)).
+    let ln_gamma = |z: &BigFloat, cc: &mut astro_float::Consts| {
+      let half = big(0.5);
+      let mut sum = z
+        .sub(&half, BITS, rm)
+        .mul(&z.ln(BITS, rm, cc), BITS, rm)
+        .sub(z, BITS, rm);
+      let two_pi = cc.pi(BITS, rm).mul(&big(2.0), BITS, rm);
+      sum = sum.add(&two_pi.ln(BITS, rm, cc).mul(&half, BITS, rm), BITS, rm);
+      // B₂ₖ / (2k (2k − 1)) for k = 1..5 as exact fractions.
+      let terms: [(f64, f64); 5] = [
+        (1.0, 12.0),
+        (-1.0, 360.0),
+        (1.0, 1260.0),
+        (-1.0, 1680.0),
+        (1.0, 1188.0),
+      ];
+      let z2 = z.mul(z, BITS, rm);
+      let mut power = z.clone();
+      for (num, den) in terms {
+        let term = big(num).div(&big(den).mul(&power, BITS, rm), BITS, rm);
+        sum = sum.add(&term, BITS, rm);
+        power = power.mul(&z2, BITS, rm);
+      }
+      sum
+    };
+    let mb = big(m);
+    let one = big(1.0);
+    let two = big(2.0);
+    let ln_c = ln_gamma(&mb.mul(&two, BITS, rm).add(&one, BITS, rm), cc)
+      .sub(&ln_gamma(&mb.add(&one, BITS, rm), cc), BITS, rm)
+      .sub(&ln_gamma(&mb.add(&two, BITS, rm), cc), BITS, rm);
+    let ln10 = cc.ln_10(BITS, rm);
+    let log10 = ln_c.div(&ln10, BITS, rm);
+    let exponent = log10.floor();
+    let fraction = log10.sub(&exponent, BITS, rm);
+    let mantissa = fraction.mul(&ln10, BITS, rm).exp(BITS, rm, cc);
+    let exponent: i64 = exponent
+      .format(astro_float::Radix::Dec, rm, cc)
+      .ok()
+      .and_then(|s| {
+        let s = s.strip_prefix('.').map(|r| format!("0.{r}")).unwrap_or(s);
+        s.parse::<f64>().ok()
+      })
+      .map(|v| v.round() as i64)?;
+    // 30 significant decimal digits of the mantissa in [1, 10).
+    let scaled = mantissa
+      // 10^29 as an exact product (1e29 itself is no machine number).
+      .mul(&big(1e14).mul(&big(1e15), BITS, rm), BITS, rm)
+      .round(0, rm)
+      .format(astro_float::Radix::Dec, rm, cc)
+      .ok()?;
+    let scaled = scaled
+      .strip_prefix('.')
+      .map(|r| format!("0.{r}"))
+      .unwrap_or(scaled);
+    let (digits, exp10) = scaled.split_once('e')?;
+    let digits: String = digits.chars().filter(char::is_ascii_digit).collect();
+    let digits = digits.trim_start_matches('0');
+    let width: usize = exp10.parse().ok()?;
+    let mut digits: String = digits.chars().take(width).collect();
+    while digits.len() < width {
+      digits.push('0');
+    }
+    // A mantissa that rounded up to 10 moves into the next decade.
+    let (digits, exponent) = if digits.len() > 30 {
+      (digits[..30].to_string(), exponent + 1)
+    } else {
+      (digits, exponent)
+    };
+    Some(Expr::BigFloat(
+      format!("{}.{}e{exponent}", &digits[..1], &digits[1..]),
+      15.954589770191005,
+    ))
+  })?
+  .ok_or_else(|| {
+    InterpreterError::EvaluationError(
+      "CatalanNumber: Stirling series failed".into(),
+    )
+  })
 }
 
 /// StirlingS1[n, k] - Stirling number of the first kind (signed)
@@ -2099,6 +2207,10 @@ pub fn harmonic_number_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && let Some(r) = expr_to_i128(&args[1])
     && r < 0
   {
+    // wolframscript expands the power sums up to the tenth.
+    if r < -10 {
+      return Ok(unevaluated("HarmonicNumber", args));
+    }
     let j = -r;
     let k = id_expr("k");
     let summand = if j == 1 {
@@ -2191,6 +2303,18 @@ pub fn harmonic_number_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if n == 0 {
     return Ok(Expr::Integer(0));
   }
+  if n == 1 {
+    return Ok(Expr::Integer(1));
+  }
+  // An index or order past the machine integers stays as it is; otherwise
+  // the sum has about n·|r|·log2(n) bits, which have to fit in memory.
+  if i64::try_from(r).is_err() || i64::try_from(n).is_err() {
+    return Ok(unevaluated("HarmonicNumber", args));
+  }
+  crate::evaluator::reserve_memory(
+    (n as f64 * r.unsigned_abs() as f64 * (n as f64).log2() / 8.0)
+      .min(u128::MAX as f64) as u128,
+  )?;
 
   // Compute as exact rational: sum of 1/k^r for k = 1 to n
   // Use BigInt numerator and denominator
@@ -2239,10 +2363,28 @@ pub fn multiple_harmonic_number_ast(
   if args.is_empty() || args.len() > 3 {
     return Ok(unevaluated());
   }
-  // `n` must be a non-negative integer.
+  // `n` must be a non-negative integer; otherwise a single weight r makes
+  // it HarmonicNumber[n, r] (HarmonicNumber[n] for r = 1).
   let n = match expr_to_i128(&args[0]) {
     Some(n) if n >= 0 => n,
-    _ => return Ok(unevaluated()),
+    _ => {
+      let weight = match args {
+        [_] => Some(Expr::Integer(1)),
+        [_, Expr::List(w)] if w.len() == 1 => Some(w[0].clone()),
+        _ => None,
+      };
+      return match weight {
+        Some(Expr::Integer(1)) => crate::evaluator::evaluate_function_call_ast(
+          "HarmonicNumber",
+          &args[..1],
+        ),
+        Some(r) => crate::evaluator::evaluate_function_call_ast(
+          "HarmonicNumber",
+          &[args[0].clone(), r],
+        ),
+        None => Ok(unevaluated()),
+      };
+    }
   };
   // Weight list: {1} for the one-argument form, otherwise a list of
   // positive integers.
@@ -2276,6 +2418,29 @@ pub fn multiple_harmonic_number_ast(
     Some(Expr::List(items)) if items.len() == exps.len() => items.to_vec(),
     Some(_) => return Ok(unevaluated()),
   };
+
+  // Past the machine integers a single weight is the harmonic number of
+  // that order, which stays symbolic; deeper sums stay as they are.
+  if i64::try_from(n).is_err() {
+    return match (exps.as_slice(), xs.is_empty()) {
+      ([1], true) => crate::evaluator::evaluate_expr_to_expr(&call1(
+        "HarmonicNumber",
+        args[0].clone(),
+      )),
+      ([s], true) => crate::evaluator::evaluate_expr_to_expr(&call(
+        "HarmonicNumber",
+        vec![args[0].clone(), Expr::Integer(i128::from(*s))],
+      )),
+      _ => Ok(unevaluated()),
+    };
+  }
+  // One term per strictly decreasing index tuple: n^k / k! of them.
+  let tuples = (1..=exps.len()).fold(1.0f64, |acc, j| {
+    acc * (n as f64 - j as f64 + 1.0).max(0.0) / j as f64
+  });
+  crate::evaluator::reserve_memory(
+    (tuples * std::mem::size_of::<Expr>() as f64).min(u128::MAX as f64) as u128,
+  )?;
 
   // Recursively enumerate each strictly-decreasing index tuple, accumulating
   // its denominator ∏ ij^sj as a `1/denom` term (times ∏ xj^ij).
@@ -2378,6 +2543,26 @@ pub fn alternating_harmonic_number_ast(
            if name == "Rational" && args.len() == 2)
   };
 
+  // An order past the machine integers: the first term alone is 1, any
+  // longer sum stays as it is (each further term is a power k^r).
+  if args.len() == 2
+    && matches!(&args[1], Expr::Integer(r) if i64::try_from(*r).is_err())
+      | matches!(&args[1], Expr::BigInteger(_))
+  {
+    return Ok(match expr_to_i128(&args[0]) {
+      Some(0) => Expr::Integer(0),
+      Some(1) => Expr::Integer(1),
+      _ => unevaluated,
+    });
+  }
+
+  // An index past the machine integers is not summed term by term.
+  if matches!(&args[0], Expr::Integer(n) if i64::try_from(*n).is_err())
+    || matches!(&args[0], Expr::BigInteger(_))
+  {
+    return Ok(unevaluated);
+  }
+
   // n = Infinity: closed forms via DirichletEta / PolyLog.
   let is_infinity = matches!(&args[0],
     Expr::Identifier(n) | Expr::Constant(n) if n == "Infinity");
@@ -2411,6 +2596,43 @@ pub fn alternating_harmonic_number_ast(
         return crate::evaluator::evaluate_expr_to_expr(&poly_log);
       }
     }
+  }
+
+  // A machine real index: AlternatingHarmonicNumber[x] =
+  // Log[2] - (-1)^x LerchPhi[-1, 1, x + 1], with
+  // LerchPhi[-1, 1, a] = (Digamma[(a + 1)/2] - Digamma[a/2])/2 (a > 0). A negative
+  // integer -n gives -AlternatingHarmonicNumber[n - 1], as in wolframscript.
+  if args.len() == 1
+    && let Expr::Real(x) = &args[0]
+    && x.is_finite()
+  {
+    let x = *x;
+    if x == x.round() && x.abs() < 1e6 {
+      let m = if x >= 0.0 { x } else { -x - 1.0 };
+      let mut sum = 0.0;
+      for k in 1..=(m as i64) {
+        let t = 1.0 / k as f64;
+        sum += if k % 2 == 0 { -t } else { t };
+      }
+      return Ok(Expr::Real(if x >= 0.0 { sum } else { -sum }));
+    }
+    let a = x + 1.0;
+    let mut phi = (digamma(f64::midpoint(a, 1.0)) - digamma(a / 2.0)) / 2.0;
+    // wolframscript's LerchPhi divides by |a + n| (it uses
+    // ((a + n)^2)^(s/2)), so the terms with a + n < 0 change sign.
+    let mut n = 0.0;
+    while a + n < 0.0 && n < 1e6 {
+      let sign = if (n as i64) % 2 == 0 { 1.0 } else { -1.0 };
+      phi -= 2.0 * sign / (a + n);
+      n += 1.0;
+    }
+    let (c, s) = (
+      (std::f64::consts::PI * x).cos(),
+      (std::f64::consts::PI * x).sin(),
+    );
+    let re = std::f64::consts::LN_2 - c * phi;
+    let im = -s * phi;
+    return Ok(crate::functions::math_ast::build_complex_float_expr(re, im));
   }
 
   let n = match expr_to_i128(&args[0]) {
@@ -2547,6 +2769,24 @@ pub fn hyper_harmonic_number_ast(
   if r < 0 || n < 0 {
     return Ok(unevaluated);
   }
+  // An index past the machine integers: the closed form
+  // Binomial[n + r - 1, r - 1] (HarmonicNumber[n + r - 1] - H_(r-1)),
+  // whose harmonic number stays symbolic.
+  if args.len() == 2
+    && r >= 1
+    && n >= 1
+    && (i64::try_from(n).is_err() || i64::try_from(r).is_err())
+  {
+    let top = Expr::Integer(n + r - 1);
+    let form = times2(
+      call("Binomial", vec![top.clone(), Expr::Integer(r - 1)]),
+      plus2(
+        call1("HarmonicNumber", top),
+        neg(call1("HarmonicNumber", Expr::Integer(r - 1))),
+      ),
+    );
+    return crate::evaluator::evaluate_expr_to_expr(&form);
+  }
 
   let s = if args.len() >= 3 {
     args[2].clone()
@@ -2631,7 +2871,16 @@ pub fn prime_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(n) = expr_to_i128(&args[0])
     && n >= 1
   {
+    // wolframscript gives the primes below 2^63 only: past their count,
+    // PrimePi[2^63], the call stays as it is.
+    if n > 216_289_611_853_439_384 {
+      return Ok(unevaluated);
+    }
     return Ok(Expr::Integer(nth_prime(n)));
+  }
+  if matches!(&args[0], Expr::BigInteger(b) if b.sign() == num_bigint::Sign::Plus)
+  {
+    return Ok(unevaluated);
   }
   // Every other number (non-positive integer, rational, real, complex) is
   // rejected with Prime::intpp; non-numbers such as Pi, Sqrt[2] or x stay
@@ -2712,6 +2961,10 @@ fn fibonacci_polynomial_ast(
     }
     return Ok(call("Fibonacci", args.to_vec()));
   };
+  if n.unsigned_abs() > 1 && numeric_non_number(x) {
+    return Ok(call("Fibonacci", vec![n_arg.clone(), x.clone()]));
+  }
+  reserve_polynomial_degree(n)?;
 
   // Negative index: F_{-n}(x) = (-1)^{n+1} F_n(x)
   if n < 0 {
@@ -3767,6 +4020,26 @@ pub fn integer_partitions_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   } else {
     (1, n.max(1), 1)
   };
+  // At least as many partitions as there are of n into exactly
+  // k = min(max_len, n) parts, about n^(k-1) / (k! (k-1)!) while k is
+  // small next to √n and never more than p(n) ~ e^(π √(2n/3)) / (4 √3 n):
+  // each is one list at least.
+  if args.len() <= 2 && min_len <= max_len && n > 0 {
+    let nf = n as f64;
+    let k = (max_len.min(n) as f64).max(1.0);
+    let ln_fact =
+      |x: f64| crate::functions::math_ast::numeric_utils::ln_gamma(x + 1.0);
+    let ln_fixed = if k * k <= nf {
+      (k - 1.0) * nf.ln() - ln_fact(k) - ln_fact(k - 1.0)
+    } else {
+      f64::INFINITY
+    };
+    let ln_all = std::f64::consts::PI * (2.0 * nf / 3.0).sqrt()
+      - (4.0 * 3f64.sqrt() * nf).ln();
+    let ln_count = ln_fixed.min(ln_all);
+    let bytes = (ln_count + (std::mem::size_of::<Expr>() as f64).ln()).exp();
+    crate::evaluator::reserve_memory(bytes.min(1e30) as u128)?;
+  }
 
   // Parse allowed elements from third arg
   let allowed_signed: Option<Vec<i128>> = if args.len() >= 3 {
@@ -4101,7 +4374,7 @@ fn generate_partitions_restricted_signed(
 /// doesn't fit `i128` or can't be parsed. Far faster than O(√n) trial
 /// division for highly-composite or large inputs (e.g. the ~10^20 terms of an
 /// aliquot sequence): the cost is factorization + d(n), not √n.
-fn prime_factorization_u128(n: u128) -> Option<Vec<(u128, u32)>> {
+pub(crate) fn prime_factorization_u128(n: u128) -> Option<Vec<(u128, u32)>> {
   if n == 1 {
     return Some(Vec::new());
   }
@@ -4296,7 +4569,11 @@ pub fn divisor_sigma_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Any other order k (symbolic, rational, real, complex) is the
   // multiplicative formula over the prime factorization n = Π p^e:
   //   Π (p^((e+1) k) - 1) / (p^k - 1).
-  let Some(order) = expr_to_i128(&args[0]) else {
+  // An order past the machine integers takes the general formula, whose
+  // powers overflow the way wolframscript's do.
+  let Some(order) =
+    expr_to_i128(&args[0]).filter(|k| k.unsigned_abs() <= i64::MAX as u128)
+  else {
     let n = match &args[1] {
       Expr::Integer(n) if *n != 0 => Expr::Integer(n.abs()),
       Expr::BigInteger(b) => bigint_to_expr(b.abs()),
@@ -4837,29 +5114,23 @@ pub fn coprime_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(bool_expr(true));
   }
 
-  // Extract all integer values
-  let nums: Vec<u128> = args
-    .iter()
-    .filter_map(|a| expr_to_i128(a).map(i128::unsigned_abs))
-    .collect();
-
-  if nums.len() != args.len() {
-    return Ok(unevaluated("CoprimeQ", args));
-  }
+  // Every argument must be an integer; anything else (a rational, a
+  // radical, a symbol) is coprime to nothing.
+  let Some(nums) = args.iter().map(expr_to_bigint).collect::<Option<Vec<_>>>()
+  else {
+    return Ok(bool_expr(false));
+  };
 
   // Check all pairs are coprime, i.e. GCD == 1. A zero argument must NOT be
   // coerced to 1: GCD[0, n] = |n|, so CoprimeQ[0, 5] is False and only
-  // CoprimeQ[0, 1] (GCD 1) is True. The Euclidean loop already handles a
-  // zero operand, leaving the other value as the gcd.
+  // CoprimeQ[0, 1] (GCD 1) is True.
+  let one = BigInt::from(1);
   for i in 0..nums.len() {
     for j in (i + 1)..nums.len() {
-      let (mut a, mut b) = (nums[i], nums[j]);
-      while b != 0 {
-        let temp = b;
-        b = a % b;
-        a = temp;
-      }
-      if a != 1 {
+      if crate::functions::math_ast::numeric_utils::gcd_bigint(
+        &nums[i], &nums[j],
+      ) != one
+      {
         return Ok(bool_expr(false));
       }
     }
@@ -4892,6 +5163,21 @@ pub fn binomial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   match (expr_to_i128(&args[0]), expr_to_i128(&args[1])) {
     (Some(n), Some(k)) => Ok(bigint_to_expr(binomial_coeff_big(n, k))),
+    // One factor per step: past the machine integers it stays unevaluated.
+    (None, Some(k)) if i64::try_from(k).is_err() => Ok(Expr::FunctionCall {
+      name: "Binomial".into(),
+      args: args.to_vec().into(),
+    }),
+    // A symbolic n expands only up to k = 5, as in wolframscript.
+    (None, Some(k))
+      if k > 5
+        && !crate::functions::predicate_ast::is_numeric_expr(&args[0]) =>
+    {
+      Ok(Expr::FunctionCall {
+        name: "Binomial".into(),
+        args: args.to_vec().into(),
+      })
+    }
     (None, Some(k)) if k >= 0 => {
       // Generalized binomial for non-integer n with non-negative integer k:
       // Binomial[n, k] = n*(n-1)*...*(n-k+1) / k!
@@ -4911,6 +5197,9 @@ pub fn binomial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         });
       }
       // Compute falling factorial: n * (n-1) * ... * (n-k+1)
+      crate::evaluator::reserve_memory(
+        k as u128 * std::mem::size_of::<Expr>() as u128,
+      )?;
       let mut numer_factors: Vec<Expr> = Vec::with_capacity(k);
       for i in 0..k {
         let factor = plus_ast(&[args[0].clone(), Expr::Integer(-(i as i128))])?;
@@ -4992,41 +5281,110 @@ pub fn binomial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         if num_pole && !den_pole_k && !den_pole_nk {
           return Ok(id_expr("ComplexInfinity"));
         }
-        // Binomial[n, k] = Gamma[n+1] / (Gamma[k+1] * Gamma[n-k+1])
-        // Use log-gamma for better precision
-        fn lgamma(x: f64) -> f64 {
-          // Lanczos approximation for log-gamma
-          if x < 0.5 {
-            let reflection =
-              (std::f64::consts::PI / (std::f64::consts::PI * x).sin()).ln();
-            reflection - lgamma(1.0 - x)
+        // Exact numbers: the Gamma ratio in closed form where every Gamma
+        // has one (half-integers), else the call stays as it is.
+        if !args.iter().any(crate::syntax::contains_inexact) {
+          // n - k a non-negative integer m: Pochhammer[k + 1, m] / m!.
+          let m = n - k;
+          if m >= 0.0 && m.fract() == 0.0 && m <= 1.0e6 {
+            return crate::evaluator::evaluate_expr_to_expr(&call(
+              "Times",
+              vec![
+                call(
+                  "Pochhammer",
+                  vec![
+                    call("Plus", vec![args[1].clone(), Expr::Integer(1)]),
+                    Expr::Integer(m as i128),
+                  ],
+                ),
+                call(
+                  "Power",
+                  vec![
+                    call1("Factorial", Expr::Integer(m as i128)),
+                    Expr::Integer(-1),
+                  ],
+                ),
+              ],
+            ));
+          }
+          let g = |e: Expr| call1("Gamma", e);
+          let ratio = crate::evaluator::evaluate_expr_to_expr(&call(
+            "Times",
+            vec![
+              g(call("Plus", vec![args[0].clone(), Expr::Integer(1)])),
+              call(
+                "Power",
+                vec![
+                  g(call("Plus", vec![args[1].clone(), Expr::Integer(1)])),
+                  Expr::Integer(-1),
+                ],
+              ),
+              call(
+                "Power",
+                vec![
+                  g(call(
+                    "Plus",
+                    vec![
+                      args[0].clone(),
+                      call("Times", vec![Expr::Integer(-1), args[1].clone()]),
+                      Expr::Integer(1),
+                    ],
+                  )),
+                  Expr::Integer(-1),
+                ],
+              ),
+            ],
+          ))?;
+          let has_gamma =
+            crate::syntax::expr_to_string(&ratio).contains("Gamma[");
+          return Ok(if has_gamma {
+            unevaluated("Binomial", args)
           } else {
-            let x = x - 1.0;
-            let g = 7.0_f64;
-            let c = [
-              0.999_999_999_999_809_9,
-              676.5203681218851,
-              -1259.1392167224028,
-              771.323_428_777_653_1,
-              -176.615_029_162_140_6,
-              12.507343278686905,
-              -0.13857109526572012,
-              9.984_369_578_019_572e-6,
-              1.5056327351493116e-7,
-            ];
-            let mut sum = c[0];
-            for (i, &ci) in c.iter().enumerate().skip(1) {
-              sum += ci / (x + i as f64);
-            }
-            let t = x + g + 0.5;
-            0.5 * (2.0 * std::f64::consts::PI).ln() + (x + 0.5) * t.ln() - t
-              + sum.ln()
+            ratio
+          });
+        }
+        // Binomial[n, k] = Gamma[n+1] / (Gamma[k+1] * Gamma[n-k+1])
+        // n - k a small non-negative integer m: the finite product
+        // (k+1)(k+2)…(k+m)/m!, exact to rounding.
+        let m = n - k;
+        if m >= 0.0 && m.fract() == 0.0 && m <= 170.0 {
+          let mut r = 1.0;
+          for i in 1..=(m as i64) {
+            r = r * (k + i as f64) / i as f64;
+          }
+          return Ok(Expr::Real(r));
+        }
+        let (a, b, c) = (n + 1.0, k + 1.0, n - k + 1.0);
+        let direct = libm::tgamma(a) / (libm::tgamma(b) * libm::tgamma(c));
+        if direct.is_finite() && direct != 0.0 {
+          return Ok(Expr::Real(direct));
+        }
+        // Past the machine range of Gamma: the ratio in 128-bit arithmetic.
+        if [a, b, c].iter().all(|x| x.abs() < 1.0e6) {
+          use crate::functions::math_ast::numerical::{
+            bigfloat_from_f64, bigfloat_to_f64_approx, gamma_bigfloat,
+            with_thread_consts,
+          };
+          let v = with_thread_consts(|cc| {
+            let rm = astro_float::RoundingMode::ToEven;
+            let g = |x: f64, cc: &mut astro_float::Consts| {
+              gamma_bigfloat(&bigfloat_from_f64(x, 128), 128, rm, cc)
+            };
+            let (ga, gb, gc) = (g(a, cc), g(b, cc), g(c, cc));
+            bigfloat_to_f64_approx(&ga.div(&gb.mul(&gc, 128, rm), 128, rm))
+          });
+          if let Some(v) = v
+            && v.is_finite()
+          {
+            return Ok(Expr::Real(v));
           }
         }
-        let log_result =
-          lgamma(n + 1.0) - lgamma(k + 1.0) - lgamma(n - k + 1.0);
-        let result = log_result.exp();
-        Ok(Expr::Real(result))
+        // Signed log-gammas.
+        let (la, sa) = libm::lgamma_r(a);
+        let (lb, sb) = libm::lgamma_r(b);
+        let (lc, sc) = libm::lgamma_r(c);
+        let sign = f64::from(sa * sb * sc);
+        Ok(Expr::Real(sign * (la - lb - lc).exp()))
       } else {
         Ok(unevaluated("Binomial", args))
       }
@@ -5537,13 +5895,21 @@ pub fn mersenne_prime_exponent_ast(
     ));
   }
 
+  let non_positive = match &args[0] {
+    Expr::Integer(n) => *n < 1,
+    Expr::BigInteger(n) => n.sign() != num_bigint::Sign::Plus,
+    _ => false,
+  };
+  if non_positive {
+    let n = crate::syntax::expr_to_string(&args[0]);
+    crate::emit_message(&format!(
+      "MersennePrimeExponent::pintprm: Parameter {n} at position 1 in \
+       MersennePrimeExponent[{n}] is expected to be a positive integer."
+    ));
+    return Ok(unevaluated("MersennePrimeExponent", args));
+  }
   let n = match expr_to_i128(&args[0]) {
     Some(n) if n >= 1 && n <= MERSENNE_EXPONENTS.len() as i128 => n as usize,
-    Some(n) if n < 1 => {
-      return Err(InterpreterError::EvaluationError(format!(
-        "The argument {n} should be a positive integer."
-      )));
-    }
     _ => {
       return Ok(unevaluated("MersennePrimeExponent", args));
     }
@@ -5595,6 +5961,10 @@ pub fn prime_pi_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       };
       if f < 2.0 {
         return Ok(Expr::Integer(0));
+      }
+      // Past the integers the count is taken over, it stays as it is.
+      if f >= 1e38 {
+        return Ok(unevaluated("PrimePi", args));
       }
       let n = f.floor() as i128;
       Ok(Expr::Integer(prime_count(n)))
@@ -5699,6 +6069,32 @@ pub fn next_prime_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   let k: i128 = if args.len() == 2 {
+    // wolframscript steps through the primes with Nest, which takes only a
+    // machine count: past that it reports the Nest it would have run.
+    let huge = match &args[1] {
+      Expr::Integer(k) if i64::try_from(*k).is_err() => {
+        Some((*k < 0, Expr::Integer(k.abs())))
+      }
+      Expr::BigInteger(k) => Some((
+        k.sign() == num_bigint::Sign::Minus,
+        bigint_to_expr(k.magnitude().clone().into()),
+      )),
+      _ => None,
+    };
+    if let Some((backwards, steps)) = huge {
+      let step = if backwards {
+        "NumberTheory`NextPrimeDump`PreviousPrime"
+      } else {
+        "NextPrime"
+      };
+      crate::emit_message(&format!(
+        "Nest::intnm: Non-negative machine-sized integer expected at \
+         position 3 in Nest[{step}, {}, {}].",
+        expr_to_string(&args[0]),
+        expr_to_string(&steps)
+      ));
+      return Ok(unevaluated("NextPrime", args));
+    }
     match &args[1] {
       Expr::Integer(k) => *k,
       _ => {
@@ -5721,8 +6117,16 @@ pub fn next_prime_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     });
   }
 
+  // A machine real past the i128 range: its exact integer value.
+  let big_real = match &args[0] {
+    Expr::Real(f) if f.is_finite() && f.abs() >= 1e38 => {
+      use num_traits::FromPrimitive;
+      BigInt::from_f64(*f).map(Expr::BigInteger)
+    }
+    _ => None,
+  };
   // Handle BigInteger separately (only supports k=1 / forward)
-  if let Expr::BigInteger(n) = &args[0] {
+  if let Expr::BigInteger(n) = big_real.as_ref().unwrap_or(&args[0]) {
     if k == 1 {
       return Ok(bigint_to_expr(next_prime_after_bigint(n)));
     } else if k > 1 {
@@ -6084,6 +6488,28 @@ pub fn bit_not_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 }
 
 /// BitShiftRight[n, k] - shift n right by k bits (default k=1)
+/// A non-integer number shifts exactly: BitShiftLeft[3/4, 2] is 3 and
+/// BitShiftRight[2.5, 1] is 1.25, the number times 2^k.
+fn scale_by_power_of_two(
+  n: &Expr,
+  k: i64,
+) -> Option<Result<Expr, InterpreterError>> {
+  let is_number = matches!(
+    crate::evaluator::evaluate_function_call_ast("NumberQ", std::slice::from_ref(n)),
+    Ok(Expr::Identifier(ref t)) if t == "True"
+  );
+  if !is_number || k.unsigned_abs() > 1_000_000 {
+    return None;
+  }
+  let factor = crate::evaluator::evaluate_function_call_ast(
+    "Power",
+    &[Expr::Integer(2), Expr::Integer(k as i128)],
+  );
+  Some(factor.and_then(|f| {
+    crate::evaluator::evaluate_function_call_ast("Times", &[n.clone(), f])
+  }))
+}
+
 pub fn bit_shift_right_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let (n_expr, k) = match args.len() {
     1 => (&args[0], 1i64),
@@ -6106,14 +6532,9 @@ pub fn bit_shift_right_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
   match expr_to_bigint(n_expr) {
-    Some(n) => {
-      if k >= 0 {
-        Ok(bigint_to_expr(truncating_shift_right(n, k as usize)))
-      } else {
-        Ok(bigint_to_expr(n << (-k) as usize))
-      }
-    }
-    None => Ok(unevaluated("BitShiftRight", args)),
+    Some(n) => shift_left_bits(n, k.checked_neg().unwrap_or(i64::MAX)),
+    None => scale_by_power_of_two(n_expr, k.checked_neg().unwrap_or(i64::MAX))
+      .unwrap_or_else(|| Ok(unevaluated("BitShiftRight", args))),
   }
 }
 
@@ -6149,16 +6570,11 @@ pub fn bit_shift_left_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
   match expr_to_bigint(n_expr) {
-    Some(n) => {
-      if k >= 0 {
-        Ok(bigint_to_expr(n << k as usize))
-      } else {
-        // Negative shifts are truncating right shifts (see
-        // truncating_shift_right): BitShiftLeft[-7, -1] is -3.
-        Ok(bigint_to_expr(truncating_shift_right(n, (-k) as usize)))
-      }
-    }
-    None => Ok(unevaluated("BitShiftLeft", args)),
+    // Negative shifts are truncating right shifts (see
+    // truncating_shift_right): BitShiftLeft[-7, -1] is -3.
+    Some(n) => shift_left_bits(n, k),
+    None => scale_by_power_of_two(n_expr, k)
+      .unwrap_or_else(|| Ok(unevaluated("BitShiftLeft", args))),
   }
 }
 
@@ -6289,9 +6705,30 @@ pub fn frobenius_solve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
-  // Second argument: a non-negative integer target.
-  let target = match expr_to_i128(&args[1]) {
-    Some(n) if n >= 0 => n,
+  // Second argument: a non-negative integer target. One past i128 has a
+  // single solution for a lone coefficient and too many for more of them.
+  let target = match (expr_to_i128(&args[1]), &args[1]) {
+    (Some(n), _) if n >= 0 => n,
+    (None, Expr::BigInteger(big)) if big.sign() == num_bigint::Sign::Plus => {
+      if coeffs.len() == 1 {
+        let c = BigInt::from(coeffs[0]);
+        return Ok(if (big % &c) == BigInt::from(0) {
+          Expr::List(
+            vec![Expr::List(vec![bigint_to_expr(big / c)].into())].into(),
+          )
+        } else {
+          Expr::List(Vec::new().into())
+        });
+      }
+      if args.len() == 2
+        || matches!(&args[2], Expr::Identifier(a) if a == "All")
+      {
+        crate::emit_message(
+          "FrobeniusSolve::nsmet: This problem cannot be solved with the methods available to FrobeniusSolve.",
+        );
+      }
+      return Ok(unevaluated("FrobeniusSolve", args));
+    }
     _ => {
       return Ok(unevaluated("FrobeniusSolve", args));
     }
@@ -6316,17 +6753,65 @@ pub fn frobenius_solve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     None
   };
 
+  // Without a limit, a target of 2^63 times the product of the two
+  // smallest coefficients or more is refused: the solutions would outnumber
+  // the machine integers. (A lone coefficient has its one solution at any
+  // size.)
+  let refused = coeffs.len() > 1 && {
+    let mut sorted = coeffs.clone();
+    sorted.sort_unstable();
+    sorted[0]
+      .checked_mul(sorted[1])
+      .and_then(|p| p.checked_mul(1i128 << 63))
+      .is_none_or(|bound| target >= bound)
+  };
+  if limit.is_none() && refused {
+    crate::emit_message(
+      "FrobeniusSolve::nsmet: This problem cannot be solved with the methods available to FrobeniusSolve.",
+    );
+    return Ok(unevaluated("FrobeniusSolve", args));
+  }
+  // About target^(k-1) / ((k-1)! prod c) solutions of k entries each.
+  let k = coeffs.len();
+  let estimate = (1..k).fold(1.0f64, |acc, i| acc * target as f64 / i as f64)
+    / coeffs.iter().map(|c| *c as f64).product::<f64>()
+    * coeffs[0] as f64;
+  let solutions = match limit {
+    Some(l) => (l as f64).min(estimate + 1.0),
+    None => estimate + 1.0,
+  };
+  crate::evaluator::reserve_memory(
+    (solutions * (k + 1) as f64 * std::mem::size_of::<Expr>() as f64)
+      .min(u128::MAX as f64) as u128,
+  )?;
+  let gcd = |a: i128, b: i128| {
+    let (mut a, mut b) = (a.abs(), b.abs());
+    while b != 0 {
+      (a, b) = (b, a % b);
+    }
+    a
+  };
+  // rest_gcd[i]: the gcd of the coefficients after position i.
+  let rest_gcd: Vec<i128> = (0..k)
+    .map(|i| coeffs[i + 1..].iter().fold(0, |g, c| gcd(g, *c)))
+    .collect();
+
   // Enumerate solutions in lexicographic order. The recursion fixes x1, then
-  // x2, ..., so iterating x_i = 0, 1, ... yields lex-sorted solutions.
+  // x2, ..., so iterating x_i = 0, 1, ... yields lex-sorted solutions. Only
+  // the x_i that leave a remainder the later coefficients' gcd divides are
+  // visited: an arithmetic progression, so a hopeless huge target is not
+  // scanned one value at a time.
+  #[allow(clippy::too_many_arguments)]
   fn enumerate(
     coeffs: &[i128],
+    rest_gcd: &[i128],
     target: i128,
     current: &mut Vec<Expr>,
     results: &mut Vec<Expr>,
     limit: Option<usize>,
-  ) -> bool {
+  ) -> Result<bool, InterpreterError> {
     if limit.is_some_and(|l| results.len() >= l) {
-      return true;
+      return Ok(true);
     }
     if coeffs.len() == 1 {
       let c = coeffs[0];
@@ -6336,25 +6821,56 @@ pub fn frobenius_solve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         results.push(Expr::List(current.clone().into()));
         current.pop();
       }
-      return limit.is_some_and(|l| results.len() >= l);
+      return Ok(limit.is_some_and(|l| results.len() >= l));
     }
+    crate::evaluator::check_limits()?;
     let c0 = coeffs[0];
+    let g = rest_gcd[0];
     let max_x = target / c0;
-    for x in 0..=max_x {
+    // x c0 ≡ target (mod g): the first such x below g, then every
+    // g / gcd(c0, g) after it.
+    let step = g / {
+      let (mut a, mut b) = (c0 % g, g);
+      while b != 0 {
+        (a, b) = (b, a % b);
+      }
+      a
+    };
+    let Some(first) =
+      (0..step.min(max_x + 1)).find(|x| (target - x * c0) % g == 0)
+    else {
+      return Ok(false);
+    };
+    let mut x = first;
+    while x <= max_x {
       current.push(Expr::Integer(x));
-      let stop =
-        enumerate(&coeffs[1..], target - x * c0, current, results, limit);
+      let stop = enumerate(
+        &coeffs[1..],
+        &rest_gcd[1..],
+        target - x * c0,
+        current,
+        results,
+        limit,
+      )?;
       current.pop();
       if stop {
-        return true;
+        return Ok(true);
       }
+      x += step;
     }
-    false
+    Ok(false)
   }
 
   let mut results: Vec<Expr> = Vec::new();
   let mut current: Vec<Expr> = Vec::with_capacity(coeffs.len());
-  enumerate(&coeffs, target, &mut current, &mut results, limit);
+  enumerate(
+    &coeffs,
+    &rest_gcd,
+    target,
+    &mut current,
+    &mut results,
+    limit,
+  )?;
   Ok(Expr::List(results.into()))
 }
 
@@ -6370,6 +6886,14 @@ pub fn partitions_p_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Some(n) => {
       if n < 0 {
         return Ok(Expr::Integer(0));
+      }
+      // The table up to n holds n values of about π√(2n/3)/ln 2 bits.
+      if n > 100_000 {
+        let bits = std::f64::consts::PI * (2.0 * n as f64 / 3.0).sqrt()
+          / std::f64::consts::LN_2;
+        crate::evaluator::reserve_memory(
+          (n as u128).saturating_mul((bits / 8.0) as u128 + 16),
+        )?;
       }
       let n = n as usize;
       let result = partitions_p(n);
@@ -6453,6 +6977,14 @@ pub fn partitions_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Some(n) => {
       if n < 0 {
         return Ok(Expr::Integer(0));
+      }
+      // The table up to n holds n values of about π√(2n/3)/ln 2 bits.
+      if n > 100_000 {
+        let bits = std::f64::consts::PI * (2.0 * n as f64 / 3.0).sqrt()
+          / std::f64::consts::LN_2;
+        crate::evaluator::reserve_memory(
+          (n as u128).saturating_mul((bits / 8.0) as u128 + 16),
+        )?;
       }
       let n = n as usize;
       let result = partitions_q(n);
@@ -6604,7 +7136,22 @@ pub fn prime_omega_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // wolframscript leaves PrimeOmega[0] unevaluated (0 has no prime
   // factorization); without this guard FactorInteger[0] = {{0, 1}} would
   // be miscounted as one prime factor.
-  if matches!(&args[0], Expr::Integer(0)) {
+  if matches!(&args[0], Expr::Integer(0))
+    || matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Rational")
+  {
+    return Ok(unevaluated("PrimeOmega", args));
+  }
+  // A machine number is no exact integer to factor.
+  if matches!(&args[0], Expr::Real(_) | Expr::BigFloat(..)) {
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "PrimeOmega::exact: Argument ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(&args[0]),
+      crate::syntax::MessagePiece::Text(" in ".to_string()),
+      crate::syntax::MessagePiece::Expr(&unevaluated("PrimeOmega", args)),
+      crate::syntax::MessagePiece::Text(" is not an exact number.".to_string()),
+    ]));
     return Ok(unevaluated("PrimeOmega", args));
   }
   let factors = factor_integer_ast(args)?;
@@ -6643,7 +7190,22 @@ pub fn prime_nu_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // wolframscript leaves PrimeNu[0] unevaluated (0 has no prime
   // factorization); without this guard FactorInteger[0] = {{0, 1}} would
   // be miscounted as one distinct prime.
-  if matches!(&args[0], Expr::Integer(0)) {
+  if matches!(&args[0], Expr::Integer(0))
+    || matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Rational")
+  {
+    return Ok(unevaluated("PrimeNu", args));
+  }
+  // A machine number is no exact integer to factor.
+  if matches!(&args[0], Expr::Real(_) | Expr::BigFloat(..)) {
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "PrimeNu::exact: Argument ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(&args[0]),
+      crate::syntax::MessagePiece::Text(" in ".to_string()),
+      crate::syntax::MessagePiece::Expr(&unevaluated("PrimeNu", args)),
+      crate::syntax::MessagePiece::Text(" is not an exact number.".to_string()),
+    ]));
     return Ok(unevaluated("PrimeNu", args));
   }
   let factors = factor_integer_ast(args)?;
@@ -6693,14 +7255,13 @@ pub fn bit_set_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
 
   let k = match &args[1] {
-    Expr::Integer(k) if *k >= 0 => *k as u64,
+    Expr::Integer(k) if (0..=i64::MAX as i128).contains(k) => *k as u64,
     _ => {
       return Ok(unevaluated("BitSet", args));
     }
   };
 
-  let bit = BigInt::from(1) << k;
-  Ok(bigint_to_expr(n | bit))
+  Ok(bigint_to_expr(n | single_bit(k)?))
 }
 
 /// BitClear[n, k] - clear the k-th bit (0-indexed) of n to 0: n & ~(1 << k)
@@ -6727,14 +7288,17 @@ pub fn bit_clear_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
 
   let k = match &args[1] {
-    Expr::Integer(k) if *k >= 0 => *k as u64,
+    Expr::Integer(k) if (0..=i64::MAX as i128).contains(k) => *k as u64,
     _ => {
       return Ok(unevaluated("BitClear", args));
     }
   };
+  // A bit above a non-negative n is already clear.
+  if n.sign() != num_bigint::Sign::Minus && k >= n.bits() {
+    return Ok(bigint_to_expr(n));
+  }
 
-  let bit = BigInt::from(1) << k;
-  Ok(bigint_to_expr(n & !bit))
+  Ok(bigint_to_expr(n & !single_bit(k)?))
 }
 
 /// BitFlip[n, k] - flip the k-th bit of n: n XOR (1 << k)
@@ -6751,10 +7315,25 @@ pub fn bit_flip_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let k = match &args[1] {
     Expr::Integer(k) => *k,
+    Expr::BigInteger(k) if k.sign() == num_bigint::Sign::Minus => {
+      return Ok(bigint_to_expr(n));
+    }
     _ => {
       return Ok(unevaluated("BitFlip", args));
     }
   };
+  // A position past the machine integers or past $MaxNumber's bits:
+  // the flip is BitXor[n, BitShiftLeft[1, k]], whose shift reports it.
+  if k >= 1 << 52 {
+    let form = call(
+      "BitXor",
+      vec![
+        bigint_to_expr(n),
+        call("BitShiftLeft", vec![Expr::Integer(1), args[1].clone()]),
+      ],
+    );
+    return crate::evaluator::evaluate_expr_to_expr(&form);
+  }
 
   let bit_pos = if k >= 0 {
     k as u64
@@ -6772,14 +7351,50 @@ pub fn bit_flip_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     pos as u64
   };
 
-  let bit = BigInt::from(1) << bit_pos;
-  Ok(bigint_to_expr(n ^ bit))
+  Ok(bigint_to_expr(n ^ single_bit(bit_pos)?))
+}
+
+/// 2^k, once there is the memory for its k bits.
+fn single_bit(k: u64) -> Result<BigInt, InterpreterError> {
+  crate::evaluator::reserve_memory(u128::from(k / 8))?;
+  Ok(BigInt::from(1) << k)
+}
+
+/// n shifted left by k bits (right for a negative k, truncating toward
+/// zero). A result longer than $MaxNumber's 2^52 bits overflows.
+fn shift_left_bits(n: BigInt, k: i64) -> Result<Expr, InterpreterError> {
+  if k >= 0 {
+    if n.bits() == 0 {
+      return Ok(Expr::Integer(0));
+    }
+    if n.bits().saturating_add(k as u64) > 1 << 52 {
+      crate::emit_message("General::ovfl: Overflow occurred in computation.");
+      return Ok(call("Overflow", vec![]));
+    }
+    crate::evaluator::reserve_memory(u128::from((n.bits() + k as u64) / 8))?;
+    Ok(bigint_to_expr(n << k as usize))
+  } else if k.unsigned_abs() >= n.bits() {
+    Ok(Expr::Integer(0))
+  } else {
+    Ok(bigint_to_expr(truncating_shift_right(
+      n,
+      k.unsigned_abs() as usize,
+    )))
+  }
 }
 
 /// Hyperfactorial[n] - Product of k^k for k=1..n
 /// For negative integers: H(-m) = (-1)^(m*(m-1)/2) * Product[k^k, {k, 1, m-1}]
 pub fn hyperfactorial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(n) = expr_to_i128(&args[0]) {
+    if n.unsigned_abs() > i64::MAX as u128 {
+      return Ok(unevaluated("Hyperfactorial", args));
+    }
+    // Π k^k has about (m^2/2) log2 m bits.
+    let m = n.unsigned_abs() as f64;
+    crate::evaluator::reserve_memory(
+      (m * m / 2.0 * m.max(2.0).log2() / 8.0).min(u128::MAX as f64) as u128,
+    )?;
     if n == 0 || n == 1 {
       return Ok(Expr::Integer(1));
     }
@@ -6814,9 +7429,14 @@ pub fn hyperfactorial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let h: f64 = (1..=*z as u32).map(|k| (k as f64).powi(k as i32)).product();
       return Ok(Expr::Real(h));
     }
-    let log_h = z * super::gamma::lgamma(z + 1.0)
-      - super::gamma::log_barnes_g_float(z + 1.0);
-    return Ok(Expr::Real(log_h.exp()));
+    let log_g = super::gamma::log_barnes_g_float(z + 1.0);
+    let log_h = z * super::gamma::lgamma(z + 1.0) - log_g;
+    let h = log_h.exp();
+    if log_g.is_infinite() || h.is_infinite() {
+      crate::emit_message("General::ovfl: Overflow occurred in computation.");
+      return Ok(crate::helpers::call0("Overflow"));
+    }
+    return Ok(Expr::Real(h));
   }
   Ok(unevaluated("Hyperfactorial", args))
 }
@@ -8057,6 +8677,18 @@ pub fn farey_sequence_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated(args));
   }
   let n = match &args[0] {
+    // Past the machine integers: like a non-positive order alone, quietly
+    // unevaluated with a rank.
+    Expr::Integer(k) if *k >= 1 && i64::try_from(*k).is_err() => {
+      if args.len() == 2 {
+        return Ok(unevaluated(args));
+      }
+      crate::emit_message(&format!(
+        "FareySequence::intpm: Positive machine-sized integer expected at position 1 in {}.",
+        expr_to_string(&unevaluated(args))
+      ));
+      return Ok(null_expr());
+    }
     Expr::Integer(k) if *k >= 1 => *k,
     Expr::Integer(_) if args.len() == 1 => {
       crate::emit_message(&format!(
@@ -8067,6 +8699,11 @@ pub fn farey_sequence_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     _ => return Ok(unevaluated(args)),
   };
+
+  // The sequence has about 3 n^2 / Pi^2 terms.
+  crate::evaluator::reserve_memory(
+    (0.304 * (n as f64).powi(2) * std::mem::size_of::<Expr>() as f64) as u128,
+  )?;
 
   // Farey neighbor recurrence: from adjacent a/b, c/d the next term is
   // (k*c - a)/(k*d - b) with k = (n + b) div d.
@@ -8094,7 +8731,7 @@ pub fn farey_sequence_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   match &args[1] {
     Expr::Integer(rank) if *rank >= 1 => {
-      if *rank as usize > terms.len() {
+      if *rank > terms.len() as i128 {
         crate::emit_message(&format!(
           "FareySequence::rank: Farey sequence rank {} at position 2 of {} is expected to be a positive integer less than or equal to {}.",
           rank,
@@ -8123,7 +8760,13 @@ pub fn fibonorial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     _ => false,
   };
   match &args[0] {
+    Expr::Integer(n) if *n >= 0 && i64::try_from(*n).is_err() => {
+      Ok(unevaluated(args))
+    }
     Expr::Integer(n) if *n >= 0 => {
+      // F_1 ⋯ F_n has about 0.347 n^2 bits.
+      let m = *n as f64;
+      crate::evaluator::reserve_memory((0.347 * m * m / 8.0) as u128)?;
       let mut product = BigInt::from(1);
       let (mut a, mut b) = (BigInt::from(1), BigInt::from(1));
       for _ in 0..*n {

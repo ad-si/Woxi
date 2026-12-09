@@ -604,14 +604,10 @@ pub(crate) fn take_drop_message(
   } else {
     ("drop", "drop")
   };
-  crate::emit_message(&format!(
-    "{}::{}: Cannot {} positions {} through {} in {}.",
-    fname,
-    tag,
-    verb,
-    from,
-    to,
-    crate::syntax::format_expr(list, crate::syntax::ExprForm::Output)
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    &format!("{fname}::{tag}: Cannot {verb} positions {from} through {to} in "),
+    list,
+    ".",
   ));
 }
 
@@ -717,6 +713,12 @@ pub fn take_multi_ast(
   // If there are more specs, apply them recursively to each element
   if specs.len() == 1 {
     return Ok(result);
+  }
+  // A refused first take leaves the whole call as written.
+  if matches!(&result, Expr::FunctionCall { name, .. } if name == "Take") {
+    let mut all = vec![list.clone()];
+    all.extend(specs.iter().cloned());
+    return Ok(call("Take", all));
   }
 
   match &result {
@@ -904,9 +906,10 @@ fn take_ast(list: &Expr, n: &Expr) -> Result<Expr, InterpreterError> {
   if count >= 0 {
     if count > len {
       // Print warning to stderr and return unevaluated
-      let list_str = expr_to_string(list);
-      crate::emit_message(&format!(
-        "Take::take: Cannot take positions 1 through {count} in {list_str}."
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("Take::take: Cannot take positions 1 through {count} in "),
+        list,
+        ".",
       ));
       return Ok(call("Take", vec![list.clone(), n.clone()]));
     }
@@ -914,9 +917,10 @@ fn take_ast(list: &Expr, n: &Expr) -> Result<Expr, InterpreterError> {
   } else {
     if -count > len {
       // Print warning to stderr and return unevaluated
-      let list_str = expr_to_string(list);
-      crate::emit_message(&format!(
-        "Take::take: Cannot take positions {count} through -1 in {list_str}."
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("Take::take: Cannot take positions {count} through -1 in "),
+        list,
+        ".",
       ));
       return Ok(call("Take", vec![list.clone(), n.clone()]));
     }
@@ -1175,10 +1179,10 @@ fn insert_ins_message(path: &[i128], list: &Expr) {
       .join(", ")
   );
   // wolframscript's Insert::ins text has no trailing period
-  crate::emit_message(&format!(
-    "Insert::ins: Cannot insert at position {} in {}",
-    pos,
-    crate::syntax::format_expr(list, crate::syntax::ExprForm::Output)
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    &format!("Insert::ins: Cannot insert at position {pos} in "),
+    list,
+    "",
   ));
 }
 
@@ -1410,11 +1414,14 @@ pub fn insert_ast(
       Some(Err(e)) => return Err(e),
       None => {}
     }
-    crate::emit_message(&format!(
-      "Insert::ins: Cannot insert at position {} in {}",
-      crate::syntax::format_expr(pos, crate::syntax::ExprForm::Output),
-      crate::syntax::format_expr(list, crate::syntax::ExprForm::Output)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "Insert::ins: Cannot insert at position ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(pos),
+      crate::syntax::MessagePiece::Text(" in ".to_string()),
+      crate::syntax::MessagePiece::Expr(list),
+    ]));
     return Ok(unevaluated());
   }
 
@@ -1482,11 +1489,14 @@ pub fn insert_ast(
       new_pairs.extend(pairs[i..].iter().filter(keep).cloned());
       return Ok(Expr::Association(new_pairs));
     }
-    crate::emit_message(&format!(
-      "Insert::ins: Cannot insert at position {} in {}",
-      crate::syntax::format_expr(pos, crate::syntax::ExprForm::Output),
-      crate::syntax::format_expr(list, crate::syntax::ExprForm::Output)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "Insert::ins: Cannot insert at position ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(pos),
+      crate::syntax::MessagePiece::Text(" in ".to_string()),
+      crate::syntax::MessagePiece::Expr(list),
+    ]));
     return Ok(unevaluated());
   }
 
@@ -1515,9 +1525,10 @@ pub fn insert_ast(
           Some(p) if !p.is_empty() => ps.push(p),
           // An empty path is a position, just not one to insert at.
           Some(_) => {
-            crate::emit_message(&format!(
-              "Insert::ins: Cannot insert at position {{}} in {}",
-              crate::syntax::format_expr(list, crate::syntax::ExprForm::Output)
+            crate::emit_message(&crate::syntax::format_message_with_expr(
+              "Insert::ins: Cannot insert at position {} in ",
+              list,
+              "",
             ));
             return Ok(unevaluated());
           }
@@ -2538,11 +2549,13 @@ pub fn delete_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let Some((items_owned, head_owned)) = parts_and_head(&args[0]) else {
     // Atomic subject: wolframscript shows the scalar position without
     // braces here (Part 1 of y does not exist.)
-    crate::emit_message(&format!(
-      "Delete::partw: Part {} of {} does not exist.",
-      crate::syntax::format_expr(&args[1], crate::syntax::ExprForm::Output),
-      crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
-    ));
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text("Delete::partw: Part ".to_string()),
+      crate::syntax::MessagePiece::Expr(&args[1]),
+      crate::syntax::MessagePiece::Text(" of ".to_string()),
+      crate::syntax::MessagePiece::Expr(&args[0]),
+      crate::syntax::MessagePiece::Text(" does not exist.".to_string()),
+    ]));
     return Ok(unevaluated("Delete", args));
   };
   let items = items_owned.as_slice();
@@ -2558,10 +2571,10 @@ pub fn delete_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // wolframscript). Position 0 deletes the head, which is always valid.
       let len = items.len() as i128;
       if pos != 0 && (pos > len || pos < -len) {
-        crate::emit_message(&format!(
-          "Delete::partw: Part {{{}}} of {} does not exist.",
-          pos,
-          expr_to_string(&args[0])
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          &format!("Delete::partw: Part {{{pos}}} of "),
+          &args[0],
+          " does not exist.",
         ));
         return Ok(unevaluated("Delete", args));
       }
@@ -2591,13 +2604,10 @@ pub fn delete_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
                 .join(", ")
             )
           };
-          crate::emit_message(&format!(
-            "Delete::partw: Part {} of {} does not exist.",
-            shown,
-            crate::syntax::format_expr(
-              &args[0],
-              crate::syntax::ExprForm::Output
-            )
+          crate::emit_message(&crate::syntax::format_message_with_expr(
+            &format!("Delete::partw: Part {shown} of "),
+            &args[0],
+            " does not exist.",
           ));
         };
         let mut positions: Vec<Vec<i128>> = Vec::new();

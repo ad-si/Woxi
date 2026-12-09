@@ -1236,6 +1236,16 @@ pub fn lcm_i128(a: i128, b: i128) -> i128 {
 /// Compute the (non-negative) GCD of two BigInts.
 pub fn gcd_bigint(a: &BigInt, b: &BigInt) -> BigInt {
   let (mut a, mut b) = (a.abs(), b.abs());
+  // A power-of-two operand (a rational's 2^k denominator) shares only its
+  // twos: the Euclidean loop would take a quadratic number of digit steps
+  // on million-digit operands.
+  for (p, q) in [(&a, &b), (&b, &a)] {
+    if let (Some(tp), Some(tq)) = (p.trailing_zeros(), q.trailing_zeros())
+      && (p >> tp) == BigInt::from(1)
+    {
+      return BigInt::from(1) << tp.min(tq);
+    }
+  }
   while !b.is_zero() {
     let r = &a % &b;
     (a, b) = (b, r);
@@ -1651,11 +1661,11 @@ fn big_rat(n: &BigInt, d: &BigInt) -> BigRat {
   rat_reduce_bigint(n, d)
 }
 
-fn big_rat_add(a: &BigRat, b: &BigRat) -> BigRat {
+pub(crate) fn big_rat_add(a: &BigRat, b: &BigRat) -> BigRat {
   big_rat(&(&a.0 * &b.1 + &b.0 * &a.1), &(&a.1 * &b.1))
 }
 
-fn big_rat_mul(a: &BigRat, b: &BigRat) -> BigRat {
+pub(crate) fn big_rat_mul(a: &BigRat, b: &BigRat) -> BigRat {
   big_rat(&(&a.0 * &b.0), &(&a.1 * &b.1))
 }
 

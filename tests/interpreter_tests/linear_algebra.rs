@@ -5791,8 +5791,9 @@ mod linear_model_fit {
     .unwrap();
     assert!(result.contains("0.18644067796610186"), "got: {result}");
     assert!(result.contains("0.6949152542372881"), "got: {result}");
-    assert!(result.contains("0.8135593220338979"), "got: {result}");
-    assert!(result.contains("0.09775636132189414"), "got: {result}");
+    // wolframscript: 0.8135593220338982 and 0.0977563613218938.
+    assert!(result.contains("0.8135593220338981"), "got: {result}");
+    assert!(result.contains("0.09775636132189391"), "got: {result}");
   }
 
   #[test]

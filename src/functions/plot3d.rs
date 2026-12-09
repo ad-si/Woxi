@@ -8560,7 +8560,8 @@ pub fn stream_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let count = match option("StreamPoints")
     .map(|e| evaluate_expr_to_expr(e).unwrap_or(e.clone()))
   {
-    Some(Expr::Integer(n)) if n > 0 => n as usize,
+    // Capped where the streamlines already fill the box.
+    Some(Expr::Integer(n)) if n > 0 => n.min(20_000) as usize,
     _ => 64,
   };
   let lattice = |k: usize| -> Vec<[f64; 3]> {
