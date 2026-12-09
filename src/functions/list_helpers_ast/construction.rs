@@ -464,6 +464,13 @@ pub fn table_ast(
     Expr::FunctionCall { name, .. } if name == "Rational" => {
       table_ast(body, &Expr::List(vec![iter_spec.clone()].into()))
     }
+    // Any other real number (`Pi`, `Sqrt[2]`) is a count as well.
+    other
+      if !matches!(other, Expr::List(_))
+        && crate::functions::math_ast::try_eval_to_f64(other).is_some() =>
+    {
+      table_ast(body, &Expr::List(vec![iter_spec.clone()].into()))
+    }
     Expr::List(items) => {
       if items.is_empty() {
         return Ok(Expr::List(vec![].into()));
@@ -744,6 +751,17 @@ pub(crate) fn nth_iterator_value(
     && let (Some(min), Some(step)) = (machine(min_expr), machine(step_expr))
   {
     return Ok(Expr::Real((k as f64).mul_add(step, min)));
+  }
+  // Machine-size integers: `min + k*step` directly, without evaluating a
+  // symbolic `Plus` per value (a million-step iterator with a real bound
+  // spent seconds there); the exact sum when it would overflow.
+  if let (Expr::Integer(min), Expr::Integer(step)) = (min_expr, step_expr)
+    && let Some(v) = i128::try_from(k)
+      .ok()
+      .and_then(|k| k.checked_mul(*step))
+      .and_then(|ks| ks.checked_add(*min))
+  {
+    return Ok(Expr::Integer(v));
   }
   // The start itself (an infinite step would make it 0*Infinity).
   if k == 0 {

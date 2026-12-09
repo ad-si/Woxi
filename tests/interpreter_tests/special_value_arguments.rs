@@ -1072,6 +1072,84 @@ mod differential_sweep {
        0. + 1.5707963267948966*I, 0. + 3.141592653589793*I}",
       &[],
     );
+    // The machine reals themselves give the same last digits on every
+    // platform, independent of the libm's `acos`/`atanh` rounding.
+    check(
+      "{ArcCoth[2.], ArcCosh[0.5], ArcSech[2.]}",
+      &[],
+    );
+    // ArcCoth of a machine real is correctly rounded like ArcTanh of its
+    // reciprocal, independent of the platform's libm.
+    check(
+      "{ArcCoth[2.], ArcTanh[0.5], ArcCoth[-2.]}",
+      "{0.5493061443340549, 0.5493061443340549, -0.5493061443340549}",
+      &[],
+    );
+    // ArcCosh of a real in [-1, 1) has the same imaginary part as of that
+    // real as a complex argument, to the last digit (ArcSech[2.] above goes
+    // the real way, ArcCosh[Complex[0.5, 0.]] the complex one).
+    check(
+      "And @@ Table[Im[ArcCosh[x]] === Im[ArcCosh[Complex[x, 0.]]], \
+         {x, -1., 0.95, 0.05}]",
+      "True",
+      &[],
+    );
+    // ArcCosh on [-1, 1] of the real axis is purely imaginary: no rounding
+    // residue in the real part, whatever the platform's libm.
+    check(
+      "{ArcCosh[Complex[0.5, 0.]], ArcCosh[Complex[-1., 0.]], \
+       ArcCosh[Complex[1., 0.]]}",
+      "{0. + 1.0471975511965976*I, 0. + 3.141592653589793*I, 0. + 0.*I}",
+      &[],
+    );
+    // The machine-real forms give the same digits on every platform: the
+    // reciprocal through ArcTanh and ArcCosh's complex formula, not the
+    // platform's `atanh` and `acos`.
+    check(
+      "{ArcCoth[2.], ArcCoth[2.] == ArcTanh[0.5], ArcSech[2.], ArcSech[-2.]}",
+      "{0.5493061443340549, True, 0. + 1.0471975511965976*I, \
+       0. + 2.0943951023931957*I}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn reciprocal_inverse_hyperbolic_reals_agree_on_every_platform() {
+    // The real values behind the complex ones above, which must not take
+    // the last digit of the platform libm's atanh/acos (glibc's differ).
+    check(
+      "{ArcCoth[2.], ArcSech[2.], ArcCosh[0.5]}",
+      "{0.5493061443340549, 0. + 1.0471975511965976*I, \
+       0. + 1.0471975511965976*I}",
+      &[],
+    );
+  }
+
+  /// The real-argument values agree in the last digit with their complex
+  /// counterparts above, whatever the platform's `atanh` and `acos` give.
+  #[test]
+  fn reciprocal_inverse_hyperbolic_of_reals() {
+    check(
+      "{ArcCoth[2.], ArcCoth[-2.], ArcCosh[0.5], ArcSech[2.]}",
+      "{0.5493061443340549, -0.5493061443340549, \
+       0. + 1.0471975511965976*I, 0. + 1.0471975511965976*I}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn inverse_hyperbolic_machine_reals_match_their_complex_forms() {
+    // The real and the complex machine argument give the same digits on
+    // every platform (the platform libm's acos and atanh are off by an ULP
+    // on some of them).
+    check(
+      "{ArcCoth[2.], ArcSech[2.], ArcCosh[0.5], ArcCosh[-0.5], \
+       ArcCosh[Complex[0.5, 0.]], ArcCosh[Complex[-0.5, 0.]]}",
+      "{0.5493061443340549, 0. + 1.0471975511965976*I, \
+       0. + 1.0471975511965976*I, 0. + 2.0943951023931957*I, \
+       0. + 1.0471975511965976*I, 0. + 2.0943951023931957*I}",
+      &[],
+    );
   }
 
   #[test]
@@ -2583,5 +2661,1715 @@ mod huge_machine_parameters {
     close("BesselJZero[0, 20000.]", 62831.06767562193, 2e-16);
     check("BesselJZero[1, 1.*^20]", "3.1415926535897933*^20", &[]);
     check("BesselYZero[1, 1.*^300]", "3.141592653589793*^300", &[]);
+  }
+}
+
+mod differential_sweep_8 {
+  use super::*;
+
+  #[test]
+  fn odd_and_even_special_functions_reflect_negative_arguments() {
+    check(
+      "{JacobiDS[-x, m], JacobiDC[-x, m], JacobiSD[-x, m], JacobiNS[-x, m], \
+       JacobiCD[-x, m], JacobiSN[-x, m], JacobiEpsilon[-x, m], \
+       JacobiAmplitude[-x, m], JacobiZeta[-x, m]}",
+      "{-JacobiDS[x, m], JacobiDC[x, m], -JacobiSD[x, m], -JacobiNS[x, m], \
+       JacobiCD[x, m], -JacobiSN[x, m], -JacobiEpsilon[x, m], \
+       -JacobiAmplitude[x, m], -JacobiZeta[x, m]}",
+      &[],
+    );
+    check(
+      "{InverseJacobiSD[-x, m], InverseJacobiDS[-x, m], InverseJacobiSN[-x, m], \
+       InverseJacobiCD[-x, m], InverseJacobiNC[-x, m], InverseJacobiSC[-x, m], \
+       InverseJacobiCS[-x, m], InverseJacobiNS[-x, m]}",
+      "{-InverseJacobiSD[x, m], -InverseJacobiDS[x, m], -InverseJacobiSN[x, m], \
+       InverseJacobiCD[-x, m], InverseJacobiNC[-x, m], -InverseJacobiSC[x, m], \
+       -InverseJacobiCS[x, m], -InverseJacobiNS[x, m]}",
+      &[],
+    );
+    check(
+      "{KelvinKei[-7, x], KelvinKei[-6, x], KelvinKer[-7, x], KelvinBer[-7, x], \
+       KelvinBei[-7, x], KelvinBer[0, -x], KelvinBei[0, -x], KelvinBer[1, -x], \
+       KelvinBer[-7], KelvinBei[-x], KelvinKer[-7]}",
+      "{-KelvinKei[7, x], KelvinKei[6, x], -KelvinKer[7, x], -KelvinBer[7, x], \
+       -KelvinBei[7, x], KelvinBer[0, x], KelvinBei[0, x], -KelvinBer[1, x], \
+       KelvinBer[0, 7], KelvinBei[0, x], KelvinKer[0, -7]}",
+      &[],
+    );
+    check(
+      "{ParabolicCylinderD[0, -x], ParabolicCylinderD[1, -x], \
+       ParabolicCylinderD[2, -x], ParabolicCylinderD[n, -x], \
+       ParabolicCylinderD[1/2, -x], ParabolicCylinderD[{-1, 0, 1}, -3/2]}",
+      "{ParabolicCylinderD[0, x], -ParabolicCylinderD[1, x], \
+       ParabolicCylinderD[2, x], ParabolicCylinderD[n, -x], \
+       ParabolicCylinderD[1/2, -x], {ParabolicCylinderD[-1, -3/2], \
+       ParabolicCylinderD[0, 3/2], -ParabolicCylinderD[1, 3/2]}}",
+      &[],
+    );
+    check(
+      "{CosDegrees[-1], SecDegrees[-x], CscDegrees[-1], CotDegrees[-x], \
+       SinDegrees[-x], TanDegrees[-1], SinDegrees[-1], DawsonF[-3/2], \
+       FresnelC[-3/2]}",
+      "{CosDegrees[1], SecDegrees[x], -CscDegrees[1], -CotDegrees[x], \
+       -SinDegrees[x], -TanDegrees[1], -SinDegrees[1], -DawsonF[3/2], \
+       -FresnelC[3/2]}",
+      &[],
+    );
+    check(
+      "{JacobiAmplitude[-7, {-1, 0, 1}], JacobiDC[-3/2, {-1, 0, 1}]}",
+      "{{-JacobiAmplitude[7, -1], -7, -Gudermannian[7]}, \
+       {JacobiDC[3/2, -1], Sec[3/2], 1}}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn log_gamma_left_of_zero_has_its_branch() {
+    check(
+      "{LogGamma[-2.5], LogGamma[-0.5], LogGamma[-3.5]}",
+      "{-0.05624371649767412 - 9.42477796076938*I, \
+       1.2655121234846454 - 3.141592653589793*I, \
+       -1.3090066849930422 - 12.566370614359172*I}",
+      &[],
+    );
+    check(
+      "{LogGamma[-1/2], LogGamma[-3/2], LogGamma[-5/2], LogGamma[1/2]}",
+      "{-I*Pi + Log[2*Sqrt[Pi]], (-2*I)*Pi + Log[(4*Sqrt[Pi])/3], \
+       (-3*I)*Pi + Log[(8*Sqrt[Pi])/15], Log[Pi]/2}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn binomial_of_exact_rationals() {
+    check(
+      "{Binomial[0, 1/2], Binomial[1/2, 3/2], Binomial[0, 3/2], \
+       Binomial[2, 1/2], Binomial[1/3, 0], Binomial[-1/2, 1/2], \
+       Binomial[1/3, 1/4], Binomial[5/2, 1/2], Binomial[7/3, 1/3], \
+       Binomial[3, 1/2], Binomial[1/2, -3/2], Binomial[2/3, 5/3]}",
+      "{2/Pi, 0, -2/(3*Pi), 16/(3*Pi), 1, 0, Binomial[1/3, 1/4], 15/8, 14/9, \
+       32/(5*Pi), -1/8, 0}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn binomial_of_machine_reals() {
+    check("Binomial[2.5, 1/2]", "1.875", &[]);
+    check("Binomial[7.5, 2.5]", "35.19140625", &[]);
+    // N[Binomial[401/2, 401/4], 20] = 1.2789556698376942854…*^59
+    check("Binomial[200.5, 100.25]", "1.2789556698376943*^59", &[]);
+    // N[Binomial[2001/2, 13/4], 20] = 6.7736074534716607395…*^8
+    check("Binomial[1000.5, 3.25]", "6.773607453471661*^8", &[]);
+    check("Binomial[0.5, 2.3]", "-0.05755074553856417", &[]);
+  }
+
+  #[test]
+  fn kelvin_functions_of_complex_arguments() {
+    check(
+      "{KelvinBei[1 + 2 I], KelvinKer[1 + 2 I], KelvinKei[1, 1 + 2 I]}",
+      "{KelvinBei[0, 1 + 2*I], KelvinKer[0, 1 + 2*I], KelvinKei[1, 1 + 2*I]}",
+      &[],
+    );
+    check("KelvinBer[0, 1 + 2. I] == KelvinBer[1 + 2. I]", "True", &[]);
+  }
+
+  #[test]
+  fn hankel_functions_at_zero() {
+    check(
+      "{HankelH1[x, 0], HankelH1[0, 0], HankelH2[1/2, 0.], HankelH1[2.5, 0], \
+       HankelH2[{-1, 0, 1}, 0], SphericalHankelH1[x, 0], \
+       SphericalHankelH2[2, 0.]}",
+      "{ComplexInfinity, ComplexInfinity, ComplexInfinity, ComplexInfinity, \
+       {ComplexInfinity, ComplexInfinity, ComplexInfinity}, ComplexInfinity, \
+       ComplexInfinity}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn q_pochhammer_with_a_equal_to_one() {
+    check(
+      "{QPochhammer[1, 1.], QPochhammer[1., 2], QPochhammer[1, I], \
+       QPochhammer[1, Pi], QPochhammer[1, 2], QPochhammer[1, q], \
+       QPochhammer[1], QPochhammer[{{1, 0}, {0, 1}}]}",
+      "{0., 0., 0, QPochhammer[1, Pi], 0, QPochhammer[1, q], 0, {{0, 1}, {1, 0}}}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn permanent_of_the_empty_list() {
+    check("Permanent[{}]", "0", &[]);
+  }
+
+  #[test]
+  fn inverse_elliptic_nome_q_domain_and_negative_nomes() {
+    check(
+      "{InverseEllipticNomeQ[1.], InverseEllipticNomeQ[-1.], \
+       InverseEllipticNomeQ[2.5], InverseEllipticNomeQ[1.0000001]}",
+      "{1., InverseEllipticNomeQ[-1.], InverseEllipticNomeQ[2.5], \
+       InverseEllipticNomeQ[1.0000001]}",
+      &[],
+    );
+    // N[InverseEllipticNomeQ[q], 20] at q = -1/2, 1/2, -9/10, 1/25
+    for (input, expected) in [
+      ("InverseEllipticNomeQ[-0.5]", -95438.31139616248),
+      ("InverseEllipticNomeQ[0.5]", 0.9999895221373104),
+      ("InverseEllipticNomeQ[-0.9]", -3.007757964255746e39),
+      ("InverseEllipticNomeQ[0.04]", 0.4734280514957138),
+      ("InverseEllipticNomeQ[0.1]", 0.8024032982175762),
+    ] {
+      let (out, msgs) = eval(input);
+      assert!(msgs.is_empty());
+      let v: f64 = out.replace("*^", "e").parse().unwrap();
+      assert!(((v - expected) / expected).abs() < 1e-14, "{input}: {v}");
+    }
+  }
+
+  #[test]
+  fn comparison_operator_forms_stay_until_applied() {
+    check(
+      "{GreaterThan[3], GreaterThan[3][4], GreaterThan[3][x], \
+       LessEqualThan[1/2][1/3], UnequalTo[2][2], EqualTo[2][2], \
+       Select[{1, 5, 7}, GreaterThan[4]], EqualTo[3], \
+       Map[LessThan[2], {1, 2, 3}], Count[{1, 2, 3, 4}, _?(GreaterEqualThan[3])]}",
+      "{GreaterThan[3], True, x > 3, True, False, True, {5, 7}, EqualTo[3], \
+       {True, False, False}, 2}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn moments_of_non_data() {
+    check(
+      "{Kurtosis[x], Skewness[-3/2], Kurtosis[-2.5], Kurtosis[1 + 2 I]}",
+      "{Kurtosis[x], Skewness[-3/2], Kurtosis[-2.5], Kurtosis[1 + 2*I]}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn moments_of_weighted_data() {
+    check(
+      "With[{w = WeightedData[{1, 2, 3, 7}, {1, 1, 2, 1}]}, \
+       {Kurtosis[w], Skewness[w], CentralMoment[w, 2]}]",
+      "{7313/2704, 531/(104*Sqrt[26]), 104/25}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn raw_moments_of_a_centered_laplace_distribution() {
+    check(
+      "{Moment[LaplaceDistribution[0, b], 4], Moment[LaplaceDistribution[0, b], 3]}",
+      "{24*b^4, 0}",
+      &[],
+    );
+    check(
+      "Moment[LaplaceDistribution[0, 2], 40]",
+      "897108341211212142020325469195355364998152634499072000000000",
+      &[],
+    );
+  }
+
+  #[test]
+  fn factorial_moments_of_high_order() {
+    check(
+      "FactorialMoment[GeometricDistribution[1/3], 40]",
+      "897108341211212142020325469195355364998152634499072000000000",
+      &[],
+    );
+    check(
+      "FactorialMoment[GeometricDistribution[p], 3]",
+      "6*(-1 + p^(-1))^3",
+      &[],
+    );
+  }
+
+  #[test]
+  fn reverse_sort_of_an_atom() {
+    check(
+      "ReverseSort[-1]",
+      "ReverseSort[-1]",
+      &[
+        "ReverseSort::normal: Nonatomic expression expected at position 1 in \
+         ReverseSort[-1].",
+      ],
+    );
+    check(
+      "ReverseSortBy[Pi, {1}]",
+      "ReverseSortBy[Pi, {1}]",
+      &[
+        "ReverseSortBy::normal: Nonatomic expression expected at position 1 \
+         in ReverseSortBy[Pi, {1}].",
+      ],
+    );
+  }
+
+  #[test]
+  fn min_max_of_a_lone_value() {
+    check(
+      "{MinMax[5], MinMax[x], MinMax[5, 1], MinMax[5, {1, 2}], \
+       MinMax[f[3, 1, 2]], MinMax[5, Scaled[0.1]], MinMax[-3/2]}",
+      "{{5, 5}, {x, x}, {4, 6}, {4, 7}, {f[3, 1, 2], f[3, 1, 2]}, {5., 5.}, \
+       {-3/2, -3/2}}",
+      &[],
+    );
+  }
+}
+
+mod differential_sweep_edge_values {
+  use super::*;
+
+  #[test]
+  fn table_with_a_numeric_constant_count() {
+    check("Table[x, Pi]", "{x, x, x}", &[]);
+    check("Table[1, Sqrt[2]]", "{1}", &[]);
+  }
+
+  #[test]
+  fn list_functions_on_atoms() {
+    let normal = |f: &str, pos: usize, call: &str| {
+      format!(
+        "{f}::normal: Nonatomic expression expected at position {pos} in \
+         {call}."
+      )
+    };
+    check(
+      "Fold[f, 5]",
+      "Fold[f, 5]",
+      &[&normal("Fold", 2, "Fold[f, 5]")],
+    );
+    check(
+      "FoldList[f, 0, 5]",
+      "FoldList[f, 0, 5]",
+      &[&normal("FoldList", 3, "FoldList[f, 0, 5]")],
+    );
+    check(
+      "Append[5, 3]",
+      "Append[5, 3]",
+      &[&normal("Append", 1, "Append[5, 3]")],
+    );
+    check(
+      "Prepend[x, 3]",
+      "Prepend[x, 3]",
+      &[&normal("Prepend", 1, "Prepend[x, 3]")],
+    );
+    check(
+      "Select[x, EvenQ]",
+      "Select[x, EvenQ]",
+      &[&normal("Select", 1, "Select[x, EvenQ]")],
+    );
+    check(
+      "Partition[x, 1]",
+      "Partition[x, 1]",
+      &["Partition::npart: The expression x cannot be partitioned."],
+    );
+    // Rational and complex numbers are atoms, not their internal parts.
+    for (input, text) in [
+      ("Fold[f, -3/2]", "position 2 in Fold[f, -(-)]."),
+      ("Select[-3/2, EvenQ]", "position 1 in Select[-(-), EvenQ]."),
+      ("Append[1/2, 3]", "position 1 in Append[-, 3]."),
+      ("Split[1/2]", "position 1 in Split[-]."),
+      (
+        "FoldList[f, 1 + 2 I]",
+        "position 2 in FoldList[f, 1 + 2 I].",
+      ),
+      (
+        "Partition[1/2, 1]",
+        "The expression - cannot be partitioned.",
+      ),
+    ] {
+      let (r, w) = eval(input);
+      assert_eq!(r, input.replace(" + 2 I", " + 2*I"), "result of {input}");
+      assert_eq!(w.len(), 1, "messages of {input}");
+      assert!(w[0].contains(text), "message of {input}: {}", w[0]);
+    }
+  }
+
+  #[test]
+  fn take_keeps_every_spec_when_refused() {
+    let (r, w) = eval("Take[-3/2, -7, {}]");
+    assert_eq!(r, "Take[-3/2, -7, {}]");
+    assert!(
+      w[0].contains("Cannot take positions -7 through -1 in -(-).")
+        && w[0].lines().count() == 3,
+      "{w:?}"
+    );
+    let (_, w) = eval("Drop[1/2, 3]");
+    assert!(w[0].contains("Cannot drop positions 1 through 3 in -."));
+  }
+
+  #[test]
+  fn permutation_min_of_the_identity() {
+    check(
+      "{PermutationMin[{}], PermutationMax[{}], PermutationMin[Cycles[{}]]}",
+      "{Infinity, 0, Infinity}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn count_roots_of_constants_and_non_polynomials() {
+    check(
+      "{CountRoots[-1, 10^30], CountRoots[1 + 2 I, -7], CountRoots[5, x], \
+       CountRoots[0, x], CountRoots[3, {x, 0, 1}], CountRoots[x^2 - 1, x]}",
+      "{0, 0, 0, 0, 0, 2}",
+      &[],
+    );
+    check(
+      "CountRoots[y, x]",
+      "CountRoots[y, x]",
+      &["CountRoots::nuniv: y is not a univariate function of x."],
+    );
+    check(
+      "CountRoots[Sin[x], x]",
+      "CountRoots[Sin[x], x]",
+      &[
+        "CountRoots::nmet: Unable to compute the number of roots with the \
+         available methods.",
+      ],
+    );
+  }
+
+  #[test]
+  fn rounding_to_a_complex_step() {
+    check(
+      "{Ceiling[10^30, 1 + 2 I], Floor[7, 1 + 2 I], Round[7, 1 + 2 I], \
+       Ceiling[7/2, 2 I], Floor[x, 1 + I], Ceiling[Pi, 1 + I], \
+       Floor[7.5, 1 + 2 I]}",
+      "{1000000000000000000000000000000, 7 - I, 7 - I, 2, Floor[x, 1 + I], \
+       3 + I, 7 - I}",
+      &[],
+    );
+    // Exact complex parts beyond 2^53 round exactly.
+    check(
+      "Ceiling[2*10^29 - 4*10^29 I]",
+      "200000000000000000000000000000 - 400000000000000000000000000000*I",
+      &[],
+    );
+  }
+
+  #[test]
+  fn klein_invariant_j_period() {
+    check(
+      "{KleinInvariantJ[1 + 2 I], KleinInvariantJ[3 + I/2], \
+       KleinInvariantJ[-1 + I], KleinInvariantJ[1/2 + I], \
+       KleinInvariantJ[1 + x], KleinInvariantJ[5], \
+       KleinInvariantJ[3/2 + I/2]}",
+      "{KleinInvariantJ[2*I], KleinInvariantJ[I/2], 1, \
+       KleinInvariantJ[1/2 + I], KleinInvariantJ[x], KleinInvariantJ[5], \
+       KleinInvariantJ[3/2 + I/2]}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn carlson_rc_edges() {
+    check(
+      "{CarlsonRC[0, Pi], CarlsonRC[0, y], CarlsonRC[x, 0], CarlsonRC[0, 0], \
+       CarlsonRC[0, 2], CarlsonRC[0, -1], CarlsonRC[0, I], CarlsonRC[0, 2.], \
+       CarlsonRC[0, -2.]}",
+      "{Sqrt[Pi]/2, CarlsonRC[0, y], ComplexInfinity, ComplexInfinity, \
+       Pi/(2*Sqrt[2]), 0, -1/2*((-1)^(3/4)*Pi), 1.1107207345395915, 0.}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn bit_shifts_of_non_integers() {
+    check(
+      "{BitShiftLeft[1/2, 1], BitShiftLeft[3/4, 2], BitShiftRight[1/2, 1], \
+       BitShiftLeft[2.5, 1], BitShiftRight[5/2, 1], BitShiftLeft[1/3], \
+       BitShiftLeft[1 + I, 1], BitShiftRight[-7/3, 2], BitShiftRight[5, 1], \
+       BitShiftLeft[x, 1], BitShiftLeft[Pi, 1]}",
+      "{1, 3, 1/4, 5., 5/4, 2/3, 2 + 2*I, -7/12, 2, BitShiftLeft[x, 1], \
+       BitShiftLeft[Pi, 1]}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn beta_with_a_machine_and_an_exact_numeric_argument() {
+    check(
+      "{Beta[2.5, Sqrt[2]], Beta[1, 2.5, Sqrt[2]], Beta[1, 2, Sqrt[2]], \
+       Beta[Pi, 2.]}",
+      "{0.21854705392703813, 0.21854705392703813, Beta[1, 2, Sqrt[2]], \
+       0.07685687917856682}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn barnes_g_at_half_integers() {
+    check(
+      "{BarnesG[1/2], BarnesG[3/2], BarnesG[-1/2], BarnesG[-5/2], \
+       BarnesG[1/3]}",
+      "{(2^(1/24)*E^(1/8))/(Glaisher^(3/2)*Pi^(1/4)), \
+       (2^(1/24)*E^(1/8)*Pi^(1/4))/Glaisher^(3/2), \
+       -(E^(1/8)/(2^(23/24)*Glaisher^(3/2)*Pi^(3/4))), \
+       (45*E^(1/8))/(32*2^(23/24)*Glaisher^(3/2)*Pi^(7/4)), BarnesG[1/3]}",
+      &[],
+    );
+    check(
+      "BarnesG[21/2]",
+      "(438120013555654794702228515625*E^(1/8)*Pi^(19/4))/\
+       (17592186044416*2^(23/24)*Glaisher^(3/2))",
+      &[],
+    );
+    // A large one stays fast (no quadratic gcd on its 2^k denominator).
+    check("LeafCount[BarnesG[2001/2]]", "24", &[]);
+  }
+
+  #[test]
+  fn chebyshev_of_complex_order() {
+    check(
+      "{ChebyshevT[1 + 2 I, 1 + 2 I], ChebyshevT[1 + 2 I, x], \
+       ChebyshevT[1 + 2 I, 1/3], ChebyshevT[I, 2], ChebyshevU[I, 1 + I], \
+       ChebyshevU[I, 1/3], ChebyshevU[1 + 2 I, x]}",
+      "{Cos[(1 + 2*I)*ArcCos[1 + 2*I]], ChebyshevT[1 + 2*I, x], \
+       Cos[(1 + 2*I)*ArcCos[1/3]], Cosh[ArcCos[2]], \
+       ((-1)^(1/4)*Sin[(1 + I)*ArcCos[1 + I]])/Sqrt[2 + I], \
+       (3*Sin[(1 + I)*ArcCos[1/3]])/(2*Sqrt[2]), ChebyshevU[1 + 2*I, x]}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn lerch_phi_with_a_negative_integer_order() {
+    check(
+      "{LerchPhi[z, -1, a], LerchPhi[2, -2, 1/2], LerchPhi[z, 0, a], \
+       LerchPhi[1, -1, 1/2]}",
+      "{a + ((1 + a)*z - a*z^2)/(1 - z)^2, -17/4, (1 - z)^(-1), \
+       ComplexInfinity}",
+      &[],
+    );
+    check(
+      "LerchPhi[z, -2, a]",
+      "a^2 + ((1 + 2*a + a^2)*z + (1 - 2*a - 2*a^2)*z^2 + a^2*z^3)/(1 - z)^3",
+      &[],
+    );
+    check(
+      "LerchPhi[1/3, -2, a]",
+      "a^2 + (27*(a^2/27 + (1 - 2*a - 2*a^2)/9 + (1 + 2*a + a^2)/3))/8",
+      &[],
+    );
+    check(
+      "LerchPhi[z, -1, Pi]",
+      "Pi + ((1 + Pi)*z - Pi*z^2)/(1 - z)^2",
+      &[],
+    );
+  }
+
+  #[test]
+  fn alternating_harmonic_number_of_machine_reals() {
+    let close = |input: &str, re: f64, im: f64| {
+      let (r, _) = eval(&format!("{{Re[{input}], Im[{input}]}}"));
+      let v: Vec<f64> = r
+        .trim_matches(|c| c == '{' || c == '}')
+        .split(", ")
+        .map(|s| s.replace("*^", "e").parse().unwrap())
+        .collect();
+      assert!(
+        (v[0] - re).abs() < 1e-13 && (v[1] - im).abs() < 1e-13,
+        "{input}: {r}"
+      );
+    };
+    close(
+      "AlternatingHarmonicNumber[2.5]",
+      0.6931471805599453,
+      -0.16253700653843683,
+    );
+    close(
+      "AlternatingHarmonicNumber[-2.5]",
+      0.6931471805599452,
+      0.23746299346156308,
+    );
+    close(
+      "AlternatingHarmonicNumber[-1.5]",
+      0.6931471805599454,
+      -0.42920367320510344,
+    );
+    close(
+      "AlternatingHarmonicNumber[10.3]",
+      0.6659926162694022,
+      -0.03737505134777596,
+    );
+    check(
+      "{AlternatingHarmonicNumber[2.], AlternatingHarmonicNumber[-1.], \
+       AlternatingHarmonicNumber[-2.], AlternatingHarmonicNumber[-1/2]}",
+      "{0.5, 0., -1., AlternatingHarmonicNumber[-1/2]}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn multiple_harmonic_number_with_a_single_weight() {
+    check(
+      "{MultipleHarmonicNumber[-3/2], MultipleHarmonicNumber[x], \
+       MultipleHarmonicNumber[-3], MultipleHarmonicNumber[x, {2}], \
+       MultipleHarmonicNumber[x, {2, 1}], MultipleHarmonicNumber[5]}",
+      "{HarmonicNumber[-3/2], HarmonicNumber[x], ComplexInfinity, \
+       HarmonicNumber[x, 2], MultipleHarmonicNumber[x, {2, 1}], 137/60}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn normalized_squared_euclidean_distance_is_centered() {
+    check(
+      "{NormalizedSquaredEuclideanDistance[{1, 2, 3}, {2, 3, 5}], \
+       NormalizedSquaredEuclideanDistance[{1, 1}, {2, 2}], \
+       NormalizedSquaredEuclideanDistance[{1, 1}, {2, 3}], \
+       NormalizedSquaredEuclideanDistance[{1}, {2}], \
+       NormalizedSquaredEuclideanDistance[1.5, 2], \
+       NormalizedSquaredEuclideanDistance[x, 1], \
+       NormalizedSquaredEuclideanDistance[{1., 2.}, {3., 1.}]}",
+      "{1/20, 0, 1/2, 0, 0, NormalizedSquaredEuclideanDistance[x, 1], 0.9}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn binary_dissimilarities_of_bits() {
+    check(
+      "Table[f[a, b], {f, {DiceDissimilarity, JaccardDissimilarity, \
+       MatchingDissimilarity, RussellRaoDissimilarity, YuleDissimilarity}}, \
+       {a, {0, 1}}, {b, {0, 1}}]",
+      "{{{0, 1}, {1, 0}}, {{0, 1}, {1, 0}}, {{0, 1}, {1, 0}}, \
+       {{0, 0}, {0, 0}}, {{0, 0}, {0, 0}}}",
+      &[],
+    );
+    check(
+      "{JaccardDissimilarity[{0}, {0}], RussellRaoDissimilarity[{0}, {0}], \
+       YuleDissimilarity[{1}, {0}], JaccardDissimilarity[{}, {}], \
+       JaccardDissimilarity[{2}, {0}], JaccardDissimilarity[2, 0], \
+       JaccardDissimilarity[True, 0]}",
+      "{0, 1, 0, JaccardDissimilarity[{}, {}], \
+       JaccardDissimilarity[{2}, {0}], JaccardDissimilarity[2, 0], 1}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn prime_power_q_over_gaussian_and_huge_integers() {
+    check(
+      "PrimePowerQ /@ {1 + 2 I, 2 I, (1 + I)^3, 3 I, 5 I, 9 I, 2 + 2 I, I, \
+       3 + 4 I, 5 + 5 I, 1/2 + I, 11 + 60 I}",
+      "{True, True, True, True, False, True, True, False, True, False, \
+       False, True}",
+      &[],
+    );
+    check(
+      "{PrimePowerQ[3^100], PrimePowerQ[2^200 3], \
+       PrimePowerQ[(10^20 + 39)^2]}",
+      "{True, False, True}",
+      &[],
+    );
+    check(
+      "PrimePowerQ[2.]",
+      "PrimePowerQ[2.]",
+      &[
+        "PrimePowerQ::exact: Argument 2. in PrimePowerQ is not an exact \
+         number.",
+      ],
+    );
+  }
+
+  #[test]
+  fn plus_orders_scaled_sums_and_constant_coefficients() {
+    check(
+      "{(1 + a)/3 + (1 - 2 a)/9, (1 + a^2)/3 + (1 - 2 a^2)/9, \
+       (1 + Pi) z - Pi z^2, (1 + E) z - E z^2, (1 + Pi) z + Pi z^2}",
+      "{(1 - 2*a)/9 + (1 + a)/3, (1 - 2*a^2)/9 + (1 + a^2)/3, \
+       (1 + Pi)*z - Pi*z^2, (1 + E)*z - E*z^2, (1 + Pi)*z + Pi*z^2}",
+      &[],
+    );
+  }
+}
+
+mod differential_sweep_linear_algebra_and_sequences {
+  use super::*;
+
+  #[test]
+  fn eigenvectors_of_rational_matrices_end_in_one() {
+    check(
+      "{Eigenvectors[{{6, 0}, {4, 3}}], Eigenvectors[{{1/2, 0}, {1/3, 1/4}}], \
+       Eigenvectors[{{1/2, 1/7}, {0, 1/4}}], \
+       Eigensystem[{{1/2, 0}, {1/3, 1/4}}]}",
+      "{{{3, 4}, {0, 1}}, {{3/4, 1}, {0, 1}}, {{1, 0}, {-4/7, 1}}, \
+       {{1/2, 1/4}, {{3/4, 1}, {0, 1}}}}",
+      &[],
+    );
+    check(
+      "{Eigenvectors[{{1/2, 1/3}, {1/4, 1/5}}], \
+       Eigenvectors[{{1/2, 1}, {-1, 1/3}}], Eigenvectors[{{3, 6}, {-6, 2}}]}",
+      "{{{(9 + Sqrt[381])/15, 1}, {(9 - Sqrt[381])/15, 1}}, \
+       {{(-1 - I*Sqrt[143])/12, 1}, {(-1 + I*Sqrt[143])/12, 1}}, \
+       {{(-1 - I*Sqrt[143])/12, 1}, {(-1 + I*Sqrt[143])/12, 1}}}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn exact_complex_eigenvalues_by_decreasing_magnitude() {
+    check(
+      "{Eigenvalues[{{1, I}, {2, 3}}], Eigenvalues[{{1, 2 I}, {3, 1}}], \
+       Eigenvalues[{{1, I}, {1, 1}}], Eigenvalues[{{2, 1 + I}, {1, -I}}], \
+       Eigenvalues[{{1, 2}, {-3, 1}}], Eigenvalues[{{I, 1}, {1, 0}}]}",
+      "{{2 + Sqrt[1 + 2*I], 2 - Sqrt[1 + 2*I]}, \
+       {1 + (-1)^(1/4)*Sqrt[6], 1 - (-1)^(1/4)*Sqrt[6]}, \
+       {1 + (-1)^(1/4), 1 - (-1)^(1/4)}, \
+       {((2 - I) + Sqrt[7 + 8*I])/2, ((2 - I) - Sqrt[7 + 8*I])/2}, \
+       {1 + I*Sqrt[6], 1 - I*Sqrt[6]}, {(I - Sqrt[3])/2, (I + Sqrt[3])/2}}",
+      &[],
+    );
+    check(
+      "Eigenvectors[{{1, I}, {2, 3}}]",
+      "{{(-1 + Sqrt[1 + 2*I])/2, 1}, {(-1 - Sqrt[1 + 2*I])/2, 1}}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn principal_components_of_non_matrices() {
+    check("PrincipalComponents[{{}}]", "{}", &[]);
+    check(
+      "PrincipalComponents[{{1}, {2, 3}}]",
+      "PrincipalComponents[{{1}, {2, 3}}]",
+      &[
+        "PrincipalComponents::matrix: Argument {{1}, {2, 3}} at position 1 \
+         is not a nonempty rectangular matrix.",
+      ],
+    );
+  }
+
+  #[test]
+  fn lucas_and_fibonacci_polynomials_at_numeric_constants() {
+    check(
+      "{LucasL[5, Pi], LucasL[2, Pi], Fibonacci[5, Sqrt[2]], Fibonacci[1, Pi]}",
+      "{LucasL[5, Pi], 2 + Pi^2, Fibonacci[5, Sqrt[2]], 1}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn alternating_factorial_past_machine_integers() {
+    check(
+      "{AlternatingFactorial[33], Mod[AlternatingFactorial[200], 10^20], \
+       IntegerLength[AlternatingFactorial[3000]]}",
+      "{8428152915046701352821133945884422981, 46539362161635577019, 9131}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn huge_sequence_arguments_run_out_of_memory() {
+    for input in [
+      "AlternatingFactorial[10^30]",
+      "Subfactorial[10^30]",
+      "PartitionsP[10^30]",
+      "PartitionsQ[10^30]",
+    ] {
+      check(input, "\0", &[NOMEM, SYSEXC]);
+    }
+  }
+}
+
+mod differential_sweep_predicates_and_forms {
+  use super::*;
+
+  #[test]
+  fn string_predicates_of_non_strings() {
+    for f in ["LetterQ", "UpperCaseQ", "LowerCaseQ", "DigitQ"] {
+      check(
+        &format!("{f}[5]"),
+        &format!("{f}[5]"),
+        &[&format!(
+          "{f}::string: String expected at position 1 in {f}[5]."
+        )],
+      );
+    }
+  }
+
+  #[test]
+  fn character_name_of_codes_and_non_characters() {
+    check("CharacterName[65]", "LatinCapitalLetterA", &[]);
+    check(
+      "CharacterName[{97, 48}]",
+      "{LatinSmallLetterA, DigitZero}",
+      &[],
+    );
+    check("CharacterName[10^30]", "Missing[NotAvailable]", &[]);
+  }
+
+  #[test]
+  fn leap_year_of_date_strings() {
+    check("LeapYearQ[\"March 2024\"]", "True", &[]);
+    check("LeapYearQ[\"2023 March 5\"]", "False", &[]);
+    check(
+      "LeapYearQ[\"abc\"]",
+      "LeapYearQ[abc]",
+      &[
+        "LeapYearQ::date: Expression abc cannot be interpreted as a date \
+         specification.",
+      ],
+    );
+    check("DateList[\"March 2023\"]", "{2023, 3, 1, 0, 0, 0.}", &[]);
+    check("DateList[\"2023 March 5\"]", "{2023, 3, 5, 0, 0, 0.}", &[]);
+  }
+
+  #[test]
+  fn numerator_and_denominator_take_one_argument() {
+    check(
+      "Numerator[a, x]",
+      "Numerator[a, x]",
+      &[
+        "Numerator::nonopt: Options expected (instead of x) beyond position \
+         1 in Numerator[a, x]. An option must be a rule or a list of rules.",
+      ],
+    );
+  }
+
+  #[test]
+  fn perfect_number_threads_over_lists() {
+    check("PerfectNumber[{1, 2}]", "{6, 28}", &[]);
+  }
+
+  #[test]
+  fn factor_terms_list_of_numbers_and_lists() {
+    check("FactorTermsList[0.]", "{0., 1}", &[]);
+    check("FactorTermsList[5/2]", "{5/2, 1}", &[]);
+    check(
+      "FactorTermsList[{1, 2}]",
+      "FactorTermsList[{1, 2}]",
+      &["General::poly: {1, 2} is not a polynomial."],
+    );
+  }
+
+  #[test]
+  fn coprime_q_of_non_integers_and_big_integers() {
+    check(
+      "{CoprimeQ[-1, 1/2], CoprimeQ[Sqrt[2], 3], CoprimeQ[x, 2], \
+       CoprimeQ[2.5, 3], CoprimeQ[2, 3, 1/2], CoprimeQ[1 + I, 3]}",
+      "{False, False, False, False, False, True}",
+      &[],
+    );
+    check(
+      "{CoprimeQ[10^30, 10^30 + 1], CoprimeQ[10^30, 2]}",
+      "{True, False}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn convergents_edge_cases() {
+    check("Convergents[{}]", "{Infinity}", &[]);
+    check("Convergents[{1, 2, 3}, 2]", "{1, 3/2}", &[]);
+    check("Convergents[{1, 2}, 5]", "{1, 3/2}", &[]);
+    check("Convergents[{1, 2}, 0]", "Convergents[{1, 2}, 0]", &[]);
+    check(
+      "Convergents[{0}, 1 + 2*I]",
+      "Convergents[{0}, 1 + 2*I]",
+      &[],
+    );
+  }
+
+  #[test]
+  fn from_dms_of_numeric_constants() {
+    check("{FromDMS[Pi], FromDMS[1 + 2*I]}", "{Pi, 1 + 2*I}", &[]);
+  }
+
+  #[test]
+  fn coordinate_conversions_of_no_points() {
+    check(
+      "{FromPolarCoordinates[{}], ToPolarCoordinates[{}], \
+       FromSphericalCoordinates[{}], ToSphericalCoordinates[{}], \
+       FromPolarCoordinates[{{}}]}",
+      "{{}, {}, {}, {}, {{}}}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn dt_and_monomial_list_thread_over_lists() {
+    check("Dt[{x, {y}}]", "{Dt[x], {Dt[y]}}", &[]);
+    check("Dt[{x, y}, x]", "{1, Dt[y, x]}", &[]);
+    check("Dt[{{}}]", "{{}}", &[]);
+    check("MonomialList[{x + y, x}]", "{{x, y}, {x}}", &[]);
+    check(
+      "MonomialList[{{1, 0}, {0, 1}}]",
+      "{{{1}, {0}}, {{0}, {1}}}",
+      &[],
+    );
+    check("MonomialList[{{}}]", "{{}}", &[]);
+  }
+
+  #[test]
+  fn square_free_q_of_strings() {
+    check(
+      "{SquareFreeQ[\"\"], SquareFreeQ[\"ab\"]}",
+      "{True, True}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn letter_number_of_non_strings() {
+    check(
+      "LetterNumber[{\"a\", 0}]",
+      "{1, LetterNumber[0, English]}",
+      &["LetterNumber::nas: The argument 0 is not a string."],
+    );
+  }
+
+  #[test]
+  fn held_operator_calls_print_as_operators() {
+    check(
+      "Hold[ReplaceAll[a, b], ReplaceRepeated[a, b], SameQ[a, b], \
+       UnsameQ[a, b], Equal[a + b, c], Less[a, b, c], Unequal[a, b]]",
+      "Hold[a /. b, a //. b, a === b, a =!= b, a + b == c, a < b < c, \
+       a != b]",
+      &[],
+    );
+    check(
+      "ToString[Hold[ReplaceAll[Pi, 10^30]], InputForm]",
+      "Hold[Pi /. 10^30]",
+      &[],
+    );
+  }
+
+  #[test]
+  fn definition_queries_of_non_symbols() {
+    for f in [
+      "DownValues",
+      "UpValues",
+      "OwnValues",
+      "SubValues",
+      "Messages",
+    ] {
+      check(
+        &format!("{f}[1]"),
+        &format!("{f}[1]"),
+        &[&format!(
+          "{f}::sym: Argument 1 at position 1 is expected to be a symbol or \
+           the name of an existing symbol."
+        )],
+      );
+    }
+  }
+
+  #[test]
+  fn diagonalizable_matrix_q_of_non_matrices() {
+    check(
+      "{DiagonalizableMatrixQ[x], DiagonalizableMatrixQ[{1, 2}], \
+       DiagonalizableMatrixQ[\"\"]}",
+      "{False, False, False}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn correlation_distance_argument_checks() {
+    check(
+      "{CorrelationDistance[1, 2], CorrelationDistance[1.5, 2], \
+       CorrelationDistance[x, y], CorrelationDistance[{}, {}]}",
+      "{0, 0., CorrelationDistance[x, y], CorrelationDistance[{}, {}]}",
+      &[],
+    );
+    check(
+      "CorrelationDistance[{1, 2}, {1, 2, 3}]",
+      "CorrelationDistance[{1, 2}, {1, 2, 3}]",
+      &[
+        "CorrelationDistance::bldim: The arguments {1, 2} and {1, 2, 3} do \
+         not have compatible dimensions.",
+      ],
+    );
+    check(
+      "CorrelationDistance[{1, 2}, {{1}, {2}}]",
+      "CorrelationDistance[{1, 2}, {{1}, {2}}]",
+      &[
+        "CorrelationDistance::nv: The argument {{1}, {2}} at position 2 of \
+         CorrelationDistance[{1, 2}, {{1}, {2}}] should be a number or \
+         vector.",
+      ],
+    );
+  }
+
+  #[test]
+  fn projection_of_numbers_and_mixed_arguments() {
+    let prnip = "Projection::prnip: The inner product seems to be incorrect \
+                 for the given two expressions/vectors. It cannot provide a \
+                 reasonable result.";
+    check("Projection[2, 3]", "Projection[2, 3]", &[prnip]);
+    check("Projection[x, 3]", "Projection[x, 3]", &[prnip]);
+    check(
+      "Projection[{1, 2}, x]",
+      "Projection[{1, 2}, x]",
+      &[
+        "Projection::prnv: The first or second argument or both are not \
+         vectors, or they are not vectors of equal length.",
+      ],
+    );
+  }
+
+  #[test]
+  fn to_expression_interpretation_formats() {
+    check("ToExpression[\"1+1\", TraditionalForm]", "2", &[]);
+    check(
+      "ToExpression[\"1+1\", OutputForm]",
+      "ToExpression[1+1, OutputForm]",
+      &[
+        "ToExpression::interpfmt: OutputForm is not a valid interpretation \
+         format. Valid interpretation formats include InputForm and any \
+         member of $BoxForms.",
+      ],
+    );
+  }
+}
+
+mod differential_sweep_units_and_logic {
+  use super::*;
+
+  #[test]
+  fn quantity_of_a_non_unit_stays_unevaluated() {
+    for (input, shown) in [
+      ("Quantity[x]", "x"),
+      ("Quantity[Pi]", "Pi"),
+      ("Quantity[5]", "5"),
+    ] {
+      check(
+        input,
+        input,
+        &[&format!(
+          "Quantity::unkunit: Unable to interpret unit specification {shown}."
+        )],
+      );
+    }
+    check(
+      "{Quantity[\"Meters\"^2], Quantity[IndependentUnit[\"foo\"]]}",
+      "{Quantity[1, Meters^2], Quantity[1, IndependentUnit[foo]]}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn negative_unit_exponents_are_bracketed() {
+    check(
+      "ToString[Quantity[1/\"Seconds\"], InputForm]",
+      "Quantity[1, \"Seconds\"^(-1)]",
+      &[],
+    );
+    check(
+      "ToString[Quantity[1, \"Seconds\"^-1.5], InputForm]",
+      "Quantity[1, \"Seconds\"^(-1.5)]",
+      &[],
+    );
+    check(
+      "ToString[Quantity[1, \"Meters\" \"Seconds\"^-2], InputForm]",
+      "Quantity[1, \"Meters\"/\"Seconds\"^2]",
+      &[],
+    );
+  }
+
+  #[test]
+  fn reciprocal_unit_words() {
+    check(
+      "ToString /@ {Quantity[1, 1/\"Seconds\"], Quantity[2, 1/\"Hours\"], \
+       Quantity[1, 1/\"Meters\"^2], Quantity[2, 1/\"Meters\"^3], \
+       Quantity[2, 1/(\"Meters\" \"Seconds\")]}",
+      "{1 reciprocal second, 2 reciprocal hours, 1 per meter squared, \
+       2 per meters cubed, 2 per meter seconds}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn conjunction_of_non_boolean_expressions() {
+    check(
+      "Conjunction[f[a, b], {a, b}]",
+      "f[True, True] && f[False, True] && f[True, False] && f[False, False]",
+      &[],
+    );
+    check(
+      "Conjunction[f[a] && g[b], {a}]",
+      "f[True] && g[b] && f[False] && g[b]",
+      &[],
+    );
+    check("Disjunction[f[a], {a}]", "f[True] || f[False]", &[]);
+    check(
+      "Conjunction[f[a] || c, {a}]",
+      "(f[True] || c) && (f[False] || c)",
+      &[],
+    );
+  }
+
+  #[test]
+  fn conjunction_without_variables_returns_the_expression() {
+    check(
+      "{Conjunction[a && b, {}], Conjunction[{0}, {-1, 0, 1}], \
+       Conjunction[{-1, 0, 1}, Sqrt[2]], Conjunction[f[1], {1}], \
+       Conjunction[f[a] && f[a], {b}]}",
+      "{a && b, {0}, {-1, 0, 1}, f[1], f[a] && f[a]}",
+      &[],
+    );
+    check("Conjunction[a || b, {a}]", "b", &[]);
+  }
+
+  #[test]
+  fn delete_object_of_non_objects() {
+    check(
+      "DeleteObject[2.5]",
+      "$Failed",
+      &["DeleteObject::nim: Cannot delete object 2.5."],
+    );
+    check(
+      "DeleteObject[{1, x}]",
+      "$Failed",
+      &[
+        "DeleteObject::nim: Cannot delete object 1.",
+        "DeleteObject::nim: Cannot delete object x.",
+      ],
+    );
+    check("DeleteObject[{}]", "\0", &[]);
+  }
+
+  #[test]
+  fn location_test_results_are_machine_reals() {
+    check(
+      "{LocationTest[{1, -1}], LocationTest[{1, 3}, 0, \"TestStatistic\"], \
+       LocationTest[{1, 2, 3}, 2, {}]}",
+      "{1., 2., 1.}",
+      &[],
+    );
+    check(
+      "LocationTest[{1, 2, 3}, 2, {\"TestStatistic\", \"PValue\"}]",
+      "{0., 1.}",
+      &[],
+    );
+    check(
+      "InputForm[LocationTest[{1, 2, 3}, 2, \"PValueTable\"]]",
+      "Style[Grid[{{\"\", \"P\u{2010}Value\"}, {\"T\", 1.}}, Alignment -> \
+       {Left, Automatic}, Dividers -> {{2 -> GrayLevel[0.7]}, {2 -> \
+       GrayLevel[0.7]}}, Spacings -> Automatic], \"DialogStyle\"]",
+      &[],
+    );
+  }
+}
+
+mod differential_sweep_call_forms_and_scalars {
+  use super::*;
+
+  #[test]
+  fn list_functions_on_operator_subjects() {
+    check(
+      "{Split[2^x], RotateLeft[2^x], Ordering[2^x], Select[2^x, True &], \
+       SortBy[2^x, Minus], Reverse[2^x], Sort[x^2], Sort[-x], Reverse[a/b]}",
+      "{2^x, x^2, {1, 2}, 2^x, 2^x, x^2, 2^x, -x, a/b}",
+      &[],
+    );
+    check(
+      "{RotateLeft[Sqrt[2]], SortBy[Sqrt[2], -3/2], Ordering[Sqrt[2]], \
+       Split[Sqrt[2]], Select[a + b + c, # =!= b &]}",
+      "{1/4, 1/4, {2, 1}, Sqrt[2], a + c}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn rebuilt_results_are_evaluated() {
+    check("Split[1 + Sqrt[2]]", "1 + Sqrt[2]", &[]);
+    check("Split[f[1, 1, 2]]", "f[f[1, 1], f[2]]", &[]);
+  }
+
+  #[test]
+  fn count_distinct_by_any_head() {
+    check(
+      "{CountDistinctBy[Sqrt[2], {{}}], CountDistinctBy[f[1, 2, 3], OddQ]}",
+      "{2, 2}",
+      &[],
+    );
+    check(
+      "CountDistinct[x]",
+      "CountDistinct[x]",
+      &[
+        "CountDistinct::normal: Nonatomic expression expected at position 1 \
+         in CountDistinct[x].",
+      ],
+    );
+  }
+
+  #[test]
+  fn keys_and_values_of_non_rules() {
+    check(
+      "Keys[{{a -> 1}, 3}]",
+      "Keys[{{a -> 1}, 3}]",
+      &[
+        "Keys::invrl: The argument 3 is not a valid Association or a list \
+         of rules.",
+      ],
+    );
+    check(
+      "Values[{{a -> 1}, 3}]",
+      "Values[{{a -> 1}, 3}]",
+      &["Values::invrl: The argument {{a -> 1}, 3} is not a valid \
+         Association or a list of rules."],
+    );
+    check("Keys[{{}, a -> 1}]", "{{}, a}", &[]);
+  }
+
+  #[test]
+  fn position_extremes_of_edge_lists() {
+    check(
+      "{PositionLargest[{}], PositionSmallest[{}]}",
+      "{{}, {}}",
+      &[],
+    );
+    check(
+      "PositionLargest[{a, b}]",
+      "PositionLargest[{a, b}]",
+      &["PositionLargest::rvec2: Input {a, b} is not a real-valued vector."],
+    );
+    check(
+      "PositionLargest[x]",
+      "PositionLargest[x]",
+      &[
+        "PositionLargest::normal: Nonatomic expression expected at position \
+         1 in PositionLargest[x].",
+      ],
+    );
+  }
+
+  #[test]
+  fn scalar_queries_of_numbers() {
+    check(
+      "{TensorRank[Pi], TensorRank[1 + 2*I], QuantityMagnitude[1 + 2*I], \
+       QuantityUnit[Pi], UpValues[Pi], TensorRank[x]}",
+      "{0, 0, 1 + 2*I, DimensionlessUnit, {}, TensorRank[x]}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn complex_of_non_numbers_stays() {
+    check(
+      "{Complex[Pi, 0], Complex[x, 1], Complex[1, 1/2], Complex[1.5, 2]}",
+      "{Complex[Pi, 0], Complex[x, 1], 1 + I/2, 1.5 + 2.*I}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn resolve_without_quantifiers() {
+    check(
+      "{Resolve[x], Resolve[x > 0 && x < -1], Resolve[x^2 < 0, Reals]}",
+      "{x, x > 0 && x < -1, x^2 < 0}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn normal_without_heads_to_convert() {
+    check(
+      "{Normal[{-1, 0, 1}, -3/2], Normal[{-1, 0, 1}, {}]}",
+      "{{-1, 0, 1}, {-1, 0, 1}}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn prime_omega_and_nu_of_non_integers() {
+    check(
+      "{PrimeOmega[-3/2], PrimeNu[-3/2]}",
+      "{PrimeOmega[-3/2], PrimeNu[-3/2]}",
+      &[],
+    );
+    check(
+      "PrimeNu[2.5]",
+      "PrimeNu[2.5]",
+      &["PrimeNu::exact: Argument 2.5 in PrimeNu[2.5] is not an exact number."],
+    );
+  }
+
+  #[test]
+  fn mixed_fraction_parts_of_symbols() {
+    check(
+      "{MixedFractionParts[x], MixedFractionParts[{7/2, 5/2}]}",
+      "{MixedFractionParts[x], {{3, 1/2}, {2, 1/2}}}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn solve_for_a_number() {
+    check(
+      "Solve[x == 1, {x, 2}]",
+      "Solve[x == 1, {x, 2}]",
+      &["Solve::ivar: 2 is not a valid variable."],
+    );
+  }
+}
+
+mod differential_sweep_matrix_constructors {
+  use super::*;
+
+  #[test]
+  fn negative_shape_radii_shrink_by_one() {
+    check(
+      "{DiskMatrix[-7] == DiskMatrix[6], DiskMatrix[-2.5] == DiskMatrix[1.5], \
+       DiskMatrix[-1], BoxMatrix[-1], BoxMatrix[{1, -2}] == BoxMatrix[1], \
+       CrossMatrix[-3/2] == CrossMatrix[1], DiamondMatrix[-1]}",
+      "{True, True, {{1}}, {{1}}, True, True, {{1}}}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn diamond_matrix_with_real_radii() {
+    check(
+      "DiamondMatrix[1/2]",
+      "{{0, 1, 0}, {1, 1, 1}, {0, 1, 0}}",
+      &[],
+    );
+    check(
+      "{DiamondMatrix[1.5] == DiamondMatrix[2], \
+       DiamondMatrix[2.4] == DiamondMatrix[2]}",
+      "{True, True}",
+      &[],
+    );
+    // The radius as given shapes the diamond; only the size is rounded.
+    check(
+      "DiamondMatrix[{2, 2.5}]",
+      "{{0, 0, 0, 1, 0, 0, 0}, {0, 0, 1, 1, 1, 0, 0}, {1, 1, 1, 1, 1, 1, 1}, \
+       {0, 0, 1, 1, 1, 0, 0}, {0, 0, 0, 1, 0, 0, 0}}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn shape_matrices_of_non_reals() {
+    for (input, shown) in [
+      ("BoxMatrix[x]", "x"),
+      ("CrossMatrix[{1, x}]", "{1, x}"),
+      ("DiskMatrix[1 + I]", "1 + I"),
+      ("DiamondMatrix[{}]", "{}"),
+    ] {
+      let head = input.split('[').next().unwrap();
+      check(
+        input,
+        input.replace("1 + I", "1 + I").as_str(),
+        &[&format!(
+          "{head}::notre: The first argument {shown} must be a non-complex \
+           number or a list of non-complex numbers."
+        )],
+      );
+    }
+  }
+
+  #[test]
+  fn matrix_sizes_must_be_positive() {
+    for spec in ["0", "-1", "2.5", "{}", "{2, 0}"] {
+      check(
+        &format!("IdentityMatrix[{spec}]"),
+        &format!("IdentityMatrix[{spec}]"),
+        &[&format!(
+          "IdentityMatrix::dims: Dimension specification {spec} should be a \
+           positive machine integer or a pair of positive machine integers."
+        )],
+      );
+    }
+    check(
+      "ToeplitzMatrix[0]",
+      "ToeplitzMatrix[0]",
+      &[
+        "ToeplitzMatrix::intpm: Positive machine-sized integer expected at \
+         position 1 in ToeplitzMatrix[0].",
+      ],
+    );
+    check(
+      "ToeplitzMatrix[{}]",
+      "ToeplitzMatrix[{}]",
+      &[
+        "ToeplitzMatrix::vector: Argument {} at position 1 is not a nonempty \
+         vector.",
+      ],
+    );
+    check(
+      "UnitVector[0, 1]",
+      "UnitVector[0, 1]",
+      &[
+        "UnitVector::intpm: Positive machine-sized integer expected at \
+         position 1 in UnitVector[0, 1].",
+      ],
+    );
+  }
+}
+
+mod differential_sweep_argument_validation {
+  use super::*;
+
+  #[test]
+  fn surplus_positional_arguments_are_malformed_options() {
+    check(
+      "EditDistance[{1, 2}, {1, 3}, 5]",
+      "EditDistance[{1, 2}, {1, 3}, 5]",
+      &[
+        "EditDistance::nonopt: Options expected (instead of 5) beyond \
+         position 2 in EditDistance[{1, 2}, {1, 3}, 5]. An option must be a \
+         rule or a list of rules.",
+      ],
+    );
+    check(
+      "EditDistance[\"abc\", \"abd\", IgnoreCase -> True]",
+      "1",
+      &[],
+    );
+  }
+
+  #[test]
+  fn count_and_list_arguments() {
+    check(
+      "SubsetCases[{1, 2}, {_}, -1]",
+      "SubsetCases[{1, 2}, {_}, -1]",
+      &[
+        "SubsetCases::innf: Non-negative integer or Infinity expected at \
+         position 3 in SubsetCases[{1, 2}, {_}, -1].",
+      ],
+    );
+    check(
+      "SubsetCount[f[1], {1}]",
+      "SubsetCount[f[1], {1}]",
+      &["SubsetCount::list: List expected at position 1 in \
+         SubsetCount[f[1], {1}]."],
+    );
+    check(
+      "Operate[f, g[x], 2.5]",
+      "Operate[f, g[x], 2.5]",
+      &[
+        "Operate::intnm: Non-negative machine-sized integer expected at \
+         position 3 in Operate[f, g[x], 2.5].",
+      ],
+    );
+    check(
+      "SelectFirst[x, EvenQ]",
+      "SelectFirst[x, EvenQ]",
+      &[
+        "SelectFirst::normal: Nonatomic expression expected at position 1 \
+         in SelectFirst[x, EvenQ].",
+      ],
+    );
+    check("SelectFirst[f[1, 2], EvenQ]", "2", &[]);
+    check(
+      "ArrayPad[x, 1]",
+      "x",
+      &["ArrayPad::arr: First argument x to ArrayPad should be an array."],
+    );
+  }
+
+  #[test]
+  fn quotient_remainder_of_symbols_stays() {
+    check("QuotientRemainder[x, 2]", "QuotientRemainder[x, 2]", &[]);
+    check(
+      "QuotientRemainder[2.5, x]",
+      "QuotientRemainder[2.5, x]",
+      &[],
+    );
+    check("QuotientRemainder[7, 2]", "{3, 1}", &[]);
+  }
+
+  #[test]
+  fn digit_count_base_is_checked_before_threading() {
+    check(
+      "DigitCount[{0}, -2.5]",
+      "DigitCount[{0}, -2.5]",
+      &["DigitCount::base: The base -2.5 at position 2 of \
+         DigitCount[{0}, -2.5] should be an integer greater than 1."],
+    );
+    check("DigitCount[12, x]", "DigitCount[12, x]", &[]);
+  }
+
+  #[test]
+  fn norm_distances_of_mixed_shapes() {
+    check("EuclideanDistance[2.5, {1, 2}]", "1.5811388300841898", &[]);
+    check("SquaredEuclideanDistance[2, {1, 2}]", "1", &[]);
+    check("ManhattanDistance[2.5, {1, 2}]", "2.", &[]);
+    check("ChessboardDistance[2.5, {1, 2}]", "1.5", &[]);
+    check("ChessboardDistance[{1, 2}, {{1}, {2}}]", "0", &[]);
+    check("EuclideanDistance[x, {1}]", "Abs[-1 + x]", &[]);
+    check(
+      "ChessboardDistance[{}, {}]",
+      "ChessboardDistance[{}, {}]",
+      &[
+        "Norm::nvm: The first Norm argument should be a scalar, vector or \
+         matrix.",
+      ],
+    );
+    check(
+      "{Norm[{{}}], EuclideanDistance[2.5, {{}}]}",
+      "{Norm[{{}}], EuclideanDistance[2.5, {{}}]}",
+      &[],
+    );
+    check(
+      "ChessboardDistance[{1, 2}, {1, 2, 3}]",
+      "ChessboardDistance[{1, 2}, {1, 2, 3}]",
+      &[
+        "ChessboardDistance::bldim: The arguments {1, 2} and {1, 2, 3} do \
+         not have compatible dimensions.",
+      ],
+    );
+    check(
+      "CosineDistance[{1, 2}, {{1}, {2}}]",
+      "CosineDistance[{1, 2}, {{1}, {2}}]",
+      &[
+        "CosineDistance::nv: The argument {{1}, {2}} at position 2 of \
+         CosineDistance[{1, 2}, {{1}, {2}}] should be a number or vector.",
+      ],
+    );
+    check(
+      "CosineDistance[{1, 2}, {1, 2, 3}]",
+      "CosineDistance[{1, 2}, {1, 2, 3}]",
+      &[
+        "CosineDistance::bldim: The arguments {1, 2} and {1, 2, 3} do not \
+         have compatible dimensions.",
+      ],
+    );
+  }
+
+  #[test]
+  fn peak_detect_data_and_scale() {
+    check(
+      "PeakDetect[{1, Pi, 1}]",
+      "PeakDetect[{1, Pi, 1}]",
+      &[
+        "PeakDetect::arg: The argument {1, Pi, 1} at position 1 is not a \
+         consistent list of real values.",
+      ],
+    );
+    check(
+      "PeakDetect[{1, 2, 1}, -1]",
+      "PeakDetect[{1, 2, 1}, -1]",
+      &["PeakDetect::scale: The scale -1 at position 2 should be a \
+         non-negative real number."],
+    );
+    check("PeakDetect[{1, 2, 1}, 1/2]", "{0, 1, 0}", &[]);
+  }
+
+  #[test]
+  fn d_rejects_constants_as_variables() {
+    for var in ["Pi", "E", "I", "Degree", "Infinity"] {
+      check(
+        &format!("D[x^2, {var}]"),
+        &format!("D[x^2, {var}]"),
+        &[&format!("D::ivar: {var} is not a valid variable.")],
+      );
+    }
+    check(
+      "D[x, {{Pi, y}}]",
+      "D[x, {{Pi, y}}]",
+      &["D::ivar: Pi is not a valid variable."],
+    );
+    // One message for the whole call, before threading over a list.
+    check(
+      "D[{x, x^2}, 2]",
+      "D[{x, x^2}, 2]",
+      &["D::ivar: 2 is not a valid variable."],
+    );
+  }
+
+  #[test]
+  fn matrix_predicate_offsets_are_integers() {
+    check(
+      "UpperTriangularMatrixQ[x, y]",
+      "UpperTriangularMatrixQ[x, y]",
+      &["UpperTriangularMatrixQ::nmint: y is not a machine-sized integer."],
+    );
+    check(
+      "DiagonalMatrixQ[{{1}}, 1.5]",
+      "DiagonalMatrixQ[{{1}}, 1.5]",
+      &["DiagonalMatrixQ::nmint: 1.5 is not a machine-sized integer."],
+    );
+    check("LowerTriangularMatrixQ[{{1}}, 10^20]", "True", &[]);
+  }
+
+  #[test]
+  fn string_take_drop_need_a_flat_string_list() {
+    check(
+      "StringDrop[{\"ab\", {\"cd\"}}, 1]",
+      "StringDrop[{ab, {cd}}, 1]",
+      &[
+        "StringDrop::strse: A string or list of strings is expected at \
+         position 1 in StringDrop[{ab, {cd}}, 1].",
+      ],
+    );
+    check(
+      "StringTake[{0, \"ab\"}, 1]",
+      "StringTake[{0, ab}, 1]",
+      &[
+        "StringTake::strse: A string or list of strings is expected at \
+         position 1 in StringTake[{0, ab}, 1].",
+      ],
+    );
+  }
+
+  #[test]
+  fn groebner_basis_variables_and_elimination() {
+    check(
+      "GroebnerBasis[{x^2}, {x, 1}]",
+      "GroebnerBasis[{x^2}, {x, 1}]",
+      &["General::ivar: 1 is not a valid variable."],
+    );
+    check(
+      "GroebnerBasis[{x - t^2, y - t^3}, {x, y}, {t}]",
+      "{x^3 - y^2}",
+      &[],
+    );
+    check("GroebnerBasis[{x^2 - y, y - z}, {}, {y}]", "{x^2 - z}", &[]);
+    check(
+      "GroebnerBasis[{a x - t, b y - t^2, x y - 1}, {x, y}, {t}]",
+      "{-a^2 + b*y^3, a^2*x - b*y^2, -1 + x*y}",
+      &[],
+    );
+    check("GroebnerBasis[{x - 1, y - 2}, {x}, {x, y}]", "{}", &[]);
+  }
+}
+
+mod differential_sweep_waves_and_patterns {
+  use super::*;
+
+  #[test]
+  fn square_free_q_variables() {
+    check(
+      "SquareFreeQ[12, 2]",
+      "SquareFreeQ[12, 2]",
+      &[
+        "SquareFreeQ::nonopt: Options expected (instead of 2) beyond \
+         position 1 in SquareFreeQ[12, 2]. An option must be a rule or a \
+         list of rules.",
+      ],
+    );
+    check("SquareFreeQ[x^2, {x}]", "False", &[]);
+    check("SquareFreeQ[x^2 y, {x, y}]", "False", &[]);
+    check("SquareFreeQ[x y, {x, y}]", "True", &[]);
+    check("SquareFreeQ[x^2 y, {y}]", "True", &[]);
+    check("SquareFreeQ[x^2, {}]", "SquareFreeQ[x^2, {}]", &[]);
+    check(
+      "SquareFreeQ[x^2, \"a\"]",
+      "True",
+      &["D::ivar: a is not a valid variable."],
+    );
+  }
+
+  #[test]
+  fn triangle_wave_rounds_like_wolframscript() {
+    // f = t - Round[t - 1/4], then 1 - |4 f - 1|.
+    check(
+      "{TriangleWave[0.3], TriangleWave[0.4], TriangleWave[-7.85326792782739]}",
+      "{0.8, 0.3999999999999999, 0.5869282886904408}",
+      &[],
+    );
+    check(
+      "TriangleWave[{-1.5, 2.3}, -25.551786835403387]",
+      "0.7935799490657429",
+      &[],
+    );
+  }
+
+  #[test]
+  fn waves_with_ranges() {
+    check(
+      "{TriangleWave[{1, 3}, 1/3], SawtoothWave[{1, 3}, 1/3], \
+       SquareWave[{1, 3}, 1/3]}",
+      "{8/3, 5/3, 3}",
+      &[],
+    );
+    check(
+      "{TriangleWave[{0, Pi}, 1/8], SquareWave[{0, Pi}, 0.2], \
+       SquareWave[{1, 2, 3}, 0.5], SquareWave[{a, b}, 0.2]}",
+      "{TriangleWave[{0, Pi}, 1/8], SquareWave[{0, Pi}, 0.2], \
+       SquareWave[{1, 2, 3}, 0.5], SquareWave[{a, b}, 0.2]}",
+      &[],
+    );
+    check(
+      "{SquareWave[{1, 2.5}, 0.7], SquareWave[{1, 2}, Pi], SquareWave[Pi], \
+       SquareWave[E]}",
+      "{1., 2, 1, -1}",
+      &[],
+    );
+    // Only a {min, max} pair threads over a list of points.
+    check(
+      "{SawtoothWave[2, {0.3, 0.4}], SawtoothWave[{1, 2}, {0.3, 0.4}]}",
+      "{SawtoothWave[2, {0.3, 0.4}], {1.3, 1.4}}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn activate_takes_symbol_patterns() {
+    check("Activate[Inactive[f][1], _]", "f[1]", &[]);
+    check("Activate[Inactive[f][1], _f]", "Inactive[f][1]", &[]);
+    check(
+      "Activate[Inactive[f][1] + Inactive[g][2], f | g]",
+      "f[1] + g[2]",
+      &[],
+    );
+    check(
+      "Activate[Inactive[f][1], f | 1]",
+      "Activate[Inactive[f][1], f | 1]",
+      &[
+        "Activate::sympatt: Symbol or symbol pattern expected at position 2 \
+         in Activate[Inactive[f][1], f | 1].",
+      ],
+    );
+  }
+
+  #[test]
+  fn permutation_properties_need_a_permutation() {
+    check(
+      "PermutationLength[{a, b}]",
+      "PermutationLength[{a, b}]",
+      &["PermutationLength::permlist: Invalid permutation list {a, b}."],
+    );
+    check(
+      "PermutationMax[{1, 1}]",
+      "PermutationMax[{1, 1}]",
+      &["PermutationMax::permlist: Invalid permutation list {1, 1}."],
+    );
+    check(
+      "PermutationCycles[{a}]",
+      "PermutationCycles[{a}]",
+      &["PermutationCycles::perm: {a} is not a valid permutation."],
+    );
+    check(
+      "{PermutationLength[{}], PermutationMax[{2, 1}]}",
+      "{0, 2}",
+      &[],
+    );
+  }
+}
+
+mod differential_sweep_letter_counts {
+  use super::*;
+
+  #[test]
+  fn invalid_ngram_length_refuses_before_threading() {
+    check(
+      "LetterCounts[{\"ab\", \"c\"}, 0]",
+      "LetterCounts[{ab, c}, 0]",
+      &[
+        "LetterCounts::arg1: String or list of strings expected in position 1.",
+        "LetterCounts::arg2: Positive integer expected in position 2.",
+      ],
+    );
+    check(
+      "LetterCounts[\"ab\", x]",
+      "LetterCounts[ab, x]",
+      &["LetterCounts::arg2: Positive integer expected in position 2."],
+    );
+    check(
+      "LetterCounts[{\"ab\", \"bc\"}, 2]",
+      "{<|ab -> 1|>, <|bc -> 1|>}",
+      &[],
+    );
   }
 }

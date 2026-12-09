@@ -1707,7 +1707,8 @@ fn chebyshev_general_exact(
   n_expr: &Expr,
   x_expr: &Expr,
 ) -> Option<Expr> {
-  // n must be a non-integer rational p/q (q > 1).
+  // n must be a non-integer rational p/q (q > 1) or an exact complex
+  // number, which rewrites for a numeric x only (q = 0 below).
   let q = match n_expr {
     Expr::FunctionCall { name, args }
       if name == "Rational" && args.len() == 2 =>
@@ -1716,6 +1717,11 @@ fn chebyshev_general_exact(
         (Expr::Integer(_), Expr::Integer(q)) if *q > 1 => *q,
         _ => return None,
       }
+    }
+    _ if crate::functions::predicate_ast::is_complex_number(n_expr)
+      && !crate::syntax::contains_inexact(n_expr) =>
+    {
+      0
     }
     _ => return None,
   };
