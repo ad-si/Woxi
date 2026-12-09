@@ -8335,13 +8335,22 @@ pub(crate) fn graphics_text_content(expr: &Expr) -> String {
       };
       format!("{lhs} {arrow} {}", graphics_text_content(replacement))
     }
+    // Any other comparison prints its sides as text, joined by the glyph
+    // the front end typesets for the operator (`x ≥ 0`, `a ≠ b`) rather
+    // than the ASCII `>=` / `!=` of its printed form.
+    Expr::Comparison {
+      operands,
+      operators,
+    } => {
+      let mut text = plain_label_text(&operands[0]);
+      for (op, operand) in operators.iter().zip(&operands[1..]) {
+        text.push_str(comparison_op_text(*op));
+        text.push_str(&plain_label_text(operand));
+      }
+      typeset_constants_in_text(&text)
+    }
     _ => {
-      let text = match crate::functions::string_ast::to_string_ast(
-        std::slice::from_ref(expr),
-      ) {
-        Ok(Expr::String(ref s)) => s.clone(),
-        _ => expr_to_string(expr),
-      };
+      let text = plain_label_text(expr);
       // A number set as a label reads in thin-space separated blocks of
       // three digits once its integer part has five or more digits
       // (`4 663 393 488`), as the front end typesets it in a picture.
@@ -8356,16 +8365,27 @@ pub(crate) fn graphics_text_content(expr: &Expr) -> String {
   }
 }
 
-/// The operator text a comparison is joined with when set as a plain label.
+/// The printed (OutputForm) text of an expression set as a plain label.
+fn plain_label_text(expr: &Expr) -> String {
+  match crate::functions::string_ast::to_string_ast(std::slice::from_ref(expr))
+  {
+    Ok(Expr::String(ref s)) => s.clone(),
+    _ => expr_to_string(expr),
+  }
+}
+
+/// The operator text a comparison is joined with when set as a plain label:
+/// the glyphs the front end typesets (`≠`, `≤`, `≥`) rather than the ASCII
+/// spellings of its printed form.
 fn comparison_op_text(op: crate::syntax::ComparisonOp) -> &'static str {
   use crate::syntax::ComparisonOp;
   match op {
     ComparisonOp::Equal => " == ",
-    ComparisonOp::NotEqual => " != ",
+    ComparisonOp::NotEqual => " \u{2260} ",
     ComparisonOp::Less => " < ",
-    ComparisonOp::LessEqual => " <= ",
+    ComparisonOp::LessEqual => " \u{2264} ",
     ComparisonOp::Greater => " > ",
-    ComparisonOp::GreaterEqual => " >= ",
+    ComparisonOp::GreaterEqual => " \u{2265} ",
     ComparisonOp::SameQ => " === ",
     ComparisonOp::UnsameQ => " =!= ",
   }
@@ -22141,16 +22161,16 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             ticks_x = TickSpec::Automatic;
             ticks_y = TickSpec::Automatic;
           }
-          // `Ticks -> {xspec}` states the x ticks only; the y axis keeps
-          // its default.
-          Expr::List(items) if (1..=2).contains(&items.len()) => {
-            ticks_x = parse_tick_spec(&items[0]);
-            if let Some(y) = items.get(1) {
-              ticks_y = parse_tick_spec(y);
-            }
+          // A lone side (`Ticks -> {spec}`) applies to both axes.
+          Expr::List(items)
+            if crate::functions::plot::ticks_list_sides(items).is_some() =>
+          {
+            let (x, y) =
+              crate::functions::plot::ticks_list_sides(items).unwrap();
+            ticks_x = parse_tick_spec(x);
+            ticks_y = parse_tick_spec(y);
             if items.iter().any(is_range_function) {
-              tick_function_specs =
-                Some((items[0].clone(), items.get(1).cloned()));
+              tick_function_specs = Some((x.clone(), Some(y.clone())));
             }
           }
           _ => {}
@@ -29015,11 +29035,11 @@ pub fn expr_to_svg_markup(expr: &Expr) -> String {
       for (i, op) in operators.iter().enumerate() {
         let op_str = match op {
           ComparisonOp::Equal => " == ",
-          ComparisonOp::NotEqual => " != ",
+          ComparisonOp::NotEqual => " \u{2260} ",
           ComparisonOp::Less => " &lt; ",
-          ComparisonOp::LessEqual => " &lt;= ",
+          ComparisonOp::LessEqual => " \u{2264} ",
           ComparisonOp::Greater => " &gt; ",
-          ComparisonOp::GreaterEqual => " &gt;= ",
+          ComparisonOp::GreaterEqual => " \u{2265} ",
           ComparisonOp::SameQ => " === ",
           ComparisonOp::UnsameQ => " =!= ",
         };

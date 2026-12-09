@@ -18884,6 +18884,17 @@ fn row_holds_graphics(args: &[Expr]) -> bool {
   args.first().is_some_and(has_graphics)
 }
 
+/// The x and y sides of a `Ticks -> {xspec, yspec}` list. A one-element
+/// list `{spec}` is padded by repeating its spec, so `Ticks -> {{1.5}}`
+/// marks 1.5 on both axes, as Wolfram does. `None` for any other length.
+pub(crate) fn ticks_list_sides(items: &[Expr]) -> Option<(&Expr, &Expr)> {
+  match items {
+    [both] => Some((both, both)),
+    [x, y] => Some((x, y)),
+    _ => None,
+  }
+}
+
 /// One side of `Ticks -> {xspec, yspec}`: an explicit list of positions,
 /// each optionally carrying the text to draw at it (`{pos, label}`).
 /// `None` for `Automatic`/`None`/anything that is not a list.
@@ -20498,21 +20509,19 @@ pub(crate) fn apply_common_plot_option(
       }
       // `Ticks -> {xspec, yspec}`: each side is None (no ticks on that
       // axis), Automatic, or an explicit list of positions (each optionally `{pos, label}`).
-      // The y side may be left off — `Ticks -> {xspec}` states the x ticks
-      // and leaves the y axis to its default.
+      // A lone side (`Ticks -> {spec}`) applies to both axes.
       // A side set to `None` / `False` (`Ticks -> {Automatic, False}`)
       // carries no ticks, the same as an empty explicit list.
-      Expr::List(items) if (1..=2).contains(&items.len()) => {
-        let (ticks, lens) = parse_axis_tick_side_with_lens(&items[0]);
+      Expr::List(items) if ticks_list_sides(items).is_some() => {
+        let (x, y) = ticks_list_sides(items).unwrap();
+        let (ticks, lens) = parse_axis_tick_side_with_lens(x);
         plot_opts.ticks_x = ticks;
         plot_opts.tick_mark_lens[0] = lens;
         plot_opts.ticks_from_axes_option.0 = plot_opts.ticks_x.is_some();
-        if let Some(y) = items.get(1) {
-          let (ticks, lens) = parse_axis_tick_side_with_lens(y);
-          plot_opts.ticks_y = ticks;
-          plot_opts.tick_mark_lens[1] = lens;
-          plot_opts.ticks_from_axes_option.1 = plot_opts.ticks_y.is_some();
-        }
+        let (ticks, lens) = parse_axis_tick_side_with_lens(y);
+        plot_opts.ticks_y = ticks;
+        plot_opts.tick_mark_lens[1] = lens;
+        plot_opts.ticks_from_axes_option.1 = plot_opts.ticks_y.is_some();
       }
       _ => {}
     },

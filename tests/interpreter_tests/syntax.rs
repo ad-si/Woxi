@@ -11054,6 +11054,34 @@ mod cases {
     );
   }
   #[test]
+  fn to_boxes_relations_use_glyphs() {
+    // StandardForm boxes of a relation carry the typeset glyphs:
+    // `ToBoxes[a >= b]` is `RowBox[{"a", "\[GreaterEqual]", "b"}]`.
+    assert_case(
+      r#"ToBoxes[a >= b] === RowBox[{"a", "\[GreaterEqual]", "b"}]"#,
+      "True",
+    );
+    assert_case(
+      r#"ToBoxes[a <= b] === RowBox[{"a", "\[LessEqual]", "b"}]"#,
+      "True",
+    );
+    assert_case(
+      r#"ToBoxes[a != b] === RowBox[{"a", "\[NotEqual]", "b"}]"#,
+      "True",
+    );
+    assert_case(
+      r#"ToBoxes[a < b <= c] === RowBox[{"a", "<", "b", "\[LessEqual]", "c"}]"#,
+      "True",
+    );
+    // `==`, `<` and `>` keep their ASCII spelling.
+    assert_case(
+      r#"ToBoxes[a == b > c] === RowBox[{"a", "==", "b", ">", "c"}]"#,
+      "True",
+    );
+    // The boxes read back as the same relation.
+    assert_case("ToExpression[ToBoxes[a >= b/c]]", "a >= b/c");
+  }
+  #[test]
   fn to_boxes_fraction_sum_numerator() {
     // Issue #299: (1+x)/10 rendered as `1 (1+x)` over 10 — the unit factor
     // from Rational[1,10]'s numerator leaked into the box-form numerator.

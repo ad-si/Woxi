@@ -21501,6 +21501,52 @@ mod plot3d {
         .collect()
     }
 
+    // A one-element `Ticks -> {spec}` repeats its spec for the y axis, as
+    // Wolfram pads such a list: `Ticks -> {{1.5}}` marks 1.5 on both axes
+    // and the y axis loses its automatic ticks.
+    #[test]
+    fn ticks_lone_spec_applies_to_both_axes() {
+      for code in [
+        "Plot[x^3, {x, -2, 2}, Ticks -> {{1.5}}]",
+        "ListLinePlot[{-3, 1, 3, 2}, Ticks -> {{1.5}}]",
+        "Graphics[Line[{{-1, -3}, {2, 3}}], Axes -> True, Ticks -> {{1.5}}]",
+        "Histogram[{1, 2, 2, 3}, Ticks -> {{1.5}}]",
+      ] {
+        let labels = svg_text_labels(&export_svg(code));
+        assert_eq!(labels, vec!["1.5", "1.5"], "{code}");
+      }
+      // A two-element list still sets each axis on its own.
+      let labels = svg_text_labels(&export_svg(
+        "Plot[x^3, {x, -2, 2}, Ticks -> {{1.5}, None}]",
+      ));
+      assert_eq!(labels, vec!["1.5"]);
+    }
+
+    // A relation set as a graphics label uses the glyphs the front end
+    // typesets (`≥`, `≤`, `≠`), not the ASCII spellings of its printed
+    // form, also when a side is a stacked fraction.
+    #[test]
+    fn relation_labels_use_typeset_glyphs() {
+      for (code, glyph) in [
+        ("x >= 0", "\u{2265}"),
+        ("x <= 0", "\u{2264}"),
+        ("x != 0", "\u{2260}"),
+        ("x >= a/b", "\u{2265}"),
+        ("Style[x <= 2, Italic]", "\u{2264}"),
+      ] {
+        let svg = export_svg(&format!("Graphics[Text[{code}]]"));
+        assert!(svg.contains(glyph), "{code}: {svg}");
+        for ascii in ["&gt;=", "&lt;=", "!="] {
+          assert!(!svg.contains(ascii), "{code}: {svg}");
+        }
+      }
+      // A grid of conditions, as a piecewise caption lays them out.
+      let svg =
+        export_svg("Graphics[Text[Grid[{{2 x, If x < 0}, {x/2, If x >= 0}}]]]");
+      assert!(svg.contains("\u{2265}"), "{svg}");
+      assert!(!svg.contains("&gt;="), "{svg}");
+    }
+
     // `Ticks` sets the ticks of the axes only: a framed plot keeps its
     // automatic frame ticks, also when re-rendered by `Show`, and an
     // explicit `FrameTicks` list still labels the frame.
@@ -31312,9 +31358,8 @@ ParametricPlot[f[t], {t, 0, 1}]]",
 
     #[test]
     fn ticks_may_name_the_x_axis_alone() {
-      // `Ticks -> {xspec}` states the x ticks and leaves the y axis to its
-      // default, the short form a Demonstration uses to put a trigonometric
-      // plot on multiples of π.
+      // `Ticks -> {xspec}` is the short form a Demonstration uses to put a
+      // trigonometric plot on multiples of π.
       let svg = export_svg(
         "Plot[Sin[x], {x, -7, 7}, Ticks -> {Range[-2 Pi, 2 Pi, Pi]}]",
       );
@@ -34434,20 +34479,15 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     }
 
     #[test]
-    fn histogram_explicit_ticks_x_only() {
-      // `Ticks -> {xspec}` (no yspec) leaves the y axis on its own default.
-      let default_svg = export_svg("Histogram[{1, 2, 2, 3, 3, 3}, {1}]");
+    fn histogram_explicit_ticks_lone_spec() {
+      // `Ticks -> {spec}` (no separate yspec) repeats the spec for the y
+      // axis, as Wolfram pads a one-element list: the y axis loses its
+      // automatic labels and carries the same explicit tick.
       let svg = export_svg(
         "Histogram[{1, 2, 2, 3, 3, 3}, {1}, Ticks -> {{{1.5, \"lo\"}}}]",
       );
       assert_eq!(x_tick_labels(&svg), ["lo"]);
-      // Automatic y labels (e.g. the tallest bar's count) still show up,
-      // same as without any `Ticks` option at all.
-      assert_eq!(
-        y_tick_labels(&svg),
-        y_tick_labels(&default_svg),
-        "y axis must keep its automatic labels when only x ticks are given"
-      );
+      assert_eq!(y_tick_labels(&svg), ["lo"]);
     }
 
     #[test]
