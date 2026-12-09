@@ -9647,10 +9647,8 @@ pub fn relief_image_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let color_function = option_value(opts, "ColorFunction")
     .filter(|f| !matches!(f, Expr::Identifier(n) if n == "Automatic"));
-  let scaling = !matches!(
-    option_value(opts, "ColorFunctionScaling"),
-    Some(Expr::Identifier(n)) if n == "False"
-  );
+  let scaling = option_value(opts, "ColorFunctionScaling")
+    .is_none_or(|v| crate::functions::plot::color_function_scaling_on(v));
 
   // The z range: PlotRange -> All, widened by 1/2 each way when flat.
   let (mut lo, mut hi) = heights
@@ -9857,10 +9855,8 @@ pub fn colorize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     else {
       return Ok(unevaluated("Colorize", args));
     };
-    let scaled = !matches!(
-      option_value(&args[1..], "ColorFunctionScaling"),
-      Some(Expr::Identifier(n)) if n == "False"
-    );
+    let scaled = option_value(&args[1..], "ColorFunctionScaling")
+      .is_none_or(|v| crate::functions::plot::color_function_scaling_on(v));
     let integer_range = match image_type {
       ImageType::Bit => Some(1.0),
       ImageType::Byte => Some(255.0),

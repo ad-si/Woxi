@@ -6432,3 +6432,80 @@ mod plot3d_cuts {
     }
   }
 }
+
+/// The face and box a 3D `Text` label is set in.
+mod text3d_face_and_frame {
+  use super::*;
+
+  fn export(code: &str) -> String {
+    clear_state();
+    interpret(&format!("ExportString[{code}, \"SVG\"]")).unwrap()
+  }
+
+  /// `Style[…, FontFamily -> f]` sets a 3D label in that face, as it does
+  /// a 2D one, rather than in the default sans-serif face.
+  #[test]
+  fn style_font_family_sets_the_label_face() {
+    let svg = export(
+      r#"Graphics3D[{Text[Style["x", Italic, FontFamily -> "Times", 12], {1, 0, 0}], Text["y", {0, 1, 0}]}, Boxed -> False]"#,
+    );
+    let x = svg.find(">x</text>").expect("x label");
+    let x_tag = &svg[svg[..x].rfind("<text").unwrap()..x];
+    assert!(x_tag.contains("font-family=\"Times"), "{x_tag}");
+    assert!(x_tag.contains("font-style=\"italic\""), "{x_tag}");
+    let y = svg.find(">y</text>").expect("y label");
+    let y_tag = &svg[svg[..y].rfind("<text").unwrap()..y];
+    assert!(!y_tag.contains("Times"), "{y_tag}");
+  }
+
+  /// A `FontFamily -> f` directive in the primitive list (or a `Style`
+  /// around the primitives) reaches the labels that follow it.
+  #[test]
+  fn font_family_directive_reaches_following_labels() {
+    for code in [
+      r#"Graphics3D[{FontFamily -> "Courier", Text["p", {0, 0, 0}]}]"#,
+      r#"Graphics3D[{Style[Text["p", {0, 0, 0}], FontFamily -> "Courier"]}]"#,
+    ] {
+      let svg = export(code);
+      let p = svg.find(">p</text>").expect("p label");
+      let tag = &svg[svg[..p].rfind("<text").unwrap()..p];
+      assert!(tag.contains("font-family=\"Courier"), "{code}: {tag}");
+    }
+  }
+
+  /// `Text[Grid[…, Frame -> True], pos, Background -> c]` draws the grid
+  /// with its rules, on a panel of the background color that fills the
+  /// grid's box, instead of flattening it to a line of text.
+  #[test]
+  fn framed_grid_label_is_drawn_with_its_frame_and_background() {
+    let svg = export(
+      r#"Graphics3D[{Text[Grid[{{Style["abc", 12]}}, Frame -> True], {0, 0, 0}, Background -> LightYellow]}, Boxed -> False]"#,
+    );
+    let at = svg.find("<svg x=").expect("grid picture");
+    let picture = &svg[at..at + svg[at..].find("</svg>").unwrap()];
+    assert!(picture.contains(">abc</text>"), "{picture}");
+    assert_eq!(picture.matches("<line ").count(), 4, "{picture}");
+    let panel = &svg[svg[..at].rfind("<rect").unwrap()..at];
+    assert!(panel.contains("fill=\"rgb(255,255,217)\""), "{panel}");
+    let attr = |s: &str, name: &str| -> f64 {
+      s.split(&format!(" {name}=\""))
+        .nth(1)
+        .and_then(|v| v.split('"').next())
+        .and_then(|v| v.parse().ok())
+        .unwrap()
+    };
+    // The panel sits exactly where the picture does.
+    assert_eq!(attr(panel, "x"), attr(picture, "x"));
+    assert_eq!(attr(panel, "y"), attr(picture, "y"));
+  }
+
+  /// A `Grid` without a frame is still set as lines of text.
+  #[test]
+  fn unframed_grid_label_stays_text() {
+    let svg = export(
+      r#"Graphics3D[{Text[Grid[{{"abc"}}], {0, 0, 0}]}, Boxed -> False]"#,
+    );
+    assert!(!svg.contains("<svg x="), "{svg}");
+    assert!(svg.contains("abc"), "{svg}");
+  }
+}

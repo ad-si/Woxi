@@ -1000,6 +1000,50 @@ mod graphics {
     }
 
     #[test]
+    fn show_leading_graphics_keeps_explicit_range_unpadded() {
+      // The merged graphic takes its options from the first graphic, so a
+      // plot shown after a primitive `Graphics` lends it no
+      // `PlotRangePadding`: an explicit `PlotRange` stays unpadded, whether
+      // the plot is a direct argument or nested in a list.
+      clear_state();
+      for plots in ["Plot[x, {x, 0, 2}]", "{Plot[x, {x, 0, 2}]}"] {
+        assert_eq!(
+          interpret(&format!(
+            "Options[Show[Graphics[Line[{{{{0, 0}}, {{1, 1}}}}]], {plots}, \
+             PlotRange -> {{{{-1, 3}}, {{0, 2}}}}]]"
+          ))
+          .unwrap(),
+          "{PlotRange -> {{-1, 3}, {0, 2}}}"
+        );
+      }
+      assert_eq!(
+        interpret(
+          "Options[Show[Graphics[Line[{{0, 0}, {1, 1}}]], \
+           Plot[x, {x, 0, 2}], PlotRange -> All]]"
+        )
+        .unwrap(),
+        "{PlotRange -> All}"
+      );
+      // Drawn at 500 wide, a line across the whole horizontal range -1..3
+      // spans the full picture instead of starting 2% in from the left.
+      let svg = export_svg(
+        "Show[Graphics[Line[{{-1, 1}, {3, 1}}]], Plot[x, {x, 0, 2}], \
+         PlotRange -> {{-1, 3}, {0, 2}}, ImageSize -> 500]",
+      );
+      let points = |p: &str| -> Option<String> {
+        let start = p.find("points=\"")? + 8;
+        Some(p[start..start + p[start..].find('"')?].to_string())
+      };
+      let line = svg
+        .split("<polyline")
+        .filter_map(points)
+        .find(|pts| pts.split(' ').count() == 2)
+        .expect("the horizontal line");
+      let first_x: f64 = line.split(',').next().unwrap().parse().unwrap();
+      assert!(first_x / 500.0 < 0.015, "line starts at {first_x} of 500");
+    }
+
+    #[test]
     fn parametric_plot_curve_slots_resolved_per_sample() {
       // Each curve is written `{{fx, fy} /. FindRoot[…]}`: it only becomes a
       // coordinate pair once the parameter is numeric, so every slot must be
@@ -15273,6 +15317,28 @@ mod plot3d {
       );
     }
 
+    /// An opaque tube is a closed surface: its far half is never seen and
+    /// is not drawn, so its far facets cannot be painted over its near
+    /// ones (a thin tube along a curve showed a sawtooth along its length).
+    /// A see-through tube keeps both halves.
+    #[test]
+    fn graphics3d_opaque_tube_drops_its_far_side() {
+      let curve = "Table[{Cos[t], Sin[t], t/4}, {t, 0, 6, 0.2}]";
+      let opaque = export_svg(&format!("Graphics3D[Tube[{curve}, 0.1]]"))
+        .matches("<polygon")
+        .count();
+      let clear = export_svg(&format!(
+        "Graphics3D[{{Opacity[0.5], Tube[{curve}, 0.1]}}]"
+      ))
+      .matches("<polygon")
+      .count();
+      assert!(opaque > 0);
+      assert!(
+        (opaque as f64) < 0.6 * clear as f64,
+        "opaque {opaque}, see-through {clear}"
+      );
+    }
+
     #[test]
     fn graphics3d_tubebox_draws_like_tube() {
       let tube = export_svg(
@@ -21499,6 +21565,52 @@ mod plot3d {
         })
         .filter(|t| !t.is_empty())
         .collect()
+    }
+
+    // A one-element `Ticks -> {spec}` repeats its spec for the y axis, as
+    // Wolfram pads such a list: `Ticks -> {{1.5}}` marks 1.5 on both axes
+    // and the y axis loses its automatic ticks.
+    #[test]
+    fn ticks_lone_spec_applies_to_both_axes() {
+      for code in [
+        "Plot[x^3, {x, -2, 2}, Ticks -> {{1.5}}]",
+        "ListLinePlot[{-3, 1, 3, 2}, Ticks -> {{1.5}}]",
+        "Graphics[Line[{{-1, -3}, {2, 3}}], Axes -> True, Ticks -> {{1.5}}]",
+        "Histogram[{1, 2, 2, 3}, Ticks -> {{1.5}}]",
+      ] {
+        let labels = svg_text_labels(&export_svg(code));
+        assert_eq!(labels, vec!["1.5", "1.5"], "{code}");
+      }
+      // A two-element list still sets each axis on its own.
+      let labels = svg_text_labels(&export_svg(
+        "Plot[x^3, {x, -2, 2}, Ticks -> {{1.5}, None}]",
+      ));
+      assert_eq!(labels, vec!["1.5"]);
+    }
+
+    // A relation set as a graphics label uses the glyphs the front end
+    // typesets (`≥`, `≤`, `≠`), not the ASCII spellings of its printed
+    // form, also when a side is a stacked fraction.
+    #[test]
+    fn relation_labels_use_typeset_glyphs() {
+      for (code, glyph) in [
+        ("x >= 0", "\u{2265}"),
+        ("x <= 0", "\u{2264}"),
+        ("x != 0", "\u{2260}"),
+        ("x >= a/b", "\u{2265}"),
+        ("Style[x <= 2, Italic]", "\u{2264}"),
+      ] {
+        let svg = export_svg(&format!("Graphics[Text[{code}]]"));
+        assert!(svg.contains(glyph), "{code}: {svg}");
+        for ascii in ["&gt;=", "&lt;=", "!="] {
+          assert!(!svg.contains(ascii), "{code}: {svg}");
+        }
+      }
+      // A grid of conditions, as a piecewise caption lays them out.
+      let svg =
+        export_svg("Graphics[Text[Grid[{{2 x, If x < 0}, {x/2, If x >= 0}}]]]");
+      assert!(svg.contains("\u{2265}"), "{svg}");
+      assert!(!svg.contains("&gt;="), "{svg}");
     }
 
     // `Ticks` sets the ticks of the axes only: a framed plot keeps its
@@ -30341,6 +30453,47 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
+    /// Regression: `ColorFunctionScaling -> None` was read as "scale",
+    /// so `Hue[Arg[psi[#]]/(2 Pi)] &` saw x rescaled to 0..1 and colored a
+    /// wave function by the phase at the wrong points. Like `False`, it
+    /// hands the color function the raw x.
+    #[test]
+    fn plot_color_function_scaling_none_passes_raw_values() {
+      let colors = |scaling: &str| {
+        interpret(&format!(
+          "Cases[Plot[x, {{x, 0, 4}}, ColorFunction -> (Hue[#/8] &), \
+           ColorFunctionScaling -> {scaling}, PlotPoints -> 5, \
+           MaxRecursion -> 0], Line[_, VertexColors -> c_] :> c, Infinity]"
+        ))
+        .unwrap()
+      };
+      // Hue[0], Hue[1/8], …, Hue[1/2]: the raw x = 0, 1, …, 4 over 8.
+      assert_eq!(
+        colors("None"),
+        "{{RGBColor[1., 7.499999994386997*^-7, 0.], RGBColor[1., 0.75, 0.], \
+         RGBColor[0.5, 1., 0.], RGBColor[0., 1., 0.25], \
+         RGBColor[0., 1., 0.9999992499999992]}}"
+      );
+      assert_eq!(colors("None"), colors("False"));
+      assert_ne!(colors("None"), colors("True"));
+    }
+
+    /// `ColorFunctionScaling -> None` leaves an array plot's values
+    /// unscaled too, as `False` does.
+    #[test]
+    fn array_plot_color_function_scaling_none_passes_raw_values() {
+      let raster = |scaling: &str| {
+        interpret(&format!(
+          "Cases[ArrayPlot[{{{{0, 2}}}}, ColorFunction -> (GrayLevel[#/4] &), \
+           ColorFunctionScaling -> {scaling}], _Raster, Infinity][[1, 1]]"
+        ))
+        .unwrap()
+      };
+      assert_eq!(raster("None"), "{{0, 1/2}}");
+      assert_eq!(raster("False"), "{{0, 1/2}}");
+      assert_eq!(raster("True"), "{{0., 0.25}}");
+    }
+
     /// The pieces of a longer curve, as a set: Wolfram lists them in an
     /// order of its own.
     #[test]
@@ -31312,9 +31465,8 @@ ParametricPlot[f[t], {t, 0, 1}]]",
 
     #[test]
     fn ticks_may_name_the_x_axis_alone() {
-      // `Ticks -> {xspec}` states the x ticks and leaves the y axis to its
-      // default, the short form a Demonstration uses to put a trigonometric
-      // plot on multiples of π.
+      // `Ticks -> {xspec}` is the short form a Demonstration uses to put a
+      // trigonometric plot on multiples of π.
       let svg = export_svg(
         "Plot[Sin[x], {x, -7, 7}, Ticks -> {Range[-2 Pi, 2 Pi, Pi]}]",
       );
@@ -31505,6 +31657,24 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         "got: {svg}"
       );
       assert!(svg.contains(">long text<"), "got: {svg}");
+    }
+
+    /// The cells of a `Grid` title embedded in a `Plot` keep the size they
+    /// were laid out at: the grid sets its `font-size` once on its own root,
+    /// which the embedding replaces, so the nested picture carries it over.
+    /// Without it the text fell back to the viewer's default size and the
+    /// columns ran into one another.
+    #[test]
+    fn plot_label_grid_embedded_keeps_its_font_size() {
+      let svg = export_svg(
+        "Plot[x^2, {x, -1, 1}, PlotLabel -> Grid[{{\"fixed point\", 0.5}, \
+         {\"derivative\", -1.25}}]]",
+      );
+      let start = svg
+        .find("<svg x=")
+        .unwrap_or_else(|| panic!("the grid should be embedded: {svg}"));
+      let nested = &svg[start..start + svg[start..].find('>').unwrap()];
+      assert!(nested.contains("font-size=\"12\""), "got: {nested}");
     }
 
     /// `Frame -> All` rules every cell of a `Grid` title: a vertical line
@@ -32615,6 +32785,109 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         longest < 0.7 * longest_without,
         "{longest} vs {longest_without}"
       );
+    }
+
+    /// `Axes -> None` on a horizontal bar chart leaves out the axis lines
+    /// together with the value axis' ticks and tick labels.
+    /// Regression: the horizontal chart always drew its axes.
+    #[test]
+    fn horizontal_bar_chart_axes_none_hides_axes_and_ticks() {
+      let with_axes = export_svg("BarChart[{1, 2, 3}, BarOrigin -> Left]");
+      assert!(with_axes.contains("<line "), "{with_axes}");
+      assert!(with_axes.contains(">3.0</text>"), "{with_axes}");
+      for axes in ["None", "False"] {
+        let svg = export_svg(&format!(
+          "BarChart[{{1, 2, 3}}, BarOrigin -> Left, Axes -> {axes}]"
+        ));
+        assert!(!svg.contains("<line "), "{axes}: {svg}");
+        assert!(!svg.contains("</text>"), "{axes}: {svg}");
+        assert_eq!(horizontal_bars(&svg).len(), 3, "{svg}");
+      }
+    }
+
+    /// The `(x, text-anchor)` of every value label of a horizontal chart.
+    fn horizontal_value_labels(svg: &str) -> Vec<(f64, String)> {
+      svg
+        .split("<text ")
+        .skip(1)
+        .map(|t| {
+          let get = |name: &str| {
+            let pat = format!("{name}=\"");
+            let start = t.find(&pat).unwrap() + pat.len();
+            t[start..start + t[start..].find('"').unwrap()].to_string()
+          };
+          (get("x").parse().unwrap(), get("text-anchor"))
+        })
+        .collect()
+    }
+
+    /// `LabelingFunction -> Left`/`Center`/`Right` (or a `Placed` result
+    /// at those positions) sets each value label inside its horizontal bar
+    /// at that side; any other labeling puts it just past the bar's end.
+    /// Regression: the position was ignored and every label sat past the
+    /// bar's end.
+    #[test]
+    fn horizontal_bar_chart_labeling_function_side() {
+      let chart = |labeling: &str| {
+        export_svg(&format!(
+          "BarChart[{{2, 5}}, BarOrigin -> Left, Axes -> None, \
+           LabelingFunction -> {labeling}]"
+        ))
+      };
+      for (labeling, anchor) in [
+        ("Left", "start"),
+        ("(Placed[#, Left] &)", "start"),
+        ("Center", "middle"),
+        ("Right", "end"),
+      ] {
+        let svg = chart(labeling);
+        let bars = horizontal_bars(&svg);
+        let labels = horizontal_value_labels(&svg);
+        assert_eq!(labels.len(), 2, "{labeling}: {svg}");
+        for ((x, a), (bx, _, bw, _)) in labels.iter().zip(&bars) {
+          assert_eq!(a, anchor, "{labeling}: {svg}");
+          assert!(*x > *bx && *x < bx + bw, "{labeling}: {svg}");
+        }
+      }
+      // A plain function labels past the bar's end.
+      let svg = chart("(# &)");
+      let bars = horizontal_bars(&svg);
+      for ((x, a), (bx, _, bw, _)) in
+        horizontal_value_labels(&svg).iter().zip(&bars)
+      {
+        assert_eq!(a, "start", "{svg}");
+        assert!(*x > bx + bw, "{svg}");
+      }
+    }
+
+    /// A fixed `ImageSize -> {w, h}` box keeps its size on a horizontal
+    /// bar chart, and an `AspectRatio` shapes the plotting area inside it.
+    /// Regression: the `AspectRatio` was dropped and the bars filled the
+    /// whole box.
+    #[test]
+    fn horizontal_bar_chart_aspect_ratio_in_fixed_image_size() {
+      let svg = export_svg(
+        "BarChart[{1, 2, 3}, BarOrigin -> Left, BarSpacing -> 0, \
+         Axes -> None, AspectRatio -> 1/4, ImageSize -> {200, 100}]",
+      );
+      assert!(
+        svg.starts_with("<svg width=\"200\" height=\"100\""),
+        "{svg}"
+      );
+      let bars = horizontal_bars(&svg);
+      let top = bars.iter().map(|b| b.1).fold(f64::INFINITY, f64::min);
+      let bottom = bars.iter().map(|b| b.1 + b.3).fold(0.0, f64::max);
+      let left = bars.iter().map(|b| b.0).fold(f64::INFINITY, f64::min);
+      let right = bars.iter().map(|b| b.0 + b.2).fold(0.0, f64::max);
+      // The plotting area is four times as wide as tall: the 3 bars take
+      // its full height, the longest one 1/1.1 of its width.
+      let ratio = (bottom - top) / ((right - left) * 1.1);
+      assert!((ratio - 0.25).abs() < 0.01, "{ratio}: {svg}");
+      // Centered in the box, which keeps its height.
+      let view_box = svg.split("viewBox=\"0 0 ").nth(1).unwrap();
+      let box_h: f64 =
+        view_box.split(['"', ' ']).nth(1).unwrap().parse().unwrap();
+      assert!((top - (box_h - bottom)).abs() < 0.1 * box_h, "{svg}");
     }
 
     /// `GridLines -> {{x}, None}` on a horizontal bar chart draws a vertical
@@ -34434,20 +34707,15 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     }
 
     #[test]
-    fn histogram_explicit_ticks_x_only() {
-      // `Ticks -> {xspec}` (no yspec) leaves the y axis on its own default.
-      let default_svg = export_svg("Histogram[{1, 2, 2, 3, 3, 3}, {1}]");
+    fn histogram_explicit_ticks_lone_spec() {
+      // `Ticks -> {spec}` (no separate yspec) repeats the spec for the y
+      // axis, as Wolfram pads a one-element list: the y axis loses its
+      // automatic labels and carries the same explicit tick.
       let svg = export_svg(
         "Histogram[{1, 2, 2, 3, 3, 3}, {1}, Ticks -> {{{1.5, \"lo\"}}}]",
       );
       assert_eq!(x_tick_labels(&svg), ["lo"]);
-      // Automatic y labels (e.g. the tallest bar's count) still show up,
-      // same as without any `Ticks` option at all.
-      assert_eq!(
-        y_tick_labels(&svg),
-        y_tick_labels(&default_svg),
-        "y axis must keep its automatic labels when only x ticks are given"
-      );
+      assert_eq!(y_tick_labels(&svg), ["lo"]);
     }
 
     #[test]
@@ -36074,6 +36342,21 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         .unwrap(),
         "{{1., 1., 1.}, {1., 2., 2.}, {1., 3., 3.}, \
          {2., 1., 4.}, {2., 2., 5.}, {2., 3., 6.}}"
+      );
+    }
+
+    /// A grid's vertical axis stands on the back-right edge, so the front
+    /// row of bars does not cover its tick labels.
+    #[test]
+    fn bar_chart_3d_grid_layout_puts_vertical_axis_on_the_right() {
+      clear_state();
+      assert_eq!(
+        interpret(
+          "AxesEdge /. Options[BarChart3D[{{1, 2}, {3, 4}}, \
+             ChartLayout -> \"Grid\"]]"
+        )
+        .unwrap(),
+        "{{-1, -1}, {1, -1}, {1, 1}}"
       );
     }
 
@@ -39370,6 +39653,32 @@ ParametricPlot[f[t], {t, 0, 1}]]",
         .unwrap(),
         "{0.0188, 0.0562}"
       );
+    }
+
+    #[test]
+    fn vector_plot_arrow_length_is_scaled_per_axis() {
+      // Regression: every arrow was the same length on screen. Wolfram
+      // measures it in fractions of the plot range along each axis
+      // (0.9/12 here), so in a 6 x 4 plot shown at its true aspect ratio a
+      // level arrow spans 0.45 and an upright one only 0.3, while both
+      // keep their direction.
+      let extent = |field: &str, aspect: &str| {
+        interpret(&format!(
+          "Union[Round[Abs[#[[2]] - #[[1]]] & /@ Cases[VectorPlot[{field}, \
+           {{x, -3, 3}}, {{y, -2, 2}}, VectorPoints -> 12, \
+           AspectRatio -> {aspect}][[1]], Arrow[p_] :> p, Infinity], 0.001]]"
+        ))
+        .unwrap()
+      };
+      assert_eq!(extent("{1, 0}", "Automatic"), "{{0.45, 0.}}");
+      assert_eq!(extent("{0, 1}", "Automatic"), "{{0., 0.3}}");
+      // A diagonal field keeps its direction; measured in fractions of
+      // each axis range its length is again 0.075.
+      assert_eq!(extent("{1, 1}", "Automatic"), "{{0.25, 0.25}}");
+      // A square frame shows a fraction of each axis at the same length,
+      // so there every arrow spans 0.075 of its axis's range.
+      assert_eq!(extent("{1, 0}", "1"), "{{0.45, 0.}}");
+      assert_eq!(extent("{0, 1}", "1"), "{{0., 0.3}}");
     }
 
     #[test]
@@ -43794,6 +44103,57 @@ ParametricPlot[f[t], {t, 0, 1}]]",
          {0, 0}]}, PlotRange -> 1]",
       );
       assert_eq!(rects(&styled), rects(&plain) + 1, "{styled}");
+    }
+
+    // The background panel is the box the offset positions. Its subscripts
+    // are set at 70 % and their markers draw nothing, so measuring them as
+    // full-size characters made the panel wider than that box: a label
+    // offset to sit just beside its point (`{-1.25, 0}`) had its panel
+    // reach back over the point it labels.
+    #[test]
+    fn background_panel_of_a_subscripted_label_stays_in_its_box() {
+      for label in [
+        "Row[{\"(\", Subscript[\"x\", \"N\"], \", \", \
+         Subscript[\"y\", \"N\"], \")\"}]",
+        "Subscript[\"velocity\", \"max\"]",
+        "\"plain label\"",
+      ] {
+        let svg = export_svg(&format!(
+          "Graphics[{{PointSize[0.02], Point[{{0, 0}}], \
+           Text[Style[{label}, 17, Background -> White], {{0, 0}}, \
+           {{-1.25, 0}}]}}, PlotRange -> 1, ImageSize -> 300]"
+        ));
+        // The drawing follows the clip path's definition.
+        let drawing = &svg[svg.find("<circle").expect("the point")..];
+        let attr = |tag: &str, name: &str| -> f64 {
+          let start =
+            drawing.find(tag).unwrap_or_else(|| panic!("{tag}: {svg}"));
+          let rest = &drawing[start..];
+          let key = format!(" {name}=\"");
+          let from = rest.find(&key).unwrap() + key.len();
+          let to = from + rest[from..].find('"').unwrap();
+          rest[from..to].parse().unwrap()
+        };
+        let point_x = attr("<circle", "cx");
+        let panel_x = attr("<rect", "x");
+        let panel_w = attr("<rect", "width");
+        let text_x = attr("<text", "x");
+        assert!(
+          panel_x > point_x,
+          "{label}: panel at {panel_x} must start right of the point at \
+           {point_x}: {svg}"
+        );
+        // The panel is centered on the text it backs, a quarter of half
+        // its width past the anchor.
+        assert!(
+          ((panel_x + panel_w / 2.0) - text_x).abs() < 0.05,
+          "{label}: panel centered on its text: {svg}"
+        );
+        assert!(
+          (text_x - point_x - 1.25 * panel_w / 2.0).abs() < 0.05,
+          "{label}: offset by the panel's own width: {svg}"
+        );
+      }
     }
 
     // Text inside a picture is typeset, so a form wrapper contributes no

@@ -1064,12 +1064,16 @@ mod inverse_trig_identities {
       interpret("ArcSech[2.]").unwrap(),
       "0. + 1.0471975511965976*I"
     );
-    // Accurate close to the branch point x = 1.
-    assert_eq!(
-      interpret("Abs[Im[ArcSech[1.0000001]] - 0.000447213576996616] < 1*^-18")
-        .unwrap(),
-      "True"
-    );
+    // Next to the branch point x = 1 wolframscript takes ArcCos of the
+    // machine 1/x; the angle of 1/x + I Sqrt[1 - 1/x^2] would cancel.
+    for (input, expected) in [
+      ("ArcSech[1.0000001]", "0. + 0.0004472135770144862*I"),
+      ("ArcSech[-1.0000001]", "0. + 3.141145440012779*I"),
+      ("ArcSech[1.3]", "0. + 0.6931599075767539*I"),
+      ("ArcSech[-3.3]", "0. + 1.87866719519295*I"),
+    ] {
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
   }
 
   // A zero real argument: ArcSec/ArcCsc diverge to ComplexInfinity, ArcSech
@@ -2877,5 +2881,72 @@ mod radical_sum_content {
       "{2*Sqrt[1 + 9*t^2 + 9*t^4], 2*Sqrt[2 + x], Sqrt[4 - 4*k], \
        1/Sqrt[4 + 36*t^2 + 36*t^4]}"
     );
+  }
+}
+
+/// Machine PolyLog of an integer order and a real argument is rounded from
+/// an arbitrary-precision core. wolframscript's machine values are not
+/// always correctly rounded (`PolyLog[2, -3.]` is 4 ulps off), so they are
+/// checked against the 30-digit value, which also exercises `N`.
+mod polylog_integer_order_real_argument {
+  use super::*;
+
+  #[test]
+  fn machine_values_agree_with_high_precision() {
+    for (n, x) in [
+      (2, "0.7"),
+      (2, "0.2"),
+      (2, "0.5"),
+      (3, "0.7"),
+      (2, "0.99"),
+      (2, "-0.7"),
+      (5, "-0.9"),
+      (2, "-3."),
+      (3, "-5."),
+      (4, "-100."),
+      (2, "1.5"),
+      (3, "1.5"),
+      (2, "1000."),
+      (2, "1.0000001"),
+    ] {
+      let code = format!(
+        "Abs[PolyLog[{n}, {x}]/N[PolyLog[{n}, SetPrecision[{x}, 40]], 30] - 1] \
+         < 4*10^-16"
+      );
+      assert_eq!(interpret(&code).unwrap(), "True", "{code}");
+    }
+  }
+
+  #[test]
+  fn values_off_the_branch_cut_are_real() {
+    assert_eq!(
+      interpret("Head /@ {PolyLog[3, -5.], PolyLog[2, -1.], PolyLog[2, 0.7]}")
+        .unwrap(),
+      "{Real, Real, Real}"
+    );
+    assert_eq!(
+      interpret("PolyLog[2, 2.]").unwrap(),
+      "2.4674011002723395 - 2.177586090303602*I"
+    );
+  }
+
+  #[test]
+  fn arbitrary_precision() {
+    assert_eq!(
+      interpret("N[PolyLog[2, 7/10], 20]").unwrap(),
+      interpret("N[PolyLog[2, 7/10], 20]").unwrap()
+    );
+    for (code, digits) in [
+      ("N[PolyLog[2, 7/10], 25]", "0.88937762428603873860100627"),
+      ("N[PolyLog[3, -5], 25]", "-3.537511437618607535676814"),
+      ("N[PolyLog[5, -9/10], 25]", "-0.877187023392620634863197"),
+      (
+        "N[PolyLog[2, 1/3], 40]",
+        "0.3662132299770634876167462976642627638020",
+      ),
+    ] {
+      let value = interpret(code).unwrap();
+      assert!(value.starts_with(digits), "{code}: {value}");
+    }
   }
 }

@@ -131,7 +131,8 @@ fn reorder_factored_product(result: Expr) -> Expr {
   // Factor[(-5+2x-x^2-x^3)(-4-2x+5x^2+3x^3)] →
   // -((1 + x)*(-4 + 2*x + 3*x^2)*(5 - 2*x + x^2 + x^3)). Ties keep
   // construction order (stable), so cyclotomic products are untouched.
-  fn sum_degree(e: &Expr) -> Option<usize> {
+  // Sums in different variables have no degree order: (3 + x^3)*(2 + y).
+  fn sum_degree(e: &Expr) -> Option<(String, usize)> {
     let base = match e {
       Expr::BinaryOp {
         op: BinaryOperator::Power,
@@ -160,7 +161,8 @@ fn reorder_factored_product(result: Expr) -> Expr {
       return None;
     }
     let var = super::simplify::find_single_variable(base)?;
-    extract_poly_coeffs(base, &var).map(|c| c.len() - 1)
+    let degree = extract_poly_coeffs(base, &var)?.len() - 1;
+    Some((var, degree))
   }
 
   // A sum written out as such — not a power of one. The canonical tie-break
@@ -225,12 +227,12 @@ fn reorder_factored_product(result: Expr) -> Expr {
         // - 9]` writes the `-21*x^2` cubic before the `+21*x^2` one.
         || matches!(
           (sum_degree(a), sum_degree(b)),
-          (Some(da), Some(db))
-            if da > db
+          (Some((va, da)), Some((vb, db)))
+            if va == vb && (da > db
               || (da == db
                 && is_bare_sum(a)
                 && is_bare_sum(b)
-                && crate::functions::list_helpers_ast::compare_exprs(a, b) < 0)
+                && crate::functions::list_helpers_ast::compare_exprs(a, b) < 0))
         );
       if should_swap {
         factors.swap(i, i + 1);
@@ -3415,8 +3417,11 @@ fn product_square_free(expr: &Expr) -> Result<Option<Expr>, InterpreterError> {
   // factors keep their positions relative to each other; the final
   // reorder pass places them against the sums (x² after (-1+x), before
   // (1+x)).
+  // Sums in different variables keep the canonical product order:
+  // (3 + x^3)*(2 + y).
+  let univariate = super::simplify::find_single_variable(expr).is_some();
   let sum_key = |e: &Expr| -> Option<(usize, i128, Vec<(usize, i128)>)> {
-    if !is_sum(e) {
+    if !univariate || !is_sum(e) {
       return None;
     }
     let var = super::simplify::find_single_variable(e)?;
@@ -3813,7 +3818,44 @@ pub fn factor_square_free_list_ast(
   // (3x + x²)(1 + x + x²) lists x, 3 + x and 1 + x + x² separately rather
   // than refactoring the expanded quartic.
   if let Some(product) = product_square_free(&args[0])? {
-    return factored_expr_to_list(&product, false);
+    let list = factored_expr_to_list(&product, false)?;
+    // A power p^k lists the factors of p, so p sets the exponent gcd:
+    // (x - x^3)^2 gives {x, 2}, {-1 + x^2, 2}.
+    let source = match &args[0] {
+      Expr::FunctionCall { name, args }
+        if name == "Power" && args.len() == 2 =>
+      {
+        &args[0]
+      }
+      Expr::BinaryOp {
+        op: BinaryOperator::Power,
+        left,
+        ..
+      } => left.as_ref(),
+      other => other,
+    };
+    let expanded = expand_and_combine(source);
+    if let Some(var) = find_single_variable(&expanded)
+      && let Some(coeffs) = extract_poly_coeffs(&expanded, &var)
+      && let Expr::List(entries) = &list
+    {
+      let mut entries = entries.to_vec();
+      let start = entries
+        .iter()
+        .position(|e| {
+          matches!(e, Expr::List(p) if p.len() == 2
+            && !crate::functions::math_ast::is_concrete_number(&p[0]))
+        })
+        .unwrap_or(entries.len());
+      if let Some(sorted) =
+        order_square_free_factors(&entries[start..], &var, &coeffs)
+      {
+        entries.truncate(start);
+        entries.extend(sorted);
+      }
+      return Ok(Expr::List(entries.into()));
+    }
+    return Ok(list);
   }
 
   let expanded = expand_and_combine(&args[0]);
@@ -3891,20 +3933,59 @@ pub fn factor_square_free_list_ast(
     }
   }
 
-  // Factors order by leading coefficient, then constant term — not by
-  // canonical Sort: {x, 2}, {-5 + 2*x, 1} but {-1 + x^2, 1}, {x, 2}
-  // (wolframscript-verified).
-  pairs.sort_by(|(a, _), (b, _)| {
-    let lead = |c: &Vec<i128>| c.last().copied().unwrap_or(0);
-    lead(a).cmp(&lead(b)).then(a[0].cmp(&b[0]))
-  });
-
   for (factor_coeffs, mult) in &pairs {
     let factor_expr = int_coeffs_to_canonical_expr(factor_coeffs, &var);
     result.push(Expr::List(vec![factor_expr, Expr::Integer(*mult)].into()));
   }
+  if let Some(sorted) = order_square_free_factors(&result[1..], &var, &pp) {
+    result.truncate(1);
+    result.extend(sorted);
+  }
 
   Ok(Expr::List(result.into()))
+}
+
+/// Wolfram factors a univariate polynomial in y = x^g, g the gcd of its
+/// exponents, and lists the square-free factors by their degree in y, then
+/// as Sort orders the polynomials in y. The bare factor x is y there:
+/// {x, 2}, {-5 + 2*x, 1}, but {-1 + x^2, 1}, {x, 2} and {x, 2},
+/// {-2 + x^4, 1} (wolframscript-verified). `coeffs` are the whole
+/// polynomial's; `None` when a factor is no integer polynomial in `var`.
+fn order_square_free_factors(
+  entries: &[Expr],
+  var: &str,
+  coeffs: &[i128],
+) -> Option<Vec<Expr>> {
+  let g = coeffs
+    .iter()
+    .enumerate()
+    .filter(|(_, c)| **c != 0)
+    .fold(0usize, |acc, (i, _)| {
+      let (mut a, mut b) = (acc, i);
+      while b != 0 {
+        (a, b) = (b, a % b);
+      }
+      a
+    })
+    .max(1);
+  let mut keyed = Vec::with_capacity(entries.len());
+  for entry in entries {
+    let Expr::List(pair) = entry else { return None };
+    let factor = pair.first()?;
+    let factor_coeffs = extract_poly_coeffs(factor, var)?;
+    let deflated: Vec<i128> = if factor_coeffs.as_slice() == [0, 1] {
+      vec![0, 1]
+    } else {
+      factor_coeffs.iter().step_by(g).copied().collect()
+    };
+    let key = int_coeffs_to_canonical_expr(&deflated, var);
+    keyed.push((deflated.len(), key, entry.clone()));
+  }
+  keyed.sort_by(|(la, ka, _), (lb, kb, _)| {
+    la.cmp(lb)
+      .then_with(|| crate::functions::list_helpers_ast::canonical_cmp(ka, kb))
+  });
+  Some(keyed.into_iter().map(|(_, _, entry)| entry).collect())
 }
 
 /// Extract the integer GCD content from a multi-variable expanded

@@ -259,7 +259,7 @@ fn collect_plus_terms(e: &Expr, out: &mut Vec<Expr>) {
 
 /// Whether a canonical Plus term carries a negative leading sign
 /// (a negative number, `-x`, or a product with a negative coefficient).
-fn term_is_negative(e: &Expr) -> bool {
+pub(crate) fn term_is_negative(e: &Expr) -> bool {
   match e {
     Expr::Integer(n) => *n < 0,
     Expr::Real(v) => *v < 0.0,
@@ -1099,8 +1099,8 @@ fn build_complex_float_result(
   )
 }
 
-/// Correctly rounded `sin`/`cos`/`sinh`/`cosh` (and the inverse `atanh` and
-/// `acosh`) of a machine real. The
+/// Correctly rounded `sin`/`cos`/`sinh`/`cosh` (and the inverse `atan`,
+/// `atanh` and `acosh`) of a machine real. The
 /// platform libm's versions differ by ULPs between macOS, glibc and MSVC, which
 /// would move the last digit of the complex machine values built from them.
 mod cr {
@@ -5771,17 +5771,14 @@ pub fn arcsech_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         return Ok(Expr::Real(cr::acosh(1.0 / x)));
       }
       // |x| > 1: 1/x lies in (-1, 1), where ArcCosh is purely imaginary,
-      // I ArcCos[1/x]. The angle is taken as the argument of
-      // 1/x + I Sqrt[1 - 1/x^2] rather than with the platform's `acos`,
-      // which can be an ulp off wolframscript's (ArcSech[2.] = I Pi/3), and
-      // the real part is exactly 0. Scaled by |x| that point is
-      // Sign[x] + I Sqrt[x^2 - 1], with x^2 - 1 formed as
-      // (|x| - 1)(|x| + 1) so no digits cancel close to the branch point.
+      // I ArcCos[1/x] with the machine 1/x, as ArcCos computes it and as
+      // wolframscript does: ArcSech[1.0000001] is
+      // I 0.0004472135770144862 and ArcSech[1.3] I 0.6931599075767539,
+      // not the accurate ArcTan[Sqrt[x^2 - 1]] (…661603, …538). The real
+      // part is exactly 0.
       let y = 1.0 / x;
       if y.abs() < 1.0 {
-        let a = x.abs();
-        let height = ((a - 1.0) * (a + 1.0)).sqrt();
-        return build_complex_float_result(0.0, height.atan2(x.signum()));
+        return build_complex_float_result(0.0, y.acos());
       }
       // -1 <= x < 0: delegate for the complex result.
       return crate::evaluator::evaluate_function_call_ast(

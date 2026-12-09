@@ -5264,11 +5264,13 @@ pub fn expr_to_box_form(expr: &Expr) -> Expr {
       for (i, op) in operators.iter().enumerate() {
         let op_str = match op {
           ComparisonOp::Equal => "==",
-          ComparisonOp::NotEqual => "!=",
+          // StandardForm boxes carry the relation glyphs:
+          // `ToBoxes[a >= b]` is `RowBox[{"a", "\[GreaterEqual]", "b"}]`.
+          ComparisonOp::NotEqual => "\u{2260}",
           ComparisonOp::Less => "<",
-          ComparisonOp::LessEqual => "<=",
+          ComparisonOp::LessEqual => "\u{2264}",
           ComparisonOp::Greater => ">",
-          ComparisonOp::GreaterEqual => ">=",
+          ComparisonOp::GreaterEqual => "\u{2265}",
           ComparisonOp::SameQ => "===",
           ComparisonOp::UnsameQ => "=!=",
         };
