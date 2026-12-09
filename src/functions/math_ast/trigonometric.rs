@@ -1149,6 +1149,18 @@ mod cr {
       f64::atanh,
     )
   }
+  /// `ArcTanh[1/x]`, with the reciprocal taken in extended precision too.
+  pub(super) fn acoth(x: f64) -> f64 {
+    eval(
+      x,
+      |v, cc| {
+        BigFloat::from_i32(1, 192)
+          .div(v, 192, RoundingMode::ToEven)
+          .atanh(192, RoundingMode::ToEven, cc)
+      },
+      |v| (1.0 / v).atanh(),
+    )
+  }
   pub(super) fn cosh(x: f64) -> f64 {
     eval(x, |v, cc| v.cosh(192, RoundingMode::ToEven, cc), f64::cosh)
   }

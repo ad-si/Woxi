@@ -10180,6 +10180,19 @@ fn inset_as_text_args(args: &[Expr]) -> Vec<Expr> {
     Some(Expr::Identifier(a)) if a == "Automatic" => text_args[1] = center(),
     _ => {}
   }
+  // Without an explicit `opos`, a position named by the region's sides
+  // (`{Center, Bottom}`) puts the label's matching point there, so it stays
+  // inside the region (see `inset_object_anchor`).
+  if text_args.len() == 2
+    && let Expr::List(items) = &text_args[1]
+    && items.len() == 2
+    && items.iter().all(|i| matches!(i, Expr::Identifier(_)))
+    && let Some((ox, oy)) = symbolic_alignment_offset(&text_args[1])
+  {
+    text_args.push(Expr::List(
+      vec![Expr::Integer(ox), Expr::Integer(oy)].into(),
+    ));
+  }
   // `dirs` is either the pair `{{dx, dy}, {ex, ey}}` of the object's axis
   // directions or just the x direction `{dx, dy}`.
   let x_direction = match positional.get(4) {
@@ -39044,6 +39057,29 @@ pub(crate) fn defers_as_held(expr: &Expr) -> Option<Expr> {
 /// the same story as `Text[…]`: `control_group_items` already unwraps it to
 /// look for a nested control layout, so a bare `Item[…]` reaching here never
 /// held one and is always plain text too.
+/// A static annotation row of a Manipulate (`Style[TraditionalForm[f["x"]],
+/// 10]` between the controls) as Wolfram shows it: evaluated once, so a call
+/// of a function the notebook defines reads as the expression it expands to
+/// rather than as the call. The control variables stay symbolic while it
+/// evaluates (they are installed at their initial values while the specs are
+/// parsed), and an annotation that fails to evaluate keeps its source form.
+fn evaluate_static_annotation(spec: &Expr, control_names: &[String]) -> Expr {
+  let locals: Vec<Expr> = control_names.iter().map(|n| id_expr(n)).collect();
+  let block = call("Block", vec![Expr::List(locals.into()), spec.clone()]);
+  crate::push_quiet();
+  let result = evaluate_expr_to_expr(&block);
+  crate::pop_quiet();
+  match result {
+    Ok(evaluated)
+      if matches!(&evaluated, Expr::FunctionCall { name, .. }
+        if is_manipulate_annotation_head(name)) =>
+    {
+      evaluated
+    }
+    _ => spec.clone(),
+  }
+}
+
 pub(crate) fn is_manipulate_annotation_head(name: &str) -> bool {
   is_style_wrapper(name)
     || matches!(name, "Text" | "TextCell" | "Item" | "Row" | "Column")
@@ -61488,7 +61524,8 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
           && !annotation_contains_dynamic(spec)
           && !annotation_contains_action_menu(spec) =>
       {
-        let label_runs = manipulate_label_runs(spec, false);
+        let evaluated = evaluate_static_annotation(spec, &sibling_names);
+        let label_runs = manipulate_label_runs(&evaluated, false);
         controls.push(ManipulateControl::Heading {
           label: flatten_label_runs(&label_runs),
           label_runs,
