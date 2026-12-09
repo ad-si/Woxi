@@ -239,7 +239,8 @@ impl PlotOptions {
         }
         "ColorFunction" => color_function = Some(value.clone()),
         "ColorFunctionScaling" => {
-          opts.scaling = !matches!(value, Expr::Identifier(v) if v == "False");
+          opts.scaling =
+            crate::functions::plot::color_function_scaling_on(value);
         }
         "OpacityFunction" => {
           let function =

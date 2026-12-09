@@ -2444,3 +2444,44 @@ mod complex_float_trig_tests {
     );
   }
 }
+
+mod re_im_linear_parts_tests {
+  use woxi::interpret;
+
+  #[test]
+  fn re_im_split_sum_with_complex_terms_under_real_factors() {
+    // The complex pieces only appear linearly (each product has at most one
+    // complex factor), so Re/Im split the sum term by term.
+    let z = "3 + (1 + 2 I)/Sqrt[5] - Sqrt[2] (2 - I) Sqrt[3]";
+    assert_eq!(
+      interpret(&format!("FreeQ[{{Re[{z}], Im[{z}]}}, Re | Im]")).unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret(&format!(
+        "Chop[N[{{Re[{z}], Im[{z}]}} - ReIm[N[{z}, 30]], 30], 10^-25]"
+      ))
+      .unwrap(),
+      "{0, 0}"
+    );
+  }
+
+  #[test]
+  fn abs_of_repeated_circle_inversions_stays_fast() {
+    // Repeated inversions in circles with radical centers nest sums of
+    // radicals under real denominators. Re, Im and Abs used to expand the
+    // whole argument with ComplexExpand, which grows exponentially with the
+    // nesting and never finished; the exact Abs must agree with the
+    // high-precision one.
+    let setup = "inv[z_, c_] := (z - c)/Abs[z - c]^2 + c; \
+                 w = Nest[inv[inv[#, Sqrt[3] + 2 I], -1 - I] &, 1/2 + I/3, 2];";
+    assert_eq!(
+      interpret(&format!(
+        "{setup} Chop[N[{{Re[w], Im[w], Abs[w]}} - \
+         Append[ReIm[N[w, 40]], Abs[N[w, 40]]], 30], 10^-25]"
+      ))
+      .unwrap(),
+      "{0, 0, 0}"
+    );
+  }
+}

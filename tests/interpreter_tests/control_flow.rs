@@ -140,6 +140,25 @@ mod module_pattern_renaming {
   use super::*;
 
   #[test]
+  fn head_pattern_follows_local_rename() {
+    clear_state();
+    // A pattern standing as the head (`a_[i_]`) is renamed along with the
+    // local it names, so its binding reaches the body and the condition.
+    assert_eq!(
+      interpret("Module[{a}, Cases[{x[1], y[2]}, a_[_] :> a]]").unwrap(),
+      "{x, y}"
+    );
+    assert_eq!(
+      interpret(
+        "Module[{nd, a, i}, Cases[{x[1], nd[2], nd[5]}, \
+         a_[i_] /; MemberQ[Array[nd, 3], a[i]]] === {nd[2]}]"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  #[test]
   fn pattern_variable_follows_local_rename() {
     clear_state();
     // Regression: Module renames a local throughout the body — including

@@ -11054,6 +11054,34 @@ mod cases {
     );
   }
   #[test]
+  fn to_boxes_relations_use_glyphs() {
+    // StandardForm boxes of a relation carry the typeset glyphs:
+    // `ToBoxes[a >= b]` is `RowBox[{"a", "\[GreaterEqual]", "b"}]`.
+    assert_case(
+      r#"ToBoxes[a >= b] === RowBox[{"a", "\[GreaterEqual]", "b"}]"#,
+      "True",
+    );
+    assert_case(
+      r#"ToBoxes[a <= b] === RowBox[{"a", "\[LessEqual]", "b"}]"#,
+      "True",
+    );
+    assert_case(
+      r#"ToBoxes[a != b] === RowBox[{"a", "\[NotEqual]", "b"}]"#,
+      "True",
+    );
+    assert_case(
+      r#"ToBoxes[a < b <= c] === RowBox[{"a", "<", "b", "\[LessEqual]", "c"}]"#,
+      "True",
+    );
+    // `==`, `<` and `>` keep their ASCII spelling.
+    assert_case(
+      r#"ToBoxes[a == b > c] === RowBox[{"a", "==", "b", ">", "c"}]"#,
+      "True",
+    );
+    // The boxes read back as the same relation.
+    assert_case("ToExpression[ToBoxes[a >= b/c]]", "a >= b/c");
+  }
+  #[test]
   fn to_boxes_fraction_sum_numerator() {
     // Issue #299: (1+x)/10 rendered as `1 (1+x)` over 10 — the unit factor
     // from Rational[1,10]'s numerator leaked into the box-form numerator.
@@ -15878,6 +15906,28 @@ fn held_negation_and_sum_chain_forms() {
   }
 }
 
+// A looser operator on either side of a held `a + (-b)` keeps its
+// brackets when the sum prints as a subtraction (found by the differential
+// fuzzer: `(5 /. _Integer) + (-Divide[-1, 4])` lost them).
+#[test]
+fn held_subtraction_brackets_looser_operands() {
+  for (input, expected) in [
+    ("Hold[(a /. b) + (-c)]", "Hold[(a /. b) - c]"),
+    ("Hold[(a /. b) + (-2 c)]", "Hold[(a /. b) - 2*c]"),
+    ("Hold[(a /. b) + (-1/4)]", "Hold[(a /. b) - 4^(-1)]"),
+    ("Hold[(a -> b) + -3]", "Hold[(a -> b) - 3]"),
+    ("Hold[(a = b) + (-(c /. d))]", "Hold[(a = b) - (c /. d)]"),
+    ("Hold[a + (-(b + c))]", "Hold[a - (b + c)]"),
+    ("Hold[a + b + (-c)]", "Hold[a + b - c]"),
+    (
+      "HoldForm[((5 /. _Integer) + (-Divide[-1, 4])) ;; 2]",
+      "HoldForm[Span[(5 /. _Integer) - -1/4, 2]]",
+    ),
+  ] {
+    assert_eq!(interpret(input).unwrap(), expected, "{input}");
+  }
+}
+
 // A held `a - 0` is `Plus[a, 0]` and `-(0)` is `0`: zero has no sign.
 #[test]
 fn held_subtracted_and_negated_zero() {
@@ -16109,6 +16159,43 @@ mod box_code_inside_linear_syntax_group {
       )
       .unwrap(),
       "True"
+    );
+  }
+}
+
+// Divide (Precedence 470) binds tighter than Times (400), the ring
+// operators up to Backslash (460) and implicit multiplication, and looser
+// than unary minus (480), as in wolframscript's parser.
+#[test]
+fn divide_binds_tighter_than_times() {
+  for (input, expected) in [
+    ("Hold[x*y/z]", "Hold[Times[x, Times[y, Power[z, -1]]]]"),
+    ("Hold[x/y*z]", "Hold[Times[Times[x, Power[y, -1]], z]]"),
+    ("Hold[x*y/z*w]", "Hold[Times[x, Times[y, Power[z, -1]], w]]"),
+    (
+      "Hold[a*b/c/d]",
+      "Hold[Times[a, Times[Times[b, Power[c, -1]], Power[d, -1]]]]",
+    ),
+    ("Hold[2 x/3]", "Hold[Times[2, Times[x, Power[3, -1]]]]"),
+    (
+      "Hold[-x y/z]",
+      "Hold[Times[Times[-1, x], Times[y, Power[z, -1]]]]",
+    ),
+    ("Hold[-a/b]", "Hold[Times[Times[-1, a], Power[b, -1]]]"),
+    ("Hold[a . b/c]", "Hold[Times[Dot[a, b], Power[c, -1]]]"),
+    (
+      "Hold[a \\[CircleTimes] b/c]",
+      "Hold[CircleTimes[a, Times[b, Power[c, -1]]]]",
+    ),
+    (
+      "Hold[2 - 12*y/z]",
+      "Hold[Plus[2, Times[-1, 12, Times[y, Power[z, -1]]]]]",
+    ),
+  ] {
+    assert_eq!(
+      interpret(&format!("ToString[FullForm[{input}]]")).unwrap(),
+      expected,
+      "{input}"
     );
   }
 }

@@ -18027,11 +18027,11 @@ Cell[BoxData[
 
     // Turning the checkbox on adds the green plane, clipped to the box.
     let open = render("True");
-    // The pieces of a translucent flat face are filled as one `<path>`.
+    // Faces of one color may be batched into a single `<path>`, so count
+    // both element kinds.
     let greens = |svg: &str| {
       svg
         .split('<')
-        .skip(1)
         .filter(|t| t.starts_with("polygon") || t.starts_with("path"))
         .filter(|t| {
           t.split_once("fill=\"rgb(")

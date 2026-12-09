@@ -4670,25 +4670,26 @@ impl ManipulateState {
           .tracked_symbols
           .as_ref()
           .is_some_and(|t| t.iter().any(|n| *n == name));
-        // Without `TrackedSymbols` the front end tracks every symbol the
-        // body mentions (`TrackedSymbols :> Full`), so a body stepping a
-        // hidden variable it reads (`state = step[state]; draw[state]`)
-        // runs again on its own, until a pass leaves the variable alone.
-        // A variable only an inner `Dynamic[…]` reads is refreshed with
-        // that `Dynamic` instead (see `dynamic_feedback_vars`), and a timed
-        // `Refresh` paces its body by its own interval.
-        let implicitly_tracked = self.tracked_symbols.is_none()
+        // Without `TrackedSymbols`, the body's own `Dynamic` tracks every
+        // `Manipulate` variable it reads outside its inner `Dynamic`s,
+        // hidden `ControlType -> None` state included: a body stepping
+        // such a variable (`s = step[s, target]`) runs again until a pass
+        // leaves it alone. A `Refresh[…, UpdateInterval -> t]` paces the
+        // body itself instead.
+        let default_tracked_state = self.tracked_symbols.is_none()
           && self.refresh_interval.is_none()
-          && !self.dynamic_feedback_vars.contains(&name)
-          && self.dynamic_outer_reads.contains(&name);
-        let explicitly_tracked = explicitly_tracked || implicitly_tracked;
+          && self.dynamic_outer_reads.contains(&name)
+          && !self.module_locals.contains(&name)
+          && !self.dynamic_feedback_vars.contains(&name);
         if slot.1 != value
           && (explicitly_tracked
+            || default_tracked_state
             || self.module_locals.contains(&name)
             || self.dynamic_feedback_vars.contains(&name))
         {
           self.self_refreshing = true;
           if explicitly_tracked
+            || default_tracked_state
             || self.module_locals.contains(&name)
             || self.dynamic_outer_reads.contains(&name)
           {
@@ -4748,6 +4749,14 @@ impl ManipulateState {
     if retries_left > 0 && moved_tracked_control {
       self.reevaluate_inner(retries_left - 1);
       return;
+    }
+    // A body that still moves a tracked control once the settle passes
+    // are spent (a random walk `xy = Clip[xy + RandomReal[…], …]` while a
+    // "random moves" checkbox is on) never settles; the front end keeps
+    // re-running it, so the timer drives it on.
+    if moved_tracked_control {
+      self.self_refreshing = true;
+      self.refresh_inner_only = false;
     }
     // A `Dynamic` late in the body may set a module variable an earlier one
     // reads (`r = NSolve[…]` after a `Dynamic[… /. r]`); the front end
@@ -15771,6 +15780,85 @@ mod dynamic_feedback_tests {
       .find(|(n, _)| n == name)
       .map(|(_, v)| v.clone())
       .unwrap_or_default()
+  }
+
+  /// As part of a scheduled QA routine, Woxi Studio was tested against a
+  /// randomly sampled Wolfram Demonstration notebook (a trail of points
+  /// that a hidden `ControlType -> None` variable steps toward a target
+  /// once per evaluation of the body). Without `TrackedSymbols`, the body's
+  /// `Dynamic` tracks that hidden variable, so Wolfram keeps re-running the
+  /// body until the trail reaches the target; the Studio ran it once per
+  /// control change and the trail froze half way. This is a self-authored,
+  /// construct-equivalent example.
+  #[test]
+  fn body_stepping_hidden_state_keeps_refreshing_until_it_settles() {
+    let code = r#"Manipulate[
+      If[Abs[pos - target] > 1, pos = pos + Sign[target - pos]];
+      Graphics[{Point[{pos, 0}]}, PlotRange -> {{0, 10}, {-1, 1}}],
+      {{target, 0}, 0, 10, 1},
+      {{pos, 0}, ControlType -> None}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    assert!(state.error.is_none(), "body failed: {:?}", state.error);
+    assert!(!state.wants_tick(), "a settled body needs no timer");
+
+    assert!(state.slide_continuous(0, 5.0));
+    state.reevaluate();
+    assert_eq!(var(&state, "pos"), "1", "one step per evaluation");
+    assert!(state.wants_tick(), "the moved state is tracked");
+    for _ in 0..10 {
+      if !state.wants_tick() {
+        break;
+      }
+      state.tick();
+    }
+    assert_eq!(var(&state, "pos"), "4", "the body ran until it settled");
+    assert!(!state.wants_tick(), "it stops once a pass changes nothing");
+  }
+
+  /// Explicit `TrackedSymbols` that leave the hidden variable out keep the
+  /// body from re-running on its own writes.
+  #[test]
+  fn untracked_hidden_state_does_not_refresh_the_body() {
+    let code = r#"Manipulate[
+      If[Abs[pos - target] > 1, pos = pos + Sign[target - pos]];
+      Graphics[{Point[{pos, 0}]}, PlotRange -> {{0, 10}, {-1, 1}}],
+      {{target, 0}, 0, 10, 1},
+      {{pos, 0}, ControlType -> None},
+      TrackedSymbols :> {target}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    assert!(state.slide_continuous(0, 5.0));
+    state.reevaluate();
+    assert_eq!(var(&state, "pos"), "1");
+    assert!(!state.wants_tick(), "pos is not tracked");
+  }
+
+  /// A body that moves one of its own controls on every pass (a random
+  /// walk while a checkbox is on) never settles, so the timer keeps
+  /// driving it after the settle passes of one frame are spent.
+  #[test]
+  fn body_moving_its_control_every_pass_keeps_refreshing() {
+    let code = r#"Manipulate[
+      If[walk, x = Mod[x + 1, 100]];
+      Graphics[{Point[{x, 0}]}, PlotRange -> {{0, 100}, {-1, 1}}],
+      {{x, 0}, 0, 100, 1},
+      {{walk, False}, {False, True}}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    assert!(!state.wants_tick(), "idle while the walk is off");
+    assert!(state.select_discrete_index(1, 1));
+    state.reevaluate();
+    assert!(state.wants_tick(), "the walk keeps going");
+    let before = state.controls[0].current_code();
+    state.tick();
+    assert_ne!(state.controls[0].current_code(), before, "a tick steps it");
   }
 
   #[test]

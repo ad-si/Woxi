@@ -10630,6 +10630,10 @@ struct StyleState3D {
   /// `(bold, italic)`: `Style[…, Bold]` / `Style[…, Italic]` (or
   /// `FontWeight -> Bold` / `FontSlant -> Italic`) around `Text` labels.
   font_face: (bool, bool),
+  /// The face `Style[…, FontFamily -> "Times"]` (or a `FontFamily -> f`
+  /// directive in the primitive list) sets `Text` labels in. `None` keeps
+  /// the graphic's default sans-serif face.
+  font_family: Option<String>,
   /// The panel `Background -> color` paints behind the `Text` labels, as
   /// a `Style[Text[…], Background -> color]` wrapper or the label's own
   /// option gives it. `None` draws the label straight on the scene.
@@ -10728,6 +10732,7 @@ impl Default for StyleState3D {
       arrowheads: None,
       font_size: None,
       font_face: (false, false),
+      font_family: None,
       text_background: None,
       face_form: None,
     }
@@ -10965,6 +10970,10 @@ fn apply_3d_directive(expr: &Expr, style: &mut StyleState3D) -> bool {
   // it, as the same rule does in 2D `Graphics`.
   if let Some(size) = font_size_rule(expr) {
     style.font_size = Some(size);
+    return true;
+  }
+  if let Some(family) = font_family_rule(expr) {
+    style.font_family = Some(family);
     return true;
   }
   if matches!(expr, Expr::Rule { .. })
@@ -11542,7 +11551,7 @@ impl FacetColorFunction {
       }
       Expr::Identifier(name) if name == "ColorFunctionScaling" => {
         self.unscaled =
-          matches!(replacement, Expr::Identifier(n) if n == "False");
+          !crate::functions::plot::color_function_scaling_on(replacement);
       }
       _ => {}
     }
@@ -13463,6 +13472,63 @@ fn font_size_rule(directive: &Expr) -> Option<f64> {
   }
 }
 
+/// The face a `FontFamily -> "name"` directive sets text in.
+fn font_family_rule(directive: &Expr) -> Option<String> {
+  match directive {
+    Expr::Rule {
+      pattern,
+      replacement,
+    } if matches!(pattern.as_ref(), Expr::Identifier(k) if k == "FontFamily") => {
+      match replacement.as_ref() {
+        Expr::String(f) if !f.is_empty() => Some(f.clone()),
+        _ => None,
+      }
+    }
+    _ => None,
+  }
+}
+
+/// The face the `Style` (and `Framed`) wrappers of a label set it in: the
+/// innermost `FontFamily` wins, as it is nearest the text.
+fn label_font_family(expr: &Expr) -> Option<String> {
+  let mut family = None;
+  let mut current = expr;
+  while let Expr::FunctionCall { name, args } = current
+    && matches!(name.as_str(), "Style" | "Framed")
+    && !args.is_empty()
+  {
+    if name == "Style"
+      && let Some(f) = args[1..].iter().rev().find_map(font_family_rule)
+    {
+      family = Some(f);
+    }
+    current = &args[0];
+  }
+  family
+}
+
+/// Whether a label is a `Grid` (possibly under `Style`) that draws a
+/// frame (`Frame -> True`, `All`, …): its rules cannot be set as lines of
+/// text, so it is laid out as a picture, as a 2D `Text[Grid[…]]` is.
+fn is_framed_grid_label(expr: &Expr) -> bool {
+  match expr {
+    Expr::FunctionCall { name, args }
+      if name == "Style" && !args.is_empty() =>
+    {
+      is_framed_grid_label(&args[0])
+    }
+    Expr::FunctionCall { name, args } if name == "Grid" && args.len() >= 2 => {
+      args[1..].iter().any(|opt| {
+        matches!(opt, Expr::Rule { pattern, replacement }
+          if matches!(pattern.as_ref(), Expr::Identifier(k) if k == "Frame")
+            && !matches!(replacement.as_ref(),
+              Expr::Identifier(v) if v == "None" || v == "False"))
+      })
+    }
+    _ => false,
+  }
+}
+
 fn font_face_directive(directive: &Expr) -> Option<(bool, bool)> {
   match directive {
     Expr::Identifier(n) if n == "Bold" => Some((true, false)),
@@ -13494,9 +13560,13 @@ fn push_text3d_label(
   style: &StyleState3D,
   prims: &mut Vec<Primitive3D>,
 ) {
-  if let Some(picture) =
-    crate::functions::graphics::layout_grid_picture(label_expr)
-  {
+  let grid_picture =
+    crate::functions::graphics::layout_grid_picture(label_expr).or_else(|| {
+      is_framed_grid_label(label_expr)
+        .then(|| crate::functions::graphics::layout_picture(label_expr))
+        .flatten()
+    });
+  if let Some(picture) = grid_picture {
     prims.push(Primitive3D::Text3D {
       label: String::new(),
       pos,
@@ -13550,6 +13620,9 @@ fn push_text3d_label(
   }
   let mut text_style = style.clone();
   text_style.without_face_form();
+  if let Some(family) = label_font_family(label_expr) {
+    text_style.font_family = Some(family);
+  }
   if let Some(c) = color {
     text_style.color = Some((
       (c.r.clamp(0.0, 1.0) * 255.0).round() as u8,
@@ -14942,6 +15015,10 @@ fn collect_3d_primitives_styled(
             }
             if let Some(size) = font_size_rule(&evaluated) {
               style.font_size = Some(size);
+              continue;
+            }
+            if let Some(family) = font_family_rule(&evaluated) {
+              style.font_family = Some(family);
               continue;
             }
             match try_eval_to_f64(&evaluated) {
@@ -19983,6 +20060,7 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             arrowheads: None,
             font_size: None,
             font_face: (false, false),
+            font_family: None,
             text_background: None,
             face_form: None,
           },
@@ -20224,6 +20302,20 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             1.0
           }
         })
+      }
+      // Any other opaque closed surface whose facets are wound alike (a
+      // `Tube`, closed by its caps) hides its far side as well, convex or
+      // not. Left in, the far facets of a thin tube, whose depths nearly
+      // match the near ones', were painted over them in a sawtooth along
+      // its whole length.
+      Primitive3D::Surface3D {
+        tris: surface,
+        smooth: true,
+        ..
+      } if prim_opacity >= 1.0 && closed_center.is_none() => {
+        let corners: Vec<[Point3D; 3]> =
+          surface.iter().map(|&(a, b, c)| [a, b, c]).collect();
+        crate::functions::smooth_shading::closed_coherent_side(&corners)
       }
       _ => None,
     };
@@ -21978,6 +22070,13 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     if let Some((pic, w, h)) = picture {
       let x = sx - w / 2.0 - offset.0 * w / 2.0;
       let y = sy - h / 2.0 + offset.1 * h / 2.0;
+      // `Background -> color` fills the picture's box (a framed grid's
+      // panel), behind its contents.
+      if let Some((r, g, b)) = style.text_background {
+        svg.push_str(&format!(
+          "<rect x=\"{x:.1}\" y=\"{y:.1}\" width=\"{w:.1}\" height=\"{h:.1}\" fill=\"rgb({r},{g},{b})\"{opacity_attr}/>\n",
+        ));
+      }
       svg.push_str(&pic.replacen(
         "<svg ",
         &format!("<svg x=\"{x:.1}\" y=\"{y:.1}\"{opacity_attr} "),
@@ -22005,6 +22104,11 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let x = sx - offset.0 * text_w / 2.0;
     let y = sy + offset.1 * text_h / 2.0;
     let mut style_attrs = String::new();
+    // The face a `FontFamily` names replaces the default one.
+    let font_family = style.font_family.as_deref().map_or_else(
+      || "sans-serif".to_string(),
+      crate::functions::graphics::svg_escape,
+    );
     if *bold {
       style_attrs.push_str(" font-weight=\"bold\"");
     }
@@ -22067,7 +22171,7 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let text_at = |tx: f64, ty: f64, anchor: &str, markup: &str| {
         format!(
           "<text x=\"{tx:.1}\" y=\"{ty:.1}\" text-anchor=\"{anchor}\" \
-               dominant-baseline=\"middle\" font-family=\"sans-serif\" \
+               dominant-baseline=\"middle\" font-family=\"{font_family}\" \
                font-size=\"{font_size:.1}\" fill=\"{fill_color}\"{style_attrs}>{markup}</text>"
         )
       };
@@ -22104,7 +22208,7 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let preserve_attr = crate::functions::plot::preserve_blanks_attr(&body);
     svg.push_str(&format!(
           "<text x=\"{x:.1}\" y=\"{y:.1}\" text-anchor=\"middle\" \
-           dominant-baseline=\"central\" font-family=\"sans-serif\" \
+           dominant-baseline=\"central\" font-family=\"{font_family}\" \
            font-size=\"{font_size:.1}\" fill=\"{fill_color}\"{style_attrs}{opacity_attr}{preserve_attr}>{body}</text>\n",
         ));
   }
@@ -29269,10 +29373,8 @@ pub fn spherical_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           color_fn = Some(replacement.as_ref().clone());
         }
         Expr::Identifier(name) if name == "ColorFunctionScaling" => {
-          color_scaling = !matches!(
-            replacement.as_ref(),
-            Expr::Identifier(n) if n == "False"
-          );
+          color_scaling =
+            crate::functions::plot::color_function_scaling_on(replacement);
         }
         Expr::Identifier(name) if name == "ImageSize" => {
           if let Some((w, h, _)) =
@@ -30786,7 +30888,7 @@ fn parametric_plot3d_curve_ast(
       && name == "ColorFunctionScaling"
     {
       color_scaling =
-        !matches!(replacement.as_ref(), Expr::Identifier(n) if n == "False");
+        crate::functions::plot::color_function_scaling_on(replacement);
     } else if let Expr::Rule {
       pattern,
       replacement,
@@ -32628,7 +32730,8 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           };
         }
         Expr::Identifier(name) if name == "ColorFunctionScaling" => {
-          color_scaling = !matches!(replacement.as_ref(), Expr::Identifier(n) if n == "False");
+          color_scaling =
+            crate::functions::plot::color_function_scaling_on(replacement);
         }
         Expr::Identifier(name) if name == "TextureCoordinateFunction" => {
           texture_fn = Some(replacement.as_ref().clone());
@@ -35862,6 +35965,48 @@ mod tube_tessellation_tests {
         v_len([rel[0] - t * d[0], rel[1] - t * d[1], rel[2] - t * d[2]])
       })
       .fold(f64::INFINITY, f64::min)
+  }
+
+  /// A round-capped tube swept along a winding (non-convex) curve is a
+  /// closed surface wound alike all over, facing out, so the renderer can
+  /// drop its far side.
+  #[test]
+  fn capped_tube_is_closed_and_faces_out() {
+    let pts: Vec<Point3D> = (0..40)
+      .map(|i| {
+        let t = i as f64 * 0.2;
+        Point3D {
+          x: t.cos(),
+          y: t.sin(),
+          z: t / 4.0,
+        }
+      })
+      .collect();
+    let radii = vec![0.1; pts.len()];
+    let detail = TubeDetail {
+      rings: 2,
+      cap_rings: 6,
+      sides: 24,
+    };
+    let tris: Vec<[Point3D; 3]> =
+      tessellate_tube(&pts, &radii, (TubeCaps::Round, TubeCaps::Round), detail)
+        .into_iter()
+        .map(|(a, b, c)| [a, b, c])
+        .collect();
+    assert_eq!(
+      crate::functions::smooth_shading::closed_coherent_side(&tris),
+      Some(1.0)
+    );
+    // Turning every facet over flips the side; dropping one opens it.
+    let flipped: Vec<_> = tris.iter().map(|t| [t[0], t[2], t[1]]).collect();
+    assert_eq!(
+      crate::functions::smooth_shading::closed_coherent_side(&flipped),
+      Some(-1.0)
+    );
+    assert_eq!(
+      crate::functions::smooth_shading::closed_coherent_side(&tris[1..]),
+      None
+    );
   }
 
   /// Every vertex of an open tube swept through sharp bends keeps the
