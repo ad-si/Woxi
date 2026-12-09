@@ -2267,6 +2267,21 @@ impl ManipulateState {
   /// Whether the panel display with index `display` (a live caption like
   /// the `" of ", Dynamic[r]` of `Row[{Control[…], " of ", Dynamic[r]}]`)
   /// stays on the line of the control drawn before it.
+  /// Whether the display at `display` is the picture a custom control
+  /// function draws for its own control (a `LocatorPane` strip) while that
+  /// control is hidden: the picture is part of the control, so it leaves the
+  /// panel along with it.
+  pub fn control_picture_is_hidden(&self, display: usize) -> bool {
+    self.control_pictures.contains(&display)
+      && self
+        .panel_displays
+        .iter()
+        .find(|(d, _)| *d == display)
+        .is_some_and(|(_, ctrl)| {
+          !self.control_is_visible.get(*ctrl).copied().unwrap_or(true)
+        })
+  }
+
   pub fn display_joins_previous_control(&self, display: usize) -> bool {
     let key = woxi::functions::graphics::row_joined_display_key(display);
     self.row_joined_controls.contains(&key)

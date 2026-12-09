@@ -62296,6 +62296,18 @@ fn unwrap_dynamic_control(expr: &Expr) -> &Expr {
   }
 }
 
+/// The arguments Manipulate applies a custom control function to: the
+/// variable's `Dynamic` alone for a `{u, func}` spec, and `Dynamic[u]` plus
+/// the list of the values preceding the function for `{u, umin, umax, …,
+/// func}` — so a builder written `f[Dynamic[v_], {a_, b_}]` sees the range.
+fn custom_control_builder_args(var: &str, preceding: Vec<Expr>) -> Vec<Expr> {
+  let mut args = vec![call1("Dynamic", Expr::Identifier(var.to_string()))];
+  if !preceding.is_empty() {
+    args.push(Expr::List(preceding.into()));
+  }
+  args
+}
+
 fn custom_locator_pane_options(items: &[Expr]) -> Option<Vec<Expr>> {
   fn find(expr: &Expr, var: &str) -> Option<Vec<Expr>> {
     match expr {
@@ -62318,7 +62330,7 @@ fn custom_locator_pane_options(items: &[Expr]) -> Option<Vec<Expr>> {
     }
   }
   let var = manipulate_spec_var_name(items)?;
-  items[1..].iter().find_map(|it| {
+  items[1..].iter().enumerate().find_map(|(i, it)| {
     // The echo holds a custom control function inside `Dynamic[…]`.
     let it = unwrap_dynamic_control(it);
     let Expr::Function { body } = it else {
@@ -62334,7 +62346,18 @@ fn custom_locator_pane_options(items: &[Expr]) -> Option<Vec<Expr>> {
         vec![
           it.clone(),
           Expr::List(
-            vec![call("Dynamic", vec![Expr::Identifier(var.clone())])].into(),
+            custom_control_builder_args(
+              &var,
+              items[1..=i]
+                .iter()
+                .filter(|b| {
+                  !matches!(b, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+                    && !matches!(b, Expr::Identifier(s) if is_control_type_name(s))
+                })
+                .map(|b| manipulate_bound_expr(b).0.clone())
+                .collect(),
+            )
+            .into(),
           ),
         ],
       );
@@ -72633,19 +72656,6 @@ fn parse_manipulate_control(
     return parse_manipulate_control(&restated, siblings);
   }
 
-  // `{{v, {a, b, …}, label}, lo, hi, MultiSlider[##] &}`: an N-handle slider
-  // binding `v` to a *list*. Woxi has no multi-handle widget, so the list
-  // stays a live binding at its initial value rather than collapsing into
-  // a single scalar slider that would reset it to a number.
-  if let Some(init @ Expr::List(_)) = explicit_initial.as_ref()
-    && items[1..]
-      .iter()
-      .any(|it| crate::syntax::expr_to_source_form(it).contains("MultiSlider["))
-  {
-    let value = manipulate_value_to_input_form(init);
-    return Some(ParsedControl::Fixed { name, value });
-  }
-
   // `Appearance -> "Vertical"` (or the bare symbol `Vertical`) stacks a
   // SetterBar/RadioButtonBar/CheckboxBar in a column instead of Wolfram's
   // default horizontal bar.
@@ -73255,9 +73265,13 @@ fn parse_manipulate_control(
   // its action, and evaluating here would *run* the reset instead of
   // storing it.
   let built = if let Some(Expr::Function { body }) = custom_builder {
+    let preceding: Vec<Expr> = bounds[..bounds.len() - 1]
+      .iter()
+      .map(|b| (*b).clone())
+      .collect();
     Some(crate::syntax::substitute_slots(
       body,
-      &[call1("Dynamic", Expr::Identifier(name.clone()))],
+      &custom_control_builder_args(&name, preceding),
     ))
   } else {
     None
@@ -73451,6 +73465,18 @@ fn parse_manipulate_control(
         crate::syntax::expr_to_source_form(built),
       ),
     });
+  }
+
+  // A builder that none of the forms above recognizes (an undefined
+  // `multiHandle[##] &` for a list-valued variable) leaves no widget to
+  // drive the variable, so a list value stays a live binding at its
+  // initial value rather than collapsing into a scalar slider over the
+  // range that would reset it to a number.
+  if built.is_some()
+    && let Some(init @ Expr::List(_)) = explicit_initial.as_ref()
+  {
+    let value = manipulate_value_to_input_form(init);
+    return Some(ParsedControl::Fixed { name, value });
   }
 
   // Color form:`{{u, uinit, ulbl}, color}` or the bare `{u, color}` —

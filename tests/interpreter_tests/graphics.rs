@@ -60256,6 +60256,76 @@ mod manipulate {
     assert!(!spec.controls.iter().any(|c| c.name() == "k"));
   }
 
+  // A custom control function after a range (`{{u, init}, umin, umax,
+  // func}`) is applied to `Dynamic[u]` *and* the list `{umin, umax}`, the
+  // way Wolfram calls it. A builder that reads that range — here a slider
+  // whose bounds come from the second argument — now sees it.
+  #[test]
+  fn custom_control_function_receives_the_spec_range() {
+    let expr = interpret_to_expr(
+      "Manipulate[u, {{u, 2, \"u\"}, 1, 7, Slider[#1, #2] &}]",
+    )
+    .unwrap();
+    let spec = extract_manipulate_spec(&expr).expect("well-formed Manipulate");
+    let slider = spec
+      .controls
+      .iter()
+      .find(|c| c.name() == "u")
+      .expect("u is a slider");
+    match slider {
+      ManipulateControl::Continuous { min, max, .. } => {
+        assert_eq!((*min, *max), (1.0, 7.0));
+      }
+      other => panic!("expected a slider, got {other:?}"),
+    }
+  }
+
+  // A user-defined control function `f[Dynamic[v_], {a_, b_}]` that draws
+  // a `LocatorPane` strip of markers over a module-local point list, whose
+  // `Dynamic[local, callback]` writes the markers' x positions back into
+  // `v`, becomes a draggable multi-point Locator control for `v` — with the
+  // pane's own range and `LocatorAutoCreate` limits. Before, the function
+  // was applied without the range, matched no definition, and the variable
+  // was pinned at its initial value with nothing to drag.
+  #[test]
+  fn ranged_custom_locator_strip_becomes_a_locator_control() {
+    let expr = interpret_to_expr(
+      "Manipulate[Total[cuts], \
+       {{cuts, {1, 4}, \"cuts\"}, 0, 8, strip[##] &}, \
+       Initialization :> (strip[Dynamic[v_], {a_, b_}] := \
+         DynamicModule[{q = {{a + 1, 0}, {b - 1, 0}}}, \
+           LocatorPane[Dynamic[q, Function[{val, w}, \
+             v = First /@ val; w = {#, 0} & /@ v, HoldAll]], \
+             Graphics[{}, PlotRange -> {{a, b}, {-1, 1}}], \
+             {{a, 0}, {b, 0}}, LocatorAutoCreate -> {2, 5}]])]",
+    )
+    .unwrap();
+    let spec = extract_manipulate_spec(&expr).expect("well-formed Manipulate");
+    let locator = spec
+      .controls
+      .iter()
+      .find(|c| c.name() == "cuts")
+      .expect("cuts is a control");
+    match locator {
+      ManipulateControl::Locator {
+        points,
+        x_min,
+        x_max,
+        auto_create,
+        point_limits,
+        derived,
+        ..
+      } => {
+        assert_eq!(*points, vec![(1.0, 0.0), (7.0, 0.0)]);
+        assert_eq!((*x_min, *x_max), (0.0, 8.0));
+        assert!(*auto_create);
+        assert_eq!(*point_limits, (2, 5));
+        assert!(derived.is_some(), "the strip derives cuts from its points");
+      }
+      other => panic!("expected a multi-point Locator control, got {other:?}"),
+    }
+  }
+
   // A Demonstration that drags a *list* of points drawn by a body-local
   // `LocatorPane` (e.g. a polygon's vertices) — with no `Specifications`
   // entry for that variable at all, only a plain `var = expr;` statement
@@ -64604,7 +64674,7 @@ mod manipulate {
       ),
       vec![(
         "u".to_string(),
-        "(((w = 1) & )[#]; ((w = #1) & )[#]) &".to_string()
+        "(((w = 1) & )[#1]; ((w = #1) & )[#1]) & ".to_string()
       )]
     );
     assert_eq!(
