@@ -5591,7 +5591,8 @@ pub fn arccoth_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         return Ok(id_expr("Indeterminate"));
       }
       if x.abs() > 1.0 {
-        return Ok(Expr::Real((1.0 / x).atanh()));
+        // Correctly rounded like ArcTanh, not the platform's `atanh`.
+        return Ok(Expr::Real(cr::atanh(1.0 / x)));
       } else if x == 0.0 {
         return crate::evaluator::evaluate_function_call_ast(
           "Complex",
