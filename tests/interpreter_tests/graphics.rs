@@ -49876,6 +49876,49 @@ mod graphics_grid {
     assert!(svg.contains("<polygon"), "{svg}");
   }
 
+  /// Regression: a sound under a `Text[…]` or `Style[…]` wrapper (on its
+  /// own, or as an item of a nested layout) is drawn as its sound box too,
+  /// rather than printed as the source text of its segments.
+  #[test]
+  fn sound_under_text_or_style_draws_a_sound_box() {
+    for code in [
+      "Style[Column[{\"tone\", Sound[Play[Sin[1000 t], {t, 0, 1}]]}], Red]",
+      "Text[Column[{\"a\", Column[{\"b\", Sound[{
+        Sound[Play[Sin[1000 t], {t, 0, 1}], {0, 1}],
+        Sound[Play[Sin[1500 t], {t, 0, 1}], {1, 2}]}]}]}]]",
+    ] {
+      clear_state();
+      let svg = interpret_with_stdout(code)
+        .unwrap()
+        .graphics
+        .unwrap_or_else(|| panic!("no graphics for {code}"));
+      assert!(!svg.contains("Sound["), "{code}: {svg}");
+      assert!(!svg.contains("Play["), "{code}: {svg}");
+      assert!(svg.contains("<polygon"), "{code}: play button in {svg}");
+    }
+  }
+
+  /// A sound shown on its own under a `Text[…]` or `Style[…]` wrapper
+  /// plays like the bare sound, instead of printing its `Sound[…]` source.
+  #[test]
+  fn sound_under_text_or_style_alone_is_playable_audio() {
+    for code in [
+      "Text[Sound[Play[Sin[1000 t], {t, 0, 1/2}]]]",
+      "Style[Sound[Play[Sin[1000 t], {t, 0, 1/2}]], 14]",
+    ] {
+      clear_state();
+      let r = interpret_with_stdout(code).unwrap();
+      let audio = r.sound.unwrap_or_else(|| panic!("no audio for {code}"));
+      let bytes = base64::engine::Engine::decode(
+        &base64::engine::general_purpose::STANDARD,
+        &audio.base64,
+      )
+      .expect("valid base64");
+      // 0.5 s at 8000 Hz, 16-bit mono.
+      assert_eq!(bytes.len(), 44 + 4000 * 2, "{code}");
+    }
+  }
+
   /// An `Invisible[…]` cell is laid out like any other but painted with no
   /// fill, so a grid keeps its shape while the cell reads blank.
   #[test]

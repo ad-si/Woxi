@@ -6138,6 +6138,46 @@ mod tests {
     );
   }
 
+  /// Regression: a `Sound` of two timed segments laid out in a `Column`
+  /// under `Text[…]` is drawn as a sound box whose play button emits the
+  /// whole sound at the current control values, instead of being printed
+  /// as the `Sound[…]` source text.
+  #[test]
+  fn sound_box_under_text_column_plays_when_pressed() {
+    let code = r#"Manipulate[
+      Text[Column[{Column[{"tone", Sound[{
+        Sound[Play[Sin[2 Pi f t], {t, 0, d}], {0, d}],
+        Sound[Play[Sin[3 Pi f t], {t, 0, d}], {d, 2 d}]}]}],
+        Plot[Sin[2 Pi f x], {x, 0, 1/100}]}, Center]],
+      {{f, 400}, 100, 1000}, {{d, 1/2}, 1/10, 2}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert_eq!(state.error, None, "build must not report an error");
+    let [region] = &state.button_regions[..] else {
+      panic!("expected one play button, got {:?}", state.button_regions);
+    };
+    assert!(
+      region.action.starts_with("EmitSound[Sound[{"),
+      "the play button emits the drawn sound, got {}",
+      region.action
+    );
+    let action = region.action.clone();
+    state.apply_button_action(&action);
+    let audio = state
+      .emitted_sound
+      .take()
+      .expect("pressing the play button should expose playable audio");
+    let bytes = base64::Engine::decode(
+      &base64::engine::general_purpose::STANDARD,
+      &audio.base64,
+    )
+    .expect("valid base64");
+    // Two 0.5 s segments at 8000 Hz, 16-bit mono.
+    assert_eq!(bytes.len(), 44 + 8000 * 2);
+  }
+
   /// A button whose action maps `EmitSound` over notes derived from a
   /// control (a "play the scale" button) queues every note, so the host
   /// plays the whole run rather than only its last note.
