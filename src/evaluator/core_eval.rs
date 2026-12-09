@@ -1696,6 +1696,10 @@ pub(crate) fn mentions_only_protected_symbols(expr: &Expr) -> bool {
       | Expr::BigFloat(..)
       | Expr::String(_) => true,
       Expr::Identifier(name) | Expr::Constant(name) => check(name),
+      // Inert data mentions no symbol at all. Answered from the memo of a
+      // shared or tree-backed list, so a value nested in itself step by
+      // step (`r = {r, x}` in a loop) is not walked whole on every step.
+      Expr::List(items) if is_shared_inert_list(items) => true,
       Expr::List(items) => items.iter().all(|i| go(i, seen)),
       Expr::FunctionCall { name, args } => {
         check(name) && args.iter().all(|a| go(a, seen))

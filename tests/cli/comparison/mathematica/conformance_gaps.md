@@ -4723,6 +4723,23 @@ Woxi has only the recursion limit in general (`$IterationLimit` is honored
 for a few rules that rewrite to themselves), so both kinds end with
 `RecursionLimit`.
 
+### Re-reading a symbolic expression nested over 1024 levels deep
+
+```sh
+wolframscript -code 'Depth[Nest[g[#, y] &, 0, 3000]]'                 # 3001
+woxi eval 'Depth[Nest[g[#, y] &, 0, 3000]]'                           # $RecursionLimit::reclim … TerminatedEvaluation[RecursionLimit]
+wolframscript -code 'r = {}; Do[r = {r, x^i}, {i, 2000}]; Depth[r]'   # 2002
+woxi eval 'r = {}; Do[r = {r, x^i}, {i, 2000}]; Depth[r]'             # $RecursionLimit::reclim
+```
+
+WL marks every evaluated subexpression, so wrapping an already evaluated
+value one level deeper only evaluates the new level. Woxi marks only shared
+stored lists, and only until an unprotected symbol is assigned (the loop
+variable here): an expression that mentions an unprotected symbol is
+evaluated all the way down again on every step. That costs one recursion
+level per nesting level and quadratic time. A nest of inert data
+(`r = {r, i^2}`) is not affected.
+
 ### SameQ of reals nested more than 256 levels deep
 
 ```sh
