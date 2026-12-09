@@ -7941,8 +7941,24 @@ fn tex_box_weight(expr: &Expr) -> usize {
 /// among them is bracketed. TraditionalForm (and so TeXForm) folds the
 /// coefficient into one fraction with factors of weight at most 2 (one
 /// less behind a minus): `\frac{\log (x)}{2}` but `\frac{1}{2} \log (2-2 u)`
-/// and `-\frac{1}{2} \sin (2 x)`.
+/// and `-\frac{1}{2} \sin (2 x)`. The imaginary unit of a complex
+/// coefficient (`Complex[0, -1/2] Sqrt[3]`) is part of the coefficient, not
+/// a factor of its own: `-\frac{i \sqrt{3}}{2}` like `-\frac{\sqrt{3}}{2}`.
 pub(crate) fn rational_coefficient_factors_weight(rest: &[Expr]) -> usize {
+  let is_imaginary_unit = |f: &Expr| {
+    matches!(f, Expr::Identifier(s) | Expr::Constant(s) if s == "I")
+      || matches!(f, Expr::FunctionCall { name, args }
+        if name == "Complex"
+          && matches!(args.as_slice(), [Expr::Integer(0), Expr::Integer(1)]))
+  };
+  if rest.iter().any(is_imaginary_unit) {
+    let real: Vec<Expr> = rest
+      .iter()
+      .filter(|f| !is_imaginary_unit(f))
+      .cloned()
+      .collect();
+    return rational_coefficient_factors_weight(&real);
+  }
   match rest {
     [] => 0,
     [only] => tex_box_weight(only),
