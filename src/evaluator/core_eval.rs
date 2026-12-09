@@ -4673,6 +4673,109 @@ fn evaluate_expr_to_expr_uncached(
         }
       }
 
+      // For homogeneous monotone chains (all Less, all LessEqual, all
+      // Greater, all GreaterEqual) detect contradictions across non-adjacent
+      // numeric values. `1 < 3 < x < 2` is False because 3 < ... < 2 cannot
+      // hold even though x is symbolic; without this scan the pair (3, x)
+      // would short-circuit to an unevaluated form.
+      use crate::functions::math_ast::try_eval_to_f64_with_infinity as try_eval_to_f64;
+      let monotone_op = operators.first().filter(|_| {
+        operators.iter().all(|op| {
+          matches!(
+            op,
+            ComparisonOp::Less
+              | ComparisonOp::LessEqual
+              | ComparisonOp::Greater
+              | ComparisonOp::GreaterEqual
+          )
+        }) && operators.iter().skip(1).all(|op| op == &operators[0])
+      });
+      if let Some(op) = monotone_op {
+        let nums: Vec<(usize, f64)> = values
+          .iter()
+          .enumerate()
+          .filter_map(|(i, e)| try_eval_to_f64(e).map(|n| (i, n)))
+          .collect();
+        for w in nums.windows(2) {
+          // f64 conversion silently rounds 1-ULP differences above
+          // ~2^53 to a tie — `2^60 < 2^60 + 1` would otherwise
+          // short-circuit to False. Use the BigInt path when both
+          // endpoints are exact integers; let the f64 fallback handle
+          // any pair that mixes a non-integer.
+          let exact = exact_integer_ord(&values[w[0].0], &values[w[1].0])
+            .or_else(|| big_range_ord(&values[w[0].0], &values[w[1].0]));
+          let ok = match (exact, op) {
+            (Some(o), ComparisonOp::Less) => {
+              matches!(o, std::cmp::Ordering::Less)
+            }
+            (Some(o), ComparisonOp::LessEqual) => {
+              !matches!(o, std::cmp::Ordering::Greater)
+            }
+            (Some(o), ComparisonOp::Greater) => {
+              matches!(o, std::cmp::Ordering::Greater)
+            }
+            (Some(o), ComparisonOp::GreaterEqual) => {
+              !matches!(o, std::cmp::Ordering::Less)
+            }
+            (None, _) => {
+              let (l, r) = (w[0].1, w[1].1);
+              let tol_eq = || {
+                machine_tolerant_equal(&values[w[0].0], &values[w[1].0], l, r)
+              };
+              match op {
+                ComparisonOp::Less => l < r && !tol_eq(),
+                ComparisonOp::LessEqual => l <= r || tol_eq(),
+                ComparisonOp::Greater => l > r && !tol_eq(),
+                ComparisonOp::GreaterEqual => l >= r || tol_eq(),
+                _ => true,
+              }
+            }
+            _ => true,
+          };
+          if !ok {
+            return Ok(bool_expr(false));
+          }
+        }
+        // The numeric relations all hold, so a run of numeric operands
+        // shrinks to the ends that still bound a symbolic neighbor:
+        // `1 < 2 < 3 < a` is `3 < a`, `a < 1 < 2 < 3` is `a < 1` and
+        // `a < 1 < 2 < 3 < b` is `a < 1 < 3 < b`.
+        if !nums.is_empty() && nums.len() < values.len() {
+          let numeric: Vec<bool> = (0..values.len())
+            .map(|i| nums.iter().any(|(j, _)| *j == i))
+            .collect();
+          let last = values.len() - 1;
+          let kept: Vec<Expr> = values
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| {
+              let i = *i;
+              if !numeric[i] {
+                return true;
+              }
+              let run_start = i == 0 || !numeric[i - 1];
+              let run_end = i == last || !numeric[i + 1];
+              let leading = (0..=i).all(|k| numeric[k]);
+              let trailing = (i..=last).all(|k| numeric[k]);
+              if leading {
+                run_end
+              } else if trailing {
+                run_start
+              } else {
+                run_start || run_end
+              }
+            })
+            .map(|(_, e)| e.clone())
+            .collect();
+          if kept.len() < values.len() {
+            return evaluate_expr_to_expr(&Expr::Comparison {
+              operators: vec![*op; kept.len() - 1],
+              operands: kept,
+            });
+          }
+        }
+      }
+
       // Comparisons with complex infinities: the four order relations are
       // invalid — emit `<Head>::nord` and stay unevaluated like
       // wolframscript — and Equal/Unequal between TWO complex infinities
@@ -4791,71 +4894,6 @@ fn evaluate_expr_to_expr_uncached(
           });
         }
         return Ok(result);
-      }
-
-      // For homogeneous monotone chains (all Less, all LessEqual, all
-      // Greater, all GreaterEqual) detect contradictions across non-adjacent
-      // numeric values. `1 < 3 < x < 2` is False because 3 < ... < 2 cannot
-      // hold even though x is symbolic; without this scan the pair (3, x)
-      // would short-circuit to an unevaluated form.
-      use crate::functions::math_ast::try_eval_to_f64_with_infinity as try_eval_to_f64;
-      let monotone_op = operators.first().filter(|_| {
-        operators.iter().all(|op| {
-          matches!(
-            op,
-            ComparisonOp::Less
-              | ComparisonOp::LessEqual
-              | ComparisonOp::Greater
-              | ComparisonOp::GreaterEqual
-          )
-        }) && operators.iter().skip(1).all(|op| op == &operators[0])
-      });
-      if let Some(op) = monotone_op {
-        let nums: Vec<(usize, f64)> = values
-          .iter()
-          .enumerate()
-          .filter_map(|(i, e)| try_eval_to_f64(e).map(|n| (i, n)))
-          .collect();
-        for w in nums.windows(2) {
-          // f64 conversion silently rounds 1-ULP differences above
-          // ~2^53 to a tie — `2^60 < 2^60 + 1` would otherwise
-          // short-circuit to False. Use the BigInt path when both
-          // endpoints are exact integers; let the f64 fallback handle
-          // any pair that mixes a non-integer.
-          let exact = exact_integer_ord(&values[w[0].0], &values[w[1].0])
-            .or_else(|| big_range_ord(&values[w[0].0], &values[w[1].0]));
-          let ok = match (exact, op) {
-            (Some(o), ComparisonOp::Less) => {
-              matches!(o, std::cmp::Ordering::Less)
-            }
-            (Some(o), ComparisonOp::LessEqual) => {
-              !matches!(o, std::cmp::Ordering::Greater)
-            }
-            (Some(o), ComparisonOp::Greater) => {
-              matches!(o, std::cmp::Ordering::Greater)
-            }
-            (Some(o), ComparisonOp::GreaterEqual) => {
-              !matches!(o, std::cmp::Ordering::Less)
-            }
-            (None, _) => {
-              let (l, r) = (w[0].1, w[1].1);
-              let tol_eq = || {
-                machine_tolerant_equal(&values[w[0].0], &values[w[1].0], l, r)
-              };
-              match op {
-                ComparisonOp::Less => l < r && !tol_eq(),
-                ComparisonOp::LessEqual => l <= r || tol_eq(),
-                ComparisonOp::Greater => l > r && !tol_eq(),
-                ComparisonOp::GreaterEqual => l >= r || tol_eq(),
-                _ => true,
-              }
-            }
-            _ => true,
-          };
-          if !ok {
-            return Ok(bool_expr(false));
-          }
-        }
       }
 
       // Evaluate comparison chain

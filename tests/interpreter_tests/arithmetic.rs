@@ -3773,6 +3773,51 @@ mod infinity_comparisons {
     assert_eq!(interpret("1 < DirectedInfinity[-1]").unwrap(), "False");
   }
 
+  // A false numeric pair decides a chain before a complex infinity is
+  // reported (found by the differential fuzzer: `55 < -70.7 <
+  // ComplexInfinity` stayed unevaluated with a nord message).
+  #[test]
+  fn false_pair_decides_chain_with_complex_infinity() {
+    for input in [
+      "55 < -70.7 < ComplexInfinity",
+      "Less[ComplexInfinity, 2, 1]",
+      "LessEqual[2, 1, ComplexInfinity]",
+    ] {
+      let result = woxi::interpret_with_stdout(input).unwrap();
+      assert_eq!(result.result, "False", "{input}");
+      assert!(result.warnings.is_empty(), "{input}: {:?}", result.warnings);
+    }
+    let result =
+      woxi::interpret_with_stdout("1 < 2 < ComplexInfinity").unwrap();
+    assert_eq!(result.result, "2 < ComplexInfinity");
+  }
+}
+
+mod chained_order_comparisons {
+  use super::*;
+
+  // Holding numeric pairs drop out of a chain; a numeric run keeps only
+  // the ends next to a symbolic operand.
+  #[test]
+  fn numeric_runs_shrink_to_bounding_ends() {
+    for (input, expected) in [
+      ("Less[1, 2, a]", "2 < a"),
+      ("Less[1, 2, 3, a]", "3 < a"),
+      ("Less[a, 1, 2, 3]", "a < 1"),
+      ("Less[a, 1, 2, b]", "a < 1 < 2 < b"),
+      ("Less[a, 1, 2, 3, b]", "a < 1 < 3 < b"),
+      ("Less[a, b, 1, 2]", "a < b < 1"),
+      ("Less[1, 2, a, b, 3, 4]", "2 < a < b < 3"),
+      ("LessEqual[a, 1, 1, b]", "a <= 1 <= 1 <= b"),
+      ("Less[a, 1, Pi, b]", "a < 1 < Pi < b"),
+      ("Less[1.5, 2, a]", "2 < a"),
+      ("Greater[3, 2, a, 1]", "2 > a > 1"),
+      ("Less[1, 2, a, 0]", "False"),
+    ] {
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
   // Ordering a non-real number against another number gives ::nord naming
   // the non-real operand; a symbolic partner compares nothing.
   #[test]
