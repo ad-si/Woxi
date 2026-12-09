@@ -4799,6 +4799,12 @@ pub fn bar_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         spacing: bar_chart_look(args).bar_spacing,
         label_position: opts.chart_label_position,
         labels_per_bar: !opts.chart_labels_group_level,
+        axes: bar_chart_look(args).axes,
+        fixed_height: opts.fixed_height,
+        value_label_side: horizontal_value_label_side(
+          opts.labeling_function.as_ref(),
+          &groups,
+        ),
       },
       opts.svg_width,
       opts.svg_height,
@@ -4817,7 +4823,7 @@ pub fn bar_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // any bar chart — applies to it as well.
       opts.plot_range_x.or(opts.plot_range_y),
       &bar_labels,
-      opts.aspect_ratio.filter(|_| !opts.fixed_height),
+      opts.aspect_ratio,
       bar_chart_look(args).label_style,
       &opts.grid_x_lines,
       opts.grid_lines_in_front,
@@ -6196,6 +6202,29 @@ fn chart_label_text(label: &ChartLabel, x: f64) -> Expr {
     name: "Text".to_string(),
     args: args.into(),
   }
+}
+
+/// Where a horizontal `BarChart`'s `LabelingFunction` labels sit: every
+/// label of one chart shares the side its `Placed` position (or a bare
+/// position such as `LabelingFunction -> Left`) names.
+fn horizontal_value_label_side(
+  func: Option<&Expr>,
+  groups: &[Vec<f64>],
+) -> crate::functions::plot::HorizontalValueLabelSide {
+  use crate::functions::plot::HorizontalValueLabelSide;
+  let Some(func) = func else {
+    return HorizontalValueLabelSide::After;
+  };
+  groups
+    .iter()
+    .flatten()
+    .find_map(|&v| {
+      labeling_function_label(func, &numeric_value_expr(v), None)
+        .and_then(|(_, pos)| pos)
+    })
+    .map_or(HorizontalValueLabelSide::After, |pos| {
+      HorizontalValueLabelSide::from_position(&pos)
+    })
 }
 
 /// Apply a `LabelingFunction` to a single value, returning the display string

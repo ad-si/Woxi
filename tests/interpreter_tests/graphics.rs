@@ -32662,6 +32662,109 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
+    /// `Axes -> None` on a horizontal bar chart leaves out the axis lines
+    /// together with the value axis' ticks and tick labels.
+    /// Regression: the horizontal chart always drew its axes.
+    #[test]
+    fn horizontal_bar_chart_axes_none_hides_axes_and_ticks() {
+      let with_axes = export_svg("BarChart[{1, 2, 3}, BarOrigin -> Left]");
+      assert!(with_axes.contains("<line "), "{with_axes}");
+      assert!(with_axes.contains(">3.0</text>"), "{with_axes}");
+      for axes in ["None", "False"] {
+        let svg = export_svg(&format!(
+          "BarChart[{{1, 2, 3}}, BarOrigin -> Left, Axes -> {axes}]"
+        ));
+        assert!(!svg.contains("<line "), "{axes}: {svg}");
+        assert!(!svg.contains("</text>"), "{axes}: {svg}");
+        assert_eq!(horizontal_bars(&svg).len(), 3, "{svg}");
+      }
+    }
+
+    /// The `(x, text-anchor)` of every value label of a horizontal chart.
+    fn horizontal_value_labels(svg: &str) -> Vec<(f64, String)> {
+      svg
+        .split("<text ")
+        .skip(1)
+        .map(|t| {
+          let get = |name: &str| {
+            let pat = format!("{name}=\"");
+            let start = t.find(&pat).unwrap() + pat.len();
+            t[start..start + t[start..].find('"').unwrap()].to_string()
+          };
+          (get("x").parse().unwrap(), get("text-anchor"))
+        })
+        .collect()
+    }
+
+    /// `LabelingFunction -> Left`/`Center`/`Right` (or a `Placed` result
+    /// at those positions) sets each value label inside its horizontal bar
+    /// at that side; any other labeling puts it just past the bar's end.
+    /// Regression: the position was ignored and every label sat past the
+    /// bar's end.
+    #[test]
+    fn horizontal_bar_chart_labeling_function_side() {
+      let chart = |labeling: &str| {
+        export_svg(&format!(
+          "BarChart[{{2, 5}}, BarOrigin -> Left, Axes -> None, \
+           LabelingFunction -> {labeling}]"
+        ))
+      };
+      for (labeling, anchor) in [
+        ("Left", "start"),
+        ("(Placed[#, Left] &)", "start"),
+        ("Center", "middle"),
+        ("Right", "end"),
+      ] {
+        let svg = chart(labeling);
+        let bars = horizontal_bars(&svg);
+        let labels = horizontal_value_labels(&svg);
+        assert_eq!(labels.len(), 2, "{labeling}: {svg}");
+        for ((x, a), (bx, _, bw, _)) in labels.iter().zip(&bars) {
+          assert_eq!(a, anchor, "{labeling}: {svg}");
+          assert!(*x > *bx && *x < bx + bw, "{labeling}: {svg}");
+        }
+      }
+      // A plain function labels past the bar's end.
+      let svg = chart("(# &)");
+      let bars = horizontal_bars(&svg);
+      for ((x, a), (bx, _, bw, _)) in
+        horizontal_value_labels(&svg).iter().zip(&bars)
+      {
+        assert_eq!(a, "start", "{svg}");
+        assert!(*x > bx + bw, "{svg}");
+      }
+    }
+
+    /// A fixed `ImageSize -> {w, h}` box keeps its size on a horizontal
+    /// bar chart, and an `AspectRatio` shapes the plotting area inside it.
+    /// Regression: the `AspectRatio` was dropped and the bars filled the
+    /// whole box.
+    #[test]
+    fn horizontal_bar_chart_aspect_ratio_in_fixed_image_size() {
+      let svg = export_svg(
+        "BarChart[{1, 2, 3}, BarOrigin -> Left, BarSpacing -> 0, \
+         Axes -> None, AspectRatio -> 1/4, ImageSize -> {200, 100}]",
+      );
+      assert!(
+        svg.starts_with("<svg width=\"200\" height=\"100\""),
+        "{svg}"
+      );
+      let bars = horizontal_bars(&svg);
+      let top = bars.iter().map(|b| b.1).fold(f64::INFINITY, f64::min);
+      let bottom = bars.iter().map(|b| b.1 + b.3).fold(0.0, f64::max);
+      let left = bars.iter().map(|b| b.0).fold(f64::INFINITY, f64::min);
+      let right = bars.iter().map(|b| b.0 + b.2).fold(0.0, f64::max);
+      // The plotting area is four times as wide as tall: the 3 bars take
+      // its full height, the longest one 1/1.1 of its width.
+      let ratio = (bottom - top) / ((right - left) * 1.1);
+      assert!((ratio - 0.25).abs() < 0.01, "{ratio}: {svg}");
+      // Centered in the box, which keeps its height.
+      let view_box = svg.split("viewBox=\"0 0 ").nth(1).unwrap();
+      let box_h: f64 =
+        view_box.split(['"', ' ']).nth(1).unwrap().parse().unwrap();
+      assert!((top - (box_h - bottom)).abs() < 0.1 * box_h, "{svg}");
+    }
+
     /// `GridLines -> {{x}, None}` on a horizontal bar chart draws a vertical
     /// line at the value `x`, styled by `GridLinesStyle`, under the bars, or
     /// over them with `Method -> {"GridLinesInFront" -> True}`.
