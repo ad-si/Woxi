@@ -373,6 +373,11 @@ struct StyleState {
   /// `FaceForm[Opacity[a]]` likewise sets only the opacity of area
   /// primitives; `None` falls back to the general `opacity`.
   face_opacity: Option<f64>,
+  /// `StrokeForm[…]` sets the color and opacity of curve primitives (Line,
+  /// Arrow, Circle, BezierCurve, …) alone, the way `FaceForm` does for
+  /// area primitives. `None` falls back to `color` and `opacity`.
+  stroke_color: Option<Color>,
+  stroke_opacity: Option<f64>,
   opacity: f64,
   thickness: f64, // fraction of plot width; negative = absolute pixels
   point_size: f64, // fraction of the graphic's width, default 0.008
@@ -415,8 +420,11 @@ struct StyleState {
   /// big they are and — for a custom head — what to draw there. `None`
   /// keeps Wolfram's default: one head at the tip.
   arrowheads: Option<Vec<ArrowHead>>,
-  /// Width of the inset picture in data coordinates, for scaled arrowheads.
-  arrowhead_width: Option<f64>,
+  /// Width, in the enclosing picture's data coordinates, of the inset
+  /// picture this primitive was drawn in. Relative sizes (`Thickness`,
+  /// scaled arrowheads) are fractions of that picture's width, not of the
+  /// enclosing one's.
+  inset_width: Option<f64>,
   /// `CapForm[…]`: how the ends of an open stroked primitive (`Line`,
   /// `Arrow`) are drawn. `None` keeps Woxi's existing butt-cap rendering.
   cap_form: Option<LineCapKind>,
@@ -776,6 +784,8 @@ impl Default for StyleState {
       color_set: false,
       face_color: None,
       face_opacity: None,
+      stroke_color: None,
+      stroke_opacity: None,
       opacity: 1.0,
       // Wolfram strokes an undirected primitive 1 pixel wide whatever the
       // image size — measured from wolframscript at four sizes — so the
@@ -803,7 +813,7 @@ impl Default for StyleState {
       text_pixel_shift: (0.0, 0.0),
       text_scaled_shift: (0.0, 0.0),
       arrowheads: None,
-      arrowhead_width: None,
+      inset_width: None,
       cap_form: None,
       join_form: None,
       aliased: false,
@@ -1015,6 +1025,23 @@ impl StyleState {
   fn effective_face_color(&self) -> Color {
     let c = self.face_color.unwrap_or(self.color);
     c.with_alpha(c.a * self.face_opacity.unwrap_or(self.opacity))
+  }
+
+  /// The style a curve primitive (Line, Arrow, Circle, …) is drawn in:
+  /// this one with the `StrokeForm` color and opacity in force.
+  fn stroked(&self) -> std::borrow::Cow<'_, StyleState> {
+    if self.stroke_color.is_none() && self.stroke_opacity.is_none() {
+      return std::borrow::Cow::Borrowed(self);
+    }
+    let mut st = self.clone();
+    if let Some(c) = self.stroke_color {
+      st.color = c;
+      st.color_set = true;
+    }
+    if let Some(o) = self.stroke_opacity {
+      st.opacity = o;
+    }
+    std::borrow::Cow::Owned(st)
   }
 }
 
@@ -1521,6 +1548,29 @@ impl Primitive {
       Self::RasterPrim { .. }
       | Self::MarkerPrim { .. }
       | Self::InsetGraphic { .. } => None,
+    }
+  }
+
+  /// Mutable access to the style captured with the primitive, for the
+  /// primitives [`Primitive::style`] reports one for.
+  fn style_mut(&mut self) -> Option<&mut StyleState> {
+    match self {
+      Self::PointSingle { style, .. }
+      | Self::PointMulti { style, .. }
+      | Self::Line { style, .. }
+      | Self::ShiftedLine { style, .. }
+      | Self::CircleArc { style, .. }
+      | Self::Disk { style, .. }
+      | Self::ScaledDisk { style, .. }
+      | Self::DiskSector { style, .. }
+      | Self::RectPrim { style, .. }
+      | Self::PolygonPrim { style, .. }
+      | Self::ArrowPrim { style, .. }
+      | Self::BezierCurvePrim { style, .. }
+      | Self::HalfPlanePrim { style, .. }
+      | Self::InfiniteLinePrim { style, .. } => Some(style),
+      Self::TextPrim { style, .. } => Some(style),
+      _ => None,
     }
   }
 }
@@ -2965,6 +3015,7 @@ fn apply_directive(expr: &Expr, style: &mut StyleState) -> bool {
     // `FaceForm` color (`{FaceForm[Red], Blue, Disk[]}` is a blue disk).
     // An opacity the `FaceForm` set stays in effect.
     style.face_color = None;
+    style.stroke_color = None;
     return true;
   }
 
@@ -3247,6 +3298,42 @@ fn apply_directive(expr: &Expr, style: &mut StyleState) -> bool {
               Some(ef.color.unwrap_or(Color::new(0.0, 0.0, 0.0)).with_alpha(o));
           }
           style.edge_form = Some(ef);
+        }
+        true
+      }
+      // `StrokeForm[color]`, `StrokeForm[{color, Opacity[a], Thickness[t],
+      // …}]`: the color and opacity apply to the curves that follow only;
+      // any other directive in it (a thickness, a dashing) to them as to
+      // every other primitive.
+      "StrokeForm" => {
+        let mut items: Vec<&Expr> = Vec::new();
+        fn flatten<'a>(a: &'a Expr, out: &mut Vec<&'a Expr>) {
+          match a {
+            Expr::List(items) => items.iter().for_each(|i| flatten(i, out)),
+            Expr::FunctionCall { name, args } if name == "Directive" => {
+              args.iter().for_each(|i| flatten(i, out));
+            }
+            other => out.push(other),
+          }
+        }
+        args.iter().for_each(|a| flatten(a, &mut items));
+        for item in items {
+          if let Some(c) = parse_color(item) {
+            style.stroke_color = Some(c);
+          } else if let Expr::FunctionCall { name, args: oa } = item
+            && name == "Opacity"
+            && let Some(o) = oa.first().and_then(expr_to_f64)
+          {
+            style.stroke_opacity = Some(o.clamp(0.0, 1.0));
+            if let Some(c) = oa.get(1).and_then(parse_color) {
+              style.stroke_color = Some(c);
+            }
+          } else if matches!(item, Expr::Identifier(s) if s == "None") {
+            // `StrokeForm[None]` draws no curves.
+            style.stroke_opacity = Some(0.0);
+          } else {
+            apply_directive(item, style);
+          }
         }
         true
       }
@@ -4194,13 +4281,13 @@ fn collect_primitives(
         }
         "Line" if !args.is_empty() => {
           let before = prims.len();
-          parse_line(args, style, prims);
+          parse_line(args, &style.stroked(), prims);
           if prims.len() == before && !is_empty_line_collection(&args[0]) {
             errors.push(format!("Coordinate {} should be a pair of numbers, or a list of pairs of numbers.", expr_to_string(&args[0])));
           }
         }
         "Circle" => {
-          parse_circle(args, style, prims);
+          parse_circle(args, &style.stroked(), prims);
         }
         "Disk" => {
           parse_disk(args, style, prims);
@@ -4275,7 +4362,7 @@ fn collect_primitives(
         }
         "Arrow" if !args.is_empty() => {
           let before = prims.len();
-          parse_arrow(args, style, prims);
+          parse_arrow(args, &style.stroked(), prims);
           // A path of a single point (`Arrow[{{0, 0}}]`) is valid but too
           // short to draw anything, like `Line[{{0, 0}}]`.
           if prims.len() == before
@@ -4341,14 +4428,14 @@ fn collect_primitives(
         }
         "BezierCurve" if !args.is_empty() => {
           let before = prims.len();
-          parse_bezier(args, style, prims);
+          parse_bezier(args, &style.stroked(), prims);
           if prims.len() == before {
             errors.push(format!("Coordinate {} should be a pair of numbers, or a list of pairs of numbers.", expr_to_string(&args[0])));
           }
         }
         "BSplineCurve" if !args.is_empty() => {
           let before = prims.len();
-          parse_bspline(args, style, prims);
+          parse_bspline(args, &style.stroked(), prims);
           if prims.len() == before {
             errors.push(format!("Coordinate {} should be a pair of numbers, or a list of pairs of numbers.", expr_to_string(&args[0])));
           }
@@ -4753,8 +4840,12 @@ fn collect_primitives(
         // affine transform `t` — a `{matrix, vector}` pair, a bare matrix,
         // a `TransformationFunction[…]`, or a list of any of those (one
         // copy per transform). A Demonstration mirrors a curve about the
-        // line `y = x` this way to draw a function's inverse.
-        "GeometricTransformation" if args.len() == 2 => {
+        // line `y = x` this way to draw a function's inverse. Its box form
+        // `GeometricTransformationBox` draws the same, also when it is
+        // written straight into a `Graphics`.
+        "GeometricTransformation" | "GeometricTransformationBox"
+          if args.len() == 2 =>
+        {
           let mut inner_style = style.clone();
           let mut inner = Vec::new();
           collect_primitives(&args[0], &mut inner_style, &mut inner, errors);
@@ -10940,8 +11031,13 @@ fn inset_primitives(
       // After scaling about the center, the alignment point moved with it.
       let (ax, ay) = (cx + (ox - cx) * sx, cy + (oy - cy) * sy);
       let mut p = translate_primitive(&p, pos.0 - ax, pos.1 - ay);
-      if let Primitive::ArrowPrim { style, .. } = &mut p {
-        style.arrowhead_width = Some(w * sx.abs());
+      // Relative sizes inside the picture (`Thickness`, arrowheads) are
+      // fractions of the picture's own width, now `w * sx` wide. One drawn
+      // in a nested inset already measures its own picture's width, which
+      // scales along.
+      if let Some(style) = p.style_mut() {
+        style.inset_width =
+          Some(style.inset_width.unwrap_or(w).abs() * sx.abs());
       }
       p
     })
@@ -15711,7 +15807,8 @@ fn edge_stroke(
   }
   Some((
     ef.color.unwrap_or(Color::new(0.0, 0.0, 0.0)),
-    ef.thickness.map_or(1.0, |t| thickness_px(t, bb, svg_w)),
+    ef.thickness
+      .map_or(1.0, |t| style.thickness_px_of(t, bb, svg_w)),
   ))
 }
 
@@ -15752,6 +15849,26 @@ fn clip_infinite_line_to_box(
 
 /// The width a zero `Thickness` is drawn at, in pixels.
 const ZERO_THICKNESS_PX: f64 = 0.5;
+
+impl StyleState {
+  /// The pixel width of this style's `Thickness`: a relative one is a
+  /// fraction of the width of the inset picture the primitive was drawn in,
+  /// when it was drawn in one.
+  fn thickness_px(&self, bb: &BBox, svg_w: f64) -> f64 {
+    self.thickness_px_of(self.thickness, bb, svg_w)
+  }
+
+  /// The pixel width of the thickness `t` (an `EdgeForm`'s, say) under
+  /// this style: see [`StyleState::thickness_px`].
+  fn thickness_px_of(&self, t: f64, bb: &BBox, svg_w: f64) -> f64 {
+    match self.inset_width {
+      Some(w) if t > 0.0 && bb.width() > 0.0 => {
+        thickness_px(-(t * w * svg_w / bb.width()), bb, svg_w)
+      }
+      _ => thickness_px(t, bb, svg_w),
+    }
+  }
+}
 
 fn thickness_px(t: f64, bb: &BBox, svg_w: f64) -> f64 {
   // Like the Wolfram renderer, a line never vanishes: `Thickness[0]` (e.g.
@@ -18272,7 +18389,7 @@ fn render_grid_lines(
       "<line x1=\"{x:.2}\" y1=\"{top_attr}\" x2=\"{x:.2}\" y2=\"{bottom:.2}\" \
        stroke=\"{}\" stroke-width=\"{:.2}\"{}{}/>\n",
       color.to_svg_rgb(),
-      thickness_px(style.thickness, bb, svg_w),
+      style.thickness_px(bb, svg_w),
       color.opacity_attr(),
       dash_attr(style.dashing.as_ref(), bb, svg_w),
     ));
@@ -18289,7 +18406,7 @@ fn render_grid_lines(
       "<line x1=\"{left_attr}\" y1=\"{y:.2}\" x2=\"{right:.2}\" y2=\"{y:.2}\" \
        stroke=\"{}\" stroke-width=\"{:.2}\"{}{}/>\n",
       color.to_svg_rgb(),
-      thickness_px(style.thickness, bb, svg_w),
+      style.thickness_px(bb, svg_w),
       color.opacity_attr(),
       dash_attr(style.dashing.as_ref(), bb, svg_w),
     ));
@@ -19607,7 +19724,7 @@ fn render_primitive_smoothing_as_given(
       style,
     } => {
       let color = style.effective_color();
-      let sw = thickness_px(style.thickness, bb, svg_w);
+      let sw = style.thickness_px(bb, svg_w);
       let dash = dash_attr(style.dashing.as_ref(), bb, svg_w);
       let cap = line_linecap_attr(style.cap_form, style.dashing.as_ref());
       let (join, miterlimit) = stroke_linejoin_attrs(style.join_form);
@@ -19728,7 +19845,7 @@ fn render_primitive_smoothing_as_given(
       let srx = *rx / bb.width() * svg_w;
       let sry = *ry / bb.height() * svg_h;
       let color = style.effective_color();
-      let sw = thickness_px(style.thickness, bb, svg_w);
+      let sw = style.thickness_px(bb, svg_w);
       let dash = dash_attr(style.dashing.as_ref(), bb, svg_w);
       // A partial angular range draws only that open arc (stroked on one
       // side); a full turn (or no range) draws the whole circle as an ellipse.
@@ -20254,7 +20371,7 @@ fn render_primitive_smoothing_as_given(
         return;
       };
       let color = style.effective_color();
-      let sw = thickness_px(style.thickness, bb, svg_w);
+      let sw = style.thickness_px(bb, svg_w);
       let dash = dash_attr(style.dashing.as_ref(), bb, svg_w);
       let cap = stroke_linecap_attr(style.cap_form, style.dashing.as_ref());
       out.push_str(&format!(
@@ -20279,7 +20396,7 @@ fn render_primitive_smoothing_as_given(
       }
 
       let color = style.effective_color();
-      let sw = thickness_px(style.thickness, bb, svg_w);
+      let sw = style.thickness_px(bb, svg_w);
       let dash = dash_attr(style.dashing.as_ref(), bb, svg_w);
       let cap = stroke_linecap_attr(style.cap_form, style.dashing.as_ref());
       let (join, miterlimit) = stroke_linejoin_attrs(style.join_form);
@@ -20327,7 +20444,7 @@ fn render_primitive_smoothing_as_given(
       // centered in it at its own width, and the head is a fraction of that
       // drawing width (like `Thickness`), not of the whole box.
       let head_width = style
-        .arrowhead_width
+        .inset_width
         .map_or(relative_width(svg_w), |w| w * svg_w / bb.width());
       let default_head = if screen.len() > 2 {
         (head_width * 0.04)
@@ -20905,7 +21022,7 @@ fn render_primitive_smoothing_as_given(
       style,
     } => {
       let color = style.effective_color();
-      let sw = thickness_px(style.thickness, bb, svg_w);
+      let sw = style.thickness_px(bb, svg_w);
       let dash = dash_attr(style.dashing.as_ref(), bb, svg_w);
 
       if points.len() < 2 {
@@ -22522,7 +22639,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       else {
         continue;
       };
-      let r = thickness_px(style.thickness, &bb, svg_width as f64) / 2.0;
+      let r = style.thickness_px(&bb, svg_width as f64) / 2.0;
       if !(r.is_finite() && r > 0.0) {
         continue;
       }
@@ -22548,7 +22665,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let Primitive::CircleArc { style, .. } = prim else {
         continue;
       };
-      let r = thickness_px(style.thickness, &bb, svg_width as f64) / 2.0;
+      let r = style.thickness_px(&bb, svg_width as f64) / 2.0;
       if !(r.is_finite() && r > 0.0) {
         continue;
       }

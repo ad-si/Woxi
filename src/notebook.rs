@@ -6269,6 +6269,7 @@ pub fn box_source_to_graphics_expr(s: &str) -> String {
     ("GraphicsComplex3DBox", "GraphicsComplex"),
     ("GraphicsGroupBox", "GraphicsGroup"),
     ("GraphicsGroup3DBox", "GraphicsGroup"),
+    ("GeometricTransformationBox", "GeometricTransformation"),
   ] {
     if let Some(args) = box_call(box_head) {
       let converted: Vec<String> = args
@@ -8509,6 +8510,12 @@ Cell["Chapter 2", "Chapter"]
     assert_eq!(
       box_source_to_graphics_expr("RectangleBox[{0, 0}, {1, 1}]"),
       "Rectangle[{0, 0}, {1, 1}]"
+    );
+    assert_eq!(
+      box_source_to_graphics_expr(
+        "GeometricTransformationBox[DiskBox[{0, 0}, {1, 2}], {{{0, 1}, {1, 0}}, {0, 0}}]"
+      ),
+      "GeometricTransformation[Disk[{0, 0}, {1, 2}], {{{0, 1}, {1, 0}}, {0, 0}}]"
     );
   }
 
