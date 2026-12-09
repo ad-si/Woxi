@@ -1062,6 +1062,15 @@ mod differential_sweep {
        Indeterminate}",
       &[],
     );
+    // The machine-real forms give the same digits on every platform: the
+    // reciprocal through ArcTanh and ArcCosh's complex formula, not the
+    // platform's `atanh` and `acos`.
+    check(
+      "{ArcCoth[2.], ArcCoth[2.] == ArcTanh[0.5], ArcSech[2.], ArcSech[-2.]}",
+      "{0.5493061443340549, True, 0. + 1.0471975511965976*I, \
+       0. + 2.0943951023931957*I}",
+      &[],
+    );
   }
 
   #[test]
