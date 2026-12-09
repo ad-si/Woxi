@@ -81454,6 +81454,37 @@ mod generalized_bar_chart {
     );
   }
 
+  /// TraditionalForm writes the prime-counting function `PrimePi[x]` as
+  /// `π(x)`, for any argument and inside larger expressions.
+  #[test]
+  fn traditional_form_prime_pi_is_pi_applied() {
+    assert_eq!(
+      interpret("ToBoxes[TraditionalForm[PrimePi[x]]]").unwrap(),
+      "TagBox[FormBox[RowBox[{\u{03C0}, (, x, )}], TraditionalForm], \
+       TraditionalForm, Editable -> True]"
+    );
+    assert_eq!(
+      interpret("ToBoxes[TraditionalForm[LogIntegral[n] - PrimePi[n]]]")
+        .unwrap(),
+      "TagBox[FormBox[RowBox[{RowBox[{li, (, n, )}], -, \
+       RowBox[{\u{03C0}, (, n, )}]}], TraditionalForm], TraditionalForm, \
+       Editable -> True]"
+    );
+  }
+
+  /// A plot label holding `TraditionalForm[PrimePi[n]]` shows `π(n)`,
+  /// not the head name with square brackets.
+  #[test]
+  fn plot_label_traditional_form_prime_pi() {
+    let svg = interpret(
+      "ExportString[ListLinePlot[{1, 2, 3}, PlotLabel -> Row[{\"count \", \
+       TraditionalForm[PrimePi[n]]}]], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(svg.contains('\u{03C0}'), "{svg}");
+    assert!(!svg.contains("PrimePi"), "{svg}");
+  }
+
   /// `Style[expr, "TraditionalForm"]` in a picture's text sets `expr` in
   /// traditional notation, with the infix bar spaced (`P(X | A)`); the
   /// delimiters of `|x|` stay tight.
@@ -96067,6 +96098,76 @@ fn traditional_form_label_shows_machine_reals_at_display_width() {
      {0, 0}]]",
   );
   assert!(svg.contains("0.157498386"), "{svg}");
+}
+
+mod pane_boxes {
+  use super::*;
+
+  /// `Pane[expr, size, opts…]` boxes as a `PaneBox` whose size is its
+  /// `ImageSize`, in StandardForm and TraditionalForm alike.
+  #[test]
+  fn pane_boxes_carry_their_size_as_image_size() {
+    clear_state();
+    for (input, expected) in [
+      (
+        "ToBoxes[Pane[x == 1, {400, 275}]]",
+        "PaneBox[RowBox[{x, ==, 1}], ImageSize -> {400, 275}]",
+      ),
+      (
+        "ToBoxes[Pane[x, 100, Alignment -> Center]]",
+        "PaneBox[x, ImageSize -> 100, Alignment -> Center]",
+      ),
+      ("ToBoxes[Pane[x]]", "PaneBox[x]"),
+      (
+        "ToBoxes[TraditionalForm[Pane[x == 1, {400, 275}]]]",
+        "TagBox[FormBox[PaneBox[RowBox[{x, =, 1}], ImageSize -> {400, 275}], \
+         TraditionalForm], TraditionalForm, Editable -> True]",
+      ),
+    ] {
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  /// A typeset pane draws its content in a panel of the pane's size rather
+  /// than spelling out `Pane[…]` (or its `PaneBox`) as text.
+  #[test]
+  fn traditional_form_pane_renders_its_content_at_its_size() {
+    clear_state();
+    let svg = interpret(
+      "ExportString[Text[TraditionalForm[Pane[x == 1, {400, 275}]]], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(svg.contains("width=\"400\" height=\"275\""), "{svg}");
+    assert!(!svg.contains("Pane"), "{svg}");
+  }
+
+  /// A formula wider than its pane breaks after its operators onto further
+  /// lines instead of running past the pane's right edge.
+  #[test]
+  fn traditional_form_pane_breaks_a_wide_row_onto_lines() {
+    clear_state();
+    let height = |code: &str| -> f64 {
+      let svg = interpret(code).unwrap();
+      let start = svg.find("height=\"").expect("svg height") + 8;
+      let end = start + svg[start..].find('"').unwrap();
+      svg[start..end].parse().unwrap()
+    };
+    let one_line = height(
+      "ExportString[TraditionalForm[Pane[a + b + c + d + e + f + g + h, \
+       400]], \"SVG\"]",
+    );
+    let wrapped = height(
+      "ExportString[TraditionalForm[Pane[a + b + c + d + e + f + g + h, \
+       40]], \"SVG\"]",
+    );
+    assert!(wrapped > 2.0 * one_line, "{one_line} vs {wrapped}");
+    let svg = interpret(
+      "ExportString[TraditionalForm[Pane[a + b + c + d + e + f + g + h, \
+       40]], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(svg.contains("width=\"40\""), "{svg}");
+  }
 }
 
 /// A `Text` offset moves a stacked fraction label by its compact stacked

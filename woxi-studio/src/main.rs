@@ -417,6 +417,10 @@ enum Message {
   ManipulateSlider2DChanged(usize, usize, u8, f64),
   /// A 2D control's slider was released, ending its drag. (cell_idx)
   ManipulateSlider2DReleased(usize),
+  /// A slider of a continuous or Locator control was released, ending its
+  /// drag: re-evaluate for a move its `ContinuousAction -> False` deferred.
+  /// (cell_idx)
+  ManipulateControlReleased(usize),
   /// (cell_idx, ctrl_idx, endpoint 0=low/1=high, value)
   ManipulateIntervalChanged(usize, usize, u8, f64),
   /// A vector control's component (cell, control, component, value).
@@ -2014,7 +2018,7 @@ impl WoxiStudio {
           && state.slide_continuous(ctrl_idx, value)
         {
           state.apply_tracking(ctrl_idx);
-          if state.request_reeval(ctrl_idx) {
+          if state.request_drag_reeval(ctrl_idx) {
             return manipulate_reeval_task(cell_idx);
           }
         }
@@ -2061,7 +2065,7 @@ impl WoxiStudio {
           // e.g. Locator-promoted controls round/validate the candidate.
           state.slider2d_change(ctrl_idx, axis, value);
           state.apply_tracking(ctrl_idx);
-          if state.request_reeval(ctrl_idx) {
+          if state.request_drag_reeval(ctrl_idx) {
             return manipulate_reeval_task(cell_idx);
           }
         }
@@ -2074,6 +2078,19 @@ impl WoxiStudio {
           && let Some(state) = editor.manipulate_state.as_mut()
         {
           state.slider2d_release();
+          if state.release_control() {
+            return manipulate_reeval_task(cell_idx);
+          }
+        }
+        Task::none()
+      }
+
+      Message::ManipulateControlReleased(cell_idx) => {
+        if let Some(editor) = self.cell_editors.get_mut(cell_idx)
+          && let Some(state) = editor.manipulate_state.as_mut()
+          && state.release_control()
+        {
+          return manipulate_reeval_task(cell_idx);
         }
         Task::none()
       }
@@ -2136,7 +2153,7 @@ impl WoxiStudio {
           && control.move_locator_point(point_idx, axis, value)
         {
           state.apply_tracking(ctrl_idx);
-          if state.request_reeval(ctrl_idx) {
+          if state.request_drag_reeval(ctrl_idx) {
             return manipulate_reeval_task(cell_idx);
           }
         }
@@ -5264,6 +5281,7 @@ fn render_manipulate_widget<'a>(
           if *orientation == manipulate::ControlOrientation::Vertical {
             let mut s =
               iced::widget::vertical_slider(min..=max, position, on_slide)
+                .on_release(Message::ManipulateControlReleased(cell_idx))
                 .step(step)
                 // Default `Fill` height collapses to 0 in this row's `Shrink` cross axis.
                 .height(vertical_slider_length(state, ctrl_idx));
@@ -5275,6 +5293,7 @@ fn render_manipulate_widget<'a>(
               .spacing(8)
           } else {
             let mut s = slider(min..=max, position, on_slide)
+              .on_release(Message::ManipulateControlReleased(cell_idx))
               .step(step)
               .width(slider_width);
             if !enabled {
@@ -5894,6 +5913,7 @@ fn render_manipulate_widget<'a>(
               Message::Noop
             }
           })
+          .on_release(Message::ManipulateControlReleased(cell_idx))
           .step(x_step)
           .width(Fill);
           let mut y_slider = slider(*y_min..=*y_max, *y, move |v| {
@@ -5905,6 +5925,7 @@ fn render_manipulate_widget<'a>(
               Message::Noop
             }
           })
+          .on_release(Message::ManipulateControlReleased(cell_idx))
           .step(y_step)
           .width(Fill);
           if !enabled {
