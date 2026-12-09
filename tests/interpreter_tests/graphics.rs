@@ -95236,3 +95236,46 @@ fn traditional_form_label_shows_machine_reals_at_display_width() {
   );
   assert!(svg.contains("0.157498386"), "{svg}");
 }
+
+/// A `Text` offset moves a stacked fraction label by its compact stacked
+/// box — numerator, bar and denominator set close together — not by the
+/// height of three full text lines, so `{0, 1.5}` hangs the fraction just
+/// below its anchor as in Wolfram (about 24 pt at 14 pt, not 38 pt).
+#[test]
+fn text_offset_moves_a_stacked_fraction_by_its_compact_box() {
+  // The fraction bar's center `(x, y)` of a label `Text[label, {0, 0}, o]`.
+  let bar_center = |label: &str, offset: &str| -> (f64, f64) {
+    let svg = export_svg(&format!(
+      "Graphics[{{Text[{label}, {{0, 0}}, {offset}]}}, \
+       PlotRange -> {{{{-1, 1}}, {{-1, 1}}}}, ImageSize -> 300]"
+    ));
+    let attr = |name: &str| -> f64 {
+      let line = &svg[svg.find("<line").expect(&svg)..];
+      let start = line.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+      let len = line[start..].find('"').unwrap();
+      line[start..start + len].parse().unwrap()
+    };
+    (f64::midpoint(attr("x1"), attr("x2")), attr("y1"))
+  };
+  for (label, fs) in [
+    ("Style[3/2, 14]", 14.0),
+    ("Style[11/2, 20]", 20.0),
+    ("Style[-7/3, 14]", 14.0),
+    ("Style[1/2, 9]", 9.0),
+  ] {
+    let (x0, y0) = bar_center(label, "{0, 0}");
+    let half_h = (2.0 * 0.6 * fs + fs * 2288.0 / 2048.0) / 2.0;
+    for (dy, sign) in [("1.5", 1.0), ("-1.5", -1.0), ("1", 1.0)] {
+      let (_, y) = bar_center(label, &format!("{{0, {dy}}}"));
+      let want =
+        y0 + sign * dy.trim_start_matches('-').parse::<f64>().unwrap() * half_h;
+      assert!((y - want).abs() < 0.05, "{label} {dy}: {y} vs {want}");
+    }
+    // Horizontally the box is the width of the fraction itself.
+    let (x_left, _) = bar_center(label, "{-1.5, 0}");
+    let (x_right, _) = bar_center(label, "{1.5, 0}");
+    assert!(x_left > x0 && x_right < x0, "{label}");
+    assert!((x_left - x0) - (x0 - x_right) < 0.05, "{label}");
+    assert!(x_left - x0 < 1.5 * fs, "{label}: {x_left} vs {x0}");
+  }
+}
