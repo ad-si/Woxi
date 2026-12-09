@@ -383,7 +383,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Discard" => Some((1, 3)),
     "DeleteDuplicates" => Some((1, 2)),
     "DeleteDuplicatesBy" => Some((1, 2)),
-    "Denominator" => Some((1, 2)),
+    "Denominator" => Some((1, 1)),
     "Depth" => Some((1, 1)),
     "Derivative" => Some((1, usize::MAX)),
     "DesignMatrix" => Some((3, 3)),
@@ -456,7 +456,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "EdgeDetect" => Some((1, usize::MAX)),
     "ImageLines" => Some((1, usize::MAX)),
     "DamerauLevenshteinDistance" => Some((2, 3)),
-    "EditDistance" => Some((2, 3)),
+    "EditDistance" => Some((2, 2)),
     "EffectiveInterest" => Some((1, 2)),
     "Eigensystem" => Some((1, 2)),
     "Eigenvalues" => Some((1, 2)),
@@ -759,7 +759,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "ImageValue" => Some((2, 3)),
     "ImageValuePositions" => Some((2, 3)),
     "MorphologicalBinarize" => Some((1, 2)),
-    "MorphologicalComponents" => Some((1, 3)),
+    "MorphologicalComponents" => Some((1, 2)),
     "WatershedComponents" => Some((1, 2)),
     "MorphologicalPerimeter" => Some((1, 2)),
     "ComponentMeasurements" => Some((2, 3)),
@@ -1090,7 +1090,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "NSolveValues" => Some((2, 4)),
     "NullSpace" => Some((1, 2)),
     "NumberQ" => Some((1, 1)),
-    "Numerator" => Some((1, 2)),
+    "Numerator" => Some((1, 1)),
     "NumeratorDenominator" => Some((1, 1)),
     "NumericalSort" => Some((1, 1)),
     "NumericArray" => Some((1, 3)),
@@ -2080,6 +2080,149 @@ fn machine_int_position(
 /// needs a machine integer (a size, a count, an index): emit its message
 /// and leave the call unevaluated. Unchecked, such a value reached the
 /// implementation as a truncated or wrapped-around `usize`/`i64`.
+/// List functions whose subject is an atom (a number, string or symbol,
+/// and Rational/Complex too, which are atoms despite their storage) report
+/// `::normal` (`::npart` for Partition) and stay unevaluated instead of
+/// operating on the atom's internal parts.
+pub fn check_atomic_subject(
+  name: &str,
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  let pos = match (name, args.len()) {
+    ("Select", 2 | 3) | ("Append" | "Prepend", 2) | ("Split", 1 | 2) => 1,
+    ("CountDistinct", 1) | ("CountDistinctBy", 2) => 1,
+    ("SelectFirst", 2 | 3) => 1,
+    ("Fold" | "FoldList", 2) => 2,
+    ("Fold" | "FoldList", 3) => 3,
+    ("Partition", 2..=6) => 1,
+    _ => return None,
+  };
+  let subject = &args[pos - 1];
+  if !crate::functions::list_helpers_ast::sorting::is_atomic_arg(subject) {
+    return None;
+  }
+  let call = Expr::FunctionCall {
+    name: name.to_string(),
+    args: args.to_vec().into(),
+  };
+  let message = if name == "Partition" {
+    crate::syntax::format_message_with_expr(
+      "Partition::npart: The expression ",
+      subject,
+      " cannot be partitioned.",
+    )
+  } else {
+    crate::syntax::format_message_with_expr(
+      &format!(
+        "{name}::normal: Nonatomic expression expected at position {pos} in "
+      ),
+      &call,
+      ".",
+    )
+  };
+  crate::emit_message(&message);
+  Some(Ok(call))
+}
+
+thread_local! {
+  static IN_CALL_FORM_SUBJECT: std::cell::Cell<bool> =
+    const { std::cell::Cell::new(false) };
+}
+
+/// The list functions work on the arguments of any compound expression, not
+/// only a list: `Split[f[1, 1, 2]]` is `f[f[1, 1], f[2]]`. A subject stored
+/// as an operator node (`2^x`, `Sqrt[2]`, `-x`) is first written as the call
+/// it stands for, and the result, rebuilt with the subject's head, is
+/// evaluated again — `RotateLeft[Sqrt[2]]` is `Power[1/2, 2]`, which is
+/// `1/4`, and `Split[1 + Sqrt[2]]` is `Plus[Plus[1], Plus[Sqrt[2]]]`.
+pub fn list_function_on_call_form(
+  name: &str,
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  if !matches!(
+    name,
+    "Split"
+      | "SplitBy"
+      | "RotateLeft"
+      | "RotateRight"
+      | "Ordering"
+      | "Sort"
+      | "SortBy"
+      | "Select"
+      | "Discard"
+      | "Reverse"
+      | "TakeWhile"
+      | "DeleteDuplicates"
+      | "CountDistinct"
+      | "CountDistinctBy"
+  ) || IN_CALL_FORM_SUBJECT.with(std::cell::Cell::get)
+  {
+    return None;
+  }
+  let subject = args.first()?;
+  if matches!(subject, Expr::List(_) | Expr::Association(_))
+    || crate::functions::list_helpers_ast::sorting::is_atomic_arg(subject)
+  {
+    return None;
+  }
+  let mut call_args = args.to_vec();
+  if !matches!(subject, Expr::FunctionCall { .. }) {
+    let children = crate::functions::list_helpers_ast::expr_children(subject)?;
+    call_args[0] = Expr::FunctionCall {
+      name: crate::evaluator::pattern_matching::get_expr_head(subject),
+      args: children.into(),
+    };
+  }
+  IN_CALL_FORM_SUBJECT.with(|c| c.set(true));
+  let result = crate::evaluator::evaluate_function_call_ast(name, &call_args);
+  IN_CALL_FORM_SUBJECT.with(|c| c.set(false));
+  // Ordering gives positions; the others rebuild the subject's head.
+  Some(match result {
+    Ok(r) if matches!(&r, Expr::FunctionCall { name: n, .. } if n == name) => {
+      Ok(unevaluated(name, args))
+    }
+    Ok(r) => crate::evaluator::evaluate_expr_to_expr(&r),
+    Err(e) => Err(e),
+  })
+}
+
+/// The definition queries (`DownValues`, `UpValues`, …) of something that
+/// is neither a symbol nor a symbol's name report `::sym` and stay
+/// unevaluated.
+pub fn check_symbol_argument(
+  name: &str,
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  if !matches!(
+    name,
+    "DownValues"
+      | "UpValues"
+      | "OwnValues"
+      | "SubValues"
+      | "NValues"
+      | "DefaultValues"
+      | "FormatValues"
+      | "Messages"
+  ) || args.len() != 1
+    || matches!(
+      &args[0],
+      Expr::Identifier(_) | Expr::Constant(_) | Expr::String(_)
+    )
+  {
+    return None;
+  }
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    &format!("{name}::sym: Argument "),
+    &args[0],
+    " at position 1 is expected to be a symbol or the name of an existing \
+     symbol.",
+  ));
+  Some(Ok(Expr::FunctionCall {
+    name: name.to_string(),
+    args: args.to_vec().into(),
+  }))
+}
+
 pub fn check_machine_int_args(
   name: &str,
   args: &[Expr],
@@ -2108,7 +2251,17 @@ pub fn check_machine_int_args(
   let negative_length = name == "IntegerString"
     && !matches!(arg, Expr::List(_))
     && !matches!(arg, Expr::Integer(n) if *n >= 0);
-  if !non_machine && !negative_length {
+  // A matrix size is a positive integer or a pair of them: 0, -1, 2.5,
+  // {} and {2, 0} are all refused.
+  let positive = |e: &Expr| matches!(e, Expr::Integer(n) if *n >= 1);
+  let bad_size = matches!(name, "HilbertMatrix" | "IdentityMatrix")
+    && !positive(arg)
+    && !matches!(arg, Expr::List(items)
+      if items.len() == 2 && items.iter().all(positive));
+  // A matrix order or a vector length counts from 1.
+  let below_one = matches!(name, "ToeplitzMatrix" | "UnitVector")
+    && matches!(arg, Expr::Integer(n) if *n < 1);
+  if !non_machine && !negative_length && !bad_size && !below_one {
     return None;
   }
   // The call and the value are laid out two-dimensionally (a Real like

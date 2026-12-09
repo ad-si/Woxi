@@ -2,6 +2,45 @@
 
 # Unreleased
 
+- A `PlotMarkers` marker shows a `NumberForm` (or other number-format
+    wrapper), alone or as part of a `Row`, as its formatted number
+    (`area = 2.65`) instead of `NumberForm[2.6521, {5, 2}]`.
+    Leading and trailing spaces in a marker or plot text label are kept,
+    so a space-padded label sits off center as in Wolfram.
+- `Row[{Text[…], …}, ImageSize -> {w, h}]` sets its text in a `w` × `h`
+    box like a `Pane` of that size, breaking it into lines that fit the
+    width and placing them flush left at the top, instead of drawing one
+    line far past the box. A list of rules under `Text` breaks between
+    its rules, and a trailing `"\n"` no longer makes the lines break early.
+- An `Invisible[…]` item of a `Row` or `Column` that holds a layout (a
+    `Grid`, `Column`, …) reserves the room that layout is drawn with and
+    paints nothing. It used to be measured as the layout's source text,
+    which widened the row so far that a centered `Pane` pinned it to its
+    left edge.
+- `ParametricPlot3D` draws a surface given by a compiled function applied
+    to a stored surface (`cf @@@ surface`, with `surface` holding the plot
+    variables). It drew nothing, because each sample never reached the
+    variables inside the stored value.
+- A plot label holding a complex argument (`Sin[x + I y]`) or wrapped in
+    `Re`, `Im` or another numeric function without a display name of its
+    own is set in `TraditionalForm`: `Re[ArcCos[x + I y]]` reads
+    Re(cos⁻¹(x + ⅈ y)) instead of Re(ArcCos[x + ⅈ y]).
+- `TraditionalForm` writes the integral and Airy functions under their
+    abbreviations: `CosIntegral[x]` is Ci(x), `SinhIntegral[x]` Shi(x),
+    `ExpIntegralEi[x]` Ei(x), `LogIntegral[x]` li(x) and `AiryAi[x]` Ai(x).
+- An unstyled `Text` in a plot's `Epilog` is set at 10 points, the size of
+    the tick labels and of a `Text` in plain `Graphics`, instead of 13.
+- Woxi Studio: a `LocatorPane[Dynamic[pts[[spec]]], …]` that drags only a
+    part of a point list (`pts[[Range[k]]]`) offers just the points that
+    part selects, following the controls `spec` depends on, instead of
+    every point of the list.
+- A 3D plot's `AxesLabel` that `TraditionalForm` writes as a fraction
+    (`1/a`, `x/(y + 1)`) is typeset with the numerator stacked over a
+    fraction bar, as on a 2D plot, instead of inline as "1/a".
+- A two-color `Filling` between curves (`FillingStyle -> {below, above}`)
+    follows a curve's vertical steps (repeated x values), as in
+    `ListLinePlot` data that stays at one x for several points. The fill
+    used to cut diagonally from the start of the step to the next sample.
 - `Histogram` honors `ChartElementFunction -> "GlassRectangle"` and
     `"FadingRectangle"`, shading its bins like `BarChart`'s bars.
 - A plot legend shows each series' `PlotMarkers` shape, drawn over the

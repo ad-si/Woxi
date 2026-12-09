@@ -3835,6 +3835,14 @@ fn try_complex_inverse_trig(
     if let Some(re) = real {
       return Some(build_complex_float_result(re, 0.0));
     }
+    // Likewise ArcCosh on [-1, 1] is purely imaginary: the modulus of
+    // `x + Sqrt[x + 1] Sqrt[x - 1]` is exactly 1 there, and its rounded
+    // logarithm (±1.1*^-16, depending on the platform's `hypot`) is noise.
+    // The angle is the formula's, which is wolframscript's value.
+    if name == "ArcCosh" && x.abs() <= 1.0 {
+      let p = cmul(csqrt(x + 1.0, 0.0), csqrt(x - 1.0, 0.0));
+      return Some(build_complex_float_result(0.0, p.1.atan2(x + p.0)));
+    }
   }
   let (rr, ri) = match name {
     // ArcSin[z] = -I Log[I z + Sqrt[1 - z^2]]
@@ -5549,13 +5557,44 @@ fn on_real_axis_as_complex(
   )
 }
 
+/// `head[Complex[x, 0.]]` for a reciprocal inverse function `head` (whose
+/// value is `forward[1/z]`) at a nonzero machine `x` on the real axis:
+/// `forward[Complex[1/x, 0.]]`, as wolframscript computes it. Going
+/// through the real `head[x]` instead lands on a different last bit
+/// (`ArcSech[2. + 0.*I]` as `I*1.0471975511965979` rather than
+/// `I*1.0471975511965976`), and one that varies with the platform's libm.
+/// A zero `x` keeps the value at the real number.
+fn on_real_axis_via_reciprocal(
+  head: &str,
+  forward: &str,
+  z: &Expr,
+) -> Option<Result<Expr, InterpreterError>> {
+  if matches!(z, Expr::Real(_)) {
+    return None;
+  }
+  let (re, im) = inexact_complex_argument(z)?;
+  if im != 0.0 {
+    return None;
+  }
+  if re == 0.0 || !re.is_finite() {
+    return on_real_axis_as_complex(head, z);
+  }
+  Some(
+    crate::evaluator::evaluate_function_call_ast(
+      "Complex",
+      &[Expr::Real(1.0 / re), Expr::Real(0.0)],
+    )
+    .and_then(|w| crate::evaluator::evaluate_function_call_ast(forward, &[w])),
+  )
+}
+
 pub fn arccoth_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
     return Err(InterpreterError::EvaluationError(
       "ArcCoth expects 1 argument".into(),
     ));
   }
-  if let Some(r) = on_real_axis_as_complex("ArcCoth", &args[0]) {
+  if let Some(r) = on_real_axis_via_reciprocal("ArcCoth", "ArcTanh", &args[0]) {
     return r;
   }
   if let Some(r) = imaginary_inverse_reduction("ArcCoth", &args[0]) {
@@ -5597,7 +5636,12 @@ pub fn arccoth_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         return Ok(id_expr("Indeterminate"));
       }
       if x.abs() > 1.0 {
-        return Ok(Expr::Real(cr::atanh(1.0 / x)));
+        // Through ArcTanh itself, so both give the same digits (the
+        // platform's `atanh` can be an ulp off them).
+        return crate::evaluator::evaluate_function_call_ast(
+          "ArcTanh",
+          &[Expr::Real(1.0 / x)],
+        );
       } else if x == 0.0 {
         return crate::evaluator::evaluate_function_call_ast(
           "Complex",
@@ -5690,7 +5734,7 @@ pub fn arcsech_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "ArcSech expects 1 argument".into(),
     ));
   }
-  if let Some(r) = on_real_axis_as_complex("ArcSech", &args[0]) {
+  if let Some(r) = on_real_axis_via_reciprocal("ArcSech", "ArcCosh", &args[0]) {
     return r;
   }
   if let Some(r) = inexact_complex_via_reciprocal("ArcCosh", &args[0]) {
@@ -5710,10 +5754,19 @@ pub fn arcsech_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if x > 0.0 && x <= 1.0 {
         return Ok(Expr::Real((1.0 / x).acosh()));
       }
-      // Out of domain (x < 0 or x > 1): delegate for the complex result.
+      // |x| > 1: 1/x lies in (-1, 1), where ArcCosh is purely imaginary,
+      // I ArcCos[1/x]. The angle is taken as the argument of
+      // 1/x + I Sqrt[1 - 1/x^2] rather than with the platform's `acos`,
+      // which can be an ulp off wolframscript's (ArcSech[2.] = I Pi/3), and
+      // the real part is exactly 0.
+      let y = 1.0 / x;
+      if y.abs() < 1.0 {
+        return build_complex_float_result(0.0, (1.0 - y * y).sqrt().atan2(y));
+      }
+      // -1 <= x < 0: delegate for the complex result.
       return crate::evaluator::evaluate_function_call_ast(
         "ArcCosh",
-        &[Expr::Real(1.0 / x)],
+        &[Expr::Real(y)],
       );
     }
     _ => {}
@@ -5727,7 +5780,7 @@ pub fn arccot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "ArcCot expects 1 argument".into(),
     ));
   }
-  if let Some(r) = on_real_axis_as_complex("ArcCot", &args[0]) {
+  if let Some(r) = on_real_axis_via_reciprocal("ArcCot", "ArcTan", &args[0]) {
     return r;
   }
   if let Some(r) = imaginary_inverse_reduction("ArcCot", &args[0]) {
@@ -5904,7 +5957,7 @@ pub fn arccsch_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "ArcCsch expects 1 argument".into(),
     ));
   }
-  if let Some(r) = on_real_axis_as_complex("ArcCsch", &args[0]) {
+  if let Some(r) = on_real_axis_via_reciprocal("ArcCsch", "ArcSinh", &args[0]) {
     return r;
   }
   if let Some(r) = imaginary_inverse_reduction("ArcCsch", &args[0]) {
