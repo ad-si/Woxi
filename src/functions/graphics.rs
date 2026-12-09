@@ -58154,6 +58154,10 @@ pub enum ManipulateControl {
     /// Which coordinates of each point are still exact integers: Wolfram
     /// binds `{{-10, 0}, …}` as written until a point is first dragged.
     exact: Vec<[bool; 2]>,
+    /// The `{dx, dy}` grid a dragged point snaps to, counted from the lower
+    /// corner `{x_min, y_min}` (a `LocatorPane` range
+    /// `{{xmin, ymin}, {xmax, ymax}, {dx, dy}}`); `None` moves freely.
+    step: Option<(f64, f64)>,
   },
   /// A `ControlType -> Trigger` control: a play/pause button pair that
   /// sweeps its variable from `min` toward `max` in `step` increments
@@ -61418,18 +61422,29 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
       // such statement — e.g. a `DynamicModule` local holding several
       // independent Locators serving different roles — has no single reset
       // expression to replay, so it's left alone as before.
-      let Some(reset_expr) = find_body_var_reset(&args[0], &var) else {
+      // A `DynamicModule[{var = init}, …]` local is likewise re-created
+      // from `init` whenever an actual control re-runs the body.
+      let Some(reset_expr) = dynamic_module_local_reset(&args[0], &var)
+        .or_else(|| find_body_var_reset(&args[0], &var))
+      else {
         continue;
       };
       let reset_code = crate::syntax::expr_to_source_form(&reset_expr);
       let initial_points = crate::with_scoped_globals(
         &initial_bindings,
-        || -> Option<Vec<(f64, f64)>> {
+        || -> Option<(Vec<(f64, f64)>, Vec<[bool; 2]>)> {
           let expr = crate::interpret_to_expr(&reset_code).ok()?;
-          point_list_f64(&evaluate_expr_to_expr(&expr).ok()?)
+          let value = evaluate_expr_to_expr(&expr).ok()?;
+          let exact = match &value {
+            Expr::List(items) => {
+              items.iter().map(exact_pair_components).collect()
+            }
+            _ => Vec::new(),
+          };
+          Some((point_list_f64(&value)?, exact))
         },
       );
-      let Some(points) = initial_points else {
+      let Some((points, exact)) = initial_points else {
         continue;
       };
       let ((x_min, y_min), (x_max, y_max)) =
@@ -61446,7 +61461,8 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
         label: var.clone(),
         derived: None,
         single: false,
-        exact: Vec::new(),
+        exact,
+        step: pane_step(range_arg.as_ref()),
       });
       dynamic_locator_defaults.push((var.clone(), reset_code));
       locator_reset_vars.push(var);
@@ -62996,6 +63012,93 @@ fn collect_display_slider2d_vars(
   found
 }
 
+/// The local list and body of a `DynamicModule[{locals…}, body, …]` call.
+fn dynamic_module_parts(expr: &Expr) -> Option<(&[Expr], &Expr)> {
+  match expr {
+    Expr::FunctionCall { name, args }
+      if name == "DynamicModule" && args.len() >= 2 =>
+    {
+      match &args[0] {
+        Expr::List(locals) => Some((locals.as_slice(), &args[1])),
+        _ => None,
+      }
+    }
+    _ => None,
+  }
+}
+
+/// Whether `local` (an entry of a `DynamicModule` local list) declares
+/// `var`, bare or as `var = init`.
+fn declares_local(local: &Expr, var: &str) -> bool {
+  match local {
+    Expr::Identifier(v) => v == var,
+    Expr::FunctionCall { name, args } if name == "Set" && args.len() == 2 => {
+      matches!(&args[0], Expr::Identifier(v) if v == var)
+    }
+    _ => false,
+  }
+}
+
+/// Code recomputing the initial value of a `DynamicModule[{…, var = init,
+/// …}, …]` local somewhere in a Manipulate body: the body itself, with that
+/// `DynamicModule` replaced by `Throw[init, tag]` and the whole wrapped in
+/// `Catch[…, tag]`. Running it re-runs everything the body does before the
+/// module is created (`SeedRandom[n]`, enclosing `With` bindings the
+/// initializer refers to, …) and yields the value the module would start
+/// `var` from. `None` when no such module initializes `var`.
+fn dynamic_module_local_reset(body: &Expr, var: &str) -> Option<Expr> {
+  let tag = || Expr::String("WoxiDynamicModuleLocal".to_string());
+  fn replace(expr: &Expr, var: &str, found: &mut bool) -> Expr {
+    if *found {
+      return expr.clone();
+    }
+    if let Some((locals, _)) = dynamic_module_parts(expr)
+      && let Some(init) = locals.iter().find_map(|l| match l {
+        Expr::FunctionCall { name, args }
+          if name == "Set"
+            && args.len() == 2
+            && matches!(&args[0], Expr::Identifier(v) if v == var) =>
+        {
+          Some(&args[1])
+        }
+        _ => None,
+      })
+    {
+      *found = true;
+      return call(
+        "Throw",
+        vec![
+          init.clone(),
+          Expr::String("WoxiDynamicModuleLocal".to_string()),
+        ],
+      );
+    }
+    match expr {
+      Expr::FunctionCall { name, args } => call(
+        name.as_str(),
+        args.iter().map(|a| replace(a, var, found)).collect(),
+      ),
+      Expr::List(items) => Expr::List(
+        items
+          .iter()
+          .map(|it| replace(it, var, found))
+          .collect::<Vec<_>>()
+          .into(),
+      ),
+      Expr::CompoundExpr(items) => Expr::CompoundExpr(
+        items.iter().map(|it| replace(it, var, found)).collect(),
+      ),
+      other => other.clone(),
+    }
+  }
+  let mut found = false;
+  let replaced = replace(body, var, &mut found);
+  if !found {
+    return None;
+  }
+  Some(call("Catch", vec![replaced, tag()]))
+}
+
 /// The right-hand side of a plain `var = expr` assignment anywhere inside a
 /// Manipulate body, if one exists. Used to recompute a promoted
 /// `LocatorPane` variable's default whenever another control changes (see
@@ -63076,6 +63179,35 @@ pub fn manipulate_refresh_interval_seconds(code: &str) -> Option<f64> {
 /// only when a genuine control changes.
 fn strip_body_locator_resets(expr: &Expr, vars: &[String]) -> Expr {
   match expr {
+    // A promoted variable declared as a `DynamicModule` local is dropped
+    // from the local list, so the module reads (and its `Dynamic`s write)
+    // the control's binding instead of a fresh local reset to its
+    // initializer on every re-evaluation.
+    Expr::FunctionCall { name, args }
+      if dynamic_module_parts(expr).is_some_and(|(locals, _)| {
+        locals
+          .iter()
+          .any(|l| vars.iter().any(|v| declares_local(l, v)))
+      }) =>
+    {
+      let locals: &[Expr] = match &args[0] {
+        Expr::List(locals) => locals,
+        _ => &[],
+      };
+      let kept: Vec<Expr> = locals
+        .iter()
+        .filter(|l| !vars.iter().any(|v| declares_local(l, v)))
+        .cloned()
+        .collect();
+      let mut new_args = vec![Expr::List(kept.into())];
+      new_args.extend(
+        args
+          .iter()
+          .skip(1)
+          .map(|a| strip_body_locator_resets(a, vars)),
+      );
+      call(name.as_str(), new_args)
+    }
     Expr::FunctionCall { name, args }
       if name == "Set"
         && args.len() == 2
@@ -68569,6 +68701,23 @@ pub fn extract_animator_spec(expr: &Expr) -> Option<ManipulateSpec> {
 /// wraps, so `graphic` is searched for the first one before giving up and
 /// falling back to the unit square. Shared by the `LocatorPane`/`ClickPane`
 /// pane extractors.
+/// The `{dx, dy}` step a `LocatorPane` range `{{xmin, ymin}, {xmax, ymax},
+/// step}` snaps its points to; a scalar step applies to both coordinates.
+/// `None` when the range names no positive numeric step.
+fn pane_step(arg: Option<&Expr>) -> Option<(f64, f64)> {
+  let Some(Expr::List(parts)) = arg else {
+    return None;
+  };
+  let [_, _, step] = parts.as_slice() else {
+    return None;
+  };
+  let step = evaluate_expr_to_expr(step).ok()?;
+  let (dx, dy) = list2_f64(&step).or_else(|| {
+    crate::functions::math_ast::try_eval_to_f64(&step).map(|d| (d, d))
+  })?;
+  (dx > 0.0 && dy > 0.0 && dx.is_finite() && dy.is_finite()).then_some((dx, dy))
+}
+
 fn pane_range(arg: Option<&Expr>, graphic: &Expr) -> ((f64, f64), (f64, f64)) {
   // The corners may be followed by a `{dx, dy}` step.
   if let Some(Expr::List(corners)) = arg
@@ -72290,6 +72439,7 @@ fn parse_manipulate_control(
           derived: Some(derived),
           single: false,
           exact: Vec::new(),
+          step: None,
         },
         enabled,
         min_code: None,
@@ -72355,6 +72505,7 @@ fn parse_manipulate_control(
             }
             _ => Vec::new(),
           },
+          step: None,
         },
         enabled,
         min_code: min_corner_code,
@@ -72385,6 +72536,7 @@ fn parse_manipulate_control(
           derived: None,
           single: !auto_create,
           exact: Vec::new(),
+          step: None,
         },
         enabled,
         min_code: None,
