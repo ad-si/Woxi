@@ -18022,9 +18022,11 @@ Cell[BoxData[
 
     // Turning the checkbox on adds the green plane, clipped to the box.
     let open = render("True");
+    // The pieces of the translucent plane are filled as one `<path>`.
     let greens = |svg: &str| {
       svg
         .split("<polygon")
+        .flat_map(|t| t.split("<path"))
         .skip(1)
         .filter(|t| {
           t.split_once("fill=\"rgb(")

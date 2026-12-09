@@ -56287,15 +56287,19 @@ pub(crate) fn wrap_wide_grid_text(
   width: f64,
   cell_width: &dyn Fn(&Expr) -> f64,
 ) -> Option<Expr> {
-  wrap_wide_layout_text(grid, width, &[], false, cell_width)
+  wrap_wide_layout_text(grid, width, &[], false, false, cell_width)
 }
 
 /// [`wrap_wide_grid_text`] measuring each cell by its rendered SVG: the
 /// layout `expr` with any text cell wider than `width` re-flowed into lines
 /// that fit, or `None` when nothing needed breaking. A Manipulate's
 /// `ContentSize` width is applied to its output this way.
+///
+/// The content area breaks lines of running text as well: a column item
+/// that is a `Row` of words, numbers and styled pieces separated by spaces
+/// breaks at those spaces.
 pub fn wrap_wide_text_to_width(expr: &Expr, width: f64) -> Option<Expr> {
-  wrap_wide_grid_text(expr, width, &|c| {
+  wrap_wide_layout_text(expr, width, &[], false, true, &|c| {
     parse_svg_wh(&crate::evaluator::expr_to_svg(c)).0
   })
 }
@@ -56305,6 +56309,7 @@ fn wrap_wide_layout_text(
   width: f64,
   styles: &[Expr],
   traditional: bool,
+  prose: bool,
   cell_width: &dyn Fn(&Expr) -> f64,
 ) -> Option<Expr> {
   let Expr::FunctionCall { name, args } = layout else {
@@ -56333,16 +56338,30 @@ fn wrap_wide_layout_text(
     // the face of a bare expression: the lines are measured in it.
     "Text" if args.len() == 1 => {
       let text_width = |cell: &Expr| cell_width(&call1("Text", cell.clone()));
-      wrap_wide_layout_text(&args[0], width, styles, traditional, &text_width)
-        .map(rebuilt)
+      wrap_wide_layout_text(
+        &args[0],
+        width,
+        styles,
+        traditional,
+        prose,
+        &text_width,
+      )
+      .map(rebuilt)
     }
     // A layout shown in `TraditionalForm` is measured, and its broken
     // lines typeset, in that form.
     "TraditionalForm" if args.len() == 1 => {
       let traditional_width =
         |cell: &Expr| cell_width(&call1("TraditionalForm", cell.clone()));
-      wrap_wide_layout_text(&args[0], width, styles, true, &traditional_width)
-        .map(rebuilt)
+      wrap_wide_layout_text(
+        &args[0],
+        width,
+        styles,
+        true,
+        prose,
+        &traditional_width,
+      )
+      .map(rebuilt)
     }
     // A `Pane` of no size of its own (only options such as `Alignment`)
     // is as wide as its content: the layout inside breaks the same way.
@@ -56350,8 +56369,15 @@ fn wrap_wide_layout_text(
       if !args.is_empty()
         && args[1..].iter().all(|a| option_kv(a).is_some()) =>
     {
-      wrap_wide_layout_text(&args[0], width, styles, traditional, cell_width)
-        .map(rebuilt)
+      wrap_wide_layout_text(
+        &args[0],
+        width,
+        styles,
+        traditional,
+        prose,
+        cell_width,
+      )
+      .map(rebuilt)
     }
     _ if is_style_wrapper(name) && !args.is_empty() => {
       let mut inner_styles = styles.to_vec();
@@ -56361,6 +56387,7 @@ fn wrap_wide_layout_text(
         width,
         &inner_styles,
         traditional,
+        prose,
         cell_width,
       )
       .map(rebuilt)
@@ -56426,9 +56453,25 @@ fn wrap_wide_layout_text(
                 .collect(),
             )
           };
+          // With `prose`, a `Row` of running text (words, numbers and
+          // styled pieces separated by spaces) breaks at its spaces too.
           if in_column(&styled) > width + 0.5
             && let Some(lines) =
               wrap_list_text(item, width, styles, traditional, &in_column)
+                .or_else(|| {
+                  prose
+                    .then(|| {
+                      wrap_list_text_in(
+                        item,
+                        width,
+                        styles,
+                        traditional,
+                        &in_column,
+                        true,
+                      )
+                    })
+                    .flatten()
+                })
                 .or_else(|| {
                   grid_columns_fit_to_width(item, width, &|e: &Expr| {
                     styled_width(e)
@@ -56802,7 +56845,8 @@ fn row_piece_is_text(item: &Expr) -> bool {
   match item {
     Expr::FunctionCall { name, args }
       if (name == "TraditionalForm" && args.len() == 1)
-        || (is_style_wrapper(name) && !args.is_empty()) =>
+        || ((is_style_wrapper(name) || name == "Tooltip")
+          && !args.is_empty()) =>
     {
       row_piece_is_text(&args[0])
     }
@@ -56864,6 +56908,13 @@ fn row_text_segments(
           }));
         }
       }
+    }
+    // A `Tooltip` shows its content in the line; the tip appears only on
+    // hovering over it.
+    Expr::FunctionCall { name, args }
+      if name == "Tooltip" && !args.is_empty() =>
+    {
+      row_text_segments(&args[0], traditional, segments);
     }
     // A `Row` inside the row continues the line it is on.
     Expr::FunctionCall { name, args }

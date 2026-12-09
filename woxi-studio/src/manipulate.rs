@@ -15136,6 +15136,38 @@ mod repeated_option_tests {
     );
   }
 
+  /// As part of a scheduled QA routine, Woxi Studio was tested against a
+  /// randomly sampled Wolfram Demonstration notebook (a column of ruler
+  /// lengths). Its output is a `Text[Column[…]]` whose second item is a
+  /// `Row` of colored numbers, each under a `Tooltip`, separated by `" "`
+  /// strings. The FrontEnd breaks that row at its spaces to the
+  /// `ContentSize` width; it used to run off in one line twice as wide as
+  /// the area, because a column item was only broken when it held a list.
+  #[test]
+  fn content_size_width_breaks_a_spaced_row_of_tooltips_in_a_column() {
+    let (svg, width) = flowed_content_svg(
+      "Manipulate[\
+         Text[Column[{Row[{\"values from \", 10 n}], \
+           Row[Join[{Style[\"k\", Italic], \" = \"}, \
+             Riffle[Map[Tooltip[Style[#, \
+               If[OddQ[#], Red, Blue], 14], Column[{#, n}]] &, \
+               Range[0, n]], \" \"]]]}]], \
+         {{n, 120}, 1, 200, 1}, ContentSize -> {400, 300}]",
+    );
+    assert_eq!(width, 400.0);
+    // The heading is kept, and every number is shown in its color.
+    assert!(svg.contains("values from"), "{svg}");
+    assert!(svg.contains(">1200<"), "{svg}");
+    assert!(svg.contains(">0<") && svg.contains(">120<"), "{svg}");
+    assert!(svg.contains("rgb(255,0,0)"), "odd numbers are red: {svg}");
+    assert!(svg.contains("rgb(0,0,255)"), "even numbers are blue: {svg}");
+    // The numbers span several lines, each showing the tooltip's content
+    // rather than the `Tooltip[…]` call.
+    assert!(!svg.contains("Tooltip"), "{svg}");
+    let lines = svg.matches("<text").count();
+    assert!(lines > 4, "the row spans too few lines: {svg}");
+  }
+
   /// The caption of a `Labeled` plot that fits the content area is left on
   /// its one line.
   #[test]
