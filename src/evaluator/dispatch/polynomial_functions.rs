@@ -80,6 +80,19 @@ pub fn dispatch_polynomial_functions(
       return Some(crate::functions::trig_factor_ast::trig_factor_ast(args));
     }
     "GroebnerBasis" if args.len() == 2 || args.len() == 3 => {
+      // Every variable (and every one to eliminate) must be one.
+      let bad = args[1..]
+        .iter()
+        .filter(|a| !matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. }))
+        .flat_map(|a| match a {
+          Expr::List(vs) => vs.iter().collect::<Vec<_>>(),
+          v => vec![v],
+        })
+        .find(|v| crate::functions::calculus_ast::is_invalid_variable(v));
+      if let Some(bad) = bad {
+        crate::functions::calculus_ast::emit_invalid_variable("General", bad);
+        return Some(Ok(unevaluated(name, args)));
+      }
       return Some(crate::functions::groebner_ast::groebner_basis_ast(args));
     }
     "PolynomialGCD" if args.len() >= 2 => {

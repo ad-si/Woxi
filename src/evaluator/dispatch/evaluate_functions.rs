@@ -2149,7 +2149,8 @@ fn evaluate_function_call_ast_inner(
   let is_listable = is_builtin_listable(name)
     || crate::func_attrs_contains(name, Attributes::Listable);
   if name == "DigitCount"
-    && crate::functions::math_ast::digits::digit_count_base_too_large(args)
+    && (crate::functions::math_ast::digits::digit_count_base_too_large(args)
+      || crate::functions::math_ast::digits::digit_count_bad_base(args))
   {
     return Ok(unevaluated(name, args));
   }

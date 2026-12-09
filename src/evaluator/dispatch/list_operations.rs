@@ -3761,9 +3761,17 @@ pub fn dispatch_list_operations(
     "SubsetCases" if args.len() == 2 || args.len() == 3 => {
       let max_count = if args.len() == 3 {
         match &args[2] {
-          Expr::Integer(n) => Some(*n as usize),
+          Expr::Integer(n) if *n >= 0 => Some(*n as usize),
           Expr::Identifier(s) if s == "Infinity" => None,
-          _ => None,
+          _ => {
+            crate::emit_message(&crate::syntax::format_message_with_expr(
+              "SubsetCases::innf: Non-negative integer or Infinity expected \
+               at position 3 in ",
+              &unevaluated(name, args),
+              ".",
+            ));
+            return Some(Ok(unevaluated(name, args)));
+          }
         }
       } else {
         None
@@ -3773,6 +3781,14 @@ pub fn dispatch_list_operations(
       ));
     }
     "SubsetCount" if args.len() == 2 => {
+      if !matches!(&args[0], Expr::List(_)) {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "SubsetCount::list: List expected at position 1 in ",
+          &unevaluated(name, args),
+          ".",
+        ));
+        return Some(Ok(unevaluated(name, args)));
+      }
       return Some(list_helpers_ast::subset_count_ast(&args[0], &args[1]));
     }
     "Subsequences" if !args.is_empty() && args.len() <= 2 => {
@@ -5908,6 +5924,12 @@ pub fn dispatch_list_operations(
         &[applier, args[0].clone(), args[2].clone()],
       ));
     }
+    "Operate"
+      if args.len() == 3
+        && !matches!(&args[2], Expr::Integer(n) if *n >= 0) =>
+    {
+      return Some(Ok(intnm_message(name, args, 3)));
+    }
     "Operate" if args.len() == 2 || args.len() == 3 => {
       let p = &args[0];
       let expr = &args[1];
@@ -7042,6 +7064,20 @@ pub fn dispatch_list_operations(
     // ArrayPad[array, {left, right}] — asymmetric padding
     // ArrayPad[array, {left, right}, val] — asymmetric padding with val
     // Negative padding trims elements
+    // An atom is no array to pad; it comes back as it is.
+    "ArrayPad"
+      if args.len() >= 2
+        && crate::functions::list_helpers_ast::sorting::is_atomic_arg(
+          &args[0],
+        ) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "ArrayPad::arr: First argument ",
+        &args[0],
+        " to ArrayPad should be an array.",
+      ));
+      return Some(Ok(args[0].clone()));
+    }
     "ArrayPad" if args.len() >= 2 && args.len() <= 3 => {
       return Some(array_pad_ast(args));
     }

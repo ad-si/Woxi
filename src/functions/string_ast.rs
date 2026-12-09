@@ -538,6 +538,11 @@ fn string_take_drop(
   // Thread over a list of strings. The ambiguity warning belongs to the call
   // as a whole, so it is emitted here and suppressed for the elements.
   if let Expr::List(items) = &args[0] {
+    // Only a flat list of strings is threaded over.
+    if !items.iter().all(|i| matches!(i, Expr::String(_))) {
+      emit_strse(fname, args);
+      return Ok(unevaluated());
+    }
     let ambiguous = fname == "StringTake" && is_ambiguous_int_list(&args[1]);
     if ambiguous {
       emit_ambgsntx(fname);

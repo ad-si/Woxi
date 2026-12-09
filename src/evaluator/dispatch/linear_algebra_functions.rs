@@ -336,6 +336,21 @@ fn matrix_predicate_front(
     ]));
     return Some(Ok(held));
   }
+  // The diagonal offset k is an integer, whatever the first argument is.
+  if let Some(k) = positional.get(1)
+    && matches!(
+      name,
+      "DiagonalMatrixQ" | "UpperTriangularMatrixQ" | "LowerTriangularMatrixQ"
+    )
+    && !matches!(k, Expr::Integer(_) | Expr::BigInteger(_))
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::nmint: "),
+      k,
+      " is not a machine-sized integer.",
+    ));
+    return Some(Ok(crate::helpers::unevaluated(name, args)));
+  }
   let is_matrix = matches!(
     crate::evaluator::evaluate_function_call_ast(
       "MatrixQ",

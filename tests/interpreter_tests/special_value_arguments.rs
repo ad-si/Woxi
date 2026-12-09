@@ -3917,3 +3917,231 @@ mod differential_sweep_matrix_constructors {
     );
   }
 }
+
+mod differential_sweep_argument_validation {
+  use super::*;
+
+  #[test]
+  fn surplus_positional_arguments_are_malformed_options() {
+    check(
+      "EditDistance[{1, 2}, {1, 3}, 5]",
+      "EditDistance[{1, 2}, {1, 3}, 5]",
+      &[
+        "EditDistance::nonopt: Options expected (instead of 5) beyond \
+         position 2 in EditDistance[{1, 2}, {1, 3}, 5]. An option must be a \
+         rule or a list of rules.",
+      ],
+    );
+    check(
+      "EditDistance[\"abc\", \"abd\", IgnoreCase -> True]",
+      "1",
+      &[],
+    );
+  }
+
+  #[test]
+  fn count_and_list_arguments() {
+    check(
+      "SubsetCases[{1, 2}, {_}, -1]",
+      "SubsetCases[{1, 2}, {_}, -1]",
+      &[
+        "SubsetCases::innf: Non-negative integer or Infinity expected at \
+         position 3 in SubsetCases[{1, 2}, {_}, -1].",
+      ],
+    );
+    check(
+      "SubsetCount[f[1], {1}]",
+      "SubsetCount[f[1], {1}]",
+      &["SubsetCount::list: List expected at position 1 in \
+         SubsetCount[f[1], {1}]."],
+    );
+    check(
+      "Operate[f, g[x], 2.5]",
+      "Operate[f, g[x], 2.5]",
+      &[
+        "Operate::intnm: Non-negative machine-sized integer expected at \
+         position 3 in Operate[f, g[x], 2.5].",
+      ],
+    );
+    check(
+      "SelectFirst[x, EvenQ]",
+      "SelectFirst[x, EvenQ]",
+      &[
+        "SelectFirst::normal: Nonatomic expression expected at position 1 \
+         in SelectFirst[x, EvenQ].",
+      ],
+    );
+    check("SelectFirst[f[1, 2], EvenQ]", "2", &[]);
+    check(
+      "ArrayPad[x, 1]",
+      "x",
+      &["ArrayPad::arr: First argument x to ArrayPad should be an array."],
+    );
+  }
+
+  #[test]
+  fn quotient_remainder_of_symbols_stays() {
+    check("QuotientRemainder[x, 2]", "QuotientRemainder[x, 2]", &[]);
+    check(
+      "QuotientRemainder[2.5, x]",
+      "QuotientRemainder[2.5, x]",
+      &[],
+    );
+    check("QuotientRemainder[7, 2]", "{3, 1}", &[]);
+  }
+
+  #[test]
+  fn digit_count_base_is_checked_before_threading() {
+    check(
+      "DigitCount[{0}, -2.5]",
+      "DigitCount[{0}, -2.5]",
+      &["DigitCount::base: The base -2.5 at position 2 of \
+         DigitCount[{0}, -2.5] should be an integer greater than 1."],
+    );
+    check("DigitCount[12, x]", "DigitCount[12, x]", &[]);
+  }
+
+  #[test]
+  fn norm_distances_of_mixed_shapes() {
+    check("EuclideanDistance[2.5, {1, 2}]", "1.5811388300841898", &[]);
+    check("SquaredEuclideanDistance[2, {1, 2}]", "1", &[]);
+    check("ManhattanDistance[2.5, {1, 2}]", "2.", &[]);
+    check("ChessboardDistance[2.5, {1, 2}]", "1.5", &[]);
+    check("ChessboardDistance[{1, 2}, {{1}, {2}}]", "0", &[]);
+    check("EuclideanDistance[x, {1}]", "Abs[-1 + x]", &[]);
+    check(
+      "ChessboardDistance[{}, {}]",
+      "ChessboardDistance[{}, {}]",
+      &[
+        "Norm::nvm: The first Norm argument should be a scalar, vector or \
+         matrix.",
+      ],
+    );
+    check(
+      "{Norm[{{}}], EuclideanDistance[2.5, {{}}]}",
+      "{Norm[{{}}], EuclideanDistance[2.5, {{}}]}",
+      &[],
+    );
+    check(
+      "ChessboardDistance[{1, 2}, {1, 2, 3}]",
+      "ChessboardDistance[{1, 2}, {1, 2, 3}]",
+      &[
+        "ChessboardDistance::bldim: The arguments {1, 2} and {1, 2, 3} do \
+         not have compatible dimensions.",
+      ],
+    );
+    check(
+      "CosineDistance[{1, 2}, {{1}, {2}}]",
+      "CosineDistance[{1, 2}, {{1}, {2}}]",
+      &[
+        "CosineDistance::nv: The argument {{1}, {2}} at position 2 of \
+         CosineDistance[{1, 2}, {{1}, {2}}] should be a number or vector.",
+      ],
+    );
+    check(
+      "CosineDistance[{1, 2}, {1, 2, 3}]",
+      "CosineDistance[{1, 2}, {1, 2, 3}]",
+      &[
+        "CosineDistance::bldim: The arguments {1, 2} and {1, 2, 3} do not \
+         have compatible dimensions.",
+      ],
+    );
+  }
+
+  #[test]
+  fn peak_detect_data_and_scale() {
+    check(
+      "PeakDetect[{1, Pi, 1}]",
+      "PeakDetect[{1, Pi, 1}]",
+      &[
+        "PeakDetect::arg: The argument {1, Pi, 1} at position 1 is not a \
+         consistent list of real values.",
+      ],
+    );
+    check(
+      "PeakDetect[{1, 2, 1}, -1]",
+      "PeakDetect[{1, 2, 1}, -1]",
+      &["PeakDetect::scale: The scale -1 at position 2 should be a \
+         non-negative real number."],
+    );
+    check("PeakDetect[{1, 2, 1}, 1/2]", "{0, 1, 0}", &[]);
+  }
+
+  #[test]
+  fn d_rejects_constants_as_variables() {
+    for var in ["Pi", "E", "I", "Degree", "Infinity"] {
+      check(
+        &format!("D[x^2, {var}]"),
+        &format!("D[x^2, {var}]"),
+        &[&format!("D::ivar: {var} is not a valid variable.")],
+      );
+    }
+    check(
+      "D[x, {{Pi, y}}]",
+      "D[x, {{Pi, y}}]",
+      &["D::ivar: Pi is not a valid variable."],
+    );
+    // One message for the whole call, before threading over a list.
+    check(
+      "D[{x, x^2}, 2]",
+      "D[{x, x^2}, 2]",
+      &["D::ivar: 2 is not a valid variable."],
+    );
+  }
+
+  #[test]
+  fn matrix_predicate_offsets_are_integers() {
+    check(
+      "UpperTriangularMatrixQ[x, y]",
+      "UpperTriangularMatrixQ[x, y]",
+      &["UpperTriangularMatrixQ::nmint: y is not a machine-sized integer."],
+    );
+    check(
+      "DiagonalMatrixQ[{{1}}, 1.5]",
+      "DiagonalMatrixQ[{{1}}, 1.5]",
+      &["DiagonalMatrixQ::nmint: 1.5 is not a machine-sized integer."],
+    );
+    check("LowerTriangularMatrixQ[{{1}}, 10^20]", "True", &[]);
+  }
+
+  #[test]
+  fn string_take_drop_need_a_flat_string_list() {
+    check(
+      "StringDrop[{\"ab\", {\"cd\"}}, 1]",
+      "StringDrop[{ab, {cd}}, 1]",
+      &[
+        "StringDrop::strse: A string or list of strings is expected at \
+         position 1 in StringDrop[{ab, {cd}}, 1].",
+      ],
+    );
+    check(
+      "StringTake[{0, \"ab\"}, 1]",
+      "StringTake[{0, ab}, 1]",
+      &[
+        "StringTake::strse: A string or list of strings is expected at \
+         position 1 in StringTake[{0, ab}, 1].",
+      ],
+    );
+  }
+
+  #[test]
+  fn groebner_basis_variables_and_elimination() {
+    check(
+      "GroebnerBasis[{x^2}, {x, 1}]",
+      "GroebnerBasis[{x^2}, {x, 1}]",
+      &["General::ivar: 1 is not a valid variable."],
+    );
+    check(
+      "GroebnerBasis[{x - t^2, y - t^3}, {x, y}, {t}]",
+      "{x^3 - y^2}",
+      &[],
+    );
+    check("GroebnerBasis[{x^2 - y, y - z}, {}, {y}]", "{x^2 - z}", &[]);
+    check(
+      "GroebnerBasis[{a x - t, b y - t^2, x y - 1}, {x, y}, {t}]",
+      "{-a^2 + b*y^3, a^2*x - b*y^2, -1 + x*y}",
+      &[],
+    );
+    check("GroebnerBasis[{x - 1, y - 2}, {x}, {x, y}]", "{}", &[]);
+  }
+}

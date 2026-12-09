@@ -150,6 +150,39 @@ fn flatten_coordinate_points(expr: &Expr, out: &mut Vec<Vec<Expr>>) {
   }
 }
 
+/// The shape rules of the correlation-like distances: an argument deeper
+/// than a vector is `::nv`, two vectors of different lengths `::bldim`.
+/// The refused call, unevaluated, or `None`.
+fn vector_distance_shape_check(name: &str, args: &[Expr]) -> Option<Expr> {
+  use crate::syntax::MessagePiece;
+  {
+    for (i, a) in args.iter().enumerate() {
+      if let Expr::List(items) = a
+        && items.iter().any(|x| matches!(x, Expr::List(_)))
+      {
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          MessagePiece::Text(format!("{name}::nv: The argument ")),
+          MessagePiece::Expr(a),
+          MessagePiece::Text(format!(" at position {} of ", i + 1)),
+          MessagePiece::Expr(&unevaluated(name, args)),
+          MessagePiece::Text(" should be a number or vector.".to_string()),
+        ]));
+        return Some(unevaluated(name, args));
+      }
+    }
+  }
+  if let (Expr::List(u), Expr::List(v)) = (&args[0], &args[1])
+    && !u.is_empty()
+    && !v.is_empty()
+    && u.len() != v.len()
+  {
+    return Some(crate::functions::math_ast::numerical::distance_bldim(
+      name, args,
+    ));
+  }
+  None
+}
+
 pub fn dispatch_math_functions(
   name: &str,
   args: &[Expr],
@@ -574,6 +607,13 @@ pub fn dispatch_math_functions(
           ));
         }
         return Some(Ok(call));
+      }
+      // Only numbers have a quotient and a remainder.
+      if !args
+        .iter()
+        .all(crate::functions::predicate_ast::is_numeric_q)
+      {
+        return Some(Ok(unevaluated("QuotientRemainder", args)));
       }
       let q = match crate::functions::math_ast::quotient_ast(args) {
         Ok(v) => v,
@@ -4622,6 +4662,17 @@ pub fn dispatch_math_functions(
       return Some(Ok(unevaluated("CoordinateBoundingBox", args)));
     }
     "ChessboardDistance" | "ChebyshevDistance" if args.len() == 2 => {
+      let infinity = Expr::Identifier("Infinity".to_string());
+      if let Some(result) =
+        crate::functions::math_ast::numerical::norm_distance_fallback(
+          name,
+          args,
+          Some(infinity),
+          false,
+        )
+      {
+        return Some(result);
+      }
       // ChessboardDistance[{a1,...,an}, {b1,...,bn}] = Max[Abs[a1-b1], ..., Abs[an-bn]]
       if let (Expr::List(a), Expr::List(b)) = (&args[0], &args[1])
         && a.len() == b.len()
@@ -4717,6 +4768,9 @@ pub fn dispatch_math_functions(
       }
     }
     "CosineDistance" if args.len() == 2 => {
+      if let Some(refused) = vector_distance_shape_check(name, args) {
+        return Some(Ok(refused));
+      }
       // CosineDistance[u, v] = 1 - (u . Conjugate[v]) / (Norm[u] * Norm[v])
       // Scalar form: CosineDistance[x, y] = 1 - (x * Conjugate[y]) / (|x| * |y|).
       let is_scalar = |e: &Expr| !matches!(e, Expr::List(_));
@@ -4997,30 +5051,8 @@ pub fn dispatch_math_functions(
     }
     // CorrelationDistance[u, v] — 1 - Correlation[u, v]
     "CorrelationDistance" if args.len() == 2 => {
-      // Each argument is a number or a vector; a deeper array is refused.
-      for (i, a) in args.iter().enumerate() {
-        if let Expr::List(items) = a
-          && items.iter().any(|x| matches!(x, Expr::List(_)))
-        {
-          crate::emit_message(&crate::syntax::format_message_pieces(&[
-            crate::syntax::MessagePiece::Text(
-              "CorrelationDistance::nv: The argument ".to_string(),
-            ),
-            crate::syntax::MessagePiece::Expr(a),
-            crate::syntax::MessagePiece::Text(format!(
-              " at position {} of ",
-              i + 1
-            )),
-            crate::syntax::MessagePiece::Expr(&unevaluated(
-              "CorrelationDistance",
-              args,
-            )),
-            crate::syntax::MessagePiece::Text(
-              " should be a number or vector.".to_string(),
-            ),
-          ]));
-          return Some(Ok(unevaluated("CorrelationDistance", args)));
-        }
+      if let Some(refused) = vector_distance_shape_check(name, args) {
+        return Some(Ok(refused));
       }
       match (&args[0], &args[1]) {
         // Two numbers are perfectly correlated.
@@ -5038,20 +5070,6 @@ pub fn dispatch_math_functions(
         }
         (Expr::List(u), Expr::List(v))
           if !u.is_empty() && u.len() == v.len() => {}
-        (Expr::List(u), Expr::List(v)) if !u.is_empty() && !v.is_empty() => {
-          crate::emit_message(&crate::syntax::format_message_pieces(&[
-            crate::syntax::MessagePiece::Text(
-              "CorrelationDistance::bldim: The arguments ".to_string(),
-            ),
-            crate::syntax::MessagePiece::Expr(&args[0]),
-            crate::syntax::MessagePiece::Text(" and ".to_string()),
-            crate::syntax::MessagePiece::Expr(&args[1]),
-            crate::syntax::MessagePiece::Text(
-              " do not have compatible dimensions.".to_string(),
-            ),
-          ]));
-          return Some(Ok(unevaluated("CorrelationDistance", args)));
-        }
         _ => return Some(Ok(unevaluated("CorrelationDistance", args))),
       }
       // Build 1 - Correlation[u, v] and evaluate
