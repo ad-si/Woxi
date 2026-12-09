@@ -6175,13 +6175,17 @@ pub fn dispatch_list_operations(
         _ => return Some(Ok(is_array)),
       };
       if args.len() >= 2 {
-        // ArrayQ[expr, n] - depth must equal n
-        if let Some(n) = expr_to_i128(&args[1]) {
-          if depth != n as usize {
-            return Some(Ok(bool_expr(false)));
-          }
-        } else {
-          return Some(Ok(is_array));
+        // ArrayQ[expr, patt] - the depth must match patt (`2`, `_`,
+        // `1 | 2`); a symbol or a Real matches no depth.
+        let matches_depth = matches!(
+          crate::evaluator::evaluate_function_call_ast(
+            "MatchQ",
+            &[Expr::Integer(depth as i128), args[1].clone()],
+          ),
+          Ok(Expr::Identifier(ref t)) if t == "True"
+        );
+        if !matches_depth {
+          return Some(Ok(bool_expr(false)));
         }
       }
       if args.len() == 3 {
@@ -11692,6 +11696,17 @@ fn array_rules_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(Expr::List(rules.into()));
     }
     // Normalization failed — fall through to the default-value handling.
+  }
+
+  // Only a full (rectangular) array has rules; an atom is none.
+  let rectangular = matches!(&args[0], Expr::List(_))
+    && matches!(
+      list_helpers_ast::array_q_ast(&args[0]),
+      Ok(Expr::Identifier(ref t)) if t == "True"
+    );
+  if !rectangular {
+    crate::emit_message("ArrayRules::rect: Nonrectangular array encountered.");
+    return Ok(unevaluated("ArrayRules", args));
   }
 
   let mut rules: Vec<Expr> = Vec::new();

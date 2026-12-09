@@ -252,7 +252,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Commonest" => Some((1, 2)),
     "Compile" => Some((2, usize::MAX)),
     "Complex" => Some((2, 2)),
-    "ComplexExpand" => Some((1, 3)),
+    "ComplexExpand" => Some((1, 2)),
     "ComplexListPlot" => Some((1, usize::MAX)),
     "ComplexPlot" => Some((2, 2)),
     "ComplexRegionPlot" => Some((2, usize::MAX)),
@@ -1806,11 +1806,12 @@ pub fn takes_options(name: &str) -> bool {
   FUNCTIONS_WITH_OPTIONS.contains(name)
 }
 
-/// Whether `e` can be an option argument: a rule, or a list of them.
+/// Whether `e` can be an option argument: a rule, or a list of them (`{}`
+/// among them, as `MatchQ[{}, OptionsPattern[]]` is True).
 fn is_option_arg(e: &Expr) -> bool {
   match e {
     Expr::Rule { .. } | Expr::RuleDelayed { .. } => true,
-    Expr::List(items) => !items.is_empty() && items.iter().all(is_option_arg),
+    Expr::List(items) => items.iter().all(is_option_arg),
     _ => false,
   }
 }
@@ -1831,12 +1832,15 @@ pub fn check_arg_count(
   args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
   if let Some(counts) = discrete_arg_counts(name) {
-    // Trailing options (`AccuracyGoal -> 8`, …) are not arguments.
+    // Trailing options (`AccuracyGoal -> 8`, …) are not arguments; an
+    // empty list is (`BellY[0, 0, {}]`).
     let n = args.len()
       - args[1.min(args.len())..]
         .iter()
         .rev()
-        .take_while(|a| is_option_arg(a))
+        .take_while(|a| {
+          is_option_arg(a) && !matches!(a, Expr::List(l) if l.is_empty())
+        })
         .count();
     if counts.contains(&n) {
       return None;
@@ -1913,6 +1917,20 @@ pub fn check_arg_count(
         ". An option must be a rule or a list of rules.".to_string(),
       ),
     ]));
+    return Some(Ok(unevaluated(name, args)));
+  }
+
+  // A few functions answer any wrong count with the short `argct` form,
+  // under their own name or `General`.
+  let argct_tag = match name {
+    "CharacterRange" => Some("General"),
+    "ComplexExpand" => Some("ComplexExpand"),
+    _ => None,
+  };
+  if let Some(tag) = argct_tag {
+    crate::emit_message(&format!(
+      "{tag}::argct: {name} called with {n} arguments."
+    ));
     return Some(Ok(unevaluated(name, args)));
   }
 

@@ -230,10 +230,106 @@ pub fn check_kernel_size(
   crate::evaluator::reserve_memory(bytes).err().map(Err)
 }
 
+/// The options of a structural matrix predicate (`SymmetricMatrixQ`, …),
+/// `None` for any other head.
+fn matrix_predicate_options(name: &str) -> Option<&'static [&'static str]> {
+  Some(match name {
+    "SymmetricMatrixQ"
+    | "AntisymmetricMatrixQ"
+    | "HermitianMatrixQ"
+    | "AntihermitianMatrixQ"
+    | "NormalMatrixQ" => &["SameTest", "Tolerance"],
+    "DiagonalMatrixQ" | "UpperTriangularMatrixQ" | "LowerTriangularMatrixQ" => {
+      &["Tolerance", "ZeroTest"]
+    }
+    "OrthogonalMatrixQ" | "UnitaryMatrixQ" => {
+      &["Normalized", "SameTest", "Tolerance"]
+    }
+    _ => return None,
+  })
+}
+
+/// A structural matrix predicate's options and its matrix, before the
+/// property itself: an unknown option is `head::optx`, anything that is no
+/// matrix is `False`, and option lists (`{}` among them) are spliced.
+fn matrix_predicate_front(
+  name: &str,
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  let known = matrix_predicate_options(name)?;
+  fn rules(e: &Expr, out: &mut Vec<Expr>) -> bool {
+    match e {
+      Expr::Rule { .. } | Expr::RuleDelayed { .. } => {
+        out.push(e.clone());
+        true
+      }
+      Expr::List(items) => items.iter().all(|i| rules(i, out)),
+      _ => false,
+    }
+  }
+  let mut positional = vec![];
+  let mut options = vec![];
+  for (i, arg) in args.iter().enumerate() {
+    let mut found = vec![];
+    if i > 0 && rules(arg, &mut found) {
+      options.extend(found);
+    } else {
+      positional.push(arg.clone());
+    }
+  }
+  let unknown =
+    options.iter().find_map(
+      |o| match crate::functions::expr_form::rule_parts(o) {
+        Some((Expr::Identifier(n), _, _)) if known.contains(&n.as_str()) => {
+          None
+        }
+        Some((lhs, _, _)) => Some(lhs.clone()),
+        None => None,
+      },
+    );
+  if let Some(option) = unknown {
+    let held = crate::helpers::unevaluated(name, args);
+    use crate::syntax::MessagePiece;
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      MessagePiece::Text(format!("{name}::optx: Unknown option ")),
+      MessagePiece::Expr(&option),
+      MessagePiece::Text(" in ".to_string()),
+      MessagePiece::Expr(&held),
+      MessagePiece::Text(".".to_string()),
+    ]));
+    return Some(Ok(held));
+  }
+  let is_matrix = matches!(
+    crate::evaluator::evaluate_function_call_ast(
+      "MatrixQ",
+      std::slice::from_ref(&args[0])
+    ),
+    Ok(Expr::Identifier(ref t)) if t == "True"
+  );
+  if !is_matrix {
+    return Some(Ok(bool_expr(false)));
+  }
+  // Spliced option lists: the call goes on in its plain form.
+  let spliced: Vec<Expr> = positional.into_iter().chain(options).collect();
+  if spliced.len() != args.len()
+    || spliced.iter().zip(args).any(|(a, b)| {
+      crate::syntax::expr_to_string(a) != crate::syntax::expr_to_string(b)
+    })
+  {
+    return Some(crate::evaluator::evaluate_function_call_ast(name, &spliced));
+  }
+  None
+}
+
 pub fn dispatch_linear_algebra_functions(
   name: &str,
   args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
+  if !args.is_empty()
+    && let Some(result) = matrix_predicate_front(name, args)
+  {
+    return Some(result);
+  }
   if let ("BoxMatrix" | "CrossMatrix" | "DiamondMatrix" | "DiskMatrix", [r])
   | ("SavitzkyGolayMatrix", [r, ..]) = (name, args)
     && let Some(result) = check_kernel_size(name, args, r)

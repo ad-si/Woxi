@@ -656,8 +656,9 @@ pub fn vector_q_with_test_ast(
 pub fn matrix_q_ast(expr: &Expr) -> Result<Expr, InterpreterError> {
   match expr {
     Expr::List(rows) => {
+      // `{}` has no rows to be a matrix of (`{{}}` is one, of width 0).
       if rows.is_empty() {
-        return Ok(bool_expr(true));
+        return Ok(bool_expr(false));
       }
       // Each row must be a list
       let mut ncols = None;
@@ -709,7 +710,6 @@ pub fn matrix_q_with_test_ast(
   // First check if it's a valid matrix structure
   let rows = match expr {
     Expr::List(rows) if !rows.is_empty() => rows,
-    Expr::List(_) => return Ok(bool_expr(true)),
     _ => return Ok(bool_expr(false)),
   };
 

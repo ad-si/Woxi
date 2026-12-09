@@ -1764,3 +1764,259 @@ mod hard_errors_as_messages {
     }
   }
 }
+
+mod differential_sweep_2 {
+  use super::*;
+
+  #[test]
+  fn matrix_predicates_of_non_matrices() {
+    // `{}` is an empty option list; anything that is no matrix is False.
+    check(
+      "{AntisymmetricMatrixQ[x_], AntisymmetricMatrixQ[x], \
+       UpperTriangularMatrixQ[{}, {}], SymmetricMatrixQ[{}, {}], \
+       SymmetricMatrixQ[{{1}}, {}], SymmetricMatrixQ[{{1}}, \
+       {Tolerance -> 1}], DiagonalMatrixQ[{{}}], SymmetricMatrixQ[{{}}]}",
+      "{False, False, False, False, True, True, True, False}",
+      &[],
+    );
+    check(
+      "SymmetricMatrixQ[{{1}}, Foo -> 1]",
+      "SymmetricMatrixQ[{{1}}, Foo -> 1]",
+      &["SymmetricMatrixQ::optx: Unknown option Foo in \
+         SymmetricMatrixQ[{{1}}, Foo -> 1]."],
+    );
+    // The option is checked before the matrix.
+    check(
+      "DiagonalMatrixQ[x, Foo -> 1]",
+      "DiagonalMatrixQ[x, Foo -> 1]",
+      &["DiagonalMatrixQ::optx: Unknown option Foo in \
+         DiagonalMatrixQ[x, Foo -> 1]."],
+    );
+    check(
+      "{MatrixQ[{}], MatrixQ[{{}}], MatrixQ[{}, NumberQ]}",
+      "{False, True, False}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn array_q_depth_is_a_pattern() {
+    check(
+      "{ArrayQ[{1, 2}, x], ArrayQ[{1, 2}, 1], ArrayQ[{1, 2}, _], \
+       ArrayQ[{1, 2}, 1 | 2], ArrayQ[{1, 2}, 1.], ArrayQ[{1, 2}, _Integer], \
+       ArrayQ[{{1}}, x, NumberQ], ArrayQ[{1, 2}, Infinity]}",
+      "{False, True, True, True, False, True, False, False}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn inverse_jacobi_at_quarter_periods_and_limits() {
+    check(
+      "{InverseJacobiSN[1, 1], InverseJacobiSN[-1, 1], InverseJacobiCN[0, 1], \
+       InverseJacobiNS[1, m], InverseJacobiNS[-1, m], InverseJacobiSN[-1, m], \
+       InverseJacobiCN[-1, m], InverseJacobiNS[1, 1], InverseJacobiNS[-1, 1], \
+       InverseJacobiSN[1, 1.], InverseJacobiSN[1., 1], \
+       InverseJacobiSN[0.5, 1.]}",
+      "{Infinity, -Infinity, Infinity, EllipticK[m], -EllipticK[m], \
+       -EllipticK[m], 2*EllipticK[m], Infinity, -Infinity, Infinity, \
+       Indeterminate, 0.5493061443340549}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn legendre_q_singular_points() {
+    check(
+      "{LegendreQ[2, 1], LegendreQ[2, -1], LegendreQ[2, 1.], \
+       LegendreQ[1/2, 1], LegendreQ[-2, x], LegendreQ[-2, 0.3], \
+       LegendreQ[2, 1, 1], LegendreQ[2, 0, -1], LegendreQ[1/3, -1], \
+       LegendreQ[n, 1]}",
+      "{ComplexInfinity, ComplexInfinity, ComplexInfinity, ComplexInfinity, \
+       ComplexInfinity, ComplexInfinity, ComplexInfinity, ComplexInfinity, \
+       ComplexInfinity, LegendreQ[n, 1]}",
+      &[],
+    );
+    // A half-integer degree is finite at -1.
+    check(
+      "{LegendreQ[3/2, -1], LegendreQ[1/2, -1], LegendreQ[2.5, -1], \
+       LegendreQ[1/2, 0, -1]}",
+      "{Pi/2, -1/2*Pi, -1.5707963267948966, -1/2*Pi}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn elliptic_pi_at_n_one() {
+    check(
+      "{EllipticPi[1, m], EllipticPi[1, 0], EllipticPi[1, 0.5], \
+       EllipticPi[1., m]}",
+      "{ComplexInfinity, ComplexInfinity, ComplexInfinity, ComplexInfinity}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn string_functions_refuse_non_strings() {
+    let strse = |call: &str| {
+      format!(
+        "{}::strse: A string or list of strings is expected at position 1 \
+         in {call}.",
+        &call[..call.find('[').unwrap()]
+      )
+    };
+    check("Capitalize[x]", "Capitalize[x]", &[&strse("Capitalize[x]")]);
+    check(
+      "Decapitalize[1]",
+      "Decapitalize[1]",
+      &[&strse("Decapitalize[1]")],
+    );
+    check(
+      "Capitalize[{\"ab\", x}]",
+      "Capitalize[{ab, x}]",
+      &[&strse("Capitalize[{ab, x}]")],
+    );
+    // Two sequences must both be strings or both lists.
+    check(
+      "{EditDistance[x, y], EditDistance[\"a\", x], EditDistance[{1}, \"a\"], \
+       DamerauLevenshteinDistance[x, y], NeedlemanWunschSimilarity[x, y], \
+       SmithWatermanSimilarity[\"a\", x], LongestCommonSubsequence[x, y], \
+       LongestCommonSequence[x, y]}",
+      "{EditDistance[x, y], EditDistance[a, x], EditDistance[{1}, a], \
+       DamerauLevenshteinDistance[x, y], NeedlemanWunschSimilarity[x, y], \
+       SmithWatermanSimilarity[a, x], LongestCommonSubsequence[x, y], \
+       LongestCommonSequence[x, y]}",
+      &[],
+    );
+    check(
+      "{EditDistance[{1, 2}, {1, 3}], EditDistance[\"kitten\", \"sitting\"]}",
+      "{1, 3}",
+      &[],
+    );
+    check("StringTrim[\" a \", {}]", " a ", &[]);
+  }
+
+  #[test]
+  fn to_expression_of_non_strings() {
+    let notstrbox = |e: &str| {
+      format!(
+        "ToExpression::notstrbox: {e} is not a string or a box. ToExpression \
+         can only interpret strings or boxes as Wolfram Language input."
+      )
+    };
+    check(
+      "ToExpression[Missing[]]",
+      "$Failed",
+      &[&notstrbox("Missing[]")],
+    );
+    check("ToExpression[x -> y]", "$Failed", &[&notstrbox("x -> y")]);
+    check(
+      "ToExpression[f[x], StandardForm]",
+      "$Failed",
+      &[&notstrbox("f[x]")],
+    );
+    check(
+      "ToExpression[5, InputForm]",
+      "ToExpression[5, InputForm]",
+      &[
+        "ToExpression::notstr: The format type InputForm is valid only for \
+         string input.",
+      ],
+    );
+    // Atoms read as themselves; box wrappers as their boxes.
+    check(
+      "{ToExpression[5], ToExpression[x], ToExpression[TagBox[\"x\", f]], \
+       ToExpression[StyleBox[\"x\", Bold]], ToExpression[BoxData[\"1\"]], \
+       ToExpression[RowBox[{\"1\", \"+\", \"1\"}]]}",
+      "{5, x, f[x], x, 1, 2}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn association_thread_of_a_single_key() {
+    check(
+      "{AssociationThread[x, y], AssociationThread[x, {1, 2}], \
+       AssociationThread[f[a], f[1]], AssociationThread[1, 2], \
+       AssociationThread[{a, b}, 1]}",
+      "{<|x -> y|>, <|x -> 2|>, <|f[a] -> f[1]|>, <|1 -> 2|>, \
+       <|a -> 1, b -> 1|>}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn character_range_endpoints() {
+    let argtype = |a: &str, b: &str| {
+      format!(
+        "CharacterRange::argtype: Arguments {a} and {b} of CharacterRange \
+         should be either non-negative integers or one-character strings."
+      )
+    };
+    for (call, a, b) in [
+      ("CharacterRange[97, \"c\"]", "97", "c"),
+      ("CharacterRange[x, y]", "x", "y"),
+      ("CharacterRange[\"ab\", \"c\"]", "ab", "c"),
+      ("CharacterRange[-1, 3]", "-1", "3"),
+      ("CharacterRange[1.5, 3]", "1.5", "3"),
+    ] {
+      let (r, w) = eval(call);
+      assert!(r.starts_with("CharacterRange["), "{call} gave {r}");
+      assert_eq!(w, [argtype(a, b)], "messages of {call}");
+    }
+    check(
+      "CharacterRange[\"a\"]",
+      "CharacterRange[a]",
+      &["General::argct: CharacterRange called with 1 arguments."],
+    );
+    check(
+      "ComplexExpand[x, {x}, 3]",
+      "ComplexExpand[x, {x}, 3]",
+      &["ComplexExpand::argct: ComplexExpand called with 3 arguments."],
+    );
+    check(
+      "{CharacterRange[97, 99], CharacterRange[\"c\", \"a\"]}",
+      "{{a, b, c}, {}}",
+      &[],
+    );
+    check(
+      "CharacterRange[2^70, 2^70 + 1]",
+      "{FromCharacterCode[1180591620717411303424], \
+       FromCharacterCode[1180591620717411303425]}",
+      &[
+        "FromCharacterCode::intnm: Non-negative machine-sized integer \
+         expected at position 1 in \
+         FromCharacterCode[1180591620717411303424].",
+        "FromCharacterCode::intnm: Non-negative machine-sized integer \
+         expected at position 1 in \
+         FromCharacterCode[1180591620717411303425].",
+      ],
+    );
+  }
+
+  #[test]
+  fn matrix_rank_and_array_rules_of_non_arrays() {
+    let matrix = |m: &str| {
+      format!(
+        "MatrixRank::matrix: Argument {m} at position 1 is not a nonempty \
+         rectangular matrix."
+      )
+    };
+    check(
+      "MatrixRank[{{{}}}]",
+      "MatrixRank[{{{}}}]",
+      &[&matrix("{{{}}}")],
+    );
+    check("MatrixRank[{}]", "MatrixRank[{}]", &[&matrix("{}")]);
+    check("MatrixRank[x]", "MatrixRank[x]", &[]);
+    check("MatrixRank[{{}}]", "0", &[]);
+    let rect = "ArrayRules::rect: Nonrectangular array encountered.";
+    check("ArrayRules[x]", "ArrayRules[x]", &[rect]);
+    check("ArrayRules[{1, {2}}]", "ArrayRules[{1, {2}}]", &[rect]);
+    check(
+      "ArrayRules[{1, 0, 2}]",
+      "{{1} -> 1, {3} -> 2, {_} -> 0}",
+      &[],
+    );
+  }
+}

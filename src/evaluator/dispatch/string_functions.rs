@@ -19,6 +19,11 @@ pub fn dispatch_string_functions(
   {
     return Some(refused);
   }
+  if let Some(refused) =
+    crate::functions::string_ast::guard_sequence_pair(name, args)
+  {
+    return Some(refused);
+  }
   match name {
     "StringLength" if args.len() == 1 => {
       return Some(crate::functions::string_ast::string_length_ast(args));
@@ -158,11 +163,14 @@ pub fn dispatch_string_functions(
       if matches!(&args[0], Expr::String(_))
         || matches!(&args[0], Expr::FunctionCall { name, .. } if name.ends_with("Box"))
       {
-        let te_args = vec![
-          args[0].clone(),
-          id_expr("InputForm"),
-          id_expr("HoldComplete"),
-        ];
+        // Boxes are read in StandardForm: only a string is InputForm.
+        let form = if matches!(&args[0], Expr::String(_)) {
+          "InputForm"
+        } else {
+          "StandardForm"
+        };
+        let te_args =
+          vec![args[0].clone(), id_expr(form), id_expr("HoldComplete")];
         return Some(crate::functions::string_ast::to_expression_ast(&te_args));
       }
       return Some(Ok(unevaluated("MakeExpression", args)));

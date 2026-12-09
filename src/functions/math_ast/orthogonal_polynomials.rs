@@ -1238,9 +1238,61 @@ fn legendre_coefficients(n: usize) -> Option<Vec<(i128, i128)>> {
 ///     (cos(μπ) · P_ν^μ(z) − Γ(ν+μ+1)/Γ(ν−μ+1) · P_ν^(−μ)(z))
 /// extended to |z| > 1 via principal-branch logs in the P prefactor —
 /// matching wolframscript's complex-valued result for real z > 1.
+/// `LegendreQ[ν, x]` (`m` absent) or `LegendreQ[ν, m, x]` at its singular
+/// points: `x = ±1` and, without `m`, a negative integer degree `ν` (where
+/// every value is a pole). A half-integer `ν` makes `x = -1` finite,
+/// `-π / (2 Sin[ν π])`.
+fn legendre_q_singular(nu: &Expr, m: Option<&Expr>, x: &Expr) -> Option<Expr> {
+  let complex_infinity = || Some(Expr::Identifier("ComplexInfinity".into()));
+  let nu_f = try_eval_to_f64(nu)?;
+  let integer_nu = nu_f == nu_f.floor();
+  let numeric_m = m.is_none_or(|m| try_eval_to_f64(m).is_some());
+  if m.is_none() && integer_nu && nu_f < 0.0 {
+    return complex_infinity();
+  }
+  let x_f = try_eval_to_f64(x)?;
+  if !numeric_m || x_f.abs() != 1.0 {
+    return None;
+  }
+  if x_f == 1.0 || integer_nu {
+    return complex_infinity();
+  }
+  // x = -1 with ν not an integer: finite only for a half-integer ν (and,
+  // with an order, only for m = 0).
+  if m.is_some_and(|m| !matches!(m, Expr::Integer(0))) {
+    return None;
+  }
+  let half_integer = (2.0 * nu_f) == (2.0 * nu_f).floor();
+  if !half_integer {
+    return complex_infinity();
+  }
+  // Sin[ν π] = (-1)^k for ν = k + 1/2.
+  let k = (nu_f - 0.5).round() as i64;
+  let sign = if k.rem_euclid(2) == 0 { -1 } else { 1 };
+  let inexact = [nu, x]
+    .iter()
+    .any(|e| matches!(e, Expr::Real(_) | Expr::BigFloat(_, _)));
+  Some(if inexact {
+    Expr::Real(sign as f64 * std::f64::consts::FRAC_PI_2)
+  } else {
+    times(vec![
+      crate::functions::math_ast::make_rational(sign as i128, 2),
+      Expr::Identifier("Pi".into()),
+    ])
+  })
+}
+
 pub fn legendre_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() == 3 {
+    if let Some(r) = legendre_q_singular(&args[0], Some(&args[1]), &args[2]) {
+      return crate::evaluator::evaluate_expr_to_expr(&r);
+    }
     return Ok(legendre_q_associated_ast(&args[0], &args[1], &args[2]));
+  }
+  if args.len() == 2
+    && let Some(r) = legendre_q_singular(&args[0], None, &args[1])
+  {
+    return crate::evaluator::evaluate_expr_to_expr(&r);
   }
   if args.len() != 2 {
     return Err(InterpreterError::EvaluationError(

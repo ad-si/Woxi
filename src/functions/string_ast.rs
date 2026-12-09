@@ -264,6 +264,8 @@ fn string_subject_kind(name: &str, argc: usize) -> Option<StringSubject> {
     "StringInsert" if argc == 3 => Threaded,
     "StringTakeDrop" if argc == 2 => Threaded,
     "StringTrim" if (1..=2).contains(&argc) => Threaded,
+    "Capitalize" if (1..=2).contains(&argc) => Threaded,
+    "Decapitalize" if argc == 1 => Threaded,
     "StringRotateLeft" | "StringRotateRight" if (1..=2).contains(&argc) => {
       Single
     }
@@ -314,6 +316,30 @@ pub fn guard_string_subject(
     )
   ));
   Some(Ok(unevaluated(name, args)))
+}
+
+/// The functions comparing two sequences (`EditDistance`, …) take two
+/// strings or two lists; any other pair stays unevaluated, silently.
+pub fn guard_sequence_pair(
+  name: &str,
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  if !matches!(
+    name,
+    "EditDistance"
+      | "DamerauLevenshteinDistance"
+      | "NeedlemanWunschSimilarity"
+      | "SmithWatermanSimilarity"
+      | "LongestCommonSubsequence"
+      | "LongestCommonSequence"
+  ) || args.len() < 2
+  {
+    return None;
+  }
+  match (&args[0], &args[1]) {
+    (Expr::String(_), Expr::String(_)) | (Expr::List(_), Expr::List(_)) => None,
+    _ => Some(Ok(unevaluated(name, args))),
+  }
 }
 
 /// Shared StringTake/StringDrop engine, mirroring the Take/Drop position
@@ -2580,6 +2606,9 @@ pub fn string_trim_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   if args.len() == 1 {
     Ok(str_expr(s.trim()))
+  } else if matches!(&args[1], Expr::List(items) if items.is_empty()) {
+    // No alternatives match nothing: nothing is trimmed.
+    Ok(str_expr(&s))
   } else if let Expr::String(patt) = &args[1] {
     // Plain string literal: strip one occurrence from each end
     let trimmed = s.strip_prefix(patt.as_str()).unwrap_or(&s);
@@ -10758,6 +10787,61 @@ pub fn to_expression_ast_as(
       "ToExpression expects 1 to 3 arguments".into(),
     ));
   }
+  // Only a string can be read in InputForm.
+  if args.len() >= 2
+    && !matches!(&args[0], Expr::String(_))
+    && matches!(&args[1], Expr::Identifier(f) if f == "InputForm")
+  {
+    crate::emit_message(&format!(
+      "{message_symbol}::notstr: The format type InputForm is valid only for \
+       string input."
+    ));
+    return Ok(unevaluated("ToExpression", args));
+  }
+  // Wrappers around boxes read as the boxes they hold: `BoxData[b]` and
+  // `StyleBox[b, …]` as `b`, `TagBox[b, f]` as `f[b]`.
+  if let Expr::FunctionCall { name, args: inner } = &args[0]
+    && !inner.is_empty()
+    && matches!(name.as_str(), "BoxData" | "StyleBox" | "TagBox")
+  {
+    let mut unwrapped = args.to_vec();
+    unwrapped[0] = inner[0].clone();
+    let value = to_expression_ast_as(&unwrapped, message_symbol)?;
+    return match (name.as_str(), inner.get(1)) {
+      ("TagBox", Some(tag)) if args.len() < 3 => {
+        crate::evaluator::evaluate_expr_to_expr(
+          &crate::evaluator::pattern_matching::rebuild_call_with_head(
+            tag.clone(),
+            vec![value],
+          ),
+        )
+      }
+      _ => Ok(value),
+    };
+  }
+  // A compound expression that is no box is not input at all.
+  let is_box = matches!(&args[0], Expr::FunctionCall { name, .. }
+    if name.ends_with("Box"));
+  let atomic = matches!(
+    crate::evaluator::evaluate_function_call_ast(
+      "AtomQ",
+      std::slice::from_ref(&args[0])
+    ),
+    Ok(Expr::Identifier(ref t)) if t == "True"
+  );
+  if !is_box && !atomic {
+    use crate::syntax::MessagePiece;
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      MessagePiece::Text(format!("{message_symbol}::notstrbox: ")),
+      MessagePiece::Expr(&args[0]),
+      MessagePiece::Text(
+        " is not a string or a box. ToExpression can only interpret strings \
+         or boxes as Wolfram Language input."
+          .to_string(),
+      ),
+    ]));
+    return Ok(fail_expr());
+  }
   // ToExpression[InterpretationBox[boxes, expr]] returns the interpreted
   // expression directly (the second argument), evaluated. This matches
   // wolframscript: `ToExpression[InterpretationBox["Four", 4]]` → 4.
@@ -11722,39 +11806,81 @@ pub fn character_range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
-  // Each endpoint is either a character code (non-negative integer) or a
-  // single-character string. CharacterRange[97, 99] -> {"a", "b", "c"};
-  // CharacterRange["a","c"] is the same. (Previously integers were stringified,
-  // so 97 became the digit '9' and CharacterRange[97, 99] wrongly produced
-  // {"9"}.) wolframscript requires BOTH endpoints to be the same kind — a
-  // mixed call like CharacterRange["a", 99] is left unevaluated.
-  let unevaluated = || Ok(unevaluated("CharacterRange", args));
-  let a0_int = matches!(&args[0], Expr::Integer(n) if *n >= 0);
-  let a1_int = matches!(&args[1], Expr::Integer(n) if *n >= 0);
-  if a0_int != a1_int {
-    return unevaluated();
+  // Both endpoints are character codes (non-negative integers) or both are
+  // one-character strings: CharacterRange[97, 99] and
+  // CharacterRange["a", "c"] are {"a", "b", "c"}. Anything else is
+  // CharacterRange::argtype.
+  let code = |e: &Expr| match e {
+    Expr::Integer(n) if *n >= 0 => Some(true),
+    Expr::BigInteger(n) if n.sign() != Sign::Minus => Some(true),
+    Expr::String(s) if s.chars().count() == 1 => Some(false),
+    _ => None,
+  };
+  let kinds = (code(&args[0]), code(&args[1]));
+  let (Some(numeric), Some(numeric_end)) = kinds else {
+    return Ok(character_range_argtype(args));
+  };
+  if numeric != numeric_end {
+    return Ok(character_range_argtype(args));
   }
-  let endpoint_code = |e: &Expr| -> Option<u32> {
-    if let Expr::Integer(n) = e {
-      return (*n >= 0).then_some(*n as u32);
+  let endpoint = |e: &Expr| -> Option<u32> {
+    match e {
+      Expr::Integer(n) => u32::try_from(*n).ok(),
+      Expr::String(s) => s.chars().next().map(|c| c as u32),
+      _ => None,
     }
-    expr_to_str(e).chars().next().map(|c| c as u32)
   };
-  let (Some(start), Some(end)) =
-    (endpoint_code(&args[0]), endpoint_code(&args[1]))
-  else {
-    return unevaluated();
-  };
-
-  if start > end {
-    return Ok(Expr::List(vec![].into()));
+  match (endpoint(&args[0]), endpoint(&args[1])) {
+    (Some(start), Some(end)) if end <= 0x10FFFF => {
+      if start > end {
+        return Ok(Expr::List(vec![].into()));
+      }
+      let chars: Vec<Expr> = (start..=end)
+        .filter_map(char::from_u32)
+        .map(|c| Expr::String(c.to_string()))
+        .collect();
+      Ok(Expr::List(chars.into()))
+    }
+    // Codes past Unicode are each FromCharacterCode's to refuse.
+    _ => {
+      let big = |e: &Expr| match e {
+        Expr::Integer(n) => BigInt::from(*n),
+        Expr::BigInteger(n) => n.clone(),
+        _ => BigInt::from(0),
+      };
+      let (start, end) = (big(&args[0]), big(&args[1]));
+      if start > end {
+        return Ok(Expr::List(vec![].into()));
+      }
+      use num_traits::ToPrimitive;
+      let count = (&end - &start + 1u32).to_u128().unwrap_or(u128::MAX);
+      crate::evaluator::reserve_memory(
+        count.saturating_mul(std::mem::size_of::<Expr>() as u128),
+      )?;
+      let mut codes = Vec::with_capacity(count as usize);
+      let mut code = start;
+      while code <= end {
+        let n = match code.to_i128() {
+          Some(n) => Expr::Integer(n),
+          None => Expr::BigInteger(code.clone()),
+        };
+        codes.push(from_character_code_ast(&[n])?);
+        code += 1u32;
+      }
+      Ok(Expr::List(codes.into()))
+    }
   }
+}
 
-  let chars: Vec<Expr> = (start..=end)
-    .filter_map(char::from_u32)
-    .map(|c| Expr::String(c.to_string()))
-    .collect();
-  Ok(Expr::List(chars.into()))
+/// `CharacterRange::argtype`, and the call left unevaluated.
+fn character_range_argtype(args: &[Expr]) -> Expr {
+  crate::emit_message(&format!(
+    "CharacterRange::argtype: Arguments {} and {} of CharacterRange should \
+     be either non-negative integers or one-character strings.",
+    crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output),
+    crate::syntax::format_expr(&args[1], crate::syntax::ExprForm::Output),
+  ));
+  unevaluated("CharacterRange", args)
 }
 
 /// Encode the absolute value of an i128/BigInt-backed integer as a

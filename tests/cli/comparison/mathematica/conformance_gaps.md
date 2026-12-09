@@ -4029,6 +4029,14 @@ first root in the domain:
 
 ## Special functions
 
+### Singular values left unevaluated
+
+Woxi leaves a few values unevaluated that wolframscript reduces:
+`LegendreQ[3/2, 1, -1]` is `0`, `EllipticPi[1, x, m]` is a `Piecewise` in
+`EllipticF`, `EllipticE` and `Tan[x]`, and `InverseJacobiCD[-1, m]` and
+`InverseJacobiDC[-1, m]` are `Piecewise[{{2 EllipticK[1/m]/Sqrt[m],
+Im[m] == 0 && Re[m] > 1}}, 2 EllipticK[m]]`.
+
 ### `ContinuousWaveletTransform` coefficient values
 
 ```sh
@@ -5177,6 +5185,11 @@ can never work.
 
 ## Lists, associations and structured objects
 
+### `AssociationThread` of a key with no values
+
+`AssociationThread[x, {}]` is `<|x -> List|>` in wolframscript, though
+`Thread[x -> {}]` is `{}`; Woxi gives `<||>`.
+
 ### `Permutations::toobig` triggers at a fixed size
 
 WL refuses a `Permutations` result with `::toobig` when it would not fit in
@@ -5417,6 +5430,14 @@ recursion is a defect.
 
 
 ## Patterns, strings and parsing
+
+### An empty list of string patterns
+
+With `{}` as the pattern, `StringCount["abc", {}]` is `{}` (not `0`),
+`StringSplit["a b", {}]` is the string `"a b"` itself (not `{"a b"}`), and
+`StringPosition["abc", {}]` reports `StringPosition::argctu` and stays
+unevaluated (Woxi gives `{}`). Woxi treats `{}` as alternatives that match
+nothing everywhere.
 
 ### A whole pattern that is optional gives no `Optional::optloose`
 

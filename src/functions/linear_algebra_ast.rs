@@ -8974,7 +8974,25 @@ pub fn matrix_rank_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "MatrixRank expects exactly 1 argument".into(),
     ));
   }
-  let Some(matrix) = expr_to_matrix(&args[0]) else {
+  let is_matrix = matches!(
+    crate::functions::list_helpers_ast::matrix_q_ast(&args[0]),
+    Ok(Expr::Identifier(ref t)) if t == "True"
+  );
+  let matrix = if is_matrix {
+    expr_to_matrix(&args[0])
+  } else {
+    None
+  };
+  let Some(matrix) = matrix else {
+    // A list that is no matrix (`{}`, `{{{1}}}`) or a number is reported;
+    // a symbol is left alone.
+    if is_matsq_subject(&args[0]) {
+      crate::emit_message(&format!(
+        "MatrixRank::matrix: Argument {} at position 1 is not a nonempty \
+         rectangular matrix.",
+        crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
+      ));
+    }
     return Ok(unevaluated("MatrixRank", args));
   };
   let rref = row_reduce_impl(&matrix);
