@@ -2575,3 +2575,258 @@ mod huge_machine_parameters {
     check("BesselYZero[1, 1.*^300]", "3.141592653589793*^300", &[]);
   }
 }
+
+mod differential_sweep_8 {
+  use super::*;
+
+  #[test]
+  fn odd_and_even_special_functions_reflect_negative_arguments() {
+    check(
+      "{JacobiDS[-x, m], JacobiDC[-x, m], JacobiSD[-x, m], JacobiNS[-x, m], \
+       JacobiCD[-x, m], JacobiSN[-x, m], JacobiEpsilon[-x, m], \
+       JacobiAmplitude[-x, m], JacobiZeta[-x, m]}",
+      "{-JacobiDS[x, m], JacobiDC[x, m], -JacobiSD[x, m], -JacobiNS[x, m], \
+       JacobiCD[x, m], -JacobiSN[x, m], -JacobiEpsilon[x, m], \
+       -JacobiAmplitude[x, m], -JacobiZeta[x, m]}",
+      &[],
+    );
+    check(
+      "{InverseJacobiSD[-x, m], InverseJacobiDS[-x, m], InverseJacobiSN[-x, m], \
+       InverseJacobiCD[-x, m], InverseJacobiNC[-x, m], InverseJacobiSC[-x, m], \
+       InverseJacobiCS[-x, m], InverseJacobiNS[-x, m]}",
+      "{-InverseJacobiSD[x, m], -InverseJacobiDS[x, m], -InverseJacobiSN[x, m], \
+       InverseJacobiCD[-x, m], InverseJacobiNC[-x, m], -InverseJacobiSC[x, m], \
+       -InverseJacobiCS[x, m], -InverseJacobiNS[x, m]}",
+      &[],
+    );
+    check(
+      "{KelvinKei[-7, x], KelvinKei[-6, x], KelvinKer[-7, x], KelvinBer[-7, x], \
+       KelvinBei[-7, x], KelvinBer[0, -x], KelvinBei[0, -x], KelvinBer[1, -x], \
+       KelvinBer[-7], KelvinBei[-x], KelvinKer[-7]}",
+      "{-KelvinKei[7, x], KelvinKei[6, x], -KelvinKer[7, x], -KelvinBer[7, x], \
+       -KelvinBei[7, x], KelvinBer[0, x], KelvinBei[0, x], -KelvinBer[1, x], \
+       KelvinBer[0, 7], KelvinBei[0, x], KelvinKer[0, -7]}",
+      &[],
+    );
+    check(
+      "{ParabolicCylinderD[0, -x], ParabolicCylinderD[1, -x], \
+       ParabolicCylinderD[2, -x], ParabolicCylinderD[n, -x], \
+       ParabolicCylinderD[1/2, -x], ParabolicCylinderD[{-1, 0, 1}, -3/2]}",
+      "{ParabolicCylinderD[0, x], -ParabolicCylinderD[1, x], \
+       ParabolicCylinderD[2, x], ParabolicCylinderD[n, -x], \
+       ParabolicCylinderD[1/2, -x], {ParabolicCylinderD[-1, -3/2], \
+       ParabolicCylinderD[0, 3/2], -ParabolicCylinderD[1, 3/2]}}",
+      &[],
+    );
+    check(
+      "{CosDegrees[-1], SecDegrees[-x], CscDegrees[-1], CotDegrees[-x], \
+       SinDegrees[-x], TanDegrees[-1], SinDegrees[-1], DawsonF[-3/2], \
+       FresnelC[-3/2]}",
+      "{CosDegrees[1], SecDegrees[x], -CscDegrees[1], -CotDegrees[x], \
+       -SinDegrees[x], -TanDegrees[1], -SinDegrees[1], -DawsonF[3/2], \
+       -FresnelC[3/2]}",
+      &[],
+    );
+    check(
+      "{JacobiAmplitude[-7, {-1, 0, 1}], JacobiDC[-3/2, {-1, 0, 1}]}",
+      "{{-JacobiAmplitude[7, -1], -7, -Gudermannian[7]}, \
+       {JacobiDC[3/2, -1], Sec[3/2], 1}}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn log_gamma_left_of_zero_has_its_branch() {
+    check(
+      "{LogGamma[-2.5], LogGamma[-0.5], LogGamma[-3.5]}",
+      "{-0.05624371649767412 - 9.42477796076938*I, \
+       1.2655121234846454 - 3.141592653589793*I, \
+       -1.3090066849930422 - 12.566370614359172*I}",
+      &[],
+    );
+    check(
+      "{LogGamma[-1/2], LogGamma[-3/2], LogGamma[-5/2], LogGamma[1/2]}",
+      "{-I*Pi + Log[2*Sqrt[Pi]], (-2*I)*Pi + Log[(4*Sqrt[Pi])/3], \
+       (-3*I)*Pi + Log[(8*Sqrt[Pi])/15], Log[Pi]/2}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn binomial_of_exact_rationals() {
+    check(
+      "{Binomial[0, 1/2], Binomial[1/2, 3/2], Binomial[0, 3/2], \
+       Binomial[2, 1/2], Binomial[1/3, 0], Binomial[-1/2, 1/2], \
+       Binomial[1/3, 1/4], Binomial[5/2, 1/2], Binomial[7/3, 1/3], \
+       Binomial[3, 1/2], Binomial[1/2, -3/2], Binomial[2/3, 5/3]}",
+      "{2/Pi, 0, -2/(3*Pi), 16/(3*Pi), 1, 0, Binomial[1/3, 1/4], 15/8, 14/9, \
+       32/(5*Pi), -1/8, 0}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn binomial_of_machine_reals() {
+    check("Binomial[2.5, 1/2]", "1.875", &[]);
+    check("Binomial[7.5, 2.5]", "35.19140625", &[]);
+    // N[Binomial[401/2, 401/4], 20] = 1.2789556698376942854…*^59
+    check("Binomial[200.5, 100.25]", "1.2789556698376943*^59", &[]);
+    // N[Binomial[2001/2, 13/4], 20] = 6.7736074534716607395…*^8
+    check("Binomial[1000.5, 3.25]", "6.773607453471661*^8", &[]);
+    check("Binomial[0.5, 2.3]", "-0.05755074553856417", &[]);
+  }
+
+  #[test]
+  fn kelvin_functions_of_complex_arguments() {
+    check(
+      "{KelvinBei[1 + 2 I], KelvinKer[1 + 2 I], KelvinKei[1, 1 + 2 I]}",
+      "{KelvinBei[0, 1 + 2*I], KelvinKer[0, 1 + 2*I], KelvinKei[1, 1 + 2*I]}",
+      &[],
+    );
+    check("KelvinBer[0, 1 + 2. I] == KelvinBer[1 + 2. I]", "True", &[]);
+  }
+
+  #[test]
+  fn hankel_functions_at_zero() {
+    check(
+      "{HankelH1[x, 0], HankelH1[0, 0], HankelH2[1/2, 0.], HankelH1[2.5, 0], \
+       HankelH2[{-1, 0, 1}, 0], SphericalHankelH1[x, 0], \
+       SphericalHankelH2[2, 0.]}",
+      "{ComplexInfinity, ComplexInfinity, ComplexInfinity, ComplexInfinity, \
+       {ComplexInfinity, ComplexInfinity, ComplexInfinity}, ComplexInfinity, \
+       ComplexInfinity}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn q_pochhammer_with_a_equal_to_one() {
+    check(
+      "{QPochhammer[1, 1.], QPochhammer[1., 2], QPochhammer[1, I], \
+       QPochhammer[1, Pi], QPochhammer[1, 2], QPochhammer[1, q], \
+       QPochhammer[1], QPochhammer[{{1, 0}, {0, 1}}]}",
+      "{0., 0., 0, QPochhammer[1, Pi], 0, QPochhammer[1, q], 0, {{0, 1}, {1, 0}}}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn permanent_of_the_empty_list() {
+    check("Permanent[{}]", "0", &[]);
+  }
+
+  #[test]
+  fn inverse_elliptic_nome_q_domain_and_negative_nomes() {
+    check(
+      "{InverseEllipticNomeQ[1.], InverseEllipticNomeQ[-1.], \
+       InverseEllipticNomeQ[2.5], InverseEllipticNomeQ[1.0000001]}",
+      "{1., InverseEllipticNomeQ[-1.], InverseEllipticNomeQ[2.5], \
+       InverseEllipticNomeQ[1.0000001]}",
+      &[],
+    );
+    // N[InverseEllipticNomeQ[q], 20] at q = -1/2, 1/2, -9/10, 1/25
+    for (input, expected) in [
+      ("InverseEllipticNomeQ[-0.5]", -95438.31139616248),
+      ("InverseEllipticNomeQ[0.5]", 0.9999895221373104),
+      ("InverseEllipticNomeQ[-0.9]", -3.007757964255746e39),
+      ("InverseEllipticNomeQ[0.04]", 0.4734280514957138),
+      ("InverseEllipticNomeQ[0.1]", 0.8024032982175762),
+    ] {
+      let (out, msgs) = eval(input);
+      assert!(msgs.is_empty());
+      let v: f64 = out.replace("*^", "e").parse().unwrap();
+      assert!(((v - expected) / expected).abs() < 1e-14, "{input}: {v}");
+    }
+  }
+
+  #[test]
+  fn comparison_operator_forms_stay_until_applied() {
+    check(
+      "{GreaterThan[3], GreaterThan[3][4], GreaterThan[3][x], \
+       LessEqualThan[1/2][1/3], UnequalTo[2][2], EqualTo[2][2], \
+       Select[{1, 5, 7}, GreaterThan[4]], EqualTo[3], \
+       Map[LessThan[2], {1, 2, 3}], Count[{1, 2, 3, 4}, _?(GreaterEqualThan[3])]}",
+      "{GreaterThan[3], True, x > 3, True, False, True, {5, 7}, EqualTo[3], \
+       {True, False, False}, 2}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn moments_of_non_data() {
+    check(
+      "{Kurtosis[x], Skewness[-3/2], Kurtosis[-2.5], Kurtosis[1 + 2 I]}",
+      "{Kurtosis[x], Skewness[-3/2], Kurtosis[-2.5], Kurtosis[1 + 2*I]}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn moments_of_weighted_data() {
+    check(
+      "With[{w = WeightedData[{1, 2, 3, 7}, {1, 1, 2, 1}]}, \
+       {Kurtosis[w], Skewness[w], CentralMoment[w, 2]}]",
+      "{7313/2704, 531/(104*Sqrt[26]), 104/25}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn raw_moments_of_a_centered_laplace_distribution() {
+    check(
+      "{Moment[LaplaceDistribution[0, b], 4], Moment[LaplaceDistribution[0, b], 3]}",
+      "{24*b^4, 0}",
+      &[],
+    );
+    check(
+      "Moment[LaplaceDistribution[0, 2], 40]",
+      "897108341211212142020325469195355364998152634499072000000000",
+      &[],
+    );
+  }
+
+  #[test]
+  fn factorial_moments_of_high_order() {
+    check(
+      "FactorialMoment[GeometricDistribution[1/3], 40]",
+      "897108341211212142020325469195355364998152634499072000000000",
+      &[],
+    );
+    check(
+      "FactorialMoment[GeometricDistribution[p], 3]",
+      "6*(-1 + p^(-1))^3",
+      &[],
+    );
+  }
+
+  #[test]
+  fn reverse_sort_of_an_atom() {
+    check(
+      "ReverseSort[-1]",
+      "ReverseSort[-1]",
+      &[
+        "ReverseSort::normal: Nonatomic expression expected at position 1 in \
+         ReverseSort[-1].",
+      ],
+    );
+    check(
+      "ReverseSortBy[Pi, {1}]",
+      "ReverseSortBy[Pi, {1}]",
+      &[
+        "ReverseSortBy::normal: Nonatomic expression expected at position 1 \
+         in ReverseSortBy[Pi, {1}].",
+      ],
+    );
+  }
+
+  #[test]
+  fn min_max_of_a_lone_value() {
+    check(
+      "{MinMax[5], MinMax[x], MinMax[5, 1], MinMax[5, {1, 2}], \
+       MinMax[f[3, 1, 2]], MinMax[5, Scaled[0.1]], MinMax[-3/2]}",
+      "{{5, 5}, {x, x}, {4, 6}, {4, 7}, {f[3, 1, 2], f[3, 1, 2]}, {5., 5.}, \
+       {-3/2, -3/2}}",
+      &[],
+    );
+  }
+}

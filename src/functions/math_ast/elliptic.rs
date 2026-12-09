@@ -129,32 +129,49 @@ pub fn elliptic_nome_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// EllipticNomeQ[m] == q. The nome q(m) = exp(-Pi K(1-m)/K(m)) increases
 /// monotonically from 0 (m = 0) to 1 (m = 1), so the root is found by bisection.
 fn inverse_elliptic_nome_q_numeric(q: f64) -> f64 {
-  if q <= 0.0 {
-    return 0.0;
-  }
   if q >= 1.0 {
     return 1.0;
   }
-  let nome = |m: f64| -> f64 {
-    if m <= 0.0 {
-      return 0.0;
-    }
-    if m >= 1.0 {
-      return 1.0;
-    }
-    (-std::f64::consts::PI * elliptic_k(1.0 - m) / elliptic_k(m)).exp()
-  };
-  let mut lo = 0.0_f64;
-  let mut hi = 1.0_f64;
-  for _ in 0..200 {
-    let mid = f64::midpoint(lo, hi);
-    if nome(mid) < q {
-      lo = mid;
-    } else {
-      hi = mid;
-    }
+  if q == 0.0 {
+    return 0.0;
   }
-  f64::midpoint(lo, hi)
+  let (m, mc) = nome_parameter_pair(q.abs());
+  // q → -q is τ → τ + 1, where λ becomes λ / (λ - 1).
+  if q < 0.0 { -m / mc } else { m }
+}
+
+/// `(m, 1 - m)` for a nome `0 < q < 1`, each without cancellation: from
+/// the theta series at q itself up to e^(-π), and past it from the
+/// modular transform q' = e^(π²/ln q) < e^(-π), where m and 1 - m swap.
+fn nome_parameter_pair(q: f64) -> (f64, f64) {
+  // (m, 1 - m) = (θ₂⁴, θ₄⁴)/θ₃⁴ with θ₂⁴ = 16 q (Σ_{n≥0} q^(n(n+1)))⁴.
+  let series = |q: f64| -> (f64, f64) {
+    let (mut s, mut t3, mut t4) = (0.0_f64, 1.0_f64, 1.0_f64);
+    let mut n = 0.0_f64;
+    loop {
+      let ts = q.powf(n * (n + 1.0));
+      s += ts;
+      if n >= 1.0 {
+        let tq = 2.0 * q.powf(n * n);
+        t3 += tq;
+        t4 += if n % 2.0 == 0.0 { tq } else { -tq };
+        if ts <= 1e-18 * s && tq <= 1e-18 {
+          break;
+        }
+      }
+      n += 1.0;
+    }
+    let r = s / t3;
+    let r4 = t4 / t3;
+    (16.0 * q * (r * r) * (r * r), (r4 * r4) * (r4 * r4))
+  };
+  if q <= (-std::f64::consts::PI).exp() {
+    series(q)
+  } else {
+    let qp = (std::f64::consts::PI * std::f64::consts::PI / q.ln()).exp();
+    let (m, mc) = series(qp);
+    (mc, m)
+  }
 }
 
 /// InverseEllipticNomeQ[q] - inverse elliptic nome: the parameter m with
@@ -172,7 +189,12 @@ pub fn inverse_elliptic_nome_q_ast(
   match &args[0] {
     Expr::Integer(0) => Ok(Expr::Integer(0)),
     Expr::Integer(1) => Ok(Expr::Integer(1)),
-    Expr::Real(f) => Ok(Expr::Real(inverse_elliptic_nome_q_numeric(*f))),
+    // The nome lies in |q| < 1 (q = 1. is the limit m = 1); past it the
+    // call stays as it is.
+    Expr::Real(f) if *f == 1.0 || f.abs() < 1.0 => {
+      Ok(Expr::Real(inverse_elliptic_nome_q_numeric(*f)))
+    }
+    Expr::Real(_) => Ok(unevaluated("InverseEllipticNomeQ", args)),
     other => {
       if expr_is_inexact(other)
         && let Some(q) = expr_to_f64(other)

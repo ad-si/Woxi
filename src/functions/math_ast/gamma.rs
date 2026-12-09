@@ -1149,6 +1149,22 @@ pub fn log_gamma_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         gamma_result,
       ));
     }
+    if *d == 2 && *n < 0 {
+      // Negative half-integer: Log[|Gamma[z]|] - I Pi Ceiling[-z], the
+      // continuation that crosses no branch cut.
+      let gamma_result = gamma_ast(std::slice::from_ref(z))?;
+      let turns = (-*n + 1) / 2;
+      return crate::evaluator::evaluate_expr_to_expr(&call(
+        "Plus",
+        vec![
+          call1("Log", call1("Abs", gamma_result)),
+          call(
+            "Times",
+            vec![Expr::Integer(-turns), id_expr("I"), id_expr("Pi")],
+          ),
+        ],
+      ));
+    }
     if *n <= 0 && *d > 0 && *n % *d == 0 {
       // Non-positive integer
       return Ok(id_expr("Infinity"));
@@ -1169,6 +1185,12 @@ pub fn log_gamma_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // Log[Gamma[f]] loses most of its digits near the zeros at 1 and 2
       // (LogGamma[2.2] was off by 2e-15).
       let (result, _) = libm::lgamma_r(f);
+      // Left of 0 the analytic continuation has the imaginary part
+      // -π ⌈-f⌉ (the branch of Log[Gamma] that crosses no cut).
+      if f < 0.0 {
+        let im = -std::f64::consts::PI * (-f).ceil();
+        return Ok(build_complex_float_expr(result, im));
+      }
       return Ok(Expr::Real(result));
     }
   }
@@ -1177,6 +1199,26 @@ pub fn log_gamma_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // forward-shift + Stirling series. Wolfram's LogGamma is the analytic
   // continuation, which can differ from Log[Gamma[z]] by a 2πi multiple
   // for z to the left of the imaginary axis.
+  // A machine complex on the real axis (`-2.5 + 0. I`): the real value
+  // and its branch, kept complex.
+  if let Some((re, im)) = try_extract_complex_float(z)
+    && im == 0.0
+    && !matches!(z, Expr::Real(_))
+    && contains_inexact_real(z)
+    && !(re <= 0.0 && re == re.floor())
+  {
+    let (lr, _) = libm::lgamma_r(re);
+    let li = if re < 0.0 {
+      -std::f64::consts::PI * (-re).ceil()
+    } else {
+      0.0
+    };
+    return Ok(
+      crate::functions::math_ast::numeric_utils::build_complex_float_expr_keep_real(
+        lr, li,
+      ),
+    );
+  }
   if let Some((re, im)) = try_extract_complex_float(z)
     && im != 0.0
     && contains_inexact_real(z)

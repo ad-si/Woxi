@@ -12850,3 +12850,28 @@ correctly rounded `3.141593438987837*^6` and `62831.06767562193`.
 `DirichletBeta[39.]` and `DirichletBeta[41.]` likewise are
 `1.0000000000000155` and `0.9999999999999887` in wolframscript, where
 Woxi gives `1.`.
+
+## Machine values whose last digits differ
+
+Woxi computes these to (or within an ulp of) the correctly rounded value,
+where wolframscript's machine value is a few ulps away:
+`InverseEllipticNomeQ[-0.5]` is `-95438.31139616242` in Woxi and
+`-95438.31139616245` in wolframscript (true value `-95438.3113961624805…`),
+`InverseEllipticNomeQ[-0.9]` `-3.007757964255763*^39`
+(wolframscript `-3.007757624705116*^39`, true `-3.0077579642557462…*^39`),
+`Binomial[7.5, 2.5]` `35.19140625` (wolframscript `35.19140625000006`),
+and `LogGamma[-2.5 + 0. I]` `-0.05624371649767412 - 9.42477796076938*I`
+(wolframscript `-0.05624371649767457 - …`).
+
+## Raw moments of a LaplaceDistribution off center
+
+`Moment[LaplaceDistribution[m, b], 3]` is
+`(-((b^3*Gamma[4, -(m/b)])/E^(m/b)) + b^3*E^(m/b)*Gamma[4, m/b])/2` in
+wolframscript; Woxi keeps it unevaluated (a centered
+`LaplaceDistribution[0, b]` has its raw moments).
+
+## MinMax of an Interval
+
+wolframscript gives `MinMax[Interval[{a, b}]]` as
+`{{Interval[{a, b}]}, {Interval[{a, b}]}}` (and `{1, 2}` for
+`Interval[{1, 2}]`); Woxi keeps the symbolic call unevaluated.

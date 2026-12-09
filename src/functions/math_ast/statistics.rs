@@ -3568,7 +3568,10 @@ fn distribution_moment(
   };
   let var = fresh_moment_var(dist);
 
-  if !central {
+  // A Laplace distribution centered at 0 has equal raw and central moments.
+  let centered_laplace = two_params_of(dist, "LaplaceDistribution")
+    .is_some_and(|(m, _)| matches!(m, Expr::Integer(0)));
+  if !central && !centered_laplace {
     return distribution_raw_moment(dist, n, &var);
   }
 
@@ -3588,7 +3591,10 @@ fn distribution_moment(
     let result = if n.rem_euclid(2) == 1 {
       Expr::Integer(0)
     } else {
-      times(vec![Expr::Integer(fact_i128(n)), pow2(b, Expr::Integer(n))])
+      times(vec![
+        crate::helpers::call1("Factorial", Expr::Integer(n)),
+        pow2(b, Expr::Integer(n)),
+      ])
     };
     return Ok(Some(crate::evaluator::evaluate_expr_to_expr(&result)?));
   }
@@ -3779,6 +3785,27 @@ pub fn central_moment_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   if args.len() != 2 {
     return Ok(unevaluated("CentralMoment", args));
+  }
+  // Weighted data: Σ wᵢ (xᵢ − μ)^r / Σ wᵢ about the weighted mean μ.
+  if let Some((data, weights)) =
+    crate::evaluator::dispatch::list_operations::weighted_data_parts(&args[0])
+  {
+    let eval = |e: Expr| crate::evaluator::evaluate_expr_to_expr(&e);
+    let mean = eval(call1("Mean", args[0].clone()))?;
+    let total = eval(plus(weights.clone()))?;
+    let sum = eval(plus(
+      data
+        .iter()
+        .zip(&weights)
+        .map(|(x, w)| {
+          times2(
+            w.clone(),
+            pow2(minus2(x.clone(), mean.clone()), args[1].clone()),
+          )
+        })
+        .collect(),
+    ))?;
+    return eval(div2(sum, total));
   }
   // A matrix reduces column-wise: the r-th central moment of each column.
   // (This also fixes Kurtosis/Skewness of a matrix, which build on it.)
@@ -4060,6 +4087,18 @@ pub fn kurtosis_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Some(result) = standardized_moment_data("Kurtosis", &args[0]) {
     return result;
   }
+  // Only data (a list) and distributions (calls) have moments.
+  if !matches!(&args[0], Expr::List(_) | Expr::Association(_))
+    && !matches!(&args[0], Expr::FunctionCall { name, .. }
+    if name.ends_with("Distribution")
+      || matches!(
+        name.as_str(),
+        "WeightedData" | "TimeSeries" | "TemporalData" | "EventData"
+          | "SparseArray" | "QuantityArray" | "Dataset"
+      ))
+  {
+    return Ok(unevaluated("Kurtosis", args));
+  }
   // Skellam: Kurtosis = 3 + 1/(a+b). Built directly because the generic
   // moment-ratio Expand mangles the multi-parameter denominator.
   if let Some((a, b)) = skellam_params(&args[0]) {
@@ -4147,6 +4186,18 @@ pub fn skewness_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if let Some(result) = standardized_moment_data("Skewness", &args[0]) {
     return result;
+  }
+  // Only data (a list) and distributions (calls) have moments.
+  if !matches!(&args[0], Expr::List(_) | Expr::Association(_))
+    && !matches!(&args[0], Expr::FunctionCall { name, .. }
+    if name.ends_with("Distribution")
+      || matches!(
+        name.as_str(),
+        "WeightedData" | "TimeSeries" | "TemporalData" | "EventData"
+          | "SparseArray" | "QuantityArray" | "Dataset"
+      ))
+  {
+    return Ok(unevaluated("Skewness", args));
   }
   // Skellam: Skewness = (a-b)/(a+b)^(3/2). Built directly so the compact form
   // is preserved (the generic moment-ratio Expand would distribute it).
@@ -4766,7 +4817,6 @@ fn factorial_moment_of_distribution(
   dargs: &[Expr],
   r: i128,
 ) -> Option<Expr> {
-  let r_factorial = fact_i128(r);
   match (name, dargs) {
     // Poisson: E[X^(r)] = lambda^r (the defining property).
     ("PoissonDistribution", [lam]) => Some(pow2(lam.clone(), Expr::Integer(r))),
@@ -4780,8 +4830,9 @@ fn factorial_moment_of_distribution(
     ("GeometricDistribution", [p]) => {
       let base =
         plus(vec![Expr::Integer(-1), pow2(p.clone(), Expr::Integer(-1))]);
+      // Factorial[r] is left to the evaluator: r! leaves i128 past r = 33.
       Some(times(vec![
-        Expr::Integer(r_factorial),
+        crate::helpers::call1("Factorial", Expr::Integer(r)),
         pow2(base, Expr::Integer(r)),
       ]))
     }

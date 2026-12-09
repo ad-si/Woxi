@@ -126,6 +126,21 @@ fn q_pochhammer_infinite(a: &Expr, q: &Expr) -> Result<Expr, InterpreterError> {
   if matches!(a, Expr::Integer(0)) {
     return Ok(Expr::Integer(1));
   }
+  // a = 1 with an explicit number q: the first factor 1 - a is 0.
+  if (matches!(a, Expr::Integer(1)) || matches!(a, Expr::Real(f) if *f == 1.0))
+    && matches!(
+      crate::evaluator::evaluate_function_call_ast("NumberQ", std::slice::from_ref(q)),
+      Ok(Expr::Identifier(ref t)) if t == "True"
+    )
+  {
+    let inexact = super::elliptic::expr_is_inexact(a)
+      || super::elliptic::expr_is_inexact(q);
+    return Ok(if inexact {
+      Expr::Real(0.0)
+    } else {
+      Expr::Integer(0)
+    });
+  }
 
   // Only evaluate numerically when at least one argument is inexact, exactly
   // like wolframscript (QPochhammer[1/2, 1/2] stays symbolic; the 0.5 form

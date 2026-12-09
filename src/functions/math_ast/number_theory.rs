@@ -5193,41 +5193,110 @@ pub fn binomial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         if num_pole && !den_pole_k && !den_pole_nk {
           return Ok(id_expr("ComplexInfinity"));
         }
-        // Binomial[n, k] = Gamma[n+1] / (Gamma[k+1] * Gamma[n-k+1])
-        // Use log-gamma for better precision
-        fn lgamma(x: f64) -> f64 {
-          // Lanczos approximation for log-gamma
-          if x < 0.5 {
-            let reflection =
-              (std::f64::consts::PI / (std::f64::consts::PI * x).sin()).ln();
-            reflection - lgamma(1.0 - x)
+        // Exact numbers: the Gamma ratio in closed form where every Gamma
+        // has one (half-integers), else the call stays as it is.
+        if !args.iter().any(crate::syntax::contains_inexact) {
+          // n - k a non-negative integer m: Pochhammer[k + 1, m] / m!.
+          let m = n - k;
+          if m >= 0.0 && m.fract() == 0.0 && m <= 1.0e6 {
+            return crate::evaluator::evaluate_expr_to_expr(&call(
+              "Times",
+              vec![
+                call(
+                  "Pochhammer",
+                  vec![
+                    call("Plus", vec![args[1].clone(), Expr::Integer(1)]),
+                    Expr::Integer(m as i128),
+                  ],
+                ),
+                call(
+                  "Power",
+                  vec![
+                    call1("Factorial", Expr::Integer(m as i128)),
+                    Expr::Integer(-1),
+                  ],
+                ),
+              ],
+            ));
+          }
+          let g = |e: Expr| call1("Gamma", e);
+          let ratio = crate::evaluator::evaluate_expr_to_expr(&call(
+            "Times",
+            vec![
+              g(call("Plus", vec![args[0].clone(), Expr::Integer(1)])),
+              call(
+                "Power",
+                vec![
+                  g(call("Plus", vec![args[1].clone(), Expr::Integer(1)])),
+                  Expr::Integer(-1),
+                ],
+              ),
+              call(
+                "Power",
+                vec![
+                  g(call(
+                    "Plus",
+                    vec![
+                      args[0].clone(),
+                      call("Times", vec![Expr::Integer(-1), args[1].clone()]),
+                      Expr::Integer(1),
+                    ],
+                  )),
+                  Expr::Integer(-1),
+                ],
+              ),
+            ],
+          ))?;
+          let has_gamma =
+            crate::syntax::expr_to_string(&ratio).contains("Gamma[");
+          return Ok(if has_gamma {
+            unevaluated("Binomial", args)
           } else {
-            let x = x - 1.0;
-            let g = 7.0_f64;
-            let c = [
-              0.999_999_999_999_809_9,
-              676.5203681218851,
-              -1259.1392167224028,
-              771.323_428_777_653_1,
-              -176.615_029_162_140_6,
-              12.507343278686905,
-              -0.13857109526572012,
-              9.984_369_578_019_572e-6,
-              1.5056327351493116e-7,
-            ];
-            let mut sum = c[0];
-            for (i, &ci) in c.iter().enumerate().skip(1) {
-              sum += ci / (x + i as f64);
-            }
-            let t = x + g + 0.5;
-            0.5 * (2.0 * std::f64::consts::PI).ln() + (x + 0.5) * t.ln() - t
-              + sum.ln()
+            ratio
+          });
+        }
+        // Binomial[n, k] = Gamma[n+1] / (Gamma[k+1] * Gamma[n-k+1])
+        // n - k a small non-negative integer m: the finite product
+        // (k+1)(k+2)…(k+m)/m!, exact to rounding.
+        let m = n - k;
+        if m >= 0.0 && m.fract() == 0.0 && m <= 170.0 {
+          let mut r = 1.0;
+          for i in 1..=(m as i64) {
+            r = r * (k + i as f64) / i as f64;
+          }
+          return Ok(Expr::Real(r));
+        }
+        let (a, b, c) = (n + 1.0, k + 1.0, n - k + 1.0);
+        let direct = libm::tgamma(a) / (libm::tgamma(b) * libm::tgamma(c));
+        if direct.is_finite() && direct != 0.0 {
+          return Ok(Expr::Real(direct));
+        }
+        // Past the machine range of Gamma: the ratio in 128-bit arithmetic.
+        if [a, b, c].iter().all(|x| x.abs() < 1.0e6) {
+          use crate::functions::math_ast::numerical::{
+            bigfloat_from_f64, bigfloat_to_f64_approx, gamma_bigfloat,
+            with_thread_consts,
+          };
+          let v = with_thread_consts(|cc| {
+            let rm = astro_float::RoundingMode::ToEven;
+            let g = |x: f64, cc: &mut astro_float::Consts| {
+              gamma_bigfloat(&bigfloat_from_f64(x, 128), 128, rm, cc)
+            };
+            let (ga, gb, gc) = (g(a, cc), g(b, cc), g(c, cc));
+            bigfloat_to_f64_approx(&ga.div(&gb.mul(&gc, 128, rm), 128, rm))
+          });
+          if let Some(v) = v
+            && v.is_finite()
+          {
+            return Ok(Expr::Real(v));
           }
         }
-        let log_result =
-          lgamma(n + 1.0) - lgamma(k + 1.0) - lgamma(n - k + 1.0);
-        let result = log_result.exp();
-        Ok(Expr::Real(result))
+        // Signed log-gammas.
+        let (la, sa) = libm::lgamma_r(a);
+        let (lb, sb) = libm::lgamma_r(b);
+        let (lc, sc) = libm::lgamma_r(c);
+        let sign = f64::from(sa * sb * sc);
+        Ok(Expr::Real(sign * (la - lb - lc).exp()))
       } else {
         Ok(unevaluated("Binomial", args))
       }

@@ -170,6 +170,9 @@ pub fn dispatch_math_functions(
   {
     return Some(Ok(value));
   }
+  if let Some(result) = parity_reflection(name, args) {
+    return Some(result);
+  }
   match name {
     // AST-native math functions
     "Plus" => {
@@ -9509,6 +9512,76 @@ fn random_variate_working_precision(
       flat,
       Expr::List(dims.into_iter().map(Expr::Integer).collect()),
     ],
+  ))
+}
+
+/// `f[..., -x, ...]` → `±f[..., x, ...]` for the special functions that
+/// are odd or even in one argument, as wolframscript rewrites them for a
+/// negated symbolic argument and a negative exact number alike
+/// (`JacobiDS[-3/2, m]` → `-JacobiDS[3/2, m]`, `CosDegrees[-1]` →
+/// `CosDegrees[1]`). Inexact arguments keep their numeric paths. The
+/// Kelvin functions of an integer order n reflect the order with sign
+/// (-1)^n, and Ber/Bei and ParabolicCylinderD of an integer order n ≥ 0
+/// reflect the argument with sign (-1)^n.
+fn parity_reflection(
+  name: &str,
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  let int_arg = |e: &Expr| match e {
+    Expr::Integer(n) => Some(*n),
+    _ => None,
+  };
+  let (idx, odd) = match (name, args.len()) {
+    (
+      "JacobiSN" | "JacobiSD" | "JacobiSC" | "JacobiNS" | "JacobiDS"
+      | "JacobiCS" | "JacobiEpsilon" | "JacobiAmplitude" | "JacobiZeta"
+      | "InverseJacobiSN" | "InverseJacobiSD" | "InverseJacobiSC"
+      | "InverseJacobiNS" | "InverseJacobiDS" | "InverseJacobiCS",
+      2,
+    ) => (0, true),
+    (
+      "JacobiCN" | "JacobiDN" | "JacobiCD" | "JacobiDC" | "JacobiNC"
+      | "JacobiND",
+      2,
+    ) => (0, false),
+    (
+      "SinDegrees" | "TanDegrees" | "CscDegrees" | "CotDegrees" | "DawsonF"
+      | "FresnelC" | "FresnelS",
+      1,
+    ) => (0, true),
+    ("CosDegrees" | "SecDegrees" | "KelvinBer" | "KelvinBei", 1) => (0, false),
+    // (Not at 0, where only the negative orders are poles.)
+    ("KelvinBer" | "KelvinBei" | "KelvinKer" | "KelvinKei", 2)
+      if int_arg(&args[0]).is_some_and(|n| n < 0)
+        && !matches!(&args[1], Expr::Integer(0)) =>
+    {
+      (0, int_arg(&args[0]).unwrap() % 2 != 0)
+    }
+    ("KelvinBer" | "KelvinBei" | "ParabolicCylinderD", 2)
+      if int_arg(&args[0]).is_some_and(|n| n >= 0) =>
+    {
+      (1, int_arg(&args[0]).unwrap() % 2 != 0)
+    }
+    _ => return None,
+  };
+  let arg = &args[idx];
+  if crate::syntax::contains_inexact(arg) {
+    return None;
+  }
+  let pos = crate::functions::math_ast::strip_negation(arg)?;
+  let mut new_args = args.to_vec();
+  new_args[idx] = pos;
+  let inner =
+    match crate::evaluator::evaluate_function_call_ast(name, &new_args) {
+      Ok(e) => e,
+      Err(e) => return Some(Err(e)),
+    };
+  if !odd {
+    return Some(Ok(inner));
+  }
+  Some(crate::evaluator::evaluate_function_call_ast(
+    "Times",
+    &[Expr::Integer(-1), inner],
   ))
 }
 

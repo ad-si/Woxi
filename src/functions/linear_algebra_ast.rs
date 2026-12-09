@@ -2512,6 +2512,10 @@ pub fn permanent_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
     Ok(unevaluated("Permanent", args))
   };
+  // wolframscript gives 0 for the empty list (but matsq for {{}}).
+  if matches!(&args[0], Expr::List(items) if items.is_empty()) {
+    return Ok(Expr::Integer(0));
+  }
   let Some(matrix) = expr_to_matrix(&args[0]) else {
     return matsq();
   };

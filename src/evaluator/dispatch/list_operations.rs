@@ -4498,6 +4498,9 @@ pub fn dispatch_list_operations(
       }
     }
     "ReverseSort" if args.len() == 1 || args.len() == 2 => {
+      if let Some(call) = sort_atom_normal("ReverseSort", args) {
+        return Some(Ok(call));
+      }
       // ReverseSort[list] sorts then reverses
       // ReverseSort[list, p] sorts by p then reverses
       let mut sorted = match evaluate_expr_to_expr(&unevaluated("Sort", args)) {
@@ -6407,6 +6410,14 @@ pub fn dispatch_list_operations(
       );
     }
     "MinMax" if args.len() == 1 || args.len() == 2 => {
+      // A lone value x is {Min[x], Max[x]}, as the list {x} gives.
+      if !matches!(&args[0], Expr::List(_) | Expr::Association(_))
+        && !matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Interval")
+      {
+        let mut wrapped = args.to_vec();
+        wrapped[0] = Expr::List(vec![args[0].clone()].into());
+        return Some(list_helpers_ast::min_max_ast(&wrapped));
+      }
       return Some(list_helpers_ast::min_max_ast(args));
     }
     // Indexed[expr, i]            ≡ Part[expr, i]     for a concrete List expr
@@ -8482,6 +8493,9 @@ pub fn dispatch_list_operations(
     }
     // ReverseSortBy[list, f] — sort list in reverse order by applying f
     "ReverseSortBy" if args.len() == 2 || args.len() == 3 => {
+      if let Some(call) = sort_atom_normal("ReverseSortBy", args) {
+        return Some(Ok(call));
+      }
       // ReverseSortBy[list, f] == Reverse[SortBy[list, f]] — this reuses
       // SortBy's stable, canonical, multi-criteria-aware key sorting (a list
       // of functions sorts by each in turn) and reverses the whole result, so
@@ -12463,4 +12477,24 @@ fn sparse_array_message_dims(rule: &Expr, dims: &Expr) -> Expr {
     _ => 1,
   };
   Expr::List(vec![dims.clone(); rank].into())
+}
+
+/// `name::normal` for an atomic first argument of a sorting function,
+/// reported under its own name (not the `Sort` it delegates to).
+fn sort_atom_normal(name: &str, args: &[Expr]) -> Option<Expr> {
+  // An association is atomic too, but sorts by value.
+  let atom = !matches!(&args[0], Expr::Association(_))
+    && matches!(
+      crate::evaluator::evaluate_function_call_ast("AtomQ", &args[..1]),
+      Ok(Expr::Identifier(ref t)) if t == "True"
+    );
+  if !atom {
+    return None;
+  }
+  let call = unevaluated(name, args);
+  crate::emit_message(&format!(
+    "{name}::normal: Nonatomic expression expected at position 1 in {}.",
+    crate::syntax::format_expr(&call, crate::syntax::ExprForm::Output)
+  ));
+  Some(call)
 }
