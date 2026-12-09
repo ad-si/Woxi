@@ -643,4 +643,60 @@ mod layout_background {
     let rect = svg.find("fill=\"rgb(255,255,0)\"").unwrap();
     assert_eq!(svg[..rect].matches("<svg").count(), 1, "{svg}");
   }
+
+  /// The text of every `<text>` element, in drawing order.
+  fn texts(svg: &str) -> Vec<String> {
+    svg
+      .match_indices("<text")
+      .map(|(i, _)| {
+        let start = i + svg[i..].find('>').unwrap() + 1;
+        svg[start..start + svg[start..].find("</text>").unwrap()].to_string()
+      })
+      .collect()
+  }
+
+  #[test]
+  fn fixed_width_row_cell_wraps_its_text_to_the_image_size() {
+    // A `Row[…, ImageSize -> w]` grid cell is a paragraph `w` points wide:
+    // its text breaks between words at that width.
+    let svg = export_svg(
+      "Grid[{{Graphics[Disk[], ImageSize -> 50], Text[Style[Row[{\"one two \
+       three four five six seven eight nine ten eleven twelve thirteen \
+       fourteen fifteen sixteen\"}, ImageSize -> 120], 12]]}}]",
+    );
+    assert!(svg.contains("width=\"120"), "{svg}");
+    let lines = texts(&svg);
+    assert!(lines.len() >= 3, "{lines:?}");
+    assert_eq!(
+      lines.concat().replace(' ', ""),
+      "onetwothreefourfivesixseveneightnineteneleventwelvethirteenfourteenfifteensixteen"
+    );
+  }
+
+  #[test]
+  fn fixed_width_row_breaks_lines_inside_styled_strings_and_flows_nested_rows()
+  {
+    // A line break inside a styled string ends the line within the flowing
+    // paragraph (rather than stacking the string as a block of its own),
+    // and a nested plain `Row` continues the same paragraph.
+    let svg = export_svg(
+      "Grid[{{Text[Style[Row[{\"aa \", Style[\"bb\\ncc\", Italic], \" dd \", \
+       Row[{\"ee \"}], \"ff\"}, ImageSize -> 300], 12]]}}]",
+    );
+    let lines = texts(&svg);
+    assert_eq!(
+      lines,
+      vec!["aa ", "bb", "cc", " dd ee ff"]
+        .into_iter()
+        .map(String::from)
+        .collect::<Vec<_>>(),
+      "{svg}"
+    );
+    // Two lines, each flush left at the paragraph's edge.
+    let row_starts: Vec<&str> = svg
+      .match_indices("<svg x=\"0.0\" y=")
+      .map(|(i, _)| &svg[i..i + 30])
+      .collect();
+    assert_eq!(row_starts.len(), 2, "{svg}");
+  }
 }

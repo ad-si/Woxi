@@ -898,8 +898,12 @@ fn exact_numbers_coincide(a: &Expr, b: &Expr, fa: f64, fb: f64) -> bool {
   let scale = fa.abs().max(fb.abs());
   // Against zero the machine values carry only rounding noise (an exact
   // zero written as `-g + g (2 + g)/(2 + g)` evaluates to `-1.1*^-16`), so
-  // the quick rejection measures the difference absolutely there.
-  if (fa - fb).abs() > scale.max(1.0) * 1e-12 {
+  // the quick rejection measures the difference absolutely there. It is
+  // generous: the machine values of large canceling sums of radicals and
+  // trig values (the back-substituted root of a radical system) can be off
+  // by far more than a few ulps, so only a clear gap is rejected on them;
+  // anything closer is decided by the high-precision difference below.
+  if (fa - fb).abs() > scale.max(1.0) * 1e-6 {
     return false;
   }
   let difference = crate::helpers::call(
@@ -5671,33 +5675,85 @@ fn boolean_quantifier(
     return unevaluated();
   }
   let vars: Vec<Expr> = match &args[1] {
-    Expr::List(v) if !v.is_empty() => v.to_vec(),
-    Expr::Identifier(_) => vec![args[1].clone()],
-    _ => return unevaluated(),
+    Expr::List(v) => v.to_vec(),
+    single => vec![single.clone()],
   };
+  // An expression free of every variable (numbers are no variables) is
+  // its own result: `Conjunction[a && b, {}]` is `a && b`.
+  let free_of_vars = vars.iter().all(|v| {
+    crate::functions::predicate_ast::is_numeric_q(v)
+      || matches!(
+        crate::functions::predicate_ast::free_q_ast(&[args[0].clone(), v.clone()]),
+        Ok(Expr::Identifier(ref t)) if t == "True"
+      )
+  });
+  if free_of_vars {
+    return Ok(args[0].clone());
+  }
   let n = vars.len();
   if n > 16 {
     return unevaluated();
   }
   let eval = crate::evaluator::evaluate_expr_to_expr;
+  // One branch per assignment, the first variable varying fastest and True
+  // before False: `f[True, True], f[False, True], f[True, False], …`.
   let mut branches: Vec<Expr> = Vec::with_capacity(1 << n);
   for idx in 0..(1usize << n) {
     let rules: Vec<Expr> = vars
       .iter()
       .enumerate()
-      .map(|(vi, v)| {
-        rule_expr(v.clone(), bool_expr(idx & (1usize << (n - 1 - vi)) == 0))
-      })
+      .map(|(vi, v)| rule_expr(v.clone(), bool_expr(idx & (1usize << vi) == 0)))
       .collect();
     branches.push(eval(&call(
       "ReplaceAll",
       vec![args[0].clone(), Expr::List(rules.into())],
     ))?);
   }
-  // wolframscript returns minimized results (x || x collapses, absorption
-  // applies), so run the combined expression through BooleanMinimize.
   let combined = eval(&call(if conjunct { "And" } else { "Or" }, branches))?;
+  // A Boolean expression comes back minimized (x || x collapses, absorption
+  // applies); any other one is the plain combination of its branches.
+  if !is_pure_boolean(&args[0]) {
+    return Ok(combined);
+  }
   eval(&call1("BooleanMinimize", combined))
+}
+
+/// Built from symbols, True/False and the logical connectives only.
+fn is_pure_boolean(e: &Expr) -> bool {
+  match e {
+    Expr::Identifier(_) => true,
+    Expr::FunctionCall { name, args } => {
+      matches!(
+        name.as_str(),
+        "And"
+          | "Or"
+          | "Not"
+          | "Xor"
+          | "Nand"
+          | "Nor"
+          | "Xnor"
+          | "Implies"
+          | "Equivalent"
+      ) && args.iter().all(is_pure_boolean)
+    }
+    Expr::UnaryOp { operand, .. } => {
+      matches!(
+        e,
+        Expr::UnaryOp {
+          op: crate::syntax::UnaryOperator::Not,
+          ..
+        }
+      ) && is_pure_boolean(operand)
+    }
+    Expr::BinaryOp { op, left, right } => {
+      matches!(
+        op,
+        crate::syntax::BinaryOperator::And | crate::syntax::BinaryOperator::Or
+      ) && is_pure_boolean(left)
+        && is_pure_boolean(right)
+    }
+    _ => false,
+  }
 }
 
 pub fn conjunction_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {

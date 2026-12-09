@@ -53,10 +53,14 @@ pub fn bump_epoch() {
 }
 
 /// Record that the own value of the symbol `name` changed: only results
-/// that could mention it are invalidated when it is unprotected.
+/// that could mention it are invalidated when it is unprotected. A `$`
+/// variable (`$Assumptions`, `$MaxExtraPrecision`) steers built-in
+/// functions without being mentioned, so it invalidates everything.
 pub fn bump_epoch_for_own_value(name: &str) {
   record_own_value_assignment(name);
-  if crate::evaluator::pattern_matching::is_symbol_protected(name) {
+  if name.starts_with('$')
+    || crate::evaluator::pattern_matching::is_symbol_protected(name)
+  {
     bump_epoch();
   } else {
     EPOCH.with(|e| e.set(fresh_epoch()));

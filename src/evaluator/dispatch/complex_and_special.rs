@@ -184,6 +184,14 @@ pub fn dispatch_complex_and_special(
       {
         return None;
       }
+      // Only numbers make a complex number: `Complex[Pi, 0]` and
+      // `Complex[x, 1]` stay as they are.
+      if !args
+        .iter()
+        .all(crate::functions::predicate_ast::is_numeric_expr)
+      {
+        return Some(Ok(unevaluated("Complex", args)));
+      }
       // Complex[a, b] -> a + b*I, evaluated to simplify iterated Complex
       let real = &args[0];
       let imag = &args[1];
@@ -2013,13 +2021,21 @@ pub fn dispatch_complex_and_special(
     }
     // Activate[expr] — replace Inactive[f][args...] with f[args...] and evaluate
     "Activate" if args.len() == 1 || args.len() == 2 => {
-      let filter: Option<Vec<String>> = if args.len() == 2 {
-        // Activate[expr, f] or Activate[expr, f1 | f2 | ...]
-        Some(extract_activate_filter(&args[1]))
-      } else {
-        None
-      };
-      let activated = activate_expr(&args[0], filter.as_ref());
+      // Activate[expr, patt]: only heads that match the symbol pattern
+      // (f, f | g, _, …) are activated.
+      let filter = args.get(1);
+      if let Some(patt) = filter
+        && !is_symbol_pattern(patt)
+      {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Activate::sympatt: Symbol or symbol pattern expected at position 2 \
+           in ",
+          &unevaluated("Activate", args),
+          ".",
+        ));
+        return Some(Ok(unevaluated("Activate", args)));
+      }
+      let activated = activate_expr(&args[0], filter);
       return Some(crate::evaluator::evaluate_expr_to_expr(&activated));
     }
     // Inactivate[expr] wraps every head H in `expr` with Inactive[H];
@@ -6458,8 +6474,8 @@ fn tf_render_symbol(name: &str) -> String {
     .to_string()
 }
 
-/// Well-known functions TraditionalForm writes under a (lowercase roman)
-/// display name, paired with that name. The first function listed for a
+/// Well-known functions TraditionalForm writes under a (roman) display
+/// name, paired with that name. The first function listed for a
 /// name is the one it reads back as.
 const TF_FUNCTION_NAMES: &[(&str, &str)] = &[
   ("Sin", "sin"),
@@ -6497,6 +6513,16 @@ const TF_FUNCTION_NAMES: &[(&str, &str)] = &[
   ("Residue", "res"),
   ("Gamma", "\u{0393}"), // Γ
   ("Zeta", "\u{03B6}"),  // ζ
+  // Integral functions and Airy functions keep their (mixed-case roman)
+  // abbreviations: `CosIntegral[x]` is Ci(x), `AiryAi[x]` Ai(x).
+  ("SinIntegral", "Si"),
+  ("CosIntegral", "Ci"),
+  ("SinhIntegral", "Shi"),
+  ("CoshIntegral", "Chi"),
+  ("ExpIntegralEi", "Ei"),
+  ("LogIntegral", "li"),
+  ("AiryAi", "Ai"),
+  ("AiryBi", "Bi"),
 ];
 
 /// TraditionalForm display name for a well-known function (lowercase roman),
@@ -6549,15 +6575,37 @@ pub(crate) fn tf_has_inline_notation(expr: &Expr) -> bool {
     return false;
   }
   let boxes = tf(expr);
-  let applies_head = matches!(&boxes, Expr::FunctionCall { name: row, args: row_args }
+  !boxes_apply_head(&boxes, name) && sets_on_one_line(&boxes)
+}
+
+/// Whether the TraditionalForm boxes of a call of `name` write the head
+/// itself applied to the arguments in brackets (`Re(z)`, `Hue[x]`).
+fn boxes_apply_head(boxes: &Expr, name: &str) -> bool {
+  matches!(boxes, Expr::FunctionCall { name: row, args: row_args }
   if row == "RowBox"
     && matches!(row_args.first(), Some(Expr::List(items))
       if matches!(
         (items.first(), items.get(1)),
         (Some(Expr::String(head)), Some(Expr::String(open)))
           if head == name && (open == "[" || open == "(")
-      )));
-  !applies_head && sets_on_one_line(&boxes)
+      )))
+}
+
+/// Whether TraditionalForm writes the call `expr` as its head applied to
+/// the arguments in round brackets, as for a numeric built-in without a
+/// display name or notation of its own (`Re[z]` is Re(z)).
+pub(crate) fn tf_applies_head_in_parens(expr: &Expr) -> bool {
+  let Expr::FunctionCall { name, args } = expr else {
+    return false;
+  };
+  if args.is_empty() {
+    return false;
+  }
+  let boxes = tf(expr);
+  boxes_apply_head(&boxes, name)
+    && matches!(&boxes, Expr::FunctionCall { args: row_args, .. }
+      if matches!(row_args.first(), Some(Expr::List(items))
+        if matches!(items.get(1), Some(Expr::String(open)) if open == "(")))
 }
 
 /// Read TraditionalForm boxes back into the StandardForm boxes of the same
@@ -8041,6 +8089,14 @@ fn tf_degree(t: &Expr) -> f64 {
     Expr::FunctionCall { name, args } if name == "Sqrt" && args.len() == 1 => {
       0.5 * tf_degree(&args[0])
     }
+    // A subscripted variable (`x_n`) is a variable like a bare symbol, so
+    // its powers go in descending order: `x_n^2 + x_n`.
+    Expr::FunctionCall { name, .. }
+      if name == "Subscript"
+        && !crate::functions::predicate_ast::is_numeric_q(t) =>
+    {
+      1.0
+    }
     _ => match crate::functions::graphics::as_power(t) {
       Some((base, exp)) => {
         match crate::functions::math_ast::try_eval_to_f64(exp) {
@@ -9348,6 +9404,13 @@ fn tf_call(name: &str, args: &[Expr]) -> Expr {
     // `DisplayForm[boxes]` shows its boxes typeset, just like `RawBoxes`:
     // `DisplayForm[RowBox[{"(", FractionBox["a", "2"], ")"}]]` is `(a/2)`.
     "RawBoxes" if args.len() == 1 => args[0].clone(),
+    // A picture is set as itself (`GraphicsBox`), in every form: its
+    // primitives are not typeset as math (`RGBColor[0, 2/3, 0]` is no
+    // fraction).
+    "Graphics" | "Graphics3D" => expr_to_box_form(&Expr::FunctionCall {
+      name: name.to_string(),
+      args: args.to_vec().into(),
+    }),
     "DisplayForm" if args.len() == 1 => display_form_boxes_in(&args[0], true),
     "And" | "Or" | "Xor" if args.len() > 1 => tf_logic(name, args),
     // `a | b | c` keeps its infix bar (`P(X | A)` for a conditional
@@ -9748,6 +9811,19 @@ fn tf_call(name: &str, args: &[Expr]) -> Expr {
         prefix_postfix_row(name, args, &tf),
         &call(name, args.to_vec()),
       )
+    }
+    // `StringForm["template", args…]` typesets with its slots filled: the
+    // template's literal runs and each argument's own boxes, set side by
+    // side exactly like the `Row` of those parts (so a fraction argument
+    // stacks and a `Style` argument keeps its color) rather than as the
+    // unevaluated `StringForm[…]` call.
+    "StringForm" if matches!(args.first(), Some(Expr::String(_))) => {
+      let Some(Expr::String(template)) = args.first() else {
+        unreachable!()
+      };
+      let parts =
+        crate::functions::string_ast::string_form_parts(template, &args[1..]);
+      tf_call("Row", &[Expr::List(parts.into())])
     }
     // `Row[{a, b, …}]` concatenates its parts; `Row[{…}, sep]` joins them
     // with the separator. A row *displays* its parts, so a string item
@@ -10931,28 +11007,21 @@ fn box_as_output_string(expr: &Expr) -> Expr {
   }
 }
 
-/// Extract function names from an Activate filter (second argument).
-/// Handles: single identifier, or Alternatives (f1 | f2 | ...).
-fn extract_activate_filter(filter: &Expr) -> Vec<String> {
-  match filter {
-    Expr::Identifier(name) => vec![name.clone()],
-    Expr::FunctionCall { name, args } if name == "Alternatives" => args
-      .iter()
-      .filter_map(|a| {
-        if let Expr::Identifier(n) = a {
-          Some(n.clone())
-        } else {
-          None
-        }
-      })
-      .collect(),
-    _ => vec![],
+/// A symbol, a pattern, or alternatives of those: what Activate and
+/// Inactivate take to pick heads.
+fn is_symbol_pattern(e: &Expr) -> bool {
+  match e {
+    Expr::Identifier(_) => true,
+    Expr::FunctionCall { name, args } if name == "Alternatives" => {
+      args.iter().all(is_symbol_pattern)
+    }
+    other => crate::evaluator::pattern_matching::contains_pattern(other),
   }
 }
 
 /// Recursively replace Inactive[f][args...] with f[args...] in an expression.
 /// If `filter` is Some, only activate the specified functions.
-fn activate_expr(expr: &Expr, filter: Option<&Vec<String>>) -> Expr {
+fn activate_expr(expr: &Expr, filter: Option<&Expr>) -> Expr {
   match expr {
     // CurriedCall where func is Inactive[f] → f[args...]
     Expr::CurriedCall { func, args } => {
@@ -10966,7 +11035,7 @@ fn activate_expr(expr: &Expr, filter: Option<&Vec<String>>) -> Expr {
       {
         // Check filter
         let should_activate = match filter {
-          Some(allowed) => allowed.contains(func_name),
+          Some(_) => inactivate_wants(filter, func_name),
           None => true,
         };
         if should_activate {
@@ -11083,6 +11152,8 @@ fn collect_plus_terms(expr: &Expr, out: &mut Vec<Expr>, filter: Option<&Expr>) {
 }
 
 /// Whether the head symbol `head` matches the `Inactivate` filter pattern.
+/// Whether `head` matches the head pattern of Activate or Inactivate (any
+/// head without one).
 fn inactivate_wants(filter: Option<&Expr>, head: &str) -> bool {
   filter.is_none_or(|patt| {
     crate::functions::list_helpers_ast::matches_pattern_ast(

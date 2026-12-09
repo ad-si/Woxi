@@ -662,6 +662,27 @@ pub(crate) fn parse_date_string(s: &str) -> Option<(i64, i64, i64)> {
     }
   };
   let toks: Vec<&str> = tokens.iter().map(String::as_str).collect();
+  // A number that cannot be a day of the month (four digits, or past 31)
+  // is the year: "2023 March 5", "March 2023" (the first of the month).
+  let is_long_year = |tok: &str| {
+    tok.chars().all(|c| c.is_ascii_digit())
+      && (tok.len() >= 3 || tok.parse::<i64>().is_ok_and(|v| v > 31))
+  };
+  match toks.as_slice() {
+    [y, m, d] if is_long_year(y) && is_month(m) && !is_month(d) => {
+      if let (Some(day), Some(month), Some(year)) =
+        (parse_day(d), month_of(m), year_of(y))
+      {
+        return Some((year, month, day));
+      }
+    }
+    [m, y] | [y, m] if is_month(m) && is_long_year(y) => {
+      if let (Some(month), Some(year)) = (month_of(m), year_of(y)) {
+        return Some((year, month, 1));
+      }
+    }
+    _ => {}
+  }
   match toks.as_slice() {
     [d, m, y] | [m, d, y] if is_month(m) && !is_month(d) => {
       if let (Some(day), Some(month), Some(year)) =
