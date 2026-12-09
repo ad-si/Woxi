@@ -1070,8 +1070,12 @@ pub fn apply_function_to_arg(
   func: &Expr,
   arg: &Expr,
 ) -> Result<Expr, InterpreterError> {
+  // A `Sequence` argument may fill several slots, and an `Unevaluated`
+  // one loses its wrapper: both are handled by the general application.
   if matches!(func, Expr::Function { .. } | Expr::NamedFunction { .. })
-    && is_sequence_call(arg)
+    && (is_sequence_call(arg)
+      || matches!(arg, Expr::FunctionCall { name, args }
+        if name == "Unevaluated" && args.len() == 1))
   {
     return apply_curried_call(func, std::slice::from_ref(arg));
   }
@@ -2233,6 +2237,7 @@ pub fn apply_curried_call(
       // Anonymous function: substitute #0 with the whole function first,
       // then # with args and evaluate. Skip the self-substitution pass
       // when #0 is absent — avoids a full tree clone per call.
+      let args = &strip_unevaluated_args(args);
       emit_named_slot_messages(body, args);
       let substituted = if crate::syntax::contains_slot_zero(body) {
         let self_substituted =
@@ -2245,6 +2250,7 @@ pub fn apply_curried_call(
     }
     Expr::NamedFunction { params, body, .. } => {
       // Named-parameter function: substitute each param with corresponding arg
+      let args = &strip_unevaluated_args(args);
       if params.len() > args.len() {
         // Too many parameters for the given arguments — return unevaluated
         let args_str: Vec<String> = args.iter().map(expr_to_string).collect();
@@ -2257,7 +2263,7 @@ pub fn apply_curried_call(
         ));
         return Ok(Expr::CurriedCall {
           func: Box::new(func.clone()),
-          args: args.to_vec(),
+          args: args.clone(),
         });
       }
       let bindings: Vec<(&str, &Expr)> = params
@@ -5153,4 +5159,15 @@ fn recorded_nearest(name: &str, args: &[Expr]) -> Option<Expr> {
     }
     _ => None,
   }
+}
+
+/// The arguments a pure function binds: an `Unevaluated[x]` argument
+/// passes `x` itself, unevaluated, as for any function whose definition
+/// applies (`(Hold[#] &)[Unevaluated[1 + 1]]` is `Hold[1 + 1]`). Only one
+/// layer comes off, so `Unevaluated[Unevaluated[x]]` binds `Unevaluated[x]`.
+fn strip_unevaluated_args(args: &[Expr]) -> Vec<Expr> {
+  args
+    .iter()
+    .map(crate::evaluator::core_eval::strip_unevaluated)
+    .collect()
 }
