@@ -16500,9 +16500,13 @@ fn tick_fraction_label(e: &Expr) -> Option<String> {
   })
 }
 
-/// The width and height of a tick label drawn as a stacked fraction (see
-/// [`tick_fraction_label`]), or `None` for a one-line label.
-fn tick_fraction_size(label: &str, tick_font: f64) -> Option<(f64, f64)> {
+/// The width and height of a label drawn as a stacked fraction (a tick
+/// label, see [`tick_fraction_label`], or a `Text` label set by
+/// [`label_stacked_fraction_svg`]), or `None` for any other label.
+fn stacked_fraction_label_size(
+  label: &str,
+  tick_font: f64,
+) -> Option<(f64, f64)> {
   let f = fraction_label_parts(label)?;
   let minus = if f.negative {
     label_fraction_minus_width(tick_font)
@@ -16644,7 +16648,7 @@ fn clamp_tick_label_x(
   margins: (f64, f64),
   tick_font: f64,
 ) -> f64 {
-  let half = tick_fraction_size(label, tick_font).map_or_else(
+  let half = stacked_fraction_label_size(label, tick_font).map_or_else(
     || crate::functions::plot_padding::tick_label_width(label, tick_font),
     |(w, _)| w,
   ) / 2.0;
@@ -16895,7 +16899,7 @@ fn render_axes(
       // outermost labels whole.
       let x = clamp_tick_label_x(x, &label, svg_w, x_margins, tick_font);
       // A fraction is stacked, its top 3 pt below the axis.
-      if let Some((_, h)) = tick_fraction_size(&label, tick_font)
+      if let Some((_, h)) = stacked_fraction_label_size(&label, tick_font)
         && let Some(frac) = tick_fraction_svg(
           x,
           axis_y_px + TICK_LABEL_GAP + h / 2.0,
@@ -16972,7 +16976,7 @@ fn render_axes(
       // A fraction is stacked, its right edge 3 pt left of the axis.
       // `label_stacked_fraction_svg` centers the whole fraction (with any
       // minus sign before it) on `cx`.
-      if let Some((w, _)) = tick_fraction_size(&label, tick_font)
+      if let Some((w, _)) = stacked_fraction_label_size(&label, tick_font)
         && let Some(markup) = tick_fraction_svg(
           axis_x_px - TICK_LABEL_GAP - w / 2.0,
           y,
@@ -17475,8 +17479,8 @@ fn graphics_decorations(
   let frac_x = |v: f64| (v - bb.x_min) / (bb.x_max - bb.x_min);
   let frac_y = |v: f64| (v - bb.y_min) / (bb.y_max - bb.y_min);
   let label_box = |frac: f64, label: &str| {
-    let (width, height) =
-      tick_fraction_size(label, tick_font).unwrap_or_else(|| {
+    let (width, height) = stacked_fraction_label_size(label, tick_font)
+      .unwrap_or_else(|| {
         (
           tick_label_width(label, tick_font).max(
             crate::functions::plot_padding::exported_text_extent(
@@ -17816,7 +17820,7 @@ fn render_frame(
           (-TICK_LABEL_GAP, 1.0)
         };
         // A stacked fraction label (see `tick_fraction_label`) likewise.
-        if let Some((_, h)) = tick_fraction_size(label, tick_font)
+        if let Some((_, h)) = stacked_fraction_label_size(label, tick_font)
           && let Some(frac) = tick_fraction_svg(
             x,
             picture_y + (0.5 - ay) * h,
@@ -17896,7 +17900,7 @@ fn render_frame(
         && ticks[i] == EdgeTicks::Labels
       {
         let ax = if i == 1 { 1.0 } else { 0.0 };
-        if let Some((w, _)) = tick_fraction_size(label, tick_font)
+        if let Some((w, _)) = stacked_fraction_label_size(label, tick_font)
           && let Some(frac) = tick_fraction_svg(
             anchor_x + (0.5 - ax) * w,
             y,
@@ -20375,7 +20379,12 @@ fn render_primitive_smoothing_as_given(
         .map(label_line_width_units)
         .fold(0.0, f64::max);
       let text_w = longest * fs * 0.6;
-      let text_h = text_block_height(text, styled_ranges, fs);
+      // A stacked fraction is set compactly (see
+      // `label_stacked_fraction_svg`), so its box is that of the stacked
+      // fraction rather than of the three text lines it is written as.
+      let fraction_size = stacked_fraction_label_size(text, fs);
+      let text_h = fraction_size
+        .map_or_else(|| text_block_height(text, styled_ranges, fs), |(_, h)| h);
       let (ax, ay) = resolve_anchor(*x, *y, *scaled, *shift, bb);
       let ax = ax + style.text_scaled_shift.0 * bb.width();
       let ay = ay + style.text_scaled_shift.1 * bb.height();
@@ -20416,6 +20425,8 @@ fn render_primitive_smoothing_as_given(
       let box_w = if frame.is_some() {
         text_w
       } else if let Some(w) = block_w {
+        w
+      } else if let Some((w, _)) = fraction_size {
         w
       } else {
         text
