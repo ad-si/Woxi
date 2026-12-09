@@ -1581,6 +1581,13 @@ pub(crate) struct ChartOptions {
   pub legend_layout: LegendLayout,
   pub plot_range_x: Option<(f64, f64)>,
   pub plot_range_y: Option<(f64, f64)>,
+  /// `GridLines -> {xs, ys}`: the explicit vertical (`xs`) lines, styled by
+  /// `GridLinesStyle`. On a horizontal bar chart (`BarOrigin -> Left`) the
+  /// horizontal axis is the value axis, so these mark values.
+  pub grid_x_lines: Vec<(f64, crate::functions::plot::SeriesStyle)>,
+  /// `Method -> {"GridLinesInFront" -> True}`: grid lines drawn over the
+  /// bars instead of under them.
+  pub grid_lines_in_front: bool,
   /// `PlotRange -> s` (a bare number), whose value range `{-s, s}` a bar
   /// chart of nonnegative values starts at its bar origin `0` instead.
   pub plot_range_scalar: bool,
@@ -3917,6 +3924,34 @@ pub(crate) fn chart_option_alias(name: &str) -> &str {
   }
 }
 
+/// Chart data with a `Quantity[{v1, v2, …}, unit]` (a quantity array)
+/// spelled out as `{Quantity[v1, unit], …}`, so the unit of its values can
+/// be read off the first one.
+fn quantity_list_items(data: &Expr) -> Expr {
+  match data {
+    Expr::FunctionCall { name, args }
+      if name == "Quantity"
+        && args.len() == 2
+        && matches!(&args[0], Expr::List(_)) =>
+    {
+      let Expr::List(items) = &args[0] else {
+        unreachable!()
+      };
+      Expr::List(
+        items
+          .iter()
+          .map(|v| Expr::FunctionCall {
+            name: "Quantity".to_string(),
+            args: vec![v.clone(), args[1].clone()].into(),
+          })
+          .collect::<Vec<_>>()
+          .into(),
+      )
+    }
+    other => other.clone(),
+  }
+}
+
 fn parse_chart_options(args: &[Expr]) -> ChartOptions {
   let mut opts = ChartOptions {
     svg_width: DEFAULT_WIDTH,
@@ -3936,6 +3971,8 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
     legend_layout: LegendLayout::Column,
     plot_range_x: None,
     plot_range_y: None,
+    grid_x_lines: Vec::new(),
+    grid_lines_in_front: false,
     plot_range_scalar: false,
     axes_origin: (None, None),
     bar_origin_left: false,
@@ -3966,6 +4003,8 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
   // All` keeps the explicit range).
   let mut seen: std::collections::HashSet<&str> =
     std::collections::HashSet::new();
+  let mut grid_x_explicit: Vec<crate::functions::plot::GridLine> = Vec::new();
+  let mut grid_x_style: Option<crate::functions::plot::SeriesStyle> = None;
   for opt in &args[1..] {
     if let Some((name, replacement)) =
       crate::functions::graphics::option_name_value(opt)
@@ -4100,6 +4139,9 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
             } else {
               opts.axes_label = Some((x, y));
             }
+          } else if matches!(&val, Expr::Identifier(n) if n == "Automatic") {
+            // `Automatic` on unitless data draws no label (quantity data
+            // has it replaced by its unit in `chart_data_args`).
           } else if !matches!(&val, Expr::Identifier(n) if n == "None")
             && let Some(y) = label_text(&val)
           {
@@ -4312,10 +4354,55 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
           };
           opts.log_y = matches!(y_spec, Expr::String(s) if s == "Log");
         }
+        "GridLines" => {
+          let val = evaluate_expr_to_expr(replacement)
+            .unwrap_or_else(|_| replacement.clone());
+          if let crate::functions::plot::GridSide::Explicit(lines) =
+            crate::functions::plot::parse_grid_lines_spec(&val).0
+          {
+            grid_x_explicit = lines;
+          }
+        }
+        "GridLinesStyle" => {
+          grid_x_style =
+            crate::functions::plot::parse_grid_lines_style(replacement).0;
+        }
+        "Method" => {
+          let val = evaluate_expr_to_expr(replacement)
+            .unwrap_or_else(|_| replacement.clone());
+          let entries = match &val {
+            Expr::List(items) => items.to_vec(),
+            other => vec![other.clone()],
+          };
+          for entry in &entries {
+            if let Expr::Rule {
+              pattern,
+              replacement: v,
+            }
+            | Expr::RuleDelayed {
+              pattern,
+              replacement: v,
+            } = entry
+              && matches!(pattern.as_ref(),
+                Expr::String(k) if k == "GridLinesInFront")
+            {
+              opts.grid_lines_in_front =
+                matches!(v.as_ref(), Expr::Identifier(b) if b == "True");
+            }
+          }
+        }
         _ => {}
       }
     }
   }
+  opts.grid_x_lines = crate::functions::plot::resolve_grid_lines(
+    &grid_x_explicit,
+    false,
+    0.0,
+    0.0,
+    0.0,
+    grid_x_style.as_ref(),
+  );
   opts
 }
 
@@ -4400,6 +4487,29 @@ pub(crate) fn chart_data_args(
     return rewritten;
   }
   let mut new_args = rewritten.unwrap_or_else(|| args.to_vec());
+  // `AxesLabel -> Automatic` / `FrameLabel -> Automatic` label the value
+  // axis with the data's unit (`nm` for `Quantity[…, "Nanometers"]`), which
+  // is lost once the magnitudes are taken.
+  if let Some((_, unit)) =
+    crate::functions::list_plot::automatic_unit_axes_label(
+      &quantity_list_items(&data),
+    )
+    .filter(|(_, y)| !y.is_empty())
+  {
+    for opt in new_args.iter_mut().skip(1) {
+      if let Expr::Rule {
+        pattern,
+        replacement,
+      } = opt
+        && matches!(pattern.as_ref(),
+          Expr::Identifier(n) if n == "AxesLabel" || n == "FrameLabel")
+        && matches!(replacement.as_ref(),
+          Expr::Identifier(a) if a == "Automatic")
+      {
+        **replacement = Expr::String(unit.clone());
+      }
+    }
+  }
   new_args[0] = strip_quantities(&data);
   Some(new_args)
 }
@@ -4692,10 +4802,16 @@ pub fn bar_chart_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         .map(|(x, y)| (x.as_str(), y.as_str())),
       &opts.chart_style,
       &opts.chart_legends,
-      opts.plot_range_x,
+      // The chart is turned on its side, so the value axis runs along the
+      // picture's horizontal axis: an explicit `{xrange, yrange}` gives it
+      // the `xrange`, and the bare `{min, max}` form — the value range of
+      // any bar chart — applies to it as well.
+      opts.plot_range_x.or(opts.plot_range_y),
       &bar_labels,
       opts.aspect_ratio.filter(|_| !opts.fixed_height),
       bar_chart_look(args).label_style,
+      &opts.grid_x_lines,
+      opts.grid_lines_in_front,
     );
     return Ok(crate::graphics_result(svg));
   }

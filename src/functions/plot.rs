@@ -5661,7 +5661,7 @@ const DEFAULT_GRID_THICKNESS: f64 = 0.2;
 /// precedence over the evenly spaced automatic lines that `GridLines ->
 /// Automatic` draws at `step` intervals. Lines that carry no style of their
 /// own inherit `default_style` (the plot's `GridLinesStyle`).
-fn resolve_grid_lines(
+pub(crate) fn resolve_grid_lines(
   explicit: &[GridLine],
   automatic: bool,
   min: f64,
@@ -13399,10 +13399,12 @@ pub(crate) fn generate_horizontal_bar_svg(
   axes_label: Option<(&str, &str)>,
   chart_style: &[WoxiColor],
   chart_legends: &[String],
-  plot_range_x: Option<(f64, f64)>,
+  value_range: Option<(f64, f64)>,
   bar_labels: &[String],
   aspect_ratio: Option<f64>,
   label_style: Option<LabelStyleSpec>,
+  value_grid: &[(f64, SeriesStyle)],
+  grid_in_front: bool,
 ) -> std::string::String {
   let sf = RESOLUTION_SCALE as f64;
   let render_width = svg_width * RESOLUTION_SCALE;
@@ -13422,7 +13424,7 @@ pub(crate) fn generate_horizontal_bar_svg(
   // Value axis (horizontal): anchored at 0 with 10% headroom past the
   // drawn bars (a stack's total, a percentile stack's 100) unless an
   // explicit PlotRange overrides it.
-  let (x_min, x_max) = if let Some((a, b)) = plot_range_x {
+  let (x_min, x_max) = if let Some((a, b)) = value_range {
     (a, b)
   } else {
     let m = rects
@@ -13569,6 +13571,41 @@ pub(crate) fn generate_horizontal_bar_svg(
     "<rect width=\"{render_width}\" height=\"{render_height}\" fill=\"{bg_fill}\"/>\n"
   ));
 
+  // `GridLines -> {xs, …}`: vertical lines at the values `xs`, across the
+  // whole plotting area, under the bars unless `"GridLinesInFront"` asks
+  // for them on top.
+  let grid_svg = {
+    let mut out = String::new();
+    let tol = (x_max - x_min).abs() * 1e-9;
+    for (gx, style) in value_grid {
+      if !gx.is_finite() || *gx < x_min - tol || *gx > x_max + tol {
+        continue;
+      }
+      let (rgb, stroke_w, dash) = grid_line_props(style);
+      // WL 15: `GridLinesStyle -> Directive[GrayLevel[0.5, 0.4]]`; a color
+      // of its own keeps that opacity.
+      let (r, g, b) = rgb.unwrap_or((128, 128, 128));
+      let alpha = style.opacity.unwrap_or(0.4);
+      let dash_attr = dash.map_or_default(|d| {
+        let parts: Vec<String> = d
+          .iter()
+          .map(|f| format!("{:.2}", f * plot_w.max(1.0)))
+          .collect();
+        format!(" stroke-dasharray=\"{}\"", parts.join(","))
+      });
+      let gxp = plot_x0 + (gx - x_min) / (x_max - x_min) * plot_w;
+      out.push_str(&format!(
+        "<line x1=\"{gxp:.2}\" y1=\"{plot_y0:.2}\" x2=\"{gxp:.2}\" \
+         y2=\"{axis_bottom:.2}\" stroke=\"rgb({r},{g},{b})\" \
+         stroke-opacity=\"{alpha}\" stroke-width=\"{stroke_w}\"{dash_attr}/>\n"
+      ));
+    }
+    out
+  };
+  if !grid_in_front {
+    svg.push_str(&grid_svg);
+  }
+
   // Bars. Category index 0 sits at the bottom band. They are edged like a
   // vertical chart's (see `add_bar_borders`).
   let edge = if crate::is_dark_mode() {
@@ -13630,6 +13667,10 @@ pub(crate) fn generate_horizontal_bar_svg(
          stroke-width=\"{:.2}\"><title>{tooltip}</title></rect>\n",
         0.75 * sf
       ));
+  }
+
+  if grid_in_front {
+    svg.push_str(&grid_svg);
   }
 
   // Axis lines: left (categories) and bottom (values), hairlines like a

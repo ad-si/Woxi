@@ -32487,6 +32487,91 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert!(svg.contains(">100</text>"), "{svg}");
     }
 
+    /// `PlotRange -> {min, max}` on a horizontal bar chart is the range of
+    /// its (horizontal) value axis. Regression: only the `{xrange, yrange}`
+    /// form reached the horizontal chart, so `{0, 5.3}` was ignored and the
+    /// axis stopped at the bars' own extent.
+    #[test]
+    fn horizontal_bar_chart_plot_range_sets_value_axis() {
+      let svg = export_svg(
+        "BarChart[{1, 2, 3}, BarOrigin -> Left, PlotRange -> {0, 5.3}]",
+      );
+      assert!(svg.contains(">5</text>"), "{svg}");
+      let b = horizontal_bars(&svg);
+      // The longest bar (3) spans well under the full value range.
+      let longest = b.iter().map(|r| r.2).fold(0.0, f64::max);
+      let without =
+        horizontal_bars(&export_svg("BarChart[{1, 2, 3}, BarOrigin -> Left]"));
+      let longest_without = without.iter().map(|r| r.2).fold(0.0, f64::max);
+      assert!(
+        longest < 0.7 * longest_without,
+        "{longest} vs {longest_without}"
+      );
+    }
+
+    /// `GridLines -> {{x}, None}` on a horizontal bar chart draws a vertical
+    /// line at the value `x`, styled by `GridLinesStyle`, under the bars, or
+    /// over them with `Method -> {"GridLinesInFront" -> True}`.
+    #[test]
+    fn horizontal_bar_chart_explicit_value_grid_lines() {
+      let svg = export_svg(
+        "BarChart[{1, 2, 3}, BarOrigin -> Left, PlotRange -> {0, 4}, \
+         GridLines -> {{2}, None}, GridLinesStyle -> Thick]",
+      );
+      let grid: Vec<&str> = svg
+        .split("<line ")
+        .skip(1)
+        .filter(|l| l.contains("stroke-opacity=\"0.4\""))
+        .collect();
+      assert_eq!(grid.len(), 1, "{svg}");
+      // Halfway along the value axis: between the 0 and 4 tick marks.
+      let x = |s: &str| -> f64 {
+        let i = s.find("x1=\"").unwrap() + 4;
+        s[i..i + s[i..].find('"').unwrap()].parse().unwrap()
+      };
+      let tick = |label: &str| -> f64 {
+        let end = svg.find(&format!(">{label}</text>")).unwrap();
+        let start = svg[..end].rfind("<text x=\"").unwrap() + 9;
+        svg[start..start + svg[start..].find('"').unwrap()]
+          .parse()
+          .unwrap()
+      };
+      assert!((x(grid[0]) - f64::midpoint(tick("0"), tick("4"))).abs() < 1.0);
+      // Thick: wider than the default hairline grid line.
+      assert!(!grid[0].contains("stroke-width=\"2\""), "{svg}");
+      // Under the bars by default…
+      assert!(
+        svg.find("stroke-opacity=\"0.4\"").unwrap()
+          < svg.find("<title>").unwrap()
+      );
+      // …and over them in front.
+      let front = export_svg(
+        "BarChart[{1, 2, 3}, BarOrigin -> Left, GridLines -> {{2}, None}, \
+         Method -> {\"GridLinesInFront\" -> True}]",
+      );
+      assert!(
+        front.rfind("stroke-opacity=\"0.4\"").unwrap()
+          > front.rfind("<title>").unwrap()
+      );
+    }
+
+    /// `AxesLabel -> Automatic` labels a chart's value axis with the unit
+    /// of its quantity data, and draws nothing for unitless data.
+    /// Regression: the word "Automatic" was drawn as the label.
+    #[test]
+    fn bar_chart_automatic_axes_label_shows_unit() {
+      let svg = export_svg(
+        r#"BarChart[Quantity[{1, 2, 3}, "Meters"], AxesLabel -> Automatic]"#,
+      );
+      assert!(svg.contains(">m</text>"), "{svg}");
+      let svg = export_svg(
+        r#"BarChart[{Quantity[1.2, "Nanometers"], Quantity[2, "Nanometers"]}, AxesLabel -> Automatic, BarOrigin -> Left]"#,
+      );
+      assert!(svg.contains(">nm</text>"), "{svg}");
+      let svg = export_svg("BarChart[{1, 2, 3}, AxesLabel -> Automatic]");
+      assert!(!svg.contains("Automatic"), "{svg}");
+    }
+
     /// A horizontal `"Stacked"` chart of groups piles each group's values
     /// in its own band, the band growing to the group's total.
     #[test]

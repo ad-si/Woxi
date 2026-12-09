@@ -22027,6 +22027,9 @@ fn with_prolog_epilog(
       content,
       rule("PlotRange", Expr::List(vec![unit.clone(), unit].into())),
       rule("PlotRangePadding", Expr::Identifier("None".to_string())),
+      // The unit square is stretched over the whole picture, however wide:
+      // `{1, 1}` is its upper-right corner, not that of a centered square.
+      rule("AspectRatio", Expr::Identifier("Full".to_string())),
       rule(
         "ImageSize",
         Expr::List(
