@@ -15147,6 +15147,40 @@ mod repeated_option_tests {
     assert!(flow_to_content_width(&body, 350.0).is_none());
   }
 
+  /// As part of a scheduled QA routine, Woxi Studio was tested against a
+  /// randomly sampled Wolfram Demonstration notebook (a line plot of
+  /// tabulated values whose datasets are picked by `If`s without an else
+  /// branch). With one dataset switched off the data holds a `Null`, so
+  /// the plot stays unevaluated and the FrontEnd shows the call's typeset
+  /// text — fractions, color swatches and all — broken into lines at the
+  /// `ContentSize` width. It used to run off in one line several thousand
+  /// points wide, because an unevaluated plot call counted as a picture
+  /// and only a bare list was ever broken.
+  #[test]
+  fn content_size_width_breaks_an_unevaluated_plot_call() {
+    let (svg, _) = flowed_content_svg(
+      "Manipulate[Quiet[Column[{\"data\", Row[{\
+         ListLinePlot[{Table[{k, k/7}, {k, n}], If[False, {{0, 0}}]}, \
+           PlotStyle -> {Red, Black}, \
+           PlotLegends -> LineLegend[{Row[{\"a \", \"b\"}]}]], \
+         If[False, 1]}]}]], \
+         {{n, 30}, 1, 40, 1}, ContentSize -> {300, 200}]",
+    );
+    assert!(svg.contains(">data<"), "{svg}");
+    assert!(svg.contains(">ListLinePlot<"), "{svg}");
+    // Several lines, the fractions still stacked.
+    assert!(svg.matches("<svg").count() > 4, "too few lines: {svg}");
+    assert!(svg.contains(">7<"), "{svg}");
+    // The colors are swatches and the legend's `Row` is its text, not the
+    // source of their boxes.
+    assert!(svg.contains("<rect") && svg.contains("rgb(255,0,0)"), "{svg}");
+    assert!(!svg.contains("TemplateBox"), "{svg}");
+    assert!(svg.contains("{a b}"), "{svg}");
+    // The `Null` left by the `If` around the row's second piece is not
+    // drawn; the one among the datasets is part of the call.
+    assert_eq!(svg.matches(">Null<").count(), 1, "{svg}");
+  }
+
   /// A single polynomial too long for the content area breaks between its
   /// terms (after a `+` or `-`), as the FrontEnd breaks a long sum,
   /// rather than overflowing the area when there is no comma to break at.

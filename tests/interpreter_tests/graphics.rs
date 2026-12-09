@@ -80494,6 +80494,95 @@ mod highlighted_list_plot {
       r.warnings
     );
   }
+
+  // A list of datasets that also holds a bare atom (here the Null of an
+  // If without an else branch) is no valid data: lpn and unevaluated.
+  #[test]
+  fn datasets_mixed_with_null_are_lpn() {
+    for head in [
+      "ListPlot",
+      "ListLinePlot",
+      "ListLogPlot",
+      "ListLogLogPlot",
+      "ListLogLinearPlot",
+    ] {
+      clear_state();
+      let r = woxi::interpret_with_stdout(&format!(
+        "{head}[{{{{{{1, 2}}, {{3, 4}}}}, If[False, {{{{0, 0}}}}], \
+         {{{{0, 1}}, {{2, 3}}}}}}] // Head"
+      ))
+      .unwrap();
+      assert_eq!(r.result, head);
+      assert!(
+        r.warnings.iter().any(|w| w.starts_with(&format!("{head}::lpn: "))
+          && w.ends_with(" is not a list of numbers or pairs of numbers.")),
+        "{head}: {:?}",
+        r.warnings
+      );
+    }
+    // A symbol or number in place of a dataset counts the same.
+    for data in ["{{{1, 2}, {3, 4}}, x}", "{{{1, 2}, {3, 4}}, 5}"] {
+      clear_state();
+      let r = woxi::interpret_with_stdout(&format!(
+        "Quiet[ListLinePlot[{data}]] // Head"
+      ))
+      .unwrap();
+      assert_eq!(r.result, "ListLinePlot", "{data}");
+    }
+    // A list of points with a missing point, or one dataset with a gap,
+    // still plots.
+    for data in ["{{1, 2}, Null, {3, 4}}", "{1, Null, 3}"] {
+      clear_state();
+      assert_eq!(
+        interpret(&format!("Head[ListLinePlot[{data}]]")).unwrap(),
+        "Graphics",
+        "{data}"
+      );
+    }
+  }
+}
+
+mod displayed_color_swatch_boxes {
+  use super::*;
+
+  // The box form of a color directive draws as a swatch of the color when
+  // shown through DisplayForm, in a Column item as on its own, and the
+  // association of the TemplateBox is not boxed a second time.
+  #[test]
+  fn color_swatch_box_draws_a_square_of_its_color() {
+    for color in ["Red", "RGBColor[1, 0, 0]"] {
+      clear_state();
+      let svg = interpret(&format!(
+        "ExportString[Column[{{DisplayForm[RowBox[{{\"a\", \",\", \
+         ToBoxes[{color}], \",\", ToBoxes[GrayLevel[0.5]]}}]]}}, Left], \"SVG\"]"
+      ))
+      .unwrap();
+      assert!(svg.contains("<rect") && svg.contains("rgb(255,0,0)"), "{svg}");
+      assert!(svg.contains("rgb(128,128,128)"), "{svg}");
+      assert!(!svg.contains("TemplateBox"), "{svg}");
+      assert!(!svg.contains("SwatchTemplate"), "{svg}");
+    }
+  }
+
+  // The box text of a Row (`TemplateBox[{…}, "RowDefault"]`) shows its
+  // parts on the plain-text route too, and is measured as their text.
+  #[test]
+  fn row_template_box_draws_its_parts_as_text() {
+    clear_state();
+    let svg = interpret(
+      "ExportString[Column[{DisplayForm[RowBox[{\"b\", \",\", \
+       ToBoxes[Row[{\"x\", \" y\"}]]}]]}, Left], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(svg.contains(">b, x y<"), "{svg}");
+    assert!(!svg.contains("TemplateBox"), "{svg}");
+    let width = woxi::functions::graphics::estimate_box_display_width(
+      &woxi::interpret_to_expr("RowBox[{\"\\\"b\\\"\", \"\u{2192}\", \
+        TemplateBox[{\"\\\"x\\\"\", \"\\\" y\\\"\"}, \"RowDefault\"]}]")
+        .unwrap(),
+    );
+    assert_eq!(width, 5.0);
+  }
 }
 
 mod list_plot_far_points {
