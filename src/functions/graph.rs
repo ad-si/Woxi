@@ -798,6 +798,9 @@ fn graph_render(
   // apart by `d` times their length (`None` draws them on top of each
   // other); `Automatic` keeps a small default spread.
   let mut multiedge_spread: Option<f64> = None;
+  // `SelfLoopStyle -> None` (`GraphPlot`'s legacy option) leaves every
+  // self-loop out of the drawing.
+  let mut draw_self_loops = true;
 
   for opt in options {
     // A rule restored via `Uncompress` reconstructs as a plain
@@ -1018,6 +1021,10 @@ fn graph_render(
         }
         "Prolog" => prolog = Some(replacement.clone()),
         "Epilog" => epilog = Some(replacement.clone()),
+        "SelfLoopStyle" => {
+          draw_self_loops =
+            !matches!(replacement, Expr::Identifier(s) if s == "None");
+        }
         "MultiedgeStyle" => {
           multiedge_spread = match replacement {
             Expr::Identifier(s) if s == "None" => Some(0.0),
@@ -1354,6 +1361,9 @@ fn graph_render(
   for edge_ref in graph.edge_references() {
     let si = edge_ref.source().index();
     let di = edge_ref.target().index();
+    if si == di && !draw_self_loops {
+      continue;
+    }
     let edge_data = edge_ref.weight();
     let (x1, y1) = positions[si];
     let (x2, y2) = positions[di];
