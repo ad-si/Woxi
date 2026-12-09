@@ -10858,6 +10858,25 @@ fn is_bare_pattern(e: &Expr) -> bool {
 /// flat `Plus[a, b, c]`, so wolframscript prints `Hold[Plus[Plus[a, b], c]]`
 /// as `(a + b) + c`. After a `-` it is a value change, not just a shape one:
 /// printing `Plus[a, -(b + c)]` as `a - b + c` drops the sign of `c`.
+/// The left operand of an unevaluated `a + (-b)` printed as `a - b`:
+/// a looser operator is bracketed (`(a /. b) - c`), while the sum the chain
+/// continues (`a + b - c`) prints bare.
+fn subtraction_minuend(left: &Expr) -> String {
+  let text = expr_to_string(left);
+  let continues_chain = matches!(
+    left,
+    Expr::BinaryOp {
+      op: BinaryOperator::Plus | BinaryOperator::Minus,
+      ..
+    }
+  );
+  if plus_term_needs_parens(left) && !continues_chain {
+    format!("({text})")
+  } else {
+    text
+  }
+}
+
 fn plus_term_needs_parens(e: &Expr) -> bool {
   is_bare_pattern(e)
     || is_prefix_plus_minus(e)
@@ -14083,21 +14102,11 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
           _ => None,
         }
       {
-        let left_text = expr_to_string(left);
-        // The sum the chain continues (`a + b + -3`) prints bare.
-        let continues_chain = matches!(
-          left.as_ref(),
-          Expr::BinaryOp {
-            op: BinaryOperator::Plus | BinaryOperator::Minus,
-            ..
-          }
+        return format!(
+          "{} - {}",
+          subtraction_minuend(left),
+          expr_to_string(&magnitude)
         );
-        let left_text = if plus_term_needs_parens(left) && !continues_chain {
-          format!("({left_text})")
-        } else {
-          left_text
-        };
-        return format!("{left_text} - {}", expr_to_string(&magnitude));
       }
       // Special case: a + (-b) should display as a - b
       if matches!(op, BinaryOperator::Plus)
@@ -14106,18 +14115,30 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
           operand,
         } = right.as_ref()
       {
-        let left_str = expr_to_string(left);
         let operand_str = expr_to_string(operand);
-        return format!("{left_str} - {operand_str}");
+        let operand_str = if plus_term_needs_parens(operand)
+          || matches!(
+            operand.as_ref(),
+            Expr::BinaryOp {
+              op: BinaryOperator::Plus | BinaryOperator::Minus,
+              ..
+            }
+          )
+          || matches!(operand.as_ref(), Expr::FunctionCall { name, .. } if name == "Plus")
+        {
+          format!("({operand_str})")
+        } else {
+          operand_str
+        };
+        return format!("{} - {operand_str}", subtraction_minuend(left));
       }
       // Special case: a + Times[neg, ...] should display as a - abs(neg)*...
       // Handles both BinaryOp{Times} and FunctionCall{Times} forms
       if matches!(op, BinaryOperator::Plus) {
         let negated_term = negate_leading_negative_in_times(right);
         if let Some(abs_term) = negated_term {
-          let left_str = expr_to_string(left);
           let right_str = expr_to_string(&abs_term);
-          return format!("{left_str} - {right_str}");
+          return format!("{} - {right_str}", subtraction_minuend(left));
         }
         // a + Divide[-n, d] displays as a - n/d (Wolfram never shows "+ -").
         if let Expr::BinaryOp {
@@ -14135,7 +14156,7 @@ fn format_expr_impl(expr: &Expr, form: ExprForm) -> String {
             let abs_term = div2(abs_num, *dden.clone());
             return format!(
               "{} - {}",
-              expr_to_string(left),
+              subtraction_minuend(left),
               expr_to_string(&abs_term)
             );
           }

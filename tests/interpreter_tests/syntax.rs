@@ -15878,6 +15878,28 @@ fn held_negation_and_sum_chain_forms() {
   }
 }
 
+// A looser operator on either side of a held `a + (-b)` keeps its
+// brackets when the sum prints as a subtraction (found by the differential
+// fuzzer: `(5 /. _Integer) + (-Divide[-1, 4])` lost them).
+#[test]
+fn held_subtraction_brackets_looser_operands() {
+  for (input, expected) in [
+    ("Hold[(a /. b) + (-c)]", "Hold[(a /. b) - c]"),
+    ("Hold[(a /. b) + (-2 c)]", "Hold[(a /. b) - 2*c]"),
+    ("Hold[(a /. b) + (-1/4)]", "Hold[(a /. b) - 4^(-1)]"),
+    ("Hold[(a -> b) + -3]", "Hold[(a -> b) - 3]"),
+    ("Hold[(a = b) + (-(c /. d))]", "Hold[(a = b) - (c /. d)]"),
+    ("Hold[a + (-(b + c))]", "Hold[a - (b + c)]"),
+    ("Hold[a + b + (-c)]", "Hold[a + b - c]"),
+    (
+      "HoldForm[((5 /. _Integer) + (-Divide[-1, 4])) ;; 2]",
+      "HoldForm[Span[(5 /. _Integer) - -1/4, 2]]",
+    ),
+  ] {
+    assert_eq!(interpret(input).unwrap(), expected, "{input}");
+  }
+}
+
 // A held `a - 0` is `Plus[a, 0]` and `-(0)` is `0`: zero has no sign.
 #[test]
 fn held_subtracted_and_negated_zero() {
