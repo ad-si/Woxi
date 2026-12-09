@@ -8052,10 +8052,18 @@ fn wrap_pane_text_at(
         }
         // An item that is no plain text is as wide as it is drawn: a
         // typeset grid, fraction or column is much narrower than the
-        // characters of its expression.
-        if let Some(px) =
-          atom_px[u.idx].or_else(|| atoms[u.idx].as_ref().and_then(drawn_width))
-        {
+        // characters of its expression. Under `Text[…]` it is drawn in the
+        // proportional text face (`{-1/2, 3/2}` with its fractions set
+        // there), so it is measured that way too.
+        if let Some(px) = atom_px[u.idx].or_else(|| {
+          let atom = atoms[u.idx].as_ref()?;
+          if proportional {
+            drawn_width(&call1("Text", atom.clone()))
+              .or_else(|| drawn_width(atom))
+          } else {
+            drawn_width(atom)
+          }
+        }) {
           u.width = px;
           continue;
         }

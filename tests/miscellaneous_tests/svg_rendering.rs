@@ -6255,6 +6255,30 @@ mod tests {
       assert!(line_y > six_y + 30.0, "{svg}");
     }
 
+    /// Under `Text[…]` a list of fractions in a re-flowed `Pane` row is
+    /// measured as it is drawn there (in the proportional text face, its
+    /// fractions typeset) rather than at its wider standalone picture, so
+    /// a row that fits the width is not broken onto a second line that the
+    /// fixed box then cuts off.
+    #[test]
+    fn pane_text_measures_lists_in_the_text_face() {
+      let svg = woxi::interpret(
+        r#"ExportString[Pane[Text@Row[{"center = ", {-1/2, 3/2, -3/2}, Spacer[25], "radius = ", Sqrt[59]/2}], ImageSize -> {250, 40}, Alignment -> Center], "SVG"]"#,
+      )
+      .unwrap();
+      assert!(svg.contains(">radius = </text>"), "{svg}");
+      // Every piece sits on the first line, none below it.
+      for piece in svg.split("<svg x=\"").skip(1) {
+        let y: f64 = piece
+          .split("y=\"")
+          .nth(1)
+          .and_then(|v| v.split('"').next())
+          .and_then(|v| v.parse().ok())
+          .unwrap();
+        assert!(y < 10.0, "a piece moved to a second line: {svg}");
+      }
+    }
+
     /// Re-flowed `Pane` text breaks between the items of a `Row` before it
     /// breaks inside one: the text item the line runs out in moves to the
     /// next line whole when it fits there, keeping its leading space,
