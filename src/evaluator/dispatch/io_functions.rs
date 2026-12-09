@@ -1873,6 +1873,10 @@ pub fn dispatch_io_functions(
           return Some(Ok(unevaluated("Get", args)));
         }
       };
+      // A shipped package named in another letter case is still found,
+      // as on the case-insensitive file systems of macOS and Windows.
+      let filename = crate::utils::standard_context_ignoring_case(&filename)
+        .unwrap_or(filename);
       // A package that ships with the Wolfram Language loads as a no-op:
       // Woxi keeps every built-in in one namespace, so there is nothing to
       // read. There may be something to put on `$ContextPath` though (see
@@ -3646,14 +3650,14 @@ pub fn dispatch_io_functions(
     }
     // StringToStream["text"] — create an input stream from a string
     "StringToStream" if args.len() == 1 => {
-      let text = match &args[0] {
-        Expr::String(s) => s.clone(),
-        other => {
-          return Some(Err(InterpreterError::EvaluationError(format!(
-            "StringToStream: argument must be a string, got {}",
-            expr_to_string(other)
-          ))));
-        }
+      let text = if let Expr::String(s) = &args[0] {
+        s.clone()
+      } else {
+        crate::emit_message(&format!(
+          "StringToStream::string: String expected at position 1 in {}.",
+          expr_to_string(&unevaluated(name, args))
+        ));
+        return Some(Ok(fail_expr()));
       };
       let id = register_stream("String".to_string(), StreamKind::Text(text));
       // Use Symbol `String` (not the string literal "String") so the
@@ -6491,6 +6495,11 @@ fn locator_marker(
   let marker = |g: &Expr| {
     if is_textual_appearance(g) {
       call("Text", vec![g.clone(), point.clone()])
+    } else if let Some(image) = image_appearance(g) {
+      // A raster `Appearance` is not a graphics primitive either; Wolfram
+      // shows the picture at its own pixel size centered on the locator,
+      // the same as `Inset[image, point]` does.
+      call("Inset", vec![image.clone(), point.clone()])
     } else {
       sized(g, primitives(g))
     }
@@ -6554,6 +6563,28 @@ fn is_textual_appearance(g: &Expr) -> bool {
       }
     }
     _ => false,
+  }
+}
+
+/// The raster image a locator `Appearance` shows: an `Image` given as is,
+/// or one wrapped as the sole content of a `Graphics[…]` (optionally in a
+/// one-element list).
+fn image_appearance(g: &Expr) -> Option<&Expr> {
+  match g {
+    Expr::Image { .. } => Some(g),
+    Expr::FunctionCall { name, args }
+      if name == "Graphics" && !args.is_empty() =>
+    {
+      match &args[0] {
+        image @ Expr::Image { .. } => Some(image),
+        Expr::List(items) if items.len() == 1 => match &items[0] {
+          image @ Expr::Image { .. } => Some(image),
+          _ => None,
+        },
+        _ => None,
+      }
+    }
+    _ => None,
   }
 }
 
@@ -7222,6 +7253,19 @@ pub(crate) fn labeled_display_svg(expr: &Expr) -> Option<String> {
   is_labeled.then(|| expr_to_svg(expr))
 }
 
+/// Whether `name[args…]` is a `Rotate[expr, θ, …]` that displays as its
+/// content turned on the page: a picture rotated by any angle spec
+/// `rotate_graphic_svg` understands, or any other displayed expression
+/// (text, `Style[…]`, a `Row`/`Column` layout, …) rotated by a numeric
+/// angle — a front end shows `Rotate["text", Pi/4]` as the typeset text
+/// turned by 45°, not as the source of the call.
+pub(crate) fn is_display_rotate(name: &str, args: &[Expr]) -> bool {
+  name == "Rotate"
+    && args.len() >= 2
+    && (lays_out_a_graphic(&args[0])
+      || crate::functions::math_ast::try_eval_to_f64(&args[1]).is_some())
+}
+
 /// Render `Rotate[g, θ]` / `Rotate[g, θ, {x, y}]` used as a *display*
 /// wrapper: the whole picture `g`, rotated by `θ` radians counterclockwise
 /// about the center of its own bounding box, or about `{x, y}` (in `g`'s
@@ -7385,6 +7429,89 @@ fn pane_row_piece(item: &Expr) -> Option<(String, Option<Vec<Expr>>)> {
       Some((text, Some(args[1..].to_vec())))
     }
     _ => None,
+  }
+}
+
+/// The contents of a `Row`'s items when at least one is a `Text[piece]` of
+/// text and every other is plain text (a string, possibly under `Style`):
+/// the `Text` wrappers dropped, so the row re-flows as one `Text`. `None`
+/// for any other list.
+fn text_row_pieces(items: &Expr) -> Option<Vec<Expr>> {
+  let Expr::List(items) = items else {
+    return None;
+  };
+  let mut any_text = false;
+  let pieces = items
+    .iter()
+    .map(|item| match item {
+      Expr::FunctionCall { name, args }
+        if name == "Text" && args.len() == 1 =>
+      {
+        any_text = true;
+        text_flow_piece(&args[0])
+      }
+      piece if pane_row_piece(piece).is_some() => Some(piece.clone()),
+      _ => None,
+    })
+    .collect::<Option<Vec<Expr>>>()?;
+  any_text.then_some(pieces)
+}
+
+/// The content of a `Text[…]` as a piece of plain text (a string, possibly
+/// under `Style`) that re-flows like one: a list, a rule, a number or a
+/// symbol (`Text[Style[{"a" -> "b", …}, Bold]]`) is the text it is shown
+/// as, its strings unquoted and its rules drawn with an arrow.
+fn text_flow_piece(content: &Expr) -> Option<Expr> {
+  match content {
+    Expr::FunctionCall { name, args }
+      if name == "Style" && !args.is_empty() =>
+    {
+      let mut new_args = vec![text_flow_piece(&args[0])?];
+      new_args.extend(args[1..].iter().cloned());
+      Some(call("Style", new_args))
+    }
+    other => shown_plain_text(other).map(Expr::String),
+  }
+}
+
+/// How a list of strings, rules, numbers and symbols reads as text: strings
+/// unquoted, `a -> b` as `a → b` (the arrow held to its sides by no-break
+/// spaces, so a line never breaks inside a rule), list items between braces. `None` for
+/// anything else.
+fn shown_plain_text(expr: &Expr) -> Option<String> {
+  match expr {
+    Expr::String(s) => Some(s.clone()),
+    Expr::Integer(_) | Expr::BigInteger(_) | Expr::Identifier(_) => {
+      Some(crate::syntax::expr_to_output(expr))
+    }
+    Expr::List(items) => Some(format!(
+      "{{{}}}",
+      items
+        .iter()
+        .map(shown_plain_text)
+        .collect::<Option<Vec<_>>>()?
+        .join(", ")
+    )),
+    Expr::Rule {
+      pattern,
+      replacement,
+    } => Some(format!(
+      "{}\u{00A0}\u{2192}\u{00A0}{}",
+      shown_plain_text(pattern)?,
+      shown_plain_text(replacement)?
+    )),
+    _ => None,
+  }
+}
+
+/// Whether `item` is text a sized `Row` can re-flow: plain text (a string,
+/// possibly under `Style`) or a `Text` of text (see [`text_flow_piece`]).
+pub(crate) fn is_flowable_row_text(item: &Expr) -> bool {
+  match item {
+    Expr::FunctionCall { name, args } if name == "Text" && args.len() == 1 => {
+      text_flow_piece(&args[0]).is_some()
+    }
+    other => pane_row_piece(other).is_some(),
   }
 }
 
@@ -7796,6 +7923,22 @@ fn wrap_pane_text_at(
         )],
       ))
     }
+    // A `Row` of `Text[…]` pieces (and bare strings between them, such as
+    // a trailing `"\n"`) is set in the text face as a whole: it re-flows
+    // as the `Text` of the `Row` of the pieces' contents.
+    "Row"
+      if args.len() == 1
+        && let Some(pieces) = text_row_pieces(&args[0]) =>
+    {
+      wrap_pane_text_at(
+        &call1("Text", call1("Row", Expr::List(pieces.into()))),
+        width,
+        font_size,
+        family,
+        whole_words,
+        proportional,
+      )
+    }
     "Row" if args.len() == 1 => {
       let Expr::List(items) = &args[0] else {
         return None;
@@ -7861,10 +8004,18 @@ fn wrap_pane_text_at(
         return None;
       }
       // The line holds as many glyphs as fit at its largest font size
-      // (a piece's own `Style` size, else the surrounding one).
+      // (a piece's own `Style` size, else the surrounding one). A piece of
+      // white space alone (a trailing `"\n"`) draws no glyph to size.
       let line_size = styles
         .iter()
-        .map(|d| d.as_deref().and_then(style_font_size).unwrap_or(font_size))
+        .zip(&items)
+        .filter(|(_, item)| {
+          pane_row_piece(item)
+            .is_none_or(|(text, _)| !text.trim().is_empty() || text.is_empty())
+        })
+        .map(|(d, _)| {
+          d.as_deref().and_then(style_font_size).unwrap_or(font_size)
+        })
         .fold(0.0_f64, f64::max);
       let line_size = if line_size > 0.0 {
         line_size
@@ -7901,10 +8052,18 @@ fn wrap_pane_text_at(
         }
         // An item that is no plain text is as wide as it is drawn: a
         // typeset grid, fraction or column is much narrower than the
-        // characters of its expression.
-        if let Some(px) =
-          atom_px[u.idx].or_else(|| atoms[u.idx].as_ref().and_then(drawn_width))
-        {
+        // characters of its expression. Under `Text[…]` it is drawn in the
+        // proportional text face (`{-1/2, 3/2}` with its fractions set
+        // there), so it is measured that way too.
+        if let Some(px) = atom_px[u.idx].or_else(|| {
+          let atom = atoms[u.idx].as_ref()?;
+          if proportional {
+            drawn_width(&call1("Text", atom.clone()))
+              .or_else(|| drawn_width(atom))
+          } else {
+            drawn_width(atom)
+          }
+        }) {
           u.width = px;
           continue;
         }
@@ -8651,7 +8810,14 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
     && let Some(image) =
       crate::functions::image_ast::image3d_projection_image(expr)
   {
-    return expr_to_svg(&image);
+    let svg = expr_to_svg(&image);
+    return match (
+      crate::functions::image_ast::image3d_axes_svg(expr),
+      svg.rfind("</svg>"),
+    ) {
+      (Some(axes), Some(end)) => format!("{}{axes}</svg>", &svg[..end]),
+      _ => svg,
+    };
   }
   // A color directive is typeset as its swatch, on its own and as an
   // item of a layout alike.
@@ -9045,11 +9211,7 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
     // the whole picture `g` — the shape an animated Demonstration's
     // `Manipulate` body evaluates to for a spinning picture, e.g.
     // `Rotate[Graphics[…], 2 Pi t]`.
-    Expr::FunctionCall { name, args }
-      if name == "Rotate"
-        && args.len() >= 2
-        && lays_out_a_graphic(&args[0]) =>
-    {
+    Expr::FunctionCall { name, args } if is_display_rotate(name, args) => {
       rotate_graphic_svg(&args[0], &args[1..])
     }
     // A `Frameless` `Button[picture, …]` is just its picture; the action is

@@ -320,7 +320,14 @@ mod divisible {
 
   #[test]
   fn divisible_division_by_zero() {
-    assert!(interpret("Divisible[5, 0]").is_err());
+    let r = woxi::interpret_with_stdout("Divisible[5, 0]").unwrap();
+    assert_eq!(r.result, "Divisible[5, 0]");
+    assert_eq!(
+      r.warnings,
+      vec![
+        "Divisible::divz: The argument 0 in Divisible[5, 0] should be nonzero."
+      ]
+    );
   }
 
   // Divisible is Listable: it threads over list arguments (and nested lists),

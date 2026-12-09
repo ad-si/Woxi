@@ -1084,6 +1084,14 @@ pub(crate) fn column_line_alignment(expr: &Expr) -> ColumnAlignment {
 /// is typeset at the title size, as `Graphics` sets it, rather than at the
 /// larger legend size; any other title as `parse_styled_label` reads it.
 pub(crate) fn parse_plot_title_label(expr: &Expr) -> Option<StyledLabel> {
+  // A picture (`Graphics[…]`, possibly styled) titles the plot as itself at
+  // its own size. Its primitives are not read as text, which would size the
+  // title by the picture's InputForm.
+  if let Some((svg, w, h)) =
+    crate::functions::graphics::plot_label_graphic_svg(expr)
+  {
+    return Some(picture_label(svg, w, h, ""));
+  }
   if let Some((svg, w, h)) =
     crate::functions::graphics::plot_label_grid_svg(expr)
       .or_else(|| crate::functions::graphics::plot_label_legend_svg(expr))
@@ -1595,6 +1603,11 @@ pub(crate) struct ChartOptions {
   /// `FrameTicks -> None | False`: a framed chart keeps its border but
   /// loses the tick marks and labels on it.
   pub frame_ticks: bool,
+  /// `FrameTicks -> spec`: what each frame edge (bottom, left, top, right)
+  /// carries, `None` when the option is not given. Currently consumed by
+  /// `Histogram`, whose explicit or `None` edges replace its automatic
+  /// frame ticks.
+  pub frame_edges: Option<[crate::functions::plot::FrameEdgeTicks; 4]>,
   /// `Frame -> True`: the plotting area is closed by a frame whose bottom
   /// and left edges carry the labeled ticks. Currently consumed by
   /// `Histogram` (`BarChart` reads its own frame sides).
@@ -1635,6 +1648,9 @@ pub(crate) struct ChartOptions {
   /// `ImageSize -> {w, h}` with an explicit height fixes the image's box;
   /// the plotting area then keeps its aspect ratio and is centered in it.
   pub fixed_height: bool,
+  /// Any `ImageSize` but `Automatic`: without one a picture taller than
+  /// 1.2 times its width is narrowed to that height.
+  pub image_size_given: bool,
 }
 
 /// A chart label with optional rotation angle (in radians).
@@ -3925,6 +3941,7 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
     ticks_y: None,
     ticks: true,
     frame_ticks: true,
+    frame_edges: None,
     frame: false,
     layout: crate::functions::plot::BarLayout::Grouped,
     grid_layout: false,
@@ -3939,6 +3956,7 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
     aspect_ratio: None,
     aspect_full: false,
     fixed_height: false,
+    image_size_given: false,
   };
   // When an option is given more than once, its first setting wins, as for
   // any Wolfram option list (`PlotRange -> {{-1, 5}, All}, …, PlotRange ->
@@ -3965,6 +3983,8 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
           }
           opts.fixed_height = matches!(replacement, Expr::List(wh)
             if wh.len() == 2 && try_eval_to_f64(&wh[1]).is_some());
+          opts.image_size_given = !matches!(replacement,
+            Expr::Identifier(v) if v == "Automatic");
         }
         "AspectRatio" => {
           opts.aspect_ratio = try_eval_to_f64(replacement).filter(|r| *r > 0.0);
@@ -4190,6 +4210,8 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
             replacement,
             Expr::Identifier(s) if s == "None" || s == "False"
           );
+          opts.frame_edges =
+            Some(crate::functions::plot::parse_frame_ticks(replacement));
         }
         "BarOrigin" => {
           // Left/Right give horizontal bars; Bottom/Top stay vertical.
@@ -5085,6 +5107,12 @@ fn bar_chart_look(args: &[Expr]) -> crate::functions::plot::BarChartLook {
   // taller). `ImageSize -> {w, h}` fixes the height instead: the plotting
   // area keeps its ratio and is centered in that box, unless
   // `AspectRatio -> Full` stretches it to fill the box.
+  look.image_size_given = args[1..].iter().any(|o| {
+    crate::functions::graphics::option_name_value(o).is_some_and(|(n, v)| {
+      n == "ImageSize"
+        && !matches!(&*v, Expr::Identifier(a) if a == "Automatic")
+    })
+  });
   look.fixed_height = args[1..].iter().any(|o| {
     crate::functions::graphics::option_name_value(o).is_some_and(|(n, v)| {
       n == "ImageSize"
@@ -8927,10 +8955,16 @@ fn is_chart_only_option(name: &str) -> bool {
 }
 
 /// Parse a Histogram bin specification (`bspec`): an integer bin count,
-/// `{w}` (bin width), or `{{e1, e2, ...}}` (explicit bin edges). Anything
-/// else (e.g. `Automatic`) yields `None` (automatic binning).
+/// `{w}` (bin width), `{{e1, e2, ...}}` (explicit bin edges) or the name
+/// of a bin-width rule (`"Scott"`, …). Anything else (e.g. `Automatic`)
+/// yields `None` (automatic binning).
 fn parse_bin_spec(arg: &Expr) -> Option<BinSpec> {
   let evaluated = evaluate_expr_to_expr(arg).unwrap_or_else(|_| arg.clone());
+  if let Expr::String(name) = &evaluated
+    && crate::functions::list_helpers_ast::is_binning_method(name)
+  {
+    return Some(BinSpec::Method(name.clone()));
+  }
   if let Expr::List(outer) = &evaluated {
     // {{e1, e2, ...}} — a list wrapping the explicit bin edges.
     if outer.len() == 1
