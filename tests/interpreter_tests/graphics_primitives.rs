@@ -547,6 +547,41 @@ mod graphics_primitives {
   }
 
   #[test]
+  fn automatic_arrowhead_size_and_position_take_the_defaults() {
+    // `{Automatic, Automatic, g}` draws `g` at the tip at the default head
+    // size (4% of the drawing width) instead of dropping the whole
+    // `Arrowheads` directive and drawing the plain triangle.
+    let svg = svg_of(
+      "Graphics[{Arrowheads[{{Automatic, Automatic, \
+       Graphics[Disk[{0, 0}, 0.5]]}}], Arrow[{{0, 0}, {3, 0}}]}, \
+       PlotRange -> {{-1, 4}, {-1, 1}}]",
+    );
+    let rx = attr_of(&svg, "ellipse", "rx");
+    assert!(close(rx, 0.02 * 359.0, 0.1), "{svg}");
+    assert!(!svg.contains("<polygon"), "no default head: {svg}");
+    // The same head with explicit size and position draws identically.
+    let explicit = svg_of(
+      "Graphics[{Arrowheads[{{0.04, 1, Graphics[Disk[{0, 0}, 0.5]]}}], \
+       Arrow[{{0, 0}, {3, 0}}]}, PlotRange -> {{-1, 4}, {-1, 1}}]",
+    );
+    assert_eq!(svg, explicit);
+    // A plain `Automatic` head is the head an arrow gets without any
+    // `Arrowheads`, and `-Automatic` turns it around.
+    let plain = |spec: &str| {
+      svg_of(&format!(
+        "Graphics[{{{spec}Arrow[{{{{0, 0}}, {{3, 0}}}}]}}, \
+         PlotRange -> {{{{-1, 4}}, {{-1, 1}}}}]"
+      ))
+    };
+    assert_eq!(plain("Arrowheads[Automatic], "), plain(""));
+    assert_eq!(plain("Arrowheads[{{Automatic, Automatic}}], "), plain(""));
+    assert_eq!(
+      plain("Arrowheads[{{-Automatic, 0}}], "),
+      plain("Arrowheads[{{-0.04, 0}}], ")
+    );
+  }
+
+  #[test]
   fn delaunay_and_voronoi_meshes_take_mesh_cell_style() {
     let d = interpret(
       "Head[DelaunayMesh[{{0., 0.}, {1., 0.}, {0., 1.}, {1., 1.2}}, \

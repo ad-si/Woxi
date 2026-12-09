@@ -1269,9 +1269,8 @@ fn max_cell_measure(opts: &[Expr]) -> Option<&Expr> {
 /// A planar region re-meshed by triangles that meet a `MaxCellMeasure`
 /// specification.
 fn refined_mesh(mesh: &Mesh, spec: &Expr) -> Option<Expr> {
-  let h = crate::functions::fem2d::edge_length_for_max_cell_measure(spec)?;
   let rings = crate::functions::polygon_boolean::orient(&mesh.planar_rings()?);
-  let tri = crate::functions::fem2d::mesh_from_rings_h(&rings, h)?;
+  let tri = crate::functions::fem2d::mesh_with_max_cell_measure(&rings, spec)?;
   Some(crate::functions::fem2d::mesh_expr(&tri))
 }
 

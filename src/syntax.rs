@@ -439,6 +439,12 @@ pub fn ascii_character_escapes(s: &str) -> std::borrow::Cow<'_, str> {
   std::borrow::Cow::Owned(out)
 }
 
+/// Whether `s` holds a code point of the Unicode private use area, where
+/// Wolfram keeps many of its named characters.
+pub fn has_private_use_char(s: &str) -> bool {
+  s.chars().any(|c| ('\u{E000}'..='\u{F8FF}').contains(&c))
+}
+
 /// Wolfram keeps a large part of its character set in the Unicode private use
 /// area — `\[Rule]` is U+F522, `\[WarningSign]` is U+F725 — and only its own
 /// fonts draw those code points, so a label written with one comes out as a
@@ -450,7 +456,7 @@ pub fn ascii_character_escapes(s: &str) -> std::borrow::Cow<'_, str> {
 /// operators, the script-base placeholders, the `Grid` span fillers)
 /// substitute to the empty string, so they leave no artifact behind.
 pub fn substitute_private_use_glyphs(s: &str) -> std::borrow::Cow<'_, str> {
-  if !s.chars().any(|c| ('\u{E000}'..='\u{F8FF}').contains(&c)) {
+  if !has_private_use_char(s) {
     return std::borrow::Cow::Borrowed(s);
   }
   let mut out = String::with_capacity(s.len());
@@ -1805,6 +1811,15 @@ pub(crate) fn mentions_symbol(expr: &Expr, name: &str) -> bool {
   match expr {
     Expr::Identifier(n) => n == name,
     Expr::FunctionCall { name: head, .. } if head == name => true,
+    // A shared or tree-backed list with a memo of the symbols it mentions
+    // answers from it, without walking the elements.
+    Expr::List(items) | Expr::FunctionCall { args: items, .. }
+      if items.memoizes()
+        && crate::evaluator::list_mentions(items)
+          .is_some_and(|names| names.iter().all(|(n, _)| n != name)) =>
+    {
+      false
+    }
     _ => expr_children(expr)
       .into_iter()
       .any(|child| mentions_symbol(child, name)),
@@ -9235,16 +9250,15 @@ pub fn extract_neg_power_info(expr: &Expr) -> Option<(&Expr, i128)> {
 /// compound exponents like `Watts^(1+a)` and `Watts^(1/3)`. A Rational is
 /// displayed as the infix expression `n/d` in InputForm, so it needs parens.
 fn is_quantity_exp_atom(expr: &Expr) -> bool {
-  matches!(
-    expr,
-    Expr::Integer(_)
-      | Expr::BigInteger(_)
-      | Expr::Real(_)
-      | Expr::BigFloat(_, _)
-      | Expr::Identifier(_)
-      | Expr::Constant(_)
-      | Expr::String(_)
-  )
+  // A negative number is bracketed like any other: `Seconds^(-1)`.
+  match expr {
+    Expr::Integer(n) => *n >= 0,
+    Expr::BigInteger(n) => n.sign() != num_bigint::Sign::Minus,
+    Expr::Real(x) => *x >= 0.0,
+    Expr::BigFloat(digits, _) => !digits.starts_with('-'),
+    Expr::Identifier(_) | Expr::Constant(_) | Expr::String(_) => true,
+    _ => false,
+  }
 }
 
 /// Format a Quantity unit expression without quoting.
@@ -20394,12 +20408,11 @@ fn expr_to_textbox(expr: &Expr) -> TextBox {
     // numerator) keeps its text grid instead of the literal head.
     Expr::FunctionCall { name, args }
       if name == "MatrixForm"
-        && args.len() == 1
-        && crate::functions::string_ast::matrix_form_to_string(&args[0])
+        && crate::functions::string_ast::matrix_form_to_string(args)
           .is_some() =>
     {
       let text =
-        crate::functions::string_ast::matrix_form_to_string(&args[0]).unwrap();
+        crate::functions::string_ast::matrix_form_to_string(args).unwrap();
       let lines: Vec<String> =
         text.lines().map(std::string::ToString::to_string).collect();
       let baseline = lines.len().saturating_sub(1) / 2;
@@ -21253,6 +21266,32 @@ fn operator_call_node(expr: &Expr) -> Option<Expr> {
     ("Rule", 2) => Some(rule_expr(args[0].clone(), args[1].clone())),
     ("RuleDelayed", 2) => {
       Some(rule_delayed_expr(args[0].clone(), args[1].clone()))
+    }
+    ("ReplaceAll", 2) => Some(Expr::ReplaceAll {
+      expr: Box::new(args[0].clone()),
+      rules: Box::new(args[1].clone()),
+    }),
+    ("ReplaceRepeated", 2) => Some(Expr::ReplaceRepeated {
+      expr: Box::new(args[0].clone()),
+      rules: Box::new(args[1].clone()),
+    }),
+    // `Equal[a, b, c]` is the chain `a == b == c`.
+    (_, n) if n >= 2 => {
+      let op = match name.as_str() {
+        "Equal" => ComparisonOp::Equal,
+        "Unequal" => ComparisonOp::NotEqual,
+        "Less" => ComparisonOp::Less,
+        "LessEqual" => ComparisonOp::LessEqual,
+        "Greater" => ComparisonOp::Greater,
+        "GreaterEqual" => ComparisonOp::GreaterEqual,
+        "SameQ" => ComparisonOp::SameQ,
+        "UnsameQ" => ComparisonOp::UnsameQ,
+        _ => return None,
+      };
+      Some(Expr::Comparison {
+        operands: args.to_vec(),
+        operators: vec![op; n - 1],
+      })
     }
     _ => None,
   }

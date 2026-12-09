@@ -50,8 +50,17 @@ enum GraphSpec {
 
 /// Indexed family members carried as tables: the spec's `InputForm`, the
 /// readable name, the vertex count, the 1-based edge list and the
-/// Knowledgebase embedding (as `InputForm`).
-static TABULATED_GRAPHS: &[(&str, &str, usize, &[(usize, usize)], &str)] = &[
+/// Knowledgebase embedding (as `InputForm`), `None` where Woxi does not carry
+/// it (the graph then falls back to the generic layout).
+type TabulatedGraph = (
+  &'static str,
+  &'static str,
+  usize,
+  &'static [(usize, usize)],
+  Option<&'static str>,
+);
+
+static TABULATED_GRAPHS: &[TabulatedGraph] = &[
   (
     r#"{"Configuration", {{9, 3}, 1}}"#,
     "(9,3)\u{2010}configuration graph 1",
@@ -76,11 +85,13 @@ static TABULATED_GRAPHS: &[(&str, &str, usize, &[(usize, usize)], &str)] = &[
       (6, 9),
       (7, 9),
     ],
-    "{{0, 0}, {1/2, Sqrt[3]/2}, {1/2, (-2*Sqrt[3] + Sqrt[15])/2}, {1, 0}, \
+    Some(
+      "{{0, 0}, {1/2, Sqrt[3]/2}, {1/2, (-2*Sqrt[3] + Sqrt[15])/2}, {1, 0}, \
      {(3 - Sqrt[5])/4, (3*Sqrt[3] - Sqrt[15])/4}, \
      {(3*(3 - Sqrt[5]))/4, (3*Sqrt[3] - Sqrt[15])/4}, \
      {(5 - Sqrt[5])/4, (-Sqrt[3] + Sqrt[15])/4}, {(-1 + Sqrt[5])/2, 0}, \
      {(-5 + 3*Sqrt[5])/4, (3*Sqrt[3] - Sqrt[15])/4}}",
+    ),
   ),
   // The smallest barbell is numbered differently from the rest of the
   // family: its cliques are {1, 3, 5} and {2, 4, 6}, bridged by 1-6.
@@ -89,8 +100,55 @@ static TABULATED_GRAPHS: &[(&str, &str, usize, &[(usize, usize)], &str)] = &[
     "3\u{2010}barbell graph",
     6,
     &[(1, 3), (1, 5), (1, 6), (2, 4), (2, 6), (3, 5), (4, 6)],
-    "{{-1/2, 0}, {2, -1/2*Sqrt[3]}, {-2, Sqrt[3]/2}, {2, Sqrt[3]/2}, \
+    Some(
+      "{{-1/2, 0}, {2, -1/2*Sqrt[3]}, {-2, Sqrt[3]/2}, {2, Sqrt[3]/2}, \
      {-2, -1/2*Sqrt[3]}, {1/2, 0}}",
+    ),
+  ),
+  // Heptahedral graphs are the polyhedral graphs on 7 vertices, numbered
+  // as the Knowledgebase does.
+  (
+    r#"{"Heptahedral", 6}"#,
+    "heptahedral graph 6",
+    7,
+    &[
+      (1, 4),
+      (1, 5),
+      (1, 7),
+      (2, 4),
+      (2, 6),
+      (2, 7),
+      (3, 5),
+      (3, 6),
+      (3, 7),
+      (4, 6),
+      (4, 7),
+      (5, 6),
+      (5, 7),
+      (6, 7),
+    ],
+    None,
+  ),
+  (
+    r#"{"Heptahedral", 26}"#,
+    "heptahedral graph 26",
+    7,
+    &[
+      (1, 3),
+      (1, 5),
+      (1, 6),
+      (1, 7),
+      (2, 4),
+      (2, 5),
+      (2, 6),
+      (2, 7),
+      (3, 5),
+      (3, 7),
+      (4, 6),
+      (4, 7),
+      (5, 7),
+    ],
+    None,
   ),
 ];
 
@@ -913,7 +971,7 @@ fn coordinates(spec: &GraphSpec) -> Option<Expr> {
       GraphSpec::Tabulated(key) => TABULATED_GRAPHS
         .iter()
         .find(|&&(k, ..)| k == *key)
-        .map(|&(.., coords)| coords.to_string()),
+        .and_then(|&(.., coords)| coords.map(str::to_string)),
       _ => None,
     });
   let source = match (stored, canon) {
