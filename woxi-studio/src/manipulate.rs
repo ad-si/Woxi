@@ -2542,16 +2542,26 @@ impl ManipulateState {
     // instead: it binds no variable, so `c.name()` is always `""` and a
     // name-keyed lookup into `spec.control_enabled` could never find it (and
     // would collide across buttons that each carry their own condition).
+    // Rows sharing one variable (a "radius" slider repeated in two sections)
+    // each carry their own condition, matched by occurrence.
     let control_enabled: Vec<Option<String>> = controls
       .iter()
       .zip(spec.controls.iter())
-      .map(|(c, raw)| match raw {
+      .enumerate()
+      .map(|(i, (c, raw))| match raw {
         ManipulateControl::Button { enabled, .. } => enabled.clone(),
-        _ => spec
-          .control_enabled
-          .iter()
-          .find(|(n, _)| n == c.name())
-          .map(|(_, cond)| cond.clone()),
+        _ => {
+          let occurrence = controls[..i]
+            .iter()
+            .filter(|prev| prev.name() == c.name())
+            .count();
+          woxi::functions::graphics::control_enabled_condition(
+            &spec.control_enabled,
+            c.name(),
+            occurrence,
+          )
+          .map(str::to_string)
+        }
       })
       .collect();
     let control_is_enabled = vec![true; controls.len()];
@@ -13514,6 +13524,52 @@ mod tests {
       state.advance_animation();
     }
     assert_eq!(trigger(&state), Some((1.0, 10.0, 1.0)));
+  }
+
+  /// Two sliders bound to the same variable in different sections each
+  /// follow their own `Enabled` condition: the repeated slider of a section
+  /// that is switched off grays out while the first one stays live, and a
+  /// repeated row with no `Enabled` option stays enabled throughout.
+  #[test]
+  fn repeated_variable_rows_follow_their_own_enabled_conditions() {
+    let expr = woxi::interpret_to_expr(
+      r#"Manipulate[{size, k},
+        {{first, True, "first section"}, {False, True}},
+        {{size, 1, "size"}, 0, 2, Enabled -> Dynamic[first]},
+        Delimiter,
+        {{second, False, "second section"}, {False, True}},
+        {{size, 1, "size"}, 0, 2, Enabled -> Dynamic[second]},
+        {{k, 0}, 0, 1},
+        {{k, 0}, 0, 1, Enabled -> Dynamic[second]},
+        {{k, 0}, 0, 1}
+      ]"#,
+    )
+    .expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    let rows = |name: &str| -> Vec<usize> {
+      state
+        .controls
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.name() == name)
+        .map(|(i, _)| i)
+        .collect()
+    };
+    let (sizes, ks) = (rows("size"), rows("k"));
+    assert_eq!((sizes.len(), ks.len()), (2, 3));
+    let second = rows("second")[0];
+    state.reevaluate();
+    let enabled = |s: &ManipulateState, idx: &[usize]| -> Vec<bool> {
+      idx.iter().map(|&i| s.control_is_enabled[i]).collect()
+    };
+    assert_eq!(enabled(&state, &sizes), [true, false]);
+    assert_eq!(enabled(&state, &ks), [true, false, true]);
+    // Switching the second section on enables its own rows.
+    assert!(state.select_discrete_index(second, 1));
+    state.reevaluate();
+    assert_eq!(enabled(&state, &sizes), [true, true]);
+    assert_eq!(enabled(&state, &ks), [true, true, true]);
   }
 
   /// A control caption written as juxtaposed strings (`"viewpoint" ""`, a

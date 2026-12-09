@@ -59664,6 +59664,48 @@ fn add_visibility_condition(
   out.push((key, cond.to_string()));
 }
 
+/// Condition recorded for a named control row that has no `Enabled` option
+/// while another row binds the same variable (see
+/// [`drop_unshared_enabled_placeholders`]).
+const ENABLED_PLACEHOLDER: &str = "True";
+
+/// Drop the `True` placeholders recorded for rows without an `Enabled`
+/// option, except where several entries share one variable name: there each
+/// row's entry must stay so the rows line up with their own conditions by
+/// occurrence (see [`control_enabled_condition`]). A name left with only
+/// placeholders needs no gating at all.
+fn drop_unshared_enabled_placeholders(enabled: &mut Vec<(String, String)>) {
+  let gated = |name: &str, list: &[(String, String)]| {
+    let entries: Vec<&String> = list
+      .iter()
+      .filter(|(n, _)| n == name)
+      .map(|(_, cond)| cond)
+      .collect();
+    entries.len() > 1 && entries.iter().any(|c| *c != ENABLED_PLACEHOLDER)
+  };
+  let snapshot = enabled.clone();
+  enabled.retain(|(name, cond)| {
+    cond != ENABLED_PLACEHOLDER || gated(name, &snapshot)
+  });
+}
+
+/// The `Enabled` condition of the `occurrence`-th control row (0-based,
+/// counting only rows bound to `name`) bound to `name`. Rows sharing a
+/// variable each carry their own condition, recorded in row order; a lookup
+/// past the recorded entries falls back to the first one.
+pub fn control_enabled_condition<'a>(
+  enabled: &'a [(String, String)],
+  name: &str,
+  occurrence: usize,
+) -> Option<&'a str> {
+  let mut matching = enabled.iter().filter(|(n, _)| n == name);
+  let first = matching.clone().next();
+  matching
+    .nth(occurrence)
+    .or(first)
+    .map(|(_, cond)| cond.as_str())
+}
+
 /// The visibility condition of each of `controls` (parallel to it), looked
 /// up in `control_visible` by [`ManipulateControl::visibility_key`]. The
 /// n-th text row with a given label takes the n-th condition filed under
@@ -62245,8 +62287,16 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
         {
           continue;
         }
-        if let Some(cond) = enabled {
-          control_enabled.push((c.name().to_string(), cond));
+        // Every named row records an entry (a `True` placeholder when it has
+        // no `Enabled` option) so rows sharing one variable — each with its
+        // own condition, e.g. a "radius" slider repeated in two sections
+        // that gray out independently — line up with their conditions by
+        // occurrence. Placeholders of unshared names are dropped below.
+        match enabled {
+          Some(cond) => control_enabled.push((c.name().to_string(), cond)),
+          None if !c.name().is_empty() => control_enabled
+            .push((c.name().to_string(), ENABLED_PLACEHOLDER.to_string())),
+          None => {}
         }
         if let Some(code) = tracking_fn {
           tracking.push((c.name().to_string(), code));
@@ -63151,6 +63201,7 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
         })
       })
       .collect();
+  drop_unshared_enabled_placeholders(&mut control_enabled);
   Some(ManipulateSpec {
     module_locals,
     body_wrapper,
@@ -77211,11 +77262,11 @@ pub fn manipulate_spec_to_json(spec: &ManipulateSpec) -> String {
       _ => None,
     };
     if let Some(cond) = button_enabled.or_else(|| {
-      spec
-        .control_enabled
+      let occurrence = spec.controls[..i]
         .iter()
-        .find(|(n, _)| n == c.name())
-        .map(|(_, cond)| cond.as_str())
+        .filter(|prev| prev.name() == c.name())
+        .count();
+      control_enabled_condition(&spec.control_enabled, c.name(), occurrence)
     }) && part.ends_with('}')
     {
       let field =
