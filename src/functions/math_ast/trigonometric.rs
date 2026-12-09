@@ -1099,7 +1099,8 @@ fn build_complex_float_result(
   )
 }
 
-/// Correctly rounded `sin`/`cos`/`sinh`/`cosh` of a machine real. The
+/// Correctly rounded `sin`/`cos`/`sinh`/`cosh` (and `atanh`/`acoth`) of a
+/// machine real. The
 /// platform libm's versions differ by ULPs between macOS, glibc and MSVC, which
 /// would move the last digit of the complex machine values built from them.
 mod cr {
@@ -1146,6 +1147,18 @@ mod cr {
       x,
       |v, cc| v.atanh(192, RoundingMode::ToEven, cc),
       f64::atanh,
+    )
+  }
+  /// `ArcTanh[1/x]`, with the reciprocal taken in extended precision too.
+  pub(super) fn acoth(x: f64) -> f64 {
+    eval(
+      x,
+      |v, cc| {
+        BigFloat::from_i32(1, 192)
+          .div(v, 192, RoundingMode::ToEven)
+          .atanh(192, RoundingMode::ToEven, cc)
+      },
+      |v| (1.0 / v).atanh(),
     )
   }
   pub(super) fn cosh(x: f64) -> f64 {
@@ -5361,8 +5374,12 @@ pub fn arccosh_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if x >= 1.0 {
         return Ok(Expr::Real(x.acosh()));
       } else if x >= -1.0 {
-        // ArcCosh[x] = I*ArcCos[x] for real x in [-1, 1].
-        return build_complex_float_result(0.0, x.acos());
+        // ArcCosh[x] = I*ArcCos[x] for real x in [-1, 1], taken as the
+        // argument of `x + I Sqrt[1 - x^2]` (the complex `Log` form) rather
+        // than the platform's `acos`, whose last bit differs between libms
+        // (glibc's `acos(0.5)` is one ULP above Wolfram's value).
+        let im = ((1.0 - x) * (1.0 + x)).sqrt().atan2(x);
+        return build_complex_float_result(0.0, im);
       }
       // x < -1: ArcCosh[x] = ArcCosh[|x|] + I*Pi. (x.acos() would be NaN.)
       return build_complex_float_result((-x).acosh(), std::f64::consts::PI);
@@ -5591,7 +5608,7 @@ pub fn arccoth_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         return Ok(id_expr("Indeterminate"));
       }
       if x.abs() > 1.0 {
-        return Ok(Expr::Real((1.0 / x).atanh()));
+        return Ok(Expr::Real(cr::acoth(x)));
       } else if x == 0.0 {
         return crate::evaluator::evaluate_function_call_ast(
           "Complex",

@@ -1062,6 +1062,14 @@ mod differential_sweep {
        Indeterminate}",
       &[],
     );
+    // The machine reals themselves give the same last digits on every
+    // platform, independent of the libm's `acos`/`atanh` rounding.
+    check(
+      "{ArcCoth[2.], ArcCosh[0.5], ArcSech[2.]}",
+      "{0.5493061443340549, 0. + 1.0471975511965976*I, \
+       0. + 1.0471975511965976*I}",
+      &[],
+    );
   }
 
   #[test]
