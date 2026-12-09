@@ -254,7 +254,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Complex" => Some((2, 2)),
     "ComplexExpand" => Some((1, 3)),
     "ComplexListPlot" => Some((1, usize::MAX)),
-    "ComplexPlot" => Some((2, usize::MAX)),
+    "ComplexPlot" => Some((2, 2)),
     "ComplexRegionPlot" => Some((2, usize::MAX)),
     "ComposeList" => Some((2, 2)),
     "CompositeQ" => Some((1, 1)),
@@ -417,10 +417,10 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "DiscreteAsymptotic" => Some((2, 3)),
     "DiscreteConvolve" => Some((4, 4)),
     "DiscreteHilbertTransform" => Some((1, 1)),
-    "DiscretePlot" => Some((2, usize::MAX)),
+    "DiscretePlot" => Some((2, 2)),
     "DiscreteIndicator" => Some((3, 3)),
     "DiscreteUniformDistribution" => Some((1, 1)),
-    "Discriminant" => Some((2, 3)),
+    "Discriminant" => Some((2, 2)),
     "DisjointQ" => Some((2, 3)),
     "DiskMatrix" => Some((1, 2)),
     "Distribute" => Some((1, 5)),
@@ -938,12 +938,12 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "LogIntegral" => Some((1, 1)),
     "LogisticSigmoid" => Some((1, 1)),
     "LogitModelFit" => Some((3, 3)),
-    "LogLinearPlot" => Some((2, usize::MAX)),
-    "LogLogPlot" => Some((2, usize::MAX)),
+    "LogLinearPlot" => Some((2, 2)),
+    "LogLogPlot" => Some((2, 2)),
     "LogLogisticDistribution" => Some((2, 2)),
     "LogNormalDistribution" => Some((2, 2)),
     "LogSeriesDistribution" => Some((1, 1)),
-    "LogPlot" => Some((2, usize::MAX)),
+    "LogPlot" => Some((2, 2)),
     "LongestCommonSequence" => Some((2, 2)),
     "LongestCommonSequencePositions" => Some((2, 2)),
     "LongestCommonSubsequence" => Some((2, 2)),
@@ -1134,7 +1134,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "ParallelSelect" => Some((1, 3)),
     "PalindromeQ" => Some((1, 1)),
     "ParabolicCylinderD" => Some((2, 2)),
-    "ParametricPlot" => Some((2, usize::MAX)),
+    "ParametricPlot" => Some((2, 3)),
     "ParetoDistribution" => Some((2, 4)),
     "Part" => Some((1, usize::MAX)),
     "Partition" => Some((2, 6)),
@@ -1183,7 +1183,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "PlanarAngle" => Some((1, 2)),
     "PolygonAngle" => Some((1, 2)),
     "PolygonCoordinates" => Some((1, 1)),
-    "Plot" => Some((2, usize::MAX)),
+    "Plot" => Some((2, 2)),
     "Pochhammer" => Some((2, 2)),
     // Unrestricted, like the other graphics primitive heads (`Line`,
     // `Polygon`, `Arrow`, …) that also carry no entry here: a Demonstrations
@@ -1195,7 +1195,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     // message and staying unevaluated.
     "PoissonDistribution" => Some((1, 1)),
     "PoissonProcess" => Some((1, 1)),
-    "PolarPlot" => Some((2, usize::MAX)),
+    "PolarPlot" => Some((2, 2)),
     "PolyGamma" => Some((1, 2)),
     "PolyLog" => Some((2, 3)),
     "PolynomialExtendedGCD" => Some((3, 4)),
@@ -1332,7 +1332,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "ReplaceRepeated" => Some((1, 3)),
     "Rescale" => Some((1, 3)),
     "Rest" => Some((1, 1)),
-    "Resultant" => Some((3, 4)),
+    "Resultant" => Some((3, 3)),
     "Reverse" => Some((1, 2)),
     "ReverseGraph" => Some((1, 2)),
     "DirectedGraph" => Some((1, usize::MAX)),
@@ -1900,15 +1900,19 @@ pub fn check_arg_count(
     && !COUNT_BEFORE_OPTIONS.contains(&name)
     && let Some(culprit) = args.iter().rev().find(|a| !is_option_arg(a))
   {
-    crate::emit_message(&format!(
-      "{name}::nonopt: Options expected (instead of {}) beyond position \
-       {max} in {}. An option must be a rule or a list of rules.",
-      crate::syntax::format_expr(culprit, crate::syntax::ExprForm::Output),
-      crate::syntax::format_expr(
-        &unevaluated(name, args),
-        crate::syntax::ExprForm::Output
+    use crate::syntax::MessagePiece;
+    let held = unevaluated(name, args);
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      MessagePiece::Text(format!(
+        "{name}::nonopt: Options expected (instead of "
+      )),
+      MessagePiece::Expr(culprit),
+      MessagePiece::Text(format!(") beyond position {max} in ")),
+      MessagePiece::Expr(&held),
+      MessagePiece::Text(
+        ". An option must be a rule or a list of rules.".to_string(),
       ),
-    ));
+    ]));
     return Some(Ok(unevaluated(name, args)));
   }
 
@@ -2071,13 +2075,13 @@ pub fn check_machine_int_args(
   let non_machine = match arg {
     Expr::Integer(n) => i64::try_from(*n).is_err(),
     Expr::BigInteger(_) => true,
-    // IntegerString rounds a Real length, which must still be machine-sized.
-    Expr::Real(r) => name == "IntegerString" && r.abs() >= i64::MAX as f64,
     _ => false,
   };
-  // IntegerString's length must also be non-negative.
-  let negative_length =
-    name == "IntegerString" && matches!(arg, Expr::Integer(n) if *n < 0);
+  // IntegerString's length must be a non-negative integer, not a Real or a
+  // symbol (a list of lengths is threaded over).
+  let negative_length = name == "IntegerString"
+    && !matches!(arg, Expr::List(_))
+    && !matches!(arg, Expr::Integer(n) if *n >= 0);
   if !non_machine && !negative_length {
     return None;
   }
@@ -2173,4 +2177,39 @@ pub fn check_machine_int_args(
   pieces.push(crate::syntax::MessagePiece::Text(rest.to_string()));
   crate::emit_message(&crate::syntax::format_message_pieces(&pieces));
   Some(Ok(call_expr))
+}
+
+/// A builtin whose exact value at an integer past the machine integers
+/// wolframscript leaves alone (`Gamma[10^30]`, `HermiteH[10^30, 2]`): the
+/// call stays unevaluated, with no message, rather than starting a
+/// computation that cannot finish. `positive_only`: a huge negative
+/// integer still evaluates (`CatalanNumber[-10^30]` is 0).
+pub fn stays_unevaluated_past_machine_ints(name: &str, args: &[Expr]) -> bool {
+  let (pos, positive_only) = match (name, args.len()) {
+    (
+      "Gamma"
+      | "LogGamma"
+      | "Hyperfactorial"
+      | "BarnesG"
+      | "LogBarnesG"
+      | "AlternatingHarmonicNumber"
+      | "PrimitiveRoot",
+      1,
+    ) => (0, false),
+    ("CatalanNumber", 1) => (0, true),
+    (
+      "HermiteH" | "ChebyshevT" | "ChebyshevU" | "LegendreP" | "LegendreQ",
+      2,
+    ) => (0, false),
+    _ => return false,
+  };
+  match &args[pos] {
+    Expr::Integer(n) => {
+      i64::try_from(*n).is_err() && !(positive_only && *n < 0)
+    }
+    Expr::BigInteger(n) => {
+      !(positive_only && n.sign() == num_bigint::Sign::Minus)
+    }
+    _ => false,
+  }
 }

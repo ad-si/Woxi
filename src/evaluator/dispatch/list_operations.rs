@@ -6894,11 +6894,31 @@ pub fn dispatch_list_operations(
     "TensorExpand" if args.len() == 1 => {
       return Some(list_helpers_ast::tensor_expand_ast(&args[0]));
     }
+    "Inner"
+      if (3..=5).contains(&args.len())
+        && let Some(held) = list_helpers_ast::inner_atomic_tensor(args) =>
+    {
+      return Some(Ok(held));
+    }
     "Inner" if args.len() == 3 => {
       let plus = id_expr("Plus");
-      return Some(list_helpers_ast::inner_ast(
-        &args[0], &args[1], &args[2], &plus,
-      ));
+      // Left unevaluated, the call keeps the form it was written in.
+      return Some(
+        list_helpers_ast::inner_ast(&args[0], &args[1], &args[2], &plus).map(
+          |result| match result {
+            Expr::FunctionCall {
+              ref name,
+              args: ref held,
+            } if name == "Inner"
+              && held.len() == 4
+              && matches!(&held[3], Expr::Identifier(p) if p == "Plus") =>
+            {
+              crate::helpers::unevaluated("Inner", args)
+            }
+            other => other,
+          },
+        ),
+      );
     }
     "Inner" if args.len() == 4 => {
       return Some(list_helpers_ast::inner_ast(

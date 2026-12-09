@@ -246,16 +246,9 @@ pub fn dispatch_string_functions(
       // non-Integer / non-list-of-Integers input. Mirror that so script
       // sequences using `%` (which resolves to Out[0] when nothing has
       // been printed) stay alive instead of aborting with a hard error.
+      // A list is checked code by code by the core routine.
       fn is_valid_codepoint_arg(e: &Expr) -> bool {
-        match e {
-          Expr::Integer(_) | Expr::BigInteger(_) => true,
-          Expr::List(items) => items.iter().all(|it| {
-            matches!(it, Expr::Integer(_) | Expr::BigInteger(_))
-              || matches!(it, Expr::List(inner)
-                if inner.iter().all(|x| matches!(x, Expr::Integer(_) | Expr::BigInteger(_))))
-          }),
-          _ => false,
-        }
+        matches!(e, Expr::Integer(_) | Expr::BigInteger(_) | Expr::List(_))
       }
       if !is_valid_codepoint_arg(&args[0]) {
         crate::emit_message(&format!(

@@ -11627,69 +11627,90 @@ pub fn from_character_code_ast(
     ));
   }
 
+  let held = || {
+    Ok(Expr::FunctionCall {
+      name: "FromCharacterCode".to_string(),
+      args: args.to_vec().into(),
+    })
+  };
+  // The character of an integer code; `Err(true)` for an integer that is no
+  // character code, `Err(false)` for anything else.
+  let char_of = |e: &Expr| -> Result<char, bool> {
+    let code = match e {
+      Expr::Integer(n) => *n,
+      Expr::BigInteger(_) => return Err(true),
+      _ => return Err(false),
+    };
+    u32::try_from(code)
+      .ok()
+      .and_then(char::from_u32)
+      .ok_or(true)
+  };
+  let not_unicode = |position: usize, list: &Expr| {
+    crate::emit_message(&format!(
+      "FromCharacterCode::notunicode: A character code, which should be a \
+       non-negative integer less than 1114112, is expected at position \
+       {position} in {}.",
+      crate::syntax::expr_to_string(list)
+    ));
+  };
+
   match &args[0] {
-    Expr::Integer(n) => {
-      let c = char::from_u32(*n as u32).ok_or_else(|| {
-        InterpreterError::EvaluationError(format!(
-          "Invalid character code: {n}"
-        ))
-      })?;
-      Ok(Expr::String(c.to_string()))
-    }
-    Expr::BigInteger(n) => {
-      use num_traits::ToPrimitive;
-      let code = n.to_u32().ok_or_else(|| {
-        InterpreterError::EvaluationError(format!(
-          "Invalid character code: {n}"
-        ))
-      })?;
-      let c = char::from_u32(code).ok_or_else(|| {
-        InterpreterError::EvaluationError(format!(
-          "Invalid character code: {n}"
-        ))
-      })?;
-      Ok(Expr::String(c.to_string()))
+    single @ (Expr::Integer(_) | Expr::BigInteger(_)) => {
+      if let Ok(c) = char_of(single) {
+        Ok(Expr::String(c.to_string()))
+      } else {
+        let machine_non_negative = matches!(single, Expr::Integer(n) if (0..=i64::MAX as i128).contains(n));
+        if machine_non_negative {
+          not_unicode(1, &Expr::List(vec![single.clone()].into()));
+        } else {
+          crate::emit_message(&format!(
+            "FromCharacterCode::intnm: Non-negative machine-sized integer \
+           expected at position 1 in FromCharacterCode[{}].",
+            crate::syntax::expr_to_string(single)
+          ));
+        }
+        held()
+      }
     }
     Expr::List(items) => {
       // Check if this is a list of lists (nested)
       if !items.is_empty() && matches!(&items[0], Expr::List(_)) {
         let mut results = Vec::new();
         for item in items {
+          // Inside a list of lists a code that is not an integer at all is
+          // reported too.
+          if let Expr::List(codes) = item
+            && let Some(i) = codes.iter().position(|c| {
+              !matches!(c, Expr::Integer(_) | Expr::BigInteger(_))
+            })
+          {
+            not_unicode(i + 1, item);
+            return held();
+          }
           let sub_result = from_character_code_ast(std::slice::from_ref(item))?;
+          if matches!(&sub_result, Expr::FunctionCall { name, .. } if name == "FromCharacterCode")
+          {
+            return held();
+          }
           results.push(sub_result);
         }
         return Ok(Expr::List(results.into()));
       }
       let mut result = String::new();
-      for item in items {
-        let code = match item {
-          Expr::Integer(n) => *n as u32,
-          Expr::BigInteger(n) => {
-            use num_traits::ToPrimitive;
-            n.to_u32().ok_or_else(|| {
-              InterpreterError::EvaluationError(format!(
-                "Invalid character code: {n}"
-              ))
-            })?
+      for (i, item) in items.iter().enumerate() {
+        match char_of(item) {
+          Ok(c) => result.push(c),
+          Err(true) => {
+            not_unicode(i + 1, &args[0]);
+            return held();
           }
-          _ => {
-            return Err(InterpreterError::EvaluationError(
-              "FromCharacterCode expects integer arguments".into(),
-            ));
-          }
-        };
-        let c = char::from_u32(code).ok_or_else(|| {
-          InterpreterError::EvaluationError(format!(
-            "Invalid character code: {code}"
-          ))
-        })?;
-        result.push(c);
+          Err(false) => return held(),
+        }
       }
       Ok(Expr::String(result))
     }
-    _ => Err(InterpreterError::EvaluationError(
-      "FromCharacterCode expects an integer or list of integers".into(),
-    )),
+    _ => held(),
   }
 }
 

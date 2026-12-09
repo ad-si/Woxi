@@ -25,6 +25,24 @@ fn quiet_plot(
   result
 }
 
+/// `head::lpn` for data that is no list, shown as wolframscript does:
+/// numerically, at 16 digits (`5.000000000000000`).
+fn emit_lpn(name: &str, data: &Expr) {
+  let shown = crate::evaluator::evaluate_function_call_ast(
+    "N",
+    &[data.clone(), Expr::Integer(16)],
+  )
+  .unwrap_or_else(|_| data.clone());
+  use crate::syntax::MessagePiece;
+  crate::emit_message(&crate::syntax::format_message_pieces(&[
+    MessagePiece::Text(format!("{name}::lpn: ")),
+    MessagePiece::Expr(&shown),
+    MessagePiece::Text(
+      " is not a list of numbers or pairs of numbers.".to_string(),
+    ),
+  ]));
+}
+
 /// Data that is no list (once every data form the plot accepts has been
 /// tried) leaves the call unevaluated with `head::lpn`, as in
 /// wolframscript, rather than the plot's internal error.
@@ -37,12 +55,7 @@ fn lpn_for_non_list(
     Err(InterpreterError::EvaluationError(msg))
       if msg == "ListPlot: first argument must be a list" =>
     {
-      let shown = crate::evaluator::evaluate_expr_to_expr(&args[0])
-        .unwrap_or_else(|_| args[0].clone());
-      crate::emit_message(&format!(
-        "{name}::lpn: {} is not a list of numbers or pairs of numbers.",
-        expr_to_string(&shown)
-      ));
+      emit_lpn(name, &args[0]);
       Ok(unevaluated(name, args))
     }
     other => other,
@@ -564,31 +577,56 @@ fn with_spliced_option_lists(args: &[Expr]) -> Option<Vec<Expr>> {
 }
 
 /// The first range of a function plot that is not of the form
-/// `{x, xmin, xmax}`, evaluated, for `head::pllim`. Only the positions
-/// before the options are ranges: one for the 1D plots, two for the 2D ones.
+/// `{x, xmin, xmax}`, as written, for `head::pllim`. Only the positions
+/// before the options are ranges: one for the 1D plots, two for the 2D ones
+/// (one or two for a parametric plot's parameters).
 fn malformed_range(name: &str, args: &[Expr]) -> Option<Expr> {
   let ranges = match name {
-    "Plot" | "LogPlot" | "LogLinearPlot" | "LogLogPlot" | "ParametricPlot"
-    | "PolarPlot" | "DiscretePlot" | "ComplexPlot" | "ComplexPlot3D" => 1,
-    "Plot3D" | "ContourPlot" | "DensityPlot" => 2,
+    "Plot" | "LogPlot" | "LogLinearPlot" | "LogLogPlot" | "PolarPlot"
+    | "DiscretePlot" | "ComplexPlot" | "ComplexPlot3D" => 1,
+    "Plot3D" | "ContourPlot" | "DensityPlot" | "RegionPlot" | "VectorPlot"
+    | "StreamPlot" | "VectorDensityPlot" | "StreamDensityPlot"
+    | "SphericalPlot3D" | "ParametricPlot" | "ParametricPlot3D" => 2,
+    "ContourPlot3D" => 3,
     _ => return None,
+  };
+  // A parametric plot's second parameter is optional.
+  let optional_from = if matches!(name, "ParametricPlot" | "ParametricPlot3D") {
+    1
+  } else {
+    ranges
   };
   // DiscretePlot also takes `{n, max}` and `{n, min, max, step}`. A region
   // `x ∈ reg` is a range too (not drawn by Woxi yet).
   let lengths = if name == "DiscretePlot" { 2..=4 } else { 3..=3 };
-  args.iter().skip(1).take(ranges).find_map(|spec| {
-    let value = match spec {
-      Expr::Rule { .. } | Expr::RuleDelayed { .. } => return None,
-      Expr::List(_) => spec.clone(),
-      _ => crate::evaluator::evaluate_expr_to_expr(spec)
-        .unwrap_or_else(|_| spec.clone()),
-    };
-    match &value {
-      Expr::List(items) if lengths.contains(&items.len()) => None,
-      Expr::FunctionCall { name, .. } if name == "Element" => None,
-      _ => Some(value),
-    }
-  })
+  args
+    .iter()
+    .skip(1)
+    .take(ranges)
+    .enumerate()
+    .find_map(|(i, spec)| {
+      let value = match spec {
+        Expr::Rule { .. } | Expr::RuleDelayed { .. } => return None,
+        Expr::List(_) => spec.clone(),
+        _ => crate::evaluator::evaluate_expr_to_expr(spec)
+          .unwrap_or_else(|_| spec.clone()),
+      };
+      match &value {
+        // A parametric plot's surplus argument is no range at all.
+        _ if i >= optional_from && !matches!(spec, Expr::List(_)) => None,
+        Expr::List(items)
+          if lengths.contains(&items.len())
+            && (name != "DiscretePlot"
+              || matches!(&items[0], Expr::Identifier(_))) =>
+        {
+          None
+        }
+        Expr::FunctionCall { name, .. } if name == "Element" => None,
+        // A list is shown evaluated; anything else as written.
+        Expr::List(_) => Some(value),
+        _ => Some(spec.clone()),
+      }
+    })
 }
 
 pub fn dispatch_plotting(
@@ -707,11 +745,12 @@ pub fn dispatch_plotting(
   // A range that is no list at all (`Plot[f, Infinity]`, `Plot3D[f, 2, 3]`)
   // is `head::pllim`, and the call stays unevaluated.
   if let Some(shown) = malformed_range(name, args) {
-    crate::emit_message(&format!(
-      "{name}::pllim: Range specification {} is not of the form {{x, xmin, \
-       xmax}}.",
-      expr_to_string(&shown)
-    ));
+    use crate::syntax::MessagePiece;
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      MessagePiece::Text(format!("{name}::pllim: Range specification ")),
+      MessagePiece::Expr(&shown),
+      MessagePiece::Text(" is not of the form {x, xmin, xmax}.".to_string()),
+    ]));
     return Some(Ok(call(name, args.to_vec())));
   }
   // A complex plot's two corners must differ in both their real and their
@@ -1164,10 +1203,7 @@ pub fn dispatch_plotting(
               .is_none()
           } =>
         {
-          crate::emit_message(&format!(
-            "ListLinePlot::lpn: {} is not a list of numbers or pairs of numbers.",
-            expr_to_string(&evaluated)
-          ));
+          emit_lpn("ListLinePlot", &evaluated);
           Some(Ok(unevaluated("ListLinePlot", args)))
         }
         _ => Some(quiet_plot(|| {
@@ -1213,6 +1249,13 @@ pub fn dispatch_plotting(
     "ListStepPlot" if !args.is_empty() => Some(quiet_plot(|| {
       crate::functions::list_plot::list_step_plot_ast(args)
     })),
+    // Data that is no list is shown as the one dataset it would be.
+    "StackedListPlot"
+      if !args.is_empty() && !matches!(&args[0], Expr::List(_)) =>
+    {
+      emit_lpn(name, &Expr::List(vec![args[0].clone()].into()));
+      Some(Ok(unevaluated(name, args)))
+    }
     "StackedListPlot" if !args.is_empty() => Some(quiet_plot(|| {
       crate::functions::list_plot::stacked_list_plot_ast(args)
     })),
@@ -1746,6 +1789,23 @@ pub fn dispatch_plotting(
     }
     "Dendrogram" if !args.is_empty() => {
       Some(crate::functions::dendrogram::dendrogram_ast(args))
+    }
+    "TernaryListPlot"
+      if !args.is_empty()
+        && !matches!(
+          &args[0],
+          Expr::List(_) | Expr::Association(_) | Expr::Rule { .. }
+        ) =>
+    {
+      use crate::syntax::MessagePiece;
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        MessagePiece::Text("TernaryListPlot::ldata: ".to_string()),
+        MessagePiece::Expr(&args[0]),
+        MessagePiece::Text(
+          " is not a valid dataset or list of datasets.".to_string(),
+        ),
+      ]));
+      Some(Ok(unevaluated(name, args)))
     }
     "TernaryListPlot" if !args.is_empty() => Some(quiet_plot(|| {
       crate::functions::ternary_list_plot::ternary_list_plot_ast(args)

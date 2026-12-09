@@ -5723,13 +5723,21 @@ pub fn mersenne_prime_exponent_ast(
     ));
   }
 
+  let non_positive = match &args[0] {
+    Expr::Integer(n) => *n < 1,
+    Expr::BigInteger(n) => n.sign() != num_bigint::Sign::Plus,
+    _ => false,
+  };
+  if non_positive {
+    let n = crate::syntax::expr_to_string(&args[0]);
+    crate::emit_message(&format!(
+      "MersennePrimeExponent::pintprm: Parameter {n} at position 1 in \
+       MersennePrimeExponent[{n}] is expected to be a positive integer."
+    ));
+    return Ok(unevaluated("MersennePrimeExponent", args));
+  }
   let n = match expr_to_i128(&args[0]) {
     Some(n) if n >= 1 && n <= MERSENNE_EXPONENTS.len() as i128 => n as usize,
-    Some(n) if n < 1 => {
-      return Err(InterpreterError::EvaluationError(format!(
-        "The argument {n} should be a positive integer."
-      )));
-    }
     _ => {
       return Ok(unevaluated("MersennePrimeExponent", args));
     }
@@ -5889,6 +5897,32 @@ pub fn next_prime_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   let k: i128 = if args.len() == 2 {
+    // wolframscript steps through the primes with Nest, which takes only a
+    // machine count: past that it reports the Nest it would have run.
+    let huge = match &args[1] {
+      Expr::Integer(k) if i64::try_from(*k).is_err() => {
+        Some((*k < 0, Expr::Integer(k.abs())))
+      }
+      Expr::BigInteger(k) => Some((
+        k.sign() == num_bigint::Sign::Minus,
+        bigint_to_expr(k.magnitude().clone().into()),
+      )),
+      _ => None,
+    };
+    if let Some((backwards, steps)) = huge {
+      let step = if backwards {
+        "NumberTheory`NextPrimeDump`PreviousPrime"
+      } else {
+        "NextPrime"
+      };
+      crate::emit_message(&format!(
+        "Nest::intnm: Non-negative machine-sized integer expected at \
+         position 3 in Nest[{step}, {}, {}].",
+        expr_to_string(&args[0]),
+        expr_to_string(&steps)
+      ));
+      return Ok(unevaluated("NextPrime", args));
+    }
     match &args[1] {
       Expr::Integer(k) => *k,
       _ => {

@@ -558,6 +558,27 @@ pub(crate) fn is_invalid_calculus_variable(e: &Expr) -> bool {
   }
 }
 
+/// An expression that no function takes as a variable: a number, numeric
+/// constant (`Pi`, `I`), infinity, string or arithmetic compound (`x^2`).
+pub(crate) fn is_invalid_variable(e: &Expr) -> bool {
+  is_invalid_calculus_variable(e)
+    || matches!(e, Expr::String(_))
+    || matches!(e, Expr::Identifier(s)
+      if matches!(s.as_str(), "Infinity" | "ComplexInfinity" | "Indeterminate"))
+    || crate::functions::predicate_ast::is_numeric_q(e)
+}
+
+/// `{head}::ivar` (as `General::ivar` when `head` is `General`) for a
+/// variable that is none.
+pub(crate) fn emit_invalid_variable(head: &str, var: &Expr) {
+  use crate::syntax::MessagePiece;
+  crate::emit_message(&crate::syntax::format_message_pieces(&[
+    MessagePiece::Text(format!("{head}::ivar: ")),
+    MessagePiece::Expr(var),
+    MessagePiece::Text(" is not a valid variable.".to_string()),
+  ]));
+}
+
 /// Differentiate an expression with respect to a non-symbol expression (e.g., x[k]).
 /// For symbolic indexed variables, D[f[x[i]], x[k]] = 0 when we can't determine equality.
 fn differentiate_wrt_expr(

@@ -2029,6 +2029,33 @@ fn outer_descend(
 }
 
 /// Inner[f, list1, list2, g] - generalized inner product
+/// `Inner::normal` for an atomic tensor in `Inner[f, a, b, …]` (`args` as
+/// written): the call to return unevaluated after the message.
+pub fn inner_atomic_tensor(args: &[Expr]) -> Option<Expr> {
+  let position = [1, 2].into_iter().find(|&i| {
+    args.get(i).is_some_and(|tensor| {
+      matches!(
+        crate::evaluator::evaluate_function_call_ast(
+          "AtomQ",
+          std::slice::from_ref(tensor)
+        ),
+        Ok(Expr::Identifier(ref t)) if t == "True"
+      )
+    })
+  })?;
+  let call_expr = call("Inner", args.to_vec());
+  use crate::syntax::MessagePiece;
+  crate::emit_message(&crate::syntax::format_message_pieces(&[
+    MessagePiece::Text(format!(
+      "Inner::normal: Nonatomic expression expected at position {} in ",
+      position + 1
+    )),
+    MessagePiece::Expr(&call_expr),
+    MessagePiece::Text(".".to_string()),
+  ]));
+  Some(call_expr)
+}
+
 pub fn inner_ast(
   f: &Expr,
   list1: &Expr,

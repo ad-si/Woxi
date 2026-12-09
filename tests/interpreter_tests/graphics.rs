@@ -14349,7 +14349,10 @@ mod plot3d {
 
       #[test]
       fn invalid_iterator() {
-        assert!(interpret("SphericalPlot3D[1, 5, 6]").is_err());
+        assert_eq!(
+          interpret("SphericalPlot3D[1, 5, 6]").unwrap(),
+          "SphericalPlot3D[1, 5, 6]"
+        );
       }
     }
 

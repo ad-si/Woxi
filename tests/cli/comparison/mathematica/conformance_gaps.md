@@ -6131,6 +6131,20 @@ Woxi renders its own SVG; `wolframscript` prints `-Graphics-` and exports
 cairo-rendered SVG, so pixel or markup equality is never the goal. What follows
 is where the *drawn* result differs.
 
+### Plot ranges whose variable is no symbol
+
+Where a range of a plot has a number in place of its variable
+(`SphericalPlot3D[1, 5, 6]`, `Plot3D[x, {1, 0, 1}, {y, 0, 1}]`,
+`VectorPlot[{x, y}, {1, 0, 1}, {y, 0, 1}]`, `PolarPlot[f, {1, 2, 3}]`),
+wolframscript fails inside its own code: `StringForm::sfr`, then
+the message `` Internal`LocalizedBlock::novar ``, and for `SphericalPlot3D`
+a run of `Show::gcomb` messages around `$Failed` and symbols of the
+internal context `` Graphics`SphericalPlot3DDump` ``. Woxi reports
+`head::pllim` (`SphericalPlot3D`) or a hard error and leaves the call
+unevaluated. `RegionPlot3D` with a fourth argument that is no range
+returns the internal `` System`SampledPlotsDump`iRegionPlot3D[…] ``;
+Woxi gives a hard error.
+
 ### Products inside picture-label scripts keep an explicit `*`
 
 A symbolic product used as a sub- or superscript of a picture label

@@ -304,12 +304,12 @@ pub fn gamma_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         // Gamma has poles at non-positive integers
         return Ok(id_expr("ComplexInfinity"));
       }
-      // Gamma[n] = (n-1)! for positive integers
-      let mut result = BigInt::from(1);
-      for i in 2..n {
-        result *= i;
-      }
-      Ok(bigint_to_expr(result))
+      // Gamma[n] = (n-1)! for positive integers, by Factorial (which also
+      // refuses a value no memory can hold).
+      crate::evaluator::evaluate_function_call_ast(
+        "Factorial",
+        &[Expr::Integer(n - 1)],
+      )
     }
     None if matches!(&args[0], Expr::Real(_)) => {
       let f = if let Expr::Real(f) = &args[0] {

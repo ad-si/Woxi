@@ -4983,9 +4983,14 @@ pub fn factorial_moment_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 pub fn mean_deviation_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Expr::List(items) = &args[0] {
     if items.is_empty() {
-      return Err(InterpreterError::EvaluationError(
-        "MeanDeviation: list must not be empty".into(),
-      ));
+      crate::emit_message(
+        "MeanDeviation::vecmat1: Argument {} is neither a nonempty vector nor a \
+         nonempty matrix.",
+      );
+      return Ok(Expr::FunctionCall {
+        name: "MeanDeviation".to_string(),
+        args: args.to_vec().into(),
+      });
     }
     if let Some(xs) = machine_real_values(items) {
       let mean = machine_real_mean(&xs);
@@ -5017,9 +5022,14 @@ pub fn mean_deviation_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 pub fn median_deviation_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Expr::List(items) = &args[0] {
     if items.is_empty() {
-      return Err(InterpreterError::EvaluationError(
-        "MedianDeviation: list must not be empty".into(),
-      ));
+      crate::emit_message(
+        "MedianDeviation::vecmat1: Argument {} is neither a nonempty vector nor a \
+         nonempty matrix.",
+      );
+      return Ok(Expr::FunctionCall {
+        name: "MedianDeviation".to_string(),
+        args: args.to_vec().into(),
+      });
     }
     // Compute median
     let median_expr = crate::functions::list_helpers_ast::median_ast(&args[0])?;

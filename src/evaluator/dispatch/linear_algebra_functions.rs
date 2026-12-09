@@ -4526,9 +4526,12 @@ fn lu_decomposition_ast(mat: &Expr) -> Result<Expr, InterpreterError> {
   for row in rows {
     if let Expr::List(entries) = row {
       if entries.len() != cols {
-        return Err(InterpreterError::EvaluationError(
-          "LUDecomposition: matrix must be rectangular".into(),
+        crate::emit_message(&format!(
+          "LUDecomposition::matrix: Argument {} at position 1 is not a \
+           nonempty rectangular matrix.",
+          crate::syntax::expr_to_string(mat)
         ));
+        return Ok(call1("LUDecomposition", mat.clone()));
       }
       matrix.push(entries.to_vec());
     } else {

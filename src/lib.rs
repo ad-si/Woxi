@@ -8100,7 +8100,7 @@ fn round_machine_real_display(f: f64) -> f64 {
 /// the backtick precision marker dropped and the mantissa rounded to that
 /// precision (`` 3.14159265358979323846…`20. `` → `3.1415926535897932385`).
 /// Any `*^exp` scientific suffix is preserved.
-fn bigfloat_display(digits: &str, prec: f64) -> String {
+pub(crate) fn bigfloat_display(digits: &str, prec: f64) -> String {
   let full = syntax::format_bigfloat(digits, prec);
   let (sign, body) = match full.strip_prefix('-') {
     Some(rest) => ("-", rest),

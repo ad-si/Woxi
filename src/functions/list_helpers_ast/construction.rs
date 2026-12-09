@@ -249,8 +249,16 @@ fn table_iterator_failure_message(
       _ if !matches!(iter, Expr::List(_))
         && resolves_count(iter, &bound_vars) => {}
       Expr::List(items) => {
-        if items.is_empty() {
-          continue;
+        if items.is_empty() || items.len() > 4 {
+          use crate::syntax::MessagePiece;
+          return Some(crate::syntax::format_message_pieces(&[
+            MessagePiece::Text(format!("{name}::itform: Argument ")),
+            MessagePiece::Expr(iter),
+            MessagePiece::Text(format!(
+              " at position {position} does not have the correct form for \
+               an iterator."
+            )),
+          ]));
         }
         if items.len() == 1 {
           if !resolves_count(&items[0], &bound_vars) {
@@ -800,6 +808,35 @@ pub fn range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  // A bound past the machine integers, or more elements than a machine
+  // integer counts, is no range; fewer that still cannot fit in memory
+  // fail like any other allocation.
+  if args.iter().any(|a| match a {
+    Expr::Integer(n) => i64::try_from(*n).is_err(),
+    Expr::BigInteger(_) => true,
+    _ => false,
+  }) {
+    return Ok(range_bounds_failure(args));
+  }
+  let numeric: Option<Vec<f64>> = args.iter().map(try_eval_to_f64).collect();
+  if let Some(v) = numeric {
+    let (min, max, step) = match v.as_slice() {
+      [max] => (1.0, *max, 1.0),
+      [min, max] => (*min, *max, 1.0),
+      [min, max, step] => (*min, *max, *step),
+      _ => unreachable!("Range takes 1 to 3 arguments"),
+    };
+    let count = ((max - min) / step).floor() + 1.0;
+    if step != 0.0 && count.is_finite() && count > 0.0 {
+      if count > i64::MAX as f64 {
+        return Ok(range_bounds_failure(args));
+      }
+      crate::evaluator::reserve_memory(
+        (count * std::mem::size_of::<Expr>() as f64) as u128,
+      )?;
+    }
+  }
+
   // Try exact rational arithmetic first
   let all_rational = args.iter().all(|a| expr_to_rational(a).is_some());
 
@@ -863,9 +900,7 @@ pub fn range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       (cur_n, cur_d) = rat_reduce(cur_n, cur_d);
 
       if results.len() > MAX_RANGE_LENGTH {
-        return Err(InterpreterError::EvaluationError(
-          "Range: result too large".into(),
-        ));
+        return Err(crate::evaluator::reserve_memory(u128::MAX).unwrap_err());
       }
       // A long range can exceed a MemoryConstrained budget on its way.
       if results.len() % 4096 == 0 {
@@ -969,9 +1004,7 @@ pub fn range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           return Ok(Expr::List(vec![].into()));
         }
         if count > MAX_RANGE_LENGTH as i128 {
-          return Err(InterpreterError::EvaluationError(
-            "Range: result too large".into(),
-          ));
+          return Err(crate::evaluator::reserve_memory(u128::MAX).unwrap_err());
         }
         let mut results = Vec::with_capacity(count as usize);
         // Reserving the elements can already exceed a MemoryConstrained budget.
@@ -1004,9 +1037,7 @@ pub fn range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         return Ok(Expr::List(vec![].into()));
       }
       if count > MAX_RANGE_LENGTH as i128 {
-        return Err(InterpreterError::EvaluationError(
-          "Range: result too large".into(),
-        ));
+        return Err(crate::evaluator::reserve_memory(u128::MAX).unwrap_err());
       }
       let mut results = Vec::with_capacity(count as usize);
       // Reserving the elements can already exceed a MemoryConstrained budget.
@@ -1061,9 +1092,7 @@ pub fn range_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(Expr::List(vec![].into()));
   }
   if steps >= MAX_RANGE_LENGTH as f64 {
-    return Err(InterpreterError::EvaluationError(
-      "Range: result too large".into(),
-    ));
+    return Err(crate::evaluator::reserve_memory(u128::MAX).unwrap_err());
   }
   let count = steps as usize + 1;
   let mut results = Vec::with_capacity(count);

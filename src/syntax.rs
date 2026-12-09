@@ -21653,7 +21653,16 @@ pub fn format_message_pieces(pieces: &[MessagePiece]) -> String {
     .map(|p| match p {
       MessagePiece::Text(t) => TextBox::atom(t),
       MessagePiece::Expr(e) => {
-        with_display_names(e, |e| with_complex_display(e, expr_to_textbox))
+        // An arbitrary-precision number shows its digits, as in OutputForm
+        // (`5.000000000000000`, not `` 5.`16. ``).
+        let shown =
+          crate::functions::string_ast::map_expr_tree(e, &|e| match e {
+            Expr::BigFloat(digits, prec) => {
+              Some(Expr::Raw(crate::bigfloat_display(digits, *prec)))
+            }
+            _ => None,
+          });
+        with_display_names(&shown, |e| with_complex_display(e, expr_to_textbox))
       }
     })
     .collect();

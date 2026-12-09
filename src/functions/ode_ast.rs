@@ -47,33 +47,36 @@ pub fn dsolve_ast_with_head(
   // internal "DSolve: …" error to the user.
   // Nested lists of equations (`{{eqns…}, {conditions…}}`) are one system,
   // and so is a conjunction (`y''[x] + y[x] == 0 && y[0] == 1`).
-  let is_and =
-    |e: &Expr| matches!(e, Expr::FunctionCall { name, .. } if name == "And");
   let flat_args;
   let solved_args = match args.first() {
-    Some(first)
-      if is_and(first)
-        || matches!(first, Expr::List(items)
-          if items.iter().any(|i| matches!(i, Expr::List(_)) || is_and(i))) =>
+    Some(first @ (Expr::List(_) | Expr::FunctionCall { .. }))
+      if matches!(first, Expr::List(_))
+        || matches!(first, Expr::FunctionCall { name, .. } if name == "And") =>
     {
-      fn flatten(e: &Expr, out: &mut Vec<Expr>) {
-        match e {
-          Expr::List(items) => items.iter().for_each(|i| flatten(i, out)),
-          Expr::FunctionCall { name, args } if name == "And" => {
-            args.iter().for_each(|i| flatten(i, out));
-          }
-          other => out.push(other.clone()),
-        }
-      }
-      let mut eqns = Vec::new();
-      flatten(&args[0], &mut eqns);
-      flat_args = std::iter::once(Expr::List(eqns.into()))
+      flat_args = std::iter::once(flatten_equation_system(first))
         .chain(args[1..].iter().cloned())
         .collect::<Vec<_>>();
       &flat_args[..]
     }
     _ => args,
   };
+  if let Some(first) = solved_args.first()
+    && let Some(bad) = first_non_equation(first)
+  {
+    crate::emit_message(&if head == "DSolveValue" {
+      "DSolveValue::deqn: Equation or list of equations expected in the \
+       first argument."
+        .to_string()
+    } else {
+      format!(
+        "{head}::deqn: Equation or list of equations expected instead of {} \
+         in the first argument {}.",
+        crate::syntax::expr_to_string(bad),
+        crate::syntax::expr_to_string(&args[0])
+      )
+    });
+    return Ok(unevaluated(head, args));
+  }
   if let Some(result) = dsolve_single_variable_pde(solved_args)? {
     return Ok(result);
   }
@@ -1412,35 +1415,26 @@ pub fn ndsolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   ndsolve_ast_with_head(args, "NDSolve")
 }
 
-/// `a == b && c == d` (or a list with such conjunctions in it) as the
-/// flat list of equations `{a == b, c == d}`.
-fn split_conjoined_equations(equations: &Expr) -> Expr {
-  fn push(e: &Expr, out: &mut Vec<Expr>) {
+/// A system of differential equations as one flat list: nested lists of
+/// equations (`{{eqns…}, {conditions…}}`) and conjunctions
+/// (`y''[x] + y[x] == 0 && y[0] == 1`) taken apart.
+fn flatten_equation_system(equations: &Expr) -> Expr {
+  fn flatten(e: &Expr, out: &mut Vec<Expr>) {
     match e {
+      Expr::List(items) => items.iter().for_each(|i| flatten(i, out)),
       Expr::FunctionCall { name, args } if name == "And" => {
-        args.iter().for_each(|a| push(a, out));
+        args.iter().for_each(|i| flatten(i, out));
       }
       other => out.push(other.clone()),
     }
   }
-  let is_and =
-    |e: &Expr| matches!(e, Expr::FunctionCall { name, .. } if name == "And");
-  match equations {
-    Expr::List(items) if items.iter().any(is_and) => {
-      let mut out = Vec::new();
-      items.iter().for_each(|e| push(e, &mut out));
-      Expr::List(out.into())
-    }
-    e if is_and(e) => {
-      let mut out = Vec::new();
-      push(e, &mut out);
-      Expr::List(out.into())
-    }
-    other => other.clone(),
-  }
+  let mut out = Vec::new();
+  flatten(equations, &mut out);
+  Expr::List(out.into())
 }
 
-/// The first entry of NDSolve's equations (lists of them nest freely) that
+/// The first entry of a system of differential equations (lists of them
+/// nest freely) that
 /// is not an equation, an event or a boundary condition.
 fn first_non_equation(e: &Expr) -> Option<&Expr> {
   match e {
@@ -1522,7 +1516,13 @@ pub fn ndsolve_ast_with_head(
   let written_equations = evaluated[0].clone();
   // Equations joined by `&&` are a list of them.
   if let Some(equations) = evaluated.first_mut() {
-    *equations = split_conjoined_equations(equations);
+    let conjoined =
+      |e: &Expr| matches!(e, Expr::FunctionCall { name, .. } if name == "And");
+    if conjoined(equations)
+      || matches!(equations, Expr::List(items) if items.iter().any(conjoined))
+    {
+      *equations = flatten_equation_system(equations);
+    }
   }
   // Each one must be an equation (or an event or boundary condition).
   if let Some(bad) = first_non_equation(&evaluated[0]) {

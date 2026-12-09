@@ -4189,11 +4189,41 @@ pub fn projection_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 ///   - `{{x1, y1}, {x2, y2}, …}` with explicit x-y pairs
 ///
 /// Returns `c1*f1 + c2*f2 + … + cm*fm`.
+/// `{head}::fitd` for data that is not a list.
+fn emit_fit_data_failure(head: &str, data: &Expr) {
+  use crate::syntax::MessagePiece;
+  crate::emit_message(&crate::syntax::format_message_pieces(&[
+    MessagePiece::Text(format!("{head}::fitd: The first argument ")),
+    MessagePiece::Expr(data),
+    MessagePiece::Text(format!(
+      " in {head} is not a list or a rectangular array."
+    )),
+  ]));
+}
+
+/// The first of a fit's variables (one, or a list of them) that is none.
+fn first_invalid_fit_variable(vars: &Expr) -> Option<&Expr> {
+  let invalid = crate::functions::calculus_ast::is_invalid_variable;
+  match vars {
+    Expr::List(items) => items.iter().find(|v| invalid(v)),
+    single => invalid(single).then_some(single),
+  }
+}
+
 pub fn fit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 3 {
     return Err(InterpreterError::EvaluationError(
       "Fit expects exactly 3 arguments".into(),
     ));
+  }
+
+  if !matches!(&args[0], Expr::List(_)) {
+    emit_fit_data_failure("Fit", &args[0]);
+    return Ok(unevaluated("Fit", args));
+  }
+  if let Some(bad) = first_invalid_fit_variable(&args[2]) {
+    crate::functions::calculus_ast::emit_invalid_variable("General", bad);
+    return Ok(unevaluated("Fit", args));
   }
 
   // A variable need not be a symbol (`#`, `Subscript[x, 1]`): each other
@@ -4239,14 +4269,10 @@ pub fn fit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }));
   }
 
-  // Extract basis functions
+  // Extract basis functions; a single one need not be in a list.
   let basis = match &args[1] {
     Expr::List(items) => items.clone(),
-    _ => {
-      return Err(InterpreterError::EvaluationError(
-        "Fit: second argument must be a list of basis functions".into(),
-      ));
-    }
+    single => vec![single.clone()].into(),
   };
 
   // The variable, or a list of them for rows `{x1, …, xn, f}`.
@@ -4336,6 +4362,9 @@ pub fn fit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Check if basis function is just the constant 1
     if matches!(&basis[j], Expr::Integer(1)) {
       terms.push(coeff_expr);
+    } else if let Some(value) = try_eval_to_f64(&basis[j]) {
+      // A numeric basis function (`Fit[data, {2}, x]`) multiplies out.
+      terms.push(Expr::Real(*c * value));
     } else {
       terms.push(times(vec![coeff_expr, basis[j].clone()]));
     }
@@ -10264,9 +10293,12 @@ pub fn lattice_reduce_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Verify all vectors have the same dimension
   let dim = basis[0].len();
   if basis.iter().any(|v| v.len() != dim) {
-    return Err(InterpreterError::EvaluationError(
-      "LatticeReduce: all vectors must have the same dimension".into(),
+    crate::emit_message(&format!(
+      "LatticeReduce::matrix: Argument {} at position 1 is not a nonempty \
+       rectangular matrix.",
+      crate::syntax::expr_to_string(&args[0])
     ));
+    return Ok(unevaluated("LatticeReduce", args));
   }
 
   // Run LLL algorithm
@@ -16164,10 +16196,17 @@ pub fn design_matrix_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   let Expr::List(data) = &args[0] else {
-    return Err(InterpreterError::EvaluationError(
-      "DesignMatrix: first argument must be a list of data points".into(),
-    ));
+    emit_fit_data_failure("DesignMatrix", &args[0]);
+    return Ok(unevaluated("DesignMatrix", args));
   };
+  if let Some(bad) = first_invalid_fit_variable(&args[2]) {
+    crate::functions::calculus_ast::emit_invalid_variable("General", bad);
+    return Ok(unevaluated("DesignMatrix", args));
+  }
+  // No data: no design matrix.
+  if data.is_empty() {
+    return Ok(Expr::Integer(0));
+  }
 
   // Every data point needs one coordinate per variable (a 1-D list has
   // one, its position) besides the response.
