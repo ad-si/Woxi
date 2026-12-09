@@ -2,6 +2,9 @@
 
 # Unreleased
 
+- A 3D plot's `AxesLabel` that `TraditionalForm` writes as a fraction
+    (`1/a`, `x/(y + 1)`) is typeset with the numerator stacked over a
+    fraction bar, as on a 2D plot, instead of inline as "1/a".
 - A two-color `Filling` between curves (`FillingStyle -> {below, above}`)
     follows a curve's vertical steps (repeated x values), as in
     `ListLinePlot` data that stays at one x for several points. The fill

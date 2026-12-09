@@ -6834,7 +6834,17 @@ fn draw_axes_on_box_with_ticks(
           .iter()
           .map(|(_, label)| tick_label_width_3d(label, tick_font_size))
           .fold(f64::from(tick_font_size) * 0.45, f64::max);
-        let half_h = font_size as f64 * 0.5;
+        // A typeset label (a stacked fraction, `1/a`) is a picture set at
+        // the label font; its size in pixels at this axis's font.
+        let picture = crate::functions::graphics::axes_label_picture_size(
+          label,
+        )
+        .map(|(w, h)| {
+          let k =
+            f64::from(font_size) / crate::functions::plot_padding::LABEL_FONT;
+          (w * k, h * k)
+        });
+        let half_h = picture.map_or(font_size as f64 * 0.5, |(_, h)| h * 0.5);
         // A label string holding newlines (`"rate\n(units)"`) is set as
         // a block of lines centered on its anchor.
         let lines: Vec<String> = if label.contains('\n') {
@@ -6849,10 +6859,15 @@ fn draw_axes_on_box_with_ticks(
         // past them. The width is that of the label as set, a styled
         // `Style[…, Large]` label's at its own font size. Wolfram sets
         // every axis label upright, the z axis's too.
-        let own_w = lines
-          .iter()
-          .map(|line| label_half_width(line, font_size))
-          .fold(0.0_f64, f64::max);
+        let own_w = picture.map_or_else(
+          || {
+            lines
+              .iter()
+              .map(|line| label_half_width(line, font_size))
+              .fold(0.0_f64, f64::max)
+          },
+          |(w, _)| w * 0.5,
+        );
         let side = TICK_LABEL_OFFSET * 0.6 + tick_w + own_w;
         let below = TICK_LABEL_OFFSET
           + half_h
@@ -6875,29 +6890,43 @@ fn draw_axes_on_box_with_ticks(
         } else {
           (mid_x + perpx * offset * sign, mid_y + perpy * offset * sign)
         };
-        let content = if lines.len() == 1 {
-          lines[0].clone()
-        } else {
-          use std::fmt::Write;
-          let mut out = String::new();
-          for (i, line) in lines.iter().enumerate() {
-            let dy = if i == 0 { -block_shift } else { pitch };
-            let _ = write!(
-              out,
-              "<tspan x=\"{lx:.1}\" dy=\"{dy:.1}\">{}</tspan>",
-              crate::functions::graphics::tspan_line(line)
-            );
+        if let Some((w, h)) = picture {
+          if let Some(markup) = crate::functions::plot::tick_label_picture_svg(
+            label,
+            (lx, ly),
+            (0.5, 0.5),
+            f64::from(font_size),
+            axis_color,
+          ) {
+            svg.push_str(&markup);
+            extent.add(lx - w / 2.0, ly - h / 2.0);
+            extent.add(lx + w / 2.0, ly + h / 2.0);
           }
-          out
-        };
-        svg.push_str(&format!(
+        } else {
+          let content = if lines.len() == 1 {
+            lines[0].clone()
+          } else {
+            use std::fmt::Write;
+            let mut out = String::new();
+            for (i, line) in lines.iter().enumerate() {
+              let dy = if i == 0 { -block_shift } else { pitch };
+              let _ = write!(
+                out,
+                "<tspan x=\"{lx:.1}\" dy=\"{dy:.1}\">{}</tspan>",
+                crate::functions::graphics::tspan_line(line)
+              );
+            }
+            out
+          };
+          svg.push_str(&format!(
           "<text x=\"{lx:.1}\" y=\"{ly:.1}\" font-size=\"{font_size}\" fill=\"{axis_color}\" text-anchor=\"middle\" dominant-baseline=\"middle\"{}>{content}</text>\n",
           font_face_attrs(look.label_faces[ai]),
         ));
-        for (i, line) in lines.iter().enumerate() {
-          let line_y = ly - block_shift + i as f64 * pitch;
-          let (line_w, line_h) = markup_text_size(line, font_size as f64);
-          extent.add_box(lx, line_y, line_w, line_h, "middle");
+          for (i, line) in lines.iter().enumerate() {
+            let line_y = ly - block_shift + i as f64 * pitch;
+            let (line_w, line_h) = markup_text_size(line, font_size as f64);
+            extent.add_box(lx, line_y, line_w, line_h, "middle");
+          }
         }
       }
     }
@@ -21606,6 +21635,13 @@ fn axis_label_markup(expr: &Expr, default: Option<&str>) -> Option<String> {
     Expr::String(_) => {
       let markup = crate::functions::graphics::expr_to_svg_markup(expr);
       (!markup.is_empty()).then_some(markup)
+    }
+    // An expression TraditionalForm stacks (`1/a`) is typeset as a
+    // picture, as on a 2-D plot.
+    _ if let Some(picture) =
+      crate::functions::graphics::axes_label_fraction_picture(expr) =>
+    {
+      Some(picture)
     }
     _ => {
       use crate::functions::graphics::{

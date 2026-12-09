@@ -11812,6 +11812,31 @@ mod plot3d {
       assert!(!svg.contains(">z<"), "{svg}");
     }
 
+    // An axis label TraditionalForm writes as a stacked fraction (`1/a`,
+    // `x/(y + 1)`) is typeset as a picture with the numerator over a
+    // fraction bar, as on a 2-D plot; it used to be drawn inline as "1/a".
+    #[test]
+    fn fraction_axes_labels_stack_in_3d() {
+      for code in [
+        "Plot3D[x y, {x, 0, 1}, {y, 0, 1}, AxesLabel -> {1/a, q, i}]",
+        "Graphics3D[Point[{0, 0, 0}], Axes -> True, \
+         AxesLabel -> {u, x/(y + 1), v}]",
+      ] {
+        let svg = export_svg(code);
+        assert!(!svg.contains("1/<tspan"), "{code}: {svg}");
+        assert!(!svg.contains("/(<tspan"), "{code}: {svg}");
+        // The nested picture of the fraction, with its fraction bar.
+        assert!(
+          svg.matches("<svg ").count() >= 2,
+          "{code}: no typeset picture: {svg}"
+        );
+        assert!(
+          svg.contains("stroke=\"currentColor\""),
+          "{code}: no fraction bar: {svg}"
+        );
+      }
+    }
+
     // An expression axis label is typeset in `TraditionalForm`, as on a
     // 2-D plot: `x[t]` reads x(t) with italic letters, not `x[t]`.
     #[test]
