@@ -5506,18 +5506,18 @@ font-size=\"90%\">i</tspan>"
     for code in ["Sum[PolyGamma[k], k]", "Sum[k*PolyGamma[k], k]"] {
       let result = interpret(code).unwrap();
       assert!(
-        !result.contains("Indeterminate"),
+        !result.contains("Indeterminate") && !result.contains("$sum_indef"),
         "{code}: a pole at the boundary must not poison the whole sum, got {result}"
       );
-      // The antidifference has no closed form either (no `Sum` handling for
-      // `PolyGamma`), so the rewrite must hand back the original call
-      // unevaluated rather than a partial rewrite still holding the
-      // internal `$sum_indef_k_$` dummy — which would otherwise leak either
-      // as a bare occurrence, or (worse) get blindly substituted back to
-      // `k` and shadow the free `k` inside the held `Sum`'s own iterator
-      // spec (`Sum[PolyGamma[k], {k, 1, -1 + k}]`, ill-formed).
-      assert_eq!(result, code, "{code}: must stay unevaluated verbatim");
     }
+    // An antidifference that does not close must hand back the original
+    // call unevaluated rather than a partial rewrite still holding the
+    // internal `$sum_indef_k_$` dummy, or one whose bound variable shadows
+    // the free `k` inside the held `Sum`'s own iterator spec.
+    assert_eq!(
+      interpret("Sum[k*PolyGamma[1, k], k]").unwrap(),
+      "Sum[k*PolyGamma[1, k], k]"
+    );
     assert!(
       !interpret("Sum[Log[i], i]").unwrap().contains("Infinity"),
       "a plain (non-ComplexInfinity) infinite boundary term must not poison \
@@ -5537,6 +5537,50 @@ font-size=\"90%\">i</tspan>"
          not leak the internal dummy variable or produce an ill-formed \
          iterator that shadows its own free variable"
       );
+    }
+  }
+
+  /// `Sum[k^s PolyGamma[0, k], {k, 1, n}]` closes by summation by parts
+  /// (ΔPolyGamma[0, k] = 1/k), which also closes the indefinite sum.
+  #[test]
+  fn test_sum_of_power_times_digamma() {
+    clear_state();
+    assert_eq!(
+      interpret("Sum[k*PolyGamma[k], k]").unwrap(),
+      "-1/4*((-1 + k)*(2 + k)) + ((-1 + k)*k*PolyGamma[0, k])/2"
+    );
+    assert_eq!(
+      interpret("Sum[PolyGamma[k], k]").unwrap(),
+      "1 - k + (-1 + k)*PolyGamma[0, k]"
+    );
+    assert_eq!(
+      interpret("Sum[k*PolyGamma[0, k], {k, 1, n}]").unwrap(),
+      "-1/4*(n*(3 + n)) + (n*(1 + n)*PolyGamma[0, 1 + n])/2"
+    );
+    // No message from probing the summand's pole at the boundary k = 0.
+    let r = interpret_with_stdout("Sum[k^2*PolyGamma[k], k]").unwrap();
+    assert!(
+      r.stdout.is_empty() && r.warnings.is_empty(),
+      "unexpected messages: {} {:?}",
+      r.stdout,
+      r.warnings
+    );
+    // The closed form agrees with the brute-force sum for many (s, n).
+    for s in 0..=9 {
+      for n in [1, 2, 5, 9] {
+        let diff = interpret(&format!(
+          "Simplify[FunctionExpand[(Sum[k^{s}*PolyGamma[k], {{k, 1, m}}] /. m -> {n}) \
+           - Sum[k^{s}*PolyGamma[k], {{k, 1, {n}}}]]]"
+        ))
+        .unwrap();
+        assert_eq!(diff, "0", "s = {s}, n = {n}");
+        let indefinite = interpret(&format!(
+          "Simplify[FunctionExpand[(Sum[k^{s}*PolyGamma[k], k] /. k -> {n} + 1) \
+           - Sum[k^{s}*PolyGamma[k], {{k, 1, {n}}}]]]"
+        ))
+        .unwrap();
+        assert_eq!(indefinite, "0", "indefinite, s = {s}, n = {n}");
+      }
     }
   }
 

@@ -23772,6 +23772,96 @@ pub struct BoxLayout {
   pub elements: String,
 }
 
+/// The lines a typeset row breaks onto inside a pane `width` points wide:
+/// its items (with nested rows flattened, under `TagBox`/`FormBox`
+/// wrappers) are packed greedily, a line ending only after an operator or a
+/// comma, as the front end breaks a long formula. `None` when
+/// the content is no row or has no break point.
+fn pane_box_lines(
+  content: &Expr,
+  width: f64,
+  font_size: f64,
+) -> Option<Vec<BoxLayout>> {
+  fn peel(e: &Expr) -> &Expr {
+    match e {
+      Expr::FunctionCall { name, args }
+        if matches!(name.as_str(), "TagBox" | "FormBox")
+          && !args.is_empty() =>
+      {
+        peel(&args[0])
+      }
+      other => other,
+    }
+  }
+  fn flatten(e: &Expr, out: &mut Vec<Expr>) {
+    match e {
+      Expr::FunctionCall { name, args }
+        if name == "RowBox" && args.len() == 1 =>
+      {
+        if let Expr::List(items) = &args[0] {
+          for item in items {
+            flatten(item, out);
+          }
+        } else {
+          out.push(e.clone());
+        }
+      }
+      other => out.push(other.clone()),
+    }
+  }
+  let row = peel(content);
+  if !matches!(row, Expr::FunctionCall { name, .. } if name == "RowBox") {
+    return None;
+  }
+  let mut tokens = Vec::new();
+  flatten(row, &mut tokens);
+  let breaks_after = |e: &Expr| {
+    matches!(e, Expr::String(t) if matches!(t.trim(),
+      "+" | "-" | "\u{2212}" | "=" | "==" | "\u{F431}" | "," | "*"
+        | "\u{00D7}" | "<" | ">" | "\u{2264}" | "\u{2265}" | "\u{2260}"
+        | "->" | "\u{2192}"))
+  };
+  // Chunks that may not be split: each ends after a break point.
+  let mut chunks: Vec<Vec<Expr>> = vec![Vec::new()];
+  for token in tokens {
+    let ends = breaks_after(&token);
+    chunks.last_mut()?.push(token);
+    if ends {
+      chunks.push(Vec::new());
+    }
+  }
+  chunks.retain(|c| !c.is_empty());
+  if chunks.len() < 2 {
+    return None;
+  }
+  let lay = |items: &[Expr]| {
+    layout_box(
+      &call1("RowBox", Expr::List(items.to_vec().into())),
+      font_size,
+    )
+  };
+  let mut lines: Vec<Vec<Expr>> = Vec::new();
+  let mut current: Vec<Expr> = Vec::new();
+  for chunk in chunks {
+    let limit = if lines.is_empty() {
+      width
+    } else {
+      width - font_size
+    };
+    let mut candidate = current.clone();
+    candidate.extend(chunk.iter().cloned());
+    if current.is_empty() || lay(&candidate).width <= limit {
+      current = candidate;
+    } else {
+      lines.push(std::mem::replace(&mut current, chunk));
+    }
+  }
+  if !current.is_empty() {
+    lines.push(current);
+  }
+  Some(lines.iter().map(|line| lay(line)).collect())
+}
+
 /// Character advance of the monospace font used to display typeset text in the
 /// visual hosts, as a fraction of the font size. The Playground/Studio map the
 /// SVG `<text font-family="monospace">` we emit onto Atkinson Hyperlegible Mono
@@ -26293,6 +26383,70 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
           height: h,
           baseline: margin + pad + content.baseline,
           elements,
+        }
+      }
+
+      // PaneBox[boxes, ImageSize -> w | {w, h}, …]: the content set at the
+      // top left of a panel of that size; an `Automatic` (or missing)
+      // dimension takes the content's own.
+      "PaneBox" if !args.is_empty() => {
+        let content = layout_box(&args[0], font_size);
+        let (mut w, mut h) = (content.width, content.height);
+        for opt in &args[1..] {
+          if let Expr::Rule {
+            pattern,
+            replacement,
+          } = opt
+            && matches!(pattern.as_ref(), Expr::Identifier(k) if k == "ImageSize")
+          {
+            match replacement.as_ref() {
+              Expr::List(wh) if wh.len() == 2 => {
+                if let Some(x) = try_eval_to_f64(&wh[0]) {
+                  w = x.max(0.0);
+                }
+                if let Some(y) = try_eval_to_f64(&wh[1]) {
+                  h = y.max(0.0);
+                }
+              }
+              other => {
+                if let Some(x) = try_eval_to_f64(other) {
+                  w = x.max(0.0);
+                }
+              }
+            }
+          }
+        }
+        // A row wider than a fixed-width pane breaks onto further lines.
+        if content.width > w + 0.5
+          && let Some(lines) = pane_box_lines(&args[0], w, font_size)
+        {
+          let indent = font_size;
+          let gap = font_size * 0.25;
+          let mut y = 0.0;
+          let mut elements = String::new();
+          let mut baseline = 0.0;
+          for (i, line) in lines.iter().enumerate() {
+            let dx = if i == 0 { 0.0 } else { indent };
+            if i == 0 {
+              baseline = line.baseline;
+            } else {
+              y += gap;
+            }
+            elements.push_str(&line.translate(dx, y));
+            y += line.height;
+          }
+          return BoxLayout {
+            width: w,
+            height: h.max(y),
+            baseline,
+            elements,
+          };
+        }
+        BoxLayout {
+          width: w,
+          height: h,
+          baseline: content.baseline,
+          elements: content.elements,
         }
       }
 
@@ -30832,6 +30986,9 @@ pub fn boxes_to_svg(expr: &Expr) -> String {
       // FormBox[boxes, form] → render boxes, ignore the form marker
       "FormBox" if !args.is_empty() => boxes_to_svg(&args[0]),
 
+      // PaneBox[boxes, opts...] → render boxes; the pane only sizes them
+      "PaneBox" if !args.is_empty() => boxes_to_svg(&args[0]),
+
       // InterpretationBox[display, interpretation] → render display part only
       "InterpretationBox" if args.len() >= 2 => boxes_to_svg(&args[0]),
 
@@ -34224,6 +34381,7 @@ pub fn estimate_box_display_width(expr: &Expr) -> f64 {
       }
       "TagBox" if args.len() >= 2 => estimate_box_display_width(&args[0]),
       "FormBox" if !args.is_empty() => estimate_box_display_width(&args[0]),
+      "PaneBox" if !args.is_empty() => estimate_box_display_width(&args[0]),
       "InterpretationBox" if args.len() >= 2 => {
         estimate_box_display_width(&args[0])
       }
