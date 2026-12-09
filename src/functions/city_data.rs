@@ -131,6 +131,25 @@ fn matches(spec: &Expr) -> Option<Vec<(&City, &[String; 3])>> {
   Some(found)
 }
 
+/// The `(latitude, longitude)` of the city a `{name, region, country}` city
+/// name (or a `{name, country}`/`name` query) stands for. A region spelled
+/// differently from the bundled data (`"DistritoFederal"` vs.
+/// `"FederalDistrict"`) still finds the city by its name and country.
+pub fn city_coordinates(name: &Expr) -> Option<(f64, f64)> {
+  let primary = |spec: &Expr| {
+    matches(spec)?
+      .into_iter()
+      .find(|(city, id)| city.entities.first() == Some(*id))
+      .map(|(city, _)| (city.coordinates[0], city.coordinates[1]))
+  };
+  primary(name).or_else(|| match name {
+    Expr::List(parts) if parts.len() == 3 => {
+      primary(&Expr::List(vec![parts[0].clone(), parts[2].clone()].into()))
+    }
+    _ => None,
+  })
+}
+
 fn entity(id: &[String; 3]) -> Expr {
   call(
     "Entity",

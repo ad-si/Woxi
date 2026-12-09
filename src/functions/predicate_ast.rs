@@ -1242,15 +1242,63 @@ pub fn prime_power_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let abs_n = n.abs();
       // Check if it's a prime power via factorization
       // For BigInteger, convert to u128 if possible
-      match abs_n.clone().try_into() {
-        Ok(v) => v,
-        Err(_) => {
-          // Too large, check if it's prime itself
-          return Ok(bool_expr(crate::functions::math_ast::is_prime_bigint(
-            &abs_n,
-          )));
+      if let Ok(v) = abs_n.clone().try_into() {
+        v
+      } else {
+        // Too large to trial-divide: n is a prime power iff some exact
+        // k-th root of it is prime.
+        let bits = abs_n.bits() as u32;
+        for k in 1..=bits {
+          let r = abs_n.nth_root(k);
+          if r.pow(k) == abs_n
+            && crate::functions::math_ast::is_prime_bigint(&r)
+          {
+            return Ok(bool_expr(true));
+          }
         }
+        return Ok(bool_expr(false));
       }
+    }
+    // A machine number is not an exact number.
+    other
+      if crate::syntax::contains_inexact(other)
+        && matches!(
+          crate::evaluator::evaluate_function_call_ast("NumberQ", args),
+          Ok(Expr::Identifier(ref t)) if t == "True"
+        ) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "PrimePowerQ::exact: Argument ",
+        other,
+        " in PrimePowerQ is not an exact number.",
+      ));
+      return Ok(unevaluated("PrimePowerQ", args));
+    }
+    // A Gaussian integer is tested over the Gaussian integers.
+    other if is_complex_number(other) => {
+      let gaussian = matches!(
+        (
+          crate::evaluator::evaluate_function_call_ast("Re", args),
+          crate::evaluator::evaluate_function_call_ast("Im", args),
+        ),
+        (
+          Ok(Expr::Integer(_) | Expr::BigInteger(_)),
+          Ok(Expr::Integer(_) | Expr::BigInteger(_))
+        )
+      );
+      if !gaussian {
+        return Ok(bool_expr(false));
+      }
+      return crate::evaluator::evaluate_function_call_ast(
+        "PrimePowerQ",
+        &[
+          other.clone(),
+          Expr::Rule {
+            pattern: Box::new(Expr::Identifier("GaussianIntegers".into())),
+            replacement: Box::new(Expr::Identifier("True".into())),
+          },
+        ],
+      );
     }
     _ => return Ok(bool_expr(false)),
   };
@@ -1997,6 +2045,8 @@ pub fn square_free_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     // An explicit real number is never square-free (SquareFreeQ[5.0] -> False).
     Expr::Real(_) => Ok(bool_expr(false)),
+    // A string is an atom with no square factor, like a symbol.
+    Expr::String(_) => Ok(bool_expr(true)),
     Expr::BigInteger(n) => {
       use num_traits::Zero;
       let mut num = if n < &BigInt::from(0) {
@@ -2993,7 +3043,29 @@ pub fn leap_year_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         s.trim().chars().take_while(char::is_ascii_digit).collect();
       match digits.parse::<i128>() {
         Ok(y) if !digits.is_empty() => y,
-        _ => return Ok(bool_expr(false)),
+        // Any other string is read as a date ("March 2024"); one that is
+        // no date at all reports LeapYearQ::date.
+        _ => match crate::functions::datetime_ast::parse_date_string(s)
+          .map(|(y, _, _)| Expr::List(vec![Expr::Integer(y as i128)].into()))
+          .ok_or(())
+        {
+          Ok(Expr::List(ref parts)) if !parts.is_empty() => {
+            match extract_year(&parts[0]) {
+              Some(y) => y,
+              None => return Ok(bool_expr(false)),
+            }
+          }
+          _ => {
+            crate::emit_message(&format!(
+              "LeapYearQ::date: Expression {s} cannot be interpreted as a \
+               date specification."
+            ));
+            return Ok(Expr::FunctionCall {
+              name: "LeapYearQ".to_string(),
+              args: args.to_vec().into(),
+            });
+          }
+        },
       }
     }
     // Other forms return False

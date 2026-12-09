@@ -1872,6 +1872,39 @@ pub fn peak_detect_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  // The data is a list of explicit real numbers (Pi or I are refused) and
+  // the scale a non-negative real.
+  let is_real_number = |e: &Expr| match e {
+    Expr::Integer(_)
+    | Expr::BigInteger(_)
+    | Expr::Real(_)
+    | Expr::BigFloat(..) => true,
+    Expr::FunctionCall { name, args } => {
+      name == "Rational" && args.iter().all(|a| matches!(a, Expr::Integer(_)))
+    }
+    _ => false,
+  };
+  if !matches!(&args[0], Expr::List(items) if items.iter().all(is_real_number))
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "PeakDetect::arg: The argument ",
+      &args[0],
+      " at position 1 is not a consistent list of real values.",
+    ));
+    return Ok(unevaluated("PeakDetect", args));
+  }
+  if let Some(scale) = args.get(1)
+    && !(crate::functions::predicate_ast::is_numeric_q(scale)
+      && crate::functions::math_ast::try_eval_to_f64(scale)
+        .is_some_and(|v| v >= 0.0))
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      "PeakDetect::scale: The scale ",
+      scale,
+      " at position 2 should be a non-negative real number.",
+    ));
+    return Ok(unevaluated("PeakDetect", args));
+  }
   let Expr::List(data) = &args[0] else {
     return Ok(unevaluated("PeakDetect", args));
   };

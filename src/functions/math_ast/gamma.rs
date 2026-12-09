@@ -804,9 +804,13 @@ pub fn beta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
-  // Numeric evaluation
-  if let (Some(a_f), Some(b_f)) = (expr_to_f64(&args[0]), expr_to_f64(&args[1]))
-    && (matches!(&args[0], Expr::Real(_)) || matches!(&args[1], Expr::Real(_)))
+  // Numeric evaluation: one machine argument makes the other, exact
+  // numeric one (Sqrt[2], Pi) machine too.
+  if (matches!(&args[0], Expr::Real(_)) || matches!(&args[1], Expr::Real(_)))
+    && let (Some(a_f), Some(b_f)) = (
+      crate::functions::math_ast::try_eval_to_f64(&args[0]),
+      crate::functions::math_ast::try_eval_to_f64(&args[1]),
+    )
   {
     // Beta[a, b] = Gamma[a] Gamma[b] / Gamma[a+b]. A non-positive integer a or
     // b is a numerator pole; a non-positive integer a+b is a denominator pole.
@@ -870,7 +874,12 @@ fn incomplete_beta_ast(
       matches!(e, Expr::Integer(_) | Expr::Real(_) | Expr::BigInteger(_))
         || matches!(e, Expr::FunctionCall { name, .. } if name == "Rational")
     };
-    if is_num(a) && is_num(b) {
+    let machine_numeric = (contains_inexact_real(z)
+      || contains_inexact_real(a)
+      || contains_inexact_real(b))
+      && crate::functions::math_ast::try_eval_to_f64(a).is_some()
+      && crate::functions::math_ast::try_eval_to_f64(b).is_some();
+    if (is_num(a) && is_num(b)) || machine_numeric {
       let base = beta_ast(&[a.clone(), b.clone()])?;
       if matches!(z, Expr::Real(_)) {
         return crate::evaluator::evaluate_function_call_ast("N", &[base]);
@@ -1149,6 +1158,22 @@ pub fn log_gamma_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         gamma_result,
       ));
     }
+    if *d == 2 && *n < 0 {
+      // Negative half-integer: Log[|Gamma[z]|] - I Pi Ceiling[-z], the
+      // continuation that crosses no branch cut.
+      let gamma_result = gamma_ast(std::slice::from_ref(z))?;
+      let turns = (-*n + 1) / 2;
+      return crate::evaluator::evaluate_expr_to_expr(&call(
+        "Plus",
+        vec![
+          call1("Log", call1("Abs", gamma_result)),
+          call(
+            "Times",
+            vec![Expr::Integer(-turns), id_expr("I"), id_expr("Pi")],
+          ),
+        ],
+      ));
+    }
     if *n <= 0 && *d > 0 && *n % *d == 0 {
       // Non-positive integer
       return Ok(id_expr("Infinity"));
@@ -1169,6 +1194,12 @@ pub fn log_gamma_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // Log[Gamma[f]] loses most of its digits near the zeros at 1 and 2
       // (LogGamma[2.2] was off by 2e-15).
       let (result, _) = libm::lgamma_r(f);
+      // Left of 0 the analytic continuation has the imaginary part
+      // -π ⌈-f⌉ (the branch of Log[Gamma] that crosses no cut).
+      if f < 0.0 {
+        let im = -std::f64::consts::PI * (-f).ceil();
+        return Ok(build_complex_float_expr(result, im));
+      }
       return Ok(Expr::Real(result));
     }
   }
@@ -1177,6 +1208,26 @@ pub fn log_gamma_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // forward-shift + Stirling series. Wolfram's LogGamma is the analytic
   // continuation, which can differ from Log[Gamma[z]] by a 2πi multiple
   // for z to the left of the imaginary axis.
+  // A machine complex on the real axis (`-2.5 + 0. I`): the real value
+  // and its branch, kept complex.
+  if let Some((re, im)) = try_extract_complex_float(z)
+    && im == 0.0
+    && !matches!(z, Expr::Real(_))
+    && contains_inexact_real(z)
+    && !(re <= 0.0 && re == re.floor())
+  {
+    let (lr, _) = libm::lgamma_r(re);
+    let li = if re < 0.0 {
+      -std::f64::consts::PI * (-re).ceil()
+    } else {
+      0.0
+    };
+    return Ok(
+      crate::functions::math_ast::numeric_utils::build_complex_float_expr_keep_real(
+        lr, li,
+      ),
+    );
+  }
   if let Some((re, im)) = try_extract_complex_float(z)
     && im != 0.0
     && contains_inexact_real(z)
@@ -2184,6 +2235,72 @@ pub fn barnes_g_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Err(InterpreterError::EvaluationError(
       "BarnesG expects 1 argument".into(),
     ));
+  }
+
+  // Half-integers: G(1/2) = 2^(1/24) E^(1/8) / (Glaisher^(3/2) Pi^(1/4)),
+  // stepped by G(z + 1) = Gamma(z) G(z) to n + 1/2. Each step multiplies by
+  // Gamma(j + 1/2) = (2j)! Sqrt[Pi] / (4^j j!) (or divides by
+  // Gamma(1/2 - j) = (-4)^j j! Sqrt[Pi] / (2j)!), so the value is a
+  // rational times Pi^(n/2) times G(1/2).
+  if let Expr::FunctionCall { name, args: r } = &args[0]
+    && name == "Rational"
+    && let [Expr::Integer(num), Expr::Integer(2)] = r.as_slice()
+    && num.abs() <= 20001
+  {
+    use crate::evaluator::evaluate_function_call_ast as ev;
+    let rat = |p: i128, q: i128| {
+      call("Rational", vec![Expr::Integer(p), Expr::Integer(q)])
+    };
+    let n = (num - 1) / 2; // the argument is n + 1/2
+    // n >= 0: prod_{j<n} (2j-1)!!/2^j = prod_{i<n} (2i-1)^(n-i) / 2^(n(n-1)/2)
+    // n = -m: prod_{j<=m} (-1)^j (2j-1)!!/2^j
+    //       = ± prod_{i<=m} (2i-1)^(m-i+1) / 2^(m(m+1)/2)
+    let m = n.abs();
+    let (factors, two_power): (Vec<BigInt>, u64) = if n >= 0 {
+      (
+        (1..m)
+          .map(|i| BigInt::from(2 * i - 1).pow((m - i) as u32))
+          .collect(),
+        (m * (m - 1) / 2) as u64,
+      )
+    } else {
+      (
+        (1..=m)
+          .map(|i| BigInt::from(2 * i - 1).pow((m - i + 1) as u32))
+          .collect(),
+        (m * (m + 1) / 2) as u64,
+      )
+    };
+    fn product_tree(v: &[BigInt]) -> BigInt {
+      match v.len() {
+        0 => BigInt::from(1),
+        1 => v[0].clone(),
+        len => product_tree(&v[..len / 2]) * product_tree(&v[len / 2..]),
+      }
+    }
+    let mut numer = product_tree(&factors);
+    if n < 0 && (m * (m + 1) / 2) % 2 == 1 {
+      numer = -numer;
+    }
+    // The numerator is odd, so numer / 2^k is already in lowest terms.
+    let denom = BigInt::from(1) << two_power;
+    return ev(
+      "Times",
+      &[
+        if two_power == 0 {
+          bigint_to_expr(numer)
+        } else {
+          call(
+            "Rational",
+            vec![bigint_to_expr(numer), bigint_to_expr(denom)],
+          )
+        },
+        ev("Power", &[Expr::Integer(2), rat(1, 24)])?,
+        ev("Power", &[const_expr("E"), rat(1, 8)])?,
+        ev("Power", &[const_expr("Glaisher"), rat(-3, 2)])?,
+        ev("Power", &[const_expr("Pi"), rat(2 * n - 1, 4)])?,
+      ],
+    );
   }
 
   match &args[0] {

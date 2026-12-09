@@ -1947,13 +1947,32 @@ pub fn quantity_array_to_list(expr: &Expr) -> Option<Expr> {
 pub fn quantity_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   match args.len() {
     1 => {
-      // A bare number is not a valid unit specification: wolframscript emits
-      // Quantity::unkunit and leaves Quantity[n] unevaluated (rather than
-      // treating the number as a unit with magnitude 1).
-      if is_pure_number(&args[0]) {
-        crate::emit_message(&format!(
-          "Quantity::unkunit: Unable to interpret unit specification {}.",
-          expr_to_output(&args[0])
+      // Only a unit specification gets the magnitude 1: a number, a symbol
+      // or a product with a non-unit factor makes wolframscript emit
+      // Quantity::unkunit and leave Quantity[u] unevaluated.
+      fn unit_shaped(u: &Expr) -> bool {
+        match u {
+          Expr::Integer(1) | Expr::String(_) => true,
+          Expr::FunctionCall { name, args } => match name.as_str() {
+            "Times" | "Divide" => args.iter().all(unit_shaped),
+            "Power" => args.len() == 2 && unit_shaped(&args[0]),
+            n => n.ends_with("Unit"),
+          },
+          Expr::BinaryOp { op, left, right } => match op {
+            BinaryOperator::Times | BinaryOperator::Divide => {
+              unit_shaped(left) && unit_shaped(right)
+            }
+            BinaryOperator::Power => unit_shaped(left),
+            _ => false,
+          },
+          _ => false,
+        }
+      }
+      if !unit_shaped(&args[0]) {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Quantity::unkunit: Unable to interpret unit specification ",
+          &args[0],
+          ".",
         ));
         return Ok(unevaluated("Quantity", args));
       }
@@ -2003,15 +2022,9 @@ pub fn quantity_magnitude_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           .collect();
         return Ok(Expr::List(mapped?.into()));
       }
-      // A bare number is a dimensionless quantity: its magnitude is itself.
-      if matches!(
-        &args[0],
-        Expr::Integer(_)
-          | Expr::BigInteger(_)
-          | Expr::Real(_)
-          | Expr::BigFloat(..)
-      ) || crate::functions::ode_ast::is_exact_number(&args[0])
-      {
+      // A number (a numeric constant or a complex one included) is a
+      // dimensionless quantity: its magnitude is itself.
+      if crate::functions::predicate_ast::is_numeric_q(&args[0]) {
         return Ok(args[0].clone());
       }
       Ok(unevaluated("QuantityMagnitude", args))
@@ -2078,6 +2091,9 @@ pub fn quantity_unit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if let Some((_mag, unit)) = is_quantity(&args[0]) {
     Ok(unit_idents_to_strings(unit))
+  } else if crate::functions::predicate_ast::is_numeric_q(&args[0]) {
+    // A number is a dimensionless quantity.
+    Ok(Expr::String("DimensionlessUnit".to_string()))
   } else {
     Ok(unevaluated("QuantityUnit", args))
   }
@@ -2732,6 +2748,25 @@ pub fn try_quantity_plus(
     return None;
   }
 
+  // A dimensionless quantity is the pure number it stands for, so next to
+  // plain numbers it joins their sum: `1 - Quantity[25, "Percent"]` is
+  // `3/4`, not `1 + Quantity[-25, "Percent"]`.
+  if !other_args.is_empty()
+    && other_args
+      .iter()
+      .all(|a| crate::functions::math_ast::try_eval_to_f64(a).is_some())
+  {
+    let numbers: Option<Vec<Expr>> = quantity_args
+      .iter()
+      .map(|q| dimensionless_quantity_number(q))
+      .collect();
+    if let Some(numbers) = numbers {
+      let mut terms = other_args.clone();
+      terms.extend(numbers);
+      return Some(crate::evaluator::evaluate_expr_to_expr(&plus(terms)));
+    }
+  }
+
   // Use the first quantity's unit as a reference for compatibility checks.
   let (_ref_mag, ref_unit) = is_quantity(quantity_args[0]).unwrap();
 
@@ -3266,6 +3301,18 @@ fn dimensionless_quantity_value(q: &Expr) -> Option<f64> {
     crate::functions::math_ast::try_eval_to_f64(mag)?
       * crate::functions::math_ast::try_eval_to_f64(&factor)?,
   )
+}
+
+/// The exact pure number a dimensionless quantity stands for:
+/// `Quantity[25, "Percent"]` is `1/4`, `Quantity[12.5, "Percent"]` is
+/// `0.125`. `None` for a dimensioned unit.
+fn dimensionless_quantity_number(q: &Expr) -> Option<Expr> {
+  let (mag, unit) = is_quantity(q)?;
+  let info = decompose_unit_expr(unit)?;
+  if info.dimensions.values().any(|&e| e != 0) {
+    return None;
+  }
+  multiply_magnitude_by_si(mag, &info.si).ok()
 }
 
 /// Whether `e` is an exact (integer) zero, which Wolfram treats as
@@ -3828,9 +3875,16 @@ pub fn quantity_unit_text(
     None if abbreviated => {
       format!("per {}", spelled_out_denominator(&denominator)?)
     }
+    // Only one plain unit is "reciprocal": "1 reciprocal second", but "1 per
+    // second squared" and "2 per meter seconds". Both follow the magnitude
+    // in number.
     None => {
-      let plural = join(&denominator, true)?;
-      format!("reciprocal {plural}")
+      let text = join(&denominator, !singular)?;
+      if denominator.len() == 1 && unit_leaf_name(&denominator[0]).is_some() {
+        format!("reciprocal {text}")
+      } else {
+        format!("per {text}")
+      }
     }
   }))
 }

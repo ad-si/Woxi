@@ -1325,6 +1325,13 @@ fn build_hankel(
       "{name} expects exactly 2 arguments"
     )));
   }
+  // Y has a pole at 0 for every order, so the Hankel functions are
+  // ComplexInfinity there.
+  if matches!(&args[1], Expr::Integer(0))
+    || matches!(&args[1], Expr::Real(f) if *f == 0.0)
+  {
+    return Ok(Expr::Identifier("ComplexInfinity".to_string()));
+  }
   // Only an inexact argument evaluates: `HankelH1[1, 2]` stays as it is.
   if !args.iter().any(contains_inexact_real) {
     return Ok(unevaluated(name, args));
@@ -1704,6 +1711,14 @@ pub fn kelvin_ber_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "KelvinBer expects 1 or 2 arguments".into(),
     ));
   }
+  // Order 0 at a machine complex argument: the one-argument series.
+  if args.len() == 2
+    && matches!(&args[0], Expr::Integer(0))
+    && crate::syntax::contains_inexact(&args[1])
+    && try_extract_complex_f64(&args[1]).is_some_and(|(_, im)| im != 0.0)
+  {
+    return kelvin_ber_ast(&args[1..]);
+  }
   if args.len() == 2 {
     if let Some(value) = kelvin_at_zero(Kelvin::Ber, &args[0], &args[1]) {
       return Ok(value);
@@ -1736,6 +1751,7 @@ pub fn kelvin_ber_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if let Some((re, im)) = try_extract_complex_f64(&args[0])
     && im != 0.0
+    && crate::syntax::contains_inexact(&args[0])
   {
     let (rr, ri) = ber_series_complex(re, im);
     return Ok(build_complex_float_expr(rr, ri));
@@ -1754,6 +1770,14 @@ pub fn kelvin_bei_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Err(InterpreterError::EvaluationError(
       "KelvinBei expects 1 or 2 arguments".into(),
     ));
+  }
+  // Order 0 at a machine complex argument: the one-argument series.
+  if args.len() == 2
+    && matches!(&args[0], Expr::Integer(0))
+    && crate::syntax::contains_inexact(&args[1])
+    && try_extract_complex_f64(&args[1]).is_some_and(|(_, im)| im != 0.0)
+  {
+    return kelvin_bei_ast(&args[1..]);
   }
   if args.len() == 2 {
     if let Some(value) = kelvin_at_zero(Kelvin::Bei, &args[0], &args[1]) {
@@ -1787,6 +1811,7 @@ pub fn kelvin_bei_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if let Some((re, im)) = try_extract_complex_f64(&args[0])
     && im != 0.0
+    && crate::syntax::contains_inexact(&args[0])
   {
     let (rr, ri) = bei_series_complex(re, im);
     return Ok(build_complex_float_expr(rr, ri));
@@ -1998,6 +2023,14 @@ pub fn kelvin_ker_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "KelvinKer expects 1 or 2 arguments".into(),
     ));
   }
+  // Order 0 at a machine complex argument: the one-argument series.
+  if args.len() == 2
+    && matches!(&args[0], Expr::Integer(0))
+    && crate::syntax::contains_inexact(&args[1])
+    && try_extract_complex_f64(&args[1]).is_some_and(|(_, im)| im != 0.0)
+  {
+    return kelvin_ker_ast(&args[1..]);
+  }
   if args.len() == 2 {
     if let Some(value) = kelvin_at_zero(Kelvin::Ker, &args[0], &args[1]) {
       return Ok(value);
@@ -2032,6 +2065,7 @@ pub fn kelvin_ker_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if let Some((re, im)) = try_extract_complex_f64(&args[0])
     && im != 0.0
+    && crate::syntax::contains_inexact(&args[0])
   {
     let (rr, ri) = ker_series_complex(re, im);
     return Ok(build_complex_float_expr(rr, ri));
@@ -2050,6 +2084,14 @@ pub fn kelvin_kei_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Err(InterpreterError::EvaluationError(
       "KelvinKei expects 1 or 2 arguments".into(),
     ));
+  }
+  // Order 0 at a machine complex argument: the one-argument series.
+  if args.len() == 2
+    && matches!(&args[0], Expr::Integer(0))
+    && crate::syntax::contains_inexact(&args[1])
+    && try_extract_complex_f64(&args[1]).is_some_and(|(_, im)| im != 0.0)
+  {
+    return kelvin_kei_ast(&args[1..]);
   }
   if args.len() == 2 {
     if let Some(value) = kelvin_at_zero(Kelvin::Kei, &args[0], &args[1]) {
@@ -2085,6 +2127,7 @@ pub fn kelvin_kei_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if let Some((re, im)) = try_extract_complex_f64(&args[0])
     && im != 0.0
+    && crate::syntax::contains_inexact(&args[0])
   {
     let (rr, ri) = kei_series_complex(re, im);
     return Ok(build_complex_float_expr(rr, ri));
