@@ -14477,6 +14477,35 @@ mod bigfloat_exp_log {
     );
   }
 
+  // An argument below the machine range underflowed to 0. when its sign
+  // was checked, so the Log stayed unevaluated (Log[4.7`20.*^-400]).
+  #[test]
+  fn log_below_the_machine_range() {
+    let r = interpret("Log[4.7`20*^-400]").unwrap();
+    assert!(
+      r.starts_with("-919.4864746889022607")
+        && r.ends_with("`22.963545345307455"),
+      "unexpected value: {r}"
+    );
+    assert_eq!(
+      interpret("Round[Log[10, 4.7`20*^-400], 10^-6]").unwrap(),
+      "-199663951/500000"
+    );
+    let neg = interpret("Log[-4.7`20*^-400]").unwrap();
+    assert!(
+      neg.starts_with("-919.4864746889022607") && neg.ends_with("*I"),
+      "unexpected value: {neg}"
+    );
+    // The floor of the decimal logarithm of a tiny high-precision difference.
+    assert_eq!(
+      interpret(
+        "Floor[Abs[Log[10, N[Pi - 314159265358979/10^14, 20] * 10^-400]]]"
+      )
+      .unwrap(),
+      "414"
+    );
+  }
+
   // An arbitrary-precision argument below the machine range (1.*^-330)
   // read as `0.` as an f64 and was treated as zero, leaving Log unevaluated.
   #[test]

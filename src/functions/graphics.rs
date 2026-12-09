@@ -12394,7 +12394,7 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
     } = content
     && is_box_display_wrapper(wrapper, wargs)
     && let boxes = box_display_content(wrapper, wargs)
-    && box_has_fraction(&boxes)
+    && box_needs_typesetting(&boxes)
     && let Some((x, y, scaled)) = match args.get(1) {
       Some(pos) => expr_to_anchor(pos),
       None => Some((0.0, 0.0, false)),
@@ -24185,6 +24185,96 @@ pub struct BoxLayout {
   pub elements: String,
 }
 
+/// The lines a typeset row breaks onto inside a pane `width` points wide:
+/// its items (with nested rows flattened, under `TagBox`/`FormBox`
+/// wrappers) are packed greedily, a line ending only after an operator or a
+/// comma, as the front end breaks a long formula. `None` when
+/// the content is no row or has no break point.
+fn pane_box_lines(
+  content: &Expr,
+  width: f64,
+  font_size: f64,
+) -> Option<Vec<BoxLayout>> {
+  fn peel(e: &Expr) -> &Expr {
+    match e {
+      Expr::FunctionCall { name, args }
+        if matches!(name.as_str(), "TagBox" | "FormBox")
+          && !args.is_empty() =>
+      {
+        peel(&args[0])
+      }
+      other => other,
+    }
+  }
+  fn flatten(e: &Expr, out: &mut Vec<Expr>) {
+    match e {
+      Expr::FunctionCall { name, args }
+        if name == "RowBox" && args.len() == 1 =>
+      {
+        if let Expr::List(items) = &args[0] {
+          for item in items {
+            flatten(item, out);
+          }
+        } else {
+          out.push(e.clone());
+        }
+      }
+      other => out.push(other.clone()),
+    }
+  }
+  let row = peel(content);
+  if !matches!(row, Expr::FunctionCall { name, .. } if name == "RowBox") {
+    return None;
+  }
+  let mut tokens = Vec::new();
+  flatten(row, &mut tokens);
+  let breaks_after = |e: &Expr| {
+    matches!(e, Expr::String(t) if matches!(t.trim(),
+      "+" | "-" | "\u{2212}" | "=" | "==" | "\u{F431}" | "," | "*"
+        | "\u{00D7}" | "<" | ">" | "\u{2264}" | "\u{2265}" | "\u{2260}"
+        | "->" | "\u{2192}"))
+  };
+  // Chunks that may not be split: each ends after a break point.
+  let mut chunks: Vec<Vec<Expr>> = vec![Vec::new()];
+  for token in tokens {
+    let ends = breaks_after(&token);
+    chunks.last_mut()?.push(token);
+    if ends {
+      chunks.push(Vec::new());
+    }
+  }
+  chunks.retain(|c| !c.is_empty());
+  if chunks.len() < 2 {
+    return None;
+  }
+  let lay = |items: &[Expr]| {
+    layout_box(
+      &call1("RowBox", Expr::List(items.to_vec().into())),
+      font_size,
+    )
+  };
+  let mut lines: Vec<Vec<Expr>> = Vec::new();
+  let mut current: Vec<Expr> = Vec::new();
+  for chunk in chunks {
+    let limit = if lines.is_empty() {
+      width
+    } else {
+      width - font_size
+    };
+    let mut candidate = current.clone();
+    candidate.extend(chunk.iter().cloned());
+    if current.is_empty() || lay(&candidate).width <= limit {
+      current = candidate;
+    } else {
+      lines.push(std::mem::replace(&mut current, chunk));
+    }
+  }
+  if !current.is_empty() {
+    lines.push(current);
+  }
+  Some(lines.iter().map(|line| lay(line)).collect())
+}
+
 /// Character advance of the monospace font used to display typeset text in the
 /// visual hosts, as a fraction of the font size. The Playground/Studio map the
 /// SVG `<text font-family="monospace">` we emit onto Atkinson Hyperlegible Mono
@@ -26715,6 +26805,70 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
         }
       }
 
+      // PaneBox[boxes, ImageSize -> w | {w, h}, …]: the content set at the
+      // top left of a panel of that size; an `Automatic` (or missing)
+      // dimension takes the content's own.
+      "PaneBox" if !args.is_empty() => {
+        let content = layout_box(&args[0], font_size);
+        let (mut w, mut h) = (content.width, content.height);
+        for opt in &args[1..] {
+          if let Expr::Rule {
+            pattern,
+            replacement,
+          } = opt
+            && matches!(pattern.as_ref(), Expr::Identifier(k) if k == "ImageSize")
+          {
+            match replacement.as_ref() {
+              Expr::List(wh) if wh.len() == 2 => {
+                if let Some(x) = try_eval_to_f64(&wh[0]) {
+                  w = x.max(0.0);
+                }
+                if let Some(y) = try_eval_to_f64(&wh[1]) {
+                  h = y.max(0.0);
+                }
+              }
+              other => {
+                if let Some(x) = try_eval_to_f64(other) {
+                  w = x.max(0.0);
+                }
+              }
+            }
+          }
+        }
+        // A row wider than a fixed-width pane breaks onto further lines.
+        if content.width > w + 0.5
+          && let Some(lines) = pane_box_lines(&args[0], w, font_size)
+        {
+          let indent = font_size;
+          let gap = font_size * 0.25;
+          let mut y = 0.0;
+          let mut elements = String::new();
+          let mut baseline = 0.0;
+          for (i, line) in lines.iter().enumerate() {
+            let dx = if i == 0 { 0.0 } else { indent };
+            if i == 0 {
+              baseline = line.baseline;
+            } else {
+              y += gap;
+            }
+            elements.push_str(&line.translate(dx, y));
+            y += line.height;
+          }
+          return BoxLayout {
+            width: w,
+            height: h.max(y),
+            baseline,
+            elements,
+          };
+        }
+        BoxLayout {
+          width: w,
+          height: h,
+          baseline: content.baseline,
+          elements: content.elements,
+        }
+      }
+
       // TagBox, FormBox, InterpretationBox — delegate to content.
       // TagBox[boxes, tag, opts...] may carry trailing options such as
       // `Editable -> True` (e.g. from TraditionalForm), so accept 2+ args.
@@ -27200,6 +27354,41 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
         }
         let text = expr_to_output(expr);
         BoxLayout::text(&text, font_size)
+      }
+
+      // `TemplateBox[<|"color" -> c|>, "RGBColorSwatchTemplate"]` (likewise
+      // `GrayLevel…`, `Hue…`, `CMYKColor…`): the box form of a color
+      // directive, which the front end shows as a small square of the color
+      // with a darker edge.
+      "TemplateBox"
+        if args.len() == 2
+          && matches!(&args[1], Expr::String(t)
+            if t.trim_matches('"').ends_with("ColorSwatchTemplate"))
+          && let Some(color) = color_swatch_box_color(&args[0]) =>
+      {
+        let side = font_size * 0.8;
+        let edge = (font_size * 0.05).max(0.6);
+        let descent = font_size * 0.12;
+        let darker = Color {
+          r: color.r * 0.67,
+          g: color.g * 0.67,
+          b: color.b * 0.67,
+          a: 1.0,
+        };
+        let pad = font_size * 0.08;
+        let elements = format!(
+          "<rect x=\"{x:.2}\" y=\"{y:.2}\" width=\"{side:.2}\" height=\"{side:.2}\" fill=\"{fill}\" stroke=\"{stroke}\" stroke-width=\"{edge:.2}\"/>",
+          x = pad,
+          y = edge / 2.0,
+          fill = color.to_svg_rgb(),
+          stroke = darker.to_svg_rgb(),
+        );
+        BoxLayout {
+          width: side + 2.0 * pad,
+          height: side + edge,
+          baseline: side - descent + edge / 2.0,
+          elements,
+        }
       }
 
       // A picture typeset among other boxes (`1/6 (g1 + 2 g2) == g3` with
@@ -31282,6 +31471,9 @@ pub fn boxes_to_svg(expr: &Expr) -> String {
       // FormBox[boxes, form] → render boxes, ignore the form marker
       "FormBox" if !args.is_empty() => boxes_to_svg(&args[0]),
 
+      // PaneBox[boxes, opts...] → render boxes; the pane only sizes them
+      "PaneBox" if !args.is_empty() => boxes_to_svg(&args[0]),
+
       // InterpretationBox[display, interpretation] → render display part only
       "InterpretationBox" if args.len() >= 2 => boxes_to_svg(&args[0]),
 
@@ -31404,6 +31596,21 @@ pub fn boxes_to_svg(expr: &Expr) -> String {
         } else {
           boxes_to_svg(&args[0])
         }
+      }
+
+      // `TemplateBox[{…}, "RowDefault"]`, the box text of a `Row`, is its
+      // parts one after another, as in the box layout.
+      "TemplateBox"
+        if args.len() == 2
+          && matches!(&args[1], Expr::String(t)
+            if t.trim_matches('"') == "RowDefault")
+          && template_box_items(&args[0]).is_some() =>
+      {
+        template_box_items(&args[0])
+          .unwrap()
+          .iter()
+          .map(boxes_to_svg)
+          .collect()
       }
 
       // An ordinary expression inside a box tree (`Row`, `Style`, `Short`
@@ -34717,8 +34924,16 @@ pub fn estimate_box_display_width(expr: &Expr) -> f64 {
     return estimate_box_display_width(&plain_box);
   }
   match expr {
-    Expr::String(s) => s.len() as f64,
-    Expr::Identifier(s) => s.len() as f64,
+    // A string box is drawn without its quotes, one advance per character
+    // (`→` is one glyph, not its three UTF-8 bytes).
+    Expr::String(s) => {
+      let unquoted = s
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+        .unwrap_or(s);
+      unquoted.chars().count() as f64
+    }
+    Expr::Identifier(s) => s.chars().count() as f64,
     Expr::Integer(n) => {
       let s = n.to_string();
       let digit_count = s.trim_start_matches('-').len();
@@ -34790,8 +35005,22 @@ pub fn estimate_box_display_width(expr: &Expr) -> f64 {
       }
       "TagBox" if args.len() >= 2 => estimate_box_display_width(&args[0]),
       "FormBox" if !args.is_empty() => estimate_box_display_width(&args[0]),
+      "PaneBox" if !args.is_empty() => estimate_box_display_width(&args[0]),
       "InterpretationBox" if args.len() >= 2 => {
         estimate_box_display_width(&args[0])
+      }
+      // The box text of a `Row` is as wide as its parts together.
+      "TemplateBox"
+        if args.len() == 2
+          && matches!(&args[1], Expr::String(t)
+            if t.trim_matches('"') == "RowDefault")
+          && template_box_items(&args[0]).is_some() =>
+      {
+        template_box_items(&args[0])
+          .unwrap()
+          .iter()
+          .map(estimate_box_display_width)
+          .sum()
       }
       // A presentation expression embedded in a box (`Style["L", Italic]`
       // inside a `SuperscriptBox`) displays as what it types out, not as its
@@ -34876,6 +35105,27 @@ fn expand_stacked_inline_box_strings(boxes: &Expr) -> Expr {
         .collect(),
     ),
     other => other.clone(),
+  }
+}
+
+/// Whether a box tree holds a part that has to be drawn rather than
+/// spelled as text: a stacked fraction, or the swatch of a color
+/// (`TemplateBox[<|"color" -> c|>, "RGBColorSwatchTemplate"]`).
+pub fn box_needs_typesetting(expr: &Expr) -> bool {
+  match expr {
+    Expr::FunctionCall { name, args }
+      if name == "TemplateBox"
+        && args.len() == 2
+        && matches!(&args[1], Expr::String(t)
+          if t.trim_matches('"').ends_with("ColorSwatchTemplate"))
+        && color_swatch_box_color(&args[0]).is_some() =>
+    {
+      true
+    }
+    Expr::FunctionCall { name, .. } if name == "FractionBox" => true,
+    Expr::FunctionCall { args, .. } => args.iter().any(box_needs_typesetting),
+    Expr::List(items) => items.iter().any(box_needs_typesetting),
+    _ => false,
   }
 }
 
@@ -39930,7 +40180,7 @@ fn box_has_stacked_math(boxes: &Expr) -> bool {
       _ => false,
     }
   }
-  box_has_fraction(boxes) || has_radical(boxes)
+  box_needs_typesetting(boxes) || has_radical(boxes)
 }
 
 /// Whether a label holds inline box notation that hangs limits on a large
@@ -40214,7 +40464,7 @@ fn traditional_inline_box_content_svg(
     // (`Row[{"2 d + ", "\!\(\*FractionBox[…]\)"}]`) is drawn as its boxes,
     // so its fraction stacks like a quotient item's would.
     let boxes = expand_stacked_inline_box_strings(&boxes);
-    if !box_has_fraction(&boxes) {
+    if !box_needs_typesetting(&boxes) {
       return None;
     }
     let boxes = crate::strip_number_precision_markers(&boxes);
@@ -40373,7 +40623,7 @@ fn standard_fraction_cell_svg(cell: &Expr, size: f64) -> Option<String> {
     if items.iter().any(|i| matches!(i, Expr::FunctionCall { name, .. }
       if name == "TraditionalForm")));
   if !holds_traditional_form
-    && !box_has_fraction(&boxes)
+    && !box_needs_typesetting(&boxes)
     && !crate::syntax::expr_to_string(&boxes).contains("SqrtBox[")
     && !crate::syntax::expr_to_string(&boxes).contains("RadicalBox[")
   {
@@ -51649,7 +51899,7 @@ pub(crate) fn fraction_label_svg(expr: &Expr, size: f64) -> Option<String> {
     crate::evaluator::dispatch::complex_and_special::expr_to_box_form_traditional(
       expr,
     );
-  if !box_has_fraction(&boxes) {
+  if !box_needs_typesetting(&boxes) {
     return None;
   }
   let boxes = crate::strip_number_precision_markers(&boxes);
@@ -51817,7 +52067,7 @@ fn box_text_runs_tokenized(boxes: &Expr) -> Expr {
 /// Whether a box tree holds a fraction or a frame, either of which needs the
 /// box layout (a framed box to have its frame drawn).
 fn box_has_fraction_or_frame(boxes: &Expr) -> bool {
-  box_has_fraction(boxes) || box_has_frame(boxes)
+  box_needs_typesetting(boxes) || box_has_frame(boxes)
 }
 
 /// Whether a box tree holds an over- or underscript that has to be stacked
@@ -51930,7 +52180,7 @@ fn inline_box_svg_where(
 fn label_holds_displayed_fraction_box(expr: &Expr) -> bool {
   match expr {
     Expr::FunctionCall { name, args } if is_box_display_wrapper(name, args) => {
-      box_has_fraction(&box_display_content(name, args))
+      box_needs_typesetting(&box_display_content(name, args))
     }
     Expr::FunctionCall { name, args }
       if is_style_wrapper(name)
@@ -56920,7 +57170,7 @@ fn wrap_list_text_in(
     call(name, new_args)
   };
   let no_graphic =
-    |items: &[Expr]| items.iter().all(|item| grid_cell_graphic(item).is_none());
+    |items: &[Expr]| items.iter().all(|item| !is_picture_cell(item));
   match expr {
     // The caption of a `Labeled` is left as it is.
     Expr::FunctionCall { name, args }
@@ -56983,6 +57233,15 @@ fn wrap_list_text_in(
       list_text_segments(expr, traditional, &mut segments);
       flow_text_segments(segments, width, styles, cell_width)
     }
+    // A call holding a list (an unevaluated `ListLinePlot[{…}, …]`) breaks
+    // between its arguments and inside the lists they hold.
+    Expr::FunctionCall { name, .. }
+      if !prose && name != "Row" && holds_breakable_list(expr, false) =>
+    {
+      let mut segments: Vec<Vec<Expr>> = vec![Vec::new()];
+      list_text_segments(expr, traditional, &mut segments);
+      flow_text_segments(segments, width, styles, cell_width)
+    }
     // A `Row` without a separator whose pieces include a list: the pieces
     // follow one another on the lines, the list breaking between elements.
     Expr::FunctionCall { name, args } if name == "Row" && args.len() == 1 => {
@@ -56994,14 +57253,17 @@ fn wrap_list_text_in(
           return None;
         }
       } else if !no_graphic(items)
-        || !items
-          .iter()
-          .any(|item| matches!(item, Expr::List(l) if !l.is_empty()))
+        || !items.iter().any(|i| holds_breakable_list(i, false))
       {
         return None;
       }
       let mut segments: Vec<Vec<Expr>> = vec![Vec::new()];
       for item in items {
+        // `Row` draws nothing for a `Null` piece (an `If` without an else
+        // branch).
+        if matches!(item, Expr::Identifier(s) if s == "Null") {
+          continue;
+        }
         if prose {
           row_text_segments(item, traditional, &mut segments);
         } else {
@@ -57171,6 +57433,17 @@ fn list_text_segments(
   traditional: bool,
   segments: &mut Vec<Vec<Expr>>,
 ) {
+  list_text_segments_in(expr, traditional, segments, false);
+}
+
+/// [`list_text_segments`], `in_call` once inside the arguments of a call
+/// shown as its text (see [`holds_breakable_list`]).
+fn list_text_segments_in(
+  expr: &Expr,
+  traditional: bool,
+  segments: &mut Vec<Vec<Expr>>,
+  in_call: bool,
+) {
   let push = |segments: &mut Vec<Vec<Expr>>, piece: Expr| {
     if let Some(last) = segments.last_mut() {
       last.push(piece);
@@ -57179,7 +57452,7 @@ fn list_text_segments(
   match expr {
     Expr::List(items)
       if !items.is_empty()
-        && items.iter().all(|item| grid_cell_graphic(item).is_none()) =>
+        && items.iter().all(|item| !is_picture_in(item, in_call)) =>
     {
       push(segments, str_expr("{"));
       for (i, item) in items.iter().enumerate() {
@@ -57187,7 +57460,7 @@ fn list_text_segments(
           push(segments, str_expr(","));
           segments.push(Vec::new());
         }
-        list_text_segments(item, traditional, segments);
+        list_text_segments_in(item, traditional, segments, in_call);
       }
       push(segments, str_expr("}"));
     }
@@ -57201,6 +57474,50 @@ fn list_text_segments(
       } else {
         expr_to_box_form(expr)
       };
+      let children = match &boxes {
+        Expr::FunctionCall { name, args } if name == "RowBox" => {
+          match args.as_slice() {
+            [Expr::List(children)] => Some(children),
+            _ => None,
+          }
+        }
+        _ => None,
+      };
+      // A call holding a list (`f[{…}, opt -> {…}]`, an unevaluated plot)
+      // breaks after the commas between its arguments, as a list does.
+      if let Expr::FunctionCall { args, .. } = expr
+        && holds_breakable_list(expr, in_call)
+        && let Some(children) = children
+        && let [head, Expr::String(open), _, Expr::String(close)] =
+          children.as_slice()
+        && open == "["
+        && close == "]"
+      {
+        push(segments, head.clone());
+        push(segments, str_expr("["));
+        for (i, arg) in args.iter().enumerate() {
+          if i > 0 {
+            push(segments, str_expr(","));
+            segments.push(Vec::new());
+          }
+          list_text_segments_in(arg, traditional, segments, true);
+        }
+        push(segments, str_expr("]"));
+        return;
+      }
+      // So does the right side of a rule (`opt -> {…}`), the rule's left
+      // side and arrow starting its first line.
+      if let Expr::Rule { replacement, .. }
+      | Expr::RuleDelayed { replacement, .. } = expr
+        && holds_breakable_list(replacement, in_call)
+        && let Some(children) = children
+        && let [lhs, arrow, _] = children.as_slice()
+      {
+        push(segments, lhs.clone());
+        push(segments, arrow.clone());
+        list_text_segments_in(replacement, traditional, segments, in_call);
+        return;
+      }
       // The terms of a sum may go on separate lines, the operator ending
       // the line it breaks.
       if let Expr::FunctionCall { name, args } = &boxes
@@ -57225,6 +57542,72 @@ fn list_text_segments(
         push(segments, boxes);
       }
     }
+  }
+}
+
+/// Whether `cell` is drawn as a picture rather than as typeset text: a
+/// formula that is only typeset as an SVG for its stacked fractions or
+/// radicals (`{1, 381/5000}`) is still text, which may break into lines.
+/// So is a plot call its data left unevaluated
+/// (`ListLinePlot[{{…}, Null}]`): it shows as the call's typeset text.
+fn is_picture_cell(cell: &Expr) -> bool {
+  if let Expr::FunctionCall { name, .. } = cell
+    && is_graphics_producing_head(name)
+    && !matches!(
+      name.as_str(),
+      "Graphics" | "Graphics3D" | "Image" | "Graph" | "Graph3D" | "TreeForm"
+    )
+    && matches!(
+      crate::evaluator::evaluate_expr_to_expr(&call1("Quiet", cell.clone())),
+      Ok(Expr::FunctionCall { name: ref head, .. }) if head == name
+    )
+  {
+    return false;
+  }
+  grid_cell_graphic(cell).is_some()
+    && traditional_inline_box_cell_svg(cell).is_none()
+}
+
+/// The color a swatch template box's `<|"color" -> c|>` argument holds.
+fn color_swatch_box_color(assoc: &Expr) -> Option<Color> {
+  let Expr::Association(entries) = assoc else {
+    return None;
+  };
+  entries.iter().find_map(|(key, value)| {
+    matches!(key, Expr::String(k) if k.trim_matches('"') == "color")
+      .then(|| parse_color(value))
+      .flatten()
+  })
+}
+
+/// Whether `expr` is a non-empty list of text, or a call or rule holding
+/// one among its arguments: [`list_text_segments`] can break it after the
+/// commas of that list. A picture is kept whole; `in_call` once inside the
+/// arguments of a call shown as its text, where only a rendered graphic
+/// is still a picture (a `LineLegend[…]` option is its text there).
+fn holds_breakable_list(expr: &Expr, in_call: bool) -> bool {
+  if is_picture_in(expr, in_call) {
+    return false;
+  }
+  match expr {
+    Expr::List(items) => !items.is_empty(),
+    Expr::FunctionCall { args, .. } => {
+      args.iter().any(|a| holds_breakable_list(a, true))
+    }
+    Expr::Rule { replacement, .. } | Expr::RuleDelayed { replacement, .. } => {
+      holds_breakable_list(replacement, in_call)
+    }
+    _ => false,
+  }
+}
+
+/// [`is_picture_cell`], or with `in_call` (inside the arguments of a call
+/// shown as its text) only a rendered graphic or image.
+fn is_picture_in(expr: &Expr, in_call: bool) -> bool {
+  if in_call {
+    matches!(expr, Expr::Graphics { .. } | Expr::Image { .. })
+  } else {
+    is_picture_cell(expr)
   }
 }
 
@@ -59156,6 +59539,20 @@ pub fn control_spec_animation_rate_code(spec: &Expr) -> Option<String> {
   Some(crate::syntax::expr_to_source_form(rate))
 }
 
+/// The condition code of a `ContinuousAction -> value` setting, unwrapping
+/// a `Dynamic[cond]`.
+fn continuous_action_code(value: &Expr) -> String {
+  let value = match value {
+    Expr::FunctionCall { name, args }
+      if name == "Dynamic" && args.len() == 1 =>
+    {
+      &args[0]
+    }
+    other => other,
+  };
+  crate::syntax::expr_to_source_form(value)
+}
+
 /// The `AnimationRepetitions` value of a Trigger spec; `None` for
 /// `Infinity` (the default) or anything that isn't a count or a variable.
 fn trigger_repetitions_from_expr(e: &Expr) -> Option<TriggerRepetitions> {
@@ -59813,6 +60210,17 @@ pub struct ManipulateSpec {
   /// while `YinYang` is `True`). Controls with no `Enabled` option (or the
   /// trivial `Enabled -> True`) do not appear here and stay always enabled.
   pub control_enabled: Vec<(String, String)>,
+  /// Per-control `ContinuousAction -> cond` settings, as `(control name,
+  /// condition code)`. While `cond` (re-evaluated against the live
+  /// bindings, so `ContinuousAction -> Dynamic[n <= 2]` follows `n`) is
+  /// `False`, dragging the control only moves it: the body re-evaluates
+  /// once the drag is released. Controls without the option do not appear
+  /// here and fall back to [`continuous_action`](Self::continuous_action).
+  pub control_continuous_action: Vec<(String, String)>,
+  /// The widget-level `ContinuousAction -> cond` setting (condition code)
+  /// that applies to every control without its own; `None` for the default
+  /// `True` (re-evaluate on every move of a drag).
+  pub continuous_action: Option<String>,
   /// Per-control visibility gating, as `(control name, condition code)`.
   /// A `PaneSelector[{v -> controls, …}, sel]` argument swaps whole control
   /// panels as `sel` changes, so each pane's controls are shown only while
@@ -61341,6 +61749,8 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
   let mut fixed: Vec<(String, String)> = Vec::new();
   let mut appearance_none = false;
   let mut tracked_symbols: Option<Vec<String>> = None;
+  let mut control_continuous_action: Vec<(String, String)> = Vec::new();
+  let mut continuous_action: Option<String> = None;
   let mut control_placement = ControlPlacement::default();
   let mut content_width: Option<f64> = None;
   let mut content_height: Option<f64> = None;
@@ -61756,6 +62166,12 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
       // default of tracking everything — a bare `True` in particular must
       // not be mistaken for a variable named `True`, which would leave
       // every control untracked and the display frozen.
+      if matches!(pattern.as_ref(), Expr::Identifier(s) if s == "ContinuousAction")
+      {
+        // The default `True` (re-evaluate on every move) needs no entry.
+        continuous_action = Some(continuous_action_code(replacement))
+          .filter(|code| code != "True");
+      }
       if matches!(pattern.as_ref(), Expr::Identifier(s) if s == "TrackedSymbols")
       {
         tracked_symbols = match replacement.as_ref() {
@@ -62250,6 +62666,12 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
         }
         if let Some(code) = tracking_fn {
           tracking.push((c.name().to_string(), code));
+        }
+        // A control's own `True` is kept: it overrides a widget-level
+        // `ContinuousAction -> False`.
+        if let Some(value) = control_spec_option(&spec, "ContinuousAction") {
+          control_continuous_action
+            .push((c.name().to_string(), continuous_action_code(value)));
         }
         let step_code = dynamic_step_code(&spec);
         if min_code.is_some() || max_code.is_some() || step_code.is_some() {
@@ -63052,9 +63474,14 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     if let Some(init) = &mut initialization {
       rewrite(init);
     }
-    for (_, cond) in
-      control_enabled.iter_mut().chain(control_visible.iter_mut())
+    for (_, cond) in control_enabled
+      .iter_mut()
+      .chain(control_visible.iter_mut())
+      .chain(control_continuous_action.iter_mut())
     {
+      rewrite(cond);
+    }
+    if let Some(cond) = &mut continuous_action {
       rewrite(cond);
     }
     for (_, min_code, max_code, step_code) in &mut dynamic_bounds {
@@ -63164,6 +63591,8 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     initialization,
     initialization_already_ran,
     control_enabled,
+    control_continuous_action,
+    continuous_action,
     control_visible,
     dynamic_bounds,
     dynamic_values,
@@ -69907,6 +70336,8 @@ pub fn extract_list_animate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     initialization: None,
     initialization_already_ran: false,
     control_enabled: Vec::new(),
+    control_continuous_action: Vec::new(),
+    continuous_action: None,
     control_visible: Vec::new(),
     dynamic_bounds: Vec::new(),
     dynamic_values: Vec::new(),
@@ -70006,6 +70437,8 @@ pub fn extract_slide_view_spec(expr: &Expr) -> Option<ManipulateSpec> {
     initialization: None,
     initialization_already_ran: false,
     control_enabled: Vec::new(),
+    control_continuous_action: Vec::new(),
+    continuous_action: None,
     control_visible: Vec::new(),
     dynamic_bounds: Vec::new(),
     dynamic_values: Vec::new(),
@@ -70116,6 +70549,8 @@ pub fn extract_animator_spec(expr: &Expr) -> Option<ManipulateSpec> {
     initialization: None,
     initialization_already_ran: false,
     control_enabled: Vec::new(),
+    control_continuous_action: Vec::new(),
+    continuous_action: None,
     control_visible: Vec::new(),
     dynamic_bounds: Vec::new(),
     dynamic_values: Vec::new(),
@@ -70458,6 +70893,8 @@ pub fn extract_locator_pane_spec(expr: &Expr) -> Option<ManipulateSpec> {
     initialization: None,
     initialization_already_ran: false,
     control_enabled: Vec::new(),
+    control_continuous_action: Vec::new(),
+    continuous_action: None,
     control_visible: Vec::new(),
     dynamic_bounds: Vec::new(),
     dynamic_values: Vec::new(),
@@ -70538,6 +70975,8 @@ pub fn extract_click_pane_spec(expr: &Expr) -> Option<ManipulateSpec> {
     initialization: None,
     initialization_already_ran: false,
     control_enabled: Vec::new(),
+    control_continuous_action: Vec::new(),
+    continuous_action: None,
     control_visible: Vec::new(),
     dynamic_bounds: Vec::new(),
     dynamic_values: Vec::new(),
@@ -70627,6 +71066,8 @@ pub fn extract_control_spec(expr: &Expr) -> Option<ManipulateSpec> {
     initialization: None,
     initialization_already_ran: false,
     control_enabled,
+    control_continuous_action: Vec::new(),
+    continuous_action: None,
     control_visible: Vec::new(),
     dynamic_bounds: Vec::new(),
     dynamic_values: Vec::new(),
@@ -81425,6 +81866,34 @@ mod manipulate_dynamic_control_list_tests {
 
   fn names(spec: &ManipulateSpec) -> Vec<&str> {
     spec.controls.iter().map(ManipulateControl::name).collect()
+  }
+
+  /// `ContinuousAction` settings travel as condition code: a control's
+  /// own `Dynamic[cond]` is unwrapped (and its `True` kept, overriding the
+  /// widget-level setting), and a widget-level setting other than the
+  /// default `True` is kept separately for the frontend to apply to
+  /// controls without their own.
+  #[test]
+  fn continuous_action_settings_become_condition_code() {
+    let s = spec(
+      "Manipulate[{a, b, c}, \
+        {a, 0, 1, ContinuousAction -> Dynamic[c > 2]}, \
+        {b, 0, 1, ContinuousAction -> True}, \
+        {c, 0, 5, 1, ContinuousAction -> False}, \
+        ContinuousAction -> Dynamic[c < 4]]",
+    );
+    assert_eq!(
+      s.control_continuous_action,
+      vec![
+        ("a".to_string(), "c > 2".to_string()),
+        ("b".to_string(), "True".to_string()),
+        ("c".to_string(), "False".to_string()),
+      ]
+    );
+    assert_eq!(s.continuous_action.as_deref(), Some("c < 4"));
+    let plain = spec("Manipulate[a, {a, 0, 1}, ContinuousAction -> True]");
+    assert!(plain.control_continuous_action.is_empty());
+    assert_eq!(plain.continuous_action, None);
   }
 
   /// `LocatorPane[Dynamic[pts[[Range[k]]]], …]` records the part it drags,

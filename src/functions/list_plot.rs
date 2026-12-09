@@ -449,6 +449,41 @@ pub fn strip_plot_data_display_wrapper(expr: &Expr) -> Expr {
   }
 }
 
+/// Whether `data` is a list of datasets — some entry is a list of points
+/// (`{{x1, y1}, {x2, y2}, …}`) — that also holds a bare atom (`Null`, a
+/// symbol, a number or a string) as a dataset of its own. Such data is no
+/// list of numbers or pairs of numbers, so wolframscript leaves the plot
+/// unevaluated with `head::lpn` (e.g. a dataset chosen by an `If` without
+/// an else branch, which evaluates to `Null`).
+pub fn datasets_mixed_with_atoms(data: &Expr) -> bool {
+  let stripped = strip_plot_data_display_wrapper(data);
+  let Expr::List(entries) = &stripped else {
+    return false;
+  };
+  let is_point_list = |e: &Expr| match strip_plot_data_display_wrapper(e) {
+    Expr::List(ref points) => {
+      !points.is_empty()
+        && points
+          .iter()
+          .all(|p| matches!(strip_plot_data_display_wrapper(p), Expr::List(_)))
+    }
+    _ => false,
+  };
+  let is_bare_atom = |e: &Expr| {
+    matches!(
+      e,
+      Expr::Identifier(_)
+        | Expr::Constant(_)
+        | Expr::String(_)
+        | Expr::Integer(_)
+        | Expr::BigInteger(_)
+        | Expr::Real(_)
+        | Expr::BigFloat(..)
+    )
+  };
+  entries.iter().any(is_point_list) && entries.iter().any(is_bare_atom)
+}
+
 /// Strip display wrappers from a single list entry (a scalar, an `{x, y}`
 /// pair, or a nested series), recursing into inner lists so that
 /// `{1, Style[2, Red], 3}` keeps its numbers. `Callout` is kept as a

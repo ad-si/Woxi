@@ -8651,6 +8651,9 @@ fn try_integrate_rational(
   den_expr: &Expr,
   var: &str,
 ) -> Option<Expr> {
+  if let Some(result) = integrate_rational_cleared(num_expr, den_expr, var) {
+    return Some(result);
+  }
   let result = try_integrate_rational_by_factors(num_expr, den_expr, var)
     .or_else(|| integrate_rational_hermite(num_expr, den_expr, var))?;
   Some(
@@ -8659,6 +8662,78 @@ fn try_integrate_rational(
       None => result,
     },
   )
+}
+
+/// A quotient of polynomials with rational, not all integer, coefficients
+/// is integrated as Wolfram does it: with each polynomial's coefficient
+/// denominators cleared and the antiderivative multiplied by the scale
+/// left over: `(x/3 + 1)/(x^2/2 + 1)` as 2/3 of `(3 + x)/(2 + x^2)`,
+/// `∫ 1/(x^2 + x + 1/2) dx = 2*ArcTan[1 + 2*x]` and
+/// `∫ (3 + x)/(x^2/2 - x + 1) dx = 2*(-4*ArcTan[1 - x] + …)`.
+fn integrate_rational_cleared(
+  num_expr: &Expr,
+  den_expr: &Expr,
+  var: &str,
+) -> Option<Expr> {
+  use crate::functions::polynomial_ast::{
+    expand_and_combine, extract_poly_coeffs,
+  };
+  let num = expand_and_combine(num_expr);
+  let den = expand_and_combine(den_expr);
+  if extract_poly_coeffs(&num, var).is_some()
+    && extract_poly_coeffs(&den, var).is_some()
+  {
+    return None;
+  }
+  let x = id_expr(var);
+  let eval = |head: &str, a: Vec<Expr>| {
+    crate::evaluator::evaluate_function_call_ast(head, &a).ok()
+  };
+  // The lcm of the coefficient denominators, when every coefficient is an
+  // exact rational number.
+  let scale = |p: &Expr| -> Option<i128> {
+    if !matches!(
+      eval("PolynomialQ", vec![p.clone(), x.clone()]),
+      Some(Expr::Identifier(ref t)) if t == "True"
+    ) {
+      return None;
+    }
+    let list = eval("CoefficientList", vec![p.clone(), x.clone()])?;
+    let Expr::List(items) = &list else {
+      return None;
+    };
+    let mut lcm = 1i128;
+    for c in items {
+      let d = match c {
+        Expr::Integer(_) => 1,
+        Expr::FunctionCall { name, args }
+          if name == "Rational" && args.len() == 2 =>
+        {
+          match &args[1] {
+            Expr::Integer(d) => *d,
+            _ => return None,
+          }
+        }
+        _ => return None,
+      };
+      lcm = (lcm / gcd_i128(lcm, d)).checked_mul(d)?;
+    }
+    Some(lcm)
+  };
+  let (ln, ld) = (scale(&num)?, scale(&den)?);
+  let scaled = |p: &Expr, l: i128| {
+    expand_and_combine(&times2(Expr::Integer(l), p.clone()))
+  };
+  let (num, den) = (scaled(&num, ln), scaled(&den, ld));
+  extract_poly_coeffs(&num, var)?;
+  extract_poly_coeffs(&den, var)?;
+  let primitive = try_integrate_rational(&num, &den, var)?;
+  let factor = crate::functions::math_ast::make_rational(ld, ln);
+  Some(if matches!(factor, Expr::Integer(1)) {
+    primitive
+  } else {
+    times2(factor, primitive)
+  })
 }
 
 /// The orientation Wolfram gives the logarithm of a linear denominator of
