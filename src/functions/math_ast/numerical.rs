@@ -986,10 +986,15 @@ pub fn bigfloat_log(
 ) -> Option<Result<Expr, InterpreterError>> {
   use astro_float::RoundingMode;
   let x_val: f64 = digits.parse().ok()?;
+  // Read the sign and zero-ness off the digits: a value below the machine
+  // range (`4.7`20*^-400`) underflows to 0. as an f64 but still has a
+  // logarithm.
+  let mantissa = split_compact_digits(digits).map_or(digits, |(m, _)| m);
+  if !mantissa.bytes().any(|b| matches!(b, b'1'..=b'9')) {
+    return None;
+  }
   // Log[-x] = Log[x] + I Pi, both parts known to the same accuracy.
-  if let Some(abs_digits) = digits.strip_prefix('-')
-    && x_val < 0.0
-  {
+  if let Some(abs_digits) = digits.strip_prefix('-') {
     let im_prec = prec + std::f64::consts::PI.log10();
     let rm = RoundingMode::ToEven;
     let bits = nominal_bits(im_prec.ceil() as usize);
@@ -1007,7 +1012,7 @@ pub fn bigfloat_log(
       bigfloat_log(abs_digits, prec)?.map(|re| plus(vec![re, im_term])),
     );
   }
-  if x_val <= 0.0 || x_val == 1.0 {
+  if x_val == 1.0 {
     return None;
   }
   let rm = RoundingMode::ToEven;
