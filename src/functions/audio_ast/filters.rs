@@ -136,9 +136,19 @@ pub fn wiener_filter_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("WienerFilter", args));
   }
   let radius = match try_eval_to_f64(&args[1]) {
-    Some(r) if r >= 0.0 => r.round() as usize,
+    Some(r) if r >= 0.0 => r.round(),
     _ => return Ok(unevaluated("WienerFilter", args)),
   };
+  // wolframscript builds the (2r+1)^d neighborhood kernel, so a radius
+  // like 10^30 runs out of memory there.
+  let depth = match &args[0] {
+    Expr::List(rows) if rows.iter().all(|r| matches!(r, Expr::List(_))) => 2,
+    _ => 1,
+  };
+  crate::evaluator::reserve_memory(
+    ((2.0 * radius + 1.0).powi(depth) * 8.0).min(u128::MAX as f64) as u128,
+  )?;
+  let radius = crate::functions::image_ast::clamp_radius(radius);
   let noise = match args.get(2) {
     Some(e) => match try_eval_to_f64(e) {
       Some(v) => Some(v),
@@ -341,7 +351,7 @@ pub fn mean_filter_audio_ast(
   }
   let audio = parse_audio(&args[0])?;
   let r = match try_eval_to_f64(&args[1]) {
-    Some(v) if v >= 0.0 => v.round() as usize,
+    Some(v) if v >= 0.0 => crate::functions::image_ast::clamp_radius(v.round()),
     _ => return Some(Ok(unevaluated("MeanFilter", args))),
   };
   let channels = audio

@@ -758,10 +758,10 @@ fn map_at_rebuilt(
   // The reported part is the specification as written, so an `All` or a Span
   // is echoed rather than one of the positions it expanded to.
   let partw_parts = |parts: &[String]| {
-    crate::emit_message(&format!(
-      "{caller}::partw: Part {{{}}} of {} does not exist.",
-      parts.join(", "),
-      crate::syntax::format_expr(list, crate::syntax::ExprForm::Output)
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{caller}::partw: Part {{{}}} of ", parts.join(", ")),
+      list,
+      " does not exist.",
     ));
   };
   let partw = |path: &[i128]| {
@@ -1219,6 +1219,12 @@ pub fn map_indexed_ast(
   func: &Expr,
   list: &Expr,
 ) -> Result<Expr, InterpreterError> {
+  // A Rational, Complex or other atomic object has no parts to thread over.
+  if crate::functions::predicate_ast::is_atomic_number(list)
+    || crate::functions::predicate_ast::is_fully_atomic_object(list)
+  {
+    return Ok(list.clone());
+  }
   // MapIndexed threads over any non-atomic head, keeping it: List gives a
   // List, and a general head[...] gives head[f[e1, {1}], f[e2, {2}], ...].
   let (head, items): (Option<&String>, &[Expr]) = match list {
@@ -1243,8 +1249,23 @@ pub fn map_indexed_ast(
     | Expr::Real(_)
     | Expr::BigFloat(_, _)
     | Expr::String(_) => return Ok(list.clone()),
+    // Any other compound expression (a rule, a pattern, …) is taken apart
+    // into its head and parts like Map does: `MapIndexed[f, a -> b]` is
+    // `f[a, {1}] -> f[b, {2}]`.
     _ => {
-      return Ok(call("MapIndexed", vec![func.clone(), list.clone()]));
+      use crate::functions::expr_form::{ExprForm, decompose_expr};
+      let ExprForm::Composite { head, children } = decompose_expr(list) else {
+        return Ok(list.clone());
+      };
+      let mapped: Result<Vec<Expr>, _> = children
+        .iter()
+        .enumerate()
+        .map(|(i, child)| {
+          let index = Expr::List(vec![Expr::Integer((i + 1) as i128)].into());
+          apply_func_to_two_args(func, child, &index)
+        })
+        .collect();
+      return crate::evaluator::evaluate_function_call_ast(&head, &mapped?);
     }
   };
 

@@ -240,18 +240,8 @@ pub fn tensor_rank_ast(expr: &Expr) -> Result<Expr, InterpreterError> {
     Expr::FunctionCall { name, .. } if name == "SparseArray" => {
       array_depth_ast(expr)
     }
-    Expr::Integer(_)
-    | Expr::Real(_)
-    | Expr::BigInteger(_)
-    | Expr::BigFloat(_, _) => Ok(Expr::Integer(0)),
-    Expr::FunctionCall { name, args }
-      if name == "Complex" && args.len() == 2 =>
-    {
-      Ok(Expr::Integer(0))
-    }
-    Expr::FunctionCall { name, args }
-      if name == "Rational" && args.len() == 2 =>
-    {
+    // A number, numeric constants and complex numbers included, is a scalar.
+    e if crate::functions::predicate_ast::is_numeric_q(e) => {
       Ok(Expr::Integer(0))
     }
     _ => Ok(call1("TensorRank", expr.clone())),
@@ -656,8 +646,9 @@ pub fn vector_q_with_test_ast(
 pub fn matrix_q_ast(expr: &Expr) -> Result<Expr, InterpreterError> {
   match expr {
     Expr::List(rows) => {
+      // `{}` has no rows to be a matrix of (`{{}}` is one, of width 0).
       if rows.is_empty() {
-        return Ok(bool_expr(true));
+        return Ok(bool_expr(false));
       }
       // Each row must be a list
       let mut ncols = None;
@@ -709,7 +700,6 @@ pub fn matrix_q_with_test_ast(
   // First check if it's a valid matrix structure
   let rows = match expr {
     Expr::List(rows) if !rows.is_empty() => rows,
-    Expr::List(_) => return Ok(bool_expr(true)),
     _ => return Ok(bool_expr(false)),
   };
 

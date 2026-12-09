@@ -514,6 +514,87 @@ pub fn edge_length_for_max_cell_measure(spec: &Expr) -> Option<f64> {
   h
 }
 
+/// The bounds a `MaxCellMeasure` specification puts on the edge lengths
+/// (`"Length" -> l`) and the triangle areas (a number or `"Area" -> a`),
+/// the tightest when several are given.
+fn max_cell_bounds(spec: &Expr) -> (Option<f64>, Option<f64>) {
+  if let Some(a) = try_eval_to_f64(spec) {
+    return (None, (a > 0.0).then_some(a));
+  }
+  let rules: Vec<&Expr> = match spec {
+    Expr::List(items) => items.iter().collect(),
+    other => vec![other],
+  };
+  let (mut length, mut area): (Option<f64>, Option<f64>) = (None, None);
+  for rule in rules {
+    let Expr::Rule {
+      pattern,
+      replacement,
+    } = rule
+    else {
+      continue;
+    };
+    let (Expr::String(kind), Some(v)) = (
+      pattern.as_ref(),
+      try_eval_to_f64(replacement).filter(|v| *v > 0.0),
+    ) else {
+      continue;
+    };
+    let slot = match kind.as_str() {
+      "Length" => &mut length,
+      "Area" => &mut area,
+      _ => continue,
+    };
+    *slot = Some(slot.map_or(v, |b| b.min(v)));
+  }
+  (length, area)
+}
+
+/// The longest edge and the largest area of the triangles of a mesh.
+fn largest_cell(mesh: &TriMesh) -> (f64, f64) {
+  let length = |a: usize, b: usize| {
+    let (pa, pb) = (mesh.nodes[a], mesh.nodes[b]);
+    (pa.0 - pb.0).hypot(pa.1 - pb.1)
+  };
+  mesh
+    .triangles
+    .iter()
+    .fold((0.0, 0.0), |(longest, largest), &[a, b, c]| {
+      let (pa, pb, pc) = (mesh.nodes[a], mesh.nodes[b], mesh.nodes[c]);
+      let area =
+        ((pb.0 - pa.0) * (pc.1 - pa.1) - (pc.0 - pa.0) * (pb.1 - pa.1)).abs()
+          / 2.0;
+      (
+        f64::max(longest, length(a, b).max(length(b, c)).max(length(c, a))),
+        f64::max(largest, area),
+      )
+    })
+}
+
+/// A mesh of the region bounded by `rings` whose cells meet a
+/// `MaxCellMeasure` specification: edges about as long as it allows, and
+/// no edge longer or triangle larger than its bounds.
+pub fn mesh_with_max_cell_measure(
+  rings: &[Ring],
+  spec: &Expr,
+) -> Option<TriMesh> {
+  let mut h = edge_length_for_max_cell_measure(spec)?;
+  let (length, area) = max_cell_bounds(spec);
+  let fits =
+    |bound: Option<f64>, v: f64| bound.is_none_or(|b| v <= b * (1.0 + 1e-9));
+  // The lattice is spaced `h` apart, but the cells joining it to the
+  // boundary are larger: tighten the spacing until all of them fit.
+  for _ in 0..24 {
+    let mesh = mesh_from_rings_h(rings, h)?;
+    let (longest, largest) = largest_cell(&mesh);
+    if fits(length, longest) && fits(area, largest) {
+      return Some(mesh);
+    }
+    h *= 0.9;
+  }
+  None
+}
+
 /// A mesh with edges about `h` long for the region bounded by `rings`.
 pub fn mesh_from_rings_h(rings: &[Ring], h: f64) -> Option<TriMesh> {
   if h.is_nan() || h <= 0.0 || rings.is_empty() {
@@ -650,19 +731,78 @@ const DISPLAY_NODES: usize = 400;
 /// Nodes in a mesh the eigenproblem is solved on.
 const SOLVE_NODES: usize = 800;
 
-/// `DiscretizeRegion[region]`: a triangle `MeshRegion` for a planar region.
+/// The options of `DiscretizeRegion` that steer the meshing (and are not
+/// carried by the mesh region it returns).
+const MESHING_OPTIONS: [&str; 5] = [
+  "MaxCellMeasure",
+  "AccuracyGoal",
+  "PrecisionGoal",
+  "MeshQualityGoal",
+  "MeshRefinementFunction",
+];
+
+/// `DiscretizeRegion[region, opts…]`: a triangle `MeshRegion` for a planar
+/// region, with edges as long as a `MaxCellMeasure` allows and carrying
+/// the display options (`MeshCellStyle`, `Frame`, …).
 pub fn discretize_region_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let original = || crate::helpers::unevaluated("DiscretizeRegion", args);
   if args.is_empty() {
     return Ok(original());
   }
-  if crate::functions::mesh_region::is_mesh_region(&args[0]) {
-    return Ok(args[0].clone());
+  // The bounds of `DiscretizeRegion[region, {{xmin, xmax}, …}, opts…]`
+  // matter only for an unbounded region.
+  let opts = match args.get(1) {
+    Some(Expr::List(_)) => &args[2..],
+    _ => &args[1..],
+  };
+  let mut measure = None;
+  let mut display = Vec::new();
+  for opt in opts {
+    let (Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    }) = opt
+    else {
+      return Ok(original());
+    };
+    match pattern.as_ref() {
+      Expr::Identifier(n) if n == "MaxCellMeasure" => {
+        measure = Some(replacement.as_ref());
+      }
+      Expr::Identifier(n) if MESHING_OPTIONS.contains(&n.as_str()) => {}
+      _ => display.push(opt.clone()),
+    }
   }
-  match region_rings(&args[0])
-    .and_then(|rings| mesh_from_rings(&rings, DISPLAY_NODES))
+  let with_options = |mesh: Expr| match &mesh {
+    Expr::FunctionCall { name, args } if !display.is_empty() => {
+      let mut args = args.to_vec();
+      args.extend(display.iter().cloned());
+      call(name, args)
+    }
+    _ => mesh,
+  };
+  if crate::functions::mesh_region::is_mesh_region(&args[0]) {
+    return Ok(with_options(args[0].clone()));
+  }
+  // `MaxCellMeasure -> Automatic` (or `Infinity`) meshes as by default.
+  let measure = measure.filter(|spec| {
+    !matches!(spec, Expr::Identifier(n) if n == "Automatic" || n == "Infinity")
+  });
+  if measure
+    .is_some_and(|spec| edge_length_for_max_cell_measure(spec).is_none())
   {
-    Some(mesh) => Ok(mesh_expr(&mesh)),
+    return Ok(original());
+  }
+  let mesh = region_rings(&args[0]).and_then(|rings| match measure {
+    Some(spec) => mesh_with_max_cell_measure(&rings, spec),
+    None => mesh_from_rings(&rings, DISPLAY_NODES),
+  });
+  match mesh {
+    Some(mesh) => Ok(with_options(mesh_expr(&mesh))),
     None => Ok(original()),
   }
 }

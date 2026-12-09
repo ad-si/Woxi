@@ -14,6 +14,18 @@ pub fn resolve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() || args.len() > 2 {
     return Ok(unevaluated(args));
   }
+  // Without a quantifier there is nothing to eliminate: the condition comes
+  // back as it is (`Resolve[x > 0 && x < -1]` stays a conjunction).
+  fn has_quantifier(e: &Expr) -> bool {
+    matches!(e, Expr::FunctionCall { name, .. }
+      if name == "Exists" || name == "ForAll")
+      || crate::syntax::expr_children(e)
+        .into_iter()
+        .any(has_quantifier)
+  }
+  if !has_quantifier(&args[0]) {
+    return Ok(args[0].clone());
+  }
   if let Some(result) =
     crate::functions::polynomial_ast::try_linear_rational_resolve(args)
   {

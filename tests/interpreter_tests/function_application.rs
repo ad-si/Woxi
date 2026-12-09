@@ -3596,12 +3596,13 @@ mod invalid_replacement_rules {
   #[test]
   fn function_forms_validate_like_the_operators() {
     clear_state();
+    // The unevaluated call prints as the operator, as in wolframscript.
     let r = interpret_with_stdout("ReplaceAll[x, 5]").unwrap();
-    assert_eq!(r.result, "ReplaceAll[x, 5]");
+    assert_eq!(r.result, "x /. 5");
     assert!(r.warnings[0].contains("ReplaceAll::reps: {5} is neither"));
     clear_state();
     let r = interpret_with_stdout("ReplaceRepeated[x, 5]").unwrap();
-    assert_eq!(r.result, "ReplaceRepeated[x, 5]");
+    assert_eq!(r.result, "x //. 5");
     assert!(r.warnings[0].contains("ReplaceRepeated::reps: {5} is neither"));
   }
 

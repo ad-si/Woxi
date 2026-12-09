@@ -14,6 +14,11 @@ pub fn pochhammer_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   // Both arguments are numeric integers → compute directly
   if let (Some(a), Some(n)) = (expr_to_i128(&args[0]), expr_to_i128(&args[1])) {
+    // |n| factors of about log2(|a| + |n|) bits each.
+    let bits = (a.unsigned_abs() as f64 + n.unsigned_abs() as f64).log2();
+    crate::evaluator::reserve_memory(
+      (n.unsigned_abs() as f64 * bits.max(1.0) / 8.0) as u128,
+    )?;
     if n < 0 {
       // Pochhammer[a, -n] = 1/((a-1)(a-2)...(a-n))
       let abs_n = (-n) as usize;
@@ -31,8 +36,32 @@ pub fn pochhammer_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     Ok(bigint_to_expr(result))
   } else if let Some(n) = expr_to_i128(&args[1]) {
-    // n is a concrete integer, a is symbolic → expand symbolically
+    // n is a concrete integer, a is symbolic → expand symbolically, one
+    // factor per step.
     let a_expr = &args[0];
+    let exact_rational_base = matches!(a_expr, Expr::FunctionCall { name, .. }
+      if name == "Rational");
+    // wolframscript writes out at most 10000 factors: a longer rising
+    // factorial stays as it is, a longer falling one is rewritten as
+    // 1/Pochhammer[a - n, n].
+    const MAX_EXPANDED_FACTORS: i128 = 10000;
+    if !exact_rational_base && n > MAX_EXPANDED_FACTORS {
+      return Ok(unevaluated("Pochhammer", args));
+    }
+    if !exact_rational_base && n < -MAX_EXPANDED_FACTORS {
+      let shifted = plus2(Expr::Integer(n), a_expr.clone());
+      let form = pow2(
+        call("Pochhammer", vec![shifted, Expr::Integer(-n)]),
+        Expr::Integer(-1),
+      );
+      return crate::evaluator::evaluate_expr_to_expr(&form);
+    }
+    if i64::try_from(n).is_err() {
+      return Ok(unevaluated("Pochhammer", args));
+    }
+    crate::evaluator::reserve_memory(
+      n.unsigned_abs() * std::mem::size_of::<Expr>() as u128,
+    )?;
     // Exact rational base p/q with a concrete integer n: compute the rising
     // (or falling) factorial as an exact BigInt rational, with no degree cap.
     // Pochhammer[p/q, n] = ∏_{i=0}^{n-1} (p + i q) / q^n. The symbolic path
@@ -65,8 +94,7 @@ pub fn pochhammer_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       return Ok(make_rational_expr(&den, &num));
     }
     if n > 0 {
-      // Pochhammer[a, n] = a * (a+1) * ... * (a+n-1). Expanded for any concrete
-      // positive n (wolframscript expands the full product, with no small cap).
+      // Pochhammer[a, n] = a * (a+1) * ... * (a+n-1), written out.
       let factors: Vec<Expr> = (0..n)
         .map(|i| {
           if i == 0 {
@@ -276,12 +304,12 @@ pub fn gamma_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         // Gamma has poles at non-positive integers
         return Ok(id_expr("ComplexInfinity"));
       }
-      // Gamma[n] = (n-1)! for positive integers
-      let mut result = BigInt::from(1);
-      for i in 2..n {
-        result *= i;
-      }
-      Ok(bigint_to_expr(result))
+      // Gamma[n] = (n-1)! for positive integers, by Factorial (which also
+      // refuses a value no memory can hold).
+      crate::evaluator::evaluate_function_call_ast(
+        "Factorial",
+        &[Expr::Integer(n - 1)],
+      )
     }
     None if matches!(&args[0], Expr::Real(_)) => {
       let f = if let Expr::Real(f) = &args[0] {
@@ -463,6 +491,16 @@ fn gamma_incomplete_upper(
   if has_real_arg
     && let (Some(a_val), Some(z_val)) = (try_eval_to_f64(a), try_eval_to_f64(z))
   {
+    // Past Gamma[a]'s own overflow band, Gamma[a, z] ≥ Gamma[a]/2 for
+    // 0 ≤ z ≤ a overflows too. Other huge orders would take the series
+    // forever: they stay unevaluated.
+    if a_val >= 1.0e14 && (0.0..=a_val).contains(&z_val) {
+      crate::emit_message("General::ovfl: Overflow occurred in computation.");
+      return Ok(call0("Overflow"));
+    }
+    if a_val.abs() > 1.0e7 {
+      return Ok(call("Gamma", vec![a.clone(), z.clone()]));
+    }
     if z_val == 0.0 {
       let result = gamma_fn(a_val);
       if result.is_finite() {
@@ -491,25 +529,31 @@ fn gamma_incomplete_upper_int_a(
   n: i128,
   z: &Expr,
 ) -> Result<Expr, InterpreterError> {
-  let n = n as usize;
+  // One term per power of z; past the machine integers it stays as it is.
+  if i64::try_from(n).is_err() {
+    return Ok(call("Gamma", vec![Expr::Integer(n), z.clone()]));
+  }
+  crate::evaluator::reserve_memory(
+    n as u128 * 2 * std::mem::size_of::<Expr>() as u128,
+  )?;
   let mut terms: Vec<Expr> = Vec::new();
-  let mut factorial: i128 = 1;
+  let mut factorial = BigInt::from(1);
   for k in 0..n {
     if k > 0 {
-      factorial *= k as i128;
+      factorial *= k;
     }
     let z_power = if k == 0 {
       Expr::Integer(1)
     } else if k == 1 {
       z.clone()
     } else {
-      pow(z.clone(), Expr::Integer(k as i128))
+      pow(z.clone(), Expr::Integer(k))
     };
-    let term = if factorial == 1 {
+    let term = if factorial == BigInt::from(1) {
       z_power
     } else {
       times(vec![
-        call("Rational", vec![Expr::Integer(1), Expr::Integer(factorial)]),
+        make_rational_expr(&BigInt::from(1), &factorial),
         z_power,
       ])
     };
@@ -521,10 +565,10 @@ fn gamma_incomplete_upper_int_a(
     plus(terms)
   };
   let exp_neg_z = pow(id_expr("E"), neg(z.clone()));
-  let result = if factorial == 1 {
+  let result = if factorial == BigInt::from(1) {
     times(vec![exp_neg_z, sum])
   } else {
-    times(vec![Expr::Integer(factorial), exp_neg_z, sum])
+    times(vec![bigint_to_expr(factorial), exp_neg_z, sum])
   };
   crate::evaluator::evaluate_expr_to_expr(&result)
 }
@@ -670,6 +714,21 @@ pub fn beta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  // A machine Beta with one huge argument, where Γ(a + b) overflows:
+  // B(a, b) = Γ(a) b^-a (1 - a (a - 1)/(2 b) + O(b^-2)), exact to a machine
+  // ulp once b passes 10^8 (for a moderate a).
+  if (matches!(&args[0], Expr::Real(_)) || matches!(&args[1], Expr::Real(_)))
+    && let (Some(x), Some(y)) = (expr_to_f64(&args[0]), expr_to_f64(&args[1]))
+    && x > 0.0
+    && y > 0.0
+  {
+    let (a, b) = if x <= y { (x, y) } else { (y, x) };
+    if b > 1.0e8 && a < 100.0 && b.is_finite() {
+      let value = gamma_fn(a) * b.powf(-a) * (1.0 - a * (a - 1.0) / (2.0 * b));
+      return Ok(Expr::Real(value));
+    }
+  }
+
   // Try rational args for half-integer cases
   // Beta[p/q, r/s] for half-integers involves Gamma at half-integers
   if let (Some(a_f), Some(b_f)) = (expr_to_f64(&args[0]), expr_to_f64(&args[1]))
@@ -745,9 +804,13 @@ pub fn beta_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
-  // Numeric evaluation
-  if let (Some(a_f), Some(b_f)) = (expr_to_f64(&args[0]), expr_to_f64(&args[1]))
-    && (matches!(&args[0], Expr::Real(_)) || matches!(&args[1], Expr::Real(_)))
+  // Numeric evaluation: one machine argument makes the other, exact
+  // numeric one (Sqrt[2], Pi) machine too.
+  if (matches!(&args[0], Expr::Real(_)) || matches!(&args[1], Expr::Real(_)))
+    && let (Some(a_f), Some(b_f)) = (
+      crate::functions::math_ast::try_eval_to_f64(&args[0]),
+      crate::functions::math_ast::try_eval_to_f64(&args[1]),
+    )
   {
     // Beta[a, b] = Gamma[a] Gamma[b] / Gamma[a+b]. A non-positive integer a or
     // b is a numerator pole; a non-positive integer a+b is a denominator pole.
@@ -811,7 +874,12 @@ fn incomplete_beta_ast(
       matches!(e, Expr::Integer(_) | Expr::Real(_) | Expr::BigInteger(_))
         || matches!(e, Expr::FunctionCall { name, .. } if name == "Rational")
     };
-    if is_num(a) && is_num(b) {
+    let machine_numeric = (contains_inexact_real(z)
+      || contains_inexact_real(a)
+      || contains_inexact_real(b))
+      && crate::functions::math_ast::try_eval_to_f64(a).is_some()
+      && crate::functions::math_ast::try_eval_to_f64(b).is_some();
+    if (is_num(a) && is_num(b)) || machine_numeric {
       let base = beta_ast(&[a.clone(), b.clone()])?;
       if matches!(z, Expr::Real(_)) {
         return crate::evaluator::evaluate_function_call_ast("N", &[base]);
@@ -900,20 +968,79 @@ fn incomplete_beta_ast(
       return crate::evaluator::evaluate_expr_to_expr(&div2(num, a.clone()));
     }
   }
+  // A whole b past the machine integers is too many terms to expand: with
+  // a = 1 the sum collapses to (1 - (1 - z)^b)/b, as in wolframscript;
+  // otherwise the call stays as it is.
+  let huge_b = match b {
+    Expr::Integer(n) => i64::try_from(*n).is_err(),
+    Expr::BigInteger(_) => true,
+    Expr::Real(f) => f.abs() >= i64::MAX as f64,
+    _ => false,
+  };
+  // A huge machine b: past z = 2 (or below 0) the integrand
+  // (1 - t)^(b - 1) overflows; inside (0, 1) the value is that of the
+  // complete Beta, Gamma[a] b^-a, which underflows.
+  if let Expr::Real(bf) = b
+    && *bf > 1e6
+    && let (Some(zf), Some(af)) = (try_eval_to_f64(z), try_eval_to_f64(a))
+  {
+    if zf > 2.0 || zf < 0.0 {
+      crate::emit_message("General::ovfl: Overflow occurred in computation.");
+      return Ok(call("Overflow", vec![]));
+    }
+    if zf > 0.0 && zf < 1.0 && af > 0.0 && *bf >= i64::MAX as f64 {
+      let value = gamma_fn(af) * bf.powf(-af);
+      if value == 0.0 {
+        crate::emit_message(
+          "General::unfl: Underflow occurred in computation.",
+        );
+      }
+      return Ok(Expr::Real(value));
+    }
+  }
+  if huge_b && z_is_numeric {
+    if matches!(a, Expr::Integer(1)) {
+      let num = minus2(
+        Expr::Integer(1),
+        pow2(minus2(Expr::Integer(1), z.clone()), b.clone()),
+      );
+      return crate::evaluator::evaluate_expr_to_expr(&div2(num, b.clone()));
+    }
+    return Ok(call("Beta", vec![z.clone(), a.clone(), b.clone()]));
+  }
+  // The closed form has b terms; a machine b past a million goes to the
+  // numerical integral below instead.
   let b_whole: Option<i128> = match b {
     Expr::Integer(n) if *n > 0 => Some(*n),
-    Expr::Real(f) if *f > 0.0 && f.fract() == 0.0 => Some(*f as i128),
+    Expr::Real(f) if *f > 0.0 && f.fract() == 0.0 && *f <= 1e6 => {
+      Some(*f as i128)
+    }
     _ => None,
   };
 
+  // With an inexact argument the alternating sum cancels catastrophically
+  // once it has more than a few terms: the numerical integral below is
+  // used instead.
+  let inexact_args = contains_inexact_real(z)
+    || contains_inexact_real(a)
+    || contains_inexact_real(b);
   if let Some(b_i) = b_whole
     && z_is_numeric
+    && !(inexact_args && b_i > 20)
   {
     // B(z; a, b) = Σ_{k=0..b-1} C(b-1, k) (-1)^k z^(a+k) / (a+k)
     // (binomial expansion of (1 - t)^(b-1), integrated term by term).
+    crate::evaluator::reserve_memory(
+      b_i as u128 * 4 * std::mem::size_of::<Expr>() as u128,
+    )?;
     let mut term: Vec<Expr> = Vec::new();
+    // C(b - 1, k), stepped along k.
+    let mut binomial = BigInt::from(1);
     for k in 0..b_i {
-      let coeff = crate::functions::binomial_coeff(b_i - 1, k);
+      if k > 0 {
+        binomial = binomial * (b_i - k) / k;
+      }
+      let coeff = binomial.clone();
       let sign = if k % 2 == 0 { 1 } else { -1 };
       // (a + k)
       let denom = crate::evaluator::evaluate_function_call_ast(
@@ -925,7 +1052,7 @@ fn incomplete_beta_ast(
         "Power",
         &[z.clone(), denom.clone()],
       )?;
-      let signed_coeff = make_rational(sign * coeff, 1);
+      let signed_coeff = bigint_to_expr(coeff * sign);
       // coeff * z^(a+k) / (a+k)
       let numer = crate::evaluator::evaluate_function_call_ast(
         "Times",
@@ -1031,6 +1158,22 @@ pub fn log_gamma_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         gamma_result,
       ));
     }
+    if *d == 2 && *n < 0 {
+      // Negative half-integer: Log[|Gamma[z]|] - I Pi Ceiling[-z], the
+      // continuation that crosses no branch cut.
+      let gamma_result = gamma_ast(std::slice::from_ref(z))?;
+      let turns = (-*n + 1) / 2;
+      return crate::evaluator::evaluate_expr_to_expr(&call(
+        "Plus",
+        vec![
+          call1("Log", call1("Abs", gamma_result)),
+          call(
+            "Times",
+            vec![Expr::Integer(-turns), id_expr("I"), id_expr("Pi")],
+          ),
+        ],
+      ));
+    }
     if *n <= 0 && *d > 0 && *n % *d == 0 {
       // Non-positive integer
       return Ok(id_expr("Infinity"));
@@ -1051,6 +1194,12 @@ pub fn log_gamma_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // Log[Gamma[f]] loses most of its digits near the zeros at 1 and 2
       // (LogGamma[2.2] was off by 2e-15).
       let (result, _) = libm::lgamma_r(f);
+      // Left of 0 the analytic continuation has the imaginary part
+      // -π ⌈-f⌉ (the branch of Log[Gamma] that crosses no cut).
+      if f < 0.0 {
+        let im = -std::f64::consts::PI * (-f).ceil();
+        return Ok(build_complex_float_expr(result, im));
+      }
       return Ok(Expr::Real(result));
     }
   }
@@ -1059,6 +1208,26 @@ pub fn log_gamma_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // forward-shift + Stirling series. Wolfram's LogGamma is the analytic
   // continuation, which can differ from Log[Gamma[z]] by a 2πi multiple
   // for z to the left of the imaginary axis.
+  // A machine complex on the real axis (`-2.5 + 0. I`): the real value
+  // and its branch, kept complex.
+  if let Some((re, im)) = try_extract_complex_float(z)
+    && im == 0.0
+    && !matches!(z, Expr::Real(_))
+    && contains_inexact_real(z)
+    && !(re <= 0.0 && re == re.floor())
+  {
+    let (lr, _) = libm::lgamma_r(re);
+    let li = if re < 0.0 {
+      -std::f64::consts::PI * (-re).ceil()
+    } else {
+      0.0
+    };
+    return Ok(
+      crate::functions::math_ast::numeric_utils::build_complex_float_expr_keep_real(
+        lr, li,
+      ),
+    );
+  }
   if let Some((re, im)) = try_extract_complex_float(z)
     && im != 0.0
     && contains_inexact_real(z)
@@ -1393,8 +1562,26 @@ pub fn inverse_beta_regularized_ast(
 }
 
 /// Compute ln(Beta(a, b)) = ln(Gamma(a)) + ln(Gamma(b)) - ln(Gamma(a+b))
-fn ln_beta(a: f64, b: f64) -> f64 {
-  lgamma(a) + lgamma(b) - lgamma(a + b)
+/// ln B(a, b) for positive a and b. Once the larger argument passes 20 the
+/// difference ln Γ(b) − ln Γ(a + b) is taken from Stirling's series as
+///   −(b − ½) log1p(a/b) − a ln(a + b) + a + S(b) − S(a + b),
+/// S(x) = 1/(12x) − 1/(360x³) + 1/(1260x⁵) − 1/(1680x⁷), rather than as the
+/// difference of two large logarithms, which keeps only ~1e-8 of the
+/// result's relative precision at b = 10^7.
+pub(crate) fn ln_beta(a: f64, b: f64) -> f64 {
+  let (a, b) = if a <= b { (a, b) } else { (b, a) };
+  if a.is_nan() || a <= 0.0 || b < 20.0 || !b.is_finite() {
+    return libm::lgamma(a) + libm::lgamma(b) - libm::lgamma(a + b);
+  }
+  let series = |x: f64| {
+    let x2 = x * x;
+    (1.0 / 12.0
+      - (1.0 / 360.0 - (1.0 / 1260.0 - 1.0 / (1680.0 * x2)) / x2) / x2)
+      / x
+  };
+  libm::lgamma(a) - (b - 0.5) * (a / b).ln_1p() - a * (a + b).ln()
+    + a
+    + (series(b) - series(a + b))
 }
 
 /// Log-gamma function using Lanczos approximation
@@ -2050,6 +2237,72 @@ pub fn barnes_g_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  // Half-integers: G(1/2) = 2^(1/24) E^(1/8) / (Glaisher^(3/2) Pi^(1/4)),
+  // stepped by G(z + 1) = Gamma(z) G(z) to n + 1/2. Each step multiplies by
+  // Gamma(j + 1/2) = (2j)! Sqrt[Pi] / (4^j j!) (or divides by
+  // Gamma(1/2 - j) = (-4)^j j! Sqrt[Pi] / (2j)!), so the value is a
+  // rational times Pi^(n/2) times G(1/2).
+  if let Expr::FunctionCall { name, args: r } = &args[0]
+    && name == "Rational"
+    && let [Expr::Integer(num), Expr::Integer(2)] = r.as_slice()
+    && num.abs() <= 20001
+  {
+    use crate::evaluator::evaluate_function_call_ast as ev;
+    let rat = |p: i128, q: i128| {
+      call("Rational", vec![Expr::Integer(p), Expr::Integer(q)])
+    };
+    let n = (num - 1) / 2; // the argument is n + 1/2
+    // n >= 0: prod_{j<n} (2j-1)!!/2^j = prod_{i<n} (2i-1)^(n-i) / 2^(n(n-1)/2)
+    // n = -m: prod_{j<=m} (-1)^j (2j-1)!!/2^j
+    //       = ± prod_{i<=m} (2i-1)^(m-i+1) / 2^(m(m+1)/2)
+    let m = n.abs();
+    let (factors, two_power): (Vec<BigInt>, u64) = if n >= 0 {
+      (
+        (1..m)
+          .map(|i| BigInt::from(2 * i - 1).pow((m - i) as u32))
+          .collect(),
+        (m * (m - 1) / 2) as u64,
+      )
+    } else {
+      (
+        (1..=m)
+          .map(|i| BigInt::from(2 * i - 1).pow((m - i + 1) as u32))
+          .collect(),
+        (m * (m + 1) / 2) as u64,
+      )
+    };
+    fn product_tree(v: &[BigInt]) -> BigInt {
+      match v.len() {
+        0 => BigInt::from(1),
+        1 => v[0].clone(),
+        len => product_tree(&v[..len / 2]) * product_tree(&v[len / 2..]),
+      }
+    }
+    let mut numer = product_tree(&factors);
+    if n < 0 && (m * (m + 1) / 2) % 2 == 1 {
+      numer = -numer;
+    }
+    // The numerator is odd, so numer / 2^k is already in lowest terms.
+    let denom = BigInt::from(1) << two_power;
+    return ev(
+      "Times",
+      &[
+        if two_power == 0 {
+          bigint_to_expr(numer)
+        } else {
+          call(
+            "Rational",
+            vec![bigint_to_expr(numer), bigint_to_expr(denom)],
+          )
+        },
+        ev("Power", &[Expr::Integer(2), rat(1, 24)])?,
+        ev("Power", &[const_expr("E"), rat(1, 8)])?,
+        ev("Power", &[const_expr("Glaisher"), rat(-3, 2)])?,
+        ev("Power", &[const_expr("Pi"), rat(2 * n - 1, 4)])?,
+      ],
+    );
+  }
+
   match &args[0] {
     Expr::Integer(n) => {
       let n = *n;
@@ -2078,6 +2331,11 @@ pub fn barnes_g_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     Expr::Real(x) => {
       let val = barnes_g_float(*x);
+      // A finite argument whose value exceeds the machine range.
+      if x.is_finite() && val.is_infinite() {
+        crate::emit_message("General::ovfl: Overflow occurred in computation.");
+        return Ok(crate::helpers::call0("Overflow"));
+      }
       Ok(Expr::Real(val))
     }
     Expr::FunctionCall { name, args: fargs }
@@ -2111,7 +2369,27 @@ fn barnes_g_float(z: f64) -> f64 {
 
 /// ln G(z) for z away from the non-positive integers (where G vanishes
 /// and the logarithm diverges); shared by BarnesG and LogBarnesG.
+/// Past this the asymptotic series is as accurate as the recurrence.
+const ASYMPTOTIC_FROM: f64 = 50.0;
+
 pub(crate) fn log_barnes_g_float(z: f64) -> f64 {
+  // Far out, the asymptotic expansion of log G(w + 1), w = z - 1:
+  // w²/2 log w - 3w²/4 + (w/2) log 2π - (1/12) log w + ζ'(-1)
+  // - 1/(240 w²) + 1/(1008 w⁴), in place of a million-step recurrence.
+  if z > ASYMPTOTIC_FROM {
+    let w = z - 1.0;
+    let lw = w.ln();
+    let w2 = w * w;
+    if !w2.is_finite() {
+      return f64::INFINITY;
+    }
+    return w2 / 2.0 * lw - 0.75 * w2
+      + w / 2.0 * (2.0 * std::f64::consts::PI).ln()
+      - lw / 12.0
+      - 0.165_421_143_700_450_9
+      - 1.0 / (240.0 * w2)
+      + 1.0 / (1008.0 * w2 * w2);
+  }
   // Shift z to [1, 2] using recurrence G(z+1) = Gamma(z) * G(z)
   let mut z_shifted = z;
   let mut log_correction = 0.0_f64;

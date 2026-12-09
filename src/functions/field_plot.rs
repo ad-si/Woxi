@@ -447,6 +447,9 @@ struct DensityContourOptions {
   aspect_automatic: bool,
   /// `ImageSize -> {w, h}` fixes the picture's height too.
   explicit_height: bool,
+  /// No `ImageSize` (or `Automatic`): a picture taller than 1.2 times its
+  /// width is narrowed to that height.
+  automatic_size: bool,
   color_function: Option<String>,
   /// `ColorFunction -> f` for an `f` that isn't a recognized named gradient
   /// (a pure function, a user-defined symbol, …): applied per-cell via the
@@ -747,6 +750,11 @@ fn parse_density_contour_options(
       if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "ImageSize")
         && matches!(replacement.as_ref(), Expr::List(wh)
           if wh.len() == 2 && try_eval_to_f64(&wh[1]).is_some()))
+  });
+  let automatic_size = !args[start..].iter().any(|opt| {
+    matches!(opt, Expr::Rule { pattern, replacement }
+      if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "ImageSize")
+        && !matches!(replacement.as_ref(), Expr::Identifier(v) if v == "Automatic"))
   });
   let mut aspect_ratio = 1.0;
   let mut aspect_automatic = false;
@@ -1056,6 +1064,7 @@ fn parse_density_contour_options(
     aspect_ratio,
     aspect_automatic,
     explicit_height,
+    automatic_size,
     color_function,
     color_function_expr,
     color_function_scaling,
@@ -1485,6 +1494,8 @@ impl FieldEdgeTicks {
 /// Where a framed density or contour plot puts things, in display points:
 /// the picture size, the frame rectangle and the ticks along its edges.
 struct FieldFrameLayout {
+  /// The picture's width: `ImageSize`'s, or less for a tall picture.
+  width: f64,
   height: f64,
   /// `(x0, y0, w, h)` of the frame, `y0` measured down from the top.
   frame: (f64, f64, f64, f64),
@@ -1678,17 +1689,32 @@ fn field_frame_layout(
       top = top.max(FRAME_TICK_LABEL_BOX * scale / 2.0 - top_y_frac * fh);
     }
   }
-  let (fw, fh) = frame_size(left, right, top, bottom);
-  let height = if opts.explicit_height {
+  let (mut fw, mut fh) = frame_size(left, right, top, bottom);
+  let mut width = width;
+  let mut height = if opts.explicit_height {
     opts.svg_height as f64
   } else {
     fh + top + bottom + title
   };
+  // A picture of automatic size taller than 1.2 times its width is drawn
+  // that tall, its frame narrowed to keep its shape and the margins kept.
+  let max_height = (1.2 * width).round();
+  if opts.automatic_size && !opts.explicit_height && height > max_height {
+    height = max_height;
+    fh = (height - top - bottom - title).max(1.0);
+    fw = (fh / aspect).max(1.0);
+    // The last x label reaches further past the narrower frame.
+    if !x_edge.labels.is_empty() && pr.is_none() {
+      right = right.max(last_x_half - last_x_frac * fw + 1.0);
+    }
+    width = (fw + left + right).round();
+  }
   // A frame narrower than the room it was given (an explicit height) is
   // centered in it.
   let x0 = left + ((width - left - right) - fw).max(0.0) / 2.0;
   let y0 = top + title + ((height - top - bottom - title) - fh).max(0.0) / 2.0;
   FieldFrameLayout {
+    width,
     height,
     frame: (x0, y0, fw, fh),
     x_span,
@@ -1709,8 +1735,15 @@ fn field_plot_axes(
 ) -> crate::functions::plot::PlotArea {
   let layout = field_frame_layout(x_range, y_range, opts);
   let sf = f64::from(RESOLUTION_SCALE);
+  // The narrowed width is the picture's from here on: the later layouts
+  // (frame, axes, labels) start from it, with nothing left to cap.
+  // A picture no SVG viewer could show (a margin of `10^100` points) is
+  // kept to the largest size the plots draw.
+  let max = crate::functions::plot::MAX_SVG_DIMENSION;
+  opts.svg_width = (layout.width as u32).clamp(1, max);
+  opts.automatic_size = false;
   let svg_width = opts.svg_width;
-  let svg_height = (layout.height.round() as u32).max(1);
+  let svg_height = (layout.height.round() as u32).clamp(1, max);
   opts.svg_height = svg_height;
   let (render_width, render_height) =
     (svg_width * RESOLUTION_SCALE, svg_height * RESOLUTION_SCALE);
@@ -4219,8 +4252,10 @@ fn contour_structure_items(
 /// becomes a `Line` of 1-based indices into one shared point table, and a
 /// level label `Text[value, {x, y}]` a `Text[value, index]`, so
 /// `Cases[plot, _GraphicsComplex, ∞]` and `pts[[First[line]]]` work as in
-/// Wolfram and `Normal` recovers the coordinates.
-fn contour_graphics_complex(items: &[Expr]) -> Expr {
+/// Wolfram and `Normal` recovers the coordinates. With `polygons`, every
+/// `Polygon` of a point chain (or of a list of chains) is indexed too, as
+/// in a `RegionPlot`.
+fn plot_graphics_complex(items: &[Expr], polygons: bool) -> Expr {
   fn coords(e: &Expr) -> Option<(f64, f64)> {
     match e {
       Expr::List(p) if p.len() == 2 => match (&p[0], &p[1]) {
@@ -4230,35 +4265,63 @@ fn contour_graphics_complex(items: &[Expr]) -> Expr {
       _ => None,
     }
   }
+  type Seen = std::collections::HashMap<(u64, u64), i128>;
+  /// A non-empty chain of points as indices, or `None` when it is not one.
+  fn chain_ids(
+    chain: &Expr,
+    pts: &mut Vec<Expr>,
+    seen: &mut Seen,
+  ) -> Option<Expr> {
+    let Expr::List(chain) = chain else {
+      return None;
+    };
+    if chain.is_empty() || !chain.iter().all(|p| coords(p).is_some()) {
+      return None;
+    }
+    let ids: Vec<Expr> = chain
+      .iter()
+      .map(|p| {
+        let (x, y) = coords(p).unwrap();
+        let id = *seen.entry((x.to_bits(), y.to_bits())).or_insert_with(|| {
+          pts.push(p.clone());
+          pts.len() as i128
+        });
+        Expr::Integer(id)
+      })
+      .collect();
+    Some(Expr::List(ids.into()))
+  }
   fn index(
     e: &Expr,
     pts: &mut Vec<Expr>,
-    seen: &mut std::collections::HashMap<(u64, u64), i128>,
+    seen: &mut Seen,
+    polygons: bool,
   ) -> Expr {
     match e {
-      Expr::List(items) => {
-        Expr::List(items.iter().map(|i| index(i, pts, seen)).collect())
+      Expr::List(items) => Expr::List(
+        items
+          .iter()
+          .map(|i| index(i, pts, seen, polygons))
+          .collect(),
+      ),
+      Expr::FunctionCall { name, args }
+        if name == "Line" && args.len() == 1 =>
+      {
+        chain_ids(&args[0], pts, seen)
+          .map_or_else(|| e.clone(), |ids| call1("Line", ids))
       }
       Expr::FunctionCall { name, args }
-        if name == "Line"
-          && args.len() == 1
-          && let Expr::List(chain) = &args[0]
-          && !chain.is_empty()
-          && chain.iter().all(|p| coords(p).is_some()) =>
+        if polygons && name == "Polygon" && args.len() == 1 =>
       {
-        let ids: Vec<Expr> = chain
-          .iter()
-          .map(|p| {
-            let (x, y) = coords(p).unwrap();
-            let id =
-              *seen.entry((x.to_bits(), y.to_bits())).or_insert_with(|| {
-                pts.push(p.clone());
-                pts.len() as i128
-              });
-            Expr::Integer(id)
-          })
-          .collect();
-        call1("Line", Expr::List(ids.into()))
+        let ids = chain_ids(&args[0], pts, seen).or_else(|| {
+          let Expr::List(chains) = &args[0] else {
+            return None;
+          };
+          let ids: Option<Vec<Expr>> =
+            chains.iter().map(|c| chain_ids(c, pts, seen)).collect();
+          Some(Expr::List(ids?.into()))
+        });
+        ids.map_or_else(|| e.clone(), |ids| call1("Polygon", ids))
       }
       Expr::FunctionCall { name, args }
         if name == "Text" && args.len() == 2 && coords(&args[1]).is_some() =>
@@ -4277,7 +4340,7 @@ fn contour_graphics_complex(items: &[Expr]) -> Expr {
   let mut seen = std::collections::HashMap::new();
   let data: Vec<Expr> = items
     .iter()
-    .map(|i| index(i, &mut pts, &mut seen))
+    .map(|i| index(i, &mut pts, &mut seen, polygons))
     .collect();
   call(
     "GraphicsComplex",
@@ -5012,6 +5075,9 @@ fn bilinear_grid_value(grid: &[Vec<f64>], u: f64, v: f64) -> f64 {
 }
 
 pub fn contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  if let Some(narrowed) = narrow_to_plot_window(args) {
+    return contour_plot_ast(&narrowed);
+  }
   // A body that names its function indirectly (`f = x^2 + y^2;
   // ContourPlot[f, …]`) is evaluated once first — see
   // `resolve_indirect_plot_body`.
@@ -5266,7 +5332,7 @@ pub fn contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // `First[plot]` is `{GraphicsComplex[…], {}}`.
   let structure = field_plot_structure(
     vec![
-      contour_graphics_complex(&structure_items),
+      plot_graphics_complex(&structure_items, false),
       Expr::List(Vec::new().into()),
     ],
     args,
@@ -5873,7 +5939,7 @@ fn contour_plot_equations(
     vec![
       Expr::List(
         vec![
-          contour_graphics_complex(&structure_items),
+          plot_graphics_complex(&structure_items, false),
           Expr::List(Vec::new().into()),
         ]
         .into(),
@@ -6295,7 +6361,14 @@ pub fn region_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       crate::functions::graphics::option_name_value(opt).map(|(name, _)| name)
     })
     .collect();
-  let mut graphics_args = vec![Expr::List(items.into())];
+  // Like Wolfram, the primitives share one `GraphicsComplex`, so
+  // `RegionPlot[…][[1, 1]]` is the list of the region's vertices.
+  let content = if items.is_empty() {
+    Expr::List(items.into())
+  } else {
+    plot_graphics_complex(&items, true)
+  };
+  let mut graphics_args = vec![content];
   graphics_args.extend(
     opts
       .iter()
@@ -7105,6 +7178,11 @@ fn parse_vector_arrow_style(args: &[Expr], start: usize) -> VectorArrowStyle {
   style
 }
 
+/// The most streamlines across a stream plot and arrows along a vector
+/// plot's axis that make a difference to the drawing.
+const MAX_LINES_ACROSS: f64 = 400.0;
+const MAX_VECTOR_POINTS: f64 = 400.0;
+
 /// `VectorPoints`: where a vector plot puts its arrows.
 #[derive(Clone, Debug, PartialEq)]
 enum VectorPoints {
@@ -7130,9 +7208,10 @@ enum VectorPointsSpec {
 /// points, `Coarse` 10, `Fine` 25, as in Wolfram; a list of points places
 /// the arrows exactly there).
 fn parse_vector_points(args: &[Expr], start: usize) -> VectorPoints {
+  // More arrows than pixels draw nothing more: a count is capped there.
   let count = |e: &Expr| -> Option<usize> {
     let n = try_eval_to_f64(&evaluate_expr_to_expr(e).ok()?)?;
-    (n >= 1.0).then(|| n.round() as usize)
+    (n >= 1.0).then(|| n.min(MAX_VECTOR_POINTS).round() as usize)
   };
   let point = |e: &Expr| match e {
     Expr::List(xy) if xy.len() == 2 => {
@@ -7520,6 +7599,68 @@ pub fn vector_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     &|x, y| evaluate_vector(body, &xvar, &yvar, x, y),
     f64::EPSILON,
   )
+}
+
+/// `ContourPlot[f, {x, …}, {y, …}, PlotRange -> {{xmin, xmax}, {ymin,
+/// ymax}, …}]` with a window narrower than the domain: the same plot over
+/// just the window, the window's axes unpadded, and only the value part of
+/// the `PlotRange` (if any) left to bound the function values.
+fn narrow_to_plot_window(args: &[Expr]) -> Option<Vec<Expr>> {
+  if args.len() < 4 {
+    return None;
+  }
+  let (xvar, x_min, x_max) = parse_iterator(&args[1], "ContourPlot").ok()?;
+  let (yvar, y_min, y_max) = parse_iterator(&args[2], "ContourPlot").ok()?;
+  let ((x, y), (x_fixed, y_fixed)) =
+    explicit_plot_window(args, 3, (x_min, x_max), (y_min, y_max));
+  if x == (x_min, x_max) && y == (y_min, y_max) {
+    return None;
+  }
+  let iterator = |var: &str, (lo, hi): (f64, f64)| {
+    Expr::List(
+      vec![
+        Expr::Identifier(var.to_string()),
+        Expr::Real(lo),
+        Expr::Real(hi),
+      ]
+      .into(),
+    )
+  };
+  let mut narrowed =
+    vec![args[0].clone(), iterator(&xvar, x), iterator(&yvar, y)];
+  let has_padding = option_rule(&args[3..], "PlotRangePadding").is_some();
+  for opt in &args[3..] {
+    match opt {
+      Expr::Rule {
+        pattern,
+        replacement,
+      } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "PlotRange") =>
+      {
+        let spec = evaluate_expr_to_expr(replacement)
+          .unwrap_or_else(|_| (**replacement).clone());
+        if let Expr::List(axes) = &spec
+          && let Some(values) = axes.get(2)
+        {
+          narrowed.push(rule_expr(id_expr("PlotRange"), values.clone()));
+        }
+      }
+      _ => narrowed.push(opt.clone()),
+    }
+  }
+  if !has_padding {
+    let pad = |fixed: bool| {
+      if fixed {
+        id_expr("None")
+      } else {
+        call1("Scaled", Expr::Real(0.02))
+      }
+    };
+    narrowed.push(rule_expr(
+      id_expr("PlotRangePadding"),
+      Expr::List(vec![pad(x_fixed), pad(y_fixed)].into()),
+    ));
+  }
+  Some(narrowed)
 }
 
 /// The part of the domain `x_range` × `y_range` that an explicit spatial
@@ -8262,9 +8403,11 @@ fn stream_primitives(
     Some(Expr::Identifier(s)) if s == "Coarse" => 11.0,
     Some(Expr::Identifier(s)) if s == "Medium" => 16.0,
     Some(Expr::Identifier(s)) if s == "Fine" => 26.0,
+    // Past a few hundred lines across, the separation is below a pixel:
+    // a larger setting (`10^100`) draws the same plot.
     Some(e) => try_eval_to_f64(e)
       .filter(|n| *n >= 1.0)
-      .map_or(22.0, |n| 2.2 * n.sqrt()),
+      .map_or(22.0, |n| (2.2 * n.sqrt()).min(MAX_LINES_ACROSS)),
     None => 22.0,
   };
 
@@ -10008,7 +10151,7 @@ pub fn list_contour_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Vec::new(),
   );
   let structure = field_plot_structure(
-    vec![contour_graphics_complex(&structure_items)],
+    vec![plot_graphics_complex(&structure_items, false)],
     args,
     (x_min, x_max),
     (y_min, y_max),
