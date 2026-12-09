@@ -9702,11 +9702,7 @@ fn primitive_root_data(
   let odd: Vec<&(BigInt, u32)> =
     factors.iter().filter(|(p, _)| *p != two).collect();
   let twos = factors.iter().find(|(p, _)| *p == two).map_or(0, |f| f.1);
-  let cyclic = match (odd.len(), twos) {
-    (0, 1 | 2) => true,
-    (1, 0 | 1) => true,
-    _ => false,
-  };
+  let cyclic = matches!((odd.len(), twos), (0, 1 | 2) | (1, 0 | 1));
   if !cyclic {
     return None;
   }
