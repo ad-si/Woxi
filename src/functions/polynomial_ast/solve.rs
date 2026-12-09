@@ -8076,6 +8076,11 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // 8/(a^3 b^2) == 0` is the polynomial `-19 b^2 + 31 a^2 b^2 - 8 a^2`
       // over `a^5 b^2`, so a == 0 is no solution.
       if let Some(result) =
+        solve_equalities_then_filter_constraints(eqs, &args[1], &var_names)?
+      {
+        return Ok(result);
+      }
+      if let Some(result) =
         solve_rational_system(eqs, vars_exprs, &var_names, &args[2..])?
       {
         return Ok(result);
@@ -8236,26 +8241,9 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
               let Expr::List(rules) = sol else {
                 return true;
               };
-              !ineqs.iter().any(|ineq| {
-                let substituted =
-                  rules.iter().fold(ineq.clone(), |acc, rule| {
-                    let Expr::Rule {
-                      pattern,
-                      replacement,
-                    } = rule
-                    else {
-                      return acc;
-                    };
-                    let Expr::Identifier(name) = pattern.as_ref() else {
-                      return acc;
-                    };
-                    crate::syntax::substitute_variable(&acc, name, replacement)
-                  });
-                matches!(
-                  crate::evaluator::evaluate_expr_to_expr(&substituted),
-                  Ok(Expr::Identifier(ref s)) if s == "False"
-                )
-              })
+              !ineqs
+                .iter()
+                .any(|ineq| constraint_truth_at(ineq, rules) == Some(false))
             })
             .cloned()
             .collect(),
@@ -20248,6 +20236,93 @@ fn minimize_multi_var(
 }
 
 /// Flatten And[a, b, c, ...] recursively into a flat list of constraints.
+/// The truth value of a constraint (`r > 0`, `x != 1`) at a solution, or
+/// `None` when it does not evaluate to `True` or `False` there.
+fn constraint_truth_at(constraint: &Expr, rules: &[Expr]) -> Option<bool> {
+  let substituted = rules.iter().fold(constraint.clone(), |acc, rule| {
+    let Expr::Rule {
+      pattern,
+      replacement,
+    } = rule
+    else {
+      return acc;
+    };
+    let Expr::Identifier(name) = pattern.as_ref() else {
+      return acc;
+    };
+    crate::syntax::substitute_variable(&acc, name, replacement)
+  });
+  match crate::evaluator::evaluate_expr_to_expr(&substituted) {
+    Ok(Expr::Identifier(ref s)) if s == "True" => Some(true),
+    Ok(Expr::Identifier(ref s)) if s == "False" => Some(false),
+    _ => None,
+  }
+}
+
+/// A system of two or more equations narrowed by inequalities
+/// (`{eq1, eq2, eq3, r > 0}`) whose equations alone have finitely many real
+/// solutions: those solutions, minus the ones an inequality rules out. An
+/// inequality makes the unknowns real, so the equations are solved over the
+/// reals. Solving the equations first avoids the cylindrical elimination of
+/// the whole system, which takes seconds for a few circles and a line.
+/// `None` (leave it to the general path) when the equations leave an
+/// unknown free or some inequality is undecided at a solution.
+fn solve_equalities_then_filter_constraints(
+  constraints: &[Expr],
+  vars: &Expr,
+  var_names: &[String],
+) -> Result<Option<Expr>, InterpreterError> {
+  let is_equality = |e: &Expr| -> bool {
+    matches!(e, Expr::Comparison { operators, .. }
+        if operators.len() == 1 && operators[0] == ComparisonOp::Equal)
+      || matches!(e, Expr::FunctionCall { name, args } if name == "Equal" && args.len() == 2)
+  };
+  let (equalities, others): (Vec<Expr>, Vec<Expr>) =
+    constraints.iter().cloned().partition(|e| is_equality(e));
+  if equalities.len() < 2 || others.is_empty() {
+    return Ok(None);
+  }
+  let solved = solve_ast(&[
+    Expr::List(equalities.into()),
+    vars.clone(),
+    Expr::Identifier("Reals".into()),
+  ])?;
+  let Expr::List(solutions) = &solved else {
+    return Ok(None);
+  };
+  let mut kept = Vec::new();
+  for solution in solutions {
+    let Expr::List(rules) = solution else {
+      return Ok(None);
+    };
+    let determined = rules.len() == var_names.len()
+      && rules.iter().all(|rule| {
+        matches!(rule, Expr::Rule { replacement, .. }
+        if var_names.iter().all(|v| {
+          !super::eliminate::contains_var(
+            replacement,
+            v,
+          )
+        }))
+      });
+    if !determined {
+      return Ok(None);
+    }
+    let mut holds = true;
+    for constraint in &others {
+      match constraint_truth_at(constraint, rules) {
+        Some(true) => {}
+        Some(false) => holds = false,
+        None => return Ok(None),
+      }
+    }
+    if holds {
+      kept.push(solution.clone());
+    }
+  }
+  Ok(Some(Expr::List(kept.into())))
+}
+
 fn flatten_and_constraints(constraints: &[Expr]) -> Vec<Expr> {
   let mut result = Vec::new();
   for c in constraints {
