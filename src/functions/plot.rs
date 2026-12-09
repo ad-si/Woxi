@@ -18401,7 +18401,7 @@ pub(crate) fn parse_style_directives(value: &Expr) -> Option<SeriesStyle> {
 
 /// [`parse_style_directives`], optionally also keeping a style that sets
 /// only an `Opacity` (an axis's `Opacity[0]` hides its line).
-fn parse_style_directives_with(
+pub(crate) fn parse_style_directives_with(
   value: &Expr,
   keep_opacity: bool,
 ) -> Option<SeriesStyle> {

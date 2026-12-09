@@ -3925,6 +3925,16 @@ fn try_complex_inverse_trig(
   Some(build_complex_float_result(rr, ri))
 }
 
+/// `ArcCosh[x] = I ArcCos[x]` for a machine real `x` in `[-1, 1]`: the
+/// angle, taken the way the complex formula `Log[x + Sqrt[x + 1] Sqrt[x -
+/// 1]]` takes it (as the argument of `x + I Sqrt[1 - x^2]`), so
+/// `ArcCosh[0.5]`, `ArcCosh[Complex[0.5, 0.]]` and `ArcSech[2.]` agree with
+/// wolframscript to the last digit. (The platform's `acos` is off by an ULP
+/// at `0.5` on some platforms.)
+fn arccosh_unit_angle(x: f64) -> f64 {
+  ((1.0 + x).sqrt() * (1.0 - x).sqrt()).atan2(x)
+}
+
 /// Fold an inverse trig function applied to its own forward function at an
 /// exact real argument: `ArcSin[Sin[u]]`, `ArcCos[Cos[u]]`, `ArcTan[Tan[u]]`,
 /// `ArcCot[Cot[u]]`, `ArcSec[Sec[u]]` and `ArcCsc[Csc[u]]`.
@@ -5400,7 +5410,7 @@ pub fn arccosh_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::Real(f) => {
       let x = *f;
       if x >= 1.0 {
-        return Ok(Expr::Real(x.acosh()));
+        return Ok(Expr::Real(cr::acosh(x)));
       } else if x >= -1.0 {
         // ArcCosh[x] = Log[x + Sqrt[x + 1] Sqrt[x - 1]] is purely imaginary
         // for real x in [-1, 1]: the angle of `x + I Sqrt[1 - x^2]`. Taking
@@ -5411,7 +5421,7 @@ pub fn arccosh_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         return build_complex_float_result(0.0, im);
       }
       // x < -1: ArcCosh[x] = ArcCosh[|x|] + I*Pi. (x.acos() would be NaN.)
-      return build_complex_float_result((-x).acosh(), std::f64::consts::PI);
+      return build_complex_float_result(cr::acosh(-x), std::f64::consts::PI);
     }
     // ArcCosh[0``α] = (Pi/2 at α-digit accuracy) * I
     Expr::BigFloat(s, prec) if s == "0" => {
@@ -5784,7 +5794,7 @@ pub fn arcsech_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         return Ok(id_expr("Indeterminate"));
       }
       if x > 0.0 && x <= 1.0 {
-        return Ok(Expr::Real((1.0 / x).acosh()));
+        return Ok(Expr::Real(cr::acosh(1.0 / x)));
       }
       // |x| > 1: 1/x lies in (-1, 1), where ArcCosh is purely imaginary,
       // I ArcCos[1/x]. The angle is taken as the argument of

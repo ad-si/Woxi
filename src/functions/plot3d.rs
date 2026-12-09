@@ -3204,6 +3204,9 @@ struct BoxEdgeStyle {
   color: String,
   width: f64,
   dashing: Option<Vec<f64>>,
+  /// The alpha of a translucent color (`RGBColor[0, 0, 0, .2]`) or an
+  /// `Opacity[a]` in the spec; 1 for an opaque box.
+  opacity: f64,
 }
 
 /// `BoxStyle -> spec` (a color, `Dashed`, `Thickness[…]`, or a list /
@@ -3234,6 +3237,7 @@ fn box_edge_style(opts: &[Expr], default_color: &str) -> BoxEdgeStyle {
     ),
     width: style.thickness.unwrap_or(0.5),
     dashing: style.dashing,
+    opacity: style.opacity.clamp(0.0, 1.0),
   }
 }
 
@@ -6046,9 +6050,14 @@ fn generate_svg(
                       (x0, y0): (f64, f64),
                       (x1, y1): (f64, f64)| {
     format!(
-      "<line x1=\"{x0:.1}\" y1=\"{y0:.1}\" x2=\"{x1:.1}\" y2=\"{y1:.1}\" stroke=\"{}\" stroke-width=\"{}\"{}/>\n",
+      "<line x1=\"{x0:.1}\" y1=\"{y0:.1}\" x2=\"{x1:.1}\" y2=\"{y1:.1}\" stroke=\"{}\" stroke-width=\"{}\"{}{}/>\n",
       edge_style.color,
       edge_style.width,
+      if edge_style.opacity < 1.0 {
+        format!(" opacity=\"{}\"", edge_style.opacity)
+      } else {
+        String::new()
+      },
       dash3d_attr(
         edge_style.dashing.as_ref(),
         f64::from(svg_width),
@@ -7092,6 +7101,17 @@ fn draw_axes_on_box_with_ticks(
     let axis_color = look.axis_colors[ai].as_deref().unwrap_or(&axis_color);
     let font_size = look.axis_sizes[ai].map_or(font_size, |s| s.round() as i32);
     let tick_color = look.tick_colors[ai].as_deref().unwrap_or(axis_color);
+    // A translucent `AxesStyle` color fades the axis line and, unless
+    // `TicksStyle` recolors them, its tick marks.
+    let axis_opacity = match look.axis_opacities[ai] {
+      a if a < 1.0 => format!(" opacity=\"{a}\""),
+      _ => String::new(),
+    };
+    let tick_opacity = if look.tick_colors[ai].is_some() {
+      ""
+    } else {
+      axis_opacity.as_str()
+    };
     let tick_font_size = look.tick_sizes[ai]
       .or(look.axis_sizes[ai])
       .map_or(tick_font_size, |s| s.round() as i32);
@@ -7103,7 +7123,7 @@ fn draw_axes_on_box_with_ticks(
 
     // Axis line
     svg.push_str(&format!(
-            "<line x1=\"{sx0:.1}\" y1=\"{sy0:.1}\" x2=\"{sx1:.1}\" y2=\"{sy1:.1}\" stroke=\"{axis_color}\" stroke-width=\"1\"/>\n"
+            "<line x1=\"{sx0:.1}\" y1=\"{sy0:.1}\" x2=\"{sx1:.1}\" y2=\"{sy1:.1}\" stroke=\"{axis_color}\" stroke-width=\"1\"{axis_opacity}/>\n"
         ));
     extent.add(sx0, sy0);
     extent.add(sx1, sy1);
@@ -7266,7 +7286,7 @@ fn draw_axes_on_box_with_ticks(
             let (x, y) = project(p, camera);
             let (x, y) = to_svg(x, y);
             let (ex, ey) = tick_end(x, y, MINOR_TICK_PX);
-            svg.push_str(&format!("<line x1=\"{x:.1}\" y1=\"{y:.1}\" x2=\"{ex:.1}\" y2=\"{ey:.1}\" stroke=\"{tick_color}\" stroke-width=\"0.5\"/>\n"));
+            svg.push_str(&format!("<line x1=\"{x:.1}\" y1=\"{y:.1}\" x2=\"{ex:.1}\" y2=\"{ey:.1}\" stroke=\"{tick_color}\" stroke-width=\"0.5\"{tick_opacity}/>\n"));
           }
         }
       }
@@ -7304,7 +7324,7 @@ fn draw_axes_on_box_with_ticks(
 
         let (ex, ey) = tick_end(tx, ty, MAJOR_TICK_PX);
         svg.push_str(&format!(
-                    "<line x1=\"{tx:.1}\" y1=\"{ty:.1}\" x2=\"{ex:.1}\" y2=\"{ey:.1}\" stroke=\"{tick_color}\" stroke-width=\"0.5\"/>\n"
+                    "<line x1=\"{tx:.1}\" y1=\"{ty:.1}\" x2=\"{ex:.1}\" y2=\"{ey:.1}\" stroke=\"{tick_color}\" stroke-width=\"0.5\"{tick_opacity}/>\n"
                 ));
 
         // A label pushed sideways is aligned on its near end, so it grows
@@ -7392,6 +7412,9 @@ pub(crate) struct AxesLook {
   /// The color `AxesStyle` gives each axis: its line and label, and its
   /// tick marks and tick labels unless `TicksStyle` recolors them.
   pub axis_colors: [Option<String>; 3],
+  /// The opacity `AxesStyle` gives each axis's line and tick marks: an
+  /// `Opacity[a]`, or the alpha of its color (`RGBColor[0, 0, 0, .2]`).
+  pub axis_opacities: [f64; 3],
   /// The font size `AxesStyle` gives each axis's label and tick labels
   /// (over any `LabelStyle` size).
   pub axis_sizes: [Option<f64>; 3],
@@ -7412,6 +7435,7 @@ impl Default for AxesLook {
       tick_sizes: [None, None, None],
       label_size: None,
       axis_colors: [None, None, None],
+      axis_opacities: [1.0; 3],
       axis_sizes: [None, None, None],
       label_faces: [(false, false); 3],
       tick_faces: [(false, false); 3],
@@ -7432,6 +7456,15 @@ impl AxesLook {
         .and_then(|style| style.color)
         .map(super::graphics::Color::to_svg_rgb)
     };
+    let opacity = |e: &Expr| {
+      crate::functions::plot::parse_style_directives_with(e, true)
+        .map_or(1.0, |style| {
+          style
+            .opacity
+            .unwrap_or_else(|| style.color.map_or(1.0, |c| c.a))
+        })
+        .clamp(0.0, 1.0)
+    };
     let size = |e: &Expr| {
       crate::functions::plot::LabelStyleSpec::parse(e)
         .and_then(|spec| spec.font_size)
@@ -7441,6 +7474,7 @@ impl AxesLook {
       tick_sizes,
       label_size: label_font_size(opts),
       axis_colors: axes.each_ref().map(|s| s.as_ref().and_then(color)),
+      axis_opacities: axes.each_ref().map(|s| s.as_ref().map_or(1.0, opacity)),
       axis_sizes: axes.each_ref().map(|s| s.as_ref().and_then(size)),
       label_faces,
       tick_faces,
@@ -21059,7 +21093,7 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           depth: depth(lerp(tm), &camera) + depth_shift,
           color: edge_style.color.clone(),
           width: edge_style.width,
-          opacity: 1.0,
+          opacity: edge_style.opacity,
           dashing: edge_style.dashing.clone(),
           dash_offset: t0 * edge_px,
           dot_radius: None,
