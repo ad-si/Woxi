@@ -1947,13 +1947,32 @@ pub fn quantity_array_to_list(expr: &Expr) -> Option<Expr> {
 pub fn quantity_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   match args.len() {
     1 => {
-      // A bare number is not a valid unit specification: wolframscript emits
-      // Quantity::unkunit and leaves Quantity[n] unevaluated (rather than
-      // treating the number as a unit with magnitude 1).
-      if is_pure_number(&args[0]) {
-        crate::emit_message(&format!(
-          "Quantity::unkunit: Unable to interpret unit specification {}.",
-          expr_to_output(&args[0])
+      // Only a unit specification gets the magnitude 1: a number, a symbol
+      // or a product with a non-unit factor makes wolframscript emit
+      // Quantity::unkunit and leave Quantity[u] unevaluated.
+      fn unit_shaped(u: &Expr) -> bool {
+        match u {
+          Expr::Integer(1) | Expr::String(_) => true,
+          Expr::FunctionCall { name, args } => match name.as_str() {
+            "Times" | "Divide" => args.iter().all(unit_shaped),
+            "Power" => args.len() == 2 && unit_shaped(&args[0]),
+            n => n.ends_with("Unit"),
+          },
+          Expr::BinaryOp { op, left, right } => match op {
+            BinaryOperator::Times | BinaryOperator::Divide => {
+              unit_shaped(left) && unit_shaped(right)
+            }
+            BinaryOperator::Power => unit_shaped(left),
+            _ => false,
+          },
+          _ => false,
+        }
+      }
+      if !unit_shaped(&args[0]) {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "Quantity::unkunit: Unable to interpret unit specification ",
+          &args[0],
+          ".",
         ));
         return Ok(unevaluated("Quantity", args));
       }
@@ -3828,9 +3847,16 @@ pub fn quantity_unit_text(
     None if abbreviated => {
       format!("per {}", spelled_out_denominator(&denominator)?)
     }
+    // Only one plain unit is "reciprocal": "1 reciprocal second", but "1 per
+    // second squared" and "2 per meter seconds". Both follow the magnitude
+    // in number.
     None => {
-      let plural = join(&denominator, true)?;
-      format!("reciprocal {plural}")
+      let text = join(&denominator, !singular)?;
+      if denominator.len() == 1 && unit_leaf_name(&denominator[0]).is_some() {
+        format!("reciprocal {text}")
+      } else {
+        format!("per {text}")
+      }
     }
   }))
 }

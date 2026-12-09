@@ -3005,8 +3005,31 @@ fn dispatch_native(
       }
       // On a socket `DeleteObject` *is* `Close`, down to the endpoint string
       // it answers with.
-      let uuid = socket_arg?;
-      Some(Ok(socket_close(&uuid)))
+      if let Some(uuid) = socket_arg {
+        return Some(Ok(socket_close(&uuid)));
+      }
+      // A list deletes each of its objects; it fails when any of them does.
+      if let Expr::List(items) = &args[0] {
+        let mut failed = false;
+        for item in items {
+          match crate::evaluator::evaluate_function_call_ast(
+            "DeleteObject",
+            std::slice::from_ref(item),
+          ) {
+            Ok(Expr::Identifier(ref t)) if t == "$Failed" => failed = true,
+            Ok(_) => {}
+            Err(e) => return Some(Err(e)),
+          }
+        }
+        return Some(Ok(if failed { fail_expr() } else { null_expr() }));
+      }
+      // Anything else is no object that can be deleted.
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "DeleteObject::nim: Cannot delete object ",
+        &args[0],
+        ".",
+      ));
+      Some(Ok(fail_expr()))
     }
     // ReadString[sock] — everything up to the peer's close.
     "ReadString" if args.len() == 1 && socket_arg.is_some() => {

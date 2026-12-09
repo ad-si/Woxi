@@ -12903,3 +12903,42 @@ each in its own shape: `LerchPhi[z, -1, 2]` is
 `(-1 + (1 - z)^(-2))/z`, `LerchPhi[z, -2, 1]` is
 `(z + z^2)/((1 - z)^3*z)` and `LerchPhi[z, -1, -2]` is
 `2 + z + z^3/(1 - z)^2`. Woxi keeps those unevaluated.
+
+## TensorProduct with a zero factor
+
+wolframscript collapses a tensor product to `0` when a factor is a zero
+array or an empty matrix: `TensorProduct[{0}, 2.5]`,
+`TensorProduct[{0}, x]` and `TensorProduct[{{}}, {0}]` are all `0`, while
+`TensorProduct[{0, 1}, 2.5]` is `{0., 2.5}`. Woxi multiplies the entries
+out and gives `{0.}`, `{0} ⊗ x` and `{{}}`.
+
+## OperatorApplied with a list of arguments
+
+wolframscript applies `OperatorApplied[f, {}]` as `f[]` and
+`OperatorApplied[f, {{}}]` as `f[{}]` (also for a non-symbol head:
+`OperatorApplied[-7, {{}}]` is `(-7)[{}]`), but keeps
+`OperatorApplied[f, {1}]`. Woxi keeps all of them unevaluated.
+
+## LocationTest of a multivariate sample
+
+wolframscript runs a Hotelling test on a matrix with more rows than
+columns: `LocationTest[{{1, 2}, {3, 5}, {2, 2}}]` is `0.3779644730092273`.
+Woxi reports `LocationTest::rctndm1` and keeps the call unevaluated.
+Its one-sample statistics can also differ in the last digit:
+`LocationTest[{1, 2, 3, 4}, 2, "TestStatistic"]` is `0.7745966692414834`
+in Woxi and `0.7745966692414833` in wolframscript.
+
+## Conjunction of a disjunction with a non-Boolean term
+
+`Conjunction[a || f[b], {a}]` is `b` in wolframscript, although the
+substituted conjunction `(True || f[b]) && (False || f[b])` is `f[b]`,
+which is what Woxi gives.
+
+## DistributionFitTest p-values
+
+wolframscript chooses the Kolmogorov–Smirnov test automatically and
+estimates parameters for a bare sample: `DistributionFitTest[{1, 2, 3, 4,
+5.}]` (also with `Automatic`) is `0.9694831547540703`. Woxi keeps the call
+unevaluated. Against a fixed distribution the p-values disagree:
+`DistributionFitTest[{1, 2, 3, 4, 5.}, NormalDistribution[3, 1.5]]` is
+`0.9981711790526621` in wolframscript and `0.999561524655198` in Woxi.

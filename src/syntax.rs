@@ -9235,16 +9235,15 @@ pub fn extract_neg_power_info(expr: &Expr) -> Option<(&Expr, i128)> {
 /// compound exponents like `Watts^(1+a)` and `Watts^(1/3)`. A Rational is
 /// displayed as the infix expression `n/d` in InputForm, so it needs parens.
 fn is_quantity_exp_atom(expr: &Expr) -> bool {
-  matches!(
-    expr,
-    Expr::Integer(_)
-      | Expr::BigInteger(_)
-      | Expr::Real(_)
-      | Expr::BigFloat(_, _)
-      | Expr::Identifier(_)
-      | Expr::Constant(_)
-      | Expr::String(_)
-  )
+  // A negative number is bracketed like any other: `Seconds^(-1)`.
+  match expr {
+    Expr::Integer(n) => *n >= 0,
+    Expr::BigInteger(n) => n.sign() != num_bigint::Sign::Minus,
+    Expr::Real(x) => *x >= 0.0,
+    Expr::BigFloat(digits, _) => !digits.starts_with('-'),
+    Expr::Identifier(_) | Expr::Constant(_) | Expr::String(_) => true,
+    _ => false,
+  }
 }
 
 /// Format a Quantity unit expression without quoting.

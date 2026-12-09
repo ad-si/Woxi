@@ -3540,3 +3540,132 @@ mod differential_sweep_predicates_and_forms {
     );
   }
 }
+
+mod differential_sweep_units_and_logic {
+  use super::*;
+
+  #[test]
+  fn quantity_of_a_non_unit_stays_unevaluated() {
+    for (input, shown) in [
+      ("Quantity[x]", "x"),
+      ("Quantity[Pi]", "Pi"),
+      ("Quantity[5]", "5"),
+    ] {
+      check(
+        input,
+        input,
+        &[&format!(
+          "Quantity::unkunit: Unable to interpret unit specification {shown}."
+        )],
+      );
+    }
+    check(
+      "{Quantity[\"Meters\"^2], Quantity[IndependentUnit[\"foo\"]]}",
+      "{Quantity[1, Meters^2], Quantity[1, IndependentUnit[foo]]}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn negative_unit_exponents_are_bracketed() {
+    check(
+      "ToString[Quantity[1/\"Seconds\"], InputForm]",
+      "Quantity[1, \"Seconds\"^(-1)]",
+      &[],
+    );
+    check(
+      "ToString[Quantity[1, \"Seconds\"^-1.5], InputForm]",
+      "Quantity[1, \"Seconds\"^(-1.5)]",
+      &[],
+    );
+    check(
+      "ToString[Quantity[1, \"Meters\" \"Seconds\"^-2], InputForm]",
+      "Quantity[1, \"Meters\"/\"Seconds\"^2]",
+      &[],
+    );
+  }
+
+  #[test]
+  fn reciprocal_unit_words() {
+    check(
+      "ToString /@ {Quantity[1, 1/\"Seconds\"], Quantity[2, 1/\"Hours\"], \
+       Quantity[1, 1/\"Meters\"^2], Quantity[2, 1/\"Meters\"^3], \
+       Quantity[2, 1/(\"Meters\" \"Seconds\")]}",
+      "{1 reciprocal second, 2 reciprocal hours, 1 per meter squared, \
+       2 per meters cubed, 2 per meter seconds}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn conjunction_of_non_boolean_expressions() {
+    check(
+      "Conjunction[f[a, b], {a, b}]",
+      "f[True, True] && f[False, True] && f[True, False] && f[False, False]",
+      &[],
+    );
+    check(
+      "Conjunction[f[a] && g[b], {a}]",
+      "f[True] && g[b] && f[False] && g[b]",
+      &[],
+    );
+    check("Disjunction[f[a], {a}]", "f[True] || f[False]", &[]);
+    check(
+      "Conjunction[f[a] || c, {a}]",
+      "(f[True] || c) && (f[False] || c)",
+      &[],
+    );
+  }
+
+  #[test]
+  fn conjunction_without_variables_returns_the_expression() {
+    check(
+      "{Conjunction[a && b, {}], Conjunction[{0}, {-1, 0, 1}], \
+       Conjunction[{-1, 0, 1}, Sqrt[2]], Conjunction[f[1], {1}], \
+       Conjunction[f[a] && f[a], {b}]}",
+      "{a && b, {0}, {-1, 0, 1}, f[1], f[a] && f[a]}",
+      &[],
+    );
+    check("Conjunction[a || b, {a}]", "b", &[]);
+  }
+
+  #[test]
+  fn delete_object_of_non_objects() {
+    check(
+      "DeleteObject[2.5]",
+      "$Failed",
+      &["DeleteObject::nim: Cannot delete object 2.5."],
+    );
+    check(
+      "DeleteObject[{1, x}]",
+      "$Failed",
+      &[
+        "DeleteObject::nim: Cannot delete object 1.",
+        "DeleteObject::nim: Cannot delete object x.",
+      ],
+    );
+    check("DeleteObject[{}]", "\0", &[]);
+  }
+
+  #[test]
+  fn location_test_results_are_machine_reals() {
+    check(
+      "{LocationTest[{1, -1}], LocationTest[{1, 3}, 0, \"TestStatistic\"], \
+       LocationTest[{1, 2, 3}, 2, {}]}",
+      "{1., 2., 1.}",
+      &[],
+    );
+    check(
+      "LocationTest[{1, 2, 3}, 2, {\"TestStatistic\", \"PValue\"}]",
+      "{0., 1.}",
+      &[],
+    );
+    check(
+      "InputForm[LocationTest[{1, 2, 3}, 2, \"PValueTable\"]]",
+      "Style[Grid[{{\"\", \"P\u{2010}Value\"}, {\"T\", 1.}}, Alignment -> \
+       {Left, Automatic}, Dividers -> {{2 -> GrayLevel[0.7]}, {2 -> \
+       GrayLevel[0.7]}}, Spacings -> Automatic], \"DialogStyle\"]",
+      &[],
+    );
+  }
+}
