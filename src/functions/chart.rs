@@ -4193,12 +4193,14 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
           Expr::Identifier(s) if s == "Automatic" || s == "All" => {
             opts.ticks = true;
           }
-          Expr::List(items) if (1..=2).contains(&items.len()) => {
-            opts.ticks_x =
-              crate::functions::plot::parse_explicit_ticks(&items[0]);
-            if let Some(y) = items.get(1) {
-              opts.ticks_y = crate::functions::plot::parse_explicit_ticks(y);
-            }
+          // A lone side (`Ticks -> {spec}`) applies to both axes.
+          Expr::List(items)
+            if crate::functions::plot::ticks_list_sides(items).is_some() =>
+          {
+            let (x, y) =
+              crate::functions::plot::ticks_list_sides(items).unwrap();
+            opts.ticks_x = crate::functions::plot::parse_explicit_ticks(x);
+            opts.ticks_y = crate::functions::plot::parse_explicit_ticks(y);
           }
           _ => {}
         },
