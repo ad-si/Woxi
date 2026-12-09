@@ -33214,6 +33214,23 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     }
 
     #[test]
+    fn histogram_named_binning_methods() {
+      // A named bin-width rule is a bin specification: it used to be
+      // ignored, drawing every rule with the automatic bins.
+      let data = "{1.1, 2.3, 2.9, 3.4, 4.8, 5.2, 7.7, 9.6, 12.5, 30.1}";
+      let sturges = export_svg(&format!("Histogram[{data}, \"Sturges\"]"));
+      let scott = export_svg(&format!("Histogram[{data}, \"Scott\"]"));
+      assert_eq!(sturges, export_svg(&format!("Histogram[{data}, {{5}}]")));
+      assert_eq!(scott, export_svg(&format!("Histogram[{data}, {{10}}]")));
+      assert!(scott.contains("<title>[0, 10): 8</title>"), "{scott}");
+      // Several datasets share the bins the rule picks for all values.
+      let svg = export_svg(&format!(
+        "Histogram[{{{data}, {{20, 21}}}}, \"Scott\", \"Probability\"]"
+      ));
+      assert!(svg.contains("<title>[20, 30): 2</title>"), "{svg}");
+    }
+
+    #[test]
     fn histogram_wl15_style() {
       // One dataset: WL 15's chart yellow under a thin translucent edge.
       let svg = export_svg("Histogram[{1, 2, 2, 3, 3, 3}]");

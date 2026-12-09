@@ -15145,6 +15145,9 @@ pub enum BinSpec {
   Width(f64),
   /// Explicit bin edges (must be sorted, at least 2 elements).
   Edges(Vec<f64>),
+  /// A named bin-width rule (`"Sturges"`, `"Scott"`, `"FreedmanDiaconis"`,
+  /// `"Wand"`, `"Knuth"`).
+  Method(String),
 }
 
 /// Histogram bar-height specification (Wolfram's `hspec`).
@@ -15201,8 +15204,15 @@ pub(crate) fn histogram_bin_edges(
   if all_values.is_empty() {
     return vec![0.0, 1.0];
   }
-  // Automatic bins and a bin width `{w}` are placed exactly as
-  // `HistogramList` places them.
+  // Automatic bins, named bin-width rules and a bin width `{w}` are placed
+  // exactly as `HistogramList` places them.
+  if let Some(BinSpec::Method(method)) = bin_spec
+    && let Some((lo, hi, dx, _)) =
+      crate::functions::list_helpers_ast::wl_named_bin_spec(all_values, method)
+  {
+    let n_bins = (((hi - lo) / dx + 1e-9).floor() as usize).max(1);
+    return (0..=n_bins).map(|i| lo + i as f64 * dx).collect();
+  }
   let width = match bin_spec {
     Some(BinSpec::Width(w)) if *w > 0.0 => Some(*w),
     _ => None,

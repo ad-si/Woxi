@@ -8927,10 +8927,16 @@ fn is_chart_only_option(name: &str) -> bool {
 }
 
 /// Parse a Histogram bin specification (`bspec`): an integer bin count,
-/// `{w}` (bin width), or `{{e1, e2, ...}}` (explicit bin edges). Anything
-/// else (e.g. `Automatic`) yields `None` (automatic binning).
+/// `{w}` (bin width), `{{e1, e2, ...}}` (explicit bin edges) or the name
+/// of a bin-width rule (`"Scott"`, …). Anything else (e.g. `Automatic`)
+/// yields `None` (automatic binning).
 fn parse_bin_spec(arg: &Expr) -> Option<BinSpec> {
   let evaluated = evaluate_expr_to_expr(arg).unwrap_or_else(|_| arg.clone());
+  if let Expr::String(name) = &evaluated
+    && crate::functions::list_helpers_ast::is_binning_method(name)
+  {
+    return Some(BinSpec::Method(name.clone()));
+  }
   if let Expr::List(outer) = &evaluated {
     // {{e1, e2, ...}} — a list wrapping the explicit bin edges.
     if outer.len() == 1
