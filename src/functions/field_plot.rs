@@ -855,9 +855,7 @@ fn parse_density_contour_options(
           }
         }
         "ColorFunctionScaling" => {
-          if let Expr::Identifier(v) = replacement
-            && v == "False"
-          {
+          if !crate::functions::plot::color_function_scaling_on(replacement) {
             color_function_scaling = false;
           }
         }
@@ -6202,10 +6200,8 @@ pub fn region_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let color_function = option("ColorFunction").filter(
     |f| !matches!(f, Expr::Identifier(s) if s == "Automatic" || s == "None"),
   );
-  let scaling = !matches!(
-    option("ColorFunctionScaling"),
-    Some(Expr::Identifier(ref s)) if s == "False"
-  );
+  let scaling = option("ColorFunctionScaling")
+    .is_none_or(|v| crate::functions::plot::color_function_scaling_on(&v));
   // `Mesh -> n` draws lines of constant x and y across each region;
   // `MeshStyle` styles them (`Directive[Opacity[0.3], GrayLevel[0]]` by
   // default, as in Wolfram).
@@ -11096,9 +11092,7 @@ fn array_plot_ast_inset(
           }
         }
         "ColorFunctionScaling" => {
-          if let Expr::Identifier(v) = replacement.as_ref()
-            && v == "False"
-          {
+          if !crate::functions::plot::color_function_scaling_on(replacement) {
             color_function_scaling = false;
           }
         }
@@ -12840,12 +12834,13 @@ pub fn matrix_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       _ => None,
     })
   };
-  let is_sym = |e: &Option<Expr>, s: &str| matches!(e, Some(Expr::Identifier(n)) if n == s);
   let color_function = opt("ColorFunction");
   let color_rules = opt("ColorRules");
   let monochrome = matches!(&color_function,
     Some(Expr::String(s)) if s == "Monochrome" || s == "BlackAndWhite");
-  let scaling = !monochrome && !is_sym(&opt("ColorFunctionScaling"), "False");
+  let scaling = !monochrome
+    && opt("ColorFunctionScaling")
+      .is_none_or(|v| crate::functions::plot::color_function_scaling_on(&v));
 
   // Cells: colors (given, or produced by `ColorRules`) are drawn as they
   // are; numbers take part in the scaling.

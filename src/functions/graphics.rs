@@ -13620,10 +13620,8 @@ fn parse_raster(args: &[Expr], opacity: f64, prims: &mut Vec<Primitive>) {
       }
       other => other,
     });
-  let cf_scaling = !matches!(
-    option("ColorFunctionScaling").as_ref(),
-    Some(Expr::Identifier(n)) if n == "False"
-  );
+  let cf_scaling = option("ColorFunctionScaling")
+    .is_none_or(|v| crate::functions::plot::color_function_scaling_on(&v));
   // `Resampling -> "Linear"` (any method but nearest-neighbor) blends the
   // cells when the raster is enlarged instead of drawing them as blocks.
   let smooth = match option("Resampling").as_ref() {

@@ -11542,7 +11542,7 @@ impl FacetColorFunction {
       }
       Expr::Identifier(name) if name == "ColorFunctionScaling" => {
         self.unscaled =
-          matches!(replacement, Expr::Identifier(n) if n == "False");
+          !crate::functions::plot::color_function_scaling_on(replacement);
       }
       _ => {}
     }
@@ -29269,10 +29269,8 @@ pub fn spherical_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           color_fn = Some(replacement.as_ref().clone());
         }
         Expr::Identifier(name) if name == "ColorFunctionScaling" => {
-          color_scaling = !matches!(
-            replacement.as_ref(),
-            Expr::Identifier(n) if n == "False"
-          );
+          color_scaling =
+            crate::functions::plot::color_function_scaling_on(replacement);
         }
         Expr::Identifier(name) if name == "ImageSize" => {
           if let Some((w, h, _)) =
@@ -30786,7 +30784,7 @@ fn parametric_plot3d_curve_ast(
       && name == "ColorFunctionScaling"
     {
       color_scaling =
-        !matches!(replacement.as_ref(), Expr::Identifier(n) if n == "False");
+        crate::functions::plot::color_function_scaling_on(replacement);
     } else if let Expr::Rule {
       pattern,
       replacement,
@@ -32628,7 +32626,8 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           };
         }
         Expr::Identifier(name) if name == "ColorFunctionScaling" => {
-          color_scaling = !matches!(replacement.as_ref(), Expr::Identifier(n) if n == "False");
+          color_scaling =
+            crate::functions::plot::color_function_scaling_on(replacement);
         }
         Expr::Identifier(name) if name == "TextureCoordinateFunction" => {
           texture_fn = Some(replacement.as_ref().clone());
