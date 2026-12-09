@@ -1152,9 +1152,6 @@ mod cr {
   pub(super) fn cosh(x: f64) -> f64 {
     eval(x, |v, cc| v.cosh(192, RoundingMode::ToEven, cc), f64::cosh)
   }
-  pub(super) fn atan(x: f64) -> f64 {
-    eval(x, |v, cc| v.atan(192, RoundingMode::ToEven, cc), f64::atan)
-  }
   pub(super) fn acosh(x: f64) -> f64 {
     eval(
       x,
