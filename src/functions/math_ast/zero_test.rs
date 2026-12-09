@@ -230,7 +230,7 @@ impl Compiler {
           BinaryOperator::Divide => {
             Ok(Node::Times(vec![l, Node::PowInt(Box::new(r), -1)]))
           }
-          BinaryOperator::Power => Ok(self.power(left, l, right, r)),
+          BinaryOperator::Power => Ok(Self::power(left, l, right, r)),
           _ => Err(Unsupported),
         }
       }
@@ -239,7 +239,7 @@ impl Compiler {
     }
   }
 
-  fn power(&mut self, base: &Expr, b: Node, exp: &Expr, x: Node) -> Node {
+  fn power(base: &Expr, b: Node, exp: &Expr, x: Node) -> Node {
     if let Expr::Integer(n) = exp
       && let Ok(n) = i64::try_from(*n)
     {
@@ -269,7 +269,7 @@ impl Compiler {
       ("Times", _) => Ok(Node::Times(self.compile_all(args)?)),
       ("Power", [base, exp]) => {
         let (b, x) = (self.compile(base)?, self.compile(exp)?);
-        Ok(self.power(base, b, exp, x))
+        Ok(Self::power(base, b, exp, x))
       }
       ("Sqrt", [z]) => Ok(Node::Pow(
         Box::new(self.compile(z)?),
