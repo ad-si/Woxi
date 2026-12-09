@@ -29432,3 +29432,36 @@ mod solve_system_with_inequality_constraints {
     assert!(start.elapsed().as_secs() < 3, "took {:?}", start.elapsed());
   }
 }
+
+mod simplify_function_arguments {
+  use super::*;
+
+  #[test]
+  fn arguments_shrink_independently() {
+    for (code, expected) in [
+      ("Simplify[g[2 x + 2 y]]", "g[2*(x + y)]"),
+      ("Simplify[Log[2 x + 2 x y]]", "Log[2*x*(1 + y)]"),
+      ("Simplify[f[(x^2 - 1)/(x - 1)]]", "f[1 + x]"),
+      ("Simplify[Cos[y - x*(-1 + 2*y)]]", "Cos[x + y - 2*x*y]"),
+      // A tie in leaf count keeps the argument as written.
+      ("Simplify[f[x + x y]]", "f[x + x*y]"),
+      (
+        "Simplify[{x + x y, f[2 a + 2 b]}]",
+        "{x*(1 + y), f[2*(a + b)]}",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn equal_arguments_written_differently_cancel() {
+    for (code, expected) in [
+      ("Simplify[Cos[y - x*(-1 + 2*y)] - Cos[x + y - 2*x*y]]", "0"),
+      ("Simplify[f[y - x*(-1 + 2*y)] - f[x + y - 2 x y]]", "0"),
+      ("Simplify[Sin[(x^2 - 1)/(x - 1)]^2 + Cos[x + 1]^2]", "1"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
