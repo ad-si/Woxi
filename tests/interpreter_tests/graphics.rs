@@ -39373,6 +39373,32 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     }
 
     #[test]
+    fn vector_plot_arrow_length_is_scaled_per_axis() {
+      // Regression: every arrow was the same length on screen. Wolfram
+      // measures it in fractions of the plot range along each axis
+      // (0.9/12 here), so in a 6 x 4 plot shown at its true aspect ratio a
+      // level arrow spans 0.45 and an upright one only 0.3, while both
+      // keep their direction.
+      let extent = |field: &str, aspect: &str| {
+        interpret(&format!(
+          "Union[Round[Abs[#[[2]] - #[[1]]] & /@ Cases[VectorPlot[{field}, \
+           {{x, -3, 3}}, {{y, -2, 2}}, VectorPoints -> 12, \
+           AspectRatio -> {aspect}][[1]], Arrow[p_] :> p, Infinity], 0.001]]"
+        ))
+        .unwrap()
+      };
+      assert_eq!(extent("{1, 0}", "Automatic"), "{{0.45, 0.}}");
+      assert_eq!(extent("{0, 1}", "Automatic"), "{{0., 0.3}}");
+      // A diagonal field keeps its direction; measured in fractions of
+      // each axis range its length is again 0.075.
+      assert_eq!(extent("{1, 1}", "Automatic"), "{{0.25, 0.25}}");
+      // A square frame shows a fraction of each axis at the same length,
+      // so there every arrow spans 0.075 of its axis's range.
+      assert_eq!(extent("{1, 0}", "1"), "{{0.45, 0.}}");
+      assert_eq!(extent("{0, 1}", "1"), "{{0., 0.3}}");
+    }
+
+    #[test]
     fn vector_plot_direction_follows_axis_scales() {
       // Regression: arrow directions ignored the axes' scales, so a slope
       // field over very different axis ranges was drawn at the raw
