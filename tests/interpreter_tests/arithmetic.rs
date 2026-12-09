@@ -18487,3 +18487,20 @@ mod reciprocal_sum_power_against_reciprocal_symbol {
     }
   }
 }
+
+/// A symbol against a power of a sum holding its negation orders by the
+/// sum's top term too: `x*(-1 - x + x^2)^2`, but `(1 - x)^2*x`.
+#[test]
+fn symbol_against_power_of_sum_with_negated_symbol() {
+  for (code, expected) in [
+    ("x*(-1 - x + x^2)^2", "x*(-1 - x + x^2)^2"),
+    ("x^2 (2 - 3x + x^2)^3", "x^2*(2 - 3*x + x^2)^3"),
+    ("x (a - x + x^2)^2", "x*(a - x + x^2)^2"),
+    ("x*(1 - x)^2", "(1 - x)^2*x"),
+    ("y (x - y)^2", "(x - y)^2*y"),
+    ("x Sqrt[1 - x]", "Sqrt[1 - x]*x"),
+    ("(x - y)^-1/y", "1/((x - y)*y)"),
+  ] {
+    assert_eq!(interpret(code).unwrap(), expected, "{code}");
+  }
+}

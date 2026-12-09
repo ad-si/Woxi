@@ -8927,7 +8927,8 @@ pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
           times_term_base_exp(factor).0,
           Expr::Identifier(_) | Expr::Constant(_)
         )
-        && !additive_contains_negated(base, &times_term_base_exp(factor).0)
+        && (times_term_base_exp(factor).1.is_some_and(|x| x > 0.0)
+          || !additive_contains_negated(base, &times_term_base_exp(factor).0))
     };
     match (power_additive_base(a), power_additive_base(b)) {
       (None, Some(base)) if applies(a, base) => {

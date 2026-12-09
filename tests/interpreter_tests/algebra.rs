@@ -29487,3 +29487,92 @@ mod simplify_quotient_flip_ties {
     }
   }
 }
+
+/// FactorSquareFreeList orders its factors as Wolfram does: by degree in
+/// y = x^g (g the gcd of the exponents, the bare factor x being y), then
+/// as Sort orders the polynomials in y.
+mod factor_square_free_list_order {
+  use super::*;
+
+  #[test]
+  fn order() {
+    for (code, expected) in [
+      (
+        "FactorSquareFreeList[5 x - 5 x^3]",
+        "{{-5, 1}, {x, 1}, {-1 + x^2, 1}}",
+      ),
+      (
+        "FactorSquareFreeList[x^4 - x^2]",
+        "{{1, 1}, {-1 + x^2, 1}, {x, 2}}",
+      ),
+      (
+        "FactorSquareFreeList[Expand[x^2 (x^4 - 2)]]",
+        "{{1, 1}, {x, 2}, {-2 + x^4, 1}}",
+      ),
+      (
+        "FactorSquareFreeList[Expand[x^6 (x^3 - 2)]]",
+        "{{1, 1}, {-2 + x^3, 1}, {x, 6}}",
+      ),
+      (
+        "FactorSquareFreeList[Expand[(3 x + 2) (x^2 + 3)^2]]",
+        "{{1, 1}, {2 + 3*x, 1}, {3 + x^2, 2}}",
+      ),
+      (
+        "FactorSquareFreeList[Expand[(x^2 + 1) (x^2 - x + 2)^2]]",
+        "{{1, 1}, {1 + x^2, 1}, {2 - x + x^2, 2}}",
+      ),
+      (
+        "FactorSquareFreeList[Expand[(x^2 - x + 3)^2 (x^2 + x + 3)]]",
+        "{{1, 1}, {3 - x + x^2, 2}, {3 + x + x^2, 1}}",
+      ),
+      (
+        "FactorSquareFreeList[Expand[x (x - 1)^2]]",
+        "{{1, 1}, {-1 + x, 2}, {x, 1}}",
+      ),
+      (
+        "FactorSquareFreeList[(5 x + 5 x^2 - 5 x^3)^2]",
+        "{{25, 1}, {x, 2}, {-1 - x + x^2, 2}}",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
+/// A power of a sum lists the factors of its base, whose own exponent gcd
+/// sets the order; sums in different variables keep the product order.
+mod factor_square_free_product_order {
+  use super::*;
+
+  #[test]
+  fn order() {
+    for (code, expected) in [
+      (
+        "FactorSquareFreeList[(x - x^3)^2]",
+        "{{1, 1}, {x, 2}, {-1 + x^2, 2}}",
+      ),
+      (
+        "FactorSquareFreeList[(x^2 - x^4)^2]",
+        "{{1, 1}, {-1 + x^2, 2}, {x, 4}}",
+      ),
+      (
+        "FactorSquareFreeList[x^2 (x^2 - 2)^2]",
+        "{{1, 1}, {-2 + x^2, 2}, {x, 2}}",
+      ),
+      (
+        "FactorSquareFreeList[(3 + x^3) (2 + y)]",
+        "{{1, 1}, {3 + x^3, 1}, {2 + y, 1}}",
+      ),
+      (
+        "FactorSquareFree[(3 + x^3) (2 + y)^2]",
+        "(3 + x^3)*(2 + y)^2",
+      ),
+      (
+        "FactorSquareFree[(5 x + 5 x^2 - 5 x^3)^2]",
+        "25*x^2*(-1 - x + x^2)^2",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
