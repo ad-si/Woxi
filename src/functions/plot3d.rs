@@ -7598,32 +7598,91 @@ enum ColorFn {
 }
 
 impl ColorFn {
-  /// The color for a magnitude `t` scaled to `[0, 1]`.
-  fn color(&self, t: f64) -> (u8, u8, u8) {
+  /// The directive coloring one arrow of a `VectorPlot3D`: a named gradient
+  /// takes the magnitude `t` scaled to `[0, 1]`, a function is applied to
+  /// the sample's `x, y, z, vx, vy, vz, |v|` (`args`, already scaled or raw
+  /// per `VectorColorFunctionScaling`). A function's own directive
+  /// (`Directive[Opacity[a], Blue]`, `Hue[h]`, …) is kept as returned, so
+  /// its opacity reaches the picture; `None` when it gives no color.
+  fn directive(&self, args: &[f64; 7], t: f64) -> Option<Expr> {
     match self {
       ColorFn::Named(name) => {
-        crate::functions::field_plot::apply_named_color_function(name, t)
+        let (r, g, b) =
+          crate::functions::field_plot::apply_named_color_function(name, t);
+        Some(call(
+          "RGBColor",
+          [r, g, b]
+            .iter()
+            .map(|&c| Expr::Real(f64::from(c) / 255.0))
+            .collect(),
+        ))
       }
       ColorFn::Expr(f) => {
-        let call = Expr::CurriedCall {
+        let call_expr = Expr::CurriedCall {
           func: Box::new(f.clone()),
-          args: vec![Expr::Real(t)],
+          args: args.iter().map(|&a| Expr::Real(a)).collect(),
         };
-        evaluate_expr_to_expr(&call)
-          .ok()
-          .and_then(|r| {
-            crate::functions::graphics::parse_color_function_result(&r)
-          })
-          .map_or((0, 0, 0), |c| {
-            (
-              (c.r.clamp(0.0, 1.0) * 255.0).round() as u8,
-              (c.g.clamp(0.0, 1.0) * 255.0).round() as u8,
-              (c.b.clamp(0.0, 1.0) * 255.0).round() as u8,
-            )
-          })
+        let result = evaluate_expr_to_expr(&call_expr).ok()?;
+        let c =
+          crate::functions::graphics::parse_color_function_result(&result)?;
+        Some(match result {
+          Expr::FunctionCall { .. } => result,
+          // A bare `{r, g, b(, a)}` list is not a directive by itself.
+          _ => {
+            let mut ch =
+              vec![Expr::Real(c.r), Expr::Real(c.g), Expr::Real(c.b)];
+            if c.a < 1.0 {
+              ch.push(Expr::Real(c.a));
+            }
+            call("RGBColor", ch)
+          }
+        })
       }
     }
   }
+
+  /// The RGB color of one arrow (see `directive`), black when the function
+  /// gives no color.
+  fn color(&self, args: &[f64; 7], t: f64) -> (u8, u8, u8) {
+    self
+      .directive(args, t)
+      .and_then(|d| crate::functions::graphics::parse_color_function_result(&d))
+      .map_or((0, 0, 0), |c| {
+        (
+          (c.r.clamp(0.0, 1.0) * 255.0).round() as u8,
+          (c.g.clamp(0.0, 1.0) * 255.0).round() as u8,
+          (c.b.clamp(0.0, 1.0) * 255.0).round() as u8,
+        )
+      })
+  }
+}
+
+/// The `VectorColorFunction` arguments of each sample `(x, y, z, vx, vy,
+/// vz, |v|)`: each rescaled to `[0, 1]` over all the samples under
+/// `VectorColorFunctionScaling -> True`, raw otherwise.
+fn vector_color_args3d(raw: &[[f64; 7]], scaling: bool) -> Vec<[f64; 7]> {
+  if !scaling {
+    return raw.to_vec();
+  }
+  let mut ranges = [(f64::INFINITY, f64::NEG_INFINITY); 7];
+  for r in raw {
+    for (k, v) in r.iter().enumerate() {
+      ranges[k] = (ranges[k].0.min(*v), ranges[k].1.max(*v));
+    }
+  }
+  raw
+    .iter()
+    .map(|r| {
+      std::array::from_fn(|k| {
+        let (lo, hi) = ranges[k];
+        if hi > lo {
+          (r[k] - lo) / (hi - lo)
+        } else {
+          0.0
+        }
+      })
+    })
+    .collect()
 }
 
 /// Evaluate a 3-component vector field {vx, vy, vz} at (x, y, z).
@@ -7663,6 +7722,7 @@ fn vector_plot3d_solid(
   points: Option<&[(f64, f64, f64)]>,
   n: usize,
   color_function: Option<&ColorFn>,
+  color_scaling: bool,
   styles: &[Vec<Expr>],
   opts: &[Expr],
 ) -> Result<Expr, InterpreterError> {
@@ -7710,6 +7770,13 @@ fn vector_plot3d_solid(
     .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), s| {
       (a.min(s.3), b.max(s.3))
     });
+  let color_args = vector_color_args3d(
+    &samples
+      .iter()
+      .map(|(_, p, v, m)| [p[0], p[1], p[2], v[0], v[1], v[2], *m])
+      .collect::<Vec<_>>(),
+    color_scaling,
+  );
   // In box units each axis spans 1 (BoxRatios {1, 1, 1}), so lengths are
   // measured on the box, then mapped back to data per axis.
   let cell = 1.0 / n as f64;
@@ -7738,7 +7805,7 @@ fn vector_plot3d_solid(
       ],
     ),
   ];
-  for (f, p, v, m) in &samples {
+  for ((f, p, v, m), cargs) in samples.iter().zip(&color_args) {
     let half = [0, 1, 2].map(|d| 0.5 * v[d] * length_per * sides[d]);
     let a = [p[0] - half[0], p[1] - half[1], p[2] - half[2]];
     let b = [p[0] + half[0], p[1] + half[1], p[2] + half[2]];
@@ -7747,19 +7814,21 @@ fn vector_plot3d_solid(
     } else {
       1.0
     };
+    let function_color = color_function
+      .filter(|_| bodies.len() == 1)
+      .and_then(|cf| cf.directive(cargs, t));
     let (r, g, bl) = if bodies.len() > 1 {
       crate::functions::plot::PLOT_COLORS
         [*f % crate::functions::plot::PLOT_COLORS.len()]
-    } else if let Some(cf) = color_function {
-      cf.color(t)
     } else {
       crate::functions::plot::wl_default_vector_gradient(t)
     };
     let real3 = |q: [f64; 3]| {
       Expr::List(q.iter().map(|&c| Expr::Real(c)).collect::<Vec<_>>().into())
     };
-    let color = if bodies.len() == 1 && color_function.is_none() && m_lo == m_hi
-    {
+    let color = if let Some(d) = function_color {
+      d
+    } else if bodies.len() == 1 && color_function.is_none() && m_lo == m_hi {
       call(
         "RGBColor",
         vec![Expr::Real(0.24), Expr::Real(0.6), Expr::Real(0.8)],
@@ -7810,6 +7879,7 @@ fn vector_plot3d_solid(
     "VectorMarkers",
     "ColorFunction",
     "VectorColorFunction",
+    "VectorColorFunctionScaling",
     "PlotLegends",
   ];
   let mut g_args = vec![Expr::List(content.into())];
@@ -7882,6 +7952,7 @@ pub fn vector_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut vector_scale: Option<f64> = None;
   let mut vector_grid: Option<usize> = None;
   let mut color_function: Option<ColorFn> = None;
+  let mut color_scaling = true;
   let mut vector_styles: Vec<Option<VecStyleSpec>> = vec![None; bodies.len()];
   let mut style_directives: Vec<Vec<Expr>> = vec![Vec::new(); bodies.len()];
 
@@ -7943,6 +8014,11 @@ pub fn vector_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             color_function = Some(ColorFn::Expr((**replacement).clone()));
           }
         }
+        // `VectorColorFunctionScaling -> False`: the function gets the
+        // raw coordinates, components and magnitude.
+        "VectorColorFunctionScaling" => {
+          color_scaling = !matches!(replacement.as_ref(), Expr::Identifier(v) if v == "False");
+        }
         // `VectorScale -> s` (or `{smax, …}`, of which only the leading
         // `smax` is used here): the longest vector's length as a fraction
         // of the plot's overall width, overriding the automatic
@@ -7992,6 +8068,7 @@ pub fn vector_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       vector_points.as_deref(),
       vector_grid.map_or(6, |g| g + 1),
       color_function.as_ref(),
+      color_scaling,
       &style_directives,
       &args[4..],
     );
@@ -8135,7 +8212,14 @@ pub fn vector_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let num_fields = bodies.len();
   let image_extent = svg_width.max(svg_height) as f64;
-  for s in &samples {
+  let color_args = vector_color_args3d(
+    &samples
+      .iter()
+      .map(|s| [s.px, s.py, s.pz, s.vx, s.vy, s.vz, s.mag])
+      .collect::<Vec<_>>(),
+    color_scaling,
+  );
+  for (s, cargs) in samples.iter().zip(&color_args) {
     if s.mag < 1e-15 {
       continue;
     }
@@ -8165,7 +8249,7 @@ pub fn vector_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if num_fields > 1 {
         PLOT_COLORS[s.field_idx % PLOT_COLORS.len()]
       } else if let Some(cf) = &color_function {
-        cf.color((s.mag / max_mag).clamp(0.0, 1.0))
+        cf.color(cargs, (s.mag / max_mag).clamp(0.0, 1.0))
       } else {
         let t = (s.mag / max_mag).clamp(0.0, 1.0);
         (
