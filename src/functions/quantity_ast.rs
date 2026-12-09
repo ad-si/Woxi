@@ -2022,15 +2022,9 @@ pub fn quantity_magnitude_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           .collect();
         return Ok(Expr::List(mapped?.into()));
       }
-      // A bare number is a dimensionless quantity: its magnitude is itself.
-      if matches!(
-        &args[0],
-        Expr::Integer(_)
-          | Expr::BigInteger(_)
-          | Expr::Real(_)
-          | Expr::BigFloat(..)
-      ) || crate::functions::ode_ast::is_exact_number(&args[0])
-      {
+      // A number (a numeric constant or a complex one included) is a
+      // dimensionless quantity: its magnitude is itself.
+      if crate::functions::predicate_ast::is_numeric_q(&args[0]) {
         return Ok(args[0].clone());
       }
       Ok(unevaluated("QuantityMagnitude", args))
@@ -2097,6 +2091,9 @@ pub fn quantity_unit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if let Some((_mag, unit)) = is_quantity(&args[0]) {
     Ok(unit_idents_to_strings(unit))
+  } else if crate::functions::predicate_ast::is_numeric_q(&args[0]) {
+    // A number is a dimensionless quantity.
+    Ok(Expr::String("DimensionlessUnit".to_string()))
   } else {
     Ok(unevaluated("QuantityUnit", args))
   }

@@ -951,13 +951,6 @@ pub fn subfactorial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 }
 
-/// LucasL[n] - Lucas number L_n.
-/// LucasL[n, x] - Lucas polynomial: L_0(x) = 2, L_1(x) = x,
-/// L_{n+1}(x) = x * L_n(x) + L_{n-1}(x). Stays symbolic when n is not
-/// a non-negative integer; series-expansion is wired up in
-/// `series_ast` for non-integer n via the closed form
-/// `((x + Sqrt[x^2 + 4])/2)^n`.
-
 /// Whether `x` is a numeric quantity that is not an explicit number
 /// (`Pi`, `Sqrt[2]`): wolframscript writes Fibonacci and Lucas
 /// polynomials out at such a point only for the lowest degrees.
@@ -983,6 +976,12 @@ fn reserve_polynomial_degree(n: i128) -> Result<(), InterpreterError> {
   Ok(())
 }
 
+/// LucasL[n] - Lucas number L_n.
+/// LucasL[n, x] - Lucas polynomial: L_0(x) = 2, L_1(x) = x,
+/// L_{n+1}(x) = x * L_n(x) + L_{n-1}(x). Stays symbolic when n is not
+/// a non-negative integer; series-expansion is wired up in
+/// `series_ast` for non-integer n via the closed form
+/// `((x + Sqrt[x^2 + 4])/2)^n`.
 pub fn lucas_l_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() || args.len() > 2 {
     return Err(InterpreterError::EvaluationError(
@@ -7137,7 +7136,22 @@ pub fn prime_omega_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // wolframscript leaves PrimeOmega[0] unevaluated (0 has no prime
   // factorization); without this guard FactorInteger[0] = {{0, 1}} would
   // be miscounted as one prime factor.
-  if matches!(&args[0], Expr::Integer(0)) {
+  if matches!(&args[0], Expr::Integer(0))
+    || matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Rational")
+  {
+    return Ok(unevaluated("PrimeOmega", args));
+  }
+  // A machine number is no exact integer to factor.
+  if matches!(&args[0], Expr::Real(_) | Expr::BigFloat(..)) {
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "PrimeOmega::exact: Argument ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(&args[0]),
+      crate::syntax::MessagePiece::Text(" in ".to_string()),
+      crate::syntax::MessagePiece::Expr(&unevaluated("PrimeOmega", args)),
+      crate::syntax::MessagePiece::Text(" is not an exact number.".to_string()),
+    ]));
     return Ok(unevaluated("PrimeOmega", args));
   }
   let factors = factor_integer_ast(args)?;
@@ -7176,7 +7190,22 @@ pub fn prime_nu_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // wolframscript leaves PrimeNu[0] unevaluated (0 has no prime
   // factorization); without this guard FactorInteger[0] = {{0, 1}} would
   // be miscounted as one distinct prime.
-  if matches!(&args[0], Expr::Integer(0)) {
+  if matches!(&args[0], Expr::Integer(0))
+    || matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Rational")
+  {
+    return Ok(unevaluated("PrimeNu", args));
+  }
+  // A machine number is no exact integer to factor.
+  if matches!(&args[0], Expr::Real(_) | Expr::BigFloat(..)) {
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text(
+        "PrimeNu::exact: Argument ".to_string(),
+      ),
+      crate::syntax::MessagePiece::Expr(&args[0]),
+      crate::syntax::MessagePiece::Text(" in ".to_string()),
+      crate::syntax::MessagePiece::Expr(&unevaluated("PrimeNu", args)),
+      crate::syntax::MessagePiece::Text(" is not an exact number.".to_string()),
+    ]));
     return Ok(unevaluated("PrimeNu", args));
   }
   let factors = factor_integer_ast(args)?;

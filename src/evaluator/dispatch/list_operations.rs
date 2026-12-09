@@ -4223,8 +4223,9 @@ pub fn dispatch_list_operations(
     // Association — as-is.
     "Normal" if args.len() == 2 => {
       let heads = normal_head_spec_names(&args[1]);
+      // No head to convert leaves the expression as it is.
       if heads.is_empty() {
-        return Some(Ok(unevaluated("Normal", args)));
+        return Some(Ok(args[0].clone()));
       }
       return Some(Ok(normal_with_heads(&args[0], &heads)));
     }
@@ -7328,7 +7329,10 @@ pub fn dispatch_list_operations(
     // CountDistinctBy[list, f] — count distinct values of f applied to each
     // element.
     "CountDistinctBy" if args.len() == 2 => {
-      if let Expr::List(ref elems) = args[0] {
+      // Any head's arguments count, like CountDistinct's.
+      if let Expr::List(elems) | Expr::FunctionCall { args: elems, .. } =
+        &args[0]
+      {
         let mut seen = std::collections::HashSet::new();
         for e in elems {
           let key = match list_helpers_ast::apply_func_ast(&args[1], e) {

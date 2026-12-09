@@ -3669,3 +3669,156 @@ mod differential_sweep_units_and_logic {
     );
   }
 }
+
+mod differential_sweep_call_forms_and_scalars {
+  use super::*;
+
+  #[test]
+  fn list_functions_on_operator_subjects() {
+    check(
+      "{Split[2^x], RotateLeft[2^x], Ordering[2^x], Select[2^x, True &], \
+       SortBy[2^x, Minus], Reverse[2^x], Sort[x^2], Sort[-x], Reverse[a/b]}",
+      "{2^x, x^2, {1, 2}, 2^x, 2^x, x^2, 2^x, -x, a/b}",
+      &[],
+    );
+    check(
+      "{RotateLeft[Sqrt[2]], SortBy[Sqrt[2], -3/2], Ordering[Sqrt[2]], \
+       Split[Sqrt[2]], Select[a + b + c, # =!= b &]}",
+      "{1/4, 1/4, {2, 1}, Sqrt[2], a + c}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn rebuilt_results_are_evaluated() {
+    check("Split[1 + Sqrt[2]]", "1 + Sqrt[2]", &[]);
+    check("Split[f[1, 1, 2]]", "f[f[1, 1], f[2]]", &[]);
+  }
+
+  #[test]
+  fn count_distinct_by_any_head() {
+    check(
+      "{CountDistinctBy[Sqrt[2], {{}}], CountDistinctBy[f[1, 2, 3], OddQ]}",
+      "{2, 2}",
+      &[],
+    );
+    check(
+      "CountDistinct[x]",
+      "CountDistinct[x]",
+      &[
+        "CountDistinct::normal: Nonatomic expression expected at position 1 \
+         in CountDistinct[x].",
+      ],
+    );
+  }
+
+  #[test]
+  fn keys_and_values_of_non_rules() {
+    check(
+      "Keys[{{a -> 1}, 3}]",
+      "Keys[{{a -> 1}, 3}]",
+      &[
+        "Keys::invrl: The argument 3 is not a valid Association or a list \
+         of rules.",
+      ],
+    );
+    check(
+      "Values[{{a -> 1}, 3}]",
+      "Values[{{a -> 1}, 3}]",
+      &["Values::invrl: The argument {{a -> 1}, 3} is not a valid \
+         Association or a list of rules."],
+    );
+    check("Keys[{{}, a -> 1}]", "{{}, a}", &[]);
+  }
+
+  #[test]
+  fn position_extremes_of_edge_lists() {
+    check(
+      "{PositionLargest[{}], PositionSmallest[{}]}",
+      "{{}, {}}",
+      &[],
+    );
+    check(
+      "PositionLargest[{a, b}]",
+      "PositionLargest[{a, b}]",
+      &["PositionLargest::rvec2: Input {a, b} is not a real-valued vector."],
+    );
+    check(
+      "PositionLargest[x]",
+      "PositionLargest[x]",
+      &[
+        "PositionLargest::normal: Nonatomic expression expected at position \
+         1 in PositionLargest[x].",
+      ],
+    );
+  }
+
+  #[test]
+  fn scalar_queries_of_numbers() {
+    check(
+      "{TensorRank[Pi], TensorRank[1 + 2*I], QuantityMagnitude[1 + 2*I], \
+       QuantityUnit[Pi], UpValues[Pi], TensorRank[x]}",
+      "{0, 0, 1 + 2*I, DimensionlessUnit, {}, TensorRank[x]}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn complex_of_non_numbers_stays() {
+    check(
+      "{Complex[Pi, 0], Complex[x, 1], Complex[1, 1/2], Complex[1.5, 2]}",
+      "{Complex[Pi, 0], Complex[x, 1], 1 + I/2, 1.5 + 2.*I}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn resolve_without_quantifiers() {
+    check(
+      "{Resolve[x], Resolve[x > 0 && x < -1], Resolve[x^2 < 0, Reals]}",
+      "{x, x > 0 && x < -1, x^2 < 0}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn normal_without_heads_to_convert() {
+    check(
+      "{Normal[{-1, 0, 1}, -3/2], Normal[{-1, 0, 1}, {}]}",
+      "{{-1, 0, 1}, {-1, 0, 1}}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn prime_omega_and_nu_of_non_integers() {
+    check(
+      "{PrimeOmega[-3/2], PrimeNu[-3/2]}",
+      "{PrimeOmega[-3/2], PrimeNu[-3/2]}",
+      &[],
+    );
+    check(
+      "PrimeNu[2.5]",
+      "PrimeNu[2.5]",
+      &["PrimeNu::exact: Argument 2.5 in PrimeNu[2.5] is not an exact number."],
+    );
+  }
+
+  #[test]
+  fn mixed_fraction_parts_of_symbols() {
+    check(
+      "{MixedFractionParts[x], MixedFractionParts[{7/2, 5/2}]}",
+      "{MixedFractionParts[x], {{3, 1/2}, {2, 1/2}}}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn solve_for_a_number() {
+    check(
+      "Solve[x == 1, {x, 2}]",
+      "Solve[x == 1, {x, 2}]",
+      &["Solve::ivar: 2 is not a valid variable."],
+    );
+  }
+}

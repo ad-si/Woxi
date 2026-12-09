@@ -1555,7 +1555,7 @@ pub fn dispatch_predicate_functions(
       )));
     }
     "UpValues" if args.len() == 1 => {
-      if let Expr::Identifier(sym) = &args[0] {
+      if let Expr::Identifier(sym) | Expr::Constant(sym) = &args[0] {
         let up_defs = crate::UPVALUES
           .with(|m| m.borrow().get(sym).cloned().unwrap_or_default());
         if up_defs.is_empty() {

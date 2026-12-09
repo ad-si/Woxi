@@ -184,6 +184,14 @@ pub fn dispatch_complex_and_special(
       {
         return None;
       }
+      // Only numbers make a complex number: `Complex[Pi, 0]` and
+      // `Complex[x, 1]` stay as they are.
+      if !args
+        .iter()
+        .all(crate::functions::predicate_ast::is_numeric_expr)
+      {
+        return Some(Ok(unevaluated("Complex", args)));
+      }
       // Complex[a, b] -> a + b*I, evaluated to simplify iterated Complex
       let real = &args[0];
       let imag = &args[1];

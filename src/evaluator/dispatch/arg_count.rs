@@ -2090,6 +2090,7 @@ pub fn check_atomic_subject(
 ) -> Option<Result<Expr, InterpreterError>> {
   let pos = match (name, args.len()) {
     ("Select", 2 | 3) | ("Append" | "Prepend", 2) | ("Split", 1 | 2) => 1,
+    ("CountDistinct", 1) | ("CountDistinctBy", 2) => 1,
     ("Fold" | "FoldList", 2) => 2,
     ("Fold" | "FoldList", 3) => 3,
     ("Partition", 2..=6) => 1,
@@ -2122,6 +2123,68 @@ pub fn check_atomic_subject(
   Some(Ok(call))
 }
 
+thread_local! {
+  static IN_CALL_FORM_SUBJECT: std::cell::Cell<bool> =
+    const { std::cell::Cell::new(false) };
+}
+
+/// The list functions work on the arguments of any compound expression, not
+/// only a list: `Split[f[1, 1, 2]]` is `f[f[1, 1], f[2]]`. A subject stored
+/// as an operator node (`2^x`, `Sqrt[2]`, `-x`) is first written as the call
+/// it stands for, and the result, rebuilt with the subject's head, is
+/// evaluated again — `RotateLeft[Sqrt[2]]` is `Power[1/2, 2]`, which is
+/// `1/4`, and `Split[1 + Sqrt[2]]` is `Plus[Plus[1], Plus[Sqrt[2]]]`.
+pub fn list_function_on_call_form(
+  name: &str,
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  if !matches!(
+    name,
+    "Split"
+      | "SplitBy"
+      | "RotateLeft"
+      | "RotateRight"
+      | "Ordering"
+      | "Sort"
+      | "SortBy"
+      | "Select"
+      | "Discard"
+      | "Reverse"
+      | "TakeWhile"
+      | "DeleteDuplicates"
+      | "CountDistinct"
+      | "CountDistinctBy"
+  ) || IN_CALL_FORM_SUBJECT.with(std::cell::Cell::get)
+  {
+    return None;
+  }
+  let subject = args.first()?;
+  if matches!(subject, Expr::List(_) | Expr::Association(_))
+    || crate::functions::list_helpers_ast::sorting::is_atomic_arg(subject)
+  {
+    return None;
+  }
+  let mut call_args = args.to_vec();
+  if !matches!(subject, Expr::FunctionCall { .. }) {
+    let children = crate::functions::list_helpers_ast::expr_children(subject)?;
+    call_args[0] = Expr::FunctionCall {
+      name: crate::evaluator::pattern_matching::get_expr_head(subject),
+      args: children.into(),
+    };
+  }
+  IN_CALL_FORM_SUBJECT.with(|c| c.set(true));
+  let result = crate::evaluator::evaluate_function_call_ast(name, &call_args);
+  IN_CALL_FORM_SUBJECT.with(|c| c.set(false));
+  // Ordering gives positions; the others rebuild the subject's head.
+  Some(match result {
+    Ok(r) if matches!(&r, Expr::FunctionCall { name: n, .. } if n == name) => {
+      Ok(unevaluated(name, args))
+    }
+    Ok(r) => crate::evaluator::evaluate_expr_to_expr(&r),
+    Err(e) => Err(e),
+  })
+}
+
 /// The definition queries (`DownValues`, `UpValues`, …) of something that
 /// is neither a symbol nor a symbol's name report `::sym` and stay
 /// unevaluated.
@@ -2140,7 +2203,10 @@ pub fn check_symbol_argument(
       | "FormatValues"
       | "Messages"
   ) || args.len() != 1
-    || matches!(&args[0], Expr::Identifier(_) | Expr::String(_))
+    || matches!(
+      &args[0],
+      Expr::Identifier(_) | Expr::Constant(_) | Expr::String(_)
+    )
   {
     return None;
   }

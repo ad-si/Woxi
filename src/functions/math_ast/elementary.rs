@@ -3772,6 +3772,10 @@ pub fn mixed_fraction_parts_ast(
       "MixedFractionParts expects exactly 1 argument".into(),
     ));
   }
+  // Only a number splits into its parts.
+  if !crate::functions::predicate_ast::is_numeric_q(&args[0]) {
+    return Ok(unevaluated("MixedFractionParts", args));
+  }
   let int_part = integer_part_ast(args)?;
   let frac_part = fractional_part_ast(args)?;
   Ok(Expr::List(vec![int_part, frac_part].into()))
