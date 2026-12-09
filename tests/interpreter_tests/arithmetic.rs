@@ -18431,6 +18431,18 @@ mod sum_against_symbol_by_greatest_term {
         "TrigToExp[Tan[x]^2 + x]",
         "-((E^(-I*x) - E^(I*x))^2/(E^(-I*x) + E^(I*x))^2) + x",
       ),
+      // Two terms ending in sums, one in a power of a sum.
+      (
+        "a (c + E^(3 y)) + (b + E^y)^2",
+        "(b + E^y)^2 + a*(c + E^(3*y))",
+      ),
+      ("a (1 + x) + (1 + x)^2", "a*(1 + x) + (1 + x)^2"),
+      ("a (2 + x) + (1 + x)^2", "(1 + x)^2 + a*(2 + x)"),
+      (
+        "TrigToExp[Tan[x]^2 - Sin[3 x]]",
+        "-((E^(-I*x) - E^(I*x))^2/(E^(-I*x) + E^(I*x))^2) - \
+         I/2*(E^((-3*I)*x) - E^((3*I)*x))",
+      ),
     ] {
       assert_eq!(interpret(code).unwrap(), expected, "{code}");
     }

@@ -4507,7 +4507,23 @@ fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
     let product_led = |f: &[std::borrow::Cow<Expr>]| {
       f.len() >= 2 && f.last().is_some_and(|l| sum_power(l))
     };
-    if (product_led(&fa) && symbol(&fb)) || (product_led(&fb) && symbol(&fa)) {
+    // Two terms ending in sums, one in a power of a sum, too:
+    // `(b + E^y)^2 + a (c + E^(3 y))`.
+    let sum_led = |f: &[std::borrow::Cow<Expr>]| {
+      f.last().is_some_and(|l| {
+        matches!(wl_base_exp(l).0, Expr::FunctionCall { name, .. }
+          if name == "Plus")
+      })
+    };
+    let last_is_power =
+      |f: &[std::borrow::Cow<Expr>]| f.last().is_some_and(|l| sum_power(l));
+    if (product_led(&fa) && symbol(&fb))
+      || (product_led(&fb) && symbol(&fa))
+      || (sum_led(&fa)
+        && sum_led(&fb)
+        && (fa.len() >= 2 || fb.len() >= 2)
+        && (last_is_power(&fa) || last_is_power(&fb)))
+    {
       let ord =
         crate::functions::list_helpers_ast::sorting::canonical_cmp(a, b);
       if ord != std::cmp::Ordering::Equal {
