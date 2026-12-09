@@ -6540,8 +6540,9 @@ const TF_FUNCTION_NAMES: &[(&str, &str)] = &[
   ("Haversine", "hav"),
   ("Gudermannian", "gd"),
   ("Residue", "res"),
-  ("Gamma", "\u{0393}"), // Γ
-  ("Zeta", "\u{03B6}"),  // ζ
+  ("Gamma", "\u{0393}"),   // Γ
+  ("Zeta", "\u{03B6}"),    // ζ
+  ("PrimePi", "\u{03C0}"), // π
   // Integral functions and Airy functions keep their (mixed-case roman)
   // abbreviations: `CosIntegral[x]` is Ci(x), `AiryAi[x]` Ai(x).
   ("SinIntegral", "Si"),
