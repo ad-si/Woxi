@@ -9664,6 +9664,8 @@ fn layout_pdf_cells(cells: &[PdfCell], page_width: f64) -> (String, f64) {
           content_width + 8.0,
         );
         let mut baseline = y + pad + size;
+        // A comment or string spanning lines stays highlighted as one.
+        let mut line_state = highlighter::LineState::default();
         for line in &lines {
           let _ = write!(
             elements,
@@ -9672,7 +9674,10 @@ fn layout_pdf_cells(cells: &[PdfCell], page_width: f64) -> (String, f64) {
           // Syntax colors as the editor highlights the code; the text
           // between the highlighted tokens keeps the cell's color.
           let mut end = 0;
-          for (range, kind) in highlighter::tokenize_line(line) {
+          let (tokens, next_state) =
+            highlighter::tokenize_line_from(line, line_state);
+          line_state = next_state;
+          for (range, kind) in tokens {
             elements.push_str(&escape_xml(&line[end..range.start]));
             end = range.end;
             let token = escape_xml(&line[range]);
@@ -18022,10 +18027,12 @@ Cell[BoxData[
 
     // Turning the checkbox on adds the green plane, clipped to the box.
     let open = render("True");
+    // The pieces of a translucent flat face are filled as one `<path>`.
     let greens = |svg: &str| {
       svg
-        .split("<polygon")
+        .split('<')
         .skip(1)
+        .filter(|t| t.starts_with("polygon") || t.starts_with("path"))
         .filter(|t| {
           t.split_once("fill=\"rgb(")
             .and_then(|(_, r)| r.split_once(')'))
