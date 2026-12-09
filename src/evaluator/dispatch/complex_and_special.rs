@@ -4368,6 +4368,26 @@ fn symbolic_number_display_box(name: &str, args: &[Expr]) -> Option<Expr> {
             Expr::Real(r) if i > 0 && *r < 0.0 => {
               times_minus_one(mark(&Expr::Real(-r), number_box))
             }
+            // So is a term with a negative coefficient: `x - 2.5 y` (and
+            // the imaginary part of `-0.1 - 1.41 I`) reads `- 2.5 y`, its
+            // coefficient's magnitude set in the form.
+            Expr::FunctionCall {
+              name: t,
+              args: factors,
+            } if i > 0
+              && t == "Times"
+              && factors.len() >= 2
+              && negated_number(&factors[0]).is_some() =>
+            {
+              let magnitude = negated_number(&factors[0]).unwrap();
+              call(
+                "Times",
+                [Expr::Integer(-1), mark(&magnitude, number_box)]
+                  .into_iter()
+                  .chain(factors[1..].iter().map(|f| mark(f, number_box)))
+                  .collect::<Vec<_>>(),
+              )
+            }
             _ => mark(a, number_box),
           })
           .collect::<Vec<_>>(),
@@ -4388,6 +4408,15 @@ fn symbolic_number_display_box(name: &str, args: &[Expr]) -> Option<Expr> {
   }
   fn times_minus_one(e: Expr) -> Expr {
     call("Times", vec![Expr::Integer(-1), e])
+  }
+  // The magnitude of a negative machine or integer coefficient other than
+  // the `-1` that is only a minus sign.
+  fn negated_number(e: &Expr) -> Option<Expr> {
+    match e {
+      Expr::Integer(n) if *n < -1 => Some(Expr::Integer(-n)),
+      Expr::Real(r) if *r < 0.0 => Some(Expr::Real(-r)),
+      _ => None,
+    }
   }
   let canonical = canonical_operator_call(&args[0]);
   Some(call(

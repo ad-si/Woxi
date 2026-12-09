@@ -29416,7 +29416,11 @@ pub fn expr_to_svg_markup(expr: &Expr) -> String {
                 svg_escape(&base),
                 svg_escape(&exp)
               ),
-              None => svg_escape(&number_form_display_line(name, &s)),
+              // A complex or symbolic value is typeset like any label:
+              // `NumberForm[-0.1 - 1.41421 I, 3]` reads `-0.1 - 1.41 ⅈ`.
+              None => svg_escape(&typeset_constants_in_text(
+                &number_form_display_line(name, &s),
+              )),
             },
             None => expr_to_svg_markup(&args[0]),
           }
@@ -30587,7 +30591,11 @@ pub fn estimate_display_width(expr: &Expr) -> f64 {
             Some((base, exp)) => {
               base.chars().count() as f64 + exp.chars().count() as f64 * 0.7
             }
-            None => number_form_display_line(name, &s).chars().count() as f64,
+            None => {
+              typeset_constants_in_text(&number_form_display_line(name, &s))
+                .chars()
+                .count() as f64
+            }
           },
           None => estimate_display_width(&args[0]),
         }
@@ -41609,11 +41617,6 @@ fn pane_cell_in_grid_style(pane_args: &[Expr], style: &GridStyle) -> Expr {
   if matches!(content, Expr::Graphics { .. } | Expr::Image { .. }) {
     return call("Pane", pane_args.to_vec());
   }
-  let mut directives = grid_style_directives(style);
-  directives.push(rule_expr(
-    id_expr("FontFamily"),
-    Expr::String(grid_text_family(style)),
-  ));
   let (inner, own): (&Expr, &[Expr]) = match content {
     Expr::FunctionCall { name, args }
       if name == "Style" && !args.is_empty() =>
@@ -41622,6 +41625,19 @@ fn pane_cell_in_grid_style(pane_args: &[Expr], style: &GridStyle) -> Expr {
     }
     _ => (content, &[]),
   };
+  let mut directives = grid_style_directives(style);
+  // A `Text[…]` pane content is set in the proportional text face (with
+  // its tighter line pitch): only a family the grid names itself replaces
+  // that face, not the grid's default one, so `Grid[{{Pane[Text[Row[{…,
+  // Column[…]}]], {w, h}]}}]` stacks its column lines as `Text` does.
+  let in_text =
+    matches!(inner, Expr::FunctionCall { name, .. } if name == "Text");
+  if !in_text || style.font_family.is_some() {
+    directives.push(rule_expr(
+      id_expr("FontFamily"),
+      Expr::String(grid_text_family(style)),
+    ));
+  }
   let styled = call(
     "Style",
     std::iter::once(inner.clone())

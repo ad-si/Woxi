@@ -5715,6 +5715,20 @@ fn release_form_dynamics_in_layout(expr: &syntax::Expr) -> syntax::Expr {
     return released;
   }
   match expr {
+    // `Text[Row[{label, Dynamic[Column[…]]}]]` sets the column the
+    // `Dynamic` shows in the text face too: the layout it holds is put in
+    // its place, so the face reaches it.
+    syntax::Expr::FunctionCall { name, args }
+      if name == "Text" && args.len() == 1 =>
+    {
+      syntax::Expr::FunctionCall {
+        name: name.clone(),
+        args: vec![release_layout_dynamics_in_text(
+          &release_form_dynamics_in_layout(&args[0]),
+        )]
+        .into(),
+      }
+    }
     syntax::Expr::List(items) => syntax::Expr::List(
       items
         .iter()
@@ -5745,6 +5759,55 @@ fn release_form_dynamics_in_layout(expr: &syntax::Expr) -> syntax::Expr {
           .map(release_form_dynamics_in_layout)
           .collect::<Vec<_>>()
           .into(),
+      }
+    }
+    other => other.clone(),
+  }
+}
+
+/// `expr`, the content of a `Text[…]`, with each `Dynamic` that holds a
+/// layout (`Dynamic[Column[{…}]]`, among the items of the text's `Row`,
+/// `Column`, `Grid`, `Pane` or `Style`) replaced by the layout's current
+/// value, so the text face covers it as it covers a layout written in
+/// place. Only a `Dynamic` whose held content is itself a layout is
+/// released here, judged by its unevaluated head, so no other `Dynamic` is
+/// evaluated twice.
+fn release_layout_dynamics_in_text(expr: &syntax::Expr) -> syntax::Expr {
+  let is_layout = |e: &syntax::Expr| {
+    matches!(e, syntax::Expr::FunctionCall { name, args }
+      if matches!(name.as_str(), "Row" | "Column" | "Grid")
+        && matches!(args.first(), Some(syntax::Expr::List(_))))
+  };
+  match expr {
+    syntax::Expr::FunctionCall { name, args }
+      if name == "Dynamic" && args.len() == 1 && is_layout(&args[0]) =>
+    {
+      let value = functions::graphics::dynamic_current_value(expr);
+      if is_layout(&value) {
+        release_layout_dynamics_in_text(&value)
+      } else {
+        value
+      }
+    }
+    syntax::Expr::List(items) => syntax::Expr::List(
+      items
+        .iter()
+        .map(release_layout_dynamics_in_text)
+        .collect::<Vec<_>>()
+        .into(),
+    ),
+    syntax::Expr::FunctionCall { name, args }
+      if !args.is_empty()
+        && matches!(
+          name.as_str(),
+          "Row" | "Column" | "Grid" | "Pane" | "Item" | "Style"
+        ) =>
+    {
+      let mut new_args = args.to_vec();
+      new_args[0] = release_layout_dynamics_in_text(&args[0]);
+      syntax::Expr::FunctionCall {
+        name: name.clone(),
+        args: new_args.into(),
       }
     }
     other => other.clone(),

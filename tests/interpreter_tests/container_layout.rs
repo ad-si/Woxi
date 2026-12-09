@@ -267,6 +267,50 @@ mod container_layout {
     assert!(!pane.contains("clip-path=\"url(#paneClip"), "{pane}");
   }
 
+  /// A fixed-size `Pane[Text[Row[{…, Column[…]}]], {w, h}]` cell of a grid
+  /// stacks the column's lines at the `Text` face's pitch, as it does on
+  /// its own: the grid's default face no longer replaces the `Text` face,
+  /// which spaced the lines a third wider and clipped the second one.
+  /// Inside the `Text`, a `Dynamic[Column[…]]` is set in the text face too.
+  #[test]
+  fn grid_pane_cell_keeps_text_column_line_pitch() {
+    let pane = "Pane[Text[Row[{Style[\"E: \", \"Label\"], \
+                Column[{1.5, 2.5}]}]], {250, 30}]";
+    let column_height = |svg: &str| {
+      let i = svg.rfind("<svg x=").unwrap();
+      let tag = &svg[i..i + svg[i..].find('>').unwrap()];
+      let start = tag.find(" height=\"").unwrap() + 9;
+      tag[start..start + tag[start..].find('"').unwrap()]
+        .parse::<f64>()
+        .unwrap()
+    };
+    let alone = export_svg(pane);
+    for code in [
+      format!("Grid[{{{{{pane}}}}}]"),
+      format!("Grid[{{{{{pane}, SpanFromLeft}}}}]"),
+    ] {
+      let in_grid = export_svg(&code);
+      assert_eq!(column_height(&in_grid), column_height(&alone), "{in_grid}");
+      assert_eq!(column_height(&in_grid), 36.0, "{in_grid}");
+      // The displayed output (what a notebook shows) is set the same way,
+      // also when a `Dynamic` shows the column (a `Manipulate` readout).
+      for code in [
+        code.clone(),
+        code
+          .replace("Column[", "Dynamic[Column[")
+          .replace("2.5}]", "2.5}]]"),
+      ] {
+        clear_state();
+        let shown = woxi::interpret_with_stdout(&code)
+          .unwrap()
+          .graphics
+          .expect("the grid is a graphic");
+        assert_eq!(column_height(&shown), 36.0, "{code}: {shown}");
+        assert!(!shown.contains("monospace"), "{code}: {shown}");
+      }
+    }
+  }
+
   /// A `Style[Column[…], size]` cell of a grid is set in the grid's text
   /// face like a bare `Column` cell, at the size the cell asks for —
   /// whether the column is plain lines or holds typeset rows.
