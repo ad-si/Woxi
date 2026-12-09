@@ -183,6 +183,22 @@ pub fn d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return d_ast(&remaining);
   }
 
+  // A number, numeric constant, infinity, string or arithmetic compound is
+  // no variable, also as the variable of `{x, n}` or one of
+  // `{{x1, x2, …}}`: one D::ivar for the whole call, before any threading.
+  let spec_vars: Vec<&Expr> = match &args[1] {
+    Expr::List(spec) => match spec.first() {
+      Some(Expr::List(vars)) if spec.len() == 1 => vars.iter().collect(),
+      Some(Expr::List(_)) | None => vec![],
+      Some(v) => vec![v],
+    },
+    v => vec![v],
+  };
+  if let Some(bad) = spec_vars.into_iter().find(|v| is_invalid_variable(v)) {
+    emit_invalid_variable("D", bad);
+    return Ok(unevaluated("D", args));
+  }
+
   // Thread over lists in the first argument: D[{f1, f2, ...}, var] -> {D[f1, var], D[f2, var], ...}
   if let Expr::List(items) = &args[0] {
     let results: Result<Vec<Expr>, _> = items

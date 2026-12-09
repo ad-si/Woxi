@@ -4017,6 +4017,12 @@ fn sum_coefficient_power_order(
         with_sum = true;
         continue;
       }
+      // A numeric constant ahead of the power is a coefficient too:
+      // `(1 + Pi)*z - Pi*z^2`.
+      if monomial.is_none() && crate::functions::predicate_ast::is_numeric_q(f)
+      {
+        continue;
+      }
       if monomial.is_some() {
         return None;
       }
@@ -5171,8 +5177,19 @@ fn compare_via_shared_fn_call_factor(a: &Expr, b: &Expr) -> std::cmp::Ordering {
       |f| matches!(f, Expr::FunctionCall { name, .. } if name == bare_name),
     )
   }
+  // Two sums compare as Sort orders them, from their last terms:
+  // `(1 - 2*a)/9 + (1 + a)/3`.
+  let cmp_factor = |x: &Expr, y: &Expr| {
+    let is_sum =
+      |e: &Expr| matches!(e, Expr::FunctionCall { name, .. } if name == "Plus");
+    if is_sum(x) && is_sum(y) {
+      crate::functions::list_helpers_ast::sorting::canonical_cmp(x, y)
+    } else {
+      compare_expr_canonical(x, y)
+    }
+  };
   if let Some(matching) = try_match(a, b) {
-    let cmp = compare_expr_canonical(matching, b);
+    let cmp = cmp_factor(matching, b);
     if cmp != std::cmp::Ordering::Equal {
       return cmp;
     }
@@ -5182,7 +5199,7 @@ fn compare_via_shared_fn_call_factor(a: &Expr, b: &Expr) -> std::cmp::Ordering {
     return std::cmp::Ordering::Greater;
   }
   if let Some(matching) = try_match(b, a) {
-    let cmp = compare_expr_canonical(a, matching);
+    let cmp = cmp_factor(a, matching);
     if cmp != std::cmp::Ordering::Equal {
       return cmp;
     }

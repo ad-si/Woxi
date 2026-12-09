@@ -240,18 +240,8 @@ pub fn tensor_rank_ast(expr: &Expr) -> Result<Expr, InterpreterError> {
     Expr::FunctionCall { name, .. } if name == "SparseArray" => {
       array_depth_ast(expr)
     }
-    Expr::Integer(_)
-    | Expr::Real(_)
-    | Expr::BigInteger(_)
-    | Expr::BigFloat(_, _) => Ok(Expr::Integer(0)),
-    Expr::FunctionCall { name, args }
-      if name == "Complex" && args.len() == 2 =>
-    {
-      Ok(Expr::Integer(0))
-    }
-    Expr::FunctionCall { name, args }
-      if name == "Rational" && args.len() == 2 =>
-    {
+    // A number, numeric constants and complex numbers included, is a scalar.
+    e if crate::functions::predicate_ast::is_numeric_q(e) => {
       Ok(Expr::Integer(0))
     }
     _ => Ok(call1("TensorRank", expr.clone())),

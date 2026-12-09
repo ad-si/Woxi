@@ -4723,6 +4723,23 @@ Woxi has only the recursion limit in general (`$IterationLimit` is honored
 for a few rules that rewrite to themselves), so both kinds end with
 `RecursionLimit`.
 
+### Re-reading a symbolic expression nested over 1024 levels deep
+
+```sh
+wolframscript -code 'Depth[Nest[g[#, y] &, 0, 3000]]'                 # 3001
+woxi eval 'Depth[Nest[g[#, y] &, 0, 3000]]'                           # $RecursionLimit::reclim … TerminatedEvaluation[RecursionLimit]
+wolframscript -code 'r = {}; Do[r = {r, x^i}, {i, 2000}]; Depth[r]'   # 2002
+woxi eval 'r = {}; Do[r = {r, x^i}, {i, 2000}]; Depth[r]'             # $RecursionLimit::reclim
+```
+
+WL marks every evaluated subexpression, so wrapping an already evaluated
+value one level deeper only evaluates the new level. Woxi marks only shared
+stored lists, and only until an unprotected symbol is assigned (the loop
+variable here): an expression that mentions an unprotected symbol is
+evaluated all the way down again on every step. That costs one recursion
+level per nesting level and quadratic time. A nest of inert data
+(`r = {r, i^2}`) is not affected.
+
 ### SameQ of reals nested more than 256 levels deep
 
 ```sh
@@ -12850,3 +12867,95 @@ correctly rounded `3.141593438987837*^6` and `62831.06767562193`.
 `DirichletBeta[39.]` and `DirichletBeta[41.]` likewise are
 `1.0000000000000155` and `0.9999999999999887` in wolframscript, where
 Woxi gives `1.`.
+
+## Machine values whose last digits differ
+
+Woxi computes these to (or within an ulp of) the correctly rounded value,
+where wolframscript's machine value is a few ulps away:
+`InverseEllipticNomeQ[-0.5]` is `-95438.31139616242` in Woxi and
+`-95438.31139616245` in wolframscript (true value `-95438.3113961624805…`),
+`InverseEllipticNomeQ[-0.9]` `-3.007757964255763*^39`
+(wolframscript `-3.007757624705116*^39`, true `-3.0077579642557462…*^39`),
+`Binomial[7.5, 2.5]` `35.19140625` (wolframscript `35.19140625000006`),
+and `LogGamma[-2.5 + 0. I]` `-0.05624371649767412 - 9.42477796076938*I`
+(wolframscript `-0.05624371649767457 - …`).
+
+## Raw moments of a LaplaceDistribution off center
+
+`Moment[LaplaceDistribution[m, b], 3]` is
+`(-((b^3*Gamma[4, -(m/b)])/E^(m/b)) + b^3*E^(m/b)*Gamma[4, m/b])/2` in
+wolframscript; Woxi keeps it unevaluated (a centered
+`LaplaceDistribution[0, b]` has its raw moments).
+
+## MinMax of an Interval
+
+wolframscript gives `MinMax[Interval[{a, b}]]` as
+`{{Interval[{a, b}]}, {Interval[{a, b}]}}` (and `{1, 2}` for
+`Interval[{1, 2}]`); Woxi keeps the symbolic call unevaluated.
+
+## Machine AlternatingHarmonicNumber and KleinInvariantJ digits
+
+Woxi evaluates `AlternatingHarmonicNumber[x]` for a machine real through
+digamma, agreeing with wolframscript to about 1e-15 relative:
+`AlternatingHarmonicNumber[-7.3]` is
+`1.7750034305690359 - 1.4890473830612456*I` in Woxi and
+`1.7750034305690372 - 1.4890473830612476*I` in wolframscript.
+`KleinInvariantJ[1 + 2.5 I]` is
+`3840.490757530314 + 2.1316770428338447*^-12*I` in Woxi, while
+wolframscript reduces the argument to `2.5 I` and gives
+`3840.4907575303178 + 0.*I`.
+
+## Messages of malformed bit shifts and harmonic numbers
+
+wolframscript reports `BitShiftLeft::intm` for `BitShiftLeft[2.5, 1/2]`,
+and both `MultipleHarmonicNumber::list` and `MultipleHarmonicNumber::intarg`
+for `MultipleHarmonicNumber[{2}, 5]`; Woxi returns both calls unevaluated
+without a message.
+
+## LerchPhi with a negative integer order and an integer shift
+
+Woxi writes `LerchPhi[z, -k, a]` in closed form for a non-integer `a` only,
+matching wolframscript. wolframscript also evaluates an integer `a`, but
+each in its own shape: `LerchPhi[z, -1, 2]` is
+`(-1 + (1 - z)^(-2))/z`, `LerchPhi[z, -2, 1]` is
+`(z + z^2)/((1 - z)^3*z)` and `LerchPhi[z, -1, -2]` is
+`2 + z + z^3/(1 - z)^2`. Woxi keeps those unevaluated.
+
+## TensorProduct with a zero factor
+
+wolframscript collapses a tensor product to `0` when a factor is a zero
+array or an empty matrix: `TensorProduct[{0}, 2.5]`,
+`TensorProduct[{0}, x]` and `TensorProduct[{{}}, {0}]` are all `0`, while
+`TensorProduct[{0, 1}, 2.5]` is `{0., 2.5}`. Woxi multiplies the entries
+out and gives `{0.}`, `{0} ⊗ x` and `{{}}`.
+
+## OperatorApplied with a list of arguments
+
+wolframscript applies `OperatorApplied[f, {}]` as `f[]` and
+`OperatorApplied[f, {{}}]` as `f[{}]` (also for a non-symbol head:
+`OperatorApplied[-7, {{}}]` is `(-7)[{}]`), but keeps
+`OperatorApplied[f, {1}]`. Woxi keeps all of them unevaluated.
+
+## LocationTest of a multivariate sample
+
+wolframscript runs a Hotelling test on a matrix with more rows than
+columns: `LocationTest[{{1, 2}, {3, 5}, {2, 2}}]` is `0.3779644730092273`.
+Woxi reports `LocationTest::rctndm1` and keeps the call unevaluated.
+Its one-sample statistics can also differ in the last digit:
+`LocationTest[{1, 2, 3, 4}, 2, "TestStatistic"]` is `0.7745966692414834`
+in Woxi and `0.7745966692414833` in wolframscript.
+
+## Conjunction of a disjunction with a non-Boolean term
+
+`Conjunction[a || f[b], {a}]` is `b` in wolframscript, although the
+substituted conjunction `(True || f[b]) && (False || f[b])` is `f[b]`,
+which is what Woxi gives.
+
+## DistributionFitTest p-values
+
+wolframscript chooses the Kolmogorov–Smirnov test automatically and
+estimates parameters for a bare sample: `DistributionFitTest[{1, 2, 3, 4,
+5.}]` (also with `Automatic`) is `0.9694831547540703`. Woxi keeps the call
+unevaluated. Against a fixed distribution the p-values disagree:
+`DistributionFitTest[{1, 2, 3, 4, 5.}, NormalDistribution[3, 1.5]]` is
+`0.9981711790526621` in wolframscript and `0.999561524655198` in Woxi.
