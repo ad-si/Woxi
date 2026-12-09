@@ -6312,6 +6312,26 @@ Packing the literal with ``Developer`ToPackedArray`` and unpacking the
 is how the rule was confirmed. The values agree — both engines return the
 `Part` expression unevaluated.
 
+### Machine sums with a packed list add the scalars first
+
+Found by the differential fuzzer (seed 1796849239012866000, 2026-12-09).
+Packedness also changes the order of machine additions. With a packed
+list, Wolfram combines the numeric scalars (here an exact `5/(23 Pi)`,
+which becomes a machine number) before adding each element. With an
+unpacked list it adds element by element. The two results differ in
+the last bits:
+
+```text
+a = 5/(23 Pi); p = Developer`ToPackedArray[{-8, -8}];
+Plus[a, p, -3.3]          (* {-11.230802198655697, …}: (a - 3.3) - 8 *)
+Plus[a, {-8, -8}, -3.3]   (* {-11.230802198655699, …}: Woxi, either way *)
+```
+
+`Dot`, `Range` and `Table` return packed arrays, so
+`5/(23 Pi) - {{-2, -1}, {-4, 0}} . {-2, -4} - 3.3` takes the packed order
+in Wolfram. Woxi has no packed storage and always gives the unpacked
+answer.
+
 ### `ArgMax` with an invalid constraint form
 
 `ArgMax[{list}, fn]` — WL emits `ArgMax::consf`, Woxi silently echoes.
