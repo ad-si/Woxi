@@ -14793,6 +14793,19 @@ fn letter_counts_of(s: &str, extra: &[char]) -> Expr {
 pub fn letter_counts_ngram_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
+  // An n-gram length that is no positive integer refuses the call before
+  // any threading; anything but a single string is then refused too.
+  if expr_to_int(&args[1]).ok().is_none_or(|n| n < 1) {
+    if !matches!(&args[0], Expr::String(_)) {
+      crate::emit_message(
+        "LetterCounts::arg1: String or list of strings expected in position 1.",
+      );
+    }
+    crate::emit_message(
+      "LetterCounts::arg2: Positive integer expected in position 2.",
+    );
+    return Ok(unevaluated("LetterCounts", args));
+  }
   // Thread over a list of strings: each string gets its own n-gram counts.
   if let Expr::List(items) = &args[0] {
     let results: Result<Vec<Expr>, InterpreterError> = items
@@ -14829,9 +14842,6 @@ pub fn letter_counts_ngram_ast(
   // The n-gram length has to be a positive whole number; note that this
   // message names no call.
   let Some(n) = expr_to_int(&args[1]).ok().filter(|n| *n >= 1) else {
-    crate::emit_message(
-      "LetterCounts::arg2: Positive integer expected in position 2.",
-    );
     return Ok(unevaluated("LetterCounts", args));
   };
   if n == 1 {

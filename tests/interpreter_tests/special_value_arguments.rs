@@ -4259,3 +4259,29 @@ mod differential_sweep_waves_and_patterns {
     );
   }
 }
+
+mod differential_sweep_letter_counts {
+  use super::*;
+
+  #[test]
+  fn invalid_ngram_length_refuses_before_threading() {
+    check(
+      "LetterCounts[{\"ab\", \"c\"}, 0]",
+      "LetterCounts[{ab, c}, 0]",
+      &[
+        "LetterCounts::arg1: String or list of strings expected in position 1.",
+        "LetterCounts::arg2: Positive integer expected in position 2.",
+      ],
+    );
+    check(
+      "LetterCounts[\"ab\", x]",
+      "LetterCounts[ab, x]",
+      &["LetterCounts::arg2: Positive integer expected in position 2."],
+    );
+    check(
+      "LetterCounts[{\"ab\", \"bc\"}, 2]",
+      "{<|ab -> 1|>, <|bc -> 1|>}",
+      &[],
+    );
+  }
+}
