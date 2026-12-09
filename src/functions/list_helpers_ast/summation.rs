@@ -2452,7 +2452,12 @@ fn sum_ast_unevaluated_body(args: &[Expr]) -> Result<Expr, InterpreterError> {
       var_name,
       &Expr::Integer(0),
     );
-    let f_at_zero_eval = crate::evaluator::evaluate_expr_to_expr(&f_at_zero)?;
+    // A pole at 0 is only probed here, so its `Infinity::indet`/`Power::infy`
+    // message is not one wolframscript reports.
+    crate::push_quiet();
+    let f_at_zero_eval = crate::evaluator::evaluate_expr_to_expr(&f_at_zero);
+    crate::pop_quiet();
+    let f_at_zero_eval = f_at_zero_eval?;
     if is_nonfinite_boundary_value(&f_at_zero_eval) {
       return Ok(inner_sum);
     }
@@ -3068,6 +3073,33 @@ fn monomial_times_single_harmonic(body: &Expr, var_name: &str) -> Option<i128> {
   }
 }
 
+/// The exponent `s` when `body` is exactly `var^s * PolyGamma[0, var]` (or
+/// the one-argument `PolyGamma[var]`), in either factor order; a bare
+/// `PolyGamma[0, var]` reads as `s = 0` and a bare `var` factor as `s = 1`.
+/// `None` for any other shape, including a higher-order polygamma.
+fn monomial_times_single_digamma(body: &Expr, var_name: &str) -> Option<i128> {
+  let is_digamma = |e: &Expr| match e {
+    Expr::FunctionCall { name, args } if name == "PolyGamma" => match &args[..]
+    {
+      [Expr::Identifier(v)] | [Expr::Integer(0), Expr::Identifier(v)] => {
+        v == var_name
+      }
+      _ => false,
+    },
+    _ => false,
+  };
+  if is_digamma(body) {
+    return Some(0);
+  }
+  let factors =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(body);
+  match &factors[..] {
+    [a, b] if is_digamma(a) => monomial_power_of_var(b, var_name),
+    [a, b] if is_digamma(b) => monomial_power_of_var(a, var_name),
+    _ => None,
+  }
+}
+
 /// `Sum_{k=1}^{upper} poly(k)` for an arbitrary univariate polynomial `poly`
 /// in `var_name`, by summing each of its monomial terms through
 /// `faulhaber_power_sum` (the constant term contributes `c_0 * upper`).
@@ -3479,6 +3511,57 @@ fn try_symbolic_sum(
         crate::functions::polynomial_ast::factor_ast(&[poly_part_raw])?;
       let result = crate::evaluator::evaluate_expr_to_expr(&plus2(
         times2(h_coeff, h_n1),
+        poly_part,
+      ))?;
+      return Ok(Some(result));
+    }
+  }
+
+  // Sum[k^s * PolyGamma[0, k], {k, 1, n}] via discrete summation by parts,
+  // with T(x) = Sum_{j=1}^x j^s and ΔPolyGamma[0, k] = 1/k:
+  //   Sum_{k=1}^n k^s ψ(k) = T(n) ψ(n + 1) - Sum_{k=1}^n T(k)/k.
+  // T has no constant term, so q(k) = T(k)/k is a polynomial of degree s
+  // whose sum closes term-by-term through Faulhaber's formula. This also
+  // closes the indefinite `Sum[k^s PolyGamma[k], k]` (upper bound k - 1),
+  // which lands on `T(k - 1) PolyGamma[0, k] - Sum_{j=1}^{k-1} q(j)`.
+  if let Some(1) = min_concrete
+    && let Some(s) = monomial_times_single_digamma(body, var_name)
+    && (0..=64).contains(&s)
+  {
+    let k = id_expr(var_name);
+    // `faulhaber_power_sum` counts the `0^0` term at `s == 0`.
+    let t_of = |x: &Expr| -> Result<Expr, InterpreterError> {
+      if s == 0 {
+        Ok(x.clone())
+      } else {
+        faulhaber_power_sum(s, x)
+      }
+    };
+    let qr =
+      crate::functions::polynomial_ast::polynomial_quotient_remainder_ast(&[
+        crate::evaluator::evaluate_expr_to_expr(&t_of(&k)?)?,
+        k.clone(),
+        k,
+      ])?;
+    if let Expr::List(ref qr_list) = qr
+      && qr_list.len() == 2
+      && matches!(qr_list[1], Expr::Integer(0))
+    {
+      let q_sum = sum_polynomial_over_var(&qr_list[0], var_name, max_expr)?;
+      let t_of_n = crate::evaluator::evaluate_expr_to_expr(&t_of(max_expr)?)?;
+      let psi_coeff = crate::functions::polynomial_ast::factor_ast(&[t_of_n])?;
+      let poly_part = crate::functions::polynomial_ast::factor_ast(&[
+        crate::evaluator::evaluate_expr_to_expr(&times2(
+          Expr::Integer(-1),
+          q_sum,
+        ))?,
+      ])?;
+      let psi = call(
+        "PolyGamma",
+        vec![Expr::Integer(0), plus2(max_expr.clone(), Expr::Integer(1))],
+      );
+      let result = crate::evaluator::evaluate_expr_to_expr(&plus2(
+        times2(psi_coeff, psi),
         poly_part,
       ))?;
       return Ok(Some(result));

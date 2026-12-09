@@ -80893,6 +80893,102 @@ mod highlighted_list_plot {
       r.warnings
     );
   }
+
+  // A list of datasets that also holds a bare atom (here the Null of an
+  // If without an else branch) is no valid data: lpn and unevaluated.
+  #[test]
+  fn datasets_mixed_with_null_are_lpn() {
+    for head in [
+      "ListPlot",
+      "ListLinePlot",
+      "ListLogPlot",
+      "ListLogLogPlot",
+      "ListLogLinearPlot",
+    ] {
+      clear_state();
+      let r = woxi::interpret_with_stdout(&format!(
+        "{head}[{{{{{{1, 2}}, {{3, 4}}}}, If[False, {{{{0, 0}}}}], \
+         {{{{0, 1}}, {{2, 3}}}}}}] // Head"
+      ))
+      .unwrap();
+      assert_eq!(r.result, head);
+      assert!(
+        r.warnings
+          .iter()
+          .any(|w| w.starts_with(&format!("{head}::lpn: "))
+            && w.ends_with(" is not a list of numbers or pairs of numbers.")),
+        "{head}: {:?}",
+        r.warnings
+      );
+    }
+    // A symbol or number in place of a dataset counts the same.
+    for data in ["{{{1, 2}, {3, 4}}, x}", "{{{1, 2}, {3, 4}}, 5}"] {
+      clear_state();
+      let r = woxi::interpret_with_stdout(&format!(
+        "Quiet[ListLinePlot[{data}]] // Head"
+      ))
+      .unwrap();
+      assert_eq!(r.result, "ListLinePlot", "{data}");
+    }
+    // A list of points with a missing point, or one dataset with a gap,
+    // still plots.
+    for data in ["{{1, 2}, Null, {3, 4}}", "{1, Null, 3}"] {
+      clear_state();
+      assert_eq!(
+        interpret(&format!("Head[ListLinePlot[{data}]]")).unwrap(),
+        "Graphics",
+        "{data}"
+      );
+    }
+  }
+}
+
+mod displayed_color_swatch_boxes {
+  use super::*;
+
+  // The box form of a color directive draws as a swatch of the color when
+  // shown through DisplayForm, in a Column item as on its own, and the
+  // association of the TemplateBox is not boxed a second time.
+  #[test]
+  fn color_swatch_box_draws_a_square_of_its_color() {
+    for color in ["Red", "RGBColor[1, 0, 0]"] {
+      clear_state();
+      let svg = interpret(&format!(
+        "ExportString[Column[{{DisplayForm[RowBox[{{\"a\", \",\", \
+         ToBoxes[{color}], \",\", ToBoxes[GrayLevel[0.5]]}}]]}}, Left], \"SVG\"]"
+      ))
+      .unwrap();
+      assert!(
+        svg.contains("<rect") && svg.contains("rgb(255,0,0)"),
+        "{svg}"
+      );
+      assert!(svg.contains("rgb(128,128,128)"), "{svg}");
+      assert!(!svg.contains("TemplateBox"), "{svg}");
+      assert!(!svg.contains("SwatchTemplate"), "{svg}");
+    }
+  }
+
+  // The box text of a Row (`TemplateBox[{…}, "RowDefault"]`) shows its
+  // parts on the plain-text route too, and is measured as their text.
+  #[test]
+  fn row_template_box_draws_its_parts_as_text() {
+    clear_state();
+    let svg = interpret(
+      "ExportString[Column[{DisplayForm[RowBox[{\"b\", \",\", \
+       ToBoxes[Row[{\"x\", \" y\"}]]}]]}, Left], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(svg.contains(">b, x y<"), "{svg}");
+    assert!(!svg.contains("TemplateBox"), "{svg}");
+    let width = woxi::functions::graphics::estimate_box_display_width(
+      &woxi::interpret_to_expr(
+        "RowBox[{\"\\\"b\\\"\", \"\u{2192}\", \
+        TemplateBox[{\"\\\"x\\\"\", \"\\\" y\\\"\"}, \"RowDefault\"]}]",
+      )
+      .unwrap(),
+    );
+    assert_eq!(width, 5.0);
+  }
 }
 
 mod list_plot_far_points {
@@ -81395,6 +81491,37 @@ mod generalized_bar_chart {
       "TagBox[FormBox[RowBox[{P, (, RowBox[{X, |, A, |, B}], )}], \
        TraditionalForm], TraditionalForm, Editable -> True]"
     );
+  }
+
+  /// TraditionalForm writes the prime-counting function `PrimePi[x]` as
+  /// `π(x)`, for any argument and inside larger expressions.
+  #[test]
+  fn traditional_form_prime_pi_is_pi_applied() {
+    assert_eq!(
+      interpret("ToBoxes[TraditionalForm[PrimePi[x]]]").unwrap(),
+      "TagBox[FormBox[RowBox[{\u{03C0}, (, x, )}], TraditionalForm], \
+       TraditionalForm, Editable -> True]"
+    );
+    assert_eq!(
+      interpret("ToBoxes[TraditionalForm[LogIntegral[n] - PrimePi[n]]]")
+        .unwrap(),
+      "TagBox[FormBox[RowBox[{RowBox[{li, (, n, )}], -, \
+       RowBox[{\u{03C0}, (, n, )}]}], TraditionalForm], TraditionalForm, \
+       Editable -> True]"
+    );
+  }
+
+  /// A plot label holding `TraditionalForm[PrimePi[n]]` shows `π(n)`,
+  /// not the head name with square brackets.
+  #[test]
+  fn plot_label_traditional_form_prime_pi() {
+    let svg = interpret(
+      "ExportString[ListLinePlot[{1, 2, 3}, PlotLabel -> Row[{\"count \", \
+       TraditionalForm[PrimePi[n]]}]], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(svg.contains('\u{03C0}'), "{svg}");
+    assert!(!svg.contains("PrimePi"), "{svg}");
   }
 
   /// `Style[expr, "TraditionalForm"]` in a picture's text sets `expr` in
@@ -96010,6 +96137,76 @@ fn traditional_form_label_shows_machine_reals_at_display_width() {
      {0, 0}]]",
   );
   assert!(svg.contains("0.157498386"), "{svg}");
+}
+
+mod pane_boxes {
+  use super::*;
+
+  /// `Pane[expr, size, opts…]` boxes as a `PaneBox` whose size is its
+  /// `ImageSize`, in StandardForm and TraditionalForm alike.
+  #[test]
+  fn pane_boxes_carry_their_size_as_image_size() {
+    clear_state();
+    for (input, expected) in [
+      (
+        "ToBoxes[Pane[x == 1, {400, 275}]]",
+        "PaneBox[RowBox[{x, ==, 1}], ImageSize -> {400, 275}]",
+      ),
+      (
+        "ToBoxes[Pane[x, 100, Alignment -> Center]]",
+        "PaneBox[x, ImageSize -> 100, Alignment -> Center]",
+      ),
+      ("ToBoxes[Pane[x]]", "PaneBox[x]"),
+      (
+        "ToBoxes[TraditionalForm[Pane[x == 1, {400, 275}]]]",
+        "TagBox[FormBox[PaneBox[RowBox[{x, =, 1}], ImageSize -> {400, 275}], \
+         TraditionalForm], TraditionalForm, Editable -> True]",
+      ),
+    ] {
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+
+  /// A typeset pane draws its content in a panel of the pane's size rather
+  /// than spelling out `Pane[…]` (or its `PaneBox`) as text.
+  #[test]
+  fn traditional_form_pane_renders_its_content_at_its_size() {
+    clear_state();
+    let svg = interpret(
+      "ExportString[Text[TraditionalForm[Pane[x == 1, {400, 275}]]], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(svg.contains("width=\"400\" height=\"275\""), "{svg}");
+    assert!(!svg.contains("Pane"), "{svg}");
+  }
+
+  /// A formula wider than its pane breaks after its operators onto further
+  /// lines instead of running past the pane's right edge.
+  #[test]
+  fn traditional_form_pane_breaks_a_wide_row_onto_lines() {
+    clear_state();
+    let height = |code: &str| -> f64 {
+      let svg = interpret(code).unwrap();
+      let start = svg.find("height=\"").expect("svg height") + 8;
+      let end = start + svg[start..].find('"').unwrap();
+      svg[start..end].parse().unwrap()
+    };
+    let one_line = height(
+      "ExportString[TraditionalForm[Pane[a + b + c + d + e + f + g + h, \
+       400]], \"SVG\"]",
+    );
+    let wrapped = height(
+      "ExportString[TraditionalForm[Pane[a + b + c + d + e + f + g + h, \
+       40]], \"SVG\"]",
+    );
+    assert!(wrapped > 2.0 * one_line, "{one_line} vs {wrapped}");
+    let svg = interpret(
+      "ExportString[TraditionalForm[Pane[a + b + c + d + e + f + g + h, \
+       40]], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(svg.contains("width=\"40\""), "{svg}");
+  }
 }
 
 /// A `Text` offset moves a stacked fraction label by its compact stacked
