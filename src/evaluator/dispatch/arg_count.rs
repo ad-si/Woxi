@@ -2250,7 +2250,17 @@ pub fn check_machine_int_args(
   let negative_length = name == "IntegerString"
     && !matches!(arg, Expr::List(_))
     && !matches!(arg, Expr::Integer(n) if *n >= 0);
-  if !non_machine && !negative_length {
+  // A matrix size is a positive integer or a pair of them: 0, -1, 2.5,
+  // {} and {2, 0} are all refused.
+  let positive = |e: &Expr| matches!(e, Expr::Integer(n) if *n >= 1);
+  let bad_size = matches!(name, "HilbertMatrix" | "IdentityMatrix")
+    && !positive(arg)
+    && !matches!(arg, Expr::List(items)
+      if items.len() == 2 && items.iter().all(positive));
+  // A matrix order or a vector length counts from 1.
+  let below_one = matches!(name, "ToeplitzMatrix" | "UnitVector")
+    && matches!(arg, Expr::Integer(n) if *n < 1);
+  if !non_machine && !negative_length && !bad_size && !below_one {
     return None;
   }
   // The call and the value are laid out two-dimensionally (a Real like

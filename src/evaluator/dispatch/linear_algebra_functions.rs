@@ -166,6 +166,43 @@ fn structuring_element_in_width(
   )))
 }
 
+/// The radius a shape matrix (`BoxMatrix`, `DiskMatrix`, …) really draws
+/// with, when it differs from the one given: wolframscript reads a negative
+/// radius r as |r| - 1 (at least 0), so `DiskMatrix[-7]` is `DiskMatrix[6]`,
+/// and an exact non-integer one (`1/2`, `Pi`) as its machine value. `None`
+/// when the spec is already a non-negative integer or real, or no number.
+fn normalized_shape_radius(radius: &Expr) -> Option<Expr> {
+  use num_traits::Signed;
+  if let Expr::List(items) = radius {
+    let normalized: Vec<Option<Expr>> =
+      items.iter().map(normalized_shape_radius).collect();
+    if normalized.iter().all(Option::is_none) {
+      return None;
+    }
+    return Some(Expr::List(
+      normalized
+        .into_iter()
+        .zip(items.iter())
+        .map(|(n, orig)| n.unwrap_or_else(|| orig.clone()))
+        .collect(),
+    ));
+  }
+  match radius {
+    Expr::Integer(n) if *n < 0 => Some(Expr::Integer((-n - 1).max(0))),
+    Expr::BigInteger(n) if n.is_negative() => {
+      Some(crate::functions::math_ast::bigint_to_expr(-n - 1))
+    }
+    Expr::Integer(_) | Expr::BigInteger(_) => None,
+    Expr::Real(x) if *x < 0.0 => Some(Expr::Real((-x - 1.0).max(0.0))),
+    Expr::Real(_) => None,
+    other if crate::functions::predicate_ast::is_numeric_q(other) => {
+      let x = crate::functions::math_ast::try_eval_to_f64(other)?;
+      Some(Expr::Real(if x < 0.0 { (-x - 1.0).max(0.0) } else { x }))
+    }
+    _ => None,
+  }
+}
+
 /// The dimensions a structuring-element or filter matrix of radius spec
 /// `radius` has: 2r+1 along each axis, a scalar radius meaning a square.
 /// `None` for a spec that is not numeric (left to the function itself).
@@ -329,6 +366,30 @@ pub fn dispatch_linear_algebra_functions(
     && let Some(result) = matrix_predicate_front(name, args)
   {
     return Some(result);
+  }
+  if let ("BoxMatrix" | "CrossMatrix" | "DiamondMatrix" | "DiskMatrix", [r]) =
+    (name, args)
+  {
+    // The radius is a real number or a list of them.
+    let real = |e: &Expr| {
+      crate::functions::predicate_ast::is_numeric_q(e)
+        && crate::functions::math_ast::try_eval_to_f64(e).is_some()
+    };
+    let valid = match r {
+      Expr::List(items) => !items.is_empty() && items.iter().all(real),
+      other => real(other),
+    };
+    if !valid {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{name}::notre: The first argument "),
+        r,
+        " must be a non-complex number or a list of non-complex numbers.",
+      ));
+      return Some(Ok(unevaluated(name, args)));
+    }
+    if let Some(normalized) = normalized_shape_radius(r) {
+      return dispatch_linear_algebra_functions(name, &[normalized]);
+    }
   }
   if let ("BoxMatrix" | "CrossMatrix" | "DiamondMatrix" | "DiskMatrix", [r])
   | ("SavitzkyGolayMatrix", [r, ..]) = (name, args)
@@ -1081,21 +1142,17 @@ pub fn dispatch_linear_algebra_functions(
         args,
       ));
     }
-    // A list of radii gives the rectangular / n-D diamond; a scalar keeps the
-    // existing square-diamond implementation.
-    "DiamondMatrix" if args.len() == 1 && matches!(&args[0], Expr::List(_)) => {
-      if let Expr::List(elems) = &args[0]
-        && let Some(radii) =
-          elems.iter().map(cross_radius).collect::<Option<Vec<_>>>()
-        && !radii.is_empty()
-      {
+    // A list of radii gives the rectangular / n-D diamond, a scalar the
+    // square one.
+    "DiamondMatrix" if args.len() == 1 => {
+      let radii = match &args[0] {
+        Expr::List(elems) => elems.iter().map(disk_radius).collect(),
+        other => disk_radius(other).map(|r| vec![r, r]),
+      };
+      if let Some(radii) = radii.filter(|r: &Vec<f64>| !r.is_empty()) {
         return Some(Ok(build_diamond_matrix(&radii)));
       }
-    }
-    "DiamondMatrix" if args.len() == 1 => {
-      return Some(crate::functions::linear_algebra_ast::diamond_matrix_ast(
-        args,
-      ));
+      return Some(Ok(unevaluated(name, args)));
     }
     // DiskMatrix[r] (one radius per dimension in a list, a scalar meaning
     // two dimensions) in its own 2 Round[r] + 1 wide array.
@@ -1235,6 +1292,13 @@ pub fn dispatch_linear_algebra_functions(
       }
     }
     "ToeplitzMatrix" if args.len() == 1 => {
+      if matches!(&args[0], Expr::List(elems) if elems.is_empty()) {
+        crate::emit_message(
+          "ToeplitzMatrix::vector: Argument {} at position 1 is not a \
+           nonempty vector.",
+        );
+        return Some(Ok(unevaluated(name, args)));
+      }
       if let Expr::List(elems) = &args[0] {
         let n = elems.len();
         let mut rows = Vec::with_capacity(n);
@@ -4247,8 +4311,7 @@ pub fn dispatch_linear_algebra_functions(
     // CrossMatrix[r] / CrossMatrix[{r1, …, rn}] — the n-dimensional "cross"
     // structuring element (the morphology kernel). A scalar r is the 2D cross
     // of radius r in both directions. Each entry is 1 when at most one
-    // coordinate differs from the center, else 0. Non-numeric radii emit
-    // ::notre and stay unevaluated.
+    // coordinate differs from the center, else 0.
     "CrossMatrix" if args.len() == 1 => {
       let radii: Option<Vec<i128>> = match &args[0] {
         Expr::List(elems) => elems.iter().map(cross_radius).collect(),
@@ -4259,10 +4322,6 @@ pub fn dispatch_linear_algebra_functions(
       {
         return Some(Ok(build_cross_matrix(&radii)));
       }
-      crate::emit_message(&format!(
-        "CrossMatrix::notre: The first argument {} must be a non-complex number or a list of non-complex numbers.",
-        expr_to_string(&args[0])
-      ));
       return Some(Ok(unevaluated("CrossMatrix", args)));
     }
     // FourierDCTMatrix[n] / FourierDCTMatrix[n, m] — n x n discrete cosine
@@ -4458,33 +4517,31 @@ fn build_cross_matrix(radii: &[i128]) -> Expr {
 }
 
 /// Build the n-dimensional DiamondMatrix (L1-ball) structuring element for the
-/// given radii. Dimension k has length 2*r_k+1 with center r_k; a cell is 1
-/// when sum_k |idx_k - r_k| / (r_k + 1/2) <= 1. The test is done with integer
-/// arithmetic: with A_k = 2*r_k+1 and P = prod_k A_k, the cell is included when
-/// sum_k 2*|d_k|*(P/A_k) <= P.
-fn build_diamond_matrix(radii: &[i128]) -> Expr {
-  let a: Vec<i128> = radii.iter().map(|r| 2 * r + 1).collect();
-  let p: i128 = a.iter().product();
-  let dims: Vec<usize> = a.iter().map(|&v| v as usize).collect();
-  let centers: Vec<i128> = radii.to_vec();
+/// given radii. Dimension k has length 2 Round[r_k] + 1 with center
+/// Round[r_k]; a cell is 1 when sum_k |d_k| / (r_k + 1/2) <= 1, with the
+/// radius as given rather than rounded: `DiamondMatrix[{2, 2.5}]` is
+/// narrower than `DiamondMatrix[{2, 3}]` although both are 5 by 7.
+fn build_diamond_matrix(radii: &[f64]) -> Expr {
+  let centers: Vec<i128> = radii.iter().map(|r| r.round() as i128).collect();
+  let dims: Vec<usize> = centers.iter().map(|c| (2 * c + 1) as usize).collect();
+  let widths: Vec<f64> = radii.iter().map(|r| 2.0 * r + 1.0).collect();
   fn rec(
     dims: &[usize],
     centers: &[i128],
-    a: &[i128],
-    p: i128,
+    widths: &[f64],
     idx: &mut Vec<i128>,
     depth: usize,
   ) -> Expr {
     if depth == dims.len() {
-      let lhs: i128 = (0..centers.len())
-        .map(|k| 2 * (idx[k] - centers[k]).abs() * (p / a[k]))
+      let lhs: f64 = (0..centers.len())
+        .map(|k| 2.0 * (idx[k] - centers[k]).abs() as f64 / widths[k])
         .sum();
-      return Expr::Integer(i128::from(lhs <= p));
+      return Expr::Integer(i128::from(lhs <= 1.0 + 1e-12));
     }
     let mut row = Vec::with_capacity(dims[depth]);
     for i in 0..dims[depth] {
       idx.push(i as i128);
-      row.push(rec(dims, centers, a, p, idx, depth + 1));
+      row.push(rec(dims, centers, widths, idx, depth + 1));
       idx.pop();
     }
     Expr::List(row.into())
@@ -4492,8 +4549,7 @@ fn build_diamond_matrix(radii: &[i128]) -> Expr {
   rec(
     &dims,
     &centers,
-    &a,
-    p,
+    &widths,
     &mut Vec::with_capacity(dims.len()),
     0,
   )

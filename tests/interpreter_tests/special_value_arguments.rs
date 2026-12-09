@@ -3822,3 +3822,98 @@ mod differential_sweep_call_forms_and_scalars {
     );
   }
 }
+
+mod differential_sweep_matrix_constructors {
+  use super::*;
+
+  #[test]
+  fn negative_shape_radii_shrink_by_one() {
+    check(
+      "{DiskMatrix[-7] == DiskMatrix[6], DiskMatrix[-2.5] == DiskMatrix[1.5], \
+       DiskMatrix[-1], BoxMatrix[-1], BoxMatrix[{1, -2}] == BoxMatrix[1], \
+       CrossMatrix[-3/2] == CrossMatrix[1], DiamondMatrix[-1]}",
+      "{True, True, {{1}}, {{1}}, True, True, {{1}}}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn diamond_matrix_with_real_radii() {
+    check(
+      "DiamondMatrix[1/2]",
+      "{{0, 1, 0}, {1, 1, 1}, {0, 1, 0}}",
+      &[],
+    );
+    check(
+      "{DiamondMatrix[1.5] == DiamondMatrix[2], \
+       DiamondMatrix[2.4] == DiamondMatrix[2]}",
+      "{True, True}",
+      &[],
+    );
+    // The radius as given shapes the diamond; only the size is rounded.
+    check(
+      "DiamondMatrix[{2, 2.5}]",
+      "{{0, 0, 0, 1, 0, 0, 0}, {0, 0, 1, 1, 1, 0, 0}, {1, 1, 1, 1, 1, 1, 1}, \
+       {0, 0, 1, 1, 1, 0, 0}, {0, 0, 0, 1, 0, 0, 0}}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn shape_matrices_of_non_reals() {
+    for (input, shown) in [
+      ("BoxMatrix[x]", "x"),
+      ("CrossMatrix[{1, x}]", "{1, x}"),
+      ("DiskMatrix[1 + I]", "1 + I"),
+      ("DiamondMatrix[{}]", "{}"),
+    ] {
+      let head = input.split('[').next().unwrap();
+      check(
+        input,
+        input.replace("1 + I", "1 + I").as_str(),
+        &[&format!(
+          "{head}::notre: The first argument {shown} must be a non-complex \
+           number or a list of non-complex numbers."
+        )],
+      );
+    }
+  }
+
+  #[test]
+  fn matrix_sizes_must_be_positive() {
+    for spec in ["0", "-1", "2.5", "{}", "{2, 0}"] {
+      check(
+        &format!("IdentityMatrix[{spec}]"),
+        &format!("IdentityMatrix[{spec}]"),
+        &[&format!(
+          "IdentityMatrix::dims: Dimension specification {spec} should be a \
+           positive machine integer or a pair of positive machine integers."
+        )],
+      );
+    }
+    check(
+      "ToeplitzMatrix[0]",
+      "ToeplitzMatrix[0]",
+      &[
+        "ToeplitzMatrix::intpm: Positive machine-sized integer expected at \
+         position 1 in ToeplitzMatrix[0].",
+      ],
+    );
+    check(
+      "ToeplitzMatrix[{}]",
+      "ToeplitzMatrix[{}]",
+      &[
+        "ToeplitzMatrix::vector: Argument {} at position 1 is not a nonempty \
+         vector.",
+      ],
+    );
+    check(
+      "UnitVector[0, 1]",
+      "UnitVector[0, 1]",
+      &[
+        "UnitVector::intpm: Positive machine-sized integer expected at \
+         position 1 in UnitVector[0, 1].",
+      ],
+    );
+  }
+}
