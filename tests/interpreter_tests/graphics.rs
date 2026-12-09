@@ -2752,6 +2752,38 @@ mod graphics {
       assert!(t.contains("font-weight=\"normal\""), "{t}");
     }
 
+    /// `Inset[obj, {Center, Bottom}]` with no `opos` puts the label's own
+    /// bottom center on the bottom edge of the picture, so the whole label
+    /// stays inside it (in a 3-D picture's `Epilog` too), rather than
+    /// centering it on the edge with its lower half cut off.
+    #[test]
+    fn a_label_inset_at_a_named_side_stays_inside_the_picture() {
+      for code in [
+        "Graphics[Circle[], Epilog -> Inset[Framed[\"zzside\"], \
+         {Center, Bottom}], ImageSize -> {200, 200}]",
+        "Graphics3D[Sphere[], Epilog -> Inset[Framed[\"zzside\"], \
+         {Center, Bottom}], ImageSize -> {200, 200}]",
+      ] {
+        let svg = export_svg(code);
+        let label = svg.find(">zzside</text>").expect(&svg);
+        let start = svg[..label].rfind("<svg x=").expect(&svg);
+        let tag = &svg[start..start + svg[start..].find('>').unwrap()];
+        let attr = |name: &str| -> f64 {
+          let key = format!("{name}=\"");
+          let i = tag.find(&key).expect(tag) + key.len();
+          tag[i..i + tag[i..].find('"').unwrap()].parse().unwrap()
+        };
+        // The label itself is drawn at the top of the placed box: its
+        // bottom sits on the bottom edge, not below it.
+        let inner = &svg[start + tag.len()..label];
+        let i = inner.find("height=\"").expect(inner) + 8;
+        let label_h: f64 =
+          inner[i..i + inner[i..].find('"').unwrap()].parse().unwrap();
+        let bottom = attr("y") + label_h;
+        assert!((bottom - 200.0).abs() < 1.5, "{code}: {tag} {bottom}");
+      }
+    }
+
     /// A `Framed` label's border takes the thickness and the corner radius
     /// its `FrameStyle` and `RoundingRadius` ask for, and turns with the
     /// label when the label runs along a direction.
@@ -58962,6 +58994,44 @@ mod manipulate {
       })
       .collect();
     assert_eq!(labels, vec!["k = 42 N/m"]);
+  }
+
+  // As part of a scheduled QA routine, Woxi Studio was tested against a
+  // randomly sampled Wolfram Demonstration notebook. Its control panel shows
+  // `Style[TraditionalForm[f["x", "a"]], …]` for a function `f` the notebook
+  // defines; Wolfram evaluates such a static annotation row, so it reads as
+  // the formula `f` expands to, not as the call `f(x, a)`. The control
+  // variables stay symbolic while it evaluates. This is a self-authored,
+  // construct-equivalent example.
+  #[test]
+  fn static_annotation_row_is_evaluated_with_controls_kept_symbolic() {
+    clear_state();
+    interpret("annotFn[x_, a_] := a x^2 + Sin[x]").unwrap();
+    let expr = interpret_to_expr(
+      "Manipulate[annotFn[t, k], \
+       Style[TraditionalForm[annotFn[\"x\", \"a\"]], 10], \
+       Style[Row[{\"k = \", k}], Bold], {{k, 3}, 0, 5}]",
+    )
+    .unwrap();
+    let spec = extract_manipulate_spec(&expr).expect("a Manipulate spec");
+    let labels: Vec<String> = spec
+      .controls
+      .iter()
+      .filter_map(|c| match c {
+        ManipulateControl::Heading { label, .. } => Some(
+          label
+            .chars()
+            .filter(|c| !('\u{e000}'..='\u{f8ff}').contains(c))
+            .collect(),
+        ),
+        _ => None,
+      })
+      .collect();
+    assert_eq!(labels.len(), 2, "{labels:?}");
+    assert!(!labels[0].contains("annotFn"), "{}", labels[0]);
+    assert!(labels[0].contains("sin(x)"), "{}", labels[0]);
+    // `k` is a control: the row names it rather than its value.
+    assert_eq!(labels[1], "k = k");
   }
 
   // Blank `""` cells only pad a control-panel `Grid` (the empty corners
