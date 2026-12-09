@@ -2058,6 +2058,13 @@ pub struct ManipulateState {
   /// is currently running from its end back to its start. (A Trigger row
   /// tracks this in its own `backward` flag.)
   animation_backward: bool,
+  /// The unrounded position of an exactly stepped continuous control that
+  /// an `AnimationRate` moves by less than one step a tick (see
+  /// [`ManipulateState::advance_animation`]). The variable itself only ever
+  /// takes the step-grid values, as in Wolfram; this keeps the fractional
+  /// progress in between. Ignored once it no longer rounds to the control's
+  /// value (e.g. after the user dragged the slider).
+  animation_position: Option<f64>,
   /// Per-control `TrackingFunction -> f` callback (InputForm code), as
   /// `(control name, function code)`. Run against the control's new value
   /// whenever the user moves it (see [`apply_tracking`]), so a Demonstration
@@ -2665,6 +2672,7 @@ impl ManipulateState {
       animation_rate_code: spec.animation_rate_code,
       animation_direction: spec.animation_direction,
       animation_backward: spec.animation_direction.starts_backward(),
+      animation_position: None,
       module_locals: spec.module_locals,
       self_refreshing: false,
       dynamic_feedback_vars,
@@ -3984,17 +3992,47 @@ impl ManipulateState {
         max,
         step,
         current,
+        is_real,
         ..
       } => {
         let increment = rate_increment.unwrap_or(*step);
         let eps = *step * 1e-6;
+        // An exactly stepped range (`{i, 0, 119, 1}`) only ever binds the
+        // values on its step grid, also while an `AnimationRate` moves it
+        // by a fraction of a step per tick: the rate sets how long each
+        // grid value is shown. The fractional progress is kept aside and
+        // the variable rounded down onto the grid in the direction of
+        // travel.
+        let grid = (!*is_real && rate_increment.is_some() && *step > 0.0)
+          .then_some((*min, *step));
+        let on_grid = |v: f64, forward: bool| match grid {
+          Some((origin, dx)) if origin.is_finite() => {
+            let k = (v - origin) / dx;
+            let k = if forward {
+              (k + 1e-6).floor()
+            } else {
+              (k - 1e-6).ceil()
+            };
+            origin + k * dx
+          }
+          _ => v,
+        };
+        let back_now = if direction.bounces() {
+          self.animation_backward
+        } else {
+          direction.starts_backward()
+        };
+        let mut position = self
+          .animation_position
+          .filter(|p| grid.is_some() && on_grid(*p, !back_now) == *current)
+          .unwrap_or(*current);
         if direction.bounces() {
           // Run to one end, stop on it, and turn around from there.
           let back = &mut self.animation_backward;
           let mut v = if *back {
-            *current - increment
+            position - increment
           } else {
-            *current + increment
+            position + increment
           };
           if !*back && max.is_finite() && v >= *max - eps {
             v = *max;
@@ -4003,23 +4041,40 @@ impl ManipulateState {
             v = *min;
             *back = false;
           }
-          *current = v;
+          position = v;
         } else if direction.starts_backward() {
-          let mut v = *current - increment;
-          if min.is_finite() && v < *min - eps {
+          let mut v = position - increment;
+          // On a step grid the first value is held for a whole step, like
+          // every other one, before the sweep starts over.
+          let past_start = match grid {
+            Some((_, dx)) => v <= *min - dx + eps,
+            None => v < *min - eps,
+          };
+          if min.is_finite() && past_start {
             v = if max.is_finite() { *max } else { *min };
           }
-          *current = v;
+          position = v;
         } else {
-          let mut v = *current + increment;
+          let mut v = position + increment;
           // Loop back to the start once we step past the end (small
-          // epsilon so floating-point drift doesn't skip the final frame).
+          // epsilon so floating-point drift doesn't skip the final frame;
+          // on a step grid, once the last value was held for a whole step).
           // An infinite end (`{time, 0, Infinity, 1}`) never wraps.
-          if max.is_finite() && v > *max + eps {
+          let past_end = match grid {
+            Some((_, dx)) => v >= *max + dx - eps,
+            None => v > *max + eps,
+          };
+          if max.is_finite() && past_end {
             v = *min;
           }
-          *current = v;
+          position = v;
         }
+        *current = if grid.is_some() && min <= max {
+          on_grid(position, !back_now).clamp(*min, *max)
+        } else {
+          position
+        };
+        self.animation_position = grid.map(|_| position);
       }
       ControlState::Trigger {
         min,
@@ -16168,6 +16223,54 @@ mod picture_slider_tests {
     assert_eq!(state.error, None);
     assert!(state.graphics_handle.is_some());
     assert!(state.slider_regions.is_empty());
+  }
+
+  /// An exactly stepped `ControlType -> Animator` row whose
+  /// `AnimationRate` moves it by less than one step a tick still binds only
+  /// the values on its step grid, holding each one for `step / rate`
+  /// seconds. It used to bind the fractional positions in between
+  /// (`3/5`, `6/5`, …), so a body indexing a frame list with the variable
+  /// failed with `Part::pkspec1` and drew nothing.
+  #[test]
+  fn stepped_animator_with_rate_binds_grid_values() {
+    let mut state = build(
+      "Manipulate[Part[{a, b, c, d, e, f}, i + 1], \
+        {{i, 0}, 0, 5, 1, ControlType -> Animator, AnimationRate -> 4}]",
+    );
+    assert_eq!(state.error, None);
+    state.toggle_play();
+    // Four units a second: one frame every 250 ms of ticks.
+    let ticks = (1000 * 8 / 4) / ANIM_INTERVAL_MS as usize;
+    let mut seen = vec![state.controls[0].current_code()];
+    for _ in 0..ticks {
+      state.advance_animation();
+      assert_eq!(state.error, None);
+      let now = state.controls[0].current_code();
+      assert!(now.parse::<i64>().is_ok(), "bound off the grid: {now}");
+      if seen.last() != Some(&now) {
+        seen.push(now);
+      }
+    }
+    assert_eq!(seen, ["0", "1", "2", "3", "4", "5", "0", "1"]);
+  }
+
+  /// Run backward, the stepped animator also only lands on the grid.
+  #[test]
+  fn stepped_animator_with_rate_runs_backward_on_grid() {
+    let mut state = build(
+      "Manipulate[i, {{i, 2}, 0, 3, 1/2, ControlType -> Animator, \
+        AnimationRate -> 1, AnimationDirection -> Backward}]",
+    );
+    state.toggle_play();
+    let mut seen = vec![state.controls[0].current_code()];
+    for _ in 0..(3000 / ANIM_INTERVAL_MS as usize) {
+      state.advance_animation();
+      let now = state.controls[0].current_code();
+      if seen.last() != Some(&now) {
+        seen.push(now);
+      }
+    }
+    assert_eq!(seen, ["2", "3/2", "1", "1/2", "0", "3"]);
   }
 
   /// An `Animator[Dynamic[v], …]` in one branch of the body gets a track
