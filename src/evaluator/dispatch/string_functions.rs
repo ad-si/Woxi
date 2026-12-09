@@ -19,6 +19,16 @@ pub fn dispatch_string_functions(
   {
     return Some(refused);
   }
+  if let Some(refused) =
+    crate::functions::string_ast::guard_sequence_pair(name, args)
+  {
+    return Some(refused);
+  }
+  if let Some(refused) =
+    crate::functions::string_ast::guard_string_pattern(name, args)
+  {
+    return Some(refused);
+  }
   match name {
     "StringLength" if args.len() == 1 => {
       return Some(crate::functions::string_ast::string_length_ast(args));
@@ -158,11 +168,14 @@ pub fn dispatch_string_functions(
       if matches!(&args[0], Expr::String(_))
         || matches!(&args[0], Expr::FunctionCall { name, .. } if name.ends_with("Box"))
       {
-        let te_args = vec![
-          args[0].clone(),
-          id_expr("InputForm"),
-          id_expr("HoldComplete"),
-        ];
+        // Boxes are read in StandardForm: only a string is InputForm.
+        let form = if matches!(&args[0], Expr::String(_)) {
+          "InputForm"
+        } else {
+          "StandardForm"
+        };
+        let te_args =
+          vec![args[0].clone(), id_expr(form), id_expr("HoldComplete")];
         return Some(crate::functions::string_ast::to_expression_ast(&te_args));
       }
       return Some(Ok(unevaluated("MakeExpression", args)));
@@ -246,16 +259,9 @@ pub fn dispatch_string_functions(
       // non-Integer / non-list-of-Integers input. Mirror that so script
       // sequences using `%` (which resolves to Out[0] when nothing has
       // been printed) stay alive instead of aborting with a hard error.
+      // A list is checked code by code by the core routine.
       fn is_valid_codepoint_arg(e: &Expr) -> bool {
-        match e {
-          Expr::Integer(_) | Expr::BigInteger(_) => true,
-          Expr::List(items) => items.iter().all(|it| {
-            matches!(it, Expr::Integer(_) | Expr::BigInteger(_))
-              || matches!(it, Expr::List(inner)
-                if inner.iter().all(|x| matches!(x, Expr::Integer(_) | Expr::BigInteger(_))))
-          }),
-          _ => false,
-        }
+        matches!(e, Expr::Integer(_) | Expr::BigInteger(_) | Expr::List(_))
       }
       if !is_valid_codepoint_arg(&args[0]) {
         crate::emit_message(&format!(
@@ -363,6 +369,28 @@ pub fn dispatch_string_functions(
     }
     "HammingDistance" if args.len() == 2 || args.len() == 3 => {
       return Some(crate::functions::string_ast::hamming_distance_ast(args));
+    }
+    // CharacterCounts / LetterCounts count the characters of a string or
+    // of the strings in a (nested) list; anything else is reported, with a
+    // bad n-gram length after it.
+    "CharacterCounts" | "LetterCounts"
+      if !args.is_empty() && !strings_at_leaves(&args[0]) =>
+    {
+      crate::emit_message(&format!(
+        "{name}::arg1: String or list of strings expected in position 1."
+      ));
+      if let Some(n) = args.get(1)
+        && !matches!(n, Expr::Rule { .. })
+        && !matches!(n, Expr::Integer(k) if *k >= 1)
+      {
+        crate::emit_message(&format!(
+          "{name}::arg2: Positive integer expected in position 2."
+        ));
+      }
+      return Some(Ok(Expr::FunctionCall {
+        name: name.to_string(),
+        args: args.to_vec().into(),
+      }));
     }
     // CharacterCounts / LetterCounts [s, …, IgnoreCase -> b]: with True the
     // string is lower-cased first; False is the default.
@@ -695,4 +723,13 @@ fn source_convention(
     }
   }
   Convention::LineColumn
+}
+
+/// A string, or a list (at any depth) of strings only.
+fn strings_at_leaves(e: &Expr) -> bool {
+  match e {
+    Expr::String(_) => true,
+    Expr::List(items) => items.iter().all(strings_at_leaves),
+    _ => false,
+  }
 }

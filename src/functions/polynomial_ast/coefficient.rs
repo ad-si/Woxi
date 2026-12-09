@@ -688,6 +688,11 @@ pub fn coefficient_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .iter()
       .map(|v| coefficient_list_degree(&terms, v) + 1)
       .collect();
+    if let Some(refused) =
+      coefficient_list_too_large(&shape, &expanded, &var_names, args)?
+    {
+      return Ok(refused);
+    }
     let mut pole = false;
     let result =
       coefficient_list_multi(&expanded, &var_names, &shape, &mut pole)?;
@@ -719,6 +724,11 @@ pub fn coefficient_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let expanded = expand_and_combine(&normalized);
   let degree = coefficient_list_degree(&collect_additive_terms(&expanded), var);
+  if let Some(refused) =
+    coefficient_list_too_large(&[degree + 1], &expanded, &[var], args)?
+  {
+    return Ok(refused);
+  }
   let mut pole = false;
   let result =
     coefficient_list_multi(&expanded, &[var], &[degree + 1], &mut pole)?;
@@ -726,6 +736,56 @@ pub fn coefficient_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     emit_not_polynomial(&args[0]);
   }
   Ok(result)
+}
+
+/// A coefficient array of this shape (one more than each degree) that
+/// CoefficientList refuses: an exponent of 2^28 or more is out of its
+/// bounds. Otherwise the memory for the array is reserved.
+fn coefficient_list_too_large(
+  shape: &[i128],
+  expanded: &Expr,
+  vars: &[&str],
+  args: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  // A power of a variable past the i128 degrees: var^BigInteger.
+  fn has_big_power(e: &Expr, vars: &[&str]) -> bool {
+    match e {
+      Expr::FunctionCall { name, args }
+        if name == "Power" && args.len() == 2 =>
+      {
+        matches!((&args[0], &args[1]), (Expr::Identifier(v), Expr::BigInteger(b))
+          if vars.contains(&v.as_str()) && b.sign() == num_bigint::Sign::Plus)
+          || args.iter().any(|a| has_big_power(a, vars))
+      }
+      Expr::BinaryOp {
+        op: crate::syntax::BinaryOperator::Power,
+        left,
+        right,
+      } => {
+        matches!((&**left, &**right), (Expr::Identifier(v), Expr::BigInteger(b))
+          if vars.contains(&v.as_str()) && b.sign() == num_bigint::Sign::Plus)
+          || has_big_power(left, vars)
+          || has_big_power(right, vars)
+      }
+      _ => crate::syntax::expr_children(e)
+        .into_iter()
+        .any(|c| has_big_power(c, vars)),
+    }
+  }
+  if shape.iter().any(|d| *d > 1 << 28) || has_big_power(expanded, vars) {
+    crate::emit_message(
+      "CoefficientList::lrgexp: Exponent is out of bounds for function CoefficientList.",
+    );
+    return Ok(Some(unevaluated("CoefficientList", args)));
+  }
+  let cells = shape
+    .iter()
+    .try_fold(1u128, |acc, d| acc.checked_mul(*d as u128))
+    .unwrap_or(u128::MAX);
+  crate::evaluator::reserve_memory(
+    cells.saturating_mul(std::mem::size_of::<Expr>() as u128),
+  )?;
+  Ok(None)
 }
 
 /// The highest power of `var` that `CoefficientList` lists for these
@@ -1651,6 +1711,11 @@ pub fn coefficient_arrays_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "Variables",
       args[0].clone(),
     ))?;
+    // No variables at all (`CoefficientArrays[-2]`): the polynomial is its
+    // own constant term. (Passing `{}` on would land back here.)
+    if matches!(&vars, Expr::List(v) if v.is_empty()) {
+      return Ok(Expr::List(vec![args[0].clone()].into()));
+    }
     return coefficient_arrays_ast(&[args[0].clone(), vars]);
   }
   if args.len() != 2 {

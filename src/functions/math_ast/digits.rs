@@ -1,6 +1,57 @@
 use super::*;
 use num_traits::{Signed, ToPrimitive, Zero};
 
+/// `DigitCount[n, b]` with a base whose digits 1 … b-1 do not fit in
+/// a machine `Range`, which is how wolframscript lists them: it reports
+/// that Range once — before threading over a list `n` — and stays
+/// unevaluated.
+pub fn digit_count_base_too_large(args: &[Expr]) -> bool {
+  // `DigitCount[n, b, d]` counts one digit and builds no Range.
+  if args.len() != 2 {
+    return false;
+  }
+  let Some(b) = args.get(1).and_then(expr_to_i128) else {
+    return false;
+  };
+  if b < 2 || i64::try_from(b - 1).is_ok() {
+    return false;
+  }
+  crate::emit_message(&format!(
+    "Range::range: Range specification in Range[{}] does not have \
+     appropriate bounds.",
+    b - 1
+  ));
+  crate::emit_message(
+    "Join::heads: Heads Range and List at positions 1 and 2 are expected \
+     to be the same.",
+  );
+  true
+}
+
+/// A numeric DigitCount base that is no integer above 1 reports
+/// `DigitCount::base` for the whole call — before a list in the first
+/// argument is threaded over, as in wolframscript. True when it did.
+pub fn digit_count_bad_base(args: &[Expr]) -> bool {
+  let Some(base) = args.get(1) else {
+    return false;
+  };
+  if !crate::functions::predicate_ast::is_numeric_q(base)
+    || matches!(expr_to_i128(base), Some(b) if b >= 2)
+  {
+    return false;
+  }
+  crate::emit_message(&crate::syntax::format_message_pieces(&[
+    crate::syntax::MessagePiece::Text("DigitCount::base: The base ".into()),
+    crate::syntax::MessagePiece::Expr(base),
+    crate::syntax::MessagePiece::Text(" at position 2 of ".into()),
+    crate::syntax::MessagePiece::Expr(&unevaluated("DigitCount", args)),
+    crate::syntax::MessagePiece::Text(
+      " should be an integer greater than 1.".into(),
+    ),
+  ]));
+  true
+}
+
 /// DigitCount[n] - counts of each digit 1-9,0 in base 10
 /// DigitCount[n, b] - counts of each digit in base b
 /// DigitCount[n, b, d] - count of specific digit d in base b
@@ -9,6 +60,9 @@ pub fn digit_count_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Err(InterpreterError::EvaluationError(
       "DigitCount expects 1 to 4 arguments".into(),
     ));
+  }
+  if digit_count_base_too_large(args) {
+    return Ok(unevaluated("DigitCount", args));
   }
   let n = match expr_to_bigint(&args[0]) {
     Some(n) => n.abs(),
@@ -72,6 +126,7 @@ pub fn digit_count_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   } else {
     // DigitCount[n] or DigitCount[n, b] - list of counts for digits 1..base-1, 0
     // Wolfram returns counts in order: digit 1, digit 2, ..., digit (base-1), digit 0
+    crate::evaluator::reserve_memory(base as u128 * 16)?;
     let mut counts = vec![0i128; base as usize];
     for &d in &digits {
       counts[d] += 1;
@@ -1875,13 +1930,24 @@ fn big_rational_exponent(
       temp *= base;
     }
     (-leading_zeros, Vec::new())
-  } else {
+  } else if base <= 256 {
     let digits: Vec<i128> = int_part
       .to_radix_be(base as u32)
       .1
       .into_iter()
       .map(i128::from)
       .collect();
+    (digits.len() as i128, digits)
+  } else {
+    // A base past one byte: peel the digits off by division.
+    let b = BigInt::from(base);
+    let mut n = int_part.abs();
+    let mut digits = Vec::new();
+    while !n.is_zero() {
+      digits.push(i128::try_from(&n % &b).unwrap_or(0));
+      n /= &b;
+    }
+    digits.reverse();
     (digits.len() as i128, digits)
   }
 }
@@ -3500,8 +3566,15 @@ pub fn roman_numeral_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// Convergents[{a0, a1, a2, ...}] - list of convergents of a continued fraction
 /// Convergents[x, n] - convergents of the continued fraction of x, up to n terms
 pub fn convergents_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  // If first arg is a number (not a list), compute ContinuedFraction first
+  // If first arg is a number (not a list), compute ContinuedFraction first.
+  // A list with a count keeps that many convergents (a positive integer).
   let cf_list = match &args[0] {
+    Expr::List(items) if args.len() == 2 => match &args[1] {
+      Expr::Integer(n) if *n >= 1 => {
+        Expr::List(items.iter().take(*n as usize).cloned().collect())
+      }
+      _ => return Ok(unevaluated("Convergents", args)),
+    },
     Expr::List(_) => args[0].clone(),
     _ => continued_fraction_ast(args)?,
   };
@@ -3510,8 +3583,11 @@ pub fn convergents_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("Convergents", args));
   };
 
+  // The empty continued fraction is 1/0.
   if elements.is_empty() {
-    return Ok(Expr::List(vec![].into()));
+    return Ok(Expr::List(
+      vec![Expr::Identifier("Infinity".to_string())].into(),
+    ));
   }
 
   // Collect all integers
@@ -3615,8 +3691,10 @@ pub fn number_digit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Position: an integer or a list of integers
   let positions: Vec<i128> = match &args[1] {
     Expr::Integer(k) => vec![*k],
+    // An empty list names no position: `badspec`, as wolframscript says.
     Expr::List(items)
-      if items.iter().all(|i| matches!(i, Expr::Integer(_))) =>
+      if !items.is_empty()
+        && items.iter().all(|i| matches!(i, Expr::Integer(_))) =>
     {
       items
         .iter()
@@ -4164,6 +4242,15 @@ pub fn minkowski_question_mark_ast(
   if args.len() != 1 {
     return Ok(unevaluated(args));
   }
+  // Not Listable, yet it maps over (nested) lists, like wolframscript.
+  if let Expr::List(items) = &args[0] {
+    return Ok(Expr::List(
+      items
+        .iter()
+        .map(|x| minkowski_question_mark_ast(std::slice::from_ref(x)))
+        .collect::<Result<_, _>>()?,
+    ));
+  }
 
   // Continued fraction (prefix, period) in Wolfram's convention
   let (prefix, period): (Vec<i128>, Vec<i128>) = match &args[0] {
@@ -4255,14 +4342,39 @@ pub fn minkowski_question_mark_ast(
     }
   };
 
+  // A term 2^e past wolframscript's `$MaxNumber` (whose base-2 exponent is
+  // just under 2^52) is `Overflow[]` or `Underflow[]`; Wolfram reports
+  // `General::ovfl` for either, once, and keeps the rest of the sum exact.
+  // A term below that bound can still be far too large to build, so its
+  // memory is claimed first.
+  const MAX_BINARY_EXPONENT: i128 = 4_503_599_627_370_368;
+  let mut out_of_range: Vec<Expr> = Vec::new();
   let a0 = prefix.first().copied().unwrap_or(0);
   let mut total = (BigInt::from(a0), BigInt::from(1));
   let mut s: i128 = 0; // running sum a1 + ... + ak
   let mut sign: i64 = 1; // (-1)^(k+1)
   for a in &prefix[1..] {
-    s += a;
-    total = add(&total, &exp2(sign, 1 - s));
+    s = s.saturating_add(*a);
+    let e = 1i128.saturating_sub(s);
+    if e.abs() > MAX_BINARY_EXPONENT {
+      let limit = call0(if e > 0 { "Overflow" } else { "Underflow" });
+      out_of_range.push(if sign > 0 {
+        limit
+      } else {
+        crate::functions::math_ast::times_ast(&[Expr::Integer(-1), limit])?
+      });
+    } else {
+      crate::evaluator::resource_limits::reserve_memory(e.unsigned_abs() / 8)?;
+      total = add(&total, &exp2(sign, e));
+    }
     sign = -sign;
+  }
+  if !out_of_range.is_empty() {
+    crate::emit_message("General::ovfl: Overflow occurred in computation.");
+    let mut terms =
+      vec![super::number_theory::make_rational_expr(&total.0, &total.1)];
+    terms.extend(out_of_range);
+    return crate::functions::math_ast::plus_ast(&terms);
   }
 
   if !period.is_empty() {

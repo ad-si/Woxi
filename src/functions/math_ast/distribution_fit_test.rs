@@ -767,7 +767,10 @@ pub fn distribution_fit_test_ast(
   let Some(settings) = settings else {
     return Ok(unevaluated("DistributionFitTest", all_args));
   };
-  if args.len() < 2 || args.len() > 3 {
+  if args.is_empty() || args.len() > 3 {
+    return Ok(unevaluated("DistributionFitTest", all_args));
+  }
+  if invalid_test_data("DistributionFitTest", &args[0]) || args.len() < 2 {
     return Ok(unevaluated("DistributionFitTest", all_args));
   }
   let data = &args[0];
@@ -790,11 +793,6 @@ pub fn distribution_fit_test_ast(
   let Some(u) = sorted_probability_transform(data, dist) else {
     return Ok(unevaluated("DistributionFitTest", all_args));
   };
-  if u.len() < 2 {
-    return Err(InterpreterError::EvaluationError(
-      "DistributionFitTest: data must have at least 2 elements".into(),
-    ));
-  }
 
   let assoc = build_hypothesis_test_data(&u, dist);
   let Expr::Association(pairs) = &assoc else {
@@ -879,6 +877,40 @@ pub fn distribution_fit_test_ast(
   }
 }
 
+/// Whether `data` is no sample a goodness-of-fit test takes — a vector of
+/// at least two real numbers, or a rectangular real matrix with more rows
+/// than columns — reporting it as wolframscript does (`rctnln`).
+pub(crate) fn invalid_test_data(head: &str, data: &Expr) -> bool {
+  let real = |e: &Expr| {
+    !matches!(e, Expr::List(_))
+      && try_eval_to_f64(e).is_some_and(f64::is_finite)
+  };
+  let valid = match data {
+    Expr::List(rows) if rows.iter().all(real) => rows.len() >= 2,
+    Expr::List(rows) => match rows.first() {
+      Some(Expr::List(first)) => {
+        let d = first.len();
+        d > 0
+          && rows.len() > d
+          && rows.iter().all(
+            |r| matches!(r, Expr::List(row) if row.len() == d && row.iter().all(real)),
+          )
+      }
+      _ => false,
+    },
+    _ => false,
+  };
+  if !valid {
+    crate::emit_message(&format!(
+      "{head}::rctnln: The argument {} at position 1 should be a rectangular \
+       array of real numbers with length greater than the dimension of the \
+       array.",
+      crate::syntax::format_expr(data, crate::syntax::ExprForm::Output)
+    ));
+  }
+  !valid
+}
+
 /// `KolmogorovSmirnovTest[data, dist, property]` and the other named
 /// goodness-of-fit tests: `DistributionFitTest` with that one test chosen.
 pub fn named_fit_test_ast(
@@ -888,7 +920,10 @@ pub fn named_fit_test_ast(
   let test = head.strip_suffix("Test").unwrap_or(head);
   let (args, _) = crate::evaluator::dispatch::split_trailing_options(all_args);
   let options = &all_args[args.len()..];
-  if !(2..=3).contains(&args.len()) || !TEST_NAMES.contains(&test) {
+  if !(1..=3).contains(&args.len()) || !TEST_NAMES.contains(&test) {
+    return Ok(unevaluated(head, all_args));
+  }
+  if invalid_test_data(head, &args[0]) || args.len() < 2 {
     return Ok(unevaluated(head, all_args));
   }
   // Two samples: the two-sample Kolmogorov–Smirnov test.

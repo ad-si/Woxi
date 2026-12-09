@@ -2,75 +2,75 @@
 source: tests/interpreter_tests/graphics.rs
 expression: "export_svg(\"Plot[Sin[x], {x, 0, 2 Pi}, AspectRatio -> 2]\")"
 ---
-<svg width="360" height="687" viewBox="0 0 3600 6870" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">
-<rect x="0" y="0" width="3600" height="6870" opacity="1" fill="#FFFFFF" stroke="none"/>
-<polyline fill="none" opacity="1" stroke="#3D99CC" stroke-width="20" points="232,3426 299,3032 366,2645 433,2271 500,1915 567,1585 634,1284 701,1019 734,901 768,793 801,697 835,611 868,537 902,475 919,448 935,425 952,404 969,387 986,373 1002,362 1019,354 1036,349 1053,348 1069,349 1086,354 1103,362 1120,373 1136,387 1153,404 1170,425 1187,448 1203,475 1237,537 1270,611 1304,697 1337,793 1371,901 1438,1147 1505,1430 1572,1747 1639,2090 1706,2456 1773,2838 1840,3229 1907,3623 1974,4014 2041,4396 2108,4762 2175,5105 2242,5422 2309,5705 2376,5951 2410,6059 2443,6155 2477,6241 2510,6315 2544,6377 2560,6404 2577,6427 2594,6448 2611,6465 2627,6479 2644,6490 2661,6498 2678,6503 2694,6504 2711,6503 2728,6498 2745,6490 2761,6479 2778,6465 2795,6448 2812,6427 2828,6404 2845,6377 2879,6315 2912,6241 2946,6155 2979,6059 3013,5951 3046,5833 3113,5568 3180,5267 3247,4937 3314,4581 3381,4207 3448,3820 3515,3426 "/>
-<line x1="164.0" y1="3426.0" x2="3585.0" y2="3426.0" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="337.0" y1="3426.0" x2="337.0" y2="3402.0" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="441.5" y1="3426.0" x2="441.5" y2="3402.0" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="546.0" y1="3426.0" x2="546.0" y2="3402.0" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="650.6" y1="3426.0" x2="650.6" y2="3402.0" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="859.6" y1="3426.0" x2="859.6" y2="3402.0" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="964.2" y1="3426.0" x2="964.2" y2="3402.0" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="1068.7" y1="3426.0" x2="1068.7" y2="3402.0" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="1173.3" y1="3426.0" x2="1173.3" y2="3402.0" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="1382.3" y1="3426.0" x2="1382.3" y2="3402.0" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="1486.9" y1="3426.0" x2="1486.9" y2="3402.0" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="1591.4" y1="3426.0" x2="1591.4" y2="3402.0" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="1696.0" y1="3426.0" x2="1696.0" y2="3402.0" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="1905.0" y1="3426.0" x2="1905.0" y2="3402.0" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="2009.6" y1="3426.0" x2="2009.6" y2="3402.0" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="2114.1" y1="3426.0" x2="2114.1" y2="3402.0" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="2218.6" y1="3426.0" x2="2218.6" y2="3402.0" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="2427.7" y1="3426.0" x2="2427.7" y2="3402.0" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="2532.3" y1="3426.0" x2="2532.3" y2="3402.0" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="2636.8" y1="3426.0" x2="2636.8" y2="3402.0" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="2741.3" y1="3426.0" x2="2741.3" y2="3402.0" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="2950.4" y1="3426.0" x2="2950.4" y2="3402.0" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="3054.9" y1="3426.0" x2="3054.9" y2="3402.0" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="3159.5" y1="3426.0" x2="3159.5" y2="3402.0" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="3264.0" y1="3426.0" x2="3264.0" y2="3402.0" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="3473.1" y1="3426.0" x2="3473.1" y2="3402.0" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="3577.6" y1="3426.0" x2="3577.6" y2="3402.0" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="232.4" y1="3426.0" x2="232.4" y2="3386.0" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="755.1" y1="3426.0" x2="755.1" y2="3386.0" stroke="rgb(102,102,102)" stroke-width="2"/>
-<text x="755.1" y="3546.5" text-anchor="middle" font-family="Atkinson Hyperlegible Next, sans-serif" font-size="100" fill="#404040">1</text>
-<line x1="1277.8" y1="3426.0" x2="1277.8" y2="3386.0" stroke="rgb(102,102,102)" stroke-width="2"/>
-<text x="1277.8" y="3546.5" text-anchor="middle" font-family="Atkinson Hyperlegible Next, sans-serif" font-size="100" fill="#404040">2</text>
-<line x1="1800.5" y1="3426.0" x2="1800.5" y2="3386.0" stroke="rgb(102,102,102)" stroke-width="2"/>
-<text x="1800.5" y="3546.5" text-anchor="middle" font-family="Atkinson Hyperlegible Next, sans-serif" font-size="100" fill="#404040">3</text>
-<line x1="2323.2" y1="3426.0" x2="2323.2" y2="3386.0" stroke="rgb(102,102,102)" stroke-width="2"/>
-<text x="2323.2" y="3546.5" text-anchor="middle" font-family="Atkinson Hyperlegible Next, sans-serif" font-size="100" fill="#404040">4</text>
-<line x1="2845.9" y1="3426.0" x2="2845.9" y2="3386.0" stroke="rgb(102,102,102)" stroke-width="2"/>
-<text x="2845.9" y="3546.5" text-anchor="middle" font-family="Atkinson Hyperlegible Next, sans-serif" font-size="100" fill="#404040">5</text>
-<line x1="3368.6" y1="3426.0" x2="3368.6" y2="3386.0" stroke="rgb(102,102,102)" stroke-width="2"/>
-<text x="3368.6" y="3546.5" text-anchor="middle" font-family="Atkinson Hyperlegible Next, sans-serif" font-size="100" fill="#404040">6</text>
-<line x1="232.4" y1="5.0" x2="232.4" y2="6847.0" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="232.4" y1="6812.8" x2="256.4" y2="6812.8" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="232.4" y1="6197.0" x2="256.4" y2="6197.0" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="232.4" y1="5889.1" x2="256.4" y2="5889.1" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="232.4" y1="5581.2" x2="256.4" y2="5581.2" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="232.4" y1="5273.3" x2="256.4" y2="5273.3" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="232.4" y1="4657.6" x2="256.4" y2="4657.6" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="232.4" y1="4349.7" x2="256.4" y2="4349.7" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="232.4" y1="4041.8" x2="256.4" y2="4041.8" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="232.4" y1="3733.9" x2="256.4" y2="3733.9" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="232.4" y1="3118.1" x2="256.4" y2="3118.1" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="232.4" y1="2810.2" x2="256.4" y2="2810.2" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="232.4" y1="2502.3" x2="256.4" y2="2502.3" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="232.4" y1="2194.4" x2="256.4" y2="2194.4" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="232.4" y1="1578.7" x2="256.4" y2="1578.7" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="232.4" y1="1270.8" x2="256.4" y2="1270.8" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="232.4" y1="962.9" x2="256.4" y2="962.9" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="232.4" y1="655.0" x2="256.4" y2="655.0" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="232.4" y1="39.2" x2="256.4" y2="39.2" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="232.4" y1="6504.9" x2="272.4" y2="6504.9" stroke="rgb(102,102,102)" stroke-width="2"/>
-<text x="202.4" y="6539.6" text-anchor="end" font-family="Atkinson Hyperlegible Next, sans-serif" font-size="100" fill="#404040">-1.0</text>
-<line x1="232.4" y1="4965.4" x2="272.4" y2="4965.4" stroke="rgb(102,102,102)" stroke-width="2"/>
-<text x="202.4" y="5000.1" text-anchor="end" font-family="Atkinson Hyperlegible Next, sans-serif" font-size="100" fill="#404040">-0.5</text>
-<line x1="232.4" y1="3426.0" x2="272.4" y2="3426.0" stroke="rgb(102,102,102)" stroke-width="2"/>
-<line x1="232.4" y1="1886.6" x2="272.4" y2="1886.6" stroke="rgb(102,102,102)" stroke-width="2"/>
-<text x="202.4" y="1921.2" text-anchor="end" font-family="Atkinson Hyperlegible Next, sans-serif" font-size="100" fill="#404040">0.5</text>
-<line x1="232.4" y1="347.1" x2="272.4" y2="347.1" stroke="rgb(102,102,102)" stroke-width="2"/>
-<text x="202.4" y="381.8" text-anchor="end" font-family="Atkinson Hyperlegible Next, sans-serif" font-size="100" fill="#404040">1.0</text>
+<svg width="233" height="432" viewBox="0 0 2330 4320" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">
+<rect x="0" y="0" width="2330" height="4320" opacity="1" fill="#FFFFFF" stroke="none"/>
+<polyline fill="none" opacity="1" stroke="#3D99CC" stroke-width="20" points="207,2151 249,1904 291,1661 333,1426 375,1203 417,996 459,808 501,641 522,567 543,500 565,439 586,385 607,339 628,300 638,283 649,268 659,256 670,245 680,236 691,229 701,224 712,221 723,220 733,221 744,224 754,229 765,236 775,245 786,256 796,268 807,283 817,300 838,339 859,385 880,439 902,500 923,567 965,722 1007,899 1049,1098 1091,1313 1133,1543 1175,1782 1217,2027 1260,2275 1302,2520 1344,2759 1386,2989 1428,3204 1470,3403 1512,3580 1554,3735 1575,3802 1597,3863 1618,3917 1639,3963 1660,4002 1670,4019 1681,4034 1691,4046 1702,4057 1712,4066 1723,4073 1733,4078 1744,4081 1755,4082 1765,4081 1776,4078 1786,4073 1797,4066 1807,4057 1818,4046 1828,4034 1839,4019 1849,4002 1870,3963 1891,3917 1912,3863 1934,3802 1955,3735 1976,3661 2018,3494 2060,3306 2102,3099 2144,2876 2186,2641 2228,2398 2271,2151 "/>
+<line x1="164.0" y1="2151.0" x2="2315.0" y2="2151.0" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="272.7" y1="2151.0" x2="272.7" y2="2127.0" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="338.5" y1="2151.0" x2="338.5" y2="2127.0" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="404.2" y1="2151.0" x2="404.2" y2="2127.0" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="469.9" y1="2151.0" x2="469.9" y2="2127.0" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="601.4" y1="2151.0" x2="601.4" y2="2127.0" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="667.1" y1="2151.0" x2="667.1" y2="2127.0" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="732.9" y1="2151.0" x2="732.9" y2="2127.0" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="798.6" y1="2151.0" x2="798.6" y2="2127.0" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="930.0" y1="2151.0" x2="930.0" y2="2127.0" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="995.8" y1="2151.0" x2="995.8" y2="2127.0" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="1061.5" y1="2151.0" x2="1061.5" y2="2127.0" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="1127.2" y1="2151.0" x2="1127.2" y2="2127.0" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="1258.7" y1="2151.0" x2="1258.7" y2="2127.0" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="1324.4" y1="2151.0" x2="1324.4" y2="2127.0" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="1390.2" y1="2151.0" x2="1390.2" y2="2127.0" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="1455.9" y1="2151.0" x2="1455.9" y2="2127.0" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="1587.3" y1="2151.0" x2="1587.3" y2="2127.0" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="1653.1" y1="2151.0" x2="1653.1" y2="2127.0" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="1718.8" y1="2151.0" x2="1718.8" y2="2127.0" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="1784.5" y1="2151.0" x2="1784.5" y2="2127.0" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="1916.0" y1="2151.0" x2="1916.0" y2="2127.0" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="1981.7" y1="2151.0" x2="1981.7" y2="2127.0" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="2047.5" y1="2151.0" x2="2047.5" y2="2127.0" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="2113.2" y1="2151.0" x2="2113.2" y2="2127.0" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="2244.6" y1="2151.0" x2="2244.6" y2="2127.0" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="2310.4" y1="2151.0" x2="2310.4" y2="2127.0" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="207.0" y1="2151.0" x2="207.0" y2="2111.0" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="535.7" y1="2151.0" x2="535.7" y2="2111.0" stroke="rgb(102,102,102)" stroke-width="2"/>
+<text x="535.7" y="2271.5" text-anchor="middle" font-family="Atkinson Hyperlegible Next, sans-serif" font-size="100" fill="#404040">1</text>
+<line x1="864.3" y1="2151.0" x2="864.3" y2="2111.0" stroke="rgb(102,102,102)" stroke-width="2"/>
+<text x="864.3" y="2271.5" text-anchor="middle" font-family="Atkinson Hyperlegible Next, sans-serif" font-size="100" fill="#404040">2</text>
+<line x1="1193.0" y1="2151.0" x2="1193.0" y2="2111.0" stroke="rgb(102,102,102)" stroke-width="2"/>
+<text x="1193.0" y="2271.5" text-anchor="middle" font-family="Atkinson Hyperlegible Next, sans-serif" font-size="100" fill="#404040">3</text>
+<line x1="1521.6" y1="2151.0" x2="1521.6" y2="2111.0" stroke="rgb(102,102,102)" stroke-width="2"/>
+<text x="1521.6" y="2271.5" text-anchor="middle" font-family="Atkinson Hyperlegible Next, sans-serif" font-size="100" fill="#404040">4</text>
+<line x1="1850.3" y1="2151.0" x2="1850.3" y2="2111.0" stroke="rgb(102,102,102)" stroke-width="2"/>
+<text x="1850.3" y="2271.5" text-anchor="middle" font-family="Atkinson Hyperlegible Next, sans-serif" font-size="100" fill="#404040">5</text>
+<line x1="2178.9" y1="2151.0" x2="2178.9" y2="2111.0" stroke="rgb(102,102,102)" stroke-width="2"/>
+<text x="2178.9" y="2271.5" text-anchor="middle" font-family="Atkinson Hyperlegible Next, sans-serif" font-size="100" fill="#404040">6</text>
+<line x1="207.0" y1="5.0" x2="207.0" y2="4297.0" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="207.0" y1="4275.5" x2="231.0" y2="4275.5" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="207.0" y1="3889.3" x2="231.0" y2="3889.3" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="207.0" y1="3696.1" x2="231.0" y2="3696.1" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="207.0" y1="3503.0" x2="231.0" y2="3503.0" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="207.0" y1="3309.8" x2="231.0" y2="3309.8" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="207.0" y1="2923.6" x2="231.0" y2="2923.6" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="207.0" y1="2730.4" x2="231.0" y2="2730.4" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="207.0" y1="2537.3" x2="231.0" y2="2537.3" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="207.0" y1="2344.1" x2="231.0" y2="2344.1" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="207.0" y1="1957.9" x2="231.0" y2="1957.9" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="207.0" y1="1764.7" x2="231.0" y2="1764.7" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="207.0" y1="1571.6" x2="231.0" y2="1571.6" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="207.0" y1="1378.4" x2="231.0" y2="1378.4" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="207.0" y1="992.2" x2="231.0" y2="992.2" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="207.0" y1="799.0" x2="231.0" y2="799.0" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="207.0" y1="605.9" x2="231.0" y2="605.9" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="207.0" y1="412.7" x2="231.0" y2="412.7" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="207.0" y1="26.5" x2="231.0" y2="26.5" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="207.0" y1="4082.4" x2="247.0" y2="4082.4" stroke="rgb(102,102,102)" stroke-width="2"/>
+<text x="177.3" y="4117.1" text-anchor="end" font-family="Atkinson Hyperlegible Next, sans-serif" font-size="100" fill="#404040">-1.0</text>
+<line x1="207.0" y1="3116.7" x2="247.0" y2="3116.7" stroke="rgb(102,102,102)" stroke-width="2"/>
+<text x="177.3" y="3151.4" text-anchor="end" font-family="Atkinson Hyperlegible Next, sans-serif" font-size="100" fill="#404040">-0.5</text>
+<line x1="207.0" y1="2151.0" x2="247.0" y2="2151.0" stroke="rgb(102,102,102)" stroke-width="2"/>
+<line x1="207.0" y1="1185.3" x2="247.0" y2="1185.3" stroke="rgb(102,102,102)" stroke-width="2"/>
+<text x="177.3" y="1220.0" text-anchor="end" font-family="Atkinson Hyperlegible Next, sans-serif" font-size="100" fill="#404040">0.5</text>
+<line x1="207.0" y1="219.6" x2="247.0" y2="219.6" stroke="rgb(102,102,102)" stroke-width="2"/>
+<text x="177.3" y="254.3" text-anchor="end" font-family="Atkinson Hyperlegible Next, sans-serif" font-size="100" fill="#404040">1.0</text>
 </svg>

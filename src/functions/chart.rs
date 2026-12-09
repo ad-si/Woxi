@@ -1635,6 +1635,9 @@ pub(crate) struct ChartOptions {
   /// `ImageSize -> {w, h}` with an explicit height fixes the image's box;
   /// the plotting area then keeps its aspect ratio and is centered in it.
   pub fixed_height: bool,
+  /// Any `ImageSize` but `Automatic`: without one a picture taller than
+  /// 1.2 times its width is narrowed to that height.
+  pub image_size_given: bool,
 }
 
 /// A chart label with optional rotation angle (in radians).
@@ -3939,6 +3942,7 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
     aspect_ratio: None,
     aspect_full: false,
     fixed_height: false,
+    image_size_given: false,
   };
   // When an option is given more than once, its first setting wins, as for
   // any Wolfram option list (`PlotRange -> {{-1, 5}, All}, …, PlotRange ->
@@ -3965,6 +3969,8 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
           }
           opts.fixed_height = matches!(replacement, Expr::List(wh)
             if wh.len() == 2 && try_eval_to_f64(&wh[1]).is_some());
+          opts.image_size_given = !matches!(replacement,
+            Expr::Identifier(v) if v == "Automatic");
         }
         "AspectRatio" => {
           opts.aspect_ratio = try_eval_to_f64(replacement).filter(|r| *r > 0.0);
@@ -5085,6 +5091,12 @@ fn bar_chart_look(args: &[Expr]) -> crate::functions::plot::BarChartLook {
   // taller). `ImageSize -> {w, h}` fixes the height instead: the plotting
   // area keeps its ratio and is centered in that box, unless
   // `AspectRatio -> Full` stretches it to fill the box.
+  look.image_size_given = args[1..].iter().any(|o| {
+    crate::functions::graphics::option_name_value(o).is_some_and(|(n, v)| {
+      n == "ImageSize"
+        && !matches!(&*v, Expr::Identifier(a) if a == "Automatic")
+    })
+  });
   look.fixed_height = args[1..].iter().any(|o| {
     crate::functions::graphics::option_name_value(o).is_some_and(|(n, v)| {
       n == "ImageSize"

@@ -34532,8 +34532,15 @@ pub(crate) fn mesh_region_to_graphics_prims(
   };
 
   let mut result = Vec::new();
-  // Add default styling
-  result.push(call1("EdgeForm", Color::gray(0.4).to_expr()));
+  // Add default styling: WL draws the edges of a mesh region in
+  // `Hue[0.6, 0.3, 0.75]`, a muted blue.
+  result.push(call1(
+    "EdgeForm",
+    call(
+      "Hue",
+      vec![Expr::Real(0.6), Expr::Real(0.3), Expr::Real(0.75)],
+    ),
+  ));
   result.push(call1("FaceForm", Color::new(0.626, 0.836, 0.919).to_expr()));
   // `MeshCellStyle` on edges and faces.
   let [point_style, edge_style, face_style] = mesh_cell_styles(opts);

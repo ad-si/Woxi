@@ -329,6 +329,77 @@ pub enum ControlState {
   },
 }
 
+/// The choice of a discrete control (SetterBar, checkbox, popup, …) shown
+/// as selected. Normally that is `current_index`; while the variable holds
+/// a value none of the choices spell (`overflow`), it is the choice that
+/// value is numerically `Equal` to, if any. Wolfram lights a `0.` setter
+/// while its variable is the exact `0` it was initialized to (`{{t, 0},
+/// Range[0, 1, .1], Setter}`) without changing the variable's value, so
+/// the overflow value is kept and only the highlight follows the number.
+pub fn discrete_lit_index(
+  values: &[String],
+  current_index: usize,
+  overflow: Option<&str>,
+) -> Option<usize> {
+  let Some(code) = overflow else {
+    return Some(current_index);
+  };
+  /// The value of a number literal (integer, rational, real, possibly
+  /// negated); `None` for anything else, so a symbolic choice such as `Pi`
+  /// or `x` never counts as a number here.
+  fn literal(expr: &woxi::syntax::Expr) -> Option<f64> {
+    use woxi::syntax::{Expr, UnaryOperator};
+    match expr {
+      Expr::Integer(_)
+      | Expr::BigInteger(_)
+      | Expr::Real(_)
+      | Expr::BigFloat(..) => woxi::functions::math_ast::try_eval_to_f64(expr),
+      Expr::FunctionCall { name, args }
+        if name == "Rational"
+          && args.len() == 2
+          && args.iter().all(|a| matches!(a, Expr::Integer(_))) =>
+      {
+        woxi::functions::math_ast::try_eval_to_f64(expr)
+      }
+      Expr::UnaryOp {
+        op: UnaryOperator::Minus,
+        operand,
+      } => literal(operand).map(|v| -v),
+      Expr::FunctionCall { name, args }
+        if name == "Times"
+          && args.len() == 2
+          && matches!(args[0], Expr::Integer(-1)) =>
+      {
+        literal(&args[1]).map(|v| -v)
+      }
+      // An exact fraction written `3/4`.
+      Expr::BinaryOp {
+        op: woxi::syntax::BinaryOperator::Divide,
+        left,
+        right,
+      } if matches!(**left, Expr::Integer(_))
+        && matches!(**right, Expr::Integer(n) if n != 0) =>
+      {
+        Some(literal(left)? / literal(right)?)
+      }
+      _ => None,
+    }
+  }
+  fn number(code: &str) -> Option<f64> {
+    literal(&woxi::syntax::string_to_expr(code).ok()?)
+  }
+  let target = number(code)?;
+  values.iter().position(|value| {
+    number(value).is_some_and(|v| {
+      v == target
+        || (v.is_finite()
+          && target.is_finite()
+          && (v - target).abs()
+            <= 8.0 * f64::EPSILON * v.abs().max(target.abs()))
+    })
+  })
+}
+
 /// Whether two expressions are the same up to rounding in their machine
 /// reals: equal structure, with every pair of machine reals within a few
 /// units in the last place of each other. Everything else (exact numbers,

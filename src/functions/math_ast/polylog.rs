@@ -116,6 +116,11 @@ fn polylog_integer_s(
 
   // s < 0: rational function via Eulerian numbers
   if s < 0 {
+    // The n Eulerian numbers of the closed form must fit in memory.
+    crate::evaluator::reserve_memory(
+      s.unsigned_abs()
+        .saturating_mul(std::mem::size_of::<Expr>() as u128),
+    )?;
     return polylog_negative_s((-s) as usize, z_expr);
   }
 

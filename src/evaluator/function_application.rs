@@ -201,7 +201,7 @@ fn compile_spec_declares(spec: &Expr, ty: &str) -> bool {
 /// The (name, type, rank) of each `Compile` argument for the machine
 /// evaluator: the declared type, or for an undeclared one the type
 /// `compile_arg_spec` infers.
-fn compile_vm_params(
+pub(crate) fn compile_vm_params(
   specs: &[&Expr],
   body: &Expr,
 ) -> Option<Vec<(String, crate::functions::compile_vm::Ty, usize)>> {
@@ -2143,6 +2143,32 @@ pub fn apply_curried_call(
   {
     let spliced = splice_sequence_args(args);
     return apply_curried_call(func, &spliced);
+  }
+  // Comparison operator forms: `GreaterThan[y][x]` is `x > y` (the form
+  // itself stays as it is until applied).
+  if let Expr::FunctionCall {
+    name,
+    args: func_args,
+  } = func
+    && func_args.len() == 1
+    && args.len() == 1
+  {
+    use crate::syntax::ComparisonOp;
+    let op = match name.as_str() {
+      "EqualTo" => Some(ComparisonOp::Equal),
+      "UnequalTo" => Some(ComparisonOp::NotEqual),
+      "GreaterThan" => Some(ComparisonOp::Greater),
+      "LessThan" => Some(ComparisonOp::Less),
+      "GreaterEqualThan" => Some(ComparisonOp::GreaterEqual),
+      "LessEqualThan" => Some(ComparisonOp::LessEqual),
+      _ => None,
+    };
+    if let Some(op) = op {
+      return crate::evaluator::evaluate_expr_to_expr(&Expr::Comparison {
+        operands: vec![args[0].clone(), func_args[0].clone()],
+        operators: vec![op],
+      });
+    }
   }
   // An operator form takes exactly one subject: `Map[f][]` and
   // `Select[p][a, b]` report Map::argx / Select::argx and stay unevaluated

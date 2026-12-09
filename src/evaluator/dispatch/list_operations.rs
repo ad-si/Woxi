@@ -3062,7 +3062,31 @@ pub fn dispatch_list_operations(
     }
     "Table" | "ParallelTable" if args.len() >= 2 => {
       // Bounds are evaluated once and shared by the check and the iteration.
-      let evaluated = list_helpers_ast::table_evaluate_iterators(&args[1..]);
+      let mut evaluated =
+        list_helpers_ast::table_evaluate_iterators(&args[1..]);
+      // A count too large to run fails the call, which comes back with
+      // every iterator evaluated and each bare count `n` as `{n}`.
+      let count_too_large = evaluated.iter().any(|it| {
+        list_helpers_ast::numeric_iterator_count(it)
+          .is_some_and(|c| c >= i64::MAX as f64)
+      });
+      if count_too_large {
+        for it in &mut evaluated {
+          if !matches!(it, Expr::List(_)) {
+            *it = Expr::List(vec![it.clone()].into());
+          }
+        }
+      }
+      // So does a bare `Infinity`, the one non-real count Wolfram reads as
+      // `{Infinity}` (`::iterb`) rather than as a nonlist iterator.
+      for it in &mut evaluated {
+        if !matches!(it, Expr::List(_))
+          && crate::functions::math_ast::try_eval_to_f64_with_infinity(it)
+            == Some(f64::INFINITY)
+        {
+          *it = Expr::List(vec![it.clone()].into());
+        }
+      }
       let iters = list_helpers_ast::table_counted_iterators(evaluated.clone());
       // An iterator with non-numeric bounds leaves the whole call unevaluated
       // (matching wolframscript's ::iterb / ::nliter) rather than erroring.
@@ -3073,14 +3097,28 @@ pub fn dispatch_list_operations(
         // evaluated (`a = "x"` shows `{i, x, 3}`). A complex or infinite
         // bound is reported twice.
         crate::emit_message(&msg);
-        if list_helpers_ast::iterator_has_nonreal_numeric_bound(&iters[idx]) {
+        if list_helpers_ast::iterator_reported_twice(&iters[idx]) {
           crate::emit_message(&msg);
         }
         // The outermost iterator comes back evaluated, the inner ones as
         // written: `Table[x, {Ceiling[1/0]}]` is `Table[x, {ComplexInfinity}]`.
         let mut kept = vec![args[0].clone(), evaluated[0].clone()];
-        kept.extend(args[2..].iter().cloned());
+        if count_too_large {
+          kept.extend(evaluated[1..].iter().cloned());
+        } else {
+          kept.extend(args[2..].iter().cloned());
+        }
         return Some(Ok(unevaluated(name, &kept)));
+      }
+      // The result holds at least one element per value of the outermost
+      // iterator (later bounds may depend on its variable).
+      let cells = list_helpers_ast::numeric_iterator_count(&iters[0])
+        .map_or(0.0, |c| c.max(0.0));
+      if let Err(e) = crate::evaluator::reserve_memory(
+        (cells * std::mem::size_of::<Expr>() as f64).min(u128::MAX as f64)
+          as u128,
+      ) {
+        return Some(Err(e));
       }
       if iters.len() == 1 {
         return Some(list_helpers_ast::table_ast(&args[0], &iters[0]));
@@ -3478,6 +3516,29 @@ pub fn dispatch_list_operations(
         vec![Expr::Integer(sign), minor],
       )));
     }
+    // A size past the machine integers stays as it is (the package's own
+    // iterators refuse it). A permutation rank may be any integer: it is
+    // taken modulo n!.
+    "Combinatorica`UnrankPermutation"
+    | "Combinatorica`Partitions"
+    | "Combinatorica`Permutations"
+    | "Combinatorica`Derangements"
+    | "Combinatorica`SymmetricGroup"
+    | "Combinatorica`AlternatingGroup"
+    | "Combinatorica`CyclicGroup"
+    | "Combinatorica`DihedralGroup"
+      if args
+        .get(usize::from(name == "Combinatorica`UnrankPermutation")..)
+        .unwrap_or_default()
+        .iter()
+        .any(|a| match a {
+          Expr::Integer(n) => i64::try_from(*n).is_err(),
+          Expr::BigInteger(_) => true,
+          _ => false,
+        }) =>
+    {
+      return Some(Ok(unevaluated(name, args)));
+    }
     "Combinatorica`UnrankPermutation" if args.len() == 2 => {
       return Some(list_helpers_ast::combinatorica_unrank_permutation_ast(
         args,
@@ -3700,9 +3761,17 @@ pub fn dispatch_list_operations(
     "SubsetCases" if args.len() == 2 || args.len() == 3 => {
       let max_count = if args.len() == 3 {
         match &args[2] {
-          Expr::Integer(n) => Some(*n as usize),
+          Expr::Integer(n) if *n >= 0 => Some(*n as usize),
           Expr::Identifier(s) if s == "Infinity" => None,
-          _ => None,
+          _ => {
+            crate::emit_message(&crate::syntax::format_message_with_expr(
+              "SubsetCases::innf: Non-negative integer or Infinity expected \
+               at position 3 in ",
+              &unevaluated(name, args),
+              ".",
+            ));
+            return Some(Ok(unevaluated(name, args)));
+          }
         }
       } else {
         None
@@ -3712,6 +3781,14 @@ pub fn dispatch_list_operations(
       ));
     }
     "SubsetCount" if args.len() == 2 => {
+      if !matches!(&args[0], Expr::List(_)) {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "SubsetCount::list: List expected at position 1 in ",
+          &unevaluated(name, args),
+          ".",
+        ));
+        return Some(Ok(unevaluated(name, args)));
+      }
       return Some(list_helpers_ast::subset_count_ast(&args[0], &args[1]));
     }
     "Subsequences" if !args.is_empty() && args.len() <= 2 => {
@@ -3742,6 +3819,43 @@ pub fn dispatch_list_operations(
       return Some(list_helpers_ast::peak_detect_ast(args));
     }
     "SparseArray" if !args.is_empty() => {
+      // An integer position with an index past the machine integers names
+      // no element of any array: SparseArray::posr, call unevaluated.
+      if let Expr::List(rules) = &args[0]
+        && let Some((lhs, depth)) = rules.iter().find_map(|r| match r {
+          Expr::Rule { pattern, .. } => match pattern.as_ref() {
+            Expr::List(pos)
+              if pos.iter().all(|p| {
+                matches!(p, Expr::Integer(_) | Expr::BigInteger(_))
+              }) && pos.iter().any(
+                |p| !matches!(p, Expr::Integer(i) if i64::try_from(*i).is_ok()),
+              ) =>
+            {
+              Some((r, pos.len()))
+            }
+            _ => None,
+          },
+          _ => None,
+        })
+      {
+        use crate::syntax::MessagePiece;
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          MessagePiece::Text(
+            "SparseArray::posr: The left-hand side of ".into(),
+          ),
+          MessagePiece::Expr(lhs),
+          MessagePiece::Text(" in ".into()),
+          MessagePiece::Expr(&args[0]),
+          MessagePiece::Text(format!(
+            " is not a position or a pattern that will match the position \
+               of an element in an array with depth {depth}."
+          )),
+        ]));
+        return Some(Ok(Expr::FunctionCall {
+          name: "SparseArray".into(),
+          args: args.to_vec().into(),
+        }));
+      }
       // A rule whose position cannot lie inside the given dimensions is
       // reported with SparseArray::posd and the call stays unevaluated.
       if args.len() >= 2
@@ -4125,8 +4239,9 @@ pub fn dispatch_list_operations(
     // Association — as-is.
     "Normal" if args.len() == 2 => {
       let heads = normal_head_spec_names(&args[1]);
+      // No head to convert leaves the expression as it is.
       if heads.is_empty() {
-        return Some(Ok(unevaluated("Normal", args)));
+        return Some(Ok(args[0].clone()));
       }
       return Some(Ok(normal_with_heads(&args[0], &heads)));
     }
@@ -4400,6 +4515,9 @@ pub fn dispatch_list_operations(
       }
     }
     "ReverseSort" if args.len() == 1 || args.len() == 2 => {
+      if let Some(call) = sort_atom_normal("ReverseSort", args) {
+        return Some(Ok(call));
+      }
       // ReverseSort[list] sorts then reverses
       // ReverseSort[list, p] sorts by p then reverses
       let mut sorted = match evaluate_expr_to_expr(&unevaluated("Sort", args)) {
@@ -5806,6 +5924,12 @@ pub fn dispatch_list_operations(
         &[applier, args[0].clone(), args[2].clone()],
       ));
     }
+    "Operate"
+      if args.len() == 3
+        && !matches!(&args[2], Expr::Integer(n) if *n >= 0) =>
+    {
+      return Some(Ok(intnm_message(name, args, 3)));
+    }
     "Operate" if args.len() == 2 || args.len() == 3 => {
       let p = &args[0];
       let expr = &args[1];
@@ -6077,13 +6201,17 @@ pub fn dispatch_list_operations(
         _ => return Some(Ok(is_array)),
       };
       if args.len() >= 2 {
-        // ArrayQ[expr, n] - depth must equal n
-        if let Some(n) = expr_to_i128(&args[1]) {
-          if depth != n as usize {
-            return Some(Ok(bool_expr(false)));
-          }
-        } else {
-          return Some(Ok(is_array));
+        // ArrayQ[expr, patt] - the depth must match patt (`2`, `_`,
+        // `1 | 2`); a symbol or a Real matches no depth.
+        let matches_depth = matches!(
+          crate::evaluator::evaluate_function_call_ast(
+            "MatchQ",
+            &[Expr::Integer(depth as i128), args[1].clone()],
+          ),
+          Ok(Expr::Identifier(ref t)) if t == "True"
+        );
+        if !matches_depth {
+          return Some(Ok(bool_expr(false)));
         }
       }
       if args.len() == 3 {
@@ -6238,6 +6366,35 @@ pub fn dispatch_list_operations(
       );
     }
     "Do" | "ParallelDo" if args.len() >= 2 => {
+      // An iterator that counts past the machine integers is reported (twice,
+      // as by Table) with its bounds evaluated, a bare count as `{n}`.
+      let mut shown = list_helpers_ast::table_preevaluate_iterators(&args[1..]);
+      let too_large = |it: &Expr| {
+        list_helpers_ast::numeric_iterator_count(it)
+          .is_some_and(|c| c >= i64::MAX as f64)
+      };
+      if let Some(idx) = shown.iter().position(too_large) {
+        if !matches!(&shown[idx], Expr::List(_)) {
+          shown[idx] = Expr::List(vec![shown[idx].clone()].into());
+        }
+        if let Some(msg) =
+          list_helpers_ast::table_iterators_invalid(name, &shown[idx..=idx])
+        {
+          crate::emit_message(&msg);
+          if list_helpers_ast::iterator_reported_twice(&shown[idx]) {
+            crate::emit_message(&msg);
+          }
+        }
+        let mut kept = vec![args[0].clone()];
+        kept.extend(args[1..].iter().enumerate().map(|(i, a)| {
+          if i == idx {
+            shown[idx].clone()
+          } else {
+            a.clone()
+          }
+        }));
+        return Some(Ok(unevaluated(name, &kept)));
+      }
       // A non-numeric iterator bound leaves the whole call unevaluated
       // (matching wolframscript's ::iterb / ::nliter) rather than erroring.
       if let Some(msg) =
@@ -6276,6 +6433,14 @@ pub fn dispatch_list_operations(
       );
     }
     "MinMax" if args.len() == 1 || args.len() == 2 => {
+      // A lone value x is {Min[x], Max[x]}, as the list {x} gives.
+      if !matches!(&args[0], Expr::List(_) | Expr::Association(_))
+        && !matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Interval")
+      {
+        let mut wrapped = args.to_vec();
+        wrapped[0] = Expr::List(vec![args[0].clone()].into());
+        return Some(list_helpers_ast::min_max_ast(&wrapped));
+      }
       return Some(list_helpers_ast::min_max_ast(args));
     }
     // Indexed[expr, i]            ≡ Part[expr, i]     for a concrete List expr
@@ -6767,11 +6932,31 @@ pub fn dispatch_list_operations(
     "TensorExpand" if args.len() == 1 => {
       return Some(list_helpers_ast::tensor_expand_ast(&args[0]));
     }
+    "Inner"
+      if (3..=5).contains(&args.len())
+        && let Some(held) = list_helpers_ast::inner_atomic_tensor(args) =>
+    {
+      return Some(Ok(held));
+    }
     "Inner" if args.len() == 3 => {
       let plus = id_expr("Plus");
-      return Some(list_helpers_ast::inner_ast(
-        &args[0], &args[1], &args[2], &plus,
-      ));
+      // Left unevaluated, the call keeps the form it was written in.
+      return Some(
+        list_helpers_ast::inner_ast(&args[0], &args[1], &args[2], &plus).map(
+          |result| match result {
+            Expr::FunctionCall {
+              ref name,
+              args: ref held,
+            } if name == "Inner"
+              && held.len() == 4
+              && matches!(&held[3], Expr::Identifier(p) if p == "Plus") =>
+            {
+              crate::helpers::unevaluated("Inner", args)
+            }
+            other => other,
+          },
+        ),
+      );
     }
     "Inner" if args.len() == 4 => {
       return Some(list_helpers_ast::inner_ast(
@@ -6879,6 +7064,20 @@ pub fn dispatch_list_operations(
     // ArrayPad[array, {left, right}] — asymmetric padding
     // ArrayPad[array, {left, right}, val] — asymmetric padding with val
     // Negative padding trims elements
+    // An atom is no array to pad; it comes back as it is.
+    "ArrayPad"
+      if args.len() >= 2
+        && crate::functions::list_helpers_ast::sorting::is_atomic_arg(
+          &args[0],
+        ) =>
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "ArrayPad::arr: First argument ",
+        &args[0],
+        " to ArrayPad should be an array.",
+      ));
+      return Some(Ok(args[0].clone()));
+    }
     "ArrayPad" if args.len() >= 2 && args.len() <= 3 => {
       return Some(array_pad_ast(args));
     }
@@ -7166,7 +7365,10 @@ pub fn dispatch_list_operations(
     // CountDistinctBy[list, f] — count distinct values of f applied to each
     // element.
     "CountDistinctBy" if args.len() == 2 => {
-      if let Expr::List(ref elems) = args[0] {
+      // Any head's arguments count, like CountDistinct's.
+      if let Expr::List(elems) | Expr::FunctionCall { args: elems, .. } =
+        &args[0]
+      {
         let mut seen = std::collections::HashSet::new();
         for e in elems {
           let key = match list_helpers_ast::apply_func_ast(&args[1], e) {
@@ -8331,6 +8533,9 @@ pub fn dispatch_list_operations(
     }
     // ReverseSortBy[list, f] — sort list in reverse order by applying f
     "ReverseSortBy" if args.len() == 2 || args.len() == 3 => {
+      if let Some(call) = sort_atom_normal("ReverseSortBy", args) {
+        return Some(Ok(call));
+      }
       // ReverseSortBy[list, f] == Reverse[SortBy[list, f]] — this reuses
       // SortBy's stable, canonical, multi-criteria-aware key sorting (a list
       // of functions sorts by each in turn) and reverses the whole result, so
@@ -8516,57 +8721,39 @@ pub fn dispatch_list_operations(
     }
     // PermutationPower[perm, n] — apply permutation n times
     "PermutationPower" if args.len() == 2 => {
-      if let (Expr::List(perm), Some(n)) = (&args[0], expr_to_i128(&args[1])) {
-        let len = perm.len();
-        let mut indices = Vec::with_capacity(len);
-        let mut valid = true;
-        for p in perm {
-          if let Expr::Integer(v) = p {
-            indices.push(*v as usize);
-          } else {
-            valid = false;
-            break;
+      if let (Expr::List(_), Some(n)) = (&args[0], expr_to_i128(&args[1])) {
+        let Some(indices) =
+          permutation_list_indices("PermutationPower", &args[0], true)
+        else {
+          return Some(Ok(unevaluated("PermutationPower", args)));
+        };
+        // Each cycle of length L advances by n mod L (n < 0 runs the
+        // cycle backwards), so huge or negative powers need no inverse.
+        let len = indices.len();
+        let mut result = vec![0usize; len];
+        let mut visited = vec![false; len];
+        for start in 0..len {
+          if visited[start] {
+            continue;
+          }
+          let mut cycle = Vec::new();
+          let mut curr = start;
+          while !visited[curr] {
+            visited[curr] = true;
+            cycle.push(curr);
+            curr = indices[curr];
+          }
+          let cycle_len = cycle.len();
+          let shift = n.rem_euclid(cycle_len as i128) as usize;
+          for (i, &pos) in cycle.iter().enumerate() {
+            result[pos] = cycle[(i + shift) % cycle_len] + 1;
           }
         }
-        if valid {
-          // For negative n, use inverse first
-          let (indices, n) = if n < 0 {
-            // Compute inverse
-            let mut inv = vec![0usize; len];
-            for (i, &idx) in indices.iter().enumerate() {
-              inv[idx - 1] = i + 1;
-            }
-            (inv, -n)
-          } else {
-            (indices, n)
-          };
-          // Apply permutation n times efficiently using cycle decomposition
-          let mut result = vec![0usize; len];
-          let mut visited = vec![false; len];
-          for start in 0..len {
-            if visited[start] {
-              continue;
-            }
-            // Trace cycle
-            let mut cycle = Vec::new();
-            let mut curr = start;
-            while !visited[curr] {
-              visited[curr] = true;
-              cycle.push(curr);
-              curr = indices[curr] - 1;
-            }
-            let cycle_len = cycle.len();
-            let shift = (n as usize) % cycle_len;
-            for (i, &pos) in cycle.iter().enumerate() {
-              result[pos] = cycle[(i + shift) % cycle_len] + 1;
-            }
-          }
-          let result_exprs: Vec<Expr> = result
-            .into_iter()
-            .map(|v| Expr::Integer(v as i128))
-            .collect();
-          return Some(Ok(Expr::List(result_exprs.into())));
-        }
+        let result_exprs: Vec<Expr> = result
+          .into_iter()
+          .map(|v| Expr::Integer(v as i128))
+          .collect();
+        return Some(Ok(Expr::List(result_exprs.into())));
       }
       // PermutationPower[Cycles[{...}], n] — apply cycle-form permutation n times,
       // returning canonical Cycles form.
@@ -8581,115 +8768,73 @@ pub fn dispatch_list_operations(
         && cargs.len() == 1
         && let Expr::List(cycle_list) = &cargs[0]
       {
-        let mut max_elem: usize = 0;
-        let mut valid = true;
-        for cycle in cycle_list {
-          let Expr::List(c) = cycle else {
-            valid = false;
-            break;
-          };
-          for e in c {
-            if let Expr::Integer(v) = e {
-              if *v >= 1 {
-                let u = *v as usize;
-                if u > max_elem {
-                  max_elem = u;
-                }
-              } else {
-                valid = false;
-                break;
-              }
-            } else {
-              valid = false;
-              break;
-            }
-          }
-          if !valid {
-            break;
-          }
-        }
+        let valid = cycle_list.iter().all(|cycle| {
+          matches!(cycle, Expr::List(c)
+            if c.iter().all(|e| matches!(e, Expr::Integer(v) if *v >= 1)))
+        });
         if valid {
-          // Build the underlying permutation map perm[i] = σ(i) for i in 1..=N
-          let mut perm: Vec<usize> = (0..=max_elem).collect();
+          // σ as a map over its support only: a point may be any machine
+          // integer, so a dense table up to the largest one is not an
+          // option (`Cycles[{{1, 2^62}}]`).
+          let mut sigma: std::collections::BTreeMap<i128, i128> =
+            std::collections::BTreeMap::new();
           for cycle in cycle_list {
             if let Expr::List(c) = cycle {
-              let ints: Vec<usize> = c
+              let ints: Vec<i128> = c
                 .iter()
-                .filter_map(|e| {
-                  if let Expr::Integer(v) = e {
-                    Some(*v as usize)
-                  } else {
-                    None
-                  }
+                .filter_map(|e| match e {
+                  Expr::Integer(v) => Some(*v),
+                  _ => None,
                 })
                 .collect();
               if ints.len() >= 2 {
-                for i in 0..ints.len() - 1 {
-                  perm[ints[i]] = ints[i + 1];
+                for i in 0..ints.len() {
+                  sigma.insert(ints[i], ints[(i + 1) % ints.len()]);
                 }
-                perm[ints[ints.len() - 1]] = ints[0];
               }
             }
           }
-          // Invert if n < 0
-          let (perm, n_abs) = if n < 0 {
-            let mut inv = vec![0usize; max_elem + 1];
-            for i in 1..=max_elem {
-              inv[perm[i]] = i;
-            }
-            inv[0] = 0;
-            (inv, (-n) as u128)
-          } else {
-            (perm, n as u128)
-          };
-          // Compute σ^n_abs by decomposing into disjoint cycles and shifting
-          // each cycle by n_abs mod cycle_len. This is the same trick used
-          // for the list-form branch but adapted to a 1-indexed map.
-          let mut result: Vec<usize> = (0..=max_elem).collect();
-          let mut visited = vec![false; max_elem + 1];
-          visited[0] = true;
-          for start in 1..=max_elem {
-            if visited[start] {
-              continue;
-            }
-            let mut cycle = Vec::new();
-            let mut curr = start;
-            while !visited[curr] {
-              visited[curr] = true;
-              cycle.push(curr);
-              curr = perm[curr];
-            }
-            let cycle_len = cycle.len();
-            let shift = (n_abs % cycle_len as u128) as usize;
-            for (i, &pos) in cycle.iter().enumerate() {
-              result[pos] = cycle[(i + shift) % cycle_len];
-            }
-          }
-          // Build canonical Cycles from result: extract cycles, skip fixed
-          // points, rotate each so its smallest element comes first, and
-          // sort cycles by smallest element.
-          let mut visited2 = vec![false; max_elem + 1];
-          visited2[0] = true;
+          // σ^n shifts each cycle by n mod its length (n < 0 runs it
+          // backwards). Cycles come out rotated to their smallest point
+          // first and sorted by it, the canonical Cycles form.
+          let mut visited = std::collections::BTreeSet::new();
           let mut out_cycles: Vec<Vec<i128>> = Vec::new();
-          for start in 1..=max_elem {
-            if visited2[start] {
+          for &start in sigma.keys() {
+            if visited.contains(&start) {
               continue;
             }
             let mut cycle = Vec::new();
             let mut curr = start;
-            while !visited2[curr] {
-              visited2[curr] = true;
-              cycle.push(curr as i128);
-              curr = result[curr];
+            while visited.insert(curr) {
+              cycle.push(curr);
+              curr = sigma[&curr];
             }
-            if cycle.len() >= 2 {
-              let min_idx = cycle
-                .iter()
-                .enumerate()
-                .min_by_key(|(_, v)| *v)
-                .map_or(0, |(i, _)| i);
-              cycle.rotate_left(min_idx);
-              out_cycles.push(cycle);
+            let len = cycle.len();
+            let shift = n.rem_euclid(len as i128) as usize;
+            // The image of cycle[i] under σ^n is cycle[i + shift]; walk
+            // those images to split the power into its own cycles.
+            let image = |i: usize| (i + shift) % len;
+            let mut seen = vec![false; len];
+            for first in 0..len {
+              if seen[first] {
+                continue;
+              }
+              let mut sub = Vec::new();
+              let mut i = first;
+              while !seen[i] {
+                seen[i] = true;
+                sub.push(cycle[i]);
+                i = image(i);
+              }
+              if sub.len() >= 2 {
+                let min_idx = sub
+                  .iter()
+                  .enumerate()
+                  .min_by_key(|(_, v)| **v)
+                  .map_or(0, |(i, _)| i);
+                sub.rotate_left(min_idx);
+                out_cycles.push(sub);
+              }
             }
           }
           out_cycles.sort_by_key(|c| c[0]);
@@ -8700,6 +8845,17 @@ pub fn dispatch_list_operations(
           return Some(Ok(call1("Cycles", Expr::List(cycle_exprs.into()))));
         }
       }
+    }
+    // A list that is no permutation of 1..n has no length, support or
+    // extremes.
+    "PermutationLength" | "PermutationSupport" | "PermutationMax"
+    | "PermutationMin"
+      if args.len() == 1
+        && matches!(&args[0], Expr::List(_))
+        && permutation_list_indices(name, &args[0], false).is_none() =>
+    {
+      emit_permlist(name, &args[0]);
+      return Some(Ok(unevaluated(name, args)));
     }
     // PermutationLength[perm] — number of non-fixed points
     // Of a permutation group: the union of its generators' supports.
@@ -8952,7 +9108,7 @@ pub fn dispatch_list_operations(
         if let Some(m) = min_val {
           return Some(Ok(Expr::Integer(m)));
         }
-        return Some(Ok(call0("Infinity")));
+        return Some(Ok(id_expr("Infinity")));
       }
     }
     // Splice[list] and Splice[list, head] — stay unevaluated; splicing is done
@@ -11607,6 +11763,17 @@ fn array_rules_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // Normalization failed — fall through to the default-value handling.
   }
 
+  // Only a full (rectangular) array has rules; an atom is none.
+  let rectangular = matches!(&args[0], Expr::List(_))
+    && matches!(
+      list_helpers_ast::array_q_ast(&args[0]),
+      Ok(Expr::Identifier(ref t)) if t == "True"
+    );
+  if !rectangular {
+    crate::emit_message("ArrayRules::rect: Nonrectangular array encountered.");
+    return Ok(unevaluated("ArrayRules", args));
+  }
+
   let mut rules: Vec<Expr> = Vec::new();
 
   fn collect_rules(
@@ -11950,6 +12117,15 @@ fn build_inner_sparse(
   build_sparse_array_csr(&sa.dims, &new_default, &new_entries)
 }
 
+/// `<head>::permlist` for a list that is no permutation.
+fn emit_permlist(head: &str, list: &Expr) {
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    &format!("{head}::permlist: Invalid permutation list "),
+    list,
+    ".",
+  ));
+}
+
 /// The zero-based images of a permutation list, or `None` for an argument
 /// that names no permutation. A permutation list has to be a
 /// rearrangement of `1..n`; a repeat, a zero or a value past the end used
@@ -11980,10 +12156,7 @@ pub fn permutation_list_indices(
     .any(|(i, &value)| value != i as i128 + 1)
   {
     if report {
-      crate::emit_message(&format!(
-        "{head}::permlist: Invalid permutation list {}.",
-        crate::syntax::format_expr(expr, crate::syntax::ExprForm::Output)
-      ));
+      emit_permlist(head, expr);
     }
     return None;
   }
@@ -12361,4 +12534,24 @@ fn sparse_array_message_dims(rule: &Expr, dims: &Expr) -> Expr {
     _ => 1,
   };
   Expr::List(vec![dims.clone(); rank].into())
+}
+
+/// `name::normal` for an atomic first argument of a sorting function,
+/// reported under its own name (not the `Sort` it delegates to).
+fn sort_atom_normal(name: &str, args: &[Expr]) -> Option<Expr> {
+  // An association is atomic too, but sorts by value.
+  let atom = !matches!(&args[0], Expr::Association(_))
+    && matches!(
+      crate::evaluator::evaluate_function_call_ast("AtomQ", &args[..1]),
+      Ok(Expr::Identifier(ref t)) if t == "True"
+    );
+  if !atom {
+    return None;
+  }
+  let call = unevaluated(name, args);
+  crate::emit_message(&format!(
+    "{name}::normal: Nonatomic expression expected at position 1 in {}.",
+    crate::syntax::format_expr(&call, crate::syntax::ExprForm::Output)
+  ));
+  Some(call)
 }

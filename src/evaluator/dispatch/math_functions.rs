@@ -1,6 +1,6 @@
 use super::*;
 use crate::functions::math_ast::{
-  expr_to_rational, gcd_i128, gcd_u64, make_rational, make_sqrt, rat_reduce,
+  expr_to_rational, gcd_i128, make_rational, make_sqrt, rat_reduce,
 };
 
 /// Columnwise quartile-family statistic for a matrix argument.
@@ -150,6 +150,39 @@ fn flatten_coordinate_points(expr: &Expr, out: &mut Vec<Vec<Expr>>) {
   }
 }
 
+/// The shape rules of the correlation-like distances: an argument deeper
+/// than a vector is `::nv`, two vectors of different lengths `::bldim`.
+/// The refused call, unevaluated, or `None`.
+fn vector_distance_shape_check(name: &str, args: &[Expr]) -> Option<Expr> {
+  use crate::syntax::MessagePiece;
+  {
+    for (i, a) in args.iter().enumerate() {
+      if let Expr::List(items) = a
+        && items.iter().any(|x| matches!(x, Expr::List(_)))
+      {
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          MessagePiece::Text(format!("{name}::nv: The argument ")),
+          MessagePiece::Expr(a),
+          MessagePiece::Text(format!(" at position {} of ", i + 1)),
+          MessagePiece::Expr(&unevaluated(name, args)),
+          MessagePiece::Text(" should be a number or vector.".to_string()),
+        ]));
+        return Some(unevaluated(name, args));
+      }
+    }
+  }
+  if let (Expr::List(u), Expr::List(v)) = (&args[0], &args[1])
+    && !u.is_empty()
+    && !v.is_empty()
+    && u.len() != v.len()
+  {
+    return Some(crate::functions::math_ast::numerical::distance_bldim(
+      name, args,
+    ));
+  }
+  None
+}
+
 pub fn dispatch_math_functions(
   name: &str,
   args: &[Expr],
@@ -169,6 +202,9 @@ pub fn dispatch_math_functions(
     crate::functions::math_ast::infinite_argument_value(name, args)
   {
     return Some(Ok(value));
+  }
+  if let Some(result) = parity_reflection(name, args) {
+    return Some(result);
   }
   match name {
     // AST-native math functions
@@ -572,6 +608,13 @@ pub fn dispatch_math_functions(
         }
         return Some(Ok(call));
       }
+      // Only numbers have a quotient and a remainder.
+      if !args
+        .iter()
+        .all(crate::functions::predicate_ast::is_numeric_q)
+      {
+        return Some(Ok(unevaluated("QuotientRemainder", args)));
+      }
       let q = match crate::functions::math_ast::quotient_ast(args) {
         Ok(v) => v,
         Err(e) => return Some(Err(e)),
@@ -879,7 +922,7 @@ pub fn dispatch_math_functions(
     "LocationTest" if !args.is_empty() => {
       return Some(crate::functions::math_ast::location_test_ast(args));
     }
-    "DistributionFitTest" if args.len() >= 2 => {
+    "DistributionFitTest" if !args.is_empty() => {
       return Some(crate::functions::math_ast::distribution_fit_test_ast(args));
     }
     "KolmogorovSmirnovTest"
@@ -887,7 +930,7 @@ pub fn dispatch_math_functions(
     | "CramerVonMisesTest"
     | "KuiperTest"
     | "WatsonUSquareTest"
-      if args.len() >= 2 =>
+      if !args.is_empty() =>
     {
       return Some(crate::functions::math_ast::named_fit_test_ast(name, args));
     }
@@ -1383,6 +1426,19 @@ pub fn dispatch_math_functions(
     }
     "BesselJ" if args.len() == 2 => {
       return Some(crate::functions::math_ast::bessel_j_ast(args));
+    }
+    // An exact parameter q past the machine integers is not evaluated.
+    "MathieuS" | "MathieuC" | "MathieuSPrime" | "MathieuCPrime"
+      if args.len() == 3
+        && (matches!(&args[1], Expr::Integer(q) if i64::try_from(*q).is_err())
+          || matches!(&args[1], Expr::BigInteger(_))
+          // The characteristic value and q set the ODE's step count.
+          || args[..2].iter().any(|e| {
+            crate::functions::math_ast::try_eval_to_f64(e)
+              .is_some_and(|v| v.abs() > 1.0e12)
+          })) =>
+    {
+      return Some(Ok(unevaluated(name, args)));
     }
     "MathieuS" if args.len() == 3 => {
       return Some(crate::functions::math_ast::mathieu_s_ast(args));
@@ -2123,6 +2179,52 @@ pub fn dispatch_math_functions(
     }
     "RandomComplex" => {
       return Some(crate::functions::math_ast::random_complex_ast(args));
+    }
+    // A count past the machine integers reaches the RandomReal that draws
+    // the values, which refuses it; the call stays as it is.
+    "RandomColor" | "RandomDate" | "RandomTime"
+      if matches!(args.last(), Some(Expr::Integer(n)) if i64::try_from(*n).is_err())
+        || matches!(args.last(), Some(Expr::BigInteger(_))) =>
+    {
+      let range = match name {
+        "RandomColor" => {
+          Some(Expr::List(vec![Expr::Integer(0), Expr::Integer(1)].into()))
+        }
+        "RandomTime" => Some(Expr::List(
+          vec![Expr::Integer(0), Expr::Integer(86400)].into(),
+        )),
+        // This year, in absolute seconds.
+        _ => crate::functions::datetime_ast::date_list_ast(&[])
+          .ok()
+          .and_then(|d| match &d {
+            Expr::List(f) => f.first().and_then(expr_to_i128),
+            _ => None,
+          })
+          .and_then(|year| {
+            let start = |y: i128| {
+              evaluate_expr_to_expr(&Expr::FunctionCall {
+                name: "AbsoluteTime".into(),
+                args: vec![Expr::List(vec![Expr::Integer(y)].into())].into(),
+              })
+              .ok()
+            };
+            Some(Expr::List(vec![start(year)?, start(year + 1)?].into()))
+          }),
+      };
+      if let (Some(range), Some(count)) = (range, args.last()) {
+        let random_real = Expr::FunctionCall {
+          name: "RandomReal".into(),
+          args: vec![range, count.clone()].into(),
+        };
+        crate::emit_message(&format!(
+          "RandomReal::array: The array dimensions {} given in position 2 \
+           of {} should be a list of non-negative machine-sized integers \
+           giving the dimensions for the result.",
+          crate::syntax::expr_to_string(count),
+          crate::syntax::expr_to_string(&random_real)
+        ));
+      }
+      return Some(Ok(unevaluated(name, args)));
     }
     "RandomColor" if args.len() <= 2 => {
       return Some(crate::functions::math_ast::random_color_ast(args));
@@ -3235,19 +3337,21 @@ pub fn dispatch_math_functions(
     // Uses the full list of primitive roots (PrimitiveRootList[n]); returns
     // unevaluated when no primitive root reaches k (matching wolframscript).
     "PrimitiveRoot" if args.len() == 2 => {
-      if let (Some(n), Some(k)) =
-        (expr_to_i128(&args[0]), expr_to_i128(&args[1]))
-        && n > 1
+      if let (Some(n), Some(k)) = (
+        expr_to_bigint_exact(&args[0]),
+        expr_to_bigint_exact(&args[1]),
+      ) && n > num_bigint::BigInt::from(1)
       {
-        let n_u = n as u64;
-        let phi = euler_totient(n_u);
-        for g in 1..n_u {
-          if (g as i128) >= k && is_primitive_root(g, n_u, phi) {
-            return Some(Ok(Expr::Integer(g as i128)));
-          }
-        }
-        // No primitive root >= k: leave unevaluated.
-        return Some(Ok(unevaluated("PrimitiveRoot", args)));
+        let start = k.max(num_bigint::BigInt::from(1));
+        return Some(Ok(
+          match primitive_root_data(&n)
+            .and_then(|data| smallest_primitive_root(&n, &data, start))
+          {
+            Some(g) => crate::functions::math_ast::bigint_to_expr(g),
+            // No primitive root, or none from k on.
+            None => unevaluated("PrimitiveRoot", args),
+          },
+        ));
       }
     }
     // PrimitiveRoot[n] — smallest primitive root modulo n
@@ -3259,66 +3363,35 @@ pub fn dispatch_math_functions(
           ));
           return Some(Ok(unevaluated("PrimitiveRoot", args)));
         }
-        let n_val = *n;
-        // Smallest primitive root modulo `m` (g with multiplicative order
-        // equal to EulerPhi[m]), or None when m has no primitive root.
-        let smallest_pr = |m: i128| -> Option<i128> {
-          let phi = crate::functions::math_ast::euler_phi_i128(m);
-          let start = if m == 2 { 1 } else { 2 };
-          for g in start..m {
-            if gcd_i128(g, m) != 1 {
-              continue;
-            }
-            let mut power = g % m;
-            let mut order = 1i128;
-            while power != 1 && order <= phi {
-              power = (power * g) % m;
-              order += 1;
-            }
-            if power == 1 && order == phi {
-              return Some(g);
-            }
-          }
-          None
-        };
-        // Is `m` an odd prime power p^k (k >= 1)?
-        let is_odd_prime_power = |mut m: i128| -> bool {
-          if m < 3 || m % 2 == 0 {
-            return false;
-          }
-          let mut p = 3i128;
-          while p * p <= m && m % p != 0 {
-            p += 2;
-          }
-          let p = if m % p == 0 { p } else { m };
-          while m % p == 0 {
-            m /= p;
-          }
-          m == 1
-        };
+        let n = num_bigint::BigInt::from(*n);
+        let one = num_bigint::BigInt::from(1);
+        let two = num_bigint::BigInt::from(2);
         // For n = 2 p^k (p an odd prime), wolframscript derives the
         // primitive root from p^k rather than searching mod n directly: it
         // takes g = PrimitiveRoot[p^k] and, when g is even, uses g + p^k so
         // that the result is odd (primitive roots mod 2m must be odd).
         // e.g. PrimitiveRoot[10] = 7 (from 2 mod 5), not the smaller 3.
-        if n_val % 2 == 0 {
-          let m = n_val / 2;
-          if m > 1
-            && is_odd_prime_power(m)
-            && let Some(g) = smallest_pr(m)
-          {
-            let result = if g % 2 == 0 { g + m } else { g };
-            return Some(Ok(Expr::Integer(result)));
-          }
-        }
-        // General case: smallest primitive root modulo n directly.
-        match smallest_pr(n_val) {
-          Some(g) => return Some(Ok(Expr::Integer(g))),
-          None => {
-            // No primitive root exists (e.g., n=8, n=12).
-            return Some(Ok(unevaluated("PrimitiveRoot", args)));
-          }
-        }
+        let half = &n / &two;
+        let root = if &half * &two == n && half > two && &half % &two == one {
+          primitive_root_data(&half)
+            .and_then(|data| smallest_primitive_root(&half, &data, two.clone()))
+            .map(|g| {
+              if &g % &two == num_bigint::BigInt::from(0) {
+                g + &half
+              } else {
+                g
+              }
+            })
+        } else {
+          let start = if n == two { one.clone() } else { two.clone() };
+          primitive_root_data(&n)
+            .and_then(|data| smallest_primitive_root(&n, &data, start))
+        };
+        return Some(Ok(match root {
+          Some(g) => crate::functions::math_ast::bigint_to_expr(g),
+          // No primitive root exists (e.g., n=8, n=12).
+          None => unevaluated("PrimitiveRoot", args),
+        }));
       }
     }
     "CoprimeQ" => {
@@ -3943,9 +4016,12 @@ pub fn dispatch_math_functions(
       return Some(crate::functions::math_ast::trig_reduce_ast(args));
     }
     // The wave functions thread over a list of points: SquareWave[{0.4,
-    // 1.2}] and SquareWave[{min, max}, {0.4, 1.2}] are lists of values.
+    // 1.2}] and SquareWave[{min, max}, {0.4, 1.2}] are lists of values (a
+    // first argument that is no {min, max} pair leaves the call alone).
     "SquareWave" | "TriangleWave" | "SawtoothWave"
-      if (args.len() == 1 || args.len() == 2)
+      if (args.len() == 1
+        || args.len() == 2
+          && matches!(&args[0], Expr::List(range) if range.len() == 2))
         && matches!(args.last(), Some(Expr::List(_))) =>
     {
       let Some(Expr::List(points)) = args.last() else {
@@ -3973,6 +4049,16 @@ pub fn dispatch_math_functions(
     }
     "ParabolicCylinderD" if args.len() == 2 => {
       return Some(crate::functions::math_ast::parabolic_cylinder_d_ast(args));
+    }
+    // No coordinates convert to none.
+    "FromPolarCoordinates"
+    | "ToPolarCoordinates"
+    | "FromSphericalCoordinates"
+    | "ToSphericalCoordinates"
+      if args.len() == 1
+        && matches!(&args[0], Expr::List(v) if v.is_empty()) =>
+    {
+      return Some(Ok(args[0].clone()));
     }
     // An array of points (`{{x1, y1}, {x2, y2}, …}`) is converted along its
     // last dimension: each point on its own.
@@ -4584,6 +4670,17 @@ pub fn dispatch_math_functions(
       return Some(Ok(unevaluated("CoordinateBoundingBox", args)));
     }
     "ChessboardDistance" | "ChebyshevDistance" if args.len() == 2 => {
+      let infinity = Expr::Identifier("Infinity".to_string());
+      if let Some(result) =
+        crate::functions::math_ast::numerical::norm_distance_fallback(
+          name,
+          args,
+          Some(infinity),
+          false,
+        )
+      {
+        return Some(result);
+      }
       // ChessboardDistance[{a1,...,an}, {b1,...,bn}] = Max[Abs[a1-b1], ..., Abs[an-bn]]
       if let (Expr::List(a), Expr::List(b)) = (&args[0], &args[1])
         && a.len() == b.len()
@@ -4679,6 +4776,9 @@ pub fn dispatch_math_functions(
       }
     }
     "CosineDistance" if args.len() == 2 => {
+      if let Some(refused) = vector_distance_shape_check(name, args) {
+        return Some(Ok(refused));
+      }
       // CosineDistance[u, v] = 1 - (u . Conjugate[v]) / (Norm[u] * Norm[v])
       // Scalar form: CosineDistance[x, y] = 1 - (x * Conjugate[y]) / (|x| * |y|).
       let is_scalar = |e: &Expr| !matches!(e, Expr::List(_));
@@ -4900,43 +5000,86 @@ pub fn dispatch_math_functions(
       }
     }
     // NormalizedSquaredEuclideanDistance[u, v]
-    // = (1/2) * Total[(u-v)^2] / (Total[(u-Mean[u])^2] + Total[(v-Mean[v])^2])
+    // = (1/2) Norm[cu - cv]^2 / (Norm[cu]^2 + Norm[cv]^2), with the centered
+    // vectors cu = u - Mean[u] and cv = v - Mean[v]. Vanishing spreads (a
+    // single entry, constant vectors, two numbers) give 0.
     "NormalizedSquaredEuclideanDistance" if args.len() == 2 => {
+      let is_number = |e: &Expr| {
+        matches!(
+          evaluate_function_call_ast("NumberQ", std::slice::from_ref(e)),
+          Ok(Expr::Identifier(ref t)) if t == "True"
+        )
+      };
+      if is_number(&args[0]) && is_number(&args[1]) {
+        return Some(Ok(Expr::Integer(0)));
+      }
       if let (Expr::List(u), Expr::List(v)) = (&args[0], &args[1]) {
         if u.len() != v.len() || u.is_empty() {
           return None;
         }
-        // Build expression: Divide[Total[Power[Subtract[u,v], 2]], 2 * Plus[Total[...], Total[...]]]
-        let diff_sq: Vec<Expr> = u
+        let mean_u = call1("Mean", Expr::List(u.clone()));
+        let mean_v = call1("Mean", Expr::List(v.clone()));
+        let abs_sq = |e: Expr| pow(call1("Abs", e), Expr::Integer(2));
+        let diff: Vec<Expr> = u
           .iter()
           .zip(v.iter())
           .map(|(ui, vi)| {
-            pow(plus(vec![ui.clone(), neg(vi.clone())]), Expr::Integer(2))
+            abs_sq(plus(vec![
+              ui.clone(),
+              neg(mean_u.clone()),
+              neg(vi.clone()),
+              mean_v.clone(),
+            ]))
           })
           .collect();
-        let numerator = call1("Total", Expr::List(diff_sq.into()));
-        // Variance-like terms
-        let mean_u = call1("Mean", Expr::List(u.clone()));
-        let mean_v = call1("Mean", Expr::List(v.clone()));
-        let sq =
-          |x: Expr, m: Expr| pow(plus(vec![x, neg(m)]), Expr::Integer(2));
-        let var_u: Vec<Expr> =
-          u.iter().map(|ui| sq(ui.clone(), mean_u.clone())).collect();
-        let var_v: Vec<Expr> =
-          v.iter().map(|vi| sq(vi.clone(), mean_v.clone())).collect();
-        let denominator = plus(vec![
-          call1("Total", Expr::List(var_u.into())),
-          call1("Total", Expr::List(var_v.into())),
-        ]);
+        let spread: Vec<Expr> = u
+          .iter()
+          .map(|ui| abs_sq(plus(vec![ui.clone(), neg(mean_u.clone())])))
+          .chain(
+            v.iter()
+              .map(|vi| abs_sq(plus(vec![vi.clone(), neg(mean_v.clone())]))),
+          )
+          .collect();
+        let denominator = match evaluate_expr_to_expr(&plus(spread)) {
+          Ok(d) => d,
+          Err(e) => return Some(Err(e)),
+        };
+        if matches!(denominator, Expr::Integer(0))
+          || matches!(denominator, Expr::Real(f) if f == 0.0)
+        {
+          return Some(Ok(Expr::Integer(0)));
+        }
         let result = times(vec![
           call("Rational", vec![Expr::Integer(1), Expr::Integer(2)]),
-          times(vec![numerator, pow(denominator, Expr::Integer(-1))]),
+          plus(diff),
+          pow(denominator, Expr::Integer(-1)),
         ]);
         return Some(evaluate_expr_to_expr(&result));
       }
     }
     // CorrelationDistance[u, v] — 1 - Correlation[u, v]
     "CorrelationDistance" if args.len() == 2 => {
+      if let Some(refused) = vector_distance_shape_check(name, args) {
+        return Some(Ok(refused));
+      }
+      match (&args[0], &args[1]) {
+        // Two numbers are perfectly correlated.
+        (a, b)
+          if crate::functions::predicate_ast::is_numeric_q(a)
+            && crate::functions::predicate_ast::is_numeric_q(b) =>
+        {
+          let inexact = crate::functions::math_ast::numeric_utils::contains_inexact_real(a)
+            || crate::functions::math_ast::numeric_utils::contains_inexact_real(b);
+          return Some(Ok(if inexact {
+            Expr::Real(0.0)
+          } else {
+            Expr::Integer(0)
+          }));
+        }
+        (Expr::List(u), Expr::List(v))
+          if !u.is_empty() && u.len() == v.len() => {}
+        _ => return Some(Ok(unevaluated("CorrelationDistance", args))),
+      }
       // Build 1 - Correlation[u, v] and evaluate
       let corr_expr =
         call("Correlation", vec![args[0].clone(), args[1].clone()]);
@@ -5089,18 +5232,34 @@ pub fn dispatch_math_functions(
     }
     // PrimitiveRootList[n] — list of primitive roots modulo n
     "PrimitiveRootList" if args.len() == 1 => {
-      if let Some(n) = expr_to_i128(&args[0]) {
-        if n <= 1 {
+      if let Some(n) = expr_to_bigint_exact(&args[0]) {
+        if n <= num_bigint::BigInt::from(1) {
           return Some(Ok(Expr::List(vec![].into())));
         }
-        let n = n as u64;
-        let phi = euler_totient(n);
-        let mut roots = Vec::new();
-        for g in 1..n {
-          if is_primitive_root(g, n, phi) {
-            roots.push(Expr::Integer(g as i128));
-          }
+        let Some(data) = primitive_root_data(&n) else {
+          return Some(Ok(Expr::List(vec![].into())));
+        };
+        use num_traits::ToPrimitive;
+        let Some(n_u) = n.to_u64().filter(|m| i64::try_from(*m).is_ok()) else {
+          crate::emit_message(&format!(
+            "Range::range: Range specification in Range[{}] does not have \
+             appropriate bounds.",
+            n - 1
+          ));
+          return Some(Ok(unevaluated("PrimitiveRootList", args)));
+        };
+        // There are EulerPhi[EulerPhi[n]] roots, at most n of them.
+        if let Err(e) = crate::evaluator::reserve_memory(
+          n_u as u128 * std::mem::size_of::<Expr>() as u128 / 2,
+        ) {
+          return Some(Err(e));
         }
+        let roots: Vec<Expr> = (1..n_u)
+          .filter(|&g| {
+            is_primitive_root_big(&num_bigint::BigInt::from(g), &n, &data)
+          })
+          .map(|g| Expr::Integer(g as i128))
+          .collect();
         return Some(Ok(Expr::List(roots.into())));
       }
     }
@@ -5250,22 +5409,22 @@ pub fn dispatch_math_functions(
         if n < 0 {
           return None;
         }
-        let n = n as u64;
-        // Compute iteratively: af(0) = 0, af(k) = k! - af(k-1)
-        let mut factorials: Vec<BigInt> = vec![BigInt::from(1u64)];
-        for k in 1..=n {
-          factorials.push(factorials.last().unwrap() * BigInt::from(k));
+        // The result has about n log2(n) bits.
+        if n > 1_000_000
+          && let Err(e) = crate::evaluator::reserve_memory(
+            (n as u128).saturating_mul(128 - n.leading_zeros() as u128) / 8,
+          )
+        {
+          return Some(Err(e));
         }
-        let mut af = BigInt::from(0);
-        for k in 1..=n {
-          af = &factorials[k as usize] - &af;
+        // af(0) = 0, af(k) = k! - af(k-1), with a running factorial.
+        let mut fact = BigInt::from(1u64);
+        let mut af = BigInt::from(0u64);
+        for k in 1..=n as u64 {
+          fact *= BigInt::from(k);
+          af = &fact - &af;
         }
-        let result_str = af.to_string();
-        if let Ok(v) = result_str.parse::<i128>() {
-          return Some(Ok(Expr::Integer(v)));
-        }
-        // For very large values, return as string
-        return Some(Ok(Expr::Integer(result_str.parse().unwrap_or(0))));
+        return Some(Ok(crate::functions::math_ast::bigint_to_expr(af)));
       }
     }
     // AlphabeticOrder[] and AlphabeticOrder[lang] are operator forms.
@@ -5336,19 +5495,22 @@ pub fn dispatch_math_functions(
       if let (Some(k), Some(n)) =
         (expr_to_i128(&args[0]), expr_to_i128(&args[1]))
       {
-        if n == 0 {
-          return Some(Ok(Expr::Integer(1)));
+        if k < 0 {
+          crate::emit_message(&format!(
+            "SquaresR::pint: The value {k} for argument 1 must be a \
+             non-negative integer."
+          ));
+          return Some(Ok(unevaluated(name, args)));
         }
-        if n < 0 {
-          return Some(Ok(Expr::Integer(0)));
+        // Past the machine integers wolframscript's own recursion breaks
+        // down; the call stays as it is.
+        if i64::try_from(k).is_err() || i64::try_from(n).is_err() {
+          return Some(Ok(unevaluated(name, args)));
         }
-        let n = n as i64;
-        let k = k as usize;
-        // Brute-force count: enumerate all integer tuples with sum of squares = n
-        // Each component ranges from -isqrt(n) to isqrt(n)
-        let max_val = (n as f64).sqrt() as i64;
-        let count = count_squares_r(k, n, max_val, 0);
-        return Some(Ok(Expr::Integer(count as i128)));
+        return Some(
+          squares_r(k as u64, n)
+            .map(crate::functions::math_ast::bigint_to_expr),
+        );
       }
     }
     // AddSides[rel, expr] — add expr to both sides of a relation
@@ -5519,8 +5681,8 @@ pub fn dispatch_math_functions(
           let result = plus(vec![d, scale(m, 60), scale(s, 3600)]);
           return Some(evaluate_expr_to_expr(&result));
         }
-        // FromDMS[n] where n is just degrees
-        Expr::Integer(_) | Expr::Real(_) => {
+        // FromDMS[n] where n is just degrees, a numeric constant included.
+        other if crate::functions::predicate_ast::is_numeric_q(other) => {
           return Some(Ok(args[0].clone()));
         }
         // `FromDMS["30°15'50\""]`, `FromDMS["30d15m50s"]`.
@@ -5776,6 +5938,49 @@ fn q_one(q_expr: &Expr) -> Expr {
   }
 }
 
+/// `QGamma[z, q]` (`factorial` false) or `QFactorial[z, q]` at `q = 0` or
+/// `q = 1`, exact or machine. At 1 they are `Gamma[z]` and `z!`, exact even
+/// for `q = 1.`; at 0 every factor is 1, so the value is 1 (`1.` with a
+/// machine argument), but for the poles at the non-positive integers
+/// (QGamma) or the negative ones (QFactorial). `None` for another `q`, or a
+/// symbolic `z` at 0.
+fn q_function_at_zero_or_one(
+  z: &Expr,
+  q: &Expr,
+  factorial: bool,
+) -> Option<Result<Expr, InterpreterError>> {
+  let q_value = match q {
+    Expr::Integer(v) => *v as f64,
+    Expr::Real(v) => *v,
+    _ => return None,
+  };
+  if q_value == 1.0 {
+    let head = if factorial { "Factorial" } else { "Gamma" };
+    return Some(crate::evaluator::evaluate_function_call_ast(
+      head,
+      std::slice::from_ref(z),
+    ));
+  }
+  if q_value != 0.0 {
+    return None;
+  }
+  let numeric = crate::functions::math_ast::try_eval_to_f64(z)
+    .map(|v| (v, 0.0))
+    .or_else(|| crate::functions::math_ast::try_extract_complex_f64(z));
+  let (re, im) = numeric?;
+  let pole = if factorial { -1.0 } else { 0.0 };
+  if im == 0.0 && re.fract() == 0.0 && re <= pole {
+    return Some(Ok(id_expr("ComplexInfinity")));
+  }
+  let inexact = matches!(q, Expr::Real(_))
+    || crate::functions::math_ast::contains_inexact_real(z);
+  Some(Ok(if inexact {
+    Expr::Real(1.0)
+  } else {
+    Expr::Integer(1)
+  }))
+}
+
 /// QGamma[z, q] — the q-gamma function. For a positive integer first argument
 /// `n`, `QGamma[n, q] = QFactorial[n-1, q] = ∏_{i=1}^{n-1} [i]_q`. Non-positive
 /// integers are poles (ComplexInfinity). With a numeric `q` the exact value is
@@ -5786,10 +5991,16 @@ fn qgamma_ast(z_expr: &Expr, q_expr: &Expr) -> Result<Expr, InterpreterError> {
   use crate::functions::math_ast::{expr_to_f64, expr_to_i128};
 
   let unevaluated = || Ok(call("QGamma", vec![z_expr.clone(), q_expr.clone()]));
+  if let Some(value) = q_function_at_zero_or_one(z_expr, q_expr, false) {
+    return value;
+  }
 
   let Some(n) = expr_to_i128(z_expr) else {
     return unevaluated();
   };
+  if i64::try_from(n).is_err() {
+    return unevaluated();
+  }
   if n <= 0 {
     // Poles at the non-positive integers.
     return Ok(id_expr("ComplexInfinity"));
@@ -6007,8 +6218,12 @@ fn qfactorial_ast(
   n_expr: &Expr,
   q_expr: &Expr,
 ) -> Result<Expr, InterpreterError> {
+  if let Some(value) = q_function_at_zero_or_one(n_expr, q_expr, true) {
+    return value;
+  }
   let n = match crate::functions::math_ast::expr_to_i128(n_expr) {
-    Some(n) if n >= 0 => n as usize,
+    // Past the machine integers it stays as it is.
+    Some(n) if (0..=i64::MAX as i128).contains(&n) => n as usize,
     _ => {
       return Ok(call("QFactorial", vec![n_expr.clone(), q_expr.clone()]));
     }
@@ -6027,6 +6242,15 @@ fn qfactorial_ast(
   {
     return Ok(call("QFactorial", vec![n_expr.clone(), q_expr.clone()]));
   }
+
+  // n factors, the k-th of about k log2 |q| bits for an exact q.
+  let q_bits = crate::functions::math_ast::expr_to_f64(q_expr)
+    .map_or(1.0, |q| q.abs().log2().abs().max(1.0));
+  crate::evaluator::reserve_memory(
+    ((n as f64).powi(2) * q_bits / 16.0
+      + (n as f64) * std::mem::size_of::<Expr>() as f64)
+      .min(1e30) as u128,
+  )?;
 
   // Compute product of [k]_q for k = 1 to n
   let mut factors = Vec::new();
@@ -8520,82 +8744,88 @@ fn sqrt_of(arg: Expr) -> Expr {
   )
 }
 
-/// Euler's totient function
-fn euler_totient(mut n: u64) -> u64 {
-  let mut result = n;
-  let mut p = 2u64;
-  while p * p <= n {
-    if n.is_multiple_of(p) {
-      while n.is_multiple_of(p) {
-        n /= p;
-      }
-      result -= result / p;
-    }
-    p += 1;
-  }
-  if n > 1 {
-    result -= result / n;
-  }
-  result
-}
-
-/// Check if g is a primitive root modulo n
-fn is_primitive_root(g: u64, n: u64, phi: u64) -> bool {
-  if gcd_u64(g, n) != 1 {
-    return false;
-  }
-  // g is a primitive root iff g^(phi/p) != 1 (mod n) for all prime factors p of phi
-  let mut temp_phi = phi;
-  let mut p = 2u64;
-  while p * p <= temp_phi {
-    if temp_phi.is_multiple_of(p) {
-      if pow_mod(g, phi / p, n) == 1 {
-        return false;
-      }
-      while temp_phi.is_multiple_of(p) {
-        temp_phi /= p;
-      }
-    }
-    p += 1;
-  }
-  !(temp_phi > 1 && pow_mod(g, phi / temp_phi, n) == 1)
-}
-
-fn pow_mod(mut base: u64, mut exp: u64, modulus: u64) -> u64 {
-  let mut result = 1u64;
-  base %= modulus;
-  while exp > 0 {
-    if exp % 2 == 1 {
-      result = (result as u128 * base as u128 % modulus as u128) as u64;
-    }
-    exp >>= 1;
-    base = (base as u128 * base as u128 % modulus as u128) as u64;
-  }
-  result
-}
-
 /// Kronecker symbol — generalization of Jacobi symbol to all integers
 /// Count representations of n as sum of k squares (brute force recursion)
-fn count_squares_r(
-  k: usize,
-  remaining: i64,
-  max_val: i64,
-  depth: usize,
-) -> i64 {
-  if depth == k {
-    return i64::from(remaining == 0);
+/// r_k(n), the number of ways to write n as a sum of k squares of integers
+/// (signs and order counted). The sums of two, four and eight squares
+/// have divisor formulas; any other k raises the theta series
+/// 1 + 2 Σ q^(j²) to the k-th power, truncated past q^n. wolframscript
+/// counts the empty sum of no squares as 0 even for n = 0.
+fn squares_r(k: u64, n: i128) -> Result<num_bigint::BigInt, InterpreterError> {
+  use num_bigint::BigInt;
+  if n < 0 || k == 0 {
+    return Ok(BigInt::from(0));
   }
-  let mut count = 0i64;
-  let limit = (remaining as f64).sqrt() as i64;
-  let limit = limit.min(max_val);
-  for v in -limit..=limit {
-    let sq = v * v;
-    if sq > remaining {
-      continue;
+  if n == 0 {
+    return Ok(BigInt::from(1));
+  }
+  let divisors = || (1..=n).filter(move |d| n % d == 0);
+  match k {
+    // 4 (d1(n) - d3(n)), with di the divisors ≡ i mod 4
+    2 => {
+      let s: i128 = divisors()
+        .map(|d| match d % 4 {
+          1 => 1,
+          3 => -1,
+          _ => 0,
+        })
+        .sum();
+      return Ok(BigInt::from(4 * s));
     }
-    count += count_squares_r(k, remaining - sq, max_val, depth + 1);
+    // 8 Σ d over the divisors not divisible by 4
+    4 => {
+      let s: BigInt = divisors().filter(|d| d % 4 != 0).map(BigInt::from).sum();
+      return Ok(s * 8);
+    }
+    // 16 Σ (-1)^(n+d) d³
+    8 => {
+      let s: BigInt = divisors()
+        .map(|d| {
+          let cube = BigInt::from(d).pow(3);
+          if (n + d) % 2 == 0 { cube } else { -cube }
+        })
+        .sum();
+      return Ok(s * 16);
+    }
+    _ => {}
   }
-  count
+  let n = usize::try_from(n).unwrap_or(usize::MAX);
+  crate::evaluator::reserve_memory(
+    (n as u128 + 1) * 3 * std::mem::size_of::<BigInt>() as u128,
+  )?;
+  // Truncated product of two series in q, keeping the powers 0 … n.
+  let multiply = |a: &[BigInt], b: &[BigInt]| -> Vec<BigInt> {
+    let mut out = vec![BigInt::from(0); n + 1];
+    for (i, x) in a.iter().enumerate().filter(|(_, x)| *x != &BigInt::from(0)) {
+      for (j, y) in b.iter().enumerate().take(n + 1 - i) {
+        out[i + j] += x * y;
+      }
+    }
+    out
+  };
+  let mut theta = vec![BigInt::from(0); n + 1];
+  theta[0] = BigInt::from(1);
+  let mut j = 1usize;
+  while j * j <= n {
+    theta[j * j] = BigInt::from(2);
+    j += 1;
+  }
+  // Binary powering: about log2(k) products of truncated series.
+  let mut result = vec![BigInt::from(0); n + 1];
+  result[0] = BigInt::from(1);
+  let mut base = theta;
+  let mut e = k;
+  while e > 0 {
+    crate::evaluator::check_limits()?;
+    if e & 1 == 1 {
+      result = multiply(&result, &base);
+    }
+    e >>= 1;
+    if e > 0 {
+      base = multiply(&base, &base);
+    }
+  }
+  Ok(result.swap_remove(n))
 }
 
 /// Apply an operation to both sides of a comparison/equation.
@@ -9400,6 +9630,76 @@ fn random_variate_working_precision(
   ))
 }
 
+/// `f[..., -x, ...]` → `±f[..., x, ...]` for the special functions that
+/// are odd or even in one argument, as wolframscript rewrites them for a
+/// negated symbolic argument and a negative exact number alike
+/// (`JacobiDS[-3/2, m]` → `-JacobiDS[3/2, m]`, `CosDegrees[-1]` →
+/// `CosDegrees[1]`). Inexact arguments keep their numeric paths. The
+/// Kelvin functions of an integer order n reflect the order with sign
+/// (-1)^n, and Ber/Bei and ParabolicCylinderD of an integer order n ≥ 0
+/// reflect the argument with sign (-1)^n.
+fn parity_reflection(
+  name: &str,
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  let int_arg = |e: &Expr| match e {
+    Expr::Integer(n) => Some(*n),
+    _ => None,
+  };
+  let (idx, odd) = match (name, args.len()) {
+    (
+      "JacobiSN" | "JacobiSD" | "JacobiSC" | "JacobiNS" | "JacobiDS"
+      | "JacobiCS" | "JacobiEpsilon" | "JacobiAmplitude" | "JacobiZeta"
+      | "InverseJacobiSN" | "InverseJacobiSD" | "InverseJacobiSC"
+      | "InverseJacobiNS" | "InverseJacobiDS" | "InverseJacobiCS",
+      2,
+    ) => (0, true),
+    (
+      "JacobiCN" | "JacobiDN" | "JacobiCD" | "JacobiDC" | "JacobiNC"
+      | "JacobiND",
+      2,
+    ) => (0, false),
+    (
+      "SinDegrees" | "TanDegrees" | "CscDegrees" | "CotDegrees" | "DawsonF"
+      | "FresnelC" | "FresnelS",
+      1,
+    ) => (0, true),
+    ("CosDegrees" | "SecDegrees" | "KelvinBer" | "KelvinBei", 1) => (0, false),
+    // (Not at 0, where only the negative orders are poles.)
+    ("KelvinBer" | "KelvinBei" | "KelvinKer" | "KelvinKei", 2)
+      if int_arg(&args[0]).is_some_and(|n| n < 0)
+        && !matches!(&args[1], Expr::Integer(0)) =>
+    {
+      (0, int_arg(&args[0]).unwrap() % 2 != 0)
+    }
+    ("KelvinBer" | "KelvinBei" | "ParabolicCylinderD", 2)
+      if int_arg(&args[0]).is_some_and(|n| n >= 0) =>
+    {
+      (1, int_arg(&args[0]).unwrap() % 2 != 0)
+    }
+    _ => return None,
+  };
+  let arg = &args[idx];
+  if crate::syntax::contains_inexact(arg) {
+    return None;
+  }
+  let pos = crate::functions::math_ast::strip_negation(arg)?;
+  let mut new_args = args.to_vec();
+  new_args[idx] = pos;
+  let inner =
+    match crate::evaluator::evaluate_function_call_ast(name, &new_args) {
+      Ok(e) => e,
+      Err(e) => return Some(Err(e)),
+    };
+  if !odd {
+    return Some(Ok(inner));
+  }
+  Some(crate::evaluator::evaluate_function_call_ast(
+    "Times",
+    &[Expr::Integer(-1), inner],
+  ))
+}
+
 /// `f[-x]` → `-f[x]` for the odd one-argument functions `Round`,
 /// `IntegerPart` and `FractionalPart` on a symbolic negated argument (`-x`,
 /// `-2 x`, `-x/3`). Number literals keep their direct numeric paths.
@@ -9548,4 +9848,96 @@ fn nielsen_polylog_closed_form(
     }
     _ => None,
   }
+}
+
+/// An Integer or BigInteger as a BigInt.
+fn expr_to_bigint_exact(e: &Expr) -> Option<num_bigint::BigInt> {
+  match e {
+    Expr::Integer(n) => Some(num_bigint::BigInt::from(*n)),
+    Expr::BigInteger(n) => Some(n.clone()),
+    _ => None,
+  }
+}
+
+/// EulerPhi[n] and its prime factors, when n has primitive roots (n is
+/// 2, 4, p^k or 2 p^k for an odd prime p); None otherwise.
+fn primitive_root_data(
+  n: &num_bigint::BigInt,
+) -> Option<(num_bigint::BigInt, Vec<num_bigint::BigInt>)> {
+  use num_bigint::BigInt;
+  let primes_of = |m: &BigInt| -> Option<Vec<(BigInt, u32)>> {
+    let factors = crate::evaluator::evaluate_function_call_ast(
+      "FactorInteger",
+      &[crate::functions::math_ast::bigint_to_expr(m.clone())],
+    )
+    .ok()?;
+    let Expr::List(ref pairs) = factors else {
+      return None;
+    };
+    pairs
+      .iter()
+      .map(|pair| match pair {
+        Expr::List(pe) if pe.len() == 2 => Some((
+          expr_to_bigint_exact(&pe[0])?,
+          u32::try_from(expr_to_bigint_exact(&pe[1])?).ok()?,
+        )),
+        _ => None,
+      })
+      .collect()
+  };
+  let factors = primes_of(n)?;
+  let two = BigInt::from(2);
+  let odd: Vec<&(BigInt, u32)> =
+    factors.iter().filter(|(p, _)| *p != two).collect();
+  let twos = factors.iter().find(|(p, _)| *p == two).map_or(0, |f| f.1);
+  let cyclic = matches!((odd.len(), twos), (0, 1 | 2) | (1, 0 | 1));
+  if !cyclic {
+    return None;
+  }
+  let phi = factors.iter().fold(BigInt::from(1), |acc, (p, e)| {
+    acc * num_traits::pow(p.clone(), (*e - 1) as usize) * (p - 1)
+  });
+  let qs = if phi == BigInt::from(1) {
+    vec![]
+  } else {
+    primes_of(&phi)?.into_iter().map(|(q, _)| q).collect()
+  };
+  Some((phi, qs))
+}
+
+/// Whether g generates the units modulo n.
+fn is_primitive_root_big(
+  g: &num_bigint::BigInt,
+  n: &num_bigint::BigInt,
+  (phi, qs): &(num_bigint::BigInt, Vec<num_bigint::BigInt>),
+) -> bool {
+  use num_bigint::BigInt;
+  let gcd = |mut a: BigInt, mut b: BigInt| {
+    while b != BigInt::from(0) {
+      let r = &a % &b;
+      a = b;
+      b = r;
+    }
+    a
+  };
+  let one = num_bigint::BigInt::from(1);
+  gcd(g.clone(), n.clone()) == one
+    && (g.modpow(phi, n) == &one % n)
+    && qs.iter().all(|q| g.modpow(&(phi / q), n) != one)
+}
+
+/// The smallest primitive root modulo n from `start` on, below n.
+fn smallest_primitive_root(
+  n: &num_bigint::BigInt,
+  data: &(num_bigint::BigInt, Vec<num_bigint::BigInt>),
+  start: num_bigint::BigInt,
+) -> Option<num_bigint::BigInt> {
+  let mut g = start;
+  while &g < n {
+    if is_primitive_root_big(&g, n, data) {
+      return Some(g);
+    }
+    g += 1;
+  }
+  None
 }

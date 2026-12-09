@@ -1,6 +1,58 @@
 use super::*;
 use crate::functions::math_ast::{make_sqrt, rat_reduce};
 
+/// `head::ilsmp` for the width of `head[r, w]`, laid out two-dimensionally.
+fn kernel_width_ilsmp(name: &str, width: &Expr) {
+  use crate::syntax::MessagePiece;
+  crate::emit_message(&crate::syntax::format_message_pieces(&[
+    MessagePiece::Text(format!(
+      "{name}::ilsmp: Single or list of positive machine-sized integers \
+       expected at position 2 of "
+    )),
+    MessagePiece::Expr(width),
+    MessagePiece::Text(".".into()),
+  ]));
+}
+
+/// Validate the sizes of `head[r, w]` once parsed: a width past the
+/// machine integers is `ilsmp` when it is a Real; an Integer one sends
+/// wolframscript through internal errors, and the call stays as it is.
+/// The array must fit in memory. A radius past the width covers it all,
+/// so the radii come back capped where their doubling cannot overflow.
+fn kernel_width_check(
+  name: &str,
+  width: &Expr,
+  radii: &[i128],
+  widths: &[i128],
+  args: &[Expr],
+) -> Result<Vec<i128>, Result<Expr, InterpreterError>> {
+  const MACHINE: i128 = i64::MAX as i128;
+  if widths.iter().any(|w| *w > MACHINE) {
+    let real = match width {
+      Expr::List(items) => items.iter().any(|w| matches!(w, Expr::Real(_))),
+      other => matches!(other, Expr::Real(_)),
+    };
+    if real {
+      kernel_width_ilsmp(name, width);
+    }
+    return Err(Ok(unevaluated(name, args)));
+  }
+  // A scalar width spans every dimension the radii (at least two) imply.
+  let cells = match widths {
+    [w] => (*w as u128).checked_pow(radii.len().max(2) as u32),
+    _ => widths
+      .iter()
+      .try_fold(1u128, |acc, w| acc.checked_mul(*w as u128)),
+  }
+  .unwrap_or(u128::MAX);
+  if let Err(e) = crate::evaluator::reserve_memory(
+    cells.saturating_mul(std::mem::size_of::<Expr>() as u128),
+  ) {
+    return Err(Err(e));
+  }
+  Ok(radii.iter().map(|r| (*r).min(MACHINE)).collect())
+}
+
 /// `BoxMatrix[r, w]` / `DiamondMatrix[r, w]`: the structuring element of
 /// radius `r` centered in a grid `w` wide along each dimension, zero
 /// elsewhere. Both radius and width may be given per dimension.
@@ -24,10 +76,7 @@ fn structuring_element_in_width(
     }
   };
   let ilsmp = || {
-    crate::emit_message(&format!(
-      "{name}::ilsmp: Single or list of positive machine-sized integers expected at position 2 of {}.",
-      crate::syntax::format_expr(width, crate::syntax::ExprForm::Output)
-    ));
+    kernel_width_ilsmp(name, width);
     Some(Ok(unevaluated(name, args)))
   };
   let (Some(radii), Some(widths)) = (spec(radius), spec(width)) else {
@@ -36,6 +85,10 @@ fn structuring_element_in_width(
   if radii.is_empty() || widths.is_empty() || widths.iter().any(|w| *w < 1) {
     return ilsmp();
   }
+  let radii = match kernel_width_check(name, width, &radii, &widths, args) {
+    Ok(radii) => radii,
+    Err(result) => return Some(result),
+  };
   // A scalar broadcasts over the rank the other argument implies; a plain
   // `BoxMatrix[r, w]` with both scalar is two-dimensional.
   let rank = match (radius, width) {
@@ -74,12 +127,15 @@ fn structuring_element_in_width(
             .count()
             <= 1
       } else if diamond {
-        // sum d/t <= 1, cleared of denominators.
-        let denom: i128 = thresholds.iter().product();
-        let total: i128 = (0..dims.len())
+        // sum d/t <= 1, cleared of denominators (in BigInt, as huge radii
+        // overflow the product).
+        use num_bigint::BigInt;
+        let denom: BigInt =
+          thresholds.iter().map(|t| BigInt::from(*t)).product();
+        let total: BigInt = (0..dims.len())
           .map(|i| {
             let d = (2 * (idx[i] + 1) - (dims[i] as i128 + 1)).abs();
-            d * (denom / thresholds[i].max(1))
+            BigInt::from(d) * (&denom / BigInt::from(thresholds[i].max(1)))
           })
           .sum();
         thresholds.iter().all(|t| *t > 0) && total <= denom
@@ -110,10 +166,252 @@ fn structuring_element_in_width(
   )))
 }
 
+/// The radius a shape matrix (`BoxMatrix`, `DiskMatrix`, …) really draws
+/// with, when it differs from the one given: wolframscript reads a negative
+/// radius r as |r| - 1 (at least 0), so `DiskMatrix[-7]` is `DiskMatrix[6]`,
+/// and an exact non-integer one (`1/2`, `Pi`) as its machine value. `None`
+/// when the spec is already a non-negative integer or real, or no number.
+fn normalized_shape_radius(radius: &Expr) -> Option<Expr> {
+  use num_traits::Signed;
+  if let Expr::List(items) = radius {
+    let normalized: Vec<Option<Expr>> =
+      items.iter().map(normalized_shape_radius).collect();
+    if normalized.iter().all(Option::is_none) {
+      return None;
+    }
+    return Some(Expr::List(
+      normalized
+        .into_iter()
+        .zip(items.iter())
+        .map(|(n, orig)| n.unwrap_or_else(|| orig.clone()))
+        .collect(),
+    ));
+  }
+  match radius {
+    Expr::Integer(n) if *n < 0 => Some(Expr::Integer((-n - 1).max(0))),
+    Expr::BigInteger(n) if n.is_negative() => {
+      Some(crate::functions::math_ast::bigint_to_expr(-n - 1))
+    }
+    Expr::Integer(_) | Expr::BigInteger(_) => None,
+    Expr::Real(x) if *x < 0.0 => Some(Expr::Real((-x - 1.0).max(0.0))),
+    Expr::Real(_) => None,
+    other if crate::functions::predicate_ast::is_numeric_q(other) => {
+      let x = crate::functions::math_ast::try_eval_to_f64(other)?;
+      Some(Expr::Real(if x < 0.0 { (-x - 1.0).max(0.0) } else { x }))
+    }
+    _ => None,
+  }
+}
+
+/// The dimensions a structuring-element or filter matrix of radius spec
+/// `radius` has: 2r+1 along each axis, a scalar radius meaning a square.
+/// `None` for a spec that is not numeric (left to the function itself).
+fn kernel_dims(radius: &Expr) -> Option<Vec<num_bigint::BigInt>> {
+  use num_bigint::BigInt;
+  let one = |e: &Expr| -> Option<BigInt> {
+    let r = match e {
+      Expr::Integer(n) => BigInt::from(*n),
+      Expr::BigInteger(n) => n.clone(),
+      Expr::Real(r) if r.is_finite() => {
+        num_traits::FromPrimitive::from_f64(r.round())?
+      }
+      _ => return None,
+    };
+    Some(r * 2 + 1)
+  };
+  match radius {
+    Expr::List(items) => items.iter().map(one).collect(),
+    scalar => one(scalar).map(|d| vec![d.clone(), d]),
+  }
+}
+
+/// `head[r, …]` of a kernel matrix whose dimensions 2r+1 leave the
+/// machine integers draws `head::size`, as in wolframscript; dimensions
+/// that fit but describe more memory than there is fail before anything
+/// is allocated. `radius` is the radius part of the arguments.
+pub fn check_kernel_size(
+  name: &str,
+  args: &[Expr],
+  radius: &Expr,
+) -> Option<Result<Expr, InterpreterError>> {
+  let dims = kernel_dims(radius)?;
+  let machine: Option<Vec<u128>> = dims
+    .iter()
+    .map(|d| i64::try_from(d).ok().filter(|d| *d >= 0).map(|d| d as u128))
+    .collect();
+  let Some(machine) = machine else {
+    let dims_expr = Expr::List(
+      dims
+        .into_iter()
+        .map(crate::functions::math_ast::bigint_to_expr)
+        .collect(),
+    );
+    use crate::syntax::MessagePiece;
+    // A Real radius prints two-dimensionally (`1.5 10^300`), as there.
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      MessagePiece::Text(format!("{name}::size: ")),
+      MessagePiece::Expr(&unevaluated(name, args)),
+      MessagePiece::Text(" would result in an array with dimensions ".into()),
+      MessagePiece::Expr(&dims_expr),
+      MessagePiece::Text(
+        ", which is not a list of machine-sized integers.".into(),
+      ),
+    ]));
+    return Some(Ok(unevaluated(name, args)));
+  };
+  let cells = machine
+    .iter()
+    .try_fold(1u128, |acc, d| acc.checked_mul(*d))
+    .unwrap_or(u128::MAX);
+  let bytes = cells.saturating_mul(std::mem::size_of::<Expr>() as u128);
+  crate::evaluator::reserve_memory(bytes).err().map(Err)
+}
+
+/// The options of a structural matrix predicate (`SymmetricMatrixQ`, …),
+/// `None` for any other head.
+fn matrix_predicate_options(name: &str) -> Option<&'static [&'static str]> {
+  Some(match name {
+    "SymmetricMatrixQ"
+    | "AntisymmetricMatrixQ"
+    | "HermitianMatrixQ"
+    | "AntihermitianMatrixQ"
+    | "NormalMatrixQ" => &["SameTest", "Tolerance"],
+    "DiagonalMatrixQ" | "UpperTriangularMatrixQ" | "LowerTriangularMatrixQ" => {
+      &["Tolerance", "ZeroTest"]
+    }
+    "OrthogonalMatrixQ" | "UnitaryMatrixQ" => {
+      &["Normalized", "SameTest", "Tolerance"]
+    }
+    _ => return None,
+  })
+}
+
+/// A structural matrix predicate's options and its matrix, before the
+/// property itself: an unknown option is `head::optx`, anything that is no
+/// matrix is `False`, and option lists (`{}` among them) are spliced.
+fn matrix_predicate_front(
+  name: &str,
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  let known = matrix_predicate_options(name)?;
+  fn rules(e: &Expr, out: &mut Vec<Expr>) -> bool {
+    match e {
+      Expr::Rule { .. } | Expr::RuleDelayed { .. } => {
+        out.push(e.clone());
+        true
+      }
+      Expr::List(items) => items.iter().all(|i| rules(i, out)),
+      _ => false,
+    }
+  }
+  let mut positional = vec![];
+  let mut options = vec![];
+  for (i, arg) in args.iter().enumerate() {
+    let mut found = vec![];
+    if i > 0 && rules(arg, &mut found) {
+      options.extend(found);
+    } else {
+      positional.push(arg.clone());
+    }
+  }
+  let unknown =
+    options.iter().find_map(
+      |o| match crate::functions::expr_form::rule_parts(o) {
+        Some((Expr::Identifier(n), _, _)) if known.contains(&n.as_str()) => {
+          None
+        }
+        Some((lhs, _, _)) => Some(lhs.clone()),
+        None => None,
+      },
+    );
+  if let Some(option) = unknown {
+    let held = crate::helpers::unevaluated(name, args);
+    use crate::syntax::MessagePiece;
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      MessagePiece::Text(format!("{name}::optx: Unknown option ")),
+      MessagePiece::Expr(&option),
+      MessagePiece::Text(" in ".to_string()),
+      MessagePiece::Expr(&held),
+      MessagePiece::Text(".".to_string()),
+    ]));
+    return Some(Ok(held));
+  }
+  // The diagonal offset k is an integer, whatever the first argument is.
+  if let Some(k) = positional.get(1)
+    && matches!(
+      name,
+      "DiagonalMatrixQ" | "UpperTriangularMatrixQ" | "LowerTriangularMatrixQ"
+    )
+    && !matches!(k, Expr::Integer(_) | Expr::BigInteger(_))
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{name}::nmint: "),
+      k,
+      " is not a machine-sized integer.",
+    ));
+    return Some(Ok(crate::helpers::unevaluated(name, args)));
+  }
+  let is_matrix = matches!(
+    crate::evaluator::evaluate_function_call_ast(
+      "MatrixQ",
+      std::slice::from_ref(&args[0])
+    ),
+    Ok(Expr::Identifier(ref t)) if t == "True"
+  );
+  if !is_matrix {
+    return Some(Ok(bool_expr(false)));
+  }
+  // Spliced option lists: the call goes on in its plain form.
+  let spliced: Vec<Expr> = positional.into_iter().chain(options).collect();
+  if spliced.len() != args.len()
+    || spliced.iter().zip(args).any(|(a, b)| {
+      crate::syntax::expr_to_string(a) != crate::syntax::expr_to_string(b)
+    })
+  {
+    return Some(crate::evaluator::evaluate_function_call_ast(name, &spliced));
+  }
+  None
+}
+
 pub fn dispatch_linear_algebra_functions(
   name: &str,
   args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
+  if !args.is_empty()
+    && let Some(result) = matrix_predicate_front(name, args)
+  {
+    return Some(result);
+  }
+  if let ("BoxMatrix" | "CrossMatrix" | "DiamondMatrix" | "DiskMatrix", [r]) =
+    (name, args)
+  {
+    // The radius is a real number or a list of them.
+    let real = |e: &Expr| {
+      crate::functions::predicate_ast::is_numeric_q(e)
+        && crate::functions::math_ast::try_eval_to_f64(e).is_some()
+    };
+    let valid = match r {
+      Expr::List(items) => !items.is_empty() && items.iter().all(real),
+      other => real(other),
+    };
+    if !valid {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        &format!("{name}::notre: The first argument "),
+        r,
+        " must be a non-complex number or a list of non-complex numbers.",
+      ));
+      return Some(Ok(unevaluated(name, args)));
+    }
+    if let Some(normalized) = normalized_shape_radius(r) {
+      return dispatch_linear_algebra_functions(name, &[normalized]);
+    }
+  }
+  if let ("BoxMatrix" | "CrossMatrix" | "DiamondMatrix" | "DiskMatrix", [r])
+  | ("SavitzkyGolayMatrix", [r, ..]) = (name, args)
+    && let Some(result) = check_kernel_size(name, args, r)
+  {
+    return Some(result);
+  }
   // A large machine sparse system is solved without densifying it.
   if name == "LinearSolve"
     && args.len() == 2
@@ -859,30 +1157,26 @@ pub fn dispatch_linear_algebra_functions(
         args,
       ));
     }
-    // A list of radii gives the rectangular / n-D diamond; a scalar keeps the
-    // existing square-diamond implementation.
-    "DiamondMatrix" if args.len() == 1 && matches!(&args[0], Expr::List(_)) => {
-      if let Expr::List(elems) = &args[0]
-        && let Some(radii) =
-          elems.iter().map(cross_radius).collect::<Option<Vec<_>>>()
-        && !radii.is_empty()
-      {
+    // A list of radii gives the rectangular / n-D diamond, a scalar the
+    // square one.
+    "DiamondMatrix" if args.len() == 1 => {
+      let radii = match &args[0] {
+        Expr::List(elems) => elems.iter().map(disk_radius).collect(),
+        other => disk_radius(other).map(|r| vec![r, r]),
+      };
+      if let Some(radii) = radii.filter(|r: &Vec<f64>| !r.is_empty()) {
         return Some(Ok(build_diamond_matrix(&radii)));
       }
+      return Some(Ok(unevaluated(name, args)));
     }
-    "DiamondMatrix" if args.len() == 1 => {
-      return Some(crate::functions::linear_algebra_ast::diamond_matrix_ast(
-        args,
-      ));
-    }
-    // A list of radii gives the elliptical / n-D disk; a scalar keeps the
-    // existing round-disk implementation.
-    "DiskMatrix" if args.len() == 1 && matches!(&args[0], Expr::List(_)) => {
-      if let Expr::List(elems) = &args[0]
-        && let Some(radii) =
-          elems.iter().map(cross_radius).collect::<Option<Vec<_>>>()
-        && !radii.is_empty()
-      {
+    // DiskMatrix[r] (one radius per dimension in a list, a scalar meaning
+    // two dimensions) in its own 2 Round[r] + 1 wide array.
+    "DiskMatrix" if args.len() == 1 => {
+      let radii = match &args[0] {
+        Expr::List(elems) => elems.iter().map(disk_radius).collect(),
+        other => disk_radius(other).map(|r| vec![r, r]),
+      };
+      if let Some(radii) = radii.filter(|r: &Vec<f64>| !r.is_empty()) {
         return Some(Ok(build_disk_matrix(&radii)));
       }
     }
@@ -894,7 +1188,18 @@ pub fn dispatch_linear_algebra_functions(
           other => cross_radius(other).map(|r| vec![r]),
         }
       };
-      if let (Some(radii), Some(widths)) = (spec(&args[0]), spec(&args[1])) {
+      let real_radii: Option<Vec<f64>> = match &args[0] {
+        Expr::List(elems) => elems.iter().map(disk_radius).collect(),
+        other => disk_radius(other).map(|r| vec![r]),
+      };
+      if let (Some(radii), Some(widths), Some(real_radii)) =
+        (spec(&args[0]), spec(&args[1]), real_radii)
+      {
+        let radii =
+          match kernel_width_check(name, &args[1], &radii, &widths, args) {
+            Ok(radii) => radii,
+            Err(result) => return Some(result),
+          };
         let rank = match (&args[0], &args[1]) {
           (Expr::List(_), _) | (_, Expr::List(_)) => {
             radii.len().max(widths.len())
@@ -906,20 +1211,19 @@ pub fn dispatch_linear_algebra_functions(
           && (radii.len() == 1 || radii.len() == rank)
           && (widths.len() == 1 || widths.len() == rank)
         {
-          let radii: Vec<i128> = (0..rank).map(|i| at(&radii, i)).collect();
+          // The radius as given, unless the machine cap lowered it.
+          let radii: Vec<f64> = (0..rank)
+            .map(|i| {
+              let r = real_radii[if real_radii.len() == 1 { 0 } else { i }];
+              r.min(at(&radii, i) as f64)
+            })
+            .collect();
           let widths: Vec<i128> = (0..rank).map(|i| at(&widths, i)).collect();
-          if radii
-            .iter()
-            .zip(&widths)
-            .all(|(r, w)| *w >= 1 && (w - (2 * r + 1)) % 2 == 0)
-          {
+          if widths.iter().all(|w| *w >= 1) {
             return Some(Ok(build_disk_matrix_in(&radii, &widths)));
           }
         }
       }
-    }
-    "DiskMatrix" if args.len() == 1 => {
-      return Some(crate::functions::linear_algebra_ast::disk_matrix_ast(args));
     }
     // WorkingPrecision -> Infinity gives the exact kernel;
     // WorkingPrecision -> MachinePrecision is the default.
@@ -1003,6 +1307,13 @@ pub fn dispatch_linear_algebra_functions(
       }
     }
     "ToeplitzMatrix" if args.len() == 1 => {
+      if matches!(&args[0], Expr::List(elems) if elems.is_empty()) {
+        crate::emit_message(
+          "ToeplitzMatrix::vector: Argument {} at position 1 is not a \
+           nonempty vector.",
+        );
+        return Some(Ok(unevaluated(name, args)));
+      }
       if let Expr::List(elems) = &args[0] {
         let n = elems.len();
         let mut rows = Vec::with_capacity(n);
@@ -1215,31 +1526,40 @@ pub fn dispatch_linear_algebra_functions(
       }
       return Some(Ok(bool_expr(false)));
     }
+    // ReflectionMatrix[v] = I - 2 v Conjugate[v] / Norm[v]^2.
     "ReflectionMatrix" if args.len() == 1 => {
       if let Expr::List(v) = &args[0] {
-        let n = v.len();
-        if n > 0 {
-          let dot_vv = call("Dot", vec![args[0].clone(), args[0].clone()]);
-          let mut rows = Vec::with_capacity(n);
-          for i in 0..n {
-            let mut row = Vec::with_capacity(n);
-            for j in 0..n {
-              let delta = if i == j {
-                Expr::Integer(1)
-              } else {
-                Expr::Integer(0)
-              };
-              let vi_vj = times2(v[i].clone(), v[j].clone());
-              let two_vi_vj = times2(Expr::Integer(2), vi_vj);
-              let frac = div2(two_vi_vj, dot_vv.clone());
-              let entry = minus2(delta, frac);
-              row.push(entry);
-            }
-            rows.push(Expr::List(row.into()));
-          }
-          let result = Expr::List(rows.into());
-          return Some(crate::evaluator::evaluate_expr_to_expr(&result));
+        if v.is_empty() {
+          return Some(Ok(Expr::List(vec![Expr::List(vec![].into())].into())));
         }
+        if reflection_zero_direction("ReflectionMatrix", &args[0]) {
+          return Some(Ok(unevaluated("ReflectionMatrix", args)));
+        }
+        let n = v.len();
+        let norm2 = reflection_norm2(v);
+        let rows: Vec<Expr> = (0..n)
+          .map(|i| {
+            let row: Vec<Expr> = (0..n)
+              .map(|j| {
+                let off = times(vec![
+                  Expr::Integer(-2),
+                  v[i].clone(),
+                  call1("Conjugate", v[j].clone()),
+                  pow(norm2.clone(), Expr::Integer(-1)),
+                ]);
+                if i == j {
+                  plus(vec![Expr::Integer(1), off])
+                } else {
+                  off
+                }
+              })
+              .collect();
+            Expr::List(row.into())
+          })
+          .collect();
+        return Some(crate::evaluator::evaluate_expr_to_expr(&Expr::List(
+          rows.into(),
+        )));
       }
     }
     // ScalingMatrix[{s1, …, sn}] → DiagonalMatrix of the scale factors.
@@ -1284,6 +1604,30 @@ pub fn dispatch_linear_algebra_functions(
           )));
         }
       }
+    }
+    // A rank past the machine integers: its index Range fails twice and
+    // the sparse form stays.
+    "LeviCivitaTensor"
+      if (args.len() == 1
+        || matches!(&args[1], Expr::Identifier(h) if h == "SparseArray"))
+        && match &args[0] {
+          Expr::Integer(n) => i64::try_from(*n).is_err(),
+          Expr::BigInteger(_) => true,
+          _ => false,
+        } =>
+    {
+      for _ in 0..2 {
+        crate::emit_message(&format!(
+          "Range::range: Range specification in Range[{}] does not have \
+           appropriate bounds.",
+          expr_to_string(&args[0])
+        ));
+      }
+      return Some(Ok(Expr::FunctionCall {
+        name: "LeviCivitaTensor".into(),
+        args: vec![args[0].clone(), Expr::Identifier("SparseArray".into())]
+          .into(),
+      }));
     }
     "LeviCivitaTensor" if args.len() == 1 => {
       return Some(
@@ -2885,42 +3229,41 @@ pub fn dispatch_linear_algebra_functions(
       if n == 0 {
         return unevaluated();
       }
-      let power = |b: Expr, e: i128| pow(b, Expr::Integer(e));
-      // v·v
-      let vv = plus(v.iter().map(|vi| power(vi.clone(), 2)).collect());
-      // Linear part M[i][j] = delta_ij - 2 v_i v_j / (v·v).
-      let m_entry = |i: usize, j: usize| {
-        let off = times(vec![
-          Expr::Integer(-2),
-          v[i].clone(),
-          v[j].clone(),
-          power(vv.clone(), -1),
-        ]);
-        if i == j {
-          plus(vec![Expr::Integer(1), off])
-        } else {
-          off
-        }
+      if reflection_zero_direction("ReflectionTransform", &args[0]) {
+        return unevaluated();
+      }
+      // With S = Norm[v]^2, the linear part is (S δ_ij - 2 v_i v_j*) / S and
+      // the translation about c is 2 v_i (v* · c) / S.
+      let norm2 = reflection_norm2(v);
+      let over =
+        |num: Expr| times(vec![num, pow(norm2.clone(), Expr::Integer(-1))]);
+      let vv_conj = |i: usize, j: usize| {
+        times(vec![v[i].clone(), call1("Conjugate", v[j].clone())])
       };
       let mut rows = Vec::with_capacity(n + 1);
       for i in 0..n {
-        let mut row: Vec<Expr> = (0..n).map(|j| m_entry(i, j)).collect();
-        // Translation column: pt_i - sum_j M[i][j] pt_j (0 when no center).
-        let translation = match center {
-          Some(c) => {
-            let mut terms = vec![c[i].clone()];
-            for (j, cj) in c.iter().enumerate() {
-              terms.push(times(vec![
-                Expr::Integer(-1),
-                m_entry(i, j),
-                cj.clone(),
-              ]));
+        let mut row: Vec<Expr> = (0..n)
+          .map(|j| {
+            let off = times(vec![Expr::Integer(-2), vv_conj(i, j)]);
+            if i == j {
+              over(plus(vec![norm2.clone(), off]))
+            } else {
+              over(off)
             }
-            plus(terms)
-          }
+          })
+          .collect();
+        row.push(match center {
+          Some(c) => over(times(vec![
+            Expr::Integer(2),
+            plus(
+              c.iter()
+                .enumerate()
+                .map(|(j, cj)| times(vec![vv_conj(i, j), cj.clone()]))
+                .collect(),
+            ),
+          ])),
           None => Expr::Integer(0),
-        };
-        row.push(translation);
+        });
         rows.push(Expr::List(row.into()));
       }
       let mut last_row = vec![Expr::Integer(0); n + 1];
@@ -3239,6 +3582,12 @@ pub fn dispatch_linear_algebra_functions(
         ),
       );
     }
+    // Anything but a list is no matrix at all.
+    "DiagonalizableMatrixQ"
+      if args.len() == 1 && !matches!(&args[0], Expr::List(_)) =>
+    {
+      return Some(Ok(bool_expr(false)));
+    }
     "DiagonalizableMatrixQ" if args.len() == 1 => {
       // A matrix is diagonalizable if eigenvalues have correct multiplicities
       // For numeric matrices: check if eigenvalues list has n elements (counting multiplicity)
@@ -3255,7 +3604,8 @@ pub fn dispatch_linear_algebra_functions(
               return Some(Ok(bool_expr(false)));
             }
           } else {
-            return None;
+            // A vector is no matrix.
+            return Some(Ok(bool_expr(false)));
           }
         }
         // Compute eigenvalues
@@ -3869,8 +4219,29 @@ pub fn dispatch_linear_algebra_functions(
     }
     // HadamardMatrix[n] — Hadamard matrix of size n (must be power of 2)
     "HadamardMatrix" if args.len() == 1 => {
-      if let Some(n) = expr_to_i128(&args[0]) {
-        let n = n as usize;
+      let n = match &args[0] {
+        Expr::Integer(n) if (1..=i64::MAX as i128).contains(n) => *n as usize,
+        other => {
+          crate::emit_message(&format!(
+            "HadamardMatrix::arg1: {} is not a positive machine integer.",
+            crate::syntax::format_expr(other, crate::syntax::ExprForm::Output)
+          ));
+          return Some(Ok(unevaluated("HadamardMatrix", args)));
+        }
+      };
+      if !n.is_power_of_two() {
+        crate::emit_message(
+          "HadamardMatrix::size: Matrix dimensions must be a power of 2.",
+        );
+        return Some(Ok(unevaluated("HadamardMatrix", args)));
+      }
+      // n x n entries, each a list slot.
+      if let Err(e) = crate::evaluator::reserve_memory(
+        (n as u128).pow(2) * std::mem::size_of::<Expr>() as u128,
+      ) {
+        return Some(Err(e));
+      }
+      {
         if n > 0 && n.is_power_of_two() {
           // n is a power of 2: Sylvester construction, normalized by 1/Sqrt[n]
           let mat = hadamard_sylvester(n);
@@ -3955,8 +4326,7 @@ pub fn dispatch_linear_algebra_functions(
     // CrossMatrix[r] / CrossMatrix[{r1, …, rn}] — the n-dimensional "cross"
     // structuring element (the morphology kernel). A scalar r is the 2D cross
     // of radius r in both directions. Each entry is 1 when at most one
-    // coordinate differs from the center, else 0. Non-numeric radii emit
-    // ::notre and stay unevaluated.
+    // coordinate differs from the center, else 0.
     "CrossMatrix" if args.len() == 1 => {
       let radii: Option<Vec<i128>> = match &args[0] {
         Expr::List(elems) => elems.iter().map(cross_radius).collect(),
@@ -3967,10 +4337,6 @@ pub fn dispatch_linear_algebra_functions(
       {
         return Some(Ok(build_cross_matrix(&radii)));
       }
-      crate::emit_message(&format!(
-        "CrossMatrix::notre: The first argument {} must be a non-complex number or a list of non-complex numbers.",
-        expr_to_string(&args[0])
-      ));
       return Some(Ok(unevaluated("CrossMatrix", args)));
     }
     // FourierDCTMatrix[n] / FourierDCTMatrix[n, m] — n x n discrete cosine
@@ -4166,33 +4532,31 @@ fn build_cross_matrix(radii: &[i128]) -> Expr {
 }
 
 /// Build the n-dimensional DiamondMatrix (L1-ball) structuring element for the
-/// given radii. Dimension k has length 2*r_k+1 with center r_k; a cell is 1
-/// when sum_k |idx_k - r_k| / (r_k + 1/2) <= 1. The test is done with integer
-/// arithmetic: with A_k = 2*r_k+1 and P = prod_k A_k, the cell is included when
-/// sum_k 2*|d_k|*(P/A_k) <= P.
-fn build_diamond_matrix(radii: &[i128]) -> Expr {
-  let a: Vec<i128> = radii.iter().map(|r| 2 * r + 1).collect();
-  let p: i128 = a.iter().product();
-  let dims: Vec<usize> = a.iter().map(|&v| v as usize).collect();
-  let centers: Vec<i128> = radii.to_vec();
+/// given radii. Dimension k has length 2 Round[r_k] + 1 with center
+/// Round[r_k]; a cell is 1 when sum_k |d_k| / (r_k + 1/2) <= 1, with the
+/// radius as given rather than rounded: `DiamondMatrix[{2, 2.5}]` is
+/// narrower than `DiamondMatrix[{2, 3}]` although both are 5 by 7.
+fn build_diamond_matrix(radii: &[f64]) -> Expr {
+  let centers: Vec<i128> = radii.iter().map(|r| r.round() as i128).collect();
+  let dims: Vec<usize> = centers.iter().map(|c| (2 * c + 1) as usize).collect();
+  let widths: Vec<f64> = radii.iter().map(|r| 2.0 * r + 1.0).collect();
   fn rec(
     dims: &[usize],
     centers: &[i128],
-    a: &[i128],
-    p: i128,
+    widths: &[f64],
     idx: &mut Vec<i128>,
     depth: usize,
   ) -> Expr {
     if depth == dims.len() {
-      let lhs: i128 = (0..centers.len())
-        .map(|k| 2 * (idx[k] - centers[k]).abs() * (p / a[k]))
+      let lhs: f64 = (0..centers.len())
+        .map(|k| 2.0 * (idx[k] - centers[k]).abs() as f64 / widths[k])
         .sum();
-      return Expr::Integer(i128::from(lhs <= p));
+      return Expr::Integer(i128::from(lhs <= 1.0 + 1e-12));
     }
     let mut row = Vec::with_capacity(dims[depth]);
     for i in 0..dims[depth] {
       idx.push(i as i128);
-      row.push(rec(dims, centers, a, p, idx, depth + 1));
+      row.push(rec(dims, centers, widths, idx, depth + 1));
       idx.pop();
     }
     Expr::List(row.into())
@@ -4200,64 +4564,89 @@ fn build_diamond_matrix(radii: &[i128]) -> Expr {
   rec(
     &dims,
     &centers,
-    &a,
-    p,
+    &widths,
     &mut Vec::with_capacity(dims.len()),
     0,
   )
 }
 
-/// Build the n-dimensional DiskMatrix (L2-ball) structuring element for the
-/// given radii. Dimension k has length 2*r_k+1 with center r_k; a cell is 1
-/// when sum_k (|idx_k - r_k| / (r_k + 1/2))^2 <= 1. With A_k = 2*r_k+1 and
-/// P = prod_k A_k the integer test is sum_k 4*d_k^2*(P/A_k)^2 <= P^2.
-fn build_disk_matrix(radii: &[i128]) -> Expr {
-  let widths: Vec<i128> = radii.iter().map(|r| 2 * r + 1).collect();
+/// A DiskMatrix radius: any non-negative real number, used as it is.
+fn disk_radius(e: &Expr) -> Option<f64> {
+  match e {
+    Expr::Integer(n) if *n >= 0 => Some(*n as f64),
+    Expr::Real(r) if *r >= 0.0 => Some(*r),
+    Expr::FunctionCall { name, args }
+      if name == "Rational" && args.len() == 2 =>
+    {
+      match (&args[0], &args[1]) {
+        (Expr::Integer(num), Expr::Integer(den)) if *den > 0 && *num >= 0 => {
+          Some(*num as f64 / *den as f64)
+        }
+        _ => None,
+      }
+    }
+    _ => None,
+  }
+}
+
+/// The n-dimensional DiskMatrix (L2-ball) for the given radii, each
+/// dimension 2 Round[r] + 1 long.
+fn build_disk_matrix(radii: &[f64]) -> Expr {
+  let widths: Vec<i128> =
+    radii.iter().map(|r| 2 * r.round() as i128 + 1).collect();
   build_disk_matrix_in(radii, &widths)
 }
 
 /// The DiskMatrix of the given radii centered in an array of the given
-/// widths. Each width must differ from 2 r + 1 by an even amount, so the
-/// disk sits on the array's center cell.
-fn build_disk_matrix_in(radii: &[i128], widths: &[i128]) -> Expr {
-  let a: Vec<i128> = radii.iter().map(|r| 2 * r + 1).collect();
-  let p: i128 = a.iter().product();
-  let dims: Vec<usize> = widths.iter().map(|&v| v as usize).collect();
-  let centers: Vec<i128> = widths.iter().map(|w| (w - 1) / 2).collect();
-  fn rec(
-    dims: &[usize],
-    centers: &[i128],
-    a: &[i128],
-    p: i128,
-    idx: &mut Vec<i128>,
-    depth: usize,
-  ) -> Expr {
-    if depth == dims.len() {
-      let lhs: i128 = (0..centers.len())
-        .map(|k| {
-          let d = (idx[k] - centers[k]).abs();
-          let w = p / a[k];
-          4 * d * d * w * w
-        })
-        .sum();
-      return Expr::Integer(i128::from(lhs <= p * p));
+/// widths. In doubled coordinates d = |2 i - (w - 1)|, which keep an even
+/// width's center (between two cells) exact, a cell is inside when
+/// sum_k (d_k / A_k)^2 <= 1 with A_k = 2 r_k + 1. Integral A_k are tested
+/// exactly as sum_k d_k^2 (P/A_k)^2 <= P^2 with P = prod_k A_k.
+fn build_disk_matrix_in(radii: &[f64], widths: &[i128]) -> Expr {
+  let a: Vec<f64> = radii.iter().map(|r| 2.0 * r + 1.0).collect();
+  let exact: Option<Vec<i128>> = a
+    .iter()
+    .map(|x| (x.fract() == 0.0 && *x < 9.0e15).then_some(*x as i128))
+    .collect();
+  let inside = |d: &[i128]| -> bool {
+    if let Some(a) = &exact
+      && let Some(verdict) = (|| {
+        let p = a.iter().try_fold(1i128, |acc, x| acc.checked_mul(*x))?;
+        let mut lhs = 0i128;
+        for (dk, ak) in d.iter().zip(a) {
+          let w = (p / ak).checked_mul(*dk)?;
+          lhs = lhs.checked_add(w.checked_mul(w)?)?;
+        }
+        Some(lhs <= p.checked_mul(p)?)
+      })()
+    {
+      return verdict;
     }
-    let mut row = Vec::with_capacity(dims[depth]);
-    for i in 0..dims[depth] {
-      idx.push(i as i128);
-      row.push(rec(dims, centers, a, p, idx, depth + 1));
-      idx.pop();
+    d.iter()
+      .zip(&a)
+      .map(|(dk, ak)| (*dk as f64 / ak).powi(2))
+      .sum::<f64>()
+      <= 1.0
+  };
+  fn rec(
+    widths: &[i128],
+    inside: &dyn Fn(&[i128]) -> bool,
+    d: &mut Vec<i128>,
+  ) -> Expr {
+    let depth = d.len();
+    if depth == widths.len() {
+      return Expr::Integer(i128::from(inside(d)));
+    }
+    let w = widths[depth];
+    let mut row = Vec::with_capacity(w as usize);
+    for i in 0..w {
+      d.push((2 * i - (w - 1)).abs());
+      row.push(rec(widths, inside, d));
+      d.pop();
     }
     Expr::List(row.into())
   }
-  rec(
-    &dims,
-    &centers,
-    &a,
-    p,
-    &mut Vec::with_capacity(dims.len()),
-    0,
-  )
+  rec(widths, &inside, &mut Vec::with_capacity(widths.len()))
 }
 
 /// Build an all-ones tensor of the given shape (nested Lists). An empty shape
@@ -4340,9 +4729,12 @@ fn lu_decomposition_ast(mat: &Expr) -> Result<Expr, InterpreterError> {
   for row in rows {
     if let Expr::List(entries) = row {
       if entries.len() != cols {
-        return Err(InterpreterError::EvaluationError(
-          "LUDecomposition: matrix must be rectangular".into(),
+        crate::emit_message(&format!(
+          "LUDecomposition::matrix: Argument {} at position 1 is not a \
+           nonempty rectangular matrix.",
+          crate::syntax::expr_to_string(mat)
         ));
+        return Ok(call1("LUDecomposition", mat.clone()));
       }
       matrix.push(entries.to_vec());
     } else {
@@ -4781,8 +5173,35 @@ fn kronecker_product_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
 /// Binary dissimilarity functions for binary (0/1) vectors.
 fn binary_dissimilarity_ast(name: &str, a: &Expr, b: &Expr) -> Expr {
+  // Accept 0/1 or Boolean (True/False); other entries keep the call
+  // symbolic.
+  fn as_bool(e: &Expr) -> Option<bool> {
+    match e {
+      Expr::Integer(0) => Some(false),
+      Expr::Integer(1) => Some(true),
+      Expr::Identifier(s) if s == "True" => Some(true),
+      Expr::Identifier(s) if s == "False" => Some(false),
+      _ => None,
+    }
+  }
+  // Two bits compare as one-element vectors, except RussellRao, which
+  // wolframscript gives 0 for any pair of bits.
+  if as_bool(a).is_some() && as_bool(b).is_some() {
+    if name == "RussellRaoDissimilarity" {
+      return Expr::Integer(0);
+    }
+    return binary_dissimilarity_ast(
+      name,
+      &Expr::List(vec![a.clone()].into()),
+      &Expr::List(vec![b.clone()].into()),
+    );
+  }
   let (list_a, list_b) = match (a, b) {
-    (Expr::List(la), Expr::List(lb)) if la.len() == lb.len() => (la, lb),
+    (Expr::List(la), Expr::List(lb))
+      if la.len() == lb.len() && !la.is_empty() =>
+    {
+      (la, lb)
+    }
     _ => {
       return call(name, vec![a.clone(), b.clone()]);
     }
@@ -4794,16 +5213,6 @@ fn binary_dissimilarity_ast(name: &str, a: &Expr, b: &Expr) -> Expr {
   let mut n01: i128 = 0;
   let mut n00: i128 = 0;
 
-  // Accept Integer (0/1) or Boolean (True/False); other entries keep the
-  // call symbolic.
-  fn as_bool(e: &Expr) -> Option<bool> {
-    match e {
-      Expr::Integer(v) => Some(*v != 0),
-      Expr::Identifier(s) if s == "True" => Some(true),
-      Expr::Identifier(s) if s == "False" => Some(false),
-      _ => None,
-    }
-  }
   for (ai, bi) in list_a.iter().zip(list_b.iter()) {
     let (Some(av), Some(bv)) = (as_bool(ai), as_bool(bi)) else {
       return call(name, vec![a.clone(), b.clone()]);
@@ -4831,8 +5240,9 @@ fn binary_dissimilarity_ast(name: &str, a: &Expr, b: &Expr) -> Expr {
     }
   };
 
+  // No differing and no agreeing positions counted: no dissimilarity.
   if den == 0 {
-    return id_expr("Indeterminate");
+    return Expr::Integer(0);
   }
 
   crate::functions::math_ast::make_rational(num, den)
@@ -6717,4 +7127,33 @@ fn symbolic_matrix_power(
     Ok(_) => None,
     Err(e) => Some(Err(e)),
   }
+}
+
+/// Abs[v1]^2 + … + Abs[vn]^2, the squared norm of a reflection direction.
+fn reflection_norm2(v: &[Expr]) -> Expr {
+  plus(
+    v.iter()
+      .map(|x| pow(call1("Abs", x.clone()), Expr::Integer(2)))
+      .collect(),
+  )
+}
+
+/// A numeric direction of zero length reflects nothing: `head::idir`.
+fn reflection_zero_direction(head: &str, dir: &Expr) -> bool {
+  let Expr::List(v) = dir else { return false };
+  let zero = v.iter().all(|x| match x {
+    Expr::Integer(0) => true,
+    Expr::Real(f) => *f == 0.0,
+    Expr::BigFloat(digits, _) => {
+      digits.trim_start_matches(['-', '0', '.']).is_empty()
+    }
+    _ => false,
+  });
+  if zero {
+    crate::emit_message(&format!(
+      "{head}::idir: Direction vector {} has zero magnitude.",
+      crate::syntax::format_expr(dir, crate::syntax::ExprForm::Output)
+    ));
+  }
+  zero
 }
