@@ -43300,6 +43300,62 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert!(!plain.contains("woxi-btn-"), "{plain}");
     }
 
+    // `Locator[Dynamic[pos, setter]]` inside a picture draws its marker at
+    // `pos` and records the setter, the held position and the map from
+    // graphics to SVG coordinates on a group around it, so a live widget
+    // can drag the marker and run the setter at the pointer (what a
+    // rotation handle does). A plain `Dynamic[pos]` records nothing.
+    #[test]
+    fn a_locator_with_a_setter_records_a_drag_handle() {
+      use woxi::functions::graphics::{
+        LOCATOR_HANDLE_ID_PREFIX, locator_handle_from_hit_id,
+      };
+      clear_state();
+      let handles = |svg: &str| -> Vec<_> {
+        svg
+          .split("id=\"")
+          .skip(1)
+          .filter_map(|s| locator_handle_from_hit_id(s.split('"').next()?))
+          .collect()
+      };
+      for setter in [
+        "(angle = ArcTan @@ (# - pts[[k]]))&",
+        "{Null&, (angle = ArcTan @@ (# - pts[[k]]))&, Null&}",
+      ] {
+        let svg = export_svg(&format!(
+          "pts = {{{{1, 2}}, {{3, 4}}}}; k = 2; \
+           Graphics[{{Locator[Dynamic[pts[[k]], {setter}]]}}, \
+           PlotRange -> {{{{0, 4}}, {{0, 8}}}}, ImageSize -> 200]"
+        ));
+        let found = handles(&svg);
+        let [handle] = &found[..] else {
+          panic!("expected one handle: {svg}");
+        };
+        assert_eq!(handle.target, "pts[[k]]");
+        assert_eq!(handle.setter, "(angle = ArcTan @@ (#1 - pts[[k]])) & ");
+        // The marker sits at the point; the map takes it back there.
+        let (a, b, c, d) = handle.map;
+        let (gx, gy) = handle.graphics_point(a + b * 3.0, c + d * 4.0).unwrap();
+        assert!((gx - 3.0).abs() < 1e-9 && (gy - 4.0).abs() < 1e-9);
+        // Dragging the handle right of the point turns `angle` to 0.
+        assert_eq!(
+          interpret(&handle.drag_action(5.0, 4.0)).unwrap(),
+          "0.",
+          "{}",
+          handle.drag_action(5.0, 4.0)
+        );
+        assert_eq!(interpret("pts").unwrap(), "{{1, 2}, {3, 4}}");
+      }
+      for plain in [
+        "Graphics[{Locator[Dynamic[q]]}, PlotRange -> 2]",
+        "Graphics[{Locator[Dynamic[q, None]]}, PlotRange -> 2]",
+        "Graphics[{Locator[Dynamic[q, (q = #)&], None]}, PlotRange -> 2]",
+      ] {
+        let svg = export_svg(&format!("q = {{1, 1}}; {plain}"));
+        assert!(!svg.contains(LOCATOR_HANDLE_ID_PREFIX), "{plain}: {svg}");
+      }
+    }
+
     // A `Slider[Dynamic[v], range]` cell of a layout draws as a track with
     // its thumb at the value `v` holds, and records the variable and range
     // on a region over the track so a live widget can drag it.
