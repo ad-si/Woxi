@@ -3834,6 +3834,14 @@ fn try_complex_inverse_trig(
     if let Some(re) = real {
       return Some(build_complex_float_result(re, 0.0));
     }
+    // Likewise ArcCosh on [-1, 1] is purely imaginary: the modulus of
+    // `x + Sqrt[x + 1] Sqrt[x - 1]` is exactly 1 there, and its rounded
+    // logarithm (±1.1*^-16, depending on the platform's `hypot`) is noise.
+    // The angle is the formula's, which is wolframscript's value.
+    if name == "ArcCosh" && x.abs() <= 1.0 {
+      let p = cmul(csqrt(x + 1.0, 0.0), csqrt(x - 1.0, 0.0));
+      return Some(build_complex_float_result(0.0, p.1.atan2(x + p.0)));
+    }
   }
   let (rr, ri) = match name {
     // ArcSin[z] = -I Log[I z + Sqrt[1 - z^2]]

@@ -1062,6 +1062,14 @@ mod differential_sweep {
        Indeterminate}",
       &[],
     );
+    // ArcCosh on [-1, 1] of the real axis is purely imaginary: no rounding
+    // residue in the real part, whatever the platform's libm.
+    check(
+      "{ArcCosh[Complex[0.5, 0.]], ArcCosh[Complex[-1., 0.]], \
+       ArcCosh[Complex[1., 0.]]}",
+      "{0. + 1.0471975511965976*I, 0. + 3.141592653589793*I, 0. + 0.*I}",
+      &[],
+    );
   }
 
   #[test]
