@@ -18362,3 +18362,30 @@ mod listable_scalar_numbers_fold_first {
     );
   }
 }
+
+mod machine_times_arbitrary_precision_complex {
+  use super::*;
+
+  #[test]
+  fn machine_factor_makes_the_product_machine_precision() {
+    for (code, expected) in [
+      ("2.*(0.5`30 + 1.1`30*^-7*I)", "1. + 2.2*^-7*I"),
+      (
+        "(1.5 - 2.*I)*(0.5`30 + 1.1`30*^-7*I)",
+        "0.75000022 - 0.999999835*I",
+      ),
+      ("x*(0.5`30 + 0.25`30*I)*2.", "(1. + 0.5*I)*x"),
+      (
+        "(1.5 - 2.*I)/(0.5`30 + 0.25`30*I)",
+        "0.8000000000000003 - 4.4*I",
+      ),
+      // Without a machine factor the product keeps its precision.
+      (
+        "(0.5`30 + 0.25`30*I)*(0.5`30 + 0.25`30*I)",
+        "0.1875`30. + 0.25`30.*I",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}

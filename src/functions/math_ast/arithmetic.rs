@@ -12286,7 +12286,19 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       let any_machine_real = args.iter().any(has_machine_real);
       let any_bigfloat = args.iter().any(has_bigfloat);
-      if any_imag && any_machine_real && !any_bigfloat {
+      // A factor that is itself a machine number makes the whole product
+      // machine precision, arbitrary-precision factors included:
+      // `2. (0.5`30 + 0.25`30 I)` is `1. + 0.5 I`.
+      let machine_factor = args.iter().any(|a| {
+        matches!(a, Expr::Real(_))
+          || matches!(a, Expr::FunctionCall { name, args: ca }
+            if name == "Complex"
+              && ca.iter().all(|p| matches!(p, Expr::Real(_))))
+          || (has_machine_real(a)
+            && !has_bigfloat(a)
+            && try_extract_complex_float(a).is_some())
+      });
+      if any_imag && any_machine_real && (!any_bigfloat || machine_factor) {
         let (mut re, mut im) = float_parts[0].unwrap();
         for cp in &float_parts[1..] {
           let (c, d) = cp.unwrap();
