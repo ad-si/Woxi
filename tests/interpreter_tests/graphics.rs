@@ -11135,6 +11135,35 @@ mod plot3d {
     assert_eq!(polygons("PlotPoints -> 5, MaxRecursion -> 0"), 2 * 4 * 4);
   }
 
+  /// An explicit `PlotPoints` is only the initial grid: with the default
+  /// `MaxRecursion` the grid is refined in each direction that still bends
+  /// (up to the automatic grid), so a surface wound several times around
+  /// does not come out as a few facets folding over each other. A flat
+  /// patch keeps the grid it asked for, and `MaxRecursion -> 0` turns the
+  /// refinement off.
+  #[test]
+  fn parametric_plot3d_plot_points_refines_bending_directions() {
+    clear_state();
+    let vertices = |body: &str, opts: &str| {
+      interpret(&format!(
+        "Length[First[First[ParametricPlot3D[{body}, Mesh -> None, {opts}]]]]"
+      ))
+      .unwrap()
+      .parse::<usize>()
+      .unwrap()
+    };
+    let flat = "{u, v, u + v}, {u, 0, 1}, {v, 0, 1}";
+    assert_eq!(vertices(flat, "PlotPoints -> 5"), 5 * 5);
+    // A twisted band: straight along `u`, three turns around along `v`.
+    let twisted = "{u Cos[v], u Sin[v], v/4}, {u, 1, 2}, {v, 0, 6 Pi}";
+    assert_eq!(vertices(twisted, "PlotPoints -> 5, MaxRecursion -> 0"), 25);
+    let refined = vertices(twisted, "PlotPoints -> 5");
+    // `u` stays at 5 samples, `v` is doubled until it is smooth.
+    assert_eq!(refined % 5, 0, "{refined}");
+    assert!(refined / 5 > 5 * 8, "{refined}");
+    assert!(refined <= vertices(twisted, "PlotPoints -> Automatic"));
+  }
+
   /// `Mesh -> {nu, nv}` draws `nu` lines of constant first parameter and
   /// `nv` of constant second one; `{0, 0}` keeps only the outline, like
   /// `Mesh -> 0`.

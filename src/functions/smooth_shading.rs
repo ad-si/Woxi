@@ -303,6 +303,8 @@ pub(crate) fn corner_colors(
     }
     None => (vertex_normals(tris), vec![false; tris.len()]),
   };
+  let shown_sides =
+    shown_sides_at_folds(tris, &faces, &|i| toward(centroid(&tris[i])));
   tris
     .iter()
     .zip(normals)
@@ -331,7 +333,13 @@ pub(crate) fn corner_colors(
       // the far side. Under perspective the far half of a see-through
       // sphere reaches within that spread of the eye at its rim, and
       // lighting its outermost band on the outer side drew a dark ring.
-      if side < 0.0 {
+      // The side the surface shows at its silhouettes is normally its front
+      // (a sphere seen from outside), but a surface seen from its back
+      // (the outside of a twisted sphere wound the other way, colored by
+      // `FaceForm[front, back]`) shows its back there, and the facets past
+      // its rims continue that side instead.
+      let shown = shown_sides[i];
+      if side == -shown {
         let aligned = n.map(|v| align_with_face(v, face));
         let spread = if analytic_corners {
           0.0
@@ -341,8 +349,8 @@ pub(crate) fn corner_colors(
             .map(|&v| dot(cross(v, face), cross(v, face)).sqrt())
             .fold(0.0, f64::max)
         };
-        if (0..3).any(|c| dot(aligned[c], views[c]) > -spread) {
-          side = 1.0;
+        if (0..3).any(|c| shown * dot(aligned[c], views[c]) > -spread) {
+          side = shown;
         }
       }
       [0, 1, 2].map(|c| {
@@ -350,6 +358,108 @@ pub(crate) fn corner_colors(
       })
     })
     .collect()
+}
+
+/// How many rings of neighbors around a fold take the side it shows (see
+/// [`shown_sides_at_folds`]): enough to reach the facets whose averaged
+/// corner normals still tip past the edge of view.
+const FOLD_REACH: usize = 4;
+
+/// The side the surface shows the eye near each triangle (`1.0`: the side
+/// its face normals point to). A fold is an edge shared by two triangles
+/// turned opposite ways to the eye; the one in front (the other's far
+/// corner lies behind its plane) shows its side there, and so do the
+/// triangles within [`FOLD_REACH`] rings of it (the nearest fold wins).
+/// Away from every fold it is the front. `faces` are the unit face normals
+/// and `toward(i)` points from triangle `i` at the viewer.
+fn shown_sides_at_folds(
+  tris: &[[Point3D; 3]],
+  faces: &[Vec3],
+  toward: &dyn Fn(usize) -> Vec3,
+) -> Vec<f64> {
+  let n = tris.len();
+  let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+  for p in tris.iter().flatten() {
+    for (k, c) in [p.x, p.y, p.z].into_iter().enumerate() {
+      lo[k] = lo[k].min(c);
+      hi[k] = hi[k].max(c);
+    }
+  }
+  let extent = (0..3)
+    .map(|k| hi[k] - lo[k])
+    .fold(0.0f64, f64::max)
+    .max(1e-300);
+  let q = 1e-7 * extent;
+  let key = |p: Point3D| {
+    (
+      (p.x / q).round() as i64,
+      (p.y / q).round() as i64,
+      (p.z / q).round() as i64,
+    )
+  };
+  let facing: Vec<f64> = (0..n).map(|i| dot(faces[i], toward(i))).collect();
+  // Triangles by edge, with the corner opposite it.
+  let mut by_edge: HashMap<_, Vec<(usize, usize)>> = HashMap::new();
+  for (i, t) in tris.iter().enumerate() {
+    for e in 0..3 {
+      let (a, b) = (key(t[e]), key(t[(e + 1) % 3]));
+      if a != b {
+        by_edge
+          .entry(if a < b { (a, b) } else { (b, a) })
+          .or_default()
+          .push((i, (e + 2) % 3));
+      }
+    }
+  }
+  // How far `p` lies from triangle `i`'s plane, toward the eye.
+  let toward_eye = |i: usize, p: Point3D| {
+    dot(faces[i], sub(p, tris[i][0])) * facing[i].signum()
+  };
+  let tolerance = 1e-9 * extent;
+  let mut neighbors: Vec<Vec<usize>> = vec![Vec::new(); n];
+  // The folds each triangle lies on vote for the side shown there.
+  let mut votes = vec![0i64; n];
+  for sharing in by_edge.values() {
+    for (x, &(i, oi)) in sharing.iter().enumerate() {
+      for &(j, oj) in &sharing[x + 1..] {
+        neighbors[i].push(j);
+        neighbors[j].push(i);
+        if facing[i] * facing[j] >= 0.0 {
+          continue;
+        }
+        let front = if toward_eye(i, tris[j][oj]) < -tolerance {
+          i
+        } else if toward_eye(j, tris[i][oi]) < -tolerance {
+          j
+        } else {
+          continue;
+        };
+        let vote = if facing[front] > 0.0 { 1 } else { -1 };
+        votes[i] += vote;
+        votes[j] += vote;
+      }
+    }
+  }
+  // Spread the folds' sides ring by ring.
+  let mut shown: Vec<Option<f64>> = votes
+    .iter()
+    .map(|&v| (v != 0).then_some(if v > 0 { 1.0 } else { -1.0 }))
+    .collect();
+  let mut frontier: Vec<usize> =
+    (0..n).filter(|&i| shown[i].is_some()).collect();
+  for _ in 0..FOLD_REACH {
+    let mut next = Vec::new();
+    for &i in &frontier {
+      for &j in &neighbors[i] {
+        if shown[j].is_none() {
+          shown[j] = shown[i];
+          next.push(j);
+        }
+      }
+    }
+    frontier = next;
+  }
+  shown.into_iter().map(|s| s.unwrap_or(1.0)).collect()
 }
 
 /// Whether the triangles make a closed surface wound inward: every face
@@ -1057,6 +1167,37 @@ mod tests {
       }
     }
     tris
+  }
+
+  /// Every facet on the near half of a sphere is lit on the side the
+  /// sphere shows the eye, out to the rim: its back when it is wound
+  /// inward (the outside of a surface seen from its back side, colored by
+  /// `FaceForm[front, back]`), its front when wound outward. The rim
+  /// facets of a sphere wound inward used to be turned to their front, a
+  /// sawtooth of the other color along the silhouette.
+  #[test]
+  fn near_half_is_lit_on_the_side_the_surface_shows() {
+    let view = [0.2, 0.1, 1.0];
+    for (flip, shown) in [(false, -1.0), (true, 1.0)] {
+      let tris = sampled_sphere(flip);
+      let mut lit: Vec<(usize, f64)> = Vec::new();
+      corner_colors(&tris, None, false, &|_| view, |i, n, _| {
+        lit.push((i, dot(n, view)));
+        (0, 0, 0)
+      });
+      for (i, along) in lit {
+        let t = &tris[i];
+        let area = cross(sub(t[1], t[0]), sub(t[2], t[0]));
+        let centroid = [
+          t[0].x + t[1].x + t[2].x,
+          t[0].y + t[1].y + t[2].y,
+          t[0].z + t[1].z + t[2].z,
+        ];
+        if dot(area, area) > 1e-12 && dot(centroid, view) > 0.0 {
+          assert!(along * shown > 0.0, "flip {flip}: facet {i} {along}");
+        }
+      }
+    }
   }
 
   /// A closed surface whose faces all point to its middle is told apart
