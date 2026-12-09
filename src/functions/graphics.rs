@@ -15576,7 +15576,9 @@ fn symbolic_thickness_arg(arg: &Expr) -> Option<f64> {
 ///
 /// An `EdgeForm` without an opacity of its own is drawn at the `Opacity`
 /// in force (`{Opacity[0.2], EdgeForm[Blue], Polygon[…]}` has a faint
-/// blue outline), whichever of the two directives comes first.
+/// blue outline), whichever of the two directives comes first. Only a
+/// fully transparent face (`Opacity[0]`) keeps its edge opaque, so
+/// `{Opacity[0], EdgeForm[Black], Polygon[…]}` draws just the outline.
 fn edge_stroke(
   style: &StyleState,
   bb: &BBox,
@@ -15587,7 +15589,10 @@ fn edge_stroke(
     return None;
   }
   let color = ef.color.unwrap_or(Color::new(0.0, 0.0, 0.0));
-  let color = if ef.opacity_set || style.opacity >= 1.0 {
+  // A fully transparent face (`Opacity[0]`) is the usual way to draw an
+  // outline only, and Wolfram keeps such an edge at full strength.
+  let color = if ef.opacity_set || style.opacity >= 1.0 || style.opacity <= 0.0
+  {
     color
   } else {
     color.with_alpha(style.opacity)
@@ -34532,8 +34537,15 @@ pub(crate) fn mesh_region_to_graphics_prims(
   };
 
   let mut result = Vec::new();
-  // Add default styling
-  result.push(call1("EdgeForm", Color::gray(0.4).to_expr()));
+  // Add default styling: WL draws the edges of a mesh region in
+  // `Hue[0.6, 0.3, 0.75]`, a muted blue.
+  result.push(call1(
+    "EdgeForm",
+    call(
+      "Hue",
+      vec![Expr::Real(0.6), Expr::Real(0.3), Expr::Real(0.75)],
+    ),
+  ));
   result.push(call1("FaceForm", Color::new(0.626, 0.836, 0.919).to_expr()));
   // `MeshCellStyle` on edges and faces.
   let [point_style, edge_style, face_style] = mesh_cell_styles(opts);

@@ -4259,6 +4259,30 @@ mod graphics {
       }
     }
 
+    /// A fully transparent face (`Opacity[0]`) keeps its `EdgeForm` at full
+    /// strength in either directive order, so the pair draws only the
+    /// outline (dashed or solid); the face itself stays invisible.
+    /// Regression: the edge took the zero opacity and vanished too.
+    #[test]
+    fn edge_form_outlines_a_fully_transparent_face() {
+      for code in [
+        "Graphics[{Opacity[0], EdgeForm[Black], Polygon[{{0, 0}, {1, 0}, {0, 1}}]}]",
+        "Graphics[{EdgeForm[{Dashed, Black}], Opacity[0], Polygon[{{0, 0}, {1, 0}, {1, 1}, {0, 1}}]}]",
+        "Graphics[{Opacity[0], EdgeForm[Red], Disk[]}]",
+        "Graphics[{Opacity[0], EdgeForm[Blue], Rectangle[]}]",
+      ] {
+        let svg = export_svg(code);
+        assert!(
+          !svg.contains("stroke-opacity=\"0\""),
+          "the edge must stay visible: {code}\n{svg}"
+        );
+        assert!(
+          svg.contains("fill-opacity=\"0\""),
+          "the face stays transparent: {code}\n{svg}"
+        );
+      }
+    }
+
     /// `CapForm[…]` sets the SVG `stroke-linecap` a `Line` is drawn with;
     /// left unset, a `Line` gets Wolfram's square cap. A random Wolfram Demonstration notebook ("Styling Line
     /// Caps and Line Joins") builds its whole `Manipulate` around switching
@@ -6309,6 +6333,34 @@ mod graphics {
         assert!(svg.contains("fill=\"rgb(255,0,0)\""), "{g}: {svg}");
         assert!(svg.contains("fill-opacity=\"0.6\""), "{g}: {svg}");
       }
+    }
+
+    /// Like Wolfram, `RegionPlot` holds its primitives in one
+    /// `GraphicsComplex`, so `[[1, 1]]` lists the region's vertices.
+    #[test]
+    fn region_plot_graphics_complex() {
+      assert_eq!(
+        interpret(
+          "r = RegionPlot[x^2 + y^2 < 1, {x, -1, 1}, {y, -1, 1}]; \
+           {Head[r[[1]]], MatrixQ[r[[1, 1]]], \
+           Max[Abs[Flatten[r[[1, 1]]]]] <= 1, \
+           Cases[r[[1, 2]], Polygon[i_] :> VectorQ[i, IntegerQ], Infinity]}"
+        )
+        .unwrap(),
+        "{GraphicsComplex, True, True, {True}}"
+      );
+    }
+
+    /// An explicit spatial `PlotRange` narrower than a `ContourPlot`'s
+    /// domain is the window drawn, unpadded.
+    #[test]
+    fn contour_plot_spatial_plot_range_window() {
+      let svg = export_svg(
+        "ContourPlot[x y, {x, 0, 10}, {y, 0, 10}, \
+         PlotRange -> {{2, 4}, {2, 4}}, PlotPoints -> 5]",
+      );
+      assert!(svg.contains(">2.5</text>"), "{svg}");
+      assert!(!svg.contains(">10</text>"), "{svg}");
     }
 
     /// `RegionPlot` with a list `PlotStyle` mixing an opacity and a color
@@ -9866,6 +9918,48 @@ mod graphics {
       assert!(!flat.contains("rotate("), "got:\n{flat}");
     }
 
+    /// `Rotate[expr, θ]` around non-graphics content (a styled string, as a
+    /// Manipulate body's warning message is often written) displays as the
+    /// typeset text turned by θ — not as the source of the call. A quarter
+    /// turn swaps the canvas' width and height.
+    #[test]
+    fn rotate_turns_styled_text() {
+      let svg = export_svg("Rotate[Style[\"warning\", Bold, 20], Pi/4]");
+      assert!(svg.contains("rotate(-45.000"), "got:\n{svg}");
+      assert!(svg.contains(">warning</text>"), "got:\n{svg}");
+      assert!(svg.contains("font-weight=\"bold\""), "got:\n{svg}");
+      assert!(!svg.contains("Rotate["), "got:\n{svg}");
+      let size = |svg: &str| {
+        let w = svg.split("width=\"").nth(1).unwrap().split('"').next();
+        let h = svg.split("height=\"").nth(1).unwrap().split('"').next();
+        (w.unwrap().to_string(), h.unwrap().to_string())
+      };
+      let flat = size(&export_svg("Rotate[\"some text\", 0]"));
+      let (w, h) = size(&export_svg("Rotate[\"some text\", Pi/2]"));
+      assert_eq!((h, w), flat, "a quarter turn swaps width and height");
+    }
+
+    /// In visual hosts (playground, studio) a top-level `Rotate[text, θ]`
+    /// is drawn as a picture, while the CLI keeps wolframscript's textual
+    /// echo `Rotate[text, θ]`.
+    #[test]
+    fn rotate_of_text_renders_graphics_in_visual_mode() {
+      let result =
+        woxi::interpret_with_stdout("Rotate[Style[\"note\", Bold, 20], Pi/4]")
+          .unwrap();
+      let svg = result.graphics.expect("rotated text should be a graphic");
+      assert!(svg.contains("rotate(-45.000"), "got:\n{svg}");
+      assert!(svg.contains(">note</text>"), "got:\n{svg}");
+      assert_eq!(
+        woxi::interpret("Rotate[Style[\"note\", Bold, 20], Pi/4]").unwrap(),
+        "Rotate[note, Pi/4]"
+      );
+      // A symbolic angle has no rotation to draw, so it stays the echo.
+      let symbolic =
+        woxi::interpret_with_stdout("Rotate[\"note\", t]").unwrap();
+      assert!(symbolic.graphics.is_none());
+    }
+
     /// The three-argument form, `Rotate[g, θ, {x, y}]`, rotates about an
     /// explicit pivot in `g`'s own data coordinates.
     #[test]
@@ -11770,6 +11864,31 @@ mod plot3d {
       assert!(!svg.contains(">z<"), "{svg}");
     }
 
+    // An axis label TraditionalForm writes as a stacked fraction (`1/a`,
+    // `x/(y + 1)`) is typeset as a picture with the numerator over a
+    // fraction bar, as on a 2-D plot; it used to be drawn inline as "1/a".
+    #[test]
+    fn fraction_axes_labels_stack_in_3d() {
+      for code in [
+        "Plot3D[x y, {x, 0, 1}, {y, 0, 1}, AxesLabel -> {1/a, q, i}]",
+        "Graphics3D[Point[{0, 0, 0}], Axes -> True, \
+         AxesLabel -> {u, x/(y + 1), v}]",
+      ] {
+        let svg = export_svg(code);
+        assert!(!svg.contains("1/<tspan"), "{code}: {svg}");
+        assert!(!svg.contains("/(<tspan"), "{code}: {svg}");
+        // The nested picture of the fraction, with its fraction bar.
+        assert!(
+          svg.matches("<svg ").count() >= 2,
+          "{code}: no typeset picture: {svg}"
+        );
+        assert!(
+          svg.contains("stroke=\"currentColor\""),
+          "{code}: no fraction bar: {svg}"
+        );
+      }
+    }
+
     // An expression axis label is typeset in `TraditionalForm`, as on a
     // 2-D plot: `x[t]` reads x(t) with italic letters, not `x[t]`.
     #[test]
@@ -12363,7 +12482,15 @@ mod plot3d {
 
     #[test]
     fn invalid_iterator() {
-      assert!(interpret("Plot3D[x^2, {x, -1, 1}, 5]").is_err());
+      let r = interpret_with_stdout("Plot3D[x^2, {x, -1, 1}, 5]").unwrap();
+      assert_eq!(r.result, "Plot3D[x^2, {x, -1, 1}, 5]");
+      assert_eq!(
+        r.warnings,
+        [
+          "Plot3D::pllim: Range specification 5 is not of the form {x, xmin, \
+          xmax}."
+        ]
+      );
     }
   }
 
@@ -14341,7 +14468,10 @@ mod plot3d {
 
       #[test]
       fn invalid_iterator() {
-        assert!(interpret("SphericalPlot3D[1, 5, 6]").is_err());
+        assert_eq!(
+          interpret("SphericalPlot3D[1, 5, 6]").unwrap(),
+          "SphericalPlot3D[1, 5, 6]"
+        );
       }
     }
 
@@ -27722,6 +27852,56 @@ mod plot3d {
       ));
     }
 
+    // A two-color fill between curves follows a vertical step of the
+    // source curve (repeated x values) instead of cutting diagonally to
+    // the next sample: both sides of the crossing are rectangles here.
+    #[test]
+    fn list_line_plot_two_color_filling_follows_vertical_step() {
+      let svg = export_svg(
+        "ListLinePlot[{{{0, 0}, {1, 0}, {1, 2}, {2, 2}}, {{0, 1}, {2, 1}}}, \
+         Filling -> {1 -> {2}}, FillingStyle -> {Green, Red}]",
+      );
+      let polygons: Vec<Vec<(f64, f64)>> = svg
+        .split("<polygon ")
+        .skip(1)
+        .map(|tag| {
+          tag
+            .split("points=\"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .map(|p| {
+              let (x, y) = p.split_once(',').unwrap();
+              (x.parse().unwrap(), y.parse().unwrap())
+            })
+            .collect()
+        })
+        .collect();
+      assert_eq!(polygons.len(), 2, "{svg}");
+      let mut areas = Vec::new();
+      for pts in &polygons {
+        let mut acc = 0.0;
+        for i in 0..pts.len() {
+          let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
+          acc += a.0 * b.1 - b.0 * a.1;
+        }
+        let area: f64 = acc.abs() / 2.0;
+        let (x0, x1) = pts.iter().fold((f64::MAX, f64::MIN), |(lo, hi), p| {
+          (lo.min(p.0), hi.max(p.0))
+        });
+        let (y0, y1) = pts.iter().fold((f64::MAX, f64::MIN), |(lo, hi), p| {
+          (lo.min(p.1), hi.max(p.1))
+        });
+        let bbox = (x1 - x0) * (y1 - y0);
+        assert!((area - bbox).abs() < 0.01 * bbox, "{pts:?}");
+        areas.push(area);
+      }
+      assert!((areas[0] - areas[1]).abs() < 0.01 * areas[0], "{areas:?}");
+    }
+
     #[test]
     fn plot_filling_between_curves() {
       insta::assert_snapshot!(export_svg(
@@ -37637,7 +37817,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       clear_state();
       assert_eq!(
         interpret(
-          "Round[Cases[RegionPlot[y > x/2 + 1 && y < 3 x/2 - 1, \
+          "Round[Cases[Normal@RegionPlot[y > x/2 + 1 && y < 3 x/2 - 1, \
            {x, -5, 5}, {y, -5, 5}][[1]], Polygon[p_] :> p, Infinity], 1/1000]"
         )
         .unwrap(),
@@ -37647,7 +37827,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       // boundary on an axis lands exactly on it.
       assert_eq!(
         interpret(
-          "Cases[RegionPlot[x < 0, {x, -2, 2}, {y, -2, 2}][[1]], \
+          "Cases[Normal@RegionPlot[x < 0, {x, -2, 2}, {y, -2, 2}][[1]], \
            Polygon[p_] :> p, Infinity]"
         )
         .unwrap(),
@@ -37665,7 +37845,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       clear_state();
       assert_eq!(
         interpret(
-          "Round[Cases[RegionPlot[y > 0 && y < x && x + 2 y < 1, \
+          "Round[Cases[Normal@RegionPlot[y > 0 && y < x && x + 2 y < 1, \
            {x, -2, 2}, {y, -2, 2}, PlotPoints -> 25], \
            Polygon[p_] :> p, Infinity], 1/1000]"
         )
@@ -37675,7 +37855,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       // Two such triangles meeting at a point stay two exact triangles.
       assert_eq!(
         interpret(
-          "Round[Cases[RegionPlot[y > 0 && (y < x && x + 2 y < 1 || \
+          "Round[Cases[Normal@RegionPlot[y > 0 && (y < x && x + 2 y < 1 || \
            y < -x && 2 y - x < 1), {x, -2, 2}, {y, -2, 2}, \
            PlotPoints -> 25], Polygon[p_] :> Sort[p], Infinity], 1/1000]"
         )
@@ -37686,7 +37866,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       // A curved boundary is not mistaken for beveled corners.
       assert_eq!(
         interpret(
-          "Length[First[Cases[RegionPlot[x^2 + y^2 < 1, {x, -2, 2}, \
+          "Length[First[Cases[Normal@RegionPlot[x^2 + y^2 < 1, {x, -2, 2}, \
            {y, -2, 2}, PlotPoints -> 25], Polygon[p_] :> p, Infinity]]] > 30"
         )
         .unwrap(),
@@ -70324,15 +70504,15 @@ mod color_data_indexed {
   // primitives — a Demonstration that composes a custom
   // `Graphics[{RegionPlot[…][[1]], …}]` (e.g. to overlay the filled region
   // with its own styling) needs actual geometry, not an unevaluated `Part`.
-  // A disk region traces to one closed `Polygon`; `BoundaryStyle` restyles
-  // its outline.
+  // As in Wolfram, that part is a `GraphicsComplex`. A disk region traces
+  // to one closed `Polygon`; `BoundaryStyle` restyles its outline.
   #[test]
   fn region_plot_part_yields_primitives() {
     clear_state();
     assert_eq!(
       interpret("Head[RegionPlot[x^2 + y^2 < 1, {x, -2, 2}, {y, -2, 2}][[1]]]")
         .unwrap(),
-      "List"
+      "GraphicsComplex"
     );
     assert_eq!(
       interpret(

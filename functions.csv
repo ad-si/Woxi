@@ -224,7 +224,7 @@ Total,"Sums the elements of a list down to a level spec — AllowedHeads -> All 
 ColorFunction,"Option specifying the color function for visualization",✅,none,2.0,152
 ContourPlot,"Creates a contour plot of a function",✅,pure,1.0,155
 RandomInteger,"Generate random integers — RandomInteger[n] draws from 0 through n so a negative n draws downwards",✅,contextual,6.0,156
-NDSolve,"Solves ordinary differential equations numerically (including vector-valued unknowns solved component-wise and delay equations with constant history and coupled systems compound unknowns and EventLocator events) and 1-D PDEs (unknowns given bare or applied to the domain variables) via the method of lines (piecewise diffusion coefficients in flux form keeping the flux continuous across a jump and removable singularities such as the axis of a radial Laplacian taken in the limit) (systems may mix parabolic groups with groups that only differentiate in the evolution variable) (a second variable that is never differentiated is a parameter sampled on a grid: an ODE family whose equations and initial conditions may depend on it): parabolic (single or coupled reaction-diffusion-convection systems) and hyperbolic (single second-order-in-time wave-type equations even with an implicit mixed space/time derivative on the right) with Dirichlet Neumann or (hyperbolic-only) periodic boundaries; and complex-valued first-order-in-time 1-D PDEs with periodic boundaries (e.g. nonlinear Schroedinger) via a Fourier pseudospectral discretization; and implicit curves given by algebraic equations plus a unit-speed condition on the derivatives traced by arclength continuation; and stationary linear second-order PDE systems on a planar region (Element[{x, y}, region]) by finite elements with Lagrange elements of each unknown's InterpolationOrder (e.g. Taylor-Hood Stokes flow) and DirichletCondition boundaries",✅,contextual,2.0,157
+NDSolve,"Solves ordinary differential equations numerically (including vector-valued unknowns solved component-wise and delay equations with constant history and coupled systems compound unknowns and EventLocator events) and 1-D PDEs (unknowns given bare or applied to the domain variables) via the method of lines (piecewise diffusion coefficients in flux form keeping the flux continuous across a jump and removable singularities such as the axis of a radial Laplacian taken in the limit) (systems may mix parabolic groups with groups that only differentiate in the evolution variable) (a second variable that is never differentiated is a parameter sampled on a grid: an ODE family whose equations and initial conditions may depend on it): parabolic (single or coupled reaction-diffusion-convection systems) and hyperbolic (single second-order-in-time wave-type equations even with an implicit mixed space/time derivative on the right) with Dirichlet Neumann or (hyperbolic-only) periodic boundaries; and complex-valued first-order-in-time 1-D PDEs with periodic boundaries (e.g. nonlinear Schroedinger) via a Fourier pseudospectral discretization; and implicit curves given by algebraic equations plus a unit-speed condition on the derivatives traced by arclength continuation; and stationary linear second-order PDE systems on a planar region (Element[{x, y}, region]) by finite elements with Lagrange elements of each unknown's InterpolationOrder (e.g. Taylor-Hood Stokes flow) and DirichletCondition boundaries and NeumannValue flux or Robin terms",✅,contextual,2.0,157
 Integers,"Domain symbol representing the set of integers",✅,pure,4.0,158
 Large,"Named size symbol used as option value for ImageSize and Style",✅,pure,6.0,159
 Limit,"Computes the limit of an expression",✅,pure,1.0,160
@@ -633,7 +633,7 @@ Specularity,"Specifies the specular highlight of 3D surfaces",✅,pure,6.0,576
 Minimize,"Global symbolic minimization of a function over variables with optional constraints and an optional Reals or Integers domain",✅,pure,5.0,577
 Begin,"Switches $Context so names read afterwards belong to that context",✅,effectful,1.0,578
 RepeatedTiming,"Time expression evaluation with repeated sampling",✅,effectful,10.1,579
-GraphData,"Self-contained slice of the named-graph knowledge base: named entities (incl. the skeletons of PolyhedronData solids) and the parametrized specs {Complete n} {Cycle n} {Path n} {Star n} {Wheel n} {CompleteBipartite {m k}} {MoebiusLadder n} {Prism n} {Antiprism n} with structural properties and classes (Polyhedral/Bipartite/Planar/...) -- not the full Wolfram Knowledgebase graph atlas",✅,pure,6.0,580
+GraphData,"Self-contained slice of the named-graph knowledge base: named entities (incl. the skeletons of PolyhedronData solids) and the parametrized specs {Complete n} {Cycle n} {Path n} {Star n} {Wheel n} {CompleteBipartite {m k}} {MoebiusLadder n} {Prism n} {Antiprism n} plus tabulated members such as {Heptahedral 6} with structural properties and classes (Polyhedral/Bipartite/Planar/...) -- not the full Wolfram Knowledgebase graph atlas",✅,pure,6.0,580
 FileNameJoin,"Join file path components",✅,pure,7.0,582
 ToFileName,"Join directory path components into a file name string",✅,pure,1.0,
 InverseFunction,"Represents the inverse of a function or geometric transform",✅,pure,2.0,584
@@ -895,7 +895,7 @@ Subdivide,"Divides a range into equal parts",✅,pure,10.1,837
 FindSequenceFunction,"Finds a formula for an integer sequence using polynomials exponentials and factorials",✅,pure,7.0,839
 ListDensityPlot,"Creates a density plot from a list of values or {x y z} triples",✅,pure,1.0,839
 Play,"Creates a sound object whose amplitude is given by a function of time (a list of functions gives one channel each, e.g. stereo)",✅,None,2.0,840
-DiscretizeRegion,"Triangle MeshRegion of a planar region (Rectangle/Triangle/Polygon/RegularPolygon/Disk/Annulus/DiskSegment/Parallelepiped)",✅,pure,10.0,841
+DiscretizeRegion,"Triangle MeshRegion of a planar region (Rectangle/Triangle/Polygon/RegularPolygon/Disk/Annulus/DiskSegment/Parallelepiped) meeting a MaxCellMeasure edge length or area bound and carrying display options such as MeshCellStyle",✅,pure,10.0,841
 ImageMargins,"Option for margins around an image",✅,none,3.0,842
 ContourLabels,"Option for labeling contour lines",✅,none,6.0,843
 JordanDecomposition,"Jordan decomposition (similarity matrix and Jordan form) of a square matrix",✅,pure,3.0,844
@@ -1042,7 +1042,7 @@ UpSetDelayed,"Assign delayed upvalues to symbols appearing in the LHS",✅,side_
 Hypergeometric1F1,"Kummer confluent hypergeometric function 1F1(a; b; z)",✅,pure,1.0,993
 SuperscriptBox,"Low-level box construct for superscript display",✅,pure,3.0,994
 Erfi,"Returns the imaginary error function value",✅,pure,1.0,995
-NeumannValue,"Neumann boundary value term in a PDE; NDSolve lowers it to a boundary flux condition for 1-D PDEs",✅,none,10.0,996
+NeumannValue,"Neumann boundary value term in a PDE; NDSolve lowers it to a boundary flux condition for 1-D PDEs and to a boundary load (Robin when linear in the unknowns) of stationary finite element problems on planar regions",✅,none,10.0,996
 Activate,"Replaces Inactive[f] wrappers with the active function f and evaluates",✅,pure,10.0,997
 Lookup,"Looks up a key in an association; supports the operator form Lookup[key][assoc]",✅,pure,10.0,998
 ComplexListPlot,"Plots complex numbers as points in the complex plane",✅,pure,12.0,999
@@ -2184,7 +2184,7 @@ Simplex,"Symbolic simplex geometric region; stays unevaluated and is consumed by
 ArrayComponents,"Replaces identical array elements with integer component indices (with optional level and label rules)",✅,pure,8.0,2165
 MorphologicalTransform,"Applies morphological operations to binary images",🚫,None,8.0,2165
 WebImageSearch,"Searches the web for images matching a query",🚫,None,11.1,2165
-EventData,"",🚫,,9.0,2167
+EventData,"Event times with optional right-censoring indicators",✅,pure,9.0,2167
 TensorExpand,"Expand products of sums in tensor operations",✅,pure,9.0,2167
 StringStartsQ,"Checks if a string starts with a specific substring; supports the one-argument operator form",✅,pure,10.1,2168
 BubbleChart3D,"Creates a 3D bubble chart visualization",✅,pure,7.0,2170
@@ -3320,7 +3320,7 @@ NHoldRest,"Attribute preventing N from numericizing all but the first argument",
 PageFooters,"",🚫,,4.0,3344
 ProbitModelFit,"Probit regression model fitting via IRLS",✅,pure,7.0,3344
 RootIntervals,"",,,6.0,3344
-SurvivalModelFit,"",,,9.0,3344
+SurvivalModelFit,"Kaplan-Meier survival model from event data",✅,pure,9.0,3344
 AlternativeHypothesis,"",,,8.0,3353
 ClipPlanesStyle,"",🚫,,10.0,3353
 CreateSearchIndex,"",🚫,,10.2,3353
@@ -5019,7 +5019,7 @@ SearchResultObject,"",🚫,,11.0,5184
 SocketObject,"Symbolic representation of an open socket",✅,unevaluated,10.3,5184
 SocketWaitNext,"Wait until one of a list of sockets sees activity",✅,effectful,11.2,5184
 StereochemistryElements,"",,,12.0,5184
-SurvivalModel,"",,,9.0,5184
+SurvivalModel,"Survival model object queried at times or for properties",✅,pure,9.0,5184
 SystemModeler,"",🚫,,11.3,5184
 ThompsonGroupTh,"",,,8.0,5184
 TotalWidth,"Option specifying the total width for formatted output",✅,none,1.0,5184

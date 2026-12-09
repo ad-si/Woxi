@@ -407,6 +407,23 @@ mod evaluation_reuse {
       );
     }
 
+    // Accumulating by nesting, `r = {r, x}`: each step wraps the previous
+    // value, so asking whether the new value mentions only protected
+    // symbols must not walk the whole nest again (issue #3680, quadratic
+    // since the question was added).
+    #[test]
+    fn growing_a_nested_list_in_a_loop_is_linear() {
+      clear_state();
+      let start = std::time::Instant::now();
+      interpret("r = {}; Do[r = {r, i^2}, {i, 20000}]").unwrap();
+      let elapsed = start.elapsed();
+      assert!(elapsed.as_secs() < 2, "20000 steps took {elapsed:?}");
+      assert_eq!(
+        interpret("{Depth[r], Flatten[r] === Range[20000]^2}").unwrap(),
+        "{20002, True}"
+      );
+    }
+
     // The value of `f[lit] = …` is stored as evaluated, like a symbol's: its
     // first read must not rebuild every term either (issue #2142).
     #[test]
