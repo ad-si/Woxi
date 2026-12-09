@@ -48,6 +48,48 @@ mod image_core {
     assert_eq!(row.matches("image-rendering:pixelated").count(), 2, "{row}");
   }
 
+  /// The `<svg x=…>` panel tags of a laid-out row or column.
+  fn layout_panels(svg: &str) -> Vec<String> {
+    svg
+      .match_indices("<svg x=")
+      .map(|(i, _)| svg[i..i + svg[i..].find('>').unwrap()].to_string())
+      .collect()
+  }
+
+  /// An image computed inside a `GraphicsRow`/`GraphicsColumn` cell
+  /// (`Erosion[img, DiskMatrix[2]]`, `ImageAdjust[img]`) fills its cell just
+  /// like an image held in a variable does (regression: it kept its own
+  /// pixel size, so it came out smaller than its neighbor).
+  #[test]
+  fn computed_images_fill_layout_cells() {
+    for (layout, computed) in [
+      ("GraphicsRow", "Erosion[img, DiskMatrix[2]]"),
+      ("GraphicsRow", "ImageAdjust[img]"),
+      ("GraphicsRow", "Dilation[img, BoxMatrix[1]]"),
+      ("GraphicsColumn", "Opening[img, CrossMatrix[1]]"),
+      ("GraphicsColumn", "ColorNegate[img]"),
+    ] {
+      clear_state();
+      let code = format!(
+        "img = Image[Table[Mod[i + j, 2], {{i, 32}}, {{j, 32}}]]; \
+         ExportString[{layout}[{{img, {computed}}}, ImageSize -> 72], \"SVG\"]"
+      );
+      let svg = interpret(&code).unwrap();
+      let panels = layout_panels(&svg);
+      assert_eq!(panels.len(), 2, "{code}: {svg}");
+      let size = |p: &str| {
+        p.split_once(" width=")
+          .unwrap()
+          .1
+          .split(" viewBox")
+          .next()
+          .unwrap()
+          .to_string()
+      };
+      assert_eq!(size(&panels[0]), size(&panels[1]), "{code}: {panels:?}");
+    }
+  }
+
   #[test]
   fn image_constructor_grayscale() {
     clear_state();

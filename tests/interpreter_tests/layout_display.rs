@@ -3659,4 +3659,94 @@ mod pane_fitting_and_label_faces {
       .unwrap();
     assert!(text.contains("sans-serif"), "{text}");
   }
+
+  /// The `<text>` contents of an SVG, in drawing order.
+  fn texts_of(svg: &str) -> Vec<String> {
+    svg
+      .split("<text")
+      .skip(1)
+      .filter_map(|t| {
+        let body = &t[t.find('>')? + 1..];
+        Some(body[..body.find('<')?].to_string())
+      })
+      .collect()
+  }
+
+  /// A `Button` nested in a list item of a `Column` (or a `Grid` cell, as a
+  /// `Column` with `Dividers` becomes) is drawn as a pressable button inside
+  /// the list's braces, also under a `Style`, rather than as its `Button[…]`
+  /// source text.
+  #[test]
+  fn button_in_list_item_is_drawn_as_button() {
+    for layout in [
+      "Column[{{{Style[Button[\"go\", x = 1], Red]}, {}}}]",
+      "Column[{{{Style[Button[\"go\", x = 1], Red]}, {}}}, \
+       Dividers -> {False, {False, True}}]",
+      "Grid[{{{Button[\"go\", x = 1], 2}}}]",
+    ] {
+      let svg = svg_of(layout);
+      assert_eq!(svg.matches("id=\"woxi-btn-").count(), 1, "{layout}: {svg}");
+      assert!(!svg.contains("Button["), "{layout}: {svg}");
+      let texts = texts_of(&svg);
+      assert!(texts.iter().any(|t| t == "go"), "{layout}: {texts:?}");
+      assert!(texts.iter().any(|t| t == "{"), "{layout}: {texts:?}");
+    }
+    // The `Style` colors the button's label.
+    let svg = svg_of("Column[{{Style[Button[\"go\", x = 1], Red]}}]");
+    assert!(svg.contains("fill=\"rgb(255,0,0)\""), "{svg}");
+    // Two buttons in nested lists are both pressable.
+    let svg =
+      svg_of("Column[{{{Button[\"a\", x = 1]}, {Button[\"b\", x = 2]}}}]");
+    assert_eq!(svg.matches("id=\"woxi-btn-").count(), 2, "{svg}");
+  }
+
+  /// A list without a control still prints as one line of text.
+  #[test]
+  fn list_without_control_item_stays_text() {
+    let svg = svg_of("Column[{{1, {2, 3}}}]");
+    assert!(!svg.contains("woxi-btn-"), "{svg}");
+    assert!(
+      texts_of(&svg).iter().any(|t| t.contains("{1, {2, 3}}")),
+      "{svg}"
+    );
+  }
+
+  /// A `Row` raised to a power is one box: its superscript attaches without
+  /// parentheses in a button label or a text label, while a sum base keeps
+  /// them.
+  #[test]
+  fn row_power_base_is_not_parenthesized_in_labels() {
+    for (expr, label) in [
+      ("Button[Power[Row[{\"a\", \"b\"}], 2], x = 1]", "ab\u{b2}"),
+      (
+        "Button[Row[{\"M\", Power[Row[{\"(\", \"I\", \"U\", \")\"}], 8]}], x = 1]",
+        "M(IU)\u{2078}",
+      ),
+      ("Graphics[Text[Power[Row[{\"a\", \"b\"}], 3]]]", "ab\u{b3}"),
+      ("Button[Power[a + b, 2], x = 1]", "(a + b)\u{b2}"),
+    ] {
+      let svg = svg_of(expr);
+      assert!(texts_of(&svg).iter().any(|t| t == label), "{expr}: {svg}");
+    }
+  }
+
+  /// Regression: `Text[Labeled[table, Column[{…}]]]` set the caption
+  /// column's typeset items (a `TraditionalForm` call, a symbolic
+  /// expression) in the monospace face while the table itself took the
+  /// proportional text face that `Text` gives all of its content.
+  #[test]
+  fn text_labeled_sets_column_caption_in_text_face() {
+    for code in [
+      "Text[Labeled[Grid[{{1, 2}}], Column[{f[x]}], Top]]",
+      "Text[Labeled[Grid[{{1, 2}}], \
+       Column[{Row[{TraditionalForm[g[3, 4]], \" = \", 5}], \"b\"}], Top]]",
+      "Text[Labeled[Grid[{{1, 2}}], Column[{a + b, c}], Bottom]]",
+    ] {
+      clear_state();
+      let svg = interpret_with_stdout(code).unwrap().graphics.unwrap();
+      for t in texts(&svg) {
+        assert!(!t.contains("monospace"), "{code}: {t}");
+      }
+    }
+  }
 }

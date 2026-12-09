@@ -3851,6 +3851,12 @@ fn format_top_level_result(result_expr: syntax::Expr, depth: usize) -> String {
   } else {
     result_expr
   };
+  // A `Sound` nested in a layout (`Column[{…, Play[…]}]`, a `Panel`, a list,
+  // …) is drawn as its sound box inside the picture; capture its audio too so
+  // the visual hosts can play it, as the notebook's sound box does.
+  if VISUAL_MODE.with(|v| *v.borrow()) && get_captured_sound().is_none() {
+    capture_nested_sound(&result_expr);
+  }
   // If the result is an Audio object (file-backed or from sample data),
   // capture it as playable audio so the visual hosts render a graphical
   // audio player (CLI mode keeps the symbolic Audio[...] expression).
@@ -4036,9 +4042,10 @@ fn is_display_wrapper(expr: &syntax::Expr) -> bool {
   }
 }
 
-/// `Style[Labeled[…], dirs…]` and `TraditionalForm[Labeled[…]]` (in any
-/// nesting) style the whole captioned picture: the directives and the form
-/// reach the text inside the content and every label. Rewrites such a
+/// `Style[Labeled[…], dirs…]`, `TraditionalForm[Labeled[…]]` and
+/// `Text[Labeled[…]]` (in any nesting) style the whole captioned picture:
+/// the directives, the form and the text face reach the text inside the
+/// content and every label. Rewrites such a
 /// wrapper into the `Labeled` with the wrapper moved onto that text, which
 /// the `Labeled` composition can draw; `None` for anything else.
 fn distribute_wrapper_into_labeled(
@@ -4063,6 +4070,16 @@ fn distribute_wrapper_into_labeled(
     return None;
   };
   let wrap: Box<dyn Fn(&syntax::Expr) -> syntax::Expr> = match name.as_str() {
+    // `Text[Labeled[…]]` sets the content and every caption in the text
+    // face.
+    "Text" if args.len() == 1 => Box::new(|e: &syntax::Expr| match e {
+      syntax::Expr::FunctionCall { name, args }
+        if name == "Text" && args.len() == 1 =>
+      {
+        e.clone()
+      }
+      _ => helpers::call1("Text", e.clone()),
+    }),
     "TraditionalForm" if args.len() == 1 => {
       Box::new(|e: &syntax::Expr| push_form_to_text(e, "TraditionalForm"))
     }
@@ -4337,6 +4354,15 @@ fn render_grid_if_needed(expr: syntax::Expr) -> syntax::Expr {
     syntax::Expr::FunctionCall { name, args }
       if name == "Text" && args.len() == 1 =>
     {
+      // `Text[Labeled[table, caption]]`: the caption is text too, so it is
+      // set in the text face along with the table it labels rather than in
+      // the monospace face of a bare layout.
+      if let Some(labeled) = distribute_wrapper_into_labeled(&expr)
+        && let graphics @ syntax::Expr::Graphics { .. } =
+          render_grid_if_needed(labeled)
+      {
+        return graphics;
+      }
       // `Text[Pane[Grid[…], size]]`: the pane only sizes the table, so it
       // is drawn as the table it wraps.
       let mut content = args[0].clone();
@@ -4843,11 +4869,13 @@ fn render_audio_if_needed(expr: syntax::Expr) -> syntax::Expr {
 /// `-Sound-` identifier. Sounds with no samplable `Play` segment are left
 /// unchanged (they still render textually as `-Sound-`).
 fn render_sound_if_needed(expr: syntax::Expr) -> syntax::Expr {
-  // `Magnify[sound, s]` only scales how the player is drawn, so it plays
-  // like the sound it wraps.
+  // `Magnify[sound, s]` only scales how the player is drawn, and
+  // `Text[sound]`/`Style[sound, …]` only set its face, so each plays like
+  // the sound it wraps.
   if let syntax::Expr::FunctionCall { ref name, ref args } = expr
-    && name == "Magnify"
-    && (args.len() == 1 || args.len() == 2)
+    && ((name == "Magnify" && (args.len() == 1 || args.len() == 2))
+      || (name == "Text" && args.len() == 1)
+      || (name == "Style" && !args.is_empty()))
     && matches!(&args[0], syntax::Expr::FunctionCall { name, .. } if name == "Sound")
   {
     let inner = render_sound_if_needed(args[0].clone());
@@ -4865,6 +4893,35 @@ fn render_sound_if_needed(expr: syntax::Expr) -> syntax::Expr {
     return helpers::id_expr("-Sound-");
   }
   expr
+}
+
+/// Capture the audio of the first playable `Sound` found inside `expr` (in
+/// depth-first order), so a sound drawn as an item of a layout can be played.
+/// Returns whether one was captured.
+fn capture_nested_sound(expr: &syntax::Expr) -> bool {
+  use syntax::Expr;
+  match expr {
+    Expr::FunctionCall { name, .. } if name == "Sound" => {
+      match functions::sound::sound_to_wav_base64(expr) {
+        Some(wav_base64) => {
+          capture_sound(&wav_base64);
+          true
+        }
+        None => false,
+      }
+    }
+    Expr::FunctionCall { args, .. } => args.iter().any(capture_nested_sound),
+    Expr::List(items) => items.iter().any(capture_nested_sound),
+    Expr::Rule {
+      pattern,
+      replacement,
+    }
+    | Expr::RuleDelayed {
+      pattern,
+      replacement,
+    } => capture_nested_sound(pattern) || capture_nested_sound(replacement),
+    _ => false,
+  }
 }
 
 /// If `expr` is a ComputationalMusic object (MusicNote, MusicChord,
@@ -4957,14 +5014,11 @@ fn image_display_svg(expr: &syntax::Expr) -> Option<String> {
     // size (the CLI keeps the symbolic `Magnify[-Image-, s]` echo).
     image_display_svg(&image)
   } else if VISUAL_MODE.with(|v| *v.borrow())
-    && let Some((width, height, channels, data)) =
-      functions::image_ast::image3d_rendering(expr)
+    && let Some(svg) = functions::image_ast::image3d_display_svg(expr)
   {
     // Visual hosts draw a volume as a perspective view of its (clipped)
-    // voxels instead of the bare expression.
-    Some(functions::image_ast::image_to_html_img(
-      width, height, channels, &data, None,
-    ))
+    // voxels, with its axes, instead of the bare expression.
+    Some(svg)
   } else {
     None
   }
@@ -5715,6 +5769,17 @@ fn render_inline_display_wrapper(expr: &syntax::Expr) -> syntax::Expr {
 }
 
 fn render_inline_display_wrapper_impl(expr: &syntax::Expr) -> syntax::Expr {
+  // An `Invisible[content]` item whose content is drawn as a picture (a
+  // hidden `Grid`, `Column`, graphic, …) keeps the footprint that picture
+  // takes but paints nothing, rather than being measured as the content's
+  // source text. Other content is laid out blank by the layout itself.
+  if let Some(content) = functions::graphics::invisible_content(expr)
+    && let syntax::Expr::Graphics { svg, .. } =
+      &render_inline_display_wrapper(&content)
+    && let Some(hidden) = functions::graphics::hide_svg_content(svg)
+  {
+    return graphics_result(hidden);
+  }
   // `Style[TraditionalForm[Text[…]], 16]` is a text display like a bare
   // `Text[…]`: the text face covers the styled content.
   if let Some(hoisted) = functions::graphics::hoist_text_display(expr) {
@@ -6521,6 +6586,26 @@ pub(crate) fn column_svg_with_rendered_items(
       .iter()
       .map(|item| {
         let rendered = render_inline_display_wrapper(item);
+        // The column still places an `Item[…, opts]` by its own
+        // `Alignment`, so the options stay on the drawn item.
+        let rendered = match item {
+          syntax::Expr::FunctionCall { name, args }
+            if name == "Item"
+              && args.len() > 1
+              && !matches!(
+                &rendered,
+                syntax::Expr::FunctionCall { name, .. } if name == "Item"
+              ) =>
+          {
+            let mut kept = vec![rendered];
+            kept.extend(args[1..].iter().cloned());
+            syntax::Expr::FunctionCall {
+              name: "Item".to_string(),
+              args: kept.into(),
+            }
+          }
+          _ => rendered,
+        };
         match (item, &rendered) {
           (
             syntax::Expr::Graphics { svg: before, .. },
@@ -6984,7 +7069,8 @@ fn render_framed_if_needed(expr: syntax::Expr) -> syntax::Expr {
 }
 
 /// In visual (notebook) display mode, `Rotate[g, θ]` / `Rotate[g, θ, {x,
-/// y}]` displays as the whole picture `g` rotated by `θ` radians — the
+/// y}]` displays as the whole picture `g` rotated by `θ` radians (and
+/// `Rotate[text, θ]` as the typeset text, turned) — the
 /// shape an animated Demonstration's `Manipulate` body evaluates to for a
 /// spinning picture, e.g. `Rotate[Graphics[…], 2 Pi t]`. Without this a
 /// Manipulate body that rotates its whole picture showed only the
@@ -6992,9 +7078,7 @@ fn render_framed_if_needed(expr: syntax::Expr) -> syntax::Expr {
 fn render_rotate_if_needed(expr: syntax::Expr) -> syntax::Expr {
   match &expr {
     syntax::Expr::FunctionCall { name, args }
-      if name == "Rotate"
-        && args.len() >= 2
-        && evaluator::lays_out_a_graphic(&args[0]) =>
+      if evaluator::dispatch::io_functions::is_display_rotate(name, args) =>
     {
       let svg = evaluator::dispatch::io_functions::rotate_graphic_svg(
         &args[0],
