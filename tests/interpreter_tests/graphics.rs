@@ -73083,6 +73083,52 @@ mod list_plot_markers_and_epilog {
     assert_ne!(by_rule, font_size(&svg), "{svg}");
   }
 
+  // The pieces of a `Row` marker, and a bare number-format marker, read
+  // as they typeset in a picture, not as their InputForm.
+  #[test]
+  fn row_and_number_form_markers_show_their_formatted_text() {
+    clear_state();
+    for (marker, expected) in [
+      (
+        "Text[Row[{\"area = \", NumberForm[2.6521, {5, 2}]}]]",
+        "area = 2.65",
+      ),
+      ("Row[{x, \" = \", NumberForm[3.14159, {4, 2}]}]", "x = 3.14"),
+      ("Text[NumberForm[2.6521, {5, 2}]]", "2.65"),
+      ("PaddedForm[7.5, {4, 2}]", "7.50"),
+      ("ScientificForm[123456.]", "1.23456×10⁵"),
+    ] {
+      let svg = export_svg(&format!(
+        "ListPlot[{{{{0, 1.}}}}, PlotMarkers -> {marker}]"
+      ));
+      let glyphs: Vec<String> =
+        marker_glyphs(&svg).into_iter().map(|(t, _)| t).collect();
+      assert!(
+        glyphs.iter().any(|t| t == expected),
+        "{marker} should draw {expected:?}: {glyphs:?}"
+      );
+      assert!(!svg.contains("Form["), "{marker}: {svg}");
+    }
+  }
+
+  // A marker padded with spaces keeps them, so it sits off center: as
+  // no-break spaces in a plot of its own, and kept by `xml:space` once
+  // `Show` sets it on another plot.
+  #[test]
+  fn a_space_padded_marker_keeps_its_spaces() {
+    clear_state();
+    let svg = export_svg("ListPlot[{{0, 1.}}, PlotMarkers -> \"   ab \"]");
+    assert!(svg.contains("\u{a0}\u{a0}\u{a0}ab\u{a0}"), "{svg}");
+    let svg = export_svg(
+      "Show[Plot[x, {x, 0, 1}], ListPlot[{{0.5, 0.5}}, PlotMarkers -> Text[\"   ab\"]]]",
+    );
+    let tag = svg
+      .split("<text ")
+      .find(|t| t.contains(">   ab<"))
+      .unwrap_or_else(|| panic!("padded marker text missing: {svg}"));
+    assert!(tag.contains("xml:space=\"preserve\""), "{tag}");
+  }
+
   #[test]
   fn a_marker_list_is_cycled_over_the_series() {
     clear_state();

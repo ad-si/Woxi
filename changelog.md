@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- A `PlotMarkers` marker shows a `NumberForm` (or other number-format
+    wrapper), alone or as part of a `Row`, as its formatted number
+    (`area = 2.65`) instead of `NumberForm[2.6521, {5, 2}]`.
+    Leading and trailing spaces in a marker or plot text label are kept,
+    so a space-padded label sits off center as in Wolfram.
 - `Row[{Text[…], …}, ImageSize -> {w, h}]` sets its text in a `w` × `h`
     box like a `Pane` of that size, breaking it into lines that fit the
     width and placing them flush left at the top, instead of drawing one
