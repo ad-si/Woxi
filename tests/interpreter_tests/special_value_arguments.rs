@@ -2733,7 +2733,7 @@ mod differential_sweep_8 {
       ("InverseEllipticNomeQ[0.1]", 0.8024032982175762),
     ] {
       let (out, msgs) = eval(input);
-      assert!(msgs.is_empty());
+      assert_eq!(msgs, Vec::<String>::new());
       let v: f64 = out.replace("*^", "e").parse().unwrap();
       assert!(((v - expected) / expected).abs() < 1e-14, "{input}: {v}");
     }
@@ -3090,7 +3090,7 @@ mod differential_sweep_edge_values {
     };
     close(
       "AlternatingHarmonicNumber[2.5]",
-      0.6931471805599453,
+      std::f64::consts::LN_2,
       -0.16253700653843683,
     );
     close(
@@ -3870,7 +3870,7 @@ mod differential_sweep_matrix_constructors {
       let head = input.split('[').next().unwrap();
       check(
         input,
-        input.replace("1 + I", "1 + I").as_str(),
+        input,
         &[&format!(
           "{head}::notre: The first argument {shown} must be a non-complex \
            number or a list of non-complex numbers."

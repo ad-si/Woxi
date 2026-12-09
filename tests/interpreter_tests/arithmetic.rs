@@ -6227,16 +6227,17 @@ mod expand_threading {
   }
 
   #[test]
-  fn arcsech_machine_complex_on_the_real_axis_matches_arccosh_of_reciprocal() {
-    // ArcSech[z] = ArcCosh[1/z] for a machine complex on the real axis.
+  fn arcsech_machine_complex_on_the_real_axis_is_i_arccos_of_reciprocal() {
+    // ArcSech[z] = I ArcCos[1/z] for a machine complex on the real axis
+    // with |z| >= 1, correctly rounded on every platform.
     assert_eq!(
       interpret(
-        "{ArcSech[Complex[2., 0.]], ArcCosh[Complex[0.5, 0.]], \
-         ArcSech[Complex[-2., 0.]], ArcCosh[Complex[-0.5, 0.]]}"
+        "{ArcSech[Complex[2., 0.]], ArcSech[Complex[-2., 0.]], \
+         ArcSech[Complex[1., 0.]], ArcSech[Complex[-1., 0.]]}"
       )
       .unwrap(),
-      "{0. + 1.0471975511965976*I, 0. + 1.0471975511965976*I, \
-       0. + 2.0943951023931957*I, 0. + 2.0943951023931957*I}"
+      "{0. + 1.0471975511965976*I, 0. + 2.0943951023931957*I, \
+       0. + 0.*I, 0. + 3.141592653589793*I}"
     );
   }
 

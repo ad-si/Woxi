@@ -1141,6 +1141,9 @@ mod cr {
   pub(super) fn sinh(x: f64) -> f64 {
     eval(x, |v, cc| v.sinh(192, RoundingMode::ToEven, cc), f64::sinh)
   }
+  pub(super) fn asin(x: f64) -> f64 {
+    eval(x, |v, cc| v.asin(192, RoundingMode::ToEven, cc), f64::asin)
+  }
   pub(super) fn atanh(x: f64) -> f64 {
     eval(
       x,
@@ -5684,21 +5687,19 @@ pub fn arcsech_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "ArcSech expects 1 argument".into(),
     ));
   }
-  // On the real axis a machine complex argument goes through the complex
-  // `ArcCosh[1/z]`, as wolframscript computes it: the real `ArcSech[x]`
-  // path's platform `acos` can be an ULP off its value.
+  // On the real axis with |x| >= 1 a machine complex argument gives
+  // ArcSech[x] = I ArcCos[1/x] = I (Pi/2 - ArcSin[1/x]), with the last digit
+  // wolframscript gives (`0. + 1.0471975511965976*I` at x = 2, not the
+  // platform `acos`'s value), on every platform.
   if !matches!(&args[0], Expr::Real(_))
     && let Some((re, im)) = inexact_complex_argument(&args[0])
     && im == 0.0
-    && re != 0.0
+    && re.abs() >= 1.0
   {
-    return crate::evaluator::evaluate_function_call_ast(
-      "Complex",
-      &[Expr::Real(1.0 / re), Expr::Real(0.0)],
-    )
-    .and_then(|w| {
-      crate::evaluator::evaluate_function_call_ast("ArcCosh", &[w])
-    });
+    return build_complex_float_result(
+      0.0,
+      std::f64::consts::FRAC_PI_2 - cr::asin(1.0 / re),
+    );
   }
   if let Some(r) = on_real_axis_as_complex("ArcSech", &args[0]) {
     return r;
