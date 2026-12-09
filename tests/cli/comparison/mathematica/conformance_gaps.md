@@ -1537,6 +1537,14 @@ woxi eval 'Sign[10^-400]'                 # 0
 `Positive`, `Negative` and `Sign` still route through `f64`, where the value
 underflows to `0.0`.
 
+### Arithmetic on an accuracy zero `0``a` loses the accuracy form
+
+`Log[N[1, 20]]` is `0``20.` in both engines, but further arithmetic on such a
+zero diverges: Woxi gives `0.`20.` for `0``20 * 2` and `0``20 / Log[10]`
+(wolframscript: `0``19.69897000433602` and `0``20.36221568869946`),
+and `1.`20.` for `0``20 + 1` (wolframscript: `1.0000000000000000000`20.`). So `Log[10, N[1, 20]]` prints `0.`20.`
+instead of `0``20.36221568869946`.
+
 ### An accuracy-form literal's precision differs in the last digit
 
 `1.5``20` stores its precision as `20 + log10(1.5)`. Woxi computes that with
