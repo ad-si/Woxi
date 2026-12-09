@@ -2783,10 +2783,10 @@ mod redrawn_plot_axes_crossing {
   #[test]
   fn show_with_image_size_keeps_the_crossing() {
     clear_state();
-    let own = tick_labels(&format!(
-      "Plot[0.2 Exp[-t/5] + 0.1, {{t, 0, 50}}, PlotRange -> All, \
-       ImageSize -> 274]"
-    ));
+    let own = tick_labels(
+      "Plot[0.2 Exp[-t/5] + 0.1, {t, 0, 50}, PlotRange -> All, \
+       ImageSize -> 274]",
+    );
     let shown = tick_labels(&format!("Show[{PLOT}, ImageSize -> 274]"));
     assert_eq!(shown, own);
     assert!(!shown.iter().any(|l| l == "0" || l == "0.10"), "{shown:?}");
