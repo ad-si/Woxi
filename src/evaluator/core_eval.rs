@@ -3277,7 +3277,36 @@ fn evaluate_expr_to_expr_uncached(
           } else {
             None
           };
-          match evaluate_expr_to_expr(&args[0]) {
+          let outcome = evaluate_expr_to_expr(&args[0]);
+          // Running out of memory throws `SystemException[
+          // "MemoryAllocationFailure"]`, which a matching form catches
+          // (`Catch[expr, _SystemException]`).
+          let outcome = match outcome {
+            Err(InterpreterError::Terminated(tag))
+              if tag == crate::evaluator::resource_limits::OUT_OF_MEMORY =>
+            {
+              let exception = Expr::FunctionCall {
+                name: "SystemException".to_string(),
+                args: vec![Expr::String("MemoryAllocationFailure".into())]
+                  .into(),
+              };
+              if tag_pattern.as_ref().is_some_and(|p| {
+                crate::functions::list_helpers_ast::matches_pattern_ast(
+                  &exception, p,
+                )
+              }) {
+                crate::take_termination();
+                Err(InterpreterError::ThrowValue(
+                  Box::new(exception.clone()),
+                  Some(Box::new(exception)),
+                ))
+              } else {
+                Err(InterpreterError::Terminated(tag))
+              }
+            }
+            other => other,
+          };
+          match outcome {
             Ok(result) => return Ok(result),
             Err(InterpreterError::ThrowValue(val, thrown_tag)) => {
               let matched = match &tag_pattern {

@@ -13,6 +13,15 @@ fn quiet_plot(
   let result = f();
   crate::pop_quiet();
   crate::restore_warnings(snapshot);
+  // Running out of memory ends the evaluation: its messages are no plot
+  // noise.
+  // The sampler may have dropped the failing point, but the termination
+  // it started is still in flight.
+  if crate::termination_in_flight()
+    == Some(crate::evaluator::resource_limits::OUT_OF_MEMORY)
+  {
+    crate::evaluator::resource_limits::report_out_of_memory();
+  }
   result
 }
 

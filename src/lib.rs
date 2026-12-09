@@ -3613,12 +3613,14 @@ fn interpret_on_stack(input: &str) -> Result<String, InterpreterError> {
             Err(InterpreterError::Abort) => {
               return Ok("$Aborted".to_string());
             }
-            // A failed memory reservation already printed its messages and
-            // leaves no result, as wolframscript does.
+            // A failed memory reservation already printed `nomem`; its
+            // uncaught SystemException leaves no result, as wolframscript
+            // does.
             Err(InterpreterError::Terminated(
               evaluator::resource_limits::OUT_OF_MEMORY,
             )) => {
               take_termination();
+              evaluator::resource_limits::report_uncaught_system_exception();
               NO_RESULT.with(|n| n.set(true));
               return Ok("\0".to_string());
             }
@@ -3673,6 +3675,11 @@ fn interpret_on_stack(input: &str) -> Result<String, InterpreterError> {
         // terminates the statement: the latch outlives the signal, so the
         // value that came back instead is not one wolframscript would give.
         if let Some(tag) = take_termination() {
+          if tag == evaluator::resource_limits::OUT_OF_MEMORY {
+            evaluator::resource_limits::report_uncaught_system_exception();
+            NO_RESULT.with(|n| n.set(true));
+            return Ok("\0".to_string());
+          }
           return Ok(format!("TerminatedEvaluation[{tag}]"));
         }
         // Multi-statement input behaves like CompoundExpression: a

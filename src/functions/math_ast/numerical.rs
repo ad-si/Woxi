@@ -612,9 +612,10 @@ pub fn nominal_bits(precision: usize) -> usize {
   // We keep a 128-bit minimum because astro-float's 64-bit operations
   // are unstable for some inputs (e.g. division produces convert_to_radix
   // errors).
-  let base_bits =
-    (precision as f64 * std::f64::consts::LOG2_10).ceil() as usize + 36;
-  let bits = (base_bits + 63) & !63;
+  let base_bits = ((precision as f64 * std::f64::consts::LOG2_10).ceil()
+    as usize)
+    .saturating_add(36);
+  let bits = base_bits.saturating_add(63) & !63;
   bits.max(128)
 }
 
@@ -1905,6 +1906,9 @@ pub fn set_precision_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       InterpreterError::EvaluationError(format!("BigFloat init error: {e}"))
     })?;
   let rm = RoundingMode::ToEven;
+  crate::evaluator::reserve_memory(
+    (precision_f64 * std::f64::consts::LOG2_10 / 8.0) as u128,
+  )?;
   let prec_usize = precision_f64.floor().max(1.0) as usize;
   let bits = nominal_bits(prec_usize) + 64;
 
@@ -2426,6 +2430,11 @@ pub fn n_eval_arbitrary(
   expr: &Expr,
   precision: f64,
 ) -> Result<Expr, InterpreterError> {
+  // A precision no memory can hold (`WorkingPrecision -> 10^100`) fails
+  // before the bignum library is asked for it.
+  crate::evaluator::reserve_memory(
+    (precision * std::f64::consts::LOG2_10 / 8.0) as u128,
+  )?;
   // Handle List recursively at the Expr level
   if let Expr::List(items) = expr {
     let results: Result<Vec<Expr>, _> = items

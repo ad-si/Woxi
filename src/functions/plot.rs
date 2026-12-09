@@ -7477,11 +7477,28 @@ fn generate_svg_with_options(
       - margin_right as f64
       - y_label_area as f64;
     if plot_w > 0.0 {
-      let plot_h = plot_w * ar;
+      let mut plot_h = plot_w * ar;
       // Wolfram rounds the image height up to a whole point and leaves the
       // spare fraction below the picture.
       svg_height = (plot_padding::image_height(plot_h / sf, &pad) as u32)
         .clamp(1, MAX_SVG_DIMENSION);
+      // A picture of automatic size taller than 1.2 times its width is
+      // drawn that tall, its plot narrowed to keep its shape and the
+      // margins kept.
+      let max_height = (1.2 * svg_width as f64).round();
+      if !opts.image_size_explicit.0
+        && !opts.image_size_explicit.1
+        && plot_padding::image_height(plot_h / sf, &pad) > max_height
+      {
+        let margins_v =
+          plot_padding::image_height(plot_h / sf, &pad) * sf - plot_h;
+        plot_h = (max_height * sf - margins_v).max(1.0);
+        let narrowed = plot_h / ar;
+        render_width = (narrowed + h_margins).round().max(1.0) as u32;
+        svg_width = (render_width as f64 / sf).round().max(1.0) as u32;
+        render_width = svg_width * RESOLUTION_SCALE;
+        svg_height = max_height as u32;
+      }
       render_height = svg_height * RESOLUTION_SCALE;
       let bottom = (render_height as f64 - top_margin as f64 - plot_h)
         .round()
@@ -11306,6 +11323,9 @@ pub(crate) struct BarChartLook {
   /// `ImageSize -> {w, h}` fixes the image's height: an `aspect_ratio`
   /// then centers the plotting area in the box instead of resizing it.
   pub fixed_height: bool,
+  /// Any `ImageSize` but `Automatic`: without one a picture taller than
+  /// 1.2 times its width is narrowed to that height.
+  pub image_size_given: bool,
   /// `ChartLayout`: how the bars of a group share its slot.
   /// `ChartLabels` name the bars within each group (a flat label list on
   /// grouped data) rather than the groups themselves.
@@ -11406,6 +11426,7 @@ impl Default for BarChartLook {
       bar_spacing: BarSpacing::default(),
       aspect_ratio: None,
       fixed_height: false,
+      image_size_given: false,
       layout: BarLayout::Grouped,
       bar_colors: Vec::new(),
       error_bars: Vec::new(),
@@ -11757,7 +11778,7 @@ fn chart_label_block_height(lines: &[(&str, f64, Option<String>)]) -> f64 {
 
 pub(crate) fn generate_bar_svg(
   groups: &[Vec<f64>],
-  svg_width: u32,
+  mut svg_width: u32,
   svg_height: u32,
   full_width: bool,
   chart_labels: &[ChartLabel],
@@ -11776,7 +11797,7 @@ pub(crate) fn generate_bar_svg(
   epilog: &[Expr],
   look: &BarChartLook,
 ) -> Result<String, InterpreterError> {
-  let render_width = svg_width * RESOLUTION_SCALE;
+  let mut render_width = svg_width * RESOLUTION_SCALE;
   let mut render_height = svg_height * RESOLUTION_SCALE;
   let mut svg_height = svg_height;
 
@@ -12321,7 +12342,20 @@ pub(crate) fn generate_bar_svg(
       }
     } else {
       let target = area_w.max(1.0) * r + margins_v;
-      svg_height = ((target / sf).round() as u32).clamp(1, MAX_SVG_DIMENSION);
+      // A picture of automatic size taller than 1.2 times its width is
+      // drawn that tall, its plot narrowed to keep its shape.
+      let max_height = (1.2 * svg_width as f64).round();
+      if !look.image_size_given && target / sf > max_height {
+        let area_h = (max_height * sf - margins_v).max(1.0);
+        let narrowed = area_h / r;
+        svg_width = ((render_width as f64 - area_w + narrowed) / sf)
+          .round()
+          .max(1.0) as u32;
+        render_width = svg_width * RESOLUTION_SCALE;
+        svg_height = max_height as u32;
+      } else {
+        svg_height = ((target / sf).round() as u32).clamp(1, MAX_SVG_DIMENSION);
+      }
       render_height = svg_height * RESOLUTION_SCALE;
     }
   }
@@ -15463,9 +15497,9 @@ pub(crate) fn generate_histogram_svg(
   height: HistogramHeight,
   opts: &mut ChartOptions,
 ) -> Result<String, InterpreterError> {
-  let (svg_width, mut svg_height, full_width) =
+  let (mut svg_width, mut svg_height, full_width) =
     (opts.svg_width, opts.svg_height, opts.full_width);
-  let render_width = svg_width * RESOLUTION_SCALE;
+  let mut render_width = svg_width * RESOLUTION_SCALE;
   let mut render_height = svg_height * RESOLUTION_SCALE;
 
   // Shared bin edges spanning every dataset, then per-dataset counts and
@@ -15764,7 +15798,23 @@ pub(crate) fn generate_histogram_svg(
     } else if !opts.fixed_height
       && let Some(r) = opts.aspect_ratio
     {
-      svg_height = ((margins_v + area_w * r) / sf).round().max(1.0) as u32;
+      let height = ((margins_v + area_w * r) / sf).round();
+      // A picture of automatic size taller than 1.2 times its width is
+      // drawn that tall, its plot narrowed to keep its shape and the
+      // margins kept.
+      let max_height = (1.2 * svg_width as f64).round();
+      if !opts.image_size_given && height > max_height {
+        let area_h = (max_height * sf - margins_v).max(1.0);
+        let narrowed = area_h / r;
+        svg_width = ((render_width as f64 - area_w + narrowed) / sf)
+          .round()
+          .max(1.0) as u32;
+        render_width = svg_width * RESOLUTION_SCALE;
+        opts.svg_width = svg_width;
+        svg_height = max_height as u32;
+      } else {
+        svg_height = height.max(1.0) as u32;
+      }
       render_height = svg_height * RESOLUTION_SCALE;
       opts.svg_height = svg_height;
     }

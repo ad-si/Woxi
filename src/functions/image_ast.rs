@@ -3454,6 +3454,7 @@ fn image_histogram_chart_options() -> crate::functions::chart::ChartOptions {
     aspect_ratio: None,
     aspect_full: false,
     fixed_height: false,
+    image_size_given: false,
   }
 }
 

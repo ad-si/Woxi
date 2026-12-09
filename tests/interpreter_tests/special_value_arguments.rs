@@ -932,3 +932,76 @@ mod option_values {
     );
   }
 }
+
+// Huge generic option values and the out-of-memory exception they raise.
+mod generic_option_values {
+  use super::*;
+
+  fn svg_size(e: &str) -> String {
+    eval(&format!(
+      "StringCases[ExportString[{e}, \"SVG\"], RegularExpression[\
+       \"width=\\\"[^\\\"]*\\\" height=\\\"[^\\\"]*\\\"\"], 1]"
+    ))
+    .0
+  }
+
+  #[test]
+  fn tall_plots_are_432_points_high() {
+    // Narrowed to keep the frame's shape, as in wolframscript.
+    assert_eq!(
+      svg_size("ContourPlot[x y, {x, 0, 1}, {y, 0, 1}, AspectRatio -> 2]"),
+      "{width=\"229\" height=\"432\"}"
+    );
+    assert_eq!(
+      svg_size("DensityPlot[x y, {x, 0, 1}, {y, 0, 1}, AspectRatio -> 3]"),
+      "{width=\"161\" height=\"432\"}"
+    );
+    assert_eq!(
+      svg_size("Histogram[{1, 2, 2, 3}, AspectRatio -> 2]"),
+      "{width=\"233\" height=\"432\"}"
+    );
+    assert_eq!(
+      svg_size("ListPlot[{1, 2, 3}, AspectRatio -> 1.3]"),
+      "{width=\"339\" height=\"432\"}"
+    );
+    // An explicit width keeps the picture as tall as its shape needs.
+    assert_eq!(
+      svg_size(
+        "ContourPlot[x y, {x, 0, 1}, {y, 0, 1}, AspectRatio -> 2, \
+         ImageSize -> 300]"
+      ),
+      "{width=\"300\" height=\"577\"}"
+    );
+    // A ratio of 10^100 no longer overflows.
+    check(
+      "Head[ContourPlot[x y, {x, 0, 1}, {y, 0, 1}, AspectRatio -> 10^100]]",
+      "Graphics",
+      &[],
+    );
+    check(
+      "Head[DensityPlot[x y, {x, 0, 1}, {y, 0, 1}, BaseStyle -> 10^100]]",
+      "Graphics",
+      &[],
+    );
+  }
+
+  #[test]
+  fn working_precision_past_memory() {
+    check(
+      "Head[Plot[Sin[x], {x, 0, 1}, WorkingPrecision -> 10^100]]",
+      "\0",
+      &[NOMEM, SYSEXC],
+    );
+  }
+
+  #[test]
+  fn system_exception_outside_quiet() {
+    // Quiet silences General::nomem but not the uncaught exception.
+    check("Quiet[SetPrecision[1, 10^100]]", "\0", &[SYSEXC]);
+    check(
+      "Catch[SetPrecision[1, 10^100], _SystemException]",
+      "SystemException[MemoryAllocationFailure]",
+      &[NOMEM],
+    );
+  }
+}

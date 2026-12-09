@@ -12715,3 +12715,14 @@ start at the first positive point of wolframscript's adaptive sampling:
 `0.2109375` for `{x, -100, 1}`. Woxi starts at `xmax/1024`. A range with
 `xmax <= 0` is reported by wolframscript with `plln` messages that name its
 internal plot variable; Woxi stops with an evaluation error.
+
+## Width of a tall plot narrowed to 432 points
+
+A plot of automatic size whose `AspectRatio` makes it taller than 1.2 times
+its width is drawn 432 points tall in both, narrowed to keep the plotting
+area's shape. wolframscript's margins grow as the plot narrows, so Woxi's
+width falls short by a few points: `Plot[Sin[x], {x, 0, 2 Pi},
+AspectRatio -> 2]` is 233 wide (wolframscript 236),
+`ComplexListPlot[{{1 + I, 2 + 2 I}, {1 - I, 2 - 2 I}}]` 112 (122) and
+`BarChart[{1, 3, 2}, AspectRatio -> 2]` 237 (229). Field plots (`ContourPlot`,
+`DensityPlot`, …) and `Histogram` match to within a point.
