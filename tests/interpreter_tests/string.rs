@@ -7624,6 +7624,24 @@ mod to_boxes {
     );
   }
 
+  // TraditionalForm sets a picture as itself too, not as a call whose
+  // primitives are typeset as math (`2/3` in a color is no fraction).
+  #[test]
+  fn graphics_traditional_form_boxes() {
+    assert_eq!(
+      interpret(
+        "ToBoxes[Graphics[{RGBColor[0, 2/3, 0], Disk[]}], TraditionalForm]"
+      )
+      .unwrap(),
+      "FormBox[GraphicsBox[{RGBColor[0, 2/3, 0], DiskBox[{0, 0}]}], TraditionalForm]"
+    );
+    assert_eq!(
+      interpret("Head[ToBoxes[Graphics3D[{Sphere[]}], TraditionalForm][[1]]]")
+        .unwrap(),
+      "Graphics3DBox"
+    );
+  }
+
   #[test]
   fn graphics3d_box_head() {
     assert_eq!(
@@ -16977,6 +16995,38 @@ mod typeset_boxes_regressions {
       interpret("ToBoxes[x/2 - y/3, TraditionalForm]").unwrap(),
       "FormBox[RowBox[{FractionBox[x, 2], -, FractionBox[y, 3]}], \
        TraditionalForm]"
+    );
+  }
+
+  /// The imaginary unit of a complex coefficient belongs to the coefficient
+  /// and does not make its factor heavy: `-I Sqrt[3]/2` is one fraction
+  /// `-(ⅈ √3)/2`, like `-Sqrt[3]/2`, also as a term of a sum (the roots of
+  /// `r^2 + r + 1`). Regression: it was set as `-1/2 ⅈ √3`.
+  #[test]
+  fn imaginary_unit_of_a_rational_coefficient_is_not_a_heavy_factor() {
+    clear_state();
+    assert_eq!(
+      interpret("ToBoxes[-I Sqrt[3]/2, TraditionalForm]").unwrap(),
+      "FormBox[RowBox[{-, FractionBox[RowBox[{\u{f74e},  , SqrtBox[3]}], 2]}], \
+       TraditionalForm]"
+    );
+    assert_eq!(
+      interpret("ToBoxes[-1/2 - I Sqrt[3]/2, TraditionalForm]").unwrap(),
+      "FormBox[RowBox[{RowBox[{-, RowBox[{FractionBox[1, 2]}]}], -, \
+       FractionBox[RowBox[{\u{f74e},  , SqrtBox[3]}], 2]}], TraditionalForm]"
+    );
+    assert_eq!(
+      interpret("ToString[TeXForm[-I Sqrt[3]/2]]").unwrap(),
+      "-\\frac{i \\sqrt{3}}{2}"
+    );
+    assert_eq!(
+      interpret("ToString[TeXForm[-1/2 - I Sqrt[3]/2]]").unwrap(),
+      "-\\frac{1}{2}-\\frac{i \\sqrt{3}}{2}"
+    );
+    // A heavy factor still keeps the coefficient in front.
+    assert_eq!(
+      interpret("ToString[TeXForm[-I Log[1 + x]/2]]").unwrap(),
+      "-\\frac{1}{2} i \\log (x+1)"
     );
   }
 

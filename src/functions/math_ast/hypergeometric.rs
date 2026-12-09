@@ -1716,6 +1716,10 @@ fn hypergeometric_u_pos_int_b(a: f64, b: f64, z: f64) -> Option<f64> {
   if (b - 1.0 - n_round).abs() > 1e-9 || n_round < 0.0 || z <= 0.0 {
     return None;
   }
+  // Every branch below sums O(n) terms.
+  if n_round > 100_000.0 {
+    return None;
+  }
   let n = n_round as i64; // b = n + 1
 
   // Polynomial case: a is a non-positive integer → U is a finite sum, exact.
@@ -1729,6 +1733,10 @@ fn hypergeometric_u_pos_int_b(a: f64, b: f64, z: f64) -> Option<f64> {
     // a finite polynomial (no cancellation):
     //   L_mm^{(n)}(z) = Σ_{j=0}^{mm} (-1)^j C(mm+n, mm-j) z^j / j!
     let mm = (-a).round() as i64;
+    // A polynomial of astronomical degree is not summed term by term.
+    if mm > 100_000 {
+      return None;
+    }
     let binom = |top: i64, bot: i64| -> f64 {
       if bot < 0 || bot > top {
         return 0.0;
@@ -3226,6 +3234,8 @@ pub fn whittaker_w_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       try_extract_complex_float(&args[1]),
       try_extract_complex_float(&args[2]),
     )
+    // Parameters past 10^7 are beyond these series: unevaluated.
+    && [k, m].iter().all(|p| p.0.abs().max(p.1.abs()) <= 1.0e7)
   {
     // All-real with z > 0: stay on the real axis. Non-integer b uses the
     // stable 1F1 connection formula; positive-integer b uses the

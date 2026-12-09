@@ -12,9 +12,16 @@ pub fn cyclotomic_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let n = match &args[0] {
     Expr::Integer(n) => {
       if *n < 0 {
-        return Err(InterpreterError::EvaluationError(
-          "Cyclotomic: first argument must be a non-negative integer".into(),
+        crate::emit_message(&format!(
+          "Cyclotomic::intnm: Non-negative machine-sized integer expected at \
+           position 1 in Cyclotomic[{}].",
+          args
+            .iter()
+            .map(crate::syntax::expr_to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
         ));
+        return Ok(unevaluated("Cyclotomic", args));
       }
       *n as usize
     }

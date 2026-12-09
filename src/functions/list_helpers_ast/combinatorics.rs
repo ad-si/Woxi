@@ -616,10 +616,40 @@ pub fn subsets_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     Expr::List(Vec::new().into())
   };
+  // A result with more subsets than a machine integer counts is refused.
+  if args.get(2).is_none() && total_count.is_none_or(|c| c > i64::MAX as u128) {
+    // C(n, k) exactly, as a running product.
+    let binomial = |n: usize, k: usize| {
+      (0..k).fold(num_bigint::BigInt::from(1), |c, i| {
+        c * num_bigint::BigInt::from(n - i) / num_bigint::BigInt::from(i + 1)
+      })
+    };
+    let count = layers.iter().fold(num_bigint::BigInt::from(0), |acc, &k| {
+      acc + binomial(items.len(), k)
+    });
+    crate::emit_message(&format!(
+      "Subsets::toomany: The number of subsets ({count}) indicated by {} is \
+       too large; it must be a machine integer.",
+      show(&original())
+    ));
+    return Ok(original());
+  }
   let mut result: Vec<Expr> = if args.get(2).is_some() && total_count.is_some()
   {
     Vec::new()
   } else {
+    // Every subset of size k holds k entries besides its own list.
+    let bytes = layer_counts.as_ref().and_then(|counts| {
+      layers
+        .iter()
+        .zip(counts)
+        .try_fold(0u128, |acc, (&k, &count)| {
+          count
+            .checked_mul((k as u128 + 1) * std::mem::size_of::<Expr>() as u128)
+            .and_then(|b| acc.checked_add(b))
+        })
+    });
+    crate::evaluator::reserve_memory(bytes.unwrap_or(u128::MAX))?;
     materialize()
   };
 
@@ -842,6 +872,14 @@ pub fn subsequences_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     (0, n)
   };
 
+  // n - len + 1 subsequences of each length, each a list of len entries.
+  let bytes =
+    (min_len..=max_len.min(n)).fold(0u128, |acc, len| {
+      acc.saturating_add(((n - len + 1) as u128).saturating_mul(
+        (len as u128 + 1) * std::mem::size_of::<Expr>() as u128,
+      ))
+    });
+  crate::evaluator::reserve_memory(bytes)?;
   let mut result = Vec::new();
   for len in min_len..=max_len.min(n) {
     if len == 0 {

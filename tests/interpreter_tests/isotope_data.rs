@@ -149,7 +149,10 @@ Entity[\"Isotope\", \"Hydrogen3\"]}]"
        EntityProperty[Isotope, BindingEnergy], \
        EntityProperty[Isotope, BranchingRatios], \
        EntityProperty[Isotope, DaughterNuclides], \
+       EntityProperty[Isotope, DecayEnergies], \
+       EntityProperty[Isotope, DecayModeSymbols], \
        EntityProperty[Isotope, DecayModes], \
+       EntityProperty[Isotope, FullSymbol], \
        EntityProperty[Isotope, HalfLife], \
        EntityProperty[Isotope, IsotopeAbundance], \
        EntityProperty[Isotope, Lifetime], \
@@ -198,6 +201,81 @@ Entity[\"Isotope\", \"Hydrogen3\"]}]"
       interpret(
         "IsotopeData[\"Thorium209\", \"Symbol\"] === \
          Row[{Superscript[\"\", 209], \"Th\"}]"
+      )
+      .unwrap(),
+      "True"
+    );
+  }
+
+  // Each decay mode's short symbol and released energy, aligned with
+  // `"DecayModes"`, `"BranchingRatios"` and `"DaughterNuclides"`.
+  #[test]
+  fn decay_mode_symbols_and_energies() {
+    clear_state();
+    assert_eq!(
+      interpret("IsotopeData[\"Uranium238\", \"DecayModeSymbols\"]").unwrap(),
+      "{α, SF, 2β-}"
+    );
+    assert_eq!(
+      interpret(
+        "{IsotopeData[\"Carbon14\", \"DecayModeSymbols\"], \
+          IsotopeData[\"Fluorine18\", \"DecayModeSymbols\"], \
+          IsotopeData[\"Radium223\", \"DecayModeSymbols\"]}"
+      )
+      .unwrap(),
+      "{{β-}, {β+}, {α, 14C}}"
+    );
+    // Q-values from the atomic masses, rounded to the eV: an α decay
+    // subtracts the helium-4 atom, a β+ decay two electron masses, and a
+    // fission has none.
+    assert_eq!(
+      interpret(
+        "Round[QuantityMagnitude[{IsotopeData[\"Uranium238\", \"DecayEnergies\"][[{1, 3}]], \
+          IsotopeData[\"Carbon14\", \"DecayEnergies\"], \
+          IsotopeData[\"Fluorine18\", \"DecayEnergies\"]}]]"
+      )
+      .unwrap(),
+      "{{4271, 1144}, {156}, {634}}"
+    );
+    assert_eq!(
+      interpret("IsotopeData[\"Uranium238\", \"DecayEnergies\"][[2]]").unwrap(),
+      "Missing[NotAvailable]"
+    );
+    assert_eq!(
+      interpret("QuantityUnit[IsotopeData[\"Carbon14\", \"DecayEnergies\"]]")
+        .unwrap(),
+      "{Kiloelectronvolts}"
+    );
+    // A stable isotope has no decay.
+    assert_eq!(
+      interpret(
+        "{IsotopeData[\"Carbon12\", \"DecayModeSymbols\"], \
+          IsotopeData[\"Carbon12\", \"DecayEnergies\"]}"
+      )
+      .unwrap(),
+      "{Missing[NotApplicable], Missing[NotApplicable]}"
+    );
+    // The lists line up, so they transpose into one row per decay.
+    assert_eq!(
+      interpret(
+        "Length[Transpose[{IsotopeData[\"Uranium238\", \"DaughterNuclides\"], \
+          IsotopeData[\"Uranium238\", \"DecayModeSymbols\"], \
+          IsotopeData[\"Uranium238\", \"BranchingRatios\"], \
+          IsotopeData[\"Uranium238\", \"DecayEnergies\"]}]]"
+      )
+      .unwrap(),
+      "3"
+    );
+  }
+
+  // The full symbol sets the atomic number below the mass number.
+  #[test]
+  fn isotope_data_full_symbol() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "IsotopeData[\"Thorium209\", \"FullSymbol\"] === \
+         Row[{Subsuperscript[\"\", 90, 209], \"Th\"}]"
       )
       .unwrap(),
       "True"
