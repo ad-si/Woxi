@@ -8916,6 +8916,21 @@ mod cases {
     );
   }
 
+  /// A subscripted variable `Subscript[x, n]` has degree 1 like a bare
+  /// symbol, so the terms of a sum in it go by descending power:
+  /// `x_n^2` ahead of `x_n` (as Wolfram sets a recurrence's right-hand side).
+  #[test]
+  fn traditional_form_sum_orders_subscripted_powers_by_degree() {
+    assert_case(
+      r#"ToBoxes[TraditionalForm[1 + Subscript[x, n] + Subscript[x, n]^2 + Subscript[x, n]^3]]"#,
+      r#"TagBox[FormBox[RowBox[{SubsuperscriptBox[x, n, 3], +, SubsuperscriptBox[x, n, 2], +, SubscriptBox[x, n], +, 1}], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+    assert_case(
+      r#"ToBoxes[TraditionalForm[-0.35 - 0.48 Subscript[x, n] + 0.28 Subscript[y, n] + 1. Subscript[x, n]^2 - 0.04 Subscript[y, n]^2 + 0.63 Subscript[x, n] Subscript[y, n]]]"#,
+      r#"TagBox[FormBox[RowBox[{RowBox[{0.63`,  , SubscriptBox[x, n],  , SubscriptBox[y, n]}], +, RowBox[{1.`,  , SubsuperscriptBox[x, n, 2]}], -, RowBox[{0.48`,  , SubscriptBox[x, n]}], -, RowBox[{0.04`,  , SubsuperscriptBox[y, n, 2]}], +, RowBox[{0.28`,  , SubscriptBox[y, n]}], -, 0.35`}], TraditionalForm], TraditionalForm, Editable -> True]"#,
+    );
+  }
+
   /// TraditionalForm orders the factors of a product by the letters their
   /// boxes show: a factor without any (a call on numbers, a `NumberForm` of
   /// a number) leads, a one-letter factor goes ahead of a sum or a function
