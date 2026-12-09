@@ -8335,13 +8335,22 @@ pub(crate) fn graphics_text_content(expr: &Expr) -> String {
       };
       format!("{lhs} {arrow} {}", graphics_text_content(replacement))
     }
+    // Any other comparison prints its sides as text, joined by the glyph
+    // the front end typesets for the operator (`x ≥ 0`, `a ≠ b`) rather
+    // than the ASCII `>=` / `!=` of its printed form.
+    Expr::Comparison {
+      operands,
+      operators,
+    } => {
+      let mut text = plain_label_text(&operands[0]);
+      for (op, operand) in operators.iter().zip(&operands[1..]) {
+        text.push_str(comparison_op_text(*op));
+        text.push_str(&plain_label_text(operand));
+      }
+      typeset_constants_in_text(&text)
+    }
     _ => {
-      let text = match crate::functions::string_ast::to_string_ast(
-        std::slice::from_ref(expr),
-      ) {
-        Ok(Expr::String(ref s)) => s.clone(),
-        _ => expr_to_string(expr),
-      };
+      let text = plain_label_text(expr);
       // A number set as a label reads in thin-space separated blocks of
       // three digits once its integer part has five or more digits
       // (`4 663 393 488`), as the front end typesets it in a picture.
@@ -8356,16 +8365,27 @@ pub(crate) fn graphics_text_content(expr: &Expr) -> String {
   }
 }
 
-/// The operator text a comparison is joined with when set as a plain label.
+/// The printed (OutputForm) text of an expression set as a plain label.
+fn plain_label_text(expr: &Expr) -> String {
+  match crate::functions::string_ast::to_string_ast(std::slice::from_ref(expr))
+  {
+    Ok(Expr::String(ref s)) => s.clone(),
+    _ => expr_to_string(expr),
+  }
+}
+
+/// The operator text a comparison is joined with when set as a plain label:
+/// the glyphs the front end typesets (`≠`, `≤`, `≥`) rather than the ASCII
+/// spellings of its printed form.
 fn comparison_op_text(op: crate::syntax::ComparisonOp) -> &'static str {
   use crate::syntax::ComparisonOp;
   match op {
     ComparisonOp::Equal => " == ",
-    ComparisonOp::NotEqual => " != ",
+    ComparisonOp::NotEqual => " \u{2260} ",
     ComparisonOp::Less => " < ",
-    ComparisonOp::LessEqual => " <= ",
+    ComparisonOp::LessEqual => " \u{2264} ",
     ComparisonOp::Greater => " > ",
-    ComparisonOp::GreaterEqual => " >= ",
+    ComparisonOp::GreaterEqual => " \u{2265} ",
     ComparisonOp::SameQ => " === ",
     ComparisonOp::UnsameQ => " =!= ",
   }
@@ -10446,6 +10466,17 @@ fn turn_inset_picture(
   (*w, *h) = (rw, rh);
 }
 
+/// The color an `Inset[obj, pos, …, Background -> color]` paints behind
+/// its object; `None` for no `Background` option or `Background -> None`.
+fn inset_background_color(args: &[Expr]) -> Option<Color> {
+  args
+    .iter()
+    .skip(1)
+    .filter_map(option_kv)
+    .find(|(name, _)| *name == "Background")
+    .and_then(|(_, value)| parse_color(value))
+}
+
 fn inset_primitives(
   args: &[Expr],
   errors: &mut Vec<String>,
@@ -10837,8 +10868,24 @@ fn inset_primitives(
     } else {
       svg.clone()
     };
-    let mut source = plot.map(|g| Box::new(g.clone()));
     let (mut w, mut h) = (dims.nat_w, dims.nat_h);
+    // `Inset[obj, pos, …, Background -> color]` paints the box the object
+    // occupies (whatever it overlaps is hidden behind it), so the picture
+    // can no longer be laid out anew from its source alone.
+    let inset_background = inset_background_color(args);
+    if let Some(color) = &inset_background {
+      svg = format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w:.2}\" \
+         height=\"{h:.2}\" viewBox=\"0 0 {w:.2} {h:.2}\">\
+         <rect x=\"0\" y=\"0\" width=\"{w:.2}\" height=\"{h:.2}\" \
+         fill=\"{}\"{}/>{svg}</svg>",
+        color.to_svg_rgb(),
+        color.opacity_attr(),
+      );
+    }
+    let mut source = plot
+      .filter(|_| inset_background.is_none())
+      .map(|g| Box::new(g.clone()));
     // A size with one `Automatic` side keeps the picture's own shape on
     // screen. The missing side is left as NaN and worked out from the
     // given one once its size in pixels is known (see `render_primitive`),
@@ -11261,6 +11308,12 @@ pub(crate) fn layout_grid_picture(expr: &Expr) -> Option<(String, f64, f64)> {
   if !layout_holds_grid(expr) {
     return None;
   }
+  layout_picture(expr)
+}
+
+/// `expr` laid out as the picture it displays as outside a graphic, with
+/// its natural size — `None` when it does not render as a picture.
+pub(crate) fn layout_picture(expr: &Expr) -> Option<(String, f64, f64)> {
   let svg = crate::evaluator::expr_to_svg(expr);
   if !svg.starts_with("<svg") {
     return None;
@@ -12341,7 +12394,7 @@ fn parse_text(args: &[Expr], style: &StyleState, prims: &mut Vec<Primitive>) {
     } = content
     && is_box_display_wrapper(wrapper, wargs)
     && let boxes = box_display_content(wrapper, wargs)
-    && box_has_fraction(&boxes)
+    && box_needs_typesetting(&boxes)
     && let Some((x, y, scaled)) = match args.get(1) {
       Some(pos) => expr_to_anchor(pos),
       None => Some((0.0, 0.0, false)),
@@ -13620,10 +13673,8 @@ fn parse_raster(args: &[Expr], opacity: f64, prims: &mut Vec<Primitive>) {
       }
       other => other,
     });
-  let cf_scaling = !matches!(
-    option("ColorFunctionScaling").as_ref(),
-    Some(Expr::Identifier(n)) if n == "False"
-  );
+  let cf_scaling = option("ColorFunctionScaling")
+    .is_none_or(|v| crate::functions::plot::color_function_scaling_on(&v));
   // `Resampling -> "Linear"` (any method but nearest-neighbor) blends the
   // cells when the raster is enlarged instead of drawing them as blocks.
   let smooth = match option("Resampling").as_ref() {
@@ -13705,12 +13756,24 @@ fn parse_raster(args: &[Expr], opacity: f64, prims: &mut Vec<Primitive>) {
     })
   };
 
+  // A bare `ColorFunction -> RGBColor` over scaled channels colors an
+  // RGB/RGBA cell exactly as the default does, so such cells skip the
+  // evaluator: a sprite redrawn on every frame of an animation would
+  // otherwise evaluate `RGBColor` once per distinct pixel color each time.
+  let rgb_color_function = cf_scaling
+    && matches!(&color_function, Some(Expr::Identifier(n)) if n == "RGBColor");
   let mut grid: Vec<Vec<Color>> = Vec::with_capacity(rows.len());
   for row in rows {
     let Expr::List(cols) = row else { return };
     let mut row_colors: Vec<Color> = Vec::with_capacity(cols.len());
     for cell in cols {
-      if let Some(f) = &color_function {
+      let channel_cell = rgb_color_function
+        && matches!(cell, Expr::List(cs)
+          if (cs.len() == 3 || cs.len() == 4)
+            && cs.iter().all(|c| expr_to_f64(c).is_some()));
+      if let Some(f) = &color_function
+        && !channel_cell
+      {
         let cells: Vec<Expr> = match cell {
           Expr::List(cs) => cs.to_vec(),
           other => vec![other.clone()],
@@ -15369,7 +15432,9 @@ fn scale_primitive(
 }
 
 /// Trim a polyline by `setback.0` from the start and `setback.1` from the end,
-/// measured in coordinate-space distance along the path.
+/// measured in coordinate-space distance along the path. A negative setback
+/// lengthens the arrow instead: that end is pushed out along the direction
+/// of its end segment by the given distance.
 fn apply_setback(
   points: &[(f64, f64)],
   setback: (f64, f64),
@@ -15378,6 +15443,27 @@ fn apply_setback(
     return points.to_vec();
   }
   let (s_start, s_end) = setback;
+  if s_start < 0.0 || s_end < 0.0 {
+    // Move the end point `p` away from its neighbour `q` by `len`.
+    let extend = |p: (f64, f64), q: (f64, f64), len: f64| {
+      let (dx, dy) = (p.0 - q.0, p.1 - q.1);
+      let d = (dx * dx + dy * dy).sqrt();
+      if d > 0.0 {
+        (p.0 + dx / d * len, p.1 + dy / d * len)
+      } else {
+        p
+      }
+    };
+    let mut extended = points.to_vec();
+    let n = extended.len();
+    if s_start < 0.0 {
+      extended[0] = extend(points[0], points[1], -s_start);
+    }
+    if s_end < 0.0 {
+      extended[n - 1] = extend(points[n - 1], points[n - 2], -s_end);
+    }
+    return apply_setback(&extended, (s_start.max(0.0), s_end.max(0.0)));
+  }
   if s_start <= 0.0 && s_end <= 0.0 {
     return points.to_vec();
   }
@@ -20810,11 +20896,12 @@ fn render_primitive_smoothing_as_given(
         };
         // The panel hugs the glyphs' advance width, as Wolfram's does; a
         // frame leaves its `FrameMargins` between the text and the border.
+        // It is measured like the box the offset positions, with scripts
+        // at their reduced size and their markers drawing nothing, so a
+        // panel never reaches past that box over what the label points at.
         let glyphs_w = text
           .split('\n')
-          .map(|line| {
-            crate::functions::plot_padding::text_width(&svg_escape(line), fs)
-          })
+          .map(|line| label_line_width_em(line) * fs)
           .fold(0.0, f64::max)
           * if style.font_weight == "bold" {
             crate::functions::plot_padding::BOLD_WIDTH_SCALE
@@ -22140,16 +22227,16 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             ticks_x = TickSpec::Automatic;
             ticks_y = TickSpec::Automatic;
           }
-          // `Ticks -> {xspec}` states the x ticks only; the y axis keeps
-          // its default.
-          Expr::List(items) if (1..=2).contains(&items.len()) => {
-            ticks_x = parse_tick_spec(&items[0]);
-            if let Some(y) = items.get(1) {
-              ticks_y = parse_tick_spec(y);
-            }
+          // A lone side (`Ticks -> {spec}`) applies to both axes.
+          Expr::List(items)
+            if crate::functions::plot::ticks_list_sides(items).is_some() =>
+          {
+            let (x, y) =
+              crate::functions::plot::ticks_list_sides(items).unwrap();
+            ticks_x = parse_tick_spec(x);
+            ticks_y = parse_tick_spec(y);
             if items.iter().any(is_range_function) {
-              tick_function_specs =
-                Some((items[0].clone(), items.get(1).cloned()));
+              tick_function_specs = Some((x.clone(), Some(y.clone())));
             }
           }
           _ => {}
@@ -23445,18 +23532,55 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   } else if let Some(lines) = &plot_label
     && lines.iter().any(|l| !l.is_empty())
   {
-    let cx = margin_left + svg_w / 2.0;
+    let title_attrs = label_font.attrs();
+    let title_family = label_font.family_attr();
+    let bold_title = title_attrs.contains("bold");
     // A title wider than the picture (a long `Row` of text and numbers)
-    // shrinks to fit instead of being clipped at both edges.
+    // shrinks to fit instead of being clipped at both edges. A title set
+    // in bold as a whole (`Style[label, Bold]`) is that much wider.
+    let fit_width = if bold_title {
+      (total_width - 8.0) / crate::functions::plot_padding::BOLD_WIDTH_SCALE
+        + 8.0
+    } else {
+      total_width
+    };
     let title_size =
-      fit_title_font(lines, label_font.size.unwrap_or(TITLE_FONT), total_width);
+      fit_title_font(lines, label_font.size.unwrap_or(TITLE_FONT), fit_width);
+    // The widest line as set, for keeping the title inside the picture.
+    let title_width = {
+      let w = lines
+        .iter()
+        .flat_map(|l| l.split('\n'))
+        .map(|l| {
+          crate::functions::plot_padding::text_width(
+            l,
+            markup_max_font_size(l).unwrap_or(title_size),
+          )
+        })
+        .fold(0.0, f64::max);
+      if bold_title {
+        w * crate::functions::plot_padding::BOLD_WIDTH_SCALE
+      } else {
+        w
+      }
+    };
+    // Centered over the plot area, but moved over (as far as it can be)
+    // where that would run it past an edge of the picture: a narrow plot
+    // with wide tick labels on one side would otherwise clip its title.
+    let cx = {
+      let cx = margin_left + svg_w / 2.0;
+      let half = title_width / 2.0;
+      if 2.0 * half <= total_width {
+        cx.clamp(half, total_width - half)
+      } else {
+        total_width / 2.0
+      }
+    };
     // The first baseline sits one ascent of that line's largest glyphs
     // down, and each further line one pitch of its own size below the last.
     let glyph_size = lines
       .first()
       .map_or(title_size, |l| plot_label_line_size(l, title_size));
-    let title_attrs = label_font.attrs();
-    let title_family = label_font.family_attr();
     // The band at the top of the picture, above the padding.
     let title_top = match image_padding {
       Some([.., top]) => (margin_top - top - decorations.title).max(0.0),
@@ -23468,21 +23592,7 @@ pub fn graphics_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let tx = if plot_label_alignment == ColumnAlignment::Center {
       cx
     } else {
-      let w = lines
-        .iter()
-        .map(|l| {
-          crate::functions::plot_padding::text_width(
-            l,
-            markup_max_font_size(l).unwrap_or(title_size),
-          )
-        })
-        .fold(0.0, f64::max);
-      let w = if title_attrs.contains("bold") {
-        w * crate::functions::plot_padding::BOLD_WIDTH_SCALE
-      } else {
-        w
-      };
-      plot_label_alignment.anchor_x(cx, w)
+      plot_label_alignment.anchor_x(cx, title_width)
     };
     svg.push_str(&format!(
       "<text x=\"{tx:.1}\" y=\"{:.2}\" text-anchor=\"{anchor}\" \
@@ -24073,6 +24183,96 @@ pub struct BoxLayout {
   /// SVG elements as a string, positioned relative to (0, baseline).
   /// Can contain `<text>`, `<line>`, nested `<g>`, etc.
   pub elements: String,
+}
+
+/// The lines a typeset row breaks onto inside a pane `width` points wide:
+/// its items (with nested rows flattened, under `TagBox`/`FormBox`
+/// wrappers) are packed greedily, a line ending only after an operator or a
+/// comma, as the front end breaks a long formula. `None` when
+/// the content is no row or has no break point.
+fn pane_box_lines(
+  content: &Expr,
+  width: f64,
+  font_size: f64,
+) -> Option<Vec<BoxLayout>> {
+  fn peel(e: &Expr) -> &Expr {
+    match e {
+      Expr::FunctionCall { name, args }
+        if matches!(name.as_str(), "TagBox" | "FormBox")
+          && !args.is_empty() =>
+      {
+        peel(&args[0])
+      }
+      other => other,
+    }
+  }
+  fn flatten(e: &Expr, out: &mut Vec<Expr>) {
+    match e {
+      Expr::FunctionCall { name, args }
+        if name == "RowBox" && args.len() == 1 =>
+      {
+        if let Expr::List(items) = &args[0] {
+          for item in items {
+            flatten(item, out);
+          }
+        } else {
+          out.push(e.clone());
+        }
+      }
+      other => out.push(other.clone()),
+    }
+  }
+  let row = peel(content);
+  if !matches!(row, Expr::FunctionCall { name, .. } if name == "RowBox") {
+    return None;
+  }
+  let mut tokens = Vec::new();
+  flatten(row, &mut tokens);
+  let breaks_after = |e: &Expr| {
+    matches!(e, Expr::String(t) if matches!(t.trim(),
+      "+" | "-" | "\u{2212}" | "=" | "==" | "\u{F431}" | "," | "*"
+        | "\u{00D7}" | "<" | ">" | "\u{2264}" | "\u{2265}" | "\u{2260}"
+        | "->" | "\u{2192}"))
+  };
+  // Chunks that may not be split: each ends after a break point.
+  let mut chunks: Vec<Vec<Expr>> = vec![Vec::new()];
+  for token in tokens {
+    let ends = breaks_after(&token);
+    chunks.last_mut()?.push(token);
+    if ends {
+      chunks.push(Vec::new());
+    }
+  }
+  chunks.retain(|c| !c.is_empty());
+  if chunks.len() < 2 {
+    return None;
+  }
+  let lay = |items: &[Expr]| {
+    layout_box(
+      &call1("RowBox", Expr::List(items.to_vec().into())),
+      font_size,
+    )
+  };
+  let mut lines: Vec<Vec<Expr>> = Vec::new();
+  let mut current: Vec<Expr> = Vec::new();
+  for chunk in chunks {
+    let limit = if lines.is_empty() {
+      width
+    } else {
+      width - font_size
+    };
+    let mut candidate = current.clone();
+    candidate.extend(chunk.iter().cloned());
+    if current.is_empty() || lay(&candidate).width <= limit {
+      current = candidate;
+    } else {
+      lines.push(std::mem::replace(&mut current, chunk));
+    }
+  }
+  if !current.is_empty() {
+    lines.push(current);
+  }
+  Some(lines.iter().map(|line| lay(line)).collect())
 }
 
 /// Character advance of the monospace font used to display typeset text in the
@@ -26605,6 +26805,70 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
         }
       }
 
+      // PaneBox[boxes, ImageSize -> w | {w, h}, …]: the content set at the
+      // top left of a panel of that size; an `Automatic` (or missing)
+      // dimension takes the content's own.
+      "PaneBox" if !args.is_empty() => {
+        let content = layout_box(&args[0], font_size);
+        let (mut w, mut h) = (content.width, content.height);
+        for opt in &args[1..] {
+          if let Expr::Rule {
+            pattern,
+            replacement,
+          } = opt
+            && matches!(pattern.as_ref(), Expr::Identifier(k) if k == "ImageSize")
+          {
+            match replacement.as_ref() {
+              Expr::List(wh) if wh.len() == 2 => {
+                if let Some(x) = try_eval_to_f64(&wh[0]) {
+                  w = x.max(0.0);
+                }
+                if let Some(y) = try_eval_to_f64(&wh[1]) {
+                  h = y.max(0.0);
+                }
+              }
+              other => {
+                if let Some(x) = try_eval_to_f64(other) {
+                  w = x.max(0.0);
+                }
+              }
+            }
+          }
+        }
+        // A row wider than a fixed-width pane breaks onto further lines.
+        if content.width > w + 0.5
+          && let Some(lines) = pane_box_lines(&args[0], w, font_size)
+        {
+          let indent = font_size;
+          let gap = font_size * 0.25;
+          let mut y = 0.0;
+          let mut elements = String::new();
+          let mut baseline = 0.0;
+          for (i, line) in lines.iter().enumerate() {
+            let dx = if i == 0 { 0.0 } else { indent };
+            if i == 0 {
+              baseline = line.baseline;
+            } else {
+              y += gap;
+            }
+            elements.push_str(&line.translate(dx, y));
+            y += line.height;
+          }
+          return BoxLayout {
+            width: w,
+            height: h.max(y),
+            baseline,
+            elements,
+          };
+        }
+        BoxLayout {
+          width: w,
+          height: h,
+          baseline: content.baseline,
+          elements: content.elements,
+        }
+      }
+
       // TagBox, FormBox, InterpretationBox — delegate to content.
       // TagBox[boxes, tag, opts...] may carry trailing options such as
       // `Editable -> True` (e.g. from TraditionalForm), so accept 2+ args.
@@ -27090,6 +27354,41 @@ pub fn layout_box(expr: &Expr, font_size: f64) -> BoxLayout {
         }
         let text = expr_to_output(expr);
         BoxLayout::text(&text, font_size)
+      }
+
+      // `TemplateBox[<|"color" -> c|>, "RGBColorSwatchTemplate"]` (likewise
+      // `GrayLevel…`, `Hue…`, `CMYKColor…`): the box form of a color
+      // directive, which the front end shows as a small square of the color
+      // with a darker edge.
+      "TemplateBox"
+        if args.len() == 2
+          && matches!(&args[1], Expr::String(t)
+            if t.trim_matches('"').ends_with("ColorSwatchTemplate"))
+          && let Some(color) = color_swatch_box_color(&args[0]) =>
+      {
+        let side = font_size * 0.8;
+        let edge = (font_size * 0.05).max(0.6);
+        let descent = font_size * 0.12;
+        let darker = Color {
+          r: color.r * 0.67,
+          g: color.g * 0.67,
+          b: color.b * 0.67,
+          a: 1.0,
+        };
+        let pad = font_size * 0.08;
+        let elements = format!(
+          "<rect x=\"{x:.2}\" y=\"{y:.2}\" width=\"{side:.2}\" height=\"{side:.2}\" fill=\"{fill}\" stroke=\"{stroke}\" stroke-width=\"{edge:.2}\"/>",
+          x = pad,
+          y = edge / 2.0,
+          fill = color.to_svg_rgb(),
+          stroke = darker.to_svg_rgb(),
+        );
+        BoxLayout {
+          width: side + 2.0 * pad,
+          height: side + edge,
+          baseline: side - descent + edge / 2.0,
+          elements,
+        }
       }
 
       // A picture typeset among other boxes (`1/6 (g1 + 2 g2) == g3` with
@@ -29014,11 +29313,11 @@ pub fn expr_to_svg_markup(expr: &Expr) -> String {
       for (i, op) in operators.iter().enumerate() {
         let op_str = match op {
           ComparisonOp::Equal => " == ",
-          ComparisonOp::NotEqual => " != ",
+          ComparisonOp::NotEqual => " \u{2260} ",
           ComparisonOp::Less => " &lt; ",
-          ComparisonOp::LessEqual => " &lt;= ",
+          ComparisonOp::LessEqual => " \u{2264} ",
           ComparisonOp::Greater => " &gt; ",
-          ComparisonOp::GreaterEqual => " &gt;= ",
+          ComparisonOp::GreaterEqual => " \u{2265} ",
           ComparisonOp::SameQ => " === ",
           ComparisonOp::UnsameQ => " =!= ",
         };
@@ -31172,6 +31471,9 @@ pub fn boxes_to_svg(expr: &Expr) -> String {
       // FormBox[boxes, form] → render boxes, ignore the form marker
       "FormBox" if !args.is_empty() => boxes_to_svg(&args[0]),
 
+      // PaneBox[boxes, opts...] → render boxes; the pane only sizes them
+      "PaneBox" if !args.is_empty() => boxes_to_svg(&args[0]),
+
       // InterpretationBox[display, interpretation] → render display part only
       "InterpretationBox" if args.len() >= 2 => boxes_to_svg(&args[0]),
 
@@ -31294,6 +31596,21 @@ pub fn boxes_to_svg(expr: &Expr) -> String {
         } else {
           boxes_to_svg(&args[0])
         }
+      }
+
+      // `TemplateBox[{…}, "RowDefault"]`, the box text of a `Row`, is its
+      // parts one after another, as in the box layout.
+      "TemplateBox"
+        if args.len() == 2
+          && matches!(&args[1], Expr::String(t)
+            if t.trim_matches('"') == "RowDefault")
+          && template_box_items(&args[0]).is_some() =>
+      {
+        template_box_items(&args[0])
+          .unwrap()
+          .iter()
+          .map(boxes_to_svg)
+          .collect()
       }
 
       // An ordinary expression inside a box tree (`Row`, `Style`, `Short`
@@ -34607,8 +34924,16 @@ pub fn estimate_box_display_width(expr: &Expr) -> f64 {
     return estimate_box_display_width(&plain_box);
   }
   match expr {
-    Expr::String(s) => s.len() as f64,
-    Expr::Identifier(s) => s.len() as f64,
+    // A string box is drawn without its quotes, one advance per character
+    // (`→` is one glyph, not its three UTF-8 bytes).
+    Expr::String(s) => {
+      let unquoted = s
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+        .unwrap_or(s);
+      unquoted.chars().count() as f64
+    }
+    Expr::Identifier(s) => s.chars().count() as f64,
     Expr::Integer(n) => {
       let s = n.to_string();
       let digit_count = s.trim_start_matches('-').len();
@@ -34680,8 +35005,22 @@ pub fn estimate_box_display_width(expr: &Expr) -> f64 {
       }
       "TagBox" if args.len() >= 2 => estimate_box_display_width(&args[0]),
       "FormBox" if !args.is_empty() => estimate_box_display_width(&args[0]),
+      "PaneBox" if !args.is_empty() => estimate_box_display_width(&args[0]),
       "InterpretationBox" if args.len() >= 2 => {
         estimate_box_display_width(&args[0])
+      }
+      // The box text of a `Row` is as wide as its parts together.
+      "TemplateBox"
+        if args.len() == 2
+          && matches!(&args[1], Expr::String(t)
+            if t.trim_matches('"') == "RowDefault")
+          && template_box_items(&args[0]).is_some() =>
+      {
+        template_box_items(&args[0])
+          .unwrap()
+          .iter()
+          .map(estimate_box_display_width)
+          .sum()
       }
       // A presentation expression embedded in a box (`Style["L", Italic]`
       // inside a `SuperscriptBox`) displays as what it types out, not as its
@@ -34766,6 +35105,27 @@ fn expand_stacked_inline_box_strings(boxes: &Expr) -> Expr {
         .collect(),
     ),
     other => other.clone(),
+  }
+}
+
+/// Whether a box tree holds a part that has to be drawn rather than
+/// spelled as text: a stacked fraction, or the swatch of a color
+/// (`TemplateBox[<|"color" -> c|>, "RGBColorSwatchTemplate"]`).
+pub fn box_needs_typesetting(expr: &Expr) -> bool {
+  match expr {
+    Expr::FunctionCall { name, args }
+      if name == "TemplateBox"
+        && args.len() == 2
+        && matches!(&args[1], Expr::String(t)
+          if t.trim_matches('"').ends_with("ColorSwatchTemplate"))
+        && color_swatch_box_color(&args[0]).is_some() =>
+    {
+      true
+    }
+    Expr::FunctionCall { name, .. } if name == "FractionBox" => true,
+    Expr::FunctionCall { args, .. } => args.iter().any(box_needs_typesetting),
+    Expr::List(items) => items.iter().any(box_needs_typesetting),
+    _ => false,
   }
 }
 
@@ -35469,6 +35829,34 @@ pub(crate) fn plot_source_aspect_ratio(
   }
 }
 
+/// Where the axes of several plots shown together cross when no axis
+/// range is pinned: at the lowest of the points each plot would put its
+/// own crossing, on an axis where every plot crosses inside its padding.
+/// A range `All` collects from other graphics reaching below them puts
+/// the crossing back at the padded edge.
+fn merged_axes_origin_low(
+  plot_sources: &[crate::syntax::PlotSource],
+  all_range: Option<((f64, f64), (f64, f64))>,
+) -> (Option<f64>, Option<f64>) {
+  let low = |axis: fn(&crate::syntax::PlotSource) -> Option<f64>,
+             union_low: Option<f64>| {
+    let low = plot_sources
+      .iter()
+      .filter(|ps| !ps.series.is_empty())
+      .map(axis)
+      .try_fold(f64::INFINITY, |acc, l| l.map(|l| acc.min(l)))
+      .filter(|l| l.is_finite())?;
+    match union_low {
+      Some(u) if u < low => None,
+      _ => Some(low),
+    }
+  };
+  (
+    low(|ps| ps.axes_origin_low.0, all_range.map(|(x, _)| x.0)),
+    low(|ps| ps.axes_origin_low.1, all_range.map(|(_, y)| y.0)),
+  )
+}
+
 /// A plot source in the coordinates its primitives live in. The series of
 /// a `LogPlot` (or any plot with a log axis) are kept in data space for the
 /// plot renderer, but Wolfram's graphic draws them at `Log` of those
@@ -35509,6 +35897,8 @@ pub(crate) fn log_scaled_plot_source(
   scaled.y_range = range_y(ps.y_range);
   scaled.plot_range = ps.plot_range.map(|(x, y)| (range_x(x), range_y(y)));
   scaled.data_x_range = ps.data_x_range.map(range_x);
+  scaled.axes_origin_low =
+    (ps.axes_origin_low.0.map(fx), ps.axes_origin_low.1.map(fy));
   scaled.log_x = false;
   scaled.log_y = false;
   std::borrow::Cow::Owned(scaled)
@@ -37790,10 +38180,12 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // The result keeps the leading plot's options, its `PlotRangePadding`
   // (`Scaled[0.02]` and `Scaled[0.05]` around an automatic range) among
   // them, so a `PlotRange` given to `Show` is padded by the fractions that
-  // plot left around its own data.
+  // plot left around its own data. A plot shown after a primitive
+  // `Graphics` lends no options, so that graphic's range stays unpadded.
   // An axis `Show` leaves alone keeps the range that plot drew, which is
   // padded already.
   if show_sets_plot_range
+    && first_graphic_is_plot == Some(true)
     && !merged_options
       .iter()
       .any(|o| matches!(option_name_value(o), Some(("PlotRangePadding", _))))
@@ -38130,6 +38522,7 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
       data_x_range,
       legends,
       legend_positions,
+      axes_origin_low: merged_axes_origin_low(&plot_sources, all_range),
       // The reported range is the first plot's too (or spans them all).
       plot_range: all_range.or_else(|| {
         plot_sources
@@ -38357,6 +38750,7 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
           if matches!(v.as_ref(), Expr::Identifier(s) if s == "All"))
       });
       if spans_all
+        && first_graphic_is_plot == Some(true)
         && !has_option(&merged_options, "PlotRangePadding")
         && let Some(ps) = plot_sources.first()
         && let Some(padding) = plot_source_range_padding(ps)
@@ -39786,7 +40180,7 @@ fn box_has_stacked_math(boxes: &Expr) -> bool {
       _ => false,
     }
   }
-  box_has_fraction(boxes) || has_radical(boxes)
+  box_needs_typesetting(boxes) || has_radical(boxes)
 }
 
 /// Whether a label holds inline box notation that hangs limits on a large
@@ -40070,7 +40464,7 @@ fn traditional_inline_box_content_svg(
     // (`Row[{"2 d + ", "\!\(\*FractionBox[…]\)"}]`) is drawn as its boxes,
     // so its fraction stacks like a quotient item's would.
     let boxes = expand_stacked_inline_box_strings(&boxes);
-    if !box_has_fraction(&boxes) {
+    if !box_needs_typesetting(&boxes) {
       return None;
     }
     let boxes = crate::strip_number_precision_markers(&boxes);
@@ -40229,7 +40623,7 @@ fn standard_fraction_cell_svg(cell: &Expr, size: f64) -> Option<String> {
     if items.iter().any(|i| matches!(i, Expr::FunctionCall { name, .. }
       if name == "TraditionalForm")));
   if !holds_traditional_form
-    && !box_has_fraction(&boxes)
+    && !box_needs_typesetting(&boxes)
     && !crate::syntax::expr_to_string(&boxes).contains("SqrtBox[")
     && !crate::syntax::expr_to_string(&boxes).contains("RadicalBox[")
   {
@@ -42172,7 +42566,9 @@ fn grid_svg_styled_internal(
   // A grid (also a styled one, a `TableForm` or a `MatrixForm`) draws its
   // automatically sized pictures at the reduced size of a list.
   crate::functions::container_layout::with_image_size_multiplier(
-    crate::functions::container_layout::LIST_MULTIPLIER,
+    crate::functions::container_layout::nested_image_size_multiplier(
+      crate::functions::container_layout::LIST_MULTIPLIER,
+    ),
     || {
       grid_svg_with_message_policy(args, group_gaps, parens, outer_style, loud)
     },
@@ -42207,13 +42603,16 @@ fn grid_svg_with_message_policy(
 /// than across the next column. Each line takes as many items as fit (at
 /// least one). With `split_words`, any row (under `Style` or `Text`
 /// wrappers) is broken this way, and its strings also between their
-/// words, as the front end flows a row of text and typeset items. `None`
-/// when the cell is no such row or already fits.
+/// words, as the front end flows a row of text and typeset items. The
+/// lines line up by `align` (`"Left"`, `"Center"` or `"Right"`), the
+/// horizontal alignment of the item they continue. `None` when the cell
+/// is no such row or already fits.
 fn wrap_row_cell_to_width(
   cell: &Expr,
   max_w: f64,
   split_words: bool,
   in_text_face: bool,
+  align: &str,
 ) -> Option<Expr> {
   let (row, layers) = column_item_layers(cell);
   if !split_words && layers.iter().any(|(name, _)| *name == "Text") {
@@ -42271,6 +42670,7 @@ fn wrap_row_cell_to_width(
     lines,
     &layers,
     split_words.then_some(max_w),
+    align,
   ))
 }
 
@@ -42376,16 +42776,18 @@ fn break_row_items_into_lines(
   Some(lines)
 }
 
-/// The lines of a broken row stacked flush left in a `Column` under the
-/// wrappers `layers`; `width` (pixels) makes the column that wide.
+/// The lines of a broken row stacked in a `Column` under the wrappers
+/// `layers`, lined up by `align` (`"Left"`, `"Center"` or `"Right"`);
+/// `width` (pixels) makes the column that wide.
 fn wrapped_row_lines_column(
   lines: Vec<Expr>,
   layers: &[(&str, &[Expr])],
   width: Option<f64>,
+  align: &str,
 ) -> Expr {
   let mut column_args = vec![
     Expr::List(lines.into()),
-    Expr::Identifier("Left".to_string()),
+    Expr::Identifier(align.to_string()),
   ];
   // Like any text broken over several lines, the wrapped row sits on the
   // baseline of its first line, so the other items of a `Grid` row line
@@ -42540,7 +42942,13 @@ pub(crate) fn fixed_width_row_cell(
     }
     lines.extend(broken);
   }
-  Some(wrapped_row_lines_column(lines, &layers, Some(width)))
+  // A `Row[…, ImageSize -> w]` paragraph is set flush left.
+  Some(wrapped_row_lines_column(
+    lines,
+    &layers,
+    Some(width),
+    "Left",
+  ))
 }
 
 fn grid_svg_styled_internal_reporting(
@@ -43605,6 +44013,40 @@ fn grid_svg_styled_internal_reporting(
         .1,
     )
   };
+  // Expand repeating column alignment pattern (before the wrapping and the
+  // decimal pass below, which need to know how each column aligns)
+  if col_align_has_repeating && !col_align_repeating.is_empty() {
+    let start_len = col_align_explicit_start.len();
+    let rep_len = col_align_repeating.len();
+    col_alignments = Vec::with_capacity(num_cols);
+    col_align_chars = Vec::with_capacity(num_cols);
+    for j in 0..num_cols {
+      if j < start_len {
+        col_alignments.push(col_align_explicit_start[j]);
+        col_align_chars.push(col_align_chars_start[j]);
+      } else {
+        let rep_idx = (j - start_len) % rep_len;
+        col_alignments.push(col_align_repeating[rep_idx]);
+        col_align_chars.push(col_align_chars_repeating[rep_idx]);
+      }
+    }
+  }
+  // The horizontal alignment of cell `(i, j)`, as a `Column` alignment:
+  // the lines a fixed-width column breaks a `Row` cell into line up the way
+  // the cell itself is aligned, as those of a wrapped string do.
+  let cell_column_align = |i: usize, j: usize| -> &'static str {
+    let anchor = item_aligns
+      .iter()
+      .find(|(pos, _)| *pos == (i, j))
+      .map(|(_, a)| *a)
+      .or_else(|| col_alignments.get(j).copied())
+      .unwrap_or(alignment_h);
+    match anchor {
+      "start" => "Left",
+      "end" => "Right",
+      _ => "Center",
+    }
+  };
   // A `Row[…, ImageSize -> w]` cell is a paragraph `w` points wide.
   for (i, row) in rows.iter_mut().enumerate() {
     for (j, cell) in row.iter_mut().enumerate() {
@@ -43646,6 +44088,7 @@ fn grid_svg_styled_internal_reporting(
             w * item_em * font_size,
             true,
             text_face_grid || text_face_cells.contains(&(i, j)),
+            cell_column_align(i, j),
           )
         {
           *cell = wrapped;
@@ -43716,24 +44159,6 @@ fn grid_svg_styled_internal_reporting(
     }
   }
 
-  // Expand repeating column alignment pattern (before the decimal pass below,
-  // which needs to know which columns align on ".")
-  if col_align_has_repeating && !col_align_repeating.is_empty() {
-    let start_len = col_align_explicit_start.len();
-    let rep_len = col_align_repeating.len();
-    col_alignments = Vec::with_capacity(num_cols);
-    col_align_chars = Vec::with_capacity(num_cols);
-    for j in 0..num_cols {
-      if j < start_len {
-        col_alignments.push(col_align_explicit_start[j]);
-        col_align_chars.push(col_align_chars_start[j]);
-      } else {
-        let rep_idx = (j - start_len) % rep_len;
-        col_alignments.push(col_align_repeating[rep_idx]);
-        col_align_chars.push(col_align_chars_repeating[rep_idx]);
-      }
-    }
-  }
   let col_char =
     |j: usize| col_align_chars.get(j).copied().unwrap_or(align_char);
 
@@ -45662,9 +46087,10 @@ pub(crate) fn embed_svg_centered(
   let view_box = parse_svg_dimensions(svg)
     .map_or_else(|| format!("0 0 {w} {h}"), |p| p.view_box);
   format!(
-    "<svg x=\"{:.2}\" y=\"{:.2}\" width=\"{w:.2}\" height=\"{h:.2}\" viewBox=\"{view_box}\" preserveAspectRatio=\"xMidYMid meet\">\n{}</svg>\n",
+    "<svg x=\"{:.2}\" y=\"{:.2}\" width=\"{w:.2}\" height=\"{h:.2}\" viewBox=\"{view_box}\" preserveAspectRatio=\"xMidYMid meet\"{}>\n{}</svg>\n",
     cx - w / 2.0,
     cy - h / 2.0,
+    root_text_attrs(svg),
     strip_svg_wrapper(svg),
   )
 }
@@ -45681,9 +46107,37 @@ pub(crate) fn embed_svg_in_rect(
   let view_box = parse_svg_dimensions(svg)
     .map_or_else(|| format!("0 0 {w} {h}"), |p| p.view_box);
   format!(
-    "<svg x=\"{x:.2}\" y=\"{y:.2}\" width=\"{w:.2}\" height=\"{h:.2}\" viewBox=\"{view_box}\" preserveAspectRatio=\"none\">\n{}</svg>\n",
+    "<svg x=\"{x:.2}\" y=\"{y:.2}\" width=\"{w:.2}\" height=\"{h:.2}\" viewBox=\"{view_box}\" preserveAspectRatio=\"none\"{}>\n{}</svg>\n",
+    root_text_attrs(svg),
     strip_svg_wrapper(svg),
   )
+}
+
+/// The text attributes a picture sets once on its root `<svg>` for all of
+/// its text (a typeset grid's `font-size`, say), as ` name="value"` pairs.
+/// Embedding the picture drops its root element, so they are carried over
+/// to the nested `<svg>` that replaces it; without them its text would fall
+/// back to the viewer's default size and face.
+fn root_text_attrs(svg: &str) -> String {
+  let Some(header) = svg_root_header(svg) else {
+    return String::new();
+  };
+  let mut out = String::new();
+  for attr in ["font-family", "font-size", "font-weight", "font-style"] {
+    for quote in ['"', '\''] {
+      let needle = format!(" {attr}={quote}");
+      if let Some(start) = header.find(&needle) {
+        let value_start = start + needle.len();
+        if let Some(len) = header[value_start..].find(quote) {
+          let value = &header[value_start..value_start + len];
+          out
+            .push_str(&format!(" {attr}=\"{}\"", value.replace('"', "&quot;")));
+        }
+        break;
+      }
+    }
+  }
+  out
 }
 
 /// Parse width, height, and viewBox from an SVG string
@@ -50369,6 +50823,20 @@ pub(crate) fn split_scientific_2d(text: &str) -> Option<(String, String)> {
   }
 }
 
+/// Split the 2-D `OutputForm` of a machine real in scientific notation
+/// (`"     -6\n1. 10"`, as `ToString[1.*^-6]` gives it) into its mantissa
+/// (`"1."`) and exponent (`"-6"`). `None` for a real written in full.
+fn split_real_scientific_2d(text: &str) -> Option<(String, String)> {
+  let (top, bottom) = text.split_once('\n')?;
+  let exp = top.trim();
+  let mantissa = bottom.trim().strip_suffix(" 10")?.trim_end();
+  let exp_digits = exp.strip_prefix('-').unwrap_or(exp);
+  (!mantissa.is_empty()
+    && !exp_digits.is_empty()
+    && exp_digits.chars().all(|c| c.is_ascii_digit()))
+  .then(|| (mantissa.to_string(), exp.to_string()))
+}
+
 fn is_number_form_layout(expr: &Expr) -> bool {
   matches!(expr, Expr::FunctionCall { name, .. }
     if matches!(name.as_str(), "Grid" | "Column" | "Row")
@@ -51271,6 +51739,23 @@ pub(crate) fn style_pushed_into_layout(
     .collect();
   let mut new_args = vec![Expr::List(styled.into())];
   new_args.extend(args[1..].iter().cloned());
+  // A `Column`'s spacings are ems of its own font, which the directives
+  // set: `Style[Column[…, Spacings -> 3], 20]` puts 3 ems of 20 pt text
+  // between its items. The column renderer measures ems at 14 pt, so the
+  // spacings are restated in those.
+  if name == "Column"
+    && let Some(size) = extract_cell_style(&call(
+      "Style",
+      std::iter::once(Expr::String(String::new()))
+        .chain(directives.iter().cloned())
+        .collect(),
+    ))
+    .font_size
+    && size > 0.0
+    && (size - 14.0).abs() > f64::EPSILON
+  {
+    rescale_column_spacings(&mut new_args, size / 14.0);
+  }
   // A `Row`'s separator is set in the same style as its items:
   // `Style[Row[{a, b}, "="], Orange]` draws an orange `=`.
   if name == "Row"
@@ -51280,6 +51765,50 @@ pub(crate) fn style_pushed_into_layout(
     *separator = restyle(separator);
   }
   Some(call(name.as_str(), new_args))
+}
+
+/// Multiply the em-valued spacings of a `Column[items, alignment, s, opts…]`
+/// call's arguments by `factor`: the positional `s` and the `Spacings`
+/// option, a number, a `{h, v}` pair or a list of position spacings
+/// (`{s1, s2, …}`, `{i -> s, …}`). Absolute (`Offset[…]`) and relative
+/// (`Scaled[…]`) spacings are left as they are.
+fn rescale_column_spacings(args: &mut [Expr], factor: f64) {
+  fn scale(spec: &Expr, factor: f64) -> Expr {
+    match spec {
+      Expr::Integer(_) | Expr::Real(_) => expr_to_f64(spec)
+        .map_or_else(|| spec.clone(), |v| Expr::Real(v * factor)),
+      Expr::FunctionCall { name, .. } if name == "Rational" => {
+        expr_to_f64(spec)
+          .map_or_else(|| spec.clone(), |v| Expr::Real(v * factor))
+      }
+      Expr::List(items) => {
+        Expr::List(items.iter().map(|i| scale(i, factor)).collect())
+      }
+      Expr::Rule {
+        pattern,
+        replacement,
+      } => Expr::Rule {
+        pattern: pattern.clone(),
+        replacement: Box::new(scale(replacement, factor)),
+      },
+      other => other.clone(),
+    }
+  }
+  if let Some(positional) = args.get_mut(2)
+    && option_kv(positional).is_none()
+  {
+    *positional = scale(positional, factor);
+  }
+  for arg in args.iter_mut().skip(1) {
+    if let Expr::Rule {
+      pattern,
+      replacement,
+    } = arg
+      && matches!(pattern.as_ref(), Expr::Identifier(n) if n == "Spacings")
+    {
+      **replacement = scale(replacement, factor);
+    }
+  }
 }
 
 /// Typeset `expr` in TraditionalForm as a standalone SVG, through the same
@@ -51370,7 +51899,7 @@ pub(crate) fn fraction_label_svg(expr: &Expr, size: f64) -> Option<String> {
     crate::evaluator::dispatch::complex_and_special::expr_to_box_form_traditional(
       expr,
     );
-  if !box_has_fraction(&boxes) {
+  if !box_needs_typesetting(&boxes) {
     return None;
   }
   let boxes = crate::strip_number_precision_markers(&boxes);
@@ -51538,7 +52067,7 @@ fn box_text_runs_tokenized(boxes: &Expr) -> Expr {
 /// Whether a box tree holds a fraction or a frame, either of which needs the
 /// box layout (a framed box to have its frame drawn).
 fn box_has_fraction_or_frame(boxes: &Expr) -> bool {
-  box_has_fraction(boxes) || box_has_frame(boxes)
+  box_needs_typesetting(boxes) || box_has_frame(boxes)
 }
 
 /// Whether a box tree holds an over- or underscript that has to be stacked
@@ -51651,7 +52180,7 @@ fn inline_box_svg_where(
 fn label_holds_displayed_fraction_box(expr: &Expr) -> bool {
   match expr {
     Expr::FunctionCall { name, args } if is_box_display_wrapper(name, args) => {
-      box_has_fraction(&box_display_content(name, args))
+      box_needs_typesetting(&box_display_content(name, args))
     }
     Expr::FunctionCall { name, args }
       if is_style_wrapper(name)
@@ -52754,7 +53283,8 @@ pub(crate) fn wrap_fixed_width_column_text(args: &[Expr]) -> Option<Vec<Expr>> {
             .collect::<Vec<_>>();
           rewrap_column_item(call1("Column", Expr::List(lines.into())), &layers)
         }
-        None => match wrap_row_cell_to_width(item, max_px, true, false) {
+        None => match wrap_row_cell_to_width(item, max_px, true, false, "Left")
+        {
           Some(wrapped) => {
             changed = true;
             wrapped
@@ -56683,7 +57213,7 @@ fn wrap_list_text_in(
     call(name, new_args)
   };
   let no_graphic =
-    |items: &[Expr]| items.iter().all(|item| grid_cell_graphic(item).is_none());
+    |items: &[Expr]| items.iter().all(|item| !is_picture_cell(item));
   match expr {
     // The caption of a `Labeled` is left as it is.
     Expr::FunctionCall { name, args }
@@ -56746,6 +57276,15 @@ fn wrap_list_text_in(
       list_text_segments(expr, traditional, &mut segments);
       flow_text_segments(segments, width, styles, cell_width)
     }
+    // A call holding a list (an unevaluated `ListLinePlot[{…}, …]`) breaks
+    // between its arguments and inside the lists they hold.
+    Expr::FunctionCall { name, .. }
+      if !prose && name != "Row" && holds_breakable_list(expr, false) =>
+    {
+      let mut segments: Vec<Vec<Expr>> = vec![Vec::new()];
+      list_text_segments(expr, traditional, &mut segments);
+      flow_text_segments(segments, width, styles, cell_width)
+    }
     // A `Row` without a separator whose pieces include a list: the pieces
     // follow one another on the lines, the list breaking between elements.
     Expr::FunctionCall { name, args } if name == "Row" && args.len() == 1 => {
@@ -56757,14 +57296,17 @@ fn wrap_list_text_in(
           return None;
         }
       } else if !no_graphic(items)
-        || !items
-          .iter()
-          .any(|item| matches!(item, Expr::List(l) if !l.is_empty()))
+        || !items.iter().any(|i| holds_breakable_list(i, false))
       {
         return None;
       }
       let mut segments: Vec<Vec<Expr>> = vec![Vec::new()];
       for item in items {
+        // `Row` draws nothing for a `Null` piece (an `If` without an else
+        // branch).
+        if matches!(item, Expr::Identifier(s) if s == "Null") {
+          continue;
+        }
         if prose {
           row_text_segments(item, traditional, &mut segments);
         } else {
@@ -56942,6 +57484,17 @@ fn list_text_segments(
   traditional: bool,
   segments: &mut Vec<Vec<Expr>>,
 ) {
+  list_text_segments_in(expr, traditional, segments, false);
+}
+
+/// [`list_text_segments`], `in_call` once inside the arguments of a call
+/// shown as its text (see [`holds_breakable_list`]).
+fn list_text_segments_in(
+  expr: &Expr,
+  traditional: bool,
+  segments: &mut Vec<Vec<Expr>>,
+  in_call: bool,
+) {
   let push = |segments: &mut Vec<Vec<Expr>>, piece: Expr| {
     if let Some(last) = segments.last_mut() {
       last.push(piece);
@@ -56950,7 +57503,7 @@ fn list_text_segments(
   match expr {
     Expr::List(items)
       if !items.is_empty()
-        && items.iter().all(|item| grid_cell_graphic(item).is_none()) =>
+        && items.iter().all(|item| !is_picture_in(item, in_call)) =>
     {
       push(segments, str_expr("{"));
       for (i, item) in items.iter().enumerate() {
@@ -56958,7 +57511,7 @@ fn list_text_segments(
           push(segments, str_expr(","));
           segments.push(Vec::new());
         }
-        list_text_segments(item, traditional, segments);
+        list_text_segments_in(item, traditional, segments, in_call);
       }
       push(segments, str_expr("}"));
     }
@@ -56972,6 +57525,50 @@ fn list_text_segments(
       } else {
         expr_to_box_form(expr)
       };
+      let children = match &boxes {
+        Expr::FunctionCall { name, args } if name == "RowBox" => {
+          match args.as_slice() {
+            [Expr::List(children)] => Some(children),
+            _ => None,
+          }
+        }
+        _ => None,
+      };
+      // A call holding a list (`f[{…}, opt -> {…}]`, an unevaluated plot)
+      // breaks after the commas between its arguments, as a list does.
+      if let Expr::FunctionCall { args, .. } = expr
+        && holds_breakable_list(expr, in_call)
+        && let Some(children) = children
+        && let [head, Expr::String(open), _, Expr::String(close)] =
+          children.as_slice()
+        && open == "["
+        && close == "]"
+      {
+        push(segments, head.clone());
+        push(segments, str_expr("["));
+        for (i, arg) in args.iter().enumerate() {
+          if i > 0 {
+            push(segments, str_expr(","));
+            segments.push(Vec::new());
+          }
+          list_text_segments_in(arg, traditional, segments, true);
+        }
+        push(segments, str_expr("]"));
+        return;
+      }
+      // So does the right side of a rule (`opt -> {…}`), the rule's left
+      // side and arrow starting its first line.
+      if let Expr::Rule { replacement, .. }
+      | Expr::RuleDelayed { replacement, .. } = expr
+        && holds_breakable_list(replacement, in_call)
+        && let Some(children) = children
+        && let [lhs, arrow, _] = children.as_slice()
+      {
+        push(segments, lhs.clone());
+        push(segments, arrow.clone());
+        list_text_segments_in(replacement, traditional, segments, in_call);
+        return;
+      }
       // The terms of a sum may go on separate lines, the operator ending
       // the line it breaks.
       if let Expr::FunctionCall { name, args } = &boxes
@@ -56996,6 +57593,72 @@ fn list_text_segments(
         push(segments, boxes);
       }
     }
+  }
+}
+
+/// Whether `cell` is drawn as a picture rather than as typeset text: a
+/// formula that is only typeset as an SVG for its stacked fractions or
+/// radicals (`{1, 381/5000}`) is still text, which may break into lines.
+/// So is a plot call its data left unevaluated
+/// (`ListLinePlot[{{…}, Null}]`): it shows as the call's typeset text.
+fn is_picture_cell(cell: &Expr) -> bool {
+  if let Expr::FunctionCall { name, .. } = cell
+    && is_graphics_producing_head(name)
+    && !matches!(
+      name.as_str(),
+      "Graphics" | "Graphics3D" | "Image" | "Graph" | "Graph3D" | "TreeForm"
+    )
+    && matches!(
+      crate::evaluator::evaluate_expr_to_expr(&call1("Quiet", cell.clone())),
+      Ok(Expr::FunctionCall { name: ref head, .. }) if head == name
+    )
+  {
+    return false;
+  }
+  grid_cell_graphic(cell).is_some()
+    && traditional_inline_box_cell_svg(cell).is_none()
+}
+
+/// The color a swatch template box's `<|"color" -> c|>` argument holds.
+fn color_swatch_box_color(assoc: &Expr) -> Option<Color> {
+  let Expr::Association(entries) = assoc else {
+    return None;
+  };
+  entries.iter().find_map(|(key, value)| {
+    matches!(key, Expr::String(k) if k.trim_matches('"') == "color")
+      .then(|| parse_color(value))
+      .flatten()
+  })
+}
+
+/// Whether `expr` is a non-empty list of text, or a call or rule holding
+/// one among its arguments: [`list_text_segments`] can break it after the
+/// commas of that list. A picture is kept whole; `in_call` once inside the
+/// arguments of a call shown as its text, where only a rendered graphic
+/// is still a picture (a `LineLegend[…]` option is its text there).
+fn holds_breakable_list(expr: &Expr, in_call: bool) -> bool {
+  if is_picture_in(expr, in_call) {
+    return false;
+  }
+  match expr {
+    Expr::List(items) => !items.is_empty(),
+    Expr::FunctionCall { args, .. } => {
+      args.iter().any(|a| holds_breakable_list(a, true))
+    }
+    Expr::Rule { replacement, .. } | Expr::RuleDelayed { replacement, .. } => {
+      holds_breakable_list(replacement, in_call)
+    }
+    _ => false,
+  }
+}
+
+/// [`is_picture_cell`], or with `in_call` (inside the arguments of a call
+/// shown as its text) only a rendered graphic or image.
+fn is_picture_in(expr: &Expr, in_call: bool) -> bool {
+  if in_call {
+    matches!(expr, Expr::Graphics { .. } | Expr::Image { .. })
+  } else {
+    is_picture_cell(expr)
   }
 }
 
@@ -58927,6 +59590,20 @@ pub fn control_spec_animation_rate_code(spec: &Expr) -> Option<String> {
   Some(crate::syntax::expr_to_source_form(rate))
 }
 
+/// The condition code of a `ContinuousAction -> value` setting, unwrapping
+/// a `Dynamic[cond]`.
+fn continuous_action_code(value: &Expr) -> String {
+  let value = match value {
+    Expr::FunctionCall { name, args }
+      if name == "Dynamic" && args.len() == 1 =>
+    {
+      &args[0]
+    }
+    other => other,
+  };
+  crate::syntax::expr_to_source_form(value)
+}
+
 /// The `AnimationRepetitions` value of a Trigger spec; `None` for
 /// `Infinity` (the default) or anything that isn't a count or a variable.
 fn trigger_repetitions_from_expr(e: &Expr) -> Option<TriggerRepetitions> {
@@ -59584,6 +60261,17 @@ pub struct ManipulateSpec {
   /// while `YinYang` is `True`). Controls with no `Enabled` option (or the
   /// trivial `Enabled -> True`) do not appear here and stay always enabled.
   pub control_enabled: Vec<(String, String)>,
+  /// Per-control `ContinuousAction -> cond` settings, as `(control name,
+  /// condition code)`. While `cond` (re-evaluated against the live
+  /// bindings, so `ContinuousAction -> Dynamic[n <= 2]` follows `n`) is
+  /// `False`, dragging the control only moves it: the body re-evaluates
+  /// once the drag is released. Controls without the option do not appear
+  /// here and fall back to [`continuous_action`](Self::continuous_action).
+  pub control_continuous_action: Vec<(String, String)>,
+  /// The widget-level `ContinuousAction -> cond` setting (condition code)
+  /// that applies to every control without its own; `None` for the default
+  /// `True` (re-evaluate on every move of a drag).
+  pub continuous_action: Option<String>,
   /// Per-control visibility gating, as `(control name, condition code)`.
   /// A `PaneSelector[{v -> controls, …}, sel]` argument swaps whole control
   /// panels as `sel` changes, so each pane's controls are shown only while
@@ -61112,6 +61800,8 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
   let mut fixed: Vec<(String, String)> = Vec::new();
   let mut appearance_none = false;
   let mut tracked_symbols: Option<Vec<String>> = None;
+  let mut control_continuous_action: Vec<(String, String)> = Vec::new();
+  let mut continuous_action: Option<String> = None;
   let mut control_placement = ControlPlacement::default();
   let mut content_width: Option<f64> = None;
   let mut content_height: Option<f64> = None;
@@ -61527,6 +62217,12 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
       // default of tracking everything — a bare `True` in particular must
       // not be mistaken for a variable named `True`, which would leave
       // every control untracked and the display frozen.
+      if matches!(pattern.as_ref(), Expr::Identifier(s) if s == "ContinuousAction")
+      {
+        // The default `True` (re-evaluate on every move) needs no entry.
+        continuous_action = Some(continuous_action_code(replacement))
+          .filter(|code| code != "True");
+      }
       if matches!(pattern.as_ref(), Expr::Identifier(s) if s == "TrackedSymbols")
       {
         tracked_symbols = match replacement.as_ref() {
@@ -62021,6 +62717,12 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
         }
         if let Some(code) = tracking_fn {
           tracking.push((c.name().to_string(), code));
+        }
+        // A control's own `True` is kept: it overrides a widget-level
+        // `ContinuousAction -> False`.
+        if let Some(value) = control_spec_option(&spec, "ContinuousAction") {
+          control_continuous_action
+            .push((c.name().to_string(), continuous_action_code(value)));
         }
         let step_code = dynamic_step_code(&spec);
         if min_code.is_some() || max_code.is_some() || step_code.is_some() {
@@ -62823,9 +63525,14 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     if let Some(init) = &mut initialization {
       rewrite(init);
     }
-    for (_, cond) in
-      control_enabled.iter_mut().chain(control_visible.iter_mut())
+    for (_, cond) in control_enabled
+      .iter_mut()
+      .chain(control_visible.iter_mut())
+      .chain(control_continuous_action.iter_mut())
     {
+      rewrite(cond);
+    }
+    if let Some(cond) = &mut continuous_action {
       rewrite(cond);
     }
     for (_, min_code, max_code, step_code) in &mut dynamic_bounds {
@@ -62935,6 +63642,8 @@ pub fn extract_manipulate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     initialization,
     initialization_already_ran,
     control_enabled,
+    control_continuous_action,
+    continuous_action,
     control_visible,
     dynamic_bounds,
     dynamic_values,
@@ -69678,6 +70387,8 @@ pub fn extract_list_animate_spec(expr: &Expr) -> Option<ManipulateSpec> {
     initialization: None,
     initialization_already_ran: false,
     control_enabled: Vec::new(),
+    control_continuous_action: Vec::new(),
+    continuous_action: None,
     control_visible: Vec::new(),
     dynamic_bounds: Vec::new(),
     dynamic_values: Vec::new(),
@@ -69777,6 +70488,8 @@ pub fn extract_slide_view_spec(expr: &Expr) -> Option<ManipulateSpec> {
     initialization: None,
     initialization_already_ran: false,
     control_enabled: Vec::new(),
+    control_continuous_action: Vec::new(),
+    continuous_action: None,
     control_visible: Vec::new(),
     dynamic_bounds: Vec::new(),
     dynamic_values: Vec::new(),
@@ -69887,6 +70600,8 @@ pub fn extract_animator_spec(expr: &Expr) -> Option<ManipulateSpec> {
     initialization: None,
     initialization_already_ran: false,
     control_enabled: Vec::new(),
+    control_continuous_action: Vec::new(),
+    continuous_action: None,
     control_visible: Vec::new(),
     dynamic_bounds: Vec::new(),
     dynamic_values: Vec::new(),
@@ -70229,6 +70944,8 @@ pub fn extract_locator_pane_spec(expr: &Expr) -> Option<ManipulateSpec> {
     initialization: None,
     initialization_already_ran: false,
     control_enabled: Vec::new(),
+    control_continuous_action: Vec::new(),
+    continuous_action: None,
     control_visible: Vec::new(),
     dynamic_bounds: Vec::new(),
     dynamic_values: Vec::new(),
@@ -70309,6 +71026,8 @@ pub fn extract_click_pane_spec(expr: &Expr) -> Option<ManipulateSpec> {
     initialization: None,
     initialization_already_ran: false,
     control_enabled: Vec::new(),
+    control_continuous_action: Vec::new(),
+    continuous_action: None,
     control_visible: Vec::new(),
     dynamic_bounds: Vec::new(),
     dynamic_values: Vec::new(),
@@ -70398,6 +71117,8 @@ pub fn extract_control_spec(expr: &Expr) -> Option<ManipulateSpec> {
     initialization: None,
     initialization_already_ran: false,
     control_enabled,
+    control_continuous_action: Vec::new(),
+    continuous_action: None,
     control_visible: Vec::new(),
     dynamic_bounds: Vec::new(),
     dynamic_values: Vec::new(),
@@ -71155,8 +71876,19 @@ fn manipulate_label_runs_inner(expr: &Expr, italic: bool) -> Vec<LabelRun> {
   // Like any notebook number, a label of five or more integer digits is
   // set in thin-space separated blocks of three: a `SetterBar` choice
   // `{3471517836, 2, 2}` reads `{3 471 517 836, 2, 2}`.
+  // A real that small or large is set in scientific notation on one line
+  // with a raised exponent (`1.×10⁻⁶`), as the notebook shows it, not as
+  // the stacked 2-D layout `ToString` gives whose exponent sits on a line
+  // of its own above the mantissa.
   let number_text = match expr {
-    Expr::Real(_) => number_form_text(expr),
+    Expr::Real(_) => {
+      number_form_text(expr).map(|text| match split_real_scientific_2d(&text) {
+        Some((mantissa, exp)) => {
+          format!("{mantissa}\u{00d7}10{}", to_unicode_script(&exp, true))
+        }
+        None => text,
+      })
+    }
     Expr::Integer(_) | Expr::BigInteger(_) => Some(crate::syntax::format_expr(
       expr,
       crate::syntax::ExprForm::Output,
@@ -81187,6 +81919,34 @@ mod manipulate_dynamic_control_list_tests {
     spec.controls.iter().map(ManipulateControl::name).collect()
   }
 
+  /// `ContinuousAction` settings travel as condition code: a control's
+  /// own `Dynamic[cond]` is unwrapped (and its `True` kept, overriding the
+  /// widget-level setting), and a widget-level setting other than the
+  /// default `True` is kept separately for the frontend to apply to
+  /// controls without their own.
+  #[test]
+  fn continuous_action_settings_become_condition_code() {
+    let s = spec(
+      "Manipulate[{a, b, c}, \
+        {a, 0, 1, ContinuousAction -> Dynamic[c > 2]}, \
+        {b, 0, 1, ContinuousAction -> True}, \
+        {c, 0, 5, 1, ContinuousAction -> False}, \
+        ContinuousAction -> Dynamic[c < 4]]",
+    );
+    assert_eq!(
+      s.control_continuous_action,
+      vec![
+        ("a".to_string(), "c > 2".to_string()),
+        ("b".to_string(), "True".to_string()),
+        ("c".to_string(), "False".to_string()),
+      ]
+    );
+    assert_eq!(s.continuous_action.as_deref(), Some("c < 4"));
+    let plain = spec("Manipulate[a, {a, 0, 1}, ContinuousAction -> True]");
+    assert!(plain.control_continuous_action.is_empty());
+    assert_eq!(plain.continuous_action, None);
+  }
+
   /// `LocatorPane[Dynamic[pts[[Range[k]]]], …]` records the part it drags,
   /// which resolves to the first `k` positions of the list; a pane over a
   /// single element (`pts[[2]]`) records none.
@@ -81442,6 +82202,32 @@ mod manipulate_dynamic_control_list_tests {
         assert_eq!(value_labels, &["a", "b", "c"]);
         assert_eq!(*initial_index, 1);
         assert!(popup, "ControlType -> PopupMenu must render as a dropdown");
+      }
+      other => panic!("expected a Discrete control, got {other:?}"),
+    }
+  }
+
+  /// A machine-real choice small or large enough for scientific notation
+  /// (`1.*^-6`) is labeled on one line with a raised exponent, `1.×10⁻⁶`,
+  /// not with the stacked 2-D `ToString` layout whose exponent sits on a
+  /// line of its own above the mantissa.
+  #[test]
+  fn scientific_real_choice_is_labeled_on_one_line() {
+    let s = spec(
+      "Manipulate[e, {e, {0.1, 0.00001, 1.*^-6, -2.5*^-12, 3.*^7}, Setter}]",
+    );
+    match &s.controls[0] {
+      ManipulateControl::Discrete { value_labels, .. } => {
+        assert_eq!(
+          value_labels,
+          &[
+            "0.1",
+            "0.00001",
+            "1.\u{00d7}10\u{207b}\u{2076}",
+            "-2.5\u{00d7}10\u{207b}\u{00b9}\u{00b2}",
+            "3.\u{00d7}10\u{2077}",
+          ]
+        );
       }
       other => panic!("expected a Discrete control, got {other:?}"),
     }
@@ -85422,6 +86208,12 @@ pub fn absolute_plot_range(g: &Expr) -> Option<((f64, f64), (f64, f64))> {
           half_open = plot_range_half_open_axes(replacement);
         }
       }
+      // A `PlotRange` that fixes both axes leaves nothing to measure, so
+      // the content (possibly large rasters, as in an inset sprite redrawn
+      // on every frame of an animation) is not evaluated or collected.
+      if let (Some(x), Some(y), [None, None]) = (x_range, y_range, half_open) {
+        return Some((x, y));
+      }
       let content = evaluate_expr_to_expr(&args[0]).ok()?;
       let mut style = StyleState::default();
       let mut primitives = Vec::new();
@@ -85461,6 +86253,54 @@ pub fn plot_range_expr(range: ((f64, f64), (f64, f64))) -> Expr {
   let pair =
     |(a, b): (f64, f64)| Expr::List(vec![Expr::Real(a), Expr::Real(b)].into());
   Expr::List(vec![pair(range.0), pair(range.1)].into())
+}
+
+#[cfg(test)]
+mod absolute_plot_range_tests {
+  use super::*;
+
+  fn range_of(code: &str) -> Option<((f64, f64), (f64, f64))> {
+    let g = crate::syntax::string_to_expr(code).unwrap();
+    absolute_plot_range(&g)
+  }
+
+  /// A `PlotRange` fixing both axes is the frame whatever the content
+  /// spans (an inset sprite's frame is taken from it on every frame of an
+  /// animation, so its raster is never collected just to be ignored); a
+  /// lone number fixes both axes too.
+  #[test]
+  fn explicit_plot_range_is_the_frame() {
+    assert_eq!(
+      range_of(
+        "Graphics[{Raster[{{{255, 0, 0}}}, {{0, 0}, {50, 9}}, {0, 255}, \
+         ColorFunction -> RGBColor], Disk[{100, 100}, 5]}, \
+         PlotRange -> {{0, 50}, {0, 9}}]"
+      ),
+      Some(((0.0, 50.0), (0.0, 9.0)))
+    );
+    assert_eq!(
+      range_of("Graphics[Disk[{5, 5}, 1], {PlotRange -> 2}]"),
+      Some(((-2.0, 2.0), (-2.0, 2.0)))
+    );
+  }
+
+  /// An axis left to the data — automatic or half-open — still measures
+  /// the content.
+  #[test]
+  fn data_axes_still_measure_the_content() {
+    assert_eq!(
+      range_of(
+        "Graphics[Rectangle[{1, 2}, {3, 7}], PlotRange -> {{0, 9}, All}]"
+      ),
+      Some(((0.0, 9.0), (2.0, 7.0)))
+    );
+    assert_eq!(
+      range_of(
+        "Graphics[Rectangle[{1, 2}, {3, 7}], PlotRange -> {{0, 9}, {0, All}}]"
+      ),
+      Some(((0.0, 9.0), (0.0, 7.0)))
+    );
+  }
 }
 
 #[cfg(test)]

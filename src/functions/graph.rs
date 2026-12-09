@@ -9096,6 +9096,295 @@ pub fn find_independent_vertex_set_ast(
   Ok(Expr::List(vec![Expr::List(chosen.into())].into()))
 }
 
+/// AcyclicGraphQ[g] - whether g has no cycle. Undirected edges can be
+/// walked either way (so two parallel undirected edges or a self-loop
+/// already form a cycle), directed edges only forward. The undirected
+/// edges must form a forest; contracting each of its trees to one vertex,
+/// the directed edges must then form a DAG on the contracted vertices.
+pub fn acyclic_graph_q(graph: &Expr) -> bool {
+  let (vertices, edges) = match graph {
+    Expr::FunctionCall { name, args } if name == "Graph" && args.len() >= 2 => {
+      match (&args[0], &args[1]) {
+        (Expr::List(v), Expr::List(e)) => (v, e),
+        _ => return false,
+      }
+    }
+    _ => return false,
+  };
+  let mut index: HashMap<String, usize> = HashMap::new();
+  for v in vertices {
+    let len = index.len();
+    index.entry(expr_to_string(v)).or_insert(len);
+  }
+  let mut ends: Vec<(usize, usize, bool)> = Vec::with_capacity(edges.len());
+  for e in edges {
+    let Some((u, v, directed)) = edge_endpoints(e) else {
+      return false;
+    };
+    let mut id = |x: &Expr| {
+      let len = index.len();
+      *index.entry(expr_to_string(x)).or_insert(len)
+    };
+    let (u, v) = (id(&u), id(&v));
+    if u == v {
+      return false;
+    }
+    ends.push((u, v, directed));
+  }
+  let n = index.len();
+
+  // Union-find over the undirected edges
+  let mut root: Vec<usize> = (0..n).collect();
+  fn find(root: &mut [usize], mut x: usize) -> usize {
+    while root[x] != x {
+      root[x] = root[root[x]];
+      x = root[x];
+    }
+    x
+  }
+  for &(u, v, directed) in &ends {
+    if !directed {
+      let (a, b) = (find(&mut root, u), find(&mut root, v));
+      if a == b {
+        return false;
+      }
+      root[a] = b;
+    }
+  }
+
+  // Kahn's algorithm over the contracted directed edges
+  let mut out: Vec<Vec<usize>> = vec![Vec::new(); n];
+  let mut indegree = vec![0usize; n];
+  for &(u, v, directed) in &ends {
+    if directed {
+      let (a, b) = (find(&mut root, u), find(&mut root, v));
+      if a == b {
+        return false;
+      }
+      out[a].push(b);
+      indegree[b] += 1;
+    }
+  }
+  let mut stack: Vec<usize> = (0..n)
+    .filter(|&i| root[i] == i && indegree[i] == 0)
+    .collect();
+  let classes = (0..n).filter(|&i| root[i] == i).count();
+  let mut seen = 0;
+  while let Some(a) = stack.pop() {
+    seen += 1;
+    for &b in &out[a] {
+      indegree[b] -= 1;
+      if indegree[b] == 0 {
+        stack.push(b);
+      }
+    }
+  }
+  seen == classes
+}
+
+/// FindIndependentEdgeSet[g] - a maximum independent edge set (maximum
+/// matching) of g. Directed edges count via the underlying undirected
+/// graph; self-loops can never be part of a matching. The matching
+/// starts greedily from the edge list and is then enlarged along
+/// augmenting paths (Edmonds' blossom algorithm), so it is maximum for
+/// any graph, bipartite or not. The chosen edges keep their original
+/// head and orientation and are listed in edge-list order.
+pub fn find_independent_edge_set_ast(
+  args: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  let unevaluated = |args: &[Expr]| unevaluated("FindIndependentEdgeSet", args);
+  if args.len() != 1 {
+    return Ok(unevaluated(args));
+  }
+  let graph = match &args[0] {
+    Expr::List(_) => crate::evaluator::evaluate_expr_to_expr(&call(
+      "Graph",
+      vec![args[0].clone()],
+    ))?,
+    other => other.clone(),
+  };
+  let (vertices, edges) = match &graph {
+    Expr::FunctionCall { name, args: gargs }
+      if name == "Graph" && gargs.len() >= 2 =>
+    {
+      match (&gargs[0], &gargs[1]) {
+        (Expr::List(v), Expr::List(e)) => (v.clone(), e.clone()),
+        _ => return Ok(unevaluated(args)),
+      }
+    }
+    _ => return Ok(unevaluated(args)),
+  };
+  let n = vertices.len();
+  let index: HashMap<String, usize> = vertices
+    .iter()
+    .enumerate()
+    .map(|(i, v)| (expr_to_string(v), i))
+    .collect();
+  // (u, v, position in the edge list) of every non-loop edge
+  let mut pairs: Vec<(usize, usize, usize)> = Vec::new();
+  for (k, edge) in edges.iter().enumerate() {
+    match edge {
+      Expr::FunctionCall { name, args: eargs }
+        if (name == "DirectedEdge" || name == "UndirectedEdge")
+          && eargs.len() >= 2 =>
+      {
+        match (
+          index.get(&expr_to_string(&eargs[0])),
+          index.get(&expr_to_string(&eargs[1])),
+        ) {
+          (Some(&u), Some(&v)) => {
+            if u != v {
+              pairs.push((u, v, k));
+            }
+          }
+          _ => return Ok(unevaluated(args)),
+        }
+      }
+      _ => return Ok(unevaluated(args)),
+    }
+  }
+
+  let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
+  for &(u, v, _) in &pairs {
+    adj[u].push(v);
+    adj[v].push(u);
+  }
+  let mut mate: Vec<Option<usize>> = vec![None; n];
+  for &(u, v, _) in &pairs {
+    if mate[u].is_none() && mate[v].is_none() {
+      mate[u] = Some(v);
+      mate[v] = Some(u);
+    }
+  }
+  for root in 0..n {
+    if mate[root].is_none() {
+      augment_from(root, &adj, &mut mate);
+    }
+  }
+
+  // Report each matched pair by its first edge in the edge list
+  let mut used = vec![false; n];
+  let mut chosen: Vec<Expr> = Vec::new();
+  for &(u, v, k) in &pairs {
+    if mate[u] == Some(v) && !used[u] && !used[v] {
+      used[u] = true;
+      used[v] = true;
+      chosen.push(edges[k].clone());
+    }
+  }
+  Ok(Expr::List(chosen.into()))
+}
+
+/// Search for an augmenting path from the free vertex `root` with
+/// Edmonds' blossom algorithm and flip it into `mate` if one exists.
+fn augment_from(
+  root: usize,
+  adj: &[Vec<usize>],
+  mate: &mut [Option<usize>],
+) -> bool {
+  let n = adj.len();
+  let mut parent: Vec<Option<usize>> = vec![None; n];
+  let mut base: Vec<usize> = (0..n).collect();
+  let mut in_tree = vec![false; n];
+  let mut queue = std::collections::VecDeque::new();
+  in_tree[root] = true;
+  queue.push_back(root);
+
+  // Lowest common ancestor of a and b in the alternating forest (by base)
+  fn lca(
+    mut a: usize,
+    mut b: usize,
+    base: &[usize],
+    mate: &[Option<usize>],
+    parent: &[Option<usize>],
+  ) -> usize {
+    let mut seen = vec![false; base.len()];
+    loop {
+      a = base[a];
+      seen[a] = true;
+      match mate[a] {
+        Some(m) => match parent[m] {
+          Some(p) => a = p,
+          None => break,
+        },
+        None => break,
+      }
+    }
+    loop {
+      b = base[b];
+      if seen[b] {
+        return b;
+      }
+      b = parent[mate[b].expect("matched")].expect("in tree");
+    }
+  }
+
+  // Mark the blossom vertices on the path from v up to base b
+  fn mark_path(
+    mut v: usize,
+    b: usize,
+    mut child: usize,
+    base: &[usize],
+    mate: &[Option<usize>],
+    parent: &mut [Option<usize>],
+    in_blossom: &mut [bool],
+  ) {
+    while base[v] != b {
+      let m = mate[v].expect("matched");
+      in_blossom[base[v]] = true;
+      in_blossom[base[m]] = true;
+      parent[v] = Some(child);
+      child = m;
+      v = parent[m].expect("in tree");
+    }
+  }
+
+  while let Some(v) = queue.pop_front() {
+    for &to in &adj[v] {
+      if base[v] == base[to] || mate[v] == Some(to) {
+        continue;
+      }
+      if to == root || mate[to].is_some_and(|m| parent[m].is_some()) {
+        // Odd cycle: contract the blossom
+        let cur = lca(v, to, &base, mate, &parent);
+        let mut in_blossom = vec![false; n];
+        mark_path(v, cur, to, &base, mate, &mut parent, &mut in_blossom);
+        mark_path(to, cur, v, &base, mate, &mut parent, &mut in_blossom);
+        for i in 0..n {
+          if in_blossom[base[i]] {
+            base[i] = cur;
+            if !in_tree[i] {
+              in_tree[i] = true;
+              queue.push_back(i);
+            }
+          }
+        }
+      } else if parent[to].is_none() {
+        parent[to] = Some(v);
+        match mate[to] {
+          None => {
+            // Augmenting path found: flip it back to the root
+            let mut u = Some(to);
+            while let Some(x) = u {
+              let pv = parent[x].expect("in tree");
+              let next = mate[pv];
+              mate[x] = Some(pv);
+              mate[pv] = Some(x);
+              u = next;
+            }
+            return true;
+          }
+          Some(m) => {
+            in_tree[m] = true;
+            queue.push_back(m);
+          }
+        }
+      }
+    }
+  }
+  false
+}
+
 /// `FindIndependentVertexSet[g, spec, n]`: the first `n` (default 1, or
 /// All) maximal independent sets, in the lexicographic order of their
 /// vertex positions, whose size `spec` allows (`Infinity`, at most `k`,

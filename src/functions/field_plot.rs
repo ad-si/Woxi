@@ -855,9 +855,7 @@ fn parse_density_contour_options(
           }
         }
         "ColorFunctionScaling" => {
-          if let Expr::Identifier(v) = replacement
-            && v == "False"
-          {
+          if !crate::functions::plot::color_function_scaling_on(replacement) {
             color_function_scaling = false;
           }
         }
@@ -5976,6 +5974,7 @@ fn contour_plot_equations(
     axes_layout: crate::syntax::AxesLayout::Plot,
     mesh_marks: Vec::new(),
     mesh_baked: false,
+    axes_origin_low: (None, None),
   };
   let mut result = crate::graphics_result_with_source(svg, source);
   if let Expr::Graphics {
@@ -6202,10 +6201,8 @@ pub fn region_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let color_function = option("ColorFunction").filter(
     |f| !matches!(f, Expr::Identifier(s) if s == "Automatic" || s == "None"),
   );
-  let scaling = !matches!(
-    option("ColorFunctionScaling"),
-    Some(Expr::Identifier(ref s)) if s == "False"
-  );
+  let scaling = option("ColorFunctionScaling")
+    .is_none_or(|v| crate::functions::plot::color_function_scaling_on(&v));
   // `Mesh -> n` draws lines of constant x and y across each region;
   // `MeshStyle` styles them (`Directive[Opacity[0.3], GrayLevel[0]]` by
   // default, as in Wolfram).
@@ -7266,7 +7263,8 @@ fn parse_vector_points(args: &[Expr], start: usize) -> VectorPoints {
 /// longer side and the rows are `√3/2` cells apart, centered across the
 /// domain's other side; with `{nx, ny}` the smaller count of rows spans
 /// the first to the last cell center. Every arrow is `0.9 / max(n, 12)` of
-/// the plot's longer side.
+/// the plot's longer side (as a fraction of the plot range along each
+/// axis, so it is that long on screen when level in a wider plot).
 fn vector_sample_points(
   spec: VectorPointsSpec,
   width: f64,
@@ -7406,8 +7404,10 @@ fn sample_vector_field(
 
 /// The arrows of a vector field as `{Arrowheads[…], {color, Arrow[…]}}`
 /// primitives in data coordinates, the way Wolfram's `VectorPlot` builds
-/// them: each arrow `arrow_len` pixels long (scaled by the magnitude under
-/// `VectorScaling -> Automatic`), centered on its sample point and pointing
+/// them: each arrow `arrow_len / max(plot_w, plot_h)` of the plot range
+/// long, measured along each axis in fractions of that axis's range (so
+/// `arrow_len` pixels when level in a wide plot, scaled by the magnitude
+/// under `VectorScaling -> Automatic`), centered on its sample point and pointing
 /// along the vector as the axes display it, with a head half its length.
 /// Zero vectors are left out.
 fn vector_arrow_primitives(
@@ -7515,7 +7515,14 @@ fn vector_arrow_primitives(
       let half = data_len / 2.0 / vx.hypot(vy);
       (vx * half, vy * half)
     } else {
-      let half = len / 2.0 / screen;
+      // The length is measured in fractions of the plot range on each
+      // axis (`Scaled` coordinates), as Wolfram does: with a frame that is
+      // not square for its range (`AspectRatio -> Automatic` over a wide
+      // range) an upright arrow is shorter on screen than a level one.
+      // The direction is the vector's own as the axes display it.
+      let long = area.plot_w.max(area.plot_h);
+      let (fx, fy) = (sx / area.plot_w, sy / area.plot_h);
+      let half = len / long / 2.0 / fx.hypot(fy);
       (sx * half / px_per_x, sy * half / px_per_y)
     };
     // The drawn length in pixels, which sizes the default arrowhead.
@@ -11096,9 +11103,7 @@ fn array_plot_ast_inset(
           }
         }
         "ColorFunctionScaling" => {
-          if let Expr::Identifier(v) = replacement.as_ref()
-            && v == "False"
-          {
+          if !crate::functions::plot::color_function_scaling_on(replacement) {
             color_function_scaling = false;
           }
         }
@@ -12840,12 +12845,13 @@ pub fn matrix_plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       _ => None,
     })
   };
-  let is_sym = |e: &Option<Expr>, s: &str| matches!(e, Some(Expr::Identifier(n)) if n == s);
   let color_function = opt("ColorFunction");
   let color_rules = opt("ColorRules");
   let monochrome = matches!(&color_function,
     Some(Expr::String(s)) if s == "Monochrome" || s == "BlackAndWhite");
-  let scaling = !monochrome && !is_sym(&opt("ColorFunctionScaling"), "False");
+  let scaling = !monochrome
+    && opt("ColorFunctionScaling")
+      .is_none_or(|v| crate::functions::plot::color_function_scaling_on(&v));
 
   // Cells: colors (given, or produced by `ColorRules`) are drawn as they
   // are; numbers take part in the scaling.

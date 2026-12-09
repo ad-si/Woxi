@@ -5474,6 +5474,17 @@ pub fn simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // each component to its canonical form just like `Simplify[component]`.
   // A rule simplifies both of its sides (`Simplify[x -> (a + a)/2]` is
   // `x -> a`), so lists of coefficient rules simplify entry by entry.
+  // Function arguments are simplified on their own first, keeping each only
+  // when it shrinks, so equal arguments written differently meet:
+  // `Cos[y - x (2 y - 1)] - Cos[x + y - 2 x y]` is `0`.
+  if !ARGUMENTS_SIMPLIFIED.get() {
+    let _guard = ArgumentsSimplifiedGuard::set();
+    if let Some(rewritten) = simplify_function_arguments(&args[0])
+      && let Ok(evaluated) = crate::evaluator::evaluate_expr_to_expr(&rewritten)
+    {
+      return simplify_ast(&[evaluated]);
+    }
+  }
   if let Expr::Rule {
     pattern,
     replacement,
@@ -5570,6 +5581,103 @@ pub fn simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return crate::evaluator::evaluate_expr_to_expr(&assumed).or(Ok(assumed));
   }
   Ok(assumed)
+}
+
+thread_local! {
+  /// Set while `simplify_function_arguments` runs, so the `Simplify` calls it
+  /// makes on arguments (already simplified bottom-up) and on the rewritten
+  /// whole do not walk the arguments again.
+  static ARGUMENTS_SIMPLIFIED: std::cell::Cell<bool> =
+    const { std::cell::Cell::new(false) };
+}
+
+struct ArgumentsSimplifiedGuard(bool);
+
+impl ArgumentsSimplifiedGuard {
+  fn set() -> Self {
+    Self(ARGUMENTS_SIMPLIFIED.replace(true))
+  }
+}
+
+impl Drop for ArgumentsSimplifiedGuard {
+  fn drop(&mut self) {
+    ARGUMENTS_SIMPLIFIED.set(self.0);
+  }
+}
+
+/// Replace each compound argument of a function call inside `expr` (other
+/// than the arithmetic heads and heads that hold their arguments) by its
+/// `Simplify`, where that has strictly fewer leaves: `g[2 x + 2 y]` →
+/// `g[2 (x + y)]`. `None` when nothing shrinks.
+fn simplify_function_arguments(expr: &Expr) -> Option<Expr> {
+  match expr {
+    Expr::FunctionCall { name, args } => {
+      let structural = matches!(
+        name.as_str(),
+        "Plus" | "Times" | "Power" | "Rational" | "Complex" | "List"
+      );
+      if !structural && crate::evaluator::head_holds_arguments(expr) {
+        return None;
+      }
+      let mut changed = false;
+      let new_args: Vec<Expr> = args
+        .iter()
+        .map(|arg| {
+          let inner = simplify_function_arguments(arg);
+          let base = inner.clone().unwrap_or_else(|| arg.clone());
+          if inner.is_some() {
+            changed = true;
+          }
+          if structural
+            || !matches!(arg, Expr::FunctionCall { .. } | Expr::BinaryOp { .. })
+          {
+            return base;
+          }
+          match simplify_ast(std::slice::from_ref(&base)) {
+            Ok(s) if leaf_count(&s) < leaf_count(&base) => {
+              changed = true;
+              s
+            }
+            _ => base,
+          }
+        })
+        .collect();
+      changed.then(|| Expr::FunctionCall {
+        name: name.clone(),
+        args: new_args.into(),
+      })
+    }
+    Expr::BinaryOp { op, left, right } => {
+      let new_left = simplify_function_arguments(left);
+      let new_right = simplify_function_arguments(right);
+      (new_left.is_some() || new_right.is_some()).then(|| Expr::BinaryOp {
+        op: *op,
+        left: Box::new(new_left.unwrap_or_else(|| (**left).clone())),
+        right: Box::new(new_right.unwrap_or_else(|| (**right).clone())),
+      })
+    }
+    Expr::List(items) => {
+      let new_items: Vec<Option<Expr>> =
+        items.iter().map(simplify_function_arguments).collect();
+      new_items.iter().any(Option::is_some).then(|| {
+        Expr::List(
+          new_items
+            .into_iter()
+            .zip(items.iter())
+            .map(|(new, old)| new.unwrap_or_else(|| old.clone()))
+            .collect::<Vec<_>>()
+            .into(),
+        )
+      })
+    }
+    Expr::UnaryOp { op, operand } => {
+      simplify_function_arguments(operand).map(|o| Expr::UnaryOp {
+        op: *op,
+        operand: Box::new(o),
+      })
+    }
+    _ => None,
+  }
 }
 
 /// Fold each `Sin[u] Cos[u]` pair of a product into `Sin[2 u]/2` and keep
@@ -11652,6 +11760,9 @@ fn parse_neg_power_mono_sum(terms: &[Expr]) -> Option<Vec<(i128, i128, i128)>> {
 /// their decimal digit count plus one when negative, rationals cost
 /// numerator + denominator + 1, symbols and heads cost 1.
 mod quotient_cost {
+  fn gcd(a: i128, b: i128) -> i128 {
+    if b == 0 { a } else { gcd(b, a % b) }
+  }
   pub(super) fn sc_int(n: i128) -> i64 {
     let digits = if n == 0 {
       1
@@ -11700,6 +11811,23 @@ mod quotient_cost {
     den_sum: Option<&[(i128, i128, i128)]>,
     den_mono: Option<i128>,
   ) -> i64 {
+    // A single-term numerator's coefficient joins the flat Times:
+    // `-(x/(-2 + x))` is Times[-1, x, Power[-2 + x, -1]].
+    if let [(n, d, e)] = num
+      && *e != 0
+      && (*n, *d) != (1, 1)
+    {
+      let (cn, cd) = coeff;
+      let (pn, pd) = (cn * n, cd * d);
+      let g = gcd(pn.abs(), pd.abs()).max(1);
+      let sign = if pd < 0 { -1 } else { 1 };
+      return sc_quotient(
+        (sign * pn / g, sign * pd / g),
+        &[(1, 1, *e)],
+        den_sum,
+        den_mono,
+      );
+    }
     let mut factors = 0i64;
     let mut cost = 0i64;
     if coeff != (1, 1) {
@@ -12298,6 +12426,13 @@ fn simplify_quotient_select(
   for i in 1..cands.len() {
     let tie_wins = match (cands[best].class, cands[i].class) {
       (0, 1) => true,
+      // Against an extraction a flip wins for a monomial numerator too:
+      // Simplify[-2 x/(-2 + 2 x)] is x/(1 - x), while plain
+      // -(x/(-2 + x)) stays.
+      (1, 3) => first_num_term_negative,
+      // A flip beats the numerator's minus-pull: Simplify[(-2 - x)/(-2 + x)]
+      // is (2 + x)/(2 - x), not -((2 + x)/(-2 + x)).
+      (2, 3) => true,
       (0 | 1, 2 | 3) => first_num_term_negative && n_terms.len() > 1,
       (0, 4) => {
         first_num_term_negative

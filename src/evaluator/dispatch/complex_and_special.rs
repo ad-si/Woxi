@@ -4778,6 +4778,25 @@ fn framed_box(body: Expr, options: &[Expr]) -> Expr {
   call("FrameBox", items)
 }
 
+/// The `PaneBox` of `Pane[…]` around the boxes `body`: a positional size
+/// (`Pane[x, w]`, `Pane[x, {w, h}]`) becomes its `ImageSize` option, ahead of
+/// any other options, as `ToBoxes[Pane[x, {400, 275}]]` writes it
+/// (`PaneBox["x", ImageSize -> {400, 275}]`).
+fn pane_box(body: Expr, rest: &[Expr]) -> Expr {
+  let mut items = vec![body];
+  let options = match rest.first() {
+    Some(size)
+      if !matches!(size, Expr::Rule { .. } | Expr::RuleDelayed { .. }) =>
+    {
+      items.push(rule_expr(id_expr("ImageSize"), size.clone()));
+      &rest[1..]
+    }
+    _ => rest,
+  };
+  items.extend(options.iter().cloned());
+  call("PaneBox", items)
+}
+
 /// Whether `expr` is a call of a box head (`FractionBox[…]`, `RowBox[…]`).
 fn is_box_call(expr: &Expr) -> bool {
   matches!(expr, Expr::FunctionCall { name, .. }
@@ -4828,7 +4847,11 @@ pub fn display_form_boxes_in(expr: &Expr, traditional: bool) -> Expr {
       Expr::List(items) => {
         Expr::List(items.iter().map(|a| box_arg(a, traditional)).collect())
       }
-      Expr::Rule { .. } | Expr::RuleDelayed { .. } => arg.clone(),
+      // So does the association of a `TemplateBox`'s slots
+      // (`TemplateBox[<|"color" -> RGBColor[…]|>, "RGBColorSwatchTemplate"]`).
+      Expr::Rule { .. } | Expr::RuleDelayed { .. } | Expr::Association(_) => {
+        arg.clone()
+      }
       Expr::Identifier(_) if !is_box_call(arg) => arg.clone(),
       other => display_form_boxes_in(other, traditional),
     }
@@ -5264,11 +5287,13 @@ pub fn expr_to_box_form(expr: &Expr) -> Expr {
       for (i, op) in operators.iter().enumerate() {
         let op_str = match op {
           ComparisonOp::Equal => "==",
-          ComparisonOp::NotEqual => "!=",
+          // StandardForm boxes carry the relation glyphs:
+          // `ToBoxes[a >= b]` is `RowBox[{"a", "\[GreaterEqual]", "b"}]`.
+          ComparisonOp::NotEqual => "\u{2260}",
           ComparisonOp::Less => "<",
-          ComparisonOp::LessEqual => "<=",
+          ComparisonOp::LessEqual => "\u{2264}",
           ComparisonOp::Greater => ">",
-          ComparisonOp::GreaterEqual => ">=",
+          ComparisonOp::GreaterEqual => "\u{2265}",
           ComparisonOp::SameQ => "===",
           ComparisonOp::UnsameQ => "=!=",
         };
@@ -5859,6 +5884,11 @@ pub fn expr_to_box_form(expr: &Expr) -> Expr {
       if name == "Framed" && !args.is_empty() =>
     {
       framed_box(expr_to_box_form(&args[0]), &args[1..])
+    }
+    // Pane[content, size, opts…] → PaneBox[content-box, ImageSize -> size,
+    // opts…].
+    Expr::FunctionCall { name, args } if name == "Pane" && !args.is_empty() => {
+      pane_box(expr_to_box_form(&args[0]), &args[1..])
     }
     // `Invisible[expr]` keeps the room `expr` takes but draws nothing: its
     // box is the content's, with `ShowContents -> False`.
@@ -6540,8 +6570,9 @@ const TF_FUNCTION_NAMES: &[(&str, &str)] = &[
   ("Haversine", "hav"),
   ("Gudermannian", "gd"),
   ("Residue", "res"),
-  ("Gamma", "\u{0393}"), // Γ
-  ("Zeta", "\u{03B6}"),  // ζ
+  ("Gamma", "\u{0393}"),   // Γ
+  ("Zeta", "\u{03B6}"),    // ζ
+  ("PrimePi", "\u{03C0}"), // π
   // Integral functions and Airy functions keep their (mixed-case roman)
   // abbreviations: `CosIntegral[x]` is Ci(x), `AiryAi[x]` Ai(x).
   ("SinIntegral", "Si"),
@@ -9656,6 +9687,15 @@ fn tf_call(name: &str, args: &[Expr]) -> Expr {
         tf_display(&args[0])
       };
       framed_box(body, &args[1..])
+    }
+    // `Pane[expr, size, opts…]` boxes as a `PaneBox` sized by `ImageSize`.
+    "Pane" if !args.is_empty() => {
+      let body = if TF_BOX_TEXT.get() {
+        tf(&args[0])
+      } else {
+        tf_display(&args[0])
+      };
+      pane_box(body, &args[1..])
     }
     // `Spacer[w]` / `Spacer[{w, h}]` box as the FrontEnd's blank templates.
     "Spacer" if spacer_template_box(args).is_some() => {

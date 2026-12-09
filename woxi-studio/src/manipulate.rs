@@ -2137,6 +2137,18 @@ pub struct ManipulateState {
   /// re-evaluation from `control_enabled` against the live bindings. Parallel
   /// to `controls`; a control indexes in with its position.
   pub control_is_enabled: Vec<bool>,
+  /// Per-control `ContinuousAction` condition (InputForm code), parallel to
+  /// `controls`: the control's own setting, else the widget-level one.
+  /// `None` keeps the default of re-evaluating on every move of a drag.
+  control_continuous_action: Vec<Option<String>>,
+  /// Whether dragging each control re-evaluates the body continuously,
+  /// recomputed on every re-evaluation from `control_continuous_action`
+  /// against the live bindings. Parallel to `controls`.
+  pub control_is_continuous: Vec<bool>,
+  /// A control dragged while its `ContinuousAction` is `False`: the body
+  /// re-evaluates for it once the drag is released (see
+  /// [`release_control`](Self::release_control)).
+  deferred_reeval: Option<usize>,
   /// Per-control `Background -> color` code (InputForm), parallel to
   /// `controls`; `None` keeps the default face. See
   /// `woxi::functions::graphics::ManipulateSpec::control_backgrounds`.
@@ -2555,6 +2567,18 @@ impl ManipulateState {
       })
       .collect();
     let control_is_enabled = vec![true; controls.len()];
+    let control_continuous_action: Vec<Option<String>> = controls
+      .iter()
+      .map(|c| {
+        spec
+          .control_continuous_action
+          .iter()
+          .find(|(n, _)| !c.name().is_empty() && n == c.name())
+          .map(|(_, cond)| cond.clone())
+          .or_else(|| spec.continuous_action.clone())
+      })
+      .collect();
+    let control_is_continuous = vec![true; controls.len()];
     let control_background: Vec<Option<String>> = controls
       .iter()
       .map(|c| {
@@ -2703,6 +2727,9 @@ impl ManipulateState {
       control_enabled,
       control_label_code,
       control_is_enabled,
+      control_continuous_action,
+      control_is_continuous,
+      deferred_reeval: None,
       control_background,
       control_face,
       control_width,
@@ -3797,6 +3824,36 @@ impl ManipulateState {
     }
   }
 
+  /// Register a change made by *dragging* a control, like
+  /// [`request_reeval`](Self::request_reeval), but honoring the control's
+  /// `ContinuousAction`: while it is `False` the control moves without
+  /// re-running the body, which waits for [`release_control`]. Returns
+  /// `true` when the caller must arm a throttle timer.
+  ///
+  /// [`release_control`]: Self::release_control
+  pub fn request_drag_reeval(&mut self, ctrl_idx: usize) -> bool {
+    if !self
+      .control_is_continuous
+      .get(ctrl_idx)
+      .copied()
+      .unwrap_or(true)
+    {
+      self.deferred_reeval = Some(ctrl_idx);
+      return false;
+    }
+    self.request_reeval(ctrl_idx)
+  }
+
+  /// End a drag: re-evaluate for a change a non-continuous control
+  /// deferred while it was being dragged. Returns `true` when the caller
+  /// must arm a throttle timer.
+  pub fn release_control(&mut self) -> bool {
+    match self.deferred_reeval.take() {
+      Some(ctrl_idx) => self.request_reeval(ctrl_idx),
+      None => false,
+    }
+  }
+
   /// Refresh the `Dynamic[…]` parts of the last rendering after a change
   /// that does not re-run the body (a control left out of
   /// `TrackedSymbols`). The front end keeps the body's value — a question
@@ -4393,6 +4450,7 @@ impl ManipulateState {
     // (empty local bindings → no matrix re-embed).
     let displays = self.displays.clone();
     let control_enabled = self.control_enabled.clone();
+    let control_continuous_action = self.control_continuous_action.clone();
     let control_background = self.control_background.clone();
     let control_visible = self.control_visible.clone();
     let locator_point_parts = self.locator_point_parts.clone();
@@ -4419,7 +4477,7 @@ impl ManipulateState {
       (render, raw_render),
       updated_bindings,
       display_trees,
-      (enabled, faces),
+      (enabled, faces, continuous),
       (visible, shown_parts),
       (resolved_bounds, resolved_corners),
       resolved_values,
@@ -4535,6 +4593,16 @@ impl ManipulateState {
           None => true,
         })
         .collect();
+      // Whether dragging each control re-runs the body as it moves.
+      let continuous: Vec<bool> = control_continuous_action
+        .iter()
+        .map(|c| match c {
+          Some(cond) => {
+            woxi::functions::graphics::manipulate_condition_enabled(cond)
+          }
+          None => true,
+        })
+        .collect();
       // The face color of each control painted with a `Background`.
       let faces: Vec<Option<(f64, f64, f64)>> = control_background
         .iter()
@@ -4628,7 +4696,7 @@ impl ManipulateState {
         (render, raw_render),
         updated_bindings,
         trees,
-        (enabled, faces),
+        (enabled, faces, continuous),
         (visible, shown_parts),
         (resolved, corners),
         values,
@@ -4670,13 +4738,26 @@ impl ManipulateState {
           .tracked_symbols
           .as_ref()
           .is_some_and(|t| t.iter().any(|n| *n == name));
+        // Without `TrackedSymbols`, the body's own `Dynamic` tracks every
+        // `Manipulate` variable it reads outside its inner `Dynamic`s,
+        // hidden `ControlType -> None` state included: a body stepping
+        // such a variable (`s = step[s, target]`) runs again until a pass
+        // leaves it alone. A `Refresh[…, UpdateInterval -> t]` paces the
+        // body itself instead.
+        let default_tracked_state = self.tracked_symbols.is_none()
+          && self.refresh_interval.is_none()
+          && self.dynamic_outer_reads.contains(&name)
+          && !self.module_locals.contains(&name)
+          && !self.dynamic_feedback_vars.contains(&name);
         if slot.1 != value
           && (explicitly_tracked
+            || default_tracked_state
             || self.module_locals.contains(&name)
             || self.dynamic_feedback_vars.contains(&name))
         {
           self.self_refreshing = true;
           if explicitly_tracked
+            || default_tracked_state
             || self.module_locals.contains(&name)
             || self.dynamic_outer_reads.contains(&name)
           {
@@ -4709,6 +4790,7 @@ impl ManipulateState {
     }
     self.display_trees = display_trees;
     self.control_is_enabled = enabled;
+    self.control_is_continuous = continuous;
     self.control_face = faces;
     self.control_is_visible = visible;
     for (idx, shown) in shown_parts {
@@ -4736,6 +4818,14 @@ impl ManipulateState {
     if retries_left > 0 && moved_tracked_control {
       self.reevaluate_inner(retries_left - 1);
       return;
+    }
+    // A body that still moves a tracked control once the settle passes
+    // are spent (a random walk `xy = Clip[xy + RandomReal[…], …]` while a
+    // "random moves" checkbox is on) never settles; the front end keeps
+    // re-running it, so the timer drives it on.
+    if moved_tracked_control {
+      self.self_refreshing = true;
+      self.refresh_inner_only = false;
     }
     // A `Dynamic` late in the body may set a module variable an earlier one
     // reads (`r = NSolve[…]` after a `Dynamic[… /. r]`); the front end
@@ -8460,6 +8550,92 @@ mod tests {
     assert_eq!(xs.len(), 4, "{svg}");
     let (narrow, wide) = (xs[1] - xs[0], xs[2] - xs[1]);
     assert!(narrow < wide * 0.5, "{narrow} vs {wide}: {svg}");
+  }
+
+  /// As part of a scheduled QA routine, Woxi Studio was tested against a
+  /// randomly sampled Wolfram Demonstration notebook whose Locator list
+  /// carries `ContinuousAction -> Dynamic[cond]` on a step count, so its
+  /// costly picture is redrawn only once a drag ends at high step counts.
+  /// Regression check: the condition follows the live bindings — while it
+  /// is `True` every drag move re-evaluates, while it is `False` the move
+  /// waits for the release. This is a self-authored, construct-equivalent
+  /// example.
+  #[test]
+  fn locator_continuous_action_condition_defers_reeval_to_release() {
+    let code = r#"Manipulate[
+      Graphics[{Line[pts], Disk[{0, 0}, steps/10]}, PlotRange -> 3],
+      {{pts, {{-1, 0}, {1, 1}}}, {-3, -3}, {3, 3}, Locator,
+        LocatorAutoCreate -> True,
+        ContinuousAction -> Dynamic[If[steps > 2, False, True]]},
+      {{steps, 0, "steps"}, 0, 5, 1}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert!(state.error.is_none(), "{:?}", state.error);
+    let loc = state
+      .controls
+      .iter()
+      .position(|c| matches!(c, ControlState::Locator { .. }))
+      .expect("a locator control");
+    let steps = state
+      .controls
+      .iter()
+      .position(|c| c.name() == "steps")
+      .expect("a steps slider");
+    assert!(state.control_is_continuous[loc]);
+
+    // Continuous: the move itself asks for a re-evaluation.
+    assert!(state.controls[loc].move_locator_point(0, 0, -2.0));
+    assert!(state.request_drag_reeval(loc));
+    state.run_scheduled_reeval();
+    assert!(!state.release_control(), "nothing was deferred");
+
+    // `steps > 2` turns continuous action off for the locator only.
+    assert!(state.slide_continuous(steps, 4.0));
+    assert!(state.request_drag_reeval(steps));
+    state.run_scheduled_reeval();
+    assert!(!state.control_is_continuous[loc]);
+    assert!(state.control_is_continuous[steps]);
+
+    let pending = state.reeval_pending;
+    assert!(state.controls[loc].move_locator_point(1, 1, 2.0));
+    assert!(!state.request_drag_reeval(loc), "the move must not re-run");
+    assert_eq!(state.reeval_pending, pending);
+    assert!(state.release_control(), "the release re-runs the body");
+    assert_ne!(state.reeval_pending, pending);
+    state.run_scheduled_reeval();
+    assert!(state.error.is_none(), "{:?}", state.error);
+    assert!(!state.release_control(), "a release re-runs only once");
+  }
+
+  /// A widget-level `ContinuousAction -> False` applies to every control
+  /// without a setting of its own, while a control's own `True` keeps it
+  /// continuous.
+  #[test]
+  fn widget_continuous_action_false_defers_slider_reeval() {
+    let code = r#"Manipulate[
+      Plot[a Sin[b x], {x, 0, 6}],
+      {a, 1, 3},
+      {{b, 1}, 1, 3, ContinuousAction -> True},
+      ContinuousAction -> False
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert!(state.error.is_none(), "{:?}", state.error);
+    let a = state.controls.iter().position(|c| c.name() == "a").unwrap();
+    let b = state.controls.iter().position(|c| c.name() == "b").unwrap();
+    assert!(!state.control_is_continuous[a]);
+    assert!(state.control_is_continuous[b]);
+
+    assert!(state.slide_continuous(a, 2.0));
+    assert!(!state.request_drag_reeval(a));
+    assert!(state.release_control());
+    state.run_scheduled_reeval();
+
+    assert!(state.slide_continuous(b, 2.0));
+    assert!(state.request_drag_reeval(b));
   }
 
   /// As part of a scheduled QA routine, Woxi Studio was tested against a
@@ -15179,6 +15355,43 @@ mod repeated_option_tests {
     assert!(flow_to_content_width(&body, 350.0).is_none());
   }
 
+  /// As part of a scheduled QA routine, Woxi Studio was tested against a
+  /// randomly sampled Wolfram Demonstration notebook (a line plot of
+  /// tabulated values whose datasets are picked by `If`s without an else
+  /// branch). With one dataset switched off the data holds a `Null`, so
+  /// the plot stays unevaluated and the FrontEnd shows the call's typeset
+  /// text — fractions, color swatches and all — broken into lines at the
+  /// `ContentSize` width. It used to run off in one line several thousand
+  /// points wide, because an unevaluated plot call counted as a picture
+  /// and only a bare list was ever broken.
+  #[test]
+  fn content_size_width_breaks_an_unevaluated_plot_call() {
+    let (svg, _) = flowed_content_svg(
+      "Manipulate[Quiet[Column[{\"data\", Row[{\
+         ListLinePlot[{Table[{k, k/7}, {k, n}], If[False, {{0, 0}}]}, \
+           PlotStyle -> {Red, Black}, \
+           PlotLegends -> LineLegend[{Row[{\"a \", \"b\"}]}]], \
+         If[False, 1]}]}]], \
+         {{n, 30}, 1, 40, 1}, ContentSize -> {300, 200}]",
+    );
+    assert!(svg.contains(">data<"), "{svg}");
+    assert!(svg.contains(">ListLinePlot<"), "{svg}");
+    // Several lines, the fractions still stacked.
+    assert!(svg.matches("<svg").count() > 4, "too few lines: {svg}");
+    assert!(svg.contains(">7<"), "{svg}");
+    // The colors are swatches and the legend's `Row` is its text, not the
+    // source of their boxes.
+    assert!(
+      svg.contains("<rect") && svg.contains("rgb(255,0,0)"),
+      "{svg}"
+    );
+    assert!(!svg.contains("TemplateBox"), "{svg}");
+    assert!(svg.contains("{a b}"), "{svg}");
+    // The `Null` left by the `If` around the row's second piece is not
+    // drawn; the one among the datasets is part of the call.
+    assert_eq!(svg.matches(">Null<").count(), 1, "{svg}");
+  }
+
   /// A single polynomial too long for the content area breaks between its
   /// terms (after a `+` or `-`), as the FrontEnd breaks a long sum,
   /// rather than overflowing the area when there is no comma to break at.
@@ -15734,6 +15947,85 @@ mod dynamic_feedback_tests {
       .find(|(n, _)| n == name)
       .map(|(_, v)| v.clone())
       .unwrap_or_default()
+  }
+
+  /// As part of a scheduled QA routine, Woxi Studio was tested against a
+  /// randomly sampled Wolfram Demonstration notebook (a trail of points
+  /// that a hidden `ControlType -> None` variable steps toward a target
+  /// once per evaluation of the body). Without `TrackedSymbols`, the body's
+  /// `Dynamic` tracks that hidden variable, so Wolfram keeps re-running the
+  /// body until the trail reaches the target; the Studio ran it once per
+  /// control change and the trail froze half way. This is a self-authored,
+  /// construct-equivalent example.
+  #[test]
+  fn body_stepping_hidden_state_keeps_refreshing_until_it_settles() {
+    let code = r#"Manipulate[
+      If[Abs[pos - target] > 1, pos = pos + Sign[target - pos]];
+      Graphics[{Point[{pos, 0}]}, PlotRange -> {{0, 10}, {-1, 1}}],
+      {{target, 0}, 0, 10, 1},
+      {{pos, 0}, ControlType -> None}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    assert!(state.error.is_none(), "body failed: {:?}", state.error);
+    assert!(!state.wants_tick(), "a settled body needs no timer");
+
+    assert!(state.slide_continuous(0, 5.0));
+    state.reevaluate();
+    assert_eq!(var(&state, "pos"), "1", "one step per evaluation");
+    assert!(state.wants_tick(), "the moved state is tracked");
+    for _ in 0..10 {
+      if !state.wants_tick() {
+        break;
+      }
+      state.tick();
+    }
+    assert_eq!(var(&state, "pos"), "4", "the body ran until it settled");
+    assert!(!state.wants_tick(), "it stops once a pass changes nothing");
+  }
+
+  /// Explicit `TrackedSymbols` that leave the hidden variable out keep the
+  /// body from re-running on its own writes.
+  #[test]
+  fn untracked_hidden_state_does_not_refresh_the_body() {
+    let code = r#"Manipulate[
+      If[Abs[pos - target] > 1, pos = pos + Sign[target - pos]];
+      Graphics[{Point[{pos, 0}]}, PlotRange -> {{0, 10}, {-1, 1}}],
+      {{target, 0}, 0, 10, 1},
+      {{pos, 0}, ControlType -> None},
+      TrackedSymbols :> {target}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    assert!(state.slide_continuous(0, 5.0));
+    state.reevaluate();
+    assert_eq!(var(&state, "pos"), "1");
+    assert!(!state.wants_tick(), "pos is not tracked");
+  }
+
+  /// A body that moves one of its own controls on every pass (a random
+  /// walk while a checkbox is on) never settles, so the timer keeps
+  /// driving it after the settle passes of one frame are spent.
+  #[test]
+  fn body_moving_its_control_every_pass_keeps_refreshing() {
+    let code = r#"Manipulate[
+      If[walk, x = Mod[x + 1, 100]];
+      Graphics[{Point[{x, 0}]}, PlotRange -> {{0, 100}, {-1, 1}}],
+      {{x, 0}, 0, 100, 1},
+      {{walk, False}, {False, True}}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("should build a widget");
+    assert!(!state.wants_tick(), "idle while the walk is off");
+    assert!(state.select_discrete_index(1, 1));
+    state.reevaluate();
+    assert!(state.wants_tick(), "the walk keeps going");
+    let before = state.controls[0].current_code();
+    state.tick();
+    assert_ne!(state.controls[0].current_code(), before, "a tick steps it");
   }
 
   #[test]
