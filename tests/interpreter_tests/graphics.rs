@@ -81358,6 +81358,37 @@ mod generalized_bar_chart {
     );
   }
 
+  /// TraditionalForm writes the prime-counting function `PrimePi[x]` as
+  /// `π(x)`, for any argument and inside larger expressions.
+  #[test]
+  fn traditional_form_prime_pi_is_pi_applied() {
+    assert_eq!(
+      interpret("ToBoxes[TraditionalForm[PrimePi[x]]]").unwrap(),
+      "TagBox[FormBox[RowBox[{\u{03C0}, (, x, )}], TraditionalForm], \
+       TraditionalForm, Editable -> True]"
+    );
+    assert_eq!(
+      interpret("ToBoxes[TraditionalForm[LogIntegral[n] - PrimePi[n]]]")
+        .unwrap(),
+      "TagBox[FormBox[RowBox[{RowBox[{li, (, n, )}], -, \
+       RowBox[{\u{03C0}, (, n, )}]}], TraditionalForm], TraditionalForm, \
+       Editable -> True]"
+    );
+  }
+
+  /// A plot label holding `TraditionalForm[PrimePi[n]]` shows `π(n)`,
+  /// not the head name with square brackets.
+  #[test]
+  fn plot_label_traditional_form_prime_pi() {
+    let svg = interpret(
+      "ExportString[ListLinePlot[{1, 2, 3}, PlotLabel -> Row[{\"count \", \
+       TraditionalForm[PrimePi[n]]}]], \"SVG\"]",
+    )
+    .unwrap();
+    assert!(svg.contains('\u{03C0}'), "{svg}");
+    assert!(!svg.contains("PrimePi"), "{svg}");
+  }
+
   /// `Style[expr, "TraditionalForm"]` in a picture's text sets `expr` in
   /// traditional notation, with the infix bar spaced (`P(X | A)`); the
   /// delimiters of `|x|` stay tight.
