@@ -28,6 +28,30 @@ pub fn digit_count_base_too_large(args: &[Expr]) -> bool {
   true
 }
 
+/// A numeric DigitCount base that is no integer above 1 reports
+/// `DigitCount::base` for the whole call — before a list in the first
+/// argument is threaded over, as in wolframscript. True when it did.
+pub fn digit_count_bad_base(args: &[Expr]) -> bool {
+  let Some(base) = args.get(1) else {
+    return false;
+  };
+  if !crate::functions::predicate_ast::is_numeric_q(base)
+    || matches!(expr_to_i128(base), Some(b) if b >= 2)
+  {
+    return false;
+  }
+  crate::emit_message(&crate::syntax::format_message_pieces(&[
+    crate::syntax::MessagePiece::Text("DigitCount::base: The base ".into()),
+    crate::syntax::MessagePiece::Expr(base),
+    crate::syntax::MessagePiece::Text(" at position 2 of ".into()),
+    crate::syntax::MessagePiece::Expr(&unevaluated("DigitCount", args)),
+    crate::syntax::MessagePiece::Text(
+      " should be an integer greater than 1.".into(),
+    ),
+  ]));
+  true
+}
+
 /// DigitCount[n] - counts of each digit 1-9,0 in base 10
 /// DigitCount[n, b] - counts of each digit in base b
 /// DigitCount[n, b, d] - count of specific digit d in base b
@@ -3542,8 +3566,15 @@ pub fn roman_numeral_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// Convergents[{a0, a1, a2, ...}] - list of convergents of a continued fraction
 /// Convergents[x, n] - convergents of the continued fraction of x, up to n terms
 pub fn convergents_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  // If first arg is a number (not a list), compute ContinuedFraction first
+  // If first arg is a number (not a list), compute ContinuedFraction first.
+  // A list with a count keeps that many convergents (a positive integer).
   let cf_list = match &args[0] {
+    Expr::List(items) if args.len() == 2 => match &args[1] {
+      Expr::Integer(n) if *n >= 1 => {
+        Expr::List(items.iter().take(*n as usize).cloned().collect())
+      }
+      _ => return Ok(unevaluated("Convergents", args)),
+    },
     Expr::List(_) => args[0].clone(),
     _ => continued_fraction_ast(args)?,
   };
@@ -3552,8 +3583,11 @@ pub fn convergents_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("Convergents", args));
   };
 
+  // The empty continued fraction is 1/0.
   if elements.is_empty() {
-    return Ok(Expr::List(vec![].into()));
+    return Ok(Expr::List(
+      vec![Expr::Identifier("Infinity".to_string())].into(),
+    ));
   }
 
   // Collect all integers

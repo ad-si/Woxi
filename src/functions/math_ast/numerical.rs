@@ -4559,6 +4559,12 @@ pub fn norm_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     );
     return Ok(unevaluated("Norm", args));
   }
+  // A matrix of empty rows has no norm either, silently.
+  if matches!(&args[0], Expr::List(rows)
+    if rows.iter().all(|r| matches!(r, Expr::List(c) if c.is_empty())))
+  {
+    return Ok(unevaluated("Norm", args));
+  }
   // Determine the norm parameter p
   let p_expr = if args.len() == 2 {
     Some(args[1].clone())
@@ -6090,23 +6096,53 @@ pub fn warping_distance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
 /// A distance between vectors of different lengths: wolframscript's
 /// `bldim` message, and the call stays unevaluated.
-fn distance_bldim(head: &str, args: &[Expr]) -> Expr {
-  let show =
-    |e: &Expr| crate::syntax::format_expr(e, crate::syntax::ExprForm::Output);
-  crate::emit_message(&format!(
-    "{head}::bldim: The arguments {} and {} do not have compatible dimensions.",
-    show(&args[0]),
-    show(&args[1])
-  ));
+pub(crate) fn distance_bldim(head: &str, args: &[Expr]) -> Expr {
+  use crate::syntax::MessagePiece;
+  crate::emit_message(&crate::syntax::format_message_pieces(&[
+    MessagePiece::Text(format!("{head}::bldim: The arguments ")),
+    MessagePiece::Expr(&args[0]),
+    MessagePiece::Text(" and ".to_string()),
+    MessagePiece::Expr(&args[1]),
+    MessagePiece::Text(" do not have compatible dimensions.".to_string()),
+  ]));
   crate::helpers::unevaluated(head, args)
+}
+
+/// The norm distances (Euclidean, squared Euclidean, Manhattan,
+/// Chessboard) between a scalar and a list, two nested lists or two empty
+/// ones are `Norm[u - v, p]` (squared when asked), as in wolframscript; a
+/// norm that stays unevaluated (`Norm::nvm`) leaves the call unevaluated.
+/// `None` for two scalars or two flat vectors of equal length.
+pub(crate) fn norm_distance_fallback(
+  head: &str,
+  args: &[Expr],
+  p: Option<Expr>,
+  squared: bool,
+) -> Option<Result<Expr, InterpreterError>> {
+  match (&args[0], &args[1]) {
+    (Expr::List(u), Expr::List(v)) => {
+      if u.len() != v.len() {
+        return Some(Ok(distance_bldim(head, args)));
+      }
+      if !u.is_empty()
+        && !u.iter().chain(v.iter()).any(|e| matches!(e, Expr::List(_)))
+      {
+        return None;
+      }
+    }
+    (Expr::List(_), _) | (_, Expr::List(_)) => {}
+    _ => return None,
+  }
+  Some(nested_distance(head, args, p, squared))
 }
 
 /// A distance between nested lists is the matrix norm of their difference,
 /// as in wolframscript: `Norm[u - v]` (the 2-norm, squared for
 /// `SquaredEuclideanDistance`) or `Norm[u - v, 1]` for `ManhattanDistance`.
 fn nested_distance(
+  head: &str,
   args: &[Expr],
-  p: Option<i128>,
+  p: Option<Expr>,
   squared: bool,
 ) -> Result<Expr, InterpreterError> {
   let diff = Expr::FunctionCall {
@@ -6114,18 +6150,22 @@ fn nested_distance(
     args: vec![args[0].clone(), args[1].clone()].into(),
   };
   let mut norm_args = vec![diff];
-  norm_args.extend(p.map(Expr::Integer));
+  norm_args.extend(p);
   let mut result = Expr::FunctionCall {
     name: "Norm".to_string(),
     args: norm_args.into(),
   };
-  if squared {
-    result = Expr::FunctionCall {
-      name: "Power".to_string(),
-      args: vec![result, Expr::Integer(2)].into(),
-    };
+  result = crate::evaluator::evaluate_expr_to_expr(&result)?;
+  if matches!(&result, Expr::FunctionCall { name, .. } if name == "Norm") {
+    return Ok(crate::helpers::unevaluated(head, args));
   }
-  crate::evaluator::evaluate_expr_to_expr(&result)
+  if squared {
+    result = crate::evaluator::evaluate_function_call_ast(
+      "Power",
+      &[result, Expr::Integer(2)],
+    )?;
+  }
+  Ok(result)
 }
 
 pub fn euclidean_distance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
@@ -6135,13 +6175,12 @@ pub fn euclidean_distance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  if let Some(result) =
+    norm_distance_fallback("EuclideanDistance", args, None, false)
+  {
+    return result;
+  }
   if let (Expr::List(u), Expr::List(v)) = (&args[0], &args[1]) {
-    if u.len() != v.len() {
-      return Ok(distance_bldim("EuclideanDistance", args));
-    }
-    if u.iter().chain(v.iter()).any(|e| matches!(e, Expr::List(_))) {
-      return nested_distance(args, None, false);
-    }
     // Build Sqrt[Sum[Abs[u_i - v_i]^2]]
     let mut sum_args = Vec::new();
     for (ui, vi) in u.iter().zip(v.iter()) {
@@ -6179,13 +6218,12 @@ pub fn squared_euclidean_distance_ast(
     ));
   }
 
+  if let Some(result) =
+    norm_distance_fallback("SquaredEuclideanDistance", args, None, true)
+  {
+    return result;
+  }
   if let (Expr::List(u), Expr::List(v)) = (&args[0], &args[1]) {
-    if u.len() != v.len() {
-      return Ok(distance_bldim("SquaredEuclideanDistance", args));
-    }
-    if u.iter().chain(v.iter()).any(|e| matches!(e, Expr::List(_))) {
-      return nested_distance(args, None, true);
-    }
     let mut sum_args = Vec::new();
     for (ui, vi) in u.iter().zip(v.iter()) {
       let diff = crate::evaluator::evaluate_function_call_ast(
@@ -7652,13 +7690,15 @@ pub fn manhattan_distance_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
 
+  if let Some(result) = norm_distance_fallback(
+    "ManhattanDistance",
+    args,
+    Some(Expr::Integer(1)),
+    false,
+  ) {
+    return result;
+  }
   if let (Expr::List(u), Expr::List(v)) = (&args[0], &args[1]) {
-    if u.len() != v.len() {
-      return Ok(distance_bldim("ManhattanDistance", args));
-    }
-    if u.iter().chain(v.iter()).any(|e| matches!(e, Expr::List(_))) {
-      return nested_distance(args, Some(1), false);
-    }
     let mut abs_diffs = Vec::new();
     for (ui, vi) in u.iter().zip(v.iter()) {
       let diff = crate::evaluator::evaluate_function_call_ast(

@@ -538,6 +538,11 @@ fn string_take_drop(
   // Thread over a list of strings. The ambiguity warning belongs to the call
   // as a whole, so it is emitted here and suppressed for the elements.
   if let Expr::List(items) = &args[0] {
+    // Only a flat list of strings is threaded over.
+    if !items.iter().all(|i| matches!(i, Expr::String(_))) {
+      emit_strse(fname, args);
+      return Ok(unevaluated());
+    }
     let ambiguous = fname == "StringTake" && is_ambiguous_int_list(&args[1]);
     if ambiguous {
       emit_ambgsntx(fname);
@@ -10978,6 +10983,22 @@ pub fn to_expression_ast_as(
       "ToExpression expects 1 to 3 arguments".into(),
     ));
   }
+  // The interpretation format is InputForm or a box form.
+  if args.len() >= 2
+    && !matches!(&args[1], Expr::Identifier(f) if matches!(
+      f.as_str(),
+      "InputForm" | "StandardForm" | "TraditionalForm" | "TeXForm"
+        | "MathMLForm"
+    ))
+  {
+    crate::emit_message(&crate::syntax::format_message_with_expr(
+      &format!("{message_symbol}::interpfmt: "),
+      &args[1],
+      " is not a valid interpretation format. Valid interpretation formats \
+       include InputForm and any member of $BoxForms.",
+    ));
+    return Ok(unevaluated("ToExpression", args));
+  }
   // Only a string can be read in InputForm.
   if args.len() >= 2
     && !matches!(&args[0], Expr::String(_))
@@ -12530,16 +12551,20 @@ pub fn letter_number_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let results: Result<Vec<Expr>, InterpreterError> = items
         .iter()
         .map(|item| {
-          let mut call = vec![item.clone()];
-          if args.len() == 2 {
-            call.push(args[1].clone());
-          }
-          letter_number_ast(&call)
+          // Threaded calls name the alphabet: LetterNumber[0, "English"].
+          letter_number_ast(&[item.clone(), Expr::String(alphabet.clone())])
         })
         .collect();
       Ok(Expr::List(results?.into()))
     }
-    _ => Ok(unevaluated("LetterNumber", args)),
+    other => {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "LetterNumber::nas: The argument ",
+        other,
+        " is not a string.",
+      ));
+      Ok(unevaluated("LetterNumber", args))
+    }
   }
 }
 
@@ -12607,13 +12632,27 @@ fn character_name(c: char) -> Option<String> {
 /// multi-character string. Unmapped characters leave the call unevaluated.
 pub fn character_name_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(unevaluated("CharacterName", args));
+  let not_available = || Expr::FunctionCall {
+    name: "Missing".to_string(),
+    args: vec![Expr::String("NotAvailable".to_string())].into(),
+  };
   match &args[0] {
-    Expr::Integer(n) if *n >= 0 => {
-      match char::from_u32(*n as u32).and_then(character_name) {
-        Some(name) => Ok(Expr::String(name)),
-        None => unevaluated(),
-      }
-    }
+    // A code point without a name (or no code point at all) is missing.
+    Expr::Integer(n) => Ok(
+      u32::try_from(*n)
+        .ok()
+        .and_then(char::from_u32)
+        .and_then(character_name)
+        .map_or_else(not_available, Expr::String),
+    ),
+    Expr::BigInteger(_) => Ok(not_available()),
+    Expr::List(items) => Ok(Expr::List(
+      items
+        .iter()
+        .map(|item| character_name_ast(std::slice::from_ref(item)))
+        .collect::<Result<Vec<_>, _>>()?
+        .into(),
+    )),
     Expr::String(s) => {
       let chars: Vec<char> = s.chars().collect();
       if chars.is_empty() {
@@ -12629,13 +12668,34 @@ pub fn character_name_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         None => unevaluated(),
       }
     }
-    _ => unevaluated(),
+    other => {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "CharacterName::nac: The argument ",
+        other,
+        " is not a character or a string.",
+      ));
+      Ok(not_available())
+    }
   }
 }
 
 // ─── LetterQ ───────────────────────────────────────────────────────
 
 /// LetterQ[string] - True if string consists entirely of letters
+/// A character-class test of a non-string: `F::string` and the call kept.
+fn string_expected(name: &str, args: &[Expr]) -> Expr {
+  let call = Expr::FunctionCall {
+    name: name.to_string(),
+    args: args.to_vec().into(),
+  };
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    &format!("{name}::string: String expected at position 1 in "),
+    &call,
+    ".",
+  ));
+  call
+}
+
 pub fn letter_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
     return Err(InterpreterError::EvaluationError(
@@ -12647,7 +12707,7 @@ pub fn letter_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let result = s.chars().all(char::is_alphabetic);
       Ok(bool_expr(result))
     }
-    _ => Ok(bool_expr(false)),
+    _ => Ok(string_expected("LetterQ", args)),
   }
 }
 
@@ -12665,7 +12725,7 @@ pub fn upper_case_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let result = s.chars().all(|c| c.is_alphabetic() && c.is_uppercase());
       Ok(bool_expr(result))
     }
-    _ => Ok(bool_expr(false)),
+    _ => Ok(string_expected("UpperCaseQ", args)),
   }
 }
 
@@ -12683,7 +12743,7 @@ pub fn lower_case_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let result = s.chars().all(|c| c.is_alphabetic() && c.is_lowercase());
       Ok(bool_expr(result))
     }
-    _ => Ok(bool_expr(false)),
+    _ => Ok(string_expected("LowerCaseQ", args)),
   }
 }
 
@@ -13200,7 +13260,7 @@ pub fn digit_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let result = s.chars().all(|c| c.is_ascii_digit());
       Ok(bool_expr(result))
     }
-    _ => Ok(bool_expr(false)),
+    _ => Ok(string_expected("DigitQ", args)),
   }
 }
 
@@ -14733,6 +14793,19 @@ fn letter_counts_of(s: &str, extra: &[char]) -> Expr {
 pub fn letter_counts_ngram_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
+  // An n-gram length that is no positive integer refuses the call before
+  // any threading; anything but a single string is then refused too.
+  if expr_to_int(&args[1]).ok().is_none_or(|n| n < 1) {
+    if !matches!(&args[0], Expr::String(_)) {
+      crate::emit_message(
+        "LetterCounts::arg1: String or list of strings expected in position 1.",
+      );
+    }
+    crate::emit_message(
+      "LetterCounts::arg2: Positive integer expected in position 2.",
+    );
+    return Ok(unevaluated("LetterCounts", args));
+  }
   // Thread over a list of strings: each string gets its own n-gram counts.
   if let Expr::List(items) = &args[0] {
     let results: Result<Vec<Expr>, InterpreterError> = items
@@ -14769,9 +14842,6 @@ pub fn letter_counts_ngram_ast(
   // The n-gram length has to be a positive whole number; note that this
   // message names no call.
   let Some(n) = expr_to_int(&args[1]).ok().filter(|n| *n >= 1) else {
-    crate::emit_message(
-      "LetterCounts::arg2: Positive integer expected in position 2.",
-    );
     return Ok(unevaluated("LetterCounts", args));
   };
   if n == 1 {
