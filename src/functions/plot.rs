@@ -15447,8 +15447,8 @@ fn histogram_padded_range(
 }
 
 /// The frame `Frame -> True` closes a histogram's plotting area with: its
-/// four edges, and the ticks the bottom and left edges carry mirrored,
-/// unlabeled and pointing into the plot, on the top and right edges.
+/// four edges, and the given `(top, right)` tick marks, unlabeled and
+/// pointing into the plot, on the top and right edges.
 fn histogram_frame_svg(
   (x0, y0, w, h): (f64, f64, f64, f64),
   (x_scale, y_scale): (
@@ -15673,16 +15673,23 @@ pub(crate) fn generate_histogram_svg(
       log: false,
     }
   };
-  let x_ticks = crate::functions::plot_axes::AxisTicks::new(
-    x_scale,
-    false,
-    opts.ticks_x.as_ref(),
-  );
-  let y_ticks = crate::functions::plot_axes::AxisTicks::new(
-    y_scale,
-    false,
-    opts.ticks_y.as_ref(),
-  );
+  // On a frame, `FrameTicks` decides each edge's ticks: an explicit list
+  // replaces the automatic ones and `None` leaves the edge bare. The
+  // bottom and left edges carry the labeled ticks, the top and right ones
+  // their marks only.
+  let frame_edges = opts.frame_edges.as_ref().filter(|_| opts.frame);
+  let edge_ticks = |edge: usize, scale, auto: Option<&Vec<(f64, String)>>| {
+    let explicit = match frame_edges.map(|e| &e[edge]) {
+      Some(FrameEdgeTicks::None) => Some(Vec::new()),
+      Some(e @ FrameEdgeTicks::Explicit(_)) => e.explicit_labels(),
+      _ => auto.cloned(),
+    };
+    crate::functions::plot_axes::AxisTicks::new(scale, false, explicit.as_ref())
+  };
+  let x_ticks = edge_ticks(0, x_scale, opts.ticks_x.as_ref());
+  let y_ticks = edge_ticks(1, y_scale, opts.ticks_y.as_ref());
+  let top_ticks = edge_ticks(2, x_scale, opts.ticks_x.as_ref());
+  let right_ticks = edge_ticks(3, y_scale, opts.ticks_y.as_ref());
   let tick_room = |ticks: &crate::functions::plot_axes::AxisTicks| {
     ticks
       .majors
@@ -16000,7 +16007,7 @@ pub(crate) fn generate_histogram_svg(
       axes_svg.push_str(&histogram_frame_svg(
         (plot_x0, plot_y0, plot_w, plot_h),
         (x_scale, y_scale),
-        show_ticks.then_some((&x_ticks, &y_ticks)),
+        show_ticks.then_some((&top_ticks, &right_ticks)),
         theme_mark_stroke(label_fill),
         sf,
       ));
