@@ -5709,14 +5709,20 @@ pub fn arcsech_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       if x > 0.0 && x <= 1.0 {
         return Ok(Expr::Real((1.0 / x).acosh()));
       }
-      // Out of domain (x < 0 or x > 1): the complex ArcCosh of 1/x, by its
-      // complex formula rather than the platform's `acos` (which can be an
-      // ulp off wolframscript's, e.g. for ArcSech[2.] = I Pi/3).
-      let z = crate::evaluator::evaluate_function_call_ast(
-        "Complex",
-        &[Expr::Real(1.0 / x), Expr::Real(0.0)],
-      )?;
-      return crate::evaluator::evaluate_function_call_ast("ArcCosh", &[z]);
+      // |x| > 1: 1/x lies in (-1, 1), where ArcCosh is purely imaginary,
+      // I ArcCos[1/x]. The angle is taken as the argument of
+      // 1/x + I Sqrt[1 - 1/x^2] rather than with the platform's `acos`,
+      // which can be an ulp off wolframscript's (ArcSech[2.] = I Pi/3), and
+      // the real part is exactly 0.
+      let y = 1.0 / x;
+      if y.abs() < 1.0 {
+        return build_complex_float_result(0.0, (1.0 - y * y).sqrt().atan2(y));
+      }
+      // -1 <= x < 0: delegate for the complex result.
+      return crate::evaluator::evaluate_function_call_ast(
+        "ArcCosh",
+        &[Expr::Real(y)],
+      );
     }
     _ => {}
   }
