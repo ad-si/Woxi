@@ -39212,6 +39212,69 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
+    /// Regression: `VectorColorFunction` got only the scaled magnitude, so
+    /// a function of a vector component (`#5` is `vy` among `x, y, z, vx,
+    /// vy, vz, |v|`) colored every arrow by the magnitude instead.
+    #[test]
+    fn vector_plot3d_vector_color_function_arguments() {
+      assert_eq!(
+        interpret(
+          "Union[Cases[VectorPlot3D[{1, y, 0}, {x, -1, 1}, {y, -1, 1}, \
+           {z, -1, 1}, VectorPoints -> 2, VectorColorFunction -> (Hue[#5] &)], \
+           _Hue, Infinity]]"
+        )
+        .unwrap(),
+        "{Hue[0.], Hue[1.]}"
+      );
+      assert_eq!(
+        interpret(
+          "Union[Cases[VectorPlot3D[{1, y, 0}, {x, -1, 1}, {y, -1, 1}, \
+           {z, -1, 1}, VectorPoints -> 2, VectorColorFunction -> (Hue[#1] &)], \
+           _Hue, Infinity]]"
+        )
+        .unwrap(),
+        "{Hue[0.], Hue[1.]}"
+      );
+    }
+
+    /// Regression: `VectorColorFunctionScaling -> False` was ignored, so the
+    /// function always got values rescaled to `[0, 1]`.
+    #[test]
+    fn vector_plot3d_vector_color_function_scaling_false() {
+      assert_eq!(
+        interpret(
+          "Union[Cases[VectorPlot3D[{1, y, 0}, {x, -1, 1}, {y, -1, 1}, \
+           {z, -1, 1}, VectorPoints -> 2, VectorColorFunction -> (Hue[#5] &), \
+           VectorColorFunctionScaling -> False], _Hue, Infinity]]"
+        )
+        .unwrap(),
+        "{Hue[-0.5], Hue[0.5]}"
+      );
+    }
+
+    /// Regression: a `VectorColorFunction` returning a directive with an
+    /// opacity (`Directive[Opacity[a], Blue]`) lost the opacity, drawing
+    /// every arrow opaque.
+    #[test]
+    fn vector_plot3d_vector_color_function_directive() {
+      assert_eq!(
+        interpret(
+          "Union[Cases[VectorPlot3D[{1, y, 0}, {x, -1, 1}, {y, -1, 1}, \
+           {z, -1, 1}, VectorPoints -> 2, VectorColorFunctionScaling -> False, \
+           VectorColorFunction -> (Directive[Opacity[Abs[#5] + 0.25], Blue] &)], \
+           _Opacity, Infinity]]"
+        )
+        .unwrap(),
+        "{Opacity[0.75]}"
+      );
+      let svg = export_svg(
+        "VectorPlot3D[{1, y, 0}, {x, -1, 1}, {y, -1, 1}, {z, -1, 1}, \
+         VectorPoints -> 2, VectorColorFunctionScaling -> False, \
+         VectorColorFunction -> (Directive[Opacity[0.3], Blue] &)]",
+      );
+      assert!(svg.contains("opacity=\"0.3\""), "{svg}");
+    }
+
     #[test]
     fn vector_plot3d_curl() {
       insta::assert_snapshot!(export_svg(
