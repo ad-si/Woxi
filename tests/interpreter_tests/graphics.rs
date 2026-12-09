@@ -725,6 +725,23 @@ mod graphics {
       assert!(svg.contains("fill=\"rgb(255,0,0)\""), "{svg}");
     }
 
+    // A multi-polygon `Polygon[{p1, p2, …}]` takes its
+    // `VertexTextureCoordinates` per polygon: each face shows the image,
+    // including a triangle that is given more coordinates than corners.
+    #[test]
+    fn textured_multi_polygon3d_takes_coordinates_per_polygon() {
+      let svg = interpret(
+        "ExportString[Graphics3D[{Texture[Image[{{{1, 0, 0}, {0, 1, 0}}, \
+         {{0, 0, 1}, {1, 1, 0}}}]], Polygon[{{{0, 0, 0}, {1, 0, 0}, \
+         {1, 1, 0}, {0, 1, 0}}, {{0, 0, 1}, {1, 0, 1}, {1, 1, 1}}}, \
+         VertexTextureCoordinates -> {{{0, 0}, {1, 0}, {1, 1}, {0, 1}}, \
+         {{0, 0}, {1, 0}, {1, 1}, {0, 1}}}]}, \
+         ViewProjection -> \"Orthographic\"], \"SVG\"]",
+      )
+      .unwrap();
+      assert_eq!(svg.matches("<use ").count(), 3, "{svg}");
+    }
+
     // A concave planar polygon is not split as a fan from its first
     // corner, yet each of its triangles still shows the image.
     #[test]

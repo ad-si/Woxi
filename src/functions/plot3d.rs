@@ -13409,6 +13409,66 @@ fn collect_3d_primitives(
   }
 }
 
+/// The options of each polygon of a multi-polygon `Polygon[{p1, p2, …},
+/// opts]` whose vertex options are given per polygon: a
+/// `VertexTextureCoordinates`, `VertexNormals` or `VertexColors` value with
+/// one list of per-vertex entries for each of the `count` polygons. `None`
+/// when no option is given that way.
+fn split_per_polygon_options(
+  options: &[Expr],
+  count: usize,
+) -> Option<Vec<Vec<Expr>>> {
+  let per_polygon = |value: &Expr| {
+    match value {
+    Expr::List(items) if items.len() == count => items.iter().all(|item| {
+      matches!(item, Expr::List(entries) if entries.iter().all(|e| {
+        !matches!(e, Expr::Integer(_) | Expr::Real(_) | Expr::BigInteger(_) | Expr::BigFloat(..))
+      }))
+    }),
+    _ => false,
+  }
+  };
+  let is_split = |opt: &Expr| match opt {
+    Expr::Rule {
+      pattern,
+      replacement,
+    } => {
+      matches!(pattern.as_ref(), Expr::Identifier(k)
+        if matches!(k.as_str(),
+          "VertexTextureCoordinates" | "VertexNormals" | "VertexColors"))
+        && per_polygon(replacement)
+    }
+    _ => false,
+  };
+  if count == 0 || !options.iter().any(is_split) {
+    return None;
+  }
+  Some(
+    (0..count)
+      .map(|i| {
+        options
+          .iter()
+          .map(|opt| match opt {
+            Expr::Rule {
+              pattern,
+              replacement,
+            } if is_split(opt) => {
+              let Expr::List(items) = replacement.as_ref() else {
+                unreachable!()
+              };
+              Expr::Rule {
+                pattern: pattern.clone(),
+                replacement: Box::new(items[i].clone()),
+              }
+            }
+            other => other.clone(),
+          })
+          .collect()
+      })
+      .collect(),
+  )
+}
+
 /// [`collect_3d_primitives`] before the non-face primitives drop the
 /// `FaceForm` part of their style.
 fn collect_3d_primitives_styled(
@@ -13647,6 +13707,26 @@ fn collect_3d_primitives_styled(
           } else if let Expr::List(poly_exprs) = &args[0] {
             // Polygon[{{p1, p2, …}, {q1, q2, …}, …}]: a collection of
             // polygons in one primitive.
+            let options = &args[1..];
+            if let Some(split) =
+              split_per_polygon_options(options, poly_exprs.len())
+            {
+              // Vertex options given per polygon (`VertexTextureCoordinates
+              // -> {{uv…}, {uv…}, …}`): each polygon is drawn with its own.
+              for (poly, opts) in poly_exprs.iter().zip(split) {
+                let mut sub = vec![poly.clone()];
+                sub.extend(opts);
+                collect_3d_primitives(
+                  &Expr::FunctionCall {
+                    name: "Polygon".to_string(),
+                    args: sub.into(),
+                  },
+                  style,
+                  prims,
+                );
+              }
+              return;
+            }
             for poly in poly_exprs {
               if let Some(pts) = parse_point3d_list(poly) {
                 prims.push(Primitive3D::Polygon3D {
