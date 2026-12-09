@@ -50369,6 +50369,20 @@ pub(crate) fn split_scientific_2d(text: &str) -> Option<(String, String)> {
   }
 }
 
+/// Split the 2-D `OutputForm` of a machine real in scientific notation
+/// (`"     -6\n1. 10"`, as `ToString[1.*^-6]` gives it) into its mantissa
+/// (`"1."`) and exponent (`"-6"`). `None` for a real written in full.
+fn split_real_scientific_2d(text: &str) -> Option<(String, String)> {
+  let (top, bottom) = text.split_once('\n')?;
+  let exp = top.trim();
+  let mantissa = bottom.trim().strip_suffix(" 10")?.trim_end();
+  let exp_digits = exp.strip_prefix('-').unwrap_or(exp);
+  (!mantissa.is_empty()
+    && !exp_digits.is_empty()
+    && exp_digits.chars().all(|c| c.is_ascii_digit()))
+  .then(|| (mantissa.to_string(), exp.to_string()))
+}
+
 fn is_number_form_layout(expr: &Expr) -> bool {
   matches!(expr, Expr::FunctionCall { name, .. }
     if matches!(name.as_str(), "Grid" | "Column" | "Row")
@@ -71104,8 +71118,19 @@ fn manipulate_label_runs_inner(expr: &Expr, italic: bool) -> Vec<LabelRun> {
   // Like any notebook number, a label of five or more integer digits is
   // set in thin-space separated blocks of three: a `SetterBar` choice
   // `{3471517836, 2, 2}` reads `{3 471 517 836, 2, 2}`.
+  // A real that small or large is set in scientific notation on one line
+  // with a raised exponent (`1.×10⁻⁶`), as the notebook shows it, not as
+  // the stacked 2-D layout `ToString` gives whose exponent sits on a line
+  // of its own above the mantissa.
   let number_text = match expr {
-    Expr::Real(_) => number_form_text(expr),
+    Expr::Real(_) => {
+      number_form_text(expr).map(|text| match split_real_scientific_2d(&text) {
+        Some((mantissa, exp)) => {
+          format!("{mantissa}\u{00d7}10{}", to_unicode_script(&exp, true))
+        }
+        None => text,
+      })
+    }
     Expr::Integer(_) | Expr::BigInteger(_) => Some(crate::syntax::format_expr(
       expr,
       crate::syntax::ExprForm::Output,
@@ -81391,6 +81416,32 @@ mod manipulate_dynamic_control_list_tests {
         assert_eq!(value_labels, &["a", "b", "c"]);
         assert_eq!(*initial_index, 1);
         assert!(popup, "ControlType -> PopupMenu must render as a dropdown");
+      }
+      other => panic!("expected a Discrete control, got {other:?}"),
+    }
+  }
+
+  /// A machine-real choice small or large enough for scientific notation
+  /// (`1.*^-6`) is labeled on one line with a raised exponent, `1.×10⁻⁶`,
+  /// not with the stacked 2-D `ToString` layout whose exponent sits on a
+  /// line of its own above the mantissa.
+  #[test]
+  fn scientific_real_choice_is_labeled_on_one_line() {
+    let s = spec(
+      "Manipulate[e, {e, {0.1, 0.00001, 1.*^-6, -2.5*^-12, 3.*^7}, Setter}]",
+    );
+    match &s.controls[0] {
+      ManipulateControl::Discrete { value_labels, .. } => {
+        assert_eq!(
+          value_labels,
+          &[
+            "0.1",
+            "0.00001",
+            "1.\u{00d7}10\u{207b}\u{2076}",
+            "-2.5\u{00d7}10\u{207b}\u{00b9}\u{00b2}",
+            "3.\u{00d7}10\u{2077}",
+          ]
+        );
       }
       other => panic!("expected a Discrete control, got {other:?}"),
     }
