@@ -20810,11 +20810,12 @@ fn render_primitive_smoothing_as_given(
         };
         // The panel hugs the glyphs' advance width, as Wolfram's does; a
         // frame leaves its `FrameMargins` between the text and the border.
+        // It is measured like the box the offset positions, with scripts
+        // at their reduced size and their markers drawing nothing, so a
+        // panel never reaches past that box over what the label points at.
         let glyphs_w = text
           .split('\n')
-          .map(|line| {
-            crate::functions::plot_padding::text_width(&svg_escape(line), fs)
-          })
+          .map(|line| label_line_width_em(line) * fs)
           .fold(0.0, f64::max)
           * if style.font_weight == "bold" {
             crate::functions::plot_padding::BOLD_WIDTH_SCALE
