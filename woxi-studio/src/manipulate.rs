@@ -1866,6 +1866,13 @@ pub struct ManipulateState {
   ///
   /// [`from_expr`]: Self::from_expr
   pub initialization: Option<String>,
+  /// `initialization` already ran (see
+  /// `ManipulateSpec::initialization_already_ran`), so [`from_expr`] runs
+  /// it again only when it reads a control variable, whose live value it
+  /// did not see then.
+  ///
+  /// [`from_expr`]: Self::from_expr
+  pub initialization_already_ran: bool,
   pub controls: Vec<ControlState>,
   /// Mutable `ControlType -> None` state variables, `(name, current value as
   /// InputForm)`. Passed live in the binding set so interactive displays can
@@ -2620,6 +2627,7 @@ impl ManipulateState {
     let mut state = ManipulateState {
       body,
       initialization: spec.initialization,
+      initialization_already_ran: spec.initialization_already_ran,
       controls,
       state: spec.state,
       displays: spec.displays,
@@ -2753,17 +2761,33 @@ impl ManipulateState {
         .into_iter()
         .filter(|(n, _)| !pattern_names.contains(n))
         .collect();
+      // Code that already ran (evaluating the Manipulate runs it) is run
+      // again only when it reads a control, whose value it did not see then:
+      // a second run of non-idempotent code (`f[x] = {f[x], y}`) would nest
+      // every such value one level deeper.
+      // Code that loads a package also runs again: its earlier run resolved
+      // the package's bare symbols before the package was loaded.
+      let loaded_init = load_leading_packages(&init);
+      let run_init = !state.initialization_already_ran
+        || loaded_init != init
+        || woxi::functions::graphics::code_mentions_any_symbol(
+          &init,
+          &names,
+          &pattern_names,
+        );
       // Only what the Initialization itself assigns is kept: a hidden
       // variable whose initializer depends on a control (a `DynamicModule`
       // local sized by one) stays code, so it follows saved control
       // values applied later.
       let seeded = woxi::with_scoped_globals(&bindings, || {
-        let init = load_leading_packages(&init);
+        let init = loaded_init;
         trace_evaluation(&woxi::functions::graphics::manipulate_block_code(
           &init, &bindings,
         ));
         let before = woxi::functions::graphics::read_manipulate_state(&names);
-        let _ = woxi::interpret_with_stdout(&init);
+        if run_init {
+          let _ = woxi::interpret_with_stdout(&init);
+        }
         let after = woxi::functions::graphics::read_manipulate_state(&names);
         after
           .into_iter()
@@ -16659,6 +16683,38 @@ mod framed_group_tests {
     assert_eq!(
       backgrounds,
       vec![None, Some((1.0, 0.0, 0.0)), Some((0.0, 0.0, 1.0))]
+    );
+  }
+}
+
+#[cfg(test)]
+mod initialization_tests {
+  use super::*;
+
+  /// A `Dynamic[…]` slider bound makes the spec parser run the
+  /// Initialization early, so its definitions exist when the bound is read.
+  /// The widget must not run it a second time: code that builds a value
+  /// from its own previous one (`f[x] = {f[x], y}`, the Demonstrations idiom
+  /// for collecting the parents of each node of a graph) is not idempotent,
+  /// and a second run nested every value one level deeper.
+  #[test]
+  fn initialization_run_while_parsing_is_not_run_again() {
+    let code = r#"Manipulate[{n, Flatten[parents["b"]]},
+      {{z, 3}, 1, 5, 1},
+      {{n, 1}, 1, Dynamic[Length[Range[z]]], 1},
+      Initialization :> (parents[_] := {};
+        Map[(parents[#[[2]]] = {parents[#[[2]]], #[[1]]}) &,
+          {{"a", "b"}, {"c", "b"}}];
+        count = If[ValueQ[count], count + 1, 1])]"#;
+    let expr = woxi::interpret_to_expr(code).expect("should parse");
+    let mut state = ManipulateState::from_expr(&expr).expect("should build");
+    state.reevaluate();
+    assert_eq!(state.error, None);
+    assert_eq!(state.text_output.as_deref(), Some("{1, {a, c}}"));
+    assert_eq!(
+      woxi::interpret("count").expect("count is defined"),
+      "1",
+      "the Initialization ran more than once"
     );
   }
 }

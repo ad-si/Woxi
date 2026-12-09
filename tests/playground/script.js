@@ -742,6 +742,8 @@ function renderManipulate(item) {
         btn.type = "button"
         btn.className = "manipulate-display-button"
         if (node.label) btn.appendChild(renderDisplayTree(node.label))
+        // A `Background -> color` option paints the button face.
+        if (node.background) btn.style.background = node.background
         if (node.action) {
           btn.addEventListener("click", () => {
             widget.structureDirty = true
