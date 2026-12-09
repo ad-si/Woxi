@@ -3528,9 +3528,11 @@ mod infinity_arithmetic {
 
   #[test]
   fn machine_overflow_in_products_sums_and_powers() {
+    // `/` binds tighter than `*`: this is `1.*^200 (1.*^200/1.*^400)`,
+    // whose quotient underflows to 0. in wolframscript as well.
     assert_eq!(
       interpret("1.*^200 * 1.*^200 / (1.*^300 * 1.*^100) // N").unwrap(),
-      "1."
+      "0."
     );
     assert_eq!(
       interpret("(10.^400 + 10.^400) / 10.^399 // N").unwrap(),
@@ -18269,5 +18271,32 @@ mod polynomial_form_typesetting {
       interpret("PolynomialForm[1 + 3 x + x^2]").unwrap(),
       "PolynomialForm[1 + 3*x + x^2]"
     );
+  }
+}
+
+/// A bracketed product or sum on the right of an operator is a nested
+/// `Times`/`Plus` that is evaluated before the outer one, so a machine
+/// quotient rounds on its own first (found by the differential fuzzer:
+/// `-12*(Pi/-3.7)` gave the flat `-12*Pi/-3.7`'s last digit).
+mod bracketed_chain_operand {
+  use super::*;
+
+  #[test]
+  fn bracketed_right_operand_is_evaluated_first() {
+    for (input, expected) in [
+      ("-12*(Pi/-3.7)", "10.188949146777706"),
+      ("-12*Pi/-3.7", "10.188949146777706"),
+      ("Times[-12, Pi, Power[-3.7, -1]]", "10.188949146777707"),
+      ("7*(Pi/3.3)", "6.663984416705622"),
+      ("Times[7, Times[Pi, Power[3.3, -1]]]", "6.663984416705622"),
+      ("x = -12; x*(Pi/-3.7)", "10.188949146777706"),
+      ("0.1 + (0.2 + Pi)", "3.4415926535897934"),
+      ("a - (b - c)", "a - b + c"),
+      ("x/(y/z)", "(x*z)/y"),
+      ("10/(4/3.)", "7.5"),
+    ] {
+      clear_state();
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
   }
 }

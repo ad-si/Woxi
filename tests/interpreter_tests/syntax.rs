@@ -16134,3 +16134,40 @@ mod box_code_inside_linear_syntax_group {
     );
   }
 }
+
+// Divide (Precedence 470) binds tighter than Times (400), the ring
+// operators up to Backslash (460) and implicit multiplication, and looser
+// than unary minus (480), as in wolframscript's parser.
+#[test]
+fn divide_binds_tighter_than_times() {
+  for (input, expected) in [
+    ("Hold[x*y/z]", "Hold[Times[x, Times[y, Power[z, -1]]]]"),
+    ("Hold[x/y*z]", "Hold[Times[Times[x, Power[y, -1]], z]]"),
+    ("Hold[x*y/z*w]", "Hold[Times[x, Times[y, Power[z, -1]], w]]"),
+    (
+      "Hold[a*b/c/d]",
+      "Hold[Times[a, Times[Times[b, Power[c, -1]], Power[d, -1]]]]",
+    ),
+    ("Hold[2 x/3]", "Hold[Times[2, Times[x, Power[3, -1]]]]"),
+    (
+      "Hold[-x y/z]",
+      "Hold[Times[Times[-1, x], Times[y, Power[z, -1]]]]",
+    ),
+    ("Hold[-a/b]", "Hold[Times[Times[-1, a], Power[b, -1]]]"),
+    ("Hold[a . b/c]", "Hold[Times[Dot[a, b], Power[c, -1]]]"),
+    (
+      "Hold[a \\[CircleTimes] b/c]",
+      "Hold[CircleTimes[a, Times[b, Power[c, -1]]]]",
+    ),
+    (
+      "Hold[2 - 12*y/z]",
+      "Hold[Plus[2, Times[-1, 12, Times[y, Power[z, -1]]]]]",
+    ),
+  ] {
+    assert_eq!(
+      interpret(&format!("ToString[FullForm[{input}]]")).unwrap(),
+      expected,
+      "{input}"
+    );
+  }
+}

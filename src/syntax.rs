@@ -6504,6 +6504,10 @@ fn operator_precedence(op: &str) -> u16 {
     "~~" => return 123,
     ":" => return 125,
     "|" => return 127,
+    // Divide (470) binds tighter than Times (400) and every ring operator
+    // up to Backslash (460), and looser than unary minus (480):
+    // `x*y/z` is `Times[x, Times[y, Power[z, -1]]]`, `-a/b` is `(-a)/b`.
+    "/" | "\\[Divide]" | "\u{00F7}" => return 395,
     _ => {}
   }
   // The scale is ten times `base_operator_precedence`, so the generated

@@ -11007,8 +11007,10 @@ wolframscript's precision (`15.954589770191005`, or 52 bits for an integer
 power); wolframscript's software arithmetic carries its own rounding:
 `(10.^400 + 10.^400)/10.^399` is `19.999999999999925` and
 `1.5^3000/1.5^2999` is `1.5000000000000002` (Woxi `20.` and `1.5`), and
-`1.*^200 1.*^200/(1.*^300 1.*^100) // N` underflows with `General::munfl`
-to `0.` (Woxi `1.`). `N[(2 + I)^5, 20]` gives the two parts of a complex
+`1.*^200 1.*^200/(1.*^300 1.*^100) // N` (that is
+`1.*^200 (1.*^200/1.*^400)`) underflows to `0.` in both, but only
+wolframscript reports `General::munfl` for the arbitrary-precision quotient
+`1.*^200/1.*^400`. `N[(2 + I)^5, 20]` gives the two parts of a complex
 number different precisions (``-38.`19.98…``, ``41.`20.02…``) where Woxi
 keeps 20 for both.
 
