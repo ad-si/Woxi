@@ -45717,9 +45717,10 @@ pub(crate) fn embed_svg_centered(
   let view_box = parse_svg_dimensions(svg)
     .map_or_else(|| format!("0 0 {w} {h}"), |p| p.view_box);
   format!(
-    "<svg x=\"{:.2}\" y=\"{:.2}\" width=\"{w:.2}\" height=\"{h:.2}\" viewBox=\"{view_box}\" preserveAspectRatio=\"xMidYMid meet\">\n{}</svg>\n",
+    "<svg x=\"{:.2}\" y=\"{:.2}\" width=\"{w:.2}\" height=\"{h:.2}\" viewBox=\"{view_box}\" preserveAspectRatio=\"xMidYMid meet\"{}>\n{}</svg>\n",
     cx - w / 2.0,
     cy - h / 2.0,
+    root_text_attrs(svg),
     strip_svg_wrapper(svg),
   )
 }
@@ -45736,9 +45737,37 @@ pub(crate) fn embed_svg_in_rect(
   let view_box = parse_svg_dimensions(svg)
     .map_or_else(|| format!("0 0 {w} {h}"), |p| p.view_box);
   format!(
-    "<svg x=\"{x:.2}\" y=\"{y:.2}\" width=\"{w:.2}\" height=\"{h:.2}\" viewBox=\"{view_box}\" preserveAspectRatio=\"none\">\n{}</svg>\n",
+    "<svg x=\"{x:.2}\" y=\"{y:.2}\" width=\"{w:.2}\" height=\"{h:.2}\" viewBox=\"{view_box}\" preserveAspectRatio=\"none\"{}>\n{}</svg>\n",
+    root_text_attrs(svg),
     strip_svg_wrapper(svg),
   )
+}
+
+/// The text attributes a picture sets once on its root `<svg>` for all of
+/// its text (a typeset grid's `font-size`, say), as ` name="value"` pairs.
+/// Embedding the picture drops its root element, so they are carried over
+/// to the nested `<svg>` that replaces it; without them its text would fall
+/// back to the viewer's default size and face.
+fn root_text_attrs(svg: &str) -> String {
+  let Some(header) = svg_root_header(svg) else {
+    return String::new();
+  };
+  let mut out = String::new();
+  for attr in ["font-family", "font-size", "font-weight", "font-style"] {
+    for quote in ['"', '\''] {
+      let needle = format!(" {attr}={quote}");
+      if let Some(start) = header.find(&needle) {
+        let value_start = start + needle.len();
+        if let Some(len) = header[value_start..].find(quote) {
+          let value = &header[value_start..value_start + len];
+          out
+            .push_str(&format!(" {attr}=\"{}\"", value.replace('"', "&quot;")));
+        }
+        break;
+      }
+    }
+  }
+  out
 }
 
 /// Parse width, height, and viewBox from an SVG string
