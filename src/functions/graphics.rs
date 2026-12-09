@@ -53664,6 +53664,15 @@ pub fn row_to_svg(args: &[Expr]) -> Option<String> {
   } else {
     args
   };
+  let opts: Vec<Expr> = args
+    .iter()
+    .skip(1)
+    .filter(|a| crate::syntax::is_rule_expr(a))
+    .cloned()
+    .collect();
+  if let Some(svg) = sized_text_row_svg(args) {
+    return Some(decorate_layout_svg(svg, &opts));
+  }
   let fitted = row_pictures_fitted_to_box(args);
   let svg = match &fitted {
     // The row keeps the height its `ImageSize -> {w, h}` names, the
@@ -53675,13 +53684,59 @@ pub fn row_to_svg(args: &[Expr]) -> Option<String> {
     }
     None => row_layout_svg(args)?,
   };
-  let opts: Vec<Expr> = args
+  Some(decorate_layout_svg(svg, &opts))
+}
+
+/// A `Row[{text…}, ImageSize -> w]` (or `ImageSize -> {w, h}`) of prose
+/// sets its text in a box `w` points wide (and `h` tall), broken into lines
+/// that fit and placed flush left at the top, exactly as a `Pane` of that
+/// size lays it out. `None` for a row without a numeric width, with an
+/// item that is no text, or with an `Alignment` of its own (the row layout
+/// places its items there).
+fn sized_text_row_svg(args: &[Expr]) -> Option<String> {
+  use crate::evaluator::dispatch::io_functions::{
+    is_flowable_row_text, pane_size_component,
+  };
+  let Some(Expr::List(items)) = args.first() else {
+    return None;
+  };
+  if items.is_empty()
+    || !items.iter().all(is_flowable_row_text)
+    || args
+      .iter()
+      .skip(1)
+      .filter_map(option_kv)
+      .any(|(k, _)| k == "Alignment")
+  {
+    return None;
+  }
+  let width = row_image_width_points(args)?;
+  let size = args
     .iter()
     .skip(1)
-    .filter(|a| crate::syntax::is_rule_expr(a))
-    .cloned()
-    .collect();
-  Some(decorate_layout_svg(svg, &opts))
+    .filter_map(option_kv)
+    .find(|(k, _)| *k == "ImageSize")
+    .map(|(_, v)| v)?;
+  let height = match size {
+    Expr::List(dims) => dims
+      .get(1)
+      .and_then(pane_size_component)
+      .filter(|h| *h > 0.0),
+    _ => None,
+  };
+  let pane_size = match height {
+    Some(h) => Expr::List(vec![Expr::Real(width), Expr::Real(h)].into()),
+    None => Expr::Real(width),
+  };
+  let row = Expr::FunctionCall {
+    name: "Row".to_string(),
+    args: vec![args[0].clone()].into(),
+  };
+  let svg = crate::evaluator::expr_to_svg(&Expr::FunctionCall {
+    name: "Pane".to_string(),
+    args: vec![row, pane_size].into(),
+  });
+  svg.starts_with("<svg").then_some(svg)
 }
 
 /// Whether the content of a `Graphics[content, opts…]` has no extent of its

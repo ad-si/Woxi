@@ -7432,6 +7432,89 @@ fn pane_row_piece(item: &Expr) -> Option<(String, Option<Vec<Expr>>)> {
   }
 }
 
+/// The contents of a `Row`'s items when at least one is a `Text[piece]` of
+/// text and every other is plain text (a string, possibly under `Style`):
+/// the `Text` wrappers dropped, so the row re-flows as one `Text`. `None`
+/// for any other list.
+fn text_row_pieces(items: &Expr) -> Option<Vec<Expr>> {
+  let Expr::List(items) = items else {
+    return None;
+  };
+  let mut any_text = false;
+  let pieces = items
+    .iter()
+    .map(|item| match item {
+      Expr::FunctionCall { name, args }
+        if name == "Text" && args.len() == 1 =>
+      {
+        any_text = true;
+        text_flow_piece(&args[0])
+      }
+      piece if pane_row_piece(piece).is_some() => Some(piece.clone()),
+      _ => None,
+    })
+    .collect::<Option<Vec<Expr>>>()?;
+  any_text.then_some(pieces)
+}
+
+/// The content of a `Text[…]` as a piece of plain text (a string, possibly
+/// under `Style`) that re-flows like one: a list, a rule, a number or a
+/// symbol (`Text[Style[{"a" -> "b", …}, Bold]]`) is the text it is shown
+/// as, its strings unquoted and its rules drawn with an arrow.
+fn text_flow_piece(content: &Expr) -> Option<Expr> {
+  match content {
+    Expr::FunctionCall { name, args }
+      if name == "Style" && !args.is_empty() =>
+    {
+      let mut new_args = vec![text_flow_piece(&args[0])?];
+      new_args.extend(args[1..].iter().cloned());
+      Some(call("Style", new_args))
+    }
+    other => shown_plain_text(other).map(Expr::String),
+  }
+}
+
+/// How a list of strings, rules, numbers and symbols reads as text: strings
+/// unquoted, `a -> b` as `a → b` (the arrow held to its sides by no-break
+/// spaces, so a line never breaks inside a rule), list items between braces. `None` for
+/// anything else.
+fn shown_plain_text(expr: &Expr) -> Option<String> {
+  match expr {
+    Expr::String(s) => Some(s.clone()),
+    Expr::Integer(_) | Expr::BigInteger(_) | Expr::Identifier(_) => {
+      Some(crate::syntax::expr_to_output(expr))
+    }
+    Expr::List(items) => Some(format!(
+      "{{{}}}",
+      items
+        .iter()
+        .map(shown_plain_text)
+        .collect::<Option<Vec<_>>>()?
+        .join(", ")
+    )),
+    Expr::Rule {
+      pattern,
+      replacement,
+    } => Some(format!(
+      "{}\u{00A0}\u{2192}\u{00A0}{}",
+      shown_plain_text(pattern)?,
+      shown_plain_text(replacement)?
+    )),
+    _ => None,
+  }
+}
+
+/// Whether `item` is text a sized `Row` can re-flow: plain text (a string,
+/// possibly under `Style`) or a `Text` of text (see [`text_flow_piece`]).
+pub(crate) fn is_flowable_row_text(item: &Expr) -> bool {
+  match item {
+    Expr::FunctionCall { name, args } if name == "Text" && args.len() == 1 => {
+      text_flow_piece(&args[0]).is_some()
+    }
+    other => pane_row_piece(other).is_some(),
+  }
+}
+
 /// One unbreakable piece of re-flowed `Pane` text: its source, the columns
 /// it takes up, and the `Row` item it came from.
 #[derive(Clone)]
@@ -7840,6 +7923,22 @@ fn wrap_pane_text_at(
         )],
       ))
     }
+    // A `Row` of `Text[…]` pieces (and bare strings between them, such as
+    // a trailing `"\n"`) is set in the text face as a whole: it re-flows
+    // as the `Text` of the `Row` of the pieces' contents.
+    "Row"
+      if args.len() == 1
+        && let Some(pieces) = text_row_pieces(&args[0]) =>
+    {
+      wrap_pane_text_at(
+        &call1("Text", call1("Row", Expr::List(pieces.into()))),
+        width,
+        font_size,
+        family,
+        whole_words,
+        proportional,
+      )
+    }
     "Row" if args.len() == 1 => {
       let Expr::List(items) = &args[0] else {
         return None;
@@ -7905,10 +8004,18 @@ fn wrap_pane_text_at(
         return None;
       }
       // The line holds as many glyphs as fit at its largest font size
-      // (a piece's own `Style` size, else the surrounding one).
+      // (a piece's own `Style` size, else the surrounding one). A piece of
+      // white space alone (a trailing `"\n"`) draws no glyph to size.
       let line_size = styles
         .iter()
-        .map(|d| d.as_deref().and_then(style_font_size).unwrap_or(font_size))
+        .zip(&items)
+        .filter(|(_, item)| {
+          pane_row_piece(item)
+            .is_none_or(|(text, _)| !text.trim().is_empty() || text.is_empty())
+        })
+        .map(|(d, _)| {
+          d.as_deref().and_then(style_font_size).unwrap_or(font_size)
+        })
         .fold(0.0_f64, f64::max);
       let line_size = if line_size > 0.0 {
         line_size

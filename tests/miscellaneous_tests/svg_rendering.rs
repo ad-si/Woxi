@@ -6052,6 +6052,69 @@ mod tests {
       );
     }
 
+    /// `Row[{Text[…]}, ImageSize -> {w, h}]` sets its text in a `w` × `h`
+    /// box, broken into lines that fit the width, as a `Pane` of that size
+    /// does, rather than as one line running far past the box.
+    #[test]
+    fn a_sized_row_of_text_wraps_at_its_width() {
+      let svg = woxi::interpret(
+        r#"ExportString[Row[{Text[Style["one two three four five six seven eight nine ten", 12]]}, ImageSize -> {100, 80}], "SVG"]"#,
+      )
+      .unwrap();
+      assert!(
+        svg.starts_with("<svg width=\"100\" height=\"80\""),
+        "the row takes its box: {svg}"
+      );
+      for line in ["one two three four", "five six seven", "eight nine ten"] {
+        assert!(svg.contains(&format!(">{line}</text>")), "{line}: {svg}");
+      }
+    }
+
+    /// A list of rules shown under `Text` in a sized `Row` breaks between
+    /// its rules, never between a rule's sides and its arrow.
+    #[test]
+    fn a_sized_row_of_a_rule_list_breaks_between_rules() {
+      let svg = woxi::interpret(
+        r#"ExportString[Row[{Text[Style[{"a" -> "b", "c" -> "d", "e" -> "f", "g" -> "h", "i" -> "j"}, 10]]}, ImageSize -> 60], "SVG"]"#,
+      )
+      .unwrap();
+      for line in [
+        "{a\u{a0}→\u{a0}b,",
+        "c\u{a0}→\u{a0}d,",
+        "e\u{a0}→\u{a0}f,",
+        "g\u{a0}→\u{a0}h,",
+        "i\u{a0}→\u{a0}j}",
+      ] {
+        assert!(svg.contains(&format!(">{line}</text>")), "{line}: {svg}");
+      }
+    }
+
+    /// A trailing `"\n"` beside smaller `Text` in a sized `Row` draws no
+    /// glyph, so it does not make the lines break at its larger default
+    /// font size: the text breaks the same as without it.
+    #[test]
+    fn a_trailing_newline_does_not_shorten_the_lines_of_a_sized_row() {
+      let lines = |code: &str| -> Vec<String> {
+        let svg = woxi::interpret(code).unwrap();
+        svg
+          .split("<text")
+          .skip(1)
+          .filter_map(|t| {
+            let body = &t[t.find('>')? + 1..t.find("</text>")?];
+            (!body.trim().is_empty()).then(|| body.to_string())
+          })
+          .collect()
+      };
+      let with_newline = lines(
+        r#"ExportString[Row[{Text[Style["one two three four five six seven eight nine ten", 10]], "\n"}, ImageSize -> 100], "SVG"]"#,
+      );
+      let without = lines(
+        r#"ExportString[Row[{Text[Style["one two three four five six seven eight nine ten", 10]]}, ImageSize -> 100], "SVG"]"#,
+      );
+      assert!(without.len() > 1, "the text wraps: {without:?}");
+      assert_eq!(with_newline, without);
+    }
+
     /// `Pane[content, {width, height}]` reserves a fixed box in the
     /// FrontEnd; content taller than it is clipped there rather than drawn
     /// past it — there is no scrollbar in a static rendering. Without this,

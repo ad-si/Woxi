@@ -2,6 +2,11 @@
 
 # Unreleased
 
+- `Row[{Text[…], …}, ImageSize -> {w, h}]` sets its text in a `w` × `h`
+    box like a `Pane` of that size, breaking it into lines that fit the
+    width and placing them flush left at the top, instead of drawing one
+    line far past the box. A list of rules under `Text` breaks between
+    its rules, and a trailing `"\n"` no longer makes the lines break early.
 - An `Invisible[…]` item of a `Row` or `Column` that holds a layout (a
     `Grid`, `Column`, …) reserves the room that layout is drawn with and
     paints nothing. It used to be measured as the layout's source text,
