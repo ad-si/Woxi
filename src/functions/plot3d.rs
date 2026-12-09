@@ -12527,7 +12527,7 @@ fn eval_view_direction(expr: &Expr) -> Option<[f64; 3]> {
 /// corner between them: each direction sets its own coordinate, so
 /// `{Left, Top}` is `{-2, 0, 2}`. `(None, false)` when the setting is not
 /// understood.
-fn parse_view_point(value: &Expr) -> (Option<[f64; 3]>, bool) {
+pub(crate) fn parse_view_point(value: &Expr) -> (Option<[f64; 3]>, bool) {
   fn symbolic_direction(expr: &Expr) -> Option<[f64; 3]> {
     match expr {
       Expr::Identifier(s) => match s.as_str() {
@@ -12574,7 +12574,7 @@ fn parse_box_ratios(value: &Expr) -> Option<[f64; 3]> {
     .filter(|r| r.iter().all(|v| *v > 0.0 && v.is_finite()))
 }
 
-fn eval_vec3(expr: &Expr) -> Option<[f64; 3]> {
+pub(crate) fn eval_vec3(expr: &Expr) -> Option<[f64; 3]> {
   let Expr::List(items) = &evaluate_expr_to_expr(strip_dynamic(expr)).ok()?
   else {
     return None;
