@@ -25117,6 +25117,50 @@ mod plot3d {
       assert!(svg.contains("stroke=\"rgb(0,0,255)\""), "{svg}");
     }
 
+    /// A `Directive` nested in a `LabelStyle` list styles the labels just
+    /// like its bare directives: `{Directive[Medium]}` is `Medium`, and
+    /// `{Directive[Red, Bold], 14}` is `{Red, Bold, 14}`.
+    #[test]
+    fn label_style_list_of_directive_styles_the_labels() {
+      let label_attrs = |code: &str| -> Vec<String> {
+        export_svg(code)
+          .lines()
+          .filter(|l| l.contains("font-size="))
+          .map(|l| {
+            let size = l.split("font-size=\"").nth(1).unwrap();
+            let size = size.split('"').next().unwrap().to_string();
+            let fill = l.split("fill=\"").nth(1).unwrap();
+            let fill = fill.split('"').next().unwrap();
+            let bold = l.contains("font-weight=\"bold\"");
+            format!("{size} {fill} {bold}")
+          })
+          .collect()
+      };
+      for (nested, flat) in [
+        (
+          "ListPlot[{1, 2, 3}, Frame -> True, \
+           LabelStyle -> {Directive[Medium]}]",
+          "ListPlot[{1, 2, 3}, Frame -> True, LabelStyle -> Medium]",
+        ),
+        (
+          "Plot[x, {x, 0, 1}, LabelStyle -> {Directive[Red, Bold], 14}]",
+          "Plot[x, {x, 0, 1}, LabelStyle -> {Red, Bold, 14}]",
+        ),
+      ] {
+        let nested_attrs = label_attrs(nested);
+        assert!(!nested_attrs.is_empty(), "{nested}");
+        assert_eq!(nested_attrs, label_attrs(flat), "{nested}");
+      }
+      // The nested directive really does style them (not both unstyled).
+      assert_ne!(
+        label_attrs(
+          "ListPlot[{1, 2, 3}, Frame -> True, \
+           LabelStyle -> {Directive[Medium]}]"
+        ),
+        label_attrs("ListPlot[{1, 2, 3}, Frame -> True]")
+      );
+    }
+
     /// An `AxesStyle` of only `Opacity[0]` (no color) hides the axis lines
     /// while a `TicksStyle` with full opacity keeps the tick marks, both in
     /// a `Graphics` (or `Show`) and in a `Plot`.

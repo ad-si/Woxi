@@ -855,11 +855,16 @@ pub(crate) fn parse_style_directive_args(
   let mut font_size = None;
   let mut named = None;
   // A list of directives applies each of them in turn, so
-  // `Style[expr, {Orange, 18}]` is the same as `Style[expr, Orange, 18]`.
+  // `Style[expr, {Orange, 18}]` is the same as `Style[expr, Orange, 18]`;
+  // a `Directive[…]` groups them the same way, at any depth, so
+  // `LabelStyle -> {Directive[Medium]}` is the same as `LabelStyle -> Medium`.
   fn flatten_directives<'a>(args: &'a [Expr], out: &mut Vec<&'a Expr>) {
     for arg in args {
       match arg {
         Expr::List(items) => flatten_directives(items, out),
+        Expr::FunctionCall { name, args } if name == "Directive" => {
+          flatten_directives(args, out);
+        }
         other => out.push(other),
       }
     }
