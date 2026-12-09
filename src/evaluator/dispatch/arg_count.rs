@@ -176,7 +176,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "BondQ" => Some((2, 2)),
     "BooleanConvert" => Some((1, 2)),
     "BooleanCountingFunction" => Some((2, 3)),
-    "BooleanMinimize" => Some((1, 2)),
+    "BooleanMinimize" => Some((1, 3)),
     "BooleanQ" => Some((1, 1)),
     "BooleanMinterms" => Some((1, 3)),
     // BooleanTable checks its own count: the 1-argument form is valid even

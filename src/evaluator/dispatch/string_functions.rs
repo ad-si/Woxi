@@ -364,6 +364,28 @@ pub fn dispatch_string_functions(
     "HammingDistance" if args.len() == 2 || args.len() == 3 => {
       return Some(crate::functions::string_ast::hamming_distance_ast(args));
     }
+    // CharacterCounts / LetterCounts count the characters of a string or
+    // of the strings in a (nested) list; anything else is reported, with a
+    // bad n-gram length after it.
+    "CharacterCounts" | "LetterCounts"
+      if !args.is_empty() && !strings_at_leaves(&args[0]) =>
+    {
+      crate::emit_message(&format!(
+        "{name}::arg1: String or list of strings expected in position 1."
+      ));
+      if let Some(n) = args.get(1)
+        && !matches!(n, Expr::Rule { .. })
+        && !matches!(n, Expr::Integer(k) if *k >= 1)
+      {
+        crate::emit_message(&format!(
+          "{name}::arg2: Positive integer expected in position 2."
+        ));
+      }
+      return Some(Ok(Expr::FunctionCall {
+        name: name.to_string(),
+        args: args.to_vec().into(),
+      }));
+    }
     // CharacterCounts / LetterCounts [s, …, IgnoreCase -> b]: with True the
     // string is lower-cased first; False is the default.
     "CharacterCounts" | "LetterCounts"
@@ -695,4 +717,13 @@ fn source_convention(
     }
   }
   Convention::LineColumn
+}
+
+/// A string, or a list (at any depth) of strings only.
+fn strings_at_leaves(e: &Expr) -> bool {
+  match e {
+    Expr::String(_) => true,
+    Expr::List(items) => items.iter().all(strings_at_leaves),
+    _ => false,
+  }
 }

@@ -1005,3 +1005,188 @@ mod generic_option_values {
     );
   }
 }
+
+// Divergences from wolframscript found by a differential sweep.
+mod differential_sweep {
+  use super::*;
+
+  #[test]
+  fn kelvin_functions_at_zero() {
+    check(
+      "Table[{KelvinBer[n, 0], KelvinBei[n, 0], KelvinKer[n, 0], \
+       KelvinKei[n, 0]}, {n, {-2, -1/2, 0, 1, 2, 5/2}}]",
+      "{{ComplexInfinity, ComplexInfinity, 1/2, ComplexInfinity}, \
+       {ComplexInfinity, ComplexInfinity, ComplexInfinity, ComplexInfinity}, \
+       {1, 0, Infinity, -1/4*Pi}, \
+       {0, 0, ComplexInfinity, ComplexInfinity}, \
+       {0, 0, 1/2, ComplexInfinity}, \
+       {0, 0, ComplexInfinity, ComplexInfinity}}",
+      &[],
+    );
+    // A machine argument gives a machine number, but an exact 0 stays.
+    check(
+      "{KelvinBer[0, 0.], KelvinBei[0, 0.], KelvinBer[2.5, 0.], \
+       KelvinKer[2., 0], KelvinKei[0.], KelvinKer[0.]}",
+      "{1., 0., 0, 0.5, -0.7853981633974483, Infinity}",
+      &[],
+    );
+    check(
+      "{KelvinBer[0], KelvinKei[0], KelvinKer[x, 0], KelvinKei[x, 0]}",
+      "{1, -1/4*Pi, KelvinKer[x, 0], Indeterminate}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn reciprocal_inverse_trig_on_the_real_axis() {
+    // ArcCot[-0.] is Pi/2 like ArcCot[0.], not the -Pi/2 of ArcTan[1/-0.].
+    check(
+      "{ArcCot[-0.], ArcCotDegrees[-0.]}",
+      "{1.5707963267948966, 90.}",
+      &[],
+    );
+    // A complex argument with a zero imaginary part keeps the value at the
+    // real number, as a complex one.
+    check(
+      "{ArcCot[Complex[1., 0.]], ArcCot[Complex[0., 0.]], \
+       ArcCoth[Complex[2., 0.]], ArcTanh[Complex[0.5, 0.]], \
+       ArcTanh[Complex[2., 0.]], ArcCsch[Complex[-2., 0.]], \
+       ArcSech[Complex[2., 0.]], ArcTanh[Complex[1., 0.]]}",
+      "{0.7853981633974483 + 0.*I, 1.5707963267948966 + 0.*I, \
+       0.5493061443340549 + 0.*I, 0.5493061443340549 + 0.*I, \
+       0.5493061443340549 - 1.5707963267948966*I, \
+       -0.48121182505960347 + 0.*I, 0. + 1.0471975511965976*I, \
+       Indeterminate}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn boolean_minimize_under_a_condition() {
+    check(
+      "{BooleanMinimize[x, x], BooleanMinimize[x || y, !x], \
+       BooleanMinimize[x && y, z], BooleanMinimize[x && y, x && !y], \
+       BooleanMinimize[Xor[a, b], a || b], \
+       BooleanMinimize[x || y, \"CNF\", !x], BooleanMinimize[x, \"DNF\", 1]}",
+      "{True, y, x && y, False,  !a ||  !b, y, x}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn boolean_minimize_forms() {
+    check(
+      "Table[BooleanMinimize[(a || b) && (c || !a), f], \
+       {f, {\"ANF\", \"NAND\", \"NOR\", \"AND\", \"OR\", \"dnf\"}}]",
+      "{Xor[b, a && b, a && c], Nand[Nand[a, c], Nand[ !a, b]], \
+       Nor[Nor[ !a, c], Nor[a, b]],  !(a &&  !c) &&  !( !a &&  !b),  \
+       !( !a ||  !c) ||  !(a ||  !b), (a && c) || ( !a && b)}",
+      &[],
+    );
+    check(
+      "BooleanMinimize[x, \"foo\"]",
+      "BooleanMinimize[x, foo]",
+      &[
+        "BooleanMinimize::bform: foo is not a valid Boolean expression form \
+         specification.",
+      ],
+    );
+    check(
+      "BooleanMinimize[x, y, z]",
+      "BooleanMinimize[x, y, z]",
+      &[
+        "BooleanMinimize::bform: y is not a valid Boolean expression form \
+         specification.",
+      ],
+    );
+  }
+
+  #[test]
+  fn logical_expand_of_a_list() {
+    let elist = |l: &str| {
+      format!(
+        "LogicalExpand::elist: List encountered during logical expansion \
+         of {l}."
+      )
+    };
+    check(
+      "LogicalExpand[{a -> 1}]",
+      "LogicalExpand[{a -> 1}]",
+      &[&elist("{a -> 1}")],
+    );
+    check(
+      "LogicalExpand[a || (b && {c})]",
+      "LogicalExpand[a || (b && {c})]",
+      &[&elist("{c}")],
+    );
+    // A negated list, or one inside another head, is left alone.
+    check(
+      "{LogicalExpand[Nand[a, {b}]], LogicalExpand[Implies[{a}, b]], \
+       LogicalExpand[(a && b) || f[{c}]]}",
+      "{ !a ||  !{b}, b ||  !{a}, (a && b) || f[{c}]}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn character_counts_of_a_non_string() {
+    let arg1 = |h: &str| {
+      format!("{h}::arg1: String or list of strings expected in position 1.")
+    };
+    check(
+      "CharacterCounts[5]",
+      "CharacterCounts[5]",
+      &[&arg1("CharacterCounts")],
+    );
+    check(
+      "CharacterCounts[{\"ab\", 5}, 2]",
+      "CharacterCounts[{ab, 5}, 2]",
+      &[&arg1("CharacterCounts")],
+    );
+    check(
+      "LetterCounts[5, \"x\"]",
+      "LetterCounts[5, x]",
+      &[
+        &arg1("LetterCounts"),
+        "LetterCounts::arg2: Positive integer expected in position 2.",
+      ],
+    );
+    check("CharacterCounts[{{\"ab\"}}]", "{{<|b -> 1, a -> 1|>}}", &[]);
+  }
+
+  #[test]
+  fn map_indexed_over_rules_and_patterns() {
+    check(
+      "{MapIndexed[f, a -> b], MapIndexed[f, a :> b], MapIndexed[f, x_], \
+       MapIndexed[f, 1/2]}",
+      "{f[a, {1}] -> f[b, {2}], f[a, {1}] :> f[b, {2}], \
+       Pattern[f[x, {1}], f[_, {2}]], 1/2}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn pattern_and_optional_display() {
+    check(
+      "{Pattern[f[x], _], Pattern[x, a_], Pattern[x, a:b:c], \
+       Optional[a, 1], Optional[f[a_], 1], Optional[_h, 1], \
+       Pattern[x, Optional[a_, 1]]}",
+      "{Pattern[f[x], _], x:(a_), x:(a:b:c), Optional[a, 1], \
+       Optional[f[a_], 1], _h:1, x:(a_:1)}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn named_pattern_with_a_default_chain() {
+    // `x:a_:1` closes the whole named pattern with the default.
+    check(
+      "ToString[FullForm[Hold[x:a_:1, x:a_h:1, x:(a_:1)]]]",
+      "Hold[Optional[Pattern[x, Pattern[a, Blank[]]], 1], \
+       Optional[Pattern[x, Pattern[a, Blank[h]]], 1], \
+       Pattern[x, Optional[Pattern[a, Blank[]], 1]]]",
+      &[],
+    );
+    check("f[x:a_:1] := x; f[]", "1", &[]);
+  }
+}

@@ -1651,9 +1651,40 @@ pub fn logical_expand_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   let expr = evaluate_expr_to_expr(&args[0])?;
+  if let Some(list) = unexpandable_list(&expr, true) {
+    crate::emit_message(&format!(
+      "LogicalExpand::elist: List encountered during logical expansion of \
+       {}.",
+      crate::syntax::expr_to_string(list)
+    ));
+    return Ok(unevaluated("LogicalExpand", args));
+  }
   let expr = expand_series_equations(&expr)?;
   let expr = expand_equations(&expr);
   Ok(normalize_not(&simplify_sorted_dnf(&to_dnf(&expr))))
+}
+
+/// The first list `LogicalExpand` would have to expand as a truth value:
+/// one that stays un-negated (`positive`) among the operands of the logical
+/// connectives, or any one under `Xor` or `Equivalent`. A negated list
+/// (`!{a}`, `Nand[a, {b}]`) is left as it is, and so is one inside any
+/// other head.
+fn unexpandable_list(expr: &Expr, positive: bool) -> Option<&Expr> {
+  let Expr::FunctionCall { name, args } = expr else {
+    return (positive && matches!(expr, Expr::List(_))).then_some(expr);
+  };
+  match name.as_str() {
+    "And" | "Or" => args.iter().find_map(|a| unexpandable_list(a, positive)),
+    "Not" | "Nand" | "Nor" => {
+      args.iter().find_map(|a| unexpandable_list(a, !positive))
+    }
+    "Implies" if args.len() == 2 => unexpandable_list(&args[0], !positive)
+      .or_else(|| unexpandable_list(&args[1], positive)),
+    "Xor" | "Equivalent" => args.iter().find_map(|a| {
+      unexpandable_list(a, true).or_else(|| unexpandable_list(a, false))
+    }),
+    _ => None,
+  }
 }
 
 /// Equations as `LogicalExpand` leaves them: list equations threaded
@@ -3929,37 +3960,85 @@ pub fn boolean_function_rules_ast(
   Ok(bdd_object(&table, n))
 }
 
-/// BooleanMinimize[expr] or BooleanMinimize[expr, form] - Find the minimal
-/// sum-of-products form, or with `"CNF"` the minimal product-of-sums form.
+/// BooleanMinimize[expr], BooleanMinimize[expr, form] or
+/// BooleanMinimize[expr, form, cond] - the minimal sum-of-products form
+/// (`"CNF"`: product-of-sums) of `expr`, its value free wherever `cond`
+/// fails. A non-string second argument is the condition, with the default
+/// form. The other forms of `BooleanConvert` are reached from the minimal
+/// DNF (`"NAND"`, `"OR"`, `"ANF"`) or CNF (`"NOR"`, `"AND"`).
 pub fn boolean_minimize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  match args {
-    [expr] => minimize_dnf(expr, args),
-    [expr, Expr::String(form)] => match form.as_str() {
-      "DNF" | "SOP" => minimize_dnf(expr, args),
-      // Minimize the complement and negate the result back into a CNF.
-      "CNF" | "POS" => {
-        let dnf = minimize_dnf(&call1("Not", expr.clone()), args)?;
-        if matches!(&dnf, Expr::FunctionCall { name, .. } if name == "BooleanMinimize")
-        {
-          return Ok(Expr::FunctionCall {
-            name: "BooleanMinimize".to_string(),
-            args: args.to_vec().into(),
-          });
-        }
-        evaluate_expr_to_expr(&Expr::FunctionCall {
-          name: "BooleanConvert".to_string(),
-          args: vec![call1("Not", dnf), Expr::String("CNF".to_string())].into(),
-        })
+  let (expr, form, cond) = match args {
+    [expr] => (expr, "DNF".to_string(), None),
+    [expr, Expr::String(form)] => (expr, form.to_uppercase(), None),
+    [expr, cond] => (expr, "DNF".to_string(), Some(cond)),
+    [expr, Expr::String(form), cond] => (expr, form.to_uppercase(), Some(cond)),
+    [_, form, _] => {
+      crate::emit_message(&format!(
+        "BooleanMinimize::bform: {} is not a valid Boolean expression form \
+         specification.",
+        crate::syntax::expr_to_string(form)
+      ));
+      return Ok(unevaluated("BooleanMinimize", args));
+    }
+    _ => return Ok(unevaluated("BooleanMinimize", args)),
+  };
+  let cond = cond.cloned().unwrap_or_else(|| bool_expr(true));
+  let still_held = |e: &Expr| matches!(e, Expr::FunctionCall { name, .. } if name == "BooleanMinimize");
+  let convert = |e: Expr, to: &str| {
+    evaluate_expr_to_expr(&Expr::FunctionCall {
+      name: "BooleanConvert".to_string(),
+      args: vec![e, Expr::String(to.to_string())].into(),
+    })
+  };
+  // Minimize the complement and negate the result back into a CNF.
+  let cnf = || -> Result<Option<Expr>, InterpreterError> {
+    let dnf = minimize_dnf(&call1("Not", expr.clone()), &cond, args)?;
+    if still_held(&dnf) {
+      return Ok(None);
+    }
+    convert(call1("Not", dnf), "CNF").map(Some)
+  };
+  let held = || Ok(unevaluated("BooleanMinimize", args));
+  match form.as_str() {
+    "DNF" | "SOP" => minimize_dnf(expr, &cond, args),
+    "CNF" | "POS" => {
+      Ok(cnf()?.unwrap_or_else(|| unevaluated("BooleanMinimize", args)))
+    }
+    "NAND" | "OR" | "ANF" => {
+      let dnf = minimize_dnf(expr, &cond, args)?;
+      if still_held(&dnf) {
+        held()
+      } else {
+        convert(dnf, &form)
       }
-      _ => Ok(unevaluated("BooleanMinimize", args)),
+    }
+    "NOR" | "AND" => match cnf()? {
+      Some(cnf) => convert(cnf, &form),
+      None => held(),
     },
-    _ => Ok(unevaluated("BooleanMinimize", args)),
+    _ => {
+      crate::emit_message(&format!(
+        "BooleanMinimize::bform: {form} is not a valid Boolean expression \
+         form specification.",
+        form = match &args[1] {
+          Expr::String(text) => text.clone(),
+          other => crate::syntax::expr_to_string(other),
+        }
+      ));
+      held()
+    }
   }
 }
 
-/// The minimal sum-of-products form of `expr`; `args` is what the call
-/// returns unevaluated when `expr` has too many variables to minimize.
-fn minimize_dnf(expr: &Expr, args: &[Expr]) -> Result<Expr, InterpreterError> {
+/// The minimal sum-of-products form of `expr` wherever `cond` holds (its
+/// value elsewhere is free); `args` is what the call returns unevaluated
+/// when there are too many variables to minimize.
+fn minimize_dnf(
+  expr: &Expr,
+  cond: &Expr,
+  args: &[Expr],
+) -> Result<Expr, InterpreterError> {
+  let unconditional = matches!(cond, Expr::Identifier(s) if s == "True");
   // Handle trivial cases
   if matches!(expr, Expr::Identifier(s) if s == "True") {
     return Ok(bool_expr(true));
@@ -3968,7 +4047,14 @@ fn minimize_dnf(expr: &Expr, args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(bool_expr(false));
   }
 
-  let var_list = boolean_variable_list(expr);
+  let var_list = if unconditional {
+    boolean_variable_list(expr)
+  } else {
+    boolean_variable_list(&Expr::FunctionCall {
+      name: "And".to_string(),
+      args: vec![expr.clone(), cond.clone()].into(),
+    })
+  };
   let n = var_list.len();
 
   // Limit to 20 variables
@@ -3980,13 +4066,29 @@ fn minimize_dnf(expr: &Expr, args: &[Expr]) -> Result<Expr, InterpreterError> {
     return evaluate_expr_to_expr(expr);
   }
 
+  // The inputs where `cond` fails (a condition that is not Boolean there
+  // does not fail).
+  let mut free: Vec<u64> = Vec::new();
+  if !unconditional {
+    let compiled = BoolNode::compile(cond, &var_list);
+    for bits in 0..(1u64 << n) {
+      let values = |i: usize| (bits >> i) & 1 == 1;
+      if boolean_value_under(cond, compiled.as_ref(), &var_list, &values)?
+        == Some(false)
+      {
+        free.push(bits);
+      }
+    }
+  }
+
   // Build truth table: collect minterms (variable assignments that give True)
   let mut minterms: Vec<u64> = Vec::new();
   let compiled = BoolNode::compile(expr, &var_list);
   for bits in 0..(1u64 << n) {
     let values = |i: usize| (bits >> i) & 1 == 1;
-    if boolean_value_under(expr, compiled.as_ref(), &var_list, &values)?
-      == Some(true)
+    if free.binary_search(&bits).is_err()
+      && boolean_value_under(expr, compiled.as_ref(), &var_list, &values)?
+        == Some(true)
     {
       minterms.push(bits);
     }
@@ -3995,12 +4097,15 @@ fn minimize_dnf(expr: &Expr, args: &[Expr]) -> Result<Expr, InterpreterError> {
   if minterms.is_empty() {
     return Ok(bool_expr(false));
   }
-  if minterms.len() == (1usize << n) {
+  if minterms.len() + free.len() == (1usize << n) {
     return Ok(bool_expr(true));
   }
 
-  // Quine-McCluskey: find prime implicants
-  let prime_implicants = quine_mccluskey(&minterms, n);
+  // Quine-McCluskey: find prime implicants, the free inputs merging with
+  // the true ones but left uncovered.
+  let mut cells = minterms.clone();
+  cells.extend_from_slice(&free);
+  let prime_implicants = quine_mccluskey(&cells, n);
 
   // Greedy set cover
   let cover = greedy_cover(&prime_implicants, &minterms);

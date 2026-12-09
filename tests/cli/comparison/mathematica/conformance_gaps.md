@@ -12726,3 +12726,17 @@ AspectRatio -> 2]` is 233 wide (wolframscript 236),
 `ComplexListPlot[{{1 + I, 2 + 2 I}, {1 - I, 2 - 2 I}}]` 112 (122) and
 `BarChart[{1, 3, 2}, AspectRatio -> 2]` 237 (229). Field plots (`ContourPlot`,
 `DensityPlot`, …) and `Histogram` match to within a point.
+
+## Kelvin functions at 0 for a complex order
+
+`KelvinBer`, `KelvinBei`, `KelvinKer` and `KelvinKei` at 0 evaluate for a
+real order (`KelvinKer[2, 0]` is `1/2`, `KelvinKei[0, 0]` is `-Pi/4`), but
+stay unevaluated for a complex one, where wolframscript gives
+`KelvinKer[I, 0]` as `Infinity` and `KelvinBer[-1 + I, 0]` as
+`ComplexInfinity` (and keeps `KelvinBer[I, 0]`). An arbitrary-precision 0
+(`KelvinKei[0, 0``20]`) also stays unevaluated.
+
+## BooleanMinimize with a list as the condition
+
+wolframscript threads `BooleanMinimize[x, {y}]` into `{x}`; Woxi keeps it
+unevaluated.

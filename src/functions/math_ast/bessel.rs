@@ -1418,6 +1418,79 @@ pub fn spherical_hankel_h2_ast(
 }
 
 // ─── Kelvin functions ─────────────────────────────────────────────────
+
+/// Which of the four Kelvin functions.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kelvin {
+  Ber,
+  Bei,
+  Ker,
+  Kei,
+}
+
+/// `Kelvin…[nu, 0]` for a real order, as wolframscript gives it: the
+/// series' constant term, `ComplexInfinity` where it has a pole, and a
+/// machine number only when an argument is one and the value is not 0.
+/// `None` (unevaluated) for a symbolic or complex order, but for `KelvinKei`
+/// which is `Indeterminate` there.
+fn kelvin_at_zero(kind: Kelvin, nu: &Expr, x: &Expr) -> Option<Expr> {
+  let x_inexact = match x {
+    Expr::Integer(0) => false,
+    Expr::Real(f) if *f == 0.0 => true,
+    _ => return None,
+  };
+  let nu_value = match nu {
+    Expr::Integer(n) => Some(*n as f64),
+    Expr::Real(f) => Some(*f),
+    Expr::FunctionCall { name, args }
+      if name == "Rational" && args.len() == 2 =>
+    {
+      crate::functions::math_ast::try_eval_to_f64(nu)
+    }
+    _ => None,
+  };
+  let Some(nu_value) = nu_value else {
+    let symbolic = !matches!(nu, Expr::Integer(_) | Expr::Real(_))
+      && crate::functions::math_ast::try_extract_complex_f64(nu).is_none();
+    return (kind == Kelvin::Kei && symbolic)
+      .then(|| Expr::Identifier("Indeterminate".into()));
+  };
+  let inexact = x_inexact || matches!(nu, Expr::Real(_));
+  let number = |exact: Expr, value: f64| {
+    if inexact { Expr::Real(value) } else { exact }
+  };
+  let pole = || Expr::Identifier("ComplexInfinity".into());
+  Some(match kind {
+    Kelvin::Ber | Kelvin::Bei if nu_value < 0.0 => pole(),
+    Kelvin::Ber if nu_value == 0.0 => number(Expr::Integer(1), 1.0),
+    Kelvin::Bei if nu_value == 0.0 => number(Expr::Integer(0), 0.0),
+    Kelvin::Ber | Kelvin::Bei => Expr::Integer(0),
+    Kelvin::Ker if nu_value == 0.0 => Expr::Identifier("Infinity".into()),
+    // ker_2 is the one order whose leading term is purely imaginary.
+    Kelvin::Ker if nu_value.abs() == 2.0 => number(
+      Expr::FunctionCall {
+        name: "Rational".into(),
+        args: vec![Expr::Integer(1), Expr::Integer(2)].into(),
+      },
+      0.5,
+    ),
+    Kelvin::Kei if nu_value == 0.0 => number(
+      Expr::FunctionCall {
+        name: "Times".into(),
+        args: vec![
+          Expr::FunctionCall {
+            name: "Rational".into(),
+            args: vec![Expr::Integer(-1), Expr::Integer(4)].into(),
+          },
+          Expr::Identifier("Pi".into()),
+        ]
+        .into(),
+      },
+      -std::f64::consts::FRAC_PI_4,
+    ),
+    Kelvin::Ker | Kelvin::Kei => pole(),
+  })
+}
 // Defined via BesselJ on a rotated argument:
 //   ber(x) + I·bei(x) = BesselJ[0, x·e^(3 Pi I/4)]
 //   ker(x) + I·kei(x) = e^(-Pi·I/2)·BesselK[0, x·e^(Pi I/4)]
@@ -1579,6 +1652,9 @@ pub fn kelvin_ber_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
   if args.len() == 2 {
+    if let Some(value) = kelvin_at_zero(Kelvin::Ber, &args[0], &args[1]) {
+      return Ok(value);
+    }
     let nu = match &args[0] {
       Expr::Integer(n) => Some(*n as f64),
       Expr::Real(f) => Some(*f),
@@ -1612,6 +1688,10 @@ pub fn kelvin_ber_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(build_complex_float_expr(rr, ri));
   }
   // KelvinBer[z] = KelvinBer[0, z] for exact/symbolic z (matches wolframscript).
+  if let Some(value) = kelvin_at_zero(Kelvin::Ber, &Expr::Integer(0), &args[0])
+  {
+    return Ok(value);
+  }
   Ok(call("KelvinBer", vec![Expr::Integer(0), args[0].clone()]))
 }
 
@@ -1623,6 +1703,9 @@ pub fn kelvin_bei_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
   if args.len() == 2 {
+    if let Some(value) = kelvin_at_zero(Kelvin::Bei, &args[0], &args[1]) {
+      return Ok(value);
+    }
     let nu = match &args[0] {
       Expr::Integer(n) => Some(*n as f64),
       Expr::Real(f) => Some(*f),
@@ -1656,6 +1739,10 @@ pub fn kelvin_bei_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(build_complex_float_expr(rr, ri));
   }
   // KelvinBei[z] = KelvinBei[0, z] for exact/symbolic z (matches wolframscript).
+  if let Some(value) = kelvin_at_zero(Kelvin::Bei, &Expr::Integer(0), &args[0])
+  {
+    return Ok(value);
+  }
   Ok(call("KelvinBei", vec![Expr::Integer(0), args[0].clone()]))
 }
 
@@ -1859,6 +1946,9 @@ pub fn kelvin_ker_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
   if args.len() == 2 {
+    if let Some(value) = kelvin_at_zero(Kelvin::Ker, &args[0], &args[1]) {
+      return Ok(value);
+    }
     let nu = match &args[0] {
       Expr::Integer(n) => Some(*n as f64),
       Expr::Real(f) => Some(*f),
@@ -1894,6 +1984,10 @@ pub fn kelvin_ker_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(build_complex_float_expr(rr, ri));
   }
   // KelvinKer[z] = KelvinKer[0, z] for exact/symbolic z (matches wolframscript).
+  if let Some(value) = kelvin_at_zero(Kelvin::Ker, &Expr::Integer(0), &args[0])
+  {
+    return Ok(value);
+  }
   Ok(call("KelvinKer", vec![Expr::Integer(0), args[0].clone()]))
 }
 
@@ -1905,6 +1999,9 @@ pub fn kelvin_kei_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
   if args.len() == 2 {
+    if let Some(value) = kelvin_at_zero(Kelvin::Kei, &args[0], &args[1]) {
+      return Ok(value);
+    }
     let nu = match &args[0] {
       Expr::Integer(n) => Some(*n as f64),
       Expr::Real(f) => Some(*f),
@@ -1940,6 +2037,10 @@ pub fn kelvin_kei_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(build_complex_float_expr(rr, ri));
   }
   // KelvinKei[z] = KelvinKei[0, z] for exact/symbolic z (matches wolframscript).
+  if let Some(value) = kelvin_at_zero(Kelvin::Kei, &Expr::Integer(0), &args[0])
+  {
+    return Ok(value);
+  }
   Ok(call("KelvinKei", vec![Expr::Integer(0), args[0].clone()]))
 }
 
