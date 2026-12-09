@@ -33082,3 +33082,116 @@ mod integrate_rational_scaled_denominator {
     }
   }
 }
+
+mod integrate_collected_linear_argument {
+  use super::*;
+
+  #[test]
+  fn sum_coefficient_is_collected_and_oriented() {
+    for (code, expected) in [
+      ("Integrate[Sin[x - x y], x]", "Cos[x*(-1 + y)]/(-1 + y)"),
+      ("Integrate[Cos[x - x y], x]", "Sin[x*(-1 + y)]/(-1 + y)"),
+      ("Integrate[Sin[x y - x], x]", "-(Cos[x*(-1 + y)]/(-1 + y))"),
+      ("Integrate[Sin[x (1 - y)], x]", "Cos[x*(-1 + y)]/(-1 + y)"),
+      ("Integrate[Sin[a x - b x], x]", "-(Cos[(a - b)*x]/(a - b))"),
+      ("Integrate[Cos[x y + x z], x]", "Sin[x*(y + z)]/(y + z)"),
+      (
+        "Integrate[Sinh[x - x y], x]",
+        "-(Cosh[x*(-1 + y)]/(-1 + y))",
+      ),
+      ("Integrate[Cosh[x - x y], x]", "Sinh[x*(-1 + y)]/(-1 + y)"),
+      (
+        "Integrate[Cos[1 + 2 x - x y], x]",
+        "-(Sin[1 - x*(-2 + y)]/(-2 + y))",
+      ),
+      (
+        "Integrate[Sin[1 + x y + x z], x]",
+        "-(Cos[1 + x*(y + z)]/(y + z))",
+      ),
+      // Exp collects without orienting.
+      ("Integrate[Exp[x - x y], x]", "E^(x*(1 - y))/(1 - y)"),
+      (
+        "Integrate[Exp[1 + 2 x - x y], x]",
+        "E^(1 + x*(2 - y))/(2 - y)",
+      ),
+      // A plain coefficient keeps the existing forms.
+      ("Integrate[Sin[1 + 2 x], x]", "-1/2*Cos[1 + 2*x]"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn product_to_sum_angles() {
+    for (code, expected) in [
+      (
+        "Integrate[Cos[a x] Sin[b x], x]",
+        "Cos[(a - b)*x]/(2*(a - b)) - Cos[(a + b)*x]/(2*(a + b))",
+      ),
+      (
+        "Integrate[Sin[2 x] Sin[x y], x]",
+        "Sin[x*(-2 + y)]/(2*(-2 + y)) - Sin[x*(2 + y)]/(2*(2 + y))",
+      ),
+      (
+        "Integrate[Sin[x y] Cos[2 x], x]",
+        "-1/2*Cos[x*(-2 + y)]/(-2 + y) - Cos[x*(2 + y)]/(2*(2 + y))",
+      ),
+      (
+        "Integrate[Cos[x y] Sin[2 x], x]",
+        "Cos[x*(-2 + y)]/(2*(-2 + y)) - Cos[x*(2 + y)]/(2*(2 + y))",
+      ),
+      // A difference angle of exactly 2 x integrates as Sin[x] Cos[x] ...
+      (
+        "Integrate[Sin[3 x] Cos[x], x]",
+        "-1/2*Cos[x]^2 - Cos[4*x]/8",
+      ),
+      ("Integrate[Sin[x] Cos[3 x], x]", "Cos[x]^2/2 - Cos[4*x]/8"),
+      (
+        "Integrate[Sin[3 x + 1] Cos[x + 1], x]",
+        "-1/2*Cos[x]^2 - Cos[2 + 4*x]/8",
+      ),
+      // ... unless the sum angle is constant.
+      (
+        "Integrate[Sin[x + 1] Cos[1 - x], x]",
+        "-1/4*Cos[2*x] + (x*Sin[2])/2",
+      ),
+      (
+        "Integrate[Sin[6 x] Cos[2 x], x]",
+        "-1/8*Cos[4*x] - Cos[8*x]/16",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn numeric_multiple_of_a_term_integral_is_distributed() {
+    for (code, expected) in [
+      (
+        "Integrate[(Cos[x y] + Tan[x]) Sin[2 x], x]",
+        "x + Cos[x*(-2 + y)]/(2*(-2 + y)) - Cos[x*(2 + y)]/(2*(2 + y)) \
+         - Sin[2*x]/2",
+      ),
+      (
+        "Integrate[Tan[x] Sin[2 x] + Sin[x], x]",
+        "x - Cos[x] - Sin[2*x]/2",
+      ),
+      (
+        "Integrate[3 Sin[x]^3 + Cos[x], x]",
+        "(-9*Cos[x])/4 + Cos[3*x]/4 + Sin[x]",
+      ),
+      (
+        "Integrate[(x + x^2)/2 + Sin[x], x]",
+        "x^2/4 + x^3/6 - Cos[x]",
+      ),
+      // A single term keeps its multiple outside.
+      ("Integrate[Tan[x] Sin[2 x], x]", "2*(x/2 - Sin[2*x]/4)"),
+      (
+        "Integrate[Tan[x] Sin[2 x] + Sin[x]^2, x]",
+        "3*(x/2 - Sin[2*x]/4)",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}

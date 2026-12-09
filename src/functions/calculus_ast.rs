@@ -1343,6 +1343,32 @@ fn antiderivative_is_contradicted(
 /// `c*(t1 + t2 + …)` with every factor but the sum free of `var` and the
 /// sum not a polynomial in `var`, as the evaluated sum `c*t1 + c*t2 + …`.
 /// `None` for any other shape.
+/// `n*(a + b)` → `n*a + n*b` for a rational `n`; anything else is returned
+/// evaluated but otherwise unchanged.
+fn distribute_numeric_multiple(expr: Expr) -> Expr {
+  let evaluated =
+    crate::evaluator::evaluate_expr_to_expr(&expr).unwrap_or(expr);
+  if let Expr::FunctionCall { name, args } = &evaluated
+    && name == "Times"
+    && let [
+      n,
+      Expr::FunctionCall {
+        name: sum,
+        args: terms,
+      },
+    ] = args.as_slice()
+    && sum == "Plus"
+    && (matches!(n, Expr::Integer(_))
+      || matches!(n, Expr::FunctionCall { name, .. } if name == "Rational"))
+  {
+    let distributed =
+      plus(terms.iter().map(|t| times2(n.clone(), t.clone())).collect());
+    return crate::evaluator::evaluate_expr_to_expr(&distributed)
+      .unwrap_or(evaluated);
+  }
+  evaluated
+}
+
 fn distribute_constant_over_sum(expr: &Expr, var: &str) -> Option<Expr> {
   let Expr::FunctionCall { name, args } = expr else {
     return None;
@@ -5934,24 +5960,80 @@ fn try_integrate_trig_product_to_sum(
     arg1.clone(),
   ))
   .unwrap_or_else(|_| simplify(minus2(arg0.clone(), arg1.clone())));
+  // The combined angle is written collected in `var`, as Wolfram does:
+  // `Cos[(a - b)*x]`, not `Cos[a*x - b*x]`.
+  let collect = |e: Expr| {
+    crate::evaluator::evaluate_function_call_ast(
+      "Collect",
+      &[e.clone(), id_expr(var)],
+    )
+    .unwrap_or(e)
+  };
+  let (sum_arg, diff_arg) = (collect(sum_arg), collect(diff_arg));
+  // The difference angle's coefficient of `var` is oriented so its first
+  // non-numeric term is positive (`x*(-2 + y)`, not `x*(2 - y)`), Cos
+  // being even and Sin odd.
+  let flip_diff = extract_linear_coefficient(&diff_arg, var)
+    .and_then(|c| crate::evaluator::evaluate_expr_to_expr(&c).ok())
+    .is_some_and(|c| {
+      crate::functions::collect_additive_terms(&c)
+        .iter()
+        .find(|t| !matches!(t, Expr::Integer(_) | Expr::Real(_))
+          && !matches!(t, Expr::FunctionCall { name, .. } if name == "Rational"))
+        .is_some_and(crate::functions::math_ast::term_is_negative)
+    });
+  let (diff_arg, sin_diff_sign) = if flip_diff {
+    (
+      collect(
+        crate::evaluator::evaluate_expr_to_expr(&neg1(diff_arg.clone()))
+          .unwrap_or(diff_arg),
+      ),
+      -1,
+    )
+  } else {
+    (diff_arg, 1)
+  };
   let half_of = |e: Expr| div2(e, Expr::Integer(2));
+  // A difference angle of exactly `2 var` is the double angle of `var`
+  // itself, which Wolfram integrates as `Sin[x] Cos[x]`:
+  // `∫ Sin[3 x] Cos[x]` is `-Cos[x]^2/2 - Cos[4 x]/8` (but a constant sum
+  // angle keeps it: `∫ Sin[x + 1] Cos[1 - x]` has `-Cos[2 x]/4`).
+  let is_zero = |e: Expr| {
+    crate::evaluator::evaluate_expr_to_expr(&e)
+      .is_ok_and(|v| matches!(v, Expr::Integer(0)))
+  };
+  let double_var = times2(Expr::Integer(2), id_expr(var));
+  let double_angle_sign = if is_constant_wrt(&sum_arg, var) {
+    None
+  } else if is_zero(minus2(diff_arg.clone(), double_var.clone())) {
+    Some(1)
+  } else if is_zero(plus2(diff_arg.clone(), double_var)) {
+    Some(-1)
+  } else {
+    None
+  };
+  let sin_diff = || {
+    let term = match double_angle_sign {
+      Some(sign) => times(vec![
+        Expr::Integer(sign),
+        call1("Sin", id_expr(var)),
+        call1("Cos", id_expr(var)),
+      ]),
+      None => half_of(call1("Sin", diff_arg.clone())),
+    };
+    if sin_diff_sign < 0 { neg1(term) } else { term }
+  };
   let rewritten = match (name0, name1) {
     ("Sin", "Sin") => minus2(
-      half_of(call1("Cos", diff_arg)),
+      half_of(call1("Cos", diff_arg.clone())),
       half_of(call1("Cos", sum_arg)),
     ),
     ("Cos", "Cos") => plus2(
-      half_of(call1("Cos", diff_arg)),
+      half_of(call1("Cos", diff_arg.clone())),
       half_of(call1("Cos", sum_arg)),
     ),
-    ("Sin", "Cos") => plus2(
-      half_of(call1("Sin", sum_arg)),
-      half_of(call1("Sin", diff_arg)),
-    ),
-    ("Cos", "Sin") => minus2(
-      half_of(call1("Sin", sum_arg)),
-      half_of(call1("Sin", diff_arg)),
-    ),
+    ("Sin", "Cos") => plus2(half_of(call1("Sin", sum_arg)), sin_diff()),
+    ("Cos", "Sin") => minus2(half_of(call1("Sin", sum_arg)), sin_diff()),
     _ => return None,
   };
 
@@ -7879,6 +7961,16 @@ fn try_integrate_linear_shift(expr: &Expr, var: &str) -> Option<Expr> {
     times2(a.clone(), var_expr.clone()),
   ))
   .ok()?;
+  let offset = crate::evaluator::evaluate_function_call_ast(
+    "Expand",
+    std::slice::from_ref(&offset),
+  )
+  .unwrap_or(offset);
+  if let Some(result) =
+    try_integrate_collected_linear_arg(expr, &a, &offset, var)
+  {
+    return Some(result);
+  }
   if matches!(offset, Expr::Integer(0) | Expr::Real(0.0)) {
     return None;
   }
@@ -7893,6 +7985,83 @@ fn try_integrate_linear_shift(expr: &Expr, var: &str) -> Option<Expr> {
   }
   let antiderivative = integrate(&plain, var)?;
   Some(div2(substitute_expr(&antiderivative, &var_expr, arg), a))
+}
+
+/// ∫ f[b + c x] dx for a coefficient `c` that is a sum (`2 - y`), which
+/// Wolfram writes with the argument collected in `x`. The even/odd circular
+/// functions also orient `c` so its first symbolic term is positive:
+///   ∫ Sin[x - x y]     = Cos[x*(-1 + y)]/(-1 + y)
+///   ∫ Cos[1 + 2x - xy] = -(Sin[1 - x*(-2 + y)]/(-2 + y))
+///   ∫ Exp[x - x y]     = E^(x*(1 - y))/(1 - y)
+/// The hyperbolic pair is only covered without an offset; with one,
+/// Wolfram expands into exponentials.
+fn try_integrate_collected_linear_arg(
+  expr: &Expr,
+  coefficient: &Expr,
+  offset: &Expr,
+  var: &str,
+) -> Option<Expr> {
+  let head = match expr {
+    Expr::FunctionCall { name, args } if args.len() == 1 => name.as_str(),
+    Expr::BinaryOp {
+      op: BinaryOperator::Power,
+      left,
+      ..
+    } if matches!(left.as_ref(), Expr::Identifier(e) | Expr::Constant(e) if e == "E") => {
+      "Exp"
+    }
+    Expr::FunctionCall { name, args }
+      if name == "Power"
+        && args.len() == 2
+        && matches!(&args[0], Expr::Identifier(e) | Expr::Constant(e) if e == "E") =>
+    {
+      "Exp"
+    }
+    _ => return None,
+  };
+  let zero_offset = matches!(offset, Expr::Integer(0) | Expr::Real(0.0));
+  let orients = match head {
+    "Sin" | "Cos" => true,
+    "Sinh" | "Cosh" if zero_offset => true,
+    "Exp" => false,
+    _ => return None,
+  };
+  let terms = crate::functions::collect_additive_terms(coefficient);
+  if terms.len() < 2 {
+    return None;
+  }
+  let flip = orients
+    && terms
+      .iter()
+      .find(|t| {
+        !matches!(t, Expr::Integer(_) | Expr::Real(_))
+          && !matches!(t, Expr::FunctionCall { name, .. } if name == "Rational")
+      })
+      .is_some_and(crate::functions::math_ast::term_is_negative);
+  let eval = |e: &Expr| crate::evaluator::evaluate_expr_to_expr(e).ok();
+  let var_expr = id_expr(var);
+  let (slope, sign) = if flip {
+    (eval(&neg1(coefficient.clone()))?, -1)
+  } else {
+    (coefficient.clone(), 1)
+  };
+  let scaled = eval(&times2(slope.clone(), var_expr.clone()))?;
+  let written = match (zero_offset, sign) {
+    (true, 1) => scaled,
+    (true, _) => neg1(scaled),
+    (false, 1) => plus2(offset.clone(), scaled),
+    (false, _) => minus2(offset.clone(), scaled),
+  };
+  let plain = if head == "Exp" {
+    pow2(const_expr("E"), var_expr.clone())
+  } else {
+    call1(head, var_expr.clone())
+  };
+  let antiderivative = integrate(&plain, var)?;
+  let substituted =
+    crate::syntax::substitute_variable(&antiderivative, var, &written);
+  let quotient = div2(substituted, slope);
+  eval(&if sign < 0 { neg1(quotient) } else { quotient })
 }
 
 /// ∫ (a·x + b)^p dx = (a·x + b)^(p+1)/(a (p+1)) for p ≠ -1, and
@@ -11980,9 +12149,14 @@ fn integrate_by_rules(expr: &Expr, var: &str) -> Option<Expr> {
           ))
         }
         "Plus" if args.len() >= 2 => {
-          // ∫ (a + b + ...) dx = ∫ a dx + ∫ b dx + ...
-          let integrals: Option<Vec<Expr>> =
-            args.iter().map(|arg| integrate(arg, var)).collect();
+          // ∫ (a + b + ...) dx = ∫ a dx + ∫ b dx + ..., with a numeric
+          // multiple of a sum in one term's integral distributed, as
+          // wolframscript does: `∫ (3 Sin[x]^3 + Cos[x]) dx` is
+          // `(-9*Cos[x])/4 + Cos[3*x]/4 + Sin[x]`.
+          let integrals: Option<Vec<Expr>> = args
+            .iter()
+            .map(|arg| integrate(arg, var).map(distribute_numeric_multiple))
+            .collect();
           integrals.map(plus)
         }
         // ∫ RealSign[x] dx = Abs[x] (RealSign is the derivative of Abs

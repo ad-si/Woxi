@@ -259,7 +259,7 @@ fn collect_plus_terms(e: &Expr, out: &mut Vec<Expr>) {
 
 /// Whether a canonical Plus term carries a negative leading sign
 /// (a negative number, `-x`, or a product with a negative coefficient).
-fn term_is_negative(e: &Expr) -> bool {
+pub(crate) fn term_is_negative(e: &Expr) -> bool {
   match e {
     Expr::Integer(n) => *n < 0,
     Expr::Real(v) => *v < 0.0,

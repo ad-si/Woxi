@@ -2950,12 +2950,55 @@ the pseudo-division scale decides it.
 
 ```sh
 wolframscript -code 'Integrate[Cos[x y] Cos[x], x]'   # (-(Cos[x*y]*Sin[x]) + y*Cos[x]*Sin[x*y])/(-1 + y^2)
-woxi eval 'Integrate[Cos[x y] Cos[x], x]'             # Sin[x - x*y]/(2*(1 - y)) + Sin[x + x*y]/(2*(1 + y))
+woxi eval 'Integrate[Cos[x y] Cos[x], x]'             # Sin[x*(-1 + y)]/(2*(-1 + y)) + Sin[x*(1 + y)]/(2*(1 + y))
+wolframscript -code 'Integrate[Cos[x y] Sin[x], x]'   # (Cos[x]*Cos[x*y] + y*Sin[x]*Sin[x*y])/(-1 + y^2)
+wolframscript -code 'Integrate[2 Cos[x] Sin[x y], x]' # (2*(y*Cos[x]*Cos[x*y] + Sin[x]*Sin[x*y]))/(1 - y^2)
 ```
 
-The values are equal. Products with a `Tan` factor
+The values are equal. WL uses the product-to-sum form (which Woxi
+matches, angles collected and oriented as `x*(-2 + y)`) when the other
+angle is `2 x` or `a x`: `Integrate[Cos[x y] Sin[2 x], x]`,
+`Integrate[Cos[a x] Sin[b x], x]`. Only a unit coefficient of `x` takes
+the `-1 + y^2` form; the rule is not decoded further. WL also keeps the
+constant `2` of `Integrate[2 Sin[x] Cos[x] Cos[x y], x]` inside the sum,
+which Woxi leaves as `2*(...)`, while `Integrate[Tan[x] Sin[2 x], x]` is
+`2*(x/2 - Sin[2*x]/4)` in both. Products with a `Tan` factor
 (`Integrate[Sin[x y] Tan[x], x]`, a `Hypergeometric2F1` sum in WL) stay
 unevaluated.
+
+### `Integrate` of other functions of a linear argument with a sum coefficient
+
+```sh
+wolframscript -code 'Integrate[Tan[x - x y], x]'        # Log[Cos[x - x*y]]/(-1 + y)
+wolframscript -code 'Integrate[Sec[x - x y], x]'        # ArcCoth[Sin[x*(1 - y)]]/(1 - y)
+wolframscript -code 'Integrate[Sin[x - x y]^2, x]'      # (2*x + Sin[2*x - 2*x*y]/(-1 + y))/4
+wolframscript -code 'Integrate[Cosh[1 + x - x y], x]'   # (-((-1 + E^2)*Cosh[x*(-1 + y)]) + (1 + E^2)*Sinh[x*(-1 + y)])/(2*E*(-1 + y))
+woxi eval 'Integrate[Tan[x - x y], x]'                  # -(Log[Cos[x - x*y]]/(1 - y))
+```
+
+Found by the differential fuzzer (2026-12-09, seed 3329531292584329383).
+For `Sin`, `Cos`, `Exp`, and offset-free `Sinh`/`Cosh` of `b + c x`
+with a sum `c`, Woxi writes the argument collected (`x*(-1 + y)`) and,
+for the parity functions, oriented so the first symbolic term of `c`
+is positive, as WL does. The other heads differ per function in WL:
+`Tan` keeps the argument as written but orients the divisor, `Sec` and
+`Tanh` collect without orienting, powers reduce to multiple angles,
+and the hyperbolic pair with an offset expands into exponentials.
+
+### `Simplify` does not pick the factored argument on a leaf-count tie
+
+```sh
+wolframscript -code 'Simplify[Sin[x + x y]]'   # Sin[x*(1 + y)]
+wolframscript -code 'Simplify[f[x + x y]]'     # f[x + x*y]
+woxi eval 'Simplify[Sin[x + x y]]'             # Sin[x + x*y]
+wolframscript -code 'Simplify[f[x (1 + y)] - f[x + x y]]'  # 0
+```
+
+Woxi simplifies each function argument and keeps the result when it has
+fewer leaves (`g[2 x + 2 y]` → `g[2*(x + y)]`), so differently written
+equal arguments cancel when one of them shrinks. On a tie (`x + x y`
+versus `x*(1 + y)`, both 5 leaves) WL factors inside `Sin` but not
+inside an undefined `f`, and still cancels `f[x (1 + y)] - f[x + x y]`.
 
 ### `Decompose` picks the inner polynomial's sign by an undecoded rule
 
