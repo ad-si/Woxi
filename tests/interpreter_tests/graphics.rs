@@ -4259,6 +4259,30 @@ mod graphics {
       }
     }
 
+    /// A fully transparent face (`Opacity[0]`) keeps its `EdgeForm` at full
+    /// strength in either directive order, so the pair draws only the
+    /// outline (dashed or solid); the face itself stays invisible.
+    /// Regression: the edge took the zero opacity and vanished too.
+    #[test]
+    fn edge_form_outlines_a_fully_transparent_face() {
+      for code in [
+        "Graphics[{Opacity[0], EdgeForm[Black], Polygon[{{0, 0}, {1, 0}, {0, 1}}]}]",
+        "Graphics[{EdgeForm[{Dashed, Black}], Opacity[0], Polygon[{{0, 0}, {1, 0}, {1, 1}, {0, 1}}]}]",
+        "Graphics[{Opacity[0], EdgeForm[Red], Disk[]}]",
+        "Graphics[{Opacity[0], EdgeForm[Blue], Rectangle[]}]",
+      ] {
+        let svg = export_svg(code);
+        assert!(
+          !svg.contains("stroke-opacity=\"0\""),
+          "the edge must stay visible: {code}\n{svg}"
+        );
+        assert!(
+          svg.contains("fill-opacity=\"0\""),
+          "the face stays transparent: {code}\n{svg}"
+        );
+      }
+    }
+
     /// `CapForm[…]` sets the SVG `stroke-linecap` a `Line` is drawn with;
     /// left unset, a `Line` gets Wolfram's square cap. A random Wolfram Demonstration notebook ("Styling Line
     /// Caps and Line Joins") builds its whole `Manipulate` around switching
