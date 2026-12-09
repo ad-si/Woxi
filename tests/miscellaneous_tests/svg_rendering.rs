@@ -1381,6 +1381,52 @@ mod tests {
       );
     }
 
+    #[test]
+    fn hyperlink_in_column_is_a_link_blue_anchor() {
+      // A `Hyperlink` item of a `Column` (here below a graphic, as in a
+      // `Manipulate` caption) shows its label in the link color and links
+      // to its target, instead of being drawn as plain black text.
+      for code in [
+        r#"ExportString[Column[{"a", Hyperlink["see more", "https://x.org/p?a&b"]}], "SVG"]"#,
+        r#"ExportString[Column[{Graphics[Disk[]], Hyperlink["see more", "https://x.org/p?a&b"]}, Center], "SVG"]"#,
+      ] {
+        let svg = woxi::interpret(code).expect("interpret should succeed");
+        assert!(
+          svg.contains(
+            "<a href=\"https://x.org/p?a&amp;b\" target=\"_blank\" rel=\"noopener\">"
+          ),
+          "expected an escaped anchor for {code}: got '{svg}'"
+        );
+        let label = svg
+          .split("<text")
+          .find(|t| t.contains(">see more<"))
+          .expect("label text");
+        assert!(
+          label.contains("fill=\"#1a73e8\""),
+          "expected link-blue label for {code}: got '{label}'"
+        );
+        assert!(!svg.contains("Hyperlink"), "no raw call: got '{svg}'");
+      }
+    }
+
+    #[test]
+    fn hyperlink_in_column_keeps_style_color_and_uri_label() {
+      // An explicit `Style` color wins over the link color, and a one-argument
+      // `Hyperlink[uri]` shows the uri itself.
+      let svg = woxi::interpret(
+        r#"ExportString[Column[{Style[Hyperlink["red link", "https://r.org"], Red], Hyperlink["https://u.org"]}], "SVG"]"#,
+      )
+      .expect("interpret should succeed");
+      let red = svg
+        .split("<text")
+        .find(|t| t.contains(">red link<"))
+        .expect("red label");
+      assert!(red.contains("fill=\"rgb(255,0,0)\""), "got '{red}'");
+      assert!(svg.contains("<a href=\"https://r.org\""), "got '{svg}'");
+      assert!(svg.contains("<a href=\"https://u.org\""), "got '{svg}'");
+      assert!(svg.contains(">https://u.org<"), "got '{svg}'");
+    }
+
     // ── Number-display forms (ScientificForm / EngineeringForm / NumberForm) ──
     //
     // These render in the Playground/Studio as 2D `mantissa × 10^exp` notation
