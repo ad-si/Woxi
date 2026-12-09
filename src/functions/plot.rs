@@ -13375,6 +13375,37 @@ pub(crate) struct HorizontalBarLayout {
   pub spacing: BarSpacing,
   pub label_position: crate::functions::chart::LabelPosition,
   pub labels_per_bar: bool,
+  /// `Axes -> False`/`None` leaves out the axis lines and their ticks.
+  pub axes: bool,
+  /// Where the `LabelingFunction` value labels sit along each bar.
+  pub value_label_side: HorizontalValueLabelSide,
+  /// `ImageSize -> {w, h}` fixes the picture's height, so an
+  /// `AspectRatio` shapes the plotting area inside that box instead.
+  pub fixed_height: bool,
+}
+
+/// Where a horizontal bar's `LabelingFunction` label sits: just past the
+/// bar's end (the default), or inside the bar at its `Left` edge, its
+/// `Center` or its `Right` edge.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum HorizontalValueLabelSide {
+  #[default]
+  After,
+  Left,
+  Center,
+  Right,
+}
+
+impl HorizontalValueLabelSide {
+  /// The side a `Placed` position names, if it is one of the in-bar ones.
+  pub(crate) fn from_position(position: &str) -> Self {
+    match position {
+      "Left" => Self::Left,
+      "Center" => Self::Center,
+      "Right" => Self::Right,
+      _ => Self::After,
+    }
+  }
 }
 
 /// Generate SVG for a horizontal BarChart (`BarOrigin -> Left`).
@@ -13491,7 +13522,10 @@ pub(crate) fn generate_horizontal_bar_svg(
     } else {
       20.0 * sf
     };
-  let bottom_area = if aspect_ratio.is_some() {
+  // Without axes there are no tick labels to make room for.
+  let bottom_area = if !bar_layout.axes {
+    font_size * 0.5
+  } else if aspect_ratio.is_some() {
     MAJOR_TICK_LEN as f64 * sf + font_size * 1.4
   } else {
     44.0 * sf
@@ -13516,7 +13550,10 @@ pub(crate) fn generate_horizontal_bar_svg(
     .map(|s| crate::functions::graphics::box_string_visible_len(s))
     .max()
     .unwrap_or(0);
-  let value_label_area = if has_value_labels {
+  // Labels set inside the bars need no room past their ends.
+  let labels_past_bars =
+    bar_layout.value_label_side == HorizontalValueLabelSide::After;
+  let value_label_area = if has_value_labels && labels_past_bars {
     max_vlabel_len as f64 * char_w + 14.0 * sf
   } else {
     0.0
@@ -13531,23 +13568,35 @@ pub(crate) fn generate_horizontal_bar_svg(
   };
   let right_margin = 14.0 * sf + value_label_area + axes_label_area;
 
-  let plot_x0 = left_area;
-  let plot_y0 = top_margin;
-  let plot_w = (rw - plot_x0 - right_margin).max(1.0);
+  let mut plot_x0 = left_area;
+  let mut plot_y0 = top_margin;
+  let mut plot_w = (rw - plot_x0 - right_margin).max(1.0);
   // `AspectRatio -> r` shapes the plotting area and the picture's height
   // follows, as in a vertical chart; otherwise the area fills the image.
   let svg_height = match aspect_ratio {
-    Some(r) => {
+    Some(r) if !bar_layout.fixed_height => {
       (((top_margin + bottom_area + r * plot_w) / sf).ceil() as u32).max(1)
     }
-    None => svg_height,
+    _ => svg_height,
   };
   let render_height = svg_height * RESOLUTION_SCALE;
   let rh = render_height as f64;
-  let plot_h = match aspect_ratio {
-    Some(r) => r * plot_w,
-    None => (rh - top_margin - bottom_area).max(1.0),
-  };
+  let mut plot_h = (rh - top_margin - bottom_area).max(1.0);
+  match aspect_ratio {
+    // A fixed `ImageSize -> {w, h}` box keeps its size: the plotting area
+    // keeps its ratio, as large as fits, centered in the room left.
+    Some(r) if bar_layout.fixed_height => {
+      if plot_w * r <= plot_h {
+        plot_y0 += (plot_h - plot_w * r) / 2.0;
+        plot_h = plot_w * r;
+      } else {
+        plot_x0 += (plot_w - plot_h / r) / 2.0;
+        plot_w = plot_h / r;
+      }
+    }
+    Some(r) => plot_h = r * plot_w,
+    None => {}
+  }
   let axis_bottom = plot_y0 + plot_h;
 
   let map_x =
@@ -13676,38 +13725,40 @@ pub(crate) fn generate_horizontal_bar_svg(
   // Axis lines: left (categories) and bottom (values), hairlines like a
   // vertical chart's.
   let stroke_w = sf / 2.0;
-  svg.push_str(&format!(
+  if bar_layout.axes {
+    svg.push_str(&format!(
     "<line x1=\"{plot_x0:.2}\" y1=\"{plot_y0:.2}\" x2=\"{plot_x0:.2}\" y2=\"{axis_bottom:.2}\" \
      stroke=\"{axis_stroke}\" stroke-width=\"{stroke_w:.2}\"/>\n"
   ));
-  let plot_right = plot_x0 + plot_w;
-  svg.push_str(&format!(
+    let plot_right = plot_x0 + plot_w;
+    svg.push_str(&format!(
     "<line x1=\"{plot_x0:.2}\" y1=\"{axis_bottom:.2}\" x2=\"{plot_right:.2}\" y2=\"{axis_bottom:.2}\" \
      stroke=\"{axis_stroke}\" stroke-width=\"{stroke_w:.2}\"/>\n"
   ));
 
-  // Value-axis ticks along the bottom.
-  let x_major = axis_tick_step(x_max - x_min);
-  if x_major > 0.0 {
-    let tick_len = MAJOR_TICK_LEN as f64 * sf;
-    let start = (x_min / x_major).ceil() * x_major;
-    let mut v = start;
-    let mut guard = 0;
-    while v <= x_max + x_major * 1e-6 && guard < 1000 {
-      guard += 1;
-      let tx = map_x(v);
-      svg.push_str(&format!(
+    // Value-axis ticks along the bottom.
+    let x_major = axis_tick_step(x_max - x_min);
+    if x_major > 0.0 {
+      let tick_len = MAJOR_TICK_LEN as f64 * sf;
+      let start = (x_min / x_major).ceil() * x_major;
+      let mut v = start;
+      let mut guard = 0;
+      while v <= x_max + x_major * 1e-6 && guard < 1000 {
+        guard += 1;
+        let tx = map_x(v);
+        svg.push_str(&format!(
         "<line x1=\"{tx:.2}\" y1=\"{axis_bottom:.2}\" x2=\"{tx:.2}\" y2=\"{:.2}\" \
          stroke=\"{axis_stroke}\" stroke-width=\"{stroke_w:.2}\"/>\n",
         axis_bottom + tick_len
       ));
-      svg.push_str(&format!(
+        svg.push_str(&format!(
         "<text x=\"{tx:.2}\" y=\"{:.2}\" text-anchor=\"middle\" \
          font-family=\"sans-serif\" font-size=\"{font_size:.0}\" fill=\"{label_fill}\"{label_weight}>{}</text>\n",
         axis_bottom + tick_len + font_size,
         html_escape(&format_axis_tick(v, x_major, x_min, x_max))
       ));
-      v += x_major;
+        v += x_major;
+      }
     }
   }
 
@@ -13781,7 +13832,8 @@ pub(crate) fn generate_horizontal_bar_svg(
     }
   }
 
-  // Value labels (LabelingFunction) just past each bar end.
+  // Value labels (LabelingFunction): just past each bar's end, or inside
+  // the bar at the side its `Placed` position names.
   if has_value_labels {
     for (flat, rect) in rects.iter().enumerate() {
       let text = bar_labels.get(flat).cloned().unwrap_or_default();
@@ -13789,9 +13841,21 @@ pub(crate) fn generate_horizontal_bar_svg(
         continue;
       }
       let (y0, y1) = bar_top_bottom(rect);
-      let lx = map_x(rect.y0.max(rect.y1)).max(bar_base) + 6.0 * sf;
+      let left = map_x(rect.y0.min(rect.y1));
+      let right = map_x(rect.y0.max(rect.y1));
+      let pad = 2.0 * sf;
+      let (lx, anchor) = match bar_layout.value_label_side {
+        HorizontalValueLabelSide::After => {
+          (right.max(bar_base) + 6.0 * sf, "start")
+        }
+        HorizontalValueLabelSide::Left => (left + pad, "start"),
+        HorizontalValueLabelSide::Center => {
+          (f64::midpoint(left, right), "middle")
+        }
+        HorizontalValueLabelSide::Right => (right - pad, "end"),
+      };
       svg.push_str(&format!(
-        "<text x=\"{lx:.2}\" y=\"{:.2}\" text-anchor=\"start\" \
+        "<text x=\"{lx:.2}\" y=\"{:.2}\" text-anchor=\"{anchor}\" \
          font-family=\"sans-serif\" font-size=\"{font_size:.0}\" fill=\"{label_fill}\"{label_weight}>{}</text>\n",
         f64::midpoint(y0, y1) + font_size * 0.35,
         crate::functions::graphics::box_string_to_svg(&text)
