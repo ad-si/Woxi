@@ -15654,10 +15654,10 @@ fn symbolic_thickness_arg(arg: &Expr) -> Option<f64> {
 /// `EdgeForm` naming only a thickness draws it in black, and one naming
 /// only a color draws it at the default width of 1.
 ///
-/// The `Opacity` in force only fades the face: `{EdgeForm[Black],
-/// Opacity[0.2], Polygon[…]}` keeps a solid black outline, whichever of
-/// the two directives comes first. Only an `Opacity` inside the `EdgeForm`
-/// (or an edge color with an alpha channel) makes the edge translucent.
+/// Only an opacity inside the `EdgeForm` (or an edge color with an alpha
+/// channel) fades the edge: an `Opacity` outside it applies to the face
+/// alone, so `{Opacity[0.1], EdgeForm[Blue], Polygon[…]}` keeps a solid
+/// blue outline around its faint face, whichever directive comes first.
 fn edge_stroke(
   style: &StyleState,
   bb: &BBox,
