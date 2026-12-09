@@ -7273,9 +7273,17 @@ font-size=\"90%\">i</tspan>"
          AxesLabel -> {Re[Z], -Im[Z]}], \"SVG\"]",
     )
     .unwrap();
-    // A graphic's labels are set in TraditionalForm: round brackets.
-    assert!(svg.contains(">Re(Z)</text>"), "missing x label: {svg}");
-    assert!(svg.contains(">-Im(Z)</text>"), "missing y label: {svg}");
+    // A graphic's labels are set in TraditionalForm: round brackets and
+    // an italic single-letter symbol.
+    let z = "<tspan font-style=\"italic\">Z</tspan>";
+    assert!(
+      svg.contains(&format!(">Re({z})</text>")),
+      "missing x label: {svg}"
+    );
+    assert!(
+      svg.contains(&format!(">-Im({z})</text>")),
+      "missing y label: {svg}"
+    );
   }
 
   #[test]

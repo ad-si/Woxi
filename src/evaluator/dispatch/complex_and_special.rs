@@ -6474,8 +6474,8 @@ fn tf_render_symbol(name: &str) -> String {
     .to_string()
 }
 
-/// Well-known functions TraditionalForm writes under a (lowercase roman)
-/// display name, paired with that name. The first function listed for a
+/// Well-known functions TraditionalForm writes under a (roman) display
+/// name, paired with that name. The first function listed for a
 /// name is the one it reads back as.
 const TF_FUNCTION_NAMES: &[(&str, &str)] = &[
   ("Sin", "sin"),
@@ -6513,6 +6513,16 @@ const TF_FUNCTION_NAMES: &[(&str, &str)] = &[
   ("Residue", "res"),
   ("Gamma", "\u{0393}"), // Γ
   ("Zeta", "\u{03B6}"),  // ζ
+  // Integral functions and Airy functions keep their (mixed-case roman)
+  // abbreviations: `CosIntegral[x]` is Ci(x), `AiryAi[x]` Ai(x).
+  ("SinIntegral", "Si"),
+  ("CosIntegral", "Ci"),
+  ("SinhIntegral", "Shi"),
+  ("CoshIntegral", "Chi"),
+  ("ExpIntegralEi", "Ei"),
+  ("LogIntegral", "li"),
+  ("AiryAi", "Ai"),
+  ("AiryBi", "Bi"),
 ];
 
 /// TraditionalForm display name for a well-known function (lowercase roman),
@@ -6565,15 +6575,37 @@ pub(crate) fn tf_has_inline_notation(expr: &Expr) -> bool {
     return false;
   }
   let boxes = tf(expr);
-  let applies_head = matches!(&boxes, Expr::FunctionCall { name: row, args: row_args }
+  !boxes_apply_head(&boxes, name) && sets_on_one_line(&boxes)
+}
+
+/// Whether the TraditionalForm boxes of a call of `name` write the head
+/// itself applied to the arguments in brackets (`Re(z)`, `Hue[x]`).
+fn boxes_apply_head(boxes: &Expr, name: &str) -> bool {
+  matches!(boxes, Expr::FunctionCall { name: row, args: row_args }
   if row == "RowBox"
     && matches!(row_args.first(), Some(Expr::List(items))
       if matches!(
         (items.first(), items.get(1)),
         (Some(Expr::String(head)), Some(Expr::String(open)))
           if head == name && (open == "[" || open == "(")
-      )));
-  !applies_head && sets_on_one_line(&boxes)
+      )))
+}
+
+/// Whether TraditionalForm writes the call `expr` as its head applied to
+/// the arguments in round brackets, as for a numeric built-in without a
+/// display name or notation of its own (`Re[z]` is Re(z)).
+pub(crate) fn tf_applies_head_in_parens(expr: &Expr) -> bool {
+  let Expr::FunctionCall { name, args } = expr else {
+    return false;
+  };
+  if args.is_empty() {
+    return false;
+  }
+  let boxes = tf(expr);
+  boxes_apply_head(&boxes, name)
+    && matches!(&boxes, Expr::FunctionCall { args: row_args, .. }
+      if matches!(row_args.first(), Some(Expr::List(items))
+        if matches!(items.get(1), Some(Expr::String(open)) if open == "(")))
 }
 
 /// Read TraditionalForm boxes back into the StandardForm boxes of the same

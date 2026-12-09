@@ -2,6 +2,13 @@
 
 # Unreleased
 
+- A plot label holding a complex argument (`Sin[x + I y]`) or wrapped in
+    `Re`, `Im` or another numeric function without a display name of its
+    own is set in `TraditionalForm`: `Re[ArcCos[x + I y]]` reads
+    Re(cos⁻¹(x + ⅈ y)) instead of Re(ArcCos[x + ⅈ y]).
+- `TraditionalForm` writes the integral and Airy functions under their
+    abbreviations: `CosIntegral[x]` is Ci(x), `SinhIntegral[x]` Shi(x),
+    `ExpIntegralEi[x]` Ei(x), `LogIntegral[x]` li(x) and `AiryAi[x]` Ai(x).
 - An unstyled `Text` in a plot's `Epilog` is set at 10 points, the size of
     the tick labels and of a `Text` in plain `Graphics`, instead of 13.
 - Woxi Studio: a `LocatorPane[Dynamic[pts[[spec]]], …]` that drags only a
