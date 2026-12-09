@@ -33037,9 +33037,9 @@ mod series_of_square_root_arguments {
 mod inverse_hyperbolic_machine_rounding {
   use super::*;
 
-  // The machine values do not depend on the platform libm: `ArcCoth`
-  // rounds `ArcTanh[1/x]` correctly, and `ArcSech[x]` for `x > 1` is
-  // `I ArcTan[Sqrt[x^2 - 1]]`, as wolframscript rounds it.
+  // `ArcCoth` rounds `ArcTanh[1/x]` correctly, and `ArcSech[x]` for
+  // `|x| > 1` is `I ArcCos` of the machine `1/x`, as wolframscript
+  // computes it.
   #[test]
   fn reals_and_real_axis_complexes() {
     for (input, expected) in [

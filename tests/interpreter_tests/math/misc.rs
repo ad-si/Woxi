@@ -1064,12 +1064,16 @@ mod inverse_trig_identities {
       interpret("ArcSech[2.]").unwrap(),
       "0. + 1.0471975511965976*I"
     );
-    // Accurate close to the branch point x = 1.
-    assert_eq!(
-      interpret("Abs[Im[ArcSech[1.0000001]] - 0.000447213576996616] < 1*^-18")
-        .unwrap(),
-      "True"
-    );
+    // Next to the branch point x = 1 wolframscript takes ArcCos of the
+    // machine 1/x; the angle of 1/x + I Sqrt[1 - 1/x^2] would cancel.
+    for (input, expected) in [
+      ("ArcSech[1.0000001]", "0. + 0.0004472135770144862*I"),
+      ("ArcSech[-1.0000001]", "0. + 3.141145440012779*I"),
+      ("ArcSech[1.3]", "0. + 0.6931599075767539*I"),
+      ("ArcSech[-3.3]", "0. + 1.87866719519295*I"),
+    ] {
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
   }
 
   // A zero real argument: ArcSec/ArcCsc diverge to ComplexInfinity, ArcSech
