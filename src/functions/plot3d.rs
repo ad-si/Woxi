@@ -16820,6 +16820,13 @@ fn tessellate_cylinder(
   let binz = ax * perpy - ay * perpx;
 
   let steps = cylinder_side_steps(len, radius, max_subdivisions);
+  // Wolfram draws a `Cylinder` as its exact round surface, which lies
+  // outside every polygon inscribed in the same circle. Putting the facets
+  // on the circumscribed polygon (each one touching the true surface along
+  // its midline) keeps that: a tessellated surface lying on the cylinder
+  // (a `ParametricPlot3D` band of the same radius) is drawn beneath it, as
+  // in Wolfram, instead of covering it wherever its own facets are finer.
+  let ring_radius = radius / (pi / n as f64).cos();
   let ring_at = |t: f64| -> Vec<Point3D> {
     let center = Point3D {
       x: p1.x + dx * t,
@@ -16831,9 +16838,9 @@ fn tessellate_cylinder(
         let a = 2.0 * pi * i as f64 / n as f64;
         let (c, s) = (a.cos(), a.sin());
         Point3D {
-          x: center.x + radius * (c * perpx + s * binx),
-          y: center.y + radius * (c * perpy + s * biny),
-          z: center.z + radius * (c * perpz + s * binz),
+          x: center.x + ring_radius * (c * perpx + s * binx),
+          y: center.y + ring_radius * (c * perpy + s * biny),
+          z: center.z + ring_radius * (c * perpz + s * binz),
         }
       })
       .collect()
@@ -34581,6 +34588,51 @@ mod cylinder_sides_tests {
       assert!(sides >= last && sides.is_multiple_of(4), "{k}: {sides}");
       assert!((MIN_CYLINDER_SIDES..=CYLINDER_SIDES).contains(&sides));
       last = sides;
+    }
+  }
+
+  /// The side facets of a tessellated `Cylinder` lie on the circumscribed
+  /// polygon: no corner lies inside the true surface and every side
+  /// facet's midline touches it, so a polygon inscribed in the same circle
+  /// stays behind it, as it does behind Wolfram's exact cylinder.
+  #[test]
+  fn cylinder_facets_circumscribe_the_true_surface() {
+    let (p1, p2) = (
+      Point3D {
+        x: 0.0,
+        y: 0.0,
+        z: 0.0,
+      },
+      Point3D {
+        x: 0.0,
+        y: 0.0,
+        z: 2.0,
+      },
+    );
+    for (radius, sides) in [(1.0, CYLINDER_SIDES), (0.3, MIN_CYLINDER_SIDES)] {
+      let tris = tessellate_cylinder(&p1, &p2, radius, 4, sides);
+      let r = |p: &Point3D| p.x.hypot(p.y);
+      let corner = radius / (std::f64::consts::PI / sides as f64).cos();
+      for (a, b, c) in &tris {
+        for p in [a, b, c] {
+          let d = r(p);
+          assert!(d < 1e-12 || (d - corner).abs() < 1e-12, "corner at {d}");
+        }
+        // A side facet (no corner on the axis): the midpoint of its edge
+        // around the circumference touches the true surface.
+        if [a, b, c].iter().all(|p| r(p) > 1e-12) {
+          let around = [(a, b), (b, c), (c, a)]
+            .into_iter()
+            .find(|(u, v)| (u.z - v.z).abs() < 1e-12)
+            .unwrap();
+          let mid = Point3D {
+            x: (around.0.x + around.1.x) / 2.0,
+            y: (around.0.y + around.1.y) / 2.0,
+            z: around.0.z,
+          };
+          assert!((r(&mid) - radius).abs() < 1e-12, "midline at {}", r(&mid));
+        }
+      }
     }
   }
 }
