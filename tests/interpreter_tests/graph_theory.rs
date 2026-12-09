@@ -8909,23 +8909,38 @@ mod topological_sort {
     let result =
       interpret("TopologicalSort[Graph[{1 -> 2, 1 -> 3, 2 -> 4, 3 -> 4}]]")
         .unwrap();
-    assert_eq!(result, "{1, 2, 3, 4}");
+    assert_eq!(result, "{1, 3, 2, 4}");
   }
 
   #[test]
-  fn independent_vertices_break_ties_lexicographically() {
-    // 1 and 2 both have no incoming edges; Woxi always picks the lower
-    // index first (Kahn's algorithm), giving the lexicographically
-    // smallest valid order.
-    let result = interpret("TopologicalSort[Graph[{1 -> 3, 2 -> 3}]]").unwrap();
-    assert_eq!(result, "{1, 2, 3}");
+  fn independent_chains_in_depth_first_order() {
+    let result = interpret("TopologicalSort[Graph[{1 -> 2, 3 -> 4}]]").unwrap();
+    assert_eq!(result, "{3, 4, 1, 2}");
+  }
+
+  #[test]
+  fn sole_successor_follows_directly() {
+    // A vertex whose only successor has no other predecessor is directly
+    // followed by it, as in every order wolframscript gives.
+    let result = interpret(
+      "TopologicalSort[Graph[{a, b, c, x, y, z}, \
+       {a -> x, b -> y, c -> z, x -> b, y -> c}]]",
+    )
+    .unwrap();
+    assert_eq!(result, "{a, x, b, y, c, z}");
+    let result = interpret(
+      "Partition[TopologicalSort[Graph[{n1, n2, n3, v1, v2, v3}, \
+       {n1 -> v1, n2 -> v2, n3 -> v3, v1 -> n3, v2 -> n3}]], 2]",
+    )
+    .unwrap();
+    assert_eq!(result, "{{n2, v2}, {n1, v1}, {n3, v3}}");
   }
 
   #[test]
   fn isolated_vertex_included() {
     let result =
       interpret("TopologicalSort[Graph[{1, 2, 3}, {1 -> 3}]]").unwrap();
-    assert_eq!(result, "{1, 2, 3}");
+    assert_eq!(result, "{2, 1, 3}");
   }
 
   #[test]
@@ -12746,6 +12761,158 @@ mod small_component_layout {
       )
       .unwrap(),
       "1"
+    );
+  }
+}
+
+mod find_independent_edge_set {
+  use super::*;
+
+  #[test]
+  fn path_takes_alternate_edges() {
+    assert_eq!(
+      interpret("FindIndependentEdgeSet[Graph[{1 <-> 2, 2 <-> 3, 3 <-> 4}]]")
+        .unwrap(),
+      "{1 \u{f3d4} 2, 3 \u{f3d4} 4}"
+    );
+  }
+
+  #[test]
+  fn greedy_choice_is_improved_by_augmenting_paths() {
+    // Taking 2 <-> 3 first blocks both other edges; the maximum matching
+    // uses the two outer edges instead, listed in edge-list order.
+    assert_eq!(
+      interpret("FindIndependentEdgeSet[Graph[{2 <-> 3, 1 <-> 2, 3 <-> 4}]]")
+        .unwrap(),
+      "{1 \u{f3d4} 2, 3 \u{f3d4} 4}"
+    );
+  }
+
+  #[test]
+  fn odd_cycles_need_blossoms() {
+    // A triangle with a pendant edge at each corner, listed so that the
+    // greedy start matches the triangle edge 1 <-> 2 first.
+    assert_eq!(
+      interpret(
+        "Length[FindIndependentEdgeSet[Graph[{1 <-> 2, 2 <-> 3, 3 <-> 1, \
+         1 <-> 4, 2 <-> 5, 3 <-> 6}]]]"
+      )
+      .unwrap(),
+      "3"
+    );
+    assert_eq!(
+      interpret("Length[FindIndependentEdgeSet[PetersenGraph[]]]").unwrap(),
+      "5"
+    );
+    assert_eq!(
+      interpret("Length[FindIndependentEdgeSet[CompleteGraph[7]]]").unwrap(),
+      "3"
+    );
+  }
+
+  #[test]
+  fn directed_edges_keep_their_orientation() {
+    assert_eq!(
+      interpret("FindIndependentEdgeSet[{1 -> 2, 3 -> 2, 3 -> 4}]").unwrap(),
+      "{1 \u{f3d5} 2, 3 \u{f3d5} 4}"
+    );
+  }
+
+  #[test]
+  fn result_is_a_matching() {
+    assert_eq!(
+      interpret(
+        "With[{m = FindIndependentEdgeSet[GridGraph[{3, 5}]]}, \
+         {Length[m], DuplicateFreeQ[Flatten[List @@@ m]]}]"
+      )
+      .unwrap(),
+      "{7, True}"
+    );
+  }
+
+  #[test]
+  fn self_loops_and_edgeless_graphs() {
+    assert_eq!(
+      interpret("FindIndependentEdgeSet[Graph[{1 <-> 1, 1 <-> 2}]]").unwrap(),
+      "{1 \u{f3d4} 2}"
+    );
+    assert_eq!(
+      interpret("FindIndependentEdgeSet[Graph[{1, 2}, {}]]").unwrap(),
+      "{}"
+    );
+    assert_eq!(
+      interpret("FindIndependentEdgeSet[x]").unwrap(),
+      "FindIndependentEdgeSet[x]"
+    );
+  }
+}
+
+mod acyclic_graph_q {
+  use super::*;
+
+  #[test]
+  fn directed_graphs() {
+    assert_eq!(
+      interpret("AcyclicGraphQ[Graph[{1 -> 2, 2 -> 3, 1 -> 3}]]").unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret("AcyclicGraphQ[Graph[{1 -> 2, 2 -> 3, 3 -> 1}]]").unwrap(),
+      "False"
+    );
+    // Many edges but no directed cycle
+    assert_eq!(
+      interpret(
+        "AcyclicGraphQ[Graph[Flatten[Table[i -> j, {i, 5}, {j, i + 1, 5}]]]]"
+      )
+      .unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret("AcyclicGraphQ[Graph[{1 -> 1}]]").unwrap(),
+      "False"
+    );
+  }
+
+  #[test]
+  fn undirected_graphs() {
+    assert_eq!(
+      interpret("AcyclicGraphQ[PathGraph[Range[5]]]").unwrap(),
+      "True"
+    );
+    assert_eq!(interpret("AcyclicGraphQ[CycleGraph[4]]").unwrap(), "False");
+    // Fewer edges than vertices, but still a triangle
+    assert_eq!(
+      interpret("AcyclicGraphQ[Graph[Range[6], {1 <-> 2, 2 <-> 3, 3 <-> 1}]]")
+        .unwrap(),
+      "False"
+    );
+  }
+
+  #[test]
+  fn non_graphs_are_not_acyclic() {
+    assert_eq!(interpret("AcyclicGraphQ[x]").unwrap(), "False");
+  }
+}
+
+mod graph_vertices_from_edges {
+  use super::*;
+
+  #[test]
+  fn edge_endpoints_missing_from_the_vertex_list_are_added() {
+    assert_eq!(
+      interpret("VertexList[Graph[{1, 2}, {1 -> 2, 3 -> 1, 4 -> 3}]]").unwrap(),
+      "{1, 2, 3, 4}"
+    );
+    // Annotated vertices are the vertices they wrap
+    assert_eq!(
+      interpret("VertexList[Graph[{Tooltip[1, a], Style[2, Red]}, {1 -> 3}]]")
+        .unwrap(),
+      "{1, 2, 3}"
+    );
+    assert_eq!(
+      interpret("AcyclicGraphQ[Graph[{1, 2}, {1 -> 2, 3 -> 1}]]").unwrap(),
+      "True"
     );
   }
 }

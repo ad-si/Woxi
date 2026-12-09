@@ -9988,6 +9988,7 @@ pub(crate) fn build_plot_source(
     axes_layout: crate::syntax::AxesLayout::Plot,
     mesh_marks: Vec::new(),
     mesh_baked: false,
+    axes_origin_low: (None, None),
   }
 }
 
@@ -10826,6 +10827,7 @@ pub(crate) fn line_legend_plot_source(
     axes_layout: crate::syntax::AxesLayout::default(),
     mesh_marks: Vec::new(),
     mesh_baked: false,
+    axes_origin_low: (None, None),
   })
 }
 
@@ -10949,6 +10951,15 @@ pub(crate) fn render_merged_plot_source(
       fill_range(overrides.x, source.x_range).unwrap_or(ux),
       pinned_y.unwrap_or(uy),
     ));
+  }
+
+  // The axes cross where the plot had them cross (an all-positive curve's
+  // lowest point, inside the padding), unless `Show` pins that range.
+  if overrides.x.is_none() {
+    opts.axes_origin_low.0 = source.axes_origin_low.0;
+  }
+  if overrides.y.is_none() && overrides.y_half_open.is_none() {
+    opts.axes_origin_low.1 = source.axes_origin_low.1;
   }
 
   // A chart's vertical axis stands at the left end of the range and keeps
@@ -13375,6 +13386,37 @@ pub(crate) struct HorizontalBarLayout {
   pub spacing: BarSpacing,
   pub label_position: crate::functions::chart::LabelPosition,
   pub labels_per_bar: bool,
+  /// `Axes -> False`/`None` leaves out the axis lines and their ticks.
+  pub axes: bool,
+  /// Where the `LabelingFunction` value labels sit along each bar.
+  pub value_label_side: HorizontalValueLabelSide,
+  /// `ImageSize -> {w, h}` fixes the picture's height, so an
+  /// `AspectRatio` shapes the plotting area inside that box instead.
+  pub fixed_height: bool,
+}
+
+/// Where a horizontal bar's `LabelingFunction` label sits: just past the
+/// bar's end (the default), or inside the bar at its `Left` edge, its
+/// `Center` or its `Right` edge.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum HorizontalValueLabelSide {
+  #[default]
+  After,
+  Left,
+  Center,
+  Right,
+}
+
+impl HorizontalValueLabelSide {
+  /// The side a `Placed` position names, if it is one of the in-bar ones.
+  pub(crate) fn from_position(position: &str) -> Self {
+    match position {
+      "Left" => Self::Left,
+      "Center" => Self::Center,
+      "Right" => Self::Right,
+      _ => Self::After,
+    }
+  }
 }
 
 /// Generate SVG for a horizontal BarChart (`BarOrigin -> Left`).
@@ -13491,7 +13533,10 @@ pub(crate) fn generate_horizontal_bar_svg(
     } else {
       20.0 * sf
     };
-  let bottom_area = if aspect_ratio.is_some() {
+  // Without axes there are no tick labels to make room for.
+  let bottom_area = if !bar_layout.axes {
+    font_size * 0.5
+  } else if aspect_ratio.is_some() {
     MAJOR_TICK_LEN as f64 * sf + font_size * 1.4
   } else {
     44.0 * sf
@@ -13516,7 +13561,10 @@ pub(crate) fn generate_horizontal_bar_svg(
     .map(|s| crate::functions::graphics::box_string_visible_len(s))
     .max()
     .unwrap_or(0);
-  let value_label_area = if has_value_labels {
+  // Labels set inside the bars need no room past their ends.
+  let labels_past_bars =
+    bar_layout.value_label_side == HorizontalValueLabelSide::After;
+  let value_label_area = if has_value_labels && labels_past_bars {
     max_vlabel_len as f64 * char_w + 14.0 * sf
   } else {
     0.0
@@ -13531,23 +13579,35 @@ pub(crate) fn generate_horizontal_bar_svg(
   };
   let right_margin = 14.0 * sf + value_label_area + axes_label_area;
 
-  let plot_x0 = left_area;
-  let plot_y0 = top_margin;
-  let plot_w = (rw - plot_x0 - right_margin).max(1.0);
+  let mut plot_x0 = left_area;
+  let mut plot_y0 = top_margin;
+  let mut plot_w = (rw - plot_x0 - right_margin).max(1.0);
   // `AspectRatio -> r` shapes the plotting area and the picture's height
   // follows, as in a vertical chart; otherwise the area fills the image.
   let svg_height = match aspect_ratio {
-    Some(r) => {
+    Some(r) if !bar_layout.fixed_height => {
       (((top_margin + bottom_area + r * plot_w) / sf).ceil() as u32).max(1)
     }
-    None => svg_height,
+    _ => svg_height,
   };
   let render_height = svg_height * RESOLUTION_SCALE;
   let rh = render_height as f64;
-  let plot_h = match aspect_ratio {
-    Some(r) => r * plot_w,
-    None => (rh - top_margin - bottom_area).max(1.0),
-  };
+  let mut plot_h = (rh - top_margin - bottom_area).max(1.0);
+  match aspect_ratio {
+    // A fixed `ImageSize -> {w, h}` box keeps its size: the plotting area
+    // keeps its ratio, as large as fits, centered in the room left.
+    Some(r) if bar_layout.fixed_height => {
+      if plot_w * r <= plot_h {
+        plot_y0 += (plot_h - plot_w * r) / 2.0;
+        plot_h = plot_w * r;
+      } else {
+        plot_x0 += (plot_w - plot_h / r) / 2.0;
+        plot_w = plot_h / r;
+      }
+    }
+    Some(r) => plot_h = r * plot_w,
+    None => {}
+  }
   let axis_bottom = plot_y0 + plot_h;
 
   let map_x =
@@ -13676,38 +13736,40 @@ pub(crate) fn generate_horizontal_bar_svg(
   // Axis lines: left (categories) and bottom (values), hairlines like a
   // vertical chart's.
   let stroke_w = sf / 2.0;
-  svg.push_str(&format!(
+  if bar_layout.axes {
+    svg.push_str(&format!(
     "<line x1=\"{plot_x0:.2}\" y1=\"{plot_y0:.2}\" x2=\"{plot_x0:.2}\" y2=\"{axis_bottom:.2}\" \
      stroke=\"{axis_stroke}\" stroke-width=\"{stroke_w:.2}\"/>\n"
   ));
-  let plot_right = plot_x0 + plot_w;
-  svg.push_str(&format!(
+    let plot_right = plot_x0 + plot_w;
+    svg.push_str(&format!(
     "<line x1=\"{plot_x0:.2}\" y1=\"{axis_bottom:.2}\" x2=\"{plot_right:.2}\" y2=\"{axis_bottom:.2}\" \
      stroke=\"{axis_stroke}\" stroke-width=\"{stroke_w:.2}\"/>\n"
   ));
 
-  // Value-axis ticks along the bottom.
-  let x_major = axis_tick_step(x_max - x_min);
-  if x_major > 0.0 {
-    let tick_len = MAJOR_TICK_LEN as f64 * sf;
-    let start = (x_min / x_major).ceil() * x_major;
-    let mut v = start;
-    let mut guard = 0;
-    while v <= x_max + x_major * 1e-6 && guard < 1000 {
-      guard += 1;
-      let tx = map_x(v);
-      svg.push_str(&format!(
+    // Value-axis ticks along the bottom.
+    let x_major = axis_tick_step(x_max - x_min);
+    if x_major > 0.0 {
+      let tick_len = MAJOR_TICK_LEN as f64 * sf;
+      let start = (x_min / x_major).ceil() * x_major;
+      let mut v = start;
+      let mut guard = 0;
+      while v <= x_max + x_major * 1e-6 && guard < 1000 {
+        guard += 1;
+        let tx = map_x(v);
+        svg.push_str(&format!(
         "<line x1=\"{tx:.2}\" y1=\"{axis_bottom:.2}\" x2=\"{tx:.2}\" y2=\"{:.2}\" \
          stroke=\"{axis_stroke}\" stroke-width=\"{stroke_w:.2}\"/>\n",
         axis_bottom + tick_len
       ));
-      svg.push_str(&format!(
+        svg.push_str(&format!(
         "<text x=\"{tx:.2}\" y=\"{:.2}\" text-anchor=\"middle\" \
          font-family=\"sans-serif\" font-size=\"{font_size:.0}\" fill=\"{label_fill}\"{label_weight}>{}</text>\n",
         axis_bottom + tick_len + font_size,
         html_escape(&format_axis_tick(v, x_major, x_min, x_max))
       ));
-      v += x_major;
+        v += x_major;
+      }
     }
   }
 
@@ -13781,7 +13843,8 @@ pub(crate) fn generate_horizontal_bar_svg(
     }
   }
 
-  // Value labels (LabelingFunction) just past each bar end.
+  // Value labels (LabelingFunction): just past each bar's end, or inside
+  // the bar at the side its `Placed` position names.
   if has_value_labels {
     for (flat, rect) in rects.iter().enumerate() {
       let text = bar_labels.get(flat).cloned().unwrap_or_default();
@@ -13789,9 +13852,21 @@ pub(crate) fn generate_horizontal_bar_svg(
         continue;
       }
       let (y0, y1) = bar_top_bottom(rect);
-      let lx = map_x(rect.y0.max(rect.y1)).max(bar_base) + 6.0 * sf;
+      let left = map_x(rect.y0.min(rect.y1));
+      let right = map_x(rect.y0.max(rect.y1));
+      let pad = 2.0 * sf;
+      let (lx, anchor) = match bar_layout.value_label_side {
+        HorizontalValueLabelSide::After => {
+          (right.max(bar_base) + 6.0 * sf, "start")
+        }
+        HorizontalValueLabelSide::Left => (left + pad, "start"),
+        HorizontalValueLabelSide::Center => {
+          (f64::midpoint(left, right), "middle")
+        }
+        HorizontalValueLabelSide::Right => (right - pad, "end"),
+      };
       svg.push_str(&format!(
-        "<text x=\"{lx:.2}\" y=\"{:.2}\" text-anchor=\"start\" \
+        "<text x=\"{lx:.2}\" y=\"{:.2}\" text-anchor=\"{anchor}\" \
          font-family=\"sans-serif\" font-size=\"{font_size:.0}\" fill=\"{label_fill}\"{label_weight}>{}</text>\n",
         f64::midpoint(y0, y1) + font_size * 0.35,
         crate::functions::graphics::box_string_to_svg(&text)
@@ -15480,6 +15555,7 @@ pub(crate) fn histogram_plot_source(
     axes_layout: crate::syntax::AxesLayout::Chart,
     mesh_marks: Vec::new(),
     mesh_baked: false,
+    axes_origin_low: (None, None),
   })
 }
 
@@ -18884,6 +18960,17 @@ fn row_holds_graphics(args: &[Expr]) -> bool {
   args.first().is_some_and(has_graphics)
 }
 
+/// The x and y sides of a `Ticks -> {xspec, yspec}` list. A one-element
+/// list `{spec}` is padded by repeating its spec, so `Ticks -> {{1.5}}`
+/// marks 1.5 on both axes, as Wolfram does. `None` for any other length.
+pub(crate) fn ticks_list_sides(items: &[Expr]) -> Option<(&Expr, &Expr)> {
+  match items {
+    [both] => Some((both, both)),
+    [x, y] => Some((x, y)),
+    _ => None,
+  }
+}
+
 /// One side of `Ticks -> {xspec, yspec}`: an explicit list of positions,
 /// each optionally carrying the text to draw at it (`{pos, label}`).
 /// `None` for `Automatic`/`None`/anything that is not a list.
@@ -20201,6 +20288,14 @@ pub(crate) fn color_function_option(replacement: &Expr) -> Option<Expr> {
   }
 }
 
+/// Whether one `ColorFunctionScaling` setting rescales the color
+/// function's arguments to 0..1. Only `False` and `None` hand the function
+/// raw values: Wolfram reads `ColorFunctionScaling -> None` as "no
+/// scaling", so `Hue[Arg[f[#]]/(2 Pi)] &` sees the actual `x`.
+pub(crate) fn color_function_scaling_on(value: &Expr) -> bool {
+  !matches!(value, Expr::Identifier(v) if v == "False" || v == "None")
+}
+
 /// Apply one plot option shared by the function plotters (Plot,
 /// ParametricPlot, PolarPlot, …) to `plot_opts` / `overrides`. Returns
 /// `true` when `name` names an option this helper understands.
@@ -20273,7 +20368,7 @@ pub(crate) fn apply_common_plot_option(
       // Evaluated: `Table[Plot[…, ColorFunctionScaling -> cf], {cf, …}]`.
       let val = evaluate_expr_to_expr(replacement)
         .unwrap_or_else(|_| replacement.clone());
-      let on = |e: &Expr| !matches!(e, Expr::Identifier(v) if v == "False");
+      let on = color_function_scaling_on;
       plot_opts.color_function_scaling = match &val {
         Expr::List(items) if !items.is_empty() => {
           (on(&items[0]), items.get(1).is_none_or(on))
@@ -20498,21 +20593,19 @@ pub(crate) fn apply_common_plot_option(
       }
       // `Ticks -> {xspec, yspec}`: each side is None (no ticks on that
       // axis), Automatic, or an explicit list of positions (each optionally `{pos, label}`).
-      // The y side may be left off — `Ticks -> {xspec}` states the x ticks
-      // and leaves the y axis to its default.
+      // A lone side (`Ticks -> {spec}`) applies to both axes.
       // A side set to `None` / `False` (`Ticks -> {Automatic, False}`)
       // carries no ticks, the same as an empty explicit list.
-      Expr::List(items) if (1..=2).contains(&items.len()) => {
-        let (ticks, lens) = parse_axis_tick_side_with_lens(&items[0]);
+      Expr::List(items) if ticks_list_sides(items).is_some() => {
+        let (x, y) = ticks_list_sides(items).unwrap();
+        let (ticks, lens) = parse_axis_tick_side_with_lens(x);
         plot_opts.ticks_x = ticks;
         plot_opts.tick_mark_lens[0] = lens;
         plot_opts.ticks_from_axes_option.0 = plot_opts.ticks_x.is_some();
-        if let Some(y) = items.get(1) {
-          let (ticks, lens) = parse_axis_tick_side_with_lens(y);
-          plot_opts.ticks_y = ticks;
-          plot_opts.tick_mark_lens[1] = lens;
-          plot_opts.ticks_from_axes_option.1 = plot_opts.ticks_y.is_some();
-        }
+        let (ticks, lens) = parse_axis_tick_side_with_lens(y);
+        plot_opts.ticks_y = ticks;
+        plot_opts.tick_mark_lens[1] = lens;
+        plot_opts.ticks_from_axes_option.1 = plot_opts.ticks_y.is_some();
       }
       _ => {}
     },
@@ -22062,6 +22155,7 @@ pub fn plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     crate::functions::plot::explicit_options(args),
   );
   source.plot_range = plot_opts.unpadded_range;
+  source.axes_origin_low = plot_opts.axes_origin_low;
   source.aspect_ratio = source
     .aspect_ratio
     .or_else(|| drawn_aspect_ratio(&plot_opts));

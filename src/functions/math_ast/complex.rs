@@ -162,6 +162,144 @@ fn re_im_via_complex_expand(
   Some(result)
 }
 
+/// True if `e` carries an explicit complex marker anywhere: the imaginary
+/// unit `I` or a `Complex[a, b]` literal.
+fn has_complex_marker(e: &Expr) -> bool {
+  match e {
+    Expr::Identifier(s) | Expr::Constant(s) => s == "I",
+    Expr::FunctionCall { name, args } => {
+      name == "Complex" || args.iter().any(has_complex_marker)
+    }
+    Expr::BinaryOp { left, right, .. } => {
+      has_complex_marker(left) || has_complex_marker(right)
+    }
+    Expr::UnaryOp { operand, .. } => has_complex_marker(operand),
+    Expr::List(items) => items.iter().any(has_complex_marker),
+    _ => false,
+  }
+}
+
+/// Real and imaginary parts (`None` for an imaginary part known to be 0) of a
+/// variable-free expression whose complex pieces enter only linearly: sums,
+/// and products with at most one non-real factor, over real leaves and
+/// complex literals. Each node is visited once and its parts are combined
+/// with the Plus/Times primitives directly (the leaves are already evaluated),
+/// so this stays close to linear in the size of the expression, where
+/// expanding the whole argument with ComplexExpand (and its Expand pass)
+/// grows exponentially with the nesting of sums of radicals (as in repeated
+/// circle inversions). Returns None for any other shape (a product of two
+/// complex factors, a complex base under a power, a non-real leaf), leaving
+/// those to the general path.
+fn linear_re_im_parts(e: &Expr) -> Option<(Expr, Option<Expr>)> {
+  // Any other node must be a real value without an explicit complex part.
+  fn real_leaf(e: &Expr) -> Option<(Expr, Option<Expr>)> {
+    (!has_complex_marker(e) && is_real_valued(e)).then(|| (e.clone(), None))
+  }
+  fn sum(mut terms: Vec<Expr>) -> Option<Expr> {
+    if terms.len() == 1 {
+      return terms.pop();
+    }
+    plus_ast(&terms).ok()
+  }
+  fn product(mut factors: Vec<Expr>) -> Option<Expr> {
+    if factors.len() == 1 {
+      return factors.pop();
+    }
+    times_ast(&factors).ok()
+  }
+  match e {
+    Expr::Identifier(s) | Expr::Constant(s) if s == "I" => {
+      Some((Expr::Integer(0), Some(Expr::Integer(1))))
+    }
+    Expr::FunctionCall { name, args }
+      if name == "Complex" && args.len() == 2 =>
+    {
+      Some((args[0].clone(), Some(args[1].clone())))
+    }
+    Expr::FunctionCall { name, args } if name == "Plus" && !args.is_empty() => {
+      let mut res = Vec::with_capacity(args.len());
+      let mut ims = Vec::new();
+      for a in args {
+        let (r, i) = linear_re_im_parts(a)?;
+        res.push(r);
+        ims.extend(i);
+      }
+      let im = if ims.is_empty() {
+        None
+      } else {
+        Some(sum(ims)?)
+      };
+      Some((sum(res)?, im))
+    }
+    Expr::FunctionCall { name, args }
+      if name == "Times" && !args.is_empty() =>
+    {
+      let mut reals = Vec::with_capacity(args.len());
+      let mut complex_part: Option<(Expr, Expr)> = None;
+      for a in args {
+        match linear_re_im_parts(a)? {
+          (r, None) => reals.push(r),
+          (r, Some(i)) => {
+            if complex_part.is_some() {
+              return None;
+            }
+            complex_part = Some((r, i));
+          }
+        }
+      }
+      let scale = |x: Expr| {
+        let mut factors = reals.clone();
+        factors.push(x);
+        product(factors)
+      };
+      Some(match complex_part {
+        None => (product(reals)?, None),
+        Some((r, i)) => (scale(r)?, Some(scale(i)?)),
+      })
+    }
+    // The operator spellings reduce to the Plus/Times forms above; a complex
+    // divisor is not linear.
+    Expr::BinaryOp { op, left, right } => {
+      let (l, r) = (left.as_ref().clone(), right.as_ref().clone());
+      let canonical = match op {
+        BinaryOperator::Plus => plus(vec![l, r]),
+        BinaryOperator::Minus => {
+          plus(vec![l, times(vec![Expr::Integer(-1), r])])
+        }
+        BinaryOperator::Times => times(vec![l, r]),
+        BinaryOperator::Divide if !has_complex_marker(&r) => {
+          times(vec![l, pow(r, Expr::Integer(-1))])
+        }
+        _ => return real_leaf(e),
+      };
+      linear_re_im_parts(&canonical)
+    }
+    Expr::UnaryOp {
+      op: crate::syntax::UnaryOperator::Minus,
+      operand,
+    } => linear_re_im_parts(&times(vec![
+      Expr::Integer(-1),
+      operand.as_ref().clone(),
+    ])),
+    _ => real_leaf(e),
+  }
+}
+
+/// Both parts `(Re[z], Im[z])` of an exact variable-free `z` with a complex
+/// marker whose complex pieces enter only linearly (see [`linear_re_im_parts`]),
+/// from a single pass over `z`.
+pub fn linear_re_im(z: &Expr) -> Option<(Expr, Expr)> {
+  // Machine-precision arguments are left to the numeric paths.
+  if !has_complex_marker(z)
+    || contains_machine_real(z)
+    || !crate::functions::predicate_ast::is_numeric_q(z)
+  {
+    return None;
+  }
+  let (re, im) = linear_re_im_parts(z)?;
+  Some((re, im.unwrap_or(Expr::Integer(0))))
+}
+
 /// The exponent `r` of `(-1)^r` for a rational `r`: that number is
 /// `Cos[r Pi] + I Sin[r Pi]`.
 fn minus_one_rational_power(expr: &Expr) -> Option<Expr> {
@@ -308,6 +446,12 @@ pub fn re_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return result;
   }
 
+  // A variable-free argument whose complex pieces enter only linearly:
+  // split it term by term instead of expanding it as a whole.
+  if let Some((re, _)) = linear_re_im(&args[0]) {
+    return Ok(re);
+  }
+
   // Variable-free numeric argument (e.g. E^I): expand via ComplexExpand.
   if let Some(result) = re_im_via_complex_expand("Re", &args[0]) {
     return result;
@@ -404,6 +548,12 @@ pub fn im_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Distribute over Times (pull real factors) / Plus (split I terms).
   if let Some(result) = distribute_re_im("Im", &args[0]) {
     return result;
+  }
+
+  // A variable-free argument whose complex pieces enter only linearly:
+  // split it term by term instead of expanding it as a whole.
+  if let Some((_, im)) = linear_re_im(&args[0]) {
+    return Ok(im);
   }
 
   // Variable-free numeric argument (e.g. E^I): expand via ComplexExpand.

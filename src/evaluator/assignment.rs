@@ -4722,12 +4722,19 @@ pub fn set_ast(lhs: &Expr, rhs: &Expr) -> Result<Expr, InterpreterError> {
     // the `q` on the right is still 0.
     let rhs_value = evaluate_expr_to_expr(rhs)?;
     let factors = flatten_times_chain(lhs);
+    // The factors are sorted (Times is Orderless) but neither multiplied
+    // out nor flattened: `8 50. Sin[x] = 3` names `8 50. Sin[x]`, and with
+    // `y = a b`, `y c = 1` names `(a b) c`.
     let mut evaluated = Vec::with_capacity(factors.len());
     for factor in &factors {
       evaluated.push(evaluate_expr_to_expr(factor)?);
     }
-    let shown = times(evaluated);
-    let shown = evaluate_expr_to_expr(&shown).unwrap_or(shown);
+    evaluated
+      .sort_by(crate::functions::list_helpers_ast::sorting::canonical_cmp);
+    let shown = Expr::FunctionCall {
+      name: "Times".to_string(),
+      args: evaluated.into(),
+    };
     emit_part_message(&format!(
       "Set::write: Tag Times in {} is Protected.",
       expr_to_string(&shown)
