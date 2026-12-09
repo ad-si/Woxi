@@ -3544,6 +3544,46 @@ mod interpreter_tests {
   }
 
   #[test]
+  fn test_sound_nested_in_a_layout_is_playable_in_visual_mode() {
+    // A Play[…] drawn as an item of a layout (a Column, a Panel, a list, a
+    // rule's value) still exposes its audio, so the visual hosts can play it
+    // like the notebook's sound box.
+    for code in [
+      "Column[{Panel[440., \"frequency:\"], Play[Sin[2 Pi 440 x], {x, 0, 0.5}]}, Center]",
+      "{1, Panel[Play[Sin[2 Pi 330 x], {x, 0, 0.5}]]}",
+      "Row[{\"tone\" -> Play[Sin[2 Pi 220 x], {x, 0, 0.5}]}]",
+    ] {
+      clear_state();
+      let r = interpret_with_stdout(code).unwrap();
+      let audio = r.sound.unwrap_or_else(|| panic!("no audio for {code}"));
+      assert!(!audio.embedded, "{code}");
+      let bytes = base64::engine::Engine::decode(
+        &base64::engine::general_purpose::STANDARD,
+        &audio.base64,
+      )
+      .expect("sound should be valid base64");
+      // 0.5 s at 8000 Hz, 16-bit mono.
+      assert_eq!(bytes.len(), 44 + 4000 * 2, "{code}");
+    }
+    // The first of several nested sounds is the one exposed.
+    clear_state();
+    let r = interpret_with_stdout(
+      "Column[{Play[Sin[x], {x, 0, 0.25}], Play[Sin[x], {x, 0, 1}]}]",
+    )
+    .unwrap();
+    let bytes = base64::engine::Engine::decode(
+      &base64::engine::general_purpose::STANDARD,
+      &r.sound.expect("nested sound").base64,
+    )
+    .unwrap();
+    assert_eq!(bytes.len(), 44 + 2000 * 2);
+    // A layout without a sound captures no audio.
+    clear_state();
+    let r = interpret_with_stdout("Column[{1, Panel[2]}]").unwrap();
+    assert!(r.sound.is_none());
+  }
+
+  #[test]
   fn test_sound_list_of_plays_synthesizes_audio_in_visual_mode() {
     // Sound[{Play[…], Play[…]}] concatenates its segments into one WAV.
     clear_state();
