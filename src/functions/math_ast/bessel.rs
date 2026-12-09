@@ -367,6 +367,18 @@ pub fn bessel_j_zero_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && let (Some(n), Some(k)) = (n_val, k_val)
     && k >= 1
   {
+    // An index past the machine integers (from a huge Real) only has
+    // the asymptotic expansion; failing that it stays unevaluated.
+    if k > 1_000_000_000_000_000 {
+      let kf = super::try_eval_to_f64(&args[1]).unwrap_or(k as f64);
+      return Ok(match large_index_bessel_zero(n, kf, true) {
+        Some(z) => Expr::Real(z),
+        None => unevaluated(
+          &format!("Bessel{}Zero", if true { "J" } else { "Y" }),
+          args,
+        ),
+      });
+    }
     let result = bessel_j_zero(n, k as usize);
     return Ok(Expr::Real(result));
   }
@@ -408,6 +420,18 @@ pub fn bessel_y_zero_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && let (Some(n), Some(k)) = (n_val, k_val)
     && k >= 1
   {
+    // An index past the machine integers (from a huge Real) only has
+    // the asymptotic expansion; failing that it stays unevaluated.
+    if k > 1_000_000_000_000_000 {
+      let kf = super::try_eval_to_f64(&args[1]).unwrap_or(k as f64);
+      return Ok(match large_index_bessel_zero(n, kf, false) {
+        Some(z) => Expr::Real(z),
+        None => unevaluated(
+          &format!("Bessel{}Zero", if false { "J" } else { "Y" }),
+          args,
+        ),
+      });
+    }
     let result = bessel_y_zero(n, k as usize);
     return Ok(Expr::Real(result));
   }
@@ -483,12 +507,18 @@ pub(crate) fn bessel_j_zero(n: f64, k: usize) -> f64 {
   if let Some(z) = large_order_bessel_zero(n, k, true) {
     return z;
   }
+  if let Some(z) = large_index_bessel_zero(n, k as f64, true) {
+    return z;
+  }
   cached_bessel_zero('J', n, k, bessel_j_zero_uncached)
 }
 
 /// Find the k-th positive zero of Y_n(x), memoized like [`bessel_j_zero`].
 pub(crate) fn bessel_y_zero(n: f64, k: usize) -> f64 {
   if let Some(z) = large_order_bessel_zero(n, k, false) {
+    return z;
+  }
+  if let Some(z) = large_index_bessel_zero(n, k as f64, false) {
     return z;
   }
   cached_bessel_zero('Y', n, k, bessel_y_zero_uncached)
@@ -511,6 +541,28 @@ fn large_order_bessel_zero(n: f64, k: usize, j: bool) -> Option<f64> {
   .abs();
   let t = (n / 2.0).cbrt();
   Some(n + t * a + 0.15 * a * a / t)
+}
+
+/// The k-th zero of J_ν (or Y_ν) for an index so large that scanning for
+/// it would never end, from McMahon's expansion (DLMF 10.21.19)
+/// β − (μ−1)/(8β) − 4(μ−1)(7μ−31)/(3(8β)³) − 32(μ−1)(83μ²−982μ+3779)/(15(8β)⁵)
+/// with μ = 4ν² and β = (k + ν/2 − 1/4)π (− 3/4 for Y). Past k = 10^4
+/// with k ≫ ν² its next term is below a machine ulp of the zero.
+fn large_index_bessel_zero(n: f64, kf: f64, j: bool) -> Option<f64> {
+  if kf < 1.0e4 || !n.is_finite() || kf < 100.0 * (n * n + 1.0) {
+    return None;
+  }
+  let shift = if j { 0.25 } else { 0.75 };
+  let beta = (kf + n / 2.0 - shift) * std::f64::consts::PI;
+  let mu = 4.0 * n * n;
+  let b8 = 8.0 * beta;
+  Some(
+    beta
+      - (mu - 1.0) / b8
+      - 4.0 * (mu - 1.0) * (7.0 * mu - 31.0) / (3.0 * b8.powi(3))
+      - 32.0 * (mu - 1.0) * (83.0 * mu * mu - 982.0 * mu + 3779.0)
+        / (15.0 * b8.powi(5)),
+  )
 }
 
 fn cached_bessel_zero(
@@ -1177,6 +1229,7 @@ pub fn spherical_bessel_j_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && let (Some(n_val), Some(z_val)) = (n_f64, z_f64)
     && n_val >= 0.0
     && n_val.fract() == 0.0
+    && n_val < 1.0e7
     && z_val != 0.0
   {
     let s = z_val.sin();

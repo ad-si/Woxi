@@ -491,6 +491,16 @@ fn gamma_incomplete_upper(
   if has_real_arg
     && let (Some(a_val), Some(z_val)) = (try_eval_to_f64(a), try_eval_to_f64(z))
   {
+    // Past Gamma[a]'s own overflow band, Gamma[a, z] ≥ Gamma[a]/2 for
+    // 0 ≤ z ≤ a overflows too. Other huge orders would take the series
+    // forever: they stay unevaluated.
+    if a_val >= 1.0e14 && (0.0..=a_val).contains(&z_val) {
+      crate::emit_message("General::ovfl: Overflow occurred in computation.");
+      return Ok(call0("Overflow"));
+    }
+    if a_val.abs() > 1.0e7 {
+      return Ok(call("Gamma", vec![a.clone(), z.clone()]));
+    }
     if z_val == 0.0 {
       let result = gamma_fn(a_val);
       if result.is_finite() {
@@ -2204,6 +2214,11 @@ pub fn barnes_g_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     Expr::Real(x) => {
       let val = barnes_g_float(*x);
+      // A finite argument whose value exceeds the machine range.
+      if x.is_finite() && val.is_infinite() {
+        crate::emit_message("General::ovfl: Overflow occurred in computation.");
+        return Ok(crate::helpers::call0("Overflow"));
+      }
       Ok(Expr::Real(val))
     }
     Expr::FunctionCall { name, args: fargs }
@@ -2237,7 +2252,27 @@ fn barnes_g_float(z: f64) -> f64 {
 
 /// ln G(z) for z away from the non-positive integers (where G vanishes
 /// and the logarithm diverges); shared by BarnesG and LogBarnesG.
+/// Past this the asymptotic series is as accurate as the recurrence.
+const ASYMPTOTIC_FROM: f64 = 50.0;
+
 pub(crate) fn log_barnes_g_float(z: f64) -> f64 {
+  // Far out, the asymptotic expansion of log G(w + 1), w = z - 1:
+  // w²/2 log w - 3w²/4 + (w/2) log 2π - (1/12) log w + ζ'(-1)
+  // - 1/(240 w²) + 1/(1008 w⁴), in place of a million-step recurrence.
+  if z > ASYMPTOTIC_FROM {
+    let w = z - 1.0;
+    let lw = w.ln();
+    let w2 = w * w;
+    if !w2.is_finite() {
+      return f64::INFINITY;
+    }
+    return w2 / 2.0 * lw - 0.75 * w2
+      + w / 2.0 * (2.0 * std::f64::consts::PI).ln()
+      - lw / 12.0
+      - 0.165_421_143_700_450_9
+      - 1.0 / (240.0 * w2)
+      + 1.0 / (1008.0 * w2 * w2);
+  }
   // Shift z to [1, 2] using recurrence G(z+1) = Gamma(z) * G(z)
   let mut z_shifted = z;
   let mut log_correction = 0.0_f64;

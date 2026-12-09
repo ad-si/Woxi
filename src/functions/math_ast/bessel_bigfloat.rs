@@ -104,6 +104,11 @@ pub(crate) fn bessel_bigfloat(
 
   let xf = crate::functions::math_ast::bigfloat_to_f64_approx(x)?;
   let nuf = crate::functions::math_ast::bigfloat_to_f64_approx(nu)?;
+  // Order and argument both past 2^53: no series or expansion here
+  // converges in reasonable time.
+  if nuf.abs() > 9.0e15 && xf > 9.0e15 {
+    return None;
+  }
   // Hankel's expansion is usable once its smallest term, about e^(−2x),
   // is below the precision and the order is small next to the argument.
   let asymptotic = xf > 0.35 * (bits as f64 + 20.0) && xf > 1.5 * nuf * nuf;
@@ -509,6 +514,10 @@ pub(crate) fn struve_bigfloat(
   let zero = BigFloat::from_i32(0, bits);
   let xf = crate::functions::math_ast::bigfloat_to_f64_approx(x)?;
   let nuf = crate::functions::math_ast::bigfloat_to_f64_approx(nu)?;
+  // The power series needs O(ν) terms before they shrink.
+  if nuf.abs() > 1.0e7 {
+    return None;
+  }
   // The asymptotic sum's smallest term is about e^(−x).
   if xf > 0.7 * (bits as f64 + 20.0) && xf > 1.5 * nuf * nuf {
     let w = bits + 64 + bf_exp(x).max(0) as usize;

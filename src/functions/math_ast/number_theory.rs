@@ -7202,9 +7202,14 @@ pub fn hyperfactorial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       let h: f64 = (1..=*z as u32).map(|k| (k as f64).powi(k as i32)).product();
       return Ok(Expr::Real(h));
     }
-    let log_h = z * super::gamma::lgamma(z + 1.0)
-      - super::gamma::log_barnes_g_float(z + 1.0);
-    return Ok(Expr::Real(log_h.exp()));
+    let log_g = super::gamma::log_barnes_g_float(z + 1.0);
+    let log_h = z * super::gamma::lgamma(z + 1.0) - log_g;
+    let h = log_h.exp();
+    if log_g.is_infinite() || h.is_infinite() {
+      crate::emit_message("General::ovfl: Overflow occurred in computation.");
+      return Ok(crate::helpers::call0("Overflow"));
+    }
+    return Ok(Expr::Real(h));
   }
   Ok(unevaluated("Hyperfactorial", args))
 }

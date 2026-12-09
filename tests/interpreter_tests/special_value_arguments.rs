@@ -2415,3 +2415,163 @@ mod hard_errors_as_messages_2 {
     );
   }
 }
+
+mod differential_sweep_7 {
+  use super::*;
+
+  #[test]
+  fn plots_without_a_range_count_only_positional_arguments() {
+    check(
+      "LogPlot[{1,2,3}, a -> b]",
+      "LogPlot[{1, 2, 3}, a -> b]",
+      &[
+        "LogPlot::argr: LogPlot called with 1 argument; 2 arguments are \
+         expected.",
+      ],
+    );
+    check(
+      "ParametricPlot[{1,2,3}, a -> b]",
+      "ParametricPlot[{1, 2, 3}, a -> b]",
+      &[
+        "ParametricPlot::argtu: ParametricPlot called with 1 argument; 2 or \
+         3 arguments are expected.",
+      ],
+    );
+    check(
+      "Plot[{1,2,3}, {a->1}]",
+      "Plot[{1, 2, 3}, {a -> 1}]",
+      &["Plot::argr: Plot called with 1 argument; 2 arguments are expected."],
+    );
+  }
+
+  #[test]
+  fn inner_with_different_heads() {
+    check(
+      "Inner[f, {1,2}, g[3,4], h]",
+      "Inner[f, {1, 2}, g[3, 4], h]",
+      &[
+        "Inner::heads: Heads g and List at positions 3 and 2 are expected to \
+         be the same.",
+      ],
+    );
+  }
+
+  #[test]
+  fn only_an_option_as_the_data() {
+    check(
+      "ImageCrop[a -> b]",
+      "ImageCrop[a -> b]",
+      &[
+        "ImageCrop::imgvinv: Expecting an image, graphics or video instead \
+         of a -> b.",
+      ],
+    );
+    check(
+      "LocationTest[a -> b]",
+      "LocationTest[a -> b]",
+      &[
+        "LocationTest::rctndm1: The argument a -> b at position 1 should be \
+         a rectangular array of real numbers with length greater than the \
+         dimension of the array or two such arrays of equal dimensionality.",
+      ],
+    );
+    check(
+      "TernaryListPlot[a -> b]",
+      "TernaryListPlot[a -> b]",
+      &["TernaryListPlot::optx: Unknown option a -> b in \
+         TernaryListPlot[a -> b]."],
+    );
+  }
+
+  #[test]
+  fn fit_without_basis_functions() {
+    check("Fit[{1,2,3}, {}, f]", "Fit[{1, 2, 3}, {}, f]", &[]);
+  }
+}
+
+mod huge_machine_parameters {
+  use super::*;
+
+  const OVFL: &str = "General::ovfl: Overflow occurred in computation.";
+
+  fn real(input: &str) -> f64 {
+    let (out, msgs) = eval(input);
+    assert!(msgs.is_empty(), "{input}: {msgs:?}");
+    out
+      .replace("*^", "e")
+      .parse::<f64>()
+      .unwrap_or_else(|_| panic!("{input} gave {out}"))
+  }
+
+  fn close(input: &str, expected: f64, rel: f64) {
+    let v = real(input);
+    assert!(
+      ((v - expected) / expected).abs() <= rel,
+      "{input}: {v} vs {expected}"
+    );
+  }
+
+  #[test]
+  fn stay_unevaluated_instead_of_panicking_or_hanging() {
+    for input in [
+      "MathieuS[1.*^300, 1.*^300, 1.*^300]",
+      "MathieuC[1, 1.*^300, 1]",
+      "WhittakerW[1.*^300, 1, 1]",
+      "WhittakerW[1, 1.*^300, 1]",
+      "SphericalHankelH1[1.*^300, 1.*^300]",
+      "HankelH1[1.*^300, 1.*^300]",
+      "StruveH[1.*^300, 2.]",
+      "StruveL[1.*^300, 1.*^300]",
+      "LegendreQ[1.*^300, 0.5]",
+      "RiemannSiegelZ[1.*^300]",
+      "Gamma[1.*^20, 1.*^30]",
+      "MittagLefflerE[3, -1.*^300]",
+      "MittagLefflerE[1.*^300, 1.*^300, 1.*^300]",
+      "BesselJZero[1.*^300, 1.*^300]",
+    ] {
+      check(input, input, &[]);
+    }
+  }
+
+  #[test]
+  fn overflow_like_wolframscript() {
+    check("Gamma[1.*^20, 2]", "Overflow[]", &[OVFL]);
+    check("Gamma[1.*^300, 1.*^300]", "Overflow[]", &[OVFL]);
+    check("BarnesG[1.*^20]", "Overflow[]", &[OVFL]);
+    check("Hyperfactorial[1.*^20]", "Overflow[]", &[OVFL]);
+    check("MittagLefflerE[2, 1.*^300]", "Overflow[]", &[OVFL]);
+    check("MittagLefflerE[1, 1.*^300]", "Overflow[]", &[OVFL]);
+  }
+
+  #[test]
+  fn barnes_g_asymptotic_expansion() {
+    // wolframscript: 2.601729029761499*^13 and 7.309046405563505*^14.
+    close("LogBarnesG[2.*^6]", 2.601729029761499e13, 1e-15);
+    close("LogBarnesG[1.*^7]", 7.309046405563505e14, 1e-15);
+    close("LogBarnesG[250.25]", 125052.85252734109, 1e-15);
+    close("LogBarnesG[60.5]", 4631.672242634442, 1e-15);
+  }
+
+  #[test]
+  fn dirichlet_beta_of_a_large_order_is_a_machine_real() {
+    check("DirichletBeta[300.]", "1.", &[]);
+    check("DirichletBeta[1.*^300]", "1.", &[]);
+    close("DirichletBeta[2.5]", 0.948622174037055, 1e-15);
+  }
+
+  #[test]
+  fn zeta_of_a_huge_exponent() {
+    check("HarmonicNumber[1.*^300, 1.*^300]", "1.", &[]);
+    check("Zeta[1.*^300]", "1.", &[]);
+    close("HurwitzZeta[400., 2.5]", 6.668014432879854e-160, 1e-14);
+  }
+
+  #[test]
+  fn bessel_zeros_of_a_large_index() {
+    // N[BesselJZero[1, 10^6], 25] = 3.141593438987837269733475…*^6
+    close("BesselJZero[1, 1.*^6]", 3.141593438987837e6, 2e-16);
+    close("BesselJZero[0, 20000.]", 62831.06767562193, 2e-16);
+    check("BesselJZero[1, 1.*^20]", "3.1415926535897933*^20", &[]);
+    check("BesselYZero[1, 1.*^300]", "3.141592653589793*^300", &[]);
+  }
+}

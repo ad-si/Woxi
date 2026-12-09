@@ -253,6 +253,13 @@ fn mittag_leffler_two_arg(
         _ if *zv >= 0.0 => zv.sqrt().cosh(),
         _ => (-zv).sqrt().cos(),
       };
+      // E^w past even arbitrary-precision range ($MaxNumber is about
+      // 10^(1.6 10^15)) is wolframscript's Overflow[].
+      let w = if a == 1 { *zv } else { zv.sqrt() };
+      if v.is_infinite() && a > 0 && w > 3.6e15 {
+        crate::emit_message("General::ovfl: Overflow occurred in computation.");
+        return Ok(crate::helpers::call0("Overflow"));
+      }
       return Ok(Expr::Real(v));
     }
     match a {
@@ -338,6 +345,11 @@ fn mittag_leffler_inexact(args: &[Expr]) -> Option<Expr> {
         && let Some(v) = mittag_leffler_small_order(a, z)
       {
         return Some(v);
+      }
+      // Past 10^15 every series and quadrature here runs for hours:
+      // such arguments stay unevaluated.
+      if [a, b, z].iter().any(|x| x.abs() > 1.0e15) {
+        return None;
       }
       // Without cancellation the machine series is exact enough; otherwise
       // the arbitrary-precision one absorbs it.
@@ -1530,7 +1542,8 @@ pub fn struve_h_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   // Numeric evaluation when both args are numeric and at least one is Real
-  let is_numeric_eval = n_val.is_some()
+  // Orders past 10^7 are beyond the series: they stay unevaluated.
+  let is_numeric_eval = n_val.is_some_and(|n| n.abs() <= 1.0e7)
     && z_val.is_some()
     && (matches!(z_expr, Expr::Real(_)) || matches!(n_expr, Expr::Real(_)));
 
@@ -1661,7 +1674,8 @@ pub fn struve_l_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   // Numeric evaluation when both args are numeric and at least one is Real
-  let is_numeric_eval = n_val.is_some()
+  // Orders past 10^7 are beyond the series: they stay unevaluated.
+  let is_numeric_eval = n_val.is_some_and(|n| n.abs() <= 1.0e7)
     && z_val.is_some()
     && (matches!(z_expr, Expr::Real(_)) || matches!(n_expr, Expr::Real(_)));
 

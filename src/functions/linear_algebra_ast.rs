@@ -4225,6 +4225,10 @@ pub fn fit_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     crate::functions::calculus_ast::emit_invalid_variable("General", bad);
     return Ok(unevaluated("Fit", args));
   }
+  // No basis functions: nothing to fit (wolframscript never returns).
+  if matches!(&args[1], Expr::List(b) if b.is_empty()) {
+    return Ok(unevaluated("Fit", args));
+  }
 
   // A variable need not be a symbol (`#`, `Subscript[x, 1]`): each other
   // one is fitted as a placeholder symbol and put back afterwards.

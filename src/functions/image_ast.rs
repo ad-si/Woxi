@@ -4339,10 +4339,17 @@ pub fn image_crop_ast(all_args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     args = rest;
   }
-  if args.is_empty() || args.len() > 3 {
-    return Err(InterpreterError::EvaluationError(
-      "ImageCrop expects 1, 2 or 3 arguments".into(),
+  if args.is_empty() {
+    // Nothing but rules: the first is taken for the image.
+    crate::emit_message(&format!(
+      "ImageCrop::imgvinv: Expecting an image, graphics or video instead of \
+       {}.",
+      expr_to_string(&all_args[0])
     ));
+    return Ok(unevaluated("ImageCrop", all_args));
+  }
+  if args.len() > 3 {
+    return Ok(unevaluated("ImageCrop", all_args));
   }
 
   let Expr::Image {

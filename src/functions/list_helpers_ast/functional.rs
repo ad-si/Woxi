@@ -2062,6 +2062,27 @@ pub fn inner_ast(
   list2: &Expr,
   g: &Expr,
 ) -> Result<Expr, InterpreterError> {
+  // The two tensors must share their head.
+  let head = |e: &Expr| {
+    crate::evaluator::evaluate_function_call_ast(
+      "Head",
+      std::slice::from_ref(e),
+    )
+    .unwrap_or(Expr::Identifier("List".into()))
+  };
+  let (h1, h2) = (head(list1), head(list2));
+  if crate::syntax::expr_to_string(&h1) != crate::syntax::expr_to_string(&h2) {
+    crate::emit_message(&format!(
+      "Inner::heads: Heads {} and {} at positions 3 and 2 are expected to \
+       be the same.",
+      crate::syntax::expr_to_string(&h2),
+      crate::syntax::expr_to_string(&h1)
+    ));
+    return Ok(call(
+      "Inner",
+      vec![f.clone(), list1.clone(), list2.clone(), g.clone()],
+    ));
+  }
   // Two expressions with the same non-List head are contracted over their
   // arguments: Inner[f, h[a, b], h[c, d], g] is g[f[a, c], f[b, d]].
   if let (

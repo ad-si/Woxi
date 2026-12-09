@@ -5064,10 +5064,18 @@ pub fn location_test_ast(full_args: &[Expr]) -> Result<Expr, InterpreterError> {
     .position(|a| crate::functions::expr_form::rule_parts(a).is_some())
     .unwrap_or(full_args.len());
   let args = &full_args[..positional];
-  if args.is_empty() || args.len() > 3 {
-    return Err(InterpreterError::EvaluationError(
-      "LocationTest expects 1 to 3 arguments".into(),
+  if args.is_empty() {
+    // A rule alone is the data, and no sample.
+    crate::emit_message(&format!(
+      "LocationTest::rctndm1: The argument {} at position 1 should be a \
+       rectangular array of real numbers with length greater than the \
+       dimension of the array or two such arrays of equal dimensionality.",
+      expr_to_string(&full_args[0])
     ));
+    return Ok(unevaluated("LocationTest", full_args));
+  }
+  if args.len() > 3 {
+    return Ok(unevaluated("LocationTest", full_args));
   }
   let (_, opts) = crate::evaluator::dispatch::split_trailing_options(
     &full_args[positional..],

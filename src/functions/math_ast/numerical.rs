@@ -1203,8 +1203,31 @@ pub fn hurwitz_zeta_bigfloat(
   if s.sub(&one, wp, rm).is_zero() {
     return None;
   }
-  let s_int = s.fract().is_zero().then_some(s_f64 as i128);
   let neg_s = s.neg();
+  // A huge exponent leaves the first terms only: (a + k)^-s falls below
+  // a^-s 2^-wp within a few k. Summed directly, through Exp[-s Log[x]].
+  if s_f64 > 4.0 * wp as f64 && a_f64 > 0.0 {
+    let mut sum = BigFloat::from_i32(0, wp);
+    let mut x = a.clone();
+    let first = neg_s
+      .mul(&ln_above_integer(&x, wp, rm, cc), wp, rm)
+      .exp(wp, rm, cc);
+    for _ in 0..64 {
+      let term = neg_s
+        .mul(&ln_above_integer(&x, wp, rm, cc), wp, rm)
+        .exp(wp, rm, cc);
+      if term.is_zero()
+        || (!first.is_zero()
+          && bf_exponent(&first) - bf_exponent(&term) > wp as i64)
+      {
+        break;
+      }
+      sum = sum.add(&term, wp, rm);
+      x = x.add(&one, wp, rm);
+    }
+    return Some(sum);
+  }
+  let s_int = s.fract().is_zero().then_some(s_f64 as i128);
   // x^(-s), exact repeated multiplication for an integer `s`.
   let pow_neg_s = |x: &BigFloat, cc: &mut astro_float::Consts| match s_int {
     Some(n) => bigfloat_powi(x, -n, wp, rm),
@@ -11563,4 +11586,9 @@ mod compiled_complex_sum_tests {
     let probe = (1, complex_value_at(&f, "k", &Expr::Integer(1)).unwrap());
     assert_eq!(compiled_complex_sum(&f, "k", 1, 3, probe), None);
   }
+}
+
+/// The binary exponent of a BigFloat (0 for zero).
+fn bf_exponent(x: &astro_float::BigFloat) -> i64 {
+  x.exponent().map_or(0, i64::from)
 }

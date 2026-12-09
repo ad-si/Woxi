@@ -1823,6 +1823,24 @@ pub fn dispatch_plotting(
     "Dendrogram" if !args.is_empty() => {
       Some(crate::functions::dendrogram::dendrogram_ast(args))
     }
+    // A rule that labels no data reads as an unknown option.
+    "TernaryListPlot"
+      if matches!(args.first(), Some(Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. })
+        if !matches!(pattern.as_ref(), Expr::List(_))) =>
+    {
+      use crate::syntax::MessagePiece;
+      let call = unevaluated(name, args);
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        MessagePiece::Text(
+          "TernaryListPlot::optx: Unknown option ".to_string(),
+        ),
+        MessagePiece::Expr(&args[0]),
+        MessagePiece::Text(" in ".to_string()),
+        MessagePiece::Expr(&call),
+        MessagePiece::Text(".".to_string()),
+      ]));
+      Some(Ok(call))
+    }
     "TernaryListPlot"
       if !args.is_empty()
         && !matches!(

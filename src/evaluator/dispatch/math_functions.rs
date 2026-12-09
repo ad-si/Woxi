@@ -1383,7 +1383,12 @@ pub fn dispatch_math_functions(
     "MathieuS" | "MathieuC" | "MathieuSPrime" | "MathieuCPrime"
       if args.len() == 3
         && (matches!(&args[1], Expr::Integer(q) if i64::try_from(*q).is_err())
-          || matches!(&args[1], Expr::BigInteger(_))) =>
+          || matches!(&args[1], Expr::BigInteger(_))
+          // The characteristic value and q set the ODE's step count.
+          || args[..2].iter().any(|e| {
+            crate::functions::math_ast::try_eval_to_f64(e)
+              .is_some_and(|v| v.abs() > 1.0e12)
+          })) =>
     {
       return Some(Ok(unevaluated(name, args)));
     }

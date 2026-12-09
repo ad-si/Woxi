@@ -1301,6 +1301,10 @@ pub fn legendre_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   let n = match &args[0] {
+    // Degrees past 10^7 are not run through the three-term recurrence.
+    Expr::Real(f) if f.abs() > 1.0e7 => {
+      return Ok(unevaluated("LegendreQ", args));
+    }
     Expr::Integer(n) if *n >= 0 => Some(*n as usize),
     Expr::Real(f) if *f >= 0.0 && *f == f.floor() => Some(*f as usize),
     _ => None,

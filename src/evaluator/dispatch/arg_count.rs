@@ -1784,6 +1784,14 @@ const COUNT_BEFORE_OPTIONS: &[&str] = &[
 /// Plots of functions over iterators, which take exactly their iterators
 /// (the counts in the table above) or a `vars ∈ region` pair.
 const FUNCTION_PLOTS: &[&str] = &[
+  "Plot",
+  "LogPlot",
+  "LogLinearPlot",
+  "LogLogPlot",
+  "PolarPlot",
+  "ParametricPlot",
+  "ComplexPlot",
+  "DiscretePlot",
   "VectorPlot",
   "StreamPlot",
   "VectorDensityPlot",

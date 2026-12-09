@@ -12819,3 +12819,34 @@ unevaluated.
 `NDSolveValue[{y'[x] == y[x], y[0] == 1}, y[1], {x, 0, 1}]` gives
 `2.718281828459045` in wolframscript; Woxi keeps it unevaluated. Targets `y`
 and `y[x]` work.
+
+## Special functions at astronomically large machine parameters
+
+Where an order, index or parameter is far past 2^53, wolframscript often
+escalates to arbitrary precision (`Gamma[200., 2]` is a 15-digit bignum
+`3.943…*^372`, `MittagLefflerE[1, 800.]` is `2.726…*^347`,
+`Hyperfactorial[200.]` is `1.14…*^41908`), emits `General::munfl` and
+`General::unfl` and returns `0.` (`StruveH[1.*^300, 2.]`,
+`WhittakerW[1, 1.*^300, 1]`), or never returns at all
+(`Gamma[1.*^300, 1.*^300]`, `WhittakerW[1.*^300, 1, 1]`,
+`Fit[{1, 2, 3}, {}, f]`). Woxi gives
+`Overflow[]` with `General::ovfl` where the value is beyond `$MaxNumber`
+(as wolframscript does), but otherwise either keeps these calls
+unevaluated (`Gamma[a, z]` for `|a| > 10^7`, `StruveH`/`StruveL` and
+`LegendreQ` for an order past `10^7`, `WhittakerW` for parameters past
+`10^7`, `RiemannSiegelZ` past `10^8`, `MittagLefflerE` past `10^15`,
+`MathieuC`/`MathieuS` with a characteristic value or q past `10^12`) or
+returns `Infinity` for a machine overflow where wolframscript returns a
+bignum (`Gamma[200., 2]` stays unevaluated, `Hyperfactorial[200.]` and
+`MittagLefflerE[1, 800.]` are `Infinity`).
+
+## Machine Bessel zeros of a large index
+
+`BesselJZero[1, 1.*^6]` is `3.141593438987833*^6` and
+`BesselJZero[0, 20000.]` `62831.067675405284` in wolframscript, a few
+ulps from the true zeros (`N[BesselJZero[1, 10^6], 25]` is
+`3.1415934389878372697…*^6`); Woxi's McMahon expansion gives the
+correctly rounded `3.141593438987837*^6` and `62831.06767562193`.
+`DirichletBeta[39.]` and `DirichletBeta[41.]` likewise are
+`1.0000000000000155` and `0.9999999999999887` in wolframscript, where
+Woxi gives `1.`.
