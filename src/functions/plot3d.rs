@@ -14106,7 +14106,7 @@ fn collect_3d_primitives_styled(
                 .into(),
             );
             if let Some(Some(radius)) = spline_radius
-              && ta.get(1).is_none_or(|a| is_option(a))
+              && ta.get(1).is_none_or(is_option)
             {
               ta.insert(1, radius);
             }

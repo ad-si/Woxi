@@ -85986,10 +85986,10 @@ mod surface_default_mesh {
       "True"
     );
     assert_eq!(
-      interpret(&format!(
-        "Length[Cases[SphericalPlot3D[1, {{u, 0, Pi}}, {{v, 0, 2 Pi}}, \
+      interpret(
+        "Length[Cases[SphericalPlot3D[1, {u, 0, Pi}, {v, 0, 2 Pi}, \
          Mesh -> None, BoundaryStyle -> None], _Line, Infinity]]"
-      ))
+      )
       .unwrap(),
       "0"
     );
@@ -95608,7 +95608,7 @@ fn text_offset_moves_a_stacked_fraction_by_its_compact_box() {
     ("Style[1/2, 9]", 9.0),
   ] {
     let (x0, y0) = bar_center(label, "{0, 0}");
-    let half_h = (2.0 * 0.6 * fs + fs * 2288.0 / 2048.0) / 2.0;
+    let half_h = f64::midpoint(2.0 * 0.6 * fs, fs * 2288.0 / 2048.0);
     for (dy, sign) in [("1.5", 1.0), ("-1.5", -1.0), ("1", 1.0)] {
       let (_, y) = bar_center(label, &format!("{{0, {dy}}}"));
       let want =

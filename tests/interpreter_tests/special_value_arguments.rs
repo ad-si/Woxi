@@ -1085,6 +1085,8 @@ mod differential_sweep {
     // platform, independent of the libm's `acos`/`atanh` rounding.
     check(
       "{ArcCoth[2.], ArcCosh[0.5], ArcSech[2.]}",
+      "{0.5493061443340549, 0. + 1.0471975511965976*I, \
+       0. + 1.0471975511965976*I}",
       &[],
     );
     // ArcCoth of a machine real is correctly rounded like ArcTanh of its
@@ -2846,15 +2848,6 @@ mod differential_sweep_8 {
     ] {
       let (out, msgs) = eval(input);
       assert!(msgs.is_empty(), "{input}: {msgs:?}");
-      &[],
-    );
-      assert_eq!(msgs, Vec::<String>::new());
-      &[],
-    );
-      assert_eq!(msgs.len(), 0, "{msgs:?}");
-      &[],
-    );
-      assert_eq!(msgs, Vec::<String>::new(), "{input}");
       let v: f64 = out.replace("*^", "e").parse().unwrap();
       assert!(((v - expected) / expected).abs() < 1e-14, "{input}: {v}");
     }

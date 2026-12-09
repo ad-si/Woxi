@@ -1099,8 +1099,8 @@ fn build_complex_float_result(
   )
 }
 
-/// Correctly rounded `sin`/`cos`/`sinh`/`cosh` (and the inverse
-/// `atanh`) of a machine real. The
+/// Correctly rounded `sin`/`cos`/`sinh`/`cosh` (and the inverse `atanh` and
+/// `acosh`) of a machine real. The
 /// platform libm's versions differ by ULPs between macOS, glibc and MSVC, which
 /// would move the last digit of the complex machine values built from them.
 mod cr {
@@ -1142,9 +1142,6 @@ mod cr {
   pub(super) fn sinh(x: f64) -> f64 {
     eval(x, |v, cc| v.sinh(192, RoundingMode::ToEven, cc), f64::sinh)
   }
-  pub(super) fn asin(x: f64) -> f64 {
-    eval(x, |v, cc| v.asin(192, RoundingMode::ToEven, cc), f64::asin)
-  }
   pub(super) fn atanh(x: f64) -> f64 {
     eval(
       x,
@@ -1152,40 +1149,15 @@ mod cr {
       f64::atanh,
     )
   }
-  /// `ArcTanh[1/x]`, with the reciprocal taken in extended precision too.
-  pub(super) fn acoth(x: f64) -> f64 {
-    eval(
-      x,
-      |v, cc| {
-        BigFloat::from_i32(1, 192)
-          .div(v, 192, RoundingMode::ToEven)
-          .atanh(192, RoundingMode::ToEven, cc)
-      },
-      |v| (1.0 / v).atanh(),
-    )
-  }
   pub(super) fn cosh(x: f64) -> f64 {
     eval(x, |v, cc| v.cosh(192, RoundingMode::ToEven, cc), f64::cosh)
   }
-  /// `atan2(y, x)` for `y > 0` and `x != 0`.
-  pub(super) fn atan2_upper(y: f64, x: f64) -> f64 {
-    const BITS: usize = 192;
-    let rm = RoundingMode::ToEven;
-    let Ok(mut cc) = crate::functions::math_ast::numerical::astro_consts()
-    else {
-      return y.atan2(x);
-    };
-    let big = |v: f64| {
-      crate::functions::math_ast::numerical::bigfloat_from_f64(v, BITS)
-    };
-    let angle = big(y).div(&big(x.abs()), BITS, rm).atan(BITS, rm, &mut cc);
-    let angle = if x < 0.0 {
-      cc.pi(BITS, rm).sub(&angle, BITS, rm)
-    } else {
-      angle
-    };
-    super::super::numerical::bigfloat_to_f64_approx(&angle)
-      .unwrap_or(y.atan2(x))
+  pub(super) fn acosh(x: f64) -> f64 {
+    eval(
+      x,
+      |v, cc| v.acosh(192, RoundingMode::ToEven, cc),
+      f64::acosh,
+    )
   }
 }
 
@@ -5420,8 +5392,7 @@ pub fn arccosh_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         // it as that angle (rather than `ArcCos[x]`, the same number in exact
         // arithmetic) gives the last digit wolframscript and the complex
         // argument `ArcCosh[Complex[x, 0.]]` give, e.g. `ArcSech[2.]`.
-        let im = ((1.0 + x).sqrt() * (1.0 - x).sqrt()).atan2(x);
-        return build_complex_float_result(0.0, im);
+        return build_complex_float_result(0.0, arccosh_unit_angle(x));
       }
       // x < -1: ArcCosh[x] = ArcCosh[|x|] + I*Pi. (x.acos() would be NaN.)
       return build_complex_float_result(cr::acosh(-x), std::f64::consts::PI);
