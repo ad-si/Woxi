@@ -155,6 +155,7 @@ pub mod spline_interpolation;
 pub mod streamlines;
 pub mod string_ast;
 pub mod sum_convergence_ast;
+pub mod survival_ast;
 pub mod tabular_ast;
 pub mod ternary_list_plot;
 pub mod timeline_plot;

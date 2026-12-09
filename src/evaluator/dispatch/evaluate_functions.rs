@@ -2149,7 +2149,8 @@ fn evaluate_function_call_ast_inner(
   let is_listable = is_builtin_listable(name)
     || crate::func_attrs_contains(name, Attributes::Listable);
   if name == "DigitCount"
-    && crate::functions::math_ast::digits::digit_count_base_too_large(args)
+    && (crate::functions::math_ast::digits::digit_count_base_too_large(args)
+      || crate::functions::math_ast::digits::digit_count_bad_base(args))
   {
     return Ok(unevaluated(name, args));
   }
@@ -2442,6 +2443,21 @@ fn evaluate_function_call_ast_inner(
   if let Some(result) = arg_count::check_machine_int_args(name, args) {
     return result;
   }
+  if let Some(result) = arg_count::check_atomic_subject(name, args) {
+    return result;
+  }
+  if let Some(result) = arg_count::check_symbol_argument(name, args) {
+    return result;
+  }
+  if let Some(result) = arg_count::list_function_on_call_form(name, args) {
+    return result;
+  }
+  if arg_count::stays_unevaluated_past_machine_ints(name, args) {
+    return Ok(Expr::FunctionCall {
+      name: name.to_string(),
+      args: args.to_vec().into(),
+    });
+  }
 
   // `All` as a level specification means every level, `{0, Infinity}`.
   // Rewriting it once here saves each head parsing it, and each head
@@ -2500,9 +2516,13 @@ fn evaluate_function_call_ast_inner(
   }
 
   if matches!(name, "Table" | "ParallelTable" | "Do" | "ParallelDo")
-    && let Some(rewritten) = crate::evaluator::rename_compound_iterators(args)
+    && let Some((rewritten, renamed)) =
+      crate::evaluator::rename_compound_iterators(args)
   {
-    return evaluate_function_call_ast(name, &rewritten);
+    return crate::evaluator::evaluate_with_compound_iterators(
+      &renamed,
+      || evaluate_function_call_ast(name, &rewritten),
+    );
   }
 
   // Several statistics functions operate on an association's values: replace
@@ -4223,6 +4243,16 @@ fn evaluate_function_call_ast_inner(
       )
       .is_none()
     {
+      // A list holding anything but integers is no permutation at all.
+      if matches!(&args[0], Expr::List(items)
+        if items.iter().any(|i| !matches!(i, Expr::Integer(_))))
+      {
+        crate::emit_message(&crate::syntax::format_message_with_expr(
+          "PermutationCycles::perm: ",
+          &args[0],
+          " is not a valid permutation.",
+        ));
+      }
       return Ok(unevaluated(name, args));
     }
     if let Expr::List(perm) = &args[0] {
@@ -13787,6 +13817,11 @@ fn evaluate_function_call_ast_inner(
         // `evaluate_fitted_model` in `function_application.rs`), so it is
         // not "unimplemented" — same pattern as AssessmentFunction above.
         | "FittedModel"
+        // SurvivalModel[<|…|>] (from SurvivalModelFit) and its EventData
+        // input are likewise inert objects, queried through
+        // `apply_survival_model`.
+        | "SurvivalModel"
+        | "EventData"
         // More notation/display wrapper heads. Like Subscript/Framed, these
         // describe layout rather than a value to compute, so wolframscript
         // leaves them unevaluated as their canonical form.

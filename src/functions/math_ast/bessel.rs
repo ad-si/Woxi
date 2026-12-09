@@ -367,6 +367,18 @@ pub fn bessel_j_zero_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && let (Some(n), Some(k)) = (n_val, k_val)
     && k >= 1
   {
+    // An index past the machine integers (from a huge Real) only has
+    // the asymptotic expansion; failing that it stays unevaluated.
+    if k > 1_000_000_000_000_000 {
+      let kf = super::try_eval_to_f64(&args[1]).unwrap_or(k as f64);
+      return Ok(match large_index_bessel_zero(n, kf, true) {
+        Some(z) => Expr::Real(z),
+        None => unevaluated(
+          &format!("Bessel{}Zero", if true { "J" } else { "Y" }),
+          args,
+        ),
+      });
+    }
     let result = bessel_j_zero(n, k as usize);
     return Ok(Expr::Real(result));
   }
@@ -408,6 +420,18 @@ pub fn bessel_y_zero_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && let (Some(n), Some(k)) = (n_val, k_val)
     && k >= 1
   {
+    // An index past the machine integers (from a huge Real) only has
+    // the asymptotic expansion; failing that it stays unevaluated.
+    if k > 1_000_000_000_000_000 {
+      let kf = super::try_eval_to_f64(&args[1]).unwrap_or(k as f64);
+      return Ok(match large_index_bessel_zero(n, kf, false) {
+        Some(z) => Expr::Real(z),
+        None => unevaluated(
+          &format!("Bessel{}Zero", if false { "J" } else { "Y" }),
+          args,
+        ),
+      });
+    }
     let result = bessel_y_zero(n, k as usize);
     return Ok(Expr::Real(result));
   }
@@ -483,12 +507,18 @@ pub(crate) fn bessel_j_zero(n: f64, k: usize) -> f64 {
   if let Some(z) = large_order_bessel_zero(n, k, true) {
     return z;
   }
+  if let Some(z) = large_index_bessel_zero(n, k as f64, true) {
+    return z;
+  }
   cached_bessel_zero('J', n, k, bessel_j_zero_uncached)
 }
 
 /// Find the k-th positive zero of Y_n(x), memoized like [`bessel_j_zero`].
 pub(crate) fn bessel_y_zero(n: f64, k: usize) -> f64 {
   if let Some(z) = large_order_bessel_zero(n, k, false) {
+    return z;
+  }
+  if let Some(z) = large_index_bessel_zero(n, k as f64, false) {
     return z;
   }
   cached_bessel_zero('Y', n, k, bessel_y_zero_uncached)
@@ -511,6 +541,28 @@ fn large_order_bessel_zero(n: f64, k: usize, j: bool) -> Option<f64> {
   .abs();
   let t = (n / 2.0).cbrt();
   Some(n + t * a + 0.15 * a * a / t)
+}
+
+/// The k-th zero of J_ν (or Y_ν) for an index so large that scanning for
+/// it would never end, from McMahon's expansion (DLMF 10.21.19)
+/// β − (μ−1)/(8β) − 4(μ−1)(7μ−31)/(3(8β)³) − 32(μ−1)(83μ²−982μ+3779)/(15(8β)⁵)
+/// with μ = 4ν² and β = (k + ν/2 − 1/4)π (− 3/4 for Y). Past k = 10^4
+/// with k ≫ ν² its next term is below a machine ulp of the zero.
+fn large_index_bessel_zero(n: f64, kf: f64, j: bool) -> Option<f64> {
+  if kf < 1.0e4 || !n.is_finite() || kf < 100.0 * (n * n + 1.0) {
+    return None;
+  }
+  let shift = if j { 0.25 } else { 0.75 };
+  let beta = (kf + n / 2.0 - shift) * std::f64::consts::PI;
+  let mu = 4.0 * n * n;
+  let b8 = 8.0 * beta;
+  Some(
+    beta
+      - (mu - 1.0) / b8
+      - 4.0 * (mu - 1.0) * (7.0 * mu - 31.0) / (3.0 * b8.powi(3))
+      - 32.0 * (mu - 1.0) * (83.0 * mu * mu - 982.0 * mu + 3779.0)
+        / (15.0 * b8.powi(5)),
+  )
 }
 
 fn cached_bessel_zero(
@@ -1177,6 +1229,7 @@ pub fn spherical_bessel_j_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && let (Some(n_val), Some(z_val)) = (n_f64, z_f64)
     && n_val >= 0.0
     && n_val.fract() == 0.0
+    && n_val < 1.0e7
     && z_val != 0.0
   {
     let s = z_val.sin();
@@ -1271,6 +1324,13 @@ fn build_hankel(
     return Err(InterpreterError::EvaluationError(format!(
       "{name} expects exactly 2 arguments"
     )));
+  }
+  // Y has a pole at 0 for every order, so the Hankel functions are
+  // ComplexInfinity there.
+  if matches!(&args[1], Expr::Integer(0))
+    || matches!(&args[1], Expr::Real(f) if *f == 0.0)
+  {
+    return Ok(Expr::Identifier("ComplexInfinity".to_string()));
   }
   // Only an inexact argument evaluates: `HankelH1[1, 2]` stays as it is.
   if !args.iter().any(contains_inexact_real) {
@@ -1418,6 +1478,79 @@ pub fn spherical_hankel_h2_ast(
 }
 
 // ─── Kelvin functions ─────────────────────────────────────────────────
+
+/// Which of the four Kelvin functions.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kelvin {
+  Ber,
+  Bei,
+  Ker,
+  Kei,
+}
+
+/// `Kelvin…[nu, 0]` for a real order, as wolframscript gives it: the
+/// series' constant term, `ComplexInfinity` where it has a pole, and a
+/// machine number only when an argument is one and the value is not 0.
+/// `None` (unevaluated) for a symbolic or complex order, but for `KelvinKei`
+/// which is `Indeterminate` there.
+fn kelvin_at_zero(kind: Kelvin, nu: &Expr, x: &Expr) -> Option<Expr> {
+  let x_inexact = match x {
+    Expr::Integer(0) => false,
+    Expr::Real(f) if *f == 0.0 => true,
+    _ => return None,
+  };
+  let nu_value = match nu {
+    Expr::Integer(n) => Some(*n as f64),
+    Expr::Real(f) => Some(*f),
+    Expr::FunctionCall { name, args }
+      if name == "Rational" && args.len() == 2 =>
+    {
+      crate::functions::math_ast::try_eval_to_f64(nu)
+    }
+    _ => None,
+  };
+  let Some(nu_value) = nu_value else {
+    let symbolic = !matches!(nu, Expr::Integer(_) | Expr::Real(_))
+      && crate::functions::math_ast::try_extract_complex_f64(nu).is_none();
+    return (kind == Kelvin::Kei && symbolic)
+      .then(|| Expr::Identifier("Indeterminate".into()));
+  };
+  let inexact = x_inexact || matches!(nu, Expr::Real(_));
+  let number = |exact: Expr, value: f64| {
+    if inexact { Expr::Real(value) } else { exact }
+  };
+  let pole = || Expr::Identifier("ComplexInfinity".into());
+  Some(match kind {
+    Kelvin::Ber | Kelvin::Bei if nu_value < 0.0 => pole(),
+    Kelvin::Ber if nu_value == 0.0 => number(Expr::Integer(1), 1.0),
+    Kelvin::Bei if nu_value == 0.0 => number(Expr::Integer(0), 0.0),
+    Kelvin::Ber | Kelvin::Bei => Expr::Integer(0),
+    Kelvin::Ker if nu_value == 0.0 => Expr::Identifier("Infinity".into()),
+    // ker_2 is the one order whose leading term is purely imaginary.
+    Kelvin::Ker if nu_value.abs() == 2.0 => number(
+      Expr::FunctionCall {
+        name: "Rational".into(),
+        args: vec![Expr::Integer(1), Expr::Integer(2)].into(),
+      },
+      0.5,
+    ),
+    Kelvin::Kei if nu_value == 0.0 => number(
+      Expr::FunctionCall {
+        name: "Times".into(),
+        args: vec![
+          Expr::FunctionCall {
+            name: "Rational".into(),
+            args: vec![Expr::Integer(-1), Expr::Integer(4)].into(),
+          },
+          Expr::Identifier("Pi".into()),
+        ]
+        .into(),
+      },
+      -std::f64::consts::FRAC_PI_4,
+    ),
+    Kelvin::Ker | Kelvin::Kei => pole(),
+  })
+}
 // Defined via BesselJ on a rotated argument:
 //   ber(x) + I·bei(x) = BesselJ[0, x·e^(3 Pi I/4)]
 //   ker(x) + I·kei(x) = e^(-Pi·I/2)·BesselK[0, x·e^(Pi I/4)]
@@ -1578,7 +1711,18 @@ pub fn kelvin_ber_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "KelvinBer expects 1 or 2 arguments".into(),
     ));
   }
+  // Order 0 at a machine complex argument: the one-argument series.
+  if args.len() == 2
+    && matches!(&args[0], Expr::Integer(0))
+    && crate::syntax::contains_inexact(&args[1])
+    && try_extract_complex_f64(&args[1]).is_some_and(|(_, im)| im != 0.0)
+  {
+    return kelvin_ber_ast(&args[1..]);
+  }
   if args.len() == 2 {
+    if let Some(value) = kelvin_at_zero(Kelvin::Ber, &args[0], &args[1]) {
+      return Ok(value);
+    }
     let nu = match &args[0] {
       Expr::Integer(n) => Some(*n as f64),
       Expr::Real(f) => Some(*f),
@@ -1607,11 +1751,16 @@ pub fn kelvin_ber_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if let Some((re, im)) = try_extract_complex_f64(&args[0])
     && im != 0.0
+    && crate::syntax::contains_inexact(&args[0])
   {
     let (rr, ri) = ber_series_complex(re, im);
     return Ok(build_complex_float_expr(rr, ri));
   }
   // KelvinBer[z] = KelvinBer[0, z] for exact/symbolic z (matches wolframscript).
+  if let Some(value) = kelvin_at_zero(Kelvin::Ber, &Expr::Integer(0), &args[0])
+  {
+    return Ok(value);
+  }
   Ok(call("KelvinBer", vec![Expr::Integer(0), args[0].clone()]))
 }
 
@@ -1622,7 +1771,18 @@ pub fn kelvin_bei_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "KelvinBei expects 1 or 2 arguments".into(),
     ));
   }
+  // Order 0 at a machine complex argument: the one-argument series.
+  if args.len() == 2
+    && matches!(&args[0], Expr::Integer(0))
+    && crate::syntax::contains_inexact(&args[1])
+    && try_extract_complex_f64(&args[1]).is_some_and(|(_, im)| im != 0.0)
+  {
+    return kelvin_bei_ast(&args[1..]);
+  }
   if args.len() == 2 {
+    if let Some(value) = kelvin_at_zero(Kelvin::Bei, &args[0], &args[1]) {
+      return Ok(value);
+    }
     let nu = match &args[0] {
       Expr::Integer(n) => Some(*n as f64),
       Expr::Real(f) => Some(*f),
@@ -1651,11 +1811,16 @@ pub fn kelvin_bei_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if let Some((re, im)) = try_extract_complex_f64(&args[0])
     && im != 0.0
+    && crate::syntax::contains_inexact(&args[0])
   {
     let (rr, ri) = bei_series_complex(re, im);
     return Ok(build_complex_float_expr(rr, ri));
   }
   // KelvinBei[z] = KelvinBei[0, z] for exact/symbolic z (matches wolframscript).
+  if let Some(value) = kelvin_at_zero(Kelvin::Bei, &Expr::Integer(0), &args[0])
+  {
+    return Ok(value);
+  }
   Ok(call("KelvinBei", vec![Expr::Integer(0), args[0].clone()]))
 }
 
@@ -1858,7 +2023,18 @@ pub fn kelvin_ker_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "KelvinKer expects 1 or 2 arguments".into(),
     ));
   }
+  // Order 0 at a machine complex argument: the one-argument series.
+  if args.len() == 2
+    && matches!(&args[0], Expr::Integer(0))
+    && crate::syntax::contains_inexact(&args[1])
+    && try_extract_complex_f64(&args[1]).is_some_and(|(_, im)| im != 0.0)
+  {
+    return kelvin_ker_ast(&args[1..]);
+  }
   if args.len() == 2 {
+    if let Some(value) = kelvin_at_zero(Kelvin::Ker, &args[0], &args[1]) {
+      return Ok(value);
+    }
     let nu = match &args[0] {
       Expr::Integer(n) => Some(*n as f64),
       Expr::Real(f) => Some(*f),
@@ -1889,11 +2065,16 @@ pub fn kelvin_ker_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if let Some((re, im)) = try_extract_complex_f64(&args[0])
     && im != 0.0
+    && crate::syntax::contains_inexact(&args[0])
   {
     let (rr, ri) = ker_series_complex(re, im);
     return Ok(build_complex_float_expr(rr, ri));
   }
   // KelvinKer[z] = KelvinKer[0, z] for exact/symbolic z (matches wolframscript).
+  if let Some(value) = kelvin_at_zero(Kelvin::Ker, &Expr::Integer(0), &args[0])
+  {
+    return Ok(value);
+  }
   Ok(call("KelvinKer", vec![Expr::Integer(0), args[0].clone()]))
 }
 
@@ -1904,7 +2085,18 @@ pub fn kelvin_kei_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "KelvinKei expects 1 or 2 arguments".into(),
     ));
   }
+  // Order 0 at a machine complex argument: the one-argument series.
+  if args.len() == 2
+    && matches!(&args[0], Expr::Integer(0))
+    && crate::syntax::contains_inexact(&args[1])
+    && try_extract_complex_f64(&args[1]).is_some_and(|(_, im)| im != 0.0)
+  {
+    return kelvin_kei_ast(&args[1..]);
+  }
   if args.len() == 2 {
+    if let Some(value) = kelvin_at_zero(Kelvin::Kei, &args[0], &args[1]) {
+      return Ok(value);
+    }
     let nu = match &args[0] {
       Expr::Integer(n) => Some(*n as f64),
       Expr::Real(f) => Some(*f),
@@ -1935,11 +2127,16 @@ pub fn kelvin_kei_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   if let Some((re, im)) = try_extract_complex_f64(&args[0])
     && im != 0.0
+    && crate::syntax::contains_inexact(&args[0])
   {
     let (rr, ri) = kei_series_complex(re, im);
     return Ok(build_complex_float_expr(rr, ri));
   }
   // KelvinKei[z] = KelvinKei[0, z] for exact/symbolic z (matches wolframscript).
+  if let Some(value) = kelvin_at_zero(Kelvin::Kei, &Expr::Integer(0), &args[0])
+  {
+    return Ok(value);
+  }
   Ok(call("KelvinKei", vec![Expr::Integer(0), args[0].clone()]))
 }
 

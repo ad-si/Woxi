@@ -3646,14 +3646,14 @@ pub fn dispatch_io_functions(
     }
     // StringToStream["text"] — create an input stream from a string
     "StringToStream" if args.len() == 1 => {
-      let text = match &args[0] {
-        Expr::String(s) => s.clone(),
-        other => {
-          return Some(Err(InterpreterError::EvaluationError(format!(
-            "StringToStream: argument must be a string, got {}",
-            expr_to_string(other)
-          ))));
-        }
+      let text = if let Expr::String(s) = &args[0] {
+        s.clone()
+      } else {
+        crate::emit_message(&format!(
+          "StringToStream::string: String expected at position 1 in {}.",
+          expr_to_string(&unevaluated(name, args))
+        ));
+        return Some(Ok(fail_expr()));
       };
       let id = register_stream("String".to_string(), StreamKind::Text(text));
       // Use Symbol `String` (not the string literal "String") so the
@@ -6491,6 +6491,11 @@ fn locator_marker(
   let marker = |g: &Expr| {
     if is_textual_appearance(g) {
       call("Text", vec![g.clone(), point.clone()])
+    } else if let Some(image) = image_appearance(g) {
+      // A raster `Appearance` is not a graphics primitive either; Wolfram
+      // shows the picture at its own pixel size centered on the locator,
+      // the same as `Inset[image, point]` does.
+      call("Inset", vec![image.clone(), point.clone()])
     } else {
       sized(g, primitives(g))
     }
@@ -6554,6 +6559,28 @@ fn is_textual_appearance(g: &Expr) -> bool {
       }
     }
     _ => false,
+  }
+}
+
+/// The raster image a locator `Appearance` shows: an `Image` given as is,
+/// or one wrapped as the sole content of a `Graphics[…]` (optionally in a
+/// one-element list).
+fn image_appearance(g: &Expr) -> Option<&Expr> {
+  match g {
+    Expr::Image { .. } => Some(g),
+    Expr::FunctionCall { name, args }
+      if name == "Graphics" && !args.is_empty() =>
+    {
+      match &args[0] {
+        image @ Expr::Image { .. } => Some(image),
+        Expr::List(items) if items.len() == 1 => match &items[0] {
+          image @ Expr::Image { .. } => Some(image),
+          _ => None,
+        },
+        _ => None,
+      }
+    }
+    _ => None,
   }
 }
 
@@ -7220,6 +7247,19 @@ pub(crate) fn labeled_display_svg(expr: &Expr) -> Option<String> {
         || lays_out_a_graphic(&args[0])
         || is_text_layout(&args[0])));
   is_labeled.then(|| expr_to_svg(expr))
+}
+
+/// Whether `name[args…]` is a `Rotate[expr, θ, …]` that displays as its
+/// content turned on the page: a picture rotated by any angle spec
+/// `rotate_graphic_svg` understands, or any other displayed expression
+/// (text, `Style[…]`, a `Row`/`Column` layout, …) rotated by a numeric
+/// angle — a front end shows `Rotate["text", Pi/4]` as the typeset text
+/// turned by 45°, not as the source of the call.
+pub(crate) fn is_display_rotate(name: &str, args: &[Expr]) -> bool {
+  name == "Rotate"
+    && args.len() >= 2
+    && (lays_out_a_graphic(&args[0])
+      || crate::functions::math_ast::try_eval_to_f64(&args[1]).is_some())
 }
 
 /// Render `Rotate[g, θ]` / `Rotate[g, θ, {x, y}]` used as a *display*
@@ -9045,11 +9085,7 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
     // the whole picture `g` — the shape an animated Demonstration's
     // `Manipulate` body evaluates to for a spinning picture, e.g.
     // `Rotate[Graphics[…], 2 Pi t]`.
-    Expr::FunctionCall { name, args }
-      if name == "Rotate"
-        && args.len() >= 2
-        && lays_out_a_graphic(&args[0]) =>
-    {
+    Expr::FunctionCall { name, args } if is_display_rotate(name, args) => {
       rotate_graphic_svg(&args[0], &args[1..])
     }
     // A `Frameless` `Button[picture, …]` is just its picture; the action is

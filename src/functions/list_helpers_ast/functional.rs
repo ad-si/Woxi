@@ -2029,12 +2029,60 @@ fn outer_descend(
 }
 
 /// Inner[f, list1, list2, g] - generalized inner product
+/// `Inner::normal` for an atomic tensor in `Inner[f, a, b, …]` (`args` as
+/// written): the call to return unevaluated after the message.
+pub fn inner_atomic_tensor(args: &[Expr]) -> Option<Expr> {
+  let position = [1, 2].into_iter().find(|&i| {
+    args.get(i).is_some_and(|tensor| {
+      matches!(
+        crate::evaluator::evaluate_function_call_ast(
+          "AtomQ",
+          std::slice::from_ref(tensor)
+        ),
+        Ok(Expr::Identifier(ref t)) if t == "True"
+      )
+    })
+  })?;
+  let call_expr = call("Inner", args.to_vec());
+  use crate::syntax::MessagePiece;
+  crate::emit_message(&crate::syntax::format_message_pieces(&[
+    MessagePiece::Text(format!(
+      "Inner::normal: Nonatomic expression expected at position {} in ",
+      position + 1
+    )),
+    MessagePiece::Expr(&call_expr),
+    MessagePiece::Text(".".to_string()),
+  ]));
+  Some(call_expr)
+}
+
 pub fn inner_ast(
   f: &Expr,
   list1: &Expr,
   list2: &Expr,
   g: &Expr,
 ) -> Result<Expr, InterpreterError> {
+  // The two tensors must share their head.
+  let head = |e: &Expr| {
+    crate::evaluator::evaluate_function_call_ast(
+      "Head",
+      std::slice::from_ref(e),
+    )
+    .unwrap_or(Expr::Identifier("List".into()))
+  };
+  let (h1, h2) = (head(list1), head(list2));
+  if crate::syntax::expr_to_string(&h1) != crate::syntax::expr_to_string(&h2) {
+    crate::emit_message(&format!(
+      "Inner::heads: Heads {} and {} at positions 3 and 2 are expected to \
+       be the same.",
+      crate::syntax::expr_to_string(&h2),
+      crate::syntax::expr_to_string(&h1)
+    ));
+    return Ok(call(
+      "Inner",
+      vec![f.clone(), list1.clone(), list2.clone(), g.clone()],
+    ));
+  }
   // Two expressions with the same non-List head are contracted over their
   // arguments: Inner[f, h[a, b], h[c, d], g] is g[f[a, c], f[b, d]].
   if let (

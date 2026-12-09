@@ -3665,6 +3665,25 @@ fn contains_inequality_call(e: &Expr) -> bool {
 }
 
 pub fn solve_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  // A number is no variable to solve for: `Solve[x == 1, {1}]` reports
+  // ::ivar and stays as written.
+  if let Some(vars) = args.get(1) {
+    let candidates: Vec<&Expr> = match vars {
+      Expr::List(items) => items.iter().collect(),
+      v => vec![v],
+    };
+    if let Some(bad) = candidates
+      .into_iter()
+      .find(|v| crate::functions::predicate_ast::is_numeric_q(v))
+    {
+      crate::emit_message(&crate::syntax::format_message_with_expr(
+        "Solve::ivar: ",
+        bad,
+        " is not a valid variable.",
+      ));
+      return Ok(unevaluated("Solve", args));
+    }
+  }
   // In a list, a `True` constrains nothing and a `False` rules out
   // everything: `Solve[{True}]` is `{{}}`, `Solve[{x == 1, True}, x]` solves
   // `x == 1` (equations like `0 == 0` evaluate to `True` before Solve sees
@@ -8057,6 +8076,11 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // 8/(a^3 b^2) == 0` is the polynomial `-19 b^2 + 31 a^2 b^2 - 8 a^2`
       // over `a^5 b^2`, so a == 0 is no solution.
       if let Some(result) =
+        solve_equalities_then_filter_constraints(eqs, &args[1], &var_names)?
+      {
+        return Ok(result);
+      }
+      if let Some(result) =
         solve_rational_system(eqs, vars_exprs, &var_names, &args[2..])?
       {
         return Ok(result);
@@ -8217,26 +8241,9 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
               let Expr::List(rules) = sol else {
                 return true;
               };
-              !ineqs.iter().any(|ineq| {
-                let substituted =
-                  rules.iter().fold(ineq.clone(), |acc, rule| {
-                    let Expr::Rule {
-                      pattern,
-                      replacement,
-                    } = rule
-                    else {
-                      return acc;
-                    };
-                    let Expr::Identifier(name) = pattern.as_ref() else {
-                      return acc;
-                    };
-                    crate::syntax::substitute_variable(&acc, name, replacement)
-                  });
-                matches!(
-                  crate::evaluator::evaluate_expr_to_expr(&substituted),
-                  Ok(Expr::Identifier(ref s)) if s == "False"
-                )
-              })
+              !ineqs
+                .iter()
+                .any(|ineq| constraint_truth_at(ineq, rules) == Some(false))
             })
             .cloned()
             .collect(),
@@ -15219,6 +15226,15 @@ fn root_ast_uncached(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("Root", args));
   }
 
+  // A number is no polynomial: `Root::nup`, ahead of any index check.
+  if crate::functions::predicate_ast::is_numeric_q(&args[0]) {
+    crate::emit_message(&format!(
+      "Root::nup: {} is not a univariate polynomial.",
+      expr_to_string(&args[0])
+    ));
+    return Ok(unevaluated("Root", args));
+  }
+
   let k = match &args[1] {
     Expr::Integer(n) => *n,
     _ => {
@@ -15227,9 +15243,10 @@ fn root_ast_uncached(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
 
   if k < 1 {
-    return Err(InterpreterError::EvaluationError(
-      "Root: index k must be a positive integer".into(),
+    crate::emit_message(&format!(
+      "Root::rnum: {k} is not a valid root number."
     ));
+    return Ok(unevaluated("Root", args));
   }
 
   // A polynomial expression in a single variable (rather than a pure function)
@@ -18422,6 +18439,21 @@ fn minimize_ast_inner(
     )));
   }
 
+  // An empty objective `{}`, then an empty variable list, are reported
+  // before the variables are looked at.
+  if matches!(&args[0], Expr::List(items) if items.is_empty()) {
+    crate::emit_message(&format!(
+      "{func_name}::noobj: No objective function specified."
+    ));
+    return Ok(unevaluated(func_name, args));
+  }
+  if matches!(&args[1], Expr::List(items) if items.is_empty()) {
+    crate::emit_message(&format!(
+      "{func_name}::vlist: The variable list {{}} should be nonempty."
+    ));
+    return Ok(unevaluated(func_name, args));
+  }
+
   // A non-symbol in the variable slot (a constraint, equation, or literal —
   // e.g. Minimize[x^2, x >= 1]) is not a valid variable: wolframscript emits
   // <func>::ivar and returns the call unevaluated rather than raising an
@@ -18683,8 +18715,19 @@ fn optimize_parametric_quadratic(
 /// every entry is a valid variable (or the spec is an empty list, which is
 /// handled separately).
 fn minimize_first_invalid_var(expr: &Expr) -> Option<&Expr> {
+  // A symbol or an indexed variable `x[1]`, but no number: `Infinity`, `I`
+  // and an exact rational or complex number are not variables.
   fn is_valid_var(item: &Expr) -> bool {
-    matches!(item, Expr::Identifier(_) | Expr::FunctionCall { .. })
+    match item {
+      Expr::Identifier(s) => !matches!(
+        s.as_str(),
+        "Infinity" | "ComplexInfinity" | "Indeterminate" | "I"
+      ),
+      Expr::FunctionCall { name, .. } => {
+        !matches!(name.as_str(), "Rational" | "Complex" | "DirectedInfinity")
+      }
+      _ => false,
+    }
   }
   match expr {
     Expr::List(items) => items.iter().find(|it| !is_valid_var(it)),
@@ -18794,7 +18837,7 @@ fn substitute_calls(expr: &Expr, pairs: &[(Expr, Expr)]) -> Expr {
         func: Box::new(sub(func)),
         args: args.iter().map(sub).collect(),
       },
-      _ => e.clone(),
+      _ => crate::syntax::map_children(e, &sub),
     }
   }
   walk(expr, &heads, &table)
@@ -18912,7 +18955,10 @@ fn substitute_expr_with(
       func: Box::new(sub(func)),
       args: args.iter().map(sub).collect(),
     },
-    _ => expr.clone(),
+    // Every other compound node (`data[[i[1]]]`, `a :> b`, `f /@ x`, …)
+    // is walked as well, so a compound iterator variable is renamed
+    // wherever it occurs.
+    _ => crate::syntax::map_children(expr, &sub),
   }
 }
 
@@ -20190,6 +20236,93 @@ fn minimize_multi_var(
 }
 
 /// Flatten And[a, b, c, ...] recursively into a flat list of constraints.
+/// The truth value of a constraint (`r > 0`, `x != 1`) at a solution, or
+/// `None` when it does not evaluate to `True` or `False` there.
+fn constraint_truth_at(constraint: &Expr, rules: &[Expr]) -> Option<bool> {
+  let substituted = rules.iter().fold(constraint.clone(), |acc, rule| {
+    let Expr::Rule {
+      pattern,
+      replacement,
+    } = rule
+    else {
+      return acc;
+    };
+    let Expr::Identifier(name) = pattern.as_ref() else {
+      return acc;
+    };
+    crate::syntax::substitute_variable(&acc, name, replacement)
+  });
+  match crate::evaluator::evaluate_expr_to_expr(&substituted) {
+    Ok(Expr::Identifier(ref s)) if s == "True" => Some(true),
+    Ok(Expr::Identifier(ref s)) if s == "False" => Some(false),
+    _ => None,
+  }
+}
+
+/// A system of two or more equations narrowed by inequalities
+/// (`{eq1, eq2, eq3, r > 0}`) whose equations alone have finitely many real
+/// solutions: those solutions, minus the ones an inequality rules out. An
+/// inequality makes the unknowns real, so the equations are solved over the
+/// reals. Solving the equations first avoids the cylindrical elimination of
+/// the whole system, which takes seconds for a few circles and a line.
+/// `None` (leave it to the general path) when the equations leave an
+/// unknown free or some inequality is undecided at a solution.
+fn solve_equalities_then_filter_constraints(
+  constraints: &[Expr],
+  vars: &Expr,
+  var_names: &[String],
+) -> Result<Option<Expr>, InterpreterError> {
+  let is_equality = |e: &Expr| -> bool {
+    matches!(e, Expr::Comparison { operators, .. }
+        if operators.len() == 1 && operators[0] == ComparisonOp::Equal)
+      || matches!(e, Expr::FunctionCall { name, args } if name == "Equal" && args.len() == 2)
+  };
+  let (equalities, others): (Vec<Expr>, Vec<Expr>) =
+    constraints.iter().cloned().partition(|e| is_equality(e));
+  if equalities.len() < 2 || others.is_empty() {
+    return Ok(None);
+  }
+  let solved = solve_ast(&[
+    Expr::List(equalities.into()),
+    vars.clone(),
+    Expr::Identifier("Reals".into()),
+  ])?;
+  let Expr::List(solutions) = &solved else {
+    return Ok(None);
+  };
+  let mut kept = Vec::new();
+  for solution in solutions {
+    let Expr::List(rules) = solution else {
+      return Ok(None);
+    };
+    let determined = rules.len() == var_names.len()
+      && rules.iter().all(|rule| {
+        matches!(rule, Expr::Rule { replacement, .. }
+        if var_names.iter().all(|v| {
+          !super::eliminate::contains_var(
+            replacement,
+            v,
+          )
+        }))
+      });
+    if !determined {
+      return Ok(None);
+    }
+    let mut holds = true;
+    for constraint in &others {
+      match constraint_truth_at(constraint, rules) {
+        Some(true) => {}
+        Some(false) => holds = false,
+        None => return Ok(None),
+      }
+    }
+    if holds {
+      kept.push(solution.clone());
+    }
+  }
+  Ok(Some(Expr::List(kept.into())))
+}
+
 fn flatten_and_constraints(constraints: &[Expr]) -> Vec<Expr> {
   let mut result = Vec::new();
   for c in constraints {
@@ -24897,6 +25030,34 @@ fn nminimize_ast_checked(
   // monitor's `noopmon` report, ignored) rather than rejected on arity.
   let (positional, opts) = args.split_at(args.len().min(2));
   let step_monitor = monitor_after_noopmon(func_name, opts);
+  // `{x, x0, x1}` names a variable with the region its search starts in;
+  // the global search here needs only the variable.
+  if positional.len() == 2
+    && let Expr::List(items) = &positional[1]
+    && items
+      .iter()
+      .any(|it| matches!(it, Expr::List(spec) if (2..=4).contains(&spec.len())))
+  {
+    let vars: Vec<Expr> = items
+      .iter()
+      .map(|it| match it {
+        Expr::List(spec) if (2..=4).contains(&spec.len()) => spec[0].clone(),
+        other => other.clone(),
+      })
+      .collect();
+    let mut reduced = args.to_vec();
+    reduced[1] = Expr::List(vars.into());
+    return nminimize_ast_checked(&reduced, maximize);
+  }
+  if positional.len() == 2
+    && let Some(bad) = minimize_first_invalid_var(&positional[1])
+  {
+    crate::emit_message(&format!(
+      "{func_name}::ivar: {} is not a valid variable.",
+      expr_to_string(bad)
+    ));
+    return Ok(unevaluated(func_name, args));
+  }
 
   // The optimizer probes the objective at the edges of the search region
   // (e.g. the excluded endpoint of `x < 1`), which would print Power::infy

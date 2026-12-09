@@ -3440,6 +3440,7 @@ fn image_histogram_chart_options() -> crate::functions::chart::ChartOptions {
     ticks_y: None,
     ticks: true,
     frame_ticks: true,
+    frame_edges: None,
     frame: false,
     layout: crate::functions::plot::BarLayout::Grouped,
     grid_layout: false,
@@ -3454,6 +3455,7 @@ fn image_histogram_chart_options() -> crate::functions::chart::ChartOptions {
     aspect_ratio: None,
     aspect_full: false,
     fixed_height: false,
+    image_size_given: false,
   }
 }
 
@@ -4338,10 +4340,17 @@ pub fn image_crop_ast(all_args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     args = rest;
   }
-  if args.is_empty() || args.len() > 3 {
-    return Err(InterpreterError::EvaluationError(
-      "ImageCrop expects 1, 2 or 3 arguments".into(),
+  if args.is_empty() {
+    // Nothing but rules: the first is taken for the image.
+    crate::emit_message(&format!(
+      "ImageCrop::imgvinv: Expecting an image, graphics or video instead of \
+       {}.",
+      expr_to_string(&all_args[0])
     ));
+    return Ok(unevaluated("ImageCrop", all_args));
+  }
+  if args.len() > 3 {
+    return Ok(unevaluated("ImageCrop", all_args));
   }
 
   let Expr::Image {
@@ -4354,9 +4363,12 @@ pub fn image_crop_ast(all_args: &[Expr]) -> Result<Expr, InterpreterError> {
     image_type,
   } = &args[0]
   else {
-    return Err(InterpreterError::EvaluationError(
-      "ImageCrop: first argument is not an Image".into(),
+    crate::emit_message(&format!(
+      "ImageCrop::imgvinv: Expecting an image, graphics or video instead of \
+       {}.",
+      expr_to_string(&args[0])
     ));
+    return Ok(unevaluated("ImageCrop", args));
   };
 
   // ImageCrop[image, size] / ImageCrop[image, size, spec] — crop (or, when the
@@ -5486,9 +5498,12 @@ pub fn image_apply_ast(
     image_type,
   } = &args[1]
   else {
-    return Err(InterpreterError::EvaluationError(
-      "ImageApply: second argument is not an Image".into(),
+    crate::emit_message(&format!(
+      "ImageApply::arg2: The argument {} should be an image or a list of \
+       commensurate images.",
+      expr_to_string(&args[1])
     ));
+    return Ok(unevaluated("ImageApply", args));
   };
   let ch = *channels as usize;
   let w = *width as usize;
@@ -6325,8 +6340,11 @@ pub fn image_compose_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Parse the overlay spec: either an Image, or {Image, α}.
   let (overlay_expr, alpha) = match &args[1] {
-    Expr::List(items) if items.len() == 2 => {
-      let a = expr_to_f64(&items[1])?;
+    Expr::List(items)
+      if items.len() == 2
+        && let Some(a) =
+          crate::functions::math_ast::try_eval_to_f64(&items[1]) =>
+    {
       (&items[0], Some(a))
     }
     _ => (&args[1], None),
@@ -6843,12 +6861,21 @@ pub fn random_image_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // RandomImage[] → 150x150, [0,1]
   // RandomImage[max] / RandomImage[{min, max}] → 150x150
   // RandomImage[…, {w, h}] → w×h
-  let (min_val, max_val) = match args.first() {
-    None => (0.0, 1.0),
+  let range = match args.first() {
+    None => Some((0.0, 1.0)),
     Some(Expr::List(range)) if range.len() == 2 => {
-      (expr_to_f64(&range[0])?, expr_to_f64(&range[1])?)
+      try_eval_to_f64(&range[0]).zip(try_eval_to_f64(&range[1]))
     }
-    Some(other) => (0.0, expr_to_f64(other)?),
+    Some(other) => try_eval_to_f64(other).map(|max| (0.0, max)),
+  };
+  // A range that is not real is a distribution that cannot be sampled.
+  let Some((min_val, max_val)) = range else {
+    crate::emit_message(&format!(
+      "RandomImage::bddist: The specified random distribution {} should \
+       generate a real number or a list of real numbers.",
+      expr_to_string(&args[0])
+    ));
+    return Ok(unevaluated("RandomImage", args));
   };
   // An empty range has nothing to sample; Wolfram reports the equivalent
   // uniform distribution as unusable and leaves the call unevaluated.
@@ -13391,10 +13418,35 @@ pub fn image_collage_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut entries: Vec<ImageEntry> = Vec::new();
   let mut max_channels: u8 = 1;
 
+  // `{w1, w2, ...} -> {img1, img2, ...}` is the list of weighted images.
+  if let Expr::Rule {
+    pattern,
+    replacement,
+  } = &args[0]
+    && let (Expr::List(weights), Expr::List(images)) =
+      (pattern.as_ref(), replacement.as_ref())
+    && weights.len() == images.len()
+  {
+    let mut rebuilt = args.to_vec();
+    rebuilt[0] = Expr::List(
+      weights
+        .iter()
+        .zip(images.iter())
+        .map(|(w, img)| Expr::Rule {
+          pattern: Box::new(w.clone()),
+          replacement: Box::new(img.clone()),
+        })
+        .collect(),
+    );
+    return image_collage_ast(&rebuilt);
+  }
   let Expr::List(list) = &args[0] else {
-    return Err(InterpreterError::EvaluationError(
-      "ImageCollage: first argument must be a list of images".into(),
+    crate::emit_message(&format!(
+      "ImageCollage::invarg: {} should be a list of images, a list of rules \
+       weight -> image or a rule weights -> images.",
+      expr_to_string(&args[0])
     ));
+    return Ok(unevaluated("ImageCollage", args));
   };
 
   // Fast path: every item is a plain Image of the same width, height,
@@ -13448,15 +13500,21 @@ pub fn image_collage_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       continue;
     }
 
-    return Err(InterpreterError::EvaluationError(
-      "ImageCollage: list elements must be images, weighted images, or {image, weight} pairs".into(),
+    crate::emit_message(&format!(
+      "ImageCollage::invimg: Expecting a list of images or graphics instead \
+       of {}.",
+      expr_to_string(&args[0])
     ));
+    return Ok(unevaluated("ImageCollage", args));
   }
 
   if entries.is_empty() {
-    return Err(InterpreterError::EvaluationError(
-      "ImageCollage: no images provided".into(),
+    crate::emit_message(&format!(
+      "ImageCollage::invarg: {} should be a list of images, a list of rules \
+       weight -> image or a rule weights -> images.",
+      expr_to_string(&args[0])
     ));
+    return Ok(unevaluated("ImageCollage", args));
   }
 
   // Normalize weights
@@ -13765,15 +13823,20 @@ pub fn image_assemble_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   // Parse the grid from the first argument
   let Expr::List(outer) = &args[0] else {
-    return Err(InterpreterError::EvaluationError(
-      "ImageAssemble: first argument must be a list".into(),
+    crate::emit_message(&format!(
+      "ImageAssemble::imginv: Expecting an image or graphics or an array of \
+       images or graphics instead of {}.",
+      expr_to_string(&args[0])
     ));
+    return Ok(unevaluated("ImageAssemble", args));
   };
 
   if outer.is_empty() {
-    return Err(InterpreterError::EvaluationError(
-      "ImageAssemble: empty list".into(),
-    ));
+    crate::emit_message(
+      "ImageAssemble::imginv: Expecting an image or graphics or an array of \
+       images or graphics instead of {}.",
+    );
+    return Ok(unevaluated("ImageAssemble", args));
   }
 
   // Fast path: every cell is an Image of the same width, height,
@@ -13822,10 +13885,14 @@ pub fn image_assemble_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let num_rows = grid.len();
   let num_cols = grid.iter().map(std::vec::Vec::len).max().unwrap_or(0);
-  if num_cols == 0 {
-    return Err(InterpreterError::EvaluationError(
-      "ImageAssemble: no images found".into(),
+  // An array without a single image is no array of images.
+  if grid.iter().flatten().all(Option::is_none) {
+    crate::emit_message(&format!(
+      "ImageAssemble::imginv: Expecting an image or graphics or an array of \
+       images or graphics instead of {}.",
+      expr_to_string(&args[0])
     ));
+    return Ok(unevaluated("ImageAssemble", args));
   }
 
   // Compute column widths and row heights
@@ -15100,11 +15167,9 @@ fn rasterize_svg_with(
     ),
   };
 
-  if pix_w == 0 || pix_h == 0 {
-    return Err(InterpreterError::EvaluationError(
-      "Rasterize: resulting image has zero size".into(),
-    ));
-  }
+  // A resolution of zero or below still gives a pixel, as in
+  // wolframscript (`ImageResolution -> -1` is a 1×1 image).
+  let (pix_w, pix_h) = (pix_w.max(1), pix_h.max(1));
 
   // Create pixmap and fill with white background
   let mut pixmap =
@@ -15426,7 +15491,15 @@ pub fn constant_image_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
 
   // Determine the color value(s)
-  let (channels, pixel): (u8, Vec<f64>) = resolve_color_value(&args[0])?;
+  // A value that is no number, list of numbers or color is `::bdarg`.
+  let Ok((channels, pixel)) = resolve_color_value(&args[0]) else {
+    crate::emit_message(&format!(
+      "ConstantImage::bdarg: The argument {} should be a machine-sized \
+       number, a list of machine-sized numbers or a valid color directive.",
+      expr_to_string(&args[0])
+    ));
+    return Ok(unevaluated("ConstantImage", args));
+  };
 
   let len = (w as usize) * (h as usize) * (channels as usize);
   let data: Vec<f64> = pixel.iter().cycle().take(len).copied().collect();

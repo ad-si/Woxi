@@ -322,11 +322,6 @@ pub(crate) fn for_each_numeric_step(
           return Ok(());
         }
         k += 1;
-        if !unbounded && k > 1_000_000 {
-          return Err(InterpreterError::EvaluationError(
-            "Do: iterator exceeded maximum iterations".into(),
-          ));
-        }
       }
     }
   }
