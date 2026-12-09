@@ -8767,6 +8767,21 @@ fn try_integrate_rational_by_factors(
     // Sqrt[2])` where this gives `(x - ArcTan[Sqrt[2]*x]/Sqrt[2])/2` — the
     // same value under a different common-denominator convention, which
     // `integrate_ast`'s simplify pass re-collects anyway.
+    //
+    // A denominator of degree two or more is split into partial fractions,
+    // whose reduced coefficients Wolfram writes term by term:
+    // `∫ (1 + x^3)/(4 x^2 - 4 x)` is `x/4 + x^2/8 + Log[1 - x]/2 - Log[x]/4`,
+    // not the sum over 16 with unreduced coefficients.
+    let terms = crate::functions::collect_additive_terms(&inner);
+    if den_coeffs.len() > 2 && terms.len() > 1 {
+      return crate::evaluator::evaluate_expr_to_expr(&plus(
+        terms
+          .into_iter()
+          .map(|t| div2(t, Expr::Integer(scale)))
+          .collect(),
+      ))
+      .ok();
+    }
     return Some(div2(inner, Expr::Integer(scale)));
   }
   try_integrate_rational_impl(num_expr, den_expr, var)

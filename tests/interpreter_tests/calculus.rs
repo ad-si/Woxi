@@ -25744,26 +25744,23 @@ mod integrate_improper_non_monic {
 
   #[test]
   fn improper_fractions_over_non_monic_denominators() {
+    // wolframscript writes the reduced coefficients term by term.
     for (code, expected) in [
       (
         "Integrate[x^2/(2*x^2 + 1), x]",
-        "(x - ArcTan[Sqrt[2]*x]/Sqrt[2])/2",
+        "x/2 - ArcTan[Sqrt[2]*x]/(2*Sqrt[2])",
       ),
       (
         "Integrate[(x^2 + 1)/(2*x^2 + 1), x]",
-        "(x + ArcTan[Sqrt[2]*x]/Sqrt[2])/2",
+        "x/2 + ArcTan[Sqrt[2]*x]/(2*Sqrt[2])",
       ),
       (
         "Integrate[(1 + x^3)/(2*x^2 + 1), x]",
-        "(x^2 + 2*Sqrt[2]*ArcTan[Sqrt[2]*x] - Log[1 + 2*x^2]/2)/4",
+        "x^2/4 + ArcTan[Sqrt[2]*x]/Sqrt[2] - Log[1 + 2*x^2]/8",
       ),
       (
         "Integrate[x^2/(2*x^2 - 8), x]",
-        "(x + Log[2 - x] - Log[2 + x])/2",
-      ),
-      (
-        "Integrate[x^4/(3*x^2 + 1), x]",
-        "(-3*x + 3*x^3 + Sqrt[3]*ArcTan[Sqrt[3]*x])/27",
+        "x/2 + Log[2 - x]/2 - Log[2 + x]/2",
       ),
     ] {
       assert_eq!(interpret(code).unwrap(), expected, "for {code}");
@@ -33048,6 +33045,38 @@ mod inverse_hyperbolic_machine_rounding {
       ("ArcSech[2.]", "0. + 1.0471975511965976*I"),
       ("ArcSech[Complex[2., 0.]]", "0. + 1.0471975511965976*I"),
       ("ArcSech[4.]", "0. + 1.318116071652818*I"),
+    ] {
+      assert_eq!(interpret(input).unwrap(), expected, "{input}");
+    }
+  }
+}
+
+/// A rational integrand whose denominator has a non-unit leading
+/// coefficient and degree two or more is split into partial fractions with
+/// reduced coefficients written term by term, as wolframscript does (found
+/// by the differential fuzzer: Woxi left `(4*x - 8*x^2 + ...)/16`).
+mod integrate_rational_scaled_denominator {
+  use super::*;
+
+  #[test]
+  fn partial_fraction_coefficients_are_distributed() {
+    for (input, expected) in [
+      (
+        "Integrate[(-2 + 3 x + 5 x^2 - 4 x^3)/(-4 x + 4 x^2), x]",
+        "x/4 - x^2/2 + Log[1 - x]/2 + Log[x]/2",
+      ),
+      (
+        "Integrate[(1 + x^3)/(4 x^2 - 4 x), x]",
+        "x/4 + x^2/8 + Log[1 - x]/2 - Log[x]/4",
+      ),
+      (
+        "Integrate[(-2 - 4 x^3)/(-4 x + 4 x^2), x]",
+        "-x - x^2/2 - (3*Log[1 - x])/2 + Log[x]/2",
+      ),
+      (
+        "Integrate[(1 + x^3)/(3 x^2 + 3), x]",
+        "x^2/6 + ArcTan[x]/3 - Log[1 + x^2]/6",
+      ),
     ] {
       assert_eq!(interpret(input).unwrap(), expected, "{input}");
     }

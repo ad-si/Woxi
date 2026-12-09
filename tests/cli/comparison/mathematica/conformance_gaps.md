@@ -2930,6 +2930,22 @@ denominator WL sometimes expands the substituted primitive and sometimes
 keeps `(1 + x)^2/2`; the rule is not decoded. Non-monic denominators
 (`(1 + x^2)/(2 + 3 x)`) conform.
 
+### `Integrate` of an improper fraction over a non-monic denominator: common denominator or not
+
+```sh
+wolframscript -code 'Integrate[x^4/(3 x^2 + 1), x]'     # (-3*x + 3*x^3 + Sqrt[3]*ArcTan[Sqrt[3]*x])/27
+woxi eval 'Integrate[x^4/(3 x^2 + 1), x]'               # -1/9*x + x^3/9 + ArcTan[Sqrt[3]*x]/(9*Sqrt[3])
+wolframscript -code 'Integrate[(x^4 + x)/(3 x^3 - 3), x]' # (3*x^2 + 4*Sqrt[3]*ArcTan[(1 + 2*x)/Sqrt[3]] + 4*Log[1 - x] - 2*Log[1 + x + x^2])/18
+wolframscript -code 'Integrate[x^5/(2 x^2 + 1), x]'     # (-3 - 4*x^2 + 4*x^4 + 2*Log[1 + 2*x^2])/32
+```
+
+Found by the differential fuzzer (2026-12-09, seed
+1796826055619725000). For a denominator of degree two or more Woxi writes the reduced
+coefficients term by term, as WL does for `x^4/(2 x^2 + 1)`,
+`(1 + x^3)/(4 x^2 - 4 x)` or `(1 + x^3)/(3 x^2 + 3)`; the cases above keep
+one common denominator in WL. Neither the LeafCount of the two forms nor
+the pseudo-division scale decides it.
+
 ### `Integrate` of a product of cosines uses the product-to-sum form
 
 ```sh
