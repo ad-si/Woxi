@@ -1000,6 +1000,50 @@ mod graphics {
     }
 
     #[test]
+    fn show_leading_graphics_keeps_explicit_range_unpadded() {
+      // The merged graphic takes its options from the first graphic, so a
+      // plot shown after a primitive `Graphics` lends it no
+      // `PlotRangePadding`: an explicit `PlotRange` stays unpadded, whether
+      // the plot is a direct argument or nested in a list.
+      clear_state();
+      for plots in ["Plot[x, {x, 0, 2}]", "{Plot[x, {x, 0, 2}]}"] {
+        assert_eq!(
+          interpret(&format!(
+            "Options[Show[Graphics[Line[{{{{0, 0}}, {{1, 1}}}}]], {plots}, \
+             PlotRange -> {{{{-1, 3}}, {{0, 2}}}}]]"
+          ))
+          .unwrap(),
+          "{PlotRange -> {{-1, 3}, {0, 2}}}"
+        );
+      }
+      assert_eq!(
+        interpret(
+          "Options[Show[Graphics[Line[{{0, 0}, {1, 1}}]], \
+           Plot[x, {x, 0, 2}], PlotRange -> All]]"
+        )
+        .unwrap(),
+        "{PlotRange -> All}"
+      );
+      // Drawn at 500 wide, a line across the whole horizontal range -1..3
+      // spans the full picture instead of starting 2% in from the left.
+      let svg = export_svg(
+        "Show[Graphics[Line[{{-1, 1}, {3, 1}}]], Plot[x, {x, 0, 2}], \
+         PlotRange -> {{-1, 3}, {0, 2}}, ImageSize -> 500]",
+      );
+      let points = |p: &str| -> Option<String> {
+        let start = p.find("points=\"")? + 8;
+        Some(p[start..start + p[start..].find('"')?].to_string())
+      };
+      let line = svg
+        .split("<polyline")
+        .filter_map(points)
+        .find(|pts| pts.split(' ').count() == 2)
+        .expect("the horizontal line");
+      let first_x: f64 = line.split(',').next().unwrap().parse().unwrap();
+      assert!(first_x / 500.0 < 0.015, "line starts at {first_x} of 500");
+    }
+
+    #[test]
     fn parametric_plot_curve_slots_resolved_per_sample() {
       // Each curve is written `{{fx, fy} /. FindRoot[…]}`: it only becomes a
       // coordinate pair once the parameter is numeric, so every slot must be
