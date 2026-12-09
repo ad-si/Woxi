@@ -7625,18 +7625,15 @@ impl ColorFn {
         let result = evaluate_expr_to_expr(&call_expr).ok()?;
         let c =
           crate::functions::graphics::parse_color_function_result(&result)?;
-        Some(match result {
-          Expr::FunctionCall { .. } => result,
-          // A bare `{r, g, b(, a)}` list is not a directive by itself.
-          _ => {
-            let mut ch =
-              vec![Expr::Real(c.r), Expr::Real(c.g), Expr::Real(c.b)];
-            if c.a < 1.0 {
-              ch.push(Expr::Real(c.a));
-            }
-            call("RGBColor", ch)
-          }
-        })
+        if let Expr::FunctionCall { .. } = result {
+          return Some(result);
+        }
+        // A bare `{r, g, b(, a)}` list is not a directive by itself.
+        let mut ch = vec![Expr::Real(c.r), Expr::Real(c.g), Expr::Real(c.b)];
+        if c.a < 1.0 {
+          ch.push(Expr::Real(c.a));
+        }
+        Some(call("RGBColor", ch))
       }
     }
   }
