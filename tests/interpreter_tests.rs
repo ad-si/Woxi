@@ -5031,6 +5031,40 @@ font-size=\"90%\">i</tspan>"
   }
 
   #[test]
+  fn test_graphics_inset_spanned_grid_measures_text_proportionally() {
+    // Regression: an `Inset[Grid[…]]` with a merged heading
+    // (`SpanFromLeft`) sized its columns at the fixed advance of output
+    // text, although a graphic sets its insets in the proportional text
+    // face, so a column of narrow glyphs was as wide as one of broad
+    // glyphs and the cells sat far apart.
+    // The same holds for a grid in a `Style` of its own (a colored
+    // caption), whose directives and the graphic's face both apply.
+    for grid in [
+      "Grid[{{\"title\", SpanFromLeft}, {\"iiii\", \"WWWW\"}}]",
+      "Style[Grid[{{\"title\", SpanFromLeft}, {\"iiii\", \"WWWW\"}}], Red]",
+    ] {
+      clear_state();
+      let svg = interpret(&format!(
+        "ExportString[Graphics[Inset[{grid}, {{0, 0}}]], \"SVG\"]"
+      ))
+      .unwrap();
+      let center_x = |label: &str| -> f64 {
+        let end = svg.find(&format!(">{label}</text>")).unwrap();
+        let tag = &svg[svg[..end].rfind("<text").unwrap()..end];
+        let start = tag.find(" x=\"").unwrap() + 4;
+        let len = tag[start..].find('"').unwrap();
+        tag[start..start + len].parse().unwrap()
+      };
+      let narrow = 2.0 * center_x("iiii");
+      let broad = 2.0 * (center_x("WWWW") - narrow);
+      assert!(
+        broad > 1.5 * narrow,
+        "{grid}: narrow column {narrow} vs broad column {broad}: {svg}"
+      );
+    }
+  }
+
+  #[test]
   fn test_inset_plot_honors_object_position() {
     // Regression: `Inset[plot, pos, opos, size]` centered the plot on `pos`
     // and ignored `opos`, the point of the plot's own data coordinates that

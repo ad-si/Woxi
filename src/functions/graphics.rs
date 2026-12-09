@@ -39036,6 +39036,10 @@ pub fn parse_grid_style(directives: &[Expr]) -> GridStyle {
               if let Expr::String(f) | Expr::Identifier(f) =
                 replacement.as_ref()
               {
+                // The proportional text face a graphic sets its insets in
+                // (`Inset[Grid[…], …]`) measures its cells glyph by glyph,
+                // as a `Text[…]` display does, not at the fixed advance.
+                gs.text_face |= is_text_face_family(f);
                 gs.font_family = Some(f.clone());
               }
             }
