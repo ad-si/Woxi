@@ -4184,11 +4184,31 @@ fn fill_between_polygons_by_side(
   );
   xs.sort_by(|a, b| a.partial_cmp(b).unwrap());
   xs.dedup();
-  // (x, source y, target y) on the merged grid.
+  // Every y a curve takes at `x`: the samples sitting exactly there (in
+  // data order, so a vertical step contributes both of its ends), or the
+  // interpolated value between samples.
+  let ys_at = |pts: &[(f64, f64)], x: f64| -> Vec<f64> {
+    let exact: Vec<f64> =
+      pts.iter().filter(|p| p.0 == x).map(|p| p.1).collect();
+    if exact.is_empty() {
+      interp_polyline_y(pts, x).into_iter().collect()
+    } else {
+      exact
+    }
+  };
+  // (x, source y, target y) on the merged grid. A vertical step of either
+  // curve yields several rows at the same x, so the boundary follows the
+  // step instead of cutting straight to the next sample.
   let rows: Vec<(f64, f64, f64)> = xs
     .iter()
-    .filter_map(|&x| {
-      Some((x, interp_polyline_y(&src, x)?, interp_polyline_y(&tgt, x)?))
+    .flat_map(|&x| {
+      let (s, t) = (ys_at(&src, x), ys_at(&tgt, x));
+      let n = if s.is_empty() || t.is_empty() {
+        0
+      } else {
+        s.len().max(t.len())
+      };
+      (0..n).map(move |k| (x, s[k.min(s.len() - 1)], t[k.min(t.len() - 1)]))
     })
     .collect();
   let mut out: Vec<(bool, Vec<(f64, f64)>)> = Vec::new();
@@ -7477,11 +7497,28 @@ fn generate_svg_with_options(
       - margin_right as f64
       - y_label_area as f64;
     if plot_w > 0.0 {
-      let plot_h = plot_w * ar;
+      let mut plot_h = plot_w * ar;
       // Wolfram rounds the image height up to a whole point and leaves the
       // spare fraction below the picture.
       svg_height = (plot_padding::image_height(plot_h / sf, &pad) as u32)
         .clamp(1, MAX_SVG_DIMENSION);
+      // A picture of automatic size taller than 1.2 times its width is
+      // drawn that tall, its plot narrowed to keep its shape and the
+      // margins kept.
+      let max_height = (1.2 * svg_width as f64).round();
+      if !opts.image_size_explicit.0
+        && !opts.image_size_explicit.1
+        && plot_padding::image_height(plot_h / sf, &pad) > max_height
+      {
+        let margins_v =
+          plot_padding::image_height(plot_h / sf, &pad) * sf - plot_h;
+        plot_h = (max_height * sf - margins_v).max(1.0);
+        let narrowed = plot_h / ar;
+        render_width = (narrowed + h_margins).round().max(1.0) as u32;
+        svg_width = (render_width as f64 / sf).round().max(1.0) as u32;
+        render_width = svg_width * RESOLUTION_SCALE;
+        svg_height = max_height as u32;
+      }
       render_height = svg_height * RESOLUTION_SCALE;
       let bottom = (render_height as f64 - top_margin as f64 - plot_h)
         .round()
@@ -11306,6 +11343,9 @@ pub(crate) struct BarChartLook {
   /// `ImageSize -> {w, h}` fixes the image's height: an `aspect_ratio`
   /// then centers the plotting area in the box instead of resizing it.
   pub fixed_height: bool,
+  /// Any `ImageSize` but `Automatic`: without one a picture taller than
+  /// 1.2 times its width is narrowed to that height.
+  pub image_size_given: bool,
   /// `ChartLayout`: how the bars of a group share its slot.
   /// `ChartLabels` name the bars within each group (a flat label list on
   /// grouped data) rather than the groups themselves.
@@ -11406,6 +11446,7 @@ impl Default for BarChartLook {
       bar_spacing: BarSpacing::default(),
       aspect_ratio: None,
       fixed_height: false,
+      image_size_given: false,
       layout: BarLayout::Grouped,
       bar_colors: Vec::new(),
       error_bars: Vec::new(),
@@ -11757,7 +11798,7 @@ fn chart_label_block_height(lines: &[(&str, f64, Option<String>)]) -> f64 {
 
 pub(crate) fn generate_bar_svg(
   groups: &[Vec<f64>],
-  svg_width: u32,
+  mut svg_width: u32,
   svg_height: u32,
   full_width: bool,
   chart_labels: &[ChartLabel],
@@ -11776,7 +11817,7 @@ pub(crate) fn generate_bar_svg(
   epilog: &[Expr],
   look: &BarChartLook,
 ) -> Result<String, InterpreterError> {
-  let render_width = svg_width * RESOLUTION_SCALE;
+  let mut render_width = svg_width * RESOLUTION_SCALE;
   let mut render_height = svg_height * RESOLUTION_SCALE;
   let mut svg_height = svg_height;
 
@@ -12321,7 +12362,20 @@ pub(crate) fn generate_bar_svg(
       }
     } else {
       let target = area_w.max(1.0) * r + margins_v;
-      svg_height = ((target / sf).round() as u32).clamp(1, MAX_SVG_DIMENSION);
+      // A picture of automatic size taller than 1.2 times its width is
+      // drawn that tall, its plot narrowed to keep its shape.
+      let max_height = (1.2 * svg_width as f64).round();
+      if !look.image_size_given && target / sf > max_height {
+        let area_h = (max_height * sf - margins_v).max(1.0);
+        let narrowed = area_h / r;
+        svg_width = ((render_width as f64 - area_w + narrowed) / sf)
+          .round()
+          .max(1.0) as u32;
+        render_width = svg_width * RESOLUTION_SCALE;
+        svg_height = max_height as u32;
+      } else {
+        svg_height = ((target / sf).round() as u32).clamp(1, MAX_SVG_DIMENSION);
+      }
       render_height = svg_height * RESOLUTION_SCALE;
     }
   }
@@ -15393,8 +15447,8 @@ fn histogram_padded_range(
 }
 
 /// The frame `Frame -> True` closes a histogram's plotting area with: its
-/// four edges, and the ticks the bottom and left edges carry mirrored,
-/// unlabeled and pointing into the plot, on the top and right edges.
+/// four edges, and the given `(top, right)` tick marks, unlabeled and
+/// pointing into the plot, on the top and right edges.
 fn histogram_frame_svg(
   (x0, y0, w, h): (f64, f64, f64, f64),
   (x_scale, y_scale): (
@@ -15463,9 +15517,9 @@ pub(crate) fn generate_histogram_svg(
   height: HistogramHeight,
   opts: &mut ChartOptions,
 ) -> Result<String, InterpreterError> {
-  let (svg_width, mut svg_height, full_width) =
+  let (mut svg_width, mut svg_height, full_width) =
     (opts.svg_width, opts.svg_height, opts.full_width);
-  let render_width = svg_width * RESOLUTION_SCALE;
+  let mut render_width = svg_width * RESOLUTION_SCALE;
   let mut render_height = svg_height * RESOLUTION_SCALE;
 
   // Shared bin edges spanning every dataset, then per-dataset counts and
@@ -15619,16 +15673,23 @@ pub(crate) fn generate_histogram_svg(
       log: false,
     }
   };
-  let x_ticks = crate::functions::plot_axes::AxisTicks::new(
-    x_scale,
-    false,
-    opts.ticks_x.as_ref(),
-  );
-  let y_ticks = crate::functions::plot_axes::AxisTicks::new(
-    y_scale,
-    false,
-    opts.ticks_y.as_ref(),
-  );
+  // On a frame, `FrameTicks` decides each edge's ticks: an explicit list
+  // replaces the automatic ones and `None` leaves the edge bare. The
+  // bottom and left edges carry the labeled ticks, the top and right ones
+  // their marks only.
+  let frame_edges = opts.frame_edges.as_ref().filter(|_| opts.frame);
+  let edge_ticks = |edge: usize, scale, auto: Option<&Vec<(f64, String)>>| {
+    let explicit = match frame_edges.map(|e| &e[edge]) {
+      Some(FrameEdgeTicks::None) => Some(Vec::new()),
+      Some(e @ FrameEdgeTicks::Explicit(_)) => e.explicit_labels(),
+      _ => auto.cloned(),
+    };
+    crate::functions::plot_axes::AxisTicks::new(scale, false, explicit.as_ref())
+  };
+  let x_ticks = edge_ticks(0, x_scale, opts.ticks_x.as_ref());
+  let y_ticks = edge_ticks(1, y_scale, opts.ticks_y.as_ref());
+  let top_ticks = edge_ticks(2, x_scale, opts.ticks_x.as_ref());
+  let right_ticks = edge_ticks(3, y_scale, opts.ticks_y.as_ref());
   let tick_room = |ticks: &crate::functions::plot_axes::AxisTicks| {
     ticks
       .majors
@@ -15764,7 +15825,23 @@ pub(crate) fn generate_histogram_svg(
     } else if !opts.fixed_height
       && let Some(r) = opts.aspect_ratio
     {
-      svg_height = ((margins_v + area_w * r) / sf).round().max(1.0) as u32;
+      let height = ((margins_v + area_w * r) / sf).round();
+      // A picture of automatic size taller than 1.2 times its width is
+      // drawn that tall, its plot narrowed to keep its shape and the
+      // margins kept.
+      let max_height = (1.2 * svg_width as f64).round();
+      if !opts.image_size_given && height > max_height {
+        let area_h = (max_height * sf - margins_v).max(1.0);
+        let narrowed = area_h / r;
+        svg_width = ((render_width as f64 - area_w + narrowed) / sf)
+          .round()
+          .max(1.0) as u32;
+        render_width = svg_width * RESOLUTION_SCALE;
+        opts.svg_width = svg_width;
+        svg_height = max_height as u32;
+      } else {
+        svg_height = height.max(1.0) as u32;
+      }
       render_height = svg_height * RESOLUTION_SCALE;
       opts.svg_height = svg_height;
     }
@@ -15930,7 +16007,7 @@ pub(crate) fn generate_histogram_svg(
       axes_svg.push_str(&histogram_frame_svg(
         (plot_x0, plot_y0, plot_w, plot_h),
         (x_scale, y_scale),
-        show_ticks.then_some((&x_ticks, &y_ticks)),
+        show_ticks.then_some((&top_ticks, &right_ticks)),
         theme_mark_stroke(label_fill),
         sf,
       ));
@@ -21186,6 +21263,12 @@ pub fn plot_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if x_transform.is_some() {
     scaling.0 = None;
   }
+  // A logarithmic axis over a range from zero or below starts just above
+  // zero, as wolframscript's sampling does (`{x, 0, 1}` from 1/1024).
+  let x_min = match &scaling.0 {
+    Some(sx) if sx.is_log() && x_min <= 0.0 && x_max > 0.0 => x_max / 1024.0,
+    _ => x_min,
+  };
   let (x_min, x_max) = match &scaling.0 {
     Some(sx) => match (sx.forward(x_min), sx.forward(x_max)) {
       (Some(a), Some(b)) => (a.min(b), a.max(b)),

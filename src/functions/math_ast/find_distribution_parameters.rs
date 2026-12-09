@@ -35,14 +35,7 @@ pub fn find_distribution_parameters_ast(
   if args.len() < 2 {
     return Ok(unevaluated(args));
   }
-  let Expr::List(items) = &args[0] else {
-    return Ok(unevaluated(args));
-  };
-  let Some(data) = items
-    .iter()
-    .map(try_eval_to_f64)
-    .collect::<Option<Vec<f64>>>()
-  else {
+  let Some((data, censored)) = event_observations(&args[0]) else {
     return Ok(unevaluated(args));
   };
   let Expr::FunctionCall {
@@ -75,7 +68,7 @@ pub fn find_distribution_parameters_ast(
       }
       Expr::Rule { pattern, .. }
         if matches!(pattern.as_ref(), Expr::Identifier(n)
-          if n == "ParameterEstimator" || n == "AccuracyGoal" || n == "PrecisionGoal" || n == "WorkingPrecision") =>
+          if n == "ParameterEstimator" || n == "AccuracyGoal" || n == "PrecisionGoal" || n == "WorkingPrecision" || n == "MaxIterations") =>
         {}
       _ => return Ok(unevaluated(args)),
     }
@@ -86,15 +79,60 @@ pub fn find_distribution_parameters_ast(
   if params.is_empty() {
     return Ok(Expr::List(vec![].into()));
   }
-  if let Some(rules) = closed_form(dist_name, dist_args, &params, &data) {
+  let any_censored = censored.iter().any(|&c| c);
+  if !any_censored
+    && let Some(rules) = closed_form(dist_name, dist_args, &params, &data)
+  {
     return Ok(Expr::List(rules.into()));
   }
   // Trial points outside the parameters' domain are expected on the way;
   // their messages are not the user's.
   crate::push_quiet();
-  let result = numeric_mle(args, dist_name, dist_args, &params, &data, &starts);
+  let result = numeric_mle(
+    args, dist_name, dist_args, &params, &data, &censored, &starts,
+  );
   crate::pop_quiet();
   result
+}
+
+/// The observed values and whether each one is right-censored: a plain
+/// list of numbers, or `EventData[times]` / `EventData[times, censoring]`
+/// with censoring indicators 0 (event) and 1 (right-censored).
+pub(crate) fn event_observations(data: &Expr) -> Option<(Vec<f64>, Vec<bool>)> {
+  let numbers = |e: &Expr| -> Option<Vec<f64>> {
+    let Expr::List(items) = e else {
+      return None;
+    };
+    items.iter().map(try_eval_to_f64).collect()
+  };
+  match data {
+    Expr::List(_) => {
+      let values = numbers(data)?;
+      let censored = vec![false; values.len()];
+      Some((values, censored))
+    }
+    Expr::FunctionCall { name, args } if name == "EventData" => {
+      match args.as_ref() {
+        [times] => {
+          let values = numbers(times)?;
+          let censored = vec![false; values.len()];
+          Some((values, censored))
+        }
+        [times, indicators] => {
+          let values = numbers(times)?;
+          let flags = numbers(indicators)?;
+          if flags.len() != values.len()
+            || flags.iter().any(|&f| f != 0.0 && f != 1.0)
+          {
+            return None;
+          }
+          Some((values, flags.iter().map(|&f| f == 1.0).collect()))
+        }
+        _ => None,
+      }
+    }
+    _ => None,
+  }
 }
 
 /// The maximum-likelihood estimates with a formula.
@@ -279,6 +317,7 @@ fn numeric_mle(
   dist_args: &[Expr],
   params: &[usize],
   data: &[f64],
+  censored: &[bool],
   starts: &[(Expr, f64)],
 ) -> Result<Expr, InterpreterError> {
   // The density as an expression in a placeholder point, evaluated once.
@@ -291,27 +330,54 @@ fn numeric_mle(
   for (k, &i) in params.iter().enumerate() {
     placeholder_args[i] = Expr::Identifier(names[k].clone());
   }
+  let placeholder_dist = call(dist_name, placeholder_args);
   let density = crate::evaluator::evaluate_expr_to_expr(&call(
     "PDF",
-    vec![call(dist_name, placeholder_args), point.clone()],
+    vec![placeholder_dist.clone(), point.clone()],
   ))?;
   if matches!(&density, Expr::FunctionCall { name, .. } if name == "PDF") {
     return Ok(unevaluated(args));
   }
-  let log_likelihood = |values: &[f64]| -> f64 {
-    let mut at_params = density.clone();
-    for (name, v) in names.iter().zip(values) {
-      at_params =
-        crate::syntax::substitute_variable(&at_params, name, &Expr::Real(*v));
+  // A right-censored observation contributes the probability of
+  // surviving past it instead of the density at it.
+  let any_censored = censored.iter().any(|&c| c);
+  let survival = if any_censored {
+    let survival = crate::evaluator::evaluate_expr_to_expr(&call(
+      "SurvivalFunction",
+      vec![placeholder_dist, point.clone()],
+    ))?;
+    if matches!(&survival, Expr::FunctionCall { name, .. }
+      if name == "SurvivalFunction")
+    {
+      return Ok(unevaluated(args));
     }
-    let Ok(at_params) = crate::evaluator::evaluate_expr_to_expr(&at_params)
-    else {
+    survival
+  } else {
+    density.clone()
+  };
+  let log_likelihood = |values: &[f64]| -> f64 {
+    let at_values = |e: &Expr| {
+      let mut at_params = e.clone();
+      for (name, v) in names.iter().zip(values) {
+        at_params =
+          crate::syntax::substitute_variable(&at_params, name, &Expr::Real(*v));
+      }
+      crate::evaluator::evaluate_expr_to_expr(&at_params)
+    };
+    let Ok(density_at) = at_values(&density) else {
+      return f64::NEG_INFINITY;
+    };
+    let Ok(survival_at) = at_values(&survival) else {
       return f64::NEG_INFINITY;
     };
     let mut total = 0.0;
-    for &x in data {
+    for (&x, &is_censored) in data.iter().zip(censored) {
       let at = crate::syntax::substitute_variable(
-        &at_params,
+        if is_censored {
+          &survival_at
+        } else {
+          &density_at
+        },
         "Woxi`FindDistributionParametersPoint",
         &Expr::Real(x),
       );
@@ -325,7 +391,7 @@ fn numeric_mle(
     }
     total
   };
-  let x0: Vec<f64> = params
+  let mut x0: Vec<f64> = params
     .iter()
     .map(|&i| {
       starts
@@ -342,7 +408,41 @@ fn numeric_mle(
     if ll.is_finite() { -ll } else { f64::INFINITY }
   };
   if !objective(&x0).is_finite() {
-    return Ok(unevaluated(args));
+    // Unit parameters can put the data where the density underflows
+    // (a scale of 1 for times in the hundreds); retry the parameters
+    // without a given start at the data's own scale, keeping the most
+    // likely finite candidate.
+    let mean = data.iter().sum::<f64>() / data.len() as f64;
+    let free: Vec<usize> = (0..params.len())
+      .filter(|&k| {
+        !starts.iter().any(|(p, _)| {
+          crate::syntax::expr_to_string(p)
+            == crate::syntax::expr_to_string(&dist_args[params[k]])
+        })
+      })
+      .collect();
+    let scales = [1.0, mean, 1.0 / mean];
+    let mut best_start: Option<(f64, Vec<f64>)> = None;
+    if free.len() <= 4 && mean.is_finite() && mean != 0.0 {
+      for combo in 0..scales.len().pow(free.len() as u32) {
+        let mut candidate = x0.clone();
+        let mut code = combo;
+        for &k in &free {
+          candidate[k] = scales[code % scales.len()];
+          code /= scales.len();
+        }
+        let value = objective(&candidate);
+        if value.is_finite()
+          && best_start.as_ref().is_none_or(|(b, _)| value < *b)
+        {
+          best_start = Some((value, candidate));
+        }
+      }
+    }
+    match best_start {
+      Some((_, start)) => x0 = start,
+      None => return Ok(unevaluated(args)),
+    }
   }
   let mut best = crate::functions::polynomial_ast::solve::nelder_mead_minimize(
     &objective,
@@ -353,7 +453,7 @@ fn numeric_mle(
   // Newton steps on the score — the exact derivatives of the summed
   // log-density, with the Hessian from differences of the score — settle
   // the digits the simplex search leaves.
-  let positive_branch = match &density {
+  let positive_branch = |f: &Expr| match f {
     Expr::FunctionCall { name, args: pw }
       if name == "Piecewise"
         && matches!(pw.first(), Some(Expr::List(cases)) if cases.len() == 1) =>
@@ -361,43 +461,59 @@ fn numeric_mle(
       match &pw[0] {
         Expr::List(cases) => match &cases[0] {
           Expr::List(case) if case.len() == 2 => case[0].clone(),
-          _ => density.clone(),
+          _ => f.clone(),
         },
-        _ => density.clone(),
+        _ => f.clone(),
       }
     }
-    _ => density.clone(),
+    _ => f.clone(),
   };
-  let log_density = call("Log", vec![positive_branch]);
-  let scores: Option<Vec<Expr>> = names
-    .iter()
-    .map(|name| {
-      crate::evaluator::evaluate_expr_to_expr(&call(
-        "D",
-        vec![log_density.clone(), Expr::Identifier(name.clone())],
-      ))
-      .ok()
-    })
-    .collect();
-  if let Some(scores) = scores {
+  let log_density = call("Log", vec![positive_branch(&density)]);
+  let log_survival = call("Log", vec![positive_branch(&survival)]);
+  let derivatives = |f: &Expr| -> Option<Vec<Expr>> {
+    names
+      .iter()
+      .map(|name| {
+        crate::evaluator::evaluate_expr_to_expr(&call(
+          "D",
+          vec![f.clone(), Expr::Identifier(name.clone())],
+        ))
+        .ok()
+      })
+      .collect()
+  };
+  let scores = derivatives(&log_density).zip(if any_censored {
+    derivatives(&log_survival)
+  } else {
+    derivatives(&log_density)
+  });
+  if let Some((scores, survival_scores)) = scores {
     let score = |values: &[f64]| -> Option<Vec<f64>> {
       scores
         .iter()
-        .map(|d| {
-          let mut at_params = d.clone();
-          for (name, v) in names.iter().zip(values) {
-            at_params = crate::syntax::substitute_variable(
-              &at_params,
-              name,
-              &Expr::Real(*v),
-            );
-          }
-          let at_params =
-            crate::evaluator::evaluate_expr_to_expr(&at_params).ok()?;
+        .zip(&survival_scores)
+        .map(|(d, sd)| {
+          let at_values = |e: &Expr| {
+            let mut at_params = e.clone();
+            for (name, v) in names.iter().zip(values) {
+              at_params = crate::syntax::substitute_variable(
+                &at_params,
+                name,
+                &Expr::Real(*v),
+              );
+            }
+            crate::evaluator::evaluate_expr_to_expr(&at_params).ok()
+          };
+          let density_at = at_values(d)?;
+          let survival_at = at_values(sd)?;
           let mut total = 0.0;
-          for &x in data {
+          for (&x, &is_censored) in data.iter().zip(censored) {
             let at = crate::syntax::substitute_variable(
-              &at_params,
+              if is_censored {
+                &survival_at
+              } else {
+                &density_at
+              },
               "Woxi`FindDistributionParametersPoint",
               &Expr::Real(x),
             );

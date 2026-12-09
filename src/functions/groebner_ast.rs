@@ -440,6 +440,65 @@ fn groebner_modulus_option(opt: &Expr) -> Option<i128> {
 
 use crate::functions::math_ast::is_prime_i128;
 
+/// GroebnerBasis[polys, vars, elims]: a basis of the ideal with the
+/// variables `elims` eliminated. A lex basis that ranks `elims` above `vars`
+/// and every other variable of the polynomials holds such a basis in its
+/// elements free of `elims`; recomputing over the remaining variables puts
+/// it in the reduced, canonical form of the two-argument call.
+fn groebner_eliminate(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let as_list = |e: &Expr| match e {
+    Expr::List(items) => items.to_vec(),
+    single => vec![single.clone()],
+  };
+  let elims = as_list(&args[2]);
+  let polys = Expr::List(
+    match &args[0] {
+      Expr::List(items) => items.to_vec(),
+      single => vec![single.clone()],
+    }
+    .into(),
+  );
+  let same = |a: &Expr, b: &Expr| {
+    crate::syntax::expr_to_string(a) == crate::syntax::expr_to_string(b)
+  };
+  let mut kept: Vec<Expr> = Vec::new();
+  let all_vars = crate::evaluator::evaluate_function_call_ast(
+    "Variables",
+    std::slice::from_ref(&polys),
+  )?;
+  for v in as_list(&args[1]).into_iter().chain(as_list(&all_vars)) {
+    if !elims.iter().any(|e| same(e, &v)) && !kept.iter().any(|k| same(k, &v)) {
+      kept.push(v);
+    }
+  }
+  let order: Vec<Expr> = elims.iter().cloned().chain(kept.clone()).collect();
+  let full = groebner_basis_ast(&[polys, Expr::List(order.into())])?;
+  let Expr::List(basis) = &full else {
+    return Ok(unevaluated("GroebnerBasis", args));
+  };
+  let free: Vec<Expr> = basis
+    .iter()
+    .filter(|p| {
+      elims
+        .iter()
+        .all(|e| {
+          matches!(
+            crate::functions::predicate_ast::free_q_ast(&[(*p).clone(), e.clone()]),
+            Ok(Expr::Identifier(ref t)) if t == "True"
+          )
+        })
+    })
+    .cloned()
+    .collect();
+  if free.is_empty() {
+    return Ok(Expr::List(vec![].into()));
+  }
+  if kept.is_empty() {
+    return Ok(Expr::List(free.into()));
+  }
+  groebner_basis_ast(&[Expr::List(free.into()), Expr::List(kept.into())])
+}
+
 pub fn groebner_basis_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let full_args = args;
   let uneval = || unevaluated("GroebnerBasis", full_args);
@@ -447,6 +506,11 @@ pub fn groebner_basis_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Modulus -> 0 is ordinary arithmetic, and composite moduli (which
   // would need strong Z/m bases) stay unevaluated.
   let mut modulus: Option<i128> = None;
+  if args.len() == 3
+    && !matches!(&args[2], Expr::Rule { .. } | Expr::RuleDelayed { .. })
+  {
+    return groebner_eliminate(args);
+  }
   if args.len() == 3 {
     match groebner_modulus_option(&args[2]) {
       Some(0) => return groebner_basis_ast(&args[..2]),

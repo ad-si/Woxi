@@ -1137,11 +1137,18 @@ fn evaluate_expr_to_expr_early_dispatch(
         vec![Expr::Real(median), last_result].into(),
       )));
     }
+    "Sum" | "Product" | "NSum" | "NProduct"
+      if let Some(result) = malformed_sum_iterators(name, args) =>
+    {
+      return Ok(Some(result));
+    }
     "Sum" | "ParallelSum" | "Product" | "ParallelProduct" | "NSum"
     | "NProduct"
-      if let Some(rewritten) = rename_compound_iterators(args) =>
+      if let Some((rewritten, renamed)) = rename_compound_iterators(args) =>
     {
-      return Ok(Some(evaluate_expr_to_expr(&call(name, rewritten))?));
+      return Ok(Some(evaluate_with_compound_iterators(&renamed, || {
+        evaluate_expr_to_expr(&call(name, rewritten))
+      })?));
     }
     "Sum" | "ParallelSum" | "Product" | "ParallelProduct"
       if let Some((rewritten, fresh)) = name_count_only_iterators(args) =>
@@ -1221,12 +1228,67 @@ fn name_count_only_iterators(
   Some((rewritten, fresh_names))
 }
 
+/// `Sum`/`Product` (and the numeric forms) with an iterator that is `{}` or
+/// has more than four entries. A trailing `{}` after another iterator is
+/// dropped, as by wolframscript; any other one is reported (`::itform`, or
+/// `::itfn` for `NSum`/`NProduct`) and the call stays unevaluated.
+fn malformed_sum_iterators(name: &str, args: &[Expr]) -> Option<Expr> {
+  let is_empty = |e: &Expr| matches!(e, Expr::List(items) if items.is_empty());
+  let iterator_end = args.iter().rposition(|a| {
+    !matches!(a, Expr::Rule { .. } | Expr::RuleDelayed { .. })
+  })?
+    + 1;
+  let mut end = iterator_end;
+  while end > 2 && is_empty(&args[end - 1]) {
+    end -= 1;
+  }
+  let bad = (1..end).find(|&i| {
+    matches!(&args[i], Expr::List(items) if items.is_empty() || items.len() > 4)
+  });
+  let Some(i) = bad else {
+    if end == iterator_end {
+      return None;
+    }
+    let kept: Vec<Expr> = args[..end]
+      .iter()
+      .chain(&args[iterator_end..])
+      .cloned()
+      .collect();
+    return Some(
+      evaluate_expr_to_expr(&call(name, kept))
+        .unwrap_or_else(|_| crate::helpers::unevaluated(name, args)),
+    );
+  };
+  use crate::syntax::MessagePiece;
+  let numeric = matches!(name, "NSum" | "NProduct");
+  crate::emit_message(&crate::syntax::format_message_pieces(&[
+    MessagePiece::Text(if numeric {
+      format!("{name}::itfn: ")
+    } else {
+      format!("{name}::itform: Argument ")
+    }),
+    MessagePiece::Expr(&args[i]),
+    MessagePiece::Text(if numeric {
+      " does not have the correct form for an iterator.".to_string()
+    } else {
+      format!(
+        " at position {} does not have the correct form for an iterator.",
+        i + 1
+      )
+    }),
+  ]));
+  Some(crate::helpers::unevaluated(name, args))
+}
+
 /// An iterator variable may be any compound expression, not just a symbol:
 /// `Table[Subscript[x, 1]^2, {Subscript[x, 1], 3}]`. Rename each such
 /// iterator of an iterating function's `args` (body first) to a fresh symbol
 /// throughout the body and the later iterators; `None` when every iterator
-/// is already a symbol.
-pub fn rename_compound_iterators(args: &[Expr]) -> Option<Vec<Expr>> {
+/// is already a symbol. Alongside the rewritten `args` come the
+/// `(fresh, original)` pairs that [`restore_compound_iterators`] maps back.
+pub fn rename_compound_iterators(
+  args: &[Expr],
+) -> Option<(Vec<Expr>, Vec<(Expr, Expr)>)> {
   let compound_var = |it: &Expr| match it {
     Expr::List(items)
       if items.len() >= 2 && matches!(items[0], Expr::FunctionCall { .. }) =>
@@ -1239,6 +1301,7 @@ pub fn rename_compound_iterators(args: &[Expr]) -> Option<Vec<Expr>> {
     return None;
   }
   let mut rewritten = args.to_vec();
+  let mut renamed = Vec::new();
   for i in 1..rewritten.len() {
     let Some(var) = compound_var(&rewritten[i]) else {
       continue;
@@ -1252,8 +1315,56 @@ pub fn rename_compound_iterators(args: &[Expr]) -> Option<Vec<Expr>> {
     for spec in &mut rewritten[i..] {
       *spec = substitute(spec);
     }
+    renamed.push((fresh, var));
   }
-  Some(rewritten)
+  Some((rewritten, renamed))
+}
+
+/// Run the iteration `run` of a call whose compound iterators
+/// [`rename_compound_iterators`] renamed.
+///
+/// Wolfram gives the compound variable itself the current value while the
+/// loop runs, so the body also sees it where it is only built at run time
+/// (`data[[Plus @@ Array[i, 2]]]`, or a function `g[] := i[1]` called from
+/// the body): each `i[1]` is defined as its fresh name for the duration of
+/// the loop, and the head's earlier definitions are restored afterwards.
+/// The original variables are also put back wherever the fresh names
+/// survive in the result — in held parts the iteration never evaluated
+/// (`Table[Hold[x[1]], {x[1], 2}]` is `{Hold[x[1]], Hold[x[1]]}`).
+pub fn evaluate_with_compound_iterators(
+  renamed: &[(Expr, Expr)],
+  run: impl FnOnce() -> Result<Expr, InterpreterError>,
+) -> Result<Expr, InterpreterError> {
+  let mut saved: Vec<(String, Expr)> = Vec::new();
+  for (fresh, var) in renamed {
+    let Expr::FunctionCall { name: head, .. } = var else {
+      continue;
+    };
+    if crate::evaluator::pattern_matching::is_symbol_protected(head) {
+      continue;
+    }
+    if !saved.iter().any(|(h, _)| h == head) {
+      let current = evaluate_expr_to_expr(&call(
+        "DownValues",
+        vec![Expr::Identifier(head.clone())],
+      ))?;
+      saved.push((head.clone(), current));
+    }
+    evaluate_expr_to_expr(&call(
+      "SetDelayed",
+      vec![var.clone(), fresh.clone()],
+    ))?;
+  }
+  let result = run();
+  for (head, values) in saved.into_iter().rev() {
+    evaluate_expr_to_expr(&call(
+      "Set",
+      vec![call("DownValues", vec![Expr::Identifier(head)]), values],
+    ))?;
+  }
+  Ok(renamed.iter().fold(result?, |acc, (fresh, var)| {
+    crate::functions::polynomial_ast::solve::substitute_expr(&acc, fresh, var)
+  }))
 }
 
 /// Whether an expression is a valid rules slot for ReplaceAll /
@@ -1639,6 +1750,10 @@ pub(crate) fn mentions_only_protected_symbols(expr: &Expr) -> bool {
       | Expr::BigFloat(..)
       | Expr::String(_) => true,
       Expr::Identifier(name) | Expr::Constant(name) => check(name),
+      // Inert data mentions no symbol at all. Answered from the memo of a
+      // shared or tree-backed list, so a value nested in itself step by
+      // step (`r = {r, x}` in a loop) is not walked whole on every step.
+      Expr::List(items) if is_shared_inert_list(items) => true,
       Expr::List(items) => items.iter().all(|i| go(i, seen)),
       Expr::FunctionCall { name, args } => {
         check(name) && args.iter().all(|a| go(a, seen))
@@ -3277,7 +3392,36 @@ fn evaluate_expr_to_expr_uncached(
           } else {
             None
           };
-          match evaluate_expr_to_expr(&args[0]) {
+          let outcome = evaluate_expr_to_expr(&args[0]);
+          // Running out of memory throws `SystemException[
+          // "MemoryAllocationFailure"]`, which a matching form catches
+          // (`Catch[expr, _SystemException]`).
+          let outcome = match outcome {
+            Err(InterpreterError::Terminated(tag))
+              if tag == crate::evaluator::resource_limits::OUT_OF_MEMORY =>
+            {
+              let exception = Expr::FunctionCall {
+                name: "SystemException".to_string(),
+                args: vec![Expr::String("MemoryAllocationFailure".into())]
+                  .into(),
+              };
+              if tag_pattern.as_ref().is_some_and(|p| {
+                crate::functions::list_helpers_ast::matches_pattern_ast(
+                  &exception, p,
+                )
+              }) {
+                crate::take_termination();
+                Err(InterpreterError::ThrowValue(
+                  Box::new(exception.clone()),
+                  Some(Box::new(exception)),
+                ))
+              } else {
+                Err(InterpreterError::Terminated(tag))
+              }
+            }
+            other => other,
+          };
+          match outcome {
             Ok(result) => return Ok(result),
             Err(InterpreterError::ThrowValue(val, thrown_tag)) => {
               let matched = match &tag_pattern {

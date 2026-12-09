@@ -358,17 +358,36 @@ fn inverse_jacobi_special(kind: &str, v: &Expr, m: &Expr) -> Option<Expr> {
   if is_expr_one(v) && matches!(kind, "CN" | "DN" | "CD" | "NC" | "ND" | "DC") {
     return Some(Expr::Integer(0));
   }
+  // The circular and hyperbolic limits first: at m = 1 the quarter period
+  // is infinite, so `InverseJacobiSN[1, 1]` is `ArcTanh[1]`, not `K(1)`.
+  if let Some(r) = inverse_jacobi_elementary(kind, v, m) {
+    return Some(r);
+  }
   if !inexact {
-    // sn(K) = 1, cn(K) = cd(K) = 0.
-    if (is_expr_one(v) && kind == "SN")
-      || (is_expr_zero(v) && matches!(kind, "CN" | "CD"))
+    let k = || call1("EllipticK", m.clone());
+    let minus_one = matches!(v, Expr::Integer(-1));
+    // sn(±K) = ns(±K) = ±1, cn(K) = cd(K) = 0 and cn(2K) = -1.
+    if is_expr_one(v) && matches!(kind, "SN" | "NS")
+      || is_expr_zero(v) && matches!(kind, "CN" | "CD")
     {
-      return Some(call1("EllipticK", m.clone()));
+      return Some(k());
+    }
+    if minus_one && matches!(kind, "SN" | "NS") {
+      return Some(times(vec![Expr::Integer(-1), k()]));
+    }
+    if minus_one && kind == "CN" {
+      return Some(times(vec![Expr::Integer(2), k()]));
     }
   }
   if matches!(m, Expr::Identifier(s) if s == "Infinity") && kind != "DC" {
     return Some(Expr::Integer(0));
   }
+  None
+}
+
+/// `pq^-1(v, m)` at `m = 0` and `m = 1`, where it is a circular or a
+/// hyperbolic inverse function of `v`.
+fn inverse_jacobi_elementary(kind: &str, v: &Expr, m: &Expr) -> Option<Expr> {
   let elementary = if is_expr_zero(m) {
     match kind {
       "SN" | "SD" => "ArcSin",
@@ -584,11 +603,14 @@ fn inverse_jacobi_ast(
   if is_expr_one(v) && matches!(kind, "CN" | "DN" | "CD" | "NC" | "ND" | "DC") {
     return Ok(Expr::Integer(0));
   }
+  if let Some(r) = inverse_jacobi_elementary(kind, v, m) {
+    return crate::evaluator::evaluate_expr_to_expr(&r);
+  }
   if let Some(r) = inverse_jacobi_numeric(kind, v, m) {
     return Ok(r);
   }
   if let Some(r) = inverse_jacobi_special(kind, v, m) {
-    return Ok(r);
+    return crate::evaluator::evaluate_expr_to_expr(&r);
   }
   Ok(unevaluated(&name, args))
 }

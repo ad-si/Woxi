@@ -46,13 +46,16 @@ pub fn resultant_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let poly1 = &args[0];
   let poly2 = &args[1];
+  if crate::functions::calculus_ast::is_invalid_variable(&args[2]) {
+    crate::functions::calculus_ast::emit_invalid_variable(
+      "Resultant",
+      &args[2],
+    );
+    return Ok(unevaluated("Resultant", args));
+  }
   let var = match &args[2] {
     Expr::Identifier(name) => name.clone(),
-    _ => {
-      return Err(InterpreterError::EvaluationError(
-        "Third argument of Resultant must be a symbol".into(),
-      ));
-    }
+    _ => return Ok(unevaluated("Resultant", args)),
   };
 
   // Get degrees
