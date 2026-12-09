@@ -5774,10 +5774,14 @@ pub fn arcsech_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // I ArcCos[1/x]. The angle is taken as the argument of
       // 1/x + I Sqrt[1 - 1/x^2] rather than with the platform's `acos`,
       // which can be an ulp off wolframscript's (ArcSech[2.] = I Pi/3), and
-      // the real part is exactly 0.
+      // the real part is exactly 0. Scaled by |x| that point is
+      // Sign[x] + I Sqrt[x^2 - 1], with x^2 - 1 formed as
+      // (|x| - 1)(|x| + 1) so no digits cancel close to the branch point.
       let y = 1.0 / x;
       if y.abs() < 1.0 {
-        return build_complex_float_result(0.0, (1.0 - y * y).sqrt().atan2(y));
+        let a = x.abs();
+        let height = ((a - 1.0) * (a + 1.0)).sqrt();
+        return build_complex_float_result(0.0, height.atan2(x.signum()));
       }
       // -1 <= x < 0: delegate for the complex result.
       return crate::evaluator::evaluate_function_call_ast(
