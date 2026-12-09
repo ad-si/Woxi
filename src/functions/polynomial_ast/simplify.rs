@@ -11760,6 +11760,9 @@ fn parse_neg_power_mono_sum(terms: &[Expr]) -> Option<Vec<(i128, i128, i128)>> {
 /// their decimal digit count plus one when negative, rationals cost
 /// numerator + denominator + 1, symbols and heads cost 1.
 mod quotient_cost {
+  fn gcd(a: i128, b: i128) -> i128 {
+    if b == 0 { a } else { gcd(b, a % b) }
+  }
   pub(super) fn sc_int(n: i128) -> i64 {
     let digits = if n == 0 {
       1
@@ -11808,6 +11811,23 @@ mod quotient_cost {
     den_sum: Option<&[(i128, i128, i128)]>,
     den_mono: Option<i128>,
   ) -> i64 {
+    // A single-term numerator's coefficient joins the flat Times:
+    // `-(x/(-2 + x))` is Times[-1, x, Power[-2 + x, -1]].
+    if let [(n, d, e)] = num
+      && *e != 0
+      && (*n, *d) != (1, 1)
+    {
+      let (cn, cd) = coeff;
+      let (pn, pd) = (cn * n, cd * d);
+      let g = gcd(pn.abs(), pd.abs()).max(1);
+      let sign = if pd < 0 { -1 } else { 1 };
+      return sc_quotient(
+        (sign * pn / g, sign * pd / g),
+        &[(1, 1, *e)],
+        den_sum,
+        den_mono,
+      );
+    }
     let mut factors = 0i64;
     let mut cost = 0i64;
     if coeff != (1, 1) {
@@ -12406,6 +12426,13 @@ fn simplify_quotient_select(
   for i in 1..cands.len() {
     let tie_wins = match (cands[best].class, cands[i].class) {
       (0, 1) => true,
+      // Against an extraction a flip wins for a monomial numerator too:
+      // Simplify[-2 x/(-2 + 2 x)] is x/(1 - x), while plain
+      // -(x/(-2 + x)) stays.
+      (1, 3) => first_num_term_negative,
+      // A flip beats the numerator's minus-pull: Simplify[(-2 - x)/(-2 + x)]
+      // is (2 + x)/(2 - x), not -((2 + x)/(-2 + x)).
+      (2, 3) => true,
       (0 | 1, 2 | 3) => first_num_term_negative && n_terms.len() > 1,
       (0, 4) => {
         first_num_term_negative

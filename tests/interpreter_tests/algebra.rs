@@ -29465,3 +29465,25 @@ mod simplify_function_arguments {
     }
   }
 }
+
+/// SimplifyCount ties of a univariate quotient: a monomial numerator's
+/// coefficient joins the flat Times (`-(x/(-2 + x))` costs 11, as its flip
+/// `x/(2 - x)` does, and the input stays), and a flip beats the numerator's
+/// minus-pull.
+mod simplify_quotient_flip_ties {
+  use super::*;
+
+  #[test]
+  fn ties() {
+    for (code, expected) in [
+      ("Simplify[-x/(-2 + x)]", "-(x/(-2 + x))"),
+      ("Simplify[-x^2/(-2 + x)]", "-(x^2/(-2 + x))"),
+      ("Simplify[-x/(1 - x)]", "x/(-1 + x)"),
+      ("Simplify[(-2 - x)/(-2 + x)]", "(2 + x)/(2 - x)"),
+      ("Simplify[(-1 - x)/(-2 + x)]", "(1 + x)/(2 - x)"),
+      ("Simplify[(-1 - 2 x)/(-2 + x)]", "(1 + 2*x)/(2 - x)"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
