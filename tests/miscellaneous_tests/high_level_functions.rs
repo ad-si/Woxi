@@ -3132,6 +3132,46 @@ mod high_level_functions {
     }
 
     #[test]
+    fn test_matrix_form_table_spacing() {
+      // `TableSpacing -> n` leaves n blank lines between rows and n spaces
+      // between columns of the text grid.
+      assert_eq!(
+        interpret("ToString[MatrixForm[{{1, 2}, {3, 4}}, TableSpacing -> 3]]")
+          .unwrap(),
+        "1   2\n\n\n\n3   4"
+      );
+      // `{rows, columns}` spaces the two levels separately.
+      assert_eq!(
+        interpret(
+          "ToString[MatrixForm[{{1, 22}, {3, 4}}, TableSpacing -> {0, 1}]]"
+        )
+        .unwrap(),
+        "1  22\n3  4"
+      );
+      assert_eq!(
+        interpret(
+          "ToString[MatrixForm[{{1, 2}, {3, 4}}, TableSpacing -> {2, Automatic}]]"
+        )
+        .unwrap(),
+        "1   2\n\n\n3   4"
+      );
+      // A vector is a single column spaced by the row gap.
+      assert_eq!(
+        interpret("ToString[MatrixForm[{1, 2, 3}, TableSpacing -> 2]]")
+          .unwrap(),
+        "1\n\n\n2\n\n\n3"
+      );
+      // Other options keep the default spacing.
+      assert_eq!(
+        interpret(
+          "ToString[MatrixForm[{{1, 2}, {3, 4}}, TableAlignments -> Right]]"
+        )
+        .unwrap(),
+        "1   2\n\n3   4"
+      );
+    }
+
+    #[test]
     fn test_number_form_digit_block() {
       // DigitBlock -> n groups integer-part digits into blocks of n from the
       // right, separated by commas by default.
@@ -7341,6 +7381,124 @@ mod high_level_functions {
       )
       .unwrap();
       assert!(disk.contains("fill-opacity"), "GeoDisk should be filled");
+    }
+
+    /// The x coordinates of the filled (`GeoDisk`) path of a GeoGraphics SVG.
+    fn disk_xs(svg: &str) -> Vec<f64> {
+      let path = svg
+        .lines()
+        .find(|l| l.contains("fill-opacity"))
+        .expect("a filled disk path");
+      let d = path
+        .split("d=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap();
+      let nums: Vec<f64> = d
+        .split_whitespace()
+        .filter_map(|t| t.parse::<f64>().ok())
+        .collect();
+      nums.chunks(2).map(|p| p[0]).collect()
+    }
+
+    #[test]
+    fn test_geodisk_is_framed_by_its_own_extent() {
+      // A small disk fills the auto-zoomed map instead of shrinking to a dot
+      // in the minimum window used for lone points.
+      for radius in ["2", "8", "40"] {
+        let svg = interpret(&format!(
+          "ExportString[GeoGraphics[GeoDisk[{{-15.78, -47.93}}, \
+           Quantity[{radius}, \"Kilometers\"]], ImageSize -> 400], \"SVG\"]"
+        ))
+        .unwrap();
+        let xs = disk_xs(&svg);
+        let min = xs.iter().copied().fold(f64::INFINITY, f64::min);
+        let max = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        assert!(
+          max - min > 300.0 && min > 0.0 && max < 400.0,
+          "radius {radius}: disk spans {min}..{max}"
+        );
+      }
+      // A GeoCircle is framed the same way.
+      let svg = interpret(
+        "ExportString[GeoGraphics[GeoCircle[{48.86, 2.29}, \
+         Quantity[5, \"Kilometers\"]], ImageSize -> 400], \"SVG\"]",
+      )
+      .unwrap();
+      assert!(svg.contains("height=\""));
+      let circle = svg
+        .lines()
+        .find(|l| l.contains("stroke-width=\"1.5\"") && l.contains("Z\""))
+        .expect("a circle path");
+      let xs: Vec<f64> = circle
+        .split("d=\"")
+        .nth(1)
+        .unwrap()
+        .split_whitespace()
+        .filter_map(|t| t.parse::<f64>().ok())
+        .step_by(2)
+        .collect();
+      let span = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+        - xs.iter().copied().fold(f64::INFINITY, f64::min);
+      assert!(span > 300.0, "circle spans {span}");
+    }
+
+    #[test]
+    fn test_city_entity_sits_at_the_city_coordinates() {
+      // A city is placed at its own coordinates, not at the center of its
+      // region, also when the region is spelled differently from the bundled
+      // data (`DistritoFederal` vs. `FederalDistrict`).
+      let at = |place: &str| {
+        interpret(&format!(
+          "ExportString[GeoGraphics[GeoDisk[{place}, \
+           Quantity[8, \"Kilometers\"]]], \"SVG\"]"
+        ))
+        .unwrap()
+      };
+      let coords = at("CityData[{\"Brasilia\", \"Brazil\"}, \"Coordinates\"]");
+      assert_eq!(
+        at("Entity[\"City\", {\"Brasilia\", \"DistritoFederal\", \"Brazil\"}]"),
+        coords
+      );
+      assert_eq!(
+        at("Entity[\"City\", {\"Brasilia\", \"FederalDistrict\", \"Brazil\"}]"),
+        coords
+      );
+    }
+
+    #[test]
+    fn test_geoscalebar_draws_metric_and_imperial_bars() {
+      let svg = |opt: &str| {
+        interpret(&format!(
+          "ExportString[GeoGraphics[GeoDisk[{{-15.78, -47.93}}, \
+           Quantity[8, \"Kilometers\"]], ImageSize -> 430, \
+           GeoScaleBar -> {opt}], \"SVG\"]"
+        ))
+        .unwrap()
+      };
+      // The 16 km wide disk fills the map, so a quarter of its width holds a
+      // 2 km and a 2 mi bar.
+      let both = svg("{\"Metric\", \"Imperial\"}");
+      assert!(both.contains(">2 km</text>"), "metric bar label");
+      assert!(both.contains(">2 mi</text>"), "imperial bar label");
+      let metric = svg("\"Metric\"");
+      assert!(metric.contains(">2 km</text>") && !metric.contains(" mi<"));
+      let imperial = svg("\"Imperial\"");
+      assert!(imperial.contains(">2 mi</text>") && !imperial.contains(" km<"));
+      assert!(svg("Automatic").contains(">2 km</text>"));
+      let none = svg("None");
+      assert!(!none.contains(" km<") && !none.contains(" mi<"));
+      // Below a kilometer (mile) the bars measure in meters (feet).
+      let small = interpret(
+        "ExportString[GeoGraphics[GeoDisk[{-15.78, -47.93}, \
+         Quantity[500, \"Meters\"]], ImageSize -> 430, \
+         GeoScaleBar -> {\"Metric\", \"Imperial\"}], \"SVG\"]",
+      )
+      .unwrap();
+      assert!(small.contains(">200 m</text>"), "meters bar");
+      assert!(small.contains(" ft</text>"), "feet bar");
     }
 
     // ── Tier 2: named countries ──────────────────────────────────────────

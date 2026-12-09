@@ -201,7 +201,7 @@ fn compile_spec_declares(spec: &Expr, ty: &str) -> bool {
 /// The (name, type, rank) of each `Compile` argument for the machine
 /// evaluator: the declared type, or for an undeclared one the type
 /// `compile_arg_spec` infers.
-fn compile_vm_params(
+pub(crate) fn compile_vm_params(
   specs: &[&Expr],
   body: &Expr,
 ) -> Option<Vec<(String, crate::functions::compile_vm::Ty, usize)>> {
@@ -3118,6 +3118,41 @@ pub fn apply_curried_call(
         func: Box::new(func.clone()),
         args: args.to_vec(),
       }))
+    }
+    Expr::FunctionCall {
+      name,
+      args: func_args,
+    } if name == "SurvivalModel" && func_args.len() == 1 => {
+      Ok(
+        crate::functions::survival_ast::apply_survival_model(func_args, args)
+          .unwrap_or_else(|| Expr::CurriedCall {
+            func: Box::new(func.clone()),
+            args: args.to_vec(),
+          }),
+      )
+    }
+    // SurvivalModel[…]["PointwiseBands"][x]
+    Expr::CurriedCall {
+      func: model,
+      args: property,
+    } if matches!(model.as_ref(), Expr::FunctionCall { name, .. }
+        if name == "SurvivalModel")
+      && matches!(property.as_slice(), [Expr::String(_)]) =>
+    {
+      let (Expr::FunctionCall { args: func_args, .. }, [Expr::String(p)]) =
+        (model.as_ref(), property.as_slice())
+      else {
+        unreachable!()
+      };
+      Ok(
+        crate::functions::survival_ast::apply_survival_bands(
+          func_args, p, args,
+        )
+        .unwrap_or_else(|| Expr::CurriedCall {
+          func: Box::new(func.clone()),
+          args: args.to_vec(),
+        }),
+      )
     }
     Expr::FunctionCall {
       name,

@@ -752,8 +752,9 @@ pub(crate) fn nth_iterator_value(
   {
     return Ok(Expr::Real((k as f64).mul_add(step, min)));
   }
-  // Integer start and step: exact integer arithmetic, without a trip
-  // through the evaluator for each of possibly millions of values.
+  // Machine-size integers: `min + k*step` directly, without evaluating a
+  // symbolic `Plus` per value (a million-step iterator with a real bound
+  // spent seconds there); the exact sum when it would overflow.
   if let (Expr::Integer(min), Expr::Integer(step)) = (min_expr, step_expr)
     && let Some(v) = i128::try_from(k)
       .ok()

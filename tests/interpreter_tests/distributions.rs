@@ -10300,3 +10300,129 @@ mod deep_tail_accuracy {
     );
   }
 }
+
+mod event_data_survival {
+  use super::*;
+
+  /// A right-censored time (indicator 1) contributes the survival
+  /// probability past it; an event time contributes the density.
+  #[test]
+  fn likelihood_of_censored_event_data() {
+    assert_eq!(
+      interpret(
+        "Likelihood[ExponentialDistribution[l], EventData[{1, 2}, {0, 1}]]"
+      )
+      .unwrap(),
+      "l/E^(3*l)"
+    );
+    assert_eq!(
+      interpret("Likelihood[ExponentialDistribution[l], EventData[{1, 2}]]")
+        .unwrap(),
+      interpret("Likelihood[ExponentialDistribution[l], {1, 2}]").unwrap()
+    );
+  }
+
+  /// The censored exponential MLE is (number of events) / (total time).
+  #[test]
+  fn find_distribution_parameters_censored_exponential() {
+    let result = interpret(
+      "l /. FindDistributionParameters[EventData[{1., 2., 4., 5.}, \
+       {0, 1, 0, 1}], ExponentialDistribution[l]]",
+    )
+    .unwrap();
+    let value: f64 = result.parse().unwrap();
+    assert!((value - 2.0 / 12.0).abs() < 1e-8, "{result}");
+  }
+
+  /// Weibull scale parameters in the hundreds underflow at the default unit
+  /// start; the fit restarts at the data's scale. Cross-checked against
+  /// the profile-likelihood optimum (shape 2.53034, scale 605.834).
+  #[test]
+  fn find_distribution_parameters_censored_weibull() {
+    let result = interpret(
+      "{a, b} /. FindDistributionParameters[EventData[{143.9, 242.1, \
+       243.1, 245.1, 290.1, 384.7, 502.9, 576.1, 606.1, 640.7, 670.9, \
+       686.5, 864.5, 163.6, 168.9, 367.4, 375.1, 390.8, 654.2, 655.4}, \
+       Join[Table[0, 13], Table[1, 7]]], WeibullDistribution[a, b], \
+       ParameterEstimator -> \"MaximumLikelihood\", MaxIterations -> 5000]",
+    )
+    .unwrap();
+    let values: Vec<f64> = result
+      .trim_matches(|c| c == '{' || c == '}')
+      .split(", ")
+      .map(|v| v.parse().unwrap())
+      .collect();
+    assert!((values[0] - 2.530_336_7).abs() < 1e-6, "{result}");
+    assert!((values[1] - 605.833_62).abs() < 1e-4, "{result}");
+  }
+
+  /// The Kaplan–Meier estimate steps down at each event time by the
+  /// fraction of those at risk that fail; censored times only shrink the
+  /// risk set.
+  #[test]
+  fn survival_model_fit_kaplan_meier() {
+    assert_eq!(
+      interpret(
+        "s = SurvivalModelFit[EventData[{2., 3., 3., 5., 8., 10., 12.}, \
+         {0, 0, 1, 0, 1, 0, 0}]]; {s[1.], s[2.5], s[4.], s[9.], s[20.]}"
+      )
+      .unwrap(),
+      "{1., 0.8571428571428572, 0.7142857142857144, 0.5357142857142858, 0.}"
+    );
+  }
+
+  /// Integer times at an exact point give an exact product.
+  #[test]
+  fn survival_model_fit_exact() {
+    assert_eq!(
+      interpret("s = SurvivalModelFit[{1, 2, 2, 4}]; {s[0], s[2], s[3.]}")
+        .unwrap(),
+      "{1, 1/4, 0.25}"
+    );
+  }
+
+  /// Pointwise bands use Greenwood's variance on the log-log scale.
+  #[test]
+  fn survival_model_pointwise_bands() {
+    let result = interpret(
+      "s = SurvivalModelFit[EventData[{2., 3., 3., 5., 8., 10., 12.}, \
+       {0, 0, 1, 0, 1, 0, 0}], ConfidenceLevel -> 0.95]; \
+       {s[\"PointwiseBands\"][4.], s[\"PointwiseBands\"][1.]}",
+    )
+    .unwrap();
+    // S = 5/7, Greenwood sum 1/42 + 1/30, z = 1.95996.
+    let s: f64 = 5.0 / 7.0;
+    let v: f64 = 1.0 / 42.0 + 1.0 / 30.0;
+    let spread = (1.959_963_984_540_054 * v.sqrt() / s.ln()).exp();
+    let (lo, hi) = (s.powf(1.0 / spread), s.powf(spread));
+    let parts: Vec<f64> = result
+      .replace(['{', '}'], "")
+      .split(", ")
+      .map(|v| v.parse().unwrap())
+      .collect();
+    assert!((parts[0] - lo).abs() < 1e-12, "{result}");
+    assert!((parts[1] - hi).abs() < 1e-12, "{result}");
+    assert_eq!(&parts[2..], &[1.0, 1.0], "{result}");
+  }
+
+  #[test]
+  fn survival_model_event_matrix_plot() {
+    assert_eq!(
+      interpret(
+        "Head[SurvivalModelFit[EventData[{1., 2.}, {0, 1}]][\
+         \"EventMatrixPlot\"]]"
+      )
+      .unwrap(),
+      "Graphics"
+    );
+  }
+
+  #[test]
+  fn survival_model_symbolic_time_stays_unevaluated() {
+    assert_eq!(
+      interpret("SurvivalModelFit[{1, 2}][t] /. SurvivalModel[_] -> m")
+        .unwrap(),
+      "m[t]"
+    );
+  }
+}
