@@ -8438,7 +8438,8 @@ fn stream_primitives(
   );
 
   // Each streamline is drawn as a run of arrows with its head at the end
-  // (shorter at a streamline's end, with a proportionally smaller head).
+  // (shorter at a streamline's end, with a proportionally smaller head),
+  // the head a quarter of the arrow's length.
   // `StreamScale` sets the arrow length: 8% of the plot range by default,
   // a named size, or a fraction of the range. `StreamScale -> None` draws
   // whole streamlines without heads instead, split into short pieces only
@@ -8540,7 +8541,9 @@ fn stream_primitives(
       if headless {
         return Expr::List(vec![color, call1("Line", coords)].into());
       }
-      let head = 0.02 * (length / segment).min(1.0);
+      // The head is a quarter of the full arrow length, so it grows and
+      // shrinks with `StreamScale` (0.02 of the plot width by default).
+      let head = 0.25 * length.min(segment);
       Expr::List(
         vec![
           call1(
