@@ -5115,29 +5115,23 @@ pub fn coprime_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(bool_expr(true));
   }
 
-  // Extract all integer values
-  let nums: Vec<u128> = args
-    .iter()
-    .filter_map(|a| expr_to_i128(a).map(i128::unsigned_abs))
-    .collect();
-
-  if nums.len() != args.len() {
-    return Ok(unevaluated("CoprimeQ", args));
-  }
+  // Every argument must be an integer; anything else (a rational, a
+  // radical, a symbol) is coprime to nothing.
+  let Some(nums) = args.iter().map(expr_to_bigint).collect::<Option<Vec<_>>>()
+  else {
+    return Ok(bool_expr(false));
+  };
 
   // Check all pairs are coprime, i.e. GCD == 1. A zero argument must NOT be
   // coerced to 1: GCD[0, n] = |n|, so CoprimeQ[0, 5] is False and only
-  // CoprimeQ[0, 1] (GCD 1) is True. The Euclidean loop already handles a
-  // zero operand, leaving the other value as the gcd.
+  // CoprimeQ[0, 1] (GCD 1) is True.
+  let one = BigInt::from(1);
   for i in 0..nums.len() {
     for j in (i + 1)..nums.len() {
-      let (mut a, mut b) = (nums[i], nums[j]);
-      while b != 0 {
-        let temp = b;
-        b = a % b;
-        a = temp;
-      }
-      if a != 1 {
+      if crate::functions::math_ast::numeric_utils::gcd_bigint(
+        &nums[i], &nums[j],
+      ) != one
+      {
         return Ok(bool_expr(false));
       }
     }

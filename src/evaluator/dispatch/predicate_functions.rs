@@ -524,30 +524,6 @@ pub fn dispatch_predicate_functions(
         _ => unevaluated("Boole", args),
       }));
     }
-    "DigitQ" if args.len() == 1 => {
-      return Some(Ok(match &args[0] {
-        Expr::String(s) => {
-          if !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()) {
-            bool_expr(true)
-          } else {
-            bool_expr(false)
-          }
-        }
-        _ => bool_expr(false),
-      }));
-    }
-    "LetterQ" if args.len() == 1 => {
-      return Some(Ok(match &args[0] {
-        Expr::String(s) => {
-          if !s.is_empty() && s.chars().all(char::is_alphabetic) {
-            bool_expr(true)
-          } else {
-            bool_expr(false)
-          }
-        }
-        _ => bool_expr(false),
-      }));
-    }
     // `Internal`EffectivePrecision` (used by packages such as
     // ComputationalGeometry`) reports what Precision does.
     "Precision" | "Internal`EffectivePrecision" if args.len() == 1 => {

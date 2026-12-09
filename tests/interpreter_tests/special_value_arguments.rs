@@ -3288,3 +3288,255 @@ mod differential_sweep_linear_algebra_and_sequences {
     }
   }
 }
+
+mod differential_sweep_predicates_and_forms {
+  use super::*;
+
+  #[test]
+  fn string_predicates_of_non_strings() {
+    for f in ["LetterQ", "UpperCaseQ", "LowerCaseQ", "DigitQ"] {
+      check(
+        &format!("{f}[5]"),
+        &format!("{f}[5]"),
+        &[&format!(
+          "{f}::string: String expected at position 1 in {f}[5]."
+        )],
+      );
+    }
+  }
+
+  #[test]
+  fn character_name_of_codes_and_non_characters() {
+    check("CharacterName[65]", "LatinCapitalLetterA", &[]);
+    check(
+      "CharacterName[{97, 48}]",
+      "{LatinSmallLetterA, DigitZero}",
+      &[],
+    );
+    check("CharacterName[10^30]", "Missing[NotAvailable]", &[]);
+  }
+
+  #[test]
+  fn leap_year_of_date_strings() {
+    check("LeapYearQ[\"March 2024\"]", "True", &[]);
+    check("LeapYearQ[\"2023 March 5\"]", "False", &[]);
+    check(
+      "LeapYearQ[\"abc\"]",
+      "LeapYearQ[abc]",
+      &[
+        "LeapYearQ::date: Expression abc cannot be interpreted as a date \
+         specification.",
+      ],
+    );
+    check("DateList[\"March 2023\"]", "{2023, 3, 1, 0, 0, 0.}", &[]);
+    check("DateList[\"2023 March 5\"]", "{2023, 3, 5, 0, 0, 0.}", &[]);
+  }
+
+  #[test]
+  fn numerator_and_denominator_take_one_argument() {
+    check(
+      "Numerator[a, x]",
+      "Numerator[a, x]",
+      &[
+        "Numerator::nonopt: Options expected (instead of x) beyond position \
+         1 in Numerator[a, x]. An option must be a rule or a list of rules.",
+      ],
+    );
+  }
+
+  #[test]
+  fn perfect_number_threads_over_lists() {
+    check("PerfectNumber[{1, 2}]", "{6, 28}", &[]);
+  }
+
+  #[test]
+  fn factor_terms_list_of_numbers_and_lists() {
+    check("FactorTermsList[0.]", "{0., 1}", &[]);
+    check("FactorTermsList[5/2]", "{5/2, 1}", &[]);
+    check(
+      "FactorTermsList[{1, 2}]",
+      "FactorTermsList[{1, 2}]",
+      &["General::poly: {1, 2} is not a polynomial."],
+    );
+  }
+
+  #[test]
+  fn coprime_q_of_non_integers_and_big_integers() {
+    check(
+      "{CoprimeQ[-1, 1/2], CoprimeQ[Sqrt[2], 3], CoprimeQ[x, 2], \
+       CoprimeQ[2.5, 3], CoprimeQ[2, 3, 1/2], CoprimeQ[1 + I, 3]}",
+      "{False, False, False, False, False, True}",
+      &[],
+    );
+    check(
+      "{CoprimeQ[10^30, 10^30 + 1], CoprimeQ[10^30, 2]}",
+      "{True, False}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn convergents_edge_cases() {
+    check("Convergents[{}]", "{Infinity}", &[]);
+    check("Convergents[{1, 2, 3}, 2]", "{1, 3/2}", &[]);
+    check("Convergents[{1, 2}, 5]", "{1, 3/2}", &[]);
+    check("Convergents[{1, 2}, 0]", "Convergents[{1, 2}, 0]", &[]);
+    check(
+      "Convergents[{0}, 1 + 2*I]",
+      "Convergents[{0}, 1 + 2*I]",
+      &[],
+    );
+  }
+
+  #[test]
+  fn from_dms_of_numeric_constants() {
+    check("{FromDMS[Pi], FromDMS[1 + 2*I]}", "{Pi, 1 + 2*I}", &[]);
+  }
+
+  #[test]
+  fn coordinate_conversions_of_no_points() {
+    check(
+      "{FromPolarCoordinates[{}], ToPolarCoordinates[{}], \
+       FromSphericalCoordinates[{}], ToSphericalCoordinates[{}], \
+       FromPolarCoordinates[{{}}]}",
+      "{{}, {}, {}, {}, {{}}}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn dt_and_monomial_list_thread_over_lists() {
+    check("Dt[{x, {y}}]", "{Dt[x], {Dt[y]}}", &[]);
+    check("Dt[{x, y}, x]", "{1, Dt[y, x]}", &[]);
+    check("Dt[{{}}]", "{{}}", &[]);
+    check("MonomialList[{x + y, x}]", "{{x, y}, {x}}", &[]);
+    check(
+      "MonomialList[{{1, 0}, {0, 1}}]",
+      "{{{1}, {0}}, {{0}, {1}}}",
+      &[],
+    );
+    check("MonomialList[{{}}]", "{{}}", &[]);
+  }
+
+  #[test]
+  fn square_free_q_of_strings() {
+    check(
+      "{SquareFreeQ[\"\"], SquareFreeQ[\"ab\"]}",
+      "{True, True}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn letter_number_of_non_strings() {
+    check(
+      "LetterNumber[{\"a\", 0}]",
+      "{1, LetterNumber[0, English]}",
+      &["LetterNumber::nas: The argument 0 is not a string."],
+    );
+  }
+
+  #[test]
+  fn held_operator_calls_print_as_operators() {
+    check(
+      "Hold[ReplaceAll[a, b], ReplaceRepeated[a, b], SameQ[a, b], \
+       UnsameQ[a, b], Equal[a + b, c], Less[a, b, c], Unequal[a, b]]",
+      "Hold[a /. b, a //. b, a === b, a =!= b, a + b == c, a < b < c, \
+       a != b]",
+      &[],
+    );
+    check(
+      "ToString[Hold[ReplaceAll[Pi, 10^30]], InputForm]",
+      "Hold[Pi /. 10^30]",
+      &[],
+    );
+  }
+
+  #[test]
+  fn definition_queries_of_non_symbols() {
+    for f in [
+      "DownValues",
+      "UpValues",
+      "OwnValues",
+      "SubValues",
+      "Messages",
+    ] {
+      check(
+        &format!("{f}[1]"),
+        &format!("{f}[1]"),
+        &[&format!(
+          "{f}::sym: Argument 1 at position 1 is expected to be a symbol or \
+           the name of an existing symbol."
+        )],
+      );
+    }
+  }
+
+  #[test]
+  fn diagonalizable_matrix_q_of_non_matrices() {
+    check(
+      "{DiagonalizableMatrixQ[x], DiagonalizableMatrixQ[{1, 2}], \
+       DiagonalizableMatrixQ[\"\"]}",
+      "{False, False, False}",
+      &[],
+    );
+  }
+
+  #[test]
+  fn correlation_distance_argument_checks() {
+    check(
+      "{CorrelationDistance[1, 2], CorrelationDistance[1.5, 2], \
+       CorrelationDistance[x, y], CorrelationDistance[{}, {}]}",
+      "{0, 0., CorrelationDistance[x, y], CorrelationDistance[{}, {}]}",
+      &[],
+    );
+    check(
+      "CorrelationDistance[{1, 2}, {1, 2, 3}]",
+      "CorrelationDistance[{1, 2}, {1, 2, 3}]",
+      &[
+        "CorrelationDistance::bldim: The arguments {1, 2} and {1, 2, 3} do \
+         not have compatible dimensions.",
+      ],
+    );
+    check(
+      "CorrelationDistance[{1, 2}, {{1}, {2}}]",
+      "CorrelationDistance[{1, 2}, {{1}, {2}}]",
+      &[
+        "CorrelationDistance::nv: The argument {{1}, {2}} at position 2 of \
+         CorrelationDistance[{1, 2}, {{1}, {2}}] should be a number or \
+         vector.",
+      ],
+    );
+  }
+
+  #[test]
+  fn projection_of_numbers_and_mixed_arguments() {
+    let prnip = "Projection::prnip: The inner product seems to be incorrect \
+                 for the given two expressions/vectors. It cannot provide a \
+                 reasonable result.";
+    check("Projection[2, 3]", "Projection[2, 3]", &[prnip]);
+    check("Projection[x, 3]", "Projection[x, 3]", &[prnip]);
+    check(
+      "Projection[{1, 2}, x]",
+      "Projection[{1, 2}, x]",
+      &[
+        "Projection::prnv: The first or second argument or both are not \
+         vectors, or they are not vectors of equal length.",
+      ],
+    );
+  }
+
+  #[test]
+  fn to_expression_interpretation_formats() {
+    check("ToExpression[\"1+1\", TraditionalForm]", "2", &[]);
+    check(
+      "ToExpression[\"1+1\", OutputForm]",
+      "ToExpression[1+1, OutputForm]",
+      &[
+        "ToExpression::interpfmt: OutputForm is not a valid interpretation \
+         format. Valid interpretation formats include InputForm and any \
+         member of $BoxForms.",
+      ],
+    );
+  }
+}

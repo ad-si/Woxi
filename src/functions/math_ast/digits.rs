@@ -3542,8 +3542,15 @@ pub fn roman_numeral_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// Convergents[{a0, a1, a2, ...}] - list of convergents of a continued fraction
 /// Convergents[x, n] - convergents of the continued fraction of x, up to n terms
 pub fn convergents_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  // If first arg is a number (not a list), compute ContinuedFraction first
+  // If first arg is a number (not a list), compute ContinuedFraction first.
+  // A list with a count keeps that many convergents (a positive integer).
   let cf_list = match &args[0] {
+    Expr::List(items) if args.len() == 2 => match &args[1] {
+      Expr::Integer(n) if *n >= 1 => {
+        Expr::List(items.iter().take(*n as usize).cloned().collect())
+      }
+      _ => return Ok(unevaluated("Convergents", args)),
+    },
     Expr::List(_) => args[0].clone(),
     _ => continued_fraction_ast(args)?,
   };
@@ -3552,8 +3559,11 @@ pub fn convergents_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(unevaluated("Convergents", args));
   };
 
+  // The empty continued fraction is 1/0.
   if elements.is_empty() {
-    return Ok(Expr::List(vec![].into()));
+    return Ok(Expr::List(
+      vec![Expr::Identifier("Infinity".to_string())].into(),
+    ));
   }
 
   // Collect all integers

@@ -4102,7 +4102,29 @@ pub fn projection_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Hermitian projection formula
   //   (Conjugate[v] . u / Conjugate[v] . v) * v
   // matching Wolfram, which prints it as `(v*Conjugate[v] . u)/Conjugate[v] . v`.
-  if !matches!(&args[0], Expr::List(_)) && !matches!(&args[1], Expr::List(_)) {
+  let is_list = |e: &Expr| matches!(e, Expr::List(_));
+  // A number has no inner product with anything.
+  if !is_list(&args[0])
+    && !is_list(&args[1])
+    && args
+      .iter()
+      .any(crate::functions::predicate_ast::is_numeric_q)
+  {
+    crate::emit_message(
+      "Projection::prnip: The inner product seems to be incorrect for the \
+       given two expressions/vectors. It cannot provide a reasonable result.",
+    );
+    return Ok(unevaluated("Projection", args));
+  }
+  // A vector and a non-vector.
+  if is_list(&args[0]) != is_list(&args[1]) {
+    crate::emit_message(
+      "Projection::prnv: The first or second argument or both are not \
+       vectors, or they are not vectors of equal length.",
+    );
+    return Ok(unevaluated("Projection", args));
+  }
+  if !is_list(&args[0]) && !is_list(&args[1]) {
     let u = args[0].clone();
     let v = args[1].clone();
     let conj_v = call1("Conjugate", v.clone());

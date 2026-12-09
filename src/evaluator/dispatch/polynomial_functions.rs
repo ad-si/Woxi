@@ -270,6 +270,25 @@ pub fn dispatch_polynomial_functions(
     "Coefficient" if args.len() >= 2 && args.len() <= 3 => {
       return Some(crate::functions::polynomial_ast::coefficient_ast(args));
     }
+    // A list of polynomials: the monomials of each.
+    "MonomialList"
+      if (1..=3).contains(&args.len()) && matches!(&args[0], Expr::List(_)) =>
+    {
+      let Expr::List(items) = &args[0] else {
+        unreachable!()
+      };
+      let mut out = Vec::with_capacity(items.len());
+      for item in items {
+        let mut call = vec![item.clone()];
+        call.extend(args[1..].iter().cloned());
+        match crate::evaluator::evaluate_function_call_ast("MonomialList", &call)
+        {
+          Ok(r) => out.push(r),
+          Err(e) => return Some(Err(e)),
+        }
+      }
+      return Some(Ok(Expr::List(out.into())));
+    }
     "MonomialList" if args.len() == 2 || args.len() == 3 => {
       return Some(crate::functions::polynomial_ast::monomial_list_ast(args));
     }

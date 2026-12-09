@@ -3503,6 +3503,12 @@ pub fn dispatch_linear_algebra_functions(
         ),
       );
     }
+    // Anything but a list is no matrix at all.
+    "DiagonalizableMatrixQ"
+      if args.len() == 1 && !matches!(&args[0], Expr::List(_)) =>
+    {
+      return Some(Ok(bool_expr(false)));
+    }
     "DiagonalizableMatrixQ" if args.len() == 1 => {
       // A matrix is diagonalizable if eigenvalues have correct multiplicities
       // For numeric matrices: check if eigenvalues list has n elements (counting multiplicity)
@@ -3519,7 +3525,8 @@ pub fn dispatch_linear_algebra_functions(
               return Some(Ok(bool_expr(false)));
             }
           } else {
-            return None;
+            // A vector is no matrix.
+            return Some(Ok(bool_expr(false)));
           }
         }
         // Compute eigenvalues

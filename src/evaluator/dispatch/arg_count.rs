@@ -383,7 +383,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "Discard" => Some((1, 3)),
     "DeleteDuplicates" => Some((1, 2)),
     "DeleteDuplicatesBy" => Some((1, 2)),
-    "Denominator" => Some((1, 2)),
+    "Denominator" => Some((1, 1)),
     "Depth" => Some((1, 1)),
     "Derivative" => Some((1, usize::MAX)),
     "DesignMatrix" => Some((3, 3)),
@@ -1090,7 +1090,7 @@ fn arg_count_range_table(name: &str) -> Option<(usize, usize)> {
     "NSolveValues" => Some((2, 4)),
     "NullSpace" => Some((1, 2)),
     "NumberQ" => Some((1, 1)),
-    "Numerator" => Some((1, 2)),
+    "Numerator" => Some((1, 1)),
     "NumeratorDenominator" => Some((1, 1)),
     "NumericalSort" => Some((1, 1)),
     "NumericArray" => Some((1, 3)),
@@ -2120,6 +2120,40 @@ pub fn check_atomic_subject(
   };
   crate::emit_message(&message);
   Some(Ok(call))
+}
+
+/// The definition queries (`DownValues`, `UpValues`, …) of something that
+/// is neither a symbol nor a symbol's name report `::sym` and stay
+/// unevaluated.
+pub fn check_symbol_argument(
+  name: &str,
+  args: &[Expr],
+) -> Option<Result<Expr, InterpreterError>> {
+  if !matches!(
+    name,
+    "DownValues"
+      | "UpValues"
+      | "OwnValues"
+      | "SubValues"
+      | "NValues"
+      | "DefaultValues"
+      | "FormatValues"
+      | "Messages"
+  ) || args.len() != 1
+    || matches!(&args[0], Expr::Identifier(_) | Expr::String(_))
+  {
+    return None;
+  }
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    &format!("{name}::sym: Argument "),
+    &args[0],
+    " at position 1 is expected to be a symbol or the name of an existing \
+     symbol.",
+  ));
+  Some(Ok(Expr::FunctionCall {
+    name: name.to_string(),
+    args: args.to_vec().into(),
+  }))
 }
 
 pub fn check_machine_int_args(

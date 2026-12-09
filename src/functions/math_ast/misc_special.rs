@@ -3367,13 +3367,29 @@ pub fn perfect_number_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 
   let n = match &args[0] {
     Expr::Integer(n) if *n >= 1 => *n as usize,
-    _ => {
-      crate::emit_message(&format!(
-        "PerfectNumber::pintprm: Parameter {} at position 1 in PerfectNumber[{}] is expected to be a positive integer.",
-        expr_to_string(&args[0]),
-        expr_to_string(&args[0])
+    // A list threads (PerfectNumber is not Listable, but maps over one).
+    Expr::List(items) => {
+      return Ok(Expr::List(
+        items
+          .iter()
+          .map(|item| perfect_number_ast(std::slice::from_ref(item)))
+          .collect::<Result<Vec<_>, _>>()?
+          .into(),
       ));
-      return Ok(unevaluated("PerfectNumber", args));
+    }
+    _ => {
+      use crate::syntax::MessagePiece;
+      let call = unevaluated("PerfectNumber", args);
+      crate::emit_message(&crate::syntax::format_message_pieces(&[
+        MessagePiece::Text("PerfectNumber::pintprm: Parameter ".to_string()),
+        MessagePiece::Expr(&args[0]),
+        MessagePiece::Text(" at position 1 in ".to_string()),
+        MessagePiece::Expr(&call),
+        MessagePiece::Text(
+          " is expected to be a positive integer.".to_string(),
+        ),
+      ]));
+      return Ok(call);
     }
   };
 

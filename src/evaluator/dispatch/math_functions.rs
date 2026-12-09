@@ -4002,6 +4002,16 @@ pub fn dispatch_math_functions(
     "ParabolicCylinderD" if args.len() == 2 => {
       return Some(crate::functions::math_ast::parabolic_cylinder_d_ast(args));
     }
+    // No coordinates convert to none.
+    "FromPolarCoordinates"
+    | "ToPolarCoordinates"
+    | "FromSphericalCoordinates"
+    | "ToSphericalCoordinates"
+      if args.len() == 1
+        && matches!(&args[0], Expr::List(v) if v.is_empty()) =>
+    {
+      return Some(Ok(args[0].clone()));
+    }
     // An array of points (`{{x1, y1}, {x2, y2}, …}`) is converted along its
     // last dimension: each point on its own.
     "FromPolarCoordinates"
@@ -4987,6 +4997,63 @@ pub fn dispatch_math_functions(
     }
     // CorrelationDistance[u, v] — 1 - Correlation[u, v]
     "CorrelationDistance" if args.len() == 2 => {
+      // Each argument is a number or a vector; a deeper array is refused.
+      for (i, a) in args.iter().enumerate() {
+        if let Expr::List(items) = a
+          && items.iter().any(|x| matches!(x, Expr::List(_)))
+        {
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+            crate::syntax::MessagePiece::Text(
+              "CorrelationDistance::nv: The argument ".to_string(),
+            ),
+            crate::syntax::MessagePiece::Expr(a),
+            crate::syntax::MessagePiece::Text(format!(
+              " at position {} of ",
+              i + 1
+            )),
+            crate::syntax::MessagePiece::Expr(&unevaluated(
+              "CorrelationDistance",
+              args,
+            )),
+            crate::syntax::MessagePiece::Text(
+              " should be a number or vector.".to_string(),
+            ),
+          ]));
+          return Some(Ok(unevaluated("CorrelationDistance", args)));
+        }
+      }
+      match (&args[0], &args[1]) {
+        // Two numbers are perfectly correlated.
+        (a, b)
+          if crate::functions::predicate_ast::is_numeric_q(a)
+            && crate::functions::predicate_ast::is_numeric_q(b) =>
+        {
+          let inexact = crate::functions::math_ast::numeric_utils::contains_inexact_real(a)
+            || crate::functions::math_ast::numeric_utils::contains_inexact_real(b);
+          return Some(Ok(if inexact {
+            Expr::Real(0.0)
+          } else {
+            Expr::Integer(0)
+          }));
+        }
+        (Expr::List(u), Expr::List(v))
+          if !u.is_empty() && u.len() == v.len() => {}
+        (Expr::List(u), Expr::List(v)) if !u.is_empty() && !v.is_empty() => {
+          crate::emit_message(&crate::syntax::format_message_pieces(&[
+            crate::syntax::MessagePiece::Text(
+              "CorrelationDistance::bldim: The arguments ".to_string(),
+            ),
+            crate::syntax::MessagePiece::Expr(&args[0]),
+            crate::syntax::MessagePiece::Text(" and ".to_string()),
+            crate::syntax::MessagePiece::Expr(&args[1]),
+            crate::syntax::MessagePiece::Text(
+              " do not have compatible dimensions.".to_string(),
+            ),
+          ]));
+          return Some(Ok(unevaluated("CorrelationDistance", args)));
+        }
+        _ => return Some(Ok(unevaluated("CorrelationDistance", args))),
+      }
       // Build 1 - Correlation[u, v] and evaluate
       let corr_expr =
         call("Correlation", vec![args[0].clone(), args[1].clone()]);
@@ -5588,8 +5655,8 @@ pub fn dispatch_math_functions(
           let result = plus(vec![d, scale(m, 60), scale(s, 3600)]);
           return Some(evaluate_expr_to_expr(&result));
         }
-        // FromDMS[n] where n is just degrees
-        Expr::Integer(_) | Expr::Real(_) => {
+        // FromDMS[n] where n is just degrees, a numeric constant included.
+        other if crate::functions::predicate_ast::is_numeric_q(other) => {
           return Some(Ok(args[0].clone()));
         }
         // `FromDMS["30°15'50\""]`, `FromDMS["30d15m50s"]`.

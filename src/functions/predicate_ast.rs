@@ -2045,6 +2045,8 @@ pub fn square_free_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     // An explicit real number is never square-free (SquareFreeQ[5.0] -> False).
     Expr::Real(_) => Ok(bool_expr(false)),
+    // A string is an atom with no square factor, like a symbol.
+    Expr::String(_) => Ok(bool_expr(true)),
     Expr::BigInteger(n) => {
       use num_traits::Zero;
       let mut num = if n < &BigInt::from(0) {
@@ -3041,7 +3043,29 @@ pub fn leap_year_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         s.trim().chars().take_while(char::is_ascii_digit).collect();
       match digits.parse::<i128>() {
         Ok(y) if !digits.is_empty() => y,
-        _ => return Ok(bool_expr(false)),
+        // Any other string is read as a date ("March 2024"); one that is
+        // no date at all reports LeapYearQ::date.
+        _ => match crate::functions::datetime_ast::parse_date_string(s)
+          .map(|(y, _, _)| Expr::List(vec![Expr::Integer(y as i128)].into()))
+          .ok_or(())
+        {
+          Ok(Expr::List(ref parts)) if !parts.is_empty() => {
+            match extract_year(&parts[0]) {
+              Some(y) => y,
+              None => return Ok(bool_expr(false)),
+            }
+          }
+          _ => {
+            crate::emit_message(&format!(
+              "LeapYearQ::date: Expression {s} cannot be interpreted as a \
+               date specification."
+            ));
+            return Ok(Expr::FunctionCall {
+              name: "LeapYearQ".to_string(),
+              args: args.to_vec().into(),
+            });
+          }
+        },
       }
     }
     // Other forms return False
