@@ -606,7 +606,9 @@ pub fn rectangle_chart_ast(
 /// Rectangle[…]}` in the bars' own arithmetic, in a `Graphics` with axes.
 /// `` BarCharts`BarStyle `` gives the style (the package's blue
 /// `Hue[0.67, 0.45, 0.65]` by default); other options pass through to
-/// `Graphics`.
+/// `Graphics`. Like every legacy package chart it keeps the old `Graphics`
+/// default `AspectRatio -> 1/GoldenRatio` unless one is given, rather than
+/// following the shape of its plot range.
 pub fn generalized_bar_chart_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
@@ -623,6 +625,7 @@ pub fn generalized_bar_chart_ast(
   );
   let mut options = Vec::new();
   let mut has_axes = false;
+  let mut has_aspect_ratio = false;
   for opt in &args[1..] {
     let Expr::Rule {
       pattern,
@@ -637,6 +640,7 @@ pub fn generalized_bar_chart_ast(
       }
       Expr::Identifier(n) => {
         has_axes |= n == "Axes";
+        has_aspect_ratio |= n == "AspectRatio";
         options.push(opt.clone());
       }
       _ => options.push(opt.clone()),
@@ -678,6 +682,15 @@ pub fn generalized_bar_chart_ast(
   }
   if !has_axes {
     options.push(rule("Axes", Expr::Identifier("True".into())));
+  }
+  if !has_aspect_ratio {
+    options.push(rule(
+      "AspectRatio",
+      call(
+        "Power",
+        vec![Expr::Identifier("GoldenRatio".into()), Expr::Integer(-1)],
+      ),
+    ));
   }
   let mut graphics_args = vec![Expr::List(prims.into())];
   graphics_args.extend(options);

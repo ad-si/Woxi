@@ -962,6 +962,50 @@ mod column_visual_mode {
     );
   }
 
+  fn text_ys(code: &str) -> Vec<f64> {
+    clear_state();
+    let svg = interpret_with_stdout(code).unwrap().graphics.unwrap();
+    let y_re = regex::Regex::new(r#"<text x="[^"]*" y="([\d.]+)""#).unwrap();
+    y_re
+      .captures_iter(&svg)
+      .map(|c| c[1].parse().unwrap())
+      .collect()
+  }
+
+  #[test]
+  fn column_spacings_pair_sets_the_vertical_gap() {
+    // `Spacings -> {h, v}`: `v` is the gap between the items.
+    assert_eq!(
+      text_ys("Column[{\"a\", \"b\", \"c\"}, Spacings -> {1, 3}]"),
+      text_ys("Column[{\"a\", \"b\", \"c\"}, Spacings -> 3]")
+    );
+  }
+
+  #[test]
+  fn column_spacings_per_position() {
+    // `{i -> s, …}` sets the gap at position `i` alone: position 1 is above
+    // the first item, position `n + 1` below the last.
+    let ys = text_ys(
+      "Column[{\"a\", \"b\", \"c\"}, Spacings -> {1, {2 -> 1, 3 -> 3}}]",
+    );
+    assert_eq!(ys.len(), 3);
+    assert_eq!((ys[1] - ys[0], ys[2] - ys[1]), (27.0, 55.0));
+    // The same gaps as a plain list of positions.
+    assert_eq!(
+      text_ys("Column[{\"a\", \"b\", \"c\"}, Spacings -> {1, {0, 1, 3}}]")[1..],
+      ys[1..]
+    );
+    // A leading position spacing moves the first item down, and a
+    // trailing one leaves space below the last.
+    let top = text_ys("Column[{\"a\", \"b\"}, Spacings -> {1, {1 -> 2}}]");
+    let plain = text_ys("Column[{\"a\", \"b\"}]");
+    assert!(top[0] > plain[0], "{top:?} vs {plain:?}");
+    assert_eq!(top[1] - top[0], plain[1] - plain[0]);
+    let bottom =
+      column_svg_height("Column[{\"a\", \"b\"}, Spacings -> {1, {3 -> 2}}]");
+    assert!(bottom > column_svg_height("Column[{\"a\", \"b\"}]"));
+  }
+
   #[test]
   fn column_spacing_of_rows_matches_spacing_of_strings() {
     // A `Row` of text items is a line of text too, even though the column

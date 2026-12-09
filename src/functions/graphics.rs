@@ -52083,12 +52083,28 @@ fn column_layout_svg(
     .text_anchor();
 
   // Parse optional spacing from third arg in ems (default: 0)
-  // `Spacings -> s` is the option spelling of the same spacing.
-  let spacing_option = args.get(1..).unwrap_or(&[]).iter().find_map(|o| {
-    option_kv(o)
-      .filter(|(k, _)| *k == "Spacings")
-      .and_then(|(_, v)| expr_to_f64(v))
-  });
+  // `Spacings -> s` is the option spelling of the same spacing, and
+  // `Spacings -> {h, v}` gives it as the vertical `v`: a number, or a list
+  // (`{s1, s2, …}`, `{i -> s, …}`) of the gaps at individual positions,
+  // position `i` above item `i` and position `n + 1` below the last one.
+  let spacings_value = args
+    .get(1..)
+    .unwrap_or(&[])
+    .iter()
+    .filter_map(option_kv)
+    .find(|(k, _)| *k == "Spacings")
+    .map(|(_, v)| v);
+  let vertical_spacing = match spacings_value {
+    Some(Expr::List(hv)) if hv.len() == 2 => Some(&hv[1]),
+    other => other,
+  };
+  let spacing_option = vertical_spacing.and_then(expr_to_f64);
+  let position_spacings: Vec<Option<f64>> = match vertical_spacing {
+    Some(spec @ Expr::List(_)) => parse_position_spacings(spec),
+    _ => Vec::new(),
+  };
+  let spacing_at =
+    |position: usize| position_spacings.get(position - 1).copied().flatten();
   let explicit_spacing: Option<f64> =
     spacing_option.or_else(|| match args.get(2) {
       Some(Expr::Integer(n)) => Some(*n as f64),
@@ -52489,7 +52505,7 @@ fn column_layout_svg(
   // in a `Column` laid out without an alignment argument; a stack of
   // framed boxes no longer touches.
   let gaps: Vec<f64> = (1..n)
-    .map(|i| match explicit_spacing {
+    .map(|i| match spacing_at(i + 1).or(explicit_spacing) {
       Some(s) => s * font_size - f64::midpoint(margin(i - 1), margin(i)),
       None => match (&cells[i - 1], &cells[i]) {
         // A one-line text `Row` carries its own leading like a text line.
@@ -52506,8 +52522,19 @@ fn column_layout_svg(
       },
     })
     .collect();
-  let total_height: f64 =
-    row_heights.iter().sum::<f64>() + gaps.iter().sum::<f64>();
+  // A position spacing at either end sets that much space above the first
+  // item (or below the last), less the half of its blank margin that faces
+  // that edge.
+  let edge_gap = |position: usize, item: usize| {
+    spacing_at(position)
+      .map_or(0.0, |s| (s * font_size - margin(item) / 2.0).max(0.0))
+  };
+  let top_gap = edge_gap(1, 0);
+  let bottom_gap = edge_gap(n + 1, n - 1);
+  let total_height: f64 = top_gap
+    + row_heights.iter().sum::<f64>()
+    + gaps.iter().sum::<f64>()
+    + bottom_gap;
   // A ruled column keeps the grid's edge offset of 0.28 em between its
   // items and the frame, as the FrontEnd's `GridBox` does: a 350 pt pane
   // in `Column[…, Frame -> All]` is framed about 358 pt wide, so it still
@@ -52541,7 +52568,7 @@ fn column_layout_svg(
   };
 
   let text_fill = theme().text_primary;
-  let mut y_cursor: f64 = 0.0;
+  let mut y_cursor: f64 = top_gap;
   for (i, cell) in cells.iter().enumerate() {
     let h = row_heights[i];
     match cell {

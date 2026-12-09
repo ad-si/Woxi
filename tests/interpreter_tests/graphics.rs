@@ -79248,6 +79248,37 @@ mod generalized_bar_chart {
     );
   }
 
+  // The legacy chart keeps the old Graphics default aspect ratio rather
+  // than following its plot range (which would flatten wide, low bars).
+  #[test]
+  fn aspect_ratio_defaults_to_inverse_golden_ratio() {
+    assert_eq!(
+      interpret(
+        "Needs[\"BarCharts`\"]; AspectRatio /. Options[BarCharts`GeneralizedBarChart[{{0, 0.5, 1}, {1, 0.25, 1}, {2, 0.5, 1}}]]"
+      )
+      .unwrap(),
+      "GoldenRatio^(-1)"
+    );
+    assert_eq!(
+      interpret(
+        "Needs[\"BarCharts`\"]; AspectRatio /. Options[Show[BarCharts`GeneralizedBarChart[{{0, 3, 1}}], BarCharts`GeneralizedBarChart[{{1, 2, 1}}], ImageSize -> {460, 260}]]"
+      )
+      .unwrap(),
+      "GoldenRatio^(-1)"
+    );
+  }
+
+  #[test]
+  fn explicit_aspect_ratio_is_kept() {
+    assert_eq!(
+      interpret(
+        "Needs[\"BarCharts`\"]; Cases[Options[BarCharts`GeneralizedBarChart[{{0, 3, 1}}, AspectRatio -> 2]], HoldPattern[AspectRatio -> _]]"
+      )
+      .unwrap(),
+      "{AspectRatio -> 2}"
+    );
+  }
+
   /// Regression: `Underscript` over a picture in a `Row` printed
   /// `-Graphics-` text; it stacks the picture and its caption instead.
   #[test]
