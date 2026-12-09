@@ -6311,6 +6311,34 @@ mod graphics {
       }
     }
 
+    /// Like Wolfram, `RegionPlot` holds its primitives in one
+    /// `GraphicsComplex`, so `[[1, 1]]` lists the region's vertices.
+    #[test]
+    fn region_plot_graphics_complex() {
+      assert_eq!(
+        interpret(
+          "r = RegionPlot[x^2 + y^2 < 1, {x, -1, 1}, {y, -1, 1}]; \
+           {Head[r[[1]]], MatrixQ[r[[1, 1]]], \
+           Max[Abs[Flatten[r[[1, 1]]]]] <= 1, \
+           Cases[r[[1, 2]], Polygon[i_] :> VectorQ[i, IntegerQ], Infinity]}"
+        )
+        .unwrap(),
+        "{GraphicsComplex, True, True, {True}}"
+      );
+    }
+
+    /// An explicit spatial `PlotRange` narrower than a `ContourPlot`'s
+    /// domain is the window drawn, unpadded.
+    #[test]
+    fn contour_plot_spatial_plot_range_window() {
+      let svg = export_svg(
+        "ContourPlot[x y, {x, 0, 10}, {y, 0, 10}, \
+         PlotRange -> {{2, 4}, {2, 4}}, PlotPoints -> 5]",
+      );
+      assert!(svg.contains(">2.5</text>"), "{svg}");
+      assert!(!svg.contains(">10</text>"), "{svg}");
+    }
+
     /// `RegionPlot` with a list `PlotStyle` mixing an opacity and a color
     /// fills the region translucently in that color.
     #[test]
@@ -37765,7 +37793,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       clear_state();
       assert_eq!(
         interpret(
-          "Round[Cases[RegionPlot[y > x/2 + 1 && y < 3 x/2 - 1, \
+          "Round[Cases[Normal@RegionPlot[y > x/2 + 1 && y < 3 x/2 - 1, \
            {x, -5, 5}, {y, -5, 5}][[1]], Polygon[p_] :> p, Infinity], 1/1000]"
         )
         .unwrap(),
@@ -37775,7 +37803,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       // boundary on an axis lands exactly on it.
       assert_eq!(
         interpret(
-          "Cases[RegionPlot[x < 0, {x, -2, 2}, {y, -2, 2}][[1]], \
+          "Cases[Normal@RegionPlot[x < 0, {x, -2, 2}, {y, -2, 2}][[1]], \
            Polygon[p_] :> p, Infinity]"
         )
         .unwrap(),
@@ -37793,7 +37821,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       clear_state();
       assert_eq!(
         interpret(
-          "Round[Cases[RegionPlot[y > 0 && y < x && x + 2 y < 1, \
+          "Round[Cases[Normal@RegionPlot[y > 0 && y < x && x + 2 y < 1, \
            {x, -2, 2}, {y, -2, 2}, PlotPoints -> 25], \
            Polygon[p_] :> p, Infinity], 1/1000]"
         )
@@ -37803,7 +37831,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       // Two such triangles meeting at a point stay two exact triangles.
       assert_eq!(
         interpret(
-          "Round[Cases[RegionPlot[y > 0 && (y < x && x + 2 y < 1 || \
+          "Round[Cases[Normal@RegionPlot[y > 0 && (y < x && x + 2 y < 1 || \
            y < -x && 2 y - x < 1), {x, -2, 2}, {y, -2, 2}, \
            PlotPoints -> 25], Polygon[p_] :> Sort[p], Infinity], 1/1000]"
         )
@@ -37814,7 +37842,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       // A curved boundary is not mistaken for beveled corners.
       assert_eq!(
         interpret(
-          "Length[First[Cases[RegionPlot[x^2 + y^2 < 1, {x, -2, 2}, \
+          "Length[First[Cases[Normal@RegionPlot[x^2 + y^2 < 1, {x, -2, 2}, \
            {y, -2, 2}, PlotPoints -> 25], Polygon[p_] :> p, Infinity]]] > 30"
         )
         .unwrap(),
@@ -70452,15 +70480,15 @@ mod color_data_indexed {
   // primitives — a Demonstration that composes a custom
   // `Graphics[{RegionPlot[…][[1]], …}]` (e.g. to overlay the filled region
   // with its own styling) needs actual geometry, not an unevaluated `Part`.
-  // A disk region traces to one closed `Polygon`; `BoundaryStyle` restyles
-  // its outline.
+  // As in Wolfram, that part is a `GraphicsComplex`. A disk region traces
+  // to one closed `Polygon`; `BoundaryStyle` restyles its outline.
   #[test]
   fn region_plot_part_yields_primitives() {
     clear_state();
     assert_eq!(
       interpret("Head[RegionPlot[x^2 + y^2 < 1, {x, -2, 2}, {y, -2, 2}][[1]]]")
         .unwrap(),
-      "List"
+      "GraphicsComplex"
     );
     assert_eq!(
       interpret(
