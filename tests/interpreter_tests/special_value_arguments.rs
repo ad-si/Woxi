@@ -29,6 +29,15 @@ const SYSEXC: &str = "Throw::sysexc: Uncaught SystemException returned to \
 mod iterators {
   use super::*;
 
+  // An integer start and step over a real bound stay plain integer
+  // arithmetic per step instead of evaluating `Plus[min, k step]`.
+  #[test]
+  fn integer_steps_to_a_real_bound() {
+    check("Table[i, {i, 1, 3.}]", "{1, 2, 3}", &[]);
+    check("Table[i, {i, 5, 1., -2}]", "{5, 3, 1}", &[]);
+    check("Table[i, {i, 1, 1100000.}][[-1]]", "1100000", &[]);
+  }
+
   #[test]
   fn bare_count_is_the_iterator_n() {
     // A real, rational or arbitrary-precision count truncates.
