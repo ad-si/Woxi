@@ -47,14 +47,30 @@ fn invalid_subject_message(
   subject: &Expr,
   args: &[Expr],
 ) -> Expr {
-  crate::emit_message(&format!(
-    "{}::{}: The argument {} is not a valid {}.",
-    fname,
-    tag,
-    crate::syntax::format_expr(subject, crate::syntax::ExprForm::Output),
-    what
+  crate::emit_message(&crate::syntax::format_message_with_expr(
+    &format!("{fname}::{tag}: The argument "),
+    subject,
+    &format!(" is not a valid {what}."),
   ));
   unevaluated(fname, args)
+}
+
+/// The first element of a (nested) list of rules that is neither a rule, an
+/// association nor a list: `Keys` and `Values` refuse the whole argument.
+fn first_non_rule_leaf(expr: &Expr) -> Option<&Expr> {
+  let Expr::List(items) = expr else {
+    return None;
+  };
+  items.iter().find_map(|item| match item {
+    Expr::List(_) => first_non_rule_leaf(item),
+    Expr::Association(_) | Expr::Rule { .. } | Expr::RuleDelayed { .. } => None,
+    Expr::FunctionCall { name, args }
+      if (name == "Rule" || name == "RuleDelayed") && args.len() == 2 =>
+    {
+      None
+    }
+    other => Some(other),
+  })
 }
 
 /// The key `Key[k]` names: `k`. `Lookup` and `KeyDrop` take one level of
@@ -292,6 +308,16 @@ pub fn keys_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       Ok(Expr::List(keys.into()))
     }
+    // Keys names the offending element.
+    Expr::List(_) if let Some(bad) = first_non_rule_leaf(&args[0]) => {
+      Ok(invalid_subject_message(
+        "Keys",
+        "invrl",
+        "Association or a list of rules",
+        bad,
+        args,
+      ))
+    }
     Expr::List(_) => wrap_leaves(keys_recursive(&args[0]), head),
     // Keys[k -> v] = k, Keys[k :> v] = k
     Expr::Rule { pattern, .. } | Expr::RuleDelayed { pattern, .. } => {
@@ -331,6 +357,16 @@ pub fn values_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         values.push(apply_optional_head(head, assoc_entry_value(k, v))?);
       }
       Ok(Expr::List(values.into()))
+    }
+    // Values names the whole argument.
+    Expr::List(_) if first_non_rule_leaf(&args[0]).is_some() => {
+      Ok(invalid_subject_message(
+        "Values",
+        "invrl",
+        "Association or a list of rules",
+        &args[0],
+        args,
+      ))
     }
     Expr::List(_) => wrap_leaves(values_recursive(&args[0]), head),
     Expr::Rule { replacement, .. } | Expr::RuleDelayed { replacement, .. } => {

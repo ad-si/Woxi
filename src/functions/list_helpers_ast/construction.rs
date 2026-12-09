@@ -464,6 +464,13 @@ pub fn table_ast(
     Expr::FunctionCall { name, .. } if name == "Rational" => {
       table_ast(body, &Expr::List(vec![iter_spec.clone()].into()))
     }
+    // Any other real number (`Pi`, `Sqrt[2]`) is a count as well.
+    other
+      if !matches!(other, Expr::List(_))
+        && crate::functions::math_ast::try_eval_to_f64(other).is_some() =>
+    {
+      table_ast(body, &Expr::List(vec![iter_spec.clone()].into()))
+    }
     Expr::List(items) => {
       if items.is_empty() {
         return Ok(Expr::List(vec![].into()));
