@@ -38718,12 +38718,46 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
               || crate::functions::plot::plot_range_all_axes(&v)
                 == (false, false)))
       });
+      // The range a plot settled on is padded by its own
+      // `PlotRangePadding`; an explicit one in force (given to `Show` or
+      // to that plot) replaces it, so such an axis settles to the
+      // unpadded range the plot reported and is padded once, by that.
+      let explicit_padding =
+        merged_options
+          .iter()
+          .find_map(|o| match option_name_value(o) {
+            Some(("PlotRangePadding", v)) => Some(parse_plot_range_padding(&v)),
+            _ => None,
+          });
+      let settled_ranges = |ps: &crate::syntax::PlotSource| {
+        let unpadded = |axis: usize, drawn: (f64, f64), log: bool| {
+          let pad = explicit_padding.map(|p| if axis == 0 { p.x } else { p.y });
+          match (pad, ps.plot_range) {
+            (Some(pad), Some(range))
+              if !log && pad.automatic_sides() == (false, false) =>
+            {
+              let r = if axis == 0 { range.0 } else { range.1 };
+              if r.0.is_finite() && r.1.is_finite() && r.0 < r.1 {
+                r
+              } else {
+                drawn
+              }
+            }
+            _ => drawn,
+          }
+        };
+        (
+          unpadded(0, ps.x_range, log_x),
+          unpadded(1, ps.y_range, log_y),
+        )
+      };
       if automatic_range
         && let Some(ps) = plot_sources.first()
         && [ps.x_range, ps.y_range]
           .iter()
           .all(|r| r.0.is_finite() && r.1.is_finite() && r.0 < r.1)
       {
+        let (x_range, y_range) = settled_ranges(ps);
         merged_options
           .retain(|o| !matches!(option_name_value(o), Some(("PlotRange", _))));
         let span = |r: (f64, f64)| {
@@ -38731,9 +38765,10 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
         };
         merged_options.push(rule_expr(
           id_expr("PlotRange"),
-          Expr::List(vec![span(ps.x_range), span(ps.y_range)].into()),
+          Expr::List(vec![span(x_range), span(y_range)].into()),
         ));
       } else if let Some(ps) = plot_sources.first() {
+        let (x_range, y_range) = settled_ranges(ps);
         // A per-axis `PlotRange -> {{-4, 4}, Automatic}` settles each
         // `Automatic` axis to the range the plot chose for it, just as a
         // wholly automatic one does: a later marker line reaching below the
@@ -38757,7 +38792,7 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
               |e: &Expr| matches!(e, Expr::Identifier(s) if s == "Automatic");
             let axes: Vec<Expr> = items
               .iter()
-              .zip([ps.x_range, ps.y_range])
+              .zip([x_range, y_range])
               .map(|(item, r)| match settled(r) {
                 Some(span) if is_auto(item) => span,
                 _ => item.clone(),
