@@ -19707,6 +19707,40 @@ mod inverse_fourier_transform {
 mod trig_reduce {
   use super::*;
 
+  // Reciprocal trig factors: numerator and denominator reduce on their own,
+  // and a denominator that is one trig function turns back into its
+  // reciprocal (wolframscript-verified).
+  #[test]
+  fn reciprocal_factors() {
+    for (code, expected) in [
+      ("Sec[x]", "Sec[x]"),
+      ("Sec[x]^2", "2/(1 + Cos[2*x])"),
+      ("Csc[x]^2", "-2/(-1 + Cos[2*x])"),
+      ("Csc[x]^3", "4/(3*Sin[x] - Sin[3*x])"),
+      ("Sec[x]*Csc[x]", "2*Csc[2*x]"),
+      ("Sec[x]^2 Sin[x]", "(2*Sin[x])/(1 + Cos[2*x])"),
+      ("1/Cos[x]^3", "4/(3*Cos[x] + Cos[3*x])"),
+      ("Sec[2 x]^2", "2/(1 + Cos[4*x])"),
+      (
+        "Sin[x]^2/Cos[x]^3",
+        "(-2*(-1 + Cos[2*x]))/(3*Cos[x] + Cos[3*x])",
+      ),
+      ("Sech[x]^2", "2/(1 + Cosh[2*x])"),
+      ("Csch[x] Sech[x]", "2*Csch[2*x]"),
+      ("Sec[x] Sec[y]", "2/(Cos[x - y] + Cos[x + y])"),
+      ("Sec[x]^2 Csc[x]^2", "-8/(-1 + Cos[4*x])"),
+      ("Sec[x]^2/x", "2/(x*(1 + Cos[2*x]))"),
+      ("Sec[x]^2 Cos[y]^2", "(1 + Cos[2*y])/(1 + Cos[2*x])"),
+      ("Cos[y] Sec[x]", "Cos[y]*Sec[x]"),
+    ] {
+      assert_eq!(
+        interpret(&format!("TrigReduce[{code}]")).unwrap(),
+        expected,
+        "{code}"
+      );
+    }
+  }
+
   #[test]
   fn rational_multiples_of_sum_arguments_are_distributed() {
     for (code, expected) in [

@@ -13601,3 +13601,19 @@ real, so it reports `Fit::fitm` instead:
 Fit[{1, 2, 3}, {1, Log[x - 5]}, x]
   Wolfram: (5.027502454436016 + 8.97830557062013*I) - (2.857883424307387 - 4.623113472039219*^-15*I)*Log[-5 + x]
 ```
+
+## `TrigReduce` of a sum with tangent or secant powers
+
+Found by the diff fuzzer (2026-12-10). For a single product Woxi matches
+Wolfram, but for a sum Wolfram keeps `Sec` powers next to reduced
+numerators in a shape whose rule is not apparent (it combines `x` with
+`Tan[x]^3` over a common denominator, but not `Sin[x]`). Woxi gives one
+fully reduced fraction:
+
+```text
+TrigReduce[x + Tan[x]^3]
+  Wolfram: (3*x*Sec[x]^2 + x*Cos[3*x]*Sec[x]^3 - Sec[x]^3*Sin[3*x] + 3*Sec[x]^2*Tan[x])/4
+  Woxi:    (3*x*Cos[x] + x*Cos[3*x] + 3*Sin[x] - Sin[3*x])/(3*Cos[x] + Cos[3*x])
+TrigReduce[Tan[x]^3 + Sin[x]]
+  Wolfram: (4*Sin[x] - Sec[x]^3*Sin[3*x] + 3*Sec[x]^2*Tan[x])/4
+```

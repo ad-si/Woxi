@@ -7458,6 +7458,9 @@ pub fn trig_reduce_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() != 1 {
     return Ok(unevaluated("TrigReduce", args));
   }
+  if let Some(result) = trig_reduce_reciprocal_quotient(&args[0])? {
+    return Ok(result);
+  }
   // A single reduction pass can leave a residual product of trig functions:
   // reducing Cos[x]^2 to (1 + Cos[2x])/2 and distributing over Sin[x] yields
   // (Sin[x] + Cos[2x] Sin[x])/2, whose Cos[2x] Sin[x] must be reduced again.
@@ -7495,6 +7498,122 @@ pub fn trig_reduce_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // so normalize the arguments after those algebraic passes.
 
   crate::evaluator::evaluate_expr_to_expr(&normalize_trig_arguments(&factored))
+}
+
+/// TrigReduce of a single product with reciprocal trig factors
+/// (`Sec[x]^2`, `Csc[x] Sec[x]`, `Sin[x]^2 Sec[x]^3`): the numerator and the
+/// denominator are reduced on their own. A denominator that reduces to one
+/// trig function goes back into the numerator as its reciprocal
+/// (`2 Csc[2 x]`); `Sec[x]` alone stays as it is.
+fn trig_reduce_reciprocal_quotient(
+  expr: &Expr,
+) -> Result<Option<Expr>, InterpreterError> {
+  let reciprocal_of = |name: &str| match name {
+    "Sec" => Some("Cos"),
+    "Csc" => Some("Sin"),
+    "Sech" => Some("Cosh"),
+    "Csch" => Some("Sinh"),
+    _ => None,
+  };
+  let factors: Vec<Expr> = match expr {
+    Expr::FunctionCall { name, args } if name == "Times" => args.to_vec(),
+    Expr::FunctionCall { name, .. } if name == "Plus" || name == "List" => {
+      return Ok(None);
+    }
+    Expr::FunctionCall { .. } | Expr::BinaryOp { .. } => {
+      match crate::functions::list_helpers_ast::expr_to_head_args(expr) {
+        Some((head, args)) if head == "Times" => args,
+        Some((head, _)) if head == "Plus" => return Ok(None),
+        _ => vec![expr.clone()],
+      }
+    }
+    _ => return Ok(None),
+  };
+  // (base, exponent) of a factor.
+  let power_parts = |e: &Expr| -> (Expr, Expr) {
+    match crate::functions::list_helpers_ast::expr_to_head_args(e) {
+      Some((head, args)) if head == "Power" && args.len() == 2 => {
+        (args[0].clone(), args[1].clone())
+      }
+      _ => (e.clone(), Expr::Integer(1)),
+    }
+  };
+  let mut numerator = Vec::new();
+  let mut denominator = Vec::new();
+  let mut has_reciprocal = false;
+  for factor in &factors {
+    let (base, exponent) = power_parts(factor);
+    let positive_int = matches!(exponent, Expr::Integer(n) if n >= 1);
+    match &base {
+      Expr::FunctionCall { name, args }
+        if args.len() == 1 && positive_int && reciprocal_of(name).is_some() =>
+      {
+        has_reciprocal = true;
+        denominator.push(pow2(
+          call1(reciprocal_of(name).unwrap(), args[0].clone()),
+          exponent,
+        ));
+      }
+      Expr::FunctionCall { name, args }
+        if args.len() == 1
+          && positive_int
+          && trig_quotient_parts(name).is_some() =>
+      {
+        let (num, den, _) = trig_quotient_parts(name).unwrap();
+        numerator.push(pow2(call1(num, args[0].clone()), exponent.clone()));
+        denominator.push(pow2(call1(den, args[0].clone()), exponent));
+      }
+      _ => numerator.push(factor.clone()),
+    }
+  }
+  // A lone reciprocal has nothing to reduce.
+  if !has_reciprocal
+    || (factors.len() == 1
+      && matches!(power_parts(&factors[0]).1, Expr::Integer(1)))
+  {
+    return Ok(None);
+  }
+  let product = |items: Vec<Expr>| -> Result<Expr, InterpreterError> {
+    crate::evaluator::evaluate_expr_to_expr(&times(items))
+  };
+  let num = trig_reduce_ast(&[product(numerator)?])?;
+  let den = trig_reduce_ast(&[product(denominator)?])?;
+  // A denominator `c Trig[a]` becomes `Rec[a]/c` in the numerator.
+  let single = match &den {
+    Expr::FunctionCall { name, args } if name == "Times" => {
+      let (consts, rest): (Vec<_>, Vec<_>) = args
+        .iter()
+        .cloned()
+        .partition(crate::functions::predicate_ast::is_numeric_q);
+      match rest.as_slice() {
+        [t] => Some((times(consts), t.clone())),
+        _ => None,
+      }
+    }
+    other => Some((Expr::Integer(1), other.clone())),
+  }
+  .and_then(|(c, t)| match &t {
+    Expr::FunctionCall { name, args } if args.len() == 1 => {
+      let rec = match name.as_str() {
+        "Cos" => "Sec",
+        "Sin" => "Csc",
+        "Cosh" => "Sech",
+        "Sinh" => "Csch",
+        _ => return None,
+      };
+      Some((c, call1(rec, args[0].clone())))
+    }
+    _ => None,
+  });
+  if let Some((c, rec)) = single {
+    let result =
+      crate::evaluator::evaluate_expr_to_expr(&div2(times(vec![num, rec]), c))?;
+    return Ok(Some(result));
+  }
+  let quotient = crate::evaluator::evaluate_expr_to_expr(&div2(num, den))?;
+  let combined =
+    crate::evaluator::evaluate_function_call_ast("Together", &[quotient])?;
+  Ok(Some(factor_reduced_numeric_content(combined)?))
 }
 
 fn normalize_trig_arguments(expr: &Expr) -> Expr {
