@@ -18774,6 +18774,32 @@ fn range_is_flat((lo, hi): (f64, f64)) -> bool {
   hi - lo <= 1e-12 * lo.abs().max(1.0)
 }
 
+/// The eight corners of the bounding box of a `Line`'s points (all of its
+/// pieces together), or `None` for a line without points.
+fn line_bounding_box_corners(
+  segments: &[Vec<Point3D>],
+) -> Option<[Point3D; 8]> {
+  let mut lo = [f64::INFINITY; 3];
+  let mut hi = [f64::NEG_INFINITY; 3];
+  for p in segments.iter().flatten() {
+    for (k, v) in [p.x, p.y, p.z].into_iter().enumerate() {
+      if v.is_finite() {
+        lo[k] = lo[k].min(v);
+        hi[k] = hi[k].max(v);
+      }
+    }
+  }
+  if lo.iter().chain(&hi).any(|v| !v.is_finite()) {
+    return None;
+  }
+  let corner = |i: usize| Point3D {
+    x: if i & 1 == 0 { lo[0] } else { hi[0] },
+    y: if i & 2 == 0 { lo[1] } else { hi[1] },
+    z: if i & 4 == 0 { lo[2] } else { hi[2] },
+  };
+  Some(std::array::from_fn(corner))
+}
+
 /// The bounding box of a set of 3D primitives as the contents span it: an
 /// axis they do not extend along keeps its zero-width range.
 fn primitives_extent(prims: &[Primitive3D]) -> [(f64, f64); 3] {
@@ -21138,6 +21164,29 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       px_max = px_max.max(px);
       py_min = py_min.min(py);
       py_max = py_max.max(py);
+    }
+  } else {
+    // Fitted to its contents, a `Line` is framed by its own bounding box,
+    // not by the points it runs through: Wolfram's snapshots of a
+    // Demonstration's unboxed orbit (a `Show` of a small `Ball` and a
+    // `ParametricPlot3D` curve plunging radially out of it, nearly in the
+    // xy plane, at `ImageSize -> {450, 450}`) draw the ball 0.43 across
+    // and 0.42 down the frame, the curve's ends well inside it, as the
+    // projected corners of the curve's bounding box give; fitted to the
+    // curve's points the ball sat at 0.51 × 0.55 and the curve's ends
+    // touched both sides.
+    for prim in &prims {
+      if let Primitive3D::Line3D { segments, .. } = prim
+        && let Some(corners) = line_bounding_box_corners(segments)
+      {
+        for corner in corners {
+          let (px, py) = project(corner, &camera);
+          px_min = px_min.min(px);
+          px_max = px_max.max(px);
+          py_min = py_min.min(py);
+          py_max = py_max.max(py);
+        }
+      }
     }
   }
 

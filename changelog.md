@@ -2,6 +2,12 @@
 
 # Unreleased
 
+- An unboxed 3D scene fitted to its contents at a fixed `ImageSize`
+    frames each `Line` by its own bounding box, as Wolfram does, instead
+    of by the points it runs through. A curve whose ends don't reach the
+    corners of its bounding box (an orbit flying radially out of a `Ball`)
+    used to be enlarged until it touched the edges of the picture, and
+    the scene ended up off center.
 - The `ColorFunction` of a two-parameter `ParametricPlot` is evaluated at
     the grid vertices, as in Wolfram, and a cell whose corners differ is
     blended between their colors. It used to be sampled at the cell
