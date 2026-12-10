@@ -85721,6 +85721,46 @@ mod field_plot_conformance {
     assert!(!svg.contains(">3.3<"), "{svg}");
   }
 
+  /// The level labels of a `ListContourPlot` sit on their contour lines:
+  /// the label grid is the data's own (coarse) grid, not the fine sampling
+  /// grid of a `ContourPlot`, so the labels are not squeezed into a corner.
+  #[test]
+  fn list_contour_plot_labels_sit_on_their_lines() {
+    let svg = export_svg(
+      "ListContourPlot[Table[x, {y, 0, 4}, {x, 0, 4}], \
+       Contours -> {1, 3}, ContourLabels -> All, Frame -> False]",
+    );
+    let label_x = |level: &str| -> f64 {
+      svg
+        .split("<text")
+        .find(|t| {
+          t.contains("paint-order") && t.contains(&format!(">{level}<"))
+        })
+        .and_then(|t| t.split("x=\"").nth(1))
+        .and_then(|t| t.split('"').next())
+        .and_then(|x| x.parse().ok())
+        .unwrap_or_else(|| panic!("no label {level}: {svg}"))
+    };
+    let width: f64 = svg
+      .split("width=\"")
+      .nth(1)
+      .and_then(|t| t.split('"').next())
+      .and_then(|w| w.parse().ok())
+      .unwrap();
+    let scale = svg
+      .split("viewBox=\"0 0 ")
+      .nth(1)
+      .and_then(|t| t.split(' ').next())
+      .and_then(|w| w.parse::<f64>().ok())
+      .map_or(1.0, |vb| vb / width);
+    // The data spans x = 0..4 across the plot, so level 1 lies a quarter
+    // and level 3 three quarters of the way across.
+    let (x1, x3) = (label_x("1") / scale, label_x("3") / scale);
+    let quarter = (x3 - x1) / 2.0;
+    assert!(quarter > width * 0.2, "{x1} {x3} {width}: {svg}");
+    assert!((x1 - quarter).abs() < width * 0.1, "{x1} {x3}: {svg}");
+  }
+
   #[test]
   fn contour_shading_list_colors_the_bands() {
     let svg = export_svg(
