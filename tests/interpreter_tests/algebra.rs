@@ -30195,3 +30195,52 @@ mod exponent_head {
     assert_eq!(interpret("Exponent[0, x, List]").unwrap(), "{}");
   }
 }
+
+mod roots_and_solve_values_messages {
+  use super::*;
+
+  // wolframscript-verified.
+  #[test]
+  fn roots_needs_an_equation() {
+    for (code, shown) in [
+      ("Roots[x, x]", "x"),
+      ("Roots[x == 1 && y == 2, x]", "x == 1 && y == 2"),
+      ("Roots[{x == 1}, x]", "{x == 1}"),
+    ] {
+      let r = interpret_with_stdout(code).unwrap();
+      assert_eq!(r.result, code);
+      assert_eq!(
+        r.warnings,
+        vec![format!("Roots::eqn: {shown} is not an equation.")]
+      );
+    }
+    let r = interpret_with_stdout("Roots[x^2 == 1, 2]").unwrap();
+    assert_eq!(
+      r.warnings,
+      vec!["General::ivar: 2 is not a valid variable."]
+    );
+    assert_eq!(
+      interpret("Roots[x == 1 || x == 2, x]").unwrap(),
+      "x == 1 || x == 2"
+    );
+  }
+
+  #[test]
+  fn solve_values_messages_carry_its_name() {
+    let r = interpret_with_stdout("SolveValues[x, y]").unwrap();
+    assert_eq!(
+      r.warnings,
+      vec![
+        "SolveValues::naqs: x is not a quantified system of equations and inequalities."
+      ]
+    );
+    let r = interpret_with_stdout("SolveValues[x == 1, x, Foo]").unwrap();
+    assert_eq!(r.result, "{1}");
+    assert_eq!(
+      r.warnings,
+      vec![
+        "SolveValues::bdomv: Warning: Foo is not a valid domain specification. Assuming it is a variable to eliminate."
+      ]
+    );
+  }
+}

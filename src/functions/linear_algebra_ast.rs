@@ -1903,7 +1903,7 @@ pub fn is_nonempty_square(m: &[Vec<Expr>]) -> bool {
 /// Whether `arg` should trigger a `::matsq` message — a concrete non-matrix
 /// argument (a list, or a numeric value such as 5, Pi, 3/4). Bare symbols and
 /// symbolic expressions (`x`, `a + b`, `f[x]`) stay held with no message.
-fn is_matsq_subject(arg: &Expr) -> bool {
+pub(crate) fn is_matsq_subject(arg: &Expr) -> bool {
   matches!(arg, Expr::List(_))
     || crate::functions::predicate_ast::is_numeric_q(arg)
 }
@@ -2506,10 +2506,12 @@ pub fn permanent_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
   let matsq = || {
-    crate::emit_message(&format!(
-      "Permanent::matsq: Argument {} at position 1 is not a nonempty square matrix.",
-      crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
-    ));
+    if is_matsq_subject(&args[0]) {
+      crate::emit_message(&format!(
+        "Permanent::matsq: Argument {} at position 1 is not a nonempty square matrix.",
+        crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
+      ));
+    }
     Ok(unevaluated("Permanent", args))
   };
   // wolframscript gives 0 for the empty list (but matsq for {{}}).
@@ -6761,6 +6763,10 @@ fn eigen_count_args(
   if !square && is_matsq_subject(&args[0]) {
     return Err(matsq_unevaluated(head, &args));
   }
+  // A symbolic matrix (`m`) holds the call without a word about the rest.
+  if !square {
+    return Err(unevaluated(head, &args));
+  }
   let Some(spec) = eigen_seq_spec(&args[1]) else {
     crate::emit_message(&format!(
       "{head}::seqs: Sequence specification (+n, -n, {{+n}}, {{-n}}, {{m, n}} \
@@ -8812,11 +8818,13 @@ pub fn drazin_inverse_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let matrix = match expr_to_matrix(&args[0]) {
     Some(m) if !m.is_empty() && m.len() == m[0].len() => m,
     _ => {
-      crate::emit_message(&format!(
-        "DrazinInverse::matsq: Argument {} at position 1 is not a nonempty \
-         square matrix.",
-        expr_to_string(&args[0])
-      ));
+      if is_matsq_subject(&args[0]) {
+        crate::emit_message(&format!(
+          "DrazinInverse::matsq: Argument {} at position 1 is not a nonempty \
+           square matrix.",
+          expr_to_string(&args[0])
+        ));
+      }
       return Ok(unevaluated());
     }
   };
@@ -16020,11 +16028,13 @@ pub fn principal_components_ast(
     ));
   }
   let not_matrix = || {
-    crate::emit_message(&format!(
-      "PrincipalComponents::matrix: Argument {} at position 1 is not a \
-       nonempty rectangular matrix.",
-      crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
-    ));
+    if is_matsq_subject(&args[0]) {
+      crate::emit_message(&format!(
+        "PrincipalComponents::matrix: Argument {} at position 1 is not a \
+         nonempty rectangular matrix.",
+        crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
+      ));
+    }
     Ok(unevaluated("PrincipalComponents", args))
   };
   // Rows that are all empty have no components: {}.
@@ -19815,11 +19825,13 @@ fn real_schur(a: &[Vec<f64>]) -> Option<(Vec<Vec<f64>>, Vec<Vec<f64>>)> {
 /// exact one, returning `None` in both cases.
 fn machine_square_matrix(head: &str, arg: &Expr) -> Option<Vec<Vec<f64>>> {
   let matsq = || {
-    crate::emit_message(&format!(
-      "{head}::matsq: Argument {} at position 1 is not a nonempty square \
-       matrix.",
-      expr_to_output(arg)
-    ));
+    if is_matsq_subject(arg) {
+      crate::emit_message(&format!(
+        "{head}::matsq: Argument {} at position 1 is not a nonempty square \
+         matrix.",
+        expr_to_output(arg)
+      ));
+    }
     None
   };
   let Expr::List(rows) = arg else {

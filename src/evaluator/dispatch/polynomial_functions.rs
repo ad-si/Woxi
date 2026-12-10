@@ -824,7 +824,8 @@ pub fn dispatch_polynomial_functions(
       }) && !solve_domain_name(&d)
       {
         crate::emit_message(&format!(
-          "Solve::bdomv: Warning: {d} is not a valid domain specification. Assuming it is a variable to eliminate."
+          "{}::bdomv: Warning: {d} is not a valid domain specification. Assuming it is a variable to eliminate.",
+          crate::functions::polynomial_ast::solve::solver_head()
         ));
         if crate::syntax::expr_to_string(&positional[0])
           .split(|c: char| !(c.is_alphanumeric() || c == '$' || c == '`'))

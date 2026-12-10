@@ -2221,13 +2221,28 @@ pub fn roots_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       "Roots expects at least 2 arguments".into(),
     ));
   }
+  // Only an equation (or a disjunction of them) has roots.
+  let is_equation = matches!(&args[0], Expr::Comparison { operators, .. }
+      if operators.iter().all(|op| matches!(op, crate::syntax::ComparisonOp::Equal)))
+    || matches!(&args[0], Expr::FunctionCall { name, .. } if name == "Equal" || name == "Or");
+  if !is_equation {
+    crate::emit_message(&crate::syntax::format_message_pieces(&[
+      crate::syntax::MessagePiece::Text("Roots::eqn: ".to_string()),
+      crate::syntax::MessagePiece::Expr(&args[0]),
+      crate::syntax::MessagePiece::Text(" is not an equation.".to_string()),
+    ]));
+    return Ok(unevaluated("Roots", args));
+  }
   if args.len() > 2 {
     return roots_with_options(args);
   }
 
   let var = match &args[1] {
     Expr::Identifier(name) => name.clone(),
-    _ => {
+    other => {
+      if crate::functions::calculus_ast::is_invalid_variable(other) {
+        crate::functions::calculus_ast::emit_invalid_variable("General", other);
+      }
       return Ok(unevaluated("Roots", args));
     }
   };
@@ -2926,7 +2941,12 @@ pub fn to_rules_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// It's `Solve[eqn, var]` flattened to just the right-hand sides.
 pub fn solve_values_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let _head = IfunHead::new("SolveValues");
-  let solutions = solve_ast(args)?;
+  // Through Solve's own dispatch, which reads a third argument as a
+  // domain or a variable to eliminate.
+  let solutions = crate::evaluator::evaluate_function_call_ast("Solve", args)?;
+  if matches!(&solutions, Expr::FunctionCall { name, .. } if name == "Solve") {
+    return Ok(unevaluated("SolveValues", args));
+  }
   Ok(
     solution_values(&solutions, &args[1])
       .unwrap_or_else(|| unevaluated("SolveValues", args)),
@@ -3351,6 +3371,12 @@ fn has_inequality(expr: &Expr) -> bool {
     Expr::UnaryOp { operand, .. } => has_inequality(operand),
     _ => false,
   }
+}
+
+/// The function the user called that the current solve reports under
+/// (`Solve`, or a wrapper such as `SolveValues`).
+pub(crate) fn solver_head() -> &'static str {
+  IFUN_HEAD.with(|h| *h.borrow())
 }
 
 /// Report that an inverted function may have cost some solutions.
@@ -3862,7 +3888,8 @@ fn solve_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
         args: parts.into(),
       };
       crate::emit_message(&format!(
-        "Solve::naqs: {} is not a quantified system of equations and inequalities.",
+        "{}::naqs: {} is not a quantified system of equations and inequalities.",
+        solver_head(),
         expr_to_string(&conjunction)
       ));
       return Ok(unevaluated("Solve", args));
@@ -8631,7 +8658,8 @@ fn solve_core(args: &[Expr]) -> Result<Expr, InterpreterError> {
       // Solve::naqs: expr is not a quantified system of equations and inequalities.
       let expr_str = expr_to_string(&args[0]);
       crate::emit_message(&format!(
-        "Solve::naqs: {expr_str} is not a quantified system of equations and inequalities."
+        "{}::naqs: {expr_str} is not a quantified system of equations and inequalities.",
+        solver_head()
       ));
       return Ok(unevaluated("Solve", args));
     }

@@ -1021,7 +1021,7 @@ pub fn reverse_level_ast(
 /// AST-based Transpose: transpose a matrix (list of lists).
 /// Get the (rectangular) dimensions of a nested list, descending only
 /// through the levels where all sibling sublists have the same length.
-fn tensor_dims(expr: &Expr) -> Vec<usize> {
+pub fn tensor_dims(expr: &Expr) -> Vec<usize> {
   match expr {
     Expr::List(items) => {
       let mut dims = vec![items.len()];

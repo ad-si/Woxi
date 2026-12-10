@@ -2487,6 +2487,7 @@ fn evaluate_function_call_ast_inner(
     | "Count" | "Position" | "Replace" | "FreeQ" | "MemberQ"
     | "DeleteCases" => Some(2),
     "Level" | "Total" => Some(1),
+    "FirstCase" | "FirstPosition" => Some(3),
     _ => None,
   };
   if let Some(position) = level_position
@@ -2500,8 +2501,9 @@ fn evaluate_function_call_ast_inner(
   }
   // `{}` there is an empty list of options (except in Level): the default
   // level applies, `Map[f, {1}, {}]` is `Map[f, {1}]`.
+  let empty_is_level = matches!(name, "Level" | "FirstCase" | "FirstPosition");
   if let Some(position) = level_position
-    && name != "Level"
+    && !empty_is_level
     && matches!(args.get(position), Some(Expr::List(items)) if items.is_empty())
   {
     let mut rest = args.to_vec();
@@ -2513,12 +2515,20 @@ fn evaluate_function_call_ast_inner(
   // place).
   let is_option =
     |e: &Expr| matches!(e, Expr::Rule { .. } | Expr::RuleDelayed { .. });
-  if let Some(position) = level_position
-    && let Some(spec) = args.get(position)
+  // FirstCase and FirstPosition hold their arguments; their level is
+  // checked as it evaluates.
+  let evaluated_level = match level_position.and_then(|p| args.get(p)) {
+    Some(spec) if matches!(name, "FirstCase" | "FirstPosition") => {
+      Some(evaluate_expr_to_expr(spec)?)
+    }
+    Some(spec) => Some(spec.clone()),
+    None => None,
+  };
+  if let Some(spec) = evaluated_level.as_ref()
     && !is_option(spec)
     // `{}` is an empty list of options everywhere but in Level.
     && !matches!(spec, Expr::List(items) if items.iter().all(is_option)
-      && (name != "Level" || !items.is_empty()))
+      && (!empty_is_level || !items.is_empty()))
     && !crate::functions::list_helpers_ast::is_level_spec(spec)
   {
     crate::emit_message(&crate::syntax::format_message_pieces(&[

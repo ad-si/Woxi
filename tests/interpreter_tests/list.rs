@@ -27763,3 +27763,79 @@ mod thread_non_threadable {
     assert_eq!(interpret("Thread[f[{1, 2}], 2]").unwrap(), "f[{1, 2}]");
   }
 }
+
+mod argument_checks_2026_12 {
+  use super::*;
+
+  // wolframscript-verified.
+  #[test]
+  fn first_case_level() {
+    let r = interpret_with_stdout("FirstCase[{1, 2}, _, 0, a4]").unwrap();
+    assert_eq!(r.result, "FirstCase[{1, 2}, _, 0, a4]");
+    assert_eq!(
+      r.warnings,
+      vec![
+        "FirstCase::level: Level specification a4 is not of the form n, {n} or {m, n}."
+      ]
+    );
+    let r = interpret_with_stdout("FirstPosition[{{1}, 2}, 1, 0, {}]").unwrap();
+    assert_eq!(r.result, "FirstPosition[{{1}, 2}, 1, 0, {}]");
+    assert_eq!(r.warnings.len(), 1);
+  }
+
+  #[test]
+  fn replace_part_new_positions() {
+    let r =
+      interpret_with_stdout("ReplacePart[{1, 2}, x, {1}, {1.5}]").unwrap();
+    assert_eq!(r.result, "ReplacePart[{1, 2}, x, {1}, {1.5}]");
+    assert_eq!(
+      r.warnings,
+      vec![
+        "ReplacePart::psl: Position specification {1.5} in ReplacePart[{1, 2}, x, {1}, {1.5}] is not a machine-sized integer or a list of machine-sized integers."
+      ]
+    );
+  }
+
+  #[test]
+  fn to_string_format_types() {
+    for form in ["Foo", "FullForm", "TreeForm", "NumberForm", "5"] {
+      let code = format!("ToString[x, {form}]");
+      let r = interpret_with_stdout(&code).unwrap();
+      assert_eq!(r.result, code);
+      assert_eq!(
+        r.warnings,
+        vec![format!(
+          "ToString::fmtval: {form} is not a valid format type."
+        )]
+      );
+    }
+    let r = interpret_with_stdout("ToString[x, Foo, PageWidth -> 10]").unwrap();
+    assert_eq!(r.result, "ToString[x, Foo, PageWidth -> 10]");
+    assert_eq!(interpret("ToString[x, PageWidth -> 10]").unwrap(), "x");
+    assert_eq!(interpret("ToString[x^2, TeXForm]").unwrap(), "x^2");
+  }
+
+  #[test]
+  fn factor_integer_exact() {
+    for (code, arg) in [
+      ("FactorInteger[x]", "x"),
+      ("FactorInteger[1.5]", "1.5"),
+      ("FactorInteger[Pi]", "Pi"),
+      ("FactorInteger[1.5, 2]", "1.5"),
+    ] {
+      let r = interpret_with_stdout(code).unwrap();
+      assert_eq!(r.result, code);
+      assert_eq!(
+        r.warnings,
+        vec![format!(
+          "FactorInteger::exact: Argument {arg} in {code} is not an exact number."
+        )]
+      );
+    }
+    assert_eq!(
+      interpret("FactorInteger[3/2]").unwrap(),
+      "{{2, -1}, {3, 1}}"
+    );
+    assert_eq!(interpret("FactorInteger[2 + I]").unwrap(), "{{2 + I, 1}}");
+  }
+}

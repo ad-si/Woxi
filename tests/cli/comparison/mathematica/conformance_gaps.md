@@ -13673,3 +13673,18 @@ numericizes the exact solutions to `p` digits. Two differences remain:
   expression (`x^3 == 2` gives `-0.6299…`19.849 - 1.0911…`20.088 I`;
   `x == y` on the unit circle gives `…`19.699`); Woxi marks every part
   with the requested precision.
+
+## `Roots` orders the roots of a factor differently
+
+Found by a differential argument sweep (2026-12-10). Woxi lists `Roots` in
+the order of `Solve`; Wolfram factors first and orders each factor's roots
+its own way:
+
+```text
+Roots[x^3 == 8, x]
+  Wolfram: x == 2 || x == 2*(-1)^(2/3) || x == -2*(-1)^(1/3)
+  Woxi:    x == 2 || x == -2*(-1)^(1/3) || x == 2*(-1)^(2/3)
+Roots[(x - 1)(x^2 + 2 x + 4) == 0, x]
+  Wolfram: x == 1 || x == -1 - I*Sqrt[3] || x == -1 + I*Sqrt[3]
+  Woxi:    x == -1 - I*Sqrt[3] || x == -1 + I*Sqrt[3] || x == 1
+```

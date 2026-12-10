@@ -2360,11 +2360,18 @@ pub fn check_machine_int_args(
     && !matches!(arg, Expr::Integer(n) if *n >= 0);
   // A matrix size is a positive integer or a pair of them: 0, -1, 2.5,
   // {} and {2, 0} are all refused.
+  // A symbolic size (`n`, `f[x]`, `{a, 2}`) may still become one: no
+  // message.
   let positive = |e: &Expr| matches!(e, Expr::Integer(n) if *n >= 1);
+  let numeric = crate::functions::predicate_ast::is_numeric_q;
   let bad_size = matches!(name, "HilbertMatrix" | "IdentityMatrix")
-    && !positive(arg)
-    && !matches!(arg, Expr::List(items)
-      if items.len() == 2 && items.iter().all(positive));
+    && match arg {
+      Expr::List(items) if items.len() == 2 => {
+        !items.iter().all(positive) && items.iter().all(numeric)
+      }
+      Expr::List(_) => true,
+      e => !positive(e) && numeric(e),
+    };
   // A matrix order or a vector length counts from 1.
   let below_one = matches!(name, "ToeplitzMatrix" | "UnitVector")
     && matches!(arg, Expr::Integer(n) if *n < 1);

@@ -921,6 +921,12 @@ pub fn dispatch_linear_algebra_functions(
         && option_rule_value(&args[1], "TargetStructure").is_none() =>
     {
       let call = unevaluated("IdentityMatrix", args);
+      // A symbolic size holds the call silently.
+      if !crate::functions::predicate_ast::is_numeric_q(&args[0])
+        && !matches!(&args[0], Expr::List(_))
+      {
+        return Some(Ok(call));
+      }
       crate::emit_message(&format!(
         "IdentityMatrix::targ: Argument {} at position 2 should be a list or sparse array.",
         expr_to_string(&args[1])
@@ -2107,6 +2113,36 @@ pub fn dispatch_linear_algebra_functions(
     {
       return Some(Ok(binary_dissimilarity_ast(name, &args[0], &args[1])));
     }
+    // The argument must be a nonempty rectangular matrix (symbols
+    // included: `LowerTriangularize[x]` is ::matrix) and the diagonal
+    // offset a machine integer (::intm).
+    "UpperTriangularize" | "LowerTriangularize"
+      if (args.len() == 1 || args.len() == 2)
+        && (!is_triangularize_subject(&args[0])
+          || args.get(1).is_some_and(
+            |k| !matches!(k, Expr::Integer(n) if i64::try_from(*n).is_ok()),
+          )) =>
+    {
+      use crate::syntax::MessagePiece;
+      if is_triangularize_subject(&args[0]) {
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          MessagePiece::Text(format!(
+            "{name}::intm: Machine-sized integer expected at position 2 in "
+          )),
+          MessagePiece::Expr(&unevaluated(name, args)),
+          MessagePiece::Text(".".to_string()),
+        ]));
+      } else {
+        crate::emit_message(&crate::syntax::format_message_pieces(&[
+          MessagePiece::Text(format!("{name}::matrix: Argument ")),
+          MessagePiece::Expr(&args[0]),
+          MessagePiece::Text(
+            " at position 1 is not a nonempty rectangular matrix.".to_string(),
+          ),
+        ]));
+      }
+      return Some(Ok(unevaluated(name, args)));
+    }
     "UpperTriangularize" if args.len() == 1 || args.len() == 2 => {
       return Some(
         crate::functions::linear_algebra_ast::upper_triangularize_ast(args),
@@ -2314,6 +2350,11 @@ pub fn dispatch_linear_algebra_functions(
         Expr::List(items)
           if !items.is_empty()
             && items.iter().all(|e| !matches!(e, Expr::List(_))));
+      // A symbolic matrix or vector holds the call silently.
+      let concrete = crate::functions::linear_algebra_ast::is_matsq_subject;
+      if !is_vector && (!concrete(&args[0]) || !concrete(&args[1])) {
+        return Some(Ok(unevaluated("MatrixExp", args)));
+      }
       if !is_vector {
         crate::emit_message(&format!(
           "MatrixExp::vector: Argument {} at position 2 is not a nonempty \
@@ -7202,4 +7243,23 @@ fn reflection_zero_direction(head: &str, dir: &Expr) -> bool {
     ));
   }
   zero
+}
+
+/// What Upper/LowerTriangularize accept: a sparse array, or a nonempty list
+/// of equally long rows of non-list entries (`{{}}` included).
+fn is_triangularize_subject(m: &Expr) -> bool {
+  match m {
+    Expr::FunctionCall { name, .. } if name == "SparseArray" => true,
+    Expr::List(rows) if !rows.is_empty() => {
+      let Expr::List(first) = &rows[0] else {
+        return false;
+      };
+      rows.iter().all(|r| {
+        matches!(r, Expr::List(cols)
+          if cols.len() == first.len()
+            && cols.iter().all(|c| !matches!(c, Expr::List(_))))
+      })
+    }
+    _ => false,
+  }
 }

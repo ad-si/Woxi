@@ -13883,3 +13883,118 @@ mod levi_civita_tensor_arguments {
     );
   }
 }
+
+mod symbolic_argument_messages {
+  use super::*;
+
+  fn warnings(code: &str) -> (String, Vec<String>) {
+    let r = interpret_with_stdout(code).unwrap();
+    (r.result, r.warnings)
+  }
+
+  // wolframscript-verified: a symbolic matrix or size holds the call
+  // silently; a number gets the message.
+  #[test]
+  fn symbolic_arguments_are_silent() {
+    for code in [
+      "Permanent[a1]",
+      "Eigensystem[a1, a2]",
+      "HilbertMatrix[a1]",
+      "IdentityMatrix[a1, a2]",
+      "IdentityMatrix[{a, 2}]",
+      "MatrixExp[a1, a2]",
+      "MatrixExp[{{1}}, a2]",
+      "PrincipalComponents[a1]",
+      "DrazinInverse[a1]",
+      "HessenbergDecomposition[a1]",
+    ] {
+      let (result, w) = warnings(code);
+      assert_eq!(result, code, "{code}");
+      assert!(w.is_empty(), "{code}: {w:?}");
+    }
+    for (code, message) in [
+      (
+        "Permanent[5]",
+        "Permanent::matsq: Argument 5 at position 1 is not a nonempty square matrix.",
+      ),
+      (
+        "DrazinInverse[5]",
+        "DrazinInverse::matsq: Argument 5 at position 1 is not a nonempty square matrix.",
+      ),
+      (
+        "HilbertMatrix[1.5]",
+        "HilbertMatrix::dims: Dimension specification 1.5 should be a positive machine integer or a pair of positive machine integers.",
+      ),
+    ] {
+      assert_eq!(warnings(code).1, vec![message.to_string()], "{code}");
+    }
+  }
+
+  #[test]
+  fn triangularize_checks() {
+    for (code, message) in [
+      (
+        "LowerTriangularize[x]",
+        "LowerTriangularize::matrix: Argument x at position 1 is not a nonempty rectangular matrix.",
+      ),
+      (
+        "UpperTriangularize[{1, 2}]",
+        "UpperTriangularize::matrix: Argument {1, 2} at position 1 is not a nonempty rectangular matrix.",
+      ),
+      (
+        "LowerTriangularize[{}]",
+        "LowerTriangularize::matrix: Argument {} at position 1 is not a nonempty rectangular matrix.",
+      ),
+      (
+        "LowerTriangularize[{{1}}, 1.5]",
+        "LowerTriangularize::intm: Machine-sized integer expected at position 2 in LowerTriangularize[{{1}}, 1.5].",
+      ),
+    ] {
+      let (result, w) = warnings(code);
+      assert_eq!(result, code, "{code}");
+      assert_eq!(w, vec![message.to_string()], "{code}");
+    }
+    assert_eq!(interpret("LowerTriangularize[{{}}]").unwrap(), "{{}}");
+  }
+
+  #[test]
+  fn transpose_specs() {
+    assert_eq!(
+      interpret("Transpose[{{1, 2}, {3, 4}}, 1]").unwrap(),
+      "{{1, 3}, {2, 4}}"
+    );
+    assert_eq!(
+      interpret("Transpose[{{1, 2}, {3, 4}}, 2]").unwrap(),
+      "{{1, 2}, {3, 4}}"
+    );
+    assert_eq!(
+      interpret("Dimensions[Transpose[Array[f, {2, 3, 4}], 2]]").unwrap(),
+      "{3, 4, 2}"
+    );
+    assert_eq!(
+      interpret("Transpose[{{1, 2}}, 1 <-> 2]").unwrap(),
+      "{{1}, {2}}"
+    );
+    assert_eq!(
+      interpret(
+        "t = Array[f, {2, 3, 4}]; Transpose[t, 1 <-> 3] == Transpose[t, {3, 2, 1}]"
+      )
+      .unwrap(),
+      "True"
+    );
+    let (result, w) = warnings("Transpose[a1, x]");
+    assert_eq!(result, "Transpose[a1, x]");
+    assert_eq!(
+      w,
+      vec![
+        "Transpose::permspec: Invalid permutation specification found at position 2 in Transpose[a1, x]."
+      ]
+    );
+    assert_eq!(
+      warnings("Transpose[{{1, 2}}, 1 <-> 5]").1,
+      vec![
+        "Transpose::tperm2: Permutation implied by 1 <-> 5 is longer than the dimensions {1, 2} of the expression."
+      ]
+    );
+  }
+}
