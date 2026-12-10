@@ -745,3 +745,32 @@ mod bare_glyph_symbols {
     }
   }
 }
+
+/// A symbol of a context ahead of `System`` on `$ContextPath` shadows the
+/// built-in of the same name: the bare name read afterwards is the package's,
+/// so code printed with the short name and read back keeps naming it.
+mod package_symbols_shadow_builtins {
+  use super::*;
+
+  #[test]
+  fn bare_name_reads_as_the_existing_package_symbol() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "BeginPackage[\"Shd`\"]; EndPackage[]; \
+         {ToExpression[\"Context[Sin]\"], ToExpression[\"Sin[0]\"]}"
+      )
+      .unwrap(),
+      "{System`, 0}"
+    );
+    clear_state();
+    assert_eq!(
+      interpret(
+        "BeginPackage[\"Shd`\"]; EndPackage[]; Shd`Sin; \
+         {ToExpression[\"Context[Sin]\"], ToExpression[\"Sin[0]\"]}"
+      )
+      .unwrap(),
+      "{Shd`, Sin[0]}"
+    );
+  }
+}

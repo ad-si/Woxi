@@ -26519,6 +26519,50 @@ mod combinatorica_random_graph {
   }
 
   #[test]
+  fn combinatorica_random_tree_is_a_radially_embedded_tree() {
+    // Every size gives a connected graph on n vertices with n - 1 edges,
+    // laid out radially around vertex 1 at the origin.
+    assert_eq!(
+      interpret(
+        "Table[t = Combinatorica`RandomTree[n]; \
+          {Combinatorica`V[t], Combinatorica`M[t], Combinatorica`ConnectedQ[t], \
+           First[Combinatorica`Vertices[t]]}, {n, 1, 12}] == \
+         Table[{n, n - 1, True, {0, 0}}, {n, 1, 12}]"
+      )
+      .unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret("InputForm[Combinatorica`RandomTree[1]]").unwrap(),
+      "InputForm[Combinatorica`Graph[{}, {{{0, 0}}}]]"
+    );
+    assert_eq!(
+      interpret(
+        "Needs[\"Combinatorica`\"]; \
+         {Edges[Combinatorica`RandomTree[2]], \
+          Combinatorica`RandomTree[0], Combinatorica`RandomTree[x]}"
+      )
+      .unwrap(),
+      "{{{1, 2}}, RandomTree[0], RandomTree[x]}"
+    );
+  }
+
+  // Woxi Studio prints a Manipulate body and reads it back: the package's
+  // `RandomTree`, printed by its short name, must not turn into System's.
+  #[test]
+  fn combinatorica_random_tree_survives_a_printed_round_trip() {
+    assert_eq!(
+      interpret(
+        "Quiet[Get[\"Combinatorica`\"]]; Combinatorica`RandomTree; \
+         s = ToString[Hold[Combinatorica`RandomTree[6]], InputForm]; \
+         {s, Combinatorica`V[ReleaseHold[ToExpression[s]]]}"
+      )
+      .unwrap(),
+      "{Hold[RandomTree[6]], 6}"
+    );
+  }
+
+  #[test]
   fn exact_random_graph_has_exactly_e_distinct_edges() {
     assert_eq!(
       interpret(

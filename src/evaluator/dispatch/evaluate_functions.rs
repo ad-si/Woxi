@@ -1893,8 +1893,9 @@ fn evaluate_function_call_ast_inner(
     }
     // Combinatorica's graph constructors shadow the built-in ones of the
     // same name once the package is loaded. (Its `RandomTree` does not: in
-    // Wolfram Language 14 the System symbol wins and the package's is never
-    // defined.)
+    // Wolfram Language 14 a bare `RandomTree` is still the System symbol.
+    // Only `Combinatorica`RandomTree` spelled out — after which the bare
+    // name reads as the package's symbol — is the package's tree.)
     "CompleteGraph" | "EmptyGraph" | "GridGraph" | "InduceSubgraph"
     | "ListGraphs" | "CodeToLabeledTree" | "RadialEmbedding" | "ConnectedQ"
     | "BooleanAlgebra" | "Cycle"
