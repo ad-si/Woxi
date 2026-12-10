@@ -1071,6 +1071,28 @@ neither treats `Sec`/`Tan` as denominators when merging nor separates
 the classes, and `TrigExpand` Together-merges across classes after
 its reduction pass.
 
+### `TrigExpand` reduction trigger and `Tan` quotients
+
+Found while fixing #3693 (2026-12-10). Woxi runs the `TrigReduce` pass when
+two or more expanded terms hold a trig factor, or when the only one mixes
+angles or classes; WL agrees on 60+ probes but not on these:
+
+```sh
+wolframscript -code 'TrigExpand[y Sin[x] + Sin[x]^3]'   # y*Sin[x] + Sin[x]^3
+woxi eval 'TrigExpand[y Sin[x] + Sin[x]^3]'             # (3*Sin[x])/4 + y*Sin[x] - (3*Cos[x]^2*Sin[x])/4 + Sin[x]^3/4
+wolframscript -code 'TrigExpand[Tan[x] + Tan[x]^2]'     # -1/2 + Sec[x]^2/2 + Tan[x] + Tan[x]^2/2
+wolframscript -code 'TrigExpand[a/(1 + Sin[2 x])]'      # a/(Cos[x]^2 + 2*Cos[x]*Sin[x] + Sin[x]^2)
+woxi eval 'TrigExpand[a/(1 + Sin[2 x])]'                # a/(1 + 2*Cos[x]*Sin[x])
+wolframscript -code 'Simplify[Tan[2 x] - 2 Tan[x]/(1 - Tan[x]^2)]'  # 0
+woxi eval 'Simplify[Tan[2 x] - 2 Tan[x]/(1 - Tan[x]^2)]'
+# (-2*Tan[x])/(1 - Tan[x]^2) + Tan[2*x]
+```
+
+`y Sin[x] + Sin[x]^5`, `y Cos[x] + Sin[x]^3` and `Sin[x] + y Sin[x]^3` do
+reduce in WL. WL's `TrigExpand` of the `Tan` difference is already `0`;
+Woxi's reduces `2 Tan[x]/(1 - Tan[x]^2)` term by term, so the `Simplify`
+trig-expansion candidate cannot cancel it.
+
 ### `Series` leading terms and coefficient forms
 
 ```sh

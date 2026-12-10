@@ -40,3 +40,16 @@ A denominator that genuinely shares a factor with the numerator still cancels.
 $ wo 'Simplify[(x^3 + x)/(x^2 + 1)^2]'
 x/(1 + x^2)
 ```
+
+Trigonometric functions of multiple and summed angles are expanded when that
+lets identities cancel.
+
+```scrut
+$ wo 'Simplify[Sin[2 x] - 2 Sin[x] Cos[x]]'
+0
+```
+
+```scrut
+$ wo 'Simplify[Sin[2 x]/Sin[x]]'
+2*Cos[x]
+```

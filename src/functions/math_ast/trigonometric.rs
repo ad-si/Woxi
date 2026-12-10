@@ -6667,81 +6667,178 @@ pub fn trig_expand_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     );
     return Ok(unevaluated("TrigExpand", args));
   }
-  // Combined trig terms and powers with expandable angles are linearized
-  // first. A lone power such as Sin[x]^3 retains its polynomial form.
-  fn trig_terms(expr: &Expr) -> usize {
-    let power = match expr {
+  // The expression is linearized first (TrigReduce) when more than one of
+  // its expanded terms holds a trig factor: `Sin[x]^3 + Cos[x]^2` and
+  // `y Sin[x]^2 + z Cos[x]` reduce. A lone monomial of one plain angle
+  // keeps its polynomial form (`Sin[x]^2 Cos[x] + y`), while one mixing
+  // angles, mixing circular with hyperbolic functions or holding an
+  // expandable angle in more than one factor is reduced (`Sin[x]^2 Sin[y]`,
+  // `Sin[2 x] Tan[2 x]`). Trig inside other factors, such as a denominator
+  // `1 + Tan[x]`, is left to the angle expansion.
+  fn expandable_angle(arg: &Expr) -> bool {
+    collect_additive_terms(arg).len() > 1
+      || extract_integer_factor(arg).0.unsigned_abs() > 1
+  }
+  fn trig_factor(factor: &Expr) -> Option<(&str, Expr, i128)> {
+    if let Some((head, arg)) = extract_trig(factor) {
+      return Some((head, arg, 1));
+    }
+    match factor {
       Expr::FunctionCall { name, args }
         if name == "Power" && args.len() == 2 =>
       {
-        Some((&args[0], &args[1]))
+        match (&args[0], &args[1]) {
+          (base, Expr::Integer(n)) => {
+            extract_trig(base).map(|(head, arg)| (head, arg, *n))
+          }
+          _ => None,
+        }
       }
       Expr::BinaryOp {
         op: BinaryOperator::Power,
         left,
         right,
-      } => Some((left.as_ref(), right.as_ref())),
+      } => match right.as_ref() {
+        Expr::Integer(n) => {
+          extract_trig(left).map(|(head, arg)| (head, arg, *n))
+        }
+        _ => None,
+      },
       _ => None,
-    };
-    if let Some((base, Expr::Integer(n))) = power
-      && *n > 1
-      && let Some((_, arg)) = extract_trig(base)
-      && (collect_additive_terms(&arg).len() > 1
-        || extract_integer_factor(&arg).0.unsigned_abs() > 1)
-    {
-      return 2;
     }
-    if extract_trig(expr).is_some() {
-      return 1;
+  }
+  fn monomial_needs_reduction(trig: &[(&str, Expr, i128)]) -> bool {
+    let hyperbolic = |head: &str| head.ends_with('h');
+    let occurrences: i128 = trig.iter().map(|(_, _, n)| n.abs()).sum();
+    if occurrences < 2 {
+      return false;
     }
-    match expr {
-      Expr::FunctionCall { args, .. } => args.iter().map(trig_terms).sum(),
-      Expr::BinaryOp { left, right, .. } => {
-        trig_terms(left) + trig_terms(right)
+    let first = expr_to_string(&trig[0].1);
+    trig.iter().any(|(head, arg, _)| {
+      expr_to_string(arg) != first
+        || hyperbolic(head) != hyperbolic(trig[0].0)
+        || expandable_angle(arg)
+    })
+  }
+  fn needs_reduction(terms: &[Expr]) -> bool {
+    let mut trig_monomials = terms
+      .iter()
+      .map(crate::functions::collect_multiplicative_factors)
+      .filter(|factors| factors.iter().any(|f| trig_factor(f).is_some()));
+    match (trig_monomials.next(), trig_monomials.next()) {
+      (Some(factors), None) => {
+        // Trig inside the other factors, such as a denominator, takes part
+        // in the angle comparison: Sin[x]^2/(1 + Sin[2 x]) reduces.
+        fn nested_trig<'a>(e: &'a Expr, out: &mut Vec<(&'a str, Expr, i128)>) {
+          if let Some((head, arg)) = extract_trig(e) {
+            out.push((head, arg, 1));
+            return;
+          }
+          for child in crate::syntax::expr_children(e) {
+            nested_trig(child, out);
+          }
+        }
+        let mut trig = Vec::new();
+        for factor in &factors {
+          match trig_factor(factor) {
+            Some(t) => trig.push(t),
+            None => nested_trig(factor, &mut trig),
+          }
+        }
+        monomial_needs_reduction(&trig)
       }
-      Expr::UnaryOp { operand, .. } => trig_terms(operand),
-      _ => 0,
+      (first, second) => first.is_some() && second.is_some(),
     }
   }
   // A nontrigonometric term sharing an angle variable also triggers the
-  // reduction pass: x + Sin[x]^3 does, but y + Sin[x]^3 does not.
+  // reduction pass: x + Sin[x]^3 and f[x] + Sin[x]^3 do, but y + Sin[x]^3
+  // does not. In a factor of a trig monomial, symbols inside other
+  // functions or exponents do not count: x Sin[x]^2 Cos[x] reduces, while
+  // f[x] Sin[x]^2 Cos[x] and E^x Sin[x]^2 stay.
+  #[derive(Clone, Copy, PartialEq)]
+  enum Place {
+    Outside,
+    Angle,
+    Opaque,
+  }
   fn angle_and_other_symbols(
     expr: &Expr,
-    in_angle: bool,
+    place: Place,
     angles: &mut std::collections::HashSet<String>,
     others: &mut std::collections::HashSet<String>,
   ) {
     if let Some((_, arg)) = extract_trig(expr) {
-      angle_and_other_symbols(&arg, true, angles, others);
+      angle_and_other_symbols(&arg, Place::Angle, angles, others);
       return;
     }
     match expr {
-      Expr::Identifier(name) => {
-        if in_angle {
+      Expr::Identifier(name) => match place {
+        Place::Angle => {
           angles.insert(name.clone());
-        } else {
+        }
+        Place::Outside => {
           others.insert(name.clone());
         }
-      }
-      Expr::FunctionCall { args, .. } => {
-        for arg in args {
-          angle_and_other_symbols(arg, in_angle, angles, others);
+        Place::Opaque => {}
+      },
+      Expr::FunctionCall { name, args } => {
+        let arithmetic =
+          matches!(name.as_str(), "Plus" | "Times" | "Power" | "List");
+        for (i, arg) in args.iter().enumerate() {
+          // Symbols in a function argument or an exponent (`E^x`) do not
+          // count; those of a base do.
+          let inner = if place == Place::Outside
+            && (!arithmetic || (name == "Power" && i == 1))
+          {
+            Place::Opaque
+          } else {
+            place
+          };
+          angle_and_other_symbols(arg, inner, angles, others);
         }
       }
-      Expr::BinaryOp { left, right, .. } => {
-        angle_and_other_symbols(left, in_angle, angles, others);
-        angle_and_other_symbols(right, in_angle, angles, others);
+      Expr::BinaryOp { op, left, right } => {
+        let exponent =
+          if place == Place::Outside && matches!(op, BinaryOperator::Power) {
+            Place::Opaque
+          } else {
+            place
+          };
+        angle_and_other_symbols(left, place, angles, others);
+        angle_and_other_symbols(right, exponent, angles, others);
       }
       Expr::UnaryOp { operand, .. } => {
-        angle_and_other_symbols(operand, in_angle, angles, others);
+        angle_and_other_symbols(operand, place, angles, others);
       }
       _ => {}
     }
   }
+  fn all_symbols(expr: &Expr, out: &mut std::collections::HashSet<String>) {
+    if let Expr::Identifier(name) = expr {
+      out.insert(name.clone());
+    }
+    for child in crate::syntax::expr_children(expr) {
+      all_symbols(child, out);
+    }
+  }
+  let terms =
+    collect_additive_terms(&crate::functions::expand_and_combine(&args[0]));
   let mut angles = std::collections::HashSet::new();
   let mut others = std::collections::HashSet::new();
-  angle_and_other_symbols(&args[0], false, &mut angles, &mut others);
-  let prepared = if trig_terms(&args[0]) > 1 || !angles.is_disjoint(&others) {
+  for term in &terms {
+    let mut term_angles = std::collections::HashSet::new();
+    angle_and_other_symbols(
+      term,
+      Place::Outside,
+      &mut term_angles,
+      &mut others,
+    );
+    if term_angles.is_empty() {
+      all_symbols(term, &mut others);
+    }
+    angles.extend(term_angles);
+  }
+  let prepared = if needs_reduction(&terms) || !angles.is_disjoint(&others) {
     trig_reduce_ast(args)?
   } else {
     args[0].clone()
