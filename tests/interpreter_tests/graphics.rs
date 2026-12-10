@@ -9308,6 +9308,43 @@ mod graphics {
         );
       }
 
+      // A `PlotRangePadding` given to `Show` replaces the padding the plot
+      // drew its automatic range with: it was ignored when only plots were
+      // shown, and added on top of the plot's own padding when a `Graphics`
+      // was shown with them, so the x axis rose off the bottom and lost
+      // the `0` under the origin.
+      #[test]
+      fn show_padding_replaces_the_plot_padding() {
+        let ticks = |code: &str| {
+          export_svg(code)
+            .split("</text>")
+            .filter_map(|t| t.rsplit('>').next())
+            .filter(|l| !l.is_empty() && l.parse::<f64>().is_ok())
+            .collect::<Vec<_>>()
+            .join(" ")
+        };
+        let plot = ticks("Plot[3 x^2, {x, -8, 8}, PlotRangePadding -> 1]");
+        assert_eq!(plot, "-5 0 5 50 100 150");
+        assert_eq!(
+          ticks("Show[Plot[3 x^2, {x, -8, 8}], PlotRangePadding -> 1]"),
+          plot
+        );
+        for code in [
+          "Show[Plot[3 x^2, {x, -8, 8}], Graphics[Point[{1, 1}]], \
+           PlotRangePadding -> 1]",
+          "Show[Plot[3 x^2, {x, -8, 8}, PlotRange -> {{-8, 8}, Automatic}], \
+           Graphics[Point[{1, 1}]], PlotRangePadding -> 1]",
+        ] {
+          assert_eq!(ticks(code), plot, "{code}");
+        }
+        // Without one, the plot keeps its own padding, under which the y
+        // axis runs on below the crossing and the `0` is dropped.
+        assert_eq!(
+          ticks("Show[Plot[3 x^2, {x, -8, 8}], Graphics[Point[{1, 1}]]]"),
+          "-5 5 50 100 150 200"
+        );
+      }
+
       // The curves of a `Show`n plot stop at the pinned `PlotRange`, leaving
       // the padding past it empty, as the standalone plot draws them.
       #[test]
