@@ -522,6 +522,39 @@ mod solids {
     );
   }
 
+  /// A polygon whose vertices all coincide (an arrow scaled to zero
+  /// length) draws nothing, neither a face nor an outline dot, but still
+  /// counts towards the scene's extent. Regression: it was drawn as a
+  /// stroked dot.
+  #[test]
+  fn polygon_with_coincident_vertices_is_not_drawn() {
+    for n in 3..=7 {
+      let pts = vec!["{1, 2, 3}"; n].join(", ");
+      let s = svg(&format!(
+        "Graphics3D[{{Polygon[{{{pts}}}]}}, PlotRange -> {{{{-6, 6}}, {{-2, 2}}, {{-2, 4}}}}, Boxed -> False]"
+      ));
+      assert_eq!(polygon_count(&s), 0, "{s}");
+      // Several such polygons in one primitive are dropped alike.
+      let s = svg(&format!(
+        "Graphics3D[{{Polygon[{{{{{pts}}}, {{{pts}}}}}]}}, Boxed -> False]"
+      ));
+      assert_eq!(polygon_count(&s), 0, "{s}");
+    }
+    // It still widens the scene: the remaining triangle is drawn smaller.
+    let tri = "Polygon[{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}]";
+    assert_ne!(
+      svg(&format!(
+        "Graphics3D[{{{tri}, Polygon[{{{{5, 5, 5}}, {{5, 5, 5}}, {{5, 5, 5}}}}]}}]"
+      )),
+      svg(&format!("Graphics3D[{{{tri}}}]"))
+    );
+    // A real polygon with a repeated vertex is still drawn.
+    let s = svg(
+      "Graphics3D[Polygon[{{0, 0, 0}, {0, 0, 0}, {1, 0, 0}, {0, 1, 0}}], Boxed -> False]",
+    );
+    assert!(polygon_count(&s) > 0, "{s}");
+  }
+
   /// `EdgeForm[{}]` gives an empty list of edge directives, which draws
   /// the faces without outlines just like `EdgeForm[]`. Regression: the
   /// empty list kept the default dark edges around translucent faces.
