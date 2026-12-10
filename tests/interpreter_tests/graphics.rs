@@ -34451,6 +34451,84 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       assert!((h / w - 1.0).abs() < 0.02, "{w} x {h}");
     }
 
+    /// A histogram reserves as much room for its `PlotLabel` and
+    /// `AxesLabel`s as a line plot given the same labels does, so in a
+    /// fixed `ImageSize -> {w, h}` box (a `GraphicsColumn` panel) both
+    /// draw an equally large plotting area.
+    #[test]
+    fn histogram_labels_take_the_room_of_a_line_plot_s_labels() {
+      let opts = "PlotLabel -> \"Title\", \
+        AxesLabel -> {Style[\"k\", Italic], \"frequency(k)\"}, \
+        PlotRange -> {{0, 35}, {0, 20}}, AxesOrigin -> {0, 0}, \
+        ImageSize -> {300, 150}";
+      let x_axis_width = |svg: &str| -> f64 {
+        let line = svg
+          .lines()
+          .find(|l| l.starts_with("<line "))
+          .expect("an axis line");
+        let attr = |name: &str| -> f64 {
+          let start =
+            line.find(&format!(" {name}=\"")).unwrap() + name.len() + 3;
+          let end = start + line[start..].find('"').unwrap();
+          line[start..end].parse().unwrap()
+        };
+        attr("x2") - attr("x1")
+      };
+      let hist = x_axis_width(&export_svg(&format!(
+        "Histogram[{{1, 2, 2, 3, 30}}, 20, {opts}]"
+      )));
+      let line = x_axis_width(&export_svg(&format!(
+        "ListLinePlot[{{1, 5, 3, 20, 4}}, {opts}]"
+      )));
+      assert!(
+        (hist - line).abs() / line < 0.03,
+        "histogram {hist} vs line plot {line}"
+      );
+
+      // The title sits above the y axes label, both inside the image.
+      let svg =
+        export_svg(&format!("Histogram[{{1, 2, 2, 3, 30}}, 20, {opts}]"));
+      let baseline = |text: &str| -> f64 {
+        let l = svg.lines().find(|l| l.contains(text)).expect(text);
+        let start = l.find(" y=\"").unwrap() + 4;
+        l[start..start + l[start..].find('"').unwrap()]
+          .parse()
+          .unwrap()
+      };
+      let (title, y_label) = (baseline(">Title<"), baseline("frequency(k)"));
+      assert!(title > 0.0 && title < y_label, "{title} vs {y_label}");
+    }
+
+    /// Charts default to `PlotRangeClipping -> False`: a bar taller than
+    /// an explicit `PlotRange` runs on up to the top of the image, while
+    /// `PlotRangeClipping -> True` cuts it off at the plot range.
+    #[test]
+    fn histogram_bar_past_plot_range_is_not_clipped() {
+      let bar_tops = |code: &str| -> Vec<f64> {
+        export_svg(code)
+          .lines()
+          // The bars carry tooltips; the background rectangle does not.
+          .filter(|l| l.starts_with("<rect") && l.contains("<title>"))
+          .filter_map(|l| {
+            let start = l.find(" y=\"")? + 4;
+            l[start..start + l[start..].find('"')?].parse().ok()
+          })
+          .collect()
+      };
+      let code = |clip: &str| {
+        format!(
+          "Histogram[{{1, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3}}, {{1}}, \
+           PlotRange -> {{{{0, 5}}, {{0, 4}}}}, ImageSize -> 300{clip}]"
+        )
+      };
+      let unclipped = bar_tops(&code(""));
+      let clipped = bar_tops(&code(", PlotRangeClipping -> True"));
+      let top = |v: &[f64]| v.iter().copied().fold(f64::INFINITY, f64::min);
+      // The bar of 10 reaches the top edge of the image unclipped.
+      assert_eq!(top(&unclipped), 0.0, "{unclipped:?}");
+      assert!(top(&clipped) > 0.0, "{clipped:?}");
+    }
+
     #[test]
     fn charts_use_wl15_chart_palette() {
       // WL 15 2D charts color with ColorData[118] (their theme's

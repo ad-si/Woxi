@@ -15784,7 +15784,6 @@ pub(crate) fn generate_histogram_svg(
   let x_hi = if x_hi <= x_lo { x_lo + 1.0 } else { x_hi };
   let (x_lo, x_hi) = histogram_padded_range((x_lo, x_hi), HISTOGRAM_X_PADDING);
 
-  let s = RESOLUTION_SCALE as i32;
   let sf = RESOLUTION_SCALE as f64;
 
   // Extra room for a PlotLabel above and an x-axis label below.
@@ -15805,9 +15804,29 @@ pub(crate) fn generate_histogram_svg(
     .filter(|x| !x.is_empty());
   let has_y_axes_label =
     opts.axes_label.as_ref().is_some_and(|(_, y)| !y.is_empty());
-  let top_margin = if has_plot_label { 35 * s } else { 6 * s }
-    + plot_label_extra_lines(opts.plot_label.as_ref()) as i32 * 20 * s
-    + if has_y_axes_label { 20 * s } else { 0 };
+  // What a line plot reserves above its plotting area: the `PlotLabel`
+  // band, and below it the y `AxesLabel` 6 pt over the axis (or a little
+  // room for the top tick label), so a histogram and a plot given the
+  // same labels and `ImageSize` draw equally large plotting areas.
+  let title_font = opts
+    .plot_label
+    .as_ref()
+    .and_then(|sl| sl.font_size)
+    .unwrap_or(CHART_TITLE_FONT);
+  let title_band = if has_plot_label {
+    plot_padding::block_height(
+      1 + plot_label_extra_lines(opts.plot_label.as_ref()),
+      title_font,
+    )
+  } else {
+    0.0
+  };
+  let below_title = if has_y_axes_label {
+    plot_padding::AXES_LABEL_GAP_Y + plot_padding::line_height(CHART_LABEL_FONT)
+  } else {
+    6.0
+  };
+  let top_margin = ((title_band + below_title) * sf).round() as i32;
   let bottom_extra = if has_x_frame_label { 24.0 * sf } else { 0.0 };
   let has_y_frame_label = opts
     .frame_label
@@ -15907,13 +15926,10 @@ pub(crate) fn generate_histogram_svg(
     {
       return 8.0 * sf + w * sf * CHART_LABEL_FONT / plot_padding::LABEL_FONT;
     }
-    // The label is drawn at `font_size`; ~0.62 em per character covers the
-    // proportional font with a little slack.
-    8.0 * sf
-      + crate::functions::graphics::box_string_visible_len(label) as f64
-        * 0.62
-        * sf
-        * 18.0
+    // Measured glyph by glyph, as a line plot measures its axes label.
+    (plot_padding::AXES_LABEL_GAP_X
+      + plot_padding::label_width(label, CHART_LABEL_FONT))
+      * sf
   }) as u32;
 
   // `ChartLegends` / `PlotLegends`: a column of swatches set beside the
@@ -16083,14 +16099,27 @@ pub(crate) fn generate_histogram_svg(
         } else {
           color.mix(0.7).filled()
         };
-        chart
-          .draw_series(std::iter::once(Rectangle::new(
-            [(bx0, y0), (bx1, y1)],
-            fill,
-          )))
-          .map_err(|e| {
-            InterpreterError::EvaluationError(format!("Histogram: {e}"))
-          })?;
+        let drawn = if opts.plot_range_clipping {
+          chart
+            .draw_series(std::iter::once(Rectangle::new(
+              [(bx0, y0), (bx1, y1)],
+              fill,
+            )))
+            .map(|_| ())
+        } else {
+          // Unclipped, a bar reaching past the plot range runs on up to
+          // the edge of the image.
+          let w = render_width as i32;
+          let h = render_height as i32;
+          let corner = |x: f64, y: f64| {
+            let (px, py) = chart.backend_coord(&(x, y));
+            (px.clamp(0, w), py.clamp(0, h))
+          };
+          root.draw(&Rectangle::new([corner(bx0, y0), corner(bx1, y1)], fill))
+        };
+        drawn.map_err(|e| {
+          InterpreterError::EvaluationError(format!("Histogram: {e}"))
+        })?;
       }
     }
 
@@ -16261,14 +16290,11 @@ pub(crate) fn generate_histogram_svg(
       && !sl.text.is_empty()
     {
       let cx = plot_x0 + plot_w / 2.0;
-      let ty = top_margin as f64
-        - title_font_size * 0.5
-        - if has_y_axes_label {
-          font_size * 1.2
-        } else {
-          0.0
-        };
       let fs = sl.font_size.map_or(title_font_size, |f| f * sf);
+      // The title's (last) line sits at the bottom of its band.
+      let ty = top_margin as f64
+        - below_title * sf
+        - plot_padding::descent(fs / sf) * sf;
       // A stacked title grows upwards: its last line stays where a one-line
       // title would sit, so whatever shares the top margin below it (the y
       // `AxesLabel`) is not written over.

@@ -1662,6 +1662,10 @@ pub(crate) struct ChartOptions {
   pub aspect_ratio: Option<f64>,
   /// `AspectRatio -> Full`: the plotting area fills whatever box it gets.
   pub aspect_full: bool,
+  /// `PlotRangeClipping -> True`: elements reaching past the plot range are
+  /// cut off at it. Charts default to `False`, so a bar taller than an
+  /// explicit `PlotRange` runs on up to the edge of the image.
+  pub plot_range_clipping: bool,
   /// `ImageSize -> {w, h}` with an explicit height fixes the image's box;
   /// the plotting area then keeps its aspect ratio and is centered in it.
   pub fixed_height: bool,
@@ -4002,6 +4006,7 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
     color_function_scaling: true,
     aspect_ratio: None,
     aspect_full: false,
+    plot_range_clipping: false,
     fixed_height: false,
     image_size_given: false,
   };
@@ -4039,6 +4044,10 @@ fn parse_chart_options(args: &[Expr]) -> ChartOptions {
           opts.aspect_ratio = try_eval_to_f64(replacement).filter(|r| *r > 0.0);
           opts.aspect_full =
             matches!(replacement, Expr::Identifier(n) if n == "Full");
+        }
+        "PlotRangeClipping" => {
+          opts.plot_range_clipping =
+            matches!(replacement, Expr::Identifier(n) if n == "True");
         }
         "ChartLabels" => {
           // ChartLabels can be `Placed[labels, position]`,
