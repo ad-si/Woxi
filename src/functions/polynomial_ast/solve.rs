@@ -20087,6 +20087,203 @@ fn convex_quadratic_minimum(
   )))
 }
 
+/// The least value of the polynomial `f` over its critical points, when
+/// the gradient `grad` has finitely many common roots and its lex Gröbner
+/// basis is in shape position: one polynomial `p` in the last variable and
+/// every other variable a linear function of it, `c x_j + q_j(x_n)`. The
+/// critical points are then `x_n` at a real root of `p` and `x_j =
+/// -q_j(x_n)/c` — exactly for a rational root, numerically for the roots of
+/// the other factors of `p`. The rational point with the least value is
+/// returned, unless a numeric critical point lies below it: an irrational
+/// minimizer is left to the general path. Solving the gradient through its
+/// basis avoids the pseudo-division elimination of the joint `Solve`, whose
+/// intermediate polynomials grow far too large for a chain of coupled
+/// quartics in four variables.
+fn minimize_by_shape_basis(
+  f: &Expr,
+  grad: &[Expr],
+  vars: &[String],
+) -> Result<Option<(Expr, Vec<Expr>)>, InterpreterError> {
+  use crate::functions::math_ast::try_eval_to_f64;
+  use crate::functions::polynomial_ast::exponent::max_power_int;
+  let n = vars.len();
+  if n < 2 || grad.len() != n {
+    return Ok(None);
+  }
+  let var_exprs: Vec<Expr> =
+    vars.iter().map(|v| Expr::Identifier(v.clone())).collect();
+  let Some(Expr::List(ref basis)) =
+    crate::functions::groebner_ast::zero_dimensional_lex_basis(
+      grad, &var_exprs,
+    )?
+  else {
+    return Ok(None);
+  };
+  let (last, others) = vars.split_last().unwrap();
+  let only_in = |p: &Expr, v: Option<&String>| {
+    others.iter().all(|o| Some(o) == v || !contains_var(p, o))
+  };
+  let Some(eliminant) = basis
+    .iter()
+    .find(|p| contains_var(p, last) && only_in(p, None))
+  else {
+    return Ok(None);
+  };
+  // x_j as a function of the last variable.
+  let mut in_last: Vec<Expr> = Vec::with_capacity(n - 1);
+  for v in others {
+    let Some(linear) = basis
+      .iter()
+      .find(|p| only_in(p, Some(v)) && max_power_int(p, v) == Some(1))
+    else {
+      return Ok(None);
+    };
+    let coefficient = crate::evaluator::evaluate_function_call_ast(
+      "Coefficient",
+      &[
+        linear.clone(),
+        Expr::Identifier(v.clone()),
+        Expr::Integer(1),
+      ],
+    )?;
+    if vars.iter().any(|w| contains_var(&coefficient, w)) {
+      return Ok(None);
+    }
+    let rest = crate::evaluator::evaluate_expr_to_expr(&call1(
+      "Expand",
+      minus2(
+        linear.clone(),
+        times2(coefficient.clone(), Expr::Identifier(v.clone())),
+      ),
+    ))?;
+    in_last.push(crate::evaluator::evaluate_expr_to_expr(&times2(
+      Expr::Integer(-1),
+      call("Divide", vec![rest, coefficient]),
+    ))?);
+  }
+  let point_at = |root: &Expr| -> Result<Vec<Expr>, InterpreterError> {
+    let mut values = Vec::with_capacity(n);
+    for x in &in_last {
+      values.push(crate::evaluator::evaluate_expr_to_expr(
+        &crate::syntax::substitute_variable(x, last, root),
+      )?);
+    }
+    values.push(root.clone());
+    Ok(values)
+  };
+
+  let Expr::List(ref factors) = crate::evaluator::evaluate_function_call_ast(
+    "FactorList",
+    std::slice::from_ref(eliminant),
+  )?
+  else {
+    return Ok(None);
+  };
+  let mut exact_best: Option<(f64, Expr, Vec<Expr>)> = None;
+  let mut numeric_least = f64::INFINITY;
+  for pair in factors {
+    let Expr::List(fm) = pair else {
+      return Ok(None);
+    };
+    let factor = &fm[0];
+    match max_power_int(factor, last) {
+      Some(0) => {}
+      Some(1) => {
+        let root = crate::evaluator::evaluate_expr_to_expr(&times2(
+          Expr::Integer(-1),
+          call(
+            "Divide",
+            vec![
+              crate::evaluator::evaluate_function_call_ast(
+                "Coefficient",
+                &[
+                  factor.clone(),
+                  Expr::Identifier(last.clone()),
+                  Expr::Integer(0),
+                ],
+              )?,
+              crate::evaluator::evaluate_function_call_ast(
+                "Coefficient",
+                &[
+                  factor.clone(),
+                  Expr::Identifier(last.clone()),
+                  Expr::Integer(1),
+                ],
+              )?,
+            ],
+          ),
+        ))?;
+        let values = point_at(&root)?;
+        let value = minimize_eval_exact_multi(f, vars, &values)?;
+        let Some(numeric) = try_eval_to_f64(&value) else {
+          return Ok(None);
+        };
+        // Among equal minima wolframscript reports the lexicographically
+        // least point.
+        let coordinates = |vs: &[Expr]| -> Option<Vec<f64>> {
+          vs.iter().map(try_eval_to_f64).collect()
+        };
+        let Some(point) = coordinates(&values) else {
+          return Ok(None);
+        };
+        let better = match &exact_best {
+          None => true,
+          Some((b, _, best_values)) => {
+            numeric < *b
+              || (numeric == *b
+                && coordinates(best_values).is_some_and(|q| {
+                  point.partial_cmp(&q) == Some(std::cmp::Ordering::Less)
+                }))
+          }
+        };
+        if better {
+          exact_best = Some((numeric, value, values));
+        }
+      }
+      Some(_) => {
+        let roots = crate::evaluator::evaluate_function_call_ast(
+          "NSolve",
+          &[
+            Expr::Comparison {
+              operands: vec![factor.clone(), Expr::Integer(0)],
+              operators: vec![ComparisonOp::Equal],
+            },
+            Expr::Identifier(last.clone()),
+            Expr::Identifier("Reals".into()),
+          ],
+        )?;
+        let Expr::List(ref sets) = roots else {
+          return Ok(None);
+        };
+        for set in sets {
+          let Expr::List(rules) = set else {
+            return Ok(None);
+          };
+          let Some(Expr::Rule { replacement, .. }) = rules.first() else {
+            return Ok(None);
+          };
+          let values = point_at(replacement)?;
+          let at = crate::evaluator::evaluate_expr_to_expr(
+            &substitute_values(f, vars, &values),
+          )?;
+          let Some(numeric) = try_eval_to_f64(&at) else {
+            return Ok(None);
+          };
+          numeric_least = numeric_least.min(numeric);
+        }
+      }
+      None => return Ok(None),
+    }
+  }
+  let Some((best, value, values)) = exact_best else {
+    return Ok(None);
+  };
+  if numeric_least < best - 1e-10 * (1.0 + best.abs()) {
+    return Ok(None);
+  }
+  Ok(Some((value, values)))
+}
+
 fn minimize_multi_var(
   f: &Expr,
   vars: &[String],
@@ -20201,6 +20398,21 @@ fn minimize_multi_var(
         vec![result_val, Expr::List(rules.into())].into(),
       ));
     }
+  }
+
+  if let Some((value, values)) = minimize_by_shape_basis(&f_inner, &grad, vars)?
+  {
+    let value = if maximize {
+      simplify(negate_expr(&value))
+    } else {
+      value
+    };
+    let rules: Vec<Expr> = vars
+      .iter()
+      .zip(values)
+      .map(|(v, val)| rule_expr(Expr::Identifier(v.clone()), val))
+      .collect();
+    return Ok(Expr::List(vec![value, Expr::List(rules.into())].into()));
   }
 
   // The gradient solved jointly: the least value over its exact critical

@@ -16,7 +16,77 @@ use std::collections::BTreeMap;
 
 type Frac = (BigInt, BigInt);
 type Mono = Vec<u32>;
-type Poly = BTreeMap<std::cmp::Reverse<Mono>, Frac>; // leading term first
+type Poly = BTreeMap<std::cmp::Reverse<MonoKey>, Frac>; // leading term first
+
+/// The monomial order the polynomials are kept in. Every computation runs
+/// under one order (see [`set_order`]); a `Poly` built under one order must
+/// be rebuilt ([`reorder`]) before it is used under the other.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MonoOrder {
+  Lex,
+  DegRevLex,
+}
+
+thread_local! {
+  static GB_ORDER: std::cell::Cell<MonoOrder> =
+    const { std::cell::Cell::new(MonoOrder::Lex) };
+}
+
+/// Set the thread-local monomial order until the guard drops, restoring
+/// the previous one.
+struct OrderGuard(MonoOrder);
+impl Drop for OrderGuard {
+  fn drop(&mut self) {
+    GB_ORDER.with(|o| o.set(self.0));
+  }
+}
+fn set_order(order: MonoOrder) -> OrderGuard {
+  OrderGuard(GB_ORDER.with(|o| o.replace(order)))
+}
+
+/// A monomial as a `Poly` key, compared in the current [`MonoOrder`].
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct MonoKey(Mono);
+
+impl std::ops::Deref for MonoKey {
+  type Target = Mono;
+  fn deref(&self) -> &Mono {
+    &self.0
+  }
+}
+
+impl Ord for MonoKey {
+  fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+    match GB_ORDER.with(std::cell::Cell::get) {
+      MonoOrder::Lex => self.0.cmp(&other.0),
+      // Total degree first; among equal degrees the monomial with the
+      // smaller exponent in the last variable where they differ is larger.
+      MonoOrder::DegRevLex => {
+        let deg = |m: &Mono| m.iter().map(|&e| u64::from(e)).sum::<u64>();
+        deg(&self.0).cmp(&deg(&other.0)).then_with(|| {
+          self
+            .0
+            .iter()
+            .zip(&other.0)
+            .rev()
+            .find(|(a, b)| a != b)
+            .map_or(std::cmp::Ordering::Equal, |(a, b)| b.cmp(a))
+        })
+      }
+    }
+  }
+}
+
+impl PartialOrd for MonoKey {
+  fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+    Some(self.cmp(other))
+  }
+}
+
+/// `p` rebuilt under the current order.
+fn reorder(p: &Poly) -> Poly {
+  p.iter().map(|(k, c)| (k.clone(), c.clone())).collect()
+}
 
 // With `Modulus -> p` (prime) the same engine runs over GF(p): every
 // coefficient is kept as (v, 1) with v in [0, p), which `norm` — the
@@ -126,7 +196,7 @@ fn f_neg(a: &Frac) -> Option<Frac> {
 }
 
 fn poly_add_term(p: &mut Poly, m: Mono, c: &Frac) -> Option<()> {
-  let key = std::cmp::Reverse(m);
+  let key = std::cmp::Reverse(MonoKey(m));
   let existing = p
     .get(&key)
     .cloned()
@@ -148,7 +218,7 @@ fn poly_add_term(p: &mut Poly, m: Mono, c: &Frac) -> Option<()> {
 }
 
 fn leading(p: &Poly) -> Option<(&Mono, Frac)> {
-  p.iter().next().map(|(k, c)| (&k.0, c.clone()))
+  p.iter().next().map(|(k, c)| (&k.0.0, c.clone()))
 }
 
 fn mono_divides(a: &Mono, b: &Mono) -> bool {
@@ -521,7 +591,6 @@ pub fn groebner_basis_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(uneval());
   }
   let _guard = modulus.map(set_modulus);
-  let args = &args[..2];
   let polys_in: Vec<Expr> = match &args[0] {
     Expr::List(items) if !items.is_empty() => items.iter().cloned().collect(),
     single => vec![single.clone()],
@@ -532,123 +601,70 @@ pub fn groebner_basis_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     Expr::List(items) => items.to_vec(),
     single => vec![single.clone()],
   };
+  Ok(
+    groebner_basis_of(&polys_in, &vars, modulus, false)?.unwrap_or_else(uneval),
+  )
+}
+
+/// The reduced lex Gröbner basis of `polys` in `vars`, as `GroebnerBasis`
+/// prints it, when the polynomials have finitely many common roots; `None`
+/// otherwise, or when they are not polynomials with rational coefficients.
+/// Unlike `GroebnerBasis` itself this never runs lex Buchberger, which can
+/// take very long for an ideal of positive dimension.
+pub fn zero_dimensional_lex_basis(
+  polys: &[Expr],
+  vars: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  groebner_basis_of(polys, vars, None, true)
+}
+
+/// `GroebnerBasis[polys_in, vars]` (over GF(`modulus`) when given, with
+/// the modulus already set), or `None` to leave the call unevaluated.
+/// `zero_dimensional_only` skips the lex Buchberger fallback.
+fn groebner_basis_of(
+  polys_in: &[Expr],
+  vars: &[Expr],
+  modulus: Option<i128>,
+  zero_dimensional_only: bool,
+) -> Result<Option<Expr>, InterpreterError> {
   if vars.is_empty() || vars.len() > 6 {
-    return Ok(uneval());
+    return Ok(None);
   }
 
   // Parse the input polynomials
   let mut basis: Vec<Poly> = Vec::new();
-  for p in &polys_in {
+  for p in polys_in {
     let expanded =
       crate::evaluator::evaluate_expr_to_expr(&call1("Expand", p.clone()))?;
-    match expr_to_poly(&expanded, &vars) {
+    match expr_to_poly(&expanded, vars) {
       Some(poly) if !poly.is_empty() => basis.push(if modulus.is_none() {
         primitive_part(&poly)
       } else {
         poly
       }),
       Some(_) => {} // zero polynomial contributes nothing
-      None => return Ok(uneval()),
+      None => return Ok(None),
     }
   }
   if basis.is_empty() {
     // Over GF(p) inputs that all vanish mod p leave an empty basis;
     // over the rationals wolframscript prints {0}.
     if modulus.is_some() {
-      return Ok(Expr::List(vec![].into()));
+      return Ok(Some(Expr::List(vec![].into())));
     }
-    return Ok(Expr::List(vec![Expr::Integer(0)].into()));
+    return Ok(Some(Expr::List(vec![Expr::Integer(0)].into())));
   }
 
-  // Buchberger's algorithm with a work cap
-  let result = (|| -> Option<Vec<Poly>> {
-    let mut basis = basis;
-    let mut pairs: Vec<(usize, usize)> = Vec::new();
-    for i in 0..basis.len() {
-      for j in (i + 1)..basis.len() {
-        pairs.push((i, j));
-      }
-    }
-    let mut steps = 0usize;
-    // Normal selection strategy: the pair whose leading monomials have the
-    // lowest-degree lcm goes first, which keeps intermediate polynomials
-    // small. Pairs with coprime leading monomials reduce to zero (product
-    // criterion) and are skipped.
-    while !pairs.is_empty() {
-      let mut best = 0;
-      let mut best_degree = u32::MAX;
-      for (idx, &(i, j)) in pairs.iter().enumerate() {
-        let (lma, _) = leading(&basis[i])?;
-        let (lmb, _) = leading(&basis[j])?;
-        let d: u32 = mono_lcm(lma, lmb).iter().sum();
-        if d < best_degree {
-          best_degree = d;
-          best = idx;
-        }
-      }
-      let (i, j) = pairs.swap_remove(best);
-      let (lma, _) = leading(&basis[i])?;
-      let (lmb, _) = leading(&basis[j])?;
-      if lma.iter().zip(lmb.iter()).all(|(a, b)| *a == 0 || *b == 0) {
-        continue;
-      }
-      steps += 1;
-      if steps > 2000 {
-        return None;
-      }
-      let s = s_poly(&basis[i], &basis[j])?;
-      let r = reduce(&s, &basis)?;
-      if !r.is_empty() {
-        let r = if modulus.is_none() {
-          primitive_part(&r)
-        } else {
-          r
-        };
-        let new_idx = basis.len();
-        for k in 0..new_idx {
-          pairs.push((k, new_idx));
-        }
-        basis.push(r);
-      }
-    }
-    // Inter-reduce: drop polynomials whose leading term is divisible by
-    // another's, then fully reduce each against the rest
-    let mut keep: Vec<Poly> = Vec::new();
-    for i in 0..basis.len() {
-      let (lm_i, _) = leading(&basis[i])?;
-      let redundant = basis.iter().enumerate().any(|(j, q)| {
-        if i == j {
-          return false;
-        }
-        match leading(q) {
-          Some((lm_j, _)) => {
-            mono_divides(lm_j, lm_i) && (lm_j != lm_i || j < i)
-          }
-          None => false,
-        }
-      });
-      if !redundant {
-        keep.push(basis[i].clone());
-      }
-    }
-    let snapshot = keep.clone();
-    let mut reduced: Vec<Poly> = Vec::new();
-    for (i, p) in snapshot.iter().enumerate() {
-      let others: Vec<Poly> = snapshot
-        .iter()
-        .enumerate()
-        .filter(|(j, _)| *j != i)
-        .map(|(_, q)| q.clone())
-        .collect();
-      let r = reduce(p, &others)?;
-      if !r.is_empty() {
-        reduced.push(r);
-      }
-    }
-    Some(reduced)
-  })();
+  // A zero-dimensional ideal (finitely many solutions) has its lex basis
+  // computed from the degree-reverse-lexicographic one, which Buchberger
+  // finds far faster, by FGLM; lex Buchberger directly is the fallback.
+  let result = match lex_basis_via_fglm(&basis, vars.len(), modulus) {
+    Some(found) => Some(found),
+    None if zero_dimensional_only => return Ok(None),
+    None => buchberger(basis, modulus),
+  };
   let Some(mut reduced) = result else {
-    return Ok(uneval());
+    return Ok(None);
   };
 
   // Trivial ideal: any nonzero constant
@@ -656,7 +672,7 @@ pub fn groebner_basis_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     .iter()
     .any(|p| leading(p).is_some_and(|(m, _)| m.iter().all(|&e| e == 0)))
   {
-    return Ok(Expr::List(vec![Expr::Integer(1)].into()));
+    return Ok(Some(Expr::List(vec![Expr::Integer(1)].into())));
   }
 
   // Sort ascending by leading monomial (lex)
@@ -674,10 +690,10 @@ pub fn groebner_basis_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let monic;
     let p = if let Some(pm) = modulus {
       let Some((_, lc)) = leading(p) else {
-        return Ok(uneval());
+        return Ok(None);
       };
       let Some(inv) = lc.0.to_i128().and_then(|l| mod_inverse(l, pm)) else {
-        return Ok(uneval());
+        return Ok(None);
       };
       let mut q = Poly::new();
       for (k, c) in p {
@@ -701,7 +717,7 @@ pub fn groebner_basis_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       for (key, c) in p {
         let scaled = &c.0 * (&denom_lcm / &c.1);
         content = gcd_big(&content, &scaled);
-        nums.push((key.0.clone(), scaled));
+        nums.push((key.0.0.clone(), scaled));
       }
       let content = if content.is_zero() {
         BigInt::one()
@@ -738,10 +754,292 @@ pub fn groebner_basis_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     };
     match rendered {
       Some(e) => out.push(e),
-      None => return Ok(uneval()),
+      None => return Ok(None),
     }
   }
-  Ok(Expr::List(out.into()))
+  Ok(Some(Expr::List(out.into())))
+}
+
+/// The reduced lex Gröbner basis of a zero-dimensional ideal, by computing
+/// its degree-reverse-lexicographic basis and converting it with FGLM
+/// (Faugère, Gianni, Lazard, Mora): the lex basis follows from linear
+/// dependencies among the normal forms of the monomials, taken in
+/// increasing lex order. `None` when the ideal is not zero-dimensional or
+/// its quotient is too large.
+fn lex_basis_via_fglm(
+  basis: &[Poly],
+  nvars: usize,
+  modulus: Option<i128>,
+) -> Option<Vec<Poly>> {
+  const MAX_QUOTIENT_DIM: usize = 400;
+  let grevlex = {
+    let _order = set_order(MonoOrder::DegRevLex);
+    let input: Vec<Poly> = basis.iter().map(reorder).collect();
+    buchberger(input, modulus)?
+  };
+  let grevlex_order = set_order(MonoOrder::DegRevLex);
+  let leads: Vec<Mono> = grevlex
+    .iter()
+    .map(|g| leading(g).map(|(m, _)| m.clone()))
+    .collect::<Option<_>>()?;
+  // Zero-dimensional: every variable has a pure power among the leading
+  // monomials.
+  let pure_power = |i: usize| {
+    leads
+      .iter()
+      .any(|m| m[i] > 0 && m.iter().enumerate().all(|(j, &e)| j == i || e == 0))
+  };
+  if !(0..nvars).all(pure_power) {
+    return None;
+  }
+  let reducible = |m: &Mono| leads.iter().any(|l| mono_divides(l, m));
+  // The standard monomials: those no leading monomial divides.
+  let mut standard: Vec<Mono> = vec![vec![0; nvars]];
+  let mut seen: std::collections::BTreeSet<Mono> =
+    standard.iter().cloned().collect();
+  let mut next = 0;
+  while next < standard.len() {
+    for i in 0..nvars {
+      let mut m = standard[next].clone();
+      m[i] += 1;
+      if !reducible(&m) && seen.insert(m.clone()) {
+        standard.push(m);
+        if standard.len() > MAX_QUOTIENT_DIM {
+          return None;
+        }
+      }
+    }
+    next += 1;
+  }
+  let dim = standard.len();
+  let index: BTreeMap<Mono, usize> = standard
+    .iter()
+    .enumerate()
+    .map(|(i, m)| (m.clone(), i))
+    .collect();
+  let zero = || (BigInt::zero(), BigInt::one());
+  // The normal form of a polynomial as a coordinate vector over the
+  // standard monomials.
+  let coords = |p: &Poly| -> Option<Vec<Frac>> {
+    let mut v = vec![zero(); dim];
+    for (k, c) in p {
+      v[*index.get(&k.0.0)?] = c.clone();
+    }
+    Some(v)
+  };
+  // The multiplication maps: column `b` of `mult[i]` is the normal form of
+  // x_i times the standard monomial `b`.
+  let mut mult: Vec<Vec<Vec<Frac>>> = Vec::with_capacity(nvars);
+  for i in 0..nvars {
+    let mut columns = Vec::with_capacity(dim);
+    for b in &standard {
+      let mut m = b.clone();
+      m[i] += 1;
+      let mut p = Poly::new();
+      poly_add_term(&mut p, m, &one())?;
+      columns.push(coords(&reduce_field(&p, &grevlex)?)?);
+    }
+    mult.push(columns);
+  }
+  let apply = |i: usize, v: &[Frac]| -> Option<Vec<Frac>> {
+    let mut out = vec![zero(); dim];
+    for (b, c) in v.iter().enumerate() {
+      if c.0.is_zero() {
+        continue;
+      }
+      for (r, entry) in mult[i][b].iter().enumerate() {
+        if !entry.0.is_zero() {
+          out[r] = f_add(&out[r], &f_mul(c, entry)?)?;
+        }
+      }
+    }
+    Some(out)
+  };
+  drop(grevlex_order);
+
+  // Walk the monomials in increasing lex order. A normal form independent
+  // of the earlier ones makes its monomial standard for lex too; a
+  // dependent one gives a basis element, monomial minus that combination.
+  let _order = set_order(MonoOrder::Lex);
+  // Echelon rows: (pivot, row, combination of accepted monomials).
+  let mut rows: Vec<(usize, Vec<Frac>, Vec<Frac>)> = Vec::new();
+  let mut accepted: Vec<(Mono, Vec<Frac>)> = Vec::new();
+  let mut lex_basis: Vec<Poly> = Vec::new();
+  let mut lex_leads: Vec<Mono> = Vec::new();
+  let mut candidates: std::collections::BTreeSet<(Mono, usize, usize)> =
+    std::collections::BTreeSet::new();
+  let mut unit = vec![zero(); dim];
+  unit[*index.get(&vec![0; nvars])?] = one();
+  let mut pending: Option<(Mono, Vec<Frac>)> = Some((vec![0; nvars], unit));
+  let mut done: std::collections::BTreeSet<Mono> =
+    std::collections::BTreeSet::new();
+  let mut steps = 0usize;
+  loop {
+    let (m, v) = if let Some(first) = pending.take() {
+      first
+    } else {
+      let Some((m, from, var)) = candidates.pop_first() else {
+        break;
+      };
+      if !done.insert(m.clone())
+        || lex_leads.iter().any(|l| mono_divides(l, &m))
+      {
+        continue;
+      }
+      let v = apply(var, &accepted[from].1)?;
+      (m, v)
+    };
+    steps += 1;
+    if steps > 20 * MAX_QUOTIENT_DIM * nvars.max(1) {
+      return None;
+    }
+    // Reduce `v` by the echelon rows, tracking the combination.
+    let mut residual = v.clone();
+    let mut combo = vec![zero(); accepted.len() + 1];
+    for (pivot, row, row_combo) in &rows {
+      let c = residual[*pivot].clone();
+      if c.0.is_zero() {
+        continue;
+      }
+      for (r, x) in residual.iter_mut().zip(row) {
+        if !x.0.is_zero() {
+          *r = f_add(r, &f_neg(&f_mul(&c, x)?)?)?;
+        }
+      }
+      for (r, x) in combo.iter_mut().zip(row_combo) {
+        if !x.0.is_zero() {
+          *r = f_add(r, &f_neg(&f_mul(&c, x)?)?)?;
+        }
+      }
+    }
+    if let Some(pivot) = residual.iter().position(|c| !c.0.is_zero()) {
+      // Independent: normalize the row to a unit pivot and accept `m`.
+      let inv = f_div(&one(), &residual[pivot])?;
+      let row: Vec<Frac> = residual
+        .iter()
+        .map(|c| f_mul(c, &inv))
+        .collect::<Option<_>>()?;
+      let k = accepted.len();
+      combo[k] = one();
+      let mut row_combo: Vec<Frac> = combo
+        .iter()
+        .map(|c| f_mul(c, &inv))
+        .collect::<Option<_>>()?;
+      row_combo.truncate(k + 1);
+      // Earlier rows' combinations are one entry shorter.
+      for (_, _, rc) in &mut rows {
+        rc.resize(k + 1, zero());
+      }
+      rows.push((pivot, row, row_combo));
+      accepted.push((m.clone(), v));
+      for var in 0..nvars {
+        let mut next = m.clone();
+        next[var] += 1;
+        candidates.insert((next, k, var));
+      }
+    } else {
+      // m == -sum(combo_j * accepted_j): m + sum(combo_j m_j) is in the
+      // ideal.
+      let mut g = Poly::new();
+      poly_add_term(&mut g, m.clone(), &one())?;
+      for (j, c) in combo.iter().enumerate().take(accepted.len()) {
+        if !c.0.is_zero() {
+          poly_add_term(&mut g, accepted[j].0.clone(), c)?;
+        }
+      }
+      lex_leads.push(m);
+      lex_basis.push(g);
+    }
+  }
+  Some(lex_basis)
+}
+
+/// Buchberger's algorithm with a work cap, in the current monomial order:
+/// the reduced (inter-reduced, not yet normalized) Gröbner basis of
+/// `basis`, or `None` once the cap is exhausted.
+fn buchberger(basis: Vec<Poly>, modulus: Option<i128>) -> Option<Vec<Poly>> {
+  let mut basis = basis;
+  let mut pairs: Vec<(usize, usize)> = Vec::new();
+  for i in 0..basis.len() {
+    for j in (i + 1)..basis.len() {
+      pairs.push((i, j));
+    }
+  }
+  let mut steps = 0usize;
+  // Normal selection strategy: the pair whose leading monomials have the
+  // lowest-degree lcm goes first, which keeps intermediate polynomials
+  // small. Pairs with coprime leading monomials reduce to zero (product
+  // criterion) and are skipped.
+  while !pairs.is_empty() {
+    let mut best = 0;
+    let mut best_degree = u32::MAX;
+    for (idx, &(i, j)) in pairs.iter().enumerate() {
+      let (lma, _) = leading(&basis[i])?;
+      let (lmb, _) = leading(&basis[j])?;
+      let d: u32 = mono_lcm(lma, lmb).iter().sum();
+      if d < best_degree {
+        best_degree = d;
+        best = idx;
+      }
+    }
+    let (i, j) = pairs.swap_remove(best);
+    let (lma, _) = leading(&basis[i])?;
+    let (lmb, _) = leading(&basis[j])?;
+    if lma.iter().zip(lmb.iter()).all(|(a, b)| *a == 0 || *b == 0) {
+      continue;
+    }
+    steps += 1;
+    if steps > 2000 {
+      return None;
+    }
+    let s = s_poly(&basis[i], &basis[j])?;
+    let r = reduce(&s, &basis)?;
+    if !r.is_empty() {
+      let r = if modulus.is_none() {
+        primitive_part(&r)
+      } else {
+        r
+      };
+      let new_idx = basis.len();
+      for k in 0..new_idx {
+        pairs.push((k, new_idx));
+      }
+      basis.push(r);
+    }
+  }
+  // Inter-reduce: drop polynomials whose leading term is divisible by
+  // another's, then fully reduce each against the rest
+  let mut keep: Vec<Poly> = Vec::new();
+  for i in 0..basis.len() {
+    let (lm_i, _) = leading(&basis[i])?;
+    let redundant = basis.iter().enumerate().any(|(j, q)| {
+      if i == j {
+        return false;
+      }
+      match leading(q) {
+        Some((lm_j, _)) => mono_divides(lm_j, lm_i) && (lm_j != lm_i || j < i),
+        None => false,
+      }
+    });
+    if !redundant {
+      keep.push(basis[i].clone());
+    }
+  }
+  let snapshot = keep.clone();
+  let mut reduced: Vec<Poly> = Vec::new();
+  for (i, p) in snapshot.iter().enumerate() {
+    let others: Vec<Poly> = snapshot
+      .iter()
+      .enumerate()
+      .filter(|(j, _)| *j != i)
+      .map(|(_, q)| q.clone())
+      .collect();
+    let r = reduce(p, &others)?;
+    if !r.is_empty() {
+      reduced.push(r);
+    }
+  }
+  Some(reduced)
 }
 
 /// Expanded expression -> sparse multivariate polynomial. None for

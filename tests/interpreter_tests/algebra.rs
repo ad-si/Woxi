@@ -29878,3 +29878,122 @@ mod optimize_mixed_plain_and_indexed_variables {
     );
   }
 }
+
+// A zero-dimensional ideal gets its lex basis by FGLM from the
+// degree-reverse-lexicographic one. Lex Buchberger alone never finished on the
+// gradient of a chain of four squared products.
+mod groebner_basis_fglm {
+  use super::*;
+
+  #[test]
+  fn zero_dimensional_bases() {
+    for (code, expected) in [
+      (
+        "GroebnerBasis[{x^2 + y^2 + z^2 - 1, x - y, y - z^2}, {x, y, z}]",
+        "{-1 + z^2 + 2*z^4, y - z^2, x - z^2}",
+      ),
+      (
+        "GroebnerBasis[{x^2 - y, y^2 - x}, {x, y}]",
+        "{-y + y^4, x - y^2}",
+      ),
+      (
+        "GroebnerBasis[{x y - 1, y z - 1, z x - 1}, {x, y, z}]",
+        "{-1 + z^2, y - z, x - z}",
+      ),
+      (
+        "GroebnerBasis[{x^2 + y, x y - 1}, {x, y}]",
+        "{1 + y^3, x + y^2}",
+      ),
+      (
+        "GroebnerBasis[{x y - 1, x^2 - y}, {y, x}]",
+        "{-1 + x^3, -x^2 + y}",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn chain_of_squared_products() {
+    let code = "f = (x1-1)^2 + (x1 x2-1)^2 + (x2-1)^2 + (x2 x3-1)^2 + \
+                (x3-1)^2 + (x3 x4-1)^2 + (x4-1)^2; \
+                gb = GroebnerBasis[D[f, {{x1, x2, x3, x4}}], {x1, x2, x3, x4}]; \
+                {Length[gb], Exponent[gb[[1]], x4], \
+                 Table[Exponent[gb[[k]], {x1, x2, x3}], {k, 2, 4}]}";
+    assert_eq!(
+      interpret(code).unwrap(),
+      "{4, 21, {{0, 0, 1}, {0, 1, 0}, {1, 0, 0}}}"
+    );
+  }
+}
+
+// The joint Solve of the gradient eliminated by pseudo-division and never
+// finished for four coupled variables; the critical points now come from the
+// gradient's lex basis in shape position.
+mod minimize_shape_basis {
+  use super::*;
+
+  const CHAIN: &str = "f = (x1-1)^2 + (x1 x2-1)^2 + (x2-1)^2 + \
+                       (x2 x3-1)^2 + (x3-1)^2 + (x3 x4-1)^2 + (x4-1)^2;";
+
+  #[test]
+  fn chain_of_squared_products() {
+    for (call, expected) in [
+      (
+        "Minimize[f, {x1, x2, x3, x4}]",
+        "{0, {x1 -> 1, x2 -> 1, x3 -> 1, x4 -> 1}}",
+      ),
+      (
+        "Maximize[-f, {x1, x2, x3, x4}]",
+        "{0, {x1 -> 1, x2 -> 1, x3 -> 1, x4 -> 1}}",
+      ),
+      (
+        "NMinimize[f, {x1, x2, x3, x4}]",
+        "{0., {x1 -> 1., x2 -> 1., x3 -> 1., x4 -> 1.}}",
+      ),
+    ] {
+      clear_state();
+      assert_eq!(
+        interpret(&format!("{CHAIN} {call}")).unwrap(),
+        expected,
+        "{call}"
+      );
+    }
+  }
+
+  #[test]
+  fn equal_minima_give_the_least_point() {
+    for (code, expected) in [
+      (
+        "Minimize[x^4 + y^4 - 4 x y, {x, y}]",
+        "{-2, {x -> -1, y -> -1}}",
+      ),
+      (
+        "Maximize[-(x^2 - 1)^2 - (y - 2 x)^2, {x, y}]",
+        "{0, {x -> -1, y -> -2}}",
+      ),
+      (
+        "Minimize[(x^2 - 1)^2 + (y + x)^2, {x, y}]",
+        "{0, {x -> -1, y -> 1}}",
+      ),
+      (
+        "Minimize[(x - 1)^2 (x + 2)^2 + (y - x)^2, {x, y}]",
+        "{0, {x -> -2, y -> -2}}",
+      ),
+      (
+        "Minimize[(x^2 - 1)^2 + (y - x)^2 + (z - y)^2, {x, y, z}]",
+        "{0, {x -> -1, y -> -1, z -> -1}}",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn irrational_minimizer() {
+    assert_eq!(
+      interpret("Minimize[(x^2 - 2)^2 + (y - x)^2, {x, y}]").unwrap(),
+      "{0, {x -> -Sqrt[2], y -> -Sqrt[2]}}"
+    );
+  }
+}
