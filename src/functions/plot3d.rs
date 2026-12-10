@@ -1895,9 +1895,10 @@ fn split_interpenetrating(
   verts: &mut Vec<[Point3D; 3]>,
   triangles: &mut Vec<Triangle>,
   camera: &Camera,
+  limit: usize,
 ) {
   let n = verts.len();
-  if !(2..=SPLIT_MAX_TRIANGLES).contains(&n) || n >= split_result_limit(n) {
+  if !(2..=SPLIT_MAX_TRIANGLES).contains(&n) || n >= limit {
     return;
   }
   let projected: Vec<_> = triangles.iter().map(|t| t.projected).collect();
@@ -1952,29 +1953,37 @@ fn split_interpenetrating(
       }
     }
   });
-  apply_split_planes(verts, triangles, &planes, camera);
+  apply_split_planes(verts, triangles, &planes, camera, limit);
 }
 
-/// Most triangles a scene of `n` triangles may be cut into. Besides the
-/// absolute cap, a scene whose faces cross everywhere (a tube thicker than
-/// its curve) must not grow beyond a few times its size.
+/// Most triangles a scene of `n` triangles may be cut into, all cutting
+/// passes together. Besides the absolute cap, a scene whose faces cross
+/// everywhere (a tube thicker than its curve) must not grow beyond a few
+/// times its size. The budget is fixed from the scene as given: measured
+/// afresh by every pass, it compounded — a folded, self-crossing surface of
+/// 5,000 facets grew to 15,000 when its crossings were cut and then to
+/// 45,000 and 60,000 over the rounds that break depth cycles, each of which
+/// orders every overlapping pair again (millions of them), so a single frame
+/// of a `Manipulate` took seconds to draw.
 fn split_result_limit(n: usize) -> usize {
   SPLIT_MAX_RESULT_TRIANGLES.min((SPLIT_MAX_GROWTH * n).max(SPLIT_MIN_BUDGET))
 }
 
 /// Cuts each triangle `k` along the planes of the triangles `planes[k]`
-/// names, replacing it by the pieces, within the scene's split budget.
+/// names, replacing it by the pieces, keeping the scene within `limit`
+/// triangles (see `split_result_limit`).
 fn apply_split_planes(
   verts: &mut Vec<[Point3D; 3]>,
   triangles: &mut Vec<Triangle>,
   planes: &[Vec<usize>],
   camera: &Camera,
+  limit: usize,
 ) {
   let n = verts.len();
   // Every cut adds at least one triangle, so a scene already at its split
   // budget stays as it is; cutting it anyway only to drop every piece
   // again took seconds per redraw of a large tube scene.
-  if n >= split_result_limit(n) || planes.iter().all(std::vec::Vec::is_empty) {
+  if n >= limit || planes.iter().all(std::vec::Vec::is_empty) {
     return;
   }
   let original = verts.clone();
@@ -1998,7 +2007,6 @@ fn apply_split_planes(
   let piece_triangles = |pieces: &Vec<Vec<(Point3D, bool)>>| -> usize {
     pieces.iter().map(|poly| poly.len() - 2).sum()
   };
-  let limit = split_result_limit(n);
   let mut total: usize = cuts
     .iter()
     .map(|c| c.as_ref().map_or(1, piece_triangles))
@@ -2076,6 +2084,7 @@ fn split_depth_cycles(
   verts: &mut Vec<[Point3D; 3]>,
   triangles: &mut Vec<Triangle>,
   camera: &Camera,
+  limit: usize,
 ) -> Option<Vec<Vec<usize>>> {
   for _ in 0..DEPTH_CYCLE_SPLIT_ROUNDS {
     let n = verts.len();
@@ -2087,7 +2096,7 @@ fn split_depth_cycles(
     let after = depth_order_edges(verts, &projected, &opacities, camera, false);
     // No cut fits into a scene already at its split budget (see
     // `apply_split_planes`), so the cycles are not looked for.
-    if n >= split_result_limit(n) {
+    if n >= limit {
       return Some(after);
     }
     let (component, count) = strongly_connected_components(&after);
@@ -2133,7 +2142,7 @@ fn split_depth_cycles(
     if planes.iter().all(std::vec::Vec::is_empty) {
       return Some(after);
     }
-    apply_split_planes(verts, triangles, &planes, camera);
+    apply_split_planes(verts, triangles, &planes, camera, limit);
     if verts.len() == n {
       return Some(after);
     }
@@ -2149,8 +2158,9 @@ fn painter_sorted(
   mut worlds: Vec<[Point3D; 3]>,
   camera: &Camera,
 ) -> (Vec<Triangle>, Vec<[Point3D; 3]>) {
-  split_interpenetrating(&mut worlds, &mut triangles, camera);
-  let edges = split_depth_cycles(&mut worlds, &mut triangles, camera);
+  let limit = split_result_limit(worlds.len());
+  split_interpenetrating(&mut worlds, &mut triangles, camera, limit);
+  let edges = split_depth_cycles(&mut worlds, &mut triangles, camera, limit);
   let projected: Vec<_> = triangles.iter().map(|t| t.projected).collect();
   let depths: Vec<_> = triangles.iter().map(|t| t.depth).collect();
   let opacities: Vec<_> = triangles.iter().map(|t| t.opacity).collect();
@@ -35343,7 +35353,8 @@ mod painter_order_tests {
       strongly_connected_components(&order_graph(&verts, &tris));
     assert_eq!(components, 1, "the three bars must form one cycle");
 
-    split_depth_cycles(&mut verts, &mut tris, &camera);
+    let limit = split_result_limit(verts.len());
+    split_depth_cycles(&mut verts, &mut tris, &camera, limit);
     assert!(verts.len() > 3);
     assert_eq!(verts.len(), tris.len());
     let after = order_graph(&verts, &tris);
@@ -35523,7 +35534,8 @@ mod painter_order_tests {
     ];
     let mut tris: Vec<Triangle> =
       verts.iter().map(|v| flat_triangle(*v, &camera)).collect();
-    split_interpenetrating(&mut verts, &mut tris, &camera);
+    let limit = split_result_limit(verts.len());
+    split_interpenetrating(&mut verts, &mut tris, &camera, limit);
     assert!(verts.len() > 2);
     assert_eq!(verts.len(), tris.len());
     let projected: Vec<_> = tris.iter().map(|t| t.projected).collect();
@@ -35565,9 +35577,10 @@ mod painter_order_tests {
     let n = verts.len();
     let mut tris: Vec<Triangle> =
       verts.iter().map(|v| flat_triangle(*v, &camera)).collect();
-    split_interpenetrating(&mut verts, &mut tris, &camera);
+    let limit = split_result_limit(n);
+    split_interpenetrating(&mut verts, &mut tris, &camera, limit);
     assert_eq!((verts.len(), tris.len()), (n, n));
-    let edges = split_depth_cycles(&mut verts, &mut tris, &camera);
+    let edges = split_depth_cycles(&mut verts, &mut tris, &camera, limit);
     assert_eq!((verts.len(), tris.len()), (n, n));
     assert_eq!(edges.map(|e| e.len()), Some(n));
     let coords = |t: &[Point3D; 3]| t.map(|q| (q.x, q.y, q.z));
@@ -35600,7 +35613,8 @@ mod painter_order_tests {
     }
     let mut tris: Vec<Triangle> =
       verts.iter().map(|v| flat_triangle(*v, &camera)).collect();
-    split_interpenetrating(&mut verts, &mut tris, &camera);
+    let limit = split_result_limit(verts.len());
+    split_interpenetrating(&mut verts, &mut tris, &camera, limit);
     assert!(verts.len() > 5002);
     assert_eq!(verts.len(), tris.len());
     let projected: Vec<_> = tris.iter().map(|t| t.projected).collect();
@@ -35686,7 +35700,8 @@ mod painter_order_tests {
       verts.push(far2(0.0));
       let mut tris: Vec<Triangle> =
         verts.iter().map(|v| flat_triangle(*v, &camera)).collect();
-      split_interpenetrating(&mut verts, &mut tris, &camera);
+      let limit = split_result_limit(verts.len());
+      split_interpenetrating(&mut verts, &mut tris, &camera, limit);
       assert_eq!(verts.len() > 4, split, "half-size {s}");
     }
   }
@@ -35723,7 +35738,8 @@ mod painter_order_tests {
     ];
     let mut tris: Vec<Triangle> =
       verts.iter().map(|v| flat_triangle(*v, &camera)).collect();
-    split_interpenetrating(&mut verts, &mut tris, &camera);
+    let limit = split_result_limit(verts.len());
+    split_interpenetrating(&mut verts, &mut tris, &camera, limit);
     assert_eq!(verts.len(), 2);
   }
 

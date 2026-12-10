@@ -7168,6 +7168,26 @@ contents gives 271 × 447 and 445 × 446, which is 1.11–1.15 of them. No
 rule found so far draws both snapshots at their size. Neither has been
 checked with wolframscript.
 
+A third data point fits neither rule. A Demonstration's unboxed
+`ParametricPlot3D` of a folded ellipsoidal surface (a 0.6 × 0.4 × 0.4 box)
+is drawn in a `Manipulate` at `ImageSize -> {400, 375}`. In both
+snapshots it is about 224 × 171 px. Woxi fits the contents (334 × 254,
+1.49×). The box fit gives about 260 × 198 (1.16×), and
+`SphericalRegion -> True` gives 201 × 153 (0.90×). This has not been
+checked with wolframscript.
+
+### `MaxRecursion` refines a parametric surface uniformly
+
+Wolfram's surface sampler starts `ParametricPlot3D` from 15 points per
+direction. It halves only the cells that are not yet smooth, up to
+`MaxRecursion` times. Woxi refines uniformly instead, and caps the grid at
+its automatic 50 cells per direction. So `MaxRecursion -> 3` (up to 112
+cells where the surface bends) draws a folded surface's rims as coarse
+sawteeth, where Wolfram's snapshot shows them smooth. A uniform 112 × 112
+grid would match it, but it takes about 10× as long to draw (25,000 facets
+cut and depth-ordered). That is too slow for a `Manipulate` frame. Matching
+Wolfram needs adaptive refinement of the surface's cells.
+
 ### `PointSize` in `Graphics3D` draws larger than Wolfram
 
 ### Base length of relative `Thickness` / `PointSize` in `Graphics3D`
