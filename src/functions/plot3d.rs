@@ -12041,7 +12041,13 @@ fn surface_style_directives(
   let lighting = style
     .and_then(|s| s.lighting.as_ref())
     .or(scene.lighting.as_ref());
-  if has_color_function {
+  // A `Texture` given without a color shows the image's own colors, as a
+  // `ColorFunction` shows its colors: under neutral lights and without the
+  // theme's colored lights, which would tint the image (a white texture on
+  // the default surface read orange).
+  let textured =
+    style.is_some_and(|s| s.texture.is_some() && s.color.is_none());
+  if has_color_function || textured {
     // No default highlight: see `shade_facet`.
     let mut out: Vec<Expr> = own_specular.into_iter().collect();
     out.push(lighting_rule(
