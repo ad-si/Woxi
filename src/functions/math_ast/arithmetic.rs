@@ -18664,6 +18664,22 @@ pub(crate) fn scaled_parts(e: &Expr) -> Option<(f64, i64)> {
       let m: f64 = format!("{}.{}", &lead[..1], &lead[1..]).parse().ok()?;
       Some((if neg { -m } else { m }, k))
     }
+    // Integers past the machine range (`2^2000`) are split from their
+    // digits; their f64 value is infinite.
+    Expr::BigInteger(n) => scaled_parts(&Expr::BigFloat(n.to_string(), 0.0)),
+    Expr::FunctionCall { name, args }
+      if name == "Rational"
+        && args.len() == 2
+        && args.iter().any(|a| matches!(a, Expr::BigInteger(_))) =>
+    {
+      let (mn, kn) = scaled_parts(&args[0])?;
+      let (md, kd) = scaled_parts(&args[1])?;
+      if md == 0.0 {
+        return None;
+      }
+      let (m, k) = decompose(mn / md);
+      Some((m, k + kn - kd))
+    }
     other => try_eval_to_f64(other).map(decompose),
   }
 }
@@ -18724,20 +18740,29 @@ fn bigfloat_plus(args: &[Expr]) -> Expr {
     }
   };
   // Absolute error of the sum: each inexact summand contributes |v|·10^-p;
-  // exact summands (Integer, BigInteger, Rational) contribute none.
+  // exact summands (Integer, BigInteger, Rational) contribute none. It is
+  // kept as a base-10 logarithm (scaled by `10^-scale`), because the error
+  // of a summand far below the largest one is still what limits the
+  // precision of the sum when that one is exact: `N[1/2, 30] + 2^2000` has
+  // an error of 10^-633 at scale 10^602.
   let mut sum_val: f64 = 0.0;
-  let mut sum_error: f64 = 0.0;
+  let mut log_error = f64::NEG_INFINITY;
   for (arg, part) in args.iter().zip(&parts) {
-    let v = part.map_or(0.0, at_scale);
-    sum_val += v;
-    match arg {
-      Expr::BigFloat(_, prec) => sum_error += v.abs() * 10f64.powf(-*prec),
-      Expr::Real(_) => {
-        sum_error += v.abs() * 10f64.powf(-MACHINE_PRECISION_DIGITS);
-      }
-      _ => {}
+    sum_val += part.map_or(0.0, at_scale);
+    let prec = match arg {
+      Expr::BigFloat(_, prec) => *prec,
+      Expr::Real(_) => MACHINE_PRECISION_DIGITS,
+      _ => continue,
+    };
+    let Some((m, k)) = *part else { continue };
+    if m == 0.0 || !m.is_finite() {
+      continue;
     }
+    let term = m.abs().log10() + (k - scale) as f64 - prec;
+    let (hi, lo) = (log_error.max(term), log_error.min(term));
+    log_error = hi + (1.0 + 10f64.powf(lo - hi)).log10();
   }
+  let has_error = log_error.is_finite();
   let min_prec = || {
     args
       .iter()
@@ -18749,15 +18774,18 @@ fn bigfloat_plus(args: &[Expr]) -> Expr {
       .reduce(f64::min)
       .unwrap_or(1.0)
   };
-  // Precision of a sum of (scaled) value `v`: the digits of `v` its error
-  // leaves.
-  let precision_of = |v: f64| {
-    crate::clamp_to_precision_bounds(if v.abs() < 1e-300 || sum_error <= 0.0 {
+  // Precision of a sum whose (scaled) magnitude is `10^log_v`: the digits
+  // its error leaves. Magnitudes are logarithms, so a result far below the
+  // scale (`N[1/2, 30] + 2^2000 - 2^2000` at scale 10^602) does not flush
+  // to zero.
+  let precision_of = |log_v: f64| {
+    crate::clamp_to_precision_bounds(if !log_v.is_finite() || !has_error {
       min_prec()
     } else {
-      (v.abs().log10() - sum_error.log10()).max(1.0)
+      (log_v - log_error).max(1.0)
     })
   };
+  let log_abs = |v: f64| v.abs().log10();
 
   // Compute the value itself. When every summand can be evaluated to an
   // astro-float BigFloat (numeric literals, exact constants), sum in
@@ -18780,13 +18808,13 @@ fn bigfloat_plus(args: &[Expr]) -> Expr {
         _ => None,
       })
       .fold(0.0f64, f64::max)
-      .max(precision_of(sum_val))
+      .max(precision_of(log_abs(sum_val)))
       + max_mag.max(0.0);
     // Digits below the error of the sum carry no information, so a sum
     // whose largest summand is far outside the machine range needs no
     // more than the digits that summand resolves.
-    let max_prec = if sum_error > 0.0 && sum_error.is_finite() {
-      max_prec.min((-sum_error.log10()).max(0.0) + 20.0)
+    let max_prec = if has_error {
+      max_prec.min((-log_error).max(0.0) + 20.0)
     } else {
       max_prec
     };
@@ -18805,18 +18833,15 @@ fn bigfloat_plus(args: &[Expr]) -> Expr {
       if ok {
         let mut sum_str =
           bigfloat_to_string(&sum, None, rm, &mut cc).unwrap_or_default();
-        let value: f64 = scaled_parts(&Expr::BigFloat(sum_str.clone(), 0.0))
-          .map_or(sum_val, at_scale);
+        let log_value = scaled_parts(&Expr::BigFloat(sum_str.clone(), 0.0))
+          .map_or(log_abs(sum_val), |(m, k)| log_abs(m) + (k - scale) as f64);
         // A sum below its own error is a zero of that accuracy:
         // N[Pi, 30] - N[Pi, 20] is 0``19.5.
         // The error is scaled by `10^-scale`.
-        if sum_error > 0.0 && value.abs() <= sum_error {
-          return Expr::BigFloat(
-            "0".to_string(),
-            -sum_error.log10() - scale as f64,
-          );
+        if has_error && log_value <= log_error {
+          return Expr::BigFloat("0".to_string(), -log_error - scale as f64);
         }
-        let result_prec = precision_of(value);
+        let result_prec = precision_of(log_value);
         let digits = wl_fraction_digits(&sum, result_prec);
         if let Ok(s) = bigfloat_to_string(&sum, Some(digits), rm, &mut cc) {
           sum_str = s;
@@ -18827,7 +18852,7 @@ fn bigfloat_plus(args: &[Expr]) -> Expr {
   }
 
   // Fallback: format the f64 approximation to the result precision.
-  let result_prec = precision_of(sum_val);
+  let result_prec = precision_of(log_abs(sum_val));
   let display_prec = (result_prec.round() as usize).max(1);
   let result_str = format_bigfloat_value(sum_val, display_prec);
   Expr::BigFloat(result_str, result_prec)

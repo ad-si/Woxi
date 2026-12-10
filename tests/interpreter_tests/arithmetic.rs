@@ -18533,3 +18533,74 @@ fn symbol_against_power_of_sum_with_negated_symbol() {
     assert_eq!(interpret(code).unwrap(), expected, "{code}");
   }
 }
+
+/// A sum of an arbitrary-precision number and an integer past the machine
+/// range overflowed (the integer's f64 value is infinite) and panicked. The
+/// precision is that of the absolute error of the small summand relative to
+/// the huge one.
+mod bigfloat_plus_huge_exact {
+  use super::*;
+
+  #[test]
+  fn compares_without_panicking() {
+    assert_eq!(
+      interpret("{N[1/2, 30] + 2^2000 > 0, N[1/2, 30] - 2^2000 < 0}").unwrap(),
+      "{True, True}"
+    );
+  }
+
+  #[test]
+  fn precision_counts_the_exact_magnitude() {
+    // Exact: 632.36102132362637…, 506.57718667531216…
+    for (code, exact) in [
+      ("Precision[N[1/2, 30] + 2^2000]", 632.361_021_323_626_4),
+      ("Precision[N[1/2, 30] - 2^2000]", 632.361_021_323_626_4),
+      ("Precision[N[1/2, 30] + 3^1000/7]", 506.577_186_675_312_2),
+    ] {
+      let got: f64 = interpret(code).unwrap().parse().unwrap();
+      assert!((got - exact).abs() < 1e-11, "{code}: {got}");
+    }
+  }
+
+  #[test]
+  fn digits_of_the_sum() {
+    assert_eq!(
+      interpret("IntegerPart[N[1/2, 30] + 2^2000] == 2^2000").unwrap(),
+      "True"
+    );
+  }
+
+  // The small summand's error and the small result were flushed to 0 at the
+  // scale of the huge one.
+  #[test]
+  fn small_result_of_a_huge_cancellation() {
+    assert_eq!(
+      interpret(
+        "{N[1/2, 30] + 2^2000 - 2^2000, N[1/2, 30] + 10^50 - 10^50, \
+         N[10^-400, 30] + 1 - 1}"
+      )
+      .unwrap(),
+      "{0.5`30., 0.5`30., 1.`30.*^-400}"
+    );
+    assert_eq!(interpret("Precision[N[10^-400, 30] + 1]").unwrap(), "430.");
+  }
+}
+
+/// Floor, Ceiling and IntegerPart of an arbitrary-precision number past the
+/// machine range saturated at the largest i128.
+mod rounding_past_machine_range {
+  use super::*;
+
+  #[test]
+  fn floor_ceiling_integer_part() {
+    assert_eq!(
+      interpret(
+        "x = N[10^400 + 1/2, 450]; {Floor[x] - 10^400, Ceiling[x] - 10^400, \
+         IntegerPart[x] - 10^400, Floor[-x] + 10^400, IntegerPart[-x] + \
+         10^400, Round[N[10^400 + 1/3, 450]] - 10^400}"
+      )
+      .unwrap(),
+      "{0, 1, 0, -1, 0, 0}"
+    );
+  }
+}

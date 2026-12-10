@@ -1863,16 +1863,23 @@ fn floor_via_bigfloat(
   is_floor: bool,
 ) -> Option<Expr> {
   use astro_float::RoundingMode;
-  if !approx.is_finite() {
-    return None;
-  }
+  // A value past the machine range (`N[10^400, 450]`) has an infinite f64
+  // image; its decimal exponent then comes from its digits.
+  let mag_digits = if approx.is_finite() {
+    approx.abs().log10().ceil() as i64
+  } else {
+    let (m, k) = crate::functions::math_ast::scaled_parts(expr)?;
+    if !m.is_finite() {
+      return None;
+    }
+    k + 1
+  };
   // Target precision: at least as many decimal digits as the integer part,
   // plus a safety margin.  An argument that sits just below (or just above) an
   // integer — `(10^15 - 1)^(1/15)` is 10 minus 6.7*10^-16 — needs however many
   // digits it takes to separate it from that integer, so the evaluation is
   // retried at growing precision while the fractional digits are still all 0s
   // or all 9s and therefore say nothing about which side the true value is on.
-  let mag_digits = approx.abs().log10().ceil() as i64;
   let base_precision = (mag_digits.max(20) as usize) + 10;
   let mut cc = crate::functions::math_ast::numerical::astro_consts().ok()?;
   let rm = RoundingMode::ToEven;
@@ -2170,16 +2177,14 @@ pub fn floor_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     {
       return Ok(Expr::Integer(n.floor() as i128));
     }
-    if n.is_finite()
-      && let Some(result) = floor_via_bigfloat(&args[0], n, true)
-    {
-      return Ok(result);
-    }
     // BigFloat fallback: compute the expression to enough precision to
     // resolve the integer part exactly, then parse the leading digits as
     // a BigInt.
     if let Some(result) = floor_via_bigfloat(&args[0], n, true) {
       return Ok(result);
+    }
+    if !n.is_finite() {
+      return Ok(unevaluated("Floor", args));
     }
     Ok(Expr::Integer(n.floor() as i128))
   } else if let Some((re, im)) = try_extract_complex_float(&args[0]) {
@@ -2258,13 +2263,11 @@ pub fn ceiling_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     {
       return Ok(Expr::Integer(n.ceil() as i128));
     }
-    if n.is_finite()
-      && let Some(result) = floor_via_bigfloat(&args[0], n, false)
-    {
-      return Ok(result);
-    }
     if let Some(result) = floor_via_bigfloat(&args[0], n, false) {
       return Ok(result);
+    }
+    if !n.is_finite() {
+      return Ok(unevaluated("Ceiling", args));
     }
     Ok(Expr::Integer(n.ceil() as i128))
   } else if let Some((re, im)) = try_extract_complex_float(&args[0]) {
@@ -3565,6 +3568,21 @@ pub fn integer_part_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         return Ok(Expr::Integer(n / d));
       }
       Ok(unevaluated("IntegerPart", args))
+    }
+    // An arbitrary-precision number may lie past the machine range (its f64
+    // value is infinite), so its sign comes from its digits and the
+    // truncation from Floor/Ceiling, which work on the digits.
+    Expr::BigFloat(digits, _) => {
+      let r = if digits.starts_with('-') {
+        ceiling_ast(std::slice::from_ref(&args[0]))?
+      } else {
+        floor_ast(std::slice::from_ref(&args[0]))?
+      };
+      if matches!(r, Expr::Integer(_) | Expr::BigInteger(_)) {
+        Ok(r)
+      } else {
+        Ok(unevaluated("IntegerPart", args))
+      }
     }
     _ => {
       if let Some(f) = try_eval_to_f64(&args[0]) {

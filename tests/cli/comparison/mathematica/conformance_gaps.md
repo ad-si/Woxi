@@ -1228,6 +1228,27 @@ Found by the differential fuzzer (2026-11-12). The exact quotient
 `(11/2 + Pi)/Pi` is numericized at machine precision as part of the
 division, and the two engines round the intermediate steps differently.
 
+### Precision of a huge exact plus an arbitrary-precision number
+
+```sh
+wolframscript -code 'Precision[N[1/2, 30] + 2^2000]'   # 632.3610213236265
+woxi eval 'Precision[N[1/2, 30] + 2^2000]'             # 632.3610213236263
+```
+
+The exact precision is `632.36102132362637…`, so Woxi's machine value is the
+nearest one and wolframscript's is two ulps above it
+(`N[1/2, 30] + 3^1000/7` likewise: `506.5771866753122` there,
+`506.57718667531213` here, exact `506.57718667531216…`). The digits of the
+sum agree. Small sums such as `N[1/2, 30] + 2^20` give the same precision.
+`N[1/3, 30] + 2^2000 - 2^2000 + 1/3` is `…`30.30102999566405` there and
+`…`30.30102999566398` here, which is also what both give for
+`N[1/3, 30] + 1/3`: Woxi adds the terms left to right, and the last digits of
+the precision depend on how wolframscript groups them.
+
+`Floor[N[10^400, 20]]` is the exact `10^400` in Woxi; wolframscript floors the
+binary value of the 20-digit number and prints
+`10000000000000000000000000000000000000266443668087601…`.
+
 ### Machine Cos/Sin last-bit differences
 
 Machine `Cos`/`Sin` call the platform libm, so their last bit depends on the
