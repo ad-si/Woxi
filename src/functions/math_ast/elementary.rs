@@ -1863,16 +1863,23 @@ fn floor_via_bigfloat(
   is_floor: bool,
 ) -> Option<Expr> {
   use astro_float::RoundingMode;
-  if !approx.is_finite() {
-    return None;
-  }
+  // A value past the machine range (`N[10^400, 450]`) has an infinite f64
+  // image; its decimal exponent then comes from its digits.
+  let mag_digits = if approx.is_finite() {
+    approx.abs().log10().ceil() as i64
+  } else {
+    let (m, k) = crate::functions::math_ast::scaled_parts(expr)?;
+    if !m.is_finite() {
+      return None;
+    }
+    k + 1
+  };
   // Target precision: at least as many decimal digits as the integer part,
   // plus a safety margin.  An argument that sits just below (or just above) an
   // integer — `(10^15 - 1)^(1/15)` is 10 minus 6.7*10^-16 — needs however many
   // digits it takes to separate it from that integer, so the evaluation is
   // retried at growing precision while the fractional digits are still all 0s
   // or all 9s and therefore say nothing about which side the true value is on.
-  let mag_digits = approx.abs().log10().ceil() as i64;
   let base_precision = (mag_digits.max(20) as usize) + 10;
   let mut cc = crate::functions::math_ast::numerical::astro_consts().ok()?;
   let rm = RoundingMode::ToEven;
@@ -2170,16 +2177,14 @@ pub fn floor_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     {
       return Ok(Expr::Integer(n.floor() as i128));
     }
-    if n.is_finite()
-      && let Some(result) = floor_via_bigfloat(&args[0], n, true)
-    {
-      return Ok(result);
-    }
     // BigFloat fallback: compute the expression to enough precision to
     // resolve the integer part exactly, then parse the leading digits as
     // a BigInt.
     if let Some(result) = floor_via_bigfloat(&args[0], n, true) {
       return Ok(result);
+    }
+    if !n.is_finite() {
+      return Ok(unevaluated("Floor", args));
     }
     Ok(Expr::Integer(n.floor() as i128))
   } else if let Some((re, im)) = try_extract_complex_float(&args[0]) {
@@ -2258,13 +2263,11 @@ pub fn ceiling_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     {
       return Ok(Expr::Integer(n.ceil() as i128));
     }
-    if n.is_finite()
-      && let Some(result) = floor_via_bigfloat(&args[0], n, false)
-    {
-      return Ok(result);
-    }
     if let Some(result) = floor_via_bigfloat(&args[0], n, false) {
       return Ok(result);
+    }
+    if !n.is_finite() {
+      return Ok(unevaluated("Ceiling", args));
     }
     Ok(Expr::Integer(n.ceil() as i128))
   } else if let Some((re, im)) = try_extract_complex_float(&args[0]) {
@@ -3564,7 +3567,32 @@ pub fn integer_part_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         // Truncate toward zero
         return Ok(Expr::Integer(n / d));
       }
+      // A numerator or denominator beyond i128 truncates exactly through
+      // Floor (a positive value) or Ceiling (a negative one); the sign of a
+      // rational is its numerator's.
+      if let Some(negative) = big_rational_is_negative(rargs) {
+        return if negative {
+          ceiling_ast(std::slice::from_ref(&args[0]))
+        } else {
+          floor_ast(std::slice::from_ref(&args[0]))
+        };
+      }
       Ok(unevaluated("IntegerPart", args))
+    }
+    // An arbitrary-precision number may lie past the machine range (its f64
+    // value is infinite), so its sign comes from its digits and the
+    // truncation from Floor/Ceiling, which work on the digits.
+    Expr::BigFloat(digits, _) => {
+      let r = if digits.starts_with('-') {
+        ceiling_ast(std::slice::from_ref(&args[0]))?
+      } else {
+        floor_ast(std::slice::from_ref(&args[0]))?
+      };
+      if matches!(r, Expr::Integer(_) | Expr::BigInteger(_)) {
+        Ok(r)
+      } else {
+        Ok(unevaluated("IntegerPart", args))
+      }
     }
     _ => {
       if let Some(f) = try_eval_to_f64(&args[0]) {
@@ -3590,6 +3618,26 @@ pub fn integer_part_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
     }
   }
+}
+
+/// Whether the rational with integer numerator and denominator `rargs`
+/// (at least one of them a `BigInteger`) is negative; `None` when they are
+/// not such integers.
+fn big_rational_is_negative(rargs: &[Expr]) -> Option<bool> {
+  let sign = |e: &Expr| match e {
+    Expr::Integer(n) => Some(n.signum()),
+    Expr::BigInteger(n) => Some(match n.sign() {
+      num_bigint::Sign::Minus => -1,
+      num_bigint::Sign::NoSign => 0,
+      num_bigint::Sign::Plus => 1,
+    }),
+    _ => None,
+  };
+  if !rargs.iter().any(|e| matches!(e, Expr::BigInteger(_))) {
+    return None;
+  }
+  let (n, d) = (sign(&rargs[0])?, sign(&rargs[1])?);
+  (d != 0).then_some(n * d < 0)
 }
 
 /// Compute FractionalPart of a rational `n/d` (assumes positive `d`),
@@ -3704,6 +3752,20 @@ pub fn fractional_part_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
           return Ok(Expr::Integer(0));
         }
         return Ok(make_rational(frac_n, *d));
+      }
+      // Beyond i128: x - IntegerPart[x] in exact big-integer arithmetic.
+      if big_rational_is_negative(rargs).is_some() {
+        let int_part = integer_part_ast(std::slice::from_ref(&args[0]))?;
+        return crate::evaluator::evaluate_function_call_ast(
+          "Plus",
+          &[
+            args[0].clone(),
+            crate::evaluator::evaluate_function_call_ast(
+              "Times",
+              &[Expr::Integer(-1), int_part],
+            )?,
+          ],
+        );
       }
       Ok(unevaluated("FractionalPart", args))
     }

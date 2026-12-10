@@ -51,7 +51,8 @@ pub fn collect_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // symbols, collected over, and restored.
     if vars.iter().any(|v| {
       !matches!(v, Expr::Identifier(_))
-        && (power_parts(v).is_some() || matches!(v, Expr::FunctionCall { .. }))
+        && (power_parts(v).is_some()
+          || matches!(v, Expr::FunctionCall { .. } | Expr::CurriedCall { .. }))
     }) {
       let mut substituted = args[0].clone();
       let mut placeholders = Vec::new();
@@ -124,8 +125,8 @@ pub fn collect_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
   let var = match &args[1] {
     Expr::Identifier(name) => name.as_str(),
-    Expr::FunctionCall { .. } => {
-      // Compound target like q[x] or q[0, x]: replace it with a fresh
+    Expr::FunctionCall { .. } | Expr::CurriedCall { .. } => {
+      // Compound target like q[x], q[0, x] or f'[x]: replace it with a fresh
       // identifier, collect over the identifier, then substitute back.
       let placeholder = "__collect_target__";
       let placeholder_id = id_expr(placeholder);
@@ -136,7 +137,14 @@ pub fn collect_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         sub_call.push(h.clone());
       }
       let result = collect_ast(&sub_call)?;
-      return Ok(substitute_expr_local(&result, &placeholder_id, &args[1]));
+      if matches!(&result, Expr::FunctionCall { name, .. } if name == "Collect")
+      {
+        return Ok(unevaluated("Collect", args));
+      }
+      // Restored, the target sorts among the factors as itself, not as
+      // the placeholder did.
+      let restored = substitute_expr_local(&result, &placeholder_id, &args[1]);
+      return crate::evaluator::evaluate_expr_to_expr(&restored);
     }
     _ => {
       // Collecting with respect to a bare number is a no-op: wolframscript

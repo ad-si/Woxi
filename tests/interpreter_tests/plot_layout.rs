@@ -57,6 +57,27 @@ fn curve_extent(svg: &str) -> (f64, f64) {
 mod image_size {
   use super::*;
 
+  // A one-entry range `{w}` in `ImageSize -> {{w}, {h}}` pins that
+  // dimension like `{w, w}`: the width is used, and the height keeps the
+  // plot's aspect ratio instead of falling back to the default size.
+  #[test]
+  fn one_entry_ranges_pin_the_width() {
+    for plot in ["Plot[x, {x, 0, 1}", "ListPlot[{1, 2, 3}"] {
+      let pinned = svg_size(&svg_of(&format!(
+        "{plot}, ImageSize -> {{{{550}}, {{440}}}}]"
+      )));
+      let ranged = svg_size(&svg_of(&format!(
+        "{plot}, ImageSize -> {{{{550, 550}}, {{440, 440}}}}]"
+      )));
+      assert_eq!(pinned, ranged, "{plot}");
+      assert_eq!(pinned.0, 550.0, "{plot}");
+      let scaled = svg_size(&svg_of(&format!(
+        "{plot}, ImageSize -> 1.1 {{{{500}}, {{400}}}}]"
+      )));
+      assert_eq!(scaled, pinned, "{plot}");
+    }
+  }
+
   // `ImageSize -> {w, h}` fixes the image, but the plotting area keeps its
   // default 1/GoldenRatio shape inside it (WL centers it vertically); it
   // does not stretch to the square.
@@ -788,6 +809,39 @@ mod pane_relative_size {
     let (w, h) = nested_size(&svg);
     assert_eq!(w, 100.0);
     assert!((50.0..56.0).contains(&h), "{h}");
+  }
+
+  /// Regression: a `Scaled[s]` plot nested in the rows and columns of a
+  /// pane's content fell back to the default 360-point width instead of
+  /// taking its fraction of the pane.
+  #[test]
+  fn scaled_plot_nested_in_a_layout_takes_its_fraction_of_the_pane() {
+    let svg = svg_of(
+      "Pane[Style[Column[{\"a\", Row[{ListPlot[{1, 2, 3}, \
+       ImageSize -> Scaled[0.4]]}]}], Blue], {300, 200}]",
+    );
+    assert_eq!(svg_size(&svg), (300.0, 200.0));
+    assert!(svg.contains("width=\"120\""), "{svg}");
+    assert!(!svg.contains("width=\"360"), "{svg}");
+  }
+
+  /// The same in a notebook, where a pane of `Text` content is laid out by
+  /// the text-display pass.
+  #[test]
+  fn scaled_plot_in_pane_of_text_takes_its_fraction_of_the_pane() {
+    let result = woxi::interpret_with_stdout(
+      "Pane[Text@Style[Column[{\"a\", Row[{ListPlot[{1, 2, 3}, \
+       ImageSize -> Scaled[0.4]]}]}], 12, Blue], ImageSize -> {300, 200}]",
+    )
+    .unwrap();
+    assert_eq!(result.result, "-Graphics-");
+    let svg = result.graphics.unwrap();
+    assert!(
+      svg.starts_with("<svg width=\"300\" height=\"200\""),
+      "{svg}"
+    );
+    assert!(svg.contains("width=\"120.0\""), "{svg}");
+    assert!(!svg.contains("width=\"360"), "{svg}");
   }
 
   #[test]

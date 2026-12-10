@@ -699,14 +699,37 @@ fn pattern_specificity_score(
       .map(nested_max_blank)
       .fold(own, u8::max)
   }
-  let nested = conditions
+  // A slot holding a structure (`{a, ___}`, `g[x_]`) is more specific than
+  // a plain blank in that slot however general the blanks inside it are:
+  // `f[{a, ___}]` is tried before `f[_]`, as in Wolfram. So a structured
+  // slot ranks below a plain `Blank` (`3 * nested < 10`), and its nested
+  // blanks only order structured slots among themselves.
+  let slot_level = (0..blank_types.len())
+    .map(|i| {
+      let nested = conditions
+        .get(i)
+        .and_then(Option::as_ref)
+        .map_or(0, nested_max_blank) as u32;
+      let structured = params
+        .get(i)
+        .is_some_and(|p| p.starts_with("_lp") || p.starts_with("__sp"));
+      if structured {
+        nested * 3
+      } else {
+        (blank_types[i] as u32).max(nested) * 10
+      }
+    })
+    .max();
+  // Conditions past the slots are whole-rule guards.
+  let guard_level = conditions
     .iter()
+    .skip(blank_types.len())
     .flatten()
     .map(nested_max_blank)
     .max()
-    .unwrap_or(0);
-  let max_blank =
-    blank_types.iter().copied().max().unwrap_or(1).max(nested) as u32;
+    .unwrap_or(0) as u32
+    * 10;
+  let level = slot_level.unwrap_or(10).max(guard_level);
   // Head constraints make a pattern more specific (subtract 1 for each)
   let head_bonus = heads.iter().filter(|h| h.is_some()).count() as u32;
   // Each stored constraint clause makes the rule more specific. A plain guard
@@ -743,8 +766,7 @@ fn pattern_specificity_score(
     })
     .count() as u32;
   // Score: higher blank_type dominates, head/condition constraints reduce score
-  (max_blank * 10)
-    .saturating_sub(head_bonus + cond_bonus + rule_cond_bonus + repeat_bonus)
+  level.saturating_sub(head_bonus + cond_bonus + rule_cond_bonus + repeat_bonus)
 }
 
 /// Whether a rule carries a user-written `/;` guard, as opposed to only the

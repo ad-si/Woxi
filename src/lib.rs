@@ -4222,6 +4222,56 @@ fn styled_traditional_form(expr: &syntax::Expr) -> bool {
   )
 }
 
+/// `Pane[content, opts…, BaseStyle -> directives]` (also under `Text`)
+/// rewritten as `Pane[Style[content, directives…], opts…]`, along with the
+/// directives: what the pane shows is set in its base style. The style goes
+/// inside a `Text` around the content (`Pane[Text[Style[…]], …]`), so the
+/// text face it asks for still marks the content. `None` for anything else.
+fn pane_base_style_pushed(
+  expr: &syntax::Expr,
+) -> Option<(syntax::Expr, Vec<syntax::Expr>)> {
+  let (pane, in_text) = match expr {
+    syntax::Expr::FunctionCall { name, args }
+      if name == "Text" && args.len() == 1 =>
+    {
+      (&args[0], true)
+    }
+    pane => (pane, false),
+  };
+  let syntax::Expr::FunctionCall { name, args } = pane else {
+    return None;
+  };
+  if name != "Pane" || args.is_empty() {
+    return None;
+  }
+  let (directives, rest) = functions::graphics::split_base_style(&args[1..])?;
+  let (content, text_inside) = match &args[0] {
+    syntax::Expr::FunctionCall { name, args: inner }
+      if name == "Text" && inner.len() == 1 =>
+    {
+      (&inner[0], true)
+    }
+    content => (content, false),
+  };
+  let call = |name: &str, args: Vec<syntax::Expr>| syntax::Expr::FunctionCall {
+    name: name.to_string(),
+    args: args.into(),
+  };
+  let mut shown = if directives.is_empty() {
+    content.clone()
+  } else {
+    let mut styled = vec![content.clone()];
+    styled.extend(directives.iter().cloned());
+    call("Style", styled)
+  };
+  if in_text || text_inside {
+    shown = call("Text", vec![shown]);
+  }
+  let mut pane_args = vec![shown];
+  pane_args.extend(rest);
+  Some((call("Pane", pane_args), directives))
+}
+
 /// A table drawn out of a `Pane[content, {w, h}]` (also under `Text`)
 /// still takes up the pane's whole `w`×`h` box, placed in it by the pane's
 /// `Alignment`, as in a notebook: the table alone would shrink the area a
@@ -4344,6 +4394,19 @@ fn is_text_layout(expr: &syntax::Expr) -> bool {
 }
 
 fn render_grid_if_needed(expr: syntax::Expr) -> syntax::Expr {
+  // A `Pane` with a `BaseStyle` around text (`Pane[Text[table], …]`, or
+  // `Text[Pane[table, …]]`) sets that text in the style's directives, as
+  // `render_visual_display_pipeline` does for a pane of any content.
+  if let Some((restyled, directives)) = pane_base_style_pushed(&expr)
+    && is_shown_as_text(&restyled)
+    && let syntax::Expr::Graphics { svg, .. } = &render_grid_if_needed(restyled)
+  {
+    remove_captured_graphics(svg);
+    return graphics_result(functions::graphics::with_grid_background(
+      svg.clone(),
+      &directives,
+    ));
+  }
   match &expr {
     // `Text[Grid[…]]`/`Text[TextGrid[…]]` — the Demonstrations idiom for a
     // Manipulate body that should render as a plain (non-`Graphics`-framed)
@@ -4487,7 +4550,14 @@ fn render_grid_if_needed(expr: syntax::Expr) -> syntax::Expr {
           evaluator::dispatch::io_functions::expr_to_svg(&expr),
         );
       }
-      match render_grid_if_needed(args[0].clone()) {
+      // A plot in the text layout sized `ImageSize -> Scaled[s]` takes
+      // that fraction of the pane's box.
+      let content = pane_fixed_size(&expr)
+        .and_then(|(w, h, _, _)| {
+          functions::graphics::size_nested_scaled_plots(&args[0], w, h)
+        })
+        .unwrap_or_else(|| args[0].clone());
+      match render_grid_if_needed(content) {
         // The table is drawn inside the frame or the gray box around it.
         graphics @ syntax::Expr::Graphics { .. } if name == "Framed" => {
           keep_frame_boxes(&[args[1..].to_vec()], graphics)
@@ -6143,6 +6213,21 @@ fn render_flip_view_if_needed(expr: syntax::Expr) -> syntax::Expr {
 /// fraction in it is drawn at the reduced size of a nested one — the
 /// `Text` itself is gone by the time the layout renderers see the content.
 fn render_visual_display_pipeline(expr: &syntax::Expr) -> syntax::Expr {
+  // A `Pane` with a `BaseStyle` sets what it shows in the style's
+  // directives, and a `Background` among them fills the whole pane box.
+  // The passes below peel the pane off, so the style is put on its
+  // content first.
+  // Content that is not drawn as a picture is left to the passes below.
+  if let Some((restyled, directives)) = pane_base_style_pushed(expr)
+    && let syntax::Expr::Graphics { svg, .. } =
+      &render_visual_display_pipeline(&restyled)
+  {
+    remove_captured_graphics(svg);
+    return graphics_result(functions::graphics::with_grid_background(
+      svg.clone(),
+      &directives,
+    ));
+  }
   // `StyleForm` is displayed exactly as `Style`. A result that no pass
   // draws keeps its own spelling, since it is then printed as text.
   if let Some(styled) = functions::graphics::style_forms_as_style(expr) {

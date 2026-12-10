@@ -1234,6 +1234,29 @@ fn reduce_single_var(
   // factor reduces to `-1<x<0 || x>1`). Pass them through unchanged so the
   // caller's bound-combining logic can intersect them, rather than wrapping them
   // in an unevaluated `Reduce[...]` that the bound extractor then ignores.
+  // A chain with an infinite end (`-Infinity < x < 3`) is split instead, so
+  // the infinite side drops out.
+  if let Expr::Comparison {
+    operands,
+    operators,
+  } = expr
+    && operands.len() == 3
+    && operators.len() == 2
+    && (real_infinity_sign(&operands[0]).is_some()
+      || real_infinity_sign(&operands[2]).is_some())
+  {
+    let split = and2(
+      Expr::Comparison {
+        operands: vec![operands[0].clone(), operands[1].clone()],
+        operators: vec![operators[0]],
+      },
+      Expr::Comparison {
+        operands: vec![operands[1].clone(), operands[2].clone()],
+        operators: vec![operators[1]],
+      },
+    );
+    return reduce_expr(&split, &[var.to_string()], domain);
+  }
   if matches!(expr, Expr::FunctionCall { name, args }
     if name == "Inequality" && args.len() == 5)
     || matches!(expr, Expr::Comparison { operands, operators }
@@ -1930,6 +1953,10 @@ fn reduce_inequality(
     return result;
   }
 
+  if let Some(result) = try_reduce_infinite_bound(lhs, rhs, op, var, domain) {
+    return result;
+  }
+
   // Move everything to one side: lhs - rhs op 0
   let poly = minus2(lhs.clone(), rhs.clone());
   let expanded = expand_and_combine(&poly);
@@ -1970,6 +1997,95 @@ fn reduce_inequality(
     "Reduce",
     vec![make_comparison(lhs, rhs, op), id_expr(var)],
   ))
+}
+
+/// `+1` for `Infinity`, `-1` for `-Infinity`, `None` for anything else
+/// (including complex directions and `ComplexInfinity`).
+fn real_infinity_sign(e: &Expr) -> Option<i8> {
+  match e {
+    Expr::Identifier(s) | Expr::Constant(s) if s == "Infinity" => Some(1),
+    Expr::FunctionCall { name, args }
+      if name == "DirectedInfinity" && args.len() == 1 =>
+    {
+      match &args[0] {
+        Expr::Integer(1) => Some(1),
+        Expr::Integer(-1) => Some(-1),
+        _ => None,
+      }
+    }
+    _ if crate::functions::math_ast::is_neg_infinity(e) => Some(-1),
+    _ => None,
+  }
+}
+
+/// `f op ±Infinity` (or `±Infinity op f`) with `f` depending on `var`.
+/// A real value is finite, so the comparison either can never hold
+/// (`f > Infinity`, `f <= -Infinity`, …) or holds wherever `f` is real
+/// (`f < Infinity`, `-Infinity < f`, …). Over `Reals` the latter is the
+/// real domain of `f` (`FunctionDomain`); with no domain it is
+/// `Element[var, Reals]` when `f` is linear in `var` with real numeric
+/// coefficients, and is left to the general path otherwise.
+fn try_reduce_infinite_bound(
+  lhs: &Expr,
+  rhs: &Expr,
+  op: CompOp,
+  var: &str,
+  domain: Option<&str>,
+) -> Option<Result<Expr, InterpreterError>> {
+  // Normalize to `f op' s·Infinity`.
+  let (f, op, sign) = match (real_infinity_sign(lhs), real_infinity_sign(rhs)) {
+    (None, Some(s)) => (lhs, op, s),
+    (Some(s), None) => (
+      rhs,
+      match op {
+        CompOp::Less => CompOp::Greater,
+        CompOp::LessEqual => CompOp::GreaterEqual,
+        CompOp::Greater => CompOp::Less,
+        CompOp::GreaterEqual => CompOp::LessEqual,
+        other => other,
+      },
+      s,
+    ),
+    _ => return None,
+  };
+  if is_constant_wrt(f, var) {
+    return None;
+  }
+  let never = match op {
+    CompOp::Equal => true,
+    CompOp::NotEqual => false,
+    CompOp::Less | CompOp::LessEqual => sign < 0,
+    CompOp::Greater | CompOp::GreaterEqual => sign > 0,
+  };
+  if never {
+    return Some(Ok(bool_expr(false)));
+  }
+  match domain {
+    Some("Reals") => {
+      let dom = crate::evaluator::evaluate_expr_to_expr(&call(
+        "FunctionDomain",
+        vec![f.clone(), id_expr(var)],
+      ))
+      .ok()?;
+      if matches!(&dom, Expr::FunctionCall { name, .. } if name == "FunctionDomain")
+      {
+        return None;
+      }
+      Some(reduce_expr(&dom, &[var.to_string()], domain))
+    }
+    None => {
+      let expanded = expand_and_combine(f);
+      let linear_real = max_power_int(&expanded, var) == Some(1)
+        && super::coefficient::coefficient_list_ast(&[expanded, id_expr(var)])
+          .is_ok_and(|c| {
+            matches!(&c, Expr::List(cs)
+            if cs.iter().all(|c| try_eval_to_f64(c).is_some()))
+          });
+      linear_real
+        .then(|| Ok(call("Element", vec![id_expr(var), id_expr("Reals")])))
+    }
+    _ => None,
+  }
 }
 
 /// `poly op 0` for a polynomial whose only symbol is `var`, as Wolfram
@@ -3044,7 +3160,14 @@ fn reduce_combined_inequalities(
   let mut reduced: Vec<Expr> = Vec::new();
   for ineq in ineqs {
     let r = reduce_single_var(ineq, var, domain)?;
-    reduced.push(r);
+    match &r {
+      Expr::Identifier(s) if s == "True" => {}
+      Expr::Identifier(s) if s == "False" => return Ok(bool_expr(false)),
+      _ => reduced.push(r),
+    }
+  }
+  if reduced.is_empty() {
+    return Ok(bool_expr(true));
   }
 
   // If any reduced result is a disjunction (Or), distribute And over Or:

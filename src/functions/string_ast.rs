@@ -15971,9 +15971,120 @@ fn read_number_token(token: &str) -> Option<Expr> {
   }
 }
 
+/// What is wrong with a `Read`/`ReadList` format specification, if anything.
+pub(crate) enum ReadFormatError {
+  /// `::readf`: this leaf is no valid format.
+  Invalid(Expr),
+  /// `::readx`: the specification has no leaves at all (`ComplexInfinity`).
+  Empty,
+}
+
+/// Check a `Read`/`ReadList` format specification as wolframscript does:
+/// every leaf of the expression, whatever heads hold it (`{Word, Number}`,
+/// `Hold[Expression]`, even `f[Word]`), must be a read type or its name as
+/// a string. So `Hold[x]` names `x` and `Infinity`
+/// (`DirectedInfinity[1]`) names `1`.
+pub(crate) fn check_read_format(spec: &Expr) -> Option<ReadFormatError> {
+  let valid = |leaf: &Expr| match leaf {
+    Expr::Identifier(t) | Expr::String(t) => is_read_type_name(t),
+    _ => false,
+  };
+  match spec {
+    Expr::Identifier(t) if t == "Infinity" || t == "ComplexInfinity" => {}
+    Expr::Identifier(_) | Expr::String(_) => {
+      return (!valid(spec)).then(|| ReadFormatError::Invalid(spec.clone()));
+    }
+    _ => {}
+  }
+  let level = Expr::FunctionCall {
+    name: "Level".to_string(),
+    args: vec![spec.clone(), Expr::List(vec![Expr::Integer(-1)].into())].into(),
+  };
+  match &crate::evaluator::evaluate_expr_to_expr(&level) {
+    Ok(Expr::List(leaves)) if leaves.is_empty() => {
+      if matches!(spec, Expr::List(_)) {
+        None
+      } else {
+        Some(ReadFormatError::Empty)
+      }
+    }
+    Ok(Expr::List(leaves)) => leaves
+      .iter()
+      .find(|leaf| !valid(leaf))
+      .map(|leaf| ReadFormatError::Invalid(leaf.clone())),
+    _ => Some(ReadFormatError::Invalid(spec.clone())),
+  }
+}
+
+fn is_read_type_name(name: &str) -> bool {
+  matches!(
+    name,
+    "Expression"
+      | "String"
+      | "Number"
+      | "Real"
+      | "Character"
+      | "Byte"
+      | "Word"
+      | "Record"
+  )
+}
+
+/// A read format with the read types written as strings (`"Word"`, which
+/// wolframscript accepts) turned into the symbols.
+pub(crate) fn normalize_read_format(spec: &Expr) -> Expr {
+  match spec {
+    Expr::String(t) if is_read_type_name(t) => Expr::Identifier(t.clone()),
+    Expr::List(items) => Expr::List(
+      items
+        .iter()
+        .map(normalize_read_format)
+        .collect::<Vec<_>>()
+        .into(),
+    ),
+    Expr::FunctionCall { name, args } => Expr::FunctionCall {
+      name: name.clone(),
+      args: args
+        .iter()
+        .map(normalize_read_format)
+        .collect::<Vec<_>>()
+        .into(),
+    },
+    other => other.clone(),
+  }
+}
+
+/// Emit the message for a bad format of `caller` (`Read` or `ReadList`);
+/// true when the read has to stop there.
+pub(crate) fn report_read_format(caller: &str, spec: &Expr) -> bool {
+  match check_read_format(spec) {
+    None => false,
+    Some(ReadFormatError::Invalid(leaf)) => {
+      crate::emit_message(&format!(
+        "{caller}::readf: {} is not a valid format specification.",
+        crate::syntax::expr_to_output(&leaf)
+      ));
+      true
+    }
+    Some(ReadFormatError::Empty) => {
+      crate::emit_message(&format!(
+        "{caller}::readx: {} reads no entries.",
+        crate::syntax::expr_to_output(spec)
+      ));
+      true
+    }
+  }
+}
+
 pub fn read_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
-  let (positional, opts) =
+  let (mut positional, opts) =
     crate::evaluator::dispatch::split_trailing_options(args);
+  // A trailing `{}` is an empty list of options.
+  if positional.len() == 3
+    && matches!(&positional[2], Expr::List(l) if l.is_empty())
+  {
+    positional = &positional[..2];
+  }
   if positional.is_empty() || positional.len() > 3 {
     return Ok(unevaluated("ReadList", args));
   }
@@ -15988,6 +16099,46 @@ pub fn read_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   } else {
     &default_type
   };
+  // Arguments are checked as wolframscript does, the count first, then the
+  // format, then the source; each leaves the call unevaluated.
+  let stream_max = match positional.get(2) {
+    None => Some(None),
+    Some(Expr::Integer(n)) if (0..=i64::MAX as i128).contains(n) => {
+      Some(Some(*n as usize))
+    }
+    Some(_) => None,
+  };
+  let Some(max_count) = stream_max else {
+    let formatted_args = args
+      .iter()
+      .map(crate::syntax::expr_to_output)
+      .collect::<Vec<_>>()
+      .join(", ");
+    crate::emit_message(&format!(
+      "ReadList::intnm: Non-negative machine-sized integer expected at position 3 in ReadList[{formatted_args}]."
+    ));
+    return Ok(unevaluated("ReadList", args));
+  };
+  if report_read_format("ReadList", read_type) {
+    return Ok(unevaluated("ReadList", args));
+  }
+  let normalized_type = normalize_read_format(read_type);
+  let read_type = &normalized_type;
+  let is_source = match &positional[0] {
+    Expr::String(_) => true,
+    Expr::FunctionCall { name, args } => {
+      (name == "InputStream" || name == "OutputStream") && args.len() == 2
+        || name == "StringToStream" && args.len() == 1
+    }
+    _ => false,
+  };
+  if !is_source {
+    crate::emit_message(&format!(
+      "ReadList::stream: {} is not a string, SocketObject, InputStream[ ] or OutputStream[ ].",
+      crate::syntax::expr_to_output(&positional[0])
+    ));
+    return Ok(unevaluated("ReadList", args));
+  }
   // An open stream is read from where it stands, one Read at a time, and
   // left at the end: ReadList is exactly Read repeated.
   let stream_id = match &positional[0] {
@@ -16001,11 +16152,6 @@ pub fn read_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     _ => None,
   };
-  let stream_max = match positional.get(2) {
-    None => Some(None),
-    Some(Expr::Integer(n)) if *n >= 0 => Some(Some(*n as usize)),
-    Some(_) => None,
-  };
   if let (Some(id), Some(max)) = (stream_id, stream_max)
     && !read_opts.record_lists
     && let Some(result) =
@@ -16016,7 +16162,16 @@ pub fn read_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(result);
   }
 
-  let text = readlist_get_text(&positional[0])?;
+  let text = match readlist_get_text(&positional[0]) {
+    Ok(text) => text,
+    Err(InterpreterError::EvaluationError(message))
+      if message.starts_with("ReadList::noopen") =>
+    {
+      crate::emit_message(&message);
+      return Ok(Expr::Identifier("$Failed".to_string()));
+    }
+    Err(e) => return Err(e),
+  };
   // Any other source is read the same way, from its start.
   if !read_opts.record_lists
     && let Some(max) = stream_max
@@ -16032,28 +16187,6 @@ pub fn read_list_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       .0,
     );
   }
-
-  // Optional max count: must be a non-negative machine integer when
-  // given. Match wolframscript on rejection: emit `ReadList::intnm`
-  // and leave the call unevaluated.
-  let max_count: Option<usize> = if positional.len() == 3 {
-    match &positional[2] {
-      Expr::Integer(n) if *n >= 0 => Some(*n as usize),
-      _ => {
-        let formatted_args = args
-          .iter()
-          .map(expr_to_string)
-          .collect::<Vec<_>>()
-          .join(", ");
-        crate::emit_message(&format!(
-          "ReadList::intnm: Non-negative machine-sized integer expected at position 3 in ReadList[{formatted_args}]."
-        ));
-        return Ok(unevaluated("ReadList", args));
-      }
-    }
-  } else {
-    None
-  };
 
   // Handle composite types like {Word, Word}
   if let Expr::List(types) = read_type {

@@ -66,13 +66,7 @@ fn expand_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
   //   Expand[(x+a)^2 + (y+a)^2 + (x+y)*(x+a), y]
   //     → a^2 + x*(a + x) + (a + x)^2 + 2*a*y + (a + x)*y + y^2
   if args.len() == 2 && modulus.is_none() && !trig && is_pattern_arg(&args[1]) {
-    let var_name = match &args[1] {
-      Expr::Identifier(n) => Some(n.clone()),
-      _ => None,
-    };
-    let result =
-      expand_with_pattern_top(&args[0], &args[1], var_name.as_deref());
-    return Ok(result);
+    return expand_with_pattern(&args[0], &args[1]);
   }
 
   // Thread over Lists
@@ -288,78 +282,6 @@ fn merge_integer_radical_terms(expr: Expr) -> Expr {
   crate::evaluator::evaluate_expr_to_expr(&call("Plus", all)).unwrap_or(expr)
 }
 
-/// Top-level driver for the 2-arg `Expand[expr, pat]` form.
-/// Processes the outermost Plus by separating pat-containing terms
-/// from pat-free ones: each pat-containing term contributes its
-/// expansion to per-pat-power buckets in input order, then the
-/// pat-free terms join the pat-power-0 bucket at the end. This
-/// matches wolframscript's grouping where unchanged (pat-free) terms
-/// sit *after* the expanded contributions inside the y^0 group.
-fn expand_with_pattern_top(expr: &Expr, pat: &Expr, var: Option<&str>) -> Expr {
-  let plus_args: Option<Vec<Expr>> = match expr {
-    Expr::FunctionCall { name, args } if name == "Plus" => Some(args.to_vec()),
-    Expr::BinaryOp {
-      op: BinaryOperator::Plus,
-      left,
-      right,
-    } => Some(vec![*left.clone(), *right.clone()]),
-    Expr::BinaryOp {
-      op: BinaryOperator::Minus,
-      left,
-      right,
-    } => Some(vec![
-      *left.clone(),
-      Expr::UnaryOp {
-        op: UnaryOperator::Minus,
-        operand: right.clone(),
-      },
-    ]),
-    _ => None,
-  };
-  let Some(v) = var else {
-    return expand_with_pattern(expr, pat);
-  };
-  let Some(terms) = plus_args else {
-    let exp = expand_with_pattern(expr, pat);
-    return exp;
-  };
-  use std::collections::BTreeMap;
-  let mut buckets: BTreeMap<i128, Vec<Expr>> = BTreeMap::new();
-  let mut pat_free_y0: Vec<Expr> = Vec::new();
-  for t in &terms {
-    if !contains_pattern(t, pat) {
-      pat_free_y0.push(t.clone());
-      continue;
-    }
-    let exp = expand_with_pattern(t, pat);
-    let mut sub: Vec<Expr> = Vec::new();
-    flatten_plus_into(&exp, &mut sub);
-    for st in sub {
-      let mut p = crate::functions::polynomial_ast::coefficient::term_var_power_and_coeff(
-        &st, v,
-      )
-      .0;
-      if p < 0 {
-        p = 0;
-      }
-      buckets.entry(p).or_default().push(st);
-    }
-  }
-  // Append pat-free terms to the y-power-0 bucket so they appear after
-  // the expanded contributions for that power.
-  if !pat_free_y0.is_empty() {
-    buckets.entry(0).or_default().extend(pat_free_y0);
-  }
-  let mut final_terms: Vec<Expr> = Vec::new();
-  for (_, bucket) in buckets {
-    final_terms.extend(bucket);
-  }
-  if final_terms.len() == 1 {
-    return final_terms.remove(0);
-  }
-  plus(final_terms)
-}
-
 /// True when the 2nd argument to `Expand[expr, …]` is a value to match
 /// against (a pattern), not an option rule like `Modulus -> n` or
 /// `Trig -> True`.
@@ -375,12 +297,12 @@ fn is_pattern_arg(e: &Expr) -> bool {
   true
 }
 
-/// True when `expr` syntactically contains a sub-expression equal to
-/// `pat` (via the canonical string form). Used to decide whether
+/// True when a sub-expression of `expr` matches `pat` (`x`, `_Symbol`,
+/// `x | a`), as `!FreeQ[expr, pat]`. Used to decide whether
 /// `Expand[expr, pat]` should distribute a Times/Power over an inner
 /// Plus.
 fn contains_pattern(expr: &Expr, pat: &Expr) -> bool {
-  if expr_to_string(expr) == expr_to_string(pat) {
+  if crate::evaluator::pattern_matching::match_pattern(expr, pat).is_some() {
     return true;
   }
   match expr {
@@ -396,166 +318,69 @@ fn contains_pattern(expr: &Expr, pat: &Expr) -> bool {
   }
 }
 
-/// Walk `expr` and expand only the sub-expressions that contain `pat`.
-/// Times/Power that don't depend on `pat` are returned untouched; Plus
-/// is processed term-by-term, and a Times that has exactly one Plus
-/// factor with `pat` distributes Times over that Plus while keeping
-/// the other (pat-independent) factors as-is.
-fn expand_with_pattern(expr: &Expr, pat: &Expr) -> Expr {
-  if !contains_pattern(expr, pat) {
-    return expr.clone();
-  }
-  let plus_args: Option<Vec<Expr>> = match expr {
-    Expr::FunctionCall { name, args } if name == "Plus" => Some(args.to_vec()),
-    Expr::BinaryOp {
-      op: BinaryOperator::Plus,
-      left,
-      right,
-    } => Some(vec![*left.clone(), *right.clone()]),
-    Expr::BinaryOp {
-      op: BinaryOperator::Minus,
-      left,
-      right,
-    } => Some(vec![
-      *left.clone(),
-      Expr::UnaryOp {
-        op: UnaryOperator::Minus,
-        operand: right.clone(),
-      },
-    ]),
-    _ => None,
-  };
-  if let Some(terms) = plus_args {
-    let mut flat: Vec<Expr> = Vec::new();
-    for t in &terms {
-      let exp = expand_with_pattern(t, pat);
-      flatten_plus_into(&exp, &mut flat);
-    }
-    return plus(flat);
-  }
-  let times_args: Option<Vec<Expr>> = match expr {
-    Expr::FunctionCall { name, args } if name == "Times" => Some(args.to_vec()),
-    Expr::BinaryOp {
-      op: BinaryOperator::Times,
-      left,
-      right,
-    } => Some(vec![*left.clone(), *right.clone()]),
-    _ => None,
-  };
-  if let Some(factors) = times_args {
-    let plus_idx = factors.iter().position(|f| {
-      contains_pattern(f, pat)
-        && (matches!(f, Expr::FunctionCall { name, .. } if name == "Plus")
-          || matches!(
-            f,
-            Expr::BinaryOp {
-              op: BinaryOperator::Plus | BinaryOperator::Minus,
-              ..
-            }
-          ))
-    });
-    if let Some(idx) = plus_idx {
-      let plus_factor = factors[idx].clone();
-      let other_factors: Vec<Expr> = factors
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| *i != idx)
-        .map(|(_, e)| e.clone())
-        .collect();
-      let plus_terms: Vec<Expr> = match &plus_factor {
-        Expr::FunctionCall { name, args } if name == "Plus" => args.to_vec(),
-        Expr::BinaryOp {
-          op: BinaryOperator::Plus,
-          left,
-          right,
-        } => vec![*left.clone(), *right.clone()],
-        Expr::BinaryOp {
-          op: BinaryOperator::Minus,
-          left,
-          right,
-        } => vec![
-          *left.clone(),
-          Expr::UnaryOp {
-            op: UnaryOperator::Minus,
-            operand: right.clone(),
-          },
-        ],
-        _ => return expr.clone(),
-      };
-      let mut new_terms: Vec<Expr> = Vec::new();
-      for t in &plus_terms {
-        let mut new_factors = other_factors.clone();
-        new_factors.push(t.clone());
-        let times = times(new_factors);
-        let evaluated =
-          crate::evaluator::evaluate_expr_to_expr(&times).unwrap_or(times);
-        let exp = expand_with_pattern(&evaluated, pat);
-        flatten_plus_into(&exp, &mut new_terms);
-      }
-      return plus(new_terms);
-    }
-    return expr.clone();
-  }
-  let pow_parts: Option<(Expr, Expr)> = match expr {
-    Expr::FunctionCall { name, args } if name == "Power" && args.len() == 2 => {
-      Some((args[0].clone(), args[1].clone()))
-    }
-    Expr::BinaryOp {
-      op: BinaryOperator::Power,
-      left,
-      right,
-    } => Some((*left.clone(), *right.clone())),
-    _ => None,
-  };
-  if let Some((base, exp)) = pow_parts
-    && let Expr::Integer(n) = exp
-    && n > 0
-    && contains_pattern(&base, pat)
-    && (matches!(&base, Expr::FunctionCall { name, .. } if name == "Plus")
-      || matches!(
-        &base,
-        Expr::BinaryOp {
-          op: BinaryOperator::Plus | BinaryOperator::Minus,
-          ..
-        }
-      ))
-  {
-    let fully = expand_and_combine(expr);
-    return expand_with_pattern(&fully, pat);
-  }
-  expr.clone()
+/// `Expand[expr, pat]`: the parts of `expr` free of `pat` are kept as they
+/// are, every other part is expanded. Each largest compound part free of
+/// `pat` is held as a fresh symbol while `Expand` runs:
+/// `Expand[(1 + x)^2 (1 + y)^2, y]` is
+/// `(1 + x)^2 + 2 (1 + x)^2 y + (1 + x)^2 y^2`.
+fn expand_with_pattern(
+  expr: &Expr,
+  pat: &Expr,
+) -> Result<Expr, InterpreterError> {
+  let context = expr_to_string(expr);
+  let mut frozen: Vec<(Expr, Expr)> = Vec::new();
+  let held = freeze_free_parts(expr, pat, &context, &mut frozen);
+  let expanded = expand_ast(&[held])?;
+  let restored = frozen.iter().fold(expanded, |e, (symbol, part)| {
+    super::substitute_expr(&e, symbol, part)
+  });
+  crate::evaluator::evaluate_expr_to_expr(&restored)
 }
 
-/// Flatten a Plus chain into `out`, treating non-Plus expressions as a
-/// single term. Used to preserve input-order during recursion.
-fn flatten_plus_into(expr: &Expr, out: &mut Vec<Expr>) {
-  match expr {
-    Expr::FunctionCall { name, args } if name == "Plus" => {
-      for a in args {
-        flatten_plus_into(a, out);
-      }
-    }
-    Expr::BinaryOp {
-      op: BinaryOperator::Plus,
-      left,
-      right,
-    } => {
-      flatten_plus_into(left, out);
-      flatten_plus_into(right, out);
-    }
-    Expr::BinaryOp {
-      op: BinaryOperator::Minus,
-      left,
-      right,
-    } => {
-      flatten_plus_into(left, out);
-      out.push(Expr::UnaryOp {
-        op: UnaryOperator::Minus,
-        operand: right.clone(),
-      });
-    }
-    _ => out.push(expr.clone()),
+/// Replace each largest compound part of `e` free of `pat` by a fresh
+/// symbol, recording the pairs in `frozen`.
+fn freeze_free_parts(
+  e: &Expr,
+  pat: &Expr,
+  context: &str,
+  frozen: &mut Vec<(Expr, Expr)>,
+) -> Expr {
+  let atom = matches!(
+    e,
+    Expr::Identifier(_)
+      | Expr::Constant(_)
+      | Expr::Integer(_)
+      | Expr::BigInteger(_)
+      | Expr::Real(_)
+      | Expr::BigFloat(..)
+      | Expr::String(_)
+  ) || matches!(e, Expr::FunctionCall { name, .. } if name == "Rational");
+  if atom {
+    return e.clone();
   }
+  if !contains_pattern(e, pat) {
+    if let Some((symbol, _)) = frozen
+      .iter()
+      .find(|(_, part)| crate::evaluator::pattern_matching::expr_equal(part, e))
+    {
+      return symbol.clone();
+    }
+    let mut k = frozen.len();
+    let mut name = format!("WoxiExpandHeld{k}");
+    while context.contains(&name) {
+      k += 1000;
+      name = format!("WoxiExpandHeld{k}");
+    }
+    let symbol = Expr::Identifier(name);
+    frozen.push((symbol.clone(), e.clone()));
+    return symbol;
+  }
+  let frozen_cell = std::cell::RefCell::new(std::mem::take(frozen));
+  let mapped = crate::syntax::map_children(e, &|c| {
+    freeze_free_parts(c, pat, context, &mut frozen_cell.borrow_mut())
+  });
+  *frozen = frozen_cell.into_inner();
+  mapped
 }
 
 /// Extract Trig -> True from an option argument
@@ -828,6 +653,11 @@ fn combine_like_terms(terms: Vec<Expr>) -> Expr {
 
 /// Recursively expand an expression.
 pub fn expand_expr(expr: &Expr) -> Expr {
+  // Under a limit that ran out nothing merges any more: give the input
+  // back instead of multiplying out ever more terms.
+  if crate::evaluator::limit_reached() {
+    return expr.clone();
+  }
   match expr {
     Expr::Integer(_)
     | Expr::Real(_)
@@ -1091,6 +921,9 @@ pub fn is_sum(expr: &Expr) -> bool {
 /// Distribute the product of two expanded expressions.
 /// If either is a sum, produce all cross-products.
 fn distribute_product(left: &Expr, right: &Expr) -> Expr {
+  if crate::evaluator::limit_reached() {
+    return times2(left.clone(), right.clone());
+  }
   let left_terms = collect_additive_terms(left);
   let right_terms = collect_additive_terms(right);
 
@@ -1390,7 +1223,7 @@ fn expand_power(base: &Expr, n: i128) -> Expr {
   for _ in 1..n {
     // A resource limit that ran out leaves a partial result, which the
     // aborting constrained call discards.
-    if crate::evaluator::check_limits().is_err() {
+    if crate::evaluator::limit_reached() {
       break;
     }
     result = distribute_product(&result, base);
@@ -1816,14 +1649,18 @@ pub fn expand_all_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   } else {
     false
   };
-  let mut expanded = expand_all_recursive(&args[0]);
+  // `ExpandAll[expr, patt]` leaves the parts free of `patt` unexpanded.
+  let pattern =
+    (args.len() == 2 && modulus.is_none() && !trig && is_pattern_arg(&args[1]))
+      .then(|| &args[1]);
+  let mut expanded = expand_all_recursive(&args[0], pattern);
   if trig {
     // After the recursive Power/Times expansion, apply trig identities
     // to every Sin/Cos/Tan etc. that survives. Re-expand the result so
     // any new Sum*Sum products from the addition formulas distribute.
     expanded = crate::functions::math_ast::trig_expand_ast(&[expanded])
       .unwrap_or_else(|_| args[0].clone());
-    expanded = expand_all_recursive(&expanded);
+    expanded = expand_all_recursive(&expanded, None);
   }
   if let Some(m) = modulus {
     // wolframscript keeps the fraction `(num)/(den)` together when a
@@ -1838,7 +1675,12 @@ pub fn expand_all_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 }
 
 /// Recursively expand all subexpressions, then expand at the top level
-fn expand_all_recursive(expr: &Expr) -> Expr {
+fn expand_all_recursive(expr: &Expr, pat: Option<&Expr>) -> Expr {
+  if let Some(p) = pat
+    && !contains_pattern(expr, p)
+  {
+    return expr.clone();
+  }
   match expr {
     Expr::Integer(_)
     | Expr::Real(_)
@@ -1848,8 +1690,8 @@ fn expand_all_recursive(expr: &Expr) -> Expr {
     | Expr::Slot(_) => expr.clone(),
 
     Expr::BinaryOp { op, left, right } => {
-      let left_exp = expand_all_recursive(left);
-      let right_exp = expand_all_recursive(right);
+      let left_exp = expand_all_recursive(left, pat);
+      let right_exp = expand_all_recursive(right, pat);
       // Power[sum, -|n|] with n >= 2: ExpandAll expands denominators too,
       // so expand sum^|n| and wrap in Power[..., -1]. Regular Expand does
       // not do this; it's specifically an ExpandAll feature.
@@ -1865,11 +1707,11 @@ fn expand_all_recursive(expr: &Expr) -> Expr {
         return pow(expanded, Expr::Integer(-1));
       }
       // After recursively expanding sub-expressions, expand at this level
-      expand_and_combine(&binop(*op, left_exp, right_exp))
+      expand_all_level(&binop(*op, left_exp, right_exp), pat)
     }
 
     Expr::UnaryOp { op, operand } => {
-      let operand_exp = expand_all_recursive(operand);
+      let operand_exp = expand_all_recursive(operand, pat);
       expand_and_combine(&Expr::UnaryOp {
         op: *op,
         operand: Box::new(operand_exp),
@@ -1883,7 +1725,7 @@ fn expand_all_recursive(expr: &Expr) -> Expr {
       let expanded_operands: Vec<Expr> = operands
         .iter()
         .map(|op| {
-          let expanded = expand_all_recursive(op);
+          let expanded = expand_all_recursive(op, pat);
           expand_and_combine(&expanded)
         })
         .collect();
@@ -1897,8 +1739,9 @@ fn expand_all_recursive(expr: &Expr) -> Expr {
       // ExpandAll[(expr1)[expr2]] expands inside both the head expression
       // and each curried argument (matches Wolfram, where
       // `ExpandAll[((1+x)(1+y))[x]]` produces `(1 + x + y + x*y)[x]`).
-      let func_exp = expand_all_recursive(func);
-      let args_exp: Vec<Expr> = args.iter().map(expand_all_recursive).collect();
+      let func_exp = expand_all_recursive(func, pat);
+      let args_exp: Vec<Expr> =
+        args.iter().map(|e| expand_all_recursive(e, pat)).collect();
       Expr::CurriedCall {
         func: Box::new(func_exp),
         args: args_exp,
@@ -1906,12 +1749,12 @@ fn expand_all_recursive(expr: &Expr) -> Expr {
     }
 
     Expr::List(items) => {
-      Expr::List(items.iter().map(expand_all_recursive).collect())
+      Expr::List(items.iter().map(|e| expand_all_recursive(e, pat)).collect())
     }
 
     Expr::FunctionCall { name, args } => {
       let expanded_args: Vec<Expr> =
-        args.iter().map(expand_all_recursive).collect();
+        args.iter().map(|e| expand_all_recursive(e, pat)).collect();
       // After expanding sub-expressions, expand at this level for Plus/Times/Power
       match name.as_str() {
         // Power[sum, -|n|] with n >= 1: ExpandAll expands denominators too,
@@ -1930,10 +1773,13 @@ fn expand_all_recursive(expr: &Expr) -> Expr {
           let expanded = expand_power(&expanded_args[0], pos_exp);
           pow(expanded, Expr::Integer(-1))
         }
-        "Plus" | "Times" | "Power" => expand_and_combine(&Expr::FunctionCall {
-          name: name.clone(),
-          args: expanded_args.into(),
-        }),
+        "Plus" | "Times" | "Power" => expand_all_level(
+          &Expr::FunctionCall {
+            name: name.clone(),
+            args: expanded_args.into(),
+          },
+          pat,
+        ),
         _ => Expr::FunctionCall {
           name: name.clone(),
           args: expanded_args.into(),
@@ -1943,6 +1789,112 @@ fn expand_all_recursive(expr: &Expr) -> Expr {
 
     _ => expr.clone(),
   }
+}
+
+/// One level of `ExpandAll`: `Expand`, and the denominators of the terms
+/// expanded as well (`ExpandAll[1/(x (1 + x))]` is `(x + x^2)^(-1)`,
+/// which `Expand` leaves alone).
+fn expand_all_level(expr: &Expr, pat: Option<&Expr>) -> Expr {
+  if let Some(p) = pat {
+    return expand_all_level_with_pattern(expr, p);
+  }
+  let expanded = expand_and_combine(expr);
+  // The expansion comes back as raw operator nodes: the check reads the
+  // canonical `Times`/`Power` calls.
+  let Ok(canonical) = crate::evaluator::evaluate_expr_to_expr(&expanded) else {
+    return expanded;
+  };
+  if !has_compound_denominator(&canonical) {
+    return expanded;
+  }
+  let with_denominators = expand_denominator_recursive(&canonical);
+  crate::evaluator::evaluate_expr_to_expr(&with_denominators)
+    .unwrap_or(with_denominators)
+}
+
+/// One level of `ExpandAll[expr, patt]`: `Expand[expr, patt]`, and the
+/// denominators that contain `patt` expanded the same way
+/// (`ExpandAll[1/((1 + y) (1 - x)), x]` is `(1 + y - x (1 + y))^(-1)`).
+fn expand_all_level_with_pattern(expr: &Expr, pat: &Expr) -> Expr {
+  let eval = |e: &Expr| {
+    crate::evaluator::evaluate_expr_to_expr(e).unwrap_or_else(|_| e.clone())
+  };
+  let expanded = eval(
+    &expand_ast(&[expr.clone(), pat.clone()]).unwrap_or_else(|_| expr.clone()),
+  );
+  let terms: Vec<Expr> = match &expanded {
+    Expr::FunctionCall { name, args } if name == "Plus" => args.to_vec(),
+    other => vec![other.clone()],
+  };
+  let rebuilt: Vec<Expr> = terms
+    .iter()
+    .map(|term| {
+      let denominator = eval(&call("Denominator", vec![term.clone()]));
+      if matches!(denominator, Expr::Integer(1))
+        || !contains_pattern(&denominator, pat)
+      {
+        return term.clone();
+      }
+      let numerator = eval(&call("Numerator", vec![term.clone()]));
+      let denominator = eval(
+        &expand_ast(&[denominator.clone(), pat.clone()]).unwrap_or(denominator),
+      );
+      eval(&times(vec![numerator, pow(denominator, Expr::Integer(-1))]))
+    })
+    .collect();
+  eval(&plus(rebuilt))
+}
+
+/// Whether a term of `expr` divides by a product or a sum.
+fn has_compound_denominator(expr: &Expr) -> bool {
+  // The base of a reciprocal power, in either spelling.
+  fn reciprocal_base(e: &Expr) -> Option<&Expr> {
+    let (base, exponent) = match e {
+      Expr::FunctionCall { name, args }
+        if name == "Power" && args.len() == 2 =>
+      {
+        (&args[0], &args[1])
+      }
+      Expr::BinaryOp {
+        op: BinaryOperator::Power,
+        left,
+        right,
+      } => (left.as_ref(), right.as_ref()),
+      _ => return None,
+    };
+    let negative = matches!(exponent, Expr::Integer(n) if *n < 0)
+      || matches!(exponent, Expr::FunctionCall { name, args }
+        if name == "Rational"
+          && matches!(args.first(), Some(Expr::Integer(n)) if *n < 0));
+    negative.then_some(base)
+  }
+  fn is_product(e: &Expr) -> bool {
+    matches!(e, Expr::FunctionCall { name, .. } if name == "Times")
+      || matches!(
+        e,
+        Expr::BinaryOp {
+          op: BinaryOperator::Times,
+          ..
+        }
+      )
+  }
+  let terms: Vec<&Expr> = match expr {
+    Expr::FunctionCall { name, args } if name == "Plus" => {
+      args.iter().collect()
+    }
+    other => vec![other],
+  };
+  terms.into_iter().any(|term| {
+    let factors: Vec<&Expr> = match term {
+      Expr::FunctionCall { name, args } if name == "Times" => {
+        args.iter().collect()
+      }
+      other => vec![other],
+    };
+    let bases: Vec<&Expr> =
+      factors.iter().filter_map(|f| reciprocal_base(f)).collect();
+    bases.len() > 1 || bases.iter().any(|b| is_sum(b) || is_product(b))
+  })
 }
 
 // ─── ExpandNumerator ───────────────────────────────────────────────

@@ -18,3 +18,11 @@ Which sample the repeated edge puts in the corner of each window:
 $ wo 'ImageData[ImageFilter[#[[1, 1]] &, Image[{{0., 1., 0.}, {1., 0., 1.}, {0., 1., 0.}}], 1]]'
 {{0., 0., 1.}, {0., 0., 1.}, {1., 1., 0.}}
 ```
+
+With `Interleaving -> True` the function sees the window as a matrix of whole
+pixels and answers the new pixel's list of channel values:
+
+```scrut
+$ wo 'ImageData[ImageFilter[Reverse[#[[2, 2]]] &, Image[{{{1., 0., 0.}, {0., 1., 0.}}}], 1, Interleaving -> True]]'
+{{{0., 0., 1.}, {0., 1., 0.}}}
+```

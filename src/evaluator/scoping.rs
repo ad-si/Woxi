@@ -1370,6 +1370,29 @@ pub fn set_part_deep(
     *expr = symbolic;
   }
 
+  // A call with a compound head (`s[a][3, 1, 2]`) is assigned into under a
+  // placeholder symbol head, which gets the real head back afterwards
+  // unless the assignment replaced the head itself (`v[[0]] = g`).
+  if let Expr::CurriedCall { func, args } = expr {
+    const PLACEHOLDER: &str = "Woxi`Private`$CompoundHead";
+    let func = func.as_ref().clone();
+    let mut call = Expr::FunctionCall {
+      name: PLACEHOLDER.to_string(),
+      args: std::mem::take(args).into(),
+    };
+    let result = set_part_deep(&mut call, indices, value);
+    *expr = match call {
+      Expr::FunctionCall { ref name, ref args } if name == PLACEHOLDER => {
+        Expr::CurriedCall {
+          func: Box::new(func),
+          args: args.to_vec(),
+        }
+      }
+      other => other,
+    };
+    return result;
+  }
+
   // An operator form (`a -> b`, `x + y`, `a == b`, …) is a call of its head
   // like any other; spell it as one so its parts can be assigned.
   if !matches!(
@@ -2107,6 +2130,19 @@ fn collect_pattern_names(expr: &Expr, out: &mut Vec<String>) {
         out.push(n.clone());
       }
       collect_pattern_names(&args[1], out);
+    }
+    // A pattern as the head (`h_[___]`, `h_Symbol[x_]`) is stored in the
+    // call's name; its variable is the part before the first `_`.
+    Expr::FunctionCall { name, args }
+      if name.find('_').is_some_and(|i| i > 0) =>
+    {
+      let var = &name[..name.find('_').unwrap()];
+      if !out.iter().any(|n| n == var) {
+        out.push(var.to_string());
+      }
+      for arg in args {
+        collect_pattern_names(arg, out);
+      }
     }
     _ => {
       for child in crate::syntax::expr_children(expr) {

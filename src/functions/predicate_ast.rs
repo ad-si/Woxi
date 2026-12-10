@@ -3397,23 +3397,31 @@ pub fn possible_zero_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(bool_expr(false));
   }
 
-  // 5. Simplify the expression and check
+  // 5. Evaluate at complex sample points for the free symbols, at growing
+  //    precision (see `zero_test` for how Wolfram's rules are matched).
+  if let Some(zero) =
+    crate::functions::math_ast::zero_test::numeric_zero_test(expr)
+  {
+    return Ok(bool_expr(zero));
+  }
+
+  // 6. Simplify the expression and check
   let simplified = crate::functions::polynomial_ast::simplify_expr(expr);
   if is_structural_zero(&simplified) {
     return Ok(bool_expr(true));
   }
 
-  // 6. Try numeric evaluation on the simplified expression
+  // 7. Try numeric evaluation on the simplified expression
   if let Some(val) = crate::functions::math_ast::try_eval_to_f64(&simplified) {
     return Ok(bool_expr(val.abs() < 1e-10));
   }
 
-  // 7. Try numeric evaluation on the original expression
+  // 8. Try numeric evaluation on the original expression
   if let Some(val) = crate::functions::math_ast::try_eval_to_f64(expr) {
     return Ok(bool_expr(val.abs() < 1e-10));
   }
 
-  // 8. For complex-valued expressions, evaluate via N[] and check magnitude.
+  // 9. For complex-valued expressions, evaluate via N[] and check magnitude.
   let n_call = call1("N", expr.clone());
   if let Ok(num) = crate::evaluator::evaluate_expr_to_expr(&n_call)
     && let Some((re, im)) =
@@ -3423,7 +3431,7 @@ pub fn possible_zero_q_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(bool_expr(true));
   }
 
-  // 9. For expressions we can't evaluate numerically, return False
+  // 10. For expressions we can't evaluate numerically, return False
   // (matches Wolfram behavior for symbolic unknowns like x)
   Ok(bool_expr(false))
 }

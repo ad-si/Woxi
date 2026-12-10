@@ -176,7 +176,9 @@ pub fn map_ast(func: &Expr, list: &Expr) -> Result<Expr, InterpreterError> {
               }
             })
             .collect();
-          crate::evaluator::evaluate_function_call_ast(&head, &mapped?)
+          crate::functions::expr_form::evaluate_with_head_of(
+            list, &head, mapped?,
+          )
         }
         ExprForm::Atom(_) => {
           // Atomic expression: Map[f, atom] returns atom unchanged
@@ -1265,7 +1267,9 @@ pub fn map_indexed_ast(
           apply_func_to_two_args(func, child, &index)
         })
         .collect();
-      return crate::evaluator::evaluate_function_call_ast(&head, &mapped?);
+      return crate::functions::expr_form::evaluate_with_head_of(
+        list, &head, mapped?,
+      );
     }
   };
 

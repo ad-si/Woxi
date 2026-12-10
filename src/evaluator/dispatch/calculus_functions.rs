@@ -292,6 +292,41 @@ fn numeric_derivative(func_name: &str, n: usize, x0: f64) -> Option<f64> {
   best.is_finite().then_some(best)
 }
 
+/// An unevaluated derivative as the Wolfram Language holds it. The operator
+/// form `Derivative[n][f][x]` is flattened to `Derivative[n, f, x]` while it
+/// evaluates; what is left over is curried back, `Derivative[1][f][x]` (and
+/// `Derivative[1][f]`), so its head is `Derivative[1][f]` and its length 1.
+/// A number in the second slot belongs to a multi-index `Derivative[1, 0]`,
+/// which stays as it is.
+fn curried_derivative(args: &[Expr]) -> Expr {
+  let is_number = |e: &Expr| {
+    matches!(
+      e,
+      Expr::Integer(_)
+        | Expr::BigInteger(_)
+        | Expr::Real(_)
+        | Expr::BigFloat(..)
+    )
+  };
+  if !(2..=3).contains(&args.len())
+    || !is_number(&args[0])
+    || is_number(&args[1])
+  {
+    return unevaluated("Derivative", args);
+  }
+  let operator = Expr::CurriedCall {
+    func: Box::new(call1("Derivative", args[0].clone())),
+    args: vec![args[1].clone()],
+  };
+  match args.get(2) {
+    Some(point) => Expr::CurriedCall {
+      func: Box::new(operator),
+      args: vec![point.clone()],
+    },
+    None => operator,
+  }
+}
+
 pub fn dispatch_calculus_functions(
   name: &str,
   args: &[Expr],
@@ -338,7 +373,7 @@ pub fn dispatch_calculus_functions(
           return Some(Ok(Expr::Real(v)));
         }
       }
-      return Some(Ok(unevaluated("Derivative", args)));
+      return Some(Ok(curried_derivative(args)));
     }
     "Derivative" if args.len() == 2 => {
       // Derivative[m][Derivative[n][f]] → Derivative[m + n][f]
@@ -418,7 +453,7 @@ pub fn dispatch_calculus_functions(
           }));
         }
       }
-      return Some(Ok(unevaluated("Derivative", args)));
+      return Some(Ok(curried_derivative(args)));
     }
     "Derivative" if args.len() == 1 => {
       return Some(Ok(unevaluated("Derivative", args)));
@@ -1315,11 +1350,8 @@ fn unknown_function_of<'a>(expr: &'a Expr, t: &str) -> Option<&'a str> {
 
 /// L[f^(n)(t)] = s^n L[f(t)] - Σ_k s^(n-1-k) f^(k)(0) for an unknown f.
 fn laplace_of_derivative(expr: &Expr, t: &str, s: &Expr) -> Option<Expr> {
-  // Derivative[n][f][t] is stored flat as Derivative[n, f, t].
-  let Expr::FunctionCall { name, args } = expr else {
-    return None;
-  };
-  if name != "Derivative" || args.len() != 3 {
+  let args = crate::syntax::derivative_call_args(expr)?;
+  if args.len() != 3 {
     return None;
   }
   let (Expr::Integer(n), Expr::Identifier(f), Expr::Identifier(v)) =

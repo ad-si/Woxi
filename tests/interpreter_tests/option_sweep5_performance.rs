@@ -808,3 +808,57 @@ mod sparse_array_direct_paths {
     );
   }
 }
+
+// Once a limit fired, the infallible expansion, Together, Cancel and
+// Simplify code kept running on aborted arithmetic, where like terms no
+// longer merge: giving up on a Factor that takes 0.05 s took 13 s, and on
+// Simplify seconds and hundreds of MB.
+mod time_constrained_symbolic {
+  use super::*;
+
+  const E: &str = "e = (Exp[-I x] + Exp[I x])/(2 (1 + (Exp[-I x] + Exp[I x])/2) \
+     (1 - Power[Exp[-I x] - Exp[I x], 2]/(12 Power[1 + (Exp[-I x] + Exp[I x])/2, 2]))) \
+     - ((Exp[-I x] + Exp[I x])/(2 (1 + (Exp[-I x] + Exp[I x])/2)) \
+     - Power[Exp[-I x] - Exp[I x], 2]/(4 Power[1 + (Exp[-I x] + Exp[I x])/2, 2]))\
+     /(1 - Power[Exp[-I x] - Exp[I x], 2]/(4 Power[1 + (Exp[-I x] + Exp[I x])/2, 2]));";
+
+  #[test]
+  fn factor_gives_up_promptly() {
+    clear_state();
+    interpret(E).unwrap();
+    let start = std::time::Instant::now();
+    assert_eq!(
+      interpret("Table[TimeConstrained[Factor[e], 0.002, \"to\"], {3}]")
+        .unwrap(),
+      "{to, to, to}"
+    );
+    assert!(start.elapsed().as_secs_f64() < 3.0);
+  }
+
+  #[test]
+  fn simplify_gives_up_promptly() {
+    clear_state();
+    interpret(E).unwrap();
+    let start = std::time::Instant::now();
+    assert_eq!(
+      interpret("Table[TimeConstrained[Simplify[e], 0.01, \"to\"], {5}]")
+        .unwrap(),
+      "{to, to, to, to, to}"
+    );
+    assert!(start.elapsed().as_secs_f64() < 3.0);
+  }
+
+  #[test]
+  fn ample_limit_changes_nothing() {
+    clear_state();
+    interpret(E).unwrap();
+    assert_eq!(
+      interpret(
+        "{TimeConstrained[Factor[e], 30, \"to\"] === Factor[e], \
+         TimeConstrained[Simplify[e], 30, \"to\"] === Simplify[e]}"
+      )
+      .unwrap(),
+      "{True, True}"
+    );
+  }
+}

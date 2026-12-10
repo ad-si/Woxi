@@ -1897,7 +1897,7 @@ fn split_interpenetrating(
   camera: &Camera,
 ) {
   let n = verts.len();
-  if !(2..=SPLIT_MAX_TRIANGLES).contains(&n) {
+  if !(2..=SPLIT_MAX_TRIANGLES).contains(&n) || n >= split_result_limit(n) {
     return;
   }
   let projected: Vec<_> = triangles.iter().map(|t| t.projected).collect();
@@ -1955,6 +1955,13 @@ fn split_interpenetrating(
   apply_split_planes(verts, triangles, &planes, camera);
 }
 
+/// Most triangles a scene of `n` triangles may be cut into. Besides the
+/// absolute cap, a scene whose faces cross everywhere (a tube thicker than
+/// its curve) must not grow beyond a few times its size.
+fn split_result_limit(n: usize) -> usize {
+  SPLIT_MAX_RESULT_TRIANGLES.min((SPLIT_MAX_GROWTH * n).max(SPLIT_MIN_BUDGET))
+}
+
 /// Cuts each triangle `k` along the planes of the triangles `planes[k]`
 /// names, replacing it by the pieces, within the scene's split budget.
 fn apply_split_planes(
@@ -1963,10 +1970,13 @@ fn apply_split_planes(
   planes: &[Vec<usize>],
   camera: &Camera,
 ) {
-  if planes.iter().all(std::vec::Vec::is_empty) {
+  let n = verts.len();
+  // Every cut adds at least one triangle, so a scene already at its split
+  // budget stays as it is; cutting it anyway only to drop every piece
+  // again took seconds per redraw of a large tube scene.
+  if n >= split_result_limit(n) || planes.iter().all(std::vec::Vec::is_empty) {
     return;
   }
-  let n = verts.len();
   let original = verts.clone();
   // Cut every triangle first, then count what the cuts cost.
   let mut cuts: Vec<Option<Vec<Vec<(Point3D, bool)>>>> = triangles
@@ -1988,10 +1998,7 @@ fn apply_split_planes(
   let piece_triangles = |pieces: &Vec<Vec<(Point3D, bool)>>| -> usize {
     pieces.iter().map(|poly| poly.len() - 2).sum()
   };
-  // Besides the absolute cap, a scene whose faces cross everywhere (a tube
-  // thicker than its curve) must not grow beyond a few times its size.
-  let limit = SPLIT_MAX_RESULT_TRIANGLES
-    .min((SPLIT_MAX_GROWTH * n).max(SPLIT_MIN_BUDGET));
+  let limit = split_result_limit(n);
   let mut total: usize = cuts
     .iter()
     .map(|c| c.as_ref().map_or(1, piece_triangles))
@@ -2078,6 +2085,11 @@ fn split_depth_cycles(
     let projected: Vec<_> = triangles.iter().map(|t| t.projected).collect();
     let opacities: Vec<_> = triangles.iter().map(|t| t.opacity).collect();
     let after = depth_order_edges(verts, &projected, &opacities, camera, false);
+    // No cut fits into a scene already at its split budget (see
+    // `apply_split_planes`), so the cycles are not looked for.
+    if n >= split_result_limit(n) {
+      return Some(after);
+    }
     let (component, count) = strongly_connected_components(&after);
     let tolerance = near_coplanar_tolerance(verts);
     let mut size = vec![0usize; count];
@@ -5526,8 +5538,117 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   )?;
   // A `PlotLabel` sets a title above the finished picture.
   let svg = with_plot_label(svg, args, svg_width, svg_height);
-  // `PlotLegends` sets a swatch per surface to the right of the picture.
-  let svg = match args[3..].iter().find_map(|o| match o {
+  // `PlotLegends` sets a swatch per surface beside the picture.
+  let svg = match plot3d_legend(&args[3..], &bodies) {
+    Some((labels, colors, position)) => {
+      with_plot3d_legend(svg, &labels, &colors, position)
+    }
+    None => svg,
+  };
+
+  Ok(crate::plot3d_result_with_structure(svg, structure))
+}
+
+/// The swatch legend a surface plot's `PlotLegends` option asks for: the
+/// label and swatch color of each surface (in its `PlotStyle`, or else the
+/// default surface color), and where the legend is placed. `bodies` names
+/// the surfaces of an `Automatic` or `"Expressions"` legend; when empty
+/// (the plot is only known by its options, as when `Show` re-renders it),
+/// only explicit labels are shown. `None` without a `PlotLegends` option.
+pub(crate) fn plot3d_legend(
+  options: &[Expr],
+  bodies: &[&Expr],
+) -> Option<(
+  Vec<String>,
+  Vec<(u8, u8, u8)>,
+  crate::functions::plot::LegendPosition,
+)> {
+  let option = |want: &str| {
+    options.iter().find_map(|o| match o {
+      Expr::Rule {
+        pattern,
+        replacement,
+      } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == want) => {
+        Some(replacement.as_ref())
+      }
+      _ => None,
+    })
+  };
+  let spec = option("PlotLegends")?;
+  let (mut labels, automatic, expressions, position) =
+    crate::functions::plot::parse_plot_legends(spec);
+  // `SwatchLegend[{c1, c2, …}, {l1, l2, …}]` gives the swatch colors.
+  let swatch_colors: Option<Vec<(u8, u8, u8)>> = {
+    let inner = match spec {
+      Expr::FunctionCall { name, args }
+        if name == "Placed" && !args.is_empty() =>
+      {
+        &args[0]
+      }
+      other => other,
+    };
+    match inner {
+      Expr::FunctionCall { name, args }
+        if name == "SwatchLegend"
+          && matches!(args.get(1), Some(Expr::List(_))) =>
+      {
+        match &args[0] {
+          Expr::List(colors) => colors
+            .iter()
+            .map(|c| {
+              crate::functions::graphics::parse_color(c).map(|c| {
+                let q = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+                (q(c.r), q(c.g), q(c.b))
+              })
+            })
+            .collect(),
+          _ => None,
+        }
+      }
+      _ => None,
+    }
+  };
+  if !bodies.is_empty() {
+    if expressions || (automatic && labels.is_empty()) {
+      labels = bodies
+        .iter()
+        .map(|b| crate::syntax::expr_to_string(b))
+        .collect();
+    }
+    labels.truncate(bodies.len());
+  }
+  let surfaces = if bodies.is_empty() {
+    labels.len()
+  } else {
+    bodies.len()
+  };
+  let plot_styles: Vec<StyleState3D> = option("PlotStyle")
+    .map_or_default(|e| parse_plot_style_3d(e, surfaces.max(1)));
+  if let Some(colors) = swatch_colors {
+    return Some((labels, colors, position));
+  }
+  let colors = (0..labels.len())
+    .map(|i| {
+      plot_style_for_surface(&plot_styles, i)
+        .and_then(|s| s.color)
+        .unwrap_or_else(|| {
+          let c = crate::functions::lighting3d::theme_surface(i).0;
+          let q = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+          (q(c[0]), q(c[1]), q(c[2]))
+        })
+    })
+    .collect();
+  Some((labels, colors, position))
+}
+
+/// The entries of a surface plot's legend in symbolic form, for `Show` to
+/// merge the legends of several plots: the labels, their swatch colors and
+/// the `Placed` position (if any). `None` unless `PlotLegends` lists the
+/// labels (possibly in a `SwatchLegend`).
+pub(crate) fn plot3d_legend_entries(
+  options: &[Expr],
+) -> Option<(Vec<Expr>, Vec<Expr>, Option<Expr>)> {
+  let spec = options.iter().find_map(|o| match o {
     Expr::Rule {
       pattern,
       replacement,
@@ -5535,31 +5656,62 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Some(replacement.as_ref())
     }
     _ => None,
-  }) {
-    Some(spec) => {
-      let (mut labels, automatic, expressions, _) =
-        crate::functions::plot::parse_plot_legends(spec);
-      if expressions || (automatic && labels.is_empty()) {
-        labels = bodies
-          .iter()
-          .map(|b| crate::syntax::expr_to_string(b))
-          .collect();
-      }
-      labels.truncate(bodies.len());
-      crate::functions::chart::with_chart_legend(svg, &labels, |i| {
-        plot_style_for_surface(&plot_styles, i)
-          .and_then(|s| s.color)
-          .unwrap_or_else(|| {
-            let c = crate::functions::lighting3d::theme_surface(i).0;
-            let q = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-            (q(c[0]), q(c[1]), q(c[2]))
-          })
-      })
+  })?;
+  let (inner, position) = match spec {
+    Expr::FunctionCall { name, args }
+      if name == "Placed" && args.len() == 2 =>
+    {
+      (&args[0], Some(args[1].clone()))
     }
-    None => svg,
+    other => (other, None),
   };
+  let labels = match inner {
+    Expr::List(labels) => labels.to_vec(),
+    Expr::FunctionCall { name, args } if name == "SwatchLegend" => {
+      match args.get(1) {
+        Some(Expr::List(labels)) => labels.to_vec(),
+        _ => return None,
+      }
+    }
+    _ => return None,
+  };
+  let (_, colors, _) = plot3d_legend(options, &[])?;
+  let colors = colors
+    .iter()
+    .take(labels.len())
+    .map(|&(r, g, b)| Expr::FunctionCall {
+      name: "RGBColor".to_string(),
+      args: [r, g, b]
+        .iter()
+        .map(|&c| Expr::Real(f64::from(c) / 255.0))
+        .collect::<Vec<_>>()
+        .into(),
+    })
+    .collect();
+  Some((labels, colors, position))
+}
 
-  Ok(crate::plot3d_result_with_structure(svg, structure))
+/// Set a surface plot's swatch legend (see [`plot3d_legend`]) beside the
+/// picture, or in a row below or above it when it is `Placed` there.
+pub(crate) fn with_plot3d_legend(
+  svg: String,
+  labels: &[String],
+  colors: &[(u8, u8, u8)],
+  position: crate::functions::plot::LegendPosition,
+) -> String {
+  use crate::functions::plot::LegendPosition;
+  let color = |i: usize| colors.get(i).copied().unwrap_or((0, 0, 0));
+  match position {
+    LegendPosition::Bottom | LegendPosition::Top => {
+      crate::functions::chart::with_chart_legend_row_placed(
+        svg,
+        labels,
+        color,
+        position == LegendPosition::Top,
+      )
+    }
+    _ => crate::functions::chart::with_chart_legend(svg, labels, color),
+  }
 }
 
 /// Whether a triangle is filled in its one `color`: it has no corner
@@ -18905,7 +19057,7 @@ fn letterboxed_graphics3d(
       .into(),
     )),
   };
-  let inner = match graphics3d_ast(&inner_args) {
+  let inner = match graphics3d_scene_ast(&inner_args) {
     Ok(inner) => inner,
     Err(e) => return Some(Err(e)),
   };
@@ -18971,12 +19123,29 @@ fn letterboxed_graphics3d(
 }
 
 pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let mut result = graphics3d_scene_ast(args)?;
+  // The symbolic form of a surface plot keeps its `PlotLegends`, so the
+  // plot drawn again (by `Show`, or to fit a `Pane`) keeps its legend.
+  let options = crate::functions::graphics::graphics_option_args(args);
+  if let Some((labels, colors, position)) =
+    plot3d_legend(options.get(1..).unwrap_or_default(), &[])
+    && let Expr::Graphics { svg, .. } = &mut result
+  {
+    crate::remove_captured_graphics(svg);
+    *svg = with_plot3d_legend(std::mem::take(svg), &labels, &colors, position);
+    crate::capture_graphics(svg);
+  }
+  Ok(result)
+}
+
+/// [`graphics3d_ast`] without the legend: the scene alone.
+fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Math inside a picture keeps its italics even when the picture is drawn
   // as part of an SVG export of a larger expression.
   if crate::functions::graphics::export_upright_letters() {
     return crate::functions::graphics::with_export_upright_letters(
       false,
-      || graphics3d_ast(args),
+      || graphics3d_scene_ast(args),
     );
   }
   let args = &crate::functions::graphics::graphics_option_args(args)[..];
@@ -19722,6 +19891,17 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && !show_box
     && view_distance.is_finite()
     && view_distance >= DISTANT_VIEW_POINT;
+  // A `Manipulate` frame's scene pinned by an explicit `PlotRange` and seen
+  // from the default camera is sphere-framed even at the default size (no
+  // `ImageSize -> {w, h}`), which makes the picture square: Wolfram's
+  // snapshots of a Demonstration's boxed double cone pinned to `PlotRange
+  // -> s` (the cube [-s, s]³, s from 0.5 to 2) keep the cube's outline
+  // the same size, about 0.77× the picture's width, as the sphere around
+  // it gives, and its `Manipulate` records a 360 × 360 picture. Scenes
+  // aimed from an explicit `ViewPoint` keep the outline fit at the
+  // default size (the tori above).
+  let pinned_frame_at_default_size =
+    manipulate_frame && plot_range.is_some() && !explicit_view_point;
   let explicitly_framed = !distant_unboxed_view
     && ((plot_range.is_some() && !elongated_pinned_range)
       || (explicit_view_point && !elongated_automatic_range));
@@ -19729,7 +19909,7 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && !spherical_region_off
     && !OUTLINE_FIT_CELL.get()
     && explicitly_framed
-    && explicit_height
+    && (explicit_height || pinned_frame_at_default_size)
     && aspect_ratio.is_none()
     && (manipulate_frame
       || (!show_box && !full_width && !aspect_full && view_angle.is_none()));
@@ -19899,6 +20079,15 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Cylinder-scene statistics for adaptive tessellation.
   let cylinder_scene = CylinderScene::of(&prims, None);
 
+  // A polygon whose vertices all coincide has neither area nor outline
+  // (e.g. an arrow drawn at zero length): Wolfram draws nothing for it.
+  // It still counted towards the scene's extent above.
+  prims.retain(|p| {
+    !matches!(p, Primitive3D::Polygon3D { points, .. }
+    if points.windows(2).all(|w| {
+      (w[0].x, w[0].y, w[0].z) == (w[1].x, w[1].y, w[1].z)
+    }))
+  });
   drop_covered_duplicate_polygons(&mut prims);
   drop_covered_duplicate_solids(&mut prims);
   let hidden_faces = hidden_cuboid_faces(&prims);
@@ -35220,6 +35409,50 @@ mod painter_order_tests {
           || side_of_plane_within(&verts[j], &verts[i], &camera, 0.0).is_some()
       );
     });
+  }
+
+  #[test]
+  fn split_budget_grows_with_the_scene_up_to_its_cap() {
+    assert_eq!(split_result_limit(10), SPLIT_MIN_BUDGET);
+    assert_eq!(split_result_limit(5000), SPLIT_MAX_GROWTH * 5000);
+    assert_eq!(split_result_limit(50000), SPLIT_MAX_RESULT_TRIANGLES);
+  }
+
+  /// A scene already at its split budget is left whole, and the depth
+  /// cycle pass still hands back the draw-order constraints of every
+  /// triangle, so the painter need not compute them again.
+  #[test]
+  fn scene_at_split_budget_is_not_cut() {
+    let camera = Camera {
+      perspective: None,
+      ..Camera::default()
+    };
+    let p = |x: f64, y: f64, z: f64| Point3D { x, y, z };
+    let crossing = [
+      [p(-1.0, -1.0, 0.0), p(1.0, -1.0, 0.0), p(0.0, 1.0, 0.0)],
+      [p(-1.0, 0.0, -1.0), p(1.0, 0.0, -1.0), p(0.0, 0.0, 1.0)],
+    ];
+    let mut verts = crossing.to_vec();
+    for i in 0..SPLIT_MAX_RESULT_TRIANGLES - 2 {
+      let x = 10.0 + 0.01 * (i % 1000) as f64;
+      let y = 5.0 + 0.01 * (i / 1000) as f64;
+      verts.push([p(x, y, 0.0), p(x + 0.005, y, 0.0), p(x, y + 0.005, 0.0)]);
+    }
+    let n = verts.len();
+    let mut tris: Vec<Triangle> =
+      verts.iter().map(|v| flat_triangle(*v, &camera)).collect();
+    split_interpenetrating(&mut verts, &mut tris, &camera);
+    assert_eq!((verts.len(), tris.len()), (n, n));
+    let edges = split_depth_cycles(&mut verts, &mut tris, &camera);
+    assert_eq!((verts.len(), tris.len()), (n, n));
+    assert_eq!(edges.map(|e| e.len()), Some(n));
+    let coords = |t: &[Point3D; 3]| t.map(|q| (q.x, q.y, q.z));
+    assert!(
+      verts[..2]
+        .iter()
+        .map(coords)
+        .eq(crossing.iter().map(coords))
+    );
   }
 
   /// A crossing pair at the front of a long list is still split: the split

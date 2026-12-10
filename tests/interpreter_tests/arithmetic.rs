@@ -692,6 +692,27 @@ mod arithmetic {
       );
     }
 
+    // Numeric constants scale a term like a number does, and a bare
+    // constant orders as the symbol it is named by (wolframscript-verified).
+    #[test]
+    fn scaled_sum_against_a_constant_or_constant_multiple() {
+      assert_eq!(interpret("Pi - 16 (2x+y)").unwrap(), "Pi - 16*(2*x + y)");
+      assert_eq!(interpret("Pi + 2 (a+b)").unwrap(), "2*(a + b) + Pi");
+      assert_eq!(interpret("E + 2 (D+F)").unwrap(), "E + 2*(D + F)");
+      assert_eq!(interpret("E + (a+b)/2").unwrap(), "(a + b)/2 + E");
+      assert_eq!(interpret("Pi y + (x+y)/2").unwrap(), "Pi*y + (x + y)/2");
+      assert_eq!(interpret("Pi y - 2 (x-y)").unwrap(), "-2*(x - y) + Pi*y");
+      assert_eq!(
+        interpret("Sqrt[2] z + 2 (x+y)").unwrap(),
+        "2*(x + y) + Sqrt[2]*z"
+      );
+      assert_eq!(interpret("Pi*E*y + 2(x+y)").unwrap(), "E*Pi*y + 2*(x + y)");
+      assert_eq!(
+        interpret("76 + (24*x)/Pi - 11520*(2*x + y)").unwrap(),
+        "76 + (24*x)/Pi - 11520*(2*x + y)"
+      );
+    }
+
     // A sum topped by a reciprocal leads a symbolic power of its base.
     #[test]
     fn reciprocal_topped_sum_before_symbolic_power() {
@@ -4231,6 +4252,31 @@ mod symbol_function {
   fn symbol_name() {
     clear_state();
     assert_eq!(interpret("SymbolName[x]").unwrap(), "x");
+  }
+
+  // Built-in constants are symbols too; anything else is rejected with
+  // SymbolName::sym (#3779).
+  #[test]
+  fn symbol_name_of_constants_and_non_symbols() {
+    for (code, expected) in [
+      ("SymbolName[E]", "E"),
+      ("SymbolName[Pi]", "Pi"),
+      ("SymbolName[Degree]", "Degree"),
+      ("SymbolName[a`b`c]", "c"),
+      ("SymbolName[f[x]]", "SymbolName[f[x]]"),
+      ("SymbolName[Infinity]", "SymbolName[Infinity]"),
+      ("SymbolName[3]", "SymbolName[3]"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+    let result = interpret_with_stdout("SymbolName[f[x]]").unwrap();
+    assert_eq!(
+      result.warnings,
+      vec![
+        "SymbolName::sym: Argument f[x] at position 1 is expected to be a \
+         symbol."
+      ]
+    );
   }
 }
 
@@ -8190,6 +8236,60 @@ mod float_division_fold {
 
 mod rationalize {
   use super::*;
+
+  // An arbitrary-precision number is rationalized exactly, to its own
+  // precision (with tolerance 0), to the given tolerance, or (with none)
+  // only when the result lies within 10^-4/k^2 of it (#3779).
+  #[test]
+  fn arbitrary_precision_input() {
+    for (code, expected) in [
+      (
+        "Rationalize[N[Pi, 40], 0]",
+        "262452630335382199398/83541266890691994833",
+      ),
+      ("Rationalize[N[Pi, 20], 0]", "14885392687/4738167652"),
+      (
+        "Rationalize[N[E, 30], 0]",
+        "1085079390005041/399178399621704",
+      ),
+      (
+        "Rationalize[N[-Pi, 40], 0]",
+        "-262452630335382199398/83541266890691994833",
+      ),
+      (
+        "Rationalize[N[10^20 Pi, 40], 0]",
+        "153041596929453778030391897418/487146533",
+      ),
+      (
+        "Rationalize[N[Pi/10^20, 40], 0]",
+        "20461650019/651314548868044823176278367284",
+      ),
+      ("Rationalize[1.5`30, 0]", "3/2"),
+      (
+        "Rationalize[N[Pi, 40], 10^-30]",
+        "4850225745369133/1543874804974140",
+      ),
+      ("Rationalize[N[Pi, 40], 1/100]", "22/7"),
+      ("Rationalize[N[Pi, 40], 0.001]", "201/64"),
+      (
+        "Rationalize[N[Pi, 40] x + 1.5, 0]",
+        "3/2 + (262452630335382199398*x)/83541266890691994833",
+      ),
+      (
+        "Rationalize[N[22/7 + 10^-10, 30]]",
+        "220000000007/70000000000",
+      ),
+      (
+        "Rationalize[N[1/3 + 10^-15, 40]]",
+        "1000000000000003/3000000000000000",
+      ),
+      ("Rationalize[N[355/113, 25]]", "355/113"),
+      ("Rationalize[N[22/7 + 10^-20, 30]] // Precision", "30."),
+      ("Rationalize[N[Pi, 40]] // Precision", "40."),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
 
   #[test]
   fn rationalize_decimal_fractions() {
@@ -12755,6 +12855,64 @@ mod zero_divisor {
 }
 
 // Binomial[k, k] = 1 (any k) and LCM[] identity, verified against wolframscript.
+// Binomial and Multinomial of non-integer arguments evaluate at arbitrary
+// precision, under N[…, p] and with arbitrary-precision arguments (#3783).
+mod binomial_arbitrary_precision {
+  use super::*;
+
+  #[test]
+  fn n_keeps_the_requested_precision() {
+    for (code, expected) in [
+      (
+        "Precision /@ {N[Binomial[13/10, 7/10], 30], \
+         N[Multinomial[13/10, 7/10], 30], N[Binomial[Sqrt[2], 1/3], 30]}",
+        "{30., 30., 30.}",
+      ),
+      (
+        "Round[10^29 {N[Binomial[13/10, 7/10], 30], \
+         N[Multinomial[13/10, 7/10], 30], N[Binomial[Sqrt[2], 1/3], 30]}]",
+        "{143704499456336093629002791729, \
+         188657954139371379123540330247, \
+         135406795275865642453758163867}",
+      ),
+      (
+        "Round[10^28 N[Multinomial[13/10, 7/10, 21/10], 30]]",
+        "119892129855570511433009879872",
+      ),
+      // The symmetry Binomial[n, k] == Binomial[n, n - k] holds at 30 digits.
+      (
+        "N[Binomial[13/10, 7/10], 30] == N[Binomial[13/10, 3/5], 30]",
+        "True",
+      ),
+      // A pole of the denominator alone gives 0.
+      (
+        "N[{Binomial[-3/2, 5/2], Binomial[13/10, -2]}, 30]",
+        "{0, 0}",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn arbitrary_precision_arguments() {
+    for (code, expected) in [
+      (
+        "Round[10^29 Binomial[1.3`30, 0.7`30]]",
+        "143704499456336093629002791729",
+      ),
+      (
+        "Round[10^28 Multinomial[1.3`30, 0.7`30]]",
+        "18865795413937137912354033025",
+      ),
+      ("Binomial[5.`30, 2.`30]", "10.`30."),
+      ("Binomial[1.3`30, x]", "Binomial[1.3`30., x]"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
 mod binomial_diagonal_and_lcm_empty {
   use super::*;
 
@@ -18531,5 +18689,110 @@ fn symbol_against_power_of_sum_with_negated_symbol() {
     ("(x - y)^-1/y", "1/((x - y)*y)"),
   ] {
     assert_eq!(interpret(code).unwrap(), expected, "{code}");
+  }
+}
+
+/// A sum of an arbitrary-precision number and an integer past the machine
+/// range overflowed (the integer's f64 value is infinite) and panicked. The
+/// precision is that of the absolute error of the small summand relative to
+/// the huge one.
+mod bigfloat_plus_huge_exact {
+  use super::*;
+
+  #[test]
+  fn compares_without_panicking() {
+    assert_eq!(
+      interpret("{N[1/2, 30] + 2^2000 > 0, N[1/2, 30] - 2^2000 < 0}").unwrap(),
+      "{True, True}"
+    );
+  }
+
+  #[test]
+  fn precision_counts_the_exact_magnitude() {
+    // Exact: 632.36102132362637…, 506.57718667531216…
+    for (code, exact) in [
+      ("Precision[N[1/2, 30] + 2^2000]", 632.361_021_323_626_4),
+      ("Precision[N[1/2, 30] - 2^2000]", 632.361_021_323_626_4),
+      ("Precision[N[1/2, 30] + 3^1000/7]", 506.577_186_675_312_2),
+    ] {
+      let got: f64 = interpret(code).unwrap().parse().unwrap();
+      assert!((got - exact).abs() < 1e-11, "{code}: {got}");
+    }
+  }
+
+  #[test]
+  fn digits_of_the_sum() {
+    assert_eq!(
+      interpret("IntegerPart[N[1/2, 30] + 2^2000] == 2^2000").unwrap(),
+      "True"
+    );
+  }
+
+  // The small summand's error and the small result were flushed to 0 at the
+  // scale of the huge one.
+  #[test]
+  fn small_result_of_a_huge_cancellation() {
+    assert_eq!(
+      interpret(
+        "{N[1/2, 30] + 2^2000 - 2^2000, N[1/2, 30] + 10^50 - 10^50, \
+         N[10^-400, 30] + 1 - 1}"
+      )
+      .unwrap(),
+      "{0.5`30., 0.5`30., 1.`30.*^-400}"
+    );
+    assert_eq!(interpret("Precision[N[10^-400, 30] + 1]").unwrap(), "430.");
+  }
+}
+
+/// Floor, Ceiling and IntegerPart of an arbitrary-precision number past the
+/// machine range saturated at the largest i128.
+mod rounding_past_machine_range {
+  use super::*;
+
+  #[test]
+  fn floor_ceiling_integer_part() {
+    assert_eq!(
+      interpret(
+        "x = N[10^400 + 1/2, 450]; {Floor[x] - 10^400, Ceiling[x] - 10^400, \
+         IntegerPart[x] - 10^400, Floor[-x] + 10^400, IntegerPart[-x] + \
+         10^400, Round[N[10^400 + 1/3, 450]] - 10^400}"
+      )
+      .unwrap(),
+      "{0, 1, 0, -1, 0, 0}"
+    );
+  }
+}
+
+// Curried calls (`g[1][x]`, `f'[x]`) are factors like any call.
+mod curried_call_factors {
+  use super::*;
+
+  #[test]
+  fn equal_curried_factors_merge() {
+    assert_eq!(
+      interpret(
+        "{g[1][x] g[1][x], g[1][x]/g[1][x], g[1][x]^2 g[1][x], \
+          f'[x]/(f[x] f'[x]), g[1][x]/(y g[1][x])}"
+      )
+      .unwrap(),
+      "{g[1][x]^2, 1, g[1][x]^3, f[x]^(-1), y^(-1)}"
+    );
+  }
+
+  // A call against a sum orders by the sum's top term, whatever kind of
+  // function either is.
+  #[test]
+  fn call_against_a_sum_orders_by_its_top_term() {
+    assert_eq!(
+      interpret(
+        "{Cos[x] (1 + g[x]), Log[x] (1 + g[x]), Cos[x] (1 + x), \
+          Sin[x] (Cos[x] + Sin[x]), Cos[x y] (y + x q[y]), \
+          g[x] (1 + f[x]), Gamma[x] (x + y)}"
+      )
+      .unwrap(),
+      "{Cos[x]*(1 + g[x]), (1 + g[x])*Log[x], (1 + x)*Cos[x], \
+       Sin[x]*(Cos[x] + Sin[x]), Cos[x*y]*(y + x*q[y]), \
+       (1 + f[x])*g[x], (x + y)*Gamma[x]}"
+    );
   }
 }

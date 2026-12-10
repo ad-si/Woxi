@@ -20388,15 +20388,13 @@ impl std::fmt::Display for TextBox {
 /// (`f'[args]`, `f'''[args]`, `f^(4)[args]`, `f'`, ...). Returns None if the
 /// expression isn't in the expected derivative-application shape.
 ///
-/// Woxi stores the applied derivative as a single flattened FunctionCall:
-///   Derivative[1][f][x]  →  FunctionCall{name: "Derivative", args: [1, f, x]}
-///   Derivative[1][f]     →  FunctionCall{name: "Derivative", args: [1, f]}
-/// (see the `name == "Derivative"` branch in expr_to_output further up.)
+/// The derivative is flattened while it evaluates and curried once it stays
+/// unevaluated (as `D` returns it), so both spellings are read:
+///   `Derivative[1, f, x]` and `Derivative[1][f][x]` → `f'[x]`
+///   `Derivative[1, f]` and `Derivative[1][f]` → `f'`
 fn derivative_shorthand(expr: &Expr) -> Option<String> {
-  let Expr::FunctionCall { name, args } = expr else {
-    return None;
-  };
-  if name != "Derivative" || args.len() < 2 {
+  let args = derivative_call_args(expr)?;
+  if args.len() < 2 {
     return None;
   }
   let Expr::Integer(n) = args[0] else {
@@ -20420,6 +20418,42 @@ fn derivative_shorthand(expr: &Expr) -> Option<String> {
   }
   let call_args: Vec<String> = args[2..].iter().map(expr_to_string).collect();
   Some(format!("{}{}[{}]", func, primes, call_args.join(", ")))
+}
+
+/// `[n, f, args…]` for a one-order derivative in either spelling: the
+/// flattened `Derivative[n, f, args…]` that evaluation works with, or the
+/// curried `Derivative[n][f][args…]` an unevaluated one is held as.
+pub(crate) fn derivative_call_args(expr: &Expr) -> Option<Vec<Expr>> {
+  match expr {
+    Expr::FunctionCall { name, args } if name == "Derivative" => {
+      Some(args.to_vec())
+    }
+    _ => flatten_curried_derivative(expr),
+  }
+}
+
+/// `[n, f]` for the curried `Derivative[n][f]` and `[n, f, args…]` for
+/// `Derivative[n][f][args…]` (one order only).
+fn flatten_curried_derivative(expr: &Expr) -> Option<Vec<Expr>> {
+  let Expr::CurriedCall { func, args } = expr else {
+    return None;
+  };
+  match func.as_ref() {
+    Expr::FunctionCall { name, args: orders }
+      if name == "Derivative" && orders.len() == 1 && args.len() == 1 =>
+    {
+      Some(vec![orders[0].clone(), args[0].clone()])
+    }
+    inner @ Expr::CurriedCall { .. } => {
+      let mut flat = flatten_curried_derivative(inner)?;
+      if flat.len() != 2 {
+        return None;
+      }
+      flat.extend(args.iter().cloned());
+      Some(flat)
+    }
+    _ => None,
+  }
 }
 
 /// Convert an expression to a 2D TextBox for OutputForm rendering.

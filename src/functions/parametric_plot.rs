@@ -1889,7 +1889,7 @@ fn refine_region_cell(
   depth: usize,
   tolerance: f64,
   sample: &dyn Fn(f64, f64) -> Option<(f64, f64)>,
-  emit: &mut dyn FnMut([(f64, f64); 4], (f64, f64)),
+  emit: &mut dyn FnMut([(f64, f64); 4], (f64, f64), (f64, f64)),
 ) {
   if depth > 0 {
     let (u0, v0) = origin;
@@ -1943,7 +1943,7 @@ fn refine_region_cell(
       return;
     }
   }
-  emit(corners, (origin.0 + step.0 / 2.0, origin.1 + step.1 / 2.0));
+  emit(corners, origin, step);
 }
 
 /// The segments of `levels` evenly spaced level curves of a function known
@@ -2062,11 +2062,95 @@ fn region_cell_is_flat(
 
 /// The primitives (filled quads plus stroked boundary) of one region body.
 /// One filled cell of a two-parameter `ParametricPlot`, with the image
-/// (`xy`) and parameter (`uv`) coordinates of its center for `ColorFunction`.
+/// (`xy`) and parameter (`uv`) coordinates of its four corners (in the
+/// order of the polygon's points) for `ColorFunction`.
 struct RegionQuad {
   polygon: Expr,
-  xy: (f64, f64),
-  uv: (f64, f64),
+  xy: [(f64, f64); 4],
+  uv: [(f64, f64); 4],
+}
+
+/// The most sub-cells the color blends of a region plot's cells are cut
+/// into, over the whole plot.
+const REGION_BLEND_BUDGET: usize = 20_000;
+
+/// How many parts each side of a cell whose corner colors differ is cut
+/// into, when `blended` cells are: up to 4, fewer when that would exceed
+/// [`REGION_BLEND_BUDGET`], and 1 (the cell in its mean color) at worst.
+fn region_blend_splits(blended: usize) -> usize {
+  (1..=4)
+    .rev()
+    .find(|k| blended * k * k <= REGION_BLEND_BUDGET)
+    .unwrap_or(1)
+}
+
+/// Bilinear interpolation over a cell's corners `[p00, p10, p11, p01]` at
+/// `(s, t)` in the unit square.
+fn bilinear<T: Copy>(
+  corners: &[T; 4],
+  s: f64,
+  t: f64,
+  mix: impl Fn(&[(T, f64)]) -> T,
+) -> T {
+  mix(&[
+    (corners[0], (1.0 - s) * (1.0 - t)),
+    (corners[1], s * (1.0 - t)),
+    (corners[2], s * t),
+    (corners[3], (1.0 - s) * t),
+  ])
+}
+
+/// A cell whose corners have the colors `colors` (in the order of its
+/// points `xy`) cut into `splits × splits` sub-cells, each with the
+/// bilinear blend of the corner colors at its center.
+fn blend_region_cell(
+  xy: &[(f64, f64); 4],
+  colors: &[(f64, f64, f64); 4],
+  splits: usize,
+) -> Vec<(Expr, (f64, f64, f64))> {
+  let point = |s: f64, t: f64| {
+    bilinear(xy, s, t, |ws| {
+      ws.iter()
+        .fold((0.0, 0.0), |a, (p, w)| (a.0 + w * p.0, a.1 + w * p.1))
+    })
+  };
+  let color = |s: f64, t: f64| {
+    bilinear(colors, s, t, |ws| {
+      ws.iter().fold((0.0, 0.0, 0.0), |a, (c, w)| {
+        (a.0 + w * c.0, a.1 + w * c.1, a.2 + w * c.2)
+      })
+    })
+  };
+  let n = splits.max(1);
+  let at = |k: usize| k as f64 / n as f64;
+  let mut cells = Vec::with_capacity(n * n);
+  for i in 0..n {
+    for j in 0..n {
+      let corners = [
+        point(at(i), at(j)),
+        point(at(i + 1), at(j)),
+        point(at(i + 1), at(j + 1)),
+        point(at(i), at(j + 1)),
+      ];
+      let polygon = call1(
+        "Polygon",
+        Expr::List(
+          corners
+            .iter()
+            .map(|c| Expr::List(vec![Expr::Real(c.0), Expr::Real(c.1)].into()))
+            .collect(),
+        ),
+      );
+      cells.push((
+        polygon,
+        color(
+          f64::midpoint(at(i), at(i + 1)),
+          f64::midpoint(at(j), at(j + 1)),
+        ),
+      ));
+    }
+  }
+  cells
 }
 
 fn parametric_region_layer(
@@ -2170,24 +2254,23 @@ fn parametric_region_layer(
   // One quad per (possibly refined) cell of the `g`-point grid over
   // `[ua, ub] x [va, vb]`; a cell with a point the body could not be
   // evaluated at (a singularity, a complex value) is left out.
-  let quads_over =
-    |(ua, ub): (f64, f64), (va, vb): (f64, f64), g: usize| -> Vec<RegionQuad> {
-      let (dg_u, dg_v) =
-        ((ub - ua) / (g - 1) as f64, (vb - va) / (g - 1) as f64);
-      let grid_points: Vec<Vec<Option<(f64, f64)>>> = (0..g)
-        .map(|i| {
-          (0..g)
-            .map(|j| finite(sample(ua + i as f64 * dg_u, va + j as f64 * dg_v)))
-            .collect()
-        })
-        .collect();
-      let mut quads = Vec::new();
-      let mut emit = |corners: [(f64, f64); 4], uv: (f64, f64)| {
-        let n = corners.len() as f64;
-        let xy = (
-          corners.iter().map(|c| c.0).sum::<f64>() / n,
-          corners.iter().map(|c| c.1).sum::<f64>() / n,
-        );
+  let quads_over = |(ua, ub): (f64, f64),
+                    (va, vb): (f64, f64),
+                    g: usize|
+   -> Vec<RegionQuad> {
+    let (dg_u, dg_v) = ((ub - ua) / (g - 1) as f64, (vb - va) / (g - 1) as f64);
+    let grid_points: Vec<Vec<Option<(f64, f64)>>> = (0..g)
+      .map(|i| {
+        (0..g)
+          .map(|j| finite(sample(ua + i as f64 * dg_u, va + j as f64 * dg_v)))
+          .collect()
+      })
+      .collect();
+    let mut quads = Vec::new();
+    let mut emit =
+      |corners: [(f64, f64); 4], (u0, v0): (f64, f64), (du, dv): (f64, f64)| {
+        let xy = corners;
+        let uv = [(u0, v0), (u0 + du, v0), (u0 + du, v0 + dv), (u0, v0 + dv)];
         quads.push(RegionQuad {
           polygon: call1(
             "Polygon",
@@ -2197,40 +2280,40 @@ fn parametric_region_layer(
           uv,
         });
       };
-      for i in 0..g - 1 {
-        for j in 0..g - 1 {
-          let corners = [
-            grid_points[i][j],
-            grid_points[i + 1][j],
-            grid_points[i + 1][j + 1],
-            grid_points[i][j + 1],
-          ];
-          let Some(c) =
-            corners.map(finite).into_iter().collect::<Option<Vec<_>>>()
-          else {
-            continue;
-          };
-          // A cell the grid itself shows to be flat needs no probing.
-          let depth = if max_recursion > 0
-            && region_cell_is_flat(&grid_points, i, j, tolerance)
-          {
-            0
-          } else {
-            max_recursion
-          };
-          refine_region_cell(
-            [c[0], c[1], c[2], c[3]],
-            (ua + i as f64 * dg_u, va + j as f64 * dg_v),
-            (dg_u, dg_v),
-            depth,
-            tolerance,
-            &sample,
-            &mut emit,
-          );
-        }
+    for i in 0..g - 1 {
+      for j in 0..g - 1 {
+        let corners = [
+          grid_points[i][j],
+          grid_points[i + 1][j],
+          grid_points[i + 1][j + 1],
+          grid_points[i][j + 1],
+        ];
+        let Some(c) =
+          corners.map(finite).into_iter().collect::<Option<Vec<_>>>()
+        else {
+          continue;
+        };
+        // A cell the grid itself shows to be flat needs no probing.
+        let depth = if max_recursion > 0
+          && region_cell_is_flat(&grid_points, i, j, tolerance)
+        {
+          0
+        } else {
+          max_recursion
+        };
+        refine_region_cell(
+          [c[0], c[1], c[2], c[3]],
+          (ua + i as f64 * dg_u, va + j as f64 * dg_v),
+          (dg_u, dg_v),
+          depth,
+          tolerance,
+          &sample,
+          &mut emit,
+        );
       }
-      quads
-    };
+    }
+    quads
+  };
   let mesh = region_mesh_spec(opt_args);
   // The faces take the `PlotStyle` color, the palette's by default.
   let face_rgb = plot_opts
@@ -2449,8 +2532,17 @@ fn parametric_region_layer(
   let mut items = if !mesh_cells.is_empty() {
     mesh_cells
   } else if let Some(cf) = &plot_opts.color_function {
-    // `ColorFunction -> f` paints every cell in the (opaque) color `f`
-    // gives at the cell's center; cells of one color share a group.
+    // `ColorFunction -> f` is evaluated at the corners of the cells, as
+    // Wolfram evaluates it at the mesh vertices and blends the resulting
+    // `VertexColors` across each cell. A cell whose corners agree is
+    // painted in their color; one whose corners differ is cut into a few
+    // sub-cells, each painted in the bilinear blend of the corner colors at
+    // its center, so the blend reads as a gradient (with a budget on the
+    // total number of sub-cells, as a cell of a fine grid covers only a
+    // few pixels anyway). Cells of one color share a group. (Sampling the cell centers instead
+    // would hit points Wolfram never evaluates at, such as a line where the
+    // function's value switches, and paint a whole row of cells in the
+    // color of that boundary.)
     let scale = |v: f64, lo: f64, hi: f64| {
       if hi > lo { (v - lo) / (hi - lo) } else { 0.0 }
     };
@@ -2461,42 +2553,86 @@ fn parametric_region_layer(
     // The colors are opaque unless `PlotStyle` makes the faces translucent.
     let cell_opacity = style_opacity.filter(|a| *a < 1.0);
     let ch = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-    let color_at = |q: &RegionQuad| -> (u8, u8, u8) {
-      let (x, y) = q.xy;
-      let (u, v) = q.uv;
-      let (sx, sy) = (scale(x, lo.0, hi.0), scale(y, lo.1, hi.1));
-      if let Some(name) = &scheme {
-        return crate::functions::field_plot::apply_named_color_function(
-          name, sx,
-        );
-      }
-      let args = if plot_opts.color_function_scaling.0 {
-        vec![
-          Expr::Real(sx),
-          Expr::Real(sy),
-          Expr::Real(scale(u, u_min, u_max)),
-          Expr::Real(scale(v, v_min, v_max)),
-        ]
-      } else {
-        vec![Expr::Real(x), Expr::Real(y), Expr::Real(u), Expr::Real(v)]
+    let color_at =
+      |(x, y): (f64, f64), (u, v): (f64, f64)| -> (f64, f64, f64) {
+        let (sx, sy) = (scale(x, lo.0, hi.0), scale(y, lo.1, hi.1));
+        if let Some(name) = &scheme {
+          let (r, g, b) =
+            crate::functions::field_plot::apply_named_color_function(name, sx);
+          return (
+            f64::from(r) / 255.0,
+            f64::from(g) / 255.0,
+            f64::from(b) / 255.0,
+          );
+        }
+        let args = if plot_opts.color_function_scaling.0 {
+          vec![
+            Expr::Real(sx),
+            Expr::Real(sy),
+            Expr::Real(scale(u, u_min, u_max)),
+            Expr::Real(scale(v, v_min, v_max)),
+          ]
+        } else {
+          vec![Expr::Real(x), Expr::Real(y), Expr::Real(u), Expr::Real(v)]
+        };
+        let applied = Expr::CurriedCall {
+          func: Box::new(cf.clone()),
+          args,
+        };
+        evaluate_expr_to_expr(&applied)
+          .ok()
+          .and_then(|r| {
+            crate::functions::graphics::parse_color_function_result(&r)
+          })
+          .map_or((0.0, 0.0, 0.0), |c| {
+            (
+              c.r.clamp(0.0, 1.0),
+              c.g.clamp(0.0, 1.0),
+              c.b.clamp(0.0, 1.0),
+            )
+          })
       };
-      let applied = Expr::CurriedCall {
-        func: Box::new(cf.clone()),
-        args,
-      };
-      evaluate_expr_to_expr(&applied)
-        .ok()
-        .and_then(|r| {
-          crate::functions::graphics::parse_color_function_result(&r)
-        })
-        .map_or((0, 0, 0), |c| (ch(c.r), ch(c.g), ch(c.b)))
-    };
+    // Neighboring cells share corners, so each vertex is colored once.
+    let mut vertex_colors: std::collections::HashMap<
+      (u64, u64),
+      (f64, f64, f64),
+    > = std::collections::HashMap::new();
     let mut groups: Vec<((u8, u8, u8), Vec<Expr>)> = Vec::new();
-    for q in quads {
-      let c = color_at(&q);
-      match groups.iter_mut().find(|(gc, _)| *gc == c) {
-        Some((_, polys)) => polys.push(q.polygon),
-        None => groups.push((c, vec![q.polygon])),
+    let mut group_of: std::collections::HashMap<(u8, u8, u8), usize> =
+      std::collections::HashMap::new();
+    let quantize = |c: (f64, f64, f64)| (ch(c.0), ch(c.1), ch(c.2));
+    let colored: Vec<(RegionQuad, [(f64, f64, f64); 4])> = quads
+      .into_iter()
+      .map(|q| {
+        let mut corner = [(0.0, 0.0, 0.0); 4];
+        for (k, (xy, uv)) in q.xy.iter().zip(q.uv.iter()).enumerate() {
+          corner[k] = *vertex_colors
+            .entry((uv.0.to_bits(), uv.1.to_bits()))
+            .or_insert_with(|| color_at(*xy, *uv));
+        }
+        (q, corner)
+      })
+      .collect();
+    let is_blended = |corner: &[(f64, f64, f64); 4]| {
+      corner.iter().any(|c| quantize(*c) != quantize(corner[0]))
+    };
+    let blended = colored.iter().filter(|(_, c)| is_blended(c)).count();
+    let splits = region_blend_splits(blended);
+    let mut add = |c: (u8, u8, u8), polygon: Expr| {
+      if let Some(&k) = group_of.get(&c) {
+        groups[k].1.push(polygon);
+      } else {
+        group_of.insert(c, groups.len());
+        groups.push((c, vec![polygon]));
+      }
+    };
+    for (q, corner) in colored {
+      if !is_blended(&corner) {
+        add(quantize(corner[0]), q.polygon);
+        continue;
+      }
+      for (polygon, c) in blend_region_cell(&q.xy, &corner, splits) {
+        add(quantize(c), polygon);
       }
     }
     groups

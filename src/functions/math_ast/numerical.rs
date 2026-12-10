@@ -588,6 +588,17 @@ fn n_eval_machine(expr: &Expr) -> Result<Expr, InterpreterError> {
         Err(_) => Ok(expr.clone()),
       }
     }
+    // N reaches the head of a curried call as well as its arguments:
+    // `N[f[1/2][1/3]]` is `f[0.5][0.333333]`. The head keeps its own
+    // attributes (`Derivative[3][f][1/2]` holds the order 3).
+    // Evaluated again, so a rule for the numeric point applies
+    // (`N[q''[2]]` for `q[x_?NumericQ] := …` differentiates numerically).
+    Expr::CurriedCall { func, args } => {
+      crate::evaluator::evaluate_expr_to_expr(&Expr::CurriedCall {
+        func: Box::new(n_eval(func)?),
+        args: args.iter().map(n_eval).collect::<Result<_, _>>()?,
+      })
+    }
     _ => {
       if let Some(v) = try_eval_to_f64(expr) {
         Ok(Expr::Real(v))
@@ -2127,6 +2138,61 @@ fn wl_bigfloat_expr(
   Ok(Expr::BigFloat(decimal, precision))
 }
 
+/// `Some(m)` when `x` is the integer `m` (and fits an `i64`).
+fn bigfloat_integer_value(x: &astro_float::BigFloat) -> Option<i64> {
+  let v = bigfloat_to_f64_approx(x)?;
+  if v.abs() >= 9.0e15 || v.fract() != 0.0 {
+    return None;
+  }
+  let exact = astro_float::BigFloat::from_i64(
+    v as i64,
+    x.mantissa_max_bit_len().unwrap_or(64).max(64),
+  );
+  (exact.cmp(x) == Some(0)).then_some(v as i64)
+}
+
+/// `Binomial[n, k]` for real arbitrary-precision `n` and `k`, as
+/// `Γ(n+1) / (Γ(k+1) Γ(n−k+1))`. A non-negative integer `k` uses the finite
+/// product `n (n−1) … (n−k+1) / k!`; a pole of the denominator alone makes
+/// the coefficient 0; any other pole is an error (no finite value).
+fn binomial_bigfloat(
+  n: &astro_float::BigFloat,
+  k: &astro_float::BigFloat,
+  bits: usize,
+  rm: astro_float::RoundingMode,
+  cc: &mut astro_float::Consts,
+) -> Result<astro_float::BigFloat, InterpreterError> {
+  use astro_float::BigFloat;
+  let one = BigFloat::from_i32(1, bits);
+  if let Some(kk) = bigfloat_integer_value(k)
+    && (0..=100_000).contains(&kk)
+  {
+    let mut result = one.clone();
+    for i in 0..kk {
+      let factor = n.sub(&BigFloat::from_i64(i, bits), bits, rm);
+      result = result.mul(&factor, bits, rm);
+      result = result.div(&BigFloat::from_i64(i + 1, bits), bits, rm);
+    }
+    return Ok(result);
+  }
+  let a = n.add(&one, bits, rm);
+  let b = k.add(&one, bits, rm);
+  let c = n.sub(k, bits, rm).add(&one, bits, rm);
+  let pole = |x: &BigFloat| bigfloat_integer_value(x).is_some_and(|m| m <= 0);
+  match (pole(&a), pole(&b) || pole(&c)) {
+    (false, true) => Ok(BigFloat::from_i32(0, bits)),
+    (false, false) => {
+      let ga = gamma_bigfloat(&a, bits, rm, cc);
+      let gb = gamma_bigfloat(&b, bits, rm, cc);
+      let gc = gamma_bigfloat(&c, bits, rm, cc);
+      Ok(ga.div(&gb.mul(&gc, bits, rm), bits, rm))
+    }
+    _ => Err(InterpreterError::EvaluationError(
+      "N: Binomial at a pole of Gamma".into(),
+    )),
+  }
+}
+
 /// `expr`, a function call with real numeric arguments, as an
 /// arbitrary-precision number at `precision` digits — or `None` when the
 /// arbitrary-precision path has no value for it.
@@ -2219,6 +2285,14 @@ fn set_accuracy_walk(
     Expr::UnaryOp { op, operand } => Ok(Expr::UnaryOp {
       op: *op,
       operand: Box::new(set_accuracy_walk(operand, accuracy, rm, cc)?),
+    }),
+    // The head of a curried call is walked as well as its arguments.
+    Expr::CurriedCall { func, args } => Ok(Expr::CurriedCall {
+      func: Box::new(set_accuracy_walk(func, accuracy, rm, cc)?),
+      args: args
+        .iter()
+        .map(|a| set_accuracy_walk(a, accuracy, rm, cc))
+        .collect::<Result<_, _>>()?,
     }),
     // Symbolic real constants (Pi, E, …) numericize like SetPrecision; bare
     // symbols pass through unchanged.
@@ -2702,6 +2776,18 @@ fn n_eval_arbitrary_partial(
       Ok(Expr::UnaryOp {
         op: *op,
         operand: Box::new(inner),
+      })
+    }
+    // The head of a curried call is numericized as well as its arguments.
+    Expr::CurriedCall { func, args } => {
+      crate::evaluator::evaluate_expr_to_expr(&Expr::CurriedCall {
+        func: Box::new(n_eval_arbitrary_partial(
+          func, precision, bits, rm, cc,
+        )?),
+        args: args
+          .iter()
+          .map(|a| n_eval_arbitrary_partial(a, precision, bits, rm, cc))
+          .collect::<Result<_, _>>()?,
       })
     }
     Expr::Rule {
@@ -3230,6 +3316,23 @@ pub fn expr_to_bigfloat(
             ));
           }
           Ok(re)
+        }
+        "Binomial" if args.len() == 2 => {
+          let n = expr_to_bigfloat(&args[0], bits, rm, cc)?;
+          let k = expr_to_bigfloat(&args[1], bits, rm, cc)?;
+          binomial_bigfloat(&n, &k, bits, rm, cc)
+        }
+        // Multinomial[n1, …, nm] = Π_j Binomial[n1 + … + nj, nj].
+        "Multinomial" => {
+          let mut total = BigFloat::from_i32(0, bits);
+          let mut result = BigFloat::from_i32(1, bits);
+          for arg in args {
+            let n = expr_to_bigfloat(arg, bits, rm, cc)?;
+            total = total.add(&n, bits, rm);
+            let b = binomial_bigfloat(&total, &n, bits, rm, cc)?;
+            result = result.mul(&b, bits, rm);
+          }
+          Ok(result)
         }
         "LogGamma" if args.len() == 1 => {
           let z = expr_to_bigfloat(&args[0], bits, rm, cc)?;
@@ -5859,12 +5962,39 @@ pub fn linear_recurrence_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   };
 
+  // The kernel holds scalars, or square matrices that act (by `Dot`) on
+  // initial values whose first dimension matches; it must not be longer
+  // than the initial values. Anything else is LinearRecurrence::invd.
+  let Some(matrix_kernel) = linear_recurrence_kernel_kind(&kernel, &init)
+  else {
+    crate::emit_message(&format!(
+      "LinearRecurrence::invd: The arguments {} and {} in {} have incompatible dimensions.",
+      expr_to_output(&args[0]),
+      expr_to_output(&args[1]),
+      expr_to_output(&unevaluated("LinearRecurrence", args))
+    ));
+    return Ok(unevaluated("LinearRecurrence", args));
+  };
+  let apply = |coeff: &Expr, value: &Expr| {
+    if matrix_kernel {
+      Expr::FunctionCall {
+        name: "Dot".to_string(),
+        args: vec![coeff.clone(), value.clone()].into(),
+      }
+    } else {
+      times2(coeff.clone(), value.clone())
+    }
+  };
+
   // Parse the third argument: n, {n}, or {nmin, nmax}
   let (total_n, range) = match &args[2] {
     Expr::Integer(n) if *n >= 0 => (*n as usize, None),
     Expr::List(items) if items.len() == 1 => {
       if let Some(n) = expr_to_i128(&items[0]) {
         if n < 1 {
+          if matrix_kernel {
+            return Ok(unevaluated("LinearRecurrence", args));
+          }
           return linear_recurrence_backward(&kernel[..], &init[..], n, n).map(
             |r| r.unwrap_or_else(|| unevaluated("LinearRecurrence", args)),
           );
@@ -5880,6 +6010,9 @@ pub fn linear_recurrence_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         && nmin <= nmax
       {
         if nmin < 1 {
+          if matrix_kernel {
+            return Ok(unevaluated("LinearRecurrence", args));
+          }
           return linear_recurrence_backward(
             &kernel[..],
             &init[..],
@@ -5905,7 +6038,7 @@ pub fn linear_recurrence_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let mut next = Expr::Integer(0);
     for (i, coeff) in kernel.iter().enumerate() {
       let idx = seq.len() - 1 - i;
-      let term = times2(coeff.clone(), seq[idx].clone());
+      let term = apply(coeff, &seq[idx]);
       next = plus2(next, term);
     }
     // Evaluate the expression to simplify
@@ -5923,6 +6056,38 @@ pub fn linear_recurrence_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
 /// the initial values solve the recurrence for its oldest term,
 /// a[n - k] = (a[n] - Σ_{i<k} ker[i] a[n - i]) / ker[k], which needs a
 /// nonzero last kernel entry.
+/// Whether a LinearRecurrence kernel is made of square matrices (`Some(true)`)
+/// or of scalars (`Some(false)`); `None` when it does not fit the initial
+/// values — an empty kernel, fewer initial values than kernel entries, a
+/// vector entry, or matrices whose size differs from the initial values'.
+fn linear_recurrence_kernel_kind(
+  kernel: &[Expr],
+  init: &[Expr],
+) -> Option<bool> {
+  if kernel.is_empty() || init.len() < kernel.len() {
+    return None;
+  }
+  let square_size = |e: &Expr| -> Option<usize> {
+    let Expr::List(rows) = e else { return None };
+    let n = rows.len();
+    (n > 0
+      && rows.iter().all(|r| {
+        matches!(r, Expr::List(cols) if cols.len() == n
+          && cols.iter().all(|c| !matches!(c, Expr::List(_))))
+      }))
+    .then_some(n)
+  };
+  if kernel.iter().all(|k| !matches!(k, Expr::List(_))) {
+    return Some(false);
+  }
+  let n = square_size(&kernel[0])?;
+  let fits = kernel.iter().all(|k| square_size(k) == Some(n))
+    && init
+      .iter()
+      .all(|v| matches!(v, Expr::List(items) if items.len() == n));
+  fits.then_some(true)
+}
+
 fn linear_recurrence_backward(
   kernel: &[Expr],
   init: &[Expr],

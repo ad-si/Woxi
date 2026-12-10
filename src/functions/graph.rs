@@ -1358,6 +1358,9 @@ fn graph_render(
   // the next parallel edge takes the next `{u -> v, label}` given for it.
   let mut edge_label_uses: std::collections::HashMap<String, usize> =
     std::collections::HashMap::new();
+  // The points the self-loops are drawn along, so a window cut around
+  // the layout (for an `AspectRatio`) keeps them in view.
+  let mut self_loop_pts: Vec<(f64, f64)> = Vec::new();
   for edge_ref in graph.edge_references() {
     let si = edge_ref.source().index();
     let di = edge_ref.target().index();
@@ -1445,6 +1448,7 @@ fn graph_render(
         }
       }
       loop_apex = Some((place((0.0, cy + loop_r)), (away.cos(), away.sin())));
+      self_loop_pts.extend_from_slice(&pts);
       shape_pts = pts.clone();
       default_pts = pts;
     } else {
@@ -2089,8 +2093,11 @@ fn graph_render(
   let mut layout_window = false;
   let shown_range = shown_range.or_else(|| {
     let ratio = layout_aspect?;
-    let corners: Vec<(f64, f64)> =
-      positions.iter().map(|&p| to_caller(p)).collect();
+    let corners: Vec<(f64, f64)> = positions
+      .iter()
+      .chain(&self_loop_pts)
+      .map(|&p| to_caller(p))
+      .collect();
     let span = |f: fn(&(f64, f64)) -> f64| {
       corners
         .iter()
@@ -7571,19 +7578,66 @@ fn hierholzer_euler_tour(
   Some(circuit)
 }
 
+/// Visit the Eulerian circuits (vertex sequences starting and ending at
+/// vertex 0) of the graph given by `adj` by depth-first backtracking that
+/// tries the neighbors in `adj` order. `visit` returns `false` to stop.
+fn for_each_euler_circuit(
+  adj: &[Vec<(usize, usize)>],
+  num_edges: usize,
+  visit: &mut dyn FnMut(&[usize]) -> bool,
+) {
+  fn go(
+    v: usize,
+    adj: &[Vec<(usize, usize)>],
+    num_edges: usize,
+    used: &mut [bool],
+    path: &mut Vec<usize>,
+    visit: &mut dyn FnMut(&[usize]) -> bool,
+  ) -> bool {
+    if path.len() == num_edges + 1 {
+      return v != path[0] || visit(path);
+    }
+    for &(u, id) in &adj[v] {
+      if used[id] {
+        continue;
+      }
+      used[id] = true;
+      path.push(u);
+      let go_on = go(u, adj, num_edges, used, path, visit);
+      path.pop();
+      used[id] = false;
+      if !go_on {
+        return false;
+      }
+    }
+    true
+  }
+  let mut used = vec![false; num_edges];
+  let mut path = vec![0];
+  go(0, adj, num_edges, &mut used, &mut path, visit);
+}
+
 /// FindEulerianCycle[g] returns a length-1 list holding one Eulerian cycle
 /// (a closed walk using every edge exactly once) as a list of edges, or `{}`
 /// when the graph has no Eulerian cycle. The traversal is Hierholzer's
 /// algorithm starting at the first vertex and always taking the
 /// highest-ranked available neighbor, which reproduces wolframscript's
-/// chosen cycle.
+/// chosen cycle. FindEulerianCycle[g, k] (or `All`) returns up to `k`
+/// distinct Eulerian cycles: the one above, followed by further cycles from
+/// the first vertex found by backtracking in the same neighbor order.
 pub fn find_eulerian_cycle_ast(
   args: &[Expr],
 ) -> Result<Expr, InterpreterError> {
   let unevaluated = || Ok(unevaluated("FindEulerianCycle", args));
-  if args.len() != 1 {
-    return unevaluated();
-  }
+  let limit = match args.len() {
+    1 => 1,
+    2 => match &args[1] {
+      Expr::Integer(k) if *k >= 0 => *k as usize,
+      Expr::Identifier(s) if s == "All" || s == "Infinity" => usize::MAX,
+      _ => return unevaluated(),
+    },
+    _ => return unevaluated(),
+  };
   let Some((vertices, raw_edges)) = fc_parse_input(&args[0]) else {
     return unevaluated();
   };
@@ -7637,21 +7691,44 @@ pub fn find_eulerian_cycle_ast(
     a.sort_by_key(|x| std::cmp::Reverse(x.0));
   }
 
+  if limit == 0 {
+    return Ok(empty);
+  }
   let Some(circuit) = hierholzer_euler_tour(n, &adj, num_edges) else {
     return Ok(empty);
   };
 
   let edge_kind = edge_head(edges.iter().any(|e| e.2));
-  let cycle: Vec<Expr> = circuit
-    .windows(2)
-    .map(|w| {
-      call(
-        edge_kind,
-        vec![vertices[w[0]].clone(), vertices[w[1]].clone()],
-      )
-    })
-    .collect();
-  Ok(Expr::List(vec![Expr::List(cycle.into())].into()))
+  let to_cycle = |circuit: &[usize]| -> Expr {
+    Expr::List(
+      circuit
+        .windows(2)
+        .map(|w| {
+          call(
+            edge_kind,
+            vec![vertices[w[0]].clone(), vertices[w[1]].clone()],
+          )
+        })
+        .collect::<Vec<_>>()
+        .into(),
+    )
+  };
+  let first = to_cycle(&circuit);
+  let mut cycles = vec![first];
+  if limit > 1 {
+    // Parallel edges give circuits that differ only in edge ids, which
+    // print identically; keep each distinct cycle once.
+    let mut seen: std::collections::HashSet<String> =
+      cycles.iter().map(expr_to_string).collect();
+    for_each_euler_circuit(&adj, num_edges, &mut |c| {
+      let cycle = to_cycle(c);
+      if seen.insert(expr_to_string(&cycle)) {
+        cycles.push(cycle);
+      }
+      cycles.len() < limit
+    });
+  }
+  Ok(Expr::List(cycles.into()))
 }
 
 /// FindPostmanTour[g] returns a length-1 list holding a shortest closed walk

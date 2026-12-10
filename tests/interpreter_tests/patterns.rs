@@ -7158,6 +7158,36 @@ mod named_options_pattern_in_list_pattern {
     );
   }
 
+  /// Regression: every `OptionsPattern` slot reported its options under
+  /// one shared internal binding, so a second slot matching different
+  /// options was taken as a conflict and the definition never applied.
+  #[test]
+  fn several_slots_match_different_options() {
+    assert_eq!(
+      interpret(
+        "h[{o : OptionsPattern[]}, {p : OptionsPattern[{c -> 0}]}] := \
+         {{o}, {p}}; h[{a -> 1, b -> 2}, {c -> 3}]"
+      )
+      .unwrap(),
+      "{{a -> 1, b -> 2}, {c -> 3}}"
+    );
+    assert_eq!(
+      interpret(
+        "MatchQ[k[{a -> 1}, {b -> 2}], k[{OptionsPattern[]}, {OptionsPattern[]}]]"
+      )
+      .unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret(
+        "Cases[{k[{a -> 1}, {b -> 2}], k[{a -> 1}, {x}]}, \
+         k[{OptionsPattern[]}, {OptionsPattern[]}]]"
+      )
+      .unwrap(),
+      "{k[{a -> 1}, {b -> 2}]}"
+    );
+  }
+
   #[test]
   fn name_stands_for_the_options() {
     assert_eq!(
@@ -7938,5 +7968,183 @@ mod pattern_fuzz_edge_cases {
     ] {
       assert_eq!(interpret(code).unwrap(), expected, "{code}");
     }
+  }
+}
+
+/// A condition on a pattern whose head is a pattern (`h_[___] /; …`) was
+/// pre-checked with the head variable still unbound, and the True it gave
+/// for the bare symbol was reused by the final check.
+mod condition_on_head_pattern {
+  use super::*;
+
+  #[test]
+  fn cases_filters_by_the_head() {
+    assert_eq!(
+      interpret(
+        "Cases[f[x]*g[2], (h_Symbol[___] /; Context[h] === \"Global`\") :> \
+         h, {0, Infinity}]"
+      )
+      .unwrap(),
+      "{f, g}"
+    );
+  }
+
+  #[test]
+  fn match_q_rejects_the_excluded_head() {
+    assert_eq!(
+      interpret(
+        "{MatchQ[q[a, b], h_[___] /; h =!= q], MatchQ[Times[a, b], h_[x__] \
+         /; h =!= Times], MatchQ[q[a, b], h_[___] /; h === q]}"
+      )
+      .unwrap(),
+      "{False, False, True}"
+    );
+  }
+
+  #[test]
+  fn condition_runs_once_with_the_head_bound() {
+    assert_eq!(
+      interpret("q[a, b] /. (h_[x___] /; (Print[{h, x}]; True)) :> {h}")
+        .unwrap(),
+      "{q}"
+    );
+    assert_eq!(
+      interpret(
+        "Cases[{f[1], g[1, 2], k[]}, h_[x___] /; Length[{x}] > 1 :> h]"
+      )
+      .unwrap(),
+      "{g}"
+    );
+  }
+}
+
+/// List functions rebuilt a call with a compound head (`s[a][…]`) as a call
+/// of a symbol named `s[a]`, which prints the same but matches no pattern
+/// for `s[a][…]`; others refused such a call outright.
+mod compound_head_survives_list_functions {
+  use super::*;
+
+  #[test]
+  fn map_result_matches() {
+    assert_eq!(
+      interpret(
+        "Module[{v = Map[Identity, sym[\"Sqrt\"][3]]}, {MatchQ[v, \
+         sym[\"Sqrt\"][_]], v === sym[\"Sqrt\"][3]}]"
+      )
+      .unwrap(),
+      "{True, True}"
+    );
+  }
+
+  #[test]
+  fn rebuilt_heads_stay_compound() {
+    let ops = [
+      ("Map[f, e]", "s[a][f[3], f[1], f[2]]"),
+      ("MapIndexed[#1 &, e]", "s[a][3, 1, 2]"),
+      ("ReplacePart[e, 1 -> 4]", "s[a][4, 1, 2]"),
+      ("Sort[e]", "s[a][1, 2, 3]"),
+      ("Reverse[e]", "s[a][2, 1, 3]"),
+      ("Select[e, OddQ]", "s[a][3, 1]"),
+      ("Delete[e, 1]", "s[a][1, 2]"),
+      ("Insert[e, 9, 1]", "s[a][9, 3, 1, 2]"),
+      ("SortBy[e, Minus]", "s[a][3, 2, 1]"),
+      ("RotateLeft[e]", "s[a][1, 2, 3]"),
+      ("Split[s[a][1, 1, 2]]", "s[a][s[a][1, 1], s[a][2]]"),
+    ];
+    for (op, expected) in ops {
+      let code = format!(
+        "e = s[a][3, 1, 2]; r = {op}; {{r, MatchQ[r, s[a][___]], \
+         Head[Head[r]]}}"
+      );
+      assert_eq!(
+        interpret(&code).unwrap(),
+        format!("{{{expected}, True, s}}"),
+        "{op}"
+      );
+    }
+  }
+
+  #[test]
+  fn structural_functions_accept_compound_heads() {
+    let ops = [
+      ("Append[e, 9]", "s[a][3, 1, 2, 9]"),
+      ("Prepend[e, 9]", "s[a][9, 3, 1, 2]"),
+      ("Take[e, 2]", "s[a][3, 1]"),
+      ("Drop[e, 1]", "s[a][1, 2]"),
+      ("Flatten[e]", "s[a][3, 1, 2]"),
+      ("Partition[e, 1]", "s[a][s[a][3], s[a][1], s[a][2]]"),
+      ("Join[e, s[a][7]]", "s[a][3, 1, 2, 7]"),
+      ("Union[e]", "s[a][1, 2, 3]"),
+      ("PadRight[e, 4]", "s[a][3, 1, 2, 0]"),
+      ("Accumulate[e]", "s[a][3, 4, 6]"),
+    ];
+    for (op, expected) in ops {
+      let code = format!("e = s[a][3, 1, 2]; {op}");
+      assert_eq!(interpret(&code).unwrap(), expected, "{op}");
+    }
+  }
+
+  #[test]
+  fn part_assignment() {
+    assert_eq!(
+      interpret(
+        "v = s[a][3, {1, 2}]; v[[2, 1]] = 7; w = s[a][3, 1]; w[[0]] = g; \
+         {v, MatchQ[v, s[a][_, {7, 2}]], w}"
+      )
+      .unwrap(),
+      "{s[a][3, {7, 2}], True, g[3, 1]}"
+    );
+  }
+}
+
+// A held expression keeps the nesting it was written with: `(a + b) + c`
+// is `Plus[Plus[a, b], c]`, not `Plus[a, b, c]` (#3778).
+mod held_nesting_structure {
+  use super::*;
+
+  #[test]
+  fn same_q_tells_nested_from_flat() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "{HoldComplete[(a + b) + c] === HoldComplete[a + b + c], \
+          HoldComplete[a + (b + c)] === HoldComplete[a + b + c], \
+          Hold[(a b) c] === Hold[a b c], \
+          Hold[(a && b) && c] === Hold[a && b && c], \
+          Hold[a + b + c] === Hold[a + b + c]}"
+      )
+      .unwrap(),
+      "{False, False, False, False, True}"
+    );
+  }
+
+  #[test]
+  fn held_negation_is_a_product() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "{MatchQ[ToExpression[\"-(36*m)\", InputForm, HoldComplete], \
+           HoldComplete[Times[___]]], \
+          MatchQ[Hold[-x], Hold[Times[-1, _]]]}"
+      )
+      .unwrap(),
+      "{True, True}"
+    );
+  }
+
+  // A pattern without pattern variables matches a held Orderless call
+  // literally; an evaluated one is sorted first.
+  #[test]
+  fn literal_orderless_pattern_and_flat_binding() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "{MatchQ[Hold[a + b], Hold[b + a]], MatchQ[a + b, b + a], \
+          MatchQ[Hold[a + b + c], Hold[x_ + y_]], \
+          Hold[a + b + c] /. Hold[x_ + y_] :> {x, y}}"
+      )
+      .unwrap(),
+      "{False, True, True, {a, b + c}}"
+    );
   }
 }

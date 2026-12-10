@@ -2111,6 +2111,9 @@ fn rationalize_numeric_radical_denominator(
 }
 
 pub fn together_expr(expr: &Expr) -> Expr {
+  if crate::evaluator::limit_reached() {
+    return expr.clone();
+  }
   // First recursively apply Together to sub-expressions so that nested
   // fractions (e.g. `1/(1 + 1/x)` or continued-fraction-like forms) get
   // combined bottom-up. `together_expr_preprocess` leaves polynomial-shaped

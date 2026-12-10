@@ -5510,8 +5510,7 @@ pub fn simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         {
           simplify_piecewise_values(&folded, true)
         } else {
-          let simplified = simplify_expr_with_together(item);
-          try_double_angles(&simplified).unwrap_or(simplified)
+          finishing_passes(simplify_expr_with_together(item))
         }
       })
       .collect();
@@ -5532,6 +5531,9 @@ pub fn simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(simplify_piecewise_values(&args[0], false));
   }
   let mut simplified = simplify_expr_with_together(&args[0]);
+  // The pipeline is infallible; a `TimeConstrained` limit that ran out
+  // during a phase aborts between phases.
+  crate::evaluator::check_limits()?;
   // Folding double angles first can expose a simpler form than folding the
   // pipeline's (possibly refactored) result afterwards:
   // `2 Pi/7 - 2 Cos[Pi/7] Sin[Pi/7]` -> `2 Pi/7 - Cos[3 Pi/14]`.
@@ -5541,6 +5543,13 @@ pub fn simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       simplified = alt;
     }
   }
+  if let Some(alt) =
+    trig_expand_candidate(&args[0], &simplify_expr_with_together)
+    && wl_simplify_count(&alt) < wl_simplify_count(&simplified)
+  {
+    simplified = alt;
+  }
+  crate::evaluator::check_limits()?;
   let assumed = apply_active_assumptions(&simplified);
   // Retry with the opaque parts abstracted, and keep it only when it comes
   // back genuinely simpler than both the direct attempt and the input —
@@ -5557,22 +5566,8 @@ pub fn simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     _ => assumed,
   };
-  // wolframscript's default Simplify merges integer-base logs (whether standalone
-  // like `2 Log[2]` -> `Log[4]` or summed like `Log[2]+Log[3]` -> `Log[6]`) into
-  // a single Log when that reduces its digit-aware complexity measure.
-  let assumed = try_merge_logs(&assumed).unwrap_or(assumed);
-  let assumed = try_double_angles(&assumed).unwrap_or(assumed);
-  let assumed = try_radical_square_content(&assumed).unwrap_or(assumed);
-  // Idempotence for And/Or of repeated predicates that BooleanMinimize leaves
-  // opaque: Simplify[a > 2 && a > 2] -> a > 2, Simplify[a == 1 || a == 1] ->
-  // a == 1. Only collapses when every operand of a connective is identical,
-  // where the surviving order is unambiguous.
-  let assumed = collapse_duplicate_boolean(&assumed);
-  // A Boolean expression gets minimized when that reduces the leaf count —
-  // the same cost model wolframscript uses: Simplify[a && a] -> a,
-  // Simplify[(a || b) && (a || !b)] -> a, but Xor/Implies stay because their
-  // minimized (DNF) form is larger.
-  let assumed = try_boolean_minimize(&assumed).unwrap_or(assumed);
+  crate::evaluator::check_limits()?;
+  let assumed = finishing_passes(assumed);
   // If simplification exposed a singularity like `0^(-1)` (e.g. after
   // canceling `Sin[x]^2 + Cos[x]^2 − 1`), re-evaluate so it collapses to
   // `ComplexInfinity`. Limited to this pattern to avoid re-canonicalizing
@@ -5581,6 +5576,29 @@ pub fn simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return crate::evaluator::evaluate_expr_to_expr(&assumed).or(Ok(assumed));
   }
   Ok(assumed)
+}
+
+/// The whole-expression rewrites that close every `Simplify` and
+/// `FullSimplify` call (with or without assumptions), so `FullSimplify` is
+/// never weaker than `Simplify`: `FullSimplify[Log[2] + Log[3] - Log[6]]`
+/// is `0` just as `Simplify`'s is.
+fn finishing_passes(expr: Expr) -> Expr {
+  // wolframscript merges integer-base logs (whether standalone like
+  // `2 Log[2]` -> `Log[4]` or summed like `Log[2]+Log[3]` -> `Log[6]`) into
+  // a single Log when that reduces its digit-aware complexity measure.
+  let expr = try_merge_logs(&expr).unwrap_or(expr);
+  let expr = try_double_angles(&expr).unwrap_or(expr);
+  let expr = try_radical_square_content(&expr).unwrap_or(expr);
+  // Idempotence for And/Or of repeated predicates that BooleanMinimize leaves
+  // opaque: Simplify[a > 2 && a > 2] -> a > 2, Simplify[a == 1 || a == 1] ->
+  // a == 1. Only collapses when every operand of a connective is identical,
+  // where the surviving order is unambiguous.
+  let expr = collapse_duplicate_boolean(&expr);
+  // A Boolean expression gets minimized when that reduces the leaf count —
+  // the same cost model wolframscript uses: Simplify[a && a] -> a,
+  // Simplify[(a || b) && (a || !b)] -> a, but Xor/Implies stay because their
+  // minimized (DNF) form is larger.
+  try_boolean_minimize(&expr).unwrap_or(expr)
 }
 
 thread_local! {
@@ -5770,6 +5788,85 @@ fn try_double_angles(expr: &Expr) -> Option<Expr> {
   }
   let candidate = crate::evaluator::evaluate_expr_to_expr(&folded).ok()?;
   (leaf_count(&candidate) < leaf_count(expr)).then_some(candidate)
+}
+
+/// Simplify's trig-expansion transformation: when `expr` holds a
+/// trigonometric or hyperbolic function of a sum or an integer multiple,
+/// `TrigExpand` it and simplify the result with `simplifier`, so identities
+/// between different angles cancel: `Sin[2 x] - 2 Sin[x] Cos[x]` → `0`,
+/// `Sin[2 x]/Sin[x]` → `2 Cos[x]`. The caller keeps the candidate only when
+/// it is simpler. Expansions that would grow too large (an angle multiple
+/// past 12, or more than 8 expandable functions) are not tried.
+fn trig_expand_candidate(
+  expr: &Expr,
+  simplifier: &dyn Fn(&Expr) -> Expr,
+) -> Option<Expr> {
+  const MAX_MULTIPLE: i128 = 12;
+  const MAX_EXPANDABLE: usize = 8;
+  // Counts the expandable trig calls; `None` when one is too large.
+  fn expandable(e: &Expr) -> Option<usize> {
+    let own = match e {
+      Expr::FunctionCall { name, args }
+        if args.len() == 1
+          && matches!(
+            name.as_str(),
+            "Sin"
+              | "Cos"
+              | "Tan"
+              | "Cot"
+              | "Sec"
+              | "Csc"
+              | "Sinh"
+              | "Cosh"
+              | "Tanh"
+              | "Coth"
+              | "Sech"
+              | "Csch"
+          ) =>
+      {
+        let arg = &args[0];
+        let terms = match arg {
+          Expr::FunctionCall { name, args } if name == "Plus" => args.len(),
+          _ => 1,
+        };
+        let multiple: i128 = collect_times_factors(arg)
+          .iter()
+          .filter_map(|f| match f {
+            Expr::Integer(n) => Some(n.abs()),
+            Expr::BigInteger(_) => Some(i128::MAX),
+            _ => None,
+          })
+          .product();
+        let has_symbolic = !matches!(
+          arg,
+          Expr::Integer(_)
+            | Expr::BigInteger(_)
+            | Expr::Real(_)
+            | Expr::BigFloat(..)
+        );
+        if !has_symbolic || (terms < 2 && multiple < 2) {
+          0
+        } else if multiple > MAX_MULTIPLE || terms > MAX_MULTIPLE as usize {
+          return None;
+        } else {
+          1
+        }
+      }
+      _ => 0,
+    };
+    crate::syntax::expr_children(e)
+      .into_iter()
+      .try_fold(own, |acc, child| Some(acc + expandable(child)?))
+  }
+  let count = expandable(expr)?;
+  if count == 0 || count > MAX_EXPANDABLE {
+    return None;
+  }
+  let expanded =
+    crate::functions::math_ast::trig_expand_ast(std::slice::from_ref(expr))
+      .ok()?;
+  let simplified = simplifier(&expanded);
+  Some(try_double_angles(&simplified).unwrap_or(simplified))
 }
 
 /// Flatten a nested And/Or chain into its leaf operands.
@@ -6171,6 +6268,9 @@ fn reciprocal_inside_sum_factor(e: &Expr) -> bool {
 /// combining handles the case where combining the whole expression makes the
 /// leaf count larger but combining an inner fraction still helps.
 fn simplify_expr_with_together(expr: &Expr) -> Expr {
+  if crate::evaluator::limit_reached() {
+    return expr.clone();
+  }
   if let Some(value) = rational_value_of_square_radicals(expr) {
     return value;
   }
@@ -8132,12 +8232,18 @@ pub fn full_simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if let Expr::List(items) = &args[0] {
     let results: Vec<Expr> = items
       .iter()
-      .map(|e| apply_active_assumptions(&full_simplify_expr_with_together(e)))
+      .map(|e| {
+        finishing_passes(apply_active_assumptions(
+          &full_simplify_expr_with_together(e),
+        ))
+      })
       .collect();
     return Ok(Expr::List(results.into()));
   }
   let simplified = full_simplify_expr_with_together(&args[0]);
-  Ok(flatten_nested_sum(apply_active_assumptions(&simplified)))
+  Ok(finishing_passes(flatten_nested_sum(
+    apply_active_assumptions(&simplified),
+  )))
 }
 
 /// A result assembled as `Plus[Plus[…], …]` (a polynomial part plus a
@@ -8206,8 +8312,12 @@ fn full_simplify_expr_with_together(expr: &Expr) -> Expr {
 
   let best = simplify_call_arguments(&best, &full_simplify_expr_with_together);
   // FullSimplify tries at least everything Simplify does, including the
-  // double-angle fold `2 Cos[x] Sin[x]` → `Sin[2 x]`.
-  try_double_angles(&best).unwrap_or(best)
+  // double-angle fold `2 Cos[x] Sin[x]` → `Sin[2 x]` and the trig expansion.
+  let best = try_double_angles(&best).unwrap_or(best);
+  match trig_expand_candidate(expr, &full_simplify_expr_with_together) {
+    Some(alt) if wl_simplify_count(&alt) < wl_simplify_count(&best) => alt,
+    _ => best,
+  }
 }
 
 /// Simplify and FullSimplify reach inside function calls: every compound
@@ -8714,7 +8824,7 @@ fn simplify_with_assumptions(expr: &Expr, opts: &Expr, full: bool) -> Expr {
     }
   });
 
-  evaluate_refined(result)
+  finishing_passes(evaluate_refined(result))
 }
 
 /// FullSimplify: more aggressive than Simplify.
@@ -10554,6 +10664,9 @@ fn extract_radical_square_content(expr: &Expr) -> Option<Expr> {
 }
 
 fn simplify_expr_inner(expr: &Expr) -> Expr {
+  if crate::evaluator::limit_reached() {
+    return expr.clone();
+  }
   if let Some(reduced) = try_double_angle_quotient_product(expr) {
     return reduced;
   }
