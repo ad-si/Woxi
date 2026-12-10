@@ -30123,6 +30123,36 @@ ParametricPlot[f[t], {t, 0, 1}]]",
       );
     }
 
+    /// Regression: the `ColorFunction` of a two-parameter region was
+    /// evaluated at the cell centers, so a line of centers on which the
+    /// function takes a special value (here `x == 0`, which Wolfram never
+    /// samples) painted a whole column of cells in that color. It is
+    /// evaluated at the grid vertices, and a cell whose corners differ is
+    /// blended between their colors.
+    #[test]
+    fn parametric_plot_two_parameters_color_function_at_vertices() {
+      let code = "ParametricPlot[{u, v}, {u, -1, 1}, {v, -1, 1}, \
+                  ColorFunction -> Function[{x, y}, \
+                  If[x == 0, White, If[x > 0, Red, Blue]]], \
+                  ColorFunctionScaling -> False, PlotPoints -> 4, \
+                  MaxRecursion -> 0]";
+      let svg = export_svg(code);
+      assert!(!svg.contains("rgb(255,255,255)"), "{svg}");
+      assert!(svg.contains("fill=\"rgb(255,0,0)\""), "{svg}");
+      assert!(svg.contains("fill=\"rgb(0,0,255)\""), "{svg}");
+      // The middle column blends from blue to red.
+      assert!(svg.contains("fill=\"rgb(159,0,96)\""), "{svg}");
+      // One evaluation per vertex of the 4 x 4 grid.
+      assert_eq!(
+        interpret(&format!(
+          "n = 0; {}; n",
+          code.replace("Function[{x, y}, ", "Function[{x, y}, n++; ")
+        ))
+        .unwrap(),
+        "16"
+      );
+    }
+
     /// Regression: every point of a two-parameter region was evaluated
     /// several times over (the grid twice, and five more probes per cell
     /// even where the grid already showed the cell to be flat).
