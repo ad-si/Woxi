@@ -11525,6 +11525,59 @@ mod plot3d {
     );
   }
 
+  /// A `Texture` given as the only `PlotStyle` of a 3D plot shows the
+  /// image's own colors: its surface is lit by neutral (white) lights, not
+  /// by the default theme's colored lights. Regression: the theme's orange
+  /// lights stayed on the textured surface and tinted a white texture
+  /// orange, also after extracting it into a `Graphics3D`.
+  #[test]
+  fn textured_plot3d_surface_has_no_theme_lights() {
+    let plot = |style: &str| {
+      format!(
+        "ParametricPlot3D[{{Cos[u], Sin[u], v}}, {{u, 0, 2 Pi}}, \
+         {{v, -1, 0}}, Mesh -> None, PlotPoints -> 3, MaxRecursion -> 0, \
+         PlotStyle -> {style}]"
+      )
+    };
+    let white = "Texture[Image[{{{1, 1, 1}, {1, 1, 1}}}]]";
+    clear_state();
+    assert_eq!(
+      interpret(&format!(
+        "Cases[First[{}][[2]], _Rule | _Directive]",
+        plot(white)
+      ))
+      .unwrap(),
+      "{Lighting -> Neutral}"
+    );
+    // A color next to the texture still writes its own directives.
+    clear_state();
+    assert_ne!(
+      interpret(&format!(
+        "Cases[First[{}][[2]], _Rule | _Directive]",
+        plot(&format!("Directive[Red, {white}]"))
+      ))
+      .unwrap(),
+      "{Lighting -> Neutral}"
+    );
+    // The image is shaded in grays: every channel is scaled alike.
+    let svg = export_svg(&format!(
+      "Graphics3D[First[{}], Boxed -> False]",
+      plot(white)
+    ));
+    assert!(svg.contains("<image"), "{svg}");
+    for matrix in svg.split("values=\"").skip(1) {
+      let v = matrix
+        .split('"')
+        .next()
+        .unwrap()
+        .split_whitespace()
+        .map(|x| x.parse::<f64>().unwrap())
+        .collect::<Vec<_>>();
+      assert_eq!(v.len(), 20, "{v:?}");
+      assert!(v[0] == v[6] && v[6] == v[12], "tinted shade: {v:?}");
+    }
+  }
+
   /// Texture coordinates outside the unit square repeat the image: a facet
   /// reaching across a period boundary draws the neighboring copy too.
   #[test]
