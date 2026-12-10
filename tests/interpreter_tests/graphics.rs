@@ -22924,6 +22924,35 @@ mod plot3d {
       assert!(svg.contains(">second</text>"), "{svg}");
     }
 
+    /// Regression: a multi-line tick label (`Column[{"Os", 76}]`) was
+    /// measured as one line tall, so the bottom `FrameLabel` was drawn on
+    /// top of its second line. The caption now moves down by one line
+    /// pitch per extra tick line.
+    #[test]
+    fn frame_label_clears_multi_line_tick_labels() {
+      let caption_y = |tick: &str| -> f64 {
+        let svg = export_svg(&format!(
+          "Graphics[Point[{{1, 1}}], Frame -> True, \
+           FrameLabel -> {{\"cap\", \"y\"}}, \
+           FrameTicks -> {{{{{{1, {tick}}}}}, Automatic, None, None}}]"
+        ));
+        let line = svg
+          .lines()
+          .find(|l| l.contains(">cap</text>"))
+          .unwrap_or_else(|| panic!("{svg}"));
+        let y = line.split_once(" y=\"").unwrap().1;
+        y.split_once('"').unwrap().0.parse().unwrap()
+      };
+      let one = caption_y("\"a\"");
+      let two = caption_y("Column[{\"a\", 1}]");
+      let three = caption_y("Column[{\"a\", 1, 2}]");
+      assert!(two - one > 10.0, "{one} {two}");
+      assert!(
+        ((three - two) - (two - one)).abs() < 0.2,
+        "{one} {two} {three}"
+      );
+    }
+
     /// A computed real in a `FrameLabel` prints as `ToString` does, not with
     /// the float noise of its last bits (`Round[-0.64, 0.1]` is
     /// `-0.6000000000000001` internally).

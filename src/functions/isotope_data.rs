@@ -2873,8 +2873,24 @@ fn isotope_entity(iso: &'static Isotope) -> Expr {
   )
 }
 
+/// Resolves an isotope name: the canonical `"Uranium235"`, or the
+/// element's symbol followed by the mass number, `"U235"`.
 fn find_isotope_by_name(name: &str) -> Option<&'static Isotope> {
-  ALL_ISOTOPES.iter().find(|iso| canonical_name(iso) == name)
+  if let Some(iso) = ALL_ISOTOPES.iter().find(|iso| canonical_name(iso) == name)
+  {
+    return Some(iso);
+  }
+  let digits = name.find(|c: char| c.is_ascii_digit())?;
+  let (symbol, mass) = name.split_at(digits);
+  if !mass.bytes().all(|b| b.is_ascii_digit()) || mass.starts_with('0') {
+    return None;
+  }
+  let mass_number: i128 = mass.parse().ok()?;
+  let atomic_number =
+    crate::functions::element_data::atomic_number_of_abbreviation(symbol)?;
+  ALL_ISOTOPES.iter().find(|iso| {
+    iso.atomic_number == atomic_number && iso.mass_number == mass_number
+  })
 }
 
 /// Resolves an isotope specifier: `Entity["Isotope", name]`, a bare

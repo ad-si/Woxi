@@ -2280,6 +2280,17 @@ pub(crate) fn element_symbol_and_name(
     .map(|e| (e.abbreviation, e.standard_name))
 }
 
+/// The atomic number of the element whose symbol is exactly `abbreviation`
+/// (case-sensitive: `"Co"` is cobalt, `"CO"` is nothing).
+pub(crate) fn atomic_number_of_abbreviation(
+  abbreviation: &str,
+) -> Option<i128> {
+  ELEMENTS
+    .iter()
+    .find(|e| e.abbreviation == abbreviation)
+    .map(|e| e.atomic_number)
+}
+
 /// Look up an element by name (case-insensitive), abbreviation, atomic
 /// number, or `Entity["Element", name]`.
 fn find_element(identifier: &Expr) -> Option<&'static Element> {
@@ -2350,7 +2361,8 @@ fn get_property(elem: &Element, property: &str) -> Expr {
   match property {
     "Name" => Expr::String(elem.standard_name.to_lowercase()),
     "StandardName" => str_expr(elem.standard_name),
-    "Abbreviation" => str_expr(elem.abbreviation),
+    // `"AtomicSymbol"` and `"Symbol"` are older names of the same property.
+    "Abbreviation" | "AtomicSymbol" | "Symbol" => str_expr(elem.abbreviation),
     "AtomicNumber" => Expr::Integer(elem.atomic_number),
     // "AtomicMass" is accepted as another name for the atomic weight.
     "AtomicWeight" | "AtomicMass" => {

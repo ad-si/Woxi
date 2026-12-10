@@ -1591,6 +1591,38 @@ fn extract_typeset_box(s: &str) -> Option<String> {
         let grid = conv(&args[0]);
         column_grid_as_vector(&grid).unwrap_or(grid)
       }
+      // `TagBox[box, InterpretTemplate[f]]` is how the FrontEnd stores a
+      // typeset form whose meaning is not the box's default reading: the
+      // expression is `f` applied to the box's interpreted children.
+      // `TagBox[SuperscriptBox["\"\"", "n_"], InterpretTemplate[
+      // Superscript[#1, #2] &]]` is `Superscript["", n_]`, not the
+      // `Power["", n_]` a bare `SuperscriptBox` would read as.
+      "TagBox"
+        if args.len() >= 2
+          && interpret_template_function(&args[1]).is_some() =>
+      {
+        let function = interpret_template_function(&args[1]).unwrap();
+        let content = args[0].trim();
+        let children = content
+          .find('[')
+          .map(|i| &content[..i])
+          .filter(|head| {
+            head.ends_with("Box")
+              && head.chars().all(|c| c.is_ascii_alphanumeric())
+          })
+          .and_then(|head| positional_box_args(head, content));
+        match children {
+          Some(children) => format!(
+            "({function})[{}]",
+            children
+              .iter()
+              .map(|c| conv(c))
+              .collect::<Vec<_>>()
+              .join(", ")
+          ),
+          None => format!("({function})[{}]", conv(content)),
+        }
+      }
       "TagBox" if !args.is_empty() => conv(&args[0]),
       // `StyleBox[op, "OperatorCharacter"]` colors one operator character
       // of a larger expression (e.g. a `Which` guard's `&&`/`==`) without
@@ -1837,6 +1869,15 @@ fn normalize_whitespace(s: &str) -> String {
 
 /// Positional arguments of `head[...]`, with trailing display options
 /// (`MultilineFunction -> None`, …) dropped.
+/// The function `f` of a `TagBox` tag `InterpretTemplate[f]`, or `None` for
+/// any other tag.
+fn interpret_template_function(tag: &str) -> Option<String> {
+  let rest = tag.trim().strip_prefix("InterpretTemplate[")?;
+  let (inner, after) = find_matching_bracket(rest).ok()?;
+  (after.trim().is_empty() && !inner.trim().is_empty())
+    .then(|| inner.trim().to_string())
+}
+
 pub(crate) fn positional_box_args(head: &str, s: &str) -> Option<Vec<String>> {
   let rest = s.trim().strip_prefix(head)?.strip_prefix('[')?;
   let (inner, _) = find_matching_bracket(rest).ok()?;
@@ -9320,6 +9361,32 @@ Cell["Chapter 2", "Chapter"]
       SuperscriptBox["f", TagBox["(4)", Derivative], MultilineFunction->None],
       "[", "x", "]"}]]"#;
     assert_eq!(extract_cell_content(s), "Derivative[4][f][x]");
+  }
+
+  /// `TagBox[box, InterpretTemplate[f]]` means `f` applied to the box's
+  /// interpreted children, not the box's default reading. Regression: a
+  /// `Row[{Superscript["", n_], st_}]` pattern typed this way decoded to
+  /// `Row[{("")^(n_), st_}]`, which never matched `IsotopeData`'s
+  /// `"Symbol"` values, so a decay-chain plot came out empty.
+  #[test]
+  fn test_extract_cell_content_interpret_template_tag() {
+    let s = r#"BoxData[RowBox[{"Row", "[", RowBox[{"{", RowBox[{
+      TagBox[SuperscriptBox[
+        TagBox["\"\<\>\"", Power, Editable->True, Selectable->True],
+        TagBox["n_", Power, Editable->True, Selectable->True]],
+       InterpretTemplate[Superscript[#, #2]& ],
+       Editable->False, Selectable->False], ",", "st_"}], "}"}], "]"}]]"#;
+    let code = extract_cell_content(s);
+    assert_eq!(code, r#"Row[{(Superscript[#, #2]&)["", n_],st_}]"#);
+    assert_eq!(
+      crate::interpret(&format!("ToString[{code}, InputForm]")).unwrap(),
+      r#"Row[{Superscript["", n_], st_}]"#
+    );
+
+    // A subscript form works the same way.
+    let s = r#"BoxData[TagBox[SubscriptBox["x", "1"],
+       InterpretTemplate[Subscript[#1, #2]&]]]"#;
+    assert_eq!(extract_cell_content(s), "(Subscript[#1, #2]&)[x, 1]");
   }
 
   /// `\[RawEscape]` names the ASCII escape character. It sets no type, so a
