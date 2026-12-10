@@ -29238,6 +29238,19 @@ pub fn expr_to_svg_markup(expr: &Expr) -> String {
     && name == "StringForm"
     && let Some(Expr::String(template)) = args.first()
   {
+    // A template carrying inline linear syntax
+    // (`"\!\(\*SuperscriptBox[\(z\), \(``\)]\)"`) has slots inside its box
+    // code, so each slot is filled with its argument's label text first and
+    // the filled string is then typeset like any other boxed string — the
+    // superscripts and fractions it spells out are drawn, not its markup.
+    if template.contains(crate::functions::string_ast::BOX_START) {
+      let filled = crate::functions::string_ast::format_string_form_with(
+        template,
+        &args[1..],
+        graphics_text_content,
+      );
+      return expr_to_svg_markup(&Expr::String(filled));
+    }
     // Escape the template's literal text up front — the placeholders
     // (`` `` `` / `` `n` ``) contain no XML-special characters, so this
     // cannot corrupt them — and substitute each argument through the same

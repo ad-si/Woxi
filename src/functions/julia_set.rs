@@ -6,9 +6,6 @@
 
 use crate::InterpreterError;
 use crate::evaluator::evaluate_expr_to_expr;
-use crate::functions::field_plot::{
-  apply_named_color_function, color_function_scheme_name,
-};
 use crate::functions::math_ast::try_eval_to_f64;
 use crate::syntax::Expr;
 
@@ -228,7 +225,7 @@ pub fn julia_set_plot_ast(
   let radius = escape_radius(&coeffs);
 
   let mut range = None;
-  let mut colors: Option<String> = None;
+  let mut color_function: Option<Expr> = None;
   let mut graphics_opts = Vec::new();
   for opt in &args[positional..] {
     let (Expr::Rule {
@@ -260,7 +257,9 @@ pub fn julia_set_plot_ast(
         graphics_opts.push(opt.clone());
       }
       Expr::Identifier(k) if k == "ColorFunction" => {
-        colors = color_function_scheme_name(&value);
+        color_function =
+          (!matches!(&value, Expr::Identifier(a) if a == "Automatic"))
+            .then_some(value);
       }
       Expr::Identifier(k)
         if matches!(
@@ -282,17 +281,38 @@ pub fn julia_set_plot_ast(
     let cols = ((RESOLUTION as f64) * (x1 - x0) / (y1 - y0)).round() as usize;
     (cols.max(2), RESOLUTION)
   };
+  // A `ColorFunction` (a named gradient such as `"Rainbow"`, or any
+  // function such as `Hue`) receives the escape count scaled to 0..1; the
+  // colors of all possible counts are worked out once, up front. A function
+  // that gives no color for some count falls back to the default palette.
+  let custom: Option<Vec<Option<(f64, f64, f64)>>> =
+    color_function.as_ref().map(|cf| {
+      (1..=MAX_ITERATIONS)
+        .map(|n| {
+          let t = (n - 1) as f64 / (MAX_ITERATIONS - 1) as f64;
+          crate::functions::plot::color_function_color(
+            cf,
+            (false, false),
+            (t, 0.0),
+            (0.0, 1.0, 0.0, 0.0),
+          )
+          .map(|c| {
+            (
+              c.r.clamp(0.0, 1.0),
+              c.g.clamp(0.0, 1.0),
+              c.b.clamp(0.0, 1.0),
+            )
+          })
+        })
+        .collect()
+    });
   let color_of = |n: Option<usize>| -> (f64, f64, f64) {
     match n {
       None => (0.0, 0.0, 0.0),
-      Some(n) => match &colors {
-        Some(name) => {
-          let t = (n.max(1) - 1) as f64 / (MAX_ITERATIONS - 1) as f64;
-          let (r, g, b) = apply_named_color_function(name, t);
-          (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0)
-        }
-        None => PALETTE[n.clamp(1, PALETTE.len()) - 1],
-      },
+      Some(n) => custom
+        .as_ref()
+        .and_then(|table| table[n.clamp(1, MAX_ITERATIONS) - 1])
+        .unwrap_or_else(|| PALETTE[n.clamp(1, PALETTE.len()) - 1]),
     }
   };
   // Rows from the bottom up, each pixel sampled at its center.
