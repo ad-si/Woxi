@@ -61076,9 +61076,12 @@ pub fn is_animate_call(name: &str, args: &[Expr]) -> bool {
 /// specification declares (a free selector the front end's tab strip sets
 /// on its own) gets the same hidden `ControlType -> None` declaration,
 /// starting on the first pane, while the body keeps its own selector.
+/// A `TabView[panes, n, …]` with a literal tab key `n` only picks the tab
+/// the front end's strip starts on, so it gets a hidden selector too,
+/// starting on pane `n`.
 /// Returns the rewritten `Manipulate` arguments, or `None` when no
-/// selector-less `TabView` (with plain, keyless panes) or undeclared
-/// `TabView` selector is present.
+/// selector-less `TabView` (with plain, keyless panes), literal-tab
+/// `TabView`, or undeclared `TabView` selector is present.
 fn add_selectors_to_bare_tabviews(args: &[Expr]) -> Option<Vec<Expr>> {
   use std::cell::RefCell;
   fn is_bare(args: &[Expr]) -> bool {
@@ -61090,18 +61093,35 @@ fn add_selectors_to_bare_tabviews(args: &[Expr]) -> Option<Vec<Expr>> {
           && items.iter().all(|i| tabview_pane_parts(i).0.is_none())
       })
   }
+  // Each added selector: its variable, the pane keys, and the index of
+  // the key it starts on.
+  type Added = RefCell<Vec<(String, Vec<Expr>, usize)>>;
+  // `tab`, or `tab2`, `tab3`, … when that name is already in use.
+  fn fresh_tab_var(taken: &dyn Fn(&str) -> bool, added: &Added) -> String {
+    let mut n = added.borrow().len() + 1;
+    let mut var = if n == 1 {
+      "tab".to_string()
+    } else {
+      format!("tab{n}")
+    };
+    while taken(&var) || added.borrow().iter().any(|(v, ..)| *v == var) {
+      n += 1;
+      var = format!("tab{n}");
+    }
+    var
+  }
   fn rewrite(
     expr: &Expr,
     taken: &dyn Fn(&str) -> bool,
     declared: &dyn Fn(&str) -> bool,
-    added: &RefCell<Vec<(String, Vec<Expr>)>>,
+    added: &Added,
   ) -> Expr {
     if let Expr::FunctionCall { name, args } = expr
       && name == "TabView"
       && args.len() >= 2
       && let Expr::Identifier(var) = unwrap_pane_selector(&args[1])
       && !declared(var)
-      && !added.borrow().iter().any(|(v, _)| v == var)
+      && !added.borrow().iter().any(|(v, ..)| v == var)
       && let Some(items) = tabview_panes(&args[0])
       && !items.is_empty()
     {
@@ -61114,29 +61134,54 @@ fn add_selectors_to_bare_tabviews(args: &[Expr]) -> Option<Vec<Expr>> {
             .unwrap_or_else(|| Expr::Integer(idx as i128 + 1))
         })
         .collect();
-      added.borrow_mut().push((var.clone(), keys));
+      added.borrow_mut().push((var.clone(), keys, 0));
       return crate::syntax::map_children(expr, &|e| {
         rewrite(e, taken, declared, added)
       });
+    }
+    // `TabView[panes, n, …]` with a literal tab: the front end's own tab
+    // strip starts on pane `n` and lets the reader switch from there.
+    if let Expr::FunctionCall { name, args } = expr
+      && name == "TabView"
+      && args.len() >= 2
+      && matches!(&args[1], Expr::Integer(_) | Expr::String(_))
+      && let Some(items) = tabview_panes(&args[0])
+      && !items.is_empty()
+    {
+      let keys: Vec<Expr> = items
+        .iter()
+        .enumerate()
+        .map(|(idx, item)| {
+          tabview_pane_parts(item)
+            .0
+            .unwrap_or_else(|| Expr::Integer(idx as i128 + 1))
+        })
+        .collect();
+      let var = fresh_tab_var(taken, added);
+      // Start on the named pane (the first when `n` names none).
+      let start = keys
+        .iter()
+        .position(|k| crate::functions::boolean_ast::same_q_pair(k, &args[1]))
+        .unwrap_or(0);
+      added.borrow_mut().push((var.clone(), keys, start));
+      let mut new_args = vec![
+        rewrite(&args[0], taken, declared, added),
+        call1("Dynamic", Expr::Identifier(var)),
+      ];
+      new_args
+        .extend(args[2..].iter().map(|a| rewrite(a, taken, declared, added)));
+      return call("TabView", new_args);
     }
     if let Expr::FunctionCall { name, args } = expr
       && name == "TabView"
       && is_bare(args)
     {
       let count = tabview_panes(&args[0]).map_or(0, |i| i.len());
-      let mut n = added.borrow().len() + 1;
-      let mut var = if n == 1 {
-        "tab".to_string()
-      } else {
-        format!("tab{n}")
-      };
-      while taken(&var) || added.borrow().iter().any(|(v, _)| *v == var) {
-        n += 1;
-        var = format!("tab{n}");
-      }
+      let var = fresh_tab_var(taken, added);
       added.borrow_mut().push((
         var.clone(),
         (1..=count as i128).map(Expr::Integer).collect(),
+        0,
       ));
       let mut new_args = vec![
         rewrite(&args[0], taken, declared, added),
@@ -61166,11 +61211,11 @@ fn add_selectors_to_bare_tabviews(args: &[Expr]) -> Option<Vec<Expr>> {
   }
   let specs: Vec<Expr> = added
     .iter()
-    .map(|(var, keys)| {
+    .map(|(var, keys, start)| {
       Expr::List(
         vec![
           Expr::List(
-            vec![Expr::Identifier(var.clone()), keys[0].clone()].into(),
+            vec![Expr::Identifier(var.clone()), keys[*start].clone()].into(),
           ),
           Expr::List(keys.clone().into()),
           rule_expr(id_expr("ControlType"), id_expr("None")),
