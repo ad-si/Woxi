@@ -32861,18 +32861,9 @@ fn parameter_grid_normals(
   normals
 }
 
-/// Implementation of ParametricPlot3D.
-///
-/// Two forms are supported:
-/// - Curve: `ParametricPlot3D[{fx, fy, fz}, {t, tmin, tmax}, opts...]`
-///   Samples the curve and returns an unevaluated
-///   `Graphics3D[{<directives>, Line[{...}]}, opts]` so that `Show[]` can
-///   merge it with other 3D primitives.
-/// - Surface: `ParametricPlot3D[{fx, fy, fz}, {u, umin, umax}, {v, vmin, vmax}, opts...]`
-///   Triangulates the surface and returns a fully rendered Graphics3D SVG.
 /// How many times each direction of a parametric surface's initial
 /// `cells_u` x `cells_v` grid must be halved so that no polyline along it
-/// turns by more than [`MAX_BEND_PER_SEGMENT`] between neighboring
+/// turns by more than 10° (`MAX_BEND_PER_SEGMENT`) between neighboring
 /// segments (halving a segment roughly halves the turn at its ends).
 /// `sample(i, j)` is the surface point at grid node `(i, j)`.
 fn parametric_bend_refinement_levels(
@@ -32930,6 +32921,15 @@ fn parametric_bend_refinement_levels(
   [levels_for(max_u), levels_for(max_v)]
 }
 
+/// Implementation of ParametricPlot3D.
+///
+/// Two forms are supported:
+/// - Curve: `ParametricPlot3D[{fx, fy, fz}, {t, tmin, tmax}, opts...]`
+///   Samples the curve and returns an unevaluated
+///   `Graphics3D[{<directives>, Line[{...}]}, opts]` so that `Show[]` can
+///   merge it with other 3D primitives.
+/// - Surface: `ParametricPlot3D[{fx, fy, fz}, {u, umin, umax}, {v, vmin, vmax}, opts...]`
+///   Triangulates the surface and returns a fully rendered Graphics3D SVG.
 pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.len() < 2 {
     return Err(InterpreterError::EvaluationError(
