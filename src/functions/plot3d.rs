@@ -32864,6 +32864,66 @@ fn parameter_grid_normals(
   normals
 }
 
+/// How many times each direction of a parametric surface's initial
+/// `cells_u` x `cells_v` grid must be halved so that no polyline along it
+/// turns by more than 10° (`MAX_BEND_PER_SEGMENT`) between neighboring
+/// segments (halving a segment roughly halves the turn at its ends).
+/// `sample(i, j)` is the surface point at grid node `(i, j)`.
+fn parametric_bend_refinement_levels(
+  cells_u: usize,
+  cells_v: usize,
+  sample: impl Fn(usize, usize) -> Option<(f64, f64, f64)>,
+) -> [u32; 2] {
+  const MAX_BEND_PER_SEGMENT: f64 = 10.0 * std::f64::consts::PI / 180.0;
+  const MAX_LEVELS: u32 = 6;
+  let grid: Vec<Vec<Option<[f64; 3]>>> = (0..=cells_u)
+    .map(|i| {
+      (0..=cells_v)
+        .map(|j| sample(i, j).map(|(x, y, z)| [x, y, z]))
+        .collect()
+    })
+    .collect();
+  let sub = |a: [f64; 3], b: [f64; 3]| [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+  let norm = |a: [f64; 3]| (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
+  // The turn at `b` of the polyline `a`-`b`-`c`, if both segments have a
+  // length.
+  let bend = |a: [f64; 3], b: [f64; 3], c: [f64; 3]| {
+    let (d1, d2) = (sub(a, b), sub(b, c));
+    let (n1, n2) = (norm(d1), norm(d2));
+    if n1 <= f64::EPSILON || n2 <= f64::EPSILON {
+      return 0.0;
+    }
+    let cos = (d1[0] * d2[0] + d1[1] * d2[1] + d1[2] * d2[2]) / (n1 * n2);
+    cos.clamp(-1.0, 1.0).acos()
+  };
+  let levels_for = |angle: f64| -> u32 {
+    if !angle.is_finite() || angle <= MAX_BEND_PER_SEGMENT {
+      return 0;
+    }
+    ((angle / MAX_BEND_PER_SEGMENT).log2().ceil() as u32).min(MAX_LEVELS)
+  };
+  let mut max_u = 0.0_f64;
+  let mut max_v = 0.0_f64;
+  for i in 0..=cells_u {
+    for j in 0..=cells_v {
+      let Some(b) = grid[i][j] else { continue };
+      if i > 0
+        && i < cells_u
+        && let (Some(a), Some(c)) = (grid[i - 1][j], grid[i + 1][j])
+      {
+        max_u = max_u.max(bend(a, b, c));
+      }
+      if j > 0
+        && j < cells_v
+        && let (Some(a), Some(c)) = (grid[i][j - 1], grid[i][j + 1])
+      {
+        max_v = max_v.max(bend(a, b, c));
+      }
+    }
+  }
+  [levels_for(max_u), levels_for(max_v)]
+}
+
 /// Implementation of ParametricPlot3D.
 ///
 /// Two forms are supported:
@@ -33269,8 +33329,45 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       GRID_N
     }
   };
+  // With an explicit `PlotPoints` but `MaxRecursion` left `Automatic`,
+  // Wolfram's sampler still halves the cells whose image bends sharply,
+  // so a coarse start (`PlotPoints -> 10` on a winding tube) comes out
+  // smooth while a flat direction keeps its few cells. Woxi refines
+  // uniformly, per direction, as often as the sharpest bend of the
+  // initial grid along that direction requires.
+  let automatic_levels = match (plot_points, max_recursion) {
+    (Some(pu), None) => {
+      let pv = plot_points_v.unwrap_or(pu);
+      let bounds_at = |u: f64| {
+        let bound = |e: &Expr| {
+          let sub = substitute_var(e, &uvar, &Expr::Real(u));
+          evaluate_expr_to_expr(&sub)
+            .ok()
+            .and_then(|r| try_eval_to_f64(&r))
+            .unwrap_or(f64::NAN)
+        };
+        (bound(&v_lo_expr), bound(&v_hi_expr))
+      };
+      surfaces.iter().fold([0u32; 2], |acc, surface| {
+        let bodies = (
+          crate::functions::plot::PlotBody2::new(&surface.fx, &uvar, &vvar),
+          crate::functions::plot::PlotBody2::new(&surface.fy, &uvar, &vvar),
+          crate::functions::plot::PlotBody2::new(&surface.fz, &uvar, &vvar),
+        );
+        let levels =
+          parametric_bend_refinement_levels(pu - 1, pv - 1, |i, j| {
+            let u = u_min + (u_max - u_min) * i as f64 / (pu - 1) as f64;
+            let (lo, hi) = bounds_at(u);
+            let v = lo + (hi - lo) * j as f64 / (pv - 1) as f64;
+            evaluate_parametric_at_uv(&bodies.0, &bodies.1, &bodies.2, u, v)
+          });
+        [acc[0].max(levels[0]), acc[1].max(levels[1])]
+      })
+    }
+    _ => [0, 0],
+  };
   // Wolfram starts `ParametricPlot3D` from 15 samples per direction.
-  let recursion_grid = |p: Option<usize>, auto: usize| -> usize {
+  let recursion_grid = |p: Option<usize>, auto: usize, axis: usize| -> usize {
     match (p, max_recursion) {
       // Wolfram's sampler halves the cells that are not yet smooth: a
       // refined grid, no finer than the automatic one, stands in for it.
@@ -33278,12 +33375,17 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         let cells = p - 1;
         cells.saturating_mul(1 << r.min(10)).min(auto.max(cells))
       }
-      (Some(p), None) => p - 1,
+      (Some(p), None) => {
+        let cells = p - 1;
+        cells
+          .saturating_mul(1 << automatic_levels[axis].min(10))
+          .min(auto.max(cells))
+      }
       (None, Some(r)) => 14usize.saturating_mul(1 << r.min(10)).min(auto),
       (None, None) => auto,
     }
   };
-  let grid_u = recursion_grid(plot_points, auto_grid(u_max - u_min));
+  let grid_u = recursion_grid(plot_points, auto_grid(u_max - u_min), 0);
   let u_step = (u_max - u_min) / grid_u as f64;
   // The `v` range may depend on `u` (`{v, 0, h - Sin[u]}`), so each grid
   // column `i` gets its own `(lo, hi)`; a column whose bounds do not
@@ -33301,14 +33403,18 @@ pub fn parametric_plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       (bound(&v_lo_expr), bound(&v_hi_expr))
     })
     .collect();
-  let grid_v = recursion_grid(plot_points_v.or(plot_points), {
-    let span = v_ranges
-      .iter()
-      .filter(|(lo, hi)| lo.is_finite() && hi.is_finite())
-      .map(|(lo, hi)| hi - lo)
-      .fold(0.0_f64, f64::max);
-    auto_grid(span)
-  });
+  let grid_v = recursion_grid(
+    plot_points_v.or(plot_points),
+    {
+      let span = v_ranges
+        .iter()
+        .filter(|(lo, hi)| lo.is_finite() && hi.is_finite())
+        .map(|(lo, hi)| hi - lo)
+        .fold(0.0_f64, f64::max);
+      auto_grid(span)
+    },
+    1,
+  );
   let v_step_at = |i: usize| (v_ranges[i].1 - v_ranges[i].0) / grid_v as f64;
   let (v_min, v_max) = v_ranges
     .iter()
