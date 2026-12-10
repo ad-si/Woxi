@@ -33628,34 +33628,61 @@ fn styled_column_label_lines(e: &Expr) -> Option<Vec<String>> {
   let Expr::FunctionCall { name, args } = inner else {
     return None;
   };
-  let Some(Expr::List(items)) = args.first().filter(|_| name == "Column")
+  let Some(Expr::List(items)) =
+    args.first().filter(|_| name == "Column" || name == "Grid")
   else {
     return None;
+  };
+  let styled_markup = |item: &Expr| {
+    let line = if directives.is_empty() {
+      item.clone()
+    } else {
+      call(
+        "Style",
+        std::iter::once(item.clone())
+          .chain(directives.iter().cloned())
+          .collect(),
+      )
+    };
+    expr_to_svg_markup(&traditionalize_styled_label(&line))
   };
   Some(
     items
       .iter()
-      .map(|item| {
-        let line = if directives.is_empty() {
-          item.clone()
-        } else {
-          call(
-            "Style",
-            std::iter::once(item.clone())
-              .chain(directives.iter().cloned())
-              .collect(),
-          )
-        };
-        expr_to_svg_markup(&traditionalize_styled_label(&line))
+      .map(|item| match item {
+        // A `Grid` row is one line, its cells set side by side.
+        Expr::List(cells) if name == "Grid" => cells
+          .iter()
+          .map(styled_markup)
+          .collect::<Vec<_>>()
+          .join(" "),
+        _ => styled_markup(item),
       })
       .collect(),
   )
 }
 
+/// Whether `e` is a (possibly `Style`d) `Grid` of rows, which an axis label
+/// stacks line by line whether or not its cells carry styles.
+fn is_grid_label(e: &Expr) -> bool {
+  match e {
+    Expr::FunctionCall { name, args }
+      if name == "Style" && !args.is_empty() =>
+    {
+      is_grid_label(&args[0])
+    }
+    Expr::FunctionCall { name, args } if name == "Grid" => {
+      matches!(args.first(), Some(Expr::List(rows))
+        if rows.iter().all(|r| matches!(r, Expr::List(_))))
+    }
+    _ => false,
+  }
+}
+
 pub fn styled_axis_label(e: &Expr) -> Option<String> {
   // A styled column is set line by line, like a string holding newlines:
   // as one run of markup it would read as the source text of the `Column`.
-  if contains_visible_style(e)
+  if (contains_visible_style(e) || is_grid_label(e))
     && let Some(lines) = styled_column_label_lines(e)
   {
     return Some(format!("{STYLED_LABEL_MARKER}{}", lines.join("\n")));

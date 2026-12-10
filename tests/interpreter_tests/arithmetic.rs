@@ -3372,6 +3372,46 @@ mod infinity_arithmetic {
     assert!(quiet.warnings.is_empty(), "{:?}", quiet.warnings);
   }
 
+  // Dividing by a subnormal machine number multiplies by its reciprocal,
+  // which leaves the machine range and promotes to arbitrary precision, so
+  // the quotient comes back into range instead of becoming Infinity.
+  #[test]
+  fn divide_by_subnormal_machine_number() {
+    assert_eq!(interpret("x = 1.*^-315; x/x").unwrap(), "1.");
+    assert_eq!(interpret("a = 1.36930634*^-315; a/(a + 0.)").unwrap(), "1.");
+    assert_eq!(
+      interpret("1/1.*^-310").unwrap(),
+      "1.00000000000000305506724971024013649984`15.653559774527023*^310"
+    );
+    assert_eq!(
+      interpret("2./1.*^-310").unwrap(),
+      "2.00000000000000611013449942048027299968`15.954589770191005*^310"
+    );
+    // A softmax weight whose terms underflow past the normalized range.
+    let quiet = "Quiet[Exp[-725.]/(Exp[-725.] + Exp[-875.])]";
+    assert_eq!(interpret(quiet).unwrap(), "1.");
+  }
+
+  // The explicit `Divide` head and a quotient by an exact number promote a
+  // result past the machine range like the `/` operator does.
+  #[test]
+  fn divide_past_machine_range_promotes() {
+    let big = "1.`15.954589770191005*^310";
+    assert_eq!(interpret("Divide[1.*^300, 1.*^-10]").unwrap(), big);
+    assert_eq!(interpret("Divide[1.*^300, 10^-10]").unwrap(), big);
+    assert_eq!(interpret("1.*^300/10^-10").unwrap(), big);
+    assert_eq!(interpret("1.*^300/(1/10^10)").unwrap(), big);
+    assert_eq!(
+      interpret("Divide[2., 1.*^-310]").unwrap(),
+      "2.00000000000000611013449942048027299968`15.954589770191005*^310"
+    );
+    assert_munfl("Divide[1.*^-300, 1.*^10]", "1.*^-310", "1.*^-300*1.*^-10");
+    assert_munfl("1.*^-300/10^10", "1.*^-310", "1.*^-300*1.*^-10");
+    // In-range quotients keep their single machine rounding.
+    assert_eq!(interpret("Divide[37, 1.8]").unwrap(), "20.555555555555554");
+    assert_eq!(interpret("7./10").unwrap(), "0.7000000000000001");
+  }
+
   // N evaluates an expression whose machine value underflowed or overflowed
   // part by part, so overflowing parts carry on as arbitrary-precision
   // numbers and underflowing ones report General::munfl.
