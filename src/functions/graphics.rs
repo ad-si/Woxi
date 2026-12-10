@@ -33560,6 +33560,37 @@ pub(crate) fn traditional_tick_label(e: &Expr) -> Option<String> {
       _ => false,
     }
   }
+  // A string embedding box code (`"\!\(\*SubscriptBox[\(i\), \(1\)]\)"`)
+  // is typeset like that box code, so its one-letter symbols are italic.
+  // Unstyled, the plain markup already does this; a styled one
+  // (`Style["\!\(…\)", Purple]`) is set like a styled `FrameLabel` entry:
+  // the box code traditionally, with the styling around it.
+  fn holds_box_string(e: &Expr) -> bool {
+    match e {
+      Expr::String(s) => inline_box_string_to_box_expr(s).is_some(),
+      Expr::FunctionCall { name, args }
+        if matches!(name.as_str(), "Style" | "TraditionalForm") =>
+      {
+        args.first().is_some_and(holds_box_string)
+      }
+      Expr::FunctionCall { name, args } if name == "Row" => {
+        matches!(args.first(), Some(Expr::List(items))
+          if items.iter().any(holds_box_string))
+      }
+      Expr::List(items) => items.iter().any(holds_box_string),
+      _ => false,
+    }
+  }
+  let strip_marker =
+    |markup: String| match markup.strip_prefix(STYLED_LABEL_MARKER) {
+      Some(rest) => rest.to_string(),
+      None => markup,
+    };
+  if contains_visible_style(e) && holds_box_string(e) {
+    return Some(strip_marker(expr_to_svg_markup(
+      &traditionalize_styled_label(e),
+    )));
+  }
   if holds_constant(e) || !holds_symbol(e) {
     return None;
   }
@@ -33577,10 +33608,7 @@ pub(crate) fn traditional_tick_label(e: &Expr) -> Option<String> {
   })?;
   // A tick label is drawn as the markup itself, so it carries no marker
   // of finished markup.
-  Some(match markup.strip_prefix(STYLED_LABEL_MARKER) {
-    Some(rest) => rest.to_string(),
-    None => markup,
-  })
+  Some(strip_marker(markup))
 }
 
 /// A `FrameLabel` entry as text markup: a plain mathematical expression is
