@@ -26727,6 +26727,29 @@ impl CompiledArg {
   }
 }
 
+/// `base^exp` by square-and-multiply, the algorithm of compiler-rt's
+/// `__powidf2`. `f64::powi` is documented to vary in precision by platform
+/// (on Windows it can round `y^3` once, as `pow` does, where Linux rounds
+/// `y*y*y` twice), and a plotted surface traced through such a field moved
+/// by a last bit, so the same plot drew different mesh lines per platform.
+/// Spelling the multiplications out gives the same bits everywhere.
+pub(crate) fn powi_portable(base: f64, exp: i32) -> f64 {
+  let mut factor = base;
+  let mut n = exp.unsigned_abs();
+  let mut result = 1.0;
+  loop {
+    if n & 1 != 0 {
+      result *= factor;
+    }
+    n >>= 1;
+    if n == 0 {
+      break;
+    }
+    factor *= factor;
+  }
+  if exp < 0 { 1.0 / result } else { result }
+}
+
 impl NumNode {
   /// Whether any subexpression is evaluated through the AST evaluator
   /// rather than compiled arithmetic.
@@ -26777,9 +26800,10 @@ impl NumNode {
       Self::Pow(a, b) => {
         let base = a.eval_plain(point);
         let exp = b.eval_plain(point);
-        // Integer exponents via powi keep `(-x)^2` real instead of NaN.
+        // Integer exponents by repeated multiplication keep `(-x)^2` real
+        // instead of NaN.
         if exp.fract() == 0.0 && exp.abs() < 1e9 {
-          base.powi(exp as i32)
+          powi_portable(base, exp as i32)
         } else {
           base.powf(exp)
         }
@@ -29521,7 +29545,7 @@ fn symbolic_cubic_roots(coeffs: &[Expr]) -> Option<Vec<Expr>> {
 
 #[cfg(test)]
 mod tests {
-  use super::NumNode;
+  use super::{NumNode, powi_portable};
 
   fn exp_of_var() -> NumNode {
     NumNode::Exp(Box::new(NumNode::Var(0)))
@@ -29581,5 +29605,29 @@ mod tests {
       (at_minus_two - expected).abs() < 1e-14,
       "{at_minus_two} vs {expected}"
     );
+  }
+
+  // Regression: integer powers in a compiled field went through
+  // `f64::powi`, whose rounding differs by platform, so `RegionPlot3D`
+  // drew different mesh lines on Windows than on Linux.
+  #[test]
+  fn powi_portable_multiplies_out_integer_powers() {
+    for &y in &[0.1_f64, -1.3, 1.0 / 3.0, 7.77, -2.0] {
+      assert_eq!(powi_portable(y, 0).to_bits(), 1.0_f64.to_bits());
+      assert_eq!(powi_portable(y, 1).to_bits(), y.to_bits());
+      assert_eq!(powi_portable(y, 2).to_bits(), (y * y).to_bits());
+      assert_eq!(powi_portable(y, 3).to_bits(), (y * (y * y)).to_bits());
+      assert_eq!(
+        powi_portable(y, 5).to_bits(),
+        (y * ((y * y) * (y * y))).to_bits()
+      );
+      assert_eq!(
+        powi_portable(y, -3).to_bits(),
+        (1.0 / (y * (y * y))).to_bits()
+      );
+    }
+    // `(-x)^2` stays real.
+    assert_eq!(powi_portable(-3.0, 2), 9.0);
+    assert_eq!(powi_portable(-2.0, 3), -8.0);
   }
 }
