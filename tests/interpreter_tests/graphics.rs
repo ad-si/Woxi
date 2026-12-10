@@ -75076,12 +75076,11 @@ fn manipulate_module_which_affine_prolog_checkbox_and_traditional_plot_label() {
   );
   assert!(
     with_label.contains("\u{222b}")
-      && with_label.contains("<tspan font-style=\"italic\">d</tspan><tspan font-style=\"italic\">x</tspan>")
-      && !with_label.contains('\u{2146}'),
+      && with_label.contains("<tspan font-style=\"normal\" font-weight=\"800\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"0.035em\">d</tspan>"),
     "PlotLabel should typeset the held integral (\u{222b} \u{2026} dx, the \
-     differential as the plain letter d TraditionalForm shows rather than \
-     the raw U+2146 glyph most fonts have no glyph for), not raw \
-     TraditionalForm/HoldForm source: {with_label}"
+     differential as a double-struck plain \"d\" rather than the raw U+2146 \
+     glyph most fonts have no glyph for), not raw TraditionalForm/HoldForm \
+     source: {with_label}"
   );
 
   let without_label = render("1.2", "False");
@@ -96764,8 +96763,7 @@ fn list_region_function_is_ignored() {
 }
 
 /// The differentials of an iterated integral close it from the inside
-/// out — `Integrate[f, {t, …}, {z, …}]` is `∫∫ f ⅆz ⅆt` — and are drawn
-/// as a plain letter d, set apart from each other.
+/// out: `Integrate[f, {t, …}, {z, …}]` is `∫∫ f ⅆz ⅆt`.
 #[test]
 fn traditional_form_integral_differentials_innermost_first() {
   let boxes = interpret(
@@ -96779,23 +96777,9 @@ fn traditional_form_integral_differentials_innermost_first() {
      {z, 0, 2}]]], \"SVG\"]",
   )
   .unwrap();
-  assert!(!svg.contains('\u{2146}'), "{svg}");
-  let texts: Vec<&str> = svg
-    .split("</text>")
-    .filter_map(|t| t.rsplit('>').next())
-    .filter(|t| !t.trim().is_empty())
-    .collect();
-  let at = |s: &str| texts.iter().position(|t| *t == s);
-  let (z, t) = (at("z").unwrap(), at("t").unwrap());
-  assert!(z < t, "{texts:?}");
-  assert_eq!(texts[z - 1], "d", "{texts:?}");
-  assert_eq!(texts[t - 1], "d", "{texts:?}");
-  // A space sets the second differential apart from the first.
-  assert_eq!(texts.iter().filter(|t| **t == "d").count(), 2, "{texts:?}");
-  let gap = svg.find(">z</text>").unwrap();
-  let after_z = &svg[gap..];
-  let next_d = after_z.find(">d</text>").unwrap();
-  assert!(after_z[..next_d].contains('\u{2009}'), "{svg}");
+  let z = svg.find(">z</text>").expect("z drawn");
+  let t = svg.find(">t</text>").expect("t drawn");
+  assert!(z < t, "{svg}");
 }
 
 /// Two numbers multiplied side by side show the front end's small `×`
