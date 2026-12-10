@@ -5684,6 +5684,30 @@ mod expand_threading {
   // (differential fuzzer, seeds 1783515124284605000 and
   // 1783520505113402110).
   #[test]
+  fn machine_constants_fold_in_canonical_order() {
+    // wolframscript-verified: the numerified constants are taken as sorted
+    // (E before Pi, -3 Pi before 2 Pi, Sqrt[3] before E), whatever the
+    // input order.
+    for (code, expected) in [
+      ("Plus[0.1, 2 Pi, E]", "9.101467135638632"),
+      ("Plus[0.1, E, 2 Pi]", "9.101467135638632"),
+      ("Plus[0.1, 5 Pi, 9 E]", "40.272499724080376"),
+      ("Plus[0.1, Pi, -3 Sqrt[2]]", "-1.001048033529493"),
+      ("Plus[0.1, 0.2, 2 Pi, -3 Pi]", "-2.8415926535897924"),
+      ("Plus[-396.5, 89 Pi, 1325/46 Pi]", "-26.406726308628492"),
+      ("Times[0.1, Pi, E]", "0.8539734222673567"),
+      ("Times[0.1, Pi, Sqrt[2]]", "0.4442882938158367"),
+      ("Times[0.1, E, Sqrt[3]]", "0.47082022361822934"),
+    ] {
+      assert_eq!(
+        interpret(&format!("ToString[{code}, InputForm]")).unwrap(),
+        expected,
+        "{code}"
+      );
+    }
+  }
+
+  #[test]
   fn plus_machine_fold_order() {
     // Balanced tree: 22-59 and 34+14.6 combine first, so the integers do
     // not coalesce to an exact -3 (which would give exactly 11.6).

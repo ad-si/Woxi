@@ -1922,12 +1922,30 @@ pub fn plus_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // `1.41421… + 1.5*I`. A summand that is not a number keeps its exact
     // parts: `2. + Pi x` and `2. + (x-3)^2` stay as they are.
     // The numerified constants fold AFTER the literal terms, one at a
-    // time in input order — Wolfram's machine fold never combines the
+    // time in canonical order — Wolfram's machine fold never combines the
     // symbolic terms first (Plus[0.1, 0.2, Pi, -Pi] →
-    // 0.2999999999999998, Plus[1.*10^16, Pi, -1.*10^16] → 3.14159…).
+    // 0.2999999999999998, Plus[1.*10^16, Pi, -1.*10^16] → 3.14159…), and
+    // it takes them as sorted: `E` before `2 Pi`, `-3 Pi` before `2 Pi`
+    // (Plus[0.1, 2 Pi, E] → 9.101467135638632).
     let contagion = has_real_term || has_inexact_zero_imag;
     let mut numerified_tail: Vec<f64> = Vec::new();
     if contagion {
+      // Complex numbers keep their places; an insertion sort, as the term
+      // order is not strictly transitive on every input, which a library
+      // sort may reject.
+      let slots = numeric_constant_slots(&symbolic_args);
+      for i in 1..slots.len() {
+        let mut j = i;
+        while j > 0
+          && compare_plus_terms(
+            &symbolic_args[slots[j - 1]],
+            &symbolic_args[slots[j]],
+          ) == std::cmp::Ordering::Greater
+        {
+          symbolic_args.swap(slots[j - 1], slots[j]);
+          j -= 1;
+        }
+      }
       let mut remaining_symbolic: Vec<Expr> = Vec::new();
       for arg in symbolic_args.drain(..) {
         if let Some(f) = try_eval_to_f64(&arg) {
@@ -8512,6 +8530,22 @@ pub fn order_monomial_vs_sum(
   Some(order_factor_vs_additive(factor, &terms))
 }
 
+/// The positions of the numeric constants (`Pi`, `2 E`, `Sqrt[2]`) among
+/// the terms of a machine-precision sum or product: those Wolfram folds in
+/// canonical order. Complex numbers are not among them.
+fn numeric_constant_slots(terms: &[Expr]) -> Vec<usize> {
+  terms
+    .iter()
+    .enumerate()
+    .filter(|(_, t)| {
+      crate::functions::predicate_ast::is_numeric_q(t)
+        && !matches!(t, Expr::FunctionCall { name, .. } if name == "Complex")
+        && try_extract_complex_float(t).is_none_or(|(_, im)| im == 0.0)
+    })
+    .map(|(i, _)| i)
+    .collect()
+}
+
 pub fn sort_symbolic_factors(symbolic_args: &mut [Expr]) {
   // `#n`, `a[[i]]`, `a -> b` and `a == b` order as the `Slot[n]` /
   // `Part[a, i]` / `Rule[a, b]` / `Equal[a, b]` calls they are (`a*#1`,
@@ -13081,9 +13115,17 @@ fn times_ast_inner(args: &[Expr]) -> Result<Expr, InterpreterError> {
   }
 
   // If any Real, try to convert symbolic constants (Pi, E, etc.) to floats.
-  // They fold LAST, one at a time (Times[0.1, Pi, 0.3, -Pi] multiplies
-  // 0.1*0.3 first) — mirroring the numerified-constant tail in Plus.
+  // They fold LAST, one at a time in canonical order (Times[0.1, Pi, 0.3,
+  // -Pi] multiplies 0.1*0.3 first, Times[0.1, Pi, E] takes E before Pi) —
+  // mirroring the numerified-constant tail in Plus.
   if any_real {
+    let slots = numeric_constant_slots(&symbolic_args);
+    let mut constants: Vec<Expr> =
+      slots.iter().map(|&i| symbolic_args[i].clone()).collect();
+    sort_symbolic_factors(&mut constants);
+    for (&i, c) in slots.iter().zip(constants) {
+      symbolic_args[i] = c;
+    }
     let mut numerified_tail: Vec<f64> = Vec::new();
     let mut remaining_symbolic: Vec<Expr> = Vec::new();
     for arg in symbolic_args.drain(..) {
