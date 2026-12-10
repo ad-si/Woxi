@@ -2140,6 +2140,51 @@ pub fn list_function_on_call_form(
   name: &str,
   args: &[Expr],
 ) -> Option<Result<Expr, InterpreterError>> {
+  if IN_CALL_FORM_SUBJECT.with(std::cell::Cell::get) {
+    return None;
+  }
+  let subject = args.first()?;
+  // A compound head (`s[a][3, 1, 2]`) has no symbol to stand for it, so
+  // every structural list function works on its parts under a placeholder
+  // head that is put back after.
+  if let Expr::CurriedCall { func, .. } = subject
+    && matches!(
+      name,
+      "Split"
+        | "SplitBy"
+        | "RotateLeft"
+        | "RotateRight"
+        | "Ordering"
+        | "Sort"
+        | "SortBy"
+        | "Select"
+        | "Discard"
+        | "Reverse"
+        | "TakeWhile"
+        | "DeleteDuplicates"
+        | "CountDistinct"
+        | "CountDistinctBy"
+        | "Append"
+        | "Prepend"
+        | "Insert"
+        | "Delete"
+        | "ReplacePart"
+        | "Take"
+        | "Drop"
+        | "Flatten"
+        | "Partition"
+        | "Join"
+        | "Union"
+        | "Intersection"
+        | "Complement"
+        | "PadLeft"
+        | "PadRight"
+        | "Accumulate"
+        | "Differences"
+    )
+  {
+    return Some(list_function_under_compound_head(name, args, func));
+  }
   if !matches!(
     name,
     "Split"
@@ -2156,11 +2201,9 @@ pub fn list_function_on_call_form(
       | "DeleteDuplicates"
       | "CountDistinct"
       | "CountDistinctBy"
-  ) || IN_CALL_FORM_SUBJECT.with(std::cell::Cell::get)
-  {
+  ) {
     return None;
   }
-  let subject = args.first()?;
   if matches!(subject, Expr::List(_) | Expr::Association(_))
     || crate::functions::list_helpers_ast::sorting::is_atomic_arg(subject)
   {
@@ -2185,6 +2228,61 @@ pub fn list_function_on_call_form(
     Ok(r) => crate::evaluator::evaluate_expr_to_expr(&r),
     Err(e) => Err(e),
   })
+}
+
+/// [`list_function_on_call_form`] for a subject with a compound head
+/// (`f[a][x, y, …]`): the call runs on the parts under an inert placeholder
+/// symbol, and every call of that placeholder in the result gets the real
+/// head back (`Split[s[a][1, 1, 2]]` is `s[a][s[a][1, 1], s[a][2]]`). Every
+/// argument with the same head is rewritten, so `Join` joins them.
+fn list_function_under_compound_head(
+  name: &str,
+  args: &[Expr],
+  head: &Expr,
+) -> Result<Expr, InterpreterError> {
+  const PLACEHOLDER: &str = "Woxi`Private`$CompoundHead";
+  fn restore(e: &Expr, head: &Expr) -> Expr {
+    match e {
+      Expr::FunctionCall { name, args } if name == PLACEHOLDER => {
+        Expr::CurriedCall {
+          func: Box::new(head.clone()),
+          args: args.iter().map(|a| restore(a, head)).collect(),
+        }
+      }
+      Expr::FunctionCall { name, args } => Expr::FunctionCall {
+        name: name.clone(),
+        args: args.iter().map(|a| restore(a, head)).collect(),
+      },
+      Expr::List(items) => {
+        Expr::List(items.iter().map(|a| restore(a, head)).collect())
+      }
+      other => other.clone(),
+    }
+  }
+  let call_args: Vec<Expr> = args
+    .iter()
+    .map(|a| match a {
+      Expr::CurriedCall { func, args: parts }
+        if crate::evaluator::pattern_matching::expr_equal(func, head) =>
+      {
+        Expr::FunctionCall {
+          name: PLACEHOLDER.to_string(),
+          args: parts.clone().into(),
+        }
+      }
+      other => other.clone(),
+    })
+    .collect();
+  IN_CALL_FORM_SUBJECT.with(|c| c.set(true));
+  let result = crate::evaluator::evaluate_function_call_ast(name, &call_args);
+  IN_CALL_FORM_SUBJECT.with(|c| c.set(false));
+  match result {
+    Ok(r) if matches!(&r, Expr::FunctionCall { name: n, .. } if n == name) => {
+      Ok(unevaluated(name, args))
+    }
+    Ok(r) => crate::evaluator::evaluate_expr_to_expr(&restore(&r, head)),
+    Err(e) => Err(e),
+  }
 }
 
 /// The definition queries (`DownValues`, `UpValues`, …) of something that

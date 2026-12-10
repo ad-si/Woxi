@@ -7987,3 +7987,82 @@ mod condition_on_head_pattern {
     );
   }
 }
+
+/// List functions rebuilt a call with a compound head (`s[a][…]`) as a call
+/// of a symbol named `s[a]`, which prints the same but matches no pattern
+/// for `s[a][…]`; others refused such a call outright.
+mod compound_head_survives_list_functions {
+  use super::*;
+
+  #[test]
+  fn map_result_matches() {
+    assert_eq!(
+      interpret(
+        "Module[{v = Map[Identity, sym[\"Sqrt\"][3]]}, {MatchQ[v, \
+         sym[\"Sqrt\"][_]], v === sym[\"Sqrt\"][3]}]"
+      )
+      .unwrap(),
+      "{True, True}"
+    );
+  }
+
+  #[test]
+  fn rebuilt_heads_stay_compound() {
+    let ops = [
+      ("Map[f, e]", "s[a][f[3], f[1], f[2]]"),
+      ("MapIndexed[#1 &, e]", "s[a][3, 1, 2]"),
+      ("ReplacePart[e, 1 -> 4]", "s[a][4, 1, 2]"),
+      ("Sort[e]", "s[a][1, 2, 3]"),
+      ("Reverse[e]", "s[a][2, 1, 3]"),
+      ("Select[e, OddQ]", "s[a][3, 1]"),
+      ("Delete[e, 1]", "s[a][1, 2]"),
+      ("Insert[e, 9, 1]", "s[a][9, 3, 1, 2]"),
+      ("SortBy[e, Minus]", "s[a][3, 2, 1]"),
+      ("RotateLeft[e]", "s[a][1, 2, 3]"),
+      ("Split[s[a][1, 1, 2]]", "s[a][s[a][1, 1], s[a][2]]"),
+    ];
+    for (op, expected) in ops {
+      let code = format!(
+        "e = s[a][3, 1, 2]; r = {op}; {{r, MatchQ[r, s[a][___]], \
+         Head[Head[r]]}}"
+      );
+      assert_eq!(
+        interpret(&code).unwrap(),
+        format!("{{{expected}, True, s}}"),
+        "{op}"
+      );
+    }
+  }
+
+  #[test]
+  fn structural_functions_accept_compound_heads() {
+    let ops = [
+      ("Append[e, 9]", "s[a][3, 1, 2, 9]"),
+      ("Prepend[e, 9]", "s[a][9, 3, 1, 2]"),
+      ("Take[e, 2]", "s[a][3, 1]"),
+      ("Drop[e, 1]", "s[a][1, 2]"),
+      ("Flatten[e]", "s[a][3, 1, 2]"),
+      ("Partition[e, 1]", "s[a][s[a][3], s[a][1], s[a][2]]"),
+      ("Join[e, s[a][7]]", "s[a][3, 1, 2, 7]"),
+      ("Union[e]", "s[a][1, 2, 3]"),
+      ("PadRight[e, 4]", "s[a][3, 1, 2, 0]"),
+      ("Accumulate[e]", "s[a][3, 4, 6]"),
+    ];
+    for (op, expected) in ops {
+      let code = format!("e = s[a][3, 1, 2]; {op}");
+      assert_eq!(interpret(&code).unwrap(), expected, "{op}");
+    }
+  }
+
+  #[test]
+  fn part_assignment() {
+    assert_eq!(
+      interpret(
+        "v = s[a][3, {1, 2}]; v[[2, 1]] = 7; w = s[a][3, 1]; w[[0]] = g; \
+         {v, MatchQ[v, s[a][_, {7, 2}]], w}"
+      )
+      .unwrap(),
+      "{s[a][3, {7, 2}], True, g[3, 1]}"
+    );
+  }
+}

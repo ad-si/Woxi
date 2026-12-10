@@ -182,6 +182,33 @@ pub(crate) fn merge_complex_terms(args: &[Expr]) -> Vec<Expr> {
     .collect()
 }
 
+/// Rebuild `expr` with `children` in place of its parts and evaluate the
+/// result. `head` is the head [`decompose_expr`] rendered for `expr`; a
+/// compound head (`s[a]` in `s[a][1, 2]`) is taken from `expr` itself, since
+/// calling its rendering would make a symbol named `s[a]`, which prints the
+/// same but matches no pattern for `s[a][…]`.
+pub fn evaluate_with_head_of(
+  expr: &Expr,
+  head: &str,
+  children: Vec<Expr>,
+) -> Result<Expr, crate::InterpreterError> {
+  let func = match expr {
+    Expr::CurriedCall { func, .. }
+    | Expr::PrefixApply { func, .. }
+    | Expr::Postfix { func, .. } => Some(func.as_ref()),
+    _ => None,
+  };
+  match func {
+    Some(func) if !matches!(func, Expr::Identifier(_)) => {
+      crate::evaluator::evaluate_expr_to_expr(&Expr::CurriedCall {
+        func: Box::new(func.clone()),
+        args: children,
+      })
+    }
+    _ => crate::evaluator::evaluate_function_call_ast(head, &children),
+  }
+}
+
 pub fn decompose_expr(expr: &Expr) -> ExprForm {
   match expr {
     // --- Atoms ---

@@ -1370,6 +1370,29 @@ pub fn set_part_deep(
     *expr = symbolic;
   }
 
+  // A call with a compound head (`s[a][3, 1, 2]`) is assigned into under a
+  // placeholder symbol head, which gets the real head back afterwards
+  // unless the assignment replaced the head itself (`v[[0]] = g`).
+  if let Expr::CurriedCall { func, args } = expr {
+    const PLACEHOLDER: &str = "Woxi`Private`$CompoundHead";
+    let func = func.as_ref().clone();
+    let mut call = Expr::FunctionCall {
+      name: PLACEHOLDER.to_string(),
+      args: std::mem::take(args).into(),
+    };
+    let result = set_part_deep(&mut call, indices, value);
+    *expr = match call {
+      Expr::FunctionCall { ref name, ref args } if name == PLACEHOLDER => {
+        Expr::CurriedCall {
+          func: Box::new(func),
+          args: args.to_vec(),
+        }
+      }
+      other => other,
+    };
+    return result;
+  }
+
   // An operator form (`a -> b`, `x + y`, `a == b`, …) is a call of its head
   // like any other; spell it as one so its parts can be assigned.
   if !matches!(
