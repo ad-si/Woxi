@@ -18008,11 +18008,13 @@ fn graphics_decorations(
             )
             .1,
           ),
-          // A typeset picture is as tall as it was laid out.
-          axes_label_picture_size(label)
-            .map_or(line_height(tick_font), |(_, h)| {
-              h * tick_font / crate::functions::plot_padding::TICK_FONT
-            }),
+          // A typeset picture is as tall as it was laid out, and a
+          // multi-line label (a `Column[{"Os", 76}]` tick) as its stacked
+          // lines.
+          axes_label_picture_size(label).map_or_else(
+            || block_height(text_label_lines(label).len(), tick_font),
+            |(_, h)| h * tick_font / crate::functions::plot_padding::TICK_FONT,
+          ),
         )
       });
     LabelBox {

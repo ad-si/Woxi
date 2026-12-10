@@ -8657,6 +8657,12 @@ the β-delayed multi-step modes have no single Q-value and give
 (`14C`), which may differ from WL's symbols in typography. `"FullSymbol"` is
 `Row[{Subsuperscript["", Z, A], symbol}]`.
 
+A daughter that NUBASE2020 itself does not list is `Missing["NotAvailable"]`
+in `"DaughterNuclides"`: uranium-217's uncertain `β-` branch (`B- ?`) leads
+to neptunium-217, which is not in the chart. WL's curated chart may list
+other modes for such exotic nuclides, so a decay chain started there can
+take a different path.
+
 `IsotopeData["Properties"]` lists the `EntityProperty["Isotope", …]` objects
 Woxi answers — eighteen, against the roughly sixty of Wolfram's curated
 chart (magnetic moments, medical applications, …). Same story as

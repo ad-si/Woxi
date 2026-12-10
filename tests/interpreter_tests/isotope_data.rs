@@ -54,6 +54,33 @@ Entity[\"Isotope\", \"Hydrogen3\"]}]"
     );
   }
 
+  // An isotope may also be named by its element's symbol and mass number.
+  #[test]
+  fn isotope_data_symbol_and_mass_number_name() {
+    clear_state();
+    assert_eq!(
+      interpret(r#"IsotopeData["U235"]"#).unwrap(),
+      "Entity[Isotope, Uranium235]"
+    );
+    assert_eq!(
+      interpret(r#"IsotopeData["Ir189", "NeutronNumber"]"#).unwrap(),
+      "112"
+    );
+    assert_eq!(
+      interpret(r#"IsotopeData["Cn285", "AtomicNumber"]"#).unwrap(),
+      "112"
+    );
+    // The symbol is case-sensitive and the mass number must exist.
+    assert_eq!(
+      interpret(r#"Quiet[IsotopeData["CO60"]]"#).unwrap(),
+      "IsotopeData[CO60]"
+    );
+    assert_eq!(
+      interpret(r#"Quiet[IsotopeData["U1"]]"#).unwrap(),
+      "IsotopeData[U1]"
+    );
+  }
+
   #[test]
   fn isotope_data_element_name_pair_is_not_an_entity() {
     clear_state();
