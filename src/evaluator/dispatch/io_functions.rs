@@ -7688,6 +7688,28 @@ fn linear_syntax_shown_text(source: &str) -> String {
 /// rather than running it off the edge. `content` is a `Row` of strings
 /// (optionally under `Text` and `Style`); it is re-flowed into a `Column`
 /// of lines whose length follows the font size, keeping the `Style`.
+/// `Row[{…}]` with each run of neighboring plain strings joined into one
+/// string, so the row is set as continuous text rather than item by item.
+fn merged_text_runs(row: &Expr) -> Expr {
+  let Expr::FunctionCall { args, .. } = row else {
+    return row.clone();
+  };
+  let Some(Expr::List(items)) = args.first() else {
+    return row.clone();
+  };
+  let mut pieces: Vec<Expr> = Vec::with_capacity(items.len());
+  for item in items {
+    match (pieces.last_mut(), item) {
+      (Some(Expr::String(run)), Expr::String(s)) => run.push_str(s),
+      _ => pieces.push(item.clone()),
+    }
+  }
+  match pieces.len() {
+    1 => pieces.remove(0),
+    _ => call1("Row", Expr::List(pieces.into())),
+  }
+}
+
 pub(crate) fn wrap_pane_text(
   content: &Expr,
   width: f64,
@@ -7884,26 +7906,46 @@ fn wrap_pane_text_at(
       Some(call("Labeled", new_args))
     }
     // `Row[{e1, e2, …}, sep]` displays the items with `sep` between them,
-    // so it re-flows as the one-argument `Row[{e1, sep, e2, sep, …}]`.
+    // so it re-flows as the one-argument `Row[{e1, sep, e2, sep, …}]`. An
+    // operator separator (`"→"`, `"="`) keeps the spacing the row is drawn
+    // with, so the lines are measured as wide as they are set and break
+    // after it.
     "Row" if args.len() == 2 => {
       let Expr::List(items) = &args[0] else {
         return None;
       };
+      let separator =
+        crate::functions::graphics::spaced_row_separator(&args[1]);
       let mut joined = Vec::with_capacity(items.len() * 2);
       for (i, item) in items.iter().enumerate() {
         if i > 0 {
-          joined.push(args[1].clone());
+          joined.push(separator.clone());
         }
         joined.push(item.clone());
       }
-      wrap_pane_text_at(
-        &call1("Row", Expr::List(joined.into())),
+      let joined = call1("Row", Expr::List(joined.into()));
+      if let Some(lines) = wrap_pane_text_at(
+        &joined,
         width,
         font_size,
         family,
         whole_words,
         proportional,
-      )
+      ) {
+        return Some(lines);
+      }
+      // The text fits on one line, but the row is drawn item by item, each
+      // set apart from the next, which can take more room than the width.
+      // It is then set as one line of its text runs, which fits, as the
+      // front end fits it, rather than running past the edge.
+      let drawn = if proportional {
+        drawn_width(&call1("Text", content.clone()))
+      } else {
+        drawn_width(content)
+      }?;
+      (drawn > width + 0.5).then(|| {
+        call1("Column", Expr::List(vec![merged_text_runs(&joined)].into()))
+      })
     }
     // A `Row` of nothing but `Button`s (a strip of choices generated from
     // a list) breaks between buttons: the ones that do not fit the width

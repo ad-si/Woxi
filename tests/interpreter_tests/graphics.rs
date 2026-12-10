@@ -78397,13 +78397,44 @@ fn pane_keeps_alignment_on_the_axis_that_still_fits() {
   );
   assert!(svg.contains("paneClip"), "{svg}");
   assert!(svg.contains("translate(100.0 0.0)"), "{svg}");
-  // Overflowing in both directions keeps the content at the origin.
+  // Overflowing in both directions centers the content on both axes,
+  // cutting it off evenly on each side.
   let both = export_svg(
     "Pane[Graphics[Circle[], ImageSize -> {400, 400}], {300, 200}, \
      Alignment -> {Center, Center}]",
   );
   assert!(both.contains("paneClip"), "{both}");
-  assert!(!both.contains("translate("), "{both}");
+  assert!(both.contains("translate(-50.0 -100.0)"), "{both}");
+  // Content taller than the Pane under a `Bottom` alignment keeps its
+  // last lines in view and is cut off at the top.
+  let bottom = export_svg(
+    "Pane[Graphics[Circle[], ImageSize -> {100, 400}], {300, 200}, \
+     Alignment -> {Left, Bottom}]",
+  );
+  assert!(bottom.contains("translate(0.0 -200.0)"), "{bottom}");
+}
+
+#[test]
+fn tableform_rows_with_subscripts_keep_the_plain_row_pitch() {
+  // Regression: a `TableForm` row holding a `Subscript` grew taller than a
+  // plain row, so a table of them no longer fit the `Pane` sized for it
+  // and lost its last row; the front end sets them as far apart as rows
+  // of plain text.
+  let centers = |expr: &str| -> Vec<String> {
+    export_svg(expr)
+      .split("<text ")
+      .skip(1)
+      .map(|t| t.split("y=\"").nth(1).unwrap().split('"').next().unwrap())
+      .map(str::to_string)
+      .collect()
+  };
+  let scripted = centers(
+    "TableForm[{Row[{Subscript[\"ab\", 16], \" - \", \"x\"}], \
+     Row[{\"cd\", \" - \", \"y\"}], Row[{Subscript[\"ef\", 5], \" = \", \"z\"}]}]",
+  );
+  let plain = centers("TableForm[{\"ab - x\", \"cd - y\", \"ef = z\"}]");
+  assert_eq!(scripted.len(), 3, "{scripted:?}");
+  assert_eq!(scripted, plain);
 }
 
 #[test]

@@ -41506,6 +41506,34 @@ fn divider_position_rule(expr: &Expr) -> Option<(i64, Option<DividerLine>)> {
   Some((i64::try_from(*pos).ok()?, parse_divider_entry(replacement)))
 }
 
+/// Split a one-axis `Dividers` spec of the `{spec, rules}` form (`rules` a
+/// `pos -> line` rule or a list of them) into `spec` and the parsed rules,
+/// which override the lines `spec` sets at their positions. `None` for any
+/// other form.
+fn spec_with_divider_rules(
+  expr: &Expr,
+) -> Option<(&Expr, Vec<(i64, Option<DividerLine>)>)> {
+  let Expr::List(items) = expr else {
+    return None;
+  };
+  let [spec, rules] = items.as_slice() else {
+    return None;
+  };
+  // A spec that is itself a rule makes `{a -> x, b -> y}` a plain list of
+  // position rules, handled as such.
+  if divider_position_rule(spec).is_some() {
+    return None;
+  }
+  let rules = match rules {
+    Expr::List(rules) if !rules.is_empty() => rules
+      .iter()
+      .map(divider_position_rule)
+      .collect::<Option<Vec<_>>>()?,
+    rule => vec![divider_position_rule(rule)?],
+  };
+  Some((spec, rules))
+}
+
 /// Parse a color from a Background list entry, treating "None" as None.
 fn parse_bg_color(expr: &Expr) -> Option<Color> {
   if let Expr::Identifier(n) = expr
@@ -43339,6 +43367,20 @@ fn grid_svg_styled_internal_reporting(
             // Dividers -> {col_spec, row_spec}
             // Each spec can be: True/All, or a list with optional repeating pattern
             for (idx, spec) in items.iter().enumerate() {
+              // `{spec, rules}` sets the lines by `spec` and then overrides
+              // single positions by `rules` (`{{{True, False}}, -1 ->
+              // True}` rules every other line and the last one).
+              let spec = match spec_with_divider_rules(spec) {
+                Some((inner, rules)) => {
+                  if idx == 0 {
+                    col_div_rules.extend(rules);
+                  } else {
+                    row_div_rules.extend(rules);
+                  }
+                  inner
+                }
+                None => spec,
+              };
               match spec {
                 // `Automatic` for one axis rules every line of that axis in
                 // the default style, like `True`: `Dividers -> {{True,
@@ -44266,9 +44308,13 @@ fn grid_svg_styled_internal_reporting(
         } else {
           // A raised (or lowered) script may reach past the line's own
           // glyphs; the row grows just enough to keep it inside.
+          // A `TableForm` row is a whole line of the front end's text
+          // (its line box and the `TableSpacing` gap below it), which
+          // already has room for a script: rows of `Subscript`s are set
+          // as far apart as rows of plain text there.
           let has_super = markup.contains("baseline-shift=\"super\"");
           let has_sub = markup.contains("baseline-shift=\"sub\"");
-          if has_super || has_sub {
+          if (has_super || has_sub) && !is_table_form {
             cell_h = cell_h
               .max(pad_y + base * scripted_line_height_em(has_super, has_sub));
             let offset =
@@ -58158,21 +58204,15 @@ pub(crate) fn clip_svg_to_pane_box(
   }
   let inner = strip_svg_wrapper(svg);
   let clip_id = format!("paneClip_{width:.0}x{height:.0}");
-  // The alignment still applies along an axis the content fits in: a table
-  // taller than its Pane stays horizontally centered under
-  // `Alignment -> {Center, Top}`, and only the overflowing axis is pinned
-  // to the Pane's origin.
+  // The alignment applies along both axes, whether the content fits in
+  // that axis or not: a table taller than its Pane stays horizontally
+  // centered under `Alignment -> {Center, Top}`, and under `Alignment ->
+  // {Automatic, Bottom}` the last lines of content taller than the Pane
+  // stay in view while its first ones are cut off at the top. (`+ 0.0`
+  // turns a `-0.0` offset into `0.0`.)
   let align = align.unwrap_or((0.0, 0.0));
-  let x = if natural_w < width {
-    (width - natural_w) * align.0
-  } else {
-    0.0
-  };
-  let y = if natural_h < height {
-    (height - natural_h) * align.1
-  } else {
-    0.0
-  };
+  let x = (width - natural_w) * align.0 + 0.0;
+  let y = (height - natural_h) * align.1 + 0.0;
   let inner = if x == 0.0 && y == 0.0 {
     inner.to_string()
   } else {

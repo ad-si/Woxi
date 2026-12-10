@@ -430,6 +430,33 @@ mod column_visual_mode {
     assert!(svg.contains("text-anchor=\"start\""), "{svg}");
   }
 
+  // `Dividers -> {xspec, {spec, rules}}` rules the lines `spec` sets and
+  // then overrides single positions by `rules`: a cycle of one line in
+  // four plus `-1 -> True` rules lines 1, 5 and 9 and the last one (10).
+  // It used to rule a line under every item.
+  #[test]
+  fn column_dividers_spec_with_override_rules() {
+    clear_state();
+    for rules in ["-1 -> True", "{-1 -> True}"] {
+      let code = format!(
+        "Column[{{\"a\", \"b\", \"c\", \"d\", \"e\", \"f\", \"g\", \"h\", \
+         \"i\"}}, Dividers -> {{True, {{{{{{True, False, False, False}}}}, \
+         {rules}}}}}]"
+      );
+      let svg = interpret_with_stdout(&code).unwrap().graphics.unwrap();
+      let lines = horizontal_lines(&svg);
+      assert_eq!(lines.len(), 4, "{svg}");
+    }
+    // A single rule as the override turns a line off as well.
+    let svg = interpret_with_stdout(
+      "Column[{\"a\", \"b\", \"c\"}, Dividers -> {None, {{{True}}, 2 -> False}}]",
+    )
+    .unwrap()
+    .graphics
+    .unwrap();
+    assert_eq!(horizontal_lines(&svg).len(), 3, "{svg}");
+  }
+
   // A fixed-size `Pane` item keeps its box in a ruled column (a `Grid`
   // layout); it used to be peeled, so a wide picture drew at its own size.
   #[test]
@@ -853,6 +880,40 @@ mod column_visual_mode {
     );
     assert!(svg.contains(">WORD7, WORD8, WORD9, "), "{svg}");
     assert!(!svg.contains("font-size=\"14\""), "{svg}");
+  }
+
+  /// A `Row[list, "→"]` in a fixed-size `Pane` re-flows with the arrow set
+  /// as an operator, spaced on both sides, the way the row is drawn: its
+  /// lines are measured that wide and break after an arrow. The re-flowed
+  /// lines used to drop the spacing (`abcde→abcde→…`).
+  #[test]
+  fn sized_pane_wraps_a_row_with_an_operator_separator() {
+    clear_state();
+    let svg = interpret(
+      "ExportString[Pane[Text[Row[Table[\"abcde\", {12}], \"\\[Rule]\"]], \
+       {300, 100}], \"SVG\"]",
+    )
+    .unwrap();
+    let line = ["abcde"; 5].join(" \u{2192} ");
+    assert!(svg.contains(&format!(">{line} \u{2192}</text>")), "{svg}");
+    assert!(svg.contains(">abcde \u{2192} abcde</text>"), "{svg}");
+  }
+
+  /// A `Row[list, "→"]` whose text fits a fixed-size `Pane` but which,
+  /// drawn item by item with each item set apart, would run past its edge
+  /// is set as one line of continuous text that fits, rather than being
+  /// cut off at the edge.
+  #[test]
+  fn sized_pane_sets_a_separated_row_that_fits_as_one_line() {
+    clear_state();
+    let svg = interpret(
+      "ExportString[Pane[Text[Row[Table[\"abcde\", {10}], \"\\[Rule]\"]], \
+       {590, 40}], \"SVG\"]",
+    )
+    .unwrap();
+    let line = ["abcde"; 10].join(" \u{2192} ");
+    assert!(svg.contains(&format!(">{line}</text>")), "{svg}");
+    assert!(!svg.contains("paneClip"), "{svg}");
   }
 
   /// `Style[Column[{…, Pane[text, w]}, opts], "Label", 12]` pushes the style
