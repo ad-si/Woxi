@@ -8896,6 +8896,56 @@ mod image_filter_and_color_space {
     );
   }
 
+  // With `Interleaving -> True` the function sees whole pixels (lists of
+  // channel values) and answers the new pixel's channel values.
+  #[test]
+  fn interleaving_hands_the_function_whole_pixels() {
+    clear_state();
+    // Reversing the center pixel's channels only works on whole pixels.
+    assert_eq!(
+      form(
+        "ImageData[ImageFilter[Reverse[#[[2, 2]]] &, \
+         Image[{{{1., 0., 0.}, {0., 1., 0.}}}], 1, Interleaving -> True]]"
+          .replace("         ", "")
+          .as_str()
+      ),
+      "{{{0., 0., 1.}, {0., 1., 0.}}}"
+    );
+    // The window is a matrix of pixels, edges repeated as without it.
+    assert_eq!(
+      form(
+        "ImageData[ImageFilter[Mean[Flatten[#, 1]] &, \
+         Image[{{{1., 0., 0.}, {0., 1., 0.}}}], 1, Interleaving -> True]]"
+          .replace("         ", "")
+          .as_str()
+      ),
+      "{{{0.6666666865348816, 0.3333333432674408, 0.}, \
+       {0.3333333432674408, 0.6666666865348816, 0.}}}"
+        .replace("       ", "")
+    );
+    // Picking a random pixel of a one-color image keeps that color.
+    assert_eq!(
+      form(
+        "ImageData[ImageFilter[RandomChoice[Flatten[#, 1]] &, \
+         Image[{{{1., 0., 0.}, {1., 0., 0.}}}], 2, Interleaving -> True]]"
+          .replace("         ", "")
+          .as_str()
+      ),
+      "{{{1., 0., 0.}, {1., 0., 0.}}}"
+    );
+    // `Interleaving -> False` filters each channel on its own, as by default.
+    assert_eq!(
+      form(
+        &format!(
+          "ImageData[ImageFilter[#[[1, 1]] &, {CHECKER}, 1, \
+         Interleaving -> False]]"
+        )
+        .replace("         ", "")
+      ),
+      "{{0., 0., 1.}, {0., 0., 1.}, {1., 1., 0.}}"
+    );
+  }
+
   // A converted image records the space it was converted to; one that was
   // never converted has none.
   #[test]
