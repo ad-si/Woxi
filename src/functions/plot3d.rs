@@ -18733,6 +18733,16 @@ const PINNED_BOX_MAX_SIDE_RATIO: f64 = 3.5;
 /// `ViewPoint -> {2, -10, 2}` (10.4 away, outline-fitted).
 const DISTANT_VIEW_POINT: f64 = 6.77;
 
+/// Distance of an explicit `ViewPoint` from the box center, in units of
+/// the box's longest side, from which an unboxed scene pinned by an
+/// explicit `PlotRange` keeps the outline fit in a picture of fixed size
+/// (see `distant_pinned_unboxed_view` in `graphics3d_ast`). Such a scene
+/// seen from the default camera's distance (3.38) is sphere-framed, while
+/// Wolfram's snapshots outline-fit one seen from `ViewPoint -> {4, 3, 1}`
+/// (5.1 away) and one from `ViewPoint -> {0, -5, 5}` (7.07 away); the limit
+/// sits halfway between the default distance and 5.1.
+const PINNED_DISTANT_VIEW_POINT: f64 = 4.24;
+
 /// Width, in scene units at the depth of the box center, that
 /// `SphericalRegion -> True` maps onto the shorter side of the picture.
 ///
@@ -19700,14 +19710,18 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         && longest > PINNED_BOX_MAX_SIDE_RATIO * shortest
     });
   // An unboxed scene pinned by an explicit `PlotRange` and seen from an
-  // explicit, finite but distant `ViewPoint` (see `DISTANT_VIEW_POINT`),
-  // from where the view is nearly a parallel projection, keeps the outline
-  // fit, also in a `Manipulate` frame: Wolfram's snapshot of a
-  // Demonstration's unboxed radiation pattern pinned to a 5.2 × 5.2 × 5.2
-  // `PlotRange` at `ImageSize -> {450, 400}`, seen from
-  // `ViewPoint -> {0, -5, 5}` (7.07 away), draws the pinned cube's outline
-  // 400 px tall, as the outline fit does (sphere framing would draw it
-  // about 325 px tall).
+  // explicit, finite `ViewPoint` farther away than the default camera (see
+  // `PINNED_DISTANT_VIEW_POINT`) keeps the outline fit, also in a
+  // `Manipulate` frame. Wolfram's snapshot of a Demonstration's unboxed radiation
+  // pattern pinned to a 5.2 × 5.2 × 5.2 `PlotRange` at
+  // `ImageSize -> {450, 400}`, seen from `ViewPoint -> {0, -5, 5}`
+  // (7.07 away), draws the pinned cube's outline 400 px tall, as the
+  // outline fit does (sphere framing would draw it about 325 px tall), and
+  // its snapshot of a Demonstration's unboxed dissected tetrahedron pinned
+  // to a 6 × 3 × 5.1 `PlotRange` at `ImageSize -> {400, 400}` inside a
+  // `Manipulate`, seen from the much closer `ViewPoint -> {4, 3, 1}`
+  // (5.1 away), draws it 1.33× the sphere-framed size, as the outline fit
+  // does.
   // An automatic range seen from afar keeps the rules above.
   // A view straight down a coordinate axis is sphere-framed nonetheless:
   // Wolfram's snapshot of a Demonstration's unboxed folding prism pinned to
@@ -19715,14 +19729,14 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // `Manipulate`, seen from `ViewPoint -> {0, 0, 8}` (8 box sides away),
   // maps 1.345 box sides onto the picture's height, as the sphere framing
   // does (1.347; the outline fit would map 1.03).
-  let distant_unboxed_view = explicit_view_point
+  let distant_pinned_unboxed_view = explicit_view_point
     && !axis_view_point
     && plot_range.is_some()
     && !view_point_at_infinity
     && !show_box
     && view_distance.is_finite()
-    && view_distance >= DISTANT_VIEW_POINT;
-  let explicitly_framed = !distant_unboxed_view
+    && view_distance >= PINNED_DISTANT_VIEW_POINT;
+  let explicitly_framed = !distant_pinned_unboxed_view
     && ((plot_range.is_some() && !elongated_pinned_range)
       || (explicit_view_point && !elongated_automatic_range));
   let automatic_sphere = !spherical_region
