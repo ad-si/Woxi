@@ -2620,7 +2620,7 @@ fn parametric_region_layer(
     let splits = region_blend_splits(blended);
     let mut add = |c: (u8, u8, u8), polygon: Expr| {
       if let Some(&k) = group_of.get(&c) {
-        groups[k].1.push(polygon)
+        groups[k].1.push(polygon);
       } else {
         group_of.insert(c, groups.len());
         groups.push((c, vec![polygon]));
