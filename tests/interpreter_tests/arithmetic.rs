@@ -4232,6 +4232,31 @@ mod symbol_function {
     clear_state();
     assert_eq!(interpret("SymbolName[x]").unwrap(), "x");
   }
+
+  // Built-in constants are symbols too; anything else is rejected with
+  // SymbolName::sym (#3779).
+  #[test]
+  fn symbol_name_of_constants_and_non_symbols() {
+    for (code, expected) in [
+      ("SymbolName[E]", "E"),
+      ("SymbolName[Pi]", "Pi"),
+      ("SymbolName[Degree]", "Degree"),
+      ("SymbolName[a`b`c]", "c"),
+      ("SymbolName[f[x]]", "SymbolName[f[x]]"),
+      ("SymbolName[Infinity]", "SymbolName[Infinity]"),
+      ("SymbolName[3]", "SymbolName[3]"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+    let result = interpret_with_stdout("SymbolName[f[x]]").unwrap();
+    assert_eq!(
+      result.warnings,
+      vec![
+        "SymbolName::sym: Argument f[x] at position 1 is expected to be a \
+         symbol."
+      ]
+    );
+  }
 }
 
 mod composition_flatten {
@@ -8190,6 +8215,60 @@ mod float_division_fold {
 
 mod rationalize {
   use super::*;
+
+  // An arbitrary-precision number is rationalized exactly, to its own
+  // precision (with tolerance 0), to the given tolerance, or (with none)
+  // only when the result lies within 10^-4/k^2 of it (#3779).
+  #[test]
+  fn arbitrary_precision_input() {
+    for (code, expected) in [
+      (
+        "Rationalize[N[Pi, 40], 0]",
+        "262452630335382199398/83541266890691994833",
+      ),
+      ("Rationalize[N[Pi, 20], 0]", "14885392687/4738167652"),
+      (
+        "Rationalize[N[E, 30], 0]",
+        "1085079390005041/399178399621704",
+      ),
+      (
+        "Rationalize[N[-Pi, 40], 0]",
+        "-262452630335382199398/83541266890691994833",
+      ),
+      (
+        "Rationalize[N[10^20 Pi, 40], 0]",
+        "153041596929453778030391897418/487146533",
+      ),
+      (
+        "Rationalize[N[Pi/10^20, 40], 0]",
+        "20461650019/651314548868044823176278367284",
+      ),
+      ("Rationalize[1.5`30, 0]", "3/2"),
+      (
+        "Rationalize[N[Pi, 40], 10^-30]",
+        "4850225745369133/1543874804974140",
+      ),
+      ("Rationalize[N[Pi, 40], 1/100]", "22/7"),
+      ("Rationalize[N[Pi, 40], 0.001]", "201/64"),
+      (
+        "Rationalize[N[Pi, 40] x + 1.5, 0]",
+        "3/2 + (262452630335382199398*x)/83541266890691994833",
+      ),
+      (
+        "Rationalize[N[22/7 + 10^-10, 30]]",
+        "220000000007/70000000000",
+      ),
+      (
+        "Rationalize[N[1/3 + 10^-15, 40]]",
+        "1000000000000003/3000000000000000",
+      ),
+      ("Rationalize[N[355/113, 25]]", "355/113"),
+      ("Rationalize[N[22/7 + 10^-20, 30]] // Precision", "30."),
+      ("Rationalize[N[Pi, 40]] // Precision", "40."),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
 
   #[test]
   fn rationalize_decimal_fractions() {

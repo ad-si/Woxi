@@ -2580,6 +2580,17 @@ a positive lower bound — `RandomReal[{$MinNumber, x}]` in Demonstration
 
 ## Algebra and calculus
 
+### `Order` of a sum-times-symbol against a monomial disagrees with `Sort`
+
+```sh
+wolframscript -code 'Order[(m - s^2/2) t, (s^2 t)/2]'   # -1
+woxi eval 'Order[(m - s^2/2) t, (s^2 t)/2]'             # 1
+```
+
+`Sort` and `Plus` already put `(s^2*t)/2` first, as WL does. Only
+`Order` (`compare_exprs`) answers the other way round (verified
+2026-12-10).
+
 ### `Integrate` does not recognize a product-rule total derivative
 
 ```sh
