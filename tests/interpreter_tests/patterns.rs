@@ -7940,3 +7940,50 @@ mod pattern_fuzz_edge_cases {
     }
   }
 }
+
+/// A condition on a pattern whose head is a pattern (`h_[___] /; …`) was
+/// pre-checked with the head variable still unbound, and the True it gave
+/// for the bare symbol was reused by the final check.
+mod condition_on_head_pattern {
+  use super::*;
+
+  #[test]
+  fn cases_filters_by_the_head() {
+    assert_eq!(
+      interpret(
+        "Cases[f[x]*g[2], (h_Symbol[___] /; Context[h] === \"Global`\") :> \
+         h, {0, Infinity}]"
+      )
+      .unwrap(),
+      "{f, g}"
+    );
+  }
+
+  #[test]
+  fn match_q_rejects_the_excluded_head() {
+    assert_eq!(
+      interpret(
+        "{MatchQ[q[a, b], h_[___] /; h =!= q], MatchQ[Times[a, b], h_[x__] \
+         /; h =!= Times], MatchQ[q[a, b], h_[___] /; h === q]}"
+      )
+      .unwrap(),
+      "{False, False, True}"
+    );
+  }
+
+  #[test]
+  fn condition_runs_once_with_the_head_bound() {
+    assert_eq!(
+      interpret("q[a, b] /. (h_[x___] /; (Print[{h, x}]; True)) :> {h}")
+        .unwrap(),
+      "{q}"
+    );
+    assert_eq!(
+      interpret(
+        "Cases[{f[1], g[1, 2], k[]}, h_[x___] /; Length[{x}] > 1 :> h]"
+      )
+      .unwrap(),
+      "{g}"
+    );
+  }
+}

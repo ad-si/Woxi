@@ -2108,6 +2108,19 @@ fn collect_pattern_names(expr: &Expr, out: &mut Vec<String>) {
       }
       collect_pattern_names(&args[1], out);
     }
+    // A pattern as the head (`h_[___]`, `h_Symbol[x_]`) is stored in the
+    // call's name; its variable is the part before the first `_`.
+    Expr::FunctionCall { name, args }
+      if name.find('_').is_some_and(|i| i > 0) =>
+    {
+      let var = &name[..name.find('_').unwrap()];
+      if !out.iter().any(|n| n == var) {
+        out.push(var.to_string());
+      }
+      for arg in args {
+        collect_pattern_names(arg, out);
+      }
+    }
     _ => {
       for child in crate::syntax::expr_children(expr) {
         collect_pattern_names(child, out);
