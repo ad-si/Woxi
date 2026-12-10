@@ -4569,6 +4569,40 @@ mod graphics {
       assert!(!line.contains(" width=\"19.90\""), "{line}");
     }
 
+    /// A zero-length `Arrow` (all its points the same) has no direction
+    /// for a head; Wolfram draws it as a round dot one stroke width
+    /// across. Woxi drew nothing, so an animated arrow vanished at the
+    /// moments its tail caught up with its tip.
+    #[test]
+    fn zero_length_arrow_draws_round_dot() {
+      let svg = |prims: &str| {
+        export_svg(&format!(
+          "Graphics[{{Thickness[0.1], {prims}, Point[{{{{-1, -1}}, {{1, 1}}}}]}}, \
+           ImageSize -> 200, PlotRange -> {{{{-1, 1}}, {{-1, 1}}}}]"
+        ))
+      };
+      for (p, cx) in [("{0, 0}", "99.50"), ("{0.5, 0}", "149.25")] {
+        let out = svg(&format!("Arrow[{{{p}, {p}}}]"));
+        assert!(
+          out.contains(&format!("<circle cx=\"{cx}\" cy=\"99.50\" r=\"9.95\"")),
+          "no round dot for {p}: {out}"
+        );
+        assert!(!out.contains("<polygon "), "{out}");
+      }
+      // A list of degenerate paths draws one dot per path.
+      let many = svg("Arrow[{{{0, 0}, {0, 0}}, {{0.5, 0.5}, {0.5, 0.5}}}]");
+      assert_eq!(many.matches("r=\"9.95\"").count(), 2, "{many}");
+      let square = svg("CapForm[\"Square\"], Arrow[{{0, 0}, {0, 0}}]");
+      assert!(square.contains(" width=\"19.90\""), "{square}");
+      let butt = svg("CapForm[\"Butt\"], Arrow[{{0, 0}, {0, 0}}]");
+      assert!(!butt.contains("r=\"9.95\""), "{butt}");
+      // An arrow with length keeps its shaft and head.
+      let arrow = svg("Arrow[{{0, 0}, {0.5, 0}}]");
+      assert!(arrow.contains("<polyline "), "{arrow}");
+      assert!(arrow.contains("<polygon "), "{arrow}");
+      assert!(!arrow.contains("r=\"9.95\""), "{arrow}");
+    }
+
     /// An open `Circle` arc ends like a `Line`: with square caps that
     /// project half the stroke width past each end unless a `CapForm`
     /// says otherwise. A very short, thick arc (a disparity marker on an
