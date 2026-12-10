@@ -12,7 +12,7 @@ use iced::widget::operation::focus;
 use iced::widget::{
   Column, Row, button, checkbox, column, container, image, mouse_area, opaque,
   pick_list, radio, rich_text, row, rule, scrollable, slider, space, stack,
-  svg, text, text_editor, tooltip,
+  svg, text, text_editor, text_input, tooltip,
 };
 use iced::{
   Background, Border, Center, Color, Element, Fill, Font, Subscription, Task,
@@ -443,6 +443,9 @@ enum Message {
   /// A `Button[…]` inside a Manipulate display was pressed: run its held
   /// action against the widget's bindings.
   ManipulateDisplayAction(usize, String),
+  /// The text of an `InputField` inside a Manipulate display was edited
+  /// (not yet submitted). (cell_idx, field's write-back target, new text)
+  ManipulateDisplayInputEdited(usize, String, String),
   /// The pointer moved over (or left) a `ClickPane` inside a Manipulate
   /// display: the handler call a press there would make, if any.
   /// (cell_idx, action)
@@ -2222,6 +2225,15 @@ impl WoxiStudio {
           if let Some(audio) = state.emitted_sound.take() {
             self.play_emitted_sound(cell_idx, &audio);
           }
+        }
+        Task::none()
+      }
+
+      Message::ManipulateDisplayInputEdited(cell_idx, target, new_text) => {
+        if let Some(editor) = self.cell_editors.get_mut(cell_idx)
+          && let Some(state) = editor.manipulate_state.as_mut()
+        {
+          state.edit_display_input_field(&target, new_text);
         }
         Task::none()
       }
@@ -6486,8 +6498,17 @@ fn display_node_plain_text(
     | DisplayNode::Spacer { .. }
     | DisplayNode::ClickPane { .. } => String::new(),
     DisplayNode::Popup { current, .. } => current.clone(),
+    DisplayNode::InputField { text, .. } => text.clone(),
     DisplayNode::Opener { label, .. } => display_node_plain_text(label),
   }
+}
+
+/// Width (px) of an `InputField` display element `FieldSize -> chars`
+/// characters wide (Wolfram's default field is 20 characters).
+fn input_field_pixel_width(chars: Option<f64>) -> f32 {
+  let chars = chars.filter(|c| c.is_finite() && *c > 0.0).unwrap_or(20.0);
+  // About 7 px per 12 pt character, plus the box's padding.
+  (chars * 7.0 + 10.0) as f32
 }
 
 /// Width (px) of a horizontal slider display element.
@@ -6863,6 +6884,7 @@ fn render_display_node<'a>(
       current,
       choices,
       enabled,
+      setter,
     } => {
       // A `PopupMenu[Dynamic[lval], choices]` display element: a dropdown
       // whose selection writes `lval = <chosen value>` back, exactly like
@@ -6877,16 +6899,29 @@ fn render_display_node<'a>(
       let enabled = *enabled;
       let (items, selected) = popup_menu_state(choices, current);
       let target = target.clone();
+      let setter = setter.clone();
       let choices_owned = choices.clone();
       let on_select = move |chosen: PopupChoice| {
         if !enabled {
           return Message::Noop;
         }
-        let value = choices_owned[chosen.index].0.clone();
-        Message::ManipulateDisplayToggled(
-          cell_idx,
-          format!("{target} = {value}"),
-        )
+        let value = &choices_owned[chosen.index].0;
+        match &setter {
+          // A `Dynamic[lval, f]` setter may write other variables too, so
+          // it runs like a button action, reporting every binding back.
+          Some(f) => Message::ManipulateDisplayAction(
+            cell_idx,
+            woxi::functions::graphics::dynamic_write_back_code(
+              &target,
+              Some(f),
+              value,
+            ),
+          ),
+          None => Message::ManipulateDisplayToggled(
+            cell_idx,
+            format!("{target} = {value}"),
+          ),
+        }
       };
       let mut list =
         pick_list(items, selected, on_select).width(iced::Length::Shrink);
@@ -6897,6 +6932,43 @@ fn render_display_node<'a>(
     }
     DisplayNode::Slider { .. } => {
       render_display_slider(cell_idx, node, DISPLAY_SLIDER_WIDTH)
+    }
+    DisplayNode::InputField {
+      target,
+      setter,
+      kind,
+      text: value,
+      width,
+      enabled,
+    } => {
+      // An `InputField[Dynamic[lval], type]` display element: typing edits
+      // the field's own text; Enter parses it as `type` and writes the
+      // value back (see `input_field_commit_code`).
+      let mut field = text_input("", value)
+        .size(12)
+        .padding([2, 4])
+        .width(iced::Length::Fixed(input_field_pixel_width(*width)));
+      if *enabled {
+        let edit_target = target.clone();
+        field = field
+          .on_input(move |t| {
+            Message::ManipulateDisplayInputEdited(
+              cell_idx,
+              edit_target.clone(),
+              t,
+            )
+          })
+          .on_submit(Message::ManipulateDisplayAction(
+            cell_idx,
+            woxi::functions::graphics::input_field_commit_code(
+              kind,
+              target,
+              setter.as_deref(),
+              value,
+            ),
+          ));
+      }
+      field.into()
     }
     DisplayNode::Opener {
       label,

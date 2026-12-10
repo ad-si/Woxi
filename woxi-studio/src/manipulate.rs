@@ -3523,6 +3523,41 @@ impl ManipulateState {
 
   /// Apply an interactive checkbox write-back (e.g. `data[[3, 5]] = 1`),
   /// update the affected state variable, and re-render.
+  /// Show `new_text` in every `InputField` display element bound to
+  /// `target`, while it is being typed and not yet submitted.
+  pub fn edit_display_input_field(&mut self, target: &str, new_text: String) {
+    fn walk(
+      node: &mut woxi::functions::graphics::DisplayNode,
+      target: &str,
+      new_text: &str,
+    ) {
+      use woxi::functions::graphics::DisplayNode as N;
+      match node {
+        N::InputField {
+          target: t, text, ..
+        } if t == target => new_text.clone_into(text),
+        N::Panel(child) | N::Backdrop { child, .. } => {
+          walk(child, target, new_text);
+        }
+        N::Grid(rows, ..) => {
+          for cell in rows.iter_mut().flatten() {
+            walk(cell, target, new_text);
+          }
+        }
+        N::Column(children) | N::Row(children) => {
+          for child in children {
+            walk(child, target, new_text);
+          }
+        }
+        N::Opener { content, .. } => walk(content, target, new_text),
+        _ => {}
+      }
+    }
+    for tree in &mut self.display_trees {
+      walk(tree, target, &new_text);
+    }
+  }
+
   pub fn apply_display_mutation(&mut self, mutation: &str) {
     let updated =
       apply_manipulate_mutations(&self.bindings(), &[mutation.to_string()]);
