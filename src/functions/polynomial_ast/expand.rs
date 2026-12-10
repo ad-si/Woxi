@@ -828,6 +828,11 @@ fn combine_like_terms(terms: Vec<Expr>) -> Expr {
 
 /// Recursively expand an expression.
 pub fn expand_expr(expr: &Expr) -> Expr {
+  // Under a limit that ran out nothing merges any more: give the input
+  // back instead of multiplying out ever more terms.
+  if crate::evaluator::limit_reached() {
+    return expr.clone();
+  }
   match expr {
     Expr::Integer(_)
     | Expr::Real(_)
@@ -1091,6 +1096,9 @@ pub fn is_sum(expr: &Expr) -> bool {
 /// Distribute the product of two expanded expressions.
 /// If either is a sum, produce all cross-products.
 fn distribute_product(left: &Expr, right: &Expr) -> Expr {
+  if crate::evaluator::limit_reached() {
+    return times2(left.clone(), right.clone());
+  }
   let left_terms = collect_additive_terms(left);
   let right_terms = collect_additive_terms(right);
 
@@ -1390,7 +1398,7 @@ fn expand_power(base: &Expr, n: i128) -> Expr {
   for _ in 1..n {
     // A resource limit that ran out leaves a partial result, which the
     // aborting constrained call discards.
-    if crate::evaluator::check_limits().is_err() {
+    if crate::evaluator::limit_reached() {
       break;
     }
     result = distribute_product(&result, base);

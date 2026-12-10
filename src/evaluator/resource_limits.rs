@@ -209,6 +209,17 @@ pub(crate) fn check_limits() -> Result<(), InterpreterError> {
   }
 }
 
+/// Whether an enclosing `TimeConstrained` / `MemoryConstrained` limit has
+/// run out, firing it if it just did. Infallible CAS code (expansion,
+/// `Together`, `Cancel`, the `Simplify` pipeline) uses it to stop early:
+/// once a limit fires the evaluator calls it relies on only abort, so
+/// carrying on computes nothing useful — like terms stop merging and the
+/// expressions grow — while the result is discarded anyway.
+#[inline]
+pub(crate) fn limit_reached() -> bool {
+  check_limits().is_err()
+}
+
 #[inline(never)]
 fn check_active_limits() -> Result<(), InterpreterError> {
   let (abort, bytes, ceiling, deadline) = STATE.with(|s| {

@@ -5531,6 +5531,9 @@ pub fn simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     return Ok(simplify_piecewise_values(&args[0], false));
   }
   let mut simplified = simplify_expr_with_together(&args[0]);
+  // The pipeline is infallible; a `TimeConstrained` limit that ran out
+  // during a phase aborts between phases.
+  crate::evaluator::check_limits()?;
   // Folding double angles first can expose a simpler form than folding the
   // pipeline's (possibly refactored) result afterwards:
   // `2 Pi/7 - 2 Cos[Pi/7] Sin[Pi/7]` -> `2 Pi/7 - Cos[3 Pi/14]`.
@@ -5546,6 +5549,7 @@ pub fn simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   {
     simplified = alt;
   }
+  crate::evaluator::check_limits()?;
   let assumed = apply_active_assumptions(&simplified);
   // Retry with the opaque parts abstracted, and keep it only when it comes
   // back genuinely simpler than both the direct attempt and the input —
@@ -5562,6 +5566,7 @@ pub fn simplify_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
     _ => assumed,
   };
+  crate::evaluator::check_limits()?;
   let assumed = finishing_passes(assumed);
   // If simplification exposed a singularity like `0^(-1)` (e.g. after
   // canceling `Sin[x]^2 + Cos[x]^2 − 1`), re-evaluate so it collapses to
@@ -6263,6 +6268,9 @@ fn reciprocal_inside_sum_factor(e: &Expr) -> bool {
 /// combining handles the case where combining the whole expression makes the
 /// leaf count larger but combining an inner fraction still helps.
 fn simplify_expr_with_together(expr: &Expr) -> Expr {
+  if crate::evaluator::limit_reached() {
+    return expr.clone();
+  }
   if let Some(value) = rational_value_of_square_radicals(expr) {
     return value;
   }
@@ -10656,6 +10664,9 @@ fn extract_radical_square_content(expr: &Expr) -> Option<Expr> {
 }
 
 fn simplify_expr_inner(expr: &Expr) -> Expr {
+  if crate::evaluator::limit_reached() {
+    return expr.clone();
+  }
   if let Some(reduced) = try_double_angle_quotient_product(expr) {
     return reduced;
   }

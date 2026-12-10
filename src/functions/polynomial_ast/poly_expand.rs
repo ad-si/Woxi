@@ -549,18 +549,12 @@ fn pow(p: &Poly, n: u32) -> Option<Poly> {
   }
   let mut acc = Poly::one(p.nv);
   for _ in 0..n {
-    if limit_reached() {
+    if crate::evaluator::limit_reached() {
       return None;
     }
     acc = acc.mul(p);
   }
   Some(acc)
-}
-
-/// Whether an enclosing `TimeConstrained` / `MemoryConstrained` limit has
-/// run out; the fast path then gives up, and the evaluation unwinds.
-fn limit_reached() -> bool {
-  crate::evaluator::check_limits().is_err()
 }
 
 /// `p^n` by the multinomial theorem: one term per composition
@@ -623,7 +617,7 @@ fn multinomial_pow(p: &Poly, n: u32) -> Option<Option<Poly>> {
         return;
       }
       if i + 1 == self.terms.len() {
-        if limit_reached() {
+        if crate::evaluator::limit_reached() {
           self.aborted = true;
           return;
         }
@@ -673,7 +667,7 @@ fn poly_to_canonical_expr(p: &Poly, gens: &[Expr]) -> Option<Expr> {
   let mut terms: Vec<Expr> = monos
     .into_iter()
     .map(|(m, c)| {
-      if limit_reached() {
+      if crate::evaluator::limit_reached() {
         return None;
       }
       let factors: Vec<Expr> = m

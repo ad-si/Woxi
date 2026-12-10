@@ -361,6 +361,9 @@ fn cancel_via_opaque_atoms(
 }
 
 fn cancel_expr_impl(expr: &Expr, canonicalize_sign: bool) -> Expr {
+  if crate::evaluator::limit_reached() {
+    return expr.clone();
+  }
   // Rationals are already in simplest form
   if matches!(expr, Expr::FunctionCall { name, args } if name == "Rational" && args.len() == 2)
   {
