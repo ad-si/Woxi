@@ -29818,6 +29818,21 @@ mod simplify_trig_expansion {
       assert_eq!(interpret(code).unwrap(), expected, "{code}");
     }
   }
+
+  /// Regression: an expansion thousands of leaves long (a cube of a
+  /// summed-angle tangent times another cube) was simplified in full before
+  /// being thrown away as larger, taking well over ten seconds. Such
+  /// expansions are no longer tried.
+  #[test]
+  fn oversized_expansion_is_not_tried() {
+    let start = std::time::Instant::now();
+    assert_eq!(
+      interpret("Simplify[Tan[x+y]^3*Tan[x*y]^3 - Tan[x]*Sin[2*x]]").unwrap(),
+      "-2*Sin[x]^2 + Tan[x*y]^3*Tan[x + y]^3"
+    );
+    let elapsed = start.elapsed();
+    assert!(elapsed.as_secs() < 8, "took {elapsed:?}");
+  }
 }
 
 // An underdetermined equation that factors was solved for one variable

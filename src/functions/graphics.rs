@@ -57190,7 +57190,26 @@ fn shrink_grid_graphics(
         .any(|r| r.get(j).is_some_and(|c| grid_cell_as_graphics(c).is_some()))
     })
     .max_by(|&a, &b| widths[a].total_cmp(&widths[b]))?;
-  let target = (widths[col] - overflow).max(MIN_PICTURE_WIDTH);
+  // A picture is measured at the size it takes inside a grid (a bare
+  // `Graphics[…]` is drawn smaller there than on its own), so squeezing it
+  // never redraws it wider than the grid already shows it.
+  let in_grid_width = |cell: &Expr| {
+    let lone = call(
+      "Grid",
+      vec![Expr::List(
+        vec![Expr::List(vec![cell.clone()].into())].into(),
+      )],
+    );
+    parse_svg_wh(&crate::evaluator::expr_to_svg(&lone)).0
+  };
+  let picture_width = rows
+    .iter()
+    .filter_map(|r| r.get(col))
+    .filter(|c| grid_cell_as_graphics(c).is_some())
+    .map(&in_grid_width)
+    .fold(0.0, f64::max);
+  let target =
+    (picture_width.min(widths[col]) - overflow).max(MIN_PICTURE_WIDTH);
   let mut changed = false;
   for row in &mut rows {
     let Some(cell) = row.get_mut(col) else {
@@ -57203,7 +57222,8 @@ fn shrink_grid_graphics(
       continue;
     };
     let (w, h) = parse_svg_wh(svg);
-    if w <= target || !svg.contains("viewBox=") {
+    let shown_w = in_grid_width(cell).min(w);
+    if shown_w <= target || !svg.contains("viewBox=") {
       continue;
     }
     // Redraw from the source at the smaller size so strokes and text keep
@@ -57213,7 +57233,7 @@ fn shrink_grid_graphics(
       && let Expr::Graphics {
         svg: redrawn_svg, ..
       } = &redrawn
-      && parse_svg_wh(redrawn_svg).0 < w
+      && parse_svg_wh(redrawn_svg).0 < shown_w
     {
       *cell = redrawn;
       changed = true;
@@ -58097,10 +58117,29 @@ pub(crate) fn fit_grid_to_pane_width(
     if overflow <= 0.5 {
       break;
     }
+    // Squeezing a cell narrows the grid only by as much as it is wider
+    // than the rest of its column: a legend under a wider fixed-size pane
+    // keeps its pictures as they are.
+    let cell_widths: Vec<Vec<f64>> = rows
+      .iter()
+      .map(|row| row.iter().map(cell_width).collect())
+      .collect();
     let mut pass_changed = false;
-    for row in &mut rows {
-      for cell in row.iter_mut() {
-        if let Some(shrunk) = shrink_grid_graphics(cell, overflow, cell_width) {
+    for (i, row) in rows.iter_mut().enumerate() {
+      for (j, cell) in row.iter_mut().enumerate() {
+        let others = cell_widths
+          .iter()
+          .enumerate()
+          .filter(|&(k, _)| k != i)
+          .filter_map(|(_, r)| r.get(j).copied())
+          .fold(0.0, f64::max);
+        let slack = cell_widths[i][j] - others;
+        if slack <= 0.5 {
+          continue;
+        }
+        if let Some(shrunk) =
+          shrink_grid_graphics(cell, overflow.min(slack), cell_width)
+        {
           *cell = shrunk;
           pass_changed = true;
         }
