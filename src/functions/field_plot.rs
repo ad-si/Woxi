@@ -8367,22 +8367,30 @@ fn stream_primitives(
   options: &[Expr],
 ) -> Vec<Expr> {
   // `StreamStyle -> color` paints every streamline alike; the default
-  // cycles through the plot colors.
-  let stream_color = options.iter().find_map(|a| match a {
+  // cycles through the plot colors. An `Opacity[a]` in it makes every
+  // streamline translucent, whatever colors it.
+  let stream_style = options.iter().find_map(|a| match a {
     Expr::Rule {
       pattern,
       replacement,
     } if matches!(&**pattern, Expr::Identifier(n) if n == "StreamStyle") => {
-      let style = crate::functions::plot::parse_style_directives(replacement)?;
-      let c = style.color?;
-      Some((
-        (c.r * 255.0).round() as u8,
-        (c.g * 255.0).round() as u8,
-        (c.b * 255.0).round() as u8,
-      ))
+      crate::functions::plot::parse_style_directives_with(replacement, true)
     }
     _ => None,
   });
+  let stream_color = stream_style.as_ref().and_then(|style| {
+    let c = style.color?;
+    Some((
+      (c.r * 255.0).round() as u8,
+      (c.g * 255.0).round() as u8,
+      (c.b * 255.0).round() as u8,
+    ))
+  });
+  let stream_opacity = stream_style
+    .as_ref()
+    .and_then(|style| style.opacity)
+    .filter(|a| *a < 1.0)
+    .map(|a| call1("Opacity", Expr::Real(a.max(0.0))));
 
   // `RegionFunction -> f` confines the streamlines: `f[x, y]` must hold at
   // every point drawn.
@@ -8553,25 +8561,32 @@ fn stream_primitives(
           .collect(),
       );
       let color = rgb_color(color_of(sample));
+      let style: Vec<Expr> = std::iter::once(color)
+        .chain(stream_opacity.clone())
+        .collect();
       if headless {
-        return Expr::List(vec![color, call1("Line", coords)].into());
+        return Expr::List(
+          style
+            .into_iter()
+            .chain(std::iter::once(call1("Line", coords)))
+            .collect(),
+        );
       }
       // The head is a quarter of the full arrow length, so it grows and
       // shrinks with `StreamScale` (0.02 of the plot width by default).
       let head = 0.25 * length.min(segment);
       Expr::List(
-        vec![
-          call1(
-            "Arrowheads",
-            Expr::List(
-              vec![Expr::List(vec![Expr::Real(head), Expr::Real(1.0)].into())]
-                .into(),
-            ),
+        vec![call1(
+          "Arrowheads",
+          Expr::List(
+            vec![Expr::List(vec![Expr::Real(head), Expr::Real(1.0)].into())]
+              .into(),
           ),
-          color,
-          call1("Arrow", coords),
-        ]
-        .into(),
+        )]
+        .into_iter()
+        .chain(style)
+        .chain(std::iter::once(call1("Arrow", coords)))
+        .collect(),
       )
     })
     .collect()

@@ -6246,6 +6246,28 @@ mod graphics {
   }
 
   mod text_styles {
+    /// A `BaseStyle` font family and slant reach the tick labels of the
+    /// frame and of the axes, not only its font size.
+    #[test]
+    fn base_style_font_family_and_slant_reach_tick_labels() {
+      for opts in ["Frame -> True", "Axes -> True"] {
+        let svg = export_svg(&format!(
+          "Graphics[Circle[], {opts}, \
+             BaseStyle -> {{FontSize -> 16, FontFamily -> \"Times\", Italic}}]"
+        ));
+        let tick = svg
+          .split("<text ")
+          .find(|t| t.contains("font-size=\"16\""))
+          .unwrap_or_else(|| panic!("{opts}: no 16 pt tick label:\n{svg}"));
+        assert!(tick.contains("font-family=\"Times"), "{opts}: {tick}");
+        assert!(tick.contains("font-style=\"italic\""), "{opts}: {tick}");
+      }
+      // Without a `BaseStyle` the tick labels keep the sans face.
+      let plain = export_svg("Graphics[Circle[], Frame -> True]");
+      assert!(!plain.contains("font-family=\"Times"), "{plain}");
+      assert!(!plain.contains("font-style=\"italic\""), "{plain}");
+    }
+
     /// `FontSize -> Scaled[s]` sets a `Text` label at the fraction `s` of
     /// the picture's width.
     #[test]
@@ -15879,6 +15901,21 @@ mod plot3d {
       );
       assert!(svg.contains(">grow<"), "{svg}");
       assert!(svg.contains("rgb(0,170,0)"), "{svg}");
+    }
+
+    /// A picture typeset among the operands of a formula is drawn even when
+    /// its primitives use a constant such as `Pi` (a `Rotate` angle).
+    #[test]
+    fn inline_graphic_with_constant_rotation_angle_is_drawn() {
+      for angle in ["Pi/4", "-Pi/4", "ArcTan[-1]", "E"] {
+        let svg = export_svg(&format!(
+          "Graphics[Text[Graphics[{{Blue, Rotate[Circle[], {angle}]}}, \
+             ImageSize -> 25] + 2 Graphics[{{Red, Circle[]}}, \
+             ImageSize -> 25]]]"
+        ));
+        assert!(svg.contains("rgb(0,0,255)"), "{angle}:\n{svg}");
+        assert!(svg.contains("rgb(255,0,0)"), "{angle}:\n{svg}");
+      }
     }
 
     #[test]
@@ -40663,6 +40700,39 @@ ParametricPlot[f[t], {t, 0, 1}]]",
            StreamColorFunction -> None, StreamStyle -> Black]",
       );
       assert!(plain.contains("stroke=\"rgb(0,0,0)\""), "{plain}");
+    }
+
+    /// An `Opacity[a]` in `StreamStyle` makes every streamline translucent,
+    /// whether the speed or a fixed color paints it.
+    #[test]
+    fn stream_plot_stream_style_opacity() {
+      for options in [
+        "StreamStyle -> Opacity[0.5]",
+        "StreamStyle -> Directive[Red, Opacity[0.3]], \
+           StreamColorFunction -> None",
+      ] {
+        let code = format!(
+          "Cases[StreamPlot[{{1, x - y}}, {{x, 0, 1}}, {{y, 0, 1}}, \
+             {options}], _Opacity, Infinity] // Union"
+        );
+        let opacities = interpret(&code).unwrap();
+        assert!(
+          opacities == "{Opacity[0.5]}" || opacities == "{Opacity[0.3]}",
+          "{options}: {opacities}"
+        );
+      }
+      let svg = export_svg(
+        "StreamPlot[{1, x - y}, {x, 0, 1}, {y, 0, 1}, \
+           StreamStyle -> Opacity[0.5]]",
+      );
+      assert!(svg.contains("opacity=\"0.5\""), "{svg}");
+      // Without one the streamlines stay opaque.
+      let opaque = interpret(
+        "Cases[StreamPlot[{1, x - y}, {x, 0, 1}, {y, 0, 1}], _Opacity, \
+           Infinity]",
+      )
+      .unwrap();
+      assert_eq!(opaque, "{}");
     }
 
     /// `StreamDensityPlot` shades the speed on Wolfram's orange-to-yellow
