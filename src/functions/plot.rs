@@ -13246,10 +13246,10 @@ pub(crate) fn generate_bar_svg(
 /// WL's `ChartLegends` / `PlotLegends` swatch legend, in points: an
 /// edged square swatch, the label `CHART_LEGEND_TEXT_GAP` right of it in
 /// black 13 pt text, rows `CHART_LEGEND_ROW` apart.
-const CHART_LEGEND_SWATCH: f64 = 8.5;
+pub(crate) const CHART_LEGEND_SWATCH: f64 = 8.5;
 const CHART_LEGEND_TEXT_GAP: f64 = 5.15;
 const CHART_LEGEND_FONT: f64 = 13.0;
-const CHART_LEGEND_ROW: f64 = 18.6;
+pub(crate) const CHART_LEGEND_ROW: f64 = 18.6;
 /// The space between the chart's image and the legend column, and the
 /// margin right of the widest label.
 const CHART_LEGEND_LEFT: f64 = 10.45;
@@ -13307,7 +13307,7 @@ pub(crate) fn chart_legend_column_svg(
 }
 
 /// The space between two entries of a legend laid out as a row, in points.
-const CHART_LEGEND_ROW_GAP: f64 = 14.0;
+pub(crate) const CHART_LEGEND_ROW_GAP: f64 = 14.0;
 
 /// The width a row of chart legend entries takes beside a chart, including
 /// the space before it and the margin after it, in points times `sf`.

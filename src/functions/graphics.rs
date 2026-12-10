@@ -37791,6 +37791,10 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let mut is_3d = false;
   // Pre-rendered Graphics objects (e.g. from Plot[], Plot3D[])
   let mut rendered_graphics: Vec<Expr> = Vec::new();
+  // The swatch legends of the surface plots merged here: the result is one
+  // picture, so their `PlotLegends` are set together beside or below it.
+  let mut surface_legends: Vec<(Vec<Expr>, Vec<Expr>, Option<Expr>)> =
+    Vec::new();
   // How many of them came before any primitive or plot layer: they sit
   // beneath the primitives and set the canvas, as the first graphic does.
   let mut leading_rendered = 0usize;
@@ -38066,6 +38070,14 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
         {
           layers.push(Layer::Prims(merged_primitives.len()));
           merged_primitives.push(sargs[0].clone());
+          if *g_is_3d
+            && let Some(legend) =
+              crate::functions::plot3d::plot3d_legend_entries(
+                &splice_option_lists(sargs)[1..],
+              )
+          {
+            surface_legends.push(legend);
+          }
           if graphic_count == 1 {
             // A plot's options are one list, `Graphics[prims, {opts}]`.
             merge_own_options(
@@ -39028,6 +39040,33 @@ fn show_graphics(args: &[Expr]) -> Result<Expr, InterpreterError> {
     ));
   }
   graphics_args.extend(merged_options);
+  // The plots' legends are one legend, where the first of them is placed,
+  // listing the entries of every surface plot shown in turn.
+  if is_3d && !surface_legends.is_empty() {
+    let position = surface_legends[0].2.clone();
+    let (mut colors, mut labels) = (Vec::new(), Vec::new());
+    for (own_labels, own_colors, _) in surface_legends {
+      labels.extend(own_labels);
+      colors.extend(own_colors);
+    }
+    let swatches = Expr::FunctionCall {
+      name: "SwatchLegend".to_string(),
+      args: vec![Expr::List(colors.into()), Expr::List(labels.into())].into(),
+    };
+    let legend = match position {
+      Some(position) => Expr::FunctionCall {
+        name: "Placed".to_string(),
+        args: vec![swatches, position].into(),
+      },
+      None => swatches,
+    };
+    graphics_args
+      .retain(|o| !matches!(option_name_value(o), Some(("PlotLegends", _))));
+    graphics_args.push(Expr::Rule {
+      pattern: Box::new(Expr::Identifier("PlotLegends".to_string())),
+      replacement: Box::new(legend),
+    });
+  }
 
   // A legend placed inside the plot (`Placed[…, {Left, Bottom}]`) is laid
   // out against the plot's drawing area, which the picture records in a

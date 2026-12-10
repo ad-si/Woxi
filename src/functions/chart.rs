@@ -8171,6 +8171,139 @@ pub(crate) fn with_chart_legend(
   with_chart_legend_styled(svg, legends, color, false)
 }
 
+/// [`with_chart_legend`] for a legend `Placed` below (`above` unset) or
+/// above the picture: the entries are set side by side, centered under (or
+/// over) the image, which grows by their rows. An entry that no longer fits
+/// the width of the image starts another row.
+pub(crate) fn with_chart_legend_row_placed(
+  svg: String,
+  legends: &[String],
+  color: impl Fn(usize) -> (u8, u8, u8),
+  above: bool,
+) -> String {
+  use crate::functions::plot::{
+    CHART_LEGEND_ROW, CHART_LEGEND_ROW_GAP, CHART_LEGEND_SWATCH,
+    chart_legend_entry_svg, chart_legend_entry_width,
+  };
+  if legends.is_empty() {
+    return svg;
+  }
+  let Some(tag_end) = svg.find('>') else {
+    return svg;
+  };
+  let tag = &svg[..tag_end];
+  let Some(vb_start) = tag.find("viewBox=\"0 0 ") else {
+    return svg;
+  };
+  let dims_start = vb_start + "viewBox=\"0 0 ".len();
+  let Some(dims_len) = tag[dims_start..].find('"') else {
+    return svg;
+  };
+  let dims: Vec<f64> = tag[dims_start..dims_start + dims_len]
+    .split_whitespace()
+    .filter_map(|v| v.parse().ok())
+    .collect();
+  let [w, h] = dims[..] else {
+    return svg;
+  };
+  let attr = |name: &str| {
+    let key = format!(" {name}=\"");
+    tag.find(&key).map(|i| i + key.len()).and_then(|i| {
+      tag[i..]
+        .find('"')
+        .and_then(|j| tag[i..i + j].parse::<f64>().ok())
+    })
+  };
+  let shown_w = attr("width").filter(|v| *v > 0.0);
+  let shown_h = attr("height").filter(|v| *v > 0.0);
+  // View box units per point, when the view box is in finer render units.
+  let scale = shown_w.map_or(1.0, |sw| w / sw);
+
+  // Break the entries into rows that fit the width of the picture.
+  let mut rows: Vec<Vec<usize>> = vec![Vec::new()];
+  let mut row_w = 0.0;
+  for (i, label) in legends.iter().enumerate() {
+    let entry = chart_legend_entry_width(label);
+    let needed = if row_w > 0.0 {
+      CHART_LEGEND_ROW_GAP + entry
+    } else {
+      entry
+    };
+    if row_w > 0.0 && (row_w + needed) * scale > w {
+      rows.push(Vec::new());
+      row_w = entry;
+    } else {
+      row_w += needed;
+    }
+    rows.last_mut().expect("a row").push(i);
+  }
+  // Each row is as tall as a column entry; a margin of half a row keeps
+  // the swatches off the edge of the image and off the picture.
+  let margin = (CHART_LEGEND_ROW - CHART_LEGEND_SWATCH) / 2.0;
+  let legend_h = (rows.len() as f64 * CHART_LEGEND_ROW + 2.0 * margin) * scale;
+  let new_h = h + legend_h;
+
+  let mut new_tag = format!(
+    "{}viewBox=\"0 0 {w} {new_h}{}",
+    &tag[..vb_start],
+    &tag[dims_start + dims_len..]
+  );
+  if let Some(sh) = shown_h {
+    new_tag = new_tag.replacen(
+      &format!(" height=\"{sh}\""),
+      &format!(" height=\"{}\"", sh + legend_h / scale),
+      1,
+    );
+  }
+
+  let (bg, _, _, _, text_fill) = crate::functions::plot::plot_theme();
+  let mut entries = format!(
+    "<rect x=\"0\" y=\"{:.1}\" width=\"{w}\" height=\"{legend_h:.1}\" \
+     fill=\"rgb({},{},{})\"/>\n",
+    if above { 0.0 } else { h },
+    bg.0,
+    bg.1,
+    bg.2
+  );
+  let top = if above { 0.0 } else { h };
+  for (r, row) in rows.iter().enumerate() {
+    let row_width = row
+      .iter()
+      .map(|&i| chart_legend_entry_width(&legends[i]))
+      .sum::<f64>()
+      + CHART_LEGEND_ROW_GAP * row.len().saturating_sub(1) as f64;
+    let mut x = ((w - row_width * scale) / 2.0).max(0.0);
+    let y = top + (margin + r as f64 * CHART_LEGEND_ROW) * scale;
+    for &i in row {
+      entries.push_str(&chart_legend_entry_svg(
+        &legends[i],
+        color(i),
+        (x, y),
+        scale,
+        text_fill,
+        false,
+      ));
+      x +=
+        (chart_legend_entry_width(&legends[i]) + CHART_LEGEND_ROW_GAP) * scale;
+    }
+  }
+
+  let body = &svg[tag_end..];
+  let close = body.rfind("</svg>").unwrap_or(body.len());
+  if above {
+    // The picture moves down below the legend.
+    let open = body.find('>').map_or(0, |i| i + 1);
+    format!(
+      "{new_tag}{}{entries}<g transform=\"translate(0,{legend_h:.1})\">{}</g>{}",
+      &body[..open],
+      &body[open..close],
+      &body[close..]
+    )
+  } else {
+    format!("{new_tag}{}{entries}{}", &body[..close], &body[close..])
+  }
+}
+
 /// [`with_chart_legend`] with the labels in bold when `bold` is set (a
 /// `LabelStyle -> Bold` chart).
 pub(crate) fn with_chart_legend_styled(
