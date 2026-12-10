@@ -33888,8 +33888,10 @@ fn traditionalize_styled_label(e: &Expr) -> Expr {
     // `Style["e", Italic]^Row[{Style["i", Italic], "t"}]`: base and
     // exponent are each set on their own, so their styling (and the plain
     // strings beside it) stays as written instead of being typeset again.
+    // So are the factors of a product, `Style["a", Red] Style["b", Blue]`.
     Expr::FunctionCall { name, args }
-      if name == "Power" && args.len() == 2 && contains_visible_style(e) =>
+      if ((name == "Power" && args.len() == 2) || name == "Times")
+        && contains_visible_style(e) =>
     {
       Expr::FunctionCall {
         name: name.clone(),
@@ -34005,7 +34007,9 @@ fn contains_visible_style(e: &Expr) -> bool {
     }
     // `Style["e", Italic]^Row[{Style["i", Italic], "t"}]`: a power keeps
     // the styling of its base and exponent, the exponent raised.
-    Expr::FunctionCall { name, args } if name == "Power" => {
+    // `Style["a", Red] Style["b", Blue]`: a product sets its factors side
+    // by side, each keeping its own styling.
+    Expr::FunctionCall { name, args } if name == "Power" || name == "Times" => {
       args.iter().any(contains_visible_style)
     }
     // `Style["N", Italic] → ∞`: the operands of an operator-only head
