@@ -1897,7 +1897,7 @@ fn split_interpenetrating(
   camera: &Camera,
 ) {
   let n = verts.len();
-  if !(2..=SPLIT_MAX_TRIANGLES).contains(&n) {
+  if !(2..=SPLIT_MAX_TRIANGLES).contains(&n) || n >= split_result_limit(n) {
     return;
   }
   let projected: Vec<_> = triangles.iter().map(|t| t.projected).collect();
@@ -1955,6 +1955,13 @@ fn split_interpenetrating(
   apply_split_planes(verts, triangles, &planes, camera);
 }
 
+/// Most triangles a scene of `n` triangles may be cut into. Besides the
+/// absolute cap, a scene whose faces cross everywhere (a tube thicker than
+/// its curve) must not grow beyond a few times its size.
+fn split_result_limit(n: usize) -> usize {
+  SPLIT_MAX_RESULT_TRIANGLES.min((SPLIT_MAX_GROWTH * n).max(SPLIT_MIN_BUDGET))
+}
+
 /// Cuts each triangle `k` along the planes of the triangles `planes[k]`
 /// names, replacing it by the pieces, within the scene's split budget.
 fn apply_split_planes(
@@ -1963,10 +1970,13 @@ fn apply_split_planes(
   planes: &[Vec<usize>],
   camera: &Camera,
 ) {
-  if planes.iter().all(std::vec::Vec::is_empty) {
+  let n = verts.len();
+  // Every cut adds at least one triangle, so a scene already at its split
+  // budget stays as it is; cutting it anyway only to drop every piece
+  // again took seconds per redraw of a large tube scene.
+  if n >= split_result_limit(n) || planes.iter().all(std::vec::Vec::is_empty) {
     return;
   }
-  let n = verts.len();
   let original = verts.clone();
   // Cut every triangle first, then count what the cuts cost.
   let mut cuts: Vec<Option<Vec<Vec<(Point3D, bool)>>>> = triangles
@@ -1988,10 +1998,7 @@ fn apply_split_planes(
   let piece_triangles = |pieces: &Vec<Vec<(Point3D, bool)>>| -> usize {
     pieces.iter().map(|poly| poly.len() - 2).sum()
   };
-  // Besides the absolute cap, a scene whose faces cross everywhere (a tube
-  // thicker than its curve) must not grow beyond a few times its size.
-  let limit = SPLIT_MAX_RESULT_TRIANGLES
-    .min((SPLIT_MAX_GROWTH * n).max(SPLIT_MIN_BUDGET));
+  let limit = split_result_limit(n);
   let mut total: usize = cuts
     .iter()
     .map(|c| c.as_ref().map_or(1, piece_triangles))
@@ -2078,6 +2085,11 @@ fn split_depth_cycles(
     let projected: Vec<_> = triangles.iter().map(|t| t.projected).collect();
     let opacities: Vec<_> = triangles.iter().map(|t| t.opacity).collect();
     let after = depth_order_edges(verts, &projected, &opacities, camera, false);
+    // No cut fits into a scene already at its split budget (see
+    // `apply_split_planes`), so the cycles are not looked for.
+    if n >= split_result_limit(n) {
+      return Some(after);
+    }
     let (component, count) = strongly_connected_components(&after);
     let tolerance = near_coplanar_tolerance(verts);
     let mut size = vec![0usize; count];
@@ -35220,6 +35232,50 @@ mod painter_order_tests {
           || side_of_plane_within(&verts[j], &verts[i], &camera, 0.0).is_some()
       );
     });
+  }
+
+  #[test]
+  fn split_budget_grows_with_the_scene_up_to_its_cap() {
+    assert_eq!(split_result_limit(10), SPLIT_MIN_BUDGET);
+    assert_eq!(split_result_limit(5000), SPLIT_MAX_GROWTH * 5000);
+    assert_eq!(split_result_limit(50000), SPLIT_MAX_RESULT_TRIANGLES);
+  }
+
+  /// A scene already at its split budget is left whole, and the depth
+  /// cycle pass still hands back the draw-order constraints of every
+  /// triangle, so the painter need not compute them again.
+  #[test]
+  fn scene_at_split_budget_is_not_cut() {
+    let camera = Camera {
+      perspective: None,
+      ..Camera::default()
+    };
+    let p = |x: f64, y: f64, z: f64| Point3D { x, y, z };
+    let crossing = [
+      [p(-1.0, -1.0, 0.0), p(1.0, -1.0, 0.0), p(0.0, 1.0, 0.0)],
+      [p(-1.0, 0.0, -1.0), p(1.0, 0.0, -1.0), p(0.0, 0.0, 1.0)],
+    ];
+    let mut verts = crossing.to_vec();
+    for i in 0..SPLIT_MAX_RESULT_TRIANGLES - 2 {
+      let x = 10.0 + 0.01 * (i % 1000) as f64;
+      let y = 5.0 + 0.01 * (i / 1000) as f64;
+      verts.push([p(x, y, 0.0), p(x + 0.005, y, 0.0), p(x, y + 0.005, 0.0)]);
+    }
+    let n = verts.len();
+    let mut tris: Vec<Triangle> =
+      verts.iter().map(|v| flat_triangle(*v, &camera)).collect();
+    split_interpenetrating(&mut verts, &mut tris, &camera);
+    assert_eq!((verts.len(), tris.len()), (n, n));
+    let edges = split_depth_cycles(&mut verts, &mut tris, &camera);
+    assert_eq!((verts.len(), tris.len()), (n, n));
+    assert_eq!(edges.map(|e| e.len()), Some(n));
+    let coords = |t: &[Point3D; 3]| t.map(|q| (q.x, q.y, q.z));
+    assert!(
+      verts[..2]
+        .iter()
+        .map(coords)
+        .eq(crossing.iter().map(coords))
+    );
   }
 
   /// A crossing pair at the front of a long list is still split: the split
