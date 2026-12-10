@@ -864,14 +864,14 @@ pub fn dispatch_polynomial_functions(
     "SolveValues" if args.len() == 2 || args.len() == 3 => {
       return Some(crate::functions::polynomial_ast::solve_values_ast(args));
     }
-    // NSolve[eqns, vars, dom, prec] — the trailing precision is dropped
-    // like that of NSolve[eqns, vars, prec].
+    // NSolve at a working precision: `WorkingPrecision -> p`, or a number
+    // as the last positional argument (`NSolve[eqns, vars, p]`,
+    // `NSolve[eqns, vars, dom, p]`, `NSolve[eqns, p]`).
     "NSolve"
-      if args.len() == 4
-        && matches!(&args[3], Expr::Integer(_) | Expr::Real(_))
-        && matches!(&args[2], Expr::Identifier(_)) =>
+      if args.len() >= 2
+        && let Some((positional, p)) = nsolve_working_precision(args) =>
     {
-      return Some(crate::functions::polynomial_ast::nsolve_ast(args));
+      return Some(nsolve_at_precision(&positional, p));
     }
     "NSolve" if !args.is_empty() && args.len() <= 3 => {
       // 1-arg NSolve[eqns] auto-detects the variables, as Solve does.
@@ -3008,4 +3008,129 @@ fn at_working_precision(expr: Expr, working: Option<f64>) -> Expr {
     }
   }
   set(&expr, precision)
+}
+
+/// The precision an NSolve call asks for, with the arguments that remain
+/// once it is taken out. A machine precision asks for none.
+fn nsolve_working_precision(args: &[Expr]) -> Option<(Vec<Expr>, Expr)> {
+  let is_precision = |e: &Expr| match e {
+    Expr::Integer(n) => *n > 0,
+    Expr::Real(r) => *r > 0.0,
+    _ => false,
+  };
+  let mut positional = Vec::with_capacity(args.len());
+  let mut precision = None;
+  for (i, a) in args.iter().enumerate() {
+    match a {
+      Expr::Rule {
+        pattern,
+        replacement,
+      } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "WorkingPrecision") => {
+        if is_precision(replacement) {
+          precision = Some(replacement.as_ref().clone());
+        }
+      }
+      e if i >= 1
+        && i == args.len() - 1
+        && i <= 3
+        && is_precision(e)
+        && !matches!(args.get(1), Some(Expr::Rule { .. })) =>
+      {
+        precision = Some(e.clone());
+      }
+      e => positional.push(e.clone()),
+    }
+  }
+  precision.map(|p| (positional, p))
+}
+
+/// NSolve at precision `p`: the exact solutions numericized to `p` digits,
+/// listed in the order of the machine-precision solutions they refine.
+fn nsolve_at_precision(
+  positional: &[Expr],
+  p: Expr,
+) -> Result<Expr, InterpreterError> {
+  let machine = crate::functions::polynomial_ast::nsolve_ast(positional)?;
+  let exact =
+    crate::evaluator::evaluate_function_call_ast("Solve", positional)?;
+  let Expr::List(exact_sols) = &exact else {
+    return Ok(machine);
+  };
+  if crate::functions::math_ast::numeric_utils::expr_contains_head(
+    &exact, "Solve",
+  ) {
+    return Ok(machine);
+  }
+  let refined = crate::evaluator::evaluate_function_call_ast(
+    "N",
+    &[Expr::List(exact_sols.clone()), p],
+  )?;
+  // A Root that N could not resolve (a complex root at arbitrary
+  // precision) leaves the machine solutions.
+  if crate::functions::math_ast::numeric_utils::expr_contains_head(
+    &refined, "Root",
+  ) {
+    return Ok(machine);
+  }
+  let (Expr::List(machine_sols), Expr::List(refined_sols)) =
+    (&machine, &refined)
+  else {
+    return Ok(refined);
+  };
+  let (machine_sols, refined_sols) =
+    (machine_sols.clone(), refined_sols.clone());
+  if machine_sols.len() != refined_sols.len() {
+    return Ok(refined);
+  }
+  // Each solution as its values, in the order of its rules' variables.
+  let values = |sol: &Expr| -> Option<Vec<(String, (f64, f64))>> {
+    let Expr::List(rules) = sol else { return None };
+    let mut out = Vec::with_capacity(rules.len());
+    for r in rules {
+      let Expr::Rule {
+        pattern,
+        replacement,
+      } = r
+      else {
+        return None;
+      };
+      let z =
+        crate::functions::list_helpers_ast::sorting::expr_to_complex_parts(
+          replacement,
+        )?;
+      out.push((crate::syntax::expr_to_string(pattern), z));
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    Some(out)
+  };
+  let distance = |a: &[(String, (f64, f64))], b: &[(String, (f64, f64))]| {
+    a.iter()
+      .zip(b)
+      .map(|((_, (ar, ai)), (_, (br, bi)))| (ar - br).hypot(ai - bi))
+      .sum::<f64>()
+  };
+  let mut pool: Vec<Option<(Vec<(String, (f64, f64))>, Expr)>> = Vec::new();
+  for sol in &refined_sols {
+    let Some(v) = values(sol) else {
+      return Ok(refined);
+    };
+    pool.push(Some((v, sol.clone())));
+  }
+  let mut ordered = Vec::with_capacity(pool.len());
+  for sol in &machine_sols {
+    let Some(v) = values(sol) else {
+      return Ok(refined);
+    };
+    let best = pool
+      .iter()
+      .enumerate()
+      .filter_map(|(i, c)| c.as_ref().map(|(cv, _)| (i, distance(&v, cv))))
+      .min_by(|a, b| a.1.total_cmp(&b.1))
+      .map(|(i, _)| i);
+    let Some(i) = best else {
+      return Ok(refined);
+    };
+    ordered.push(pool[i].take().unwrap().1);
+  }
+  Ok(Expr::List(ordered.into()))
 }

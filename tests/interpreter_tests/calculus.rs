@@ -33848,3 +33848,148 @@ mod find_minimum_function_objective {
     );
   }
 }
+
+mod spec_checks {
+  use super::*;
+
+  fn run(code: &str) -> (String, Vec<String>) {
+    let r = interpret_with_stdout(code).unwrap();
+    (r.result, r.warnings)
+  }
+
+  const DVAR_TAIL: &str = " does not have the form {variable, n}, where n is symbolic or a non-negative integer.";
+
+  // wolframscript-verified.
+  #[test]
+  fn integrate_ilim() {
+    for (code, bad) in [
+      ("Integrate[x, {x, 1}]", "{x, 1}"),
+      ("Integrate[x, {1, 0, 1}]", "{1, 0, 1}"),
+      ("Integrate[x, 1]", "1"),
+      ("Integrate[x, {}]", "{}"),
+      ("Integrate[x, {x, 0, 1}, 2]", "2"),
+      ("Integrate[x, 2, x]", "2"),
+      ("Integrate[x, x + y]", "x + y"),
+      ("Integrate[x, Pi]", "Pi"),
+      ("Integrate[x, {x, 1}, Sin[x]]", "{x, 1}"),
+    ] {
+      let (result, warnings) = run(code);
+      assert_eq!(result, code, "{code}");
+      assert_eq!(
+        warnings,
+        vec![format!(
+          "Integrate::ilim: Invalid integration variable or limit(s) in {bad}."
+        )],
+        "{code}"
+      );
+    }
+    assert_eq!(interpret("Integrate[x, x[1]]").unwrap(), "x*x[1]");
+  }
+
+  #[test]
+  fn integrate_along_a_path() {
+    assert_eq!(interpret("Integrate[x, {x, 0, 1, 2}]").unwrap(), "2");
+    assert_eq!(
+      interpret("Integrate[Abs[x], {x, -1, 1, 2}]").unwrap(),
+      "5/2"
+    );
+    assert_eq!(
+      interpret("Integrate[x, {x, a, b, c}]").unwrap(),
+      "-1/2*a^2 + c^2/2"
+    );
+    assert_eq!(
+      interpret("Integrate[f[x], {x, 0, 1, 2}]").unwrap(),
+      "Integrate[f[x], {x, 0, 1, 2}]"
+    );
+  }
+
+  #[test]
+  fn d_specs() {
+    assert_eq!(interpret("D[x^2, {}]").unwrap(), "x^2");
+    assert_eq!(interpret("D[x^2, {x}]").unwrap(), "2*x");
+    for (code, spec) in [
+      ("D[x^2, {x, 2, 3}]", "{x, 2, 3}"),
+      ("D[x^2, {x, 1.5}]", "{x, 1.5}"),
+      ("D[x^2, {x, -1}]", "{x, -1}"),
+      ("D[x^2, {x, I}]", "{x, I}"),
+      ("D[x^2, {x, Pi}]", "{x, Pi}"),
+    ] {
+      let (result, warnings) = run(code);
+      assert_eq!(result, code, "{code}");
+      assert_eq!(
+        warnings,
+        vec![format!(
+          "D::dvar: Multiple derivative specifier {spec}{DVAR_TAIL}"
+        )],
+        "{code}"
+      );
+    }
+  }
+
+  #[test]
+  fn dt_specs() {
+    assert_eq!(interpret("Dt[x, {y}]").unwrap(), "Dt[x, y]");
+    assert_eq!(interpret("Dt[x^2, {x}]").unwrap(), "2*x");
+    assert_eq!(interpret("Dt[x^2, {}]").unwrap(), "2*x*Dt[x]");
+    let ivar = |v: &str| format!("Dt::ivar: {v} is not a valid variable.");
+    for (code, result, warnings) in [
+      ("Dt[x, 1]", "Dt[x, 1]", vec![ivar("1")]),
+      ("Dt[x^2, Pi]", "Dt[x^2, Pi]", vec![ivar("Pi")]),
+      ("Dt[x^2, {1, 2}]", "Dt[x^2, {1, 2}]", vec![ivar("1")]),
+      ("Dt[x^2, 1, 2]", "Dt[x^2, 1, 2]", vec![ivar("1"), ivar("1")]),
+      ("Dt[x^2, x, 1]", "Dt[2*x, 1]", vec![ivar("1"), ivar("1")]),
+      (
+        "Dt[x^2, {x, 1.5}]",
+        "Dt[x^2, {x, 1.5}]",
+        vec![format!(
+          "D::dvar: Multiple derivative specifier {{x, 1.5}}{DVAR_TAIL}"
+        )],
+      ),
+    ] {
+      let (r, w) = run(code);
+      assert_eq!(r, result, "{code}");
+      assert_eq!(w, warnings, "{code}");
+    }
+  }
+
+  #[test]
+  fn series_sspec() {
+    for (code, spec) in [
+      ("Series[x, 1]", "1"),
+      ("Series[Sin[x], {x, 0}]", "{x, 0}"),
+      ("Series[Sin[x], {}]", "{}"),
+      ("Series[Sin[x], x]", "x"),
+      ("Series[Sin[x], {x, 0, 2}, {y, 0}]", "{y, 0}"),
+    ] {
+      let (result, warnings) = run(code);
+      assert_eq!(result, code, "{code}");
+      assert_eq!(
+        warnings,
+        vec![format!(
+          "Series::sspec: {spec} is not a valid expansion point specification."
+        )],
+        "{code}"
+      );
+    }
+  }
+
+  #[test]
+  fn surplus_arguments_are_nonopt() {
+    for (code, culprit, pos) in [
+      ("Simplify[x, x > 0, 3]", "3", 2),
+      ("FullSimplify[x, x > 0, 3]", "3", 2),
+      ("Divisors[10, 3]", "3", 1),
+      ("DamerauLevenshteinDistance[\"ab\", \"ba\", 3]", "3", 2),
+    ] {
+      let r = interpret_with_stdout(code).unwrap();
+      assert_eq!(r.warnings.len(), 1, "{code}");
+      assert!(
+        r.warnings[0].contains(&format!(
+          "::nonopt: Options expected (instead of {culprit}) beyond position {pos} in"
+        )),
+        "{code}: {:?}",
+        r.warnings
+      );
+    }
+  }
+}

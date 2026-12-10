@@ -12702,11 +12702,35 @@ mod nsolve {
   // domain; it must not be mistaken for one.
   #[test]
   fn precision_third_argument() {
-    for spec in ["MachinePrecision", "20"] {
+    assert_eq!(
+      interpret("NSolve[x^2 - 2 == 0, x, MachinePrecision]").unwrap(),
+      interpret("NSolve[x^2 - 2 == 0, x]").unwrap()
+    );
+    // wolframscript-verified: a number is the working precision, also
+    // without variables, after a domain, or as the option.
+    for code in [
+      "NSolve[x^2 == 2, x, 20]",
+      "NSolve[x^2 == 2, 20]",
+      "NSolve[x^2 == 2, x, WorkingPrecision -> 20]",
+    ] {
       assert_eq!(
-        interpret(&format!("NSolve[x^2 - 2 == 0, x, {spec}]")).unwrap(),
-        interpret("NSolve[x^2 - 2 == 0, x]").unwrap()
+        interpret(&format!("ToString[{code}, InputForm]")).unwrap(),
+        "{{x -> -1.41421356237309504880168872420969807857`20.}, \
+         {x -> 1.41421356237309504880168872420969807857`20.}}",
+        "{code}"
       );
+    }
+    assert_eq!(
+      interpret("ToString[NSolve[x^2 == 2, x, 2.5], InputForm]").unwrap(),
+      "{{x -> -1.4142135623730950488`2.5}, {x -> 1.4142135623730950488`2.5}}"
+    );
+    // The solutions keep the order of the machine-precision ones.
+    assert_eq!(
+      interpret("Sign[x /. NSolve[{x^2 + y^2 == 1, x == y}, {x, y}, 20]]")
+        .unwrap(),
+      "{1, -1}"
+    );
+    for spec in ["MachinePrecision", "20"] {
       // The complex roots survive — a precision is not a `Reals` domain.
       assert_eq!(
         interpret(&format!("Length[NSolve[x^2 + 1 == 0, x, {spec}]]")).unwrap(),

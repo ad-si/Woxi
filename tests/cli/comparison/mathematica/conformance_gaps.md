@@ -13660,3 +13660,16 @@ complex value Wolfram prints the imaginary part with one more digit than
 ```
 
 Real and purely imaginary exponents agree.
+
+## `NSolve` at a working precision: complex roots and precision markers
+
+Found by a differential argument sweep (2026-12-10). `NSolve[eqns, vars, p]`
+numericizes the exact solutions to `p` digits. Two differences remain:
+
+- Complex roots of an irreducible quintic (`NSolve[x^5 - x - 1 == 0, x, 20]`)
+  have no arbitrary-precision `N[Root[…], p]` in Woxi, so all roots come
+  back at machine precision.
+- Wolfram tracks the precision of each part through the radical
+  expression (`x^3 == 2` gives `-0.6299…`19.849 - 1.0911…`20.088 I`;
+  `x == y` on the unit circle gives `…`19.699`); Woxi marks every part
+  with the requested precision.

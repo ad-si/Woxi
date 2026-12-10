@@ -2387,7 +2387,10 @@ pub fn expr_contains_head(expr: &Expr, head: &str) -> bool {
       expr_contains_head(func, head)
         || args.iter().any(|a| expr_contains_head(a, head))
     }
-    _ => false,
+    // Rules, comparisons, associations, …: their parts.
+    _ => crate::syntax::expr_children(expr)
+      .iter()
+      .any(|c| expr_contains_head(c, head)),
   }
 }
 
