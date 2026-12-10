@@ -4924,6 +4924,21 @@ fn fixed_slider_width(
   }
 }
 
+/// The width (px) a horizontal slider control with a width of its own
+/// (see [`fixed_slider_width`]) takes on its panel line: its label column,
+/// the slider and the value readout, with the gaps between them. `None`
+/// for any other control, which shares out the line's free room.
+fn fixed_slider_line_item_width(
+  state: &manipulate::ManipulateState,
+  ctrl_idx: usize,
+  label_width: f32,
+) -> Option<f32> {
+  let slider = fixed_slider_width(state, ctrl_idx)?;
+  // The row is `label, slider, value` with 8px gaps; the value readout is
+  // 72px wide.
+  Some(label_width + 8.0 + slider + 8.0 + 72.0)
+}
+
 /// Track length (px) of a `ControlType -> VerticalSlider` control without
 /// an `ImageSize`: the FrontEnd's default (`Medium`) slider length, the
 /// same span its horizontal Manipulate sliders get.
@@ -5180,6 +5195,24 @@ fn render_manipulate_widget<'a>(
       }
       switch_slot(&mut controls_col, &mut current_slot, slot);
       side_used[slot] = true;
+      // A control a `Grid` row places after empty cells (`{SpanFromAbove,
+      // Control[…]}`) is drawn in its own column: the line first leaves
+      // room as wide as the columns it skips.
+      if !joins_line {
+        for pad in state.grid_column_pad_controls(ctrl_idx) {
+          let width = pad
+            .and_then(|idx| {
+              let name = state.controls.get(idx)?.name();
+              fixed_slider_line_item_width(
+                state,
+                idx,
+                label_width_of(idx, name),
+              )
+            })
+            .map_or(Fill, iced::Length::Fixed);
+          line.push(space::horizontal().width(width).into());
+        }
+      }
       // The controls stacked below this one share its line item, so a
       // group starting here is boxed inside that item; otherwise the group
       // spans whole panel lines.
