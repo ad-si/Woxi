@@ -13018,3 +13018,54 @@ mod read_argument_checks {
     );
   }
 }
+
+mod open_stream_failures {
+  use super::*;
+
+  // A name that is no string, or a file that cannot be created, is
+  // ::noopen and $Failed (wolframscript-verified), not a hard error.
+  #[test]
+  #[cfg(not(target_arch = "wasm32"))]
+  fn noopen_and_failed() {
+    let missing = std::env::temp_dir()
+      .join("woxi-no-such-directory")
+      .join("x")
+      .to_string_lossy()
+      .into_owned();
+    let quoted = missing.replace('\\', "\\\\");
+    for (code, shown) in [
+      (
+        "OpenRead[x]".to_string(),
+        "OpenRead::noopen: Cannot open x.".to_string(),
+      ),
+      (
+        "OpenRead[{1}]".into(),
+        "OpenRead::noopen: Cannot open {1}.".into(),
+      ),
+      (
+        "OpenWrite[f[x]]".into(),
+        "OpenWrite::noopen: Cannot open f[x].".into(),
+      ),
+      (
+        "OpenAppend[{1, 2}]".into(),
+        "OpenAppend::noopen: Cannot open {1, 2}.".into(),
+      ),
+      (
+        format!(r#"OpenWrite["{quoted}"]"#),
+        format!("OpenWrite::noopen: Cannot open {missing}."),
+      ),
+      (
+        format!(r#"OpenAppend["{quoted}"]"#),
+        format!("OpenAppend::noopen: Cannot open {missing}."),
+      ),
+    ] {
+      let result = interpret_with_stdout(&code).unwrap();
+      assert_eq!(result.result, "$Failed", "{code}");
+      assert!(
+        result.stdout.contains(&shown),
+        "{code}: {:?}",
+        result.stdout
+      );
+    }
+  }
+}

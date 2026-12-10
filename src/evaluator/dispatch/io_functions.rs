@@ -3333,8 +3333,13 @@ pub fn dispatch_io_functions(
       let (filename_arg, _opts) = io_split_filename_and_options(args);
       let filename = match filename_arg {
         Some(Expr::String(s)) => s.clone(),
+        // Only a string names a file.
         Some(other) => {
-          return Some(Ok(call1("OpenRead", other.clone())));
+          crate::emit_message_to_stdout(&format!(
+            "OpenRead::noopen: Cannot open {}.",
+            expr_to_output(other)
+          ));
+          return Some(Ok(fail_expr()));
         }
         None => {
           return Some(Ok(unevaluated("OpenRead", args)));
@@ -3358,8 +3363,13 @@ pub fn dispatch_io_functions(
       let (filename_arg, _opts) = io_split_filename_and_options(args);
       let filename = match filename_arg {
         Some(Expr::String(s)) => s.clone(),
+        // Only a string names a file.
         Some(other) => {
-          return Some(Ok(call1("OpenWrite", other.clone())));
+          crate::emit_message_to_stdout(&format!(
+            "OpenWrite::noopen: Cannot open {}.",
+            expr_to_output(other)
+          ));
+          return Some(Ok(fail_expr()));
         }
         None => {
           let path = match crate::utils::create_file(None)
@@ -3383,14 +3393,11 @@ pub fn dispatch_io_functions(
         StreamKind::CommandSink(std::rc::Rc::new(RefCell::new(state)))
       } else {
         // Create or truncate the file
-        if let Err(e) = std::fs::File::create(crate::vfs::resolve(&filename))
-          .map_err(|e| {
-            InterpreterError::EvaluationError(format!(
-              "OpenWrite: cannot open {filename}: {e}"
-            ))
-          })
-        {
-          return Some(Err(e));
+        if std::fs::File::create(crate::vfs::resolve(&filename)).is_err() {
+          crate::emit_message_to_stdout(&format!(
+            "OpenWrite::noopen: Cannot open {filename}."
+          ));
+          return Some(Ok(fail_expr()));
         }
         StreamKind::File(stream_file_path(&filename))
       };
@@ -3713,8 +3720,13 @@ pub fn dispatch_io_functions(
       } else {
         match &args[0] {
           Expr::String(s) => s.clone(),
+          // Only a string names a file.
           other => {
-            return Some(Ok(call1("OpenAppend", other.clone())));
+            crate::emit_message_to_stdout(&format!(
+              "OpenAppend::noopen: Cannot open {}.",
+              expr_to_output(other)
+            ));
+            return Some(Ok(fail_expr()));
           }
         }
       };
@@ -3730,17 +3742,16 @@ pub fn dispatch_io_functions(
         StreamKind::CommandSink(std::rc::Rc::new(RefCell::new(state)))
       } else {
         // Open for appending (create if not exists)
-        if let Err(e) = std::fs::OpenOptions::new()
+        if std::fs::OpenOptions::new()
           .create(true)
           .append(true)
           .open(crate::vfs::resolve(&filename))
-          .map_err(|e| {
-            InterpreterError::EvaluationError(format!(
-              "OpenAppend: cannot open {filename}: {e}"
-            ))
-          })
+          .is_err()
         {
-          return Some(Err(e));
+          crate::emit_message_to_stdout(&format!(
+            "OpenAppend::noopen: Cannot open {filename}."
+          ));
+          return Some(Ok(fail_expr()));
         }
         StreamKind::File(stream_file_path(&filename))
       };
