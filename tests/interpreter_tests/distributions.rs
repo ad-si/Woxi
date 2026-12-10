@@ -679,7 +679,7 @@ mod log_logistic_distribution {
   fn variance_numeric() {
     assert_eq!(
       interpret("Variance[LogLogisticDistribution[3, 2]]").unwrap(),
-      "(4*Pi*(4*Sqrt[3] - (4*Pi)/3))/9"
+      "(4*(4*Sqrt[3] - (4*Pi)/3)*Pi)/9"
     );
   }
 

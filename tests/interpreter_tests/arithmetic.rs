@@ -13606,6 +13606,30 @@ mod negative_half_times_sum_display {
 mod times_factor_vs_sum_ordering {
   use super::*;
 
+  // A top term with a negative numeric coefficient and the factor's base:
+  // the sum leads when that term's exponent is at most 1, whatever the
+  // factor's exponent (wolframscript-verified, diff fuzzer seed 50505).
+  #[test]
+  fn negated_top_term_decides_by_its_exponent() {
+    for (code, expected) in [
+      ("Sqrt[y] (x - 2 y)", "(x - 2*y)*Sqrt[y]"),
+      ("Sqrt[x] (a - x)", "(a - x)*Sqrt[x]"),
+      ("Sqrt[x] (a - x/2)", "(a - x/2)*Sqrt[x]"),
+      ("Sqrt[x] (a + b - x)", "(a + b - x)*Sqrt[x]"),
+      ("x^(1/3) (a - Sqrt[x])", "(a - Sqrt[x])*x^(1/3)"),
+      ("x^3 (a - x^(4/5))", "(a - x^(4/5))*x^3"),
+      ("Sqrt[f[x]] (a - f[x])", "(a - f[x])*Sqrt[f[x]]"),
+      ("x^3 (a - x^2)", "x^3*(a - x^2)"),
+      ("x^(5/2) (a - x^2)", "x^(5/2)*(a - x^2)"),
+      ("x^4 (a - x^3)", "x^4*(a - x^3)"),
+      ("x^(1/4) (a - x^(5/4))", "x^(1/4)*(a - x^(5/4))"),
+      ("Sqrt[x] (a - b x)", "Sqrt[x]*(a - b*x)"),
+      ("38 Sqrt[y] (x - y)", "38*(x - y)*Sqrt[y]"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
   // Rational radicals split their primes by exponent; a negative base no
   // longer recurses (stack overflow on (-4/5)^(1/3); differential fuzzer,
   // seed 20261011; wolframscript-verified).

@@ -7981,6 +7981,31 @@ fn exprs_equal_canonically(a: &Expr, b: &Expr) -> bool {
 
 /// Check if an expression is a negated form: UnaryOp::Minus(x), Times[-1, x],
 /// Times[negative_integer, x], or BinaryOp::Times with -1.
+/// A product `c*rest` with a negative number `c` and no other numeric or
+/// symbolic coefficient: `-x`, `-2*x^2`, `-x/2`, but not `-b*x`.
+fn negative_numeric_coefficient(e: &Expr) -> bool {
+  let product = match e {
+    Expr::UnaryOp {
+      op: UnaryOperator::Minus,
+      operand,
+    } => return collect_multiplicative_factors_count(operand) == 1,
+    other => other,
+  };
+  let factors = crate::functions::collect_multiplicative_factors(product);
+  let (coeffs, rest): (Vec<_>, Vec<_>) =
+    factors.iter().partition(|f| expr_to_coeff(f).is_some());
+  rest.len() == 1
+    && coeffs.len() == 1
+    && expr_to_coeff(coeffs[0]).is_some_and(|c| c.is_negative())
+}
+
+fn collect_multiplicative_factors_count(e: &Expr) -> usize {
+  crate::functions::collect_multiplicative_factors(e)
+    .iter()
+    .filter(|f| expr_to_coeff(f).is_none())
+    .count()
+}
+
 fn is_negated_form(e: &Expr) -> bool {
   match e {
     Expr::UnaryOp {
@@ -8383,6 +8408,21 @@ fn order_factor_vs_additive(
   }
   if ord < 0 {
     return Ordering::Greater;
+  }
+  // A top term with a negative numeric coefficient decides by its own
+  // exponent, whatever the factor's: the sum leads when that is at most 1,
+  // the factor when it is larger — `(a - x)*Sqrt[x]`, `(a - x^(4/5))*x^3`,
+  // `(a - Sqrt[x])*x^(1/3)`, but `x^3*(a - x^2)`, `x^(1/4)*(a - x^(5/4))`
+  // (wolframscript-verified). A symbolic coefficient is another factor
+  // (`Sqrt[x]*(a - b*x)`), handled below.
+  if let (Some(_), Some(h)) = (fe, he)
+    && negative_numeric_coefficient(top)
+  {
+    return if h <= 1.0 {
+      Ordering::Greater
+    } else {
+      Ordering::Less
+    };
   }
   if let (Some(f), Some(h)) = (fe, he)
     && f < h

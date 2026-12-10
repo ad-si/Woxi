@@ -13617,3 +13617,13 @@ TrigReduce[x + Tan[x]^3]
 TrigReduce[Tan[x]^3 + Sin[x]]
   Wolfram: (4*Sin[x] - Sec[x]^3*Sin[3*x] + 3*Sec[x]^2*Tan[x])/4
 ```
+
+## Factor order of a numeric-constant power against a sum in that constant
+
+Found while decoding the factor-vs-sum order (2026-12-10). A symbolic power
+against a sum whose top term is negated follows Wolfram (`(a - x)*Sqrt[x]`),
+but with a constant base the factor still leads in Woxi:
+
+```text
+Sqrt[Pi] (a - Pi)    Wolfram: (a - Pi)*Sqrt[Pi]    Woxi: Sqrt[Pi]*(a - Pi)
+```
