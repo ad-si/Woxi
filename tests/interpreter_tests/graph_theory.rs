@@ -12440,6 +12440,29 @@ mod layered_plot_shape {
     }
   }
 
+  /// The window cut around a layout for an `AspectRatio` keeps its
+  /// self-loops in view. Regression: it only covered the vertices, so a
+  /// loop hanging below the bottom vertex was clipped to two stubs.
+  #[test]
+  fn aspect_ratio_window_includes_self_loops() {
+    for ratio in ["1", "1/2", "2"] {
+      assert_eq!(
+        interpret(&format!(
+          "With[{{g = LayeredGraphPlot[{{1 -> 3, 2 -> 3, 3 -> 3}}, \
+           DirectedEdges -> True, AspectRatio -> {ratio}]}}, \
+           With[{{r = PlotRange /. Options[g, PlotRange], \
+           pts = Flatten[Cases[g, (Line | Arrow | BezierCurve)[p_, ___] :> p, \
+           Infinity], 1]}}, \
+           And @@ Flatten[Table[r[[k, 1]] <= p[[k]] <= r[[k, 2]], \
+           {{p, pts}}, {{k, 2}}]]]]"
+        ))
+        .unwrap(),
+        "True",
+        "AspectRatio -> {ratio}"
+      );
+    }
+  }
+
   /// Under an `AspectRatio` the chain keeps the asked picture shape, with
   /// round vertices (they were smeared across the whole width).
   #[test]

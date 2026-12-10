@@ -221,8 +221,22 @@ pub(crate) fn merge_bindings(
     if name.is_empty() {
       continue;
     }
-    if let Some((_, existing_value)) = existing.iter().find(|(n, _)| *n == name)
+    if let Some((_, existing_value)) =
+      existing.iter_mut().find(|(n, _)| *n == name)
     {
+      // Every `OptionsPattern[…]` slot reports the options it matched
+      // under this reserved key. Several slots
+      // (`f[{a : OptionsPattern[]}, {b : OptionsPattern[]}]`) don't
+      // conflict: their options are pooled, the earlier slot's first.
+      if name == "__OptionsPattern__" {
+        if let (Expr::List(old), Expr::List(more)) = (&*existing_value, &value)
+        {
+          let mut pooled = old.to_vec();
+          pooled.extend(more.iter().cloned());
+          *existing_value = Expr::List(pooled.into());
+        }
+        continue;
+      }
       if !expr_equal(existing_value, &value) {
         return false;
       }

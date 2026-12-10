@@ -7158,6 +7158,36 @@ mod named_options_pattern_in_list_pattern {
     );
   }
 
+  /// Regression: every `OptionsPattern` slot reported its options under
+  /// one shared internal binding, so a second slot matching different
+  /// options was taken as a conflict and the definition never applied.
+  #[test]
+  fn several_slots_match_different_options() {
+    assert_eq!(
+      interpret(
+        "h[{o : OptionsPattern[]}, {p : OptionsPattern[{c -> 0}]}] := \
+         {{o}, {p}}; h[{a -> 1, b -> 2}, {c -> 3}]"
+      )
+      .unwrap(),
+      "{{a -> 1, b -> 2}, {c -> 3}}"
+    );
+    assert_eq!(
+      interpret(
+        "MatchQ[k[{a -> 1}, {b -> 2}], k[{OptionsPattern[]}, {OptionsPattern[]}]]"
+      )
+      .unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret(
+        "Cases[{k[{a -> 1}, {b -> 2}], k[{a -> 1}, {x}]}, \
+         k[{OptionsPattern[]}, {OptionsPattern[]}]]"
+      )
+      .unwrap(),
+      "{k[{a -> 1}, {b -> 2}]}"
+    );
+  }
+
   #[test]
   fn name_stands_for_the_options() {
     assert_eq!(
