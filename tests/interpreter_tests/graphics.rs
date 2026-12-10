@@ -90026,7 +90026,7 @@ fn manipulate_frame_sphere_frames_boxed_unpinned_3d_scene() {
       );
       // Vertically the box fills the picture, centered.
       assert!(
-        y0 >= 0.0 && y0 < 2.5 && h - y1 < 2.5,
+        (0.0..2.5).contains(&y0) && h - y1 < 2.5,
         "{contents}: {y0} {y1} {h}"
       );
     }
