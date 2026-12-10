@@ -76800,6 +76800,31 @@ fn string_form_label_with_stacked_or_styled_slots_fills_its_template() {
 }
 
 #[test]
+fn string_form_label_with_linear_syntax_template_typesets_its_boxes() {
+  // A `StringForm` template whose literal text embeds inline linear syntax
+  // (`\!\(\*SuperscriptBox[…]\)`) with slots inside the box code is drawn
+  // as the typeset formula with the slots filled. Regression: the template
+  // was only escaped, so the label showed the raw `\!\(\*SuperscriptBox[`
+  // markup.
+  for wrap in ["``", "Style[``, 14]"] {
+    let label = wrap.replace(
+      "``",
+      r#"StringForm["\!\(\*SuperscriptBox[\(z\), \(``\)]\) + ``", 3, y]"#,
+    );
+    let svg = export_svg(&format!("Graphics[Circle[], PlotLabel -> {label}]"));
+    assert!(!svg.contains("SuperscriptBox"), "{label}: {svg}");
+    assert!(!svg.contains("``"), "{label}: {svg}");
+    assert!(
+      svg.contains(
+        "<tspan font-style=\"italic\">z</tspan><tspan \
+         baseline-shift=\"super\" font-size=\"70%\">3</tspan> + y"
+      ),
+      "{label}: {svg}"
+    );
+  }
+}
+
+#[test]
 fn graphics_layouts_paint_their_background_behind_every_cell() {
   // `Background` on GraphicsRow/Column/Grid fills the whole layout, so the
   // gaps between cells take the color instead of staying white.
