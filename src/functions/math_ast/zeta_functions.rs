@@ -1581,6 +1581,23 @@ pub fn lerch_phi_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   //   z == 1: wolframscript returns a HurwitzZeta-type closed form; Woxi
   //     cannot always produce it (e.g. LerchPhi[1, 2, 1/4] = π² + 8 Catalan),
   //     so fall back to the numeric value even for exact arguments.
+  //   |z| > 1/2 off the branch cut [1, ∞) with a > 0: the series converges
+  //     slowly (or diverges for |z| ≥ 1), so use the analytic continuation.
+  if (contains_float(z) || contains_float(s) || contains_float(a))
+    && let (Some(zc), Some(sf), Some(af)) = (
+      try_extract_complex_float(z),
+      try_eval_to_f64(s),
+      try_eval_to_f64(a),
+    )
+    && c_abs(zc) > 0.5
+    && let Some((re, im)) = lerch_phi_continued(zc, sf, af)
+  {
+    return Ok(if zc.1 == 0.0 {
+      Expr::Real(re)
+    } else {
+      build_complex_float_expr(re, im)
+    });
+  }
   if let (Some(zf), Some(sf), Some(af)) =
     (try_eval_to_f64(z), try_eval_to_f64(s), try_eval_to_f64(a))
   {
@@ -1934,6 +1951,210 @@ fn legendre_p_dp(n: usize, x: f64) -> (f64, f64) {
   }
   let dp = (n as f64) * (x * p1 - p0) / (x * x - 1.0);
   (p1, dp)
+}
+
+type Cplx = (f64, f64);
+
+fn c_mul(x: Cplx, y: Cplx) -> Cplx {
+  (x.0 * y.0 - x.1 * y.1, x.0 * y.1 + x.1 * y.0)
+}
+
+fn c_div(x: Cplx, y: Cplx) -> Cplx {
+  let d = y.0 * y.0 + y.1 * y.1;
+  ((x.0 * y.0 + x.1 * y.1) / d, (x.1 * y.0 - x.0 * y.1) / d)
+}
+
+fn c_scale(x: Cplx, f: f64) -> Cplx {
+  (x.0 * f, x.1 * f)
+}
+
+fn c_add(x: Cplx, y: Cplx) -> Cplx {
+  (x.0 + y.0, x.1 + y.1)
+}
+
+fn c_abs(x: Cplx) -> f64 {
+  x.0.hypot(x.1)
+}
+
+/// Adaptive 15-point Gauss-Kronrod quadrature of a complex integrand.
+fn gauss_kronrod_complex(
+  f: &dyn Fn(f64) -> Cplx,
+  lo: f64,
+  hi: f64,
+  tol: f64,
+  depth: u32,
+) -> Cplx {
+  const XK: [f64; 8] = [
+    0.991_455_371_120_812_6,
+    0.949_107_912_342_758_5,
+    0.864_864_423_359_769_1,
+    0.741_531_185_599_394_4,
+    0.586_087_235_467_691_1,
+    0.405_845_151_377_397_2,
+    0.207_784_955_007_898_5,
+    0.0,
+  ];
+  const WK: [f64; 8] = [
+    0.022_935_322_010_529_22,
+    0.063_092_092_629_978_55,
+    0.104_790_010_322_250_2,
+    0.140_653_259_715_525_9,
+    0.169_004_726_639_267_9,
+    0.190_350_578_064_785_4,
+    0.204_432_940_075_298_9,
+    0.209_482_141_084_727_8,
+  ];
+  // Gauss weights for the odd-indexed Kronrod nodes (and the center).
+  const WG: [f64; 4] = [
+    0.129_484_966_168_869_7,
+    0.279_705_391_489_276_7,
+    0.381_830_050_505_118_9,
+    0.417_959_183_673_469_4,
+  ];
+  let center = f64::midpoint(lo, hi);
+  let half = 0.5 * (hi - lo);
+  let fc = f(center);
+  let mut kronrod = c_scale(fc, WK[7]);
+  let mut gauss = c_scale(fc, WG[3]);
+  for i in 0..7 {
+    let dx = half * XK[i];
+    let pair = c_add(f(center - dx), f(center + dx));
+    kronrod = c_add(kronrod, c_scale(pair, WK[i]));
+    if i % 2 == 1 {
+      gauss = c_add(gauss, c_scale(pair, WG[i / 2]));
+    }
+  }
+  let kronrod = c_scale(kronrod, half);
+  let gauss = c_scale(gauss, half);
+  let err = c_abs((kronrod.0 - gauss.0, kronrod.1 - gauss.1));
+  // The Gauss-Kronrod difference grossly overstates the Kronrod error on a
+  // resolved piece, so a difference near round-off (relative to the piece)
+  // or below the absolute tolerance is accepted; the tolerance is not halved
+  // per level, which could push it below round-off and never terminate.
+  if err <= tol.max(1e-14 * c_abs(kronrod)) || depth == 0 {
+    return kronrod;
+  }
+  c_add(
+    gauss_kronrod_complex(f, lo, center, tol, depth - 1),
+    gauss_kronrod_complex(f, center, hi, tol, depth - 1),
+  )
+}
+
+/// LerchPhi(z, s, a) for a complex z off the branch cut [1, ∞), a real
+/// order s and a real a > 0, by analytic continuation of
+///   Γ(s) Φ(z, s, a) = ∫_0^∞ t^(s-1) g(t) dt,  g(t) = e^(-a t)/(1 - z e^(-t)).
+/// The piece over [0, t0] is integrated term by term from the Taylor series
+/// of g, Σ_j g_j t0^(s+j)/(s+j), which also continues the integral to
+/// Re s ≤ 0; the rest is integrated numerically. A non-positive integer s
+/// uses the finite closed form Σ_k (k + a)^n z^k instead.
+fn lerch_phi_continued(z: Cplx, s: f64, a: f64) -> Option<Cplx> {
+  if !(a > 0.0) || !s.is_finite() || (z.1 == 0.0 && z.0 >= 1.0) {
+    return None;
+  }
+  let one_minus_z = (1.0 - z.0, -z.1);
+  if s <= 0.0 && s.fract() == 0.0 {
+    // Φ(z, -n, a) = a^n + Σ_{j=1}^{n+1} c_j z^j/(1 - z)^(n+1),
+    // c_j = Σ_{i<j} (-1)^i Binomial[n + 1, i] (j - i + a)^n.
+    if s < -200.0 {
+      return None;
+    }
+    let n = (-s) as i32;
+    let mut numerator: Cplx = (0.0, 0.0);
+    let mut zj: Cplx = (1.0, 0.0);
+    for j in 1..=n + 1 {
+      zj = c_mul(zj, z);
+      let mut c = 0.0;
+      let mut binom = 1.0;
+      for i in 0..j {
+        let sign = if i % 2 == 0 { 1.0 } else { -1.0 };
+        c += sign * binom * (f64::from(j - i) + a).powi(n);
+        binom = binom * f64::from(n + 1 - i) / f64::from(i + 1);
+      }
+      numerator = c_add(numerator, c_scale(zj, c));
+    }
+    let mut denominator: Cplx = (1.0, 0.0);
+    for _ in 0..=n {
+      denominator = c_mul(denominator, one_minus_z);
+    }
+    let value = c_add(c_div(numerator, denominator), (a.powi(n), 0.0));
+    return Some(value);
+  }
+
+  // The integrand's poles sit at t = Log[z] + 2πik; the principal logarithm
+  // is the nearest, which bounds the Taylor series' radius of convergence.
+  let log_z = (c_abs(z).ln(), z.1.atan2(z.0));
+  let radius = c_abs(log_z);
+  if !(radius > 0.0) || !radius.is_finite() {
+    return None;
+  }
+  let t0 = (radius / 2.0).min(1.0);
+
+  // Taylor coefficients of g = E/u with E = e^(-a t), u = 1 - z e^(-t),
+  // scaled by t0^j (h_j = g_j t0^j) so they stay bounded even when the
+  // radius, and with it t0, is tiny (z near 1).
+  const TERMS: usize = 80;
+  let mut factorial = 1.0;
+  let mut t0_power = 1.0;
+  let mut e_coef = Vec::with_capacity(TERMS);
+  let mut u_coef = Vec::with_capacity(TERMS);
+  for j in 0..TERMS {
+    if j > 0 {
+      factorial *= j as f64;
+      t0_power *= t0;
+    }
+    e_coef.push((-a * t0).powi(j as i32) / factorial);
+    let sign = if j % 2 == 0 { 1.0 } else { -1.0 };
+    u_coef.push(if j == 0 {
+      one_minus_z
+    } else {
+      c_scale(z, -sign * t0_power / factorial)
+    });
+  }
+  let mut h: Vec<Cplx> = Vec::with_capacity(TERMS);
+  let mut head: Cplx = (0.0, 0.0);
+  let t0_s = t0.powf(s);
+  for j in 0..TERMS {
+    let mut acc: Cplx = (e_coef[j], 0.0);
+    for i in 1..=j {
+      let p = c_mul(u_coef[i], h[j - i]);
+      acc = (acc.0 - p.0, acc.1 - p.1);
+    }
+    let hj = c_div(acc, one_minus_z);
+    h.push(hj);
+    head = c_add(head, c_scale(hj, t0_s / (s + j as f64)));
+  }
+
+  let integrand = |t: f64| -> Cplx {
+    // 1 - z e^(-t) = (1 - z) - z (e^(-t) - 1), free of cancellation near
+    // t = 0 when z is close to 1.
+    let w = c_scale(z, (-t).exp_m1());
+    let denominator = (one_minus_z.0 - w.0, one_minus_z.1 - w.1);
+    let gt = c_div(((-a * t).exp(), 0.0), denominator);
+    c_scale(gt, t.powf(s - 1.0))
+  };
+  // Integrate the tail over geometrically growing segments until they stop
+  // contributing past the poles' real part and the peak of t^(s-1) e^(-a t).
+  let peak = ((s - 1.0) / a).max(0.0).max(log_z.0) + 2.0;
+  let mut tail: Cplx = (0.0, 0.0);
+  let mut lo = t0;
+  for _ in 0..400 {
+    let hi = lo + lo.max(0.5);
+    let scale = c_abs(head).max(c_abs(tail)).max(1e-300);
+    let piece = gauss_kronrod_complex(&integrand, lo, hi, 1e-16 * scale, 30);
+    tail = c_add(tail, piece);
+    lo = hi;
+    if lo > peak && a * lo > 2.0 && c_abs(piece) <= 1e-18 * c_abs(tail) {
+      break;
+    }
+  }
+  let total = c_add(head, tail);
+  let gamma = gamma_complex(s, 0.0).0;
+  let value = c_scale(total, 1.0 / gamma);
+  if !value.0.is_finite() || !value.1.is_finite() {
+    return None;
+  }
+  // A real z gives a real value (z lies off the branch cut).
+  Some(if z.1 == 0.0 { (value.0, 0.0) } else { value })
 }
 
 /// Compute LerchPhi numerically via series: Σ z^k / (k+a)^s
