@@ -96354,6 +96354,62 @@ fn unboxed_pinned_scene_from_a_distant_view_point_fits_its_outline() {
   assert_eq!(boxed, boxed_sphere);
 }
 
+/// Regression: an unboxed `Graphics3D` pinned to a 6 × 3 × 5.1 `PlotRange`
+/// at `ImageSize -> {400, 400}` and seen from `ViewPoint -> {4, 3, 1}`
+/// (5.1 box sides away, closer than `DISTANT_VIEW_POINT`) fits the outline
+/// of its box to the picture, also inside a `Manipulate` frame: Wolfram's
+/// snapshot of a Demonstration's dissected solid drawn this way is 1.33×
+/// the sphere-framed size. Woxi framed it by the sphere around the box.
+#[test]
+fn unboxed_pinned_scene_from_a_moderately_distant_view_point_fits_its_outline()
+{
+  let svg = |extra: &str| {
+    woxi::interpret(&format!(
+      "ExportString[Graphics3D[{{Polygon[{{{{-3, 0, -2.1}}, {{3, 0, -2.1}}, \
+       {{3, 3, 3}}}}], Polygon[{{{{0, 0, 0}}, {{2, 2, 1}}, {{0, 3, 0}}, \
+       {{-1, 1, 2}}}}]}}, Boxed -> False, ViewPoint -> {{4, 3, 1}}, \
+       PlotRange -> {{{{-3, 3}}, {{0, 3}}, {{-2.1, 3}}}}, \
+       ImageSize -> {{400, 400}}{extra}], \"SVG\"]"
+    ))
+    .unwrap()
+  };
+  // The vertical extent of the drawn polygons.
+  let height = |svg: &str| {
+    let ys: Vec<f64> = svg
+      .split("points=\"")
+      .skip(1)
+      .flat_map(|rest| {
+        rest[..rest.find('"').unwrap()]
+          .split_whitespace()
+          .filter_map(|pt| pt.split(',').nth(1)?.parse::<f64>().ok())
+          .collect::<Vec<_>>()
+      })
+      .collect();
+    ys.iter().copied().fold(f64::MIN, f64::max)
+      - ys.iter().copied().fold(f64::MAX, f64::min)
+  };
+  for framed in [false, true] {
+    let draw = |extra: &str| {
+      if framed {
+        woxi::with_manipulate_frame(|| svg(extra))
+      } else {
+        svg(extra)
+      }
+    };
+    let automatic = draw("");
+    assert_eq!(
+      automatic,
+      draw(", SphericalRegion -> False"),
+      "framed: {framed}"
+    );
+    let ratio = height(&automatic) / height(&draw(", SphericalRegion -> True"));
+    assert!(
+      (1.28..1.38).contains(&ratio),
+      "framed: {framed}: expected about 1.33× the sphere framing, got {ratio}"
+    );
+  }
+}
+
 /// Regression: an unboxed `Graphics3D` pinned to a `PlotRange` and seen
 /// from a distant `ViewPoint` straight down a coordinate axis is framed by
 /// the sphere around its box, also inside a `Manipulate` frame: Wolfram's
