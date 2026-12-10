@@ -96302,3 +96302,23 @@ fn text_offset_moves_a_stacked_fraction_by_its_compact_box() {
     assert!(x_left - x0 < 1.5 * fs, "{label}: {x_left} vs {x0}");
   }
 }
+
+/// A `Show` that combines a plot with a plain `Graphics` is drawn by the
+/// `Graphics` renderer, whose automatic ticks end on the multiple of the
+/// step at the range's end even when the quotient rounds just short of it
+/// (`1.2 / 0.2` is `5.999…`, `0.3 / 0.05` is `5.999…`).
+#[test]
+fn show_with_graphics_labels_the_tick_at_the_plot_range_end() {
+  let svg = export_svg(
+    "Show[Plot[x, {x, 0, 1}, PlotRange -> {-0.2, 1.2}, Frame -> True], \
+     Graphics[Text[\"a\", {0.5, 0.5}]]]",
+  );
+  assert_eq!(tick_label_count(&svg, "1.2"), 1, "{svg}");
+  assert_eq!(tick_label_count(&svg, "-0.2"), 1, "{svg}");
+  let svg = export_svg(
+    "Show[Plot[x, {x, 0, 1}, PlotRange -> {{0, 1}, {-0.05, 0.3}}, \
+     Frame -> True], Graphics[Point[{0.5, 0.1}]]]",
+  );
+  assert_eq!(tick_label_count(&svg, "0.30"), 1, "{svg}");
+  assert_eq!(tick_label_count(&svg, "-0.05"), 1, "{svg}");
+}

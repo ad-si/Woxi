@@ -16776,20 +16776,19 @@ fn generate_ticks(min: f64, max: f64) -> Vec<f64> {
   if !step.is_finite() || step <= 0.0 {
     return vec![];
   }
-  let start = (min / step).ceil() * step;
-  let end = (max / step).floor() * step;
-  if !start.is_finite() || !end.is_finite() || start > end {
+  // Tolerate rounding in the quotients: `1.2 / 0.2` is `5.999…`, and a
+  // plain floor would drop the tick that sits exactly on the range's end.
+  let first = (min / step - 1e-9).ceil();
+  let last = (max / step + 1e-9).floor();
+  if !first.is_finite() || !last.is_finite() || first > last {
     return vec![];
   }
-
-  let mut ticks = Vec::new();
-  let mut t = start;
-  let eps = step * 1e-8;
-  while t <= end + eps && ticks.len() < 200 {
-    ticks.push(if t.abs() < eps { 0.0 } else { t });
-    t += step;
-  }
-  ticks
+  // Multiply each index by the step instead of accumulating it, so the
+  // positions do not drift away from the multiples of the step.
+  (first as i64..=last as i64)
+    .take(200)
+    .map(|i| if i == 0 { 0.0 } else { i as f64 * step })
+    .collect()
 }
 
 /// `Ticks` for one axis: automatic positions, none at all, or an explicit
