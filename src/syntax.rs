@@ -21376,6 +21376,28 @@ fn operator_call_node(expr: &Expr) -> Option<Expr> {
       expr: Box::new(args[0].clone()),
       rules: Box::new(args[1].clone()),
     }),
+    // With surplus arguments the operator still shows, its right side the
+    // rest as a sequence: `ReplaceAll[a, b, c]` is `a /. Sequence[b, c]`.
+    ("ReplaceAll" | "ReplaceRepeated" | "Condition", n) if n >= 3 => {
+      let rest = Expr::FunctionCall {
+        name: "Sequence".to_string(),
+        args: args[1..].to_vec().into(),
+      };
+      Some(match name.as_str() {
+        "ReplaceAll" => Expr::ReplaceAll {
+          expr: Box::new(args[0].clone()),
+          rules: Box::new(rest),
+        },
+        "ReplaceRepeated" => Expr::ReplaceRepeated {
+          expr: Box::new(args[0].clone()),
+          rules: Box::new(rest),
+        },
+        _ => Expr::FunctionCall {
+          name: "Condition".to_string(),
+          args: vec![args[0].clone(), rest].into(),
+        },
+      })
+    }
     // `Equal[a, b, c]` is the chain `a == b == c`.
     (_, n) if n >= 2 => {
       let op = match name.as_str() {

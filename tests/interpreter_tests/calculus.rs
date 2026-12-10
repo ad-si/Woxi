@@ -33993,3 +33993,69 @@ mod spec_checks {
     }
   }
 }
+
+mod surplus_argument_nonopt_sweep {
+  use super::*;
+
+  // Found by calling every option-taking function with one argument past
+  // its positional count (wolframscript-verified): the surplus argument
+  // is a malformed option.
+  #[test]
+  fn positional_counts() {
+    for (code, culprit, pos) in [
+      ("Factor[a, b]", "b", 1),
+      ("Together[a, b]", "b", 1),
+      ("Det[a, b]", "b", 1),
+      ("PrimeQ[a, b]", "b", 1),
+      ("Map[f, a, b, c]", "c", 3),
+      ("Cases[a, b, c, d, e]", "e", 4),
+      ("Position[a, b, c, d, e]", "e", 4),
+      ("StringReplace[a, b, c, d]", "d", 3),
+      ("StringMatchQ[a, b, c]", "c", 2),
+      ("PolynomialRemainder[a, b, c, d]", "d", 3),
+      ("LinearSolve[a, b, c]", "c", 2),
+      ("Replace[a, b, c, d]", "d", 3),
+    ] {
+      let r = interpret_with_stdout(code).unwrap();
+      assert_eq!(r.result, code, "{code}");
+      assert_eq!(r.warnings.len(), 1, "{code}");
+      assert!(
+        r.warnings[0].contains(&format!(
+          "::nonopt: Options expected (instead of {culprit}) beyond position {pos} in {code}."
+        )),
+        "{code}: {:?}",
+        r.warnings
+      );
+    }
+    // Replace still counts five arguments as too many.
+    let r = interpret_with_stdout("Replace[a, b, c, d, e]").unwrap();
+    assert_eq!(
+      r.warnings,
+      vec![
+        "Replace::argb: Replace called with 5 arguments; between 1 and 4 arguments are expected."
+      ]
+    );
+  }
+
+  // `/.`, `//.` and `/;` with surplus arguments still print as operators.
+  #[test]
+  fn surplus_operator_arguments_print_as_sequence() {
+    for (code, expected) in [
+      ("HoldForm[ReplaceAll[a, b, c]]", "a /. Sequence[b, c]"),
+      (
+        "HoldForm[ReplaceRepeated[a, b, c, d]]",
+        "a //. Sequence[b, c, d]",
+      ),
+      ("HoldForm[Condition[a, b, c]]", "a /; Sequence[b, c]"),
+    ] {
+      assert_eq!(
+        interpret(&format!("ToString[{code}, OutputForm]")).unwrap(),
+        expected
+      );
+    }
+    assert_eq!(
+      interpret("ToString[HoldForm[ReplaceAll[a, b, c]], InputForm]").unwrap(),
+      "HoldForm[a /. Sequence[b, c]]"
+    );
+  }
+}

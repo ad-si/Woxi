@@ -13687,7 +13687,8 @@ mod join_non_list {
     );
   }
 
-  // Four arguments with no option is still one too many, and says so.
+  // A fourth argument that is no option is a malformed option
+  // (wolframscript-verified).
   #[test]
   fn member_q_reports_too_many_arguments() {
     clear_state();
@@ -13695,10 +13696,11 @@ mod join_non_list {
     let msgs = woxi::get_captured_messages_raw();
     assert!(
       msgs.iter().any(|m| m.contains(
-        "MemberQ::argb: MemberQ called with 4 arguments; between 1 and 3 \
-         arguments are expected."
+        "MemberQ::nonopt: Options expected (instead of 3) beyond position 3 \
+         in MemberQ[{1, 2}, 1, 2, 3]. An option must be a rule or a list of \
+         rules."
       )),
-      "expected an argb message: {msgs:?}"
+      "expected a nonopt message: {msgs:?}"
     );
   }
 
