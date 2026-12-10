@@ -11159,6 +11159,44 @@ mod plot3d {
     assert_eq!(lines("Mesh -> {3, 3}"), both);
   }
 
+  /// `Mesh -> Full` draws a line through every point of the initial
+  /// sampling grid (`PlotPoints` per direction, 15 by default), not the
+  /// default 15 lines of `Mesh -> Automatic`.
+  #[test]
+  fn parametric_plot3d_mesh_full_follows_plot_points() {
+    let lines = |opts: &str| count_in_flat_patch("<line ", opts);
+    // 9 samples per direction: 7 lines between the edges.
+    assert_eq!(
+      lines("PlotPoints -> 9, Mesh -> Full"),
+      lines("PlotPoints -> 9, Mesh -> 7")
+    );
+    assert_eq!(
+      lines("PlotPoints -> {9, 5}, Mesh -> Full"),
+      lines("PlotPoints -> {9, 5}, Mesh -> {7, 3}")
+    );
+    assert_eq!(lines("Mesh -> Full"), lines("Mesh -> 13"));
+    assert_ne!(lines("Mesh -> Full"), lines("Mesh -> Automatic"));
+  }
+
+  /// `Plot3D[…, Mesh -> Full]` also follows the initial `PlotPoints` grid.
+  #[test]
+  fn plot3d_mesh_full_follows_plot_points() {
+    let lines = |opts: &str| {
+      export_svg(&format!("Plot3D[x y, {{x, 0, 1}}, {{y, 0, 1}}, {opts}]"))
+        .matches("<line ")
+        .count()
+    };
+    assert_eq!(
+      lines("PlotPoints -> 6, Mesh -> Full"),
+      lines("PlotPoints -> 6, Mesh -> 4")
+    );
+    assert_eq!(
+      lines("PlotPoints -> {6, 8}, Mesh -> Full"),
+      lines("Mesh -> {4, 6}")
+    );
+    assert_eq!(lines("Mesh -> Full"), lines("Mesh -> 13"));
+  }
+
   /// A translucent surface's facets are not stroked in their own color:
   /// the overlapping hairlines would darken every seam and trace the
   /// triangulation across the surface.
