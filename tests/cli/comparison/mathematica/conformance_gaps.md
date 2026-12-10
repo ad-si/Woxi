@@ -7067,6 +7067,16 @@ framing would draw it about 0.73× as tall, and a `SphericalRegion -> False`
 cylinder without a `PlotRange` at `ImageSize -> {550, 350}` fills the width
 (532/550).
 
+A *boxed* scene is the exception: a `Manipulate` frame's boxed `Graphics3D`
+with an automatic range, seen from the default camera, is sphere-framed
+(by the sphere through the box corners) whatever its size. A
+Demonstration's `Row` of a `Show` of a half-transparent unit `Sphere[]` and
+a cylinder, cone or cuboid inside it (`Axes -> True`, `ImageSize -> 300`)
+draws the box about 248 px wide and off center horizontally, as the sphere
+framing gives (249 px), where the outline fit fills the 300 px. Given no
+height, the picture is only as tall as the projected box, which sits
+centered vertically. Unverified with wolframscript.
+
 `Show` keeps only its first graphic's options, so a `Show` led by a
 `Graphics3D` has no `PlotRange` and its explicit `ViewPoint` is what sets it
 apart from the building. A `ParametricPlot3D` result, as in wolframscript,
