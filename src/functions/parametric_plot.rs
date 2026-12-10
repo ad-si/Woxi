@@ -2143,7 +2143,10 @@ fn blend_region_cell(
       );
       cells.push((
         polygon,
-        color((at(i) + at(i + 1)) / 2.0, (at(j) + at(j + 1)) / 2.0),
+        color(
+          f64::midpoint(at(i), at(i + 1)),
+          f64::midpoint(at(j), at(j + 1)),
+        ),
       ));
     }
   }
@@ -2615,9 +2618,10 @@ fn parametric_region_layer(
     };
     let blended = colored.iter().filter(|(_, c)| is_blended(c)).count();
     let splits = region_blend_splits(blended);
-    let mut add = |c: (u8, u8, u8), polygon: Expr| match group_of.get(&c) {
-      Some(&k) => groups[k].1.push(polygon),
-      None => {
+    let mut add = |c: (u8, u8, u8), polygon: Expr| {
+      if let Some(&k) = group_of.get(&c) {
+        groups[k].1.push(polygon)
+      } else {
         group_of.insert(c, groups.len());
         groups.push((c, vec![polygon]));
       }

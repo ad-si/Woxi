@@ -30110,8 +30110,10 @@ ParametricPlot[f[t], {t, 0, 1}]]",
          (Blend[{{Min[1, 2] - 1, Blend[{Red, Blue}, {1, 1}]}, \
          {3/3, White}}, #3] &), PlotPoints -> 2, MaxRecursion -> 0]",
       );
-      assert!(svg.contains("fill=\"rgb(191,128,191)\""), "{svg}");
-      // A part that is not constant is evaluated for every cell.
+      // The cell blends from the purple at #3 == 0 to white at #3 == 1.
+      assert!(svg.contains("fill=\"rgb(143,32,143)\""), "{svg}");
+      assert!(svg.contains("fill=\"rgb(239,223,239)\""), "{svg}");
+      // A part that is not constant is evaluated for every grid vertex.
       assert_eq!(
         interpret(
           "n = 0; ParametricPlot[{u, v}, {u, 0, 1}, {v, 0, 1}, \
@@ -30119,7 +30121,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
            PlotPoints -> 3, MaxRecursion -> 0]; n"
         )
         .unwrap(),
-        "4"
+        "9"
       );
     }
 
@@ -30179,7 +30181,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     }
 
     /// `ColorFunction` paints each cell of a two-parameter region in the
-    /// opaque color the function gives at the cell's center.
+    /// opaque colors the function gives at the cell's corners.
     #[test]
     fn parametric_plot_two_parameters_color_function() {
       let svg = export_svg(
@@ -30209,7 +30211,9 @@ ParametricPlot[f[t], {t, 0, 1}]]",
          ColorFunction -> ({#3, 0, 1 - #4} &), Mesh -> None, \
          PlotPoints -> 2, MaxRecursion -> 0]",
       );
-      assert!(svg.contains("fill=\"rgb(128,0,128)\""), "{svg}");
+      // The single cell blends between its corners' colors.
+      assert!(svg.contains("fill=\"rgb(32,0,223)\""), "{svg}");
+      assert!(svg.contains("fill=\"rgb(223,0,32)\""), "{svg}");
       assert!(!svg.contains("fill=\"rgb(0,0,0)\""), "{svg}");
     }
 
