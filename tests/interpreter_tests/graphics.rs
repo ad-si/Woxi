@@ -60657,6 +60657,96 @@ mod manipulate {
     }
   }
 
+  // `{u, {min, max}, ControlType -> Slider2D}` gives one range for both
+  // axes, as `Slider2D[pt, {min, max}]` does; a bound referencing an earlier
+  // control resolves against that control's initial value. The control used
+  // to be dropped from the panel entirely.
+  #[test]
+  fn spec_slider2d_single_scalar_range() {
+    let expr = interpret_to_expr(
+      "Manipulate[p, {{r, 8}, 1, 20}, \
+       {{p, {-3, 1}, \"pt\"}, {-r/2, r/2}, ControlType -> Slider2D}]",
+    )
+    .unwrap();
+    let spec = extract_manipulate_spec(&expr).expect("well-formed Manipulate");
+    match spec.controls.iter().find(|c| c.name() == "p") {
+      Some(ManipulateControl::Slider2D {
+        x_min,
+        x_max,
+        y_min,
+        y_max,
+        x_initial,
+        y_initial,
+        exact_initial,
+        ..
+      }) => {
+        assert_eq!((*x_min, *x_max, *y_min, *y_max), (-4.0, 4.0, -4.0, 4.0));
+        assert_eq!((*x_initial, *y_initial), (-3.0, 1.0));
+        assert_eq!(*exact_initial, [true, true]);
+      }
+      other => panic!("expected Slider2D for p, got {other:?}"),
+    }
+  }
+
+  // Without an initial value the point starts at the minimum corner, exact
+  // when the range is.
+  #[test]
+  fn spec_slider2d_single_scalar_range_default_initial() {
+    let expr =
+      interpret_to_expr("Manipulate[p, {p, {-2, 5}, ControlType -> Slider2D}]")
+        .unwrap();
+    let spec = extract_manipulate_spec(&expr).expect("well-formed Manipulate");
+    match &spec.controls[..] {
+      [
+        ManipulateControl::Slider2D {
+          x_min,
+          x_max,
+          y_min,
+          y_max,
+          x_initial,
+          y_initial,
+          exact_initial,
+          ..
+        },
+      ] => {
+        assert_eq!((*x_min, *x_max, *y_min, *y_max), (-2.0, 5.0, -2.0, 5.0));
+        assert_eq!((*x_initial, *y_initial), (-2.0, -2.0));
+        assert_eq!(*exact_initial, [true, true]);
+      }
+      other => panic!("expected one Slider2D, got {other:?}"),
+    }
+  }
+
+  // The single range argument may also be the corner pair
+  // `{{xmin, ymin}, {xmax, ymax}}`.
+  #[test]
+  fn spec_slider2d_single_corner_pair_range() {
+    let expr = interpret_to_expr(
+      "Manipulate[p, {p, {{0, 1}, {4.5, 3}}, ControlType -> Slider2D}]",
+    )
+    .unwrap();
+    let spec = extract_manipulate_spec(&expr).expect("well-formed Manipulate");
+    match &spec.controls[..] {
+      [
+        ManipulateControl::Slider2D {
+          x_min,
+          x_max,
+          y_min,
+          y_max,
+          x_initial,
+          y_initial,
+          exact_initial,
+          ..
+        },
+      ] => {
+        assert_eq!((*x_min, *x_max, *y_min, *y_max), (0.0, 4.5, 1.0, 3.0));
+        assert_eq!((*x_initial, *y_initial), (0.0, 1.0));
+        assert_eq!(*exact_initial, [true, true]);
+      }
+      other => panic!("expected one Slider2D, got {other:?}"),
+    }
+  }
+
   // A `Locator[Dynamic[p, cb]]` inside a `Dynamic[Graphics[…]]` display
   // element placed among the controls (a 2D "controller" picture) drags the
   // hidden `ControlType -> None` point, so the point becomes a 2D control

@@ -74843,11 +74843,34 @@ fn parse_manipulate_control(
   let is_2d_range = bounds.len() >= 2
     && list2_f64(bounds[0]).is_some()
     && list2_f64(bounds[1]).is_some();
+  // With `ControlType -> Slider2D` the range may also be a single argument,
+  // as `Slider2D[pt, range]` itself takes it: `{min, max}` for both axes
+  // (`{{p, {0, 0}}, {-r, r}, ControlType -> Slider2D}`) or the corner pair
+  // `{{xmin, ymin}, {xmax, ymax}}`.
+  let single_range = (control_type.as_deref() == Some("Slider2D")
+    && bounds.len() == 1)
+    .then(|| match manipulate_bound_expr(bounds[0]).0 {
+      Expr::List(l) if l.len() == 2 => Some(l),
+      _ => None,
+    })
+    .flatten();
   if control_type.as_deref() == Some("Slider2D") || is_2d_range {
+    let single_corners = single_range.and_then(|l| {
+      let (x0, y0) = list2_f64(&l[0])?;
+      let (x1, y1) = list2_f64(&l[1])?;
+      Some((x0, x1, y0, y1))
+    });
+    let single_scalars = single_range.and_then(|l| {
+      let mn = eval_manipulate_bound(&l[0])?.0;
+      let mx = eval_manipulate_bound(&l[1])?.0;
+      Some((mn, mx, mn, mx))
+    });
     let (x_min, x_max, y_min, y_max) = if is_2d_range {
       let (x0, y0) = list2_f64(bounds[0])?;
       let (x1, y1) = list2_f64(bounds[1])?;
       (x0, x1, y0, y1)
+    } else if let Some(range) = single_corners.or(single_scalars) {
+      range
     } else {
       // Scalar bounds `{u, min, max}` apply to both axes.
       let mn = bounds.first().and_then(|e| eval_manipulate_bound(e))?.0;
@@ -74873,6 +74896,12 @@ fn parse_manipulate_control(
         exact_pair_components(&evaluated)
       }
       _ if is_2d_range => exact_pair_components(bounds[0]),
+      // The default initial point is the minimum corner of the range.
+      _ if single_corners.is_some() => exact_pair_components(&single_range?[0]),
+      _ if single_scalars.is_some() => {
+        let exact = !manipulate_bound_is_inexact(&single_range?[0]);
+        [exact, exact]
+      }
       _ => {
         let exact = !manipulate_bound_is_inexact(bounds[0]);
         [exact, exact]
