@@ -3956,6 +3956,35 @@ mod together {
     );
   }
 
+  // The roots of a multi-variable polynomial system come out of an
+  // eigenvalue routine that lists the root farther from zero first: two
+  // negative intersections list the more negative one first, while positive
+  // ones stay descending. (Ground truth: the stored snapshots of a
+  // Demonstration that takes `[[1]]` of a line-circle NSolve and draws the
+  // lower-left intersection.)
+  #[test]
+  fn nsolve_system_lists_the_larger_magnitude_root_first() {
+    assert_eq!(
+      interpret("NSolve[y == -0.5 x && (x + 2.)^2 + y^2 == 1., {x, y}]")
+        .unwrap(),
+      "{{x -> -2., y -> 1.}, {x -> -1.2, y -> 0.6}}"
+    );
+    assert_eq!(
+      interpret(
+        "Round[10^4 {x, y} /. NSolve[y == 2.5 x && (x - 0.9)^2 + (y + 0.7)^2 == 2., {x, y}]]"
+      )
+      .unwrap(),
+      "{{-4494, -11234}, {2149, 5372}}"
+    );
+    assert_eq!(
+      interpret(
+        "Round[10^4 {x, y} /. NSolve[y == 2.5 x && (x - 0.9)^2 + (y - 0.7)^2 == 1.2, {x, y}]]"
+      )
+      .unwrap(),
+      "{{7117, 17791}, {194, 485}}"
+    );
+  }
+
   #[test]
   fn together_basic() {
     assert_eq!(interpret("Together[1/x + 1/y]").unwrap(), "(x + y)/(x*y)");
@@ -6656,7 +6685,8 @@ mod solve {
          {x, y}]; Round[{x, y} /. s, 0.001]"
       )
       .unwrap(),
-      "{{0.365, -1.6}, {-5.557, -5.59}}"
+      // wolframscript's order: the root farther from zero first.
+      "{{-5.557, -5.59}, {0.365, -1.6}}"
     );
   }
 
