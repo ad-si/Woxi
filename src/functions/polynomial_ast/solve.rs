@@ -7075,6 +7075,11 @@ fn solve_with_var_selection(
       && eqs.len() < vars.len()
       && eqs.len() == constraints.len()
     {
+      if let Some(result) =
+        solve_underdetermined_by_factors(positional, &eqs, &vars, original)?
+      {
+        return Ok(result);
+      }
       if let Some(result) = solve_linear_symbolic(&eqs, &vars) {
         return Ok(result);
       }
@@ -7089,6 +7094,94 @@ fn solve_with_var_selection(
     Some(n) => solve_modular(positional, n, original),
     None => solve_core(positional),
   }
+}
+
+/// An underdetermined equation that factors holds where any factor
+/// vanishes, and each factor may be solved for different variables:
+/// `(x - 1) (y + 1) == 0` over `{x, y}` is `{{x -> 1}, {y -> -1}}`, where
+/// solving the product for one variable keeps only the generic branch. The
+/// first equation with two or more distinct non-constant factors is split
+/// and each branch solved like the whole; `None` when no equation factors.
+fn solve_underdetermined_by_factors(
+  positional: &[Expr],
+  eqs: &[Expr],
+  vars: &[String],
+  original: &[Expr],
+) -> Result<Option<Expr>, InterpreterError> {
+  let factors_of = |eq: &Expr| -> Option<Vec<Expr>> {
+    let Expr::Comparison { operands, .. } = eq else {
+      return None;
+    };
+    let poly = crate::evaluator::evaluate_expr_to_expr(&call(
+      "Subtract",
+      vec![operands[0].clone(), operands[1].clone()],
+    ))
+    .ok()?;
+    if !vars
+      .iter()
+      .all(|v| super::polynomial_q::is_polynomial(&poly, v))
+    {
+      return None;
+    }
+    let factored =
+      crate::evaluator::evaluate_expr_to_expr(&call("FactorList", vec![poly]))
+        .ok()?;
+    let Expr::List(pairs) = &factored else {
+      return None;
+    };
+    let factors: Vec<Expr> = pairs
+      .iter()
+      .filter_map(|pair| match pair {
+        Expr::List(fe) if fe.len() == 2 => Some(fe[0].clone()),
+        _ => None,
+      })
+      .filter(|f| {
+        vars
+          .iter()
+          .any(|v| !crate::functions::calculus_ast::is_constant_wrt(f, v))
+      })
+      .collect();
+    (factors.len() >= 2).then_some(factors)
+  };
+  let Some((index, factors)) = eqs
+    .iter()
+    .enumerate()
+    .find_map(|(i, eq)| factors_of(eq).map(|f| (i, f)))
+  else {
+    return Ok(None);
+  };
+  let mut solutions: Vec<Expr> = Vec::new();
+  for factor in factors {
+    let mut branch = eqs.to_vec();
+    branch[index] = Expr::Comparison {
+      operands: vec![factor, Expr::Integer(0)],
+      operators: vec![ComparisonOp::Equal],
+    };
+    let mut narrowed = positional.to_vec();
+    narrowed[0] = if branch.len() == 1 {
+      branch.pop().unwrap()
+    } else {
+      Expr::List(branch.into())
+    };
+    let found = solve_with_var_selection(&narrowed, None, original)?;
+    let Expr::List(found) = &found else {
+      return Ok(None);
+    };
+    for sol in found {
+      if !solutions
+        .iter()
+        .any(|s| crate::evaluator::pattern_matching::expr_equal(s, sol))
+      {
+        solutions.push(sol.clone());
+      }
+    }
+  }
+  // The branches' solutions come in canonical order, not the factors'.
+  crate::evaluator::evaluate_function_call_ast(
+    "Sort",
+    &[Expr::List(solutions.into())],
+  )
+  .map(Some)
 }
 
 /// Solve[eqns, vars, Modulus -> n] — delegate to the modular `Reduce` and turn

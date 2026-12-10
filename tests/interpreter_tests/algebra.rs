@@ -29749,3 +29749,65 @@ mod simplify_trig_expansion {
     }
   }
 }
+
+// An underdetermined equation that factors was solved for one variable
+// only, which keeps the generic branch: `(x - 1) (y + 1) == 0` gave
+// `{{y -> -1}}`, dropping `x -> 1`.
+mod solve_underdetermined_factored {
+  use super::*;
+
+  #[test]
+  fn each_factor_is_a_branch() {
+    for (code, expected) in [
+      (
+        "Solve[{(x - 1)*(y + 1) == 0}, {x, y}]",
+        "{{x -> 1}, {y -> -1}}",
+      ),
+      (
+        "Solve[(x - 1)*(y + 1) == 0, {y, x}]",
+        "{{x -> 1}, {y -> -1}}",
+      ),
+      ("Solve[x*y == 0, {x, y}]", "{{x -> 0}, {y -> 0}}"),
+      (
+        "Solve[(x - 1)*(y + 1)*(x + y) == 0, {x, y}]",
+        "{{x -> 1}, {y -> -1}, {y -> -x}}",
+      ),
+      (
+        "Solve[(x - 1)^2*(y - 2) == 0, {x, y}]",
+        "{{x -> 1}, {y -> 2}}",
+      ),
+      (
+        "Solve[(x^2 - 1)*y == 0, {x, y}]",
+        "{{x -> -1}, {x -> 1}, {y -> 0}}",
+      ),
+      (
+        "Solve[{x*y == 0, z == 1}, {x, y, z}]",
+        "{{x -> 0, z -> 1}, {y -> 0, z -> 1}}",
+      ),
+      (
+        "Solve[(x - 1)*(x^2 + y^2 - 1) == 0, {x, y}]",
+        "{{x -> 1}, {y -> -Sqrt[1 - x^2]}, {y -> Sqrt[1 - x^2]}}",
+      ),
+      (
+        "Solve[(a x - 1) b == 0, {a, b, x}]",
+        "{{b -> 0}, {x -> a^(-1)}}",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn svars_once() {
+    clear_state();
+    let result = interpret_with_stdout("Solve[x*y == 0, {x, y}]").unwrap();
+    assert_eq!(
+      result.warnings,
+      vec![
+        "Solve::svars: Equations may not give solutions for all \"solve\" \
+         variables."
+          .to_string()
+      ]
+    );
+  }
+}
