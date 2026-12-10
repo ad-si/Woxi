@@ -1551,17 +1551,6 @@ const SPLIT_MAX_GROWTH: usize = 3;
 /// started with.
 const SPLIT_MIN_BUDGET: usize = 10000;
 
-/// Most triangles a scene of `n` triangles may be cut into, all cutting
-/// passes together (see `SPLIT_MAX_GROWTH`). The budget is fixed from the
-/// scene as given: measured afresh by every pass, it compounded — a folded,
-/// self-crossing surface of 5,000 facets grew to 15,000 when its crossings
-/// were cut and then to 45,000 and 60,000 over the rounds that break depth
-/// cycles, each of which orders every overlapping pair again (millions of
-/// them), so a single frame of a `Manipulate` took seconds to draw.
-fn split_budget(n: usize) -> usize {
-  SPLIT_MAX_RESULT_TRIANGLES.min((SPLIT_MAX_GROWTH * n).max(SPLIT_MIN_BUDGET))
-}
-
 /// Most pieces one triangle is cut into.
 const MAX_PIECES_PER_TRIANGLE: usize = 64;
 
@@ -1909,7 +1898,7 @@ fn split_interpenetrating(
   limit: usize,
 ) {
   let n = verts.len();
-  if !(2..=SPLIT_MAX_TRIANGLES).contains(&n) {
+  if !(2..=SPLIT_MAX_TRIANGLES).contains(&n) || n >= limit {
     return;
   }
   let projected: Vec<_> = triangles.iter().map(|t| t.projected).collect();
@@ -1967,9 +1956,22 @@ fn split_interpenetrating(
   apply_split_planes(verts, triangles, &planes, camera, limit);
 }
 
+/// Most triangles a scene of `n` triangles may be cut into, all cutting
+/// passes together. Besides the absolute cap, a scene whose faces cross
+/// everywhere (a tube thicker than its curve) must not grow beyond a few
+/// times its size. The budget is fixed from the scene as given: measured
+/// afresh by every pass, it compounded — a folded, self-crossing surface of
+/// 5,000 facets grew to 15,000 when its crossings were cut and then to
+/// 45,000 and 60,000 over the rounds that break depth cycles, each of which
+/// orders every overlapping pair again (millions of them), so a single frame
+/// of a `Manipulate` took seconds to draw.
+fn split_result_limit(n: usize) -> usize {
+  SPLIT_MAX_RESULT_TRIANGLES.min((SPLIT_MAX_GROWTH * n).max(SPLIT_MIN_BUDGET))
+}
+
 /// Cuts each triangle `k` along the planes of the triangles `planes[k]`
 /// names, replacing it by the pieces, keeping the scene within `limit`
-/// triangles (see `split_budget`).
+/// triangles (see `split_result_limit`).
 fn apply_split_planes(
   verts: &mut Vec<[Point3D; 3]>,
   triangles: &mut Vec<Triangle>,
@@ -1977,7 +1979,11 @@ fn apply_split_planes(
   camera: &Camera,
   limit: usize,
 ) {
-  if planes.iter().all(std::vec::Vec::is_empty) {
+  let n = verts.len();
+  // Every cut adds at least one triangle, so a scene already at its split
+  // budget stays as it is; cutting it anyway only to drop every piece
+  // again took seconds per redraw of a large tube scene.
+  if n >= limit || planes.iter().all(std::vec::Vec::is_empty) {
     return;
   }
   let original = verts.clone();
@@ -2001,8 +2007,6 @@ fn apply_split_planes(
   let piece_triangles = |pieces: &Vec<Vec<(Point3D, bool)>>| -> usize {
     pieces.iter().map(|poly| poly.len() - 2).sum()
   };
-  // Besides the absolute cap, a scene whose faces cross everywhere (a tube
-  // thicker than its curve) must not grow beyond a few times its size.
   let mut total: usize = cuts
     .iter()
     .map(|c| c.as_ref().map_or(1, piece_triangles))
@@ -2090,6 +2094,11 @@ fn split_depth_cycles(
     let projected: Vec<_> = triangles.iter().map(|t| t.projected).collect();
     let opacities: Vec<_> = triangles.iter().map(|t| t.opacity).collect();
     let after = depth_order_edges(verts, &projected, &opacities, camera, false);
+    // No cut fits into a scene already at its split budget (see
+    // `apply_split_planes`), so the cycles are not looked for.
+    if n >= limit {
+      return Some(after);
+    }
     let (component, count) = strongly_connected_components(&after);
     let tolerance = near_coplanar_tolerance(verts);
     let mut size = vec![0usize; count];
@@ -2149,7 +2158,7 @@ fn painter_sorted(
   mut worlds: Vec<[Point3D; 3]>,
   camera: &Camera,
 ) -> (Vec<Triangle>, Vec<[Point3D; 3]>) {
-  let limit = split_budget(worlds.len());
+  let limit = split_result_limit(worlds.len());
   split_interpenetrating(&mut worlds, &mut triangles, camera, limit);
   let edges = split_depth_cycles(&mut worlds, &mut triangles, camera, limit);
   let projected: Vec<_> = triangles.iter().map(|t| t.projected).collect();
@@ -5539,8 +5548,117 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   )?;
   // A `PlotLabel` sets a title above the finished picture.
   let svg = with_plot_label(svg, args, svg_width, svg_height);
-  // `PlotLegends` sets a swatch per surface to the right of the picture.
-  let svg = match args[3..].iter().find_map(|o| match o {
+  // `PlotLegends` sets a swatch per surface beside the picture.
+  let svg = match plot3d_legend(&args[3..], &bodies) {
+    Some((labels, colors, position)) => {
+      with_plot3d_legend(svg, &labels, &colors, position)
+    }
+    None => svg,
+  };
+
+  Ok(crate::plot3d_result_with_structure(svg, structure))
+}
+
+/// The swatch legend a surface plot's `PlotLegends` option asks for: the
+/// label and swatch color of each surface (in its `PlotStyle`, or else the
+/// default surface color), and where the legend is placed. `bodies` names
+/// the surfaces of an `Automatic` or `"Expressions"` legend; when empty
+/// (the plot is only known by its options, as when `Show` re-renders it),
+/// only explicit labels are shown. `None` without a `PlotLegends` option.
+pub(crate) fn plot3d_legend(
+  options: &[Expr],
+  bodies: &[&Expr],
+) -> Option<(
+  Vec<String>,
+  Vec<(u8, u8, u8)>,
+  crate::functions::plot::LegendPosition,
+)> {
+  let option = |want: &str| {
+    options.iter().find_map(|o| match o {
+      Expr::Rule {
+        pattern,
+        replacement,
+      } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == want) => {
+        Some(replacement.as_ref())
+      }
+      _ => None,
+    })
+  };
+  let spec = option("PlotLegends")?;
+  let (mut labels, automatic, expressions, position) =
+    crate::functions::plot::parse_plot_legends(spec);
+  // `SwatchLegend[{c1, c2, …}, {l1, l2, …}]` gives the swatch colors.
+  let swatch_colors: Option<Vec<(u8, u8, u8)>> = {
+    let inner = match spec {
+      Expr::FunctionCall { name, args }
+        if name == "Placed" && !args.is_empty() =>
+      {
+        &args[0]
+      }
+      other => other,
+    };
+    match inner {
+      Expr::FunctionCall { name, args }
+        if name == "SwatchLegend"
+          && matches!(args.get(1), Some(Expr::List(_))) =>
+      {
+        match &args[0] {
+          Expr::List(colors) => colors
+            .iter()
+            .map(|c| {
+              crate::functions::graphics::parse_color(c).map(|c| {
+                let q = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+                (q(c.r), q(c.g), q(c.b))
+              })
+            })
+            .collect(),
+          _ => None,
+        }
+      }
+      _ => None,
+    }
+  };
+  if !bodies.is_empty() {
+    if expressions || (automatic && labels.is_empty()) {
+      labels = bodies
+        .iter()
+        .map(|b| crate::syntax::expr_to_string(b))
+        .collect();
+    }
+    labels.truncate(bodies.len());
+  }
+  let surfaces = if bodies.is_empty() {
+    labels.len()
+  } else {
+    bodies.len()
+  };
+  let plot_styles: Vec<StyleState3D> = option("PlotStyle")
+    .map_or_default(|e| parse_plot_style_3d(e, surfaces.max(1)));
+  if let Some(colors) = swatch_colors {
+    return Some((labels, colors, position));
+  }
+  let colors = (0..labels.len())
+    .map(|i| {
+      plot_style_for_surface(&plot_styles, i)
+        .and_then(|s| s.color)
+        .unwrap_or_else(|| {
+          let c = crate::functions::lighting3d::theme_surface(i).0;
+          let q = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+          (q(c[0]), q(c[1]), q(c[2]))
+        })
+    })
+    .collect();
+  Some((labels, colors, position))
+}
+
+/// The entries of a surface plot's legend in symbolic form, for `Show` to
+/// merge the legends of several plots: the labels, their swatch colors and
+/// the `Placed` position (if any). `None` unless `PlotLegends` lists the
+/// labels (possibly in a `SwatchLegend`).
+pub(crate) fn plot3d_legend_entries(
+  options: &[Expr],
+) -> Option<(Vec<Expr>, Vec<Expr>, Option<Expr>)> {
+  let spec = options.iter().find_map(|o| match o {
     Expr::Rule {
       pattern,
       replacement,
@@ -5548,31 +5666,62 @@ pub fn plot3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       Some(replacement.as_ref())
     }
     _ => None,
-  }) {
-    Some(spec) => {
-      let (mut labels, automatic, expressions, _) =
-        crate::functions::plot::parse_plot_legends(spec);
-      if expressions || (automatic && labels.is_empty()) {
-        labels = bodies
-          .iter()
-          .map(|b| crate::syntax::expr_to_string(b))
-          .collect();
-      }
-      labels.truncate(bodies.len());
-      crate::functions::chart::with_chart_legend(svg, &labels, |i| {
-        plot_style_for_surface(&plot_styles, i)
-          .and_then(|s| s.color)
-          .unwrap_or_else(|| {
-            let c = crate::functions::lighting3d::theme_surface(i).0;
-            let q = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-            (q(c[0]), q(c[1]), q(c[2]))
-          })
-      })
+  })?;
+  let (inner, position) = match spec {
+    Expr::FunctionCall { name, args }
+      if name == "Placed" && args.len() == 2 =>
+    {
+      (&args[0], Some(args[1].clone()))
     }
-    None => svg,
+    other => (other, None),
   };
+  let labels = match inner {
+    Expr::List(labels) => labels.to_vec(),
+    Expr::FunctionCall { name, args } if name == "SwatchLegend" => {
+      match args.get(1) {
+        Some(Expr::List(labels)) => labels.to_vec(),
+        _ => return None,
+      }
+    }
+    _ => return None,
+  };
+  let (_, colors, _) = plot3d_legend(options, &[])?;
+  let colors = colors
+    .iter()
+    .take(labels.len())
+    .map(|&(r, g, b)| Expr::FunctionCall {
+      name: "RGBColor".to_string(),
+      args: [r, g, b]
+        .iter()
+        .map(|&c| Expr::Real(f64::from(c) / 255.0))
+        .collect::<Vec<_>>()
+        .into(),
+    })
+    .collect();
+  Some((labels, colors, position))
+}
 
-  Ok(crate::plot3d_result_with_structure(svg, structure))
+/// Set a surface plot's swatch legend (see [`plot3d_legend`]) beside the
+/// picture, or in a row below or above it when it is `Placed` there.
+pub(crate) fn with_plot3d_legend(
+  svg: String,
+  labels: &[String],
+  colors: &[(u8, u8, u8)],
+  position: crate::functions::plot::LegendPosition,
+) -> String {
+  use crate::functions::plot::LegendPosition;
+  let color = |i: usize| colors.get(i).copied().unwrap_or((0, 0, 0));
+  match position {
+    LegendPosition::Bottom | LegendPosition::Top => {
+      crate::functions::chart::with_chart_legend_row_placed(
+        svg,
+        labels,
+        color,
+        position == LegendPosition::Top,
+      )
+    }
+    _ => crate::functions::chart::with_chart_legend(svg, labels, color),
+  }
 }
 
 /// Whether a triangle is filled in its one `color`: it has no corner
@@ -14609,7 +14758,19 @@ fn collect_3d_primitives_styled(
             {
               let radii = control_radii(inner);
               match bspline_curve_samples(inner, radii.as_deref()) {
-                Some((pts, rs)) => (Some(pts), rs),
+                Some((pts, rs)) => (Some(vec![pts]), rs),
+                None => (None, None),
+              }
+            }
+            // `Tube[BezierCurve[…], r]` likewise follows the composite
+            // Bezier curve, a radius per control point riding along as one
+            // more coordinate of the same Bezier basis.
+            Expr::FunctionCall { name, args: inner }
+              if name == "BezierCurve" && !inner.is_empty() =>
+            {
+              let radii = control_radii(inner);
+              match bezier_curve_samples(inner, radii.as_deref()) {
+                Some((curves, rs)) => (Some(curves), rs),
                 None => (None, None),
               }
             }
@@ -14626,7 +14787,7 @@ fn collect_3d_primitives_styled(
           let curve = evaluate_expr_to_expr(&curve).unwrap_or(curve);
           let from_spline = spline.is_some();
           let curves: Vec<Vec<Point3D>> = match spline {
-            Some(pts) => vec![pts],
+            Some(curves) => curves,
             None => match parse_point3d_list(&curve) {
               Some(pts) => vec![pts],
               None => match &curve {
@@ -14743,11 +14904,12 @@ fn collect_3d_primitives_styled(
                   TubeCaps::Round
                 }
               };
+              let run = &pts[from..=to];
               let tris = tessellate_tube(
-                &pts[from..=to],
+                run,
                 &radii[from..=to],
                 (end_cap(from), end_cap(to)),
-                detail,
+                straight_tube_detail(detail, run, &radii[from..=to]),
               );
               if let Some(colors) = &colors {
                 for (color, band) in
@@ -15421,6 +15583,56 @@ fn bspline_curve_samples(
     .collect();
   let rs = radii.map(|_| sampled.iter().map(|p| p[3]).collect());
   Some((pts, rs))
+}
+
+/// The polylines a `BezierCurve[curve | {curve1, …}, opts…]` stands for
+/// (composite Bezier curves of the `SplineDegree` the options give, cubic
+/// by default), with one scalar per control point (a `Tube`'s radii)
+/// carried through the same Bezier basis as a fourth coordinate. The
+/// scalars only apply to a single curve with exactly one per control
+/// point; otherwise they are dropped. `None` when no curve has at least
+/// two 3-D points.
+fn bezier_curve_samples(
+  args: &[Expr],
+  radii: Option<&[f64]>,
+) -> Option<(Vec<Vec<Point3D>>, Option<Vec<f64>>)> {
+  let pts_expr =
+    evaluate_expr_to_expr(&args[0]).unwrap_or_else(|_| args[0].clone());
+  let lists = crate::functions::graphics::bezier_curve_lists(
+    &pts_expr,
+    parse_point3d_list,
+  );
+  let lists: Vec<Vec<Point3D>> =
+    lists.into_iter().filter(|pts| pts.len() >= 2).collect();
+  if lists.is_empty() {
+    return None;
+  }
+  let radii = radii.filter(|rs| lists.len() == 1 && rs.len() == lists[0].len());
+  let mut sampled_radii = None;
+  let curves = lists
+    .iter()
+    .map(|control| {
+      let degree = crate::functions::graphics::spline_degree_from_args(
+        &args[1..],
+        control.len(),
+      );
+      let coords: Vec<[f64; 4]> = control
+        .iter()
+        .enumerate()
+        .map(|(i, p)| [p.x, p.y, p.z, radii.map_or(0.0, |rs| rs[i])])
+        .collect();
+      let sampled =
+        crate::functions::graphics::sample_composite_bezier_n(&coords, degree);
+      if radii.is_some() {
+        sampled_radii = Some(sampled.iter().map(|p| p[3]).collect());
+      }
+      sampled
+        .into_iter()
+        .map(|[x, y, z, _]| Point3D { x, y, z })
+        .collect()
+    })
+    .collect();
+  Some((curves, sampled_radii))
 }
 
 /// Tessellate a B-spline surface from its control-point grid by sampling
@@ -17484,6 +17696,50 @@ fn tube_detail(tube_count: usize) -> TubeDetail {
   }
 }
 
+/// The tessellation of one run of a `Tube` with points `run` and radii
+/// `radii`. A straight run of constant radius is a cylinder, so in full
+/// detail it is cut into as many facets as a lone `Cylinder`
+/// (`CYLINDER_SIDES`). Both
+/// seed their facet frames from the axis alike, so a straight tube and a
+/// coaxial cylinder then share their facet angles and nest without poking
+/// through each other. Regression: a 24-facet open tube of radius 0.2
+/// sheathing a 48-facet cylinder of radius 0.199 (a glass holding its water)
+/// had its facets' middles at `0.2 cos(7.5°) ≈ 0.198`, inside the
+/// cylinder, which showed through the glass in stripes.
+fn straight_tube_detail(
+  detail: TubeDetail,
+  run: &[Point3D],
+  radii: &[f64],
+) -> TubeDetail {
+  if detail.sides >= CYLINDER_SIDES
+    || detail.rings < MAX_SIDE_SUBDIVISIONS
+    || radii.windows(2).any(|w| w[0] != w[1])
+  {
+    return detail;
+  }
+  let dir = |a: &Point3D, b: &Point3D| [b.x - a.x, b.y - a.y, b.z - a.z];
+  let Some(first) = run
+    .windows(2)
+    .map(|w| dir(&w[0], &w[1]))
+    .find(|d| v_len(*d) > 0.0)
+  else {
+    return detail;
+  };
+  let straight = run.windows(2).all(|w| {
+    let d = dir(&w[0], &w[1]);
+    v_dot(first, d) >= 0.0
+      && v_len(v_cross(first, d)) <= 1e-9 * v_len(first) * v_len(d)
+  });
+  if straight {
+    TubeDetail {
+      sides: CYLINDER_SIDES,
+      ..detail
+    }
+  } else {
+    detail
+  }
+}
+
 /// Tessellate a cylinder along its axis, flat disks closing both ends: a
 /// `Cylinder` is a solid region, so `CapForm` (which styles the ends of
 /// lines and tubes) never opens it. A flat cylinder (its two ends nearly coincident) is how a Demonstration
@@ -17809,11 +18065,14 @@ fn tessellate_tube(
     .collect();
 
   // Seed a normal perpendicular to the first tangent, then transport it.
+  // The seed is the one `tessellate_cylinder` uses, so a straight tube's
+  // facets line up with those of a coaxial `Cylinder` (see
+  // `straight_tube_detail`).
   let t0 = tangents[0];
   let seed = if t0.2.abs() < 0.9 {
     (0.0, 0.0, 1.0)
   } else {
-    (1.0, 0.0, 0.0)
+    (0.0, 1.0, 0.0)
   };
   let mut normal = unit(cross(t0, seed)).unwrap_or((1.0, 0.0, 0.0));
   // Carry the normal from one vertex tangent to the next by the rotation
@@ -18746,6 +19005,16 @@ const PINNED_BOX_MAX_SIDE_RATIO: f64 = 3.5;
 /// `ViewPoint -> {2, -10, 2}` (10.4 away, outline-fitted).
 const DISTANT_VIEW_POINT: f64 = 6.77;
 
+/// Distance of an explicit `ViewPoint` from the box center, in units of
+/// the box's longest side, from which an unboxed scene pinned by an
+/// explicit `PlotRange` keeps the outline fit in a picture of fixed size
+/// (see `distant_pinned_unboxed_view` in `graphics3d_ast`). Such a scene
+/// seen from the default camera's distance (3.38) is sphere-framed, while
+/// Wolfram's snapshots outline-fit one seen from `ViewPoint -> {4, 3, 1}`
+/// (5.1 away) and one from `ViewPoint -> {0, -5, 5}` (7.07 away); the limit
+/// sits halfway between the default distance and 5.1.
+const PINNED_DISTANT_VIEW_POINT: f64 = 4.24;
+
 /// Width, in scene units at the depth of the box center, that
 /// `SphericalRegion -> True` maps onto the shorter side of the picture.
 ///
@@ -18918,7 +19187,7 @@ fn letterboxed_graphics3d(
       .into(),
     )),
   };
-  let inner = match graphics3d_ast(&inner_args) {
+  let inner = match graphics3d_scene_ast(&inner_args) {
     Ok(inner) => inner,
     Err(e) => return Some(Err(e)),
   };
@@ -18984,12 +19253,29 @@ fn letterboxed_graphics3d(
 }
 
 pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
+  let mut result = graphics3d_scene_ast(args)?;
+  // The symbolic form of a surface plot keeps its `PlotLegends`, so the
+  // plot drawn again (by `Show`, or to fit a `Pane`) keeps its legend.
+  let options = crate::functions::graphics::graphics_option_args(args);
+  if let Some((labels, colors, position)) =
+    plot3d_legend(options.get(1..).unwrap_or_default(), &[])
+    && let Expr::Graphics { svg, .. } = &mut result
+  {
+    crate::remove_captured_graphics(svg);
+    *svg = with_plot3d_legend(std::mem::take(svg), &labels, &colors, position);
+    crate::capture_graphics(svg);
+  }
+  Ok(result)
+}
+
+/// [`graphics3d_ast`] without the legend: the scene alone.
+fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Math inside a picture keeps its italics even when the picture is drawn
   // as part of an SVG export of a larger expression.
   if crate::functions::graphics::export_upright_letters() {
     return crate::functions::graphics::with_export_upright_letters(
       false,
-      || graphics3d_ast(args),
+      || graphics3d_scene_ast(args),
     );
   }
   let args = &crate::functions::graphics::graphics_option_args(args)[..];
@@ -19713,14 +19999,18 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         && longest > PINNED_BOX_MAX_SIDE_RATIO * shortest
     });
   // An unboxed scene pinned by an explicit `PlotRange` and seen from an
-  // explicit, finite but distant `ViewPoint` (see `DISTANT_VIEW_POINT`),
-  // from where the view is nearly a parallel projection, keeps the outline
-  // fit, also in a `Manipulate` frame: Wolfram's snapshot of a
-  // Demonstration's unboxed radiation pattern pinned to a 5.2 × 5.2 × 5.2
-  // `PlotRange` at `ImageSize -> {450, 400}`, seen from
-  // `ViewPoint -> {0, -5, 5}` (7.07 away), draws the pinned cube's outline
-  // 400 px tall, as the outline fit does (sphere framing would draw it
-  // about 325 px tall).
+  // explicit, finite `ViewPoint` farther away than the default camera (see
+  // `PINNED_DISTANT_VIEW_POINT`) keeps the outline fit, also in a
+  // `Manipulate` frame. Wolfram's snapshot of a Demonstration's unboxed radiation
+  // pattern pinned to a 5.2 × 5.2 × 5.2 `PlotRange` at
+  // `ImageSize -> {450, 400}`, seen from `ViewPoint -> {0, -5, 5}`
+  // (7.07 away), draws the pinned cube's outline 400 px tall, as the
+  // outline fit does (sphere framing would draw it about 325 px tall), and
+  // its snapshot of a Demonstration's unboxed dissected tetrahedron pinned
+  // to a 6 × 3 × 5.1 `PlotRange` at `ImageSize -> {400, 400}` inside a
+  // `Manipulate`, seen from the much closer `ViewPoint -> {4, 3, 1}`
+  // (5.1 away), draws it 1.33× the sphere-framed size, as the outline fit
+  // does.
   // An automatic range seen from afar keeps the rules above.
   // A view straight down a coordinate axis is sphere-framed nonetheless:
   // Wolfram's snapshot of a Demonstration's unboxed folding prism pinned to
@@ -19728,21 +20018,32 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // `Manipulate`, seen from `ViewPoint -> {0, 0, 8}` (8 box sides away),
   // maps 1.345 box sides onto the picture's height, as the sphere framing
   // does (1.347; the outline fit would map 1.03).
-  let distant_unboxed_view = explicit_view_point
+  let distant_pinned_unboxed_view = explicit_view_point
     && !axis_view_point
     && plot_range.is_some()
     && !view_point_at_infinity
     && !show_box
     && view_distance.is_finite()
-    && view_distance >= DISTANT_VIEW_POINT;
-  let explicitly_framed = !distant_unboxed_view
+    && view_distance >= PINNED_DISTANT_VIEW_POINT;
+  // A `Manipulate` frame's scene pinned by an explicit `PlotRange` and seen
+  // from the default camera is sphere-framed even at the default size (no
+  // `ImageSize -> {w, h}`), which makes the picture square: Wolfram's
+  // snapshots of a Demonstration's boxed double cone pinned to `PlotRange
+  // -> s` (the cube [-s, s]³, s from 0.5 to 2) keep the cube's outline
+  // the same size, about 0.77× the picture's width, as the sphere around
+  // it gives, and its `Manipulate` records a 360 × 360 picture. Scenes
+  // aimed from an explicit `ViewPoint` keep the outline fit at the
+  // default size (the tori above).
+  let pinned_frame_at_default_size =
+    manipulate_frame && plot_range.is_some() && !explicit_view_point;
+  let explicitly_framed = !distant_pinned_unboxed_view
     && ((plot_range.is_some() && !elongated_pinned_range)
       || (explicit_view_point && !elongated_automatic_range));
   let automatic_sphere = !spherical_region
     && !spherical_region_off
     && !OUTLINE_FIT_CELL.get()
     && explicitly_framed
-    && explicit_height
+    && (explicit_height || pinned_frame_at_default_size)
     && aspect_ratio.is_none()
     && (manipulate_frame
       || (!show_box && !full_width && !aspect_full && view_angle.is_none()));
@@ -19912,6 +20213,15 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   // Cylinder-scene statistics for adaptive tessellation.
   let cylinder_scene = CylinderScene::of(&prims, None);
 
+  // A polygon whose vertices all coincide has neither area nor outline
+  // (e.g. an arrow drawn at zero length): Wolfram draws nothing for it.
+  // It still counted towards the scene's extent above.
+  prims.retain(|p| {
+    !matches!(p, Primitive3D::Polygon3D { points, .. }
+    if points.windows(2).all(|w| {
+      (w[0].x, w[0].y, w[0].z) == (w[1].x, w[1].y, w[1].z)
+    }))
+  });
   drop_covered_duplicate_polygons(&mut prims);
   drop_covered_duplicate_solids(&mut prims);
   let hidden_faces = hidden_cuboid_faces(&prims);
@@ -35043,7 +35353,7 @@ mod painter_order_tests {
       strongly_connected_components(&order_graph(&verts, &tris));
     assert_eq!(components, 1, "the three bars must form one cycle");
 
-    let limit = split_budget(verts.len());
+    let limit = split_result_limit(verts.len());
     split_depth_cycles(&mut verts, &mut tris, &camera, limit);
     assert!(verts.len() > 3);
     assert_eq!(verts.len(), tris.len());
@@ -35224,7 +35534,7 @@ mod painter_order_tests {
     ];
     let mut tris: Vec<Triangle> =
       verts.iter().map(|v| flat_triangle(*v, &camera)).collect();
-    let limit = split_budget(verts.len());
+    let limit = split_result_limit(verts.len());
     split_interpenetrating(&mut verts, &mut tris, &camera, limit);
     assert!(verts.len() > 2);
     assert_eq!(verts.len(), tris.len());
@@ -35235,6 +35545,51 @@ mod painter_order_tests {
           || side_of_plane_within(&verts[j], &verts[i], &camera, 0.0).is_some()
       );
     });
+  }
+
+  #[test]
+  fn split_budget_grows_with_the_scene_up_to_its_cap() {
+    assert_eq!(split_result_limit(10), SPLIT_MIN_BUDGET);
+    assert_eq!(split_result_limit(5000), SPLIT_MAX_GROWTH * 5000);
+    assert_eq!(split_result_limit(50000), SPLIT_MAX_RESULT_TRIANGLES);
+  }
+
+  /// A scene already at its split budget is left whole, and the depth
+  /// cycle pass still hands back the draw-order constraints of every
+  /// triangle, so the painter need not compute them again.
+  #[test]
+  fn scene_at_split_budget_is_not_cut() {
+    let camera = Camera {
+      perspective: None,
+      ..Camera::default()
+    };
+    let p = |x: f64, y: f64, z: f64| Point3D { x, y, z };
+    let crossing = [
+      [p(-1.0, -1.0, 0.0), p(1.0, -1.0, 0.0), p(0.0, 1.0, 0.0)],
+      [p(-1.0, 0.0, -1.0), p(1.0, 0.0, -1.0), p(0.0, 0.0, 1.0)],
+    ];
+    let mut verts = crossing.to_vec();
+    for i in 0..SPLIT_MAX_RESULT_TRIANGLES - 2 {
+      let x = 10.0 + 0.01 * (i % 1000) as f64;
+      let y = 5.0 + 0.01 * (i / 1000) as f64;
+      verts.push([p(x, y, 0.0), p(x + 0.005, y, 0.0), p(x, y + 0.005, 0.0)]);
+    }
+    let n = verts.len();
+    let mut tris: Vec<Triangle> =
+      verts.iter().map(|v| flat_triangle(*v, &camera)).collect();
+    let limit = split_result_limit(n);
+    split_interpenetrating(&mut verts, &mut tris, &camera, limit);
+    assert_eq!((verts.len(), tris.len()), (n, n));
+    let edges = split_depth_cycles(&mut verts, &mut tris, &camera, limit);
+    assert_eq!((verts.len(), tris.len()), (n, n));
+    assert_eq!(edges.map(|e| e.len()), Some(n));
+    let coords = |t: &[Point3D; 3]| t.map(|q| (q.x, q.y, q.z));
+    assert!(
+      verts[..2]
+        .iter()
+        .map(coords)
+        .eq(crossing.iter().map(coords))
+    );
   }
 
   /// A crossing pair at the front of a long list is still split: the split
@@ -35258,7 +35613,7 @@ mod painter_order_tests {
     }
     let mut tris: Vec<Triangle> =
       verts.iter().map(|v| flat_triangle(*v, &camera)).collect();
-    let limit = split_budget(verts.len());
+    let limit = split_result_limit(verts.len());
     split_interpenetrating(&mut verts, &mut tris, &camera, limit);
     assert!(verts.len() > 5002);
     assert_eq!(verts.len(), tris.len());
@@ -35345,7 +35700,7 @@ mod painter_order_tests {
       verts.push(far2(0.0));
       let mut tris: Vec<Triangle> =
         verts.iter().map(|v| flat_triangle(*v, &camera)).collect();
-      let limit = split_budget(verts.len());
+      let limit = split_result_limit(verts.len());
       split_interpenetrating(&mut verts, &mut tris, &camera, limit);
       assert_eq!(verts.len() > 4, split, "half-size {s}");
     }
@@ -35383,7 +35738,7 @@ mod painter_order_tests {
     ];
     let mut tris: Vec<Triangle> =
       verts.iter().map(|v| flat_triangle(*v, &camera)).collect();
-    let limit = split_budget(verts.len());
+    let limit = split_result_limit(verts.len());
     split_interpenetrating(&mut verts, &mut tris, &camera, limit);
     assert_eq!(verts.len(), 2);
   }
@@ -36067,5 +36422,76 @@ mod tube_tessellation_tests {
         }
       }
     }
+  }
+  /// A straight tube of constant radius is faceted like a `Cylinder` on the
+  /// same axis: the same number of facets at the same angles, so a cylinder
+  /// just inside the tube stays inside its facets. Regression: a 24-facet
+  /// tube of radius 0.2 around a 48-facet cylinder of radius 0.199 had its
+  /// facet middles inside the cylinder, which showed through in stripes.
+  #[test]
+  fn straight_tube_shares_its_facets_with_a_coaxial_cylinder() {
+    let p = |x: f64, y: f64, z: f64| Point3D { x, y, z };
+    // The angles around the z axis of the rim vertices (not the centers of
+    // a cylinder's end disks).
+    let angles = |tris: &[(Point3D, Point3D, Point3D)]| {
+      let mut out: Vec<f64> = tris
+        .iter()
+        .flat_map(|&(u, v, w)| [u, v, w])
+        .filter(|q| q.x.hypot(q.y) > 0.1)
+        .map(|q| q.y.atan2(q.x).rem_euclid(std::f64::consts::TAU))
+        .collect();
+      out.sort_by(f64::total_cmp);
+      out.dedup_by(|x, y| (*x - *y).abs() < 1e-9);
+      out
+    };
+    for axis in [p(0., 0., 1.), p(0.3, 0.2, 1.)] {
+      // Seen down the axis: rotate it onto z so the angles can be compared.
+      let len = (axis.x * axis.x + axis.y * axis.y + axis.z * axis.z).sqrt();
+      let run = [p(0., 0., 0.), axis];
+      let radii = [0.2, 0.2];
+      let detail = straight_tube_detail(tube_detail(1), &run, &radii);
+      assert_eq!(detail.sides, CYLINDER_SIDES);
+      let tube =
+        tessellate_tube(&run, &radii, (TubeCaps::Open, TubeCaps::Open), detail);
+      let cylinder =
+        tessellate_cylinder(&run[0], &run[1], 0.199, 4, CYLINDER_SIDES);
+      // Express both in a frame whose z axis is the tube's axis.
+      let w = [axis.x / len, axis.y / len, axis.z / len];
+      let u = {
+        let c = v_cross(w, [0.0, 0.0, 1.0]);
+        let c = if v_len(c) < 1e-9 { [1.0, 0.0, 0.0] } else { c };
+        let l = v_len(c);
+        [c[0] / l, c[1] / l, c[2] / l]
+      };
+      let v = v_cross(w, u);
+      let local = |tris: Vec<(Point3D, Point3D, Point3D)>| {
+        let f = |q: Point3D| {
+          let r = [q.x, q.y, q.z];
+          p(v_dot(r, u), v_dot(r, v), v_dot(r, w))
+        };
+        tris
+          .into_iter()
+          .map(|(a, b, c)| (f(a), f(b), f(c)))
+          .collect::<Vec<_>>()
+      };
+      let tube_angles = angles(&local(tube));
+      let cylinder_angles = angles(&local(cylinder));
+      assert_eq!(tube_angles.len(), CYLINDER_SIDES);
+      assert_eq!(tube_angles.len(), cylinder_angles.len());
+      for (a, b) in tube_angles.iter().zip(&cylinder_angles) {
+        assert!((a - b).abs() < 1e-9, "{a} vs {b}");
+      }
+    }
+    // A bent run, or one whose radius changes, keeps the tube's own detail.
+    let bent = [p(0., 0., 0.), p(0., 0., 1.), p(1., 0., 1.)];
+    assert_eq!(
+      straight_tube_detail(tube_detail(1), &bent, &[0.2; 3]).sides,
+      24
+    );
+    let flared = [p(0., 0., 0.), p(0., 0., 1.)];
+    assert_eq!(
+      straight_tube_detail(tube_detail(1), &flared, &[0.2, 0.1]).sides,
+      24
+    );
   }
 }

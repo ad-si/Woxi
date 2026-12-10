@@ -10911,23 +10911,65 @@ pub(crate) fn render_merged_plot_source(
       _ => None,
     }
   });
-  let x_range = pad_pinned_range_ends(
-    fill_range(overrides.x, source.x_range).unwrap_or(source.x_range),
-    overrides.x,
-    padding.as_ref().map(|p| &p.x),
-  );
+  // An axis `Show` leaves to the plots is drawn with the range they
+  // reported (`PlotRange`, unpadded) padded by that explicit padding in
+  // place of the plots' own; a side left `Automatic` keeps theirs.
+  let repad = |unpadded: Option<(f64, f64)>,
+               drawn: (f64, f64),
+               pad: Option<&crate::functions::graphics::AxisPadding>,
+               log: bool| {
+    match (unpadded, pad) {
+      (Some(range), Some(pad))
+        if !log
+          && range.0.is_finite()
+          && range.1.is_finite()
+          && range.0 < range.1 =>
+      {
+        Some(pad.pad_over(range, drawn))
+      }
+      _ => None,
+    }
+  };
+  let x_range = if overrides.x.is_none() {
+    repad(
+      source.plot_range.map(|(x, _)| x),
+      source.x_range,
+      padding.as_ref().map(|p| &p.x),
+      source.log_x,
+    )
+    .unwrap_or(source.x_range)
+  } else {
+    pad_pinned_range_ends(
+      fill_range(overrides.x, source.x_range).unwrap_or(source.x_range),
+      overrides.x,
+      padding.as_ref().map(|p| &p.x),
+    )
+  };
   let pinned_y = fill_range(overrides.y, source.y_range);
-  let y_range = pad_pinned_range_ends(
-    pinned_y.unwrap_or(source.y_range),
-    overrides.y,
-    padding.as_ref().map(|p| &p.y),
-  );
+  let unpadded_y = source.plot_range.map(|(_, y)| y);
+  let repadded_y = if overrides.y.is_none() {
+    repad(
+      unpadded_y,
+      source.y_range,
+      padding.as_ref().map(|p| &p.y),
+      source.log_y,
+    )
+  } else {
+    None
+  };
+  let y_range = repadded_y.unwrap_or_else(|| {
+    pad_pinned_range_ends(
+      pinned_y.unwrap_or(source.y_range),
+      overrides.y,
+      padding.as_ref().map(|p| &p.y),
+    )
+  });
   // A plot cuts its curves at its own range, so they stop at a range that
   // plot pinned and leave the padding empty. A range only `Show` pins cuts
   // nothing: the curves run on through the padding to the edge of the
   // picture, on every side alike.
   if padding.is_some()
-    && let Some(pinned) = pinned_y
+    && let Some(pinned) = pinned_y.or_else(|| repadded_y.and(unpadded_y))
   {
     let own = drawn
       .iter()
@@ -13246,10 +13288,10 @@ pub(crate) fn generate_bar_svg(
 /// WL's `ChartLegends` / `PlotLegends` swatch legend, in points: an
 /// edged square swatch, the label `CHART_LEGEND_TEXT_GAP` right of it in
 /// black 13 pt text, rows `CHART_LEGEND_ROW` apart.
-const CHART_LEGEND_SWATCH: f64 = 8.5;
+pub(crate) const CHART_LEGEND_SWATCH: f64 = 8.5;
 const CHART_LEGEND_TEXT_GAP: f64 = 5.15;
 const CHART_LEGEND_FONT: f64 = 13.0;
-const CHART_LEGEND_ROW: f64 = 18.6;
+pub(crate) const CHART_LEGEND_ROW: f64 = 18.6;
 /// The space between the chart's image and the legend column, and the
 /// margin right of the widest label.
 const CHART_LEGEND_LEFT: f64 = 10.45;
@@ -13307,7 +13349,7 @@ pub(crate) fn chart_legend_column_svg(
 }
 
 /// The space between two entries of a legend laid out as a row, in points.
-const CHART_LEGEND_ROW_GAP: f64 = 14.0;
+pub(crate) const CHART_LEGEND_ROW_GAP: f64 = 14.0;
 
 /// The width a row of chart legend entries takes beside a chart, including
 /// the space before it and the margin after it, in points times `sf`.
@@ -16766,17 +16808,19 @@ pub(crate) fn parse_image_size(
       parse_image_size(&items[0], def_w, def_h)
     }
     // `{{wmin, wmax}, {hmin, hmax}}`: the default size within those
-    // ranges, keeping the aspect ratio where the ranges allow.
+    // ranges, keeping the aspect ratio where the ranges allow. A one-entry
+    // range `{w}` pins that dimension like `{w, w}`, so `{{550}, {440}}`
+    // is a 550-wide picture whose height follows the aspect ratio.
     Expr::List(items)
       if items.len() == 2
         && items
           .iter()
-          .all(|e| matches!(e, Expr::List(r) if r.len() == 2)) =>
+          .all(|e| matches!(e, Expr::List(r) if matches!(r.len(), 1 | 2))) =>
     {
       let range = |e: &Expr| -> Option<(f64, f64)> {
         let Expr::List(r) = e else { return None };
         let lo = crate::functions::math_ast::try_eval_to_f64(&r[0])?;
-        let hi = crate::functions::math_ast::try_eval_to_f64(&r[1])?;
+        let hi = crate::functions::math_ast::try_eval_to_f64(&r[r.len() - 1])?;
         (lo > 0.0 && hi >= lo).then_some((lo, hi))
       };
       let (wr, hr) = (range(&items[0])?, range(&items[1])?);

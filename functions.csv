@@ -2222,7 +2222,7 @@ InverseErfc,"Inverse complementary error function",✅,pure,3.0,2203
 PlotLayout,"Option specifying the layout arrangement of multiple plots",✅,pure,8.0,2203
 ReflectionMatrix,"Gives the reflection matrix for a normal vector",✅,None,6.0,2203
 TTest,"Performs a Student t-test for statistical hypothesis testing",🚫,None,8.0,2203
-ImageFilter,"Applies a filter function to the range-r neighborhood of every pixel in each channel — the edges are repeated so every window is the full square",✅,pure,7.0,2205
+ImageFilter,"Applies a filter function to the range-r neighborhood of every pixel in each channel — the edges are repeated so every window is the full square; Interleaving -> True filters whole pixels",✅,pure,7.0,2205
 DropoutLayer,"Represents a dropout layer in a neural network",🚫,None,11.0,2208
 RegionQ,"Geometric region predicate",✅,pure,10.0,2208
 ShearingTransform,"Shear transformation by an angle along a direction relative to a normal optionally centered at a point",✅,pure,6.0,2208
@@ -2814,7 +2814,7 @@ GeoCircle,"Geodesic circle primitive for GeoGraphics",✅,pure,10.0,2812
 HyperbolicDistribution,"Hyperbolic distribution with parameters for shape and location",✅,pure,8.0,2812
 ImageKeypoints,"",🚫,,8.0,2812
 SectorSpacing,"Option for pie chart sector spacing",✅,pure,7.0,2812
-FindEulerianCycle,"Find an Eulerian cycle traversing every edge once",✅,pure,8.0,2816
+FindEulerianCycle,"Find one or more Eulerian cycles traversing every edge once",✅,pure,8.0,2816
 GaborWavelet,"Gabor wavelet of a given frequency (continuous complex family)",✅,pure,8.0,2816
 MultivariateHypergeometricDistribution,"Represents a multivariate hypergeometric distribution of draws without replacement from an urn with several kinds of balls",✅,pure,8.0,2816
 PolarAxesOrigin,"Option for the origin of polar axes in polar plots",✅,pure,7.0,2816

@@ -885,6 +885,47 @@ mod row_visual_mode {
     // The legend line was redrawn narrower, not left at its 360pt default.
     assert!(!svg.contains("width=\"360\" height=\"45\""));
   }
+
+  /// Regression: squeezing a legend grid in a fixed-size `Pane` measured
+  /// its pictures at their standalone width (360) rather than the smaller
+  /// width a grid draws them at, so the legend grew and was then scaled
+  /// down again and again until its strokes were barely visible.
+  #[test]
+  fn pane_legend_squeeze_keeps_stroke_weight() {
+    clear_state();
+    let svg = interpret(
+      "seg[s__] := Graphics[{s, Line[{{0, 0}, {1, 0}}]}, \
+       AspectRatio -> 1/8]; \
+       ExportString[Pane[Grid[{{Pane[Plot[x, {x, 0, 1}], {250, 154}], \
+       Pane[Plot[x, {x, 0, 1}], {250, 154}]}, \
+       {Grid[{{\" \"}, {seg[Dashed, Red], Text[\"one\"]}, \
+       {seg[Green], Text[\"two two\"]}, {\" \"}}]}}], {500, 280}], \"SVG\"]",
+    )
+    .unwrap();
+    let attr = |tag: &str, name: &str| -> String {
+      let key = format!(" {name}=\"");
+      let from = tag.find(&key).unwrap() + key.len();
+      tag[from..from + tag[from..].find('"').unwrap()].to_string()
+    };
+    let mut legend_lines = 0;
+    for (at, _) in svg.match_indices("<polyline") {
+      let open = svg[..at].rfind("<svg ").unwrap();
+      let tag = &svg[open..open + svg[open..].find('>').unwrap()];
+      let view_box = attr(tag, "viewBox");
+      if view_box.starts_with("0 0 3600") {
+        continue; // a plot's own drawing
+      }
+      legend_lines += 1;
+      // Drawn at a grid picture's size and not scaled from a wider copy,
+      // so its strokes keep their weight.
+      let w: f64 = attr(tag, "width").parse().unwrap();
+      let vb_w: f64 =
+        view_box.split_whitespace().nth(2).unwrap().parse().unwrap();
+      assert!((150.0..=180.0).contains(&w), "legend line {w} wide: {tag}");
+      assert!((vb_w - w).abs() < 1.0, "legend line scaled: {tag}");
+    }
+    assert_eq!(legend_lines, 2, "{svg}");
+  }
 }
 
 /// Regression: a `Row` of `Button`s built with `Map` and placed in a `Grid`

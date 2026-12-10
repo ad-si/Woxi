@@ -3523,6 +3523,41 @@ impl ManipulateState {
 
   /// Apply an interactive checkbox write-back (e.g. `data[[3, 5]] = 1`),
   /// update the affected state variable, and re-render.
+  /// Show `new_text` in every `InputField` display element bound to
+  /// `target`, while it is being typed and not yet submitted.
+  pub fn edit_display_input_field(&mut self, target: &str, new_text: String) {
+    fn walk(
+      node: &mut woxi::functions::graphics::DisplayNode,
+      target: &str,
+      new_text: &str,
+    ) {
+      use woxi::functions::graphics::DisplayNode as N;
+      match node {
+        N::InputField {
+          target: t, text, ..
+        } if t == target => new_text.clone_into(text),
+        N::Panel(child) | N::Backdrop { child, .. } => {
+          walk(child, target, new_text);
+        }
+        N::Grid(rows, ..) => {
+          for cell in rows.iter_mut().flatten() {
+            walk(cell, target, new_text);
+          }
+        }
+        N::Column(children) | N::Row(children) => {
+          for child in children {
+            walk(child, target, new_text);
+          }
+        }
+        N::Opener { content, .. } => walk(content, target, new_text),
+        _ => {}
+      }
+    }
+    for tree in &mut self.display_trees {
+      walk(tree, target, &new_text);
+    }
+  }
+
   pub fn apply_display_mutation(&mut self, mutation: &str) {
     let updated =
       apply_manipulate_mutations(&self.bindings(), &[mutation.to_string()]);
@@ -7668,6 +7703,38 @@ mod tests {
     );
   }
 
+  /// A body showing a large integer as `ToString[…, TraditionalForm]` in a
+  /// fixed-width `Column` wider than its `Pane` breaks the digits into
+  /// hyphenated lines that fit the pane, rather than one line the pane
+  /// cuts off.
+  #[test]
+  fn long_traditional_form_number_breaks_inside_its_pane() {
+    let code = r#"Manipulate[
+      Pane[Text[Style[Column[{
+        ToString[g[k], TraditionalForm] <> " =",
+        ToString[g[m], TraditionalForm]}, ItemSize -> 30], 18]],
+        {400, 300}, Alignment -> {Left, Center}],
+      {{m, 120}, 1, 200, 1},
+      {{g, Factorial}, {Factorial, Fibonacci}}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert_eq!(state.error, None);
+    let svg = state.check_render().unwrap().graphics.unwrap();
+    let lines: Vec<&str> = svg
+      .split("</text>")
+      .filter_map(|chunk| chunk.rfind('>').map(|i| &chunk[i + 1..]))
+      .filter(|t| t.trim().chars().any(|c| c.is_ascii_digit()))
+      .collect();
+    assert!(lines.len() > 3, "{svg}");
+    assert!(lines[0].ends_with('-'), "{lines:?}");
+    // 400 points hold at most 40 digits at 18 points (0.556 em each); the
+    // 540-point column alone would take 54.
+    assert!(lines.iter().all(|l| l.trim().len() <= 41), "{lines:?}");
+    let digits: String = lines.concat().replace('-', "");
+    assert_eq!(digits, woxi::interpret("ToString[120!]").unwrap());
+  }
+
   /// A `Pane[Module[…, Text@Style[TraditionalForm[lhs == rhs], …]], size]`
   /// body driven by a 2D slider draws the typeset identity, not the raw
   /// `TraditionalForm[…]` call as text, and follows the slider.
@@ -11785,6 +11852,22 @@ mod tests {
     );
   }
 
+  /// A choice whose fraction has an inline power followed by more terms
+  /// (`\(\*SuperscriptBox[\(t\), \(2\)] + 9\)`) keeps the spacing written
+  /// around the operator, as the plain numerator (`\(t - 2\)`) does,
+  /// instead of reading `t²+ 9`.
+  #[test]
+  fn choice_label_keeps_spacing_after_an_inline_power() {
+    let code = r#"Manipulate[f, {{f, "a", "curve"}, {"a", "\!\(\*FractionBox[\(t - 2\), \(\*SuperscriptBox[\(t\), \(2\)] + 9\)]\)", "\!\(\*SuperscriptBox[\(t\), \(3\)] - 1\)"}}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let state = ManipulateState::from_expr(&expr).expect("widget should build");
+    let dump = format!("{:?}", state.controls);
+    assert!(
+      dump.contains(r#"value_labels: ["a", "(t - 2)/(t² + 9)", "t³ - 1"]"#),
+      "{dump}"
+    );
+  }
+
   /// A caption can apply a compound head to an argument —
   /// `TraditionalForm[Subscript[f, a][x]]` — which must typeset as the head's
   /// script followed by `(x)`, not leak the raw `Subscript[f, a][x]` source.
@@ -14829,6 +14912,59 @@ mod bare_tabview_tests {
     assert!(state.body.contains("Dynamic[tab]"), "{}", state.body);
   }
 
+  /// A `TabView[panes, n]` with a literal tab only picks the pane the front
+  /// end's tab strip starts on; the reader can still click the others.
+  /// Studio has no tab strip, so it now gets a visible tab selector that
+  /// starts on pane `n`, and every pane stays reachable.
+  /// Self-authored, construct-equivalent example.
+  #[test]
+  fn literal_tab_tabview_gets_a_tab_selector_starting_there() {
+    let code = r#"Manipulate[
+      TabView[{"curve" -> Plot[k x, {x, 0, 1}],
+               "flat" -> Plot[k, {x, 0, 1}],
+               "table" -> Grid[{{k, k^2}}]}, 2],
+      {{k, 2, "k"}, 1, 5, 1}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state = ManipulateState::from_expr(&expr).expect("build widget");
+    assert_eq!(state.error, None);
+    let idx = state
+      .controls
+      .iter()
+      .position(|c| c.name() == "tab")
+      .expect("a tab selector control");
+    match &state.controls[idx] {
+      ControlState::Discrete {
+        values,
+        value_labels,
+        current_index,
+        ..
+      } => {
+        assert_eq!(values, &["1", "2", "3"]);
+        assert_eq!(value_labels, &["curve", "flat", "table"]);
+        assert_eq!(*current_index, 1, "starts on the literal tab");
+      }
+      other => panic!("expected a Discrete control, got {other:?}"),
+    }
+    assert!(state.body.contains("Dynamic[tab]"), "{}", state.body);
+    let render = |tab: i64| {
+      woxi::interpret_with_stdout(&format!(
+        "k = 2; tab = {tab};\n{}",
+        state.body
+      ))
+      .expect("the body must render")
+      .graphics
+    };
+    assert_ne!(render(1), render(2), "the tabs must draw different panes");
+    assert_ne!(render(2), render(3), "the tabs must draw different panes");
+    if let ControlState::Discrete { current_index, .. } =
+      &mut state.controls[idx]
+    {
+      *current_index = 2;
+    }
+    state.reevaluate();
+    assert_eq!(state.error, None);
+  }
+
   /// A `TabView[panes, Dynamic[view]]` at the end of a `Module` body whose
   /// `view` no Manipulate specification declares is driven only by the
   /// front end's own tab strip. Studio has none, so it now gets a visible
@@ -15517,6 +15653,39 @@ mod repeated_option_tests {
     state.apply_button_action(r#"mode = "idle"; tick += del"#);
     assert_eq!(state.text_output.as_deref(), Some("4"));
     assert!(!state.wants_tick(), "a halted simulation needs no timer");
+  }
+
+  /// A hidden 1×1 `Pane` holding `Dynamic[data = …, TrackedSymbols :> …]`
+  /// fills a `DynamicModule` variable that the next `Dynamic` of the row
+  /// draws. The `TrackedSymbols` option kept the pane's content from
+  /// running, so the variable stayed `Null` and the drawing failed.
+  #[test]
+  fn dynamic_with_options_in_hidden_pane_fills_its_variable() {
+    let code = r#"Manipulate[
+      DynamicModule[{data},
+        Row[{
+          Pane[Dynamic[data = Range[k], TrackedSymbols :> {k}],
+            ImageSize -> {1, 1}],
+          Dynamic[Total[data]]}]],
+      {{k, 3}, 1, 10, 1}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    let data = |state: &ManipulateState| {
+      state
+        .state
+        .iter()
+        .find(|(n, _)| n == "data")
+        .map(|(_, v)| v.clone())
+    };
+    assert_eq!(state.error, None);
+    assert_eq!(data(&state).as_deref(), Some("{1, 2, 3}"));
+    assert!(state.current_svg().is_some_and(|svg| svg.contains(">6<")));
+
+    assert!(state.slide_continuous(0, 4.0));
+    state.reevaluate();
+    assert_eq!(data(&state).as_deref(), Some("{1, 2, 3, 4}"));
+    assert!(state.current_svg().is_some_and(|svg| svg.contains(">10<")));
   }
 
   /// As part of a scheduled QA routine, Woxi Studio was tested against a

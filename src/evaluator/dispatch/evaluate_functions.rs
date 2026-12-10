@@ -7096,8 +7096,9 @@ fn evaluate_function_call_ast_inner(
     return crate::functions::graph::find_hamiltonian_cycle_ast(args);
   }
 
-  // FindEulerianCycle[graph] → length-1 list with one Eulerian cycle, or {}
-  if name == "FindEulerianCycle" && args.len() == 1 {
+  // FindEulerianCycle[graph] → length-1 list with one Eulerian cycle, or {};
+  // FindEulerianCycle[graph, k | All] → up to k of them.
+  if name == "FindEulerianCycle" && matches!(args.len(), 1 | 2) {
     return crate::functions::graph::find_eulerian_cycle_ast(args);
   }
 

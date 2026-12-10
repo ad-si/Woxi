@@ -9308,6 +9308,43 @@ mod graphics {
         );
       }
 
+      // A `PlotRangePadding` given to `Show` replaces the padding the plot
+      // drew its automatic range with: it was ignored when only plots were
+      // shown, and added on top of the plot's own padding when a `Graphics`
+      // was shown with them, so the x axis rose off the bottom and lost
+      // the `0` under the origin.
+      #[test]
+      fn show_padding_replaces_the_plot_padding() {
+        let ticks = |code: &str| {
+          export_svg(code)
+            .split("</text>")
+            .filter_map(|t| t.rsplit('>').next())
+            .filter(|l| !l.is_empty() && l.parse::<f64>().is_ok())
+            .collect::<Vec<_>>()
+            .join(" ")
+        };
+        let plot = ticks("Plot[3 x^2, {x, -8, 8}, PlotRangePadding -> 1]");
+        assert_eq!(plot, "-5 0 5 50 100 150");
+        assert_eq!(
+          ticks("Show[Plot[3 x^2, {x, -8, 8}], PlotRangePadding -> 1]"),
+          plot
+        );
+        for code in [
+          "Show[Plot[3 x^2, {x, -8, 8}], Graphics[Point[{1, 1}]], \
+           PlotRangePadding -> 1]",
+          "Show[Plot[3 x^2, {x, -8, 8}, PlotRange -> {{-8, 8}, Automatic}], \
+           Graphics[Point[{1, 1}]], PlotRangePadding -> 1]",
+        ] {
+          assert_eq!(ticks(code), plot, "{code}");
+        }
+        // Without one, the plot keeps its own padding, under which the y
+        // axis runs on below the crossing and the `0` is dropped.
+        assert_eq!(
+          ticks("Show[Plot[3 x^2, {x, -8, 8}], Graphics[Point[{1, 1}]]]"),
+          "-5 5 50 100 150 200"
+        );
+      }
+
       // The curves of a `Show`n plot stop at the pinned `PlotRange`, leaving
       // the padding past it empty, as the standalone plot draws them.
       #[test]
@@ -15246,6 +15283,40 @@ mod plot3d {
       );
     }
 
+    // Regression: `Tube[BezierCurve[…], r]` drew nothing. A tube runs along
+    // the Bezier curve; one between two control points is a straight tube.
+    #[test]
+    fn graphics3d_tube_along_bezier_curve() {
+      assert_eq!(
+        export_svg(
+          "Graphics3D[Tube[BezierCurve[{{0, 0, 0}, {0, 0, 2}}], 0.2]]"
+        ),
+        export_svg("Graphics3D[Tube[{{0, 0, 0}, {0, 0, 2}}, 0.2]]")
+      );
+      let curved = export_svg(
+        "Graphics3D[Tube[BezierCurve[{{0, 0, 0}, {1, 0, 1}, {2, 0, 0}, \
+        {3, 0, 1}}], 0.1]]",
+      );
+      assert!(curved.contains("<polygon"));
+    }
+
+    // A radius per Bezier control point is carried through the curve's own
+    // (cubic, by default) basis: radii {0.001, 0.4, 0.4, 0.001} swell the
+    // tube to (0.001 + 3 0.4 + 3 0.4 + 0.001) / 8 ≈ 0.3 at its middle, not
+    // the full 0.4 a straight-line interpolation between them would reach.
+    #[test]
+    fn graphics3d_tube_bezier_radii_follow_the_bezier_basis() {
+      let tube = front_width(
+        "Tube[BezierCurve[{{0, 0, 0}, {0, 0, 2/3}, {0, 0, 4/3}, {0, 0, 2}}], \
+        {0.001, 0.4, 0.4, 0.001}]",
+      );
+      let expected =
+        front_width("Cylinder[{{0, 0, 0.9}, {0, 0, 1.1}}, 0.30025]");
+      let full = front_width("Cylinder[{{0, 0, 0.9}, {0, 0, 1.1}}, 0.4]");
+      assert!((tube - expected).abs() < 1.5, "{tube} vs {expected}");
+      assert!(full - tube > 10.0, "{tube} vs {full}");
+    }
+
     // Regression: a radius list on `Cylinder`/`Cone` fell back to radius 1.
     // Each axis of a collection takes its own radius from the list.
     #[test]
@@ -17916,6 +17987,37 @@ mod plot3d {
       // The frame ends with the closure.
       woxi::with_manipulate_frame(|| ());
       assert!(!woxi::in_manipulate_frame());
+    }
+
+    /// Regression: a `Manipulate` frame's scene pinned by `PlotRange -> s`
+    /// at the default size kept fitting the box outline, so the picture was
+    /// taller than wide and the pinned cube filled it edge to edge. Wolfram
+    /// frames it by the sphere around the box, in a square picture, so the
+    /// cube keeps one size as `s` changes. An explicit `ViewPoint` at the
+    /// default size keeps the outline fit.
+    #[test]
+    fn manipulate_frame_sphere_frames_pinned_scene_at_default_size() {
+      let scene = |range: &str, opts: &str| {
+        format!(
+          "Graphics3D[{{Line[{{{{0, 0, 0}}, {{0.4, 0.2, 0.5}}}}], \
+           Polygon[{{{{0, 0, 0}}, {{0.5, 0, -0.5}}, {{0, 0.5, -0.5}}}}]}}, \
+           PlotRange -> {range}{opts}]"
+        )
+      };
+      for range in ["1", "2", "{{-1, 1}, {-2, 2}, {-1, 1}}"] {
+        let plain = export_svg(&scene(range, ""));
+        let spherical = export_svg(&scene(range, ", SphericalRegion -> True"));
+        assert_ne!(plain, spherical, "{range}");
+        assert!(spherical.starts_with("<svg width=\"360\" height=\"360\""));
+        let in_frame =
+          woxi::with_manipulate_frame(|| export_svg(&scene(range, "")));
+        assert_eq!(in_frame, spherical, "{range}");
+      }
+      let aimed = scene("1", ", ViewPoint -> {2, -2, 1}");
+      assert_eq!(
+        woxi::with_manipulate_frame(|| export_svg(&aimed)),
+        export_svg(&aimed)
+      );
     }
 
     /// Regression: framing by the sphere around the box ignored how far the
@@ -30110,8 +30212,10 @@ ParametricPlot[f[t], {t, 0, 1}]]",
          (Blend[{{Min[1, 2] - 1, Blend[{Red, Blue}, {1, 1}]}, \
          {3/3, White}}, #3] &), PlotPoints -> 2, MaxRecursion -> 0]",
       );
-      assert!(svg.contains("fill=\"rgb(191,128,191)\""), "{svg}");
-      // A part that is not constant is evaluated for every cell.
+      // The cell blends from the purple at #3 == 0 to white at #3 == 1.
+      assert!(svg.contains("fill=\"rgb(143,32,143)\""), "{svg}");
+      assert!(svg.contains("fill=\"rgb(239,223,239)\""), "{svg}");
+      // A part that is not constant is evaluated for every grid vertex.
       assert_eq!(
         interpret(
           "n = 0; ParametricPlot[{u, v}, {u, 0, 1}, {v, 0, 1}, \
@@ -30119,7 +30223,37 @@ ParametricPlot[f[t], {t, 0, 1}]]",
            PlotPoints -> 3, MaxRecursion -> 0]; n"
         )
         .unwrap(),
-        "4"
+        "9"
+      );
+    }
+
+    /// Regression: the `ColorFunction` of a two-parameter region was
+    /// evaluated at the cell centers, so a line of centers on which the
+    /// function takes a special value (here `x == 0`, which Wolfram never
+    /// samples) painted a whole column of cells in that color. It is
+    /// evaluated at the grid vertices, and a cell whose corners differ is
+    /// blended between their colors.
+    #[test]
+    fn parametric_plot_two_parameters_color_function_at_vertices() {
+      let code = "ParametricPlot[{u, v}, {u, -1, 1}, {v, -1, 1}, \
+                  ColorFunction -> Function[{x, y}, \
+                  If[x == 0, White, If[x > 0, Red, Blue]]], \
+                  ColorFunctionScaling -> False, PlotPoints -> 4, \
+                  MaxRecursion -> 0]";
+      let svg = export_svg(code);
+      assert!(!svg.contains("rgb(255,255,255)"), "{svg}");
+      assert!(svg.contains("fill=\"rgb(255,0,0)\""), "{svg}");
+      assert!(svg.contains("fill=\"rgb(0,0,255)\""), "{svg}");
+      // The middle column blends from blue to red.
+      assert!(svg.contains("fill=\"rgb(159,0,96)\""), "{svg}");
+      // One evaluation per vertex of the 4 x 4 grid.
+      assert_eq!(
+        interpret(&format!(
+          "n = 0; {}; n",
+          code.replace("Function[{x, y}, ", "Function[{x, y}, n++; ")
+        ))
+        .unwrap(),
+        "16"
       );
     }
 
@@ -30149,7 +30283,7 @@ ParametricPlot[f[t], {t, 0, 1}]]",
     }
 
     /// `ColorFunction` paints each cell of a two-parameter region in the
-    /// opaque color the function gives at the cell's center.
+    /// opaque colors the function gives at the cell's corners.
     #[test]
     fn parametric_plot_two_parameters_color_function() {
       let svg = export_svg(
@@ -30179,7 +30313,9 @@ ParametricPlot[f[t], {t, 0, 1}]]",
          ColorFunction -> ({#3, 0, 1 - #4} &), Mesh -> None, \
          PlotPoints -> 2, MaxRecursion -> 0]",
       );
-      assert!(svg.contains("fill=\"rgb(128,0,128)\""), "{svg}");
+      // The single cell blends between its corners' colors.
+      assert!(svg.contains("fill=\"rgb(32,0,223)\""), "{svg}");
+      assert!(svg.contains("fill=\"rgb(223,0,32)\""), "{svg}");
       assert!(!svg.contains("fill=\"rgb(0,0,0)\""), "{svg}");
     }
 
@@ -60678,6 +60814,96 @@ mod manipulate {
     }
   }
 
+  // `{u, {min, max}, ControlType -> Slider2D}` gives one range for both
+  // axes, as `Slider2D[pt, {min, max}]` does; a bound referencing an earlier
+  // control resolves against that control's initial value. The control used
+  // to be dropped from the panel entirely.
+  #[test]
+  fn spec_slider2d_single_scalar_range() {
+    let expr = interpret_to_expr(
+      "Manipulate[p, {{r, 8}, 1, 20}, \
+       {{p, {-3, 1}, \"pt\"}, {-r/2, r/2}, ControlType -> Slider2D}]",
+    )
+    .unwrap();
+    let spec = extract_manipulate_spec(&expr).expect("well-formed Manipulate");
+    match spec.controls.iter().find(|c| c.name() == "p") {
+      Some(ManipulateControl::Slider2D {
+        x_min,
+        x_max,
+        y_min,
+        y_max,
+        x_initial,
+        y_initial,
+        exact_initial,
+        ..
+      }) => {
+        assert_eq!((*x_min, *x_max, *y_min, *y_max), (-4.0, 4.0, -4.0, 4.0));
+        assert_eq!((*x_initial, *y_initial), (-3.0, 1.0));
+        assert_eq!(*exact_initial, [true, true]);
+      }
+      other => panic!("expected Slider2D for p, got {other:?}"),
+    }
+  }
+
+  // Without an initial value the point starts at the minimum corner, exact
+  // when the range is.
+  #[test]
+  fn spec_slider2d_single_scalar_range_default_initial() {
+    let expr =
+      interpret_to_expr("Manipulate[p, {p, {-2, 5}, ControlType -> Slider2D}]")
+        .unwrap();
+    let spec = extract_manipulate_spec(&expr).expect("well-formed Manipulate");
+    match &spec.controls[..] {
+      [
+        ManipulateControl::Slider2D {
+          x_min,
+          x_max,
+          y_min,
+          y_max,
+          x_initial,
+          y_initial,
+          exact_initial,
+          ..
+        },
+      ] => {
+        assert_eq!((*x_min, *x_max, *y_min, *y_max), (-2.0, 5.0, -2.0, 5.0));
+        assert_eq!((*x_initial, *y_initial), (-2.0, -2.0));
+        assert_eq!(*exact_initial, [true, true]);
+      }
+      other => panic!("expected one Slider2D, got {other:?}"),
+    }
+  }
+
+  // The single range argument may also be the corner pair
+  // `{{xmin, ymin}, {xmax, ymax}}`.
+  #[test]
+  fn spec_slider2d_single_corner_pair_range() {
+    let expr = interpret_to_expr(
+      "Manipulate[p, {p, {{0, 1}, {4.5, 3}}, ControlType -> Slider2D}]",
+    )
+    .unwrap();
+    let spec = extract_manipulate_spec(&expr).expect("well-formed Manipulate");
+    match &spec.controls[..] {
+      [
+        ManipulateControl::Slider2D {
+          x_min,
+          x_max,
+          y_min,
+          y_max,
+          x_initial,
+          y_initial,
+          exact_initial,
+          ..
+        },
+      ] => {
+        assert_eq!((*x_min, *x_max, *y_min, *y_max), (0.0, 4.5, 1.0, 3.0));
+        assert_eq!((*x_initial, *y_initial), (0.0, 1.0));
+        assert_eq!(*exact_initial, [true, true]);
+      }
+      other => panic!("expected one Slider2D, got {other:?}"),
+    }
+  }
+
   // A `Locator[Dynamic[p, cb]]` inside a `Dynamic[Graphics[…]]` display
   // element placed among the controls (a 2D "controller" picture) drags the
   // hidden `ControlType -> None` point, so the point becomes a 2D control
@@ -67718,6 +67944,162 @@ mod manipulate {
 
   // ── PopupMenu[…] inside a display element (dynamically many dropdowns) ──
 
+  /// The single display element of `code` built at its initial bindings,
+  /// with those bindings.
+  fn first_display(code: &str) -> (DisplayNode, Vec<(String, String)>) {
+    use woxi::functions::graphics::build_manipulate_display;
+    let expr = interpret_to_expr(code).unwrap();
+    let spec = extract_manipulate_spec(&expr).expect("manipulate spec");
+    assert_eq!(spec.displays.len(), 1, "one trailing display element");
+    let bindings = manipulate_initial_bindings(&spec);
+    let tree = woxi::with_scoped_globals(&bindings, || {
+      build_manipulate_display(&spec.displays[0], &bindings)
+    });
+    (tree, bindings)
+  }
+
+  /// The value `name` holds after running `action` against `bindings`.
+  fn binding_after(
+    bindings: &[(String, String)],
+    action: &str,
+    name: &str,
+  ) -> String {
+    use woxi::functions::graphics::apply_manipulate_button_action;
+    apply_manipulate_button_action(bindings, action)
+      .into_iter()
+      .find(|(n, _)| n == name)
+      .map_or_else(|| panic!("{name} not reported back"), |(_, v)| v)
+  }
+
+  /// `PopupMenu[Dynamic[var, f], …]` drawn as a display element keeps the
+  /// setter `f`: choosing a value runs `f[value, var]`, which here also
+  /// resets a second variable, rather than only assigning `var`.
+  #[test]
+  fn display_popup_menu_runs_its_dynamic_setter() {
+    use woxi::functions::graphics::dynamic_write_back_code;
+    let (tree, bindings) = first_display(
+      "Manipulate[{shape, step}, {{shape, \"a\"}, None}, \
+       {{step, 3}, None}, \
+       PopupMenu[Dynamic[shape, (shape = #; step = 1) &], {\"a\", \"b\"}]]",
+    );
+    let DisplayNode::Popup { target, setter, .. } = &tree else {
+      panic!("expected a Popup, got {tree:?}");
+    };
+    assert_eq!(target, "shape");
+    let setter = setter.as_deref().expect("the Dynamic's setter");
+    let action = dynamic_write_back_code(target, Some(setter), "\"b\"");
+    assert_eq!(binding_after(&bindings, &action, "shape"), "\"b\"");
+    assert_eq!(binding_after(&bindings, &action, "step"), "1");
+  }
+
+  /// Without a setter (or with `Automatic`), a choice is a plain assignment.
+  #[test]
+  fn dynamic_write_back_without_setter_assigns() {
+    use woxi::functions::graphics::dynamic_write_back_code;
+    assert_eq!(dynamic_write_back_code("x[[2]]", None, "5"), "x[[2]] = 5");
+    let (tree, _) = first_display(
+      "Manipulate[s, {{s, 1}, None}, \
+       PopupMenu[Dynamic[s, Automatic], {1, 2}]]",
+    );
+    let DisplayNode::Popup { setter, .. } = &tree else {
+      panic!("expected a Popup, got {tree:?}");
+    };
+    assert_eq!(*setter, None);
+  }
+
+  /// `InputField[Dynamic[n, f], Number, FieldSize -> 4]` in a display is a
+  /// live text box (not its source text) showing `n`'s value; submitting
+  /// text runs the setter with the number read from it, and text that is
+  /// not a number leaves `n` alone.
+  #[test]
+  fn display_number_input_field_writes_through_its_setter() {
+    use woxi::functions::graphics::input_field_commit_code;
+    let (tree, bindings) = first_display(
+      "Manipulate[n, {{n, 2}, None}, \
+       Row[{InputField[Dynamic[n, (If[IntegerQ[#], n = Clip[#, {1, 5}]]) &], \
+       Number, FieldSize -> 4], \" / 5\"}]]",
+    );
+    let DisplayNode::Row(children) = &tree else {
+      panic!("expected a Row, got {tree:?}");
+    };
+    let DisplayNode::InputField {
+      target,
+      setter,
+      kind,
+      text,
+      width,
+      enabled,
+    } = &children[0]
+    else {
+      panic!("expected an InputField, got {:?}", children[0]);
+    };
+    assert_eq!(target, "n");
+    assert_eq!(kind, "Number");
+    assert_eq!(text, "2");
+    assert_eq!(*width, Some(4.0));
+    assert!(*enabled);
+    let commit = |typed: &str| {
+      let code =
+        input_field_commit_code(kind, target, setter.as_deref(), typed);
+      binding_after(&bindings, &code, "n")
+    };
+    assert_eq!(commit("4"), "4");
+    assert_eq!(commit("17"), "5", "the setter clips the entry");
+    assert_eq!(commit("2.5"), "2", "the setter rejects a non-integer");
+    assert_eq!(commit("abc"), "2", "a Number field ignores non-numbers");
+    assert_eq!(commit(""), "2");
+  }
+
+  /// A `String` field stores the typed text verbatim (quotes and
+  /// backslashes included); an `Expression` field (the default type)
+  /// stores the parsed expression.
+  #[test]
+  fn display_string_and_expression_input_fields() {
+    use woxi::functions::graphics::input_field_commit_code;
+    let (tree, bindings) = first_display(
+      "Manipulate[{s, e}, {{s, \"hi\"}, None}, {{e, 1}, None}, \
+       Column[{InputField[Dynamic[s], String], InputField[Dynamic[e]]}]]",
+    );
+    let DisplayNode::Column(children) = &tree else {
+      panic!("expected a Column, got {tree:?}");
+    };
+    let fields: Vec<(String, String, String)> = children
+      .iter()
+      .map(|c| match c {
+        DisplayNode::InputField {
+          target, kind, text, ..
+        } => (target.clone(), kind.clone(), text.clone()),
+        other => panic!("expected an InputField, got {other:?}"),
+      })
+      .collect();
+    assert_eq!(
+      fields,
+      vec![
+        ("s".to_string(), "String".to_string(), "hi".to_string()),
+        ("e".to_string(), "Expression".to_string(), "1".to_string()),
+      ]
+    );
+    let typed = r#"say "a\b""#;
+    let code = input_field_commit_code("String", "s", None, typed);
+    assert_eq!(binding_after(&bindings, &code, "s"), r#""say \"a\\b\"""#);
+    let code = input_field_commit_code("Expression", "e", None, "x^2 + 1");
+    assert_eq!(binding_after(&bindings, &code, "e"), "1 + x^2");
+  }
+
+  /// The Playground receives the field (and a popup's setter) as JSON.
+  #[test]
+  fn display_input_field_json() {
+    use woxi::functions::graphics::render_manipulate_display;
+    let json = render_manipulate_display(
+      "InputField[Dynamic[k, (k = Round[#]) &], Number, FieldSize -> 3]",
+      &[("k".to_string(), "7".to_string())],
+    );
+    assert_eq!(
+      json,
+      r#"{"kind":"inputfield","target":"k","setter":"(k = Round[#1]) & ","type":"Number","text":"7","width":3,"enabled":true}"#
+    );
+  }
+
   /// A Demonstrations idiom: one `PopupMenu` per slot of a shared list
   /// variable, generated by mapping a pure function over `Range[count]`
   /// (not `Table` with a named iterator — `Dynamic` is `HoldFirst`, and
@@ -72563,9 +72945,11 @@ mod tube_and_cap_form {
     assert!(straight > 0, "a straight tube must be capped");
     // Rounded elbows at the two corners would add two more pairs of
     // hemispheres, tripling the count; only a few degenerate facets differ.
+    // (A straight tube is faceted like a `Cylinder`, twice as finely as a
+    // bent one, so its caps have twice the facets.)
     let bent = cap_polygons("{{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 1}}");
     assert!(
-      (bent - straight).abs() * 10 < straight,
+      (2 * bent - straight).abs() * 10 < straight,
       "bent: {bent}, straight: {straight}"
     );
   }
@@ -85445,6 +85829,29 @@ mod field_plot_conformance {
     assert!(height(&svg) > height(&one_line) + 20.0, "{svg}");
   }
 
+  /// A product of styled pieces (`Style[a, Red] Style[b, Blue]`) as a frame
+  /// label sets its factors side by side, each keeping its own styling,
+  /// in a `Graphics` frame (where it used to vanish) as in a `Plot`.
+  #[test]
+  fn styled_product_frame_label_keeps_each_factor_style() {
+    for head in ["Graphics[{}", "Plot[x, {x, 0, 1}"] {
+      for label in [
+        "Style[\"p\", Red, 16] Style[\"q\", Blue, 16]",
+        "\"p\" Style[\"q\", Blue, 16]",
+      ] {
+        let svg = export_svg(&format!(
+          "{head}, Frame -> True, FrameLabel -> {{{{None, None}}, {{None, {label}}}}}]"
+        ));
+        assert!(
+          svg.contains("fill=\"rgb(0,0,255)\""),
+          "{head} {label}: {svg}"
+        );
+        assert!(svg.contains(">q</tspan>"), "{head} {label}: {svg}");
+        assert!(svg.contains(">p"), "{head} {label}: {svg}");
+      }
+    }
+  }
+
   #[test]
   fn density_plot_mesh_is_translucent_black() {
     let svg = export_svg(
@@ -95968,6 +96375,62 @@ fn unboxed_pinned_scene_from_a_distant_view_point_fits_its_outline() {
   assert_eq!(boxed, boxed_sphere);
 }
 
+/// Regression: an unboxed `Graphics3D` pinned to a 6 × 3 × 5.1 `PlotRange`
+/// at `ImageSize -> {400, 400}` and seen from `ViewPoint -> {4, 3, 1}`
+/// (5.1 box sides away, closer than `DISTANT_VIEW_POINT`) fits the outline
+/// of its box to the picture, also inside a `Manipulate` frame: Wolfram's
+/// snapshot of a Demonstration's dissected solid drawn this way is 1.33×
+/// the sphere-framed size. Woxi framed it by the sphere around the box.
+#[test]
+fn unboxed_pinned_scene_from_a_moderately_distant_view_point_fits_its_outline()
+{
+  let svg = |extra: &str| {
+    woxi::interpret(&format!(
+      "ExportString[Graphics3D[{{Polygon[{{{{-3, 0, -2.1}}, {{3, 0, -2.1}}, \
+       {{3, 3, 3}}}}], Polygon[{{{{0, 0, 0}}, {{2, 2, 1}}, {{0, 3, 0}}, \
+       {{-1, 1, 2}}}}]}}, Boxed -> False, ViewPoint -> {{4, 3, 1}}, \
+       PlotRange -> {{{{-3, 3}}, {{0, 3}}, {{-2.1, 3}}}}, \
+       ImageSize -> {{400, 400}}{extra}], \"SVG\"]"
+    ))
+    .unwrap()
+  };
+  // The vertical extent of the drawn polygons.
+  let height = |svg: &str| {
+    let ys: Vec<f64> = svg
+      .split("points=\"")
+      .skip(1)
+      .flat_map(|rest| {
+        rest[..rest.find('"').unwrap()]
+          .split_whitespace()
+          .filter_map(|pt| pt.split(',').nth(1)?.parse::<f64>().ok())
+          .collect::<Vec<_>>()
+      })
+      .collect();
+    ys.iter().copied().fold(f64::MIN, f64::max)
+      - ys.iter().copied().fold(f64::MAX, f64::min)
+  };
+  for framed in [false, true] {
+    let draw = |extra: &str| {
+      if framed {
+        woxi::with_manipulate_frame(|| svg(extra))
+      } else {
+        svg(extra)
+      }
+    };
+    let automatic = draw("");
+    assert_eq!(
+      automatic,
+      draw(", SphericalRegion -> False"),
+      "framed: {framed}"
+    );
+    let ratio = height(&automatic) / height(&draw(", SphericalRegion -> True"));
+    assert!(
+      (1.28..1.38).contains(&ratio),
+      "framed: {framed}: expected about 1.33× the sphere framing, got {ratio}"
+    );
+  }
+}
+
 /// Regression: an unboxed `Graphics3D` pinned to a `PlotRange` and seen
 /// from a distant `ViewPoint` straight down a coordinate axis is framed by
 /// the sphere around its box, also inside a `Manipulate` frame: Wolfram's
@@ -96232,4 +96695,24 @@ fn text_offset_moves_a_stacked_fraction_by_its_compact_box() {
     assert!((x_left - x0) - (x0 - x_right) < 0.05, "{label}");
     assert!(x_left - x0 < 1.5 * fs, "{label}: {x_left} vs {x0}");
   }
+}
+
+/// A `Show` that combines a plot with a plain `Graphics` is drawn by the
+/// `Graphics` renderer, whose automatic ticks end on the multiple of the
+/// step at the range's end even when the quotient rounds just short of it
+/// (`1.2 / 0.2` is `5.999…`, `0.3 / 0.05` is `5.999…`).
+#[test]
+fn show_with_graphics_labels_the_tick_at_the_plot_range_end() {
+  let svg = export_svg(
+    "Show[Plot[x, {x, 0, 1}, PlotRange -> {-0.2, 1.2}, Frame -> True], \
+     Graphics[Text[\"a\", {0.5, 0.5}]]]",
+  );
+  assert_eq!(tick_label_count(&svg, "1.2"), 1, "{svg}");
+  assert_eq!(tick_label_count(&svg, "-0.2"), 1, "{svg}");
+  let svg = export_svg(
+    "Show[Plot[x, {x, 0, 1}, PlotRange -> {{0, 1}, {-0.05, 0.3}}, \
+     Frame -> True], Graphics[Point[{0.5, 0.1}]]]",
+  );
+  assert_eq!(tick_label_count(&svg, "0.30"), 1, "{svg}");
+  assert_eq!(tick_label_count(&svg, "-0.05"), 1, "{svg}");
 }

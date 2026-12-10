@@ -184,6 +184,112 @@ mod column_visual_mode {
     }
   }
 
+  /// The `y` of every `<text>` in `svg`, in order.
+  fn svg_text_ys(svg: &str) -> Vec<f64> {
+    svg
+      .split("<text ")
+      .skip(1)
+      .filter_map(|t| {
+        let start = t.find(" y=\"")? + 4;
+        t[start..].split('"').next()?.parse().ok()
+      })
+      .collect()
+  }
+
+  // Regression: a number too long for a fixed-width column ran past its
+  // edge as one line and was clipped. It breaks across lines like the
+  // front end does, each broken piece ending in a hyphen.
+  #[test]
+  fn fixed_width_column_breaks_a_long_string_number() {
+    clear_state();
+    for number in ["ToString[Factorial[150]]", "IntegerString[150!]"] {
+      let svg = export_svg(&format!(
+        "Text[Style[Column[{{\"n! =\", {number}}}, ItemSize -> 20], 20]]"
+      ));
+      let lines = svg_texts(&svg);
+      assert!(lines.len() > 3, "{number}: {svg}");
+      let digits = lines[1..].iter().map(|l| l.trim()).collect::<Vec<_>>();
+      for piece in &digits[..digits.len() - 1] {
+        assert!(piece.ends_with('-'), "{number}: {digits:?}");
+        assert!(piece.len() > 20, "{number}: {digits:?}");
+      }
+      assert_eq!(
+        digits.concat().replace('-', ""),
+        interpret("ToString[Factorial[150]]").unwrap(),
+        "{number}"
+      );
+    }
+  }
+
+  // Regression: a number typeset as inline box code (`ToString[n,
+  // TraditionalForm]`) was kept on one line, however long; it shows as
+  // its digits, so it breaks like them.
+  #[test]
+  fn fixed_width_column_breaks_a_traditional_form_number() {
+    clear_state();
+    let svg = export_svg(
+      "Text[Style[Column[{ToString[Factorial[n], TraditionalForm], \
+       ToString[2^300, TraditionalForm]}, ItemSize -> 20], 20]]",
+    );
+    let lines = svg_texts(&svg);
+    assert!(lines.len() > 2, "{svg}");
+    assert!(lines[1].ends_with('-'), "{lines:?}");
+    assert_eq!(
+      lines[1..].concat().replace('-', ""),
+      interpret("ToString[2^300]").unwrap()
+    );
+    // A short number and words are left as they are.
+    let short = svg_texts(&export_svg(
+      "Text[Style[Column[{ToString[12345, TraditionalForm], \"a b\"}, \
+       ItemSize -> 20], 20]]",
+    ));
+    assert_eq!(short.len(), 2, "{short:?}");
+  }
+
+  // Regression: a fixed-width column wider than the `Pane` holding it
+  // broke its text at the column's width, so the pane cut every line off
+  // at its edge. The text breaks at the pane's width instead.
+  #[test]
+  fn fixed_width_column_in_narrower_pane_breaks_at_the_pane() {
+    clear_state();
+    let svg = export_svg(
+      "Pane[Text[Style[Column[{\"x =\", ToString[3^400]}, ItemSize -> 28], \
+       20]], {300, 400}]",
+    );
+    assert!(svg.starts_with("<svg width=\"300\""), "{svg}");
+    let lines = svg_texts(&svg);
+    assert!(lines.len() > 3, "{svg}");
+    for line in &lines[1..] {
+      // A digit is at least 0.55 em wide, so 27 of them fill 300 points.
+      assert!(line.trim().len() <= 28, "{lines:?}");
+    }
+    assert_eq!(
+      lines[1..].concat().replace('-', ""),
+      interpret("ToString[3^400]").unwrap()
+    );
+  }
+
+  // Regression: the lines of a text item broken onto several lines were
+  // drawn a font size apart while its row was sized at the text line
+  // pitch, so the more lines, the further the block sank below the item
+  // above it.
+  #[test]
+  fn wrapped_text_item_lines_stack_at_the_row_pitch() {
+    clear_state();
+    for n in [2, 12] {
+      let svg = export_svg(&format!(
+        "Text[Style[Column[{{\"a =\", StringRiffle[Table[\"word word word \
+         word word word\", {n}]]}}, ItemSize -> 20], 20]]"
+      ));
+      let ys = svg_text_ys(&svg);
+      assert!(ys.len() > 2, "{svg}");
+      let pitch = ys[2] - ys[1];
+      assert!((pitch - 25.6).abs() < 0.2, "{ys:?}");
+      // The first item sits a line above the first wrapped line.
+      assert!((ys[1] - ys[0] - pitch).abs() < 0.2, "{n}: {ys:?}");
+    }
+  }
+
   // Regression: a `Row` mixing text with a typeset item, in a fixed-width
   // `Column`, was drawn as one line far wider than the column; it breaks
   // between its items and between the words of its strings.
@@ -206,6 +312,106 @@ mod column_visual_mode {
       assert!(lines.iter().all(|l| !l.starts_with(' ')), "{column}: {svg}");
       assert!(lines.iter().any(|l| l.contains("second value.")), "{svg}");
     }
+  }
+
+  // Regression: a number wider than a fixed-width `Column` by itself ran
+  // past the column's edge on one line; the front end breaks it between
+  // its digits, ending every broken line in a hyphen.
+  #[test]
+  fn fixed_width_column_breaks_a_long_number() {
+    clear_state();
+    for column in [
+      "Column[{Row[{\"x = \", N[1/7, 200]}]}, ItemSize -> 20]",
+      "Text[Column[{Row[{\"x = \", N[1/7, 200], \" end\"}]}, ItemSize -> 20]]",
+    ] {
+      let svg = export_svg(column);
+      assert!(svg.starts_with("<svg width=\"280\""), "{column}: {svg}");
+      let lines = svg_texts(&svg);
+      let digits: Vec<&String> = lines
+        .iter()
+        .filter(|l| l.starts_with(['0', '1', '2', '4', '5', '7', '8']))
+        .collect();
+      assert!(digits.len() >= 3, "{column}: {svg}");
+      // Every line but the last ends in a hyphen, and the digits read back
+      // as the number.
+      let (last, broken) = digits.split_last().unwrap();
+      assert!(broken.iter().all(|l| l.ends_with('-')), "{svg}");
+      assert!(!last.ends_with('-'), "{svg}");
+      let joined: String = digits
+        .iter()
+        .map(|l| l.trim_end_matches('-').trim_end_matches(" end"))
+        .collect();
+      assert!(joined.starts_with("0.142857142857"), "{joined}");
+      assert_eq!(joined.len(), 202, "{joined}");
+    }
+  }
+
+  // Regression: a long integer, and a word too long for a line, ran past
+  // the edge of a fixed-width `Column`. The integer breaks between its
+  // digits (keeping its digit groups) with a hyphen ending each broken
+  // line; the word breaks between its letters with no mark.
+  #[test]
+  fn fixed_width_column_breaks_a_long_integer_and_word() {
+    clear_state();
+    let svg =
+      export_svg("Text[Column[{Row[{\"n = \", 10^80}]}, ItemSize -> 15]]");
+    assert!(svg.starts_with("<svg width=\"210\""), "{svg}");
+    let lines = svg_texts(&svg);
+    let digits: Vec<&String> =
+      lines.iter().filter(|l| l.starts_with(['0', '1'])).collect();
+    assert!(digits.len() >= 2, "{svg}");
+    let (last, broken) = digits.split_last().unwrap();
+    assert!(broken.iter().all(|l| l.ends_with('-')), "{svg}");
+    assert!(!last.ends_with('-'), "{svg}");
+    let joined: String = digits.iter().map(|l| l.as_str()).collect();
+    assert_eq!(
+      joined
+        .chars()
+        .filter(char::is_ascii_digit)
+        .collect::<String>(),
+      format!("1{}", "0".repeat(80))
+    );
+    // A digit group's gap is not drawn at either side of a break.
+    assert!(
+      digits
+        .iter()
+        .all(|l| !l.starts_with('\u{2009}') && !l.contains("\u{2009}-")),
+      "{svg}"
+    );
+
+    let word = "x".repeat(120);
+    let svg = export_svg(&format!(
+      "Text[Column[{{Row[{{\"w = \", \"{word}\"}}]}}, ItemSize -> 15]]"
+    ));
+    assert!(svg.starts_with("<svg width=\"210\""), "{svg}");
+    let lines = svg_texts(&svg);
+    let pieces: Vec<&String> =
+      lines.iter().filter(|l| l.starts_with('x')).collect();
+    assert!(pieces.len() >= 2, "{svg}");
+    assert_eq!(pieces.iter().map(|l| l.as_str()).collect::<String>(), word);
+  }
+
+  // Regression: a `Column` nested in a fixed-width `Column` drew its rows
+  // on one line each, however wide; its rows flow in the outer width too.
+  #[test]
+  fn column_nested_in_fixed_width_column_wraps_its_rows() {
+    clear_state();
+    let svg = export_svg(
+      "Text[Column[{\"title\", Column[Table[Row[{k, \" = \", 10^60 k}], \
+       {k, 1, 3}]]}, ItemSize -> 15]]",
+    );
+    let width: f64 = svg
+      .split("width=\"")
+      .nth(1)
+      .and_then(|t| t.split('"').next())
+      .and_then(|w| w.parse().ok())
+      .unwrap();
+    assert!(width < 230.0, "{svg}");
+    let lines = svg_texts(&svg);
+    assert!(
+      lines.iter().filter(|l| l.ends_with('-')).count() >= 3,
+      "{svg}"
+    );
   }
 
   // Regression: a `Row` of styled text items (no picture among them) in a

@@ -7608,8 +7608,9 @@ fn evaluated_wrapper_svg(expr: &Expr) -> Option<String> {
     // `Dynamic[expr]` displays the value `expr` has now — a front end
     // shows the content, never the wrapper. (Script-mode *text* output
     // keeps the wrapper, matching wolframscript; this is the picture path,
-    // which is what a notebook shows.)
-    "Dynamic" if args.len() == 1 => {
+    // which is what a notebook shows.) Its options (`TrackedSymbols`,
+    // `UpdateInterval`, …) only say when the front end refreshes it.
+    "Dynamic" if !args.is_empty() => {
       let value = crate::evaluator::evaluate_expr_to_expr(&args[0]).ok()?;
       Some(expr_to_svg(&unquoted_display_string(&value)))
     }
@@ -9154,11 +9155,15 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
     {
       // `Pane[content, BaseStyle -> directives]` sets its content in those
       // directives, the way a `Framed` or `Panel` with a `BaseStyle` does.
+      // A `Background` among them fills the whole pane box.
       if name == "Pane"
         && let Some(styled) =
           crate::functions::graphics::frame_base_styled_args(args)
       {
-        return expr_to_svg(&call("Pane", styled));
+        return crate::functions::graphics::with_pane_base_style_background(
+          expr_to_svg(&call("Pane", styled)),
+          &args[1..],
+        );
       }
       let pane_size = pane_fixed_size(args);
       // A grid in a Pane of known width sizes its `ItemSize -> Scaled[f]`
@@ -9229,6 +9234,7 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
               .then(|| {
                 crate::functions::graphics::grid_wrapped_to_pane_width(
                   &args[0],
+                  w,
                   natural - w,
                 )
               })
@@ -9308,6 +9314,7 @@ fn styled_expr_to_svg(expr: &Expr) -> String {
             .then(|| {
               crate::functions::graphics::grid_wrapped_to_pane_width(
                 &args[0],
+                w,
                 natural - w,
               )
             })

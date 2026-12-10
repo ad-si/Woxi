@@ -1263,3 +1263,102 @@ mod shown_plot_grid_lines {
     assert!(lines.iter().all(|l| !l.contains("opacity")), "{svg}");
   }
 }
+
+mod surface_plot_legends {
+  use super::*;
+
+  /// The `y` of the `<text>` element showing exactly `label`.
+  fn label_y(svg: &str, label: &str) -> f64 {
+    let end = svg.find(&format!(">{label}</text>")).unwrap();
+    let start = svg[..end].rfind("<text ").unwrap();
+    let tag = &svg[start..end];
+    let at = tag.find(" y=\"").unwrap() + 4;
+    tag[at..at + tag[at..].find('"').unwrap()].parse().unwrap()
+  }
+
+  const SURFACE: &str = "x y, {x, -1, 1}, {y, -1, 1}, PlotPoints -> 4";
+
+  #[test]
+  fn legend_placed_below_keeps_the_width_and_adds_a_row() {
+    let plain = svg_of(&format!("Plot3D[{SURFACE}]"));
+    let svg = svg_of(&format!(
+      "Plot3D[{SURFACE}, PlotLegends -> Placed[{{\"QQQ\"}}, Bottom]]"
+    ));
+    assert_eq!(root_attr(&svg, "width"), root_attr(&plain, "width"));
+    let h = root_attr(&plain, "height");
+    assert!(root_attr(&svg, "height") > h, "{svg}");
+    assert!(label_y(&svg, "QQQ") > h);
+  }
+
+  #[test]
+  fn legend_placed_above_moves_the_picture_down() {
+    let plain = svg_of(&format!("Plot3D[{SURFACE}]"));
+    let svg = svg_of(&format!(
+      "Plot3D[{SURFACE}, PlotLegends -> Placed[{{\"QQQ\"}}, Top]]"
+    ));
+    assert_eq!(root_attr(&svg, "width"), root_attr(&plain, "width"));
+    let grown = root_attr(&svg, "height") - root_attr(&plain, "height");
+    assert!(grown > 0.0);
+    assert!(label_y(&svg, "QQQ") < grown);
+    assert!(svg.contains("<g transform=\"translate(0,"), "{svg}");
+  }
+
+  #[test]
+  fn legend_beside_by_default_widens_the_picture() {
+    let plain = svg_of(&format!("Plot3D[{SURFACE}]"));
+    let svg = svg_of(&format!("Plot3D[{SURFACE}, PlotLegends -> {{\"QQQ\"}}]"));
+    assert!(root_attr(&svg, "width") > root_attr(&plain, "width"));
+    assert_eq!(root_attr(&svg, "height"), root_attr(&plain, "height"));
+  }
+
+  #[test]
+  fn show_keeps_the_legends_of_all_surface_plots() {
+    let svg = svg_of(
+      "Show[Plot3D[x y, {x, -1, 1}, {y, -1, 1}, PlotPoints -> 4, \
+       PlotStyle -> Red, PlotLegends -> Placed[{\"QQQ\"}, Bottom]], \
+       Plot3D[x, {x, -1, 1}, {y, -1, 1}, PlotPoints -> 4, \
+       PlotStyle -> Blue, PlotLegends -> Placed[{\"ZZZ\"}, Bottom]]]",
+    );
+    // Both entries share one row below the picture, each with the swatch
+    // of its own surface.
+    assert_eq!(label_y(&svg, "QQQ"), label_y(&svg, "ZZZ"));
+    let swatch_before = |label: &str| {
+      let at = svg.find(&format!(">{label}</text>")).unwrap();
+      let rect = svg[..at].rfind("<rect ").unwrap();
+      svg[rect..at].to_string()
+    };
+    assert!(swatch_before("QQQ").contains("fill=\"rgb(255,0,0)\""));
+    assert!(swatch_before("ZZZ").contains("fill=\"rgb(0,0,255)\""));
+  }
+
+  #[test]
+  fn a_pane_fitting_the_plot_keeps_its_legend() {
+    // The 360-wide picture is redrawn to fit the narrower pane from its
+    // symbolic form, which carries the legend.
+    let svg = svg_of(&format!(
+      "Pane[Plot3D[{SURFACE}, PlotLegends -> Placed[{{\"QQQ\"}}, Bottom]], \
+       {{300, 400}}]"
+    ));
+    assert_eq!(root_attr(&svg, "width"), 300.0);
+    assert!(svg.contains(">QQQ</text>"), "{svg}");
+  }
+
+  #[test]
+  fn show_keeps_the_legend_of_a_later_surface_plot() {
+    let svg = svg_of(
+      "Show[Plot3D[x, {x, -1, 1}, {y, -1, 1}, PlotPoints -> 4], \
+       Plot3D[x y, {x, -1, 1}, {y, -1, 1}, PlotPoints -> 4, \
+       PlotStyle -> Green, PlotLegends -> {\"QQQ\"}]]",
+    );
+    assert_eq!(svg.matches(">QQQ</text>").count(), 1, "{svg}");
+  }
+
+  #[test]
+  fn show_of_a_surface_plot_without_legends_is_unchanged() {
+    let svg = svg_of(
+      "Show[Plot3D[x y, {x, -1, 1}, {y, -1, 1}, PlotPoints -> 4], \
+       Plot3D[x, {x, -1, 1}, {y, -1, 1}, PlotPoints -> 4]]",
+    );
+    assert!(!svg.contains("stroke-opacity=\"0.637\""), "{svg}");
+  }
+}
