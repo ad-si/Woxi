@@ -444,15 +444,15 @@ fn parse_single_cell(s: &str) -> crate::notebook::Cell {
   // form `name -> value` / `name :> value`, so a part with no rule arrow that
   // starts with `"` is the style name. Picking it (rather than the last part)
   // keeps the trailing options out of the extracted content.
-  let style_idx = style_idx
-    .or_else(|| {
-      parts.iter().enumerate().skip(1).find_map(|(i, part)| {
-        let t = part.trim();
-        let is_option = t.contains("->") || t.contains(":>");
-        (!is_option && t.starts_with('"')).then_some(i)
-      })
+  let style_idx = style_idx.or_else(|| {
+    parts.iter().enumerate().skip(1).find_map(|(i, part)| {
+      let t = part.trim();
+      (!is_cell_option(t) && t.starts_with('"')).then_some(i)
     })
-    .unwrap_or(parts.len() - 1);
+  });
+  let Some(style_idx) = style_idx else {
+    return parse_unstyled_cell(&parts);
+  };
 
   let style_str = parts[style_idx].trim();
   let style_str = style_str.trim_matches('"').trim();
@@ -472,6 +472,43 @@ fn parse_single_cell(s: &str) -> crate::notebook::Cell {
     }
   }
 
+  Cell {
+    style,
+    content,
+    collapsed,
+  }
+}
+
+/// Is this top-level part of a `Cell[…]` an option (`name -> value` or
+/// `name :> value`) rather than content or a style name?
+fn is_cell_option(part: &str) -> bool {
+  part.contains("->") || part.contains(":>")
+}
+
+/// A `Cell[content, opt -> …, …]` that names no style at all, as a
+/// notebook exported from the Wolfram Cloud stores its Manipulate widget
+/// (`Cell[BoxData[…], ShowCellBracket -> False, …]`). Everything before
+/// the first option is the content; the options are not part of it. Box
+/// content is a typeset result to display (the FrontEnd never treats a
+/// style-less box cell as editable source), so it becomes an Output cell,
+/// while plain text content stays prose.
+fn parse_unstyled_cell(parts: &[&str]) -> crate::notebook::Cell {
+  let first_option = parts
+    .iter()
+    .skip(1)
+    .position(|p| is_cell_option(p.trim()))
+    .map_or(parts.len(), |i| i + 1);
+  let raw_content = parts[..first_option].join(",");
+  let style = if raw_content.trim_start().starts_with("BoxData[") {
+    CellStyle::Output
+  } else {
+    CellStyle::Text
+  };
+  let content = stored_raster_image_box(style, &raw_content)
+    .unwrap_or_else(|| extract_cell_content(&raw_content));
+  let collapsed = parts[first_option..]
+    .iter()
+    .any(|opt| is_cell_open_false(opt));
   Cell {
     style,
     content,
@@ -6417,6 +6454,69 @@ StyleDefinitions->"Default.nb"
     );
     assert_eq!(slide_ranges(&styles), [0..3, 3..5]);
     assert_eq!(nb.screen_style_environment.as_deref(), Some("SlideShow"));
+  }
+
+  /// A cell that names no style (as the Wolfram Cloud exports a Manipulate
+  /// widget) keeps box content as an Output cell and leaves its trailing
+  /// options out of the content, rather than mistaking the last option for
+  /// the style.
+  #[test]
+  fn unstyled_box_cell_is_output_without_its_options() {
+    let nb = parse_notebook(
+      "Notebook[{\n\
+       Cell[BoxData[RowBox[{\"x\", \"+\", \"1\"}]],\n \
+       ShowCellBracket->False,\n CellMargins->{{1, 1}, {1, 1}},\n \
+       TextAlignment->Left]\n}]",
+    )
+    .unwrap();
+    let cells = nb.flat_cells();
+    assert_eq!(cells.len(), 1);
+    let cell = cells[0].1;
+    assert_eq!(cell.style, CellStyle::Output);
+    assert!(!cell.content.contains("TextAlignment"), "{}", cell.content);
+    assert!(
+      !cell.content.contains("ShowCellBracket"),
+      "{}",
+      cell.content
+    );
+    assert!(!cell.collapsed);
+  }
+
+  #[test]
+  fn unstyled_text_cell_stays_text_and_honors_cell_open() {
+    let nb = parse_notebook(
+      "Notebook[{Cell[\"plain words\", CellOpen->False, FontSize->12]}]",
+    )
+    .unwrap();
+    let cells = nb.flat_cells();
+    let cell = cells[0].1;
+    assert_eq!(cell.style, CellStyle::Text);
+    assert_eq!(cell.content, "plain words");
+    assert!(cell.collapsed);
+  }
+
+  /// A style-less stored Manipulate dump is rebuilt into its source.
+  #[test]
+  fn unstyled_manipulate_dump_is_reconstructed() {
+    let nb = parse_notebook(
+      "Notebook[{\n\
+       Cell[BoxData[TagBox[StyleBox[DynamicModuleBox[{$CellContext`k$$ = 2},\n \
+       DynamicBox[Manipulate`ManipulateBoxes[1, StandardForm,\n \
+       \"Variables\" :> {$CellContext`k$$ = 2},\n \
+       \"Body\" :> $CellContext`k$$^2,\n \
+       \"Specifications\" :> {{$CellContext`k$$, 1, 5, 1}},\n \
+       \"Options\" :> {}, \"DefaultOptions\" :> {}]]],\n \
+       \"Manipulate\"], Manipulate`InterpretManipulate[1]]],\n \
+       ShowCellBracket->False,\n TextAlignment->Left]\n}]",
+    )
+    .unwrap();
+    let cells = nb.flat_cells();
+    let cell = cells[0].1;
+    assert_eq!(cell.style, CellStyle::Output);
+    assert_eq!(
+      reconstruct_manipulate_from_box_dump(&cell.content).as_deref(),
+      Some("Manipulate[k^2, {k, 1, 5, 1}]")
+    );
   }
 
   #[test]

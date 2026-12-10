@@ -5557,6 +5557,58 @@ mod graph_predicates {
     );
   }
 
+  // FindEulerianCycle[g, k | All]: up to k distinct cycles from the first
+  // vertex, starting with the single-cycle result.
+  #[test]
+  fn find_eulerian_cycle_multiple() {
+    // A doubled star: every ordering of the three leaves is a cycle.
+    let star = "Graph[{1 -> 2, 2 -> 1, 1 -> 3, 3 -> 1, 1 -> 4, 4 -> 1}]";
+    assert_eq!(
+      interpret(&format!("Length[FindEulerianCycle[{star}, All]]")).unwrap(),
+      "6"
+    );
+    assert_eq!(
+      interpret(&format!("Length[FindEulerianCycle[{star}, 4]]")).unwrap(),
+      "4"
+    );
+    assert_eq!(
+      interpret(&format!(
+        "First[FindEulerianCycle[{star}, 3]] === \
+         First[FindEulerianCycle[{star}]]"
+      ))
+      .unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret(&format!("Length[Union[FindEulerianCycle[{star}, All]]]"))
+        .unwrap(),
+      "6"
+    );
+    // A triangle has two cycles from vertex 1 (one per direction), so a
+    // larger k returns just those two.
+    assert_eq!(
+      interpret("FindEulerianCycle[CompleteGraph[3], 5]").unwrap(),
+      "{{1 \u{f3d4} 3, 3 \u{f3d4} 2, 2 \u{f3d4} 1}, \
+       {1 \u{f3d4} 2, 2 \u{f3d4} 3, 3 \u{f3d4} 1}}"
+    );
+    // A doubled path has a single cycle.
+    assert_eq!(
+      interpret(
+        "FindEulerianCycle[Graph[{1 -> 2, 2 -> 1, 2 -> 3, 3 -> 2}], 3]"
+      )
+      .unwrap(),
+      "{{1 \u{f3d5} 2, 2 \u{f3d5} 3, 3 \u{f3d5} 2, 2 \u{f3d5} 1}}"
+    );
+    assert_eq!(
+      interpret("FindEulerianCycle[PathGraph[{1, 2, 3}], 2]").unwrap(),
+      "{}"
+    );
+    assert_eq!(
+      interpret("FindEulerianCycle[CycleGraph[4], 0]").unwrap(),
+      "{}"
+    );
+  }
+
   #[test]
   fn find_eulerian_cycle_none() {
     // Odd-degree endpoints → no Eulerian cycle.
@@ -12437,6 +12489,29 @@ mod layered_plot_shape {
     assert!(h <= 432.0 && w < h, "picture is {w} x {h}");
     for (rx, ry) in vertex_ellipses(&svg) {
       assert!((rx - ry).abs() < 0.01 && rx < 10.0, "vertex {rx} x {ry}");
+    }
+  }
+
+  /// The window cut around a layout for an `AspectRatio` keeps its
+  /// self-loops in view. Regression: it only covered the vertices, so a
+  /// loop hanging below the bottom vertex was clipped to two stubs.
+  #[test]
+  fn aspect_ratio_window_includes_self_loops() {
+    for ratio in ["1", "1/2", "2"] {
+      assert_eq!(
+        interpret(&format!(
+          "With[{{g = LayeredGraphPlot[{{1 -> 3, 2 -> 3, 3 -> 3}}, \
+           DirectedEdges -> True, AspectRatio -> {ratio}]}}, \
+           With[{{r = PlotRange /. Options[g, PlotRange], \
+           pts = Flatten[Cases[g, (Line | Arrow | BezierCurve)[p_, ___] :> p, \
+           Infinity], 1]}}, \
+           And @@ Flatten[Table[r[[k, 1]] <= p[[k]] <= r[[k, 2]], \
+           {{p, pts}}, {{k, 2}}]]]]"
+        ))
+        .unwrap(),
+        "True",
+        "AspectRatio -> {ratio}"
+      );
     }
   }
 

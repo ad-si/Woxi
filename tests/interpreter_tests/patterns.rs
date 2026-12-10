@@ -7158,6 +7158,36 @@ mod named_options_pattern_in_list_pattern {
     );
   }
 
+  /// Regression: every `OptionsPattern` slot reported its options under
+  /// one shared internal binding, so a second slot matching different
+  /// options was taken as a conflict and the definition never applied.
+  #[test]
+  fn several_slots_match_different_options() {
+    assert_eq!(
+      interpret(
+        "h[{o : OptionsPattern[]}, {p : OptionsPattern[{c -> 0}]}] := \
+         {{o}, {p}}; h[{a -> 1, b -> 2}, {c -> 3}]"
+      )
+      .unwrap(),
+      "{{a -> 1, b -> 2}, {c -> 3}}"
+    );
+    assert_eq!(
+      interpret(
+        "MatchQ[k[{a -> 1}, {b -> 2}], k[{OptionsPattern[]}, {OptionsPattern[]}]]"
+      )
+      .unwrap(),
+      "True"
+    );
+    assert_eq!(
+      interpret(
+        "Cases[{k[{a -> 1}, {b -> 2}], k[{a -> 1}, {x}]}, \
+         k[{OptionsPattern[]}, {OptionsPattern[]}]]"
+      )
+      .unwrap(),
+      "{k[{a -> 1}, {b -> 2}]}"
+    );
+  }
+
   #[test]
   fn name_stands_for_the_options() {
     assert_eq!(
@@ -8063,6 +8093,58 @@ mod compound_head_survives_list_functions {
       )
       .unwrap(),
       "{s[a][3, {7, 2}], True, g[3, 1]}"
+    );
+  }
+}
+
+// A held expression keeps the nesting it was written with: `(a + b) + c`
+// is `Plus[Plus[a, b], c]`, not `Plus[a, b, c]` (#3778).
+mod held_nesting_structure {
+  use super::*;
+
+  #[test]
+  fn same_q_tells_nested_from_flat() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "{HoldComplete[(a + b) + c] === HoldComplete[a + b + c], \
+          HoldComplete[a + (b + c)] === HoldComplete[a + b + c], \
+          Hold[(a b) c] === Hold[a b c], \
+          Hold[(a && b) && c] === Hold[a && b && c], \
+          Hold[a + b + c] === Hold[a + b + c]}"
+      )
+      .unwrap(),
+      "{False, False, False, False, True}"
+    );
+  }
+
+  #[test]
+  fn held_negation_is_a_product() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "{MatchQ[ToExpression[\"-(36*m)\", InputForm, HoldComplete], \
+           HoldComplete[Times[___]]], \
+          MatchQ[Hold[-x], Hold[Times[-1, _]]]}"
+      )
+      .unwrap(),
+      "{True, True}"
+    );
+  }
+
+  // A pattern without pattern variables matches a held Orderless call
+  // literally; an evaluated one is sorted first.
+  #[test]
+  fn literal_orderless_pattern_and_flat_binding() {
+    clear_state();
+    assert_eq!(
+      interpret(
+        "{MatchQ[Hold[a + b], Hold[b + a]], MatchQ[a + b, b + a], \
+          MatchQ[Hold[a + b + c], Hold[x_ + y_]], \
+          Hold[a + b + c] /. Hold[x_ + y_] :> {x, y}}"
+      )
+      .unwrap(),
+      "{False, True, True, {a, b + c}}"
     );
   }
 }

@@ -904,6 +904,19 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     let lo = &items[1];
     let hi = &items[2];
 
+    // An empty interval integrates to 0 whatever the integrand in `var`:
+    // `Integrate[1/x, {x, 0, 0}]`, `Integrate[f[x], {x, a, a}]`,
+    // `Integrate[x, {x, Infinity, Infinity}]`. A constant integrand is
+    // multiplied by the zero width below (`0 (-Infinity)` is
+    // `Indeterminate`), and a machine bound gives the machine `0.` the
+    // general path computes.
+    if crate::evaluator::pattern_matching::expr_equal(lo, hi)
+      && !matches!(lo, Expr::Real(_))
+      && !is_constant_wrt(&args[0], &var_name)
+    {
+      return Ok(Expr::Integer(0));
+    }
+
     // An `InterpolatingFunction` has no closed-form antiderivative, so over
     // numeric limits it integrates numerically (as `NIntegrate` would).
     if contains_interpolating_function(&args[0])
@@ -992,6 +1005,13 @@ pub fn integrate_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     // changes (`Piecewise[{{x, x^2 < 1}}, 0]` for `Piecewise[{{1, x^2 < 1}}]`),
     // so F(hi) - F(lo) would be wrong: leave the integral unevaluated.
     if has_piecewise_switch(&args[0], &var_name) {
+      return Ok(unevaluated("Integrate", args));
+    }
+    // Nor is an undefined function of `var` known to be continuous on the
+    // interval: `Integrate[f'[x], {x, 0, 1}]` stays, as in Wolfram.
+    let mut unknown = Vec::new();
+    collect_unknown_function_calls(&args[0], &var_name, &mut unknown);
+    if !unknown.is_empty() {
       return Ok(unevaluated("Integrate", args));
     }
 
@@ -4514,8 +4534,8 @@ fn differentiate(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
             return Ok(Expr::Integer(0));
           }
           if !matches!(dn, Expr::Integer(0)) {
-            // Derivative w.r.t. order: leave unevaluated
-            return Ok(call("D", vec![expr.clone(), id_expr(var)]));
+            // No closed form in the order: `Derivative[1, 0][BesselJ]`.
+            return with_unknown_slot_derivatives(name, args, var, &[0]);
           }
           // Use plus_ast for canonical ordering: n-1 → Plus[-1, n], n+1 → Plus[1, n]
           let n_minus_1 = crate::functions::math_ast::plus_ast(&[
@@ -4618,7 +4638,7 @@ fn differentiate(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
             return Ok(Expr::Integer(0));
           }
           if !matches!(dn, Expr::Integer(0)) {
-            return Ok(call("D", vec![expr.clone(), id_expr(var)]));
+            return with_unknown_slot_derivatives(name, args, var, &[0]);
           }
           let n_minus_1 = crate::functions::math_ast::plus_ast(&[
             Expr::Integer(-1),
@@ -4645,7 +4665,7 @@ fn differentiate(expr: &Expr, var: &str) -> Result<Expr, InterpreterError> {
             return Ok(Expr::Integer(0));
           }
           if !zero(&dn) || !zero(&dp) {
-            return Ok(call("D", vec![expr.clone(), id_expr(var)]));
+            return with_unknown_slot_derivatives(name, args, var, &[0, 1]);
           }
           let n_minus_1 = crate::functions::math_ast::plus_ast(&[
             Expr::Integer(-1),
@@ -10201,6 +10221,159 @@ fn try_integrate_poly_times_const_exp(
   }
 }
 
+/// ∫ of an integrand built on an undefined function `f` of `var`:
+/// - a derivative lowers its order in the one slot that is linear in
+///   `var`: `∫ f''[x] dx = f'[x]`, `∫ f'[2 x] dx = f[2 x]/2`,
+///   `∫ Derivative[1, 0][g][x, y] dx = g[x, y]`;
+/// - otherwise `u = f[…]` (or a derivative of `f`) is substituted when the
+///   integrand is `h(u) du/dx`: `∫ f'[x]/f[x] dx = Log[f[x]]`,
+///   `∫ Cos[f[x]] f'[x] dx = Sin[f[x]]`.
+fn integrate_unknown_function(expr: &Expr, var: &str) -> Option<Expr> {
+  let mut candidates = Vec::new();
+  collect_unknown_function_calls(expr, var, &mut candidates);
+  if candidates.is_empty() {
+    return None;
+  }
+  let eval = |e: &Expr| crate::evaluator::evaluate_expr_to_expr(e).ok();
+  if let Some(lowered) = lower_derivative_order(expr, var) {
+    return eval(&lowered);
+  }
+  let context = crate::syntax::expr_to_string(expr);
+  let mut k = 0;
+  let mut fresh = "WoxiIntegrandU0".to_string();
+  while context.contains(&fresh) || fresh == var {
+    k += 1;
+    fresh = format!("WoxiIntegrandU{k}");
+  }
+  let u_symbol = id_expr(&fresh);
+  candidates.iter().find_map(|u| {
+    let du = differentiate(u, var).ok()?;
+    if matches!(du, Expr::Integer(0)) || contains_held_d(&du) {
+      return None;
+    }
+    let ratio = eval(&div2(expr.clone(), du))?;
+    let in_u =
+      crate::functions::polynomial_ast::substitute_expr(&ratio, u, &u_symbol);
+    if !is_constant_wrt(&in_u, var) {
+      return None;
+    }
+    let antiderivative = eval(&integrate(&in_u, &fresh)?)?;
+    if expr_contains_head(&antiderivative, "Integrate") {
+      return None;
+    }
+    eval(&crate::functions::polynomial_ast::substitute_expr(
+      &antiderivative,
+      &u_symbol,
+      u,
+    ))
+  })
+}
+
+/// The calls of undefined functions (`f[x]`, `g[x, y]`) and the derivative
+/// values (`f'[x]`) in `expr` that depend on `var`, outermost first.
+fn collect_unknown_function_calls(expr: &Expr, var: &str, out: &mut Vec<Expr>) {
+  let depends = |e: &Expr| !is_constant_wrt(e, var);
+  match expr {
+    Expr::FunctionCall { name, args }
+      if !crate::evaluator::functions::is_builtin_symbol(name)
+        && args.iter().any(depends) =>
+    {
+      if !out
+        .iter()
+        .any(|seen| crate::evaluator::pattern_matching::expr_equal(seen, expr))
+      {
+        out.push(expr.clone());
+      }
+    }
+    Expr::CurriedCall { func, args }
+      if matches!(func.as_ref(), Expr::CurriedCall { func: operator, .. }
+        if matches!(operator.as_ref(), Expr::FunctionCall { name, .. } if name == "Derivative"))
+        && args.iter().any(depends) =>
+    {
+      if !out
+        .iter()
+        .any(|seen| crate::evaluator::pattern_matching::expr_equal(seen, expr))
+      {
+        out.push(expr.clone());
+      }
+    }
+    _ => {
+      for child in crate::syntax::expr_children(expr) {
+        collect_unknown_function_calls(child, var, out);
+      }
+    }
+  }
+}
+
+/// `c Derivative[n…][f][a…]` with exactly one slot depending on `var`, as
+/// `p var + q` with a constant `p`, and a positive order there: the
+/// antiderivative is the derivative one order lower in that slot over `p`
+/// (`f[…]` itself once every order is 0).
+fn lower_derivative_order(expr: &Expr, var: &str) -> Option<Expr> {
+  let factors =
+    crate::functions::polynomial_ast::collect_multiplicative_factors(expr);
+  let (derivatives, constants): (Vec<&Expr>, Vec<&Expr>) =
+    factors.iter().partition(|f| !is_constant_wrt(f, var));
+  let [derivative] = derivatives.as_slice() else {
+    return None;
+  };
+  let Expr::CurriedCall { func, args } = derivative else {
+    return None;
+  };
+  let Expr::CurriedCall {
+    func: operator,
+    args: function,
+  } = func.as_ref()
+  else {
+    return None;
+  };
+  let Expr::FunctionCall { name, args: orders } = operator.as_ref() else {
+    return None;
+  };
+  if name != "Derivative" || orders.len() != args.len() || function.len() != 1 {
+    return None;
+  }
+  let dependent: Vec<usize> = (0..args.len())
+    .filter(|&i| !is_constant_wrt(&args[i], var))
+    .collect();
+  let [slot] = dependent.as_slice() else {
+    return None;
+  };
+  let Expr::Integer(order) = orders[*slot] else {
+    return None;
+  };
+  if order < 1 {
+    return None;
+  }
+  let slope = extract_linear_coefficient(&args[*slot], var)?;
+  if !is_constant_wrt(&slope, var) {
+    return None;
+  }
+  let mut lowered: Vec<Expr> = orders.to_vec();
+  lowered[*slot] = Expr::Integer(order - 1);
+  let primitive = if lowered.iter().all(|o| matches!(o, Expr::Integer(0))) {
+    Expr::CurriedCall {
+      func: Box::new(function[0].clone()),
+      args: args.clone(),
+    }
+  } else {
+    Expr::CurriedCall {
+      func: Box::new(Expr::CurriedCall {
+        func: Box::new(Expr::FunctionCall {
+          name: "Derivative".to_string(),
+          args: lowered.into(),
+        }),
+        args: function.clone(),
+      }),
+      args: args.clone(),
+    }
+  };
+  let mut product: Vec<Expr> = constants.into_iter().cloned().collect();
+  product.push(primitive);
+  product.push(pow(slope, Expr::Integer(-1)));
+  Some(times(product))
+}
+
 /// Try u-substitution for a product of two factors: ∫ f(x) * g(h(x)) dx.
 /// If f(x) is proportional to h'(x), the integral is (1/c) * G(h(x))
 /// where G is the antiderivative of g and f(x) = c * h'(x).
@@ -11783,6 +11956,9 @@ fn try_integrate_step_product(expr: &Expr, var: &str) -> Option<Expr> {
 }
 
 fn integrate_by_rules(expr: &Expr, var: &str) -> Option<Expr> {
+  if let Some(result) = integrate_unknown_function(expr, var) {
+    return Some(result);
+  }
   // `c/(a x + b)` with an integer content shared by c, a and b is cancelled
   // first, as Wolfram does: `2/(6 + 4 x)` integrates to `Log[3 + 2 x]/2`,
   // while `1/(6 + 4 x)` keeps `Log[6 + 4 x]/4`.
@@ -17576,11 +17752,11 @@ fn contains_unknown_function_of_var(expr: &Expr, var: &str) -> bool {
         .iter()
         .any(|a| contains_unknown_function_of_var(a, var))
     }
+    // A curried call (`f'[x]`, `g[1][x]`) is no function Limit knows to be
+    // continuous once its arguments involve `var`.
     Expr::CurriedCall { func, args } => {
-      contains_unknown_function_of_var(func, var)
-        || args
-          .iter()
-          .any(|a| contains_unknown_function_of_var(a, var))
+      args.iter().any(|a| contains_var(a, var))
+        || contains_unknown_function_of_var(func, var)
     }
     Expr::BinaryOp { left, right, .. } => {
       contains_unknown_function_of_var(left, var)
@@ -27167,6 +27343,15 @@ fn collect_dt_symbols(expr: &Expr, out: &mut Vec<String>) {
         collect_dt_symbols(a, out);
       }
     }
+    // The arguments of a curried call are variables; its head is one too,
+    // except that the function a `Derivative[n]` acts on is not
+    // (`f'[x]` depends on `x` only).
+    Expr::CurriedCall { func, args } => {
+      collect_dt_symbols(&derivative_free_head(func), out);
+      for a in args {
+        collect_dt_symbols(a, out);
+      }
+    }
     Expr::BinaryOp { left, right, .. } => {
       collect_dt_symbols(left, out);
       collect_dt_symbols(right, out);
@@ -27210,6 +27395,11 @@ pub fn dt_total_differential_ast(
   if is_true_constant(expr) {
     return Ok(Expr::Integer(0));
   }
+  // The differential of a differential stays: `Dt[Dt[x]]`.
+  if matches!(expr, Expr::FunctionCall { name, args } if name == "Dt" && args.len() == 1)
+  {
+    return Ok(unevaluated("Dt", args));
+  }
   let dt_of = |sym: &str| call1("Dt", id_expr(sym));
   // A bare variable is the base case: Dt[x] stays unevaluated (Dt[Pi] = 0).
   if let Expr::Identifier(n) = expr {
@@ -27223,22 +27413,31 @@ pub fn dt_total_differential_ast(
   if syms.is_empty() {
     return Ok(Expr::Integer(0));
   }
-  let mut sum: Option<Expr> = None;
-  for v in &syms {
-    let partial = differentiate(expr, v)?;
-    if matches!(partial, Expr::Integer(0)) {
-      continue;
-    }
-    let term = simplify(times2(partial, dt_of(v)));
-    sum = Some(match sum {
-      None => term,
-      Some(acc) => plus2(acc, term),
-    });
+  // The total differential is the total derivative with respect to a
+  // variable that occurs nowhere, each `Dt[v, w]` then read as `Dt[v]`:
+  // the chain rule applies structurally, so `Dt[Sin[x y]]` is
+  // `Cos[x y] (y Dt[x] + x Dt[y])`, as in Wolfram.
+  let context = expr_to_string(expr);
+  let mut k = 0;
+  let mut w = "WoxiDifferential0".to_string();
+  while context.contains(&w) {
+    k += 1;
+    w = format!("WoxiDifferential{k}");
   }
-  Ok(match sum {
-    None => Expr::Integer(0),
-    Some(s) => simplify(s),
-  })
+  let derivative = total_differentiate(expr, &w)?;
+  fn drop_variable(e: &Expr, w: &str) -> Expr {
+    match e {
+      Expr::FunctionCall { name, args }
+        if name == "Dt"
+          && args.len() == 2
+          && matches!(&args[1], Expr::Identifier(v) if v == w) =>
+      {
+        call1("Dt", drop_variable(&args[0], w))
+      }
+      _ => crate::syntax::map_children(e, &|c| drop_variable(c, w)),
+    }
+  }
+  crate::evaluator::evaluate_expr_to_expr(&drop_variable(&derivative, &w))
 }
 
 /// Total differentiation: like differentiate but treats all symbols as potentially
@@ -27294,7 +27493,11 @@ fn total_differentiate(
         )))
       }
       B::Power => {
-        if is_true_constant(right) || is_constant_wrt(right, var) {
+        // An exponent is constant only when it has no symbol at all: in a
+        // total derivative `n` in `x^n` may depend on `x`.
+        let mut exponent_symbols = Vec::new();
+        collect_dt_symbols(right, &mut exponent_symbols);
+        if is_true_constant(right) || exponent_symbols.is_empty() {
           // f(x)^n: n * f(x)^(n-1) * Dt[f, x]
           let df = total_differentiate(left, var)?;
           Ok(simplify(times2(
@@ -27309,8 +27512,17 @@ fn total_differentiate(
           let dg = total_differentiate(right, var)?;
           Ok(simplify(times2(expr.clone(), dg)))
         } else {
-          // General f^g: return unevaluated
-          Ok(call("Dt", vec![expr.clone(), id_expr(var)]))
+          // f^g: f^g (g Dt[f, x]/f + Dt[g, x] Log[f]), as Wolfram writes
+          // `Dt[x^n, x]` = `x^n (n/x + Dt[n, x] Log[x])`.
+          let df = total_differentiate(left, var)?;
+          let dg = total_differentiate(right, var)?;
+          crate::evaluator::evaluate_expr_to_expr(&times2(
+            expr.clone(),
+            plus2(
+              div2(times2(*right.clone(), df), *left.clone()),
+              times2(dg, call1("Log", *left.clone())),
+            ),
+          ))
         }
       }
       _ => Ok(call("Dt", vec![expr.clone(), id_expr(var)])),
@@ -27331,6 +27543,10 @@ fn total_differentiate(
       match name.as_str() {
         // An already-held derivative gains one more variable rather than
         // nesting: Dt[Dt[y, x], x] is Dt[y, {x, 2}].
+        // A total differential `Dt[u]` is held: `Dt[Dt[x], x]` stays.
+        "Dt" if args.len() == 1 => {
+          Ok(call("Dt", vec![expr.clone(), id_expr(var)]))
+        }
         "Dt" if args.len() >= 2 => {
           // A held total derivative is independent of the symbol it
           // differentiates, so Dt[Dt[y, x], y] is 0 (as is Dt[Dt[x, y], x]).
@@ -27340,37 +27556,6 @@ fn total_differentiate(
           let mut new_args = args.to_vec();
           new_args.push(id_expr(var));
           Ok(canonical_dt(&new_args))
-        }
-        "Sin" if args.len() == 1 => {
-          let df = total_differentiate(&args[0], var)?;
-          Ok(simplify(times2(call_expr("Cos", args), df)))
-        }
-        "Cos" if args.len() == 1 => {
-          let df = total_differentiate(&args[0], var)?;
-          Ok(simplify(times2(neg1(call_expr("Sin", args)), df)))
-        }
-        "Tan" if args.len() == 1 => {
-          let df = total_differentiate(&args[0], var)?;
-          Ok(simplify(times2(
-            pow2(call_expr("Sec", args), Expr::Integer(2)),
-            df,
-          )))
-        }
-        "Log" if args.len() == 1 => {
-          let df = total_differentiate(&args[0], var)?;
-          Ok(simplify(times2(
-            pow2(args[0].clone(), Expr::Integer(-1)),
-            df,
-          )))
-        }
-        "Exp" if args.len() == 1 => {
-          let df = total_differentiate(&args[0], var)?;
-          Ok(simplify(times2(expr.clone(), df)))
-        }
-        "Sqrt" if args.len() == 1 => {
-          // d/dx[sqrt(f)] = f'/(2*sqrt(f))
-          let df = total_differentiate(&args[0], var)?;
-          Ok(simplify(div2(df, times2(Expr::Integer(2), expr.clone()))))
         }
         "Plus" => {
           // Sum rule
@@ -27406,14 +27591,167 @@ fn total_differentiate(
           }
           Ok(simplify(result))
         }
-        _ => {
-          // Unknown function: return unevaluated
-          Ok(call("Dt", vec![expr.clone(), id_expr(var)]))
-        }
+        _ => total_differentiate_by_chain_rule(expr, var),
       }
     }
 
+    Expr::CurriedCall { .. } => total_differentiate_by_chain_rule(expr, var),
+
     _ => Ok(call("Dt", vec![expr.clone(), id_expr(var)])),
+  }
+}
+
+/// `D[F[a1, …, an], x]` for a built-in `F` whose derivative is known in
+/// some slots but not in `unknown` ones: those contribute
+/// `Derivative[0, …, 1, …, 0][F][a…] D[ai, x]`, and the rest is the known
+/// rule with the unknown slots held fixed. `D[BesselJ[n, n x], n]` is
+/// `x (BesselJ[n - 1, n x] - BesselJ[n + 1, n x])/2 +
+/// Derivative[1, 0][BesselJ][n, n x]`.
+fn with_unknown_slot_derivatives(
+  name: &str,
+  args: &[Expr],
+  var: &str,
+  unknown: &[usize],
+) -> Result<Expr, InterpreterError> {
+  use crate::functions::polynomial_ast::substitute_expr;
+  let context = crate::syntax::expr_to_string(&call(name, args.to_vec()));
+  let mut frozen = args.to_vec();
+  let mut held: Vec<(Expr, Expr)> = Vec::new();
+  for &i in unknown {
+    let mut k = i;
+    let mut symbol = format!("WoxiFixedSlot{k}");
+    while context.contains(&symbol) || symbol == var {
+      k += args.len();
+      symbol = format!("WoxiFixedSlot{k}");
+    }
+    let symbol = id_expr(&symbol);
+    frozen[i] = symbol.clone();
+    held.push((symbol, args[i].clone()));
+  }
+  let mut terms = Vec::new();
+  let known = differentiate(&call(name, frozen), var)?;
+  if !matches!(known, Expr::Integer(0)) {
+    terms.push(held.iter().fold(known, |e, (symbol, value)| {
+      substitute_expr(&e, symbol, value)
+    }));
+  }
+  for &i in unknown {
+    let di = differentiate(&args[i], var)?;
+    if matches!(di, Expr::Integer(0)) {
+      continue;
+    }
+    let orders = (0..args.len())
+      .map(|j| Expr::Integer(i128::from(j == i)))
+      .collect();
+    let partial = Expr::CurriedCall {
+      func: Box::new(Expr::CurriedCall {
+        func: Box::new(Expr::FunctionCall {
+          name: "Derivative".to_string(),
+          args: orders,
+        }),
+        args: vec![id_expr(name)],
+      }),
+      args: args.to_vec(),
+    };
+    terms.push(times2(di, partial));
+  }
+  let sum = terms.into_iter().reduce(plus2).unwrap_or(Expr::Integer(0));
+  crate::evaluator::evaluate_expr_to_expr(&sum)
+}
+
+/// `Dt[h[u1, …, un], x]` by the chain rule over the slots:
+/// `Σ ∂h/∂ui · Dt[ui, x]`. The partial derivative of the head in a slot is
+/// `D`'s, taken on fresh slot symbols, so every function `D` knows has a
+/// total derivative (`Dt[Sin[x y], x]` is `Cos[x y] (y + x Dt[y, x])`,
+/// `Dt[f'[x]]` involves `f''`). A partial derivative `D` cannot take keeps
+/// the `Dt` held, as does a head that itself depends on symbols
+/// (`g[a][x]`).
+fn total_differentiate_by_chain_rule(
+  expr: &Expr,
+  var: &str,
+) -> Result<Expr, InterpreterError> {
+  use crate::functions::polynomial_ast::substitute_expr;
+  let held = || Ok(call("Dt", vec![expr.clone(), id_expr(var)]));
+  let (head, slots): (Option<&Expr>, &[Expr]) = match expr {
+    Expr::FunctionCall { args, .. } => (None, args),
+    Expr::CurriedCall { func, args } => (Some(func.as_ref()), args),
+    _ => return held(),
+  };
+  if let Some(h) = head {
+    let mut head_syms = Vec::new();
+    collect_dt_symbols(&derivative_free_head(h), &mut head_syms);
+    if !head_syms.is_empty() {
+      return held();
+    }
+  }
+  let context = crate::syntax::expr_to_string(expr);
+  let fresh: Vec<Expr> = (0..slots.len())
+    .map(|i| {
+      let mut k = i;
+      let mut name = format!("WoxiDtSlot{k}");
+      while context.contains(&name) {
+        k += slots.len();
+        name = format!("WoxiDtSlot{k}");
+      }
+      id_expr(&name)
+    })
+    .collect();
+  let generic = match expr {
+    Expr::FunctionCall { name, .. } => Expr::FunctionCall {
+      name: name.clone(),
+      args: fresh.clone().into(),
+    },
+    _ => Expr::CurriedCall {
+      func: Box::new(head.cloned().unwrap_or(Expr::Integer(0))),
+      args: fresh.clone(),
+    },
+  };
+  let mut terms = Vec::new();
+  for (i, slot) in slots.iter().enumerate() {
+    let inner = total_differentiate(slot, var)?;
+    if matches!(inner, Expr::Integer(0)) {
+      continue;
+    }
+    let Expr::Identifier(slot_name) = &fresh[i] else {
+      unreachable!()
+    };
+    let mut partial = differentiate(&generic, slot_name)?;
+    if contains_held_d(&partial) {
+      return held();
+    }
+    for (symbol, value) in fresh.iter().zip(slots) {
+      partial = substitute_expr(&partial, symbol, value);
+    }
+    let partial = crate::evaluator::evaluate_expr_to_expr(&partial)?;
+    if matches!(partial, Expr::Integer(0)) {
+      continue;
+    }
+    terms.push(times2(partial, inner));
+  }
+  Ok(match terms.into_iter().reduce(plus2) {
+    None => Expr::Integer(0),
+    Some(sum) => simplify(sum),
+  })
+}
+
+/// A curried head with the function a `Derivative[n]` acts on taken out:
+/// `Derivative[1][f]` depends on no symbol, `g[a]` on `a`.
+fn derivative_free_head(head: &Expr) -> Expr {
+  match head {
+    Expr::CurriedCall { func, .. } if matches!(func.as_ref(), Expr::FunctionCall { name, .. } if name == "Derivative") => {
+      Expr::Integer(0)
+    }
+    other => other.clone(),
+  }
+}
+
+/// Whether a partial derivative came back as a held `D[…]`.
+fn contains_held_d(expr: &Expr) -> bool {
+  match expr {
+    Expr::FunctionCall { name, .. } if name == "D" => true,
+    _ => crate::syntax::expr_children(expr)
+      .into_iter()
+      .any(contains_held_d),
   }
 }
 

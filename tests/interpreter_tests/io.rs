@@ -1312,6 +1312,64 @@ mod find_stream {
       result.warnings
     );
   }
+
+  // A list of numbers is no stream either; that is reported before the
+  // search terms are checked.
+  #[test]
+  #[cfg(not(target_arch = "wasm32"))]
+  fn list_first_argument_emits_stream_message() {
+    let result = interpret_with_stdout("Find[{1, 2, 3}, x]").unwrap();
+    assert_eq!(result.result, "$Failed");
+    assert!(
+      result
+        .warnings
+        .iter()
+        .any(|w| w.starts_with("Find::stream: {1, 2, 3} is not a string")),
+      "{:?}",
+      result.warnings
+    );
+  }
+
+  // Non-string search terms emit `Find::strs` and return $Failed, before
+  // the file is opened.
+  #[test]
+  #[cfg(not(target_arch = "wasm32"))]
+  fn invalid_search_terms_emit_strs() {
+    for (code, shown) in [
+      (r#"Find["missing-file", 0]"#, "Find[missing-file, 0]"),
+      (r#"Find["missing-file", {}]"#, "Find[missing-file, {}]"),
+      (
+        r#"Find["missing-file", {1, "a"}]"#,
+        "Find[missing-file, {1, a}]",
+      ),
+    ] {
+      let result = interpret_with_stdout(code).unwrap();
+      assert_eq!(result.result, "$Failed", "{code}");
+      assert!(
+        result.warnings.iter().any(|w| w == &format!(
+          "Find::strs: A string or nonempty list of strings is expected at position 2 in {shown}."
+        )),
+        "{code}: {:?}",
+        result.warnings
+      );
+    }
+  }
+
+  // A file that cannot be opened emits `Find::noopen` and returns $Failed.
+  #[test]
+  #[cfg(not(target_arch = "wasm32"))]
+  fn missing_file_emits_noopen() {
+    let result = interpret_with_stdout(r#"Find["missing-file", "a"]"#).unwrap();
+    assert_eq!(result.result, "$Failed");
+    assert!(
+      result
+        .warnings
+        .iter()
+        .any(|w| w == "Find::noopen: Cannot open missing-file."),
+      "{:?}",
+      result.warnings
+    );
+  }
 }
 
 mod delete_directory {
@@ -12752,5 +12810,211 @@ mod to_string_not {
     );
     clear_state();
     assert_eq!(interpret("{!x, f[!x]}").unwrap(), "{ !x, f[ !x]}");
+  }
+}
+
+mod read_argument_checks {
+  use super::*;
+
+  fn messages(code: &str) -> (String, Vec<String>) {
+    let result = interpret_with_stdout(code).unwrap();
+    (result.result, result.warnings)
+  }
+
+  // ReadList checks the count, then the format, then the source, then
+  // opens it, as wolframscript does.
+  #[test]
+  fn read_list_check_order() {
+    assert_eq!(
+      messages("ReadList[x, y]"),
+      (
+        "ReadList[x, y]".to_string(),
+        vec!["ReadList::readf: y is not a valid format specification.".into()]
+      )
+    );
+    assert_eq!(
+      messages("ReadList[{1, 2, 3}]"),
+      (
+        "ReadList[{1, 2, 3}]".to_string(),
+        vec![
+          "ReadList::stream: {1, 2, 3} is not a string, SocketObject, InputStream[ ] or OutputStream[ ]."
+            .into()
+        ]
+      )
+    );
+    assert_eq!(
+      messages("ReadList[{1, 2, 3}, -1, 10^20]"),
+      (
+        "ReadList[{1, 2, 3}, -1, 100000000000000000000]".to_string(),
+        vec![
+          "ReadList::intnm: Non-negative machine-sized integer expected at position 3 in ReadList[{1, 2, 3}, -1, 100000000000000000000]."
+            .into()
+        ]
+      )
+    );
+    let (result, warnings) = messages(r#"ReadList["missing-file"]"#);
+    assert_eq!(result, "$Failed");
+    assert_eq!(
+      warnings,
+      vec!["ReadList::noopen: Cannot open missing-file."]
+    );
+    // A trailing {} is an empty list of options.
+    assert_eq!(
+      messages("ReadList[{}, {}, {}]").1,
+      vec![
+        "ReadList::stream: {} is not a string, SocketObject, InputStream[ ] or OutputStream[ ]."
+      ]
+    );
+  }
+
+  // The first invalid leaf of a format is named, whatever holds it.
+  #[test]
+  fn read_format_names_first_invalid_leaf() {
+    for (format, leaf) in [
+      ("Hold[x]", "x"),
+      ("{Word, 0}", "0"),
+      ("Infinity", "1"),
+      ("-Infinity", "-1"),
+      (r#""xyz""#, "xyz"),
+      (r#""""#, ""),
+    ] {
+      let (_, warnings) =
+        messages(&format!(r#"ReadList[StringToStream["a"], {format}]"#));
+      assert_eq!(
+        warnings,
+        vec![format!(
+          "ReadList::readf: {leaf} is not a valid format specification."
+        )],
+        "{format}"
+      );
+    }
+    assert_eq!(
+      messages(r#"ReadList["x", ComplexInfinity]"#).1,
+      vec!["ReadList::readx: ComplexInfinity reads no entries."]
+    );
+  }
+
+  // A read type may be written as a string, and Hold[type] reads without
+  // evaluating.
+  #[test]
+  fn string_and_held_formats() {
+    assert_eq!(
+      interpret(r#"ReadList[StringToStream["1 2 ab"], "Word"]"#).unwrap(),
+      "{1, 2, ab}"
+    );
+    assert_eq!(
+      interpret(r#"ReadList[StringToStream["1+1\n2+3"], Hold[Expression]]"#)
+        .unwrap(),
+      "{Hold[1 + 1], Hold[2 + 3]}"
+    );
+    assert_eq!(
+      interpret(r#"ReadList[StringToStream["a b"], Hold[Word]]"#).unwrap(),
+      "{Hold[a], Hold[b]}"
+    );
+    assert_eq!(
+      interpret(
+        r#"ReadList[StringToStream["1 2 ab"], {Word, Hold[Expression]}]"#
+      )
+      .unwrap(),
+      "{{1, Hold[2*ab]}}"
+    );
+  }
+
+  // Read checks the source, then the format, then opens the file; a file
+  // name reads through a stream that stays open until closed by name.
+  #[test]
+  #[cfg(not(target_arch = "wasm32"))]
+  fn read_messages_and_file_names() {
+    assert_eq!(
+      messages("Read[x, foo]").1,
+      vec![
+        "Read::stream: x is not a string, SocketObject, InputStream[ ] or OutputStream[ ]."
+      ]
+    );
+    assert_eq!(
+      messages(r#"Read["missing-file", foo]"#).1,
+      vec!["Read::readf: foo is not a valid format specification."]
+    );
+    let (result, warnings) = messages(r#"Read["missing-file"]"#);
+    assert_eq!(result, "$Failed");
+    assert_eq!(warnings, vec!["Read::noopen: Cannot open missing-file."]);
+
+    let dir = std::env::temp_dir().join("woxi-read-file-name-test");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("words.txt");
+    std::fs::write(&path, "alpha beta\ngamma\n").unwrap();
+    let p = path.to_string_lossy().replace('\\', "\\\\");
+    assert_eq!(
+      interpret(&format!(
+        r#"{{Read["{p}", Word], Read["{p}", Word], Close["{p}"] === "{p}", Read["{p}", Word]}}"#
+      ))
+      .unwrap(),
+      "{alpha, beta, True, alpha}"
+    );
+  }
+
+  #[test]
+  #[cfg(not(target_arch = "wasm32"))]
+  fn binary_read_messages() {
+    assert_eq!(
+      messages("BinaryReadList[x, foo]"),
+      (
+        "BinaryReadList[x, foo]".to_string(),
+        vec![
+          "BinaryReadList::stream: x is not a string, SocketObject, InputStream[ ] or OutputStream[ ]."
+            .into()
+        ]
+      )
+    );
+    let (result, warnings) = messages(r#"BinaryReadList["missing-file", foo]"#);
+    assert_eq!(result, "$Failed");
+    assert_eq!(
+      warnings,
+      vec!["BinaryReadList::format: foo is not a recognized binary format."]
+    );
+    let (result, warnings) = messages(r#"BinaryReadList["missing-file"]"#);
+    assert_eq!(result, "$Failed");
+    assert_eq!(
+      warnings,
+      vec!["BinaryReadList::noopen: Cannot open missing-file."]
+    );
+    let (result, warnings) = messages(r#"BinaryRead["missing-file"]"#);
+    assert_eq!(result, "$Failed");
+    assert_eq!(
+      warnings,
+      vec!["BinaryRead::noopen: Cannot open missing-file."]
+    );
+  }
+
+  #[test]
+  #[cfg(not(target_arch = "wasm32"))]
+  fn binary_read_list_formats_and_counts() {
+    let dir = std::env::temp_dir().join("woxi-binary-read-list-test");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("bytes.bin");
+    std::fs::write(&path, [1u8, 2, 3, 4, 5]).unwrap();
+    let p = path.to_string_lossy().replace('\\', "\\\\");
+    assert_eq!(
+      interpret(&format!(r#"BinaryReadList["{p}", {{"Byte", "Byte"}}]"#))
+        .unwrap(),
+      "{{1, 2}, {3, 4}}"
+    );
+    assert_eq!(
+      interpret(&format!(r#"BinaryReadList["{p}", "Byte", Infinity]"#))
+        .unwrap(),
+      "{1, 2, 3, 4, 5}"
+    );
+    let result =
+      interpret_with_stdout(&format!(r#"BinaryReadList["{p}", "Byte", -1]"#))
+        .unwrap();
+    assert_eq!(result.result, "$Failed");
+    assert!(result.warnings[0].starts_with("BinaryReadList::innf:"));
+    assert_eq!(
+      interpret(&format!(
+        r#"{{BinaryRead["{p}"], BinaryRead["{p}"], BinaryRead["{p}", {{"Byte", "Byte"}}]}}"#
+      ))
+      .unwrap(),
+      "{1, 2, {3, 4}}"
+    );
   }
 }

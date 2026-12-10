@@ -4059,10 +4059,24 @@ fn scaled_sum_vs_symbol_order(
   use std::cmp::Ordering;
   let is_sum =
     |e: &Expr| matches!(e, Expr::FunctionCall { name, .. } if name == "Plus");
+  // Numeric constants scale a term like a number does (`Pi*y`, `Sqrt[2]*z`
+  // order as `y`, `z`), while a bare constant orders as the symbol it is
+  // named by: `2*(a + b) + Pi` but `Pi + 2*(y + z)`.
   let single = |e: &Expr| -> Option<Expr> {
     let (_, factors) = wl_coeff_and_factors(e);
-    match factors.as_slice() {
-      [f] => Some(f.as_ref().clone()),
+    let symbolic: Vec<&Expr> = factors
+      .iter()
+      .map(std::convert::AsRef::as_ref)
+      .filter(|f| !crate::functions::predicate_ast::is_numeric_q(f))
+      .collect();
+    match (symbolic.as_slice(), factors.as_slice()) {
+      ([f], _) => Some((*f).clone()),
+      ([], [f]) => match f.as_ref() {
+        Expr::Constant(c) | Expr::Identifier(c) => {
+          Some(Expr::Identifier(c.clone()))
+        }
+        _ => None,
+      },
       _ => None,
     }
   };
@@ -4354,6 +4368,16 @@ fn compare_plus_terms(a: &Expr, b: &Expr) -> std::cmp::Ordering {
     if order != std::cmp::Ordering::Equal {
       return order;
     }
+  }
+  // A positive power of a sum against a monomial in other symbols orders
+  // as `Order` does: `(a + x)^2 + 2*a*y` (Expand[…, patt] output).
+  if let Some(ord) = sum_power_vs_foreign_monomial_order(a, b) {
+    return ord;
+  }
+  // Two terms scaled by the same sums order by what else they hold, as the
+  // cofactors alone would: `(a + b)*c^2 + 2*(a + b)*c*d*x`.
+  if let Some(ord) = shared_sum_factor_order(a, b) {
+    return ord;
   }
   // A quotient over a sum against a term with no sum in it at all orders as
   // `Sort` does: `y^3/(c - y) + y^4` but `y^4 + y^3/(c^2 - y^2)`, and
@@ -5321,6 +5345,132 @@ fn call_head_cmp(a: &str, b: &str) -> std::cmp::Ordering {
 
 /// Numbers, symbols and constants combined only by sums, products and
 /// powers — no function call anywhere inside.
+/// `compare_plus_terms` for a numeric multiple of positive powers of sums
+/// against a monomial, both free of calls, when the monomial has a symbol
+/// the sums lack: `Order` decides. `None` otherwise.
+fn sum_power_vs_foreign_monomial_order(
+  a: &Expr,
+  b: &Expr,
+) -> Option<std::cmp::Ordering> {
+  fn sums(e: &Expr) -> Vec<Expr> {
+    plus_term_factors(std::slice::from_ref(e))
+      .iter()
+      .filter_map(|f| {
+        let (base, exponent) = extract_base_exponent_ref(f.as_ref());
+        let positive = match exponent.as_ref() {
+          Expr::Integer(n) => *n > 0,
+          _ => false,
+        };
+        (positive
+          && matches!(base.as_ref(), Expr::FunctionCall { name, .. } if name == "Plus"))
+        .then(|| base.into_owned())
+      })
+      .collect()
+  }
+  fn symbols(e: &Expr, out: &mut Vec<String>) {
+    match e {
+      Expr::Identifier(n) if !out.contains(n) => out.push(n.clone()),
+      _ => {
+        for c in crate::syntax::expr_children(e) {
+          symbols(c, out);
+        }
+      }
+    }
+  }
+  let one_way = |with_sum: &Expr,
+                 monomial: &Expr|
+   -> Option<std::cmp::Ordering> {
+    if !is_purely_algebraic(with_sum) || !is_purely_algebraic(monomial) {
+      return None;
+    }
+    let sum_bases = sums(with_sum);
+    if sum_bases.is_empty() || !sums(monomial).is_empty() {
+      return None;
+    }
+    // Only sums and a number: `(a + x)^2`, `2 (a + b)^2 (c + d)`.
+    if plus_term_factors(std::slice::from_ref(with_sum))
+      .iter()
+      .any(|f| {
+        let (base, _) = extract_base_exponent_ref(f.as_ref());
+        !matches!(base.as_ref(), Expr::FunctionCall { name, .. } if name == "Plus")
+          && !crate::functions::predicate_ast::is_numeric_q(f.as_ref())
+      })
+    {
+      return None;
+    }
+    if plus_term_factors(std::slice::from_ref(monomial))
+      .iter()
+      .any(|f| matches!(f.as_ref(), Expr::FunctionCall { name, .. } if name == "Plus"))
+    {
+      return None;
+    }
+    let mut in_sums = Vec::new();
+    for base in &sum_bases {
+      symbols(base, &mut in_sums);
+    }
+    let mut in_monomial = Vec::new();
+    symbols(monomial, &mut in_monomial);
+    if in_monomial.iter().all(|v| in_sums.contains(v)) {
+      return None;
+    }
+    match crate::functions::list_helpers_ast::sorting::compare_exprs(
+      with_sum, monomial,
+    ) {
+      1 => Some(std::cmp::Ordering::Less),
+      -1 => Some(std::cmp::Ordering::Greater),
+      _ => None,
+    }
+  };
+  one_way(a, b).or_else(|| one_way(b, a).map(std::cmp::Ordering::reverse))
+}
+
+/// `compare_plus_terms` for two call-free terms whose sum factors (powers
+/// included) are the same and not all they hold: by their other factors.
+fn shared_sum_factor_order(a: &Expr, b: &Expr) -> Option<std::cmp::Ordering> {
+  if !is_purely_algebraic(a) || !is_purely_algebraic(b) {
+    return None;
+  }
+  let is_sum_factor = |f: &Expr| {
+    let (base, _) = extract_base_exponent_ref(f);
+    matches!(base.as_ref(), Expr::FunctionCall { name, .. } if name == "Plus")
+  };
+  let split = |e: &Expr| {
+    let factors = plus_term_factors(std::slice::from_ref(e));
+    let (sums, rest): (Vec<_>, Vec<_>) = factors
+      .into_iter()
+      .map(std::borrow::Cow::into_owned)
+      .partition(|f| is_sum_factor(f));
+    (sums, rest)
+  };
+  let (sums_a, rest_a) = split(a);
+  let (sums_b, rest_b) = split(b);
+  if sums_a.is_empty()
+    || sums_a.len() != sums_b.len()
+    || !sums_a
+      .iter()
+      .zip(&sums_b)
+      .all(|(x, y)| crate::evaluator::pattern_matching::expr_equal(x, y))
+  {
+    return None;
+  }
+  let cofactor = |rest: Vec<Expr>| match rest.len() {
+    0 => Expr::Integer(1),
+    1 => rest.into_iter().next().unwrap(),
+    _ => Expr::FunctionCall {
+      name: "Times".to_string(),
+      args: rest.into(),
+    },
+  };
+  let (ca, cb) = (cofactor(rest_a), cofactor(rest_b));
+  if crate::functions::predicate_ast::is_numeric_q(&ca)
+    && crate::functions::predicate_ast::is_numeric_q(&cb)
+  {
+    return None;
+  }
+  let ord = compare_plus_terms(&ca, &cb);
+  (ord != std::cmp::Ordering::Equal).then_some(ord)
+}
+
 fn is_purely_algebraic(e: &Expr) -> bool {
   match e {
     Expr::Integer(_)
@@ -8744,6 +8894,19 @@ pub(super) fn times_factor_order(a: &Expr, b: &Expr) -> std::cmp::Ordering {
   if plus_call_args(&base_a).is_some() && plus_call_args(&base_b).is_some() {
     return crate::functions::list_helpers_ast::sorting::canonical_cmp(a, b);
   }
+  // A call (or a power of one) against a sum orders by the sum's top
+  // term, whatever bucket either falls in: `Cos[x]*(1 + g[x])` but
+  // `(1 + g[x])*Log[x]`, `Cos[x y]*(y + x Dt[y, x])`.
+  if call_head(a).is_some()
+    && let Some(pargs) = plus_call_args(b)
+  {
+    return order_factor_vs_additive(a, pargs);
+  }
+  if call_head(b).is_some()
+    && let Some(pargs) = plus_call_args(a)
+  {
+    return order_factor_vs_additive(b, pargs).reverse();
+  }
   // A Plus factor takes the max priority of its terms (like Times) so a
   // transcendental sum such as (Cos[x]+Sin[x]) shares the bucket with
   // Sin[x] and gets ordered by the top-term rule below. term_priority
@@ -10256,6 +10419,9 @@ fn combine_like_bases_depth(
       // A machine real too: `2. 2.^x` is `2.^(1 + x)`.
       Expr::Real(_) => true,
       Expr::FunctionCall { .. } => true,
+      // A curried call too: `g[1][x] g[1][x]` is `g[1][x]^2`, and
+      // `f'[x]/(f[x] f'[x])` is `1/f[x]`.
+      Expr::CurriedCall { .. } => true,
       // A rendered picture is a base like any other expression:
       // `g g` is `g^2` for a `Graphics3D` as it is for a `Graphics`.
       Expr::Graphics { .. } => true,

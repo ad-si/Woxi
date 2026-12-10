@@ -1640,6 +1640,32 @@ mod tests {
     }
 
     #[test]
+    fn styled_tick_label_italicizes_single_letter_box_symbols() {
+      // A colored tick label embedding box code is typeset like the
+      // unstyled one (italic one-letter symbols), with the color around it;
+      // a styled plain string stays upright.
+      let code = r#"ExportString[Plot[x, {x, 0, 1}, Frame -> True, FrameTicks -> {{Automatic, None}, {Automatic, {{0.25, Style["\!\(\*SubscriptBox[\(i\), \(1\)]\)", Purple]}, {0.5, Row[{Style["\!\(\*SuperscriptBox[\(w\), \(2\)]\)", Red], "a"}]}, {0.75, Style["abc", Blue]}}}}], "SVG"]"#;
+      let svg = woxi::interpret(code).expect("interpret should succeed");
+      assert!(
+        svg.contains(
+          "><tspan fill=\"rgb(128,0,128)\"><tspan font-style=\"italic\">i\
+           </tspan><tspan baseline-shift=\"sub\" font-size=\"70%\">1</tspan>\
+           </tspan></text>"
+        ),
+        "{svg}"
+      );
+      assert!(
+        svg.contains(
+          "><tspan fill=\"rgb(255,0,0)\"><tspan font-style=\"italic\">w\
+           </tspan><tspan baseline-shift=\"super\" font-size=\"70%\">2\
+           </tspan></tspan>a</text>"
+        ),
+        "{svg}"
+      );
+      assert!(svg.contains("><tspan fill=\"rgb(0,0,255)\">abc</tspan></text>"));
+    }
+
+    #[test]
     fn graphics_tick_label_symbols_are_set_in_traditional_form() {
       // A graphic's FormatType is TraditionalForm: a one-letter symbol as a
       // tick label is italic, also inside a `Style`, while strings and

@@ -2,6 +2,12 @@
 
 # Unreleased
 
+- The `ColorFunction` of a two-parameter `ParametricPlot` is evaluated at
+    the grid vertices, as in Wolfram, and a cell whose corners differ is
+    blended between their colors. It used to be sampled at the cell
+    centers, so a line of centers on which the function changes value
+    (such as `x == 0` of a function that switches sign there) painted a
+    whole stripe of cells in that boundary color.
 - A translucent `AxesStyle` or `BoxStyle` color in a 3D graphic
     (`RGBColor[0, 0, 0, 0.2]`, `Directive[Blue, Opacity[0.3]]`) fades the
     axis lines and tick marks or the box edges, which used to be drawn

@@ -5343,6 +5343,11 @@ pub fn binomial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
             ratio
           });
         }
+        // Arbitrary-precision arguments: the value at the lowest of their
+        // precisions.
+        if let Some(v) = bigfloat_args_value("Binomial", args) {
+          return Ok(v);
+        }
         // Binomial[n, k] = Gamma[n+1] / (Gamma[k+1] * Gamma[n-k+1])
         // n - k a small non-negative integer m: the finite product
         // (k+1)(k+2)…(k+m)/m!, exact to rounding.
@@ -5502,6 +5507,38 @@ pub fn binomial_coeff(n: i128, k: i128) -> i128 {
 /// Multinomial has the `Orderless` attribute in Wolfram, so arguments are
 /// canonically sorted before evaluation. Numbers sort before symbols, and
 /// symbols sort lexicographically.
+/// `head[args]` at the lowest precision among `args`, when at least one is
+/// an arbitrary-precision number and all are real numbers without a machine
+/// real among them.
+fn bigfloat_args_value(head: &str, args: &[Expr]) -> Option<Expr> {
+  let precision = args
+    .iter()
+    .filter_map(|a| match a {
+      Expr::BigFloat(_, p) => Some(*p),
+      _ => None,
+    })
+    .reduce(f64::min)?;
+  let all_exact_or_bigfloat = args.iter().all(|a| {
+    matches!(a, Expr::BigFloat(..))
+      || (!crate::syntax::contains_inexact(a)
+        && crate::functions::predicate_ast::is_numeric_q(a)
+        && crate::functions::list_helpers_ast::sorting::expr_to_complex_parts(
+          a,
+        )
+        .is_some_and(|(_, im)| im == 0.0))
+  });
+  if !all_exact_or_bigfloat {
+    return None;
+  }
+  let call = Expr::FunctionCall {
+    name: head.to_string(),
+    args: args.to_vec().into(),
+  };
+  crate::functions::math_ast::numerical::bigfloat_function_value(
+    &call, precision,
+  )
+}
+
 pub fn multinomial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   if args.is_empty() || args.len() == 1 {
     return Ok(Expr::Integer(1));
@@ -5540,6 +5577,10 @@ pub fn multinomial_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       result *= binomial_coeff_big(total, n);
     }
     return Ok(bigint_to_expr(result));
+  }
+
+  if let Some(v) = bigfloat_args_value("Multinomial", args) {
+    return Ok(v);
   }
 
   use expr_to_rational;

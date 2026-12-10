@@ -3085,6 +3085,34 @@ mod inline_box_line_breaks {
     let dynamic = layout(&format!("Dynamic[{pane}]"));
     assert_eq!(second_cell_x(&dynamic), second_cell_x(&plain), "{dynamic}");
   }
+
+  /// A `Dynamic[…]` with options (`TrackedSymbols`, `UpdateInterval`, …)
+  /// in a fixed-size `Pane` of a `Row` is shown like one without: its
+  /// content runs, so an assignment in it (a hidden 1×1 pane that draws
+  /// fresh samples into a variable for the rest of the row) takes effect.
+  #[test]
+  fn dynamic_with_options_in_sized_row_pane_runs_its_content() {
+    let shown = |dynamic: &str| {
+      clear_state();
+      let result = interpret_with_stdout(&format!(
+        "x = 3; r = 0; Row[{{Pane[{dynamic}, ImageSize -> {{1, 1}}], \"a\"}}]"
+      ))
+      .unwrap();
+      let r = interpret("r").unwrap();
+      (result.graphics.unwrap(), r)
+    };
+    let (plain_svg, plain_r) = shown("Dynamic[r = x^2]");
+    assert_eq!(plain_r, "9");
+    for options in [
+      "TrackedSymbols :> {x}",
+      "UpdateInterval -> 1",
+      "SynchronousUpdating -> False",
+    ] {
+      let (svg, r) = shown(&format!("Dynamic[r = x^2, {options}]"));
+      assert_eq!(r, "9", "{options}");
+      assert_eq!(svg, plain_svg, "{options}");
+    }
+  }
 }
 
 /// Color directives laid out as items are drawn as swatches.

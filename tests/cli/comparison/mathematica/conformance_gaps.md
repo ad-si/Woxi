@@ -76,6 +76,20 @@ upright. `Graphics[Text[TraditionalForm[x^2]]]` (an expression, not a box
 string) is italic as in Wolfram. Exported on its own (not inside graphics),
 the same math is upright in both.
 
+### A long number in a fixed-width column breaks a few digits later
+
+A published Demonstration snapshot shows a long integer string in
+`Pane[Text[Style[Column[{…}, ItemSize -> 28], 20]], {500, 410}]` broken
+into lines of 41 digits plus a hyphen, a width of about 466 points: less than
+both the pane (500) and the column at 28 ems of 20 points (560). Woxi breaks
+the digits at the pane's width, measured by the wider of the Arial metrics
+and the drawn face, which gives about 42 digits per line. The 466 points match
+28 widths of an Arial `M` (0.833 em), but the column's own width in Woxi (and
+the tests that pin it) take an em as the font size, so this waits for a
+wolframscript check. The single letters of `ToString[f[n], TraditionalForm]`
+in the same snapshot (`Cₙ`) are italic, while Woxi sets them upright, as
+noted for inline box code above.
+
 ### A typeset sum in a graphics label is drawn without operator spacing
 
 `ListLinePlot[…, PlotLabel -> TraditionalForm[σ[n] - n]]` shows
@@ -897,6 +911,57 @@ woxi eval 'a + 0. I'              # 0. + 0.*I + a
 In WL the machine `Complex` is one atom, printed with its `0.` real part and
 bracketed among the other summands. Woxi stores it as `re + im*I` terms of
 the surrounding `Plus`, so there is no atom to bracket. Values agree.
+
+### A held `1 + I` cannot be told from the complex atom
+
+```sh
+wolframscript -code 'ToString[FullForm[HoldComplete[1 + I]]]'
+# HoldComplete[Plus[1, I]]
+woxi eval 'ToString[FullForm[HoldComplete[1 + I]]]'
+# HoldComplete[Complex[1, 1]]
+wolframscript -code 'Head[Unevaluated[1 + I]]'          # Plus
+woxi eval 'Head[Unevaluated[1 + I]]'                    # Complex
+wolframscript -code '1 + I /. Plus[a_, b_] :> {a, b}'   # 1 + I
+woxi eval '1 + I /. Plus[a_, b_] :> {a, b}'             # {1, I}
+```
+
+Woxi has no complex atom: an evaluated `1 + I` is the tree `Plus[1, I]`,
+the same as the unevaluated sum. The printers therefore show every such
+tree as `Complex[…]`, and patterns see into the evaluated number. Fixing
+this needs an `Expr` variant for exact and machine complex numbers.
+
+### Held nested sums: `Order`, and `Flat` matching of a nested pattern
+
+```sh
+wolframscript -code 'Order[Hold[(a + b) + c], Hold[a + b + c]]'   # -1
+woxi eval 'Order[Hold[(a + b) + c], Hold[a + b + c]]'             # 0
+wolframscript -code 'MatchQ[Hold[Plus[a, b, c]], Hold[Plus[Plus[x_, b], c]]]'
+# False
+woxi eval 'MatchQ[Hold[Plus[a, b, c]], Hold[Plus[Plus[x_, b], c]]]'
+# True
+```
+
+`SameQ` keeps a held `(a + b) + c` apart from `a + b + c`, but the
+canonical ordering still compares their flattened forms. A pattern with a
+nested `Plus`/`Times` does not match a flat held sum in WL; that is
+specific to the arithmetic heads (a user `Flat` head does match).
+
+### A held compound expression in a compound expression loses its brackets
+
+```sh
+wolframscript -code 'ToString[Hold[(a; b); c]]'   # Hold[(a; b); c]
+woxi eval 'ToString[Hold[(a; b); c]]'             # Hold[a; b; c]
+```
+
+### The accuracy of an exact integer set with `SetAccuracy` is one digit short
+
+```sh
+wolframscript -code 'SetAccuracy[3, 5]'   # 3.`5.4771212547196635
+woxi eval 'SetAccuracy[3, 5]'             # 3.`5.477121254719663
+```
+
+The precision `5 + Log10[3]` is printed with 16 instead of 17 significant
+digits.
 
 ### Mixed sharing/non-sharing numerators over a shared denominator
 
@@ -2444,6 +2509,14 @@ precision. WL's digamma tag even *exceeds* the input's, capped near
 `p + log10(1024)`: `PolyGamma[1.9`20]` is tagged `22.45` (Woxi `19.44`), and
 `Zeta[0.5`20]` is tagged `18.35` (Woxi `20.`). The values agree.
 
+`Binomial` and `Multinomial` with arbitrary-precision arguments carry the
+lowest input precision in Woxi. WL lowers it through its Gamma ratio:
+`Binomial[1.3`30, 0.7`30]` is tagged `29.92` and `Multinomial[1.3`30, 0.7`30]`
+`28.08` (Woxi `30.` for both, with the value correct to the last digit).
+At a pole of the denominator, `Binomial[3.`30, -1.`30]` is `0``30.` in WL and
+an exact `0` in Woxi (verified 2026-12-10). `N[…, p]` of these is tagged `p`
+in both.
+
 ### Machine `PolyGamma` and `Zeta` are not correctly rounded in WL
 
 Woxi rounds machine `PolyGamma`, `Zeta`, `HurwitzZeta` and `HarmonicNumber`
@@ -2528,6 +2601,53 @@ a positive lower bound — `RandomReal[{$MinNumber, x}]` in Demonstration
 
 
 ## Algebra and calculus
+
+### `Order` of a sum-times-symbol against a monomial disagrees with `Sort`
+
+```sh
+wolframscript -code 'Order[(m - s^2/2) t, (s^2 t)/2]'   # -1
+woxi eval 'Order[(m - s^2/2) t, (s^2 t)/2]'             # 1
+```
+
+`Sort` and `Plus` already put `(s^2*t)/2` first, as WL does. Only
+`Order` (`compare_exprs`) answers the other way round (verified
+2026-12-10).
+
+### `Integrate` does not recognize a product-rule total derivative
+
+```sh
+wolframscript -code "Integrate[f'[x] g[x] + f[x] g'[x], x]"   # f[x]*g[x]
+woxi eval "Integrate[f'[x] g[x] + f[x] g'[x], x]"
+# Integrate[g[x]*Derivative[1][f][x] + f[x]*Derivative[1][g][x], x]
+```
+
+Woxi integrates an undefined function's derivative, and `h(u) u'` with
+`u = f[x]`, but a sum is integrated term by term and neither term has a
+primitive of its own.
+
+### Derivatives of `ExpIntegralE` and `EllipticPi` in their first argument
+
+```sh
+wolframscript -code 'D[EllipticPi[n, m], n]'
+# (EllipticE[m] + ((m - n)*EllipticK[m])/n + ((-m + n^2)*EllipticPi[n, m])/n)/(2*(m - n)*(-1 + n))
+woxi eval 'D[EllipticPi[n, m], n]'   # D[EllipticPi[n, m], n]
+wolframscript -code 'D[ExpIntegralE[n, x], n]'
+# x^(-1 + n)*Gamma[1 - n, x]*Log[x] - x^(-1 + n)*(Gamma[1 - n, x]*Log[x] + MeijerG[{{}, {1, 1}}, {{0, 0, 1 - n}, {}}, x])
+woxi eval 'D[ExpIntegralE[n, x], n]'   # D[ExpIntegralE[n, x], n]
+```
+
+### An integral over an empty infinite interval reports `Infinity::indet`
+
+```sh
+wolframscript -code 'Integrate[1, {x, Infinity, Infinity}]'
+# Integrate::idiv: Integral of 1 does not converge on {Infinity, Infinity}.
+woxi eval 'Integrate[1, {x, Infinity, Infinity}]'
+# Infinity::indet: Indeterminate expression -Infinity + Infinity encountered.
+# Integrate::idiv: Integral of 1 does not converge on {Infinity, Infinity}.
+```
+
+Both return the integral unevaluated; Woxi evaluates the antiderivative at
+the bounds before it detects the divergence.
 
 ### Algebraic-number functions of a number with a coefficient past 2^63
 
@@ -6866,6 +6986,9 @@ terms, though, four snapshots of one Demonstration at `ImageSize -> {400, 400}`
 (a `Show` of a `ParametricPlot3D` and `Graphics3D`) all came out 6–7 % larger
 in Woxi. That is as if Wolfram's sphere were around a box padded by about 5.5 %
 per side instead of 2 %. Where the extra margin comes from was not decoded.
+The same holds at the default size: in a Demonstration's `Manipulate` of a
+boxed scene pinned to `PlotRange -> s`, Wolfram's snapshots draw the cube
+about 0.77× as wide as the 360 × 360 picture, Woxi about 0.83×.
 
 With an automatic range, Woxi's sphere is the one around the box center
 that just encloses the contents (2 % padded), not the one through the box
@@ -11575,10 +11698,10 @@ Found by the visual Graphics-Tests comparison; not fixed yet.
 - `TableForm` of stacked fractions (`TableForm[Table[1/(i + j), …]]`) draws
   the fractions at full size; wolframscript shrinks them (SVG 141×164 vs
   123×94).
-- `ItemSize` text wrapping breaks only at spaces (a long word keeps its
-  line), using two characters per em; wolframscript also breaks inside a
-  word ("cont"/"ent") and aligns the cells of a row on their first
-  baseline. Row heights from `ItemSize -> {…, {h…}}` are approximate.
+- `ItemSize` text wrapping breaks at spaces using two characters per em,
+  and inside a word only when the word is wider than a whole line (as
+  wolframscript does, "cont"/"ent"), so its break points can differ;
+  wolframscript also aligns the cells of a row on their first baseline. Row heights from `ItemSize -> {…, {h…}}` are approximate.
 - `FontWeight -> "Thin"`/`"Black"` are written to the SVG
   (`font-weight="100"`/`"900"`), but the embedded Atkinson house font has
   only regular and bold weights (plus their italics), so they draw regular.
@@ -13411,3 +13534,22 @@ Integrate[(1 + x^2 + x^3)/(2 - 3 x), x]
 
 The expanded form has LeafCount 33 and the combined form 27 in both
 cases. Woxi always combines.
+
+## LinearRecurrence with a symbolic kernel: shape of the terms
+
+Found by an argument sweep (2026-12-10). The values agree, but Wolfram
+returns each term in a partly expanded, partly factored form whose rule is
+not apparent, while Woxi nests the previous terms:
+
+```text
+LinearRecurrence[{a, b}, {x, y}, 4]
+  Wolfram: {x, y, b*x + a*y, a*b*x + a^2*y + b*y}
+  Woxi:    {x, y, b*x + a*y, b*y + a*(b*x + a*y)}
+LinearRecurrence[{a, 1 + b}, {x, y}, 5]   (fifth term)
+  Wolfram: (1 + b)*(1 + a^2 + b)*x + a*(2 + a^2 + 2*b)*y
+LinearRecurrence[{1/2, b}, {Sin[x], y}, 4]   (fourth term)
+  Wolfram: (y + 4*b*y + 2*b*Sin[x])/4
+```
+
+Neither `Expand`, `Together` nor `Collect` of Woxi's terms reproduces all
+three shapes.

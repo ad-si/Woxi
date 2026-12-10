@@ -3563,8 +3563,78 @@ mod expand_modulus {
   }
 }
 
+mod expand_with_pattern {
+  use super::*;
+
+  // Expand[e, pat] leaves every part free of pat unexpanded, for any
+  // pattern, not just a symbol (#3779).
+  #[test]
+  fn leaves_pattern_free_parts_unexpanded() {
+    for (code, expected) in [
+      (
+        "Expand[(1 + x)^2 + (1 + y)^2, x]",
+        "1 + 2*x + x^2 + (1 + y)^2",
+      ),
+      (
+        "Expand[Sin[(1 + x)^2] (1 + y)^2, x]",
+        "(1 + y)^2*Sin[(1 + x)^2]",
+      ),
+      (
+        "Expand[(x + a)^2 + (y + a)^2 + (x + y) (x + a), y]",
+        "a^2 + x*(a + x) + (a + x)^2 + 2*a*y + (a + x)*y + y^2",
+      ),
+      (
+        "Expand[(a + b) (c + d x)^2, x]",
+        "(a + b)*c^2 + 2*(a + b)*c*d*x + (a + b)*d^2*x^2",
+      ),
+      ("Expand[(1 + x)^2 (1 + y)^2, x^_]", "(1 + x)^2*(1 + y)^2"),
+      (
+        "Expand[(1 + x)^2 + (1 + y)^2, x | a]",
+        "1 + 2*x + x^2 + (1 + y)^2",
+      ),
+      (
+        "Expand[{(1 + x)^2, (1 + y)^2}, x]",
+        "{1 + 2*x + x^2, (1 + y)^2}",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
 mod expand_all {
   use super::*;
+
+  // A denominator that is a product or has several reciprocal factors is
+  // multiplied out too (#3779).
+  #[test]
+  fn expands_compound_denominators() {
+    for (code, expected) in [
+      ("ExpandAll[1/(x*(1 + x))]", "(x + x^2)^(-1)"),
+      ("ExpandAll[Sin[(x + x^2)^-1]]", "Sin[(x + x^2)^(-1)]"),
+      ("ExpandAll[a/(x + 2 x^2 + x^3)]", "a/(x + 2*x^2 + x^3)"),
+      ("ExpandAll[Sqrt[x]/(x*(1 + x))]", "(Sqrt[x] + x^(3/2))^(-1)"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  // With a pattern only the parts containing it are expanded.
+  #[test]
+  fn with_pattern_leaves_free_parts() {
+    for (code, expected) in [
+      (
+        "ExpandAll[(1 + x)^2/(y*(1 + y)), x]",
+        "1/(y*(1 + y)) + (2*x)/(y*(1 + y)) + x^2/(y*(1 + y))",
+      ),
+      (
+        "ExpandAll[1/((1 + y)(1 - x)), x]",
+        "(1 + y - x*(1 + y))^(-1)",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
 
   #[test]
   fn expand_all_basic() {
@@ -29747,6 +29817,21 @@ mod simplify_trig_expansion {
     ] {
       assert_eq!(interpret(code).unwrap(), expected, "{code}");
     }
+  }
+
+  /// Regression: an expansion thousands of leaves long (a cube of a
+  /// summed-angle tangent times another cube) was simplified in full before
+  /// being thrown away as larger, taking well over ten seconds. Such
+  /// expansions are no longer tried.
+  #[test]
+  fn oversized_expansion_is_not_tried() {
+    let start = std::time::Instant::now();
+    assert_eq!(
+      interpret("Simplify[Tan[x+y]^3*Tan[x*y]^3 - Tan[x]*Sin[2*x]]").unwrap(),
+      "-2*Sin[x]^2 + Tan[x*y]^3*Tan[x + y]^3"
+    );
+    let elapsed = start.elapsed();
+    assert!(elapsed.as_secs() < 8, "took {elapsed:?}");
   }
 }
 

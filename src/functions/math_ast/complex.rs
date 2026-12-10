@@ -1703,6 +1703,15 @@ pub fn rationalize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
+  // An arbitrary-precision number is rationalized exactly, to its own
+  // precision: `Rationalize[N[Pi, 40], 0]` is accurate to 40 digits.
+  if let Expr::BigFloat(digits, precision) = &args[0]
+    && let Some(result) =
+      rationalize_bigfloat(&args[0], digits, *precision, args.get(1))
+  {
+    return Ok(result);
+  }
+
   let x = match expr_to_num(&args[0]) {
     Some(x) => x,
     None => {
@@ -1772,6 +1781,205 @@ pub fn rationalize_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         Ok(call("Rational", vec![bigint_to_expr(n), bigint_to_expr(d)]))
       }
       None => Ok(num_to_expr(x)),
+    }
+  }
+}
+
+/// The exact value of a stored arbitrary-precision digit string, `n/d`
+/// with `d > 0`.
+fn bigfloat_exact_ratio(digits: &str) -> Option<(BigInt, BigInt)> {
+  let (mantissa, exponent) =
+    crate::functions::math_ast::numerical::split_compact_digits(digits)
+      .unwrap_or((digits, 0));
+  let (negative, body) = match mantissa.strip_prefix('-') {
+    Some(rest) => (true, rest),
+    None => (false, mantissa),
+  };
+  let (int_part, frac_part) = body.split_once('.').unwrap_or((body, ""));
+  let all = format!("{int_part}{frac_part}");
+  if all.is_empty() || !all.bytes().all(|b| b.is_ascii_digit()) {
+    return None;
+  }
+  let mut num: BigInt = all.parse().ok()?;
+  if negative {
+    num = -num;
+  }
+  let scale = exponent - frac_part.len() as i64;
+  let ten = BigInt::from(10);
+  if scale >= 0 {
+    Some((num * num_traits::pow(ten, scale as usize), BigInt::from(1)))
+  } else {
+    Some((num, num_traits::pow(ten, (-scale) as usize)))
+  }
+}
+
+/// `10^q` for a real `q` as `(10^⌊q⌋ · m, 2^40)`: an exact integer
+/// numerator over a power of two, accurate to 40 bits in its last factor.
+fn power_of_ten_ratio(q: f64) -> (BigInt, BigInt) {
+  let whole = q.floor();
+  let fraction = 10f64.powf(q - whole);
+  let m = BigInt::from((fraction * 2f64.powi(40)).round() as i64);
+  let scale = BigInt::from(1) << 40usize;
+  if whole >= 0.0 {
+    (m * num_traits::pow(BigInt::from(10), whole as usize), scale)
+  } else {
+    (
+      m,
+      scale * num_traits::pow(BigInt::from(10), (-whole) as usize),
+    )
+  }
+}
+
+/// `(⌊a/b⌋, a - b⌊a/b⌋)` for `b > 0`.
+fn floor_div_mod(a: &BigInt, b: &BigInt) -> (BigInt, BigInt) {
+  use num_traits::{Signed, Zero};
+  let q = a / b;
+  let r = a - &q * b;
+  if !r.is_zero() && r.is_negative() {
+    (q - 1, r + b)
+  } else {
+    (q, r)
+  }
+}
+
+/// The continued-fraction convergents `h/k` of `num/den` (`den > 0`), in
+/// order, until `step` accepts one (`Some(true)`) or gives up (`None`).
+/// The last convergent is the value itself.
+fn scan_convergents(
+  num: &BigInt,
+  den: &BigInt,
+  mut step: impl FnMut(&BigInt, &BigInt) -> Option<bool>,
+) -> Option<(BigInt, BigInt)> {
+  use num_traits::Zero;
+  let (mut p, mut q) = (num.clone(), den.clone());
+  let (mut h_prev, mut k_prev) = (BigInt::zero(), BigInt::from(1));
+  let (mut h_cur, mut k_cur) = (BigInt::from(1), BigInt::zero());
+  while !q.is_zero() {
+    let (a, r) = floor_div_mod(&p, &q);
+    let h_next = &a * &h_cur + &h_prev;
+    let k_next = &a * &k_cur + &k_prev;
+    if step(&h_next, &k_next)? {
+      return Some((h_next, k_next));
+    }
+    h_prev = std::mem::replace(&mut h_cur, h_next);
+    k_prev = std::mem::replace(&mut k_cur, k_next);
+    p = std::mem::replace(&mut q, r);
+  }
+  Some((h_cur, k_cur))
+}
+
+/// The rational with the smallest denominator in `[lo, hi]` (`lo <= hi`,
+/// each `n/d` with `d > 0`).
+fn simplest_rational_between(
+  lo: (BigInt, BigInt),
+  hi: (BigInt, BigInt),
+) -> (BigInt, BigInt) {
+  use num_traits::{Signed, Zero};
+  if !lo.0.is_positive() && !hi.0.is_negative() {
+    return (BigInt::zero(), BigInt::from(1));
+  }
+  if hi.0.is_negative() {
+    let (n, d) = simplest_rational_between((-hi.0, hi.1), (-lo.0, lo.1));
+    return (-n, d);
+  }
+  let (ln, ld) = lo;
+  let (hn, hd) = hi;
+  let (whole, rest) = floor_div_mod(&ln, &ld);
+  if rest.is_zero() {
+    return (whole, BigInt::from(1));
+  }
+  let next = &whole + 1;
+  if &next * &hd <= hn {
+    return (next, BigInt::from(1));
+  }
+  // Both ends lie in (whole, whole + 1): continue with the reciprocals of
+  // the fractional parts, whose order is reversed.
+  let (pn, pd) = simplest_rational_between(
+    (hd.clone(), &hn - &whole * &hd),
+    (ld.clone(), &ln - &whole * &ld),
+  );
+  (&whole * &pn + pd, pn)
+}
+
+/// `Rationalize` of an arbitrary-precision number of `precision` digits:
+/// - with tolerance 0, the first convergent within
+///   `1.22 · 10^-precision · |x|` (the factor fitted against wolframscript
+///   as the machine one was: `N[Pi, 40]` gives
+///   `262452630335382199398/83541266890691994833`);
+/// - with a tolerance `dx`, the rational of smallest denominator within
+///   `dx` of `x`;
+/// - with none, that same rational `h/k` if it lies within `10^-4/k^2` of
+///   `x`, else `x` itself.
+fn rationalize_bigfloat(
+  value: &Expr,
+  digits: &str,
+  precision: f64,
+  tolerance: Option<&Expr>,
+) -> Option<Expr> {
+  use num_traits::{Signed, Zero};
+  let (num, den) = bigfloat_exact_ratio(digits)?;
+  let as_expr = |(n, d): (BigInt, BigInt)| {
+    if d == BigInt::from(1) {
+      bigint_to_expr(n)
+    } else {
+      call("Rational", vec![bigint_to_expr(n), bigint_to_expr(d)])
+    }
+  };
+  if num.is_zero() {
+    return Some(Expr::Integer(0));
+  }
+  let abs_num = num.abs();
+  // |x - h/k| <= T 10^-p |x|:  |num k - h den| 10^(p - log10 T) <= |num| k.
+  let to_precision = || {
+    let (tm, ts) = power_of_ten_ratio(precision - 1.22f64.log10());
+    scan_convergents(&num, &den, |h, k| {
+      let err = (&num * k - h * &den).abs();
+      Some(&err * &tm <= &abs_num * k * &ts)
+    })
+  };
+  match tolerance {
+    None => {
+      // The rational to the number's precision, kept only when it is
+      // within 10^-4/k^2 of it: |num k - h den| k 10^4 < den.
+      let (h, k) = to_precision()?;
+      let err = (&num * &k - &h * &den).abs();
+      Some(if &err * &k * BigInt::from(10_000) < den {
+        as_expr((h, k))
+      } else {
+        value.clone()
+      })
+    }
+    Some(t) => {
+      let zero = matches!(t, Expr::Integer(0))
+        || matches!(t, Expr::Real(v) if *v == 0.0);
+      if zero {
+        return Some(as_expr(to_precision()?));
+      }
+      let (tn, td) = match t {
+        Expr::Integer(n) => (BigInt::from(*n), BigInt::from(1)),
+        Expr::BigInteger(n) => (n.clone(), BigInt::from(1)),
+        Expr::FunctionCall { name, args }
+          if name == "Rational" && args.len() == 2 =>
+        {
+          let part = |e: &Expr| match e {
+            Expr::Integer(n) => Some(BigInt::from(*n)),
+            Expr::BigInteger(n) => Some(n.clone()),
+            _ => None,
+          };
+          (part(&args[0])?, part(&args[1])?)
+        }
+        Expr::Real(v) => f64_exact_ratio(*v)?,
+        Expr::BigFloat(d, _) => bigfloat_exact_ratio(d)?,
+        _ => return None,
+      };
+      if tn.is_negative() {
+        return None;
+      }
+      // [x - dx, x + dx] over the common denominator den·td.
+      let common = &den * &td;
+      let lo = (&num * &td - &tn * &den, common.clone());
+      let hi = (&num * &td + &tn * &den, common);
+      Some(as_expr(simplest_rational_between(lo, hi)))
     }
   }
 }

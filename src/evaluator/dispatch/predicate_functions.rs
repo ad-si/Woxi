@@ -761,11 +761,25 @@ pub fn dispatch_predicate_functions(
     // For context-qualified identifiers like `a`b`x`, return only the
     // trailing segment ("x") — matching wolframscript, where the context
     // prefix is reported separately by `Context`.
+    // A symbol is whatever has head `Symbol`, the named constants included
+    // (`SymbolName[Pi]` is "Pi"); `I` and `Infinity` evaluate to a
+    // `Complex` and a `DirectedInfinity`, so they report SymbolName::sym.
     "SymbolName" if args.len() == 1 => {
-      if let Expr::Identifier(name) = &args[0] {
+      let is_symbol = matches!(
+        crate::functions::predicate_ast::head_ast(args),
+        Ok(Expr::Identifier(ref h)) if h == "Symbol"
+      );
+      if is_symbol
+        && let Expr::Identifier(name) | Expr::Constant(name) = &args[0]
+      {
         let leaf = name.rsplit('`').next().unwrap_or(name).to_string();
         return Some(Ok(Expr::String(leaf)));
       }
+      crate::emit_message(&format!(
+        "SymbolName::sym: Argument {} at position 1 is expected to be a \
+         symbol.",
+        crate::syntax::format_expr(&args[0], crate::syntax::ExprForm::Output)
+      ));
       return Some(Ok(unevaluated("SymbolName", args)));
     }
     // CreateUUID[] — a random RFC 4122 version-4 UUID as a string,
