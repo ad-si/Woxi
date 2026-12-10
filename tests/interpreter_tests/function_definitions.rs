@@ -7374,3 +7374,40 @@ mod literal_rules_of_a_builtin_head {
     );
   }
 }
+
+/// A list pattern holding a sequence (`{a, ___}`) was ranked below a plain
+/// blank (`_`), so `f[_]` was tried first and shadowed it.
+mod list_pattern_with_sequence_before_blank {
+  use super::*;
+
+  #[test]
+  fn matches_the_empty_sequence() {
+    assert_eq!(
+      interpret("f1[{a, ___}] := 1; f1[_] := 0; {f1[{a}], f1[{a, b}], f1[c]}")
+        .unwrap(),
+      "{1, 1, 0}"
+    );
+  }
+
+  #[test]
+  fn ordered_ahead_of_blanks_in_either_definition_order() {
+    assert_eq!(
+      interpret(
+        "f2[_] := 0; f2[{a, __}] := 1; f3[_, _] := 0; f3[{x__}, y_] := 1; \
+         {DownValues[f2], DownValues[f3]}"
+      )
+      .unwrap(),
+      "{{HoldPattern[f2[{a, __}]] :> 1, HoldPattern[f2[_]] :> 0}, \
+       {HoldPattern[f3[{x__}, y_]] :> 1, HoldPattern[f3[_, _]] :> 0}}"
+    );
+  }
+
+  #[test]
+  fn sequence_list_still_after_fixed_length_list() {
+    assert_eq!(
+      interpret("g[{x_, y__}] := 1; g[{x_, y_, z_}] := 2; DownValues[g]")
+        .unwrap(),
+      "{HoldPattern[g[{x_, y_, z_}]] :> 2, HoldPattern[g[{x_, y__}]] :> 1}"
+    );
+  }
+}
