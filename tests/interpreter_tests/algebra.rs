@@ -9108,6 +9108,70 @@ mod reduce_piecewise_in_reals {
   }
 }
 
+// A comparison against `±Infinity` used to fold the variable into the
+// infinity and return a statement without it (`-Infinity < 0`).
+mod reduce_infinite_bounds {
+  use super::*;
+
+  #[test]
+  fn always_true_over_reals() {
+    assert_eq!(
+      interpret(
+        "{Reduce[-Infinity < x, x, Reals], Reduce[x < Infinity, x, Reals], \
+         Reduce[x <= Infinity, x, Reals], Reduce[-Infinity < x^2 + 1, x, \
+         Reals], Reduce[-Infinity < x < Infinity, x, Reals]}"
+      )
+      .unwrap(),
+      "{True, True, True, True, True}"
+    );
+  }
+
+  #[test]
+  fn never_true() {
+    assert_eq!(
+      interpret(
+        "{Reduce[x > Infinity, x, Reals], Reduce[x >= Infinity, x, Reals], \
+         Reduce[x > Infinity, x], Reduce[x == Infinity, x, Reals]}"
+      )
+      .unwrap(),
+      "{False, False, False, False}"
+    );
+  }
+
+  #[test]
+  fn real_domain_of_the_other_side() {
+    assert_eq!(
+      interpret(
+        "{Reduce[1/x > -Infinity, x, Reals], Reduce[Sqrt[x] > -Infinity, x, \
+         Reals], Reduce[Log[x - 1] + 1/x < Infinity, x, Reals]}"
+      )
+      .unwrap(),
+      "{x < 0 || x > 0, x >= 0, x > 1}"
+    );
+  }
+
+  #[test]
+  fn no_domain_linear() {
+    assert_eq!(
+      interpret("{Reduce[-Infinity < x, x], Reduce[2 x + 1 > -Infinity, x]}")
+        .unwrap(),
+      "{Element[x, Reals], Element[x, Reals]}"
+    );
+  }
+
+  #[test]
+  fn chained_infinite_end_drops_out() {
+    assert_eq!(
+      interpret(
+        "{Reduce[-Infinity < x < 3, x, Reals], Reduce[0 <= x < Infinity, x, \
+         Reals], Reduce[x < Infinity && x > 2, x, Reals]}"
+      )
+      .unwrap(),
+      "{x < 3, x >= 0, x > 2}"
+    );
+  }
+}
+
 // `Backsubstitution -> True` and equations between lists (`{a, b} == 0`)
 // used to leave Reduce unevaluated.
 mod reduce_backsubstitution_and_list_equations {
