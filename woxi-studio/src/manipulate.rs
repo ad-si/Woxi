@@ -17417,6 +17417,59 @@ mod locator_pane_part_tests {
     );
   }
 
+  /// The same part pane over a `DynamicModule` local rather than a
+  /// Manipulate variable: the local becomes a draggable Locator offering
+  /// only the selected points, a drag keeps the rest of the list, and a
+  /// change to an actual control re-creates the local from its initializer
+  /// (after re-running the setup statement before the module).
+  #[test]
+  fn locator_pane_over_a_dynamic_module_local_part_is_draggable() {
+    let code = r#"Manipulate[
+      m = s; DynamicModule[{pts = Table[{i, Mod[i m, 7] + 1}, {i, 6}]},
+        LocatorPane[Dynamic[pts[[Range[k]]]],
+          Dynamic[Graphics[{Point[Take[pts, k]]},
+            PlotRange -> {{0, 8}, {0, 8}}]],
+          Appearance -> ""]],
+      {{k, 3, "count"}, 2, 6, 1},
+      {{s, 1, "shift"}, 1, 5, 1}
+    ]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse");
+    let mut state = ManipulateState::from_expr(&expr).expect("build");
+    assert_eq!(state.error, None);
+    let loc = state
+      .controls
+      .iter()
+      .position(|c| matches!(c, ControlState::Locator { .. }))
+      .expect("the DynamicModule local must become a Locator");
+    assert_eq!(state.controls[loc].name(), "pts");
+    assert_eq!(state.locator_shown[loc], Some(vec![0, 1, 2]));
+
+    let k = state.controls.iter().position(|c| c.name() == "k").unwrap();
+    state.slide_continuous(k, 4.0);
+    state.reevaluate();
+    assert_eq!(state.error, None);
+    assert_eq!(state.locator_shown[loc], Some(vec![0, 1, 2, 3]));
+
+    assert!(state.controls[loc].move_locator_point(1, 0, 5.0));
+    assert!(state.controls[loc].move_locator_point(1, 1, 5.0));
+    state.reevaluate();
+    assert_eq!(state.error, None);
+    assert_eq!(
+      state.controls[loc].current_code(),
+      "{{1, 2}, {5., 5.}, {3, 4}, {4, 5}, {5, 6}, {6, 7}}"
+    );
+
+    let s = state.controls.iter().position(|c| c.name() == "s").unwrap();
+    state.slide_continuous(s, 2.0);
+    state.request_reeval(s);
+    state.reevaluate();
+    assert_eq!(state.error, None);
+    assert_eq!(
+      state.controls[loc].current_code(),
+      "{{1, 3}, {2, 5}, {3, 7}, {4, 2}, {5, 4}, {6, 6}}"
+    );
+  }
+
   /// A single-point part (`pts[[2]]`) or a whole-list pane offers every
   /// point of the list, as before.
   #[test]
