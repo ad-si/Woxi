@@ -72576,9 +72576,11 @@ mod tube_and_cap_form {
     assert!(straight > 0, "a straight tube must be capped");
     // Rounded elbows at the two corners would add two more pairs of
     // hemispheres, tripling the count; only a few degenerate facets differ.
+    // (A straight tube is faceted like a `Cylinder`, twice as finely as a
+    // bent one, so its caps have twice the facets.)
     let bent = cap_polygons("{{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 1}}");
     assert!(
-      (bent - straight).abs() * 10 < straight,
+      (2 * bent - straight).abs() * 10 < straight,
       "bent: {bent}, straight: {straight}"
     );
   }
