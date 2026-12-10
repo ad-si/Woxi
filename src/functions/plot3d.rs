@@ -19722,6 +19722,17 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && !show_box
     && view_distance.is_finite()
     && view_distance >= DISTANT_VIEW_POINT;
+  // A `Manipulate` frame's scene pinned by an explicit `PlotRange` and seen
+  // from the default camera is sphere-framed even at the default size (no
+  // `ImageSize -> {w, h}`), which makes the picture square: Wolfram's
+  // snapshots of a Demonstration's boxed double cone pinned to `PlotRange
+  // -> s` (the cube [-s, s]³, s from 0.5 to 2) keep the cube's outline
+  // the same size, about 0.77× the picture's width, as the sphere around
+  // it gives, and its `Manipulate` records a 360 × 360 picture. Scenes
+  // aimed from an explicit `ViewPoint` keep the outline fit at the
+  // default size (the tori above).
+  let pinned_frame_at_default_size =
+    manipulate_frame && plot_range.is_some() && !explicit_view_point;
   let explicitly_framed = !distant_unboxed_view
     && ((plot_range.is_some() && !elongated_pinned_range)
       || (explicit_view_point && !elongated_automatic_range));
@@ -19729,7 +19740,7 @@ pub fn graphics3d_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     && !spherical_region_off
     && !OUTLINE_FIT_CELL.get()
     && explicitly_framed
-    && explicit_height
+    && (explicit_height || pinned_frame_at_default_size)
     && aspect_ratio.is_none()
     && (manipulate_frame
       || (!show_box && !full_width && !aspect_full && view_angle.is_none()));

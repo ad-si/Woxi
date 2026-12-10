@@ -17918,6 +17918,37 @@ mod plot3d {
       assert!(!woxi::in_manipulate_frame());
     }
 
+    /// Regression: a `Manipulate` frame's scene pinned by `PlotRange -> s`
+    /// at the default size kept fitting the box outline, so the picture was
+    /// taller than wide and the pinned cube filled it edge to edge. Wolfram
+    /// frames it by the sphere around the box, in a square picture, so the
+    /// cube keeps one size as `s` changes. An explicit `ViewPoint` at the
+    /// default size keeps the outline fit.
+    #[test]
+    fn manipulate_frame_sphere_frames_pinned_scene_at_default_size() {
+      let scene = |range: &str, opts: &str| {
+        format!(
+          "Graphics3D[{{Line[{{{{0, 0, 0}}, {{0.4, 0.2, 0.5}}}}], \
+           Polygon[{{{{0, 0, 0}}, {{0.5, 0, -0.5}}, {{0, 0.5, -0.5}}}}]}}, \
+           PlotRange -> {range}{opts}]"
+        )
+      };
+      for range in ["1", "2", "{{-1, 1}, {-2, 2}, {-1, 1}}"] {
+        let plain = export_svg(&scene(range, ""));
+        let spherical = export_svg(&scene(range, ", SphericalRegion -> True"));
+        assert_ne!(plain, spherical, "{range}");
+        assert!(spherical.starts_with("<svg width=\"360\" height=\"360\""));
+        let in_frame =
+          woxi::with_manipulate_frame(|| export_svg(&scene(range, "")));
+        assert_eq!(in_frame, spherical, "{range}");
+      }
+      let aimed = scene("1", ", ViewPoint -> {2, -2, 1}");
+      assert_eq!(
+        woxi::with_manipulate_frame(|| export_svg(&aimed)),
+        export_svg(&aimed)
+      );
+    }
+
     /// Regression: framing by the sphere around the box ignored how far the
     /// axes' labels reach, so in a `Manipulate` frame a long `AxesLabel`
     /// beside the vertical axis ran off the left edge of the picture. The

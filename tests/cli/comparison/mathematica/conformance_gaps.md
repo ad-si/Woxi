@@ -6809,6 +6809,9 @@ terms, though, four snapshots of one Demonstration at `ImageSize -> {400, 400}`
 (a `Show` of a `ParametricPlot3D` and `Graphics3D`) all came out 6–7 % larger
 in Woxi. That is as if Wolfram's sphere were around a box padded by about 5.5 %
 per side instead of 2 %. Where the extra margin comes from was not decoded.
+The same holds at the default size: in a Demonstration's `Manipulate` of a
+boxed scene pinned to `PlotRange -> s`, Wolfram's snapshots draw the cube
+about 0.77× as wide as the 360 × 360 picture, Woxi about 0.83×.
 
 With an automatic range, Woxi's sphere is the one around the box center
 that just encloses the contents (2 % padded), not the one through the box
