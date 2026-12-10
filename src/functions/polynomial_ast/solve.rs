@@ -16014,38 +16014,6 @@ pub fn find_root_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
     }
   }
 
-  // `FindRoot[f, {x0}]`: a root of the function `f` itself, from the
-  // starting value x0, reported as `{x}` (no variable to name).
-  if let Expr::List(start) = arg1
-    && let [x0] = start.as_slice()
-    && crate::evaluator::evaluate_expr_to_expr(x0)
-      .is_ok_and(|v| crate::functions::predicate_ast::is_numeric_q(&v))
-    && !matches!(&args[0], Expr::Comparison { .. } | Expr::List(_))
-  {
-    let var = Expr::Identifier("FindRoot$x".to_string());
-    let mut inner = vec![
-      Expr::CurriedCall {
-        func: Box::new(args[0].clone()),
-        args: vec![var.clone()],
-      },
-      Expr::List(vec![var.clone(), x0.clone()].into()),
-    ];
-    inner.extend(args[2..].iter().cloned());
-    let result = find_root_ast(&inner)?;
-    return Ok(match &result {
-      Expr::List(rules) => Expr::List(
-        rules
-          .iter()
-          .map(|r| match r {
-            Expr::Rule { replacement, .. } => replacement.as_ref().clone(),
-            other => other.clone(),
-          })
-          .collect(),
-      ),
-      _ => result,
-    });
-  }
-
   // A starting value that is not a number leaves the call unevaluated with
   // FindRoot::srect, as in wolframscript — never a hard error.
   {
@@ -23784,7 +23752,7 @@ fn find_minimum_inner(
   // Stops at the first argument that isn't shaped like a variable spec
   // (the start of options such as `MaxIterations -> n`).
   let is_var_spec_shape = |e: &Expr| -> bool {
-    matches!(e, Expr::List(items) if (items.len() == 2 || items.len() == 4)
+    matches!(e, Expr::List(items) if (2..=5).contains(&items.len())
       && matches!(items.first(), Some(Expr::Identifier(_))))
   };
   let mut var_spec_end = 2;
@@ -23824,6 +23792,86 @@ fn find_minimum_inner(
       polished[1] = Expr::List(
         vec![Expr::Identifier(var.clone()), Expr::Real(best)].into(),
       );
+      return find_minimum_inner(&polished, maximize);
+    }
+  }
+
+  // `{{x, x0, x1}, {y, y0, y1}, …}`: two starting values in every
+  // dimension. Line searches along each axis in turn (Brent's method from
+  // the two values, then from the point reached) find the basin; the
+  // search below polishes the point.
+  if let Expr::List(specs) = &combined_spec
+    && specs.len() >= 2
+    && let Some(axes) = specs
+      .iter()
+      .map(|spec| match spec {
+        Expr::List(items) => match items.as_slice() {
+          [Expr::Identifier(var), x0, x1] => Some((
+            var.clone(),
+            find_root_eval_number(x0).ok()?,
+            find_root_eval_number(x1).ok()?,
+          )),
+          _ => None,
+        },
+        _ => None,
+      })
+      .collect::<Option<Vec<_>>>()
+  {
+    let sign = if maximize { -1.0 } else { 1.0 };
+    let value_at = |point: &[f64]| {
+      let mut e = f.clone();
+      for ((var, _, _), &x) in axes.iter().zip(point) {
+        e = crate::syntax::substitute_variable(&e, var, &Expr::Real(x));
+      }
+      crate::quietly(|| crate::evaluator::evaluate_expr_to_expr(&e))
+        .ok()
+        .and_then(|v| try_eval_to_f64(&v))
+        .filter(|v| v.is_finite())
+        .map_or(f64::INFINITY, |v| sign * v)
+    };
+    let mut point: Vec<f64> = axes.iter().map(|a| a.1).collect();
+    let mut steps: Vec<f64> = axes
+      .iter()
+      .map(|a| if a.2 == a.1 { 1.0 } else { a.2 - a.1 })
+      .collect();
+    let mut best = value_at(&point);
+    if best.is_finite() {
+      for _ in 0..50 {
+        let before = best;
+        for k in 0..point.len() {
+          let along = |x: f64| {
+            let mut p = point.clone();
+            p[k] = x;
+            value_at(&p)
+          };
+          if let Some(x) =
+            two_point_brent_minimum(along, point[k], point[k] + steps[k])
+          {
+            let fx = along(x);
+            if fx <= best {
+              steps[k] = (x - point[k]).abs().max(1e-6);
+              point[k] = x;
+              best = fx;
+            }
+          }
+        }
+        if (before - best).abs() <= 1e-12 * (1.0 + best.abs()) {
+          break;
+        }
+      }
+      let mut polished = vec![args[0].clone()];
+      polished.push(Expr::List(
+        axes
+          .iter()
+          .zip(&point)
+          .map(|((var, _, _), &x)| {
+            Expr::List(
+              vec![Expr::Identifier(var.clone()), Expr::Real(x)].into(),
+            )
+          })
+          .collect(),
+      ));
+      polished.extend(args[var_spec_end..].iter().cloned());
       return find_minimum_inner(&polished, maximize);
     }
   }

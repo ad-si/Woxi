@@ -33575,6 +33575,67 @@ mod undefined_function_calculus {
 mod find_search_specification_checks {
   use super::*;
 
+  fn message_and_unevaluated(code: &str, message: &str) {
+    let result = interpret_with_stdout(code).unwrap();
+    assert_eq!(result.warnings, vec![message.to_string()], "{code}");
+  }
+
+  // A rule in second place is the search specification, not an option.
+  #[test]
+  fn rule_as_search_specification() {
+    message_and_unevaluated(
+      "FindMinimum[{1, 2, 3}, Method -> Foo]",
+      "FindMinimum::fdssnv: Search specification Method -> Foo without variables should be a list with 1 to 4 elements.",
+    );
+    message_and_unevaluated(
+      "FindRoot[x - 1, x -> 2]",
+      "FindRoot::fdss: Search specification x -> 2 should be a list with 1 to 5 elements.",
+    );
+  }
+
+  // Without variables the objective is applied to the starting values; a
+  // maximizer applies the negated function, which never takes them.
+  #[test]
+  fn objective_applied_to_starting_values() {
+    for (code, message) in [
+      (
+        "FindMinimum[\"abc\", {1, 2}]",
+        "FindMinimum::nrnum1: The function value abc[1.] is not a real number when the arguments are {1.}.",
+      ),
+      (
+        "FindMinimum[x^2, {1, 2}, {3, 4}]",
+        "FindMinimum::nrnum1: The function value (x^2)[1., 3.] is not a real number when the arguments are {1., 3.}.",
+      ),
+      (
+        "FindArgMax[Sin, {1, 2}]",
+        "FindArgMax::nrnum1: The function value (-Sin)[1.] is not a real number when the arguments are {1.}.",
+      ),
+      (
+        "FindMaxValue[#^2 &, {1, 2}]",
+        "FindMaxValue::nrnum1: The function value (-(#1^2 & ))[1.] is not a real number when the arguments are {1.}.",
+      ),
+    ] {
+      message_and_unevaluated(code, message);
+    }
+  }
+
+  // Constraints must be equations, inequalities or domain statements.
+  #[test]
+  fn symbolic_constraints_are_eqineq() {
+    message_and_unevaluated(
+      "FindMinimum[{x^2, f[x]}, {x, 1}]",
+      "FindMinimum::eqineq: Constraints in {f[x]} are not all equality or inequality constraints. With the exception of integer domain constraints for linear programming, domain constraints or constraints with Unequal (!=) are not supported.",
+    );
+    message_and_unevaluated(
+      "FindArgMax[{x, y}, {1, 2}]",
+      "FindArgMax::eqineq: Constraints in {y} are not all equality or inequality constraints. With the exception of integer domain constraints for linear programming, domain constraints or constraints with Unequal (!=) are not supported.",
+    );
+    assert_eq!(
+      interpret("FindMinimum[{x^2, True}, {x, 1}]").unwrap(),
+      "{0., {x -> 0.}}"
+    );
+  }
+
   fn check(code: &str, message: &str) {
     let result = interpret_with_stdout(code).unwrap();
     assert_eq!(result.result, code, "{code}");
@@ -33687,6 +33748,69 @@ mod find_search_specification_checks {
     assert_eq!(
       interpret("FindMinimum[x^2, {x, 1, 2, 3, 4}]").unwrap(),
       "{9., {x -> 3.}}"
+    );
+  }
+}
+
+mod find_minimum_function_objective {
+  use super::*;
+
+  fn close(code: &str, expected: &[f64]) {
+    let got = interpret(&format!("N[Flatten[{{{code}}} /. Rule[_, v_] :> v]]"))
+      .unwrap();
+    let values: Vec<f64> = got
+      .trim_matches(|c| c == '{' || c == '}')
+      .split(", ")
+      .map(|v| v.replace("*^", "e").parse().unwrap())
+      .collect();
+    assert_eq!(values.len(), expected.len(), "{code}: {got}");
+    for (v, e) in values.iter().zip(expected) {
+      assert!((v - e).abs() < 1e-6, "{code}: {got}");
+    }
+  }
+
+  // Specifications without variables search over the function's arguments
+  // and report their values (wolframscript-verified).
+  #[test]
+  fn without_variables() {
+    let half_pi = std::f64::consts::FRAC_PI_2;
+    let pi = std::f64::consts::PI;
+    close("FindMinimum[Sin, {1, 2}]", &[-1.0, -half_pi]);
+    close("FindArgMin[Sin, {1, 2}]", &[-half_pi]);
+    close("FindMinValue[Sin, {1, 2}]", &[-1.0]);
+    close("FindMinimum[(# - 1)^2 &, {0, 1, -5, 5}]", &[0.0, 1.0]);
+    close(
+      "FindMinimum[Sin[#1] + Cos[#2] &, {1, 2}, {0, 1}]",
+      &[-2.0, -half_pi, pi],
+    );
+    close(
+      "FindArgMin[Sin[#1] + Cos[#2] &, {{1, 2}, {0, 1}}]",
+      &[-half_pi, pi],
+    );
+    close("FindRoot[Sin, {3, 4}]", &[pi]);
+    close(
+      "FindRoot[{#1 + #2 - 3, #1 - #2 - 1} &, {{0}, {0}}]",
+      &[2.0, 1.0],
+    );
+  }
+
+  // Two starting values in every dimension search each one, not only the
+  // first (the saddle at y = 0 is left for the minimum at y = Pi).
+  #[test]
+  fn two_starting_values_in_every_dimension() {
+    let half_pi = std::f64::consts::FRAC_PI_2;
+    let pi = std::f64::consts::PI;
+    close(
+      "FindMinimum[Sin[x] + Cos[y], {x, 1, 2}, {y, 0, 1}]",
+      &[-2.0, -half_pi, pi],
+    );
+    close(
+      "FindMinimum[(x - 1)^2 + (y - 2)^2, {x, 0, 1}, {y, 0, 1}]",
+      &[0.0, 1.0, 2.0],
+    );
+    close(
+      "FindArgMin[Sin[x] + Cos[y], {x, 1, 2}, {y, 0, 1}]",
+      &[-half_pi, pi],
     );
   }
 }
