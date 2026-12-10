@@ -8071,10 +8071,32 @@ fn quantize_image(image: Expr) -> Expr {
 /// always the full `(2r+1)` square: the image is extended by repeating its
 /// edge samples rather than clipped, so a corner sees as many values as the
 /// center does.
+///
+/// With `Interleaving -> True` the channels are not filtered one at a time:
+/// `f` sees the window as a matrix of whole pixels (each the list of its
+/// channel values) and answers the new pixel's list of channel values.
 pub fn image_filter_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   let echo = || Ok(unevaluated("ImageFilter", args));
-  if args.len() != 3 {
+  if args.len() < 3 {
     return echo();
+  }
+  let mut interleaving = false;
+  for opt in &args[3..] {
+    match opt {
+      Expr::Rule {
+        pattern,
+        replacement,
+      }
+      | Expr::RuleDelayed {
+        pattern,
+        replacement,
+      } if matches!(pattern.as_ref(), Expr::Identifier(n) if n == "Interleaving") =>
+      {
+        interleaving =
+          matches!(replacement.as_ref(), Expr::Identifier(v) if v == "True");
+      }
+      _ => return echo(),
+    }
   }
   let Expr::Image {
     color_space,
@@ -8106,17 +8128,71 @@ pub fn image_filter_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
   };
   let span = 2 * r + 1;
   let mut new_data = vec![0.0; held.len()];
+  // The sample at (x, y) after extending the image by its edges.
+  let edge_index = |x: usize, y: usize, dx: usize, dy: usize| {
+    let yy = (y + dy).saturating_sub(r).min(h - 1);
+    let xx = (x + dx).saturating_sub(r).min(w - 1);
+    (yy * w + xx) * ch
+  };
+  if interleaving && ch > 1 {
+    for y in 0..h {
+      for x in 0..w {
+        let rows: Vec<Expr> = (0..span)
+          .map(|dy| {
+            let row: Vec<Expr> = (0..span)
+              .map(|dx| {
+                let base = edge_index(x, y, dx, dy);
+                Expr::List(
+                  held[base..base + ch]
+                    .iter()
+                    .map(|v| Expr::Real(*v))
+                    .collect::<Vec<_>>()
+                    .into(),
+                )
+              })
+              .collect();
+            Expr::List(row.into())
+          })
+          .collect();
+        let applied = crate::evaluator::apply_function_to_arg(
+          &args[0],
+          &Expr::List(rows.into()),
+        )?;
+        // The filter answers one value per channel for the new pixel.
+        let Expr::List(values) = &applied else {
+          return echo();
+        };
+        if values.len() != ch {
+          return echo();
+        }
+        for (c_idx, v) in values.iter().enumerate() {
+          let Some(value) = crate::functions::math_ast::try_eval_to_f64(v)
+          else {
+            return echo();
+          };
+          new_data[(y * w + x) * ch + c_idx] = value;
+        }
+      }
+    }
+    return Ok(quantize_image(Expr::Image {
+      color_space: *color_space,
+      display_size: None,
+      width: *width,
+      height: *height,
+      channels: *channels,
+      data: Arc::new(new_data),
+      image_type: *image_type,
+    }));
+  }
   for c_idx in 0..ch {
     for y in 0..h {
       for x in 0..w {
         let mut rows = Vec::with_capacity(span);
         for dy in 0..span {
           // An index past an edge takes the edge sample.
-          let yy = (y + dy).saturating_sub(r).min(h - 1);
           let mut row = Vec::with_capacity(span);
           for dx in 0..span {
-            let xx = (x + dx).saturating_sub(r).min(w - 1);
-            row.push(Expr::Real(held[(yy * w + xx) * ch + c_idx]));
+            row.push(Expr::Real(held[edge_index(x, y, dx, dy) + c_idx]));
           }
           rows.push(Expr::List(row.into()));
         }
