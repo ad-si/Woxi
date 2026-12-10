@@ -6288,9 +6288,12 @@ pub(crate) fn plot_labels_svg(
     // Parts that set their own size (`Row[{Style["a", 16], …}]`) are
     // measured at that size and shrink along with the rest.
     let glyph_ratio = plot_padding::plot_title_glyph_font(opts) / title_pt;
-    let widest = sl.max_line_chars() as f64;
+    // Each character counts at the size it is drawn at, so one large
+    // glyph (`Style["-", 25]` in a 17-point legend `Row`) widens only
+    // itself rather than the whole line.
+    let widest = sl.max_line_sized_chars(title_pt);
     let fit = if widest > 0.0 && sl.frame.is_none() {
-      ((canvas_width - 8.0 * sf) / (widest * 0.52 * fs * glyph_ratio)).min(1.0)
+      ((canvas_width - 8.0 * sf) / (widest * 0.52 * fs)).min(1.0)
     } else {
       1.0
     };

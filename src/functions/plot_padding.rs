@@ -300,6 +300,25 @@ fn visible_chars(markup: &str) -> Vec<char> {
 /// `<tspan font-size="70%">` (a superscript or subscript) is drawn at 70%
 /// of the size around it, so it advances the line by only that much.
 fn sized_visible_chars(markup: &str) -> Vec<(char, f64)> {
+  sized_visible_chars_at(markup, None)
+}
+
+/// The number of characters in a line of label markup set at `base`
+/// points, each counted by the size it is drawn at relative to `base`: a
+/// run that sets its own size (`<tspan font-size="25">`, a `Style[…, 25]`
+/// part of a 17-point `Row`) counts `25 / 17` per character, a 70%
+/// superscript `0.7`, and the rest of the line `1` each.
+pub(crate) fn size_weighted_char_count(markup: &str, base: f64) -> f64 {
+  sized_visible_chars_at(markup, Some(base))
+    .into_iter()
+    .map(|(_, scale)| scale)
+    .sum()
+}
+
+/// [`sized_visible_chars`], with an absolute `font-size="N"` run scaled to
+/// `N / base` when the label's `base` size is given (and left at the size
+/// around it otherwise).
+fn sized_visible_chars_at(markup: &str, base: Option<f64>) -> Vec<(char, f64)> {
   let mut out = Vec::new();
   // The scale of every open `<tspan>`, the innermost last.
   let mut scales: Vec<f64> = Vec::new();
@@ -318,11 +337,24 @@ fn sized_visible_chars(markup: &str) -> Vec<(char, f64)> {
         if tag.starts_with("/tspan") {
           scales.pop();
         } else if tag.starts_with("tspan") && !tag.ends_with('/') {
-          let percent = tag
+          let size = tag
             .split_once("font-size=\"")
-            .and_then(|(_, rest)| rest.split_once("%\""))
-            .and_then(|(value, _)| value.trim().parse::<f64>().ok());
-          scales.push(percent.map_or(scale, |p| scale * p / 100.0));
+            .and_then(|(_, rest)| rest.split_once('"'))
+            .map(|(value, _)| value.trim());
+          let percent = size
+            .and_then(|v| v.strip_suffix('%'))
+            .and_then(|v| v.trim().parse::<f64>().ok());
+          let absolute = base.filter(|b| *b > 0.0).and_then(|b| {
+            size
+              .and_then(|v| v.parse::<f64>().ok())
+              .filter(|v| *v > 0.0)
+              .map(|v| v / b)
+          });
+          scales.push(match (percent, absolute) {
+            (Some(p), _) => scale * p / 100.0,
+            (None, Some(a)) => a,
+            (None, None) => scale,
+          });
         }
       }
       '&' => {
