@@ -30154,3 +30154,20 @@ mod minimize_shape_basis {
     );
   }
 }
+
+mod exponent_head {
+  use super::*;
+
+  // wolframscript-verified: the third argument is applied to the exponents.
+  #[test]
+  fn applies_head() {
+    assert_eq!(interpret("Exponent[x^2 + x, x, h]").unwrap(), "h[1, 2]");
+    assert_eq!(interpret("Exponent[x^-2 + x, x, Plus]").unwrap(), "-1");
+    assert_eq!(
+      interpret("Exponent[{x^2, x^3}, x, h]").unwrap(),
+      "{h[2], h[3]}"
+    );
+    assert_eq!(interpret("Exponent[0, x, h]").unwrap(), "h[]");
+    assert_eq!(interpret("Exponent[0, x, List]").unwrap(), "{}");
+  }
+}

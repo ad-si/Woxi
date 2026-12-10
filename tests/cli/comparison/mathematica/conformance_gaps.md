@@ -13646,3 +13646,17 @@ PowerRange[1.5, 100]    Wolfram: {1.5, 14.999999999999993}    Woxi: {1.5, 15.000
 ```
 
 With other factors (`PowerRange[2., 1000, 3]`) the terms agree.
+
+## Complex exponents in zero-power messages carry one more digit
+
+Found by a differential argument sweep (2026-12-10). `0^e` for an exact
+numeric exponent shows `N[e, $MachinePrecision]` in its message. For a
+complex value Wolfram prints the imaginary part with one more digit than
+`ToString` of the same number does; Woxi uses the `ToString` text:
+
+```text
+0^(I - Pi)    Wolfram: -3.141592653589793 + 1.0000000000000000 I
+              Woxi:    -3.141592653589793 + 1.000000000000000 I
+```
+
+Real and purely imaginary exponents agree.

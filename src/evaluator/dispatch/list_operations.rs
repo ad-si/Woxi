@@ -5238,6 +5238,25 @@ pub fn dispatch_list_operations(
         &args[0], &args[1], &args[2], m, max_iter, extra_n,
       ));
     }
+    // An atom has nothing to thread over, and a head that is no symbol
+    // matches no argument: the expression stays as it is.
+    "Thread"
+      if (2..=3).contains(&args.len())
+        && (!matches!(
+          &args[0],
+          Expr::FunctionCall { .. }
+            | Expr::List(_)
+            | Expr::BinaryOp { .. }
+            | Expr::UnaryOp { .. }
+            | Expr::Comparison { .. }
+            | Expr::CurriedCall { .. }
+            | Expr::Rule { .. }
+            | Expr::RuleDelayed { .. }
+        ) || (args.len() == 2
+          && !matches!(&args[1], Expr::Identifier(_)))) =>
+    {
+      return Some(Ok(args[0].clone()));
+    }
     "Thread" if args.len() == 1 => {
       return Some(match list_helpers_ast::thread_ast(&args[0], None) {
         Err(InterpreterError::EvaluationError(msg))

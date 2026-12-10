@@ -27748,3 +27748,16 @@ mod power_range_semantics {
     }
   }
 }
+
+mod thread_non_threadable {
+  use super::*;
+
+  // wolframscript-verified: an atom or a non-symbol head leaves the
+  // expression as it is.
+  #[test]
+  fn returns_expression() {
+    assert_eq!(interpret("Thread[Pi, 10^30, 1 + I]").unwrap(), "Pi");
+    assert_eq!(interpret("Thread[x, f, 2]").unwrap(), "x");
+    assert_eq!(interpret("Thread[f[{1, 2}], 2]").unwrap(), "f[{1, 2}]");
+  }
+}

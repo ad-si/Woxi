@@ -18879,3 +18879,68 @@ mod i128_min_and_machine_imaginary_powers {
     }
   }
 }
+
+mod zero_to_numeric_powers {
+  use super::*;
+
+  // wolframscript-verified: the sign of the exponent's real part decides,
+  // and the messages show the exponent at machine precision.
+  #[test]
+  fn values() {
+    for (code, expected) in [
+      ("0^Pi", "0"),
+      ("Power[0, E]", "0"),
+      ("0.^Pi", "0."),
+      ("0^(Sqrt[2] - 1)", "0"),
+      ("0^-Pi", "ComplexInfinity"),
+      ("0^(I - Pi)", "ComplexInfinity"),
+      ("0^(I + Pi)", "0"),
+      ("0^(Pi I)", "Indeterminate"),
+      ("0^x", "0^x"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn messages() {
+    let result = interpret_with_stdout("0^(1 - Sqrt[2])").unwrap();
+    assert_eq!(
+      result.warnings,
+      vec![
+        "                                  -0.4142135623730950\n\
+         Power::infy: Infinite expression 0                    encountered."
+      ]
+    );
+    let result = interpret_with_stdout("0^(Pi I)").unwrap();
+    assert_eq!(
+      result.warnings,
+      vec![
+        "                                        3.141592653589793 I\n\
+         Power::indet: Indeterminate expression 0                    encountered."
+      ]
+    );
+  }
+
+  // `I - Pi` is Plus[I, Times[-1, Pi]]: its real part is -Pi, not 1.
+  #[test]
+  fn complex_parts_of_a_sum_led_by_i() {
+    assert_eq!(
+      interpret("Sort[{I - Pi, 1, I + 2}]").unwrap(),
+      "{1, 2 + I, I - Pi}"
+    );
+  }
+
+  #[test]
+  fn complex_n_keeps_fractional_precision() {
+    assert_eq!(
+      interpret("Precision[N[Sqrt[2] + I, $MachinePrecision]]").unwrap(),
+      "15.954589770191003"
+    );
+    assert_eq!(interpret("Precision[N[I + 1/3, 30.5]]").unwrap(), "30.5");
+    assert_eq!(
+      interpret("ToString[N[I - Pi, $MachinePrecision]]").unwrap(),
+      "-3.141592653589793 + 1.000000000000000 I"
+    );
+  }
+}

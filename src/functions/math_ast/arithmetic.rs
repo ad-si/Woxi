@@ -15479,6 +15479,51 @@ fn bigfloat_imaginary_coefficient(e: &Expr) -> Option<&Expr> {
   }
 }
 
+/// How a zero-base power message shows its exponent: a number as it is,
+/// an exact numeric expression (`I - Pi`) numericized to machine precision
+/// (`-3.141592653589793 + 1.000000000000000 I`).
+fn zero_power_message_exponent(exp: &Expr) -> String {
+  // Anything but numbers and `I` (a constant, a function) makes it exact
+  // numeric rather than a number.
+  fn symbolic(e: &Expr) -> bool {
+    match e {
+      Expr::Identifier(n) | Expr::Constant(n) => n != "I",
+      Expr::BinaryOp {
+        op: BinaryOperator::Power,
+        ..
+      } => true,
+      Expr::FunctionCall { name, .. }
+        if !matches!(
+          name.as_str(),
+          "Rational" | "Complex" | "Times" | "Plus"
+        ) =>
+      {
+        true
+      }
+      _ => crate::syntax::expr_children(e).iter().any(|c| symbolic(c)),
+    }
+  }
+  if !symbolic(exp) || super::numeric_utils::contains_inexact_real(exp) {
+    return expr_to_string(exp);
+  }
+  crate::evaluator::evaluate_function_call_ast(
+    "N",
+    &[
+      exp.clone(),
+      Expr::Real(
+        crate::functions::math_ast::numerical::MACHINE_PRECISION_DIGITS,
+      ),
+    ],
+  )
+  .and_then(|n| crate::functions::string_ast::to_string_ast(&[n]))
+  .ok()
+  .and_then(|s| match &s {
+    Expr::String(s) => Some(s.clone()),
+    _ => None,
+  })
+  .unwrap_or_else(|| expr_to_string(exp))
+}
+
 /// The machine coefficient `c` of an imaginary number `c I`.
 fn machine_imaginary_coefficient(e: &Expr) -> Option<f64> {
   let is_i = |x: &Expr| matches!(x, Expr::Identifier(s) if s == "I");
@@ -15559,7 +15604,7 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     if re < 0.0 {
       crate::emit_message(&format_power_infy_2d(
         &expr_to_string(base),
-        &expr_to_string(exp),
+        &zero_power_message_exponent(exp),
       ));
       return Ok(id_expr("ComplexInfinity"));
     }
@@ -15575,6 +15620,47 @@ pub fn power_two(base: &Expr, exp: &Expr) -> Result<Expr, InterpreterError> {
     image_arithmetic_rounded(&[base.clone(), exp.clone()], f64::powf, false)
   {
     return Ok(image);
+  }
+  // Zero to a numeric exponent that is no number literal (`Pi`,
+  // `1 - Sqrt[2]`, `Pi I`) decides by the sign of the exponent's real
+  // part, as a number would: 0, ComplexInfinity, or Indeterminate for a
+  // purely imaginary one. The messages show the exponent numericized.
+  if (matches!(base, Expr::Integer(0))
+    || matches!(base, Expr::Real(z) if *z == 0.0))
+    && crate::functions::predicate_ast::is_numeric_q(exp)
+    && !matches!(
+      exp,
+      Expr::Integer(_)
+        | Expr::BigInteger(_)
+        | Expr::Real(_)
+        | Expr::BigFloat(..)
+    )
+    && !matches!(exp, Expr::FunctionCall { name, .. } if name == "Rational" || name == "Complex")
+    && let Ok(n_exp) = crate::evaluator::evaluate_function_call_ast(
+      "N",
+      std::slice::from_ref(exp),
+    )
+    && let Some((re, im)) = try_extract_complex_float(&n_exp)
+  {
+    let base_str = expr_to_string(base);
+    if re > 0.0 {
+      return Ok(if matches!(base, Expr::Real(_)) {
+        Expr::Real(0.0)
+      } else {
+        Expr::Integer(0)
+      });
+    }
+    if re < 0.0 {
+      crate::emit_message(&format_power_infy_2d(
+        &base_str,
+        &zero_power_message_exponent(exp),
+      ));
+      return Ok(id_expr("ComplexInfinity"));
+    }
+    if im != 0.0 {
+      emit_power_indet("Power", &base_str, &zero_power_message_exponent(exp));
+      return Ok(id_expr("Indeterminate"));
+    }
   }
   // No reciprocal of an arbitrary-precision zero either: the zero rules
   // below, before the arbitrary-precision power (which has no value to
