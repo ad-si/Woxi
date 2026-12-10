@@ -2110,8 +2110,16 @@ fn push_contour_labels(
   area: &crate::functions::plot::PlotArea,
 ) {
   let (.., label_fill, _) = plot_theme();
-  let cell_w = area.plot_w / FIELD_GRID as f64;
-  let cell_h = area.plot_h / FIELD_GRID as f64;
+  // The grid spans the plot area with one cell between neighboring
+  // samples, whatever its resolution: a `ContourPlot` samples a
+  // `FIELD_GRID` grid, a `ListContourPlot` uses its data's own size.
+  let cols = grid.len();
+  let rows = grid.first().map_or(0, Vec::len);
+  if cols < 2 || rows < 2 {
+    return;
+  }
+  let cell_w = area.plot_w / (cols - 1) as f64;
+  let cell_h = area.plot_h / (rows - 1) as f64;
   let font = 11.0 * RESOLUTION_SCALE as f64;
   for (level, (x, y)) in contour_label_points(
     grid,
