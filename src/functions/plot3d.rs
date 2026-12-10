@@ -392,7 +392,7 @@ fn triangles_overlap_by(
 const TRANSLUCENT_LAYERS_MAX_FACETS: usize = 4096;
 
 /// Most translucent layers held open at once.
-const TRANSLUCENT_LAYERS_MAX: usize = 16;
+const TRANSLUCENT_LAYERS_MAX: usize = 64;
 
 /// The translucent facets of a smoothly shaded surface, painted opaque
 /// inside `<g opacity="…">` layers. Each facet drawn with its own `opacity`
@@ -402,13 +402,74 @@ const TRANSLUCENT_LAYERS_MAX: usize = 16;
 /// way, so a facet joins the earliest open layer painted after every layer
 /// holding a facet it overlaps (the back half of a translucent solid ends
 /// up in one layer, its front half in the next), which keeps the painter's
-/// order of everything that overlaps. Anything else painted in between
-/// that overlaps them closes the layers first.
+/// order of everything that overlaps. A facet painted on its own in
+/// between that overlaps them closes the layers first. Lines and dots that
+/// cross them take their place in the same sequence (see `paint_over`), so
+/// a line through a translucent ball goes between its back and front
+/// halves instead of cutting each into many layers whose cuts show as
+/// seams.
 #[derive(Default)]
 struct TranslucentLayers {
   opacity: f64,
-  layers: Vec<Vec<LayerFacet>>,
+  layers: Vec<TranslucentLayer>,
   facets: usize,
+  /// How many triangles the overlay layers' areas hold together.
+  overlay_area: usize,
+}
+
+/// One step of [`TranslucentLayers`], painted in order.
+enum TranslucentLayer {
+  /// Facets painted together in one `<g opacity="…">`.
+  Facets(Vec<LayerFacet>),
+  /// Lines and dots (`svg`, in order) covering `area` on screen
+  /// (triangles, in pixels).
+  Overlay {
+    svg: String,
+    area: Vec<[(f64, f64); 3]>,
+  },
+}
+
+impl TranslucentLayer {
+  /// Whether the layer covers part of an on-screen triangle (in pixels).
+  fn overlaps(&self, corners: &[(f64, f64); 3]) -> bool {
+    match self {
+      TranslucentLayer::Facets(facets) => {
+        facets.iter().any(|f| facets_overlap(&f.corners, corners))
+      }
+      TranslucentLayer::Overlay { area, .. } => {
+        area.iter().any(|t| facets_overlap(t, corners))
+      }
+    }
+  }
+}
+
+/// Most triangles the area of a translucent layer's overlay holds, which
+/// bounds the overlap checks a facet joining the layers makes.
+const TRANSLUCENT_OVERLAY_MAX_AREA: usize = 4096;
+
+/// The screen area (in pixels) a line from `a` to `b` covers with
+/// `half_width` on each side and at each end, as two triangles.
+fn segment_area(
+  a: (f64, f64),
+  b: (f64, f64),
+  half_width: f64,
+) -> [[(f64, f64); 3]; 2] {
+  let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+  let len = dx.hypot(dy);
+  // Along and across the line, each `half_width` long.
+  let (ux, uy) = if len > 0.0 {
+    (dx / len * half_width, dy / len * half_width)
+  } else {
+    (half_width, 0.0)
+  };
+  let (nx, ny) = (-uy, ux);
+  let p = [
+    (a.0 - ux + nx, a.1 - uy + ny),
+    (a.0 - ux - nx, a.1 - uy - ny),
+    (b.0 + ux - nx, b.1 + uy - ny),
+    (b.0 + ux + nx, b.1 + uy + ny),
+  ];
+  [[p[0], p[1], p[2]], [p[0], p[2], p[3]]]
 }
 
 /// A facet of a translucent layer: its corners on screen (in pixels), which
@@ -448,10 +509,17 @@ impl TranslucentLayers {
   /// Whether a facet with on-screen `corners` covers part of an open layer.
   /// One that does not may be painted before the layers instead of after.
   fn covers(&self, corners: &[(f64, f64); 3]) -> bool {
+    self.layers.iter().any(|layer| layer.overlaps(corners))
+  }
+
+  /// Where something covering `area` (triangles, in pixels) may go: just
+  /// past the last open layer it overlaps, `None` when it overlaps none.
+  fn earliest_slot(&self, area: &[[(f64, f64); 3]]) -> Option<usize> {
     self
       .layers
       .iter()
-      .any(|facets| facets.iter().any(|f| facets_overlap(&f.corners, corners)))
+      .rposition(|layer| area.iter().any(|t| layer.overlaps(t)))
+      .map(|i| i + 1)
   }
 
   /// Paint the open layers, back to front. Each facet reaches a little
@@ -468,6 +536,13 @@ impl TranslucentLayers {
       if a <= b { (a, b) } else { (b, a) }
     };
     for layer in self.layers.drain(..) {
+      let layer = match layer {
+        TranslucentLayer::Facets(facets) => facets,
+        TranslucentLayer::Overlay { svg: lines, .. } => {
+          svg.push_str(&lines);
+          continue;
+        }
+      };
       let mut cuts: std::collections::HashMap<_, Vec<(f64, f64)>> =
         std::collections::HashMap::new();
       for f in &layer {
@@ -504,55 +579,85 @@ impl TranslucentLayers {
       svg.push_str("</g>\n");
     }
     self.facets = 0;
+    self.overlay_area = 0;
   }
 
-  /// Whether a line from `a` to `b` (on screen, in pixels) crosses part of
-  /// an open layer, allowing for its width and anti-aliasing.
-  fn covers_segment(&self, a: (f64, f64), b: (f64, f64)) -> bool {
-    const HALF_WIDTH_PX: f64 = 1.5;
-    if self.layers.is_empty() {
-      return false;
+  /// Paint lines or dots (`snippet`) that come next in the painter's
+  /// order and cover `area` on screen (triangles, in pixels). Crossing
+  /// none of the open layers, they go beneath them; otherwise they join
+  /// the earliest overlay painted after every layer they overlap, like a
+  /// facet joins a layer.
+  fn paint_over(
+    &mut self,
+    svg: &mut String,
+    snippet: &str,
+    area: &[[(f64, f64); 3]],
+  ) {
+    if snippet.is_empty() {
+      return;
     }
-    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-    let len = dx.hypot(dy);
-    // Along and across the line, each half a line width long.
-    let (ux, uy) = if len > 0.0 {
-      (dx / len * HALF_WIDTH_PX, dy / len * HALF_WIDTH_PX)
-    } else {
-      (HALF_WIDTH_PX, 0.0)
+    let Some(slot) = self.earliest_slot(area) else {
+      svg.push_str(snippet);
+      return;
     };
-    let (nx, ny) = (-uy, ux);
-    let p = [
-      (a.0 - ux + nx, a.1 - uy + ny),
-      (a.0 - ux - nx, a.1 - uy - ny),
-      (b.0 + ux - nx, b.1 + uy - ny),
-      (b.0 + ux + nx, b.1 + uy + ny),
-    ];
-    self.covers(&[p[0], p[1], p[2]]) || self.covers(&[p[0], p[2], p[3]])
+    if self.overlay_area + area.len() > TRANSLUCENT_OVERLAY_MAX_AREA {
+      self.close(svg);
+      svg.push_str(snippet);
+      return;
+    }
+    let found = self.layers[slot..]
+      .iter()
+      .position(|layer| matches!(layer, TranslucentLayer::Overlay { .. }))
+      .map(|k| slot + k);
+    let index = match found {
+      Some(index) => index,
+      None if self.layers.len() >= TRANSLUCENT_LAYERS_MAX => {
+        self.close(svg);
+        svg.push_str(snippet);
+        return;
+      }
+      None => {
+        self.layers.push(TranslucentLayer::Overlay {
+          svg: String::new(),
+          area: Vec::new(),
+        });
+        self.layers.len() - 1
+      }
+    };
+    if let TranslucentLayer::Overlay {
+      svg: lines,
+      area: covered,
+    } = &mut self.layers[index]
+    {
+      lines.push_str(snippet);
+      covered.extend_from_slice(area);
+    }
+    self.overlay_area += area.len();
   }
 
   /// Add a facet to a layer painted at `opacity`.
   fn admit(&mut self, svg: &mut String, opacity: f64, facet: LayerFacet) {
-    let corners = facet.corners;
     if self.opacity != opacity || self.facets >= TRANSLUCENT_LAYERS_MAX_FACETS {
       self.close(svg);
       self.opacity = opacity;
     }
-    let mut index = self
-      .layers
+    let slot = self.earliest_slot(&[facet.corners]).unwrap_or(0);
+    let found = self.layers[slot..]
       .iter()
-      .rposition(|facets| {
-        facets.iter().any(|f| facets_overlap(&f.corners, &corners))
-      })
-      .map_or(0, |i| i + 1);
-    if index == TRANSLUCENT_LAYERS_MAX {
-      self.close(svg);
-      index = 0;
+      .position(|layer| matches!(layer, TranslucentLayer::Facets(_)))
+      .map(|k| slot + k);
+    let index = if let Some(index) = found {
+      index
+    } else {
+      if self.layers.len() >= TRANSLUCENT_LAYERS_MAX {
+        self.close(svg);
+      }
+      self.layers.push(TranslucentLayer::Facets(Vec::new()));
+      self.layers.len() - 1
+    };
+    if let TranslucentLayer::Facets(facets) = &mut self.layers[index] {
+      facets.push(facet);
     }
-    if index == self.layers.len() {
-      self.layers.push(Vec::new());
-    }
-    self.layers[index].push(facet);
     self.facets += 1;
   }
 }
@@ -6350,17 +6455,18 @@ fn generate_svg(
         && tri.opacity > 0.0
         && tri.opacity < 1.0
         && tri.texture.is_none();
-      // Lines and facets that cross none of the open translucent layers
-      // are painted beneath them; anything crossing one closes them first.
-      if behind_segments
+      // Lines that cross none of the open translucent layers are painted
+      // beneath them, the others after them (see `paint_over`); a facet
+      // painted on its own that crosses them closes them first.
+      let behind_area: Vec<[(f64, f64); 3]> = behind_segments
         .iter()
-        .any(|&[a, b]| layer.covers_segment(a, b))
-        || (!layered
-          && layer.covers(&tri.projected.map(|(px, py)| to_svg(px, py))))
+        .flat_map(|&[a, b]| segment_area(a, b, 1.5))
+        .collect();
+      layer.paint_over(&mut svg, &behind, &behind_area);
+      if !layered && layer.covers(&tri.projected.map(|(px, py)| to_svg(px, py)))
       {
         layer.close(&mut svg);
       }
-      svg.push_str(&behind);
       // Emit triangle
       let (x0, y0) = to_svg(tri.projected[0].0, tri.projected[0].1);
       let (x1, y1) = to_svg(tri.projected[1].0, tri.projected[1].1);
@@ -21960,6 +22066,22 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
         }
       }
     };
+    // The screen area (in pixels) a line piece, dot or arrowhead covers,
+    // with a pixel to spare for anti-aliasing.
+    let scene_edge_area = |edge: &SceneEdge| {
+      let (ax, ay) = project(edge.endpoints[0], &camera);
+      let (bx, by) = project(edge.endpoints[1], &camera);
+      let (a, b) = (to_svg(ax, ay), to_svg(bx, by));
+      let mut half = edge.width / 2.0 + 1.0;
+      if let Some(r) = edge.dot_radius {
+        half = half.max(r + 1.0);
+      }
+      if edge.arrow_head {
+        // The cone's base reaches out across the axis.
+        half = half.max((b.0 - a.0).hypot(b.1 - a.1) + 1.0);
+      }
+      segment_area(a, b, half)
+    };
     let mut ei = 0;
     let mut texture_ids = Vec::new();
     let mut gradients =
@@ -22057,14 +22179,24 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       std::cmp::Reverse<(usize, usize, String)>,
     > = std::collections::BinaryHeap::new();
     let mut outline_seq = 0;
+    // The screen ends (in pixels) and half width of each pending outline,
+    // by its sequence number.
+    let mut outline_ends: Vec<((f64, f64), (f64, f64), f64)> = Vec::new();
+    // Paint the pending outlines due by slot `upto`, adding the screen area
+    // they cover to `area`.
     let flush_outlines = |svg: &mut String,
+                          area: &mut Vec<[(f64, f64); 3]>,
                           pending: &mut std::collections::BinaryHeap<
       std::cmp::Reverse<(usize, usize, String)>,
     >,
+                          ends: &[((f64, f64), (f64, f64), f64)],
                           upto: usize| {
       while pending.peek().is_some_and(|r| r.0.0 <= upto) {
-        let std::cmp::Reverse((_, _, line)) = pending.pop().unwrap();
+        let std::cmp::Reverse((_, seq, line)) = pending.pop().unwrap();
         svg.push_str(&line);
+        if let Some(&(a, b, half)) = ends.get(seq) {
+          area.extend(segment_area(a, b, half));
+        }
       }
     };
     // The internal cuts two opaque faces share: a fill may be widened
@@ -22122,11 +22254,20 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
       let mut behind = String::new();
       emit_edge_run(&mut behind, &sorted_edges[run_start..ei]);
-      flush_outlines(&mut behind, &mut pending_outlines, pos);
-      if !behind.is_empty() {
-        layer.close(&mut svg);
-        svg.push_str(&behind);
-      }
+      let mut behind_area: Vec<[(f64, f64); 3]> = sorted_edges[run_start..ei]
+        .iter()
+        .flat_map(|edge| scene_edge_area(edge))
+        .collect();
+      flush_outlines(
+        &mut behind,
+        &mut behind_area,
+        &mut pending_outlines,
+        &outline_ends,
+        pos,
+      );
+      // Lines crossing none of the open translucent layers go beneath
+      // them, the others after them (see `paint_over`).
+      layer.paint_over(&mut svg, &behind, &behind_area);
       // Already painted as part of a merged face below.
       if pos < skip_until {
         continue;
@@ -22326,6 +22467,8 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
               std::mem::swap(&mut a, &mut b);
             }
             let ((ax, ay), (bx, by)) = (a, b);
+            debug_assert_eq!(outline_ends.len(), outline_seq);
+            outline_ends.push((a, b, edge_width / 2.0 + 1.0));
             pending_outlines.push(std::cmp::Reverse((
               slot,
               outline_seq,
@@ -22339,7 +22482,13 @@ fn graphics3d_scene_ast(args: &[Expr]) -> Result<Expr, InterpreterError> {
       }
     }
     layer.close(&mut svg);
-    flush_outlines(&mut svg, &mut pending_outlines, usize::MAX);
+    flush_outlines(
+      &mut svg,
+      &mut Vec::new(),
+      &mut pending_outlines,
+      &outline_ends,
+      usize::MAX,
+    );
     // Emit remaining edge segments (closest to viewer)
     emit_edge_run(&mut svg, &sorted_edges[ei..]);
   }
