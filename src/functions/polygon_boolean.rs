@@ -404,6 +404,29 @@ pub fn boolean(a: &[Ring], b: &[Ring], op: Op) -> Vec<Ring> {
   link(&kept, &verts)
 }
 
+/// The union of several regions, each given by its own rings, merged
+/// pairwise in a balanced tree so the work stays close to linear in the
+/// number of regions (a tiling of thousands of pieces stays fast).
+pub fn union_all(regions: Vec<Vec<Ring>>) -> Vec<Ring> {
+  let mut level: Vec<Vec<Ring>> =
+    regions.into_iter().map(|r| orient(&r)).collect();
+  if level.is_empty() {
+    return Vec::new();
+  }
+  while level.len() > 1 {
+    let mut next = Vec::with_capacity(level.len().div_ceil(2));
+    let mut it = level.into_iter();
+    while let Some(a) = it.next() {
+      next.push(match it.next() {
+        Some(b) => boolean(&a, &b, Op::Union),
+        None => a,
+      });
+    }
+    level = next;
+  }
+  level.pop().unwrap_or_default()
+}
+
 /// The rings grouped into polygons: each outer (counter-clockwise) ring with
 /// the holes it immediately contains.
 pub fn group_holes(rings: &[Ring]) -> Vec<(Ring, Vec<Ring>)> {

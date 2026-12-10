@@ -6366,6 +6366,9 @@ fn evaluate_function_call_ast_inner(
       });
     }
   }
+  if name == "BoundaryDiscretizeRegion" && !args.is_empty() {
+    return crate::functions::mesh_region::boundary_discretize_region_ast(args);
+  }
   if name == "DiscretizeRegion" && !args.is_empty() {
     return crate::functions::fem2d::discretize_region_ast(args);
   }
