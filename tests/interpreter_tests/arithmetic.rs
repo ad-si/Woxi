@@ -12834,6 +12834,64 @@ mod zero_divisor {
 }
 
 // Binomial[k, k] = 1 (any k) and LCM[] identity, verified against wolframscript.
+// Binomial and Multinomial of non-integer arguments evaluate at arbitrary
+// precision, under N[…, p] and with arbitrary-precision arguments (#3783).
+mod binomial_arbitrary_precision {
+  use super::*;
+
+  #[test]
+  fn n_keeps_the_requested_precision() {
+    for (code, expected) in [
+      (
+        "Precision /@ {N[Binomial[13/10, 7/10], 30], \
+         N[Multinomial[13/10, 7/10], 30], N[Binomial[Sqrt[2], 1/3], 30]}",
+        "{30., 30., 30.}",
+      ),
+      (
+        "Round[10^29 {N[Binomial[13/10, 7/10], 30], \
+         N[Multinomial[13/10, 7/10], 30], N[Binomial[Sqrt[2], 1/3], 30]}]",
+        "{143704499456336093629002791729, \
+         188657954139371379123540330247, \
+         135406795275865642453758163867}",
+      ),
+      (
+        "Round[10^28 N[Multinomial[13/10, 7/10, 21/10], 30]]",
+        "119892129855570511433009879872",
+      ),
+      // The symmetry Binomial[n, k] == Binomial[n, n - k] holds at 30 digits.
+      (
+        "N[Binomial[13/10, 7/10], 30] == N[Binomial[13/10, 3/5], 30]",
+        "True",
+      ),
+      // A pole of the denominator alone gives 0.
+      (
+        "N[{Binomial[-3/2, 5/2], Binomial[13/10, -2]}, 30]",
+        "{0, 0}",
+      ),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+
+  #[test]
+  fn arbitrary_precision_arguments() {
+    for (code, expected) in [
+      (
+        "Round[10^29 Binomial[1.3`30, 0.7`30]]",
+        "143704499456336093629002791729",
+      ),
+      (
+        "Round[10^28 Multinomial[1.3`30, 0.7`30]]",
+        "18865795413937137912354033025",
+      ),
+      ("Binomial[5.`30, 2.`30]", "10.`30."),
+      ("Binomial[1.3`30, x]", "Binomial[1.3`30., x]"),
+    ] {
+      assert_eq!(interpret(code).unwrap(), expected, "{code}");
+    }
+  }
+}
+
 mod binomial_diagonal_and_lcm_empty {
   use super::*;
 

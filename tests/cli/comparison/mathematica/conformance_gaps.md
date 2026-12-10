@@ -2495,6 +2495,14 @@ precision. WL's digamma tag even *exceeds* the input's, capped near
 `p + log10(1024)`: `PolyGamma[1.9`20]` is tagged `22.45` (Woxi `19.44`), and
 `Zeta[0.5`20]` is tagged `18.35` (Woxi `20.`). The values agree.
 
+`Binomial` and `Multinomial` with arbitrary-precision arguments carry the
+lowest input precision in Woxi. WL lowers it through its Gamma ratio:
+`Binomial[1.3`30, 0.7`30]` is tagged `29.92` and `Multinomial[1.3`30, 0.7`30]`
+`28.08` (Woxi `30.` for both, with the value correct to the last digit).
+At a pole of the denominator, `Binomial[3.`30, -1.`30]` is `0``30.` in WL and
+an exact `0` in Woxi (verified 2026-12-10). `N[…, p]` of these is tagged `p`
+in both.
+
 ### Machine `PolyGamma` and `Zeta` are not correctly rounded in WL
 
 Woxi rounds machine `PolyGamma`, `Zeta`, `HurwitzZeta` and `HarmonicNumber`
