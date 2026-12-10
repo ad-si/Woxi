@@ -15551,6 +15551,63 @@ mod repeated_option_tests {
     assert!(!state.wants_tick(), "a halted simulation needs no timer");
   }
 
+  /// As part of a scheduled QA routine, Woxi Studio was tested against a
+  /// randomly sampled Wolfram Demonstration notebook (a flocking simulation
+  /// whose body steps a hidden list of agents and draws it while a
+  /// play/pause button is on, with no `TrackedSymbols` option). Wolfram
+  /// tracks every symbol the body mentions by default, so the body's own
+  /// change to the list re-runs it; the Studio only did so for variables
+  /// an explicit `TrackedSymbols` named, so the simulation never moved.
+  /// This is a self-authored, construct-equivalent example.
+  #[test]
+  fn a_body_stepping_hidden_state_keeps_running_by_default() {
+    let code = r#"Manipulate[
+      size = base;
+      If[run, pos = pos + size];
+      {pos, size},
+      Button["toggle", run = !run],
+      {base, 1, 5, 1},
+      {{run, False}, ControlType -> None},
+      {{pos, 0}, ControlType -> None},
+      {{size, 1}, ControlType -> None}]"#;
+    let expr = woxi::interpret_to_expr(code).expect("parse Manipulate expr");
+    let mut state =
+      ManipulateState::from_expr(&expr).expect("build Manipulate widget");
+    assert_eq!(state.error, None);
+    assert_eq!(state.text_output.as_deref(), Some("{0, 1}"));
+    assert!(!state.wants_tick(), "a paused simulation needs no timer");
+
+    state.apply_button_action("run = !run");
+    assert_eq!(state.text_output.as_deref(), Some("{1, 1}"));
+    assert!(state.wants_tick(), "a running simulation keeps refreshing");
+    state.tick();
+    state.tick();
+    assert_eq!(state.text_output.as_deref(), Some("{3, 1}"));
+
+    state.apply_button_action("run = !run");
+    assert_eq!(state.text_output.as_deref(), Some("{3, 1}"));
+    assert!(!state.wants_tick(), "a paused simulation needs no timer");
+
+    // Rewriting a hidden variable with the value it already has (or once
+    // with a new one, after a slider moved) settles instead of looping.
+    let base = state
+      .controls
+      .iter()
+      .position(|c| c.name() == "base")
+      .expect("base slider");
+    assert!(state.slide_continuous(base, 2.0));
+    state.apply_tracking(base);
+    if state.request_reeval(base) {
+      state.run_scheduled_reeval();
+    }
+    assert_eq!(state.text_output.as_deref(), Some("{3, 2}"));
+    if state.wants_tick() {
+      state.tick();
+    }
+    assert_eq!(state.text_output.as_deref(), Some("{3, 2}"));
+    assert!(!state.wants_tick(), "an unchanged pass needs no timer");
+  }
+
   /// A `DynamicModule` whose body is a statement sequence ending in a
   /// `Dynamic` (`setup; Dynamic[step; value]`) keeps its locals alive while
   /// that `Dynamic` refreshes: a step counter keeps counting up instead of
