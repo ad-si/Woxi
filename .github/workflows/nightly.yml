@@ -109,6 +109,22 @@ jobs:
         df -h /
         rm -rf target
         df -h /
+    # rustc compiling the woxi crate with ASan and sanitizer coverage peaks
+    # at ~28 GB (measured on a 4-core, 16 GB machine; capping cargo at 2
+    # jobs or lowering debuginfo to line tables still ran out). The runner's
+    # 16 GB of RAM plus its small default swap are exhausted, the kernel
+    # kills the runner agent, and the job ends with "The hosted runner lost
+    # communication with the server". A 24 GB swapfile on the runner's
+    # scratch disk (/mnt, separate from the 9 GB the fuzz build needs on /)
+    # lets the build finish.
+    - name: Add swap for the ASan build
+      run: |
+        sudo fallocate -l 24G /mnt/fuzz.swap
+        sudo chmod 600 /mnt/fuzz.swap
+        sudo mkswap /mnt/fuzz.swap
+        sudo swapon /mnt/fuzz.swap
+        swapon --show
+        free -h
     # The prebuilt cargo-fuzz binary is a static musl build and defaults to
     # its own compile-time triple (x86_64-unknown-linux-musl), which cannot
     # link ASan ("sanitizer is incompatible with statically linked libc").
